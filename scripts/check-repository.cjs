@@ -40,11 +40,11 @@ const sourceDirectories = new Set([
     'Resources',
     // 图形后端与着色器工具的 CMake 模块。
     'cmake',
-    // 入库的 FSR Vulkan 置换头，缺 dxc/glslang 时也能直接构建。
+    // 入库的 FSR Vulkan 置换头，缺 glslang 时也能直接构建。
     'generated',
     'licenses',
     'scripts',
-    // dxc 与 glslang 以 submodule 记录。
+    // glslang、FFmpeg 与 Qt 以 submodule 记录。
     'third_party',
     'vendor',
 ]);
