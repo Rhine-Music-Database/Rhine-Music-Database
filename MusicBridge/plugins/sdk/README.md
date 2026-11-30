@@ -619,4 +619,3 @@ printf '%s\n' '{"id":"1","route":"/plugin/example/search","params":{"args":["hel
 - Host 的 `authenticated()`/`hasCredential()` 和凭据落盘按 `credentials.auth` 对所有插件 id 生效；
   cookie 或 secret 需要跨重启保存时，务必声明对应凭据策略。
 - Qt 的试听判断读取播放结果里的 `trial` 或 `preview` 布尔值。
-- iOS / iPadOS 使用系统文档类型和选择器。Files 与来源应用的打开方式须按实际分发包做真机验收。
