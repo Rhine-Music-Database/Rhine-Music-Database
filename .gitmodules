@@ -41,7 +41,6 @@
 #
 # 为什么入库：Qt 6.12 没有公开的 Android 预编译包（download.qt.io 的 Android 组件只到
 # 6.6.3），Android kit 只能拿源码自己交叉编译，见 scripts/build-qt-android.cjs。
-# 桌面包仍用系统 Qt，不受这些子模块影响。
 #
 # 构建会在子模块内产生 build/、.gradle/、jar 产物，所以每条都设了 ignore = untracked：
 # 这些是构建垃圾，不该让 superproject 的 git status 变脏。
