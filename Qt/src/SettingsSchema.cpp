@@ -79,7 +79,7 @@ bool desktopLyricsVisible(const SettingsContext &) {
 }
 
 bool closeVisible(const SettingsContext &) {
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS)
     return true;
 #else
     return false;
@@ -87,7 +87,7 @@ bool closeVisible(const SettingsContext &) {
 }
 
 bool debugModeVisible(const SettingsContext &) {
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS)
     return true;
 #else
     return false;
@@ -593,7 +593,7 @@ const QVector<SettingDescriptor> &descriptors() {
              .order = 130,
              .titleEn = "MUSIC VIDEO",
              .titleZh = "自动播放关联 MV",
-             .description = "静音跟随音乐，支持独立窗口、全屏与透明度；Windows 可设为桌面壁纸。",
+             .description = "静音跟随音乐，支持独立窗口、全屏与透明度。",
              .defaultValue = Off,
              .choices = onOffChoices(),
              .visible = desktopWindowVisible});
@@ -967,11 +967,11 @@ const QVector<SettingsSection> &sections() {
         {SectionId::Experimental, 6, 60, "EXPERIMENTAL FEATURES", "实验性功能", "experimental", 120,
          discRotationVisible},
         {SectionId::Storage, 7, 70, "STORAGE", "存储与缓存", "storage", 174, alwaysVisible},
-#if RHINE_SENTRY && (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
+#if RHINE_SENTRY && defined(Q_OS_MACOS)
         {SectionId::Performance, 8, 80, "PERFORMANCE", "性能与诊断", "performance", 436, alwaysVisible},
 #elif RHINE_SENTRY
         {SectionId::Performance, 8, 80, "PERFORMANCE", "性能与诊断", "performance", 328, alwaysVisible},
-#elif defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#elif defined(Q_OS_MACOS)
         {SectionId::Performance, 8, 80, "PERFORMANCE", "性能与诊断", "performance", 220, alwaysVisible},
 #else
         {SectionId::Performance, 8, 80, "PERFORMANCE", "性能与诊断", "performance", 120, alwaysVisible},

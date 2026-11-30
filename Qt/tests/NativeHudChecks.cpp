@@ -195,7 +195,7 @@ bool checkSettingsSchema() {
         qCritical() << "垂直同步默认值或已保存设置不符合平台约定";
         return false;
     }
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS)
     constexpr bool debugModeVisible = true;
 #else
     constexpr bool debugModeVisible = false;
@@ -2669,7 +2669,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
 #ifndef Q_OS_ANDROID
             reachableSettings.append("performance:toggle");
 #endif
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS)
             // 关闭行为只在持有托盘入口的桌面平台出现。
             reachableSettings.append("close-behavior");
 #endif
@@ -2706,7 +2706,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
                     ok = false;
                 }
             }
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS)
             SettingsSchema::SettingsContext debugContext;
             debugContext.host = &host;
             const auto *debugSetting = SettingsSchema::find("debug-mode");
@@ -3444,7 +3444,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
 
 #ifdef RHINE_HUD_REGRESSION_TEST_MAIN
 int main(int argc, char **argv) {
-    // Windows 的 Qt 日志可能只送到调试器，回归失败必须输出到 CTest 标准错误。
+    // 部分桌面环境的 Qt 日志可能只送到调试器，回归失败必须输出到 CTest 标准错误。
     qInstallMessageHandler([](QtMsgType type, const QMessageLogContext &context, const QString &message) {
         const auto text = qFormatLogMessage(type, context, message).toUtf8();
         std::fprintf(stderr, "%s\n", text.constData());

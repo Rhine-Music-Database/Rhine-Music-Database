@@ -380,7 +380,7 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
                    QStringLiteral("在性能面板内手动收集、导出诊断文件。"));
 #endif
         // main 新增：调试模式（原生崩溃诊断），仅桌面平台编译。
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS)
         const auto *debugSetting = SettingsSchema::find("debug-mode");
         const bool debugModeEnabled =
             debugSetting && SettingsSchema::enabled(*debugSetting, settingsContext());
@@ -422,7 +422,7 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
                 }
             }
         }
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS)
         const int sentryTop = 220;
 #else
         const int sentryTop = 112;

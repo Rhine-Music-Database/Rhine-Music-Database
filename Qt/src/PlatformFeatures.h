@@ -16,7 +16,7 @@ inline constexpr bool textScaleAvailable() {
 }
 #endif
 
-#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+#if defined(Q_OS_MACOS)
 inline constexpr bool GlobalShortcuts = true;
 #else
 inline constexpr bool GlobalShortcuts = false;
@@ -27,22 +27,18 @@ inline constexpr bool NativeAppleAudio = true;
 inline constexpr bool NativeAppleAudio = false;
 #endif
 inline constexpr bool SpatialAudio = NativeAppleAudio;
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
 inline constexpr bool InterfaceSounds = true;
 #else
 inline constexpr bool InterfaceSounds = false;
 #endif
 inline constexpr bool AutomaticTransition = NativeAppleAudio;
-#if !RHINE_MOBILE && (defined(Q_OS_WIN) || defined(Q_OS_LINUX) || defined(Q_OS_MACOS))
+#if !RHINE_MOBILE && (defined(Q_OS_LINUX) || defined(Q_OS_MACOS))
 inline constexpr bool MusicVideo = true;
 #else
 inline constexpr bool MusicVideo = false;
 #endif
-#ifdef Q_OS_WIN
-inline constexpr bool DesktopWallpaper = true;
-#else
 inline constexpr bool DesktopWallpaper = false;
-#endif
 #if RHINE_MOBILE
 // 移动端没有独立的官方客户端可交付，也没有可枚举的本地音乐目录与逐应用音量。
 inline constexpr bool OfficialPlayback = false;
@@ -56,7 +52,7 @@ inline constexpr bool ApplicationVolume = true;
 inline constexpr bool DesktopWindowControls = true;
 #endif
 // 桌面悬浮歌词
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS)
 inline constexpr bool DesktopLyrics = true;
 #else
 inline constexpr bool DesktopLyrics = false;
