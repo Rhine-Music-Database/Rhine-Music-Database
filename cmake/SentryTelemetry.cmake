@@ -4,7 +4,7 @@ if(NOT RHINE_ENABLE_SENTRY)
 endif()
 
 include(FetchContent)
-# 固定官方稳定版 0.17.6。Native 后端只发送调用栈时无需引入第二套 Crashpad。
+# 固定官方稳定版 0.17.6。Native 后端只发送调用栈，不装配第二套崩溃转储运行时。
 set(SENTRY_BACKEND native)
 set(SENTRY_INTEGRATION_QT ON)
 set(SENTRY_SCREENSHOT none)

@@ -359,7 +359,7 @@ bool active() {
 }
 
 bool ownsCrashHandler() {
-    // 初始化失败也可能留下平台异常钩子。换用本地 Crashpad 必须等到下一次启动。
+    // 初始化失败也可能留下平台异常钩子，替换异常处理必须等到下一次启动。
     return attempted;
 }
 

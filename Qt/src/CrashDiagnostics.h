@@ -2,7 +2,6 @@
 
 #include <QString>
 #include <QSize>
-#include <memory>
 #include <source_location>
 
 class QCoreApplication;
@@ -10,7 +9,7 @@ class QQuickWindow;
 class QRhi;
 class QRhiResource;
 
-/** 管理 Crashpad、挂起采样和独立报告进程；调试模式关闭时不注册任何全局钩子。 */
+/** Android 使用空实现；保留调用接口，避免共享渲染代码依赖平台条件。 */
 class CrashDiagnostics {
   public:
     CrashDiagnostics();
@@ -26,11 +25,9 @@ class CrashDiagnostics {
 
   private:
     void stopInternal(bool clearData);
-    struct State;
-    std::shared_ptr<State> m_state;
 };
 
-/** 只标记正在执行的原生渲染调用；退出作用域后恢复上层阶段，休眠不算挂起。 */
+/** Android 空作用域；共享渲染代码用它保留原生渲染阶段标记的调用边界。 */
 class CrashRenderScope {
   public:
     explicit CrashRenderScope(const char *stage,
@@ -39,9 +36,4 @@ class CrashRenderScope {
     CrashRenderScope(const CrashRenderScope &) = delete;
     CrashRenderScope &operator=(const CrashRenderScope &) = delete;
 
-  private:
-    void *m_slot = nullptr;
-    const char *m_previousStage = nullptr;
-    long long m_previousStartedMs = 0;
-    std::source_location m_previousSource;
 };

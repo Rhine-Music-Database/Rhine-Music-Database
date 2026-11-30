@@ -833,7 +833,7 @@ void NativeHud::action(QString value) {
             const auto consent = RhineSentry::newConsent();
             if (!consent.isEmpty()) {
                 m_host->setPreference(value, consent);
-                // 远端遥测与本地 Crashpad 互斥，开启遥测时强制关闭调试模式。
+                // 远端遥测与遗留本地调试模式互斥，开启遥测时保持既有偏好约束。
                 m_host->setPreference("debug-mode", QStringLiteral("off"));
             }
         }

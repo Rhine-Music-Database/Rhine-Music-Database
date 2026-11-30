@@ -968,7 +968,7 @@ int main(int argc, char **argv) {
 #endif
     }
 #endif
-    // 调试模式默认关闭；关闭时不注册 Crashpad，也不保留上次会话的诊断数据。
+    // 调试模式默认关闭；Android 的 CrashDiagnostics 为空实现，不保留本地方案转储。
 #if RHINE_SENTRY
     const auto sentryClose = qScopeGuard([] { RhineSentry::stop(); });
     const bool sentryNormalStartup = !args.contains("--self-test") && !args.contains("--offline") &&
