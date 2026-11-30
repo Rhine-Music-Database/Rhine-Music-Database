@@ -928,23 +928,7 @@ void Host::send(QString key) {
         return;
 #else
         QProcessEnvironment env;
-#ifdef Q_OS_WIN
-        const auto system = QProcessEnvironment::systemEnvironment();
-        for (const auto &name : {"SystemRoot", "WINDIR"}) {
-            if (system.contains(name)) {
-                env.insert(name, system.value(name));
-            }
-        }
-        env.insert("PATH", system.value("SystemRoot") + "/System32");
-        // 上游运行时的用户目录和临时目录也限定在绿色版目录，不继承旧版缓存位置。
-        env.insert("USERPROFILE", AppStorage::dataDirectory());
-        env.insert("APPDATA", AppStorage::dataDirectory());
-        env.insert("LOCALAPPDATA", AppStorage::dataDirectory());
-        env.insert("TEMP", temporary->path());
-        env.insert("TMP", temporary->path());
-#else
         env.insert("PATH", "/usr/bin:/bin");
-#endif
         env.insert("TMPDIR", temporary->path());
         env.insert("LANG", "en_US.UTF-8");
         env.insert("RHINE_USER_PLUGINS", userPlugins);
@@ -955,12 +939,7 @@ void Host::send(QString key) {
         // 子进程的工作目录改到应用自己的系统临时目录
         child.setWorkingDirectory(temporary->path());
         child.setStandardErrorFile(BridgeProcess::nullDevice());
-        // 平台选择放在宏调用外，避免 MSVC 将条件编译指令当作宏参数。
-#ifdef Q_OS_WIN
-        const auto nodeName = QStringLiteral("node.exe");
-#else
         const auto nodeName = QStringLiteral("node");
-#endif
         pending.insert(work.id, key);
         child.start(root + "/MusicBridge/" + nodeName, {root + "/MusicBridge/worker.cjs"});
 #endif
