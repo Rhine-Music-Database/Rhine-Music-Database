@@ -86,11 +86,7 @@ bool SceneLayerHost::fail(const QString &message) {
 
 bool SceneLayerHost::start(QQmlEngine &engine, const QUrl &scene3dUrl, const QUrl &overlayUrl, QRhi *rhi,
                            QVulkanInstance *vulkanInstance, QWindow *visibleWindow) {
-#ifdef Q_OS_WIN
-    m_visibleWindow = visibleWindow;
-#else
     m_visibleWindow = rhi && rhi->backend() == QRhi::Metal ? visibleWindow : nullptr;
-#endif
     // 失败时立刻回收半成品：调用方会回退到默认路径，本对象可能被直接丢弃，
     // 不能把还挂着 QRhi 引用的窗口/纹理留给析构时机不确定的路径。
     if (!startInternal(engine, scene3dUrl, overlayUrl, rhi, vulkanInstance)) {
@@ -237,11 +233,7 @@ bool SceneLayerHost::createLayerTargets(Layer &layer, const char *name) {
     // Qt Quick 的不透明二维批次会使用深度测试，裁剪也可能使用模板。
     QRhiTextureRenderTargetDescription description{QRhiColorAttachment(layer.texture)};
     const auto backend = m_rhi->backend();
-#ifdef Q_OS_WIN
-    const bool overlayDepthStencil = &layer == &m_overlay && (backend == QRhi::D3D12 || backend == QRhi::Vulkan);
-#else
     constexpr bool overlayDepthStencil = false;
-#endif
     if (backend == QRhi::Metal || overlayDepthStencil) {
         layer.depthStencil = m_rhi->newRenderBuffer(QRhiRenderBuffer::DepthStencil, pixelSize());
         if (!layer.depthStencil->create()) {
@@ -265,11 +257,7 @@ bool SceneLayerHost::createLayerTargets(Layer &layer, const char *name) {
 
     // setRenderTarget 只能在渲染线程调用，且不要每帧换；这里只在 start()/resize() 里做。
     auto target = QQuickRenderTarget::fromRhiRenderTarget(layer.renderTarget);
-#ifdef Q_OS_WIN
-    target.setDevicePixelRatio(m_ratio);
-#else
     target.setDevicePixelRatio(m_rhi->backend() == QRhi::Metal ? m_ratio : 1.0);
-#endif
     layer.window->setRenderTarget(target);
     return true;
 }
@@ -354,12 +342,7 @@ void SceneLayerHost::applyLayerGeometry(Layer &layer) {
     if (!layer.window) {
         return;
     }
-    // Windows 启用逻辑尺寸修复
-#ifdef Q_OS_WIN
-    const bool logicalCoordinates = true;
-#else
     const bool logicalCoordinates = m_rhi->backend() == QRhi::Metal;
-#endif
     const QSize windowSize = logicalCoordinates ? m_size : pixelSize();
     layer.window->resize(windowSize);
     if (QQuickItem *content = layer.window->contentItem()) {
