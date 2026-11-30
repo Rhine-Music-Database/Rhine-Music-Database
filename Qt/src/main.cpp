@@ -463,10 +463,6 @@ void rhineOpenSignalDiagFile() {
 #include "Hud.h"
 #include "LyricsBackdrop.h"
 #include "PluginInstaller.h"
-#if RHINE_LINUX_DESKTOP
-#include "LinuxGraphics.h"
-#include "LinuxX11.h"
-#endif
 #include "RhiScene.h"
 #if !RHINE_MOBILE
 #include "PlaybackConnection.h"
@@ -546,25 +542,15 @@ static bool vulkanDeviceAvailable() {
     QVulkanInstance probe;
     probe.setApiVersion(QVersionNumber(1, 0));
     if (!probe.create()) {
-#if RHINE_LINUX_DESKTOP
-        qWarning() << "Vulkan: 无法创建探测实例（loader 缺失或驱动不可用）";
-#endif
         return false;
     }
     // QVulkanInstance 不公开设备列表，直接按 Vulkan API 枚举，避免依赖 QVulkanWindow。
     quint32 devices = 0;
     const auto result = probe.functions()->vkEnumeratePhysicalDevices(probe.vkInstance(), &devices, nullptr);
     if (result != VK_SUCCESS) {
-#if RHINE_LINUX_DESKTOP
-        // 只报"Vulkan 不可用"会把排障推回用户：这里必须区分驱动/loader 报错与根本没有设备。
-        qWarning() << "Vulkan: vkEnumeratePhysicalDevices 失败，VkResult" << int(result);
-#endif
         return false;
     }
     if (devices == 0) {
-#if RHINE_LINUX_DESKTOP
-        qWarning() << "Vulkan: 物理设备数为 0（缺 /dev/dri、ICD 未安装或驱动被禁用）";
-#endif
         return false;
     }
     return true;
@@ -575,46 +561,20 @@ static bool vulkanDeviceAvailable() {
 #endif
 /**
  * 选择场景图后端：显式 RHINE_GRAPHICS 优先，否则可用时使用 Vulkan。
- * 3D 场景与全屏后处理链在 Vulkan 上可省去驱动侧的隐式状态验证，Windows 与 Linux 均适用。
+ * 3D 场景与全屏后处理链在 Vulkan 上可省去驱动侧的隐式状态验证。
  */
-/** 图形设置的持久化位置：与 Host::preference 相同（Windows 便携 data，其余平台为应用配置）。
+/** 图形设置的持久化位置：与 Host::preference 相同。
  *  设置页经 Host::preference 写入 panel/graphics-backend，这里必须读同一个文件，
  *  否则设置页的切换在下次启动时读不到——上一轮正是败在这里。 */
 static QSettings graphicsSettings() {
     return AppStorage::settings();
 }
-#if RHINE_LINUX_DESKTOP
-/**
- * 当前显示服务器上 Vulkan 能不能呈现。设备枚举判不出这件事：Mesa 在创建交换链时才查 DRI3，
- * 缺了就 abort 而不是返回错误（详见 LinuxX11.h）。结果只探一次，日志同样只打一次。
- */
-static bool vulkanPresentationAvailable() {
-    static const bool verdict = [] {
-        const auto platform = QGuiApplication::platformName();
-        const bool overrideRequested = qEnvironmentVariableIntValue("RHINE_X11_ALLOW_VULKAN") > 0;
-        const auto dri3 =
-            platform == QLatin1String("xcb") ? RhineLinux::probeDri3() : RhineLinux::Dri3::Unknown;
-        const bool allowed = RhineLinux::vulkanAllowedOn(platform, dri3, overrideRequested);
-        if (!allowed) {
-            qWarning().noquote() << "Vulkan:" << RhineLinux::describeVulkanBlock(platform, dri3);
-        }
-        return allowed;
-    }();
-    return verdict;
-}
-#endif
 /** 应用命名后端；Vulkan 先探测物理设备，不可用时返回 false 由调用方回退。
  *  仅在非 macOS 下编译：macOS 只提供 Metal，本函数的两个调用点都在 #else 分支里，
  *  而 vulkanDeviceAvailable() 同样只在非 macOS 下定义。 */
 #if !defined(Q_OS_DARWIN)
-/** Vulkan 既要有设备、也要能呈现到当前显示服务器。
- *  Linux 桌面要额外过 DRI3 探测；Windows 与 Android 只要设备存在即可。 */
 static bool vulkanUsable() {
-#if RHINE_LINUX_DESKTOP
-    return vulkanDeviceAvailable() && vulkanPresentationAvailable();
-#else
     return vulkanDeviceAvailable();
-#endif
 }
 static bool applyNamedBackend(const QString &requested) {
     if (requested == "opengl") {
@@ -635,7 +595,7 @@ static bool applyNamedBackend(const QString &requested) {
 }
 #endif
 static void selectGraphicsBackend() {
-    // Android 与桌面 Linux 走同一条链：显式环境变量 → 设置页偏好 → Vulkan 优先、GLES 回退。
+    // Android 的图形后端链：显式环境变量 → 设置页偏好 → Vulkan 优先、GLES 回退。
     // .qsb 里自带 SPIR-V（GLSL 130,150,300es 只是附加翻译产物），两个后端都有管线可用；
     // 老版本构建里保存的 opengl 偏好在 Vulkan 可用的设备上仍然生效，这是用户自己的选择。
     // 停用的 D3D 后端
@@ -669,8 +629,7 @@ static void selectGraphicsBackend() {
             qInfo() << "RHINE_GRAPHICS" << requested << "applied for this launch only.";
             return;
         }
-        // 已移除的 d3d11 或探测失败的 Vulkan 不能就此返回：Qt 在 Windows 的平台默认
-        // 后端是 D3D11，返回等于把它又请回来，所以继续走下面的默认选择。
+        // 探测失败的 Vulkan 不能就此返回，继续走下面的默认选择。
         qWarning() << "RHINE_GRAPHICS" << requested << "is unavailable; using the default backend.";
     }
     // 其次是设置页/上次启动保存的选择（与 Host::preference 的 "panel/" 前缀一致）。
@@ -683,7 +642,7 @@ static void selectGraphicsBackend() {
         // 旧配置里可能还留着已移除的 d3d11；同样不能直接返回，否则会落回 D3D11。
         qWarning() << "Saved graphics backend" << saved << "is unavailable; using the default backend.";
     }
-    // Linux 使用 Vulkan 优先、OpenGL 回退；不能交给 Qt 的平台默认选择。
+    // Android 使用 Vulkan 优先、OpenGL 回退；不能交给 Qt 的平台默认选择。
     if (vulkanUsable()) {
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Vulkan);
         RhineGraphics::setActiveBackend(QStringLiteral("vulkan"));
@@ -765,7 +724,7 @@ static void applyAntialiasingSetting() {
  */
 static void applyFrameGenerationSetting() {
 #ifndef Q_OS_DARWIN
-    // 插帧（帧生成）已从 Windows/Linux 设置界面下线：启动时恒按"关"下发，
+    // 插帧（帧生成）已从非 Apple 设置界面下线：启动时恒按"关"下发，
     // 显式 RHINE_FG=on 仍保留为排障对照（呈现层据此决定要不要接管窗口并插帧）。
     if (qEnvironmentVariableIsEmpty("RHINE_FG")) {
         qputenv("RHINE_FG", "off");
@@ -946,16 +905,10 @@ int main(int argc, char **argv) {
         qputenv("QT_PLUGIN_PATH", bundledPlugins.absolutePath().toUtf8());
     }
 #endif
-    // 组织名与程序名决定 QSettings 的落点。Linux 选显卡要在创建应用实例之前读
-    // panel/gpu-index，因此这三个静态设置必须提前落位（它们不依赖 QCoreApplication 实例）。
+    // 组织名与程序名决定 QSettings 的落点，必须在创建应用实例前设置。
     QCoreApplication::setOrganizationName(AppIdentity::Organization);
     QCoreApplication::setOrganizationDomain(AppIdentity::Id);
     QCoreApplication::setApplicationName(AppIdentity::Id);
-#if RHINE_LINUX_DESKTOP
-    // Linux 没有 QT_D3D_ADAPTER_INDEX 那样的单一入口，选择只能落成厂商环境变量，
-    // 所以同样要早于任何 QQuickWindow——RHI 在创建窗口时就定下了用哪块卡。
-    initializeLinuxGraphics();
-#endif
 #ifdef Q_OS_IOS
     // ProMotion 的 plist 只放开上限；Qt 的 DisplayLink 还要显式请求 80–120Hz。
     configureIOSDisplayLinkFrameRate();
@@ -1303,25 +1256,12 @@ int main(int argc, char **argv) {
         if (!startupPackages.isEmpty()) {
             attachArguments["pluginPackages"] = startupPackages;
         }
-#ifdef Q_OS_LINUX
-        // 带上本次已经解析出的后端：后台服务据此判断在跑的界面进程是否还符合当前配置。
-        attachArguments["backend"] = RhineGraphics::activeBackend();
-#endif
         const auto attached = playback->call("attach", attachArguments);
         if (!playback->error().isEmpty()) {
             qCritical().noquote() << playback->error();
             return 1;
         }
         if (attached["existing"].toBool()) {
-#ifdef Q_OS_LINUX
-            // 这两条分支都只让本进程退出；不打日志的话，"点了没有窗口"与启动失败无法区分。
-            if (attached["restarted"].toBool()) {
-                qInfo().noquote() << "图形后端已变更，后台服务正在按新配置重建界面进程。";
-            } else {
-                qInfo().noquote() << "已有界面进程在运行，本次启动只激活该窗口（后端"
-                                  << RhineGraphics::activeBackend() << "）。";
-            }
-#endif
             return 0;
         }
         QObject::connect(
@@ -1332,13 +1272,6 @@ int main(int argc, char **argv) {
         // 服务在界面连接断开时自行停止，退出流程里不再发送可能阻塞的同步命令。
         QObject::connect(playback.get(), &PlaybackConnection::quitRequested, &application,
                          &QCoreApplication::quit, Qt::QueuedConnection);
-#ifdef Q_OS_LINUX
-        // 图形后端切换后由服务要求重建界面。挂在 application 上而不是某个窗口对象上：
-        // 呈现层路径和直接 QML 路径都要能退出，只挂 PlaybackSessionWindow 会漏掉后者。
-        QObject::connect(
-            playback.get(), &PlaybackConnection::restartRequested, &application,
-            [] { QCoreApplication::quit(); }, Qt::QueuedConnection);
-#endif
     } else {
         for (const auto &path : startupPackages) {
             pluginFileOpenRequests.enqueue(QUrl::fromLocalFile(path.toString()));
@@ -1522,24 +1455,12 @@ int main(int argc, char **argv) {
             std::make_unique<DesktopLyricsController>(backend.get(), desktopLyricsSettings.get());
     }
 #endif
-#ifdef Q_OS_LINUX
-    // 插帧关闭时不接管呈现层（RHINE_FG_LAYER=on 可强制接管做对照）。
-    // 依据：呈现层在 fg=off 时只是每帧重渲重上屏，把两层离屏录制、合成与 present
-    // 全压在 GUI 线程上，反而挤掉引擎节拍（实测内容帧低约 35%）。
-    // 代价：切换插帧从此需要重启才生效。
-    const bool fgForced = qEnvironmentVariable("RHINE_FG_LAYER").compare("on", Qt::CaseInsensitive) == 0;
-    // 即使启动时超采样暂时屏蔽插帧，仍按请求准备呈现层，降回原生倍率时才能热恢复。
-    const bool interpolationWanted = fgForced || RhineFg::parseBool(qgetenv("RHINE_FG"), false);
-#endif
     const bool fgCandidate =
 #if defined(Q_OS_DARWIN)
         // macOS 的 MetalFX 补帧在普通 QQuickWindow 内完成。
         false;
 #else
         !test && !args.contains("--capture") && !fgLayerDisabled && hasNativeWindowSystem &&
-#ifdef Q_OS_LINUX
-        interpolationWanted &&
-#endif
         PresentationShell::supportsBackend(RhineGraphics::activeBackend());
 #endif
     // 排障：接管与否只看这一行。之前出现过"设了 RHINE_FG_LAYER=on 才接管"的怪现象，
