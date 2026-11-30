@@ -6,7 +6,7 @@
 
 - manifest/descriptor schemaVersion：`2`
 - 宿主当前插件 API `2.1`，继续支持 API `2.0`
-- 运行时：桌面 bundled Node；移动端 libnode 18
+- 运行时：Android 进程内 `libnode` 18
 - 插件入口：CommonJS 单文件 `plugin.cjs`（源码可以是 ESM，由构建器打包）
 
 ---
