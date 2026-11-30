@@ -108,7 +108,7 @@ struct AudioPlayer::AppleTransition {
 
 /**
  * 系统输出格式的后台探测线程。
- * Windows COM 与 CoreAudio HAL 调用最长可阻塞数百毫秒，不能占用音频泵线程；
+ * CoreAudio HAL 调用最长可阻塞数百毫秒，不能占用音频泵线程；
  * 工作线程只接收设备 id 与默认标记，绝不持有 QAudioDevice。
  * 请求与结果都只保留最新一份，探测跟不上时丢弃过期数据而不是排队。
  */

@@ -645,8 +645,7 @@ void audioBackend(AudioBackend backend) {
     if (!running) {
         return;
     }
-    static constexpr std::array names{"separate-process", "qt-multimedia", "qt-ffmpeg", "avplayer",
-                                      "windows-transition"};
+    static constexpr std::array names{"separate-process", "qt-multimedia", "qt-ffmpeg", "avplayer"};
     static auto current = names.size();
     const auto index = size_t(backend);
     if (index < names.size() && current != index) {
