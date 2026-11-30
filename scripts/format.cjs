@@ -93,14 +93,8 @@ async function main() {
             );
         } else if (file.endsWith('.qml')) {
             // 默认只调整排版，不排序导入和属性，保持 QML 初始化顺序。
-            const qtRoot =
-                process.env.QT_ROOT ||
-                (process.platform === 'darwin'
-                    ? path.join(require('node:os').homedir(), 'Qt/6.12.0/macos')
-                    : '');
-            const qmlformat =
-                process.env.QMLFORMAT ||
-                path.join(qtRoot, 'bin', 'qmlformat');
+            const qtRoot = process.env.QT_ROOT || '';
+            const qmlformat = process.env.QMLFORMAT || path.join(qtRoot, 'bin', 'qmlformat');
             formatted = run(qmlformat, ['--indent-width', '4', '--newline', 'unix', file]);
         } else if (file.endsWith('.py')) {
             formatted = run(python, ['-m', 'black', '--quiet', '--config', 'pyproject.toml', '-'], {
