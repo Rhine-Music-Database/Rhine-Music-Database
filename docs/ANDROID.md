@@ -29,7 +29,7 @@ tar xzf output/android-work/jdk/temurin21.tar.gz -C output/android-work/jdk/
 
 ### 1.2 从固定提交构建 Qt kit
 
-Qt 6.12 的 Android 预编译包没有公开下载，Qt 在线仓库的 Android 组件只到 6.6.3。仓库把用到的五个模块按 `v6.12.0` 标签记成 submodule，和 FFmpeg、dxc 一样用 pinned-commit 固定版本：
+Qt 6.12 的 Android 预编译包没有公开下载，Qt 在线仓库的 Android 组件只到 6.6.3。仓库把用到的五个模块按 `v6.12.0` 标签记成 submodule，并用 pinned-commit 固定版本：
 
 ```sh
 git submodule update --init --depth 1 third_party/qt
