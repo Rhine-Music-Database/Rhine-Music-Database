@@ -494,6 +494,8 @@ elseif(APPLE)
     message(FATAL_ERROR "macOS desktop Qt builds are no longer supported")
 elseif(UNIX)
     message(FATAL_ERROR "Linux desktop Qt builds are no longer supported")
+else()
+    message(FATAL_ERROR "Only Android Qt builds are supported")
 endif()
 if(ANDROID AND RHINE_FLUTTER_HOST_ONLY)
     # Qt 6.12 的 finalizer 在根目录执行，但 _qt_internal_expose_android_package_source_dir_to_ide
