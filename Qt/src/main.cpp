@@ -639,7 +639,7 @@ static void selectGraphicsBackend() {
             qInfo() << "Using saved graphics backend:" << saved;
             return;
         }
-        // 旧配置里可能还留着已移除的 d3d11；同样不能直接返回，否则会落回 D3D11。
+        // 无法识别的旧配置不能直接返回，否则会覆盖后续的平台默认选择。
         qWarning() << "Saved graphics backend" << saved << "is unavailable; using the default backend.";
     }
     // Android 使用 Vulkan 优先、OpenGL 回退；不能交给 Qt 的平台默认选择。
@@ -1476,8 +1476,8 @@ int main(int argc, char **argv) {
         // 然后什么都不发生——快捷键看着触发了，进程却不退。
         auto shell = std::make_unique<PresentationShell>(engine, *backend, RhineGraphics::activeBackend());
         // 退出顺序有讲究：先拆呈现层（VkSwapchainKHR / VkSurfaceKHR），再让事件循环退出。
-        // 反过来的话窗口先被关闭，驱动 WSI 会对已销毁的 wl_surface 做 roundtrip，
-        // 退出时 SIGABRT/SIGSEGV（实测两条都复现过）。Win32 的 HWND、X11 的 Window
+        // 反过来的话窗口先被关闭，驱动 WSI 会对已销毁的原生 surface 做 roundtrip，
+        // 退出时 SIGABRT/SIGSEGV（实测两条都复现过）。原生窗口句柄、X11 的 Window
         // 是同一类问题，所以这条顺序修在公共路径，不进平台分支。
         QObject::connect(&engine, &QQmlEngine::quit, shell.get(), &PresentationShell::requestQuit);
         if (shell->start() && shell->run() == 0) {
