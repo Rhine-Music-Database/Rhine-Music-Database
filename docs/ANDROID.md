@@ -100,13 +100,13 @@ npm run build:flutter:android -- --debug
 
 ### 1.4 CI
 
-Android 构建是 `.github/workflows/desktop.yml` 里一个独立的 `android` job，与其他平台完全隔离。它失败不会影响同一工作流里的桌面和 iOS 构建，反过来也一样。
+Android 构建由独立的 `.github/workflows/flutter.yaml` 承载，不再与其他平台共用工作流。
 
 - 与本机走同一套脚本：CI 只准备环境与缓存 Qt kit，出包调用 `npm run build:flutter:android`（`scripts/build-flutter-android.cjs`），没有第二套流程。
 - Qt kit 从五个 `third_party/qt` 子模块现场交叉编译。产物（`output/dependencies/qt-android` 与 `output/dependencies/openssl-android`）按「子模块提交 + 构建/补丁脚本内容 + NDK 与宿主 Qt 版本」做缓存键。缓存命中后几分钟出包，冷启动约两小时。
 - 构建期补丁（`scripts/qt-android-patches.cjs`）在 CI 里同样按内容锚点生效，子模块保持干净。
 - 产物默认用 `keytool` 现场生成的调试密钥签名，密钥不入库，所以每次运行的 APK 签名不同。要出可覆盖升级的发布包，在项目根放发布密钥即可，这两个文件不入库，CI 里不存在。
-- 上传的 artifact 名为 `RHINE-MUSIC-DATABASE-Android-arm64`。它暂不进入桌面更新源：`scripts/release-version.cjs` 的 `distributionPlatforms` 只列桌面三平台与 iOS。
+- 上传的 artifact 名为 `RMD-<versionCode>-android-arm64-v8a-unsigned`。发布列表 `scripts/release-version.cjs` 的 `distributionPlatforms` 当前为空。
 
 ### 1.5 签名
 
@@ -776,7 +776,7 @@ scripts/optimize-apk.py output/android-work/aligned.apk
 
 ### 5.5 CI 与本机的一致性
 
-`.github/workflows/desktop.yml` 的 `android` job 只跑 `npm run build:android`，不单独设置任何优化开关。所有档位由 `scripts/build-android.cjs` 一份默认值决定，这是两边一致的基础。
+`.github/workflows/flutter.yaml` 的 Android job 只跑 `npm run build:flutter:android`，不单独设置任何优化开关。所有档位由同一套 Android 构建脚本默认值决定，这是两边一致的基础。
 
 | 项                                         | 本机                            | CI                      | 结论                                        |
 | ------------------------------------------ | ------------------------------- | ----------------------- | ------------------------------------------- |
