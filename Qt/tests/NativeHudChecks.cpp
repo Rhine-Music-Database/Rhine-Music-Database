@@ -129,9 +129,6 @@ bool checkSettingsSchema() {
     audio.append("audio-output-policy");
 #endif
     audio.append("mv-auto");
-#ifdef Q_OS_WIN
-    audio.append("audio-exclusive");
-#endif
     audio.append("alternative");
     QStringList preferences{"theme", "text-scale", "archive-mask", "play-button-style"};
     if constexpr (PlatformFeatures::InterfaceSounds) {

@@ -32,11 +32,7 @@ inline constexpr bool InterfaceSounds = true;
 #else
 inline constexpr bool InterfaceSounds = false;
 #endif
-#ifdef Q_OS_WIN
-inline constexpr bool AutomaticTransition = true;
-#else
 inline constexpr bool AutomaticTransition = NativeAppleAudio;
-#endif
 #if !RHINE_MOBILE && (defined(Q_OS_WIN) || defined(Q_OS_LINUX) || defined(Q_OS_MACOS))
 inline constexpr bool MusicVideo = true;
 #else

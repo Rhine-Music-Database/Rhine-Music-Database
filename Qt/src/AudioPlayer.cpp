@@ -582,7 +582,7 @@ void AudioPlayer::followDefaultOutput(bool refresh, const AudioOutputFormat::Sys
 }
 /**
  * 把系统格式重读交给后台线程。
- * CoreAudio/WASAPI 不会在设备采样率变化时通知 Qt；主线程只拷贝设备 id 与探测函数，
+ * CoreAudio 不会在设备采样率变化时通知 Qt；主线程只拷贝设备 id 与探测函数，
  * 平台枚举本身不在这里执行。
  */
 void AudioPlayer::requestOutputFormatProbe() {
