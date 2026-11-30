@@ -1,18 +1,15 @@
-// 同一资源与构建流程；平台分支仅处理 Qt 部署和系统签名。
+// 同一资源与 Linux Qt 部署流程。
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
 const { createHash } = require('node:crypto');
-const { app: defaultAppPath, resourceDirectory } = require('./app-layout.cjs');
-const { buildVersion, packageIdentity, sentryEnvironment } = require('./release-version.cjs');
+const { buildVersion, packageIdentity } = require('./release-version.cjs');
 const { spawnSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
 process.chdir(root);
-const mac = process.platform === 'darwin';
 const linux = process.platform === 'linux';
-const sentryEnabled = mac && (process.env.RHINE_ENABLE_SENTRY || 'ON').toUpperCase() !== 'OFF';
-if (!mac && !linux) {
-    throw Error('Supported platforms: macOS and Linux');
+const resourcesOnly = process.argv[2] === '--resources-only';
+if (!linux && !resourcesOnly) {
+    throw Error('Supported platform: Linux');
 }
 const python = process.env.PYTHON || 'python3';
 const nodeName = 'node';
@@ -190,9 +187,7 @@ function prepareResources() {
     if (process.env.RHINE_ANDROID_BUILD === '1') {
         return;
     }
-    const binary =
-        process.env.RHINE_NODE_BINARY ||
-        (mac && process.arch === 'arm64' ? path.resolve('vendor/node-arm64/node') : process.execPath);
+    const binary = process.env.RHINE_NODE_BINARY || process.execPath;
     // 官方独立分发包把 LICENSE 放在 bin 的上一级；两种解压布局都要能识别。
     const license =
         process.env.RHINE_NODE_LICENSE ||
@@ -203,17 +198,6 @@ function prepareResources() {
         throw Error(
             'Provide RHINE_NODE_BINARY and its matching RHINE_NODE_LICENSE (official standalone distribution)',
         );
-    }
-    if (mac) {
-        const deps = spawnSync('otool', ['-L', binary], {
-            encoding: 'utf8',
-        });
-        if (
-            deps.status !== 0 ||
-            /\/opt\/|\/Users\/|@rpath/.test(deps.stdout.split('\n').slice(1).join('\n'))
-        ) {
-            throw Error('Node must be an official standalone distribution');
-        }
     }
     if (linux) {
         // 发行版自带的 node 链接了系统 ICU 与 absl，只有官方静态包能随 AppImage 分发。
@@ -263,15 +247,8 @@ function prepareResources() {
  * 验证 Qt kit 后串行配置和编译，返回部署所需的路径与构建类型。
  */
 function buildQt() {
-    if (mac) {
-        run(process.execPath, ['scripts/prepare-crash-tools.cjs']);
-    }
-    // Linux 的 Qt 通常由发行版装在 /usr，其余平台从 kit 目录读取。
-    const qtRoots = new Map([
-        [true, path.join(os.homedir(), 'Qt/6.12.0/macos')],
-        [false, linux ? '/usr' : ''],
-    ]);
-    const qt = process.env.QT_ROOT || qtRoots.get(mac);
+    // Linux 的 Qt 通常由发行版装在 /usr。
+    const qt = process.env.QT_ROOT || '/usr';
     if (!qt || !fs.existsSync(path.join(qt, 'lib/cmake/Qt6/Qt6Config.cmake'))) {
         throw Error('Set QT_ROOT to a Qt desktop kit with Shader Tools and private headers');
     }
@@ -290,56 +267,10 @@ function buildQt() {
         `-DRHINE_VERSION=${version.version}`,
         `-DRHINE_RELEASE_BUILD=${version.release ? 'ON' : 'OFF'}`,
     ];
-    if (mac) {
-        // CMake 生成符号时使用当前运行的 Node，避免依赖 PATH 里的系统安装。
-        configure.push(`-DRHINE_CRASH_NODE=${process.execPath}`);
-        configure.push(`-DRHINE_ENABLE_SENTRY=${sentryEnabled ? 'ON' : 'OFF'}`);
-        configure.push(`-DRHINE_SENTRY_ENVIRONMENT=${sentryEnvironment(version)}`);
-    }
     run('cmake', configure);
     run('cmake', ['--build', 'output/qt-build']);
-    if (mac) {
-        // 符号生成只在打包流程执行一次，避免每次增量链接都重跑 dsymutil/dump_syms。
-        run('cmake', ['--build', 'output/qt-build', '--target', 'RhineCrashSymbols']);
-    }
-    return {
-        qt,
-        config,
-    };
+    return { qt };
 }
-/**
- * 根据 Qt 插件实际依赖部署 FFmpeg 动态库，避免 Mac 发布包静默回落到原生后端。
- * 只复制当前 kit 中被引用的库，兼容不同 Qt 补丁版本使用的 FFmpeg 主版本。
- */
-function deployMacAudioLibraries(qt, app) {
-    const frameworks = path.join(app, 'Contents/Frameworks');
-    fs.mkdirSync(frameworks, { recursive: true });
-    const plugin = path.join(app, 'Contents/PlugIns/multimedia/libffmpegmediaplugin.dylib');
-    const pending = [plugin];
-    const deployed = new Set();
-    while (pending.length) {
-        const binary = pending.pop();
-        const result = spawnSync('otool', ['-L', binary], { encoding: 'utf8' });
-        if (result.status !== 0) {
-            throw new Error(`Cannot inspect multimedia dependency: ${binary}`);
-        }
-        const pattern =
-            /@(?:rpath|loader_path)\/(lib(?:avcodec|avformat|avutil|avfilter|avdevice|swresample|swscale)\.\d+(?:\.\d+)*\.dylib)/g;
-        for (const match of result.stdout.matchAll(pattern)) {
-            const name = match[1];
-            if (deployed.has(name)) {
-                continue;
-            }
-            const source = path.join(qt, 'lib', name);
-            fs.copyFileSync(source, path.join(frameworks, name));
-            deployed.add(name);
-            pending.push(source);
-        }
-    }
-    // 插件位于 Contents/PlugIns/multimedia；音频库位于 Contents/Frameworks。
-    run('install_name_tool', ['-add_rpath', '@loader_path/../../Frameworks', plugin]);
-}
-
 // AppImage 只随包分发 Qt 与音视频运行时；系统图形栈、glibc 与桌面服务留给发行版。
 const linuxExcludedLibraries = new Set([
     'ld-linux-x86-64.so.2',
@@ -1118,98 +1049,24 @@ function prepareLinuxAppDir(app) {
 /**
  * 组装独立应用并执行平台部署和签名，所有文件沿用原资源清单。
  */
-function deployApp(qt, config, existingBundle = '', withSentry = sentryEnabled) {
-    const app = path.resolve(existingBundle || defaultAppPath);
-    if (!existingBundle && fs.existsSync(app)) {
+function deployApp(qt) {
+    const { app: defaultAppPath, resourceDirectory } = require('./app-layout.cjs');
+    const app = path.resolve(defaultAppPath);
+    if (fs.existsSync(app)) {
         fs.renameSync(app, app + '.previous-' + Date.now());
     }
     const resources = path.join(app, resourceDirectory);
     // Linux 先备好自编的 FFmpeg，再进入依赖闭包，避免把发行版的编码器库收进来。
-    const ffmpegLibraries = linux ? prepareLinuxFFmpeg(qt) : new Map();
-    if (mac && !existingBundle) {
-        fs.cpSync('output/qt-build/RhineMusicDatabase.app', app, {
-            recursive: true,
-        });
-    } else if (linux) {
-        // AppImage 使用带前缀的 AppDir；程序与资源同目录，便于沿用现有资源查找顺序。
-        // 走安装规则而非直接复制构建产物，才能带上相对 $ORIGIN 的 RPATH。
-        run('cmake', ['--install', 'output/qt-build', '--prefix', path.join(app, 'usr')]);
-        fs.chmodSync(path.join(app, 'usr/bin/RhineMusicDatabase'), 0o755);
-    }
+    const ffmpegLibraries = prepareLinuxFFmpeg(qt);
+    // AppImage 使用带前缀的 AppDir；程序与资源同目录，便于沿用现有资源查找顺序。
+    // 走安装规则而非直接复制构建产物，才能带上相对 $ORIGIN 的 RPATH。
+    run('cmake', ['--install', 'output/qt-build', '--prefix', path.join(app, 'usr')]);
+    fs.chmodSync(path.join(app, 'usr/bin/RhineMusicDatabase'), 0o755);
 
     fs.mkdirSync(resources, { recursive: true });
-    if (process.platform === 'darwin') {
-        // 清理旧布局的生成 helper，避免同一个包同时包含两种应用身份。
-        fs.rmSync(path.join(app, 'Contents/MacOS/RhinePlaybackService'), { force: true });
-        if (!withSentry) {
-            fs.rmSync(path.join(app, 'Contents/MacOS/sentry-crash'), { force: true });
-            fs.rmSync(path.join(resources, 'Sentry-LICENSE'), { force: true });
-        }
-    }
-    if (mac) {
-        fs.mkdirSync('output/qt-icon', {
-            recursive: true,
-        });
-        run(path.join(app, 'Contents/MacOS/RhineMusicDatabase'), ['--make-icon', 'output/qt-icon'], {
-            QT_QPA_PLATFORM: 'offscreen',
-        });
-        run(python, ['scripts/package-icon.py', 'output/qt-icon', path.join(resources, 'AppIcon.icns')]);
-        for (const plugin of [
-            'platforms/libqcocoa.dylib',
-            'platforms/libqoffscreen.dylib',
-            'imageformats/libqjpeg.dylib',
-            'imageformats/libqgif.dylib',
-            'imageformats/libqico.dylib',
-            'tls/libqsecuretransportbackend.dylib',
-            'networkinformation/libqapplenetworkinformation.dylib',
-            'multimedia/libdarwinmediaplugin.dylib',
-            'multimedia/libffmpegmediaplugin.dylib',
-        ]) {
-            const dest = path.join(app, 'Contents/PlugIns', plugin);
-            fs.mkdirSync(path.dirname(dest), {
-                recursive: true,
-            });
-            fs.copyFileSync(path.join(qt, 'plugins', plugin), dest);
-        }
-        const sqliteDriver = path.join(qt, 'plugins/sqldrivers/libqsqlite.dylib');
-        if (fs.existsSync(sqliteDriver)) {
-            const destination = path.join(app, 'Contents/PlugIns/sqldrivers/libqsqlite.dylib');
-            fs.mkdirSync(path.dirname(destination), { recursive: true });
-            fs.copyFileSync(sqliteDriver, destination);
-        }
-        deployMacAudioLibraries(qt, app);
-        if (config === 'Debug') {
-            for (const plugin of ['local', 'server', 'preview', 'quickprofiler', 'quickeventreplay']) {
-                const dest = path.join(app, 'Contents/PlugIns/qmltooling', `libqmldbg_${plugin}.dylib`);
-                fs.mkdirSync(path.dirname(dest), {
-                    recursive: true,
-                });
-                fs.copyFileSync(path.join(qt, 'plugins/qmltooling', path.basename(dest)), dest);
-            }
-        }
-        run(path.join(qt, 'bin/macdeployqt'), [
-            app,
-            '-qmldir=' + path.join(root, 'Qt/qml'),
-            '-always-overwrite',
-            '-executable=' +
-                path.join(
-                    app,
-                    'Contents/Helpers/RhinePlaybackService.app/Contents/MacOS/RhinePlaybackService',
-                ),
-            '-no-plugins',
-            // 资源尚未装入，嵌套 helper 也未封装签名；部署完成后统一由下方签名流程处理。
-            '-no-codesign',
-        ]);
-        fs.writeFileSync(
-            path.join(resources, 'qt.conf'),
-            '[Paths]\nPrefix=.\nPlugins=PlugIns\nQmlImports=Resources/qml\n',
-        );
-    }
-    if (linux) {
-        prepareLinuxAppDir(app);
-        deployLinuxRuntime(qt, app, path.join(app, 'usr/bin/RhineMusicDatabase'), ffmpegLibraries);
-        reportLinuxBundle(app, ffmpegLibraries);
-    }
+    prepareLinuxAppDir(app);
+    deployLinuxRuntime(qt, app, path.join(app, 'usr/bin/RhineMusicDatabase'), ffmpegLibraries);
+    reportLinuxBundle(app, ffmpegLibraries);
     // 先部署 Qt，再装入大量 SDK 文件，避免部署工具逐个扫描非原生依赖。
     run(process.execPath, ['scripts/package-resources.cjs', resources]);
     fs.copyFileSync('LICENSE', path.join(resources, 'LICENSE'));
@@ -1237,57 +1094,14 @@ function deployApp(qt, config, existingBundle = '', withSentry = sentryEnabled) 
     fs.cpSync('licenses/Qt', path.join(resources, 'Qt-Licenses'), {
         recursive: true,
     });
-    // Linux 的 Qt 由发行版安装，许可文件位置不固定，沿用仓库内的清单。
-    const qtLicenses = linux ? '' : path.resolve(qt, '../../Licenses');
-    if (qtLicenses && fs.existsSync(qtLicenses)) {
-        fs.cpSync(qtLicenses, path.join(resources, 'Qt-Licenses'), {
-            recursive: true,
-        });
-    }
-    if (mac) {
-        run('codesign', ['--force', '--sign', '-', path.join(resources, 'MusicBridge/node')]);
-        if (withSentry) {
-            run('codesign', ['--force', '--sign', '-', path.join(app, 'Contents/MacOS/sentry-crash')]);
-        }
-        // 先封装 helper 的资源签名，再签外层应用，避免沿用链接器留下的裸可执行文件签名。
-        run('codesign', [
-            '--force',
-            '--sign',
-            '-',
-            path.join(app, 'Contents/Helpers/RhinePlaybackService.app'),
-        ]);
-        run('codesign', ['--force', '--deep', '--sign', '-', app]);
-        run('codesign', ['--verify', '--deep', '--strict', app]);
-    }
-    if (linux) {
-        const image = packageAppImage(app);
-        return image;
-    }
-    return app;
+    return packageAppImage(app);
 }
 prepareResources();
 if (process.argv[2] === '--resources-only') {
     console.log('Resources prepared');
 } else if (process.argv[2] === '--cmake-package') {
-    // Qt Creator 的链接产物原地打包，不再次启动 CMake 或覆盖其他构建目录。
-    const [, , , bundle, qt, config] = process.argv;
-    if (!mac || !bundle || !qt || !config) {
-        throw new Error('CMake packaging requires a macOS bundle, Qt kit and build configuration');
-    }
-    // 原地打包不会经过 buildQt，仍要生成与当前二进制匹配的采集器、解析器和符号。
-    let buildDirectory = path.dirname(path.resolve(bundle));
-    while (!fs.existsSync(path.join(buildDirectory, 'CMakeCache.txt'))) {
-        const parent = path.dirname(buildDirectory);
-        if (parent === buildDirectory) {
-            throw new Error('Cannot locate the CMake build directory for RhineCrashSymbols');
-        }
-        buildDirectory = parent;
-    }
-    run('cmake', ['--build', buildDirectory, '--target', 'RhineCrashSymbols']);
-    const cache = fs.readFileSync(path.join(buildDirectory, 'CMakeCache.txt'), 'utf8');
-    const withSentry = /^RHINE_ENABLE_SENTRY:BOOL=(?:ON|YES|TRUE|Y|1)\r?$/im.test(cache);
-    console.log(deployApp(qt, config, path.resolve(bundle), withSentry));
+    throw Error('Unsupported build option: --cmake-package');
 } else {
-    const { qt, config } = buildQt();
-    console.log(deployApp(qt, config));
+    const { qt } = buildQt();
+    console.log(deployApp(qt));
 }

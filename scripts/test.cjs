@@ -3,7 +3,6 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { app, resourceDirectory } = require('./app-layout.cjs');
 process.chdir(path.resolve(__dirname, '..'));
-const mac = process.platform === 'darwin';
 const resources = path.join(app, resourceDirectory);
 const bridgeRoot = path.join(resources, 'MusicBridge');
 const pluginRoot = path.join(bridgeRoot, 'local-plugins');
@@ -52,7 +51,7 @@ run(
               'output/qt-build',
               '--output-on-failure',
               '-R',
-              '^qt_(offline|storage_regression|playback_queue_regression|transition_analysis_regression|apple_transition_regression|global_shortcut_regression|mac_menu_bar_regression)$',
+              '^qt_(offline|storage_regression|playback_queue_regression|transition_analysis_regression|apple_transition_regression)$',
           ]
         : ['--test-dir', 'output/qt-build', '--output-on-failure'],
 );
@@ -69,9 +68,6 @@ if (fullPlugins) {
 }
 for (const script of bridgeTests) {
     run(process.execPath, [script, bridgeRoot]);
-}
-if (mac) {
-    run('codesign', ['--verify', '--deep', '--strict', app]);
 }
 run(python, ['scripts/audit-qt.py', app]);
 run(process.execPath, ['scripts/check-packaged-app.cjs', app]);

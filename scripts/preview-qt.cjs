@@ -4,15 +4,16 @@ const { spawn } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
 const root = path.resolve(__dirname, '..');
-const qt = process.env.QT_ROOT || path.join(require('node:os').homedir(), 'Qt/6.12.0/macos');
+const qt = process.env.QT_ROOT;
 if (!qt) {
     throw new Error('Set QT_ROOT to Qt 6.12+');
 }
-const executable =
-    process.env.RHINE_PREVIEW_EXECUTABLE ||
-    path.join(root, 'output/qt-build/RhineMusicDatabase.app/Contents/MacOS/RhineMusicDatabase');
+const executable = process.env.RHINE_PREVIEW_EXECUTABLE;
+if (!executable) {
+    throw new Error('Set RHINE_PREVIEW_EXECUTABLE to a built Qt executable');
+}
 if (!fs.existsSync(executable)) {
-    throw new Error('Run npm run build before preview');
+    throw new Error(`Qt executable not found: ${executable}`);
 }
 const server = spawn(path.join(qt, 'bin/QmlPreviewMcpServer'), [], {
     cwd: root,

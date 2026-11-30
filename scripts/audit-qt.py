@@ -3,54 +3,20 @@
 
 import json
 import os
-import plistlib
 import re
 import pathlib
 import subprocess
 import sys
 
 app = pathlib.Path(sys.argv[1]).resolve()
-# 根据产物类型选择静态审计规则，允许在构建主机检查另一平台的部署目录。
-mac = app.suffix.lower() == ".app"
 # AppDir 是 AppImage 的前缀目录布局，程序与运行时都按 usr/ 前缀存放。
 linux = (app / "usr/bin/RhineMusicDatabase").is_file()
-if mac:
-    resources = app / "Contents/Resources"
-    executable = app / "Contents/MacOS/RhineMusicDatabase"
-elif linux:
-    resources = app / "usr/bin/resources"
-    executable = app / "usr/bin/RhineMusicDatabase"
-else:
+if not linux:
     raise ValueError("Unsupported Qt application package layout")
+resources = app / "usr/bin/resources"
+executable = app / "usr/bin/RhineMusicDatabase"
 assert executable.is_file()
-if mac:
-    service_app = app / "Contents/Helpers/RhinePlaybackService.app"
-    service = service_app / "Contents/MacOS/RhinePlaybackService"
-    helper_info = plistlib.loads((service_app / "Contents/Info.plist").read_bytes())
-    main_info = plistlib.loads((app / "Contents/Info.plist").read_bytes())
-    assert helper_info.get("LSUIElement") is True, (
-        "Playback helper must be a Dock-hidden agent"
-    )
-    assert helper_info["CFBundleIdentifier"] != main_info["CFBundleIdentifier"], (
-        "Shared application identity"
-    )
-    plugin_type = "rhine.music.database.plugin-package"
-    assert any(
-        plugin_type in value.get("LSItemContentTypes", [])
-        for value in main_info.get("CFBundleDocumentTypes", [])
-    ), "Missing macOS plugin package document handler"
-    assert any(
-        value.get("UTTypeIdentifier") == plugin_type
-        and "rhineplugin" in value.get("UTTypeTagSpecification", {}).get("public.filename-extension", [])
-        for value in main_info.get("UTExportedTypeDeclarations", [])
-    ), "Missing macOS plugin package type declaration"
-    assert not (executable.parent / "RhinePlaybackService").exists(), (
-        "Obsolete unbundled helper"
-    )
-else:
-    service = executable.parent / (
-        "RhinePlaybackService.exe" if not linux else "RhinePlaybackService"
-    )
+service = executable.parent / "RhinePlaybackService"
 assert service.is_file(), "Missing independent playback service"
 for pattern in ("AudioRouteProbe*", "RhinePlatformRegression*", "RhineDesktopFixture*"):
     assert not list(app.rglob(pattern)), (
@@ -92,71 +58,7 @@ assert (
     and len(fixture["frame"]["projection"]) == 16
     and fixture["rays"]
 ), "Invalid offline scene fixture"
-if mac:
-    with (app / "Contents/Info.plist").open("rb") as file:
-        identity = plistlib.load(file)
-    assert identity["CFBundleIdentifier"] == "rhine.music.database", (
-        "Wrong system application identity"
-    )
-    assert identity["CFBundleExecutable"] == "RhineMusicDatabase"
-    libraries = subprocess.check_output(["otool", "-L", str(executable)], text=True)
-    assert "QtQuick" in libraries and "QtQml" in libraries
-    assert "QtWidgets" in libraries, "Missing desktop tray runtime dependency"
-    assert (app / "Contents/Frameworks/QtWidgets.framework/QtWidgets").is_file(), (
-        "Missing bundled desktop tray runtime"
-    )
-    service_libraries = subprocess.check_output(
-        ["otool", "-L", str(service)], text=True
-    )
-    assert "QtQuick" not in service_libraries and "QtQml" not in service_libraries, (
-        "Renderer linked into playback service"
-    )
-    assert not any(
-        "/Users/" in line or "/opt/homebrew/" in line
-        for line in service_libraries.splitlines()[1:]
-    ), "Undeployed playback dependency"
-    assert "libswift" not in libraries.lower(), "Swift runtime dependency found"
-    assert not any(p.suffix == ".swift" for p in app.rglob("*") if p.is_file())
-    assert not any(
-        p.name in {"node_modules", ".git", ".DS_Store"} for p in app.iterdir()
-    )
-    assert not any(
-        "/Users/" in line or "/opt/homebrew/" in line
-        for line in libraries.splitlines()[1:]
-    ), "Undeployed Qt dependency"
-    load_commands = subprocess.check_output(["otool", "-l", str(executable)], text=True)
-    search_paths = [
-        line.strip()
-        for line in load_commands.splitlines()
-        if line.strip().startswith("path ")
-    ]
-    assert not any(
-        "/Users/" in line or "/opt/homebrew/" in line for line in search_paths
-    ), "Local binary search path"
-    conf = (resources / "qt.conf").read_text(encoding="utf-8")
-    assert "/Users/" not in conf and "/opt/homebrew/" not in conf, (
-        "Local QML search path"
-    )
-    if (app / "Contents/Frameworks/QtSql.framework").exists():
-        assert (app / "Contents/PlugIns/sqldrivers/libqsqlite.dylib").is_file(), "Missing QSQLITE driver"
-    assert (app / "Contents/PlugIns/multimedia/libffmpegmediaplugin.dylib").is_file(), (
-        "Missing FFmpeg backend"
-    )
-    for library in ("avcodec", "avformat", "avutil", "swresample", "swscale"):
-        assert list((app / "Contents/Frameworks").glob(f"lib{library}.*.dylib")), (
-            f"Missing {library} runtime"
-        )
-    audio_libraries = list((app / "Contents/Frameworks").glob("lib*.dylib"))
-    for binary in list((app / "Contents/PlugIns").rglob("*.dylib")) + audio_libraries:
-        dependencies = subprocess.check_output(["otool", "-L", str(binary)], text=True)
-        assert not any(
-            "/Users/" in line
-            or "/Applications/Postgres.app/" in line
-            or "/opt/homebrew/" in line
-            for line in dependencies.splitlines()
-            if line.startswith("\t")
-        ), str(binary)
-elif linux:
+if linux:
     # 审计验证包内是否自洽，必须排除构建机注入的搜索路径：LD_LIBRARY_PATH
     # 的优先级高于 RUNPATH，CI 的 Qt 目录会盖过 $ORIGIN，把漏部署的库掩盖掉。
     # 只允许引用随包 Qt 与系统图形栈，不得回落到构建机安装前缀。
@@ -232,7 +134,7 @@ elif linux:
         "Unused Qt module entered the package"
     )
     # 音视频运行时必须随包提供：只装 Qt 的机器没有系统 FFmpeg，
-    # 缺库时要等到用户点播放才暴露。与 macOS 分支保持同一份清单。
+    # 缺库时要等到用户点播放才暴露。
     for library in ("avcodec", "avformat", "avutil", "swresample", "swscale"):
         assert list(bundled.glob(f"lib{library}.so.*")), (
             "Missing FFmpeg runtime: " + library

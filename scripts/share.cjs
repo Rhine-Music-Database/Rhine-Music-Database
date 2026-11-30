@@ -33,8 +33,4 @@ if (linux) {
     console.log(image);
     process.exit(0);
 }
-const name = `RhineMusicDatabase-${packageIdentity()}-macOS-arm64`;
-const archive = path.resolve(`output/${name}.zip`);
-run('codesign', ['--verify', '--deep', '--strict', app]);
-run('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', app, archive]);
-console.log(archive);
+throw Error('Only Linux distribution packaging is supported');
