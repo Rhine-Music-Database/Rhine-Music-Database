@@ -19,9 +19,6 @@
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
 class AppleAudioPlayer;
 using NativeTransitionPlayer = AppleAudioPlayer;
-#elif defined(Q_OS_WIN)
-class WindowsTransitionPlayer;
-using NativeTransitionPlayer = WindowsTransitionPlayer;
 #endif
 
 // 在线模式只接收锁定上游的播放链接；本地模式只接收文件 URL
@@ -42,7 +39,7 @@ class AudioPlayer {
     void setOutputPolicy(AudioOutputFormat::Policy policy);
     std::function<void(QJsonArray)> spectrumChanged;
     std::function<void(const QString &, const QJsonObject &)> diagnosticEvent;
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
     bool prepareAppleTransition(const QUrl &next, bool offline, bool alternative, const QString &provider);
     void cancelAppleTransition();
     std::function<void()> appleTransitionCommitted;
@@ -50,13 +47,6 @@ class AudioPlayer {
 
   private:
     friend class AudioPlayerRegression;
-#ifdef Q_OS_WIN
-    friend class WindowsTransitionPlayer;
-    bool allowWindowsTransitions = true;
-    QString windowsProvider;
-    bool windowsAlternative = false;
-    void stopWindowsDecoder();
-#endif
     class OutputFormatProbe;
     QMediaDevices devices;
     QAudioOutput output;
@@ -110,7 +100,6 @@ class AudioPlayer {
     QUrl pendingSource;
     int ended = 0;
     QString error;
-    static void normalizeOutputLayout(const QAudioDevice &device);
     void restorePlaybackPosition();
     void createPlayer();
     void followDefaultOutput(bool refresh = false,
@@ -125,7 +114,7 @@ class AudioPlayer {
     bool failureRecoverable = false;
     bool sourceEnded = false;
     void checkPlaybackHealth();
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
     bool useApplePlayback = true; // Qt 输出回归使用独立的测试路径。
     bool hasNativePlayback() const;
     QUrl appleSource;

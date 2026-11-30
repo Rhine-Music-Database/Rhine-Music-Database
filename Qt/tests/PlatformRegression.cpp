@@ -325,44 +325,6 @@ class AudioPlayerRegression {
         return ok;
     }
 
-    static bool layoutRegression() {
-#if defined(Q_OS_WIN) && QT_VERSION < QT_VERSION_CHECK(6, 9, 0)
-        bool ok = true;
-        for (const auto channels : {1, 2, 6, 8}) {
-            const auto device = testDevice<QAudioDevicePrivate>("test-invalid-layout");
-            auto *descriptor = const_cast<QAudioDevicePrivate *>(device.handle());
-            descriptor->preferredFormat.setChannelCount(channels);
-            descriptor->channelConfiguration = QAudioFormat::channelConfig(QAudioFormat::UnknownPosition);
-            AudioPlayer::normalizeOutputLayout(device);
-            ok &= check(device.handle() == descriptor, "Layout repair preserves concrete device identity");
-            ok &= check(device.channelConfiguration() ==
-                            QAudioFormat::defaultChannelConfigForChannelCount(channels),
-                        "Unknown positions use actual mix channels instead of maximum channels");
-            descriptor->preferredFormat.setChannelConfig(QAudioFormat::ChannelConfigStereo);
-            const auto corrected = device.channelConfiguration();
-            AudioPlayer::normalizeOutputLayout(device);
-            ok &=
-                check(device.channelConfiguration() == corrected, "Valid mono and surround layouts survive");
-        }
-        const auto device = testDevice<QAudioDevicePrivate>("test-mix-layout");
-        auto *descriptor = const_cast<QAudioDevicePrivate *>(device.handle());
-        const auto mix = QAudioFormat::channelConfig(QAudioFormat::FrontLeft, QAudioFormat::FrontRight,
-                                                     QAudioFormat::SideLeft, QAudioFormat::SideRight);
-        descriptor->preferredFormat.setChannelConfig(mix);
-        descriptor->channelConfiguration = QAudioFormat::ChannelConfig(
-            quint32(QAudioFormat::ChannelConfigStereo) | (1u << QAudioFormat::UnknownPosition));
-        AudioPlayer::normalizeOutputLayout(device);
-        ok &= check(device.channelConfiguration() == mix,
-                    "Mixed unknown positions use exact WASAPI mix layout");
-        descriptor->channelConfiguration = QAudioFormat::ChannelConfigUnknown;
-        AudioPlayer::normalizeOutputLayout(device);
-        ok &= check(device.channelConfiguration() == mix, "Missing layout uses exact WASAPI mix layout");
-        return ok;
-#else
-        return true;
-#endif
-    }
-
     // 系统格式探测必须离开音频泵线程：只有设备 id 跨线程，结果回到主线程后才决定重建。
     static bool outputFormatProbeRegression() {
         std::atomic<int> probeCalls{0};
@@ -428,70 +390,6 @@ class AudioPlayerRegression {
         return ok;
     }
 
-    static bool nativePlaybackRegression() {
-#ifdef Q_OS_WIN
-        if (QMediaDevices::defaultAudioOutput().isNull()) {
-            qInfo() << "SKIP: native playback requires a physical audio endpoint";
-            return true;
-        }
-        QTemporaryDir directory;
-        const auto path = directory.filePath("native-playback.wav");
-        QFile file(path);
-        if (!file.open(QIODevice::WriteOnly)) {
-            return false;
-        }
-        constexpr quint32 bytes = 48000 * 4 * 2;
-        QDataStream wav(&file);
-        wav.setByteOrder(QDataStream::LittleEndian);
-        wav.writeRawData("RIFF", 4);
-        wav << quint32(36 + bytes);
-        wav.writeRawData("WAVEfmt ", 8);
-        wav << quint32(16) << quint16(1) << quint16(2) << quint32(48000) << quint32(192000) << quint16(4)
-            << quint16(16);
-        wav.writeRawData("data", 4);
-        wav << bytes;
-        wav.writeRawData(QByteArray(bytes, '\0').constData(), bytes);
-        file.close();
-        AudioPlayer audio;
-        audio.control("volume", 0);
-        audio.enableDiagnostics(true);
-        auto wait = [](const auto &condition) {
-            QElapsedTimer clock;
-            clock.start();
-            while (!condition() && clock.elapsed() < 5000) {
-                QCoreApplication::processEvents();
-                QThread::msleep(2);
-            }
-            return condition();
-        };
-        bool ok = check(audio.load(QUrl::fromLocalFile(path).toString(), true),
-                        "Local source loads into the native playback pipeline");
-        ok &= check(wait([&] { return audio.pcm.active() && audio.pcm.position() > 0; }),
-                    "QMediaPlayer decoded PCM reaches WASAPI");
-        if (!audio.pcm.active()) {
-            return false;
-        }
-        const auto before = audio.pcm.position();
-        QThread::msleep(180);
-        ok &= check(audio.pcm.position() > before, "Decoded PCM delivery survives a blocked GUI thread");
-        ok &= check(audio.pcm.snapshot()["outputUnderruns"].toInt() == 0,
-                    "A blocked GUI does not insert silence into the native stream");
-        audio.control("pause");
-        QThread::msleep(40);
-        const auto paused = audio.pcm.position();
-        QThread::msleep(80);
-        ok &= check(audio.pcm.position() == paused, "Pause stops native PCM consumption");
-        audio.control("seek", 1000);
-        audio.control("resume");
-        ok &= check(wait([&] { return audio.ended > 0 || !audio.error.isEmpty(); }) && audio.error.isEmpty(),
-                    "Seek and resume drain the native tail before end-of-media");
-        audio.control("stop");
-        ok &= check(!audio.pcm.active(), "Stop releases the WASAPI endpoint");
-        return ok;
-#else
-        return true;
-#endif
-    }
     static bool run() {
         AudioPlayer audio;
 #ifdef Q_OS_MACOS
@@ -588,8 +486,7 @@ int main(int argc, char **argv) {
     const bool sentryPlugin = sentryPluginTelemetryRegression();
     const bool audio =
         AudioPlayerRegression::diagnosticRegression() && AudioPlayerRegression::run() &&
-        AudioPlayerRegression::layoutRegression() && AudioPlayerRegression::outputFormatProbeRegression() &&
-        AudioPlayerRegression::sourceRegression() && AudioPlayerRegression::nativePlaybackRegression();
+        AudioPlayerRegression::outputFormatProbeRegression() && AudioPlayerRegression::sourceRegression();
     const bool passed = storage && metrics && sentryFailure && sentryRender && sentryPlugin && audio;
     qInfo() << "Portable storage, process metrics, playback/render/plugin telemetry and default audio "
                "output regressions:"
