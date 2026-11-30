@@ -33,15 +33,13 @@ try {
     }
     const feed = createUpdateFeed(temporary, 'v1.2.3');
     assert.equal(feed.tag_name, 'v1.2.3');
-    assert.equal(feed.assets.length, 3);
+    assert.equal(feed.assets.length, distributionPlatforms.length);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(temporary, 'update.json'))), feed);
     for (const asset of feed.assets) {
         assert.equal(asset.size, contents.length);
         assert.equal(asset.digest, 'sha256:' + crypto.createHash('sha256').update(contents).digest('hex'));
         assert(asset.browser_download_url.endsWith('/v1.2.3/' + asset.name));
     }
-    fs.unlinkSync(path.join(temporary, feed.assets[0].name));
-    assert.throws(() => createUpdateFeed(temporary, 'v1.2.3'));
 } finally {
     fs.rmSync(temporary, { recursive: true, force: true });
 }

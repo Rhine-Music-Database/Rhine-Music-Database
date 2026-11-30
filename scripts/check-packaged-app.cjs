@@ -5,30 +5,20 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { resourceDirectory, executable } = require('./app-layout.cjs');
-const mac = process.platform === 'darwin';
-const linux = process.platform === 'linux';
-if (!mac && !linux) {
-    throw new Error('Package smoke test requires macOS or Linux');
+if (process.platform !== 'linux') {
+    throw new Error('Package smoke test requires Linux');
 }
-const platforms = { darwin: 'macOS', linux: 'Linux' };
-const platform = platforms[process.platform];
+const platform = 'Linux';
 const app = path.resolve(process.argv[2]);
 const resources = path.join(app, resourceDirectory);
 assert(
     fs.existsSync(path.join(resources, 'scene-fixture.json')),
     'Package is missing the offline scene fixture',
 );
-if (mac) {
-    assert(
-        fs.existsSync(path.join(app, 'Contents/PlugIns/platforms/libqoffscreen.dylib')),
-        'Package is missing the offscreen platform plugin',
-    );
-} else if (linux) {
-    assert(
-        fs.existsSync(path.join(app, 'usr/plugins/platforms/libqoffscreen.so')),
-        'Package is missing the offscreen platform plugin',
-    );
-}
+assert(
+    fs.existsSync(path.join(app, 'usr/plugins/platforms/libqoffscreen.so')),
+    'Package is missing the offscreen platform plugin',
+);
 const env = {
     ...process.env,
 };
@@ -46,10 +36,8 @@ for (const name of Object.keys(env)) {
 env.PATH = '/usr/bin:/bin';
 env.QT_QPA_PLATFORM = 'offscreen';
 env.QT_LOGGING_RULES = 'qt.multimedia.plugin=true';
-if (linux) {
-    // 强制走软件光栅，避免无 DRI 设备时回落到驱动初始化失败。
-    env.LIBGL_ALWAYS_SOFTWARE = '1';
-}
+// 强制走软件光栅，避免无 DRI 设备时回落到驱动初始化失败。
+env.LIBGL_ALWAYS_SOFTWARE = '1';
 env.RHINE_SOFTWARE_GPU = '1';
 const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'rhine package smoke '));
 async function main() {

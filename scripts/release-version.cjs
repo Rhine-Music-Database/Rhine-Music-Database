@@ -2,11 +2,8 @@ const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 
 // 发布标识
-const distributionPlatforms = [
-    'macOS-arm64.zip',
-    'Linux-x86_64.AppImage',
-    'ios-unsigned.ipa',
-];
+// 桌面 Qt 已无自更新入口；Android 由商店或侧载更新，不进入此发布列表。
+const distributionPlatforms = [];
 
 /** 发布 tag 在编译前确定；普通构建明确标记为开发版，避免缓存上次的发布身份。 */
 function buildVersion(value = process.env.RHINE_VERSION) {

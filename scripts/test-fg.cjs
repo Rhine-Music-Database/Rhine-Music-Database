@@ -37,14 +37,14 @@ function skip(reason) {
 if (process.env.RHINE_FG_SMOKE === 'off') {
     skip('RHINE_FG_SMOKE=off');
 }
-if (process.platform !== 'linux' && process.platform !== 'darwin') {
+if (process.platform !== 'linux') {
     skip(`不支持的平台 ${process.platform}`);
 }
 if (!fs.existsSync(executable)) {
     skip(`还没构建：找不到 ${executable}`);
 }
 // 没有显示服务就没人 present，交换链根本建立不起来。
-if (process.platform === 'linux' && !process.env.WAYLAND_DISPLAY && !process.env.DISPLAY) {
+if (!process.env.WAYLAND_DISPLAY && !process.env.DISPLAY) {
     skip('没有 WAYLAND_DISPLAY / DISPLAY');
 }
 // 驱动层面先探一次：vulkaninfo 不存在或枚举不到设备就直接跳过，
