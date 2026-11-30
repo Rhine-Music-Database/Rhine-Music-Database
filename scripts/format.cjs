@@ -16,7 +16,6 @@ const configuration = new Set([
     'CMakeLists.txt',
     'build.sh',
     'share.sh',
-    'Qt/Info.plist.in',
     'Qt/BuildIdentity.h.in',
     '.editorconfig',
     '.clang-format',

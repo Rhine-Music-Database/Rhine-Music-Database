@@ -59,9 +59,6 @@ find_package(
                Concurrent
                ShaderTools
                Multimedia)
-if(APPLE AND NOT IOS)
-    find_package(Qt6 6.12 REQUIRED COMPONENTS Widgets)
-endif()
 if(NOT TARGET Qt6::GuiPrivate)
     find_package(Qt6GuiPrivate REQUIRED)
 endif()
@@ -344,10 +341,6 @@ if(NOT RHINE_MOBILE_PLATFORM)
     set(RHINE_SYSTEM_CORE RhinePlaybackCore)
 endif()
 add_library(RhineCore STATIC ${RHINE_CORE_SOURCES})
-if(APPLE AND NOT IOS)
-    target_sources(RhineCore PRIVATE Qt/src/MacMenuBar.cpp Qt/src/MacMenuBar.h
-                                     Qt/src/MacMenuBarSettings.h Qt/src/NativeHudMenuBarLyrics.cpp)
-endif()
 target_include_directories(
     RhineCore
     PUBLIC Qt/src
@@ -586,11 +579,6 @@ target_link_libraries(
 if(NOT RHINE_MOBILE_PLATFORM)
     target_sources(RhineMusicDatabase PRIVATE Qt/tests/PlaybackServiceChecks.cpp
                                               Qt/tests/WindowTransitionChecks.cpp)
-    if(APPLE AND NOT IOS)
-        find_package(Qt6 6.12 REQUIRED COMPONENTS Widgets)
-        target_sources(RhineMusicDatabase PRIVATE Qt/src/DesktopTray.cpp Qt/src/DesktopTray.h)
-        target_link_libraries(RhineMusicDatabase PRIVATE Qt6::Widgets)
-    endif()
     # 后台可执行文件不链接 Qt Quick、QML 或任何渲染资源。
     qt_add_executable(
         RhinePlaybackService
@@ -601,26 +589,6 @@ if(NOT RHINE_MOBILE_PLATFORM)
         Qt/src/InterfaceSession.h)
     target_link_libraries(RhinePlaybackService PRIVATE RhinePlaybackCore)
     target_include_directories(RhinePlaybackService PRIVATE Qt/src)
-    if(APPLE)
-        target_sources(
-            RhineMusicDatabase
-            PRIVATE Qt/src/DesktopLyricsView.cpp
-                    Qt/src/DesktopLyricsView.h
-                    Qt/src/DesktopLyricsWindow.cpp
-                    Qt/src/DesktopLyricsWindow.h
-                    Qt/src/DesktopLyricsSettings.cpp
-                    Qt/src/DesktopLyricsSettings.h
-                    Qt/src/DesktopLyricsController.cpp
-                    Qt/src/DesktopLyricsController.h)
-    endif()
-    if(APPLE)
-        target_sources(RhineMusicDatabase PRIVATE Qt/src/InterfaceWindowMac.mm
-                                                  Qt/src/DesktopLyricsWindowMac.mm)
-        target_sources(RhinePlaybackService PRIVATE Qt/src/MacSpatialAudioProbe.mm)
-        target_compile_options(RhinePlaybackService PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
-        target_link_libraries(RhinePlaybackService PRIVATE "-framework AppKit" "-framework AVFoundation"
-                                                           "-framework CoreMedia")
-    endif()
     qt_add_resources(
         RhinePlaybackService
         "service_icons"
@@ -630,21 +598,11 @@ if(NOT RHINE_MOBILE_PLATFORM)
         "Assets/icons"
         FILES
         Assets/icons/icon-256.png)
-    if(APPLE)
-        # helper 跟随主包一起签名和部署；主目标的打包钩子执行前必须已完成构建。
-        set_target_properties(
-            RhinePlaybackService
-            PROPERTIES MACOSX_BUNDLE TRUE
-                       MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Qt/PlaybackServiceInfo.plist.in"
-                       RUNTIME_OUTPUT_DIRECTORY "$<TARGET_FILE_DIR:RhineMusicDatabase>/../Helpers")
-    elseif(UNIX)
+    if(UNIX)
         set_target_properties(RhinePlaybackService PROPERTIES INSTALL_RPATH "\$ORIGIN/../lib")
         install(TARGETS RhinePlaybackService RUNTIME DESTINATION bin)
     endif()
     add_dependencies(RhineMusicDatabase RhinePlaybackService)
-    if(APPLE)
-        include(cmake/SentryTelemetry.cmake)
-    endif()
 endif()
 if(APPLE)
     target_sources(
@@ -653,9 +611,6 @@ if(APPLE)
                 Qt/src/render/MetalRenderDiagnostics.mm Qt/src/render/MetalRenderDiagnostics.h
                 Qt/src/render/MetalTemporalResolve.cpp Qt/src/render/MetalTemporalResolve.h
                 Qt/src/render/FrameGenerator.h Qt/src/render/SceneResources.h)
-    if(NOT IOS)
-        target_sources(RhineMusicDatabase PRIVATE Qt/src/MacMenuBar.mm)
-    endif()
     target_link_libraries(RhineMusicDatabase PRIVATE "-framework Metal")
     if(NOT IOS)
         find_library(RHINE_METALFX_FRAMEWORK MetalFX)
@@ -684,11 +639,6 @@ if(APPLE)
                 "-framework AVFAudio")
     target_compile_options(RhineApplePlayback PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
     set_target_properties(RhineApplePlayback PROPERTIES XCODE_ATTRIBUTE_CLANG_ENABLE_OBJC_ARC YES)
-    if(NOT IOS)
-        target_sources(RhineCore PRIVATE Qt/src/GlobalShortcutsMac.mm)
-        target_link_libraries(RhineCore PRIVATE "-framework Carbon")
-        target_link_libraries(RhineApplePlayback PRIVATE "-framework CoreAudio")
-    endif()
     target_link_libraries(${RHINE_SYSTEM_CORE} PRIVATE RhineApplePlayback)
 endif()
 if(IOS)
@@ -707,15 +657,7 @@ elseif(ANDROID)
     # 段错误诊断链的 logd 通道：liblog 的写路径无内存分配，崩溃处理器内可用。
     target_link_libraries(RhineMusicDatabase PRIVATE log)
 elseif(APPLE)
-    target_sources(${RHINE_SYSTEM_CORE} PRIVATE Qt/src/Platform.mm)
-    target_link_libraries(${RHINE_SYSTEM_CORE} PRIVATE "-framework Security" "-framework AppKit"
-                                                       "-framework MediaPlayer")
-    target_compile_options(${RHINE_SYSTEM_CORE} PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
-    set_target_properties(
-        RhineMusicDatabase
-        PROPERTIES MACOSX_BUNDLE_GUI_IDENTIFIER ${RHINE_APPLICATION_ID}
-                   MACOSX_BUNDLE_BUNDLE_NAME "RHINE MUSIC DATABASE"
-                   MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Qt/Info.plist.in")
+    message(FATAL_ERROR "macOS desktop Qt builds are no longer supported")
 elseif(UNIX)
     # Linux 复用同一份原生场景实现；凭据、协议交付和媒体集成由本平台文件补齐。
     target_sources(${RHINE_SYSTEM_CORE} PRIVATE Qt/src/PlatformLinux.cpp)
@@ -727,40 +669,6 @@ elseif(UNIX)
     # 安装后的程序按 AppImage 前缀查找同级 Qt 运行时；构建树仍用 CMake 生成的 kit 路径， 否则 CI 中装在独立目录的 Qt 会在运行测试时找不到。
     set_target_properties(RhineMusicDatabase PROPERTIES INSTALL_RPATH "\$ORIGIN/../lib")
     install(TARGETS RhineMusicDatabase RUNTIME DESTINATION bin)
-else()
-    message(FATAL_ERROR "Supported desktop platforms are macOS and Linux")
-endif()
-# Qt Creator 的普通构建也交付完整应用，不能依赖运行目录里的 output/resources。
-option(RHINE_PACKAGE_APP "Package resources and Qt libraries after a macOS CMake build" ON)
-if(APPLE
-   AND NOT IOS
-   AND RHINE_PACKAGE_APP)
-    find_program(RHINE_NPM_EXECUTABLE NAMES npm REQUIRED)
-    get_filename_component(RHINE_QT_KIT "${Qt6_DIR}/../../.." ABSOLUTE)
-    # 脚本、字体和场景数据改变时重新链接，确保 POST_BUILD 重新生成部署资源。
-    file(
-        GLOB_RECURSE
-        RHINE_RESOURCE_INPUTS
-        CONFIGURE_DEPENDS
-        "${CMAKE_CURRENT_SOURCE_DIR}/Resources/*"
-        "${CMAKE_CURRENT_SOURCE_DIR}/MusicBridge/client/*"
-        "${CMAKE_CURRENT_SOURCE_DIR}/Assets/*"
-        "${CMAKE_CURRENT_SOURCE_DIR}/scripts/*")
-    list(APPEND RHINE_RESOURCE_INPUTS "${CMAKE_CURRENT_SOURCE_DIR}/package.json"
-         "${CMAKE_CURRENT_SOURCE_DIR}/MusicBridge/worker.cjs"
-         "${CMAKE_CURRENT_SOURCE_DIR}/MusicBridge/package-lock.json")
-    set_property(
-        TARGET RhineMusicDatabase
-        APPEND
-        PROPERTY LINK_DEPENDS ${RHINE_RESOURCE_INPUTS})
-    add_custom_command(
-        TARGET RhineMusicDatabase
-        POST_BUILD
-        COMMAND "${RHINE_NPM_EXECUTABLE}" run package:cmake -- "$<TARGET_BUNDLE_DIR:RhineMusicDatabase>"
-                "${RHINE_QT_KIT}" "$<CONFIG>"
-        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        COMMENT "Packaging standalone music panel resources and Qt runtime"
-        VERBATIM)
 endif()
 if(ANDROID AND RHINE_FLUTTER_HOST_ONLY)
     # Qt 6.12 的 finalizer 在根目录执行，但 _qt_internal_expose_android_package_source_dir_to_ide
@@ -840,11 +748,6 @@ if(APPLE)
     target_include_directories(RhineSceneTransformHistoryRegression PRIVATE Qt/src)
     target_link_libraries(RhineSceneTransformHistoryRegression PRIVATE Qt6::Core Qt6::Gui)
     add_test(NAME qt_scene_transform_history_regression COMMAND RhineSceneTransformHistoryRegression)
-
-    qt_add_executable(RhineMacMenuBarRegression Qt/tests/MacMenuBarChecks.cpp Qt/src/MacMenuBar.cpp)
-    target_include_directories(RhineMacMenuBarRegression PRIVATE Qt/src)
-    target_link_libraries(RhineMacMenuBarRegression PRIVATE Qt6::Core)
-    add_test(NAME qt_mac_menu_bar_regression COMMAND RhineMacMenuBarRegression)
 endif()
 
 # 快速滚动的冷纹理准入（B01）与封面需求账本（B03）是 header-only 纯逻辑，不碰 QRhi/窗口： 边界差 1ms、逻辑取消提前归还名额都不会崩，只会让界面变慢或并发慢慢失控，只能靠用例拦。
@@ -910,11 +813,6 @@ target_include_directories(RhineAudioStreamRegression PRIVATE Qt/src)
 target_link_libraries(RhineAudioStreamRegression PRIVATE RhineAudioOutput Qt6::Core Qt6::Multimedia
                                                          Qt6::Network)
 add_test(NAME qt_audio_stream_regression COMMAND RhineAudioStreamRegression)
-if(APPLE AND NOT IOS)
-    qt_add_executable(RhineGlobalShortcutRegression Qt/tests/GlobalShortcutChecks.cpp)
-    target_link_libraries(RhineGlobalShortcutRegression PRIVATE RhineCore)
-    add_test(NAME qt_global_shortcut_regression COMMAND RhineGlobalShortcutRegression)
-endif()
 qt_add_executable(RhineTransitionAnalysisRegression Qt/tests/AudioTransitionAnalysisChecks.cpp)
 target_include_directories(RhineTransitionAnalysisRegression PRIVATE Qt/src)
 target_link_libraries(RhineTransitionAnalysisRegression PRIVATE Qt6::Core)
