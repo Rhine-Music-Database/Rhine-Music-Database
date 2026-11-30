@@ -44,7 +44,7 @@ const sourceDirectories = new Set([
     'generated',
     'licenses',
     'scripts',
-    // glslang、FFmpeg 与 Qt 以 submodule 记录。
+    // glslang 与 Qt 以 submodule 记录。
     'third_party',
     'vendor',
 ]);
