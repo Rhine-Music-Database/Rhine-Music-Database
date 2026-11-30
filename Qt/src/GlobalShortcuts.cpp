@@ -9,7 +9,7 @@
 #include <QScopedValueRollback>
 #include <QTimer>
 
-#if !defined(Q_OS_WIN) && !defined(Q_OS_MACOS)
+#if !defined(Q_OS_MACOS)
 std::unique_ptr<GlobalShortcutBackend> createGlobalShortcutBackend(std::function<void(int)>) {
     return {};
 }
