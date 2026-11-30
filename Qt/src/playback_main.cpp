@@ -19,12 +19,6 @@ int runMacSpatialAudioProbe(const QString &filePath);
 
 /** 后台入口仅初始化音频与本地 IPC，禁止在此创建窗口、托盘或渲染引擎。 */
 int main(int argc, char **argv) {
-#ifdef Q_OS_WIN
-    const auto storageError = AppStorage::initializePortable(AppStorage::executableDirectory());
-    if (!storageError.isEmpty()) {
-        return 1;
-    }
-#endif
     if (qEnvironmentVariableIsEmpty("QT_MEDIA_BACKEND")) {
         qputenv("QT_MEDIA_BACKEND", "ffmpeg");
     }

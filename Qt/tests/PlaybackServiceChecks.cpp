@@ -87,9 +87,7 @@ bool runPlaybackServiceChecks(const QString &sourceResources, const QString &exe
     auto endpoint =
         "rhine-playback-" +
         QString::fromLatin1(QCryptographicHash::hash(scope, QCryptographicHash::Sha256).toHex().left(24));
-#ifndef Q_OS_WIN
     endpoint.prepend("/tmp/");
-#endif
     QProcess service;
     service.setProcessChannelMode(QProcess::MergedChannels);
     service.start(executable, {"--resources", resources, "--gui", gui, "--offline-test", directory.path()});
