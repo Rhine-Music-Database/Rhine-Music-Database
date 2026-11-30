@@ -8,15 +8,14 @@ const { buildVersion, packageIdentity, sentryEnvironment } = require('./release-
 const { spawnSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
 process.chdir(root);
-const win = process.platform === 'win32';
 const mac = process.platform === 'darwin';
 const linux = process.platform === 'linux';
-const sentryEnabled = (win || mac) && (process.env.RHINE_ENABLE_SENTRY || 'ON').toUpperCase() !== 'OFF';
-if (!win && !mac && !linux) {
-    throw Error('Supported platforms: macOS, Linux and Windows');
+const sentryEnabled = mac && (process.env.RHINE_ENABLE_SENTRY || 'ON').toUpperCase() !== 'OFF';
+if (!mac && !linux) {
+    throw Error('Supported platforms: macOS and Linux');
 }
-const python = process.env.PYTHON || (win ? 'python' : 'python3');
-const nodeName = win ? 'node.exe' : 'node';
+const python = process.env.PYTHON || 'python3';
+const nodeName = 'node';
 // core-only 产物不打包任何第三方平台插件，干净安装默认不带插件；需要时显式 --plugins=full。
 const flavor = process.argv.slice(2).find((value) => value.startsWith('--plugins=')) || '--plugins=core';
 const flavorValue = flavor.slice('--plugins='.length);
@@ -264,7 +263,7 @@ function prepareResources() {
  * 验证 Qt kit 后串行配置和编译，返回部署所需的路径与构建类型。
  */
 function buildQt() {
-    if (win || mac) {
+    if (mac) {
         run(process.execPath, ['scripts/prepare-crash-tools.cjs']);
     }
     // Linux 的 Qt 通常由发行版装在 /usr，其余平台从 kit 目录读取。
@@ -291,7 +290,7 @@ function buildQt() {
         `-DRHINE_VERSION=${version.version}`,
         `-DRHINE_RELEASE_BUILD=${version.release ? 'ON' : 'OFF'}`,
     ];
-    if (win || mac) {
+    if (mac) {
         // CMake 生成符号时使用当前运行的 Node，避免依赖 PATH 里的系统安装。
         configure.push(`-DRHINE_CRASH_NODE=${process.execPath}`);
         configure.push(`-DRHINE_ENABLE_SENTRY=${sentryEnabled ? 'ON' : 'OFF'}`);
@@ -299,7 +298,7 @@ function buildQt() {
     }
     run('cmake', configure);
     run('cmake', ['--build', 'output/qt-build']);
-    if (win || mac) {
+    if (mac) {
         // 符号生成只在打包流程执行一次，避免每次增量链接都重跑 dsymutil/dump_syms。
         run('cmake', ['--build', 'output/qt-build', '--target', 'RhineCrashSymbols']);
     }
@@ -308,45 +307,6 @@ function buildQt() {
         config,
     };
 }
-/**
- * MSVC 运行库部署
- * 仅从当前开发环境的可分发目录取 DLL；缺少运行库时禁止生成不完整的发布包。
- */
-function deployWindowsRuntime(app, config) {
-    let redist = process.env.VCToolsRedistDir;
-    if (!redist) {
-        const base = path.join(process.env.VCINSTALLDIR || '', 'Redist/MSVC');
-        if (!fs.existsSync(base)) {
-            throw new Error('MSVC redist directory missing; build in a Visual Studio developer shell');
-        }
-        const versions = fs.readdirSync(base).filter((name) => /^\d+\.\d+\.\d+$/.test(name));
-        versions.sort((first, second) => second.localeCompare(first, undefined, { numeric: true }));
-        if (!versions.length) {
-            throw new Error('MSVC redistributable runtime missing');
-        }
-        redist = path.join(base, versions[0]);
-    }
-    const debug = config === 'Debug';
-    const architecture = path.join(redist, ...(debug ? ['debug_nonredist', 'x64'] : ['x64']));
-    const directory = fs
-        .readdirSync(architecture)
-        .find((name) => (debug ? /^Microsoft\.VC\d+\.DebugCRT$/ : /^Microsoft\.VC\d+\.CRT$/).test(name));
-    if (!directory) {
-        throw new Error('MSVC x64 runtime DLL directory missing');
-    }
-    const runtime = path.join(architecture, directory);
-    const libraries = fs.readdirSync(runtime).filter((name) => name.toLowerCase().endsWith('.dll'));
-    const suffix = debug ? 'd.dll' : '.dll';
-    for (const name of ['msvcp140' + suffix, 'vcruntime140' + suffix, 'vcruntime140_1' + suffix]) {
-        if (!libraries.includes(name)) {
-            throw new Error(`MSVC runtime library missing: ${name}`);
-        }
-    }
-    for (const name of libraries) {
-        fs.copyFileSync(path.join(runtime, name), path.join(app, name));
-    }
-}
-
 /**
  * 根据 Qt 插件实际依赖部署 FFmpeg 动态库，避免 Mac 发布包静默回落到原生后端。
  * 只复制当前 kit 中被引用的库，兼容不同 Qt 补丁版本使用的 FFmpeg 主版本。
@@ -1175,26 +1135,6 @@ function deployApp(qt, config, existingBundle = '', withSentry = sentryEnabled) 
         // 走安装规则而非直接复制构建产物，才能带上相对 $ORIGIN 的 RPATH。
         run('cmake', ['--install', 'output/qt-build', '--prefix', path.join(app, 'usr')]);
         fs.chmodSync(path.join(app, 'usr/bin/RhineMusicDatabase'), 0o755);
-    } else if (!mac) {
-        fs.mkdirSync(app, {
-            recursive: true,
-        });
-        fs.copyFileSync('output/qt-build/RhineMusicDatabase.exe', path.join(app, 'RHINE MUSIC DATABASE.exe'));
-        fs.copyFileSync(
-            'output/qt-build/RhinePlaybackService.exe',
-            path.join(app, 'RhinePlaybackService.exe'),
-        );
-        for (const name of ['crashpad_handler.exe', 'RhineCrashReporter.exe', 'crashpad_wer.dll']) {
-            fs.copyFileSync(path.join('output/qt-build', name), path.join(app, name));
-        }
-        if (withSentry) {
-            for (const name of ['sentry-crash.exe', 'sentry-wer.dll', 'Sentry-LICENSE']) {
-                fs.copyFileSync(path.join('output/qt-build', name), path.join(app, name));
-            }
-        }
-        for (const name of ['crash-tools', 'crash-symbols']) {
-            fs.cpSync(path.join('output/qt-build', name), path.join(app, name), { recursive: true });
-        }
     }
 
     fs.mkdirSync(resources, { recursive: true });
@@ -1264,47 +1204,6 @@ function deployApp(qt, config, existingBundle = '', withSentry = sentryEnabled) 
             path.join(resources, 'qt.conf'),
             '[Paths]\nPrefix=.\nPlugins=PlugIns\nQmlImports=Resources/qml\n',
         );
-    } else if (win) {
-        run(path.join(qt, 'bin/windeployqt.exe'), [
-            '--' + config.toLowerCase(),
-            '--qmldir',
-            path.join(root, 'Qt/qml'),
-            '--no-translations',
-            '--no-system-d3d-compiler',
-            '--no-compiler-runtime',
-            path.join(app, 'RHINE MUSIC DATABASE.exe'),
-        ]);
-        deployWindowsRuntime(app, config);
-        // 系统网络状态后端通过插件动态载入，不能仅依靠可执行文件依赖扫描。
-        const networkPlugins = path.join(qt, 'plugins/networkinformation');
-        if (fs.existsSync(networkPlugins)) {
-            const destination = path.join(app, 'networkinformation');
-            fs.mkdirSync(destination, { recursive: true });
-            for (const file of fs.readdirSync(networkPlugins)) {
-                const isDebug = file.endsWith('d.dll');
-                if (file.endsWith('.dll') && isDebug === (config === 'Debug')) {
-                    fs.copyFileSync(path.join(networkPlugins, file), path.join(destination, file));
-                }
-            }
-        }
-        // windeployqt 默认只带 Windows 平台插件；离线发布包测试也需要 offscreen 插件。
-        const offscreen = config === 'Debug' ? 'qoffscreend.dll' : 'qoffscreen.dll';
-        fs.mkdirSync(path.join(app, 'platforms'), {
-            recursive: true,
-        });
-        fs.copyFileSync(
-            path.join(qt, 'plugins/platforms', offscreen),
-            path.join(app, 'platforms', offscreen),
-        );
-        fs.writeFileSync(path.join(app, 'qt.conf'), '[Paths]\nPlugins=.\nQmlImports=qml\n');
-        const sqlDrivers = path.join(app, 'sqldrivers');
-        if (fs.existsSync(sqlDrivers)) {
-            for (const filename of fs.readdirSync(sqlDrivers)) {
-                if (!/^qsqlited?\.dll$/i.test(filename)) {
-                    fs.rmSync(path.join(sqlDrivers, filename), { force: true });
-                }
-            }
-        }
     }
     if (linux) {
         prepareLinuxAppDir(app);

@@ -4,10 +4,9 @@ const { packageIdentity } = require('./release-version.cjs');
 const { app } = require('./app-layout.cjs');
 const { spawnSync } = require('node:child_process');
 process.chdir(path.resolve(__dirname, '..'));
-const win = process.platform === 'win32';
 const linux = process.platform === 'linux';
 // 统一使用 python3：多数发行版不再提供 python 命令。
-const python = process.env.PYTHON || (win ? 'python' : 'python3');
+const python = process.env.PYTHON || 'python3';
 if (!fs.existsSync(app)) {
     throw Error('Run npm run build first');
 }
@@ -23,9 +22,6 @@ function run(cmd, args) {
     if (result.status !== 0) {
         throw new Error(`${cmd} exited with ${result.status}`);
     }
-}
-if (win) {
-    throw Error('Windows Qt distribution is no longer supported');
 }
 run(python, ['scripts/audit-qt.py', app]);
 if (linux) {
