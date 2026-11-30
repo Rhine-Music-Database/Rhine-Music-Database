@@ -405,10 +405,6 @@ qt_add_shaders(
     "Qt/shaders"
     GLSL
     "130,150,300es"
-    HLSL
-    50
-    MSL
-    12
     FILES
     Qt/shaders/quad.vert
     Qt/shaders/copyColor.frag
@@ -455,10 +451,6 @@ qt_add_shaders(
     ${RHINE_OPTICAL_SHADER_DEFINES}
     GLSL
     "130,150,300es"
-    HLSL
-    50
-    MSL
-    12
     FILES
     Qt/shaders/enhancement/opticalGeometry.vert
     Qt/shaders/enhancement/opticalQuad.vert
