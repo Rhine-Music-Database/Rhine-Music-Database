@@ -4,7 +4,7 @@
 
 本项目是对《明日方舟》特别映像「莱茵生命：访问」终端界面的非官方复刻。
 
-界面使用 **Qt 6 / QML / C++** 构建，支持 macOS、Windows、 Linux 和 iOS / iPadOS。
+界面使用 **Qt 6 / QML / C++** 与 Flutter 构建，支持 macOS、Linux、iOS / iPadOS 和 Android。
 
 Rhine Music Database 提供插件化多来源检索、账号登录、播放、同步歌词、本地音乐与关联 MV。
 
@@ -62,7 +62,6 @@ Rhine Music Database 提供插件化多来源检索、账号登录、播放、�
 | 平台         | 程序                                                         |
 | ------------ | ------------------------------------------------------------ |
 | macOS        | `output/RHINE MUSIC DATABASE.app`                            |
-| Windows      | `output/RhineMusicDatabase-<构建标识>-Windows-x64-Setup.exe` |
 | Linux        | `output/RhineMusicDatabase-<构建标识>-Linux-x86_64.AppImage` |
 | iOS / iPadOS | `output/RhineMusicDatabase-<构建标识>-ios-unsigned.ipa`      |
 
@@ -77,8 +76,6 @@ Rhine Music Database 提供插件化多来源检索、账号登录、播放、�
 >
 > 随后前往「系统设置 → 隐私与安全性」允许打开。
 
-Windows 运行 `RhineMusicDatabase-<构建标识>-Windows-x64-Setup.exe` 安装程序。
-
 Linux 赋予执行权限后直接运行 AppImage。Qt 运行时、QML 模块、FFmpeg 与 Node 桥接都已随包提供：
 
 ```sh
@@ -90,7 +87,7 @@ chmod +x 'RhineMusicDatabase-<构建标识>-Linux-x86_64.AppImage'
 
 iOS / iPadOS 需要使用自签工具安装，推荐使用 [iloader](https://github.com/nab138/iloader)。
 
-Linux 和 Windows 默认使用 FFmpeg 音频后端。Windows 设置 `QT_MEDIA_BACKEND=windows` 可临时使用原生后端。macOS 和 iOS / iPadOS 使用 AVPlayer 音频后端。
+Linux 默认使用 FFmpeg 音频后端。macOS、iOS / iPadOS 与 Android 使用各自平台的音频后端。
 
 
 
@@ -111,7 +108,6 @@ Linux 和 Windows 默认使用 FFmpeg 音频后端。Windows 设置 `QT_MEDIA_BA
 - [x] 同步歌词与逐句滚动
 - [x] 歌曲评论浏览：由支持评论 operation 的插件读取；塞壬唱片可匹配可用评论来源
 - [x] 关联 MV 自动静音播放、独立窗口、视频版本选择、全屏与透明度调节
-- [x] Windows 桌面壁纸模式、显示器选择、桌面进度控制与音乐频谱波浪
 - [ ] 云盘、电台
 - [ ] 音乐下载
 
@@ -142,22 +138,20 @@ Linux 和 Windows 默认使用 FFmpeg 音频后端。Windows 设置 `QT_MEDIA_BA
 - [x] 亮色、暗色、跟随系统与减少动效
 - [x] 音质选择、试听提示与可选替代音源
 - [x] macOS 系统媒体按钮
-- [x] macOS Apple Silicon、Linux x86_64 与 Windows x64 构建和打包
+- [x] macOS Apple Silicon 与 Linux x86_64 构建和打包
 - [x] 歌曲关联 MV 自动播放（桌面端）
 
 ## 图形后端与渲染能力
 
-| Platform     | Vulkan | Direct3D 12 | OpenGL | Metal |
-| ------------ | ------ | ----------- | ------ | ----- |
-| Windows      | ✅ （默认） | ✅          | ✅     | -     |
-| macOS        | -      | -           | -      | ✅    |
-| iOS / iPadOS | -      | -           | -      | ✅    |
-| Linux        | ✅ （默认） | -           | ✅     | -     |
+| Platform     | Vulkan | OpenGL | Metal |
+| ------------ | ------ | ------ | ----- |
+| macOS        | -      | -      | ✅    |
+| iOS / iPadOS | -      | -      | ✅    |
+| Linux        | ✅ （默认） | ✅     | -     |
 
 | API         | FXAA   | SSAA   | MSAA   | TAA     | Upscaling        | Frame Generation |
 | ----------- | ------ | ------ | ------ | ------- | ---------------- | ---------------- |
 | Vulkan      | ✅     | 2x MAX | 8x MAX | ✅      | EASU + RCAS      | ✅               |
-| Direct3D 12 | ✅     | 2x MAX | 8x MAX | ✅      | EASU + RCAS / FSR3 | ✅               |
 | OpenGL      | ✅     | 2x MAX | 8x MAX | ✅      | EASU + RCAS      | -                |
 | Metal       | -      | -      | -      | MetalFX | MetalFX Temporal | MetalFX          |
 
@@ -167,7 +161,7 @@ Linux 和 Windows 默认使用 FFmpeg 音频后端。Windows 设置 `QT_MEDIA_BA
 
 **桌面端构建要求：** Qt 6.12+（含 Shader Tools、Multimedia）、CMake 3.24+、Ninja、Python 3、Node.js / npm 及对应平台的 C++ 编译器。官方 CI 统一使用 Qt 6.12.0 和 Node.js 26.11.1。Linux 额外需要 Qt 私有开发头文件。
 
-克隆时请同步子模块（包含 FidelityFX SDK、DXC、glslang 等构建依赖）：
+克隆时请同步子模块（包含 FidelityFX SDK、glslang 等构建依赖）：
 
 ```
 git clone --recurse-submodules <仓库地址>
@@ -186,7 +180,6 @@ npm run share
 
 **平台产物：**
 
-- **Windows x64：** Inno Setup 安装程序（`.exe`），支持 D3D12 / FidelityFX FSR3。
 - **macOS：** 使用 Xcode 工具链构建与打包。
 - **Linux x86_64：** AppImage，默认采用 DwarFS 压缩；另支持 NixOS 原生构建（`nix-build`）。
 - **iOS / iPadOS：** `npm run build:ios`，生成待签名的 IPA。
@@ -220,18 +213,18 @@ npm run preview   # QML 实时预览（需对应 Qt 工具）
 
 - 本地打包可以把客户端 DSN 单独写入仓库根目录下已被 Git 忽略的 `.sentry-dsn`，之后直接运行 `npm run build` 或 `npm run build:ios`。打包时，环境变量 `RHINE_SENTRY_DSN` 优先于 CMake 缓存和本地文件，显式设为空可禁用打包时注入 DSN。也可用 `RHINE_SENTRY_ENVIRONMENT` 设置打包环境。本地运行时可用 `SENTRY_DSN` 和 `SENTRY_ENVIRONMENT` 覆盖，环境默认是 `production`。客户端只接受有效的 HTTPS DSN，支持自托管端点，DSN 变更后需要在设置中重新开启。
 - 已开启遥测且配置 DSN 的客户端会对启动准备、音频加载提交记录 Sentry 事务，默认采样率为 10%。本地验证可用 `SENTRY_TRACES_SAMPLE_RATE=1`，设为 `0` 可关闭追踪。事务使用固定名称，追踪头不会转发给音乐服务。
-- Windows、macOS 使用 Sentry Native。iOS/iPadOS 链接官方预编译的 SentryObjC 动态框架及系统 Swift 运行时。使用 `-DRHINE_ENABLE_SENTRY=OFF` 可构建无 Sentry 版本。
-- GitHub Actions 用仓库 Secret `RHINE_SENTRY_DSN` 配置 Windows、macOS 和 iOS 产物。默认分支的推送和手动构建使用 `development` 环境，正式发布使用 `RHINE_SENTRY_ENVIRONMENT` 仓库变量或默认的 `production`。PR 产物不注入 DSN。正式发布上传调试符号还需 Secret `SENTRY_AUTH_TOKEN` 和仓库变量 `SENTRY_ORG`、`SENTRY_PROJECT`，自托管可提供 `SENTRY_URL`。
+- macOS 使用 Sentry Native。iOS/iPadOS 链接官方预编译的 SentryObjC 动态框架及系统 Swift 运行时。使用 `-DRHINE_ENABLE_SENTRY=OFF` 可构建无 Sentry 版本。
+- GitHub Actions 用仓库 Secret `RHINE_SENTRY_DSN` 配置 macOS 和 iOS 产物。默认分支的推送和手动构建使用 `development` 环境，正式发布使用 `RHINE_SENTRY_ENVIRONMENT` 仓库变量或默认的 `production`。PR 产物不注入 DSN。正式发布上传调试符号还需 Secret `SENTRY_AUTH_TOKEN` 和仓库变量 `SENTRY_ORG`、`SENTRY_PROJECT`，自托管可提供 `SENTRY_URL`。
 
 ## 数据与隐私
 
 搜索、歌曲资料、扫码与个人音乐库请求发送至已安装音乐来源插件声明的 API 与图片域名。原始认证记录仅由 C++ 和 Node 桥处理：
 
 - macOS：保存在钥匙串。
-- Windows：通过 DPAPI 加密。
 - Linux：保存在 `~/.local/share/RhineMusicDatabase/rhine.music.database/account.credential`，权限为 `0600`。
+- Android：由应用沙箱内的平台凭据接口保存。
 
-Windows、macOS、iOS 与 iPadOS 的发行构建在配置 Sentry DSN 后默认开启诊断和使用统计。可在「设置 → 性能与诊断」关闭。关闭会立即停止新的采集，并在重启后保留。再次开启从下次启动生效。该功能发送崩溃调用栈、归类后的异常、启动耗时、会话状态、开始有效播放的活动信号，以及预先定义的页面和操作名称。登录凭据、搜索词、私人音乐库内容、截图、录像、原始 Qt 日志和桌面内存转储不包含在此功能的采集范围内。桌面内部调试偏好启用时，界面进程优先使用只在本机保存报告的 Crashpad；遥测开启时该选项不可切换并强制关闭。Android 使用原有的 Clarity 与 Bugly 路径。
+macOS、iOS 与 iPadOS 的发行构建在配置 Sentry DSN 后默认开启诊断和使用统计。可在「设置 → 性能与诊断」关闭。关闭会立即停止新的采集，并在重启后保留。再次开启从下次启动生效。该功能发送崩溃调用栈、归类后的异常、启动耗时、会话状态、开始有效播放的活动信号，以及预先定义的页面和操作名称。登录凭据、搜索词、私人音乐库内容、截图、录像、原始 Qt 日志和桌面内存转储不包含在此功能的采集范围内。桌面内部调试偏好启用时，界面进程优先使用只在本机保存报告的 Crashpad；遥测开启时该选项不可切换并强制关闭。Android 使用原有的 Clarity 与 Bugly 路径。
 
 登录为可选功能。应用不读取浏览器或官方客户端的登录信息。
 
