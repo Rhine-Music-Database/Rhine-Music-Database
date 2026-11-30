@@ -44,8 +44,6 @@ concurrency:
 jobs:
   build:
     name: ${{ matrix.name }}
-    # Windows 需要从源码构建 LLVM 级的 dxc（cmake/Dxc.cmake 注释写明首次约需数十分钟），
-    # 45 分钟不足以覆盖，故按平台区分。
     timeout-minutes: ${{ matrix.timeout || 45 }}
     strategy:
       fail-fast: false
@@ -69,15 +67,6 @@ jobs:
             # LTO 是 Linux 产物的既定优化项（主程序 IPO + FFmpeg --enable-lto），
             # 工具链不支持时宁可失败也不要悄悄产出一个大 1.5 MB 的包。
             require-lto: '1'
-          - name: Windows x64
-            os: windows-2022
-            qt-arch: win64_msvc2022_64
-            # aqtinstall 3.3.0 仍查找旧目录，固定到支持 Qt 6.11+ Windows 仓库的上游版本。
-            qt-installer: git+https://github.com/miurahr/aqtinstall.git@076e1659807d0b362a3ed684d54c2e9c775eb9c7
-            node-platform: win-x64
-            artifact: Windows-x64
-            distribution: 'Windows-x64-Setup.exe'
-            timeout: 120
     runs-on: ${{ matrix.os }}
     env:
       NODE_VERSION: '26.11.1'
@@ -87,7 +76,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # FSR3 超分与插帧需要 FidelityFX SDK；着色器预编译需要 dxc 与 glslang。
+          # FSR3 超分与插帧需要 FidelityFX SDK；Vulkan 着色器预编译需要 glslang。
           # 三者都以 submodule 记录，缺 SDK 时 cmake 会静默跳过 FSR 目标，
           # 因此必须显式递归检出，否则 CI 测不到 FSR 代码路径。
           submodules: false
@@ -104,10 +93,6 @@ jobs:
       - name: Check out enabled graphics dependencies
         shell: bash
         run: git submodule update --init --recursive FidelityFX-SDK third_party/glslang
-      - name: Check out pinned DXC source
-        if: runner.os == 'Windows'
-        shell: bash
-        run: git submodule update --init --depth 1 -- third_party/dxc
       # ffmpeg.org 在 GitHub runner 上反复连接超时；Linux 直接从 GitHub 浅检出 gitlink
       # 锁定的源码。构建脚本仍校验提交与工作区，并记录源码来源，不依赖浮动分支或标签。
       - name: Check out pinned FFmpeg source
@@ -147,7 +132,7 @@ jobs:
             test -f "$dest/CMakeLists.txt"
           }
           # 检出失败只影响「FSR3 Vulkan 走源码 glslang」这一条路径，不该让整个构建
-          # 直接失败：macOS 上无用，Windows 走 DX12 也不需要它。汇总后作为警告输出。
+          # 直接失败：macOS 上无用。汇总后作为警告输出。
           clone_pinned External/spirv-tools \
             https://github.com/KhronosGroup/SPIRV-Tools.git \
             ef96ed763b43b59b33b31b362f09a02b729fa1c9 || failed=1
@@ -167,71 +152,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Configure MSVC
-        if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-      # Windows 与 Linux 的默认后端都是 Vulkan（README「图形后端」一节），
-      # 而 Windows runner 镜像不预装 Vulkan SDK：缺 vulkan.h 时 Qt 的
-      # QVulkanInstance / QRhiVulkanInitParams 不会声明，Vulkan 路径根本编不进来，
-      # 默认后端就只能退成 D3D12。装 SDK 让这条路径真正可编译。
-      - name: Install Vulkan SDK
-        if: runner.os == 'Windows'
-        uses: jakoch/install-vulkan-sdk-action@v1
-        with:
-          # 只为编译期需要：头文件与 vulkan-1.lib。不装 SwiftShader / Lavapipe 软光栅，
-          # 运行期是否有可用的物理设备由 vulkanDeviceAvailable() 探测决定，
-          # 探测不到就回退 D3D12，不会因为缺 GPU 而让构建或测试失败。
-          install_runtime: true
-          cache: true
-          stripdown: true
-      - name: Resolve DXC cache key
-        # 复用签名 = 子模块 rev + 构建配方，而配方里含编译器/ninja/Python 的绝对路径。
-        # 因此 key 要同时带上 rev 和工具链标识：rev 换版本、镜像换工具链都会得到新 key，
-        # 缓存自然失效并重新保存。若只按 rev 取 key，actions/cache 不会覆盖已存在的
-        # key，镜像升级后就会永久命中旧缓存，而签名校验每次都判不等，退化成每次全量重建。
-        if: runner.os == 'Windows'
-        id: dxc
-        shell: bash
-        run: |
-          set -euo pipefail
-          cmake -S cmake/dxc-bootstrap -B output/dxc-bootstrap -G Ninja -DCMAKE_BUILD_TYPE=Release
-          # install-qt-action runs setup-python again. Keep this interpreter even if
-          # that action replaces pythonLocation and PATH before the application configure.
-          host_python=$(sed -n 's/^RHINE_DXC_PYTHON_EXECUTABLE:FILEPATH=//p' output/dxc-bootstrap/CMakeCache.txt | tr -d '\r')
-          test -n "$host_python"
-          echo "RHINE_DXC_PYTHON_EXECUTABLE=$host_python" >> "$GITHUB_ENV"
-          rev=$(git -C third_party/dxc rev-parse HEAD)
-          signature=$(sha256sum output/dxc-bootstrap/rhine-dxc-signature.txt | cut -d' ' -f1)
-          {
-            cl 2>&1 | head -1 || true
-            ninja --version 2>/dev/null || echo "ninja: 未找到"
-            cmake --version | head -1
-            python -c 'import sys; print(sys.executable)' 2>/dev/null || echo "python: 未找到"
-          } > "$RUNNER_TEMP/dxc-tools.txt"
-          echo "rev=${rev}" >> "$GITHUB_OUTPUT"
-          echo "signature=${signature}" >> "$GITHUB_OUTPUT"
-          echo "tools=$(sha256sum "$RUNNER_TEMP/dxc-tools.txt" | cut -c1-16)" >> "$GITHUB_OUTPUT"
-      - name: Restore DXC build
-        # generated/dxc 被 .gitignore 排除，干净检出后 RHINE_DXC_REUSE_BUILT 找不到
-        # 产物，Windows 每次都要从源码编一遍 LLVM 级的 dxc（约数十分钟）。这里缓存
-        # 的是本地从源码构建出来的产物，不是外来的预编译二进制；命中后签名校验通过，
-        # ExternalProject 那一层整个跳过。
-        #
-        # runner 每次都是全新机器，但这份缓存存在 GitHub 侧的远端缓存里（仓库级，
-        # 上限 10 GB），跨 runner、跨运行持久，与机器是否干净无关。它用的是 Actions
-        # 运行时 token，不受上面 permissions: contents: read 影响；唯一存不进去的
-        # 情况是来自 fork 的 pull_request——那种运行只能 restore。
-        #
-        # 拆成 restore/save 两步而不是单个 actions/cache：后者的保存在 post 步骤，
-        # job 被 timeout 掐掉时不执行，会出现“编完了但没存上、下次再编一遍”的死循环。
-        if: runner.os == 'Windows'
-        id: dxc-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: generated/dxc
-          key: dxc-win-${{ steps.dxc.outputs.rev }}-${{ steps.dxc.outputs.tools }}-${{ steps.dxc.outputs.signature }}
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -324,9 +244,7 @@ jobs:
         run: |
           set -euo pipefail
           distribution="node-v${NODE_VERSION}-${NODE_PLATFORM}"
-          extension=tar.gz
-          [[ "$RUNNER_OS" == Windows ]] && extension=zip
-          archive="${distribution}.${extension}"
+          archive="${distribution}.tar.gz"
           cd "$RUNNER_TEMP"
           curl --fail --location --retry 3 "https://nodejs.org/dist/v${NODE_VERSION}/${archive}" -o "$archive"
           curl --fail --location --retry 3 "https://nodejs.org/dist/v${NODE_VERSION}/SHASUMS256.txt" -o SHASUMS256.txt
@@ -336,55 +254,11 @@ jobs:
           checksums = dict(line.split()[::-1] for line in pathlib.Path('SHASUMS256.txt').read_text().splitlines())
           assert hashlib.sha256(archive.read_bytes()).hexdigest() == checksums[archive.name], 'Node checksum mismatch'
           PY
-          if [[ "$RUNNER_OS" == Windows ]]; then
-            python -m zipfile -e "$archive" .
-            echo "RHINE_NODE_BINARY=$(cygpath -w "$RUNNER_TEMP/$distribution/node.exe")" >> "$GITHUB_ENV"
-            echo "RHINE_NODE_LICENSE=$(cygpath -w "$RUNNER_TEMP/$distribution/LICENSE")" >> "$GITHUB_ENV"
-          else
-            tar -xzf "$archive"
-            echo "RHINE_NODE_BINARY=$RUNNER_TEMP/$distribution/bin/node" >> "$GITHUB_ENV"
-            echo "RHINE_NODE_LICENSE=$RUNNER_TEMP/$distribution/LICENSE" >> "$GITHUB_ENV"
-          fi
+          tar -xzf "$archive"
+          echo "RHINE_NODE_BINARY=$RUNNER_TEMP/$distribution/bin/node" >> "$GITHUB_ENV"
+          echo "RHINE_NODE_LICENSE=$RUNNER_TEMP/$distribution/LICENSE" >> "$GITHUB_ENV"
       # Linux 打包用的 mkdwarfs 与 uruntime 由构建脚本按锁定版本自动下载并校验 SHA256，
       # 无需预装；设置 RHINE_APPIMAGE_FS=squashfs 时改用 appimagetool，同样按锁定版本下载。
-      - name: Build DXC toolchain
-        if: runner.os == 'Windows'
-        shell: bash
-        run: |
-          cmake -S cmake/dxc-bootstrap -B output/dxc-bootstrap -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build output/dxc-bootstrap --target rhine_dxc
-      - name: Check DXC build completeness
-        # actions/cache 不会覆盖已存在的 key：一旦把半成品存进去，之后每次都会命中
-        # 这份坏缓存、签名校验失败、重新全量构建，而保存又被 cache-hit 挡住，就永远
-        # 修不好。dxc-source-revision.txt 由 ExternalProject 的 INSTALL 步骤最后写入，
-        # 它和两个 DLL 同时存在才代表 dxc/dxcompiler/dxildll 三个目标都编完了。
-        if: always() && runner.os == 'Windows'
-        id: dxc-artifacts
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ -f generated/dxc/dxc-source-revision.txt ] \
-             && [ -f generated/dxc/bin/dxc.exe ] \
-             && [ -f generated/dxc/bin/dxcompiler.dll ] \
-             && [ -f generated/dxc/bin/dxil.dll ] \
-             && cmp -s generated/dxc/dxc-source-revision.txt output/dxc-bootstrap/rhine-dxc-signature.txt; then
-            echo "complete=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "complete=false" >> "$GITHUB_OUTPUT"
-            echo "DXC 产物不完整，跳过缓存保存"
-          fi
-      - name: Save DXC build
-        # 紧跟构建之后显式保存，而不是等 actions/cache 的 post 步骤：这样即使后面的
-        # 测试或打包失败，这份来之不易的 DXC 产物也已经落地，下次直接命中。
-        #
-        # continue-on-error：来自 fork 的 PR 只有缓存读权限，保存会 403；配额或网络
-        # 出问题也一样。缓存只是加速手段，存不进去不该把构建判失败。
-        if: always() && runner.os == 'Windows' && steps.dxc-cache.outputs.cache-hit != 'true' && steps.dxc-artifacts.outputs.complete == 'true'
-        continue-on-error: true
-        uses: actions/cache/save@v4
-        with:
-          path: generated/dxc
-          key: dxc-win-${{ steps.dxc.outputs.rev }}-${{ steps.dxc.outputs.tools }}-${{ steps.dxc.outputs.signature }}
       - name: Build and deploy
         # 发布产物默认 core-only；先显式构建 full 仅用于完整回归。
         run: npm run build -- --plugins=full
@@ -424,7 +298,7 @@ jobs:
           QT_ROOT: ${{ env.QT_ROOT_DIR }}
           # 默认分支的验证包使用独立环境，PR 产物不注入项目 DSN。
           RHINE_SENTRY_DSN: >-
-            ${{ (runner.os == 'Windows' || runner.os == 'macOS') &&
+            ${{ runner.os == 'macOS' &&
                 (inputs.release_version != '' ||
                  ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
                   github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) &&
@@ -439,7 +313,7 @@ jobs:
         if: runner.os != 'Linux'
         run: npm run share
       - name: Upload Sentry debug symbols
-        if: inputs.release_version != '' && (runner.os == 'Windows' || runner.os == 'macOS')
+        if: inputs.release_version != '' && runner.os == 'macOS'
         shell: bash
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
