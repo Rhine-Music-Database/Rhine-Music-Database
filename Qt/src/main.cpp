@@ -476,7 +476,7 @@ void rhineOpenSignalDiagFile() {
 #include <QPointer>
 #include <utility>
 #endif
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS)
 #include "DesktopLyricsController.h"
 #include "DesktopLyricsSettings.h"
 #endif
@@ -498,7 +498,7 @@ void rhineOpenSignalDiagFile() {
 #endif
 #include <QFontDatabase>
 #include <QGuiApplication>
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS)
 #include "DesktopTray.h"
 #include <QApplication>
 #endif
@@ -911,13 +911,6 @@ int main(int argc, char **argv) {
 #endif
     // 诊断对象必须比应用实例更晚析构，保留窗口与 GPU 资源销毁阶段的崩溃采集。
     CrashDiagnostics crashDiagnostics;
-#ifdef Q_OS_WIN
-    const auto storageError = AppStorage::initializePortable(AppStorage::executableDirectory());
-    if (!storageError.isEmpty()) {
-        std::fprintf(stderr, "%s\n", storageError.toUtf8().constData());
-        return 1;
-    }
-#endif
     // 两个平台都明确使用 FFmpeg，设备切换和重连由播放器独立处理。
     // 必须在 Qt 初始化多媒体前选择后端，显式环境变量仍可用于兼容性对照。
     // Android 例外：随包的 Android 插件是系统 MediaPlayer 后端，强制 ffmpeg 会找不到插件，
@@ -933,10 +926,9 @@ int main(int argc, char **argv) {
     if (!qEnvironmentVariableIsEmpty("RHINE_QPA_PLATFORM")) {
         qputenv("QT_QPA_PLATFORM", qgetenv("RHINE_QPA_PLATFORM"));
     }
-    // Windows GUI 子系统默认可能将 Qt 日志送到调试器；测试必须写入 CTest 的标准错误管道。
+    // 部分桌面环境的 GUI 子系统会把 Qt 日志送到调试器；测试必须写入标准错误管道。
     for (int i = 1; i < argc; ++i) {
-        if (std::strcmp(argv[i], "--self-test") == 0 || std::strcmp(argv[i], "--playback-gui-test") == 0 ||
-            std::strcmp(argv[i], "--taskbar-self-test") == 0) {
+        if (std::strcmp(argv[i], "--self-test") == 0 || std::strcmp(argv[i], "--playback-gui-test") == 0) {
             qInstallMessageHandler(
                 [](QtMsgType type, const QMessageLogContext &context, const QString &message) {
                     const auto text = qFormatLogMessage(type, context, message).toUtf8();
@@ -968,7 +960,7 @@ int main(int argc, char **argv) {
     // ProMotion 的 plist 只放开上限；Qt 的 DisplayLink 还要显式请求 80–120Hz。
     configureIOSDisplayLinkFrameRate();
 #endif
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS)
     QApplication application(argc, argv);
 #else
     QGuiApplication application(argc, argv);
@@ -1040,8 +1032,8 @@ int main(int argc, char **argv) {
 #if RHINE_SENTRY
     const auto sentryClose = qScopeGuard([] { RhineSentry::stop(); });
     const bool sentryNormalStartup = !args.contains("--self-test") && !args.contains("--offline") &&
-                                     !args.contains("--playback-gui-test") && !args.contains("--taskbar-self-test") &&
-                                     !args.contains("--make-icon") && !args.contains("--capture") &&
+                                     !args.contains("--playback-gui-test") && !args.contains("--make-icon") &&
+                                     !args.contains("--capture") &&
                                      qEnvironmentVariableIntValue("RHINE_OFFLINE") != 1;
     const bool sentryEnabled = RhineSentry::enabled();
     const bool forceSentryOverDebug = sentryNormalStartup && sentryEnabled;
@@ -1524,7 +1516,7 @@ int main(int argc, char **argv) {
     const bool hasNativeWindowSystem =
         platformName != QStringLiteral("offscreen") && platformName != QStringLiteral("minimal");
 #endif
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS)
     // 悬浮歌词只在有原生窗口系统的桌面路径创建；窗口本身延迟到首次开启。
     std::unique_ptr<DesktopLyricsSettings> desktopLyricsSettings;
     std::unique_ptr<DesktopLyricsController> desktopLyricsController;
@@ -1620,7 +1612,7 @@ int main(int argc, char **argv) {
             }
 #endif
             // FG 使用独立的 QWindow，也必须保留任务栏控制和关闭后驻留托盘的行为。
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS)
             std::unique_ptr<DesktopTray> tray;
             tray = std::make_unique<DesktopTray>(shell->window(), backend.get(), &application);
             if (tray && desktopLyricsSettings) {
@@ -1673,7 +1665,7 @@ int main(int argc, char **argv) {
                      Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
 #endif
     backend->setWindow(window);
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS)
     std::unique_ptr<DesktopTray> tray;
     tray = std::make_unique<DesktopTray>(window, backend.get(), &application);
     if (tray && desktopLyricsSettings) {
