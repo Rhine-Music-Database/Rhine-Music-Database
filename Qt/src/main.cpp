@@ -492,10 +492,6 @@ void rhineOpenSignalDiagFile() {
 #endif
 #include <QFontDatabase>
 #include <QGuiApplication>
-#if defined(Q_OS_MACOS)
-#include "DesktopTray.h"
-#include <QApplication>
-#endif
 #include <QIcon>
 #include <QLoggingCategory>
 #include <QQmlApplicationEngine>
@@ -1494,13 +1490,6 @@ int main(int argc, char **argv) {
             }
 #endif
             // FG 使用独立的 QWindow，也必须保留任务栏控制和关闭后驻留托盘的行为。
-#if defined(Q_OS_MACOS)
-            std::unique_ptr<DesktopTray> tray;
-            tray = std::make_unique<DesktopTray>(shell->window(), backend.get(), &application);
-            if (tray && desktopLyricsSettings) {
-                tray->attachDesktopLyrics(desktopLyricsSettings.get());
-            }
-#endif
             QObject::connect(&application, &QCoreApplication::aboutToQuit, shell.get(),
                              [raw = shell.get()] { raw->shutdown(); });
 #ifndef Q_OS_ANDROID
@@ -1529,13 +1518,6 @@ int main(int argc, char **argv) {
     RhineRender::requestTimestamps();
     window->setGraphicsConfiguration(graphics);
     backend->setWindow(window);
-#if defined(Q_OS_MACOS)
-    std::unique_ptr<DesktopTray> tray;
-    tray = std::make_unique<DesktopTray>(window, backend.get(), &application);
-    if (tray && desktopLyricsSettings) {
-        tray->attachDesktopLyrics(desktopLyricsSettings.get());
-    }
-#endif
 #ifdef Q_OS_IOS
     configureIOSWindow(window, backend.get());
 #elif defined(Q_OS_ANDROID)
