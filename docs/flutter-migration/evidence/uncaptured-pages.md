@@ -11,7 +11,7 @@
 - 当前「逐 ROI 通过」为 0 行（landscape.md:19 记已采集真机帧 0/12，:29 记该状态当前 0 行）。因此本文件第 3 节的「已取证页面」只能是空集。
 - 「有索引」不等于「有帧」。12 张 PNG 的索引仍存在，但实体已在 2026-11-10 的只读复核中确认丢失（device-2026-11-09.md:151-156；00-baseline.md:308-311），故这 12 页同样只能记「视觉未取证（仅索引）」。
 - 基线的原话必须保留：这不是「像素比较失败」，而是「像素证据实体不可用」；不能写成通过，也不能写成功能失败（00-baseline.md:311）。
-- 源码、QML 预览、桌面离屏图、Assets/previews/*.png 均不能替代真机帧（device-2026-11-09.md:119；00-baseline.md:304；landscape.md:20）。
+- 源码、QML 预览和已移除的历史桌面离屏图均不能替代真机帧（device-2026-11-09.md:119；00-baseline.md:304；landscape.md）。
 
 ## 2. 12 图逐条索引
 
@@ -155,7 +155,7 @@ landscape.md:135-156 的 20 行台账中，P01–P18 为「视觉未取证」；
 ## 8. 本文件不做的事
 
 - 不宣称任何页面已取证（landscape.md:319-325）。
-- 不把 Assets/previews/*.png 当真机帧（landscape.md:20）。
+- 不把已移除的历史桌面离屏预览图当真机帧（见 landscape.md）。
 - 不修改 device-2026-11-09.md、00-baseline.md、acceptance/landscape.md 的任何行。
 - 不执行 build/test/analyze/Gradle/pub get/生成/formatter；不执行 adb（device-2026-11-09.md:208-213；landscape.md:325）。
 
