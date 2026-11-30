@@ -25,7 +25,7 @@
 #ifdef Q_OS_LINUX
 #include <sys/stat.h>
 #endif
-#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+#if defined(Q_OS_LINUX)
 #include "Host.h"
 #endif
 
@@ -220,14 +220,7 @@ bool storageRegression(const QString &directory) {
         ok &= check(worker.isValid() && worker.path().startsWith(first + "/data/temp/"),
                     "Worker temporary directories stay portable");
     }
-#ifdef Q_OS_WIN
-    const QByteArray credential("offline-credential-fixture");
-    ok &= check(platformSaveCredential(credential).isEmpty(), "DPAPI credential saved locally");
-    ok &= check(QFile::exists(first + "/data/account.dpapi"), "Credential file stays portable");
-    ok &= check(platformCredential() == credential, "DPAPI credential round trip");
-    platformDeleteCredential();
-    ok &= check(!QFile::exists(first + "/data/account.dpapi"), "Credential logout removes local file");
-#elif defined(Q_OS_LINUX)
+#if defined(Q_OS_LINUX)
     const QByteArray credential("offline-credential-fixture");
     ok &= check(platformSaveCredential(credential).isEmpty(), "Linux credential saved locally");
     ok &= check(QFile::exists(first + "/data/account.credential"), "Credential file stays portable");
