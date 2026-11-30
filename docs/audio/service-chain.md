@@ -453,10 +453,6 @@ notes 明确：解码帧不等于可听设备输出；不采集原始错误、UR
 
 `FrameProfiler` 的音频区显示解码 PCM、应用提交、系统当前、设备首选四种格式，转换类型、重采样/抖动、转换耗时、缓冲、欠载、错误和重建次数；硬件格式显示“未获取”（`Qt/src/FrameProfiler.cpp:663-715`）。导出为 schema 2 JSON，默认写入文档目录下的 `RHINE Diagnostics`。
 
-### 12.3 崩溃诊断
-
-Crashpad 只接入 GUI 进程（`RhineMusicDatabase`），由 `panel/debug-mode` 偏好控制；Sentry 遥测开启时设置项置灰并强制关闭该偏好。播放服务进程不初始化 Crashpad。播放链路的可观测性以 `PlaybackDiagnostics` 为准。
-
 ## 13. 平台差异与打包
 
 | 平台 | 输出路径 | 系统格式观测 | 打包 |
