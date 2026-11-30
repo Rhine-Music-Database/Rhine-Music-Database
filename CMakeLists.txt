@@ -296,33 +296,8 @@ set(RHINE_CORE_SOURCES ${RHINE_APP_SOURCES})
 list(FILTER RHINE_CORE_SOURCES EXCLUDE REGEX
      "/(main|Engine|Icon|RhiScene|Hud|LyricsBackdrop|FrameProfiler)\\.(cpp|h)$|/tests/|/fsr/|/fg/|/render/")
 list(REMOVE_ITEM RHINE_APP_SOURCES ${RHINE_CORE_SOURCES})
-# 桌面后台只链接播放源码；场景、字形、资料库与 HUD 不进入服务二进制。
+# 场景、字形、资料库与 HUD 由主应用目标直接链接。
 set(RHINE_SYSTEM_CORE RhineCore)
-if(NOT RHINE_MOBILE_PLATFORM)
-    set(RHINE_PLAYBACK_SOURCES ${RHINE_CORE_SOURCES})
-    list(
-        FILTER
-        RHINE_PLAYBACK_SOURCES
-        INCLUDE
-        REGEX
-        "/(AppUpdater|AppStorage|AudioPlayer|AudioSpectrum|HttpAudioStream|PlaybackDiagnostics|PlaybackConnection|Host|HostPlugins|MusicApi|MusicPlayer|PlaybackQueue|LyricsController|Platform|ProviderRegistry|PluginInstaller)\\.(cpp|h)$|/storage/(CacheDatabase|CacheManager|StorageCoordinator)\\.(cpp|h)$|/qrcodegen\\.cpp$"
-    )
-    list(REMOVE_ITEM RHINE_CORE_SOURCES ${RHINE_PLAYBACK_SOURCES})
-    add_library(RhinePlaybackCore STATIC ${RHINE_PLAYBACK_SOURCES})
-    target_include_directories(
-        RhinePlaybackCore
-        PUBLIC Qt/src
-        PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" vendor/qrcodegen)
-    target_compile_definitions(
-        RhinePlaybackCore
-        PUBLIC RHINE_APPLICATION_ID="${RHINE_APPLICATION_ID}" RHINE_VERSION="${PROJECT_VERSION}"
-               RHINE_RELEASE_BUILD=$<BOOL:${RHINE_RELEASE_BUILD}>)
-    target_link_libraries(
-        RhinePlaybackCore
-        PUBLIC RhineAudioOutput Qt6::Core Qt6::Gui Qt6::Network Qt6::Concurrent Qt6::Multimedia
-        PRIVATE Qt6::MultimediaPrivate)
-    set(RHINE_SYSTEM_CORE RhinePlaybackCore)
-endif()
 add_library(RhineCore STATIC ${RHINE_CORE_SOURCES})
 target_include_directories(
     RhineCore
@@ -336,9 +311,6 @@ target_link_libraries(
     RhineCore
     PUBLIC RhineAudioOutput Qt6::Core Qt6::Gui Qt6::Network Qt6::Concurrent Qt6::Multimedia
     PRIVATE Qt6::MultimediaPrivate tag)
-if(NOT RHINE_MOBILE_PLATFORM)
-    target_link_libraries(RhineCore PUBLIC RhinePlaybackCore)
-endif()
 target_compile_definitions(${RHINE_SYSTEM_CORE} PUBLIC RHINE_SQL_CACHE=$<BOOL:${RHINE_SQL_CACHE}>)
 if(RHINE_SQL_CACHE)
     target_link_libraries(${RHINE_SYSTEM_CORE} PRIVATE Qt6::Sql)
@@ -512,35 +484,6 @@ target_link_libraries(
             Qt6::Network
             Qt6::Concurrent
             Qt6::Multimedia)
-# 平台分支只处理原生能力、部署身份及链接依赖。
-if(NOT RHINE_MOBILE_PLATFORM)
-    target_sources(RhineMusicDatabase PRIVATE Qt/tests/PlaybackServiceChecks.cpp
-                                              Qt/tests/WindowTransitionChecks.cpp)
-    # 后台可执行文件不链接 Qt Quick、QML 或任何渲染资源。
-    qt_add_executable(
-        RhinePlaybackService
-        Qt/src/playback_main.cpp
-        Qt/src/PlaybackService.cpp
-        Qt/src/PlaybackService.h
-        Qt/src/InterfaceSession.cpp
-        Qt/src/InterfaceSession.h)
-    target_link_libraries(RhinePlaybackService PRIVATE RhinePlaybackCore)
-    target_include_directories(RhinePlaybackService PRIVATE Qt/src)
-    qt_add_resources(
-        RhinePlaybackService
-        "service_icons"
-        PREFIX
-        "/icons"
-        BASE
-        "Assets/icons"
-        FILES
-        Assets/icons/icon-256.png)
-    if(UNIX)
-        set_target_properties(RhinePlaybackService PROPERTIES INSTALL_RPATH "\$ORIGIN/../lib")
-        install(TARGETS RhinePlaybackService RUNTIME DESTINATION bin)
-    endif()
-    add_dependencies(RhineMusicDatabase RhinePlaybackService)
-endif()
 if(ANDROID)
     # 平台源码、Node 运行时、包元数据与内嵌资源都在 Qt/Android.cmake 里装配。 放在 APPLE/UNIX 之前：Android 同时满足 UNIX，走错分支会把
     # PlatformLinux.cpp 编进来（它按桌面目录查找 orpheus:// 处理器）。
