@@ -155,7 +155,7 @@ constexpr Action pluginInstallEvents[] = {
 
 QString graphicsBackendName(QStringView backend) {
     const auto name = backend.toString().toLower();
-    static const QStringList names{"metal", "vulkan", "opengl", "opengles2", "d3d12", "d3d11", "null"};
+    static const QStringList names{"metal", "vulkan", "opengl", "opengles2", "null"};
     return names.contains(name) ? name : QStringLiteral("unknown");
 }
 

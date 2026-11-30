@@ -369,8 +369,7 @@ QString graphicsBackendLabel(const SettingsContext &context) {
     return QStringLiteral("Metal");
 #else
     const auto saved = context.host ? context.host->preference("graphics-backend") : QString();
-    static const QHash<QString, QString> names{
-        {"vulkan", "Vulkan"}, {"opengl", "OpenGL"}, {"d3d12", "Direct3D 12"}};
+    static const QHash<QString, QString> names{{"vulkan", "Vulkan"}, {"opengl", "OpenGL"}};
     const auto pending = saved.isEmpty() ? QStringLiteral("默认 / 自动探测") : names.value(saved, saved);
     const auto applied = RhineGraphics::activeBackend();
     if (applied.isEmpty()) {
