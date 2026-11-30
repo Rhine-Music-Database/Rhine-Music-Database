@@ -300,10 +300,7 @@ add_library(
                             Qt/src/AudioResampler.h Qt/src/AudioPcmOutput.cpp Qt/src/AudioPcmOutput.h)
 target_include_directories(RhineAudioOutput PUBLIC Qt/src)
 target_link_libraries(RhineAudioOutput PUBLIC Qt6::Core Qt6::Multimedia)
-if(IOS)
-    target_sources(RhineAudioOutput PRIVATE Qt/src/AudioOutputFormatIOS.mm)
-    target_link_libraries(RhineAudioOutput PRIVATE "-framework AVFAudio")
-elseif(APPLE)
+if(APPLE AND NOT IOS)
     target_link_libraries(RhineAudioOutput PRIVATE "-framework CoreAudio")
 endif()
 # 原生业务和场景由应用与独立回归共用，测试不需要复制整套源码目标。 FSR 与 FG 后端只被渲染器使用，跟 RhiScene 一起留在应用目标里，避免把 FidelityFX 与 Vulkan
@@ -362,9 +359,6 @@ if(RHINE_SQL_CACHE)
 endif()
 add_subdirectory(Qt)
 target_link_libraries(RhineMusicDatabase PRIVATE RhineCore)
-if(RHINE_SQL_CACHE AND IOS)
-    qt_import_plugins(RhineMusicDatabase INCLUDE Qt6::QSQLiteDriverPlugin)
-endif()
 # 体积优化：随包的 97 个库都是 Qt 与发行版的 strip 二进制，编译参数无从下手，能自定义的只有这两个 目标。Release 开 LTO，让链接期做跨翻译单元内联与死代码消除。 刻意不加
 # -fvisibility=hidden：可执行文件本来就不导出符号，省不到 50 KB，却可能挡住 dlsym 一类的自省路径，收益与风险倒挂。
 #
@@ -641,16 +635,7 @@ if(APPLE)
     set_target_properties(RhineApplePlayback PROPERTIES XCODE_ATTRIBUTE_CLANG_ENABLE_OBJC_ARC YES)
     target_link_libraries(${RHINE_SYSTEM_CORE} PRIVATE RhineApplePlayback)
 endif()
-if(IOS)
-    target_sources(RhineCore PRIVATE Qt/src/IOSDisplayLink.mm Qt/src/IOSDisplayLink.h Qt/src/PlatformIOS.mm
-                                     Qt/src/BridgeProcessIOS.cpp Qt/src/BridgeProcess.h)
-    target_link_libraries(RhineCore PRIVATE "-framework Security" "-framework UIKit" "-framework QuartzCore"
-                                            "-framework MediaPlayer")
-    # Xcode 不会把混合目标的 OBJCXX 专用编译选项传给 .mm 文件。
-    set_target_properties(RhineCore RhineMusicDatabase PROPERTIES XCODE_ATTRIBUTE_CLANG_ENABLE_OBJC_ARC YES)
-    include(Qt/IOS.cmake)
-    include(cmake/SentryTelemetryIOS.cmake)
-elseif(ANDROID)
+if(ANDROID)
     # 平台源码、Node 运行时、包元数据与内嵌资源都在 Qt/Android.cmake 里装配。 放在 APPLE/UNIX 之前：Android 同时满足 UNIX，走错分支会把
     # PlatformLinux.cpp 编进来（它按桌面目录查找 orpheus:// 处理器）。
     include(Qt/Android.cmake)

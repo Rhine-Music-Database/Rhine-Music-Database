@@ -33,8 +33,6 @@ assert not any(
     for key, value in manifest["scripts"].items()
 )
 for path in [
-    root / "build.sh",
-    root / "share.sh",
     *sorted((root / "scripts").glob("*.sh")),
 ]:
     source = path.read_text(encoding="utf-8")
@@ -75,10 +73,6 @@ for retired in [
 assert not re.search(
     r"cc\.[a-z]+\.rhine|native-panel|RhineMusicPanel", runtime_sources + cmake
 ), "Legacy application namespace"
-assert (
-    "kSecAttrService : QString::fromLatin1(AppIdentity::Id).toNSString()"
-    in runtime_sources
-)
 assert "setApplicationName(AppIdentity::Id)" in runtime_sources
 assert "setOrganizationDomain(AppIdentity::Id)" in runtime_sources
 
