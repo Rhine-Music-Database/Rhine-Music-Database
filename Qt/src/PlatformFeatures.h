@@ -16,11 +16,6 @@ inline constexpr bool textScaleAvailable() {
 }
 #endif
 
-#if defined(Q_OS_MACOS)
-inline constexpr bool GlobalShortcuts = true;
-#else
-inline constexpr bool GlobalShortcuts = false;
-#endif
 inline constexpr bool InterfaceSounds = false;
 inline constexpr bool AutomaticTransition = false;
 #if !RHINE_MOBILE && (defined(Q_OS_LINUX) || defined(Q_OS_MACOS))

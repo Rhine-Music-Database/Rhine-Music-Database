@@ -217,9 +217,6 @@ set(RHINE_APP_SOURCES
     Qt/src/DesktopLyricsAppearance.h
     Qt/src/DesktopLyricsSettingsPage.cpp
     Qt/src/DesktopLyricsSettingsPage.h
-    Qt/src/GlobalShortcuts.cpp
-    Qt/src/GlobalShortcuts.h
-    Qt/src/NativeHudShortcuts.cpp
     Qt/src/HudScroll.h
     Qt/src/DiscoverMusicCard.cpp
     Qt/src/DiscoverArtwork.cpp

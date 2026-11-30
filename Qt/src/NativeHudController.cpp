@@ -281,9 +281,6 @@ void NativeHud::closeModal() {
         return;
     }
     const bool wasOpen = !modal.isEmpty() && !closing;
-    if (shortcuts && modal == "shortcuts") {
-        shortcuts->cancelRecording();
-    }
     m_sortRequest.reset();
     ++m_searchGeneration;
     if (modal == "login") {
@@ -1051,10 +1048,6 @@ void NativeHud::action(QString value) {
     }
     if (value.startsWith("desktop-lyrics:")) {
         applyDesktopLyricsAction(value);
-        return;
-    }
-    if (value.startsWith("shortcuts:")) {
-        applyShortcutAction(value);
         return;
     }
     if (value.startsWith("setting:")) {
@@ -1868,9 +1861,7 @@ void NativeHud::key(QString value, bool command) {
         return;
     }
     if (value == "Escape") {
-        if (modal == "shortcuts") {
-            action("shortcuts:back");
-        } else if (modal == "desktop-lyrics") {
+        if (modal == "desktop-lyrics") {
             action("desktop-lyrics:back");
         } else if (modal.isEmpty()) {
             action("back");

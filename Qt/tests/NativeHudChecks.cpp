@@ -142,7 +142,7 @@ bool checkSettingsSchema() {
 #ifdef Q_OS_MACOS
           "menu-bar-lyrics",
 #endif
-          "global-shortcuts-settings", "single-play-mode", "detail-autoplay",
+          "single-play-mode", "detail-autoplay",
           "skip-detail-on-switch"}},
         {SettingsSchema::SectionId::Preferences, preferences},
         {SettingsSchema::SectionId::Rendering,
