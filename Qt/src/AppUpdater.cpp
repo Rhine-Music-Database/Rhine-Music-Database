@@ -80,8 +80,6 @@ QString AppUpdater::platformAsset() {
     return QStringLiteral("ios-unsigned.ipa");
 #elif defined(Q_OS_MACOS)
     return arch == "arm64" ? "macOS-arm64.zip" : QString();
-#elif defined(Q_OS_WIN)
-    return arch == "x86_64" ? "Windows-x64-Setup.exe" : QString();
 #else
     return arch == "x86_64" ? "Linux-x86_64.AppImage" : QString();
 #endif

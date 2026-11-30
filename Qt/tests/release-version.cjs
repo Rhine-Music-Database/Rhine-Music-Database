@@ -33,7 +33,7 @@ try {
     }
     const feed = createUpdateFeed(temporary, 'v1.2.3');
     assert.equal(feed.tag_name, 'v1.2.3');
-    assert.equal(feed.assets.length, 4);
+    assert.equal(feed.assets.length, 3);
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(temporary, 'update.json'))), feed);
     for (const asset of feed.assets) {
         assert.equal(asset.size, contents.length);

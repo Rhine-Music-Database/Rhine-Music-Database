@@ -4,7 +4,6 @@ const path = require('node:path');
 // 发布标识
 const distributionPlatforms = [
     'macOS-arm64.zip',
-    'Windows-x64-Setup.exe',
     'Linux-x86_64.AppImage',
     'ios-unsigned.ipa',
 ];
@@ -29,7 +28,7 @@ function buildVersion(value = process.env.RHINE_VERSION) {
     }
     const version = value.replace(/^v/, '');
     if (version.split('.').some((segment) => Number(segment) > 65535)) {
-        throw new Error('Release version components must be at most 65535 for Windows VERSIONINFO');
+        throw new Error('Release version components must be at most 65535');
     }
     return { version, release: true };
 }
