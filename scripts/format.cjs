@@ -5,7 +5,7 @@ const { spawnSync, execFileSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
 process.chdir(root);
 const checkOnly = process.argv.includes('--check');
-const python = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+const python = process.env.PYTHON || 'python3';
 const sourceRoots = ['Resources/', 'Qt/', 'MusicBridge/', 'scripts/', '.github/'];
 const configuration = new Set([
     'package.json',
@@ -103,7 +103,7 @@ async function main() {
                     : '');
             const qmlformat =
                 process.env.QMLFORMAT ||
-                path.join(qtRoot, 'bin', process.platform === 'win32' ? 'qmlformat.exe' : 'qmlformat');
+                path.join(qtRoot, 'bin', 'qmlformat');
             formatted = run(qmlformat, ['--indent-width', '4', '--newline', 'unix', file]);
         } else if (file.endsWith('.py')) {
             formatted = run(python, ['-m', 'black', '--quiet', '--config', 'pyproject.toml', '-'], {

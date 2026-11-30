@@ -4,25 +4,19 @@ const { spawn } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
 const root = path.resolve(__dirname, '..');
-const win = process.platform === 'win32';
-const qt = process.env.QT_ROOT || (win ? '' : path.join(require('node:os').homedir(), 'Qt/6.12.0/macos'));
+const qt = process.env.QT_ROOT || path.join(require('node:os').homedir(), 'Qt/6.12.0/macos');
 if (!qt) {
     throw new Error('Set QT_ROOT to Qt 6.12+');
 }
 const executable =
     process.env.RHINE_PREVIEW_EXECUTABLE ||
-    path.join(
-        root,
-        win
-            ? 'output/qt-build/RhineMusicDatabase.exe'
-            : 'output/qt-build/RhineMusicDatabase.app/Contents/MacOS/RhineMusicDatabase',
-    );
+    path.join(root, 'output/qt-build/RhineMusicDatabase.app/Contents/MacOS/RhineMusicDatabase');
 if (!fs.existsSync(executable)) {
     throw new Error('Run npm run build before preview');
 }
-const server = spawn(path.join(qt, win ? 'bin/QmlPreviewMcpServer.exe' : 'bin/QmlPreviewMcpServer'), [], {
+const server = spawn(path.join(qt, 'bin/QmlPreviewMcpServer'), [], {
     cwd: root,
-    detached: !win,
+    detached: true,
     env: {
         ...process.env,
         RHINE_OFFLINE: '1',
@@ -72,11 +66,7 @@ server.stdout.on('data', (data) => {
 });
 const stop = () => {
     try {
-        if (win) {
-            require('node:child_process').spawnSync('taskkill', ['/PID', String(server.pid), '/T', '/F']);
-        } else {
-            process.kill(-server.pid, 'SIGTERM');
-        }
+        process.kill(-server.pid, 'SIGTERM');
     } catch {
         // 预览进程可能已退出，清理时无需再次终止。
     }

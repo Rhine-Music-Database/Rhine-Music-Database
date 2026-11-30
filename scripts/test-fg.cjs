@@ -20,11 +20,7 @@ process.chdir(path.resolve(__dirname, '..'));
 
 // 冒烟测试跑的是 CMake 直接产出的可执行文件（不是打包后的 AppDir）：
 // 只有它才带完整调试信息，也省掉一次打包。
-const executable = path.join(
-    'output',
-    'qt-build',
-    process.platform === 'win32' ? 'RhineMusicDatabase.exe' : 'RhineMusicDatabase',
-);
+const executable = path.join('output', 'qt-build', 'RhineMusicDatabase');
 const requireGpu = process.argv.includes('--require');
 const secondsArg = process.argv.find((arg) => arg.startsWith('--seconds='));
 const runSeconds = secondsArg ? Number(secondsArg.split('=')[1]) : 25;
@@ -41,7 +37,7 @@ function skip(reason) {
 if (process.env.RHINE_FG_SMOKE === 'off') {
     skip('RHINE_FG_SMOKE=off');
 }
-if (process.platform !== 'linux' && process.platform !== 'win32' && process.platform !== 'darwin') {
+if (process.platform !== 'linux' && process.platform !== 'darwin') {
     skip(`不支持的平台 ${process.platform}`);
 }
 if (!fs.existsSync(executable)) {
