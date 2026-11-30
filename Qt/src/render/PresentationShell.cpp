@@ -169,11 +169,6 @@ bool PresentationShell::compiledIn() {
 }
 
 bool PresentationShell::supportsBackend(const QString &name) {
-#if defined(Q_OS_WIN) && RHINE_ENABLE_D3D12_BACKEND
-    if (name == QLatin1String("d3d12")) {
-        return true;
-    }
-#endif
 #if QT_CONFIG(metal)
     if (name == QLatin1String("metal")) {
         return true;

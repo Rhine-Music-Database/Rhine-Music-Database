@@ -536,12 +536,6 @@ int makeIcon(const QString &directory);
 bool runPlaybackServiceChecks(const QString &resources, const QString &executable, const QString &gui);
 bool runWindowTransitionChecks();
 #endif
-#ifdef Q_OS_WIN
-#include "WindowsRoundedCorners.h"
-#include "WindowsTaskbar.h"
-bool runWindowsTaskbarChecks(Engine &engine);
-void initializeWindowsGraphics();
-#endif
 #if !defined(Q_OS_DARWIN)
 /**
  * 探测是否存在可用的 Vulkan 物理设备。
@@ -623,13 +617,6 @@ static bool vulkanUsable() {
 #endif
 }
 static bool applyNamedBackend(const QString &requested) {
-#if defined(Q_OS_WIN) && RHINE_ENABLE_D3D12_BACKEND
-    if (requested == "d3d12") {
-        QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D12);
-        RhineGraphics::setActiveBackend(QStringLiteral("d3d12"));
-        return true;
-    }
-#endif
     if (requested == "opengl") {
         QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
         RhineGraphics::setActiveBackend(QStringLiteral("opengl"));
@@ -696,23 +683,15 @@ static void selectGraphicsBackend() {
         // 旧配置里可能还留着已移除的 d3d11；同样不能直接返回，否则会落回 D3D11。
         qWarning() << "Saved graphics backend" << saved << "is unavailable; using the default backend.";
     }
-    // Windows 与 Linux 共用 Vulkan 优先、OpenGL 回退；不能交给 Qt 的平台默认选择。
+    // Linux 使用 Vulkan 优先、OpenGL 回退；不能交给 Qt 的平台默认选择。
     if (vulkanUsable()) {
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Vulkan);
         RhineGraphics::setActiveBackend(QStringLiteral("vulkan"));
         qInfo() << "No backend configured; Vulkan detected and selected as default.";
     } else {
-#if defined(Q_OS_WIN) && RHINE_ENABLE_D3D12_BACKEND
-        // 不能交给平台默认：Qt 在 Windows 的默认后端是 D3D11，本项目已彻底移除该后端，
-        // 必须显式指定 D3D12，否则会把 D3D11 请回来。
-        QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D12);
-        RhineGraphics::setActiveBackend(QStringLiteral("d3d12"));
-        qInfo() << "No backend configured; Vulkan unavailable, using Direct3D 12 on Windows.";
-#else
         QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
         RhineGraphics::setActiveBackend(QStringLiteral("opengl"));
         qInfo() << "Vulkan unavailable; using OpenGL.";
-#endif
     }
 #endif
 }
@@ -980,9 +959,6 @@ int main(int argc, char **argv) {
     QCoreApplication::setOrganizationName(AppIdentity::Organization);
     QCoreApplication::setOrganizationDomain(AppIdentity::Id);
     QCoreApplication::setApplicationName(AppIdentity::Id);
-#ifdef Q_OS_WIN
-    initializeWindowsGraphics();
-#endif
 #if RHINE_LINUX_DESKTOP
     // Linux 没有 QT_D3D_ADAPTER_INDEX 那样的单一入口，选择只能落成厂商环境变量，
     // 所以同样要早于任何 QQuickWindow——RHI 在创建窗口时就定下了用哪块卡。
@@ -1287,12 +1263,6 @@ int main(int argc, char **argv) {
     const bool test = args.contains("--self-test");
     const bool offline =
         test || args.contains("--offline") || qEnvironmentVariableIntValue("RHINE_OFFLINE") == 1;
-#ifdef Q_OS_WIN
-    if (args.contains("--taskbar-self-test")) {
-        Engine direct(root, true);
-        return runWindowsTaskbarChecks(direct) ? 0 : 1;
-    }
-#endif
     if (test) {
 #if !RHINE_MOBILE
 #ifdef Q_OS_MACOS
@@ -1584,10 +1554,6 @@ int main(int argc, char **argv) {
 #endif
         PresentationShell::supportsBackend(RhineGraphics::activeBackend());
 #endif
-#ifdef Q_OS_WIN
-    // 呈现层启动会显示窗口并处理原生消息，必须提前接收 Explorer 的任务栏就绪通知。
-    WindowsTaskbar taskbar(backend.get());
-#endif
     // 排障：接管与否只看这一行。之前出现过"设了 RHINE_FG_LAYER=on 才接管"的怪现象，
     // 把每个输入的实测值打出来，比逐条读代码猜快得多。
     qWarning().noquote() << "FG gate: candidate" << fgCandidate << "layerDisabled" << fgLayerDisabled
@@ -1654,9 +1620,6 @@ int main(int argc, char **argv) {
             }
 #endif
             // FG 使用独立的 QWindow，也必须保留任务栏控制和关闭后驻留托盘的行为。
-#ifdef Q_OS_WIN
-            taskbar.bindWindow(shell->window());
-#endif
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
             std::unique_ptr<DesktopTray> tray;
             tray = std::make_unique<DesktopTray>(shell->window(), backend.get(), &application);
@@ -1708,12 +1671,6 @@ int main(int argc, char **argv) {
     // frameSwapped comes from the render thread; create QML windows on the GUI thread afterwards.
     QObject::connect(window, &QQuickWindow::frameSwapped, &engine, initializeMvWindows,
                      Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
-#endif
-#ifdef Q_OS_WIN
-    taskbar.bindWindow(window);
-    window->show();
-    // 无边框主窗口创建后补一次 DWM 圆角请求
-    applyWindowsRoundedCorners(window);
 #endif
     backend->setWindow(window);
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN)

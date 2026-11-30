@@ -17,7 +17,6 @@ const configuration = new Set([
     'build.sh',
     'share.sh',
     'Qt/Info.plist.in',
-    'Qt/WindowsIcon.rc.in',
     'Qt/BuildIdentity.h.in',
     '.editorconfig',
     '.clang-format',

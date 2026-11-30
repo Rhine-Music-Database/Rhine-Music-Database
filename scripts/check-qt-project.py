@@ -85,7 +85,6 @@ assert (
 assert "setApplicationName(AppIdentity::Id)" in runtime_sources
 assert "setOrganizationDomain(AppIdentity::Id)" in runtime_sources
 
-assert (root / "Qt/src/PlatformWindows.cpp").exists()
 assert not (root / "output/RhineNativePanel.app").exists()
 assert not (root / "output/qt-reference").exists()
 result = {

@@ -281,11 +281,8 @@ QVector<SettingChoice> graphicsChoices(const SettingsContext &) {
     // macOS 只有 Metal 后端；不再暴露 Vulkan/OpenGL 等无效选项。
     return {{"metal", "Metal"}};
 #else
-    // Windows 为 Vulkan → Direct3D 12 → OpenGL，Linux 为 Vulkan → OpenGL。
+    // Linux 为 Vulkan → OpenGL。
     QVector<SettingChoice> values{{"", QStringLiteral("默认 / 自动探测")}, {"vulkan", "Vulkan"}};
-#if defined(Q_OS_WIN) && RHINE_ENABLE_D3D12_BACKEND
-    values.append(SettingChoice{"d3d12", "Direct3D 12"});
-#endif
     values.append(SettingChoice{"opengl", "OpenGL"});
     return values;
 #endif
