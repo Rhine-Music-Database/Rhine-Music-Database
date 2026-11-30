@@ -72,10 +72,8 @@ flutter:
   #                       重新导出+烘焙到 output/android-3d，Qt 运行时读的是烘焙后的
   #                       .bin（经 Qt/Android.cmake 的 /rhine-assets 编进 .so）。
   #                       .glb 从不被运行时读取，且与 Assets/models/ 逐字节相同。
-  #   Assets/models/      同上，只是桌面/iOS 侧的同一份 .glb 源。
-  #   Assets/previews/    9 张界面截图（17 MB），只用于 docs/flutter-migration/ 的
-  #                       迁移对照，lib/ 与 test/ 里零引用。
-  #   Assets/icons/       桌面/Windows 图标（含 .ico），Android 图标走
+  #   Assets/models/      公共 .glb 源；Android 构建从 Assets/android-3d/ 取副本。
+  #   Assets/icons/       仅保留 Qt 资源使用的 icon-256.png；Android 图标走
   #                       android/app/src/main/res/mipmap-*，这里用不上。
   assets:
     - Assets/animation/
