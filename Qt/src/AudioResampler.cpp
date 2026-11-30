@@ -35,9 +35,6 @@ struct Api {
 #ifdef Q_OS_IOS
                 const auto swrName = QStringLiteral("libswresample.framework");
                 const auto utilName = QStringLiteral("libavutil.framework");
-#elif defined(Q_OS_WIN)
-                const auto swrName = QStringLiteral("swresample-%1.dll").arg(major);
-                const auto utilName = QStringLiteral("avutil-%1.dll").arg(major + 54);
 #elif defined(Q_OS_DARWIN)
                 const auto swrName = QStringLiteral("libswresample.%1*.dylib").arg(major);
                 const auto utilName = QStringLiteral("libavutil.%1*.dylib").arg(major + 54);
