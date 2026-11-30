@@ -470,13 +470,6 @@ void rhineOpenSignalDiagFile() {
 #include <QPointer>
 #include <utility>
 #endif
-#if defined(Q_OS_MACOS)
-#include "DesktopLyricsController.h"
-#include "DesktopLyricsSettings.h"
-#endif
-#ifdef Q_OS_MACOS
-#include "InterfaceWindowMac.h"
-#endif
 #ifdef Q_OS_IOS
 #include "IOSDisplayLink.h"
 #include "IOSWindow.h"
@@ -1405,16 +1398,6 @@ int main(int argc, char **argv) {
     const auto platformName = QGuiApplication::platformName();
     const bool hasNativeWindowSystem =
         platformName != QStringLiteral("offscreen") && platformName != QStringLiteral("minimal");
-#endif
-#if defined(Q_OS_MACOS)
-    // 悬浮歌词只在有原生窗口系统的桌面路径创建；窗口本身延迟到首次开启。
-    std::unique_ptr<DesktopLyricsSettings> desktopLyricsSettings;
-    std::unique_ptr<DesktopLyricsController> desktopLyricsController;
-    if (!test && !playbackGuiTest && !args.contains("--capture") && hasNativeWindowSystem) {
-        desktopLyricsSettings = std::make_unique<DesktopLyricsSettings>(&backend->host);
-        desktopLyricsController =
-            std::make_unique<DesktopLyricsController>(backend.get(), desktopLyricsSettings.get());
-    }
 #endif
     const bool fgCandidate =
 #if defined(Q_OS_DARWIN)
