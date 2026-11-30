@@ -145,11 +145,7 @@ QString storeCover(const QByteArray &bytes, const QString &storage) {
     return QUrl::fromLocalFile(path).toString();
 }
 QJsonObject readTrack(const QFileInfo &file, const QString &cover, const QString &storage) {
-#ifdef Q_OS_WIN
-    const auto filename = file.absoluteFilePath().toStdWString();
-#else
     const auto filename = QFile::encodeName(file.absoluteFilePath());
-#endif
     TagLib::FileStream stream(filename.data(), true);
     const TagLib::FileRef reference(&stream, true, TagLib::AudioProperties::Average);
     if (reference.isNull() || !reference.file()->isValid() || !reference.audioProperties() ||
