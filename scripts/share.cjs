@@ -25,9 +25,7 @@ function run(cmd, args) {
     }
 }
 if (win) {
-    // Windows
-    require('./installer-windows.cjs').createInstaller();
-    process.exit(0);
+    throw Error('Windows Qt distribution is no longer supported');
 }
 run(python, ['scripts/audit-qt.py', app]);
 if (linux) {
