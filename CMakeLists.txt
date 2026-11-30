@@ -420,9 +420,6 @@ qt_add_shaders(
     Qt/shaders/fgComposite.frag)
 # 唯一场景的烘焙材质与最终合成着色器
 set(RHINE_OPTICAL_SHADER_DEFINES)
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    list(APPEND RHINE_OPTICAL_SHADER_DEFINES RHINE_SINGLE_PASS_MOTION=1)
-endif()
 # Android 合成层轻量化：最终合成的 3x3 二项柔化在采样半径 k==1 时折叠成四次半纹素 双线性采样（9 -> 4 次纹理读取）。DEFINES 是 CMake 配置期参数，Android 与桌面/iOS
 # 是 各自独立的构建树，因此这个宏只会进入 Android 的 qsb 烘焙，其它平台的着色器产物 与改动前逐字节相同，无需另起 /opticalMobile 变体、也不用在运行期切换 qrc 路径。 关掉只需
 # -DRHINE_ANDROID_QUAD_FOLD=OFF 重新配置（不改源码、不动其它平台）。
