@@ -1,7 +1,4 @@
 cmake_minimum_required(VERSION 3.24)
-if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
-    set(CMAKE_OSX_DEPLOYMENT_TARGET "14.4")
-endif()
 # 正式版本在构建前注入；开发版仅保留系统资源所需的数字占位。
 set(RHINE_VERSION
     "0.0.0"
@@ -285,24 +282,13 @@ set(RHINE_APP_SOURCES
     Qt/src/Glyphs.cpp
     Qt/src/Glyphs.h
     vendor/qrcodegen/qrcodegen.cpp)
-if(APPLE)
-    list(APPEND RHINE_APP_SOURCES Qt/src/render/SceneTransformHistory.h
-         Qt/src/render/MetalFramePresentation.h Qt/src/render/MetalFrameQueue.h)
-endif()
 list(TRANSFORM RHINE_APP_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
-if(APPLE)
-    enable_language(OBJCXX)
-    set(CMAKE_OBJCXX_STANDARD 20)
-endif()
 # PCM output is shared by the playback service and hardware-independent regressions.
 add_library(
     RhineAudioOutput STATIC Qt/src/AudioOutputFormat.cpp Qt/src/AudioOutputFormat.h Qt/src/AudioResampler.cpp
                             Qt/src/AudioResampler.h Qt/src/AudioPcmOutput.cpp Qt/src/AudioPcmOutput.h)
 target_include_directories(RhineAudioOutput PUBLIC Qt/src)
 target_link_libraries(RhineAudioOutput PUBLIC Qt6::Core Qt6::Multimedia)
-if(APPLE AND NOT IOS)
-    target_link_libraries(RhineAudioOutput PRIVATE "-framework CoreAudio")
-endif()
 # 原生业务和场景由应用与独立回归共用，测试不需要复制整套源码目标。 FSR 与 FG 后端只被渲染器使用，跟 RhiScene 一起留在应用目标里，避免把 FidelityFX 与 Vulkan
 # 链接进每个回归测试。过滤条件必须同时覆盖 /fsr/ 与 /fg/：这两处的实现依赖 Qt6::Quick 与 GuiPrivate，而 RhineCore 只链
 # Core/Gui/Network/Concurrent/Multimedia。
@@ -413,26 +399,6 @@ set_source_files_properties(Qt/qml/Main.qml TARGET_DIRECTORY RhineMusicDatabase 
 target_include_directories(RhineMusicDatabase PRIVATE vendor/qrcodegen Qt/src)
 target_sources(RhineMusicDatabase PRIVATE Qt/src/MvController.cpp Qt/src/MvController.h
                                           Qt/src/DesktopWallpaper.cpp Qt/src/DesktopWallpaper.h)
-if(IOS OR (APPLE AND NOT RHINE_MOBILE_PLATFORM))
-    qt_add_resources(
-        RhineMusicDatabase
-        "rhine_ui_audio"
-        PREFIX
-        "/ui-audio"
-        BASE
-        "Assets/audio/ui"
-        FILES
-        Assets/audio/ui/archive-select.wav
-        Assets/audio/ui/startup-voice-1.wav
-        Assets/audio/ui/startup-voice-2.wav
-        Assets/audio/ui/startup-voice-3.wav
-        Assets/audio/ui/startup-voice-4.wav
-        Assets/audio/ui/startup-voice-5.wav
-        Assets/audio/ui/startup-voice-6.wav
-        Assets/audio/ui/startup-voice-7.wav
-        Assets/audio/ui/startup-voice-8.wav
-        Assets/audio/ui/window-transition.wav)
-endif()
 qt_add_resources(
     RhineMusicDatabase
     "rhine_animation"
@@ -488,11 +454,8 @@ qt_add_shaders(
     Qt/shaders/fgComposite.frag)
 # 唯一场景的烘焙材质与最终合成着色器
 set(RHINE_OPTICAL_SHADER_DEFINES)
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     list(APPEND RHINE_OPTICAL_SHADER_DEFINES RHINE_SINGLE_PASS_MOTION=1)
-endif()
-if(APPLE)
-    list(APPEND RHINE_OPTICAL_SHADER_DEFINES RHINE_METAL_MOTION=1)
 endif()
 # Android 合成层轻量化：最终合成的 3x3 二项柔化在采样半径 k==1 时折叠成四次半纹素 双线性采样（9 -> 4 次纹理读取）。DEFINES 是 CMake 配置期参数，Android 与桌面/iOS
 # 是 各自独立的构建树，因此这个宏只会进入 Android 的 qsb 烘焙，其它平台的着色器产物 与改动前逐字节相同，无需另起 /opticalMobile 变体、也不用在运行期切换 qrc 路径。 关掉只需
@@ -511,9 +474,6 @@ if(ANDROID)
 endif()
 # E05a：紧凑实例（80 字节）的第二套着色器烘焙放在独立子目录： qt_add_shaders 把 .qsb 写到当前二进制目录的 .qsb/ 下，同一目录对同一份源码烘两次会撞规则。
 add_subdirectory(Qt/shaders/compact)
-if(APPLE)
-    add_subdirectory(Qt/shaders/metal-temporal)
-endif()
 qt_add_shaders(
     RhineMusicDatabase
     "rhine_enhancement_shaders"
@@ -539,23 +499,6 @@ qt_add_shaders(
     Qt/shaders/enhancement/opticalWarpLate.frag
     Qt/shaders/enhancement/opticalWarpDebug.frag
     Qt/shaders/enhancement/opticalSurfaceNoMrt.frag)
-if(APPLE)
-    qt_add_shaders(
-        RhineMusicDatabase
-        "rhine_motion_clear_shader"
-        PREFIX
-        "/optical"
-        BASE
-        "Qt/shaders/enhancement"
-        GLSL
-        "130,150,300es"
-        HLSL
-        50
-        MSL
-        12
-        FILES
-        Qt/shaders/enhancement/opticalClearMotion.frag)
-endif()
 
 target_compile_definitions(RhineMusicDatabase PRIVATE RHINE_APPLICATION_ID="${RHINE_APPLICATION_ID}"
                                                       $<$<CONFIG:Debug>:QT_QML_DEBUG>)
@@ -597,43 +540,6 @@ if(NOT RHINE_MOBILE_PLATFORM)
         install(TARGETS RhinePlaybackService RUNTIME DESTINATION bin)
     endif()
     add_dependencies(RhineMusicDatabase RhinePlaybackService)
-endif()
-if(APPLE)
-    target_sources(
-        RhineMusicDatabase
-        PRIVATE Qt/src/render/MetalFxBackend.mm Qt/src/render/MetalFxBackend.h
-                Qt/src/render/MetalRenderDiagnostics.mm Qt/src/render/MetalRenderDiagnostics.h
-                Qt/src/render/MetalTemporalResolve.cpp Qt/src/render/MetalTemporalResolve.h
-                Qt/src/render/FrameGenerator.h Qt/src/render/SceneResources.h)
-    target_link_libraries(RhineMusicDatabase PRIVATE "-framework Metal")
-    if(NOT IOS)
-        find_library(RHINE_METALFX_FRAMEWORK MetalFX)
-        if(RHINE_METALFX_FRAMEWORK)
-            target_link_libraries(RhineMusicDatabase PRIVATE "-weak_framework MetalFX")
-        endif()
-    endif()
-    target_compile_options(RhineMusicDatabase PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
-endif()
-if(APPLE)
-    target_sources(RhineCore PRIVATE Qt/src/UiSoundOutputApple.mm Qt/src/UiSoundOutputApple.h)
-    target_link_libraries(RhineCore PRIVATE "-framework AVFAudio")
-    target_compile_options(RhineCore PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
-    add_library(
-        RhineApplePlayback STATIC
-        Qt/src/AppleAudioPlayer.mm Qt/src/AppleTransitionPlan.mm Qt/src/TransitionPcm.cpp
-        Qt/src/AppleTransitionMedia.cpp Qt/src/AppleTransitionAudio.mm)
-    target_link_libraries(
-        RhineApplePlayback
-        PRIVATE Qt6::Core
-                Qt6::Network
-                Qt6::Multimedia
-                "-framework AVFoundation"
-                "-framework CoreMedia"
-                "-framework Foundation"
-                "-framework AVFAudio")
-    target_compile_options(RhineApplePlayback PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
-    set_target_properties(RhineApplePlayback PROPERTIES XCODE_ATTRIBUTE_CLANG_ENABLE_OBJC_ARC YES)
-    target_link_libraries(${RHINE_SYSTEM_CORE} PRIVATE RhineApplePlayback)
 endif()
 if(ANDROID)
     # 平台源码、Node 运行时、包元数据与内嵌资源都在 Qt/Android.cmake 里装配。 放在 APPLE/UNIX 之前：Android 同时满足 UNIX，走错分支会把
@@ -714,14 +620,6 @@ target_include_directories(RhineRenderPolicyRegression PRIVATE Qt/src)
 target_link_libraries(RhineRenderPolicyRegression PRIVATE Qt6::Core)
 add_test(NAME qt_render_policy_regression COMMAND RhineRenderPolicyRegression)
 
-if(APPLE)
-    # 渲染帧历史不依赖窗口，覆盖稳定 ID 重排、集合增删、矩阵截断与重置。
-    qt_add_executable(RhineSceneTransformHistoryRegression Qt/tests/SceneTransformHistoryChecks.cpp)
-    target_include_directories(RhineSceneTransformHistoryRegression PRIVATE Qt/src)
-    target_link_libraries(RhineSceneTransformHistoryRegression PRIVATE Qt6::Core Qt6::Gui)
-    add_test(NAME qt_scene_transform_history_regression COMMAND RhineSceneTransformHistoryRegression)
-endif()
-
 # 快速滚动的冷纹理准入（B01）与封面需求账本（B03）是 header-only 纯逻辑，不碰 QRhi/窗口： 边界差 1ms、逻辑取消提前归还名额都不会崩，只会让界面变慢或并发慢慢失控，只能靠用例拦。
 # 计时器用例需要事件循环，所以在 main 里建 QCoreApplication（不建 GUI）。
 qt_add_executable(RhineMusicTextureAdmissionRegression Qt/tests/MusicTextureAdmissionChecks.cpp)
@@ -785,26 +683,9 @@ qt_add_executable(
     Qt/src/ProviderRegistry.cpp)
 target_link_libraries(RhineAudioOutputRegression PRIVATE RhineAudioOutput Qt6::Network)
 add_test(NAME qt_audio_output_regression COMMAND RhineAudioOutputRegression)
-if(APPLE)
-    foreach(target RhinePlatformRegression RhineAudioStreamRegression RhineAudioOutputRegression)
-        target_link_libraries(${target} PRIVATE RhineApplePlayback)
-    endforeach()
-    if(NOT IOS)
-        qt_add_executable(RhineAppleTransitionRegression Qt/tests/AppleTransitionChecks.cpp
-                          Qt/tests/AppleTransitionAudioChecks.mm)
-        target_link_libraries(RhineAppleTransitionRegression PRIVATE Qt6::Core RhineApplePlayback)
-        target_compile_options(RhineAppleTransitionRegression
-                               PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
-        add_test(NAME qt_apple_transition_regression COMMAND RhineAppleTransitionRegression)
-    endif()
-endif()
 
 add_test(NAME qt_offline COMMAND RhineMusicDatabase --self-test)
 set(RHINE_OFFLINE_QPA offscreen)
-if(APPLE)
-    # AVFoundation 的状态和跳转回调依赖 Cocoa 主事件循环。
-    set(RHINE_OFFLINE_QPA cocoa)
-endif()
 set_tests_properties(
     qt_offline
     PROPERTIES
