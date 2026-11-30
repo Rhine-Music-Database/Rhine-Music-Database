@@ -106,10 +106,9 @@ THE SOFTWARE.
 
 发行包包含独立 Node.js 运行时，需随包包含对应官方 LICENSE。Node 仅负责 API 网络请求，不负责界面渲染。
 
-iOS 与 Android 不允许应用拉起独立的可执行文件（拒绝执行应用目录下的二进制），因此两个移动端包把运行时
-编进进程：iOS 为 nodejs-mobile 18.20.4 的 `NodeMobile.framework`，Android 为同一版本的 `libnode.so`，
-由 `node::Start` 在独立线程上启动，Worker 仍按会话创建与销毁。运行时源码未做修改，来源、版本与 SHA-256
-记录在 `vendor/nodejs-mobile/source.json`（iOS）与 `vendor/nodejs-mobile/android-source.json`（Android），
+Android 不允许应用拉起独立的可执行文件（拒绝执行应用目录下的二进制），因此运行时被编进进程：
+nodejs-mobile 18.20.4 的 `libnode.so` 由 `node::Start` 在独立线程上启动，Worker 仍按会话创建与销毁。
+运行时源码未做修改，来源、版本与 SHA-256 记录在 `vendor/nodejs-mobile/android-source.json`，
 许可证全文随包保留在 `MusicBridge/NODE-LICENSE`。
 
 ### Microsoft Clarity（Android SDK）
