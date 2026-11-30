@@ -15,14 +15,8 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 build=output/qt-build
 cli_version=3.8.2
+check_sha256=(shasum -a 256 -c)
 case "${RUNNER_OS}:${1:-}" in
-    Windows:)
-        asset=sentry-cli-Windows-x86_64.exe
-        checksum=50009f23c49d6e9ff7624204c7035855303b49c5e326708ee783c1fdf783ac83
-        check_sha256=(sha256sum -c)
-        binaries=("$build/RhineMusicDatabase.exe" "$build/RhinePlaybackService.exe")
-        debug_files=("$build/RhineMusicDatabase.pdb" "$build/RhinePlaybackService.pdb")
-        ;;
     macOS:)
         bundle="$build/RhineMusicDatabase.app/Contents"
         application="$bundle/MacOS/RhineMusicDatabase"
@@ -51,11 +45,8 @@ case "${RUNNER_OS}:${1:-}" in
         exit 1
         ;;
 esac
-if [[ "$RUNNER_OS" == macOS ]]; then
-    asset=sentry-cli-Darwin-arm64
-    checksum=c80d92b6d34eb64fe7402f56cc7968fbb15aab1c763254ad428b55cc98ec7dcf
-    check_sha256=(shasum -a 256 -c)
-fi
+asset=sentry-cli-Darwin-arm64
+checksum=c80d92b6d34eb64fe7402f56cc7968fbb15aab1c763254ad428b55cc98ec7dcf
 
 cli="$scratch/$asset"
 curl -fsSL --retry 3 "https://github.com/getsentry/sentry-cli/releases/download/$cli_version/$asset" -o "$cli"
