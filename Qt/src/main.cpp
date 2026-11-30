@@ -1445,10 +1445,6 @@ int main(int argc, char **argv) {
     if (qEnvironmentVariableIntValue("RHINE_FRAMELESS_PREVIEW") == 1) {
         engine.setInitialProperties({{"windowsFrameless", true}});
     }
-#ifdef Q_OS_WIN
-    // 创建窗口时先保持隐藏，配置管线缓存后再显示，避免首次渲染写到系统缓存。
-    engine.setInitialProperties({{"visible", false}, {"windowsFrameless", true}});
-#endif
     const auto fontId = QFontDatabase::addApplicationFont(root + "/RhineMiSans-regular.otf");
     const auto families = QFontDatabase::applicationFontFamilies(fontId);
     engine.rootContext()->setContextProperty("rhineFontFamily",
@@ -1643,14 +1639,6 @@ int main(int argc, char **argv) {
     auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
     CrashDiagnostics::attach(window);
     QQuickGraphicsConfiguration graphics;
-#ifdef Q_OS_WIN
-    graphics.setAutomaticPipelineCache(false);
-    const auto pipelineCache = AppStorage::cacheDirectory() + "/shaders/pipeline.cache";
-    if (QFileInfo::exists(pipelineCache)) {
-        graphics.setPipelineCacheLoadFile(pipelineCache);
-    }
-    graphics.setPipelineCacheSaveFile(pipelineCache);
-#endif
     // 让 Qt Quick 的 RHI 开启时间戳查询；渲染器在每帧结束时读取
     // lastCompletedGpuTime() 并发布到性能面板。后端不支持时该值保持为空。
     graphics.setTimestamps(true);
