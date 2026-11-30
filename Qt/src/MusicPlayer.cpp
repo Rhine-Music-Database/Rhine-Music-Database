@@ -132,7 +132,7 @@ void MusicPlayer::setQuality(const QString &value) {
         return;
     }
     quality = value;
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
     invalidateAppleTransition(true);
 #endif
     m_recoveryAttempts = 0;
@@ -202,7 +202,7 @@ MusicPlayer::MusicPlayer(Host *host, MusicApi *api, QObject *parent)
         return;
     }
     refreshQualityPreference();
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
     const auto transition = host->preference("apple-smart-transition");
     m_appleTransitionsEnabled = transition.isEmpty() || transition == "on";
     connect(host, &Host::preferenceChanged, this, [this](const QString &key, const QString &value) {
@@ -322,7 +322,7 @@ void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std:
         RhineSentry::playbackAction(RhineSentry::PlaybackAction::Play);
     }
 #endif
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
     invalidateAppleTransition();
 #endif
     if (source) {
@@ -556,7 +556,7 @@ void MusicPlayer::fail(QString error, RhineSentry::PlaybackFailure failure) {
 
 /** 重新获取当前歌曲的地址并恢复位置 */
 void MusicPlayer::recoverPlayback() {
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
     invalidateAppleTransition(true);
 #endif
     ++m_recoveryAttempts;
@@ -575,7 +575,7 @@ void MusicPlayer::recoverPlayback() {
     prepare(current, generation, true);
 }
 
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
 /** 当前曲目稳定起播后立即按队列顺序准备下一首，接管前保留当前曲目。 */
 void MusicPlayer::prepareAppleTransition() {
     if (m_appleTransitionEpoch != m_host->epoch) {
@@ -752,7 +752,7 @@ void MusicPlayer::tick(double time, bool force) {
     } else if (state != previous) {
         emit changed();
     }
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
     prepareAppleTransition();
 #endif
 }
@@ -826,7 +826,7 @@ void MusicPlayer::next(int direction, bool ended) {
     if (queue.isEmpty()) {
         return;
     }
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
     invalidateAppleTransition();
 #endif
     const auto selected = queue.navigate(direction, mode);
@@ -919,7 +919,7 @@ void MusicPlayer::setMode(const QString &value) {
         return;
     }
     if (QStringList{"off", "all", "one", "shuffle"}.contains(value)) {
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
         if (mode != value) {
             invalidateAppleTransition();
         }
@@ -937,7 +937,7 @@ void MusicPlayer::setAlternative(bool enabled) {
     if (remoteCommand("alternative", {{"enabled", enabled}})) {
         return;
     }
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
     if (alternative != enabled) {
         invalidateAppleTransition();
     }

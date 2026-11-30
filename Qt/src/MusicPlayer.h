@@ -92,7 +92,7 @@ class MusicPlayer : public QObject {
     QString effectivePlaybackQuality() const;
     void finishOnlinePlayback(const QJsonObject &track, const QJsonObject &audio);
     void fail(QString error, RhineSentry::PlaybackFailure failure = {});
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
     bool m_appleTransitionsEnabled = false;
     bool m_appleTransitionAttempted = false;
     int m_appleNextIndex = -1;

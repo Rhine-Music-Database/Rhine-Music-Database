@@ -386,7 +386,7 @@ bool runNativeMusicChecks(const QString &root) {
 
     library.player.stop();
 
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
     // 当前曲目正常播放、下一首返回试听时，不得建立过渡。
     host.setAppleTransitionPreparation(AppleTransitionPreparation::WaitingForPlayback);
     playbackRouteCount = 0;

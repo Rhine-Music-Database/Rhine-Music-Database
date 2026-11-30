@@ -18,7 +18,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <functional>
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
 #include "AppleTransitionPlan.h"
 #endif
 
@@ -83,7 +83,7 @@ class Host : public QObject {
     Q_INVOKABLE void mediaControl(QString action, double value = 0);
     Q_INVOKABLE QVariantMap mediaState() const;
     bool isMusicPlaybackRequested() const;
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
     void setAppleTransitionPreparation(AppleTransitionPreparation preparation);
     bool prepareAppleTransition(const QUrl &next, bool alternative);
     void cancelAppleTransition();
@@ -155,7 +155,7 @@ class Host : public QObject {
     void preferenceChanged(QString key, QString value);
     void mediaAction(QString action);
     void mediaChanged();
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
     void appleTransitionCommitted();
 #endif
     void audioSpectrumChanged(QJsonArray levels);
@@ -263,7 +263,7 @@ class Host : public QObject {
     QString active;
     bool stopped = false;
     bool audioDiagnosticsEnabled = false;
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
     AppleTransitionPreparation appleTransitionPreparation = AppleTransitionPreparation::WaitingForPlayback;
 #endif
     bool audioSpectrumEnabled = false;
