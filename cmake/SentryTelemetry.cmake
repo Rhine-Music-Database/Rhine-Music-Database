@@ -24,10 +24,7 @@ target_include_directories(RhinePlaybackCore PRIVATE "${RHINE_SENTRY_CONFIG_DIR}
 target_link_libraries(RhinePlaybackCore PRIVATE sentry::sentry)
 
 # 播放服务独立崩溃，需要与 GUI 分别保留匹配的调试信息。
-if(MSVC)
-    target_compile_options(RhinePlaybackService PRIVATE /Zi)
-    target_link_options(RhinePlaybackService PRIVATE /DEBUG:FULL /OPT:REF /OPT:ICF)
-elseif(APPLE)
+if(APPLE)
     target_compile_options(RhinePlaybackService PRIVATE -g -fno-omit-frame-pointer)
     target_link_options(RhinePlaybackService PRIVATE
                         "LINKER:-object_path_lto,${CMAKE_BINARY_DIR}/rhine-playback-symbols-lto.o")
@@ -36,10 +33,7 @@ endif()
 set(sentry_helpers "$<TARGET_FILE:sentry-crash>")
 set(sentry_helper_targets sentry-crash)
 set(sentry_license_dir "$<TARGET_FILE_DIR:RhineMusicDatabase>")
-if(WIN32)
-    list(APPEND sentry_helpers "$<TARGET_FILE:sentry-wer>")
-    list(APPEND sentry_helper_targets sentry-wer)
-elseif(APPLE)
+if(APPLE)
     set(sentry_license_dir "$<TARGET_BUNDLE_CONTENT_DIR:RhineMusicDatabase>/Resources")
 endif()
 add_custom_target(

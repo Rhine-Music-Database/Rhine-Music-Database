@@ -17,11 +17,7 @@ bool eventTracingEnabled = false;
 std::mutex eventMutex;
 
 const char *operatingSystemName() {
-#if defined(Q_OS_WIN)
-    return "Windows";
-#else
     return "macOS";
-#endif
 }
 
 /** Qt 日志仍留在本机。只允许应用显式生成的语义记录进入 Breadcrumbs。 */
@@ -132,14 +128,10 @@ void finishEventTrace(sentry_transaction_t *transaction, bool successful) {
 
 bool start(const Config &config) {
     QDir binaries(QCoreApplication::applicationDirPath());
-#ifdef Q_OS_WIN
-    const auto handler = binaries.filePath(QStringLiteral("sentry-crash.exe"));
-#else
     if (config.role == QStringLiteral("playback-service")) {
         binaries.cd(QStringLiteral("../../../../MacOS"));
     }
     const auto handler = binaries.filePath(QStringLiteral("sentry-crash"));
-#endif
     if (!QFileInfo(handler).isExecutable()) {
         return false;
     }
@@ -152,13 +144,8 @@ bool start(const Config &config) {
     sentry_options_set_environment(options, config.environment.toUtf8().constData());
     sentry_options_set_release(options, config.release.toUtf8().constData());
     sentry_options_set_dist(options, config.version.toUtf8().constData());
-#ifdef Q_OS_WIN
-    sentry_options_set_handler_pathw(options, handler.toStdWString().c_str());
-    sentry_options_set_database_pathw(options, config.databaseDirectory.toStdWString().c_str());
-#else
     sentry_options_set_handler_path(options, QFile::encodeName(handler).constData());
     sentry_options_set_database_path(options, QFile::encodeName(config.databaseDirectory).constData());
-#endif
     sentry_options_set_require_user_consent(options, config.requireUserConsent ? 1 : 0);
     sentry_options_set_traces_sample_rate(options, config.tracesSampleRate);
     sentry_options_set_auto_session_tracking(options, config.role == QStringLiteral("interface"));
