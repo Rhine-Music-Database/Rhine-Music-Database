@@ -389,11 +389,6 @@
             "sourceSHA256": "b4a7c0eb2bfd2fd3e5af6f3af417b96b9fa590f5857794e599d185fde933bfef"
         },
         {
-            "source": "native/macos/scripts/package-icon.py",
-            "target": "scripts/package-icon.py",
-            "sourceSHA256": "e64f14beb63c56ff75e00274b1fe4056693ce405ef998133e03ef62e0cefa41b"
-        },
-        {
             "source": "native/macos/scripts/make-icon.swift",
             "target": "scripts/make-icon.swift",
             "sourceSHA256": "3476e071af6260bc54e66f389ddbeb51733f3ad466686c4fdbb2b6cf6c12239e"
