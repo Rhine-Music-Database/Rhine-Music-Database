@@ -2,27 +2,15 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
-#include <QFileInfo>
 #include <QStandardPaths>
 #include <QTemporaryFile>
 #include <cstdlib>
-#ifdef Q_OS_WIN
-#include <windows.h>
-#include <array>
-#endif
 
 namespace {
 QString portableRoot;
 
 bool setPathEnvironment(const char *name, const QString &value) {
-#ifdef Q_OS_WIN
-    // 窄字符 CRT 环境变量会破坏中文路径；同时更新 CRT 与 Windows 的 Unicode 环境。
-    const auto key = QString::fromLatin1(name);
-    return _wputenv_s(reinterpret_cast<const wchar_t *>(key.utf16()),
-                      reinterpret_cast<const wchar_t *>(value.utf16())) == 0;
-#else
     return qputenv(name, value.toUtf8());
-#endif
 }
 }
 
@@ -59,59 +47,33 @@ QString AppStorage::initializePortable(const QString &applicationDirectory) {
 }
 
 QString AppStorage::executableDirectory() {
-#ifdef Q_OS_WIN
-    // 使用系统给出的 Unicode 模块路径，避免工作目录和含中文的 argv 路径影响存储位置。
-    std::array<wchar_t, 32768> filename{};
-    const auto length = GetModuleFileNameW(nullptr, filename.data(), DWORD(filename.size()));
-    if (length == 0 || length >= filename.size()) {
-        return {};
-    }
-    return QFileInfo(QString::fromWCharArray(filename.data(), int(length))).absolutePath();
-#else
     return QCoreApplication::applicationDirPath();
-#endif
 }
 
 QString AppStorage::dataDirectory() {
     if (!portableRoot.isEmpty()) {
         return portableRoot;
     }
-#ifdef Q_OS_WIN
-    return QDir(executableDirectory()).absoluteFilePath("data");
-#else
     return QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
-#endif
 }
 
 QString AppStorage::cacheDirectory() {
-#ifdef Q_OS_WIN
-    return dataDirectory() + "/cache";
-#else
     if (!portableRoot.isEmpty()) {
         return portableRoot + "/cache";
     }
     return QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
-#endif
 }
 
 QString AppStorage::temporaryDirectory() {
     if (!portableRoot.isEmpty()) {
         return portableRoot + "/temp";
     }
-#ifdef Q_OS_WIN
-    return dataDirectory() + "/temp";
-#else
     return QDir::tempPath();
-#endif
 }
 
 QSettings AppStorage::settings() {
-#ifdef Q_OS_WIN
-    return QSettings(dataDirectory() + "/settings.ini", QSettings::IniFormat);
-#else
     if (!portableRoot.isEmpty()) {
         return QSettings(portableRoot + "/settings.ini", QSettings::IniFormat);
     }
     return QSettings();
-#endif
 }
