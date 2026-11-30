@@ -659,16 +659,7 @@ elseif(ANDROID)
 elseif(APPLE)
     message(FATAL_ERROR "macOS desktop Qt builds are no longer supported")
 elseif(UNIX)
-    # Linux 复用同一份原生场景实现；凭据、协议交付和媒体集成由本平台文件补齐。
-    target_sources(${RHINE_SYSTEM_CORE} PRIVATE Qt/src/PlatformLinux.cpp)
-    # 显卡选择：Linux 把序号翻译成驱动认识的环境变量，且必须在 QGuiApplication
-    # 之前完成，所以单独成文件、只挂主程序。
-    target_sources(RhineMusicDatabase PRIVATE Qt/src/LinuxGraphics.cpp)
-    # Vulkan 呈现能力探测（DRI3）：只挂主程序，X11 相关逻辑不进入播放服务。
-    target_sources(RhineMusicDatabase PRIVATE Qt/src/LinuxX11.cpp Qt/src/LinuxX11.h)
-    # 安装后的程序按 AppImage 前缀查找同级 Qt 运行时；构建树仍用 CMake 生成的 kit 路径， 否则 CI 中装在独立目录的 Qt 会在运行测试时找不到。
-    set_target_properties(RhineMusicDatabase PROPERTIES INSTALL_RPATH "\$ORIGIN/../lib")
-    install(TARGETS RhineMusicDatabase RUNTIME DESTINATION bin)
+    message(FATAL_ERROR "Linux desktop Qt builds are no longer supported")
 endif()
 if(ANDROID AND RHINE_FLUTTER_HOST_ONLY)
     # Qt 6.12 的 finalizer 在根目录执行，但 _qt_internal_expose_android_package_source_dir_to_ide
@@ -711,10 +702,6 @@ qt_add_executable(
 target_include_directories(RhinePlatformRegression PRIVATE Qt/src)
 target_link_libraries(RhinePlatformRegression PRIVATE RhineAudioOutput Qt6::Core Qt6::Gui Qt6::Multimedia
                                                       Qt6::Network Qt6::MultimediaPrivate)
-if(UNIX)
-    # 凭据文件的位置和权限随平台不同，回归测试直接使用真实实现而不是桩。
-    target_sources(RhinePlatformRegression PRIVATE Qt/src/PlatformLinux.cpp)
-endif()
 add_test(NAME qt_platform_regression COMMAND RhinePlatformRegression
                                              "${CMAKE_CURRENT_BINARY_DIR}/platform-regression")
 set_tests_properties(qt_platform_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -792,20 +779,6 @@ qt_add_executable(RhineSceneLifetimeRegression Qt/tests/SceneLifetimeChecks.cpp)
 target_include_directories(RhineSceneLifetimeRegression PRIVATE Qt/src)
 target_link_libraries(RhineSceneLifetimeRegression PRIVATE Qt6::Core)
 add_test(NAME qt_scene_lifetime_regression COMMAND RhineSceneLifetimeRegression)
-
-# Linux 显卡选择里能离线验证的部分：PCI 地址解析、序号 → 环境变量的映射、序号失效时的回退。 写错的后果是"选错卡"或"配置失效后仍注入变量"，只能靠用例拦。三平台都编， sysfs
-# 相关用例在源码里按平台裁剪。
-qt_add_executable(RhineGpuChoiceRegression Qt/tests/LinuxGpuChecks.cpp Qt/src/LinuxGraphics.cpp
-                  Qt/src/AppStorage.cpp)
-target_include_directories(RhineGpuChoiceRegression PRIVATE Qt/src)
-target_link_libraries(RhineGpuChoiceRegression PRIVATE Qt6::Core)
-add_test(NAME qt_gpu_choice_regression COMMAND RhineGpuChoiceRegression)
-
-# X11 呈现能力判定：缺 DRI3 时不能上 Vulkan（否则 Qt 创建交换链失败后直接 abort）。 纯函数 + 无 DISPLAY 的探测冒烟，不需要 X 服务器，三平台都编。
-qt_add_executable(RhineLinuxDisplayRegression Qt/tests/LinuxDisplayChecks.cpp Qt/src/LinuxX11.cpp)
-target_include_directories(RhineLinuxDisplayRegression PRIVATE Qt/src)
-target_link_libraries(RhineLinuxDisplayRegression PRIVATE Qt6::Core)
-add_test(NAME qt_linux_display_regression COMMAND RhineLinuxDisplayRegression)
 
 qt_add_executable(RhineAudioStreamRegression Qt/tests/AudioStreamChecks.cpp Qt/src/AudioPlayer.cpp
                   Qt/src/AudioSpectrum.cpp Qt/src/HttpAudioStream.cpp Qt/src/ProviderRegistry.cpp)
