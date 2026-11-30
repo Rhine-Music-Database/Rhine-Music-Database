@@ -1,7 +1,6 @@
 #include "DesktopTray.h"
 #include "AppStorage.h"
-#include "TrayIcon.h"
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#ifdef Q_OS_MACOS
 #include "DesktopLyricsSettings.h"
 #endif
 #ifdef Q_OS_MACOS
@@ -32,19 +31,6 @@ DesktopTray::DesktopTray(QWindow *window, Engine *engine, QObject *parent)
     auto quit = m_menu.addAction(QStringLiteral("退出"));
     m_quit = quit;
     connect(quit, &QAction::triggered, this, &DesktopTray::quitApplication);
-#ifdef Q_OS_WIN
-    m_icon.setObjectName("desktopTrayIcon");
-    m_icon.setParent(this);
-    m_icon.setIcon(rhineTrayIcon());
-    m_icon.setToolTip(QGuiApplication::applicationDisplayName());
-    m_icon.setContextMenu(&m_menu);
-    connect(&m_icon, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
-        if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) {
-            restoreWindow();
-        }
-    });
-    m_icon.show();
-#endif
 #ifdef Q_OS_MACOS
     m_menuBar = new MacMenuBarController(
         engine, [this] { restoreWindow(); }, [this] { m_menu.popup(QCursor::pos()); }, this);
@@ -82,7 +68,7 @@ bool DesktopTray::eventFilter(QObject *watched, QEvent *event) {
     return QObject::eventFilter(watched, event);
 }
 
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#ifdef Q_OS_MACOS
 void DesktopTray::attachDesktopLyrics(DesktopLyricsSettings *settings) {
     if (!settings || m_desktopLyrics) {
         return;

@@ -6,7 +6,7 @@
 class QAction;
 class Engine;
 class QWindow;
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#ifdef Q_OS_MACOS
 class DesktopLyricsSettings;
 #endif
 #ifdef Q_OS_MACOS
@@ -17,7 +17,7 @@ class MacMenuBarController;
 class DesktopTray : public QObject {
   public:
     explicit DesktopTray(QWindow *window, Engine *engine, QObject *parent = nullptr);
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#ifdef Q_OS_MACOS
     void attachDesktopLyrics(DesktopLyricsSettings *settings);
 #endif
 
@@ -30,14 +30,11 @@ class DesktopTray : public QObject {
     void quitApplication();
     QWindow *m_window;
     QMenu m_menu;
-#ifdef Q_OS_WIN
-    QSystemTrayIcon m_icon;
-#endif
 #ifdef Q_OS_MACOS
     MacMenuBarController *m_menuBar = nullptr;
 #endif
     QAction *m_quit = nullptr;
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#ifdef Q_OS_MACOS
     QAction *m_desktopLyrics = nullptr;
 #endif
     bool m_quitting = false;
