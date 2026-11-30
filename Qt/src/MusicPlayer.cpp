@@ -132,9 +132,6 @@ void MusicPlayer::setQuality(const QString &value) {
         return;
     }
     quality = value;
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-    invalidateAppleTransition(true);
-#endif
     m_recoveryAttempts = 0;
     m_host->setPreference("quality", value);
     if (current.isEmpty() || (loading && !m_resumePosition)) {
@@ -202,26 +199,6 @@ MusicPlayer::MusicPlayer(Host *host, MusicApi *api, QObject *parent)
         return;
     }
     refreshQualityPreference();
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-    const auto transition = host->preference("apple-smart-transition");
-    m_appleTransitionsEnabled = transition.isEmpty() || transition == "on";
-    connect(host, &Host::preferenceChanged, this, [this](const QString &key, const QString &value) {
-        if (key == "apple-smart-transition") {
-            m_appleTransitionsEnabled = value == "on";
-            invalidateAppleTransition();
-        }
-    });
-    connect(host, &Host::appleTransitionCommitted, this, &MusicPlayer::commitAppleTransition);
-    connect(&queue, &PlaybackQueue::changed, this, [this] {
-        const auto index = queue.nextIndex(mode);
-        if (!m_appleIncomingKey.isEmpty() && PlaybackQueue::identity(queue.current()) == m_appleOutgoingKey &&
-            PlaybackQueue::identity(queue.at(index)) == m_appleIncomingKey) {
-            m_appleNextIndex = index;
-            return;
-        }
-        invalidateAppleTransition();
-    });
-#endif
     localCovers = QJsonDocument::fromJson(host->preference("local-cover-cache").toUtf8()).object();
     alternative = host->preference("alternate-source") == "on";
     const auto saved = QJsonDocument::fromJson(host->preference("play-history").toUtf8()).array();
@@ -322,9 +299,6 @@ void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std:
         RhineSentry::playbackAction(RhineSentry::PlaybackAction::Play);
     }
 #endif
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-    invalidateAppleTransition();
-#endif
     if (source) {
         queue.replace(*source);
     }
@@ -341,10 +315,6 @@ void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std:
     m_restoringSession = resume.has_value();
     m_recoveryAttempts = 0;
     previewRequested = preview && ProviderRegistry::instance().capability(m_api->provider, "preview", false);
-#ifdef Q_OS_IOS
-    // 先申请后台执行时间，再停掉旧音频，覆盖锁屏换曲以及取址中途锁屏。
-    m_playbackBackgroundTask = beginIOSPlaybackBackgroundTask();
-#endif
     m_host->mediaControl("stop");
     current = track;
     actualQuality.clear();
@@ -548,17 +518,11 @@ void MusicPlayer::fail(QString error, RhineSentry::PlaybackFailure failure) {
     actualQuality.clear();
     status = error;
     setLoading(false);
-#ifdef Q_OS_IOS
-    m_playbackBackgroundTask.reset();
-#endif
     emit changed();
 }
 
 /** 重新获取当前歌曲的地址并恢复位置 */
 void MusicPlayer::recoverPlayback() {
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-    invalidateAppleTransition(true);
-#endif
     ++m_recoveryAttempts;
     const auto generation = ++m_generation;
     m_resumePosition = state["position"].toDouble();
@@ -567,117 +531,10 @@ void MusicPlayer::recoverPlayback() {
     failed = false;
     actualQuality.clear();
     status = QStringLiteral("正在恢复播放（%1/2）…").arg(m_recoveryAttempts);
-#ifdef Q_OS_IOS
-    m_playbackBackgroundTask = beginIOSPlaybackBackgroundTask();
-#endif
     m_host->mediaControl("stop");
     emit changed();
     prepare(current, generation, true);
 }
-
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-/** 当前曲目稳定起播后立即按队列顺序准备下一首，接管前保留当前曲目。 */
-void MusicPlayer::prepareAppleTransition() {
-    if (m_appleTransitionEpoch != m_host->epoch) {
-        invalidateAppleTransition();
-        m_appleTransitionEpoch = m_host->epoch;
-    }
-    if (!m_appleTransitionsEnabled || m_appleTransitionAttempted || loading || failed || current.isEmpty() ||
-        !state["playing"].toBool() || state["buffering"].toBool()) {
-        return;
-    }
-    if (previewRequested || trial) {
-        m_host->setAppleTransitionPreparation(AppleTransitionPreparation::Natural);
-        return;
-    }
-    const auto durationMs = state["duration"].toInteger();
-    if (durationMs <= 0) {
-        return;
-    }
-    if (mode == "one" || durationMs < 8000) {
-        m_host->setAppleTransitionPreparation(AppleTransitionPreparation::Natural);
-        return;
-    }
-    const bool local = m_api->provider == "local";
-    m_appleTransitionAttempted = true;
-    if (m_appleNextIndex < 0) {
-        m_appleNextIndex = queue.nextIndex(mode);
-    }
-    const auto next = queue.at(m_appleNextIndex);
-    if (next.isEmpty() || next["provider"].toString(m_api->provider) != m_api->provider ||
-        PlaybackQueue::identity(next) == PlaybackQueue::identity(current)) {
-        m_host->setAppleTransitionPreparation(AppleTransitionPreparation::Natural);
-        return;
-    }
-    m_appleOutgoingKey = PlaybackQueue::identity(current);
-    m_appleIncomingKey = PlaybackQueue::identity(next);
-    if (local) {
-        const QUrl url(next["url"].toString());
-        if (url.isLocalFile() && QFileInfo(url.toLocalFile()).isReadable()) {
-            m_host->prepareAppleTransition(url, false);
-        } else {
-            m_host->setAppleTransitionPreparation(AppleTransitionPreparation::SourceUnavailable);
-        }
-        return;
-    }
-
-    const auto stillPlaying = valid(m_generation);
-    const auto revision = m_appleTransitionRevision;
-    const auto epoch = m_host->epoch;
-    m_host->setAppleTransitionPreparation(AppleTransitionPreparation::ResolvingSource);
-    m_api->call(
-        "playback", {next, effectivePlaybackQuality(), alternative},
-        [this](MusicReply result) {
-            const auto audio = result.value.toObject();
-            const QUrl url(audio["url"].toString());
-            if (!result.ok() || url.isEmpty()) {
-                m_host->setAppleTransitionPreparation(AppleTransitionPreparation::SourceUnavailable);
-            } else if (isTrialPlayback(audio)) {
-                // 下一首若返回试听片段，交给曲尾的自然推进流程。
-                m_host->setAppleTransitionPreparation(AppleTransitionPreparation::Natural);
-            } else if (m_host->prepareAppleTransition(url, alternative)) {
-                m_appleNextAudio = audio;
-            }
-        },
-        [this, stillPlaying, revision, epoch] {
-            return stillPlaying() && revision == m_appleTransitionRevision && epoch == m_host->epoch;
-        });
-}
-
-void MusicPlayer::invalidateAppleTransition(bool keepSelection) {
-    ++m_appleTransitionRevision;
-    if (!keepSelection) {
-        m_appleNextIndex = -1;
-    }
-    m_appleNextAudio = {};
-    m_appleOutgoingKey.clear();
-    m_appleIncomingKey.clear();
-    m_appleTransitionAttempted = false;
-    m_host->cancelAppleTransition();
-}
-
-/** 已预卷曲目接管时提交选曲、歌词和平台音质，避免重复请求或从零重新打开。 */
-void MusicPlayer::commitAppleTransition() {
-    const auto selected = m_appleNextIndex;
-    const auto next = queue.at(selected);
-    if (next.isEmpty()) {
-        return;
-    }
-    const auto generation = ++m_generation;
-    m_resumePosition.reset();
-    m_restoringSession = false;
-    m_recoveryAttempts = 0;
-    previewRequested = false;
-    trial = false;
-    coverImage.clear();
-    current = next;
-    const auto audio = m_appleNextAudio;
-    state = QJsonObject::fromVariantMap(m_host->mediaState());
-    queue.select(selected);
-    prepare(next, generation, false, true, audio);
-    lyrics.sync(state["position"].toDouble());
-}
-#endif
 
 void MusicPlayer::tick(double time, bool force) {
     if (m_host->playbackConnection()) {
@@ -692,11 +549,6 @@ void MusicPlayer::tick(double time, bool force) {
     for (auto it = update.begin(); it != update.end(); ++it) {
         state[it.key()] = it.value();
     }
-#ifdef Q_OS_IOS
-    if (m_playbackBackgroundTask && !loading && (state["playing"].toBool() || !state["requested"].toBool())) {
-        m_playbackBackgroundTask.reset();
-    }
-#endif
     if (m_resumePosition && !loading && state["seekable"].toBool()) {
         const auto position = std::clamp(*m_resumePosition, 0., state["duration"].toDouble());
         m_resumePosition.reset();
@@ -752,9 +604,6 @@ void MusicPlayer::tick(double time, bool force) {
     } else if (state != previous) {
         emit changed();
     }
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-    prepareAppleTransition();
-#endif
 }
 
 void MusicPlayer::toggle() {
@@ -826,9 +675,6 @@ void MusicPlayer::next(int direction, bool ended) {
     if (queue.isEmpty()) {
         return;
     }
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-    invalidateAppleTransition();
-#endif
     const auto selected = queue.navigate(direction, mode);
     if (selected < 0) {
         status = QStringLiteral("队列已播放完");
@@ -874,9 +720,6 @@ void MusicPlayer::stop() {
     coverImage.clear();
     current = {};
     queue.clear();
-#ifdef Q_OS_IOS
-    m_playbackBackgroundTask.reset();
-#endif
     m_host->mediaControl("stop");
     m_host->mediaMetadata({}, {}, {});
     state["playing"] = false;
@@ -919,11 +762,6 @@ void MusicPlayer::setMode(const QString &value) {
         return;
     }
     if (QStringList{"off", "all", "one", "shuffle"}.contains(value)) {
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-        if (mode != value) {
-            invalidateAppleTransition();
-        }
-#endif
         const bool modeChanged = mode != value;
         mode = value;
         if (modeChanged) {
@@ -937,11 +775,6 @@ void MusicPlayer::setAlternative(bool enabled) {
     if (remoteCommand("alternative", {{"enabled", enabled}})) {
         return;
     }
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-    if (alternative != enabled) {
-        invalidateAppleTransition();
-    }
-#endif
     alternative = enabled;
     m_host->setPreference("alternate-source", enabled ? "on" : "off");
     emit changed();

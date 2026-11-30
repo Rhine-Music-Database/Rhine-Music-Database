@@ -1137,9 +1137,6 @@ void Host::bumpEpoch() {
         remote->call("host.bumpEpoch");
     }
     ++epoch;
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-    cancelAppleTransition();
-#endif
 }
 QJsonObject Host::cookiesFor(const QString &value) const {
     return credentials["providers"].toObject()[value].toObject()["cookies"].toObject();
@@ -1204,9 +1201,6 @@ void Host::setProvider(QString value) {
         return;
     }
     provider = value;
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-    cancelAppleTransition();
-#endif
     const auto variants = ProviderRegistry::instance().variants(provider);
     if (!variants.isEmpty()) {
         const auto preferenceKey = ProviderRegistry::instance().variantPreference(provider);
@@ -1251,9 +1245,6 @@ void Host::setProviderVariant(QString variant) {
         remote->call("host.setProviderVariant", {{"variant", variant}});
     }
     providerVariant = variant;
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-    cancelAppleTransition();
-#endif
     const auto preference = ProviderRegistry::instance().variantPreference(provider);
     if (!preference.isEmpty()) {
         setPreference(preference, variant);
@@ -1703,11 +1694,9 @@ bool Host::mediaLoad(QString url, bool alternative, double position, bool paused
         audio->diagnosticEvent = [this](const QString &event, const QJsonObject &values) {
             recordPlaybackDiagnostic(event, values);
         };
-        if constexpr (!PlatformFeatures::NativeAppleAudio) {
-            audio->setOutputPolicy(preference("audio-output-policy") == "source"
-                                       ? AudioOutputFormat::Policy::Source
-                                       : AudioOutputFormat::Policy::System);
-        }
+        audio->setOutputPolicy(preference("audio-output-policy") == "source"
+                                   ? AudioOutputFormat::Policy::Source
+                                   : AudioOutputFormat::Policy::System);
         audio->enableDiagnostics(audioDiagnosticsEnabled);
         audio->spectrumChanged = [this](QJsonArray levels) { emit audioSpectrumChanged(levels); };
         audio->enableSpectrum(audioSpectrumEnabled);
@@ -1721,35 +1710,6 @@ bool Host::mediaLoad(QString url, bool alternative, double position, bool paused
     return audio->load(url, offline, alternative, provider, position, paused);
 #endif
 }
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-void Host::setAppleTransitionPreparation(AppleTransitionPreparation preparation) {
-    if (appleTransitionPreparation == preparation) {
-        return;
-    }
-    appleTransitionPreparation = preparation;
-    if (audioDiagnosticsEnabled) {
-        recordPlaybackDiagnostic("transition-prepare", playbackSnapshot());
-    }
-}
-
-bool Host::prepareAppleTransition(const QUrl &next, bool alternative) {
-    if (!audio || !audio->prepareAppleTransition(next, offline, alternative, provider)) {
-        setAppleTransitionPreparation(AppleTransitionPreparation::PlaybackUnavailable);
-        return false;
-    }
-    setAppleTransitionPreparation(AppleTransitionPreparation::Accepted);
-    audio->appleTransitionCommitted = [this] { emit appleTransitionCommitted(); };
-    return true;
-}
-
-void Host::cancelAppleTransition() {
-    if (audio) {
-        audio->cancelAppleTransition();
-    }
-    setAppleTransitionPreparation(AppleTransitionPreparation::WaitingForPlayback);
-}
-#endif
-
 void Host::mediaControl(QString action, double value) {
     if (renderOnly) {
         return;
@@ -1773,11 +1733,9 @@ void Host::mediaControl(QString action, double value) {
         audio->diagnosticEvent = [this](const QString &event, const QJsonObject &values) {
             recordPlaybackDiagnostic(event, values);
         };
-        if constexpr (!PlatformFeatures::NativeAppleAudio) {
-            audio->setOutputPolicy(preference("audio-output-policy") == "source"
-                                       ? AudioOutputFormat::Policy::Source
-                                       : AudioOutputFormat::Policy::System);
-        }
+        audio->setOutputPolicy(preference("audio-output-policy") == "source"
+                                   ? AudioOutputFormat::Policy::Source
+                                   : AudioOutputFormat::Policy::System);
         audio->enableDiagnostics(audioDiagnosticsEnabled);
         audio->spectrumChanged = [this](QJsonArray levels) { emit audioSpectrumChanged(levels); };
         audio->enableSpectrum(audioSpectrumEnabled);
@@ -1986,12 +1944,7 @@ const QStringList &preferenceKeys() {
         // 换卡后序号可能指向另一张卡或不存在，启动时由 initializeLinuxGraphics 校验并回退。
         "gpu-index", "vsync", "supersample", "render-scale", "aa-mode", "aa-scale", "msaa", "fsr-quality",
         "fsr-sharpness", "fg", "close-behavior", "auto-update", "volume", "quality", "alternate-source",
-#if !defined(Q_OS_MACOS) && !defined(Q_OS_IOS)
         "audio-output-policy",
-#endif
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-        "apple-smart-transition",
-#endif
         "provider", "lyrics-cache", "lyrics-global-offset-ms", "desktop-lyrics", "desktop-lyrics-size",
         "desktop-lyrics-translation-size", "desktop-lyrics-opacity", "desktop-lyrics-line-color",
         "desktop-lyrics-translation-color", "desktop-lyrics-line-weight", "desktop-lyrics-translation-weight",
@@ -2075,7 +2028,7 @@ void Host::setPreference(QString key, QString value) {
         return;
     }
     if (key == "audio-output-policy") {
-        if (PlatformFeatures::NativeAppleAudio || (value != "system" && value != "source")) {
+        if (value != "system" && value != "source") {
             return;
         }
         if (audio) {
@@ -2230,9 +2183,6 @@ QJsonObject Host::playbackSnapshot() const {
         return remote->snapshot()["diagnostics"].toObject();
     }
     auto values = audio ? audio->diagnosticState() : QJsonObject();
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-    values["transitionPreparation"] = int(appleTransitionPreparation);
-#endif
     values["bridgeState"] = int(child.state());
     values["bridgeError"] = int(child.error());
     const auto *information = QNetworkInformation::instance();

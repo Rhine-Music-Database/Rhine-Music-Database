@@ -16,11 +16,6 @@
 #include "AudioSpectrum.h"
 #include "AudioPcmOutput.h"
 
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-class AppleAudioPlayer;
-using NativeTransitionPlayer = AppleAudioPlayer;
-#endif
-
 // 在线模式只接收锁定上游的播放链接；本地模式只接收文件 URL
 class AudioPlayer {
   public:
@@ -39,12 +34,6 @@ class AudioPlayer {
     void setOutputPolicy(AudioOutputFormat::Policy policy);
     std::function<void(QJsonArray)> spectrumChanged;
     std::function<void(const QString &, const QJsonObject &)> diagnosticEvent;
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-    bool prepareAppleTransition(const QUrl &next, bool offline, bool alternative, const QString &provider);
-    void cancelAppleTransition();
-    std::function<void()> appleTransitionCommitted;
-#endif
-
   private:
     friend class AudioPlayerRegression;
     class OutputFormatProbe;
@@ -114,26 +103,4 @@ class AudioPlayer {
     bool failureRecoverable = false;
     bool sourceEnded = false;
     void checkPlaybackHealth();
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-    bool useApplePlayback = true; // Qt 输出回归使用独立的测试路径。
-    bool hasNativePlayback() const;
-    QUrl appleSource;
-    std::unique_ptr<NativeTransitionPlayer> applePlayer;
-    std::shared_ptr<const QString> appleAnalysisFile;
-    struct AppleTransition;
-    std::unique_ptr<AppleTransition> appleTransition;
-    AudioOutputFormat::SystemFormat appleSystemFormat;
-    void closeApplePlayback();
-    bool startApplePlayback(const QUrl &source, bool paused);
-    void checkApplePlayback();
-    bool isApplePlaybackStoppedAtEnd() const;
-    void resetAppleTransitionSchedule();
-    void advanceAppleTransition();
-    void updateAppleTransitionMix();
-    void setAppleTransitionMix(double progress);
-    void abandonAppleTransitionMix(bool outgoingEnded);
-    void commitAppleTransition();
-    void failApplePlayback();
-    void controlApplePlayback(const QString &action, double value);
-#endif
 };

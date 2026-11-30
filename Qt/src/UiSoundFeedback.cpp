@@ -2,9 +2,6 @@
 #include "Host.h"
 #include "MusicPlayer.h"
 #include "PlaybackConnection.h"
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-#include "UiSoundOutputApple.h"
-#endif
 #include <QDeadlineTimer>
 #include <QFile>
 #include <QGuiApplication>
@@ -59,34 +56,18 @@ class UiSoundFeedback::Output : public QObject {
             if (!wave.open(QIODevice::ReadOnly)) {
                 continue;
             }
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-            m_native.load(index, wave.readAll());
-#endif
         }
     }
 
     void play(Clip clip) {
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-        m_native.play(size_t(clip));
-#else
         Q_UNUSED(clip);
-#endif
     }
 
-    void stop() {
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-        m_native.stop();
-#endif
-    }
+    void stop() {}
 
     // GUI 用代数作废待播事件；同时最多保留一个待处理的音效请求。
     std::atomic<quint64> generation{0};
     std::atomic<bool> pending{false};
-
-  private:
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-    UiSoundOutputApple m_native{CueFiles.size()};
-#endif
 };
 
 UiSoundFeedback::UiSoundFeedback(Host *host, MusicPlayer *player, QObject *parent)

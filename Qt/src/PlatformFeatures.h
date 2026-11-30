@@ -21,18 +21,8 @@ inline constexpr bool GlobalShortcuts = true;
 #else
 inline constexpr bool GlobalShortcuts = false;
 #endif
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-inline constexpr bool NativeAppleAudio = true;
-#else
-inline constexpr bool NativeAppleAudio = false;
-#endif
-inline constexpr bool SpatialAudio = NativeAppleAudio;
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-inline constexpr bool InterfaceSounds = true;
-#else
 inline constexpr bool InterfaceSounds = false;
-#endif
-inline constexpr bool AutomaticTransition = NativeAppleAudio;
+inline constexpr bool AutomaticTransition = false;
 #if !RHINE_MOBILE && (defined(Q_OS_LINUX) || defined(Q_OS_MACOS))
 inline constexpr bool MusicVideo = true;
 #else
