@@ -7,7 +7,6 @@
 #include <QJsonDocument>
 #include <QNetworkReply>
 #include <QRegularExpression>
-#include <QSysInfo>
 #include <QVersionNumber>
 
 namespace {
@@ -75,14 +74,8 @@ QString AppUpdater::platformAsset() {
     // 单独放在最前而不是塞进下面的链里：其余分支都要按架构挑产物，这里不需要。
     return {};
 #else
-    const auto arch = QSysInfo::buildCpuArchitecture();
-#ifdef Q_OS_IOS
-    return QStringLiteral("ios-unsigned.ipa");
-#elif defined(Q_OS_MACOS)
-    return arch == "arm64" ? "macOS-arm64.zip" : QString();
-#else
-    return arch == "x86_64" ? "Linux-x86_64.AppImage" : QString();
-#endif
+    // 非 Android 构建入口已被移除，不再按桌面/Apple 发行资产名选择更新包。
+    return {};
 #endif
 }
 bool AppUpdater::isNewer(const QString &candidate, const QString &current) {
