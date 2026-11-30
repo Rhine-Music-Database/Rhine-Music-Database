@@ -144,7 +144,7 @@ Rhine-Music-Database.key.password.key
 
 ### CI
 
-Android 构建使用独立 CI job，本机与 CI 共用 `npm run build:flutter:android`。CI 仅准备 SDK、NDK、宿主 Qt 与缓存的 Qt Android kit；产物名为 `RHINE-MUSIC-DATABASE-Android-arm64`。
+Android 构建使用独立 CI job，本机与 CI 共用 `npm run build:flutter:android`。CI 仅准备 SDK、NDK、宿主 Qt 与缓存的 Qt Android kit；产物名为 `RMD-<versionCode>-android-arm64-v8a-unsigned`。
 
 ## Android 运行与诊断
 
