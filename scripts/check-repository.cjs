@@ -26,13 +26,11 @@ const rootFiles = new Set([
     'LICENSE',
     'NOTICE',
     'README.md',
-    'build.sh',
     'eslint.config.mjs',
     'package-lock.json',
     'package.json',
     'pyproject.toml',
     'requirements-format.txt',
-    'share.sh',
 ]);
 const sourceDirectories = new Set([
     '.github',

@@ -14,8 +14,6 @@ const configuration = new Set([
     '.prettierrc.json',
     '.cmake-format.json',
     'CMakeLists.txt',
-    'build.sh',
-    'share.sh',
     'Qt/BuildIdentity.h.in',
     '.editorconfig',
     '.clang-format',
