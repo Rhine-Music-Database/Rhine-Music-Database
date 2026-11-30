@@ -21,8 +21,7 @@ elif linux:
     resources = app / "usr/bin/resources"
     executable = app / "usr/bin/RhineMusicDatabase"
 else:
-    resources = app / "resources"
-    executable = app / "RHINE MUSIC DATABASE.exe"
+    raise ValueError("Unsupported Qt application package layout")
 assert executable.is_file()
 if mac:
     service_app = app / "Contents/Helpers/RhinePlaybackService.app"
@@ -53,13 +52,7 @@ else:
         "RhinePlaybackService.exe" if not linux else "RhinePlaybackService"
     )
 assert service.is_file(), "Missing independent playback service"
-for pattern in (
-    "diagnose-windows-audio*",
-    "windows-audio-snapshot.ps1",
-    "AudioRouteProbe*",
-    "RhinePlatformRegression*",
-    "RhineDesktopFixture*",
-):
+for pattern in ("AudioRouteProbe*", "RhinePlatformRegression*", "RhineDesktopFixture*"):
     assert not list(app.rglob(pattern)), (
         "Local diagnostic or regression tool entered release package"
     )
@@ -239,7 +232,7 @@ elif linux:
         "Unused Qt module entered the package"
     )
     # 音视频运行时必须随包提供：只装 Qt 的机器没有系统 FFmpeg，
-    # 缺库时要等到用户点播放才暴露。与 macOS、Windows 分支保持同一份清单。
+    # 缺库时要等到用户点播放才暴露。与 macOS 分支保持同一份清单。
     for library in ("avcodec", "avformat", "avutil", "swresample", "swscale"):
         assert list(bundled.glob(f"lib{library}.so.*")), (
             "Missing FFmpeg runtime: " + library
@@ -321,38 +314,6 @@ elif linux:
     assert not list(app.rglob("*.swift"))
     if list((app / "usr/lib").glob("libQt6Sql.so*")):
         assert (app / "usr/plugins/sqldrivers/libqsqlite.so").is_file(), "Missing QSQLITE driver"
-else:
-    debug = (app / "Qt6Cored.dll").is_file()
-    suffix = "d.dll" if debug else ".dll"
-    assert (app / ("Qt6Widgets" + suffix)).is_file(), "Missing desktop tray runtime"
-    for name in ("msvcp140", "vcruntime140", "vcruntime140_1"):
-        assert (app / (name + suffix)).is_file(), "Missing local MSVC runtime: " + name
-    assert not list(app.glob("vc_redist*.exe")), (
-        "Portable package must not require a runtime installer"
-    )
-    assert (app / "Qt6Quick.dll").is_file() or (app / "Qt6Quickd.dll").is_file()
-    assert (app / "Qt6Multimedia.dll").is_file() or (
-        app / "Qt6Multimediad.dll"
-    ).is_file(), "Missing Qt audio runtime"
-    assert (app / "multimedia/windowsmediaplugin.dll").is_file() or (
-        app / "multimedia/windowsmediaplugind.dll"
-    ).is_file(), "Missing Windows native compatibility audio backend"
-    assert (app / "multimedia/ffmpegmediaplugin.dll").is_file() or (
-        app / "multimedia/ffmpegmediaplugind.dll"
-    ).is_file(), "Missing default FFmpeg audio backend"
-    for library in ("avcodec", "avformat", "avutil", "swresample", "swscale"):
-        assert list(app.glob(library + "-*.dll")), "Missing FFmpeg runtime: " + library
-    assert (app / "platforms/qwindows.dll").is_file() or (
-        app / "platforms/qwindowsd.dll"
-    ).is_file()
-    assert (app / "platforms/qoffscreen.dll").is_file() or (
-        app / "platforms/qoffscreend.dll"
-    ).is_file(), "Missing offscreen test platform plugin"
-    assert (resources / "MusicBridge/node.exe").is_file()
-    assert (app / "qml").is_dir()
-    assert not list(app.rglob("*.swift"))
-    if (app / ("Qt6Sql" + suffix)).exists():
-        assert (app / ("sqldrivers/qsqlite" + suffix)).is_file(), "Missing QSQLITE driver"
 result = {
     "qt_deployed": True,
     "swift_runtime_required": False,

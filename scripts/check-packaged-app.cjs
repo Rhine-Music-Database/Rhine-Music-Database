@@ -1,4 +1,4 @@
-// 从独立工作目录启动发布包，避免开发机 Qt 路径掩盖漏部署的 DLL、插件和资源。
+// 从独立工作目录启动发布包，避免开发机 Qt 路径掩盖漏部署的动态库、插件和资源。
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -6,12 +6,11 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { resourceDirectory, executable } = require('./app-layout.cjs');
 const mac = process.platform === 'darwin';
-const win = process.platform === 'win32';
 const linux = process.platform === 'linux';
-if (!mac && !linux && !win) {
-    throw new Error('Package smoke test requires macOS, Linux or Windows');
+if (!mac && !linux) {
+    throw new Error('Package smoke test requires macOS or Linux');
 }
-const platforms = { darwin: 'macOS', win32: 'Windows', linux: 'Linux' };
+const platforms = { darwin: 'macOS', linux: 'Linux' };
 const platform = platforms[process.platform];
 const app = path.resolve(process.argv[2]);
 const resources = path.join(app, resourceDirectory);
@@ -29,12 +28,6 @@ if (mac) {
         fs.existsSync(path.join(app, 'usr/plugins/platforms/libqoffscreen.so')),
         'Package is missing the offscreen platform plugin',
     );
-} else {
-    assert(
-        fs.existsSync(path.join(app, 'platforms/qoffscreen.dll')) ||
-            fs.existsSync(path.join(app, 'platforms/qoffscreend.dll')),
-        'Package is missing the offscreen platform plugin',
-    );
 }
 const env = {
     ...process.env,
@@ -50,11 +43,7 @@ for (const name of Object.keys(env)) {
         delete env[name];
     }
 }
-const systemRoot = process.env.SystemRoot || process.env.SYSTEMROOT;
-if (!mac && !linux) {
-    assert(systemRoot, 'Windows system directory is required');
-}
-env.PATH = win ? `${systemRoot}\\System32;${systemRoot}` : '/usr/bin:/bin';
+env.PATH = '/usr/bin:/bin';
 env.QT_QPA_PLATFORM = 'offscreen';
 env.QT_LOGGING_RULES = 'qt.multimedia.plugin=true';
 if (linux) {

@@ -4,7 +4,6 @@ const { spawnSync } = require('node:child_process');
 const { app, resourceDirectory } = require('./app-layout.cjs');
 process.chdir(path.resolve(__dirname, '..'));
 const mac = process.platform === 'darwin';
-const win = process.platform === 'win32';
 const resources = path.join(app, resourceDirectory);
 const bridgeRoot = path.join(resources, 'MusicBridge');
 const pluginRoot = path.join(bridgeRoot, 'local-plugins');
@@ -21,8 +20,7 @@ const installedPlugins = fs.existsSync(pluginRoot)
     : [];
 const fullPlugins = installedPlugins.length > 0;
 const coreOnly = installedPlugins.length === 0;
-// 统一使用 python3：多数发行版不再提供 python 命令。
-const python = process.env.PYTHON || (win ? 'python' : 'python3');
+const python = process.env.PYTHON || 'python3';
 function run(command, args, env = {}) {
     const result = spawnSync(command, args, {
         stdio: 'inherit',
@@ -54,13 +52,10 @@ run(
               'output/qt-build',
               '--output-on-failure',
               '-R',
-              '^qt_(offline|storage_regression|playback_queue_regression|transition_analysis_regression|apple_transition_regression|windows_transition_regression|windows_playback_transition_regression|global_shortcut_regression|mac_menu_bar_regression)$',
+              '^qt_(offline|storage_regression|playback_queue_regression|transition_analysis_regression|apple_transition_regression|global_shortcut_regression|mac_menu_bar_regression)$',
           ]
         : ['--test-dir', 'output/qt-build', '--output-on-failure'],
 );
-if (win) {
-    run(process.execPath, ['scripts/check-dxc-cache.cjs']);
-}
 // 验证最终应用包
 const bridgeTests = ['Qt/tests/local-lyrics.cjs', 'Qt/tests/ios-bridge.cjs'];
 if (fullPlugins) {
