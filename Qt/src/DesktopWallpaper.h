@@ -1,7 +1,6 @@
 #pragma once
 #include <QPointer>
 #include <QWindow>
-#include <memory>
 
 class QScreen;
 
@@ -20,8 +19,4 @@ class DesktopWallpaper {
 
   private:
     QPointer<QWindow> m_window;
-    std::unique_ptr<QWindow> m_parent;
-    quintptr m_host = 0;
-    quintptr m_icons = 0;
-    QRect m_controlsPixels;
 };
