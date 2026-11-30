@@ -381,13 +381,7 @@ qt_add_resources(
     BASE
     "Assets/icons"
     FILES
-    Assets/icons/icon-16.png
-    Assets/icons/icon-32.png
-    Assets/icons/icon-64.png
-    Assets/icons/icon-128.png
-    Assets/icons/icon-256.png
-    Assets/icons/icon-512.png
-    Assets/icons/icon-1024.png)
+    Assets/icons/icon-256.png)
 # 着色器按原通道顺序打包，所有后端使用同一份公式。 GLSL 130 兼容软件 OpenGL，其他后端仍保留原有版本。
 qt_add_shaders(
     RhineMusicDatabase
