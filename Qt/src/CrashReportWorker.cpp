@@ -18,29 +18,17 @@
 #include <QThread>
 #include <algorithm>
 #include <cerrno>
-#ifdef Q_OS_WIN
-#include <windows.h>
-#else
 #include <csignal>
 #include "util/mach/exception_types.h"
 #include "util/mach/mach_extensions.h"
-#endif
 
 namespace {
 base::FilePath nativePath(const QString &path) {
-#ifdef Q_OS_WIN
-    return base::FilePath(path.toStdWString());
-#else
     return base::FilePath(path.toStdString());
-#endif
 }
 
 QString qtPath(const base::FilePath &path) {
-#ifdef Q_OS_WIN
-    return QString::fromStdWString(path.value());
-#else
     return QString::fromStdString(path.value());
-#endif
 }
 
 QString threadIdText(const QJsonValue &value) {
@@ -76,11 +64,7 @@ void writeEvent(QTextStream &text, const QString &time, const QString &level, co
 QString writeSnapshot(QTextStream &text, const QString &time,
                       const crashpad::ProcessSnapshotMinidump &snapshot) {
     if (const auto exception = snapshot.Exception()) {
-#ifdef Q_OS_WIN
-        constexpr uint32_t SIMULATED_EXCEPTION = 0x517a7ed;
-#else
         constexpr uint32_t SIMULATED_EXCEPTION = crashpad::kMachExceptionSimulated;
-#endif
         const bool simulated = exception->Exception() == SIMULATED_EXCEPTION;
         QJsonArray codes;
         for (const auto code : exception->Codes()) {
@@ -231,14 +215,8 @@ bool exportReport(crashpad::CrashReportDatabase &database,
         return false;
     }
     const auto binaries = QCoreApplication::applicationDirPath();
-#ifdef Q_OS_WIN
-    const QString suffix = ".exe";
-    const auto parserPath = binaries + "/crash-tools/minidump-stackwalk" + suffix;
-    const auto symbolPath = binaries + "/crash-symbols";
-#else
     const auto parserPath = binaries + "/minidump-stackwalk";
     const auto symbolPath = QDir(binaries).absoluteFilePath("../Resources/crash-symbols");
-#endif
     QProcess parser;
     parser.setProgram(parserPath);
     parser.setArguments({"--json", "--use-local-debuginfo", dump, symbolPath});
@@ -340,9 +318,6 @@ int main(int argc, char **argv) {
     if (!validPid || processId == 0) {
         return 2;
     }
-#ifdef Q_OS_WIN
-    const auto process = OpenProcess(SYNCHRONIZE, FALSE, DWORD(processId));
-#endif
     // 恢复上次报告进程异常结束后尚未解析的现场；锁在进程存活期间一直持有。
     auto database = crashpad::CrashReportDatabase::InitializeWithoutCreating(nativePath(databasePath));
     QLockFile exportLock(directory.filePath(".crashpad/export.lock"));
@@ -357,18 +332,9 @@ int main(int argc, char **argv) {
         if (locked && database) {
             processReports(*database, directory, failed);
         }
-#ifdef Q_OS_WIN
-        const bool alive = process && WaitForSingleObject(process, 0) == WAIT_TIMEOUT;
-#else
         const bool alive = kill(pid_t(processId), 0) == 0 || errno == EPERM;
-#endif
         exitedChecks = alive ? 0 : exitedChecks + 1;
         QThread::msleep(1000);
     }
-#ifdef Q_OS_WIN
-    if (process) {
-        CloseHandle(process);
-    }
-#endif
     return 0;
 }

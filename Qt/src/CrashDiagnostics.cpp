@@ -38,11 +38,7 @@
 #include <sys/types.h>
 #include <thread>
 #include <rhi/qrhi.h>
-#ifdef Q_OS_WIN
-#include <windows.h>
-#else
 #include <pthread.h>
-#endif
 
 namespace {
 constexpr long long HANG_THRESHOLD_MS = 5000;
@@ -56,11 +52,7 @@ long long monotonicMs() {
 }
 
 base::FilePath nativePath(const QString &path) {
-#ifdef Q_OS_WIN
-    return base::FilePath(path.toStdWString());
-#else
     return base::FilePath(path.toStdString());
-#endif
 }
 
 struct RenderSlot {
@@ -116,13 +108,9 @@ thread_local RenderSlot *activeRenderSlot = nullptr;
 }
 
 unsigned long long currentThreadId() {
-#ifdef Q_OS_WIN
-    return GetCurrentThreadId();
-#else
     uint64_t threadId = 0;
     pthread_threadid_np(nullptr, &threadId);
     return threadId;
-#endif
 }
 
 /** 在 Qt 输出错误、尚未进入 abort 前保留原文；固定容量记录不执行磁盘写入。 */
@@ -196,15 +184,6 @@ void terminateReporter(qint64 processId) {
     if (processId <= 0) {
         return;
     }
-#ifdef Q_OS_WIN
-    const auto process = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, DWORD(processId));
-    if (!process) {
-        return;
-    }
-    TerminateProcess(process, 0);
-    WaitForSingleObject(process, 2000);
-    CloseHandle(process);
-#else
     // startDetached 会让报告进程成为会话首进程，按进程组结束可同时停掉 minidump-stackwalk。
     const auto group = -pid_t(processId);
     if (::kill(group, SIGTERM) != 0 && errno == ESRCH) {
@@ -216,7 +195,6 @@ void terminateReporter(qint64 processId) {
         }
         QThread::msleep(100);
     }
-#endif
 }
 
 /** 运行中关闭时 handler 仍持有数据库元数据，逐条删除现场；目录留到下次以关闭状态启动时整体移除。 */
@@ -242,23 +220,6 @@ void removeNativeReports() {
     }
 }
 
-#ifdef Q_OS_WIN
-QString werModulePath() {
-    return QDir::toNativeSeparators(QCoreApplication::applicationDirPath() + "/crashpad_wer.dll");
-}
-
-void removeWerModule(const QString &path) {
-    if (path.isEmpty()) {
-        return;
-    }
-    const auto name = path.toStdWString();
-    RegDeleteKeyValueW(
-        HKEY_CURRENT_USER,
-        L"Software\\Microsoft\\Windows\\Windows Error Reporting\\RuntimeExceptionHelperModules",
-        name.c_str());
-}
-#endif
-
 } // namespace
 
 struct CrashDiagnostics::State {
@@ -274,7 +235,6 @@ struct CrashDiagnostics::State {
     QTimer heartbeat;
     qint64 reporterPid = 0;
     unsigned long long guiThreadId = 0;
-    QString werPath;
 
     /** 独立于 GUI 和渲染线程检测阻塞；由 Crashpad 的进程外 handler 保存全部线程。 */
     void monitor();
@@ -367,11 +327,7 @@ bool CrashDiagnostics::start(QCoreApplication &application) {
         return false;
     }
     const auto binaries = QCoreApplication::applicationDirPath();
-#ifdef Q_OS_WIN
-    const QString suffix = ".exe";
-#else
     const QString suffix;
-#endif
     const bool firstStart = !m_state;
     auto state = firstStart ? std::make_shared<State>() : m_state;
     if (firstStart) {
@@ -408,18 +364,6 @@ bool CrashDiagnostics::start(QCoreApplication &application) {
         // handler 只在首次启用时注册；之后关闭再打开复用同一进程和异常端口。
         m_state = state;
     }
-#ifdef Q_OS_WIN
-    // 每次启用都登记 WER 模块，关闭时移除；fast-fail 不经过普通 SEH。
-    state->werPath = werModulePath();
-    const DWORD registration = 1;
-    const auto werStatus = RegSetKeyValueW(
-        HKEY_CURRENT_USER,
-        L"Software\\Microsoft\\Windows\\Windows Error Reporting\\RuntimeExceptionHelperModules",
-        state->werPath.toStdWString().c_str(), REG_DWORD, &registration, sizeof(registration));
-    if (werStatus != ERROR_SUCCESS || !state->client.RegisterWerModule(state->werPath.toStdWString())) {
-        qWarning("Crashpad: WER registration failed; fast-fail coverage is unavailable");
-    }
-#endif
     QProcess worker;
     worker.setProgram(binaries + "/RhineCrashReporter" + suffix);
     worker.setArguments(
@@ -487,10 +431,6 @@ void CrashDiagnostics::stopInternal(bool clearData) {
         if (state->watchdog.joinable()) {
             state->watchdog.join();
         }
-#ifdef Q_OS_WIN
-        removeWerModule(state->werPath);
-        state->werPath.clear();
-#endif
         if (clearData) {
             terminateReporter(state->reporterPid);
             state->reporterPid = 0;
@@ -520,9 +460,6 @@ void CrashDiagnostics::clearHistory() {
     removeNativeReports();
     const QDir directory(diagnosticsDirectory());
     QDir database(directory.filePath(".crashpad"));
-#ifdef Q_OS_WIN
-    removeWerModule(werModulePath());
-#endif
     // 启动阶段没有本进程的 handler 占用，可以整体删除；被其他实例占用时退回逐条清空。
     if (!database.removeRecursively()) {
         deleteDatabaseReports(database.absolutePath());

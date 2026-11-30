@@ -1,8 +1,8 @@
-# 其他平台只编译空实现，不下载、不编译 Crashpad。
+# macOS 以外的平台只编译空实现，不下载、不编译 Crashpad。
 target_sources(RhineMusicDatabase
                PRIVATE "${CMAKE_SOURCE_DIR}/Qt/src/CrashDiagnostics.cpp"
                        "${CMAKE_SOURCE_DIR}/Qt/src/CrashDiagnostics.h")
-if(NOT (WIN32 OR (APPLE AND NOT IOS)))
+if(NOT (APPLE AND NOT IOS))
     return()
 endif()
 
@@ -50,39 +50,18 @@ set_target_properties(RhineCrashReporter PROPERTIES AUTOMOC OFF RUNTIME_OUTPUT_D
 if(APPLE)
     set_target_properties(RhineCrashReporter PROPERTIES BUILD_RPATH "@executable_path/../Frameworks")
 endif()
-if(MSVC)
-    target_compile_options(RhineCrashReporter PRIVATE /utf-8)
-    target_compile_definitions(RhineMusicDatabase PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
-    target_compile_definitions(RhineCrashReporter PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
-endif()
-
 # 保持 Release 优化，仅为自维护代码增加独立调试信息；构建后生成可离线解析的符号库。
 foreach(target RhineMusicDatabase RhineCore RhinePlaybackCore crashpad_client)
-    if(MSVC)
-        target_compile_options(${target} PRIVATE /Zi)
-    else()
-        target_compile_options(${target} PRIVATE -g -fno-omit-frame-pointer)
-    endif()
+    target_compile_options(${target} PRIVATE -g -fno-omit-frame-pointer)
 endforeach()
-if(MSVC)
-    target_link_options(RhineMusicDatabase PRIVATE /DEBUG:FULL /OPT:REF /OPT:ICF)
-    set(RHINE_CRASH_PDB "$<TARGET_PDB_FILE:RhineMusicDatabase>")
-else()
-    # 保留 LTO 临时对象直到 dsymutil 提取完成，避免优化链接丢失源码行信息。
-    target_link_options(RhineMusicDatabase PRIVATE
-                        "LINKER:-object_path_lto,${CMAKE_BINARY_DIR}/rhine-crash-symbols-lto.o")
-    set(RHINE_CRASH_PDB "")
-endif()
-find_program(RHINE_CRASH_NODE NAMES node node.exe)
+# 保留 LTO 临时对象直到 dsymutil 提取完成，避免优化链接丢失源码行信息。
+target_link_options(RhineMusicDatabase PRIVATE
+                    "LINKER:-object_path_lto,${CMAKE_BINARY_DIR}/rhine-crash-symbols-lto.o")
+find_program(RHINE_CRASH_NODE NAMES node)
 if(NOT RHINE_CRASH_NODE AND DEFINED ENV{RHINE_NODE_BINARY})
     set(RHINE_CRASH_NODE "$ENV{RHINE_NODE_BINARY}")
 endif()
 add_dependencies(RhineMusicDatabase crashpad_handler RhineCrashReporter)
-set(RHINE_CRASH_WER "")
-if(WIN32)
-    add_dependencies(RhineMusicDatabase crashpad_wer)
-    set(RHINE_CRASH_WER "$<TARGET_FILE:crashpad_wer>")
-endif()
 # 符号生成放在独立目标里，由打包流程显式调用；普通编译不因缺少 Node 而失败。
 if(RHINE_CRASH_NODE AND EXISTS "${RHINE_CRASH_NODE}")
     add_custom_target(
@@ -90,8 +69,7 @@ if(RHINE_CRASH_NODE AND EXISTS "${RHINE_CRASH_NODE}")
         COMMAND
             "${RHINE_CRASH_NODE}" "${CMAKE_SOURCE_DIR}/scripts/package-crash-tools.cjs"
             "$<TARGET_FILE:RhineMusicDatabase>" "$<TARGET_FILE:crashpad_handler>"
-            "$<TARGET_FILE:RhineCrashReporter>" "${RHINE_CRASHPAD_SOURCE_DIR}" "${RHINE_CRASH_PDB}"
-            "${RHINE_CRASH_WER}"
+            "$<TARGET_FILE:RhineCrashReporter>" "${RHINE_CRASHPAD_SOURCE_DIR}"
         DEPENDS RhineMusicDatabase RhineCrashReporter crashpad_handler
         COMMENT "Generating Crashpad symbols and helper binaries"
         VERBATIM)

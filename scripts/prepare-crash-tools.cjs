@@ -9,8 +9,7 @@ const directory = path.join(root, 'output/crash-tools');
 
 /** 下载并验证发布归档，再提取其中的工具和原始许可证。 */
 async function prepareTool(repo, version, name, checksum, target) {
-    const extension = process.platform === 'win32' ? 'zip' : 'tar.xz';
-    const archive = `${name}-${target}.${extension}`;
+    const archive = `${name}-${target}.tar.xz`;
     const destination = path.join(directory, `${name}-${version}-${target}`);
     const stamp = path.join(destination, '.verified');
     if (fs.existsSync(stamp) && fs.readFileSync(stamp, 'utf8') === checksum) {

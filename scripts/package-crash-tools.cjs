@@ -44,44 +44,34 @@ function writeSymbols(tool, binary, debugFile, store, sourcePattern) {
 }
 
 /** 缺工具或缺符号时使构建失败，避免发布只有地址、无法还原源码行的诊断功能。 */
-function packageCrashTools(binary, handler, reporter, source, pdb, wer) {
+function packageCrashTools(binary, handler, reporter, source) {
     const destination = path.dirname(binary);
-    const suffix = process.platform === 'win32' ? '.exe' : '';
     const platform = manifest.platforms[`${process.platform}-${process.arch}`];
     if (!platform) {
         throw new Error(`Crash tools unavailable for ${process.platform}-${process.arch}`);
     }
     const stackwalk = findFile(
         path.join(directory, `minidump-stackwalk-${manifest.stackwalkVersion}-${platform.target}`),
-        `minidump-stackwalk${suffix}`,
+        'minidump-stackwalk',
     );
     const symbols = findFile(
         path.join(directory, `dump_syms-${manifest.symbolsVersion}-${platform.target}`),
-        `dump_syms${suffix}`,
+        'dump_syms',
     );
     if (!stackwalk || !symbols) {
         throw new Error('Run node scripts/prepare-crash-tools.cjs before building');
     }
-    const mac = process.platform === 'darwin';
-    const tools = mac ? destination : path.join(destination, 'crash-tools');
-    const licenses = mac
-        ? path.resolve(destination, '../Resources/CrashDiagnostics-Licenses')
-        : path.join(tools, 'licenses');
-    if (mac) {
-        // MacOS 目录只放可执行文件；符号和许可证必须放进 Resources，遵守签名布局。
-        fs.rmSync(path.join(destination, 'crash-tools'), { recursive: true, force: true });
-        fs.rmSync(path.join(destination, 'crash-symbols'), { recursive: true, force: true });
-    }
+    const licenses = path.resolve(destination, '../Resources/CrashDiagnostics-Licenses');
+    // MacOS 目录只放可执行文件；符号和许可证必须放进 Resources，遵守签名布局。
+    fs.rmSync(path.join(destination, 'crash-tools'), { recursive: true, force: true });
+    fs.rmSync(path.join(destination, 'crash-symbols'), { recursive: true, force: true });
     fs.mkdirSync(licenses, { recursive: true });
-    fs.copyFileSync(stackwalk, path.join(tools, path.basename(stackwalk)));
+    fs.copyFileSync(stackwalk, path.join(destination, path.basename(stackwalk)));
     for (const executable of [handler, reporter]) {
         const target = path.join(destination, path.basename(executable));
         if (path.resolve(target) !== path.resolve(executable)) {
             fs.copyFileSync(executable, target);
         }
-    }
-    if (wer) {
-        fs.copyFileSync(wer, path.join(destination, 'crashpad_wer.dll'));
     }
     for (const [name, folder] of [
         ['crashpad', source],
@@ -97,23 +87,18 @@ function packageCrashTools(binary, handler, reporter, source, pdb, wer) {
             }
         }
     }
-    let input = pdb;
-    if (process.platform === 'darwin') {
-        const dsym = path.join(
-            path.resolve(__dirname, '../output/crash-symbol-archives'),
-            `${path.basename(binary)}.dSYM`,
-        );
-        fs.mkdirSync(path.dirname(dsym), { recursive: true });
-        fs.rmSync(`${binary}.dSYM`, { recursive: true, force: true });
-        execFileSync('dsymutil', [binary, '-o', dsym], { stdio: 'inherit' });
-        input = path.join(dsym, 'Contents/Resources/DWARF', path.basename(binary));
-    }
+    const dsym = path.join(
+        path.resolve(__dirname, '../output/crash-symbol-archives'),
+        `${path.basename(binary)}.dSYM`,
+    );
+    fs.mkdirSync(path.dirname(dsym), { recursive: true });
+    fs.rmSync(`${binary}.dSYM`, { recursive: true, force: true });
+    execFileSync('dsymutil', [binary, '-o', dsym], { stdio: 'inherit' });
+    const input = path.join(dsym, 'Contents/Resources/DWARF', path.basename(binary));
     if (!input || !fs.existsSync(input)) {
-        throw new Error('Native crash reports require matching dSYM/PDB debug information');
+        throw new Error('Native crash reports require matching dSYM debug information');
     }
-    const store = mac
-        ? path.resolve(destination, '../Resources/crash-symbols')
-        : path.join(destination, 'crash-symbols');
+    const store = path.resolve(destination, '../Resources/crash-symbols');
     fs.rmSync(store, { recursive: true, force: true });
     fs.mkdirSync(store, { recursive: true });
     const sourceRoot = path.resolve(__dirname, '..').replaceAll('\\', '/');
