@@ -28,7 +28,6 @@ inline constexpr bool MusicVideo = true;
 #else
 inline constexpr bool MusicVideo = false;
 #endif
-inline constexpr bool DesktopWallpaper = false;
 #if RHINE_MOBILE
 // 移动端没有独立的官方客户端可交付，也没有可枚举的本地音乐目录与逐应用音量。
 inline constexpr bool OfficialPlayback = false;

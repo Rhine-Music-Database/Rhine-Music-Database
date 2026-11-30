@@ -21,8 +21,6 @@
 #ifdef Q_OS_ANDROID
 #include "EmbeddedSceneHost.h"
 #endif
-#include "MvController.h"
-#include <QQmlComponent>
 #include "fg/FgCapability.h"
 #include "fg/FgConfig.h"
 #ifdef Q_OS_ANDROID
@@ -1384,39 +1382,6 @@ int main(int argc, char **argv) {
                                              families.isEmpty() ? QString("sans-serif") : families.first());
     engine.rootContext()->setContextProperty("rhine", backend.get());
     engine.rootContext()->setContextProperty("profiler", profiler.get());
-#if !RHINE_MOBILE
-    MvController mv(&backend->host, &backend->app->music.player);
-    engine.rootContext()->setContextProperty("rhineMv", &mv);
-    QObject::connect(backend.get(), &Engine::mvRequested, &mv, &MvController::openWindow);
-    std::unique_ptr<QObject> mvWindow;
-    std::unique_ptr<QObject> mvWallpaper;
-    const auto initializeMvWindows = [&] {
-        if (offline) {
-            return;
-        }
-        QQmlComponent component(&engine, QUrl(QStringLiteral("qrc:/qt/qml/RhineMusic/MvWindow.qml")));
-        mvWindow.reset(component.create());
-        if (auto window = qobject_cast<QWindow *>(mvWindow.get())) {
-            QQmlEngine::setObjectOwnership(window, QQmlEngine::CppOwnership);
-            mv.setWindow(window);
-            QObject::connect(window, &QWindow::visibleChanged, backend.get(), &Engine::playSurfaceSound);
-        } else {
-            qWarning() << "MV window:" << component.errors();
-        }
-        if (mv.wallpaperSupported()) {
-            QQmlComponent wallpaperComponent(&engine,
-                                             QUrl(QStringLiteral("qrc:/qt/qml/RhineMusic/MvWallpaper.qml")));
-            mvWallpaper.reset(wallpaperComponent.create());
-            if (auto window = qobject_cast<QWindow *>(mvWallpaper.get())) {
-                QQmlEngine::setObjectOwnership(window, QQmlEngine::CppOwnership);
-                mv.setWallpaperWindow(window);
-            } else {
-                qWarning() << "MV wallpaper:" << wallpaperComponent.errors();
-                mv.setWallpaper(false);
-            }
-        }
-    };
-#endif
     if (!offline && RHINE_RELEASE_BUILD) {
         QTimer::singleShot(8000, backend.get(), [raw = backend.get()] {
             if (raw->host.preference("auto-update") != "off") {
@@ -1538,10 +1503,6 @@ int main(int argc, char **argv) {
 #endif
             QObject::connect(&application, &QCoreApplication::aboutToQuit, shell.get(),
                              [raw = shell.get()] { raw->shutdown(); });
-#if !RHINE_MOBILE
-            // Establish the primary presentation window before an enabled MV can show.
-            QTimer::singleShot(0, &engine, initializeMvWindows);
-#endif
 #ifndef Q_OS_ANDROID
             acceptPluginFileOpens(shell->window());
 #endif
@@ -1567,12 +1528,6 @@ int main(int argc, char **argv) {
     // 这里和 VulkanPresentationBackend 各登记一次，因为存在只走其中一条路径的启动方式。
     RhineRender::requestTimestamps();
     window->setGraphicsConfiguration(graphics);
-#if !RHINE_MOBILE
-    // A saved MV preference must not make the auxiliary window the first rendered window.
-    // frameSwapped comes from the render thread; create QML windows on the GUI thread afterwards.
-    QObject::connect(window, &QQuickWindow::frameSwapped, &engine, initializeMvWindows,
-                     Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
-#endif
     backend->setWindow(window);
 #if defined(Q_OS_MACOS)
     std::unique_ptr<DesktopTray> tray;

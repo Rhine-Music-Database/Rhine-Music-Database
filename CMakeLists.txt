@@ -369,8 +369,6 @@ endif()
 set_source_files_properties(Qt/qml/Main.qml TARGET_DIRECTORY RhineMusicDatabase PROPERTIES QT_RESOURCE_ALIAS
                                                                                            Main.qml)
 target_include_directories(RhineMusicDatabase PRIVATE vendor/qrcodegen Qt/src)
-target_sources(RhineMusicDatabase PRIVATE Qt/src/MvController.cpp Qt/src/MvController.h
-                                          Qt/src/DesktopWallpaper.cpp Qt/src/DesktopWallpaper.h)
 qt_add_resources(
     RhineMusicDatabase
     "rhine_animation"
@@ -671,14 +669,6 @@ qt_add_executable(RhinePlaybackQueueRegression Qt/tests/PlaybackQueueChecks.cpp)
 target_link_libraries(RhinePlaybackQueueRegression PRIVATE RhineCore)
 add_test(NAME qt_playback_queue_regression COMMAND RhinePlaybackQueueRegression)
 
-qt_add_executable(RhineMvRegression Qt/tests/MvChecks.cpp Qt/src/MvController.cpp Qt/src/MvController.h
-                  Qt/src/DesktopWallpaper.cpp Qt/src/DesktopWallpaper.h)
-target_include_directories(RhineMvRegression PRIVATE Qt/src)
-target_link_libraries(RhineMvRegression PRIVATE RhineCore)
-add_test(NAME qt_mv_regression COMMAND RhineMvRegression "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
-                                       "${CMAKE_CURRENT_SOURCE_DIR}/Qt/tests/fixtures/mv-sample.json")
-set_tests_properties(qt_mv_regression
-                     PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_FORCE_STDERR_LOGGING=1" TIMEOUT 45)
 qt_add_executable(RhineSpectrumRegression Qt/tests/SpectrumChecks.cpp)
 target_include_directories(RhineSpectrumRegression PRIVATE Qt/src)
 target_link_libraries(RhineSpectrumRegression PRIVATE RhineCore)
