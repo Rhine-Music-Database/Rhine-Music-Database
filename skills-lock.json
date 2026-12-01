@@ -17,6 +17,13 @@
       "skillPath": "plugins/test-android-apps/skills/android-performance/SKILL.md",
       "computedHash": "031b1625e54419358e6a99418b3a0de8f2d122b80618e0448c1c6c8fdda10777"
     },
+    "code-review": {
+      "source": "getsentry/skills",
+      "commit": "a582c51ee29d0f35e6ac321340796f77d43da733",
+      "sourceType": "github",
+      "skillPath": "skills/code-review/SKILL.md",
+      "computedHash": "e2be8ab4ce217593fed7953de72064b9f596c3671f7f6458257d4aefb3dc96e0"
+    },
     "dart-add-unit-test": {
       "source": "flutter/agent-plugins",
       "commit": "ff6d472ee66dbed566c4500edee460c94fde0a02",
@@ -121,6 +128,13 @@
       "sourceType": "github",
       "skillPath": "skills/dart-write-documentation/SKILL.md",
       "computedHash": "672d8e9e5dc290c11eaf58da617a1d07349d0b728f0440cfcf22bf644a50dba6"
+    },
+    "find-bugs": {
+      "source": "getsentry/skills",
+      "commit": "a582c51ee29d0f35e6ac321340796f77d43da733",
+      "sourceType": "github",
+      "skillPath": "skills/find-bugs/SKILL.md",
+      "computedHash": "bc847a0fed89a1855a12ad20fc5046f455fadd9951d2ac6ec440e053db71ba52"
     },
     "flutter-add-integration-test": {
       "source": "flutter/agent-plugins",
@@ -261,6 +275,13 @@
       "sourceType": "github",
       "skillPath": "skills/kotlin-tooling-native-build-performance/SKILL.md",
       "computedHash": "1dda3f7c49311cef92e3a16df3d0592649c6ed72d0754c8dc7aa57fd0f8e77c1"
+    },
+    "security-review": {
+      "source": "getsentry/skills",
+      "commit": "a582c51ee29d0f35e6ac321340796f77d43da733",
+      "sourceType": "github",
+      "skillPath": "skills/security-review/SKILL.md",
+      "computedHash": "4af8c6b37142b46cbbca40d5f5e6c505699b8785486a7306faf1b79dcce7ff47"
     }
   }
 }
