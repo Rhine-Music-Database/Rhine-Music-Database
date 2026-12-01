@@ -4,7 +4,7 @@
 
 2026-11-09 ｜ 仓库 `/home/aibeto/code/Rhine-Music-Database` ｜ 分支 `feat/flutter@89493eb3c3d2c1e6c050891718134ac7670e4d6c` ｜ Qt 代码基线 `01ee85b96fee`（**UNPROVEN**，见 §2.1）｜ 状态：**只读规划，未实施**
 
-> 本文只写计划。文中出现的构建/测试/截图/安装命令都是未来执行者的输入记录，**本文件作者未运行任何 Flutter/Qt 构建、测试、analyze、Gradle 或 adb**。旧计划 `docs/superpowers/plans/2026-11-08-flutter-android-rewrite.md` 保留、不实施、不修改；旧 Flutter goal 已 paused，**不 resume**。
+> 本文只写计划。文中出现的构建/测试/截图/安装命令都是未来执行者的输入记录，**本文件作者未运行任何 Flutter/Qt 构建、测试、analyze、Gradle 或 adb**。旧 Flutter 重构计划已删除、不实施；旧 Flutter goal 已 paused，**不 resume**。
 
 ## 0. 结论先行（10 条）
 1. **复刻对象不是一组 Flutter 页面，而是 Qt 每帧产出的协议**：`commands`（绘制命令流）+ `hits`（与绘制同源的命中矩形）+ `state`（输入/弹窗/编辑态）+ `frame`（3D 场景参数）。证据：`Qt/src/NativeHud.h:74-76`、`Qt/src/NativeHud.cpp:223-312`、`Qt/src/NativeSceneFrame.cpp:87-119`。
