@@ -1,0 +1,314 @@
+# LiteMode（行动模式）实施计划
+
+> **状态：待确认。** 本阶段只维护计划文档，不改业务代码、不构建、不安装或启动应用。用户明确确认后，先答复影响启动分流的 TODO，再验证同一发布 APK 的双入口；验证通过才接入生产 Launcher。其余待确认项在对应步骤开始前解决。
+
+---
+
+## 范围与非目标
+
+### 目标
+
+- 缺少模式键时，在启动 Flutter 或显示应用启动动画前询问“完全模式”或“行动模式”；新安装、升级和清数据统一按键是否存在判断，不改动已有偏好或资料库数据。写入所选值后才进入对应 Activity；已保存有效值时直接进入所选模式。
+- 保持完全模式现有启动及视觉状态；完全模式继续加载当前 `main` / `BasicApp`，完全模式设置中也能用同一模式值切换。
+- 行动模式不显示应用自有启动动画；加载独立 Dart 入口及全 Flutter 界面，运行时不加载或实例化完全模式 Activity，不创建 Qt 3D PlatformView。
+- 行动模式的所有页面、导航、设置和播放器交互由 `lib/lite/**` 独立实现。允许同一 `applicationId` 内存取同一持久化数据、账户状态、资料库、播放列表和插件状态。
+- Flutter 页面按用户规格采用品牌栏、底部四项导航、播放条和安全区内边距；实施验收只测竖屏。
+
+首次选择界面原样展示用户指定的两项说明：完全模式“和其他平台接近的界面样式和性能开销；不建议 GPU 性能低于 Snapdragon 8 Gen 5 的设备选择。”行动模式“更多动画和新功能，性能更好，但是没有 3D 功能。”本计划不额外增加 GPU 检测或自动阻止选择。
+
+### 非目标
+
+- 不测试横屏，不为横屏单独做布局，也不增加屏幕方向锁定。
+- 不重构或一次性搬移完整的 `BasicApp`、`BasicController`、HUD、Qt 或插件树；不改造第三方来源契约或伪造塞壬唱片发现数据。
+- 不把完全模式代码从 APK 物理删除；隔离目标是行动模式的运行时启动栈与 Activity 实例。
+- 不扩展桌面、iOS 或新的发布 flavor。保持 Android 9（API 28）及以上、仅 `arm64-v8a`，继续走仓库正式 APK 构建脚本。范围以本计划列出的功能为限，不因模式选择文案额外新增功能或依赖。
+
+## 只读侦察记录
+
+- 侦察基线为 `feat/litemode` 上的 `45cd22a14`，未找到既有 LiteMode 计划。
+- `android/app/build.gradle.kts` 的 `applicationId` 和 `namespace` 均为 `rhine.music.database`。`android/app/src/main/AndroidManifest.xml` 中 `.MainActivity` 持有 `MAIN/LAUNCHER`；当前完全模式宿主为 `android/app/src/main/kotlin/rhine/music/database/MainActivity.kt`。
+- [`lib/main.dart`](../../lib/main.dart) 调用 `runApp`，用诊断 SDK Widget 包装 `BasicApp`。`lib/basic/basic_app.dart` 和 `lib/basic/basic_startup_view.dart` 负责现有 Flutter boot 流程：`startup-animation` 已设为开启或从未配置时可显示应用动画。
+- Flutter 应用源清单与已有本地 debug/release 合并清单均以 `rhine.music.database.MainActivity` 为 Launcher，未包含 `ConsentActivity`。`lib/main.dart` 注释和 `docs/ANDROID.md` 提及的 `ConsentActivity` 对应 Qt 清单；未找到 `lib/app/consent_gate.dart` 和 `lib/ui/pages/consent_page.dart` 接入当前 Flutter 入口的证据。项目 `AGENTS.md` 和[设置与平台契约 §11](../flutter-migration/contracts/settings-platform.md#11-同意门与诊断链androidconsent--不可消失项)要求保留启动同意门；现行 Flutter 出包链的许可规则和衔接方式待 TODO-01 核实。
+- `MainActivity.configureFlutterEngine` 安装媒体会话、MediaKit、Android 音频、设置、插件桥接和 Qt 场景 PlatformView。行动 Activity 必须逐项选择 Lite 页面实际需要的非 3D 能力，并避免安装 Qt 场景工厂。
+- `lib/basic/basic_settings_store.dart` 和 `lib/basic/basic_settings_runtime.dart` 提供设置入口与运行时；Dart 有 `SharedPreferencesBasicSettingsPort`，原生 `porting/BasicSettingsChannel.kt` 有 `rhine_basic_settings` SharedPreferences。现有 `panel/` 键空间有冻结契约，不能假定不同端口是同一文件或直接往白名单加键，详见 TODO-02。
+- 正式发布脚本 `scripts/build-flutter-android.cjs` 当前只构建默认 `lib/main.dart` target。本地 Flutter 3.47.8 Android embedding 提供 Activity 选择 Dart function/library URI 的 API，但尚无单一 release APK 保留、可启动两个独立 Dart root 的构建证据，详见 TODO-08。
+- 现有竖屏底栏枚举顺序是资料库、发现、搜索、设置，Lite 要求交换搜索与发现。页面排版分别见 `lib/hud/portrait/portrait_layout.dart`、`portrait_pages_library.dart`、`portrait_discover_page.dart`、`portrait_pages_search_kinds.dart` 和 `lib/basic/basic_settings_portrait.dart`；这些是完全模式渲染代码，只作规格参照，Lite 禁止导入。
+- 完全模式启动和渲染位于很大的 `lib/basic/basic_app.dart` / `basic_hud.dart`，包含 Qt 场景、HUD 命令流、事件处理和控制器装配，不能仅给 `BasicApp` 加模式分支来假称 Activity 层已隔离。`lib/basic/siren_controller.dart`、`lib/domain/**`、`lib/data/**`、`lib/provider/**`、`lib/plugin/**` 含可评估共享的无页面行为；须按依赖逐项核查，不因路径名自动认定可共享。
+- 竖屏 `portrait_layout.dart` 的播放条封面/曲名区派发 `player:detail`，在 `BasicApp` 打开当前曲目详情且不打断播放；独立队列键派发 `player:open`，进入 `portrait_pages_queue.dart` 对应的队列页。产品所说的“播放页面”具体指哪一页，详见 TODO-05。
+- `MainActivity.onDestroy` 调用的 `BasicAudioChannel.uninstall()` 无 Activity 归属参数，会拆通道、释放真实播放器并关闭媒体会话；不能从前台媒体服务的存在推断换宿主时可无缝续播。现行职责与关闭行为见 [Android 音频链路](../audio/service-chain.md)，模式切换按 TODO-03 验证。
+- 竖屏插件 UI 位于 `lib/basic/basic_plugins_portrait.dart`；插件列表与安装生命周期有 `lib/plugin/plugin_manager.dart` 及原生插件桥接作为底层入口，Lite 参照 UI、共用数据与事务。
+- 字体文件在 `Assets/fonts/` 并已由 `pubspec.yaml` 的 `flutter.assets` 声明；Flutter `fonts:` 当前未声明 family，完全模式通过 `BasicHudResources` 动态注册 `RhineMiSans` 与符号字体。颜色有部分 token 嵌在 HUD/绘制代码中。必须隔离页面的完整 Lite 界面需要单独确定如何共用纯 token 与字体加载，不直接导入 HUD 资源/绘制器。
+- `MusicBridge/plugins/descriptors/siren.json` 是内置塞壬唱片 provider 描述符。Gradle 未声明 `productFlavors`，未找到塞壬构建 flavor；该 provider 无登录账号、无发现页及标签。按[领域契约 D-LIB-2 / D-LIB-14](../flutter-migration/contracts/domain.md)，对应资料库列是曲库“全部歌曲 / 全部专辑”，与 Lite 规格的“收藏歌单 / 收藏专辑”语义不同，见 TODO-07。
+- 本轮最后一次 `adb devices -l` 枚举到 USB 真机 `526f6b6d`；`adb shell getprop` 确认为 OPPO `OPD2511`、Android 16 / API 36、`arm64-v8a`，与[历史真机记录](../flutter-migration/evidence/device-2026-11-09.md)一致。只读取了设备属性；实施时重新确认连接及数据保留要求，塞壬“渠道”配置和发现标签用例的数据来源见 TODO-07。
+
+以上结论只描述本次读取的仓库源码、构建产物和设备枚举；不等价于确认当前设备连通或旧 Qt 许可构建路径仍参与 Flutter 出包。
+
+## 启动门、Activity 与持久化
+
+### 启动流程与职责
+
+拟议启动职责如下；许可判断与模式询问的先后顺序须按 TODO-01 查明并确认。两者都须在 Flutter 业务 Activity 启动之前完成，因此模式选择会先于完全模式 Flutter boot 动画。不得以新模式门绕过现行许可决策：
+
+```text
+Android Launcher / 媒体通知启动
+  -> ModeGateActivity（原生协调许可规则与模式读取/首次选择，不启动 Flutter）
+     -> 既有许可决定及模式读取/选择（按 TODO-01 确认的顺序执行）
+     -> 许可放行且模式有效/首次保存成功后，显式启动一个目标并 finish 门
+        -> rhine.music.database.MainActivity（完全模式：只创建现有 Flutter `main` / BasicApp）
+        -> rhine.music.database.lite.MainActivity（Lite：只创建 Lite Dart 入口）
+```
+
+- **ModeGateActivity**：轻量原生路由门，是应用唯一带有 `MAIN/LAUNCHER` 的导出 Activity。不启动 FlutterEngine、不创建 `BasicApp` 或 Qt 场景。按确认的次序执行既有许可决定和读取模式；**只有 mode key 缺失时**才展示双模式选择 UI 和完整描述，写入成功后再路由。key 存在但值无效/损坏时不再次自动弹出选择，按 TODO-02 的恢复流程处理。读取/写入失败不得静默进入完全模式或误报保存成功。
+- **完全模式 Activity (`rhine.music.database.MainActivity`)**：保留现有实现及完全模式功能，清单不设为 launcher 且不导出；只由门的显式 Full `ComponentName` 启动，不作为 Lite 的 fallback。
+- **Lite Activity (`rhine.music.database.lite.MainActivity`)**：由 `android/app/src/main/kotlin/rhine/music/database/lite/MainActivity.kt` 中的 `MainActivity` 类提供，注册独立组件名并由门明确启动。门按持久化 mode 选择字符串形式的显式 `ComponentName`，Lite 分支只指定 Lite 组件，不直接引用、反射或实例化完全模式 Activity 类。Lite 宿主继承 FlutterActivity 或仓库确认的等效独立 Flutter 宿主，只选择 Lite Dart 入口；按 Lite 需要安装共享音频/媒体会话/设置/插件通道。不得安装 `QtSceneViewFactory`/`QtSceneChannel`，也不得调用完全模式 Activity 的实例或单例。
+- **Lite Flutter 入口**：创建 `lib/lite/main.dart` 中 Lite root/`LiteApp`，按应用当前所需的 Flutter binding、日志/崩溃报告与字体规则启动 Lite；不得 import `lib/main.dart`、`BasicApp`、完全模式 HUD、启动页、Qt 场景或任何完全模式页面。
+- **两种 Flutter Activity 都不执行模式判断**：避免构造完全模式 Flutter engine 后才决定改道；模式读取与选择在两种 Activity 之前结束。Activity 清单仍物理打包两种实现，不以 package visibility/动态反射作为隔离。
+- **启动来源及任务栈**：从桌面图标冷启先走门。当前 `MediaPlaybackService` 通过 `getLaunchIntentForPackage` 为媒体通知生成 PendingIntent；验证它也解析到门，从通知冷启时按保存模式路由。变更前核对现有 `singleTop` / `taskAffinity`、设置变更后的旧任务、进程被系统回收后从最近任务恢复等情形（TODO-03）。若某种恢复被定义为新启动，退出旧模式时须清理会绕过门的旧任务，不能等旧 Activity 创建后再重定向。进入 Lite 后任务栈不能保留完全模式 Activity。重复点桌面图标或通知不创建重复引擎、控制器或播放器，音频及会话的恢复行为列入回归。
+
+### Lite 启动的组件隔离验证
+
+- `ModeGateActivity` 和 Lite Activity 不将 Full Activity 当作 Kotlin/Java 类型 import 或 `Class`/intent 常量，也不使用 `Class.forName`、反射、full singleton 或 `FlutterEngineCache` 去探测 Full；组件路由由门持有的完整名称字符串创建 Lite `ComponentName`，Full 名字只在 Full 选择分支使用。Lite host 直接指定 Lite Dart library/function 并独立装配其所需通道。
+- Manifest / APK 必须仍包含 Full Activity（非本阶段目标）；运行时隔离要求是 Lite 启动不请求加载、创建或显示 Full Activity。源码/Dex 引用扫描验证没有从 Gate/Lite 指向 Full class；instrumented cold launch 注册 Activity lifecycle callbacks 记录被 create 的 Activity；ADB `activities` 与 `recents` 记录启动门完成之后的任务栈；debug class-load trace（可用 JVMTI/Class Prepare 或 Android Studio class loading profiling 时）覆盖 Full Activity 类未被解析的证据。栈和生命周期回调验证“未实例化”，不单独声称它们证明“从未加载类”。若现场工具不能可靠取得类加载证据，保留该方法限制并结合静态引用隔离及实际栈证据报告，不伪造结果。
+
+### 同一 APK 中的两个 Flutter 入口
+
+- 仓库正式脚本 `scripts/build-flutter-android.cjs` 当前没有传 `--target`，因此只按 Flutter 默认 `lib/main.dart` 构建。只新增 Lite Dart 文件和 Android Activity，不能据此认定 Lite AOT Dart 入口已进入该 APK。
+- 仓库锁定的 Flutter 3.47.8 Android embedding 暴露 `FlutterActivity.getDartEntrypointFunctionName()` 与 `getDartEntrypointLibraryUri()`，可由 Activity 指定函数名及 library URI；但这些 API 本身不保证 Flutter release/AOT target 包含第二个入口。**单一可安装应用 APK 必须同时包含 Full 和 Lite，并可分别调用两套 Dart 入口**；建立这一构建事实是 Android 分流实施的前置门 (TODO-08)。
+- 用户确认后可在临时隔离环境验证：由独立于两模式的 Android 构建入口表引用两个 Dart root，配合已核对的入口保留标记和 library URI；Full 仍进入既有 `lib/main.dart` / `BasicApp`，Lite 进入 `lib/lite/main.dart` 的最小可辨识首帧。这个方案是候选；两个页面依赖图都不得导入另一模式 UI，构建层能否同时引用两种入口由 TODO-08 确认。
+- 使用正式构建脚本验证 debug 和 release。每种构建以**同一个 APK**分别冷启两个入口，记录 APK 哈希、applicationId、版本、签名证书指纹和实际 Dart 首帧。仅两个不同 APK 各自可启动、debug JIT 能运行，或能在清单中写出 metadata 均不能证明 release/AOT 双入口可用；缺少可安装的 release 产物或验证失败时，保留阻塞记录，不接入生产分流，也不改成互斥 flavors。
+
+### 启动动画与 3D
+
+- Lite `LiteApp` 不包含 boot 页面、`BasicStartupView`、启动幕布或完全模式用于 Flutter 的启动偏好回放；Android Native launch theme 只用于 system/Activity 初始化，不能加一段自有动画冒充 Lite 无启动动画。
+- 完全模式现有启动行为保持原状，不把旧 startup 值自动迁移/重写为 Lite 值，也不改变其动画偏好效果。
+- Lite 页面路由中不注册、不实例化 `rhine/qt_scene` PlatformView，不创建 `QtSceneViewFactory`、QQuickView、场景/3D 查看器或依赖这些视图的完整模式 shell。构建产物仍可包含 Qt/完全模式类库。
+- Android 12（API 31）起系统 splash 可能在自家 Activity 之前呈现。是否能消除系统表现不是 app Activity 可承诺的行为。不得为声称“无应用启动动画”而禁用系统窗口或牺牲启动稳定性；按 TODO-04 用 cold-start screen recording / 快速帧采集验证，并接受系统 splash 的边界。
+
+### 模式选择和共同持久化
+
+- 完全模式 ID 和 Lite ID 均为可解析的稳定枚举；key 缺失是唯一首次选择状态。未知/损坏 ID 不触发启动选择，不任意回退到可能意外实例化 Qt 的 full Activity；按 TODO-02 确定可恢复的错误流程。
+- Gate、行动模式设置和完全模式设置必须调用同一 `LiteModeStore` 持久化字段，写后确认结果；不得 UI 另存第二份 mode mirror 或根据用户所在 Activity 推断模式。
+- 建议先为 mode key 单独建立最小的明确原生读写端口，连接 Gate 与两个 Flutter settings surface；明确后端和键名前须解决 TODO-02（Flutter `SharedPreferences` 键、BasicSettingsChannel 文件和冻结的 `panel/*` 并非目前可证明的同一文件/白名单）。新增 mode 设置不得未经契约审查就改 `settings-platform.md` 中冻结列表。
+- 建议切换已运行的模式时先写同一字段，当前 Activity 继续运行并提示变更将在下次启动后生效。这样不会在 Lite Activity 内再构造 Full Activity，也不会在完整模式会话里保留第二套 UI 栈；设置如何提示、从 Android 最近任务恢复算不算“下次启动”或是否要退出后冷启，须先确认 TODO-03。
+- 首次选取写入失败必须能重试；已选模式写入失败要清楚告知且保持原值。读回与物理存储在恢复首帧前一致，测试覆盖 force-stop/冷启和数据重置路径。
+
+## Flutter 隔离、目录和共享边界
+
+### 拟议目录
+
+```text
+android/app/src/main/AndroidManifest.xml                    # Gate 为 launcher；注册独立 Lite Activity
+android/app/src/main/kotlin/rhine/music/database/
+  ModeGateActivity.kt                                       # 原生启动门及首次选择 UI
+  LiteModeStore.kt                                          # Gate / channel 的唯一 mode key 读写
+  lite/MainActivity.kt                                      # rhine.music.database.lite.MainActivity；Lite-only 通道装配
+lib/lite/main.dart                                          # lite Dart entrypoint 和 Lite MaterialApp
+lib/lite/app/lite_app.dart                                  # 生命周期、共享服务装配、路由状态
+lib/lite/navigation/lite_navigation.dart                    # 全局页序列、底栏状态与手势仲裁
+lib/lite/pages/lite_library_page.dart                       # 五个资料库横向子页
+lib/lite/pages/lite_search_page.dart                        # 搜索页与当前逻辑/结果展示
+lib/lite/pages/lite_discover_page.dart                      # 发现板块分页、可滚动标签条与遮罩
+lib/lite/pages/lite_settings_page.dart                      # Lite 保留设置项及模式切换
+lib/lite/pages/lite_account_page.dart                       # “我的”账号信息
+lib/lite/pages/lite_plugins_page.dart                       # 插件列表与详情的独立 UI
+lib/lite/pages/lite_player_page.dart                        # 待 TODO-05 确认的全屏播放体验
+lib/lite/widgets/lite_bottom_navigation.dart                # Lite 四项底栏
+lib/lite/widgets/lite_player_bar.dart                       # Lite 播放条
+lib/lite/widgets/lite_song_row.dart                         # 独立封面、标题、艺人/专辑、菜单行
+lib/lite/core/                                               # Lite 装配适配器；只封装现有领域服务，不存 Full UI
+lib/core/mode/                                               # 经 TODO-02 核准的共享模式类型/持久化 facade
+lib/core/theme/                                              # 经 token 对照后仅抽纯颜色/字体 token
+```
+
+上述为职责清单，不代表当前仓库已有这些类型或渠道；须按每个实现步骤确认类、Channel、`FlutterActivity` 版本和初始化生命周期，再写代码。不得使用假造 API 让计划看似已有实现。
+
+### 可以共享的实现类别
+
+- `lib/domain/**` 的无 Widget 业务模型、播放队列/状态、搜索、账号控制和数据同步；只有在确认 Lite 生产装配可独立创建和 dispose 后才连接。
+- `lib/data/**` 既有存储端口、collections、用户歌单、历史、设置及播放数据；Lite 与完全模式以相同 app uid/Android 私有数据目录访问，并验证读/写后重启可恢复。
+- `lib/provider/**` 描述符、来源能力、provider/gateway；`lib/plugin/**` 插件 registry/manager 和已安装、启用数据，以及其已有安装事务与访问规则。
+- `lib/basic/siren_controller.dart`、`basic_models.dart`、`platform_playback.dart` 等实际无页面依赖的底层代码可逐个经依赖方向检查后复用，暂留原处也可。只有拆除一条明确的 UI→domain 反向依赖确有必要时，才按单一功能迁入 `lib/core/**` 或现有 `lib/domain/**`。
+- `Assets/fonts/**` 字体文件及 `misans-glyphs.json` 等纯数据按已有 asset 声明共用。若 Lite 需动态注册字族，抽出字体名/asset 常量和无 Widget 的注册逻辑；不得 import `BasicHudResources` 或整份 HUD 模块来间接加载。
+- 只有纯 Dart 值对象和颜色/字体设计 token 可共同拥有。当前嵌在绘图逻辑里的值必须先显式识别与逐项比对，不能把 painter 或完整模式 Widget 重命名为“token”。
+
+### 禁止共享的活动层
+
+- `lib/lite/**` 不能 import `lib/basic/basic_app.dart`、`basic_hud.dart`、`basic_startup_view.dart`、`basic_settings_portrait.dart`、`basic_plugins_portrait.dart`，不能 import/嵌入 `lib/hud/portrait/**`、`lib/hud/pages/**` 或其他完整模式页面/Widget/绘制实现。
+- Lite 不复用完全模式 HUD canvas/painter、导航、手势/滚动容器、设置页/插件详情/账号 Widget、Qt viewer/场景占位、启动动画；Lite 的每个 UI 即使外观和逻辑相同，也单独实现 Flutter Widget。
+- 完全模式 (`lib/main.dart`、`MainActivity`、现有完整模式 Flutter/Qt UI) 不 import `lib/lite/**` 页面、root、shell、导航或 Activity。
+- 两边只在明确列出的服务和资源接口相交；不在完全模式页面内按 `mode` 分支复用 UI。静态检查两边的直接和传递 `import` / `export`，包括 core 是否反向引入任一模式页面；共用构建入口是否允许引用两个 root 单独按 TODO-08 确认。Activity 栈用设备验收。
+- 对照 [HUD 协议](../flutter-migration/contracts/hud-protocol.md)、[布局](../flutter-migration/contracts/layout.md)、[文字与颜色](../flutter-migration/contracts/text-color.md)、[存储](../flutter-migration/contracts/storage.md)及[插件系统](../插件系统.md)核对回归边界；Lite 用 Flutter 实现自己的布局和手势，不改完全模式命令流、平台通道、诊断或缓存路径。
+
+### 双向注释规则
+
+- 对每个真实的共享模型/存储/播放器/service，以及每组语义保持对应的完全模式与 Lite 页面，在两侧代码顶端或对应类声明处分别加入相互指名的短注释，说明所有权/行为的另一侧路径。
+- Lite 文件逐个指向当前完全模式 counterpart；完全模式文件逐个指向 Lite counterpart；共享 core 文件同时列出两套 consumer。改任一侧时检查另一侧规格、主题和交互，并在提交/评审记录中写明“保持一致 / 有意分叉及原因”。
+- 不用一个入口总注释代替逐组关联标记；注释只是审阅提醒，不构成 UI 解耦或边界许可，import 禁止规则依然生效。
+
+## 导航、页面与手势
+
+### 主页面序列和手势仲裁提案
+
+用户明确给出了底栏顺序、`搜索结果 --左滑--> 搜索 --左滑--> 发现` 与发现内部左右切板。其余顺序以下为提案，由 TODO-06 确认。统一约定：手指**左滑前往序列的下一页**，手指**右滑返回上一页**；整个序列无环回。
+
+```text
+主 PageView（左滑前进、右滑后退）：
+  资料库 / 红心歌曲
+  -> 资料库 / 我的歌单
+  -> 资料库 / 收藏歌单
+  -> 资料库 / 收藏专辑
+  -> 资料库 / 搜索结果
+  -> 搜索主页
+  -> 发现 / 板块 1 -> ... -> 发现 / 板块 N（无板块时保留一个发现空态页）
+  -> 设置主页 -> 设置 / 我的（账号信息） -> 设置 / 插件管理
+
+对象详情（经现有业务动作打开，不改变上面的主序列）：
+  设置 / 插件管理列表项 -> 所选插件详情
+  Lite 播放条曲目区 -> 当前曲目详情或 TODO-05 确认的全屏播放页
+  Lite 播放条队列键 -> 播放队列
+  资料库、发现、搜索结果中的真实媒体条目 -> 对应歌曲/歌单/专辑详情
+```
+
+- 所有页面使用同一个横向导航协调器。`资料库 / 搜索结果` 左滑进搜索主页，搜索主页左滑进发现首板块（塞壬为发现空态）；发现各板块连续分页，首板块右滑回搜索，末板块左滑进设置。账号和插件列表归设置组，既可横滑到达，也保留设置内的点击入口。
+- 详情路由记录打开它的主页面和对象 ID。暂定右滑或系统返回关闭当前详情，回到上一层详情或来源页；左滑关闭详情分支，前往来源页在主序列中的下一页，没有下一页则只显示边界阻尼。点底栏关闭详情分支并跳到对应主页面。以此保证回到“搜索结果”页后左滑仍直接到搜索主页。详情是否应支持其他横滑行为、是否延续主布局的播放条与底栏，见 TODO-06。
+- 底栏始终位于主布局底部，顺序固定为 **资料库、搜索、发现、设置**；点击分别直达红心歌曲、搜索主页、上次选中或首个发现板块、设置主页。高亮随横滑更新；离开页面后保留查询、筛选和列表滚动位置。
+- 一个手势最多翻一页；资料库、搜索和发现板块共用一个分页序列，到相邻组只翻一页。建议从标签条区域开始的横拖只滚动标签，拖到标签条端点也不把同一手势交给外层；点标签或在内容区另起横滑切页。此规则待 TODO-06 确认，阈值用 Widget 测试及竖屏真机验证。
+- 垂直列表优先处理纵拖；发现标签条、播放进度拖杆和文本选择先处理各自区域内的手势，Android 系统边缘返回不拦截。按起手区域、拖动方向和移动阈值仲裁，认领后不在拖动中途转交；底栏点击直接跳页。
+- 主序列首/末端采用 Flutter 自定义滑动阻尼，红心歌曲向右使用更大阻尼；所有垂直列表到顶/到底时只停止滚动，统一关闭 Android glow/stretch。边界反馈由左右翻页的阻尼提供。
+- 搜索 keyboard/IME 显示时横滑优先作用于搜索内容或收键盘，不能在输入法提交、选择文字或横向输入时越过搜索 root；系统返回先收起 IME，再恢复页面路由，须沿用 Lite Activity 独立确认后的返回语义。
+
+### 全局外观
+
+- 全 Lite 文字使用 RhineMiSans 字族、现有字重和字形/符号资源，与完全模式一致。使用完整 Flutter Widget 实现，不用 Qt painter、HUD canvas、画面贴图或任何移植兼容层。
+- 所有主页面左上角保持 **RHINE LAB / MUSIC ARCHIVE / 音乐资料库**，右上角 **AUDIO TERMINAL / RL-004**；品牌栏在主 tab 切换时位置、大小及字样不变。保留现有颜色 token/亮暗设定；实际 token 对照见共享边界。
+- Lite 底栏字型、色值、分隔/选中指示、各单元尺寸及层级与当前竖屏完全模式一致，四项按规定新顺序独立 Flutter 绘制；触控范围不得随当前标签文字改变。
+- 垂直堆叠顺序为页面内容、条件播放条、底栏；内容 viewport 在 footer 顶边结束，另考虑系统 gesture inset。将 footer/play-bar 所占空间只扣减一次，不能双重添加 padding。屏幕内所有滚动、文本、空态和最后一条记录都必须在安全内容带可见。
+
+### 资料库
+
+- 五个横向页面/标签固定按 **红心歌曲（替代“喜欢的歌曲”文案）→ 我的歌单 → 收藏歌单 → 收藏专辑 → 搜索结果** 展示，并保持对应 provider 的空态、播放、菜单和收藏操作。按语义映射数据，不能因换序修改共享列号、持久化格式或搜索来源标识；塞壬的两个收藏页数据或不支持状态待 TODO-07 确认。
+- 五页共用 Lite 自己实现的横向切换器和统一列表样式。歌曲行显示封面、标题、副标题 `艺术家 - 专辑名` 和右侧菜单；非歌曲页只展示该类型确实存在的副标题，不能捏造艺人/专辑或封面数据。列表状态按 lane 独立记忆。
+- 页头移除横向标签下方的当前 lane 大字标题，保留品牌与标签。标题控件尺寸、长歌名显示、封面缺省与菜单入口纳入 Widget tests。
+- 五个顶层 lane 都是水平页；内容纵向拖动滚行；左滑进入下一 lane，右滑回前一 lane；红心 lane 是序列首项，向右拖显示高阻尼边界，不显示系统提示。资料库末页向左进入搜索主页。
+
+### 发现
+
+- 沿用当前 provider/descriptor 与完整模式相同的数据真值和加载/空态语义；不复制完全模式 painter/页面，也不向 descriptor 添加伪 tabs。Siren descriptor 明确表示没有发现页及标签，若发布运行时 provider 为 Siren，须如当前完整模式一样显示 truthful empty/unsupported state。
+- 完全删除当前发现页顶部整块大字“发现音乐”标题；保留主页面品牌条。
+- 板块标签合并在一条单行横向滚动 strip 中，每个宽度由 label 文本及水平内边距自适应，文字居中；整条最小宽等于可用屏幕宽，内容超出后横向滚动，不把一个标签折成多行。
+- 左右两端各以 fade 遮罩表达还有可见范围外的标签；scroll position/maximum extent 改变时更新边缘 opacity。遮罩内侧留空，确保首/末标签在 scroll 为零/最大时完整显示、不被 fade 罩住；没有超出范围时隐藏对应方向的遮罩。
+- 横向主内容按标签切换，恢复各板块自己的垂直滚动位置；如运行时没有任何发现标签（当前 Siren 情况），不绘制假横幅或假遮罩，并显示现有逻辑对应空态。通过 injected descriptor/fake 数据在 widget tests 单独验可滚动 strip 与渐变。
+
+### 搜索
+
+- 外观与交互基准取现有完全模式竖屏搜索表单、分类/筛选、历史和结果项：输入框、提交、错误/加载/空态、结果种类、打开歌曲/专辑等调用相同 domain/provider 逻辑。
+- Lite 重新实现表单、分类条、历史/结果列表和所有状态 Widget；不可 import `portrait_pages_search_kinds.dart`、`search_modal.dart` 或完全模式 result/page Widget。共享 query/repository/搜索结果模型不等于共享展示层。
+- 底栏顺序为资料库、搜索、发现、设置；搜索主页左滑进入发现。资料库“搜索结果”页保留其指定位置/页内筛选，并左滑进入搜索主页；TODO-06 核实 search 提交时两个搜索状态如何与相邻 root 协调、何时进入“搜索结果”页。
+
+### 设置与账号
+
+- Lite 设置仅展示平台卡、界面配色、音质设置、软件更新、插件管理，加唯一 mode key 的“模式切换”。所有这几项行为/值与完全模式一致；隐藏其他设置分区和试验性选项，不删除或重写已经持久化的其他设置。
+- 把现有右上“我的”按钮改成平台卡内部的“我的”可操作条目并指向独立 Lite Account page；不用原按钮作入口。平台卡保留当前 provider、账号登录态及其已有操作，能力由 descriptor 决定，不为 Siren 编造账号功能。
+- Account page 显示当前 provider 的真实账号名/标识、登录/未登录/恢复中状态和 descriptor 支持的账号动作；Siren（账号和 login capability 为 false）应明确表示无账号/登录功能，不显示会失败的登录按钮。不扩大成新的账户后端或账号注册功能。
+- Lite 插件管理与详情页重画并连接原 `PluginManager`、`PluginBridge`、descriptor、市场信息、已安装清单、启用状态、进度、错误/撤销/卸载等事务数据。UI、列表和详情均在 Lite 文件中独立实现；插件模型、安装文件与权限策略沿用现有共享来源。
+- 两个设置面板都读写同一 mode store；点击选择时当前运行模式的体验由 TODO-03 的决定约束。设置 profile 与冷启一致性可自动化核查。
+
+### 播放条与播放页
+
+- Lite 播放条用 Flutter Widget 独立实现，视觉与操作应和完全模式现有播放条一致，包括当前曲目、封面、艺人、进度/播放态和控制键。播放队列**不为空**才显示播放条；真正的当前播放歌曲为空但 queue 非空时根据共享播放器的实际状态显示其真实字段，不能虚构曲目。queue 为空则播放条连同其占位高度隐藏。
+- 共用播放器实现、播放队列模型与持久化恢复路径、原生音频宿主和 MediaSession。每个会话仅有一个在用引擎和播放器所有者；两模式读回同一份队列、曲目、播放位置和播放模式。若路由可让新旧宿主交错销毁，先验证或补上通道所有权校验，避免旧 Activity 拆掉新 Activity 的音频通道。是否要求跨宿主不间断播放按 TODO-03 确认；当前实现并不保证此行为。
+- 独立 Lite player UI 应保留现有的队列、seek、transport、收藏及可用歌词等真实操作；用户称“播放页面和完全模式一致”但现有 Android 完全模式命中行为区分队列和当前曲目详情，无法确定是否要额外全屏 Now Playing 页面。此结构/进入点为 TODO-05，未确认前计划不将 song detail 或 queue 偷换成全屏播放页。
+- 所有 root、lane、搜索结果、发现块、设置、我的、插件、曲目/播放相关页面都把自己的滚动内容裁到统一 footer 顶边；footer 显示时为播放条和底栏留下实际高度，隐藏时底栏仍避让系统 gesture inset，底部最后一行需能滚动到完全可见。
+
+## 分步实施与提交计划
+
+> 以下仅供用户确认后使用。每步独立评审、仅暂存本步文件、运行本步要求的最小验证，并用一行 `类型(模块): 简述` 单独提交；不 amend/rebase，不 `git add .`，不带无关格式化、依赖升级或其他已有工作。任何失败需修复并重新验证后才提交，不能留下坏状态。下列路径为计划职责范围，不代替实施前 TODO 解除。
+
+| 步骤/计划提交标题 | 主要路径和完成边界 |
+| --- | --- |
+| 0. 双入口可行性验证，不提交生产改动 | 用户确认 TODO-08 的构建入口依赖边界后，用临时隔离的最小 Lite root 与候选 AOT 入口保留方案测试仓库锁定 Flutter、Android embedding、debug/release 产物。验证同一个 `applicationId` APK 通过显式 Lite Activity 可运行 Lite root、默认 Full Activity 仍运行 BasicApp，且无跨模式页面 import；记录命令与 APK/root 证据。未通过则停止，不写生产 Gate 或切换 Launcher，返回确认构建架构。仅为此验证生成的代码、产物不作为实施改动提交。 |
+| 1. `feat(core): 添加模式持久化` | `lib/core/mode/**`、`android/app/src/main/kotlin/rhine/music/database/LiteModeStore.kt`、模式 adapter/channel 及 `test/core/mode/**`。步骤 0 通过且依 TODO-02 选定唯一后端后，覆盖 missing/full/lite/invalid、同步读写和读回失败；保持 Full Launcher 不变。不迁移其他设置。 |
+| 2. `feat(android): 添加启动门与 Lite Activity` | `android/app/src/main/AndroidManifest.xml`、`ModeGateActivity.kt`、`lite/MainActivity.kt`、最小可辨识的 `lib/lite/main.dart`、已验证的双入口构建配置和 Kotlin/Gate 测试。接入确认过的许可及模式流程，显式路由到 Full 或 Lite，Lite 不装 Qt scene。Gate 和 Lite 暂不导出，由应用内 instrumentation 测试分流；保留 Full 为唯一 Launcher。 |
+| 3. `feat(lite): 建立独立入口与全局导航` | `lib/lite/main.dart`、`lib/lite/app/lite_app.dart`、`lib/lite/navigation/**`、`lib/lite/core/**`、`test/lite/navigation/**`。把最小 Lite 入口接到独立 Flutter shell，建立品牌栏、底栏、分页、手势仲裁、页脚和空态；验证两入口仍可启动，暂不切换 Launcher。 |
+| 4. `feat(lite): 实现资料库五个横向页面` | `lite/pages/lite_library_page.dart`、`lite/widgets/lite_song_row.dart`、`test/lite/pages/lite_library_page_test.dart`。在不改 shared provider/lane 语义的前提下，用独立 UI 映射五个 lane、列表/空态/菜单与红心边界阻尼。 |
+| 5. `feat(lite): 实现独立发现页面` | `lite/pages/lite_discover_page.dart`、只放 discovery UI 专属的 `lite/widgets/**`、`test/lite/pages/lite_discover_page_test.dart`。验证单行 tabs、文字宽度、左右切换、滚动位置、两端留白与逐边 mask 显隐；用明确的 fake descriptor 覆盖可用发现数据，不改 Siren 真实能力。 |
+| 6. `feat(lite): 实现独立搜索页面` | `lite/pages/lite_search_page.dart`、`test/lite/pages/lite_search_page_test.dart` 与键盘路由测试。沿用 query/repository 行为而重做全部 UI，覆盖输入、提交、错误/空态、结果类别、点击行为及 search result/right-left root 转场。 |
+| 7. `feat(lite): 实现设置与账号页面` | `lite/pages/lite_settings_page.dart`、`lite/pages/lite_account_page.dart`、`lite/pages/lite_plugins_page.dart`、`test/lite/pages/**settings*` / `*account*` / `*plugins*`。只渲染规定分区；共用插件管理器、真实账号数据；按 provider 能力显示账号状态；独立插件列表/详情。 |
+| 8. `feat(lite): 实现独立播放条与播放页` | `lite/widgets/lite_player_bar.dart`、`lite/pages/lite_player_page.dart`、Lite queue/detail routes、`test/lite/player/**`。依 TODO-05 指定的现有 Full 页面实现独立 Lite UI；播放条跟随共同队列，队列非空时显示、为空时连底栏上方占位一并隐藏。验证真实曲目状态、播放控制、系统媒体控制和 Activity/engine 生命周期。 |
+| 9. `feat(settings): 接入双模式切换` | `lib/basic/basic_settings_portrait.dart`、完全模式设置接线、相关 Dart/Android 测试与 `AndroidManifest.xml`。完全模式新增切换条目而保留原页面和启动动画。待两个设置入口及 Lite 页面就绪，将唯一 Launcher 切换到 Gate，两种目标 Activity 均不导出。在提交前用同一 APK 冷启两模式，验证设置读回、首次询问时机、许可规则和任务栈。 |
+| 10. `test(lite): 修复启动与页面回归` | Lite/Main widget 与 unit tests、Android manifest/Activity/instrumentation tests 及受影响的完全模式测试。只处理本次实现实际导致的失败，修复后重跑对应最小验证；不清理既有失败或用宽泛改写遮盖回归。 |
+| 11. `docs(lite): 补齐关联注释与验收记录` | 在语义对应的 Lite/Full 页面和共享服务两侧逐组补相互指向注释，不以注释替代活动层隔离；完成 import boundary review。跑最终受影响测试、正式 APK 验证和竖屏设备验收，记录真实结果；横屏不测。只暂存本步骤注释和验收文档。 |
+
+每步至少运行：相应 Dart unit/widget test 与 `dart analyze <本步变更 Dart paths>`，Kotlin/manifest 步运行对应 Android unit/instrumentation test；任何源改动完成时 `git diff --check`。涉及插件契约只在真实修改 descriptor/manifest/operation 时同步 schema/type/implement/test，并运行 `node scripts/check-contract-freeze.cjs --write`（仅有意变更契约时）和 `npm run check:contract-freeze`。任何 Android debug/release APK 仍只经 `npm run build:flutter:android -- --debug` / `npm run build:flutter:android` 出包，不跑裸 `flutter build apk`。每提交仅暂存表中该步骤相关路径。
+
+## 测试与设备计划
+
+### 自动化
+
+- **ModeStore / 原生 gate 单测**：全新偏好是 absent，不被当作完全模式；选择只写一次共同 key；写入成功后 mode 可立即读回；有效 mode 下冷启不再询问；无效 key、Channel 不可用和 commit 失败不静默路由、不误报成功、可恢复重试。
+- **Activity/Android manifest 验证**：门是唯一 Launcher；完全模式 `rhine.music.database.MainActivity` 与 Lite `rhine.music.database.lite.MainActivity` 组件名、导出/可启动属性正确；intent 显式选择目标且 finish gate；设备返回键无 loop。instrumentation 测 Lite 路径启动后当前应用 task 仅含 gate（选择期间）和 Lite Activity，finish 之后只含 Lite Activity，不创建完全模式 `MainActivity`。
+- **入口边界测试**：检查 Lite entry 可独立启动，`lib/lite/**` 无导入完全模式页面/widget/HUD/启动 root；检查两个 Activity 指向各自目标 Dart function/library URI。对正式同包 Android release/AOT APK 分别冷启 gate 两分支；核对入口目标、tree shaking/R8 后入口存在、实际可创建 Lite root、Flutter 注册插件与各自启动成功。不以两个 APK、JIT 或静态分析代替同一 release APK 的运行验证。
+- **Widget/golden/geometry 测试**：Lite UI widget test 固定 393-unit viewport 并覆盖小屏高度；检查页面名、tab 顺序、标签完整可见、Discover fade/offset、红心阻尼及 page state、IME、插件空态/安装状态、账号 capability、播放条高度与 queue 边界。取色/字型 token 回归独立与 token 实际接线同批测。
+- **滚动和手势回归**：覆盖资料库五页、搜索结果左滑到搜索、搜索左滑到发现、发现内部连续翻页与末板块左滑到设置，以及设置、我的、插件管理间的翻页和最后一页的阻尼；按 TODO-06 的决定验证详情向两侧滑动和系统返回。纵向列表滚动不分页；发现标签条横滑不误切主页面且渐变不遮住首/末标签；无 Android 原生 glow/stretch；跨底栏翻页和直接点击都能正确更新选中项。
+- **完全模式非回归**：各步骤运行被触及的现有入口/设置/插件/播放/资料库/搜索测试；验证设置页只新增 mode row，现有完全模式首启、boot 动画和已有偏好 restore 不因路由或共享 service 变更回归。保持相同 mode-store roundtrip 的双方测试，并从同一 release APK 验证 Full gate 路由依然进入原 `BasicApp`。
+
+### 竖屏安装验收
+
+- 实施时用 `adb devices -l` 和 `getprop` 重新确认真机连接、序列号、机型、API 和 ABI；计划阶段识别到 `526f6b6d` / `OPD2511` / Android 16（API 36）/ `arm64-v8a`，尚无该机上的 LiteMode 运行或性能数据。
+- 查明 Android 文档所称“塞壬唱片渠道”实际对应的分发 APK 和运行时 provider 后，用仓库正式 Flutter build 命令构建及安装；当前没有 Gradle 塞壬 flavor，不能猜测 `--flavor siren`。若用 `siren` provider，按 TODO-07 确认的不支持/收藏专辑数据语义展示真实状态；不能拿“全部歌曲 / 全部专辑”冒充收藏，不能因描述符中的 operation 位产生假数据。
+- 使用 Flutter 调试、热重载和设备导航验证内容交互；首次模式/Activity/Dart 入口隔离需至少 force-stop 冷启真实 APK。首次安装状态按本任务授权可卸载重装本应用后验证；清除应用数据时记录操作和原有测试状态，避免误删与 LiteMode 验收无关的数据。运行前保存证据/记录模式选择和条件。
+- `adb shell dumpsys activity activities` / `adb shell dumpsys activity recents` 与 logcat 采集 Gate、`MainActivity`、Lite Activity 的完整组件名及栈变化；证明 Lite 稳定态没有 `rhine.music.database.MainActivity`，不能只依单元测试或 Dart Widget test。
+- Android 12/API 31 及以上单独 cold start 录屏/首帧检查 OS splash、native mode chooser 与应用自有画面时序，保留 TODO-04 的边界说明。
+- 只测竖屏，不轮换横屏、不增加横屏专属布局，也不以横屏结果阻塞实现。按此目标还必须防止 runtime 横屏重建破坏播放器/Activity 隔离；不要求产出横屏体验验收。
+
+## 风险和待确认事项
+
+| 标记 | 风险/原因与计划处理 | 需确认问题 |
+| --- | --- | --- |
+| TODO(lite-mode): TODO-01 | 当前活动合并清单以 Flutter `MainActivity` 为 Launcher；Qt 模板及 Android 文档仍描述 `ConsentActivity` 唯一 Launcher。许可 owner、Activity/SDK 生命周期和用户明确要求保留的启动同意门未能由当前 Flutter manifest 证明。先找出 Flutter APK 实际 consent decision、地区/SDK 顺序；ModeGate 接入同一规则，不能绕过同意或在同意前启动限制内的 SDK。 | 当前 Flutter Android 发布路径中哪个类/流程拥有隐私同意门？现行文档是否属于旧发布链？模式询问需在该许可 UI 之前还是之后？请确认唯一不可绕过的 gate 顺序和拒绝后行为。 |
+| TODO(lite-mode): TODO-02 | Gate 必须在 Flutter 引擎前同步决定入口；两个 Flutter 设置页需异步调用能写回同一物理值。目前 `BasicSettingsChannel` 和 Dart `SharedPreferencesBasicSettingsPort` 无法据源码证成同一 SharedPreferences 文件；添加 `panel/*` 还触及冻结键空间。key 存在但值无效时，产品又限定只有 key 缺失才显示选择 UI，恢复错误的方式尚未确定。此项未定时不能实现首次路由。 | 是否采用独立原生 app 私有 `rhine_mode` 文件及唯一 `mode` key + Flutter MethodChannel，作为 Lite/Full 两个设置 UI 的共同 store？还是要把 mode 纳入某个已有 `panel` store/键空间？请确认共享文件/API/键名与白名单审批归属；若 key 存在但值损坏，允许提供显式“修复/重置模式”操作吗，还是只能报错并提供重试/退出？ |
+| TODO(lite-mode): TODO-03 | 当前 mode 切换如何处理已运行的 Flutter engine/Activity 尚无产品描述；在现有 Activity 中热替换另一模式会破坏 Activity 与 Dart 页隔离。初步提议写同一 store 后当前会话不变，下次经过 Android Launcher/Gate 的冷启动生效；从最近任务/系统返回恢复现有 task 时通常不会再次经过 Gate，因此文案与“下一次启动”的定义须明确。 | 设置中切换 mode 是否只写入并提示“完全退出应用后下次从图标打开时生效”，还是需提供安全退出/重启操作，让用户不需自己清除 task？Android 最近任务恢复时继续旧模式是否可接受？当前播放器与后台播放服务在切换时是否保持？ |
+| TODO(lite-mode): TODO-04 | Android 12 起 OS 控制 splash window；用户要求 Lite 不展示应用启动动画不必然等于系统不会显示 launcher splash。 | 接受 Android 12+ 必要的系统 splash，只禁止 app boot/自有动画吗？取证允许保留系统 splash 的短暂画面吗？ |
+| TODO(lite-mode): TODO-05 | 源码中存在 Mini Player、歌曲详情和队列路由，但没有在本次活动入口检索到一个定义无歧义的全屏 Now Playing 页面规格；“播放页一致”无法唯一映射。 | “播放页面”指现有歌详情页、播放队列页，还是额外的全屏正在播放页？Lite 播放条的封面/曲名区、独立队列键分别应打开哪个页面？全屏页需保留哪组歌词、进度、收藏或 MV 控件？ |
+| TODO(lite-mode): TODO-06 | 产品指定了底栏与相邻页示例，但未指定“我的”、插件管理及按对象打开的详情如何参与横滑，也未指定搜索提交后进入哪个页面。上文给出完整主序列及详情、标签条手势提案。 | 是否同意把“我的”和插件管理排在设置之后？详情右滑回上一层，左滑转到来源的下一主页面，是否保留播放条和底栏？搜索提交后留在搜索主页还是跳到资料库“搜索结果”？发现标签条上的拖动是否只移动标签？ |
+| TODO(lite-mode): TODO-07 | “塞壬唱片渠道”可能指分发渠道、provider 或两者。仓库无 Siren Gradle flavor；契约将 `siren` 的 lane 4 定义为“全部专辑”，不是用户收藏专辑；descriptor 的 `likedAlbums=false`，而单独的 `operations.likedAlbums=true` 不能证明该收藏列有对应用户数据。真实 Siren 没有 discovery 标签；控件需要有标签的 fixture 才能测，不得篡改产品数据。 | 竖屏验收应从哪个分发渠道取得 APK？需要将运行时 provider 指定为 `siren` 吗？该来源要求的“收藏专辑”页面应呈现哪些已有数据/不支持状态，才能同时保留用户要求的页面名称和现有数据语义？发现横滑控件测试用明确测试 fixture 是否足够？设备现存数据是否需先备份后卸载？ |
+| TODO(lite-mode): TODO-08 | 两个 Flutter Activity 可指定 Dart entry function/library URI；正式发布脚本只构建默认 `lib/main.dart`。同一 APK 双 AOT 入口需要额外入口保留/构建策略，且构建入口如何引用 Lite 不能把 Lite 页面引入 Full Dart UI 依赖。仓库没有当前 Flutter/发布脚本上的双入口 release/AOT 实测证据。 | 可否让与生产页面依赖树分离的构建入口表引用 Lite 与 Full root、在构建时保留两入口，而 Full 的运行时/页面库仍完全不依赖 Lite？是否要求两种 Dart root 在 full target 的编译图也严格互不引用？若测得该限制与单 APK AOT 入口不能同时满足，接受暂停并另行确认构建架构吗？ |
+
+除用户要求确认的问题外，代码实现中遇到的 API/生命周期/边界均按仓库当前实现验证；不能把“待实现”、“需要注意”等占位符当完成，不得擅自把未知需求假设成现有行为。
+
+## 验收清单
+
+### 启动与持久化
+
+- [ ] 全新安装或清除 app data 后 mode key 缺失；选择提示在应用 Flutter boot 前完成。
+- [ ] 全模式或 Lite 选择成功只写入一个 mode key；通过物理存储读回断言提交成功。
+- [ ] 连续 force-stop 和冷启有效 key 不再询问，直接进入对应 Activity / Flutter root。
+- [ ] 缺失 key 下写失败时不给虚假的已保存 UI；允许修复后重试，恢复默认路径不实例化错误 Activity。
+- [ ] Lite 不显示任何 app 自有开屏/boot animation。
+- [ ] Android 12+ 记录 OS system splash 是否仍有以及实际首帧；按 TODO-04 明确接受边界。
+- [ ] Lite 退出 Gate 后 stack/recents 中只存在 Lite `rhine.music.database.lite.MainActivity`；已启动时完全不创建 `rhine.music.database.MainActivity`。也验证 full 只创建完全模式 Activity；没有从 APK 移除组件的验收要求。
+- [ ] 双向模式切换均命中同一 storage readback/key；按 TODO-03 验证立即/延后生效语义。
+
+### 独立 Flutter 页面
+
+- [ ] `lib/lite/**` 运行时入口与完全模式使用不同 Activity、Dart 入口和页面 Widget；静态 import 扫描无禁用依赖。
+- [ ] Lite 不创建 Qt Activity/Qt PlatformView/3D viewer，不显示完全模式 boot 层；Full 原有 3D 和启动逻辑正常。
+- [ ] 左上 `RHINE LAB / MUSIC ARCHIVE / 音乐资料库` 和右上 `AUDIO TERMINAL / RL-004` 可见且与完全模式字型一致；Lite 底栏视觉一致、顺序为资料库、搜索、发现、设置。
+- [ ] 资料库 lane 按红心歌曲、我的歌单、收藏歌单、收藏专辑、搜索结果顺序显示各自数据；无额外当前 lane 大标题。每个条目显示已有封面、标题、已知艺人/专辑信息及右侧菜单。
+- [ ] Lane 子页左右切换；红心首屏向右滑只有高阻尼边界，不跳入隐含页也不显示系统 overscroll；列表内上下拖不会换 lane/root。
+- [ ] 搜索结果左滑进入搜索，搜索左滑进入发现；搜索逻辑、历史、结果类型、空态、错误、IME 与完全模式服务保持一致，Lite Widget 单独实现。
+- [ ] 发现取消顶部“发现音乐”大标题；标签条单行、文本居中、自适应长度、条宽至少等于屏幕宽。长标签可滚动，两端 mask 正确表达剩余范围而不遮住首/末标签；发现板块分页与纵向列表滚动正确竞争手势。
+- [ ] 发现真实数据等于选中 provider 数据；Siren 显示当前无发现页/空态，不造数据。使用 fake descriptor 明确验真正可用标签/渐变和内容切换。
+- [ ] Lite 设置只显示平台卡、界面配色、音质、软件更新、插件管理、模式切换；插件管理/详情用独立 Lite 页面但读取同一 registry 和安装数据。
+- [ ] 平台卡中的“我的”打开独立账号页；有账号时显示共享 controller 中真实账号信息，无账号或 Siren 时能力和文案准确。
+- [ ] 播放列表为空时 Lite 播放条及保留高度隐藏；队列非空时栏显，播放/暂停/进度/下一首等共享真实播放状态。播放条和播放页交互按 TODO-05 实际批准的契约验收。
+- [ ] 主页、五个 lane、搜索与发现内容、设置、账号、插件、歌曲/播放页面都留出实际播放条/底栏/手势 inset 空间；显示/隐藏播放条不遮挡末条，footer 高度不重复计算。
+- [ ] 所有垂直区域和全局 pager 都不显示 Android 原生到顶/到底示意；全局页、五个资料库页以及发现页用 Flutter 阻尼表示左右边界，红心歌曲首端用更高阻尼。
+- [ ] 改动完成后运行所有受影响单测、静态分析、契约冻结检查（如适用）、安卓 debug 构建；使用确定的 Siren debug 产物在实际连上的竖屏设备完成冷启动、手势、设置、账号、插件与播放实机验收。横屏不测试、不单独适配，也不阻止竖屏验收。
+- [ ] 每一步的独立提交只含该步骤文件且 commit title 仅一行符合 `类型(模块): 简述`；最终提交本计划本身按 `docs(lite): 新增行动模式实施计划`。
+
+## 计划阶段验证记录
+
+- 只读侦察完成；没有运行测试、分析、构建、安装应用或修改业务逻辑。
+- `adb devices -l` 与 `getprop` 只确认了真机连接和设备属性；未控制应用或运行验收用例。
+- `git diff --check`、计划约束检查、文档单文件提交是计划落盘时的检查；它们不会替代以上实施和设备验收。
