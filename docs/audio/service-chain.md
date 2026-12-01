@@ -14,9 +14,16 @@ Flutter BasicController
     → Kotlin BasicAudioChannel
     → android.media.MediaPlayer
     → Android 系统音频输出
+
+系统媒体控件：
+
+Flutter BasicMediaSessionAdapter
+    → Kotlin MediaSessionHost
+    → MediaPlaybackService
+    → media-kit MediaKit / MediaNotificationPost / WakeLockManager
 ```
 
-Android 不使用 Qt 桌面播放服务、`QLocalSocket`、`QMediaPlayer`、`QAudioSink` 或随包 FFmpeg。Qt native 场景只负责 PlatformView 内的渲染；音频权威是 Kotlin 进程内的 `android.media.MediaPlayer`。
+Android 不使用 Qt 桌面播放服务、`QLocalSocket`、`QMediaPlayer`、`QAudioSink` 或随包 FFmpeg。Qt native 场景只负责 PlatformView 内的渲染；音频权威是 Kotlin 进程内的 `android.media.MediaPlayer`。媒体服务的启动、通知生命周期和播放期唤醒锁由未修改的 media-kit 子模块承担。
 
 ## 1. 责任边界
 
@@ -29,6 +36,7 @@ Android 不使用 Qt 桌面播放服务、`QLocalSocket`、`QMediaPlayer`、`QAu
 | Kotlin `BasicAudioChannel` | 唯一音频权威，持有唯一 `MediaPlayer` 并回报真实状态 |
 | `BasicMediaSessionAdapter` | 把真实曲目身份与音频读数投给系统媒体控件 |
 | `MediaSessionHost` | MediaSession、通知、音频焦点和耳机/蓝牙动作，不产生声音 |
+| `MediaKitServiceBridge` | 用 media-kit 管理前台通知生命周期和播放期唤醒锁 |
 
 不得新增第二个播放器、第二份位置推算器或第二个队列。系统媒体控件收到的 play/pause/next/prev/seek 必须回到同一个 `BasicController`。
 
@@ -119,6 +127,7 @@ EventChannel `rhine.music.database/basic_audio_state` 推送七个字段：
 - 系统 `stop()` 和 Activity 宿主结束同样释放播放器。
 - Activity 切后台不释放正在播放的实例，声音可由系统媒体控件继续控制。
 - 宿主完整销毁时同时卸载音频、媒体控制器和通知服务，避免没有播放器却仍存在可点击通知。
+- 真实播放期间 media-kit 持有 `PARTIAL_WAKE_LOCK`；暂停、停止和宿主销毁时释放。
 
 ## 6. 验证入口
 

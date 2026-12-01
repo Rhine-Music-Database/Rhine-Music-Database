@@ -101,6 +101,11 @@ for (const name of ['plugins', 'local-plugins']) {
     }
 }
 fs.copyFileSync('NOTICE', path.join(out, 'NOTICE'));
+// Android 集成会原样编入 media-kit；其他平台没有该子模块时仍可打包桌面资源。
+const mediaKitLicense = path.resolve('third_party/media-kit/LICENSE');
+if (fs.existsSync(mediaKitLicense)) {
+    fs.copyFileSync(mediaKitLicense, path.join(out, 'MediaKit-LICENSE'));
+}
 // 许可证原样复制，不转换字体或替换资源。
 fs.copyFileSync('licenses/NotoSansSymbols2-OFL.txt', path.join(out, 'NotoSansSymbols2-OFL.txt'));
 fs.copyFileSync('licenses/MiSans-license.pdf', path.join(out, 'MiSans-license.pdf'));
