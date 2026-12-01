@@ -3,3 +3,6 @@
 # Qt6Android.jar 自身不带 consumer rules，release 的 R8 一旦重命名或裁剪这些成员，
 # GetMethodID / GetStaticMethodID 就会落空，嵌入场景无法创建。
 -keep class org.qtproject.qt.android.** { *; }
+# Bugly 原生监控依赖 JNI 类名，与 Qt Android 宿主采用同一保留规则。
+-keep class com.tencent.bugly.** { *; }
+-dontwarn com.tencent.bugly.**

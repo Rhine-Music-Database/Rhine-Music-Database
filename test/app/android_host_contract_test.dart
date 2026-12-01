@@ -50,6 +50,9 @@ void main() {
   final String activityKt = File(
     'android/app/src/main/kotlin/rhine/music/database/MainActivity.kt',
   ).readAsStringSync();
+  final String sharedActivityKt = File(
+    'android/app/src/main/kotlin/rhine/music/database/ModeFlutterActivity.kt',
+  ).readAsStringSync();
   final String hostKt = File(
     'android/app/src/main/kotlin/rhine/music/database/porting/QtPlatformViewHost.kt',
   ).readAsStringSync();
@@ -58,18 +61,18 @@ void main() {
 
   group('AndroidManifest.xml (DEDUP-37)', () {
     test('activity 打开 enableOnBackInvokedCallback，且只打开一次', () {
-      final String activity = _element(manifestCode, '<activity');
+      final String activity = _element(manifestCode, '<activity\n            android:name=".MainActivity"');
       expect(activity.contains('android:name=".MainActivity"'), isTrue);
       expect(activity.contains('android:enableOnBackInvokedCallback="true"'), isTrue);
       expect(
-        'android:enableOnBackInvokedCallback'.allMatches(manifestCode).length,
-        1,
-        reason: '开关只声明在本 activity 上（Qt 声明在 application 上）',
+        _element(manifestCode, '<application'),
+        isNot(contains('android:enableOnBackInvokedCallback')),
+        reason: '各 Activity 按自己的返回处理声明开关；不在 application 中统一覆盖',
       );
     });
 
     test('原有 configChanges / allowBackup 未被改写', () {
-      final String activity = _element(manifestCode, '<activity');
+      final String activity = _element(manifestCode, '<activity\n            android:name=".MainActivity"');
       for (final String flag in <String>[
         'orientation',
         'keyboardHidden',
@@ -90,7 +93,8 @@ void main() {
 
   group('MainActivity.kt (DEDUP-37)', () {
     test('仍是 FlutterActivity，不引 androidx、不锁方向、不直接 finish 业务页', () {
-      expect(activityKt.contains('class MainActivity : FlutterActivity()'), isTrue);
+      expect(activityKt, contains('class MainActivity : ModeFlutterActivity()'));
+      expect(sharedActivityKt, contains('class ModeFlutterActivity : FlutterActivity()'));
       expect(activityKt.contains('import androidx.'), isFalse);
       expect(activityCode.contains('setRequestedOrientation'), isFalse);
       expect(activityCode.contains('requestedOrientation'), isFalse);
@@ -285,24 +289,21 @@ void main() {
 
       final int legacyFn = _indexAfter(activityKt, 'private fun applyLegacyImmersiveSticky()');
       final String legacyBody = activityKt.substring(legacyFn);
-      expect(
-        legacyBody.contains('window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)'),
-        isTrue,
-      );
-      expect(legacyBody.contains('systemUiVisibility = IMMERSIVE_STICKY_FLAGS'), isTrue);
+      expect(legacyBody, isNot(contains('WindowManager.LayoutParams.FLAG_FULLSCREEN')));
+      expect(legacyBody, contains('systemUiVisibility = EDGE_TO_EDGE_FLAGS'));
 
-      final int flags = _indexAfter(activityKt, 'const val IMMERSIVE_STICKY_FLAGS: Int =');
-      final String flagsBlock = activityKt.substring(flags, flags + 400);
+      final flagsBlock = RegExp(
+        r'const val EDGE_TO_EDGE_FLAGS: Int =([\s\S]*?)\n    }',
+      ).firstMatch(activityCode)!.group(1)!;
       for (final String flag in <String>[
-        'SYSTEM_UI_FLAG_IMMERSIVE_STICKY',
         'SYSTEM_UI_FLAG_LAYOUT_STABLE',
         'SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION',
         'SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN',
-        'SYSTEM_UI_FLAG_HIDE_NAVIGATION',
-        'SYSTEM_UI_FLAG_FULLSCREEN',
       ]) {
         expect(flagsBlock.contains(flag), isTrue, reason: flag);
       }
+      expect(flagsBlock, isNot(contains('View.SYSTEM_UI_FLAG_HIDE_NAVIGATION')));
+      expect(flagsBlock, isNot(contains('View.SYSTEM_UI_FLAG_FULLSCREEN')));
     });
 
     test('不锁方向：没有 setRequestedOrientation，Manifest 没有 screenOrientation', () {

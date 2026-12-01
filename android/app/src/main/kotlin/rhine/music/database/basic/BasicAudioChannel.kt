@@ -73,9 +73,8 @@ import rhine.music.database.porting.MediaSessionHost
  *
  * 生命周期（与 Qt 的差异写在报告里）：
  *  - 切后台（onStop/onPause）**不释放**正在播放的实例：声音继续，通知与媒体会话仍可用。
- *  - Activity onDestroy 释放：本应用只有一个 Activity（AndroidManifest.xml:25-47，且带
- *    configChanges 所以旋转不重建），Activity 销毁即引擎 detach，此时没有前台服务可以托住
- *    MediaPlayer（Qt 侧由 RhineMediaService 承担），不释放就会留下裸放的实例。
+ *  - 当前 Flutter 宿主 onDestroy 释放：宿主销毁即引擎 detach，此时没有独立服务托住
+ *    MediaPlayer。不释放就会留下无客户端的播放实例。
  *  - dispose()（Dart 主动）与 stop() 也释放。onCancel（Dart 取消事件订阅）只清 sink，不释放。
  *  - 重新 install（engine 重建）复用同一个 PlaybackAuthority，不会把正在播放的实例弄丢；
  *    新客户端接管时 generation 归零——代际是**客户端命名空间**，不是进程级计数器
@@ -211,8 +210,7 @@ class BasicAudioChannel private constructor(
     /**
      * 只在 onDestroy 释放（见文件头「生命周期」）。
      *
-     * 本应用是单 Activity：AndroidManifest.xml:25-47 只有 .MainActivity，且 configChanges 覆盖
-     * 方向/尺寸/密度，旋转不重建。所以任何一次 onActivityDestroyed 都等价于「宿主要收尾了」。
+     * Application 也会收到原生启动门等非宿主的销毁事件，必须核对 Activity 与通道身份。
      */
     private fun registerLifecycle() {
         if (lifecycleCallbacks != null) {
@@ -227,19 +225,10 @@ class BasicAudioChannel private constructor(
             override fun onActivityStopped(activity: Activity) {}
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
             override fun onActivityDestroyed(activity: Activity) {
-                // 兜底路径：正常收尾走 uninstall()（那里的注销发生在本次 dispatch 之前，
-                // 所以本回调通常不会触发）。真触发时同样必须一起收尾媒体会话，
-                // 否则会留下"没有播放器却可点"的通知。
-                //
-                // 必须和 uninstall() 逐项对齐：只放播放器
-                // 而不摘通道，`current` 仍然握着 messenger → FlutterEngine → 平台视图，
-                // 外加 contextProvider 闭包捕获的 Activity —— 那条链会把刚销毁的宿主钉住，
-                // 正是本类注释自己警告过的形态。
-                current?.detach()
-                current = null
-                MediaSessionChannel.uninstall()
-                authority.releaseForHostShutdown()
-                MediaSessionHost.shutdown()
+                // 正常宿主收尾先卸载通道，回调仅作兜底；Gate finish 不得影响播放。
+                if (activity === contextProvider() && current === this@BasicAudioChannel) {
+                    uninstall(messenger)
+                }
             }
         }
         try {
@@ -297,7 +286,7 @@ class BasicAudioChannel private constructor(
         private var current: BasicAudioChannel? = null
 
         /**
-         * MainActivity.configureFlutterEngine 调用（每个 engine 一次，主线程）。
+         * 完全模式与行动模式的宿主各为自己的 engine 装一次（主线程）。
          *
          * @param messenger engine 的 binary messenger。
          * @param contextProvider 现取 Context（MainActivity 传 { this }），不把 Activity 存成长期字段。
@@ -314,13 +303,7 @@ class BasicAudioChannel private constructor(
          * 注册在 Application（进程级单例）上的匿名回调又反向握着本对象——不在这里显式断，
          * 旧 Activity 永远进不了回收（132R 的 cycle 探针 activity=false 就是它）。
          *
-         * 前提（写清楚，免得当成 bug 再次踩）：本方法的收尾力度是"整个宿主结束"，不是
-         * "换一个 Activity"。它假定 uninstall 之后进程内不再有 live Activity/engine 需要播放——
-         * 也就是配置变化都被 AndroidManifest 的 configChanges 吸收（当前覆盖 orientation/
-         * screenSize/density/uiMode 等）。若将来出现 configChanges 未覆盖的重建，旧 Activity 的
-         * uninstall 会晚于新 Activity 的 install 执行，那时它会把新 engine 的通道一并摘掉并停掉
-         * 播放；真要做多 Activity/多 engine 支持，必须改成按 owner 守卫（install 记 owner，
-         * uninstall(owner) 在 current !== owner 时直接返回）。
+         * 只允许当前 engine 收尾。若新 Activity 已接管通道，迟到的旧 Activity 销毁不会停播。
          *
          * 断通道**同时**收尾唯一播放实例与媒体会话（MEDIA-CONTROLS-146）：
          *   - 断完通道就不存在能发命令的客户端了，留着 MediaPlayer 只会是"没有主人的声音"；
@@ -331,7 +314,8 @@ class BasicAudioChannel private constructor(
          *   - 服务只保留 application 级资源（MediaSessionHost.appContext），不留 Activity/Engine
          *     闭包，前台通知由 MediaSessionHost.shutdown 撤掉后 stopSelf。
          */
-        fun uninstall() {
+        fun uninstall(messenger: BinaryMessenger) {
+            if (current?.messenger !== messenger) return
             current?.detach()
             current = null
             // 先摘两个通道：这一句才真正掐断 Activity/Engine 闭包（MEDIA-CONTROLS-146 之前

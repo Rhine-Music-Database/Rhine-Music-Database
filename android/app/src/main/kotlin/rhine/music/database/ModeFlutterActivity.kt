@@ -1,0 +1,52 @@
+package rhine.music.database
+
+import android.os.Bundle
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodChannel
+import rhine.music.database.basic.BasicAudioChannel
+import rhine.music.database.porting.BasicSettingsChannel
+import rhine.music.database.porting.MediaKitChannel
+import rhine.music.database.porting.MediaSessionChannel
+import rhine.music.database.porting.PluginBridgeChannel
+
+/** 两套宿主只共用非场景通道，业务 Activity 与返回路由各自独立。 */
+abstract class ModeFlutterActivity : FlutterActivity() {
+    protected abstract val rhineMode: RhineMode
+    private var messenger: BinaryMessenger? = null
+    private var modeChannel: MethodChannel? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        ModeLaunchSession.attach(this, rhineMode)
+        super.onCreate(savedInstanceState)
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        val binaryMessenger = flutterEngine.dartExecutor.binaryMessenger
+        messenger = binaryMessenger
+        val application = applicationContext
+        // 通知与媒体会话先装，BasicAudioChannel 仍拥有同一真实播放器。
+        MediaSessionChannel.install(binaryMessenger, { this }, application, this)
+        MediaKitChannel.install(binaryMessenger, application, this)
+        BasicAudioChannel.install(binaryMessenger) { this }
+        BasicSettingsChannel.install(binaryMessenger, application)
+        PluginBridgeChannel.install(binaryMessenger, application)
+        modeChannel = ModeChannel.install(binaryMessenger, application)
+    }
+
+    override fun onDestroy() {
+        MediaKitChannel.uninstall(this)
+        MediaSessionChannel.uninstall(this)
+        messenger?.let { owner ->
+            BasicAudioChannel.uninstall(owner)
+            BasicSettingsChannel.uninstall(owner)
+        }
+        messenger = null
+        modeChannel?.setMethodCallHandler(null)
+        modeChannel = null
+        ModeLaunchSession.detach(this)
+        super.onDestroy()
+    }
+}

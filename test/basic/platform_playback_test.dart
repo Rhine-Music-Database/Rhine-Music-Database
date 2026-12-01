@@ -523,6 +523,12 @@ void main() {
       final String activity = File(
         'android/app/src/main/kotlin/rhine/music/database/MainActivity.kt',
       ).readAsStringSync();
+      final String sharedHost = File(
+        'android/app/src/main/kotlin/rhine/music/database/ModeFlutterActivity.kt',
+      ).readAsStringSync();
+      final String liteHost = File(
+        'android/app/src/main/kotlin/rhine/music/database/lite/MainActivity.kt',
+      ).readAsStringSync();
 
       expect(
         kotlin,
@@ -553,9 +559,9 @@ void main() {
       expect(kotlin, isNot(contains('MediaSessionChannel.install')));
 
       final int superIndex =
-          activity.indexOf('super.configureFlutterEngine(flutterEngine)');
-      final int mediaIndex = activity.indexOf('MediaSessionChannel.install(');
-      final int audioIndex = activity.indexOf('BasicAudioChannel.install(');
+          sharedHost.indexOf('super.configureFlutterEngine(flutterEngine)');
+      final int mediaIndex = sharedHost.indexOf('MediaSessionChannel.install(');
+      final int audioIndex = sharedHost.indexOf('BasicAudioChannel.install(');
       // 3D 场景现在是 Qt 自己的 PlatformView（view type "rhine/qt_scene"）：
       // 工厂在 engine 装配后注册一次，不再是 WebView/Three.js 那套 BasicSceneViewFactory。
       final int sceneIndex = activity.indexOf('registerViewFactory(');
@@ -563,7 +569,11 @@ void main() {
       expect(superIndex, greaterThanOrEqualTo(0));
       expect(mediaIndex, greaterThan(superIndex));
       expect(audioIndex, greaterThan(mediaIndex));
-      expect(sceneIndex, greaterThan(audioIndex));
+      final int fullSuper = activity.indexOf('super.configureFlutterEngine(flutterEngine)');
+      expect(fullSuper, greaterThanOrEqualTo(0));
+      expect(sceneIndex, greaterThan(fullSuper));
+      expect(liteHost, contains('class MainActivity : ModeFlutterActivity()'));
+      expect(liteHost, isNot(contains('registerViewFactory(')));
       // 既有返回键与窗口形态的入口一个都不能动。
       expect(activity, contains('override fun setFrameworkHandlesBack'));
       expect(activity, contains('applyImmersiveSticky()'));

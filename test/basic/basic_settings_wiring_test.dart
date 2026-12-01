@@ -571,8 +571,10 @@ void main() {
     // Manifest 与 Dart 侧必须一致（否则窗口仍会被系统压缩）。
     final String manifest =
         File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
-    expect(manifest.contains('android:windowSoftInputMode="adjustNothing"'), isTrue);
-    expect(manifest.contains('adjustResize'), isFalse);
+    final String fullActivity = RegExp(r'<activity\s+android:name="\.MainActivity"[^>]*>')
+        .firstMatch(manifest)!
+        .group(0)!;
+    expect(fullActivity, contains('android:windowSoftInputMode="adjustNothing"'));
 
     // 键盘弹出（viewInsets）不许改变舞台几何。
     tester.view.viewInsets = const FakeViewPadding(bottom: 900);

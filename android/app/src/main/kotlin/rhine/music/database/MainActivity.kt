@@ -13,13 +13,7 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
-import io.flutter.plugin.common.BinaryMessenger
 
-import rhine.music.database.porting.BasicSettingsChannel
-import rhine.music.database.basic.BasicAudioChannel
-import rhine.music.database.porting.MediaKitChannel
-import rhine.music.database.porting.MediaSessionChannel
-import rhine.music.database.porting.PluginBridgeChannel
 import rhine.music.database.porting.QtPlatformViewHost
 import rhine.music.database.qt.QT_SCENE_VIEW_TYPE
 import rhine.music.database.qt.QtSceneChannel
@@ -49,7 +43,9 @@ private const val TAG = "RhineMainActivity"
  * 本文件的改动范围）。平台通道对没有 handler 的方法回"成功 + null"，按认领协议等于
  * 未认领，所以端到端行为是安全回落 Flutter 默认返回；Qt 认领分支在 Dart 落地前不可达。
  */
-class MainActivity : FlutterActivity() {
+class MainActivity : ModeFlutterActivity() {
+
+    override val rhineMode = RhineMode.FULL
 
     /**
      * API 33+ 的返回回调槽位。低版本为 null，系统仍调 [onBackPressed]。
@@ -60,17 +56,6 @@ class MainActivity : FlutterActivity() {
         } else {
             null
         }
-
-    /**
-     * 本 Activity 在 configureFlutterEngine 里真实装上的 settings 通道 messenger。
-     *
-     * onDestroy 只用这份保存的身份清理，不再现取 flutterEngine?.dartExecutor?.binaryMessenger：
-     * 销毁时引擎已被 detach 时 getter 为 null，旧代码的 uninstall(null) 曾会回退到
-     * 「拆当前 owner」；即使修成 null no-op，也只是把「清不掉自己的」变成静默泄漏。
-     * 保存身份后，新宿主先装、旧宿主后销毁的乱序也不会拆到新 owner
-     * （BasicSettingsChannel.uninstall 的 messenger 归属校验会拒绝非 owner）。
-     */
-    private var installedSettingsMessenger: BinaryMessenger? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -86,47 +71,9 @@ class MainActivity : FlutterActivity() {
         applyImmersiveSticky()
     }
 
-    /**
-     * 媒体会话通道接线。
-     *
-     * 必须在 super 之后：FlutterActivity.configureFlutterEngine 会先让 engine 完成
-     * 默认插件装配，这里再挂自己的两个通道，避免被后续装配覆盖。传给 install 的是
-     * activityProvider = { this } 而不是 this：通道层只在 ensureStarted 时现取 Activity，
-     * 不把 Activity 存成长期字段（见 MediaSessionChannel.install 的注释）。
-     */
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MediaSessionChannel.install(
-            flutterEngine.dartExecutor.binaryMessenger,
-            { this },
-            applicationContext,
-            this,
-        )
-        MediaKitChannel.install(
-            flutterEngine.dartExecutor.binaryMessenger,
-            applicationContext,
-            this,
-        )
-        // 两条注册都不碰上面 MediaSession 的顺序与语义。
-        //  BasicAudioChannel 是真实音频的唯一权威（android.media.MediaPlayer）；MediaSession 只做
-        //  通知/会话/焦点，不产生声音。QtSceneViewFactory 是 3D 场景 PlatformView 的工厂
-        //  （view type "rhine/qt_scene"）：那个视图里跑的是本仓库 Qt 自己的 QQuickView，
-        //  与 Flutter 在同一个进程里，不是第二个播放器、也不是另一个 Activity。
-        //  两者都只在 engine 装配完成后各装一次：重复 install 会接管旧 channel
-        //  （BasicAudioChannel.install 先 detach 再替换），不会叠出第二个实例。
-        BasicAudioChannel.install(flutterEngine.dartExecutor.binaryMessenger) { this }
-        //  状态通道先装：视图创建后 Dart 会立刻推首个快照，通道晚一步就丢第一次 state。
-        //  设置通道承载版本真值与外链；持久化走 shared_preferences。
-        val settingsMessenger = flutterEngine.dartExecutor.binaryMessenger
-        installedSettingsMessenger = settingsMessenger
-        //  显式传 applicationContext；BasicSettingsChannel 构造时再 eager unwrap。
-        //  这里不再有捕获 MainActivity 的 lambda（旧写法 { applicationContext } 在字节码里
-        //  编译成 configureFlutterEngine$lambda$2(MainActivity) 并送进通道存储）。
-        BasicSettingsChannel.install(settingsMessenger, applicationContext)
-        //  插件平台通道：用户安装的插件（netease/qq/kugou/…）要通过内嵌 Node 运行时
-        //  取数据（登录二维码、账号、检索）。协议真值是 MusicBridge/ios-runtime.cjs，
-        //  Kotlin 侧见 porting/PluginBridge.kt，原生侧见 cpp/node_host.cpp。
-        PluginBridgeChannel.install(flutterEngine.dartExecutor.binaryMessenger, applicationContext)
+        // 状态通道先装：视图创建后 Dart 会立刻推首个快照。
         QtSceneChannel.install(flutterEngine, this)
         flutterEngine.platformViewsController.registry.registerViewFactory(
             QT_SCENE_VIEW_TYPE,
@@ -147,18 +94,6 @@ class MainActivity : FlutterActivity() {
         // 静态通道对象会经 MethodChannel 反向握住本引擎（→ 平台视图 → 本 Activity）。
         // 引擎随 Activity 一起销毁，这里必须同步断开，否则旧 Activity 永远进不了回收。
         QtSceneChannel.uninstall(this)
-        MediaKitChannel.uninstall(this)
-        // 媒体通道同样是"每引擎一份"的静态对象：不在这里断，旧 engine 的 handler 与
-        // activityProvider（→ 本 Activity）会跨宿主存活，新宿主的 install 只能靠自身
-        // detach 自救。带 host 参数做归属校验，旧 onDestroy 不能拆新宿主的通道。
-        MediaSessionChannel.uninstall(this)
-        // 同一个理由：BasicAudioChannel 的静态 current + 注册在 Application 上的
-        // ActivityLifecycleCallbacks 都反向握着本 Activity。
-        BasicAudioChannel.uninstall()
-        // 设置通道同样是"每引擎一份"的静态 handler：不断开就会把 handler 留在旧 engine
-        // 的 messenger 上（重新装只能靠 install 的迁移分支自救）。
-        BasicSettingsChannel.uninstall(installedSettingsMessenger)
-        installedSettingsMessenger = null
         super.onDestroy()
     }
 
