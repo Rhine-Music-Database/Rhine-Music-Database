@@ -160,8 +160,6 @@ kotlin {
 
 dependencies {
     implementation(project(":media-kit-core"))
-    // 与 Qt 同意契约一致，限定在中国大陆用户明确同意后初始化。
-    implementation("com.tencent.bugly:crashreport:4.1.9.7")
     testImplementation("junit:junit:4.13.2")
 }
 
@@ -283,34 +281,6 @@ qtRuntimeLibsXml.copyTo(
     qtRuntimeResDir.resolve("values/libs.xml"),
     overwrite = true,
 )
-
-// 两个 Android 宿主共用同一套地区探测和数据表，发布包不重复维护地址段。
-abstract class SyncConsentSources : Sync() {
-    @get:OutputDirectory
-    abstract val generatedDirectory: DirectoryProperty
-}
-
-val qtAndroidSources = rootProject.projectDir.resolve("../Qt/android")
-val syncConsentJava = tasks.register<SyncConsentSources>("syncConsentJava") {
-    generatedDirectory.set(layout.buildDirectory.dir("generated/rhine-consent/java"))
-    from(qtAndroidSources.resolve("src")) {
-        include("rhine/music/database/GeoIp.java")
-    }
-    into(generatedDirectory)
-}
-val syncConsentTables = tasks.register<SyncConsentSources>("syncConsentTables") {
-    generatedDirectory.set(layout.buildDirectory.dir("generated/rhine-consent/res"))
-    from(qtAndroidSources.resolve("res/raw")) {
-        include("ipv4_regions.bin", "ipv6_regions.bin")
-        into("raw")
-    }
-    into(generatedDirectory)
-}
-
-androidComponents.onVariants { variant ->
-    variant.sources.java?.addGeneratedSourceDirectory(syncConsentJava, SyncConsentSources::generatedDirectory)
-    variant.sources.res?.addGeneratedSourceDirectory(syncConsentTables, SyncConsentSources::generatedDirectory)
-}
 
 android {
     sourceSets.getByName("main") {

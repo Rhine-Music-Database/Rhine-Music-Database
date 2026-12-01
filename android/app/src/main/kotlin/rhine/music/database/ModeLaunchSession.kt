@@ -48,7 +48,7 @@ internal object ModeLaunchSession {
     }
 }
 
-/** API 28 起，由系统在构造 Activity 之前调用。无当次许可时，旧的最近任务也先走 Gate。 */
+/** API 28 起，由系统在构造 Activity 之前调用。没有当次模式会话时，旧的最近任务也先走 Gate。 */
 class RhineComponentFactory : CoreComponentFactory() {
     override fun instantiateActivity(cl: ClassLoader, className: String, intent: Intent?): Activity {
         val mode = ModeLaunchSession.modeOf(className)
