@@ -383,6 +383,7 @@ lib/core/theme/                                              # 经 token 对照�
 | 检查 | 结果 |
 | --- | --- |
 | `flutter test --no-pub test/lite -r expanded` | 18 项通过，覆盖动态列、整页滑动、设置/账号/插件导航、搜索、播放条和不支持 MV 的状态页。 |
+| `flutter test --no-pub test/lite/pages/lite_settings_page_test.dart -r expanded` | 1 项通过，确认设置页使用终端卡片和值框，不出现 `Card`、`ListTile`、`Switch` 或 Material `Icon`。 |
 | `dart analyze lib/lite lib/core/mode lib/android_entrypoints.dart test/lite` | `No issues found!` |
 | `git diff --check` | 通过。 |
 
