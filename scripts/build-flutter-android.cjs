@@ -461,6 +461,8 @@ run(
         'build',
         'apk',
         modeFlag,
+        '--target',
+        'lib/android_entrypoints.dart',
         '--split-per-abi',
         '--target-platform',
         'android-arm64',
