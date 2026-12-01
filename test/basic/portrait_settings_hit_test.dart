@@ -56,14 +56,16 @@ void main() {
     state.position.jumpTo(state.position.maxScrollExtent / 2);
     await tester.pump();
 
-    // 滚到底后取一个仍然可见的控件：渲染分辨率那一行的 + 号。
+    // 再滚到渲染分辨率行。设置内容增减不应改变这个命中回归的前提。
     final Finder target = find.byKey(
       const ValueKey<String>('settings-portrait-step-render-scale-inc'),
     );
     if (target.evaluate().isEmpty) {
       fail('滚到底后渲染分辨率行的 + 号已不在树里，无法验证命中');
     }
-    await tester.tap(target);
+    await Scrollable.ensureVisible(tester.element(target), alignment: 0.5);
+    await tester.pump();
+    await tester.tap(target.hitTestable());
     await tester.pump();
     expect(actions, isNotEmpty, reason: '滚到底后点 + 号必须发出渲染分辨率动作');
   });

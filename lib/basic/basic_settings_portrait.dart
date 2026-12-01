@@ -21,6 +21,7 @@ import '../hud/portrait/portrait_layout.dart'
         portraitUnit;
 import '../hud/protocol/hud_frame.dart' show HudStage;
 import '../hud/widgets/settings_row.dart';
+import 'basic_mode_setting.dart';
 import 'basic_provider_access_card.dart';
 import 'basic_settings.dart';
 
@@ -270,6 +271,14 @@ class _BasicPortraitSettingsPageState extends State<BasicPortraitSettingsPage> {
           }
         }
       }
+      children.add(const SizedBox(height: 14));
+    }
+    // Full counterpart to Lite's `LiteSettingsPage`; both write the native
+    // launcher's single mode preference and leave the active host untouched.
+    if (Theme.of(context).platform == TargetPlatform.android) {
+      children.add(
+        BasicModeSetting(foreground: ink.ink, background: ink.surface),
+      );
       children.add(const SizedBox(height: 14));
     }
     // 「插件管理」入口：Qt 侧插件页是设置面板之外的一层 modal（`NativeHudModal`
