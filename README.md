@@ -72,14 +72,6 @@ Android 包只包含 `arm64-v8a`。安装和升级需要使用相同签名；默
 - [x] 原生 3D 资料库、唱片与封面场景
 - [x] Android 文件导入插件包与沙箱内安装事务
 
-### 插件
-
-- [x] 内置 `siren` 与 `local` 来源
-- [x] 第三方 `.rhineplugin` 本地导入与市场安装
-- [x] manifest 兼容性校验、静态解包边界与初始化验证
-- [x] 账号、缓存、请求和插件数据按来源隔离
-- [x] 插件更新失败后的备份与回滚
-
 插件协议与维护说明见 [插件系统](docs/插件系统.md)，SDK 契约见 [MusicBridge 插件 SDK](MusicBridge/plugins/sdk/README.md)。
 
 ## 从源码构建
@@ -129,7 +121,7 @@ npm run build:flutter:android -- --debug
 
 不要直接调用裸 `flutter build apk` 作为正式构建入口：它会跳过资源准备、native 编译、ABI 分片参数、版本码校正和末尾 APK 审计。若 staging 与 native 均未变化，裸命令只适合快速重打 Dart 层。
 
-`npm run build:android` 是已停用的纯 Qt 出包路径，不再产出 APK；Android 包只由 Flutter 工程产出。完整命令、签名、缓存与故障排查见 [Android 构建与平台说明](docs/ANDROID.md)。
+完整命令、签名、缓存与故障排查见 [Android 构建与平台说明](docs/ANDROID.md)。
 
 ### 签名
 
@@ -139,8 +131,6 @@ npm run build:flutter:android -- --debug
 Rhine-Music-Database.key
 Rhine-Music-Database.key.password.key
 ```
-
-两个文件均被 Git 忽略，发布前需另行备份。更换签名后不能直接覆盖安装原有 APK。
 
 ### CI
 
@@ -163,12 +153,11 @@ Android 构建使用独立 CI job，本机与 CI 共用 `npm run build:flutter:a
 
 ## Star History
 
-<a href="https://www.star-history.com/?repos=mikequ223%2Frhine-music-database&type=date&legend=top-left">
-
+<a href="https://www.star-history.com/?repos=mikequ223%2Frhine-music-database%2Crhine-music-database%2Frhine-music-database-flutter&type=date&legend=bottom-right">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=mikequ223/rhine-music-database&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=mikequ223/rhine-music-database&type=date&theme=light&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=mikequ223/rhine-music-database&type=date&theme=light&legend=top-left" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=mikequ223/rhine-music-database%2Crhine-music-database/rhine-music-database-flutter&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=mikequ223/rhine-music-database%2Crhine-music-database/rhine-music-database-flutter&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=mikequ223/rhine-music-database%2Crhine-music-database/rhine-music-database-flutter&type=date&legend=top-left" />
  </picture>
 </a>
 
