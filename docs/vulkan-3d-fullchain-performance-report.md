@@ -212,7 +212,7 @@ finishTarget 明确负责 COLOR_ATTACHMENT_OPTIMAL → PRESENT_SRC_KHR 的外部
 
 QRhi 缓存与 FFX 原生 compute cache 分开。[cmake/FidelityFX.cmake:139–157](../cmake/FidelityFX.cmake#L139-L157) 注入缓存补丁；[448–460](../cmake/FidelityFX.cmake#L448-L460) 指向生成的兼容源码。修改 vendored 原文件却不核对实际编译路径，可能没有效果。
 
-测量首次出现材质、首次开启 FSR/FG、切质量和 resize 时 pipeline 创建次数与耗时；优先提前创建实际会用的变体，避免无界预热。检查按设备/驱动兼容识别、缓存读写失败恢复和退出持久化。旧报告的简单 compute 合成微基准只说明该样例冷热差异，不能换算成 FSR 全场景 FPS；既有 QRhi 三次启动记录也没有证明稳定收益，详见 [既有实施记录](vulkan-igpu/06-implementation.md)。
+测量首次出现材质、首次开启 FSR/FG、切质量和 resize 时 pipeline 创建次数与耗时；优先提前创建实际会用的变体，避免无界预热。检查按设备/驱动兼容识别、缓存读写失败恢复和退出持久化。旧报告的简单 compute 合成微基准只说明该样例冷热差异，不能换算成 FSR 全场景 FPS。
 
 ## 八、FSR、运动数据与 FG 的性能—质量联动
 
