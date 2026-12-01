@@ -17,6 +17,7 @@ import io.flutter.plugin.common.BinaryMessenger
 
 import rhine.music.database.porting.BasicSettingsChannel
 import rhine.music.database.basic.BasicAudioChannel
+import rhine.music.database.porting.MediaKitChannel
 import rhine.music.database.porting.MediaSessionChannel
 import rhine.music.database.porting.PluginBridgeChannel
 import rhine.music.database.porting.QtPlatformViewHost
@@ -101,6 +102,11 @@ class MainActivity : FlutterActivity() {
             applicationContext,
             this,
         )
+        MediaKitChannel.install(
+            flutterEngine.dartExecutor.binaryMessenger,
+            applicationContext,
+            this,
+        )
         // 两条注册都不碰上面 MediaSession 的顺序与语义。
         //  BasicAudioChannel 是真实音频的唯一权威（android.media.MediaPlayer）；MediaSession 只做
         //  通知/会话/焦点，不产生声音。QtSceneViewFactory 是 3D 场景 PlatformView 的工厂
@@ -141,6 +147,7 @@ class MainActivity : FlutterActivity() {
         // 静态通道对象会经 MethodChannel 反向握住本引擎（→ 平台视图 → 本 Activity）。
         // 引擎随 Activity 一起销毁，这里必须同步断开，否则旧 Activity 永远进不了回收。
         QtSceneChannel.uninstall(this)
+        MediaKitChannel.uninstall(this)
         // 媒体通道同样是"每引擎一份"的静态对象：不在这里断，旧 engine 的 handler 与
         // activityProvider（→ 本 Activity）会跨宿主存活，新宿主的 install 只能靠自身
         // detach 自救。带 host 参数做归属校验，旧 onDestroy 不能拆新宿主的通道。
