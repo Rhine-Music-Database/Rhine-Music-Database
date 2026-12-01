@@ -82,7 +82,7 @@
 
 ## 10. 仍未做 / 待裁决
 
-- 240Hz 3D 与列表卡顿本体（GPU fence stall，见 `docs/vulkan-igpu` 与 `reports/GPU-FENCE-STALL-20261118.md`）；Impeller→Skia 只是止血。
+- 240Hz 3D 与列表卡顿本体是 GPU fence stall；Impeller→Skia 只是止血。
 - 横屏插件管理页沿用竖屏 widget 页（Qt 桌面端是 `pluginsPage` 画布版），未做桌面专用版式。
 
 ## 11. 后续补掉的两处（2026-11-21 下午）

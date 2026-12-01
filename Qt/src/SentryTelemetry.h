@@ -16,8 +16,7 @@ enum class AudioBackend {
     SeparateProcess,
     QtMultimedia,
     QtFfmpeg,
-    Apple,
-    WindowsTransition
+    Apple
 };
 
 enum class PlaybackAction {

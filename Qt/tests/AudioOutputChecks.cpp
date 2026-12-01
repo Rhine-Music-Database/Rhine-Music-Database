@@ -1,4 +1,3 @@
-#include "AppStorage.h"
 #include "AudioOutputFormat.h"
 #include "AudioResampler.h"
 #include "AudioPlayer.h"
@@ -379,15 +378,6 @@ class AudioPlayerRegression {
         ok &= check(measured["outputClientFormatStatus"].toInt() == 1 &&
                         measured["outputSampleRateHz"].toInt() > 0,
                     "Panel snapshot contains opened client format facts");
-#ifdef Q_OS_WIN
-        const bool exclusive = AppStorage::settings().value("panel/audio-exclusive") == "on";
-        const auto validBits = measured["outputValidBits"].toInt();
-        const auto containerBits = measured["outputContainerBits"].toInt();
-        ok &= check(measured["outputShareMode"].toInt() == (exclusive ? 2 : 1) &&
-                        measured["outputWasapiError"].toInt() == 0 && validBits > 0 &&
-                        validBits <= containerBits,
-                    "Windows reports the mode and PCM bit depth of the opened endpoint");
-#endif
         audio.control("pause");
         const auto paused = audio.pcm.position();
         QElapsedTimer clock;
@@ -453,11 +443,6 @@ int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
 #endif
     QTemporaryDir directory;
-#ifdef Q_OS_WIN
-    if (!AppStorage::initializePortable(directory.path()).isEmpty()) {
-        return 1;
-    }
-#endif
     bool ok = policyChecks();
     ok &= signalChecks();
     const auto path = fixture(directory.path());
@@ -465,10 +450,6 @@ int main(int argc, char **argv) {
 #ifdef Q_OS_MACOS
     ok &= AudioPlayerRegression::spatial(path);
     ok &= AudioPlayerRegression::spatialStreaming(path);
-#endif
-#ifdef Q_OS_WIN
-    AppStorage::settings().setValue("panel/audio-exclusive", "on");
-    ok &= AudioPlayerRegression::production(fixture(directory.path()));
 #endif
     return ok ? 0 : 1;
 }

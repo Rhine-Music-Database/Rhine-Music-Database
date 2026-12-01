@@ -6,9 +6,6 @@
 #include "ProviderRegistry.h"
 #include "PluginInstaller.h"
 #include "AppStorage.h"
-#ifdef Q_OS_MACOS
-#include "MacMenuBarSettings.h"
-#endif
 #include <QBuffer>
 #include <QClipboard>
 #include <QCryptographicHash>
@@ -928,23 +925,7 @@ void Host::send(QString key) {
         return;
 #else
         QProcessEnvironment env;
-#ifdef Q_OS_WIN
-        const auto system = QProcessEnvironment::systemEnvironment();
-        for (const auto &name : {"SystemRoot", "WINDIR"}) {
-            if (system.contains(name)) {
-                env.insert(name, system.value(name));
-            }
-        }
-        env.insert("PATH", system.value("SystemRoot") + "/System32");
-        // 上游运行时的用户目录和临时目录也限定在绿色版目录，不继承旧版缓存位置。
-        env.insert("USERPROFILE", AppStorage::dataDirectory());
-        env.insert("APPDATA", AppStorage::dataDirectory());
-        env.insert("LOCALAPPDATA", AppStorage::dataDirectory());
-        env.insert("TEMP", temporary->path());
-        env.insert("TMP", temporary->path());
-#else
         env.insert("PATH", "/usr/bin:/bin");
-#endif
         env.insert("TMPDIR", temporary->path());
         env.insert("LANG", "en_US.UTF-8");
         env.insert("RHINE_USER_PLUGINS", userPlugins);
@@ -955,12 +936,7 @@ void Host::send(QString key) {
         // 子进程的工作目录改到应用自己的系统临时目录
         child.setWorkingDirectory(temporary->path());
         child.setStandardErrorFile(BridgeProcess::nullDevice());
-        // 平台选择放在宏调用外，避免 MSVC 将条件编译指令当作宏参数。
-#ifdef Q_OS_WIN
-        const auto nodeName = QStringLiteral("node.exe");
-#else
         const auto nodeName = QStringLiteral("node");
-#endif
         pending.insert(work.id, key);
         child.start(root + "/MusicBridge/" + nodeName, {root + "/MusicBridge/worker.cjs"});
 #endif
@@ -1158,9 +1134,6 @@ void Host::bumpEpoch() {
         remote->call("host.bumpEpoch");
     }
     ++epoch;
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
-    cancelAppleTransition();
-#endif
 }
 QJsonObject Host::cookiesFor(const QString &value) const {
     return credentials["providers"].toObject()[value].toObject()["cookies"].toObject();
@@ -1225,9 +1198,6 @@ void Host::setProvider(QString value) {
         return;
     }
     provider = value;
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
-    cancelAppleTransition();
-#endif
     const auto variants = ProviderRegistry::instance().variants(provider);
     if (!variants.isEmpty()) {
         const auto preferenceKey = ProviderRegistry::instance().variantPreference(provider);
@@ -1272,9 +1242,6 @@ void Host::setProviderVariant(QString variant) {
         remote->call("host.setProviderVariant", {{"variant", variant}});
     }
     providerVariant = variant;
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
-    cancelAppleTransition();
-#endif
     const auto preference = ProviderRegistry::instance().variantPreference(provider);
     if (!preference.isEmpty()) {
         setPreference(preference, variant);
@@ -1724,11 +1691,9 @@ bool Host::mediaLoad(QString url, bool alternative, double position, bool paused
         audio->diagnosticEvent = [this](const QString &event, const QJsonObject &values) {
             recordPlaybackDiagnostic(event, values);
         };
-        if constexpr (!PlatformFeatures::NativeAppleAudio) {
-            audio->setOutputPolicy(preference("audio-output-policy") == "source"
-                                       ? AudioOutputFormat::Policy::Source
-                                       : AudioOutputFormat::Policy::System);
-        }
+        audio->setOutputPolicy(preference("audio-output-policy") == "source"
+                                   ? AudioOutputFormat::Policy::Source
+                                   : AudioOutputFormat::Policy::System);
         audio->enableDiagnostics(audioDiagnosticsEnabled);
         audio->spectrumChanged = [this](QJsonArray levels) { emit audioSpectrumChanged(levels); };
         audio->enableSpectrum(audioSpectrumEnabled);
@@ -1742,35 +1707,6 @@ bool Host::mediaLoad(QString url, bool alternative, double position, bool paused
     return audio->load(url, offline, alternative, provider, position, paused);
 #endif
 }
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
-void Host::setAppleTransitionPreparation(AppleTransitionPreparation preparation) {
-    if (appleTransitionPreparation == preparation) {
-        return;
-    }
-    appleTransitionPreparation = preparation;
-    if (audioDiagnosticsEnabled) {
-        recordPlaybackDiagnostic("transition-prepare", playbackSnapshot());
-    }
-}
-
-bool Host::prepareAppleTransition(const QUrl &next, bool alternative) {
-    if (!audio || !audio->prepareAppleTransition(next, offline, alternative, provider)) {
-        setAppleTransitionPreparation(AppleTransitionPreparation::PlaybackUnavailable);
-        return false;
-    }
-    setAppleTransitionPreparation(AppleTransitionPreparation::Accepted);
-    audio->appleTransitionCommitted = [this] { emit appleTransitionCommitted(); };
-    return true;
-}
-
-void Host::cancelAppleTransition() {
-    if (audio) {
-        audio->cancelAppleTransition();
-    }
-    setAppleTransitionPreparation(AppleTransitionPreparation::WaitingForPlayback);
-}
-#endif
-
 void Host::mediaControl(QString action, double value) {
     if (renderOnly) {
         return;
@@ -1794,11 +1730,9 @@ void Host::mediaControl(QString action, double value) {
         audio->diagnosticEvent = [this](const QString &event, const QJsonObject &values) {
             recordPlaybackDiagnostic(event, values);
         };
-        if constexpr (!PlatformFeatures::NativeAppleAudio) {
-            audio->setOutputPolicy(preference("audio-output-policy") == "source"
-                                       ? AudioOutputFormat::Policy::Source
-                                       : AudioOutputFormat::Policy::System);
-        }
+        audio->setOutputPolicy(preference("audio-output-policy") == "source"
+                                   ? AudioOutputFormat::Policy::Source
+                                   : AudioOutputFormat::Policy::System);
         audio->enableDiagnostics(audioDiagnosticsEnabled);
         audio->spectrumChanged = [this](QJsonArray levels) { emit audioSpectrumChanged(levels); };
         audio->enableSpectrum(audioSpectrumEnabled);
@@ -2001,28 +1935,18 @@ const QStringList &preferenceKeys() {
         "search-history", "play-history", "local-cover-cache", "theme", "motion", "startup-animation",
         "detail-autoplay", "skip-detail-on-switch", "single-play-mode", "disc-rotation", "scene-enhancement",
         "play-button-style", "ui-sounds", "text-scale",
-        "archive-mask-strength", "debug-mode", "audio-exclusive", "graphics-backend", "mv-auto", "mv-opacity",
-        "mv-screen", "mv-offsets", "mv-versions", "mv-mode", "global-shortcuts", "global-shortcuts-enabled",
+        "archive-mask-strength", "debug-mode", "graphics-backend", "mv-auto", "mv-opacity",
+        "mv-screen", "mv-offsets", "mv-versions", "mv-mode",
         // Linux 显卡选择：存的是 /sys/class/drm 里 cardN 的序号（0 基），不是型号。
         // 换卡后序号可能指向另一张卡或不存在，启动时由 initializeLinuxGraphics 校验并回退。
         "gpu-index", "vsync", "supersample", "render-scale", "aa-mode", "aa-scale", "msaa", "fsr-quality",
         "fsr-sharpness", "fg", "close-behavior", "auto-update", "volume", "quality", "alternate-source",
-#if !defined(Q_OS_MACOS) && !defined(Q_OS_IOS)
         "audio-output-policy",
-#endif
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
-        "apple-smart-transition",
-#endif
         "provider", "lyrics-cache", "lyrics-global-offset-ms", "desktop-lyrics", "desktop-lyrics-size",
         "desktop-lyrics-translation-size", "desktop-lyrics-opacity", "desktop-lyrics-line-color",
         "desktop-lyrics-translation-color", "desktop-lyrics-line-weight", "desktop-lyrics-translation-weight",
         "desktop-lyrics-line-outline", "desktop-lyrics-translation-outline",
         "desktop-lyrics-line-outline-color", "desktop-lyrics-translation-outline-color",
-#if defined(Q_OS_MACOS)
-        "menu-bar-layout",
-        MacMenuBar::EnabledPreference, MacMenuBar::ControlsPreference, MacMenuBar::IconPreference,
-        MacMenuBar::WidthPreference, MacMenuBar::TranslationPreference,
-#endif
     };
     return keys;
 }
@@ -2096,7 +2020,7 @@ void Host::setPreference(QString key, QString value) {
         return;
     }
     if (key == "audio-output-policy") {
-        if (PlatformFeatures::NativeAppleAudio || (value != "system" && value != "source")) {
+        if (value != "system" && value != "source") {
             return;
         }
         if (audio) {
@@ -2251,9 +2175,6 @@ QJsonObject Host::playbackSnapshot() const {
         return remote->snapshot()["diagnostics"].toObject();
     }
     auto values = audio ? audio->diagnosticState() : QJsonObject();
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
-    values["transitionPreparation"] = int(appleTransitionPreparation);
-#endif
     values["bridgeState"] = int(child.state());
     values["bridgeError"] = int(child.error());
     const auto *information = QNetworkInformation::instance();

@@ -2,15 +2,6 @@
 #include "Host.h"
 #include "MusicPlayer.h"
 #include "PlaybackConnection.h"
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-#include "UiSoundOutputApple.h"
-#elif defined(Q_OS_WIN)
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#include <mmsystem.h>
-#endif
 #include <QDeadlineTimer>
 #include <QFile>
 #include <QGuiApplication>
@@ -65,46 +56,18 @@ class UiSoundFeedback::Output : public QObject {
             if (!wave.open(QIODevice::ReadOnly)) {
                 continue;
             }
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-            m_native.load(index, wave.readAll());
-#elif defined(Q_OS_WIN)
-            m_waves[index] = wave.readAll();
-#endif
         }
     }
 
     void play(Clip clip) {
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-        m_native.play(size_t(clip));
-#elif defined(Q_OS_WIN)
-        const auto &wave = m_waves[size_t(clip)];
-        if (!wave.isEmpty()) {
-            // 异步输出期间系统持有 WAV 指针，由线程在退出前停止并保留缓冲区。
-            PlaySoundA(wave.constData(), nullptr, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
-        }
-#else
         Q_UNUSED(clip);
-#endif
     }
 
-    void stop() {
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-        m_native.stop();
-#elif defined(Q_OS_WIN)
-        PlaySoundA(nullptr, nullptr, 0);
-#endif
-    }
+    void stop() {}
 
     // GUI 用代数作废待播事件；同时最多保留一个待处理的音效请求。
     std::atomic<quint64> generation{0};
     std::atomic<bool> pending{false};
-
-  private:
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
-    UiSoundOutputApple m_native{CueFiles.size()};
-#elif defined(Q_OS_WIN)
-    std::array<QByteArray, CueFiles.size()> m_waves;
-#endif
 };
 
 UiSoundFeedback::UiSoundFeedback(Host *host, MusicPlayer *player, QObject *parent)

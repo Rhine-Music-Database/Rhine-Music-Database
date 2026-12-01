@@ -68,12 +68,8 @@ QString PlaybackConnection::endpoint() {
     const auto name =
         "rhine-playback-" +
         QString::fromLatin1(QCryptographicHash::hash(scope, QCryptographicHash::Sha256).toHex().left(24));
-#ifdef Q_OS_WIN
-    return name;
-#else
     // 使用短的绝对套接字路径，避免各进程 TMPDIR 不同或超过 Unix 路径长度限制。
     return "/tmp/" + name;
-#endif
 }
 
 QString PlaybackConnection::serviceExecutable() {
@@ -81,8 +77,6 @@ QString PlaybackConnection::serviceExecutable() {
 #ifdef Q_OS_MACOS
     return QDir(directory).absoluteFilePath(
         "../Helpers/RhinePlaybackService.app/Contents/MacOS/RhinePlaybackService");
-#elif defined(Q_OS_WIN)
-    return directory + "/RhinePlaybackService.exe";
 #else
     return directory + "/RhinePlaybackService";
 #endif

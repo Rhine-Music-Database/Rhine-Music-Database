@@ -11,10 +11,6 @@ qt_add_shaders(
     "${CMAKE_CURRENT_SOURCE_DIR}/../enhancement"
     GLSL
     "130,150,300es"
-    HLSL
-    50
-    MSL
-    12
     FILES
     "${CMAKE_CURRENT_SOURCE_DIR}/../enhancement/opticalGeometry.vert"
     "${CMAKE_CURRENT_SOURCE_DIR}/../enhancement/opticalSurfaceNoMrt.frag")

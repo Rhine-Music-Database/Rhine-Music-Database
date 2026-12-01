@@ -3,9 +3,6 @@
 #ifdef Q_OS_DARWIN
 #include "MetalRenderDiagnostics.h"
 #endif
-#ifdef Q_OS_WIN
-#include "../WindowsRoundedCorners.h"
-#endif
 #ifdef Q_OS_IOS
 #include "IOSWindow.h"
 #endif
@@ -35,16 +32,9 @@ class RhiPresentationBackend final : public PresentationBackend {
     }
 
     bool initialize(QSize logicalSize, bool vsync) override {
-#if (defined(Q_OS_DARWIN) && QT_CONFIG(metal)) || (defined(Q_OS_WIN) && RHINE_ENABLE_D3D12_BACKEND)
+#if defined(Q_OS_DARWIN) && QT_CONFIG(metal)
         m_window = std::make_unique<PresentationWindow>();
-#ifdef Q_OS_WIN
-        m_window->setSurfaceType(QSurface::Direct3DSurface);
-        m_window->setFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowTitleHint |
-                           Qt::WindowSystemMenuHint | Qt::WindowMinMaxButtonsHint |
-                           Qt::WindowCloseButtonHint);
-#else
         m_window->setSurfaceType(QSurface::MetalSurface);
-#endif
         m_window->setTitle(QStringLiteral("RHINE MUSIC DATABASE"));
 #ifndef Q_OS_IOS
         m_window->setMinimumSize(QSize(320, 540));
@@ -55,9 +45,6 @@ class RhiPresentationBackend final : public PresentationBackend {
         m_window->showFullScreen();
 #else
         m_window->show();
-#ifdef Q_OS_WIN
-        applyWindowsRoundedCorners(m_window.get());
-#endif
 #endif
 #ifndef Q_OS_IOS
         QElapsedTimer clock;
@@ -170,11 +157,7 @@ class RhiPresentationBackend final : public PresentationBackend {
         return m_vsync ? QStringLiteral("VSync") : QStringLiteral("NoVSync");
     }
     QString backendName() const override {
-#ifdef Q_OS_WIN
-        return QStringLiteral("D3D12");
-#else
         return QStringLiteral("Metal");
-#endif
     }
     QString lastError() const override {
         return m_error;
@@ -182,14 +165,9 @@ class RhiPresentationBackend final : public PresentationBackend {
 
   private:
     bool createDevice() {
-#if (defined(Q_OS_DARWIN) && QT_CONFIG(metal)) || (defined(Q_OS_WIN) && RHINE_ENABLE_D3D12_BACKEND)
-#ifdef Q_OS_WIN
-        QRhiD3D12InitParams parameters;
-        m_rhi.reset(QRhi::create(QRhi::D3D12, &parameters));
-#else
+#if defined(Q_OS_DARWIN) && QT_CONFIG(metal)
         QRhiMetalInitParams parameters;
         m_rhi.reset(QRhi::create(QRhi::Metal, &parameters));
-#endif
         if (!m_rhi) {
             m_error = QStringLiteral("QRhi 呈现设备创建失败");
             return false;
@@ -220,11 +198,6 @@ class RhiPresentationBackend final : public PresentationBackend {
 } // namespace
 
 std::unique_ptr<PresentationBackend> createPresentationBackend(const QString &name) {
-#if defined(Q_OS_WIN) && RHINE_ENABLE_D3D12_BACKEND
-    if (name == QLatin1String("d3d12")) {
-        return std::make_unique<RhiPresentationBackend>();
-    }
-#endif
     if (name == QLatin1String("metal")) {
         return std::make_unique<RhiPresentationBackend>();
     }

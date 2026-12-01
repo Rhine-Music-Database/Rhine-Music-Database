@@ -7,9 +7,6 @@
 #include "fg/FgConfig.h"
 #include "NativeApplication.h"
 #include "NativeCards.h"
-#ifdef Q_OS_MACOS
-#include "MacMenuBarSettings.h"
-#endif
 #if RHINE_SENTRY
 #include "SentryTelemetry.h"
 #endif
@@ -129,9 +126,6 @@ bool checkSettingsSchema() {
     audio.append("audio-output-policy");
 #endif
     audio.append("mv-auto");
-#ifdef Q_OS_WIN
-    audio.append("audio-exclusive");
-#endif
     audio.append("alternative");
     QStringList preferences{"theme", "text-scale", "archive-mask", "play-button-style"};
     if constexpr (PlatformFeatures::InterfaceSounds) {
@@ -142,10 +136,7 @@ bool checkSettingsSchema() {
         {SettingsSchema::SectionId::Audio, audio},
         {SettingsSchema::SectionId::Playback,
          {"desktop-lyrics",
-#ifdef Q_OS_MACOS
-          "menu-bar-lyrics",
-#endif
-          "global-shortcuts-settings", "single-play-mode", "detail-autoplay",
+          "single-play-mode", "detail-autoplay",
           "skip-detail-on-switch"}},
         {SettingsSchema::SectionId::Preferences, preferences},
         {SettingsSchema::SectionId::Rendering,
@@ -198,7 +189,7 @@ bool checkSettingsSchema() {
         qCritical() << "垂直同步默认值或已保存设置不符合平台约定";
         return false;
     }
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS)
     constexpr bool debugModeVisible = true;
 #else
     constexpr bool debugModeVisible = false;
@@ -2672,10 +2663,6 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
 #ifndef Q_OS_ANDROID
             reachableSettings.append("performance:toggle");
 #endif
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
-            // 关闭行为只在持有托盘入口的桌面平台出现。
-            reachableSettings.append("close-behavior");
-#endif
 #ifdef Q_OS_DARWIN
             // 帧生成开关仅 Apple 可见；能力可用时标题区应能命中切换动作。
             reachableSettings.append("fg");
@@ -2709,7 +2696,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
                     ok = false;
                 }
             }
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS)
             SettingsSchema::SettingsContext debugContext;
             debugContext.host = &host;
             const auto *debugSetting = SettingsSchema::find("debug-mode");
@@ -2750,45 +2737,6 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
                 hud.wheel(bounds.center().x(), bounds.top() + 500, 120, -1, -10000.);
                 hud.draw(archiveFrame, 1920, 50);
             }
-
-#ifdef Q_OS_MACOS
-            {
-                const bool wasOffline = host.offline;
-                host.offline = false;
-                hud.action("menu-bar-lyrics:open");
-                hud.draw(archiveFrame, 1920, 50);
-                const auto translationOn = getHit(hud.hits, "menu-bar-lyrics:translation:on");
-                const auto translationOff = getHit(hud.hits, "menu-bar-lyrics:translation:off");
-                if (hud.modal != "menu-bar-lyrics" || translationOn.isEmpty() || translationOff.isEmpty() ||
-                    translationOn["label"].toString() != QStringLiteral("歌词显示 翻译") ||
-                    translationOff["label"].toString() != QStringLiteral("歌词显示 原文")) {
-                    qCritical() << "Menu-bar lyric translation controls are missing or mislabeled";
-                    ok = false;
-                }
-
-                hud.action("menu-bar-lyrics:translation:on");
-                if (!MacMenuBar::usesTranslation(host.preference(MacMenuBar::TranslationPreference))) {
-                    qCritical() << "Menu-bar lyric translation option was not persisted";
-                    ok = false;
-                }
-                hud.action("menu-bar-lyrics:translation:off");
-                if (MacMenuBar::usesTranslation(host.preference(MacMenuBar::TranslationPreference))) {
-                    qCritical() << "Menu-bar lyric original option was not persisted";
-                    ok = false;
-                }
-
-                host.setPreference(MacMenuBar::TranslationPreference, {});
-                hud.action("menu-bar-lyrics:back");
-                hud.draw(archiveFrame, 1920, 50);
-                const bool translationAfterReset =
-                    MacMenuBar::usesTranslation(host.preference(MacMenuBar::TranslationPreference));
-                if (hud.modal != "settings" || translationAfterReset) {
-                    qCritical() << "Menu-bar lyric settings did not restore the default original lyrics";
-                    ok = false;
-                }
-                host.offline = wasOffline;
-            }
-#endif
 
             // === 测试 3: 设置项切换功能 ===
             const bool initialStartupAnim = hud.startupAnimation;
@@ -3447,7 +3395,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
 
 #ifdef RHINE_HUD_REGRESSION_TEST_MAIN
 int main(int argc, char **argv) {
-    // Windows 的 Qt 日志可能只送到调试器，回归失败必须输出到 CTest 标准错误。
+    // 部分桌面环境的 Qt 日志可能只送到调试器，回归失败必须输出到 CTest 标准错误。
     qInstallMessageHandler([](QtMsgType type, const QMessageLogContext &context, const QString &message) {
         const auto text = qFormatLogMessage(type, context, message).toUtf8();
         std::fprintf(stderr, "%s\n", text.constData());

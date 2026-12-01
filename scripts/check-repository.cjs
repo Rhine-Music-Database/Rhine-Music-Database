@@ -26,13 +26,11 @@ const rootFiles = new Set([
     'LICENSE',
     'NOTICE',
     'README.md',
-    'build.sh',
     'eslint.config.mjs',
     'package-lock.json',
     'package.json',
     'pyproject.toml',
     'requirements-format.txt',
-    'share.sh',
 ]);
 const sourceDirectories = new Set([
     '.github',
@@ -42,19 +40,16 @@ const sourceDirectories = new Set([
     'Resources',
     // 图形后端与着色器工具的 CMake 模块。
     'cmake',
-    // 入库的 FSR Vulkan 置换头，缺 dxc/glslang 时也能直接构建。
+    // 入库的 FSR Vulkan 置换头，缺 glslang 时也能直接构建。
     'generated',
     'licenses',
     'scripts',
-    // dxc 与 glslang 以 submodule 记录。
+    // glslang 与 Qt 以 submodule 记录。
     'third_party',
-    // 帧率与绘制态测量脚手架，与它测量的渲染代码同仓维护。
-    'tools',
     'vendor',
 ]);
 // 公开文档只保留应用说明，开发规范、整改方案和会话记录留在本机。
-// tools/perf/README.md 是测量脚手架的用法说明，属于随工具发布的运行文档。
-const documentation = ['README.md', 'tools/perf/README.md'];
+const documentation = ['README.md'];
 assert.deepEqual(
     files.filter((file) => /\.md$/i.test(file)).sort(),
     documentation,

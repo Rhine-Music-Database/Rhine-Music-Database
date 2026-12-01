@@ -49,7 +49,7 @@
 ### 1.3 Non-goals 与明确禁止
 
 - 本文件不写产品代码、不建 Flutter 页面、不改 lib/、不改 pubspec、不碰 Qt 业务源码、不跑构建/测试/analyze/adb/设备。
-- 旧 912 行计划 docs/superpowers/plans/2026-11-08-flutter-android-rewrite.md 与旧 Flutter 产物**不是新规范**；不沿用其删功能、排除 3D/性能/更新/本地能力等旧约束。旧文件保持未跟踪，不改不删。
+- 旧 912 行 Flutter 重构计划与旧 Flutter 产物**不是新规范**；不沿用其删功能、排除 3D/性能/更新/本地能力等旧约束。旧计划文件已删除。
 - 不以 Material 视觉组件重画界面来冒充 1:1；Material 只可用于不可见基础设施。
 - 不伪造竖屏原图、不把重复 am start 当 process-death 恢复已证、不从一次输入丢字推断搜索正确。
 - 最终软件验收门未过，不得宣称“1:1 完成”。
@@ -63,7 +63,7 @@
 | Android 入口 | android/app/src/main/kotlin/rhine/music/database/MainActivity.kt（5 行 FlutterActivity） |
 | 新增 Kotlin 包 | android/app/src/main/kotlin/rhine/music/database/porting/（设计新增，非现有目录） |
 | Qt 参考 | Qt/qml/Main.qml、Qt/src/、Qt/android/AndroidManifest.xml、MusicBridge/、Assets/fonts/ |
-| 旧计划 | docs/superpowers/plans/2026-11-08-flutter-android-rewrite.md 未跟踪；不并入本计划 |
+| 旧计划 | 已删除；不并入本计划 |
 
 ---
 

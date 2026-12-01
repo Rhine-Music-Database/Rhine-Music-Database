@@ -17,7 +17,6 @@
 | 项 | 值 | 依据 |
 | --- | --- | --- |
 | 已采集真机帧 | 0 / 12 | 计划 §2.2（84-97 行）要求 12 张真机截图，仓库内一张都没有 |
-| `Assets/previews/*.png` | **不是**真机帧 | 9 张桌面离屏预览，3024×1898，物理尺寸与 2880×1800 真机不符，只能证明规格 |
 | 可用阈值（SSIM ≥ 0.97、ΔE ≤ 3） | **拟议，未冻结** | 计划 §9.2（767-769 行）定性为拟议；`compare.py:140-144` 同值仅供形状参考 |
 | 逐 ROI 人工对照 | **未执行** | 无帧可比 |
 | 命中协议（hits/commands/frame） | 源码已读，**未与真机帧比对** | `Qt/src/NativeHud.cpp:102-109`（hit 六字段）、`:309-311`（PlayerBar 尾部）、`:253`（每帧清空） |
@@ -319,7 +318,7 @@ PlayerBar 内部 hit 2 个（`song-row`、`like-button`——矩形出自 `Playe
 ## 9. 本文件明确不做的事
 
 - 不宣称任何页面已取证、已对齐、1:1 完成；当前真机帧 0 张、逐 ROI 通过 0 行。
-- 不把 `Assets/previews/*.png`（9 张桌面离屏图，3024×1898）当真机证据。
+- 不把已移除的历史桌面离屏预览图当真机证据。
 - 不为 `archive_default`、`song_detail`、`queue_empty` 三个 fixture 与 `tool/parity/compare.py` 背书：
   它们属另立原子，仍未独立审查；本文件引用其文件名只为指明输入，不代表其数值已复核。
 - 不执行 `flutter build/test/analyze`、`dart test/analyze`、Gradle、pub get、代码生成、formatter、

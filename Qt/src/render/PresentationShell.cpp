@@ -99,12 +99,6 @@ void PresentationShell::requestQuit() {
     if (m_releaseTimer) {
         m_releaseTimer->stop();
     }
-#ifdef Q_OS_WIN
-    // 隐藏只改变可见性，原生窗口与 Vulkan surface 必须保留到交换链清理完成。
-    if (m_window) {
-        m_window->hide();
-    }
-#endif
     m_quitTransition.request();
 }
 
@@ -169,11 +163,6 @@ bool PresentationShell::compiledIn() {
 }
 
 bool PresentationShell::supportsBackend(const QString &name) {
-#if defined(Q_OS_WIN) && RHINE_ENABLE_D3D12_BACKEND
-    if (name == QLatin1String("d3d12")) {
-        return true;
-    }
-#endif
 #if QT_CONFIG(metal)
     if (name == QLatin1String("metal")) {
         return true;
@@ -253,12 +242,7 @@ bool PresentationShell::initializeLayers() {
     // FG 路径不加载 Main.qml，没人把焦点交给 inputLayer；离屏窗口又永远不会被激活，
     // Qt 不会自动传播 activeFocus，按键到了窗口也无处投递。这里显式恢复当前面板的焦点。
     if (QQuickItem *overlayRoot = m_host->overlayRootItem()) {
-#ifdef Q_OS_WIN
-        const bool focused =
-            QMetaObject::invokeMethod(overlayRoot, "restoreInputFocus", Qt::DirectConnection);
-#else
         const bool focused = QMetaObject::invokeMethod(overlayRoot, "focusInputLayer", Qt::DirectConnection);
-#endif
         QQuickItem *focusItem = m_host->overlayWindow()->activeFocusItem();
         qInfo().noquote() << "FG: 覆盖层输入焦点" << (focused && focusItem ? "已建立" : "未建立")
                           << "activeFocusItem:"
@@ -849,7 +833,7 @@ void PresentationShell::step() {
         return;
     }
     const bool idle = m_backend->performance().value(QStringLiteral("idle")).toBool();
-    // Vulkan 和 D3D12 沿用引擎驱动的呈现节拍，包括异步模型与纹理的轮询兜底。
+    // Vulkan 沿用引擎驱动的呈现节拍，包括异步模型与纹理的轮询兜底。
     const bool engineDriven = m_backendName != QLatin1String("metal");
     syncSizes();
     const bool scenePolicyChanged =
@@ -1198,10 +1182,6 @@ bool PresentationShell::eventFilter(QObject *watched, QEvent *event) {
             scheduleNext();
         }
         break;
-#ifdef Q_OS_WIN
-    case QEvent::DevicePixelRatioChange:
-    case QEvent::ScreenChangeInternal:
-#endif
     case QEvent::Resize:
         m_needRecreate = true;
         m_forcePresent = true;
@@ -1226,12 +1206,7 @@ bool PresentationShell::eventFilter(QObject *watched, QEvent *event) {
     // QQuickRenderControl 没有自己的事件来源：可见窗口收到的输入必须原样转发给
     // 离屏的 UI 窗口，否则按钮、滚轮、快捷键全部失效。
     if (QQuickWindow *overlay = m_host ? m_host->overlayWindow() : nullptr) {
-#ifdef Q_OS_WIN
-        const qreal inputRatio = 1.0;
-#else
-        // 非 Windows 原样保留补丁前的输入坐标规则。
         const qreal inputRatio = m_backendName == "metal" ? 1.0 : m_dpr;
-#endif
         switch (event->type()) {
         case QEvent::KeyPress:
             // 兜底且是真正的保障：按键到达时离屏窗口若没有焦点项，KeyPress 会被
@@ -1300,10 +1275,6 @@ bool PresentationShell::eventFilter(QObject *watched, QEvent *event) {
             // 焦点由「可见窗口」这唯一真实来源决定：启动时建立一次，按键到达时兜底。
             break;
         case QEvent::ShortcutOverride:
-#ifdef Q_OS_WIN
-            // 粘贴等组合键要在快捷键匹配之前发给当前输入框。
-            ensureOverlayFocus(overlay);
-#endif
             QCoreApplication::sendEvent(overlay, event);
             break;
         default:
@@ -1322,24 +1293,12 @@ void PresentationShell::ensureOverlayFocus(QQuickWindow *overlay) {
     if (!overlay || !m_host) {
         return;
     }
-#ifdef Q_OS_WIN
-    QQuickItem *root = m_host->overlayRootItem();
-    if (!root) {
-        return;
-    }
-    auto *focusItem = overlay->activeFocusItem();
-    if (!focusItem || focusItem == overlay->contentItem() || focusItem == root ||
-        root->property("phoneLoginNeedsFocus").toBool()) {
-        QMetaObject::invokeMethod(root, "restoreInputFocus", Qt::DirectConnection);
-    }
-#else
     if (overlay->activeFocusItem()) {
         return;
     }
     if (QQuickItem *root = m_host->overlayRootItem()) {
         QMetaObject::invokeMethod(root, "focusInputLayer", Qt::DirectConnection);
     }
-#endif
 }
 
 bool PresentationShell::start() {
@@ -1591,17 +1550,6 @@ QVariantMap PresentationShell::renderState() const {
             {"graphicsDevice", m_rhi != nullptr},
 #ifdef Q_OS_DARWIN
             {"renderer", m_backend ? m_backend->renderTelemetry.snapshot() : QVariantMap{}},
-#endif
-#ifdef Q_OS_WIN
-            {"windowDpr", m_window ? m_window->devicePixelRatio() : 0.0},
-            {"sceneDpr", sceneWindow() ? sceneWindow()->effectiveDevicePixelRatio() : 0.0},
-            {"overlayDpr", inputWindow() ? inputWindow()->effectiveDevicePixelRatio() : 0.0},
-            {"logicalWidth", m_size.width()},
-            {"logicalHeight", m_size.height()},
-            {"targetWidth", m_host ? m_host->pixelSize().width() : 0},
-            {"targetHeight", m_host ? m_host->pixelSize().height() : 0},
-            {"swapchainWidth", m_presenter ? m_presenter->extent().width() : 0},
-            {"swapchainHeight", m_presenter ? m_presenter->extent().height() : 0},
 #endif
             {"backend", m_backendName}};
 }

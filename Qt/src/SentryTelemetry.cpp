@@ -155,7 +155,7 @@ constexpr Action pluginInstallEvents[] = {
 
 QString graphicsBackendName(QStringView backend) {
     const auto name = backend.toString().toLower();
-    static const QStringList names{"metal", "vulkan", "opengl", "opengles2", "d3d12", "d3d11", "null"};
+    static const QStringList names{"metal", "vulkan", "opengl", "opengles2", "null"};
     return names.contains(name) ? name : QStringLiteral("unknown");
 }
 
@@ -359,7 +359,7 @@ bool active() {
 }
 
 bool ownsCrashHandler() {
-    // 初始化失败也可能留下平台异常钩子。换用本地 Crashpad 必须等到下一次启动。
+    // 初始化失败也可能留下平台异常钩子，替换异常处理必须等到下一次启动。
     return attempted;
 }
 
@@ -645,8 +645,7 @@ void audioBackend(AudioBackend backend) {
     if (!running) {
         return;
     }
-    static constexpr std::array names{"separate-process", "qt-multimedia", "qt-ffmpeg", "avplayer",
-                                      "windows-transition"};
+    static constexpr std::array names{"separate-process", "qt-multimedia", "qt-ffmpeg", "avplayer"};
     static auto current = names.size();
     const auto index = size_t(backend);
     if (index < names.size() && current != index) {

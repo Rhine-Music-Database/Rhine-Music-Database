@@ -79,7 +79,7 @@ bool desktopLyricsVisible(const SettingsContext &) {
 }
 
 bool closeVisible(const SettingsContext &) {
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS)
     return true;
 #else
     return false;
@@ -87,7 +87,7 @@ bool closeVisible(const SettingsContext &) {
 }
 
 bool debugModeVisible(const SettingsContext &) {
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS)
     return true;
 #else
     return false;
@@ -281,11 +281,8 @@ QVector<SettingChoice> graphicsChoices(const SettingsContext &) {
     // macOS 只有 Metal 后端；不再暴露 Vulkan/OpenGL 等无效选项。
     return {{"metal", "Metal"}};
 #else
-    // Windows 为 Vulkan → Direct3D 12 → OpenGL，Linux 为 Vulkan → OpenGL。
+    // Linux 为 Vulkan → OpenGL。
     QVector<SettingChoice> values{{"", QStringLiteral("默认 / 自动探测")}, {"vulkan", "Vulkan"}};
-#if defined(Q_OS_WIN) && RHINE_ENABLE_D3D12_BACKEND
-    values.append(SettingChoice{"d3d12", "Direct3D 12"});
-#endif
     values.append(SettingChoice{"opengl", "OpenGL"});
     return values;
 #endif
@@ -372,8 +369,7 @@ QString graphicsBackendLabel(const SettingsContext &context) {
     return QStringLiteral("Metal");
 #else
     const auto saved = context.host ? context.host->preference("graphics-backend") : QString();
-    static const QHash<QString, QString> names{
-        {"vulkan", "Vulkan"}, {"opengl", "OpenGL"}, {"d3d12", "Direct3D 12"}};
+    static const QHash<QString, QString> names{{"vulkan", "Vulkan"}, {"opengl", "OpenGL"}};
     const auto pending = saved.isEmpty() ? QStringLiteral("默认 / 自动探测") : names.value(saved, saved);
     const auto applied = RhineGraphics::activeBackend();
     if (applied.isEmpty()) {
@@ -596,27 +592,10 @@ const QVector<SettingDescriptor> &descriptors() {
              .order = 130,
              .titleEn = "MUSIC VIDEO",
              .titleZh = "自动播放关联 MV",
-             .description = "静音跟随音乐，支持独立窗口、全屏与透明度；Windows 可设为桌面壁纸。",
+             .description = "静音跟随音乐，支持独立窗口、全屏与透明度。",
              .defaultValue = Off,
              .choices = onOffChoices(),
              .visible = desktopWindowVisible});
-#ifdef Q_OS_WIN
-        add({.id = "audio-exclusive",
-             .section = SectionId::Audio,
-             .kind = SettingKind::Choice,
-             .binding = {.kind = BindingKind::Preference,
-                         .preferenceKey = "audio-exclusive",
-                         .action = "audio-exclusive",
-                         .actionPrefix = "setting:audio-exclusive:"},
-             .storage = StorageType::OnOff,
-             .order = 140,
-             .titleEn = "EXCLUSIVE AUDIO",
-             .titleZh = "音频独占输出",
-             .description = "独占系统默认音频设备，其他应用可能无法发声；设备不允许独占时请关闭此选项。",
-             .restartHint = QStringLiteral("下一次播放生效"),
-             .defaultValue = Off,
-             .choices = onOffChoices()});
-#endif
         add({.id = "quality",
              .section = SectionId::Audio,
              .kind = SettingKind::Choice,
@@ -738,27 +717,6 @@ const QVector<SettingDescriptor> &descriptors() {
              .titleZh = "桌面歌词",
              .actionLabel = "样式与同步",
              .visible = desktopLyricsVisible});
-#ifdef Q_OS_MACOS
-        add({.id = "menu-bar-lyrics",
-             .section = SectionId::Playback,
-             .kind = SettingKind::Action,
-             .binding = {.kind = BindingKind::Action, .action = "menu-bar-lyrics:open"},
-             .order = 105,
-             .titleEn = "MENU BAR LYRICS",
-             .titleZh = "菜单栏歌词",
-             .actionLabel = "显示与布局"});
-#endif
-        add({.id = "global-shortcuts-settings",
-             .section = SectionId::Playback,
-             .kind = SettingKind::Action,
-             .binding = {.kind = BindingKind::Action, .action = "shortcuts:open"},
-             .order = 110,
-             .titleEn = "GLOBAL SHORTCUTS",
-             .titleZh = "全局快捷键",
-             .description = "自定义后台播放、音量、桌面歌词与主窗口快捷键",
-             .showDescription = true,
-             .actionLabel = "设置快捷键",
-             .visible = [](const SettingsContext &) { return PlatformFeatures::GlobalShortcuts; }});
         add({.id = "debug-mode",
              .section = SectionId::Performance,
              .kind = SettingKind::Choice,
@@ -987,11 +945,11 @@ const QVector<SettingsSection> &sections() {
         {SectionId::Experimental, 6, 60, "EXPERIMENTAL FEATURES", "实验性功能", "experimental", 120,
          discRotationVisible},
         {SectionId::Storage, 7, 70, "STORAGE", "存储与缓存", "storage", 174, alwaysVisible},
-#if RHINE_SENTRY && (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
+#if RHINE_SENTRY && defined(Q_OS_MACOS)
         {SectionId::Performance, 8, 80, "PERFORMANCE", "性能与诊断", "performance", 436, alwaysVisible},
 #elif RHINE_SENTRY
         {SectionId::Performance, 8, 80, "PERFORMANCE", "性能与诊断", "performance", 328, alwaysVisible},
-#elif defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#elif defined(Q_OS_MACOS)
         {SectionId::Performance, 8, 80, "PERFORMANCE", "性能与诊断", "performance", 220, alwaysVisible},
 #else
         {SectionId::Performance, 8, 80, "PERFORMANCE", "性能与诊断", "performance", 120, alwaysVisible},

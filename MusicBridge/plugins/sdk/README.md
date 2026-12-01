@@ -6,7 +6,7 @@
 
 - manifest/descriptor schemaVersion：`2`
 - 宿主当前插件 API `2.1`，继续支持 API `2.0`
-- 运行时：桌面 bundled Node；移动端 libnode 18
+- 运行时：Android 进程内 `libnode` 18
 - 插件入口：CommonJS 单文件 `plugin.cjs`（源码可以是 ESM，由构建器打包）
 
 ---
@@ -619,4 +619,3 @@ printf '%s\n' '{"id":"1","route":"/plugin/example/search","params":{"args":["hel
 - Host 的 `authenticated()`/`hasCredential()` 和凭据落盘按 `credentials.auth` 对所有插件 id 生效；
   cookie 或 secret 需要跨重启保存时，务必声明对应凭据策略。
 - Qt 的试听判断读取播放结果里的 `trial` 或 `preview` 布尔值。
-- iOS / iPadOS 使用系统文档类型和选择器。Files 与来源应用的打开方式须按实际分发包做真机验收。

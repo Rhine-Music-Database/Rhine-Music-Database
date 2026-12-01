@@ -5,7 +5,7 @@ const { spawnSync, execFileSync } = require('node:child_process');
 const root = path.resolve(__dirname, '..');
 process.chdir(root);
 const checkOnly = process.argv.includes('--check');
-const python = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+const python = process.env.PYTHON || 'python3';
 const sourceRoots = ['Resources/', 'Qt/', 'MusicBridge/', 'scripts/', '.github/'];
 const configuration = new Set([
     'package.json',
@@ -14,10 +14,6 @@ const configuration = new Set([
     '.prettierrc.json',
     '.cmake-format.json',
     'CMakeLists.txt',
-    'build.sh',
-    'share.sh',
-    'Qt/Info.plist.in',
-    'Qt/WindowsIcon.rc.in',
     'Qt/BuildIdentity.h.in',
     '.editorconfig',
     '.clang-format',
@@ -97,14 +93,8 @@ async function main() {
             );
         } else if (file.endsWith('.qml')) {
             // 默认只调整排版，不排序导入和属性，保持 QML 初始化顺序。
-            const qtRoot =
-                process.env.QT_ROOT ||
-                (process.platform === 'darwin'
-                    ? path.join(require('node:os').homedir(), 'Qt/6.12.0/macos')
-                    : '');
-            const qmlformat =
-                process.env.QMLFORMAT ||
-                path.join(qtRoot, 'bin', process.platform === 'win32' ? 'qmlformat.exe' : 'qmlformat');
+            const qtRoot = process.env.QT_ROOT || '';
+            const qmlformat = process.env.QMLFORMAT || path.join(qtRoot, 'bin', 'qmlformat');
             formatted = run(qmlformat, ['--indent-width', '4', '--newline', 'unix', file]);
         } else if (file.endsWith('.py')) {
             formatted = run(python, ['-m', 'black', '--quiet', '--config', 'pyproject.toml', '-'], {

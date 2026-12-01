@@ -1099,37 +1099,10 @@ void FrameProfiler::formatMetrics(bool withDetails) {
                                                audio.value(format).toInt());
         };
         const bool outputKnown = audio.value("outputClientFormatStatus").toInt() == 1;
-        const bool wasapi = outputBackend == 3;
-        QString outputPath =
+        const QString outputPath =
             outputBackend == 1 ? QStringLiteral("QAudioSink / 系统音频路径") : QStringLiteral("未获取");
-        if (wasapi) {
-            switch (audio.value("outputShareMode").toInt()) {
-            case 1:
-                outputPath = QStringLiteral("WASAPI · 共享");
-                break;
-            case 2:
-                outputPath = QStringLiteral("WASAPI · 独占");
-                break;
-            default:
-                outputPath =
-                    outputKnown ? QStringLiteral("WASAPI · 模式未获取") : QStringLiteral("WASAPI · 未打开");
-                break;
-            }
-        }
-        QString submittedFormat = audioFormat("outputSampleRateHz", "outputChannels", "outputSampleFormat");
-        const int validBits = audio.value("outputValidBits").toInt();
-        const int containerBits = audio.value("outputContainerBits").toInt();
-        if (wasapi && outputKnown && validBits > 0 && containerBits >= validBits &&
-            audio.value("outputSampleFormat").toInt() != QAudioFormat::Float) {
-            const auto bits =
-                validBits == containerBits
-                    ? QStringLiteral("PCM %1 位").arg(validBits)
-                    : QStringLiteral("PCM %1 位有效 / %2 位容器").arg(validBits).arg(containerBits);
-            submittedFormat = QStringLiteral("%1 Hz / %2 / %3 声道")
-                                  .arg(audio.value("outputSampleRateHz").toInt())
-                                  .arg(bits)
-                                  .arg(audio.value("outputChannels").toInt());
-        }
+        const QString submittedFormat =
+            audioFormat("outputSampleRateHz", "outputChannels", "outputSampleFormat");
         QStringList conversions;
         if (audio.value("outputSampleRateConverted").toBool()) {
             conversions << QStringLiteral("采样率");
@@ -1147,7 +1120,7 @@ void FrameProfiler::formatMetrics(bool withDetails) {
                            "设备首选  %7\n硬件格式  未获取\n")
                 .arg(preferSource ? QStringLiteral("保留源格式") : QStringLiteral("跟随系统"), outputPath,
                      audioFormat("sampleRateHz", "channels", "sampleFormat"), submittedFormat,
-                     wasapi ? QStringLiteral("系统混音格式") : QStringLiteral("系统当前"),
+                     QStringLiteral("系统当前"),
                      audioFormat("outputSystemSampleRateHz", "outputSystemChannels",
                                  "outputSystemSampleFormat"),
                      audioFormat("outputPreferredSampleRateHz", "outputPreferredChannels",
@@ -1177,10 +1150,6 @@ void FrameProfiler::formatMetrics(bool withDetails) {
                 .arg(audio.value("outputUnderruns").toInt())
                 .arg(audio.value("outputError").toInt())
                 .arg(audio.value("outputRebuilds").toInt());
-        const auto wasapiError = quint32(audio.value("outputWasapiError").toInt());
-        if (wasapiError != 0) {
-            m_details += QStringLiteral("\nWASAPI 错误  0x%1").arg(wasapiError, 8, 16, QLatin1Char('0'));
-        }
     }
     // 当前渲染配置：后端取自窗口实际使用的图形 API（不是启动时的选择，回退后也能看出来），
     // 其余取自运行时环境变量——RhiScene 读的是同一份值，所以这里显示的就是真正生效的配置。

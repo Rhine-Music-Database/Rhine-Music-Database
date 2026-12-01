@@ -59,26 +59,8 @@ constexpr char kSeekActionPrefix[] = "rhine.media.SEEK:";
 /** 建立原生音乐、HUD、场景的值接口；所有异步失效统一唤醒 Qt 帧调度。 */
 NativeApplication::NativeApplication(Host *host, Glyphs *glyphs, NativeScene *scene, QJsonObject content,
                                      QObject *parent)
-    : QObject(parent), music(host, content), shortcuts(host), hud(host, glyphs, &music, sceneActions(scene)),
+    : QObject(parent), music(host, content), hud(host, glyphs, &music, sceneActions(scene)),
       m_host(host), m_scene(scene) {
-    hud.shortcuts = &shortcuts;
-    connect(&shortcuts, &GlobalShortcuts::changed, host, &Host::invalidate);
-    connect(&shortcuts, &GlobalShortcuts::activated, this, [this](const QString &action) {
-        if (action == "toggle") {
-            music.player.toggle();
-        } else if (action == "prev" || action == "next") {
-            music.player.next(action == "next" ? 1 : -1);
-        } else if (action == "volume-up" || action == "volume-down") {
-            music.player.volume(std::clamp(
-                music.player.state["volume"].toDouble() + (action == "volume-up" ? 0.05 : -0.05), 0., 1.));
-        } else if (action == "like" && !music.player.current.isEmpty()) {
-            music.like(music.player.current);
-        } else if (action == "lyrics") {
-            m_host->setPreference("desktop-lyrics",
-                                  m_host->preference("desktop-lyrics") == "on" ? "off" : "on");
-        }
-        m_host->invalidate();
-    });
     connect(&music, &MusicLibrary::invalidated, host, &Host::invalidate);
     connect(&music, &MusicLibrary::selectionRequested, this,
             [scene](int index, QJsonObject navigation) { scene->select(index, navigation); });

@@ -169,7 +169,7 @@
 - 残留材料：[worktree-salvage-2026-11-19.tar.gz](worktree-salvage-2026-11-19.tar.gz)
 - 基线与证据台账：`docs/flutter-migration/00-baseline.md`、`docs/flutter-migration/evidence/device-2026-11-09.md`
 - 契约：`docs/flutter-migration/contracts/{domain,hud-protocol,layout,settings-platform,storage,text-color,text-shaping}.md`
-- 计划：`docs/superpowers/plans/2026-11-09-qt-flutter-1to1-migration.md`（规划稿）、`2026-11-08-flutter-android-rewrite.md`（旧计划，不实施）
+- 计划：`docs/superpowers/plans/2026-11-09-qt-flutter-1to1-migration.md`（规划稿）；旧 Flutter 重构计划已删除
 - 平台文档：`docs/ANDROID.md`、`docs/RENDER-ARCHITECTURE.md`
 
 ## 10. 删除后的残留引用（历史出处，不是路径依赖）

@@ -90,7 +90,7 @@ fs.copyFileSync(
     path.join(target, 'plugin-control-cli.cjs'),
 );
 if (!androidRuntime) {
-    const nodeName = process.platform === 'win32' ? 'node.exe' : 'node';
+    const nodeName = 'node';
     fs.copyFileSync(path.join(bridge, nodeName), path.join(target, nodeName));
     fs.chmodSync(path.join(target, nodeName), 0o755);
 }

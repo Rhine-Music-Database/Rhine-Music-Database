@@ -6,9 +6,6 @@
 #include "AppUpdater.h"
 #include "DesktopLyricsAppearance.h"
 #include "Host.h"
-#ifdef Q_OS_MACOS
-#include "MacMenuBarSettings.h"
-#endif
 #include "MusicLibrary.h"
 #include "ProviderRegistry.h"
 #include "MusicPlayer.h"
@@ -380,7 +377,7 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
                    QStringLiteral("在性能面板内手动收集、导出诊断文件。"));
 #endif
         // main 新增：调试模式（原生崩溃诊断），仅桌面平台编译。
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS)
         const auto *debugSetting = SettingsSchema::find("debug-mode");
         const bool debugModeEnabled =
             debugSetting && SettingsSchema::enabled(*debugSetting, settingsContext());
@@ -422,7 +419,7 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
                 }
             }
         }
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS)
         const int sentryTop = 220;
 #else
         const int sentryTop = 112;
@@ -669,21 +666,10 @@ void NativeHud::restoreSettingsDefaults() {
     m_host->setPreference("debug-mode", "off");
     // 桌面歌词的样式行不在主表中，整组恢复到新的默认值并关闭悬浮层。
     if (PlatformFeatures::DesktopLyrics) {
-        if (shortcuts) {
-            shortcuts->setEnabled(false);
-            shortcuts->restoreDefaults();
-        }
         m_host->setPreference(QString::fromLatin1(DesktopLyrics::EnabledKey), QStringLiteral("off"));
         DesktopLyrics::resetAppearance(m_host);
         desktopLyricsAppearanceLoaded = false;
     }
-#ifdef Q_OS_MACOS
-    m_host->setPreference(MacMenuBar::EnabledPreference, {});
-    m_host->setPreference(MacMenuBar::ControlsPreference, {});
-    m_host->setPreference(MacMenuBar::IconPreference, {});
-    m_host->setPreference(MacMenuBar::WidthPreference, {});
-    m_host->setPreference(MacMenuBar::TranslationPreference, {});
-#endif
     settingsScroll = 0;
     refreshSettingsLayout();
     m_music->status = QStringLiteral("已恢复默认设置");

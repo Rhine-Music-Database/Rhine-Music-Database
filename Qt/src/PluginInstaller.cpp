@@ -26,16 +26,10 @@ QString clientVersion() {
 }
 
 QString platform() {
-#if defined(Q_OS_IOS)
-    return QStringLiteral("ios");
-#elif defined(Q_OS_ANDROID)
+#if defined(Q_OS_ANDROID)
     return QStringLiteral("android");
-#elif defined(Q_OS_MACOS)
-    return QStringLiteral("macos");
-#elif defined(Q_OS_WIN)
-    return QStringLiteral("windows");
 #else
-    return QStringLiteral("linux");
+    return {};
 #endif
 }
 
@@ -81,20 +75,11 @@ void run(QObject *context, const QString &root, QJsonObject request, Reply reply
     BridgeProcess::runPluginControl(context, root, request, timeout, std::move(reply));
 #else
     const auto bridge = QDir(root).absoluteFilePath("MusicBridge");
-#ifdef Q_OS_WIN
-    const auto node = bridge + "/node.exe";
-#else
     const auto node = bridge + "/node";
-#endif
     auto *process = new QProcess(context);
     auto *timer = new QTimer(process);
     timer->setSingleShot(true);
     QProcessEnvironment environment;
-#ifdef Q_OS_WIN
-    const auto system = QProcessEnvironment::systemEnvironment();
-    environment.insert("SystemRoot", system.value("SystemRoot"));
-    environment.insert("WINDIR", system.value("WINDIR"));
-#endif
     process->setProcessEnvironment(environment);
     process->setWorkingDirectory(bridge);
     process->setStandardErrorFile(QProcess::nullDevice());

@@ -281,9 +281,6 @@ void NativeHud::closeModal() {
         return;
     }
     const bool wasOpen = !modal.isEmpty() && !closing;
-    if (shortcuts && modal == "shortcuts") {
-        shortcuts->cancelRecording();
-    }
     m_sortRequest.reset();
     ++m_searchGeneration;
     if (modal == "login") {
@@ -836,7 +833,7 @@ void NativeHud::action(QString value) {
             const auto consent = RhineSentry::newConsent();
             if (!consent.isEmpty()) {
                 m_host->setPreference(value, consent);
-                // 远端遥测与本地 Crashpad 互斥，开启遥测时强制关闭调试模式。
+                // 远端遥测与遗留本地调试模式互斥，开启遥测时保持既有偏好约束。
                 m_host->setPreference("debug-mode", QStringLiteral("off"));
             }
         }
@@ -1051,16 +1048,6 @@ void NativeHud::action(QString value) {
     }
     if (value.startsWith("desktop-lyrics:")) {
         applyDesktopLyricsAction(value);
-        return;
-    }
-#ifdef Q_OS_MACOS
-    if (value.startsWith("menu-bar-lyrics:")) {
-        applyMenuBarLyricsAction(value);
-        return;
-    }
-#endif
-    if (value.startsWith("shortcuts:")) {
-        applyShortcutAction(value);
         return;
     }
     if (value.startsWith("setting:")) {
@@ -1599,21 +1586,13 @@ void NativeHud::action(QString value) {
         m_host->setPreference("debug-mode", enabled ? "off" : "on");
     } else if (value == "graphics-backend") {
         // 后端切换需要重启生效：仅写入配置，由下次启动的 selectGraphicsBackend 应用。
-        // 顺序：默认（自动探测）→ Vulkan → D3D12 → OpenGL → 默认。
+        // 顺序：默认（自动探测）→ Vulkan → OpenGL → 默认。
         const auto current = m_host->preference("graphics-backend");
         QString next;
         if (current.isEmpty()) {
             next = QStringLiteral("vulkan");
         } else if (current == "vulkan") {
-#if defined(Q_OS_WIN) && RHINE_ENABLE_D3D12_BACKEND
-            next = QStringLiteral("d3d12");
-#else
             next = QStringLiteral("opengl");
-#endif
-#if defined(Q_OS_WIN) && RHINE_ENABLE_D3D12_BACKEND
-        } else if (current == "d3d12") {
-            next = QStringLiteral("opengl");
-#endif
         }
         m_host->setPreference("graphics-backend", next);
     } else if (value.startsWith("gpu-index:")) {
@@ -1882,14 +1861,8 @@ void NativeHud::key(QString value, bool command) {
         return;
     }
     if (value == "Escape") {
-        if (modal == "shortcuts") {
-            action("shortcuts:back");
-        } else if (modal == "desktop-lyrics") {
+        if (modal == "desktop-lyrics") {
             action("desktop-lyrics:back");
-#ifdef Q_OS_MACOS
-        } else if (modal == "menu-bar-lyrics") {
-            action("menu-bar-lyrics:back");
-#endif
         } else if (modal.isEmpty()) {
             action("back");
         } else {

@@ -33,8 +33,6 @@ assert not any(
     for key, value in manifest["scripts"].items()
 )
 for path in [
-    root / "build.sh",
-    root / "share.sh",
     *sorted((root / "scripts").glob("*.sh")),
 ]:
     source = path.read_text(encoding="utf-8")
@@ -55,9 +53,6 @@ assert not (root / "Qt/src/MetalScene.mm").exists()
 assert not (root / "Resources/Archive.metal").exists()
 identity = "rhine.music.database"
 assert f'set(RHINE_APPLICATION_ID "{identity}")' in cmake
-plist = (root / "Qt/Info.plist.in").read_text(encoding="utf-8")
-assert "<key>CFBundleIdentifier</key><string>@RHINE_APPLICATION_ID@</string>" in plist
-assert "<key>CFBundleExecutable</key><string>RhineMusicDatabase</string>" in plist
 runtime_sources = "\n".join(
     path.read_text(encoding="utf-8")
     for path in (root / "Qt/src").glob("*")
@@ -76,16 +71,11 @@ for retired in [
         f"Retired application source remains: {retired}"
     )
 assert not re.search(
-    r"cc\.[a-z]+\.rhine|native-panel|RhineMusicPanel", runtime_sources + plist + cmake
+    r"cc\.[a-z]+\.rhine|native-panel|RhineMusicPanel", runtime_sources + cmake
 ), "Legacy application namespace"
-assert (
-    "kSecAttrService : QString::fromLatin1(AppIdentity::Id).toNSString()"
-    in runtime_sources
-)
 assert "setApplicationName(AppIdentity::Id)" in runtime_sources
 assert "setOrganizationDomain(AppIdentity::Id)" in runtime_sources
 
-assert (root / "Qt/src/PlatformWindows.cpp").exists()
 assert not (root / "output/RhineNativePanel.app").exists()
 assert not (root / "output/qt-reference").exists()
 result = {

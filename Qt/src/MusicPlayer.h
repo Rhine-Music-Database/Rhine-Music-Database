@@ -80,9 +80,6 @@ class MusicPlayer : public QObject {
     QString m_playAttemptId;
     QElapsedTimer m_playAttemptClock;
     QString m_remoteCover;
-#ifdef Q_OS_IOS
-    std::unique_ptr<QObject> m_playbackBackgroundTask;
-#endif
     bool remoteCommand(const QString &method, QJsonObject arguments = {});
     void setLoading(bool value);
     void recoverPlayback();
@@ -92,17 +89,4 @@ class MusicPlayer : public QObject {
     QString effectivePlaybackQuality() const;
     void finishOnlinePlayback(const QJsonObject &track, const QJsonObject &audio);
     void fail(QString error, RhineSentry::PlaybackFailure failure = {});
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
-    bool m_appleTransitionsEnabled = false;
-    bool m_appleTransitionAttempted = false;
-    int m_appleNextIndex = -1;
-    quint64 m_appleTransitionRevision = 0;
-    int m_appleTransitionEpoch = -1;
-    QJsonObject m_appleNextAudio;
-    QString m_appleOutgoingKey;
-    QString m_appleIncomingKey;
-    void prepareAppleTransition();
-    void invalidateAppleTransition(bool keepSelection = false);
-    void commitAppleTransition();
-#endif
 };

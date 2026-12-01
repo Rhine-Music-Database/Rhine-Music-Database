@@ -32,19 +32,8 @@ struct Api {
         // ship FFmpeg 9; also accept the ABI pairs from FFmpeg 6/7/8.
         for (const auto &directory : directories) {
             for (int major = 7; major >= 4; --major) {
-#ifdef Q_OS_IOS
-                const auto swrName = QStringLiteral("libswresample.framework");
-                const auto utilName = QStringLiteral("libavutil.framework");
-#elif defined(Q_OS_WIN)
-                const auto swrName = QStringLiteral("swresample-%1.dll").arg(major);
-                const auto utilName = QStringLiteral("avutil-%1.dll").arg(major + 54);
-#elif defined(Q_OS_DARWIN)
-                const auto swrName = QStringLiteral("libswresample.%1*.dylib").arg(major);
-                const auto utilName = QStringLiteral("libavutil.%1*.dylib").arg(major + 54);
-#else
                 const auto swrName = QStringLiteral("libswresample.so.%1*").arg(major);
                 const auto utilName = QStringLiteral("libavutil.so.%1*").arg(major + 54);
-#endif
                 QDir dir(directory);
                 const auto swrFiles =
                     dir.entryList({swrName}, QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot);
@@ -53,13 +42,8 @@ struct Api {
                 if (swrFiles.isEmpty() || utilFiles.isEmpty()) {
                     continue;
                 }
-#ifdef Q_OS_IOS
-                util.setFileName(dir.absoluteFilePath(utilFiles.first()) + "/libavutil");
-                swr.setFileName(dir.absoluteFilePath(swrFiles.first()) + "/libswresample");
-#else
                 util.setFileName(dir.absoluteFilePath(utilFiles.first()));
                 swr.setFileName(dir.absoluteFilePath(swrFiles.first()));
-#endif
                 if (!util.load() || !swr.load()) {
                     swr.unload();
                     util.unload();

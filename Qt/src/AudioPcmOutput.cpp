@@ -34,11 +34,6 @@ void AudioPcmOutput::reset(const QAudioDevice &next, AudioOutputFormat::Policy n
         sink->reset();
     }
     sink.reset();
-#ifdef Q_OS_WIN
-    native.reset();
-    wasapiError = 0;
-    nativeSubmittedFrames = 0;
-#endif
     writer = nullptr;
     resampler.reset();
     pending.clear();
@@ -61,12 +56,6 @@ void AudioPcmOutput::reset(const QAudioDevice &next, AudioOutputFormat::Policy n
 bool AudioPcmOutput::open(const QAudioFormat &source) {
     input = source;
     const auto supported = [this](const QAudioFormat &format) {
-#ifdef Q_OS_WIN
-        // Exclusive capability belongs to the endpoint driver, not Qt's shared-mode query.
-        if (exclusive) {
-            return true;
-        }
-#endif
         return device.isFormatSupported(format);
     };
     const auto preferred = device.preferredFormat();
@@ -75,31 +64,11 @@ bool AudioPcmOutput::open(const QAudioFormat &source) {
         fail(1);
         return false;
     }
-#ifdef Q_OS_WIN
-    native = std::make_unique<WindowsAudioOutput>();
-    const bool preferSource = policy == AudioOutputFormat::Policy::Source;
-    const auto fallback = exclusive && preferSource
-                              ? AudioOutputFormat::select(source, system.format, preferred,
-                                                          AudioOutputFormat::Policy::System, supported)
-                              : preferred;
-    if (!native->open(device.id(), exclusive, submitted, fallback, preferSource)) {
-        fail(3);
-        return false;
-    }
-    submitted = native->format();
-#endif
     resampler = std::make_unique<AudioResampler>();
     if (!resampler->configure(source, submitted)) {
         fail(2);
         return false;
     }
-#ifdef Q_OS_WIN
-    native->setVolume(volume);
-    native->setPaused(paused);
-    ++rebuilds;
-    consumptionClock.start();
-    return true;
-#endif
     sink = std::make_unique<QAudioSink>(device, submitted);
     sink->setVolume(volume);
     sink->setBufferSize(submitted.bytesForDuration(SINK_BUFFER_MS * 1000));
@@ -219,11 +188,6 @@ void AudioPcmOutput::pause(bool value) {
     if (!paused) {
         consumptionClock.start();
     }
-#ifdef Q_OS_WIN
-    if (native) {
-        native->setPaused(paused);
-    }
-#endif
     if (sink) {
         if (paused) {
             sink->suspend();
@@ -240,11 +204,6 @@ void AudioPcmOutput::pause(bool value) {
 }
 void AudioPcmOutput::setVolume(float value) {
     volume = std::clamp(value, 0.f, 1.f);
-#ifdef Q_OS_WIN
-    if (native) {
-        native->setVolume(volume);
-    }
-#endif
     if (sink) {
         sink->setVolume(volume);
     }
@@ -254,11 +213,6 @@ qint64 AudioPcmOutput::position() const {
         return baseMs;
     }
     const auto duration = writtenBytes * 1000000 / submitted.bytesPerFrame() / submitted.sampleRate();
-#ifdef Q_OS_WIN
-    if (native) {
-        return baseMs + std::clamp<qint64>(native->processedUSecs(), 0, duration) / 1000;
-    }
-#endif
     return baseMs + std::clamp<qint64>(sink->processedUSecs(), 0, duration) / 1000;
 }
 void AudioPcmOutput::fail(int code) {
@@ -267,13 +221,6 @@ void AudioPcmOutput::fail(int code) {
     }
     failure = code;
     timer.stop();
-#ifdef Q_OS_WIN
-    if (native) {
-        wasapiError = int(native->error());
-        baseMs = position();
-        native.reset();
-    }
-#endif
     if (sink) {
         sink->suspend();
     }
@@ -289,21 +236,9 @@ void AudioPcmOutput::updatePressure() {
         return;
     }
     auto bytes = pending.size() - offset;
-#ifdef Q_OS_WIN
-    if (native) {
-        bytes += native->queuedBytes();
-    }
-#endif
-    qint64 reserveMs = 0;
-#ifdef Q_OS_WIN
-    // The native queue also supplies the device's prefill; do not throttle the
-    // decoder before that prefill can start the client.
-    if (native) {
-        reserveMs = SINK_BUFFER_MS;
-    }
-#endif
-    const bool next = pressured ? bytes > submitted.bytesForDuration((PRESSURE_LOW_MS + reserveMs) * 1000)
-                                : bytes > submitted.bytesForDuration((PRESSURE_HIGH_MS + reserveMs) * 1000);
+    const bool next =
+        pressured ? bytes > submitted.bytesForDuration(PRESSURE_LOW_MS * 1000)
+                  : bytes > submitted.bytesForDuration(PRESSURE_HIGH_MS * 1000);
     if (next == pressured) {
         return;
     }
@@ -316,50 +251,6 @@ void AudioPcmOutput::pump() {
     if (paused || failure || drained) {
         return;
     }
-#ifdef Q_OS_WIN
-    if (native) {
-        if (native->error() != 0) {
-            fail(3);
-            return;
-        }
-        auto count = std::min<qsizetype>(pending.size() - offset, native->bytesFree());
-        count -= count % submitted.bytesPerFrame();
-        if (count > 0) {
-            native->enqueue(QAudioBuffer(pending.mid(offset, count), submitted));
-            offset += count;
-            writtenBytes += count;
-        }
-        if (offset == pending.size()) {
-            pending.clear();
-            offset = 0;
-        }
-        updatePressure();
-        const auto playedUs = native->processedUSecs();
-        const auto submittedFrames = native->consumedFrames();
-        // The device clock can move even when the driver has stopped accepting packets.
-        const bool progressed = native->queuedBytes() > 0 ? submittedFrames != nativeSubmittedFrames
-                                                          : !ending || playedUs != consumedUs;
-        nativeSubmittedFrames = submittedFrames;
-        consumedUs = playedUs;
-        if (progressed) {
-            consumptionClock.restart();
-        } else if (consumptionClock.isValid() && consumptionClock.elapsed() > STALL_TIMEOUT_MS) {
-            fail(6);
-            return;
-        }
-        if (ending && pending.isEmpty()) {
-            native->finish();
-            if (native->drained()) {
-                drained = true;
-                timer.stop();
-                if (completed) {
-                    completed();
-                }
-            }
-        }
-        return;
-    }
-#endif
     if (writer && offset < pending.size()) {
         auto count = std::min<qint64>(pending.size() - offset, sink->bytesFree());
         count -= count % submitted.bytesPerFrame();
@@ -409,15 +300,6 @@ QJsonObject AudioPcmOutput::snapshot() const {
                            input.channelConfig() != submitted.channelConfig());
     // 缓冲 = 尚未写进设备的应用队列 + 已占用的 sink 环形缓冲，统一按提交格式换算。
     auto buffered = sink ? sink->bufferSize() - sink->bytesFree() : qsizetype(0);
-#ifdef Q_OS_WIN
-    if (native && submitted.isValid()) {
-        format = format || native->validBits() < submitted.bytesPerSample() * 8;
-        const auto submittedBytes = native->consumedFrames() * submitted.bytesPerFrame();
-        const auto playedBytes =
-            native->processedUSecs() * submitted.sampleRate() / 1000000 * submitted.bytesPerFrame();
-        buffered = native->queuedBytes() + std::max<qint64>(0, qint64(submittedBytes) - playedBytes);
-    }
-#endif
     const auto bytes = pending.size() - offset + buffered;
     return {
         {"outputPolicy", int(policy)},
@@ -439,11 +321,7 @@ QJsonObject AudioPcmOutput::snapshot() const {
         {"outputResampleMaxMs", double(conversionMaxNs) / 1e6},
         {"outputBufferMs",
          submitted.isValid() ? double(bytes) * 1000 / submitted.bytesPerFrame() / submitted.sampleRate() : 0},
-        {"outputUnderruns",
-#ifdef Q_OS_WIN
-         native ? native->underrunCount() :
-#endif
-                underruns},
+        {"outputUnderruns", underruns},
         {"outputError", failure},
         {"outputRebuilds", rebuilds},
         {"outputBackpressure", pressured},
@@ -451,14 +329,6 @@ QJsonObject AudioPcmOutput::snapshot() const {
         {"outputProcessedMs", double(position())},
         {"outputFallback",
          policy == AudioOutputFormat::Policy::Source && open && (rate || format || channels)},
-#ifdef Q_OS_WIN
-        {"outputBackend", 3},
-        {"outputShareMode", open && native ? native->shareMode() : 0},
-        {"outputValidBits", open && native ? native->validBits() : 0},
-        {"outputContainerBits", open && native ? native->containerBits() : 0},
-        {"outputWasapiError", native ? int(native->error()) : wasapiError}
-#else
         {"outputBackend", 1}
-#endif
     };
 }

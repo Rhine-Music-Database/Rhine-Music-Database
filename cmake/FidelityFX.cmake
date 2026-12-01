@@ -10,9 +10,6 @@
 #   from the SDK's GLSL sources at build time: FfxShaderCompiler.cmake builds ffx_shader_compiler from source,
 #   and Glslang.cmake builds the glslangValidator it drives. No prebuilt binary from
 #   FidelityFX-SDK/sdk/tools/**/libs/ is used on any platform.
-# * DX12 backend: kept behind if(WIN32) and delegated to the SDK's own CMake. The shader compiler it drives is
-#   our own ffx_sc, and the DXC behind it is built from third_party/dxc at build time (Dxc.cmake) — the
-#   prebuilt sdk/tools/binary_store/FidelityFX_SC.exe is never used. It never blocks a Linux build.
 #
 # Nothing under FidelityFX-SDK/ or FidelityFX-FSR/ is modified. GCC/Clang need a few compatibility shims that
 # are supplied from the build tree instead: * FFX_GCC removes __declspec(dllexport) from FFX_API
@@ -23,8 +20,8 @@
 # Targets exposed for the eventual FSR3 runtime wiring: FidelityFX::SDK               aggregate (components +
 # available backends) FidelityFX::fsr3upscaler      FSR3 upscaler host API FidelityFX::frameinterpolation
 # frame interpolation host API FidelityFX::opticalflow       optical flow host API FidelityFX::backend_vk
-# Vulkan backend (when Vulkan is available) FidelityFX::backend_dx12      DX12 backend (WIN32 only)
-# FidelityFX::fsr1_reference    FSR1 EASU/RCAS shader sources (reference only)
+# Vulkan backend (when Vulkan is available) FidelityFX::fsr1_reference    FSR1 EASU/RCAS shader sources
+# (reference only)
 
 include_guard(GLOBAL)
 
@@ -502,163 +499,6 @@ else()
 endif()
 
 # ---------------------------------------------------------------------------
-# DX12 backend (Windows only). The SDK's own CMake still drives the permutation build, but the tools it drives
-# (ffx_sc + DXC) are compiled from source here; nothing comes from the prebuilt binaries checked into the SDK.
-# Never part of a Linux build.
-# ---------------------------------------------------------------------------
-
-set(RHINE_FFX_DX12_AVAILABLE FALSE)
-if(WIN32 AND RHINE_ENABLE_D3D12_BACKEND)
-    include("${CMAKE_CURRENT_LIST_DIR}/Dxc.cmake")
-
-    set(FFX_API_DX12 ON)
-    set(FFX_PLATFORM_NAME x64)
-    set(FFX_INCLUDE_PATH "${RHINE_FFX_SDK_DIR}/sdk/include")
-    # 不是 sdk/include：SDK 自己的 sdk/CMakeLists.txt:174 把 FFX_LIB_PATH 定义成 <sdk>/libs，dx12 后端靠
-    # `target_include_directories(... PUBLIC ${FFX_LIB_PATH})` 才能解析 antilag2/ffx_antilag2_dx12.h 与 pix/pix3.h
-    # 这两个头。写成 include 就会得到 "fatal error C1083: Cannot open include file: 'pix/pix3.h'"。
-    set(FFX_LIB_PATH "${RHINE_FFX_SDK_DIR}/sdk/libs")
-    set(FFX_SHARED_PATH "${RHINE_FFX_SDK_DIR}/sdk/src/shared")
-    set(FFX_HOST_PATH "${FFX_INCLUDE_PATH}/FidelityFX/host")
-    set(FFX_GPU_PATH "${FFX_INCLUDE_PATH}/FidelityFX/gpu")
-    set(FFX_COMPONENTS_PATH "${RHINE_FFX_SDK_DIR}/sdk/src/components")
-    set(FFX_HOST_BACKENDS_PATH "${FFX_HOST_PATH}/backends")
-    set(FFX_SRC_BACKENDS_PATH "${RHINE_FFX_SDK_DIR}/sdk/src/backends")
-    # 不用 SDK 签入的 sdk/tools/binary_store/FidelityFX_SC.exe：那是预编译二进制。 这里两个工具都从源码编： * ffx_sc ——
-    # cmake/FfxShaderCompiler.cmake，从 SDK 的 ffx_shader_compiler 源码； * DXC    —— cmake/Dxc.cmake，从
-    # third_party/dxc（LLVM 级，首次较慢，之后复用）。
-    rhine_dxc_build(_rhine_ffx_dxc_exe _rhine_ffx_dxc_dll)
-    rhine_ffx_build_shader_compiler("${RHINE_FFX_SDK_DIR}" _rhine_ffx_sc_exe)
-    if(NOT _rhine_ffx_sc_exe OR NOT _rhine_ffx_dxc_dll)
-        # 不静默降级：没有这两个工具就生成不了置换头，DX12 后端连编译都过不去， 运行期 ffxFsr3UpscalerContextCreate 也必然失败。早点报出来更好查。
-        message(FATAL_ERROR "FidelityFX: 无法从源码构建 DX12 着色器工具链（ffx_sc / DXC）。"
-                            "请检查 MSVC 工具链、Python 3 与 DIA SDK 是否就绪。")
-    endif()
-
-    # ffx_sc 用 -dxcdll=<dxcompiler.dll 路径> 指定 DXC（见 sdk/tools/ffx_shader_compiler/src/ffx_sc.cpp 里 -dxcdll
-    # 的解析；没有 -dxcexe 这个 参数）。SDK 的 CMakeCompileShaders.txt 把命令写成 `COMMAND ${EXECUTABLE} ...`（未加引号），所以这里用列表：
-    # 第一个元素是工具本身，后面是每次调用都附带的参数。
-    set(RHINE_FFX_DX12_SHADER_THREADS
-        2
-        CACHE STRING "Worker threads per DX12 shader compiler invocation")
-    if(NOT RHINE_FFX_DX12_SHADER_THREADS MATCHES "^[1-9][0-9]*$")
-        message(FATAL_ERROR "RHINE_FFX_DX12_SHADER_THREADS must be a positive integer")
-    endif()
-    # Ninja already compiles multiple passes concurrently; avoid N processes x N threads.
-    set(FFX_SC_EXECUTABLE
-        "${_rhine_ffx_sc_exe};-dxcdll=${_rhine_ffx_dxc_dll};-num-threads=${RHINE_FFX_DX12_SHADER_THREADS}")
-
-    # dxcompiler.dll 由 -dxcdll 的绝对路径加载；它内部再按“可执行文件所在目录”找 dxil.dll，所以把两个 DLL 一并放到 ffx_sc.exe 旁边（构建树里，随 ffx_sc
-    # 更新）。
-    add_custom_command(
-        TARGET ffx_sc
-        POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_rhine_ffx_dxc_dll}" "$<TARGET_FILE_DIR:ffx_sc>"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${RHINE_DXC_OUTPUT_DIR}/dxil.dll"
-                "$<TARGET_FILE_DIR:ffx_sc>"
-        VERBATIM)
-    add_dependencies(ffx_sc rhine_dxc)
-    # SDK 1.1.4 的 dx12/CMakeLists.txt 只认这些按效果命名的开关：FFX_FSR1、FFX_FSR2、 FFX_FSR3UPSCALER、FFX_FI、FFX_OF……（FFX_ALL
-    # 是它们的并集）。FFX_FSR / FFX_FSR3 是它不认识的名字，写了等于什么都没开。而 shader blob 访问器 （ffx_*_shaderblobs.cpp）和
-    # CMakeShaders*.txt 全挂在这些开关上：一个都不开的话 后端仍然编得过，但 FSR3 上下文创建时找不到 permutation blob，运行期必然失败。
-    set(FFX_FSR3UPSCALER ON)
-    set(FFX_FI ON)
-    set(FFX_OF ON)
-    set(FFX_ALL OFF)
-    set(FFX_BUILD_AS_DLL OFF)
-    set(SHADERS "")
-    if(CMAKE_GENERATOR STREQUAL "Ninja")
-        set(USE_DEPFILE TRUE)
-    else()
-        set(USE_DEPFILE FALSE)
-    endif()
-    # 置换头由我们自己的 ffx_sc 在构建时生成，工具是刚编出来的，不存在“缺失”这种 状态：真出问题会在构建时以 ExternalProject / 编译错误的形式暴露，而不是悄悄关掉 DX12 ——
-    # 关掉之后运行期 ffxFsr3UpscalerContextCreate 必然失败，更难查。
-    set(FFX_AUTO_COMPILE_SHADERS ON)
-
-    # The SDK's DX12 target links `pixlib` from the Cauldron framework, which we do not build; an empty
-    # interface target keeps the backend linkable.
-    if(NOT TARGET pixlib)
-        add_library(pixlib INTERFACE)
-    endif()
-    # SDK 的着色器脚本有一个自引用 bug，会把字面变量名混进 ninja 的 DEPENDS。
-    #
-    # sdk/include/FidelityFX/gpu/CMakeCompileShaders.txt 里： function(compile_shaders_with_depfile ...
-    # PERMUTATION_OUTPUTS)   # 形参 list(APPEND PERMUTATION_OUTPUTS ${WAVE32_PERMUTATION_HEADER})  # 追加到形参
-    # set(${PERMUTATION_OUTPUTS} ${PERMUTATION_OUTPUTS} PARENT_SCOPE) # ← 问题在这 最后一行展开后是
-    # set(FSR3UPSCALER_PERMUTATION_OUTPUTS "FSR3UPSCALER_PERMUTATION_OUTPUTS;<路径>...") 即把变量名本身当作列表首元素写出去。这个裸名经
-    # add_shader_output() 汇入 FFX_SC_PERMUTATION_OUTPUTS，再由 dx12/CMakeLists.txt:561 消费：
-    # add_custom_target(ffx_shader_permutations_dx12 DEPENDS ${FFX_SC_PERMUTATION_OUTPUTS}) CMake
-    # 把裸名当成相对路径（基准是这个子目录的 binary dir），于是 ninja 报 "'fidelityfx/dx12/FSR3UPSCALER_PERMUTATION_OUTPUTS' missing
-    # and no known rule" 这与 glob 是否命中、*.hlsl 是否存在无关——即使着色器齐全也照样发生。
-    #
-    # 为什么只有 Windows 中招：Linux 不走 SDK 的 add_subdirectory，而是用本文件里 _rhine_ffx_generate_vk_shaders 自己生成置换头。
-    #
-    # 修法：add_subdirectory 之前把这些幽灵路径建成真实文件。它们只是 ninja 的依赖 占位，不是置换头本身（真正的 *_permutations.h 仍由 SDK 的
-    # add_custom_command 生成）。改 SDK 源码会脏化 submodule 工作树，且每次 configure 重写后又会复发。
-
-    # i nocticed github action inf load gif is slower than endfield Rekindled's bpm when fixing windows ci
-    # because th problem is so eh, is like many evils (oh thrers no neuro) so i should fix mang times
-    set(_rhine_ffx_dx12_bin "${CMAKE_CURRENT_BINARY_DIR}/fidelityfx/dx12")
-    file(MAKE_DIRECTORY "${_rhine_ffx_dx12_bin}")
-    set(_rhine_ffx_dx12_ghosts)
-    if(FFX_FSR3UPSCALER OR FFX_ALL)
-        list(APPEND _rhine_ffx_dx12_ghosts FSR3UPSCALER_PERMUTATION_OUTPUTS)
-    endif()
-    if(FFX_FI OR FFX_ALL)
-        list(APPEND _rhine_ffx_dx12_ghosts FRAMEINTERPOLATION_PERMUTATION_OUTPUTS)
-    endif()
-    if(FFX_OF OR FFX_ALL)
-        list(APPEND _rhine_ffx_dx12_ghosts OPTICALFLOW_PERMUTATION_OUTPUTS)
-    endif()
-    foreach(_ghost IN LISTS _rhine_ffx_dx12_ghosts)
-        file(TOUCH "${_rhine_ffx_dx12_bin}/${_ghost}")
-    endforeach()
-    if(_rhine_ffx_dx12_ghosts)
-        message(STATUS "FidelityFX: DX12 幽灵依赖占位已就绪（${_rhine_ffx_dx12_ghosts}）")
-    endif()
-
-    # 顺带把着色器源数量打出来：源缺失会让置换头为空集、FSR3 运行期不可用， 而这类问题在构建期是无声的，值得一行日志。
-    set(_rhine_ffx_dx12_shader_root "${FFX_SRC_BACKENDS_PATH}/dx12/shaders")
-    foreach(_effect fsr3upscaler frameinterpolation opticalflow)
-        if(EXISTS "${_rhine_ffx_dx12_shader_root}/${_effect}")
-            file(GLOB _rhine_ffx_effect_hlsl "${_rhine_ffx_dx12_shader_root}/${_effect}/*.hlsl")
-            list(LENGTH _rhine_ffx_effect_hlsl _rhine_ffx_effect_hlsl_count)
-            message(STATUS "FidelityFX: DX12 ${_effect} 着色器源 ${_rhine_ffx_effect_hlsl_count} 个")
-        endif()
-    endforeach()
-
-    set(_rhine_ffx_saved_module_path "${CMAKE_MODULE_PATH}")
-    list(APPEND CMAKE_MODULE_PATH "${FFX_SRC_BACKENDS_PATH}/dx12")
-    add_subdirectory("${FFX_SRC_BACKENDS_PATH}/dx12" "${_rhine_ffx_dx12_bin}")
-    set(CMAKE_MODULE_PATH "${_rhine_ffx_saved_module_path}")
-    # target 名带 FFX_PLATFORM_NAME（x64）。按同一个变量取名，SDK 改名时会在这里 报出来，而不是留下一个指向不存在目标的 ALIAS。
-    if(TARGET ffx_backend_dx12_${FFX_PLATFORM_NAME})
-        # SDK 在 sdk/CMakeLists.txt:161-164 用 add_compile_definitions 给整个 SDK 目录 挂了 _UNICODE / UNICODE /
-        # _DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR。我们不走那个 顶层 CMakeLists（只 add_subdirectory 了 dx12 后端），这些定义就丢了，后果是
-        # ffx_dx12.cpp(345): error C2664: 'LoadLibraryA': cannot convert argument 1 from 'const wchar_t *' to
-        # 'LPCSTR' —— 没有 UNICODE 时 LoadLibrary 展开成 LoadLibraryA，而该处传的是宽字符路径。 我们的 _rhine_ffx_configure_target()
-        # 只覆盖了自己创建的那几个 target，dx12 后端是 add_subdirectory 内部建的，没走过它，所以在这里补上。
-        target_compile_definitions(
-            ffx_backend_dx12_${FFX_PLATFORM_NAME}
-            PUBLIC UNICODE _UNICODE NOMINMAX
-            PRIVATE _DISABLE_CONSTEXPR_MUTEX_CONSTRUCTOR)
-        # 置换头由 ffx_shader_permutations_dx12 这个 custom target 生成，它和后端 target 之间只有“后端依赖它”这一条边，没有“它依赖工具”的边。不显式排到
-        # ffx_sc/rhine_dxc 之后，并行构建会先跑着色器编译、再等工具出现，直接失败。
-        if(TARGET ffx_shader_permutations_dx12)
-            add_dependencies(ffx_shader_permutations_dx12 rhine_dxc ffx_sc)
-        endif()
-        add_library(FidelityFX::backend_dx12 ALIAS ffx_backend_dx12_${FFX_PLATFORM_NAME})
-        set(RHINE_FFX_DX12_AVAILABLE TRUE)
-        message(STATUS "FidelityFX: DX12 backend enabled (ffx_backend_dx12_${FFX_PLATFORM_NAME})")
-    else()
-        message(WARNING "FidelityFX: ffx_backend_dx12_${FFX_PLATFORM_NAME} 没有被生成，DX12 后端不可用")
-    endif()
-else()
-    message(STATUS "FidelityFX: DX12 backend skipped (Windows-only)")
-endif()
-
-# ---------------------------------------------------------------------------
 # Aggregate target for the eventual FSR3 runtime wiring.
 # ---------------------------------------------------------------------------
 
@@ -668,9 +508,6 @@ target_link_libraries(rhine_fidelityfx_sdk INTERFACE FidelityFX::fsr3upscaler Fi
                                                      FidelityFX::opticalflow)
 if(TARGET FidelityFX::backend_vk)
     target_link_libraries(rhine_fidelityfx_sdk INTERFACE FidelityFX::backend_vk)
-endif()
-if(TARGET FidelityFX::backend_dx12)
-    target_link_libraries(rhine_fidelityfx_sdk INTERFACE FidelityFX::backend_dx12)
 endif()
 target_include_directories(rhine_fidelityfx_sdk INTERFACE "${RHINE_FFX_SDK_DIR}/sdk/include")
 # Consumers of the aggregate target must see the same context layout as the SDK translation units, so the
@@ -714,5 +551,5 @@ endif()
 
 message(
     STATUS
-        "FidelityFX: FSR3 components=ON vk=${RHINE_FFX_VK_AVAILABLE} dx12=${RHINE_FFX_DX12_AVAILABLE} shader_blobs=${RHINE_FFX_SHADER_BLOBS_AVAILABLE}"
+        "FidelityFX: FSR3 components=ON vk=${RHINE_FFX_VK_AVAILABLE} shader_blobs=${RHINE_FFX_SHADER_BLOBS_AVAILABLE}"
 )

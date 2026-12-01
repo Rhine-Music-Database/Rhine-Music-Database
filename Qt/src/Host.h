@@ -18,9 +18,6 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <functional>
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
-#include "AppleTransitionPlan.h"
-#endif
 
 inline constexpr int CoverThumbnailDimension = 128;
 
@@ -83,11 +80,6 @@ class Host : public QObject {
     Q_INVOKABLE void mediaControl(QString action, double value = 0);
     Q_INVOKABLE QVariantMap mediaState() const;
     bool isMusicPlaybackRequested() const;
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
-    void setAppleTransitionPreparation(AppleTransitionPreparation preparation);
-    bool prepareAppleTransition(const QUrl &next, bool alternative);
-    void cancelAppleTransition();
-#endif
     Q_INVOKABLE void copy(QString text);
     Q_INVOKABLE void open(QString url);
     Q_INVOKABLE QString modifierKey() const {
@@ -155,9 +147,6 @@ class Host : public QObject {
     void preferenceChanged(QString key, QString value);
     void mediaAction(QString action);
     void mediaChanged();
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
-    void appleTransitionCommitted();
-#endif
     void audioSpectrumChanged(QJsonArray levels);
     void playbackDiagnostic(QString event, QJsonObject values);
     void invalidated();
@@ -263,9 +252,6 @@ class Host : public QObject {
     QString active;
     bool stopped = false;
     bool audioDiagnosticsEnabled = false;
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
-    AppleTransitionPreparation appleTransitionPreparation = AppleTransitionPreparation::WaitingForPlayback;
-#endif
     bool audioSpectrumEnabled = false;
     PlaybackConnection *remote = nullptr;
     mutable QHash<QString, QString> remotePreferences;
@@ -291,9 +277,6 @@ void platformSetActivates(bool value);
 void platformMediaCommands(std::function<void(QString)> callback);
 void platformMediaInfo(QString title, QString artist, QString album, QVariantMap state,
                        const QString &coverPath = {});
-#ifdef Q_OS_IOS
-std::unique_ptr<QObject> beginIOSPlaybackBackgroundTask();
-#endif
 #ifdef Q_OS_MACOS
 void platformInterfaceMediaCommands(std::function<void(QString)> callback);
 void platformInterfaceMediaInfo(bool hasTrack);

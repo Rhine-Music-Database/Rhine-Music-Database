@@ -28,8 +28,7 @@ inline QJsonObject renderTelemetryContext(const RenderTelemetryState &state) {
     static const QStringList phases{"frame_begin",    "resize",    "pipeline_bind",
                                     "command_submit", "frame_end", "unknown"};
     static const QStringList targetStates{"valid", "out_of_date", "rebuilding", "destroyed", "unknown"};
-    static const QStringList backends{"metal", "vulkan", "opengl", "opengles2",
-                                      "d3d12", "d3d11",  "null",   "unknown"};
+    static const QStringList backends{"metal", "vulkan", "opengl", "opengles2", "null", "unknown"};
     const auto phase = phases.contains(state.phase) ? state.phase : QStringLiteral("unknown");
     const auto target =
         targetStates.contains(state.targetState) ? state.targetState : QStringLiteral("unknown");

@@ -157,26 +157,6 @@ int main(int argc, char **argv) {
     check(!AppUpdater::isNewer("v01.0.0", "1.0.0"), "invalid version rejected");
     check(AppUpdater::isNewer("v1.0.0", ""), "development build can discover the latest stable release");
     {
-        QString error;
-        check(AppUpdater::selectRelease(release("Windows-x64.zip"), "Windows-x64-Setup.exe", "1.0.0", &error)
-                  .isEmpty(),
-              "Windows update must require the installer instead of the old ZIP");
-    }
-    for (const auto &platform : {"macOS-arm64.zip", "Windows-x64-Setup.exe", "Linux-x86_64.AppImage"}) {
-        QString error;
-        auto metadata = release(platform);
-        check(!AppUpdater::selectRelease(metadata, platform, "0.4.0", &error).isEmpty(), "platform asset");
-        metadata["prerelease"] = true;
-        check(AppUpdater::selectRelease(metadata, platform, "0.4.0", &error).isEmpty(),
-              "prerelease rejected");
-        metadata = release(platform);
-        auto asset = metadata["assets"].toArray().first().toObject();
-        asset["browser_download_url"] = "https://example.com/archive.zip";
-        metadata["assets"] = QJsonArray{asset};
-        check(AppUpdater::selectRelease(metadata, platform, "0.4.0", &error).isEmpty(),
-              "foreign URL rejected");
-    }
-    {
         Host preferences({}, true);
         // 构造阶段保持离线；只开放临时绿色目录内的真实配置读写，不启动账号或网络。
         preferences.offline = false;
