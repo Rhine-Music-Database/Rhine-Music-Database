@@ -84,3 +84,12 @@
 	pinned-commit = 6ca885f084a3984749d53bb50a0e08bdc60e86cc
 	shallow = true
 	ignore = untracked
+
+# Android Media Kit
+[submodule "third_party/media-kit"]
+	path = third_party/media-kit
+	url = https://github.com/Moriafly/media-kit.git
+	branch = main
+	pinned-commit = bcdcd1452cc1662ee57ff385fced21a2fb9c4ece
+	shallow = true
+	ignore = untracked
