@@ -182,36 +182,27 @@ object MediaSessionHost {
     }
 
     /**
-     * 最近一次 startForegroundServiceCompat 的结局：true = 请求被系统拒绝（服务没起来），
+     * 最近一次 media-kit 启动请求的结局：true = 请求被系统拒绝（服务没起来），
      * false = 请求已发出（或从未请求过）。纯诊断字段，不参与控制流，下一次请求时复位。
      */
     internal var lastStartRejected = false
         private set
 
     /**
-     * API 26 起必须 startForegroundService，否则随后的 startForeground 会抛异常。
+     * media-kit 先尝试 startService，再回退 startForegroundService。
      *
      * Android 12 起从非前台上下文调用会抛 ForegroundServiceStartNotAllowedException，
-     * 它会一路冒到调用方把保活失败放大成启动崩溃，所以就地拦住：只按父类
-     * IllegalStateException 捕获（子类在旧设备上不存在），记 W 级日志并返回 false，
-     * 不重试。只允许在 Activity 处于 start/resume 时调用。
+     * 非法状态异常由适配层折成 false，只降级为无通知，不重试。
+     * 只允许在 Activity 处于 start/resume 时调用。
      */
     private fun startForegroundServiceCompat(context: Context): Boolean {
         val intent = Intent(context, MediaPlaybackService::class.java)
-        return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
-            lastStartRejected = false
-            true
-        } catch (rejected: IllegalStateException) {
-            // 不重抛、不重试：只降级为无通知。异常对象进日志，便于区分"被系统拒绝"与"没调用"。
-            lastStartRejected = true
-            Log.w(TAG, "foreground service start rejected by system: degrading to no notification", rejected)
-            false
+        val accepted = MediaKitPlatformBridge.tryStartService(context, intent)
+        lastStartRejected = !accepted
+        if (!accepted) {
+            Log.w(TAG, "media-kit service start rejected; degrading to no notification")
         }
+        return accepted
     }
 
     /**
