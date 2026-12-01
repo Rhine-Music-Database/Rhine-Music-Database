@@ -9,7 +9,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.media.AudioManager
 import android.media.MediaMetadata
@@ -25,7 +24,7 @@ import android.util.Log
  *
  * 真值源：Qt/android/src/rhine/music/database/RhineMediaService.java
  *   34        类声明
- *   116-176   onCreate：建会话/回调/耳机接收器/通知渠道/startForeground（带降级）
+ *   116-176   onCreate：建会话/回调/耳机接收器/通知渠道/前台提升（带降级）
  *   178-204   onStartCommand：通知按钮与 SEEK 的 ACTION_* → 动作串，返回 START_STICKY
  *   206-219   onDestroy：反注册接收器、释放焦点、释放会话、清 instance
  *   221-224   onBind：返回 null
@@ -39,16 +38,16 @@ import android.util.Log
  *      android:name 必须与本 FQCN 一致（manifest 由父改，本文件只负责类名对齐）。
  *   2. 静态 native mediaAction（Java:44）→ MediaSessionHost.enqueue 的注入 sink
  *      （原因与 sink 契约见 MediaSessionHost 文件头；本文件不声明任何 native 方法）。
- *   3. 版本守卫：本工程 minSdk 28（Qt 侧同为 28）→ 通知渠道与带 channel 的 Builder、
- *      startForeground 的类型版都按 API 级分支实现（createNotificationChannelIfNeeded /
- *      newNotificationBuilder / startForegroundCompat）；API 26 的分支已不可达但保留对照 Java 源，
- *      API 29 的前台服务类型分支是活路径。
+ *   3. 版本守卫：通知渠道与带 channel 的 Builder 保留 API 分支；前台提升和通知更新
+ *      交给 media-kit 的 MediaNotificationPost，播放期持锁交给 WakeLockManager。
  *
  * ARCH_BLOCKED：Dart ↔ Kotlin 的通道接线不在本文件；本文件不含 MethodChannel，也不改 MainActivity。
  *
  * 线程：入口、通知按钮、会话回调与焦点回调都在主线程（Java:26-28 的约定），不加锁。
  */
 class MediaPlaybackService : Service() {
+
+    private var mediaKitBridge: MediaKitServiceBridge? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -103,10 +102,15 @@ class MediaPlaybackService : Service() {
 
         createNotificationChannelIfNeeded()
 
-        // startForeground 缺权限会直接杀掉应用；媒体控件失败只降级为无通知。
+        // media-kit 负责前台提升、Android 12+ 拒绝降级和重复通知。
         try {
-            startForegroundCompat(buildNotification())
+            val bridge = MediaKitServiceBridge(this)
+            mediaKitBridge = bridge
+            if (!bridge.publish(buildNotification())) {
+                stopSelf()
+            }
         } catch (e: Exception) {
+            Log.w(TAG, "media-kit foreground setup failed", e)
             stopSelf()
         }
     }
@@ -148,6 +152,8 @@ class MediaPlaybackService : Service() {
             MediaSessionHost.session = null
         }
         MediaSessionHost.instance = null
+        mediaKitBridge?.release()
+        mediaKitBridge = null
         super.onDestroy()
     }
 
@@ -209,9 +215,12 @@ class MediaPlaybackService : Service() {
         val key = (if (MediaSessionHost.playing) "1" else "0") + "|" + MediaSessionHost.title +
             "|" + MediaSessionHost.artist + "|" + MediaSessionHost.album + "|" +
             MediaSessionHost.coverPath
+        mediaKitBridge?.setPlaying(MediaSessionHost.playing)
         if (key != MediaSessionHost.notifiedKey) {
             MediaSessionHost.notifiedKey = key
-            notificationManager().notify(MediaSessionHost.NOTIFICATION_ID, buildNotification())
+            if (mediaKitBridge?.publish(buildNotification()) == false) {
+                Log.w(TAG, "media-kit notification update failed")
+            }
         }
     }
 
@@ -219,17 +228,10 @@ class MediaPlaybackService : Service() {
      * 宿主收尾（MediaSessionHost.shutdown）：撤前台通知并结束自己。
      *
      * 本服务不持有 Activity/Engine 引用：撤通知、结束自己，会话/焦点/noisy 接收器由
-     * onDestroy 统一释放。用带标志的 stopForeground（API 24+，本工程 minSdk 28 满足），
-     * 不用已废弃的布尔重载。
+     * onDestroy 统一释放。media-kit 的 removeNotification 同时停止前台并撤销通知。
      */
     internal fun stopForHostShutdown() {
-        try {
-            stopForeground(Service.STOP_FOREGROUND_REMOVE)
-        } catch (e: Exception) {
-            // 前台状态已被系统清掉（或从未成功进入前台）时这里没有可撤的东西，不阻塞收尾。
-            Log.w(TAG, "stopForeground during shutdown failed", e)
-        }
-        notificationManager().cancel(MediaSessionHost.NOTIFICATION_ID)
+        mediaKitBridge?.removeNotification()
         stopSelf()
     }
 
@@ -371,23 +373,6 @@ class MediaPlaybackService : Service() {
                 NotificationManager.IMPORTANCE_LOW,
             )
         )
-    }
-
-    /**
-     * 版本分支④（API 29，本工程 minSdk 28 下的活路径）：startForeground 要显式声明前台服务类型
-     * （manifest 已声明 foregroundServiceType="mediaPlayback"，类型常量来自 android.content.pm.ServiceInfo）；
-     * < 29 只有两参版本。
-     */
-    private fun startForegroundCompat(notification: Notification) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                MediaSessionHost.NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
-            )
-        } else {
-            startForeground(MediaSessionHost.NOTIFICATION_ID, notification)
-        }
     }
 
     private fun notificationManager(): NotificationManager =

@@ -701,7 +701,8 @@ void main() {
       expect(source, contains('STATE_STOPPED'));
       expect(source, contains('isIdle()'));
       expect(source, contains('stopForHostShutdown'));
-      expect(source, contains('STOP_FOREGROUND_REMOVE'));
+      expect(source, contains('mediaKitBridge?.removeNotification()'));
+      expect(source, isNot(contains('notificationManager().notify(')));
     });
 
     test('the media notification carries the real cover and compact controls', () {

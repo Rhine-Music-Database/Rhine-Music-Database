@@ -25,7 +25,14 @@ pluginManagement {
 plugins {
     id("dev.flutter.flutter-plugin-loader") version "1.0.0"
     id("com.android.application") version "9.1.0" apply false
+    id("com.android.library") version "9.1.0" apply false
     id("org.jetbrains.kotlin.android") version "2.4.0" apply false
 }
 
 include(":app")
+
+// 原样编译固定提交的 media-kit Android library，不复制、不修改其源码。
+// 版本目录放在 android/gradle/libs.versions.toml，供该模块未修改的构建脚本使用。
+include(":media-kit-core")
+project(":media-kit-core").projectDir =
+    file("../third_party/media-kit/media-kit-core")

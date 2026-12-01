@@ -153,7 +153,10 @@ kotlin {
     }
 }
 
-dependencies { testImplementation("junit:junit:4.13.2") }
+dependencies {
+    implementation(project(":media-kit-core"))
+    testImplementation("junit:junit:4.13.2")
+}
 
 // ---------------------------------------------------------------------------
 // Qt 场景运行时（PARITY QT-OVERLAY-128）：APK 里的 Qt 只在**同一个进程**里跑，

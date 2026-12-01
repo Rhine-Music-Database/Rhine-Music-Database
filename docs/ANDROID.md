@@ -152,6 +152,7 @@ Android 上的「横屏」由三件事共同保证，缺一件就会看到竖屏
 - `android.permission.ACCESS_NETWORK_STATE`：判断当前是否联网，用于把请求失败区分为「无网络」与「接口报错」。
 - `android.permission.FOREGROUND_SERVICE` 与 `FOREGROUND_SERVICE_MEDIA_PLAYBACK`：系统媒体控件的前台服务。后者是 targetSdk 34+ 对 mediaPlayback 类型的配套要求。
 - `android.permission.POST_NOTIFICATIONS`：Android 13+ 的运行时权限，首次播放时申请。
+- `android.permission.WAKE_LOCK`：media-kit 在真实播放期间持 `PARTIAL_WAKE_LOCK`，暂停或销毁时释放。
 
 存储权限不申请，Android 端不提供本地音乐扫描。
 
