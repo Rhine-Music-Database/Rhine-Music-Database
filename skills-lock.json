@@ -1,6 +1,22 @@
 {
   "version": 2,
   "skills": {
+    "android-emulator-qa": {
+      "source": "openai/plugins",
+      "ref": "main",
+      "commit": "981b02c0c44058b595f3b4180002c3ae3c806d40",
+      "sourceType": "github",
+      "skillPath": "plugins/test-android-apps/skills/android-emulator-qa/SKILL.md",
+      "computedHash": "ea580b111e3e6a255f0259d7f7781832db9a711d452f2b37764af7331dbdd15c"
+    },
+    "android-performance": {
+      "source": "openai/plugins",
+      "ref": "main",
+      "commit": "981b02c0c44058b595f3b4180002c3ae3c806d40",
+      "sourceType": "github",
+      "skillPath": "plugins/test-android-apps/skills/android-performance/SKILL.md",
+      "computedHash": "031b1625e54419358e6a99418b3a0de8f2d122b80618e0448c1c6c8fdda10777"
+    },
     "dart-add-unit-test": {
       "source": "flutter/agent-plugins",
       "commit": "ff6d472ee66dbed566c4500edee460c94fde0a02",
