@@ -83,6 +83,21 @@ flutter:
     # Flutter 侧只读这两份 JSON 来建平台表；插件 manifest 走插件目录，不进包。
     - MusicBridge/plugins/descriptors/
 
+  fonts:
+    - family: RhineMiSansLite
+      fonts:
+        - asset: Assets/fonts/RhineMiSans-light.otf
+          weight: 300
+        - asset: Assets/fonts/RhineMiSans-regular.otf
+          weight: 400
+        - asset: Assets/fonts/RhineMiSans-demibold.otf
+          weight: 600
+        - asset: Assets/fonts/RhineMiSans-bold.otf
+          weight: 700
+    - family: RhineSymbolsLite
+      fonts:
+        - asset: Assets/fonts/NotoSansSymbols2-Regular.ttf
+
   # To add assets to your application, add an assets section, like this:
   # assets:
   #   - images/a_dot_burr.jpeg

@@ -1,0 +1,108 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:rhine_music_database/lite/app/lite_shell.dart';
+import 'package:rhine_music_database/lite/app/lite_theme.dart';
+import 'package:rhine_music_database/lite/navigation/lite_navigation.dart';
+
+const _content = ValueKey<String>('page-content');
+const _bar = ValueKey<String>('player');
+
+void main() {
+  testWidgets('brand, bottom tabs and detail stay inside the portrait insets', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(393, 560);
+    tester.view.devicePixelRatio = 1;
+    tester.view.padding = const FakeViewPadding(top: 26, bottom: 24);
+    addTearDown(tester.view.reset);
+    final navigation = LiteNavigation('archive');
+    addTearDown(navigation.dispose);
+    await tester.pumpWidget(_app(navigation));
+
+    final brand = find.text('RHINE LAB');
+    expect(tester.getTopLeft(brand).dy, greaterThan(26));
+    expect(find.text('MUSIC ARCHIVE / 音乐资料库'), findsOneWidget);
+    expect(find.text('AUDIO TERMINAL / RL-004'), findsOneWidget);
+    final tabXs = [
+      for (final label in ['资料库', '搜索', '发现', '设置'])
+        tester.getCenter(find.text(label)).dx,
+    ];
+    expect(tabXs, orderedEquals([...tabXs]..sort()));
+    expect(tester.getBottomLeft(find.text('ARCHIVE')).dy, lessThan(560 - 24));
+
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    expect(navigation.group, LiteTab.settings);
+    navigation.openDetail(const SizedBox.expand(key: _content));
+    await tester.pumpAndSettle();
+    final player = find.byKey(_bar);
+    expect(
+      tester.getBottomLeft(find.byKey(_content)).dy,
+      tester.getTopLeft(player).dy,
+    );
+    expect(
+      tester.getBottomLeft(player).dy,
+      lessThan(tester.getTopLeft(find.text('设置')).dy),
+    );
+    expect(find.byType(GlowingOverscrollIndicator), findsNothing);
+    expect(find.byType(StretchingOverscrollIndicator), findsNothing);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(navigation.detail, isNull);
+    expect(navigation.currentId, 'settings');
+  });
+
+  testWidgets('keyboard hides the footer and sideways swipe moves one page', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(393, 620);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final navigation = LiteNavigation('search');
+    addTearDown(navigation.dispose);
+    await tester.pumpWidget(_app(navigation));
+
+    await tester.tap(find.byType(TextField));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 240);
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isTrue);
+    expect(find.byKey(_bar), findsNothing);
+    expect(find.text('发现'), findsNothing);
+
+    await tester.dragFrom(const Offset(350, 230), const Offset(-330, 0));
+    await tester.pumpAndSettle();
+    expect(navigation.currentId, 'discover');
+    expect(find.byKey(_bar), findsNothing);
+
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(find.byKey(_bar), findsOneWidget);
+    await tester.dragFrom(const Offset(350, 230), const Offset(-330, 0));
+    await tester.pumpAndSettle();
+    expect(navigation.currentId, 'settings');
+  });
+}
+
+Widget _app(LiteNavigation navigation) => MaterialApp(
+  scrollBehavior: const LiteScrollBehavior(),
+  home: LiteShell(
+    navigation: navigation,
+    playerBar: const SizedBox(height: 52, key: _bar),
+    pages: [
+      LitePage('archive', LiteTab.archive, (_) => const Text('档案列表')),
+      LitePage(
+        'search',
+        LiteTab.search,
+        (_) => const Column(
+          children: [
+            TextField(),
+            Expanded(child: SizedBox.expand()),
+          ],
+        ),
+      ),
+      LitePage('discover', LiteTab.discover, (_) => const Text('发现内容')),
+      LitePage('settings', LiteTab.settings, (_) => const Text('设置内容')),
+    ],
+  ),
+);

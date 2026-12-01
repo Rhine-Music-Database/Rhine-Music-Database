@@ -1,0 +1,362 @@
+import 'package:flutter/material.dart';
+
+import '../../basic/basic_player_preferences.dart';
+import '../../basic/siren_controller.dart';
+import '../../data/settings/basic_settings_port.dart';
+import '../../domain/account/login_controller.dart';
+import '../../provider/provider_descriptor.dart';
+import '../app/lite_theme.dart';
+import '../widgets/lite_controls.dart';
+import '../widgets/lite_mode_setting.dart';
+
+/// Lite's view of Full's shared `panel/` preferences. Full's HUD models do not
+/// enter this dependency graph.
+class LiteSettingsController extends ChangeNotifier {
+  LiteSettingsController({
+    required this.port,
+    required this.controller,
+    this.playerPreferences,
+  });
+
+  final BasicSettingsPort port;
+  final BasicController controller;
+  final BasicPlayerPreferences? playerPreferences;
+
+  BasicSettingsPackageInfo package = BasicSettingsPackageInfo.unknown;
+  String quality = '';
+  bool loaded = false;
+  bool busy = false;
+  bool _disposed = false;
+
+  Future<void> load() async {
+    final Map<String, String> raw = await port.readAll();
+    final BasicSettingsPackageInfo info = await port.packageInfo();
+    if (_disposed) return;
+    package = info;
+    quality = raw['${basicSettingsPreferencePrefix}quality'] ?? '';
+    playerPreferences?.seed(raw);
+    controller.resyncPreferences();
+    controller.setDark(raw['${basicSettingsPreferencePrefix}theme'] == 'dark');
+    controller.setDetailAutoplay(
+      raw['${basicSettingsPreferencePrefix}detail-autoplay'] == 'on',
+    );
+    controller.setSinglePlayAppend(
+      raw['${basicSettingsPreferencePrefix}single-play-mode'] == 'append',
+    );
+    loaded = true;
+    notifyListeners();
+  }
+
+  Future<bool> setDark(bool dark) => _save('theme', dark ? 'dark' : 'light');
+
+  Future<bool> setQuality(ProviderDescriptor descriptor, String value) {
+    if (value.isEmpty ||
+        !descriptor.qualityOptions.any((option) => option['id'] == value)) {
+      return Future<bool>.value(false);
+    }
+    return _save('quality', value);
+  }
+
+  Future<bool> _save(String key, String value) async {
+    if (!loaded || busy || _disposed) return false;
+    busy = true;
+    notifyListeners();
+    try {
+      final String fullKey = '$basicSettingsPreferencePrefix$key';
+      final bool written = await port.write(fullKey, value);
+      if (!written || (await port.readAll())[fullKey] != value || _disposed) {
+        return false;
+      }
+      playerPreferences?.seed(<String, String>{fullKey: value});
+      if (key == 'theme') {
+        controller.setDark(value == 'dark');
+      } else {
+        quality = value;
+        controller.setRemoteQuality(value);
+      }
+      return true;
+    } on Exception {
+      return false;
+    } finally {
+      busy = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}
+
+/// Full counterpart: `lib/basic/basic_settings_portrait.dart`.
+class LiteSettingsPage extends StatelessWidget {
+  const LiteSettingsPage({
+    super.key,
+    required this.controller,
+    required this.descriptor,
+    required this.settings,
+    required this.onAccount,
+    required this.onPlugins,
+    this.onChooseProvider,
+    this.login,
+    this.accountRestoring = false,
+    this.modeControl = const LiteModeSetting(),
+  });
+
+  final BasicController controller;
+  final ProviderDescriptor? descriptor;
+  final LiteSettingsController settings;
+  final VoidCallback onAccount;
+  final VoidCallback onPlugins;
+  final VoidCallback? onChooseProvider;
+  final LoginController? login;
+  final bool accountRestoring;
+  final Widget? modeControl;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge(<Listenable>[controller, settings]),
+    builder: (BuildContext context, Widget? child) {
+      final ProviderDescriptor? provider = descriptor;
+      final LoginState? account = login?.state;
+      final bool loginAvailable =
+          provider?.capability('account', fallback: false) == true ||
+          provider?.capability('login', fallback: false) == true;
+      final bool matchingAccount =
+          provider != null && account?.provider == provider.id;
+      final List<Map<String, Object?>> options =
+          provider?.qualityOptions ?? const <Map<String, Object?>>[];
+      final String stored = settings.quality;
+      final bool supported = options.any((option) => option['id'] == stored);
+      final String effective = supported
+          ? stored
+          : provider?.qualityDefault ?? '';
+      final String qualityLabel = switch (options.indexWhere(
+        (Map<String, Object?> option) => option['id'] == effective,
+      )) {
+        final int index when index >= 0 =>
+          '${options[index]['label'] ?? effective}',
+        _ => effective,
+      };
+      final bool canEdit = settings.loaded && !settings.busy;
+      final BasicSettingsPackageInfo info = settings.package;
+      final String version = info.versionName.isEmpty
+          ? basicSettingsUnknownVersion
+          : '${info.versionName}${info.debuggable ? ' · 开发版' : ''}';
+      final String accountValue = switch ((
+        loginAvailable,
+        accountRestoring,
+        matchingAccount && account?.loggedIn == true,
+      )) {
+        (false, _, _) => '无需登录',
+        (_, true, _) => '恢复中',
+        (_, _, true) =>
+          account!.nickname.isNotEmpty ? account.nickname : account.accountId,
+        _ => '未登录',
+      };
+      return ListView(
+        key: const PageStorageKey<String>('lite-settings'),
+        padding: EdgeInsets.zero,
+        children: <Widget>[
+          const LitePageHeading(
+            title: '设置',
+            index: '03',
+            caption: 'SETTINGS / 终端配置',
+          ),
+          const LiteSectionHeading(
+            index: 'AC',
+            title: 'ACCESS / 音乐平台',
+            caption: 'PROVIDER',
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: LiteSurfaceCard(
+              accent: true,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              provider?.name ?? controller.providerName,
+                              style: TextStyle(
+                                color: LitePalette.of(context).ink,
+                                fontSize: 22,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            Text(
+                              provider?.detail ?? '',
+                              style: TextStyle(
+                                color: LitePalette.of(context).muted,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (onChooseProvider != null)
+                        InkWell(
+                          onTap: onChooseProvider,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Text(
+                                '切换平台',
+                                style: TextStyle(
+                                  color: LitePalette.of(context).ink,
+                                  fontSize: 12,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              LiteIcon(
+                                LiteGlyph.swap,
+                                size: 16,
+                                color: LitePalette.of(context).ink,
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  Divider(
+                    height: 1,
+                    color: LitePalette.of(context).line,
+                    thickness: .7,
+                  ),
+                  const SizedBox(height: 12),
+                  InkWell(
+                    onTap: onAccount,
+                    child: Row(
+                      children: <Widget>[
+                        LiteIcon(
+                          LiteGlyph.person,
+                          size: 20,
+                          color: LitePalette.of(context).muted,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: <Widget>[
+                              Text(
+                                '我的',
+                                style: TextStyle(
+                                  color: LitePalette.of(context).ink,
+                                  fontSize: 13,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                accountValue,
+                                style: TextStyle(
+                                  color: LitePalette.of(context).muted,
+                                  fontSize: 10,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Text(
+                          loginAvailable ? '账号' : '无需登录',
+                          style: TextStyle(
+                            color: LitePalette.of(context).muted,
+                            fontSize: 10,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        LiteIcon(
+                          LiteGlyph.chevronRight,
+                          size: 15,
+                          color: LitePalette.of(context).muted,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const LiteSectionHeading(
+            index: '01',
+            title: '终端偏好',
+            caption: 'TERMINAL PREFERENCES',
+          ),
+          LiteSettingRow(
+            title: '界面配色',
+            value: controller.dark ? '暗色' : '亮色',
+            onTap: canEdit
+                ? () async {
+                    final bool ok = await settings.setDark(!controller.dark);
+                    if (context.mounted && !ok) _failure(context);
+                  }
+                : null,
+          ),
+          LiteSettingRow(
+            title: '音质设置',
+            subtitle: stored.isNotEmpty && !supported ? '$stored · 不受支持' : '',
+            value: options.isEmpty ? '当前平台无可选音质' : qualityLabel,
+            onTap: canEdit && provider != null && options.length > 1
+                ? () => _chooseQuality(context, provider, options)
+                : null,
+          ),
+          LiteSettingRow(title: '软件更新', value: version),
+          LiteSettingRow(
+            title: '插件管理',
+            value: 'MARKET / INSTALLED',
+            onTap: onPlugins,
+          ),
+          ?modeControl,
+          const SizedBox(height: 28),
+        ],
+      );
+    },
+  );
+
+  Future<void> _chooseQuality(
+    BuildContext context,
+    ProviderDescriptor provider,
+    List<Map<String, Object?>> options,
+  ) async {
+    final String? value = await showLiteDialog<String>(
+      context: context,
+      title: '音质设置',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          for (final Map<String, Object?> option in options)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: LiteChoiceBox(
+                label: '${option['label'] ?? option['id']}',
+                selected: '${option['id']}' == settings.quality,
+                onTap: () => Navigator.pop(context, '${option['id']}'),
+              ),
+            ),
+        ],
+      ),
+      actions: const <LiteDialogAction<String>>[
+        LiteDialogAction<String>('取消', ''),
+      ],
+    );
+    if (value == null || value.isEmpty || !context.mounted) return;
+    final bool ok = await settings.setQuality(provider, value);
+    if (context.mounted && !ok) _failure(context);
+  }
+
+  static void _failure(BuildContext context) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(const SnackBar(content: Text('设置未保存，请重试')));
+  }
+}

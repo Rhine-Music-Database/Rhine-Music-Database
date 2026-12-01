@@ -1,0 +1,687 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/material.dart';
+
+import '../../basic/basic_art_cache.dart';
+import '../../basic/basic_index_worker.dart';
+import '../../basic/basic_models.dart';
+import '../../basic/basic_player_preferences.dart';
+import '../../basic/platform_playback.dart';
+import '../../basic/siren_controller.dart';
+import '../../data/settings/basic_settings_port.dart';
+import '../../data/storage/preference_store.dart';
+import '../../domain/account/login_controller.dart';
+import '../../domain/collection/local_collection_store.dart';
+import '../../domain/mv/mv_controller.dart';
+import '../../domain/search/catalog_search.dart';
+import '../../platform/media_session.dart';
+import '../../plugin/plugin_manager.dart';
+import '../../plugin/plugin_models.dart';
+import '../../provider/platform_switcher.dart';
+import '../../provider/plugin_bridge.dart';
+import '../../provider/plugin_cookies.dart';
+import '../../provider/plugin_gateway.dart';
+import '../../provider/provider_assets.dart';
+import '../../provider/provider_descriptor.dart';
+import '../../provider/provider_gateway.dart';
+import '../../provider/provider_registry.dart';
+import '../../provider/provider_service.dart';
+import '../navigation/lite_navigation.dart';
+import '../pages/lite_account_page.dart';
+import '../pages/lite_discover_page.dart';
+import '../pages/lite_library_page.dart';
+import '../pages/lite_player_page.dart';
+import '../pages/lite_plugins_page.dart';
+import '../pages/lite_search_page.dart';
+import '../pages/lite_settings_page.dart';
+import '../player/lite_mv_player.dart';
+import '../widgets/lite_controls.dart';
+import '../widgets/lite_media_row.dart';
+import '../widgets/lite_player_bar.dart';
+import 'lite_shell.dart';
+import 'lite_theme.dart';
+
+/// 独立装配行动模式。与完全模式共享业务实例类型和持久化端口。
+class LiteApp extends StatefulWidget {
+  const LiteApp({super.key, this.pluginManager});
+
+  final PluginManager? pluginManager;
+
+  @override
+  State<LiteApp> createState() => _LiteAppState();
+}
+
+class _LiteAppState extends State<LiteApp> {
+  static String _laneId(int lane) => 'library:$lane';
+  static const String _accountPageId = 'settings:account';
+  static const String _pluginsPageId = 'settings:plugins';
+
+  final LiteNavigation _navigation = LiteNavigation(_laneId(basicDefaultLane));
+  final BasicSettingsPort _port = SharedPreferencesBasicSettingsPort();
+  late final PluginManager _plugins = widget.pluginManager ?? PluginManager();
+  final PluginBridgeClient _bridge = PluginBridgeClient();
+  late final MethodChannelBasicAudio _audio = MethodChannelBasicAudio();
+  late final BasicPlayerPreferences _preferences = BasicPlayerPreferences(
+    _port,
+  );
+  late final CatalogSearchHistory _history = CatalogSearchHistory(
+    PreferenceStore(port: BasicPanelPreferencePort(_port)),
+  );
+  late final LocalCollectionStore _collections = LocalCollectionStore(
+    port: BasicPanelPreferencePort(_port, qualified: false),
+  );
+  late final BasicController _controller = BasicController(
+    audio: _audio,
+    collectionStore: _collections,
+    collections: _collections,
+    preferences: _preferences,
+    mediaSessionPort: MethodChannelMediaSession(),
+    indexPool: BasicLibraryIndexPool(),
+  );
+  late final LiteSettingsController _settings = LiteSettingsController(
+    port: _port,
+    controller: _controller,
+    playerPreferences: _preferences,
+  );
+
+  ProviderService? _service;
+  LoginController? _login;
+  MvController? _mv;
+  final ValueNotifier<MvState> _mvState = ValueNotifier<MvState>(
+    const MvState(),
+  );
+  String _accountId = '';
+  bool _restoring = false;
+  bool _dark = false;
+  bool _ready = false;
+  bool _closing = false;
+  Object? _error;
+  String? _installedSignature;
+  int _registryGeneration = 0;
+  int _detailGeneration = 0;
+
+  ProviderDescriptor? get _descriptor => _service?.current;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_themeChanged);
+    _plugins.addListener(_pluginsChanged);
+    unawaited(_start());
+  }
+
+  void _themeChanged() {
+    if (_dark != _controller.dark) setState(() => _dark = _controller.dark);
+  }
+
+  Future<void> _start() async {
+    try {
+      await _settings.load();
+      if (!mounted) return;
+      await _plugins.initialize();
+      if (!mounted) return;
+      final List<InstalledPlugin> installed = _plugins.installed;
+      _installedSignature = _signature(installed);
+      await _refreshRegistry(installed);
+      if (!mounted) return;
+      setState(() => _ready = true);
+      await _controller.boot();
+      if (mounted && !_closing) {
+        _navigation.go(_laneId(_controller.state.selectedLane));
+      }
+    } on Object catch (error) {
+      if (mounted && !_closing) setState(() => _error = error);
+    }
+  }
+
+  void _pluginsChanged() {
+    if (!_ready || !_plugins.initialized || _closing) return;
+    final List<InstalledPlugin> installed = _plugins.installed;
+    final String signature = _signature(installed);
+    if (signature == _installedSignature) return;
+    _installedSignature = signature;
+    unawaited(_refreshRegistry(installed));
+  }
+
+  String _signature(List<InstalledPlugin> installed) => jsonEncode([
+    for (final InstalledPlugin item in installed)
+      [item.id, item.enabled, item.manifest.raw],
+  ]);
+
+  Future<void> _refreshRegistry(List<InstalledPlugin> installed) async {
+    final int generation = ++_registryGeneration;
+    final ProviderRegistry registry = await ProviderAssetLoader().load(
+      userManifests: [
+        for (final item in installed)
+          if (item.enabled) item.manifest.raw,
+      ],
+      disabled: {
+        for (final item in installed)
+          if (!item.enabled) item.id,
+      },
+    );
+    if (!mounted || _closing || generation != _registryGeneration) return;
+    final String saved = _preferences.read(
+      PlatformSwitcher.providerPreferenceKey,
+    );
+    final String target = registry.contains(saved)
+        ? saved
+        : registry.defaultId ?? '';
+    final String? previous = _descriptor?.id;
+    // 等插件目录完成首次扫描再认定一份保存的插件配置已不可用。
+    if (_plugins.initialized &&
+        saved.isNotEmpty &&
+        target.isNotEmpty &&
+        target != saved) {
+      _preferences.write(PlatformSwitcher.providerPreferenceKey, target);
+    }
+    final ProviderService next = ProviderService(
+      registry: registry,
+      initialProvider: target,
+      gatewayFactory: _createGateway,
+    );
+    if (previous != null && previous != next.current?.id) {
+      await _controller.pause();
+      if (!mounted || _closing || generation != _registryGeneration) return;
+      _controller.clearUpcoming();
+    }
+    _installProvider(
+      next,
+      reset: previous != null && previous != next.current?.id,
+    );
+  }
+
+  ProviderGateway _createGateway(ProviderDescriptor descriptor) {
+    if (!descriptor.userInstalled) {
+      return UnavailableProviderGateway(descriptor, reason: '当前来源不支持该功能');
+    }
+    final String key = 'plugin-cookies-${descriptor.id}';
+    return PluginGateway(
+      descriptor: descriptor,
+      bridge: _bridge,
+      cookies: decodePluginCookies(_preferences.read(key)),
+      onCookies: (values) => _preferences.write(key, jsonEncode(values)),
+    );
+  }
+
+  void _installProvider(ProviderService service, {required bool reset}) {
+    _closeLogin();
+    _mv?.close();
+    _service = service;
+    final ProviderDescriptor? descriptor = service.current;
+    if (reset) {
+      ++_detailGeneration;
+      _controller.resetForProviderSwitch(
+        descriptor?.columns ?? basicSirenColumns,
+      );
+      unawaited(_controller.setQuery(''));
+      _navigation.selectTab(LiteTab.settings);
+    }
+    final String storedQuality = _settings.quality;
+    _controller.attachRemoteSearch(
+      descriptor?.userInstalled == true ? service.gateway : null,
+      providerId: descriptor?.id ?? '',
+      providerName: descriptor?.name ?? '',
+      columns: descriptor?.columns ?? basicSirenColumns,
+      quality:
+          descriptor?.qualityOptions.any(
+                (option) => option['id'] == storedQuality,
+              ) ==
+              true
+          ? storedQuality
+          : descriptor?.qualityDefault ?? '',
+    );
+    final MvController mv = MvController(
+      preferences: _preferences,
+      onChanged: (MvState state) => _mvState.value = state,
+    );
+    _mv = mv;
+    unawaited(
+      mv.attach(
+        service.gateway,
+        providerSupportsMv:
+            descriptor?.capability('mv', fallback: false) == true,
+        providerSupportsMvVersions:
+            descriptor?.operation('mvVersions', fallback: false) == true,
+      ),
+    );
+    if (descriptor?.capability('login', fallback: false) == true ||
+        descriptor?.capability('account', fallback: false) == true) {
+      final LoginController login = LoginController(preferences: _preferences);
+      _login = login;
+      login.addListener(_loginChanged);
+      _restoring = true;
+      unawaited(_restoreAccount(login, descriptor!, service.gateway));
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _restoreAccount(
+    LoginController login,
+    ProviderDescriptor descriptor,
+    ProviderGateway gateway,
+  ) async {
+    try {
+      await login.open(descriptor, gateway);
+    } finally {
+      if (mounted && identical(login, _login)) {
+        setState(() => _restoring = false);
+      }
+    }
+  }
+
+  void _loginChanged() {
+    final LoginController? login = _login;
+    if (!mounted || _closing || login == null) return;
+    final String id = login.state.accountId;
+    if (id != _accountId) {
+      _accountId = id;
+      if (id.isNotEmpty) unawaited(_refreshPersonal(login, id));
+    }
+    setState(() {});
+  }
+
+  Future<void> _refreshPersonal(LoginController login, String id) async {
+    bool active() =>
+        mounted && identical(login, _login) && login.state.accountId == id;
+    if (!active()) return;
+    await _controller.refreshServerLiked(uid: id);
+    if (!active()) return;
+    await _controller.refreshServerPlaylists(uid: id);
+    if (!active()) return;
+    await _controller.refreshServerAlbums(uid: id);
+  }
+
+  Future<void> _logout() async {
+    final LoginController? login = _login;
+    if (login == null) return;
+    await login.logout();
+    if (!mounted || !identical(login, _login)) return;
+    await _controller.pause();
+    if (mounted && identical(login, _login)) _controller.logoutAccount();
+  }
+
+  void _closeLogin() {
+    _login?.removeListener(_loginChanged);
+    _login?.close();
+    _login = null;
+    _accountId = '';
+    _restoring = false;
+  }
+
+  Future<void> _chooseProvider(BuildContext context) async {
+    final ProviderService? service = _service;
+    if (service == null) return;
+    final String? target = await showLiteDialog<String>(
+      context: context,
+      title: '切换平台',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          for (final String id in service.ids)
+            if (service.registry.descriptor(id)
+                case final ProviderDescriptor provider)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: LiteChoiceBox(
+                  label: provider.name,
+                  selected: id == service.currentId,
+                  onTap: () => Navigator.pop(context, id),
+                ),
+              ),
+        ],
+      ),
+      actions: const <LiteDialogAction<String>>[
+        LiteDialogAction<String>('取消', ''),
+      ],
+    );
+    if (!mounted ||
+        !identical(service, _service) ||
+        target == null ||
+        target.isEmpty ||
+        target == service.currentId) {
+      return;
+    }
+    await _controller.pause();
+    if (!mounted || !identical(service, _service) || !service.select(target)) {
+      return;
+    }
+    _controller.clearUpcoming();
+    _preferences.write(PlatformSwitcher.providerPreferenceKey, target);
+    _installProvider(service, reset: true);
+  }
+
+  void _openSong(SirenSong song) {
+    final bool mvAvailable =
+        _descriptor?.capability('mv', fallback: false) == true;
+    _navigation.openDetail(
+      LiteSongPage(
+        controller: _controller,
+        song: song,
+        onOpenMv: mvAvailable ? () => _openMv(song) : null,
+      ),
+    );
+    unawaited(_controller.autoplayDetailIfEnabled(song));
+  }
+
+  void _openMv(SirenSong song) {
+    final MvController? mv = _mv;
+    if (mv == null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('MV 尚未接入：播放服务未就绪')));
+      return;
+    }
+    _navigation.openDetail(
+      LiteMvPage(
+        controller: _controller,
+        mv: mv,
+        state: _mvState,
+        song: song,
+        onClose: _navigation.back,
+      ),
+    );
+  }
+
+  void _openResult(Map<String, Object?> row) {
+    final String kind = '${row['kind'] ?? 'song'}';
+    if (kind == 'song' || kind == 'track') {
+      if (_controller.resolveResultSong(row) case final SirenSong song) {
+        _openSong(song);
+      }
+      return;
+    }
+    final String id = '${row['id'] ?? ''}'.trim();
+    final String title = '${row['title'] ?? row['name'] ?? ''}'.trim();
+    if (title.isEmpty || (id.isEmpty && kind != 'artist')) return;
+    if (kind != 'album' && kind != 'playlist' && kind != 'artist') return;
+    final int generation = ++_detailGeneration;
+    final ValueNotifier<({List<SirenSong> songs, String message, bool loading})>
+    data = ValueNotifier((songs: const [], message: '', loading: true));
+    _navigation.openDetail(
+      _LiteDirectoryPage(
+        title: title,
+        data: data,
+        onSong: _openSong,
+        artCache: _controller.artCache,
+      ),
+    );
+    unawaited(_loadDirectory(row, kind, id, title, generation, data));
+  }
+
+  void _openLibraryItem(BasicListItem item) {
+    _openResult(item.toResult());
+  }
+
+  Future<void> _loadDirectory(
+    Map<String, Object?> row,
+    String kind,
+    String id,
+    String title,
+    int generation,
+    ValueNotifier<({List<SirenSong> songs, String message, bool loading})> data,
+  ) async {
+    String message = '';
+    try {
+      final BasicLocalPlaylist playlist = BasicLocalPlaylist(
+        id: id,
+        title: title,
+      );
+      if (kind == 'artist') {
+        await _controller.openArtistDirectory(
+          title,
+          artistId: id,
+          preserveQuery: true,
+        );
+      } else if (_controller.remoteSearchActive) {
+        message = await _controller.enterRemotePlaylist(
+          playlist,
+          kind: kind,
+          cover: '${row['cover'] ?? ''}',
+          preserveQuery: true,
+        );
+      } else if (kind == 'playlist') {
+        message = await _controller.enterLocalPlaylist(
+          playlist,
+          preserveQuery: true,
+        );
+      } else {
+        await _controller.enterAlbumColumn(
+          SirenAlbum(
+            id: id,
+            name: title,
+            artist: '${row['artist'] ?? ''}',
+            cover: '${row['cover'] ?? ''}',
+            songCount: 0,
+            songs: const [],
+          ),
+          preserveQuery: true,
+        );
+      }
+    } on Object {
+      message = '无法读取曲目，请稍后重试';
+    }
+    if (!mounted || generation != _detailGeneration) return;
+    final BasicDirectory? directory = _controller.state.directory;
+    final bool matching =
+        directory?.kind == kind &&
+        (directory?.id == id ||
+            (kind == 'artist' && directory?.title == title));
+    data.value = (
+      songs: matching ? directory!.songs : const [],
+      message: message.isNotEmpty ? message : _controller.state.status,
+      loading: false,
+    );
+  }
+
+  @override
+  void dispose() {
+    _closing = true;
+    _plugins.removeListener(_pluginsChanged);
+    // PluginManager 的在途市场/安装事务仍会通知；生命周期由进程持有。
+    _closeLogin();
+    _mv?.close();
+    _mvState.dispose();
+    _controller.removeListener(_themeChanged);
+    _controller.dispose();
+    _settings.dispose();
+    _navigation.dispose();
+    unawaited(_audio.dispose());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'RHINE MUSIC DATABASE',
+    theme: LitePalette.light.theme(Brightness.light),
+    darkTheme: LitePalette.dark.theme(Brightness.dark),
+    themeMode: _dark ? ThemeMode.dark : ThemeMode.light,
+    scrollBehavior: const LiteScrollBehavior(),
+    home: Builder(builder: _buildShell),
+  );
+
+  Widget _buildShell(BuildContext context) {
+    final ProviderDescriptor? descriptor = _descriptor;
+    final ProviderService? service = _service;
+    final List<String> columns = descriptor?.columns.isNotEmpty == true
+        ? descriptor!.columns
+        : _controller.state.laneColumns;
+    final List<int> laneOrder = <int>[
+      for (final int lane in descriptor?.sourceOrder ?? const <int>[])
+        if (lane >= 0 && lane < columns.length) lane,
+    ];
+    if (laneOrder.length != columns.length) {
+      laneOrder
+        ..clear()
+        ..addAll(List<int>.generate(columns.length, (int index) => index));
+    }
+    final List<LiteLibraryTab> libraryTabs = <LiteLibraryTab>[
+      for (final int lane in laneOrder) LiteLibraryTab(lane, columns[lane]),
+    ];
+    return LiteShell(
+      navigation: _navigation,
+      pages: <LitePage>[
+        for (final int lane in laneOrder)
+          LitePage(
+            _laneId(lane),
+            LiteTab.archive,
+            (context) => LiteLibraryPage(
+              controller: _controller,
+              lane: lane,
+              tabs: libraryTabs,
+              onLaneSelected: (int lane) => _navigation.go(_laneId(lane)),
+              onOpenItem: _openLibraryItem,
+              descriptor: descriptor,
+              artCache: _controller.artCache,
+              searchResults: LiteSearchResults(
+                controller: _controller,
+                onOpenResult: _openResult,
+                storageId: 'archive',
+              ),
+            ),
+          ),
+        LitePage(
+          'search',
+          LiteTab.search,
+          (context) => LiteSearchPage(
+            controller: _controller,
+            history: _history,
+            onOpenResult: _openResult,
+            descriptor: descriptor,
+          ),
+        ),
+        ...liteDiscoveryPages(
+          descriptor: descriptor,
+          gateway: descriptor == null ? null : service?.gateway,
+          loggedIn: _accountId.isNotEmpty,
+          history: _controller.playHistory,
+          onSelectPage: _navigation.go,
+          onOpenHistory: _openSong,
+          onOpenResult: _openResult,
+          artCache: _controller.artCache,
+        ),
+        LitePage(
+          'settings',
+          LiteTab.settings,
+          (context) => LiteSettingsPage(
+            controller: _controller,
+            settings: _settings,
+            descriptor: descriptor,
+            login: _login,
+            accountRestoring: _restoring,
+            onChooseProvider: () => _chooseProvider(context),
+            onAccount: () => _navigation.go(_accountPageId),
+            onPlugins: () => _navigation.go(_pluginsPageId),
+          ),
+        ),
+        LitePage(
+          _accountPageId,
+          LiteTab.settings,
+          (context) => LiteAccountPage(
+            descriptor: descriptor,
+            login: _login,
+            restoring: _restoring,
+            onLogout: _logout,
+          ),
+        ),
+        LitePage(
+          _pluginsPageId,
+          LiteTab.settings,
+          (context) => LitePluginsPage(
+            manager: _plugins,
+            onPlugin: (id) => _navigation.openDetail(
+              LitePluginDetailPage(
+                manager: _plugins,
+                pluginId: id,
+                onBack: _navigation.back,
+              ),
+            ),
+          ),
+        ),
+      ],
+      playerBar: LitePlayerBar(
+        controller: _controller,
+        onTrack: (song) => _navigation.openDetail(
+          LiteSongPage(
+            controller: _controller,
+            song: song,
+            onOpenMv: _descriptor?.capability('mv', fallback: false) == true
+                ? () => _openMv(song)
+                : null,
+          ),
+        ),
+        onQueue: () =>
+            _navigation.openDetail(LiteQueuePage(controller: _controller)),
+      ),
+      announcement: _error != null
+          ? '读取应用数据失败：$_error'
+          : !_ready
+          ? '正在读取应用数据…'
+          : null,
+      retry: _error != null
+          ? () {
+              setState(() => _error = null);
+              unawaited(_start());
+            }
+          : null,
+    );
+  }
+}
+
+class _LiteDirectoryPage extends StatelessWidget {
+  const _LiteDirectoryPage({
+    required this.title,
+    required this.data,
+    required this.onSong,
+    required this.artCache,
+  });
+
+  final String title;
+  final ValueListenable<({List<SirenSong> songs, String message, bool loading})>
+  data;
+  final ValueChanged<SirenSong> onSong;
+  final BasicArtCache? artCache;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: data,
+    builder: (context, state, child) => ListView(
+      padding: EdgeInsets.zero,
+      children: <Widget>[
+        LitePageHeading(
+          title: title,
+          index: 'DR',
+          caption: 'DIRECTORY / ${state.songs.length}',
+        ),
+        if (state.loading)
+          const Padding(
+            padding: EdgeInsets.all(24),
+            child: Center(child: CircularProgressIndicator()),
+          )
+        else if (state.songs.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              state.message.isEmpty ? '暂无曲目' : state.message,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: LitePalette.of(context).muted,
+                fontSize: 12,
+              ),
+            ),
+          )
+        else
+          for (final SirenSong song in state.songs)
+            LiteMediaRow(
+              title: song.title,
+              subtitle: liteSongSubtitle(song.artist, song.album),
+              cover: song.cover,
+              artCache: artCache,
+              onOpen: () => onSong(song),
+            ),
+      ],
+    ),
+  );
+}

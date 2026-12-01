@@ -1,0 +1,239 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+
+import '../../basic/basic_art_cache.dart';
+import '../../basic/basic_models.dart';
+import '../app/lite_theme.dart';
+import 'lite_controls.dart';
+
+/// Action-mode counterpart to `hud/portrait/portrait_pages_library.dart` rows.
+class LiteMediaRow extends StatelessWidget {
+  const LiteMediaRow({
+    required this.title,
+    required this.onOpen,
+    this.subtitle = '',
+    this.cover = '',
+    this.artCache,
+    this.glyph = LiteGlyph.music,
+    this.trailing,
+    super.key,
+  });
+
+  final String title;
+  final String subtitle;
+  final String cover;
+  final BasicArtCache? artCache;
+  final LiteGlyph glyph;
+  final VoidCallback onOpen;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final LitePalette palette = LitePalette.of(context);
+    return InkWell(
+      onTap: onOpen,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 64),
+        margin: const EdgeInsets.symmetric(horizontal: 20),
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: palette.line, width: .7)),
+        ),
+        child: Row(
+          children: <Widget>[
+            LiteCover(
+              cover: cover,
+              artCache: artCache,
+              glyph: glyph,
+              dimension: 40,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: palette.ink,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  if (subtitle.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 4),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: palette.muted, fontSize: 9),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            ?trailing,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+String liteSongSubtitle(String artist, String album) =>
+    <String>[artist, album].where((part) => part.isNotEmpty).join(' - ');
+
+String liteItemSubtitle(BasicListItem item) => switch (item.kind) {
+  'song' => liteSongSubtitle(item.artist, item.album),
+  'playlist' => '歌单',
+  'album' => item.artist,
+  'artist' => '歌手',
+  _ => item.artist,
+};
+
+LiteGlyph liteGlyphForKind(String kind) => switch (kind) {
+  'album' => LiteGlyph.album,
+  'playlist' => LiteGlyph.playlist,
+  'artist' => LiteGlyph.person,
+  _ => LiteGlyph.music,
+};
+
+extension BasicListItemResult on BasicListItem {
+  Map<String, Object?> toResult() => <String, Object?>{
+    'kind': kind,
+    'id': id,
+    'title': title,
+    'artist': artist,
+    'album': album,
+    'albumId': albumId,
+    'cover': cover,
+  };
+}
+
+class LiteCover extends StatefulWidget {
+  const LiteCover({
+    required this.cover,
+    required this.artCache,
+    required this.glyph,
+    this.dimension = 44,
+    super.key,
+  });
+
+  final String cover;
+  final BasicArtCache? artCache;
+  final LiteGlyph glyph;
+  final double dimension;
+
+  @override
+  State<LiteCover> createState() => _CoverState();
+}
+
+class _CoverState extends State<LiteCover> {
+  Future<String?>? _path;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant LiteCover oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.cover != widget.cover ||
+        oldWidget.artCache != widget.artCache) {
+      _load();
+    }
+  }
+
+  void _load() => _path = widget.cover.isEmpty
+      ? null
+      : widget.artCache?.localPath(widget.cover);
+
+  @override
+  Widget build(BuildContext context) {
+    final LitePalette palette = LitePalette.of(context);
+    final Widget placeholder = ColoredBox(
+      color: palette.surface,
+      child: Center(
+        child: LiteIcon(
+          widget.glyph,
+          size: widget.dimension * .42,
+          color: palette.muted,
+        ),
+      ),
+    );
+    return SizedBox.square(
+      dimension: widget.dimension,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border.all(color: palette.line, width: .7),
+        ),
+        child: FutureBuilder<String?>(
+          future: _path,
+          builder: (context, snapshot) {
+            final String? path =
+                snapshot.connectionState == ConnectionState.done
+                ? snapshot.data
+                : null;
+            return path == null
+                ? placeholder
+                : Image.file(
+                    File(path),
+                    fit: BoxFit.cover,
+                    cacheWidth:
+                        (widget.dimension *
+                                MediaQuery.devicePixelRatioOf(context))
+                            .ceil(),
+                    errorBuilder: (context, error, stack) => placeholder,
+                  );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// List presentation of a domain or provider media entry in Lite mode.
+class LiteResultRow extends StatelessWidget {
+  const LiteResultRow({
+    required this.result,
+    required this.onOpen,
+    this.artCache,
+    this.trailing,
+    super.key,
+  });
+
+  final Map<String, Object?> result;
+  final VoidCallback onOpen;
+  final BasicArtCache? artCache;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final String kind = '${result['kind'] ?? 'song'}';
+    final String artist = '${result['artist'] ?? ''}';
+    final String album = '${result['album'] ?? ''}';
+    final num? count = result['trackCount'] is num
+        ? result['trackCount']! as num
+        : null;
+    final String subtitle = switch (kind) {
+      'song' => liteSongSubtitle(artist, album),
+      'playlist' || 'artist' => count == null ? '' : '$count 首',
+      _ => artist,
+    };
+    return LiteMediaRow(
+      title: '${result['title'] ?? ''}',
+      subtitle: subtitle,
+      cover: '${result['cover'] ?? ''}',
+      glyph: liteGlyphForKind(kind),
+      artCache: artCache,
+      onOpen: onOpen,
+      trailing: trailing,
+    );
+  }
+}

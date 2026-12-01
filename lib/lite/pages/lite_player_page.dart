@@ -1,0 +1,342 @@
+import 'package:flutter/material.dart';
+
+import '../../basic/basic_models.dart';
+import '../../basic/siren_controller.dart';
+import '../app/lite_theme.dart';
+import '../widgets/lite_controls.dart';
+import '../widgets/lite_media_row.dart';
+
+/// Full counterparts: the portrait song detail and lyric pages.
+class LiteSongPage extends StatelessWidget {
+  const LiteSongPage({
+    super.key,
+    required this.controller,
+    required this.song,
+    this.onOpenMv,
+  });
+
+  final BasicController controller;
+  final SirenSong song;
+  final VoidCallback? onOpenMv;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: controller,
+    builder: (context, child) {
+      final BasicViewState state = controller.state;
+      final bool isCurrent = state.playingTrack?.id == song.id;
+      final bool showLyrics = isCurrent && state.lyricsPreviewId.isEmpty;
+      final LitePalette palette = LitePalette.of(context);
+      return ListView(
+        key: PageStorageKey<String>('lite-song-${song.id}'),
+        padding: EdgeInsets.zero,
+        children: [
+          LitePageHeading(
+            title: '曲目详情',
+            index: 'TR',
+            caption: 'TRACK / PLAYBACK',
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 24, 20, 0),
+            child: Center(
+              child: LiteCover(
+                cover: song.cover,
+                artCache: controller.artCache,
+                glyph: LiteGlyph.album,
+                dimension: 210,
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          Text(
+            song.title,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: palette.ink,
+              fontSize: 24,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          if (song.artist.isNotEmpty || song.album.isNotEmpty)
+            Text(
+              liteSongSubtitle(song.artist, song.album),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: palette.muted, fontSize: 11),
+            ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (isCurrent)
+                _RoundAction(
+                  glyph: LiteGlyph.previous,
+                  onTap: controller.previous,
+                ),
+              _RoundAction(
+                glyph: isCurrent && state.playing
+                    ? LiteGlyph.pause
+                    : LiteGlyph.play,
+                primary: true,
+                onTap: isCurrent
+                    ? (state.buffering ? null : controller.togglePlay)
+                    : () => controller.openSong(song),
+              ),
+              if (isCurrent)
+                _RoundAction(glyph: LiteGlyph.next, onTap: controller.next),
+              if (controller.collectionsWritable ||
+                  controller.remoteSearchActive)
+                _RoundAction(
+                  glyph: LiteGlyph.plus,
+                  onTap: () async {
+                    final String status = await controller.toggleLiked(song.id);
+                    if (context.mounted && status.isNotEmpty) {
+                      ScaffoldMessenger.of(context)
+                          .showSnackBar(SnackBar(content: Text(status)));
+                    }
+                  },
+                ),
+              if (onOpenMv != null)
+                _RoundAction(glyph: LiteGlyph.play, onTap: onOpenMv),
+            ],
+          ),
+          if (onOpenMv != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
+              child: LiteTerminalButton(
+                label: '关联 MV',
+                icon: LiteGlyph.play,
+                onPressed: onOpenMv,
+              ),
+            ),
+          if (isCurrent) _SeekControl(controller: controller, state: state),
+          if (isCurrent && state.playbackError.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Text(
+                state.playbackError,
+                style: TextStyle(color: palette.muted),
+              ),
+            ),
+          if (showLyrics && state.lyrics.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            const LiteSectionHeading(
+              index: 'LY',
+              title: '歌词',
+              caption: 'LYRICS',
+            ),
+            for (final (int index, BasicLyricLine line) in state.lyrics.indexed)
+              Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 5,
+                ),
+                child: Text(
+                  line.translation.isEmpty
+                      ? line.text
+                      : '${line.text}\n${line.translation}',
+                  style: index == state.lyricIndex
+                      ? TextStyle(
+                          color: LitePalette.amber,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        )
+                      : TextStyle(color: palette.ink, fontSize: 12),
+                ),
+              ),
+          ] else if (showLyrics && state.lyricMessage.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Text(
+                state.lyricMessage,
+                style: TextStyle(color: palette.muted),
+              ),
+            ),
+        ],
+      );
+    },
+  );
+}
+
+class _SeekControl extends StatefulWidget {
+  const _SeekControl({required this.controller, required this.state});
+
+  final BasicController controller;
+  final BasicViewState state;
+
+  @override
+  State<_SeekControl> createState() => _SeekControlState();
+}
+
+class _SeekControlState extends State<_SeekControl> {
+  double? _drag;
+
+  @override
+  Widget build(BuildContext context) {
+    final BasicViewState state = widget.state;
+    final bool canSeek = state.durationMs > 0 && !state.buffering;
+    return Column(
+      children: [
+        SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            activeTrackColor: LitePalette.amber,
+            inactiveTrackColor: LitePalette.of(context).line,
+            thumbColor: LitePalette.of(context).ink,
+            overlayShape: SliderComponentShape.noOverlay,
+          ),
+          child: Slider(
+            value: canSeek ? _drag ?? state.progressFraction : 0,
+            onChanged: canSeek
+                ? (value) => setState(() => _drag = value)
+                : null,
+            onChangeEnd: canSeek
+                ? (value) {
+                    setState(() => _drag = null);
+                    widget.controller.seekToFraction(value);
+                  }
+                : null,
+            semanticFormatterCallback: (value) =>
+                _timeLabel(value * state.durationMs),
+          ),
+        ),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(_timeLabel(state.positionMs)),
+            Text(_timeLabel(state.durationMs)),
+          ],
+        ),
+      ],
+    );
+  }
+
+  static String _timeLabel(double milliseconds) {
+    final int seconds = milliseconds.isFinite && milliseconds > 0
+        ? milliseconds ~/ 1000
+        : 0;
+    return '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+  }
+}
+
+/// Full counterpart: `hud/portrait/portrait_pages_queue.dart`.
+class LiteQueuePage extends StatelessWidget {
+  const LiteQueuePage({super.key, required this.controller});
+
+  final BasicController controller;
+
+  static const Map<String, String> _modes = {
+    'off': '顺序播放',
+    'all': '列表循环',
+    'one': '单曲循环',
+    'shuffle': '随机播放',
+  };
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: controller,
+    builder: (context, child) {
+      final BasicViewState state = controller.state;
+      return Column(
+        children: [
+          LitePageHeading(
+            title: '播放队列',
+            index: 'QU',
+            caption: 'QUEUE / ${state.queue.length.toString().padLeft(2, '0')}',
+          ),
+          LiteSegmentedTabs(
+            items: <LiteTabItem>[
+              for (final MapEntry<String, String> entry in _modes.entries)
+                LiteTabItem(entry.value, entry.key),
+            ],
+            selected: state.queueMode,
+            onSelected: (Object value) =>
+                controller.setQueueMode(value as String),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+            child: Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: LiteTerminalButton(
+                label: '清空待播',
+                onPressed: state.queue.length > 1
+                    ? controller.clearUpcoming
+                    : null,
+              ),
+            ),
+          ),
+          Expanded(
+            child: state.queue.isEmpty
+                ? const Center(child: Text('播放队列为空'))
+                : ListView.builder(
+                    key: const PageStorageKey<String>('lite-queue'),
+                    itemCount: state.queue.length,
+                    itemBuilder: (context, index) {
+                      final SirenSong track = state.queue[index];
+                      final bool isCurrent = index == state.queueIndex;
+                      return LiteMediaRow(
+                        title: track.title,
+                        subtitle: liteSongSubtitle(track.artist, track.album),
+                        cover: track.cover,
+                        artCache: controller.artCache,
+                        glyph: isCurrent ? LiteGlyph.play : LiteGlyph.music,
+                        onOpen: () => controller.playQueueIndex(index),
+                        trailing: InkWell(
+                          onTap: isCurrent
+                              ? null
+                              : () => controller.removeFromQueue(index),
+                          child: Padding(
+                            padding: const EdgeInsets.all(9),
+                            child: LiteIcon(
+                              isCurrent ? LiteGlyph.play : LiteGlyph.close,
+                              size: 17,
+                              color: LitePalette.of(context).muted,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      );
+    },
+  );
+}
+
+class _RoundAction extends StatelessWidget {
+  const _RoundAction({
+    required this.glyph,
+    required this.onTap,
+    this.primary = false,
+  });
+
+  final LiteGlyph glyph;
+  final VoidCallback? onTap;
+  final bool primary;
+
+  @override
+  Widget build(BuildContext context) {
+    final LitePalette palette = LitePalette.of(context);
+    return InkWell(
+      onTap: onTap,
+      customBorder: const CircleBorder(),
+      child: Container(
+        width: primary ? 58 : 46,
+        height: primary ? 58 : 46,
+        margin: const EdgeInsets.all(7),
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: primary ? palette.ink : palette.line,
+            width: primary ? 1.2 : .8,
+          ),
+          color: primary ? palette.surface : Colors.transparent,
+        ),
+        alignment: Alignment.center,
+        child: LiteIcon(
+          glyph,
+          size: primary ? 27 : 21,
+          color: onTap == null ? palette.muted : palette.ink,
+        ),
+      ),
+    );
+  }
+}

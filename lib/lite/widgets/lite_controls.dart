@@ -1,0 +1,809 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import '../app/lite_theme.dart';
+
+enum LiteGlyph {
+  search,
+  person,
+  refresh,
+  chevronRight,
+  swap,
+  music,
+  album,
+  playlist,
+  plus,
+  close,
+  play,
+  pause,
+  next,
+  previous,
+  queue,
+  more,
+  back,
+  download,
+  arrowRight,
+}
+
+/// Font-independent terminal glyphs. The bundled text font intentionally does
+/// not include Material icon glyphs, so app chrome uses these line drawings.
+class LiteIcon extends StatelessWidget {
+  const LiteIcon(this.glyph, {this.size = 20, this.color, super.key});
+
+  final LiteGlyph glyph;
+  final double size;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    dimension: size,
+    child: CustomPaint(
+      painter: _LiteIconPainter(glyph, color ?? LitePalette.of(context).ink),
+    ),
+  );
+}
+
+class _LiteIconPainter extends CustomPainter {
+  const _LiteIconPainter(this.glyph, this.color);
+
+  final LiteGlyph glyph;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Paint stroke = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(1.2, size.shortestSide * .075)
+      ..strokeCap = StrokeCap.square
+      ..strokeJoin = StrokeJoin.miter;
+    final Paint fill = Paint()..color = color;
+    final double w = size.width;
+    final double h = size.height;
+    switch (glyph) {
+      case LiteGlyph.search:
+        canvas.drawCircle(Offset(w * .43, h * .42), w * .25, stroke);
+        canvas.drawLine(
+          Offset(w * .61, h * .61),
+          Offset(w * .82, h * .82),
+          stroke,
+        );
+      case LiteGlyph.person:
+        canvas.drawCircle(Offset(w * .5, h * .3), w * .16, stroke);
+        canvas.drawArc(
+          Rect.fromLTRB(w * .2, h * .46, w * .8, h * .98),
+          math.pi,
+          math.pi,
+          false,
+          stroke,
+        );
+      case LiteGlyph.refresh:
+        canvas.drawArc(
+          Rect.fromLTWH(w * .18, h * .18, w * .64, h * .64),
+          -.5,
+          math.pi * 1.65,
+          false,
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(w * .73, h * .12),
+          Offset(w * .82, h * .29),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(w * .82, h * .29),
+          Offset(w * .64, h * .3),
+          stroke,
+        );
+      case LiteGlyph.chevronRight:
+        canvas.drawLine(
+          Offset(w * .37, h * .22),
+          Offset(w * .66, h * .5),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(w * .66, h * .5),
+          Offset(w * .37, h * .78),
+          stroke,
+        );
+      case LiteGlyph.swap:
+        canvas.drawLine(
+          Offset(w * .18, h * .34),
+          Offset(w * .79, h * .34),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(w * .66, h * .18),
+          Offset(w * .82, h * .34),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(w * .82, h * .66),
+          Offset(w * .21, h * .66),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(w * .34, h * .5),
+          Offset(w * .18, h * .66),
+          stroke,
+        );
+      case LiteGlyph.music:
+        canvas.drawLine(
+          Offset(w * .42, h * .24),
+          Offset(w * .42, h * .7),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(w * .42, h * .24),
+          Offset(w * .76, h * .17),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(w * .76, h * .17),
+          Offset(w * .76, h * .61),
+          stroke,
+        );
+        canvas.drawCircle(Offset(w * .31, h * .72), w * .12, fill);
+        canvas.drawCircle(Offset(w * .65, h * .63), w * .12, fill);
+      case LiteGlyph.album:
+        canvas.drawCircle(Offset(w * .5, h * .5), w * .34, stroke);
+        canvas.drawCircle(Offset(w * .5, h * .5), w * .1, stroke);
+      case LiteGlyph.playlist:
+        for (final double y in <double>[.25, .5, .75]) {
+          canvas.drawLine(
+            Offset(w * .16, h * y),
+            Offset(w * .58, h * y),
+            stroke,
+          );
+        }
+        canvas.drawCircle(Offset(w * .76, h * .68), w * .12, fill);
+        canvas.drawLine(
+          Offset(w * .76, h * .31),
+          Offset(w * .76, h * .68),
+          stroke,
+        );
+      case LiteGlyph.plus:
+        canvas.drawLine(
+          Offset(w * .5, h * .18),
+          Offset(w * .5, h * .82),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(w * .18, h * .5),
+          Offset(w * .82, h * .5),
+          stroke,
+        );
+      case LiteGlyph.close:
+        canvas.drawLine(Offset(w * .2, h * .2), Offset(w * .8, h * .8), stroke);
+        canvas.drawLine(Offset(w * .8, h * .2), Offset(w * .2, h * .8), stroke);
+      case LiteGlyph.play:
+        canvas.drawPath(
+          Path()
+            ..moveTo(w * .31, h * .18)
+            ..lineTo(w * .82, h * .5)
+            ..lineTo(w * .31, h * .82)
+            ..close(),
+          fill,
+        );
+      case LiteGlyph.pause:
+        canvas.drawRect(
+          Rect.fromLTWH(w * .24, h * .18, w * .18, h * .64),
+          fill,
+        );
+        canvas.drawRect(
+          Rect.fromLTWH(w * .58, h * .18, w * .18, h * .64),
+          fill,
+        );
+      case LiteGlyph.next:
+        canvas.drawPath(
+          Path()
+            ..moveTo(w * .18, h * .2)
+            ..lineTo(w * .58, h * .5)
+            ..lineTo(w * .18, h * .8)
+            ..close(),
+          fill,
+        );
+        canvas.drawRect(Rect.fromLTWH(w * .66, h * .2, w * .12, h * .6), fill);
+      case LiteGlyph.previous:
+        canvas.drawPath(
+          Path()
+            ..moveTo(w * .82, h * .2)
+            ..lineTo(w * .42, h * .5)
+            ..lineTo(w * .82, h * .8)
+            ..close(),
+          fill,
+        );
+        canvas.drawRect(Rect.fromLTWH(w * .22, h * .2, w * .12, h * .6), fill);
+      case LiteGlyph.queue:
+        for (final double y in <double>[.24, .46, .68]) {
+          canvas.drawLine(
+            Offset(w * .18, h * y),
+            Offset(w * .62, h * y),
+            stroke,
+          );
+          canvas.drawCircle(Offset(w * .75, h * y), w * .07, fill);
+        }
+      case LiteGlyph.more:
+        for (final double x in <double>[.25, .5, .75]) {
+          canvas.drawCircle(Offset(w * x, h * .5), w * .055, fill);
+        }
+      case LiteGlyph.back:
+        canvas.drawLine(
+          Offset(w * .78, h * .2),
+          Offset(w * .28, h * .5),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(w * .28, h * .5),
+          Offset(w * .78, h * .8),
+          stroke,
+        );
+      case LiteGlyph.download:
+        canvas.drawLine(
+          Offset(w * .5, h * .16),
+          Offset(w * .5, h * .65),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(w * .32, h * .48),
+          Offset(w * .5, h * .66),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(w * .68, h * .48),
+          Offset(w * .5, h * .66),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(w * .2, h * .84),
+          Offset(w * .8, h * .84),
+          stroke,
+        );
+      case LiteGlyph.arrowRight:
+        canvas.drawLine(
+          Offset(w * .18, h * .5),
+          Offset(w * .82, h * .5),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(w * .62, h * .28),
+          Offset(w * .82, h * .5),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(w * .62, h * .72),
+          Offset(w * .82, h * .5),
+          stroke,
+        );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_LiteIconPainter oldDelegate) =>
+      oldDelegate.glyph != glyph || oldDelegate.color != color;
+}
+
+class LitePageHeading extends StatelessWidget {
+  const LitePageHeading({
+    required this.title,
+    required this.index,
+    required this.caption,
+    this.trailing,
+    super.key,
+  });
+
+  final String title;
+  final String index;
+  final String caption;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final LitePalette palette = LitePalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    color: palette.ink,
+                    fontSize: 27,
+                    fontWeight: FontWeight.w700,
+                    height: 1,
+                  ),
+                ),
+              ),
+              ?trailing,
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: <Widget>[
+              ColoredBox(
+                color: LitePalette.amber,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  child: Text(
+                    index,
+                    style: TextStyle(
+                      color: palette.paper,
+                      fontSize: 9,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                caption.toUpperCase(),
+                style: TextStyle(
+                  color: palette.muted,
+                  fontSize: 8,
+                  letterSpacing: .8,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 9),
+          Divider(height: 1, thickness: .7, color: palette.ink),
+        ],
+      ),
+    );
+  }
+}
+
+class LiteTabItem {
+  const LiteTabItem(this.label, this.value);
+
+  final String label;
+  final Object value;
+}
+
+class LiteSegmentedTabs extends StatelessWidget {
+  const LiteSegmentedTabs({
+    required this.items,
+    required this.selected,
+    required this.onSelected,
+    this.height = 43,
+    super.key,
+  });
+
+  final List<LiteTabItem> items;
+  final Object selected;
+  final ValueChanged<Object> onSelected;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final LitePalette palette = LitePalette.of(context);
+    return SizedBox(
+      width: double.infinity,
+      height: height,
+      child: Row(
+        children: <Widget>[
+          for (int index = 0; index < items.length; index++)
+            Expanded(
+              child: Semantics(
+                button: true,
+                selected: items[index].value == selected,
+                child: InkWell(
+                  onTap: () => onSelected(items[index].value),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: <Widget>[
+                      Align(
+                        alignment: Alignment.center,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 3),
+                          child: Text(
+                            items[index].label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: items[index].value == selected
+                                  ? palette.ink
+                                  : palette.muted,
+                              fontSize: 12,
+                              fontWeight: items[index].value == selected
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                            ),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        left: index == 0 ? 0 : 5,
+                        right: index == items.length - 1 ? 0 : 5,
+                        bottom: 0,
+                        child: SizedBox(
+                          height: items[index].value == selected ? 2 : .7,
+                          child: ColoredBox(
+                            color: items[index].value == selected
+                                ? LitePalette.amber
+                                : palette.line,
+                          ),
+                        ),
+                      ),
+                      if (index > 0)
+                        Positioned(
+                          left: 0,
+                          top: 10,
+                          bottom: 10,
+                          child: SizedBox(
+                            width: .7,
+                            child: ColoredBox(color: palette.line),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class LiteTerminalButton extends StatelessWidget {
+  const LiteTerminalButton({
+    required this.label,
+    required this.onPressed,
+    this.primary = false,
+    this.icon,
+    super.key,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final bool primary;
+  final LiteGlyph? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final LitePalette palette = LitePalette.of(context);
+    final Color foreground = primary ? palette.paper : palette.ink;
+    return InkWell(
+      onTap: onPressed,
+      child: Container(
+        height: 38,
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        decoration: BoxDecoration(
+          color: primary ? LitePalette.amber : palette.surface,
+          border: Border.all(
+            color: primary ? LitePalette.amber : palette.line,
+            width: .8,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            if (icon case final LiteGlyph glyph) ...<Widget>[
+              LiteIcon(glyph, size: 16, color: foreground),
+              const SizedBox(width: 7),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                color: foreground,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class LiteSurfaceCard extends StatelessWidget {
+  const LiteSurfaceCard({
+    required this.child,
+    this.padding = const EdgeInsets.all(14),
+    this.accent = false,
+    super.key,
+  });
+
+  final Widget child;
+  final EdgeInsets padding;
+  final bool accent;
+
+  @override
+  Widget build(BuildContext context) {
+    final LitePalette palette = LitePalette.of(context);
+    return Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: palette.surface,
+        border: Border(
+          left: BorderSide(
+            color: accent ? LitePalette.amber : palette.line,
+            width: accent ? 2 : .8,
+          ),
+          top: BorderSide(color: palette.line, width: .8),
+          right: BorderSide(color: palette.line, width: .8),
+          bottom: BorderSide(color: palette.line, width: .8),
+        ),
+      ),
+      child: child,
+    );
+  }
+}
+
+class LiteSectionHeading extends StatelessWidget {
+  const LiteSectionHeading({
+    required this.index,
+    required this.title,
+    required this.caption,
+    super.key,
+  });
+
+  final String index;
+  final String title;
+  final String caption;
+
+  @override
+  Widget build(BuildContext context) {
+    final LitePalette palette = LitePalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 24, 20, 6),
+      child: Row(
+        children: <Widget>[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            color: palette.ink,
+            child: Text(
+              index,
+              style: TextStyle(
+                color: palette.paper,
+                fontSize: 9,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Text(
+            title,
+            style: TextStyle(
+              color: palette.ink,
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const Spacer(),
+          Text(
+            caption,
+            style: TextStyle(
+              color: palette.muted,
+              fontSize: 7,
+              letterSpacing: .8,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class LiteSettingRow extends StatelessWidget {
+  const LiteSettingRow({
+    required this.title,
+    required this.value,
+    this.subtitle = '',
+    this.onTap,
+    this.icon = LiteGlyph.chevronRight,
+    this.control,
+    super.key,
+  });
+
+  final String title;
+  final String subtitle;
+  final String value;
+  final VoidCallback? onTap;
+  final LiteGlyph icon;
+  final Widget? control;
+
+  @override
+  Widget build(BuildContext context) {
+    final LitePalette palette = LitePalette.of(context);
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 62),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: palette.line, width: .7)),
+        ),
+        child: Row(
+          children: <Widget>[
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Text(
+                    title,
+                    style: TextStyle(
+                      color: onTap == null ? palette.muted : palette.ink,
+                      fontSize: 14,
+                    ),
+                  ),
+                  if (subtitle.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 3),
+                    Text(
+                      subtitle,
+                      style: TextStyle(color: palette.muted, fontSize: 9),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 14),
+            if (control != null)
+              control!
+            else
+              Container(
+                constraints: const BoxConstraints(minWidth: 116, minHeight: 34),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 7,
+                ),
+                color: palette.surface,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Flexible(
+                      child: Text(
+                        value,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.right,
+                        style: TextStyle(color: palette.muted, fontSize: 11),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    LiteIcon(icon, size: 14, color: palette.muted),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class LiteChoiceBox extends StatelessWidget {
+  const LiteChoiceBox({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    super.key,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final LitePalette palette = LitePalette.of(context);
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        height: 38,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(
+          color: selected ? palette.surface : Colors.transparent,
+          border: Border.all(
+            color: selected ? palette.muted : palette.line,
+            width: .8,
+          ),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: selected ? palette.ink : palette.muted,
+            fontSize: 11,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class LiteDialogAction<T> {
+  const LiteDialogAction(this.label, this.value, {this.primary = false});
+
+  final String label;
+  final T value;
+  final bool primary;
+}
+
+Future<T?> showLiteDialog<T>({
+  required BuildContext context,
+  required String title,
+  required Widget child,
+  required List<LiteDialogAction<T>> actions,
+}) {
+  final LitePalette palette = LitePalette.of(context);
+  return showDialog<T>(
+    context: context,
+    barrierDismissible: false,
+    builder: (BuildContext dialogContext) => Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 28),
+      backgroundColor: Colors.transparent,
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 560),
+        decoration: BoxDecoration(
+          color: palette.paper,
+          border: Border.all(color: palette.line, width: .8),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Container(
+              padding: const EdgeInsets.fromLTRB(18, 15, 18, 13),
+              decoration: BoxDecoration(
+                color: palette.surface,
+                border: Border(
+                  bottom: BorderSide(color: palette.line, width: .7),
+                ),
+              ),
+              child: Text(
+                title,
+                style: TextStyle(
+                  color: palette.ink,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            Flexible(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(18),
+                child: child,
+              ),
+            ),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: palette.line, width: .7)),
+              ),
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  for (final LiteDialogAction<T> action in actions)
+                    LiteTerminalButton(
+                      label: action.label,
+                      primary: action.primary,
+                      onPressed: () =>
+                          Navigator.of(dialogContext).pop(action.value),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}

@@ -1,0 +1,393 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:qr/qr.dart';
+
+import '../../domain/account/login_controller.dart';
+import '../../provider/provider_descriptor.dart';
+import '../../provider/provider_gateway.dart';
+import '../app/lite_theme.dart';
+import '../widgets/lite_controls.dart';
+
+/// Full counterpart: `lib/hud/portrait/portrait_pages_login.dart`.
+/// Both views act on the shared login state machine and account session.
+class LiteAccountPage extends StatefulWidget {
+  const LiteAccountPage({
+    super.key,
+    required this.descriptor,
+    required this.login,
+    this.restoring = false,
+    this.onLogout,
+  });
+
+  final ProviderDescriptor? descriptor;
+  final LoginController? login;
+  final bool restoring;
+  final Future<void> Function()? onLogout;
+
+  @override
+  State<LiteAccountPage> createState() => _LiteAccountPageState();
+}
+
+class _LiteAccountPageState extends State<LiteAccountPage> {
+  final TextEditingController _phone = TextEditingController();
+  final TextEditingController _code = TextEditingController();
+  Timer? _cooldown;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.login?.addListener(_loginChanged);
+    _updateCooldown();
+  }
+
+  @override
+  void didUpdateWidget(LiteAccountPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.login != widget.login) {
+      oldWidget.login?.removeListener(_loginChanged);
+      widget.login?.addListener(_loginChanged);
+    }
+    if (oldWidget.descriptor?.id != widget.descriptor?.id) {
+      _phone.clear();
+      _code.clear();
+    }
+    _updateCooldown();
+  }
+
+  void _loginChanged() {
+    setState(() {});
+    _updateCooldown();
+  }
+
+  void _updateCooldown() {
+    final LoginController? login = widget.login;
+    if (login == null ||
+        (login.cooldownSeconds == 0 && login.smsRetrySeconds == 0)) {
+      _cooldown?.cancel();
+      _cooldown = null;
+      return;
+    }
+    _cooldown ??= Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => _loginChanged(),
+    );
+  }
+
+  @override
+  void dispose() {
+    _cooldown?.cancel();
+    widget.login?.removeListener(_loginChanged);
+    _phone.dispose();
+    _code.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ProviderDescriptor? provider = widget.descriptor;
+    final LoginController? login = widget.login;
+    final LoginState? state = login?.state;
+    final bool supportsAccount =
+        provider != null &&
+        (provider.capability('account', fallback: false) ||
+            provider.capability('login', fallback: false));
+    return ListView(
+      key: const PageStorageKey<String>('lite-account'),
+      padding: EdgeInsets.zero,
+      children: <Widget>[
+        const LitePageHeading(
+          title: '我的',
+          index: 'AC',
+          caption: 'ACCOUNT / 账号',
+        ),
+        if (provider != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 8),
+            child: LiteSurfaceCard(
+              accent: true,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    provider.name,
+                    style: TextStyle(
+                      color: LitePalette.of(context).ink,
+                      fontSize: 21,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    provider.detail,
+                    style: TextStyle(
+                      color: LitePalette.of(context).muted,
+                      fontSize: 10,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        if (provider == null)
+          const _AccountNotice('平台尚未就绪')
+        else if (!supportsAccount)
+          const _AccountNotice('此平台无需账号')
+        else if (widget.restoring)
+          const _AccountNotice('正在恢复账号')
+        else if (login == null ||
+            state == null ||
+            state.provider != provider.id)
+          const _AccountNotice('账号暂不可用')
+        else if (state.loggedIn)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: LiteSurfaceCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Text(
+                    state.nickname.isEmpty ? '已登录' : state.nickname,
+                    style: TextStyle(
+                      color: LitePalette.of(context).ink,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  Text(
+                    state.accountId,
+                    style: TextStyle(
+                      color: LitePalette.of(context).muted,
+                      fontSize: 10,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: LiteTerminalButton(
+                      label: '退出登录',
+                      onPressed: state.loading
+                          ? null
+                          : widget.onLogout ?? login.logout,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          )
+        else ...<Widget>[
+          _AccountNotice(
+            state.status.isEmpty ? '未登录' : '未登录 · ${state.status}',
+          ),
+          if (provider.capability('login', fallback: false))
+            ..._loginControls(login, state),
+        ],
+      ],
+    );
+  }
+
+  List<Widget> _loginControls(LoginController login, LoginState state) {
+    final List<ProviderLoginMethod> methods = login.methods;
+    if (methods.isEmpty) return const <Widget>[];
+    final bool sms = methods.any(
+      (method) => method.id == state.methodId && method.type == 'sms',
+    );
+    return <Widget>[
+      LiteSegmentedTabs(
+        items: <LiteTabItem>[
+          for (final ProviderLoginMethod method in methods)
+            LiteTabItem(method.label, method.id),
+        ],
+        selected: state.methodId,
+        onSelected: state.loading
+            ? (_) {}
+            : (Object value) => login.chooseMethod(value as String),
+      ),
+      if (sms) ...<Widget>[
+        _AccountField(
+          controller: _phone,
+          label: '手机号',
+          keyboardType: TextInputType.phone,
+        ),
+        _AccountField(
+          controller: _code,
+          label: '短信验证码',
+          keyboardType: TextInputType.number,
+        ),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: LiteTerminalButton(
+                label: login.smsRetrySeconds > 0
+                    ? '${login.smsRetrySeconds} 秒后重发'
+                    : '发送验证码',
+                onPressed: state.loading || login.smsRetrySeconds > 0
+                    ? null
+                    : () => login.sendCode(_phone.text),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: LiteTerminalButton(
+                label: '登录',
+                primary: true,
+                onPressed: state.loading
+                    ? null
+                    : () => login.submitCode(_phone.text, _code.text),
+              ),
+            ),
+          ],
+        ),
+      ] else ...<Widget>[
+        if (state.qrImage.isNotEmpty || state.qrText.isNotEmpty)
+          Center(
+            child: _LoginCode(image: state.qrImage, text: state.qrText),
+          ),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: LiteTerminalButton(
+                label: switch ((state.phase, login.cooldownSeconds)) {
+                  (_, final int seconds) when seconds > 0 => '$seconds 秒后可重新生成',
+                  (LoginPhase.idle, _) => '生成登录二维码',
+                  _ => '重新生成二维码',
+                },
+                primary: true,
+                onPressed: state.loading || !login.canRegenerate
+                    ? null
+                    : login.regenerate,
+              ),
+            ),
+            if (state.phase != LoginPhase.idle) ...<Widget>[
+              const SizedBox(width: 8),
+              LiteTerminalButton(label: '取消登录', onPressed: login.cancel),
+            ],
+          ],
+        ),
+      ],
+    ];
+  }
+}
+
+class _AccountNotice extends StatelessWidget {
+  const _AccountNotice(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
+    child: Text(
+      text,
+      style: TextStyle(color: LitePalette.of(context).muted, fontSize: 11),
+    ),
+  );
+}
+
+class _AccountField extends StatelessWidget {
+  const _AccountField({
+    required this.controller,
+    required this.label,
+    required this.keyboardType,
+  });
+
+  final TextEditingController controller;
+  final String label;
+  final TextInputType keyboardType;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    margin: const EdgeInsets.only(bottom: 10),
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+    decoration: BoxDecoration(
+      color: LitePalette.of(context).surface,
+      border: Border.all(color: LitePalette.of(context).line, width: .8),
+    ),
+    child: TextField(
+      controller: controller,
+      keyboardType: keyboardType,
+      style: TextStyle(color: LitePalette.of(context).ink),
+      decoration: InputDecoration(labelText: label, border: InputBorder.none),
+    ),
+  );
+}
+
+class _LoginCode extends StatelessWidget {
+  const _LoginCode({required this.image, required this.text});
+
+  final String image;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget fallback = _textCode();
+    Widget child = fallback;
+    final Uri? uri = Uri.tryParse(image);
+    if (uri != null &&
+        uri.host.isNotEmpty &&
+        (uri.scheme == 'https' || uri.scheme == 'http')) {
+      child = Image.network(image, errorBuilder: (_, _, _) => fallback);
+    } else if (image.startsWith('data:image/') && image.length <= 1024 * 1024) {
+      try {
+        child = Image.memory(
+          UriData.parse(image).contentAsBytes(),
+          errorBuilder: (_, _, _) => fallback,
+        );
+      } on FormatException {
+        child = fallback;
+      }
+    }
+    return SizedBox.square(dimension: 200, child: child);
+  }
+
+  Widget _textCode() {
+    if (text.isEmpty) return const Center(child: Text('登录二维码暂不可用'));
+    try {
+      final QrImage code = QrImage(
+        QrCode(
+          payload: QrPayload.fromString(text),
+          errorCorrectLevel: QrErrorCorrectLevel.medium,
+        ),
+      );
+      return CustomPaint(painter: _LoginCodePainter(text, code));
+    } on Exception {
+      return Center(child: SelectableText(text));
+    }
+  }
+}
+
+class _LoginCodePainter extends CustomPainter {
+  _LoginCodePainter(this.data, this.code);
+
+  final String data;
+  final QrImage code;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final double cell = (size.shortestSide / (code.moduleCount + 8))
+        .floorToDouble();
+    final double inset = ((size.shortestSide - code.moduleCount * cell) / 2)
+        .floorToDouble();
+    final Paint ink = Paint()..color = Colors.black;
+    canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
+    for (int row = 0; row < code.moduleCount; row++) {
+      for (int column = 0; column < code.moduleCount; column++) {
+        if (code.isDark(row, column)) {
+          canvas.drawRect(
+            Rect.fromLTWH(
+              inset + column * cell,
+              inset + row * cell,
+              cell,
+              cell,
+            ),
+            ink,
+          );
+        }
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_LoginCodePainter oldDelegate) => oldDelegate.data != data;
+}
