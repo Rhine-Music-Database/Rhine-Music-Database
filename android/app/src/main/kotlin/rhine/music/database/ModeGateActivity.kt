@@ -1,13 +1,21 @@
 package rhine.music.database
 
 import android.app.Activity
-import android.app.AlertDialog
+import android.app.Dialog
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 
 /** 在 Flutter 宿主启动前选择模式。只启动固定的内部组件，不转发外部 Intent 数据。 */
 class ModeGateActivity : Activity() {
-    private var dialog: AlertDialog? = null
+    private var dialog: Dialog? = null
     private var restoredMode: RhineMode? = null
 
     internal fun fromRestoredBusiness(mode: RhineMode): ModeGateActivity = apply { restoredMode = mode }
@@ -43,12 +51,13 @@ class ModeGateActivity : Activity() {
 
     private fun showModeChoices(saveFailed: Boolean = false) {
         showDialog(
-            AlertDialog.Builder(this)
-                .setTitle("选择使用模式")
-                .setMessage((if (saveFailed) "未能保存模式，请重试。\n\n" else "") + MODE_MESSAGE)
-                .setPositiveButton("行动模式") { _, _ -> saveMode(RhineMode.LITE) }
-                .setNegativeButton("完全模式") { _, _ -> saveMode(RhineMode.FULL) }
-                .setNeutralButton("退出") { _, _ -> finishAffinity() },
+            title = "选择使用模式",
+            message = (if (saveFailed) "未能保存模式，请重试。\n\n" else "") + MODE_MESSAGE,
+            actions = listOf(
+                TerminalAction("行动模式", primary = true) { saveMode(RhineMode.LITE) },
+                TerminalAction("完全模式") { saveMode(RhineMode.FULL) },
+                TerminalAction("退出") { finishAffinity() },
+            ),
         )
     }
 
@@ -58,22 +67,92 @@ class ModeGateActivity : Activity() {
 
     private fun showInvalidMode() {
         showDialog(
-            AlertDialog.Builder(this)
-                .setTitle("无法读取使用模式")
-                .setMessage("已保存的模式无效。请重试或退出应用。")
-                .setPositiveButton("重试") { _, _ -> readMode() }
-                .setNegativeButton("退出") { _, _ -> finishAffinity() },
+            title = "无法读取使用模式",
+            message = "已保存的模式无效。请重试或退出应用。",
+            actions = listOf(
+                TerminalAction("重试", primary = true) { readMode() },
+                TerminalAction("退出") { finishAffinity() },
+            ),
         )
     }
 
-    private fun showDialog(builder: AlertDialog.Builder) {
+    private data class TerminalAction(
+        val label: String,
+        val primary: Boolean = false,
+        val onSelected: () -> Unit,
+    )
+
+    private fun showDialog(
+        title: String,
+        message: String,
+        actions: List<TerminalAction>,
+    ) {
         if (isFinishing || isDestroyed) return
         dialog?.dismiss()
-        dialog = builder.setCancelable(false).create().also {
-            it.setCanceledOnTouchOutside(false)
-            it.show()
+        val terminal = Dialog(this).apply { setCancelable(false) }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(20), dp(22), dp(18))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(19, 28, 24))
+                setStroke(dp(1), Color.rgb(59, 71, 61))
+            }
         }
+        body.addView(TextView(this).apply {
+            text = title
+            setTextColor(Color.rgb(236, 238, 226))
+            textSize = 20f
+            setTypeface(typeface, Typeface.BOLD)
+        })
+        body.addView(TextView(this).apply {
+            text = message
+            setTextColor(Color.rgb(161, 173, 153))
+            textSize = 14f
+            setLineSpacing(dp(4).toFloat(), 1f)
+            setPadding(0, dp(14), 0, dp(8))
+        })
+        for (action in actions) {
+            body.addView(TextView(this).apply {
+                text = action.label
+                gravity = Gravity.CENTER
+                textSize = 14f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(
+                    if (action.primary) Color.rgb(19, 28, 24) else Color.rgb(236, 238, 226),
+                )
+                background = GradientDrawable().apply {
+                    setColor(
+                        if (action.primary) Color.rgb(199, 155, 57) else Color.rgb(32, 42, 35),
+                    )
+                    setStroke(dp(1), Color.rgb(59, 71, 61))
+                }
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    dialog?.dismiss()
+                    action.onSelected()
+                }
+            }, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(46),
+            ).apply { topMargin = dp(8) })
+        }
+        val scroll = ScrollView(this).apply {
+            addView(body)
+            isFillViewport = true
+        }
+        terminal.setContentView(scroll)
+        terminal.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        terminal.window?.setLayout(
+            (resources.displayMetrics.widthPixels * .86f).toInt(),
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        )
+        dialog = terminal
+        terminal.show()
     }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
 
     private fun openExisting(mode: RhineMode) {
         startActivity(ModeLaunchSession.intent(this, mode).addFlags(
