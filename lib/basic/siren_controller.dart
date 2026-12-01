@@ -310,6 +310,10 @@ class BasicController extends ChangeNotifier
 
   /// 当前远端检索结果；null = 还没有结果（或本地模式）。
   RemoteSearchResult? _remoteSearchResult;
+  bool _remoteSearchLoading = false;
+
+  /// 独立搜索页面用此状态显示进度，不依赖其它操作也会更新的状态文案。
+  bool get remoteSearchLoading => _remoteSearchLoading;
 
   /// 远端检索代际：切词/切分类/切平台时自增，用来丢弃过期响应。
   int _remoteSearchSeq = 0;
@@ -544,6 +548,7 @@ class BasicController extends ChangeNotifier
       _leaveDirectory(restore: false);
     }
     _query = value;
+    _searchGroupKey = '';
     _error = '';
     // Qt/src/MusicSiren.cpp:181-183：检索结束 showSource(0) + modeRequested("archive")，
     // 列表切到「搜索结果」列（lane 0），并重置该列的滚动窗口。
@@ -552,9 +557,11 @@ class BasicController extends ChangeNotifier
     _lanePositions[basicSearchLane] = 0;
     if (_remoteSearch != null) {
       // 插件平台：检索由插件回答，不依赖本地塞壬曲库是否装载。
-      _status = value.trim().isEmpty ? '请输入 1\u2013100 字关键词' : '正在检索…';
-      _publish();
-      if (value.trim().isNotEmpty) {
+      if (value.trim().isEmpty) {
+        _resetRemoteSearch();
+        _status = '请输入 1\u2013100 字关键词';
+        _publish();
+      } else {
         unawaited(_runRemoteSearch());
       }
       return;
@@ -937,15 +944,18 @@ class BasicController extends ChangeNotifier
     _remoteProviderId = providerId;
     _remoteProviderName = providerName;
     _remoteQuality = quality;
-    _remoteSearchResult = null;
+    _resetRemoteSearch();
     _refreshPlatformStatus();
-    ++_remoteSearchSeq;
     if (gateway != null && _query.trim().isNotEmpty) {
       unawaited(_runRemoteSearch());
-    }
-    if (!_disposed) {
+    } else if (!_disposed) {
       _publish();
     }
+  }
+
+  /// Lite 设置写回共享音质后更新后续远端播放请求，当前曲目不断流。
+  void setRemoteQuality(String value) {
+    _remoteQuality = value;
   }
 
   /// 平台切换后把仍是「塞壬唱片」字样的自动状态串翻成新平台名。
@@ -1084,6 +1094,7 @@ class BasicController extends ChangeNotifier
     BasicLocalPlaylist playlist, {
     String kind = 'playlist',
     String cover = '',
+    bool preserveQuery = false,
   }) async {
     final ProviderGateway? gateway = _remoteSearch;
     if (gateway == null || _disposed) {
@@ -1133,7 +1144,7 @@ class BasicController extends ChangeNotifier
       );
       _album = null;
       _phase = BasicPhase.library;
-      _query = '';
+      if (!preserveQuery) _clearQuery();
       _loading = false;
       _error = '';
       _status = songs.isEmpty ? '歌单暂无可播放曲目' : '已打开：${playlist.title}';
@@ -1166,7 +1177,10 @@ class BasicController extends ChangeNotifier
   /// 曲目本体来自曲库/详情缓存（[resolveSongById]）；解析不到的 id 只计数、不编曲目
   /// （Qt 也是拿 id 再去请求 songs，拿不到就空目录）。插件平台的歌单不走这里，
   /// 见 [enterRemotePlaylist]。
-  Future<String> enterLocalPlaylist(BasicLocalPlaylist playlist) async {
+  Future<String> enterLocalPlaylist(
+    BasicLocalPlaylist playlist, {
+    bool preserveQuery = false,
+  }) async {
     if (_disposed) {
       return '';
     }
@@ -1205,7 +1219,7 @@ class BasicController extends ChangeNotifier
     );
     _album = null;
     _phase = BasicPhase.library;
-    _query = '';
+    if (!preserveQuery) _clearQuery();
     _loading = false;
     _error = '';
     _status = songs.isEmpty ? sirenEmptyPlaylistStatus : '$sirenOpenedPrefix${_directory!.title}';
@@ -1272,6 +1286,7 @@ class BasicController extends ChangeNotifier
     String name, {
     int artistIndex = 0,
     String artistId = '',
+    bool preserveQuery = false,
   }) async {
     if (_disposed) {
       return;
@@ -1398,7 +1413,7 @@ class BasicController extends ChangeNotifier
     );
     _album = null;
     _phase = BasicPhase.detail;
-    _query = '';
+    if (!preserveQuery) _clearQuery();
     _loading = false;
     _error = '';
     _status = songs.isEmpty && albums.isEmpty
@@ -1480,7 +1495,7 @@ class BasicController extends ChangeNotifier
       );
       _album = null;
       _phase = BasicPhase.library;
-      _query = '';
+      _clearQuery();
       _loading = false;
       _error = '';
       _status = songs.isEmpty ? '专辑暂无可播放曲目' : '$sirenOpenedPrefix${album.name}';
@@ -2062,15 +2077,32 @@ class BasicController extends ChangeNotifier
     );
   }
 
+  void _resetRemoteSearch() {
+    ++_remoteSearchSeq;
+    _remoteSearchLoading = false;
+    _remoteSearchResult = null;
+  }
+
+  void _clearQuery() {
+    _query = '';
+    _searchGroupKey = '';
+    _resetRemoteSearch();
+  }
+
   /// 跑一次远端检索（结果/失败原因都进 `_status`，与 Qt 的 `status` 一致）。
   Future<void> _runRemoteSearch() async {
     final ProviderGateway? gateway = _remoteSearch;
-    if (gateway == null) {
+    if (_disposed || gateway == null) {
       return;
     }
-    final int seq = ++_remoteSearchSeq;
+    // 新请求开始时先清空上一批，再发布不可点击的加载态（MusicLibrary::searchInternal）。
+    _resetRemoteSearch();
+    final int seq = _remoteSearchSeq;
     final String kind = _searchKind;
     final String query = _query;
+    _remoteSearchLoading = true;
+    _status = '正在检索…';
+    _publish();
     final RemoteSearchResult result = await runRemoteSearch(
       gateway: gateway,
       kind: kind,
@@ -2079,6 +2111,7 @@ class BasicController extends ChangeNotifier
     if (_disposed || seq != _remoteSearchSeq) {
       return;
     }
+    _remoteSearchLoading = false;
     _remoteSearchResult = result;
     _status = result.status;
     _publish();
@@ -2241,7 +2274,11 @@ class BasicController extends ChangeNotifier
   ///
   /// 点专辑行 = 留在 archive 并进入该目录，只有曲目行才进详情抽唱片。
   /// [play] 为 true 时进列后从第一首起播。
-  Future<void> enterAlbumColumn(SirenAlbum album, {bool play = false}) async {
+  Future<void> enterAlbumColumn(
+    SirenAlbum album, {
+    bool play = false,
+    bool preserveQuery = false,
+  }) async {
     if (_disposed) {
       return;
     }
@@ -2296,7 +2333,7 @@ class BasicController extends ChangeNotifier
     );
     _album = null;
     _phase = BasicPhase.library;
-    _query = '';
+    if (!preserveQuery) _clearQuery();
     _loading = false;
     _error = '';
     _status = '$sirenOpenedPrefix${detailed.name}';
@@ -2483,6 +2520,13 @@ class BasicController extends ChangeNotifier
     await openSong(_songFromRemoteRow(row), play: play);
   }
 
+  /// Resolve a search or discover row for either host's independent detail UI.
+  SirenSong? resolveResultSong(Map<String, Object?> row) {
+    final String id = _text(row['id']);
+    if (id.isEmpty) return null;
+    return _remoteSearch == null ? _resolveSongById(id) : _songFromRemoteRow(row);
+  }
+
   /// 拉当前曲目的歌曲百科（Qt `body()` 的 overview 分支）。
   ///
   /// 只有插件平台有这条 operation；塞壬/本地不请求，直接留空由页面显示
@@ -2632,7 +2676,7 @@ class BasicController extends ChangeNotifier
     ++_songGeneration;
     _album = null;
     _directory = null;
-    _query = '';
+    _clearQuery();
     _phase = BasicPhase.library;
     // 回到完整曲库：选中身份保留（可能在根列表里换行），滚动窗口重算。
     _listPosition = _rowOfSelection(_selection).toDouble();

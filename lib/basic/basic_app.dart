@@ -7,7 +7,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart';
 
-import '../data/storage/preference_store.dart' show PreferencePort;
 import '../domain/collection/local_collection_store.dart';
 import '../domain/mv/mv_controller.dart';
 import '../app/consent_gate.dart';
@@ -105,6 +104,7 @@ import '../provider/provider_gateway.dart'
         UnavailableProviderGateway;
 import '../provider/platform_switcher.dart' show PlatformSwitcher;
 import '../provider/plugin_bridge.dart';
+import '../provider/plugin_cookies.dart';
 import '../provider/plugin_gateway.dart';
 import '../provider/provider_service.dart';
 import '../provider/qt_plugin_descriptors.dart';
@@ -329,7 +329,7 @@ class _BasicAppState extends State<BasicApp> {
   /// 异步 `PreferencePort`（read/write/remove），而设置端口只按 `panel/` 前缀
   /// 直接落盘，所以要包一层把键拼成 `panel/collections/<provider>.json`。
   late final LocalCollectionStore _collections = LocalCollectionStore(
-    port: _BasicSettingsPreferencePort(_settingsStore),
+    port: BasicPanelPreferencePort(_settingsStore.port, qualified: false),
   );
 
   BasicHudResources? _resources;
@@ -1003,42 +1003,6 @@ class _BasicShellState extends State<_BasicShell>
   /// 顺序与 `ProviderAssetLoader.load` 一致：读 assets → `ProviderRegistry.load`。
   /// 失败不阻断启动：平台页退回空表（画空态），原因进动作槽。
   /// 读回持久化的插件会话 cookie（JSON 对象 `{name: value}`；坏数据当空）。
-  static Map<String, String> _decodePluginCookies(String raw) {
-    if (raw.isEmpty) {
-      return const <String, String>{};
-    }
-    try {
-      final Object? decoded = jsonDecode(raw);
-      if (decoded is Map) {
-        return <String, String>{
-          for (final MapEntry<Object?, Object?> entry in decoded.entries)
-            '${entry.key}': '${entry.value}',
-        };
-      }
-      if (decoded is List) {
-        // 兼容早期版本写下的 `Set-Cookie` 行数组：解析成 `name -> value`。
-        final Map<String, String> jar = <String, String>{};
-        for (final Object? line in decoded) {
-          final RegExpMatch? match = RegExp(r'^\s*([^=;]+)=([^;]*)')
-              .firstMatch('$line');
-          if (match == null) {
-            continue;
-          }
-          final String name = match.group(1)!.trim();
-          if ('$line'.toLowerCase().contains('max-age=0')) {
-            jar.remove(name);
-          } else {
-            jar[name] = match.group(2) ?? '';
-          }
-        }
-        return jar;
-      }
-    } on FormatException {
-      return const <String, String>{};
-    }
-    return const <String, String>{};
-  }
-
   Future<void> _loadProviders() async {
     try {
       // 平台来源有两类：内置 descriptor（assets 里的 siren.json）与插件
@@ -1152,7 +1116,7 @@ class _BasicShellState extends State<_BasicShell>
           return PluginGateway(
             descriptor: descriptor,
             bridge: _pluginBridge,
-            cookies: _decodePluginCookies(
+            cookies: decodePluginCookies(
               widget.playerPreferences.read(cookieKey),
             ),
             // 会话 cookie 落偏好：重启后 `account()` 仍能认出已登录（Qt 用钥匙串）。
@@ -5878,35 +5842,5 @@ class _PlaylistFormPortAdapter implements PlaylistFormPort {
     return ok
         ? PlaylistFormResult.accepted(verifiedTitle: name.trim())
         : PlaylistFormResult.rejected(status: status);
-  }
-}
-
-class _BasicSettingsPreferencePort implements PreferencePort {
-  _BasicSettingsPreferencePort(this._store);
-
-  final BasicSettingsStore _store;
-
-  static const String _prefix = 'panel/';
-
-  @override
-  Future<String?> read(String key) async {
-    final Map<String, String> all = await _store.port.readAll();
-    final String? value = all['$_prefix$key'];
-    return (value == null || value.isEmpty) ? null : value;
-  }
-
-  @override
-  Future<void> write(String key, String value) async {
-    // 收藏是整份 JSON，不在 `PreferenceStore` 的白名单里，会被静默丢弃；
-    // 这里直接落端口层，与 Qt 把收藏存成独立文件同构。
-    final bool written = await _store.port.write('$_prefix$key', value);
-    if (!written) {
-      throw StateError('settings write rejected: $_prefix$key');
-    }
-  }
-
-  @override
-  Future<void> remove(String key) async {
-    await _store.port.remove('$_prefix$key');
   }
 }

@@ -1,5 +1,7 @@
 /// 竖屏「发现音乐」页（Qt compact `ResponsiveHudLayout::discover`）。
 ///
+/// 行动模式对应页位于 `lib/lite/pages/lite_discover_page.dart`，两侧共享发现数据。
+///
 /// 真源：`Qt/src/ResponsiveHudPages.cpp:376-470`。本页与其它竖屏页同口径，用
 /// `c.gridWidth` 相对推算宽度（Qt 用 393 设计稿常量），DPI 适配后不会挤成窄柱。
 ///

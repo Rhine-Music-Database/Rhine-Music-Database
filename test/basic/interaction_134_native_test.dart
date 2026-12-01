@@ -182,7 +182,11 @@ class _RouteController extends BasicController {
   final List<bool> enteredAlbumPlays = <bool>[];
 
   @override
-  Future<void> enterAlbumColumn(SirenAlbum album, {bool play = false}) async {
+  Future<void> enterAlbumColumn(
+    SirenAlbum album, {
+    bool play = false,
+    bool preserveQuery = false,
+  }) async {
     enteredAlbums.add(album.id);
     enteredAlbumPlays.add(play);
   }
