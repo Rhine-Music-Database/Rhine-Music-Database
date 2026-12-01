@@ -42,6 +42,10 @@ jobs:
             third_party/qt/qtsvg \
             third_party/qt/qtshadertools
 
+      - name: Check out Android media-kit submodule
+        shell: bash
+        run: git submodule update --init --depth 1 third_party/media-kit
+
       - uses: actions/setup-node@v5
         with:
           node-version: '26.11.1'
