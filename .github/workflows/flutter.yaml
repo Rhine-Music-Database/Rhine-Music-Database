@@ -176,6 +176,19 @@ jobs:
         env:
           # 只传给 Gradle 的 patchQtAndroidJar；JAVA_HOME 仍是 21，Gradle/AGP 不跑在 27 上。
           JDK27_HOME: ${{ env.JAVA_HOME_27_X64 }}
+          # 与 main 的 Sentry 构建/符号上传配置保持同名；PR 和非默认分支不注入 DSN。
+          RHINE_SENTRY_DSN: >-
+            ${{ ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+                github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) &&
+                secrets.RHINE_SENTRY_DSN || '' }}
+          RHINE_SENTRY_ENVIRONMENT: ${{ vars.RHINE_SENTRY_ENVIRONMENT || 'production' }}
+          SENTRY_AUTH_TOKEN: >-
+            ${{ ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+                github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) &&
+                secrets.SENTRY_AUTH_TOKEN || '' }}
+          SENTRY_ORG: ${{ vars.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ vars.SENTRY_PROJECT }}
+          SENTRY_URL: ${{ vars.SENTRY_URL }}
         # 与本地同一个入口：准备资源 → CMake 配置/编 native → androiddeployqt --aux-mode
         # → flutter build apk --split-per-abi。CI 不再内联这些命令，避免两边参数走偏。
         # 不提供签名材料：Gradle 会产出未签名 release，Flutter 工具再按 ABI 复制成
