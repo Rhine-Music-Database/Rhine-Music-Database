@@ -35,8 +35,15 @@ void main() {
       expect(visible(LiteAccountPage), findsNothing);
       expect(visible(LitePluginsPage), findsNothing);
 
-      await tester.tap(find.text('我的').hitTestable());
-      await tester.pumpAndSettle();
+      Future<void> tapSettingsRow(String label) async {
+        final Finder row = find.text(label);
+        await tester.ensureVisible(row);
+        await tester.pumpAndSettle();
+        await tester.tap(row.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      await tapSettingsRow('我的');
       expect(visible(LiteAccountPage), findsOneWidget);
       expect(
         find.byKey(const ValueKey<String>('lite-detail-back')),
@@ -47,8 +54,7 @@ void main() {
       expect(visible(LiteAccountPage), findsNothing);
       expect(visible(LiteSettingsPage), findsOneWidget);
 
-      await tester.tap(find.text('插件管理').hitTestable());
-      await tester.pumpAndSettle();
+      await tapSettingsRow('插件管理');
       expect(visible(LitePluginsPage), findsOneWidget);
       expect(find.text('导航验证插件').hitTestable(), findsOneWidget);
 
@@ -64,8 +70,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(visible(LitePluginsPage), findsNothing);
       expect(visible(LiteSettingsPage), findsOneWidget);
-      await tester.tap(find.text('我的').hitTestable());
-      await tester.pumpAndSettle();
+      await tapSettingsRow('我的');
       expect(visible(LiteAccountPage), findsOneWidget);
       await tester.tap(settingsTab);
       await tester.pumpAndSettle();
