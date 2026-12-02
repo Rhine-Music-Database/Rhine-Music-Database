@@ -19,6 +19,7 @@ import '../../domain/search/catalog_search.dart';
 import '../../platform/media_session.dart';
 import '../../plugin/plugin_manager.dart';
 import '../../plugin/plugin_models.dart';
+import '../../platform/capability_matrix.dart';
 import '../../provider/platform_switcher.dart';
 import '../../provider/plugin_bridge.dart';
 import '../../provider/plugin_cookies.dart';
@@ -153,6 +154,11 @@ class _LiteAppState extends State<LiteApp> {
   Future<void> _refreshRegistry(List<InstalledPlugin> installed) async {
     final int generation = ++_registryGeneration;
     final ProviderRegistry registry = await ProviderAssetLoader().load(
+      // Flutter Android 的 PlatformFeatures::LocalMusic 恒为 false。这个值来自
+      // 构建目标能力矩阵，不能把 Full/Qt 的本地曲库入口带进 Lite。
+      excludedBuiltins: CapabilityMatrix.defaultAndroid.localMusic
+          ? const <String>{}
+          : const <String>{'local'},
       userManifests: [
         for (final item in installed)
           if (item.enabled) item.manifest.raw,

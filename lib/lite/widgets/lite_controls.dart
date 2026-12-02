@@ -9,6 +9,7 @@ enum LiteGlyph {
   person,
   refresh,
   chevronRight,
+  chevronDown,
   swap,
   music,
   album,
@@ -105,6 +106,17 @@ class _LiteIconPainter extends CustomPainter {
         canvas.drawLine(
           Offset(w * .66, h * .5),
           Offset(w * .37, h * .78),
+          stroke,
+        );
+      case LiteGlyph.chevronDown:
+        canvas.drawLine(
+          Offset(w * .22, h * .37),
+          Offset(w * .5, h * .66),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(w * .5, h * .66),
+          Offset(w * .78, h * .37),
           stroke,
         );
       case LiteGlyph.swap:

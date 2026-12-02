@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rhine_music_database/lite/app/lite_shell.dart';
 import 'package:rhine_music_database/lite/navigation/lite_navigation.dart';
 import 'package:rhine_music_database/lite/pages/lite_discover_page.dart';
+import 'package:rhine_music_database/lite/widgets/lite_controls.dart';
 import 'package:rhine_music_database/provider/provider_descriptor.dart';
 import 'package:rhine_music_database/provider/provider_gateway.dart';
 
@@ -134,6 +135,38 @@ void main() {
     expect(navigation.currentId, 'discover:fake:top');
     expect(_listOffset(tester, top), offset);
   });
+
+  testWidgets('short tab strip fills width and filters avoid Material menus', (
+    tester,
+  ) async {
+    final LiteNavigation navigation = LiteNavigation('discover:fake:top');
+    final ProviderDescriptor descriptor = _descriptor(<String, String>{
+      'top': '榜单',
+      'new': '新歌',
+    });
+    final _DiscoveryGateway gateway = _DiscoveryGateway(
+      descriptor,
+      categories: const <String>['全部', '电子'],
+      areas: const <String>['全部地区', '华语'],
+    );
+    await _pump(tester, descriptor, navigation, gateway: gateway);
+
+    final Finder tabs = find.byKey(_tabsKey);
+    final Rect strip = tester.getRect(tabs);
+    expect(tester.getCenter(find.text('榜单')).dx, greaterThan(strip.left + 40));
+    expect(tester.getCenter(find.text('新歌')).dx, lessThan(strip.right - 40));
+    expect(find.byType(DropdownButton<String>), findsNothing);
+    final Finder category =
+        find.byKey(const ValueKey<String>('lite-discover-filter-分类'));
+    expect(category, findsOneWidget);
+
+    await tester.tap(category);
+    await tester.pumpAndSettle();
+    expect(find.byType(LiteChoiceBox), findsNWidgets(2));
+    await tester.tap(find.text('电子'));
+    await tester.pumpAndSettle();
+    expect(gateway.requests.last, 'top');
+  });
 }
 
 const ValueKey<String> _tabsKey = ValueKey<String>('lite-discover-tabs');
@@ -193,9 +226,15 @@ ProviderDescriptor _descriptor(Map<String, String> tabs) =>
     });
 
 class _DiscoveryGateway extends UnavailableProviderGateway {
-  _DiscoveryGateway(super.descriptor);
+  _DiscoveryGateway(
+    super.descriptor, {
+    this.categories = const <String>[],
+    this.areas = const <String>[],
+  });
 
   final List<String> requests = <String>[];
+  final List<String> categories;
+  final List<String> areas;
 
   @override
   Future<Map<String, Object?>> discover({
@@ -206,6 +245,8 @@ class _DiscoveryGateway extends UnavailableProviderGateway {
   }) async {
     requests.add(tab);
     return <String, Object?>{
+      'category': categories,
+      'areas': areas,
       'items': <Object?>[
         for (int index = 0; index < 50; index++)
           <String, Object?>{

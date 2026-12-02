@@ -8,6 +8,7 @@ import '../../provider/provider_descriptor.dart';
 import '../../provider/provider_gateway.dart';
 import '../app/lite_theme.dart';
 import '../navigation/lite_navigation.dart';
+import '../widgets/lite_controls.dart';
 import '../widgets/lite_media_row.dart';
 
 /// Full projects the same descriptor and gateway into
@@ -173,6 +174,8 @@ class _DiscoverTabsState extends State<_DiscoverTabs> {
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 18),
                     child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                       children: <Widget>[
                         for (final MapEntry<String, String> entry
                             in widget.tabs.entries)
@@ -451,13 +454,13 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
     return Column(
       children: <Widget>[
         if (_categories.isNotEmpty)
-          _filter('分类', _categories, _category, (value) {
+          _filter(context, '分类', _categories, _category, (value) {
             if (value == _category) return;
             setState(() => _category = value);
             _restart();
           }),
         if (_areas.isNotEmpty)
-          _filter('地区', _areas, _area, (value) {
+          _filter(context, '地区', _areas, _area, (value) {
             if (value == _area) return;
             setState(() => _area = value);
             _restart();
@@ -478,12 +481,15 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
                       (_, final String error, _) => Column(
                         children: <Widget>[
                           Text(error),
-                          TextButton(onPressed: _load, child: const Text('重试')),
+                          LiteTerminalButton(
+                            label: '重试',
+                            onPressed: _load,
+                          ),
                         ],
                       ),
-                      (_, _, true) => TextButton(
+                      (_, _, true) => LiteTerminalButton(
+                        label: '加载更多',
                         onPressed: _load,
-                        child: const Text('加载更多'),
                       ),
                       _ => const Text('暂无内容'),
                     },
@@ -504,6 +510,7 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
   }
 
   Widget _filter(
+    BuildContext context,
     String title,
     List<String> values,
     String selected,
@@ -512,16 +519,37 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
     alignment: Alignment.centerLeft,
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: DropdownButton<String>(
-        hint: Text(title),
-        value: values.contains(selected) ? selected : null,
-        onChanged: (value) {
-          if (value != null) onSelect(value);
+      child: LiteTerminalButton(
+        key: ValueKey<String>('lite-discover-filter-$title'),
+        label: '$title / ${selected.isEmpty ? '全部' : selected}',
+        icon: LiteGlyph.chevronDown,
+        onPressed: () async {
+          const String cancelled = '\u0000';
+          final String choice = await showLiteDialog<String>(
+                context: context,
+                title: title,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    for (final String value in values)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: LiteChoiceBox(
+                          label: value,
+                          selected: value == selected,
+                          onTap: () => Navigator.of(context).pop(value),
+                        ),
+                      ),
+                  ],
+                ),
+                actions: const <LiteDialogAction<String>>[
+                  LiteDialogAction<String>('取消', cancelled),
+                ],
+              ) ??
+              cancelled;
+          if (choice != cancelled) onSelect(choice);
         },
-        items: <DropdownMenuItem<String>>[
-          for (final String value in values)
-            DropdownMenuItem<String>(value: value, child: Text(value)),
-        ],
       ),
     ),
   );

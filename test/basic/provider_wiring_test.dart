@@ -84,6 +84,16 @@ void main() {
     expect(registry.defaultId, 'siren');
   });
 
+  test('Lite 可排除 Android 不支持的本地音乐 provider', () async {
+    final ProviderRegistry registry = await ProviderAssetLoader().load(
+      excludedBuiltins: const <String>{'local'},
+    );
+    expect(registry.ids, <String>['siren']);
+    expect(registry.descriptor('siren'), isNotNull);
+    expect(registry.descriptor('local'), isNull);
+    expect(registry.defaultId, 'siren');
+  });
+
   test('modal:provider 走平台页分支，命中集合里有 provider:<id> 载荷', () async {
     final ProviderRegistry loaded = await ProviderAssetLoader().load();
     final List<ProviderDescriptor> providers = loaded.ids.isEmpty
