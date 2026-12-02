@@ -6,7 +6,7 @@ import '../app/lite_theme.dart';
 import '../widgets/lite_controls.dart';
 import '../widgets/lite_media_row.dart';
 
-/// Full counterparts: the portrait song detail and lyric pages.
+// [detail] 对应 Full 竖屏歌曲详情与歌词页。
 class LiteSongPage extends StatelessWidget {
   const LiteSongPage({
     super.key,
@@ -216,7 +216,7 @@ class _SeekControlState extends State<_SeekControl> {
   }
 }
 
-/// Full counterpart: `hud/portrait/portrait_pages_queue.dart`.
+// [queue] 对应 Full `portrait_pages_queue.dart`。
 class LiteQueuePage extends StatelessWidget {
   const LiteQueuePage({super.key, required this.controller});
 

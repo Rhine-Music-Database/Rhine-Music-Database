@@ -10,7 +10,7 @@ class LitePage {
   final WidgetBuilder builder;
 }
 
-/// Owns the current main page and a separate stack of object details.
+// [nav] 主页面序列 + 独立详情栈。
 class LiteNavigation extends ChangeNotifier {
   LiteNavigation(this._currentId);
 
@@ -22,7 +22,7 @@ class LiteNavigation extends ChangeNotifier {
   String get currentId => _currentId;
   Widget? get detail => _details.lastOrNull;
 
-  // Called by the shell before laying out a changed set of provider pages.
+  // Shell 在 provider 页面集变更后同步导航边界。
   void updatePages(List<LitePage> pages) {
     assert(
       pages.isNotEmpty &&

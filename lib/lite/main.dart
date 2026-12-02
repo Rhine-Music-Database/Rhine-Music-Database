@@ -1,4 +1,4 @@
-// 行动模式入口。Android 的独立构建入口表负责保留此 root。
+// [entry] Lite root；Android 双入口表负责保留。
 import '../core/diagnostics/flutter_bootstrap.dart';
 import 'app/lite_app.dart';
 

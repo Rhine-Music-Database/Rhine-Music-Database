@@ -7,7 +7,7 @@ import '../../core/mode/mode_store.dart';
 import '../app/lite_theme.dart';
 import 'lite_controls.dart';
 
-/// Full counterpart: `lib/basic/basic_mode_setting.dart`.
+// [mode] 对应 Full `basic_mode_setting.dart`。
 class LiteModeSetting extends StatefulWidget {
   const LiteModeSetting({this.store = const AndroidModeStore(), super.key});
 

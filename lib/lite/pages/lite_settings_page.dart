@@ -9,8 +9,7 @@ import '../app/lite_theme.dart';
 import '../widgets/lite_controls.dart';
 import '../widgets/lite_mode_setting.dart';
 
-/// Lite's view of Full's shared `panel/` preferences. Full's HUD models do not
-/// enter this dependency graph.
+// [settings] 读写共享 settings port；不导入 Full HUD。
 class LiteSettingsController extends ChangeNotifier {
   LiteSettingsController({
     required this.port,
@@ -111,7 +110,7 @@ class LiteSettingsController extends ChangeNotifier {
   }
 }
 
-/// Full counterpart: `lib/basic/basic_settings_portrait.dart`.
+// [page] 对应 Full `basic_settings_portrait.dart`。
 class LiteSettingsPage extends StatelessWidget {
   const LiteSettingsPage({
     super.key,

@@ -1,10 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// Scales the complete Lite UI, including dialogs and secondary pages.
-///
-/// The child is laid out in a larger logical viewport and then transformed back
-/// onto the physical viewport. This keeps every existing proportion intact at
-/// both 50% and 300%, while hit testing follows the same transform.
+// [scale] 逻辑视口反向缩放，页面、弹窗和命中区域共用同一变换。
 class LiteDisplayScaleViewport extends StatelessWidget {
   const LiteDisplayScaleViewport({
     required this.scale,

@@ -11,8 +11,7 @@ import '../navigation/lite_navigation.dart';
 import '../widgets/lite_controls.dart';
 import '../widgets/lite_media_row.dart';
 
-/// Full projects the same descriptor and gateway into
-/// `lib/basic/basic_discover_mapper.dart` and `lib/hud/portrait/portrait_discover_page.dart`.
+// [mapper] Full 对应 `basic_discover_mapper.dart` / `portrait_discover_page.dart`。
 List<LitePage> liteDiscoveryPages({
   required ProviderDescriptor? descriptor,
   required ProviderGateway? gateway,
@@ -66,8 +65,7 @@ List<LitePage> liteDiscoveryPages({
   ];
 }
 
-/// One top-level discovery page. Its tab strip remains fixed while the content
-/// pager moves underneath it.
+// [discover] 发现内容内部分页；标签条固定在视口外。
 class LiteDiscoverPage extends StatefulWidget {
   const LiteDiscoverPage({
     required this.provider,
@@ -254,8 +252,7 @@ class _DiscoverTabsState extends State<_DiscoverTabs> {
       if (!mounted) return;
       final BuildContext? selected = _selection.currentContext;
       if (selected != null && _controller.hasClients) {
-        // Scroll this strip alone. Scrollable.ensureVisible would also scroll
-        // the enclosing horizontal PageView during page construction.
+        // [tabs] 只滚标签条；ensureVisible 会误滚外层 PageView。
         final RenderObject? render = selected.findRenderObject();
         if (render != null) {
           unawaited(_controller.position.ensureVisible(render, alignment: .5));
@@ -323,8 +320,7 @@ class _DiscoverTabsState extends State<_DiscoverTabs> {
                 key: const ValueKey<String>('lite-discover-tabs'),
                 controller: _controller,
                 scrollDirection: Axis.horizontal,
-                // The tab strip claims every horizontal drag started on it,
-                // even with no overflow or when it reaches a scroll edge.
+                // [tabs] 标签区域独占横拖，不把边界手势传给内容页。
                 physics: const AlwaysScrollableScrollPhysics(
                   parent: ClampingScrollPhysics(),
                 ),
@@ -556,7 +552,7 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
         setState(() => _categories = <String>{'全部', ...names}.toList());
       }
     } on Object {
-      // Discover results remain usable when the category endpoint is unavailable.
+      // [fallback] 分类接口不可用时保留已返回内容。
     }
   }
 

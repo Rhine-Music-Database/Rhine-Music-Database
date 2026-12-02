@@ -11,9 +11,7 @@ import '../../provider/provider_gateway.dart';
 import '../app/lite_theme.dart';
 import '../widgets/lite_controls.dart';
 
-/// Lite-only MV surface. Decoding and playback are provided by Flutter's
-/// maintained `video_player` plugin (BSD-3-Clause, ExoPlayer on Android); this
-/// widget only owns the terminal chrome and audio/video alignment.
+// [mv] 解码/播放交给 `video_player`；此处只负责终端外壳和音画协同。
 class LiteMvPage extends StatefulWidget {
   const LiteMvPage({
     super.key,

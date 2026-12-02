@@ -7,7 +7,7 @@ import '../../basic/basic_models.dart';
 import '../app/lite_theme.dart';
 import 'lite_controls.dart';
 
-/// Action-mode counterpart to `hud/portrait/portrait_pages_library.dart` rows.
+// [row] Lite 媒体行；对应 Full 竖屏资料库行。
 class LiteMediaRow extends StatelessWidget {
   const LiteMediaRow({
     required this.title,
@@ -95,9 +95,7 @@ String liteItemSubtitle(BasicListItem item) => switch (item.kind) {
   _ => item.artist,
 };
 
-/// The shared list projection intentionally keeps only song/album cover data.
-/// Lite recovers a playlist's own cover from the same `BasicViewState` source
-/// that produced the row, so list and detail never substitute unrelated art.
+// [cover] 共享投影不含歌单封面；按 lane 从同一状态恢复真实 cover。
 String liteItemCover(BasicViewState state, BasicListItem item) {
   if (item.cover.trim().isNotEmpty) return item.cover;
   if (item.kind != 'playlist' || item.index < 0) return '';
@@ -270,7 +268,7 @@ class _CoverState extends State<LiteCover> {
   }
 }
 
-/// List presentation of a domain or provider media entry in Lite mode.
+// [result] Lite 搜索结果行。
 class LiteResultRow extends StatelessWidget {
   const LiteResultRow({
     required this.result,

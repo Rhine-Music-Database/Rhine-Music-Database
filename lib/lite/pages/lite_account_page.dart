@@ -9,8 +9,7 @@ import '../../provider/provider_gateway.dart';
 import '../app/lite_theme.dart';
 import '../widgets/lite_controls.dart';
 
-/// Full counterpart: `lib/hud/portrait/portrait_pages_login.dart`.
-/// Both views act on the shared login state machine and account session.
+// [account] 对应 Full 登录页；共享账号状态机与会话。
 class LiteAccountPage extends StatefulWidget {
   const LiteAccountPage({
     super.key,

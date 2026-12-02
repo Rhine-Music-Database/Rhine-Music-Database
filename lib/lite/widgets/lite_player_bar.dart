@@ -6,7 +6,7 @@ import '../app/lite_theme.dart';
 import 'lite_controls.dart';
 import 'lite_media_row.dart';
 
-/// Full counterpart: `hud/portrait/portrait_layout.dart`.
+// [player] 对应 Full `portrait_layout.dart` 的播放条。
 class LitePlayerBar extends StatelessWidget {
   const LitePlayerBar({
     super.key,

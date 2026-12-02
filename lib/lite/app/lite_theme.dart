@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-/// Full 的竖屏色值见 [PortraitCanvas]（lib/hud/portrait/portrait_canvas.dart）。
+// [theme] 色值与 Full 竖屏对齐；Lite 独立实现，不导入 HUD。
 class LitePalette {
   const LitePalette(this.paper, this.ink, this.muted, this.line, this.surface);
 

@@ -7,8 +7,7 @@ import '../../plugin/plugin_models.dart';
 import '../app/lite_theme.dart';
 import '../widgets/lite_controls.dart';
 
-/// Full counterpart: `lib/basic/basic_plugins_portrait.dart`.
-/// The marketplace and installed state come from the same PluginManager.
+// [plugins] 对应 Full 插件页；共享同一 PluginManager 状态。
 class LitePluginsPage extends StatefulWidget {
   const LitePluginsPage({
     super.key,
