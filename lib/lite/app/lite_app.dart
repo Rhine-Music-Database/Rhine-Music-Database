@@ -1,3 +1,4 @@
+// [file] lite_app.dart - 区块索引: [app] [boot] [refresh] [pages] [details]
 import 'dart:async';
 import 'dart:convert';
 
@@ -847,9 +848,7 @@ class _LiteDirectoryPage extends StatelessWidget {
   Widget build(BuildContext context) => ValueListenableBuilder(
     valueListenable: data,
     builder: (context, state, child) => ListView(
-      physics: const AlwaysScrollableScrollPhysics(
-        parent: BouncingScrollPhysics(),
-      ),
+      physics: const AlwaysScrollableScrollPhysics(parent: LiteScrollPhysics()),
       padding: EdgeInsets.zero,
       children: <Widget>[
         LitePageHeading(

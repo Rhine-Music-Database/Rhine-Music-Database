@@ -1,3 +1,4 @@
+// [file] lite_account_page.dart - 区块索引: [account] [login] [logout]
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -93,9 +94,7 @@ class _LiteAccountPageState extends State<LiteAccountPage> {
             provider.capability('login', fallback: false));
     return ListView(
       key: const PageStorageKey<String>('lite-account'),
-      physics: const AlwaysScrollableScrollPhysics(
-        parent: BouncingScrollPhysics(),
-      ),
+      physics: const AlwaysScrollableScrollPhysics(parent: LiteScrollPhysics()),
       padding: EdgeInsets.zero,
       children: <Widget>[
         const LitePageHeading(

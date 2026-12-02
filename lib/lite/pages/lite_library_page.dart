@@ -258,9 +258,7 @@ class _LiteLibraryPageState extends State<LiteLibraryPage> {
                 key: const ValueKey<String>('lite-library-pager'),
                 controller: _pages,
                 itemCount: widget.tabs.length,
-                physics: const BouncingScrollPhysics(
-                  parent: PageScrollPhysics(),
-                ),
+                physics: const LiteScrollPhysics(parent: PageScrollPhysics()),
                 onPageChanged: (int index) {
                   final int lane = widget.tabs[index].lane;
                   if (lane == _selectedLane) return;
@@ -437,9 +435,7 @@ class _LibraryListState extends State<_LibraryList> {
     return CustomScrollView(
       key: PageStorageKey<String>('lite-library-${widget.lane}'),
       controller: _scroll,
-      physics: const BouncingScrollPhysics(
-        parent: AlwaysScrollableScrollPhysics(),
-      ),
+      physics: const LiteScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
       slivers: <Widget>[
         SliverToBoxAdapter(
           child: Padding(

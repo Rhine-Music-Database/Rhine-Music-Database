@@ -1,3 +1,4 @@
+// [file] lite_mv_player.dart - 区块索引: [mv] [layout] [controls]
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -108,9 +109,7 @@ class _MvStatusPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final LitePalette palette = LitePalette.of(context);
     return ListView(
-      physics: const AlwaysScrollableScrollPhysics(
-        parent: BouncingScrollPhysics(),
-      ),
+      physics: const AlwaysScrollableScrollPhysics(parent: LiteScrollPhysics()),
       padding: EdgeInsets.zero,
       children: <Widget>[
         LitePageHeading(

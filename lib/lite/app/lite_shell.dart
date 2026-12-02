@@ -1,3 +1,4 @@
+// [file] lite_shell.dart - 区块索引: [layout] [gesture] [keep] [nav]
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
@@ -163,7 +164,7 @@ class _LiteShellState extends State<LiteShell> {
                             controller: _pages,
                             itemCount: widget.pages.length,
                             // [gesture] 内容跟手吸附；仅总序列首尾提供阻尼。
-                            physics: const BouncingScrollPhysics(
+                            physics: const LiteScrollPhysics(
                               parent: PageScrollPhysics(),
                             ),
                             itemBuilder: (context, index) {

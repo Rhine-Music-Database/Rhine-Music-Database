@@ -30,7 +30,7 @@ class LiteSongPage extends StatelessWidget {
       return ListView(
         key: PageStorageKey<String>('lite-song-${song.id}'),
         physics: const AlwaysScrollableScrollPhysics(
-          parent: BouncingScrollPhysics(),
+          parent: LiteScrollPhysics(),
         ),
         padding: EdgeInsets.zero,
         children: [
@@ -271,7 +271,7 @@ class LiteQueuePage extends StatelessWidget {
                 : ListView.builder(
                     key: const PageStorageKey<String>('lite-queue'),
                     physics: const AlwaysScrollableScrollPhysics(
-                      parent: BouncingScrollPhysics(),
+                      parent: LiteScrollPhysics(),
                     ),
                     itemCount: state.queue.length,
                     itemBuilder: (context, index) {

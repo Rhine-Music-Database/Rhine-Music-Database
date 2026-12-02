@@ -1,3 +1,4 @@
+// [file] lite_plugins_page.dart - 区块索引: [plugins] [market] [detail]
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -61,7 +62,7 @@ class _LitePluginsPageState extends State<LitePluginsPage> {
         onRefresh: widget.manager.refreshMarket,
         child: ListView(
           key: const PageStorageKey<String>('lite-plugins'),
-          physics: const BouncingScrollPhysics(
+          physics: const LiteScrollPhysics(
             parent: AlwaysScrollableScrollPhysics(),
           ),
           padding: EdgeInsets.zero,
@@ -232,7 +233,7 @@ class _LitePluginDetailPageState extends State<LitePluginDetailPage> {
         child: ListView(
           key: PageStorageKey<String>('lite-plugin-$id'),
           physics: const AlwaysScrollableScrollPhysics(
-            parent: BouncingScrollPhysics(),
+            parent: LiteScrollPhysics(),
           ),
           padding: EdgeInsets.zero,
           children: <Widget>[

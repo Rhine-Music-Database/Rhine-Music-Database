@@ -195,7 +195,7 @@ class _LiteDiscoverPageState extends State<LiteDiscoverPage> {
       controller: _pages,
       allowImplicitScrolling: true,
       itemCount: widget.tabs.length,
-      physics: const BouncingScrollPhysics(parent: PageScrollPhysics()),
+      physics: const LiteScrollPhysics(parent: PageScrollPhysics()),
       onPageChanged: (int index) {
         final String tab = widget.tabs.keys.elementAt(index);
         if (tab != _selected.value) _selected.value = tab;
@@ -488,9 +488,7 @@ class _DiscoveryHistory extends StatelessWidget {
     if (history.isEmpty) return const Center(child: Text('还没有播放记录'));
     return ListView.builder(
       key: PageStorageKey<String>(storageKey),
-      physics: const AlwaysScrollableScrollPhysics(
-        parent: BouncingScrollPhysics(),
-      ),
+      physics: const AlwaysScrollableScrollPhysics(parent: LiteScrollPhysics()),
       itemCount: history.length,
       itemBuilder: (context, index) {
         final SirenSong song = history[index];
@@ -718,7 +716,7 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
             ),
             controller: _scroll,
             physics: const AlwaysScrollableScrollPhysics(
-              parent: BouncingScrollPhysics(),
+              parent: LiteScrollPhysics(),
             ),
             itemCount: _items.length + (showFooter ? 1 : 0),
             itemBuilder: (context, index) {

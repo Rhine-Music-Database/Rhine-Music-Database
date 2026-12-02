@@ -1,3 +1,4 @@
+// [file] lite_search_page.dart - 区块索引: [search] [tabs] [results]
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -338,7 +339,7 @@ class _LiteSearchResultsState extends State<LiteSearchResults> {
             key: const ValueKey<String>('lite-search-filter-pager'),
             controller: _kindPages,
             itemCount: _kindOrder.length,
-            physics: const BouncingScrollPhysics(parent: PageScrollPhysics()),
+            physics: const LiteScrollPhysics(parent: PageScrollPhysics()),
             onPageChanged: _activateKind,
             itemBuilder: (BuildContext context, int index) =>
                 _LiteSearchResultPage(
@@ -480,9 +481,7 @@ class _LiteSearchResultPageState extends State<_LiteSearchResultPage> {
       key: PageStorageKey<String>('lite-search-${widget.storageId}'),
       controller: _scroll,
       primary: false,
-      physics: const BouncingScrollPhysics(
-        parent: AlwaysScrollableScrollPhysics(),
-      ),
+      physics: const LiteScrollPhysics(parent: AlwaysScrollableScrollPhysics()),
       slivers: <Widget>[
         if (state.searchGroupKey.isNotEmpty && selected)
           SliverToBoxAdapter(

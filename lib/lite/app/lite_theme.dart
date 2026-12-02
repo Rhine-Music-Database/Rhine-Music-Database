@@ -1,3 +1,4 @@
+// [file] lite_theme.dart - 区块索引: [palette] [physics] [behavior]
 import 'package:flutter/material.dart';
 
 // [theme] 色值与 Full 竖屏对齐；Lite 独立实现，不导入 HUD。
@@ -91,6 +92,21 @@ class LitePalette {
   );
 }
 
+// [physics] 边界阻尼系数为默认的四分之一，阻力约为默认 Bouncing 的四倍。
+class LiteScrollPhysics extends BouncingScrollPhysics {
+  const LiteScrollPhysics({super.decelerationRate, super.parent});
+
+  @override
+  LiteScrollPhysics applyTo(ScrollPhysics? ancestor) => LiteScrollPhysics(
+    decelerationRate: decelerationRate,
+    parent: buildParent(ancestor),
+  );
+
+  @override
+  double frictionFactor(double overscrollFraction) =>
+      super.frictionFactor(overscrollFraction) * .25;
+}
+
 class LiteScrollBehavior extends MaterialScrollBehavior {
   const LiteScrollBehavior();
 
@@ -103,5 +119,5 @@ class LiteScrollBehavior extends MaterialScrollBehavior {
 
   @override
   ScrollPhysics getScrollPhysics(BuildContext context) =>
-      const ClampingScrollPhysics();
+      const LiteScrollPhysics(parent: AlwaysScrollableScrollPhysics());
 }

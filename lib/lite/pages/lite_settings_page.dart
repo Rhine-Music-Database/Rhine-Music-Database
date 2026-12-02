@@ -1,3 +1,4 @@
+// [file] lite_settings_page.dart - 区块索引: [settings] [rows] [actions]
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 
@@ -182,7 +183,7 @@ class LiteSettingsPage extends StatelessWidget {
       return ListView(
         key: const PageStorageKey<String>('lite-settings'),
         physics: const AlwaysScrollableScrollPhysics(
-          parent: BouncingScrollPhysics(),
+          parent: LiteScrollPhysics(),
         ),
         padding: EdgeInsets.zero,
         children: <Widget>[
