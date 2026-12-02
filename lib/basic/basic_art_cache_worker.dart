@@ -32,6 +32,9 @@ const int kBasicArtMaxEntryBytes = 4 * 1024 * 1024;
 const int kBasicArtMaxActiveRequests = 4;
 const int kBasicArtMaxQueuedRequests = 64;
 
+/// 同一 URL 失败后的短暂退避，避免滚动/重绘反复请求 404、超时或坏图。
+const Duration kBasicArtFailureBackoff = Duration(seconds: 30);
+
 /// 封面抓取的 UA。不能留空让 HttpClient 用默认的 `Dart/x.y (dart:io)`：
 /// 网易云 `p1/p3.music.126.net` 对那个 UA 一律 403（同 URL 换成任意自定义 UA 即 200）。
 const String kBasicArtUserAgent = 'RhineMusicDatabase/1.0 (Android)';
@@ -103,6 +106,9 @@ class BasicArtCacheWorkerCore implements BasicArtCacheWorker {
   /// 按 URL 的在飞/排队请求（同一 URL 共享同一个结果 Future）。
   final Map<String, _ArtRequest> _pending = <String, _ArtRequest>{};
 
+  /// 失败 URL 的退避截止时间；成功或到期后恢复请求。
+  final Map<String, DateTime> _failedUntil = <String, DateTime>{};
+
   /// 只用于诊断与测试断言。
   int get activeCount => _active;
   int get queuedCount => _queue.length;
@@ -127,6 +133,14 @@ class BasicArtCacheWorkerCore implements BasicArtCacheWorker {
       return Future<String?>.value(null);
     }
     final String key = _keyOf(normalized);
+    final DateTime now = DateTime.now();
+    final DateTime? failedUntil = _failedUntil[key];
+    if (failedUntil != null) {
+      if (failedUntil.isAfter(now)) {
+        return Future<String?>.value(null);
+      }
+      _failedUntil.remove(key);
+    }
     final String? dir = _ensureDirectory(base);
     if (dir == null) {
       return Future<String?>.value(null);
@@ -216,6 +230,7 @@ class BasicArtCacheWorkerCore implements BasicArtCacheWorker {
     _queue.clear();
     _waiting.clear();
     _pending.clear();
+    _failedUntil.clear();
     _active = 0;
     _ownClient?.close(force: true);
     _ownClient = null;
@@ -343,6 +358,11 @@ class BasicArtCacheWorkerCore implements BasicArtCacheWorker {
     if (request.active) {
       request.active = false;
       _active -= 1;
+    }
+    if (path == null && !_closed) {
+      _failedUntil[request.key] = DateTime.now().add(kBasicArtFailureBackoff);
+    } else {
+      _failedUntil.remove(request.key);
     }
     request.completer.complete(_closed ? null : path);
     _pump();

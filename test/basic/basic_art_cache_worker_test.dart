@@ -336,6 +336,33 @@ void main() {
     expect(_imgFiles(tempDir), isEmpty);
   });
 
+  test('失败 URL 在退避期内不重复抓取', () async {
+    final _FakeClient client = _FakeClient();
+    final BasicArtCacheWorkerCore core = makeCore(client: client);
+    const String url = 'https://cover.test/backoff.png';
+    final Future<String?> bad = core.localPath(
+      url,
+      baseDirectory: tempDir.path,
+      priority: BasicArtRequestPriority.visible,
+    );
+    (await _gateFor(client, url)).complete(
+      const _FakeReply(<int>[1, 2], statusCode: 404),
+    );
+    expect(await bad, isNull);
+
+    final Future<String?> blocked = core.localPath(
+      url,
+      baseDirectory: tempDir.path,
+      priority: BasicArtRequestPriority.visible,
+    );
+    expect(await blocked, isNull);
+    expect(
+      client.requested.where((String item) => item == url).length,
+      1,
+      reason: '退避期内同一失败 URL 不再发请求',
+    );
+  });
+
   test('超时返回 null，不把半个文件留下', () async {
     final _FakeClient client = _FakeClient();
     final BasicArtCacheWorkerCore core =

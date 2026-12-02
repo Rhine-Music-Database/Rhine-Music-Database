@@ -41,6 +41,7 @@ export 'basic_art_cache_worker.dart'
         BasicArtCacheWorker,
         BasicArtCacheWorkerCore,
         BasicArtRequestPriority,
+        kBasicArtFailureBackoff,
         kBasicArtMaxActiveRequests,
         kBasicArtMaxEntries,
         kBasicArtMaxEntryBytes,
@@ -62,10 +63,9 @@ class BasicArtCache {
     this.maxTotalBytes = kBasicArtMaxTotalBytes,
     this.maxEntryBytes = kBasicArtMaxEntryBytes,
     this.timeout = const Duration(seconds: 12),
-    int? debugExitAfterRequests,
-  })  : _debugExitAfterRequests = debugExitAfterRequests, // ignore: prefer_initializing_formals
+    this._debugExitAfterRequests,
+  })  : // Public name `workerFactory` cannot use the private field initializer.
         _worker = worker, // ignore: prefer_initializing_formals
-        // 公开名 `workerFactory` 与私有字段 `_workerFactory` 不同名，只能这样赋值。
         _workerFactory = workerFactory; // ignore: prefer_initializing_formals
 
   /// 平台缓存目录的来源（Application.cacheDir）。返回 null 表示这一平台没有可写

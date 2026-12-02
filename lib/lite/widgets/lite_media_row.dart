@@ -228,7 +228,11 @@ class _CoverState extends State<LiteCover> {
               if (snapshot.connectionState != ConnectionState.done) {
                 return placeholder;
               }
-              return _networkFallback(context, placeholder);
+              // [cache] 有缓存端口时，miss/失败也留在缓存链路里：不要让
+              // `Image.network` 再绕开有界队列直接抓图，否则滚动会放大重试。
+              return widget.artCache == null
+                  ? _networkFallback(context, placeholder)
+                  : placeholder;
             },
           ),
         ),

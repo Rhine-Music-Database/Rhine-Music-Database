@@ -1,6 +1,7 @@
 import 'package:clarity_flutter/clarity_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rhine_music_database/basic/basic_art_cache.dart';
 import 'package:rhine_music_database/lite/app/lite_theme.dart';
 import 'package:rhine_music_database/lite/widgets/lite_controls.dart';
 import 'package:rhine_music_database/lite/widgets/lite_media_row.dart';
@@ -33,4 +34,44 @@ void main() {
     expect(find.byType(LiteIcon), findsNothing);
     expect(find.byType(ClarityMask), findsOneWidget);
   });
+
+  testWidgets(
+    'a failed cache lookup does not bypass cache with a direct fetch',
+    (tester) async {
+      final _FailingArtCache cache = _FailingArtCache();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: LitePalette.light.theme(Brightness.light),
+          home: Center(
+            child: LiteCover(
+              cover: 'https://example.test/unavailable.jpg',
+              artCache: cache,
+              glyph: LiteGlyph.album,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(cache.requests, 1);
+      expect(find.byType(Image), findsNothing);
+      expect(find.byType(LiteIcon), findsOneWidget);
+    },
+  );
+}
+
+class _FailingArtCache extends BasicArtCache {
+  _FailingArtCache()
+    : super(directory: () async => null, workerFactory: () async => null);
+
+  int requests = 0;
+
+  @override
+  Future<String?> localPath(
+    String url, {
+    BasicArtRequestPriority priority = BasicArtRequestPriority.visible,
+  }) {
+    requests++;
+    return Future<String?>.value();
+  }
 }
