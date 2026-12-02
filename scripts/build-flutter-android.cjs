@@ -12,6 +12,9 @@
 //   npm run build:flutter:android -- --verbose    # 附上 flutter build 的 --verbose 全量日志
 //                                                 # （可与 --debug 同用；也可用 RHINE_FLUTTER_VERBOSE=1）
 //   npm run build:flutter:android -- --silent     # 本地默认已开 verbose，用它关掉
+//   npm run build:flutter:android -- --debug --flutter-only
+//                                                 # 仅 Dart/Android 层；复用当前 Qt staging，
+//                                                 # 不配置或编译 Qt native。改过 Qt 时不要用。
 //
 // 环境前提（脚本会逐项检查并给出缺什么）：
 //   * Flutter SDK、Android SDK/NDK、CMake + Ninja；
@@ -31,6 +34,7 @@ const root = path.resolve(__dirname, '..');
 process.chdir(root);
 
 const debug = process.argv.includes('--debug');
+const flutterOnly = process.argv.includes('--flutter-only');
 const buildType = debug ? 'Debug' : 'Release';
 const modeFlag = debug ? '--debug' : '--release';
 // Flutter 自己的 --verbose：只在 flutter build apk 这步生效，CMake/androiddeployqt
@@ -361,89 +365,103 @@ const environment = {
     RHINE_QT_ANDROID_DEPLOY_DIR: deployDirectory,
 };
 
-// 1) Node 运行时与 Android 资源（字体、场景、桥接 bundle）。
-run('node', ['scripts/build-android.cjs', '--prepare-only'], { env: environment });
+if (flutterOnly) {
+    // [dev-loop] staging 是本分支上一次完整构建的 Qt 输入；这里只替换 Dart 层。
+    // 必须先验证三类产物，防止空目录被 AGP 当成“没有 Qt”也能出包。
+    for (const file of [
+        path.join(deployDirectory, 'libs/arm64-v8a/libRhineMusicDatabase_arm64-v8a.so'),
+        path.join(deployDirectory, 'libs/Qt6Android.jar'),
+        path.join(deployDirectory, 'assets/android_rcc_bundle.rcc'),
+        path.join(deployDirectory, 'res/values/libs.xml'),
+    ]) {
+        assertFile(file, '--flutter-only 需要已有完整 Qt staging；改过 Qt 时先做一次完整构建。');
+    }
+    console.log('  mode       : Flutter-only（复用现有 Qt staging，不编译 Qt）');
+} else {
+    // 1) Node 运行时与 Android 资源（字体、场景、桥接 bundle）。
+    run('node', ['scripts/build-android.cjs', '--prepare-only'], { env: environment });
 
-// 2) Qt native：只编宿主库，不产出纯 Qt APK。
-//    hostTools 见上方：钉住时是 <pin>/usr，否则就是 hostQt。
-run(
-    'cmake',
-    [
-        '-S',
-        '.',
-        '-B',
-        buildDirectory,
-        '-G',
-        'Ninja',
-        `-DCMAKE_TOOLCHAIN_FILE=${path.join(kit, 'lib/cmake/Qt6/qt.toolchain.cmake')}`,
-        `-DQT_HOST_PATH=${hostQt}`,
-        `-DQT_HOST_PATH_CMAKE_DIR=${path.join(hostQt, 'lib/cmake')}`,
-        // 钉住同版本工具时，只覆盖 Qt6QmlTools（qmlcachegen/qmlaotstats 在这里）。
-        // Core/Gui/Widgets 的宿主工具（moc/rcc/uic）在 6.12.0 与 6.12.1 之间没有
-        // ABI 变化，继续用发行版那套；换掉它们反而要求压缩包里的每个工具
-        // （syncqt 等）都被解出来，install-qt 布局下会缺文件。
-        ...(pinnedToolsUsable
-            ? [`-DQt6QmlTools_DIR=${path.join(hostTools, 'lib/cmake/Qt6QmlTools')}`]
-            : []),
-        '-DQT_QMAKE_TARGET_MKSPEC=android-clang',
-        '-DANDROID_ABI=arm64-v8a',
-        '-DANDROID_PLATFORM=android-28',
-        `-DANDROID_NDK_ROOT=${ndk}`,
-        `-DANDROID_SDK_ROOT=${sdk}`,
-        `-DCMAKE_BUILD_TYPE=${buildType}`,
-        `-DCMAKE_MAKE_PROGRAM=${ninja}`,
-        // 显式钉住 cache 默认值：CMake 不会用源码里的新默认覆盖已有 cache。
-        //   LTO / SIZE_OPT 与 build-android.cjs 同款，可用环境变量覆盖；
-        //   NORMAL_RGBA8 必须与烘焙硬编码 RHINE_BAKE_NORMAL_RGBA8 同步，否则启动 qFatal。
-        `-DRHINE_ANDROID_LTO=${process.env.RHINE_ANDROID_LTO || 'full'}`,
-        `-DRHINE_ANDROID_SIZE_OPT=${process.env.RHINE_ANDROID_SIZE_OPT || 'oz'}`,
-        '-DRHINE_ANDROID_NORMAL_RGBA8=ON',
-        '-DRHINE_FLUTTER_HOST_ONLY=ON',
-        '-DQT_NO_GLOBAL_APK_TARGET_PART_OF_ALL=ON',
-        `-DRHINE_ANDROID_NODE_ROOT=${path.resolve('output/dependencies/node-mobile')}`,
-        `-DRHINE_ANDROID_RESOURCES=${path.resolve('output/android-resources')}`,
-    ],
-    { env: environment },
-);
-
-// 3) 编 .so 并放进 staging/libs/arm64-v8a；aux 模式要求应用库已经在那里。
-run('cmake', ['--build', buildDirectory, '--target', 'RhineMusicDatabase_prepare_apk_dir', '--', `-j${jobs}`], {
-    env: environment,
-});
-
-// 4) androiddeployqt --aux-mode：只补 Qt 依赖、qt_libs 资源与 jar，不跑 Gradle。
-const settings = findDeploymentSettings(buildDirectory);
-assertFile(settings, '找不到 androiddeployqt 的 deployment-settings.json。');
-// androiddeployqt 是宿主侧工具，交叉编译的 kit 不产出它（qtbase 的工具门控
-// qt_internal_return_unless_building_tools，-qt-host-path 模式下宿主工具全部
-// 复用宿主 Qt）。官方安装器布局在 <host>/bin；发行版包会拆开：Fedora 在
-// /usr/lib/qt6/bin，有的发行版在 /usr/lib64/qt6/bin——都不在 <host>/bin。
-// PATH 兜底可能命中别的版本，所以排在显式路径之后；kit 的 bin 最后。
-const deployQtCandidates = [
-    path.join(hostQt, 'bin/androiddeployqt'),
-    path.join(hostQt, 'lib/qt6/bin/androiddeployqt'),
-    path.join(hostQt, 'lib64/qt6/bin/androiddeployqt'),
-    executable('androiddeployqt'),
-    path.join(kit, 'bin/androiddeployqt'),
-];
-const deployQt = deployQtCandidates.find(
-    (candidate) => candidate !== '' && fs.existsSync(candidate),
-);
-if (!deployQt) {
-    throw new Error(
-        '找不到 androiddeployqt（宿主 Qt 或 Android kit 的 bin 目录）。\n' +
-            `  已查：\n    ${deployQtCandidates.join('\n    ')}`,
+    // 2) Qt native：只编宿主库，不产出纯 Qt APK。
+    //    hostTools 见上方：钉住时是 <pin>/usr，否则就是 hostQt。
+    run(
+        'cmake',
+        [
+            '-S',
+            '.',
+            '-B',
+            buildDirectory,
+            '-G',
+            'Ninja',
+            `-DCMAKE_TOOLCHAIN_FILE=${path.join(kit, 'lib/cmake/Qt6/qt.toolchain.cmake')}`,
+            `-DQT_HOST_PATH=${hostQt}`,
+            `-DQT_HOST_PATH_CMAKE_DIR=${path.join(hostQt, 'lib/cmake')}`,
+            // 钉住同版本工具时，只覆盖 Qt6QmlTools（qmlcachegen/qmlaotstats 在这里）。
+            // Core/Gui/Widgets 的宿主工具（moc/rcc/uic）在 6.12.0 与 6.12.1 之间没有
+            // ABI 变化，继续用发行版那套；换掉它们反而要求压缩包里的每个工具
+            // （syncqt 等）都被解出来，install-qt 布局下会缺文件。
+            ...(pinnedToolsUsable
+                ? [`-DQt6QmlTools_DIR=${path.join(hostTools, 'lib/cmake/Qt6QmlTools')}`]
+                : []),
+            '-DQT_QMAKE_TARGET_MKSPEC=android-clang',
+            '-DANDROID_ABI=arm64-v8a',
+            '-DANDROID_PLATFORM=android-28',
+            `-DANDROID_NDK_ROOT=${ndk}`,
+            `-DANDROID_SDK_ROOT=${sdk}`,
+            `-DCMAKE_BUILD_TYPE=${buildType}`,
+            `-DCMAKE_MAKE_PROGRAM=${ninja}`,
+            // 显式钉住 cache 默认值：CMake 不会用源码里的新默认覆盖已有 cache。
+            //   LTO / SIZE_OPT 与 build-android.cjs 同款，可用环境变量覆盖；
+            //   NORMAL_RGBA8 必须与烘焙硬编码 RHINE_BAKE_NORMAL_RGBA8 同步，否则启动 qFatal。
+            `-DRHINE_ANDROID_LTO=${process.env.RHINE_ANDROID_LTO || 'full'}`,
+            `-DRHINE_ANDROID_SIZE_OPT=${process.env.RHINE_ANDROID_SIZE_OPT || 'oz'}`,
+            '-DRHINE_ANDROID_NORMAL_RGBA8=ON',
+            '-DRHINE_FLUTTER_HOST_ONLY=ON',
+            '-DQT_NO_GLOBAL_APK_TARGET_PART_OF_ALL=ON',
+            `-DRHINE_ANDROID_NODE_ROOT=${path.resolve('output/dependencies/node-mobile')}`,
+            `-DRHINE_ANDROID_RESOURCES=${path.resolve('output/android-resources')}`,
+        ],
+        { env: environment },
     );
-}
-run(deployQt, ['--input', settings, '--output', deployDirectory, '--aux-mode'], { env: environment });
 
-for (const file of [
-    path.join(deployDirectory, 'libs/arm64-v8a/libRhineMusicDatabase_arm64-v8a.so'),
-    path.join(deployDirectory, 'libs/Qt6Android.jar'),
-    path.join(deployDirectory, 'res/values/libs.xml'),
-    path.join(deployDirectory, 'assets/android_rcc_bundle.rcc'),
-]) {
-    assertFile(file, 'staging 不完整，androiddeployqt 没有产出 Qt 运行时。');
+    // 3) 编 .so 并放进 staging/libs/arm64-v8a；aux 模式要求应用库已经在那里。
+    run('cmake', ['--build', buildDirectory, '--target', 'RhineMusicDatabase_prepare_apk_dir', '--', `-j${jobs}`], {
+        env: environment,
+    });
+
+    // 4) androiddeployqt --aux-mode：只补 Qt 依赖、qt_libs 资源与 jar，不跑 Gradle。
+    const settings = findDeploymentSettings(buildDirectory);
+    assertFile(settings, '找不到 androiddeployqt 的 deployment-settings.json。');
+    // androiddeployqt 是宿主侧工具，交叉编译的 kit 不产出它（qtbase 的工具门控
+    // qt_internal_return_unless_building_tools，-qt-host-path 模式下宿主工具全部
+    // 复用宿主 Qt）。官方安装器布局在 <host>/bin；发行版包会拆开：Fedora 在
+    // /usr/lib/qt6/bin，有的发行版在 /usr/lib64/qt6/bin——都不在 <host>/bin。
+    // PATH 兜底可能命中别的版本，所以排在显式路径之后；kit 的 bin 最后。
+    const deployQtCandidates = [
+        path.join(hostQt, 'bin/androiddeployqt'),
+        path.join(hostQt, 'lib/qt6/bin/androiddeployqt'),
+        path.join(hostQt, 'lib64/qt6/bin/androiddeployqt'),
+        executable('androiddeployqt'),
+        path.join(kit, 'bin/androiddeployqt'),
+    ];
+    const deployQt = deployQtCandidates.find(
+        (candidate) => candidate !== '' && fs.existsSync(candidate),
+    );
+    if (!deployQt) {
+        throw new Error(
+            '找不到 androiddeployqt（宿主 Qt 或 Android kit 的 bin 目录）。\n' +
+                `  已查：\n    ${deployQtCandidates.join('\n    ')}`,
+        );
+    }
+    run(deployQt, ['--input', settings, '--output', deployDirectory, '--aux-mode'], { env: environment });
+
+    for (const file of [
+        path.join(deployDirectory, 'libs/arm64-v8a/libRhineMusicDatabase_arm64-v8a.so'),
+        path.join(deployDirectory, 'libs/Qt6Android.jar'),
+        path.join(deployDirectory, 'res/values/libs.xml'),
+        path.join(deployDirectory, 'assets/android_rcc_bundle.rcc'),
+    ]) {
+        assertFile(file, 'staging 不完整，androiddeployqt 没有产出 Qt 运行时。');
+    }
 }
 
 // 5) Flutter 出包。release 的 R8/资源压缩规则由 android/app/proguard-rules.pro 与
