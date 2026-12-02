@@ -10,7 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   testWidgets(
-    'account and plugins are settings detail pages with shared back navigation',
+    'account and plugins are settings detail pages with system back navigation',
     (tester) async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       tester.view.physicalSize = const Size(393, 760);
@@ -47,7 +47,7 @@ void main() {
       expect(visible(LiteAccountPage), findsOneWidget);
       expect(
         find.byKey(const ValueKey<String>('lite-detail-back')),
-        findsOneWidget,
+        findsNothing,
       );
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();

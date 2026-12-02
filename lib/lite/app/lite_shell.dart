@@ -2,10 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../navigation/lite_navigation.dart';
-import '../widgets/lite_controls.dart';
 import 'lite_theme.dart';
 
-/// Full 的品牌与页脚规格见 lib/hud/portrait/portrait_layout.dart。
+// [layout] 品牌栏、主分页和页脚；规格参考 Full 竖屏布局。
 class LiteShell extends StatefulWidget {
   const LiteShell({
     super.key,
@@ -146,9 +145,7 @@ class _LiteShellState extends State<LiteShell> {
                           child: PageView.builder(
                             controller: _pages,
                             itemCount: widget.pages.length,
-                            // Normal pages follow the finger and settle like a
-                            // pager. BouncingScrollPhysics only adds resistance
-                            // beyond the first and last page.
+                            // [gesture] 内容跟手吸附；仅总序列首尾提供阻尼。
                             physics: const BouncingScrollPhysics(
                               parent: PageScrollPhysics(),
                             ),
@@ -161,11 +158,7 @@ class _LiteShellState extends State<LiteShell> {
                             },
                             onPageChanged: (index) {
                               final LitePage page = widget.pages[index];
-                              // Bottom navigation updates the selected page id
-                              // before the shell starts animating. A swipe still
-                              // sees the old id here and is therefore the only
-                              // case that should hand the group boundary action
-                              // back to the app.
+                              // [handoff] 仅手势跨组时通知 App；点击底栏已先行更新。
                               if (navigation.currentId != page.id) {
                                 widget.onSwipePageSelected?.call(page.group);
                               }
@@ -175,56 +168,7 @@ class _LiteShellState extends State<LiteShell> {
                           ),
                         ),
                         if (detail != null)
-                          ColoredBox(
-                            color: palette.paper,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Material(
-                                  color: palette.surface,
-                                  child: InkWell(
-                                    key: const ValueKey<String>(
-                                      'lite-detail-back',
-                                    ),
-                                    onTap: navigation.back,
-                                    child: Container(
-                                      height: 44,
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 20,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        border: Border(
-                                          bottom: BorderSide(
-                                            color: palette.line,
-                                            width: .7,
-                                          ),
-                                        ),
-                                      ),
-                                      child: Row(
-                                        children: <Widget>[
-                                          LiteIcon(
-                                            LiteGlyph.back,
-                                            size: 19,
-                                            color: palette.ink,
-                                          ),
-                                          const SizedBox(width: 9),
-                                          Text(
-                                            '返回',
-                                            style: TextStyle(
-                                              color: palette.ink,
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                Expanded(child: detail),
-                              ],
-                            ),
-                          ),
+                          ColoredBox(color: palette.paper, child: detail),
                       ],
                     ),
                   ),
