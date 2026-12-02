@@ -17,9 +17,7 @@ class LiteLibraryTab {
   final String label;
 }
 
-/// Action-mode counterpart to `hud/portrait/portrait_pages_library.dart`.
-/// Lane order and names come from the active provider descriptor, never from a
-/// Siren-only hard-coded enum.
+// [library] 页面/顺序来自 provider descriptor；列名不做 Siren 硬编码。
 class LiteLibraryPage extends StatefulWidget {
   const LiteLibraryPage({
     required this.controller,
@@ -52,12 +50,16 @@ class _LiteLibraryPageState extends State<LiteLibraryPage> {
   final PageStorageBucket _storage = PageStorageBucket();
   late PageController _pages;
   late int _selectedLane;
+  late BasicViewState _state;
+  late Object _stateKey;
   int? _lastControllerLane;
 
   @override
   void initState() {
     super.initState();
     _selectedLane = _initialLane();
+    _state = widget.controller.state;
+    _stateKey = _keyFor(_state);
     _lastControllerLane = widget.controller.state.selectedLane;
     _pages = PageController(initialPage: _laneIndex(_selectedLane));
     widget.controller.addListener(_controllerChanged);
@@ -90,6 +92,9 @@ class _LiteLibraryPageState extends State<LiteLibraryPage> {
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.removeListener(_controllerChanged);
       widget.controller.addListener(_controllerChanged);
+      _state = widget.controller.state;
+      _stateKey = _keyFor(_state);
+      _lastControllerLane = _state.selectedLane;
     }
     final bool orderChanged =
         oldWidget.tabs.length != widget.tabs.length ||
@@ -127,15 +132,27 @@ class _LiteLibraryPageState extends State<LiteLibraryPage> {
   }
 
   void _controllerChanged() {
-    final int lane = widget.controller.state.selectedLane;
-    if (lane == _lastControllerLane) return;
+    if (!mounted) return;
+    final BasicViewState next = widget.controller.state;
+    final Object nextKey = _keyFor(next);
+    final int lane = next.selectedLane;
+    final bool laneChanged = lane != _lastControllerLane;
+    if (!laneChanged && nextKey == _stateKey) return;
+    final int previousSelected = _selectedLane;
     _lastControllerLane = lane;
-    if (!mounted ||
-        lane == _selectedLane ||
+    setState(() {
+      _state = next;
+      _stateKey = nextKey;
+      if (laneChanged &&
+          widget.tabs.any((LiteLibraryTab tab) => tab.lane == lane)) {
+        _selectedLane = lane;
+      }
+    });
+    if (!laneChanged ||
+        previousSelected == lane ||
         !widget.tabs.any((LiteLibraryTab tab) => tab.lane == lane)) {
       return;
     }
-    setState(() => _selectedLane = lane);
     if (_pages.hasClients) {
       _pages.animateToPage(
         _laneIndex(lane),
@@ -144,6 +161,41 @@ class _LiteLibraryPageState extends State<LiteLibraryPage> {
       );
     }
   }
+
+  Object _keyFor(BasicViewState state) => (
+    phase: state.phase,
+    loading: state.loading,
+    error: state.error,
+    status: state.status,
+    query: state.query,
+    songs: state.songs,
+    albums: state.albums,
+    album: state.album,
+    directory: state.directory,
+    song: state.song,
+    selection: state.selection,
+    selectedLane: state.selectedLane,
+    laneItems: state.laneItems,
+    laneColumns: state.laneColumns,
+    laneIndexReady: state.laneIndexReady,
+    laneItemsGeneration: state.laneItemsGeneration,
+    laneOffsets: state.laneOffsets,
+    searchRemote: state.searchRemote,
+    searchKind: state.searchKind,
+    searchGroup: state.searchGroup,
+    searchGroupKey: state.searchGroupKey,
+    searchRows: state.searchRows,
+    searchGroups: state.searchGroups,
+    searchStatus: state.searchStatus,
+    searchTotal: state.searchTotal,
+    localPlaylists: state.localPlaylists,
+    serverPlaylists: state.serverPlaylists,
+    serverCollectedPlaylists: state.serverCollectedPlaylists,
+    serverAlbums: state.serverAlbums,
+    catalogLoaded: state.catalogLoaded,
+    localCollectionsAvailable: state.localCollectionsAvailable,
+    localUnresolvedLikedIds: state.localUnresolvedLikedIds,
+  );
 
   void _selectTab(int lane) {
     if (lane == _selectedLane) return;
@@ -166,83 +218,80 @@ class _LiteLibraryPageState extends State<LiteLibraryPage> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.controller,
-    builder: (BuildContext context, Widget? child) {
-      final BasicViewState state = widget.controller.state;
-      final String title = _displayLaneLabel(
-        _selectedLane,
-        state.laneName(_selectedLane),
-      );
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          LitePageHeading(
-            title: title,
-            index: (_laneIndex(_selectedLane) + 1).toString().padLeft(2, '0'),
-            caption: 'ARCHIVE / ${widget.descriptor?.label ?? 'LIBRARY'}',
-          ),
-          LiteSegmentedTabs(
-            items: <LiteTabItem>[
-              for (final LiteLibraryTab tab in widget.tabs)
-                LiteTabItem(_displayLaneLabel(tab.lane, tab.label), tab.lane),
-            ],
-            selected: _selectedLane,
-            onSelected: (Object value) => _selectTab(value as int),
-          ),
-          Expanded(
-            child: LiteEdgeSwipeBridge(
-              onPrevious: _laneIndex(_selectedLane) == 0
-                  ? widget.onPreviousGroup
-                  : null,
-              onNext: _laneIndex(_selectedLane) == widget.tabs.length - 1
-                  ? widget.onNextGroup
-                  : null,
-              child: PageStorage(
-                bucket: _storage,
-                child: PageView.builder(
-                  key: const ValueKey<String>('lite-library-pager'),
-                  controller: _pages,
-                  itemCount: widget.tabs.length,
-                  physics: const BouncingScrollPhysics(
-                    parent: PageScrollPhysics(),
-                  ),
-                  onPageChanged: (int index) {
-                    final int lane = widget.tabs[index].lane;
-                    if (lane == _selectedLane) return;
-                    setState(() => _selectedLane = lane);
-                    unawaited(widget.controller.selectLane(lane));
-                  },
-                  itemBuilder: (BuildContext context, int index) {
-                    final LiteLibraryTab tab = widget.tabs[index];
-                    return _KeepAliveLane(
-                      key: ValueKey<int>(tab.lane),
-                      child: Builder(
-                        builder: (BuildContext context) {
-                          if (tab.lane == basicSearchLane) {
-                            return widget.searchResults;
-                          }
-                          return _LibraryList(
-                            controller: widget.controller,
-                            lane: tab.lane,
-                            title: tab.label,
-                            state: state,
-                            descriptor: widget.descriptor,
-                            artCache: widget.artCache,
-                            onOpen: widget.onOpenItem,
-                          );
-                        },
-                      ),
-                    );
-                  },
+  Widget build(BuildContext context) {
+    final BasicViewState state = _state;
+    final String title = _displayLaneLabel(
+      _selectedLane,
+      state.laneName(_selectedLane),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        LitePageHeading(
+          title: title,
+          index: (_laneIndex(_selectedLane) + 1).toString().padLeft(2, '0'),
+          caption: 'ARCHIVE / ${widget.descriptor?.label ?? 'LIBRARY'}',
+        ),
+        LiteSegmentedTabs(
+          items: <LiteTabItem>[
+            for (final LiteLibraryTab tab in widget.tabs)
+              LiteTabItem(_displayLaneLabel(tab.lane, tab.label), tab.lane),
+          ],
+          selected: _selectedLane,
+          onSelected: (Object value) => _selectTab(value as int),
+        ),
+        Expanded(
+          child: LiteEdgeSwipeBridge(
+            onPrevious: _laneIndex(_selectedLane) == 0
+                ? widget.onPreviousGroup
+                : null,
+            onNext: _laneIndex(_selectedLane) == widget.tabs.length - 1
+                ? widget.onNextGroup
+                : null,
+            child: PageStorage(
+              bucket: _storage,
+              child: PageView.builder(
+                key: const ValueKey<String>('lite-library-pager'),
+                controller: _pages,
+                itemCount: widget.tabs.length,
+                physics: const BouncingScrollPhysics(
+                  parent: PageScrollPhysics(),
                 ),
+                onPageChanged: (int index) {
+                  final int lane = widget.tabs[index].lane;
+                  if (lane == _selectedLane) return;
+                  setState(() => _selectedLane = lane);
+                  unawaited(widget.controller.selectLane(lane));
+                },
+                itemBuilder: (BuildContext context, int index) {
+                  final LiteLibraryTab tab = widget.tabs[index];
+                  return _KeepAliveLane(
+                    key: ValueKey<int>(tab.lane),
+                    child: Builder(
+                      builder: (BuildContext context) {
+                        if (tab.lane == basicSearchLane) {
+                          return widget.searchResults;
+                        }
+                        return _LibraryList(
+                          controller: widget.controller,
+                          lane: tab.lane,
+                          title: tab.label,
+                          state: state,
+                          descriptor: widget.descriptor,
+                          artCache: widget.artCache,
+                          onOpen: widget.onOpenItem,
+                        );
+                      },
+                    ),
+                  );
+                },
               ),
             ),
           ),
-        ],
-      );
-    },
-  );
+        ),
+      ],
+    );
+  }
 
   static String _displayLaneLabel(int lane, String source) {
     if (lane == 1) return '红心歌曲';

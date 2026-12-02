@@ -42,6 +42,7 @@ class PlaybackQueue {
   String _selectedKey = '';
   int _index = -1;
   int _generation = 0;
+  int _revision = 0;
   bool _loading = false;
 
   final List<void Function()> _listeners = <void Function()>[];
@@ -52,6 +53,7 @@ class PlaybackQueue {
   void removeListener(void Function() listener) => _listeners.remove(listener);
 
   void _emit() {
+    ++_revision;
     for (final listener in List<void Function()>.of(_listeners)) {
       listener();
     }
@@ -85,6 +87,8 @@ class PlaybackQueue {
   }
 
   List<Track> get items => [for (final track in _items) Map<String, Object?>.of(track)];
+
+  int get revision => _revision;
 
   int get size => _items.length;
 

@@ -352,6 +352,15 @@ class BasicController extends ChangeNotifier
   /// 远端平台的默认音质 id（descriptor 的 `quality.default`；空 = 让插件用默认）。
   String _remoteQuality = '';
   SearchOutcome? _searchOutcomeCache;
+  Map<String, List<int>>? _searchGroupsCache;
+  String _searchGroupsCacheKind = '';
+  String _searchGroupsCacheGroup = '';
+  List<Map<String, Object?>>? _searchGroupsCacheItems;
+  List<Map<String, Object?>>? _searchGroupRowsCache;
+  String _searchGroupRowsCacheKey = '';
+  List<Map<String, Object?>>? _searchGroupRowsCacheItems;
+  int _queueProjectionRevision = -1;
+  List<SirenSong>? _queueProjectionCache;
   SirenAlbum? _album;
 
   /// 已打开的虚拟目录（null = 资料库根；Qt MusicLibrary::directory 的收窄投影）。
@@ -2364,6 +2373,13 @@ class BasicController extends ChangeNotifier
       return const <String, List<int>>{};
     }
     final SearchOutcome outcome = searchOutcome();
+    final Map<String, List<int>>? cached = _searchGroupsCache;
+    if (cached != null &&
+        _searchGroupsCacheItems == outcome.items &&
+        _searchGroupsCacheKind == _searchKind &&
+        _searchGroupsCacheGroup == _searchGroup) {
+      return cached;
+    }
     final String field = _searchGroup == 'artist' ? 'artist' : 'album';
     final Map<String, List<int>> groups = <String, List<int>>{};
     for (int index = 0; index < outcome.items.length; index++) {
@@ -2382,10 +2398,15 @@ class BasicController extends ChangeNotifier
         final int byCount = b.value.length.compareTo(a.value.length);
         return byCount != 0 ? byCount : a.key.compareTo(b.key);
       });
-    return <String, List<int>>{
+    final Map<String, List<int>> result = <String, List<int>>{
       for (final MapEntry<String, List<int>> entry in sorted)
-        entry.key: entry.value,
+        entry.key: List<int>.unmodifiable(entry.value),
     };
+    _searchGroupsCache = Map<String, List<int>>.unmodifiable(result);
+    _searchGroupsCacheKind = _searchKind;
+    _searchGroupsCacheGroup = _searchGroup;
+    _searchGroupsCacheItems = outcome.items;
+    return _searchGroupsCache!;
   }
 
   /// 分组视图下要画的行（Qt `groupIndices` 生效时 `libraryItems()` 只返回该组）。
@@ -2396,15 +2417,26 @@ class BasicController extends ChangeNotifier
     if (groups.isEmpty || _searchGroupKey.isEmpty) {
       return null;
     }
+    final SearchOutcome outcome = searchOutcome();
+    final List<Map<String, Object?>>? cached = _searchGroupRowsCache;
+    if (cached != null &&
+        _searchGroupRowsCacheKey == _searchGroupKey &&
+        _searchGroupRowsCacheItems == outcome.items) {
+      return cached;
+    }
     final List<int>? indices = groups[_searchGroupKey];
     if (indices == null || indices.isEmpty) {
       return null;
     }
-    final SearchOutcome outcome = searchOutcome();
-    return <Map<String, Object?>>[
-      for (final int index in indices)
-        if (index >= 0 && index < outcome.items.length) outcome.items[index],
-    ];
+    _searchGroupRowsCache = List<Map<String, Object?>>.unmodifiable(
+      <Map<String, Object?>>[
+        for (final int index in indices)
+          if (index >= 0 && index < outcome.items.length) outcome.items[index],
+      ],
+    );
+    _searchGroupRowsCacheKey = _searchGroupKey;
+    _searchGroupRowsCacheItems = outcome.items;
+    return _searchGroupRowsCache;
   }
 
   /// 进入专辑（换列）：把专辑当目录打开，留在资料库里显示它的曲目。
@@ -5197,10 +5229,7 @@ class BasicController extends ChangeNotifier
       lyricIndex: previewing ? -1 : (lyrics?.index ?? -1),
       lyricsPreviewId: previewing ? _previewLyricId : '',
       dark: _dark,
-      queue: <SirenSong>[
-        for (final Map<String, Object?> track in _player.queue.items)
-          _songFromTrack(track),
-      ],
+      queue: _queueProjection(),
       queueIndex: _player.queue.index,
       queueMode: _player.mode,
       searchKind: _searchKind,
@@ -5238,6 +5267,20 @@ class BasicController extends ChangeNotifier
     );
     notifyListeners();
     _syncMediaSession();
+  }
+
+  List<SirenSong> _queueProjection() {
+    final int revision = _player.queue.revision;
+    final List<SirenSong>? cached = _queueProjectionCache;
+    if (cached != null && revision == _queueProjectionRevision) {
+      return cached;
+    }
+    _queueProjectionRevision = revision;
+    final List<Map<String, Object?>> source = _player.queue.items;
+    _queueProjectionCache = List<SirenSong>.unmodifiable(<SirenSong>[
+      for (final Map<String, Object?> track in source) _songFromTrack(track),
+    ]);
+    return _queueProjectionCache!;
   }
 
   SirenSong _songFromTrack(Map<String, Object?> track) {
