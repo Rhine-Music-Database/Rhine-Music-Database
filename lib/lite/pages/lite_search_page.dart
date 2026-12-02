@@ -22,14 +22,15 @@ const Map<String, String> _groups = <String, String>{
   'album': '专辑分组',
 };
 
-/// Corresponds to `hud/portrait/portrait_pages_search_kinds.dart`.
-/// Both Lite views use the same BasicController query, kind and result state.
+// [search] 对应 Full 分类检索页；两个 Lite 入口共享 query/kind/results。
 class LiteSearchPage extends StatefulWidget {
   const LiteSearchPage({
     required this.controller,
     required this.history,
     required this.onOpenResult,
     this.descriptor,
+    this.onPreviousGroup,
+    this.onNextGroup,
     super.key,
   });
 
@@ -37,6 +38,8 @@ class LiteSearchPage extends StatefulWidget {
   final CatalogSearchHistory history;
   final ValueChanged<Map<String, Object?>> onOpenResult;
   final ProviderDescriptor? descriptor;
+  final VoidCallback? onPreviousGroup;
+  final VoidCallback? onNextGroup;
 
   @override
   State<LiteSearchPage> createState() => _LiteSearchPageState();
@@ -182,6 +185,8 @@ class _LiteSearchPageState extends State<LiteSearchPage>
             storageId: 'home',
             history: _recent,
             onHistorySelected: _submit,
+            onPrevious: widget.onPreviousGroup,
+            onNext: widget.onNextGroup,
           ),
         ),
       ],
@@ -189,7 +194,7 @@ class _LiteSearchPageState extends State<LiteSearchPage>
   }
 }
 
-/// Reuses the search result data and row layout in both independent Lite pages.
+// [results] 共用搜索结果视图；分类标签固定，结果分类单独分页。
 class LiteSearchResults extends StatefulWidget {
   const LiteSearchResults({
     required this.controller,
@@ -197,6 +202,8 @@ class LiteSearchResults extends StatefulWidget {
     required this.storageId,
     this.history = const <String>[],
     this.onHistorySelected,
+    this.onPrevious,
+    this.onNext,
     super.key,
   });
 
@@ -205,25 +212,99 @@ class LiteSearchResults extends StatefulWidget {
   final String storageId;
   final List<String> history;
   final ValueChanged<String>? onHistorySelected;
+  final VoidCallback? onPrevious;
+  final VoidCallback? onNext;
 
   @override
   State<LiteSearchResults> createState() => _LiteSearchResultsState();
 }
 
 class _LiteSearchResultsState extends State<LiteSearchResults> {
-  final ScrollController _scroll = ScrollController();
+  late PageController _kindPages;
+  late BasicViewState _state;
+  late Object _stateKey;
+  late int _kindIndex;
+
+  static const List<String> _kindOrder = <String>[
+    'song',
+    'artist',
+    'album',
+    'playlist',
+  ];
 
   @override
   void initState() {
     super.initState();
-    _scroll.addListener(_onScroll);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _onScroll();
+    _state = widget.controller.state;
+    _stateKey = _keyFor(_state);
+    _kindIndex = _indexFor(_state.searchKind);
+    _kindPages = PageController(initialPage: _kindIndex);
+    widget.controller.addListener(_controllerChanged);
+  }
+
+  int _indexFor(String kind) {
+    final int index = _kindOrder.indexOf(kind);
+    return index < 0 ? 0 : index;
+  }
+
+  Object _keyFor(BasicViewState state) => (
+    query: state.query,
+    kind: state.searchKind,
+    group: state.searchGroup,
+    groupKey: state.searchGroupKey,
+    remote: state.searchRemote,
+    rows: state.searchRows,
+    groups: state.searchGroups,
+    total: state.searchTotal,
+    searchStatus: state.searchStatus,
+    status: state.status,
+    error: state.error,
+    loading: state.loading,
+    catalogLoaded: state.catalogLoaded,
+    remoteLoading: widget.controller.remoteSearchLoading,
+    remoteLoadingMore: widget.controller.remoteSearchLoadingMore,
+    remoteHasMore: widget.controller.remoteSearchHasMore,
+  );
+
+  void _controllerChanged() {
+    final BasicViewState next = widget.controller.state;
+    final Object nextKey = _keyFor(next);
+    final int nextIndex = _indexFor(next.searchKind);
+    if (nextKey == _stateKey && nextIndex == _kindIndex) return;
+    setState(() {
+      _state = next;
+      _stateKey = nextKey;
+      _kindIndex = nextIndex;
     });
+    if (_kindPages.hasClients && _kindPages.page?.round() != nextIndex) {
+      _kindPages.jumpToPage(nextIndex);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant LiteSearchResults oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller == widget.controller) return;
+    oldWidget.controller.removeListener(_controllerChanged);
+    widget.controller.addListener(_controllerChanged);
+    _controllerChanged();
+  }
+
+  void _activateKind(int index) {
+    final String kind = _kindOrder[index];
+    _kindIndex = index;
+    if (widget.controller.state.searchKind != kind) {
+      widget.controller.setSearchKind(kind);
+    }
+  }
+
+  void _selectKind(Object value) {
+    final int index = _indexFor(value as String);
+    if (index == _kindIndex) return;
+    _kindPages.jumpToPage(index);
   }
 
   void _onScroll() {
-    if (!_scroll.hasClients || _scroll.position.extentAfter >= 260) return;
     final BasicController controller = widget.controller;
     if (controller.state.searchRemote &&
         controller.remoteSearchHasMore &&
@@ -235,170 +316,44 @@ class _LiteSearchResultsState extends State<LiteSearchResults> {
 
   @override
   void dispose() {
-    _scroll
-      ..removeListener(_onScroll)
-      ..dispose();
+    widget.controller.removeListener(_controllerChanged);
+    _kindPages.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.controller,
-    builder: (context, child) {
-      final BasicController controller = widget.controller;
-      final BasicViewState state = controller.state;
-      final bool hasQuery = state.query.trim().isNotEmpty;
-      final bool grouped =
-          state.searchKind == 'song' &&
-          state.searchGroup != 'none' &&
-          state.searchGroupKey.isEmpty &&
-          state.searchGroups.isNotEmpty;
-      final List<Map<String, Object?>> rows = state.searchGroupKey.isEmpty
-          ? state.searchRows
-          : controller.searchGroupRows() ?? state.searchRows;
-      final List<String> groupNames = state.searchGroups.keys.toList();
-      final bool loading =
-          hasQuery &&
-          (state.searchRemote ? controller.remoteSearchLoading : state.loading);
-      final bool loadingMore =
-          state.searchRemote && controller.remoteSearchLoadingMore;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _onScroll();
-      });
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          _filters(state),
-          Expanded(
-            child: CustomScrollView(
-              key: PageStorageKey<String>('lite-search-${widget.storageId}'),
-              controller: _scroll,
-              primary: false,
-              physics: const BouncingScrollPhysics(
-                parent: AlwaysScrollableScrollPhysics(),
-              ),
-              slivers: <Widget>[
-                if (state.searchGroupKey.isNotEmpty)
-                  SliverToBoxAdapter(
-                    child: LiteSettingRow(
-                      title: state.searchGroupKey,
-                      value: '全部分组',
-                      onTap: controller.clearSearchGroup,
-                    ),
-                  ),
-                if (loading)
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: <Widget>[
-                          LinearProgressIndicator(
-                            color: LitePalette.amber,
-                            backgroundColor: LitePalette.of(context).line,
-                          ),
-                          const SizedBox(height: 8),
-                          Text(
-                            '检索中…',
-                            style: TextStyle(
-                              color: LitePalette.of(context).muted,
-                              fontSize: 10,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                if (!loading && !hasQuery)
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: <Widget>[
-                          const Text('输入歌曲、歌手、专辑或歌单名称'),
-                          if (widget.history.isNotEmpty) ...<Widget>[
-                            const SizedBox(height: 12),
-                            const Text('最近搜索'),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: <Widget>[
-                                for (final String query in widget.history)
-                                  SizedBox(
-                                    width: 150,
-                                    child: LiteChoiceBox(
-                                      label: query,
-                                      selected: false,
-                                      onTap: () =>
-                                          widget.onHistorySelected?.call(query),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  )
-                else if (!loading && grouped)
-                  SliverList.builder(
-                    itemCount: groupNames.length,
-                    itemBuilder: (context, index) => LiteSettingRow(
-                      title: groupNames[index],
-                      value:
-                          '${state.searchGroups[groupNames[index]]!.length} 首',
-                      onTap: () =>
-                          controller.expandSearchGroup(groupNames[index]),
-                    ),
-                  )
-                else if (!loading && rows.isNotEmpty)
-                  SliverList.builder(
-                    itemCount: rows.length + (loadingMore ? 1 : 0),
-                    itemBuilder: (context, index) {
-                      if (index == rows.length) {
-                        return const Padding(
-                          padding: EdgeInsets.all(18),
-                          child: Center(
-                            child: SizedBox.square(
-                              dimension: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 1.5,
-                              ),
-                            ),
-                          ),
-                        );
-                      }
-                      return LiteResultRow(
-                        result: rows[index],
-                        artCache: controller.artCache,
-                        onOpen: () => widget.onOpenResult(rows[index]),
-                      );
-                    },
-                  )
-                else if (!loading)
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Text(
-                        !state.searchRemote &&
-                                !state.catalogLoaded &&
-                                state.error.isNotEmpty
-                            ? state.error
-                            : state.searchStatus.isNotEmpty
-                            ? state.searchStatus
-                            : state.status.isNotEmpty
-                            ? state.status
-                            : '暂无匹配档案',
-                      ),
-                    ),
-                  ),
-              ],
-            ),
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: <Widget>[
+      _filters(_state),
+      Expanded(
+        child: LiteEdgeSwipeBridge(
+          consume: true,
+          pointerHandoff: true,
+          onPrevious: _kindIndex == 0 ? widget.onPrevious : null,
+          onNext: _kindIndex == _kindOrder.length - 1 ? widget.onNext : null,
+          child: PageView.builder(
+            key: const ValueKey<String>('lite-search-filter-pager'),
+            controller: _kindPages,
+            itemCount: _kindOrder.length,
+            physics: const BouncingScrollPhysics(parent: PageScrollPhysics()),
+            onPageChanged: _activateKind,
+            itemBuilder: (BuildContext context, int index) =>
+                _LiteSearchResultPage(
+                  controller: widget.controller,
+                  state: _state,
+                  kind: _kindOrder[index],
+                  active: _kindIndex == index,
+                  storageId: '${widget.storageId}-${_kindOrder[index]}',
+                  history: widget.history,
+                  onHistorySelected: widget.onHistorySelected,
+                  onOpenResult: widget.onOpenResult,
+                  onNearEnd: _onScroll,
+                ),
           ),
-        ],
-      );
-    },
+        ),
+      ),
+    ],
   );
 
   Widget _filters(BasicViewState state) => Column(
@@ -410,8 +365,7 @@ class _LiteSearchResultsState extends State<LiteSearchResults> {
             LiteTabItem(kind.value, kind.key),
         ],
         selected: state.searchKind,
-        onSelected: (Object value) =>
-            widget.controller.setSearchKind(value as String),
+        onSelected: _selectKind,
       ),
       if (state.searchKind == 'song' && !state.searchRemote)
         LiteSegmentedTabs(
@@ -425,4 +379,223 @@ class _LiteSearchResultsState extends State<LiteSearchResults> {
         ),
     ],
   );
+}
+
+class _LiteSearchResultPage extends StatefulWidget {
+  const _LiteSearchResultPage({
+    required this.controller,
+    required this.state,
+    required this.kind,
+    required this.active,
+    required this.storageId,
+    required this.history,
+    required this.onHistorySelected,
+    required this.onOpenResult,
+    required this.onNearEnd,
+  });
+
+  final BasicController controller;
+  final BasicViewState state;
+  final String kind;
+  final bool active;
+  final String storageId;
+  final List<String> history;
+  final ValueChanged<String>? onHistorySelected;
+  final ValueChanged<Map<String, Object?>> onOpenResult;
+  final VoidCallback onNearEnd;
+
+  @override
+  State<_LiteSearchResultPage> createState() => _LiteSearchResultPageState();
+}
+
+class _LiteSearchResultPageState extends State<_LiteSearchResultPage> {
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_onScroll);
+  }
+
+  void _onScroll() {
+    if (!widget.active ||
+        !_scroll.hasClients ||
+        _scroll.position.extentAfter >= 260) {
+      return;
+    }
+    widget.onNearEnd();
+  }
+
+  @override
+  void didUpdateWidget(covariant _LiteSearchResultPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active &&
+        (!oldWidget.active ||
+            oldWidget.state.searchRows != widget.state.searchRows)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _onScroll();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll
+      ..removeListener(_onScroll)
+      ..dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final BasicViewState state = widget.state;
+    final bool selected = state.searchKind == widget.kind;
+    final bool hasQuery = state.query.trim().isNotEmpty;
+    final bool grouped =
+        selected &&
+        widget.kind == 'song' &&
+        state.searchGroup != 'none' &&
+        state.searchGroupKey.isEmpty &&
+        state.searchGroups.isNotEmpty;
+    final List<Map<String, Object?>> rows = selected
+        ? state.searchGroupKey.isEmpty
+              ? state.searchRows
+              : widget.controller.searchGroupRows() ?? state.searchRows
+        : const <Map<String, Object?>>[];
+    final List<String> groupNames = state.searchGroups.keys.toList();
+    final bool loading =
+        selected &&
+        hasQuery &&
+        (state.searchRemote
+            ? widget.controller.remoteSearchLoading
+            : state.loading);
+    final bool loadingMore =
+        selected &&
+        state.searchRemote &&
+        widget.controller.remoteSearchLoadingMore;
+    return CustomScrollView(
+      key: PageStorageKey<String>('lite-search-${widget.storageId}'),
+      controller: _scroll,
+      primary: false,
+      physics: const BouncingScrollPhysics(
+        parent: AlwaysScrollableScrollPhysics(),
+      ),
+      slivers: <Widget>[
+        if (state.searchGroupKey.isNotEmpty && selected)
+          SliverToBoxAdapter(
+            child: LiteSettingRow(
+              title: state.searchGroupKey,
+              value: '全部分组',
+              onTap: widget.controller.clearSearchGroup,
+            ),
+          ),
+        if (loading)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  LinearProgressIndicator(
+                    color: LitePalette.amber,
+                    backgroundColor: LitePalette.of(context).line,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    '检索中…',
+                    style: TextStyle(
+                      color: LitePalette.of(context).muted,
+                      fontSize: 10,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        if (!loading && !hasQuery)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  const Text('输入歌曲、歌手、专辑或歌单名称'),
+                  if (widget.history.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 12),
+                    const Text('最近搜索'),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: <Widget>[
+                        for (final String query in widget.history)
+                          SizedBox(
+                            width: 150,
+                            child: LiteChoiceBox(
+                              label: query,
+                              selected: false,
+                              onTap: () =>
+                                  widget.onHistorySelected?.call(query),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          )
+        else if (!loading && selected && grouped)
+          SliverList.builder(
+            itemCount: groupNames.length,
+            itemBuilder: (context, index) => LiteSettingRow(
+              title: groupNames[index],
+              value: '${state.searchGroups[groupNames[index]]!.length} 首',
+              onTap: () =>
+                  widget.controller.expandSearchGroup(groupNames[index]),
+            ),
+          )
+        else if (!loading && rows.isNotEmpty)
+          SliverList.builder(
+            itemCount: rows.length + (loadingMore ? 1 : 0),
+            itemBuilder: (context, index) {
+              if (index == rows.length) {
+                return const Padding(
+                  padding: EdgeInsets.all(18),
+                  child: Center(
+                    child: SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 1.5),
+                    ),
+                  ),
+                );
+              }
+              return LiteResultRow(
+                result: rows[index],
+                artCache: widget.controller.artCache,
+                onOpen: () => widget.onOpenResult(rows[index]),
+              );
+            },
+          )
+        else if (!loading)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(
+                selected
+                    ? !state.searchRemote &&
+                              !state.catalogLoaded &&
+                              state.error.isNotEmpty
+                          ? state.error
+                          : state.searchStatus.isNotEmpty
+                          ? state.searchStatus
+                          : state.status.isNotEmpty
+                          ? state.status
+                          : '暂无匹配档案'
+                    : '左右滑动加载${_kinds[widget.kind]}结果',
+              ),
+            ),
+          ),
+      ],
+    );
+  }
 }

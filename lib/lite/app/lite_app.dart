@@ -45,7 +45,7 @@ import '../widgets/lite_player_bar.dart';
 import 'lite_shell.dart';
 import 'lite_theme.dart';
 
-/// 独立装配行动模式。与完全模式共享业务实例类型和持久化端口。
+// [app] Lite 独立装配；仅共享业务类型与持久化端口。
 class LiteApp extends StatefulWidget {
   const LiteApp({super.key, this.pluginManager});
 
@@ -159,8 +159,7 @@ class _LiteAppState extends State<LiteApp> {
   Future<void> _refreshRegistry(List<InstalledPlugin> installed) async {
     final int generation = ++_registryGeneration;
     final ProviderRegistry registry = await ProviderAssetLoader().load(
-      // Flutter Android 的 PlatformFeatures::LocalMusic 恒为 false。这个值来自
-      // 构建目标能力矩阵，不能把 Full/Qt 的本地曲库入口带进 Lite。
+      // [capability] Android 不提供本地音乐入口。
       excludedBuiltins: CapabilityMatrix.defaultAndroid.localMusic
           ? const <String>{}
           : const <String>{'local'},
@@ -181,7 +180,7 @@ class _LiteAppState extends State<LiteApp> {
         ? saved
         : registry.defaultId ?? '';
     final String? previous = _descriptor?.id;
-    // 等插件目录完成首次扫描再认定一份保存的插件配置已不可用。
+    // [plugins] 首轮扫描完成后再判定持久化插件配置。
     if (_plugins.initialized &&
         saved.isNotEmpty &&
         target.isNotEmpty &&
@@ -492,7 +491,7 @@ class _LiteAppState extends State<LiteApp> {
   void dispose() {
     _closing = true;
     _plugins.removeListener(_pluginsChanged);
-    // PluginManager 的在途市场/安装事务仍会通知；生命周期由进程持有。
+    // [plugins] 市场/安装事务可在离开页面后继续，生命周期由进程持有。
     _closeLogin();
     _mv?.close();
     _mvState.dispose();
@@ -563,6 +562,17 @@ class _LiteAppState extends State<LiteApp> {
               controller: _controller,
               onOpenResult: _openResult,
               storageId: 'archive',
+              onPrevious: () {
+                final int searchIndex = libraryTabs.indexWhere(
+                  (LiteLibraryTab tab) => tab.lane == basicSearchLane,
+                );
+                if (searchIndex > 0) {
+                  unawaited(
+                    _controller.selectLane(libraryTabs[searchIndex - 1].lane),
+                  );
+                }
+              },
+              onNext: () => _navigation.selectTab(LiteTab.search),
             ),
             requestedLane: requestedLibraryLane,
           ),
@@ -575,6 +585,14 @@ class _LiteAppState extends State<LiteApp> {
             history: _history,
             onOpenResult: _openResult,
             descriptor: descriptor,
+            onPreviousGroup: () {
+              if (libraryTabs.isNotEmpty) {
+                setState(() => _libraryEntryLane = libraryTabs.last.lane);
+                unawaited(_controller.selectLane(libraryTabs.last.lane));
+              }
+              _navigation.selectTab(LiteTab.archive);
+            },
+            onNextGroup: () => _navigation.selectTab(LiteTab.discover),
           ),
         ),
         ...liteDiscoveryPages(

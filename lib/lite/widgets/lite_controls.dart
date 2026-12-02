@@ -27,8 +27,7 @@ enum LiteGlyph {
   arrowRight,
 }
 
-/// Font-independent terminal glyphs. The bundled text font intentionally does
-/// not include Material icon glyphs, so app chrome uses these line drawings.
+// [icons] 自绘字形，避免依赖未打包的 Material Icons。
 class LiteIcon extends StatelessWidget {
   const LiteIcon(this.glyph, {this.size = 20, this.color, super.key});
 
@@ -476,14 +475,15 @@ class LiteCardTabCell extends StatelessWidget {
   }
 }
 
-/// Bridges an overscroll at an inner pager edge to the enclosing top-level
-/// navigator. The tab strip and page heading never move with this gesture.
+// [gesture] 内层分页越界后，按阈值和位移将手势交给外层导航。
 class LiteEdgeSwipeBridge extends StatefulWidget {
   const LiteEdgeSwipeBridge({
     required this.child,
     this.onPrevious,
     this.onNext,
     this.threshold = 42,
+    this.consume = false,
+    this.pointerHandoff = false,
     super.key,
   });
 
@@ -491,6 +491,8 @@ class LiteEdgeSwipeBridge extends StatefulWidget {
   final VoidCallback? onPrevious;
   final VoidCallback? onNext;
   final double threshold;
+  final bool consume;
+  final bool pointerHandoff;
 
   @override
   State<LiteEdgeSwipeBridge> createState() => _LiteEdgeSwipeBridgeState();
@@ -499,6 +501,8 @@ class LiteEdgeSwipeBridge extends StatefulWidget {
 class _LiteEdgeSwipeBridgeState extends State<LiteEdgeSwipeBridge> {
   double _distance = 0;
   int _direction = 0;
+  Offset? _pointerStart;
+  bool _handoffCalled = false;
 
   bool _notification(ScrollNotification notification) {
     final Axis axis = switch (notification.metrics.axisDirection) {
@@ -537,7 +541,7 @@ class _LiteEdgeSwipeBridgeState extends State<LiteEdgeSwipeBridge> {
         _distance += delta;
       }
     } else if (notification is ScrollEndNotification) {
-      final bool crossed = _distance >= widget.threshold;
+      final bool crossed = !_handoffCalled && _distance >= widget.threshold;
       final int direction = _direction;
       _distance = 0;
       _direction = 0;
@@ -549,14 +553,43 @@ class _LiteEdgeSwipeBridgeState extends State<LiteEdgeSwipeBridge> {
         }
       }
     }
-    return false;
+    return widget.consume;
+  }
+
+  void _handoff(Offset delta) {
+    if (_handoffCalled ||
+        delta.dx.abs() < widget.threshold ||
+        delta.dy.abs() > delta.dx.abs()) {
+      return;
+    }
+    final VoidCallback? action = delta.dx < 0
+        ? widget.onNext
+        : widget.onPrevious;
+    if (action == null) return;
+    _handoffCalled = true;
+    action();
   }
 
   @override
   Widget build(BuildContext context) =>
       NotificationListener<ScrollNotification>(
         onNotification: _notification,
-        child: widget.child,
+        child: Listener(
+          onPointerDown: (PointerDownEvent event) {
+            _pointerStart = widget.pointerHandoff ? event.position : null;
+            _handoffCalled = false;
+          },
+          onPointerUp: (PointerUpEvent event) {
+            final Offset? start = _pointerStart;
+            _pointerStart = null;
+            if (start != null) _handoff(event.position - start);
+          },
+          onPointerCancel: (_) {
+            _pointerStart = null;
+            _handoffCalled = false;
+          },
+          child: widget.child,
+        ),
       );
 }
 

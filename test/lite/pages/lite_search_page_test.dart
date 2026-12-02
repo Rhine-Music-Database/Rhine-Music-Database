@@ -85,15 +85,29 @@ void main() {
         expect(fixture.opened.last, containsPair('kind', kind.id));
       }
 
-      // Search → archive's neighboring result lane, by gesture.
-      await tester.dragFrom(const Offset(80, 350), const Offset(330, 0));
+      // Result kinds are pages; the final page hands the edge to the group.
+      await tester.drag(
+        find.byKey(const ValueKey<String>('lite-search-filter-pager')),
+        const Offset(260, 0),
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(fixture.gateway.requests.last.kind, ProviderSearchKind.album);
+      fixture.gateway.requests.last.succeedAs('专辑回滑');
       await tester.pumpAndSettle();
-      expect(fixture.navigation.currentId, 'archive');
-      expect(field.hitTestable(), findsNothing);
-      expect(find.text('歌单甲').hitTestable(), findsOneWidget);
-      await tester.tap(find.text('歌单甲').hitTestable());
-      expect(fixture.opened.last, containsPair('id', 'playlist-result'));
-      expect(fixture.gateway.requests, hasLength(4));
+      await tester.drag(
+        find.byKey(const ValueKey<String>('lite-search-filter-pager')),
+        const Offset(-260, 0),
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(fixture.gateway.requests.last.kind, ProviderSearchKind.playlist);
+      fixture.gateway.requests.last.succeedAs('歌单回滑');
+      await tester.pumpAndSettle();
+      await tester.drag(
+        find.byKey(const ValueKey<String>('lite-search-filter-pager')),
+        const Offset(-260, 0),
+      );
+      await tester.pump();
+      expect(fixture.nextGroupCalls, 1);
     },
   );
 
@@ -137,6 +151,73 @@ void main() {
       expect(await fixture.history.load(), ['失败测试', '空结果', '旧关键词']);
     },
   );
+
+  testWidgets('archive result filters hand the final edge to search', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(393, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final fixture = _Fixture();
+    addTearDown(fixture.controller.dispose);
+    addTearDown(fixture.navigation.dispose);
+    fixture.controller.attachRemoteSearch(
+      fixture.gateway,
+      providerId: fixture.gateway.providerId,
+    );
+    final Future<void> query = fixture.controller.setQuery('北极星');
+    await tester.pump();
+    fixture.gateway.requests.single.succeedAs('歌曲结果');
+    await query;
+    await fixture.controller.selectLane(0);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: LiteLibraryPage(
+            controller: fixture.controller,
+            tabs: const <LiteLibraryTab>[
+              LiteLibraryTab(1, '红心歌曲'),
+              LiteLibraryTab(2, '我的歌单'),
+              LiteLibraryTab(3, '全部歌曲'),
+              LiteLibraryTab(4, '全部专辑'),
+              LiteLibraryTab(0, '搜索结果'),
+            ],
+            onOpenItem: (item) => fixture.opened.add(item.toResult()),
+            requestedLane: 0,
+            searchResults: LiteSearchResults(
+              controller: fixture.controller,
+              onOpenResult: fixture.opened.add,
+              storageId: 'archive',
+              onNext: () => fixture.navigation.go('search'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    for (final (kind, title) in <(ProviderSearchKind, String)>[
+      (ProviderSearchKind.artist, '歌手结果'),
+      (ProviderSearchKind.album, '专辑结果'),
+      (ProviderSearchKind.playlist, '歌单结果'),
+    ]) {
+      await tester.drag(
+        find.byKey(const ValueKey<String>('lite-search-filter-pager')),
+        const Offset(-260, 0),
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(fixture.gateway.requests.last.kind, kind);
+      fixture.gateway.requests.last.succeedAs(title);
+      await tester.pumpAndSettle();
+    }
+
+    await tester.drag(
+      find.byKey(const ValueKey<String>('lite-search-filter-pager')),
+      const Offset(-260, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(fixture.navigation.currentId, 'search');
+  });
 
   testWidgets('only displays the current remote query results', (tester) async {
     final fixture = await _mount(tester);
@@ -223,6 +304,7 @@ Future<_Fixture> _mount(WidgetTester tester, {String? previousQuery}) async {
                 controller: fixture.controller,
                 onOpenResult: fixture.opened.add,
                 storageId: 'archive',
+                onNext: () => fixture.navigation.go('search'),
               ),
             ),
           ),
@@ -233,6 +315,12 @@ Future<_Fixture> _mount(WidgetTester tester, {String? previousQuery}) async {
               controller: fixture.controller,
               history: fixture.history,
               onOpenResult: fixture.opened.add,
+              onPreviousGroup: () {
+                fixture.requestedLane = 0;
+                unawaited(fixture.controller.selectLane(0));
+                fixture.navigation.go('archive');
+              },
+              onNextGroup: () => fixture.nextGroupCalls++,
             ),
           ),
         ],
@@ -250,6 +338,7 @@ class _Fixture {
   final navigation = LiteNavigation('search');
   final opened = <Map<String, Object?>>[];
   int requestedLane = 1;
+  int nextGroupCalls = 0;
 }
 
 class _MemoryPort implements PreferencePort {
