@@ -1,3 +1,5 @@
+// [file] basic_art_cache.dart - 区块索引: [facade] [invalidate] [proxy] [isolate]
+// [facade]
 /// 通知栏/锁屏封面的**本地真实资源**缓存（主 isolate 门面）。
 ///
 /// 为什么需要这一层：系统媒体通知的封面必须是本地文件路径
@@ -38,9 +40,11 @@ import 'basic_art_cache_worker.dart';
 
 export 'basic_art_cache_worker.dart'
     show
+        BasicArtCacheInvalidator,
         BasicArtCacheWorker,
         BasicArtCacheWorkerCore,
         BasicArtRequestPriority,
+        basicArtRequestUrl,
         kBasicArtFailureBackoff,
         kBasicArtMaxActiveRequests,
         kBasicArtMaxEntries,
@@ -64,9 +68,9 @@ class BasicArtCache {
     this.maxEntryBytes = kBasicArtMaxEntryBytes,
     this.timeout = const Duration(seconds: 12),
     this._debugExitAfterRequests,
-  })  : // Public name `workerFactory` cannot use the private field initializer.
-        _worker = worker, // ignore: prefer_initializing_formals
-        _workerFactory = workerFactory; // ignore: prefer_initializing_formals
+  }) : // Public name `workerFactory` cannot use the private field initializer.
+       _worker = worker, // ignore: prefer_initializing_formals
+       _workerFactory = workerFactory; // ignore: prefer_initializing_formals
 
   /// 平台缓存目录的来源（Application.cacheDir）。返回 null 表示这一平台没有可写
   /// 目录，此时所有请求都如实返回 null。
@@ -156,8 +160,7 @@ class BasicArtCache {
     return tracked;
   }
 
-  static String _normalizeUrl(String url) =>
-      url.startsWith('//') ? 'https:$url' : url;
+  static String _normalizeUrl(String url) => basicArtRequestUrl(url);
 
   /// 把排队中的同 URL 请求提成 visible（相邻行预热用的 prefetch 让位给真在显示的）。
   ///
@@ -173,6 +176,22 @@ class BasicArtCache {
     }
     final BasicArtCacheWorker? worker = _startedWorker ?? _worker;
     worker?.promote(normalized);
+  }
+
+  // [invalidate] 页面刷新或解码失败时，让失败 URL 立即重新进入有界队列。
+  void invalidate(String url, {String? baseDirectory}) {
+    final String normalized = _normalizeUrl(url.trim());
+    if (_closed || normalized.isEmpty) {
+      return;
+    }
+    _raisedVisibles.remove(normalized);
+    final BasicArtCacheWorker? worker = _startedWorker ?? _worker;
+    if (worker case final BasicArtCacheInvalidator invalidator) {
+      invalidator.invalidate(
+        normalized,
+        baseDirectory: baseDirectory ?? _activeDirectory,
+      );
+    }
   }
 
   /// 读缓存文件的原始字节（`TransferableTypedData`），解码留给主 isolate。
@@ -224,8 +243,9 @@ class BasicArtCache {
     // 会调用 [promote]，但那时 `_startedWorker` 还是 null，提权消息跨不过
     // isolate 边界。这里在真正下单前消费那条提升状态，把优先级改成 visible；
     // 否则连着正被画的那张图会一路排在预取队列里。
-    final BasicArtRequestPriority effective =
-        _raisedVisibles.contains(url) ? BasicArtRequestPriority.visible : priority;
+    final BasicArtRequestPriority effective = _raisedVisibles.contains(url)
+        ? BasicArtRequestPriority.visible
+        : priority;
     try {
       return await worker.localPath(
         url,
@@ -303,8 +323,9 @@ class BasicArtCache {
         timeout: timeout,
         maxActiveRequests: kBasicArtMaxActiveRequests,
         maxQueuedRequests: kBasicArtMaxQueuedRequests,
-        debugExitAfterRequests:
-            _debugExitConsumed ? null : _debugExitAfterRequests,
+        debugExitAfterRequests: _debugExitConsumed
+            ? null
+            : _debugExitAfterRequests,
       );
     } on Object {
       // 平台不允许 spawn（某些测试/受限宿主）：退化成没有封面，但不抛。
@@ -370,17 +391,18 @@ class BasicArtCache {
   }
 }
 
-// ---------------------------------------------------------------------------
-// worker isolate 协议：主 isolate 与工人之间只传请求 ID、字符串、整数、
-// 结果/错误字段与 TransferableTypedData；绝不传 HttpClient、File、Flutter 状态。
-// ---------------------------------------------------------------------------
+// [proxy] worker isolate 协议：只传请求 ID、字符串、整数与 TransferableTypedData。
 
 /// 主 isolate 侧的长活 worker 代理。
 ///
 /// 不是 Flutter 组件，没有定时器；`close()` 之后所有未决请求都以 null 收尾。
-class BasicArtIsolateProxy implements BasicArtCacheWorker {
-  BasicArtIsolateProxy._(this._fromWorker, this._exitWatcher,
-      this._errorWatcher) {
+class BasicArtIsolateProxy
+    implements BasicArtCacheWorker, BasicArtCacheInvalidator {
+  BasicArtIsolateProxy._(
+    this._fromWorker,
+    this._exitWatcher,
+    this._errorWatcher,
+  ) {
     _fromWorker.listen(_onMessage);
     // isolate 意外死亡时不会有任何响应消息：必须靠 onExit/onError 端口把它
     // 变成"一次性结算 + 通知上层重启"，否则 pending waiters 永远挂着。
@@ -405,8 +427,11 @@ class BasicArtIsolateProxy implements BasicArtCacheWorker {
     final ReceivePort fromWorker = ReceivePort('basic_art_worker_rx');
     final ReceivePort exitWatcher = ReceivePort('basic_art_worker_exit');
     final ReceivePort errorWatcher = ReceivePort('basic_art_worker_error');
-    final BasicArtIsolateProxy proxy =
-        BasicArtIsolateProxy._(fromWorker, exitWatcher, errorWatcher);
+    final BasicArtIsolateProxy proxy = BasicArtIsolateProxy._(
+      fromWorker,
+      exitWatcher,
+      errorWatcher,
+    );
     proxy._debugExitAfterRequests = debugExitAfterRequests;
     final Isolate isolate = await Isolate.spawn(
       _basicArtCacheWorkerIsolateMain,
@@ -433,6 +458,7 @@ class BasicArtIsolateProxy implements BasicArtCacheWorker {
   }
 
   Isolate? _bootIsolate;
+
   /// 启动握手：worker 第一件事是把它自己的 SendPort 发回来。
   final Completer<SendPort> _readyPort = Completer<SendPort>();
   SendPort? _toWorkerValue;
@@ -500,6 +526,16 @@ class BasicArtIsolateProxy implements BasicArtCacheWorker {
   }
 
   @override
+  void invalidate(String url, {String? baseDirectory}) {
+    final SendPort? port = _toWorker;
+    if (_closed || port == null) {
+      return;
+    }
+    // SendPort 保序：invalidate 之后的 localPath 一定先看到失效结果。
+    port.send(<Object?>[_ArtWorkerOp.invalidate, -1, url, baseDirectory]);
+  }
+
+  @override
   Future<void> close() async {
     if (_closed) {
       return;
@@ -540,7 +576,8 @@ class BasicArtIsolateProxy implements BasicArtCacheWorker {
         waiter.complete(null);
       }
     }
-    for (final Completer<TransferableTypedData?> waiter in _bytesWaiters.values) {
+    for (final Completer<TransferableTypedData?> waiter
+        in _bytesWaiters.values) {
       if (!waiter.isCompleted) {
         waiter.complete(null);
       }
@@ -590,8 +627,9 @@ class BasicArtIsolateProxy implements BasicArtCacheWorker {
       return;
     }
     if (op == _ArtWorkerOp.bytesResult) {
-      final Completer<TransferableTypedData?>? waiter =
-          _bytesWaiters.remove(idValue);
+      final Completer<TransferableTypedData?>? waiter = _bytesWaiters.remove(
+        idValue,
+      );
       if (waiter != null && !waiter.isCompleted) {
         final Object? payload = message.length > 2 ? message[2] : null;
         waiter.complete(payload is TransferableTypedData ? payload : null);
@@ -624,7 +662,7 @@ class _ArtWorkerBoot {
   final int maxQueuedRequests;
 }
 
-/// worker isolate 的入口：建内核、收请求、回结果。只碰纯 Dart 类型。
+// [isolate] worker 入口：建内核、收请求、回结果；只碰纯 Dart 类型。
 void _basicArtCacheWorkerIsolateMain(_ArtWorkerBoot boot) {
   final BasicArtCacheWorkerCore core = BasicArtCacheWorkerCore(
     maxEntries: boot.maxEntries,
@@ -654,13 +692,22 @@ void _basicArtCacheWorkerIsolateMain(_ArtWorkerBoot boot) {
       }
       return;
     }
+    if (op == _ArtWorkerOp.invalidate) {
+      final Object? url = message[2];
+      final Object? base = message.length > 3 ? message[3] : null;
+      if (url is String) {
+        core.invalidate(url, baseDirectory: base is String ? base : null);
+      }
+      return;
+    }
     if (idValue is! int) {
       return;
     }
     if (op == _ArtWorkerOp.localPath) {
       final String url = message[2] as String;
       final String? base = message.length > 3 ? message[3] as String? : null;
-      final BasicArtRequestPriority priority = (message.length > 4 && message[4] == 1)
+      final BasicArtRequestPriority priority =
+          (message.length > 4 && message[4] == 1)
           ? BasicArtRequestPriority.visible
           : BasicArtRequestPriority.prefetch;
       final String? path = await core.localPath(
@@ -685,6 +732,7 @@ abstract final class _ArtWorkerOp {
   static const int readBytes = 2;
   static const int promote = 3;
   static const int close = 4;
+  static const int invalidate = 5;
   static const int pathResult = 11;
   static const int bytesResult = 12;
   static const int shutdown = 13;

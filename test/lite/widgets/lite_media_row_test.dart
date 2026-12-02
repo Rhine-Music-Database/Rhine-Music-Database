@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:clarity_flutter/clarity_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -80,6 +82,31 @@ void main() {
     expect(cache.urls, <String>['https://example.test/cover.jpg']);
   });
 
+  testWidgets('netease covers use the bounded thumbnail variant', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: LitePalette.light.theme(Brightness.light),
+        home: const Center(
+          child: LiteCover(
+            cover: 'https://p4.music.126.net/L2cxltzGZH5qf3W1Xn2HxA==/109951174236656026.jpg',
+            artCache: null,
+            glyph: LiteGlyph.album,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final Image image = tester.widget<Image>(find.byType(Image));
+    final ImageProvider<Object> provider = image.image;
+    final NetworkImage network =
+        (provider is ResizeImage ? provider.imageProvider : provider)
+            as NetworkImage;
+    expect(network.url, endsWith('?param=500y500'));
+  });
+
   testWidgets('data-URI covers render directly without entering the cache', (
     tester,
   ) async {
@@ -104,6 +131,77 @@ void main() {
 
     expect(cache.urls, isEmpty);
     expect(find.byType(Image), findsOneWidget);
+  });
+
+  testWidgets('failed cache lookups retry with bounded backoff', (
+    tester,
+  ) async {
+    final _FailingArtCache cache = _FailingArtCache();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: LitePalette.light.theme(Brightness.light),
+        home: Center(
+          child: LiteCover(
+            cover: 'https://example.test/retry.jpg',
+            artCache: cache,
+            glyph: LiteGlyph.album,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(cache.requests, 1);
+
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(cache.requests, 2);
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(cache.requests, 3);
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pump();
+    expect(cache.requests, 4);
+    await tester.pump(const Duration(seconds: 20));
+    expect(cache.requests, 4, reason: '重试必须有上界');
+  });
+
+  testWidgets('pull refresh requeues failed covers', (tester) async {
+    final _FailingArtCache cache = _FailingArtCache();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: LitePalette.light.theme(Brightness.light),
+        home: Scaffold(
+          body: LitePullToRefresh(
+            name: 'cover-refresh',
+            onRefresh: () async {},
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              children: <Widget>[
+                Center(
+                  child: LiteCover(
+                    cover: 'https://example.test/refresh.jpg',
+                    artCache: cache,
+                    glyph: LiteGlyph.album,
+                  ),
+                ),
+                const SizedBox(height: 300),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(cache.requests, 1);
+
+    final RefreshIndicatorState indicator = tester.state<RefreshIndicatorState>(
+      find.byType(RefreshIndicator),
+    );
+    unawaited(indicator.show());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    expect(cache.requests, 2);
   });
 }
 

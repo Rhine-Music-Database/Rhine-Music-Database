@@ -1,3 +1,5 @@
+// [file] basic_art_cache_worker.dart - 区块索引: [worker-api] [core] [schedule] [fetch] [prune]
+// [worker-api]
 /// 封面 I/O 的**后台工人内核**与协议。
 ///
 /// 为什么要把磁盘/网络搬出 UI isolate：滚动时每一帧都在 `imageFor` 里问封面，
@@ -42,6 +44,33 @@ const String kBasicArtUserAgent = 'RhineMusicDatabase/1.0 (Android)';
 /// 请求优先级：正在显示（`visible`）优先于为下一行提前预热（`prefetch`）。
 enum BasicArtRequestPriority { visible, prefetch }
 
+/// 统一封面请求 URL：协议相对地址补 HTTPS，网易云原图改请求 500x500 变体。
+///
+/// 网易云部分原图有 8–14 MiB，超过 [kBasicArtMaxEntryBytes]；同一 CDN 的
+/// `param=500y500` 变体通常只有数百 KiB，既保留详情页清晰度，也不放宽缓存上限。
+String basicArtRequestUrl(String url) {
+  final String trimmed = url.trim();
+  final String normalized = trimmed.startsWith('//')
+      ? 'https:$trimmed'
+      : trimmed;
+  final Uri? uri = Uri.tryParse(normalized);
+  if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+    return normalized;
+  }
+  final String host = uri.host.toLowerCase();
+  if (host != 'music.126.net' && !host.endsWith('.music.126.net')) {
+    return normalized;
+  }
+  return uri
+      .replace(
+        queryParameters: <String, String>{
+          ...uri.queryParameters,
+          'param': '500y500',
+        },
+      )
+      .toString();
+}
+
 /// 封面 I/O 工人的窄接口。
 ///
 /// 生产实现是一个长期存活的 worker isolate；测试可以直接注入
@@ -66,10 +95,18 @@ abstract interface class BasicArtCacheWorker {
   Future<void> close();
 }
 
+// [invalidate] 独立接口让既有 worker 替身无需新增成员。
+abstract interface class BasicArtCacheInvalidator {
+  /// 清除失败退避并删除该 URL 的本地缓存；下一次请求会重新入队。
+  void invalidate(String url, {String? baseDirectory});
+}
+
+// [core]
 /// 封面 I/O 内核：调度 + HTTP 抓取 + 原子落盘 + 有界淘汰 + 读字节。
 ///
 /// 它不含任何 isolate 通信；worker isolate 的入口只是把它包一层收发循环。
-class BasicArtCacheWorkerCore implements BasicArtCacheWorker {
+class BasicArtCacheWorkerCore
+    implements BasicArtCacheWorker, BasicArtCacheInvalidator {
   BasicArtCacheWorkerCore({
     this.client,
     this.maxActiveRequests = kBasicArtMaxActiveRequests,
@@ -120,7 +157,7 @@ class BasicArtCacheWorkerCore implements BasicArtCacheWorker {
     required String? baseDirectory,
     required BasicArtRequestPriority priority,
   }) {
-    final String normalized = _normalizeUrl(url.trim());
+    final String normalized = basicArtRequestUrl(url);
     if (_closed || normalized.isEmpty) {
       return Future<String?>.value(null);
     }
@@ -173,10 +210,41 @@ class BasicArtCacheWorkerCore implements BasicArtCacheWorker {
     return request.completer.future;
   }
 
+  @override
+  void invalidate(String url, {String? baseDirectory}) {
+    final String normalized = basicArtRequestUrl(url);
+    if (_closed || normalized.isEmpty) {
+      return;
+    }
+    final String key = _keyOf(normalized);
+    _failedUntil.remove(key);
+    final String? base = _usableBase(baseDirectory);
+    if (base == null) {
+      return;
+    }
+    final String? dir = _ensureDirectory(base);
+    if (dir == null) {
+      return;
+    }
+    for (final String path in <String>[
+      _pathOf(dir, key),
+      '${_pathOf(dir, key)}.part',
+    ]) {
+      try {
+        final File file = File(path);
+        if (file.existsSync()) {
+          file.deleteSync();
+        }
+      } on FileSystemException {
+        // 删除失败时仍清掉退避；下一次请求会再次尝试。
+      }
+    }
+  }
+
   /// 排队中的同 URL 提权；在飞或不存在时无操作。
   @override
   void promote(String url) {
-    final String normalized = _normalizeUrl(url.trim());
+    final String normalized = basicArtRequestUrl(url);
     if (_closed || normalized.isEmpty) {
       return;
     }
@@ -236,7 +304,7 @@ class BasicArtCacheWorkerCore implements BasicArtCacheWorker {
     _ownClient = null;
   }
 
-  // ------------------------------------------------------------- scheduling
+  // [schedule] 有界调度与优先级
 
   /// 新请求进队或在容量允许时立即执行。
   void _admit(_ArtRequest request) {
@@ -393,7 +461,7 @@ class BasicArtCacheWorkerCore implements BasicArtCacheWorker {
     }
   }
 
-  // ------------------------------------------------------------- filesystem
+  // [fetch] HTTP 抓取、原子落盘与缓存淘汰
 
   /// 主 isolate 送来的平台目录：必须已解析且非空，否则这台平台没有可写缓存。
   static String? _usableBase(String? baseDirectory) {
@@ -451,14 +519,17 @@ class BasicArtCacheWorkerCore implements BasicArtCacheWorker {
     try {
       final HttpClient http = client ?? (_ownClient ??= HttpClient());
       http.connectionTimeout = timeout;
-      final HttpClientRequest request =
-          await http.getUrl(Uri.parse(url)).timeout(timeout);
+      final HttpClientRequest request = await http
+          .getUrl(Uri.parse(url))
+          .timeout(timeout);
       request.headers.set(HttpHeaders.acceptHeader, 'image/*');
       // 网易云 CDN 对 `Dart/x.y (dart:io)` 这个默认 UA 直接回 403
       // （实测同一张图带默认 UA 是 403/146 字节，换成任意自定义 UA 就是 200），
       // 而 Dart 的 HttpClient 默认就带它 ⇒ 必须显式覆盖，否则封面全被拒。
       request.headers.set(HttpHeaders.userAgentHeader, kBasicArtUserAgent);
-      final HttpClientResponse response = await request.close().timeout(timeout);
+      final HttpClientResponse response = await request.close().timeout(
+        timeout,
+      );
       if (response.statusCode != HttpStatus.ok) {
         // 失败状态不需要响应体：取消订阅立刻释放连接与 active 槽。
         // 旧实现 `await response.drain()` 会一直等响应体读完——半开/慢速 CDN
@@ -504,8 +575,10 @@ class BasicArtCacheWorkerCore implements BasicArtCacheWorker {
   /// 立刻放弃一个不需要的响应体：取消订阅即关闭连接（不等待 EOF）。
   static Future<void> _discard(HttpClientResponse response) async {
     try {
-      final StreamSubscription<List<int>> subscription =
-          response.listen(null, onError: (Object _) {});
+      final StreamSubscription<List<int>> subscription = response.listen(
+        null,
+        onError: (Object _) {},
+      );
       await subscription.cancel();
     } on Object {
       // 连接可能已经断了：放弃响应体本来就没有可失败的结论。
@@ -573,7 +646,8 @@ class BasicArtCacheWorkerCore implements BasicArtCacheWorker {
     return done.future;
   }
 
-  /// 按最后使用时间淘汰：条目数超限或总量超限时从最旧的开始删。
+  // [prune] 按最后使用时间淘汰：条目数或总量超限时从最旧开始删。
+  /// [keep] 是刚写入的那条，任何情况下都不删。
   /// [keep] 是刚写入的那条，任何情况下都不删。
   void _prune(String dirPath, {String? keep}) {
     final List<FileSystemEntity> entries;
@@ -648,15 +722,14 @@ class BasicArtCacheWorkerCore implements BasicArtCacheWorker {
 
   String _pathOf(String dir, String key) => _join(dir, '$key.img');
 
-
   static String _join(String base, String leaf) {
     if (base.isEmpty) {
       return leaf;
     }
     final String trimmed =
         base.endsWith(Platform.pathSeparator) || base.endsWith('/')
-            ? base.substring(0, base.length - 1)
-            : base;
+        ? base.substring(0, base.length - 1)
+        : base;
     return '$trimmed${Platform.pathSeparator}$leaf';
   }
 
@@ -672,9 +745,6 @@ class BasicArtCacheWorkerCore implements BasicArtCacheWorker {
     final String hex = hash.toRadixString(16);
     return 'art-${hex.padLeft(16, '0')}';
   }
-
-  static String _normalizeUrl(String url) =>
-      url.startsWith('//') ? 'https:$url' : url;
 }
 
 /// 一个 URL 的请求记录：排队、在飞、完成都共用同一个 Completer。

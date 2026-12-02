@@ -817,6 +817,25 @@ class LiteSettingRow extends StatelessWidget {
   }
 }
 
+// [refresh] 页面刷新代次；LiteCover 监听它，刷新后重新入队失败封面。
+class LiteCoverRefreshScope extends InheritedWidget {
+  const LiteCoverRefreshScope({
+    required this.revision,
+    required super.child,
+    super.key,
+  });
+
+  final ValueListenable<int> revision;
+
+  static ValueListenable<int>? revisionOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<LiteCoverRefreshScope>()
+      ?.revision;
+
+  @override
+  bool updateShouldNotify(LiteCoverRefreshScope oldWidget) =>
+      !identical(revision, oldWidget.revision);
+}
+
 // [refresh] 统一下拉重载；调试模式记录整次请求耗时。
 class LitePullToRefresh extends StatelessWidget {
   const LitePullToRefresh({

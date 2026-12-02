@@ -1,3 +1,5 @@
+// [file] lite_media_row.dart - 区块索引: [row] [cover] [result]
+import 'dart:async';
 import 'dart:io';
 
 import 'package:clarity_flutter/clarity_flutter.dart';
@@ -99,7 +101,7 @@ String liteItemSubtitle(BasicListItem item) => switch (item.kind) {
   _ => item.artist,
 };
 
-// [cover] 共享投影不含歌单封面；按 lane 从同一状态恢复真实 cover。
+// [cover-map] 共享投影不含歌单封面；按 lane 从同一状态恢复真实 cover。
 String liteItemCover(BasicViewState state, BasicListItem item) {
   if (item.cover.trim().isNotEmpty) return item.cover;
   if (item.kind != 'playlist' || item.index < 0) return '';
@@ -134,6 +136,7 @@ extension BasicListItemResult on BasicListItem {
   };
 }
 
+// [cover] 缓存封面、有限重试、下拉刷新后重新入队。
 class LiteCover extends StatefulWidget {
   const LiteCover({
     required this.cover,
@@ -153,10 +156,22 @@ class LiteCover extends StatefulWidget {
 }
 
 class _CoverState extends State<LiteCover> {
+  static const int _maxRetries = 3;
+  static const List<Duration> _retryDelays = <Duration>[
+    Duration(seconds: 1),
+    Duration(seconds: 3),
+    Duration(seconds: 8),
+  ];
+
   Future<String?>? _path;
   ValueListenable<bool>? _gate;
+  ValueListenable<int>? _refresh;
+  Timer? _retryTimer;
   bool _gateReady = true;
   bool _started = false;
+  bool _loading = false;
+  bool _retryPending = false;
+  int _attempt = 0;
 
   @override
   void didChangeDependencies() {
@@ -167,6 +182,14 @@ class _CoverState extends State<LiteCover> {
       _gate = next;
       _gate?.addListener(_gateChanged);
     }
+    final ValueListenable<int>? nextRefresh = LiteCoverRefreshScope.revisionOf(
+      context,
+    );
+    if (!identical(nextRefresh, _refresh)) {
+      _refresh?.removeListener(_refreshChanged);
+      _refresh = nextRefresh;
+      _refresh?.addListener(_refreshChanged);
+    }
     _gateReady = _gate?.value ?? true;
     _maybeLoad();
   }
@@ -176,7 +199,12 @@ class _CoverState extends State<LiteCover> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.cover != widget.cover ||
         oldWidget.artCache != widget.artCache) {
+      _retryTimer?.cancel();
+      _retryTimer = null;
+      _retryPending = false;
+      _attempt = 0;
       _started = false;
+      _loading = false;
       _path = null;
       _maybeLoad();
     }
@@ -190,25 +218,86 @@ class _CoverState extends State<LiteCover> {
     if (mounted) setState(() {});
   }
 
+  void _refreshChanged() {
+    if (!mounted) return;
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _retryPending = false;
+    _attempt = 0;
+    _started = false;
+    _loading = false;
+    _path = null;
+    _maybeLoad();
+    setState(() {});
+  }
+
   void _maybeLoad() {
-    if (!_gateReady || _started) return;
+    if (!_gateReady || _started || _loading) return;
     _started = true;
-    if (kDebugMode) {
-      LitePerfMonitor.count(
-        _isDataCover(widget.cover.trim()) ? 'cover_data_uri' : 'cover_cache',
-      );
-    }
     final String cover = widget.cover.trim();
-    _path = cover.isEmpty || _isDirectCover(cover) || widget.artCache == null
-        ? Future<String?>.value()
-        : widget.artCache!.localPath(_remoteUrl(cover));
+    if (cover.isEmpty || _isDirectCover(cover) || widget.artCache == null) {
+      _path = Future<String?>.value();
+      return;
+    }
+    if (kDebugMode) {
+      LitePerfMonitor.count('cover_cache');
+    }
+    _loading = true;
+    final Future<String?> path = widget.artCache!.localPath(_remoteUrl(cover));
+    _path = path;
+    path.then(
+      (String? value) {
+        if (!mounted) return;
+        _loading = false;
+        if (value == null || value.isEmpty) {
+          _scheduleRetry(invalidate: true);
+        } else {
+          setState(() {});
+        }
+      },
+      onError: (Object _, StackTrace _) {
+        if (!mounted) return;
+        _loading = false;
+        _scheduleRetry(invalidate: true);
+      },
+    );
+  }
+
+  void _scheduleRetry({required bool invalidate}) {
+    if (!mounted ||
+        _retryPending ||
+        _retryTimer != null ||
+        _attempt >= _maxRetries) {
+      return;
+    }
+    _retryPending = true;
+    final Duration delay = _retryDelays[_attempt++];
+    _retryTimer = Timer(delay, () {
+      _retryTimer = null;
+      _retryPending = false;
+      if (!mounted) return;
+      if (invalidate) widget.artCache?.invalidate(widget.cover);
+      _started = false;
+      _path = null;
+      _maybeLoad();
+      if (mounted) setState(() {});
+    });
+    if (kDebugMode) LitePerfMonitor.count('cover_retry');
+  }
+
+  void _imageFailed() {
+    if (_retryPending || _retryTimer != null) return;
+    _retryPending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _retryPending = false;
+      if (mounted) _scheduleRetry(invalidate: true);
+    });
   }
 
   static bool _isDataCover(String cover) =>
       cover.startsWith('data:image') || cover.startsWith('[image omitted]');
 
-  static String _remoteUrl(String cover) =>
-      cover.startsWith('//') ? 'https:$cover' : cover;
+  static String _remoteUrl(String cover) => basicArtRequestUrl(cover);
 
   static bool _isDirectCover(String cover) {
     if (_isDataCover(cover)) return true;
@@ -234,7 +323,10 @@ class _CoverState extends State<LiteCover> {
           gaplessPlayback: true,
           cacheWidth: cacheWidth,
           filterQuality: quality,
-          errorBuilder: (context, error, stack) => placeholder,
+          errorBuilder: (context, error, stack) {
+            _imageFailed();
+            return placeholder;
+          },
         );
       } on FormatException {
         return placeholder;
@@ -248,7 +340,10 @@ class _CoverState extends State<LiteCover> {
         gaplessPlayback: true,
         cacheWidth: cacheWidth,
         filterQuality: quality,
-        errorBuilder: (context, error, stack) => placeholder,
+        errorBuilder: (context, error, stack) {
+          _imageFailed();
+          return placeholder;
+        },
       );
     }
     if (!cover.startsWith('//') &&
@@ -260,7 +355,10 @@ class _CoverState extends State<LiteCover> {
         gaplessPlayback: true,
         cacheWidth: cacheWidth,
         filterQuality: quality,
-        errorBuilder: (context, error, stack) => placeholder,
+        errorBuilder: (context, error, stack) {
+          _imageFailed();
+          return placeholder;
+        },
       );
     }
     return null;
@@ -313,7 +411,10 @@ class _CoverState extends State<LiteCover> {
                       (widget.dimension *
                               MediaQuery.devicePixelRatioOf(context))
                           .ceil(),
-                  errorBuilder: (context, error, stack) => placeholder,
+                  errorBuilder: (context, error, stack) {
+                    _imageFailed();
+                    return placeholder;
+                  },
                 );
               }
               if (snapshot.connectionState != ConnectionState.done) {
@@ -333,7 +434,9 @@ class _CoverState extends State<LiteCover> {
 
   @override
   void dispose() {
+    _retryTimer?.cancel();
     _gate?.removeListener(_gateChanged);
+    _refresh?.removeListener(_refreshChanged);
     super.dispose();
   }
 
