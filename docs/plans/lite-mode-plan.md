@@ -514,3 +514,53 @@ lib/core/theme/                                              # 经 token 对照�
 - `[lite.perf]` 汇总增加当前图像缓存字节、容量、图像数量，便于后续真机热重载直接对比。
 
 完整 Lite 回归 40/40 通过，`dart analyze lib/lite test/lite`、Dart 格式、ESLint 和 `git diff --check` 通过。设备侧原始 trace 保存在 `/tmp/rhine-lite-multiaction.perfetto-trace`；由于官方 `trace_processor_shell` 下载连接超时，本轮不能给出合法的 SQL 帧级归因。
+
+### 2026-12-02 性能埋点监控复核与发现页优化
+
+| 状态 | 任务 | 结果 |
+| --- | --- | --- |
+| 完成 | Flutter-only 调试入口 | `scripts/build-flutter-android.cjs` 新增 `--flutter-only`：复用已校验的 Qt staging，只重打 Dart/Android 层；正式构建默认仍完整准备资源、编译 Qt、跑 `androiddeployqt`。 |
+| 完成 | 可分解的性能汇总 | Debug `[lite.perf] summary` 增加 build/raster p50/p95；耗时项由只报最大值改为 `名称=最大ms/次数`，避免把偶发慢请求误读为持续开销。 |
+| 完成 | 发现页切换收窄 | 发现标签切换只通知标签条和边缘手势层；稳定的 `PageView` child 不再随高亮重建。回归测试确认列表 `ScrollableState` 和 `PageView` widget 均复用。插件网关合并相同 tab、游标和筛选的并发发现请求，响应结束即释放，失败后仍可重试。 |
+| 完成 | 真实设备采样 | OPPO OPD2511 / Android 16 / API 36 / 120 Hz，debug APK，执行 4 次底栏切换、纵滚回滑、横滑往返、发现与资料库往返；以 `[lite.perf]` 和 26.6 MB Perfetto trace 取证。 |
+| 完成 | 热重载与热重启 | 通过 `adb forward` + 显式 VM Service URL + `--no-dds` 接入；热重载 1.3 s 成功。热重启初次失败是 attach 默认入口 `lib/main.dart` 不匹配，改用 `-t lib/android_entrypoints.dart` 后 3.4–5.1 s 成功。Flutter-only 重打包仅用于验证安装包，不是热重载失败后的自动回退。 |
+| 完成 | 封面链路收束 | 有 `BasicArtCache` 时，缓存 miss/失败不再回落到无界的 `Image.network`；封面 worker 对同一失败 URL 增加 30 s 退避。测试确认被挤出队列的预取仍可重新排队。 |
+| 环境边界 | Flutter SDK / Gradle | 原 Flutter SDK、`~/.gradle`、`~/.pub-cache` 为只读；使用工作区内临时可写 SDK/Gradle/Pub 缓存完成构建。Maven 首次 TLS 握手失败后由 Flutter 自动重试成功，不作为应用结论。 |
+
+设备埋点分为操作期和空闲期读取，操作窗口如下（同一台设备、同一竖屏流程，单次运行，不把短窗口绝对 p95 当稳定 SLA）：
+
+| 窗口 | 帧数 | >16.7 ms | p50 ms | p95 ms | 主要计数 |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 新包冷启首 5 s | 11 | 7 | 51.5 | 204.1 | `library_page_build=7`, `player_bar_build=8` |
+| 启动后稳定窗口 | 273 | 27 | 3.6 | 27.0 | `cover_network_fallback=55` |
+| 操作前基线：底栏四切 | 241 | 20 | 4.9 | 50.0 | `discover_load=514ms` |
+| 操作前基线：横滑/纵滚 | 505 | 4 | 4.5 | 8.6 | `cover_cache=24` |
+| 优化后：底栏四切（中间轮） | 169 | 12 | 4.5 | 35.2 | `discover_load=551ms/2`, `nav_change=4` |
+| 优化后：横滑/纵滚 | 382 | 21 | 4.9 | 17.6 | `cover_cache=31` |
+| 优化后：回退与稳定 | 191 | 4 | 4.4 | 11.5 | `discover_page_build=2` |
+| 最终探针：操作窗口 | 126 | 12 | 4.4 | 84.8 | `discover_load=489ms/2`; build95=26.0 ms, raster95=4.6 ms |
+| 最终探针：横滑/纵滚 | 421 | 9 | 4.4 | 12.8 | build95=6.1 ms, raster95=2.9 ms |
+| 最终探针：回退稳定 | 215 | 6 | 4.4 | 10.1 | build95=2.9 ms, raster95=2.9 ms |
+| 最终 APK 冷启首 5 s | 9 | 7 | 102.8 | 369.9 | `library_page_build=8`, `player_bar_build=9`; build95=222.0 ms, raster95=105.7 ms |
+| 最终 APK 稳定窗口 | 258 | 27 | 5.5 | 37.6 | 仅 `library_page_build` / `player_bar_build` 更新；build95=32.0 ms |
+| 最终 APK 首次发现 | 142 | 17 | 5.9 | 53.7 | `discover_page_build=5`, `cover_cache=85`; `discover_load=460ms/6` |
+| 最终 APK 往返稳定 R1 | 359 | 7 | 4.7 | 12.0 | `cover_network_fallback` 未出现；build95=7.9 ms |
+| 最终 APK 往返稳定 R2 | 374 | 4 | 4.5 | 11.4 | `discover_load` 未新增；build95=6.6 ms |
+| 最终 APK 往返稳定 R3 | 332 | 7 | 4.4 | 10.3 | `discover_load` 未新增；build95=6.3 ms |
+
+结论边界：
+
+- 帧率不是全程 120 fps 目标；首屏与切页窗口仍受 debug JIT、网络封面和发现接口冷加载影响，不能把单次 p95 下降写成稳定收益。
+- 发现页优化的可验证收益是结构性的：切标签时 `discover_page_build` 从 20 降到 5，相同发现请求并发进入只走一次桥；稳定三轮没有再产生 `discover_load`。首次进入仍需约 0.46 s 完成六个可见标签的插件请求，这是冷加载延迟，不应写成 Flutter 布局收益。
+- 最终分项探针把操作窗口的 build95（26.0 ms）与 raster95（4.6 ms）分开，说明首次进入的 UI 构建尖峰比持续 raster 更值得先查；但短窗口 p95 受偶发 300 ms 构建帧放大，需要后续多轮或 release/profile 复核。
+- Perfetto 线程归因显示滑动期 `1.raster` 的 `eglSwapBuffers` / `queueBuffer`（495 次，CPU 约 430.9 / 342.9 ms）；`RenderThread` 同类提交合计约 1176.8 ms，主线程 `View#onTouchEvent` 241 次约 38.2 ms。trace 的 789 次 `Choreographer#doFrame` 平均 3.33 ms、最大 47.14 ms；同 trace 有 2 次后台 full GC，合计 372.4 ms。GC 只是待查线索，不能归为滑动根因。
+- `gfxinfo` 对 Flutter SurfaceView 仍返回 0 帧，帧级结论以 `[lite.perf]` 的 `FrameTiming` 为准；`dumpsys meminfo` 后测约 608 MB PSS、native heap 约 99 MB，native 内存仍是后续独立调查项。
+
+新增优化建议（按证据排序）：
+
+1. 已加入同 tab in-flight 去重与页面保活；下一步为发现页响应增加短时内存缓存，目标是跨“页面被逐出”后复用响应，同时保留刷新手势强制重取。
+2. 已移除有缓存时的无界 `Image.network` 回落，并给失败封面加 worker 退避；下一步对当前可见行优先解码做 A/B，不能靠新增 isolate 掩盖主 isolate 的图片解码成本。
+3. 滑动期 GPU 提交仍是应用可控制的剩余大头。Impeller 当前因 Adreno 丢设备问题关闭，不得直接切换；先在隔离实验分支做 Vulkan/Impeller 设备稳定性与帧时间 A/B，未通过 30 分钟压力与崩溃阈值就不上线。
+4. 对 native heap 做 30 分钟循环与 heapprofd 复核；当前最终包约 630 MB PSS、98.9 MB native heap，只代表一次稳定态，不足以证明泄漏。
+
+中间轮 APK：`build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk`，SHA-256 `ba4942e9d43e1e44d713e4a6d2ae03307637ebdd2061aca2261b133fe8aa3c8c`；原始 trace `/tmp/rhine-perf-run/rhine-lite-monitor.pftrace`，SHA-256 `60aae182f4ff75f9fd4470131f1c5332bbda38c231dafb6d080e6e6f2f480bdd`。最终探针 APK 为 `5984799d263a26859840e1c62820cc51cb8e1a50878b96d9c809d8f3c1bb50b0`，设备日志 `/tmp/rhine-perf-run/final-flow-2.logcat`。最终提交工作树 APK 为 `241ad634809aabe0a98005c5a2b7b26f70e66dee9158014fddf1b47e8f76b370`；以上均仅 `arm64-v8a`、versionCode `799825`。
