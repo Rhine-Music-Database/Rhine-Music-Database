@@ -229,10 +229,20 @@ class _LiteDiscoverPageState extends State<LiteDiscoverPage> {
         ValueListenableBuilder<String>(
           valueListenable: _selected,
           builder: (BuildContext context, String selected, Widget? child) =>
-              _DiscoverTabs(
-                tabs: widget.tabs,
-                selected: selected,
-                onSelect: _select,
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onHorizontalDragStart: (_) {},
+                onHorizontalDragUpdate: (_) {},
+                child: LiteSegmentedTabs(
+                  key: const ValueKey<String>('lite-discover-tabs'),
+                  items: <LiteTabItem>[
+                    for (final MapEntry<String, String> entry
+                        in widget.tabs.entries)
+                      LiteTabItem(entry.value, entry.key),
+                  ],
+                  selected: selected,
+                  onSelected: (Object value) => _select(value as String),
+                ),
               ),
         ),
         Expanded(
@@ -283,194 +293,7 @@ class _KeepAliveDiscoveryState extends State<_KeepAliveDiscovery>
   }
 }
 
-class _DiscoverTabs extends StatefulWidget {
-  const _DiscoverTabs({
-    required this.tabs,
-    required this.selected,
-    required this.onSelect,
-  });
-
-  final Map<String, String> tabs;
-  final String selected;
-  final ValueChanged<String> onSelect;
-
-  @override
-  State<_DiscoverTabs> createState() => _DiscoverTabsState();
-}
-
-class _DiscoverTabsState extends State<_DiscoverTabs> {
-  final ScrollController _controller = ScrollController(
-    keepScrollOffset: false,
-  );
-  final GlobalKey _selection = GlobalKey();
-  bool _fadeLeft = false;
-  bool _fadeRight = false;
-  bool _queued = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller.addListener(_queueFades);
-    _scheduleReveal();
-  }
-
-  @override
-  void didUpdateWidget(covariant _DiscoverTabs oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.selected != widget.selected) _scheduleReveal();
-  }
-
-  void _scheduleReveal() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final BuildContext? selected = _selection.currentContext;
-      if (selected != null && _controller.hasClients) {
-        // [tabs] 只滚标签条；ensureVisible 会误滚外层 PageView。
-        final RenderObject? render = selected.findRenderObject();
-        if (render != null) {
-          unawaited(_controller.position.ensureVisible(render, alignment: .5));
-        }
-      }
-      _queueFades();
-    });
-  }
-
-  void _queueFades() {
-    if (_queued || !mounted) return;
-    _queued = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _queued = false;
-      if (!mounted || !_controller.hasClients) return;
-      final ScrollPosition position = _controller.position;
-      if (!position.hasContentDimensions) return;
-      final bool left = position.extentBefore > .5;
-      final bool right = position.extentAfter > .5;
-      if (left == _fadeLeft && right == _fadeRight) return;
-      setState(() {
-        _fadeLeft = left;
-        _fadeRight = right;
-      });
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final LitePalette palette = LitePalette.of(context);
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final bool compact = widget.tabs.length <= 4;
-        if (compact) {
-          return SizedBox(
-            height: 43,
-            child: Row(
-              key: const ValueKey<String>('lite-discover-tabs'),
-              children: <Widget>[
-                for (final MapEntry<String, String> entry
-                    in widget.tabs.entries)
-                  Expanded(
-                    child: _tab(
-                      entry,
-                      selected: entry.key == widget.selected,
-                      drawLeftBorder: entry.key != widget.tabs.keys.first,
-                    ),
-                  ),
-              ],
-            ),
-          );
-        }
-        return Stack(
-          children: <Widget>[
-            NotificationListener<ScrollMetricsNotification>(
-              onNotification: (_) {
-                _queueFades();
-                return false;
-              },
-              child: SingleChildScrollView(
-                key: const ValueKey<String>('lite-discover-tabs'),
-                controller: _controller,
-                scrollDirection: Axis.horizontal,
-                // [tabs] 标签区域独占横拖，不把边界手势传给内容页。
-                physics: const AlwaysScrollableScrollPhysics(
-                  parent: ClampingScrollPhysics(),
-                ),
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minWidth: constraints.maxWidth),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 18),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: <Widget>[
-                        for (final MapEntry<String, String> entry
-                            in widget.tabs.entries)
-                          _tab(
-                            entry,
-                            selected: entry.key == widget.selected,
-                            drawLeftBorder: entry.key != widget.tabs.keys.first,
-                            scrollKey: entry.key == widget.selected
-                                ? _selection
-                                : null,
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            if (_fadeLeft) _fade(palette.paper, left: true),
-            if (_fadeRight) _fade(palette.paper, left: false),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _tab(
-    MapEntry<String, String> entry, {
-    required bool selected,
-    required bool drawLeftBorder,
-    Key? scrollKey,
-  }) => SizedBox(
-    key: scrollKey,
-    height: 43,
-    child: LiteCardTabCell(
-      label: entry.value,
-      selected: selected,
-      onTap: () => widget.onSelect(entry.key),
-      drawLeftBorder: drawLeftBorder,
-    ),
-  );
-
-  Widget _fade(Color paper, {required bool left}) => Positioned(
-    top: 0,
-    bottom: 0,
-    left: left ? 0 : null,
-    right: left ? null : 0,
-    width: 18,
-    child: IgnorePointer(
-      key: ValueKey<String>(
-        left ? 'lite-discover-left' : 'lite-discover-right',
-      ),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: left ? Alignment.centerLeft : Alignment.centerRight,
-            end: left ? Alignment.centerRight : Alignment.centerLeft,
-            colors: <Color>[paper, paper.withValues(alpha: 0)],
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
+// [history] 本地播放历史。
 class _DiscoveryHistory extends StatelessWidget {
   const _DiscoveryHistory({
     required this.history,

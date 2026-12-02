@@ -28,65 +28,49 @@ void main() {
     expect(gateway.requests, isEmpty);
   });
 
-  testWidgets(
-    'tab strip owns drag at both edges and leaves edge labels clear',
-    (tester) async {
-      final LiteNavigation navigation = LiteNavigation('discover');
-      final ProviderDescriptor descriptor = _descriptor(<String, String>{
-        'top': '榜单',
-        'new': '最近上架的歌曲',
-        'playlist': '推荐给你的歌单',
-        'artists': '收藏歌手',
-        'history': '最近播放历史',
-      });
-      final _DiscoveryGateway gateway = _DiscoveryGateway(descriptor);
-      await _pump(tester, descriptor, navigation, gateway: gateway);
+  testWidgets('discover tabs reuse the library segmented strip', (
+    tester,
+  ) async {
+    final LiteNavigation navigation = LiteNavigation('discover');
+    final ProviderDescriptor descriptor = _descriptor(<String, String>{
+      'top': '榜单',
+      'new': '最近上架的歌曲',
+      'playlist': '推荐给你的歌单',
+      'artists': '收藏歌手',
+      'history': '最近播放历史',
+    });
+    final _DiscoveryGateway gateway = _DiscoveryGateway(descriptor);
+    await _pump(tester, descriptor, navigation, gateway: gateway);
 
-      final Finder tabs = find.byKey(_tabsKey);
-      final Finder left = find.byKey(
-        const ValueKey<String>('lite-discover-left'),
-      );
-      final Finder right = find.byKey(
-        const ValueKey<String>('lite-discover-right'),
-      );
-      final Rect strip = tester.getRect(tabs);
-      expect(left, findsNothing);
-      expect(right, findsOneWidget);
-      expect(
-        tester.getTopLeft(find.text('榜单')).dx,
-        greaterThan(strip.left + 18),
-      );
-      expect(
-        tester.getSize(find.text('榜单')).height,
-        tester.getSize(find.text('推荐给你的歌单')).height,
-      );
+    final Finder tabs = find.byKey(_tabsKey);
+    final Rect strip = tester.getRect(tabs);
+    expect(find.byType(LiteSegmentedTabs), findsOneWidget);
+    expect(find.byType(LiteCardTabCell), findsNWidgets(5));
+    expect(find.byType(SingleChildScrollView), findsNothing);
+    expect(tester.getTopLeft(find.text('榜单')).dx, greaterThan(strip.left));
 
-      await tester.drag(tabs, const Offset(200, 0));
-      await tester.pumpAndSettle();
-      expect(navigation.currentId, 'discover');
+    await tester.drag(tabs, const Offset(200, 0));
+    await tester.pumpAndSettle();
+    expect(navigation.currentId, 'discover');
 
-      // Drag within the strip even when the drag travels beyond its viewport.
-      await tester.dragFrom(strip.center, const Offset(-600, 0));
-      await tester.pumpAndSettle();
-      expect(navigation.currentId, 'discover');
-      expect(left, findsOneWidget);
-      expect(right, findsNothing);
-      expect(
-        tester.getTopRight(find.text('最近播放历史')).dx,
-        lessThan(strip.right - 18),
-      );
+    await tester.dragFrom(strip.center, const Offset(-600, 0));
+    await tester.pumpAndSettle();
+    expect(navigation.currentId, 'discover');
+    expect(
+      tester.getTopRight(find.text('最近播放历史')).dx,
+      lessThanOrEqualTo(strip.right),
+    );
 
-      await tester.tap(find.text('最近播放历史'));
-      await tester.pumpAndSettle();
-      expect(navigation.currentId, 'discover');
-      expect(find.text('还没有播放记录'), findsOneWidget);
+    await tester.tap(find.text('最近播放历史'));
+    await tester.pumpAndSettle();
+    expect(navigation.currentId, 'discover');
+    expect(find.text('还没有播放记录'), findsOneWidget);
 
-      await tester.drag(find.text('还没有播放记录'), const Offset(-180, 0));
-      await tester.pumpAndSettle();
-      expect(navigation.currentId, 'discover');
-      expect(find.text('还没有播放记录'), findsOneWidget);
-    },
-  );
+    await tester.drag(find.text('还没有播放记录'), const Offset(-180, 0));
+    await tester.pumpAndSettle();
+    expect(navigation.currentId, 'discover');
+    expect(find.text('还没有播放记录'), findsOneWidget);
+  });
 
   testWidgets('content swipe turns one page and preserves list position', (
     tester,
