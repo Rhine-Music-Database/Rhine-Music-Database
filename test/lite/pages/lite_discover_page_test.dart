@@ -181,6 +181,43 @@ void main() {
     await tester.pumpAndSettle();
     expect(gateway.requests.last, 'top');
   });
+
+  testWidgets('tab selection keeps the feed subtree out of the pager rebuild', (
+    tester,
+  ) async {
+    final LiteNavigation navigation = LiteNavigation('discover');
+    final ProviderDescriptor descriptor = _descriptor(<String, String>{
+      'top': '榜单',
+      'new': '新歌',
+    });
+    final _DiscoveryGateway gateway = _DiscoveryGateway(descriptor);
+    await _pump(tester, descriptor, navigation, gateway: gateway);
+
+    final Finder topList = find.byKey(
+      const PageStorageKey<String>('discover:fake:top:全部:5'),
+    );
+    expect(topList, findsOneWidget);
+    final ScrollableState before = tester.state<ScrollableState>(
+      find.descendant(of: topList, matching: find.byType(Scrollable)),
+    );
+    final PageView pagerBefore = tester.widget<PageView>(
+      find.byKey(const ValueKey<String>('lite-discover-pager')),
+    );
+
+    await tester.tap(find.text('新歌'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('榜单'));
+    await tester.pumpAndSettle();
+
+    final ScrollableState after = tester.state<ScrollableState>(
+      find.descendant(of: topList, matching: find.byType(Scrollable)),
+    );
+    final PageView pagerAfter = tester.widget<PageView>(
+      find.byKey(const ValueKey<String>('lite-discover-pager')),
+    );
+    expect(identical(before, after), isTrue);
+    expect(identical(pagerBefore, pagerAfter), isTrue);
+  });
 }
 
 const ValueKey<String> _tabsKey = ValueKey<String>('lite-discover-tabs');

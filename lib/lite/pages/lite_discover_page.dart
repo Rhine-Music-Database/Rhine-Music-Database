@@ -122,7 +122,7 @@ class LiteDiscoverPage extends StatefulWidget {
 }
 
 class _LiteDiscoverPageState extends State<LiteDiscoverPage> {
-  late String _selected;
+  late final ValueNotifier<String> _selected;
   late PageController _pages;
   final Map<String, GlobalKey<_DiscoveryFeedState>> _feedKeys =
       <String, GlobalKey<_DiscoveryFeedState>>{};
@@ -132,8 +132,8 @@ class _LiteDiscoverPageState extends State<LiteDiscoverPage> {
   @override
   void initState() {
     super.initState();
-    _selected = widget.tabs.keys.first;
-    _pages = PageController(initialPage: 0);
+    _selected = ValueNotifier<String>(widget.tabs.keys.first);
+    _pages = PageController(initialPage: 0, keepPage: false);
   }
 
   @override
@@ -141,8 +141,12 @@ class _LiteDiscoverPageState extends State<LiteDiscoverPage> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.resetGeneration != widget.resetGeneration ||
         oldWidget.provider != widget.provider ||
-        !widget.tabs.containsKey(_selected)) {
-      _selected = widget.tabs.keys.first;
+        !widget.tabs.containsKey(_selected.value)) {
+      _selected.value = widget.tabs.keys.first;
+      _feedKeys.removeWhere(
+        (String tab, GlobalKey<_DiscoveryFeedState> key) =>
+            !widget.tabs.containsKey(tab),
+      );
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _pages.hasClients) _pages.jumpToPage(0);
       });
@@ -152,7 +156,7 @@ class _LiteDiscoverPageState extends State<LiteDiscoverPage> {
   void _select(String tab) {
     final int index = widget.tabs.keys.toList().indexOf(tab);
     if (index < 0) return;
-    setState(() => _selected = tab);
+    _selected.value = tab;
     if (_pages.hasClients) {
       _pages.animateToPage(
         index,
@@ -168,72 +172,92 @@ class _LiteDiscoverPageState extends State<LiteDiscoverPage> {
   );
 
   Future<void> _refreshActive() async {
-    if (_selected == 'history') {
+    if (_selected.value == 'history') {
       setState(() {});
       return;
     }
-    await _feedKey(_selected).currentState?.refresh();
+    await _feedKey(_selected.value).currentState?.refresh();
   }
 
   @override
   void dispose() {
+    _selected.dispose();
     _pages.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => Column(
-    children: <Widget>[
-      _DiscoverTabs(tabs: widget.tabs, selected: _selected, onSelect: _select),
-      Expanded(
-        child: LitePullToRefresh(
-          name: 'discover:$_selected',
-          onRefresh: _refreshActive,
-          child: LiteEdgeSwipeBridge(
-            onPrevious: widget.tabs.keys.first == _selected
-                ? widget.onPreviousGroup
-                : null,
-            onNext: widget.tabs.keys.last == _selected
-                ? widget.onNextGroup
-                : null,
-            pointerHandoff: true,
-            child: PageView.builder(
-              key: const ValueKey<String>('lite-discover-pager'),
-              controller: _pages,
-              itemCount: widget.tabs.length,
-              physics: const BouncingScrollPhysics(parent: PageScrollPhysics()),
-              onPageChanged: (int index) {
-                final String tab = widget.tabs.keys.elementAt(index);
-                if (tab != _selected) setState(() => _selected = tab);
-              },
-              itemBuilder: (BuildContext context, int index) {
-                final String tab = widget.tabs.keys.elementAt(index);
-                return _KeepAliveDiscovery(
-                  key: ValueKey<String>(tab),
-                  child: tab == 'history'
-                      ? _DiscoveryHistory(
-                          history: widget.history,
-                          artCache: widget.artCache,
-                          onOpen: widget.onOpenHistory,
-                          storageKey: _pageId(tab),
-                        )
-                      : _DiscoveryFeed(
-                          key: _feedKey(tab),
-                          tab: tab,
-                          gateway: widget.gateway,
-                          loggedIn: widget.loggedIn,
-                          artCache: widget.artCache,
-                          onOpen: widget.onOpenResult,
-                          storageKey: _pageId(tab),
-                        ),
-                );
-              },
+  Widget build(BuildContext context) {
+    // [pager] 标签高亮只更新标签条和边缘手势层；同一个 PageView widget
+    // 作为 ValueListenableBuilder 的 child 原样复用，避免切标签重建内容页。
+    final Widget pager = PageView.builder(
+      key: const ValueKey<String>('lite-discover-pager'),
+      controller: _pages,
+      allowImplicitScrolling: true,
+      itemCount: widget.tabs.length,
+      physics: const BouncingScrollPhysics(parent: PageScrollPhysics()),
+      onPageChanged: (int index) {
+        final String tab = widget.tabs.keys.elementAt(index);
+        if (tab != _selected.value) _selected.value = tab;
+      },
+      itemBuilder: (BuildContext context, int index) {
+        final String tab = widget.tabs.keys.elementAt(index);
+        return _KeepAliveDiscovery(
+          key: ValueKey<String>(tab),
+          child: tab == 'history'
+              ? _DiscoveryHistory(
+                  history: widget.history,
+                  artCache: widget.artCache,
+                  onOpen: widget.onOpenHistory,
+                  storageKey: _pageId(tab),
+                )
+              : _DiscoveryFeed(
+                  key: _feedKey(tab),
+                  tab: tab,
+                  gateway: widget.gateway,
+                  loggedIn: widget.loggedIn,
+                  artCache: widget.artCache,
+                  onOpen: widget.onOpenResult,
+                  storageKey: _pageId(tab),
+                ),
+        );
+      },
+    );
+    return Column(
+      children: <Widget>[
+        ValueListenableBuilder<String>(
+          valueListenable: _selected,
+          builder: (BuildContext context, String selected, Widget? child) =>
+              _DiscoverTabs(
+                tabs: widget.tabs,
+                selected: selected,
+                onSelect: _select,
+              ),
+        ),
+        Expanded(
+          child: LitePullToRefresh(
+            name: 'discover',
+            onRefresh: _refreshActive,
+            child: ValueListenableBuilder<String>(
+              valueListenable: _selected,
+              child: pager,
+              builder: (BuildContext context, String selected, Widget? child) =>
+                  LiteEdgeSwipeBridge(
+                    onPrevious: widget.tabs.keys.first == selected
+                        ? widget.onPreviousGroup
+                        : null,
+                    onNext: widget.tabs.keys.last == selected
+                        ? widget.onNextGroup
+                        : null,
+                    pointerHandoff: true,
+                    child: child!,
+                  ),
             ),
           ),
         ),
-      ),
-    ],
-  );
+      ],
+    );
+  }
 }
 
 class _KeepAliveDiscovery extends StatefulWidget {

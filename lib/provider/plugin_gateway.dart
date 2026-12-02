@@ -35,6 +35,8 @@ class PluginGateway implements ProviderGateway {
   /// 会话 cookie 罐（`name -> value`）。必须是对象而不是 `Set-Cookie` 行数组：
   /// 宿主是 `{...message.cookies}`，数组会被摊成 `{"0": ...}`，插件永远认为未登录。
   final Map<String, String> _cookies;
+  final Map<String, Future<PluginBridgeReply>> _discoverInflight =
+      <String, Future<PluginBridgeReply>>{};
 
   /// cookie 变更回调（宿主把它写进偏好）。
   final void Function(Map<String, String> cookies)? onCookies;
@@ -176,6 +178,7 @@ class PluginGateway implements ProviderGateway {
       _cookies.clear();
       onCookies?.call(const <String, String>{});
     }
+    _discoverInflight.clear();
   }
 
   @override
@@ -311,10 +314,27 @@ class PluginGateway implements ProviderGateway {
     int start = 0,
     String category = '',
     String area = '',
-  }) {
+  }) async {
     // 位置参数：插件签名 `discover(tab, start, category)`（Qt
     // `MusicDiscover.cpp:52-55` 第三个参数在 `new-songs` 下换成曲风区）。
-    return _call('discover', <Object?>[tab, start, tab == 'new-songs' ? area : category]);
+    final String key = [
+      tab,
+      start,
+      tab == 'new-songs' ? area : category,
+    ].join('\u0000');
+    final Future<PluginBridgeReply> pending =
+        _discoverInflight[key] ??= _request('discover', <Object?>[
+      tab,
+      start,
+      tab == 'new-songs' ? area : category,
+    ]);
+    try {
+      return (await pending).map;
+    } finally {
+      if (identical(_discoverInflight[key], pending)) {
+        _discoverInflight.remove(key);
+      }
+    }
   }
 
   @override
@@ -379,8 +399,7 @@ class PluginGateway implements ProviderGateway {
 
   @override
   Future<Map<String, Object?>> mutate(String route, Map<String, Object?> values) async {
-    final Map<String, Object?> value = await _call('mutate', <Object?>[route, values]);
-    return value ?? const <String, Object?>{};
+    return _call('mutate', <Object?>[route, values]);
   }
 
   @override

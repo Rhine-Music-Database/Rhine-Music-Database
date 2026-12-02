@@ -13,6 +13,7 @@ final class LitePerfMonitor {
   static Timer? _timer;
   static final Map<String, int> _counters = <String, int>{};
   static final Map<String, List<int>> _durations = <String, List<int>>{};
+  static final Map<String, int> _durationCounts = <String, int>{};
   static List<FrameTiming> _frames = <FrameTiming>[];
 
   static bool get enabled =>
@@ -44,6 +45,7 @@ final class LitePerfMonitor {
   static void duration(String name, Duration value) {
     if (!enabled || !_installed) return;
     final List<int> samples = _durations.putIfAbsent(name, () => <int>[]);
+    _durationCounts.update(name, (int value) => value + 1, ifAbsent: () => 1);
     samples.add(value.inMicroseconds);
     if (samples.length > _maxSamples) samples.removeAt(0);
   }
@@ -111,12 +113,22 @@ final class LitePerfMonitor {
       for (final FrameTiming frame in frames)
         frame.totalSpan.inMicroseconds / 1000,
     ];
+    final List<double> buildMs = <double>[
+      for (final FrameTiming frame in frames)
+        frame.buildDuration.inMicroseconds / 1000,
+    ];
+    final List<double> rasterMs = <double>[
+      for (final FrameTiming frame in frames)
+        frame.rasterDuration.inMicroseconds / 1000,
+    ];
     totalMs.sort();
-    double percentile(double value) {
-      if (totalMs.isEmpty) return 0;
-      return totalMs[(totalMs.length * value).floor().clamp(
+    buildMs.sort();
+    rasterMs.sort();
+    double percentile(List<double> values, double value) {
+      if (values.isEmpty) return 0;
+      return values[(values.length * value).floor().clamp(
         0,
-        totalMs.length - 1,
+        values.length - 1,
       )];
     }
 
@@ -127,22 +139,28 @@ final class LitePerfMonitor {
           final List<int> values = entry.value;
           if (values.isEmpty) return '${entry.key}=0';
           final int max = values.reduce((int a, int b) => a > b ? a : b);
-          return '${entry.key}=${max ~/ 1000}ms';
+          final int count = _durationCounts[entry.key] ?? values.length;
+          return '${entry.key}=${max ~/ 1000}ms/$count';
         })
         .join(',');
     final String line =
         '[lite.perf] summary frames=${frames.length} '
-        'jank=$jank p50=${percentile(.5).toStringAsFixed(1)} '
-        'p95=${percentile(.95).toStringAsFixed(1)} '
+        'jank=$jank p50=${percentile(totalMs, .5).toStringAsFixed(1)} '
+        'p95=${percentile(totalMs, .95).toStringAsFixed(1)} '
+        'build50=${percentile(buildMs, .5).toStringAsFixed(1)} '
+        'build95=${percentile(buildMs, .95).toStringAsFixed(1)} '
+        'raster50=${percentile(rasterMs, .5).toStringAsFixed(1)} '
+        'raster95=${percentile(rasterMs, .95).toStringAsFixed(1)} '
         'imageCache=${cache.currentSizeBytes ~/ (1 << 20)}MB/'
         '${cache.maximumSizeBytes ~/ (1 << 20)}MB '
         'images=${cache.currentSize}/${cache.maximumSize} '
         'counters=${_counters.entries.map((entry) => '${entry.key}:${entry.value}').join(',')} '
-        'max=$durations';
+        'duration=$durations';
     debugPrint(line);
     developer.log(line, name: 'rhine.lite.perf');
     _frames = <FrameTiming>[];
     _counters.clear();
     _durations.clear();
+    _durationCounts.clear();
   }
 }
