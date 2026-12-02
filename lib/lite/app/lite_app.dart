@@ -39,6 +39,7 @@ import '../pages/lite_search_page.dart';
 import '../pages/lite_settings_page.dart';
 import '../player/lite_mv_player.dart';
 import '../widgets/lite_controls.dart';
+import '../widgets/lite_display_scale.dart';
 import '../widgets/lite_media_row.dart';
 import '../widgets/lite_player_bar.dart';
 import 'lite_shell.dart';
@@ -111,12 +112,17 @@ class _LiteAppState extends State<LiteApp> {
   void initState() {
     super.initState();
     _controller.addListener(_themeChanged);
+    _settings.addListener(_settingsChanged);
     _plugins.addListener(_pluginsChanged);
     unawaited(_start());
   }
 
   void _themeChanged() {
     if (_dark != _controller.dark) setState(() => _dark = _controller.dark);
+  }
+
+  void _settingsChanged() {
+    if (mounted) setState(() {});
   }
 
   Future<void> _start() async {
@@ -492,6 +498,7 @@ class _LiteAppState extends State<LiteApp> {
     _mvState.dispose();
     _controller.removeListener(_themeChanged);
     _controller.dispose();
+    _settings.removeListener(_settingsChanged);
     _settings.dispose();
     _navigation.dispose();
     unawaited(_audio.dispose());
@@ -505,6 +512,10 @@ class _LiteAppState extends State<LiteApp> {
     darkTheme: LitePalette.dark.theme(Brightness.dark),
     themeMode: _dark ? ThemeMode.dark : ThemeMode.light,
     scrollBehavior: const LiteScrollBehavior(),
+    builder: (BuildContext context, Widget? child) => LiteDisplayScaleViewport(
+      scale: _settings.uiScale,
+      child: child ?? const SizedBox.shrink(),
+    ),
     home: Builder(builder: _buildShell),
   );
 

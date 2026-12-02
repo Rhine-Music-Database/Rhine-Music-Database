@@ -24,6 +24,7 @@ class LiteSettingsController extends ChangeNotifier {
 
   BasicSettingsPackageInfo package = BasicSettingsPackageInfo.unknown;
   String quality = '';
+  double uiScale = 1;
   bool loaded = false;
   bool busy = false;
   bool _disposed = false;
@@ -34,6 +35,9 @@ class LiteSettingsController extends ChangeNotifier {
     if (_disposed) return;
     package = info;
     quality = raw['${basicSettingsPreferencePrefix}quality'] ?? '';
+    uiScale = _readUiScale(
+      raw['${basicSettingsPreferencePrefix}lite-ui-scale'],
+    );
     playerPreferences?.seed(raw);
     controller.resyncPreferences();
     controller.setDark(raw['${basicSettingsPreferencePrefix}theme'] == 'dark');
@@ -57,6 +61,11 @@ class LiteSettingsController extends ChangeNotifier {
     return _save('quality', value);
   }
 
+  Future<bool> setUiScale(int percent) {
+    final int normalized = _normalizeUiScale(percent);
+    return _save('lite-ui-scale', '$normalized');
+  }
+
   Future<bool> _save(String key, String value) async {
     if (!loaded || busy || _disposed) return false;
     busy = true;
@@ -70,6 +79,8 @@ class LiteSettingsController extends ChangeNotifier {
       playerPreferences?.seed(<String, String>{fullKey: value});
       if (key == 'theme') {
         controller.setDark(value == 'dark');
+      } else if (key == 'lite-ui-scale') {
+        uiScale = _readUiScale(value);
       } else {
         quality = value;
         controller.setRemoteQuality(value);
@@ -81,6 +92,16 @@ class LiteSettingsController extends ChangeNotifier {
       busy = false;
       if (!_disposed) notifyListeners();
     }
+  }
+
+  static int _normalizeUiScale(int value) {
+    final int clamped = value.clamp(50, 300).toInt();
+    return ((clamped - 50 + 12) ~/ 25) * 25 + 50;
+  }
+
+  static double _readUiScale(String? raw) {
+    final int? value = int.tryParse(raw ?? '');
+    return _normalizeUiScale(value ?? 100) / 100;
   }
 
   @override
@@ -292,6 +313,7 @@ class LiteSettingsPage extends StatelessWidget {
             caption: 'TERMINAL PREFERENCES',
           ),
           LiteSettingRow(
+            key: const ValueKey<String>('lite-setting-theme'),
             title: '界面配色',
             value: controller.dark ? '暗色' : '亮色',
             onTap: canEdit
@@ -302,6 +324,7 @@ class LiteSettingsPage extends StatelessWidget {
                 : null,
           ),
           LiteSettingRow(
+            key: const ValueKey<String>('lite-setting-quality'),
             title: '音质设置',
             subtitle: stored.isNotEmpty && !supported ? '$stored · 不受支持' : '',
             value: options.isEmpty ? '当前平台无可选音质' : qualityLabel,
@@ -309,8 +332,20 @@ class LiteSettingsPage extends StatelessWidget {
                 ? () => _chooseQuality(context, provider, options)
                 : null,
           ),
-          LiteSettingRow(title: '软件更新', value: version),
           LiteSettingRow(
+            key: const ValueKey<String>('lite-setting-ui-scale'),
+            title: '界面缩放',
+            subtitle: '50%–300%，步进 25%',
+            value: '${(settings.uiScale * 100).round()}%',
+            onTap: canEdit ? () => _chooseUiScale(context) : null,
+          ),
+          LiteSettingRow(
+            key: const ValueKey<String>('lite-setting-update'),
+            title: '软件更新',
+            value: version,
+          ),
+          LiteSettingRow(
+            key: const ValueKey<String>('lite-setting-plugins'),
             title: '插件管理',
             value: 'MARKET / INSTALLED',
             onTap: onPlugins,
@@ -351,6 +386,34 @@ class LiteSettingsPage extends StatelessWidget {
     );
     if (value == null || value.isEmpty || !context.mounted) return;
     final bool ok = await settings.setQuality(provider, value);
+    if (context.mounted && !ok) _failure(context);
+  }
+
+  Future<void> _chooseUiScale(BuildContext context) async {
+    final int? selected = await showLiteDialog<int>(
+      context: context,
+      title: '界面缩放',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          for (final int percent in <int>[
+            for (int value = 50; value <= 300; value += 25) value,
+          ])
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: LiteChoiceBox(
+                label: '$percent%',
+                selected: (settings.uiScale * 100).round() == percent,
+                onTap: () => Navigator.pop(context, percent),
+              ),
+            ),
+        ],
+      ),
+      actions: const <LiteDialogAction<int>>[LiteDialogAction<int>('取消', 0)],
+    );
+    if (selected == null || selected == 0 || !context.mounted) return;
+    final bool ok = await settings.setUiScale(selected);
     if (context.mounted && !ok) _failure(context);
   }
 

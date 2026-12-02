@@ -8,6 +8,37 @@ import 'package:rhine_music_database/lite/widgets/lite_controls.dart';
 import '../lite_test_audio.dart';
 
 void main() {
+  test('Lite UI scale is clamped and snapped to 25 percent steps', () async {
+    final BasicController controller = BasicController(
+      audio: SilentLiteTestAudio(),
+    );
+    addTearDown(controller.dispose);
+    final MemoryBasicSettingsPort port = MemoryBasicSettingsPort();
+    final LiteSettingsController settings = LiteSettingsController(
+      port: port,
+      controller: controller,
+    );
+    addTearDown(settings.dispose);
+    await settings.load();
+
+    expect(settings.uiScale, 1);
+    expect(await settings.setUiScale(312), isTrue);
+    expect(settings.uiScale, 3);
+    expect(await settings.setUiScale(62), isTrue);
+    expect(settings.uiScale, .5);
+    expect(
+      port.values['${basicSettingsPreferencePrefix}lite-ui-scale'],
+      '50',
+    );
+    final LiteSettingsController reloaded = LiteSettingsController(
+      port: port,
+      controller: controller,
+    );
+    addTearDown(reloaded.dispose);
+    await reloaded.load();
+    expect(reloaded.uiScale, .5);
+  });
+
   testWidgets('settings use terminal cards, value boxes and drawn icons', (
     tester,
   ) async {
@@ -15,19 +46,21 @@ void main() {
       audio: SilentLiteTestAudio(),
     );
     addTearDown(controller.dispose);
-    final LiteSettingsController settings = LiteSettingsController(
-      port: MemoryBasicSettingsPort(
-        values: <String, String>{
-          '${basicSettingsPreferencePrefix}theme': 'dark',
-          '${basicSettingsPreferencePrefix}quality': 'lossless',
-        },
-        package: const BasicSettingsPackageInfo(
-          packageName: 'rhine.music.database',
-          versionName: '0.799.825',
-          versionCode: 799825,
-          debuggable: false,
-        ),
+    final MemoryBasicSettingsPort port = MemoryBasicSettingsPort(
+      values: <String, String>{
+        '${basicSettingsPreferencePrefix}theme': 'dark',
+        '${basicSettingsPreferencePrefix}quality': 'lossless',
+        '${basicSettingsPreferencePrefix}lite-ui-scale': '100',
+      },
+      package: const BasicSettingsPackageInfo(
+        packageName: 'rhine.music.database',
+        versionName: '0.799.825',
+        versionCode: 799825,
+        debuggable: false,
       ),
+    );
+    final LiteSettingsController settings = LiteSettingsController(
+      port: port,
       controller: controller,
     );
     addTearDown(settings.dispose);
@@ -49,7 +82,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(LiteSurfaceCard), findsOneWidget);
-    expect(find.byType(LiteSettingRow), findsNWidgets(4));
+    expect(find.byType(LiteSettingRow), findsNWidgets(5));
     expect(find.byType(Card), findsNothing);
     expect(find.byType(ListTile), findsNothing);
     expect(find.byType(Switch), findsNothing);
@@ -57,5 +90,21 @@ void main() {
     expect(find.text('ACCESS / 音乐平台'), findsOneWidget);
     expect(find.text('终端偏好'), findsOneWidget);
     expect(find.text('0.799.825'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('lite-setting-update')),
+        matching: find.byType(LiteIcon),
+      ),
+      findsNothing,
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('lite-setting-ui-scale')).hitTestable(),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('150%'));
+    await tester.pumpAndSettle();
+    expect(settings.uiScale, 1.5);
+    expect(port.values['${basicSettingsPreferencePrefix}lite-ui-scale'], '150');
   });
 }
