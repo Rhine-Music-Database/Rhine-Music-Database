@@ -21,6 +21,7 @@ List<LitePage> liteDiscoveryPages({
   required List<SirenSong> history,
   required ValueChanged<SirenSong> onOpenHistory,
   required ValueChanged<Map<String, Object?>> onOpenResult,
+  int resetGeneration = 0,
   VoidCallback? onPreviousGroup,
   VoidCallback? onNextGroup,
   BasicArtCache? artCache,
@@ -65,6 +66,7 @@ List<LitePage> liteDiscoveryPages({
         artCache: artCache,
         onOpenHistory: onOpenHistory,
         onOpenResult: onOpenResult,
+        resetGeneration: resetGeneration,
         onPreviousGroup: onPreviousGroup,
         onNextGroup: onNextGroup,
       ),
@@ -82,6 +84,7 @@ class LiteDiscoverPage extends StatefulWidget {
     required this.history,
     required this.onOpenHistory,
     required this.onOpenResult,
+    this.resetGeneration = 0,
     this.onPreviousGroup,
     this.onNextGroup,
     this.artCache,
@@ -95,6 +98,7 @@ class LiteDiscoverPage extends StatefulWidget {
   final List<SirenSong> history;
   final ValueChanged<SirenSong> onOpenHistory;
   final ValueChanged<Map<String, Object?>> onOpenResult;
+  final int resetGeneration;
   final VoidCallback? onPreviousGroup;
   final VoidCallback? onNextGroup;
   final BasicArtCache? artCache;
@@ -121,7 +125,8 @@ class _LiteDiscoverPageState extends State<LiteDiscoverPage> {
   @override
   void didUpdateWidget(covariant LiteDiscoverPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.provider != widget.provider ||
+    if (oldWidget.resetGeneration != widget.resetGeneration ||
+        oldWidget.provider != widget.provider ||
         !widget.tabs.containsKey(_selected)) {
       _selected = widget.tabs.keys.first;
       WidgetsBinding.instance.addPostFrameCallback((_) {

@@ -16,7 +16,6 @@ class LiteNavigation extends ChangeNotifier {
   LiteNavigation(this._currentId);
 
   String _currentId;
-  String? _lastDiscovery;
   List<LitePage> _pages = const [];
   final List<Widget> _details = [];
 
@@ -49,19 +48,13 @@ class LiteNavigation extends ChangeNotifier {
       (page) => page.group == tab,
     );
     if (candidates.isEmpty) return;
-    go(
-      tab == LiteTab.discover &&
-              candidates.any((page) => page.id == _lastDiscovery)
-          ? _lastDiscovery!
-          : candidates.first.id,
-    );
+    go(candidates.first.id);
   }
 
   void go(String id) {
     final int target = _pages.indexWhere((page) => page.id == id);
     if (target < 0 || (id == _currentId && _details.isEmpty)) return;
     _currentId = id;
-    if (_pages[target].group == LiteTab.discover) _lastDiscovery = id;
     _details.clear();
     notifyListeners();
   }

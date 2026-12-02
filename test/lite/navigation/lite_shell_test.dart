@@ -8,6 +8,40 @@ const _content = ValueKey<String>('page-content');
 const _bar = ValueKey<String>('player');
 
 void main() {
+  test('bottom tab selection always chooses the first page in its group', () {
+    final navigation = LiteNavigation('discover-first')
+      ..updatePages(<LitePage>[
+        LitePage('archive', LiteTab.archive, (_) => const Text('档案')),
+        LitePage('search', LiteTab.search, (_) => const Text('搜索')),
+        LitePage('discover-first', LiteTab.discover, (_) => const Text('发现一')),
+        LitePage('discover-last', LiteTab.discover, (_) => const Text('发现二')),
+        LitePage('settings', LiteTab.settings, (_) => const Text('设置')),
+      ]);
+    addTearDown(navigation.dispose);
+
+    navigation.go('discover-last');
+    navigation.selectTab(LiteTab.discover);
+    expect(navigation.currentId, 'discover-first');
+  });
+
+  testWidgets('bottom tab jump is immediate and ignores stale page events', (
+    tester,
+  ) async {
+    final navigation = LiteNavigation('search');
+    addTearDown(navigation.dispose);
+    await tester.pumpWidget(_app(navigation));
+
+    await tester.tap(find.text('发现'));
+    await tester.pump();
+    expect(navigation.currentId, 'discover');
+
+    await tester.tap(find.text('搜索'));
+    await tester.pump();
+    await tester.tap(find.text('设置'));
+    await tester.pump();
+    expect(navigation.currentId, 'settings');
+  });
+
   testWidgets('brand, bottom tabs and detail stay inside the portrait insets', (
     tester,
   ) async {

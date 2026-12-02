@@ -100,6 +100,7 @@ class _LiteAppState extends State<LiteApp> {
   String? _installedSignature;
   int _registryGeneration = 0;
   int _detailGeneration = 0;
+  int _discoverResetGeneration = 0;
   int? _libraryEntryLane;
 
   ProviderDescriptor? get _descriptor => _service?.current;
@@ -712,6 +713,7 @@ class _LiteAppState extends State<LiteApp> {
           history: _controller.playHistory,
           onOpenHistory: _openSong,
           onOpenResult: _openResult,
+          resetGeneration: _discoverResetGeneration,
           onPreviousGroup: () => _navigation.selectTab(LiteTab.search),
           onNextGroup: () => _navigation.selectTab(LiteTab.settings),
           artCache: _controller.artCache,
@@ -781,9 +783,18 @@ class _LiteAppState extends State<LiteApp> {
         ),
       ),
       onBottomTabSelected: (LiteTab tab) {
-        if (tab == LiteTab.archive && libraryTabs.isNotEmpty) {
-          setState(() => _libraryEntryLane = libraryTabs.first.lane);
-          unawaited(_controller.selectLane(libraryTabs.first.lane));
+        switch (tab) {
+          case LiteTab.archive when libraryTabs.isNotEmpty:
+            setState(() => _libraryEntryLane = libraryTabs.first.lane);
+            unawaited(_controller.selectLane(libraryTabs.first.lane));
+          case LiteTab.search:
+            _controller
+              ..setSearchKind(catalogSearchKinds.first)
+              ..setSearchGroup('none');
+          case LiteTab.discover:
+            setState(() => ++_discoverResetGeneration);
+          case LiteTab.settings:
+          case LiteTab.archive:
         }
       },
       onSwipePageSelected: (LiteTab tab) {
