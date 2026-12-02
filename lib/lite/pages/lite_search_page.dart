@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../basic/basic_models.dart';
@@ -7,6 +8,7 @@ import '../../basic/siren_controller.dart';
 import '../../domain/search/catalog_search.dart';
 import '../../provider/provider_descriptor.dart';
 import '../app/lite_theme.dart';
+import '../debug/lite_perf.dart';
 import '../widgets/lite_controls.dart';
 import '../widgets/lite_media_row.dart';
 
@@ -448,6 +450,7 @@ class _LiteSearchResultPageState extends State<_LiteSearchResultPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (kDebugMode) LitePerfMonitor.count('search_page_build');
     final BasicViewState state = widget.state;
     final bool selected = state.searchKind == widget.kind;
     final bool hasQuery = state.query.trim().isNotEmpty;

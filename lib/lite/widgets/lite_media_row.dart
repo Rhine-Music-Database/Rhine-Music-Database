@@ -1,10 +1,12 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../basic/basic_art_cache.dart';
 import '../../basic/basic_models.dart';
 import '../app/lite_theme.dart';
+import '../debug/lite_perf.dart';
 import 'lite_controls.dart';
 
 // [row] Lite 媒体行；对应 Full 竖屏资料库行。
@@ -167,6 +169,13 @@ class _CoverState extends State<LiteCover> {
   }
 
   void _load() {
+    if (kDebugMode) {
+      LitePerfMonitor.count(
+        widget.cover.startsWith('[image omitted]')
+            ? 'cover_data_uri'
+            : 'cover_cache',
+      );
+    }
     final String cover = widget.cover.trim();
     _path = cover.isEmpty
         ? Future<String?>.value()
@@ -220,6 +229,7 @@ class _CoverState extends State<LiteCover> {
   }
 
   Widget _networkFallback(BuildContext context, Widget placeholder) {
+    if (kDebugMode) LitePerfMonitor.count('cover_network_fallback');
     final String cover = widget.cover.trim();
     if (cover.isEmpty) return placeholder;
     final int cacheWidth =

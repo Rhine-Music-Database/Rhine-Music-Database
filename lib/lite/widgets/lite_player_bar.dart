@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../basic/basic_models.dart';
 import '../../basic/siren_controller.dart';
 import '../app/lite_theme.dart';
+import '../debug/lite_perf.dart';
 import 'lite_controls.dart';
 import 'lite_media_row.dart';
 
@@ -23,6 +25,7 @@ class LitePlayerBar extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
     builder: (context, child) {
+      if (kDebugMode) LitePerfMonitor.count('player_bar_build');
       final BasicViewState state = controller.state;
       if (state.queue.isEmpty) return const SizedBox.shrink();
       final SirenSong? track = state.playingTrack;

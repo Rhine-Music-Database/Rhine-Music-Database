@@ -112,6 +112,7 @@ class _LiteAppState extends State<LiteApp> {
   @override
   void initState() {
     super.initState();
+    if (kDebugMode) LitePerfMonitor.install();
     _controller.addListener(_themeChanged);
     _settings.addListener(_settingsChanged);
     _plugins.addListener(_pluginsChanged);
@@ -127,18 +128,26 @@ class _LiteAppState extends State<LiteApp> {
   }
 
   Future<void> _start() async {
+    if (kDebugMode) LitePerfMonitor.count('lite_app_start');
     try {
       await _settings.load();
+      if (kDebugMode) LitePerfMonitor.event('settings_loaded');
       if (!mounted) return;
       await _plugins.initialize();
+      if (kDebugMode) LitePerfMonitor.event('plugins_initialized');
       if (!mounted) return;
       final List<InstalledPlugin> installed = _plugins.installed;
       _installedSignature = _signature(installed);
       await _refreshRegistry(installed);
+      if (kDebugMode) LitePerfMonitor.event('registry_ready');
       if (!mounted) return;
       setState(() => _ready = true);
       await _controller.boot();
+      if (kDebugMode) LitePerfMonitor.event('controller_booted');
     } on Object catch (error) {
+      if (kDebugMode) {
+        LitePerfMonitor.event('start_error', <String, Object?>{'error': error});
+      }
       if (mounted && !_closing) setState(() => _error = error);
     }
   }
@@ -158,6 +167,7 @@ class _LiteAppState extends State<LiteApp> {
   ]);
 
   Future<void> _refreshRegistry(List<InstalledPlugin> installed) async {
+    if (kDebugMode) LitePerfMonitor.count('registry_refresh');
     final int generation = ++_registryGeneration;
     final ProviderRegistry registry = await ProviderAssetLoader().load(
       // [capability] Android 不提供本地音乐入口。
@@ -218,6 +228,12 @@ class _LiteAppState extends State<LiteApp> {
   }
 
   void _installProvider(ProviderService service, {required bool reset}) {
+    if (kDebugMode) {
+      LitePerfMonitor.event('provider_install', <String, Object?>{
+        'provider': service.current?.id ?? '',
+        'reset': reset,
+      });
+    }
     _closeLogin();
     _mv?.close();
     _service = service;
@@ -415,6 +431,9 @@ class _LiteAppState extends State<LiteApp> {
   }
 
   void _openSong(SirenSong song) {
+    if (kDebugMode) {
+      LitePerfMonitor.event('open_song', <String, Object?>{'id': song.id});
+    }
     _navigation.openDetail(
       LitePullToRefresh(
         name: 'song:${song.id}',
@@ -435,6 +454,9 @@ class _LiteAppState extends State<LiteApp> {
   }
 
   void _openMv(SirenSong song) {
+    if (kDebugMode) {
+      LitePerfMonitor.event('open_mv', <String, Object?>{'id': song.id});
+    }
     final MvController? mv = _mv;
     if (mv == null) {
       ScaffoldMessenger.of(context)
@@ -457,6 +479,9 @@ class _LiteAppState extends State<LiteApp> {
   }
 
   void _openResult(Map<String, Object?> row) {
+    if (kDebugMode) {
+      LitePerfMonitor.count('open_result:${row['kind'] ?? 'unknown'}');
+    }
     final String kind = '${row['kind'] ?? 'song'}';
     if (kind == 'song' || kind == 'track') {
       if (_controller.resolveResultSong(row) case final SirenSong song) {
@@ -508,6 +533,7 @@ class _LiteAppState extends State<LiteApp> {
     int generation,
     ValueNotifier<({List<SirenSong> songs, String message, bool loading})> data,
   ) async {
+    final Stopwatch? perf = kDebugMode ? (Stopwatch()..start()) : null;
     String message = '';
     try {
       final BasicLocalPlaylist playlist = BasicLocalPlaylist(
@@ -559,6 +585,14 @@ class _LiteAppState extends State<LiteApp> {
       message: message.isNotEmpty ? message : _controller.state.status,
       loading: false,
     );
+    if (kDebugMode) {
+      LitePerfMonitor.duration('directory_load', perf!.elapsed);
+      LitePerfMonitor.event('directory_load', <String, Object?>{
+        'kind': kind,
+        'songs': data.value.songs.length,
+        'empty': data.value.songs.isEmpty,
+      });
+    }
   }
 
   @override

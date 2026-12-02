@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../basic/basic_art_cache.dart';
@@ -7,6 +8,7 @@ import '../../basic/basic_models.dart';
 import '../../basic/siren_controller.dart';
 import '../../provider/provider_descriptor.dart';
 import '../app/lite_theme.dart';
+import '../debug/lite_perf.dart';
 import '../widgets/lite_controls.dart';
 import '../widgets/lite_media_row.dart';
 
@@ -219,6 +221,7 @@ class _LiteLibraryPageState extends State<LiteLibraryPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (kDebugMode) LitePerfMonitor.count('library_page_build');
     final BasicViewState state = _state;
     final String title = _displayLaneLabel(
       _selectedLane,

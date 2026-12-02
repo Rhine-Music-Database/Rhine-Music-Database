@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../basic/basic_art_cache.dart';
@@ -7,6 +8,7 @@ import '../../basic/basic_models.dart';
 import '../../provider/provider_descriptor.dart';
 import '../../provider/provider_gateway.dart';
 import '../app/lite_theme.dart';
+import '../debug/lite_perf.dart';
 import '../navigation/lite_navigation.dart';
 import '../widgets/lite_controls.dart';
 import '../widgets/lite_media_row.dart';
@@ -231,6 +233,7 @@ class _KeepAliveDiscoveryState extends State<_KeepAliveDiscovery>
 
   @override
   Widget build(BuildContext context) {
+    if (kDebugMode) LitePerfMonitor.count('discover_page_build');
     super.build(context);
     return widget.child;
   }
@@ -606,6 +609,7 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
   Future<void> _load() async {
     final ProviderGateway? gateway = widget.gateway;
     if (gateway == null || _availability != null || _loading) return;
+    final Stopwatch? perf = kDebugMode ? (Stopwatch()..start()) : null;
     final int generation = _generation;
     setState(() {
       _loading = true;
@@ -642,7 +646,20 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _onScroll();
       });
+      if (kDebugMode) {
+        LitePerfMonitor.duration('discover_load', perf!.elapsed);
+        LitePerfMonitor.event('discover_load', <String, Object?>{
+          'tab': widget.tab,
+          'items': _items.length,
+        });
+      }
     } on Object catch (error) {
+      if (kDebugMode) {
+        LitePerfMonitor.event('discover_error', <String, Object?>{
+          'tab': widget.tab,
+          'error': error,
+        });
+      }
       if (!_isCurrent(generation)) return;
       setState(() {
         _error = '$error'.replaceFirst('ProviderRequestError: ', '');
