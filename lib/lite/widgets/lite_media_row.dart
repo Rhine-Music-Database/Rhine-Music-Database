@@ -9,6 +9,7 @@ import '../../basic/basic_models.dart';
 import '../app/lite_theme.dart';
 import '../debug/lite_perf.dart';
 import 'lite_controls.dart';
+import 'lite_cover_load_gate.dart';
 
 // [row] Lite 媒体行；对应 Full 竖屏资料库行。
 class LiteMediaRow extends StatelessWidget {
@@ -153,11 +154,21 @@ class LiteCover extends StatefulWidget {
 
 class _CoverState extends State<LiteCover> {
   Future<String?>? _path;
+  ValueListenable<bool>? _gate;
+  bool _gateReady = true;
+  bool _started = false;
 
   @override
-  void initState() {
-    super.initState();
-    _load();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final ValueListenable<bool>? next = LiteCoverLoadGate.readyOf(context);
+    if (!identical(next, _gate)) {
+      _gate?.removeListener(_gateChanged);
+      _gate = next;
+      _gate?.addListener(_gateChanged);
+    }
+    _gateReady = _gate?.value ?? true;
+    _maybeLoad();
   }
 
   @override
@@ -165,37 +176,117 @@ class _CoverState extends State<LiteCover> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.cover != widget.cover ||
         oldWidget.artCache != widget.artCache) {
-      _load();
+      _started = false;
+      _path = null;
+      _maybeLoad();
     }
   }
 
-  void _load() {
+  void _gateChanged() {
+    final bool ready = _gate?.value ?? true;
+    if (ready == _gateReady) return;
+    _gateReady = ready;
+    if (ready) _maybeLoad();
+    if (mounted) setState(() {});
+  }
+
+  void _maybeLoad() {
+    if (!_gateReady || _started) return;
+    _started = true;
     if (kDebugMode) {
       LitePerfMonitor.count(
-        widget.cover.startsWith('[image omitted]')
-            ? 'cover_data_uri'
-            : 'cover_cache',
+        _isDataCover(widget.cover.trim()) ? 'cover_data_uri' : 'cover_cache',
       );
     }
     final String cover = widget.cover.trim();
-    _path = cover.isEmpty
+    _path = cover.isEmpty || _isDirectCover(cover) || widget.artCache == null
         ? Future<String?>.value()
-        : widget.artCache?.localPath(cover) ?? Future<String?>.value();
+        : widget.artCache!.localPath(_remoteUrl(cover));
+  }
+
+  static bool _isDataCover(String cover) =>
+      cover.startsWith('data:image') || cover.startsWith('[image omitted]');
+
+  static String _remoteUrl(String cover) =>
+      cover.startsWith('//') ? 'https:$cover' : cover;
+
+  static bool _isDirectCover(String cover) {
+    if (_isDataCover(cover)) return true;
+    final Uri? uri = Uri.tryParse(cover);
+    if (uri != null && uri.scheme == 'file') return true;
+    return !cover.startsWith('//') &&
+        (uri == null || uri.scheme.isEmpty) &&
+        cover.startsWith('/');
+  }
+
+  Widget? _directImage(BuildContext context, Widget placeholder) {
+    final String cover = widget.cover.trim();
+    final int cacheWidth =
+        (widget.dimension * MediaQuery.devicePixelRatioOf(context)).ceil();
+    final FilterQuality quality = widget.dimension <= 64
+        ? FilterQuality.low
+        : FilterQuality.medium;
+    if (_isDataCover(cover)) {
+      try {
+        return Image.memory(
+          UriData.parse(cover).contentAsBytes(),
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          cacheWidth: cacheWidth,
+          filterQuality: quality,
+          errorBuilder: (context, error, stack) => placeholder,
+        );
+      } on FormatException {
+        return placeholder;
+      }
+    }
+    final Uri? uri = Uri.tryParse(cover);
+    if (uri != null && uri.scheme == 'file') {
+      return Image.file(
+        File(uri.toFilePath()),
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+        cacheWidth: cacheWidth,
+        filterQuality: quality,
+        errorBuilder: (context, error, stack) => placeholder,
+      );
+    }
+    if (!cover.startsWith('//') &&
+        (uri == null || uri.scheme.isEmpty) &&
+        cover.startsWith('/')) {
+      return Image.file(
+        File(cover),
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+        cacheWidth: cacheWidth,
+        filterQuality: quality,
+        errorBuilder: (context, error, stack) => placeholder,
+      );
+    }
+    return null;
   }
 
   @override
   Widget build(BuildContext context) {
     final LitePalette palette = LitePalette.of(context);
-    final Widget placeholder = ColoredBox(
-      color: palette.surface,
-      child: Center(
-        child: LiteIcon(
-          widget.glyph,
-          size: widget.dimension * .42,
-          color: palette.muted,
+    final Widget placeholder = SizedBox.square(
+      dimension: widget.dimension,
+      child: ColoredBox(
+        color: palette.surface,
+        child: Center(
+          child: LiteIcon(
+            widget.glyph,
+            size: widget.dimension * .42,
+            color: palette.muted,
+          ),
         ),
       ),
     );
+    if (!_started) return placeholder;
+    final Widget? direct = _directImage(context, placeholder);
+    if (direct != null) {
+      return SizedBox.square(dimension: widget.dimension, child: direct);
+    }
     return SizedBox.square(
       dimension: widget.dimension,
       child: DecoratedBox(
@@ -204,7 +295,7 @@ class _CoverState extends State<LiteCover> {
         ),
         child: ClarityMask(
           child: FutureBuilder<String?>(
-            future: _path,
+            future: _path ?? Future<String?>.value(),
             builder: (context, snapshot) {
               final String? path =
                   snapshot.connectionState == ConnectionState.done
@@ -240,6 +331,12 @@ class _CoverState extends State<LiteCover> {
     );
   }
 
+  @override
+  void dispose() {
+    _gate?.removeListener(_gateChanged);
+    super.dispose();
+  }
+
   Widget _networkFallback(BuildContext context, Widget placeholder) {
     if (kDebugMode) LitePerfMonitor.count('cover_network_fallback');
     final String cover = widget.cover.trim();
@@ -262,10 +359,10 @@ class _CoverState extends State<LiteCover> {
         return placeholder;
       }
     }
-    final Uri? uri = Uri.tryParse(cover);
+    final Uri? uri = Uri.tryParse(_remoteUrl(cover));
     if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
       return Image.network(
-        cover,
+        _remoteUrl(cover),
         fit: BoxFit.cover,
         cacheWidth: cacheWidth,
         filterQuality: widget.dimension <= 64

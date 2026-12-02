@@ -58,6 +58,53 @@ void main() {
       expect(find.byType(LiteIcon), findsOneWidget);
     },
   );
+
+  testWidgets('protocol-relative covers are normalized before cache lookup', (
+    tester,
+  ) async {
+    final _RecordingArtCache cache = _RecordingArtCache();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: LitePalette.light.theme(Brightness.light),
+        home: Center(
+          child: LiteCover(
+            cover: '//example.test/cover.jpg',
+            artCache: cache,
+            glyph: LiteGlyph.album,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(cache.urls, <String>['https://example.test/cover.jpg']);
+  });
+
+  testWidgets('data-URI covers render directly without entering the cache', (
+    tester,
+  ) async {
+    final _RecordingArtCache cache = _RecordingArtCache();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: LitePalette.light.theme(Brightness.light),
+        home: Center(
+          child: LiteCover(
+            cover: UriData.fromBytes(<int>[
+              1,
+              2,
+              3,
+            ], mimeType: 'image/png').toString(),
+            artCache: cache,
+            glyph: LiteGlyph.album,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(cache.urls, isEmpty);
+    expect(find.byType(Image), findsOneWidget);
+  });
 }
 
 class _FailingArtCache extends BasicArtCache {
@@ -72,6 +119,22 @@ class _FailingArtCache extends BasicArtCache {
     BasicArtRequestPriority priority = BasicArtRequestPriority.visible,
   }) {
     requests++;
+    return Future<String?>.value();
+  }
+}
+
+class _RecordingArtCache extends BasicArtCache {
+  _RecordingArtCache()
+    : super(directory: () async => null, workerFactory: () async => null);
+
+  final List<String> urls = <String>[];
+
+  @override
+  Future<String?> localPath(
+    String url, {
+    BasicArtRequestPriority priority = BasicArtRequestPriority.visible,
+  }) {
+    urls.add(url);
     return Future<String?>.value();
   }
 }

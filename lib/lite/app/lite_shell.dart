@@ -6,6 +6,7 @@ import '../navigation/lite_navigation.dart';
 import '../widgets/lite_controls.dart';
 import '../debug/lite_perf.dart';
 import 'lite_theme.dart';
+import '../widgets/lite_cover_load_gate.dart';
 
 // [layout] 品牌栏、主分页和页脚；规格参考 Full 竖屏布局。
 class LiteShell extends StatefulWidget {
@@ -167,13 +168,17 @@ class _LiteShellState extends State<LiteShell> {
                             ),
                             itemBuilder: (context, index) {
                               final LitePage page = widget.pages[index];
-                              return _KeepPage(
-                                key: PageStorageKey<String>(page.id),
-                                revision: page.revision,
-                                child: LitePullToRefresh(
-                                  name: page.id,
-                                  onRefresh: page.onRefresh,
-                                  child: Builder(builder: page.builder),
+                              return LiteCoverLoadGate(
+                                key: ValueKey<String>('cover-gate:${page.id}'),
+                                active: index == _currentPage,
+                                child: _KeepPage(
+                                  key: PageStorageKey<String>(page.id),
+                                  revision: page.revision,
+                                  child: LitePullToRefresh(
+                                    name: page.id,
+                                    onRefresh: page.onRefresh,
+                                    child: Builder(builder: page.builder),
+                                  ),
                                 ),
                               );
                             },
@@ -203,7 +208,14 @@ class _LiteShellState extends State<LiteShell> {
                           ),
                         ),
                         if (detail != null)
-                          ColoredBox(color: palette.paper, child: detail),
+                          LiteCoverLoadGate(
+                            key: ValueKey<int>(detail.hashCode),
+                            active: true,
+                            child: ColoredBox(
+                              color: palette.paper,
+                              child: detail,
+                            ),
+                          ),
                       ],
                     ),
                   ),

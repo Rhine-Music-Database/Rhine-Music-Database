@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rhine_music_database/basic/basic_art_cache.dart';
 import 'package:rhine_music_database/lite/app/lite_shell.dart';
 import 'package:rhine_music_database/lite/app/lite_theme.dart';
 import 'package:rhine_music_database/lite/navigation/lite_navigation.dart';
+import 'package:rhine_music_database/lite/widgets/lite_controls.dart';
+import 'package:rhine_music_database/lite/widgets/lite_media_row.dart';
 
 const _content = ValueKey<String>('page-content');
 const _bar = ValueKey<String>('player');
@@ -178,6 +181,48 @@ void main() {
     expect(find.text('旧内容'), findsNothing);
     expect(find.text('新内容'), findsOneWidget);
   });
+
+  testWidgets('cover loading starts after a newly active page becomes idle', (
+    tester,
+  ) async {
+    final LiteNavigation navigation = LiteNavigation('archive');
+    addTearDown(navigation.dispose);
+    final _CountingCache cache = _CountingCache();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LiteShell(
+          navigation: navigation,
+          pages: <LitePage>[
+            LitePage(
+              'archive',
+              LiteTab.archive,
+              (_) => const Text('档案'),
+            ),
+            LitePage(
+              'search',
+              LiteTab.search,
+              (_) => Center(
+                child: LiteCover(
+                  cover: 'https://example.test/cover.jpg',
+                  artCache: cache,
+                  glyph: LiteGlyph.album,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    navigation.selectTab(LiteTab.search);
+    await tester.pump();
+
+    for (int i = 0; i < 31; i += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(cache.requests, 0);
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(cache.requests, 1);
+  });
 }
 
 Widget _app(LiteNavigation navigation) => MaterialApp(
@@ -202,3 +247,19 @@ Widget _app(LiteNavigation navigation) => MaterialApp(
     ],
   ),
 );
+
+class _CountingCache extends BasicArtCache {
+  _CountingCache()
+    : super(directory: () async => null, workerFactory: () async => null);
+
+  int requests = 0;
+
+  @override
+  Future<String?> localPath(
+    String url, {
+    BasicArtRequestPriority priority = BasicArtRequestPriority.visible,
+  }) {
+    requests++;
+    return Future<String?>.value();
+  }
+}
