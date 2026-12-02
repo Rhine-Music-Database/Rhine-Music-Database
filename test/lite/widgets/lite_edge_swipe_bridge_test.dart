@@ -56,6 +56,44 @@ void main() {
     expect(previous, 1);
   });
 
+  testWidgets('bouncing pager scroll updates cross after one drag release', (
+    tester,
+  ) async {
+    int next = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LiteEdgeSwipeBridge(
+          onNext: () => next++,
+          child: const SizedBox.expand(key: ValueKey<String>('edge-target')),
+        ),
+      ),
+    );
+
+    final BuildContext context = tester.element(
+      find.byKey(const ValueKey<String>('edge-target')),
+    );
+    final FixedScrollMetrics metrics = FixedScrollMetrics(
+      minScrollExtent: 0,
+      maxScrollExtent: 100,
+      pixels: 120,
+      viewportDimension: 100,
+      devicePixelRatio: 1,
+      axisDirection: AxisDirection.right,
+    );
+    ScrollUpdateNotification(
+      metrics: metrics,
+      context: context,
+      scrollDelta: -1,
+      dragDetails: DragUpdateDetails(
+        delta: const Offset(-56, 0),
+        globalPosition: const Offset(200, 200),
+      ),
+    ).dispatch(context);
+    ScrollEndNotification(metrics: metrics, context: context).dispatch(context);
+
+    expect(next, 1);
+  });
+
   testWidgets('vertical list overscroll never changes the top-level page', (
     tester,
   ) async {

@@ -515,6 +515,27 @@ class _LiteEdgeSwipeBridgeState extends State<LiteEdgeSwipeBridge> {
       }
       _direction = direction;
       _distance += notification.overscroll.abs();
+    } else if (notification is ScrollUpdateNotification &&
+        axis == Axis.horizontal &&
+        notification.dragDetails != null) {
+      final ScrollMetrics metrics = notification.metrics;
+      final double delta =
+          notification.dragDetails?.delta.dx.abs() ??
+          notification.scrollDelta?.abs() ??
+          0;
+      final bool beyondStart = metrics.pixels < metrics.minScrollExtent;
+      final bool beyondEnd = metrics.pixels > metrics.maxScrollExtent;
+      if (!beyondStart && !beyondEnd) {
+        _distance = 0;
+        _direction = 0;
+      } else {
+        final int direction = beyondStart ? -1 : 1;
+        if (_direction != 0 && _direction != direction) {
+          _distance = 0;
+        }
+        _direction = direction;
+        _distance += delta;
+      }
     } else if (notification is ScrollEndNotification) {
       final bool crossed = _distance >= widget.threshold;
       final int direction = _direction;
