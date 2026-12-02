@@ -22,7 +22,7 @@ void main() {
           '${basicSettingsPreferencePrefix}quality': 'lossless',
         },
         package: const BasicSettingsPackageInfo(
-          packageName: 'rhine.music.database.liteqa',
+          packageName: 'rhine.music.database',
           versionName: '0.799.825',
           versionCode: 799825,
           debuggable: false,

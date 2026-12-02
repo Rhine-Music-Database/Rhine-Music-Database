@@ -94,13 +94,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        // 验收包与已安装应用并存，且不会触碰生产应用的私有目录。
-        applicationId = if (providers.gradleProperty("rhineLiteAcceptance").orNull == "true") {
-            "rhine.music.database.liteqa"
-        } else {
-            "rhine.music.database"
-        }
+        applicationId = "rhine.music.database"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         // DEDUP-43：minSdk 对齐 Qt qtMinSdkVersion=28（显式 pin，不随 flutter.* 漂移）。
