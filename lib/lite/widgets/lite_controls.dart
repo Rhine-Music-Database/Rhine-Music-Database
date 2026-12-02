@@ -396,7 +396,6 @@ class LiteSegmentedTabs extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final LitePalette palette = LitePalette.of(context);
     return SizedBox(
       width: double.infinity,
       height: height,
@@ -404,67 +403,140 @@ class LiteSegmentedTabs extends StatelessWidget {
         children: <Widget>[
           for (int index = 0; index < items.length; index++)
             Expanded(
-              child: Semantics(
-                button: true,
+              child: LiteCardTabCell(
+                label: items[index].label,
                 selected: items[index].value == selected,
-                child: InkWell(
-                  onTap: () => onSelected(items[index].value),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: <Widget>[
-                      Align(
-                        alignment: Alignment.center,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 3),
-                          child: Text(
-                            items[index].label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              color: items[index].value == selected
-                                  ? palette.ink
-                                  : palette.muted,
-                              fontSize: 12,
-                              fontWeight: items[index].value == selected
-                                  ? FontWeight.w600
-                                  : FontWeight.w400,
-                            ),
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        left: index == 0 ? 0 : 5,
-                        right: index == items.length - 1 ? 0 : 5,
-                        bottom: 0,
-                        child: SizedBox(
-                          height: items[index].value == selected ? 2 : .7,
-                          child: ColoredBox(
-                            color: items[index].value == selected
-                                ? LitePalette.amber
-                                : palette.line,
-                          ),
-                        ),
-                      ),
-                      if (index > 0)
-                        Positioned(
-                          left: 0,
-                          top: 10,
-                          bottom: 10,
-                          child: SizedBox(
-                            width: .7,
-                            child: ColoredBox(color: palette.line),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
+                onTap: () => onSelected(items[index].value),
+                drawLeftBorder: index > 0,
               ),
             ),
         ],
       ),
     );
   }
+}
+
+class LiteCardTabCell extends StatelessWidget {
+  const LiteCardTabCell({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.drawLeftBorder = false,
+    this.horizontalPadding = 12,
+    super.key,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final bool drawLeftBorder;
+  final double horizontalPadding;
+
+  @override
+  Widget build(BuildContext context) {
+    final LitePalette palette = LitePalette.of(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          height: double.infinity,
+          alignment: Alignment.center,
+          padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+          decoration: BoxDecoration(
+            color: selected ? palette.paper : palette.surface,
+            border: Border(
+              left: drawLeftBorder
+                  ? BorderSide(color: palette.line, width: .7)
+                  : BorderSide.none,
+              top: BorderSide(color: palette.line, width: .7),
+              right: BorderSide(color: palette.line, width: .7),
+              bottom: BorderSide(
+                color: selected ? LitePalette.amber : palette.line,
+                width: selected ? 2 : .7,
+              ),
+            ),
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: selected ? palette.ink : palette.muted,
+              fontSize: 12,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Bridges an overscroll at an inner pager edge to the enclosing top-level
+/// navigator. The tab strip and page heading never move with this gesture.
+class LiteEdgeSwipeBridge extends StatefulWidget {
+  const LiteEdgeSwipeBridge({
+    required this.child,
+    this.onPrevious,
+    this.onNext,
+    this.threshold = 42,
+    super.key,
+  });
+
+  final Widget child;
+  final VoidCallback? onPrevious;
+  final VoidCallback? onNext;
+  final double threshold;
+
+  @override
+  State<LiteEdgeSwipeBridge> createState() => _LiteEdgeSwipeBridgeState();
+}
+
+class _LiteEdgeSwipeBridgeState extends State<LiteEdgeSwipeBridge> {
+  double _distance = 0;
+  int _direction = 0;
+
+  bool _notification(ScrollNotification notification) {
+    final Axis axis = switch (notification.metrics.axisDirection) {
+      AxisDirection.left || AxisDirection.right => Axis.horizontal,
+      AxisDirection.up || AxisDirection.down => Axis.vertical,
+    };
+    if (notification is OverscrollNotification &&
+        axis == Axis.horizontal &&
+        notification.dragDetails != null &&
+        notification.overscroll != 0) {
+      final int direction = notification.overscroll < 0 ? -1 : 1;
+      if (_direction != 0 && _direction != direction) {
+        _distance = 0;
+      }
+      _direction = direction;
+      _distance += notification.overscroll.abs();
+    } else if (notification is ScrollEndNotification) {
+      final bool crossed = _distance >= widget.threshold;
+      final int direction = _direction;
+      _distance = 0;
+      _direction = 0;
+      if (crossed) {
+        if (direction < 0) {
+          widget.onPrevious?.call();
+        } else {
+          widget.onNext?.call();
+        }
+      }
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      NotificationListener<ScrollNotification>(
+        onNotification: _notification,
+        child: widget.child,
+      );
 }
 
 class LiteTerminalButton extends StatelessWidget {
@@ -665,7 +737,7 @@ class LiteSettingRow extends StatelessWidget {
             const SizedBox(width: 14),
             if (control != null)
               control!
-            else
+            else if (onTap != null)
               Container(
                 constraints: const BoxConstraints(minWidth: 116, minHeight: 34),
                 padding: const EdgeInsets.symmetric(
@@ -689,6 +761,14 @@ class LiteSettingRow extends StatelessWidget {
                     LiteIcon(icon, size: 14, color: palette.muted),
                   ],
                 ),
+              ),
+            if (control == null && onTap == null)
+              Text(
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.right,
+                style: TextStyle(color: palette.muted, fontSize: 11),
               ),
           ],
         ),

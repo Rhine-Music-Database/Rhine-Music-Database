@@ -240,22 +240,7 @@ class _LitePluginDetailPageState extends State<LitePluginDetailPage> {
         key: PageStorageKey<String>('lite-plugin-$id'),
         padding: EdgeInsets.zero,
         children: <Widget>[
-          LitePageHeading(
-            title: title,
-            index: 'PL',
-            caption: 'PLUGIN / $id',
-            trailing: InkWell(
-              onTap: widget.onBack,
-              child: Padding(
-                padding: const EdgeInsets.all(8),
-                child: LiteIcon(
-                  LiteGlyph.back,
-                  size: 20,
-                  color: LitePalette.of(context).ink,
-                ),
-              ),
-            ),
-          ),
+          LitePageHeading(title: title, index: 'PL', caption: 'PLUGIN / $id'),
           if (installed == null && market == null)
             Padding(
               padding: const EdgeInsets.all(20),

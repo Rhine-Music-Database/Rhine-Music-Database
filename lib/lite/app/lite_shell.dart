@@ -14,6 +14,8 @@ class LiteShell extends StatefulWidget {
     this.playerBar,
     this.announcement,
     this.retry,
+    this.onBottomTabSelected,
+    this.onSwipePageSelected,
   });
 
   final LiteNavigation navigation;
@@ -21,6 +23,8 @@ class LiteShell extends StatefulWidget {
   final Widget? playerBar;
   final String? announcement;
   final VoidCallback? retry;
+  final ValueChanged<LiteTab>? onBottomTabSelected;
+  final ValueChanged<LiteTab>? onSwipePageSelected;
 
   @override
   State<LiteShell> createState() => _LiteShellState();
@@ -29,7 +33,6 @@ class LiteShell extends StatefulWidget {
 class _LiteShellState extends State<LiteShell> {
   final PageStorageBucket _pageStorage = PageStorageBucket();
   late final PageController _pages;
-  bool _jumping = false;
   int _currentPage = 0;
 
   @override
@@ -60,13 +63,11 @@ class _LiteShellState extends State<LiteShell> {
     final int target = widget.navigation.index;
     if (_currentPage != target && _pages.hasClients) {
       _currentPage = target;
-      _jumping = true;
       _pages.animateToPage(
         target,
         duration: const Duration(milliseconds: 260),
         curve: Curves.easeOutCubic,
       );
-      _jumping = false;
     }
     if (mounted) setState(() {});
   }
@@ -159,9 +160,17 @@ class _LiteShellState extends State<LiteShell> {
                               );
                             },
                             onPageChanged: (index) {
-                              if (_jumping) return;
+                              final LitePage page = widget.pages[index];
+                              // Bottom navigation updates the selected page id
+                              // before the shell starts animating. A swipe still
+                              // sees the old id here and is therefore the only
+                              // case that should hand the group boundary action
+                              // back to the app.
+                              if (navigation.currentId != page.id) {
+                                widget.onSwipePageSelected?.call(page.group);
+                              }
                               _currentPage = index;
-                              navigation.go(widget.pages[index].id);
+                              navigation.go(page.id);
                             },
                           ),
                         ),
@@ -171,24 +180,43 @@ class _LiteShellState extends State<LiteShell> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Align(
-                                  alignment: AlignmentDirectional.centerStart,
-                                  child: Padding(
-                                    padding: const EdgeInsets.fromLTRB(
-                                      12,
-                                      6,
-                                      12,
-                                      0,
+                                Material(
+                                  color: palette.surface,
+                                  child: InkWell(
+                                    key: const ValueKey<String>(
+                                      'lite-detail-back',
                                     ),
-                                    child: InkWell(
-                                      onTap: navigation.back,
-                                      child: Padding(
-                                        padding: const EdgeInsets.all(10),
-                                        child: LiteIcon(
-                                          LiteGlyph.back,
-                                          size: 21,
-                                          color: palette.ink,
+                                    onTap: navigation.back,
+                                    child: Container(
+                                      height: 44,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 20,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        border: Border(
+                                          bottom: BorderSide(
+                                            color: palette.line,
+                                            width: .7,
+                                          ),
                                         ),
+                                      ),
+                                      child: Row(
+                                        children: <Widget>[
+                                          LiteIcon(
+                                            LiteGlyph.back,
+                                            size: 19,
+                                            color: palette.ink,
+                                          ),
+                                          const SizedBox(width: 9),
+                                          Text(
+                                            '返回',
+                                            style: TextStyle(
+                                              color: palette.ink,
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ),
                                   ),
@@ -205,7 +233,10 @@ class _LiteShellState extends State<LiteShell> {
                   if (widget.playerBar != null) widget.playerBar!,
                   _BottomNavigation(
                     current: navigation.group,
-                    onSelect: navigation.selectTab,
+                    onSelect: (LiteTab tab) {
+                      widget.onBottomTabSelected?.call(tab);
+                      navigation.selectTab(tab);
+                    },
                   ),
                 ],
               ],

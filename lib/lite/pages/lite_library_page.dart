@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../basic/basic_art_cache.dart';
@@ -18,96 +20,272 @@ class LiteLibraryTab {
 /// Action-mode counterpart to `hud/portrait/portrait_pages_library.dart`.
 /// Lane order and names come from the active provider descriptor, never from a
 /// Siren-only hard-coded enum.
-class LiteLibraryPage extends StatelessWidget {
+class LiteLibraryPage extends StatefulWidget {
   const LiteLibraryPage({
     required this.controller,
-    required this.lane,
     required this.tabs,
-    required this.onLaneSelected,
     required this.onOpenItem,
     required this.searchResults,
     this.descriptor,
     this.artCache,
+    this.onPreviousGroup,
+    this.onNextGroup,
+    this.requestedLane,
     super.key,
   });
 
   final BasicController controller;
-  final int lane;
   final List<LiteLibraryTab> tabs;
-  final ValueChanged<int> onLaneSelected;
   final ValueChanged<BasicListItem> onOpenItem;
   final Widget searchResults;
   final ProviderDescriptor? descriptor;
   final BasicArtCache? artCache;
+  final VoidCallback? onPreviousGroup;
+  final VoidCallback? onNextGroup;
+  final int? requestedLane;
+
+  @override
+  State<LiteLibraryPage> createState() => _LiteLibraryPageState();
+}
+
+class _LiteLibraryPageState extends State<LiteLibraryPage> {
+  final PageStorageBucket _storage = PageStorageBucket();
+  late PageController _pages;
+  late int _selectedLane;
+  int? _lastControllerLane;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedLane = _initialLane();
+    _lastControllerLane = widget.controller.state.selectedLane;
+    _pages = PageController(initialPage: _laneIndex(_selectedLane));
+    widget.controller.addListener(_controllerChanged);
+    if (_lastControllerLane != _selectedLane) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(widget.controller.selectLane(_selectedLane));
+      });
+    }
+  }
+
+  int _initialLane() {
+    final int? requested = widget.requestedLane;
+    if (requested != null &&
+        widget.tabs.any((LiteLibraryTab tab) => tab.lane == requested)) {
+      return requested;
+    }
+    return widget.tabs.isEmpty ? basicSearchLane : widget.tabs.first.lane;
+  }
+
+  int _laneIndex(int lane) {
+    final int index = widget.tabs.indexWhere(
+      (LiteLibraryTab tab) => tab.lane == lane,
+    );
+    return index < 0 ? 0 : index;
+  }
+
+  @override
+  void didUpdateWidget(covariant LiteLibraryPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_controllerChanged);
+      widget.controller.addListener(_controllerChanged);
+    }
+    final bool orderChanged =
+        oldWidget.tabs.length != widget.tabs.length ||
+        <int>[
+          for (int index = 0; index < widget.tabs.length; index++)
+            if (index >= oldWidget.tabs.length ||
+                oldWidget.tabs[index].lane != widget.tabs[index].lane)
+              index,
+        ].isNotEmpty;
+    if (!widget.tabs.any((LiteLibraryTab tab) => tab.lane == _selectedLane)) {
+      _selectedLane = _initialLane();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _pages.hasClients) {
+          _pages.jumpToPage(_laneIndex(_selectedLane));
+        }
+      });
+    } else if (widget.requestedLane != null &&
+        widget.requestedLane != oldWidget.requestedLane &&
+        widget.requestedLane != _selectedLane) {
+      _selectedLane = widget.requestedLane!;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(widget.controller.selectLane(_selectedLane));
+        if (_pages.hasClients) {
+          _pages.jumpToPage(_laneIndex(_selectedLane));
+        }
+      });
+    } else if (orderChanged) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _pages.hasClients) {
+          _pages.jumpToPage(_laneIndex(_selectedLane));
+        }
+      });
+    }
+  }
+
+  void _controllerChanged() {
+    final int lane = widget.controller.state.selectedLane;
+    if (lane == _lastControllerLane) return;
+    _lastControllerLane = lane;
+    if (!mounted ||
+        lane == _selectedLane ||
+        !widget.tabs.any((LiteLibraryTab tab) => tab.lane == lane)) {
+      return;
+    }
+    setState(() => _selectedLane = lane);
+    if (_pages.hasClients) {
+      _pages.animateToPage(
+        _laneIndex(lane),
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  void _selectTab(int lane) {
+    if (lane == _selectedLane) return;
+    setState(() => _selectedLane = lane);
+    unawaited(widget.controller.selectLane(lane));
+    if (_pages.hasClients) {
+      _pages.animateToPage(
+        _laneIndex(lane),
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_controllerChanged);
+    _pages.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: controller,
+    listenable: widget.controller,
     builder: (BuildContext context, Widget? child) {
-      final BasicViewState state = controller.state;
-      final String title = lane >= 0 && lane < state.laneColumns.length
-          ? state.laneColumns[lane]
-          : '资料库';
-      final int orderIndex = _sourceIndex(state, lane);
-      final List<BasicListItem> items = _itemsForLane(state, lane);
+      final BasicViewState state = widget.controller.state;
+      final String title = _displayLaneLabel(
+        _selectedLane,
+        state.laneName(_selectedLane),
+      );
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           LitePageHeading(
             title: title,
-            index: (orderIndex + 1).toString().padLeft(2, '0'),
-            caption: 'ARCHIVE / ${descriptor?.label ?? 'LIBRARY'}',
+            index: (_laneIndex(_selectedLane) + 1).toString().padLeft(2, '0'),
+            caption: 'ARCHIVE / ${widget.descriptor?.label ?? 'LIBRARY'}',
           ),
           LiteSegmentedTabs(
             items: <LiteTabItem>[
-              for (final LiteLibraryTab tab in tabs)
-                LiteTabItem(tab.label, tab.lane),
+              for (final LiteLibraryTab tab in widget.tabs)
+                LiteTabItem(_displayLaneLabel(tab.lane, tab.label), tab.lane),
             ],
-            selected: lane,
-            onSelected: (Object value) => onLaneSelected(value as int),
+            selected: _selectedLane,
+            onSelected: (Object value) => _selectTab(value as int),
           ),
           Expanded(
-            child: lane == basicSearchLane
-                ? searchResults
-                : _LibraryList(
-                    controller: controller,
-                    lane: lane,
-                    title: title,
-                    items: items,
-                    descriptor: descriptor,
-                    artCache: artCache,
-                    onOpen: onOpenItem,
+            child: LiteEdgeSwipeBridge(
+              onPrevious: _laneIndex(_selectedLane) == 0
+                  ? widget.onPreviousGroup
+                  : null,
+              onNext: _laneIndex(_selectedLane) == widget.tabs.length - 1
+                  ? widget.onNextGroup
+                  : null,
+              child: PageStorage(
+                bucket: _storage,
+                child: PageView.builder(
+                  key: const ValueKey<String>('lite-library-pager'),
+                  controller: _pages,
+                  itemCount: widget.tabs.length,
+                  physics: const BouncingScrollPhysics(
+                    parent: PageScrollPhysics(),
                   ),
+                  onPageChanged: (int index) {
+                    final int lane = widget.tabs[index].lane;
+                    if (lane == _selectedLane) return;
+                    setState(() => _selectedLane = lane);
+                    unawaited(widget.controller.selectLane(lane));
+                  },
+                  itemBuilder: (BuildContext context, int index) {
+                    final LiteLibraryTab tab = widget.tabs[index];
+                    return _KeepAliveLane(
+                      key: ValueKey<int>(tab.lane),
+                      child: Builder(
+                        builder: (BuildContext context) {
+                          if (tab.lane == basicSearchLane) {
+                            return widget.searchResults;
+                          }
+                          return _LibraryList(
+                            controller: widget.controller,
+                            lane: tab.lane,
+                            title: tab.label,
+                            state: state,
+                            descriptor: widget.descriptor,
+                            artCache: widget.artCache,
+                            onOpen: widget.onOpenItem,
+                          );
+                        },
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
           ),
         ],
       );
     },
   );
 
-  static int _sourceIndex(BasicViewState state, int lane) {
-    final List<int> order = state.laneColumns.isEmpty
-        ? const <int>[0, 1, 2, 3, 4]
-        : List<int>.generate(state.laneColumns.length, (int index) => index);
-    final int index = order.indexOf(lane);
-    return index < 0 ? lane : index;
-  }
-
-  static List<BasicListItem> _itemsForLane(BasicViewState state, int lane) {
-    if (lane >= 0 &&
-        lane < state.laneItems.length &&
-        (state.laneItems.isNotEmpty || state.laneItemsGeneration > 0)) {
-      return state.laneItems[lane];
-    }
-    return basicLibraryItems(state.copyWith(selectedLane: lane));
+  static String _displayLaneLabel(int lane, String source) {
+    if (lane == 1) return '红心歌曲';
+    return source.isEmpty ? '资料库' : source;
   }
 }
 
-class _LibraryList extends StatelessWidget {
+class _KeepAliveLane extends StatefulWidget {
+  const _KeepAliveLane({required super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<_KeepAliveLane> createState() => _KeepAliveLaneState();
+}
+
+class _KeepAliveLaneState extends State<_KeepAliveLane>
+    with AutomaticKeepAliveClientMixin<_KeepAliveLane> {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
+  }
+}
+
+List<BasicListItem> _itemsForLane(BasicViewState state, int lane) {
+  if (lane >= 0 &&
+      lane < state.laneItems.length &&
+      (state.laneItems.isNotEmpty || state.laneItemsGeneration > 0)) {
+    return state.laneItems[lane];
+  }
+  return basicLibraryItems(state.copyWith(selectedLane: lane));
+}
+
+class _LibraryList extends StatefulWidget {
   const _LibraryList({
     required this.controller,
     required this.lane,
     required this.title,
-    required this.items,
+    required this.state,
     required this.descriptor,
     required this.artCache,
     required this.onOpen,
@@ -116,26 +294,87 @@ class _LibraryList extends StatelessWidget {
   final BasicController controller;
   final int lane;
   final String title;
-  final List<BasicListItem> items;
+  final BasicViewState state;
   final ProviderDescriptor? descriptor;
   final BasicArtCache? artCache;
   final ValueChanged<BasicListItem> onOpen;
 
+  @override
+  State<_LibraryList> createState() => _LibraryListState();
+}
+
+class _LibraryListState extends State<_LibraryList> {
+  final ScrollController _scroll = ScrollController();
+
+  List<BasicListItem> get _items => _itemsForLane(widget.state, widget.lane);
+
   bool get _editable =>
-      lane == 2 &&
-      (controller.collectionsWritable ||
-          (controller.state.searchRemote &&
-              descriptor?.playlistEditable == true));
+      widget.lane == 2 &&
+      (widget.controller.collectionsWritable ||
+          (widget.state.searchRemote && descriptor?.playlistEditable == true));
+
+  ProviderDescriptor? get descriptor => widget.descriptor;
+
+  bool get _hasMore => switch ((widget.state.searchRemote, widget.lane)) {
+    (true, 1) => widget.controller.serverLikedHasMore,
+    (true, 4) => widget.controller.serverAlbumsHasMore,
+    _ => false,
+  };
+
+  bool get _loadingMore => switch ((widget.state.searchRemote, widget.lane)) {
+    (true, 1) => widget.controller.serverLikedLoading,
+    (true, 4) => widget.controller.serverAlbumsLoading,
+    _ => false,
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_onScroll);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _requestMore());
+  }
+
+  @override
+  void didUpdateWidget(covariant _LibraryList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _requestMore());
+  }
+
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    if (_scroll.position.extentAfter < 280) _requestMore();
+  }
+
+  void _requestMore() {
+    if (!mounted || _loadingMore || !_hasMore) return;
+    switch ((widget.state.searchRemote, widget.lane)) {
+      case (true, 1):
+        unawaited(widget.controller.loadMoreServerLiked());
+      case (true, 4):
+        unawaited(widget.controller.loadMoreServerAlbums());
+      default:
+        return;
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll
+      ..removeListener(_onScroll)
+      ..dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final LitePalette palette = LitePalette.of(context);
+    final List<BasicListItem> items = _items;
     if (items.isEmpty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(28),
           child: Text(
-            _emptyText(controller.state),
+            _emptyText(widget.state),
             textAlign: TextAlign.center,
             style: TextStyle(color: palette.muted, fontSize: 12),
           ),
@@ -143,7 +382,8 @@ class _LibraryList extends StatelessWidget {
       );
     }
     return CustomScrollView(
-      key: PageStorageKey<String>('lite-library-$lane'),
+      key: PageStorageKey<String>('lite-library-${widget.lane}'),
+      controller: _scroll,
       physics: const BouncingScrollPhysics(
         parent: AlwaysScrollableScrollPhysics(),
       ),
@@ -155,7 +395,7 @@ class _LibraryList extends StatelessWidget {
               children: <Widget>[
                 Expanded(
                   child: Text(
-                    '上下滑动浏览 / ${title.toUpperCase()}',
+                    '上下滑动浏览 / ${widget.title.toUpperCase()}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -198,35 +438,61 @@ class _LibraryList extends StatelessWidget {
           itemCount: items.length,
           itemBuilder: (BuildContext context, int index) {
             final BasicListItem item = items[index];
+            final String cover = liteItemCover(widget.state, item);
             return _LibraryRow(
               item: item,
-              artCache: artCache,
+              cover: cover,
+              artCache: widget.artCache,
               number: index + 1,
-              onOpen: () => onOpen(item),
+              onOpen: () => widget.onOpen(item.copyWith(cover: cover)),
               onMore: () => _more(context, item),
             );
           },
         ),
+        if (_hasMore || _loadingMore)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+              child: Center(
+                child: _loadingMore
+                    ? SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 1.5,
+                          color: palette.muted,
+                        ),
+                      )
+                    : Text(
+                        '继续向下滚动以加载更多',
+                        style: TextStyle(color: palette.muted, fontSize: 9),
+                      ),
+              ),
+            ),
+          ),
         const SliverToBoxAdapter(child: SizedBox(height: 20)),
       ],
     );
   }
 
   String _emptyText(BasicViewState state) {
-    if (state.loading) return '正在读取$title…';
-    if (lane == 1 && !state.searchRemote && !state.localCollectionsAvailable) {
+    if (state.loading) return '正在读取${widget.title}…';
+    if (widget.lane == 1 &&
+        !state.searchRemote &&
+        !state.localCollectionsAvailable) {
       return state.error.isEmpty ? '本地收藏尚未接入' : state.error;
     }
-    if (lane == 2 && !state.searchRemote && !state.localCollectionsAvailable) {
+    if (widget.lane == 2 &&
+        !state.searchRemote &&
+        !state.localCollectionsAvailable) {
       return state.error.isEmpty ? '本机歌单尚未接入' : state.error;
     }
-    return state.status.isNotEmpty ? state.status : '暂无$title';
+    return state.status.isNotEmpty ? state.status : '暂无${widget.title}';
   }
 
   Future<void> _createPlaylist(BuildContext context) async {
     final String? title = await _playlistName(context);
     if (title == null || title.isEmpty) return;
-    final String status = await controller.createPlaylist(title);
+    final String status = await widget.controller.createPlaylist(title);
     if (context.mounted && status.isNotEmpty) _notice(context, status);
   }
 
@@ -235,13 +501,13 @@ class _LibraryList extends StatelessWidget {
       if (item.kind == 'song') const LiteDialogAction<String>('播放', 'play'),
       if (item.kind == 'song')
         LiteDialogAction<String>(
-          controller.isLiked(item.id) ? '取消红心' : '设为红心',
+          widget.controller.isLiked(item.id) ? '取消红心' : '设为红心',
           'like',
         ),
       if (item.kind == 'song' &&
-          (controller.state.searchRemote
-                  ? controller.state.serverPlaylists
-                  : controller.state.localPlaylists)
+          (widget.controller.state.searchRemote
+                  ? widget.controller.state.serverPlaylists
+                  : widget.controller.state.localPlaylists)
               .isNotEmpty)
         const LiteDialogAction<String>('加入歌单', 'playlist'),
       if (_editable && item.kind == 'playlist')
@@ -261,19 +527,22 @@ class _LibraryList extends StatelessWidget {
     );
     if (!context.mounted || action == null || action == 'cancel') return;
     if (action == 'play') {
-      if (controller.resolveResultSong(item.toResult())
+      if (widget.controller.resolveResultSong(item.toResult())
           case final SirenSong song) {
-        await controller.openSong(song);
+        await widget.controller.openSong(song);
       }
     } else if (action == 'like') {
-      final String status = await controller.toggleLiked(item.id);
+      final String status = await widget.controller.toggleLiked(item.id);
       if (context.mounted) _notice(context, status);
     } else if (action == 'playlist') {
       await _addToPlaylist(context, item);
     } else if (action == 'rename') {
       final String? title = await _playlistName(context, current: item.title);
       if (title == null || title.isEmpty) return;
-      final String status = await controller.renamePlaylist(item.id, title);
+      final String status = await widget.controller.renamePlaylist(
+        item.id,
+        title,
+      );
       if (context.mounted) _notice(context, status);
     } else if (action == 'delete') {
       final bool confirmed =
@@ -288,15 +557,16 @@ class _LibraryList extends StatelessWidget {
           ) ??
           false;
       if (!confirmed) return;
-      final String status = await controller.deletePlaylist(item.id);
+      final String status = await widget.controller.deletePlaylist(item.id);
       if (context.mounted) _notice(context, status);
     }
   }
 
   Future<void> _addToPlaylist(BuildContext context, BasicListItem item) async {
-    final List<BasicLocalPlaylist> playlists = controller.state.searchRemote
-        ? controller.state.serverPlaylists
-        : controller.state.localPlaylists;
+    final List<BasicLocalPlaylist> playlists =
+        widget.controller.state.searchRemote
+        ? widget.controller.state.serverPlaylists
+        : widget.controller.state.localPlaylists;
     final String? id = await showLiteDialog<String>(
       context: context,
       title: '加入歌单',
@@ -320,7 +590,7 @@ class _LibraryList extends StatelessWidget {
       ],
     );
     if (id == null || id.isEmpty) return;
-    final String status = await controller.addToPlaylist(id, item.id);
+    final String status = await widget.controller.addToPlaylist(id, item.id);
     if (context.mounted) _notice(context, status);
   }
 
@@ -358,6 +628,7 @@ class _LibraryList extends StatelessWidget {
 class _LibraryRow extends StatelessWidget {
   const _LibraryRow({
     required this.item,
+    required this.cover,
     required this.artCache,
     required this.number,
     required this.onOpen,
@@ -365,6 +636,7 @@ class _LibraryRow extends StatelessWidget {
   });
 
   final BasicListItem item;
+  final String cover;
   final BasicArtCache? artCache;
   final int number;
   final VoidCallback onOpen;
@@ -393,7 +665,7 @@ class _LibraryRow extends StatelessWidget {
               ),
             ),
             LiteCover(
-              cover: item.cover,
+              cover: cover,
               artCache: artCache,
               glyph: liteGlyphForKind(item.kind),
               dimension: 38,

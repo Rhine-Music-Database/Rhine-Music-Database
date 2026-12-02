@@ -7,15 +7,55 @@ import 'package:rhine_music_database/lite/app/lite_theme.dart';
 import 'package:rhine_music_database/lite/navigation/lite_navigation.dart';
 import 'package:rhine_music_database/lite/pages/lite_library_page.dart';
 import 'package:rhine_music_database/lite/widgets/lite_controls.dart';
+import 'package:rhine_music_database/lite/widgets/lite_media_row.dart';
 
 import '../lite_test_audio.dart';
 
 void main() {
-  testWidgets('descriptor lanes, swipe paging and row actions stay aligned', (
+  test('playlist rows recover their own provider cover', () {
+    const BasicViewState state = BasicViewState(
+      searchRemote: true,
+      selectedLane: 2,
+      serverPlaylists: <BasicLocalPlaylist>[
+        BasicLocalPlaylist(
+          id: 'owned',
+          title: '自己的歌单',
+          cover: 'https://example.test/owned.jpg',
+        ),
+      ],
+      serverCollectedPlaylists: <BasicLocalPlaylist>[
+        BasicLocalPlaylist(
+          id: 'saved',
+          title: '收藏歌单',
+          cover: 'https://example.test/saved.jpg',
+        ),
+      ],
+    );
+    const BasicListItem owned = BasicListItem(
+      title: '自己的歌单',
+      kind: 'playlist',
+      index: 0,
+      id: 'owned',
+    );
+    const BasicListItem saved = BasicListItem(
+      title: '收藏歌单',
+      kind: 'playlist',
+      index: 0,
+      id: 'saved',
+    );
+
+    expect(liteItemCover(state, owned), 'https://example.test/owned.jpg');
+    expect(
+      liteItemCover(state.copyWith(selectedLane: 3), saved),
+      'https://example.test/saved.jpg',
+    );
+  });
+
+  testWidgets('descriptor lanes page below a fixed card tab strip', (
     tester,
   ) async {
     final controller = _Controller();
-    final navigation = LiteNavigation('library:1');
+    final navigation = LiteNavigation('archive');
     addTearDown(controller.dispose);
     addTearDown(navigation.dispose);
     await tester.binding.setSurfaceSize(const Size(393, 650));
@@ -34,19 +74,16 @@ void main() {
         home: LiteShell(
           navigation: navigation,
           pages: <LitePage>[
-            for (final LiteLibraryTab tab in tabs)
-              LitePage(
-                'library:${tab.lane}',
-                LiteTab.archive,
-                (_) => LiteLibraryPage(
-                  controller: controller,
-                  lane: tab.lane,
-                  tabs: tabs,
-                  onLaneSelected: (int lane) => navigation.go('library:$lane'),
-                  onOpenItem: opened.add,
-                  searchResults: const Center(child: Text('搜索数据')),
-                ),
+            LitePage(
+              'archive',
+              LiteTab.archive,
+              (_) => LiteLibraryPage(
+                controller: controller,
+                tabs: tabs,
+                onOpenItem: opened.add,
+                searchResults: const Center(child: Text('搜索数据')),
               ),
+            ),
           ],
         ),
       ),
@@ -64,44 +101,53 @@ void main() {
             ),
           )
           .map((Text text) => text.data),
-      <String>['喜欢的歌曲', '我的歌单', '全部歌曲', '全部专辑', '搜索结果'],
+      <String>['红心歌曲', '我的歌单', '全部歌曲', '全部专辑', '搜索结果'],
     );
+    final Finder tabStrip = find.byType(LiteSegmentedTabs);
+    final Rect fixedTabs = tester.getRect(tabStrip);
+    expect(fixedTabs.left, 0);
+    expect(fixedTabs.right, 393);
     expect(find.text('测试艺人 - 测试专辑'), findsOneWidget);
     await tester.tap(find.text('红心单曲'));
     expect(opened.single.id, 'liked-0');
 
     const body = Offset(320, 330);
-    await tester.dragFrom(body, const Offset(260, 0));
+    await tester.dragFrom(body, const Offset(280, 0));
     await tester.pumpAndSettle();
-    expect(navigation.currentId, 'library:1');
+    expect(navigation.currentId, 'archive');
+    expect(tester.getRect(tabStrip), fixedTabs);
 
     await tester.dragFrom(body, const Offset(-280, 0));
     await tester.pumpAndSettle();
-    expect(navigation.currentId, 'library:2');
+    expect(navigation.currentId, 'archive');
+    expect(tester.getRect(tabStrip), fixedTabs);
     await tester.tap(find.text('自建内容'));
     expect(opened.last.id, 'mine');
 
-    await tester.dragFrom(body, const Offset(-280, 0));
-    await tester.pumpAndSettle();
-    expect(navigation.currentId, 'library:3');
-    await tester.dragFrom(body, const Offset(-280, 0));
-    await tester.pumpAndSettle();
-    expect(navigation.currentId, 'library:4');
+    for (final String label in <String>['全部歌曲', '全部专辑']) {
+      await tester.tap(
+        find.descendant(of: tabStrip, matching: find.text(label)),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getRect(tabStrip), fixedTabs);
+    }
     expect(find.text('普通目录专辑'), findsOneWidget);
     await tester.tap(find.text('普通目录专辑'));
     expect(opened.last.kind, 'album');
 
-    await tester.dragFrom(body, const Offset(-280, 0));
+    await tester.tap(
+      find.descendant(of: tabStrip, matching: find.text('搜索结果')),
+    );
     await tester.pumpAndSettle();
-    expect(navigation.currentId, 'library:0');
     expect(find.text('搜索数据'), findsOneWidget);
     await tester.dragFrom(body, const Offset(-280, 0));
     await tester.pumpAndSettle();
-    expect(navigation.currentId, 'library:0');
+    expect(navigation.currentId, 'archive');
+    expect(find.text('搜索数据'), findsOneWidget);
 
     await tester.dragFrom(const Offset(220, 360), const Offset(0, -220));
     await tester.pumpAndSettle();
-    expect(navigation.currentId, 'library:0');
+    expect(navigation.currentId, 'archive');
     expect(find.byType(GlowingOverscrollIndicator), findsNothing);
     expect(find.byType(StretchingOverscrollIndicator), findsNothing);
   });
@@ -113,6 +159,7 @@ class _Controller extends BasicController {
   @override
   BasicViewState get state => const BasicViewState(
     localCollectionsAvailable: true,
+    selectedLane: 3,
     songs: [
       SirenSong(
         id: 'liked-0',

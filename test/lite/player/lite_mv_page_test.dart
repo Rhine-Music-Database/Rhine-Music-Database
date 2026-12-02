@@ -25,6 +25,26 @@ const SirenSong _song = SirenSong(
 );
 
 void main() {
+  test(
+    'a supported provider with no matching MV is not reported as unsupported',
+    () async {
+      final MvController mv = MvController(
+        preferences: _MemoryPreferencePort(),
+      );
+      final ProviderGateway gateway = _SupportedMvGateway();
+      await mv.attach(
+        gateway,
+        providerSupportsMv: true,
+        providerSupportsMvVersions: false,
+      );
+      await mv.refresh(trackId: _song.id, force: true);
+
+      expect(mv.supported, isTrue);
+      expect(mv.state.status, isNot(mvUnsupportedStatus));
+      expect(mv.state.status, contains('此歌曲没有关联 MV'));
+    },
+  );
+
   testWidgets('unsupported providers show terminal status without decoding', (
     tester,
   ) async {
@@ -82,4 +102,18 @@ class _MemoryPreferencePort implements PreferencePort {
 
   @override
   void write(String key, String value) => _values[key] = value;
+}
+
+class _SupportedMvGateway implements ProviderGateway {
+  @override
+  String get providerId => 'netease-fixture';
+
+  @override
+  Future<ProviderMvTrack> mv({
+    required String trackId,
+    required String versionId,
+  }) async => const ProviderMvTrack(id: '', title: '', url: '', resolution: 0);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

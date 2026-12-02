@@ -55,11 +55,7 @@ class LiteApp extends StatefulWidget {
 }
 
 class _LiteAppState extends State<LiteApp> {
-  static String _laneId(int lane) => 'library:$lane';
-  static const String _accountPageId = 'settings:account';
-  static const String _pluginsPageId = 'settings:plugins';
-
-  final LiteNavigation _navigation = LiteNavigation(_laneId(basicDefaultLane));
+  final LiteNavigation _navigation = LiteNavigation('archive');
   final BasicSettingsPort _port = SharedPreferencesBasicSettingsPort();
   late final PluginManager _plugins = widget.pluginManager ?? PluginManager();
   final PluginBridgeClient _bridge = PluginBridgeClient();
@@ -102,8 +98,14 @@ class _LiteAppState extends State<LiteApp> {
   String? _installedSignature;
   int _registryGeneration = 0;
   int _detailGeneration = 0;
+  int? _libraryEntryLane;
 
   ProviderDescriptor? get _descriptor => _service?.current;
+
+  bool get _mvSupported =>
+      _service?.currentSupported == true &&
+      _descriptor?.capability('mv', fallback: false) == true &&
+      (_descriptor?.operation('mv', fallback: false) == true);
 
   @override
   void initState() {
@@ -129,9 +131,6 @@ class _LiteAppState extends State<LiteApp> {
       if (!mounted) return;
       setState(() => _ready = true);
       await _controller.boot();
-      if (mounted && !_closing) {
-        _navigation.go(_laneId(_controller.state.selectedLane));
-      }
     } on Object catch (error) {
       if (mounted && !_closing) setState(() => _error = error);
     }
@@ -219,6 +218,7 @@ class _LiteAppState extends State<LiteApp> {
     final ProviderDescriptor? descriptor = service.current;
     if (reset) {
       ++_detailGeneration;
+      _libraryEntryLane = null;
       _controller.resetForProviderSwitch(
         descriptor?.columns ?? basicSirenColumns,
       );
@@ -248,7 +248,9 @@ class _LiteAppState extends State<LiteApp> {
       mv.attach(
         service.gateway,
         providerSupportsMv:
-            descriptor?.capability('mv', fallback: false) == true,
+            _service?.currentSupported == true &&
+            descriptor?.capability('mv', fallback: false) == true &&
+            descriptor?.operation('mv', fallback: false) == true,
         providerSupportsMvVersions:
             descriptor?.operation('mvVersions', fallback: false) == true,
       ),
@@ -361,13 +363,11 @@ class _LiteAppState extends State<LiteApp> {
   }
 
   void _openSong(SirenSong song) {
-    final bool mvAvailable =
-        _descriptor?.capability('mv', fallback: false) == true;
     _navigation.openDetail(
       LiteSongPage(
         controller: _controller,
         song: song,
-        onOpenMv: mvAvailable ? () => _openMv(song) : null,
+        onOpenMv: _mvSupported ? () => _openMv(song) : null,
       ),
     );
     unawaited(_controller.autoplayDetailIfEnabled(song));
@@ -526,28 +526,36 @@ class _LiteAppState extends State<LiteApp> {
     final List<LiteLibraryTab> libraryTabs = <LiteLibraryTab>[
       for (final int lane in laneOrder) LiteLibraryTab(lane, columns[lane]),
     ];
+    final int requestedLibraryLane =
+        _libraryEntryLane != null &&
+            libraryTabs.any(
+              (LiteLibraryTab tab) => tab.lane == _libraryEntryLane,
+            )
+        ? _libraryEntryLane!
+        : libraryTabs.isEmpty
+        ? basicDefaultLane
+        : libraryTabs.first.lane;
     return LiteShell(
       navigation: _navigation,
       pages: <LitePage>[
-        for (final int lane in laneOrder)
-          LitePage(
-            _laneId(lane),
-            LiteTab.archive,
-            (context) => LiteLibraryPage(
+        LitePage(
+          'archive',
+          LiteTab.archive,
+          (context) => LiteLibraryPage(
+            controller: _controller,
+            tabs: libraryTabs,
+            onOpenItem: _openLibraryItem,
+            onNextGroup: () => _navigation.selectTab(LiteTab.search),
+            descriptor: descriptor,
+            artCache: _controller.artCache,
+            searchResults: LiteSearchResults(
               controller: _controller,
-              lane: lane,
-              tabs: libraryTabs,
-              onLaneSelected: (int lane) => _navigation.go(_laneId(lane)),
-              onOpenItem: _openLibraryItem,
-              descriptor: descriptor,
-              artCache: _controller.artCache,
-              searchResults: LiteSearchResults(
-                controller: _controller,
-                onOpenResult: _openResult,
-                storageId: 'archive',
-              ),
+              onOpenResult: _openResult,
+              storageId: 'archive',
             ),
+            requestedLane: requestedLibraryLane,
           ),
+        ),
         LitePage(
           'search',
           LiteTab.search,
@@ -563,9 +571,10 @@ class _LiteAppState extends State<LiteApp> {
           gateway: descriptor == null ? null : service?.gateway,
           loggedIn: _accountId.isNotEmpty,
           history: _controller.playHistory,
-          onSelectPage: _navigation.go,
           onOpenHistory: _openSong,
           onOpenResult: _openResult,
+          onPreviousGroup: () => _navigation.selectTab(LiteTab.search),
+          onNextGroup: () => _navigation.selectTab(LiteTab.settings),
           artCache: _controller.artCache,
         ),
         LitePage(
@@ -578,30 +587,24 @@ class _LiteAppState extends State<LiteApp> {
             login: _login,
             accountRestoring: _restoring,
             onChooseProvider: () => _chooseProvider(context),
-            onAccount: () => _navigation.go(_accountPageId),
-            onPlugins: () => _navigation.go(_pluginsPageId),
-          ),
-        ),
-        LitePage(
-          _accountPageId,
-          LiteTab.settings,
-          (context) => LiteAccountPage(
-            descriptor: descriptor,
-            login: _login,
-            restoring: _restoring,
-            onLogout: _logout,
-          ),
-        ),
-        LitePage(
-          _pluginsPageId,
-          LiteTab.settings,
-          (context) => LitePluginsPage(
-            manager: _plugins,
-            onPlugin: (id) => _navigation.openDetail(
-              LitePluginDetailPage(
+            onAccount: () => _navigation.openDetail(
+              LiteAccountPage(
+                descriptor: descriptor,
+                login: _login,
+                restoring: _restoring,
+                onLogout: _logout,
+              ),
+            ),
+            onPlugins: () => _navigation.openDetail(
+              LitePluginsPage(
                 manager: _plugins,
-                pluginId: id,
-                onBack: _navigation.back,
+                onPlugin: (id) => _navigation.openDetail(
+                  LitePluginDetailPage(
+                    manager: _plugins,
+                    pluginId: id,
+                    onBack: _navigation.back,
+                  ),
+                ),
               ),
             ),
           ),
@@ -613,14 +616,24 @@ class _LiteAppState extends State<LiteApp> {
           LiteSongPage(
             controller: _controller,
             song: song,
-            onOpenMv: _descriptor?.capability('mv', fallback: false) == true
-                ? () => _openMv(song)
-                : null,
+            onOpenMv: _mvSupported ? () => _openMv(song) : null,
           ),
         ),
         onQueue: () =>
             _navigation.openDetail(LiteQueuePage(controller: _controller)),
       ),
+      onBottomTabSelected: (LiteTab tab) {
+        if (tab == LiteTab.archive && libraryTabs.isNotEmpty) {
+          setState(() => _libraryEntryLane = libraryTabs.first.lane);
+          unawaited(_controller.selectLane(libraryTabs.first.lane));
+        }
+      },
+      onSwipePageSelected: (LiteTab tab) {
+        if (tab == LiteTab.archive && libraryTabs.isNotEmpty) {
+          setState(() => _libraryEntryLane = libraryTabs.last.lane);
+          unawaited(_controller.selectLane(libraryTabs.last.lane));
+        }
+      },
       announcement: _error != null
           ? '读取应用数据失败：$_error'
           : !_ready

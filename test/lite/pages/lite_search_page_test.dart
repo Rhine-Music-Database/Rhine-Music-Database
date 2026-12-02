@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rhine_music_database/basic/basic_models.dart';
 import 'package:rhine_music_database/basic/siren_controller.dart';
 import 'package:rhine_music_database/data/storage/preference_store.dart';
 import 'package:rhine_music_database/domain/search/catalog_search.dart';
@@ -9,6 +10,7 @@ import 'package:rhine_music_database/lite/app/lite_shell.dart';
 import 'package:rhine_music_database/lite/navigation/lite_navigation.dart';
 import 'package:rhine_music_database/lite/pages/lite_library_page.dart';
 import 'package:rhine_music_database/lite/pages/lite_search_page.dart';
+import 'package:rhine_music_database/lite/widgets/lite_controls.dart';
 import 'package:rhine_music_database/lite/widgets/lite_media_row.dart';
 import 'package:rhine_music_database/provider/plugin_gateway.dart'
     show ProviderRequestError;
@@ -17,6 +19,34 @@ import 'package:rhine_music_database/provider/provider_gateway.dart';
 import '../lite_test_audio.dart';
 
 void main() {
+  testWidgets('search category tabs stay fixed while results scroll', (
+    tester,
+  ) async {
+    final _StaticSearchController controller = _StaticSearchController();
+    addTearDown(controller.dispose);
+    await tester.binding.setSurfaceSize(const Size(393, 650));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: LiteSearchResults(
+            controller: controller,
+            onOpenResult: (_) {},
+            storageId: 'fixed-tabs',
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final Finder tabs = find.byType(LiteSegmentedTabs).first;
+    final Rect fixed = tester.getRect(tabs);
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -900));
+    await tester.pumpAndSettle();
+    expect(tester.getRect(tabs), fixed);
+    expect(find.text('结果 0').hitTestable(), findsNothing);
+  });
+
   testWidgets(
     'IME search stays on search and shares results with the library',
     (tester) async {
@@ -58,7 +88,7 @@ void main() {
       // Search → archive's neighboring result lane, by gesture.
       await tester.dragFrom(const Offset(80, 350), const Offset(330, 0));
       await tester.pumpAndSettle();
-      expect(fixture.navigation.currentId, 'library:0');
+      expect(fixture.navigation.currentId, 'archive');
       expect(field.hitTestable(), findsNothing);
       expect(find.text('歌单甲').hitTestable(), findsOneWidget);
       await tester.tap(find.text('歌单甲').hitTestable());
@@ -168,22 +198,27 @@ Future<_Fixture> _mount(WidgetTester tester, {String? previousQuery}) async {
     MaterialApp(
       home: LiteShell(
         navigation: fixture.navigation,
+        onSwipePageSelected: (LiteTab tab) {
+          if (tab == LiteTab.archive) {
+            fixture.requestedLane = 0;
+            unawaited(fixture.controller.selectLane(0));
+          }
+        },
         pages: [
           LitePage(
-            'library:0',
+            'archive',
             LiteTab.archive,
             (_) => LiteLibraryPage(
               controller: fixture.controller,
-              lane: 0,
               tabs: const [
-                LiteLibraryTab(1, '喜欢的歌曲'),
+                LiteLibraryTab(1, '红心歌曲'),
                 LiteLibraryTab(2, '我的歌单'),
                 LiteLibraryTab(3, '全部歌曲'),
                 LiteLibraryTab(4, '全部专辑'),
                 LiteLibraryTab(0, '搜索结果'),
               ],
-              onLaneSelected: (_) {},
               onOpenItem: (item) => fixture.opened.add(item.toResult()),
+              requestedLane: fixture.requestedLane,
               searchResults: LiteSearchResults(
                 controller: fixture.controller,
                 onOpenResult: fixture.opened.add,
@@ -214,6 +249,7 @@ class _Fixture {
   final history = CatalogSearchHistory(PreferenceStore(port: _MemoryPort()));
   final navigation = LiteNavigation('search');
   final opened = <Map<String, Object?>>[];
+  int requestedLane = 1;
 }
 
 class _MemoryPort implements PreferencePort {
@@ -264,4 +300,24 @@ class _SearchRequest {
   void succeedAs(String title) => reply.complete([
     {'kind': kind.id, 'id': '${kind.id}-result', 'title': title},
   ]);
+}
+
+class _StaticSearchController extends BasicController {
+  _StaticSearchController() : super(audio: SilentLiteTestAudio());
+
+  @override
+  BasicViewState get state => BasicViewState(
+    query: '固定标签',
+    searchKind: 'song',
+    searchRows: <Map<String, Object?>>[
+      for (int index = 0; index < 30; index++)
+        <String, Object?>{
+          'kind': 'song',
+          'id': 'static-$index',
+          'title': '结果 $index',
+        },
+    ],
+    searchTotal: 30,
+    searchStatus: '找到 30 条结果',
+  );
 }

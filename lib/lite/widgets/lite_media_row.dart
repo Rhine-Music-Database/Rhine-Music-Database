@@ -95,6 +95,24 @@ String liteItemSubtitle(BasicListItem item) => switch (item.kind) {
   _ => item.artist,
 };
 
+/// The shared list projection intentionally keeps only song/album cover data.
+/// Lite recovers a playlist's own cover from the same `BasicViewState` source
+/// that produced the row, so list and detail never substitute unrelated art.
+String liteItemCover(BasicViewState state, BasicListItem item) {
+  if (item.cover.trim().isNotEmpty) return item.cover;
+  if (item.kind != 'playlist' || item.index < 0) return '';
+  final List<BasicLocalPlaylist> source = switch ((
+    state.searchRemote,
+    state.selectedLane,
+  )) {
+    (true, 2) => state.serverPlaylists,
+    (true, 3) => state.serverCollectedPlaylists,
+    _ => state.localPlaylists,
+  };
+  if (item.index >= source.length) return '';
+  return source[item.index].cover;
+}
+
 LiteGlyph liteGlyphForKind(String kind) => switch (kind) {
   'album' => LiteGlyph.album,
   'playlist' => LiteGlyph.playlist,
@@ -150,9 +168,12 @@ class _CoverState extends State<LiteCover> {
     }
   }
 
-  void _load() => _path = widget.cover.isEmpty
-      ? null
-      : widget.artCache?.localPath(widget.cover);
+  void _load() {
+    final String cover = widget.cover.trim();
+    _path = cover.isEmpty
+        ? Future<String?>.value()
+        : widget.artCache?.localPath(cover) ?? Future<String?>.value();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -180,21 +201,72 @@ class _CoverState extends State<LiteCover> {
                 snapshot.connectionState == ConnectionState.done
                 ? snapshot.data
                 : null;
-            return path == null
-                ? placeholder
-                : Image.file(
-                    File(path),
-                    fit: BoxFit.cover,
-                    cacheWidth:
-                        (widget.dimension *
-                                MediaQuery.devicePixelRatioOf(context))
-                            .ceil(),
-                    errorBuilder: (context, error, stack) => placeholder,
-                  );
+            if (path != null && path.isNotEmpty) {
+              return Image.file(
+                File(path),
+                fit: BoxFit.cover,
+                cacheWidth:
+                    (widget.dimension * MediaQuery.devicePixelRatioOf(context))
+                        .ceil(),
+                errorBuilder: (context, error, stack) => placeholder,
+              );
+            }
+            if (snapshot.connectionState != ConnectionState.done) {
+              return placeholder;
+            }
+            return _networkFallback(context, placeholder);
           },
         ),
       ),
     );
+  }
+
+  Widget _networkFallback(BuildContext context, Widget placeholder) {
+    final String cover = widget.cover.trim();
+    if (cover.isEmpty) return placeholder;
+    final int cacheWidth =
+        (widget.dimension * MediaQuery.devicePixelRatioOf(context)).ceil();
+    if (cover.startsWith('data:image/')) {
+      try {
+        return Image.memory(
+          UriData.parse(cover).contentAsBytes(),
+          fit: BoxFit.cover,
+          cacheWidth: cacheWidth,
+          errorBuilder: (context, error, stack) => placeholder,
+        );
+      } on FormatException {
+        return placeholder;
+      }
+    }
+    final Uri? uri = Uri.tryParse(cover);
+    if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
+      return Image.network(
+        cover,
+        fit: BoxFit.cover,
+        cacheWidth: cacheWidth,
+        filterQuality: FilterQuality.medium,
+        loadingBuilder: (context, child, progress) =>
+            progress == null ? child : placeholder,
+        errorBuilder: (context, error, stack) => placeholder,
+      );
+    }
+    if (uri != null && uri.scheme == 'file') {
+      return Image.file(
+        File(uri.toFilePath()),
+        fit: BoxFit.cover,
+        cacheWidth: cacheWidth,
+        errorBuilder: (context, error, stack) => placeholder,
+      );
+    }
+    if (cover.startsWith('/')) {
+      return Image.file(
+        File(cover),
+        fit: BoxFit.cover,
+        cacheWidth: cacheWidth,
+        errorBuilder: (context, error, stack) => placeholder,
+      );
+    }
+    return placeholder;
   }
 }
 

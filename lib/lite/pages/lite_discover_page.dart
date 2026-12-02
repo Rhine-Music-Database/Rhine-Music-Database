@@ -18,9 +18,10 @@ List<LitePage> liteDiscoveryPages({
   required ProviderGateway? gateway,
   required bool loggedIn,
   required List<SirenSong> history,
-  required ValueChanged<String> onSelectPage,
   required ValueChanged<SirenSong> onOpenHistory,
   required ValueChanged<Map<String, Object?>> onOpenResult,
+  VoidCallback? onPreviousGroup,
+  VoidCallback? onNextGroup,
   BasicArtCache? artCache,
 }) {
   final String provider = descriptor?.id ?? '';
@@ -45,39 +46,171 @@ List<LitePage> liteDiscoveryPages({
     ];
   }
 
-  String pageId(String tab) => 'discover:$provider:$tab';
-
   return <LitePage>[
-    for (final String tab in tabs.keys)
-      LitePage(pageId(tab), LiteTab.discover, (context) {
-        return Column(
-          children: <Widget>[
-            _DiscoverTabs(
-              tabs: tabs,
-              selected: tab,
-              onSelect: (id) => onSelectPage(pageId(id)),
-            ),
-            Expanded(
-              child: tab == 'history'
-                  ? _DiscoveryHistory(
-                      history: history,
-                      artCache: artCache,
-                      onOpen: onOpenHistory,
-                      storageKey: pageId(tab),
-                    )
-                  : _DiscoveryFeed(
-                      tab: tab,
-                      gateway: gateway,
-                      loggedIn: loggedIn,
-                      artCache: artCache,
-                      onOpen: onOpenResult,
-                      storageKey: pageId(tab),
-                    ),
-            ),
-          ],
-        );
-      }),
+    LitePage(
+      'discover',
+      LiteTab.discover,
+      (context) => LiteDiscoverPage(
+        provider: provider,
+        tabs: tabs,
+        gateway: gateway,
+        loggedIn: loggedIn,
+        history: history,
+        artCache: artCache,
+        onOpenHistory: onOpenHistory,
+        onOpenResult: onOpenResult,
+        onPreviousGroup: onPreviousGroup,
+        onNextGroup: onNextGroup,
+      ),
+    ),
   ];
+}
+
+/// One top-level discovery page. Its tab strip remains fixed while the content
+/// pager moves underneath it.
+class LiteDiscoverPage extends StatefulWidget {
+  const LiteDiscoverPage({
+    required this.provider,
+    required this.tabs,
+    required this.gateway,
+    required this.loggedIn,
+    required this.history,
+    required this.onOpenHistory,
+    required this.onOpenResult,
+    this.onPreviousGroup,
+    this.onNextGroup,
+    this.artCache,
+    super.key,
+  });
+
+  final String provider;
+  final Map<String, String> tabs;
+  final ProviderGateway? gateway;
+  final bool loggedIn;
+  final List<SirenSong> history;
+  final ValueChanged<SirenSong> onOpenHistory;
+  final ValueChanged<Map<String, Object?>> onOpenResult;
+  final VoidCallback? onPreviousGroup;
+  final VoidCallback? onNextGroup;
+  final BasicArtCache? artCache;
+
+  @override
+  State<LiteDiscoverPage> createState() => _LiteDiscoverPageState();
+}
+
+class _LiteDiscoverPageState extends State<LiteDiscoverPage> {
+  late String _selected;
+  late PageController _pages;
+
+  String _pageId(String tab) => 'discover:${widget.provider}:$tab';
+
+  @override
+  void initState() {
+    super.initState();
+    _selected = widget.tabs.keys.first;
+    _pages = PageController(initialPage: 0);
+  }
+
+  @override
+  void didUpdateWidget(covariant LiteDiscoverPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.provider != widget.provider ||
+        !widget.tabs.containsKey(_selected)) {
+      _selected = widget.tabs.keys.first;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _pages.hasClients) _pages.jumpToPage(0);
+      });
+    }
+  }
+
+  void _select(String tab) {
+    final int index = widget.tabs.keys.toList().indexOf(tab);
+    if (index < 0) return;
+    setState(() => _selected = tab);
+    if (_pages.hasClients) {
+      _pages.animateToPage(
+        index,
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: <Widget>[
+      _DiscoverTabs(tabs: widget.tabs, selected: _selected, onSelect: _select),
+      Expanded(
+        child: LiteEdgeSwipeBridge(
+          onPrevious:
+              widget.tabs.keys.first == _selected
+              ? widget.onPreviousGroup
+              : null,
+          onNext: widget.tabs.keys.last == _selected
+              ? widget.onNextGroup
+              : null,
+          child: PageView.builder(
+            key: const ValueKey<String>('lite-discover-pager'),
+            controller: _pages,
+            itemCount: widget.tabs.length,
+            physics: const BouncingScrollPhysics(parent: PageScrollPhysics()),
+            onPageChanged: (int index) {
+              final String tab = widget.tabs.keys.elementAt(index);
+              if (tab != _selected) setState(() => _selected = tab);
+            },
+            itemBuilder: (BuildContext context, int index) {
+              final String tab = widget.tabs.keys.elementAt(index);
+              return _KeepAliveDiscovery(
+                key: ValueKey<String>(tab),
+                child: tab == 'history'
+                    ? _DiscoveryHistory(
+                        history: widget.history,
+                        artCache: widget.artCache,
+                        onOpen: widget.onOpenHistory,
+                        storageKey: _pageId(tab),
+                      )
+                    : _DiscoveryFeed(
+                        tab: tab,
+                        gateway: widget.gateway,
+                        loggedIn: widget.loggedIn,
+                        artCache: widget.artCache,
+                        onOpen: widget.onOpenResult,
+                        storageKey: _pageId(tab),
+                      ),
+              );
+            },
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
+class _KeepAliveDiscovery extends StatefulWidget {
+  const _KeepAliveDiscovery({required super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<_KeepAliveDiscovery> createState() => _KeepAliveDiscoveryState();
+}
+
+class _KeepAliveDiscoveryState extends State<_KeepAliveDiscovery>
+    with AutomaticKeepAliveClientMixin<_KeepAliveDiscovery> {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
+  }
 }
 
 class _DiscoverTabs extends StatefulWidget {
@@ -108,6 +241,16 @@ class _DiscoverTabsState extends State<_DiscoverTabs> {
   void initState() {
     super.initState();
     _controller.addListener(_queueFades);
+    _scheduleReveal();
+  }
+
+  @override
+  void didUpdateWidget(covariant _DiscoverTabs oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selected != widget.selected) _scheduleReveal();
+  }
+
+  void _scheduleReveal() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final BuildContext? selected = _selection.currentContext;
@@ -153,6 +296,23 @@ class _DiscoverTabsState extends State<_DiscoverTabs> {
     final LitePalette palette = LitePalette.of(context);
     return LayoutBuilder(
       builder: (context, constraints) {
+        final bool compact = widget.tabs.length <= 4;
+        if (compact) {
+          return Row(
+            key: const ValueKey<String>('lite-discover-tabs'),
+            children: <Widget>[
+              for (final MapEntry<String, String> entry in widget.tabs.entries)
+                Expanded(
+                  child: _tab(
+                    entry,
+                    selected: entry.key == widget.selected,
+                    drawLeftBorder: entry.key != widget.tabs.keys.first,
+                    palette: palette,
+                  ),
+                ),
+            ],
+          );
+        }
         return Stack(
           children: <Widget>[
             NotificationListener<ScrollMetricsNotification>(
@@ -179,59 +339,14 @@ class _DiscoverTabsState extends State<_DiscoverTabs> {
                       children: <Widget>[
                         for (final MapEntry<String, String> entry
                             in widget.tabs.entries)
-                          Semantics(
-                            key: entry.key == widget.selected
+                          _tab(
+                            entry,
+                            selected: entry.key == widget.selected,
+                            drawLeftBorder: entry.key != widget.tabs.keys.first,
+                            palette: palette,
+                            scrollKey: entry.key == widget.selected
                                 ? _selection
                                 : null,
-                            selected: entry.key == widget.selected,
-                            button: true,
-                            child: InkWell(
-                              onTap: () => widget.onSelect(entry.key),
-                              child: Container(
-                                height: 48,
-                                alignment: Alignment.center,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: entry.key == widget.selected
-                                      ? palette.surface
-                                      : Colors.transparent,
-                                  border: Border(
-                                    left: BorderSide(
-                                      color: palette.line,
-                                      width: .7,
-                                    ),
-                                    top: BorderSide(
-                                      color: palette.line,
-                                      width: .7,
-                                    ),
-                                    right: BorderSide(
-                                      color: palette.line,
-                                      width: .7,
-                                    ),
-                                    bottom: BorderSide(
-                                      color: entry.key == widget.selected
-                                          ? LitePalette.amber
-                                          : palette.line,
-                                      width: entry.key == widget.selected
-                                          ? 2
-                                          : .7,
-                                    ),
-                                  ),
-                                ),
-                                child: Text(
-                                  entry.value,
-                                  maxLines: 1,
-                                  softWrap: false,
-                                  style: TextStyle(
-                                    color: entry.key == widget.selected
-                                        ? palette.ink
-                                        : palette.muted,
-                                  ),
-                                ),
-                              ),
-                            ),
                           ),
                       ],
                     ),
@@ -246,6 +361,51 @@ class _DiscoverTabsState extends State<_DiscoverTabs> {
       },
     );
   }
+
+  Widget _tab(
+    MapEntry<String, String> entry, {
+    required bool selected,
+    required bool drawLeftBorder,
+    required LitePalette palette,
+    Key? scrollKey,
+  }) => Semantics(
+    key: scrollKey,
+    selected: selected,
+    button: true,
+    child: InkWell(
+      onTap: () => widget.onSelect(entry.key),
+      child: Container(
+        height: 48,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(
+          color: selected ? palette.paper : palette.surface,
+          border: Border(
+            left: drawLeftBorder
+                ? BorderSide(color: palette.line, width: .7)
+                : BorderSide.none,
+            top: BorderSide(color: palette.line, width: .7),
+            right: BorderSide(color: palette.line, width: .7),
+            bottom: BorderSide(
+              color: selected ? LitePalette.amber : palette.line,
+              width: selected ? 2 : .7,
+            ),
+          ),
+        ),
+        child: Text(
+          entry.value,
+          maxLines: 1,
+          softWrap: false,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: selected ? palette.ink : palette.muted,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+          ),
+        ),
+      ),
+    ),
+  );
 
   Widget _fade(Color paper, {required bool left}) => Positioned(
     top: 0,
@@ -323,6 +483,7 @@ class _DiscoveryFeed extends StatefulWidget {
 }
 
 class _DiscoveryFeedState extends State<_DiscoveryFeed> {
+  final ScrollController _scroll = ScrollController();
   List<Map<String, Object?>> _items = const <Map<String, Object?>>[];
   List<String> _categories = const <String>[];
   List<String> _areas = const <String>[];
@@ -347,6 +508,7 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
   @override
   void initState() {
     super.initState();
+    _scroll.addListener(_onScroll);
     _restart();
   }
 
@@ -378,6 +540,12 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
   }
 
   bool _isCurrent(int generation) => mounted && generation == _generation;
+
+  void _onScroll() {
+    if (_scroll.hasClients && _scroll.position.extentAfter < 320) {
+      unawaited(_load());
+    }
+  }
 
   Future<void> _loadCategories() async {
     final ProviderGateway? gateway = widget.gateway;
@@ -429,6 +597,9 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
         final List<String> areas = _strings(page['areas']);
         if (areas.isNotEmpty) _areas = areas;
       });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _onScroll();
+      });
     } on Object catch (error) {
       if (!_isCurrent(generation)) return;
       setState(() {
@@ -470,6 +641,7 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
             key: PageStorageKey<String>(
               '${widget.storageKey}:$_category:$_area',
             ),
+            controller: _scroll,
             itemCount: _items.length + (showFooter ? 1 : 0),
             itemBuilder: (context, index) {
               if (index == _items.length) {
@@ -481,15 +653,12 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
                       (_, final String error, _) => Column(
                         children: <Widget>[
                           Text(error),
-                          LiteTerminalButton(
-                            label: '重试',
-                            onPressed: _load,
-                          ),
+                          LiteTerminalButton(label: '重试', onPressed: _load),
                         ],
                       ),
-                      (_, _, true) => LiteTerminalButton(
-                        label: '加载更多',
-                        onPressed: _load,
+                      (_, _, true) => const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 1.5),
                       ),
                       _ => const Text('暂无内容'),
                     },
@@ -509,6 +678,14 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
     );
   }
 
+  @override
+  void dispose() {
+    _scroll
+      ..removeListener(_onScroll)
+      ..dispose();
+    super.dispose();
+  }
+
   Widget _filter(
     BuildContext context,
     String title,
@@ -525,7 +702,8 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
         icon: LiteGlyph.chevronDown,
         onPressed: () async {
           const String cancelled = '\u0000';
-          final String choice = await showLiteDialog<String>(
+          final String choice =
+              await showLiteDialog<String>(
                 context: context,
                 title: title,
                 child: Column(

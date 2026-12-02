@@ -31,11 +31,12 @@ void main() {
   testWidgets(
     'tab strip owns drag at both edges and leaves edge labels clear',
     (tester) async {
-      final LiteNavigation navigation = LiteNavigation('discover:fake:top');
+      final LiteNavigation navigation = LiteNavigation('discover');
       final ProviderDescriptor descriptor = _descriptor(<String, String>{
         'top': '榜单',
         'new': '最近上架的歌曲',
         'playlist': '推荐给你的歌单',
+        'artists': '收藏歌手',
         'history': '最近播放历史',
       });
       final _DiscoveryGateway gateway = _DiscoveryGateway(descriptor);
@@ -62,12 +63,12 @@ void main() {
 
       await tester.drag(tabs, const Offset(200, 0));
       await tester.pumpAndSettle();
-      expect(navigation.currentId, 'discover:fake:top');
+      expect(navigation.currentId, 'discover');
 
       // Drag within the strip even when the drag travels beyond its viewport.
       await tester.dragFrom(strip.center, const Offset(-600, 0));
       await tester.pumpAndSettle();
-      expect(navigation.currentId, 'discover:fake:top');
+      expect(navigation.currentId, 'discover');
       expect(left, findsOneWidget);
       expect(right, findsNothing);
       expect(
@@ -77,19 +78,20 @@ void main() {
 
       await tester.tap(find.text('最近播放历史'));
       await tester.pumpAndSettle();
-      expect(navigation.currentId, 'discover:fake:history');
+      expect(navigation.currentId, 'discover');
       expect(find.text('还没有播放记录'), findsOneWidget);
 
       await tester.drag(find.text('还没有播放记录'), const Offset(-180, 0));
       await tester.pumpAndSettle();
-      expect(navigation.currentId, 'settings');
+      expect(navigation.currentId, 'discover');
+      expect(find.text('还没有播放记录'), findsOneWidget);
     },
   );
 
   testWidgets('content swipe turns one page and preserves list position', (
     tester,
   ) async {
-    final LiteNavigation navigation = LiteNavigation('discover:fake:top');
+    final LiteNavigation navigation = LiteNavigation('discover');
     final ProviderDescriptor descriptor = _descriptor(<String, String>{
       'top': '榜单',
       'new': '新歌',
@@ -111,11 +113,12 @@ void main() {
     );
     await tester.drag(tabs, const Offset(-150, 0));
     await tester.pumpAndSettle();
-    expect(navigation.currentId, 'discover:fake:top');
+    expect(navigation.currentId, 'discover');
 
     final Finder top = find.byKey(
       const PageStorageKey<String>('discover:fake:top:全部:5'),
     );
+    final Rect fixedTabs = tester.getRect(tabs);
     await tester.drag(top, const Offset(0, -1280));
     await tester.pumpAndSettle();
     final double offset = _listOffset(tester, top);
@@ -123,7 +126,8 @@ void main() {
 
     await tester.drag(top, const Offset(-215, 0));
     await tester.pumpAndSettle();
-    expect(navigation.currentId, 'discover:fake:new');
+    expect(navigation.currentId, 'discover');
+    expect(tester.getRect(tabs), fixedTabs);
     await tester.tap(find.text('new-0'));
     expect(opened, <String>['new-0']);
 
@@ -132,14 +136,15 @@ void main() {
       const Offset(215, 0),
     );
     await tester.pumpAndSettle();
-    expect(navigation.currentId, 'discover:fake:top');
+    expect(navigation.currentId, 'discover');
+    expect(tester.getRect(tabs), fixedTabs);
     expect(_listOffset(tester, top), offset);
   });
 
   testWidgets('short tab strip fills width and filters avoid Material menus', (
     tester,
   ) async {
-    final LiteNavigation navigation = LiteNavigation('discover:fake:top');
+    final LiteNavigation navigation = LiteNavigation('discover');
     final ProviderDescriptor descriptor = _descriptor(<String, String>{
       'top': '榜单',
       'new': '新歌',
@@ -156,8 +161,9 @@ void main() {
     expect(tester.getCenter(find.text('榜单')).dx, greaterThan(strip.left + 40));
     expect(tester.getCenter(find.text('新歌')).dx, lessThan(strip.right - 40));
     expect(find.byType(DropdownButton<String>), findsNothing);
-    final Finder category =
-        find.byKey(const ValueKey<String>('lite-discover-filter-分类'));
+    final Finder category = find.byKey(
+      const ValueKey<String>('lite-discover-filter-分类'),
+    );
     expect(category, findsOneWidget);
 
     await tester.tap(category);
@@ -198,7 +204,6 @@ Future<void> _pump(
             gateway: gateway,
             loggedIn: false,
             history: const [],
-            onSelectPage: navigation.go,
             onOpenHistory: (_) {},
             onOpenResult: (row) => opened?.add('${row['id']}'),
           ),

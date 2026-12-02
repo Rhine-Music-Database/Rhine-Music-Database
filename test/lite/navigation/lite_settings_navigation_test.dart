@@ -10,7 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   testWidgets(
-    'settings, account and plugins are adjacent pages; plugin details return to the list',
+    'account and plugins are settings detail pages with shared back navigation',
     (tester) async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       tester.view.physicalSize = const Size(393, 760);
@@ -23,20 +23,34 @@ void main() {
 
       Finder visible(Type type) => find.byType(type).hitTestable();
       final settingsTab = find.widgetWithText(InkWell, '设置').hitTestable();
-      Future<void> swipe(double dx) async {
-        await tester.dragFrom(const Offset(220, 355), Offset(dx, 0));
-        await tester.pumpAndSettle();
-      }
 
       await tester.tap(settingsTab);
       await tester.pumpAndSettle();
       expect(visible(LiteSettingsPage), findsOneWidget);
-      await swipe(-300);
+      expect(visible(LiteAccountPage), findsNothing);
+      expect(visible(LitePluginsPage), findsNothing);
+      await tester.dragFrom(const Offset(320, 340), const Offset(-280, 0));
+      await tester.pumpAndSettle();
+      expect(visible(LiteSettingsPage), findsOneWidget);
+      expect(visible(LiteAccountPage), findsNothing);
+      expect(visible(LitePluginsPage), findsNothing);
+
+      await tester.tap(find.text('我的').hitTestable());
+      await tester.pumpAndSettle();
       expect(visible(LiteAccountPage), findsOneWidget);
-      await swipe(-300);
+      expect(
+        find.byKey(const ValueKey<String>('lite-detail-back')),
+        findsOneWidget,
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(visible(LiteAccountPage), findsNothing);
+      expect(visible(LiteSettingsPage), findsOneWidget);
+
+      await tester.tap(find.text('插件管理').hitTestable());
+      await tester.pumpAndSettle();
       expect(visible(LitePluginsPage), findsOneWidget);
-      await swipe(-300);
-      expect(visible(LitePluginsPage), findsOneWidget);
+      expect(find.text('导航验证插件').hitTestable(), findsOneWidget);
 
       await tester.tap(find.text('导航验证插件').hitTestable());
       await tester.pumpAndSettle();
@@ -46,9 +60,9 @@ void main() {
       expect(visible(LitePluginDetailPage), findsNothing);
       expect(visible(LitePluginsPage), findsOneWidget);
 
-      await swipe(300);
-      expect(visible(LiteAccountPage), findsOneWidget);
-      await swipe(300);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(visible(LitePluginsPage), findsNothing);
       expect(visible(LiteSettingsPage), findsOneWidget);
       await tester.tap(find.text('我的').hitTestable());
       await tester.pumpAndSettle();
@@ -56,9 +70,6 @@ void main() {
       await tester.tap(settingsTab);
       await tester.pumpAndSettle();
       expect(visible(LiteSettingsPage), findsOneWidget);
-      await tester.tap(find.text('插件管理').hitTestable());
-      await tester.pumpAndSettle();
-      expect(visible(LitePluginsPage), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
     },
