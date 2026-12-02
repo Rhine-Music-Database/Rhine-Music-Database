@@ -251,6 +251,7 @@ class _LiteLibraryPageState extends State<LiteLibraryPage> {
             onNext: _laneIndex(_selectedLane) == widget.tabs.length - 1
                 ? widget.onNextGroup
                 : null,
+            pointerHandoff: true,
             child: PageStorage(
               bucket: _storage,
               child: PageView.builder(

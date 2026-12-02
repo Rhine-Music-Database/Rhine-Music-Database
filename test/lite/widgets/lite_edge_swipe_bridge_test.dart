@@ -134,4 +134,31 @@ void main() {
     expect(previous, 0);
     expect(next, 0);
   });
+
+  testWidgets(
+    'pointer handoff switches on release without waiting for settle',
+    (tester) async {
+      int next = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: LiteEdgeSwipeBridge(
+            pointerHandoff: true,
+            onNext: () => next++,
+            child: const ColoredBox(
+              color: Colors.transparent,
+              child: SizedBox.expand(key: ValueKey<String>('edge-target')),
+            ),
+          ),
+        ),
+      );
+
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byKey(const ValueKey<String>('edge-target'))),
+      );
+      await gesture.moveBy(const Offset(-60, 0));
+      expect(next, 0);
+      await gesture.up();
+      expect(next, 1);
+    },
+  );
 }

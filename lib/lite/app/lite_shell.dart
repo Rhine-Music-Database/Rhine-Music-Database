@@ -35,7 +35,9 @@ class LiteShell extends StatefulWidget {
 class _LiteShellState extends State<LiteShell> {
   final PageStorageBucket _pageStorage = PageStorageBucket();
   late final PageController _pages;
+  // [sync] navigation 是目标页，_currentPage 是已提交的 PageView 页。
   int _currentPage = 0;
+  int? _pendingNavigationPage;
 
   @override
   void initState() {
@@ -63,13 +65,24 @@ class _LiteShellState extends State<LiteShell> {
 
   void _navigationChanged() {
     final int target = widget.navigation.index;
+    if (kDebugMode) {
+      LitePerfMonitor.count('nav_change');
+      LitePerfMonitor.event('nav_change', <String, Object?>{
+        'target': widget.pages[target].id,
+        'current': _currentPage,
+      });
+    }
     if (_currentPage != target && _pages.hasClients) {
       _currentPage = target;
-      _pages.animateToPage(
-        target,
-        duration: const Duration(milliseconds: 260),
-        curve: Curves.easeOutCubic,
-      );
+      _pendingNavigationPage = target;
+      _pages.jumpToPage(target);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _pendingNavigationPage != target) return;
+        final double? page = _pages.hasClients ? _pages.page : null;
+        if (page != null && page.round() == target) {
+          _pendingNavigationPage = null;
+        }
+      });
     }
     if (mounted) setState(() {});
   }
@@ -165,12 +178,26 @@ class _LiteShellState extends State<LiteShell> {
                             },
                             onPageChanged: (index) {
                               final LitePage page = widget.pages[index];
-                              // [handoff] 仅手势跨组时通知 App；点击底栏已先行更新。
+                              final bool programmatic =
+                                  _pendingNavigationPage != null;
+                              if (kDebugMode) {
+                                LitePerfMonitor.event('page_changed', {
+                                  'id': page.id,
+                                  'programmatic': programmatic,
+                                });
+                              }
+                              if (programmatic) {
+                                if (_pendingNavigationPage == index) {
+                                  _pendingNavigationPage = null;
+                                }
+                                return;
+                              }
+                              // [sync] 先认领物理页，再通知导航，避免监听回声再次跳页。
+                              _currentPage = index;
                               if (navigation.currentId != page.id) {
                                 widget.onSwipePageSelected?.call(page.group);
+                                navigation.go(page.id);
                               }
-                              _currentPage = index;
-                              navigation.go(page.id);
                             },
                           ),
                         ),
@@ -185,6 +212,9 @@ class _LiteShellState extends State<LiteShell> {
                   _BottomNavigation(
                     current: navigation.group,
                     onSelect: (LiteTab tab) {
+                      if (kDebugMode) {
+                        LitePerfMonitor.event('bottom_tab', {'tab': tab.name});
+                      }
                       widget.onBottomTabSelected?.call(tab);
                       navigation.selectTab(tab);
                     },
