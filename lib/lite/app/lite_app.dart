@@ -649,6 +649,10 @@ class _LiteAppState extends State<LiteApp> {
     final List<LiteLibraryTab> libraryTabs = <LiteLibraryTab>[
       for (final int lane in laneOrder) LiteLibraryTab(lane, columns[lane]),
     ];
+    final String tabSignature = [
+      for (final LiteLibraryTab tab in libraryTabs)
+        '${tab.lane}\u0000${tab.label}',
+    ].join('\u0000');
     final int requestedLibraryLane =
         _libraryEntryLane != null &&
             libraryTabs.any(
@@ -690,6 +694,7 @@ class _LiteAppState extends State<LiteApp> {
             requestedLane: requestedLibraryLane,
           ),
           onRefresh: _refreshLibrary,
+          revision: (descriptor, requestedLibraryLane, tabSignature),
         ),
         LitePage(
           'search',
@@ -709,6 +714,7 @@ class _LiteAppState extends State<LiteApp> {
             onNextGroup: () => _navigation.selectTab(LiteTab.discover),
           ),
           onRefresh: _refreshSearch,
+          revision: (descriptor, tabSignature),
         ),
         ...liteDiscoveryPages(
           descriptor: descriptor,
@@ -758,6 +764,7 @@ class _LiteAppState extends State<LiteApp> {
             ),
           ),
           onRefresh: _refreshSettings,
+          revision: (descriptor, _login, _login?.state, _restoring),
         ),
       ],
       playerBar: LitePlayerBar(

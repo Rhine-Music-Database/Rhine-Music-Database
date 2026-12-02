@@ -214,6 +214,7 @@ class _CoverState extends State<LiteCover> {
                 return Image.file(
                   File(path),
                   fit: BoxFit.cover,
+                  gaplessPlayback: true,
                   filterQuality: widget.dimension <= 64
                       ? FilterQuality.low
                       : FilterQuality.medium,
@@ -246,6 +247,7 @@ class _CoverState extends State<LiteCover> {
         return Image.memory(
           UriData.parse(cover).contentAsBytes(),
           fit: BoxFit.cover,
+          gaplessPlayback: true,
           cacheWidth: cacheWidth,
           filterQuality: widget.dimension <= 64
               ? FilterQuality.low

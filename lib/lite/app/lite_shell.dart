@@ -169,6 +169,7 @@ class _LiteShellState extends State<LiteShell> {
                               final LitePage page = widget.pages[index];
                               return _KeepPage(
                                 key: PageStorageKey<String>(page.id),
+                                revision: page.revision,
                                 child: LitePullToRefresh(
                                   name: page.id,
                                   onRefresh: page.onRefresh,
@@ -230,9 +231,14 @@ class _LiteShellState extends State<LiteShell> {
 }
 
 class _KeepPage extends StatefulWidget {
-  const _KeepPage({required super.key, required this.child});
+  const _KeepPage({
+    required super.key,
+    required this.child,
+    required this.revision,
+  });
 
   final Widget child;
+  final Object? revision;
 
   @override
   State<_KeepPage> createState() => _KeepPageState();
@@ -240,13 +246,27 @@ class _KeepPage extends StatefulWidget {
 
 class _KeepPageState extends State<_KeepPage>
     with AutomaticKeepAliveClientMixin<_KeepPage> {
+  late Widget _child;
+
   @override
   bool get wantKeepAlive => true;
 
   @override
+  void initState() {
+    super.initState();
+    _child = widget.child;
+  }
+
+  @override
+  void didUpdateWidget(covariant _KeepPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.revision != widget.revision) _child = widget.child;
+  }
+
+  @override
   Widget build(BuildContext context) {
     super.build(context);
-    return widget.child;
+    return _child;
   }
 }
 

@@ -31,7 +31,9 @@ final class LitePerfMonitor {
     final String suffix = data.isEmpty
         ? ''
         : ' ${data.entries.map((entry) => '${entry.key}=${entry.value}').join(' ')}';
-    developer.log('[lite.perf] $name$suffix', name: 'rhine.lite.perf');
+    final String line = '[lite.perf] $name$suffix';
+    debugPrint(line);
+    developer.log(line, name: 'rhine.lite.perf');
   }
 
   static void count(String name) {
@@ -128,17 +130,17 @@ final class LitePerfMonitor {
           return '${entry.key}=${max ~/ 1000}ms';
         })
         .join(',');
-    developer.log(
-      '[lite.perf] summary frames=${frames.length} '
-      'jank=$jank p50=${percentile(.5).toStringAsFixed(1)} '
-      'p95=${percentile(.95).toStringAsFixed(1)} '
-      'imageCache=${cache.currentSizeBytes ~/ (1 << 20)}MB/'
-      '${cache.maximumSizeBytes ~/ (1 << 20)}MB '
-      'images=${cache.currentSize}/${cache.maximumSize} '
-      'counters=${_counters.entries.map((entry) => '${entry.key}:${entry.value}').join(',')} '
-      'max=$durations',
-      name: 'rhine.lite.perf',
-    );
+    final String line =
+        '[lite.perf] summary frames=${frames.length} '
+        'jank=$jank p50=${percentile(.5).toStringAsFixed(1)} '
+        'p95=${percentile(.95).toStringAsFixed(1)} '
+        'imageCache=${cache.currentSizeBytes ~/ (1 << 20)}MB/'
+        '${cache.maximumSizeBytes ~/ (1 << 20)}MB '
+        'images=${cache.currentSize}/${cache.maximumSize} '
+        'counters=${_counters.entries.map((entry) => '${entry.key}:${entry.value}').join(',')} '
+        'max=$durations';
+    debugPrint(line);
+    developer.log(line, name: 'rhine.lite.perf');
     _frames = <FrameTiming>[];
     _counters.clear();
     _durations.clear();

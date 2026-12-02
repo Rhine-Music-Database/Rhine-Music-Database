@@ -37,19 +37,25 @@ List<LitePage> liteDiscoveryPages({
   }
   if (tabs.isEmpty) {
     return <LitePage>[
-      LitePage('discover', LiteTab.discover, (context) {
-        final String status = switch (descriptor) {
-          null => '音乐平台尚未装载',
-          _ when !descriptor.discoverEnabled => '${descriptor.name}不提供发现页',
-          _ => '暂无内容',
-        };
-        return ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          children: <Widget>[
-            SizedBox(height: 240, child: Center(child: Text(status))),
-          ],
-        );
-      }, onRefresh: () async {}),
+      LitePage(
+        'discover',
+        LiteTab.discover,
+        (context) {
+          final String status = switch (descriptor) {
+            null => '音乐平台尚未装载',
+            _ when !descriptor.discoverEnabled => '${descriptor.name}不提供发现页',
+            _ => '暂无内容',
+          };
+          return ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            children: <Widget>[
+              SizedBox(height: 240, child: Center(child: Text(status))),
+            ],
+          );
+        },
+        onRefresh: () async {},
+        revision: descriptor,
+      ),
     ];
   }
 
@@ -69,6 +75,14 @@ List<LitePage> liteDiscoveryPages({
         resetGeneration: resetGeneration,
         onPreviousGroup: onPreviousGroup,
         onNextGroup: onNextGroup,
+      ),
+      revision: (
+        provider,
+        gateway,
+        artCache,
+        resetGeneration,
+        loggedIn,
+        history.map((song) => '${song.id}\u0000${song.cover}').join('\u0000'),
       ),
     ),
   ];

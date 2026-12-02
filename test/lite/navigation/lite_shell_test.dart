@@ -116,6 +116,64 @@ void main() {
     await tester.pumpAndSettle();
     expect(navigation.currentId, 'settings');
   });
+
+  testWidgets('navigation updates the shell without rebuilding cached pages', (
+    tester,
+  ) async {
+    final navigation = LiteNavigation('archive');
+    addTearDown(navigation.dispose);
+    final Map<String, int> builds = <String, int>{};
+    LitePage page(String id, LiteTab group, String label) =>
+        LitePage(id, group, (_) {
+          builds.update(id, (value) => value + 1, ifAbsent: () => 1);
+          return Text(label);
+        }, revision: id);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LiteShell(
+          navigation: navigation,
+          pages: <LitePage>[
+            page('archive', LiteTab.archive, '档案列表'),
+            page('search', LiteTab.search, '搜索内容'),
+            page('discover', LiteTab.discover, '发现内容'),
+            page('settings', LiteTab.settings, '设置内容'),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final int archiveBuilds = builds['archive']!;
+
+    await tester.tap(find.text('搜索'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('资料库'));
+    await tester.pumpAndSettle();
+
+    expect(builds['archive'], archiveBuilds);
+  });
+
+  testWidgets('a page revision refreshes cached content', (tester) async {
+    final navigation = LiteNavigation('archive');
+    addTearDown(navigation.dispose);
+
+    Widget shell(String label, Object revision) => MaterialApp(
+      home: LiteShell(
+        navigation: navigation,
+        pages: <LitePage>[
+          LitePage('archive', LiteTab.archive, (_) => Text(label),
+              revision: revision),
+        ],
+      ),
+    );
+
+    await tester.pumpWidget(shell('旧内容', 1));
+    expect(find.text('旧内容'), findsOneWidget);
+
+    await tester.pumpWidget(shell('新内容', 2));
+    await tester.pumpAndSettle();
+    expect(find.text('旧内容'), findsNothing);
+    expect(find.text('新内容'), findsOneWidget);
+  });
 }
 
 Widget _app(LiteNavigation navigation) => MaterialApp(

@@ -3,12 +3,19 @@ import 'package:flutter/widgets.dart';
 enum LiteTab { archive, search, discover, settings }
 
 class LitePage {
-  const LitePage(this.id, this.group, this.builder, {this.onRefresh});
+  const LitePage(
+    this.id,
+    this.group,
+    this.builder, {
+    this.onRefresh,
+    this.revision,
+  });
 
   final String id;
   final LiteTab group;
   final WidgetBuilder builder;
   final Future<void> Function()? onRefresh;
+  final Object? revision;
 }
 
 // [nav] 主页面序列 + 独立详情栈。
