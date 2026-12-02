@@ -3,6 +3,7 @@ import 'dart:developer' as developer;
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/painting.dart';
 import 'package:flutter/scheduler.dart';
 
 // [perf] Lite 调试性能探针；release 零初始化、零定时器和零日志。
@@ -118,6 +119,7 @@ final class LitePerfMonitor {
     }
 
     final int jank = totalMs.where((double value) => value > 16.7).length;
+    final ImageCache cache = PaintingBinding.instance.imageCache;
     final String durations = _durations.entries
         .map((entry) {
           final List<int> values = entry.value;
@@ -130,6 +132,9 @@ final class LitePerfMonitor {
       '[lite.perf] summary frames=${frames.length} '
       'jank=$jank p50=${percentile(.5).toStringAsFixed(1)} '
       'p95=${percentile(.95).toStringAsFixed(1)} '
+      'imageCache=${cache.currentSizeBytes ~/ (1 << 20)}MB/'
+      '${cache.maximumSizeBytes ~/ (1 << 20)}MB '
+      'images=${cache.currentSize}/${cache.maximumSize} '
       'counters=${_counters.entries.map((entry) => '${entry.key}:${entry.value}').join(',')} '
       'max=$durations',
       name: 'rhine.lite.perf',

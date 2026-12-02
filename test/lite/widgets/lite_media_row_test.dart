@@ -1,3 +1,4 @@
+import 'package:clarity_flutter/clarity_flutter.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rhine_music_database/lite/app/lite_theme.dart';
@@ -28,6 +29,8 @@ void main() {
       provider is ResizeImage ? provider.imageProvider : provider,
       isA<NetworkImage>(),
     );
+    expect(image.filterQuality, FilterQuality.low);
     expect(find.byType(LiteIcon), findsNothing);
+    expect(find.byType(ClarityMask), findsOneWidget);
   });
 }

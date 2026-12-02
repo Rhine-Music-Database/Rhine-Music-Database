@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:clarity_flutter/clarity_flutter.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
@@ -201,28 +202,34 @@ class _CoverState extends State<LiteCover> {
         decoration: BoxDecoration(
           border: Border.all(color: palette.line, width: .7),
         ),
-        child: FutureBuilder<String?>(
-          future: _path,
-          builder: (context, snapshot) {
-            final String? path =
-                snapshot.connectionState == ConnectionState.done
-                ? snapshot.data
-                : null;
-            if (path != null && path.isNotEmpty) {
-              return Image.file(
-                File(path),
-                fit: BoxFit.cover,
-                cacheWidth:
-                    (widget.dimension * MediaQuery.devicePixelRatioOf(context))
-                        .ceil(),
-                errorBuilder: (context, error, stack) => placeholder,
-              );
-            }
-            if (snapshot.connectionState != ConnectionState.done) {
-              return placeholder;
-            }
-            return _networkFallback(context, placeholder);
-          },
+        child: ClarityMask(
+          child: FutureBuilder<String?>(
+            future: _path,
+            builder: (context, snapshot) {
+              final String? path =
+                  snapshot.connectionState == ConnectionState.done
+                  ? snapshot.data
+                  : null;
+              if (path != null && path.isNotEmpty) {
+                return Image.file(
+                  File(path),
+                  fit: BoxFit.cover,
+                  filterQuality: widget.dimension <= 64
+                      ? FilterQuality.low
+                      : FilterQuality.medium,
+                  cacheWidth:
+                      (widget.dimension *
+                              MediaQuery.devicePixelRatioOf(context))
+                          .ceil(),
+                  errorBuilder: (context, error, stack) => placeholder,
+                );
+              }
+              if (snapshot.connectionState != ConnectionState.done) {
+                return placeholder;
+              }
+              return _networkFallback(context, placeholder);
+            },
+          ),
         ),
       ),
     );
@@ -240,6 +247,9 @@ class _CoverState extends State<LiteCover> {
           UriData.parse(cover).contentAsBytes(),
           fit: BoxFit.cover,
           cacheWidth: cacheWidth,
+          filterQuality: widget.dimension <= 64
+              ? FilterQuality.low
+              : FilterQuality.medium,
           errorBuilder: (context, error, stack) => placeholder,
         );
       } on FormatException {
@@ -252,7 +262,9 @@ class _CoverState extends State<LiteCover> {
         cover,
         fit: BoxFit.cover,
         cacheWidth: cacheWidth,
-        filterQuality: FilterQuality.medium,
+        filterQuality: widget.dimension <= 64
+            ? FilterQuality.low
+            : FilterQuality.medium,
         loadingBuilder: (context, child, progress) =>
             progress == null ? child : placeholder,
         errorBuilder: (context, error, stack) => placeholder,
@@ -262,6 +274,9 @@ class _CoverState extends State<LiteCover> {
       return Image.file(
         File(uri.toFilePath()),
         fit: BoxFit.cover,
+        filterQuality: widget.dimension <= 64
+            ? FilterQuality.low
+            : FilterQuality.medium,
         cacheWidth: cacheWidth,
         errorBuilder: (context, error, stack) => placeholder,
       );
@@ -270,6 +285,9 @@ class _CoverState extends State<LiteCover> {
       return Image.file(
         File(cover),
         fit: BoxFit.cover,
+        filterQuality: widget.dimension <= 64
+            ? FilterQuality.low
+            : FilterQuality.medium,
         cacheWidth: cacheWidth,
         errorBuilder: (context, error, stack) => placeholder,
       );

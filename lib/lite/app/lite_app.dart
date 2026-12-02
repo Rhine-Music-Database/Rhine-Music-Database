@@ -113,6 +113,10 @@ class _LiteAppState extends State<LiteApp> {
   @override
   void initState() {
     super.initState();
+    // [perf] 多页封面需要稳定的内存预算，避免默认缓存频繁逐出后重新解码。
+    PaintingBinding.instance.imageCache
+      ..maximumSize = 300
+      ..maximumSizeBytes = 64 << 20;
     if (kDebugMode) LitePerfMonitor.install();
     _controller.addListener(_themeChanged);
     _settings.addListener(_settingsChanged);
