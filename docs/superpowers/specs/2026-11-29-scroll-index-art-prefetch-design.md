@@ -28,8 +28,9 @@
 
 ## 图片 I/O 与轻缓存
 
-- 把 `BasicArtCache` 的网络请求及同步文件系统工作（路径存在/大小检查、读取、原子写入、裁剪与 prune）移到长驻 I/O isolate。缓存目录仍由宿主在主 isolate 解析后传入；`HttpClient` 在 worker 内创建。使用有界请求队列，初始同时下载上限 4，优先级为当前可见请求高于预取请求；同 URL 的可见和预取请求合并。队列满时先移除过期预取，不能丢可见请求。
-- 文件读写和请求仍遵守现有边界：单项 4MiB、磁盘最多 16 条/16MiB、请求超时 12 秒；失败仍表现为图片 miss，不阻塞 UI。worker 销毁时关闭 client、端口和文件任务。目录/缓存接口可注入 fake worker/transport，以保持现有测试可控。
+- 把 `BasicArtCache` 的网络请求及同步文件系统工作（路径存在/大小检查、读取、原子写入、裁剪与 prune）移到长驻 I/O isolate。缓存目录仍由宿主在主 isolate 解析后传入；`HttpClient` 在 worker 内创建。使用有界请求队列，初始同时下载上限 8，优先级为当前可见请求高于预取请求；同 URL 的可见和预取请求合并。队列满时先移除过期预取，不能丢可见请求。
+- 文件读写和请求仍遵守现有边界：单项 4MiB、磁盘最多 64 条/64MiB、请求超时 12 秒；失败仍表现为图片 miss，不阻塞 UI。worker 销毁时关闭 client、端口和文件任务。目录/缓存接口可注入 fake worker/transport，以保持现有测试可控。
+- Lite 页面首次进入后等待 0.5 秒无触摸空闲才启动封面加载；按住页面会暂停倒计时，松手后从剩余时间继续。页面离开会取消本轮等待，重新进入重新计时。data URI、`file:`/绝对路径和协议相对 URL 不走远程缓存队列，分别直接渲染或归一化为 HTTPS。
 - `ui.Image` 不跨 isolate 传递，也不改 Flutter 图像引擎的异步解码。保留 512px decode 和 24 张解码图 LRU。调用现有 `BasicCoverImages.prime()` 预热滚动方向上相邻的一行；反向滚动时可预热上一行。预取复用 URL 去重和现有缓存，不扩张缓存容量；已完成的有效网络响应可写入磁盘缓存，但旧 Discover generation 的回调不能更新当前页面。
 - `DiscoverArtwork` 现有 scope/generation 规则继续负责可见封面回调。预热不能更改当前可见 scope。解码回调仅在 image 对象仍有效、且请求 generation/生命周期匹配时通知 UI。
 
