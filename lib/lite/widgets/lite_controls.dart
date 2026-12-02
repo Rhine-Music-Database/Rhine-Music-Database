@@ -784,12 +784,15 @@ class LiteSettingRow extends StatelessWidget {
                 ),
               ),
             if (control == null && onTap == null)
-              Text(
-                value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.right,
-                style: TextStyle(color: palette.muted, fontSize: 11),
+              Flexible(
+                flex: 2,
+                child: Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: TextStyle(color: palette.muted, fontSize: 11),
+                ),
               ),
           ],
         ),

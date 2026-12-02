@@ -2,12 +2,35 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rhine_music_database/basic/siren_controller.dart';
 import 'package:rhine_music_database/data/settings/basic_settings_port.dart';
+import 'package:rhine_music_database/lite/app/lite_theme.dart';
 import 'package:rhine_music_database/lite/pages/lite_settings_page.dart';
 import 'package:rhine_music_database/lite/widgets/lite_controls.dart';
 
 import '../lite_test_audio.dart';
 
 void main() {
+  testWidgets('long read-only setting values stay inside the portrait row', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(393, 700));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: LitePalette.light.theme(Brightness.light),
+        home: const Scaffold(
+          body: LiteSettingRow(
+            title: '功能',
+            value:
+                'account · alternativeSource · categories · comments · detail · '
+                'discover · likedAlbums · likedSongs · login · lyrics · mv',
+          ),
+        ),
+      ),
+    );
+
+    expect(tester.takeException(), isNull);
+  });
+
   test('Lite UI scale is clamped and snapped to 25 percent steps', () async {
     final BasicController controller = BasicController(
       audio: SilentLiteTestAudio(),
