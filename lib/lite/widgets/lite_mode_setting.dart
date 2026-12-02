@@ -1,3 +1,4 @@
+// [file] lite_mode_setting.dart - 区块索引: [mode] [dialog] [save]
 import 'dart:async';
 
 import 'package:flutter/material.dart';

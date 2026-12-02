@@ -1,3 +1,4 @@
+// [file] lite_perf.dart - 区块索引: [perf] [measure] [report]
 import 'dart:async';
 import 'dart:developer' as developer;
 import 'dart:io';

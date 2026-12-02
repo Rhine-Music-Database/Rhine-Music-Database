@@ -1,3 +1,4 @@
+// [file] lite_navigation.dart - 区块索引: [page] [nav] [detail]
 import 'package:flutter/widgets.dart';
 
 enum LiteTab { archive, search, discover, settings }

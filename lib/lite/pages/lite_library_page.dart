@@ -1,3 +1,4 @@
+// [file] lite_library_page.dart - 区块索引: [library] [tabs] [list] [rows]
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -421,15 +422,27 @@ class _LibraryListState extends State<_LibraryList> {
     final LitePalette palette = LitePalette.of(context);
     final List<BasicListItem> items = _items;
     if (items.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(28),
-          child: Text(
-            _emptyText(widget.state),
-            textAlign: TextAlign.center,
-            style: TextStyle(color: palette.muted, fontSize: 12),
-          ),
+      return ListView(
+        key: PageStorageKey<String>('lite-library-${widget.lane}'),
+        controller: _scroll,
+        physics: const LiteScrollPhysics(
+          parent: AlwaysScrollableScrollPhysics(),
         ),
+        children: <Widget>[
+          SizedBox(
+            height: 240,
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(28),
+                child: Text(
+                  _emptyText(widget.state),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: palette.muted, fontSize: 12),
+                ),
+              ),
+            ),
+          ),
+        ],
       );
     }
     return CustomScrollView(

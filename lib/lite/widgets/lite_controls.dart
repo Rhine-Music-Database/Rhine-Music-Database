@@ -1,3 +1,5 @@
+// [file] lite_controls.dart - 区块索引: [glyph] [heading] [tabs] [gesture] [refresh]
+// [glyph]
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -278,6 +280,7 @@ class _LiteIconPainter extends CustomPainter {
       oldDelegate.glyph != glyph || oldDelegate.color != color;
 }
 
+// [heading] 页面标题、索引与分隔线。
 class LitePageHeading extends StatelessWidget {
   const LitePageHeading({
     required this.title,
@@ -355,6 +358,7 @@ class LitePageHeading extends StatelessWidget {
   }
 }
 
+// [tabs] 固定等宽标签条；资料库与发现页共用。
 class LiteTabItem {
   const LiteTabItem(this.label, this.value);
 
@@ -837,7 +841,7 @@ class LiteCoverRefreshScope extends InheritedWidget {
 }
 
 // [refresh] 统一下拉重载；调试模式记录整次请求耗时。
-class LitePullToRefresh extends StatelessWidget {
+class LitePullToRefresh extends StatefulWidget {
   const LitePullToRefresh({
     required this.name,
     required this.onRefresh,
@@ -850,22 +854,52 @@ class LitePullToRefresh extends StatelessWidget {
   final Widget child;
 
   @override
+  State<LitePullToRefresh> createState() => _LitePullToRefreshState();
+}
+
+class _LitePullToRefreshState extends State<LitePullToRefresh> {
+  final ValueNotifier<int> _revision = ValueNotifier<int>(0);
+
+  @override
+  void dispose() {
+    _revision.dispose();
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    final Future<void> Function()? refresh = widget.onRefresh;
+    if (refresh == null) return;
+    try {
+      if (kDebugMode) {
+        await LitePerfMonitor.measure(
+          'refresh:${widget.name}',
+          refresh,
+          data: <String, Object?>{'page': widget.name},
+        );
+      } else {
+        await refresh();
+      }
+    } finally {
+      if (mounted) _revision.value++;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final Future<void> Function()? refresh = onRefresh;
-    if (refresh == null) return child;
+    final Widget child = LiteCoverRefreshScope(
+      revision: _revision,
+      child: widget.child,
+    );
+    if (widget.onRefresh == null) return child;
     return RefreshIndicator(
       color: LitePalette.amber,
       backgroundColor: LitePalette.of(context).surface,
-      onRefresh: () {
-        if (kDebugMode) {
-          return LitePerfMonitor.measure(
-            'refresh:$name',
-            refresh,
-            data: <String, Object?>{'page': name},
-          );
-        }
-        return refresh();
-      },
+      notificationPredicate: (ScrollNotification notification) =>
+          switch (notification.metrics.axisDirection) {
+            AxisDirection.up || AxisDirection.down => true,
+            AxisDirection.left || AxisDirection.right => false,
+          },
+      onRefresh: _refresh,
       child: child,
     );
   }

@@ -1,3 +1,4 @@
+// [file] lite_player_page.dart - 区块索引: [detail] [queue] [seek]
 import 'package:flutter/material.dart';
 
 import '../../basic/basic_models.dart';
@@ -267,7 +268,17 @@ class LiteQueuePage extends StatelessWidget {
           ),
           Expanded(
             child: state.queue.isEmpty
-                ? const Center(child: Text('播放队列为空'))
+                ? ListView(
+                    physics: const AlwaysScrollableScrollPhysics(
+                      parent: LiteScrollPhysics(),
+                    ),
+                    children: const <Widget>[
+                      SizedBox(
+                        height: 240,
+                        child: Center(child: Text('播放队列为空')),
+                      ),
+                    ],
+                  )
                 : ListView.builder(
                     key: const PageStorageKey<String>('lite-queue'),
                     physics: const AlwaysScrollableScrollPhysics(

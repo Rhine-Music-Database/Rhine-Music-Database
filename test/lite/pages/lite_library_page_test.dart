@@ -151,6 +151,47 @@ void main() {
     expect(find.byType(GlowingOverscrollIndicator), findsNothing);
     expect(find.byType(StretchingOverscrollIndicator), findsNothing);
   });
+
+  testWidgets('empty library keeps pull-to-refresh available', (tester) async {
+    final _EmptyController controller = _EmptyController();
+    final LiteNavigation navigation = LiteNavigation('archive');
+    addTearDown(controller.dispose);
+    addTearDown(navigation.dispose);
+    int refreshes = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        scrollBehavior: const LiteScrollBehavior(),
+        home: LiteShell(
+          navigation: navigation,
+          pages: <LitePage>[
+            LitePage(
+              'archive',
+              LiteTab.archive,
+              (_) => LiteLibraryPage(
+                controller: controller,
+                tabs: const <LiteLibraryTab>[LiteLibraryTab(3, '全部歌曲')],
+                onOpenItem: (_) {},
+                searchResults: const Center(child: Text('搜索数据')),
+              ),
+              onRefresh: () async {
+                refreshes++;
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final Finder list = find.byKey(
+      const PageStorageKey<String>('lite-library-3'),
+    );
+    expect(list, findsOneWidget);
+    expect(find.byType(RefreshIndicator), findsOneWidget);
+    await tester.drag(list, const Offset(0, 800));
+    await tester.pumpAndSettle();
+    expect(refreshes, 1);
+  });
 }
 
 class _Controller extends BasicController {
@@ -201,4 +242,15 @@ class _Controller extends BasicController {
         durationMs: 0,
       ),
   ];
+}
+
+class _EmptyController extends BasicController {
+  _EmptyController() : super(audio: SilentLiteTestAudio());
+
+  @override
+  BasicViewState get state =>
+      const BasicViewState(localCollectionsAvailable: true, selectedLane: 3);
+
+  @override
+  List<SirenSong> get likedSongs => const <SirenSong>[];
 }

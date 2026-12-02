@@ -1,3 +1,4 @@
+// [file] lite_discover_page.dart - 区块索引: [mapper] [discover] [history] [feed] [filters]
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
@@ -485,7 +486,16 @@ class _DiscoveryHistory extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (history.isEmpty) return const Center(child: Text('还没有播放记录'));
+    if (history.isEmpty) {
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(
+          parent: LiteScrollPhysics(),
+        ),
+        children: const <Widget>[
+          SizedBox(height: 240, child: Center(child: Text('还没有播放记录'))),
+        ],
+      );
+    }
     return ListView.builder(
       key: PageStorageKey<String>(storageKey),
       physics: const AlwaysScrollableScrollPhysics(parent: LiteScrollPhysics()),
@@ -502,6 +512,7 @@ class _DiscoveryHistory extends StatelessWidget {
   }
 }
 
+// [feed] 单标签的远端发现流。
 class _DiscoveryFeed extends StatefulWidget {
   const _DiscoveryFeed({
     super.key,
@@ -692,7 +703,16 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
   @override
   Widget build(BuildContext context) {
     final String? unavailable = _availability;
-    if (unavailable != null) return Center(child: Text(unavailable));
+    if (unavailable != null) {
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(
+          parent: LiteScrollPhysics(),
+        ),
+        children: <Widget>[
+          SizedBox(height: 240, child: Center(child: Text(unavailable))),
+        ],
+      );
+    }
     final bool showFooter =
         _loading || _more || _error != null || _items.isEmpty;
     return Column(
@@ -762,6 +782,7 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
     super.dispose();
   }
 
+  // [filters] 分类与地区筛选条。
   Widget _filter(
     BuildContext context,
     String title,

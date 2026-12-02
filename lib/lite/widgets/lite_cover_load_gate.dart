@@ -1,3 +1,4 @@
+// [file] lite_cover_load_gate.dart - 区块索引: [gate] [timer] [scope]
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';

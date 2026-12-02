@@ -1,3 +1,4 @@
+// [file] lite_player_bar.dart - 区块索引: [bar] [layout] [actions]
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 
