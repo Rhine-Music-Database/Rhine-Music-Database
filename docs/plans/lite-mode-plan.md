@@ -497,3 +497,20 @@ lib/core/theme/                                              # 经 token 对照�
 | 完成 | 同步底栏与横滑切换 | 导航保存目标页、Shell 保存已提交物理页，程序化跳页用目标索引抑制陈旧回调；手势先认领物理页再通知导航。资料库和发现内层到达边界后在松手时直接交接外层，不再等待回弹结束。 |
 | 本轮验证边界 | 自动回归 | `test/lite` 40/40 通过；`dart analyze lib/lite test/lite` 无问题；ESLint、契约冻结、Dart 格式和 `git diff --check` 通过。 |
 | 设备证据边界 | 已装构建性能观测 | 现有 debug 安装包未暴露 Flutter VM service，本次未重新构建或安装，因此新源码未热重载到设备。对已装构建重复底栏与横滑操作时复现了“搜索已高亮但内容仍是上一分组”的状态分离；采集了 `/tmp/rhine-lite-switch.perfetto-trace`，但离线 `trace_processor` 需临时下载且网络重置，`gfxinfo` 对 Flutter SurfaceView 返回 0 帧，故不把该次采样膨胀为修改前后的性能结论。 |
+
+### 2026-12-02 多操作性能复核
+
+在 OPPO `OPD2511` 上连续执行四次底栏切换、重复底栏点击、左右横滑、纵向滚动、下拉刷新和回滑，并采集 22 秒 `wm/gfx/view/sched/am` Perfetto trace。设备侧发现：
+
+- `clarity_flutter` 对封面图层反复尝试抓取，日志中连续出现 `Failed to fetch image`；该管线会提取图像哈希和编码字节，属于滑动期可移除的遥测负担。
+- `dumpsys meminfo` 显示约 629 MB PSS，其中 2 张 native bitmap 约占 62.5 MB；单个空闲 `top -H` 样本中主线程约占 10.7%。
+- 现有安装包没有暴露 Flutter VM service，无法把源码热重载到设备；因此未把已装构建的 CPU 数字作为本次改动后的收益结论。
+
+对应优化为：
+
+- 封面内容由 `ClarityMask` 遮罩。会话回放仍保留布局和文本，但 SDK 不再抓取、编码或上传封面图像，消除日志中观察到的失败重试路径。
+- Lite 图像缓存限制为 300 张、64 MB；缩略图按 DPR 解码并使用低质量滤波，详情大图保留中等质量。
+- 播放条封面、标题和操作区增加 `RepaintBoundary`，播放进度的 100 ms 更新不会连带重绘静态区域。
+- `[lite.perf]` 汇总增加当前图像缓存字节、容量、图像数量，便于后续真机热重载直接对比。
+
+完整 Lite 回归 40/40 通过，`dart analyze lib/lite test/lite`、Dart 格式、ESLint 和 `git diff --check` 通过。设备侧原始 trace 保存在 `/tmp/rhine-lite-multiaction.perfetto-trace`；由于官方 `trace_processor_shell` 下载连接超时，本轮不能给出合法的 SQL 帧级归因。
