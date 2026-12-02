@@ -148,8 +148,7 @@ class _LiteDiscoverPageState extends State<LiteDiscoverPage> {
       _DiscoverTabs(tabs: widget.tabs, selected: _selected, onSelect: _select),
       Expanded(
         child: LiteEdgeSwipeBridge(
-          onPrevious:
-              widget.tabs.keys.first == _selected
+          onPrevious: widget.tabs.keys.first == _selected
               ? widget.onPreviousGroup
               : null,
           onNext: widget.tabs.keys.last == _selected

@@ -26,10 +26,7 @@ void main() {
     expect(settings.uiScale, 3);
     expect(await settings.setUiScale(62), isTrue);
     expect(settings.uiScale, .5);
-    expect(
-      port.values['${basicSettingsPreferencePrefix}lite-ui-scale'],
-      '50',
-    );
+    expect(port.values['${basicSettingsPreferencePrefix}lite-ui-scale'], '50');
     final LiteSettingsController reloaded = LiteSettingsController(
       port: port,
       controller: controller,
