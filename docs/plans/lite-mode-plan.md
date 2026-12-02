@@ -10,16 +10,16 @@
 | 1. 模式持久化 | 已提交 `e1329ac3c` | Dart 端口 3 项定向测试和原生模式值解析测试通过；物理存储与双宿主接线待真机复核。 |
 | 2. 启动门与 Lite Activity | 已修正，待最终包复测 | Flutter 启动门不再复制 Qt Consent；缺少 mode 时只显示模式选择。隔离包已进入 Lite，最终 AOT 冷启与最近任务待复测。 |
 | 3. Lite 入口与导航 | 已改用整页滑动 | 中间页面跟手翻页并松手吸附，仅首尾页由 `BouncingScrollPhysics` 提供阻尼；最终产物待验。 |
-| 4. 资料库 | 已改为 descriptor 驱动 | 按 provider `columns/sourceOrder` 生成页面；Siren 顺序为喜欢、我的歌单、全部歌曲、全部专辑、搜索结果。最终 provider 数据待真机复核。 |
+| 4. 资料库 | descriptor 与平台能力已对齐 | 按 provider `columns/sourceOrder` 生成页面；Siren 顺序为喜欢、我的歌单、全部歌曲、全部专辑、搜索结果，真机已显示“全部专辑 / INDEX 305”。Android 不提供 `local` provider 入口。 |
 | 5. 发现 | 定向 Widget 测试通过 | 内置 Siren 空态、标签拖动和边缘、内容切页及位置保持已测；仍需验真机及真实 provider 内容。 |
 | 6. 搜索 | 定向 Widget 测试通过 | 独立表单、分类和结果已覆盖；提交留页、资料库同步及远端加载时隐藏旧结果的测试通过。 |
 | 7. 设置、账号与插件 | 已对齐终端控件 | 设置、账号和插件页面改用卡片、值框、分段标签和自定义弹窗；还需真机复核滚动和事务。 |
 | 8. 播放条与播放页 | Lite MV 已接插件 | 播放条与队列保留；Lite MV 使用持续维护的 Flutter `video_player`（BSD-3-Clause，Android 走 ExoPlayer），Full 播放链路不变。真实媒体与跨模式会话待验。 |
 | 9. 两套设置切换与 Launcher | 已接线，待正式包验收 | 模式设置 Widget 测试通过；仍需双向冷启、最近任务及唯一 Launcher 的证据。 |
 | 10. 启动与页面回归 | 部分通过 | Android 宿主与媒体通道定向 34 项、早期 JVM 22 项及插件离线 31 项通过。早期受影响套件 881 通过、9 项失败均在实施基线复现；随后全量 Flutter 3893 通过、136 失败，尚未逐项归因，不能视为通过。 |
-| 11. 记录与竖屏实机验收 | 新 `.liteqa` AOT 包待解锁安装 | 旧 `.litecheck` 已观察到 Lite 首屏；新包用于验证无 Consent、动态五列、图标、设置、弹窗与整页滑动。ADB 安装已启动，设备要求锁屏密码后暂停。 |
+| 11. 记录与竖屏实机验收 | 正式包名 AOT 验收进行中 | `rhine.music.database` release 已通过 `adb install -r` 覆盖成功，无 Consent 且冷启到 Lite。继续验证平台能力、图标、设置、弹窗与整页滑动。历史 `.liteqa`/`.litecheck` 仅用于早期入口探针，不作为正式应用验收。 |
 
-本次执行按用户确认和后续纠正实施。当前目标是 Flutter Android，不沿用 Qt Consent、地区探测、本地音乐或其他 Qt 专属假设。启动门只读模式：缺失时询问，损坏时重试/退出。模式使用独立原生存储 `rhine_mode`，唯一键为 `mode`。设置显示完全退出后从桌面图标冷启生效的提示，当前会话及最近任务保留原模式。Android 12+ 系统 splash 可随系统出现。播放条曲目区打开当前曲目详情，独立队列键打开队列。搜索提交留在搜索主页并更新资料库搜索结果。发现标签范围内的横拖仅滚动标签。资料库页面与能力完全由 descriptor 决定。Lite MV 使用成熟播放器插件，Full 不变。设备竖屏验收使用 APK 的实际运行时 provider。双入口由独立构建入口表保留，两套运行时 UI 不互相依赖。
+本次执行按用户确认和后续纠正实施。当前目标是 Flutter Android，不沿用 Qt Consent、地区探测、本地音乐或其他 Qt 专属假设。Lite 必须读取 `CapabilityMatrix.defaultAndroid`：`localMusic=false` 时不能列出或打开 `local` provider。启动门只读模式：缺失时询问，损坏时重试/退出。模式使用独立原生存储 `rhine_mode`，唯一键为 `mode`。设置显示完全退出后从桌面图标冷启生效的提示，当前会话及最近任务保留原模式。Android 12+ 系统 splash 可随系统出现。播放条曲目区打开当前曲目详情，独立队列键打开队列。搜索提交留在搜索主页并更新资料库搜索结果。发现标签范围内的横拖仅滚动标签。资料库页面与能力完全由 descriptor 决定。Lite MV 使用成熟播放器插件，Full 不变。设备竖屏验收使用 APK 的实际运行时 provider。双入口由独立构建入口表保留，两套运行时 UI 不互相依赖。
 
 ---
 
@@ -382,12 +382,12 @@ lib/core/theme/                                              # 经 token 对照�
 
 | 检查 | 结果 |
 | --- | --- |
-| `flutter test --no-pub test/lite -r expanded` | 18 项通过，覆盖动态列、整页滑动、设置/账号/插件导航、搜索、播放条和不支持 MV 的状态页。 |
+| `flutter test --no-pub test/lite test/basic/provider_wiring_test.dart -r expanded` | 24 项通过，覆盖动态列、整页滑动、平台能力过滤、终端筛选器、设置/账号/插件导航、搜索、播放条和不支持 MV 的状态页。 |
 | `flutter test --no-pub test/lite/pages/lite_settings_page_test.dart -r expanded` | 1 项通过，确认设置页使用终端卡片和值框，不出现 `Card`、`ListTile`、`Switch` 或 Material `Icon`。 |
 | `dart analyze lib/lite lib/core/mode lib/android_entrypoints.dart test/lite` | `No issues found!` |
 | `git diff --check` | 通过。 |
 
-最终 `.liteqa` AOT 包、无 Consent 启动、五个资料库页、设置页图标和真实 MV 仍需在同一竖屏设备上通过 `adb install` 复测。
+正式包名 AOT 包已通过 `adb install -r` 覆盖安装并完成第一轮冷启、平台选择、Siren 动态资料库、设置页和发现筛选器复核。
 
 ### 2026-12-02 `.liteqa` Release 构建与安装
 
@@ -398,4 +398,25 @@ lib/core/theme/                                              # 经 token 对照�
 | `build/app/outputs/flutter-apk/app-arm64-v8a-release.apk` | `4e48cbfe71d9bb7fcc018826c7fadc3687b89fc58e941c81d3d598c11f71634c` | 正式脚本未配置发布签名，原始产物未签名。 |
 | `output/lite-device-qa/liteqa-release-test-signed.apk` | `d83402501bfcd561896da379cb9748db2e25a987ad899e7b186b4a9ac7bb094f` | Android Debug 证书 SHA-256 `7c514fe8cf95411117b6a4d1cba78768c1cda1d665c42f4828398d8587239dd4`，仅用于隔离验收。 |
 
-`adb install` 已开始，OPPO 系统先显示未验证应用提示；确认后设备要求输入锁屏密码。未取得密码前不声称安装或新包真机验收完成，也未触碰正式包和 `.litecheck` 数据。
+该包使用了临时 `.liteqa` application ID，触发了系统对另一应用的安装确认并索取锁屏密码。用户确认未授权修改包名，因此这条安装路径废止；后续只使用正式 `rhine.music.database` 包和 `adb install -r`。历史 `.liteqa`/`.litecheck` 数据不参与正式应用验收。
+
+### 2026-12-02 正式包名 AOT 构建与竖屏复核
+
+`RHINE_BUILD_JOBS=2 npm run build:flutter:android` 成功。正式脚本产出 AOT Release，`applicationId` / merged manifest package 均为 `rhine.music.database`，`versionCode=799825`、`minSdk=28`、`targetSdk=36`、仅 `arm64-v8a`。Gate 是唯一带 `MAIN/LAUNCHER` 的组件，Full/Lite 两个业务 Activity 均为 `exported=false`。
+
+| 产物 | SHA-256 | 签名 |
+| --- | --- | --- |
+| `build/app/outputs/flutter-apk/app-arm64-v8a-release.apk` | `cf6393e86c06a41dda164ac6bd9154139e3fcd308f83a0c162bc17bd5d2a0d44` | 正式脚本未配置发布签名，原始产物未签名。 |
+| `output/lite-device-qa/rhine-music-database-release-final.apk` | `58050eae23cc24a37bff3a1d1cd31ae3b0869042de1d9d6e8fd4064f03c8916f` | `apksigner` 验签通过；v3 Android Debug 证书 SHA-256 `7c514fe8cf95411117b6a4d1cba78768c1cda1d665c42f4828398d8587239dd4`，与设备原正式应用一致。 |
+
+在 `526f6b6d`（OPPO OPD2511 / Android 16 API 36 / arm64-v8a）竖屏执行 `adb install -r`，4.671 秒返回 `Success`，未出现系统安装器或锁屏密码确认。随后 `am force-stop` 并从 `ModeGateActivity` 冷启：
+
+- 没有启动同意弹窗；已保存的行动模式直接路由到 `rhine.music.database/.lite.MainActivity`，`am start -W` 冷启 `TotalTime=872 ms`。
+- Activity 历史只有 Lite Activity，没有创建 `rhine.music.database/.MainActivity`；包列表只有正式 `rhine.music.database`。
+- 平台选择器不再列出 Flutter Android 上不可用的“本地音乐”。
+- 切到 Siren 后，资料库标签为“喜欢的歌曲 / 我的歌单 / 全部歌曲 / 全部专辑 / 搜索结果”，全部专辑显示 `INDEX / 305`，未出现“收藏歌单 / 收藏专辑”冒充。
+- 设置页为终端卡片、值框与自绘图标，没有 Material `Card` / `ListTile` / `Switch` / `Icon` 或缺字方框。
+- 网易云“分类歌单”不再显示 Material 下拉箭头方框；改为自绘终端选择器与弹窗。短标签组在可用宽度内铺开，超出时仍横向滚动。
+- 中间页左滑一次只前进一页；首尾边界、纵向滚动与标签条横向手势由 Lite Widget 回归覆盖。横屏仍未测试。
+
+截图保存在 `output/lite-device-qa/formal-package-mode-gate.png`、`final-lite-launch.png`、`final-siren-albums.png`、`final-settings.png`、`final-discovery-filters.png` 和 `final-discovery-filter-dialog.png`。本轮未验证真实 MV、播放控制/MediaSession、账号或插件安装事务，不能据此标记全计划完成。
