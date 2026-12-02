@@ -9,6 +9,7 @@ import '../../basic/siren_controller.dart';
 import '../../domain/mv/mv_controller.dart';
 import '../../provider/provider_gateway.dart';
 import '../app/lite_theme.dart';
+import '../debug/lite_perf.dart';
 import '../widgets/lite_controls.dart';
 
 // [mv] 解码/播放交给 `video_player`；此处只负责终端外壳和音画协同。
@@ -38,6 +39,7 @@ class _LiteMvPageState extends State<LiteMvPage> {
   @override
   void initState() {
     super.initState();
+    if (kDebugMode) LitePerfMonitor.count('mv_open');
     unawaited(widget.mv.refresh(trackId: widget.song.id, force: true));
     _sync = Timer.periodic(const Duration(milliseconds: 250), (_) {
       widget.mv.syncToMusic(
@@ -58,6 +60,7 @@ class _LiteMvPageState extends State<LiteMvPage> {
   Widget build(BuildContext context) => ValueListenableBuilder<MvState>(
     valueListenable: widget.state,
     builder: (BuildContext context, MvState mvState, Widget? child) {
+      if (kDebugMode) LitePerfMonitor.count('mv_state_build');
       final ProviderMvTrack? track = mvState.track;
       if (track != null && track.url.isNotEmpty) {
         return ListenableBuilder(
@@ -105,6 +108,9 @@ class _MvStatusPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final LitePalette palette = LitePalette.of(context);
     return ListView(
+      physics: const AlwaysScrollableScrollPhysics(
+        parent: BouncingScrollPhysics(),
+      ),
       padding: EdgeInsets.zero,
       children: <Widget>[
         LitePageHeading(
@@ -143,7 +149,6 @@ class _MvStatusPage extends StatelessWidget {
                     const SizedBox(width: 8),
                     LiteTerminalButton(
                       label: '重试',
-                      icon: LiteGlyph.refresh,
                       onPressed: () =>
                           mv.refresh(trackId: song.id, force: true),
                     ),

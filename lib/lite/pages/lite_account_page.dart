@@ -93,6 +93,9 @@ class _LiteAccountPageState extends State<LiteAccountPage> {
             provider.capability('login', fallback: false));
     return ListView(
       key: const PageStorageKey<String>('lite-account'),
+      physics: const AlwaysScrollableScrollPhysics(
+        parent: BouncingScrollPhysics(),
+      ),
       padding: EdgeInsets.zero,
       children: <Widget>[
         const LitePageHeading(

@@ -40,8 +40,13 @@ List<LitePage> liteDiscoveryPages({
           _ when !descriptor.discoverEnabled => '${descriptor.name}不提供发现页',
           _ => '暂无内容',
         };
-        return Center(child: Text(status));
-      }),
+        return ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: <Widget>[
+            SizedBox(height: 240, child: Center(child: Text(status))),
+          ],
+        );
+      }, onRefresh: () async {}),
     ];
   }
 
@@ -99,6 +104,8 @@ class LiteDiscoverPage extends StatefulWidget {
 class _LiteDiscoverPageState extends State<LiteDiscoverPage> {
   late String _selected;
   late PageController _pages;
+  final Map<String, GlobalKey<_DiscoveryFeedState>> _feedKeys =
+      <String, GlobalKey<_DiscoveryFeedState>>{};
 
   String _pageId(String tab) => 'discover:${widget.provider}:$tab';
 
@@ -134,6 +141,19 @@ class _LiteDiscoverPageState extends State<LiteDiscoverPage> {
     }
   }
 
+  GlobalKey<_DiscoveryFeedState> _feedKey(String tab) => _feedKeys.putIfAbsent(
+    tab,
+    () => GlobalKey<_DiscoveryFeedState>(debugLabel: 'discover-$tab'),
+  );
+
+  Future<void> _refreshActive() async {
+    if (_selected == 'history') {
+      setState(() {});
+      return;
+    }
+    await _feedKey(_selected).currentState?.refresh();
+  }
+
   @override
   void dispose() {
     _pages.dispose();
@@ -145,43 +165,49 @@ class _LiteDiscoverPageState extends State<LiteDiscoverPage> {
     children: <Widget>[
       _DiscoverTabs(tabs: widget.tabs, selected: _selected, onSelect: _select),
       Expanded(
-        child: LiteEdgeSwipeBridge(
-          onPrevious: widget.tabs.keys.first == _selected
-              ? widget.onPreviousGroup
-              : null,
-          onNext: widget.tabs.keys.last == _selected
-              ? widget.onNextGroup
-              : null,
-          child: PageView.builder(
-            key: const ValueKey<String>('lite-discover-pager'),
-            controller: _pages,
-            itemCount: widget.tabs.length,
-            physics: const BouncingScrollPhysics(parent: PageScrollPhysics()),
-            onPageChanged: (int index) {
-              final String tab = widget.tabs.keys.elementAt(index);
-              if (tab != _selected) setState(() => _selected = tab);
-            },
-            itemBuilder: (BuildContext context, int index) {
-              final String tab = widget.tabs.keys.elementAt(index);
-              return _KeepAliveDiscovery(
-                key: ValueKey<String>(tab),
-                child: tab == 'history'
-                    ? _DiscoveryHistory(
-                        history: widget.history,
-                        artCache: widget.artCache,
-                        onOpen: widget.onOpenHistory,
-                        storageKey: _pageId(tab),
-                      )
-                    : _DiscoveryFeed(
-                        tab: tab,
-                        gateway: widget.gateway,
-                        loggedIn: widget.loggedIn,
-                        artCache: widget.artCache,
-                        onOpen: widget.onOpenResult,
-                        storageKey: _pageId(tab),
-                      ),
-              );
-            },
+        child: LitePullToRefresh(
+          name: 'discover:$_selected',
+          onRefresh: _refreshActive,
+          child: LiteEdgeSwipeBridge(
+            onPrevious: widget.tabs.keys.first == _selected
+                ? widget.onPreviousGroup
+                : null,
+            onNext: widget.tabs.keys.last == _selected
+                ? widget.onNextGroup
+                : null,
+            pointerHandoff: true,
+            child: PageView.builder(
+              key: const ValueKey<String>('lite-discover-pager'),
+              controller: _pages,
+              itemCount: widget.tabs.length,
+              physics: const BouncingScrollPhysics(parent: PageScrollPhysics()),
+              onPageChanged: (int index) {
+                final String tab = widget.tabs.keys.elementAt(index);
+                if (tab != _selected) setState(() => _selected = tab);
+              },
+              itemBuilder: (BuildContext context, int index) {
+                final String tab = widget.tabs.keys.elementAt(index);
+                return _KeepAliveDiscovery(
+                  key: ValueKey<String>(tab),
+                  child: tab == 'history'
+                      ? _DiscoveryHistory(
+                          history: widget.history,
+                          artCache: widget.artCache,
+                          onOpen: widget.onOpenHistory,
+                          storageKey: _pageId(tab),
+                        )
+                      : _DiscoveryFeed(
+                          key: _feedKey(tab),
+                          tab: tab,
+                          gateway: widget.gateway,
+                          loggedIn: widget.loggedIn,
+                          artCache: widget.artCache,
+                          onOpen: widget.onOpenResult,
+                          storageKey: _pageId(tab),
+                        ),
+                );
+              },
+            ),
           ),
         ),
       ),
@@ -443,6 +469,9 @@ class _DiscoveryHistory extends StatelessWidget {
     if (history.isEmpty) return const Center(child: Text('还没有播放记录'));
     return ListView.builder(
       key: PageStorageKey<String>(storageKey),
+      physics: const AlwaysScrollableScrollPhysics(
+        parent: BouncingScrollPhysics(),
+      ),
       itemCount: history.length,
       itemBuilder: (context, index) {
         final SirenSong song = history[index];
@@ -458,6 +487,7 @@ class _DiscoveryHistory extends StatelessWidget {
 
 class _DiscoveryFeed extends StatefulWidget {
   const _DiscoveryFeed({
+    super.key,
     required this.tab,
     required this.gateway,
     required this.loggedIn,
@@ -534,6 +564,21 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
     }
   }
 
+  Future<void> refresh() async {
+    _generation++;
+    setState(() {
+      _items = const <Map<String, Object?>>[];
+      _nextOffset = 0;
+      _loading = false;
+      _more = false;
+      _error = null;
+    });
+    await Future.wait(<Future<void>>[
+      _load(),
+      if (widget.tab == 'categories') _loadCategories(force: true),
+    ]);
+  }
+
   bool _isCurrent(int generation) => mounted && generation == _generation;
 
   void _onScroll() {
@@ -542,13 +587,15 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
     }
   }
 
-  Future<void> _loadCategories() async {
+  Future<void> _loadCategories({bool force = false}) async {
     final ProviderGateway? gateway = widget.gateway;
     if (gateway == null) return;
     final int generation = _generation;
     try {
       final List<String> names = await gateway.discoverCategories();
-      if (_isCurrent(generation) && _categories.isEmpty && names.isNotEmpty) {
+      if (_isCurrent(generation) &&
+          (force || _categories.isEmpty) &&
+          names.isNotEmpty) {
         setState(() => _categories = <String>{'全部', ...names}.toList());
       }
     } on Object {
@@ -637,6 +684,9 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
               '${widget.storageKey}:$_category:$_area',
             ),
             controller: _scroll,
+            physics: const AlwaysScrollableScrollPhysics(
+              parent: BouncingScrollPhysics(),
+            ),
             itemCount: _items.length + (showFooter ? 1 : 0),
             itemBuilder: (context, index) {
               if (index == _items.length) {

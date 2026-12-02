@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../plugin/plugin_manager.dart';
 import '../../plugin/plugin_models.dart';
 import '../app/lite_theme.dart';
+import '../debug/lite_perf.dart';
 import '../widgets/lite_controls.dart';
 
 // [plugins] 对应 Full 插件页；共享同一 PluginManager 状态。
@@ -49,11 +51,13 @@ class _LitePluginsPageState extends State<LitePluginsPage> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.manager,
     builder: (BuildContext context, Widget? child) {
+      if (kDebugMode) LitePerfMonitor.count('plugins_page_build');
       final PluginSnapshot state = widget.manager.snapshot();
       final Set<String> installedIds = state.installed
           .map((InstalledPlugin plugin) => plugin.id)
           .toSet();
-      return RefreshIndicator(
+      return LitePullToRefresh(
+        name: 'plugins',
         onRefresh: widget.manager.refreshMarket,
         child: ListView(
           key: const PageStorageKey<String>('lite-plugins'),
@@ -62,23 +66,10 @@ class _LitePluginsPageState extends State<LitePluginsPage> {
           ),
           padding: EdgeInsets.zero,
           children: <Widget>[
-            LitePageHeading(
+            const LitePageHeading(
               title: '插件管理',
               index: 'PL',
               caption: 'PLUGINS / 扩展终端',
-              trailing: InkWell(
-                onTap: state.loading ? null : widget.manager.refreshMarket,
-                child: Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: LiteIcon(
-                    LiteGlyph.refresh,
-                    size: 20,
-                    color: state.loading
-                        ? LitePalette.of(context).muted
-                        : LitePalette.of(context).ink,
-                  ),
-                ),
-              ),
             ),
             if (state.status.isNotEmpty)
               Padding(
@@ -235,86 +226,93 @@ class _LitePluginDetailPageState extends State<LitePluginDetailPage> {
       final List<String> capabilities =
           installed?.manifest.capabilities ?? const <String>[];
       final bool busy = _busy || state.progress.installing;
-      return ListView(
-        key: PageStorageKey<String>('lite-plugin-$id'),
-        padding: EdgeInsets.zero,
-        children: <Widget>[
-          LitePageHeading(title: title, index: 'PL', caption: 'PLUGIN / $id'),
-          if (installed == null && market == null)
-            Padding(
-              padding: const EdgeInsets.all(20),
-              child: Text(
-                '此插件暂无详情',
-                style: TextStyle(color: LitePalette.of(context).muted),
-              ),
-            ),
-          if (version.isNotEmpty) LiteSettingRow(title: '版本', value: version),
-          if (publisher.isNotEmpty)
-            LiteSettingRow(title: '发布者', value: publisher),
-          if (license.isNotEmpty) LiteSettingRow(title: '许可', value: license),
-          if (market != null && market.description.isNotEmpty)
-            LiteSettingRow(title: '说明', value: market.description),
-          if (capabilities.isNotEmpty)
-            LiteSettingRow(title: '功能', value: capabilities.join(' · ')),
-          if (installed != null)
-            LiteSettingRow(
-              title: '启用插件',
-              value: installed.enabled ? '已启用' : '已禁用',
-              control: LiteChoiceBox(
-                label: installed.enabled ? '关闭' : '开启',
-                selected: installed.enabled,
-                onTap: busy
-                    ? () {}
-                    : () => _run(() async {
-                        await manager.setEnabled(id, !installed.enabled);
-                        return '';
-                      }),
-              ),
-            ),
-          if (state.progress.installing && state.progress.id == id)
-            Padding(
-              padding: const EdgeInsets.all(20),
-              child: _InstallProgress(progress: state.progress),
-            ),
-          Padding(
-            padding: const EdgeInsets.all(20),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: <Widget>[
-                if (market != null &&
-                    (installed == null || installed.updateAvailable))
-                  LiteTerminalButton(
-                    label: installed == null ? '安装' : '更新至 ${market.version}',
-                    primary: true,
-                    icon: LiteGlyph.download,
-                    onPressed: busy
-                        ? null
-                        : () => _run(() => manager.install(id)),
-                  ),
-                if (installed != null && manager.hasRollback(id))
-                  LiteTerminalButton(
-                    label: '回滚',
-                    onPressed: busy
-                        ? null
-                        : () => _run(() => manager.rollback(id)),
-                  ),
-                if (installed?.userInstalled == true)
-                  LiteTerminalButton(
-                    label: '卸载',
-                    onPressed: busy
-                        ? null
-                        : () => _confirmUninstall(installed!),
-                  ),
-              ],
-            ),
+      return LitePullToRefresh(
+        name: 'plugin:$id',
+        onRefresh: manager.refreshMarket,
+        child: ListView(
+          key: PageStorageKey<String>('lite-plugin-$id'),
+          physics: const AlwaysScrollableScrollPhysics(
+            parent: BouncingScrollPhysics(),
           ),
-          if (state.message.isNotEmpty)
+          padding: EdgeInsets.zero,
+          children: <Widget>[
+            LitePageHeading(title: title, index: 'PL', caption: 'PLUGIN / $id'),
+            if (installed == null && market == null)
+              Padding(
+                padding: const EdgeInsets.all(20),
+                child: Text(
+                  '此插件暂无详情',
+                  style: TextStyle(color: LitePalette.of(context).muted),
+                ),
+              ),
+            if (version.isNotEmpty) LiteSettingRow(title: '版本', value: version),
+            if (publisher.isNotEmpty)
+              LiteSettingRow(title: '发布者', value: publisher),
+            if (license.isNotEmpty) LiteSettingRow(title: '许可', value: license),
+            if (market != null && market.description.isNotEmpty)
+              LiteSettingRow(title: '说明', value: market.description),
+            if (capabilities.isNotEmpty)
+              LiteSettingRow(title: '功能', value: capabilities.join(' · ')),
+            if (installed != null)
+              LiteSettingRow(
+                title: '启用插件',
+                value: installed.enabled ? '已启用' : '已禁用',
+                control: LiteChoiceBox(
+                  label: installed.enabled ? '关闭' : '开启',
+                  selected: installed.enabled,
+                  onTap: busy
+                      ? () {}
+                      : () => _run(() async {
+                          await manager.setEnabled(id, !installed.enabled);
+                          return '';
+                        }),
+                ),
+              ),
+            if (state.progress.installing && state.progress.id == id)
+              Padding(
+                padding: const EdgeInsets.all(20),
+                child: _InstallProgress(progress: state.progress),
+              ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-              child: Text(state.message),
+              padding: const EdgeInsets.all(20),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: <Widget>[
+                  if (market != null &&
+                      (installed == null || installed.updateAvailable))
+                    LiteTerminalButton(
+                      label: installed == null ? '安装' : '更新至 ${market.version}',
+                      primary: true,
+                      icon: LiteGlyph.download,
+                      onPressed: busy
+                          ? null
+                          : () => _run(() => manager.install(id)),
+                    ),
+                  if (installed != null && manager.hasRollback(id))
+                    LiteTerminalButton(
+                      label: '回滚',
+                      onPressed: busy
+                          ? null
+                          : () => _run(() => manager.rollback(id)),
+                    ),
+                  if (installed?.userInstalled == true)
+                    LiteTerminalButton(
+                      label: '卸载',
+                      onPressed: busy
+                          ? null
+                          : () => _confirmUninstall(installed!),
+                    ),
+                ],
+              ),
             ),
-        ],
+            if (state.message.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                child: Text(state.message),
+              ),
+          ],
+        ),
       );
     },
   );

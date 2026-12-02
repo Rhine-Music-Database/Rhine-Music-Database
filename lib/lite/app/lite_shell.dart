@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/foundation.dart';
 
 import '../navigation/lite_navigation.dart';
+import '../widgets/lite_controls.dart';
+import '../debug/lite_perf.dart';
 import 'lite_theme.dart';
 
 // [layout] 品牌栏、主分页和页脚；规格参考 Full 竖屏布局。
@@ -153,7 +156,11 @@ class _LiteShellState extends State<LiteShell> {
                               final LitePage page = widget.pages[index];
                               return _KeepPage(
                                 key: PageStorageKey<String>(page.id),
-                                child: Builder(builder: page.builder),
+                                child: LitePullToRefresh(
+                                  name: page.id,
+                                  onRefresh: page.onRefresh,
+                                  child: Builder(builder: page.builder),
+                                ),
                               );
                             },
                             onPageChanged: (index) {

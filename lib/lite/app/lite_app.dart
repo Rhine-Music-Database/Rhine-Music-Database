@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, kDebugMode;
 import 'package:flutter/material.dart';
 
 import '../../basic/basic_art_cache.dart';
@@ -30,6 +30,7 @@ import '../../provider/provider_gateway.dart';
 import '../../provider/provider_registry.dart';
 import '../../provider/provider_service.dart';
 import '../navigation/lite_navigation.dart';
+import '../debug/lite_perf.dart';
 import '../pages/lite_account_page.dart';
 import '../pages/lite_discover_page.dart';
 import '../pages/lite_library_page.dart';
@@ -307,6 +308,52 @@ class _LiteAppState extends State<LiteApp> {
     await _controller.refreshServerAlbums(uid: id);
   }
 
+  Future<void> _refreshLibrary() async {
+    if (kDebugMode) {
+      LitePerfMonitor.event('refresh_library', <String, Object?>{
+        'lane': _controller.state.selectedLane,
+        'remote': _controller.remoteSearchActive,
+      });
+    }
+    if (!_controller.remoteSearchActive) {
+      await _controller.retry();
+      return;
+    }
+    final int lane = _controller.state.selectedLane;
+    switch (lane) {
+      case 0:
+        await _controller.setQuery(_controller.state.query);
+      case 1:
+        await _controller.refreshServerLiked(uid: _accountId);
+      case 2 || 3:
+        await _controller.refreshServerPlaylists(uid: _accountId);
+      case 4:
+        await _controller.refreshServerAlbums(uid: _accountId);
+      default:
+        await _controller.retry();
+    }
+  }
+
+  Future<void> _refreshSearch() => kDebugMode
+      ? LitePerfMonitor.measure(
+          'search_refresh',
+          () => _controller.setQuery(_controller.state.query),
+        )
+      : _controller.setQuery(_controller.state.query);
+
+  Future<void> _refreshSettings() => kDebugMode
+      ? LitePerfMonitor.measure('settings_refresh', _settings.load)
+      : _settings.load();
+
+  Future<void> _refreshAccount() async {
+    if (kDebugMode) LitePerfMonitor.count('account_refresh');
+    final LoginController? login = _login;
+    final String id = _accountId;
+    if (login != null && id.isNotEmpty) {
+      await _refreshPersonal(login, id);
+    }
+  }
+
   Future<void> _logout() async {
     final LoginController? login = _login;
     if (login == null) return;
@@ -369,10 +416,19 @@ class _LiteAppState extends State<LiteApp> {
 
   void _openSong(SirenSong song) {
     _navigation.openDetail(
-      LiteSongPage(
-        controller: _controller,
-        song: song,
-        onOpenMv: _mvSupported ? () => _openMv(song) : null,
+      LitePullToRefresh(
+        name: 'song:${song.id}',
+        onRefresh: () => _controller.openSongWiki(
+          trackId: song.id,
+          title: song.title,
+          artist: song.artist,
+          cover: song.cover,
+        ),
+        child: LiteSongPage(
+          controller: _controller,
+          song: song,
+          onOpenMv: _mvSupported ? () => _openMv(song) : null,
+        ),
       ),
     );
     unawaited(_controller.autoplayDetailIfEnabled(song));
@@ -386,12 +442,16 @@ class _LiteAppState extends State<LiteApp> {
       return;
     }
     _navigation.openDetail(
-      LiteMvPage(
-        controller: _controller,
-        mv: mv,
-        state: _mvState,
-        song: song,
-        onClose: _navigation.back,
+      LitePullToRefresh(
+        name: 'mv:${song.id}',
+        onRefresh: () => mv.refresh(trackId: song.id, force: true),
+        child: LiteMvPage(
+          controller: _controller,
+          mv: mv,
+          state: _mvState,
+          song: song,
+          onClose: _navigation.back,
+        ),
       ),
     );
   }
@@ -411,12 +471,26 @@ class _LiteAppState extends State<LiteApp> {
     final int generation = ++_detailGeneration;
     final ValueNotifier<({List<SirenSong> songs, String message, bool loading})>
     data = ValueNotifier((songs: const [], message: '', loading: true));
+    Future<void> refresh() {
+      final int nextGeneration = ++_detailGeneration;
+      data.value = (
+        songs: data.value.songs,
+        message: data.value.message,
+        loading: true,
+      );
+      return _loadDirectory(row, kind, id, title, nextGeneration, data);
+    }
+
     _navigation.openDetail(
-      _LiteDirectoryPage(
-        title: title,
-        data: data,
-        onSong: _openSong,
-        artCache: _controller.artCache,
+      LitePullToRefresh(
+        name: 'directory:$kind:$id',
+        onRefresh: refresh,
+        child: _LiteDirectoryPage(
+          title: title,
+          data: data,
+          onSong: _openSong,
+          artCache: _controller.artCache,
+        ),
       ),
     );
     unawaited(_loadDirectory(row, kind, id, title, generation, data));
@@ -576,6 +650,7 @@ class _LiteAppState extends State<LiteApp> {
             ),
             requestedLane: requestedLibraryLane,
           ),
+          onRefresh: _refreshLibrary,
         ),
         LitePage(
           'search',
@@ -594,6 +669,7 @@ class _LiteAppState extends State<LiteApp> {
             },
             onNextGroup: () => _navigation.selectTab(LiteTab.discover),
           ),
+          onRefresh: _refreshSearch,
         ),
         ...liteDiscoveryPages(
           descriptor: descriptor,
@@ -617,11 +693,15 @@ class _LiteAppState extends State<LiteApp> {
             accountRestoring: _restoring,
             onChooseProvider: () => _chooseProvider(context),
             onAccount: () => _navigation.openDetail(
-              LiteAccountPage(
-                descriptor: descriptor,
-                login: _login,
-                restoring: _restoring,
-                onLogout: _logout,
+              LitePullToRefresh(
+                name: 'account',
+                onRefresh: _refreshAccount,
+                child: LiteAccountPage(
+                  descriptor: descriptor,
+                  login: _login,
+                  restoring: _restoring,
+                  onLogout: _logout,
+                ),
               ),
             ),
             onPlugins: () => _navigation.openDetail(
@@ -637,19 +717,34 @@ class _LiteAppState extends State<LiteApp> {
               ),
             ),
           ),
+          onRefresh: _refreshSettings,
         ),
       ],
       playerBar: LitePlayerBar(
         controller: _controller,
         onTrack: (song) => _navigation.openDetail(
-          LiteSongPage(
-            controller: _controller,
-            song: song,
-            onOpenMv: _mvSupported ? () => _openMv(song) : null,
+          LitePullToRefresh(
+            name: 'song:${song.id}',
+            onRefresh: () => _controller.openSongWiki(
+              trackId: song.id,
+              title: song.title,
+              artist: song.artist,
+              cover: song.cover,
+            ),
+            child: LiteSongPage(
+              controller: _controller,
+              song: song,
+              onOpenMv: _mvSupported ? () => _openMv(song) : null,
+            ),
           ),
         ),
-        onQueue: () =>
-            _navigation.openDetail(LiteQueuePage(controller: _controller)),
+        onQueue: () => _navigation.openDetail(
+          LitePullToRefresh(
+            name: 'queue',
+            onRefresh: () async => _controller.resyncPreferences(),
+            child: LiteQueuePage(controller: _controller),
+          ),
+        ),
       ),
       onBottomTabSelected: (LiteTab tab) {
         if (tab == LiteTab.archive && libraryTabs.isNotEmpty) {
@@ -696,6 +791,9 @@ class _LiteDirectoryPage extends StatelessWidget {
   Widget build(BuildContext context) => ValueListenableBuilder(
     valueListenable: data,
     builder: (context, state, child) => ListView(
+      physics: const AlwaysScrollableScrollPhysics(
+        parent: BouncingScrollPhysics(),
+      ),
       padding: EdgeInsets.zero,
       children: <Widget>[
         LitePageHeading(

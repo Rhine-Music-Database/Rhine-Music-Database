@@ -1,13 +1,14 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../debug/lite_perf.dart';
 import '../app/lite_theme.dart';
 
 enum LiteGlyph {
   search,
   person,
-  refresh,
   chevronRight,
   chevronDown,
   swap,
@@ -76,24 +77,6 @@ class _LiteIconPainter extends CustomPainter {
           math.pi,
           math.pi,
           false,
-          stroke,
-        );
-      case LiteGlyph.refresh:
-        canvas.drawArc(
-          Rect.fromLTWH(w * .18, h * .18, w * .64, h * .64),
-          -.5,
-          math.pi * 1.65,
-          false,
-          stroke,
-        );
-        canvas.drawLine(
-          Offset(w * .73, h * .12),
-          Offset(w * .82, h * .29),
-          stroke,
-        );
-        canvas.drawLine(
-          Offset(w * .82, h * .29),
-          Offset(w * .64, h * .3),
           stroke,
         );
       case LiteGlyph.chevronRight:
@@ -830,6 +813,41 @@ class LiteSettingRow extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+// [refresh] 统一下拉重载；调试模式记录整次请求耗时。
+class LitePullToRefresh extends StatelessWidget {
+  const LitePullToRefresh({
+    required this.name,
+    required this.onRefresh,
+    required this.child,
+    super.key,
+  });
+
+  final String name;
+  final Future<void> Function()? onRefresh;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final Future<void> Function()? refresh = onRefresh;
+    if (refresh == null) return child;
+    return RefreshIndicator(
+      color: LitePalette.amber,
+      backgroundColor: LitePalette.of(context).surface,
+      onRefresh: () {
+        if (kDebugMode) {
+          return LitePerfMonitor.measure(
+            'refresh:$name',
+            refresh,
+            data: <String, Object?>{'page': name},
+          );
+        }
+        return refresh();
+      },
+      child: child,
     );
   }
 }

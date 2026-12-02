@@ -29,6 +29,9 @@ class LiteSongPage extends StatelessWidget {
       final LitePalette palette = LitePalette.of(context);
       return ListView(
         key: PageStorageKey<String>('lite-song-${song.id}'),
+        physics: const AlwaysScrollableScrollPhysics(
+          parent: BouncingScrollPhysics(),
+        ),
         padding: EdgeInsets.zero,
         children: [
           LitePageHeading(
@@ -267,6 +270,9 @@ class LiteQueuePage extends StatelessWidget {
                 ? const Center(child: Text('播放队列为空'))
                 : ListView.builder(
                     key: const PageStorageKey<String>('lite-queue'),
+                    physics: const AlwaysScrollableScrollPhysics(
+                      parent: BouncingScrollPhysics(),
+                    ),
                     itemCount: state.queue.length,
                     itemBuilder: (context, index) {
                       final SirenSong track = state.queue[index];

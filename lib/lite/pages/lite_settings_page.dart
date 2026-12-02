@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../basic/basic_player_preferences.dart';
 import '../../basic/siren_controller.dart';
@@ -6,6 +7,7 @@ import '../../data/settings/basic_settings_port.dart';
 import '../../domain/account/login_controller.dart';
 import '../../provider/provider_descriptor.dart';
 import '../app/lite_theme.dart';
+import '../debug/lite_perf.dart';
 import '../widgets/lite_controls.dart';
 import '../widgets/lite_mode_setting.dart';
 
@@ -139,6 +141,7 @@ class LiteSettingsPage extends StatelessWidget {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge(<Listenable>[controller, settings]),
     builder: (BuildContext context, Widget? child) {
+      if (kDebugMode) LitePerfMonitor.count('settings_page_build');
       final ProviderDescriptor? provider = descriptor;
       final LoginState? account = login?.state;
       final bool loginAvailable =
@@ -178,6 +181,9 @@ class LiteSettingsPage extends StatelessWidget {
       };
       return ListView(
         key: const PageStorageKey<String>('lite-settings'),
+        physics: const AlwaysScrollableScrollPhysics(
+          parent: BouncingScrollPhysics(),
+        ),
         padding: EdgeInsets.zero,
         children: <Widget>[
           const LitePageHeading(

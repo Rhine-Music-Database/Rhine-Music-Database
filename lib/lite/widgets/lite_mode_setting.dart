@@ -90,9 +90,7 @@ class _LiteModeSettingState extends State<LiteModeSetting> {
             title: '模式切换',
             subtitle: _settings.restartNeeded ? '完全退出后从桌面图标冷启生效' : '当前会话保持行动模式',
             value: value,
-            icon: _settings.retryRead
-                ? LiteGlyph.refresh
-                : LiteGlyph.chevronRight,
+            icon: LiteGlyph.chevronRight,
             onTap: _settings.busy
                 ? null
                 : _settings.retryRead
