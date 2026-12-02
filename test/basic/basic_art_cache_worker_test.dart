@@ -4,7 +4,7 @@
 // 主 isolate 只负责平台目录解析与 `ui.Image` 解码。本文件用可闸门的假
 // `HttpClient`（不触网）验证：
 //  * 同一 URL 合并成一次抓取；
-//  * 同时在飞不超过 4 个，visible 优先于排队的 prefetch；
+//  * 同时在飞不超过 8 个，visible 优先于排队的 prefetch；
 //  * `promote` 把排队中的 prefetch 提成 visible，对在飞/不存在是 no-op；
 //  * 队列 64 槽满时 prefetch 先被挤出；全是 visible 时新请求排队等待容量，永不丢；
 //  * close 把排队/等待中的请求以 null 收尾，注入的 client 不被内核关闭；
@@ -92,12 +92,12 @@ void main() {
     }
   });
 
-  test('调度上限常量是 4 个在飞 / 64 个排队', () {
-    expect(kBasicArtMaxActiveRequests, 4);
+  test('调度上限常量是 8 个在飞 / 64 个排队', () {
+    expect(kBasicArtMaxActiveRequests, 8);
     expect(kBasicArtMaxQueuedRequests, 64);
-    expect(kBasicArtMaxEntries, 16);
+    expect(kBasicArtMaxEntries, 64);
     expect(kBasicArtMaxEntryBytes, 4 * 1024 * 1024);
-    expect(kBasicArtMaxTotalBytes, 16 * 1024 * 1024);
+    expect(kBasicArtMaxTotalBytes, 64 * 1024 * 1024);
   });
 
   test('同一 URL 的 visible 与 prefetch 请求合并成一次抓取', () async {
@@ -123,11 +123,26 @@ void main() {
     expect(File(first).readAsBytesSync(), <int>[1, 2, 3]);
   });
 
-  test('同时在飞不超过 4 个，后来的排队等待', () async {
+  test('协议相对 URL 在 worker 内归一化为 HTTPS', () async {
+    final _FakeClient client = _FakeClient();
+    final BasicArtCacheWorkerCore core = makeCore(client: client);
+    const String normalized = 'https://cover.test/protocol.png';
+    final Future<String?> pending = core.localPath(
+      '//cover.test/protocol.png',
+      baseDirectory: tempDir.path,
+      priority: BasicArtRequestPriority.visible,
+    );
+    await _settle();
+    expect(client.requested, <String>[normalized]);
+    (await _gateFor(client, normalized)).complete(const _FakeReply(<int>[1]));
+    expect(await pending, isNotNull);
+  });
+
+  test('同时在飞不超过 8 个，后来的排队等待', () async {
     final _FakeClient client = _FakeClient();
     final BasicArtCacheWorkerCore core = makeCore(client: client);
     final List<String> urls = <String>[
-      for (int i = 0; i < 8; i += 1) 'https://cover.test/active$i.png',
+      for (int i = 0; i < 16; i += 1) 'https://cover.test/active$i.png',
     ];
     final List<Future<String?>> futures = <Future<String?>>[
       for (final String url in urls)
@@ -136,17 +151,18 @@ void main() {
             priority: BasicArtRequestPriority.prefetch),
     ];
     await _settle();
-    expect(client.requested.length, 4, reason: '同时最多 4 个在飞');
+    expect(client.requested.length, 8, reason: '同时最多 8 个在飞');
     (await _gateFor(client, urls[0])).complete(const _FakeReply(<int>[1]));
     await _settle();
-    expect(client.requested.length, 5, reason: '完成一个才允许启动下一个');
-    expect(client.requested.last, urls[4], reason: '同优先级按到达顺序排队');
-    expect(futures.length, 8);
+    expect(client.requested.length, 9, reason: '完成一个才允许启动下一个');
+    expect(client.requested.last, urls[8], reason: '同优先级按到达顺序排队');
+    expect(futures.length, 16);
   });
 
   test('visible 请求插队到排队的 prefetch 之前', () async {
     final _FakeClient client = _FakeClient();
-    final BasicArtCacheWorkerCore core = makeCore(client: client);
+    final BasicArtCacheWorkerCore core =
+        makeCore(client: client, maxActive: 4);
     final List<String> blockers = <String>[
       for (int i = 0; i < 4; i += 1) 'https://cover.test/block$i.png',
     ];
@@ -172,7 +188,8 @@ void main() {
 
   test('promote 把排队中的 prefetch 提成 visible；对在飞/不存在是 no-op', () async {
     final _FakeClient client = _FakeClient();
-    final BasicArtCacheWorkerCore core = makeCore(client: client);
+    final BasicArtCacheWorkerCore core =
+        makeCore(client: client, maxActive: 4);
     final List<String> blockers = <String>[
       for (int i = 0; i < 4; i += 1) 'https://cover.test/pblock$i.png',
     ];
@@ -202,7 +219,8 @@ void main() {
 
   test('队列 64 槽满时，新 visible 请求先挤掉一个排队 prefetch', () async {
     final _FakeClient client = _FakeClient();
-    final BasicArtCacheWorkerCore core = makeCore(client: client);
+    final BasicArtCacheWorkerCore core =
+        makeCore(client: client, maxActive: 4);
     for (int i = 0; i < 4; i += 1) {
       core.localPath('https://cover.test/evict-active$i.png',
           baseDirectory: tempDir.path, priority: BasicArtRequestPriority.visible);

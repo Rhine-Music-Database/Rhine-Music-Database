@@ -7,7 +7,7 @@
 /// 逐条执行（测试注入路径），也能被一个长期存活的 worker isolate 直接调用。
 ///
 /// 三条硬约束（MUST）：
-///  1. **有界**：同时在飞 4 个、排队最多 64 个、缓存 16 条 / 16 MiB / 单条 4 MiB、
+///  1. **有界**：同时在飞 8 个、排队最多 64 个、缓存 64 条 / 64 MiB / 单条 4 MiB、
 ///     12 秒超时；超限按最后使用时间淘汰最旧条目。
 ///  2. **不重复抓取**：同一 URL 的在飞与排队请求共享同一个结果 Future；
 ///     `visible`（正在显示的封面）可以提权插到排队的 `prefetch` 前面。
@@ -23,13 +23,13 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
-/// 封面缓存的默认上限：16 条 / 16 MiB / 单条 4 MiB。
-const int kBasicArtMaxEntries = 16;
-const int kBasicArtMaxTotalBytes = 16 * 1024 * 1024;
+/// 封面缓存的默认上限：64 条 / 64 MiB / 单条 4 MiB。
+const int kBasicArtMaxEntries = 64;
+const int kBasicArtMaxTotalBytes = 64 * 1024 * 1024;
 const int kBasicArtMaxEntryBytes = 4 * 1024 * 1024;
 
-/// 调度上限：同时在飞 4 个、排队 64 个（滚动时预取再多也只能排到这个深度）。
-const int kBasicArtMaxActiveRequests = 4;
+/// 调度上限：同时在飞 8 个、排队 64 个（滚动时预取再多也只能排到这个深度）。
+const int kBasicArtMaxActiveRequests = 8;
 const int kBasicArtMaxQueuedRequests = 64;
 
 /// 同一 URL 失败后的短暂退避，避免滚动/重绘反复请求 404、超时或坏图。
@@ -120,7 +120,7 @@ class BasicArtCacheWorkerCore implements BasicArtCacheWorker {
     required String? baseDirectory,
     required BasicArtRequestPriority priority,
   }) {
-    final String normalized = url.trim();
+    final String normalized = _normalizeUrl(url.trim());
     if (_closed || normalized.isEmpty) {
       return Future<String?>.value(null);
     }
@@ -176,7 +176,7 @@ class BasicArtCacheWorkerCore implements BasicArtCacheWorker {
   /// 排队中的同 URL 提权；在飞或不存在时无操作。
   @override
   void promote(String url) {
-    final String normalized = url.trim();
+    final String normalized = _normalizeUrl(url.trim());
     if (_closed || normalized.isEmpty) {
       return;
     }
@@ -462,7 +462,7 @@ class BasicArtCacheWorkerCore implements BasicArtCacheWorker {
       if (response.statusCode != HttpStatus.ok) {
         // 失败状态不需要响应体：取消订阅立刻释放连接与 active 槽。
         // 旧实现 `await response.drain()` 会一直等响应体读完——半开/慢速 CDN
-        // 能让 4 个 active 槽全部被 404 永久占住，后续封面再也排不上。
+        // 能让所有 active 槽被 404 永久占住，后续封面再也排不上。
         await _discard(response);
         return null;
       }
@@ -672,6 +672,9 @@ class BasicArtCacheWorkerCore implements BasicArtCacheWorker {
     final String hex = hash.toRadixString(16);
     return 'art-${hex.padLeft(16, '0')}';
   }
+
+  static String _normalizeUrl(String url) =>
+      url.startsWith('//') ? 'https:$url' : url;
 }
 
 /// 一个 URL 的请求记录：排队、在飞、完成都共用同一个 Completer。

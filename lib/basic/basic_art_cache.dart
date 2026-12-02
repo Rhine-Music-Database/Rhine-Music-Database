@@ -125,7 +125,7 @@ class BasicArtCache {
     String url, {
     BasicArtRequestPriority priority = BasicArtRequestPriority.visible,
   }) {
-    final String normalized = url.trim();
+    final String normalized = _normalizeUrl(url.trim());
     if (_closed || normalized.isEmpty) {
       return Future<String?>.value(null);
     }
@@ -156,11 +156,14 @@ class BasicArtCache {
     return tracked;
   }
 
+  static String _normalizeUrl(String url) =>
+      url.startsWith('//') ? 'https:$url' : url;
+
   /// 把排队中的同 URL 请求提成 visible（相邻行预热用的 prefetch 让位给真在显示的）。
   ///
   /// 幂等：同一条 URL 只跨 isolate 发一次提权消息，重复调用不产生额外流量。
   void promote(String url) {
-    final String normalized = url.trim();
+    final String normalized = _normalizeUrl(url.trim());
     if (_closed || normalized.isEmpty) {
       return;
     }
