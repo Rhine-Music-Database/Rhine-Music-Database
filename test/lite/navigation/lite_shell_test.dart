@@ -160,8 +160,12 @@ void main() {
       home: LiteShell(
         navigation: navigation,
         pages: <LitePage>[
-          LitePage('archive', LiteTab.archive, (_) => Text(label),
-              revision: revision),
+          LitePage(
+            'archive',
+            LiteTab.archive,
+            (_) => Text(label),
+            revision: revision,
+          ),
         ],
       ),
     );
