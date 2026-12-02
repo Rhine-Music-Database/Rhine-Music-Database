@@ -160,6 +160,14 @@ void main() {
     final Rect strip = tester.getRect(tabs);
     expect(tester.getCenter(find.text('榜单')).dx, greaterThan(strip.left + 40));
     expect(tester.getCenter(find.text('新歌')).dx, lessThan(strip.right - 40));
+    expect(find.byType(LiteCardTabCell), findsNWidgets(2));
+    expect(
+      tester
+          .widgetList<LiteCardTabCell>(find.byType(LiteCardTabCell))
+          .where((LiteCardTabCell cell) => cell.selected),
+      hasLength(1),
+    );
+    expect(strip.height, 43);
     expect(find.byType(DropdownButton<String>), findsNothing);
     final Finder category = find.byKey(
       const ValueKey<String>('lite-discover-filter-分类'),

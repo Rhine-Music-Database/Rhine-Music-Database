@@ -328,19 +328,22 @@ class _DiscoverTabsState extends State<_DiscoverTabs> {
       builder: (context, constraints) {
         final bool compact = widget.tabs.length <= 4;
         if (compact) {
-          return Row(
-            key: const ValueKey<String>('lite-discover-tabs'),
-            children: <Widget>[
-              for (final MapEntry<String, String> entry in widget.tabs.entries)
-                Expanded(
-                  child: _tab(
-                    entry,
-                    selected: entry.key == widget.selected,
-                    drawLeftBorder: entry.key != widget.tabs.keys.first,
-                    palette: palette,
+          return SizedBox(
+            height: 43,
+            child: Row(
+              key: const ValueKey<String>('lite-discover-tabs'),
+              children: <Widget>[
+                for (final MapEntry<String, String> entry
+                    in widget.tabs.entries)
+                  Expanded(
+                    child: _tab(
+                      entry,
+                      selected: entry.key == widget.selected,
+                      drawLeftBorder: entry.key != widget.tabs.keys.first,
+                    ),
                   ),
-                ),
-            ],
+              ],
+            ),
           );
         }
         return Stack(
@@ -372,7 +375,6 @@ class _DiscoverTabsState extends State<_DiscoverTabs> {
                             entry,
                             selected: entry.key == widget.selected,
                             drawLeftBorder: entry.key != widget.tabs.keys.first,
-                            palette: palette,
                             scrollKey: entry.key == widget.selected
                                 ? _selection
                                 : null,
@@ -395,44 +397,15 @@ class _DiscoverTabsState extends State<_DiscoverTabs> {
     MapEntry<String, String> entry, {
     required bool selected,
     required bool drawLeftBorder,
-    required LitePalette palette,
     Key? scrollKey,
-  }) => Semantics(
+  }) => SizedBox(
     key: scrollKey,
-    selected: selected,
-    button: true,
-    child: InkWell(
+    height: 43,
+    child: LiteCardTabCell(
+      label: entry.value,
+      selected: selected,
       onTap: () => widget.onSelect(entry.key),
-      child: Container(
-        height: 48,
-        alignment: Alignment.center,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        decoration: BoxDecoration(
-          color: selected ? palette.paper : palette.surface,
-          border: Border(
-            left: drawLeftBorder
-                ? BorderSide(color: palette.line, width: .7)
-                : BorderSide.none,
-            top: BorderSide(color: palette.line, width: .7),
-            right: BorderSide(color: palette.line, width: .7),
-            bottom: BorderSide(
-              color: selected ? LitePalette.amber : palette.line,
-              width: selected ? 2 : .7,
-            ),
-          ),
-        ),
-        child: Text(
-          entry.value,
-          maxLines: 1,
-          softWrap: false,
-          overflow: TextOverflow.ellipsis,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: selected ? palette.ink : palette.muted,
-            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-          ),
-        ),
-      ),
+      drawLeftBorder: drawLeftBorder,
     ),
   );
 
