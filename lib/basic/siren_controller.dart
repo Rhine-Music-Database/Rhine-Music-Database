@@ -311,9 +311,12 @@ class BasicController extends ChangeNotifier
   /// 当前远端检索结果；null = 还没有结果（或本地模式）。
   RemoteSearchResult? _remoteSearchResult;
   bool _remoteSearchLoading = false;
+  bool _remoteSearchLoadingMore = false;
 
   /// 独立搜索页面用此状态显示进度，不依赖其它操作也会更新的状态文案。
   bool get remoteSearchLoading => _remoteSearchLoading;
+  bool get remoteSearchLoadingMore => _remoteSearchLoadingMore;
+  bool get remoteSearchHasMore => _remoteSearchResult?.hasMore == true;
 
   /// 远端检索代际：切词/切分类/切平台时自增，用来丢弃过期响应。
   int _remoteSearchSeq = 0;
@@ -996,6 +999,11 @@ class BasicController extends ChangeNotifier
   /// 按 id 全量表顺序取 id 切片（`_serverLikedIds` 是 Set，顺序不可依赖）。
   List<String> _orderedServerLikedIds = const <String>[];
 
+  /// 是否有一页红心歌曲正在解析。Lite 的滚动触发可能连续发出多次请求，
+  /// 这里保证同一列表只推进一个游标。
+  bool get serverLikedLoading => _serverLikedLoading;
+  bool _serverLikedLoading = false;
+
   /// 续页：把下一页的裸 id 解析成曲目行并追加到 [_serverLikedSongs]。
   ///
   /// Qt `MusicLibrary::loadLikedIDs(lane, token, user)`（`Qt/src/MusicLibrary.cpp:1000-1030`）
@@ -1003,10 +1011,16 @@ class BasicController extends ChangeNotifier
   /// 续页直接从本地那份顺序表切片，少一次往返。
   Future<void> loadMoreServerLiked() async {
     final ProviderGateway? gateway = _remoteSearch;
-    if (gateway == null || _disposed || !serverLikedHasMore) {
+    if (gateway == null ||
+        _disposed ||
+        _serverLikedRefreshing ||
+        _serverLikedLoading ||
+        !serverLikedHasMore) {
       return;
     }
     final int seq = ++_serverLikedSeq;
+    _serverLikedLoading = true;
+    _publish();
     try {
       await _loadServerLikedPage(gateway, seq);
       if (_disposed || seq != _serverLikedSeq) {
@@ -1019,6 +1033,11 @@ class BasicController extends ChangeNotifier
       }
       _status = remoteErrorMessage(error);
       _publish();
+    } finally {
+      if (seq == _serverLikedSeq) {
+        _serverLikedLoading = false;
+        if (!_disposed) _publish();
+      }
     }
   }
 
@@ -1081,6 +1100,14 @@ class BasicController extends ChangeNotifier
   List<SirenAlbum> get serverAlbums => _serverAlbums;
   List<SirenAlbum> _serverAlbums = const <SirenAlbum>[];
   int _serverAlbumSeq = 0;
+  int _serverAlbumCursor = 0;
+  bool _serverAlbumsHasMore = false;
+  bool _serverAlbumsLoading = false;
+  bool _serverAlbumsRefreshing = false;
+
+  /// 远端收藏专辑是否还能继续取。插件每页返回最多 100 条；不足一页即到底。
+  bool get serverAlbumsHasMore => _serverAlbumsHasMore;
+  bool get serverAlbumsLoading => _serverAlbumsLoading;
 
   /// 打开服务端歌单（插件平台）：Qt 走 `MusicDirectory.cpp:88-150` 的 `detail`，
   /// 返回 `[item, songs, ids]`，Flutter 只取 songs 并把它建成一个目录。
@@ -1222,10 +1249,13 @@ class BasicController extends ChangeNotifier
     if (!preserveQuery) _clearQuery();
     _loading = false;
     _error = '';
-    _status = songs.isEmpty ? sirenEmptyPlaylistStatus : '$sirenOpenedPrefix${_directory!.title}';
+    _status = songs.isEmpty
+        ? sirenEmptyPlaylistStatus
+        : '$sirenOpenedPrefix${_directory!.title}';
     _song = songs.isEmpty ? null : songs.first;
-    _selection =
-        songs.isEmpty ? null : BasicSelection(kind: 'song', id: songs.first.id);
+    _selection = songs.isEmpty
+        ? null
+        : BasicSelection(kind: 'song', id: songs.first.id);
     _listPosition = 0;
     _publish();
     return '';
@@ -1953,11 +1983,8 @@ class BasicController extends ChangeNotifier
 
   /// 从服务端刷新「收藏专辑」（Qt `MusicLibrary.cpp:1068-1074` 的 lane 4 分支）。
   ///
-  /// 插件签名是 `likedAlbums(offset)`，第一页传 0 就拿全（插件内部 `limit: 100`，
-  /// `plugin.cjs:244328`）。这一版只取第一页：Qt 的续页靠 `albumCursor += rawCount`
-  /// （`MusicLibrary.cpp:1070-1074`），但插件当前没有把 `more` 之外的分页上限暴露
-  /// 给界面，收藏专辑超过 100 张时先接受「只显示前 100 张」，而不是留一个没有
-  /// 消费方的游标字段。
+  /// 插件签名是 `likedAlbums(offset)`，插件每页返回最多 100 条。Lite 滚动到
+  /// 末尾时通过 [loadMoreServerAlbums] 继续推进，直到短页或空页。
   ///
   /// 失败处理与 [refreshServerPlaylists]/[refreshServerLiked] 一致：写
   /// `_status = remoteErrorMessage(error)`，不抛给调用方（`_refreshServerLiked` 在
@@ -1972,12 +1999,17 @@ class BasicController extends ChangeNotifier
     // 和「请求失败」分开，前者不该在状态条上冒错误串。
     if (!gateway.operation('likedAlbums', fallback: false)) {
       _serverAlbums = const <SirenAlbum>[];
+      _serverAlbumCursor = 0;
+      _serverAlbumsHasMore = false;
+      _serverAlbumsRefreshing = false;
       // 不支持该操作时也要 _publish 一次：否则切到这类来源后上一家的收藏专辑
       // 还留在 `_state` 里（`resetForProviderSwitch` 之外的调用点不会替它画空）。
       _publish();
       return;
     }
     final int seq = ++_serverAlbumSeq;
+    _serverAlbumsLoading = false;
+    _serverAlbumsRefreshing = true;
     try {
       final List<Map<String, Object?>> rows = await gateway.likedAlbums(
         uid: uid,
@@ -1986,22 +2018,11 @@ class BasicController extends ChangeNotifier
       if (_disposed || seq != _serverAlbumSeq) {
         return;
       }
-      final List<SirenAlbum> albums = <SirenAlbum>[
-        for (final Map<String, Object?> row in rows)
-          SirenAlbum(
-            id: _text(row['id']),
-            name: _text(row['title']),
-            artist: basicCleanArtist(_text(row['artist'])),
-            cover: _text(row['cover']),
-            songCount: row['trackCount'] is num
-                ? (row['trackCount'] as num).toInt()
-                : (row['songCount'] is num ? (row['songCount'] as num).toInt() : 0),
-            // 收藏专辑列只需要行（点开时再按 id 拉曲目），不带曲目上屏，
-            // 与塞壬曲库的 albums 不同：那份是本地已解析好的。
-            songs: const <SirenSong>[],
-          ),
-      ];
-      _serverAlbums = List<SirenAlbum>.unmodifiable(albums);
+      _serverAlbums = List<SirenAlbum>.unmodifiable(
+        rows.map(_albumFromRemoteRow),
+      );
+      _serverAlbumCursor = rows.length;
+      _serverAlbumsHasMore = rows.length >= 100;
       _publish();
     } on Object catch (error) {
       if (_disposed) {
@@ -2009,12 +2030,67 @@ class BasicController extends ChangeNotifier
       }
       _status = remoteErrorMessage(error);
       _publish();
+    } finally {
+      if (seq == _serverAlbumSeq) {
+        _serverAlbumsRefreshing = false;
+        if (!_disposed) _publish();
+      }
     }
   }
+
+  /// Lite 收藏专辑自动续页。接口分批返回不代表存在固定条目上限；页面滚动到
+  /// 尾部时只推进游标，不把某一页大小当成内容终点。
+  Future<void> loadMoreServerAlbums() async {
+    final ProviderGateway? gateway = _remoteSearch;
+    if (gateway == null ||
+        _disposed ||
+        _serverAlbumsRefreshing ||
+        _serverAlbumsLoading ||
+        !_serverAlbumsHasMore) {
+      return;
+    }
+    final int seq = ++_serverAlbumSeq;
+    _serverAlbumsLoading = true;
+    _publish();
+    try {
+      final List<Map<String, Object?>> rows = await gateway.likedAlbums(
+        offset: _serverAlbumCursor,
+      );
+      if (_disposed || seq != _serverAlbumSeq) return;
+      final List<SirenAlbum> next = <SirenAlbum>[
+        ..._serverAlbums,
+        ...rows.map(_albumFromRemoteRow),
+      ];
+      _serverAlbums = List<SirenAlbum>.unmodifiable(next);
+      _serverAlbumCursor += rows.length;
+      _serverAlbumsHasMore = rows.length >= 100;
+    } on Object catch (error) {
+      if (_disposed || seq != _serverAlbumSeq) return;
+      _status = remoteErrorMessage(error);
+    } finally {
+      if (seq == _serverAlbumSeq) {
+        _serverAlbumsLoading = false;
+        if (!_disposed) _publish();
+      }
+    }
+  }
+
+  SirenAlbum _albumFromRemoteRow(Map<String, Object?> row) => SirenAlbum(
+    id: _text(row['id']),
+    name: _text(row['title']),
+    artist: basicCleanArtist(_text(row['artist'])),
+    cover: _text(row['cover']),
+    songCount: row['trackCount'] is num
+        ? (row['trackCount'] as num).toInt()
+        : (row['songCount'] is num ? (row['songCount'] as num).toInt() : 0),
+    // 收藏专辑列只需要行；点开时再按 id 拉曲目。
+    songs: const <SirenSong>[],
+  );
 
   /// 远端喜欢的曲目行（拉 id 后按需 `songs(ids)` 解析成可画的行）。
   List<SirenSong> get serverLikedSongs => _serverLikedSongs;
   List<SirenSong> _serverLikedSongs = <SirenSong>[];
+  bool _serverLikedRefreshing = false;
 
   /// 从服务端刷新「喜欢的歌曲」（插件平台才需要）。未登录时上游会回 400。
   Future<void> refreshServerLiked({String uid = ''}) async {
@@ -2023,6 +2099,8 @@ class BasicController extends ChangeNotifier
       return;
     }
     final int seq = ++_serverLikedSeq;
+    _serverLikedLoading = false;
+    _serverLikedRefreshing = true;
     try {
       final List<String> ids = await gateway.likedTrackIds(uid: uid);
       if (_disposed || seq != _serverLikedSeq) {
@@ -2040,6 +2118,7 @@ class BasicController extends ChangeNotifier
       // `songs(ids)` 一次传太多上游会拒；后续由 [loadMoreServerLiked] 续页。
       _serverLikedCursor = 0;
       _serverLikedSongs = const <SirenSong>[];
+      _serverLikedLoading = false;
       await _loadServerLikedPage(gateway, seq);
       _publish();
     } on Object catch (error) {
@@ -2048,6 +2127,11 @@ class BasicController extends ChangeNotifier
       }
       _status = remoteErrorMessage(error);
       _publish();
+    } finally {
+      if (seq == _serverLikedSeq) {
+        _serverLikedRefreshing = false;
+        if (!_disposed) _publish();
+      }
     }
   }
 
@@ -2080,6 +2164,7 @@ class BasicController extends ChangeNotifier
   void _resetRemoteSearch() {
     ++_remoteSearchSeq;
     _remoteSearchLoading = false;
+    _remoteSearchLoadingMore = false;
     _remoteSearchResult = null;
   }
 
@@ -2114,6 +2199,58 @@ class BasicController extends ChangeNotifier
     _remoteSearchLoading = false;
     _remoteSearchResult = result;
     _status = result.status;
+    _publish();
+  }
+
+  /// Lite 搜索/资料库搜索结果滚动到底时继续取下一页。Full 没有调用此入口，
+  /// 因而仍保持原有首屏行为。
+  Future<void> loadMoreRemoteSearch() async {
+    final ProviderGateway? gateway = _remoteSearch;
+    final RemoteSearchResult? current = _remoteSearchResult;
+    if (gateway == null ||
+        _disposed ||
+        _remoteSearchLoading ||
+        _remoteSearchLoadingMore ||
+        current == null ||
+        !current.hasMore ||
+        _query.trim().isEmpty) {
+      return;
+    }
+    final int seq = _remoteSearchSeq;
+    final int start = current.rows.length;
+    final String kind = _searchKind;
+    final String query = _query;
+    _remoteSearchLoadingMore = true;
+    _publish();
+    final RemoteSearchResult next = await runRemoteSearch(
+      gateway: gateway,
+      kind: kind,
+      query: query,
+      start: start,
+    );
+    if (_disposed || seq != _remoteSearchSeq) return;
+    if (next.rows.isEmpty) {
+      _remoteSearchLoadingMore = false;
+      _remoteSearchResult = RemoteSearchResult(
+        rows: current.rows,
+        total: current.rows.length,
+        hasMore: false,
+        status: current.status,
+      );
+      _publish();
+      return;
+    }
+    final List<Map<String, Object?>> rows = <Map<String, Object?>>[
+      ...current.rows,
+      ...next.rows,
+    ];
+    _remoteSearchLoadingMore = false;
+    _remoteSearchResult = RemoteSearchResult(
+      rows: rows,
+      total: rows.length,
+      hasMore: next.hasMore,
+      status: '已加载 ${rows.length} 条结果',
+    );
     _publish();
   }
 
@@ -2524,7 +2661,9 @@ class BasicController extends ChangeNotifier
   SirenSong? resolveResultSong(Map<String, Object?> row) {
     final String id = _text(row['id']);
     if (id.isEmpty) return null;
-    return _remoteSearch == null ? _resolveSongById(id) : _songFromRemoteRow(row);
+    return _remoteSearch == null
+        ? _resolveSongById(id)
+        : _songFromRemoteRow(row);
   }
 
   /// 拉当前曲目的歌曲百科（Qt `body()` 的 overview 分支）。
@@ -3086,10 +3225,21 @@ class BasicController extends ChangeNotifier
     // MusicLibrary 重建，lists 全空）。
     _serverCollectedPlaylists = const <BasicLocalPlaylist>[];
     _serverAlbums = const <SirenAlbum>[];
+    // 换平台会让所有服务端列请求失效；仅清列表而不推进代号时，上一来源的
+    // 迟到响应仍能把旧数据重新写回当前平台。
+    _serverLikedSeq++;
+    _serverPlaylistSeq++;
+    _serverAlbumSeq++;
+    _serverAlbumCursor = 0;
+    _serverAlbumsHasMore = false;
+    _serverAlbumsLoading = false;
+    _serverAlbumsRefreshing = false;
     // 账号身份也要忘掉：换平台后新账号的 uid 与旧的不同，留着重拆会把
     // 新账号自己建的歌单判成「收藏」。
     _serverUid = '';
     _serverLikedCursor = 0;
+    _serverLikedLoading = false;
+    _serverLikedRefreshing = false;
     _orderedServerLikedIds = const <String>[];
     _publish();
   }
@@ -4338,14 +4488,18 @@ class BasicController extends ChangeNotifier
           _laneWorkerState(lane),
       ],
     );
-    unawaited(pool.build(input).then(
-      (BasicLibraryIndexSnapshot? snapshot) =>
-          _installLaneSnapshot(generation, key, snapshot),
-      // 真正的执行失败（lane 抛错）以 Future error 收尾：这是「这份索引坏了」，
-      // 与容量拒绝/被取代/关闭的 `null` 语义不同，必须分开处理。
-      onError: (Object error, StackTrace stackTrace) =>
-          _installLaneFailure(generation, key),
-    ));
+    unawaited(
+      pool
+          .build(input)
+          .then(
+            (BasicLibraryIndexSnapshot? snapshot) =>
+                _installLaneSnapshot(generation, key, snapshot),
+            // 真正的执行失败（lane 抛错）以 Future error 收尾：这是「这份索引坏了」，
+            // 与容量拒绝/被取代/关闭的 `null` 语义不同，必须分开处理。
+            onError: (Object error, StackTrace stackTrace) =>
+                _installLaneFailure(generation, key),
+          ),
+    );
   }
 
   /// 安装 worker 的**真实失败**（lane 抛错），与 `null` 收尾区分开。
@@ -4437,30 +4591,30 @@ class BasicController extends ChangeNotifier
   /// 都不进这份键，因此拖动/换行/播放一律复用已装快照；列表一律按**引用身份**
   /// 比较，同长度替换同样算新源（长度从来不是判据）。
   BasicLibrarySourceKey _laneSourceKey() => BasicLibrarySourceKey(
-        catalogGeneration: _catalogGeneration,
-        catalogSongs: _catalogSongs,
-        catalogAlbums: _catalogAlbums,
-        query: _query,
-        searchKind: _searchKind,
-        phase: _phase,
-        searchRemote: _remoteSearch != null,
-        // 目录：id/key + songs 列表身份就够了。index/anchor 是选中/滚动状态，
-        // 不进源身份（dir.copyWith(index:) 不换 songs 实例 → 不重建）。
-        directoryId: _directory?.id,
-        directoryKey: _directory?.key,
-        directorySongs: _directory?.songs,
-        albumId: _album?.id,
-        albumSongs: _album?.songs,
-        remoteProvider: _remoteSearch,
-        remoteProviderId: _remoteProviderId,
-        likedSongs: _likedSongs,
-        localPlaylists: _localPlaylists,
-        serverPlaylists: _serverPlaylists,
-        serverCollectedPlaylists: _serverCollectedPlaylists,
-        serverAlbums: _serverAlbums,
-        serverLikedSongs: _serverLikedSongs,
-        localCollectionsAvailable: _localCollectionsAvailable,
-      );
+    catalogGeneration: _catalogGeneration,
+    catalogSongs: _catalogSongs,
+    catalogAlbums: _catalogAlbums,
+    query: _query,
+    searchKind: _searchKind,
+    phase: _phase,
+    searchRemote: _remoteSearch != null,
+    // 目录：id/key + songs 列表身份就够了。index/anchor 是选中/滚动状态，
+    // 不进源身份（dir.copyWith(index:) 不换 songs 实例 → 不重建）。
+    directoryId: _directory?.id,
+    directoryKey: _directory?.key,
+    directorySongs: _directory?.songs,
+    albumId: _album?.id,
+    albumSongs: _album?.songs,
+    remoteProvider: _remoteSearch,
+    remoteProviderId: _remoteProviderId,
+    likedSongs: _likedSongs,
+    localPlaylists: _localPlaylists,
+    serverPlaylists: _serverPlaylists,
+    serverCollectedPlaylists: _serverCollectedPlaylists,
+    serverAlbums: _serverAlbums,
+    serverLikedSongs: _serverLikedSongs,
+    localCollectionsAvailable: _localCollectionsAvailable,
+  );
 
   /// 发布态的列投影与当前列身份索引。
   ///
@@ -4468,15 +4622,14 @@ class BasicController extends ChangeNotifier
   /// 注入池但快照未就绪（新源在飞/失败）：`items` 保留**上一份完整五列**——3D 场景
   /// 仍按旧几何画，不能因为索引在飞就整块变空；就绪标记才是「行还不可信」的信号
   /// （`currentLaneItems` 此时为空）。快照就绪：直接发布快照里的五列。
-  ({
-    List<List<BasicListItem>> items,
-    BasicLaneIndex? index,
-  }) _publishedLaneProjection({required bool ready}) {
+  ({List<List<BasicListItem>> items, BasicLaneIndex? index})
+  _publishedLaneProjection({required bool ready}) {
     final BasicLibraryIndexPool? pool = _indexPool;
     if (pool == null) {
       final List<List<BasicListItem>> table = _laneItemTable();
       final int selected = _selectedLane;
-      final BasicLaneIndex? index = selected >= 0 && selected < _laneIndexCache!.length
+      final BasicLaneIndex? index =
+          selected >= 0 && selected < _laneIndexCache!.length
           ? _laneIndexCache![selected]
           : null;
       return (items: table, index: index);
@@ -4486,8 +4639,8 @@ class BasicController extends ChangeNotifier
       final int selected = _selectedLane;
       final BasicLaneIndex? index =
           selected >= 0 && selected < snapshot.lanes.length
-              ? snapshot.lanes[selected]
-              : null;
+          ? snapshot.lanes[selected]
+          : null;
       return (
         items: <List<BasicListItem>>[
           for (final BasicLaneIndex lane in snapshot.lanes) lane.items,
@@ -4601,7 +4754,10 @@ class BasicController extends ChangeNotifier
     }
     // 身份索引里确实找不到：才回落旧扫描（目录/legacy/搜索列下标错位都走这里）。
     final BasicViewState probe = _probeState(selection: selection);
-    return basicSelectedItemIndex(probe, _currentLaneItems(selection: selection));
+    return basicSelectedItemIndex(
+      probe,
+      _currentLaneItems(selection: selection),
+    );
   }
 
   /// 当前列的行投影（**唯一**读法：HUD、滚动/选中、场景都从这里取）。
@@ -4609,7 +4765,10 @@ class BasicController extends ChangeNotifier
   /// - 注入索引池且快照就绪：直接返回对应 lane 的不可变行表（O(1)）。
   /// - 池已注入但快照未就绪（新代次在飞/失败）：返回空表，不暴露上一代次的行。
   /// - 未注入池（同步兼容路径）：按键缓存一次 [basicLibraryItems]，源不变就复用。
-  List<BasicListItem> _currentLaneItems({int? lane, BasicSelection? selection}) {
+  List<BasicListItem> _currentLaneItems({
+    int? lane,
+    BasicSelection? selection,
+  }) {
     final int selected = lane ?? _selectedLane;
     final BasicLibraryIndexPool? pool = _indexPool;
     if (pool != null) {
@@ -4628,8 +4787,9 @@ class BasicController extends ChangeNotifier
       }
       return snapshot.lanes[selected].items;
     }
-    final List<List<BasicListItem>> table =
-        _laneItemTable(selection: selection);
+    final List<List<BasicListItem>> table = _laneItemTable(
+      selection: selection,
+    );
     if (selected < 0 || selected >= table.length) {
       return const <BasicListItem>[];
     }
@@ -4667,7 +4827,8 @@ class BasicController extends ChangeNotifier
     _laneItemsCacheKey = key;
     _laneItemsCache = table;
     _laneIndexCache = <BasicLaneIndex>[
-      for (final List<BasicListItem> items in table) BasicLaneIndex(items: items),
+      for (final List<BasicListItem> items in table)
+        BasicLaneIndex(items: items),
     ];
     return table;
   }
@@ -5015,14 +5176,16 @@ class BasicController extends ChangeNotifier
       selectedLane: _selectedLane,
       laneItems: lanes.items,
       laneIndexReady: laneIndexReady,
-      laneItemsGeneration:
-          (pool != null && laneReady) ? _laneSnapshot!.generation : 0,
+      laneItemsGeneration: (pool != null && laneReady)
+          ? _laneSnapshot!.generation
+          : 0,
       // pending（池已注入但快照不可信）时不发布选中行：`_selectedLaneIndexOf` 在
       // index 为 null 时会回落 legacy 扫描/目录 index，而那张行表是旧源的几何兜底，
       // 算出来的行号只会是 stale selection。HUD 虽按 `laneIndexReady` 兜底，但让
       // 发布态本身就是诚实的 -1 更不容易漏判。就绪/无池路径语义不变。
-      selectedLaneIndex:
-          laneIndexReady ? _selectedLaneIndexOf(lanes.index) : -1,
+      selectedLaneIndex: laneIndexReady
+          ? _selectedLaneIndexOf(lanes.index)
+          : -1,
       laneOffsets: List<int>.unmodifiable(_laneOffsets),
       playing: playerState['playing'] == true,
       buffering: _audio.state.buffering,
