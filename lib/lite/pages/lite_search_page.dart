@@ -223,6 +223,8 @@ class LiteSearchResults extends StatefulWidget {
 }
 
 class _LiteSearchResultsState extends State<LiteSearchResults> {
+  final Map<String, GlobalKey<_LiteSearchResultPageState>> _pageKeys =
+      <String, GlobalKey<_LiteSearchResultPageState>>{};
   late PageController _kindPages;
   late BasicViewState _state;
   late Object _stateKey;
@@ -234,6 +236,16 @@ class _LiteSearchResultsState extends State<LiteSearchResults> {
     'album',
     'playlist',
   ];
+
+  GlobalKey<_LiteSearchResultPageState> _pageKey(String kind) =>
+      _pageKeys.putIfAbsent(
+        kind,
+        () => GlobalKey<_LiteSearchResultPageState>(debugLabel: 'search-$kind'),
+      );
+
+  // [tabs] 连点分类选项卡：该分类的结果列表回到顶部。
+  void _scrollToTop(String kind) =>
+      _pageKeys[kind]?.currentState?.scrollToTop();
 
   @override
   void initState() {
@@ -343,6 +355,7 @@ class _LiteSearchResultsState extends State<LiteSearchResults> {
             onPageChanged: _activateKind,
             itemBuilder: (BuildContext context, int index) =>
                 _LiteSearchResultPage(
+                  key: _pageKey(_kindOrder[index]),
                   controller: widget.controller,
                   state: _state,
                   kind: _kindOrder[index],
@@ -369,6 +382,7 @@ class _LiteSearchResultsState extends State<LiteSearchResults> {
         ],
         selected: state.searchKind,
         onSelected: _selectKind,
+        onDoubleTap: (Object value) => _scrollToTop(value as String),
       ),
       if (state.searchKind == 'song' && !state.searchRemote)
         LiteSegmentedTabs(
@@ -379,6 +393,7 @@ class _LiteSearchResultsState extends State<LiteSearchResults> {
           selected: state.searchGroup,
           onSelected: (Object value) =>
               widget.controller.setSearchGroup(value as String),
+          onDoubleTap: (Object value) => _scrollToTop(_kindOrder[_kindIndex]),
         ),
     ],
   );
@@ -386,6 +401,7 @@ class _LiteSearchResultsState extends State<LiteSearchResults> {
 
 class _LiteSearchResultPage extends StatefulWidget {
   const _LiteSearchResultPage({
+    super.key,
     required this.controller,
     required this.state,
     required this.kind,
@@ -413,6 +429,9 @@ class _LiteSearchResultPage extends StatefulWidget {
 
 class _LiteSearchResultPageState extends State<_LiteSearchResultPage> {
   final ScrollController _scroll = ScrollController();
+
+  // [tabs] 连点分类选项卡时回到顶部。
+  void scrollToTop() => liteScrollToTop(_scroll);
 
   @override
   void initState() {

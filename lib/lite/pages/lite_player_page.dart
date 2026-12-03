@@ -221,7 +221,7 @@ class _SeekControlState extends State<_SeekControl> {
 }
 
 // [queue] 对应 Full `portrait_pages_queue.dart`。
-class LiteQueuePage extends StatelessWidget {
+class LiteQueuePage extends StatefulWidget {
   const LiteQueuePage({super.key, required this.controller});
 
   final BasicController controller;
@@ -234,9 +234,23 @@ class LiteQueuePage extends StatelessWidget {
   };
 
   @override
+  State<LiteQueuePage> createState() => _LiteQueuePageState();
+}
+
+class _LiteQueuePageState extends State<LiteQueuePage> {
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: controller,
+    listenable: widget.controller,
     builder: (context, child) {
+      final BasicController controller = widget.controller;
       final BasicViewState state = controller.state;
       return Column(
         children: [
@@ -247,12 +261,14 @@ class LiteQueuePage extends StatelessWidget {
           ),
           LiteSegmentedTabs(
             items: <LiteTabItem>[
-              for (final MapEntry<String, String> entry in _modes.entries)
+              for (final MapEntry<String, String> entry
+                  in LiteQueuePage._modes.entries)
                 LiteTabItem(entry.value, entry.key),
             ],
             selected: state.queueMode,
             onSelected: (Object value) =>
                 controller.setQueueMode(value as String),
+            onDoubleTap: (Object value) => liteScrollToTop(_scroll),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
@@ -269,6 +285,7 @@ class LiteQueuePage extends StatelessWidget {
           Expanded(
             child: state.queue.isEmpty
                 ? ListView(
+                    controller: _scroll,
                     physics: const AlwaysScrollableScrollPhysics(
                       parent: LiteScrollPhysics(),
                     ),
@@ -281,6 +298,7 @@ class LiteQueuePage extends StatelessWidget {
                   )
                 : ListView.builder(
                     key: const PageStorageKey<String>('lite-queue'),
+                    controller: _scroll,
                     physics: const AlwaysScrollableScrollPhysics(
                       parent: LiteScrollPhysics(),
                     ),

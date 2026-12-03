@@ -51,11 +51,21 @@ class LiteLibraryPage extends StatefulWidget {
 
 class _LiteLibraryPageState extends State<LiteLibraryPage> {
   final PageStorageBucket _storage = PageStorageBucket();
+  final Map<int, GlobalKey<_LibraryListState>> _listKeys =
+      <int, GlobalKey<_LibraryListState>>{};
   late PageController _pages;
   late int _selectedLane;
   late BasicViewState _state;
   late Object _stateKey;
   int? _lastControllerLane;
+
+  GlobalKey<_LibraryListState> _listKey(int lane) => _listKeys.putIfAbsent(
+    lane,
+    () => GlobalKey<_LibraryListState>(debugLabel: 'lite-library-$lane'),
+  );
+
+  // [tabs] 连点已选选项卡：该分类的列表回到顶部。
+  void _scrollToTop(int lane) => _listKeys[lane]?.currentState?.scrollToTop();
 
   @override
   void initState() {
@@ -107,6 +117,10 @@ class _LiteLibraryPageState extends State<LiteLibraryPage> {
                 oldWidget.tabs[index].lane != widget.tabs[index].lane)
               index,
         ].isNotEmpty;
+    _listKeys.removeWhere(
+      (int lane, _) =>
+          !widget.tabs.any((LiteLibraryTab tab) => tab.lane == lane),
+    );
     if (!widget.tabs.any((LiteLibraryTab tab) => tab.lane == _selectedLane)) {
       _selectedLane = _initialLane();
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -243,6 +257,7 @@ class _LiteLibraryPageState extends State<LiteLibraryPage> {
           ],
           selected: _selectedLane,
           onSelected: (Object value) => _selectTab(value as int),
+          onDoubleTap: (Object value) => _scrollToTop(value as int),
         ),
         Expanded(
           child: LiteEdgeSwipeBridge(
@@ -276,6 +291,7 @@ class _LiteLibraryPageState extends State<LiteLibraryPage> {
                           return widget.searchResults;
                         }
                         return _LibraryList(
+                          key: _listKey(tab.lane),
                           controller: widget.controller,
                           lane: tab.lane,
                           title: tab.label,
@@ -334,6 +350,7 @@ List<BasicListItem> _itemsForLane(BasicViewState state, int lane) {
 
 class _LibraryList extends StatefulWidget {
   const _LibraryList({
+    super.key,
     required this.controller,
     required this.lane,
     required this.title,
@@ -359,6 +376,9 @@ class _LibraryListState extends State<_LibraryList> {
   final ScrollController _scroll = ScrollController();
 
   List<BasicListItem> get _items => _itemsForLane(widget.state, widget.lane);
+
+  // [tabs] 连点选项卡时回到顶部；已在本页顶部则不动。
+  void scrollToTop() => liteScrollToTop(_scroll);
 
   bool get _editable =>
       widget.lane == 2 &&

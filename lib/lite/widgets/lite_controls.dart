@@ -371,6 +371,7 @@ class LiteSegmentedTabs extends StatelessWidget {
     required this.items,
     required this.selected,
     required this.onSelected,
+    this.onDoubleTap,
     this.height = 43,
     super.key,
   });
@@ -378,6 +379,9 @@ class LiteSegmentedTabs extends StatelessWidget {
   final List<LiteTabItem> items;
   final Object selected;
   final ValueChanged<Object> onSelected;
+
+  // [tabs] 连点同一选项卡：把该项下的列表送回顶部。
+  final ValueChanged<Object>? onDoubleTap;
   final double height;
 
   @override
@@ -393,6 +397,9 @@ class LiteSegmentedTabs extends StatelessWidget {
                 label: items[index].label,
                 selected: items[index].value == selected,
                 onTap: () => onSelected(items[index].value),
+                onDoubleTap: onDoubleTap == null
+                    ? null
+                    : () => onDoubleTap!(items[index].value),
                 drawLeftBorder: index > 0,
               ),
             ),
@@ -402,11 +409,23 @@ class LiteSegmentedTabs extends StatelessWidget {
   }
 }
 
-class LiteCardTabCell extends StatelessWidget {
+// [tabs] 选项卡连点回顶的共用动画；未挂载或已在顶部时不动。
+void liteScrollToTop(ScrollController controller) {
+  if (!controller.hasClients || controller.position.pixels <= 0) return;
+  controller.animateTo(
+    0,
+    duration: const Duration(milliseconds: 220),
+    curve: Curves.easeOutCubic,
+  );
+}
+
+// [tabs] 单元格自行判定连点，单击立即生效，不受 GestureDetector 双击延迟影响。
+class LiteCardTabCell extends StatefulWidget {
   const LiteCardTabCell({
     required this.label,
     required this.selected,
     required this.onTap,
+    this.onDoubleTap,
     this.drawLeftBorder = false,
     this.horizontalPadding = 12,
     super.key,
@@ -415,25 +434,50 @@ class LiteCardTabCell extends StatelessWidget {
   final String label;
   final bool selected;
   final VoidCallback onTap;
+  final VoidCallback? onDoubleTap;
   final bool drawLeftBorder;
   final double horizontalPadding;
 
   @override
+  State<LiteCardTabCell> createState() => _LiteCardTabCellState();
+}
+
+class _LiteCardTabCellState extends State<LiteCardTabCell> {
+  static const Duration _doubleTapWindow = Duration(milliseconds: 320);
+  DateTime? _lastTapAt;
+
+  void _handleTap() {
+    final DateTime now = DateTime.now();
+    final DateTime? previous = _lastTapAt;
+    _lastTapAt = now;
+    widget.onTap();
+    final VoidCallback? onDoubleTap = widget.onDoubleTap;
+    if (onDoubleTap == null ||
+        previous == null ||
+        now.difference(previous) > _doubleTapWindow) {
+      return;
+    }
+    _lastTapAt = null;
+    onDoubleTap();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final LitePalette palette = LitePalette.of(context);
+    final bool selected = widget.selected;
     return Semantics(
       button: true,
       selected: selected,
       child: InkWell(
-        onTap: onTap,
+        onTap: _handleTap,
         child: Container(
           height: double.infinity,
           alignment: Alignment.center,
-          padding: EdgeInsets.symmetric(horizontal: horizontalPadding),
+          padding: EdgeInsets.symmetric(horizontal: widget.horizontalPadding),
           decoration: BoxDecoration(
             color: selected ? palette.paper : palette.surface,
             border: Border(
-              left: drawLeftBorder
+              left: widget.drawLeftBorder
                   ? BorderSide(color: palette.line, width: .7)
                   : BorderSide.none,
               top: BorderSide(color: palette.line, width: .7),
@@ -445,7 +489,7 @@ class LiteCardTabCell extends StatelessWidget {
             ),
           ),
           child: Text(
-            label,
+            widget.label,
             maxLines: 1,
             softWrap: false,
             overflow: TextOverflow.ellipsis,

@@ -127,6 +127,8 @@ class _LiteDiscoverPageState extends State<LiteDiscoverPage> {
   late PageController _pages;
   final Map<String, GlobalKey<_DiscoveryFeedState>> _feedKeys =
       <String, GlobalKey<_DiscoveryFeedState>>{};
+  final GlobalKey<_DiscoveryHistoryState> _historyKey =
+      GlobalKey<_DiscoveryHistoryState>(debugLabel: 'discover-history');
 
   String _pageId(String tab) => 'discover:${widget.provider}:$tab';
 
@@ -180,6 +182,15 @@ class _LiteDiscoverPageState extends State<LiteDiscoverPage> {
     await _feedKey(_selected.value).currentState?.refresh();
   }
 
+  // [tabs] 连点选项卡：该标签的内容流回到顶部。
+  void _scrollToTop(String tab) {
+    if (tab == 'history') {
+      _historyKey.currentState?.scrollToTop();
+      return;
+    }
+    _feedKeys[tab]?.currentState?.scrollToTop();
+  }
+
   @override
   void dispose() {
     _selected.dispose();
@@ -207,6 +218,7 @@ class _LiteDiscoverPageState extends State<LiteDiscoverPage> {
           key: ValueKey<String>(tab),
           child: tab == 'history'
               ? _DiscoveryHistory(
+                  key: _historyKey,
                   history: widget.history,
                   artCache: widget.artCache,
                   onOpen: widget.onOpenHistory,
@@ -242,6 +254,7 @@ class _LiteDiscoverPageState extends State<LiteDiscoverPage> {
                   ],
                   selected: selected,
                   onSelected: (Object value) => _select(value as String),
+                  onDoubleTap: (Object value) => _scrollToTop(value as String),
                 ),
               ),
         ),
@@ -294,8 +307,9 @@ class _KeepAliveDiscoveryState extends State<_KeepAliveDiscovery>
 }
 
 // [history] 本地播放历史。
-class _DiscoveryHistory extends StatelessWidget {
+class _DiscoveryHistory extends StatefulWidget {
   const _DiscoveryHistory({
+    super.key,
     required this.history,
     required this.onOpen,
     required this.artCache,
@@ -308,9 +322,25 @@ class _DiscoveryHistory extends StatelessWidget {
   final String storageKey;
 
   @override
+  State<_DiscoveryHistory> createState() => _DiscoveryHistoryState();
+}
+
+class _DiscoveryHistoryState extends State<_DiscoveryHistory> {
+  final ScrollController _scroll = ScrollController();
+
+  void scrollToTop() => liteScrollToTop(_scroll);
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (history.isEmpty) {
+    if (widget.history.isEmpty) {
       return ListView(
+        controller: _scroll,
         physics: const AlwaysScrollableScrollPhysics(
           parent: LiteScrollPhysics(),
         ),
@@ -320,15 +350,16 @@ class _DiscoveryHistory extends StatelessWidget {
       );
     }
     return ListView.builder(
-      key: PageStorageKey<String>(storageKey),
+      key: PageStorageKey<String>(widget.storageKey),
+      controller: _scroll,
       physics: const AlwaysScrollableScrollPhysics(parent: LiteScrollPhysics()),
-      itemCount: history.length,
+      itemCount: widget.history.length,
       itemBuilder: (context, index) {
-        final SirenSong song = history[index];
+        final SirenSong song = widget.history[index];
         return LiteResultRow(
           result: song.toTrack(),
-          artCache: artCache,
-          onOpen: () => onOpen(song),
+          artCache: widget.artCache,
+          onOpen: () => widget.onOpen(song),
         );
       },
     );
@@ -431,6 +462,9 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
   }
 
   bool _isCurrent(int generation) => mounted && generation == _generation;
+
+  // [tabs] 连点选项卡时回到顶部。
+  void scrollToTop() => liteScrollToTop(_scroll);
 
   void _onScroll() {
     if (_scroll.hasClients && _scroll.position.extentAfter < 320) {

@@ -32,6 +32,7 @@ class LiteAccountPage extends StatefulWidget {
 class _LiteAccountPageState extends State<LiteAccountPage> {
   final TextEditingController _phone = TextEditingController();
   final TextEditingController _code = TextEditingController();
+  final ScrollController _scroll = ScrollController();
   Timer? _cooldown;
 
   @override
@@ -80,6 +81,7 @@ class _LiteAccountPageState extends State<LiteAccountPage> {
     widget.login?.removeListener(_loginChanged);
     _phone.dispose();
     _code.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -94,6 +96,7 @@ class _LiteAccountPageState extends State<LiteAccountPage> {
             provider.capability('login', fallback: false));
     return ListView(
       key: const PageStorageKey<String>('lite-account'),
+      controller: _scroll,
       physics: const AlwaysScrollableScrollPhysics(parent: LiteScrollPhysics()),
       padding: EdgeInsets.zero,
       children: <Widget>[
@@ -204,6 +207,7 @@ class _LiteAccountPageState extends State<LiteAccountPage> {
         onSelected: state.loading
             ? (_) {}
             : (Object value) => login.chooseMethod(value as String),
+        onDoubleTap: (Object value) => liteScrollToTop(_scroll),
       ),
       if (sms) ...<Widget>[
         _AccountField(
