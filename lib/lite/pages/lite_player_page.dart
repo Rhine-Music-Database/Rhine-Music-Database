@@ -35,10 +35,7 @@ class LiteSongPage extends StatelessWidget {
           parent: LiteScrollPhysics(),
         ),
         // [frost] 详情页也在磨砂播放条之下，歌词要能滚出来。
-        padding: const EdgeInsets.only(
-          top: liteTopBarInset,
-          bottom: liteBottomOverlayInset,
-        ),
+        padding: const EdgeInsets.only(bottom: liteBottomOverlayInset),
         children: [
           LitePageHeading(
             title: '曲目详情',
@@ -315,7 +312,6 @@ class _LiteQueuePageState extends State<LiteQueuePage> {
                     ),
                     // [frost] 末行要能滚到磨砂播放条之上。
                     padding: const EdgeInsets.only(
-                      top: liteTopBarInset,
                       bottom: liteBottomOverlayInset,
                     ),
                     itemCount: state.queue.length,

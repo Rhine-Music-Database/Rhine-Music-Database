@@ -88,8 +88,6 @@ void main() {
     // 底部浮层总高 = 导航 + 播放条；播放条贴在 43px 的导航顶上，交界无缝。
     expect(liteBottomNavInset, 43);
     expect(liteBottomOverlayInset, liteBottomNavInset + litePlayerBarInset);
-    // 品牌顶栏高度决定各页顶部留白，和 _Brand 的 SizedBox 必须一致。
-    expect(liteTopBarInset, 64);
   });
 
   testWidgets('topEdge off drops the border and lit edge for seamless joints', (

@@ -11,8 +11,6 @@ import '../app/lite_theme.dart';
 /// 这段空白，否则滚到最底下时最后一行会永久压在条子下面点不到。
 const double litePlayerBarInset = 54;
 
-/// [inset] 品牌顶栏（RHINE LAB）浮在页面之上时占的高度。
-const double liteTopBarInset = 64;
 
 /// [inset] 底部导航（4 组页面切换）浮在页面之上时占的高度。
 ///

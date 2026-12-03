@@ -239,8 +239,6 @@ class _LiteDiscoverPageState extends State<LiteDiscoverPage> {
     );
     return Column(
       children: <Widget>[
-        // [frost] 让出品牌顶栏的高度。
-        SizedBox(height: liteTopBarInset),
         ValueListenableBuilder<String>(
           valueListenable: _selected,
           builder: (BuildContext context, String selected, Widget? child) =>

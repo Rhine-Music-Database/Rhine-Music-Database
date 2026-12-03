@@ -85,10 +85,6 @@ void main() {
     );
     addTearDown(settings.dispose);
     await settings.load();
-    // [frost] 列表顶部让出了品牌顶栏的高度（liteTopBarInset），默认 600 高的
-    // 测试面里第 5 行会被懒加载裁掉，换更高的测试面。
-    await tester.binding.setSurfaceSize(const Size(800, 900));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(

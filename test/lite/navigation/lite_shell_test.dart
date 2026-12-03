@@ -239,11 +239,8 @@ Widget _app(LiteNavigation navigation) => MaterialApp(
       LitePage(
         'search',
         LiteTab.search,
-        // [frost] 品牌顶栏盖在页面之上（顶层 Stack），页面内容必须自己让出
-        // liteTopBarInset，否则 TextField 会被顶栏挡住点不到。
         (_) => const Column(
           children: [
-            SizedBox(height: liteTopBarInset),
             TextField(),
             Expanded(child: SizedBox.expand()),
           ],

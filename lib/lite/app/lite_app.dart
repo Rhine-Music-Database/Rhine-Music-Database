@@ -878,10 +878,7 @@ class _LiteDirectoryPage extends StatelessWidget {
     valueListenable: data,
     builder: (context, state, child) => ListView(
       physics: const AlwaysScrollableScrollPhysics(parent: LiteScrollPhysics()),
-      padding: const EdgeInsets.only(
-        top: liteTopBarInset,
-        bottom: liteBottomOverlayInset,
-      ),
+      padding: const EdgeInsets.only(bottom: liteBottomOverlayInset),
       children: <Widget>[
         LitePageHeading(
           title: title,

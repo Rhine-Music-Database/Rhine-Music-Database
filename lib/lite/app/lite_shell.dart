@@ -124,161 +124,160 @@ class _LiteShellState extends State<LiteShell> {
             ? SystemUiOverlayStyle.light
             : SystemUiOverlayStyle.dark,
         child: Scaffold(
-          // [frost] 三块浮层（品牌栏 / 播放条 / 底部导航）都盖在页面内容之上，
-          // 各自的磨砂才能有"底下的像素"可模糊；页面滚动内容用 inset 常量留白。
+          // [frost] 播放条和底部导航是盖在页面内容之上的磨砂浮层（要有"底下的
+          // 像素"才模糊得起来）；品牌顶栏不浮层，按普通块级放在内容上面。
           body: SafeArea(
-            child: ClipRect(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  PageStorage(
-                    bucket: _pageStorage,
-                    child: PageView.builder(
-                      controller: _pages,
-                      itemCount: widget.pages.length,
-                      // [gesture] 内容跟手吸附；仅总序列首尾提供阻尼。
-                      physics: const LiteScrollPhysics(
-                        parent: PageScrollPhysics(),
-                      ),
-                      itemBuilder: (context, index) {
-                        final LitePage page = widget.pages[index];
-                        return LiteCoverLoadGate(
-                          key: ValueKey<String>('cover-gate:${page.id}'),
-                          active: index == _currentPage,
-                          child: _KeepPage(
-                            key: PageStorageKey<String>(page.id),
-                            revision: page.revision,
-                            child: LitePullToRefresh(
-                              name: page.id,
-                              onRefresh: page.onRefresh,
-                              child: Builder(builder: page.builder),
+            child: Column(
+              children: [
+                const _Brand(),
+                if (widget.announcement case final String announcement)
+                  Container(
+                    margin: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 9,
+                    ),
+                    decoration: BoxDecoration(
+                      color: palette.surface,
+                      border: Border.all(color: palette.line, width: .7),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            announcement,
+                            style: TextStyle(
+                              color: palette.muted,
+                              fontSize: 10,
                             ),
                           ),
-                        );
-                      },
-                      onPageChanged: (index) {
-                        final LitePage page = widget.pages[index];
-                        final bool programmatic =
-                            _pendingNavigationPage != null;
-                        if (kDebugMode) {
-                          LitePerfMonitor.event('page_changed', {
-                            'id': page.id,
-                            'programmatic': programmatic,
-                          });
-                        }
-                        if (programmatic) {
-                          if (_pendingNavigationPage == index) {
-                            _pendingNavigationPage = null;
-                          }
-                          return;
-                        }
-                        // [sync] 先认领物理页，再通知导航，避免监听回声再次跳页。
-                        _currentPage = index;
-                        if (navigation.currentId != page.id) {
-                          widget.onSwipePageSelected?.call(page.group);
-                          navigation.go(page.id);
-                        }
-                      },
-                    ),
-                  ),
-                  if (widget.announcement case final String announcement)
-                    Positioned(
-                      left: 20,
-                      right: 20,
-                      top: liteTopBarInset + 8,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 9,
                         ),
-                        decoration: BoxDecoration(
-                          color: palette.surface,
-                          border: Border.all(color: palette.line, width: .7),
-                        ),
-                        child: Row(
-                          children: <Widget>[
-                            Expanded(
-                              child: Text(
-                                announcement,
-                                style: TextStyle(
-                                  color: palette.muted,
-                                  fontSize: 10,
-                                ),
+                        if (widget.retry != null)
+                          InkWell(
+                            onTap: widget.retry,
+                            child: Text(
+                              '重试',
+                              style: TextStyle(
+                                color: palette.ink,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
-                            if (widget.retry != null)
-                              InkWell(
-                                onTap: widget.retry,
-                                child: Text(
-                                  '重试',
-                                  style: TextStyle(
-                                    color: palette.ink,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
+                          ),
+                      ],
+                    ),
+                  ),
+                Expanded(
+                  child: ClipRect(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        PageStorage(
+                          bucket: _pageStorage,
+                          child: PageView.builder(
+                            controller: _pages,
+                            itemCount: widget.pages.length,
+                            // [gesture] 内容跟手吸附；仅总序列首尾提供阻尼。
+                            physics: const LiteScrollPhysics(
+                              parent: PageScrollPhysics(),
+                            ),
+                            itemBuilder: (context, index) {
+                              final LitePage page = widget.pages[index];
+                              return LiteCoverLoadGate(
+                                key: ValueKey<String>('cover-gate:${page.id}'),
+                                active: index == _currentPage,
+                                child: _KeepPage(
+                                  key: PageStorageKey<String>(page.id),
+                                  revision: page.revision,
+                                  child: LitePullToRefresh(
+                                    name: page.id,
+                                    onRefresh: page.onRefresh,
+                                    child: Builder(builder: page.builder),
                                   ),
                                 ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  // [cover] 详情页不过封面门控：它是用户点了才进来的单张大图，
-                  // 再等 500ms 空闲才发请求就是"打开后还得等一下"。
-                  if (detail != null)
-                    ColoredBox(
-                      key: ValueKey<int>(detail.hashCode),
-                      color: palette.paper,
-                      child: detail,
-                    ),
-                  // [frost] 播放条浮在详情/页面之上，底部让出导航条的高度。
-                  if (!keyboardVisible && widget.playerBar != null)
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: liteBottomNavInset,
-                      child: widget.playerBar!,
-                    ),
-                  if (!keyboardVisible)
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 0,
-                      child: ValueListenableBuilder<bool>(
-                        valueListenable:
-                            widget.playerBarVisible ?? _neverBarVisible,
-                        builder: (BuildContext context, bool barVisible, _) {
-                          // [frost] 播放条贴在导航上方时两面连成一面：导航不画
-                          // 顶边，着色从播放条末端（.52）继续往下加深。
-                          final bool seamless =
-                              barVisible && widget.playerBar != null;
-                          return LiteFrostedPanel(
-                            topEdge: !seamless,
-                            tintTop: seamless ? .52 : .3,
-                            tintBottom: seamless ? .62 : .52,
-                            child: _BottomNavigation(
-                              current: navigation.group,
-                              onSelect: (LiteTab tab) {
-                                if (kDebugMode) {
-                                  LitePerfMonitor.event('bottom_tab', {
-                                    'tab': tab.name,
-                                  });
+                              );
+                            },
+                            onPageChanged: (index) {
+                              final LitePage page = widget.pages[index];
+                              final bool programmatic =
+                                  _pendingNavigationPage != null;
+                              if (kDebugMode) {
+                                LitePerfMonitor.event('page_changed', {
+                                  'id': page.id,
+                                  'programmatic': programmatic,
+                                });
+                              }
+                              if (programmatic) {
+                                if (_pendingNavigationPage == index) {
+                                  _pendingNavigationPage = null;
                                 }
-                                widget.onBottomTabSelected?.call(tab);
-                                navigation.selectTab(tab);
-                              },
+                                return;
+                              }
+                              // [sync] 先认领物理页，再通知导航，避免监听回声再次跳页。
+                              _currentPage = index;
+                              if (navigation.currentId != page.id) {
+                                widget.onSwipePageSelected?.call(page.group);
+                                navigation.go(page.id);
+                              }
+                            },
+                          ),
+                        ),
+                        // [cover] 详情页不过封面门控：它是用户点了才进来的单张大图，
+                        // 再等 500ms 空闲才发请求就是"打开后还得等一下"。
+                        if (detail != null)
+                          ColoredBox(
+                            key: ValueKey<int>(detail.hashCode),
+                            color: palette.paper,
+                            child: detail,
+                          ),
+                        // [frost] 播放条浮在详情/页面之上，底部让出导航条的高度。
+                        if (!keyboardVisible && widget.playerBar != null)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: liteBottomNavInset,
+                            child: widget.playerBar!,
+                          ),
+                        if (!keyboardVisible)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            child: ValueListenableBuilder<bool>(
+                              valueListenable:
+                                  widget.playerBarVisible ?? _neverBarVisible,
+                              builder:
+                                  (BuildContext context, bool barVisible, _) {
+                                    // [frost] 播放条贴在导航上方时两面连成一面：导航不画
+                                    // 顶边，着色从播放条末端（.52）继续往下加深。
+                                    final bool seamless =
+                                        barVisible && widget.playerBar != null;
+                                    return LiteFrostedPanel(
+                                      topEdge: !seamless,
+                                      tintTop: seamless ? .52 : .3,
+                                      tintBottom: seamless ? .62 : .52,
+                                      child: _BottomNavigation(
+                                        current: navigation.group,
+                                        onSelect: (LiteTab tab) {
+                                          if (kDebugMode) {
+                                            LitePerfMonitor.event(
+                                              'bottom_tab',
+                                              {'tab': tab.name},
+                                            );
+                                          }
+                                          widget.onBottomTabSelected?.call(tab);
+                                          navigation.selectTab(tab);
+                                        },
+                                      ),
+                                    );
+                                  },
                             ),
-                          );
-                        },
-                      ),
+                          ),
+                      ],
                     ),
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    top: 0,
-                    child: LiteFrostedPanel(child: const _Brand()),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
@@ -333,57 +332,43 @@ class _Brand extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final LitePalette palette = LitePalette.of(context);
-    // [frost] 高度锁死在 liteTopBarInset：发现页的选项卡排紧贴在它下面，
-    // 两块板的交界要严丝合缝。
-    return SizedBox(
-      height: liteTopBarInset,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(23, 14, 23, 0),
-        child: Column(
-          children: [
-            Expanded(
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // [frost] 窄屏（测试面 318px）下文字放不下会溢出，用 FittedBox
-                  // 缩放兜底；正常宽度不受影响。
-                  Flexible(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.topLeft,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            'RHINE LAB',
-                            style: TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          Text(
-                            'MUSIC ARCHIVE / 音乐资料库',
-                            style: TextStyle(fontSize: 8),
-                          ),
-                        ],
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(23, 14, 23, 0),
+      child: Column(
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Flexible(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'RHINE LAB',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Text(
-                      'AUDIO TERMINAL / RL-004',
-                      style: TextStyle(fontSize: 8, color: palette.muted),
+                    Text(
+                      'MUSIC ARCHIVE / 音乐资料库',
+                      style: TextStyle(fontSize: 8),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-            Divider(height: 15, thickness: .6, color: palette.line),
-          ],
-        ),
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  'AUDIO TERMINAL / RL-004',
+                  style: TextStyle(fontSize: 8, color: palette.muted),
+                ),
+              ),
+            ],
+          ),
+          Divider(height: 15, thickness: .6, color: palette.line),
+        ],
       ),
     );
   }

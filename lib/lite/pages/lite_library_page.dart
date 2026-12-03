@@ -250,8 +250,6 @@ class _LiteLibraryPageState extends State<LiteLibraryPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        // [frost] 让出品牌顶栏的高度；顶栏磨砂浮在页面之上。
-        SizedBox(height: liteTopBarInset),
         LitePageHeading(
           title: title,
           index: (_laneIndex(_selectedLane) + 1).toString().padLeft(2, '0'),

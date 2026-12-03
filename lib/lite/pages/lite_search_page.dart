@@ -120,8 +120,6 @@ class _LiteSearchPageState extends State<LiteSearchPage>
     super.build(context);
     return Column(
       children: <Widget>[
-        // [frost] 让出品牌顶栏的高度。
-        SizedBox(height: liteTopBarInset),
         const LitePageHeading(
           title: '音乐检索',
           index: '02',
