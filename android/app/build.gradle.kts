@@ -419,6 +419,41 @@ qtRuntimeLibsXml.copyTo(
     overwrite = true,
 )
 
+// ---------------------------------------------------------------------------
+// MusicBridge 运行时随包资产（行动模式的插件桥兜底）：
+//
+// files/resources/ 这棵树从来只有 Qt 的 AndroidAssets 会解包（Qt/src/AndroidAssets.cpp，
+// qrc 前缀 /rhine-assets）。行动模式（lite.MainActivity）不加载 Qt，于是没人解包，
+// PluginBridge 的 Node 宿主找不到 ios-runtime.cjs / worker.cjs，插件桥直接报
+// 「缺少 MusicBridge 运行时」——网易云扫码登录（以及一切插件操作）在行动模式必然失败。
+//
+// 修法：把与 qrc 同源的 MusicBridge 子树打进 APK assets（真值目录
+// output/android-resources/MusicBridge，Qt 的 Android.cmake 编 .so 用的就是它），
+// PluginBridge 启动 Node 前发现文件缺失时自行从 assets 解包。两边内容同源，
+// 完全模式的行为不变；行动模式拿到的是与 qrc 逐字节相同的运行时。
+// ---------------------------------------------------------------------------
+val musicBridgeSourceDir: File = File(repoRootDir, "output/android-resources/MusicBridge")
+if (!File(musicBridgeSourceDir, "ios-runtime.cjs").isFile ||
+    !File(musicBridgeSourceDir, "worker.cjs").isFile
+) {
+    throw org.gradle.api.GradleException(
+        "MusicBridge 运行时源缺失: ${musicBridgeSourceDir.absolutePath}\n" +
+            "PluginBridge 需要 ios-runtime.cjs 与 worker.cjs 打进 APK assets（行动模式的插件桥兜底）。\n" +
+            "修法：npm run build:android（或 build:flutter:android）重新组装 output/android-resources。",
+    )
+}
+val musicBridgeAssetsRoot: File =
+    layout.buildDirectory.dir("generated/musicbridge-assets").get().asFile
+val syncMusicBridgeAssets = tasks.register<org.gradle.api.tasks.Sync>("syncMusicBridgeAssets") {
+    description = "把 output/android-resources/MusicBridge 镜像进 APK assets（行动模式插件桥兜底）"
+    group = "qt"
+    from(musicBridgeSourceDir) {
+        // assets srcDir 的内容按子路径展开；带 MusicBridge/ 前缀，PluginBridge 才能按名找到。
+        into("MusicBridge")
+    }
+    into(musicBridgeAssetsRoot)
+}
+
 android {
     sourceSets.getByName("main") {
         // .so 走 jniLibs：AGP 按 ABI 目录收进 APK，并在安装时解包到 nativeLibraryDir。
@@ -426,6 +461,8 @@ android {
         // assets/android_rcc_bundle.rcc：Qt 的 Android 平台插件启动时从
         // assets:/android_rcc_bundle.rcc 注册资源（androidjnimain.cpp:475）。
         assets.srcDir(File(qtAndroidDeployDir, "assets"))
+        // MusicBridge/ 运行时脚本：行动模式插件桥的兜底，见上方 syncMusicBridgeAssets。
+        assets.srcDir(musicBridgeAssetsRoot)
         // 只有 values/libs.xml 这一份 Qt 资源，见上面的取名理由。
         res.srcDir(qtRuntimeResDir)
     }
@@ -452,6 +489,8 @@ android {
 // 打补丁 + 校验必须早于任何消费 jar 的编译/打包任务。
 tasks.named("preBuild") {
     dependsOn(patchQtAndroidJar)
+    // mergeAssets 经由 preBuild 间接依赖本任务；assets srcDir 的内容先镜像后打包。
+    dependsOn(syncMusicBridgeAssets)
 }
 
 dependencies {

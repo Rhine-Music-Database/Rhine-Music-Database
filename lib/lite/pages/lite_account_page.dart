@@ -183,7 +183,8 @@ class _LiteAccountPageState extends State<LiteAccountPage> {
           )
         else ...<Widget>[
           _AccountNotice(
-            state.status.isEmpty ? '未登录' : '未登录 · ${state.status}',
+            state.phase == LoginPhase.failed ? '未登录 · ${state.status}' : '未登录',
+            strong: state.phase == LoginPhase.failed,
           ),
           if (provider.capability('login', fallback: false))
             ..._loginControls(login, state),
@@ -210,83 +211,215 @@ class _LiteAccountPageState extends State<LiteAccountPage> {
             : (Object value) => login.chooseMethod(value as String),
         onDoubleTap: (Object value) => liteScrollToTop(_scroll),
       ),
-      if (sms) ...<Widget>[
-        _AccountField(
-          controller: _phone,
-          label: '手机号',
-          keyboardType: TextInputType.phone,
-        ),
-        _AccountField(
-          controller: _code,
-          label: '短信验证码',
-          keyboardType: TextInputType.number,
-        ),
-        Row(
-          children: <Widget>[
-            Expanded(
-              child: LiteTerminalButton(
-                label: login.smsRetrySeconds > 0
-                    ? '${login.smsRetrySeconds} 秒后重发'
-                    : '发送验证码',
-                onPressed: state.loading || login.smsRetrySeconds > 0
-                    ? null
-                    : () => login.sendCode(_phone.text),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: LiteTerminalButton(
-                label: '登录',
-                primary: true,
-                onPressed: state.loading
-                    ? null
-                    : () => login.submitCode(_phone.text, _code.text),
-              ),
-            ),
-          ],
-        ),
-      ] else ...<Widget>[
-        if (state.qrImage.isNotEmpty || state.qrText.isNotEmpty)
-          Center(
+      if (sms) ..._smsControls(login, state) else ..._qrControls(login, state),
+    ];
+  }
+
+  /// 扫码分支：二维码卡片（白底可扫、细边框、均匀留白）+ 分层提示 + 操作行。
+  ///
+  /// 层级：码 → 扫码提示（muted）→ 流程状态（preparing/waiting muted、confirming
+  /// amber 强调、failed 常规墨色）→ 主按钮 + 取消（3:2，取消只在流程中显示）。
+  List<Widget> _qrControls(LoginController login, LoginState state) {
+    final BuildContext context = this.context;
+    final ProviderDescriptor? provider = widget.descriptor;
+    final String rawHint = provider?.text('scanHint') ?? '';
+    final String hint = rawHint.isEmpty
+        ? '请用${provider?.name ?? '平台'} App 扫描并确认登录'
+        : rawHint;
+    final String deviceNotice = provider?.text('deviceNotice') ?? '';
+    final bool hasQr = state.qrImage.isNotEmpty || state.qrText.isNotEmpty;
+    final bool showCard =
+        hasQr ||
+        state.phase == LoginPhase.preparing ||
+        state.phase == LoginPhase.waiting ||
+        state.phase == LoginPhase.confirming;
+    return <Widget>[
+      if (showCard)
+        Center(
+          child: Container(
+            width: 232,
+            margin: const EdgeInsets.only(top: 6),
+            padding: const EdgeInsets.all(14),
+            // 二维码必须浅底深点才能扫，深色模式下也固定白底。
+            color: Colors.white,
             child: _LoginCode(image: state.qrImage, text: state.qrText),
           ),
-        Row(
+        )
+      else if (state.phase == LoginPhase.idle)
+        const _AccountNotice('登录后将开启多端同步'),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            Expanded(
-              child: LiteTerminalButton(
-                label: switch ((state.phase, login.cooldownSeconds)) {
-                  (_, final int seconds) when seconds > 0 => '$seconds 秒后可重新生成',
-                  (LoginPhase.idle, _) => '生成登录二维码',
-                  _ => '重新生成二维码',
-                },
-                primary: true,
-                onPressed: state.loading || !login.canRegenerate
-                    ? null
-                    : login.regenerate,
+            if (showCard) ...<Widget>[
+              const SizedBox(height: 10),
+              Text(
+                hint,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: LitePalette.of(context).muted,
+                  fontSize: 11,
+                ),
               ),
-            ),
-            if (state.phase != LoginPhase.idle) ...<Widget>[
-              const SizedBox(width: 8),
-              LiteTerminalButton(label: '取消登录', onPressed: login.cancel),
             ],
+            if (deviceNotice.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  deviceNotice,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: LitePalette.of(context).muted,
+                    fontSize: 10,
+                  ),
+                ),
+              ),
+            ..._phaseStatusLine(state, hint),
+            const SizedBox(height: 12),
+            Row(
+              children: <Widget>[
+                Expanded(
+                  flex: 3,
+                  child: LiteTerminalButton(
+                    label: switch ((state.phase, login.cooldownSeconds)) {
+                      (_, final int seconds) when seconds > 0 =>
+                        '$seconds 秒后可重新生成',
+                      (LoginPhase.idle, _) => '生成登录二维码',
+                      _ => '重新生成二维码',
+                    },
+                    primary: true,
+                    onPressed: state.loading || !login.canRegenerate
+                        ? null
+                        : login.regenerate,
+                  ),
+                ),
+                if (state.phase != LoginPhase.idle) ...<Widget>[
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 2,
+                    child: LiteTerminalButton(
+                      label: '取消登录',
+                      onPressed: login.cancel,
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ],
         ),
-      ],
+      ),
+    ];
+  }
+
+  /// 短信分支：手机号 + 验证码 + 操作行，底部显示流程状态。
+  List<Widget> _smsControls(LoginController login, LoginState state) {
+    return <Widget>[
+      _AccountField(
+        controller: _phone,
+        label: '手机号',
+        keyboardType: TextInputType.phone,
+      ),
+      _AccountField(
+        controller: _code,
+        label: '短信验证码',
+        keyboardType: TextInputType.number,
+      ),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Row(
+              children: <Widget>[
+                Expanded(
+                  child: LiteTerminalButton(
+                    label: login.smsRetrySeconds > 0
+                        ? '${login.smsRetrySeconds} 秒后重发'
+                        : '发送验证码',
+                    onPressed: state.loading || login.smsRetrySeconds > 0
+                        ? null
+                        : () => login.sendCode(_phone.text),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: LiteTerminalButton(
+                    label: '登录',
+                    primary: true,
+                    onPressed: state.loading
+                        ? null
+                        : () => login.submitCode(_phone.text, _code.text),
+                  ),
+                ),
+              ],
+            ),
+            ..._phaseStatusLine(state, ''),
+          ],
+        ),
+      ),
+    ];
+  }
+
+  /// 流程状态行：confirming 用 amber 强调（进行中的正反馈），failed 用墨色
+  /// 常规体（错误是可读信息，不是警报），其余 muted。没有可显示的内容时返回空。
+  List<Widget> _phaseStatusLine(LoginState state, String hint) {
+    final String? text;
+    final bool accent;
+    switch (state.phase) {
+      case LoginPhase.confirming:
+        text = '已扫描，请确认';
+        accent = true;
+      case LoginPhase.failed:
+        text = state.status.isEmpty ? null : state.status;
+        accent = false;
+      case LoginPhase.preparing:
+        text = '正在准备二维码…';
+        accent = false;
+      default:
+        final String status = state.status;
+        text = status.isEmpty || status == hint ? null : status;
+        accent = false;
+    }
+    if (text == null) {
+      return const <Widget>[];
+    }
+    return <Widget>[
+      Padding(
+        padding: const EdgeInsets.only(top: 10),
+        child: Text(
+          text,
+          style: TextStyle(
+            color: accent ? LitePalette.amber : LitePalette.of(context).muted,
+            fontSize: 11,
+            fontWeight: accent ? FontWeight.w600 : FontWeight.w400,
+          ),
+        ),
+      ),
     ];
   }
 }
 
 class _AccountNotice extends StatelessWidget {
-  const _AccountNotice(this.text);
+  const _AccountNotice(this.text, {this.strong = false});
 
   final String text;
+
+  /// 强调态：登录失败的错误信息用墨色加粗，而不是淹没在 muted 里。
+  final bool strong;
 
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
     child: Text(
       text,
-      style: TextStyle(color: LitePalette.of(context).muted, fontSize: 11),
+      style: TextStyle(
+        color: strong
+            ? LitePalette.of(context).ink
+            : LitePalette.of(context).muted,
+        fontSize: 11,
+        fontWeight: strong ? FontWeight.w600 : FontWeight.w400,
+      ),
     ),
   );
 }
@@ -304,7 +437,8 @@ class _AccountField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-    margin: const EdgeInsets.only(bottom: 10),
+    // 与页内其他内容对齐 20px 边距；全出血的输入框和下方按钮的边距对不上。
+    margin: const EdgeInsets.fromLTRB(20, 0, 20, 10),
     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
     decoration: BoxDecoration(
       color: LitePalette.of(context).surface,

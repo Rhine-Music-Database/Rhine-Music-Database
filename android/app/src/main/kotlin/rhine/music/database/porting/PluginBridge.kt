@@ -19,6 +19,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.CRC32
 
 /**
  * 插件平台的 Node 传输桥。
@@ -96,12 +97,95 @@ object PluginBridge {
         return status(context)
     }
 
+    /**
+     * 行动模式的运行时兜底：APK assets 里带一份与 qrc /rhine-assets 同源的
+     * `MusicBridge/`（android/app/build.gradle.kts 的 syncMusicBridgeAssets 从
+     * output/android-resources 镜像而来）。磁盘缺 ios-runtime.cjs / worker.cjs，
+     * 或内容指纹（版本|文件数|CRC32）与 APK 不符（升级/开发迭代换了脚本）时，
+     * 整目录从 assets 重建。返回重建后运行时是否可用。
+     */
+    private fun ensureBundledBridge(context: Context, runtime: File, worker: File): Boolean {
+        val assets = mutableListOf<String>()
+        listAssetTree(context, "MusicBridge", assets)
+        if (assets.isEmpty()) {
+            // 没有随包资源（老包/异构构建）时保持旧行为：交给调用方报缺失。
+            return runtime.isFile && worker.isFile
+        }
+        val stamp = File(resourcesRoot(context), "MusicBridge/.rhine-bridge-assets")
+        val expected = "${assets.size}|${assetChecksum(context, assets)}"
+        if (runtime.isFile && worker.isFile) {
+            val recorded = runCatching { stamp.readText().trim() }.getOrNull()
+            if (recorded == expected) {
+                return true
+            }
+        }
+        val target = File(resourcesRoot(context), "MusicBridge")
+        // 整目录重建：增量覆盖会把已删除的脚本留在解包结果里（AndroidAssets.cpp 同一取舍）。
+        runCatching { target.deleteRecursively() }
+        if (!target.isDirectory && !target.mkdirs()) {
+            return false
+        }
+        try {
+            for (path in assets) {
+                val file = File(target, path.removePrefix("MusicBridge/"))
+                file.parentFile?.mkdirs()
+                context.assets.open(path).use { input ->
+                    file.outputStream().use { output -> input.copyTo(output) }
+                }
+            }
+            stamp.writeText(expected)
+        } catch (error: Exception) {
+            Log.w(tag, "bridge assets extract failed: ${error.message}")
+            runCatching { stamp.delete() }
+            return false
+        }
+        Log.i(tag, "bundled bridge extracted: ${assets.size} files -> ${target.absolutePath}")
+        return true
+    }
+
+    /** 递归列出 assets 子树里的文件路径（不含目录；空目录在本资源树里不存在）。 */
+    private fun listAssetTree(context: Context, path: String, out: MutableList<String>) {
+        val names = runCatching { context.assets.list(path) }.getOrNull() ?: return
+        for (name in names) {
+            val child = "$path/$name"
+            val children = runCatching { context.assets.list(child) }.getOrNull()
+            if (children != null && children.isNotEmpty()) {
+                listAssetTree(context, child, out)
+            } else {
+                out.add(child)
+            }
+        }
+    }
+
+    /** assets 文件集合的 CRC32（逐文件流式累加）；任一文件读取失败返回 0 表示“不可比对”。 */
+    private fun assetChecksum(context: Context, paths: List<String>): Long {
+        val crc = CRC32()
+        val buffer = ByteArray(1 shl 16)
+        for (path in paths) {
+            val ok = runCatching {
+                context.assets.open(path).use { input ->
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        crc.update(buffer, 0, read)
+                    }
+                }
+            }.isSuccess
+            if (!ok) {
+                return 0L
+            }
+        }
+        return crc.value
+    }
+
     /** 真正的启动动作；调用方必须持有 `startLock` 且已置 `starting = true`。 */
     private fun spawnLocked(context: Context) {
         val root = resourcesRoot(context)
         val runtime = File(root, "MusicBridge/ios-runtime.cjs")
         val worker = File(root, "MusicBridge/worker.cjs")
-        if (!runtime.exists() || !worker.exists()) {
+        // files/resources/ 只有 Qt 的 AndroidAssets 会解包，行动模式没有 Qt。
+        // 磁盘缺运行时或内容与 APK 不符时，从随包 assets 兜底重建（见 ensureBundledBridge）。
+        if (!ensureBundledBridge(context, runtime, worker)) {
             lastError = "缺少 MusicBridge 运行时：${runtime.absolutePath}"
             finishStart()
             return
