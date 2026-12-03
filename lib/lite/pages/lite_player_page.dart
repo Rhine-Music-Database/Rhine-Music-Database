@@ -268,7 +268,11 @@ class _LiteQueuePageState extends State<LiteQueuePage> {
             selected: state.queueMode,
             onSelected: (Object value) =>
                 controller.setQueueMode(value as String),
-            onDoubleTap: (Object value) => liteScrollToTop(_scroll),
+            onDoubleTap: (Object value) => liteScrollToTop(
+              _scroll,
+              target: 'queue',
+              rows: state.queue.length,
+            ),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),

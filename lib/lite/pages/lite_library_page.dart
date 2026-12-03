@@ -378,7 +378,11 @@ class _LibraryListState extends State<_LibraryList> {
   List<BasicListItem> get _items => _itemsForLane(widget.state, widget.lane);
 
   // [tabs] 连点选项卡时回到顶部；已在本页顶部则不动。
-  void scrollToTop() => liteScrollToTop(_scroll);
+  void scrollToTop() => liteScrollToTop(
+    _scroll,
+    target: 'library:${widget.lane}',
+    rows: _items.length,
+  );
 
   bool get _editable =>
       widget.lane == 2 &&
@@ -726,6 +730,7 @@ class _LibraryRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (kDebugMode) LitePerfMonitor.count('lite_row');
     final LitePalette palette = LitePalette.of(context);
     final String subtitle = liteItemSubtitle(item);
     return InkWell(

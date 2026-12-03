@@ -431,7 +431,8 @@ class _LiteSearchResultPageState extends State<_LiteSearchResultPage> {
   final ScrollController _scroll = ScrollController();
 
   // [tabs] 连点分类选项卡时回到顶部。
-  void scrollToTop() => liteScrollToTop(_scroll);
+  void scrollToTop() =>
+      liteScrollToTop(_scroll, target: 'search:${widget.kind}');
 
   @override
   void initState() {

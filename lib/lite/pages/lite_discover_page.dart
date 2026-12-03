@@ -328,7 +328,8 @@ class _DiscoveryHistory extends StatefulWidget {
 class _DiscoveryHistoryState extends State<_DiscoveryHistory> {
   final ScrollController _scroll = ScrollController();
 
-  void scrollToTop() => liteScrollToTop(_scroll);
+  void scrollToTop() =>
+      liteScrollToTop(_scroll, target: 'discover:history');
 
   @override
   void dispose() {
@@ -464,7 +465,11 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
   bool _isCurrent(int generation) => mounted && generation == _generation;
 
   // [tabs] 连点选项卡时回到顶部。
-  void scrollToTop() => liteScrollToTop(_scroll);
+  void scrollToTop() => liteScrollToTop(
+    _scroll,
+    target: 'discover:${widget.tab}',
+    rows: _items.length,
+  );
 
   void _onScroll() {
     if (_scroll.hasClients && _scroll.position.extentAfter < 320) {

@@ -1,5 +1,6 @@
 // [file] lite_controls.dart - 区块索引: [glyph] [heading] [tabs] [gesture] [refresh]
 // [glyph]
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -410,13 +411,33 @@ class LiteSegmentedTabs extends StatelessWidget {
 }
 
 // [tabs] 选项卡连点回顶的共用动画；未挂载或已在顶部时不动。
-void liteScrollToTop(ScrollController controller) {
+// 调试构建下用性能探针单独结算这次动画的帧：长列表的构建/光栅尖峰都记在窗口里。
+void liteScrollToTop(
+  ScrollController controller, {
+  String target = '',
+  int rows = 0,
+}) {
   if (!controller.hasClients || controller.position.pixels <= 0) return;
-  controller.animateTo(
+  if (kDebugMode) {
+    LitePerfMonitor.count('scroll_to_top');
+    LitePerfMonitor.beginWindow(
+      'scroll_to_top',
+      <String, Object?>{
+        'target': target,
+        'rows': rows,
+        'from': controller.position.pixels.round(),
+      },
+      'lite_row',
+    );
+  }
+  final Future<void> animation = controller.animateTo(
     0,
     duration: const Duration(milliseconds: 220),
     curve: Curves.easeOutCubic,
   );
+  if (kDebugMode) {
+    unawaited(animation.whenComplete(LitePerfMonitor.endWindow));
+  }
 }
 
 // [tabs] 单元格自行判定连点，单击立即生效，不受 GestureDetector 双击延迟影响。
