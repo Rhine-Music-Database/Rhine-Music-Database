@@ -2593,12 +2593,15 @@ class BasicController extends ChangeNotifier
 
   /// 界面配色：只改本控制器的主题真值并重绘（HUD/弹层/输入框/原生场景都读
   /// [state].dark），不重建 controller、不断播放。
+  ///
+  /// 注意不要在这里先 `_state.copyWith` 再 publish：进度窄通知拿 `_state`
+  /// 当 previous 快照做比较，预写新值会让比较「全等」从而吞掉 notifyListeners
+  /// （2026-12-03 亮暗切换失灵的根因）。真值只写 `_dark`，快照交给 _publish。
   void setDark(bool value) {
     if (_disposed || _dark == value) {
       return;
     }
     _dark = value;
-    _state = _state.copyWith(dark: value);
     _publish();
   }
 

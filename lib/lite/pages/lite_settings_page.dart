@@ -165,7 +165,11 @@ class LiteSettingsPage extends StatelessWidget {
           '${options[index]['label'] ?? effective}',
         _ => effective,
       };
-      final bool canEdit = settings.loaded && !settings.busy;
+      // busy（保存进行中）不参与行可编辑性：busy 窗口只有几十毫秒，但把 onTap
+      // 翻成 null 会让 LiteSettingRow 尾件从「值盒子+箭头」整个换成纯文本，
+      // 四行同时闪变、值文本跳位——就是「点设置时列表闪烁位移」的来源。
+      // 重入防护放进各 onTap 处理器里静默吞掉，结构保持稳定。
+      final bool canEdit = settings.loaded;
       final BasicSettingsPackageInfo info = settings.package;
       final String version = info.versionName.isEmpty
           ? basicSettingsUnknownVersion
@@ -326,6 +330,8 @@ class LiteSettingsPage extends StatelessWidget {
             value: controller.dark ? '暗色' : '亮色',
             onTap: canEdit
                 ? () async {
+                    // 保存进行中静默忽略重入（busy 窗口结构不动，见 canEdit 注释）。
+                    if (settings.busy) return;
                     final bool ok = await settings.setDark(!controller.dark);
                     if (context.mounted && !ok) _failure(context);
                   }

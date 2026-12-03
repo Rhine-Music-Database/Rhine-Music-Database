@@ -619,6 +619,38 @@ void main() {
       expect(notifies, greaterThan(0));
     });
 
+    test('开启：setDark 仍触发 notifyListeners（主题切换曾被快照预写吞掉）', () async {
+      final _Server server = _Server();
+      final _FakeAudio audio = _FakeAudio();
+      final BasicController controller = _controller(
+        server,
+        audio,
+        narrow: true,
+      );
+      addTearDown(controller.dispose);
+      int notifies = 0;
+      controller.addListener(() => notifies += 1);
+      await controller.boot();
+      await _settle();
+
+      final bool before = controller.dark;
+      notifies = 0;
+      controller.setDark(!before);
+      expect(
+        notifies,
+        1,
+        reason:
+            'setDark 必须通知全树：先 _state.copyWith 预写新值再 publish，'
+            '会让窄比较「全等」而吞掉通知（亮暗切换失灵的根因）',
+      );
+      expect(controller.dark, !before);
+      expect(controller.state.dark, !before);
+
+      // 相同值写入是幂等空操作，不再通知。
+      controller.setDark(!before);
+      expect(notifies, 1);
+    });
+
     test('关闭（默认）：进度拍仍逐拍 notifyListeners（HUD 旧行为不变）', () async {
       final _Server server = _Server();
       final _FakeAudio audio = _FakeAudio();
