@@ -181,10 +181,29 @@ ui.Path _segmentPath(double startFraction, double lengthFraction) {
   return path;
 }
 
+/// 左圆 + / 右圆 − 的半臂长（轮廓坐标）：环半径约 55、内径约 40，
+/// 26 让横杠端角（26,15）离环还有余量。
+const double _kGlyphArm = 26;
+
+/// +/− 符号笔画粗细 = 外圈线宽的比例（用户定值 50%）。
+const double _kGlyphStrokeRatio = 0.5;
+
+/// 拖动中 − 方块边长的起点（占线宽比例）：0.3 → 1.0 随拉距长满。
+const double _kMinusSquareFrom = 0.3;
+
+/// 拖动中整体放大的起点：0.55 → 1.0 随拉距长满（刷新时保持满幅）。
+const double _kLoaderScaleFrom = 0.55;
+
 /// 无限符号加载动画：整条 ∞ 轮廓上，一道 [_kCutLength] 长的断口沿轨迹循环。
 ///
 /// [progress] 非空时缺口停在给定位置（0..1，下拉跟手反馈用），组件不自己跑
 /// 动画；为 null 时按 [cycle] 循环（默认约 3.5s/圈，对齐 boot 的 movingCut）。
+///
+/// 符号动画（下拉刷新细节）：
+/// - 拖动中整体随拉距放大（[_kLoaderScaleFrom] → 1.0）；左圆 + 直立跟随，
+///   右圆 − 显示为随拉距增大的正方块（边长 [_kMinusSquareFrom] → 1 倍线宽）。
+/// - 松手触发刷新（progress 转 null）时：+ 逆时针旋转 90°（一次），
+///   − 方块左右延伸成横杠。
 class LiteInfinityLoader extends StatefulWidget {
   const LiteInfinityLoader({
     super.key,
@@ -213,16 +232,26 @@ class LiteInfinityLoader extends StatefulWidget {
 }
 
 class _LiteInfinityLoaderState extends State<LiteInfinityLoader>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
     duration: widget.cycle,
+  );
+
+  /// 符号刷新动画（0→1）：+ 逆时针转 90°、− 方块延伸成横杠，一次性。
+  /// 时长用户定值：松手后的动画节奏比常规慢一倍（840ms）。
+  late final AnimationController _glyph = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 840),
   );
 
   @override
   void initState() {
     super.initState();
     if (widget.progress == null) {
+      // 出生即刷新态（程序化 show / 父层保持刷新态收头）：符号已是
+      // 延伸/旋转后的样子，缺口直接进循环。
+      _glyph.value = 1;
       _controller.repeat();
     }
   }
@@ -231,6 +260,14 @@ class _LiteInfinityLoaderState extends State<LiteInfinityLoader>
   void didUpdateWidget(covariant LiteInfinityLoader oldWidget) {
     super.didUpdateWidget(oldWidget);
     final bool driven = widget.progress != null;
+    final bool wasDriven = oldWidget.progress != null;
+    if (!driven && wasDriven) {
+      // 松手触发刷新：+ 逆时针 90°、− 方块左右延伸成横杠。
+      _glyph.forward(from: 0);
+    } else if (driven && !wasDriven) {
+      // 回到拖动态：符号复位（方块、直立），下次刷新重新演。
+      _glyph.value = 0;
+    }
     if (driven == _controller.isAnimating) {
       if (driven) {
         _controller.stop();
@@ -243,6 +280,7 @@ class _LiteInfinityLoaderState extends State<LiteInfinityLoader>
   @override
   void dispose() {
     _controller.dispose();
+    _glyph.dispose();
     super.dispose();
   }
 
@@ -252,17 +290,28 @@ class _LiteInfinityLoaderState extends State<LiteInfinityLoader>
         _contourGeometry();
     final double height = widget.width * bounds.height / bounds.width;
     return AnimatedBuilder(
-      animation: _controller,
+      animation: Listenable.merge(<Listenable>[_controller, _glyph]),
       builder: (BuildContext context, Widget? child) {
-        final double cut = widget.progress ?? _controller.value;
-        return CustomPaint(
+        final double? pull = widget.progress;
+        final double refreshT = Curves.easeOutCubic.transform(_glyph.value);
+        Widget loader = CustomPaint(
           size: Size(widget.width, height),
           painter: _InfinityPainter(
-            cut: cut,
+            cut: pull ?? _controller.value,
             color: widget.color ?? const Color(0xff101410),
             strokeWidth: widget.strokeWidth,
+            pull: pull,
+            refreshT: refreshT,
           ),
         );
+        if (pull != null) {
+          // 拖动中整体跟随拉距放大；刷新态保持满幅。
+          loader = Transform.scale(
+            scale: _kLoaderScaleFrom + (1 - _kLoaderScaleFrom) * pull,
+            child: loader,
+          );
+        }
+        return loader;
       },
     );
   }
@@ -273,12 +322,20 @@ class _InfinityPainter extends CustomPainter {
     required this.cut,
     required this.color,
     required this.strokeWidth,
+    required this.pull,
+    required this.refreshT,
   });
 
   /// 断口起点（0..1，跨闭合点时 wrap）。
   final double cut;
   final Color color;
   final double strokeWidth;
+
+  /// 拖动进度（0..1）；null = 刷新态（符号动画由 [refreshT] 驱动）。
+  final double? pull;
+
+  /// 刷新符号动画进度（0..1，已过缓动）：+ 旋转角与 − 延伸量都由它派生。
+  final double refreshT;
 
   @override
   void paint(ui.Canvas canvas, ui.Size size) {
@@ -300,13 +357,65 @@ class _InfinityPainter extends CustomPainter {
       (size.height - bounds.height * scale) / 2 - bounds.top * scale,
     );
     canvas.scale(scale, scale);
+    final double strokeUnits = strokeWidth / scale;
     final ui.Paint paint = ui.Paint()
       ..style = ui.PaintingStyle.stroke
       // Qt QPainter 的默认平头端点：断口两端就是两道干净的切口。
       ..strokeCap = ui.StrokeCap.butt
-      ..strokeWidth = strokeWidth / scale
+      ..strokeWidth = strokeUnits
       ..color = color;
     canvas.drawPath(segment, paint);
+    // 左圆 + / 右圆 −：直角平头笔画（与轮廓的 butt 端点同款，用户要求直角）。
+    // 粗细取外圈线宽的 50%（用户定值）；圆心取轮廓坐标
+    // （左 70,71.5 / 右 240,71.5，环半径约 55、内径约 40）。
+    final double glyphUnits = strokeUnits * _kGlyphStrokeRatio;
+    final ui.Paint glyph = ui.Paint()
+      ..style = ui.PaintingStyle.stroke
+      ..strokeCap = ui.StrokeCap.butt
+      ..strokeWidth = glyphUnits
+      ..color = color;
+    // +：拖动中直立（整体随拉距放大）；刷新触发后逆时针转 90°（一次）。
+    // canvas.rotate 正角在 y 向下坐标系里是顺时针，逆时针取负角。
+    canvas.save();
+    canvas.translate(70, 71.5);
+    if (pull == null && refreshT > 0) {
+      canvas.rotate(-math.pi / 2 * refreshT);
+    }
+    canvas.drawLine(
+      const ui.Offset(-_kGlyphArm, 0),
+      const ui.Offset(_kGlyphArm, 0),
+      glyph,
+    );
+    canvas.drawLine(
+      const ui.Offset(0, -_kGlyphArm),
+      const ui.Offset(0, _kGlyphArm),
+      glyph,
+    );
+    canvas.restore();
+    // −：拖动中是随拉距增大的正方块（边长 0.3→1 倍符号线宽，butt 端点下
+    // 「长度 == 厚度」即标准方块）；刷新后左右延伸成横杠（半长 ½符号线宽
+    // → _kGlyphArm，厚度收成符号线宽）。
+    double minusSide;
+    double minusHalf;
+    final double? dragPull = pull;
+    if (dragPull != null) {
+      minusSide =
+          glyphUnits * (_kMinusSquareFrom + (1 - _kMinusSquareFrom) * dragPull);
+      minusHalf = minusSide / 2;
+    } else {
+      minusSide = glyphUnits;
+      minusHalf = glyphUnits / 2 + (_kGlyphArm - glyphUnits / 2) * refreshT;
+    }
+    final ui.Paint minus = ui.Paint()
+      ..style = ui.PaintingStyle.stroke
+      ..strokeCap = ui.StrokeCap.butt
+      ..strokeWidth = minusSide
+      ..color = color;
+    canvas.drawLine(
+      ui.Offset(240 - minusHalf, 71.5),
+      ui.Offset(240 + minusHalf, 71.5),
+      minus,
+    );
     canvas.restore();
   }
 
@@ -314,5 +423,7 @@ class _InfinityPainter extends CustomPainter {
   bool shouldRepaint(_InfinityPainter oldDelegate) =>
       oldDelegate.cut != cut ||
       oldDelegate.color != color ||
-      oldDelegate.strokeWidth != strokeWidth;
+      oldDelegate.strokeWidth != strokeWidth ||
+      oldDelegate.pull != pull ||
+      oldDelegate.refreshT != refreshT;
 }

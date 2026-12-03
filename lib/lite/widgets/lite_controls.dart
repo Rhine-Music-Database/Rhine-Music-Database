@@ -968,7 +968,7 @@ class LitePullToRefreshState extends State<LitePullToRefresh>
   double _dragOffset = 0;
   bool _refreshing = false;
 
-  /// 触发阈值：Material RefreshIndicator 手势量（150）的一半，轻拉即刷。
+  /// 触发阈值：用户手感调校值（曾对齐 RefreshIndicator 的 150，逐步下调）。
   static const double _triggerDistance = 60;
 
   /// 刷新时动画吸附的 header 高度。
@@ -988,15 +988,13 @@ class LitePullToRefreshState extends State<LitePullToRefresh>
   /// 程序化触发一次刷新（测试/入口用），语义对齐 `RefreshIndicatorState.show`。
   Future<void> show() => _show();
 
-  void _settleTo(double target) {
+  Future<void> _settleTo(double target) {
     _settleFrom = _pull.value;
     _settleTarget = target;
-    unawaited(
-      _settle.forward(from: 0).whenComplete(() {
-        _pull.value = target;
-        _dragOffset = target;
-      }),
-    );
+    return _settle.forward(from: 0).whenComplete(() {
+      _pull.value = target;
+      _dragOffset = target;
+    });
   }
 
   Future<void> _show() async {
@@ -1005,7 +1003,7 @@ class LitePullToRefreshState extends State<LitePullToRefresh>
       return;
     }
     _refreshing = true;
-    _settleTo(_snapHeight);
+    unawaited(_settleTo(_snapHeight));
     try {
       if (kDebugMode) {
         await LitePerfMonitor.measure(
@@ -1019,8 +1017,13 @@ class LitePullToRefreshState extends State<LitePullToRefresh>
     } finally {
       if (mounted) _revision.value++;
       if (mounted) {
-        _refreshing = false;
-        _settleTo(0);
+        // 收头全程保持刷新态：∞ 缺口继续循环、+/− 保持延伸后的样子，
+        // 落底（header 归零、符号退场）后才退出刷新态——不然收起途中
+        // 符号会闪回拖动态（− 弹回方块）。
+        await _settleTo(0);
+        if (mounted) {
+          _refreshing = false;
+        }
       }
     }
   }
@@ -1060,7 +1063,7 @@ class LitePullToRefreshState extends State<LitePullToRefresh>
         if (_dragOffset >= _triggerDistance) {
           unawaited(_show());
         } else if (!_settle.isAnimating) {
-          _settleTo(0);
+          unawaited(_settleTo(0));
         }
         return false;
       }
@@ -1084,7 +1087,7 @@ class LitePullToRefreshState extends State<LitePullToRefresh>
       if (_dragOffset >= _triggerDistance) {
         unawaited(_show());
       } else {
-        _settleTo(0);
+        unawaited(_settleTo(0));
       }
     }
     return false;
