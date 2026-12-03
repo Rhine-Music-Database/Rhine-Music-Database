@@ -80,6 +80,9 @@ class _LiteAppState extends State<LiteApp> {
     preferences: _preferences,
     mediaSessionPort: MethodChannelMediaSession(),
     indexPool: BasicLibraryIndexPool(),
+    // [perf] 播放 tick 的 10Hz 进度只走窄通道（playbackPosition/lyricLineIndex），
+    // 不再 notifyListeners 全树重建；列表滚动不再被播放进度拍打断。
+    narrowProgressNotify: true,
   );
   late final LiteSettingsController _settings = LiteSettingsController(
     port: _port,

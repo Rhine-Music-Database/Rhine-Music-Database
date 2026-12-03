@@ -1024,6 +1024,81 @@ class BasicViewState {
     return (positionMs / durationMs).clamp(0.0, 1.0).toDouble();
   }
 
+  /// 除播放进度三字段（[positionMs]/[durationMs]/[lyricIndex]）之外全等。
+  ///
+  /// 这是「进度窄通知」的判定：播放 tick 每 100ms 只推这三个值，其余字段全等
+  /// 时 BasicController 不必 notifyListeners()（Lite 装配开启窄通知后）。
+  /// 列表字段按**引用**比较——发布态的列表都来自 controller 侧的缓存投影，
+  /// 内容变化必然伴随新实例；内容没变时引用不变，O(1) 完成。
+  bool sameVisualAs(BasicViewState other) {
+    bool listEqual(List<Object?> a, List<Object?> b) {
+      if (identical(a, b)) {
+        return true;
+      }
+      if (a.length != b.length) {
+        return false;
+      }
+      for (int index = 0; index < a.length; index++) {
+        if (a[index] != b[index]) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    return phase == other.phase &&
+        loading == other.loading &&
+        error == other.error &&
+        status == other.status &&
+        query == other.query &&
+        identical(songs, other.songs) &&
+        identical(albums, other.albums) &&
+        identical(album, other.album) &&
+        identical(directory, other.directory) &&
+        identical(song, other.song) &&
+        playing == other.playing &&
+        buffering == other.buffering &&
+        playbackError == other.playbackError &&
+        identical(lyrics, other.lyrics) &&
+        lyricsPreviewId == other.lyricsPreviewId &&
+        dark == other.dark &&
+        identical(queue, other.queue) &&
+        queueIndex == other.queueIndex &&
+        queueMode == other.queueMode &&
+        searchKind == other.searchKind &&
+        searchGroup == other.searchGroup &&
+        searchGroupKey == other.searchGroupKey &&
+        searchRemote == other.searchRemote &&
+        identical(searchRows, other.searchRows) &&
+        searchTotal == other.searchTotal &&
+        searchStatus == other.searchStatus &&
+        identical(searchGroups, other.searchGroups) &&
+        lyricStatus == other.lyricStatus &&
+        lyricsOffsetMs == other.lyricsOffsetMs &&
+        lyricsGlobalOffsetMs == other.lyricsGlobalOffsetMs &&
+        lyricMessage == other.lyricMessage &&
+        playerStatus == other.playerStatus &&
+        catalogLoaded == other.catalogLoaded &&
+        identical(selection, other.selection) &&
+        identical(playingTrack, other.playingTrack) &&
+        listPosition == other.listPosition &&
+        songWiki == other.songWiki &&
+        songWikiLoading == other.songWikiLoading &&
+        selectedLane == other.selectedLane &&
+        localCollectionsAvailable == other.localCollectionsAvailable &&
+        localUnresolvedLikedIds == other.localUnresolvedLikedIds &&
+        identical(localPlaylists, other.localPlaylists) &&
+        identical(serverPlaylists, other.serverPlaylists) &&
+        identical(serverCollectedPlaylists, other.serverCollectedPlaylists) &&
+        identical(serverAlbums, other.serverAlbums) &&
+        identical(laneColumns, other.laneColumns) &&
+        identical(laneItems, other.laneItems) &&
+        listEqual(laneOffsets, other.laneOffsets) &&
+        laneIndexReady == other.laneIndexReady &&
+        laneItemsGeneration == other.laneItemsGeneration &&
+        selectedLaneIndex == other.selectedLaneIndex;
+  }
+
   BasicViewState copyWith({
     BasicPhase? phase,
     bool? loading,
@@ -1431,9 +1506,7 @@ List<BasicListItem> basicLibraryItems(BasicViewState state) {
     return <BasicListItem>[
       for (var index = 0; index < albums.length; index++)
         BasicListItem(
-          title: albums[index].name.isEmpty
-              ? '未命名专辑'
-              : albums[index].name,
+          title: albums[index].name.isEmpty ? '未命名专辑' : albums[index].name,
           kind: 'album',
           index: index,
           id: albums[index].id,
@@ -1489,7 +1562,11 @@ List<BasicListItem> basicLibraryItems(BasicViewState state) {
     // 不会走到这里。
     if (state.searchRemote) {
       return <BasicListItem>[
-        for (var index = 0; index < state.serverCollectedPlaylists.length; index++)
+        for (
+          var index = 0;
+          index < state.serverCollectedPlaylists.length;
+          index++
+        )
           BasicListItem(
             title: state.serverCollectedPlaylists[index].title.isEmpty
                 ? '未命名歌单'

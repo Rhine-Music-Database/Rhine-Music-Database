@@ -70,7 +70,7 @@ class _LiteMvPageState extends State<LiteMvPage> {
             track: track,
             title: widget.song.title,
             status: mvState.status,
-            targetPositionMs: widget.mv.videoPositionMs,
+            targetPositionMs: () => widget.mv.videoPositionMs,
             offsetMs: widget.mv.offset,
             playing: widget.controller.state.playing,
             onClose: widget.onClose,
@@ -200,7 +200,10 @@ class _LiteMvVideo extends StatefulWidget {
   final ProviderMvTrack track;
   final String title;
   final String status;
-  final double targetPositionMs;
+
+  /// 取**当前**对齐目标的活值：窄通知开启后播放 tick 不再触发重建，
+  /// 500ms 对齐计时器必须在回调时读实时值，而不是 build 时捕获的快照。
+  final double Function() targetPositionMs;
   final int offsetMs;
   final bool playing;
   final VoidCallback onClose;
@@ -288,7 +291,7 @@ class _LiteMvVideoState extends State<_LiteMvVideo> {
     final VideoPlayerController? player = _player;
     if (player == null || !player.value.isInitialized) return;
     final Duration target = Duration(
-      milliseconds: (widget.targetPositionMs + widget.offsetMs).round().clamp(
+      milliseconds: (widget.targetPositionMs() + widget.offsetMs).round().clamp(
         0,
         1 << 31,
       ),

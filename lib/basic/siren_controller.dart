@@ -119,6 +119,7 @@ class BasicController extends ChangeNotifier
     BasicArtCache? artCache,
     PreferencePort? preferences,
     this._indexPool,
+    this.narrowProgressNotify = false,
   }) : _preferencesPort = preferences,
        _repository = repository ?? SirenRepository(),
        _ownsRepository = repository == null,
@@ -500,6 +501,30 @@ class BasicController extends ChangeNotifier
 
   /// 界面唯一可读的状态快照。
   BasicViewState get state => _state;
+
+  /// 播放进度的**窄通知开关**（Lite 装配打开；Qt HUD 路径保持旧行为）。
+  ///
+  /// 打开后，播放 tick 里**只有** position/duration/歌词行变化的拍点不再
+  /// notifyListeners()——全树重建改为只发生在真实状态变化上。进度条、歌词
+  /// 高亮等 10Hz 消费方改订阅 [playbackPosition] / [lyricLineIndex]；
+  /// [state] 快照本身仍然逐拍更新，任何按需读取都拿到新值。
+  ///
+  /// 关闭（默认）时行为与旧版完全一致：每次 _publish 都 notifyListeners()。
+  final bool narrowProgressNotify;
+
+  /// 播放进度的窄通道：`(positionMs, durationMs)`。
+  ///
+  /// 无论开关与否，每次 [_publish] 都与快照同步（ValueNotifier 值相等时静默，
+  /// 不产生额外重建）；这是进度条/详情页拖动条的唯一 10Hz 数据源。
+  final ValueNotifier<({double positionMs, double durationMs})>
+  playbackPosition = ValueNotifier<({double positionMs, double durationMs})>(
+    const (positionMs: 0, durationMs: 0),
+  );
+
+  /// 歌词活动行的窄通道（-1 = 没有活动行）。
+  ///
+  /// 行不变时 ValueNotifier 相等短路，歌词列表不会每拍重建。
+  final ValueNotifier<int> lyricLineIndex = ValueNotifier<int>(-1);
 
   /// 启动：加载真实曲库并开始 0.1s 轮询（Qt 的 poll 等价物）。
   Future<void> boot() async {
@@ -3934,6 +3959,8 @@ class BasicController extends ChangeNotifier
     if (indexPool != null) {
       unawaited(indexPool.close());
     }
+    playbackPosition.dispose();
+    lyricLineIndex.dispose();
     super.dispose();
   }
 
@@ -4679,12 +4706,7 @@ class BasicController extends ChangeNotifier
           selected >= 0 && selected < snapshot.lanes.length
           ? snapshot.lanes[selected]
           : null;
-      return (
-        items: <List<BasicListItem>>[
-          for (final BasicLaneIndex lane in snapshot.lanes) lane.items,
-        ],
-        index: index,
-      );
+      return (items: _pooledLaneItems(snapshot), index: index);
     }
     // pending 只是「几何兜底」：旧列行表原样借用，**不**再为选中列现造一份
     // `BasicLaneIndex(items: pending[selected])`。那份构造会整列复制并全量扫
@@ -4707,15 +4729,43 @@ class BasicController extends ChangeNotifier
   List<List<BasicListItem>> _pendingLaneTable() {
     final BasicLibraryIndexSnapshot? snapshot = _laneSnapshot;
     if (snapshot != null) {
-      return <List<BasicListItem>>[
-        for (final BasicLaneIndex lane in snapshot.lanes) lane.items,
-      ];
+      return _pooledLaneItems(snapshot);
     }
-    return List<List<BasicListItem>>.unmodifiable(
-      List<List<BasicListItem>>.filled(
-        _laneColumns.length,
-        const <BasicListItem>[],
-      ),
+    return _emptyLaneTable(_laneColumns.length);
+  }
+
+  /// 池路径五列**外层列表**的稳定缓存（键 = 快照实例）。
+  ///
+  /// `_publish` 逐拍调用投影；同一份快照每次重建外层列表会让发布态之间的
+  /// 引用比较恒为「变了」——进度窄通知失效，还平付 5 元素复制成本。行列表
+  /// 本身（`lane.items`）已随快照冻结，外层列表与快照同生命周期即可。
+  List<List<BasicListItem>>? _pooledLaneItemsCache;
+  BasicLibraryIndexSnapshot? _pooledLaneItemsCacheSnapshot;
+
+  List<List<BasicListItem>> _pooledLaneItems(
+    BasicLibraryIndexSnapshot snapshot,
+  ) {
+    if (identical(snapshot, _pooledLaneItemsCacheSnapshot)) {
+      return _pooledLaneItemsCache!;
+    }
+    _pooledLaneItemsCacheSnapshot = snapshot;
+    return _pooledLaneItemsCache = <List<BasicListItem>>[
+      for (final BasicLaneIndex lane in snapshot.lanes) lane.items,
+    ];
+  }
+
+  /// 首份快照尚未落地时的固定 N 列空表（内容只随列数变化，同样缓存）。
+  List<List<BasicListItem>>? _emptyLaneTableCache;
+  int _emptyLaneTableCacheColumns = -1;
+
+  List<List<BasicListItem>> _emptyLaneTable(int columns) {
+    if (_emptyLaneTableCacheColumns == columns &&
+        _emptyLaneTableCache != null) {
+      return _emptyLaneTableCache!;
+    }
+    _emptyLaneTableCacheColumns = columns;
+    return _emptyLaneTableCache = List<List<BasicListItem>>.unmodifiable(
+      List<List<BasicListItem>>.filled(columns, const <BasicListItem>[]),
     );
   }
 
@@ -5171,19 +5221,36 @@ class BasicController extends ChangeNotifier
   /// 旧实现 _syncSongFromPlayer 用播放身份**覆盖**选中，导致“浏览时被播放器回退”
   /// 和“没播也在假装播放”。Qt 的 archive 选中（MusicLibrary.current）与播放
   /// （MusicPlayer::current）本来就是两个值，播放器换曲不改选中。
+  ///
+  /// 返回实例在「同一曲目、且曲库没有更新解析结果」期间保持**同一引用**：
+  /// `_songById` 未命中时每次新建 SirenSong 会让发布态之间的引用比较恒为
+  /// 「变了」（窄通知会把每个进度拍都误判成真实变化），这里按 id 记一份缓存。
   SirenSong? _playingTrackOf() {
     final Map<String, Object?> current = _player.current;
     final String id = _text(current['id']);
     if (id.isEmpty) {
       return null;
     }
-    return _songById[id] ?? _songFromTrack(current);
+    final SirenSong? resolved = _songById[id];
+    if (resolved != null) {
+      _playingTrackCache = resolved;
+      return resolved;
+    }
+    if (_playingTrackCache?.id == id) {
+      return _playingTrackCache;
+    }
+    _playingTrackCache = _songFromTrack(current);
+    return _playingTrackCache;
   }
+
+  /// [_playingTrackOf] 的实例缓存（曲库解析命中时会被刷新为曲库实例）。
+  SirenSong? _playingTrackCache;
 
   void _publish() {
     if (_disposed) {
       return;
     }
+    final BasicViewState previous = _state;
     final Map<String, Object?> playerState = _player.state;
     final LyricsController? lyrics = _lyrics;
     // 预览态 = 面板上挂着某首**未播放**曲目的歌词；播放曲目自己的歌词走 _lyricDoc。
@@ -5197,7 +5264,7 @@ class BasicController extends ChangeNotifier
     final bool laneIndexReady = pool == null || laneReady;
     final ({List<List<BasicListItem>> items, BasicLaneIndex? index}) lanes =
         _publishedLaneProjection(ready: laneReady);
-    _state = BasicViewState(
+    final BasicViewState next = BasicViewState(
       phase: _phase,
       loading: _loading,
       error: _error,
@@ -5271,6 +5338,22 @@ class BasicController extends ChangeNotifier
       localUnresolvedLikedIds: _localUnresolvedLikedIds,
       localPlaylists: _localPlaylists,
     );
+    _state = next;
+    // 窄通道与快照逐拍同步（值相等时 ValueNotifier 自身静默，不产生额外重建）。
+    playbackPosition.value = (
+      positionMs: next.positionMs,
+      durationMs: next.durationMs,
+    );
+    lyricLineIndex.value = next.lyricIndex;
+    // [perf] 进度窄通知：播放 tick 每 100ms 只推 position/duration/歌词行三个值。
+    // 其余字段全等时（previous.sameVisualAs(next)）不惊动全树——监听者的
+    // setState/重建风暴是滚动掉帧的主因；进度消费方走上面两个 ValueNotifier，
+    // 通知栏位置仍由 _syncMediaSession 的节流按需上报。
+    // 开关关闭（Qt HUD 路径/旧测试）保持逐拍 notifyListeners() 的旧行为。
+    if (narrowProgressNotify && previous.sameVisualAs(next)) {
+      _syncMediaSession();
+      return;
+    }
     notifyListeners();
     _syncMediaSession();
   }

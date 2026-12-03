@@ -131,25 +131,35 @@ class LiteSongPage extends StatelessWidget {
               title: '歌词',
               caption: 'LYRICS',
             ),
-            for (final (int index, BasicLyricLine line) in state.lyrics.indexed)
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 5,
-                ),
-                child: Text(
-                  line.translation.isEmpty
-                      ? line.text
-                      : '${line.text}\n${line.translation}',
-                  style: index == state.lyricIndex
-                      ? TextStyle(
-                          color: LitePalette.amber,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        )
-                      : TextStyle(color: palette.ink, fontSize: 12),
-                ),
+            // [perf] 高亮行只听窄通道（lyricLineIndex）：活动行切换时只重建
+            // 这一段歌词列，不再随播放 tick 重建整个详情页。
+            ValueListenableBuilder<int>(
+              valueListenable: controller.lyricLineIndex,
+              builder: (context, activeLine, _) => Column(
+                children: [
+                  for (final (int index, BasicLyricLine line)
+                      in state.lyrics.indexed)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 5,
+                      ),
+                      child: Text(
+                        line.translation.isEmpty
+                            ? line.text
+                            : '${line.text}\n${line.translation}',
+                        style: index == activeLine
+                            ? TextStyle(
+                                color: LitePalette.amber,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              )
+                            : TextStyle(color: palette.ink, fontSize: 12),
+                      ),
+                    ),
+                ],
               ),
+            ),
           ] else if (showLyrics && state.lyricMessage.isNotEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -180,39 +190,57 @@ class _SeekControlState extends State<_SeekControl> {
   @override
   Widget build(BuildContext context) {
     final BasicViewState state = widget.state;
-    final bool canSeek = state.durationMs > 0 && !state.buffering;
-    return Column(
-      children: [
-        SliderTheme(
-          data: SliderTheme.of(context).copyWith(
-            activeTrackColor: LitePalette.amber,
-            inactiveTrackColor: LitePalette.of(context).line,
-            thumbColor: LitePalette.of(context).ink,
-            overlayShape: SliderComponentShape.noOverlay,
-          ),
-          child: Slider(
-            value: canSeek ? _drag ?? state.progressFraction : 0,
-            onChanged: canSeek
-                ? (value) => setState(() => _drag = value)
-                : null,
-            onChangeEnd: canSeek
-                ? (value) {
-                    setState(() => _drag = null);
-                    widget.controller.seekToFraction(value);
-                  }
-                : null,
-            semanticFormatterCallback: (value) =>
-                _timeLabel(value * state.durationMs),
-          ),
-        ),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    final bool buffering = state.buffering;
+    // [perf] 进度只听窄通道（playbackPosition）：播放 tick 不再重建整个详情页，
+    // 拖动条自己每 100ms 刷新一次。窄通道尚未同步过时回退发布态（测试假控制器）。
+    return ValueListenableBuilder<({double positionMs, double durationMs})>(
+      valueListenable: widget.controller.playbackPosition,
+      builder: (context, progress, _) {
+        final bool fresh = progress.durationMs > 0;
+        final double durationMs = fresh
+            ? progress.durationMs
+            : state.durationMs;
+        final double positionMs = fresh
+            ? progress.positionMs
+            : state.positionMs;
+        final bool canSeek = durationMs > 0 && !buffering;
+        final double fraction = durationMs > 0
+            ? (positionMs / durationMs).clamp(0.0, 1.0)
+            : 0.0;
+        return Column(
           children: [
-            Text(_timeLabel(state.positionMs)),
-            Text(_timeLabel(state.durationMs)),
+            SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                activeTrackColor: LitePalette.amber,
+                inactiveTrackColor: LitePalette.of(context).line,
+                thumbColor: LitePalette.of(context).ink,
+                overlayShape: SliderComponentShape.noOverlay,
+              ),
+              child: Slider(
+                value: canSeek ? _drag ?? fraction : 0,
+                onChanged: canSeek
+                    ? (value) => setState(() => _drag = value)
+                    : null,
+                onChangeEnd: canSeek
+                    ? (value) {
+                        setState(() => _drag = null);
+                        widget.controller.seekToFraction(value);
+                      }
+                    : null,
+                semanticFormatterCallback: (value) =>
+                    _timeLabel(value * durationMs),
+              ),
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(_timeLabel(positionMs)),
+                Text(_timeLabel(durationMs)),
+              ],
+            ),
           ],
-        ),
-      ],
+        );
+      },
     );
   }
 

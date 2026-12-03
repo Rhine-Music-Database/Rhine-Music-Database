@@ -48,7 +48,7 @@ class _Audio implements BasicAudioPort {
 }
 
 class _Controller extends BasicController {
-  _Controller() : super(audio: _Audio());
+  _Controller() : super(audio: _Audio(), narrowProgressNotify: true);
 
   BasicViewState snapshot = const BasicViewState();
   int toggles = 0;
@@ -59,6 +59,11 @@ class _Controller extends BasicController {
 
   void update(BasicViewState value) {
     snapshot = value;
+    // 与真实 _publish 相同：进度窄通道与快照同步（进度线只听窄通道）。
+    playbackPosition.value = (
+      positionMs: value.positionMs,
+      durationMs: value.durationMs,
+    );
     notifyListeners();
   }
 

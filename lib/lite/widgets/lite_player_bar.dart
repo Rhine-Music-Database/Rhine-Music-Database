@@ -44,14 +44,28 @@ class LitePlayerBar extends StatelessWidget {
               children: [
                 // [frost] 进度线独立成层：播放 ticker 每 100ms 改一次 value，
                 // 不加边界的话每次都把磨砂面板的层划伤，BackdropFilter 跟着重糊。
+                // [perf] 进度线只听窄通道（playbackPosition），不再随外层
+                // ListenableBuilder 每 100ms 重建整条 bar。
                 RepaintBoundary(
-                  child: LinearProgressIndicator(
-                    value: state.progressFraction,
-                    minHeight: 2,
-                    color: LitePalette.amber,
-                    backgroundColor: palette.line.withValues(alpha: .5),
-                    semanticsLabel: '播放进度',
-                  ),
+                  child:
+                      ValueListenableBuilder<
+                        ({double positionMs, double durationMs})
+                      >(
+                        valueListenable: controller.playbackPosition,
+                        builder: (context, progress, _) {
+                          final double fraction = progress.durationMs > 0
+                              ? (progress.positionMs / progress.durationMs)
+                                    .clamp(0.0, 1.0)
+                              : 0;
+                          return LinearProgressIndicator(
+                            value: fraction,
+                            minHeight: 2,
+                            color: LitePalette.amber,
+                            backgroundColor: palette.line.withValues(alpha: .5),
+                            semanticsLabel: '播放进度',
+                          );
+                        },
+                      ),
                 ),
                 SizedBox(
                   height: litePlayerBarInset - 2,
