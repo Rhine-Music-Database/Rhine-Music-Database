@@ -26,18 +26,18 @@ Future<void> runRhineApp(Widget root) async {
       systemNavigationBarContrastEnforced: false,
     ),
   );
-  // await SentryFlutter.init(
-  //   (options) {
-  //     options.dsn = 'https://074bb658e7e30c96a433f6fe3f7fd3aa@o4512468751089664.ingest.us.sentry.io/4512510084644864';
-  //     // Set tracesSampleRate to 1.0 to capture 100% of transactions for tracing.
-  //     // We recommend adjusting this value in production.
-  //     options.tracesSampleRate = 1.0;
-  //   },
-  //   appRunner: () => runApp(
-  //     SentryWidget(
-  //       child: ClarityWidget(app: root, clarityConfig: config),
-  //     ),
-  //   ),
-  // );
+  await SentryFlutter.init(
+    (options) {
+      options.dsn = 'https://074bb658e7e30c96a433f6fe3f7fd3aa@o4512468751089664.ingest.us.sentry.io/4512510084644864';
+      // Set tracesSampleRate to 1.0 to capture 100% of transactions for tracing.
+      // We recommend adjusting this value in production.
+      options.tracesSampleRate = 1.0;
+    },
+    appRunner: () => runApp(
+      SentryWidget(
+        child: ClarityWidget(app: root, clarityConfig: config),
+      ),
+    ),
+  );
   // await Sentry.captureException(Exception('This is a sample exception.'));
 }
