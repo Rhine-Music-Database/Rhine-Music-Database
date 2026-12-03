@@ -8,6 +8,7 @@ import '../app/lite_theme.dart';
 import '../debug/lite_perf.dart';
 import 'lite_controls.dart';
 import 'lite_frosted.dart';
+import 'lite_infinity_loader.dart';
 import 'lite_media_row.dart';
 
 // [player] 对应 Full `portrait_layout.dart` 的播放条。
@@ -126,14 +127,19 @@ class LitePlayerBar extends StatelessWidget {
                           ),
                         ),
                       ),
-                      _PlayerBarAction(
-                        tooltip: state.playing ? '暂停' : '播放',
-                        glyph: state.playing ? LiteGlyph.pause : LiteGlyph.play,
-                        onTap: state.buffering || track == null
-                            ? null
-                            : controller.togglePlay,
-                        primary: true,
-                      ),
+                      // 加载/未知状态：主键位显示 ∞ 加载标识（与下拉刷新同款，
+                      // progress 为 null 直接进循环动画），不可点。
+                      if (state.buffering || track == null)
+                        const _PlayerBarLoader()
+                      else
+                        _PlayerBarAction(
+                          tooltip: state.playing ? '暂停' : '播放',
+                          glyph: state.playing
+                              ? LiteGlyph.pause
+                              : LiteGlyph.play,
+                          onTap: controller.togglePlay,
+                          primary: true,
+                        ),
                       _PlayerBarAction(
                         tooltip: '下一首',
                         glyph: LiteGlyph.next,
@@ -155,6 +161,35 @@ class LitePlayerBar extends StatelessWidget {
       );
     },
   );
+}
+
+/// 主键位的加载态：与下拉刷新同款 ∞ 加载标识，progress 为 null——
+/// 组件出生即进循环动画（起点停顿 → 加速 → 巡航 → 减速），无拖动跟手段。
+class _PlayerBarLoader extends StatelessWidget {
+  const _PlayerBarLoader();
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: '加载中',
+      child: Container(
+        width: 43,
+        height: 43,
+        margin: const EdgeInsetsDirectional.only(start: 5),
+        alignment: Alignment.center,
+        // [perf] 加载标识逐帧重绘：独立 RepaintBoundary 隔离，避免把
+        // 磨砂面板的 BackdropFilter 层每帧拖着重画。
+        child: RepaintBoundary(
+          child: LiteInfinityLoader(
+            // 与下拉刷新头（width 65 / 默认线宽 6）同比例缩到 43 槽位。
+            width: 43,
+            strokeWidth: 4,
+            color: LitePalette.of(context).ink,
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _PlayerBarAction extends StatelessWidget {
@@ -182,12 +217,6 @@ class _PlayerBarAction extends StatelessWidget {
           width: 43,
           height: 43,
           margin: const EdgeInsetsDirectional.only(start: 5),
-          decoration: primary
-              ? BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(color: palette.ink, width: 1),
-                )
-              : null,
           alignment: Alignment.center,
           child: LiteIcon(
             glyph,
