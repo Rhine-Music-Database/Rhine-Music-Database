@@ -1124,7 +1124,8 @@ class LitePullToRefreshState extends State<LitePullToRefresh>
                       child: Opacity(
                         opacity: (height / _snapHeight).clamp(0.0, 1.0),
                         child: LiteInfinityLoader(
-                          width: 56,
+                          //  基于 56 调整
+                          width: 65,
                           color: LitePalette.of(context).ink,
                           // 拖动中缺口位置跟手（0..1）；刷新中交给循环动画。
                           progress: _refreshing
