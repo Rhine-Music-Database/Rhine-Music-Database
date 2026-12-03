@@ -7,6 +7,7 @@ import '../../basic/siren_controller.dart';
 import '../app/lite_theme.dart';
 import '../debug/lite_perf.dart';
 import 'lite_controls.dart';
+import 'lite_frosted.dart';
 import 'lite_media_row.dart';
 
 // [player] 对应 Full `portrait_layout.dart` 的播放条。
@@ -31,106 +32,111 @@ class LitePlayerBar extends StatelessWidget {
       if (state.queue.isEmpty) return const SizedBox.shrink();
       final SirenSong? track = state.playingTrack;
       final LitePalette palette = LitePalette.of(context);
+      // [frost] 条子浮在页面内容之上（见 lite_shell），所以这层磨砂下面是
+      // 真的列表像素：滚动时行会从条子后面糊过去。
       return Material(
-        color: palette.paper,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            LinearProgressIndicator(
-              value: state.progressFraction,
-              minHeight: 2,
-              color: LitePalette.amber,
-              backgroundColor: palette.line,
-              semanticsLabel: '播放进度',
-            ),
-            RepaintBoundary(
-              child: Container(
-                decoration: BoxDecoration(
-                  border: Border(
-                    top: BorderSide(color: palette.line, width: .7),
+        type: MaterialType.transparency,
+        child: RepaintBoundary(
+          child: LiteFrostedPanel(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // [frost] 进度线独立成层：播放 ticker 每 100ms 改一次 value，
+                // 不加边界的话每次都把磨砂面板的层划伤，BackdropFilter 跟着重糊。
+                RepaintBoundary(
+                  child: LinearProgressIndicator(
+                    value: state.progressFraction,
+                    minHeight: 2,
+                    color: LitePalette.amber,
+                    backgroundColor: palette.line.withValues(alpha: .5),
+                    semanticsLabel: '播放进度',
                   ),
                 ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: InkWell(
-                        onTap: track == null ? null : () => onTrack(track),
-                        child: Padding(
-                          padding: const EdgeInsetsDirectional.fromSTEB(
-                            20,
-                            7,
-                            8,
-                            7,
-                          ),
-                          child: Row(
-                            children: [
-                              LiteCover(
-                                cover: track?.cover ?? '',
-                                artCache: controller.artCache,
-                                glyph: LiteGlyph.music,
-                                dimension: 38,
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      track?.title ?? '当前没有播放曲目',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: palette.ink,
-                                        fontSize: 13,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    if (track != null &&
-                                        track.artist.isNotEmpty) ...[
-                                      const SizedBox(height: 2),
+                SizedBox(
+                  height: litePlayerBarInset - 2,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: InkWell(
+                          onTap: track == null ? null : () => onTrack(track),
+                          child: Padding(
+                            padding: const EdgeInsetsDirectional.fromSTEB(
+                              20,
+                              7,
+                              8,
+                              7,
+                            ),
+                            child: Row(
+                              children: [
+                                LiteCover(
+                                  cover: track?.cover ?? '',
+                                  artCache: controller.artCache,
+                                  glyph: LiteGlyph.music,
+                                  dimension: 38,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
                                       Text(
-                                        track.artist,
+                                        track?.title ?? '当前没有播放曲目',
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(
-                                          color: palette.muted,
-                                          fontSize: 9,
+                                          color: palette.ink,
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
                                         ),
                                       ),
+                                      if (track != null &&
+                                          track.artist.isNotEmpty) ...[
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          track.artist,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: palette.muted,
+                                            fontSize: 9,
+                                          ),
+                                        ),
+                                      ],
                                     ],
-                                  ],
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                    _PlayerBarAction(
-                      tooltip: state.playing ? '暂停' : '播放',
-                      glyph: state.playing ? LiteGlyph.pause : LiteGlyph.play,
-                      onTap: state.buffering || track == null
-                          ? null
-                          : controller.togglePlay,
-                      primary: true,
-                    ),
-                    _PlayerBarAction(
-                      tooltip: '下一首',
-                      glyph: LiteGlyph.next,
-                      onTap: controller.next,
-                    ),
-                    _PlayerBarAction(
-                      tooltip: '播放队列',
-                      glyph: LiteGlyph.queue,
-                      onTap: onQueue,
-                    ),
-                    const SizedBox(width: 12),
-                  ],
+                      _PlayerBarAction(
+                        tooltip: state.playing ? '暂停' : '播放',
+                        glyph: state.playing ? LiteGlyph.pause : LiteGlyph.play,
+                        onTap: state.buffering || track == null
+                            ? null
+                            : controller.togglePlay,
+                        primary: true,
+                      ),
+                      _PlayerBarAction(
+                        tooltip: '下一首',
+                        glyph: LiteGlyph.next,
+                        onTap: controller.next,
+                      ),
+                      _PlayerBarAction(
+                        tooltip: '播放队列',
+                        glyph: LiteGlyph.queue,
+                        onTap: onQueue,
+                      ),
+                      const SizedBox(width: 12),
+                    ],
+                  ),
                 ),
-              ),
+              ],
             ),
-          ],
+          ),
         ),
       );
     },

@@ -11,6 +11,7 @@ import '../../provider/provider_descriptor.dart';
 import '../app/lite_theme.dart';
 import '../debug/lite_perf.dart';
 import '../widgets/lite_controls.dart';
+import '../widgets/lite_frosted.dart';
 import '../widgets/lite_media_row.dart';
 
 class LiteLibraryTab {
@@ -473,6 +474,8 @@ class _LibraryListState extends State<_LibraryList> {
               ),
             ),
           ),
+          // [frost] 播放条浮在列表上，底部要让出它的高度。
+          const SizedBox(height: litePlayerBarInset),
         ],
       );
     }
@@ -562,7 +565,10 @@ class _LibraryListState extends State<_LibraryList> {
               ),
             ),
           ),
-        const SliverToBoxAdapter(child: SizedBox(height: 20)),
+        // [frost] 末行要能滚到磨砂播放条之上，不留死区也不被压住。
+        const SliverToBoxAdapter(
+          child: SizedBox(height: 20 + litePlayerBarInset),
+        ),
       ],
     );
   }

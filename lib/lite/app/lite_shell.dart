@@ -216,12 +216,20 @@ class _LiteShellState extends State<LiteShell> {
                             color: palette.paper,
                             child: detail,
                           ),
+                        // [frost] 播放条浮在内容之上：磨砂的模糊要有"底下的像素"
+                        // 才成立，所以它不能再当 Column 的兄弟节点占位。
+                        if (!keyboardVisible && widget.playerBar != null)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            child: widget.playerBar!,
+                          ),
                       ],
                     ),
                   ),
                 ),
-                if (!keyboardVisible) ...[
-                  if (widget.playerBar != null) widget.playerBar!,
+                if (!keyboardVisible)
                   _BottomNavigation(
                     current: navigation.group,
                     onSelect: (LiteTab tab) {
@@ -232,7 +240,6 @@ class _LiteShellState extends State<LiteShell> {
                       navigation.selectTab(tab);
                     },
                   ),
-                ],
               ],
             ),
           ),

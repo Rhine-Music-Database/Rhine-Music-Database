@@ -11,6 +11,7 @@ import '../../provider/provider_descriptor.dart';
 import '../app/lite_theme.dart';
 import '../debug/lite_perf.dart';
 import '../widgets/lite_controls.dart';
+import '../widgets/lite_frosted.dart';
 import '../widgets/lite_media_row.dart';
 
 const Map<String, String> _kinds = <String, String>{
@@ -617,6 +618,8 @@ class _LiteSearchResultPageState extends State<_LiteSearchResultPage> {
               ),
             ),
           ),
+        // [frost] 末行要能滚到磨砂播放条之上。
+        const SliverToBoxAdapter(child: SizedBox(height: litePlayerBarInset)),
       ],
     );
   }

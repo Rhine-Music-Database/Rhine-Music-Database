@@ -5,6 +5,7 @@ import 'package:rhine_music_database/lite/app/lite_shell.dart';
 import 'package:rhine_music_database/lite/app/lite_theme.dart';
 import 'package:rhine_music_database/lite/navigation/lite_navigation.dart';
 import 'package:rhine_music_database/lite/widgets/lite_controls.dart';
+import 'package:rhine_music_database/lite/widgets/lite_frosted.dart';
 import 'package:rhine_music_database/lite/widgets/lite_media_row.dart';
 
 const _content = ValueKey<String>('page-content');
@@ -73,10 +74,13 @@ void main() {
     navigation.openDetail(const SizedBox.expand(key: _content));
     await tester.pumpAndSettle();
     final player = find.byKey(_bar);
-    expect(
-      tester.getBottomLeft(find.byKey(_content)).dy,
-      tester.getTopLeft(player).dy,
-    );
+    // [frost] 播放条是盖在内容上的磨砂层：详情页和条子共用同一条底边，
+    // 条子的上沿压在详情页里（各页自己留 `litePlayerBarInset` 的底部空白）。
+    final Rect detail = tester.getRect(find.byKey(_content));
+    final Rect barRect = tester.getRect(player);
+    expect(barRect.bottom, detail.bottom);
+    expect(barRect.height, litePlayerBarInset);
+    expect(barRect.top, detail.bottom - litePlayerBarInset);
     expect(
       tester.getBottomLeft(player).dy,
       lessThan(tester.getTopLeft(find.text('设置')).dy),
@@ -193,11 +197,7 @@ void main() {
         home: LiteShell(
           navigation: navigation,
           pages: <LitePage>[
-            LitePage(
-              'archive',
-              LiteTab.archive,
-              (_) => const Text('档案'),
-            ),
+            LitePage('archive', LiteTab.archive, (_) => const Text('档案')),
             LitePage(
               'search',
               LiteTab.search,
@@ -229,7 +229,7 @@ Widget _app(LiteNavigation navigation) => MaterialApp(
   scrollBehavior: const LiteScrollBehavior(),
   home: LiteShell(
     navigation: navigation,
-    playerBar: const SizedBox(height: 52, key: _bar),
+    playerBar: const SizedBox(height: litePlayerBarInset, key: _bar),
     pages: [
       LitePage('archive', LiteTab.archive, (_) => const Text('档案列表')),
       LitePage(

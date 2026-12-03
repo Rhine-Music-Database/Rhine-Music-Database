@@ -12,6 +12,7 @@ import '../app/lite_theme.dart';
 import '../debug/lite_perf.dart';
 import '../navigation/lite_navigation.dart';
 import '../widgets/lite_controls.dart';
+import '../widgets/lite_frosted.dart';
 import '../widgets/lite_media_row.dart';
 
 // [mapper] Full 对应 `basic_discover_mapper.dart` / `portrait_discover_page.dart`。
@@ -328,8 +329,7 @@ class _DiscoveryHistory extends StatefulWidget {
 class _DiscoveryHistoryState extends State<_DiscoveryHistory> {
   final ScrollController _scroll = ScrollController();
 
-  void scrollToTop() =>
-      liteScrollToTop(_scroll, target: 'discover:history');
+  void scrollToTop() => liteScrollToTop(_scroll, target: 'discover:history');
 
   @override
   void dispose() {
@@ -354,6 +354,8 @@ class _DiscoveryHistoryState extends State<_DiscoveryHistory> {
       key: PageStorageKey<String>(widget.storageKey),
       controller: _scroll,
       physics: const AlwaysScrollableScrollPhysics(parent: LiteScrollPhysics()),
+      // [frost] 末行要能滚到磨砂播放条之上。
+      padding: const EdgeInsets.only(bottom: litePlayerBarInset),
       itemCount: widget.history.length,
       itemBuilder: (context, index) {
         final SirenSong song = widget.history[index];
@@ -600,6 +602,8 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
             physics: const AlwaysScrollableScrollPhysics(
               parent: LiteScrollPhysics(),
             ),
+            // [frost] 末行要能滚到磨砂播放条之上。
+            padding: const EdgeInsets.only(bottom: litePlayerBarInset),
             itemCount: _items.length + (showFooter ? 1 : 0),
             itemBuilder: (context, index) {
               if (index == _items.length) {

@@ -1,0 +1,109 @@
+// [file] lite_frosted.dart - 区块索引: [inset] [panel]
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+
+import '../app/lite_theme.dart';
+
+/// [inset] 播放条浮在页面之上时占的高度。
+///
+/// 磨砂要有东西可模糊，条子就必须盖在列表上；所以各页滚动内容底部都要留出
+/// 这段空白，否则滚到最底下时最后一行会永久压在条子下面点不到。
+const double litePlayerBarInset = 54;
+
+/// [panel] 亚克力面板：背景模糊 + 很淡的着色 + 一道受光的顶边。
+///
+/// 只靠"半透明 + 模糊"两件事撑起来，不加噪点：
+///  1. 模糊由 [BackdropFilter] 采样**下面已经画过的东西**，所以调用方必须把它
+///     叠在内容之上。sigma 取大一些（内容被糊成色块，而不是"能看清单个字"）；
+///  2. 着色是上淡下浓的 `paper` 渐变——只为了把文字从背后的色块里托出来，
+///     所以透明度压得很低，滚动时能明显看到内容从下面经过；
+///  3. 顶边两像素：一条 `line` 细线 + 一条更亮的受光边，这是"玻璃板有厚度"
+///     的关键，纯半透明会显得像贴纸。
+class LiteFrostedPanel extends StatelessWidget {
+  const LiteFrostedPanel({
+    required this.child,
+    this.blur = 26,
+    this.tintTop = .3,
+    this.tintBottom = .52,
+    super.key,
+  });
+
+  final Widget child;
+  final double blur;
+  final double tintTop;
+  final double tintBottom;
+
+  /// 亚克力的"饱和度补偿"：模糊会把背后的颜色糊成灰，稍微提一点饱和再把
+  /// 颜色交给面板，透出来的色块才不会是脏灰。
+  static const double _saturation = 1.18;
+
+  static ui.ImageFilter _filter(double blur) => ui.ImageFilter.compose(
+    outer: ui.ColorFilter.matrix(_saturationMatrix(_saturation)),
+    inner: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+  );
+
+  static List<double> _saturationMatrix(double s) {
+    const double lr = .213;
+    const double lg = .715;
+    const double lb = .072;
+    final double inv = 1 - s;
+    return <double>[
+      lr * inv + s, lg * inv, lb * inv, 0, 0, //
+      lr * inv, lg * inv + s, lb * inv, 0, 0, //
+      lr * inv, lg * inv, lb * inv + s, 0, 0, //
+      0, 0, 0, 1, 0, //
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final LitePalette palette = LitePalette.of(context);
+    final bool dark = Theme.brightnessOf(context) == Brightness.dark;
+    // 着色用的不是 `paper` 本身：同一块纸上再叠一层 paper，颜色不变、只剩模糊，
+    // 面板看起来就和背景齐平了。掺一点白（暗色掺黑）才有一块"玻璃板"的亮度差。
+    final Color tint = Color.alphaBlend(
+      (dark ? Colors.black : Colors.white).withValues(alpha: dark ? .3 : .55),
+      palette.paper,
+    );
+    return ClipRect(
+      child: BackdropFilter(
+        filter: _filter(blur),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: <Color>[
+                tint.withValues(alpha: tintTop),
+                tint.withValues(alpha: tintBottom),
+              ],
+            ),
+            border: Border(
+              top: BorderSide(
+                color: palette.line.withValues(alpha: .8),
+                width: .7,
+              ),
+            ),
+          ),
+          child: Stack(
+            children: <Widget>[
+              // 受光边：玻璃板的上沿吃光，一像素就够。它在淡着色之外单独把
+              // "这是一块板"交代清楚，所以着色可以压得很透。
+              Positioned(
+                left: 0,
+                right: 0,
+                top: .7,
+                child: Container(
+                  height: 1,
+                  color: Colors.white.withValues(alpha: dark ? .12 : .55),
+                ),
+              ),
+              child,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

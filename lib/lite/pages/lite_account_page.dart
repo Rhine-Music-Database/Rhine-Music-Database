@@ -9,6 +9,7 @@ import '../../provider/provider_descriptor.dart';
 import '../../provider/provider_gateway.dart';
 import '../app/lite_theme.dart';
 import '../widgets/lite_controls.dart';
+import '../widgets/lite_frosted.dart';
 import '../widgets/lite_image_fade.dart';
 
 // [account] 对应 Full 登录页；共享账号状态机与会话。
@@ -99,7 +100,8 @@ class _LiteAccountPageState extends State<LiteAccountPage> {
       key: const PageStorageKey<String>('lite-account'),
       controller: _scroll,
       physics: const AlwaysScrollableScrollPhysics(parent: LiteScrollPhysics()),
-      padding: EdgeInsets.zero,
+      // [frost] 末行要能滚到磨砂播放条之上。
+      padding: const EdgeInsets.only(bottom: litePlayerBarInset),
       children: <Widget>[
         const LitePageHeading(
           title: '我的',

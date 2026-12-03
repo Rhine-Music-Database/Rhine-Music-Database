@@ -52,7 +52,7 @@ void main() {
     (tester) async {
       final fixture = await _mount(tester);
       final field = find.byKey(const ValueKey<String>('lite-search-input'));
-      expect(find.text('输入歌曲、歌手、专辑或歌单名称'), findsOneWidget);
+      expect(find.text('搜索歌曲、歌手、专辑或歌单'), findsOneWidget);
       await tester.enterText(field, '  北极星  ');
       expect(fixture.gateway.requests, isEmpty);
       await tester.testTextInput.receiveAction(TextInputAction.search);
@@ -256,7 +256,7 @@ void main() {
     expect(fixture.gateway.requests, hasLength(4));
     expect(fixture.controller.state.query, isEmpty);
     expect(fixture.controller.state.searchRows, isEmpty);
-    expect(find.text('输入歌曲、歌手、专辑或歌单名称'), findsOneWidget);
+    expect(find.text('搜索歌曲、歌手、专辑或歌单'), findsOneWidget);
     expect(find.text('清空后迟到'), findsNothing);
     expect(fixture.opened, isEmpty);
   });

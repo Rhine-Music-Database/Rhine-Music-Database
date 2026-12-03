@@ -9,6 +9,7 @@ import '../../plugin/plugin_models.dart';
 import '../app/lite_theme.dart';
 import '../debug/lite_perf.dart';
 import '../widgets/lite_controls.dart';
+import '../widgets/lite_frosted.dart';
 
 // [plugins] 对应 Full 插件页；共享同一 PluginManager 状态。
 class LitePluginsPage extends StatefulWidget {
@@ -65,7 +66,8 @@ class _LitePluginsPageState extends State<LitePluginsPage> {
           physics: const LiteScrollPhysics(
             parent: AlwaysScrollableScrollPhysics(),
           ),
-          padding: EdgeInsets.zero,
+          // [frost] 末行要能滚到磨砂播放条之上。
+          padding: const EdgeInsets.only(bottom: litePlayerBarInset),
           children: <Widget>[
             const LitePageHeading(
               title: '插件管理',
@@ -235,7 +237,8 @@ class _LitePluginDetailPageState extends State<LitePluginDetailPage> {
           physics: const AlwaysScrollableScrollPhysics(
             parent: LiteScrollPhysics(),
           ),
-          padding: EdgeInsets.zero,
+          // [frost] 末行要能滚到磨砂播放条之上。
+          padding: const EdgeInsets.only(bottom: litePlayerBarInset),
           children: <Widget>[
             LitePageHeading(title: title, index: 'PL', caption: 'PLUGIN / $id'),
             if (installed == null && market == null)

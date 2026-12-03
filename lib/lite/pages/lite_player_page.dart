@@ -5,6 +5,7 @@ import '../../basic/basic_models.dart';
 import '../../basic/siren_controller.dart';
 import '../app/lite_theme.dart';
 import '../widgets/lite_controls.dart';
+import '../widgets/lite_frosted.dart';
 import '../widgets/lite_media_row.dart';
 
 // [detail] 对应 Full 竖屏歌曲详情与歌词页。
@@ -33,7 +34,8 @@ class LiteSongPage extends StatelessWidget {
         physics: const AlwaysScrollableScrollPhysics(
           parent: LiteScrollPhysics(),
         ),
-        padding: EdgeInsets.zero,
+        // [frost] 详情页也在磨砂播放条之下，歌词要能滚出来。
+        padding: const EdgeInsets.only(bottom: litePlayerBarInset),
         children: [
           LitePageHeading(
             title: '曲目详情',
@@ -308,6 +310,8 @@ class _LiteQueuePageState extends State<LiteQueuePage> {
                     physics: const AlwaysScrollableScrollPhysics(
                       parent: LiteScrollPhysics(),
                     ),
+                    // [frost] 末行要能滚到磨砂播放条之上。
+                    padding: const EdgeInsets.only(bottom: litePlayerBarInset),
                     itemCount: state.queue.length,
                     itemBuilder: (context, index) {
                       final SirenSong track = state.queue[index];

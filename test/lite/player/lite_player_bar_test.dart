@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rhine_music_database/basic/basic_models.dart';
 import 'package:rhine_music_database/basic/platform_playback.dart';
 import 'package:rhine_music_database/basic/siren_controller.dart';
+import 'package:rhine_music_database/lite/widgets/lite_frosted.dart';
 import 'package:rhine_music_database/lite/widgets/lite_player_bar.dart';
 
 const SirenSong _song = SirenSong(
@@ -103,7 +104,10 @@ void main() {
     await tester.pump();
     expect(find.text('当前没有播放曲目'), findsOneWidget);
     expect(find.text(_song.title), findsNothing);
-    expect(tester.getSize(bar).height, greaterThan(0));
+    // 条子浮在页面内容上，各页留白用的就是 `litePlayerBarInset`：
+    // 高度必须严格等于它，否则最后一行的安全余量会失准。
+    expect(tester.getSize(bar).height, litePlayerBarInset);
+    expect(find.byType(LiteFrostedPanel), findsOneWidget);
     await tester.tap(find.byTooltip('播放队列'));
     expect(openedQueue, 1);
     expect(openedTrack, isNull);

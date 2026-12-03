@@ -10,6 +10,7 @@ import '../../provider/provider_descriptor.dart';
 import '../app/lite_theme.dart';
 import '../debug/lite_perf.dart';
 import '../widgets/lite_controls.dart';
+import '../widgets/lite_frosted.dart';
 import '../widgets/lite_mode_setting.dart';
 
 // [settings] 读写共享 settings port；不导入 Full HUD。
@@ -185,7 +186,8 @@ class LiteSettingsPage extends StatelessWidget {
         physics: const AlwaysScrollableScrollPhysics(
           parent: LiteScrollPhysics(),
         ),
-        padding: EdgeInsets.zero,
+        // [frost] 末行要能滚到磨砂播放条之上。
+        padding: const EdgeInsets.only(bottom: litePlayerBarInset),
         children: <Widget>[
           const LitePageHeading(
             title: '设置',
