@@ -481,11 +481,43 @@ class _LiteAppState extends State<LiteApp> {
         child: LiteSongPage(
           controller: _controller,
           song: song,
-          onOpenMv: _mvSupported ? () => _openMv(song) : null,
+          onOpenMv: _mvSupported ? _openMv : null,
         ),
       ),
     );
     unawaited(_controller.autoplayDetailIfEnabled(song));
+  }
+
+  /// 播放条点进来的曲目详情：**跟随当前播放曲目**——切歌/上下曲时页面整体
+  /// 换曲（封面/标题/歌词/进度全跟）。点条目进来的（[_openSong]）保持固定曲。
+  /// 歌词百科的下拉刷新也读活值：刷新抓的是此刻正在播的曲。
+  void _openFollowingSong(SirenSong initial) {
+    if (kDebugMode) {
+      LitePerfMonitor.event('open_song_follow', <String, Object?>{
+        'id': initial.id,
+      });
+    }
+    _navigation.openDetail(
+      LitePullToRefresh(
+        name: 'song:follow',
+        onRefresh: () async {
+          final SirenSong? current = _controller.state.playingTrack;
+          if (current == null) return;
+          await _controller.openSongWiki(
+            trackId: current.id,
+            title: current.title,
+            artist: current.artist,
+            cover: current.cover,
+          );
+        },
+        child: LiteSongPage(
+          controller: _controller,
+          song: initial,
+          followPlaying: true,
+          onOpenMv: _mvSupported ? _openMv : null,
+        ),
+      ),
+    );
   }
 
   void _openMv(SirenSong song) {
@@ -802,22 +834,8 @@ class _LiteAppState extends State<LiteApp> {
       playerBarVisible: _playerBarVisible,
       playerBar: LitePlayerBar(
         controller: _controller,
-        onTrack: (song) => _navigation.openDetail(
-          LitePullToRefresh(
-            name: 'song:${song.id}',
-            onRefresh: () => _controller.openSongWiki(
-              trackId: song.id,
-              title: song.title,
-              artist: song.artist,
-              cover: song.cover,
-            ),
-            child: LiteSongPage(
-              controller: _controller,
-              song: song,
-              onOpenMv: _mvSupported ? () => _openMv(song) : null,
-            ),
-          ),
-        ),
+        // [follow] 播放条进来的详情跟随当前播放曲目；点条目进来的保持固定曲。
+        onTrack: _openFollowingSong,
         onQueue: () => _navigation.openDetail(
           LitePullToRefresh(
             name: 'queue',

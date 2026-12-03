@@ -14,18 +14,34 @@ class LiteSongPage extends StatelessWidget {
     super.key,
     required this.controller,
     required this.song,
+    this.followPlaying = false,
     this.onOpenMv,
   });
 
   final BasicController controller;
+
+  /// 打开时传入的曲目：固定模式下就是显示的曲；跟随模式下是
+  /// playingTrack 为空（未播/已停）时的回退显示。
   final SirenSong song;
-  final VoidCallback? onOpenMv;
+
+  /// true = 播放条点进来的详情：跟随当前播放曲目（切歌时页面整体换曲）；
+  /// false = 点条目进来的详情：固定显示打开时的那首（原逻辑）。
+  final bool followPlaying;
+
+  /// 打开关联 MV；回调携带**页面当前显示**的那首曲（跟随模式下是正在播的）。
+  final ValueChanged<SirenSong>? onOpenMv;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
     builder: (context, child) {
       final BasicViewState state = controller.state;
+      // [follow] 播放条进来的详情跟随 playingTrack——控制器重建即整体换曲；
+      // 点条目进来的固定显示打开时的那首。playingTrack 为空时回退到
+      // 打开时的曲，此时页面按「非当前曲」渲染（中央键变回播放）。
+      final SirenSong song = followPlaying
+          ? (state.playingTrack ?? this.song)
+          : this.song;
       final bool isCurrent = state.playingTrack?.id == song.id;
       final bool showLyrics = isCurrent && state.lyricsPreviewId.isEmpty;
       final LitePalette palette = LitePalette.of(context);
@@ -103,7 +119,10 @@ class LiteSongPage extends StatelessWidget {
                   },
                 ),
               if (onOpenMv != null)
-                _RoundAction(glyph: LiteGlyph.play, onTap: onOpenMv),
+                _RoundAction(
+                  glyph: LiteGlyph.play,
+                  onTap: () => onOpenMv!(song),
+                ),
             ],
           ),
           if (onOpenMv != null)
@@ -112,7 +131,7 @@ class LiteSongPage extends StatelessWidget {
               child: LiteTerminalButton(
                 label: '关联 MV',
                 icon: LiteGlyph.play,
-                onPressed: onOpenMv,
+                onPressed: () => onOpenMv!(song),
               ),
             ),
           if (isCurrent) _SeekControl(controller: controller, state: state),
