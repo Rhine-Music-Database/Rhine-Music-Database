@@ -436,6 +436,14 @@ class _LiteAppState extends State<LiteApp> {
     _installProvider(service, reset: true);
   }
 
+  // [row] 点歌曲行直接起播；详情页改由行尾“更多”菜单进入。
+  void _playSong(SirenSong song) {
+    if (kDebugMode) {
+      LitePerfMonitor.event('play_song', <String, Object?>{'id': song.id});
+    }
+    unawaited(_controller.openSong(song));
+  }
+
   void _openSong(SirenSong song) {
     if (kDebugMode) {
       LitePerfMonitor.event('open_song', <String, Object?>{'id': song.id});
@@ -491,7 +499,7 @@ class _LiteAppState extends State<LiteApp> {
     final String kind = '${row['kind'] ?? 'song'}';
     if (kind == 'song' || kind == 'track') {
       if (_controller.resolveResultSong(row) case final SirenSong song) {
-        _openSong(song);
+        _playSong(song);
       }
       return;
     }
@@ -519,7 +527,7 @@ class _LiteAppState extends State<LiteApp> {
         child: _LiteDirectoryPage(
           title: title,
           data: data,
-          onSong: _openSong,
+          onSong: _playSong,
           artCache: _controller.artCache,
         ),
       ),
@@ -673,6 +681,7 @@ class _LiteAppState extends State<LiteApp> {
             controller: _controller,
             tabs: libraryTabs,
             onOpenItem: _openLibraryItem,
+            onOpenDetails: _openSong,
             onNextGroup: () => _navigation.selectTab(LiteTab.search),
             descriptor: descriptor,
             artCache: _controller.artCache,
@@ -722,7 +731,7 @@ class _LiteAppState extends State<LiteApp> {
           gateway: descriptor == null ? null : service?.gateway,
           loggedIn: _accountId.isNotEmpty,
           history: _controller.playHistory,
-          onOpenHistory: _openSong,
+          onOpenHistory: _playSong,
           onOpenResult: _openResult,
           resetGeneration: _discoverResetGeneration,
           onPreviousGroup: () => _navigation.selectTab(LiteTab.search),

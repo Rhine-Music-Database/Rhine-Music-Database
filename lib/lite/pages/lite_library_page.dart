@@ -27,6 +27,7 @@ class LiteLibraryPage extends StatefulWidget {
     required this.tabs,
     required this.onOpenItem,
     required this.searchResults,
+    this.onOpenDetails,
     this.descriptor,
     this.artCache,
     this.onPreviousGroup,
@@ -37,7 +38,10 @@ class LiteLibraryPage extends StatefulWidget {
 
   final BasicController controller;
   final List<LiteLibraryTab> tabs;
+
+  // 点行即播；歌曲的详情页改由行尾“更多”菜单进入。
   final ValueChanged<BasicListItem> onOpenItem;
+  final ValueChanged<SirenSong>? onOpenDetails;
   final Widget searchResults;
   final ProviderDescriptor? descriptor;
   final BasicArtCache? artCache;
@@ -299,6 +303,7 @@ class _LiteLibraryPageState extends State<LiteLibraryPage> {
                           descriptor: widget.descriptor,
                           artCache: widget.artCache,
                           onOpen: widget.onOpenItem,
+                          onOpenDetails: widget.onOpenDetails,
                         );
                       },
                     ),
@@ -358,6 +363,7 @@ class _LibraryList extends StatefulWidget {
     required this.descriptor,
     required this.artCache,
     required this.onOpen,
+    this.onOpenDetails,
   });
 
   final BasicController controller;
@@ -367,6 +373,7 @@ class _LibraryList extends StatefulWidget {
   final ProviderDescriptor? descriptor;
   final BasicArtCache? artCache;
   final ValueChanged<BasicListItem> onOpen;
+  final ValueChanged<SirenSong>? onOpenDetails;
 
   @override
   State<_LibraryList> createState() => _LibraryListState();
@@ -584,7 +591,8 @@ class _LibraryListState extends State<_LibraryList> {
 
   Future<void> _more(BuildContext context, BasicListItem item) async {
     final List<LiteDialogAction<String>> actions = <LiteDialogAction<String>>[
-      if (item.kind == 'song') const LiteDialogAction<String>('播放', 'play'),
+      if (item.kind == 'song' && widget.onOpenDetails != null)
+        const LiteDialogAction<String>('查看详情', 'detail'),
       if (item.kind == 'song')
         LiteDialogAction<String>(
           widget.controller.isLiked(item.id) ? '取消红心' : '设为红心',
@@ -612,10 +620,10 @@ class _LibraryListState extends State<_LibraryList> {
       actions: actions,
     );
     if (!context.mounted || action == null || action == 'cancel') return;
-    if (action == 'play') {
+    if (action == 'detail') {
       if (widget.controller.resolveResultSong(item.toResult())
           case final SirenSong song) {
-        await widget.controller.openSong(song);
+        widget.onOpenDetails?.call(song);
       }
     } else if (action == 'like') {
       final String status = await widget.controller.toggleLiked(item.id);

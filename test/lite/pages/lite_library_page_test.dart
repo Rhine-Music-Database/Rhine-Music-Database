@@ -152,6 +152,56 @@ void main() {
     expect(find.byType(StretchingOverscrollIndicator), findsNothing);
   });
 
+  testWidgets('song rows play on tap and park details in the more menu', (
+    tester,
+  ) async {
+    final _Controller controller = _Controller();
+    final LiteNavigation navigation = LiteNavigation('archive');
+    addTearDown(controller.dispose);
+    addTearDown(navigation.dispose);
+    await tester.binding.setSurfaceSize(const Size(393, 650));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final List<BasicListItem> opened = <BasicListItem>[];
+    final List<SirenSong> details = <SirenSong>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        scrollBehavior: const LiteScrollBehavior(),
+        home: LiteShell(
+          navigation: navigation,
+          pages: <LitePage>[
+            LitePage(
+              'archive',
+              LiteTab.archive,
+              (_) => LiteLibraryPage(
+                controller: controller,
+                tabs: const <LiteLibraryTab>[LiteLibraryTab(1, '喜欢的歌曲')],
+                onOpenItem: opened.add,
+                onOpenDetails: details.add,
+                searchResults: const Center(child: Text('搜索数据')),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('红心单曲'));
+    expect(opened.single.id, 'liked-0');
+    expect(details, isEmpty);
+
+    final Finder more = find.byWidgetPredicate(
+      (Widget widget) => widget is LiteIcon && widget.glyph == LiteGlyph.more,
+    );
+    await tester.tap(more.first);
+    await tester.pumpAndSettle();
+    expect(find.text('查看详情'), findsOneWidget);
+    expect(find.text('播放'), findsNothing);
+    await tester.tap(find.text('查看详情'));
+    await tester.pumpAndSettle();
+    expect(details.single.id, 'liked-0');
+  });
+
   testWidgets('empty library keeps pull-to-refresh available', (tester) async {
     final _EmptyController controller = _EmptyController();
     final LiteNavigation navigation = LiteNavigation('archive');
@@ -226,6 +276,15 @@ class _Controller extends BasicController {
       ),
     ],
   );
+
+  @override
+  SirenSong? resolveResultSong(Map<String, Object?> row) {
+    final String id = '${row['id'] ?? ''}';
+    for (final SirenSong song in state.songs) {
+      if (song.id == id) return song;
+    }
+    return null;
+  }
 
   @override
   List<SirenSong> get likedSongs => [
