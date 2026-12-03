@@ -42,6 +42,7 @@ import '../pages/lite_settings_page.dart';
 import '../player/lite_mv_player.dart';
 import '../widgets/lite_controls.dart';
 import '../widgets/lite_display_scale.dart';
+import '../widgets/lite_frosted.dart';
 import '../widgets/lite_media_row.dart';
 import '../widgets/lite_player_bar.dart';
 import 'lite_shell.dart';
@@ -120,9 +121,18 @@ class _LiteAppState extends State<LiteApp> {
       ..maximumSizeBytes = 64 << 20;
     if (kDebugMode) LitePerfMonitor.install();
     _controller.addListener(_themeChanged);
+    _controller.addListener(_barVisibleChanged);
     _settings.addListener(_settingsChanged);
     _plugins.addListener(_pluginsChanged);
     unawaited(_start());
+  }
+
+  /// 播放条是否真的占着高度（队列非空）；底部导航跟它连成一面时用。
+  final ValueNotifier<bool> _playerBarVisible = ValueNotifier<bool>(false);
+
+  void _barVisibleChanged() {
+    final bool visible = _controller.state.queue.isNotEmpty;
+    if (_playerBarVisible.value != visible) _playerBarVisible.value = visible;
   }
 
   void _themeChanged() {
@@ -626,6 +636,7 @@ class _LiteAppState extends State<LiteApp> {
     _mv?.close();
     _mvState.dispose();
     _controller.removeListener(_themeChanged);
+    _controller.removeListener(_barVisibleChanged);
     _controller.dispose();
     _settings.removeListener(_settingsChanged);
     _settings.dispose();
@@ -785,6 +796,7 @@ class _LiteAppState extends State<LiteApp> {
           revision: (descriptor, _login, _login?.state, _restoring),
         ),
       ],
+      playerBarVisible: _playerBarVisible,
       playerBar: LitePlayerBar(
         controller: _controller,
         onTrack: (song) => _navigation.openDetail(
@@ -866,7 +878,10 @@ class _LiteDirectoryPage extends StatelessWidget {
     valueListenable: data,
     builder: (context, state, child) => ListView(
       physics: const AlwaysScrollableScrollPhysics(parent: LiteScrollPhysics()),
-      padding: EdgeInsets.zero,
+      padding: const EdgeInsets.only(
+        top: liteTopBarInset,
+        bottom: liteBottomOverlayInset,
+      ),
       children: <Widget>[
         LitePageHeading(
           title: title,

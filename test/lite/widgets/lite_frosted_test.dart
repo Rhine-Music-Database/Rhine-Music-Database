@@ -85,5 +85,40 @@ void main() {
     // 播放条浮在内容上，`litePlayerBarInset` 就是各页底部要留出的空白：
     // 它一旦和条子的真实高度脱钩，最后一行就会被永久压住。
     expect(litePlayerBarInset, 54);
+    // 底部浮层总高 = 导航 + 播放条；播放条贴在 43px 的导航顶上，交界无缝。
+    expect(liteBottomNavInset, 43);
+    expect(liteBottomOverlayInset, liteBottomNavInset + litePlayerBarInset);
+    // 品牌顶栏高度决定各页顶部留白，和 _Brand 的 SizedBox 必须一致。
+    expect(liteTopBarInset, 64);
+  });
+
+  testWidgets('topEdge off drops the border and lit edge for seamless joints', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      _host(
+        Align(
+          alignment: Alignment.bottomCenter,
+          child: LiteFrostedPanel(
+            topEdge: false,
+            child: SizedBox(height: liteBottomNavInset, child: Text('nav')),
+          ),
+        ),
+      ),
+    );
+
+    final BoxDecoration decoration =
+        tester
+                .widget<DecoratedBox>(
+                  find.descendant(
+                    of: find.byType(LiteFrostedPanel),
+                    matching: find.byType(DecoratedBox),
+                  ),
+                )
+                .decoration
+            as BoxDecoration;
+    // 与播放条连成一面时不画顶边，交界只剩着色的延续。
+    expect(decoration.border, isNull);
+    expect(find.text('nav'), findsOneWidget);
   });
 }

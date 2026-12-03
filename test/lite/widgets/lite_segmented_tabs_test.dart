@@ -93,6 +93,48 @@ void main() {
     await tester.pumpAndSettle();
     expect(state.position.pixels, 0);
   });
+
+  testWidgets('translucent cells drop fills and keep the selected amber', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: LitePalette.light.theme(Brightness.light),
+        home: Scaffold(
+          body: LiteSegmentedTabs(
+            items: const <LiteTabItem>[
+              LiteTabItem('甲', 'a'),
+              LiteTabItem('乙', 'b'),
+            ],
+            selected: 'a',
+            onSelected: (_) {},
+            translucent: true,
+          ),
+        ),
+      ),
+    );
+
+    // [frost] 亚克力模式：底色交给 LiteFrostedPanel，格子只留分隔线与选中下划线。
+    for (final Container container in tester.widgetList<Container>(
+      find.descendant(
+        of: find.byType(LiteSegmentedTabs),
+        matching: find.byType(Container),
+      ),
+    )) {
+      final BoxDecoration decoration = container.decoration! as BoxDecoration;
+      expect(decoration.color, Colors.transparent);
+    }
+    final Container selected = tester.firstWidget<Container>(
+      find.descendant(
+        of: find.byType(LiteSegmentedTabs),
+        matching: find.byType(Container),
+      ),
+    );
+    expect(
+      (selected.decoration! as BoxDecoration).border!.bottom.color,
+      LitePalette.amber,
+    );
+  });
 }
 
 class _Controller extends BasicController {

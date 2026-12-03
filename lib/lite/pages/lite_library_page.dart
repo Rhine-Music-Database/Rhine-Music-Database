@@ -250,19 +250,25 @@ class _LiteLibraryPageState extends State<LiteLibraryPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
+        // [frost] 让出品牌顶栏的高度；顶栏磨砂浮在页面之上。
+        SizedBox(height: liteTopBarInset),
         LitePageHeading(
           title: title,
           index: (_laneIndex(_selectedLane) + 1).toString().padLeft(2, '0'),
           caption: 'ARCHIVE / ${widget.descriptor?.label ?? 'LIBRARY'}',
         ),
-        LiteSegmentedTabs(
-          items: <LiteTabItem>[
-            for (final LiteLibraryTab tab in widget.tabs)
-              LiteTabItem(_displayLaneLabel(tab.lane, tab.label), tab.lane),
-          ],
-          selected: _selectedLane,
-          onSelected: (Object value) => _selectTab(value as int),
-          onDoubleTap: (Object value) => _scrollToTop(value as int),
+        // [frost] 选项卡排用和底部导航同一套亚克力材料。
+        LiteFrostedPanel(
+          child: LiteSegmentedTabs(
+            items: <LiteTabItem>[
+              for (final LiteLibraryTab tab in widget.tabs)
+                LiteTabItem(_displayLaneLabel(tab.lane, tab.label), tab.lane),
+            ],
+            selected: _selectedLane,
+            onSelected: (Object value) => _selectTab(value as int),
+            onDoubleTap: (Object value) => _scrollToTop(value as int),
+            translucent: true,
+          ),
         ),
         Expanded(
           child: LiteEdgeSwipeBridge(
@@ -475,7 +481,7 @@ class _LibraryListState extends State<_LibraryList> {
             ),
           ),
           // [frost] 播放条浮在列表上，底部要让出它的高度。
-          const SizedBox(height: litePlayerBarInset),
+          const SizedBox(height: liteBottomOverlayInset),
         ],
       );
     }
@@ -567,7 +573,7 @@ class _LibraryListState extends State<_LibraryList> {
           ),
         // [frost] 末行要能滚到磨砂播放条之上，不留死区也不被压住。
         const SliverToBoxAdapter(
-          child: SizedBox(height: 20 + litePlayerBarInset),
+          child: SizedBox(height: 20 + liteBottomOverlayInset),
         ),
       ],
     );

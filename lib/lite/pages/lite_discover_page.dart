@@ -239,6 +239,8 @@ class _LiteDiscoverPageState extends State<LiteDiscoverPage> {
     );
     return Column(
       children: <Widget>[
+        // [frost] 让出品牌顶栏的高度。
+        SizedBox(height: liteTopBarInset),
         ValueListenableBuilder<String>(
           valueListenable: _selected,
           builder: (BuildContext context, String selected, Widget? child) =>
@@ -246,16 +248,23 @@ class _LiteDiscoverPageState extends State<LiteDiscoverPage> {
                 behavior: HitTestBehavior.opaque,
                 onHorizontalDragStart: (_) {},
                 onHorizontalDragUpdate: (_) {},
-                child: LiteSegmentedTabs(
-                  key: const ValueKey<String>('lite-discover-tabs'),
-                  items: <LiteTabItem>[
-                    for (final MapEntry<String, String> entry
-                        in widget.tabs.entries)
-                      LiteTabItem(entry.value, entry.key),
-                  ],
-                  selected: selected,
-                  onSelected: (Object value) => _select(value as String),
-                  onDoubleTap: (Object value) => _scrollToTop(value as String),
+                child: LiteFrostedPanel(
+                  // [frost] 选项卡排紧贴品牌顶栏下沿：不画顶边，从品牌板的分隔线
+                  // 直接延续着色，交界处没有缝。
+                  topEdge: false,
+                  child: LiteSegmentedTabs(
+                    key: const ValueKey<String>('lite-discover-tabs'),
+                    items: <LiteTabItem>[
+                      for (final MapEntry<String, String> entry
+                          in widget.tabs.entries)
+                        LiteTabItem(entry.value, entry.key),
+                    ],
+                    selected: selected,
+                    onSelected: (Object value) => _select(value as String),
+                    onDoubleTap: (Object value) =>
+                        _scrollToTop(value as String),
+                    translucent: true,
+                  ),
                 ),
               ),
         ),
@@ -355,7 +364,7 @@ class _DiscoveryHistoryState extends State<_DiscoveryHistory> {
       controller: _scroll,
       physics: const AlwaysScrollableScrollPhysics(parent: LiteScrollPhysics()),
       // [frost] 末行要能滚到磨砂播放条之上。
-      padding: const EdgeInsets.only(bottom: litePlayerBarInset),
+      padding: const EdgeInsets.only(bottom: liteBottomOverlayInset),
       itemCount: widget.history.length,
       itemBuilder: (context, index) {
         final SirenSong song = widget.history[index];
@@ -603,7 +612,7 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
               parent: LiteScrollPhysics(),
             ),
             // [frost] 末行要能滚到磨砂播放条之上。
-            padding: const EdgeInsets.only(bottom: litePlayerBarInset),
+            padding: const EdgeInsets.only(bottom: liteBottomOverlayInset),
             itemCount: _items.length + (showFooter ? 1 : 0),
             itemBuilder: (context, index) {
               if (index == _items.length) {

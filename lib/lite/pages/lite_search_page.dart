@@ -120,6 +120,8 @@ class _LiteSearchPageState extends State<LiteSearchPage>
     super.build(context);
     return Column(
       children: <Widget>[
+        // [frost] 让出品牌顶栏的高度。
+        SizedBox(height: liteTopBarInset),
         const LitePageHeading(
           title: '音乐检索',
           index: '02',
@@ -373,30 +375,42 @@ class _LiteSearchResultsState extends State<LiteSearchResults> {
     ],
   );
 
-  Widget _filters(BasicViewState state) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: <Widget>[
-      LiteSegmentedTabs(
-        items: <LiteTabItem>[
-          for (final MapEntry<String, String> kind in _kinds.entries)
-            LiteTabItem(kind.value, kind.key),
-        ],
-        selected: state.searchKind,
-        onSelected: _selectKind,
-        onDoubleTap: (Object value) => _scrollToTop(value as String),
-      ),
-      if (state.searchKind == 'song' && !state.searchRemote)
+  // [frost] 分类/分组两排选项卡共用同一块亚克力板，交界不画受光边。
+  Widget _filters(BasicViewState state) => LiteFrostedPanel(
+    topEdge: false,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
         LiteSegmentedTabs(
           items: <LiteTabItem>[
-            for (final MapEntry<String, String> group in _groups.entries)
-              LiteTabItem(group.value, group.key),
+            for (final MapEntry<String, String> kind in _kinds.entries)
+              LiteTabItem(kind.value, kind.key),
           ],
-          selected: state.searchGroup,
-          onSelected: (Object value) =>
-              widget.controller.setSearchGroup(value as String),
-          onDoubleTap: (Object value) => _scrollToTop(_kindOrder[_kindIndex]),
+          selected: state.searchKind,
+          onSelected: _selectKind,
+          onDoubleTap: (Object value) => _scrollToTop(value as String),
+          translucent: true,
         ),
-    ],
+        if (state.searchKind == 'song' && !state.searchRemote) ...<Widget>[
+          Divider(
+            height: .7,
+            thickness: .7,
+            color: LitePalette.of(context).line,
+          ),
+          LiteSegmentedTabs(
+            items: <LiteTabItem>[
+              for (final MapEntry<String, String> group in _groups.entries)
+                LiteTabItem(group.value, group.key),
+            ],
+            selected: state.searchGroup,
+            onSelected: (Object value) =>
+                widget.controller.setSearchGroup(value as String),
+            onDoubleTap: (Object value) => _scrollToTop(_kindOrder[_kindIndex]),
+            translucent: true,
+          ),
+        ],
+      ],
+    ),
   );
 }
 
@@ -619,7 +633,9 @@ class _LiteSearchResultPageState extends State<_LiteSearchResultPage> {
             ),
           ),
         // [frost] 末行要能滚到磨砂播放条之上。
-        const SliverToBoxAdapter(child: SizedBox(height: litePlayerBarInset)),
+        const SliverToBoxAdapter(
+          child: SizedBox(height: liteBottomOverlayInset),
+        ),
       ],
     );
   }

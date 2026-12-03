@@ -75,12 +75,16 @@ void main() {
     await tester.pumpAndSettle();
     final player = find.byKey(_bar);
     // [frost] 播放条是盖在内容上的磨砂层：详情页和条子共用同一条底边，
-    // 条子的上沿压在详情页里（各页自己留 `litePlayerBarInset` 的底部空白）。
+    // [frost] 播放条与底部导航连成一面：条子底边落在导航顶上（让出导航高度），
+    // 导航补在屏幕底边。详情页铺满整个 body。
     final Rect detail = tester.getRect(find.byKey(_content));
     final Rect barRect = tester.getRect(player);
-    expect(barRect.bottom, detail.bottom);
+    expect(barRect.bottom, detail.bottom - liteBottomNavInset);
     expect(barRect.height, litePlayerBarInset);
-    expect(barRect.top, detail.bottom - litePlayerBarInset);
+    expect(
+      barRect.top,
+      detail.bottom - liteBottomNavInset - litePlayerBarInset,
+    );
     expect(
       tester.getBottomLeft(player).dy,
       lessThan(tester.getTopLeft(find.text('设置')).dy),
@@ -235,8 +239,11 @@ Widget _app(LiteNavigation navigation) => MaterialApp(
       LitePage(
         'search',
         LiteTab.search,
+        // [frost] 品牌顶栏盖在页面之上（顶层 Stack），页面内容必须自己让出
+        // liteTopBarInset，否则 TextField 会被顶栏挡住点不到。
         (_) => const Column(
           children: [
+            SizedBox(height: liteTopBarInset),
             TextField(),
             Expanded(child: SizedBox.expand()),
           ],

@@ -11,6 +11,20 @@ import '../app/lite_theme.dart';
 /// 这段空白，否则滚到最底下时最后一行会永久压在条子下面点不到。
 const double litePlayerBarInset = 54;
 
+/// [inset] 品牌顶栏（RHINE LAB）浮在页面之上时占的高度。
+const double liteTopBarInset = 64;
+
+/// [inset] 底部导航（4 组页面切换）浮在页面之上时占的高度。
+///
+/// 导航格本身 43px；与播放条连成一面时导航没有顶边框，播放条就贴在 43 这个
+/// 高度上，交界处没有缝。单独出现（无播放条）时导航多 0.7px 顶边框。
+const double liteBottomNavInset = 43;
+
+/// [inset] 底部浮层总高度：导航 + 播放条。页面滚动内容的底部留白用它，
+/// 无论队列里有没有歌都按有播放条留——空队列时多留 54px 空白，换来的
+/// 是页面不用感知播放条是否可见。
+const double liteBottomOverlayInset = liteBottomNavInset + litePlayerBarInset;
+
 /// [panel] 亚克力面板：背景模糊 + 很淡的着色 + 一道受光的顶边。
 ///
 /// 只靠"半透明 + 模糊"两件事撑起来，不加噪点：
@@ -26,6 +40,7 @@ class LiteFrostedPanel extends StatelessWidget {
     this.blur = 26,
     this.tintTop = .3,
     this.tintBottom = .52,
+    this.topEdge = true,
     super.key,
   });
 
@@ -33,6 +48,10 @@ class LiteFrostedPanel extends StatelessWidget {
   final double blur;
   final double tintTop;
   final double tintBottom;
+
+  /// 是否画顶边（细线 + 受光边）。当两块板要连成一面（播放条贴在导航上方）
+  /// 时，下面那块关掉顶边，交界处只剩着色的延续，否则交界就是一条缝。
+  final bool topEdge;
 
   /// 亚克力的"饱和度补偿"：模糊会把背后的颜色糊成灰，稍微提一点饱和再把
   /// 颜色交给面板，透出来的色块才不会是脏灰。
@@ -79,26 +98,29 @@ class LiteFrostedPanel extends StatelessWidget {
                 tint.withValues(alpha: tintBottom),
               ],
             ),
-            border: Border(
-              top: BorderSide(
-                color: palette.line.withValues(alpha: .8),
-                width: .7,
-              ),
-            ),
+            border: topEdge
+                ? Border(
+                    top: BorderSide(
+                      color: palette.line.withValues(alpha: .8),
+                      width: .7,
+                    ),
+                  )
+                : null,
           ),
           child: Stack(
             children: <Widget>[
               // 受光边：玻璃板的上沿吃光，一像素就够。它在淡着色之外单独把
               // "这是一块板"交代清楚，所以着色可以压得很透。
-              Positioned(
-                left: 0,
-                right: 0,
-                top: .7,
-                child: Container(
-                  height: 1,
-                  color: Colors.white.withValues(alpha: dark ? .12 : .55),
+              if (topEdge)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  top: .7,
+                  child: Container(
+                    height: 1,
+                    color: Colors.white.withValues(alpha: dark ? .12 : .55),
+                  ),
                 ),
-              ),
               child,
             ],
           ),

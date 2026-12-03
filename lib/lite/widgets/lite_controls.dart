@@ -374,6 +374,7 @@ class LiteSegmentedTabs extends StatelessWidget {
     required this.onSelected,
     this.onDoubleTap,
     this.height = 43,
+    this.translucent = false,
     super.key,
   });
 
@@ -384,6 +385,10 @@ class LiteSegmentedTabs extends StatelessWidget {
   // [tabs] 连点同一选项卡：把该项下的列表送回顶部。
   final ValueChanged<Object>? onDoubleTap;
   final double height;
+
+  /// [frost] 亚克力模式：格子透明、只留分隔线与选中下划线，调用方用
+  /// [LiteFrostedPanel] 做底（和底部导航同一套材料）。
+  final bool translucent;
 
   @override
   Widget build(BuildContext context) {
@@ -402,6 +407,7 @@ class LiteSegmentedTabs extends StatelessWidget {
                     ? null
                     : () => onDoubleTap!(items[index].value),
                 drawLeftBorder: index > 0,
+                translucent: translucent,
               ),
             ),
         ],
@@ -420,15 +426,11 @@ void liteScrollToTop(
   if (!controller.hasClients || controller.position.pixels <= 0) return;
   if (kDebugMode) {
     LitePerfMonitor.count('scroll_to_top');
-    LitePerfMonitor.beginWindow(
-      'scroll_to_top',
-      <String, Object?>{
-        'target': target,
-        'rows': rows,
-        'from': controller.position.pixels.round(),
-      },
-      'lite_row',
-    );
+    LitePerfMonitor.beginWindow('scroll_to_top', <String, Object?>{
+      'target': target,
+      'rows': rows,
+      'from': controller.position.pixels.round(),
+    }, 'lite_row');
   }
   final Future<void> animation = controller.animateTo(
     0,
@@ -449,6 +451,7 @@ class LiteCardTabCell extends StatefulWidget {
     this.onDoubleTap,
     this.drawLeftBorder = false,
     this.horizontalPadding = 12,
+    this.translucent = false,
     super.key,
   });
 
@@ -458,6 +461,9 @@ class LiteCardTabCell extends StatefulWidget {
   final VoidCallback? onDoubleTap;
   final bool drawLeftBorder;
   final double horizontalPadding;
+
+  /// [frost] 亚克力模式：不画格子底色和外框，只留分隔线与选中下划线。
+  final bool translucent;
 
   @override
   State<LiteCardTabCell> createState() => _LiteCardTabCellState();
@@ -486,6 +492,7 @@ class _LiteCardTabCellState extends State<LiteCardTabCell> {
   Widget build(BuildContext context) {
     final LitePalette palette = LitePalette.of(context);
     final bool selected = widget.selected;
+    final bool translucent = widget.translucent;
     return Semantics(
       button: true,
       selected: selected,
@@ -496,17 +503,25 @@ class _LiteCardTabCellState extends State<LiteCardTabCell> {
           alignment: Alignment.center,
           padding: EdgeInsets.symmetric(horizontal: widget.horizontalPadding),
           decoration: BoxDecoration(
-            color: selected ? palette.paper : palette.surface,
+            // [frost] 亚克力模式下底色交给 LiteFrostedPanel，格子只画分隔线。
+            color: translucent
+                ? Colors.transparent
+                : (selected ? palette.paper : palette.surface),
             border: Border(
               left: widget.drawLeftBorder
                   ? BorderSide(color: palette.line, width: .7)
                   : BorderSide.none,
-              top: BorderSide(color: palette.line, width: .7),
-              right: BorderSide(color: palette.line, width: .7),
-              bottom: BorderSide(
-                color: selected ? LitePalette.amber : palette.line,
-                width: selected ? 2 : .7,
-              ),
+              top: translucent
+                  ? BorderSide.none
+                  : BorderSide(color: palette.line, width: .7),
+              right: translucent
+                  ? BorderSide.none
+                  : BorderSide(color: palette.line, width: .7),
+              bottom: selected
+                  ? const BorderSide(color: LitePalette.amber, width: 2)
+                  : (translucent
+                        ? BorderSide.none
+                        : BorderSide(color: palette.line, width: .7)),
             ),
           ),
           child: Text(

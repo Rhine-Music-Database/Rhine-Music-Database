@@ -67,7 +67,10 @@ class _LitePluginsPageState extends State<LitePluginsPage> {
             parent: AlwaysScrollableScrollPhysics(),
           ),
           // [frost] 末行要能滚到磨砂播放条之上。
-          padding: const EdgeInsets.only(bottom: litePlayerBarInset),
+          padding: const EdgeInsets.only(
+            top: liteTopBarInset,
+            bottom: liteBottomOverlayInset,
+          ),
           children: <Widget>[
             const LitePageHeading(
               title: '插件管理',
@@ -238,7 +241,10 @@ class _LitePluginDetailPageState extends State<LitePluginDetailPage> {
             parent: LiteScrollPhysics(),
           ),
           // [frost] 末行要能滚到磨砂播放条之上。
-          padding: const EdgeInsets.only(bottom: litePlayerBarInset),
+          padding: const EdgeInsets.only(
+            top: liteTopBarInset,
+            bottom: liteBottomOverlayInset,
+          ),
           children: <Widget>[
             LitePageHeading(title: title, index: 'PL', caption: 'PLUGIN / $id'),
             if (installed == null && market == null)

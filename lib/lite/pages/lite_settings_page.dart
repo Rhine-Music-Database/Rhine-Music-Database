@@ -187,7 +187,10 @@ class LiteSettingsPage extends StatelessWidget {
           parent: LiteScrollPhysics(),
         ),
         // [frost] 末行要能滚到磨砂播放条之上。
-        padding: const EdgeInsets.only(bottom: litePlayerBarInset),
+        padding: const EdgeInsets.only(
+          top: liteTopBarInset,
+          bottom: liteBottomOverlayInset,
+        ),
         children: <Widget>[
           const LitePageHeading(
             title: '设置',
