@@ -1,11 +1,11 @@
 /// Lite 的无限符号加载动画：Full 初始化页 logo 段的循环版。
 ///
-/// 语义逐字来自 Full 启动动画（lib/basic/basic_startup_view.dart 对
+/// 语义来自 Full 启动动画（lib/basic/basic_startup_view.dart 对
 /// Qt/src/NativeHudBoot.cpp:16-41 与 :172-212 的移植）：闭合的 ∞ 轮廓
-/// （RHINE 的 R 与 H 连成的那条）上开一道断口，断口起点沿
-/// 轨迹匀速循环——boot 里是 frame>=420 段的 `logo.movingCut` 曲线
-/// （420→486 帧跑约 0.75 圈，即一圈约 3.5 秒），这里取同样的节奏。
-/// 断口长度与线宽按 Lite 观感放大（见 [_kCutLength] 与 [LiteInfinityLoader.strokeWidth]）。
+/// （RHINE 的 R 与 H 连成的那条）上开一道断口，断口起点沿轨迹循环。
+/// boot 的 movingCut 是匀速循环（约 3.5s/圈）；Lite 按用户定制改为
+/// 「起点（− 环左上角，见 [_kRestFraction]）停 200ms → 匀加速出发 →
+/// 巡航 → 匀减速回到起点（加/减速速率翻倍，见 [_kRampFraction]）」，拖动阶段缺口跟手：从开始下拉到触发阈值正好行进一圈。
 ///
 /// Lite 装配不引 boot/glyph 那条重依赖链，这一段几何在此自包含复刻；
 /// 轮廓数据与采样口径不得单方面改动（要与 Full 的观感保持一致）。
@@ -37,10 +37,39 @@ const List<List<double>> _kContourPoints = <List<double>>[
 /// 逐曲线 512 次采样（不得改小：弧长参数化影响断口位置的均匀度）。
 const int _kContourSamples = 512;
 
-/// 断口长度（占整条轮廓的比例）。boot 原值 0.0275（frame>=420 段
-/// start = cut + 0.0275）；Lite 下拉刷新圈按用户要求放宽到两倍，
-/// 56px 宽下 2.75% 只有约 4px、被 2px 线宽几乎盖住，观感不出「断开」。
-const double _kCutLength = 0.055;
+/// 断口长度（占整条轮廓的比例）：boot 原值 0.0275（frame>=420 段
+/// start = cut + 0.0275）。曾按当时观感放宽到两倍（0.055），后按用户要求
+/// 减半回原值。
+const double _kCutLength = 0.0275;
+
+/// 缺口起点/停驻点在轮廓上的弧长占比：**− 环（右环）的左上角**——右环
+/// 圆心 (240,71.5) 左上 45° 方向的轮廓点（约 (199.5, 31.0)，位于第 2 段
+/// 贝塞尔 t≈0.83，与对角线方向对齐度 1.0）。数值由逐曲线弧长积分求得
+/// （轮廓总长 771.28）。（曾误定为 + 环左上角 0.5589，按用户指正改到这里。）
+const double _kRestFraction = 0.1736;
+
+/// 每圈在起点（− 环左上角）停顿时长（用户定值）。
+const Duration _kRestPause = Duration(milliseconds: 200);
+
+/// 巡航段端部匀加/减速各占行程的比例（各 1/4）：原 easeInOut 的 S 弯
+/// 加/减速铺满全程，收窄到 1/4 后同样的速度变化在一半时间里完成——
+/// 加/减速速率翻倍（用户定值），巡航段更长更稳。
+const double _kRampFraction = 0.25;
+
+/// 巡航段行程曲线：前 [_kRampFraction] 匀加速 → 中段匀速 → 后
+/// [_kRampFraction] 匀减速（梯形速度曲线，端点速度为零）。
+double _travelEase(double t) {
+  const double ramp = _kRampFraction;
+  const double vmax = 1 / (1 - ramp);
+  if (t <= ramp) {
+    return vmax * t * t / (2 * ramp);
+  }
+  if (t >= 1 - ramp) {
+    final double u = 1 - t;
+    return 1 - vmax * u * u / (2 * ramp);
+  }
+  return vmax * (t - ramp / 2);
+}
 
 /// 一段三次贝塞尔 + 它在整条轮廓上的弧长区间。
 class _ContourPiece {
@@ -196,8 +225,10 @@ const double _kLoaderScaleFrom = 0.55;
 
 /// 无限符号加载动画：整条 ∞ 轮廓上，一道 [_kCutLength] 长的断口沿轨迹循环。
 ///
-/// [progress] 非空时缺口停在给定位置（0..1，下拉跟手反馈用），组件不自己跑
-/// 动画；为 null 时按 [cycle] 循环（默认约 3.5s/圈，对齐 boot 的 movingCut）。
+/// [progress] 非空时缺口停在给定行程（0..1 圈，0 = 起点「− 环左上角」，
+/// 1 = 恰好跑满一圈回到起点；下拉跟手反馈用），组件不自己跑动画；为 null
+/// 时按内部时间轴循环：起点停 [_kRestPause] → 匀加速出发 → 巡航 → 匀减速
+/// 回到起点（一圈巡航时长 = [cycle]，完整周期 = cycle + 停顿）。
 ///
 /// 符号动画（下拉刷新细节）：
 /// - 拖动中整体随拉距放大（[_kLoaderScaleFrom] → 1.0）；左圆 + 直立跟随，
@@ -222,9 +253,10 @@ class LiteInfinityLoader extends StatefulWidget {
   /// 目标线宽（以最终渲染尺寸计；绘制时按缩放折回轮廓坐标系）。
   final double strokeWidth;
 
+  /// 巡航一圈的时长（不含起点停顿；一圈完整周期 = cycle + [_kRestPause]）。
   final Duration cycle;
 
-  /// 外部驱动的缺口位置（0..1）；null = 内部循环。
+  /// 外部驱动的缺口行程（0..1 圈，0 = 起点「正左上角」）；null = 内部循环。
   final double? progress;
 
   @override
@@ -233,9 +265,12 @@ class LiteInfinityLoader extends StatefulWidget {
 
 class _LiteInfinityLoaderState extends State<LiteInfinityLoader>
     with TickerProviderStateMixin {
+  /// 循环时间轴控制器：周期 = 巡航一圈（[LiteInfinityLoader.cycle]）+
+  /// 起点停顿（[_kRestPause]）；[value] 0..1 经 [_loopCut] 映射为
+  /// 「停顿 → 加速 → 巡航 → 减速」的缺口行程。
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: widget.cycle,
+    duration: widget.cycle + _kRestPause,
   );
 
   /// 符号刷新动画（0→1）：+ 逆时针转 90°、− 方块延伸成横杠，一次性。
@@ -264,6 +299,10 @@ class _LiteInfinityLoaderState extends State<LiteInfinityLoader>
     if (!driven && wasDriven) {
       // 松手触发刷新：+ 逆时针 90°、− 方块左右延伸成横杠。
       _glyph.forward(from: 0);
+      // 拖满一圈缺口正好回到起点；循环从停顿段重新开演（停 200ms 再出发）。
+      _controller
+        ..stop()
+        ..value = 0;
     } else if (driven && !wasDriven) {
       // 回到拖动态：符号复位（方块、直立），下次刷新重新演。
       _glyph.value = 0;
@@ -284,6 +323,24 @@ class _LiteInfinityLoaderState extends State<LiteInfinityLoader>
     super.dispose();
   }
 
+  /// 循环时间轴（0..1，含停顿段）→ 缺口行程（0..1 圈）：
+  /// [0, 停顿] 缺口停在起点（− 环左上角）；之后 [_travelEase] 出发/回场——
+  /// 前 1/4 匀加速、中段匀速巡航、后 1/4 匀减速（加/减速速率翻倍），
+  /// 与停顿衔接成「停 200ms → 加速 → 巡航 → 减速 → 停」的完整节奏。
+  double _loopCut(double timeline) {
+    final double pauseFrac =
+        _kRestPause.inMilliseconds /
+        (widget.cycle + _kRestPause).inMilliseconds;
+    if (timeline <= pauseFrac) {
+      return 0;
+    }
+    final double travel = ((timeline - pauseFrac) / (1 - pauseFrac)).clamp(
+      0.0,
+      1.0,
+    );
+    return _travelEase(travel);
+  }
+
   @override
   Widget build(BuildContext context) {
     final (List<_ContourPiece> _, double _, ui.Rect bounds) =
@@ -297,7 +354,7 @@ class _LiteInfinityLoaderState extends State<LiteInfinityLoader>
         Widget loader = CustomPaint(
           size: Size(widget.width, height),
           painter: _InfinityPainter(
-            cut: pull ?? _controller.value,
+            cut: pull ?? _loopCut(_controller.value),
             color: widget.color ?? const Color(0xff101410),
             strokeWidth: widget.strokeWidth,
             pull: pull,
@@ -326,7 +383,8 @@ class _InfinityPainter extends CustomPainter {
     required this.refreshT,
   });
 
-  /// 断口起点（0..1，跨闭合点时 wrap）。
+  /// 缺口行程（0..1 圈，0 = 起点「− 环左上角」；经 [_kRestFraction] 相位
+  /// 偏移落到轮廓坐标，跨闭合点时 wrap）。
   final double cut;
   final Color color;
   final double strokeWidth;
@@ -347,10 +405,14 @@ class _InfinityPainter extends CustomPainter {
       size.width / bounds.width,
       size.height / bounds.height,
     );
-    // 整条线 = [cut + 断口, cut + 1]，断口 [cut, cut + _kCutLength] 留空——
-    // 与 boot frame>=420 段同式（start = movingCut + cutLength；Lite 侧
-    // 断口长度放大，见 _kCutLength 注释）。
-    final ui.Path segment = _segmentPath(cut + _kCutLength, 1 - _kCutLength);
+    // 缺口起点 = 行程值 + 起点相位（[_kRestFraction]，行程 0 = 正左上角）。
+    // 整条线 = [gapStart + 断口, gapStart + 1]，断口 [gapStart, gapStart +
+    // _kCutLength] 留空——与 boot frame>=420 段同式（start = cut + cutLength）。
+    final double gapStart = (cut + _kRestFraction) % 1.0;
+    final ui.Path segment = _segmentPath(
+      gapStart + _kCutLength,
+      1 - _kCutLength,
+    );
     canvas.save();
     canvas.translate(
       (size.width - bounds.width * scale) / 2 - bounds.left * scale,
