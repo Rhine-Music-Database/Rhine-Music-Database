@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rhine_music_database/basic/basic_art_cache.dart';
 import 'package:rhine_music_database/lite/app/lite_theme.dart';
 import 'package:rhine_music_database/lite/widgets/lite_controls.dart';
+import 'package:rhine_music_database/lite/widgets/lite_image_fade.dart';
 import 'package:rhine_music_database/lite/widgets/lite_media_row.dart';
 
 void main() {
@@ -33,8 +34,59 @@ void main() {
       isA<NetworkImage>(),
     );
     expect(image.filterQuality, FilterQuality.low);
-    expect(find.byType(LiteIcon), findsNothing);
+    // [fade] 出帧之前占位块要一直垫着：图片此时是透明层，不能把格子留空。
+    expect(find.byType(LiteIcon), findsOneWidget);
+    expect(
+      tester
+          .widget<FadeTransition>(
+            find.descendant(
+              of: find.byType(LiteCover),
+              matching: find.byType(FadeTransition),
+            ),
+          )
+          .opacity
+          .value,
+      0,
+    );
     expect(find.byType(ClarityMask), findsOneWidget);
+  });
+
+  testWidgets('covers reveal only after the first frame, over 200ms', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: LitePalette.light.theme(Brightness.light),
+        home: const Center(
+          child: LiteCover(
+            cover: 'https://example.test/cover.jpg',
+            artCache: null,
+            glyph: LiteGlyph.album,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final Image image = tester.widget<Image>(find.byType(Image));
+    expect(image.frameBuilder, isNotNull, reason: '封面靠 frameBuilder 报告出帧');
+
+    final FadeTransition fade = tester.widget<FadeTransition>(
+      find.descendant(
+        of: find.byType(LiteCover),
+        matching: find.byType(FadeTransition),
+      ),
+    );
+    expect(fade.opacity.value, 0, reason: '没出帧就不显示');
+    expect(liteImageFadeDuration, const Duration(milliseconds: 200));
+
+    final ColoredBox backdrop = tester.widget<ColoredBox>(
+      find.descendant(
+        of: find.byType(LiteCover),
+        matching: find.byType(ColoredBox),
+      ),
+    );
+    expect(backdrop.color, LitePalette.light.surface, reason: '占位块垫底，不留空洞');
   });
 
   testWidgets(

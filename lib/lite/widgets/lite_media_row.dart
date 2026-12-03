@@ -12,6 +12,7 @@ import '../app/lite_theme.dart';
 import '../debug/lite_perf.dart';
 import 'lite_controls.dart';
 import 'lite_cover_load_gate.dart';
+import 'lite_image_fade.dart';
 
 // [row] Lite 媒体行；对应 Full 竖屏资料库行。
 class LiteMediaRow extends StatelessWidget {
@@ -155,7 +156,7 @@ class LiteCover extends StatefulWidget {
   State<LiteCover> createState() => _CoverState();
 }
 
-class _CoverState extends State<LiteCover> {
+class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
   static const int _maxRetries = 3;
   static const List<Duration> _retryDelays = <Duration>[
     Duration(seconds: 1),
@@ -172,6 +173,17 @@ class _CoverState extends State<LiteCover> {
   bool _loading = false;
   bool _retryPending = false;
   int _attempt = 0;
+  late final AnimationController _reveal;
+  late final Animation<double> _revealOpacity;
+  bool _frameSeen = false;
+  bool _fadeDone = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _reveal = AnimationController(vsync: this, duration: liteImageFadeDuration);
+    _revealOpacity = CurvedAnimation(parent: _reveal, curve: Curves.easeOut);
+  }
 
   @override
   void didChangeDependencies() {
@@ -206,8 +218,42 @@ class _CoverState extends State<LiteCover> {
       _started = false;
       _loading = false;
       _path = null;
+      _resetReveal();
       _maybeLoad();
     }
+  }
+
+  // [fade] 换图/刷新时回到「未出帧」状态，下一张图重新淡入。
+  void _resetReveal() {
+    _reveal.stop();
+    _reveal.value = 0;
+    _frameSeen = false;
+    _fadeDone = false;
+  }
+
+  // [fade] `Image.frameBuilder`：只用来报告「真的出帧了」，淡入在 build 里做。
+  Widget _frameBuilder(
+    BuildContext context,
+    Widget child,
+    int? frame,
+    bool wasSynchronouslyLoaded,
+  ) {
+    _noteFrame(frame != null);
+    return child;
+  }
+
+  // [fade] 出帧后才启动淡入：同步命中缓存时首帧就有图，直接以 1 起建等于没有过渡。
+  void _noteFrame(bool hasFrame) {
+    if (!hasFrame || _frameSeen) return;
+    _frameSeen = true;
+    // 构建期不能 setState，出一帧再切。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _reveal.status != AnimationStatus.dismissed) return;
+      setState(() {});
+      _reveal.forward().whenCompleteOrCancel(() {
+        if (mounted) setState(() => _fadeDone = true);
+      });
+    });
   }
 
   void _gateChanged() {
@@ -227,6 +273,7 @@ class _CoverState extends State<LiteCover> {
     _started = false;
     _loading = false;
     _path = null;
+    _resetReveal();
     _maybeLoad();
     setState(() {});
   }
@@ -323,6 +370,7 @@ class _CoverState extends State<LiteCover> {
           gaplessPlayback: true,
           cacheWidth: cacheWidth,
           filterQuality: quality,
+          frameBuilder: _frameBuilder,
           errorBuilder: (context, error, stack) {
             _imageFailed();
             return placeholder;
@@ -340,6 +388,7 @@ class _CoverState extends State<LiteCover> {
         gaplessPlayback: true,
         cacheWidth: cacheWidth,
         filterQuality: quality,
+        frameBuilder: _frameBuilder,
         errorBuilder: (context, error, stack) {
           _imageFailed();
           return placeholder;
@@ -355,6 +404,7 @@ class _CoverState extends State<LiteCover> {
         gaplessPlayback: true,
         cacheWidth: cacheWidth,
         filterQuality: quality,
+        frameBuilder: _frameBuilder,
         errorBuilder: (context, error, stack) {
           _imageFailed();
           return placeholder;
@@ -362,6 +412,19 @@ class _CoverState extends State<LiteCover> {
       );
     }
     return null;
+  }
+
+  // [fade] 出帧前垫占位块（带图标），淡入期间换成同色底块，淡完只留图片。
+  // 稳态没有额外的图层，滚动时不背 FadeTransition 的开销。
+  Widget _revealStage(Widget image, Widget placeholder, Color surface) {
+    if (_fadeDone) return image;
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        _frameSeen ? ColoredBox(color: surface) : placeholder,
+        FadeTransition(opacity: _revealOpacity, child: image),
+      ],
+    );
   }
 
   @override
@@ -383,7 +446,10 @@ class _CoverState extends State<LiteCover> {
     if (!_started) return placeholder;
     final Widget? direct = _directImage(context, placeholder);
     if (direct != null) {
-      return SizedBox.square(dimension: widget.dimension, child: direct);
+      return SizedBox.square(
+        dimension: widget.dimension,
+        child: _revealStage(direct, placeholder, palette.surface),
+      );
     }
     return SizedBox.square(
       dimension: widget.dimension,
@@ -400,21 +466,26 @@ class _CoverState extends State<LiteCover> {
                   ? snapshot.data
                   : null;
               if (path != null && path.isNotEmpty) {
-                return Image.file(
-                  File(path),
-                  fit: BoxFit.cover,
-                  gaplessPlayback: true,
-                  filterQuality: widget.dimension <= 64
-                      ? FilterQuality.low
-                      : FilterQuality.medium,
-                  cacheWidth:
-                      (widget.dimension *
-                              MediaQuery.devicePixelRatioOf(context))
-                          .ceil(),
-                  errorBuilder: (context, error, stack) {
-                    _imageFailed();
-                    return placeholder;
-                  },
+                return _revealStage(
+                  Image.file(
+                    File(path),
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                    filterQuality: widget.dimension <= 64
+                        ? FilterQuality.low
+                        : FilterQuality.medium,
+                    frameBuilder: _frameBuilder,
+                    cacheWidth:
+                        (widget.dimension *
+                                MediaQuery.devicePixelRatioOf(context))
+                            .ceil(),
+                    errorBuilder: (context, error, stack) {
+                      _imageFailed();
+                      return placeholder;
+                    },
+                  ),
+                  placeholder,
+                  palette.surface,
                 );
               }
               if (snapshot.connectionState != ConnectionState.done) {
@@ -423,7 +494,11 @@ class _CoverState extends State<LiteCover> {
               // [cache] 有缓存端口时，miss/失败也留在缓存链路里：不要让
               // `Image.network` 再绕开有界队列直接抓图，否则滚动会放大重试。
               return widget.artCache == null
-                  ? _networkFallback(context, placeholder)
+                  ? _revealStage(
+                      _networkFallback(context, placeholder),
+                      placeholder,
+                      palette.surface,
+                    )
                   : placeholder;
             },
           ),
@@ -437,6 +512,7 @@ class _CoverState extends State<LiteCover> {
     _retryTimer?.cancel();
     _gate?.removeListener(_gateChanged);
     _refresh?.removeListener(_refreshChanged);
+    _reveal.dispose();
     super.dispose();
   }
 
@@ -456,6 +532,7 @@ class _CoverState extends State<LiteCover> {
           filterQuality: widget.dimension <= 64
               ? FilterQuality.low
               : FilterQuality.medium,
+          frameBuilder: _frameBuilder,
           errorBuilder: (context, error, stack) => placeholder,
         );
       } on FormatException {
@@ -471,6 +548,7 @@ class _CoverState extends State<LiteCover> {
         filterQuality: widget.dimension <= 64
             ? FilterQuality.low
             : FilterQuality.medium,
+        frameBuilder: _frameBuilder,
         loadingBuilder: (context, child, progress) =>
             progress == null ? child : placeholder,
         errorBuilder: (context, error, stack) => placeholder,
@@ -484,6 +562,7 @@ class _CoverState extends State<LiteCover> {
             ? FilterQuality.low
             : FilterQuality.medium,
         cacheWidth: cacheWidth,
+        frameBuilder: _frameBuilder,
         errorBuilder: (context, error, stack) => placeholder,
       );
     }
@@ -495,6 +574,7 @@ class _CoverState extends State<LiteCover> {
             ? FilterQuality.low
             : FilterQuality.medium,
         cacheWidth: cacheWidth,
+        frameBuilder: _frameBuilder,
         errorBuilder: (context, error, stack) => placeholder,
       );
     }

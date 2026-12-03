@@ -9,6 +9,7 @@ import '../../provider/provider_descriptor.dart';
 import '../../provider/provider_gateway.dart';
 import '../app/lite_theme.dart';
 import '../widgets/lite_controls.dart';
+import '../widgets/lite_image_fade.dart';
 
 // [account] 对应 Full 登录页；共享账号状态机与会话。
 class LiteAccountPage extends StatefulWidget {
@@ -332,11 +333,16 @@ class _LoginCode extends StatelessWidget {
     if (uri != null &&
         uri.host.isNotEmpty &&
         (uri.scheme == 'https' || uri.scheme == 'http')) {
-      child = Image.network(image, errorBuilder: (_, _, _) => fallback);
+      child = Image.network(
+        image,
+        frameBuilder: liteImageFadeBuilder(),
+        errorBuilder: (_, _, _) => fallback,
+      );
     } else if (image.startsWith('data:image/') && image.length <= 1024 * 1024) {
       try {
         child = Image.memory(
           UriData.parse(image).contentAsBytes(),
+          frameBuilder: liteImageFadeBuilder(),
           errorBuilder: (_, _, _) => fallback,
         );
       } on FormatException {
