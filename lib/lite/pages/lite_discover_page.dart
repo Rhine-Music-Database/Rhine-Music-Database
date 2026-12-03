@@ -412,6 +412,10 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
   bool _loading = false;
   bool _more = false;
 
+  /// 下拉刷新进行中：RefreshIndicator 已经有一个加载圈，footer 不再画第二个
+  /// （否则清空列表后 footer 大圈与顶部的刷新圈同屏出现）。
+  bool _refreshing = false;
+
   String? get _availability {
     if (widget.gateway == null) return '音乐平台尚未装载';
     if (widget.loggedIn) return null;
@@ -457,18 +461,27 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
   }
 
   Future<void> refresh() async {
-    _generation++;
+    final int generation = ++_generation;
     setState(() {
       _items = const <Map<String, Object?>>[];
       _nextOffset = 0;
       _loading = false;
       _more = false;
       _error = null;
+      _refreshing = true;
     });
-    await Future.wait(<Future<void>>[
-      _load(),
-      if (widget.tab == 'categories') _loadCategories(force: true),
-    ]);
+    try {
+      await Future.wait(<Future<void>>[
+        _load(),
+        if (widget.tab == 'categories') _loadCategories(force: true),
+      ]);
+    } finally {
+      // _load/_loadCategories 内部吞异常；这里保底把刷新态收掉，footer 恢复
+      // 正常分支（失败时显示错误 + 重试，仍然只有一个 RefreshIndicator 的圈）。
+      if (_isCurrent(generation) && _refreshing) {
+        setState(() => _refreshing = false);
+      }
+    }
   }
 
   bool _isCurrent(int generation) => mounted && generation == _generation;
@@ -617,15 +630,17 @@ class _DiscoveryFeedState extends State<_DiscoveryFeed> {
                 return Center(
                   child: Padding(
                     padding: const EdgeInsets.all(16),
-                    child: switch ((_loading, _error, _more)) {
-                      (true, _, _) => const CircularProgressIndicator(),
-                      (_, final String error, _) => Column(
+                    child: switch ((_refreshing, _loading, _error, _more)) {
+                      // 下拉刷新中：加载圈交给 RefreshIndicator，footer 只占位。
+                      (true, _, _, _) => const SizedBox.shrink(),
+                      (_, true, _, _) => const CircularProgressIndicator(),
+                      (_, _, final String error, _) => Column(
                         children: <Widget>[
                           Text(error),
                           LiteTerminalButton(label: '重试', onPressed: _load),
                         ],
                       ),
-                      (_, _, true) => const SizedBox.square(
+                      (_, _, _, true) => const SizedBox.square(
                         dimension: 18,
                         child: CircularProgressIndicator(strokeWidth: 1.5),
                       ),

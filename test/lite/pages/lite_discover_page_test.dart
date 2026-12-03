@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -202,6 +203,57 @@ void main() {
     expect(identical(before, after), isTrue);
     expect(identical(pagerBefore, pagerAfter), isTrue);
   });
+
+  testWidgets('pull refresh keeps a single spinner (no duplicate footer one)', (
+    tester,
+  ) async {
+    final LiteNavigation navigation = LiteNavigation('discover');
+    final ProviderDescriptor descriptor = _descriptor(<String, String>{
+      'top': '榜单',
+    });
+    final _DiscoveryGateway gateway = _DiscoveryGateway(descriptor);
+    await _pump(tester, descriptor, navigation, gateway: gateway);
+
+    final Finder list = find.byKey(
+      const PageStorageKey<String>('discover:fake:top:全部:5'),
+    );
+    expect(list, findsOneWidget);
+    // 初始加载完成：列表里没有任何加载圈。
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+
+    // 挂住下一次 discover：下拉刷新请求保持在飞。
+    final Completer<Map<String, Object?>> gate =
+        Completer<Map<String, Object?>>();
+    gateway.hangQueue.add(gate);
+    await tester.drag(list, const Offset(0, 300));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // 刷新进行中：RefreshIndicator 自己的圈（RefreshProgressIndicator，是
+    // CircularProgressIndicator 的子类）在转；footer（清空列表后唯一可见的位置）
+    // 不得再画第二个 CircularProgressIndicator，也不许闪「暂无内容」。
+    expect(gateway.requests.length, 2, reason: '下拉刷新必须真的触发');
+    expect(find.byType(RefreshProgressIndicator), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('暂无内容'), findsNothing);
+
+    // 刷新完成：圈收起，列表恢复。
+    gate.complete(<String, Object?>{
+      'items': <Object?>[
+        for (int index = 0; index < 50; index++)
+          <String, Object?>{
+            'kind': 'song',
+            'id': 'top-$index',
+            'title': 'top-$index',
+          },
+      ],
+      'rawCount': 50,
+    });
+    await tester.pumpAndSettle();
+    expect(find.byType(RefreshProgressIndicator), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('top-0'), findsOneWidget);
+  });
 }
 
 const ValueKey<String> _tabsKey = ValueKey<String>('lite-discover-tabs');
@@ -270,6 +322,11 @@ class _DiscoveryGateway extends UnavailableProviderGateway {
   final List<String> categories;
   final List<String> areas;
 
+  /// 排队挂起的 discover 调用（回归测试用：让刷新请求保持在飞，
+  /// 以便断言「刷新进行中」的界面状态）。
+  final List<Completer<Map<String, Object?>>> hangQueue =
+      <Completer<Map<String, Object?>>>[];
+
   @override
   Future<Map<String, Object?>> discover({
     required String tab,
@@ -278,6 +335,12 @@ class _DiscoveryGateway extends UnavailableProviderGateway {
     String area = '',
   }) async {
     requests.add(tab);
+    final Completer<Map<String, Object?>>? hung = hangQueue.isEmpty
+        ? null
+        : hangQueue.removeAt(0);
+    if (hung != null) {
+      return hung.future;
+    }
     return <String, Object?>{
       'category': categories,
       'areas': areas,
