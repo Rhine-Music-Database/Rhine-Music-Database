@@ -214,8 +214,8 @@ ui.Path _segmentPath(double startFraction, double lengthFraction) {
 /// 26 让横杠端角（26,15）离环还有余量。
 const double _kGlyphArm = 26;
 
-/// +/− 符号笔画粗细 = 外圈线宽的比例（用户定值 50%）。
-const double _kGlyphStrokeRatio = 0.5;
+/// +/− 符号笔画粗细 = 外圈线宽的比例
+const double _kGlyphStrokeRatio = 0.6;
 
 /// 拖动中 − 方块边长的起点（占线宽比例）：0.3 → 1.0 随拉距长满。
 const double _kMinusSquareFrom = 0.3;
