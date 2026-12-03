@@ -271,13 +271,16 @@ class BasicArtCacheWorkerCore
   }
 
   /// 排队中的同 URL 提权；在飞或不存在时无操作。
+  ///
+  /// 先按原样查、再按缩略图变体查：原图 URL（详情页预热用）不追加
+  /// `param=500y500`，若一上来就归一化会查到另一条键上，提权静默失效。
   @override
   void promote(String url) {
-    final String normalized = basicArtRequestUrl(url);
-    if (_closed || normalized.isEmpty) {
+    if (_closed || url.isEmpty) {
       return;
     }
-    final _ArtRequest? request = _pending[_keyOf(normalized)];
+    final _ArtRequest? request =
+        _pending[_keyOf(url)] ?? _pending[_keyOf(basicArtRequestUrl(url))];
     if (request == null) {
       return;
     }

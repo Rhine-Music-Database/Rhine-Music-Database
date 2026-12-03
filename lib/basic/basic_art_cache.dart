@@ -147,7 +147,7 @@ class BasicArtCache {
     if (pending != null) {
       // 同一 URL 还在飞/排队：升级优先级即可，绝不重复抓取。
       if (priority == BasicArtRequestPriority.visible) {
-        promote(normalized);
+        _promoteNormalized(normalized);
       }
       return pending;
     }
@@ -172,8 +172,11 @@ class BasicArtCache {
   /// 把排队中的同 URL 请求提成 visible（相邻行预热用的 prefetch 让位给真在显示的）。
   ///
   /// 幂等：同一条 URL 只跨 isolate 发一次提权消息，重复调用不产生额外流量。
-  void promote(String url) {
-    final String normalized = _normalizeUrl(url.trim());
+  void promote(String url) => _promoteNormalized(_normalizeUrl(url.trim()));
+
+  /// 已经归一化的 URL 提权。[localPath] 内部必须走这条：原图 URL 再归一化一次
+  /// 会变成缩略图键，提权打到另一条在飞请求上。
+  void _promoteNormalized(String normalized) {
     if (_closed || normalized.isEmpty) {
       return;
     }

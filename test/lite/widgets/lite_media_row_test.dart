@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -25,6 +27,28 @@ double _fadeOpacity(WidgetTester tester) => tester
     )
     .opacity
     .value;
+
+/// 1x1 透明 PNG：让 `Image.file` 真的能解码，而不是走 errorBuilder。
+const String _tinyPng =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQ'
+    'DwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+String _writePng(Directory dir, String name) {
+  final File file = File('${dir.path}/$name')
+    ..writeAsBytesSync(base64Decode(_tinyPng));
+  return file.path;
+}
+
+/// 当前上屏的本地文件路径。
+String? _shownFile(WidgetTester tester) {
+  final ImageProvider<Object> provider = tester
+      .widget<Image>(find.byType(Image))
+      .image;
+  final ImageProvider<Object> inner = provider is ResizeImage
+      ? provider.imageProvider
+      : provider;
+  return inner is FileImage ? inner.file.path : null;
+}
 
 void main() {
   testWidgets('list covers go through the cache with the 500x500 variant', (
@@ -71,13 +95,20 @@ void main() {
     );
     expect(_fadeOpacity(tester), 0, reason: '没出帧就不显示');
 
-    final ColoredBox backdrop = tester.widget<ColoredBox>(
+    final Iterable<ColoredBox> backdrops = tester.widgetList<ColoredBox>(
       find.descendant(
         of: find.byType(LiteCover),
         matching: find.byType(ColoredBox),
       ),
     );
-    expect(backdrop.color, LitePalette.light.surface, reason: '占位块垫底，不留空洞');
+    expect(backdrops, isNotEmpty, reason: '占位块垫底，不留空洞');
+    expect(
+      backdrops.every(
+        (ColoredBox box) => box.color == LitePalette.light.surface,
+      ),
+      isTrue,
+      reason: '垫底与占位同色',
+    );
   });
 
   testWidgets('detail covers ask the cache for the original image', (
@@ -98,13 +129,50 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(cache.urls.first, _neteaseCover, reason: '详情页要原图，不改 500x500 变体');
     expect(
-      cache.urls,
-      contains('$_neteaseCover?param=500y500'),
-      reason: '原图取不到时回落到缩略图',
+      cache.urls.first,
+      '$_neteaseCover?param=500y500',
+      reason: '缩略图先上屏，别让大图把首帧压住',
+    );
+    expect(cache.urls, contains(_neteaseCover), reason: '缩略图之后要原图');
+
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('detail covers swap the thumbnail for the original in place', (
+    tester,
+  ) async {
+    final Directory dir = Directory.systemTemp.createTempSync('lite-cover');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final String thumb = _writePng(dir, 'thumb.png');
+    final String original = _writePng(dir, 'original.png');
+    final Completer<String?> big = Completer<String?>();
+    final _StagedArtCache cache = _StagedArtCache(
+      thumbnail: thumb,
+      originalPath: big.future,
     );
 
+    await tester.pumpWidget(
+      _host(
+        LiteCover(
+          cover: _neteaseCover,
+          artCache: cache,
+          glyph: LiteGlyph.album,
+          dimension: 210,
+          source: LiteCoverSource.original,
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    expect(_shownFile(tester), thumb, reason: '原图没到之前先显示缩略图');
+
+    big.complete(original);
+    await tester.pump();
+    await tester.pump();
+
+    expect(_shownFile(tester), original, reason: '原图到了替换同一张图');
     await tester.pumpAndSettle();
   });
 
@@ -240,6 +308,22 @@ class _FailingArtCache extends BasicArtCache {
     requests++;
     return Future<String?>.value();
   }
+}
+
+/// 缩略图立刻可用、原图稍后才回来——详情页首帧用的就是这种时序。
+class _StagedArtCache extends BasicArtCache {
+  _StagedArtCache({required this.thumbnail, required this.originalPath})
+    : super(directory: () async => null, workerFactory: () async => null);
+
+  final String thumbnail;
+  final Future<String?> originalPath;
+
+  @override
+  Future<String?> localPath(
+    String url, {
+    BasicArtRequestPriority priority = BasicArtRequestPriority.visible,
+    bool original = false,
+  }) => original ? originalPath : Future<String?>.value(thumbnail);
 }
 
 class _RecordingArtCache extends BasicArtCache {

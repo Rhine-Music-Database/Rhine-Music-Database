@@ -208,14 +208,13 @@ class _LiteShellState extends State<LiteShell> {
                             },
                           ),
                         ),
+                        // [cover] 详情页不过封面门控：它是用户点了才进来的单张大图，
+                        // 再等 500ms 空闲才发请求就是"打开后还得等一下"。
                         if (detail != null)
-                          LiteCoverLoadGate(
+                          ColoredBox(
                             key: ValueKey<int>(detail.hashCode),
-                            active: true,
-                            child: ColoredBox(
-                              color: palette.paper,
-                              child: detail,
-                            ),
+                            color: palette.paper,
+                            child: detail,
                           ),
                       ],
                     ),

@@ -175,7 +175,11 @@ class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
     Duration(seconds: 8),
   ];
 
-  Future<String?>? _path;
+  /// 首次解析是否已有结果（成功或失败）：失败之后才允许走网络兜底。
+  bool _settled = false;
+
+  /// 当前上屏的本地文件。详情页会先放缩略图，原图到了再在同一个位置替换。
+  String? _displayPath;
   ValueListenable<bool>? _gate;
   ValueListenable<int>? _refresh;
   Timer? _retryTimer;
@@ -228,7 +232,8 @@ class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
       _attempt = 0;
       _started = false;
       _loading = false;
-      _path = null;
+      _settled = false;
+      _displayPath = null;
       _resetReveal();
       _maybeLoad();
     }
@@ -283,20 +288,21 @@ class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
     _attempt = 0;
     _started = false;
     _loading = false;
-    _path = null;
+    _settled = false;
+    _displayPath = null;
     _resetReveal();
     _maybeLoad();
     setState(() {});
   }
 
-  /// [cover] 列表与播放条走缓存的 `param=500y500` 变体；详情页走原图
-  /// （播放时已按原图预热，命中就不再下载），原图取不到时回落到缩略图。
+  /// [cover] 列表与播放条走缓存的 `param=500y500` 变体；详情页在缩略图之上
+  /// 再换原图（播放时已按原图预热，命中就不再下载）。
   void _maybeLoad() {
     if (!_gateReady || _started || _loading) return;
     _started = true;
     final String cover = widget.cover.trim();
     if (cover.isEmpty || _isDirectCover(cover) || widget.artCache == null) {
-      _path = Future<String?>.value();
+      _settled = true;
       return;
     }
     if (kDebugMode) {
@@ -304,33 +310,48 @@ class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
     }
     _loading = true;
     final BasicArtCache cache = widget.artCache!;
-    final Future<String?> path = () async {
-      if (!_original) {
-        return cache.localPath(_remoteUrl(cover));
-      }
+    if (!_original) {
+      _resolve(cache.localPath(_remoteUrl(cover)));
+      return;
+    }
+    // [detail] 缩略图先上屏：它通常已经被列表写进缓存目录，命中就是立刻出图；
+    // 原图随后在**同一个 Image 位置**替换（gaplessPlayback 保住旧帧，中间不留空）。
+    final Future<String?> quick = cache.localPath(_remoteUrl(cover));
+    quick.then<void>((String? value) {
+      if (!mounted || value == null || value.isEmpty) return;
+      if (_displayPath == value) return;
+      setState(() => _displayPath = value);
+    }, onError: (Object _, StackTrace _) {});
+    _resolve(() async {
       final String? big = await cache.localPath(
         _originalUrl(cover),
-        priority: BasicArtRequestPriority.prefetch,
         original: true,
       );
       if (big != null && big.isNotEmpty) return big;
-      return cache.localPath(_remoteUrl(cover));
-    }();
-    _path = path;
-    path.then(
+      return quick;
+    }());
+  }
+
+  /// 收尾一次解析：写屏、失败退避重试、标记已经有过结果。
+  void _resolve(Future<String?> future) {
+    future.then<void>(
       (String? value) {
         if (!mounted) return;
         _loading = false;
+        _settled = true;
         if (value == null || value.isEmpty) {
           _scheduleRetry();
-        } else {
           setState(() {});
+        } else {
+          setState(() => _displayPath = value);
         }
       },
       onError: (Object _, StackTrace _) {
         if (!mounted) return;
         _loading = false;
+        _settled = true;
         _scheduleRetry();
+        setState(() {});
       },
     );
   }
@@ -350,7 +371,6 @@ class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
       if (!mounted) return;
       widget.artCache?.invalidate(widget.cover);
       _started = false;
-      _path = null;
       _maybeLoad();
       if (mounted) setState(() {});
     });
@@ -487,55 +507,52 @@ class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
         decoration: BoxDecoration(
           border: Border.all(color: palette.line, width: .7),
         ),
-        child: ClarityMask(
-          child: FutureBuilder<String?>(
-            future: _path ?? Future<String?>.value(),
-            builder: (context, snapshot) {
-              final String? path =
-                  snapshot.connectionState == ConnectionState.done
-                  ? snapshot.data
-                  : null;
-              if (path != null && path.isNotEmpty) {
-                return _revealStage(
-                  Image.file(
-                    File(path),
-                    fit: BoxFit.cover,
-                    gaplessPlayback: true,
-                    filterQuality: widget.dimension <= 64
-                        ? FilterQuality.low
-                        : FilterQuality.medium,
-                    frameBuilder: _frameBuilder,
-                    cacheWidth:
-                        (widget.dimension *
-                                MediaQuery.devicePixelRatioOf(context))
-                            .ceil(),
-                    errorBuilder: (context, error, stack) {
-                      _imageFailed();
-                      return const SizedBox.expand();
-                    },
-                  ),
-                  placeholder,
-                  palette.surface,
-                );
-              }
-              if (snapshot.connectionState != ConnectionState.done) {
-                return placeholder;
-              }
-              // [cache] 有缓存端口时，miss/失败也留在缓存链路里：不要让
-              // `Image.network` 再绕开有界队列直接抓图，否则滚动会放大重试。
-              return widget.artCache == null
-                  ? _revealStage(
-                      _networkFallback(context, placeholder),
-                      placeholder,
-                      palette.surface,
-                    )
-                  : placeholder;
-            },
-          ),
-        ),
+        child: ClarityMask(child: _cachedBody(context, palette, placeholder)),
       ),
     );
   }
+
+  // [detail] 有本地文件就显示；解析未结束先垫占位块，解析失败才回落到网络。
+  Widget _cachedBody(
+    BuildContext context,
+    LitePalette palette,
+    Widget placeholder,
+  ) {
+    final String? path = _displayPath;
+    if (path != null && path.isNotEmpty) {
+      return _revealStage(
+        _fileImage(path, context),
+        placeholder,
+        palette.surface,
+      );
+    }
+    if (!_settled) return placeholder;
+    // [cache] 有缓存端口时，miss/失败也留在缓存链路里：不要让
+    // `Image.network` 再绕开有界队列直接抓图，否则滚动会放大重试。
+    return widget.artCache == null
+        ? _revealStage(
+            _networkFallback(context, placeholder),
+            placeholder,
+            palette.surface,
+          )
+        : placeholder;
+  }
+
+  Widget _fileImage(String path, BuildContext context) => Image.file(
+    File(path),
+    fit: BoxFit.cover,
+    gaplessPlayback: true,
+    filterQuality: widget.dimension <= 64
+        ? FilterQuality.low
+        : FilterQuality.medium,
+    frameBuilder: _frameBuilder,
+    cacheWidth: (widget.dimension * MediaQuery.devicePixelRatioOf(context))
+        .ceil(),
+    errorBuilder: (context, error, stack) {
+      _imageFailed();
+      return const SizedBox.expand();
+    },
+  );
 
   @override
   void dispose() {
