@@ -968,8 +968,8 @@ class LitePullToRefreshState extends State<LitePullToRefresh>
   double _dragOffset = 0;
   bool _refreshing = false;
 
-  /// 触发阈值：与 Material RefreshIndicator 的手势量同级。
-  static const double _triggerDistance = 150;
+  /// 触发阈值：Material RefreshIndicator 手势量（150）的一半，轻拉即刷。
+  static const double _triggerDistance = 60;
 
   /// 刷新时动画吸附的 header 高度。
   static const double _snapHeight = 40;

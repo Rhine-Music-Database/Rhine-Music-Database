@@ -190,7 +190,7 @@ class LiteInfinityLoader extends StatefulWidget {
     super.key,
     this.width = 56,
     this.color,
-    this.strokeWidth = 3,
+    this.strokeWidth = 6,
     this.cycle = const Duration(milliseconds: 3500),
     this.progress,
   });
