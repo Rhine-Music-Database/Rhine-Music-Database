@@ -754,9 +754,10 @@ class _LibraryRow extends StatelessWidget {
     return InkWell(
       onTap: onOpen,
       child: Container(
-        constraints: const BoxConstraints(minHeight: 67),
+        // [row] 内容距上下分割线的留白 = (minHeight-封面)/2；11px 是 14.5px 的 3/4。
+        constraints: const BoxConstraints(minHeight: 60),
         margin: const EdgeInsets.symmetric(horizontal: 20),
-        padding: const EdgeInsets.symmetric(vertical: 9),
+        padding: const EdgeInsets.symmetric(vertical: 7),
         decoration: BoxDecoration(
           border: Border(bottom: BorderSide(color: palette.line, width: .7)),
         ),

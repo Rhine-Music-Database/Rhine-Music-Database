@@ -41,9 +41,10 @@ class LiteMediaRow extends StatelessWidget {
     return InkWell(
       onTap: onOpen,
       child: Container(
-        constraints: const BoxConstraints(minHeight: 64),
+        // [row] 内容距上下分割线的留白 = (minHeight-封面)/2；9px 是 12px 的 3/4。
+        constraints: const BoxConstraints(minHeight: 58),
         margin: const EdgeInsets.symmetric(horizontal: 20),
-        padding: const EdgeInsets.symmetric(vertical: 8),
+        padding: const EdgeInsets.symmetric(vertical: 6),
         decoration: BoxDecoration(
           border: Border(bottom: BorderSide(color: palette.line, width: .7)),
         ),

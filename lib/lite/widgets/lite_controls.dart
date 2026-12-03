@@ -826,8 +826,9 @@ class LiteSettingRow extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       child: Container(
-        constraints: const BoxConstraints(minHeight: 62),
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+        // [row] 内容距上下分割线的留白 = (minHeight-按钮)/2；10.5px 是 14px 的 3/4。
+        constraints: const BoxConstraints(minHeight: 55),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
         decoration: BoxDecoration(
           border: Border(bottom: BorderSide(color: palette.line, width: .7)),
         ),
