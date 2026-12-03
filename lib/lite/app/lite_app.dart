@@ -436,10 +436,18 @@ class _LiteAppState extends State<LiteApp> {
     _installProvider(service, reset: true);
   }
 
-  // [row] 点歌曲行直接起播；详情页改由行尾“更多”菜单进入。
+  // [row] 点歌曲行直接起播；点到的就是当前这首时改为进详情页，不打断播放。
   void _playSong(SirenSong song) {
+    final SirenSong? current = _controller.state.song;
     if (kDebugMode) {
-      LitePerfMonitor.event('play_song', <String, Object?>{'id': song.id});
+      LitePerfMonitor.event('play_song', <String, Object?>{
+        'id': song.id,
+        'current': current?.id ?? '-',
+      });
+    }
+    if (song.id.isNotEmpty && current != null && current.id == song.id) {
+      _openSong(song);
+      return;
     }
     unawaited(_controller.openSong(song));
   }
