@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 
 import '../debug/lite_perf.dart';
 import '../app/lite_theme.dart';
+import 'lite_infinity_loader.dart';
 
 enum LiteGlyph {
   search,
@@ -922,6 +923,10 @@ class LiteCoverRefreshScope extends InheritedWidget {
 }
 
 // [refresh] 统一下拉重载；调试模式记录整次请求耗时。
+// [refresh] 下拉刷新头：∞ 加载动画（LiteInfinityLoader）替代 Material 的
+// RefreshIndicator——它不支持自定义 spinner，而刷新圈要与 Full 启动动画的
+// logo 段一致。触发口径对齐 RefreshIndicator：顶部向下拖过阈值松手即刷新，
+// 未过阈值弹回；刷新期间动画吸附在顶部，完成（或失败）后收起。
 class LitePullToRefresh extends StatefulWidget {
   const LitePullToRefresh({
     required this.name,
@@ -935,21 +940,72 @@ class LitePullToRefresh extends StatefulWidget {
   final Widget child;
 
   @override
-  State<LitePullToRefresh> createState() => _LitePullToRefreshState();
+  LitePullToRefreshState createState() => LitePullToRefreshState();
 }
 
-class _LitePullToRefreshState extends State<LitePullToRefresh> {
+class LitePullToRefreshState extends State<LitePullToRefresh>
+    with SingleTickerProviderStateMixin {
   final ValueNotifier<int> _revision = ValueNotifier<int>(0);
+
+  /// 刷新头当前高度（px）：拖动时跟手，松手/收尾由 [_settle] 动画接管。
+  final ValueNotifier<double> _pull = ValueNotifier<double>(0);
+
+  late final AnimationController _settle =
+      AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 220),
+      )..addListener(() {
+        final double value =
+            _settleFrom +
+            (_settleTarget - _settleFrom) *
+                Curves.easeOutCubic.transform(_settle.value);
+        _pull.value = value;
+        _dragOffset = value;
+      });
+
+  double _settleFrom = 0;
+  double _settleTarget = 0;
+  double _dragOffset = 0;
+  bool _refreshing = false;
+
+  /// 触发阈值：与 Material RefreshIndicator 的手势量同级。
+  static const double _triggerDistance = 150;
+
+  /// 刷新时动画吸附的 header 高度。
+  static const double _snapHeight = 40;
+
+  /// 拖动时 header 跟手的最大高度（超过后只涨进度、不再涨高度）。
+  static const double _maxDrag = 120;
 
   @override
   void dispose() {
+    _settle.dispose();
+    _pull.dispose();
     _revision.dispose();
     super.dispose();
   }
 
-  Future<void> _refresh() async {
+  /// 程序化触发一次刷新（测试/入口用），语义对齐 `RefreshIndicatorState.show`。
+  Future<void> show() => _show();
+
+  void _settleTo(double target) {
+    _settleFrom = _pull.value;
+    _settleTarget = target;
+    unawaited(
+      _settle.forward(from: 0).whenComplete(() {
+        _pull.value = target;
+        _dragOffset = target;
+      }),
+    );
+  }
+
+  Future<void> _show() async {
     final Future<void> Function()? refresh = widget.onRefresh;
-    if (refresh == null) return;
+    if (refresh == null || _refreshing) {
+      return;
+    }
+    _refreshing = true;
+    _settleTo(_snapHeight);
     try {
       if (kDebugMode) {
         await LitePerfMonitor.measure(
@@ -962,7 +1018,76 @@ class _LitePullToRefreshState extends State<LitePullToRefresh> {
       }
     } finally {
       if (mounted) _revision.value++;
+      if (mounted) {
+        _refreshing = false;
+        _settleTo(0);
+      }
     }
+  }
+
+  bool _handleNotification(ScrollNotification notification) {
+    if (widget.onRefresh == null || _refreshing) {
+      return false;
+    }
+    // 与 RefreshIndicator 的 notificationPredicate 同口径：只认竖轴。
+    // 不按 depth 过滤——列表外面常套着 PageView（横向 Scrollable），
+    // 竖直通知经过它时 depth 已 >0。
+    switch (notification.metrics.axisDirection) {
+      case AxisDirection.up || AxisDirection.down:
+        break;
+      case AxisDirection.left || AxisDirection.right:
+        return false;
+    }
+    if (notification is ScrollUpdateNotification) {
+      final double? scrollDelta = notification.scrollDelta;
+      if (notification.dragDetails != null &&
+          scrollDelta != null &&
+          scrollDelta < 0 &&
+          notification.metrics.pixels <= 0) {
+        // Bouncing 物理下顶部跟手拖动：pixels 越过 0 向负方向走，
+        // scrollDelta 就是负的增量（内容被拖出顶界）。
+        // 进度累计不封顶（触发判定要用），视觉高度单独封顶。
+        if (_settle.isAnimating) {
+          _settle.stop();
+        }
+        _dragOffset -= scrollDelta;
+        _pull.value = math.min(_dragOffset, _maxDrag);
+        return false;
+      }
+      if (notification.dragDetails == null && _dragOffset > 0) {
+        // 非拖动帧 = 松手后的第一拍（Bouncing 回弹开始）。对齐
+        // RefreshIndicator 的 iOS 行为：越过阈值立即起刷，没越过就弹回。
+        if (_dragOffset >= _triggerDistance) {
+          unawaited(_show());
+        } else if (!_settle.isAnimating) {
+          _settleTo(0);
+        }
+        return false;
+      }
+      if (notification.metrics.pixels > 0 && _dragOffset > 0) {
+        // 拖离顶部：已拉出的量作废。
+        _dragOffset = 0;
+        _pull.value = 0;
+        return false;
+      }
+    }
+    if (notification is OverscrollNotification && notification.overscroll < 0) {
+      // Clamping 物理的顶部越界兜底（越界增量是负的 start 侧 overscroll）。
+      if (_settle.isAnimating) {
+        _settle.stop();
+      }
+      _dragOffset -= notification.overscroll;
+      _pull.value = math.min(_dragOffset, _maxDrag);
+      return false;
+    }
+    if (notification is ScrollEndNotification && _dragOffset > 0) {
+      if (_dragOffset >= _triggerDistance) {
+        unawaited(_show());
+      } else {
+        _settleTo(0);
+      }
+    }
+    return false;
   }
 
   @override
@@ -971,17 +1096,50 @@ class _LitePullToRefreshState extends State<LitePullToRefresh> {
       revision: _revision,
       child: widget.child,
     );
-    if (widget.onRefresh == null) return child;
-    return RefreshIndicator(
-      color: LitePalette.amber,
-      backgroundColor: LitePalette.of(context).surface,
-      notificationPredicate: (ScrollNotification notification) =>
-          switch (notification.metrics.axisDirection) {
-            AxisDirection.up || AxisDirection.down => true,
-            AxisDirection.left || AxisDirection.right => false,
-          },
-      onRefresh: _refresh,
-      child: child,
+    if (widget.onRefresh == null) {
+      return child;
+    }
+    return NotificationListener<ScrollNotification>(
+      onNotification: _handleNotification,
+      child: Stack(
+        children: <Widget>[
+          child,
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: ValueListenableBuilder<double>(
+              valueListenable: _pull,
+              builder: (BuildContext context, double height, Widget? _) {
+                if (height <= 0) {
+                  return const SizedBox.shrink();
+                }
+                return SizedBox(
+                  height: height,
+                  child: IgnorePointer(
+                    child: Center(
+                      child: Opacity(
+                        opacity: (height / _snapHeight).clamp(0.0, 1.0),
+                        child: LiteInfinityLoader(
+                          width: 56,
+                          color: LitePalette.of(context).ink,
+                          // 拖动中缺口位置跟手（0..1）；刷新中交给循环动画。
+                          progress: _refreshing
+                              ? null
+                              : (_dragOffset / _triggerDistance).clamp(
+                                  0.0,
+                                  1.0,
+                                ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

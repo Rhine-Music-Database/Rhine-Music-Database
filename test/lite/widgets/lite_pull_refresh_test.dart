@@ -6,6 +6,7 @@ import 'package:rhine_music_database/lite/app/lite_shell.dart';
 import 'package:rhine_music_database/lite/app/lite_theme.dart';
 import 'package:rhine_music_database/lite/navigation/lite_navigation.dart';
 import 'package:rhine_music_database/lite/widgets/lite_controls.dart';
+import 'package:rhine_music_database/lite/widgets/lite_infinity_loader.dart';
 
 void main() {
   testWidgets('pull to refresh exposes one refresh completion', (tester) async {
@@ -31,17 +32,20 @@ void main() {
       ),
     );
 
-    final RefreshIndicatorState indicator = tester.state<RefreshIndicatorState>(
-      find.byType(RefreshIndicator),
-    );
+    final LitePullToRefreshState indicator = tester
+        .state<LitePullToRefreshState>(find.byType(LitePullToRefresh));
     unawaited(indicator.show());
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump();
     expect(requests, 1);
+    // 刷新圈就是 ∞ 动画本体（不是 Material 的圈）。
+    expect(find.byType(LiteInfinityLoader), findsOneWidget);
     pending!.complete();
     await tester.pumpAndSettle();
     expect(requests, 1);
+    // 收起后 header 消失。
+    expect(find.byType(LiteInfinityLoader), findsNothing);
   });
 
   testWidgets('shell pull gesture refreshes the active page once', (

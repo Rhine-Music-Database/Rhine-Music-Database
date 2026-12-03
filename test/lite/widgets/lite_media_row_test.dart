@@ -281,9 +281,8 @@ void main() {
     await tester.pump();
     expect(cache.requests, 2);
 
-    final RefreshIndicatorState indicator = tester.state<RefreshIndicatorState>(
-      find.byType(RefreshIndicator),
-    );
+    final LitePullToRefreshState indicator = tester
+        .state<LitePullToRefreshState>(find.byType(LitePullToRefresh));
     unawaited(indicator.show());
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));

@@ -11,7 +11,6 @@ import '../app/lite_theme.dart';
 /// 这段空白，否则滚到最底下时最后一行会永久压在条子下面点不到。
 const double litePlayerBarInset = 54;
 
-
 /// [inset] 底部导航（4 组页面切换）浮在页面之上时占的高度。
 ///
 /// 导航格本身 43px；与播放条连成一面时导航没有顶边框，播放条就贴在 43 这个

@@ -8,6 +8,7 @@ import 'package:rhine_music_database/lite/app/lite_shell.dart';
 import 'package:rhine_music_database/lite/navigation/lite_navigation.dart';
 import 'package:rhine_music_database/lite/pages/lite_discover_page.dart';
 import 'package:rhine_music_database/lite/widgets/lite_controls.dart';
+import 'package:rhine_music_database/lite/widgets/lite_infinity_loader.dart';
 import 'package:rhine_music_database/provider/provider_descriptor.dart';
 import 'package:rhine_music_database/provider/provider_gateway.dart';
 
@@ -229,11 +230,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // 刷新进行中：RefreshIndicator 自己的圈（RefreshProgressIndicator，是
-    // CircularProgressIndicator 的子类）在转；footer（清空列表后唯一可见的位置）
-    // 不得再画第二个 CircularProgressIndicator，也不许闪「暂无内容」。
+    // 刷新进行中：只有刷新头的 ∞ 加载动画在转；footer（清空列表后唯一可见
+    // 的位置）不得再画第二个 CircularProgressIndicator，也不许闪「暂无内容」。
     expect(gateway.requests.length, 2, reason: '下拉刷新必须真的触发');
-    expect(find.byType(RefreshProgressIndicator), findsOneWidget);
+    expect(find.byType(LiteInfinityLoader), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(find.text('暂无内容'), findsNothing);
 
@@ -250,7 +250,7 @@ void main() {
       'rawCount': 50,
     });
     await tester.pumpAndSettle();
-    expect(find.byType(RefreshProgressIndicator), findsNothing);
+    expect(find.byType(LiteInfinityLoader), findsNothing);
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(find.text('top-0'), findsOneWidget);
   });

@@ -188,7 +188,7 @@ final class LitePerfMonitor {
         : values[(values.length * value).floor().clamp(0, values.length - 1)];
     final int imageDelta =
         (PaintingBinding.instance.imageCache.currentSizeBytes -
-                _windowImageBytes) ~/
+            _windowImageBytes) ~/
         (1 << 20);
     final int counterDelta = _windowCounter.isEmpty
         ? 0
@@ -209,7 +209,8 @@ final class LitePerfMonitor {
         'jank=${gaps.where((double value) => value > 16.7).length}',
       if (_windowCounter.isNotEmpty) '$_windowCounter=$counterDelta',
       'timings=${frames.length}',
-      if (totalMs.isNotEmpty) 'p95=${percentile(totalMs, .95).toStringAsFixed(1)}',
+      if (totalMs.isNotEmpty)
+        'p95=${percentile(totalMs, .95).toStringAsFixed(1)}',
       if (totalMs.isNotEmpty) 'max=${totalMs.last.toStringAsFixed(1)}',
       if (buildMs.isNotEmpty)
         'build95=${percentile(buildMs, .95).toStringAsFixed(1)}',

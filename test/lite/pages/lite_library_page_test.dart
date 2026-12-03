@@ -237,7 +237,7 @@ void main() {
       const PageStorageKey<String>('lite-library-3'),
     );
     expect(list, findsOneWidget);
-    expect(find.byType(RefreshIndicator), findsOneWidget);
+    expect(find.byType(LitePullToRefresh), findsOneWidget);
     await tester.drag(list, const Offset(0, 800));
     await tester.pumpAndSettle();
     expect(refreshes, 1);
