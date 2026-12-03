@@ -541,7 +541,7 @@ class _LiteSearchResultPageState extends State<_LiteSearchResultPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  const Text('输入歌曲、歌手、专辑或歌单名称'),
+                  // const Text('输入歌曲、歌手、专辑或歌单名称'),
                   if (widget.history.isNotEmpty) ...<Widget>[
                     const SizedBox(height: 12),
                     const Text('最近搜索'),

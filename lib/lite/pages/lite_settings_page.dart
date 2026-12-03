@@ -341,7 +341,7 @@ class LiteSettingsPage extends StatelessWidget {
           LiteSettingRow(
             key: const ValueKey<String>('lite-setting-ui-scale'),
             title: '界面缩放',
-            subtitle: '50%–300%，步进 25%',
+            // subtitle: '50%–300%',
             value: '${(settings.uiScale * 100).round()}%',
             onTap: canEdit ? () => _chooseUiScale(context) : null,
           ),
@@ -353,7 +353,7 @@ class LiteSettingsPage extends StatelessWidget {
           LiteSettingRow(
             key: const ValueKey<String>('lite-setting-plugins'),
             title: '插件管理',
-            value: 'MARKET / INSTALLED',
+            value: 'PLUGINS',
             onTap: onPlugins,
           ),
           ?modeControl,
