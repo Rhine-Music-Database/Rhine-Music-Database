@@ -36,6 +36,9 @@ object MediaSessionHost {
     /** POST_NOTIFICATIONS 的请求码；Qt 侧由框架分配（AndroidMediaSession.cpp:44-46），这里自带一个。 */
     private const val REQUEST_CODE_POST_NOTIFICATIONS = 0x52484831
 
+    /** 通知封面解码后的目标长边（px）：系统通知区最大也就这么大，再大是白占内存。 */
+    private const val COVER_MAX_PIXELS = 512
+
     // —— Java:35-41 ——
     const val CHANNEL_ID = "playback"
     const val NOTIFICATION_ID = 1
@@ -231,7 +234,7 @@ object MediaSessionHost {
         val nextCover = mediaCoverPath ?: ""
         if (nextCover != coverPath) {
             coverPath = nextCover
-            val decoded = if (coverPath.isEmpty()) null else BitmapFactory.decodeFile(coverPath)
+            val decoded = if (coverPath.isEmpty()) null else decodeCover(coverPath)
             // 不要 recycle 已交给 MediaMetadata / 通知的位图：SystemUI 仍会读它，
             // recycle 之后就是 use-after-free。丢掉引用交给 GC。
             coverBitmap = decoded
@@ -261,6 +264,27 @@ object MediaSessionHost {
      * 而不是留着一个点了没反应的按钮。
      */
     internal fun isIdle(): Boolean = title.isEmpty()
+
+    /**
+     * 通知/锁屏封面解码。
+     *
+     * 缓存里留的是详情页用的**原图**（可能 2000px+），而通知只用得到 ~512px：
+     * 先读边界算采样率，避免 `decodeFile` 直接把整张原图塞进内存
+     * （3000×3000 大约 36 MB）。
+     */
+    private fun decodeCover(path: String): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+            return null
+        }
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= COVER_MAX_PIXELS) {
+            sample *= 2
+        }
+        val options = BitmapFactory.Options().apply { inSampleSize = sample }
+        return BitmapFactory.decodeFile(path, options)
+    }
 
     /**
      * 反安装动作出口（MediaSessionChannel.uninstall 调用）。

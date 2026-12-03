@@ -44,11 +44,13 @@ export 'basic_art_cache_worker.dart'
         BasicArtCacheWorker,
         BasicArtCacheWorkerCore,
         BasicArtRequestPriority,
+        basicArtOriginalRequestUrl,
         basicArtRequestUrl,
         kBasicArtFailureBackoff,
         kBasicArtMaxActiveRequests,
         kBasicArtMaxEntries,
         kBasicArtMaxEntryBytes,
+        kBasicArtMaxOriginalEntryBytes,
         kBasicArtMaxQueuedRequests,
         kBasicArtMaxTotalBytes,
         kBasicArtUserAgent;
@@ -125,11 +127,15 @@ class BasicArtCache {
   int get generation => _generation;
 
   /// 取本地路径，不存在就抓一次。永远不抛：失败返回 null。
+  ///
+  /// [original] 为 true 时取原图（不改成 `param=500y500` 变体），供曲目详情页用；
+  /// 列表与播放条用默认的缩略图变体。
   Future<String?> localPath(
     String url, {
     BasicArtRequestPriority priority = BasicArtRequestPriority.visible,
+    bool original = false,
   }) {
-    final String normalized = _normalizeUrl(url.trim());
+    final String normalized = _normalizeUrl(url, original: original);
     if (_closed || normalized.isEmpty) {
       return Future<String?>.value(null);
     }
@@ -145,7 +151,7 @@ class BasicArtCache {
       }
       return pending;
     }
-    final Future<String?> started = _resolve(normalized, priority);
+    final Future<String?> started = _resolve(normalized, priority, original);
     // 注意：`whenComplete` 返回的是**另一个** future，登记进 `_inflight` 的必须是
     // 它（调用方拿到的那个），否则收尾时的 identity 比较永远不成立，失败的 URL
     // 会永久留下一条已完成的 null 结果，后续重试全部被它挡住。
@@ -160,7 +166,8 @@ class BasicArtCache {
     return tracked;
   }
 
-  static String _normalizeUrl(String url) => basicArtRequestUrl(url);
+  static String _normalizeUrl(String url, {bool original = false}) =>
+      original ? basicArtOriginalRequestUrl(url) : basicArtRequestUrl(url);
 
   /// 把排队中的同 URL 请求提成 visible（相邻行预热用的 prefetch 让位给真在显示的）。
   ///
@@ -230,7 +237,11 @@ class BasicArtCache {
     }
   }
 
-  Future<String?> _resolve(String url, BasicArtRequestPriority priority) async {
+  Future<String?> _resolve(
+    String url,
+    BasicArtRequestPriority priority,
+    bool original,
+  ) async {
     final BasicArtCacheWorker? worker = await _ensureWorker();
     if (worker == null) {
       return null;
@@ -251,6 +262,7 @@ class BasicArtCache {
         url,
         baseDirectory: base,
         priority: effective,
+        original: original,
       );
     } on Object {
       // worker 侧任何传输/解析问题都不能把异常漏给调用方。
@@ -484,6 +496,7 @@ class BasicArtIsolateProxy
     String url, {
     required String? baseDirectory,
     required BasicArtRequestPriority priority,
+    bool original = false,
   }) {
     if (_closed || _toWorker == null) {
       return Future<String?>.value(null);
@@ -498,6 +511,7 @@ class BasicArtIsolateProxy
       url,
       baseDirectory,
       priority == BasicArtRequestPriority.visible ? 1 : 0,
+      original ? 1 : 0,
     ]);
     return waiter.future;
   }
@@ -710,10 +724,12 @@ void _basicArtCacheWorkerIsolateMain(_ArtWorkerBoot boot) {
           (message.length > 4 && message[4] == 1)
           ? BasicArtRequestPriority.visible
           : BasicArtRequestPriority.prefetch;
+      final bool original = message.length > 5 && message[5] == 1;
       final String? path = await core.localPath(
         url,
         baseDirectory: base,
         priority: priority,
+        original: original,
       );
       boot.toMain.send(<Object?>[_ArtWorkerOp.pathResult, idValue, path]);
       return;

@@ -441,6 +441,39 @@ void main() {
     expect(_imgFiles(tempDir), isEmpty, reason: '超限响应不得留下文件');
   });
 
+  test('原图 URL 只补协议，不改尺寸；缩略图仍然要 500x500 变体', () {
+    expect(
+      basicArtOriginalRequestUrl('//p1.music.126.net/a.jpg'),
+      'https://p1.music.126.net/a.jpg',
+    );
+    expect(
+      basicArtRequestUrl('//p1.music.126.net/a.jpg'),
+      'https://p1.music.126.net/a.jpg?param=500y500',
+    );
+  });
+
+  test('原图档位不改成 500x500，单条上限按原图放宽', () async {
+    final _FakeClient client = _FakeClient();
+    final BasicArtCacheWorkerCore core = makeCore(client: client);
+    const String url = 'https://p1.music.126.net/original.jpg';
+    final Future<String?> pending = core.localPath(
+      url,
+      baseDirectory: tempDir.path,
+      priority: BasicArtRequestPriority.prefetch,
+      original: true,
+    );
+    final Completer<_FakeReply> gate = await _gateFor(client, url);
+    expect(
+      client.requested,
+      contains(url),
+      reason: '详情页要原图，不能被改写成 param=500y500',
+    );
+    gate.complete(
+      _FakeReply(<int>[1, 2, 3], declaredLength: kBasicArtMaxEntryBytes + 1),
+    );
+    expect(await pending, isNotNull, reason: '原图上限高于缩略图，超过 4 MiB 仍可落盘');
+  });
+
   test('空响应 / 失败状态都返回 null 且不落盘', () async {
     final _FakeClient client = _FakeClient();
     final BasicArtCacheWorkerCore core = makeCore(client: client);

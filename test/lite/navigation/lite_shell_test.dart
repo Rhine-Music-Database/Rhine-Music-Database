@@ -258,6 +258,7 @@ class _CountingCache extends BasicArtCache {
   Future<String?> localPath(
     String url, {
     BasicArtRequestPriority priority = BasicArtRequestPriority.visible,
+    bool original = false,
   }) {
     requests++;
     return Future<String?>.value();

@@ -30,6 +30,13 @@ const int kBasicArtMaxEntries = 64;
 const int kBasicArtMaxTotalBytes = 64 * 1024 * 1024;
 const int kBasicArtMaxEntryBytes = 4 * 1024 * 1024;
 
+/// 详情页原图的单条上限。
+///
+/// 列表用的是 `param=500y500` 变体（数百 KiB），而原图常见 1–3 MiB、个别
+/// 8–14 MiB。原图只按曲目留一张、且只在播放时抓一次，所以放宽单条上限；
+/// 总量仍受 [kBasicArtMaxTotalBytes] 与 LRU 约束。
+const int kBasicArtMaxOriginalEntryBytes = 12 * 1024 * 1024;
+
 /// 调度上限：同时在飞 8 个、排队 64 个（滚动时预取再多也只能排到这个深度）。
 const int kBasicArtMaxActiveRequests = 8;
 const int kBasicArtMaxQueuedRequests = 64;
@@ -44,15 +51,19 @@ const String kBasicArtUserAgent = 'RhineMusicDatabase/1.0 (Android)';
 /// 请求优先级：正在显示（`visible`）优先于为下一行提前预热（`prefetch`）。
 enum BasicArtRequestPriority { visible, prefetch }
 
+/// 补协议、去空白：缓存键与 HTTP 请求都用它，不做尺寸改写。
+String basicArtOriginalRequestUrl(String url) {
+  final String trimmed = url.trim();
+  return trimmed.startsWith('//') ? 'https:$trimmed' : trimmed;
+}
+
 /// 统一封面请求 URL：协议相对地址补 HTTPS，网易云原图改请求 500x500 变体。
 ///
 /// 网易云部分原图有 8–14 MiB，超过 [kBasicArtMaxEntryBytes]；同一 CDN 的
-/// `param=500y500` 变体通常只有数百 KiB，既保留详情页清晰度，也不放宽缓存上限。
+/// `param=500y500` 变体通常只有数百 KiB，列表/播放条用它就够。
+/// 详情页要的是原图，走 [basicArtOriginalRequestUrl]。
 String basicArtRequestUrl(String url) {
-  final String trimmed = url.trim();
-  final String normalized = trimmed.startsWith('//')
-      ? 'https:$trimmed'
-      : trimmed;
+  final String normalized = basicArtOriginalRequestUrl(url);
   final Uri? uri = Uri.tryParse(normalized);
   if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
     return normalized;
@@ -79,10 +90,15 @@ String basicArtRequestUrl(String url) {
 abstract interface class BasicArtCacheWorker {
   /// 取（必要时抓取）本地文件路径。[baseDirectory] 是主 isolate 解析好的平台
   /// 缓存目录（工人自己在下面建 `basic_art`），null 表示这台平台没有可写目录。
+  ///
+  /// [original] 为 true 时按原图取（不做 `param=500y500` 改写，单条上限放宽到
+  /// [kBasicArtMaxOriginalEntryBytes]），供曲目详情页使用；列表/播放条用默认的
+  /// 缩略图变体。
   Future<String?> localPath(
     String url, {
     required String? baseDirectory,
     required BasicArtRequestPriority priority,
+    bool original = false,
   });
 
   /// 读缓存文件的原始字节，供主 isolate 解码；文件不存在/不是文件时 null。
@@ -114,6 +130,7 @@ class BasicArtCacheWorkerCore
     this.maxEntries = kBasicArtMaxEntries,
     this.maxTotalBytes = kBasicArtMaxTotalBytes,
     this.maxEntryBytes = kBasicArtMaxEntryBytes,
+    this.maxOriginalEntryBytes = kBasicArtMaxOriginalEntryBytes,
     this.timeout = const Duration(seconds: 12),
   });
 
@@ -126,7 +143,15 @@ class BasicArtCacheWorkerCore
   final int maxEntries;
   final int maxTotalBytes;
   final int maxEntryBytes;
+
+  /// 原图（详情页）单条上限，默认 [kBasicArtMaxOriginalEntryBytes]。
+  final int maxOriginalEntryBytes;
   final Duration timeout;
+
+  /// 读缓存字节的上限：原图可能比缩略图大，读回时按较大的那个放开。
+  int get _maxReadBytes => maxEntryBytes > maxOriginalEntryBytes
+      ? maxEntryBytes
+      : maxOriginalEntryBytes;
 
   HttpClient? _ownClient;
   bool _closed = false;
@@ -156,8 +181,11 @@ class BasicArtCacheWorkerCore
     String url, {
     required String? baseDirectory,
     required BasicArtRequestPriority priority,
+    bool original = false,
   }) {
-    final String normalized = basicArtRequestUrl(url);
+    final String normalized = original
+        ? basicArtOriginalRequestUrl(url)
+        : basicArtRequestUrl(url);
     if (_closed || normalized.isEmpty) {
       return Future<String?>.value(null);
     }
@@ -204,6 +232,7 @@ class BasicArtCacheWorkerCore
       key: key,
       baseDirectory: base,
       priority: priority,
+      limitBytes: original ? maxOriginalEntryBytes : maxEntryBytes,
     );
     _pending[key] = request;
     _admit(request);
@@ -266,7 +295,7 @@ class BasicArtCacheWorkerCore
         return null;
       }
       final int length = file.lengthSync();
-      if (length <= 0 || length > maxEntryBytes) {
+      if (length <= 0 || length > _maxReadBytes) {
         return null;
       }
       final Uint8List bytes = file.readAsBytesSync();
@@ -408,7 +437,12 @@ class BasicArtCacheWorkerCore
   Future<void> _run(_ArtRequest request) async {
     String? path;
     try {
-      path = await _fetch(request.url, request.key, request.baseDirectory);
+      path = await _fetch(
+        request.url,
+        request.key,
+        request.baseDirectory,
+        request.limitBytes,
+      );
     } on Object {
       path = null;
     }
@@ -509,7 +543,12 @@ class BasicArtCacheWorkerCore
     return path;
   }
 
-  Future<String?> _fetch(String url, String key, String baseDirectory) async {
+  Future<String?> _fetch(
+    String url,
+    String key,
+    String baseDirectory,
+    int limitBytes,
+  ) async {
     final String? dir = _ensureDirectory(baseDirectory);
     if (dir == null) {
       return null;
@@ -538,13 +577,13 @@ class BasicArtCacheWorkerCore
         return null;
       }
       final int declared = response.contentLength;
-      if (declared > maxEntryBytes) {
+      if (declared > limitBytes) {
         await _discard(response);
         return null;
       }
       // 有界读自己带超时并在超时/超限/错误时取消订阅：
       // `.timeout()` 只结束结果 Future，底层流会继续被读（半开流永不结束）。
-      final Uint8List bytes = await _readBounded(response);
+      final Uint8List bytes = await _readBounded(response, limitBytes);
       if (bytes.isEmpty) {
         return null;
       }
@@ -590,7 +629,7 @@ class BasicArtCacheWorkerCore
   /// 只把 `.timeout()` 套在 `await for` 上是不够的：Future 被超时结束之后，
   /// 那个 `await for` 的 subscription 仍然挂在流上，半开响应会一直占着连接
   /// 和调度槽；而且 `HttpClientResponse` 只有在订阅被取消时才会真正关闭。
-  Future<Uint8List> _readBounded(HttpClientResponse response) {
+  Future<Uint8List> _readBounded(HttpClientResponse response, int limitBytes) {
     final Completer<Uint8List> done = Completer<Uint8List>();
     final BytesBuilder builder = BytesBuilder(copy: false);
     StreamSubscription<List<int>>? subscription;
@@ -622,7 +661,7 @@ class BasicArtCacheWorkerCore
             return;
           }
           builder.add(chunk);
-          if (builder.length > maxEntryBytes) {
+          if (builder.length > limitBytes) {
             // 声明长度不可信时用实际字节兜底：超限就立刻停止读。
             finish(Uint8List(0));
           }
@@ -632,7 +671,7 @@ class BasicArtCacheWorkerCore
           if (finished) {
             return;
           }
-          if (builder.length > maxEntryBytes) {
+          if (builder.length > limitBytes) {
             finish(Uint8List(0));
             return;
           }
@@ -754,11 +793,13 @@ class _ArtRequest {
     required this.key,
     required this.baseDirectory,
     required this.priority,
+    required this.limitBytes,
   });
 
   final String url;
   final String key;
   final String baseDirectory;
+  final int limitBytes;
   BasicArtRequestPriority priority;
   final Completer<String?> completer = Completer<String?>();
   bool active = false;

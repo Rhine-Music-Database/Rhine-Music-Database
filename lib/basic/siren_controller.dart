@@ -3671,7 +3671,13 @@ class BasicController extends ChangeNotifier
       // 封面永远不是播放错误：目录缺失、读盘、落盘、上报里的任何异常都在这里
       // 咽掉并留空封面，绝不让一个未处理的 zone error 打到 debug 红屏。
       try {
-        final String? path = await cache.localPath(requestUrl);
+        // 播放时只抓这一次：原图落进缓存目录，既给通知栏封面，也给曲目详情页。
+        // 取不到（过大/404）就如实留空，详情页自己会回落到 500x500 变体。
+        final String? path = await cache.localPath(
+          requestUrl,
+          priority: BasicArtRequestPriority.prefetch,
+          original: true,
+        );
         if (_artInFlight == generation) {
           // 归还在飞名额（无论成功失败）：只有真正拥有这个名额的那次请求才还。
           _artInFlight = -1;

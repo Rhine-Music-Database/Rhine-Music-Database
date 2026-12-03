@@ -137,6 +137,15 @@ extension BasicListItemResult on BasicListItem {
   };
 }
 
+// [cover] 封面取图档位（同一套缓存，两种尺寸）。
+enum LiteCoverSource {
+  /// 列表 / 播放条：缓存的 500x500 缩略图变体。
+  thumbnail,
+
+  /// 曲目详情页：缓存的原图（播放时已预热），取不到时回落到缩略图。
+  original,
+}
+
 // [cover] 缓存封面、有限重试、下拉刷新后重新入队。
 class LiteCover extends StatefulWidget {
   const LiteCover({
@@ -144,6 +153,7 @@ class LiteCover extends StatefulWidget {
     required this.artCache,
     required this.glyph,
     this.dimension = 44,
+    this.source = LiteCoverSource.thumbnail,
     super.key,
   });
 
@@ -151,6 +161,7 @@ class LiteCover extends StatefulWidget {
   final BasicArtCache? artCache;
   final LiteGlyph glyph;
   final double dimension;
+  final LiteCoverSource source;
 
   @override
   State<LiteCover> createState() => _CoverState();
@@ -278,6 +289,8 @@ class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
     setState(() {});
   }
 
+  /// [cover] 列表与播放条走缓存的 `param=500y500` 变体；详情页走原图
+  /// （播放时已按原图预热，命中就不再下载），原图取不到时回落到缩略图。
   void _maybeLoad() {
     if (!_gateReady || _started || _loading) return;
     _started = true;
@@ -290,14 +303,26 @@ class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
       LitePerfMonitor.count('cover_cache');
     }
     _loading = true;
-    final Future<String?> path = widget.artCache!.localPath(_remoteUrl(cover));
+    final BasicArtCache cache = widget.artCache!;
+    final Future<String?> path = () async {
+      if (!_original) {
+        return cache.localPath(_remoteUrl(cover));
+      }
+      final String? big = await cache.localPath(
+        _originalUrl(cover),
+        priority: BasicArtRequestPriority.prefetch,
+        original: true,
+      );
+      if (big != null && big.isNotEmpty) return big;
+      return cache.localPath(_remoteUrl(cover));
+    }();
     _path = path;
     path.then(
       (String? value) {
         if (!mounted) return;
         _loading = false;
         if (value == null || value.isEmpty) {
-          _scheduleRetry(invalidate: true);
+          _scheduleRetry();
         } else {
           setState(() {});
         }
@@ -305,12 +330,12 @@ class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
       onError: (Object _, StackTrace _) {
         if (!mounted) return;
         _loading = false;
-        _scheduleRetry(invalidate: true);
+        _scheduleRetry();
       },
     );
   }
 
-  void _scheduleRetry({required bool invalidate}) {
+  void _scheduleRetry() {
     if (!mounted ||
         _retryPending ||
         _retryTimer != null ||
@@ -323,7 +348,7 @@ class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
       _retryTimer = null;
       _retryPending = false;
       if (!mounted) return;
-      if (invalidate) widget.artCache?.invalidate(widget.cover);
+      widget.artCache?.invalidate(widget.cover);
       _started = false;
       _path = null;
       _maybeLoad();
@@ -337,14 +362,19 @@ class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
     _retryPending = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _retryPending = false;
-      if (mounted) _scheduleRetry(invalidate: true);
+      if (mounted) _scheduleRetry();
     });
   }
 
   static bool _isDataCover(String cover) =>
       cover.startsWith('data:image') || cover.startsWith('[image omitted]');
 
+  /// 详情页要原图；列表与播放条用缩略图变体。
+  bool get _original => widget.source == LiteCoverSource.original;
+
   static String _remoteUrl(String cover) => basicArtRequestUrl(cover);
+
+  static String _originalUrl(String cover) => basicArtOriginalRequestUrl(cover);
 
   static bool _isDirectCover(String cover) {
     if (_isDataCover(cover)) return true;
@@ -373,7 +403,7 @@ class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
           frameBuilder: _frameBuilder,
           errorBuilder: (context, error, stack) {
             _imageFailed();
-            return placeholder;
+            return const SizedBox.expand();
           },
         );
       } on FormatException {
@@ -391,7 +421,7 @@ class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
         frameBuilder: _frameBuilder,
         errorBuilder: (context, error, stack) {
           _imageFailed();
-          return placeholder;
+          return const SizedBox.expand();
         },
       );
     }
@@ -407,7 +437,7 @@ class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
         frameBuilder: _frameBuilder,
         errorBuilder: (context, error, stack) {
           _imageFailed();
-          return placeholder;
+          return const SizedBox.expand();
         },
       );
     }
@@ -481,7 +511,7 @@ class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
                             .ceil(),
                     errorBuilder: (context, error, stack) {
                       _imageFailed();
-                      return placeholder;
+                      return const SizedBox.expand();
                     },
                   ),
                   placeholder,

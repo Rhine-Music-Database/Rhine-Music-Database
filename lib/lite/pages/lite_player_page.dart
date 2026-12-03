@@ -48,6 +48,8 @@ class LiteSongPage extends StatelessWidget {
                 artCache: controller.artCache,
                 glyph: LiteGlyph.album,
                 dimension: 210,
+                // [cover] 详情页要原图：播放时已预热进缓存目录，命中就不再下载。
+                source: LiteCoverSource.original,
               ),
             ),
           ),
