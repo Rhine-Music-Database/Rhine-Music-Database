@@ -119,7 +119,7 @@ debug 构建：
 npm run build:flutter:android -- --debug
 ```
 
-不要直接调用裸 `flutter build apk` 作为正式构建入口：它会跳过资源准备、native 编译、ABI 分片参数、版本码校正和末尾 APK 审计。若 staging 与 native 均未变化，裸命令只适合快速重打 Dart 层。
+不要直接调用裸 `flutter build apk` 作为正式构建入口：它会跳过资源准备、native 编译、ABI 分片参数、版本码校正和末尾 APK 审计。若 staging 与 native 均未变化，裸命令只适合快速重打 Dart 层，且必须显式带 `--target lib/android_entrypoints.dart`：Gradle 会在打包前硬校验 Qt staging 是否完整（缺 .so / rcc / jar 直接失败）以及 Dart 入口是不是那个同时含 `main` 与 `liteMain` 的文件，不满足就报错——否则打出来的包会一启动就黑屏。
 
 完整命令、签名、缓存与故障排查见 [Android 构建与平台说明](docs/ANDROID.md)。
 

@@ -32,7 +32,7 @@
 
 ## 约定
 
-- 正式 Android 产物只走 `npm run build:flutter:android`；裸 `flutter build apk` 会跳过 Qt、资源和版本码编排步骤。
+- 正式 Android 产物只走 `npm run build:flutter:android`；裸 `flutter build apk` 会跳过 Qt、资源和版本码编排步骤。Gradle 在出包前有两条硬门：Qt staging 必须按 `res/values/libs.xml` 清单完整（缺库即失败），Dart 入口必须是 `lib/android_entrypoints.dart`（缺 `liteMain` 会让行动模式启动即黑屏）。
 - 修改插件 SDK、manifest/descriptor 或 operation 时，同步更新类型、schema、实现和回归测试；有意变更契约后先运行 `node scripts/check-contract-freeze.cjs --write`，再运行 `npm run check:contract-freeze`。
 - 涉及 HUD、场景、布局或平台能力的 Flutter 改动，先查 `docs/flutter-migration/contracts/` 中的对应冻结契约，不要凭截图或实现习惯改写协议。
 - 新增运行时资源时同步更新 `pubspec.yaml` 的 `flutter.assets`；目录声明不递归。
