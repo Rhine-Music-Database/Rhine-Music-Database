@@ -28,23 +28,24 @@ void main() {
     expect(navigation.currentId, 'discover-first');
   });
 
-  testWidgets('bottom tab jump is immediate and ignores stale page events', (
-    tester,
-  ) async {
-    final navigation = LiteNavigation('search');
-    addTearDown(navigation.dispose);
-    await tester.pumpWidget(_app(navigation));
+  testWidgets(
+    'bottom tab jump updates navigation immediately and ignores stale page events',
+    (tester) async {
+      final navigation = LiteNavigation('search');
+      addTearDown(navigation.dispose);
+      await tester.pumpWidget(_app(navigation));
 
-    await tester.tap(find.text('发现'));
-    await tester.pump();
-    expect(navigation.currentId, 'discover');
+      await tester.tap(find.text('发现'));
+      await tester.pump();
+      expect(navigation.currentId, 'discover');
 
-    await tester.tap(find.text('搜索'));
-    await tester.pump();
-    await tester.tap(find.text('设置'));
-    await tester.pump();
-    expect(navigation.currentId, 'settings');
-  });
+      await tester.tap(find.text('搜索'));
+      await tester.pump();
+      await tester.tap(find.text('设置'));
+      await tester.pump();
+      expect(navigation.currentId, 'settings');
+    },
+  );
 
   testWidgets('brand, bottom tabs and detail stay inside the portrait insets', (
     tester,
@@ -221,7 +222,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
     }
     expect(cache.requests, 0);
-    await tester.pump(const Duration(milliseconds: 16));
+    // [motion] 换页动画（~280ms）里目标页随视口渐入才被构建，门控激活比
+    // 瞬跳晚一帧；多泵几帧覆盖位移——空闲计时照样在激活后 500ms 放行。
+    for (int i = 0; i < 3; i += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
     expect(cache.requests, 1);
   });
 }

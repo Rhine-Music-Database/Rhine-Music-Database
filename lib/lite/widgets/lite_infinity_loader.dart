@@ -220,6 +220,10 @@ const double _kGlyphStrokeRatio = 0.6;
 /// 拖动中 − 方块边长的起点（占线宽比例）：0.3 → 1.0 随拉距长满。
 const double _kMinusSquareFrom = 0.3;
 
+/// 第二阶段（+ 旋转、− 延伸）在下拉行程中的起点占比：只占最后 25%
+/// （用户定值），前 75% 是 − 方块长大。
+const double _kPhaseTwoFrom = 0.75;
+
 /// 拖动中整体放大的起点：0.55 → 1.0 随拉距长满（刷新时保持满幅）。
 const double _kLoaderScaleFrom = 0.55;
 
@@ -230,11 +234,12 @@ const double _kLoaderScaleFrom = 0.55;
 /// 时按内部时间轴循环：起点停 [_kRestPause] → 匀加速出发 → 巡航 → 匀减速
 /// 回到起点（一圈巡航时长 = [cycle]，完整周期 = cycle + 停顿）。
 ///
-/// 符号动画（下拉刷新细节）：
-/// - 拖动中整体随拉距放大（[_kLoaderScaleFrom] → 1.0）；左圆 + 直立跟随，
-///   右圆 − 显示为随拉距增大的正方块（边长 [_kMinusSquareFrom] → 1 倍线宽）。
-/// - 松手触发刷新（progress 转 null）时：+ 逆时针旋转 90°（一次），
-///   − 方块左右延伸成横杠。
+/// 符号动画（第二阶段占下拉行程的最后 25%，随拉距驱动）：
+/// - 拖动中整体随拉距放大（[_kLoaderScaleFrom] → 1.0）；前 75% − 方块
+///   长大（[_kMinusSquareFrom] → 1 倍符号线宽）；最后 25%（[_kPhaseTwoFrom]）
+///   第二阶段：+ 逆时针旋转 90°、− 左右延伸成横杠。
+/// - 松手触发刷新（progress 转 null）时符号已是终态，直接贴住不重播；
+///   缺口循环从起点停顿段重新开演。
 class LiteInfinityLoader extends StatefulWidget {
   const LiteInfinityLoader({
     super.key,
@@ -273,8 +278,10 @@ class _LiteInfinityLoaderState extends State<LiteInfinityLoader>
     duration: widget.cycle + _kRestPause,
   );
 
-  /// 符号刷新动画（0→1）：+ 逆时针转 90°、− 方块延伸成横杠，一次性。
-  /// 时长用户定值：松手后的动画节奏比常规慢一倍（840ms）。
+  /// 符号姿态占位（0 = 拖动初态：+ 直立、− 小方块；1 = 终态：+ 已逆时针
+  /// 转 90°、− 为横杠）。第二阶段动画随下拉由 [pull] 驱动后，这个控制器
+  /// 不再播放动画——只在松手时贴 1、回到拖动态时归 0；born-null（程序化
+  /// 刷新态）在 initState 里直接置 1。
   late final AnimationController _glyph = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 840),
@@ -297,9 +304,10 @@ class _LiteInfinityLoaderState extends State<LiteInfinityLoader>
     final bool driven = widget.progress != null;
     final bool wasDriven = oldWidget.progress != null;
     if (!driven && wasDriven) {
-      // 松手触发刷新：+ 逆时针 90°、− 方块左右延伸成横杠。
-      _glyph.forward(from: 0);
-      // 拖满一圈缺口正好回到起点；循环从停顿段重新开演（停 200ms 再出发）。
+      // 松手触发刷新：符号第二阶段已随下拉走完（拉满时就是终态），这里
+      // 只需贴到终态，不重播动画。拖满一圈缺口正好回到起点；循环从停顿
+      // 段重新开演（停 200ms 再出发）。
+      _glyph.value = 1;
       _controller
         ..stop()
         ..value = 0;
@@ -389,10 +397,11 @@ class _InfinityPainter extends CustomPainter {
   final Color color;
   final double strokeWidth;
 
-  /// 拖动进度（0..1）；null = 刷新态（符号动画由 [refreshT] 驱动）。
+  /// 拖动进度（0..1）；null = 刷新态（符号姿态由 [refreshT] 驱动）。
   final double? pull;
 
-  /// 刷新符号动画进度（0..1，已过缓动）：+ 旋转角与 − 延伸量都由它派生。
+  /// 刷新态符号姿态值（0..1，已过缓动）：拖动中不使用（姿态随 [pull]），
+  /// 循环中恒为 1（终态：+ 已转 90°、− 为横杠）。
   final double refreshT;
 
   @override
@@ -436,12 +445,17 @@ class _InfinityPainter extends CustomPainter {
       ..strokeCap = ui.StrokeCap.butt
       ..strokeWidth = glyphUnits
       ..color = color;
-    // +：拖动中直立（整体随拉距放大）；刷新触发后逆时针转 90°（一次）。
+    // +：第二阶段（逆时针 90°）只占下拉行程的最后 25%——前 75% 直立
+    // 跟随，后 25% 随拉距转满；刷新态（循环中）由 refreshT 驱动（终态）。
     // canvas.rotate 正角在 y 向下坐标系里是顺时针，逆时针取负角。
+    final double? dragPull = pull;
+    final double glyphT = dragPull == null
+        ? refreshT
+        : ((dragPull - _kPhaseTwoFrom) / (1 - _kPhaseTwoFrom)).clamp(0.0, 1.0);
     canvas.save();
     canvas.translate(70, 71.5);
-    if (pull == null && refreshT > 0) {
-      canvas.rotate(-math.pi / 2 * refreshT);
+    if (glyphT > 0) {
+      canvas.rotate(-math.pi / 2 * glyphT);
     }
     canvas.drawLine(
       const ui.Offset(-_kGlyphArm, 0),
@@ -454,16 +468,16 @@ class _InfinityPainter extends CustomPainter {
       glyph,
     );
     canvas.restore();
-    // −：拖动中是随拉距增大的正方块（边长 0.3→1 倍符号线宽，butt 端点下
-    // 「长度 == 厚度」即标准方块）；刷新后左右延伸成横杠（半长 ½符号线宽
-    // → _kGlyphArm，厚度收成符号线宽）。
+    // −：前 75% 是方块长大（边长 0.3 → 1 倍符号线宽，butt 端点下
+    // 「长度 == 厚度」即标准方块）；最后 25% 第二阶段，左右延伸成横杠
+    // （半长 ½边长 → _kGlyphArm）。刷新态由 refreshT 驱动（恒为终态）。
     double minusSide;
     double minusHalf;
-    final double? dragPull = pull;
     if (dragPull != null) {
+      final double squareT = (dragPull / _kPhaseTwoFrom).clamp(0.0, 1.0);
       minusSide =
-          glyphUnits * (_kMinusSquareFrom + (1 - _kMinusSquareFrom) * dragPull);
-      minusHalf = minusSide / 2;
+          glyphUnits * (_kMinusSquareFrom + (1 - _kMinusSquareFrom) * squareT);
+      minusHalf = minusSide / 2 + (_kGlyphArm - minusSide / 2) * glyphT;
     } else {
       minusSide = glyphUnits;
       minusHalf = glyphUnits / 2 + (_kGlyphArm - glyphUnits / 2) * refreshT;

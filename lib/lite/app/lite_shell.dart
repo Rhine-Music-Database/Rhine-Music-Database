@@ -1,4 +1,6 @@
-// [file] lite_shell.dart - 区块索引: [layout] [gesture] [keep] [nav]
+// [file] lite_shell.dart - 区块索引: [layout] [gesture] [keep] [boot] [nav]
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
@@ -48,6 +50,11 @@ class _LiteShellState extends State<LiteShell> {
   int _currentPage = 0;
   int? _pendingNavigationPage;
 
+  /// [boot] 允许真正初始化（跑 page.builder）的页面 id。切换动画期间
+  /// 保持旧值，落地后才切到目标页——未初始化的页面在飞行途中只画空壳，
+  /// 首建的数据加载/整页构建不会吃掉动画帧（页面加载在切换后再开始）。
+  final ValueNotifier<String> _livePage = ValueNotifier<String>('');
+
   /// 未接入播放条可见性时的兜底：导航始终按"独立一块板"画。
   static final ValueListenable<bool> _neverBarVisible = ValueNotifier<bool>(
     false,
@@ -58,6 +65,7 @@ class _LiteShellState extends State<LiteShell> {
     super.initState();
     widget.navigation.updatePages(widget.pages);
     _currentPage = widget.navigation.index;
+    _livePage.value = widget.pages[_currentPage].id;
     _pages = PageController(initialPage: _currentPage);
     widget.navigation.addListener(_navigationChanged);
   }
@@ -87,16 +95,36 @@ class _LiteShellState extends State<LiteShell> {
       });
     }
     if (_currentPage != target && _pages.hasClients) {
+      final int distance = (target - _currentPage).abs();
       _currentPage = target;
       _pendingNavigationPage = target;
-      _pages.jumpToPage(target);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || _pendingNavigationPage != target) return;
-        final double? page = _pages.hasClients ? _pages.page : null;
-        if (page != null && page.round() == target) {
-          _pendingNavigationPage = null;
-        }
-      });
+      // [motion] 底栏驱动的换页走真实滑动动画（与手势滑动同一条轨道）：
+      // 跨页跳转从中间页上飞过——中间页入视口才懒构建、封面被
+      // LiteCoverLoadGate 门控（active 只认目标页）不加载；时长随页距
+      // 放大并封顶，跨页同样有连续滑动观感。动画被用户抢手势/连点打断
+      // 时 Future 立即完成，悬挂的 pending 在 whenComplete 清掉；到位时
+      // 的 onPageChanged(target) 也会认领。
+      unawaited(
+        _pages
+            .animateToPage(
+              target,
+              duration: Duration(
+                milliseconds: 280 + 80 * (distance - 1).clamp(0, 3),
+              ),
+              curve: Curves.fastOutSlowIn,
+            )
+            .whenComplete(() {
+              if (_pendingNavigationPage != target) return;
+              _pendingNavigationPage = null;
+              // [boot] 动画到位（或被抢手势后恰好停在目标页）才放行目标页
+              // 初始化；被抢走落点的情况交给 onPageChanged 认领。
+              if (!mounted) return;
+              final double? page = _pages.hasClients ? _pages.page : null;
+              if (page?.round() == target) {
+                _livePage.value = widget.pages[target].id;
+              }
+            }),
+      );
     }
     if (mounted) setState(() {});
   }
@@ -105,6 +133,7 @@ class _LiteShellState extends State<LiteShell> {
   void dispose() {
     widget.navigation.removeListener(_navigationChanged);
     _pages.dispose();
+    _livePage.dispose();
     super.dispose();
   }
 
@@ -196,7 +225,16 @@ class _LiteShellState extends State<LiteShell> {
                                   child: LitePullToRefresh(
                                     name: page.id,
                                     onRefresh: page.onRefresh,
-                                    child: Builder(builder: page.builder),
+                                    // [boot] 首建推迟到成为当前页之后；
+                                    // _PageBoot 在 _KeepPage 缓存内部自己
+                                    // 跟随 _livePage，绕开 KeepPage 的
+                                    // 子树缓存（revision 不变不换子树）。
+                                    child: _PageBoot(
+                                      pageId: page.id,
+                                      live: _livePage,
+                                      revision: page.revision,
+                                      builder: page.builder,
+                                    ),
                                   ),
                                 ),
                               );
@@ -214,11 +252,15 @@ class _LiteShellState extends State<LiteShell> {
                               if (programmatic) {
                                 if (_pendingNavigationPage == index) {
                                   _pendingNavigationPage = null;
+                                  // [boot] 动画到位：目标页此刻才开始初始化。
+                                  _livePage.value = page.id;
                                 }
                                 return;
                               }
                               // [sync] 先认领物理页，再通知导航，避免监听回声再次跳页。
                               _currentPage = index;
+                              // [boot] 手势滑动越中线：新当前页放行初始化。
+                              _livePage.value = page.id;
                               if (navigation.currentId != page.id) {
                                 widget.onSwipePageSelected?.call(page.group);
                                 navigation.go(page.id);
@@ -289,6 +331,85 @@ class _LiteShellState extends State<LiteShell> {
         ),
       ),
     );
+  }
+}
+
+/// [boot] 页面初始化闸门：页面只在成为「当前页」（[_livePage] 指向它）后
+/// 才真正跑 [builder]。
+///
+/// 背景：底栏跨页跳转的滑动动画里，未初始化的页面会在飞行途中被构建，
+/// 首建的数据加载/整页构建把动画帧吃光（观感：动画被丢弃）。把 builder
+/// 推迟到切换完成（动画落地 / 滑动越中线的下一帧），飞行途中只画空壳；
+/// 构建一次后永久缓存（配合 [_KeepPage] 的 keep-alive，重访不重建）。
+///
+/// 放在 [_KeepPage] 缓存子树内部的原因：_KeepPage 对 revision 不变的子树
+/// 不做替换，live 变化必须由闸门自己监听（ValueListenable）来响应。
+class _PageBoot extends StatefulWidget {
+  const _PageBoot({
+    required this.pageId,
+    required this.live,
+    required this.revision,
+    required this.builder,
+  });
+
+  final String pageId;
+  final ValueListenable<String> live;
+
+  /// 与 [_KeepPage.revision] 同源：变化即丢弃缓存内容，live 命中时当场重建。
+  final Object? revision;
+  final WidgetBuilder builder;
+
+  @override
+  State<_PageBoot> createState() => _PageBootState();
+}
+
+class _PageBootState extends State<_PageBoot> {
+  Widget? _content;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.live.addListener(_onLiveChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _PageBoot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.live != widget.live) {
+      oldWidget.live.removeListener(_onLiveChanged);
+      widget.live.addListener(_onLiveChanged);
+    }
+    if (oldWidget.revision != widget.revision) {
+      // [boot] revision 刷新（如登录态/目录签名变化）：丢弃缓存，
+      // live 命中时下一帧重建，未激活页回到空壳等待放行。
+      _content = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.live.removeListener(_onLiveChanged);
+    super.dispose();
+  }
+
+  void _onLiveChanged() {
+    if (_content != null || widget.live.value != widget.pageId) return;
+    // 用本元素 context 组装页面（InheritedWidget 查询推迟到挂载时求值）。
+    _content = widget.builder(context);
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_content == null) {
+      if (widget.live.value == widget.pageId) {
+        // 出生即当前页（首屏 / revision 刷新）：当场初始化。
+        _content = widget.builder(context);
+      } else {
+        return const SizedBox.expand();
+      }
+    }
+    return _content!;
   }
 }
 
