@@ -126,47 +126,51 @@ class _LiteShellState extends State<LiteShell> {
         child: Scaffold(
           // [frost] 播放条和底部导航是盖在页面内容之上的磨砂浮层（要有"底下的
           // 像素"才模糊得起来）；品牌顶栏不浮层，按普通块级放在内容上面。
+          // [detail] 详情页全屏化：顶栏/公告块与播放条/底栏都让位，详情独占
+          // 整个安全区（页面自带页头与返回；系统返回键由 PopScope 接管）。
           body: SafeArea(
             child: Column(
               children: [
-                const _Brand(),
-                if (widget.announcement case final String announcement)
-                  Container(
-                    margin: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 9,
-                    ),
-                    decoration: BoxDecoration(
-                      color: palette.surface,
-                      border: Border.all(color: palette.line, width: .7),
-                    ),
-                    child: Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Text(
-                            announcement,
-                            style: TextStyle(
-                              color: palette.muted,
-                              fontSize: 10,
-                            ),
-                          ),
-                        ),
-                        if (widget.retry != null)
-                          InkWell(
-                            onTap: widget.retry,
+                if (detail == null) ...<Widget>[
+                  const _Brand(),
+                  if (widget.announcement case final String announcement)
+                    Container(
+                      margin: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 9,
+                      ),
+                      decoration: BoxDecoration(
+                        color: palette.surface,
+                        border: Border.all(color: palette.line, width: .7),
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          Expanded(
                             child: Text(
-                              '重试',
+                              announcement,
                               style: TextStyle(
-                                color: palette.ink,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
+                                color: palette.muted,
+                                fontSize: 10,
                               ),
                             ),
                           ),
-                      ],
+                          if (widget.retry != null)
+                            InkWell(
+                              onTap: widget.retry,
+                              child: Text(
+                                '重试',
+                                style: TextStyle(
+                                  color: palette.ink,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
-                  ),
+                ],
                 Expanded(
                   child: ClipRect(
                     child: Stack(
@@ -230,15 +234,17 @@ class _LiteShellState extends State<LiteShell> {
                             color: palette.paper,
                             child: detail,
                           ),
-                        // [frost] 播放条浮在详情/页面之上，底部让出导航条的高度。
-                        if (!keyboardVisible && widget.playerBar != null)
+                        // [frost] 播放条浮在页面之上（详情全屏时不盖详情），底部让出导航条的高度。
+                        if (detail == null &&
+                            !keyboardVisible &&
+                            widget.playerBar != null)
                           Positioned(
                             left: 0,
                             right: 0,
                             bottom: liteBottomNavInset,
                             child: widget.playerBar!,
                           ),
-                        if (!keyboardVisible)
+                        if (detail == null && !keyboardVisible)
                           Positioned(
                             left: 0,
                             right: 0,

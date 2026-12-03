@@ -100,8 +100,8 @@ class _LiteAccountPageState extends State<LiteAccountPage> {
       key: const PageStorageKey<String>('lite-account'),
       controller: _scroll,
       physics: const AlwaysScrollableScrollPhysics(parent: LiteScrollPhysics()),
-      // [frost] 末行要能滚到磨砂播放条之上。
-      padding: const EdgeInsets.only(bottom: liteBottomOverlayInset),
+      // [detail] 全屏详情无底部浮层，只留滚动收尾余量。
+      padding: const EdgeInsets.only(bottom: liteDetailBottomInset),
       children: <Widget>[
         const LitePageHeading(
           title: '我的',

@@ -70,10 +70,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(visible(LitePluginsPage), findsNothing);
       expect(visible(LiteSettingsPage), findsOneWidget);
+      // [detail] 全屏化后详情期间底部导航整体隐藏，系统返回键是唯一出口。
       await tapSettingsRow('我的');
       expect(visible(LiteAccountPage), findsOneWidget);
-      await tester.tap(settingsTab);
+      expect(find.text('ARCHIVE').hitTestable(), findsNothing);
+      await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
+      expect(visible(LiteAccountPage), findsNothing);
       expect(visible(LiteSettingsPage), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());

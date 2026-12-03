@@ -73,22 +73,15 @@ void main() {
     expect(navigation.group, LiteTab.settings);
     navigation.openDetail(const SizedBox.expand(key: _content));
     await tester.pumpAndSettle();
-    final player = find.byKey(_bar);
-    // [frost] 播放条是盖在内容上的磨砂层：详情页和条子共用同一条底边，
-    // [frost] 播放条与底部导航连成一面：条子底边落在导航顶上（让出导航高度），
-    // 导航补在屏幕底边。详情页铺满整个 body。
+    // [detail] 详情全屏化：顶栏（RHINE LAB）、公告块、播放条与底部导航都让位，
+    // 详情独占整个安全区（上沿贴状态栏、下沿贴手势条）。
+    expect(find.text('RHINE LAB'), findsNothing);
+    expect(find.text('MUSIC ARCHIVE / 音乐资料库'), findsNothing);
+    expect(find.byKey(_bar), findsNothing);
+    expect(find.text('ARCHIVE'), findsNothing);
     final Rect detail = tester.getRect(find.byKey(_content));
-    final Rect barRect = tester.getRect(player);
-    expect(barRect.bottom, detail.bottom - liteBottomNavInset);
-    expect(barRect.height, litePlayerBarInset);
-    expect(
-      barRect.top,
-      detail.bottom - liteBottomNavInset - litePlayerBarInset,
-    );
-    expect(
-      tester.getBottomLeft(player).dy,
-      lessThan(tester.getTopLeft(find.text('设置')).dy),
-    );
+    expect(detail.top, 26);
+    expect(detail.bottom, 560 - 24);
     expect(find.byType(GlowingOverscrollIndicator), findsNothing);
     expect(find.byType(StretchingOverscrollIndicator), findsNothing);
 
@@ -96,6 +89,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(navigation.detail, isNull);
     expect(navigation.currentId, 'settings');
+    // 详情关闭后顶栏、播放条与底部导航全部恢复。
+    expect(find.text('RHINE LAB'), findsOneWidget);
+    expect(find.byKey(_bar), findsOneWidget);
+    expect(find.text('ARCHIVE'), findsOneWidget);
   });
 
   testWidgets('keyboard hides the footer and sideways swipe moves one page', (

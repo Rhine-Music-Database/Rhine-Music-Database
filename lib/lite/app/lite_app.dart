@@ -881,7 +881,8 @@ class _LiteDirectoryPage extends StatelessWidget {
     valueListenable: data,
     builder: (context, state, child) => ListView(
       physics: const AlwaysScrollableScrollPhysics(parent: LiteScrollPhysics()),
-      padding: const EdgeInsets.only(bottom: liteBottomOverlayInset),
+      // [detail] 全屏详情无底部浮层，只留滚动收尾余量。
+      padding: const EdgeInsets.only(bottom: liteDetailBottomInset),
       children: <Widget>[
         LitePageHeading(
           title: title,

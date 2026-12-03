@@ -22,6 +22,10 @@ const double liteBottomNavInset = 43;
 /// 是页面不用感知播放条是否可见。
 const double liteBottomOverlayInset = liteBottomNavInset + litePlayerBarInset;
 
+/// [inset] 全屏详情页的底部留白：详情打开时壳层不画底栏/播放条（lite_shell
+/// 全屏化），SafeArea 已避开手势指示条，这里只留一点滚动收尾余量。
+const double liteDetailBottomInset = 24;
+
 /// [panel] 亚克力面板：背景模糊 + 很淡的着色 + 一道受光的顶边。
 ///
 /// 只靠"半透明 + 模糊"两件事撑起来，不加噪点：
