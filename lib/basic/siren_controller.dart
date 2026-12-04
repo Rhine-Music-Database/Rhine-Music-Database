@@ -2693,6 +2693,16 @@ class BasicController extends ChangeNotifier
     _player.clearUpcoming();
   }
 
+  /// 清空整条队列并停止播放（Lite 队列页「清空」）：当前曲目一并停止、
+  /// 播放位置/时长与队列全部归零（Qt `MusicPlayer::stop`，:603-625）。
+  /// 历史与播放模式等可恢复偏好不受影响。状态经由播放器 `_emit` 自动发布。
+  void clearQueue() {
+    if (_disposed) {
+      return;
+    }
+    _player.stop();
+  }
+
   /// 偏好异步加载完成后的再次回填（play-history / play-mode）。
   ///
   /// 生产时序：[MusicPlayer] 比 `BasicSettingsRuntime.load()` 先建，构造时端口镜像

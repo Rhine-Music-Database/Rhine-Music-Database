@@ -349,9 +349,11 @@ class _LiteQueuePageState extends State<LiteQueuePage> {
             child: Align(
               alignment: AlignmentDirectional.centerEnd,
               child: LiteTerminalButton(
-                label: '清空待播',
-                onPressed: state.queue.length > 1
-                    ? controller.clearUpcoming
+                // [queue] 「清空」= 停止当前曲目并清空整条队列（不再保留
+                // 正在播放的一首）；空队列时置灰。
+                label: '清空',
+                onPressed: state.queue.isNotEmpty
+                    ? controller.clearQueue
                     : null,
               ),
             ),
