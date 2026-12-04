@@ -1,10 +1,14 @@
 package rhine.music.database.lite
 
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
-import android.media.AudioAttributes
+import android.content.Intent
+import android.content.IntentFilter
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
-import android.media.MediaPlayer
 import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.EnvironmentalReverb
 import android.media.audiofx.Equalizer
@@ -17,6 +21,8 @@ import android.util.Log
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import rhine.music.database.basic.BasicAudioChannel
+import kotlin.math.absoluteValue
 
 class LiteAudioChannel(
     private val messenger: BinaryMessenger,
@@ -25,51 +31,66 @@ class LiteAudioChannel(
 
     private val methodChannel = MethodChannel(messenger, CHANNEL)
 
-    private var player: MediaPlayer? = null
     private var equalizer: Equalizer? = null
     private var dynamics: DynamicsProcessing? = null
     private var reverb: EnvironmentalReverb? = null
     private var virtualizer: Virtualizer? = null
     private var booster: LoudnessEnhancer? = null
     private var attachedSessionId: Int? = null
+    private var lastRoutedDeviceId: String? = null
+    private var uac2Settings: Map<String, Any?> = emptyMap()
+    private var permissionReceiver: BroadcastReceiver? = null
+    private var pendingPermissionResult: MethodChannel.Result? = null
+    private var pendingPermissionTimeout: Runnable? = null
+    private val handler = Handler(Looper.getMainLooper())
 
     fun attach() {
         methodChannel.setMethodCallHandler { call, result ->
             when (call.method) {
-                "prepare" -> {
-                    val url = call.argument<String>("url")
-                    if (url.isNullOrEmpty()) {
-                        result.error("INVALID_ARGUMENT", "url is required", null)
-                        return@setMethodCallHandler
-                    }
-                    result.success(prepare(url))
-                }
-                "play" -> result.success(play())
-                "pause" -> result.success(pause())
-                "seekTo" -> {
-                    val position = call.argument<Number>("positionMs")?.toDouble()
-                    if (position == null) {
-                        result.error("INVALID_ARGUMENT", "positionMs is required", null)
-                        return@setMethodCallHandler
-                    }
-                    result.success(seekTo(position))
-                }
-                "stop" -> result.success(stop())
-                "dispose" -> result.success(dispose())
                 "audioSessionId" -> result.success(audioSessionId())
+                "configureEngine" -> {
+                    val arguments = call.arguments as? Map<*, *>
+                    val engine = arguments?.get("engine") as? String ?: "androidManaged"
+                    val deviceId = arguments?.get("deviceId") as? String
+                    result.success(
+                        BasicAudioChannel.configureLiteOutput(
+                            contextProvider(),
+                            engine,
+                            deviceId,
+                        ),
+                    )
+                }
                 "apply" -> {
-                    apply(call.arguments)
-                    result.success(null)
+                    result.success(apply(call.arguments))
                 }
                 "release" -> {
                     releaseEffects()
                     result.success(null)
                 }
                 "uac2Devices" -> result.success(uac2Devices())
-                "uac2Permission" -> result.success(true)
+                "uac2Permission" -> requestUsbPermission(
+                    (call.arguments as? Map<*, *>)?.get("deviceId") as? String,
+                    result,
+                )
                 "uac2Route" -> result.success(route(call.arguments))
                 "uac2ClearRoute" -> result.success(clearRoute())
-                "uac2Settings" -> result.success(null)
+                "uac2Settings" -> {
+                    val arguments = call.arguments as? Map<*, *>
+                    uac2Settings = arguments
+                        ?.entries
+                        ?.associate { (key, value) ->
+                            key.toString() to value
+                        }
+                        ?: emptyMap()
+                    result.success(uac2Settings)
+                }
+                "uac2Diagnostics" -> result.success(
+                    mapOf(
+                        "lastRoutedDeviceId" to lastRoutedDeviceId,
+                        "settings" to uac2Settings,
+                        "systemSessionId" to BasicAudioChannel.currentAudioSessionId(),
+                    ),
+                )
                 else -> result.notImplemented()
             }
         }
@@ -78,109 +99,57 @@ class LiteAudioChannel(
     fun detach() {
         methodChannel.setMethodCallHandler(null)
         releaseEffects()
-        stop()
+        cleanupPermissionRequest()
     }
+    private fun audioSessionId(): Int? = BasicAudioChannel.currentAudioSessionId()
 
-    private fun prepare(url: String): Map<String, Any?> {
-        stop()
-        val created = MediaPlayer()
-        player = created
-        created.setAudioAttributes(AUDIO_ATTRIBUTES)
-        created.setOnPreparedListener { emit() }
-        created.setOnCompletionListener { emit() }
-        created.setOnErrorListener { _, _, _ -> emit(); true }
-        try {
-            created.setDataSource(url)
-            created.prepareAsync()
-        } catch (error: Exception) {
-            Log.w(TAG, "prepare failed", error)
-        }
-        return snapshot()
-    }
-
-    private fun play(): Map<String, Any?> {
-        val mp = player
-        if (mp != null) {
-            try {
-                mp.start()
-            } catch (error: IllegalStateException) {
-                Log.w(TAG, "start failed", error)
-            }
-        }
-        emit()
-        return snapshot()
-    }
-
-    private fun pause(): Map<String, Any?> {
-        val mp = player
-        if (mp != null && mp.isPlaying) {
-            try {
-                mp.pause()
-            } catch (error: IllegalStateException) {
-                Log.w(TAG, "pause failed", error)
-            }
-        }
-        emit()
-        return snapshot()
-    }
-
-    private fun seekTo(positionMs: Double): Map<String, Any?> {
-        val mp = player
-        if (mp != null) {
-            try {
-                mp.seekTo(positionMs.toInt())
-            } catch (error: IllegalStateException) {
-                Log.w(TAG, "seek failed", error)
-            }
-        }
-        return snapshot()
-    }
-
-    private fun stop(): Map<String, Any?> {
-        player?.release()
-        player = null
-        releaseEffects()
-        return snapshot()
-    }
-
-    private fun dispose(): Map<String, Any?> = stop()
-
-    private fun emit() {
-        methodChannel.invokeMethod("state", snapshot())
-    }
-
-    private fun snapshot(): Map<String, Any?> {
-        val mp = player
-        return mapOf(
-            "playing" to (mp?.isPlaying == true),
-            "positionMs" to (mp?.currentPosition ?: 0),
-            "durationMs" to (mp?.duration ?: 0),
-            "error" to "",
+    private fun apply(arguments: Any?): Map<String, Any?> {
+        val map = arguments as? Map<*, *> ?: return mapOf(
+            "applied" to emptyList<String>(),
+            "skipped" to emptyList<String>(),
+            "message" to "参数无效",
         )
-    }
-
-    private fun audioSessionId(): Int? = try {
-        player?.audioSessionId
-    } catch (_: IllegalStateException) {
-        null
-    }
-
-    private fun apply(arguments: Any?) {
-        val map = arguments as? Map<*, *> ?: return
         val sessionId = (map["audioSessionId"] as? Number)?.toInt()
-        if (sessionId == null) return
+        if (sessionId == null) {
+            return mapOf(
+                "applied" to emptyList<String>(),
+                "skipped" to emptyList<String>(),
+                "message" to "尚未创建音频会话",
+            )
+        }
         if (attachedSessionId != sessionId) {
             releaseEffects()
             attachedSessionId = sessionId
         }
-        val payload = map as? Map<String, Any?> ?: return
-        applyEqualizer(sessionId, payload)
-        applyDynamics(sessionId, payload)
-        applyFx(sessionId, payload)
-        applyBooster(sessionId, payload)
+        val payload = map as? Map<String, Any?> ?: return mapOf(
+            "sessionId" to sessionId,
+            "applied" to emptyList<String>(),
+            "skipped" to emptyList<String>(),
+            "message" to "参数格式无效",
+        )
+        val applied = mutableListOf<String>()
+        val skipped = mutableListOf<String>()
+        applyEqualizer(sessionId, payload, applied, skipped)
+        applyDynamics(sessionId, payload, applied, skipped)
+        applyFx(sessionId, payload, applied, skipped)
+        applyBooster(sessionId, payload, applied, skipped)
+        if ((payload["convolver"] as? Map<*, *>)?.get("enabled") == true) {
+            skipped += "卷积脉冲响应需要原生 DSP，当前系统效果链未启用"
+        }
+        return mapOf(
+            "sessionId" to sessionId,
+            "applied" to applied,
+            "skipped" to skipped,
+            "message" to "",
+        )
     }
 
-    private fun applyEqualizer(sessionId: Int, payload: Map<String, Any?>) {
+    private fun applyEqualizer(
+        sessionId: Int,
+        payload: Map<String, Any?>,
+        applied: MutableList<String>,
+        skipped: MutableList<String>,
+    ) {
         val enabled = payload["enabled"] == true
         val eqMap = payload["eq"] as? Map<*, *> ?: return
         val eqEnabled = enabled && eqMap["enabled"] == true
@@ -189,7 +158,11 @@ class LiteAudioChannel(
             equalizer?.enabled = false
             return
         }
-        val effect = equalizer ?: createEqualizer(sessionId)?.also { equalizer = it } ?: return
+        val effect = equalizer ?: createEqualizer(sessionId)?.also { equalizer = it }
+            ?: run {
+                skipped += "均衡器不受当前音频设备支持"
+                return
+            }
         try {
             effect.enabled = true
             val bandCount = effect.numberOfBands.toInt()
@@ -203,31 +176,54 @@ class LiteAudioChannel(
                 val level = gain.coerceIn(min, max)
                 effect.setBandLevel(band.toShort(), (level * 100).toInt().toShort())
             }
+            applied += "图形均衡器"
         } catch (error: Exception) {
             Log.w(TAG, "equalizer unavailable", error)
             equalizer?.release()
             equalizer = null
+            skipped += "均衡器应用失败"
         }
     }
 
-    private fun applyDynamics(sessionId: Int, payload: Map<String, Any?>) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+    private fun applyDynamics(
+        sessionId: Int,
+        payload: Map<String, Any?>,
+        applied: MutableList<String>,
+        skipped: MutableList<String>,
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            skipped += "动态处理需要 Android 9 或更高版本"
+            return
+        }
         val compressor = payload["compressor"] as? Map<*, *> ?: return
         val limiter = payload["limiter"] as? Map<*, *> ?: return
-        val needed = compressor["enabled"] == true || limiter["enabled"] == true
+        val eq = payload["eq"] as? Map<*, *>
+        val preamp = (eq?.get("preampDb") as? Number)?.toDouble() ?: 0.0
+        val limiterInput = (limiter["inputGainDb"] as? Number)?.toDouble() ?: 0.0
+        val needed =
+            compressor["enabled"] == true ||
+                limiter["enabled"] == true ||
+                preamp.absoluteValue > 0.01 ||
+                limiterInput.absoluteValue > 0.01
         if (!needed) {
             dynamics?.enabled = false
             return
         }
-        val effect = dynamics ?: createDynamics(sessionId)?.also { dynamics = it } ?: return
+        val effect = dynamics ?: createDynamics(sessionId)?.also { dynamics = it }
+            ?: run {
+                skipped += "压缩器/限制器不受当前音频设备支持"
+                return
+            }
         try {
             effect.enabled = true
-            val threshold = (compressor["thresholdDb"] as? Number)?.toDouble() ?: -24.0
-            val ratio = (compressor["ratio"] as? Number)?.toDouble() ?: 4.0
-            val attack = (compressor["attackMs"] as? Number)?.toDouble() ?: 20.0
-            val release = (compressor["releaseMs"] as? Number)?.toDouble() ?: 180.0
+            val threshold = (compressor["thresholdDb"] as? Number)?.toDouble() ?: -18.0
+            val ratio = (compressor["ratio"] as? Number)?.toDouble() ?: 3.0
+            val attack = (compressor["attackMs"] as? Number)?.toDouble() ?: 12.0
+            val release = (compressor["releaseMs"] as? Number)?.toDouble() ?: 140.0
             val makeup = (compressor["makeupGainDb"] as? Number)?.toDouble() ?: 0.0
-            val ceiling = (limiter["ceilingDb"] as? Number)?.toDouble() ?: -0.3
+            val ceiling = (limiter["ceilingDb"] as? Number)?.toDouble() ?: -0.8
+            val limiterRelease = (limiter["releaseMs"] as? Number)?.toDouble() ?: 80.0
+            effect.setInputGainAllChannelsTo((preamp + limiterInput).toFloat())
             for (channel in 0 until effect.channelCount) {
                 val mbc = effect.getMbcByChannelIndex(channel)
                 mbc.setEnabled(compressor["enabled"] == true)
@@ -245,16 +241,26 @@ class LiteAudioChannel(
                 val lim = effect.getLimiterByChannelIndex(channel)
                 lim.setEnabled(limiter["enabled"] == true)
                 lim.setThreshold(ceiling.toFloat())
+                lim.setReleaseTime(limiterRelease.toFloat())
                 effect.setLimiterByChannelIndex(channel, lim)
             }
+            if (preamp.absoluteValue > 0.01) applied += "前置放大"
+            if (compressor["enabled"] == true) applied += "压缩器"
+            if (limiter["enabled"] == true) applied += "限制器"
         } catch (error: Exception) {
             Log.w(TAG, "dynamics unavailable", error)
             dynamics?.release()
             dynamics = null
+            skipped += "压缩器/限制器应用失败"
         }
     }
 
-    private fun applyFx(sessionId: Int, payload: Map<String, Any?>) {
+    private fun applyFx(
+        sessionId: Int,
+        payload: Map<String, Any?>,
+        applied: MutableList<String>,
+        skipped: MutableList<String>,
+    ) {
         val fx = payload["fx"] as? Map<*, *> ?: return
         val enabled = payload["enabled"] == true && fx["enabled"] == true
         val mix = (fx["mix"] as? Number)?.toDouble() ?: 0.0
@@ -265,45 +271,77 @@ class LiteAudioChannel(
             return
         }
         if (mix > 0.01) {
-            val effect = reverb ?: createReverb(sessionId)?.also { reverb = it } ?: return
+            val effect = reverb ?: createReverb(sessionId)?.also { reverb = it }
+                ?: run {
+                    skipped += "空间效果不受当前音频设备支持"
+                    return
+                }
             try {
                 effect.enabled = true
                 effect.setRoomLevel((-9000 + (mix * 7800)).toInt().toShort())
-                effect.setDecayTime((250 + ((fx["size"] as? Number)?.toDouble() ?: 0.5) * 5500).toInt())
-                effect.setDensity(((fx["size"] as? Number)?.toDouble() ?: 0.5 * 800.0).toInt().toShort())
+                val size = (fx["size"] as? Number)?.toDouble() ?: 0.55
+                val damp = (fx["damp"] as? Number)?.toDouble() ?: 0.35
+                val feedback = (fx["feedback"] as? Number)?.toDouble() ?: 0.35
+                effect.setDecayTime((250 + size * 5500).toInt())
+                effect.setDensity((size * 1000.0).toInt().toShort())
+                effect.setDecayHFRatio((100 + damp * 900.0).toInt().toShort())
+                effect.setDiffusion((mix * 1000.0).toInt().toShort())
+                effect.setReflectionsLevel((-9000 + feedback * 9000).toInt().toShort())
+                applied += "空间混响"
             } catch (error: Exception) {
                 Log.w(TAG, "reverb unavailable", error)
                 reverb?.release()
                 reverb = null
+                skipped += "空间混响应用失败"
             }
         }
         if (width > 1.01) {
-            val effect = virtualizer ?: createVirtualizer(sessionId)?.also { virtualizer = it } ?: return
+            val effect = virtualizer ?: createVirtualizer(sessionId)?.also { virtualizer = it }
+                ?: run {
+                    skipped += "立体声扩展不受当前音频设备支持"
+                    return
+                }
             try {
                 effect.enabled = true
-                effect.setStrength(((width.coerceIn(1.0, 3.0) - 1.0) / 2.0 * 1000).toInt().toShort())
+                effect.setStrength(((width.coerceIn(1.0, 2.0) - 1.0) * 1000).toInt().toShort())
+                applied += "立体声扩展"
             } catch (error: Exception) {
                 Log.w(TAG, "virtualizer unavailable", error)
                 virtualizer?.release()
                 virtualizer = null
+                skipped += "立体声扩展应用失败"
             }
+        }
+        if (enabled) {
+            skipped += "延迟、反馈、节拍、滤波需要原生 DSP，当前系统效果链仅同步混响与宽度"
         }
     }
 
-    private fun applyBooster(sessionId: Int, payload: Map<String, Any?>) {
+    private fun applyBooster(
+        sessionId: Int,
+        payload: Map<String, Any?>,
+        applied: MutableList<String>,
+        skipped: MutableList<String>,
+    ) {
         val gainMb = (payload["extendedVolumeMb"] as? Number)?.toInt() ?: 0
         if (gainMb <= 0) {
             booster?.enabled = false
             return
         }
-        val effect = booster ?: createBooster(sessionId)?.also { booster = it } ?: return
+        val effect = booster ?: createBooster(sessionId)?.also { booster = it }
+            ?: run {
+                skipped += "扩展音量不受当前音频设备支持"
+                return
+            }
         try {
             effect.enabled = true
             effect.setTargetGain(gainMb)
+            applied += "扩展音量"
         } catch (error: Exception) {
             Log.w(TAG, "boost unavailable", error)
             booster?.release()
             booster = null
+            skipped += "扩展音量应用失败"
         }
     }
 
@@ -322,53 +360,212 @@ class LiteAudioChannel(
         attachedSessionId = null
     }
 
+    private fun requestUsbPermission(
+        deviceId: String?,
+        result: MethodChannel.Result,
+    ) {
+        if (deviceId.isNullOrBlank()) {
+            result.error("INVALID_ARGUMENT", "deviceId is required", null)
+            return
+        }
+        val context = contextProvider()
+        if (context == null) {
+            result.success(false)
+            return
+        }
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val usbManager = context.getSystemService(Context.USB_SERVICE) as? UsbManager
+        val audio = audioManager
+            ?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            ?.firstOrNull {
+                (it.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                    it.type == AudioDeviceInfo.TYPE_USB_HEADSET) &&
+                    it.id.toString() == deviceId
+            }
+        val usb = audio?.let { findUsbDevice(usbManager?.deviceList?.values.orEmpty(), it) }
+        if (usbManager == null || usb == null) {
+            result.success(true)
+            return
+        }
+        if (usbManager.hasPermission(usb)) {
+            result.success(true)
+            return
+        }
+        if (pendingPermissionResult != null) {
+            result.success(false)
+            return
+        }
+        pendingPermissionResult = result
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context?, intent: Intent?) {
+                if (intent?.action != ACTION_USB_PERMISSION) return
+                val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
+                finishPermissionRequest(granted)
+            }
+        }
+        permissionReceiver = receiver
+        val filter = IntentFilter(ACTION_USB_PERMISSION)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            context.registerReceiver(receiver, filter)
+        }
+        val permissionIntent = PendingIntent.getBroadcast(
+            context,
+            usb.deviceId,
+            Intent(ACTION_USB_PERMISSION).setPackage(context.packageName),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        usbManager.requestPermission(usb, permissionIntent)
+        val timeout = Runnable { finishPermissionRequest(false) }
+        pendingPermissionTimeout = timeout
+        handler.postDelayed(timeout, 10_000L)
+    }
+
+    private fun finishPermissionRequest(granted: Boolean) {
+        pendingPermissionTimeout?.let(handler::removeCallbacks)
+        pendingPermissionTimeout = null
+        permissionReceiver?.let { receiver ->
+            runCatching { contextProvider()?.unregisterReceiver(receiver) }
+        }
+        permissionReceiver = null
+        val result = pendingPermissionResult
+        pendingPermissionResult = null
+        result?.success(granted)
+    }
+
+    private fun cleanupPermissionRequest() {
+        if (pendingPermissionResult != null) finishPermissionRequest(false)
+    }
+
     private fun uac2Devices(): List<Map<String, Any?>> {
         val context = contextProvider() ?: return emptyList()
         val manager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return emptyList()
+        val usbManager = context.getSystemService(Context.USB_SERVICE) as? UsbManager
+        val usbDevices = usbManager?.deviceList?.values.orEmpty()
+        val streamMax = manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val streamVolume = manager.getStreamVolume(AudioManager.STREAM_MUSIC)
         return manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
             .filter { it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET }
-            .map { device -> mapOf(
-                "id" to device.id.toString(),
-                "name" to device.productName?.toString().orEmpty(),
-                "manufacturer" to Build.MANUFACTURER,
-                "productName" to device.productName?.toString().orEmpty(),
-                "serial" to "",
-                "vendorId" to Build.BRAND.hashCode(),
-                "productId" to device.id,
-                "sampleRates" to device.sampleRates.toList(),
-                "channels" to (device.channelCounts.maxOrNull() ?: 2),
-                "volumeFraction" to null,
-                "active" to false,
-            ) }
+            .map { device ->
+                val usb = findUsbDevice(usbDevices, device)
+                val rates = device.sampleRates.toList()
+                val depths = device.encodings.map { encoding ->
+                    when (encoding) {
+                        android.media.AudioFormat.ENCODING_PCM_8BIT -> 8
+                        android.media.AudioFormat.ENCODING_PCM_16BIT -> 16
+                        android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24
+                        android.media.AudioFormat.ENCODING_PCM_32BIT -> 32
+                        else -> 0
+                    }
+                }.filter { it > 0 }.distinct().sorted()
+                val channels = device.channelCounts.maxOrNull()?.toInt() ?: 2
+                val effectiveRates = if (rates.isEmpty()) listOf(48000) else rates
+                val effectiveDepths = if (depths.isEmpty()) listOf(24) else depths
+                val formats = buildList {
+                    for (rate in effectiveRates) {
+                        for (depth in effectiveDepths) {
+                            add(
+                                mapOf(
+                                    "sampleRate" to rate,
+                                    "bitDepth" to depth,
+                                    "channels" to channels,
+                                    "isDop" to false,
+                                    "isNativeDsd" to false,
+                                ),
+                            )
+                        }
+                    }
+                }
+                mapOf(
+                    "id" to device.id.toString(),
+                    "name" to (usb?.productName ?: device.productName?.toString()).orEmpty(),
+                    "manufacturer" to (usb?.manufacturerName ?: Build.MANUFACTURER).orEmpty(),
+                    "productName" to (usb?.productName ?: device.productName?.toString()).orEmpty(),
+                    "serial" to (usb?.serialNumber ?: "").orEmpty(),
+                    "vendorId" to (usb?.vendorId ?: 0),
+                    "productId" to (usb?.productId ?: 0),
+                    "deviceType" to if (device.type == AudioDeviceInfo.TYPE_USB_HEADSET) "USB Headset" else "USB DAC",
+                    "isExternal" to true,
+                    "sampleRates" to rates,
+                    "bitDepths" to depths,
+                    "channels" to channels,
+                    "formats" to formats,
+                    "volumeFraction" to (streamVolume.toDouble() / streamMax).coerceIn(0.0, 1.0),
+                    "volumeMode" to "system",
+                    "muted" to manager.isStreamMute(AudioManager.STREAM_MUSIC),
+                    "active" to (lastRoutedDeviceId == device.id.toString()),
+                )
+            }
+    }
+
+    private fun findUsbDevice(
+        devices: Collection<UsbDevice>,
+        audio: AudioDeviceInfo,
+    ): UsbDevice? {
+        val name = audio.productName?.toString()?.lowercase().orEmpty()
+        return devices.firstOrNull {
+            val product = it.productName?.lowercase().orEmpty()
+            product == name ||
+                (!name.isEmpty() && product.contains(name))
+        } ?: devices.singleOrNull()
     }
 
     private fun route(arguments: Any?): Map<String, Any?> {
-        val context = contextProvider() ?: return mapOf("error" to "context unavailable")
         val deviceId = (arguments as? Map<*, *>)?.get("deviceId") as? String ?: return mapOf("error" to "deviceId required")
-        val manager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return mapOf("error" to "audio manager unavailable")
-        val device = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).firstOrNull { it.id.toString() == deviceId }
-            ?: return mapOf("deviceId" to deviceId, "connected" to false, "error" to "device not found")
-        val ok = LiteAudioRouting.setPreferredDevice(device)
-        return mapOf(
+        val settings = (arguments as? Map<*, *>)?.get("settings") as? Map<*, *>
+        if (settings != null) {
+            uac2Settings = settings.entries.associate { (key, value) ->
+                key.toString() to value
+            }
+        }
+        val configured = BasicAudioChannel.configureLiteOutput(
+            contextProvider(),
+            "usbDac",
+            deviceId,
+        )
+        val active = configured["active"] == true
+        if (active) lastRoutedDeviceId = deviceId
+        return configured + mapOf(
             "deviceId" to deviceId,
-            "connected" to ok,
-            "active" to ok,
-            "error" to if (ok) "" else "routing unavailable",
+            "connected" to active,
+            "active" to active,
+            "state" to if (active) "streaming" else "error",
+            "routeLabel" to if (active) "系统首选 USB 路由" else "",
+            "volumeMode" to "system",
+            "hasVolumeControl" to true,
+            "volumeControlWritable" to false,
+            "directUsbRegistered" to false,
+            "usbInterfaceClaimed" to false,
+            "externalRoute" to active,
+            "compatibilityNotice" to
+                "Android 公共 API 只提供系统首选路由；比特完美与原生 DSD 需要额外原生直通后端。",
+            "warning" to if (active) "" else (configured["error"] as? String ?: "USB 路由未生效"),
         )
     }
 
     private fun clearRoute(): Map<String, Any?> {
-        LiteAudioRouting.clear()
-        return mapOf("connected" to false, "active" to false)
+        lastRoutedDeviceId = null
+        val configured = BasicAudioChannel.configureLiteOutput(
+            contextProvider(),
+            "androidManaged",
+            null,
+        )
+        return configured + mapOf(
+            "deviceId" to "",
+            "connected" to false,
+            "active" to false,
+            "state" to "idle",
+            "routeLabel" to "系统默认输出",
+        )
     }
 
     companion object {
         private const val TAG = "LiteAudio"
         private const val CHANNEL = "rhine.music.database/lite_audio"
-        private val AUDIO_ATTRIBUTES: AudioAttributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-            .build()
+        private const val ACTION_USB_PERMISSION =
+            "rhine.music.database.lite.USB_PERMISSION"
 
         private var current: LiteAudioChannel? = null
 

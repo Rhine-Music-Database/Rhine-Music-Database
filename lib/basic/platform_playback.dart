@@ -64,6 +64,7 @@ class BasicAudioState {
     this.durationMs = 0,
     this.generation = 0,
     this.error = '',
+    this.volume = 1,
   });
 
   /// 空闲态：没有音源、没有错误、第 0 代。
@@ -76,6 +77,7 @@ class BasicAudioState {
   final double durationMs;
   final int generation;
   final String error;
+  final double volume;
 
   /// 是否处于失败态（error 非空）。失败后必须先 prepare 新一代，play 不会静默复活。
   bool get hasError => error.isNotEmpty;
@@ -88,6 +90,7 @@ class BasicAudioState {
     double? durationMs,
     int? generation,
     String? error,
+    double? volume,
   }) {
     return BasicAudioState(
       playing: playing ?? this.playing,
@@ -97,6 +100,7 @@ class BasicAudioState {
       durationMs: durationMs ?? this.durationMs,
       generation: generation ?? this.generation,
       error: error ?? this.error,
+      volume: volume ?? this.volume,
     );
   }
 
@@ -110,6 +114,7 @@ class BasicAudioState {
       'durationMs': durationMs,
       'generation': generation,
       'error': error,
+      'volume': volume,
     };
   }
 
@@ -130,6 +135,7 @@ class BasicAudioState {
       durationMs: _millis(value['durationMs']),
       generation: _count(value['generation']),
       error: rawError is String ? rawError : '',
+      volume: _fraction(value['volume'], fallback: 1),
     );
   }
 
@@ -151,6 +157,14 @@ class BasicAudioState {
     return 0;
   }
 
+  static double _fraction(Object? value, {required double fallback}) {
+    if (value is num) {
+      final double parsed = value.toDouble();
+      if (parsed.isFinite) return parsed.clamp(0.0, 1.0);
+    }
+    return fallback;
+  }
+
   @override
   bool operator ==(Object other) {
     return other is BasicAudioState &&
@@ -160,7 +174,8 @@ class BasicAudioState {
         other.positionMs == positionMs &&
         other.durationMs == durationMs &&
         other.generation == generation &&
-        other.error == error;
+        other.error == error &&
+        other.volume == volume;
   }
 
   @override
@@ -173,6 +188,7 @@ class BasicAudioState {
       durationMs,
       generation,
       error,
+      volume,
     );
   }
 
@@ -180,7 +196,7 @@ class BasicAudioState {
   String toString() {
     return 'BasicAudioState(playing: $playing, buffering: $buffering, '
         'completed: $completed, positionMs: $positionMs, durationMs: $durationMs, '
-        'generation: $generation, error: $error)';
+        'generation: $generation, error: $error, volume: $volume)';
   }
 }
 
