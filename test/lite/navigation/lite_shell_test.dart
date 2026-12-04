@@ -294,6 +294,143 @@ void main() {
     expect(find.text('RHINE LAB'), findsOneWidget);
   });
 
+  testWidgets('flight covers the page without hiding the source bars', (
+    tester,
+  ) async {
+    final navigation = LiteNavigation('archive');
+    addTearDown(navigation.dispose);
+    await tester.pumpWidget(_app(navigation));
+    await tester.pumpAndSettle();
+
+    navigation.openDetail(
+      LiteDetailFlight(
+        source: const LiteFlightSource(
+          panel: Rect.fromLTWH(0, 500, 393, 40),
+          cover: Rect.fromLTWH(20, 508, 38, 38),
+          title: Rect.fromLTWH(70, 510, 120, 16),
+          artist: Rect.fromLTWH(70, 528, 90, 10),
+          song: SirenSong(
+            id: 'nav-flight-overlay',
+            title: '标题',
+            artist: '艺术家',
+            album: '',
+            albumId: '',
+            cover: '',
+            sourceUrl: '',
+            lyricUrl: '',
+            durationMs: 60000,
+          ),
+        ),
+        flightKeys: LiteSongFlightKeys(),
+        closeEpoch: navigation.flightCloseEpoch,
+        onClosed: navigation.finishFlightClose,
+        child: const SizedBox.expand(),
+      ),
+    );
+    await tester.pump();
+
+    // flight 自己负责透明表面的覆盖，壳层不能再给外层套一张不透明纸底。
+    expect(find.byKey(const ValueKey<String>('detail-paper-0')), findsNothing);
+    expect(find.text('档案列表'), findsOneWidget);
+    expect(find.byKey(_bar), findsOneWidget);
+    expect(find.text('ARCHIVE'), findsOneWidget);
+    // 底栏和播放条本身不做额外透明度动画；淡出的是覆盖表面的 200ms
+    // 渐实，底层元素在表面完全盖住前一直保留。
+    expect(
+      find.byKey(const ValueKey<String>('player-bar-flight-fade')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('bottom-nav-flight-fade')),
+      findsNothing,
+    );
+
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(
+      tester
+          .widget<Opacity>(find.byKey(const ValueKey<String>('flight-surface')))
+          .opacity,
+      inExclusiveRange(0.1, 0.9),
+    );
+    expect(find.byKey(_bar), findsOneWidget);
+    expect(find.text('ARCHIVE'), findsOneWidget);
+
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(
+      tester
+          .widget<Opacity>(find.byKey(const ValueKey<String>('flight-surface')))
+          .opacity,
+      1,
+    );
+    expect(find.byKey(_bar), findsOneWidget);
+    expect(find.text('ARCHIVE'), findsOneWidget);
+  });
+
+  testWidgets('a detail pushed over flight keeps the settled flight mounted', (
+    tester,
+  ) async {
+    final navigation = LiteNavigation('archive');
+    addTearDown(navigation.dispose);
+    await tester.pumpWidget(_app(navigation));
+
+    navigation.openDetail(
+      LiteDetailFlight(
+        source: const LiteFlightSource(
+          panel: Rect.fromLTWH(0, 500, 393, 40),
+          cover: Rect.fromLTWH(20, 508, 38, 38),
+          title: Rect.fromLTWH(70, 510, 120, 16),
+          artist: Rect.fromLTWH(70, 528, 90, 10),
+          song: SirenSong(
+            id: 'nav-flight-queue',
+            title: '标题',
+            artist: '艺术家',
+            album: '',
+            albumId: '',
+            cover: '',
+            sourceUrl: '',
+            lyricUrl: '',
+            durationMs: 60000,
+          ),
+        ),
+        flightKeys: LiteSongFlightKeys(),
+        closeEpoch: navigation.flightCloseEpoch,
+        onClosed: navigation.finishFlightClose,
+        child: const SizedBox.expand(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<Opacity>(find.byKey(const ValueKey<String>('flight-surface')))
+          .opacity,
+      1,
+    );
+
+    // 播放详情上打开队列：下层 flight 只被 Offstage，不卸载。
+    navigation.openDetail(const SizedBox.expand(key: _content));
+    await tester.pumpAndSettle();
+    expect(find.byKey(_content), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('flight-surface'), skipOffstage: false),
+      findsOneWidget,
+    );
+
+    // 关闭队列的第一帧，落定的 flight 必须直接恢复为满覆盖表面。若下层被
+    // 卸载后重建，新 flight 第一帧还没有实测矩形，`flight-surface` 会消失，
+    // 随后从 0 再播一次入场动画。
+    navigation.back();
+    await tester.pump();
+    expect(
+      tester
+          .widget<Opacity>(find.byKey(const ValueKey<String>('flight-surface')))
+          .opacity,
+      1,
+    );
+    await tester.pumpAndSettle();
+    expect(navigation.detail, isA<LiteDetailFlight>());
+  });
+
   testWidgets('slide detail back defers removal until the reverse finishes', (
     tester,
   ) async {

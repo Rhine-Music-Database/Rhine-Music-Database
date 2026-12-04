@@ -52,6 +52,7 @@ class LiteNavigation extends ChangeNotifier {
   bool get slideClosing => _slideClosing;
 
   String get currentId => _currentId;
+  List<Widget> get details => List<Widget>.unmodifiable(_details);
   Widget? get detail => _details.lastOrNull;
 
   // Shell 在 provider 页面集变更后同步导航边界。

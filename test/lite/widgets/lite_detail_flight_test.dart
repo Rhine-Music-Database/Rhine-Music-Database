@@ -85,6 +85,7 @@ void main() {
                 style: const TextStyle(fontSize: 11),
               ),
             ),
+            const Text('普通页面内容'),
           ],
         ),
       );
@@ -136,7 +137,11 @@ void main() {
       double surfaceFade() => tester
           .widget<Opacity>(find.byKey(const ValueKey<String>('flight-surface')))
           .opacity;
+      double pageFade() => tester
+          .widget<Opacity>(find.byKey(const ValueKey<String>('flight-page')))
+          .opacity;
       expect(surfaceFade(), lessThan(0.15));
+      expect(pageFade(), lessThan(0.15));
 
       // 累计 ~100ms（全程的 1/10）：渐实恰好走到一半附近，仍在过渡中。
       await tester.pump(const Duration(milliseconds: 84));
@@ -144,6 +149,9 @@ void main() {
       // 副本与表面同步渐实：过渡中两边都只画一半，不会出现「两份满不透明
       // 的字叠在一起被画粗」。
       expect(copyFade(), inExclusiveRange(0.2, 0.9));
+      // 非共享内容不能在动画开局就出现；它要等表面扩张到中段后再渐入。
+      expect(pageFade(), lessThan(0.15));
+      expect(find.text('普通页面内容'), findsOneWidget);
 
       // 动画必须真的在推进（防「端点对、过程静止」回归）：中途封面副本
       // 已显著离开条子矩形（向上飞）且尺寸放大。采样点取全程中点——对称
@@ -155,6 +163,9 @@ void main() {
       // 200ms 的渐实窗口早已走完：表面是完全实体的纸底，副本也不再打折。
       expect(surfaceFade(), 1);
       expect(copyFade(), 1);
+      // 到共享元素仍在返程的动画中段，非共享内容已经可见，而不是一直
+      // 藏到动画结束。
+      expect(pageFade(), greaterThan(0.1));
 
       await tester.pumpAndSettle();
       expect(surfaceFade(), 1);
@@ -370,10 +381,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 16));
 
     final Image seed = tester.widget<Image>(
-      find.descendant(
-        of: find.byType(LiteCover),
-        matching: find.byType(Image),
-      ),
+      find.descendant(of: find.byType(LiteCover), matching: find.byType(Image)),
     );
     final ResizeImage provider = seed.image as ResizeImage;
     // 键必须与播放条封面逐字一致：同文件、cacheWidth = ceil(38 × dpr)。
@@ -564,9 +572,8 @@ void main() {
       );
     }
 
-    Rect surfaceOf(WidgetTester tester) => tester.getRect(
-      find.byKey(const ValueKey<String>('flight-surface')),
-    );
+    Rect surfaceOf(WidgetTester tester) =>
+        tester.getRect(find.byKey(const ValueKey<String>('flight-surface')));
 
     double pageRevealOf(WidgetTester tester, Key key) => tester
         .widget<Opacity>(

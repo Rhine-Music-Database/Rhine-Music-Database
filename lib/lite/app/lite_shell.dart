@@ -143,6 +143,7 @@ class _LiteShellState extends State<LiteShell> {
   Widget build(BuildContext context) {
     final LiteNavigation navigation = widget.navigation;
     final LitePalette palette = LitePalette.of(context);
+    final List<Widget> details = navigation.details;
     final Widget? detail = navigation.detail;
     final bool keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
     // [flight] 展开式入场（播放条入口）走独立的浮顶层：壳层布局**完全不动**
@@ -381,27 +382,31 @@ class _LiteShellState extends State<LiteShell> {
                     ),
                   ],
                 ),
-                // [flight] 浮顶层：表面从连面块向上盖满整个安全区（盖过导航、
-                // 播放条、列表、顶栏），长满后表面即详情页的底；退场时原路
-                // 塌回。RepaintBoundary 把 flight 的逐帧重绘隔离在独立图层——
-                // 不加边界的话每帧重绘会上溯到最近的边界祖先，把整棵壳层
-                // （列表/顶栏/浮层）拖着重录，debug 下卡顿极其明显。
-                if (flightOpen)
-                  Positioned.fill(child: RepaintBoundary(child: detail)),
-                // [detail] 其他详情页：同样在**顶层铺满整个安全区**，把品牌栏、
-                // 列表、播放条/底栏全部盖住（品牌栏留在布局里只是被盖住，
-                // 不是被抽掉）——下拉退出时它会跟着整页下移逐渐露出来，
-                // 打开/关闭也不会有「顶栏没了又多回来」的布局跳变。
-                if (detail != null && detail is! LiteDetailFlight)
+                // [stack] 详情栈里的每一层都保持挂载，只有栈顶可见/可交互。
+                // 播放详情上叠加队列页时，如果把播放详情卸载，返回队列后会
+                // 创建一套新的 LiteDetailFlight 状态，从 0 重新播放入场动画。
+                // Offstage + TickerMode 保留下层 element 的落定状态，同时
+                // 不绘制、不接收输入、不继续占用动画 ticker。
+                for (int index = 0; index < details.length; index += 1)
                   Positioned.fill(
-                    // [dismiss] 可下拉退出的详情自带上移变换与纸底，直接当整层。
-                    child: detail is LiteDetailDismiss
-                        ? detail
-                        : ColoredBox(
-                            key: ValueKey<int>(detail.hashCode),
-                            color: palette.paper,
-                            child: detail,
-                          ),
+                    key: ValueKey<String>('detail-layer-$index'),
+                    child: TickerMode(
+                      enabled: index == details.length - 1,
+                      child: Offstage(
+                        offstage: index != details.length - 1,
+                        child: RepaintBoundary(
+                          child:
+                              details[index] is LiteDetailFlight ||
+                                  details[index] is LiteDetailDismiss
+                              ? details[index]
+                              : ColoredBox(
+                                  key: ValueKey<String>('detail-paper-$index'),
+                                  color: palette.paper,
+                                  child: details[index],
+                                ),
+                        ),
+                      ),
+                    ),
                   ),
               ],
             ),

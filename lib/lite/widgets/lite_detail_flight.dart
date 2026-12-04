@@ -577,6 +577,7 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
                 //    主因之一）。
                 Positioned.fill(
                   child: Opacity(
+                    key: const ValueKey<String>('flight-page'),
                     opacity: pageT,
                     child: RepaintBoundary(child: pageChild!),
                   ),
