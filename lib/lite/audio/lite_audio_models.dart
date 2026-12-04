@@ -1,7 +1,5 @@
 library;
 
-import 'dart:convert';
-
 enum LiteAudioEngine { androidManaged, lowLatency, usbDac }
 
 class LiteToneControl {
@@ -696,6 +694,7 @@ class LiteUac2Device {
   final bool active;
 
   factory LiteUac2Device.fromMap(Object? value) {
+    if (value is LiteUac2Device) return value;
     final Map<String, Object?> map = _map(value);
     return LiteUac2Device(
       id: _text(map['id']),
@@ -817,4 +816,9 @@ List<int> _ints(Object? value) => <int>[
 String _text(Object? value) => value is String ? value : '';
 
 Map<String, Object?> _map(Object? value) =>
-    value is Map ? value.cast<String, Object?>() : <String, Object?>{};
+    value is Map
+        ? <String, Object?>{
+          for (final MapEntry<Object?, Object?> entry in value.entries)
+            if (entry.key is String) entry.key! as String: entry.value,
+        }
+        : <String, Object?>{};
