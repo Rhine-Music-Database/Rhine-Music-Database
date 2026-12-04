@@ -41,6 +41,7 @@ import '../pages/lite_search_page.dart';
 import '../pages/lite_settings_page.dart';
 import '../player/lite_mv_player.dart';
 import '../widgets/lite_controls.dart';
+import '../widgets/lite_detail_dismiss.dart';
 import '../widgets/lite_detail_flight.dart';
 import '../widgets/lite_display_scale.dart';
 import '../widgets/lite_frosted.dart';
@@ -470,15 +471,13 @@ class _LiteAppState extends State<LiteApp> {
     if (kDebugMode) {
       LitePerfMonitor.event('open_song', <String, Object?>{'id': song.id});
     }
+    // [dismiss] 曲目详情没有下拉刷新：下拉 = 整页跟手下移、过阈值退出
+    // （[LiteDetailDismiss]）。以前这里挂的是 LitePullToRefresh，下拉会去
+    // 拉一遍歌曲百科，而 lite 里根本没有展示百科的地方。
     _navigation.openDetail(
-      LitePullToRefresh(
-        name: 'song:${song.id}',
-        onRefresh: () => _controller.openSongWiki(
-          trackId: song.id,
-          title: song.title,
-          artist: song.artist,
-          cover: song.cover,
-        ),
+      LiteDetailDismiss(
+        key: ValueKey<String>('detail:song:${song.id}'),
+        onDismiss: _navigation.back,
         child: LiteSongPage(
           controller: _controller,
           song: song,
@@ -491,11 +490,13 @@ class _LiteAppState extends State<LiteApp> {
 
   /// 播放条点进来的曲目详情：**跟随当前播放曲目**——切歌/上下曲时页面整体
   /// 换曲（封面/标题/歌词/进度全跟）。点条目进来的（[_openSong]）保持固定曲。
-  /// 歌词百科的下拉刷新也读活值：刷新抓的是此刻正在播的曲。
   ///
   /// [flight] 非空 = 点击瞬间捕获到了入场起点（播放条/封面/标题/艺术家矩形），
   /// 用 [LiteDetailFlight] 做「条子展开铺满 + 共享元素飞行」的入场动画；
   /// null（捕获失败）回退普通打开，页面无差别。
+  ///
+  /// 下拉：flight 入口由 flight 自己接管（跟手倒放退场）；回退的普通入口
+  /// 包一层 [LiteDetailDismiss]（跟手下移退出）。两条路径都不再触发刷新。
   void _openFollowingSong(SirenSong initial, LiteFlightSource? flight) {
     if (kDebugMode) {
       LitePerfMonitor.event('open_song_follow', <String, Object?>{
@@ -506,30 +507,22 @@ class _LiteAppState extends State<LiteApp> {
     final LiteSongFlightKeys? keys = flight == null
         ? null
         : LiteSongFlightKeys();
-    final Widget page = LitePullToRefresh(
-      name: 'song:follow',
-      onRefresh: () async {
-        final SirenSong? current = _controller.state.playingTrack;
-        if (current == null) return;
-        await _controller.openSongWiki(
-          trackId: current.id,
-          title: current.title,
-          artist: current.artist,
-          cover: current.cover,
-        );
-      },
-      child: LiteSongPage(
-        controller: _controller,
-        song: initial,
-        followPlaying: true,
-        flightKeys: keys,
-        onOpenMv: _mvSupported ? _openMv : null,
-      ),
+    final Widget page = LiteSongPage(
+      controller: _controller,
+      song: initial,
+      followPlaying: true,
+      flightKeys: keys,
+      onOpenMv: _mvSupported ? _openMv : null,
     );
     _navigation.openDetail(
       flight == null
-          ? page
+          ? LiteDetailDismiss(
+              key: const ValueKey<String>('detail:song:follow'),
+              onDismiss: _navigation.back,
+              child: page,
+            )
           : LiteDetailFlight(
+              key: const ValueKey<String>('detail:song:follow:flight'),
               source: flight,
               flightKeys: keys!,
               // [flight] 退场适配：back() 命中 flight 详情时导航递增关闭
@@ -538,6 +531,9 @@ class _LiteAppState extends State<LiteApp> {
               // 摘层无跳变）。
               closeEpoch: _navigation.flightCloseEpoch,
               onClosed: _navigation.finishFlightClose,
+              // [dismiss] 下拉退场过阈值：交给 back()（置 flightClosing 并
+              // 递增关闭纪元），flight 从拖到的进度接着倒放。
+              onDismiss: _navigation.back,
               child: page,
             ),
     );

@@ -30,6 +30,43 @@ void main() {
     expect(navigation.currentId, 'discover-first');
   });
 
+  // [dedupe] 连点同一入口（同一 key）不重复压栈：叠两层同款详情时，返回一次
+  // 只揭掉一层——用户看到的就是「返回没反应、顶栏一直不回来」。
+  test('repeated openDetail with the same key does not stack', () {
+    final navigation = LiteNavigation('archive')
+      ..updatePages(<LitePage>[
+        LitePage('archive', LiteTab.archive, (_) => const Text('档案')),
+      ]);
+    addTearDown(navigation.dispose);
+
+    const Widget detail = SizedBox(
+      key: ValueKey<String>('detail:song:x'),
+      width: 10,
+      height: 10,
+    );
+    navigation.openDetail(detail);
+    navigation.openDetail(
+      const SizedBox(
+        key: ValueKey<String>('detail:song:x'),
+        width: 10,
+        height: 10,
+      ),
+    );
+    // 只压了一层：一次返回就摘干净。
+    expect(navigation.back(), isTrue);
+    expect(navigation.detail, isNull);
+
+    // 不同 key / 无 key 的详情照旧可以层层压栈（详情里再开详情是合法用法）。
+    navigation.openDetail(
+      const SizedBox(key: ValueKey<String>('detail:song:x')),
+    );
+    navigation.openDetail(
+      const SizedBox(key: ValueKey<String>('detail:song:y')),
+    );
+    expect(navigation.back(), isTrue);
+    expect(navigation.detail, isNotNull);
+  });
+
   testWidgets(
     'bottom tab jump updates navigation immediately and ignores stale page events',
     (tester) async {
@@ -76,10 +113,12 @@ void main() {
     expect(navigation.group, LiteTab.settings);
     navigation.openDetail(const SizedBox.expand(key: _content));
     await tester.pumpAndSettle();
-    // [detail] 详情全屏化：顶栏（RHINE LAB）、公告块、播放条与底部导航都让位，
-    // 详情独占整个安全区（上沿贴状态栏、下沿贴手势条）。
-    expect(find.text('RHINE LAB'), findsNothing);
-    expect(find.text('MUSIC ARCHIVE / 音乐资料库'), findsNothing);
+    // [detail] 品牌栏留在布局里、被详情**盖住**（不是被抽掉）：播放条入口的
+    // flight 浮层本来就画在品牌栏下面，行入口的详情也该是同一形态；而且
+    // 下拉退出时详情整页下移，被盖住的部分（品牌栏、列表）会逐渐露出来，
+    // 打开/关闭都不会有「顶栏没了又多回来」的布局跳变。
+    expect(find.text('RHINE LAB'), findsOneWidget);
+    expect(find.text('MUSIC ARCHIVE / 音乐资料库'), findsOneWidget);
     expect(find.byKey(_bar), findsNothing);
     // [boot] 详情期间播放条/底栏是 Offstage 隐藏（保持挂载）：默认 finder
     // 跳过 offstage（行为同移除），skipOffstage 证明仍存活、状态不重置。
@@ -87,8 +126,13 @@ void main() {
     expect(find.text('ARCHIVE'), findsNothing);
     expect(find.text('ARCHIVE', skipOffstage: false), findsOneWidget);
     final Rect detail = tester.getRect(find.byKey(_content));
+    // 详情在顶层铺满整个安全区（上沿贴状态栏、下沿贴手势条），品牌栏落在
+    // 它的覆盖范围内。
     expect(detail.top, 26);
     expect(detail.bottom, 560 - 24);
+    final Rect brandRect = tester.getRect(find.text('RHINE LAB'));
+    expect(brandRect.top, greaterThan(detail.top));
+    expect(brandRect.bottom, lessThan(detail.bottom));
     expect(find.byType(GlowingOverscrollIndicator), findsNothing);
     expect(find.byType(StretchingOverscrollIndicator), findsNothing);
 
@@ -232,6 +276,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(navigation.detail, isNotNull);
     expect(navigation.flightClosing, isFalse);
+    // flight 浮层画在品牌栏**下方**：展开式详情打开时 RHINE LAB 照旧在，
+    // 行入口的普通详情也保持同一形态（不再把顶栏抽掉）。
+    expect(find.text('RHINE LAB'), findsOneWidget);
 
     // back() 命中 flight 详情：不摘层，转交倒放退场（关闭纪元递增）。
     navigation.back();

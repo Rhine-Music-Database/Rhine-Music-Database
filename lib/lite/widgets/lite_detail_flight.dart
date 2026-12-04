@@ -9,6 +9,7 @@ import '../../basic/basic_art_cache.dart';
 import '../../basic/basic_models.dart';
 import '../app/lite_theme.dart';
 import 'lite_controls.dart';
+import 'lite_detail_dismiss.dart';
 import 'lite_media_row.dart';
 
 /// 播放条封面的边长（像素）。
@@ -38,6 +39,12 @@ const double kLiteBarCoverSize = 38;
 /// 只做 `shift(-origin)` 平移在缩放 ≠ 1 时会把矩形按缩放系数整体错位
 /// （共享元素飞偏/交接闪现的根源）。首帧不画动画层：等首帧布局完成后
 /// 实测全部矩形，下一帧动画才起步。
+///
+/// [dismiss] 下拉 = 「整页跟着手指往下退出」，与普通详情页用同一个实现
+/// （[LiteDetailDismiss]）：拖到哪页面就在哪，松手过阈值整页滑出屏幕再摘层。
+/// **共享元素的返场动画不跟手**（用户指定：先注掉下拉的元素共享动画）——
+/// 返场只在按返回键（[LiteNavigation.back]）时走倒放。
+/// 非 flight 入口的详情（[LiteDetailDismiss]）行为完全一致。
 
 /// 播放条点击瞬间捕获的入场起点。矩形均为**全局坐标**（捕获时条子可见）。
 class LiteFlightSource {
@@ -144,13 +151,14 @@ class LiteDetailFlight extends StatefulWidget {
     required this.child,
     this.closeEpoch,
     this.onClosed,
+    this.onDismiss,
     super.key,
   });
 
   final LiteFlightSource source;
   final LiteSongFlightKeys flightKeys;
 
-  /// 真详情页（LitePullToRefresh > LiteSongPage，挂了 [LiteSongFlightKeys]）。
+  /// 真详情页（LiteSongPage，挂了 [LiteSongFlightKeys]）。
   final Widget child;
 
   /// [flight] 关闭请求信号（导航递增纪元）：递增即开始**倒放退场**——入场
@@ -161,6 +169,12 @@ class LiteDetailFlight extends StatefulWidget {
   /// [flight] 倒放退场结束（t 回到 0，表面/副本与底层 tab 页+播放条完全
   /// 重合）：通知导航真正摘层（[LiteNavigation.finishFlightClose]）。
   final VoidCallback? onClosed;
+
+  /// [dismiss] 下拉退场判定成立（用户把详情页往下拖过了阈值并松手）：
+  /// 由导航侧的 `back()` 接管（它会置 flightClosing 并递增关闭纪元，
+  /// flight 随后从**拖动到的进度**继续倒放到 t=0）。为空时退化为直接
+  /// 倒放（不通知导航，只适合测试）。
+  final VoidCallback? onDismiss;
 
   @override
   State<LiteDetailFlight> createState() => _LiteDetailFlightState();
@@ -260,7 +274,7 @@ class _GlideCurve extends Curve {
 }
 
 class _LiteDetailFlightState extends State<LiteDetailFlight>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   static const Duration _kDuration = kLiteFlightDuration;
 
   /// [motion] 主曲线：缓起 → 大力加速 → 大力刹车 → 滑行到停（见
@@ -300,10 +314,15 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
 
   final ValueNotifier<double> _flightT = ValueNotifier<double>(0);
 
-  /// 线性进度（未过主曲线）。表面渐实按**真实时间**窗口走：模糊面/底栏的
-  /// 消失速度不该随主曲线的形状或总时长漂移，否则调曲线会顺带改掉这块
-  /// 过渡的手感。
-  final ValueNotifier<double> _rawT = ValueNotifier<double>(0);
+  /// 一帧的进度：`raw` 是线性进度（未过主曲线），`t` 是过了主曲线的飞行
+  /// 进度。表面渐实按 raw 折算的**真实时间**窗口走，表面/页面/副本按 t 走；
+  /// 两者必须由同一帧的同一个值推出，否则「表面刚好盖住播放条」与「副本
+  /// 接上」会差一帧，中间那帧字会空掉。
+  ///
+  /// [dismiss] 下拉退场不在这条通道里：见 build 外层包的 [LiteDetailDismiss]
+  /// ——下拉只用「整页下移退出」，共享元素的返场动画不跟手（用户指定）。
+  final ValueNotifier<({double raw, double t})> _frame =
+      ValueNotifier<({double raw, double t})>((raw: 0, t: 0));
 
   /// 表面从透明渐实的时长（用户指定的 200ms 过渡）。
   static const Duration _kSurfaceFadeIn = Duration(milliseconds: 200);
@@ -316,19 +335,31 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
   /// [flight] 退场中：closeEpoch 递增后置位，倒放到 t=0 回调 [widget.onClosed]
   /// 后由导航摘层。入场中被打断时同样置位——控制器从当前进度直接反向。
   bool _closing = false;
+
+  /// 摘层回调已发过（`_onStatus` 与拖动收尾都会触发，见 [_notifyClosed]）。
+  bool _closedNotified = false;
   _FlightRects? _rects;
 
   void _publish() {
-    _rawT.value = _controller.value;
-    _flightT.value = _kCurve.transform(_controller.value);
+    final double raw = _controller.value;
+    final double t = _kCurve.transform(raw);
+    _frame.value = (raw: raw, t: t);
+    _flightT.value = t;
   }
 
   void _onStatus(AnimationStatus status) {
     if (status == AnimationStatus.dismissed && _closing) {
       // [flight] 退场倒放完成：t=0 渲染与底层 tab 页/播放条重合，此刻
       // 通知导航摘层（摘层前保持 t=0 渲染，摘层无跳变）。
-      widget.onClosed?.call();
+      _notifyClosed();
     }
+  }
+
+  /// 摘层通知只发一次（`back()` 的倒放与下拉退出两条路径都可能走到）。
+  void _notifyClosed() {
+    if (_closedNotified) return;
+    _closedNotified = true;
+    widget.onClosed?.call();
   }
 
   /// [flight] 关闭请求（导航 back 命中 flight 详情）：从当前进度倒放退场。
@@ -337,7 +368,7 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
     _closing = true;
     if (_controller.value <= 0) {
       // 尚未起步就被关闭：没有可倒放的过程，直接收尾摘层。
-      widget.onClosed?.call();
+      _notifyClosed();
       return;
     }
     // 入场中被打断 = 从当前值反向；落定态 = 从 1 反向。表面/页面/副本
@@ -425,7 +456,7 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
     widget.closeEpoch?.removeListener(_onCloseRequested);
     _controller.dispose();
     _flightT.dispose();
-    _rawT.dispose();
+    _frame.dispose();
     super.dispose();
   }
 
@@ -454,15 +485,20 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
     // 2) 页面：表面长满后整页淡入（表面已是 paper 同色，衔接无跳变）；
     // 3) 共享元素副本：封面/标题/艺术家-专辑从条子矩形飞往页面落点，
     //    飞行窗口起点晚于表面铺开场、终点对齐交接窗口——全程在表面内。
-    final Widget result = ValueListenableBuilder<double>(
-      // 监听**线性**进度而不是已过曲线的值：表面渐实按真实时间走、共享元素
-      // 按主曲线飞，两者必须在同一个 builder 里由同一帧的 raw 推出——否则
-      // 「表面刚好完全遮住播放条」与「副本接上」会差一帧，中间那帧文字会
-      // 空掉（见下面的 [occlude] 说明）。
-      valueListenable: _rawT,
+    final Widget result = ValueListenableBuilder<({double raw, double t})>(
+      // 监听**逐帧进度**：表面渐实按真实时间（raw）走、共享元素按主曲线
+      // （t）飞，两者必须在同一个 builder 里由同一帧推出——否则「表面刚好
+      // 完全遮住播放条」与「副本接上」会差一帧，中间那帧文字会空掉（见下面
+      // 的 [occlude] 说明）。
+      valueListenable: _frame,
       child: page,
-      builder: (BuildContext context, double raw, Widget? pageChild) {
-        final double t = _kCurve.transform(raw);
+      builder: (
+        BuildContext context,
+        ({double raw, double t}) progress,
+        Widget? pageChild,
+      ) {
+        final double raw = progress.raw;
+        final double t = progress.t;
         final _FlightRects? rects = _rects;
         if (rects == null) {
           // [flight] 矩形实测前不画动画层：只把页面挂在透明层里等测量
@@ -472,8 +508,7 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
           // 普通子节点即铺满，也不要求本组件必须待在 Stack 里。
           return Opacity(opacity: 0, child: pageChild!);
         }
-          // 表面窗口内线性映射：主曲线（easeInOut）已经提供缓入缓出，
-          // 这里不再叠加缓动，避免双重缓动破坏标准 S 曲线节奏。
+          // 表面窗口内线性映射，主曲线已经提供缓入缓出，这里不再叠加缓动。
           final double surfaceT = (t / _kSurfaceUntil).clamp(0.0, 1.0);
           final Rect surface = Rect.lerp(
             rects.panel,
@@ -594,7 +629,25 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
           );
         },
       );
-    return LiteFlightScope(flight: _flightT, child: result);
+    return LiteFlightScope(
+      flight: _flightT,
+      // [dismiss] 下拉 = 「整页跟着手指往下退出」，与普通详情页
+      // （[LiteDetailDismiss]）**同一个实现**：所有详情的下拉手感一致。
+      // 共享元素的返场动画不跟手（用户指定：注掉下拉的元素共享动画）——
+      // 拖到哪页面就在哪，松手过阈值整页滑出屏幕再摘层。
+      //
+      // `paper: false`：flight 自己的表面就是详情页的纸底，这里再垫一层会
+      // 在入场动画里把底下的 tab 页/播放条整个盖住。
+      // `canStart`：入场/倒放期间不接受下拉（那时表面还在长/塌）。
+      child: LiteDetailDismiss(
+        paper: false,
+        canStart: () => !_closing && !_controller.isAnimating,
+        // 过阈值滑出屏幕后摘层：有导航就交给 back()（置 flightClosing、
+        // 递增关闭纪元，返场在屏幕外空跑完再摘），否则自己收尾。
+        onDismiss: widget.onDismiss ?? _notifyClosed,
+        child: result,
+      ),
+    );
   }
 }
 

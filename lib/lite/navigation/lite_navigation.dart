@@ -85,6 +85,14 @@ class LiteNavigation extends ChangeNotifier {
   }
 
   void openDetail(Widget detail) {
+    // [dedupe] 连点同一入口（同一 key）不重复压栈：叠两层同款详情时，
+    // 返回一次只是揭掉一层——看起来像「返回没反应、顶栏一直不回来」。
+    // 只有带 key 的详情参与去重（无 key 的入口按调用方语义各自压栈）。
+    if (detail.key != null &&
+        _details.isNotEmpty &&
+        _details.last.key == detail.key) {
+      return;
+    }
     // [flight] 关闭中被新详情顶替：倒放中的旧 flight 直接摘层（它在树上
     // 已不可见，留着永远等不到 finishFlightClose）。新详情接管入场。
     if (_flightClosing &&

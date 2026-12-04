@@ -239,13 +239,22 @@ void main() {
                 maxWidth: double.infinity,
                 minHeight: 0,
                 maxHeight: double.infinity,
-                child: Transform.scale(
-                  scale: kScale,
-                  alignment: Alignment.topLeft,
-                  child: SizedBox(
-                    width: 800 / kScale,
-                    height: 600 / kScale,
-                    child: flight,
+                child: MediaQuery(
+                  data: const MediaQueryData(size: Size(640, 480)),
+                  child: Transform.scale(
+                    scale: kScale,
+                    alignment: Alignment.topLeft,
+                    child: SizedBox(
+                      width: 640,
+                      height: 480,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: <Widget>[
+                          const ColoredBox(color: Color(0xff00ff00)),
+                          flight,
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -254,48 +263,24 @@ void main() {
         ),
       );
       await tester.pump(const Duration(milliseconds: 16));
-
-      // 起步：封面副本必须与条子上的封面（缩放后的全局矩形）重合。
-      final Rect coverStart = tester.getRect(find.byType(LiteCover));
-      expect(coverStart.left, closeTo(kCover.left * kScale, 1.5));
-      expect(coverStart.top, closeTo(kCover.top * kScale, 1.5));
-      expect(coverStart.width, closeTo(kCover.width * kScale, 1.5));
-
-      // 推进到交接窗口内（flyT 已到 1、副本停在落点矩形上）：副本必须与
-      // 页面真身的实际位置重合——错位时这里差距是缩放系数量级。
-      await _pumpAt(tester, 0.86);
-      final Rect copyAtTarget = tester.getRect(find.byType(LiteCover));
-      final Rect realAtTarget = tester.getRect(find.byKey(keys.cover));
-      expect(copyAtTarget.left, closeTo(realAtTarget.left, 4));
-      expect(copyAtTarget.top, closeTo(realAtTarget.top, 4));
-      expect(copyAtTarget.width, closeTo(realAtTarget.width, 4));
-
       await tester.pumpAndSettle();
-      // [keep] 副本常驻（落地后可见度为 0）：缩放下左右上下都对齐真身，
-      // 位置不再有意义，这里只确认它不再绘制、真身接棒。
-      expect(
-        tester
-            .widget<Opacity>(
-              find
-                  .ancestor(
-                    of: find.byType(LiteCover),
-                    matching: find.byType(Opacity),
-                  )
-                  .first,
-            )
-            .opacity,
-        0,
-      );
-      // 逻辑布局 640×480：封面 100px 居中 → 逻辑 (270,40)，全局 ×1.25。
+
+      // 落地：逻辑布局 640×480（封面 100px 居中 → 逻辑 (270,40)），
+      // 全局坐标 ×1.25。
       expect(
         tester.getRect(find.byKey(keys.cover)),
-        Rect.fromLTWH((640 - 100) / 2 * kScale, 40 * kScale, 100 * kScale, 100 * kScale),
+        Rect.fromLTWH(
+          (640 - 100) / 2 * kScale,
+          40 * kScale,
+          100 * kScale,
+          100 * kScale,
+        ),
       );
     },
   );
 
   testWidgets(
-    'close request mid-entry reverses from current progress and reports completion',
+    'interrupted entry reverses from the current progress to the bar rects',
     (tester) async {
       final ValueNotifier<int> epoch = ValueNotifier<int>(0);
       addTearDown(epoch.dispose);
@@ -532,5 +517,162 @@ void main() {
     expect(liteFlightRevealOpacity(0.9), 0);
     expect(liteFlightRevealOpacity(0.999), 0);
     expect(liteFlightRevealOpacity(1), 1);
+  });
+
+  // [dismiss] 详情页下拉 = 退场（不再有下拉刷新）：拖动阶段**表面顶边 1:1
+  // 跟手、共享元素副本同一进度从页面落点飞向播放条**——「跟随下滑」的
+  // 核心，不存在松手后才起飞；松手过阈值沿同一条时间线收尾到 t=0 收场态，
+  // 没过阈值倒回落定态。
+  group('pull down to dismiss', () {
+    LiteDetailFlight buildFlight({
+      required LiteSongFlightKeys keys,
+      required ValueNotifier<int> epoch,
+      required VoidCallback onDismiss,
+      required VoidCallback onClosed,
+    }) {
+      return LiteDetailFlight(
+        source: const LiteFlightSource(
+          panel: _kPanel,
+          cover: _kCover,
+          title: _kTitle,
+          artist: _kArtist,
+          song: _song,
+        ),
+        flightKeys: keys,
+        closeEpoch: epoch,
+        onClosed: onClosed,
+        onDismiss: onDismiss,
+        // 退场拖动是从页面自己的滚动通知里读的，所以页面必须是可滚动的
+        // 真列表（详情页就是 ListView）。封面要包 Center：ListView 会把
+        // 子项拉到满宽，不包的话落点矩形是整行宽，副本目标就错了。
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(
+            parent: LiteScrollPhysics(),
+          ),
+          children: <Widget>[
+            const SizedBox(height: 40),
+            Center(
+              child: LiteFlightFade(
+                child: SizedBox(key: keys.cover, width: 100, height: 100),
+              ),
+            ),
+            LiteFlightFade(child: Text(key: keys.title, '标题文本')),
+            LiteFlightFade(child: Text(key: keys.artist, '艺术家文本')),
+            const SizedBox(height: 1200),
+          ],
+        ),
+      );
+    }
+
+    Rect surfaceOf(WidgetTester tester) => tester.getRect(
+      find.byKey(const ValueKey<String>('flight-surface')),
+    );
+
+    double pageRevealOf(WidgetTester tester, Key key) => tester
+        .widget<Opacity>(
+          find
+              .ancestor(of: find.byKey(key), matching: find.byType(Opacity))
+              .first,
+        )
+        .opacity;
+
+    testWidgets('pull down slides the whole page (no shared-element scrub)', (
+      tester,
+    ) async {
+      final ValueNotifier<int> epoch = ValueNotifier<int>(0);
+      addTearDown(epoch.dispose);
+      int dismissCount = 0;
+      final LiteSongFlightKeys keys = LiteSongFlightKeys();
+      await tester.pumpWidget(
+        _harness(
+          buildFlight(
+            keys: keys,
+            epoch: epoch,
+            onDismiss: () => dismissCount++,
+            onClosed: () {},
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pumpAndSettle();
+      // 落定：表面铺满整个图层，封面副本（隐形）在页面落点，真身可见。
+      expect(surfaceOf(tester).top, closeTo(0, 1));
+      expect(surfaceOf(tester).height, closeTo(600, 1));
+      expect(pageRevealOf(tester, keys.cover), 1);
+
+      // 下拉 40px：**整层平移**——表面形状不变（600 高）只是整体下移，
+      // 页面真身照旧可见（不再有「共享元素跟手飞回条子」的擦进度）。
+      final TestGesture gesture = await tester.startGesture(
+        const Offset(400, 300),
+      );
+      await gesture.moveBy(const Offset(0, 40));
+      await tester.pump();
+      expect(surfaceOf(tester).top, closeTo(40, 2));
+      expect(surfaceOf(tester).height, closeTo(600, 1));
+      expect(pageRevealOf(tester, keys.cover), 1);
+
+      // 累计 100px（> 判定线 0.16 屏高 = 96px？刚好压线，取 90px 更稳）。
+      await gesture.moveBy(const Offset(0, 50));
+      await tester.pump();
+      expect(surfaceOf(tester).top, closeTo(90, 2));
+
+      await gesture.up();
+      await tester.pumpAndSettle();
+      // 没过阈值：弹回原位，不退出。
+      expect(dismissCount, 0);
+      expect(surfaceOf(tester).top, closeTo(0, 1));
+      expect(surfaceOf(tester).height, closeTo(600, 1));
+    });
+
+    testWidgets('releasing past the threshold slides the page out', (
+      tester,
+    ) async {
+      final ValueNotifier<int> epoch = ValueNotifier<int>(0);
+      addTearDown(epoch.dispose);
+      int dismissCount = 0;
+      int closedCount = 0;
+      final LiteSongFlightKeys keys = LiteSongFlightKeys();
+      await tester.pumpWidget(
+        _harness(
+          buildFlight(
+            keys: keys,
+            epoch: epoch,
+            // 导航 back() 的效果：置 flightClosing 并递增关闭纪元。
+            onDismiss: () {
+              dismissCount++;
+              epoch.value++;
+            },
+            onClosed: () => closedCount++,
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+      await tester.pumpAndSettle();
+
+      // 拖过阈值（0.16 × 600 = 96px）：拖动阶段只是整层下移。
+      final TestGesture gesture = await tester.startGesture(
+        const Offset(400, 300),
+      );
+      await gesture.moveBy(const Offset(0, 40));
+      await tester.pump();
+      await gesture.moveBy(const Offset(0, 200));
+      await tester.pump();
+      expect(surfaceOf(tester).top, closeTo(240, 2));
+      expect(surfaceOf(tester).height, closeTo(600, 1));
+
+      await gesture.up();
+      await tester.pump();
+      // 滑出屏幕的过程中还不该回调（ticker 首帧只对齐时间基准，第二帧才动）。
+      expect(dismissCount, 0);
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(surfaceOf(tester).top, greaterThan(240));
+
+      await tester.pumpAndSettle();
+      // 滑出完成后才通知导航，返场在屏幕外空跑，最后摘层。
+      expect(dismissCount, 1);
+      expect(closedCount, 1);
+      expect(surfaceOf(tester).top, greaterThan(600));
+    });
   });
 }

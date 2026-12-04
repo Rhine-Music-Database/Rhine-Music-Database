@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 
 import '../navigation/lite_navigation.dart';
 import '../widgets/lite_controls.dart';
+import '../widgets/lite_detail_dismiss.dart';
 import '../widgets/lite_detail_flight.dart';
 import '../widgets/lite_frosted.dart';
 import '../debug/lite_perf.dart';
@@ -170,46 +171,48 @@ class _LiteShellState extends State<LiteShell> {
               children: <Widget>[
                 Column(
                   children: [
-                    if (detail == null || flightOpen) ...<Widget>[
-                      const _Brand(),
-                      if (widget.announcement case final String announcement)
-                        Container(
-                          margin: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 9,
-                          ),
-                          decoration: BoxDecoration(
-                            color: palette.surface,
-                            border: Border.all(color: palette.line, width: .7),
-                          ),
-                          child: Row(
-                            children: <Widget>[
-                              Expanded(
+                    // [detail] 品牌栏在所有页面都**留在布局里**（含详情页）。
+                    // 以前 `detail != null` 就整块抽掉，布局会跳一下；现在详情
+                    // 层挪到 body 顶层铺满安全区（见下），把品牌栏盖住而不是
+                    // 顶掉——打开时看不见它，下拉退出时随整页下移逐渐露出来。
+                    const _Brand(),
+                    if (widget.announcement case final String announcement)
+                      Container(
+                        margin: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 9,
+                        ),
+                        decoration: BoxDecoration(
+                          color: palette.surface,
+                          border: Border.all(color: palette.line, width: .7),
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            Expanded(
+                              child: Text(
+                                announcement,
+                                style: TextStyle(
+                                  color: palette.muted,
+                                  fontSize: 10,
+                                ),
+                              ),
+                            ),
+                            if (widget.retry != null)
+                              InkWell(
+                                onTap: widget.retry,
                                 child: Text(
-                                  announcement,
+                                  '重试',
                                   style: TextStyle(
-                                    color: palette.muted,
-                                    fontSize: 10,
+                                    color: palette.ink,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
                                   ),
                                 ),
                               ),
-                              if (widget.retry != null)
-                                InkWell(
-                                  onTap: widget.retry,
-                                  child: Text(
-                                    '重试',
-                                    style: TextStyle(
-                                      color: palette.ink,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
+                          ],
                         ),
-                    ],
+                      ),
                     Expanded(
                       child: ClipRect(
                         child: Stack(
@@ -284,13 +287,9 @@ class _LiteShellState extends State<LiteShell> {
                             ),
                             // [cover] 详情页不过封面门控：它是用户点了才进来的单张大图，
                             // 再等 500ms 空闲才发请求就是"打开后还得等一下"。
-                            // [flight] flight 由 body 的顶层浮层渲染（见上），这里不画。
-                            if (detail != null && detail is! LiteDetailFlight)
-                              ColoredBox(
-                                key: ValueKey<int>(detail.hashCode),
-                                color: palette.paper,
-                                child: detail,
-                              ),
+                            // [detail] 详情层由 body 的顶层浮层渲染（见下，
+                            // 与 flight 同一层）：它要**盖住品牌栏**，而不是
+                            // 被排在品牌栏下面。
                             // [frost] 播放条浮在页面之上（详情全屏时不盖详情），底部让出导航条的高度。
                             // [boot] 详情/键盘期间用 Offstage 隐藏而不是拆子树：播放条的
                             // 显示状态机（默认 ∞ → 状态纠正）不因重挂被反复重置——否则
@@ -379,6 +378,21 @@ class _LiteShellState extends State<LiteShell> {
                 // （列表/顶栏/浮层）拖着重录，debug 下卡顿极其明显。
                 if (flightOpen)
                   Positioned.fill(child: RepaintBoundary(child: detail)),
+                // [detail] 其他详情页：同样在**顶层铺满整个安全区**，把品牌栏、
+                // 列表、播放条/底栏全部盖住（品牌栏留在布局里只是被盖住，
+                // 不是被抽掉）——下拉退出时它会跟着整页下移逐渐露出来，
+                // 打开/关闭也不会有「顶栏没了又多回来」的布局跳变。
+                if (detail != null && detail is! LiteDetailFlight)
+                  Positioned.fill(
+                    // [dismiss] 可下拉退出的详情自带上移变换与纸底，直接当整层。
+                    child: detail is LiteDetailDismiss
+                        ? detail
+                        : ColoredBox(
+                            key: ValueKey<int>(detail.hashCode),
+                            color: palette.paper,
+                            child: detail,
+                          ),
+                  ),
               ],
             ),
           ),
