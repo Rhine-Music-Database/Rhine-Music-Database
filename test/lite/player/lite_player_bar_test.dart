@@ -12,8 +12,8 @@ const SirenSong _song = SirenSong(
   id: 'test-track',
   title: 'Test song',
   artist: 'Test artist',
-  album: '',
-  albumId: '',
+  album: 'Test album',
+  albumId: 'test-album',
   cover: '',
   sourceUrl: '',
   lyricUrl: '',
@@ -199,7 +199,9 @@ void main() {
           .value,
       .25,
     );
-    expect(find.text(_song.artist), findsOneWidget);
+    // 副标题与列表行/详情页同式：`艺术家 - 专辑`。
+    expect(find.text('Test artist - Test album'), findsOneWidget);
+    expect(find.text(_song.artist), findsNothing);
     expect(find.byType(LiteInfinityLoader), findsNothing);
     expect(find.byTooltip('暂停'), findsOneWidget);
     // 主键位无外围圆圈（不存在圆形 DecoratedBox）。

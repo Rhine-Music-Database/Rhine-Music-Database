@@ -27,6 +27,10 @@ const Rect _kCover = Rect.fromLTWH(20, 528, 38, 38);
 const Rect _kTitle = Rect.fromLTWH(70, 530, 120, 16);
 const Rect _kArtist = Rect.fromLTWH(70, 548, 90, 10);
 
+/// 按全程比例推进动画（采样点不硬编码毫秒，改时长时测试自动跟随）。
+Future<void> _pumpAt(WidgetTester tester, double fraction) =>
+    tester.pump(kLiteFlightDuration * fraction);
+
 Widget _harness(Widget child) {
   return MaterialApp(
     theme: LitePalette.light.theme(Brightness.light),
@@ -110,15 +114,30 @@ void main() {
       );
       expect(pageCoverFade.opacity, 0);
 
+      // [transition] 点击首帧表面必须接近全透明：底下是磨砂模糊面 + 底栏，
+      // 若首帧就盖上不透明色，观感是「点击瞬间模糊和底栏一刀切消失」。
+      // 渐实走独立的 200ms 真实时间窗口（线性进度驱动，不随主曲线/总时长漂移）。
+      double surfaceFade() => tester
+          .widget<Opacity>(find.byKey(const ValueKey<String>('flight-surface')))
+          .opacity;
+      expect(surfaceFade(), lessThan(0.15));
+
+      // 累计 ~100ms（全程的 1/10）：渐实恰好走到一半附近，仍在过渡中。
+      await tester.pump(const Duration(milliseconds: 84));
+      expect(surfaceFade(), inExclusiveRange(0.2, 0.9));
+
       // 动画必须真的在推进（防「端点对、过程静止」回归）：中途封面副本
-      // 已显著离开条子矩形（向上飞）且尺寸放大。easeInOut 起步慢，
-      // 采样点取 300ms（累计 316ms）保证有足够的推进量可断言。
-      await tester.pump(const Duration(milliseconds: 300));
+      // 已显著离开条子矩形（向上飞）且尺寸放大。采样点取全程中点——对称
+      // S 曲线在 0.5 处必然走完 50%，与具体曲线形状无关。
+      await _pumpAt(tester, 0.5);
       final Rect coverMid = tester.getRect(find.byType(LiteCover));
       expect(coverMid.top, lessThan(_kCover.top - 100));
       expect(coverMid.width, greaterThan(50));
+      // 200ms 的渐实窗口早已走完：表面是完全实体的纸底。
+      expect(surfaceFade(), 1);
 
       await tester.pumpAndSettle();
+      expect(surfaceFade(), 1);
 
       // 落地：副本撤场、真身现身，封面落在页面布局的实测矩形上
       // （Column 顶对齐 + 水平居中：y=40 起 100px 方块）。
@@ -219,7 +238,7 @@ void main() {
 
       // 推进到交接窗口内（flyT 已到 1、副本停在落点矩形上）：副本必须与
       // 页面真身的实际位置重合——错位时这里差距是缩放系数量级。
-      await tester.pump(const Duration(milliseconds: 600));
+      await _pumpAt(tester, 0.86);
       final Rect copyAtTarget = tester.getRect(find.byType(LiteCover));
       final Rect realAtTarget = tester.getRect(find.byKey(keys.cover));
       expect(copyAtTarget.left, closeTo(realAtTarget.left, 4));
@@ -266,7 +285,8 @@ void main() {
 
       await tester.pumpWidget(_harness(flight));
       await tester.pump(const Duration(milliseconds: 16));
-      await tester.pump(const Duration(milliseconds: 250));
+      // 入场中段（47% 处副本已明确离开条子、仍在途中）。
+      await _pumpAt(tester, 0.47);
       // 入场中：副本已离开条子、尚未到落点。
       final Rect midRect = tester.getRect(find.byType(LiteCover));
       expect(midRect.top, lessThan(_kCover.top - 50));

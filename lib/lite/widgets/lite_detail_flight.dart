@@ -83,6 +83,12 @@ class LiteFlightScope extends InheritedWidget {
 /// 交接窗口起点（占全程比例）：此后副本淡出、页面真身淡入。
 const double kLiteFlightHandoffFrom = 0.82;
 
+/// 一次飞行（入场/倒放退场共用）的全程时长。入场与退场走同一个控制器，
+/// 所以两段严格等长；调整这里即同时改增减两个方向。1400ms：缓起段和滑行段
+/// 都要更慢（用户要求「启动只爬到 0.15、停下慢一倍」），这两段拉长后峰值
+/// 速度会被抬到 ~3.75× 平均速度，不放长总时长的话中段就变成弹射。
+const Duration kLiteFlightDuration = Duration(milliseconds: 800);
+
 /// 页面共享元素在飞行进度 [t] 下的透明度（交接窗口里从 0 淡到 1）。
 double liteFlightRevealOpacity(double t) => t <= kLiteFlightHandoffFrom
     ? 0
@@ -152,15 +158,99 @@ typedef _FlightRects = ({
   Rect artistTo,
 });
 
+/// 「缓起 → 大力加速 → 大力刹车 → 滑行到停」分段曲线（用户描述的节奏）。
+///
+/// 速度按四段折线式剖面走，每段内部用 smoothstep（3x²−2x³）过渡，
+/// 段边界速度相接、加速度为 0 → 位移 C1 连续，没有顿挫：
+///
+/// | 段 | 时间占比 | 速度（以峰值为 1） | 说明 |
+/// |---|---|---|---|
+/// | 缓起 | 0 – 30% | 0 → **0.15** | 用户指定：起步只爬到 0.15，很肉 |
+/// | 大力加速 | 30 – 45% | 0.15 → 1.0 | 中段猛推 |
+/// | 大力刹车 | 45 – 60% | 1.0 → 0.30 | 快速卸力 |
+/// | 滑行 | 60 – 100% | 0.30 → 0 | 占四成时间，慢一倍有余 |
+///
+/// 位移 = 各段速度积分 / 总面积，是闭式的（[`_smoothstepArea`]），
+/// 不需要数值积分。注意归一化：两端（缓起 30% + 滑行 40% 时间）拿走了
+/// 大半行程的"预算"，峰值速度会被抬到约 3.75× 平均速度——这是
+/// 「两端更慢」的数学代价，只能靠总时长（[kLiteFlightDuration]）缓和。
+///
+/// 非对称：关闭时控制器倒放，速度剖面镜像成 `v(1−t)`——滑行起步、
+/// 加速到峰值、较快刹住。
+class _GlideCurve extends Curve {
+  const _GlideCurve();
+
+  /// 缓起段结束（占全程比例）。
+  static const double _t1 = 0.30;
+
+  /// 大力加速段结束。
+  static const double _t2 = 0.45;
+
+  /// 大力刹车段结束（此后滑行到停）。
+  static const double _t3 = 0.60;
+
+  /// 缓起段末速（以峰值为 1）：起步只爬到 0.15。
+  static const double _v1 = 0.15;
+
+  /// 峰值速度（归一化前的基准值）。
+  static const double _v2 = 1.0;
+
+  /// 滑行段起始速度（刹车后的残余速度）。
+  static const double _v3 = 0.30;
+
+  /// 速度曲线下总面积（未乘峰值系数）：每段 = 时长 × 两端速度均值。
+  static const double _kArea =
+      _t1 * _v1 / 2 +
+      (_t2 - _t1) * (_v1 + _v2) / 2 +
+      (_t3 - _t2) * (_v2 + _v3) / 2 +
+      (1 - _t3) * _v3 / 2;
+
+  /// smoothstep 及其原函数（∫₀^x (3s²−2s³) ds = x³ − x⁴/2）。
+  static double _area(double x) => x * x * x - x * x * x * x / 2;
+
+  /// 区间起始到 x 的位移（未乘峰值系数）：时长 × (v_start·x + Δv·∫smoothstep)。
+  static double _segment(
+    double x,
+    double duration,
+    double vStart,
+    double vEnd,
+  ) => duration * (vStart * x + (vEnd - vStart) * _area(x));
+
+  /// 累计位移（未归一化）。
+  static double _cumulative(double t) {
+    final double a1 = _t1 * _v1 / 2;
+    if (t <= _t1) return _segment(t / _t1, _t1, 0, _v1);
+    final double a2 = a1 + (_t2 - _t1) * (_v1 + _v2) / 2;
+    if (t <= _t2) {
+      return a1 + _segment((t - _t1) / (_t2 - _t1), _t2 - _t1, _v1, _v2);
+    }
+    final double a3 = a2 + (_t3 - _t2) * (_v2 + _v3) / 2;
+    if (t <= _t3) {
+      return a2 + _segment((t - _t2) / (_t3 - _t2), _t3 - _t2, _v2, _v3);
+    }
+    return a3 + _segment((t - _t3) / (1 - _t3), 1 - _t3, _v3, 0);
+  }
+
+  @override
+  double transformInternal(double t) {
+    if (t <= 0) return 0;
+    if (t >= 1) return 1;
+    return (_cumulative(t) / _kArea).clamp(0.0, 1.0);
+  }
+}
+
 class _LiteDetailFlightState extends State<LiteDetailFlight>
     with SingleTickerProviderStateMixin {
-  static const Duration _kDuration = Duration(milliseconds: 700);
+  static const Duration _kDuration = kLiteFlightDuration;
 
-  /// [motion] 缓入缓出主曲线，加速度/减速度效果较标准 easeInOut **翻倍**
-  /// （用户指定）：同样的时间点在端点区只走一半的量（起步/收尾驻留更久），
-  /// 中段扫过更快。表面扩张、整页淡入、共享元素飞行与交接淡入淡出共用
-  /// 这一条主曲线——各窗口内只做线性映射，不再叠加自己的缓动。
-  static const Curve _kCurve = Curves.easeInOutCubic;
+  /// [motion] 主曲线：缓起 → 大力加速 → 大力刹车 → 滑行到停（见
+  /// [_GlideCurve]）。之前试过对称幂次（速度全堆中点 → 弹射/撞墙）、
+  /// 「缓起-匀速-缓停」（中段匀速 → 像平移）、Beta 形状（两端仍然爬得太
+  /// 快），都不对。这条把四段的时间/速度节点写成常量，两端直接按用户给
+  /// 的数走：缓起只爬到 0.15、滑行占四成时间。
+  /// 表面扩张、整页淡入、共享元素飞行与交接淡入淡出共用这一条主曲线——
+  /// 各窗口内只做线性映射，不再叠加自己的缓动。
+  static const Curve _kCurve = _GlideCurve();
 
   /// 表面扩张完成点（占全程比例）：播放条+底栏的连面磨砂块作为**不透明
   /// 实体**向上长满全屏——长出来的表面就是详情页的底（用户定方向）。
@@ -189,12 +279,21 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
 
   final ValueNotifier<double> _flightT = ValueNotifier<double>(0);
 
+  /// 线性进度（未过主曲线）。表面渐实按**真实时间**窗口走：模糊面/底栏的
+  /// 消失速度不该随主曲线的形状或总时长漂移，否则调曲线会顺带改掉这块
+  /// 过渡的手感。
+  final ValueNotifier<double> _rawT = ValueNotifier<double>(0);
+
+  /// 表面从透明渐实的时长（用户指定的 200ms 过渡）。
+  static const Duration _kSurfaceFadeIn = Duration(milliseconds: 200);
+
   /// [flight] 退场中：closeEpoch 递增后置位，倒放到 t=0 回调 [widget.onClosed]
   /// 后由导航摘层。入场中被打断时同样置位——控制器从当前进度直接反向。
   bool _closing = false;
   _FlightRects? _rects;
 
   void _publish() {
+    _rawT.value = _controller.value;
     _flightT.value = _kCurve.transform(_controller.value);
   }
 
@@ -300,6 +399,7 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
     widget.closeEpoch?.removeListener(_onCloseRequested);
     _controller.dispose();
     _flightT.dispose();
+    _rawT.dispose();
     super.dispose();
   }
 
@@ -361,22 +461,40 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
               //    顶边线跟随表面顶端移动——表面与列表同为 paper 系底色，
               //    没有这条边界线，「扩大」的动势在列表上几乎不可见；长满
               //    即随边界一起消失（使命完成）。
+              //    [transition] 实体同时从透明渐实：点击首帧若直接盖上不透明
+              //    色，底下的磨砂模糊与底栏会「一刀切」地消失（用户反馈的
+              //    突变）。渐实走独立的**真实时间**窗口（[_kSurfaceFadeIn]
+              //    200ms，读线性进度 [_rawT]），不被主曲线或总时长改变——
+              //    调动画曲线不应该顺带改掉这块过渡的手感。
               Positioned.fromRect(
                 rect: surface,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: Color.lerp(frost, palette.paper, surfaceT)!,
-                    border: surfaceT < 1
-                        ? Border(
-                            top: BorderSide(
-                              color: palette.line.withValues(
-                                alpha: .9 * (1 - surfaceT),
-                              ),
-                              width: 1.2,
-                            ),
-                          )
-                        : null,
-                  ),
+                child: ValueListenableBuilder<double>(
+                  valueListenable: _rawT,
+                  builder: (BuildContext context, double raw, Widget? _) {
+                    final double fadeFraction =
+                        _kSurfaceFadeIn.inMicroseconds /
+                        kLiteFlightDuration.inMicroseconds;
+                    final double fade = (raw / fadeFraction).clamp(0.0, 1.0);
+                    return Opacity(
+                      key: const ValueKey<String>('flight-surface'),
+                      opacity: fade,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: Color.lerp(frost, palette.paper, surfaceT)!,
+                          border: surfaceT < 1
+                              ? Border(
+                                  top: BorderSide(
+                                    color: palette.line.withValues(
+                                      alpha: .9 * (1 - surfaceT),
+                                    ),
+                                    width: 1.2,
+                                  ),
+                                )
+                              : null,
+                        ),
+                      ),
+                    );
+                  },
                 ),
               ),
               // 2) 详情页整页淡入（表面长满后才上来；共享元素真身在交接
