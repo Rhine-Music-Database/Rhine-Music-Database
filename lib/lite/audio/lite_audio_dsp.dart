@@ -3,7 +3,6 @@ library;
 import 'dart:math' as math;
 
 import 'lite_audio_models.dart';
-import 'lite_audio_ports.dart';
 
 class LiteAudioPayload {
   const LiteAudioPayload({
