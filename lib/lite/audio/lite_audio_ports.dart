@@ -2,59 +2,10 @@ library;
 
 import 'package:flutter/services.dart';
 
+import 'lite_audio_dsp.dart';
 import 'lite_audio_models.dart';
 
 const String liteAudioChannelName = 'rhine.music.database/lite_audio';
-
-class LiteAudioPayload {
-  const LiteAudioPayload({
-    required this.eq,
-    required this.graphicEq,
-    required this.compressor,
-    required this.limiter,
-    required this.fx,
-    required this.convolver,
-    required this.extendedVolume,
-    required this.antiClip,
-  });
-
-  final LiteEqualizerConfig eq;
-  final List<double> graphicEq;
-  final LiteCompressorConfig compressor;
-  final LiteLimiterConfig limiter;
-  final LiteFxConfig fx;
-  final LiteConvolverConfig convolver;
-  final double extendedVolume;
-  final bool antiClip;
-
-  factory LiteAudioPayload.forConfig(LiteAudioConfig config) =>
-      LiteAudioPayload(
-        eq: config.eq,
-        graphicEq: config.graphicEq,
-        compressor: config.compressor,
-        limiter: config.antlClip
-            ? config.limiter.copyWith(
-                enabled: true,
-                ceilingDb: config.limiter.ceilingDb,
-              )
-            : config.limiter,
-        fx: config.fx,
-        convolver: config.convolver,
-        extendedVolume: config.extendedVolume,
-        antiClip: config.antlClip,
-      );
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'eq': eq.toJson(),
-    'graphicEq': graphicEq,
-    'compressor': compressor.toJson(),
-    'limiter': limiter.toJson(),
-    'fx': fx.toJson(),
-    'convolver': convolver.toJson(),
-    'extendedVolume': extendedVolume,
-    'antiClip': antiClip,
-  };
-}
 
 abstract interface class LiteAudioPort {
   Future<int?> audioSessionId();

@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rhine_music_database/lite/audio/lite_audio_models.dart';
+import 'package:rhine_music_database/lite/audio/lite_audio_dsp.dart';
 import 'package:rhine_music_database/lite/audio/lite_audio_ports.dart';
 
 class _RecordingUac2Port implements LiteUac2Port {
@@ -39,11 +40,12 @@ void main() {
 
   group('payload', () {
     test('audio payload includes anti-clipping limiter', () {
-      final Map<String, Object?> payload = LiteAudioPayload.forConfig(
+      final LiteAudioPayload payload = buildLiteAudioPayload(
         const LiteAudioConfig(extendedVolume: 1.5, antlClip: true),
-      ).toJson();
-      expect(payload['extendedVolume'], 1.5);
-      expect((payload['limiter'] as Map<String, Object?>)['enabled'], isTrue);
+        audioSessionId: 1,
+      );
+      expect(payload.toJson()['extendedVolumeMb'], 352);
+      expect(payload.limiter['enabled'], isTrue);
     });
 
     test('device payloads parse cleanly', () {
