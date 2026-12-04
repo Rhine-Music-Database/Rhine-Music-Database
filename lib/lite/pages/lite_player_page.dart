@@ -410,7 +410,9 @@ class _LiteQueuePageState extends State<LiteQueuePage> {
                         cover: track.cover,
                         artCache: controller.artCache,
                         glyph: isCurrent ? LiteGlyph.play : LiteGlyph.music,
-                        // [queue] 正在播放的曲目高亮（标题强调色 + 左缘竖条）。
+                        // [queue] 封面左侧加 9px 间距（高亮行凸起底色不贴边）。
+                        leadingInset: 9,
+                        // [queue] 正在播放的曲目高亮（整行底色 + 标题强调）。
                         highlight: isCurrent,
                         onOpen: () => controller.playQueueIndex(index),
                         trailing: InkWell(

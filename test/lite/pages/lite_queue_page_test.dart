@@ -11,6 +11,7 @@ import 'package:rhine_music_database/basic/platform_playback.dart';
 import 'package:rhine_music_database/basic/siren_controller.dart';
 import 'package:rhine_music_database/lite/pages/lite_player_page.dart';
 import 'package:rhine_music_database/lite/widgets/lite_controls.dart';
+import 'package:rhine_music_database/lite/widgets/lite_media_row.dart';
 import 'package:rhine_music_database/lite/app/lite_theme.dart';
 
 const SirenSong _songA = SirenSong(
@@ -216,7 +217,7 @@ void main() {
     ).dy;
     expect(current.top, greaterThanOrEqualTo(viewportTop));
     expect(current.bottom, lessThan(600));
-    expect(current.top, closeTo(viewportTop + 90, 4));
+    expect(current.top, closeTo(viewportTop + 90, 4)); // 80 定位 + 10 行内
     // 远处的第一首不构建（itemExtent builder 只建视口+缓存范围）。
     expect(find.text('曲目00'), findsNothing);
   });
@@ -239,5 +240,14 @@ void main() {
       tester.getRect(find.text('曲目00')).top,
       closeTo(viewportTop + 10, 4),
     );
+
+    // [queue] 封面左侧间距生效：行框（含 margin 20）到封面 = 20 + 9。
+    final double rowLeft = tester.getTopLeft(
+      find.byType(LiteMediaRow).first,
+    ).dx;
+    final double coverLeft = tester.getTopLeft(
+      find.byType(LiteCover).first,
+    ).dx;
+    expect(coverLeft - rowLeft, closeTo(29, 1));
   });
 }
