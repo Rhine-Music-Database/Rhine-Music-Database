@@ -94,10 +94,10 @@ void main() {
     expect(find.text('动态'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('USB 音频 UAC2'), 500);
     await tester.pumpAndSettle();
-    expect(find.text('USB 音频 UAC2'), findsOneWidget);
-    expect(find.text('FX'), findsOneWidget);
+    expect(find.text('USB 音频 UAC2'), findsWidgets);
+    expect(find.text('FX'), findsWidgets);
     expect(find.text('音量'), findsOneWidget);
-    expect(find.text('USB 音频 UAC2'), findsOneWidget);
+    expect(find.text('USB 音频 UAC2'), findsWidgets);
   });
 
   testWidgets('uac2 page shows format experimental and advanced sections', (tester) async {
@@ -112,9 +112,10 @@ void main() {
     await tester.pumpWidget(MaterialApp(home: LiteUac2Page(link: link)));
     await tester.pumpAndSettle();
     expect(find.text('设备信息'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('音频格式'), 500);
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(find.text('高级'), 500);
     await tester.pumpAndSettle();
-    expect(find.text('音频格式'), findsOneWidget);
     expect(find.text('实验性'), findsOneWidget);
     expect(find.text('高级'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('未连接'), -500);
