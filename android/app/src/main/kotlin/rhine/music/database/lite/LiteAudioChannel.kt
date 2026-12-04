@@ -265,7 +265,7 @@ class LiteAudioChannel(
                 effect.enabled = true
                 effect.setRoomLevel((-9000 + (mix * 7800)).toInt().toShort())
                 effect.setDecayTime((250 + ((fx["size"] as? Number)?.toDouble() ?: 0.5) * 5500).toInt())
-                effect.setDensity(((fx["size"] as? Number)?.toDouble() ?: 0.5) * 800 .toInt().toShort())
+                effect.setDensity(((fx["size"] as? Number)?.toDouble() ?: 0.5 * 800.0).toInt().toShort())
             } catch (error: Exception) {
                 Log.w(TAG, "reverb unavailable", error)
                 reverb?.release()
