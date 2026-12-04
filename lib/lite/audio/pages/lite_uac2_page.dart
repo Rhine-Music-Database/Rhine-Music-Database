@@ -234,6 +234,7 @@ class _ExperimentalCard extends StatelessWidget {
     title: title,
     subtitle: subtitle,
     value: value ? '开' : '关',
+    onTap: () => onChanged(!value),
     control: LiteChoiceBox(
       label: value ? '开' : '关',
       selected: value,
@@ -328,6 +329,7 @@ class _AdvancedCard extends StatelessWidget {
     title: title,
     subtitle: subtitle,
     value: value ? '开' : '关',
+    onTap: () => onChanged(!value),
     control: LiteChoiceBox(
       label: value ? '开' : '关',
       selected: value,
