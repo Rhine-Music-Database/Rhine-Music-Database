@@ -95,7 +95,7 @@ const double kLiteFlightRevealFrom = 0.97;
 /// 所以两段严格等长；调整这里即同时改增减两个方向。800ms：缓起段和滑行段
 /// 都要慢（用户要求「启动只爬到 0.15、停下慢一倍」），这两段拉长后峰值
 /// 速度会被抬到 ~3.75× 平均速度，不放长总时长的话中段就变成弹射。
-const Duration kLiteFlightDuration = Duration(milliseconds: 800);
+const Duration kLiteFlightDuration = Duration(milliseconds: 500);
 
 /// 页面共享元素在飞行进度 [t] 下的透明度（收尾窗口里从 0 淡到 1）。
 double liteFlightRevealOpacity(double t) => t <= kLiteFlightRevealFrom
