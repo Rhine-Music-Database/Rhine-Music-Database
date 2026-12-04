@@ -159,11 +159,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(surfaceFade(), 1);
 
-      // 落地：副本撤场、真身现身，封面落在页面布局的实测矩形上
-      // （Column 顶对齐 + 水平居中：y=40 起 100px 方块）。
-      expect(find.byType(LiteCover), findsNothing);
-      expect(find.text('标题文本'), findsOneWidget);
-      expect(find.text('艺术家文本'), findsOneWidget);
+      // 落地：真身现身、封面落在页面布局的实测矩形上（Column 顶对齐 +
+      // 水平居中：y=40 起 100px 方块）。
+      //
+      // [keep] 副本**不撤场**（以前落地即卸载）：留着是为了返回动画直接拿
+      // 现成的那一帧倒放——卸载再挂会重新解析路径/解码封面，按返回键的
+      // 那一瞬就会闪一下。落地时它的可见度乘积正好是 0（完全不绘制），
+      // 所以真身照旧是唯一可见的一份。
+      expect(copyFade(), 0);
+      expect(find.text('标题文本'), findsNWidgets(2));
+      expect(find.text('艺术家文本'), findsNWidgets(2));
       expect(
         tester.getRect(find.byKey(keys.cover)),
         const Rect.fromLTWH(350, 40, 100, 100),
@@ -266,7 +271,21 @@ void main() {
       expect(copyAtTarget.width, closeTo(realAtTarget.width, 4));
 
       await tester.pumpAndSettle();
-      expect(find.byType(LiteCover), findsNothing);
+      // [keep] 副本常驻（落地后可见度为 0）：缩放下左右上下都对齐真身，
+      // 位置不再有意义，这里只确认它不再绘制、真身接棒。
+      expect(
+        tester
+            .widget<Opacity>(
+              find
+                  .ancestor(
+                    of: find.byType(LiteCover),
+                    matching: find.byType(Opacity),
+                  )
+                  .first,
+            )
+            .opacity,
+        0,
+      );
       // 逻辑布局 640×480：封面 100px 居中 → 逻辑 (270,40)，全局 ×1.25。
       expect(
         tester.getRect(find.byKey(keys.cover)),
@@ -335,6 +354,55 @@ void main() {
     },
   );
 
+  // [seed] 封面副本不重新加载：它拿播放条**当前上屏的那张图**当垫图——
+  // 同一个文件 + 同一个 cacheWidth = 同一个 ImageProvider 键，图像缓存里
+  // 已经解码好的那一帧可以直接用，副本首帧就有图（不再「占位块闪一下」）。
+  testWidgets('cover copy seeds from the bar frame instead of reloading', (
+    tester,
+  ) async {
+    final LiteSongFlightKeys keys = LiteSongFlightKeys();
+    final LiteDetailFlight flight = LiteDetailFlight(
+      source: const LiteFlightSource(
+        panel: _kPanel,
+        cover: _kCover,
+        title: _kTitle,
+        artist: _kArtist,
+        song: _song,
+        coverPath: '/tmp/lite-bar-cover.img',
+      ),
+      flightKeys: keys,
+      child: Column(
+        children: <Widget>[
+          const SizedBox(height: 40),
+          SizedBox(key: keys.cover, width: 100, height: 100),
+          Text(key: keys.title, '标题文本'),
+          Text(key: keys.artist, '艺术家文本'),
+        ],
+      ),
+    );
+
+    await tester.pumpWidget(_harness(flight));
+    await tester.pump(const Duration(milliseconds: 16));
+
+    final Image seed = tester.widget<Image>(
+      find.descendant(
+        of: find.byType(LiteCover),
+        matching: find.byType(Image),
+      ),
+    );
+    final ResizeImage provider = seed.image as ResizeImage;
+    // 键必须与播放条封面逐字一致：同文件、cacheWidth = ceil(38 × dpr)。
+    expect(
+      provider.width,
+      (kLiteBarCoverSize * tester.view.devicePixelRatio).ceil(),
+    );
+    expect(
+      (provider.imageProvider as FileImage).file.path,
+      '/tmp/lite-bar-cover.img',
+    );
+    await tester.pumpAndSettle();
+  });
+
   testWidgets(
     'close request after settle also reverses back to the bar rects',
     (tester) async {
@@ -365,14 +433,26 @@ void main() {
       await tester.pumpWidget(_harness(flight));
       await tester.pump(const Duration(milliseconds: 16));
       await tester.pumpAndSettle();
-      // 落定态：副本已撤场，页面真身在场。
-      expect(find.byType(LiteCover), findsNothing);
+      // 落定态：副本常驻但不绘制（可见度 0），页面真身是唯一可见的一份。
+      expect(
+        tester
+            .widget<Opacity>(
+              find
+                  .ancestor(
+                    of: find.byType(LiteCover),
+                    matching: find.byType(Opacity),
+                  )
+                  .first,
+            )
+            .opacity,
+        0,
+      );
 
       epoch.value++;
       await tester.pumpAndSettle();
       expect(closedCount, 1);
-      // 倒放后副本重新在场并回到条子矩形（页面真身同步退场）。
-      expect(find.byType(LiteCover), findsOneWidget);
+      // 倒放后副本回到条子矩形（页面真身同步退场）；因为落定期间它一直
+      // 在场，这一趟不需要重新加载封面。
       final Rect backRect = tester.getRect(find.byType(LiteCover));
       expect(backRect.top, closeTo(_kCover.top, 24));
       expect(backRect.width, closeTo(_kCover.width, 24));
@@ -406,8 +486,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
       await tester.pumpAndSettle();
 
-      // 缺落点的元素不炸动画：页面正常呈现。
-      expect(find.text('标题文本'), findsOneWidget);
+      // 缺落点的元素不炸动画：页面正常呈现（副本常驻但不可见，文本 ×2）。
+      expect(find.text('标题文本'), findsNWidgets(2));
       expect(
         tester.getRect(find.byKey(keys.cover)),
         const Rect.fromLTWH(350, 40, 100, 100),
@@ -443,19 +523,14 @@ void main() {
     );
   });
 
-  // [duplicate] 真身只有在副本退场前的最后一瞬才接棒。提前接棒（旧实现从
-  // 82% 就开始淡入）会让同一条文本的两份副本在落点重叠 200ms 以上，抗锯齿
-  // 边缘被画两遍，观感就是「动画过程中字变粗」。
-  test('shared elements hand over only in the last few percent', () {
+  // [duplicate] 真身只在落定那一帧接棒（硬切，不做交叉淡入淡出）。同一条
+  // 文本叠着淡入时抗锯齿边缘被画两遍：透明度各 0.5 时内部墨量 0.75 而不是
+  // 0.5，整段交接窗里字会先变粗再回正（「落地/返回时闪一下」）。
+  test('shared elements hand over on the landing frame only', () {
     expect(liteFlightRevealOpacity(0), 0);
     expect(liteFlightRevealOpacity(kLiteFlightHandoffFrom), 0);
-    // 副本已到站但还没撤场：真身必须继续藏着。
     expect(liteFlightRevealOpacity(0.9), 0);
-    expect(liteFlightRevealOpacity(kLiteFlightRevealFrom - 0.001), 0);
-    expect(
-      liteFlightRevealOpacity((kLiteFlightRevealFrom + 1) / 2),
-      inExclusiveRange(0, 1),
-    );
+    expect(liteFlightRevealOpacity(0.999), 0);
     expect(liteFlightRevealOpacity(1), 1);
   });
 }

@@ -171,6 +171,8 @@ class LiteCover extends StatefulWidget {
     this.dimension = 44,
     this.source = LiteCoverSource.thumbnail,
     this.instant = false,
+    this.seed,
+    this.onPath,
     super.key,
   });
 
@@ -183,6 +185,19 @@ class LiteCover extends StatefulWidget {
   /// 瞬显模式（拖拽副本/落位副本）：封面已在屏幕上显示过，缓存命中后
   /// 直接出图、跳过淡入——否则副本每次拾起都会「占位块→淡入」闪一次。
   final bool instant;
+
+  /// [seed] 垫图：解析路径/解码还没结果时先显示这一份图。
+  ///
+  /// 用于展开动画的封面副本：副本是新 element，`localPath()` 是一次跨
+  /// isolate 的异步往返，头一两帧必然没有图——直接铺占位块就是「开始/结束
+  /// 时封面闪一下」。垫上一份**已经在屏上**的图（一般就是播放条上那张
+  /// 缩小版，ImageProvider 键完全相同 → 命中图像缓存、首帧同步出图），
+  /// 高分辨率版本出帧后再淡入替换，分辨率照旧提升。
+  final Widget? seed;
+
+  /// [seed] 当前上屏的本地文件路径（解析成功时回调，重置/换图时回调 null）。
+  /// 调用方拿它去做别人的垫图（键必须逐字一致才能命中图像缓存）。
+  final void Function(String cover, String? path)? onPath;
 
   @override
   State<LiteCover> createState() => _CoverState();
@@ -247,6 +262,16 @@ class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
     _maybeLoad();
   }
 
+  /// 记录上屏文件并通知外部（`onPath`）：展开动画的副本要拿同一条路径 + 同一个
+  /// cacheWidth 才能命中图像缓存、首帧同步出图。
+  ///
+  /// 注意：这个回调可能在 build/didUpdateWidget 期间触发，**回调里不许
+  /// setState**（调用方只做字段赋值）。
+  void _setDisplayPath(String? path) {
+    _displayPath = path;
+    widget.onPath?.call(widget.cover, path);
+  }
+
   @override
   void didUpdateWidget(covariant LiteCover oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -259,7 +284,7 @@ class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
       _started = false;
       _loading = false;
       _settled = false;
-      _displayPath = null;
+      _setDisplayPath(null);
       _resetReveal();
       _maybeLoad();
     }
@@ -316,7 +341,7 @@ class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
     _started = false;
     _loading = false;
     _settled = false;
-    _displayPath = null;
+    _setDisplayPath(null);
     _resetReveal();
     _maybeLoad();
     setState(() {});
@@ -347,7 +372,7 @@ class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
     quick.then<void>((String? value) {
       if (!mounted || value == null || value.isEmpty) return;
       if (_displayPath == value) return;
-      setState(() => _displayPath = value);
+      setState(() => _setDisplayPath(value));
     }, onError: (Object _, StackTrace _) {});
     _resolve(() async {
       final String? big = await cache.localPath(
@@ -370,7 +395,7 @@ class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
           _scheduleRetry();
           setState(() {});
         } else {
-          setState(() => _displayPath = value);
+          setState(() => _setDisplayPath(value));
         }
       },
       onError: (Object _, StackTrace _) {
@@ -493,16 +518,21 @@ class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
 
   // [fade] 出帧前垫占位块（带图标），淡入期间换成同色底块，淡完只留图片。
   // 稳态没有额外的图层，滚动时不背 FadeTransition 的开销。
+  // [seed] 有垫图时垫图取代占位块/同色底块：它已经在屏上显示过，先顶上，
+  // 真图出帧后淡入替换。
   Widget _revealStage(Widget image, Widget placeholder, Color surface) {
     if (_fadeDone) return image;
     return Stack(
       fit: StackFit.expand,
       children: <Widget>[
-        _frameSeen ? ColoredBox(color: surface) : placeholder,
+        widget.seed ?? (_frameSeen ? ColoredBox(color: surface) : placeholder),
         FadeTransition(opacity: _revealOpacity, child: image),
       ],
     );
   }
+
+  /// 没有图可画时的兜底：垫图优先，其次占位块。
+  Widget _blank(Widget placeholder) => widget.seed ?? placeholder;
 
   @override
   Widget build(BuildContext context) {
@@ -520,7 +550,7 @@ class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
         ),
       ),
     );
-    if (!_started) return placeholder;
+    if (!_started) return _blank(placeholder);
     final Widget? direct = _directImage(context, placeholder);
     if (direct != null) {
       return SizedBox.square(
@@ -553,7 +583,7 @@ class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
         palette.surface,
       );
     }
-    if (!_settled) return placeholder;
+    if (!_settled) return _blank(placeholder);
     // [cache] 有缓存端口时，miss/失败也留在缓存链路里：不要让
     // `Image.network` 再绕开有界队列直接抓图，否则滚动会放大重试。
     return widget.artCache == null
@@ -562,7 +592,7 @@ class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
             placeholder,
             palette.surface,
           )
-        : placeholder;
+        : _blank(placeholder);
   }
 
   Widget _fileImage(String path, BuildContext context) => Image.file(

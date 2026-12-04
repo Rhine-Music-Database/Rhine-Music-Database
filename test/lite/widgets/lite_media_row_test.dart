@@ -176,6 +176,47 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  // [seed] 展开动画的封面副本靠垫图躲开「占位块 → 淡入」那一次闪：
+  // 垫图（条子上已经解码好的那张）从第一帧就在，等本地文件解析出来、
+  // 高分辨率版本出帧后再淡入替换。
+  testWidgets('seed stands in until the cover resolves, then hands over', (
+    tester,
+  ) async {
+    final Directory dir = Directory.systemTemp.createTempSync('lite-seed');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final String path = _writePng(dir, 'cover.png');
+    final Completer<String?> pending = Completer<String?>();
+    const ValueKey<String> seedKey = ValueKey<String>('seed');
+
+    await tester.pumpWidget(
+      _host(
+        LiteCover(
+          cover: _neteaseCover,
+          artCache: _DeferredArtCache(pending.future),
+          glyph: LiteGlyph.album,
+          seed: const ColoredBox(color: Color(0xFF123456), key: seedKey),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    // 路径还没解析出来：垫图顶上，占位块（图标）与空 Image 都不出现。
+    expect(find.byKey(seedKey), findsOneWidget);
+    expect(find.byType(LiteIcon), findsNothing, reason: '不留占位块空档');
+    expect(find.byType(Image), findsNothing);
+
+    pending.complete(path);
+    await tester.pump();
+    await tester.pump();
+
+    // 本地文件到了：同一位置叠上图片（淡入起点为 0，等它真的出帧才动），
+    // 垫图继续托底——这中间没有任何一帧是空的。
+    expect(_shownFile(tester), path);
+    expect(_fadeOpacity(tester), 0, reason: '出帧前不显示图片');
+    expect(find.byKey(seedKey), findsOneWidget, reason: '垫图一直托底');
+    expect(find.byType(LiteIcon), findsNothing, reason: '不留占位块空档');
+  });
+
   testWidgets('protocol-relative covers are normalized before cache lookup', (
     tester,
   ) async {
@@ -340,4 +381,19 @@ class _RecordingArtCache extends BasicArtCache {
     urls.add(url);
     return Future<String?>.value();
   }
+}
+
+/// 解析要等外部放行：用来观察「路径还没到」那几帧里垫图是否顶住。
+class _DeferredArtCache extends BasicArtCache {
+  _DeferredArtCache(this.pending)
+    : super(directory: () async => null, workerFactory: () async => null);
+
+  final Future<String?> pending;
+
+  @override
+  Future<String?> localPath(
+    String url, {
+    BasicArtRequestPriority priority = BasicArtRequestPriority.visible,
+    bool original = false,
+  }) => pending;
 }

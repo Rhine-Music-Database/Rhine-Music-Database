@@ -79,6 +79,19 @@ class _LitePlayerBarState extends State<LitePlayerBar>
   final GlobalKey _titleKey = GlobalKey();
   final GlobalKey _artistKey = GlobalKey();
 
+  // [flight] 条子封面当前上屏的本地文件 + 它对应的封面地址。展开动画的封面
+  // 副本拿这条路径当垫图（同一 ImageProvider 键 → 首帧同步出图），所以
+  // 必须认准「这条路径画的确实是当前这首歌」，否则宁可不用。
+  String? _coverPath;
+  String _coverPathOf = '';
+
+  /// `LiteCover.onPath`：封面解析出本地文件时回报。只做字段赋值——
+  /// 这个回调可能在 build 期间触发，不能 setState。
+  void _rememberCoverPath(String cover, String? path) {
+    _coverPath = path;
+    _coverPathOf = path == null ? '' : cover;
+  }
+
   Rect? _rectOfKey(GlobalKey key) {
     final BuildContext? ctx = key.currentContext;
     if (ctx == null) return null;
@@ -112,6 +125,9 @@ class _LitePlayerBarState extends State<LitePlayerBar>
       artist: artist,
       song: track,
       artCache: widget.controller.artCache,
+      // 垫图只认「当前这首歌」的路径：换曲瞬间还没解析出新路径时宁可不垫
+      // （退回落位淡入），也不要拿上一首的封面去垫。
+      coverPath: track.cover == _coverPathOf ? _coverPath : null,
     );
   }
 
@@ -477,7 +493,10 @@ class _LitePlayerBarState extends State<LitePlayerBar>
               cover: track?.cover ?? '',
               artCache: widget.controller.artCache,
               glyph: LiteGlyph.music,
-              dimension: 38,
+              dimension: kLiteBarCoverSize,
+              // [flight] 回报上屏文件：展开动画的封面副本用它当垫图（同一
+              // ImageProvider 键 → 首帧同步出图，不再闪一次占位块）。
+              onPath: _rememberCoverPath,
             ),
             const SizedBox(width: 10),
             Expanded(

@@ -1,4 +1,5 @@
 // [file] lite_detail_flight.dart - 区块索引: [source] [scope] [flight]
+import 'dart:io';
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/foundation.dart';
@@ -10,14 +11,23 @@ import '../app/lite_theme.dart';
 import 'lite_controls.dart';
 import 'lite_media_row.dart';
 
+/// 播放条封面的边长（像素）。
+///
+/// 展开动画的封面副本要拿**条子上已经解码好的那张图**当垫图：ImageProvider
+/// 的键是「文件路径 + cacheWidth」，两边必须逐字一致才能命中图像缓存、首帧
+/// 同步出图。所以这个尺寸只能有一处定义，播放条的 `LiteCover` 与副本的垫图
+/// 都引用它。
+const double kLiteBarCoverSize = 38;
+
 /// [flight] 播放条 → 曲目详情 的展开式入场动画（**仅点底部播放条打开时启用**）。
 ///
 /// 思路（用户定方向）：**播放条上下扩大覆盖出一个详情页**——条子+底栏的
 /// 连面磨砂块作为不透明实体向上长满全屏，长出来的表面就是详情页的底；
 /// 表面长满后详情整页淡入；封面/标题/艺术家-专辑三枚共享元素从条子上的
 /// 矩形飞往页面里的真实落点（落点由 [LiteSongFlightKeys] 在首帧布局后实测），
-/// 飞行窗口对齐交接窗口——元素全程飞在表面之内。尾声（82% 起）副本淡出、
-/// 页面真身淡入，元素身份无缝换成页面自己的。
+/// 飞行窗口对齐交接窗口——元素全程飞在表面之内。落定那一帧副本与页面真身
+/// 硬切换（位置/字号逐像素一致，叠着淡入淡出反而更显粗），元素身份无缝
+/// 换成页面自己的。
 ///
 /// 壳层约定：详情是 [LiteDetailFlight] 时壳层不再垫纸底（表面外透出当前
 /// tab 页），纸底由表面自己长出来；其他入口照旧直接垫纸底瞬切。
@@ -38,6 +48,7 @@ class LiteFlightSource {
     required this.artist,
     required this.song,
     this.artCache,
+    this.coverPath,
   });
 
   /// 播放条磨砂面的矩形（含进度线）。flight 会把它向下扩到连面底栏的底——
@@ -52,6 +63,14 @@ class LiteFlightSource {
   /// 条子上显示的曲目（副本取内容与封面源）。
   final SirenSong song;
   final BasicArtCache? artCache;
+
+  /// 条子封面**当前上屏**的本地文件路径（`LiteCover.onPath` 回报）。
+  ///
+  /// 副本用它当垫图：同一路径 + 同一 cacheWidth = 同一个 ImageProvider 键，
+  /// 图像缓存里那一帧还在，副本首帧就能同步出图——不会先铺占位块再淡入
+  /// （「开始/结束时封面闪一下」）。为空（还没解析出来、或封面是 data:）
+  /// 时副本退回原来的占位块 + 淡入。
+  final String? coverPath;
 }
 
 /// 详情页里三枚共享元素落点的测量钥匙。由打开方创建：页面挂到自己的
@@ -83,27 +102,20 @@ class LiteFlightScope extends InheritedWidget {
 /// 副本到站（占全程比例）：飞行的终点，此后副本停在落点矩形上等收尾。
 const double kLiteFlightHandoffFrom = 0.82;
 
-/// 真身接棒的起点（占全程比例）：只留最后这 3% 做交叉淡入淡出。
-///
-/// 为什么这么晚、这么短：副本和页面真身是**同一条文本**。两者同时可见时，
-/// 抗锯齿边缘会被画两遍（两个图层、两个亚像素相位），描边比单份更深、
-/// 观感就是「共享元素变粗了」。窗口越窄重叠时间越短；留 3%（800ms 下约
-/// 50ms，两三个帧）只够掩盖像素级对齐误差，肉眼看不到加粗。
-const double kLiteFlightRevealFrom = 0.97;
-
 /// 一次飞行（入场/倒放退场共用）的全程时长。入场与退场走同一个控制器，
-/// 所以两段严格等长；调整这里即同时改增减两个方向。800ms：缓起段和滑行段
-/// 都要慢（用户要求「启动只爬到 0.15、停下慢一倍」），这两段拉长后峰值
-/// 速度会被抬到 ~3.75× 平均速度，不放长总时长的话中段就变成弹射。
+/// 所以两段严格等长；调整这里即同时改增减两个方向。曲线只管快慢比例，
+/// 两端的加减速要「看得见」得有绝对时长；反过来，时长压得太短时，缓起
+/// 段与滑行段被压扁、峰值速度被抬高（见 [_GlideCurve]），中段会重新变弹射。
 const Duration kLiteFlightDuration = Duration(milliseconds: 500);
 
-/// 页面共享元素在飞行进度 [t] 下的透明度（收尾窗口里从 0 淡到 1）。
-double liteFlightRevealOpacity(double t) => t <= kLiteFlightRevealFrom
-    ? 0
-    : ((t - kLiteFlightRevealFrom) / (1 - kLiteFlightRevealFrom)).clamp(
-        0.0,
-        1.0,
-      );
+/// 页面共享元素在飞行进度 [t] 下的透明度：**硬切**，t 到 1 之前一直藏着。
+///
+/// 刻意不做交叉淡入淡出。副本和页面真身是**同一条文本**，两份叠在同一
+/// 位置时抗锯齿边缘被画两遍：透明度各 0.5 时内部墨量是 0.75 而不是 0.5，
+/// 整段交接窗里字会先变粗再回正——观感就是「落地/按返回时闪一下」。
+/// 而两份的字号、字重、行高、落点矩形都已经对齐（副本按实测落点放置、
+/// 不额外覆盖行高），直接切换逐像素一致，看不见接缝。
+double liteFlightRevealOpacity(double t) => t >= 1 ? 1 : 0;
 
 /// 页面侧共享元素包装：在 flight 下按交接窗口淡入；无 flight（其他入口）
 /// 时原样透出，零开销。
@@ -533,46 +545,51 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
                 ),
               ),
               // 3) 共享元素飞行副本：入场飞行与退场倒放都在场（退场时从
-              //    页面落点原路飞回条子矩形，与真身交接窗反向交接）；落定
-              //    （t=1 且非退场中）撤场，透明副本无需常驻。
-              //    可见度 = 表面渐实 ×（1 − 收尾接棒进度）：任何时刻都只有
-              //    **一份**字是满不透明的——开头是条子那份，中段是副本，
-              //    收尾最后 3% 才交回页面真身。
-              if (_closing || t < 1) ...<Widget>[
-                _CoverCopy(
-                  source: widget.source,
-                  rect: Rect.lerp(rects.cover, rects.coverTo, flyT)!,
-                  opacity: copyOpacity,
+              //    页面落点原路飞回条子矩形，与真身反向交接）。
+              //    可见度 = 表面渐实 ×（1 − 接棒）：任何时刻都只有**一份**字
+              //    是满不透明的——开头是条子那份，中段是副本，落定那一帧
+              //    才硬切回页面真身；落定后这个乘积正好是 0，副本自己就是
+              //    隐形的。
+              //
+              //    [keep] 落定后**不撤场**（以前是 `if (_closing || t < 1)`）：
+              //    撤了再挂就换了一套 element，副本里的封面要重新解析路径、
+              //    重新解码，`_reveal` 也从 0 重来——按返回键的那一瞬，落点
+              //    上那张清晰封面会先退成垫图（38px 放大）再慢慢变清，就是
+              //    用户报的「触发返回时闪一下」。常驻（隐形）后返回动画直接
+              //    用现成的那一帧反向飞回去。
+              _CoverCopy(
+                source: widget.source,
+                rect: Rect.lerp(rects.cover, rects.coverTo, flyT)!,
+                opacity: copyOpacity,
+              ),
+              _TextCopy(
+                text: widget.source.song.title,
+                from: rects.title,
+                to: rects.titleTo,
+                progress: flyT,
+                fromSize: _kTitleFrom,
+                toSize: _kTitleTo,
+                color: palette.ink,
+                weight: FontWeight.w600,
+                opacity: copyOpacity,
+              ),
+              _TextCopy(
+                // 副本文本与页面真身一致（artist - album 全式）——交接窗里
+                // 副本淡出真身淡入时文本无跳变；出发帧与条子上的短文本
+                // 差异可接受（小字号且被表面覆盖瞬间）。
+                text: liteSongSubtitle(
+                  widget.source.song.artist,
+                  widget.source.song.album,
                 ),
-                _TextCopy(
-                  text: widget.source.song.title,
-                  from: rects.title,
-                  to: rects.titleTo,
-                  progress: flyT,
-                  fromSize: _kTitleFrom,
-                  toSize: _kTitleTo,
-                  color: palette.ink,
-                  weight: FontWeight.w600,
-                  opacity: copyOpacity,
-                ),
-                _TextCopy(
-                  // 副本文本与页面真身一致（artist - album 全式）——交接窗里
-                  // 副本淡出真身淡入时文本无跳变；出发帧与条子上的短文本
-                  // 差异可接受（小字号且被表面覆盖瞬间）。
-                  text: liteSongSubtitle(
-                    widget.source.song.artist,
-                    widget.source.song.album,
-                  ),
-                  from: rects.artist,
-                  to: rects.artistTo,
-                  progress: flyT,
-                  fromSize: _kArtistFrom,
-                  toSize: _kArtistTo,
-                  color: palette.muted,
-                  weight: FontWeight.w400,
-                  opacity: copyOpacity,
-                ),
-              ],
+                from: rects.artist,
+                to: rects.artistTo,
+                progress: flyT,
+                fromSize: _kArtistFrom,
+                toSize: _kArtistTo,
+                color: palette.muted,
+                weight: FontWeight.w400,
+                opacity: copyOpacity,
+              ),
             ],
           );
         },
@@ -584,8 +601,14 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
 /// 封面副本：与条子上同源的封面图。**解码尺寸固定**（= 页面封面尺寸），
 /// 飞行矩形每帧变化只靠 FittedBox 缩放显示——若 dimension 随矩形每帧变，
 /// ImageProvider 的 cacheWidth 每帧不同会每帧触发一次解码（帧率杀手）；
-/// 固定按终态尺寸解码、中途缩小显示，全程清晰且只解码一次。交接窗口里
-/// 淡出，页面真身（原图档）接棒。
+/// 固定按终态尺寸解码、中途缩小显示，全程清晰且只解码一次。落定后与页面
+/// 真身硬切换（同一个图档、同一个尺寸，换过去逐像素一致）。
+///
+/// [seed] 条子上那张图的垫层：副本是新 element，`localPath()` 是一次跨
+/// isolate 的异步往返，高分辨率版本解码也要一两帧——这段时间没有垫图就是
+/// 「占位块闪现」（用户报的「开始/结束时封面重新加载闪一下」）。垫图用
+/// 条子**同一条路径 + 同一个小 cacheWidth**，图像缓存里那一帧还在，首帧
+/// 同步出图；高分辨率版本出帧后淡入替换，分辨率照旧升到 210。
 class _CoverCopy extends StatelessWidget {
   const _CoverCopy({
     required this.source,
@@ -600,22 +623,51 @@ class _CoverCopy extends StatelessWidget {
   /// 副本内容的固定解码尺寸（页面封面 dimension 210 同值）。
   static const double _kHomeSize = 210;
 
+  /// 垫图：条子封面已经解码好的那一帧（同一个键 → 同步命中）。
+  Widget? _seed(BuildContext context) {
+    final String? path = source.coverPath;
+    if (path == null || path.isEmpty) return null;
+    return Image.file(
+      File(path),
+      fit: BoxFit.cover,
+      gaplessPlayback: true,
+      // cacheWidth 必须与播放条的 LiteCover 逐字一致（同 dimension、同 dpr）
+      // 才算同一个 ImageProvider 键，才能同步命中已经解码好的那一帧。
+      cacheWidth:
+          (kLiteBarCoverSize *
+                  MediaQuery.devicePixelRatioOf(context))
+              .ceil(),
+      filterQuality: FilterQuality.low,
+      // 文件可能刚好被清理：垫图失败就算了，落到占位块。
+      errorBuilder: (BuildContext context, Object error, StackTrace? stack) =>
+          const SizedBox.expand(),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Positioned.fromRect(
       rect: rect,
-      child: Opacity(
-        opacity: opacity,
-        child: FittedBox(
-          fit: BoxFit.fill,
-          child: SizedBox(
-            width: _kHomeSize,
-            height: _kHomeSize,
-            child: LiteCover(
-              cover: source.song.cover,
-              artCache: source.artCache,
-              glyph: LiteGlyph.music,
-              dimension: _kHomeSize,
+      child: IgnorePointer(
+        child: Opacity(
+          opacity: opacity,
+          child: FittedBox(
+            fit: BoxFit.fill,
+            child: SizedBox(
+              width: _kHomeSize,
+              height: _kHomeSize,
+              child: LiteCover(
+                cover: source.song.cover,
+                artCache: source.artCache,
+                glyph: LiteGlyph.music,
+                dimension: _kHomeSize,
+                // [match] 与页面真身取**同一个图档**（原图，取不到回落到
+                // 缩略图）：同一个 ImageProvider 键 → 共用一次解码，且交接
+                // 那一瞬两张图逐像素相同——否则「缩略图 → 原图」的锐度差
+                // 会在落定/返回的瞬间闪一下。
+                source: LiteCoverSource.original,
+                seed: _seed(context),
+              ),
             ),
           ),
         ),
@@ -655,26 +707,29 @@ class _TextCopy extends StatelessWidget {
   Widget build(BuildContext context) {
     return Positioned.fromRect(
       rect: Rect.lerp(from, to, progress)!,
-      child: Opacity(
-        opacity: opacity,
-        child: Align(
-          alignment: Alignment.lerp(
-            Alignment.centerLeft,
-            Alignment.topCenter,
-            progress,
-          )!,
-          child: Text(
-            text,
-            maxLines: 1,
-            softWrap: false,
-            overflow: TextOverflow.visible,
-            style: TextStyle(
-              color: color,
-              fontSize: lerpDouble(fromSize, toSize, progress),
-              fontWeight: weight,
-              // 不覆盖 height：条子上的原文与页面落点的原文都吃字体默认行高，
-              // 这里强加一个 1.2 会让副本的行盒（以及基线）与两端都差半像素
-              // 到一像素——接手的瞬间字会「跳」一下，叠画时还会显得更粗。
+      // 副本永不接手势：落定后它是隐形的，但仍在页面之上。
+      child: IgnorePointer(
+        child: Opacity(
+          opacity: opacity,
+          child: Align(
+            alignment: Alignment.lerp(
+              Alignment.centerLeft,
+              Alignment.topCenter,
+              progress,
+            )!,
+            child: Text(
+              text,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.visible,
+              style: TextStyle(
+                color: color,
+                fontSize: lerpDouble(fromSize, toSize, progress),
+                fontWeight: weight,
+                // 不覆盖 height：条子上的原文与页面落点的原文都吃字体默认行高，
+                // 这里强加一个 1.2 会让副本的行盒（以及基线）与两端都差半像素
+                // 到一像素——接手的瞬间字会「跳」一下，叠画时还会显得更粗。
+              ),
             ),
           ),
         ),
