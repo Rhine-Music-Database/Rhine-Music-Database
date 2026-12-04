@@ -537,6 +537,10 @@ class _LitePlayerBarState extends State<LitePlayerBar>
     Key? artistKey,
   }) {
     final LitePalette palette = LitePalette.of(context);
+    // 副标题与列表行/详情页同式：`艺术家 - 专辑`（任一侧为空则只剩另一侧，
+    // 都空则不显示）。flight 副本本来就按这个全式渲染，两边一致后展开时
+    // 副标题文本不再跳变。
+    final String subtitle = liteSongSubtitle(song.artist, song.album);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -551,10 +555,10 @@ class _LitePlayerBarState extends State<LitePlayerBar>
             fontWeight: FontWeight.w600,
           ),
         ),
-        if (song.artist.isNotEmpty) ...[
+        if (subtitle.isNotEmpty) ...[
           const SizedBox(height: 2),
           Text(
-            song.artist,
+            subtitle,
             key: artistKey,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
