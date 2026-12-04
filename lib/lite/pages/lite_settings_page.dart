@@ -123,6 +123,7 @@ class LiteSettingsPage extends StatelessWidget {
     required this.settings,
     required this.onAccount,
     required this.onPlugins,
+    required this.onAudioSettings,
     this.onChooseProvider,
     this.login,
     this.accountRestoring = false,
@@ -134,6 +135,7 @@ class LiteSettingsPage extends StatelessWidget {
   final LiteSettingsController settings;
   final VoidCallback onAccount;
   final VoidCallback onPlugins;
+  final VoidCallback onAudioSettings;
   final VoidCallback? onChooseProvider;
   final LoginController? login;
   final bool accountRestoring;
@@ -363,6 +365,12 @@ class LiteSettingsPage extends StatelessWidget {
             title: '插件管理',
             value: 'PLUGINS',
             onTap: onPlugins,
+          ),
+          LiteSettingRow(
+            key: const ValueKey<String>('lite-setting-audio'),
+            title: '高级音频设置',
+            value: 'AUDIO',
+            onTap: onAudioSettings,
           ),
           ?modeControl,
           const SizedBox(height: 28),

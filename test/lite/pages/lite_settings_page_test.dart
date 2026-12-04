@@ -96,6 +96,7 @@ void main() {
             settings: settings,
             onAccount: () {},
             onPlugins: () {},
+            onAudioSettings: () {},
             modeControl: null,
           ),
         ),
@@ -104,13 +105,14 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(LiteSurfaceCard), findsOneWidget);
-    expect(find.byType(LiteSettingRow), findsNWidgets(5));
+    expect(find.byType(LiteSettingRow), findsNWidgets(6));
     expect(find.byType(Card), findsNothing);
     expect(find.byType(ListTile), findsNothing);
     expect(find.byType(Switch), findsNothing);
     expect(find.byType(Icon), findsNothing);
     expect(find.text('ACCESS / 音乐平台'), findsOneWidget);
     expect(find.text('终端偏好'), findsOneWidget);
+    expect(find.text('高级音频设置'), findsOneWidget);
     expect(find.text('0.799.825'), findsOneWidget);
     expect(
       find.descendant(
@@ -156,6 +158,7 @@ void main() {
             settings: settings,
             onAccount: () {},
             onPlugins: () {},
+            onAudioSettings: () {},
             modeControl: null,
           ),
         ),

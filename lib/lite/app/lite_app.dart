@@ -31,6 +31,9 @@ import '../../provider/provider_gateway.dart';
 import '../../provider/provider_registry.dart';
 import '../../provider/provider_service.dart';
 import '../navigation/lite_navigation.dart';
+import '../audio/lite_audio_link.dart';
+import '../audio/lite_audio_ports.dart';
+import '../audio/pages/lite_audio_settings_page.dart';
 import '../debug/lite_perf.dart';
 import '../pages/lite_account_page.dart';
 import '../pages/lite_discover_page.dart';
@@ -65,6 +68,12 @@ class _LiteAppState extends State<LiteApp> {
   late final PluginManager _plugins = widget.pluginManager ?? PluginManager();
   final PluginBridgeClient _bridge = PluginBridgeClient();
   late final MethodChannelBasicAudio _audio = MethodChannelBasicAudio();
+  late final LiteAudioLink _audioLink = LiteAudioLink(
+    audio: _audio,
+    storage: _port,
+    dsp: MethodChannelLiteAudio(),
+    uac2: MethodChannelLiteUac2(),
+  );
   late final BasicPlayerPreferences _preferences = BasicPlayerPreferences(
     _port,
   );
@@ -123,6 +132,7 @@ class _LiteAppState extends State<LiteApp> {
     _controller.addListener(_barVisibleChanged);
     _settings.addListener(_settingsChanged);
     _plugins.addListener(_pluginsChanged);
+    unawaited(_audioLink.load());
     unawaited(_start());
   }
 
@@ -675,6 +685,7 @@ class _LiteAppState extends State<LiteApp> {
     _settings.dispose();
     _navigation.dispose();
     unawaited(_audio.dispose());
+    _audioLink.dispose();
     super.dispose();
   }
 
@@ -823,6 +834,9 @@ class _LiteAppState extends State<LiteApp> {
                   ),
                 ),
               ),
+            ),
+            onAudioSettings: () => _navigation.openDetail(
+              LiteAudioSettingsPage(link: _audioLink),
             ),
           ),
           onRefresh: _refreshSettings,
