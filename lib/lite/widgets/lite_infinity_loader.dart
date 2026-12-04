@@ -5,7 +5,10 @@
 /// （RHINE 的 R 与 H 连成的那条）上开一道断口，断口起点沿轨迹循环。
 /// boot 的 movingCut 是匀速循环（约 3.5s/圈）；Lite 按用户定制改为
 /// 「起点（− 环左上角，见 [_kRestFraction]）停 200ms → 匀加速出发 →
-/// 巡航 → 匀减速回到起点（加/减速速率翻倍，见 [_kRampFraction]）」，拖动阶段缺口跟手：从开始下拉到触发阈值正好行进一圈。
+/// 行程中点达峰值速度 → 匀减速回到起点（无巡航段，见 [_travelEase]）」，
+/// 一圈行程 1.75s（boot 对齐值 3.5s 按用户要求速度翻倍，见
+/// [LiteInfinityLoader.cycle]）。拖动阶段缺口跟手：从开始下拉到触发阈值
+/// 正好行进一圈。
 ///
 /// Lite 装配不引 boot/glyph 那条重依赖链，这一段几何在此自包含复刻；
 /// 轮廓数据与采样口径不得单方面改动（要与 Full 的观感保持一致）。
@@ -51,24 +54,11 @@ const double _kRestFraction = 0.1736;
 /// 每圈在起点（− 环左上角）停顿时长（用户定值）。
 const Duration _kRestPause = Duration(milliseconds: 200);
 
-/// 巡航段端部匀加/减速各占行程的比例（各 1/4）：原 easeInOut 的 S 弯
-/// 加/减速铺满全程，收窄到 1/4 后同样的速度变化在一半时间里完成——
-/// 加/减速速率翻倍（用户定值），巡航段更长更稳。
-const double _kRampFraction = 0.25;
-
-/// 巡航段行程曲线：前 [_kRampFraction] 匀加速 → 中段匀速 → 后
-/// [_kRampFraction] 匀减速（梯形速度曲线，端点速度为零）。
+/// 巡航段行程曲线：无巡航段——前半程匀加速、后半程匀减速（三角形速度
+/// 曲线，峰值速度在行程中点，端点速度为零；用户定值「不用中段巡航」）。
 double _travelEase(double t) {
-  const double ramp = _kRampFraction;
-  const double vmax = 1 / (1 - ramp);
-  if (t <= ramp) {
-    return vmax * t * t / (2 * ramp);
-  }
-  if (t >= 1 - ramp) {
-    final double u = 1 - t;
-    return 1 - vmax * u * u / (2 * ramp);
-  }
-  return vmax * (t - ramp / 2);
+  // 前半程匀加速到峰值、后半程匀减速：s(t) = 2t² (t ≤ ½)；1 − 2(1−t)² (t ≥ ½)。
+  return t <= 0.5 ? 2 * t * t : 1 - 2 * (1 - t) * (1 - t);
 }
 
 /// 一段三次贝塞尔 + 它在整条轮廓上的弧长区间。
@@ -231,8 +221,8 @@ const double _kLoaderScaleFrom = 0.55;
 ///
 /// [progress] 非空时缺口停在给定行程（0..1 圈，0 = 起点「− 环左上角」，
 /// 1 = 恰好跑满一圈回到起点；下拉跟手反馈用），组件不自己跑动画；为 null
-/// 时按内部时间轴循环：起点停 [_kRestPause] → 匀加速出发 → 巡航 → 匀减速
-/// 回到起点（一圈巡航时长 = [cycle]，完整周期 = cycle + 停顿）。
+/// 时按内部时间轴循环：起点停 [_kRestPause] → 匀加速出发 → 行程中点达
+/// 峰值速度 → 匀减速回到起点（一圈行程时长 = [cycle]，完整周期 = cycle + 停顿）。
 ///
 /// 符号动画（第二阶段占下拉行程的最后 25%，随拉距驱动）：
 /// - 拖动中整体随拉距放大（[_kLoaderScaleFrom] → 1.0）；前 75% − 方块
@@ -246,7 +236,7 @@ class LiteInfinityLoader extends StatefulWidget {
     this.width = 56,
     this.color,
     this.strokeWidth = 6,
-    this.cycle = const Duration(milliseconds: 3500),
+    this.cycle = const Duration(milliseconds: 1750),
     this.progress,
   });
 
@@ -258,7 +248,7 @@ class LiteInfinityLoader extends StatefulWidget {
   /// 目标线宽（以最终渲染尺寸计；绘制时按缩放折回轮廓坐标系）。
   final double strokeWidth;
 
-  /// 巡航一圈的时长（不含起点停顿；一圈完整周期 = cycle + [_kRestPause]）。
+  /// 一圈行程的时长（不含起点停顿；一圈完整周期 = cycle + [_kRestPause]）。
   final Duration cycle;
 
   /// 外部驱动的缺口行程（0..1 圈，0 = 起点「正左上角」）；null = 内部循环。
@@ -270,9 +260,9 @@ class LiteInfinityLoader extends StatefulWidget {
 
 class _LiteInfinityLoaderState extends State<LiteInfinityLoader>
     with TickerProviderStateMixin {
-  /// 循环时间轴控制器：周期 = 巡航一圈（[LiteInfinityLoader.cycle]）+
+  /// 循环时间轴控制器：周期 = 一圈行程（[LiteInfinityLoader.cycle]）+
   /// 起点停顿（[_kRestPause]）；[value] 0..1 经 [_loopCut] 映射为
-  /// 「停顿 → 加速 → 巡航 → 减速」的缺口行程。
+  /// 「停顿 → 加速 → 减速」的缺口行程。
   late final AnimationController _controller = AnimationController(
     vsync: this,
     duration: widget.cycle + _kRestPause,
@@ -333,8 +323,8 @@ class _LiteInfinityLoaderState extends State<LiteInfinityLoader>
 
   /// 循环时间轴（0..1，含停顿段）→ 缺口行程（0..1 圈）：
   /// [0, 停顿] 缺口停在起点（− 环左上角）；之后 [_travelEase] 出发/回场——
-  /// 前 1/4 匀加速、中段匀速巡航、后 1/4 匀减速（加/减速速率翻倍），
-  /// 与停顿衔接成「停 200ms → 加速 → 巡航 → 减速 → 停」的完整节奏。
+  /// 前半程匀加速、后半程匀减速（无巡航段），与停顿衔接成
+  /// 「停 200ms → 加速 → 减速 → 停」的完整节奏。
   double _loopCut(double timeline) {
     final double pauseFrac =
         _kRestPause.inMilliseconds /

@@ -4066,7 +4066,7 @@ class BasicController extends ChangeNotifier
     final String name = providerName;
     if (_remoteSearch != null) {
       // 插件平台没有整库：说「已加载 936 首」会把塞壬的曲库数按到别的平台上。
-      return '$name：用搜索查找曲目，收藏与歌单在左侧列';
+      return '$name：少女祈祷中……';
     }
     return '已加载$name曲库：${_catalogSongs.length} 首 / ${_catalogAlbums.length} 张专辑';
   }

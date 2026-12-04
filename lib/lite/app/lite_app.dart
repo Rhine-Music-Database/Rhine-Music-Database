@@ -41,6 +41,7 @@ import '../pages/lite_search_page.dart';
 import '../pages/lite_settings_page.dart';
 import '../player/lite_mv_player.dart';
 import '../widgets/lite_controls.dart';
+import '../widgets/lite_detail_flight.dart';
 import '../widgets/lite_display_scale.dart';
 import '../widgets/lite_frosted.dart';
 import '../widgets/lite_media_row.dart';
@@ -491,32 +492,54 @@ class _LiteAppState extends State<LiteApp> {
   /// 播放条点进来的曲目详情：**跟随当前播放曲目**——切歌/上下曲时页面整体
   /// 换曲（封面/标题/歌词/进度全跟）。点条目进来的（[_openSong]）保持固定曲。
   /// 歌词百科的下拉刷新也读活值：刷新抓的是此刻正在播的曲。
-  void _openFollowingSong(SirenSong initial) {
+  ///
+  /// [flight] 非空 = 点击瞬间捕获到了入场起点（播放条/封面/标题/艺术家矩形），
+  /// 用 [LiteDetailFlight] 做「条子展开铺满 + 共享元素飞行」的入场动画；
+  /// null（捕获失败）回退普通打开，页面无差别。
+  void _openFollowingSong(SirenSong initial, LiteFlightSource? flight) {
     if (kDebugMode) {
       LitePerfMonitor.event('open_song_follow', <String, Object?>{
         'id': initial.id,
+        'flight': flight != null,
       });
     }
-    _navigation.openDetail(
-      LitePullToRefresh(
-        name: 'song:follow',
-        onRefresh: () async {
-          final SirenSong? current = _controller.state.playingTrack;
-          if (current == null) return;
-          await _controller.openSongWiki(
-            trackId: current.id,
-            title: current.title,
-            artist: current.artist,
-            cover: current.cover,
-          );
-        },
-        child: LiteSongPage(
-          controller: _controller,
-          song: initial,
-          followPlaying: true,
-          onOpenMv: _mvSupported ? _openMv : null,
-        ),
+    final LiteSongFlightKeys? keys = flight == null
+        ? null
+        : LiteSongFlightKeys();
+    final Widget page = LitePullToRefresh(
+      name: 'song:follow',
+      onRefresh: () async {
+        final SirenSong? current = _controller.state.playingTrack;
+        if (current == null) return;
+        await _controller.openSongWiki(
+          trackId: current.id,
+          title: current.title,
+          artist: current.artist,
+          cover: current.cover,
+        );
+      },
+      child: LiteSongPage(
+        controller: _controller,
+        song: initial,
+        followPlaying: true,
+        flightKeys: keys,
+        onOpenMv: _mvSupported ? _openMv : null,
       ),
+    );
+    _navigation.openDetail(
+      flight == null
+          ? page
+          : LiteDetailFlight(
+              source: flight,
+              flightKeys: keys!,
+              // [flight] 退场适配：back() 命中 flight 详情时导航递增关闭
+              // 纪元，flight 从当前进度倒放（入场被打断=从中途反向）；倒放
+              // 结束回调 finishFlightClose 真正摘层（t=0 时与底层完全重合，
+              // 摘层无跳变）。
+              closeEpoch: _navigation.flightCloseEpoch,
+              onClosed: _navigation.finishFlightClose,
+              child: page,
+            ),
     );
   }
 
@@ -835,7 +858,10 @@ class _LiteAppState extends State<LiteApp> {
       playerBar: LitePlayerBar(
         controller: _controller,
         // [follow] 播放条进来的详情跟随当前播放曲目；点条目进来的保持固定曲。
-        onTrack: _openFollowingSong,
+        // [flight] onTrack 携带点击瞬间捕获的入场起点（条子/封面/标题/艺术家
+        // 的全局矩形），播放条入口用它做展开式入场；null 回退普通打开。
+        onTrack: (SirenSong song, LiteFlightSource? flight) =>
+            _openFollowingSong(song, flight),
         onQueue: () => _navigation.openDetail(
           LitePullToRefresh(
             name: 'queue',

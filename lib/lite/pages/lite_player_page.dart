@@ -5,6 +5,7 @@ import '../../basic/basic_models.dart';
 import '../../basic/siren_controller.dart';
 import '../app/lite_theme.dart';
 import '../widgets/lite_controls.dart';
+import '../widgets/lite_detail_flight.dart';
 import '../widgets/lite_frosted.dart';
 import '../widgets/lite_media_row.dart';
 
@@ -15,6 +16,7 @@ class LiteSongPage extends StatelessWidget {
     required this.controller,
     required this.song,
     this.followPlaying = false,
+    this.flightKeys,
     this.onOpenMv,
   });
 
@@ -27,6 +29,11 @@ class LiteSongPage extends StatelessWidget {
   /// true = 播放条点进来的详情：跟随当前播放曲目（切歌时页面整体换曲）；
   /// false = 点条目进来的详情：固定显示打开时的那首（原逻辑）。
   final bool followPlaying;
+
+  /// 展开式入场的落点钥匙（仅播放条入口的 flight 提供）：挂到封面/标题/
+  /// 艺术家-专辑上供 flight 实测目标矩形；页面自己的三件套在交接窗口前
+  /// 藏起来（[LiteFlightFade]），等飞行副本淡出时接棒。
+  final LiteSongFlightKeys? flightKeys;
 
   /// 打开关联 MV；回调携带**页面当前显示**的那首曲（跟随模式下是正在播的）。
   final ValueChanged<SirenSong>? onOpenMv;
@@ -61,31 +68,43 @@ class LiteSongPage extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 24, 20, 0),
             child: Center(
-              child: LiteCover(
-                cover: song.cover,
-                artCache: controller.artCache,
-                glyph: LiteGlyph.album,
-                dimension: 210,
-                // [cover] 详情页要原图：播放时已预热进缓存目录，命中就不再下载。
-                source: LiteCoverSource.original,
+              // [flight] 共享元素一：封面（落点钥匙挂这里，交接前藏在副本下）。
+              child: LiteFlightFade(
+                child: LiteCover(
+                  key: flightKeys?.cover,
+                  cover: song.cover,
+                  artCache: controller.artCache,
+                  glyph: LiteGlyph.album,
+                  dimension: 210,
+                  // [cover] 详情页要原图：播放时已预热进缓存目录，命中就不再下载。
+                  source: LiteCoverSource.original,
+                ),
               ),
             ),
           ),
           const SizedBox(height: 20),
-          Text(
-            song.title,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: palette.ink,
-              fontSize: 24,
-              fontWeight: FontWeight.w600,
+          // [flight] 共享元素二：标题。
+          LiteFlightFade(
+            child: Text(
+              key: flightKeys?.title,
+              song.title,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                color: palette.ink,
+                fontSize: 24,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
           if (song.artist.isNotEmpty || song.album.isNotEmpty)
-            Text(
-              liteSongSubtitle(song.artist, song.album),
-              textAlign: TextAlign.center,
-              style: TextStyle(color: palette.muted, fontSize: 11),
+            // [flight] 共享元素三：艺术家-专辑。
+            LiteFlightFade(
+              child: Text(
+                key: flightKeys?.artist,
+                liteSongSubtitle(song.artist, song.album),
+                textAlign: TextAlign.center,
+                style: TextStyle(color: palette.muted, fontSize: 11),
+              ),
             ),
           Row(
             mainAxisAlignment: MainAxisAlignment.center,

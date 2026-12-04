@@ -1,5 +1,8 @@
 // [file] lite_navigation.dart - 区块索引: [page] [nav] [detail]
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
+
+import '../widgets/lite_detail_flight.dart' show LiteDetailFlight;
 
 enum LiteTab { archive, search, discover, settings }
 
@@ -27,6 +30,18 @@ class LiteNavigation extends ChangeNotifier {
   List<LitePage> _pages = const [];
   final List<Widget> _details = [];
 
+  /// [flight] 展开式详情的退场信号（递增纪元）：back() 命中 flight 详情时
+  /// 不立刻摘层，先递增纪元，flight 收到后从**当前进度**倒放退场（入场中
+  /// 被打断 = 从中途反向，打断动画适配的核心）；倒放结束 flight 回调
+  /// [finishFlightClose] 才真正摘层。非 flight 详情照旧立即摘层。
+  final ValueNotifier<int> _flightCloseEpoch = ValueNotifier<int>(0);
+  ValueListenable<int> get flightCloseEpoch => _flightCloseEpoch;
+
+  /// [flight] 当前是否有 flight 正在倒放退场（壳层用它放行播放条/底栏的
+  /// ticker，让被表面逐渐露出的条子在退场期间保持活动状态）。
+  bool _flightClosing = false;
+  bool get flightClosing => _flightClosing;
+
   String get currentId => _currentId;
   Widget? get detail => _details.lastOrNull;
 
@@ -45,6 +60,7 @@ class LiteNavigation extends ChangeNotifier {
           )
           .id;
       _details.clear();
+      _flightClosing = false;
     }
   }
 
@@ -64,19 +80,48 @@ class LiteNavigation extends ChangeNotifier {
     if (target < 0 || (id == _currentId && _details.isEmpty)) return;
     _currentId = id;
     _details.clear();
+    _flightClosing = false;
     notifyListeners();
   }
 
   void openDetail(Widget detail) {
+    // [flight] 关闭中被新详情顶替：倒放中的旧 flight 直接摘层（它在树上
+    // 已不可见，留着永远等不到 finishFlightClose）。新详情接管入场。
+    if (_flightClosing &&
+        _details.isNotEmpty &&
+        _details.last is LiteDetailFlight) {
+      _details.removeLast();
+      _flightClosing = false;
+    }
     _details.add(detail);
     notifyListeners();
   }
 
   bool back() {
     if (_details.isEmpty) return false;
+    if (!_flightClosing && _details.last is LiteDetailFlight) {
+      // [flight] 命中展开式详情：转交倒放退场（从当前进度反向），摘层由
+      // finishFlightClose 完成。再次 back = 跳过退场动画立即收尾。
+      _flightClosing = true;
+      _flightCloseEpoch.value++;
+      notifyListeners();
+      return true;
+    }
     _details.removeLast();
+    _flightClosing = false;
     notifyListeners();
     return true;
+  }
+
+  /// [flight] 倒放退场完成：真正摘层。flight 在 t=0 时表面/副本与底层
+  /// tab 页 + 播放条完全重合，此刻摘层无跳变。
+  void finishFlightClose() {
+    if (_details.isEmpty) return;
+    if (_details.last is LiteDetailFlight) {
+      _details.removeLast();
+    }
+    _flightClosing = false;
+    notifyListeners();
   }
 
   void step(int direction) {

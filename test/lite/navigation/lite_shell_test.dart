@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rhine_music_database/basic/basic_art_cache.dart';
+import 'package:rhine_music_database/basic/basic_models.dart';
 import 'package:rhine_music_database/lite/app/lite_shell.dart';
 import 'package:rhine_music_database/lite/app/lite_theme.dart';
 import 'package:rhine_music_database/lite/navigation/lite_navigation.dart';
 import 'package:rhine_music_database/lite/widgets/lite_controls.dart';
+import 'package:rhine_music_database/lite/widgets/lite_detail_flight.dart';
 import 'package:rhine_music_database/lite/widgets/lite_frosted.dart';
 import 'package:rhine_music_database/lite/widgets/lite_media_row.dart';
 
@@ -79,7 +81,11 @@ void main() {
     expect(find.text('RHINE LAB'), findsNothing);
     expect(find.text('MUSIC ARCHIVE / 音乐资料库'), findsNothing);
     expect(find.byKey(_bar), findsNothing);
+    // [boot] 详情期间播放条/底栏是 Offstage 隐藏（保持挂载）：默认 finder
+    // 跳过 offstage（行为同移除），skipOffstage 证明仍存活、状态不重置。
+    expect(find.byKey(_bar, skipOffstage: false), findsOneWidget);
     expect(find.text('ARCHIVE'), findsNothing);
+    expect(find.text('ARCHIVE', skipOffstage: false), findsOneWidget);
     final Rect detail = tester.getRect(find.byKey(_content));
     expect(detail.top, 26);
     expect(detail.bottom, 560 - 24);
@@ -111,6 +117,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.testTextInput.isVisible, isTrue);
     expect(find.byKey(_bar), findsNothing);
+    expect(find.byKey(_bar, skipOffstage: false), findsOneWidget);
     expect(find.text('发现'), findsNothing);
 
     await tester.dragFrom(const Offset(350, 230), const Offset(-330, 0));
@@ -186,6 +193,57 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('旧内容'), findsNothing);
     expect(find.text('新内容'), findsOneWidget);
+  });
+
+  testWidgets('flight detail back defers removal until the reverse finishes', (
+    tester,
+  ) async {
+    final navigation = LiteNavigation('archive');
+    addTearDown(navigation.dispose);
+    await tester.pumpWidget(_app(navigation));
+
+    // [flight] 打开一个展开式详情（子树无落点钥匙 → 落点回退到面板，可跑完整流程）。
+    navigation.openDetail(
+      LiteDetailFlight(
+        source: const LiteFlightSource(
+          panel: Rect.fromLTWH(0, 500, 393, 40),
+          cover: Rect.fromLTWH(20, 508, 38, 38),
+          title: Rect.fromLTWH(70, 510, 120, 16),
+          artist: Rect.fromLTWH(70, 528, 90, 10),
+          song: SirenSong(
+            id: 'nav-flight',
+            title: '标题',
+            artist: '艺术家',
+            album: '',
+            albumId: '',
+            cover: '',
+            sourceUrl: '',
+            lyricUrl: '',
+            durationMs: 60000,
+          ),
+        ),
+        flightKeys: LiteSongFlightKeys(),
+        // 真实调用方（lite_app）的接线：关闭纪元来自导航，倒放结束回调摘层。
+        closeEpoch: navigation.flightCloseEpoch,
+        onClosed: navigation.finishFlightClose,
+        child: const SizedBox.expand(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(navigation.detail, isNotNull);
+    expect(navigation.flightClosing, isFalse);
+
+    // back() 命中 flight 详情：不摘层，转交倒放退场（关闭纪元递增）。
+    navigation.back();
+    expect(navigation.detail, isNotNull);
+    expect(navigation.flightClosing, isTrue);
+
+    // 倒放结束：flight 回调 finishFlightClose 真正摘层。
+    await tester.pumpAndSettle();
+    expect(navigation.detail, isNull);
+    expect(navigation.flightClosing, isFalse);
+    // 摘层后壳层恢复普通形态。
+    expect(find.text('RHINE LAB'), findsOneWidget);
   });
 
   testWidgets('cover loading starts after a newly active page becomes idle', (

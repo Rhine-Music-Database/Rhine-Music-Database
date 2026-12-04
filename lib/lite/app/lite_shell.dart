@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 
 import '../navigation/lite_navigation.dart';
 import '../widgets/lite_controls.dart';
+import '../widgets/lite_detail_flight.dart';
 import '../widgets/lite_frosted.dart';
 import '../debug/lite_perf.dart';
 import 'lite_theme.dart';
@@ -143,6 +144,12 @@ class _LiteShellState extends State<LiteShell> {
     final LitePalette palette = LitePalette.of(context);
     final Widget? detail = navigation.detail;
     final bool keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
+    // [flight] 展开式入场（播放条入口）走独立的浮顶层：壳层布局**完全不动**
+    // （顶栏/公告块/播放条/底栏原位保留、列表不重排），flight 浮在整个安全
+    // 区顶层，用不透明表面从连面块向上把它们逐渐盖住——盖满后表面就是详情
+    // 页的底；关闭详情时 flight 卸载、布局原样恢复。非 flight 详情照旧全屏
+    // 化（顶栏移除、播放条/底栏隐藏，见 barsHidden）。
+    final bool flightOpen = detail is LiteDetailFlight;
     return PopScope<Object?>(
       canPop: detail == null,
       onPopInvokedWithResult: (bool didPop, Object? result) {
@@ -158,173 +165,220 @@ class _LiteShellState extends State<LiteShell> {
           // [detail] 详情页全屏化：顶栏/公告块与播放条/底栏都让位，详情独占
           // 整个安全区（页面自带页头与返回；系统返回键由 PopScope 接管）。
           body: SafeArea(
-            child: Column(
-              children: [
-                if (detail == null) ...<Widget>[
-                  const _Brand(),
-                  if (widget.announcement case final String announcement)
-                    Container(
-                      margin: const EdgeInsets.fromLTRB(20, 8, 20, 0),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 9,
-                      ),
-                      decoration: BoxDecoration(
-                        color: palette.surface,
-                        border: Border.all(color: palette.line, width: .7),
-                      ),
-                      child: Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: Text(
-                              announcement,
-                              style: TextStyle(
-                                color: palette.muted,
-                                fontSize: 10,
-                              ),
-                            ),
+            child: Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                Column(
+                  children: [
+                    if (detail == null || flightOpen) ...<Widget>[
+                      const _Brand(),
+                      if (widget.announcement case final String announcement)
+                        Container(
+                          margin: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 9,
                           ),
-                          if (widget.retry != null)
-                            InkWell(
-                              onTap: widget.retry,
-                              child: Text(
-                                '重试',
-                                style: TextStyle(
-                                  color: palette.ink,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
+                          decoration: BoxDecoration(
+                            color: palette.surface,
+                            border: Border.all(color: palette.line, width: .7),
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              Expanded(
+                                child: Text(
+                                  announcement,
+                                  style: TextStyle(
+                                    color: palette.muted,
+                                    fontSize: 10,
+                                  ),
                                 ),
                               ),
-                            ),
-                        ],
-                      ),
-                    ),
-                ],
-                Expanded(
-                  child: ClipRect(
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        PageStorage(
-                          bucket: _pageStorage,
-                          child: PageView.builder(
-                            controller: _pages,
-                            itemCount: widget.pages.length,
-                            // [gesture] 内容跟手吸附；仅总序列首尾提供阻尼。
-                            physics: const LiteScrollPhysics(
-                              parent: PageScrollPhysics(),
-                            ),
-                            itemBuilder: (context, index) {
-                              final LitePage page = widget.pages[index];
-                              return LiteCoverLoadGate(
-                                key: ValueKey<String>('cover-gate:${page.id}'),
-                                active: index == _currentPage,
-                                child: _KeepPage(
-                                  key: PageStorageKey<String>(page.id),
-                                  revision: page.revision,
-                                  child: LitePullToRefresh(
-                                    name: page.id,
-                                    onRefresh: page.onRefresh,
-                                    // [boot] 首建推迟到成为当前页之后；
-                                    // _PageBoot 在 _KeepPage 缓存内部自己
-                                    // 跟随 _livePage，绕开 KeepPage 的
-                                    // 子树缓存（revision 不变不换子树）。
-                                    child: _PageBoot(
-                                      pageId: page.id,
-                                      live: _livePage,
-                                      revision: page.revision,
-                                      builder: page.builder,
+                              if (widget.retry != null)
+                                InkWell(
+                                  onTap: widget.retry,
+                                  child: Text(
+                                    '重试',
+                                    style: TextStyle(
+                                      color: palette.ink,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
                                     ),
                                   ),
                                 ),
-                              );
-                            },
-                            onPageChanged: (index) {
-                              final LitePage page = widget.pages[index];
-                              final bool programmatic =
-                                  _pendingNavigationPage != null;
-                              if (kDebugMode) {
-                                LitePerfMonitor.event('page_changed', {
-                                  'id': page.id,
-                                  'programmatic': programmatic,
-                                });
-                              }
-                              if (programmatic) {
-                                if (_pendingNavigationPage == index) {
-                                  _pendingNavigationPage = null;
-                                  // [boot] 动画到位：目标页此刻才开始初始化。
-                                  _livePage.value = page.id;
-                                }
-                                return;
-                              }
-                              // [sync] 先认领物理页，再通知导航，避免监听回声再次跳页。
-                              _currentPage = index;
-                              // [boot] 手势滑动越中线：新当前页放行初始化。
-                              _livePage.value = page.id;
-                              if (navigation.currentId != page.id) {
-                                widget.onSwipePageSelected?.call(page.group);
-                                navigation.go(page.id);
-                              }
-                            },
+                            ],
                           ),
                         ),
-                        // [cover] 详情页不过封面门控：它是用户点了才进来的单张大图，
-                        // 再等 500ms 空闲才发请求就是"打开后还得等一下"。
-                        if (detail != null)
-                          ColoredBox(
-                            key: ValueKey<int>(detail.hashCode),
-                            color: palette.paper,
-                            child: detail,
-                          ),
-                        // [frost] 播放条浮在页面之上（详情全屏时不盖详情），底部让出导航条的高度。
-                        if (detail == null &&
-                            !keyboardVisible &&
-                            widget.playerBar != null)
-                          Positioned(
-                            left: 0,
-                            right: 0,
-                            bottom: liteBottomNavInset,
-                            child: widget.playerBar!,
-                          ),
-                        if (detail == null && !keyboardVisible)
-                          Positioned(
-                            left: 0,
-                            right: 0,
-                            bottom: 0,
-                            child: ValueListenableBuilder<bool>(
-                              valueListenable:
-                                  widget.playerBarVisible ?? _neverBarVisible,
-                              builder:
-                                  (BuildContext context, bool barVisible, _) {
-                                    // [frost] 播放条贴在导航上方时两面连成一面：导航不画
-                                    // 顶边，着色从播放条末端（.52）继续往下加深。
-                                    final bool seamless =
-                                        barVisible && widget.playerBar != null;
-                                    return LiteFrostedPanel(
-                                      topEdge: !seamless,
-                                      tintTop: seamless ? .52 : .3,
-                                      tintBottom: seamless ? .62 : .52,
-                                      child: _BottomNavigation(
-                                        current: navigation.group,
-                                        onSelect: (LiteTab tab) {
-                                          if (kDebugMode) {
-                                            LitePerfMonitor.event(
-                                              'bottom_tab',
-                                              {'tab': tab.name},
-                                            );
-                                          }
-                                          widget.onBottomTabSelected?.call(tab);
-                                          navigation.selectTab(tab);
-                                        },
+                    ],
+                    Expanded(
+                      child: ClipRect(
+                        child: Stack(
+                          fit: StackFit.expand,
+                          children: [
+                            PageStorage(
+                              bucket: _pageStorage,
+                              child: PageView.builder(
+                                controller: _pages,
+                                itemCount: widget.pages.length,
+                                // [gesture] 内容跟手吸附；仅总序列首尾提供阻尼。
+                                physics: const LiteScrollPhysics(
+                                  parent: PageScrollPhysics(),
+                                ),
+                                itemBuilder: (context, index) {
+                                  final LitePage page = widget.pages[index];
+                                  return LiteCoverLoadGate(
+                                    key: ValueKey<String>(
+                                      'cover-gate:${page.id}',
+                                    ),
+                                    active: index == _currentPage,
+                                    child: _KeepPage(
+                                      key: PageStorageKey<String>(page.id),
+                                      revision: page.revision,
+                                      child: LitePullToRefresh(
+                                        name: page.id,
+                                        onRefresh: page.onRefresh,
+                                        // [boot] 首建推迟到成为当前页之后；
+                                        // _PageBoot 在 _KeepPage 缓存内部自己
+                                        // 跟随 _livePage，绕开 KeepPage 的
+                                        // 子树缓存（revision 不变不换子树）。
+                                        child: _PageBoot(
+                                          pageId: page.id,
+                                          live: _livePage,
+                                          revision: page.revision,
+                                          builder: page.builder,
+                                        ),
                                       ),
+                                    ),
+                                  );
+                                },
+                                onPageChanged: (index) {
+                                  final LitePage page = widget.pages[index];
+                                  final bool programmatic =
+                                      _pendingNavigationPage != null;
+                                  if (kDebugMode) {
+                                    LitePerfMonitor.event('page_changed', {
+                                      'id': page.id,
+                                      'programmatic': programmatic,
+                                    });
+                                  }
+                                  if (programmatic) {
+                                    if (_pendingNavigationPage == index) {
+                                      _pendingNavigationPage = null;
+                                      // [boot] 动画到位：目标页此刻才开始初始化。
+                                      _livePage.value = page.id;
+                                    }
+                                    return;
+                                  }
+                                  // [sync] 先认领物理页，再通知导航，避免监听回声再次跳页。
+                                  _currentPage = index;
+                                  // [boot] 手势滑动越中线：新当前页放行初始化。
+                                  _livePage.value = page.id;
+                                  if (navigation.currentId != page.id) {
+                                    widget.onSwipePageSelected?.call(
+                                      page.group,
                                     );
-                                  },
+                                    navigation.go(page.id);
+                                  }
+                                },
+                              ),
                             ),
-                          ),
-                      ],
+                            // [cover] 详情页不过封面门控：它是用户点了才进来的单张大图，
+                            // 再等 500ms 空闲才发请求就是"打开后还得等一下"。
+                            // [flight] flight 由 body 的顶层浮层渲染（见上），这里不画。
+                            if (detail != null && detail is! LiteDetailFlight)
+                              ColoredBox(
+                                key: ValueKey<int>(detail.hashCode),
+                                color: palette.paper,
+                                child: detail,
+                              ),
+                            // [frost] 播放条浮在页面之上（详情全屏时不盖详情），底部让出导航条的高度。
+                            // [boot] 详情/键盘期间用 Offstage 隐藏而不是拆子树：播放条的
+                            // 显示状态机（默认 ∞ → 状态纠正）不因重挂被反复重置——否则
+                            // 退出详情后播放中的条子会停在默认 ∞（narrow notify 下播放
+                            // 中控制器不广播，等不到纠正发布）。TickerMode 同步停掉
+                            // 隐藏期间的动画 tickers。
+                            // [flight] flight 入场期间条子/导航保持布局（不 Offstage），
+                            // 被顶层表面逐渐盖住；TickerMode 照旧停 tickers。退场
+                            // （closing）时表面逐渐露出的条子重新可见，放行 tickers
+                            // 让 ∞/键位在露出的瞬间是活的而不是冻结帧。
+                            if (widget.playerBar != null)
+                              Positioned(
+                                left: 0,
+                                right: 0,
+                                bottom: liteBottomNavInset,
+                                child: TickerMode(
+                                  enabled:
+                                      (detail == null ||
+                                          navigation.flightClosing) &&
+                                      !keyboardVisible,
+                                  child: Offstage(
+                                    offstage:
+                                        keyboardVisible ||
+                                        (detail != null && !flightOpen),
+                                    child: widget.playerBar!,
+                                  ),
+                                ),
+                              ),
+                            Positioned(
+                              left: 0,
+                              right: 0,
+                              bottom: 0,
+                              child: Offstage(
+                                offstage:
+                                    keyboardVisible ||
+                                    (detail != null && !flightOpen),
+                                child: ValueListenableBuilder<bool>(
+                                  valueListenable:
+                                      widget.playerBarVisible ??
+                                      _neverBarVisible,
+                                  builder:
+                                      (
+                                        BuildContext context,
+                                        bool barVisible,
+                                        _,
+                                      ) {
+                                        // [frost] 播放条贴在导航上方时两面连成一面：导航不画
+                                        // 顶边，着色从播放条末端（.52）继续往下加深。
+                                        final bool seamless =
+                                            barVisible &&
+                                            widget.playerBar != null;
+                                        return LiteFrostedPanel(
+                                          topEdge: !seamless,
+                                          tintTop: seamless ? .52 : .3,
+                                          tintBottom: seamless ? .62 : .52,
+                                          child: _BottomNavigation(
+                                            current: navigation.group,
+                                            onSelect: (LiteTab tab) {
+                                              if (kDebugMode) {
+                                                LitePerfMonitor.event(
+                                                  'bottom_tab',
+                                                  {'tab': tab.name},
+                                                );
+                                              }
+                                              widget.onBottomTabSelected?.call(
+                                                tab,
+                                              );
+                                              navigation.selectTab(tab);
+                                            },
+                                          ),
+                                        );
+                                      },
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                  ),
+                  ],
                 ),
+                // [flight] 浮顶层：表面从连面块向上盖满整个安全区（盖过导航、
+                // 播放条、列表、顶栏），长满后表面即详情页的底；退场时原路
+                // 塌回。RepaintBoundary 把 flight 的逐帧重绘隔离在独立图层——
+                // 不加边界的话每帧重绘会上溯到最近的边界祖先，把整棵壳层
+                // （列表/顶栏/浮层）拖着重录，debug 下卡顿极其明显。
+                if (flightOpen)
+                  Positioned.fill(child: RepaintBoundary(child: detail)),
               ],
             ),
           ),

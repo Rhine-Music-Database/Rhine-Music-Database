@@ -1,4 +1,6 @@
 // [file] lite_player_bar.dart - 区块索引: [bar] [layout] [actions]
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 
@@ -7,12 +9,13 @@ import '../../basic/siren_controller.dart';
 import '../app/lite_theme.dart';
 import '../debug/lite_perf.dart';
 import 'lite_controls.dart';
+import 'lite_detail_flight.dart';
 import 'lite_frosted.dart';
 import 'lite_infinity_loader.dart';
 import 'lite_media_row.dart';
 
 // [player] 对应 Full `portrait_layout.dart` 的播放条。
-class LitePlayerBar extends StatelessWidget {
+class LitePlayerBar extends StatefulWidget {
   const LitePlayerBar({
     super.key,
     required this.controller,
@@ -21,24 +24,177 @@ class LitePlayerBar extends StatelessWidget {
   });
 
   final BasicController controller;
-  final ValueChanged<SirenSong> onTrack;
+
+  /// 点曲目信息区进详情。[flight] 是点击瞬间捕获的入场起点（播放条/封面/
+  /// 标题/艺术家的全局矩形），供展开式入场动画使用；捕获失败为 null，
+  /// 打开方回退普通方式。
+  final void Function(SirenSong song, LiteFlightSource? flight) onTrack;
   final VoidCallback onQueue;
 
   @override
+  State<LitePlayerBar> createState() => _LitePlayerBarState();
+}
+
+/// [boot] 主键位显示状态机：true = ∞ 加载标识，false = 播放/暂停键。
+///
+/// 显示规则：
+/// - 出现沿（queue 空 → 非空）：默认 ∞（无论当帧状态，先转起来）；
+/// - 换曲边沿（已认领曲目 id 变化）：立即 ∞——换曲必经加载；
+/// - 加载/未知（buffering、无曲目、status 处于「正在准备」）：∞；
+/// - playing == true 且无保持期挂起：立即显示播放键（II）；
+/// - 其余稳定暂停帧：保持期确认后才显示播放键 ▶——「缓冲结束、已就绪
+///   未起播」的瞬时暂停帧不闪键；保持期内回到加载类则取消切换，∞ 续转。
+class _LitePlayerBarState extends State<LitePlayerBar> {
+  bool _showLoader = true;
+  bool _wasVisible = false;
+
+  /// 已认领的播放曲目 id：非空且 id 变化 = 换曲边沿。
+  String? _claimedTrackId;
+
+  /// ∞ → 播放键 的保持期：暂停样式的帧 / 乐观换曲都要稳定这么久才真的
+  /// 切键；到期时若状态已回到加载类则继续 ∞。
+  static const Duration _kSwitchGrace = Duration(milliseconds: 450);
+
+  Timer? _grace;
+
+  // [flight] 入场起点捕获钥匙：面板（含进度线的磨砂面）、封面、标题、艺术家。
+  final GlobalKey _panelKey = GlobalKey();
+  final GlobalKey _coverKey = GlobalKey();
+  final GlobalKey _titleKey = GlobalKey();
+  final GlobalKey _artistKey = GlobalKey();
+
+  Rect? _rectOfKey(GlobalKey key) {
+    final BuildContext? ctx = key.currentContext;
+    if (ctx == null) return null;
+    final RenderObject? ro = ctx.findRenderObject();
+    if (ro is! RenderBox || !ro.attached || !ro.hasSize) return null;
+    // [flight] 整树可能存在显示缩放（LiteDisplayScaleViewport 的
+    // Transform.scale）：矩形必须经完整变换映射到全局。只拿
+    // localToGlobal(origin) 再拼本地 size 会得到「缩放原点+未缩放尺寸」
+    // 的混合矩形——捕获的播放条矩形整体缩小 1/缩放系数，展开表面的
+    // 右缘缺口与共享元素错位都源于此。
+    return MatrixUtils.transformRect(
+      ro.getTransformTo(null),
+      Offset.zero & ro.size,
+    );
+  }
+
+  /// 点曲目信息区的瞬间捕获展开式入场的起点；任何一块矩形拿不到就
+  /// 返回 null（打开方回退普通打开，不做动画）。
+  LiteFlightSource? _captureFlight(SirenSong track) {
+    final Rect? panel = _rectOfKey(_panelKey);
+    final Rect? cover = _rectOfKey(_coverKey);
+    final Rect? title = _rectOfKey(_titleKey);
+    final Rect? artist = _rectOfKey(_artistKey);
+    if (panel == null || cover == null || title == null || artist == null) {
+      return null;
+    }
+    return LiteFlightSource(
+      panel: panel,
+      cover: cover,
+      title: title,
+      artist: artist,
+      song: track,
+      artCache: widget.controller.artCache,
+    );
+  }
+
+  /// 当帧状态是否应显示 ∞（换曲边沿按上一帧认领的曲目判断）。
+  bool _stateWantsLoader(BasicViewState state) {
+    if (state.buffering || state.playingTrack == null) {
+      return true;
+    }
+    if (_claimedTrackId != null && state.playingTrack!.id != _claimedTrackId) {
+      return true;
+    }
+    return state.playerStatus.startsWith('正在准备');
+  }
+
+  /// 排一个保持期：期间 ∞ 保持不动，到期重估——状态仍是加载类则续转
+  /// （不切），否则切播放键。暂停帧确认与乐观换曲共用。
+  void _startHold() {
+    _grace?.cancel();
+    _grace = Timer(_kSwitchGrace, () {
+      if (!mounted) return;
+      if (_stateWantsLoader(widget.controller.state)) return;
+      setState(() => _showLoader = false);
+    });
+  }
+
+  /// 播放条上发起换曲（下一首等）：乐观切 ∞，不等缓冲发布——
+  /// 消掉「点按后旧 II 再停留一小段」的闪现。
+  void _beginSwitch() {
+    if (!mounted) return;
+    _claimedTrackId = null;
+    if (_showLoader) {
+      _startHold();
+      return;
+    }
+    setState(() => _showLoader = true);
+    _startHold();
+  }
+
+  @override
+  void dispose() {
+    _grace?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: controller,
+    listenable: widget.controller,
     builder: (context, child) {
       if (kDebugMode) LitePerfMonitor.count('player_bar_build');
-      final BasicViewState state = controller.state;
-      if (state.queue.isEmpty) return const SizedBox.shrink();
+      final BasicViewState state = widget.controller.state;
+      if (state.queue.isEmpty) {
+        // 隐藏沿：下次出现重新走「默认 ∞」。
+        _wasVisible = false;
+        _grace?.cancel();
+        _claimedTrackId = null;
+        return const SizedBox.shrink();
+      }
       final SirenSong? track = state.playingTrack;
       final LitePalette palette = LitePalette.of(context);
+      final bool stateWantsLoader = _stateWantsLoader(state);
+      final bool appeared = !_wasVisible;
+      _wasVisible = true;
+      if (appeared) {
+        // [boot] 出现沿：默认显示 ∞ 加载动画（先转起来，状态更新再纠正）。
+        _showLoader = true;
+        _grace?.cancel();
+      } else if (_showLoader != stateWantsLoader) {
+        if (stateWantsLoader) {
+          _showLoader = true;
+          _grace?.cancel();
+        } else if (state.playing && (_grace?.isActive ?? false) != true) {
+          // 起播确认（无保持期挂起）：立即切播放键。
+          _grace?.cancel();
+          _showLoader = false;
+        } else if (!(_grace?.isActive ?? false)) {
+          // 暂停样式的帧：排保持期确认，防瞬时帧闪键。
+          _startHold();
+        }
+        // 保持期活跃时：∞ 保持，到期重估。
+      } else if (stateWantsLoader && (_grace?.isActive ?? false)) {
+        // 保持期内回到加载类（缓冲/起播）：取消切键，∞ 无缝续转。
+        _grace?.cancel();
+      }
+      if (appeared &&
+          _showLoader &&
+          !stateWantsLoader &&
+          !(_grace?.isActive ?? false)) {
+        // 出现帧兜底：默认 ∞ 之后当帧就是稳定的播放/暂停样式也要排保持期，
+        // 否则没有后续发布（narrow notify 下播放中不广播）时 ∞ 会一直挂着。
+        _startHold();
+      }
+      _claimedTrackId = track?.id;
       // [frost] 条子浮在页面内容之上（见 lite_shell），所以这层磨砂下面是
       // 真的列表像素：滚动时行会从条子后面糊过去。
       return Material(
         type: MaterialType.transparency,
         child: RepaintBoundary(
           child: LiteFrostedPanel(
+            key: _panelKey,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -52,7 +208,7 @@ class LitePlayerBar extends StatelessWidget {
                       ValueListenableBuilder<
                         ({double positionMs, double durationMs})
                       >(
-                        valueListenable: controller.playbackPosition,
+                        valueListenable: widget.controller.playbackPosition,
                         builder: (context, progress, _) {
                           final double fraction = progress.durationMs > 0
                               ? (progress.positionMs / progress.durationMs)
@@ -74,7 +230,12 @@ class LitePlayerBar extends StatelessWidget {
                     children: [
                       Expanded(
                         child: InkWell(
-                          onTap: track == null ? null : () => onTrack(track),
+                          onTap: track == null
+                              ? null
+                              : () => widget.onTrack(
+                                  track,
+                                  _captureFlight(track),
+                                ),
                           child: Padding(
                             padding: const EdgeInsetsDirectional.fromSTEB(
                               20,
@@ -85,8 +246,9 @@ class LitePlayerBar extends StatelessWidget {
                             child: Row(
                               children: [
                                 LiteCover(
+                                  key: _coverKey,
                                   cover: track?.cover ?? '',
-                                  artCache: controller.artCache,
+                                  artCache: widget.controller.artCache,
                                   glyph: LiteGlyph.music,
                                   dimension: 38,
                                 ),
@@ -97,6 +259,7 @@ class LitePlayerBar extends StatelessWidget {
                                         CrossAxisAlignment.start,
                                     children: [
                                       Text(
+                                        key: _titleKey,
                                         track?.title ?? '当前没有播放曲目',
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
@@ -110,6 +273,7 @@ class LitePlayerBar extends StatelessWidget {
                                           track.artist.isNotEmpty) ...[
                                         const SizedBox(height: 2),
                                         Text(
+                                          key: _artistKey,
                                           track.artist,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
@@ -127,9 +291,10 @@ class LitePlayerBar extends StatelessWidget {
                           ),
                         ),
                       ),
-                      // 加载/未知状态：主键位显示 ∞ 加载标识（与下拉刷新同款，
-                      // progress 为 null 直接进循环动画），不可点。
-                      if (state.buffering || track == null)
+                      // [boot] 主键位三态：默认/加载/未知 → ∞ 加载标识（与下拉
+                      // 刷新同款，progress 为 null 直接进循环动画），不可点；
+                      // 状态更新后切到播放/暂停键（见 _showLoader 状态机）。
+                      if (_showLoader)
                         const _PlayerBarLoader()
                       else
                         _PlayerBarAction(
@@ -137,18 +302,21 @@ class LitePlayerBar extends StatelessWidget {
                           glyph: state.playing
                               ? LiteGlyph.pause
                               : LiteGlyph.play,
-                          onTap: controller.togglePlay,
+                          onTap: widget.controller.togglePlay,
                           primary: true,
                         ),
                       _PlayerBarAction(
                         tooltip: '下一首',
                         glyph: LiteGlyph.next,
-                        onTap: controller.next,
+                        onTap: () {
+                          _beginSwitch();
+                          widget.controller.next();
+                        },
                       ),
                       _PlayerBarAction(
                         tooltip: '播放队列',
                         glyph: LiteGlyph.queue,
-                        onTap: onQueue,
+                        onTap: widget.onQueue,
                       ),
                       const SizedBox(width: 12),
                     ],
@@ -164,7 +332,7 @@ class LitePlayerBar extends StatelessWidget {
 }
 
 /// 主键位的加载态：与下拉刷新同款 ∞ 加载标识，progress 为 null——
-/// 组件出生即进循环动画（起点停顿 → 加速 → 巡航 → 减速），无拖动跟手段。
+/// 组件出生即进循环动画（起点停顿 → 加速 → 中点峰值 → 减速），无拖动跟手段。
 class _PlayerBarLoader extends StatelessWidget {
   const _PlayerBarLoader();
 

@@ -1,0 +1,537 @@
+// [file] lite_detail_flight.dart - 区块索引: [source] [scope] [flight]
+import 'dart:ui' show lerpDouble;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+
+import '../../basic/basic_art_cache.dart';
+import '../../basic/basic_models.dart';
+import '../app/lite_theme.dart';
+import 'lite_controls.dart';
+import 'lite_media_row.dart';
+
+/// [flight] 播放条 → 曲目详情 的展开式入场动画（**仅点底部播放条打开时启用**）。
+///
+/// 思路（用户定方向）：**播放条上下扩大覆盖出一个详情页**——条子+底栏的
+/// 连面磨砂块作为不透明实体向上长满全屏，长出来的表面就是详情页的底；
+/// 表面长满后详情整页淡入；封面/标题/艺术家-专辑三枚共享元素从条子上的
+/// 矩形飞往页面里的真实落点（落点由 [LiteSongFlightKeys] 在首帧布局后实测），
+/// 飞行窗口对齐交接窗口——元素全程飞在表面之内。尾声（82% 起）副本淡出、
+/// 页面真身淡入，元素身份无缝换成页面自己的。
+///
+/// 壳层约定：详情是 [LiteDetailFlight] 时壳层不再垫纸底（表面外透出当前
+/// tab 页），纸底由表面自己长出来；其他入口照旧直接垫纸底瞬切。
+///
+/// 坐标系：捕获的起点矩形是**全局**坐标；换算到图层局部一律走
+/// `getTransformTo` 的完整逆/正变换——壳层外存在显示缩放
+/// （[LiteDisplayScaleViewport] 的整树 `Transform.scale`，设置里可调），
+/// 只做 `shift(-origin)` 平移在缩放 ≠ 1 时会把矩形按缩放系数整体错位
+/// （共享元素飞偏/交接闪现的根源）。首帧不画动画层：等首帧布局完成后
+/// 实测全部矩形，下一帧动画才起步。
+
+/// 播放条点击瞬间捕获的入场起点。矩形均为**全局坐标**（捕获时条子可见）。
+class LiteFlightSource {
+  const LiteFlightSource({
+    required this.panel,
+    required this.cover,
+    required this.title,
+    required this.artist,
+    required this.song,
+    this.artCache,
+  });
+
+  /// 播放条磨砂面的矩形（含进度线）。flight 会把它向下扩到连面底栏的底——
+  /// 条子和底栏本来就是一块无缝的面，展开窗口以整块面为起点。
+  final Rect panel;
+
+  /// 条子上封面/标题/艺术家的矩形。
+  final Rect cover;
+  final Rect title;
+  final Rect artist;
+
+  /// 条子上显示的曲目（副本取内容与封面源）。
+  final SirenSong song;
+  final BasicArtCache? artCache;
+}
+
+/// 详情页里三枚共享元素落点的测量钥匙。由打开方创建：页面挂到自己的
+/// 封面/标题/艺术家-专辑组件上，flight 在首帧布局后据此实测目标矩形。
+class LiteSongFlightKeys {
+  final GlobalKey cover = GlobalKey();
+  final GlobalKey title = GlobalKey();
+  final GlobalKey artist = GlobalKey();
+}
+
+/// 飞行进度（0..1，已过缓动；1 = 完成）。页面用它把共享元素真身藏到
+/// 交接窗口开始，再淡入接棒。
+class LiteFlightScope extends InheritedWidget {
+  const LiteFlightScope({
+    required this.flight,
+    required super.child,
+    super.key,
+  });
+
+  final ValueListenable<double> flight;
+
+  static ValueListenable<double>? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<LiteFlightScope>()?.flight;
+
+  @override
+  bool updateShouldNotify(LiteFlightScope oldWidget) => false;
+}
+
+/// 交接窗口起点（占全程比例）：此后副本淡出、页面真身淡入。
+const double kLiteFlightHandoffFrom = 0.82;
+
+/// 页面共享元素在飞行进度 [t] 下的透明度（交接窗口里从 0 淡到 1）。
+double liteFlightRevealOpacity(double t) => t <= kLiteFlightHandoffFrom
+    ? 0
+    : ((t - kLiteFlightHandoffFrom) / (1 - kLiteFlightHandoffFrom)).clamp(
+        0.0,
+        1.0,
+      );
+
+/// 页面侧共享元素包装：在 flight 下按交接窗口淡入；无 flight（其他入口）
+/// 时原样透出，零开销。
+class LiteFlightFade extends StatelessWidget {
+  const LiteFlightFade({required this.child, super.key});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final ValueListenable<double>? flight = LiteFlightScope.maybeOf(context);
+    if (flight == null) return child;
+    return ValueListenableBuilder<double>(
+      valueListenable: flight,
+      builder: (BuildContext context, double t, Widget? child) =>
+          Opacity(opacity: liteFlightRevealOpacity(t), child: child),
+      child: child,
+    );
+  }
+}
+
+class LiteDetailFlight extends StatefulWidget {
+  const LiteDetailFlight({
+    required this.source,
+    required this.flightKeys,
+    required this.child,
+    this.closeEpoch,
+    this.onClosed,
+    super.key,
+  });
+
+  final LiteFlightSource source;
+  final LiteSongFlightKeys flightKeys;
+
+  /// 真详情页（LitePullToRefresh > LiteSongPage，挂了 [LiteSongFlightKeys]）。
+  final Widget child;
+
+  /// [flight] 关闭请求信号（导航递增纪元）：递增即开始**倒放退场**——入场
+  /// 中被请求时从当前进度直接反向（打断动画适配），落定态被请求时从 1
+  /// 反向。导航在 [LiteNavigation.back] 命中 flight 详情时递增。
+  final ValueListenable<int>? closeEpoch;
+
+  /// [flight] 倒放退场结束（t 回到 0，表面/副本与底层 tab 页+播放条完全
+  /// 重合）：通知导航真正摘层（[LiteNavigation.finishFlightClose]）。
+  final VoidCallback? onClosed;
+
+  @override
+  State<LiteDetailFlight> createState() => _LiteDetailFlightState();
+}
+
+/// 一次飞行的全部矩形（图层局部坐标；panel 已扩到连面底栏的底）。
+typedef _FlightRects = ({
+  Size layer,
+  Rect panel,
+  Rect cover,
+  Rect title,
+  Rect artist,
+  Rect coverTo,
+  Rect titleTo,
+  Rect artistTo,
+});
+
+class _LiteDetailFlightState extends State<LiteDetailFlight>
+    with SingleTickerProviderStateMixin {
+  static const Duration _kDuration = Duration(milliseconds: 700);
+
+  /// [motion] 缓入缓出主曲线，加速度/减速度效果较标准 easeInOut **翻倍**
+  /// （用户指定）：同样的时间点在端点区只走一半的量（起步/收尾驻留更久），
+  /// 中段扫过更快。表面扩张、整页淡入、共享元素飞行与交接淡入淡出共用
+  /// 这一条主曲线——各窗口内只做线性映射，不再叠加自己的缓动。
+  static const Curve _kCurve = Curves.easeInOutCubic;
+
+  /// 表面扩张完成点（占全程比例）：播放条+底栏的连面磨砂块作为**不透明
+  /// 实体**向上长满全屏——长出来的表面就是详情页的底（用户定方向）。
+  static const double _kSurfaceUntil = 0.62;
+
+  /// 详情页整页淡入的窗口：表面长满后页面才上来（表面此时已是 paper 同
+  /// 色，衔接无跳变）。
+  static const double _kPageFrom = 0.55;
+  static const double _kPageUntil = 0.92;
+
+  /// 共享元素副本的飞行窗口：起点稍等表面铺开场，终点对齐交接窗口
+  /// （82% 副本到站，真身接棒淡入）——元素全程飞在表面之内，不悬空。
+  static const double _kFlyFrom = 0.10;
+  static const double _kFlyUntil = kLiteFlightHandoffFrom;
+
+  /// 飞行前标题/艺术家副本的字号（条子样式）→ 落点字号（页面样式）。
+  static const double _kTitleFrom = 13;
+  static const double _kTitleTo = 24;
+  static const double _kArtistFrom = 9;
+  static const double _kArtistTo = 11;
+
+  late final AnimationController _controller =
+      AnimationController(vsync: this, duration: _kDuration)
+        ..addListener(_publish)
+        ..addStatusListener(_onStatus);
+
+  final ValueNotifier<double> _flightT = ValueNotifier<double>(0);
+
+  /// [flight] 退场中：closeEpoch 递增后置位，倒放到 t=0 回调 [widget.onClosed]
+  /// 后由导航摘层。入场中被打断时同样置位——控制器从当前进度直接反向。
+  bool _closing = false;
+  _FlightRects? _rects;
+
+  void _publish() {
+    _flightT.value = _kCurve.transform(_controller.value);
+  }
+
+  void _onStatus(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed && _closing) {
+      // [flight] 退场倒放完成：t=0 渲染与底层 tab 页/播放条重合，此刻
+      // 通知导航摘层（摘层前保持 t=0 渲染，摘层无跳变）。
+      widget.onClosed?.call();
+    }
+  }
+
+  /// [flight] 关闭请求（导航 back 命中 flight 详情）：从当前进度倒放退场。
+  void _startClose() {
+    if (_closing || !mounted) return;
+    _closing = true;
+    if (_controller.value <= 0) {
+      // 尚未起步就被关闭：没有可倒放的过程，直接收尾摘层。
+      widget.onClosed?.call();
+      return;
+    }
+    // 入场中被打断 = 从当前值反向；落定态 = 从 1 反向。表面/页面/副本
+    // 全部由 _flightT 驱动，反向自动成立，无需单独的退场时间线。
+    _controller.reverse();
+  }
+
+  /// 用**实测**图层矩形组装（播放条点击瞬间捕获 + 首帧后量到的落点）。
+  /// 全局 → 图层局部走**完整逆变换**：壳层外还有 LiteDisplayScaleViewport
+  /// 的整树 `Transform.scale`（设置里可调显示缩放），只做 `shift(-origin)`
+  /// 平移在缩放 ≠ 1 时会把矩形按缩放系数整体错位。
+  _FlightRects? _measuredRects() {
+    final RenderBox? self = context.findRenderObject() as RenderBox?;
+    if (self == null || !self.attached || !self.hasSize) return null;
+    final Matrix4 globalToLayer = self.getTransformTo(null)..invert();
+    Rect local(Rect globalRect) =>
+        MatrixUtils.transformRect(globalToLayer, globalRect);
+
+    // 落点钥匙：直接取「钥匙盒 → 图层」的正变换，任何祖先变换都成立。
+    Rect? rectOfKey(GlobalKey key) {
+      final BuildContext? ctx = key.currentContext;
+      if (ctx == null) return null;
+      final RenderObject? ro = ctx.findRenderObject();
+      if (ro is! RenderBox || !ro.attached || !ro.hasSize) return null;
+      return MatrixUtils.transformRect(
+        ro.getTransformTo(self),
+        Offset.zero & ro.size,
+      );
+    }
+
+    // 连面窗口：播放条矩形向下扩到底栏底（图层底）。条子+底栏本来就是
+    // 一块无缝的磨砂面，展开窗口以整块面为起点。
+    final Rect rawPanel = local(widget.source.panel);
+    final Rect panel = Rect.fromLTRB(
+      rawPanel.left,
+      rawPanel.top,
+      rawPanel.right,
+      self.size.height,
+    );
+    return (
+      layer: self.size,
+      panel: panel,
+      cover: local(widget.source.cover),
+      title: local(widget.source.title),
+      artist: local(widget.source.artist),
+      // 落点实测；某个元素测不到（比如没有艺术家-专辑行的歌）就让它落回
+      // 原地，随交接一起淡出。
+      coverTo: rectOfKey(widget.flightKeys.cover) ?? panel,
+      titleTo: rectOfKey(widget.flightKeys.title) ?? panel,
+      artistTo: rectOfKey(widget.flightKeys.artist) ?? panel,
+    );
+  }
+
+  void _measureAndStart() {
+    if (!mounted) return;
+    final _FlightRects? rects = _measuredRects();
+    if (rects == null) {
+      // 布局未就绪（理论只在极端时序出现）：下一帧重试。绝不退回解析
+      // 近似——缩放视口/任意祖先变换下解析值都可能错位，宁缺一帧不错位。
+      WidgetsBinding.instance.addPostFrameCallback((_) => _measureAndStart());
+      return;
+    }
+    setState(() => _rects = rects);
+    _controller.forward(from: 0);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.closeEpoch?.addListener(_onCloseRequested);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _measureAndStart());
+  }
+
+  @override
+  void didUpdateWidget(LiteDetailFlight oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.closeEpoch != widget.closeEpoch) {
+      oldWidget.closeEpoch?.removeListener(_onCloseRequested);
+      widget.closeEpoch?.addListener(_onCloseRequested);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.closeEpoch?.removeListener(_onCloseRequested);
+    _controller.dispose();
+    _flightT.dispose();
+    super.dispose();
+  }
+
+  void _onCloseRequested() => _startClose();
+
+  @override
+  Widget build(BuildContext context) {
+    final LitePalette palette = LitePalette.of(context);
+    final bool dark = Theme.brightnessOf(context) == Brightness.dark;
+    // 表面起点色：磨砂面板着色的实体近似（LiteFrostedPanel 同款 paper 掺白
+    // /掺黑公式）——t=0 与条子观感衔接，随扩张过渡到 paper。
+    final Color frost = Color.alphaBlend(
+      (dark ? Colors.black : Colors.white).withValues(alpha: dark ? .3 : .55),
+      palette.paper,
+    );
+    final Widget page = widget.child;
+    // [flight] 始终走动画层：落定（t=1）后 _flightT 不再变化、副本撤场、
+    // 表面即 paper 纯色——观感与普通详情一致且无逐帧重建；退场请求直接
+    // 反向播放，不经历「摘动画层/重挂整页」的重建（原 _done 分支在关闭
+    // 起点会重挂页面，debug 下是一次明显卡顿）。
+    //
+    // 分层（自底向上）：
+    // 1) 表面：条子+底栏的连面块作为**不透明实体**向上长满全屏（前 62%
+    //    完成）——长出来的表面就是详情页的底，窗口外透出 tab 页；退场时
+    //    原路塌回，逐渐露出底下的 tab 页/播放条/底栏。
+    // 2) 页面：表面长满后整页淡入（表面已是 paper 同色，衔接无跳变）；
+    // 3) 共享元素副本：封面/标题/艺术家-专辑从条子矩形飞往页面落点，
+    //    飞行窗口起点晚于表面铺开场、终点对齐交接窗口——全程在表面内。
+    final Widget result = ValueListenableBuilder<double>(
+      valueListenable: _flightT,
+      child: page,
+      builder: (BuildContext context, double t, Widget? pageChild) {
+        final _FlightRects? rects = _rects;
+        if (rects == null) {
+          // [flight] 矩形实测前不画动画层：只把页面挂在透明层里等测量
+          // （落点钥匙要靠真实布局）。首帧仅此一帧，下一帧动画即起步；
+          // 解析近似在缩放视口/任意祖先变换下都可能错位，宁缺一帧。
+          // 不用 Positioned.fill：壳层 Stack 与测试容器都是 expand 约束，
+          // 普通子节点即铺满，也不要求本组件必须待在 Stack 里。
+          return Opacity(opacity: 0, child: pageChild!);
+        }
+          // 表面窗口内线性映射：主曲线（easeInOut）已经提供缓入缓出，
+          // 这里不再叠加缓动，避免双重缓动破坏标准 S 曲线节奏。
+          final double surfaceT = (t / _kSurfaceUntil).clamp(0.0, 1.0);
+          final Rect surface = Rect.lerp(
+            rects.panel,
+            Offset.zero & rects.layer,
+            surfaceT,
+          )!;
+          final double pageT = ((t - _kPageFrom) / (_kPageUntil - _kPageFrom))
+              .clamp(0.0, 1.0);
+          final double flyT = ((t - _kFlyFrom) / (_kFlyUntil - _kFlyFrom))
+              .clamp(0.0, 1.0);
+          final double reveal = liteFlightRevealOpacity(t);
+          return Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              // 1) 不透明表面：条子实体向上扩大，盖满后即详情页纸底。
+              //    顶边线跟随表面顶端移动——表面与列表同为 paper 系底色，
+              //    没有这条边界线，「扩大」的动势在列表上几乎不可见；长满
+              //    即随边界一起消失（使命完成）。
+              Positioned.fromRect(
+                rect: surface,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: Color.lerp(frost, palette.paper, surfaceT)!,
+                    border: surfaceT < 1
+                        ? Border(
+                            top: BorderSide(
+                              color: palette.line.withValues(
+                                alpha: .9 * (1 - surfaceT),
+                              ),
+                              width: 1.2,
+                            ),
+                          )
+                        : null,
+                  ),
+                ),
+              ),
+              // 2) 详情页整页淡入（表面长满后才上来；共享元素真身在交接
+              //    窗口前仍是藏着的，见 LiteFlightFade）。RepaintBoundary
+              //    把页面缓存成独立图层：淡入/淡出期间每帧只改图层透明
+              //    度，页面子树不再逐帧重录（debug 下整页逐帧重录是卡顿
+              //    主因之一）。
+              Positioned.fill(
+                child: Opacity(
+                  opacity: pageT,
+                  child: RepaintBoundary(child: pageChild!),
+                ),
+              ),
+              // 3) 共享元素飞行副本：入场飞行与退场倒放都在场（退场时从
+              //    页面落点原路飞回条子矩形，与真身交接窗反向交接）；落定
+              //    （t=1 且非退场中）撤场，透明副本无需常驻。
+              if (_closing || t < 1) ...<Widget>[
+                _CoverCopy(
+                  source: widget.source,
+                  rect: Rect.lerp(rects.cover, rects.coverTo, flyT)!,
+                  opacity: 1 - reveal,
+                ),
+                _TextCopy(
+                  text: widget.source.song.title,
+                  from: rects.title,
+                  to: rects.titleTo,
+                  progress: flyT,
+                  fromSize: _kTitleFrom,
+                  toSize: _kTitleTo,
+                  color: palette.ink,
+                  weight: FontWeight.w600,
+                  opacity: 1 - reveal,
+                ),
+                _TextCopy(
+                  // 副本文本与页面真身一致（artist·album 全式）——交接窗里
+                  // 副本淡出真身淡入时文本无跳变；出发帧与条子上的短文本
+                  // 差异可接受（小字号且被表面覆盖瞬间）。
+                  text: liteSongSubtitle(
+                    widget.source.song.artist,
+                    widget.source.song.album,
+                  ),
+                  from: rects.artist,
+                  to: rects.artistTo,
+                  progress: flyT,
+                  fromSize: _kArtistFrom,
+                  toSize: _kArtistTo,
+                  color: palette.muted,
+                  weight: FontWeight.w400,
+                  opacity: 1 - reveal,
+                ),
+              ],
+            ],
+          );
+        },
+      );
+    return LiteFlightScope(flight: _flightT, child: result);
+  }
+}
+
+/// 封面副本：与条子上同源的封面图。**解码尺寸固定**（= 页面封面尺寸），
+/// 飞行矩形每帧变化只靠 FittedBox 缩放显示——若 dimension 随矩形每帧变，
+/// ImageProvider 的 cacheWidth 每帧不同会每帧触发一次解码（帧率杀手）；
+/// 固定按终态尺寸解码、中途缩小显示，全程清晰且只解码一次。交接窗口里
+/// 淡出，页面真身（原图档）接棒。
+class _CoverCopy extends StatelessWidget {
+  const _CoverCopy({
+    required this.source,
+    required this.rect,
+    required this.opacity,
+  });
+
+  final LiteFlightSource source;
+  final Rect rect;
+  final double opacity;
+
+  /// 副本内容的固定解码尺寸（页面封面 dimension 210 同值）。
+  static const double _kHomeSize = 210;
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned.fromRect(
+      rect: rect,
+      child: Opacity(
+        opacity: opacity,
+        child: FittedBox(
+          fit: BoxFit.fill,
+          child: SizedBox(
+            width: _kHomeSize,
+            height: _kHomeSize,
+            child: LiteCover(
+              cover: source.song.cover,
+              artCache: source.artCache,
+              glyph: LiteGlyph.music,
+              dimension: _kHomeSize,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 文本副本：条子样式（小字号左对齐）随矩形放大并过渡到页面样式
+/// （大字号居中），交接窗口里淡出。
+class _TextCopy extends StatelessWidget {
+  const _TextCopy({
+    required this.text,
+    required this.from,
+    required this.to,
+    required this.progress,
+    required this.fromSize,
+    required this.toSize,
+    required this.color,
+    required this.weight,
+    required this.opacity,
+  });
+
+  final String text;
+  final Rect from;
+  final Rect to;
+
+  /// 飞行进度（0..1，已映射到飞行窗口；字号/对齐/矩形都用它插值）。
+  final double progress;
+  final double fromSize;
+  final double toSize;
+  final Color color;
+  final FontWeight weight;
+  final double opacity;
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned.fromRect(
+      rect: Rect.lerp(from, to, progress)!,
+      child: Opacity(
+        opacity: opacity,
+        child: Align(
+          alignment: Alignment.lerp(
+            Alignment.centerLeft,
+            Alignment.topCenter,
+            progress,
+          )!,
+          child: Text(
+            text,
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.visible,
+            style: TextStyle(
+              color: color,
+              fontSize: lerpDouble(fromSize, toSize, progress),
+              fontWeight: weight,
+              height: 1.2,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
