@@ -468,6 +468,7 @@ void main() {
         'durationMs': 'x',
         'generation': 3.0,
         'error': 42,
+        'volume': 1.2,
       });
 
       expect(parsed, isNotNull);
@@ -479,6 +480,7 @@ void main() {
       expect(parsed.generation, 3);
       expect(parsed.error, '');
       expect(parsed.hasError, isFalse);
+      expect(parsed.volume, 1);
     });
 
     test('is a value object with copyWith', () {
@@ -497,9 +499,14 @@ void main() {
       expect(left, right);
       expect(left.hashCode, right.hashCode);
 
-      final BasicAudioState next = left.copyWith(playing: false, error: 'x');
+      final BasicAudioState next = left.copyWith(
+        playing: false,
+        error: 'x',
+        volume: .4,
+      );
       expect(next.playing, isFalse);
       expect(next.error, 'x');
+      expect(next.volume, .4);
       expect(next.positionMs, 100);
       expect(next, isNot(left));
       expect(left.toMap().keys.toSet(), <String>{
@@ -510,6 +517,7 @@ void main() {
         'durationMs',
         'generation',
         'error',
+        'volume',
       });
     });
   });

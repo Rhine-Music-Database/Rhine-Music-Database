@@ -1,68 +1,142 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:rhine_music_database/basic/basic_settings.dart';
 import 'package:rhine_music_database/basic/platform_playback.dart';
 import 'package:rhine_music_database/data/settings/basic_settings_port.dart';
+import 'package:rhine_music_database/lite/audio/lite_audio_dsp.dart';
 import 'package:rhine_music_database/lite/audio/lite_audio_link.dart';
 import 'package:rhine_music_database/lite/audio/lite_audio_models.dart';
-import 'package:rhine_music_database/lite/audio/lite_audio_dsp.dart';
 import 'package:rhine_music_database/lite/audio/lite_audio_ports.dart';
 
 class _Audio implements BasicAudioPort, BasicAudioVolumePort {
-  BasicAudioState _state = const BasicAudioState(playing: true);
+  BasicAudioState _state = const BasicAudioState(
+    playing: true,
+    generation: 1,
+  );
   final List<String> calls = <String>[];
+  final List<void Function(BasicAudioState)> _listeners =
+      <void Function(BasicAudioState)>[];
+
+  void emit(BasicAudioState state) {
+    _state = state;
+    for (final void Function(BasicAudioState) listener in _listeners) {
+      listener(state);
+    }
+  }
 
   @override
   BasicAudioState get state => _state;
 
   @override
-  void addListener(void Function(BasicAudioState) listener) {}
+  void addListener(void Function(BasicAudioState) listener) =>
+      _listeners.add(listener);
 
   @override
-  void removeListener(void Function(BasicAudioState) listener) {}
+  void removeListener(void Function(BasicAudioState) listener) =>
+      _listeners.remove(listener);
 
   @override
-  Future<void> prepare(String url, {required int generation}) async => calls.add('prepare');
+  Future<void> prepare(String url, {required int generation}) async {
+    calls.add('prepare');
+    emit(
+      BasicAudioState(
+        buffering: true,
+        generation: generation,
+        volume: _state.volume,
+      ),
+    );
+  }
 
   @override
   Future<void> play({required int generation}) async {
     calls.add('play');
-    _state = const BasicAudioState(playing: true);
+    emit(
+      BasicAudioState(
+        playing: true,
+        generation: generation,
+        volume: _state.volume,
+      ),
+    );
   }
 
   @override
   Future<void> pause({required int generation}) async {
     calls.add('pause');
-    _state = const BasicAudioState();
+    emit(
+      BasicAudioState(generation: generation, volume: _state.volume),
+    );
   }
 
   @override
   Future<void> seekTo(double positionMs, {required int generation}) async {}
 
   @override
-  Future<void> stop() async {}
+  Future<void> stop() async {
+    calls.add('stop');
+  }
 
   @override
-  Future<void> dispose() async {}
+  Future<void> dispose() async {
+    calls.add('dispose');
+  }
 
   @override
-  Future<void> setVolume(double fraction) async => calls.add('volume:$fraction');
+  Future<void> setVolume(double fraction) async {
+    calls.add('volume:${fraction.toStringAsFixed(3)}');
+    _state = _state.copyWith(volume: fraction);
+  }
 }
 
 class _Dsp implements LiteAudioPort {
   LiteAudioPayload? payload;
+  LiteAudioEngine? configuredEngine;
+  String? configuredDeviceId;
+  int id = 7;
+  int applyCount = 0;
+  int releaseCount = 0;
+  LiteDspStatus status = const LiteDspStatus(
+    sessionId: 7,
+    applied: <String>['均衡器'],
+  );
 
   @override
-  Future<int?> audioSessionId() async => 7;
+  Future<LiteEngineStatus> configureEngine(
+    LiteAudioEngine engine, {
+    String? deviceId,
+  }) async {
+    configuredEngine = engine;
+    configuredDeviceId = deviceId;
+    return LiteEngineStatus(
+      engine: engine,
+      active: true,
+      deviceId: deviceId ?? '',
+      sessionId: id,
+      lowLatency: engine == LiteAudioEngine.lowLatency,
+    );
+  }
 
   @override
-  Future<void> apply(LiteAudioPayload payload) async => this.payload = payload;
+  Future<int?> audioSessionId() async => id;
 
   @override
-  Future<void> release() async {}
+  Future<LiteDspStatus> apply(LiteAudioPayload payload) async {
+    applyCount++;
+    this.payload = payload;
+    return status;
+  }
+
+  @override
+  Future<void> release() async {
+    releaseCount++;
+  }
 }
 
 class _Uac2 implements LiteUac2Port {
   LiteUac2Settings? settings;
+  LiteUac2Status routeStatus = const LiteUac2Status(
+    deviceId: 'dac',
+    connected: true,
+    active: true,
+    state: LiteUac2State.streaming,
+  );
 
   @override
   Future<List<LiteUac2Device>> devices() async => const <LiteUac2Device>[];
@@ -71,9 +145,12 @@ class _Uac2 implements LiteUac2Port {
   Future<bool> requestPermission(String deviceId) async => true;
 
   @override
-  Future<LiteUac2Status> route(String deviceId, LiteUac2Settings settings) async {
+  Future<LiteUac2Status> route(
+    String deviceId,
+    LiteUac2Settings settings,
+  ) async {
     this.settings = settings;
-    return LiteUac2Status(deviceId: deviceId, connected: true, active: true);
+    return routeStatus;
   }
 
   @override
@@ -99,10 +176,11 @@ void main() {
     expect(link.storageKey, '${basicSettingsPreferencePrefix}lite-audio-config');
   });
 
-  test('loads persisted config and applies DSP', () async {
+  test('loads persisted config, configures engine and applies DSP', () async {
     final MemoryBasicSettingsPort storage = MemoryBasicSettingsPort(
       values: <String, String>{
-        'lite-audio-config': '{"engine":"lowLatency","extendedVolume":1.5,"antiClip":true}',
+        'lite-audio-config':
+            '{"engine":"lowLatency","extendedVolume":1.5,"antiClip":true}',
       },
     );
     final _Audio audio = _Audio();
@@ -114,16 +192,52 @@ void main() {
       uac2: _Uac2(),
       storageKey: 'lite-audio-config',
     );
+    addTearDown(link.dispose);
     await link.load();
     expect(link.config.engine, LiteAudioEngine.lowLatency);
-    await link.update(link.config);
+    expect(dsp.configuredEngine, LiteAudioEngine.lowLatency);
     expect(dsp.payload?.enabled, isTrue);
     expect(dsp.payload?.audioSessionId, 7);
+    expect(link.dspStatus.applied, contains('均衡器'));
+    await link.update(link.config);
     expect(storage.values['lite-audio-config'], contains('lowLatency'));
   });
 
-  test('manual pause and resume use fade only', () async {
+  test('continuous slider updates coalesce into one final commit', () async {
+    final MemoryBasicSettingsPort storage = MemoryBasicSettingsPort();
+    final _Dsp dsp = _Dsp();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: storage,
+      dsp: dsp,
+      uac2: _Uac2(),
+      storageKey: 'lite-audio-config',
+    );
+    addTearDown(link.dispose);
+    await link.load();
+    final int initialApplies = dsp.applyCount;
+    final Future<bool> first = link.update(
+      link.config.copyWith(extendedVolume: 1.2),
+    );
+    final Future<bool> second = link.update(
+      link.config.copyWith(extendedVolume: 1.4),
+    );
+    final Future<bool> last = link.update(
+      link.config.copyWith(extendedVolume: 1.6),
+    );
+    expect(await first, isTrue);
+    expect(await second, isTrue);
+    expect(await last, isTrue);
+    expect(dsp.payload?.extendedVolumeMb, greaterThan(0));
+    expect(dsp.applyCount - initialApplies, 1);
+    expect(storage.values['lite-audio-config'], contains('1.6'));
+  });
+
+  test('manual pause and resume preserve the current app volume', () async {
     final _Audio audio = _Audio();
+    audio.emit(
+      const BasicAudioState(playing: true, generation: 1, volume: .4),
+    );
     final LiteAudioLink link = LiteAudioLink(
       audio: audio,
       storage: MemoryBasicSettingsPort(),
@@ -132,16 +246,21 @@ void main() {
       storageKey: 'lite-audio-config',
       fadeDurationMs: 20,
     );
+    addTearDown(link.dispose);
     await link.load();
+    audio.calls.clear();
     await link.manualPause();
     expect(audio.calls, contains('pause'));
+    expect(audio.calls.first, 'volume:0.000');
+    expect(audio.calls.last, 'volume:0.400');
     await link.manualResume();
     expect(audio.calls, contains('play'));
+    expect(audio.state.volume, .4);
   });
 
   test('manual pause does not run when audio already paused', () async {
     final _Audio audio = _Audio();
-    audio._state = const BasicAudioState();
+    audio.emit(const BasicAudioState(generation: 1, volume: .7));
     final LiteAudioLink link = LiteAudioLink(
       audio: audio,
       storage: MemoryBasicSettingsPort(),
@@ -150,25 +269,86 @@ void main() {
       storageKey: 'lite-audio-config',
       fadeDurationMs: 0,
     );
+    addTearDown(link.dispose);
     await link.load();
     await link.manualPause();
     expect(audio.calls, isEmpty);
   });
 
-  test('uac2 routes device and stores settings', () async {
+  test('a newly created audio session triggers a fresh DSP apply', () async {
+    final _Audio audio = _Audio();
+    final _Dsp dsp = _Dsp();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: audio,
+      storage: MemoryBasicSettingsPort(),
+      dsp: dsp,
+      uac2: _Uac2(),
+      storageKey: 'lite-audio-config',
+    );
+    addTearDown(link.dispose);
+    await link.load();
+    final int before = dsp.applyCount;
+    dsp.id = 9;
+    await audio.prepare('https://example.test/song.mp3', generation: 2);
+    await Future<void>.delayed(Duration.zero);
+    expect(dsp.applyCount, before + 1);
+    expect(dsp.payload?.audioSessionId, 9);
+  });
+
+  test('uac2 route auto-selects USB engine and persists it', () async {
+    final MemoryBasicSettingsPort storage = MemoryBasicSettingsPort();
     final _Uac2 uac2 = _Uac2();
+    final _Dsp dsp = _Dsp();
     final LiteAudioLink link = LiteAudioLink(
       audio: _Audio(),
-      storage: MemoryBasicSettingsPort(),
-      dsp: _Dsp(),
+      storage: storage,
+      dsp: dsp,
       uac2: uac2,
       storageKey: 'lite-audio-config',
     );
+    addTearDown(link.dispose);
     await link.load();
     await link.routeUac2('dac');
-    expect(uac2.settings?.bitPerfect, isFalse);
     expect(link.uac2Status.active, isTrue);
+    expect(link.config.engine, LiteAudioEngine.usbDac);
+    expect(dsp.configuredEngine, LiteAudioEngine.usbDac);
+    expect(dsp.configuredDeviceId, 'dac');
+    expect(storage.values['lite-audio-config'], contains('usbDac'));
     await link.updateUac2(link.config.uac2.copyWith(bitPerfect: true));
     expect(uac2.settings?.bitPerfect, isTrue);
+  });
+
+  test('clear route returns to system-managed output', () async {
+    final _Dsp dsp = _Dsp();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: MemoryBasicSettingsPort(),
+      dsp: dsp,
+      uac2: _Uac2(),
+      storageKey: 'lite-audio-config',
+    );
+    addTearDown(link.dispose);
+    await link.load();
+    await link.routeUac2('dac');
+    await link.routeUac2('');
+    expect(link.config.engine, LiteAudioEngine.androidManaged);
+    expect(dsp.configuredEngine, LiteAudioEngine.androidManaged);
+  });
+
+  test('dispose releases DSP and audio once', () async {
+    final _Audio audio = _Audio();
+    final _Dsp dsp = _Dsp();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: audio,
+      storage: MemoryBasicSettingsPort(),
+      dsp: dsp,
+      uac2: _Uac2(),
+      storageKey: 'lite-audio-config',
+    );
+    await link.load();
+    await link.disposeAudio();
+    link.dispose();
+    expect(dsp.releaseCount, 1);
+    expect(audio.calls.where((String call) => call == 'dispose'), hasLength(1));
   });
 }

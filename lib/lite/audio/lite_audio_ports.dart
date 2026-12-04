@@ -10,7 +10,12 @@ const String liteAudioChannelName = 'rhine.music.database/lite_audio';
 abstract interface class LiteAudioPort {
   Future<int?> audioSessionId();
 
-  Future<void> apply(LiteAudioPayload payload);
+  Future<LiteEngineStatus> configureEngine(
+    LiteAudioEngine engine, {
+    String? deviceId,
+  });
+
+  Future<LiteDspStatus> apply(LiteAudioPayload payload);
 
   Future<void> release();
 }
@@ -36,13 +41,41 @@ class MethodChannelLiteAudio implements LiteAudioPort {
   }
 
   @override
-  Future<void> apply(LiteAudioPayload payload) async {
+  Future<LiteEngineStatus> configureEngine(
+    LiteAudioEngine engine, {
+    String? deviceId,
+  }) async {
     try {
-      await _channel.invokeMethod<void>('apply', payload.toJson());
+      final Object? value = await _channel.invokeMethod<Object?>(
+        'configureEngine',
+        <String, Object?>{
+          'engine': engine.name,
+          'deviceId': deviceId,
+        },
+      );
+      return LiteEngineStatus.fromMap(value);
     } on MissingPluginException {
-      return;
+      return LiteEngineStatus(engine: engine, error: 'Lite 音频通道不可用');
+    } on PlatformException catch (error) {
+      return LiteEngineStatus(
+        engine: engine,
+        error: error.message ?? error.code,
+      );
+    }
+  }
+
+  @override
+  Future<LiteDspStatus> apply(LiteAudioPayload payload) async {
+    try {
+      final Object? value = await _channel.invokeMethod<Object?>(
+        'apply',
+        payload.toJson(),
+      );
+      return LiteDspStatus.fromMap(value);
+    } on MissingPluginException {
+      return const LiteDspStatus(message: 'Lite 音频通道不可用');
     } on PlatformException {
-      return;
+      return const LiteDspStatus(message: 'Lite 音频效果应用失败');
     }
   }
 
