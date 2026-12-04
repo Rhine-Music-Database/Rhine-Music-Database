@@ -127,6 +127,22 @@ void main() {
     expect(audio.calls, contains('play'));
   });
 
+  test('manual pause does not run when audio already paused', () async {
+    final _Audio audio = _Audio();
+    audio._state = const BasicAudioState();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: audio,
+      storage: MemoryBasicSettingsPort(),
+      dsp: _Dsp(),
+      uac2: _Uac2(),
+      storageKey: 'lite-audio-config',
+      fadeDurationMs: 0,
+    );
+    await link.load();
+    await link.manualPause();
+    expect(audio.calls, isEmpty);
+  });
+
   test('uac2 routes device and stores settings', () async {
     final _Uac2 uac2 = _Uac2();
     final LiteAudioLink link = LiteAudioLink(

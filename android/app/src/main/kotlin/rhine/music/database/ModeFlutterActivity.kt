@@ -7,6 +7,7 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import rhine.music.database.basic.BasicAudioChannel
 import rhine.music.database.porting.BasicSettingsChannel
+import rhine.music.database.lite.LiteAudioChannel
 import rhine.music.database.porting.MediaKitChannel
 import rhine.music.database.porting.MediaSessionChannel
 import rhine.music.database.porting.PluginBridgeChannel
@@ -14,6 +15,7 @@ import rhine.music.database.porting.PluginBridgeChannel
 /** 两套宿主只共用非场景通道，业务 Activity 与返回路由各自独立。 */
 abstract class ModeFlutterActivity : FlutterActivity() {
     protected abstract val rhineMode: RhineMode
+    protected open val installLiteAudio: Boolean get() = false
     private var messenger: BinaryMessenger? = null
     private var modeChannel: MethodChannel? = null
 
@@ -33,6 +35,9 @@ abstract class ModeFlutterActivity : FlutterActivity() {
         BasicAudioChannel.install(binaryMessenger) { this }
         BasicSettingsChannel.install(binaryMessenger, application)
         PluginBridgeChannel.install(binaryMessenger, application)
+        if (installLiteAudio) {
+            LiteAudioChannel.install(binaryMessenger) { this }
+        }
         modeChannel = ModeChannel.install(binaryMessenger, application)
     }
 
@@ -42,6 +47,9 @@ abstract class ModeFlutterActivity : FlutterActivity() {
         messenger?.let { owner ->
             BasicAudioChannel.uninstall(owner)
             BasicSettingsChannel.uninstall(owner)
+            if (installLiteAudio) {
+                LiteAudioChannel.uninstall(owner)
+            }
         }
         messenger = null
         modeChannel?.setMethodCallHandler(null)
