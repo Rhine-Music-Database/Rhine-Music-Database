@@ -471,6 +471,14 @@ class _LiteAppState extends State<LiteApp> {
     unawaited(_controller.openSong(song));
   }
 
+  void _togglePlayWithFade() {
+    if (_controller.state.playing) {
+      unawaited(_audioLink.manualPause());
+      return;
+    }
+    unawaited(_audioLink.manualResume());
+  }
+
   void _openSong(SirenSong song) {
     if (kDebugMode) {
       LitePerfMonitor.event('open_song', <String, Object?>{'id': song.id});
@@ -486,6 +494,7 @@ class _LiteAppState extends State<LiteApp> {
           controller: _controller,
           song: song,
           onOpenQueue: _openQueue,
+          onTogglePlay: _togglePlayWithFade,
         ),
       ),
     );
@@ -517,6 +526,7 @@ class _LiteAppState extends State<LiteApp> {
       followPlaying: true,
       flightKeys: keys,
       onOpenQueue: _openQueue,
+      onTogglePlay: _togglePlayWithFade,
     );
     _navigation.openDetail(
       flight == null
@@ -845,6 +855,7 @@ class _LiteAppState extends State<LiteApp> {
       playerBarVisible: _playerBarVisible,
       playerBar: LitePlayerBar(
         controller: _controller,
+        onTogglePlay: _togglePlayWithFade,
         // [follow] 播放条进来的详情跟随当前播放曲目；点条目进来的保持固定曲。
         // [flight] onTrack 携带点击瞬间捕获的入场起点（条子/封面/标题/艺术家
         // 的全局矩形），播放条入口用它做展开式入场；null 回退普通打开。

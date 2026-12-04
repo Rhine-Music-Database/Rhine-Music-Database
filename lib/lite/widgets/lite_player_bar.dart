@@ -21,6 +21,7 @@ class LitePlayerBar extends StatefulWidget {
     required this.controller,
     required this.onTrack,
     required this.onQueue,
+    this.onTogglePlay,
   });
 
   final BasicController controller;
@@ -30,6 +31,7 @@ class LitePlayerBar extends StatefulWidget {
   /// 打开方回退普通方式。
   final void Function(SirenSong song, LiteFlightSource? flight) onTrack;
   final VoidCallback onQueue;
+  final VoidCallback? onTogglePlay;
 
   @override
   State<LitePlayerBar> createState() => _LitePlayerBarState();
@@ -456,7 +458,7 @@ class _LitePlayerBarState extends State<LitePlayerBar>
                           glyph: state.playing
                               ? LiteGlyph.pause
                               : LiteGlyph.play,
-                          onTap: widget.controller.togglePlay,
+                          onTap: widget.onTogglePlay ?? widget.controller.togglePlay,
                           primary: true,
                         ),
                       _PlayerBarAction(

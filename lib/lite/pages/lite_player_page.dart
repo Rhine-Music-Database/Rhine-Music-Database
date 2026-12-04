@@ -24,6 +24,7 @@ class LiteSongPage extends StatelessWidget {
     this.followPlaying = false,
     this.flightKeys,
     this.onOpenQueue,
+    this.onTogglePlay,
   });
 
   final BasicController controller;
@@ -43,6 +44,7 @@ class LiteSongPage extends StatelessWidget {
 
   /// 播放详情底部的「播放队列」入口。
   final VoidCallback? onOpenQueue;
+  final VoidCallback? onTogglePlay;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -188,7 +190,7 @@ class LiteSongPage extends StatelessWidget {
                               primary: true,
                               onTap: state.buffering
                                   ? null
-                                  : controller.togglePlay,
+                                  : onTogglePlay ?? controller.togglePlay,
                             ),
                             const SizedBox(width: 24),
                             _RoundAction(
