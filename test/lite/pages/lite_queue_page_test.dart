@@ -11,6 +11,7 @@ import 'package:rhine_music_database/basic/platform_playback.dart';
 import 'package:rhine_music_database/basic/siren_controller.dart';
 import 'package:rhine_music_database/lite/pages/lite_player_page.dart';
 import 'package:rhine_music_database/lite/widgets/lite_controls.dart';
+import 'package:rhine_music_database/lite/app/lite_theme.dart';
 
 const SirenSong _songA = SirenSong(
   id: 'track-a',
@@ -93,6 +94,22 @@ Widget _page(_Controller controller) => MaterialApp(
   ),
 );
 
+/// 生成 [count] 首标题唯一的歌（曲目 01…曲目 NN）。
+List<SirenSong> _songs(int count) => List<SirenSong>.generate(
+  count,
+  (int i) => SirenSong(
+    id: 'track-$i',
+    title: '曲目${i.toString().padLeft(2, '0')}',
+    artist: '歌手',
+    album: '',
+    albumId: '',
+    cover: '',
+    sourceUrl: '',
+    lyricUrl: '',
+    durationMs: 90000,
+  ),
+);
+
 void main() {
   testWidgets('播放中：按钮「清空」可点，tap 触发停止并清空（clearQueue）', (
     tester,
@@ -136,5 +153,91 @@ void main() {
     // 点了也不触发。
     await tester.tap(find.text('清空'), warnIfMissed: false);
     expect(controller.clears, 0);
+  });
+
+  testWidgets('当前曲目行高亮：整行凸起底色 + 标题强调色，其余行无', (tester) async {
+    final _Controller controller = _Controller();
+    addTearDown(controller.dispose);
+    final List<SirenSong> songs = _songs(6);
+    controller.update(
+      BasicViewState(
+        queue: songs,
+        queueIndex: 2,
+        playingTrack: songs[2],
+        playing: true,
+        song: songs[2],
+      ),
+    );
+    await tester.pumpWidget(_page(controller));
+
+    Color titleColor(String title) =>
+        tester.widget<Text>(find.text(title)).style!.color!;
+
+    // 当前曲（index 2）：amber 强调色；非当前：常规 ink。
+    expect(titleColor('曲目02'), LitePalette.amber);
+    expect(titleColor('曲目00'), isNot(LitePalette.amber));
+    expect(titleColor('曲目05'), isNot(LitePalette.amber));
+
+    // 当前曲整行凸起底色（surface）；其余行透明底。
+    final LitePalette palette = LitePalette.of(
+      tester.element(find.text('曲目02')),
+    );
+    BoxDecoration decorationOf(String title) =>
+        tester.widget<Container>(
+          find.ancestor(of: find.text(title), matching: find.byType(Container)),
+        ).decoration! as BoxDecoration;
+    expect(decorationOf('曲目02').color, palette.surface);
+    expect(decorationOf('曲目00').color, isNull);
+    expect(decorationOf('曲目05').color, isNull);
+  });
+
+  testWidgets('打开队列页自动定位：当前行落在屏幕内，首屏之外的行不构建', (
+    tester,
+  ) async {
+    final _Controller controller = _Controller();
+    addTearDown(controller.dispose);
+    final List<SirenSong> songs = _songs(40);
+    controller.update(
+      BasicViewState(
+        queue: songs,
+        queueIndex: 25,
+        playingTrack: songs[25],
+        playing: true,
+        song: songs[25],
+      ),
+    );
+    await tester.pumpWidget(_page(controller));
+
+    // 定位偏移 = 25 × 58 − 80 = 1370（Full 语义：当前行接近内容区顶部）。
+    // 当前行必须在屏幕内，且距列表视口顶部 ≈ 80（定位余量）+ 行内文本偏移 10。
+    final Rect current = tester.getRect(find.text('曲目25'));
+    final double viewportTop = tester.getTopLeft(
+      find.byType(ListView).first,
+    ).dy;
+    expect(current.top, greaterThanOrEqualTo(viewportTop));
+    expect(current.bottom, lessThan(600));
+    expect(current.top, closeTo(viewportTop + 90, 4));
+    // 远处的第一首不构建（itemExtent builder 只建视口+缓存范围）。
+    expect(find.text('曲目00'), findsNothing);
+  });
+
+  testWidgets('无当前项（queueIndex=-1）：从顶部开始', (tester) async {
+    final _Controller controller = _Controller();
+    addTearDown(controller.dispose);
+    final List<SirenSong> songs = _songs(30);
+    controller.update(
+      BasicViewState(queue: songs, playingTrack: null, playing: false),
+    );
+    await tester.pumpWidget(_page(controller));
+
+    // 第一行可见且贴视口顶（未定位）。
+    final double viewportTop = tester.getTopLeft(
+      find.byType(ListView).first,
+    ).dy;
+    expect(find.text('曲目00'), findsOneWidget);
+    expect(
+      tester.getRect(find.text('曲目00')).top,
+      closeTo(viewportTop + 10, 4),
+    );
   });
 }

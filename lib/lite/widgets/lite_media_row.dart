@@ -24,6 +24,7 @@ class LiteMediaRow extends StatelessWidget {
     this.artCache,
     this.glyph = LiteGlyph.music,
     this.trailing,
+    this.highlight = false,
     super.key,
   });
 
@@ -35,6 +36,9 @@ class LiteMediaRow extends StatelessWidget {
   final VoidCallback onOpen;
   final Widget? trailing;
 
+  /// 当前行高亮（播放队列的正在播放曲目）：标题转强调色 + 左缘 amber 竖条。
+  final bool highlight;
+
   @override
   Widget build(BuildContext context) {
     final LitePalette palette = LitePalette.of(context);
@@ -42,10 +46,12 @@ class LiteMediaRow extends StatelessWidget {
       onTap: onOpen,
       child: Container(
         // [row] 内容距上下分割线的留白 = (minHeight-封面)/2；9px 是 12px 的 3/4。
+        // 高亮行（队列页正在播放曲目）整条凸起底色，标题随之转强调色。
         constraints: const BoxConstraints(minHeight: 58),
         margin: const EdgeInsets.symmetric(horizontal: 20),
         padding: const EdgeInsets.symmetric(vertical: 6),
         decoration: BoxDecoration(
+          color: highlight ? palette.surface : null,
           border: Border(bottom: BorderSide(color: palette.line, width: .7)),
         ),
         child: Row(
@@ -67,7 +73,8 @@ class LiteMediaRow extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      color: palette.ink,
+                      // [row] 高亮行标题转强调色（队列页正在播放曲目）。
+                      color: highlight ? LitePalette.amber : palette.ink,
                       fontSize: 14,
                       fontWeight: FontWeight.w500,
                     ),

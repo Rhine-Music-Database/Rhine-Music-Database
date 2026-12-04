@@ -308,7 +308,22 @@ class LiteQueuePage extends StatefulWidget {
 }
 
 class _LiteQueuePageState extends State<LiteQueuePage> {
-  final ScrollController _scroll = ScrollController();
+  // [queue] 行高与 [LiteMediaRow] 的 minHeight 锁同（列表用 itemExtent 强制），
+  // 保证「按行定位」的偏移换算精确。
+  static const double _kRowExtent = 58;
+
+  /// 打开队列页即定位到当前播放曲目（对应 Full 的「从当前行推算滚动位置、
+  /// 当前行落在内容区顶部」）：留 80px 余量让上一行的尾巴可见；无当前项
+  /// （-1）从顶部开始。播放中途切歌不跟随——只在打开时定位。
+  late final ScrollController _scroll;
+
+  @override
+  void initState() {
+    super.initState();
+    final int index = widget.controller.state.queueIndex;
+    final double offset = index > 0 ? index * _kRowExtent - 80.0 : 0.0;
+    _scroll = ScrollController(initialScrollOffset: offset > 0 ? offset : 0.0);
+  }
 
   @override
   void dispose() {
@@ -373,11 +388,14 @@ class _LiteQueuePageState extends State<LiteQueuePage> {
                     ],
                   )
                 : ListView.builder(
-                    key: const PageStorageKey<String>('lite-queue'),
                     controller: _scroll,
                     physics: const AlwaysScrollableScrollPhysics(
                       parent: LiteScrollPhysics(),
                     ),
+                    // [queue] 行高锁定：与 _kRowExtent 一致，定位换算精确；
+                    // 不用 PageStorage——「每次打开定位到当前曲」优先于
+                    // 恢复上次滚动位置。
+                    itemExtent: _kRowExtent,
                     // [detail] 全屏详情无底部浮层，只留滚动收尾余量。
                     padding: const EdgeInsets.only(
                       bottom: liteDetailBottomInset,
@@ -392,6 +410,8 @@ class _LiteQueuePageState extends State<LiteQueuePage> {
                         cover: track.cover,
                         artCache: controller.artCache,
                         glyph: isCurrent ? LiteGlyph.play : LiteGlyph.music,
+                        // [queue] 正在播放的曲目高亮（标题强调色 + 左缘竖条）。
+                        highlight: isCurrent,
                         onOpen: () => controller.playQueueIndex(index),
                         trailing: InkWell(
                           onTap: isCurrent
