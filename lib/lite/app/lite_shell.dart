@@ -151,6 +151,10 @@ class _LiteShellState extends State<LiteShell> {
     // 页的底；关闭详情时 flight 卸载、布局原样恢复。非 flight 详情照旧全屏
     // 化（顶栏移除、播放条/底栏隐藏，见 barsHidden）。
     final bool flightOpen = detail is LiteDetailFlight;
+    // [slide] 行入口曲目详情从底部推入。播放条/底栏保持挂载且不 Offstage，
+    // 让推入和推回时露出的底层界面是完整的；推回时放行 ticker，避免露出
+    // 播放条时停在一帧冻结画面上。详情落定后仍停 ticker（页面不透明）。
+    final bool slideOpen = detail is LiteDetailSlide;
     return PopScope<Object?>(
       canPop: detail == null,
       onPopInvokedWithResult: (bool didPop, Object? result) {
@@ -308,12 +312,16 @@ class _LiteShellState extends State<LiteShell> {
                                 child: TickerMode(
                                   enabled:
                                       (detail == null ||
-                                          navigation.flightClosing) &&
+                                          navigation.flightClosing ||
+                                          (slideOpen &&
+                                              navigation.slideClosing)) &&
                                       !keyboardVisible,
                                   child: Offstage(
                                     offstage:
                                         keyboardVisible ||
-                                        (detail != null && !flightOpen),
+                                        (detail != null &&
+                                            !flightOpen &&
+                                            !slideOpen),
                                     child: widget.playerBar!,
                                   ),
                                 ),
@@ -325,7 +333,9 @@ class _LiteShellState extends State<LiteShell> {
                               child: Offstage(
                                 offstage:
                                     keyboardVisible ||
-                                    (detail != null && !flightOpen),
+                                    (detail != null &&
+                                        !flightOpen &&
+                                        !slideOpen),
                                 child: ValueListenableBuilder<bool>(
                                   valueListenable:
                                       widget.playerBarVisible ??

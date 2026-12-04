@@ -2,6 +2,7 @@
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
 
+import '../widgets/lite_detail_dismiss.dart' show LiteDetailSlide;
 import '../widgets/lite_detail_flight.dart' show LiteDetailFlight;
 
 enum LiteTab { archive, search, discover, settings }
@@ -42,6 +43,14 @@ class LiteNavigation extends ChangeNotifier {
   bool _flightClosing = false;
   bool get flightClosing => _flightClosing;
 
+  /// [slide] 非播放条入口详情（[LiteDetailSlide]）的退场信号。back() 命中
+  /// 这类详情时先递增纪元，让整页沿推入路径推回，完成后才摘层。
+  final ValueNotifier<int> _slideCloseEpoch = ValueNotifier<int>(0);
+  ValueListenable<int> get slideCloseEpoch => _slideCloseEpoch;
+
+  bool _slideClosing = false;
+  bool get slideClosing => _slideClosing;
+
   String get currentId => _currentId;
   Widget? get detail => _details.lastOrNull;
 
@@ -61,6 +70,7 @@ class LiteNavigation extends ChangeNotifier {
           .id;
       _details.clear();
       _flightClosing = false;
+      _slideClosing = false;
     }
   }
 
@@ -81,6 +91,7 @@ class LiteNavigation extends ChangeNotifier {
     _currentId = id;
     _details.clear();
     _flightClosing = false;
+    _slideClosing = false;
     notifyListeners();
   }
 
@@ -101,12 +112,25 @@ class LiteNavigation extends ChangeNotifier {
       _details.removeLast();
       _flightClosing = false;
     }
+    if (_slideClosing &&
+        _details.isNotEmpty &&
+        _details.last is LiteDetailSlide) {
+      _details.removeLast();
+      _slideClosing = false;
+    }
     _details.add(detail);
     notifyListeners();
   }
 
   bool back() {
     if (_details.isEmpty) return false;
+    if (_flightClosing || _slideClosing) {
+      _details.removeLast();
+      _flightClosing = false;
+      _slideClosing = false;
+      notifyListeners();
+      return true;
+    }
     if (!_flightClosing && _details.last is LiteDetailFlight) {
       // [flight] 命中展开式详情：转交倒放退场（从当前进度反向），摘层由
       // finishFlightClose 完成。再次 back = 跳过退场动画立即收尾。
@@ -115,8 +139,16 @@ class LiteNavigation extends ChangeNotifier {
       notifyListeners();
       return true;
     }
+    if (_details.last is LiteDetailSlide) {
+      // [slide] 行入口详情：先从当前位移推回屏幕底部，完成后再摘层。
+      _slideClosing = true;
+      _slideCloseEpoch.value++;
+      notifyListeners();
+      return true;
+    }
     _details.removeLast();
     _flightClosing = false;
+    _slideClosing = false;
     notifyListeners();
     return true;
   }
@@ -129,6 +161,16 @@ class LiteNavigation extends ChangeNotifier {
       _details.removeLast();
     }
     _flightClosing = false;
+    notifyListeners();
+  }
+
+  /// [slide] 推回动画结束：真正摘掉行入口详情。
+  void finishSlideClose() {
+    if (_details.isEmpty) return;
+    if (_details.last is LiteDetailSlide) {
+      _details.removeLast();
+    }
+    _slideClosing = false;
     notifyListeners();
   }
 

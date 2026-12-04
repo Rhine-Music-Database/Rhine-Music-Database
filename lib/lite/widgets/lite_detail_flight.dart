@@ -44,7 +44,8 @@ const double kLiteBarCoverSize = 38;
 /// （[LiteDetailDismiss]）：拖到哪页面就在哪，松手过阈值整页滑出屏幕再摘层。
 /// **共享元素的返场动画不跟手**（用户指定：先注掉下拉的元素共享动画）——
 /// 返场只在按返回键（[LiteNavigation.back]）时走倒放。
-/// 非 flight 入口的详情（[LiteDetailDismiss]）行为完全一致。
+/// 非 flight 入口的曲目详情（[LiteDetailSlide]）下拉行为一致，另外从底部
+/// 推入、返回时沿原路径推回。
 
 /// 播放条点击瞬间捕获的入场起点。矩形均为**全局坐标**（捕获时条子可见）。
 class LiteFlightSource {

@@ -188,4 +188,41 @@ void main() {
     await gesture.up();
     await tester.pumpAndSettle();
   });
+
+  testWidgets('slide detail pushes in from the bottom and reverses on close', (
+    tester,
+  ) async {
+    final closeEpoch = ValueNotifier<int>(0);
+    addTearDown(closeEpoch.dispose);
+    int closes = 0;
+    await tester.pumpWidget(
+      _harness(
+        LiteDetailSlide(
+          closeEpoch: closeEpoch,
+          onClosed: () => closes++,
+          child: _page(),
+        ),
+      ),
+    );
+
+    // 首帧藏在屏幕下沿，随后向真实位置推入。
+    expect(_offsetOf(tester), closeTo(600, 1));
+    // 第一帧只锚定动画计时起点，下一帧才开始产生位移。
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_offsetOf(tester), inExclusiveRange(0, 600));
+    await tester.pumpAndSettle();
+    expect(_offsetOf(tester), 0);
+
+    // 返回请求走同一条路径反向推回，动画结束才摘层。
+    closeEpoch.value++;
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(_offsetOf(tester), inExclusiveRange(0, 600));
+    expect(closes, 0);
+    await tester.pumpAndSettle();
+    expect(closes, 1);
+    expect(_offsetOf(tester), closeTo(600, 1));
+  });
 }

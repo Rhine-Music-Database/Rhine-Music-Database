@@ -471,13 +471,13 @@ class _LiteAppState extends State<LiteApp> {
     if (kDebugMode) {
       LitePerfMonitor.event('open_song', <String, Object?>{'id': song.id});
     }
-    // [dismiss] 曲目详情没有下拉刷新：下拉 = 整页跟手下移、过阈值退出
-    // （[LiteDetailDismiss]）。以前这里挂的是 LitePullToRefresh，下拉会去
-    // 拉一遍歌曲百科，而 lite 里根本没有展示百科的地方。
+    // [slide] 行入口不是从播放条展开进来的：详情从屏幕底部推入，返回时沿
+    // 原路径推回。下拉退出仍复用同一套跟手位移（[LiteDetailSlide]）。
     _navigation.openDetail(
-      LiteDetailDismiss(
+      LiteDetailSlide(
         key: ValueKey<String>('detail:song:${song.id}'),
-        onDismiss: _navigation.back,
+        closeEpoch: _navigation.slideCloseEpoch,
+        onClosed: _navigation.finishSlideClose,
         child: LiteSongPage(
           controller: _controller,
           song: song,
@@ -495,8 +495,8 @@ class _LiteAppState extends State<LiteApp> {
   /// 用 [LiteDetailFlight] 做「条子展开铺满 + 共享元素飞行」的入场动画；
   /// null（捕获失败）回退普通打开，页面无差别。
   ///
-  /// 下拉：flight 入口由 flight 自己接管（跟手倒放退场）；回退的普通入口
-  /// 包一层 [LiteDetailDismiss]（跟手下移退出）。两条路径都不再触发刷新。
+  /// 下拉：flight 入口由 flight 自己接管（跟手倒放退场）；捕获失败的回退
+  /// 入口保持普通详情（跟手下移退出）。两条路径都不再触发刷新。
   void _openFollowingSong(SirenSong initial, LiteFlightSource? flight) {
     if (kDebugMode) {
       LitePerfMonitor.event('open_song_follow', <String, Object?>{

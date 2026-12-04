@@ -6,6 +6,7 @@ import 'package:rhine_music_database/lite/app/lite_shell.dart';
 import 'package:rhine_music_database/lite/app/lite_theme.dart';
 import 'package:rhine_music_database/lite/navigation/lite_navigation.dart';
 import 'package:rhine_music_database/lite/widgets/lite_controls.dart';
+import 'package:rhine_music_database/lite/widgets/lite_detail_dismiss.dart';
 import 'package:rhine_music_database/lite/widgets/lite_detail_flight.dart';
 import 'package:rhine_music_database/lite/widgets/lite_frosted.dart';
 import 'package:rhine_music_database/lite/widgets/lite_media_row.dart';
@@ -291,6 +292,37 @@ void main() {
     expect(navigation.flightClosing, isFalse);
     // 摘层后壳层恢复普通形态。
     expect(find.text('RHINE LAB'), findsOneWidget);
+  });
+
+  testWidgets('slide detail back defers removal until the reverse finishes', (
+    tester,
+  ) async {
+    final navigation = LiteNavigation('archive');
+    addTearDown(navigation.dispose);
+    await tester.pumpWidget(_app(navigation));
+
+    navigation.openDetail(
+      LiteDetailSlide(
+        closeEpoch: navigation.slideCloseEpoch,
+        onClosed: navigation.finishSlideClose,
+        child: const SizedBox.expand(key: _content),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(navigation.detail, isNotNull);
+    expect(navigation.slideClosing, isFalse);
+    // 推入/推回期间播放条保持可见，让露出的底层界面完整。
+    expect(find.byKey(_bar), findsOneWidget);
+
+    navigation.back();
+    await tester.pump();
+    expect(navigation.detail, isNotNull);
+    expect(navigation.slideClosing, isTrue);
+    expect(find.byKey(_bar), findsOneWidget);
+
+    await tester.pumpAndSettle();
+    expect(navigation.detail, isNull);
+    expect(navigation.slideClosing, isFalse);
   });
 
   testWidgets('cover loading starts after a newly active page becomes idle', (

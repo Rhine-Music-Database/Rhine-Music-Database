@@ -1,6 +1,7 @@
-// [file] lite_detail_dismiss.dart - 区块索引: [dismiss]
+// [file] lite_detail_dismiss.dart - 区块索引: [dismiss] [slide]
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import '../app/lite_theme.dart';
@@ -27,6 +28,9 @@ class LiteDetailDismiss extends StatefulWidget {
     required this.child,
     this.paper = true,
     this.canStart,
+    this.openFromBottom = false,
+    this.closeEpoch,
+    this.onClosed,
     super.key,
   });
 
@@ -43,6 +47,18 @@ class LiteDetailDismiss extends StatefulWidget {
   /// （那时表面还在长/塌，整页跟着手指走会露馅）。
   final bool Function()? canStart;
 
+  /// [slide] 是否从底部推入。普通详情页只处理下拉；行入口的曲目详情用
+  /// [LiteDetailSlide] 打开它，首帧从屏幕下沿滑入。
+  final bool openFromBottom;
+
+  /// [slide] 返回请求信号：递增后从当前位移反向滑出，结束后回调
+  /// [onClosed]，由导航真正摘层。flight 不使用这条通道。
+  final ValueListenable<int>? closeEpoch;
+
+  /// [slide] 滑出屏幕后摘层。与 [onDismiss] 的区别是它只负责移除，不会
+  /// 再调用 `back()` 触发第二轮退场。
+  final VoidCallback? onClosed;
+
   @override
   State<LiteDetailDismiss> createState() => _LiteDetailDismissState();
 }
@@ -50,7 +66,7 @@ class LiteDetailDismiss extends StatefulWidget {
 class _LiteDetailDismissState extends State<LiteDetailDismiss>
     with SingleTickerProviderStateMixin {
   /// 当前下移量（px）。拖动时跟手，松手后由 [_settle] 接管。
-  final ValueNotifier<double> _offset = ValueNotifier<double>(0);
+  late final ValueNotifier<double> _offset;
 
   late final AnimationController _settle =
       AnimationController(
@@ -60,40 +76,116 @@ class _LiteDetailDismissState extends State<LiteDetailDismiss>
         _offset.value =
             _settleFrom +
             (_settleTarget - _settleFrom) *
-                Curves.easeOutCubic.transform(_settle.value);
+                _settleCurve.transform(_settle.value);
       });
 
   double _settleFrom = 0;
   double _settleTarget = 0;
+  Curve _settleCurve = Curves.easeOutCubic;
+  double _layoutHeight = 0;
 
   /// 已经在滑出（退出动画进行中）：不再响应新的拖动/结算，避免重入。
   bool _leaving = false;
+
+  /// 正在执行底部推入：期间不接受下拉，避免手势与入场争抢位移。
+  bool _opening = false;
+
+  bool _closedNotified = false;
 
   /// 松手判定阈值（占页面高度的比例）：拉过这个距离就当作用户要退出。
   /// 0.16 屏高在手机上约 110–130px，和原来下拉刷新的触发距离同量级。
   static const double _kDismissFraction = 0.16;
 
+  /// 行入口详情的推入/推回时长。推回与推入走同一条距离，只是方向相反。
+  static const Duration _kSlideDuration = Duration(milliseconds: 280);
+
+  @override
+  void initState() {
+    super.initState();
+    _offset = ValueNotifier<double>(widget.openFromBottom ? -1 : 0);
+    widget.closeEpoch?.addListener(_onCloseRequested);
+    if (widget.openFromBottom) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _leaving) return;
+        final double height = _height;
+        if (height <= 0) {
+          _offset.value = 0;
+          return;
+        }
+        _offset.value = height;
+        _opening = true;
+        _animateTo(0, _kSlideDuration, curve: Curves.easeOutCubic).whenComplete(
+          () {
+            if (mounted) _opening = false;
+          },
+        );
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(LiteDetailDismiss oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.closeEpoch != widget.closeEpoch) {
+      oldWidget.closeEpoch?.removeListener(_onCloseRequested);
+      widget.closeEpoch?.addListener(_onCloseRequested);
+    }
+  }
+
   @override
   void dispose() {
+    widget.closeEpoch?.removeListener(_onCloseRequested);
     _settle.dispose();
     _offset.dispose();
     super.dispose();
   }
 
   double get _height {
+    if (_layoutHeight > 0) return _layoutHeight;
     final Size? size = context.size;
     return size?.height ?? 0;
   }
 
-  TickerFuture _animateTo(double target, Duration duration) {
+  TickerFuture _animateTo(
+    double target,
+    Duration duration, {
+    Curve curve = Curves.easeOutCubic,
+  }) {
     _settleFrom = _offset.value;
     _settleTarget = target;
+    _settleCurve = curve;
     _settle.duration = duration;
     return _settle.forward(from: 0);
   }
 
+  void _onCloseRequested() {
+    if (_leaving) return;
+    final double height = _height;
+    if (height <= 0) {
+      _notifyClosed();
+      return;
+    }
+    _leaving = true;
+    _opening = false;
+    if (_settle.isAnimating) _settle.stop();
+    if (_offset.value < 0) _offset.value = height;
+    // easeInCubic 是入场 easeOutCubic 的时间镜像：同一时长、同一距离，
+    // 返回时看到的轨迹与推入正好相反。
+    _animateTo(
+      height,
+      _kSlideDuration,
+      curve: Curves.easeInCubic,
+    ).whenComplete(_notifyClosed);
+  }
+
+  void _notifyClosed() {
+    if (_closedNotified || !mounted) return;
+    _closedNotified = true;
+    widget.onClosed?.call();
+  }
+
   bool _onScroll(ScrollNotification notification) {
-    if (_leaving) return false;
+    if (_leaving || _opening) return false;
     if (widget.canStart?.call() == false) return false;
     switch (notification.metrics.axisDirection) {
       case AxisDirection.up || AxisDirection.down:
@@ -138,7 +230,12 @@ class _LiteDetailDismissState extends State<LiteDetailDismiss>
       // 过阈值：整页滑出屏幕，再摘层（摘层时它已经在屏幕外，无跳变）。
       _leaving = true;
       _animateTo(height, const Duration(milliseconds: 260)).whenComplete(() {
-        if (mounted) widget.onDismiss();
+        if (!mounted) return;
+        if (widget.onClosed != null) {
+          _notifyClosed();
+        } else {
+          widget.onDismiss();
+        }
       });
       return;
     }
@@ -151,23 +248,44 @@ class _LiteDetailDismissState extends State<LiteDetailDismiss>
     final LitePalette palette = LitePalette.of(context);
     return NotificationListener<ScrollNotification>(
       onNotification: _onScroll,
-      child: ValueListenableBuilder<double>(
-        valueListenable: _offset,
-        // 纸底与内容一起平移：滑下去露出的是底下的 tab 页，而不是
-        // 「内容在纸上飘」。flight 详情自己就是纸底（`paper: false`）。
-        child: widget.paper
-            ? DecoratedBox(
-                decoration: BoxDecoration(color: palette.paper),
-                child: widget.child,
-              )
-            : widget.child,
-        builder: (BuildContext context, double offset, Widget? child) {
-          return Transform.translate(
-            offset: Offset(0, offset),
-            child: child,
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          _layoutHeight = constraints.maxHeight;
+          return ValueListenableBuilder<double>(
+            valueListenable: _offset,
+            // 纸底与内容一起平移：滑下去露出的是底下的 tab 页，而不是
+            // 「内容在纸上飘」。flight 详情自己就是纸底（`paper: false`）。
+            child: widget.paper
+                ? DecoratedBox(
+                    decoration: BoxDecoration(color: palette.paper),
+                    child: widget.child,
+                  )
+                : widget.child,
+            builder: (BuildContext context, double offset, Widget? child) {
+              // -1 是首帧哨兵：此时还没量到自身高度，直接按视口高度藏在
+              // 屏幕下方，避免底部推入前闪一帧完整页面。
+              final double actual = offset < 0 ? constraints.maxHeight : offset;
+              return Transform.translate(
+                offset: Offset(0, actual),
+                child: child,
+              );
+            },
           );
         },
       ),
     );
   }
+}
+
+/// [slide] 非播放条入口的曲目详情：从屏幕底部推入，返回时沿同一路径推回。
+///
+/// 下拉仍复用 [LiteDetailDismiss] 的跟手逻辑；拖过阈值后直接回调
+/// [onClosed] 摘层，避免再走一次 `back()` 把已经滑出屏幕的页面推回来。
+class LiteDetailSlide extends LiteDetailDismiss {
+  const LiteDetailSlide({
+    required super.child,
+    required super.closeEpoch,
+    super.key,
+    required VoidCallback onClosed,
+  }) : super(onDismiss: onClosed, onClosed: onClosed, openFromBottom: true);
 }
