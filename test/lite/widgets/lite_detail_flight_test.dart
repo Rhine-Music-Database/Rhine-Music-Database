@@ -114,6 +114,22 @@ void main() {
       );
       expect(pageCoverFade.opacity, 0);
 
+      // [duplicate] 副本的可见度必须跟着表面渐实走：t=0 时副本与播放条上的
+      // 封面/标题完全重合，若首帧就满不透明，两份同样的字叠在一起（各自
+      // 图层、各自亚像素相位），抗锯齿边缘被画两遍 → 观感「共享元素变粗」。
+      // 首帧必须接近透明，让条子自己的那份是唯一一份。
+      double copyFade() => tester
+          .widget<Opacity>(
+            find
+                .ancestor(
+                  of: find.byType(LiteCover),
+                  matching: find.byType(Opacity),
+                )
+                .first,
+          )
+          .opacity;
+      expect(copyFade(), lessThan(0.15));
+
       // [transition] 点击首帧表面必须接近全透明：底下是磨砂模糊面 + 底栏，
       // 若首帧就盖上不透明色，观感是「点击瞬间模糊和底栏一刀切消失」。
       // 渐实走独立的 200ms 真实时间窗口（线性进度驱动，不随主曲线/总时长漂移）。
@@ -125,6 +141,9 @@ void main() {
       // 累计 ~100ms（全程的 1/10）：渐实恰好走到一半附近，仍在过渡中。
       await tester.pump(const Duration(milliseconds: 84));
       expect(surfaceFade(), inExclusiveRange(0.2, 0.9));
+      // 副本与表面同步渐实：过渡中两边都只画一半，不会出现「两份满不透明
+      // 的字叠在一起被画粗」。
+      expect(copyFade(), inExclusiveRange(0.2, 0.9));
 
       // 动画必须真的在推进（防「端点对、过程静止」回归）：中途封面副本
       // 已显著离开条子矩形（向上飞）且尺寸放大。采样点取全程中点——对称
@@ -133,8 +152,9 @@ void main() {
       final Rect coverMid = tester.getRect(find.byType(LiteCover));
       expect(coverMid.top, lessThan(_kCover.top - 100));
       expect(coverMid.width, greaterThan(50));
-      // 200ms 的渐实窗口早已走完：表面是完全实体的纸底。
+      // 200ms 的渐实窗口早已走完：表面是完全实体的纸底，副本也不再打折。
       expect(surfaceFade(), 1);
+      expect(copyFade(), 1);
 
       await tester.pumpAndSettle();
       expect(surfaceFade(), 1);
@@ -421,5 +441,21 @@ void main() {
       tester.getRect(find.byKey(keys.cover)),
       const Rect.fromLTWH(0, 0, 50, 50),
     );
+  });
+
+  // [duplicate] 真身只有在副本退场前的最后一瞬才接棒。提前接棒（旧实现从
+  // 82% 就开始淡入）会让同一条文本的两份副本在落点重叠 200ms 以上，抗锯齿
+  // 边缘被画两遍，观感就是「动画过程中字变粗」。
+  test('shared elements hand over only in the last few percent', () {
+    expect(liteFlightRevealOpacity(0), 0);
+    expect(liteFlightRevealOpacity(kLiteFlightHandoffFrom), 0);
+    // 副本已到站但还没撤场：真身必须继续藏着。
+    expect(liteFlightRevealOpacity(0.9), 0);
+    expect(liteFlightRevealOpacity(kLiteFlightRevealFrom - 0.001), 0);
+    expect(
+      liteFlightRevealOpacity((kLiteFlightRevealFrom + 1) / 2),
+      inExclusiveRange(0, 1),
+    );
+    expect(liteFlightRevealOpacity(1), 1);
   });
 }
