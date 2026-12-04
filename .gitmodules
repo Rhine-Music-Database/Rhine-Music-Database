@@ -93,3 +93,10 @@
 	pinned-commit = bcdcd1452cc1662ee57ff385fced21a2fb9c4ece
 	shallow = true
 	ignore = untracked
+[submodule "third_party/Flick"]
+	path = third_party/Flick
+	url = https://github.com/moss-apps/Flick.git
+	branch = main
+	pinned-commit = a6174cff4f7d773ac4343c8bf99f5f314d8510da
+	shallow = true
+	ignore = untracked
