@@ -231,11 +231,16 @@ class LiteAudioChannel(
             for (channel in 0 until effect.channelCount) {
                 val mbc = effect.getMbcByChannelIndex(channel)
                 mbc.setEnabled(compressor["enabled"] == true)
-                mbc.setThreshold(threshold.toFloat())
-                mbc.setRatio(ratio.toFloat())
-                mbc.setAttackTime(attack.toFloat())
-                mbc.setReleaseTime(release.toFloat())
-                mbc.setPostGain(makeup.toFloat())
+                for (bandIndex in 0 until mbc.bandCount) {
+                    val band = mbc.getBand(bandIndex)
+                    band.setEnabled(compressor["enabled"] == true)
+                    band.setThreshold(threshold.toFloat())
+                    band.setRatio(ratio.toFloat())
+                    band.setAttackTime(attack.toFloat())
+                    band.setReleaseTime(release.toFloat())
+                    band.setPostGain(makeup.toFloat())
+                    mbc.setBand(bandIndex, band)
+                }
                 effect.setMbcByChannelIndex(channel, mbc)
                 val lim = effect.getLimiterByChannelIndex(channel)
                 lim.setEnabled(limiter["enabled"] == true)
@@ -331,7 +336,7 @@ class LiteAudioChannel(
                 "vendorId" to Build.BRAND.hashCode(),
                 "productId" to device.id,
                 "sampleRates" to device.sampleRates.toList(),
-                "channels" to device.channelCounts.maxOrNull() ?: 2,
+                "channels" to (device.channelCounts.maxOrNull() ?: 2),
                 "volumeFraction" to null,
                 "active" to false,
             ) }
@@ -360,8 +365,6 @@ class LiteAudioChannel(
     companion object {
         private const val TAG = "LiteAudio"
         private const val CHANNEL = "rhine.music.database/lite_audio"
-        private const val AUDIO_ATTRIBUTES_BUILDER: AudioAttributes.Builder = AudioAttributes.Builder()
-
         private val AUDIO_ATTRIBUTES: AudioAttributes = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
