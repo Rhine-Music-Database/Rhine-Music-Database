@@ -76,16 +76,21 @@ class _Controller extends BasicController {
 BasicViewState _playing(SirenSong song) =>
     BasicViewState(playingTrack: song, playing: true, song: song);
 
-Widget _page(_Controller controller, SirenSong song, {required bool follow}) =>
-    MaterialApp(
-      home: Scaffold(
-        body: LiteSongPage(
-          controller: controller,
-          song: song,
-          followPlaying: follow,
-        ),
-      ),
-    );
+Widget _page(
+  _Controller controller,
+  SirenSong song, {
+  required bool follow,
+  VoidCallback? onOpenQueue,
+}) => MaterialApp(
+  home: Scaffold(
+    body: LiteSongPage(
+      controller: controller,
+      song: song,
+      followPlaying: follow,
+      onOpenQueue: onOpenQueue,
+    ),
+  ),
+);
 
 void main() {
   testWidgets('跟随模式（播放条进入）：切歌时详情整体换曲', (tester) async {
@@ -114,5 +119,88 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('曲目甲'), findsOneWidget);
     expect(find.text('曲目乙'), findsNothing);
+  });
+
+  testWidgets('播放详情使用双行歌词摘要并提供五项底部工具', (tester) async {
+    tester.view.physicalSize = const Size(400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final _Controller controller = _Controller();
+    addTearDown(controller.dispose);
+    int queueOpens = 0;
+    controller.update(
+      const BasicViewState(
+        playingTrack: _songA,
+        song: _songA,
+        playing: true,
+        lyricIndex: 0,
+        lyrics: <BasicLyricLine>[
+          BasicLyricLine(startMs: 0, text: '第一句'),
+          BasicLyricLine(startMs: 1000, text: '第二句'),
+        ],
+      ),
+    );
+    await tester.pumpWidget(
+      _page(controller, _songA, follow: true, onOpenQueue: () => queueOpens++),
+    );
+
+    expect(
+      find.byKey(const ValueKey<String>('lite-detail-orb')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('lite-lyric-primary')),
+      findsOneWidget,
+    );
+    expect(find.text('第一句'), findsOneWidget);
+    // 当前句没有翻译时，第二行显示下一句原文。
+    expect(
+      tester
+          .widget<Text>(
+            find.byKey(const ValueKey<String>('lite-lyric-secondary')),
+          )
+          .data,
+      '第二句',
+    );
+    expect(
+      find.byKey(const ValueKey<String>('lite-toolbar-placeholder-0')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('lite-toolbar-placeholder-1')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('lite-toolbar-placeholder-4')),
+      findsOneWidget,
+    );
+    expect(find.text('RHINE'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey<String>('lite-open-queue')));
+    expect(queueOpens, 1);
+  });
+
+  testWidgets('当前句有翻译时第二行优先显示翻译', (tester) async {
+    tester.view.physicalSize = const Size(400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final _Controller controller = _Controller();
+    addTearDown(controller.dispose);
+    controller.update(
+      const BasicViewState(
+        playingTrack: _songA,
+        song: _songA,
+        lyricIndex: 0,
+        lyrics: <BasicLyricLine>[
+          BasicLyricLine(startMs: 0, text: '原文', translation: '中文翻译'),
+        ],
+      ),
+    );
+    await tester.pumpWidget(_page(controller, _songA, follow: true));
+
+    expect(find.text('原文'), findsOneWidget);
+    expect(find.text('中文翻译'), findsOneWidget);
   });
 }

@@ -39,7 +39,6 @@ import '../pages/lite_player_page.dart';
 import '../pages/lite_plugins_page.dart';
 import '../pages/lite_search_page.dart';
 import '../pages/lite_settings_page.dart';
-import '../player/lite_mv_player.dart';
 import '../widgets/lite_controls.dart';
 import '../widgets/lite_detail_dismiss.dart';
 import '../widgets/lite_detail_flight.dart';
@@ -111,11 +110,6 @@ class _LiteAppState extends State<LiteApp> {
   int? _libraryEntryLane;
 
   ProviderDescriptor? get _descriptor => _service?.current;
-
-  bool get _mvSupported =>
-      _service?.currentSupported == true &&
-      _descriptor?.capability('mv', fallback: false) == true &&
-      (_descriptor?.operation('mv', fallback: false) == true);
 
   @override
   void initState() {
@@ -481,7 +475,7 @@ class _LiteAppState extends State<LiteApp> {
         child: LiteSongPage(
           controller: _controller,
           song: song,
-          onOpenMv: _mvSupported ? _openMv : null,
+          onOpenQueue: _openQueue,
         ),
       ),
     );
@@ -512,7 +506,7 @@ class _LiteAppState extends State<LiteApp> {
       song: initial,
       followPlaying: true,
       flightKeys: keys,
-      onOpenMv: _mvSupported ? _openMv : null,
+      onOpenQueue: _openQueue,
     );
     _navigation.openDetail(
       flight == null
@@ -539,27 +533,12 @@ class _LiteAppState extends State<LiteApp> {
     );
   }
 
-  void _openMv(SirenSong song) {
-    if (kDebugMode) {
-      LitePerfMonitor.event('open_mv', <String, Object?>{'id': song.id});
-    }
-    final MvController? mv = _mv;
-    if (mv == null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('MV 尚未接入：播放服务未就绪')));
-      return;
-    }
+  void _openQueue() {
     _navigation.openDetail(
       LitePullToRefresh(
-        name: 'mv:${song.id}',
-        onRefresh: () => mv.refresh(trackId: song.id, force: true),
-        child: LiteMvPage(
-          controller: _controller,
-          mv: mv,
-          state: _mvState,
-          song: song,
-          onClose: _navigation.back,
-        ),
+        name: 'queue',
+        onRefresh: () async => _controller.resyncPreferences(),
+        child: LiteQueuePage(controller: _controller),
       ),
     );
   }
@@ -858,13 +837,7 @@ class _LiteAppState extends State<LiteApp> {
         // 的全局矩形），播放条入口用它做展开式入场；null 回退普通打开。
         onTrack: (SirenSong song, LiteFlightSource? flight) =>
             _openFollowingSong(song, flight),
-        onQueue: () => _navigation.openDetail(
-          LitePullToRefresh(
-            name: 'queue',
-            onRefresh: () async => _controller.resyncPreferences(),
-            child: LiteQueuePage(controller: _controller),
-          ),
-        ),
+        onQueue: _openQueue,
       ),
       onBottomTabSelected: (LiteTab tab) {
         switch (tab) {

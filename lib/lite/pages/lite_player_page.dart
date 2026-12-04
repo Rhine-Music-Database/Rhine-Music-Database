@@ -23,7 +23,7 @@ class LiteSongPage extends StatelessWidget {
     required this.song,
     this.followPlaying = false,
     this.flightKeys,
-    this.onOpenMv,
+    this.onOpenQueue,
   });
 
   final BasicController controller;
@@ -41,8 +41,8 @@ class LiteSongPage extends StatelessWidget {
   /// 藏起来（[LiteFlightFade]），等飞行副本淡出时接棒。
   final LiteSongFlightKeys? flightKeys;
 
-  /// 打开关联 MV；回调携带**页面当前显示**的那首曲（跟随模式下是正在播的）。
-  final ValueChanged<SirenSong>? onOpenMv;
+  /// 播放详情底部的「播放队列」入口。
+  final VoidCallback? onOpenQueue;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -57,165 +57,285 @@ class LiteSongPage extends StatelessWidget {
           : this.song;
       final bool isCurrent = state.playingTrack?.id == song.id;
       final bool showLyrics = isCurrent && state.lyricsPreviewId.isEmpty;
+      final String subtitle = liteSongSubtitle(song.artist, song.album);
       final LitePalette palette = LitePalette.of(context);
-      return ListView(
-        key: PageStorageKey<String>('lite-song-${song.id}'),
-        physics: const AlwaysScrollableScrollPhysics(
-          parent: LiteScrollPhysics(),
-        ),
-        // [detail] 全屏详情无底部浮层，只留滚动收尾余量。
-        padding: const EdgeInsets.only(bottom: liteDetailBottomInset),
-        children: [
-          LitePageHeading(
-            title: '曲目详情',
-            index: 'TR',
-            caption: 'TRACK / PLAYBACK',
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 24, 20, 0),
-            child: Center(
-              // [flight] 共享元素一：封面（落点钥匙挂这里，交接前藏在副本下）。
-              child: LiteFlightFade(
-                child: LiteCover(
-                  key: flightKeys?.cover,
-                  cover: song.cover,
-                  artCache: controller.artCache,
-                  glyph: LiteGlyph.album,
-                  dimension: 210,
-                  // [cover] 详情页要原图：播放时已预热进缓存目录，命中就不再下载。
-                  source: LiteCoverSource.original,
-                ),
-              ),
+      return LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          // 参考图里的封面占页面主体的大部分，但窄屏或矮屏仍要为歌词、进度
+          // 和两组控制留足空间；尺寸同时受可用宽高约束。
+          final double coverSize = math.min(
+            560,
+            math.min(
+              math.max(120, constraints.maxWidth - 48),
+              math.max(140, constraints.maxHeight * .43),
             ),
-          ),
-          const SizedBox(height: 20),
-          // [flight] 共享元素二：标题。
-          LiteFlightFade(
-            child: Text(
-              key: flightKeys?.title,
-              song.title,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: palette.ink,
-                fontSize: 24,
-                fontWeight: FontWeight.w600,
-              ),
+          );
+          return CustomScrollView(
+            key: PageStorageKey<String>('lite-song-${song.id}'),
+            physics: const AlwaysScrollableScrollPhysics(
+              parent: LiteScrollPhysics(),
             ),
-          ),
-          if (song.artist.isNotEmpty || song.album.isNotEmpty)
-            // [flight] 共享元素三：艺术家-专辑。
-            LiteFlightFade(
-              child: Text(
-                key: flightKeys?.artist,
-                liteSongSubtitle(song.artist, song.album),
-                textAlign: TextAlign.center,
-                style: TextStyle(color: palette.muted, fontSize: 11),
+            slivers: <Widget>[
+              SliverFillRemaining(
+                hasScrollBody: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 12, 24, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                // [flight] 共享元素二：标题。
+                                LiteFlightFade(
+                                  child: Text(
+                                    key: flightKeys?.title,
+                                    song.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: palette.ink,
+                                      fontSize: 26,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                                if (subtitle.isNotEmpty) ...<Widget>[
+                                  const SizedBox(height: 7),
+                                  // [flight] 共享元素三：艺术家-专辑。
+                                  LiteFlightFade(
+                                    child: Text(
+                                      key: flightKeys?.artist,
+                                      subtitle,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: palette.muted,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 16),
+                          // 参考图右上角扩散波标志的占位：纯白圆点，不接手势。
+                          Container(
+                            key: const ValueKey<String>('lite-detail-orb'),
+                            width: 36,
+                            height: 36,
+                            decoration: const BoxDecoration(
+                              color: Colors.white,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ],
+                      ),
+                      SizedBox(
+                        height: (constraints.maxHeight * .035).clamp(
+                          18.0,
+                          32.0,
+                        ),
+                      ),
+                      Center(
+                        // [flight] 共享元素一：封面（落点钥匙挂这里）。
+                        child: LiteFlightFade(
+                          child: LiteCover(
+                            key: flightKeys?.cover,
+                            cover: song.cover,
+                            artCache: controller.artCache,
+                            glyph: LiteGlyph.album,
+                            dimension: coverSize,
+                            // [cover] 详情页要原图：播放时已预热进缓存目录，
+                            // 命中就不再下载。
+                            source: LiteCoverSource.original,
+                          ),
+                        ),
+                      ),
+                      SizedBox(
+                        height: (constraints.maxHeight * .024).clamp(
+                          16.0,
+                          28.0,
+                        ),
+                      ),
+                      _LyricSummary(
+                        controller: controller,
+                        state: state,
+                        available: showLyrics,
+                        palette: palette,
+                      ),
+                      const Spacer(),
+                      if (isCurrent) ...[
+                        _SeekControl(controller: controller, state: state),
+                        const SizedBox(height: 8),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: <Widget>[
+                            _RoundAction(
+                              glyph: LiteGlyph.previous,
+                              onTap: controller.previous,
+                            ),
+                            const SizedBox(width: 24),
+                            _RoundAction(
+                              glyph: state.playing
+                                  ? LiteGlyph.pause
+                                  : LiteGlyph.play,
+                              primary: true,
+                              onTap: state.buffering
+                                  ? null
+                                  : controller.togglePlay,
+                            ),
+                            const SizedBox(width: 24),
+                            _RoundAction(
+                              glyph: LiteGlyph.next,
+                              onTap: controller.next,
+                            ),
+                          ],
+                        ),
+                      ] else ...<Widget>[
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: <Widget>[
+                            const _RoundAction(
+                              glyph: LiteGlyph.previous,
+                              onTap: null,
+                            ),
+                            const SizedBox(width: 24),
+                            _RoundAction(
+                              glyph: LiteGlyph.play,
+                              primary: true,
+                              onTap: () => controller.openSong(song),
+                            ),
+                            const SizedBox(width: 24),
+                            const _RoundAction(
+                              glyph: LiteGlyph.next,
+                              onTap: null,
+                            ),
+                          ],
+                        ),
+                      ],
+                      if (isCurrent && state.playbackError.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: Text(
+                            state.playbackError,
+                            textAlign: TextAlign.center,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: palette.muted,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ),
+                      SizedBox(
+                        height: (constraints.maxHeight * .018).clamp(
+                          12.0,
+                          22.0,
+                        ),
+                      ),
+                      _PlayerToolbar(onOpenQueue: onOpenQueue),
+                    ],
+                  ),
+                ),
               ),
-            ),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (isCurrent)
-                _RoundAction(
-                  glyph: LiteGlyph.previous,
-                  onTap: controller.previous,
-                ),
-              _RoundAction(
-                glyph: isCurrent && state.playing
-                    ? LiteGlyph.pause
-                    : LiteGlyph.play,
-                primary: true,
-                onTap: isCurrent
-                    ? (state.buffering ? null : controller.togglePlay)
-                    : () => controller.openSong(song),
-              ),
-              if (isCurrent)
-                _RoundAction(glyph: LiteGlyph.next, onTap: controller.next),
-              if (controller.collectionsWritable ||
-                  controller.remoteSearchActive)
-                _RoundAction(
-                  glyph: LiteGlyph.plus,
-                  onTap: () async {
-                    final String status = await controller.toggleLiked(song.id);
-                    if (context.mounted && status.isNotEmpty) {
-                      ScaffoldMessenger.of(context)
-                          .showSnackBar(SnackBar(content: Text(status)));
-                    }
-                  },
-                ),
-              if (onOpenMv != null)
-                _RoundAction(
-                  glyph: LiteGlyph.play,
-                  onTap: () => onOpenMv!(song),
-                ),
             ],
-          ),
-          if (onOpenMv != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 4, 20, 0),
-              child: LiteTerminalButton(
-                label: '关联 MV',
-                icon: LiteGlyph.play,
-                onPressed: () => onOpenMv!(song),
-              ),
-            ),
-          if (isCurrent) _SeekControl(controller: controller, state: state),
-          if (isCurrent && state.playbackError.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Text(
-                state.playbackError,
-                style: TextStyle(color: palette.muted),
-              ),
-            ),
-          if (showLyrics && state.lyrics.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            const LiteSectionHeading(
-              index: 'LY',
-              title: '歌词',
-              caption: 'LYRICS',
-            ),
-            // [perf] 高亮行只听窄通道（lyricLineIndex）：活动行切换时只重建
-            // 这一段歌词列，不再随播放 tick 重建整个详情页。
-            ValueListenableBuilder<int>(
-              valueListenable: controller.lyricLineIndex,
-              builder: (context, activeLine, _) => Column(
-                children: [
-                  for (final (int index, BasicLyricLine line)
-                      in state.lyrics.indexed)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 20,
-                        vertical: 5,
-                      ),
-                      child: Text(
-                        line.translation.isEmpty
-                            ? line.text
-                            : '${line.text}\n${line.translation}',
-                        style: index == activeLine
-                            ? TextStyle(
-                                color: LitePalette.amber,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                              )
-                            : TextStyle(color: palette.ink, fontSize: 12),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ] else if (showLyrics && state.lyricMessage.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              child: Text(
-                state.lyricMessage,
-                style: TextStyle(color: palette.muted),
-              ),
-            ),
-        ],
+          );
+        },
       );
     },
   );
+}
+
+/// 参考图封面下方的双行歌词摘要。
+///
+/// 第一行是当前句；第二行优先取该句翻译，没有翻译时取下一句原文。
+/// 活动行只订阅 `lyricLineIndex` 窄通道，播放进度 tick 不会重建整页。
+class _LyricSummary extends StatelessWidget {
+  const _LyricSummary({
+    required this.controller,
+    required this.state,
+    required this.available,
+    required this.palette,
+  });
+
+  final BasicController controller;
+  final BasicViewState state;
+  final bool available;
+  final LitePalette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!available) {
+      return const Text(
+        '',
+        key: ValueKey<String>('lite-lyric-message'),
+      );
+    }
+    if (state.lyrics.isEmpty) {
+      return Text(
+        state.lyricMessage.isEmpty ? '暂无歌词' : state.lyricMessage,
+        key: const ValueKey<String>('lite-lyric-message'),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(color: palette.muted, fontSize: 13),
+      );
+    }
+    return ValueListenableBuilder<int>(
+      valueListenable: controller.lyricLineIndex,
+      builder: (BuildContext context, int activeLine, _) {
+        final List<BasicLyricLine> lines = state.lyrics;
+        final int resolved = activeLine >= 0 && activeLine < lines.length
+            ? activeLine
+            : (state.lyricIndex >= 0 && state.lyricIndex < lines.length
+                  ? state.lyricIndex
+                  : 0);
+        final BasicLyricLine current = lines[resolved];
+        final BasicLyricLine? next = resolved + 1 < lines.length
+            ? lines[resolved + 1]
+            : null;
+        final String translation = current.translation.trim().isNotEmpty
+            ? current.translation
+            : (next?.text ?? '');
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(
+              current.text,
+              key: const ValueKey<String>('lite-lyric-primary'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: palette.ink,
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+                height: 1.25,
+              ),
+            ),
+            if (translation.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 7),
+              Text(
+                translation,
+                key: const ValueKey<String>('lite-lyric-secondary'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: palette.muted,
+                  fontSize: 13,
+                  height: 1.25,
+                ),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
 }
 
 class _SeekControl extends StatefulWidget {
@@ -258,28 +378,47 @@ class _SeekControlState extends State<_SeekControl> {
                 activeTrackColor: LitePalette.amber,
                 inactiveTrackColor: LitePalette.of(context).line,
                 thumbColor: LitePalette.of(context).ink,
+                trackHeight: 2,
+                trackShape: const RectangularSliderTrackShape(),
+                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 3),
                 overlayShape: SliderComponentShape.noOverlay,
+                tickMarkShape: SliderTickMarkShape.noTickMark,
               ),
-              child: Slider(
-                value: canSeek ? _drag ?? fraction : 0,
-                onChanged: canSeek
-                    ? (value) => setState(() => _drag = value)
-                    : null,
-                onChangeEnd: canSeek
-                    ? (value) {
-                        setState(() => _drag = null);
-                        widget.controller.seekToFraction(value);
-                      }
-                    : null,
-                semanticFormatterCallback: (value) =>
-                    _timeLabel(value * durationMs),
+              child: SizedBox(
+                height: 28,
+                child: Slider(
+                  value: canSeek ? _drag ?? fraction : 0,
+                  onChanged: canSeek
+                      ? (value) => setState(() => _drag = value)
+                      : null,
+                  onChangeEnd: canSeek
+                      ? (value) {
+                          setState(() => _drag = null);
+                          widget.controller.seekToFraction(value);
+                        }
+                      : null,
+                  semanticFormatterCallback: (value) =>
+                      _timeLabel(value * durationMs),
+                ),
               ),
             ),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(_timeLabel(positionMs)),
-                Text(_timeLabel(durationMs)),
+                Text(
+                  _timeLabel(positionMs),
+                  style: TextStyle(
+                    color: LitePalette.of(context).muted,
+                    fontSize: 11,
+                  ),
+                ),
+                Text(
+                  _timeLabel(durationMs),
+                  style: TextStyle(
+                    color: LitePalette.of(context).muted,
+                    fontSize: 11,
+                  ),
+                ),
               ],
             ),
           ],
@@ -495,28 +634,27 @@ class _LiteQueuePageState extends State<LiteQueuePage> {
       return;
     }
     _autoScrollSpeed = speed;
-    _autoScrollTimer ??= Timer.periodic(
-      const Duration(milliseconds: 16),
-      (_) {
-        final double max = _scroll.position.maxScrollExtent;
-        final double target = (_scroll.offset + _autoScrollSpeed * 0.016)
-            .clamp(0.0, math.max(0.0, max));
-        if (target != _scroll.offset) {
-          _scroll.jumpTo(target);
-          final Offset? pointer = _dragPointer;
-          if (pointer != null) {
-            // 滚动改变行与副本的相对位置：重算让位落点。
-            final int index = _rowIndexAt(pointer);
-            if (index != _gapIndex && mounted) {
-              setState(() => _gapIndex = index);
-            }
+    _autoScrollTimer ??= Timer.periodic(const Duration(milliseconds: 16), (_) {
+      final double max = _scroll.position.maxScrollExtent;
+      final double target = (_scroll.offset + _autoScrollSpeed * 0.016).clamp(
+        0.0,
+        math.max(0.0, max),
+      );
+      if (target != _scroll.offset) {
+        _scroll.jumpTo(target);
+        final Offset? pointer = _dragPointer;
+        if (pointer != null) {
+          // 滚动改变行与副本的相对位置：重算让位落点。
+          final int index = _rowIndexAt(pointer);
+          if (index != _gapIndex && mounted) {
+            setState(() => _gapIndex = index);
           }
-        } else {
-          _autoScrollTimer?.cancel();
-          _autoScrollTimer = null;
         }
-      },
-    );
+      } else {
+        _autoScrollTimer?.cancel();
+        _autoScrollTimer = null;
+      }
+    });
   }
 
   /// 让位位移：落点在下方时，被拖行与落点之间的行上移一格；反之同理。
@@ -588,12 +726,13 @@ class _LiteQueuePageState extends State<LiteQueuePage> {
       // [reorder] 锚定与判定同源：SDK 以「指针按下点」调用本策略计算副本
       // 的 dragStartPoint，这里顺手记录同一值供 [_rowIndexAt] 使用——判定
       // 行框与跟手副本永远同锚（不依赖 update 事件的批次语义）。
-      dragAnchorStrategy: (Draggable<Object> draggable, BuildContext ctx, Offset position) {
-        final RenderBox box = ctx.findRenderObject()! as RenderBox;
-        final Offset anchor = box.globalToLocal(position);
-        _dragAnchor = anchor;
-        return anchor;
-      },
+      dragAnchorStrategy:
+          (Draggable<Object> draggable, BuildContext ctx, Offset position) {
+            final RenderBox box = ctx.findRenderObject()! as RenderBox;
+            final Offset anchor = box.globalToLocal(position);
+            _dragAnchor = anchor;
+            return anchor;
+          },
       onDragStarted: () => _beginDrag(index, track),
       onDragUpdate: _dragUpdate,
       onDragEnd: (DraggableDetails details) => _finishDrag(details.offset),
@@ -690,15 +829,10 @@ class _LiteQueuePageState extends State<LiteQueuePage> {
                       final Widget row = LiteMediaRow(
                         key: ValueKey<String>('queue-row-${track.id}'),
                         title: track.title,
-                        subtitle: liteSongSubtitle(
-                          track.artist,
-                          track.album,
-                        ),
+                        subtitle: liteSongSubtitle(track.artist, track.album),
                         cover: track.cover,
                         artCache: controller.artCache,
-                        glyph: isCurrent
-                            ? LiteGlyph.play
-                            : LiteGlyph.music,
+                        glyph: isCurrent ? LiteGlyph.play : LiteGlyph.music,
                         // [queue] 封面左侧加 9px 间距（高亮行凸起底色不贴边）。
                         leadingInset: 9,
                         // [queue] 正在播放的曲目高亮（整行底色 + 标题强调）。
@@ -711,9 +845,7 @@ class _LiteQueuePageState extends State<LiteQueuePage> {
                           child: Padding(
                             padding: const EdgeInsets.all(9),
                             child: LiteIcon(
-                              isCurrent
-                                  ? LiteGlyph.play
-                                  : LiteGlyph.close,
+                              isCurrent ? LiteGlyph.play : LiteGlyph.close,
                               size: 17,
                               color: LitePalette.of(context).muted,
                             ),
@@ -784,4 +916,94 @@ class _RoundAction extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 播放详情最底部五项工具入口。除播放队列外全部是参考图要求的白色圆点
+/// 占位；第三项下方显示 RHINE，暂时替代截图里的 RG 数值。
+class _PlayerToolbar extends StatelessWidget {
+  const _PlayerToolbar({required this.onOpenQueue});
+
+  final VoidCallback? onOpenQueue;
+
+  @override
+  Widget build(BuildContext context) {
+    final LitePalette palette = LitePalette.of(context);
+    return Container(
+      height: 72,
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: palette.line, width: .7)),
+      ),
+      child: Row(
+        children: <Widget>[
+          const Expanded(child: _ToolbarPlaceholder(seed: 0)),
+          const Expanded(child: _ToolbarPlaceholder(seed: 1)),
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: const <Widget>[
+                _ToolbarDot(),
+                SizedBox(height: 7),
+                Text(
+                  'RHINE',
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: LitePalette.amber,
+                    letterSpacing: .8,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Semantics(
+              button: true,
+              label: '打开播放队列',
+              child: InkWell(
+                key: const ValueKey<String>('lite-open-queue'),
+                onTap: onOpenQueue,
+                child: Center(
+                  child: LiteIcon(
+                    LiteGlyph.queue,
+                    size: 20,
+                    color: onOpenQueue == null ? palette.muted : palette.ink,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const Expanded(child: _ToolbarPlaceholder(seed: 4)),
+        ],
+      ),
+    );
+  }
+}
+
+class _ToolbarPlaceholder extends StatelessWidget {
+  const _ToolbarPlaceholder({required this.seed});
+
+  final int seed;
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: SizedBox(
+      key: ValueKey<String>('lite-toolbar-placeholder-$seed'),
+      width: 28,
+      height: 28,
+      child: const Center(child: _ToolbarDot()),
+    ),
+  );
+}
+
+class _ToolbarDot extends StatelessWidget {
+  const _ToolbarDot();
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 9,
+    height: 9,
+    decoration: const BoxDecoration(
+      color: Colors.white,
+      shape: BoxShape.circle,
+    ),
+  );
 }

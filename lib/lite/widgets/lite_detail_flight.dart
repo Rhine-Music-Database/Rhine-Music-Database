@@ -304,9 +304,9 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
 
   /// 飞行前标题/艺术家副本的字号（条子样式）→ 落点字号（页面样式）。
   static const double _kTitleFrom = 13;
-  static const double _kTitleTo = 24;
+  static const double _kTitleTo = 26;
   static const double _kArtistFrom = 9;
-  static const double _kArtistTo = 11;
+  static const double _kArtistTo = 12;
 
   late final AnimationController _controller =
       AnimationController(vsync: this, duration: _kDuration)
@@ -493,143 +493,147 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
       // 的 [occlude] 说明）。
       valueListenable: _frame,
       child: page,
-      builder: (
-        BuildContext context,
-        ({double raw, double t}) progress,
-        Widget? pageChild,
-      ) {
-        final double raw = progress.raw;
-        final double t = progress.t;
-        final _FlightRects? rects = _rects;
-        if (rects == null) {
-          // [flight] 矩形实测前不画动画层：只把页面挂在透明层里等测量
-          // （落点钥匙要靠真实布局）。首帧仅此一帧，下一帧动画即起步；
-          // 解析近似在缩放视口/任意祖先变换下都可能错位，宁缺一帧。
-          // 不用 Positioned.fill：壳层 Stack 与测试容器都是 expand 约束，
-          // 普通子节点即铺满，也不要求本组件必须待在 Stack 里。
-          return Opacity(opacity: 0, child: pageChild!);
-        }
-          // 表面窗口内线性映射，主曲线已经提供缓入缓出，这里不再叠加缓动。
-          final double surfaceT = (t / _kSurfaceUntil).clamp(0.0, 1.0);
-          final Rect surface = Rect.lerp(
-            rects.panel,
-            Offset.zero & rects.layer,
-            surfaceT,
-          )!;
-          // 表面渐实进度（真实时间窗口，见 [_kSurfaceFadeIn]）：同一帧里
-          // 既决定表面不透明度、也决定共享元素副本的可见度。
-          final double surfaceFade = (raw / _kSurfaceFadeFraction).clamp(
-            0.0,
-            1.0,
-          );
-          final double pageT = ((t - _kPageFrom) / (_kPageUntil - _kPageFrom))
-              .clamp(0.0, 1.0);
-          final double flyT = ((t - _kFlyFrom) / (_kFlyUntil - _kFlyFrom))
-              .clamp(0.0, 1.0);
-          final double reveal = liteFlightRevealOpacity(t);
-          // [occlude] 副本的可见度必须跟着表面的渐实走，不能从第一帧就
-          // 满不透明：t=0 时副本矩形正好压在播放条的封面/标题/副标题上，
-          // 而播放条本身还在下面正常绘制——两份同样的字（各自的图层、各自
-          // 的亚像素相位）叠在一起，描边像素被画两遍，观感就是「共享元素
-          // 变粗了」。跟着表面渐实走以后，开头只有条子自己的字，200ms 后
-          // 表面已完全不透明、条子被遮住，副本才独当一面，全程同一时刻
-          // 只有一份清晰的字。退场倒放时同一条 opacity 反向，也严丝合缝。
-          final double copyOpacity = (1 - reveal) * surfaceFade;
-          return Stack(
-            fit: StackFit.expand,
-            children: <Widget>[
-              // 1) 不透明表面：条子实体向上扩大，盖满后即详情页纸底。
-              //    顶边线跟随表面顶端移动——表面与列表同为 paper 系底色，
-              //    没有这条边界线，「扩大」的动势在列表上几乎不可见；长满
-              //    即随边界一起消失（使命完成）。
-              //    [transition] 实体同时从透明渐实：点击首帧若直接盖上不透明
-              //    色，底下的磨砂模糊与底栏会「一刀切」地消失（用户反馈的
-              //    突变）。渐实走独立的**真实时间**窗口（[_kSurfaceFadeIn]
-              //    200ms，读线性进度 [_rawT]），不被主曲线或总时长改变——
-              //    调动画曲线不应该顺带改掉这块过渡的手感。
-              Positioned.fromRect(
-                rect: surface,
-                child: Opacity(
-                  key: const ValueKey<String>('flight-surface'),
-                  opacity: surfaceFade,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: Color.lerp(frost, palette.paper, surfaceT)!,
-                      border: surfaceT < 1
-                          ? Border(
-                              top: BorderSide(
-                                color: palette.line.withValues(
-                                  alpha: .9 * (1 - surfaceT),
+      builder:
+          (
+            BuildContext context,
+            ({double raw, double t}) progress,
+            Widget? pageChild,
+          ) {
+            final double raw = progress.raw;
+            final double t = progress.t;
+            final _FlightRects? rects = _rects;
+            if (rects == null) {
+              // [flight] 矩形实测前不画动画层：只把页面挂在透明层里等测量
+              // （落点钥匙要靠真实布局）。首帧仅此一帧，下一帧动画即起步；
+              // 解析近似在缩放视口/任意祖先变换下都可能错位，宁缺一帧。
+              // 不用 Positioned.fill：壳层 Stack 与测试容器都是 expand 约束，
+              // 普通子节点即铺满，也不要求本组件必须待在 Stack 里。
+              return Opacity(opacity: 0, child: pageChild!);
+            }
+            // 表面窗口内线性映射，主曲线已经提供缓入缓出，这里不再叠加缓动。
+            final double surfaceT = (t / _kSurfaceUntil).clamp(0.0, 1.0);
+            final Rect surface = Rect.lerp(
+              rects.panel,
+              Offset.zero & rects.layer,
+              surfaceT,
+            )!;
+            // 表面渐实进度（真实时间窗口，见 [_kSurfaceFadeIn]）：同一帧里
+            // 既决定表面不透明度、也决定共享元素副本的可见度。
+            final double surfaceFade = (raw / _kSurfaceFadeFraction).clamp(
+              0.0,
+              1.0,
+            );
+            final double pageT = ((t - _kPageFrom) / (_kPageUntil - _kPageFrom))
+                .clamp(0.0, 1.0);
+            final double flyT = ((t - _kFlyFrom) / (_kFlyUntil - _kFlyFrom))
+                .clamp(0.0, 1.0);
+            final double reveal = liteFlightRevealOpacity(t);
+            // [occlude] 副本的可见度必须跟着表面的渐实走，不能从第一帧就
+            // 满不透明：t=0 时副本矩形正好压在播放条的封面/标题/副标题上，
+            // 而播放条本身还在下面正常绘制——两份同样的字（各自的图层、各自
+            // 的亚像素相位）叠在一起，描边像素被画两遍，观感就是「共享元素
+            // 变粗了」。跟着表面渐实走以后，开头只有条子自己的字，200ms 后
+            // 表面已完全不透明、条子被遮住，副本才独当一面，全程同一时刻
+            // 只有一份清晰的字。退场倒放时同一条 opacity 反向，也严丝合缝。
+            final double copyOpacity = (1 - reveal) * surfaceFade;
+            return Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                // 1) 不透明表面：条子实体向上扩大，盖满后即详情页纸底。
+                //    顶边线跟随表面顶端移动——表面与列表同为 paper 系底色，
+                //    没有这条边界线，「扩大」的动势在列表上几乎不可见；长满
+                //    即随边界一起消失（使命完成）。
+                //    [transition] 实体同时从透明渐实：点击首帧若直接盖上不透明
+                //    色，底下的磨砂模糊与底栏会「一刀切」地消失（用户反馈的
+                //    突变）。渐实走独立的**真实时间**窗口（[_kSurfaceFadeIn]
+                //    200ms，读线性进度 [_rawT]），不被主曲线或总时长改变——
+                //    调动画曲线不应该顺带改掉这块过渡的手感。
+                Positioned.fromRect(
+                  rect: surface,
+                  child: Opacity(
+                    key: const ValueKey<String>('flight-surface'),
+                    opacity: surfaceFade,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Color.lerp(frost, palette.paper, surfaceT)!,
+                        border: surfaceT < 1
+                            ? Border(
+                                top: BorderSide(
+                                  color: palette.line.withValues(
+                                    alpha: .9 * (1 - surfaceT),
+                                  ),
+                                  width: 1.2,
                                 ),
-                                width: 1.2,
-                              ),
-                            )
-                          : null,
+                              )
+                            : null,
+                      ),
                     ),
                   ),
                 ),
-              ),
-              // 2) 详情页整页淡入（表面长满后才上来；共享元素真身在交接
-              //    窗口前仍是藏着的，见 LiteFlightFade）。RepaintBoundary
-              //    把页面缓存成独立图层：淡入/淡出期间每帧只改图层透明
-              //    度，页面子树不再逐帧重录（debug 下整页逐帧重录是卡顿
-              //    主因之一）。
-              Positioned.fill(
-                child: Opacity(
-                  opacity: pageT,
-                  child: RepaintBoundary(child: pageChild!),
+                // 2) 详情页整页淡入（表面长满后才上来；共享元素真身在交接
+                //    窗口前仍是藏着的，见 LiteFlightFade）。RepaintBoundary
+                //    把页面缓存成独立图层：淡入/淡出期间每帧只改图层透明
+                //    度，页面子树不再逐帧重录（debug 下整页逐帧重录是卡顿
+                //    主因之一）。
+                Positioned.fill(
+                  child: Opacity(
+                    opacity: pageT,
+                    child: RepaintBoundary(child: pageChild!),
+                  ),
                 ),
-              ),
-              // 3) 共享元素飞行副本：入场飞行与退场倒放都在场（退场时从
-              //    页面落点原路飞回条子矩形，与真身反向交接）。
-              //    可见度 = 表面渐实 ×（1 − 接棒）：任何时刻都只有**一份**字
-              //    是满不透明的——开头是条子那份，中段是副本，落定那一帧
-              //    才硬切回页面真身；落定后这个乘积正好是 0，副本自己就是
-              //    隐形的。
-              //
-              //    [keep] 落定后**不撤场**（以前是 `if (_closing || t < 1)`）：
-              //    撤了再挂就换了一套 element，副本里的封面要重新解析路径、
-              //    重新解码，`_reveal` 也从 0 重来——按返回键的那一瞬，落点
-              //    上那张清晰封面会先退成垫图（38px 放大）再慢慢变清，就是
-              //    用户报的「触发返回时闪一下」。常驻（隐形）后返回动画直接
-              //    用现成的那一帧反向飞回去。
-              _CoverCopy(
-                source: widget.source,
-                rect: Rect.lerp(rects.cover, rects.coverTo, flyT)!,
-                opacity: copyOpacity,
-              ),
-              _TextCopy(
-                text: widget.source.song.title,
-                from: rects.title,
-                to: rects.titleTo,
-                progress: flyT,
-                fromSize: _kTitleFrom,
-                toSize: _kTitleTo,
-                color: palette.ink,
-                weight: FontWeight.w600,
-                opacity: copyOpacity,
-              ),
-              _TextCopy(
-                // 副本文本与页面真身一致（artist - album 全式）——交接窗里
-                // 副本淡出真身淡入时文本无跳变；出发帧与条子上的短文本
-                // 差异可接受（小字号且被表面覆盖瞬间）。
-                text: liteSongSubtitle(
-                  widget.source.song.artist,
-                  widget.source.song.album,
+                // 3) 共享元素飞行副本：入场飞行与退场倒放都在场（退场时从
+                //    页面落点原路飞回条子矩形，与真身反向交接）。
+                //    可见度 = 表面渐实 ×（1 − 接棒）：任何时刻都只有**一份**字
+                //    是满不透明的——开头是条子那份，中段是副本，落定那一帧
+                //    才硬切回页面真身；落定后这个乘积正好是 0，副本自己就是
+                //    隐形的。
+                //
+                //    [keep] 落定后**不撤场**（以前是 `if (_closing || t < 1)`）：
+                //    撤了再挂就换了一套 element，副本里的封面要重新解析路径、
+                //    重新解码，`_reveal` 也从 0 重来——按返回键的那一瞬，落点
+                //    上那张清晰封面会先退成垫图（38px 放大）再慢慢变清，就是
+                //    用户报的「触发返回时闪一下」。常驻（隐形）后返回动画直接
+                //    用现成的那一帧反向飞回去。
+                _CoverCopy(
+                  source: widget.source,
+                  rect: Rect.lerp(rects.cover, rects.coverTo, flyT)!,
+                  dimension: rects.coverTo.shortestSide
+                      .clamp(64.0, 560.0)
+                      .toDouble(),
+                  opacity: copyOpacity,
                 ),
-                from: rects.artist,
-                to: rects.artistTo,
-                progress: flyT,
-                fromSize: _kArtistFrom,
-                toSize: _kArtistTo,
-                color: palette.muted,
-                weight: FontWeight.w400,
-                opacity: copyOpacity,
-              ),
-            ],
-          );
-        },
-      );
+                _TextCopy(
+                  text: widget.source.song.title,
+                  from: rects.title,
+                  to: rects.titleTo,
+                  progress: flyT,
+                  fromSize: _kTitleFrom,
+                  toSize: _kTitleTo,
+                  color: palette.ink,
+                  weight: FontWeight.w600,
+                  opacity: copyOpacity,
+                ),
+                _TextCopy(
+                  // 副本文本与页面真身一致（artist - album 全式）——交接窗里
+                  // 副本淡出真身淡入时文本无跳变；出发帧与条子上的短文本
+                  // 差异可接受（小字号且被表面覆盖瞬间）。
+                  text: liteSongSubtitle(
+                    widget.source.song.artist,
+                    widget.source.song.album,
+                  ),
+                  from: rects.artist,
+                  to: rects.artistTo,
+                  progress: flyT,
+                  fromSize: _kArtistFrom,
+                  toSize: _kArtistTo,
+                  color: palette.muted,
+                  weight: FontWeight.w400,
+                  opacity: copyOpacity,
+                ),
+              ],
+            );
+          },
+    );
     return LiteFlightScope(
       flight: _flightT,
       // [dismiss] 下拉 = 「整页跟着手指往下退出」，与普通详情页
@@ -662,20 +666,19 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
 /// isolate 的异步往返，高分辨率版本解码也要一两帧——这段时间没有垫图就是
 /// 「占位块闪现」（用户报的「开始/结束时封面重新加载闪一下」）。垫图用
 /// 条子**同一条路径 + 同一个小 cacheWidth**，图像缓存里那一帧还在，首帧
-/// 同步出图；高分辨率版本出帧后淡入替换，分辨率照旧升到 210。
+/// 同步出图；高分辨率版本出帧后淡入替换，分辨率升到页面实测落点尺寸。
 class _CoverCopy extends StatelessWidget {
   const _CoverCopy({
     required this.source,
     required this.rect,
+    required this.dimension,
     required this.opacity,
   });
 
   final LiteFlightSource source;
   final Rect rect;
+  final double dimension;
   final double opacity;
-
-  /// 副本内容的固定解码尺寸（页面封面 dimension 210 同值）。
-  static const double _kHomeSize = 210;
 
   /// 垫图：条子封面已经解码好的那一帧（同一个键 → 同步命中）。
   Widget? _seed(BuildContext context) {
@@ -687,10 +690,8 @@ class _CoverCopy extends StatelessWidget {
       gaplessPlayback: true,
       // cacheWidth 必须与播放条的 LiteCover 逐字一致（同 dimension、同 dpr）
       // 才算同一个 ImageProvider 键，才能同步命中已经解码好的那一帧。
-      cacheWidth:
-          (kLiteBarCoverSize *
-                  MediaQuery.devicePixelRatioOf(context))
-              .ceil(),
+      cacheWidth: (kLiteBarCoverSize * MediaQuery.devicePixelRatioOf(context))
+          .ceil(),
       filterQuality: FilterQuality.low,
       // 文件可能刚好被清理：垫图失败就算了，落到占位块。
       errorBuilder: (BuildContext context, Object error, StackTrace? stack) =>
@@ -708,13 +709,13 @@ class _CoverCopy extends StatelessWidget {
           child: FittedBox(
             fit: BoxFit.fill,
             child: SizedBox(
-              width: _kHomeSize,
-              height: _kHomeSize,
+              width: dimension,
+              height: dimension,
               child: LiteCover(
                 cover: source.song.cover,
                 artCache: source.artCache,
                 glyph: LiteGlyph.music,
-                dimension: _kHomeSize,
+                dimension: dimension,
                 // [match] 与页面真身取**同一个图档**（原图，取不到回落到
                 // 缩略图）：同一个 ImageProvider 键 → 共用一次解码，且交接
                 // 那一瞬两张图逐像素相同——否则「缩略图 → 原图」的锐度差
@@ -731,7 +732,7 @@ class _CoverCopy extends StatelessWidget {
 }
 
 /// 文本副本：条子样式（小字号左对齐）随矩形放大并过渡到页面样式
-/// （大字号居中），交接窗口里淡出。
+/// （大字号左对齐），交接窗口里淡出。
 class _TextCopy extends StatelessWidget {
   const _TextCopy({
     required this.text,
@@ -768,7 +769,7 @@ class _TextCopy extends StatelessWidget {
           child: Align(
             alignment: Alignment.lerp(
               Alignment.centerLeft,
-              Alignment.topCenter,
+              Alignment.centerLeft,
               progress,
             )!,
             child: Text(
