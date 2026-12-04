@@ -180,14 +180,70 @@ void main() {
     });
 
     test('legacy partial JSON falls back to safe defaults', () {
-      final LiteAudioConfig parsed = LiteAudioConfig.fromJson(
-        <String, Object?>{'engine': 'lowLatency'},
-      );
+      final LiteAudioConfig parsed = LiteAudioConfig.fromJson(<String, Object?>{
+        'engine': 'lowLatency',
+      });
       expect(parsed.engine, LiteAudioEngine.lowLatency);
       expect(parsed.graphicEq, List<double>.filled(10, 0));
       expect(parsed.fx.tempo, 1);
       expect(parsed.uac2.customSampleRate, 48000);
       expect(parsed.uac2.autoEngageUsbDac, isTrue);
+    });
+
+    test('migrates legacy minimum-value dynamics and FX maps', () {
+      final LiteAudioConfig parsed = LiteAudioConfig.fromJson(<String, Object?>{
+        'engine': 'androidManaged',
+        'compressor': <String, Object?>{
+          'enabled': false,
+          'thresholdDb': 0,
+          'ratio': 1,
+          'attackMs': 1,
+          'releaseMs': 20,
+          'makeupGainDb': 0,
+        },
+        'limiter': <String, Object?>{
+          'enabled': false,
+          'inputGainDb': 0,
+          'ceilingDb': -.1,
+          'releaseMs': 20,
+        },
+        'fx': <String, Object?>{
+          'enabled': false,
+          'balance': 0,
+          'tempo': .5,
+          'damp': 0,
+          'filterHz': 200,
+          'delayMs': 10,
+          'size': 0,
+          'mix': 0,
+          'feedback': 0,
+          'width': 0,
+        },
+        'convolver': <String, Object?>{
+          'enabled': false,
+          'path': '',
+          'displayName': '',
+          'mix': 0,
+        },
+      });
+      expect(parsed.compressor, const LiteCompressorConfig());
+      expect(parsed.limiter, const LiteLimiterConfig());
+      expect(parsed.fx, const LiteFxConfig());
+      expect(parsed.convolver, const LiteConvolverConfig());
+    });
+
+    test('schema v2 preserves deliberately edited minimum values', () {
+      final LiteAudioConfig parsed = LiteAudioConfig.fromJson(<String, Object?>{
+        'schemaVersion': LiteAudioConfig.schemaVersion,
+        'compressor': const LiteCompressorConfig(
+          thresholdDb: 0,
+          ratio: 1,
+          attackMs: 1,
+          releaseMs: 20,
+        ).toJson(),
+      });
+      expect(parsed.compressor.thresholdDb, 0);
+      expect(parsed.compressor.ratio, 1);
     });
 
     test('copyWith only replaces supplied values', () {
@@ -216,11 +272,7 @@ void main() {
         'bitDepths': <int>[16, 24],
         'channels': 2,
         'formats': <Map<String, Object?>>[
-          <String, Object?>{
-            'sampleRate': 96000,
-            'bitDepth': 24,
-            'channels': 2,
-          },
+          <String, Object?>{'sampleRate': 96000, 'bitDepth': 24, 'channels': 2},
         ],
         'deviceType': 'USB DAC',
         'isExternal': true,

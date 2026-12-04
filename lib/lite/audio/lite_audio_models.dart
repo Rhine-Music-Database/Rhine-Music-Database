@@ -431,13 +431,12 @@ class LiteConvolverConfig {
     String? path,
     String? displayName,
     double? mix,
-  }) =>
-      LiteConvolverConfig(
-        enabled: enabled ?? this.enabled,
-        path: path ?? this.path,
-        displayName: displayName ?? this.displayName,
-        mix: _clamp(mix ?? this.mix, 0, 1),
-      );
+  }) => LiteConvolverConfig(
+    enabled: enabled ?? this.enabled,
+    path: path ?? this.path,
+    displayName: displayName ?? this.displayName,
+    mix: _clamp(mix ?? this.mix, 0, 1),
+  );
 
   Map<String, Object?> toJson() => <String, Object?>{
     'enabled': enabled,
@@ -741,10 +740,10 @@ class LiteUac2Settings {
             preference.name == map['formatPreference'],
         orElse: () => LiteUac2FormatPreference.highestQuality,
       ),
-      customSampleRate: _int(map['customSampleRate'], 48000).clamp(
-        8000,
-        768000,
-      ),
+      customSampleRate: _int(
+        map['customSampleRate'],
+        48000,
+      ).clamp(8000, 768000),
       customBitDepth: _int(map['customBitDepth'], 24).clamp(1, 64),
       customChannels: _int(map['customChannels'], 2).clamp(1, 32),
       customIsDop: map['customIsDop'] == true,
@@ -846,6 +845,7 @@ class LiteUac2Settings {
 }
 
 class LiteAudioConfig {
+  static const int schemaVersion = 2;
   static const int graphicBandCount = 10;
   static const List<double> defaultGraphicFrequenciesHz = <double>[
     32,
@@ -903,55 +903,55 @@ class LiteAudioConfig {
     eq: eq == null
         ? this.eq
         : LiteEqualizerConfig(
-          enabled: eq.enabled,
-          preampDb: _preamp(eq.preampDb),
-          tone: LiteToneControl(
-            lowDb: _gain(eq.tone.lowDb),
-            midDb: _gain(eq.tone.midDb),
-            highDb: _gain(eq.tone.highDb),
+            enabled: eq.enabled,
+            preampDb: _preamp(eq.preampDb),
+            tone: LiteToneControl(
+              lowDb: _gain(eq.tone.lowDb),
+              midDb: _gain(eq.tone.midDb),
+              highDb: _gain(eq.tone.highDb),
+            ),
           ),
-        ),
     graphicEq: _graphicBands(graphicEq ?? this.graphicEq),
     compressor: compressor == null
         ? this.compressor
         : LiteCompressorConfig(
-          enabled: compressor.enabled,
-          thresholdDb: _clamp(compressor.thresholdDb, -36, 0),
-          ratio: _clamp(compressor.ratio, 1, 12),
-          attackMs: _clamp(compressor.attackMs, 1, 100),
-          releaseMs: _clamp(compressor.releaseMs, 20, 500),
-          makeupGainDb: _clamp(compressor.makeupGainDb, -20, 20),
-        ),
+            enabled: compressor.enabled,
+            thresholdDb: _clamp(compressor.thresholdDb, -36, 0),
+            ratio: _clamp(compressor.ratio, 1, 12),
+            attackMs: _clamp(compressor.attackMs, 1, 100),
+            releaseMs: _clamp(compressor.releaseMs, 20, 500),
+            makeupGainDb: _clamp(compressor.makeupGainDb, -20, 20),
+          ),
     limiter: limiter == null
         ? this.limiter
         : LiteLimiterConfig(
-          enabled: limiter.enabled,
-          inputGainDb: _clamp(limiter.inputGainDb, 0, 12),
-          ceilingDb: _clamp(limiter.ceilingDb, -12, -0.1),
-          releaseMs: _clamp(limiter.releaseMs, 20, 300),
-        ),
+            enabled: limiter.enabled,
+            inputGainDb: _clamp(limiter.inputGainDb, 0, 12),
+            ceilingDb: _clamp(limiter.ceilingDb, -12, -0.1),
+            releaseMs: _clamp(limiter.releaseMs, 20, 300),
+          ),
     fx: fx == null
         ? this.fx
         : LiteFxConfig(
-          enabled: fx.enabled,
-          balance: _clamp(fx.balance, -1, 1),
-          tempo: _clamp(fx.tempo, .5, 2),
-          damp: _clamp(fx.damp, 0, 1),
-          filterHz: _clamp(fx.filterHz, 200, 18000),
-          delayMs: _clamp(fx.delayMs, 10, 1600),
-          size: _clamp(fx.size, 0, 1),
-          mix: _clamp(fx.mix, 0, 1),
-          feedback: _clamp(fx.feedback, 0, .95),
-          width: _clamp(fx.width, 0, 2),
-        ),
+            enabled: fx.enabled,
+            balance: _clamp(fx.balance, -1, 1),
+            tempo: _clamp(fx.tempo, .5, 2),
+            damp: _clamp(fx.damp, 0, 1),
+            filterHz: _clamp(fx.filterHz, 200, 18000),
+            delayMs: _clamp(fx.delayMs, 10, 1600),
+            size: _clamp(fx.size, 0, 1),
+            mix: _clamp(fx.mix, 0, 1),
+            feedback: _clamp(fx.feedback, 0, .95),
+            width: _clamp(fx.width, 0, 2),
+          ),
     convolver: convolver == null
         ? this.convolver
         : LiteConvolverConfig(
-          enabled: convolver.enabled,
-          path: convolver.path,
-          displayName: convolver.displayName,
-          mix: _clamp(convolver.mix, 0, 1),
-        ),
+            enabled: convolver.enabled,
+            path: convolver.path,
+            displayName: convolver.displayName,
+            mix: _clamp(convolver.mix, 0, 1),
+          ),
     extendedVolume: _clamp(extendedVolume ?? this.extendedVolume, 1, 2),
     antlClip: antlClip ?? this.antlClip,
     fade: fade == null
@@ -961,6 +961,7 @@ class LiteAudioConfig {
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
+    'schemaVersion': schemaVersion,
     'engine': engine.name,
     'eq': eq.toJson(),
     'graphicEq': graphicEq,
@@ -976,6 +977,17 @@ class LiteAudioConfig {
 
   factory LiteAudioConfig.fromJson(Object? value) {
     final Map<String, Object?> map = _map(value);
+    final int version = _int(map['schemaVersion'], 0);
+    final LiteCompressorConfig compressor = LiteCompressorConfig.fromJson(
+      map['compressor'],
+    );
+    final LiteLimiterConfig limiter = LiteLimiterConfig.fromJson(
+      map['limiter'],
+    );
+    final LiteFxConfig fx = LiteFxConfig.fromJson(map['fx']);
+    final LiteConvolverConfig convolver = LiteConvolverConfig.fromJson(
+      map['convolver'],
+    );
     return LiteAudioConfig(
       engine: LiteAudioEngine.values.firstWhere(
         (LiteAudioEngine engine) => engine.name == map['engine'],
@@ -983,13 +995,20 @@ class LiteAudioConfig {
       ),
       eq: LiteEqualizerConfig.fromJson(map['eq']),
       graphicEq: _graphicBands(<double>[
-        for (final Object? item in (map['graphicEq'] as List<Object?>? ?? <Object?>[]))
+        for (final Object? item
+            in (map['graphicEq'] as List<Object?>? ?? <Object?>[]))
           _db(item),
       ]),
-      compressor: LiteCompressorConfig.fromJson(map['compressor']),
-      limiter: LiteLimiterConfig.fromJson(map['limiter']),
-      fx: LiteFxConfig.fromJson(map['fx']),
-      convolver: LiteConvolverConfig.fromJson(map['convolver']),
+      compressor: version < schemaVersion && _legacyCompressor(compressor)
+          ? const LiteCompressorConfig()
+          : compressor,
+      limiter: version < schemaVersion && _legacyLimiter(limiter)
+          ? const LiteLimiterConfig()
+          : limiter,
+      fx: version < schemaVersion && _legacyFx(fx) ? const LiteFxConfig() : fx,
+      convolver: version < schemaVersion && _legacyConvolver(convolver)
+          ? const LiteConvolverConfig()
+          : convolver,
       extendedVolume: _clamp(_db(map['extendedVolume']), 1, 2),
       antlClip: map['antiClip'] == true,
       fade: LiteFadeConfig.fromJson(map['fade']),
@@ -1339,6 +1358,38 @@ String _text(Object? value) => value is String ? value : '';
 String _textOr(Object? value, String fallback) =>
     value is String && value.isNotEmpty ? value : fallback;
 
+bool _legacyCompressor(LiteCompressorConfig value) =>
+    !value.enabled &&
+    value.thresholdDb == 0 &&
+    value.ratio == 1 &&
+    value.attackMs == 1 &&
+    value.releaseMs == 20 &&
+    value.makeupGainDb == 0;
+
+bool _legacyLimiter(LiteLimiterConfig value) =>
+    !value.enabled &&
+    value.inputGainDb == 0 &&
+    value.ceilingDb == -.1 &&
+    value.releaseMs == 20;
+
+bool _legacyFx(LiteFxConfig value) =>
+    !value.enabled &&
+    value.balance == 0 &&
+    value.tempo == .5 &&
+    value.damp == 0 &&
+    value.filterHz == 200 &&
+    value.delayMs == 10 &&
+    value.size == 0 &&
+    value.mix == 0 &&
+    value.feedback == 0 &&
+    value.width == 0;
+
+bool _legacyConvolver(LiteConvolverConfig value) =>
+    !value.enabled &&
+    value.path.isEmpty &&
+    value.displayName.isEmpty &&
+    value.mix == 0;
+
 T _enum<T extends Enum>(List<T> values, Object? value, T fallback) {
   for (final T item in values) {
     if (item.name == value) return item;
@@ -1346,10 +1397,9 @@ T _enum<T extends Enum>(List<T> values, Object? value, T fallback) {
   return fallback;
 }
 
-Map<String, Object?> _map(Object? value) =>
-    value is Map
-        ? <String, Object?>{
-          for (final MapEntry<Object?, Object?> entry in value.entries)
-            if (entry.key is String) entry.key! as String: entry.value,
-        }
-        : <String, Object?>{};
+Map<String, Object?> _map(Object? value) => value is Map
+    ? <String, Object?>{
+        for (final MapEntry<Object?, Object?> entry in value.entries)
+          if (entry.key is String) entry.key! as String: entry.value,
+      }
+    : <String, Object?>{};

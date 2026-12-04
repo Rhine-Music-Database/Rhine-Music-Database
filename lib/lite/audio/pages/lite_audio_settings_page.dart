@@ -90,10 +90,19 @@ class _LiteAudioSettingsPageState extends State<LiteAudioSettingsPage> {
                   child: KeyedSubtree(
                     key: ValueKey<String>(_section),
                     child: switch (_section) {
-                      'eq' => _EqualizerSection(link: widget.link, config: config),
-                      'dynamics' => _DynamicsSection(link: widget.link, config: config),
+                      'eq' => _EqualizerSection(
+                        link: widget.link,
+                        config: config,
+                      ),
+                      'dynamics' => _DynamicsSection(
+                        link: widget.link,
+                        config: config,
+                      ),
                       'fx' => _FxSection(link: widget.link, config: config),
-                      'volume' => _VolumeSection(link: widget.link, config: config),
+                      'volume' => _VolumeSection(
+                        link: widget.link,
+                        config: config,
+                      ),
                       _ => _EngineSection(link: widget.link, config: config),
                     },
                   ),
@@ -168,16 +177,15 @@ class _EngineSection extends StatelessWidget {
       children: <Widget>[
         LiteAudioGuide(
           title: '三种播放后端，同一播放权威',
-          body:
-              '三种模式共用现有 BasicAudioChannel，不复制队列或播放状态。切换时会在原位置重建输出会话，避免 UI 与声音脱节。',
-          status: status.active ? '已生效' : '待播放',
+          body: '三种模式共用现有 BasicAudioChannel，不复制队列或播放状态。切换时会在原位置重建输出会话，避免 UI 与声音脱节。',
+          status: status.sessionId == null ? '待播放' : '已生效',
         ),
         if (status.error.isNotEmpty)
           LiteAudioStatusLine(text: status.error, warning: true)
         else
           LiteAudioStatusLine(
             text:
-                '${status.engine.name} · ${status.lowLatency ? '低延迟 flag' : '标准媒体属性'}'
+                '${_engineName(status.engine)} · ${status.lowLatency ? '低延迟属性' : '标准媒体属性'}'
                 '${status.sessionId == null ? ' · 尚无会话' : ' · 会话 ${status.sessionId}'}',
           ),
         if (dsp.active || dsp.skipped.isNotEmpty)
@@ -187,11 +195,7 @@ class _EngineSection extends StatelessWidget {
                 '${dsp.skipped.isEmpty ? '' : '；${dsp.skipped.join('；')}'}',
             warning: dsp.skipped.isNotEmpty,
           ),
-        const LiteSectionHeading(
-          index: 'EN',
-          title: '播放引擎',
-          caption: 'ENGINE',
-        ),
+        const LiteSectionHeading(index: 'EN', title: '播放引擎', caption: 'ENGINE'),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20),
           child: LiteSurfaceCard(
@@ -301,11 +305,10 @@ class _EngineRow extends StatelessWidget {
                       ),
                       if (selected)
                         Text(
-                          status?.active == true ? '已生效' : '当前',
-                          style: TextStyle(
-                            color: palette.muted,
-                            fontSize: 9,
-                          ),
+                          status?.sessionId != null
+                              ? '已生效'
+                              : (status?.active == true ? '已配置' : '当前'),
+                          style: TextStyle(color: palette.muted, fontSize: 9),
                         ),
                     ],
                   ),
@@ -362,30 +365,15 @@ class _EqualizerSection extends StatelessWidget {
 
   static const List<(String, List<double>)> _presets = <(String, List<double>)>[
     ('平坦', <double>[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
-    (
-      '低音增强',
-      <double>[6, 5, 4, 2, 0, -1, -2, -2, -2, -2],
-    ),
-    (
-      '人声',
-      <double>[-2, -2, -1, 1, 3, 4, 3, 1, -1, -2],
-    ),
-    (
-      '高音增强',
-      <double>[-2, -2, -2, -1, 0, 1, 3, 4, 5, 6],
-    ),
-    (
-      '柔和',
-      <double>[-.5, -.2, .3, .8, 1.1, .7, .2, .9, 1.2, .8],
-    ),
+    ('低音增强', <double>[6, 5, 4, 2, 0, -1, -2, -2, -2, -2]),
+    ('人声', <double>[-2, -2, -1, 1, 3, 4, 3, 1, -1, -2]),
+    ('高音增强', <double>[-2, -2, -2, -1, 0, 1, 3, 4, 5, 6]),
+    ('柔和', <double>[-.5, -.2, .3, .8, 1.1, .7, .2, .9, 1.2, .8]),
   ];
 
   Future<void> _applyPreset(List<double> gains) async {
     await link.update(
-      config.copyWith(
-        eq: config.eq.copyWith(enabled: true),
-        graphicEq: gains,
-      ),
+      config.copyWith(eq: config.eq.copyWith(enabled: true), graphicEq: gains),
     );
     await link.flush();
   }
@@ -393,10 +381,7 @@ class _EqualizerSection extends StatelessWidget {
   Future<void> _reset() async {
     await link.update(
       config.copyWith(
-        eq: config.eq.copyWith(
-          preampDb: 0,
-          tone: const LiteToneControl(),
-        ),
+        eq: config.eq.copyWith(preampDb: 0, tone: const LiteToneControl()),
         graphicEq: const <double>[0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
       ),
     );
@@ -441,9 +426,7 @@ class _EqualizerSection extends StatelessWidget {
                   value: enabled,
                   onChanged: (bool value) => unawaited(
                     link.update(
-                      config.copyWith(
-                        eq: config.eq.copyWith(enabled: value),
-                      ),
+                      config.copyWith(eq: config.eq.copyWith(enabled: value)),
                     ),
                   ),
                 ),
@@ -587,9 +570,11 @@ class _EqualizerSection extends StatelessWidget {
           child: LiteSurfaceCard(
             child: Column(
               children: <Widget>[
-                for (int index = 0;
-                    index < LiteAudioConfig.graphicBandCount;
-                    index++)
+                for (
+                  int index = 0;
+                  index < LiteAudioConfig.graphicBandCount;
+                  index++
+                )
                   LiteAudioSliderRow(
                     key: ValueKey<String>('lite-graphic-eq-$index'),
                     title: _frequencyLabel(
@@ -678,8 +663,7 @@ class _DynamicsSection extends StatelessWidget {
           body:
               '压缩器平滑超过阈值的峰值并提高平均响度；限制器只处理接近 0 dBFS 的瞬态。'
               '两者会写入同一个系统动态处理会话，关闭时保留参数。',
-          status:
-              compressor.enabled || limiter.enabled ? '运行中' : '旁路',
+          status: compressor.enabled || limiter.enabled ? '运行中' : '旁路',
         ),
         LiteAudioSectionHeading(
           index: 'CO',
@@ -1185,7 +1169,9 @@ class _FxSection extends StatelessWidget {
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            convolver.path.isEmpty ? '支持 WAV / FLAC / AIFF 接口' : convolver.path,
+                            convolver.path.isEmpty
+                                ? '支持 WAV / FLAC / AIFF 接口'
+                                : convolver.path,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -1271,9 +1257,8 @@ class _FxSlider extends StatelessWidget {
     max: max,
     divisions: divisions,
     onChanged: enabled
-        ? (double value) => unawaited(
-            link.update(config.copyWith(fx: onValue(value))),
-          )
+        ? (double value) =>
+              unawaited(link.update(config.copyWith(fx: onValue(value))))
         : null,
     onChangeEnd: (_) => unawaited(link.flush()),
   );
@@ -1293,8 +1278,7 @@ class _VolumeSection extends StatelessWidget {
       children: <Widget>[
         LiteAudioGuide(
           title: '扩展音量是增益，不是系统音量',
-          body:
-              '扩展音量只给 Lite 的媒体会话增加增益，不修改设备系统音量。防削波会强制启用限制器并把峰值压在设定上限下方。',
+          body: '扩展音量只给 Lite 的媒体会话增加增益，不修改设备系统音量。防削波会强制启用限制器并把峰值压在设定上限下方。',
           status: config.extendedVolume > 1
               ? '+${(boostMb / 100).toStringAsFixed(2)} dB'
               : '0 dB',
@@ -1331,9 +1315,8 @@ class _VolumeSection extends StatelessWidget {
                   subtitle: 'ANTI-CLIPPING',
                   description: '强制启用末端限制器；限制器参数仍可在动态页调整。',
                   value: config.antlClip,
-                  onChanged: (bool value) => unawaited(
-                    link.update(config.copyWith(antlClip: value)),
-                  ),
+                  onChanged: (bool value) =>
+                      unawaited(link.update(config.copyWith(antlClip: value))),
                 ),
               ],
             ),
@@ -1350,8 +1333,7 @@ class _VolumeSection extends StatelessWidget {
             child: LiteAudioSliderRow(
               key: const ValueKey<String>('lite-fade-duration'),
               title: '淡入淡出时长',
-              description:
-                  '只响应播放页和播放条上的手动暂停、继续。切歌、首次起播和系统媒体控制不触发；0 ms 等同关闭。',
+              description: '只响应播放页和播放条上的手动暂停、继续。切歌、首次起播和系统媒体控制不触发；0 ms 等同关闭。',
               valueLabel: '${config.fade.durationMs} ms',
               value: config.fade.durationMs.toDouble(),
               min: 0,
@@ -1402,3 +1384,9 @@ String _frequencyLabel(num hz) {
   }
   return '${hz.round()} Hz';
 }
+
+String _engineName(LiteAudioEngine engine) => switch (engine) {
+  LiteAudioEngine.androidManaged => '系统托管',
+  LiteAudioEngine.lowLatency => '低延迟',
+  LiteAudioEngine.usbDac => 'USB DAC 优先',
+};

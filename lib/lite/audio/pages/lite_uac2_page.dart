@@ -50,9 +50,8 @@ class _LiteUac2PageState extends State<LiteUac2Page> {
         : widget.link.uac2Status.active
         ? '已切换到 ${device.productName.isEmpty ? device.name : device.productName}'
         : 'USB 路由未生效';
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message)),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -222,10 +221,10 @@ class _DevicesTab extends StatelessWidget {
                             'lite-uac2-${devices[index].id}',
                           ),
                           device: devices[index],
-                          active: status.active &&
+                          active:
+                              status.active &&
                               status.deviceId == devices[index].id,
-                          onTap: () => unawaited(onRoute(devices[index]),
-                          ),
+                          onTap: () => unawaited(onRoute(devices[index])),
                           last: index == devices.length - 1,
                         ),
                     ],
@@ -252,10 +251,7 @@ class _DevicesTab extends StatelessWidget {
           child: LiteSurfaceCard(
             child: Column(
               children: <Widget>[
-                _InfoRow(
-                  label: '连接状态',
-                  value: status.stateLabel,
-                ),
+                _InfoRow(label: '连接状态', value: status.stateLabel),
                 _InfoRow(
                   label: '路由',
                   value: status.routeLabel.isEmpty ? '系统默认' : status.routeLabel,
@@ -319,7 +315,9 @@ class _DeviceRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final LitePalette palette = LitePalette.of(context);
-    final String name = device.productName.isEmpty ? device.name : device.productName;
+    final String name = device.productName.isEmpty
+        ? device.name
+        : device.productName;
     final String vendorId = device.vendorId.toRadixString(16).padLeft(4, '0');
     final String productId = device.productId.toRadixString(16).padLeft(4, '0');
     final int maxRate = device.sampleRates.isEmpty
@@ -371,15 +369,19 @@ class _DeviceRow extends StatelessWidget {
                     '${device.manufacturer.isEmpty ? '未知厂商' : device.manufacturer} · '
                     'VID 0x$vendorId · PID 0x$productId'
                     '${device.serial.isEmpty ? '' : ' · S/N ${device.serial}'}',
-                    style: TextStyle(color: palette.muted, fontSize: 9, height: 1.45),
+                    style: TextStyle(
+                      color: palette.muted,
+                      fontSize: 9,
+                      height: 1.45,
+                    ),
                   ),
                   const SizedBox(height: 5),
                   Text(
                     maxRate == 0
                         ? '系统未报告采样率'
                         : '最高 ${maxRate ~/ 1000} kHz · '
-                            '${device.formats.length} 组可用格式 · '
-                            '${device.channels} 声道',
+                              '${device.formats.length} 组可用格式 · '
+                              '${device.channels} 声道',
                     style: TextStyle(color: palette.muted, fontSize: 9),
                   ),
                 ],
@@ -518,7 +520,9 @@ class _FormatTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool enabled = settings.audioFormatEnabled;
-    final LiteUac2Device? active = link.uac2Devices.cast<LiteUac2Device?>().firstWhere(
+    final LiteUac2Device? active = link.uac2Devices
+        .cast<LiteUac2Device?>()
+        .firstWhere(
           (LiteUac2Device? device) => device?.id == link.uac2Status.deviceId,
           orElse: () => null,
         );
@@ -549,7 +553,9 @@ class _FormatTab extends StatelessWidget {
                   description: '关闭后保留策略和自定义格式，但播放端不主动请求格式切换。',
                   value: enabled,
                   onChanged: (bool value) => unawaited(
-                    link.updateUac2(settings.copyWith(audioFormatEnabled: value)),
+                    link.updateUac2(
+                      settings.copyWith(audioFormatEnabled: value),
+                    ),
                   ),
                 ),
                 for (final (
@@ -577,8 +583,7 @@ class _FormatTab extends StatelessWidget {
                   _ChoiceRow<LiteUac2FormatPreference>(
                     title: title,
                     description: description,
-                    selected:
-                        settings.formatPreference == preference,
+                    selected: settings.formatPreference == preference,
                     enabled: enabled,
                     onTap: () => unawaited(
                       link.updateUac2(
@@ -590,9 +595,15 @@ class _FormatTab extends StatelessWidget {
                   key: const ValueKey<String>('lite-uac2-custom-format'),
                   title: '当前自定义格式',
                   value: settings.customFormat.label,
-                  enabled: enabled &&
+                  enabled:
+                      enabled &&
                       settings.formatPreference ==
                           LiteUac2FormatPreference.custom,
+                  subtitle:
+                      settings.formatPreference ==
+                          LiteUac2FormatPreference.custom
+                      ? (enabled ? '点击编辑' : '格式控制已关闭')
+                      : '选择“自定义”策略后可编辑',
                   onTap: () => unawaited(_editCustom(context)),
                 ),
               ],
@@ -618,9 +629,11 @@ class _FormatTab extends StatelessWidget {
                 : Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      for (int index = 0;
-                          index < active.formats.length;
-                          index++)
+                      for (
+                        int index = 0;
+                        index < active.formats.length;
+                        index++
+                      )
                         _InfoRow(
                           label: '格式 ${index + 1}',
                           value: active.formats[index].label,
@@ -660,7 +673,11 @@ class _ExperimentalTab extends StatelessWidget {
         (LiteDsdOutputMode.auto, '自动', '按设备能力和音源格式自动选择 PCM、DoP 或原生 DSD。'),
         (LiteDsdOutputMode.forcePcm, '强制 PCM', '把 DSD 转成 PCM，兼容性最高。'),
         (LiteDsdOutputMode.forceDop, '强制 DoP', '用 PCM 载体封装 DSD，要求设备支持 DoP。'),
-        (LiteDsdOutputMode.native, '原生 DSD', '需要独占 USB 与设备原生 DSD 能力，当前系统后端不会声称可用。'),
+        (
+          LiteDsdOutputMode.native,
+          '原生 DSD',
+          '需要独占 USB 与设备原生 DSD 能力，当前系统后端不会声称可用。',
+        ),
       ],
     );
     if (selected != null) {
@@ -711,11 +728,10 @@ class _ExperimentalTab extends StatelessWidget {
                   value: settings.bitPerfect,
                   onChanged: master
                       ? (bool value) => unawaited(
-                          link.updateUac2(
-                            settings.copyWith(bitPerfect: value),
-                          ),
+                          link.updateUac2(settings.copyWith(bitPerfect: value)),
                         )
                       : (_) {},
+                  enabled: master,
                 ),
                 LiteAudioToggleRow(
                   key: const ValueKey<String>('lite-uac2-raw-stream'),
@@ -728,6 +744,7 @@ class _ExperimentalTab extends StatelessWidget {
                           link.updateUac2(settings.copyWith(rawStream: value)),
                         )
                       : (_) {},
+                  enabled: master,
                 ),
                 LiteAudioToggleRow(
                   key: const ValueKey<String>('lite-uac2-dsd-hint'),
@@ -740,6 +757,7 @@ class _ExperimentalTab extends StatelessWidget {
                           link.updateUac2(settings.copyWith(dsdHint: value)),
                         )
                       : (_) {},
+                  enabled: master,
                 ),
                 _NavigationRow(
                   key: const ValueKey<String>('lite-uac2-dsd-mode'),
@@ -751,9 +769,8 @@ class _ExperimentalTab extends StatelessWidget {
                     LiteDsdOutputMode.native => '原生 DSD',
                   },
                   enabled: master,
-                  onTap: () => unawaited(
-                    _chooseDsd(context, settings.dsdOutputMode),
-                  ),
+                  onTap: () =>
+                      unawaited(_chooseDsd(context, settings.dsdOutputMode)),
                 ),
                 LiteAudioToggleRow(
                   key: const ValueKey<String>('lite-uac2-432'),
@@ -768,6 +785,7 @@ class _ExperimentalTab extends StatelessWidget {
                           ),
                         )
                       : (_) {},
+                  enabled: master,
                 ),
               ],
             ),
@@ -837,9 +855,7 @@ class _AdvancedTab extends StatelessWidget {
                   description: '检测到 USB DAC 时允许自动切换首选路由。',
                   value: settings.autoEngageUsbDac,
                   onChanged: (bool value) => unawaited(
-                    link.updateUac2(
-                      settings.copyWith(autoEngageUsbDac: value),
-                    ),
+                    link.updateUac2(settings.copyWith(autoEngageUsbDac: value)),
                   ),
                 ),
                 LiteAudioToggleRow(
@@ -849,9 +865,7 @@ class _AdvancedTab extends StatelessWidget {
                   description: '设备短暂断开后尝试恢复原路由与会话。',
                   value: settings.autoReconnect,
                   onChanged: (bool value) => unawaited(
-                    link.updateUac2(
-                      settings.copyWith(autoReconnect: value),
-                    ),
+                    link.updateUac2(settings.copyWith(autoReconnect: value)),
                   ),
                 ),
                 LiteAudioToggleRow(
@@ -926,7 +940,8 @@ class _AdvancedTab extends StatelessWidget {
                   key: const ValueKey<String>('lite-uac2-timeout'),
                   title: '连接超时',
                   description: '超过该时间未完成格式协商就回落到默认输出。',
-                  valueLabel: '${(settings.timeoutMs / 1000).toStringAsFixed(1)} s',
+                  valueLabel:
+                      '${(settings.timeoutMs / 1000).toStringAsFixed(1)} s',
                   value: settings.timeoutMs / 1000,
                   min: .5,
                   max: 30,
@@ -948,9 +963,7 @@ class _AdvancedTab extends StatelessWidget {
           caption: 'NATIVE DSD ONLY',
         ),
         if (!deep)
-          const LiteAudioStatusLine(
-            text: 'DSD 字节顺序、线序、分组和子槽只在开启实验区或开发者诊断后显示。',
-          )
+          const LiteAudioStatusLine(text: 'DSD 字节顺序、线序、分组和子槽只在开启实验区或开发者诊断后显示。')
         else
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -964,7 +977,7 @@ class _AdvancedTab extends StatelessWidget {
                       LiteDsdByteOrder.littleEndian => '小端',
                       LiteDsdByteOrder.bigEndian => '大端',
                     },
-                    enabled: settings.experimental,
+                    enabled: deep,
                     onTap: () => unawaited(
                       _choose<LiteDsdByteOrder>(
                         context,
@@ -972,7 +985,11 @@ class _AdvancedTab extends StatelessWidget {
                         current: settings.dsdByteOrder,
                         options: const <(LiteDsdByteOrder, String, String)>[
                           (LiteDsdByteOrder.auto, '自动', '按设备 quirk 表选择。'),
-                          (LiteDsdByteOrder.littleEndian, '小端', 'LSB-first 线序。'),
+                          (
+                            LiteDsdByteOrder.littleEndian,
+                            '小端',
+                            'LSB-first 线序。',
+                          ),
                           (LiteDsdByteOrder.bigEndian, '大端', 'MSB-first 线序。'),
                         ],
                         apply: (value) =>
@@ -982,8 +999,14 @@ class _AdvancedTab extends StatelessWidget {
                   ),
                   _NavigationRow(
                     title: 'USB 线序变体',
-                    value: settings.dsdWireVariant.name,
-                    enabled: settings.experimental,
+                    value: switch (settings.dsdWireVariant) {
+                      LiteDsdWireVariant.auto => '自动',
+                      LiteDsdWireVariant.beMsb => 'BE MSB',
+                      LiteDsdWireVariant.leMsb => 'LE MSB',
+                      LiteDsdWireVariant.beLsb => 'BE LSB',
+                      LiteDsdWireVariant.leLsb => 'LE LSB',
+                    },
+                    enabled: deep,
                     onTap: () => unawaited(
                       _choose<LiteDsdWireVariant>(
                         context,
@@ -1009,7 +1032,7 @@ class _AdvancedTab extends StatelessWidget {
                       LiteDsdWireGrouping.u16 => 'U16',
                       LiteDsdWireGrouping.u8 => 'U8',
                     },
-                    enabled: settings.experimental,
+                    enabled: deep,
                     onTap: () => unawaited(
                       _choose<LiteDsdWireGrouping>(
                         context,
@@ -1031,7 +1054,7 @@ class _AdvancedTab extends StatelessWidget {
                     value: settings.dsdSubslotOverride == 0
                         ? '自动'
                         : settings.dsdSubslotOverride.toString(),
-                    enabled: settings.experimental,
+                    enabled: deep,
                     onTap: () => unawaited(
                       _choose<int>(
                         context,
@@ -1053,6 +1076,7 @@ class _AdvancedTab extends StatelessWidget {
                     subtitle: 'AUTO SWITCH DSD',
                     description: '同类音量调整时允许临时切换 PCM 以免静音。',
                     value: settings.autoSwitchDsdForVolume,
+                    enabled: deep,
                     onChanged: (bool value) => unawaited(
                       link.updateUac2(
                         settings.copyWith(autoSwitchDsdForVolume: value),
@@ -1083,7 +1107,11 @@ class _AdvancedTab extends StatelessWidget {
                 ),
                 _InfoRow(
                   label: '当前引擎',
-                  value: link.config.engine.name,
+                  value: switch (link.config.engine) {
+                    LiteAudioEngine.androidManaged => '系统托管',
+                    LiteAudioEngine.lowLatency => '低延迟',
+                    LiteAudioEngine.usbDac => 'USB DAC 优先',
+                  },
                 ),
                 _InfoRow(
                   label: '格式协商',
@@ -1184,6 +1212,7 @@ class _NavigationRow extends StatelessWidget {
     required this.value,
     required this.enabled,
     required this.onTap,
+    this.subtitle,
     super.key,
   });
 
@@ -1191,22 +1220,19 @@ class _NavigationRow extends StatelessWidget {
   final String value;
   final bool enabled;
   final VoidCallback onTap;
+  final String? subtitle;
 
   @override
   Widget build(BuildContext context) => LiteSettingRow(
     title: title,
-    subtitle: enabled ? '点击选择' : '需开启实验性或开发者诊断',
+    subtitle: subtitle ?? (enabled ? '点击选择' : '需开启实验性或开发者诊断'),
     value: value,
     onTap: enabled ? onTap : null,
   );
 }
 
 class _InfoRow extends StatelessWidget {
-  const _InfoRow({
-    required this.label,
-    required this.value,
-    this.last = false,
-  });
+  const _InfoRow({required this.label, required this.value, this.last = false});
 
   final String label;
   final String value;

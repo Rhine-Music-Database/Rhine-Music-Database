@@ -160,8 +160,14 @@ void main() {
     expect(find.text('低延迟'), findsOneWidget);
     expect(find.text('USB DAC 优先'), findsOneWidget);
     expect(find.text('点击选择'), findsNothing);
-    await _scrollTo(tester, find.byKey(const ValueKey<String>('lite-uac2-entry')));
-    expect(find.byKey(const ValueKey<String>('lite-uac2-entry')), findsOneWidget);
+    await _scrollTo(
+      tester,
+      find.byKey(const ValueKey<String>('lite-uac2-entry')),
+    );
+    expect(
+      find.byKey(const ValueKey<String>('lite-uac2-entry')),
+      findsOneWidget,
+    );
   });
 
   testWidgets('EQ tab exposes graph, presets, preamp, tone and 10 bands', (
@@ -183,9 +189,15 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(link.config.eq.enabled, isTrue);
     expect(link.config.graphicEq.first, 6);
-    await _scrollTo(tester, find.byKey(const ValueKey<String>('lite-tone-low')));
+    await _scrollTo(
+      tester,
+      find.byKey(const ValueKey<String>('lite-tone-low')),
+    );
     expect(find.byKey(const ValueKey<String>('lite-tone-mid')), findsOneWidget);
-    expect(find.byKey(const ValueKey<String>('lite-tone-high')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey<String>('lite-tone-high')),
+      findsOneWidget,
+    );
     await _scrollTo(
       tester,
       find.byKey(const ValueKey<String>('lite-graphic-eq-9')),
@@ -305,12 +317,17 @@ void main() {
     expect(find.text('最高质量'), findsOneWidget);
     expect(find.text('兼容模式'), findsOneWidget);
     expect(find.text('自定义'), findsOneWidget);
+    expect(find.text('选择“自定义”策略后可编辑'), findsOneWidget);
 
     await _tapTab(tester, '实验');
     expect(find.text('实验性'), findsOneWidget);
     expect(find.text('Bit-perfect 策略'), findsOneWidget);
     expect(find.text('DSD 输出模式'), findsOneWidget);
     expect(find.text('432 Hz 调音'), findsOneWidget);
+    final LiteAudioToggleRow bitPerfect = tester.widget<LiteAudioToggleRow>(
+      find.byKey(const ValueKey<String>('lite-uac2-bit-perfect')),
+    );
+    expect(bitPerfect.enabled, isFalse);
 
     await _tapTab(tester, '高级');
     expect(find.text('自动启用 USB DAC'), findsOneWidget);

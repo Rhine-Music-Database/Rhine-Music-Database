@@ -32,6 +32,7 @@ class LiteAudioLink extends ChangeNotifier {
 
   LiteAudioConfig _config = const LiteAudioConfig();
   LiteEngineStatus _engineStatus = const LiteEngineStatus();
+  LiteAudioEngine _lastConfiguredEngine = LiteAudioEngine.androidManaged;
   LiteDspStatus _dspStatus = const LiteDspStatus();
   LiteUac2Status _uac2Status = LiteUac2Status.disconnected;
   List<LiteUac2Device> _uac2Devices = const <LiteUac2Device>[];
@@ -39,7 +40,10 @@ class LiteAudioLink extends ChangeNotifier {
   bool _disposed = false;
   int _applyGeneration = 0;
   int? _lastAppliedSessionId;
+  int? _audioSessionIdSnapshot;
+  bool _hasAudioSnapshot = false;
   int? _observedAudioGeneration;
+  int? _probedAudioGeneration;
   bool _audioListenerAttached = false;
   bool _sessionProbeInFlight = false;
   Timer? _commitTimer;
@@ -57,7 +61,14 @@ class LiteAudioLink extends ChangeNotifier {
     final Map<String, String> values = await storage.readAll();
     if (_disposed) return;
     final String? raw = values[storageKey];
-    _config = LiteAudioConfig.fromJson(raw == null ? null : jsonDecode(raw));
+    final Object? decoded = raw == null ? null : jsonDecode(raw);
+    final int version = decoded is Map && decoded['schemaVersion'] is num
+        ? (decoded['schemaVersion']! as num).toInt()
+        : 0;
+    _config = LiteAudioConfig.fromJson(decoded);
+    if (raw != null && version < LiteAudioConfig.schemaVersion) {
+      await storage.write(storageKey, jsonEncode(_config.toJson()));
+    }
     _loaded = true;
     if (!_audioListenerAttached) {
       audio.addListener(_audioStateChanged);
@@ -65,7 +76,7 @@ class LiteAudioLink extends ChangeNotifier {
     }
     notifyListeners();
     await refreshUac2();
-    await configureEngine();
+    await configureEngine(fallbackOnFailure: true);
     await applyDsp();
   }
 
@@ -73,8 +84,7 @@ class LiteAudioLink extends ChangeNotifier {
     if (_disposed || !_loaded) return Future<bool>.value(false);
     _config = value;
     notifyListeners();
-    final Completer<bool> completer =
-        _commitCompleter ??= Completer<bool>();
+    final Completer<bool> completer = _commitCompleter ??= Completer<bool>();
     _commitTimer?.cancel();
     _commitTimer = Timer(const Duration(milliseconds: 80), () {
       unawaited(_commit());
@@ -111,7 +121,19 @@ class LiteAudioLink extends ChangeNotifier {
   }
 
   Future<bool> _commitNow(Completer<bool> completer) async {
-    final LiteAudioConfig snapshot = _config;
+    LiteAudioConfig snapshot = _config;
+    if (snapshot.engine != _lastConfiguredEngine) {
+      await configureEngine();
+      if (!_engineStatus.active) {
+        _config = _config.copyWith(engine: _lastConfiguredEngine);
+        _engineStatus = await dsp.configureEngine(_lastConfiguredEngine);
+        _audioSessionIdSnapshot = _engineStatus.sessionId;
+        notifyListeners();
+        if (!completer.isCompleted) completer.complete(false);
+        return false;
+      }
+      snapshot = _config;
+    }
     final bool written = await storage.write(
       storageKey,
       jsonEncode(snapshot.toJson()),
@@ -121,21 +143,32 @@ class LiteAudioLink extends ChangeNotifier {
       return false;
     }
     await uac2.updateSettings(snapshot.uac2);
-    await configureEngine();
     await applyDsp();
     if (!completer.isCompleted) completer.complete(true);
     return true;
   }
 
-  Future<void> configureEngine() async {
+  Future<void> configureEngine({bool fallbackOnFailure = false}) async {
     if (_disposed || !_loaded) return;
-    _engineStatus = await dsp.configureEngine(
+    LiteEngineStatus status = await dsp.configureEngine(
       _config.engine,
       deviceId: _config.engine == LiteAudioEngine.usbDac
           ? _uac2Status.deviceId
           : null,
     );
     if (_disposed) return;
+    if (!status.active &&
+        fallbackOnFailure &&
+        _config.engine == LiteAudioEngine.usbDac) {
+      _config = _config.copyWith(engine: LiteAudioEngine.androidManaged);
+      status = await dsp.configureEngine(LiteAudioEngine.androidManaged);
+      if (_disposed) return;
+      await storage.write(storageKey, jsonEncode(_config.toJson()));
+    }
+    _engineStatus = status;
+    if (status.active) _lastConfiguredEngine = _config.engine;
+    _audioSessionIdSnapshot = _engineStatus.sessionId;
+    _hasAudioSnapshot = true;
     notifyListeners();
   }
 
@@ -181,10 +214,7 @@ class LiteAudioLink extends ChangeNotifier {
     }
     final bool allowed = await uac2.requestPermission(deviceId);
     if (!allowed) {
-      _uac2Status = LiteUac2Status(
-        deviceId: deviceId,
-        error: '需要 USB 权限',
-      );
+      _uac2Status = LiteUac2Status(deviceId: deviceId, error: '需要 USB 权限');
       notifyListeners();
       return false;
     }
@@ -209,9 +239,15 @@ class LiteAudioLink extends ChangeNotifier {
 
   Future<void> applyDsp() async {
     final int generation = ++_applyGeneration;
-    final int? sessionId = await dsp.audioSessionId();
+    final int? sessionId = _hasAudioSnapshot ? _audioSessionIdSnapshot : null;
     if (_disposed || generation != _applyGeneration) return;
     _lastAppliedSessionId = sessionId;
+    if (sessionId == null) {
+      _dspStatus = const LiteDspStatus(message: '等待音频会话');
+      if (kDebugMode) LitePerfMonitor.event('audio_dsp_wait_session');
+      notifyListeners();
+      return;
+    }
     final Stopwatch watch = Stopwatch()..start();
     _dspStatus = await dsp.apply(
       buildLiteAudioPayload(_config, audioSessionId: sessionId),
@@ -220,7 +256,7 @@ class LiteAudioLink extends ChangeNotifier {
     if (kDebugMode) {
       LitePerfMonitor.duration('audio_dsp_apply', watch.elapsed);
       LitePerfMonitor.event('audio_dsp_apply', <String, Object?>{
-        'session': sessionId ?? 0,
+        'session': sessionId,
         'applied': _dspStatus.applied.length,
         'skipped': _dspStatus.skipped.length,
         'us': watch.elapsedMicroseconds,
@@ -233,7 +269,25 @@ class LiteAudioLink extends ChangeNotifier {
     if (_disposed || !_loaded) return;
     final bool generationChanged = _observedAudioGeneration != state.generation;
     _observedAudioGeneration = state.generation;
+    final bool sessionChanged = state.audioSessionId != _audioSessionIdSnapshot;
+    _audioSessionIdSnapshot = state.audioSessionId;
+    _hasAudioSnapshot = true;
     if (!generationChanged && _lastAppliedSessionId != null) return;
+    if (!generationChanged && _probedAudioGeneration == state.generation) {
+      return;
+    }
+    _probedAudioGeneration = state.generation;
+    if (kDebugMode) {
+      LitePerfMonitor.event('audio_state', <String, Object?>{
+        'generation': state.generation,
+        'playing': state.playing,
+        'buffering': state.buffering,
+        'changed': generationChanged,
+        'sessionChanged': sessionChanged,
+        'audioSessionId': state.audioSessionId ?? 0,
+        'sessionApplied': _lastAppliedSessionId ?? 0,
+      });
+    }
     if (_sessionProbeInFlight) return;
     _sessionProbeInFlight = true;
     unawaited(_applyForCurrentSession());
@@ -241,10 +295,11 @@ class LiteAudioLink extends ChangeNotifier {
 
   Future<void> _applyForCurrentSession() async {
     try {
-      final int? sessionId = await dsp.audioSessionId();
+      final int? sessionId = _audioSessionIdSnapshot;
       if (_disposed ||
           sessionId == null ||
           sessionId == _lastAppliedSessionId) {
+        if (sessionId == null) _probedAudioGeneration = null;
         return;
       }
       await applyDsp();

@@ -74,6 +74,7 @@ class LiteAudioToggleRow extends StatelessWidget {
     required this.value,
     required this.onChanged,
     this.description = '',
+    this.enabled = true,
     super.key,
   });
 
@@ -82,64 +83,76 @@ class LiteAudioToggleRow extends StatelessWidget {
   final String description;
   final bool value;
   final ValueChanged<bool> onChanged;
+  final bool enabled;
 
   @override
   Widget build(BuildContext context) {
     final LitePalette palette = LitePalette.of(context);
-    return InkWell(
-      onTap: () => onChanged(!value),
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(0, 11, 0, 11),
-        decoration: BoxDecoration(
-          border: Border(bottom: BorderSide(color: palette.line, width: .7)),
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    title,
-                    style: TextStyle(
-                      color: palette.ink,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  if (subtitle.isNotEmpty) ...<Widget>[
-                    const SizedBox(height: 2),
+    return Semantics(
+      enabled: enabled,
+      button: true,
+      toggled: value,
+      child: InkWell(
+        onTap: enabled ? () => onChanged(!value) : null,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(0, 11, 0, 11),
+          decoration: BoxDecoration(
+            border: Border(bottom: BorderSide(color: palette.line, width: .7)),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
                     Text(
-                      subtitle.toUpperCase(),
+                      title,
                       style: TextStyle(
-                        color: palette.muted,
-                        fontSize: 8,
-                        letterSpacing: .75,
+                        color: enabled ? palette.ink : palette.muted,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                  ],
-                  if (description.isNotEmpty) ...<Widget>[
-                    const SizedBox(height: 6),
-                    Text(
-                      description,
-                      style: TextStyle(
-                        color: palette.muted,
-                        fontSize: 10,
-                        height: 1.45,
+                    if (subtitle.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle.toUpperCase(),
+                        style: TextStyle(
+                          color: palette.muted,
+                          fontSize: 8,
+                          letterSpacing: .75,
+                        ),
                       ),
-                    ),
+                    ],
+                    if (description.isNotEmpty) ...<Widget>[
+                      const SizedBox(height: 6),
+                      Text(
+                        description,
+                        style: TextStyle(
+                          color: palette.muted,
+                          fontSize: 10,
+                          height: 1.45,
+                        ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
-            ),
-            const SizedBox(width: 14),
-            LiteChoiceBox(
-              label: value ? '开启' : '关闭',
-              selected: value,
-              onTap: () => onChanged(!value),
-            ),
-          ],
+              const SizedBox(width: 14),
+              Opacity(
+                opacity: enabled ? 1 : .45,
+                child: IgnorePointer(
+                  ignoring: !enabled,
+                  child: LiteChoiceBox(
+                    label: value ? '开启' : '关闭',
+                    selected: value,
+                    onTap: () => onChanged(!value),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -198,10 +211,7 @@ class LiteAudioSectionHeading extends StatelessWidget {
               letterSpacing: .8,
             ),
           ),
-          if (action != null) ...<Widget>[
-            const SizedBox(width: 8),
-            action!,
-          ],
+          if (action != null) ...<Widget>[const SizedBox(width: 8), action!],
         ],
       ),
     );
@@ -238,11 +248,7 @@ class LiteAudioStatusLine extends StatelessWidget {
       ),
       child: Text(
         text,
-        style: TextStyle(
-          color: palette.muted,
-          fontSize: 9,
-          height: 1.5,
-        ),
+        style: TextStyle(color: palette.muted, fontSize: 9, height: 1.5),
       ),
     );
   }
@@ -309,11 +315,7 @@ class LiteAudioSliderRow extends StatelessWidget {
             const SizedBox(height: 3),
             Text(
               description,
-              style: TextStyle(
-                color: palette.muted,
-                fontSize: 9,
-                height: 1.4,
-              ),
+              style: TextStyle(color: palette.muted, fontSize: 9, height: 1.4),
             ),
           ],
           SliderTheme(
@@ -438,7 +440,12 @@ class _LiteAudioEqPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     const double bottom = 24;
-    final Rect chart = Rect.fromLTWH(0, 4, size.width, size.height - bottom - 4);
+    final Rect chart = Rect.fromLTWH(
+      0,
+      4,
+      size.width,
+      size.height - bottom - 4,
+    );
     final Paint fillPaint = Paint()
       ..color = fill.withValues(alpha: .7)
       ..style = PaintingStyle.fill;
@@ -452,11 +459,7 @@ class _LiteAudioEqPainter extends CustomPainter {
     }
     for (int column = 0; column <= 10; column++) {
       final double x = chart.left + chart.width * column / 10;
-      canvas.drawLine(
-        Offset(x, chart.top),
-        Offset(x, chart.bottom),
-        gridPaint,
-      );
+      canvas.drawLine(Offset(x, chart.top), Offset(x, chart.bottom), gridPaint);
     }
     final double zeroY = chart.top + chart.height * .5;
     canvas.drawLine(
@@ -471,12 +474,10 @@ class _LiteAudioEqPainter extends CustomPainter {
     final int count = math.max(2, gains.length);
     for (int index = 0; index < count; index++) {
       final double x = chart.left + chart.width * index / (count - 1);
-      final double gain =
-          gains.isEmpty ? 0 : gains[index.clamp(0, gains.length - 1)];
-      final double total = (gain + _toneAt(index / (count - 1))).clamp(
-        -24,
-        24,
-      );
+      final double gain = gains.isEmpty
+          ? 0
+          : gains[index.clamp(0, gains.length - 1)];
+      final double total = (gain + _toneAt(index / (count - 1))).clamp(-24, 24);
       final double y = chart.bottom - chart.height * (total + 24) / 48;
       points.add(Offset(x, y));
     }
@@ -485,7 +486,14 @@ class _LiteAudioEqPainter extends CustomPainter {
       final Offset previous = points[index - 1];
       final Offset current = points[index];
       final double midX = (previous.dx + current.dx) * .5;
-      curve.cubicTo(midX, previous.dy, midX, current.dy, current.dx, current.dy);
+      curve.cubicTo(
+        midX,
+        previous.dy,
+        midX,
+        current.dy,
+        current.dx,
+        current.dy,
+      );
     }
     final Path area = Path.from(curve)
       ..lineTo(points.last.dx, chart.bottom)
@@ -526,7 +534,9 @@ class _LiteAudioEqPainter extends CustomPainter {
       label.paint(
         canvas,
         Offset(
-          chart.left + chart.width * index / (_labels.length - 1) - label.width / 2,
+          chart.left +
+              chart.width * index / (_labels.length - 1) -
+              label.width / 2,
           size.height - bottom + 8,
         ),
       );
