@@ -18,7 +18,7 @@ class LiteAudioLink extends ChangeNotifier {
     required this.storage,
     required this.dsp,
     required this.uac2,
-    this.storageKey = 'lite-audio-config',
+    this.storageKey = '${basicSettingsPreferencePrefix}lite-audio-config',
     this.fadeDurationMs,
   });
 

@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rhine_music_database/basic/basic_settings.dart';
 import 'package:rhine_music_database/basic/platform_playback.dart';
 import 'package:rhine_music_database/data/settings/basic_settings_port.dart';
 import 'package:rhine_music_database/lite/audio/lite_audio_link.dart';
@@ -86,6 +87,17 @@ class _Uac2 implements LiteUac2Port {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('uses persisted settings prefix by default', () {
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: MemoryBasicSettingsPort(),
+      dsp: _Dsp(),
+      uac2: _Uac2(),
+    );
+    addTearDown(link.dispose);
+    expect(link.storageKey, '${basicSettingsPreferencePrefix}lite-audio-config');
+  });
 
   test('loads persisted config and applies DSP', () async {
     final MemoryBasicSettingsPort storage = MemoryBasicSettingsPort(
