@@ -44,7 +44,8 @@ class LitePlayerBar extends StatefulWidget {
 /// - playing == true 且无保持期挂起：立即显示播放键（II）；
 /// - 其余稳定暂停帧：保持期确认后才显示播放键 ▶——「缓冲结束、已就绪
 ///   未起播」的瞬时暂停帧不闪键；保持期内回到加载类则取消切换，∞ 续转。
-class _LitePlayerBarState extends State<LitePlayerBar> {
+class _LitePlayerBarState extends State<LitePlayerBar>
+    with TickerProviderStateMixin {
   bool _showLoader = true;
   bool _wasVisible = false;
 
@@ -54,6 +55,21 @@ class _LitePlayerBarState extends State<LitePlayerBar> {
   /// ∞ → 播放键 的保持期：暂停样式的帧 / 乐观换曲都要稳定这么久才真的
   /// 切键；到期时若状态已回到加载类则继续 ∞。
   static const Duration _kSwitchGrace = Duration(milliseconds: 450);
+
+  // [swipe] 左右滑动切歌：曲目信息区跟手滚动，松手按位移/速度判定切换或
+  // 回弹。偏移走 ValueNotifier——拖动/回弹每帧只重排槽位（Positioned），
+  // 封面/文字子树作为常量 child 不随帧重建。
+  static const double _kSwitchFraction = 0.35; // 位移过信息区宽度的比例
+  static const double _kFlingVelocity = 700;   // 甩动速度阈值（逻辑像素/s）
+  static const Duration _kSettleDuration = Duration(milliseconds: 240);
+
+  final ValueNotifier<double> _swipe = ValueNotifier<double>(0);
+  AnimationController? _settle;
+  double _swipeWidth = 0;
+
+  /// 滑动候场槽（build 时按播放模式重算）：null = 该侧锁死（无相邻行）。
+  _Neighbor? _prevNeighbor;
+  _Neighbor? _nextNeighbor;
 
   Timer? _grace;
 
@@ -134,9 +150,129 @@ class _LitePlayerBarState extends State<LitePlayerBar> {
     _startHold();
   }
 
+  // ---- [swipe] 滑动切歌 ----
+
+  /// 候场槽按播放模式重算（与 MusicPlayer.navigate 的语义对齐）：
+  /// - 顺序：相邻行，边界外锁死（next 会报「队列已播放完」）；
+  /// - 列表循环：取模相邻，首尾互通；
+  /// - 随机：下一首由 Random 抽取、上一首走实际播放历史，都无法预知
+  ///   → 未知占位槽（可切，内容交给引擎）；
+  /// - 单曲循环：navigate 前后皆当前曲 → 滑动切歌禁用。
+  void _updateNeighbors(BasicViewState state) {
+    _prevNeighbor = null;
+    _nextNeighbor = null;
+    final SirenSong? track = state.playingTrack;
+    final List<SirenSong> queue = state.queue;
+    final int index = state.queueIndex;
+    if (track == null || queue.length < 2 || index < 0 || index >= queue.length) {
+      return;
+    }
+    switch (state.queueMode) {
+      case 'one':
+        break;
+      case 'shuffle':
+        _prevNeighbor = const _Neighbor.unknown();
+        _nextNeighbor = const _Neighbor.unknown();
+      case 'off':
+        if (index > 0) {
+          _prevNeighbor = _Neighbor.song(queue[index - 1]);
+        }
+        if (index < queue.length - 1) {
+          _nextNeighbor = _Neighbor.song(queue[index + 1]);
+        }
+      default:
+        _prevNeighbor = _Neighbor.song(
+          queue[(index - 1 + queue.length) % queue.length],
+        );
+        _nextNeighbor = _Neighbor.song(queue[(index + 1) % queue.length]);
+    }
+  }
+
+  void _swipeStart() {
+    // 进行中的回弹/补完动画被新手势接管：停在当前偏移继续跟手。
+    _settle?.stop();
+  }
+
+  void _swipeUpdate(double delta) {
+    if (_swipeWidth <= 0) return;
+    double dx = _swipe.value + delta;
+    // 锁死侧不产生位移（「拉不动」）。
+    if (dx > 0 && _prevNeighbor == null) dx = 0;
+    if (dx < 0 && _nextNeighbor == null) dx = 0;
+    _swipe.value = dx.clamp(-_swipeWidth, _swipeWidth);
+  }
+
+  void _swipeEnd(DragEndDetails details) {
+    final double dx = _swipe.value;
+    if (dx == 0 || _swipeWidth <= 0) return;
+    final bool leftward = dx < 0; // 左滑 → 下一首，右滑 → 上一首
+    final _Neighbor? neighbor = leftward ? _nextNeighbor : _prevNeighbor;
+    if (neighbor == null) {
+      _settleSwipe(0);
+      return;
+    }
+    final double velocity = details.velocity.pixelsPerSecond.dx;
+    final bool sameDirection = leftward ? velocity <= 0 : velocity >= 0;
+    final bool enough =
+        dx.abs() >= _swipeWidth * _kSwitchFraction && sameDirection;
+    final bool fling =
+        sameDirection && velocity.abs() >= _kFlingVelocity;
+    if (enough || fling) {
+      _settleSwipe(leftward ? -_swipeWidth : _swipeWidth,
+          then: () => _commitSwitch(leftward ? 1 : -1));
+    } else {
+      _settleSwipe(0);
+    }
+  }
+
+  /// 回弹 / 补完动画：easeOutCubic 滑向目标；补完到边界后回调真正切歌。
+  void _settleSwipe(double target, {VoidCallback? then}) {
+    _settle?.dispose();
+    _settle = null;
+    final double from = _swipe.value;
+    if ((target - from).abs() < 0.5) {
+      _swipe.value = target;
+      then?.call();
+      return;
+    }
+    final AnimationController controller = AnimationController(
+      vsync: this,
+      duration: _kSettleDuration,
+    );
+    _settle = controller;
+    controller.addListener(() {
+      final double t = Curves.easeOutCubic.transform(controller.value);
+      _swipe.value = from + (target - from) * t;
+      // 判定完成放在 listener 里而非 statusListener：elapsed == duration
+      // 的边界帧 statusListener 不触发（真机与测试都踩过），listener 在
+      // v=1.0 的同一帧必然回调，补完与切歌同帧衔接无跳变。
+      if (controller.value >= 1.0) {
+        _settle?.dispose();
+        _settle = null;
+        then?.call();
+      }
+    });
+    controller.forward();
+  }
+
+  /// 滑动切换提交：内容区先归位（候场槽正好滑到 0 位），随即乐观 ∞ +
+  /// 调控制器换曲——controller.next/previous 内同步发布新状态，同一帧
+  /// 内完成「槽位归位 + 新曲上屏」，无中间帧。
+  void _commitSwitch(int direction) {
+    _swipe.value = 0;
+    _beginSwitch();
+    if (direction > 0) {
+      unawaited(widget.controller.next());
+    } else {
+      unawaited(widget.controller.previous());
+    }
+  }
+
   @override
   void dispose() {
     _grace?.cancel();
+    _settle?.dispose();
+    _swipe.dispose();
     super.dispose();
   }
 
@@ -154,6 +290,7 @@ class _LitePlayerBarState extends State<LitePlayerBar> {
         return const SizedBox.shrink();
       }
       final SirenSong? track = state.playingTrack;
+      _updateNeighbors(state);
       final LitePalette palette = LitePalette.of(context);
       final bool stateWantsLoader = _stateWantsLoader(state);
       final bool appeared = !_wasVisible;
@@ -228,65 +365,66 @@ class _LitePlayerBarState extends State<LitePlayerBar> {
                   height: litePlayerBarInset - 2,
                   child: Row(
                     children: [
+                      // [swipe] 曲目信息区：左右拖动跟手滚动切换上/下一首。
+                      // ClipRect 裁掉滑出边界的槽；GestureDetector 只注册
+                      // 水平拖动，tap 仍由槽内的 InkWell 处理（打开详情）。
                       Expanded(
-                        child: InkWell(
-                          onTap: track == null
-                              ? null
-                              : () => widget.onTrack(
+                        child: ClipRect(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onHorizontalDragStart: (_) => _swipeStart(),
+                            onHorizontalDragUpdate: (DragUpdateDetails d) =>
+                                _swipeUpdate(d.delta.dx),
+                            onHorizontalDragEnd: _swipeEnd,
+                            child: LayoutBuilder(
+                              builder: (BuildContext context, BoxConstraints constraints) {
+                                final double width = constraints.maxWidth;
+                                _swipeWidth = width;
+                                final Widget currentSlot = _currentContent(
                                   track,
-                                  _captureFlight(track),
-                                ),
-                          child: Padding(
-                            padding: const EdgeInsetsDirectional.fromSTEB(
-                              20,
-                              7,
-                              8,
-                              7,
-                            ),
-                            child: Row(
-                              children: [
-                                LiteCover(
-                                  key: _coverKey,
-                                  cover: track?.cover ?? '',
-                                  artCache: widget.controller.artCache,
-                                  glyph: LiteGlyph.music,
-                                  dimension: 38,
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        key: _titleKey,
-                                        track?.title ?? '当前没有播放曲目',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: palette.ink,
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                      if (track != null &&
-                                          track.artist.isNotEmpty) ...[
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          key: _artistKey,
-                                          track.artist,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: palette.muted,
-                                            fontSize: 9,
+                                  palette,
+                                );
+                                final Widget? prevSlot =
+                                    _prevNeighbor == null
+                                    ? null
+                                    : _neighborContent(_prevNeighbor!, palette);
+                                final Widget? nextSlot =
+                                    _nextNeighbor == null
+                                    ? null
+                                    : _neighborContent(_nextNeighbor!, palette);
+                                return ValueListenableBuilder<double>(
+                                  valueListenable: _swipe,
+                                  builder: (BuildContext context, double dx, _) {
+                                    return Stack(
+                                      children: <Widget>[
+                                        if (prevSlot != null)
+                                          Positioned(
+                                            left: dx - width,
+                                            top: 0,
+                                            bottom: 0,
+                                            width: width,
+                                            child: prevSlot,
                                           ),
+                                        if (nextSlot != null)
+                                          Positioned(
+                                            left: dx + width,
+                                            top: 0,
+                                            bottom: 0,
+                                            width: width,
+                                            child: nextSlot,
+                                          ),
+                                        Positioned(
+                                          left: dx,
+                                          top: 0,
+                                          bottom: 0,
+                                          width: width,
+                                          child: currentSlot,
                                         ),
                                       ],
-                                    ],
-                                  ),
-                                ),
-                              ],
+                                    );
+                                  },
+                                );
+                              },
                             ),
                           ),
                         ),
@@ -306,14 +444,6 @@ class _LitePlayerBarState extends State<LitePlayerBar> {
                           primary: true,
                         ),
                       _PlayerBarAction(
-                        tooltip: '下一首',
-                        glyph: LiteGlyph.next,
-                        onTap: () {
-                          _beginSwitch();
-                          widget.controller.next();
-                        },
-                      ),
-                      _PlayerBarAction(
                         tooltip: '播放队列',
                         glyph: LiteGlyph.queue,
                         onTap: widget.onQueue,
@@ -329,6 +459,111 @@ class _LitePlayerBarState extends State<LitePlayerBar> {
       );
     },
   );
+
+  // ---- [swipe] 滑动槽内容 ----
+
+  /// 当前曲目槽：tap 打开详情（捕获 flight 起点），flight 钥匙只挂在这里。
+  Widget _currentContent(SirenSong? track, LitePalette palette) {
+    return InkWell(
+      onTap: track == null
+          ? null
+          : () => widget.onTrack(track, _captureFlight(track)),
+      child: Padding(
+        padding: const EdgeInsetsDirectional.fromSTEB(20, 7, 8, 7),
+        child: Row(
+          children: [
+            LiteCover(
+              key: _coverKey,
+              cover: track?.cover ?? '',
+              artCache: widget.controller.artCache,
+              glyph: LiteGlyph.music,
+              dimension: 38,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: track == null
+                  ? Text(
+                      '当前没有播放曲目',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: palette.ink,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    )
+                  : _trackTexts(
+                      track,
+                      titleKey: _titleKey,
+                      artistKey: _artistKey,
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 候场槽：与当前槽同样的信息布局（封面/标题/艺术家跟手滚动入场）；
+  /// 随机模式的未知槽只给一枚淡色音乐符——切歌结果交给引擎，不预渲染
+  /// 猜测内容。候场槽不挂 flight 钥匙（GlobalKey 全树唯一）。
+  Widget _neighborContent(_Neighbor neighbor, LitePalette palette) {
+    final SirenSong? song = neighbor.song;
+    if (song == null) {
+      return Center(
+        child: LiteIcon(LiteGlyph.music, size: 22, color: palette.muted),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(20, 7, 8, 7),
+      child: Row(
+        children: [
+          LiteCover(
+            cover: song.cover,
+            artCache: widget.controller.artCache,
+            glyph: LiteGlyph.music,
+            dimension: 38,
+          ),
+          const SizedBox(width: 10),
+          Expanded(child: _trackTexts(song)),
+        ],
+      ),
+    );
+  }
+
+  Widget _trackTexts(
+    SirenSong song, {
+    Key? titleKey,
+    Key? artistKey,
+  }) {
+    final LitePalette palette = LitePalette.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          song.title,
+          key: titleKey,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: palette.ink,
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        if (song.artist.isNotEmpty) ...[
+          const SizedBox(height: 2),
+          Text(
+            song.artist,
+            key: artistKey,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: palette.muted, fontSize: 9),
+          ),
+        ],
+      ],
+    );
+  }
 }
 
 /// 主键位的加载态：与下拉刷新同款 ∞ 加载标识，progress 为 null——
@@ -395,4 +630,13 @@ class _PlayerBarAction extends StatelessWidget {
       ),
     );
   }
+}
+
+/// [swipe] 滑动候场槽：song = 相邻行内容；unknown = 随机模式下上一首/
+/// 下一首由抽取与播放历史决定、无法预知 → 占位槽。
+class _Neighbor {
+  const _Neighbor.song(this.song) : unknown = false;
+  const _Neighbor.unknown() : song = null, unknown = true;
+  final SirenSong? song;
+  final bool unknown;
 }
