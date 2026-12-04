@@ -26,6 +26,7 @@ class LiteMediaRow extends StatelessWidget {
     this.trailing,
     this.highlight = false,
     this.leadingInset = 0,
+    this.coverInstant = false,
     super.key,
   });
 
@@ -42,6 +43,9 @@ class LiteMediaRow extends StatelessWidget {
 
   /// 封面左侧的额外间距（播放列表用 9 = 12 的 3/4；资料库等保持 0）。
   final double leadingInset;
+
+  /// 封面瞬显（拖拽副本/落位副本，见 [LiteCover.instant]）。
+  final bool coverInstant;
 
   @override
   Widget build(BuildContext context) {
@@ -64,6 +68,7 @@ class LiteMediaRow extends StatelessWidget {
               artCache: artCache,
               glyph: glyph,
               dimension: 40,
+              instant: coverInstant,
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -165,6 +170,7 @@ class LiteCover extends StatefulWidget {
     required this.glyph,
     this.dimension = 44,
     this.source = LiteCoverSource.thumbnail,
+    this.instant = false,
     super.key,
   });
 
@@ -173,6 +179,10 @@ class LiteCover extends StatefulWidget {
   final LiteGlyph glyph;
   final double dimension;
   final LiteCoverSource source;
+
+  /// 瞬显模式（拖拽副本/落位副本）：封面已在屏幕上显示过，缓存命中后
+  /// 直接出图、跳过淡入——否则副本每次拾起都会「占位块→淡入」闪一次。
+  final bool instant;
 
   @override
   State<LiteCover> createState() => _CoverState();
@@ -209,6 +219,11 @@ class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
     super.initState();
     _reveal = AnimationController(vsync: this, duration: liteImageFadeDuration);
     _revealOpacity = CurvedAnimation(parent: _reveal, curve: Curves.easeOut);
+    // [instant] 瞬显副本：跳过淡入（缓存已有人屏内容，淡入就是闪烁）。
+    if (widget.instant) {
+      _frameSeen = true;
+      _fadeDone = true;
+    }
   }
 
   @override
@@ -250,12 +265,13 @@ class _CoverState extends State<LiteCover> with SingleTickerProviderStateMixin {
     }
   }
 
-  // [fade] 换图/刷新时回到「未出帧」状态，下一张图重新淡入。
+  // [fade] 换图/刷新时回到「未出帧」状态，下一张图重新淡入；瞬显模式恒为
+  // 已出帧（无淡入）。
   void _resetReveal() {
     _reveal.stop();
     _reveal.value = 0;
-    _frameSeen = false;
-    _fadeDone = false;
+    _frameSeen = widget.instant;
+    _fadeDone = widget.instant;
   }
 
   // [fade] `Image.frameBuilder`：只用来报告「真的出帧了」，淡入在 build 里做。

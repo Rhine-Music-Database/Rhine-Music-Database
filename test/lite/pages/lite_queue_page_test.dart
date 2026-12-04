@@ -67,13 +67,14 @@ class _Audio implements BasicAudioPort {
   Future<void> dispose() async {}
 }
 
-/// 快照控制器：update() 语义等同真实 _publish 的通知；clearQueue 换成
-/// 计数（页面接线断言，不穿透到真实播放器）。
+/// 快照控制器：update() 语义等同真实 _publish 的通知；clearQueue/moveQueueItem
+/// 换成计数（页面接线断言，不穿透到真实播放器）。
 class _Controller extends BasicController {
   _Controller() : super(audio: _Audio());
 
   BasicViewState snapshot = const BasicViewState();
   int clears = 0;
+  final List<List<int>> moves = <List<int>>[];
 
   @override
   BasicViewState get state => snapshot;
@@ -86,6 +87,11 @@ class _Controller extends BasicController {
   @override
   void clearQueue() {
     clears++;
+  }
+
+  @override
+  void moveQueueItem(int from, int to) {
+    moves.add(<int>[from, to]);
   }
 }
 
@@ -249,5 +255,142 @@ void main() {
       find.byType(LiteCover).first,
     ).dx;
     expect(coverLeft - rowLeft, closeTo(29, 1));
+  });
+
+  testWidgets('长按拖动：手指所在行即时让位，松手副本落位后再提交', (tester) async {
+    final _Controller controller = _Controller();
+    addTearDown(controller.dispose);
+    final List<SirenSong> songs = _songs(8);
+    controller.update(
+      BasicViewState(
+        queue: songs,
+        queueIndex: 0,
+        playingTrack: songs[0],
+        playing: true,
+        song: songs[0],
+      ),
+    );
+    await tester.pumpWidget(_page(controller));
+
+    // 当前曲在第 0 行（无定位偏移），拖第二行（曲目01，位于视口内）下移。
+    final Offset start = tester.getCenter(find.text('曲目01'));
+    final TestGesture gesture = await tester.startGesture(start);
+    await tester.pump(const Duration(milliseconds: 600));
+    await gesture.moveBy(const Offset(0, 58));
+    await tester.pump(const Duration(milliseconds: 150));
+    await gesture.moveBy(const Offset(0, 58));
+    await tester.pump(const Duration(milliseconds: 150));
+    // 副本行框所在行即时让位（零额外位移）：曲目02 顶到曲目01 原位、
+    // 曲目03 顶到曲目02 原位（两行让位合围出「洞」，洞在副本所在行）。
+    // （曲目01 ≥1 份：真身在 Visibility 内 element 保留不重载；快照就绪时
+    // feedback 是 RawImage 无文本，快照未就绪的 fallback 有副本文本。）
+    expect(find.text('曲目01'), findsAtLeastNWidgets(1));
+    expect(
+      tester.getCenter(find.text('曲目02')).dy,
+      closeTo(start.dy, 1.5),
+    );
+    expect(
+      tester.getCenter(find.text('曲目03')).dy,
+      closeTo(start.dy + 58, 1.5),
+    );
+
+    await gesture.up();
+    // 松手直接提交（判定走副本行框，副本与「洞」已对齐——无滑回动画、
+    // 零位移、零闪烁）。
+    await tester.pump();
+    expect(controller.moves, hasLength(1));
+    expect(controller.moves.first, <int>[1, 3]);
+    // 提交帧瞬切：让位偏移零动画归零——曲目02 已回原位。
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(tester.getCenter(find.text('曲目02')).dy, closeTo(301.15, 1.5));
+    // 播放状态不受重排影响（fake 未发布新状态）。
+    expect(controller.state.queueIndex, 0);
+  });
+
+  testWidgets('长按前指针漂移（<slop）：判定锚点取按下点，不随 pending 位移偏移', (
+    tester,
+  ) async {
+    final _Controller controller = _Controller();
+    addTearDown(controller.dispose);
+    final List<SirenSong> songs = _songs(8);
+    controller.update(
+      BasicViewState(
+        queue: songs,
+        queueIndex: 0,
+        playingTrack: songs[0],
+        playing: true,
+        song: songs[0],
+      ),
+    );
+    await tester.pumpWidget(_page(controller));
+
+    final Offset start = tester.getCenter(find.text('曲目01'));
+    // 按下后、长按计时器到点前小幅移动（16px < kTouchSlop，不惊动滚动）：
+    // 这段 pending 位移会在拖起瞬间派发（delta=16 且 globalPosition=按下点，
+    // 见 MultiDragPointerState._startDrag）。
+    final TestGesture gesture = await tester.startGesture(start);
+    await gesture.moveBy(const Offset(0, 16));
+    await tester.pump(const Duration(milliseconds: 600));
+    await gesture.moveBy(const Offset(0, 58));
+    await tester.pump(const Duration(milliseconds: 150));
+
+    // 判定行 = 副本行框所在行（锚点取 dragAnchorStrategy 的返回值，与 SDK
+    // 副本同源）：指针在曲目01 中心下方 74px → 落点行 2。
+    // （曾用「首个 update 的 global − 累计 delta」反推锚点——首个 update
+    // 携带的是当前指针位置 + 累计 pending delta，批次语义下锚点漂移，
+    // 判定行偏到 3，即「目标位置比手指下移」。）
+    await gesture.up();
+    await tester.pump();
+    expect(controller.moves, hasLength(1));
+    expect(controller.moves.first, <int>[1, 2]);
+  });
+
+  testWidgets('显示缩放 125%：判定行与副本行框一致（不随缩放偏移）', (tester) async {
+    final _Controller controller = _Controller();
+    addTearDown(controller.dispose);
+    final List<SirenSong> songs = _songs(8);
+    controller.update(
+      BasicViewState(
+        queue: songs,
+        queueIndex: 0,
+        playingTrack: songs[0],
+        playing: true,
+        song: songs[0],
+      ),
+    );
+    // 与设备一致的显示缩放：整树 Transform.scale(1.25)，内容按 640×480
+    // 逻辑布局。旧实现把「两全局原点相减」当局部距离用，缩放单位与
+    // scroll.offset 混算 → 拖动距离越大判定行越偏下。
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Align(
+          alignment: Alignment.topLeft,
+          child: Transform.scale(
+            scale: 1.25,
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 800 / 1.25,
+              height: 600 / 1.25,
+              child: _page(controller),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final Offset start = tester.getCenter(find.text('曲目01'));
+    final TestGesture gesture = await tester.startGesture(start);
+    await tester.pump(const Duration(milliseconds: 600));
+    // 每次 72.5 全局像素 = 58 逻辑像素 = 恰好一行。
+    await gesture.moveBy(const Offset(0, 72.5));
+    await tester.pump(const Duration(milliseconds: 150));
+    await gesture.moveBy(const Offset(0, 72.5));
+    await tester.pump(const Duration(milliseconds: 150));
+
+    await gesture.up();
+    await tester.pump();
+    // 缩放无关：判定行仍 = 副本所在行 3（旧实现给 4）。
+    expect(controller.moves, hasLength(1));
+    expect(controller.moves.first, <int>[1, 3]);
   });
 }

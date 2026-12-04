@@ -2693,6 +2693,15 @@ class BasicController extends ChangeNotifier
     _player.clearUpcoming();
   }
 
+  /// 播放队列拖拽重排（Lite 队列页长按拖动）：把第 [from] 行移到 [to] 行。
+  /// 当前曲目行号随移动平移，播放不受影响；状态经播放器 `_emit` 自动发布。
+  void moveQueueItem(int from, int to) {
+    if (_disposed) {
+      return;
+    }
+    _player.moveQueueItem(from, to);
+  }
+
   /// 清空整条队列并停止播放（Lite 队列页「清空」）：当前曲目一并停止、
   /// 播放位置/时长与队列全部归零（Qt `MusicPlayer::stop`，:603-625）。
   /// 历史与播放模式等可恢复偏好不受影响。状态经由播放器 `_emit` 自动发布。

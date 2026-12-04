@@ -230,6 +230,31 @@ class PlaybackQueue {
     return true;
   }
 
+  /// 把第 [from] 行移动到 [to] 行（Lite 队列页长按拖拽重排；Qt 无对应动作）。
+  ///
+  /// 语义 = `insert(to, removeAt(from))`（与 ReorderableListView.onReorder
+  /// 的官方转换一致，from→to 跨过当前项时 UI 层负责把 newIndex 减 1）。
+  /// 当前曲目本身也可拖动：[_index] 随移动平移，不触发播放状态变化；
+  /// 随机模式的历史按歌曲身份记录，不受行号移动影响。
+  bool move(int from, int to) {
+    if (from < 0 || from >= _items.length) {
+      return false;
+    }
+    if (to < 0 || to >= _items.length || from == to) {
+      return false;
+    }
+    _items.insert(to, _items.removeAt(from));
+    if (_index == from) {
+      _index = to;
+    } else if (from < _index && to >= _index) {
+      --_index;
+    } else if (from > _index && to <= _index) {
+      ++_index;
+    }
+    _emit();
+    return true;
+  }
+
   /// 用同一首歌的新元数据刷新当前项，身份不一致时忽略。
   void updateCurrent(Map<String, Object?> track) {
     if (_index < 0 || _index >= _items.length || identity(_items[_index]) != identity(track)) {
