@@ -1,53 +1,63 @@
 # Lite AudioLink 设计
 
 ## 目标
-行动模式（LiteMode）获得独立音频链路与高级音频设置；完全模式（FullMode）不导入、不注册、不显示这些能力，继续使用默认 `MethodChannelBasicAudio`。
 
-## 范围
-- 三种音频引擎：`系统托管`、`低延迟`、`USB DAC`。
-- EQ：总开关、前置放大、低/中/高音和图形均衡器；图示 EQ 使用 Android 设备原生频带。
-- 动态：压缩器与限制器。
-- FX：空间/时间控制与卷积脉冲响应接口；当前设备效果实现空间/宽度与混响相关参数，IR 加载接口预留。
-- 扩展音量与防削波。
-- 人工暂停/继续淡入淡出；切歌、起播、系统媒体命令不启用。收尾与开头重叠的接口保留，但不启用。
-- USB 音频（UAC2）界面与后端：设备枚举、权限、连接状态、设备信息、音频格式、实验性、高级板块。
-- 设置页新增“高级音频设置”，进入完整页面而非独立系统 Activity；页面保持在 Lite Flutter 导航内。
+行动模式（LiteMode）获得与 Flick 上游一致的音频能力；完全模式（FullMode）不初始化 Flick Rust 引擎、不导入 Lite 音频页面，继续使用默认 `MethodChannelBasicAudio`。
+
+## 功能范围
+
+- 三种真实输出引擎：`系统托管`（Rust/Oboe shared）、`低延迟`（Rust/Oboe/AAudio low latency）、`USB DAC 直传`（Flick UAC2 isochronous）。
+- EQ：总开关、前置放大、低/中/高音、10 段图形 EQ 和 Flick 上游 AutoEQ。
+- AutoEQ：内置 466 个上游参数结果，支持品牌/型号检索，并可从固定上游 revision 在线查询缺失型号。
+- 动态：原生压缩器与末端限制器。
+- FX：平衡、节拍、阻尼、滤波、延迟、空间大小、湿声、反馈、宽度和卷积脉冲响应。
+- 卷积：从系统文件选择器载入 WAV/FLAC/AIFF，由 Rust 线程外解码、重采样后换入实时卷积器。
+- 扩展音量与防削波；扩展音量使用源级增益，不修改设备系统音量。
+- 人工暂停/继续淡入淡出；切歌、首次起播和系统媒体命令不触发。首尾重叠接口保留但当前不启用。
+- USB UAC2：设备信息、权限、接口声明、格式策略/自定义格式、DSD、bit-perfect、原始流、音量、热插拔、自动恢复、退出释放和诊断。
 
 ## 非目标
-- 不复制 Flick 的 Rust/Oboe/UAC2 直传栈或 native 依赖。
-- 不修改 Qt、FullMode 播放器、系统音量或公开播放契约。
-- 不承诺物理 UAC2 设备实测；当前设备无 DAC，仅验证协议状态与错误路径。
+
+- 不修改 Qt 场景宿主、FullMode 播放器或公开播放契约。
+- 不自动修改设备系统音量。
+- 当前测试机没有 USB DAC，UAC2 物理输出只能做构建、协议路径和失败路径验证；需要 DAC 才能完成硬件验收。
 
 ## 架构
-- `lib/lite/audio/lite_audio_models.dart`：不可变音频配置、UAC2 模型、状态与序列化。
-- `lib/lite/audio/lite_audio_link.dart`：Lite AudioLink 控制器，保存设置，路由命令，应用 DSP，挂接 Android UAC2。
-- `lib/lite/audio/lite_audio_ports.dart`: UAC2 与 DSP 平台端口抽象 + MethodChannel 实现。
-- `lib/lite/audio/pages/lite_audio_settings_page.dart`: 高级音频设置页面，包含引擎、EQ、动态、FX、音量、防削波、淡入淡出和 UAC2 子页面入口。
-- `lib/lite/audio/pages/lite_uac2_page.dart`: UAC2 设备/格式/实验性/高级界面。
-- `lib/lite/audio/lite_audio_fade.dart`: 人工暂停/恢复淡入淡出。
-- `lib/lite/audio/lite_audio_dsp.dart`: DSP 配置归一化与节流应用。
-- `android/app/src/main/kotlin/rhine/music/database/lite/LiteAudioChannel.kt`: DSP、设备音量增益、UAC2 设备枚举与路由通道。
-- FullMode `MainActivity` 与 Lite `ModeFlutterActivity` 注册保持独立；Lite 注册 LiteAudioChannel，Full 不注册。
 
-## DSP 与设备效果
-- 控制器在 `prepare`/`play` 命令后轮询/监听 `audioSessionId`，保证效果始终绑到当前会话。
-- 效果按优先级重建：EQ（含前置放大/低中高/图示）、DynamicsProcessing、扩展音量增益、FX、防削波限制器。
-- 防削波强制启用限制器，天花板 `0 dBFS`，释放时间与动态限制器共用；扩展音量与防削波组合时限制器最后处理。
-- FX 参数映射：`balance`、`width`、`tempo/damp/filter/delay/size/mix/feedback` 保存并在支持的原生效果上尽力实现；不支持的参数保留为状态并暴露可用性说明。
-- 卷积 IR 用 `bool enabled`、`String path`、`double mix` 预留接口；后端当前返回不支持。
-- 淡入淡出用线性 gain ramp：
-  - 手动暂停：fade-out 后 `pause`；
-  - 手动继续：`play` 后 fade-in；
-  - 切歌/起播/系统命令绕过 `AudioLinkController` 传输命令；
-  - `CrossfadeConfig` 与 `fadeTrack(...)` 预留结尾/开头重叠，不调用。
+- `lib/lite/flick_bridge/`：从固定 Flick 子模块复制的 Flutter Rust Bridge 生成代码。
+- `lib/lite/audio/flick/lite_flick_runtime.dart`：只在 Lite 入口初始化 Rust/Oboe 引擎。
+- `lib/lite/audio/flick/lite_flick_audio_port.dart`：实现 Lite 的 `BasicAudioPort`，支持本地、HTTP 和 `content://` 音源。
+- `lib/lite/audio/flick/lite_flick_dsp_port.dart`：把 EQ、AutoEQ、动态、FX、IR、扩展音量和 UAC2 技术参数直接下发 Flick Rust API。
+- `lib/lite/audio/lite_audio_link.dart`：配置持久化、输出路由、热插拔恢复、人工淡入淡出的编排层。
+- `lib/lite/audio/autoeq/lite_autoeq_catalog.dart`：内置 AutoEQ 目录、搜索和固定 revision 在线查询。
+- `android/app/src/main/kotlin/rhine/music/database/lite/FlickUac2Backend.kt`：USB 枚举、权限、AudioControl/AudioStreaming 接口声明、等时直传注册、硬件音量与热插拔。
+- `android/app/src/main/kotlin/com/mossapps/flick/MainActivity.kt`：Flick Rust JNI 符号所需的精确 JVM façade。
+- `LiteAudioChannel`：Lite-only MethodChannel、IR 文件选择和 UAC2 命令入口。
+
+## DSP 顺序
+
+Flick Rust 音频回调按以下顺序处理：
+
+1. 图形/参数均衡器与前置放大
+2. 压缩器
+3. 空间与时间 FX
+4. 卷积 IR
+5. 末端限制器
+6. 主音量/源级增益
+
+AutoEQ 会生成真实双二阶频段并写入参数 EQ；应用时清除手动图形增益，避免两套曲线叠加。Bit-perfect 或原始流模式会旁路软件 DSP。
 
 ## UAC2
-- Android 系统可见 UAC2 路线：AudioDeviceInfo + USB 权限 + AudioDeviceInfo 路由。
-- 输出设备列表只保留 `TYPE_USB_DEVICE`、`TYPE_USB_HEADSET`、`TYPE_USB_ACCESSORY`。
-- 携带 vendor/product/manufacturer/product/serial/sampleRate/bitDepth/channels/volume/active。
-- 路由优先尝试 `setPreferredDevice`；失败回退到 Android 路由，并如实暴露错误。
-- 音频格式板块展示支持采样率/位深/声道；实验性板块开关 bit-perfect、原始流、高DSD 帮助；高级板块包含 buffer、timeout、自动恢复、特权/开发者诊断。
-- 未接设备显示“未连接”，探测失败不伪造连接。
 
-## 配置
-键前缀 `lite-audio-*`，JSON 原子写入 shared preferences port；所有数值在控制器入口夹取。
+- 设备列表来自 `UsbManager` 与 AudioDeviceInfo，能力来自 USB 描述符、Rust 直传探测和系统路由。
+- 路由时申请权限、打开 USB FD、声明 AudioControl 与 AudioStreaming 输出接口，然后把 FD 和接口 ID 注册给 Flick Rust。
+- 格式策略支持最高质量、兼容 48 kHz/16-bit 和自定义 PCM/DoP/原生 DSD。
+- bit-perfect 请求独占总线锁；退出时可选择释放；错误不会伪装成成功。
+- 硬件音量使用 UAC2 Feature Unit 与 generation 校验；没有硬件控制时明确落到系统媒体音量。
+- 同一设备重新枚举时按 VID/PID/序列号恢复直传。
+
+## 性能与验证
+
+- Debug 埋点覆盖 Rust 引擎启动、DSP 下发、状态轮询、UAC2 扫描/路由和 AutoEQ 资源加载/搜索。
+- 回归测试覆盖模型迁移、播放端口、DSP 映射、AutoEQ、UAC2 控制/热插拔、紧凑手机布局和错误路径。
+- Android debug APK 必须从 `lib/android_entrypoints.dart` 构建，并包含 `librust_lib_flick_player.so` 与 AutoEQ 资源。

@@ -211,9 +211,18 @@ class LiteAudioLink extends ChangeNotifier {
   }
 
   Future<List<LiteUac2Device>> refreshUac2() async {
+    final Stopwatch watch = Stopwatch()..start();
     final List<LiteUac2Device> devices = await uac2.devices();
+    watch.stop();
     if (_disposed) return _uac2Devices;
     _uac2Devices = devices;
+    if (kDebugMode) {
+      LitePerfMonitor.duration('audio_uac2_refresh', watch.elapsed);
+      LitePerfMonitor.event('audio_uac2_refresh', <String, Object?>{
+        'devices': devices.length,
+        'us': watch.elapsed.inMicroseconds,
+      });
+    }
     notifyListeners();
     return devices;
   }
@@ -279,6 +288,8 @@ class LiteAudioLink extends ChangeNotifier {
   }
 
   Future<bool> _routeUac2(String deviceId) async {
+    final Stopwatch watch = Stopwatch()..start();
+    bool result = false;
     if (deviceId.isEmpty) {
       _uac2Status = await uac2.clearRoute();
       if (uac2 is LiteUac2ControlPort) {
@@ -288,31 +299,47 @@ class LiteAudioLink extends ChangeNotifier {
       await storage.write(storageKey, jsonEncode(_config.toJson()));
       await configureEngine();
       await applyDsp();
-      notifyListeners();
-      return true;
-    }
-    final bool allowed = await uac2.requestPermission(deviceId);
-    if (!allowed) {
-      _uac2Status = LiteUac2Status(deviceId: deviceId, error: '需要 USB 权限');
-      notifyListeners();
-      return false;
-    }
-    _uac2Status = await uac2.route(deviceId, _config.uac2);
-    if (_uac2Status.active) {
-      _reconnectDevice = null;
-      _config = _config.copyWith(engine: LiteAudioEngine.usbDac);
-      await storage.write(storageKey, jsonEncode(_config.toJson()));
-      await configureEngine();
-      await applyDsp();
-      if (uac2 is LiteUac2ControlPort) {
-        await (uac2 as LiteUac2ControlPort).setPlaybackActive(true);
-        await (uac2 as LiteUac2ControlPort).setExclusiveMode(
-          _config.uac2.bitPerfect,
-        );
+      result = true;
+    } else {
+      final bool allowed = await uac2.requestPermission(deviceId);
+      if (!allowed) {
+        _uac2Status = LiteUac2Status(deviceId: deviceId, error: '需要 USB 权限');
+        notifyListeners();
+        if (kDebugMode) {
+          LitePerfMonitor.event('audio_uac2_route_failed', <String, Object?>{
+            'device': deviceId,
+            'permission': false,
+            'us': watch.elapsed.inMicroseconds,
+          });
+        }
+        return false;
       }
+      _uac2Status = await uac2.route(deviceId, _config.uac2);
+      if (_uac2Status.active) {
+        _reconnectDevice = null;
+        _config = _config.copyWith(engine: LiteAudioEngine.usbDac);
+        await storage.write(storageKey, jsonEncode(_config.toJson()));
+        await configureEngine();
+        await applyDsp();
+        if (uac2 is LiteUac2ControlPort) {
+          await (uac2 as LiteUac2ControlPort).setPlaybackActive(true);
+          await (uac2 as LiteUac2ControlPort).setExclusiveMode(
+            _config.uac2.bitPerfect,
+          );
+        }
+      }
+      result = _uac2Status.active;
     }
     notifyListeners();
-    return _uac2Status.active;
+    if (kDebugMode) {
+      LitePerfMonitor.duration('audio_uac2_route', watch.elapsed);
+      LitePerfMonitor.event('audio_uac2_route', <String, Object?>{
+        'device': deviceId,
+        'active': result,
+        'us': watch.elapsed.inMicroseconds,
+      });
+    }
+    return result;
   }
 
   Future<bool> updateUac2(LiteUac2Settings settings) async {
