@@ -53,6 +53,7 @@ class _Audio implements BasicAudioPort, BasicAudioVolumePort {
 class _Dsp implements LiteAudioPort {
   LiteAudioEngine configured = LiteAudioEngine.androidManaged;
   int applyCount = 0;
+  bool failUsb = false;
 
   @override
   Future<LiteEngineStatus> configureEngine(
@@ -60,6 +61,12 @@ class _Dsp implements LiteAudioPort {
     String? deviceId,
   }) async {
     configured = engine;
+    if (failUsb && engine == LiteAudioEngine.usbDac) {
+      return LiteEngineStatus(
+        engine: engine,
+        error: 'USB 直传尚未激活，请先选择并授权 UAC2 设备',
+      );
+    }
     return LiteEngineStatus(
       engine: engine,
       active: true,
@@ -176,6 +183,37 @@ void main() {
       find.byKey(const ValueKey<String>('lite-uac2-entry')),
       findsOneWidget,
     );
+  });
+
+  testWidgets('failed USB warning is not embedded in fallback engine rows', (
+    WidgetTester tester,
+  ) async {
+    final _Dsp dsp = _Dsp()..failUsb = true;
+    final LiteAudioLink link = _link(dsp: dsp);
+    addTearDown(link.dispose);
+    await link.load();
+    final Future<bool> update = link.update(
+      link.config.copyWith(engine: LiteAudioEngine.usbDac),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(await update, isFalse);
+    expect(link.config.engine, LiteAudioEngine.androidManaged);
+
+    await tester.pumpWidget(
+      MaterialApp(home: LiteAudioSettingsPage(link: link)),
+    );
+    await tester.pumpAndSettle();
+    final Finder warning = find.text('USB 直传尚未激活，请先选择并授权 UAC2 设备');
+    expect(warning, findsOneWidget);
+    for (final LiteAudioEngine engine in LiteAudioEngine.values) {
+      expect(
+        find.descendant(
+          of: find.byKey(ValueKey<String>('lite-engine-${engine.name}')),
+          matching: warning,
+        ),
+        findsNothing,
+      );
+    }
   });
 
   testWidgets('EQ tab exposes graph, presets, preamp, tone and 10 bands', (

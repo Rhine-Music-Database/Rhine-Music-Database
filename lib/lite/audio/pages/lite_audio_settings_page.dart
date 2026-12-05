@@ -377,17 +377,6 @@ class _EngineRow extends StatelessWidget {
                       height: 1.45,
                     ),
                   ),
-                  if (selected && status?.error.isNotEmpty == true) ...<Widget>[
-                    const SizedBox(height: 6),
-                    Text(
-                      status!.error,
-                      style: TextStyle(
-                        color: palette.muted,
-                        fontSize: 9,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
                 ],
               ),
             ),
