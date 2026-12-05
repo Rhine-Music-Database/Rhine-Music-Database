@@ -315,4 +315,20 @@ void main() {
     // 用户 m10088：lib/app/lifecycle.dart（68b4d60 的架构中立生命周期层）已整体撤回——
     // 它没有任何直接调用方，也不是用户指定要做的功能；断言该文件文档内容的用例随之停用。
   });
+
+  group('lite/MainActivity.kt 行动模式横屏提醒', () {
+    final String liteKt = File(
+      'android/app/src/main/kotlin/rhine/music/database/lite/MainActivity.kt',
+    ).readAsStringSync();
+    final String liteCode = _stripKotlinComments(liteKt);
+
+    test('不锁方向，横屏提醒走原生 AlertDialog 且由 onConfigurationChanged 接管', () {
+      expect(liteCode.contains('setRequestedOrientation'), isFalse);
+      expect(liteCode.contains('android:screenOrientation'), isFalse);
+      expect(liteCode.contains('AlertDialog.Builder'), isTrue);
+      expect(liteCode.contains('onConfigurationChanged'), isTrue);
+      expect(liteCode.contains('super.onConfigurationChanged(newConfig)'), isTrue,
+          reason: '转发给 FlutterActivity，保持 Flutter 自身的显示指标更新');
+    });
+  });
 }
