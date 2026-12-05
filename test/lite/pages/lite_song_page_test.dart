@@ -72,8 +72,23 @@ class _Controller extends BasicController {
   final List<double> seeks = <double>[];
   int playToggles = 0;
 
+  /// [like] 红心切换的记录（快照控制器本地翻转状态）。
+  bool liked = false;
+  int likeToggles = 0;
+
   @override
   BasicViewState get state => snapshot;
+
+  @override
+  bool isLiked(String songId) => liked;
+
+  @override
+  Future<String> toggleLiked(String songId) async {
+    likeToggles++;
+    liked = !liked;
+    notifyListeners();
+    return liked ? '已加入喜欢的歌曲' : '已从喜欢的歌曲移除';
+  }
 
   @override
   Future<void> seekToFraction(double fraction) async {
@@ -256,6 +271,41 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey<String>('lite-open-queue')));
     expect(queueOpens, 1);
+  });
+
+  testWidgets('红心按键位于下一曲右侧，点击切换喜欢状态', (tester) async {
+    tester.view.physicalSize = const Size(400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final _Controller controller = _Controller();
+    addTearDown(controller.dispose);
+    controller.update(_playing(_songA));
+    await tester.pumpWidget(_page(controller, _songA, follow: true));
+    await tester.pumpAndSettle();
+
+    // 位置：红心整体在下一曲右侧（含 24px 间距）。
+    final Rect next = tester.getRect(
+      find.byKey(const ValueKey<String>('lite-controls-next')),
+    );
+    final Rect heart = tester.getRect(
+      find.byKey(const ValueKey<String>('lite-like-song')),
+    );
+    expect(heart.left, greaterThan(next.right));
+
+    // 未喜欢 → 点击加入；文案提示与状态翻转同步。
+    await tester.tap(find.byKey(const ValueKey<String>('lite-like-song')));
+    await tester.pumpAndSettle();
+    expect(controller.likeToggles, 1);
+    expect(controller.liked, isTrue);
+    expect(find.text('已加入喜欢的歌曲'), findsOneWidget);
+
+    // 已喜欢 → 再点移除。
+    await tester.tap(find.byKey(const ValueKey<String>('lite-like-song')));
+    await tester.pumpAndSettle();
+    expect(controller.likeToggles, 2);
+    expect(controller.liked, isFalse);
+    expect(find.text('已从喜欢的歌曲移除'), findsOneWidget);
   });
 
   testWidgets('评论入口携带当前展示曲目', (tester) async {

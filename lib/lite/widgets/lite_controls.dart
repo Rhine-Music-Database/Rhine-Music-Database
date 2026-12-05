@@ -29,31 +29,46 @@ enum LiteGlyph {
   more,
   back,
   download,
+  heart,
   arrowRight,
 }
 
 // [icons] 自绘字形，避免依赖未打包的 Material Icons。
 class LiteIcon extends StatelessWidget {
-  const LiteIcon(this.glyph, {this.size = 20, this.color, super.key});
+  const LiteIcon(
+    this.glyph, {
+    this.size = 20,
+    this.color,
+    this.filled = false,
+    super.key,
+  });
 
   final LiteGlyph glyph;
   final double size;
   final Color? color;
 
+  /// 实心变体（红心等强调态）：仅支持的字形（heart）使用填充绘制。
+  final bool filled;
+
   @override
   Widget build(BuildContext context) => SizedBox.square(
     dimension: size,
     child: CustomPaint(
-      painter: _LiteIconPainter(glyph, color ?? LitePalette.of(context).ink),
+      painter: _LiteIconPainter(
+        glyph,
+        color ?? LitePalette.of(context).ink,
+        filled: filled,
+      ),
     ),
   );
 }
 
 class _LiteIconPainter extends CustomPainter {
-  const _LiteIconPainter(this.glyph, this.color);
+  const _LiteIconPainter(this.glyph, this.color, {this.filled = false});
 
   final LiteGlyph glyph;
   final Color color;
+  final bool filled;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -258,6 +273,16 @@ class _LiteIconPainter extends CustomPainter {
           Offset(w * .8, h * .84),
           stroke,
         );
+      case LiteGlyph.heart:
+        // 心形轮廓：两瓣圆弧用三次贝塞尔近似，实心态（filled）整块填充。
+        final Path heart = Path()
+          ..moveTo(w * .5, h * .82)
+          ..cubicTo(w * .14, h * .58, w * .17, h * .24, w * .37, h * .24)
+          ..cubicTo(w * .46, h * .24, w * .5, h * .31, w * .5, h * .36)
+          ..cubicTo(w * .5, h * .31, w * .54, h * .24, w * .63, h * .24)
+          ..cubicTo(w * .83, h * .24, w * .86, h * .58, w * .5, h * .82)
+          ..close();
+        canvas.drawPath(heart, filled ? fill : stroke);
       case LiteGlyph.arrowRight:
         canvas.drawLine(
           Offset(w * .18, h * .5),

@@ -1,4 +1,4 @@
-// [file] lite_player_page.dart - 区块索引: [detail] [lyrics] [queue] [seek]
+// [file] lite_player_page.dart - 区块索引: [detail] [like] [lyrics] [queue] [seek]
 import 'dart:async';
 import 'dart:io' show File;
 import 'dart:math' as math;
@@ -22,6 +22,9 @@ import '../widgets/lite_detail_flight.dart';
 import '../widgets/lite_frosted.dart';
 import '../widgets/lite_infinity_loader.dart';
 import '../widgets/lite_media_row.dart';
+
+// [like] 已喜欢红心的填充色：固定强调红，不随明暗主题变化。
+const Color _kLikedRed = Color(0xFFE0455A);
 
 // [detail] 对应 Full 竖屏歌曲详情与歌词页。
 class LiteSongPage extends StatefulWidget {
@@ -126,6 +129,15 @@ class _LiteSongPageState extends State<LiteSongPage> {
 
   void _toggleLyrics() {
     setState(() => _lyricsExpanded = !_lyricsExpanded);
+  }
+
+  /// [like] 红心切换：toggle 结果文案走页内轻提示（与保存封面同一通道）。
+  Future<void> _toggleLike(BasicController controller, SirenSong song) async {
+    final String status = await controller.toggleLiked(song.id);
+    if (!mounted || status.isEmpty) {
+      return;
+    }
+    _toast(status);
   }
 
   // [cover] 长按封面「保存封面」：封面矩形实测键 + 上屏文件记录（onPath
@@ -343,6 +355,9 @@ class _LiteSongPageState extends State<LiteSongPage> {
           ? (state.playingTrack ?? widget.song)
           : widget.song;
       final bool isCurrent = state.playingTrack?.id == song.id;
+      // [like] 红心状态：展示曲（当前曲或固定曲）是否已喜欢，toggle 后经
+      // _publish 回流到这里重建。
+      final bool liked = controller.isLiked(song.id);
       final bool showLyrics = isCurrent && state.lyricsPreviewId.isEmpty;
       // [lyrics] 展开生效条件：当前曲且有歌词；不满足时一律按收起渲染，
       // 工具栏按钮也无手势（无歌词/非当前曲不响应点击）。
@@ -721,8 +736,21 @@ class _LiteSongPageState extends State<LiteSongPage> {
                                 ),
                                 const SizedBox(width: 24),
                                 _RoundAction(
+                                  key: const ValueKey<String>(
+                                    'lite-controls-next',
+                                  ),
                                   glyph: LiteGlyph.next,
                                   onTap: controller.next,
+                                ),
+                                const SizedBox(width: 24),
+                                // [like] 红心：切换展示曲的喜欢状态；已喜欢
+                                // 画红色实心，未喜欢画描边。
+                                _RoundAction(
+                                  key: const ValueKey<String>('lite-like-song'),
+                                  glyph: LiteGlyph.heart,
+                                  filled: liked,
+                                  iconColor: liked ? _kLikedRed : null,
+                                  onTap: () => _toggleLike(controller, song),
                                 ),
                               ],
                             ),
@@ -744,6 +772,15 @@ class _LiteSongPageState extends State<LiteSongPage> {
                                 const _RoundAction(
                                   glyph: LiteGlyph.next,
                                   onTap: null,
+                                ),
+                                const SizedBox(width: 24),
+                                // [like] 固定曲（未在播）同样提供红心。
+                                _RoundAction(
+                                  key: const ValueKey<String>('lite-like-song'),
+                                  glyph: LiteGlyph.heart,
+                                  filled: liked,
+                                  iconColor: liked ? _kLikedRed : null,
+                                  onTap: () => _toggleLike(controller, song),
                                 ),
                               ],
                             ),
@@ -1921,10 +1958,13 @@ class _LiteQueuePageState extends State<LiteQueuePage> {
 
 class _RoundAction extends StatelessWidget {
   const _RoundAction({
+    super.key,
     required this.glyph,
     required this.onTap,
     this.primary = false,
     this.loading = false,
+    this.filled = false,
+    this.iconColor,
   });
 
   final LiteGlyph glyph;
@@ -1933,6 +1973,12 @@ class _RoundAction extends StatelessWidget {
 
   /// 加载中/未知态：圆形内改画 ∞ 加载标识（与播放条主键同款），不可点。
   final bool loading;
+
+  /// 实心字形变体（红心已喜欢态）。
+  final bool filled;
+
+  /// 图标颜色覆盖（默认按手势有无取 ink/muted）。
+  final Color? iconColor;
 
   @override
   Widget build(BuildContext context) {
@@ -1965,7 +2011,9 @@ class _RoundAction extends StatelessWidget {
             : LiteIcon(
                 glyph,
                 size: primary ? 27 : 21,
-                color: onTap == null ? palette.muted : palette.ink,
+                filled: filled,
+                color:
+                    iconColor ?? (onTap == null ? palette.muted : palette.ink),
               ),
       ),
     );
