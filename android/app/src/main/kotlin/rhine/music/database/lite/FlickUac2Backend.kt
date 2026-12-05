@@ -64,6 +64,8 @@ internal class FlickUac2Backend(
     private var developerMode = false
     private var audioFocusRequest: AudioFocusRequest? = null
     private var audioFocusGain: Int? = null
+    @Volatile
+    private var nativeReady = false
     private val focusListener =
         AudioManager.OnAudioFocusChangeListener { change ->
             Log.i(TAG, "Direct USB audio focus changed: $change")
@@ -73,6 +75,10 @@ internal class FlickUac2Backend(
         registerHotplugReceiver()
         maybeRequestConnectedDevicePermission()
         notifyChange("attached")
+    }
+
+    fun markNativeReady() {
+        nativeReady = true
     }
 
     fun detach() {
@@ -700,7 +706,11 @@ internal class FlickUac2Backend(
     }
 
     private fun readNativeDebugJson(): String? =
-        runCatching { native.nativeGetRustAudioDebugStateJson() }.getOrNull()
+        if (nativeReady) {
+            runCatching { native.nativeGetRustAudioDebugStateJson() }.getOrNull()
+        } else {
+            null
+        }
 
     private fun hasHardwareVolume(): Boolean =
         activeConnectionUsable() &&

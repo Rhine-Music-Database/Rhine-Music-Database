@@ -65,6 +65,7 @@ class LiteAudioChannel(
                             FlickEngine().initialize(context)
                         }.getOrDefault(false)
                     }
+                    if (initialized) uac2.markNativeReady()
                     result.success(
                         initialized,
                     )
