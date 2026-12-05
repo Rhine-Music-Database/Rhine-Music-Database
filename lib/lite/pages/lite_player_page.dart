@@ -118,6 +118,19 @@ class _LiteSongPageState extends State<LiteSongPage> {
     setState(() => _lyricsExpanded = !_lyricsExpanded);
   }
 
+  /// [seek] 详情页内所有 seek 入口（拖动条提交、点歌词行）的共享目标：
+  /// native 回报追上目标之前，进度条与时间标签保持显示目标值——缓冲期
+  /// native 会先回报 0/旧位置，直接跟回报会来回跳。
+  final ValueNotifier<_SeekTarget?> seekTarget = ValueNotifier<_SeekTarget?>(
+    null,
+  );
+
+  @override
+  void dispose() {
+    seekTarget.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.controller,
@@ -442,6 +455,7 @@ class _LiteSongPageState extends State<LiteSongPage> {
                                 child: _LyricPane(
                                   controller: controller,
                                   palette: palette,
+                                  seekTarget: seekTarget,
                                 ),
                               ),
                           ],
@@ -454,7 +468,11 @@ class _LiteSongPageState extends State<LiteSongPage> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: <Widget>[
                           if (isCurrent) ...[
-                            _SeekControl(controller: controller, state: state),
+                            _SeekControl(
+                              controller: controller,
+                              state: state,
+                              seekTarget: seekTarget,
+                            ),
                             const SizedBox(height: 8),
                             Row(
                               mainAxisAlignment: MainAxisAlignment.center,
@@ -477,9 +495,7 @@ class _LiteSongPageState extends State<LiteSongPage> {
                                       state.playerStatus.startsWith('正在准备'),
                                   onTap:
                                       state.buffering ||
-                                          state.playerStatus.startsWith(
-                                            '正在准备',
-                                          )
+                                          state.playerStatus.startsWith('正在准备')
                                       ? null
                                       : widget.onTogglePlay ??
                                             controller.togglePlay,
@@ -666,10 +682,17 @@ class _LyricSummary extends StatelessWidget {
 ///   锁满自动回中当前行；外部 seek（位置突变 >1.5s）提前解除锁并回中；
 /// - 打开面板与活动行切换（未锁时）都平滑回中。
 class _LyricPane extends StatefulWidget {
-  const _LyricPane({required this.controller, required this.palette});
+  const _LyricPane({
+    required this.controller,
+    required this.palette,
+    required this.seekTarget,
+  });
 
   final BasicController controller;
   final LitePalette palette;
+
+  /// 详情页共享的 seek 目标：点行跳转写入，进度条在 native 追上前保持目标。
+  final ValueNotifier<_SeekTarget?> seekTarget;
 
   @override
   State<_LyricPane> createState() => _LyricPaneState();
@@ -865,6 +888,13 @@ class _LyricPaneState extends State<_LyricPane> {
       final double fraction = (lines[index].startMs / durationMs)
           .clamp(0.0, 1.0)
           .toDouble();
+      // 目标写入共享通知器：缓冲期回报（0/旧位置）不结算，进度条保持
+      // 目标值直到 native 追上，不再先跳回原位。
+      widget.seekTarget.value = _SeekTarget(
+        lines[index].startMs,
+        durationMs,
+        DateTime.now(),
+      );
       unawaited(controller.seekToFraction(fraction));
       // 「跳转到对应位置播放」：暂停中先恢复播放。
       if (!controller.state.playing) {
@@ -995,11 +1025,29 @@ class _LyricPaneState extends State<_LyricPane> {
   }
 }
 
+/// seek 目标记录：目标位置/时长/发起时刻。详情页内的 seek 入口（拖动条
+/// 提交、点歌词行）写入共享通知器，展示层（[_SeekControl]）在 native 回报
+/// 追上目标之前保持显示目标，缓冲期回报（0/旧位置）不参与结算。
+class _SeekTarget {
+  const _SeekTarget(this.positionMs, this.durationMs, this.at);
+
+  final double positionMs;
+  final double durationMs;
+  final DateTime at;
+}
+
 class _SeekControl extends StatefulWidget {
-  const _SeekControl({required this.controller, required this.state});
+  const _SeekControl({
+    required this.controller,
+    required this.state,
+    required this.seekTarget,
+  });
 
   final BasicController controller;
   final BasicViewState state;
+
+  /// 详情页共享的 seek 目标（与歌词面板跳转同一份真值）。
+  final ValueNotifier<_SeekTarget?> seekTarget;
 
   @override
   State<_SeekControl> createState() => _SeekControlState();
@@ -1007,6 +1055,49 @@ class _SeekControl extends StatefulWidget {
 
 class _SeekControlState extends State<_SeekControl> {
   double? _drag;
+
+  /// 最近一次有效位置比例：buffering/时长未知时进度条不再强制归 0，
+  /// 保持原位（旧实现 `canSeek ? … : 0` 是跳回 0 的直接原因）。
+  double _lastFraction = 0;
+
+  /// 落点判定容差（ms）：回报位置落在目标 ± 容差内才算 native 已追上；
+  /// 只设下限会让向后跳转时的 seek 前旧位置（远高于目标）误判结算，
+  /// 进度先跳回原位再落到目标。目标有效期兜底超时，防 seek 失败后
+  /// 目标值永久挂住。
+  static const double _kCatchUpMs = 600;
+  static const Duration _kPendingTimeout = Duration(seconds: 4);
+
+  @override
+  void didUpdateWidget(_SeekControl oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.state.playingTrack?.id != oldWidget.state.playingTrack?.id) {
+      // 换曲：目标与历史位置都失效，回到新曲的真实回报。
+      widget.seekTarget.value = null;
+      _lastFraction = 0;
+    }
+  }
+
+  /// 目标是否已失效：缓冲期一律不结算（此时回报的 0/旧位置不可信，参与
+  /// 判定会让进度先跳回原位再落到目标）；缓冲结束后按「落点贴近目标
+  /// （±600ms）/ 时长变更 / 超时」结算。
+  bool _targetSettled(
+    _SeekTarget target,
+    double positionMs,
+    double durationMs,
+    bool buffering,
+  ) {
+    if (buffering) {
+      return DateTime.now().difference(target.at) > _kPendingTimeout;
+    }
+    if (durationMs > 0 && (target.durationMs - durationMs).abs() > 800) {
+      return true;
+    }
+    if (positionMs > 0 &&
+        (positionMs - target.positionMs).abs() <= _kCatchUpMs) {
+      return true;
+    }
+    return DateTime.now().difference(target.at) > _kPendingTimeout;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1028,6 +1119,32 @@ class _SeekControlState extends State<_SeekControl> {
         final double fraction = durationMs > 0
             ? (positionMs / durationMs).clamp(0.0, 1.0)
             : 0.0;
+        if (canSeek) {
+          _lastFraction = fraction;
+        } else if (_drag != null) {
+          // 拖动中条子被禁用（外部触发 buffering）：拖动值已失去意义。
+          _drag = null;
+        }
+        // 展示值：拖动 > 未结算的 seek 目标 > 最近有效位置 > 实时回报。
+        final _SeekTarget? target = widget.seekTarget.value;
+        final bool settled =
+            target != null &&
+            _targetSettled(target, positionMs, durationMs, buffering);
+        if (target != null && settled) {
+          widget.seekTarget.value = null;
+        }
+        final bool pending = target != null && !settled && durationMs > 0;
+        final double display = _drag != null
+            ? _drag!
+            : pending
+            ? (target.positionMs / durationMs).clamp(0.0, 1.0)
+            : canSeek
+            ? fraction
+            : _lastFraction;
+        // 左侧时间标签跟随展示值（与进度条同一真值，不同步跳回 0:00）。
+        final double displayMs = durationMs > 0
+            ? display * durationMs
+            : positionMs;
         return Column(
           children: [
             SliderTheme(
@@ -1044,13 +1161,20 @@ class _SeekControlState extends State<_SeekControl> {
               child: SizedBox(
                 height: 28,
                 child: Slider(
-                  value: canSeek ? _drag ?? fraction : 0,
+                  value: display,
                   onChanged: canSeek
                       ? (value) => setState(() => _drag = value)
                       : null,
                   onChangeEnd: canSeek
                       ? (value) {
                           setState(() => _drag = null);
+                          // 目标写入共享通知器：缓冲期回报不结算，进度条
+                          // 一直保持目标值直到 native 追上。
+                          widget.seekTarget.value = _SeekTarget(
+                            value * durationMs,
+                            durationMs,
+                            DateTime.now(),
+                          );
                           widget.controller.seekToFraction(value);
                         }
                       : null,
@@ -1063,7 +1187,7 @@ class _SeekControlState extends State<_SeekControl> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(
-                  _timeLabel(positionMs),
+                  _timeLabel(displayMs),
                   style: TextStyle(
                     color: LitePalette.of(context).muted,
                     fontSize: 11,

@@ -620,4 +620,89 @@ void main() {
       lessThanOrEqualTo(560),
     );
   });
+
+  testWidgets('seek 提交后 buffering 报 0：进度条保持目标不跳回 0', (tester) async {
+    final _Controller controller = _Controller();
+    addTearDown(controller.dispose);
+    controller.update(
+      BasicViewState(
+        playingTrack: _songA,
+        song: _songA,
+        playing: true,
+        positionMs: 20000,
+        durationMs: 200000,
+      ),
+    );
+    await tester.pumpWidget(_page(controller, _songA, follow: true));
+    await tester.pump();
+
+    // 初始位置 20s / 200s = 0.1。
+    expect(
+      tester.widget<Slider>(find.byType(Slider)).value,
+      closeTo(0.1, 1e-6),
+    );
+
+    // 拖动松手（onChangeEnd 提交 seek），拖到右端落到目标。
+    await tester.drag(find.byType(Slider), const Offset(600, 0));
+    await tester.pump();
+    expect(controller.seeks, isNotEmpty);
+    final double submitted = controller.seeks.last;
+    final Slider afterDrag = tester.widget<Slider>(find.byType(Slider));
+    expect(afterDrag.value, closeTo(submitted, 1e-6));
+
+    // 跳转过程中 buffering 且 native 短暂回报 0：进度条保持目标值，不归 0。
+    controller.update(
+      BasicViewState(
+        playingTrack: _songA,
+        song: _songA,
+        playing: true,
+        buffering: true,
+        positionMs: 0,
+        durationMs: 200000,
+      ),
+    );
+    await tester.pump();
+    expect(
+      tester.widget<Slider>(find.byType(Slider)).value,
+      closeTo(submitted, 1e-6),
+    );
+
+    // native 落点贴近目标（±600ms 窗口）：切回真实回报。
+    controller.update(
+      BasicViewState(
+        playingTrack: _songA,
+        song: _songA,
+        playing: true,
+        positionMs: 199700,
+        durationMs: 200000,
+      ),
+    );
+    await tester.pump();
+    expect(
+      tester.widget<Slider>(find.byType(Slider)).value,
+      closeTo(199700 / 200000, 1e-3),
+    );
+
+    // 向后跳转：拖到最左端（目标 ≈ 0），缓冲期 native 先回报旧位置（接近
+    // 目标之上）——不结算，进度条保持目标，不先跳回旧位置。
+    await tester.drag(find.byType(Slider), const Offset(-600, 0));
+    await tester.pump();
+    expect(controller.seeks.length, greaterThan(1));
+    final double backward = controller.seeks.last;
+    controller.update(
+      BasicViewState(
+        playingTrack: _songA,
+        song: _songA,
+        playing: true,
+        buffering: true,
+        positionMs: 199700,
+        durationMs: 200000,
+      ),
+    );
+    await tester.pump();
+    expect(
+      tester.widget<Slider>(find.byType(Slider)).value,
+      closeTo(backward, 1e-6),
+    );
+  });
 }
