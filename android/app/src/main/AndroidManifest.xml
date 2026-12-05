@@ -58,16 +58,20 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <!-- DEDUP-37：返回键交给 MainActivity 的 OnBackInvokedCallback（API 33+）与
-             onBackPressed（旧版）处理，顺序是 IME → Qt 宿主视图 → Flutter 默认返回。
-             Qt 在 <application> 上声明同一开关（Qt/android/AndroidManifest.xml:64）；
+        <!-- DEDUP-37 + 预测性返回退出：返回键交给 MainActivity 的 onBackPressed（全部
+             API 级别）统一路由，顺序是 IME → Qt 宿主视图 → Flutter 默认返回。
+             enableOnBackInvokedCallback=false 是系统级「不支持预测性返回」声明：
+             targetSdk 36（Android 16）起预测性返回动画默认开启，这里显式退出——
+             系统不再派发 OnBackInvokedDispatcher（API 33+），返回事件走
+             onBackPressed；MainActivity 里的 dispatcher 注册降级为休眠防御，路由
+             行为不变。Qt 在 <application> 上声明同一开关（Qt/android/AndroidManifest.xml:64），
              这里只声明在本 activity 上，不动 application 级与其它属性。 -->
         <activity
             android:name=".MainActivity"
             android:exported="false"
             android:theme="@style/LaunchTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|navigation|mcc|mnc|density|uiMode"
-            android:enableOnBackInvokedCallback="true"
+            android:enableOnBackInvokedCallback="false"
             android:hardwareAccelerated="true"
             android:windowSoftInputMode="adjustNothing">
             <!-- Specifies an Android theme to apply to this Activity as soon as
@@ -84,7 +88,7 @@
             android:exported="false"
             android:theme="@style/LaunchTheme"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|navigation|mcc|mnc|density|uiMode"
-            android:enableOnBackInvokedCallback="true"
+            android:enableOnBackInvokedCallback="false"
             android:hardwareAccelerated="true"
             android:windowSoftInputMode="adjustResize">
             <meta-data

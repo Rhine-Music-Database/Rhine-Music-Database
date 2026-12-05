@@ -49,6 +49,10 @@ class MainActivity : ModeFlutterActivity() {
 
     /**
      * API 33+ 的返回回调槽位。低版本为 null，系统仍调 [onBackPressed]。
+     *
+     * Manifest 已声明 enableOnBackInvokedCallback=false（不支持预测性返回）：
+     * API 33+ 系统不再经 dispatcher 派发，返回统一走 [onBackPressed]。注册保留为
+     * 防御——若将来重新打开开关，宿主的 pre-hook 仍排在 Flutter 之前生效。
      */
     private val hostBackDispatcher: HostBackDispatcher? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -104,7 +108,8 @@ class MainActivity : ModeFlutterActivity() {
      * 任何 Flutter 返回动作之前；同优先级回调按注册逆序派发，截断后 Flutter 就注册不上。
      * 没人消费时调用 super.onBackPressed()，终点与 Flutter 自己注册一致。
      *
-     * 代价：API 34+ 的预测式返回动画不再由 Flutter 驱动（Qt 侧本来也没有）。
+     * Manifest 已声明不支持预测性返回（enableOnBackInvokedCallback=false）：
+     * 不转调 super 与该声明一致，Flutter 本就不驱动预测式返回动画。
      */
     override fun setFrameworkHandlesBack(frameworkHandlesBack: Boolean) {
         // 注册/注销都由宿主的 hostBackDispatcher 负责（见 onCreate/onDestroy）；
@@ -113,9 +118,10 @@ class MainActivity : ModeFlutterActivity() {
     }
 
     /**
-     * 低版本（< API 33）与系统未走 dispatcher 时的返回入口。
+     * 返回键的统一入口（manifest 已关闭 enableOnBackInvokedCallback，API 33+ 的
+     * 系统返回也走这里，不再经 dispatcher）。
      *
-     * 两个入口都只是"发起一次路由"，不做同步判定：Qt 那边的认领是异步回复，
+     * 入口只"发起一次路由"，不做同步判定：Qt 那边的认领是异步回复，
      * 未认领时由 [dispatchHostBack] 里的回调补上 Flutter 默认返回。
      */
     @Suppress("DEPRECATION")
@@ -272,8 +278,9 @@ class MainActivity : ModeFlutterActivity() {
  *
  * 重复登记同一个实例是静默的"注销后重登"（OnBackInvokedDispatcher.java:100-102），
  * IllegalArgumentException 只在 priority 为负时抛（:103-104），所以这里的 catch 纯属
- * 防御。真失败时保持未注册：API 33+ 且 framework 开关打开时系统会走默认返回动作，
- * API 32- 仍回到 Activity.onBackPressed()——两条路都不崩，只是丢掉 IME/Qt 的 pre-hook。
+ * 防御。真失败时保持未注册：manifest 已关闭 enableOnBackInvokedCallback（不支持
+ * 预测性返回），API 33+ 的返回本就不经 dispatcher，全部落到
+ * Activity.onBackPressed()——注册与否都不崩，只是 pre-hook 的备用通道。
  */
 @Suppress("NewApi")
 private class HostBackDispatcher(

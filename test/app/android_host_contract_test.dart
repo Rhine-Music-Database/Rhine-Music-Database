@@ -60,15 +60,21 @@ void main() {
   final String activityCode = _stripKotlinComments(activityKt);
 
   group('AndroidManifest.xml (DEDUP-37)', () {
-    test('activity 打开 enableOnBackInvokedCallback，且只打开一次', () {
+    test('activity 关闭 enableOnBackInvokedCallback（不支持预测性返回），且只声明一次', () {
       final String activity = _element(manifestCode, '<activity\n            android:name=".MainActivity"');
       expect(activity.contains('android:name=".MainActivity"'), isTrue);
-      expect(activity.contains('android:enableOnBackInvokedCallback="true"'), isTrue);
+      expect(activity.contains('android:enableOnBackInvokedCallback="false"'), isTrue);
       expect(
         _element(manifestCode, '<application'),
         isNot(contains('android:enableOnBackInvokedCallback')),
         reason: '各 Activity 按自己的返回处理声明开关；不在 application 中统一覆盖',
       );
+      // lite 行动模式同样声明不支持预测性返回（targetSdk 36 默认开启，需显式退出）。
+      final String liteActivity = _element(
+        manifestCode,
+        '<activity\n            android:name=".lite.MainActivity"',
+      );
+      expect(liteActivity.contains('android:enableOnBackInvokedCallback="false"'), isTrue);
     });
 
     test('原有 configChanges / allowBackup 未被改写', () {
