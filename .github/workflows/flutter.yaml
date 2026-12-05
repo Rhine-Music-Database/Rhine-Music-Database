@@ -2,6 +2,8 @@ name: Flutter Build
 
 on:
   push:
+    branches:
+      - mainline
   pull_request:
   workflow_dispatch:
 
@@ -46,6 +48,12 @@ jobs:
         shell: bash
         run: git submodule update --init --depth 1 third_party/media-kit
 
+      - name: Check out Flick submodule
+        shell: bash
+        # pubspec 的 path 依赖 rust_lib_flick_player 与 autoeq assets 都指向这里，
+        # 缺了 pub get / flutter build 都会失败。
+        run: git submodule update --init --depth 1 third_party/Flick
+
       - uses: actions/setup-node@v5
         with:
           node-version: '26.11.1'
@@ -55,6 +63,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+
+      # Flick 的 rust_builder 走 cargokit，在 Gradle 构建期间现场编 Rust；
+      # runner 预装环境没有 Rust，且 Flick 的 Cargo.toml 没配预编译产物下载。
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
 
       # AGP 只接受 JDK 17-21，Gradle 必须跑在 21 上。
       # 但 javapatch 的 EXPECTED.sha256 是用 javac 27.0.1 记录的（不同 javac 编出的
