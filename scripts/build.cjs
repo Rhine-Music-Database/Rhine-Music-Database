@@ -97,6 +97,7 @@ function prepareResources() {
         'plugin-control-cli.cjs',
         'plugin-package.cjs',
         'ios-runtime.cjs',
+        'android-web-apis.cjs',
         'ios-web-apis.cjs',
         'ios-system-trust.cjs',
         'lyrics-format.cjs',
@@ -114,9 +115,10 @@ function prepareResources() {
     fs.cpSync('MusicBridge/client', path.join(bridge, 'client'), {
         recursive: true,
     });
-    if (win || mac) {
-        fs.cpSync('MusicBridge/cantonese-data', path.join(bridge, 'cantonese-data'), { recursive: true });
-    }
+    // The Cantonese dictionary is shared by desktop and embedded mobile runtimes.
+    fs.cpSync('MusicBridge/cantonese-data', path.join(bridge, 'cantonese-data'), {
+        recursive: true,
+    });
     fs.cpSync('MusicBridge/core', path.join(bridge, 'core'), {
         recursive: true,
     });

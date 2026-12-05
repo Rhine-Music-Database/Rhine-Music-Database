@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const root = path.resolve('output/resources');
 const out = path.resolve(process.argv[2]);
+const androidRuntime = process.env.RHINE_ANDROID_BUILD === '1';
 const files = [
     'archive-baked-surface.bin',
     'archive-baked-surface-bc7.bin',
@@ -40,9 +41,13 @@ fs.mkdirSync(target, {
 });
 // 发布包只放单文件桥接；平台插件和词典资源单独复制。
 fs.copyFileSync(path.join(bundle, 'MusicBridge/worker.cjs'), path.join(target, 'worker.cjs'));
-for (const name of ['lyrics-source.json', 'LyricsKit-LICENSE', 'NODE-LICENSE']) {
+for (const name of ['lyrics-source.json', 'LyricsKit-LICENSE']) {
     fs.copyFileSync(path.join(bridge, name), path.join(target, name));
 }
+const nodeLicense = fs.existsSync(path.join(bridge, 'NODE-LICENSE'))
+    ? path.join(bridge, 'NODE-LICENSE')
+    : path.resolve('licenses/nodejs-mobile/LICENSE');
+fs.copyFileSync(nodeLicense, path.join(target, 'NODE-LICENSE'));
 fs.copyFileSync(
     path.join(bundle, 'MusicBridge/plugin-control-cli.cjs'),
     path.join(target, 'plugin-control-cli.cjs'),

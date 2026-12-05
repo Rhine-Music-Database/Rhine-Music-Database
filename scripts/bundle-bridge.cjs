@@ -8,8 +8,11 @@ process.chdir(root);
 const source = path.resolve(process.argv[2] || 'output/resources/MusicBridge');
 const output = path.resolve(process.argv[3] || 'output/bridge-build');
 const bridgeOutput = path.join(output, 'MusicBridge');
+const iosRuntime = process.env.RHINE_IOS_BUILD === '1';
 const androidRuntime = process.env.RHINE_ANDROID_BUILD === '1';
-const mobileRuntime = process.env.RHINE_IOS_BUILD === '1' || androidRuntime;
+const mobileRuntime = iosRuntime || androidRuntime;
+const desktopFurigana =
+    !mobileRuntime && ['darwin', 'win32'].includes(process.platform);
 const webApisFile = androidRuntime ? 'android-web-apis.cjs' : 'ios-web-apis.cjs';
 
 /** 校验 esbuild 没有留下无法打包的动态 require，避免发布后才暴露缺模块。 */
@@ -67,7 +70,7 @@ async function main() {
         bundle: true,
         platform: 'node',
         format: 'cjs',
-        target: iosRuntime ? 'node18' : 'node22',
+        target: mobileRuntime ? 'node18' : 'node22',
         define: { 'process.env.RHINE_DESKTOP_FURIGANA': desktopFurigana ? '"1"' : '"0"' },
         logLevel: 'warning',
         logOverride: { 'require-resolve-not-external': 'silent' },
@@ -83,7 +86,7 @@ async function main() {
         bundle: true,
         platform: 'node',
         format: 'cjs',
-        target: iosRuntime ? 'node18' : 'node22',
+        target: mobileRuntime ? 'node18' : 'node22',
         plugins: iosRuntime ? [require('./mobile-bridge-plugin.cjs')('ios-web-apis.cjs')] : [],
     });
     const size = fs.statSync(path.join(bridgeOutput, 'worker.cjs')).size;

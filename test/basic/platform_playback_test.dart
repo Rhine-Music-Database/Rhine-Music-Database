@@ -622,23 +622,21 @@ void main() {
       );
       final int mediaIndex = sharedHost.indexOf('MediaSessionChannel.install(');
       final int audioIndex = sharedHost.indexOf('BasicAudioChannel.install(');
-      // 3D 场景现在是 Qt 自己的 PlatformView（view type "rhine/qt_scene"）：
-      // 工厂在 engine 装配后注册一次，不再是 WebView/Three.js 那套 BasicSceneViewFactory。
-      final int sceneIndex = activity.indexOf('registerViewFactory(');
-      expect(activity, contains('QT_SCENE_VIEW_TYPE'));
       expect(superIndex, greaterThanOrEqualTo(0));
       expect(mediaIndex, greaterThan(superIndex));
       expect(audioIndex, greaterThan(mediaIndex));
-      final int fullSuper = activity.indexOf(
-        'super.configureFlutterEngine(flutterEngine)',
-      );
-      expect(fullSuper, greaterThanOrEqualTo(0));
-      expect(sceneIndex, greaterThan(fullSuper));
+
+      // FullMode 不再创建 Flutter engine：Qt Activity 自己装载完整业务。
+      expect(activity, contains('class MainActivity : QtActivityBase()'));
+      expect(activity, isNot(contains('FlutterActivity')));
+      expect(activity, isNot(contains('registerViewFactory(')));
+      expect(activity, isNot(contains('QT_SCENE_VIEW_TYPE')));
+      expect(activity, isNot(contains('BasicAudioChannel.install(')));
+
+      // Lite 仍使用共享 Flutter 宿主与 liteMain。
       expect(liteHost, contains('class MainActivity : ModeFlutterActivity()'));
+      expect(liteHost, contains('getDartEntrypointFunctionName(): String = "liteMain"'));
       expect(liteHost, isNot(contains('registerViewFactory(')));
-      // 既有返回键与窗口形态的入口一个都不能动。
-      expect(activity, contains('override fun setFrameworkHandlesBack'));
-      expect(activity, contains('applyImmersiveSticky()'));
     });
   });
 }

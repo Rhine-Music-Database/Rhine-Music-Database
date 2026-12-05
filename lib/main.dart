@@ -1,5 +1,5 @@
-// 完全模式（过时） Flutter 入口；Android 原生启动门只负责选择 Full/Lite。
-import 'basic/basic_app.dart';
+// Flutter 启动入口：只负责模式引导与交接，不承载 FullMode 业务界面。
+import 'entry/entry_app.dart';
 import 'core/diagnostics/flutter_bootstrap.dart';
 
-Future<void> main() => runRhineApp(const BasicApp());
+Future<void> main() => runRhineApp(const EntryApp());
