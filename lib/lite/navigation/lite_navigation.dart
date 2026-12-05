@@ -52,7 +52,6 @@ class LiteNavigation extends ChangeNotifier {
   bool get slideClosing => _slideClosing;
 
   String get currentId => _currentId;
-  List<Widget> get details => List<Widget>.unmodifiable(_details);
   Widget? get detail => _details.lastOrNull;
 
   /// [stack] 详情栈全量（自底向上）。壳层按此整栈渲染：被顶部详情盖住的
