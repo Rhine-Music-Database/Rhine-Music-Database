@@ -928,7 +928,7 @@ class _RoundAction extends StatelessWidget {
 }
 
 /// 播放详情最底部五项工具入口。除播放队列外全部是参考图要求的白色圆点
-/// 占位；第三项下方显示 RHINE，暂时替代截图里的 RG 数值。
+/// 占位；五项在同一行上，行底下整条居中显示 RHINE，暂时替代截图里的 RG 数值。
 class _PlayerToolbar extends StatelessWidget {
   const _PlayerToolbar({required this.onOpenQueue});
 
@@ -942,45 +942,47 @@ class _PlayerToolbar extends StatelessWidget {
       decoration: BoxDecoration(
         border: Border(top: BorderSide(color: palette.line, width: .7)),
       ),
-      child: Row(
+      child: Column(
         children: <Widget>[
-          const Expanded(child: _ToolbarPlaceholder(seed: 0)),
-          const Expanded(child: _ToolbarPlaceholder(seed: 1)),
           Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: const <Widget>[
-                _ToolbarDot(),
-                SizedBox(height: 7),
-                Text(
-                  'RHINE',
-                  style: TextStyle(
-                    fontSize: 10,
-                    color: LitePalette.amber,
-                    letterSpacing: .8,
+            child: Row(
+              children: <Widget>[
+                const Expanded(child: _ToolbarPlaceholder(seed: 0)),
+                const Expanded(child: _ToolbarPlaceholder(seed: 1)),
+                const Expanded(child: _ToolbarPlaceholder(seed: 2)),
+                Expanded(
+                  child: Semantics(
+                    button: true,
+                    label: '打开播放队列',
+                    child: InkWell(
+                      key: const ValueKey<String>('lite-open-queue'),
+                      onTap: onOpenQueue,
+                      child: Center(
+                        child: LiteIcon(
+                          LiteGlyph.queue,
+                          size: 20,
+                          color:
+                              onOpenQueue == null ? palette.muted : palette.ink,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
+                const Expanded(child: _ToolbarPlaceholder(seed: 4)),
               ],
             ),
           ),
-          Expanded(
-            child: Semantics(
-              button: true,
-              label: '打开播放队列',
-              child: InkWell(
-                key: const ValueKey<String>('lite-open-queue'),
-                onTap: onOpenQueue,
-                child: Center(
-                  child: LiteIcon(
-                    LiteGlyph.queue,
-                    size: 20,
-                    color: onOpenQueue == null ? palette.muted : palette.ink,
-                  ),
-                ),
+          const Padding(
+            padding: EdgeInsets.only(bottom: 6),
+            child: Text(
+              'RHINE',
+              style: TextStyle(
+                fontSize: 10,
+                color: LitePalette.amber,
+                letterSpacing: .8,
               ),
             ),
           ),
-          const Expanded(child: _ToolbarPlaceholder(seed: 4)),
         ],
       ),
     );
