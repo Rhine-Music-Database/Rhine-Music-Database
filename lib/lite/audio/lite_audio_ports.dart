@@ -103,11 +103,47 @@ abstract interface class LiteUac2Port {
   Future<void> updateSettings(LiteUac2Settings settings);
 }
 
-class MethodChannelLiteUac2 implements LiteUac2Port {
+abstract interface class LiteUac2EventPort {
+  void setDeviceChangeHandler(void Function(List<LiteUac2Device>)? handler);
+}
+
+abstract interface class LiteUac2ControlPort {
+  Future<bool> setVolume(
+    double volume, {
+    bool hardwareOnly = false,
+    bool sliderCurve = false,
+  });
+
+  Future<double?> volume({bool hardwareOnly = false});
+
+  Future<bool> setMuted(bool muted, {bool hardwareOnly = false});
+
+  Future<bool?> muted({bool hardwareOnly = false});
+
+  Future<bool> setPlaybackActive(bool active);
+
+  Future<bool> setExclusiveMode(bool enabled);
+}
+
+class MethodChannelLiteUac2
+    implements LiteUac2Port, LiteUac2EventPort, LiteUac2ControlPort {
   MethodChannelLiteUac2({MethodChannel? channel})
-    : _channel = channel ?? const MethodChannel(liteAudioChannelName);
+    : _channel = channel ?? const MethodChannel(liteAudioChannelName) {
+    _channel.setMethodCallHandler(_handlePlatformCall);
+  }
 
   final MethodChannel _channel;
+  void Function(List<LiteUac2Device>)? _deviceChangeHandler;
+
+  Future<Object?> _handlePlatformCall(MethodCall call) async {
+    if (call.method != 'uac2Changed') return null;
+    final Object? arguments = call.arguments;
+    final List<LiteUac2Device> devices = arguments is Map
+        ? _devicesFrom(arguments['devices'])
+        : const <LiteUac2Device>[];
+    _deviceChangeHandler?.call(devices);
+    return null;
+  }
 
   static LiteUac2Device deviceFromMap(Object? value) =>
       LiteUac2Device.fromMap(value);
@@ -116,11 +152,7 @@ class MethodChannelLiteUac2 implements LiteUac2Port {
   Future<List<LiteUac2Device>> devices() async {
     try {
       final Object? value = await _channel.invokeMethod<Object?>('uac2Devices');
-      if (value is! List) return const <LiteUac2Device>[];
-      return <LiteUac2Device>[
-        for (final Object? item in value)
-          if (item is Map) deviceFromMap(item),
-      ];
+      return _devicesFrom(value);
     } on MissingPluginException {
       return const <LiteUac2Device>[];
     } on PlatformException {
@@ -184,5 +216,118 @@ class MethodChannelLiteUac2 implements LiteUac2Port {
     } on PlatformException {
       return;
     }
+  }
+
+  @override
+  void setDeviceChangeHandler(
+    void Function(List<LiteUac2Device>)? handler,
+  ) {
+    _deviceChangeHandler = handler;
+  }
+
+  @override
+  Future<bool> setVolume(
+    double volume, {
+    bool hardwareOnly = false,
+    bool sliderCurve = false,
+  }) async {
+    try {
+      final Object? value = await _channel.invokeMethod<Object?>(
+        'uac2SetVolume',
+        <String, Object?>{
+          'volume': volume.clamp(0, 1),
+          'hardwareOnly': hardwareOnly,
+          'sliderCurve': sliderCurve,
+        },
+      );
+      return value == true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  @override
+  Future<double?> volume({bool hardwareOnly = false}) async {
+    try {
+      final Object? value = await _channel.invokeMethod<Object?>(
+        'uac2GetVolume',
+        <String, Object?>{'hardwareOnly': hardwareOnly},
+      );
+      return value is num ? value.toDouble() : null;
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  @override
+  Future<bool> setMuted(bool muted, {bool hardwareOnly = false}) async {
+    try {
+      final Object? value = await _channel.invokeMethod<Object?>(
+        'uac2SetMuted',
+        <String, Object?>{'muted': muted, 'hardwareOnly': hardwareOnly},
+      );
+      return value == true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  @override
+  Future<bool?> muted({bool hardwareOnly = false}) async {
+    try {
+      final Object? value = await _channel.invokeMethod<Object?>(
+        'uac2GetMuted',
+        <String, Object?>{'hardwareOnly': hardwareOnly},
+      );
+      return value is bool ? value : null;
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  @override
+  Future<bool> setPlaybackActive(bool active) async {
+    try {
+      final Object? value = await _channel.invokeMethod<Object?>(
+        'uac2SetPlaybackActive',
+        <String, Object?>{'active': active},
+      );
+      return value == true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> setExclusiveMode(bool enabled) async {
+    try {
+      final Object? value = await _channel.invokeMethod<Object?>(
+        'uac2SetExclusiveMode',
+        <String, Object?>{'enabled': enabled},
+      );
+      return value == true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static List<LiteUac2Device> _devicesFrom(Object? value) {
+    if (value is! List) return const <LiteUac2Device>[];
+    return <LiteUac2Device>[
+      for (final Object? item in value)
+        if (item is Map) deviceFromMap(item),
+    ];
   }
 }

@@ -191,5 +191,67 @@ void main() {
       expect(uac2.settingsSent, settings);
       expect(status.active, isTrue);
     });
+
+    test('UAC2 control methods use the direct route channel', () async {
+      final List<String> calls = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall call) async {
+        calls.add(call.method);
+        return switch (call.method) {
+          'uac2GetVolume' => 0.42,
+          'uac2GetMuted' => false,
+          _ => true,
+        };
+      });
+      final MethodChannelLiteUac2 uac2 = MethodChannelLiteUac2(channel: channel);
+      expect(await uac2.setVolume(.42, hardwareOnly: true), isTrue);
+      expect(await uac2.volume(hardwareOnly: true), .42);
+      expect(await uac2.setMuted(true, hardwareOnly: true), isTrue);
+      expect(await uac2.muted(hardwareOnly: true), isFalse);
+      expect(await uac2.setPlaybackActive(true), isTrue);
+      expect(await uac2.setExclusiveMode(true), isTrue);
+      expect(calls, containsAll(<String>[
+        'uac2SetVolume',
+        'uac2GetVolume',
+        'uac2SetMuted',
+        'uac2GetMuted',
+        'uac2SetPlaybackActive',
+        'uac2SetExclusiveMode',
+      ]));
+    });
+
+    testWidgets('UAC2 hot-plug events publish fresh devices', (
+      WidgetTester tester,
+    ) async {
+      final MethodChannelLiteUac2 uac2 = MethodChannelLiteUac2(
+        channel: channel,
+      );
+      List<LiteUac2Device>? observed;
+      uac2.setDeviceChangeHandler((List<LiteUac2Device> devices) {
+        observed = devices;
+      });
+      final ByteData payload = const StandardMethodCodec().encodeMethodCall(
+        const MethodCall('uac2Changed', <String, Object?>{
+          'reason': 'attached',
+          'devices': <Map<String, Object?>>[
+            <String, Object?>{
+              'id': 'dac-2',
+              'productName': 'Portable DAC',
+              'sampleRates': <int>[48000, 192000],
+              'bitDepths': <int>[24, 32],
+              'channels': 2,
+            },
+          ],
+        }),
+      );
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        liteAudioChannelName,
+        payload,
+        (_) {},
+      );
+      expect(observed?.single.id, 'dac-2');
+      expect(observed?.single.sampleRates, contains(192000));
+      uac2.setDeviceChangeHandler(null);
+    });
   });
 }

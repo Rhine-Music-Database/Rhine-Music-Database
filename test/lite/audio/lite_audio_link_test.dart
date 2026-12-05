@@ -135,6 +135,7 @@ class _Dsp implements LiteAudioPort {
 
 class _Uac2 implements LiteUac2Port {
   LiteUac2Settings? settings;
+  int routeCalls = 0;
   LiteUac2Status routeStatus = const LiteUac2Status(
     deviceId: 'dac',
     connected: true,
@@ -153,6 +154,7 @@ class _Uac2 implements LiteUac2Port {
     String deviceId,
     LiteUac2Settings settings,
   ) async {
+    routeCalls += 1;
     this.settings = settings;
     return routeStatus;
   }
@@ -163,6 +165,57 @@ class _Uac2 implements LiteUac2Port {
   @override
   Future<void> updateSettings(LiteUac2Settings settings) async {
     this.settings = settings;
+  }
+}
+
+class _RichUac2 extends _Uac2
+    implements LiteUac2EventPort, LiteUac2ControlPort {
+  List<LiteUac2Device> available = const <LiteUac2Device>[];
+  void Function(List<LiteUac2Device>)? _handler;
+  bool playbackActive = false;
+  bool exclusive = false;
+
+  void emitDevices(List<LiteUac2Device> devices) {
+    available = devices;
+    _handler?.call(devices);
+  }
+
+  @override
+  Future<List<LiteUac2Device>> devices() async => available;
+
+  @override
+  void setDeviceChangeHandler(
+    void Function(List<LiteUac2Device>)? handler,
+  ) {
+    _handler = handler;
+  }
+
+  @override
+  Future<bool> setVolume(
+    double volume, {
+    bool hardwareOnly = false,
+    bool sliderCurve = false,
+  }) async => true;
+
+  @override
+  Future<double?> volume({bool hardwareOnly = false}) async => .5;
+
+  @override
+  Future<bool> setMuted(bool muted, {bool hardwareOnly = false}) async => true;
+
+  @override
+  Future<bool?> muted({bool hardwareOnly = false}) async => false;
+
+  @override
+  Future<bool> setPlaybackActive(bool active) async {
+    playbackActive = active;
+    return true;
+  }
+
+  @override
+  Future<bool> setExclusiveMode(bool enabled) async {
+    exclusive = enabled;
+    return true;
   }
 }
 
@@ -460,5 +513,57 @@ void main() {
     link.dispose();
     expect(dsp.releaseCount, 1);
     expect(audio.calls.where((String call) => call == 'dispose'), hasLength(1));
+  });
+
+  test('UAC2 hot-plug auto-engages direct USB and control state', () async {
+    final _Dsp dsp = _Dsp();
+    final _RichUac2 uac2 = _RichUac2();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: MemoryBasicSettingsPort(),
+      dsp: dsp,
+      uac2: uac2,
+      storageKey: 'lite-audio-config',
+    );
+    await link.load();
+    uac2.emitDevices(const <LiteUac2Device>[
+      LiteUac2Device(
+        id: 'usb-dac',
+        productName: 'Portable DAC',
+        sampleRates: <int>[48000, 192000],
+        bitDepths: <int>[24, 32],
+      ),
+    ]);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(link.uac2Status.active, isTrue);
+    expect(link.config.engine, LiteAudioEngine.usbDac);
+    expect(uac2.playbackActive, isTrue);
+    expect(uac2.exclusive, isFalse);
+    expect(dsp.configuredEngine, LiteAudioEngine.usbDac);
+    addTearDown(link.dispose);
+  });
+
+  test('UAC2 hot-plug does not auto-route when disabled', () async {
+    final MemoryBasicSettingsPort storage = MemoryBasicSettingsPort(
+      values: <String, String>{
+        'lite-audio-config': '{"uac2":{"autoEngageUsbDac":false}}',
+      },
+    );
+    final _RichUac2 uac2 = _RichUac2();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: storage,
+      dsp: _Dsp(),
+      uac2: uac2,
+      storageKey: 'lite-audio-config',
+    );
+    await link.load();
+    uac2.emitDevices(const <LiteUac2Device>[
+      LiteUac2Device(id: 'usb-dac', productName: 'Portable DAC'),
+    ]);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(uac2.routeCalls, 0);
+    expect(link.uac2Status.active, isFalse);
+    addTearDown(link.dispose);
   });
 }

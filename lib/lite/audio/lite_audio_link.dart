@@ -45,6 +45,7 @@ class LiteAudioLink extends ChangeNotifier {
   int? _observedAudioGeneration;
   int? _probedAudioGeneration;
   bool _audioListenerAttached = false;
+  bool _uac2HandlerAttached = false;
   bool _sessionProbeInFlight = false;
   Timer? _commitTimer;
   Completer<bool>? _commitCompleter;
@@ -76,6 +77,10 @@ class LiteAudioLink extends ChangeNotifier {
     }
     notifyListeners();
     await refreshUac2();
+    if (uac2 is LiteUac2EventPort && !_uac2HandlerAttached) {
+      (uac2 as LiteUac2EventPort).setDeviceChangeHandler(_uac2DevicesChanged);
+      _uac2HandlerAttached = true;
+    }
     await configureEngine(fallbackOnFailure: true);
     await applyDsp();
   }
@@ -143,6 +148,9 @@ class LiteAudioLink extends ChangeNotifier {
       return false;
     }
     await uac2.updateSettings(snapshot.uac2);
+    if (_uac2Status.active && uac2 is LiteUac2ControlPort) {
+      await (uac2 as LiteUac2ControlPort).setExclusiveMode(snapshot.uac2.bitPerfect);
+    }
     await applyDsp();
     if (!completer.isCompleted) completer.complete(true);
     return true;
@@ -202,9 +210,23 @@ class LiteAudioLink extends ChangeNotifier {
     return devices;
   }
 
+  void _uac2DevicesChanged(List<LiteUac2Device> devices) {
+    if (_disposed) return;
+    _uac2Devices = devices;
+    notifyListeners();
+    if (_config.uac2.autoEngageUsbDac &&
+        !_uac2Status.active &&
+        devices.isNotEmpty) {
+      unawaited(routeUac2(devices.first.id));
+    }
+  }
+
   Future<bool> routeUac2(String deviceId) async {
     if (deviceId.isEmpty) {
       _uac2Status = await uac2.clearRoute();
+      if (uac2 is LiteUac2ControlPort) {
+        await (uac2 as LiteUac2ControlPort).setPlaybackActive(false);
+      }
       _config = _config.copyWith(engine: LiteAudioEngine.androidManaged);
       await storage.write(storageKey, jsonEncode(_config.toJson()));
       await configureEngine();
@@ -224,6 +246,12 @@ class LiteAudioLink extends ChangeNotifier {
       await storage.write(storageKey, jsonEncode(_config.toJson()));
       await configureEngine();
       await applyDsp();
+      if (uac2 is LiteUac2ControlPort) {
+        await (uac2 as LiteUac2ControlPort).setPlaybackActive(true);
+        await (uac2 as LiteUac2ControlPort).setExclusiveMode(
+          _config.uac2.bitPerfect,
+        );
+      }
     }
     notifyListeners();
     return _uac2Status.active;
@@ -235,6 +263,62 @@ class LiteAudioLink extends ChangeNotifier {
       await routeUac2(_uac2Status.deviceId);
     }
     return changed;
+  }
+
+  Future<bool> setUac2Volume(
+    double volume, {
+    bool hardwareOnly = false,
+    bool sliderCurve = false,
+  }) async {
+    if (uac2 is! LiteUac2ControlPort) return false;
+    final bool changed = await (uac2 as LiteUac2ControlPort).setVolume(
+      volume,
+      hardwareOnly: hardwareOnly,
+      sliderCurve: sliderCurve,
+    );
+    if (changed) await refreshUac2RouteStatus();
+    return changed;
+  }
+
+  Future<bool> setUac2Muted(
+    bool muted, {
+    bool hardwareOnly = false,
+  }) async {
+    if (uac2 is! LiteUac2ControlPort) return false;
+    final bool changed = await (uac2 as LiteUac2ControlPort).setMuted(
+      muted,
+      hardwareOnly: hardwareOnly,
+    );
+    if (changed) await refreshUac2RouteStatus();
+    return changed;
+  }
+
+  Future<void> refreshUac2RouteStatus() async {
+    if (!_uac2Status.active || _uac2Status.deviceId.isEmpty) return;
+    if (uac2 is LiteUac2ControlPort) {
+      final double? volume = await (uac2 as LiteUac2ControlPort).volume();
+      final bool? muted = await (uac2 as LiteUac2ControlPort).muted();
+      _uac2Status = LiteUac2Status(
+        deviceId: _uac2Status.deviceId,
+        connected: _uac2Status.connected,
+        active: _uac2Status.active,
+        error: _uac2Status.error,
+        state: _uac2Status.state,
+        routeLabel: _uac2Status.routeLabel,
+        warning: _uac2Status.warning,
+        compatibilityNotice: _uac2Status.compatibilityNotice,
+        currentFormat: _uac2Status.currentFormat,
+        volumeMode: _uac2Status.volumeMode,
+        hasVolumeControl: _uac2Status.hasVolumeControl,
+        volumeControlWritable: _uac2Status.volumeControlWritable,
+        volumeFraction: volume ?? _uac2Status.volumeFraction,
+        muted: muted ?? _uac2Status.muted,
+        directUsbRegistered: _uac2Status.directUsbRegistered,
+        usbInterfaceClaimed: _uac2Status.usbInterfaceClaimed,
+        externalRoute: _uac2Status.externalRoute,
+      );
+      notifyListeners();
+    }
   }
 
   Future<void> applyDsp() async {
@@ -328,6 +412,10 @@ class LiteAudioLink extends ChangeNotifier {
     if (_audioListenerAttached) {
       audio.removeListener(_audioStateChanged);
       _audioListenerAttached = false;
+    }
+    if (_uac2HandlerAttached && uac2 is LiteUac2EventPort) {
+      (uac2 as LiteUac2EventPort).setDeviceChangeHandler(null);
+      _uac2HandlerAttached = false;
     }
     _commitTimer?.cancel();
     _commitCompleter?.complete(false);

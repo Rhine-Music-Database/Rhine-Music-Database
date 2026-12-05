@@ -32,6 +32,7 @@ class LiteAudioChannel(
 ) {
 
     private val methodChannel = MethodChannel(messenger, CHANNEL)
+    private val uac2 = FlickUac2Backend(messenger, contextProvider)
 
     private var equalizer: Equalizer? = null
     private var dynamics: DynamicsProcessing? = null
@@ -47,6 +48,7 @@ class LiteAudioChannel(
     private val handler = Handler(Looper.getMainLooper())
 
     fun attach() {
+        uac2.attach()
         methodChannel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "audioSessionId" -> result.success(audioSessionId())
@@ -73,13 +75,21 @@ class LiteAudioChannel(
                     (call.arguments as? Map<*, *>)?.get("uri") as? String,
                     result,
                 )
-                "uac2Devices" -> result.success(uac2Devices())
+                "uac2Devices" -> result.success(uac2.listDevices())
                 "uac2Permission" -> requestUsbPermission(
                     (call.arguments as? Map<*, *>)?.get("deviceId") as? String,
                     result,
                 )
-                "uac2Route" -> result.success(route(call.arguments))
-                "uac2ClearRoute" -> result.success(clearRoute())
+                "uac2Route" -> {
+                    val arguments = call.arguments as? Map<*, *>
+                    result.success(
+                        uac2.route(
+                            arguments?.get("deviceId") as? String,
+                            arguments?.get("settings") as? Map<String, Any?>,
+                        ),
+                    )
+                }
+                "uac2ClearRoute" -> result.success(uac2.clearRoute())
                 "uac2Settings" -> {
                     val arguments = call.arguments as? Map<*, *>
                     uac2Settings = arguments
@@ -88,13 +98,47 @@ class LiteAudioChannel(
                             key.toString() to value
                         }
                         ?: emptyMap()
+                    uac2.updateSettings(uac2Settings)
                     result.success(uac2Settings)
                 }
-                "uac2Diagnostics" -> result.success(
-                    mapOf(
-                        "lastRoutedDeviceId" to lastRoutedDeviceId,
-                        "settings" to uac2Settings,
-                        "systemSessionId" to BasicAudioChannel.currentAudioSessionId(),
+                "uac2Diagnostics" -> result.success(uac2.diagnostics())
+                "uac2SetPlaybackActive" -> result.success(
+                    uac2.setPlaybackActive(
+                        (call.arguments as? Map<*, *>)?.get("active") == true,
+                    ),
+                )
+                "uac2SetExclusiveMode" -> result.success(
+                    uac2.setExclusiveMode(
+                        (call.arguments as? Map<*, *>)?.get("enabled") == true,
+                    ),
+                )
+                "uac2SetVolume" -> {
+                    val arguments = call.arguments as? Map<*, *>
+                    result.success(
+                        uac2.setVolume(
+                            volume = (arguments?.get("volume") as? Number)?.toDouble(),
+                            hardwareOnly = arguments?.get("hardwareOnly") == true,
+                            sliderCurve = arguments?.get("sliderCurve") == true,
+                        ),
+                    )
+                }
+                "uac2GetVolume" -> result.success(
+                    uac2.getVolume(
+                        (call.arguments as? Map<*, *>)?.get("hardwareOnly") == true,
+                    ),
+                )
+                "uac2SetMuted" -> {
+                    val arguments = call.arguments as? Map<*, *>
+                    result.success(
+                        uac2.setMuted(
+                            (arguments?.get("muted") as? Boolean) == true,
+                            (arguments?.get("hardwareOnly") as? Boolean) == true,
+                        ),
+                    )
+                }
+                "uac2GetMuted" -> result.success(
+                    uac2.getMuted(
+                        (call.arguments as? Map<*, *>)?.get("hardwareOnly") == true,
                     ),
                 )
                 else -> result.notImplemented()
@@ -104,6 +148,7 @@ class LiteAudioChannel(
 
     fun detach() {
         methodChannel.setMethodCallHandler(null)
+        uac2.detach()
         releaseEffects()
         cleanupPermissionRequest()
     }
