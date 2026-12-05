@@ -81,22 +81,13 @@ class LiteFlightSource {
   final String? coverPath;
 }
 
-  /// 详情页里三枚共享元素落点的测量钥匙。由打开方创建：页面挂到自己的
-  /// 封面/标题/艺术家-专辑组件上，flight 在首帧布局后据此实测目标矩形。
+/// 详情页里三枚共享元素落点的测量钥匙。由打开方创建：页面挂到自己的
+/// 封面/标题/艺术家-专辑组件上，flight 在首帧布局后据此实测目标矩形。
 class LiteSongFlightKeys {
   final GlobalKey cover = GlobalKey();
   final GlobalKey title = GlobalKey();
   final GlobalKey artist = GlobalKey();
 }
-
-/// 副本内容的实时曲目（跟随播放）：与打开时捕获的 [LiteFlightSource.song]
-/// 不同 = 详情开着的时候切了歌。倒放退场期间三枚副本取的是**打开时那份**
-/// 封面/文字，会带着旧封面飞回已经显示新曲目的播放条上——旧封面在返回的
-/// 一瞬间闪现（副本的垫图也是旧曲目那张条子图，没法直接换成新内容：新图
-/// 解析要走异步往返，快退里照样闪占位块）。所以切歌后的退场直接不出副本，
-/// 页面随整页淡出、表面塌回，底下条子上的新封面自然露出来——与下拉退出
-/// （共享元素返场不跟手）同一观感。为空回调/为空曲目 = 视为没切歌。
-typedef LiteFlightLiveSong = ValueGetter<SirenSong?>;
 
 /// 飞行进度（0..1，已过缓动；1 = 完成）。页面用它把共享元素真身藏到
 /// 交接窗口开始，再淡入接棒。
@@ -159,7 +150,6 @@ class LiteDetailFlight extends StatefulWidget {
     required this.source,
     required this.flightKeys,
     required this.child,
-    this.liveSong,
     this.closeEpoch,
     this.onClosed,
     this.onDismiss,
@@ -168,10 +158,6 @@ class LiteDetailFlight extends StatefulWidget {
 
   final LiteFlightSource source;
   final LiteSongFlightKeys flightKeys;
-
-  /// [flight] 副本内容的实时曲目：切歌后的退场不出副本（见
-  /// [LiteFlightLiveSong] 的说明）。
-  final LiteFlightLiveSong? liveSong;
 
   /// 真详情页（LiteSongPage，挂了 [LiteSongFlightKeys]）。
   final Widget child;
@@ -542,13 +528,6 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
             final double flyT = ((t - _kFlyFrom) / (_kFlyUntil - _kFlyFrom))
                 .clamp(0.0, 1.0);
             final double reveal = liteFlightRevealOpacity(t);
-            // [stale] 详情开着时切了歌：三枚副本取的还是打开时那份内容，
-            // 倒放会把旧封面/旧文字盖回新曲目的条子上——不出副本。
-            final SirenSong? live = widget.liveSong?.call();
-            final bool staleSong =
-                live != null &&
-                live.id.isNotEmpty &&
-                live.id != widget.source.song.id;
             // [occlude] 副本的可见度必须跟着表面的渐实走，不能从第一帧就
             // 满不透明：t=0 时副本矩形正好压在播放条的封面/标题/副标题上，
             // 而播放条本身还在下面正常绘制——两份同样的字（各自的图层、各自
@@ -615,45 +594,42 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
                 //    上那张清晰封面会先退成垫图（38px 放大）再慢慢变清，就是
                 //    用户报的「触发返回时闪一下」。常驻（隐形）后返回动画直接
                 //    用现成的那一帧反向飞回去。
-                // [stale] 切歌后的退场跳过三枚副本（见 [LiteFlightLiveSong]）。
-                if (!staleSong) ...<Widget>[
-                  _CoverCopy(
-                    source: widget.source,
-                    rect: Rect.lerp(rects.cover, rects.coverTo, flyT)!,
-                    dimension: rects.coverTo.shortestSide
-                        .clamp(64.0, 560.0)
-                        .toDouble(),
-                    opacity: copyOpacity,
+                _CoverCopy(
+                  source: widget.source,
+                  rect: Rect.lerp(rects.cover, rects.coverTo, flyT)!,
+                  dimension: rects.coverTo.shortestSide
+                      .clamp(64.0, 560.0)
+                      .toDouble(),
+                  opacity: copyOpacity,
+                ),
+                _TextCopy(
+                  text: widget.source.song.title,
+                  from: rects.title,
+                  to: rects.titleTo,
+                  progress: flyT,
+                  fromSize: _kTitleFrom,
+                  toSize: _kTitleTo,
+                  color: palette.ink,
+                  weight: FontWeight.w600,
+                  opacity: copyOpacity,
+                ),
+                _TextCopy(
+                  // 副本文本与页面真身一致（artist - album 全式）——交接窗里
+                  // 副本淡出真身淡入时文本无跳变；出发帧与条子上的短文本
+                  // 差异可接受（小字号且被表面覆盖瞬间）。
+                  text: liteSongSubtitle(
+                    widget.source.song.artist,
+                    widget.source.song.album,
                   ),
-                  _TextCopy(
-                    text: widget.source.song.title,
-                    from: rects.title,
-                    to: rects.titleTo,
-                    progress: flyT,
-                    fromSize: _kTitleFrom,
-                    toSize: _kTitleTo,
-                    color: palette.ink,
-                    weight: FontWeight.w600,
-                    opacity: copyOpacity,
-                  ),
-                  _TextCopy(
-                    // 副本文本与页面真身一致（artist - album 全式）——交接窗里
-                    // 副本淡出真身淡入时文本无跳变；出发帧与条子上的短文本
-                    // 差异可接受（小字号且被表面覆盖瞬间）。
-                    text: liteSongSubtitle(
-                      widget.source.song.artist,
-                      widget.source.song.album,
-                    ),
-                    from: rects.artist,
-                    to: rects.artistTo,
-                    progress: flyT,
-                    fromSize: _kArtistFrom,
-                    toSize: _kArtistTo,
-                    color: palette.muted,
-                    weight: FontWeight.w400,
-                    opacity: copyOpacity,
-                  ),
-                ],
+                  from: rects.artist,
+                  to: rects.artistTo,
+                  progress: flyT,
+                  fromSize: _kArtistFrom,
+                  toSize: _kArtistTo,
+                  color: palette.muted,
+                  weight: FontWeight.w400,
+                  opacity: copyOpacity,
+                ),
               ],
             );
           },

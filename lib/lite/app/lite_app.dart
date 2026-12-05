@@ -464,12 +464,9 @@ class _LiteAppState extends State<LiteApp> {
     _installProvider(service, reset: true);
   }
 
-  // [row] 点歌曲行直接起播；点到的就是正在播放这首时改为进详情页，不打断播放。
-  // 判定必须用 playingTrack（真正的播放身份）：打开歌单/专辑/歌手目录会把
-  // state.song 预选为第一首（只选中不播），拿它比较会让刷新/加载后的第一条
-  // 单击被误判成「点的是当前这首」而直接进详情页、不起播。
+  // [row] 点歌曲行直接起播；点到的就是当前这首时改为进详情页，不打断播放。
   void _playSong(SirenSong song) {
-    final SirenSong? current = _controller.state.playingTrack;
+    final SirenSong? current = _controller.state.song;
     if (kDebugMode) {
       LitePerfMonitor.event('play_song', <String, Object?>{
         'id': song.id,
@@ -560,9 +557,6 @@ class _LiteAppState extends State<LiteApp> {
               // [dismiss] 下拉退场过阈值：交给 back()（置 flightClosing 并
               // 递增关闭纪元），flight 从拖到的进度接着倒放。
               onDismiss: _navigation.back,
-              // [stale] 退场时拿实时曲目判断有没有切歌：切了就不出共享元素
-              // 副本，避免旧封面在返回瞬间闪现（见 LiteFlightLiveSong）。
-              liveSong: () => _controller.state.playingTrack ?? flight.song,
               child: page,
             ),
     );

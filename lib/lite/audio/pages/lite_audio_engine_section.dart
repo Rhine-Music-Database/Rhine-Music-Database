@@ -53,13 +53,13 @@ class LiteEngineSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        const SizedBox(height: 20),
-        LiteAudioStatusLine(
-          text:
-              '${_engineName(status.engine)} · ${status.lowLatency ? 'AAudio 低延迟' : '自适应输出'}'
-              '${link.uac2Status.active ? ' · ${link.uac2Status.routeLabel}' : ''}'
-              '${link.uac2Status.currentFormat == null ? '' : ' · ${link.uac2Status.currentFormat!.label}'}',
-        ),
+        // const SizedBox(height: 20),
+        // LiteAudioStatusLine(
+          // text:
+        //       '${_engineName(status.engine)} · ${status.lowLatency ? 'AAudio 低延迟' : '自适应输出'}'
+        //       '${link.uac2Status.active ? ' · ${link.uac2Status.routeLabel}' : ''}'
+        //       '${link.uac2Status.currentFormat == null ? '' : ' · ${link.uac2Status.currentFormat!.label}'}',
+        // ),
         if (dsp.active || dsp.skipped.isNotEmpty)
           const LiteSectionHeading(
             index: 'EN',
@@ -98,8 +98,7 @@ class LiteEngineSection extends StatelessWidget {
         const LiteAudioGuide(
           title: 'NOTICE',
           body:
-              '切换曲目后生效'
-              '启用或禁用 DAC 模式后切换曲目前可能没有音频输出',
+              '切换曲目后生效，启用或禁用 DAC 模式后切换曲目前可能没有音频输出',
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),

@@ -339,66 +339,6 @@ void main() {
     },
   );
 
-  // [stale] 详情开着时切了歌：退场倒放不再出共享元素副本——副本取的是
-  // 打开时那份封面/文字，飞回去会盖在已经显示新曲目的播放条上，旧封面在
-  // 返回瞬间闪现。不出副本，页面整页淡出、表面塌回露出新条子（与下拉
-  // 退出的观感一致）。
-  testWidgets(
-    'close after a track change drops the stale shared-element copies',
-    (tester) async {
-      final ValueNotifier<int> epoch = ValueNotifier<int>(0);
-      addTearDown(epoch.dispose);
-      int closedCount = 0;
-      final LiteSongFlightKeys keys = LiteSongFlightKeys();
-      const SirenSong next = SirenSong(
-        id: 'flight-track-b',
-        title: '换曲后的标题',
-        artist: '艺术家文本',
-        album: '',
-        albumId: '',
-        cover: '',
-        sourceUrl: '',
-        lyricUrl: '',
-        durationMs: 120000,
-      );
-      final LiteDetailFlight flight = LiteDetailFlight(
-        source: const LiteFlightSource(
-          panel: _kPanel,
-          cover: _kCover,
-          title: _kTitle,
-          artist: _kArtist,
-          song: _song,
-        ),
-        flightKeys: keys,
-        closeEpoch: epoch,
-        onClosed: () => closedCount++,
-        liveSong: () => next,
-        child: Column(
-          children: <Widget>[
-            const SizedBox(height: 40),
-            SizedBox(key: keys.cover, width: 100, height: 100),
-            Text(key: keys.title, '标题文本'),
-            Text(key: keys.artist, '艺术家文本'),
-          ],
-        ),
-      );
-
-      await tester.pumpWidget(_harness(flight));
-      await tester.pump(const Duration(milliseconds: 16));
-      await tester.pumpAndSettle();
-
-      // 落定后副本本该常驻（隐形）等退场；切歌后整段撤掉，页面上只剩真身。
-      expect(find.byType(LiteCover), findsNothing);
-      expect(find.text('标题文本'), findsOneWidget);
-
-      epoch.value++;
-      await tester.pumpAndSettle();
-      expect(closedCount, 1);
-      // 倒放全程不出副本：旧封面没有可闪现的位置。
-      expect(find.byType(LiteCover), findsNothing);
-    },
-  );
-
   // [seed] 封面副本不重新加载：它拿播放条**当前上屏的那张图**当垫图——
   // 同一个文件 + 同一个 cacheWidth = 同一个 ImageProvider 键，图像缓存里
   // 已经解码好的那一帧可以直接用，副本首帧就有图（不再「占位块闪一下」）。

@@ -264,7 +264,7 @@ class _DevicesTab extends StatelessWidget {
                   value: status.usbInterfaceClaimed ? '已申请' : '无',
                 ),
                 _InfoRow(
-                  label: '音量权威',
+                  label: '响度控制',
                   value: switch (status.volumeMode) {
                     LiteUac2VolumeMode.system => '系统媒体音量',
                     LiteUac2VolumeMode.hardware => 'DAC 硬件音量',
