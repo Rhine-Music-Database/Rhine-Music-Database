@@ -1,5 +1,6 @@
 package rhine.music.database.lite
 
+import android.app.Activity
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -19,6 +20,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.provider.OpenableColumns
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -45,6 +47,7 @@ class LiteAudioChannel(
     private var permissionReceiver: BroadcastReceiver? = null
     private var pendingPermissionResult: MethodChannel.Result? = null
     private var pendingPermissionTimeout: Runnable? = null
+    private var pendingIrResult: MethodChannel.Result? = null
     private val handler = Handler(Looper.getMainLooper())
 
     fun attach() {
@@ -75,6 +78,7 @@ class LiteAudioChannel(
                     (call.arguments as? Map<*, *>)?.get("uri") as? String,
                     result,
                 )
+                "pickIrFile" -> pickIrFile(result)
                 "uac2Devices" -> result.success(uac2.listDevices())
                 "uac2Permission" -> requestUsbPermission(
                     (call.arguments as? Map<*, *>)?.get("deviceId") as? String,
@@ -151,6 +155,109 @@ class LiteAudioChannel(
         uac2.detach()
         releaseEffects()
         cleanupPermissionRequest()
+        pendingIrResult?.error("DETACHED", "界面已关闭，文件选择已取消", null)
+        pendingIrResult = null
+    }
+
+    private fun pickIrFile(result: MethodChannel.Result) {
+        val activity = contextProvider() as? Activity
+        if (activity == null) {
+            result.error("NO_ACTIVITY", "Activity unavailable", null)
+            return
+        }
+        if (pendingIrResult != null) {
+            result.error("PICKER_BUSY", "Another impulse response picker is open", null)
+            return
+        }
+        pendingIrResult = result
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "audio/*"
+            putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                arrayOf(
+                    "audio/wav",
+                    "audio/x-wav",
+                    "audio/flac",
+                    "audio/x-flac",
+                    "audio/aiff",
+                    "audio/x-aiff",
+                ),
+            )
+        }
+        runCatching { activity.startActivityForResult(intent, REQUEST_PICK_IR) }
+            .onFailure { error ->
+                pendingIrResult = null
+                result.error(
+                    "PICKER_FAILED",
+                    error.message ?: "Unable to open file picker",
+                    null,
+                )
+            }
+    }
+
+    private fun handlePickIrResult(
+        resultCode: Int,
+        data: Intent?,
+    ): Boolean {
+        val pending = pendingIrResult ?: return false
+        pendingIrResult = null
+        if (resultCode != Activity.RESULT_OK) {
+            pending.success(null)
+            return true
+        }
+        val uri = data?.data
+        if (uri == null) {
+            pending.error("NO_URI", "File picker returned no URI", null)
+            return true
+        }
+        val context = contextProvider()
+        if (context == null) {
+            pending.error("NO_CONTEXT", "Context unavailable", null)
+            return true
+        }
+        Thread {
+            val staged = runCatching {
+                val displayName = queryDisplayName(context, uri)
+                    ?: "impulse-response"
+                val root = File(context.cacheDir, "rust-audio/ir").apply { mkdirs() }
+                val extension = displayName.substringAfterLast('.', "audio")
+                val target = File(root, "ir-${uri.toString().hashCode()}.$extension")
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    target.outputStream().use(input::copyTo)
+                } ?: error("无法读取所选 IR 文件")
+                mapOf("path" to target.absolutePath, "name" to displayName)
+            }
+            handler.post {
+                staged.fold(
+                    onSuccess = pending::success,
+                    onFailure = { error ->
+                        pending.error(
+                            "IR_COPY_FAILED",
+                            error.message ?: "IR staging failed",
+                            null,
+                        )
+                    },
+                )
+            }
+        }.start()
+        return true
+    }
+
+    private fun queryDisplayName(context: Context, uri: Uri): String? {
+        return runCatching {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (!cursor.moveToFirst()) return@use null
+                val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (index < 0) null else cursor.getString(index)
+            }
+        }.getOrNull()
     }
     private fun audioSessionId(): Int? = BasicAudioChannel.currentAudioSessionId()
 
@@ -648,6 +755,7 @@ class LiteAudioChannel(
         private const val CHANNEL = "rhine.music.database/lite_audio"
         private const val ACTION_USB_PERMISSION =
             "rhine.music.database.lite.USB_PERMISSION"
+        private const val REQUEST_PICK_IR = 4101
 
         private var current: LiteAudioChannel? = null
 
@@ -661,6 +769,18 @@ class LiteAudioChannel(
                 current?.detach()
                 current = null
             }
+        }
+
+        fun handleActivityResult(
+            activity: Activity,
+            requestCode: Int,
+            resultCode: Int,
+            data: Intent?,
+        ): Boolean {
+            val channel = current ?: return false
+            if (requestCode != REQUEST_PICK_IR) return false
+            if (channel.contextProvider() !== activity) return false
+            return channel.handlePickIrResult(resultCode, data)
         }
     }
 }

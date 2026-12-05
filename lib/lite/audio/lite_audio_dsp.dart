@@ -10,6 +10,7 @@ class LiteAudioPayload {
     required this.audioSessionId,
     required this.eq,
     required this.graphicEq,
+    required this.parametricEq,
     required this.compressor,
     required this.limiter,
     required this.fx,
@@ -21,6 +22,7 @@ class LiteAudioPayload {
   final int? audioSessionId;
   final Map<String, Object?> eq;
   final List<double> graphicEq;
+  final List<Map<String, Object?>> parametricEq;
   final Map<String, Object?> compressor;
   final Map<String, Object?> limiter;
   final Map<String, Object?> fx;
@@ -35,6 +37,7 @@ class LiteAudioPayload {
     'audioSessionId': audioSessionId,
     'eq': eq,
     'graphicEq': graphicEq,
+    'parametricEq': parametricEq,
     'compressor': compressor,
     'limiter': limiter,
     'fx': fx,
@@ -57,7 +60,9 @@ LiteAudioPayload buildLiteAudioPayload(
   ];
   final bool hasBands = bands.any((double gain) => gain.abs() > .01);
   final bool hasPreamp = config.eq.preampDb.abs() > .01;
-  final bool eqEnabled = eqActive && (hasBands || hasPreamp);
+  final LiteAutoEqProfile? autoEq = config.eq.autoEq;
+  final bool eqEnabled =
+      eqActive && (hasBands || hasPreamp || autoEq?.bands.isNotEmpty == true);
   final bool dynamics = config.compressor.enabled || config.limiter.enabled;
   final bool fxEnabled =
       config.fx.enabled && (config.fx.balance.abs() > .01 || config.fx.mix > .01 || config.fx.width > 1.01);
@@ -72,6 +77,10 @@ LiteAudioPayload buildLiteAudioPayload(
     audioSessionId: audioSessionId,
     eq: config.eq.copyWith(enabled: eqEnabled).toJson(),
     graphicEq: bands,
+    parametricEq: <Map<String, Object?>>[
+      if (autoEq != null)
+        for (final LiteParametricEqBand band in autoEq.bands) band.toJson(),
+    ],
     compressor: config.compressor.toJson(),
     limiter: limiter.toJson(),
     fx: config.fx.toJson(),

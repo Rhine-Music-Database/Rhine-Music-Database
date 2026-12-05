@@ -47,6 +47,8 @@ class LiteAudioLink extends ChangeNotifier {
   bool _audioListenerAttached = false;
   bool _uac2HandlerAttached = false;
   bool _sessionProbeInFlight = false;
+  bool _uac2RouteInFlight = false;
+  LiteUac2Device? _reconnectDevice;
   Timer? _commitTimer;
   Completer<bool>? _commitCompleter;
   Future<bool>? _commitInFlight;
@@ -82,6 +84,9 @@ class LiteAudioLink extends ChangeNotifier {
       _uac2HandlerAttached = true;
     }
     await configureEngine(fallbackOnFailure: true);
+    if (dsp is LiteAudioOptionsPort) {
+      await (dsp as LiteAudioOptionsPort).applyOptions(_config.uac2);
+    }
     await applyDsp();
   }
 
@@ -148,6 +153,9 @@ class LiteAudioLink extends ChangeNotifier {
       return false;
     }
     await uac2.updateSettings(snapshot.uac2);
+    if (dsp is LiteAudioOptionsPort) {
+      await (dsp as LiteAudioOptionsPort).applyOptions(snapshot.uac2);
+    }
     if (_uac2Status.active && uac2 is LiteUac2ControlPort) {
       await (uac2 as LiteUac2ControlPort).setExclusiveMode(snapshot.uac2.bitPerfect);
     }
@@ -212,8 +220,47 @@ class LiteAudioLink extends ChangeNotifier {
 
   void _uac2DevicesChanged(List<LiteUac2Device> devices) {
     if (_disposed) return;
+    final LiteUac2Device? previous = _uac2Devices
+        .where((LiteUac2Device device) => device.id == _uac2Status.deviceId)
+        .firstOrNull;
+    final bool activeDeviceStillPresent =
+        !_uac2Status.active ||
+        devices.any((LiteUac2Device device) => device.id == _uac2Status.deviceId);
     _uac2Devices = devices;
+    if (_uac2Status.active && !activeDeviceStillPresent) {
+      _reconnectDevice = previous;
+      _uac2Status = LiteUac2Status(
+        deviceId: _uac2Status.deviceId,
+        connected: false,
+        active: false,
+        state: LiteUac2State.idle,
+        warning: _config.uac2.autoReconnect
+            ? 'USB DAC 已断开，等待重新枚举'
+            : 'USB DAC 已断开',
+      );
+    } else if (_uac2Status.active) {
+      _reconnectDevice = null;
+    }
     notifyListeners();
+    if (_reconnectDevice != null && _config.uac2.autoReconnect) {
+      final LiteUac2Device previousDevice = _reconnectDevice!;
+      LiteUac2Device? match = devices
+          .where((LiteUac2Device device) => device.id == previousDevice.id)
+          .firstOrNull;
+      match ??= devices.where((LiteUac2Device device) {
+        return device.vendorId > 0 &&
+            device.vendorId == previousDevice.vendorId &&
+            device.productId == previousDevice.productId &&
+            (previousDevice.serial.isEmpty ||
+                device.serial == previousDevice.serial);
+      }).firstOrNull;
+      if (match != null) {
+        unawaited(routeUac2(match.id));
+        return;
+      }
+    } else if (!_config.uac2.autoReconnect) {
+      _reconnectDevice = null;
+    }
     if (_config.uac2.autoEngageUsbDac &&
         !_uac2Status.active &&
         devices.isNotEmpty) {
@@ -222,6 +269,16 @@ class LiteAudioLink extends ChangeNotifier {
   }
 
   Future<bool> routeUac2(String deviceId) async {
+    if (_uac2RouteInFlight) return false;
+    _uac2RouteInFlight = true;
+    try {
+      return await _routeUac2(deviceId);
+    } finally {
+      _uac2RouteInFlight = false;
+    }
+  }
+
+  Future<bool> _routeUac2(String deviceId) async {
     if (deviceId.isEmpty) {
       _uac2Status = await uac2.clearRoute();
       if (uac2 is LiteUac2ControlPort) {
@@ -242,6 +299,7 @@ class LiteAudioLink extends ChangeNotifier {
     }
     _uac2Status = await uac2.route(deviceId, _config.uac2);
     if (_uac2Status.active) {
+      _reconnectDevice = null;
       _config = _config.copyWith(engine: LiteAudioEngine.usbDac);
       await storage.write(storageKey, jsonEncode(_config.toJson()));
       await configureEngine();

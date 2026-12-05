@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rhine_music_database/basic/platform_playback.dart';
 import 'package:rhine_music_database/data/settings/basic_settings_port.dart';
+import 'package:rhine_music_database/lite/audio/autoeq/lite_autoeq_catalog.dart';
 import 'package:rhine_music_database/lite/audio/lite_audio_dsp.dart';
 import 'package:rhine_music_database/lite/audio/lite_audio_link.dart';
 import 'package:rhine_music_database/lite/audio/lite_audio_models.dart';
@@ -9,6 +10,7 @@ import 'package:rhine_music_database/lite/audio/lite_audio_ports.dart';
 import 'package:rhine_music_database/lite/audio/pages/lite_audio_settings_page.dart';
 import 'package:rhine_music_database/lite/audio/pages/lite_uac2_page.dart';
 import 'package:rhine_music_database/lite/audio/widgets/lite_audio_controls.dart';
+import 'package:rhine_music_database/lite/widgets/lite_controls.dart';
 
 class _Audio implements BasicAudioPort, BasicAudioVolumePort {
   BasicAudioState _state = const BasicAudioState(playing: true);
@@ -150,6 +152,10 @@ void main() {
     final LiteAudioLink link = _link();
     addTearDown(link.dispose);
     await link.load();
+    await tester.runAsync(() async {
+      await LiteAutoEqCatalog.instance.load();
+      await LiteAutoEqCatalog.instance.brands();
+    });
     await tester.pumpWidget(
       MaterialApp(home: LiteAudioSettingsPage(link: link)),
     );
@@ -158,7 +164,9 @@ void main() {
     expect(find.text('只作用于行动模式'), findsOneWidget);
     expect(find.text('系统托管'), findsOneWidget);
     expect(find.text('低延迟'), findsOneWidget);
-    expect(find.text('USB DAC 优先'), findsOneWidget);
+    expect(find.text('USB DAC 直传'), findsOneWidget);
+    expect(find.text('三种引擎都是真实的 Flick 原生输出'), findsOneWidget);
+    expect(find.text('信号路径'), findsOneWidget);
     expect(find.text('点击选择'), findsNothing);
     await _scrollTo(
       tester,
@@ -240,6 +248,118 @@ void main() {
     expect(find.text('释放时间'), findsWidgets);
   });
 
+  testWidgets('AutoEQ search applies the exact native parametric profile', (
+    WidgetTester tester,
+  ) async {
+    final LiteAudioLink link = _link();
+    addTearDown(link.dispose);
+    await link.load();
+    await tester.pumpWidget(
+      MaterialApp(home: LiteAudioSettingsPage(link: link)),
+    );
+    await tester.pumpAndSettle();
+    await _tapTab(tester, 'EQ');
+    await _scrollTo(
+      tester,
+      find.byKey(const ValueKey<String>('lite-autoeq-entry')),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('lite-autoeq-entry')),
+    );
+    for (
+      int attempt = 0;
+      attempt < 20 &&
+          find
+              .byKey(const ValueKey<String>('lite-autoeq-search'))
+              .evaluate()
+              .isEmpty;
+      attempt++
+    ) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(
+      find.byKey(const ValueKey<String>('lite-autoeq-search')),
+      findsOneWidget,
+    );
+    for (
+      int attempt = 0;
+      attempt < 20 &&
+          !tester
+              .widget<TextField>(
+                find.byKey(const ValueKey<String>('lite-autoeq-search')),
+              )
+              .enabled!;
+      attempt++
+    ) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(
+      tester
+          .widget<TextField>(
+            find.byKey(const ValueKey<String>('lite-autoeq-search')),
+          )
+          .enabled,
+      isTrue,
+    );
+    await tester.showKeyboard(
+      find.byKey(const ValueKey<String>('lite-autoeq-search')),
+    );
+    await tester.pump();
+    await tester.enterText(
+      find.byKey(const ValueKey<String>('lite-autoeq-search')),
+      'Moondrop Blessing 3',
+    );
+    await tester.pump();
+    expect(
+      tester
+          .widget<TextField>(
+            find.byKey(const ValueKey<String>('lite-autoeq-search')),
+          )
+          .controller!
+          .text,
+      'Moondrop Blessing 3',
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    final Finder result = find.byKey(
+      const ValueKey<String>('lite-autoeq-result-moondropblessing3'),
+    );
+    expect(result, findsOneWidget);
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.ensureVisible(result);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(result.hitTestable(), findsOneWidget);
+    final Finder apply = find.byKey(
+      const ValueKey<String>('lite-autoeq-apply-moondropblessing3'),
+    );
+    await tester.ensureVisible(apply);
+    expect(apply.hitTestable(), findsOneWidget);
+    await tester.tap(apply);
+    await tester.pump();
+    expect(
+      tester.widget<LiteTerminalButton>(apply).onPressed,
+      isNull,
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('lite-autoeq-search')),
+      findsNothing,
+    );
+    for (
+      int attempt = 0;
+      attempt < 20 && link.config.eq.autoEq == null;
+      attempt++
+    ) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(link.config.eq.enabled, isTrue);
+    expect(link.config.eq.autoEq?.id, 'moondropblessing3');
+    expect(link.config.eq.preampDb, link.config.eq.autoEq!.preampDb);
+    expect(link.config.graphicEq, List<double>.filled(10, 0));
+    expect(find.text('Moondrop Blessing 3'), findsOneWidget);
+  });
+
   testWidgets('FX tab exposes all nine parameters and convolver interface', (
     WidgetTester tester,
   ) async {
@@ -251,7 +371,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     await _tapTab(tester, 'FX');
-    expect(find.text('空间与时间分成系统效果和预留 DSP'), findsOneWidget);
+    expect(find.text('空间与时间由 Flick 原生 FX 网络处理'), findsOneWidget);
     for (final String title in <String>[
       '左右平衡',
       '节拍倍率',
@@ -275,6 +395,48 @@ void main() {
       find.byKey(const ValueKey<String>('lite-convolver-path')),
       findsOneWidget,
     );
+  });
+
+  testWidgets('AutoEQ dialog fits a compact phone viewport', (
+    WidgetTester tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final LiteAudioLink link = _link();
+    addTearDown(link.dispose);
+    await link.load();
+    await tester.runAsync(() async {
+      await LiteAutoEqCatalog.instance.load();
+      await LiteAutoEqCatalog.instance.brands();
+    });
+    await tester.pumpWidget(
+      MaterialApp(home: LiteAudioSettingsPage(link: link)),
+    );
+    await tester.pumpAndSettle();
+    await _tapTab(tester, 'EQ');
+    await _scrollTo(
+      tester,
+      find.byKey(const ValueKey<String>('lite-autoeq-entry')),
+    );
+    await tester.tap(
+      find.byKey(const ValueKey<String>('lite-autoeq-entry')),
+    );
+    for (
+      int attempt = 0;
+      attempt < 20 &&
+          find
+              .byKey(const ValueKey<String>('lite-autoeq-search'))
+              .evaluate()
+              .isEmpty;
+      attempt++
+    ) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(
+      find.byKey(const ValueKey<String>('lite-autoeq-search')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('volume tab explains gain, anti-clipping and manual fade', (
@@ -307,7 +469,7 @@ void main() {
     await link.load();
     await tester.pumpWidget(MaterialApp(home: LiteUac2Page(link: link)));
     await tester.pumpAndSettle();
-    expect(find.text('系统首选路由与比特完美必须分开看'), findsOneWidget);
+    expect(find.text('Flick UAC2 直接接管 USB 音频接口'), findsOneWidget);
     expect(find.text('设备信息'), findsOneWidget);
     expect(find.text('未检测到 USB 音频输出'), findsOneWidget);
 
@@ -321,23 +483,22 @@ void main() {
 
     await _tapTab(tester, '实验');
     expect(find.text('实验性'), findsOneWidget);
-    expect(find.text('Bit-perfect 策略'), findsOneWidget);
     expect(find.text('DSD 输出模式'), findsOneWidget);
     expect(find.text('432 Hz 调音'), findsOneWidget);
-    final LiteAudioToggleRow bitPerfect = tester.widget<LiteAudioToggleRow>(
-      find.byKey(const ValueKey<String>('lite-uac2-bit-perfect')),
-    );
-    expect(bitPerfect.enabled, isFalse);
+    expect(find.text('DSD 能力提示'), findsNothing);
 
     await _tapTab(tester, '高级');
+    expect(find.text('USB 输出策略'), findsOneWidget);
+    expect(find.text('Bit-perfect 策略'), findsOneWidget);
+    expect(find.text('原始流'), findsOneWidget);
     expect(find.text('自动启用 USB DAC'), findsOneWidget);
+    expect(find.text('缓冲帧数'), findsNothing);
+    expect(find.text('缓冲队列'), findsNothing);
+    expect(find.text('连接超时'), findsNothing);
     await _scrollTo(
       tester,
-      find.byKey(const ValueKey<String>('lite-uac2-timeout')),
+      find.byKey(const ValueKey<String>('lite-uac2-developer')),
     );
-    expect(find.text('缓冲帧数'), findsOneWidget);
-    expect(find.text('缓冲队列'), findsOneWidget);
-    expect(find.text('连接超时'), findsOneWidget);
     expect(find.text('开发者诊断'), findsOneWidget);
   });
 }

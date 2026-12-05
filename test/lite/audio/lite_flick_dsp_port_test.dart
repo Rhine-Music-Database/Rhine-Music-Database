@@ -132,6 +132,81 @@ void main() {
     expect(backend.extendedGainDb, 0);
   });
 
+  test('bit-perfect options bypass software DSP', () async {
+    final _FakeDspBackend backend = _FakeDspBackend()..audioInitialized = true;
+    final LiteFlickDspPort port = LiteFlickDspPort(
+      backend: backend,
+      performanceLogging: false,
+    );
+    await port.applyOptions(const LiteUac2Settings(bitPerfect: true));
+    final LiteDspStatus status = await port.apply(
+      buildLiteAudioPayload(
+        const LiteAudioConfig(
+          eq: LiteEqualizerConfig(enabled: true, preampDb: 6),
+          compressor: LiteCompressorConfig(enabled: true),
+          fx: LiteFxConfig(enabled: true),
+        ),
+        audioSessionId: 1,
+      ),
+    );
+    expect(status.applied, isEmpty);
+    expect(status.skipped.single, contains('Bit-perfect'));
+    expect(backend.eqEnabled, isFalse);
+    expect(backend.compressorEnabled, isFalse);
+    expect(backend.fxEnabled, isFalse);
+  });
+
+  test('AutoEQ parametric bands replace the manual curve exactly', () async {
+    final _FakeDspBackend backend = _FakeDspBackend()..audioInitialized = true;
+    final LiteFlickDspPort port = LiteFlickDspPort(
+      backend: backend,
+      performanceLogging: false,
+    );
+    final LiteAudioPayload payload = buildLiteAudioPayload(
+      const LiteAudioConfig(
+        eq: LiteEqualizerConfig(
+          enabled: true,
+          preampDb: -6,
+          autoEq: LiteAutoEqProfile(
+            id: 'autoeq_demo',
+            brand: 'Demo',
+            model: 'Headphone',
+            measurementType: 'over-ear',
+            source: 'AutoEQ',
+            preampDb: -6,
+            bands: <LiteParametricEqBand>[
+              LiteParametricEqBand(
+                frequencyHz: 105,
+                gainDb: -2,
+                q: .7,
+                type: LiteEqBandType.lowShelf,
+              ),
+              LiteParametricEqBand(
+                frequencyHz: 3200,
+                gainDb: 3,
+                q: 1.2,
+              ),
+              LiteParametricEqBand(
+                frequencyHz: 10000,
+                gainDb: -4,
+                q: .7,
+                type: LiteEqBandType.highShelf,
+              ),
+            ],
+          ),
+        ),
+        graphicEq: <double>[6, 6, 6, 6, 6, 6, 6, 6, 6, 6],
+      ),
+      audioSessionId: 1,
+    );
+    await port.apply(payload);
+    expect(backend.eqBands, hasLength(3));
+    expect(backend.eqBands.first.bandType, rust_eq.EqBandType.lowShelf);
+    expect(backend.eqBands.first.freqHz, 105);
+    expect(backend.eqBands[1].bandType, rust_eq.EqBandType.peaking);
+    expect(backend.eqBands.last.bandType, rust_eq.EqBandType.highShelf);
+  });
+
   test('EQ mapping includes shelves, tone and every non-neutral graphic band', () {
     final List<rust_eq.EqBandSpec> bands = buildFlickEqBands(
       enabled: true,
@@ -264,6 +339,9 @@ class _FakeDspBackend implements LiteFlickDspBackend {
   Future<void> setExtendedGain(double gainDb) async {
     extendedGainDb = gainDb;
   }
+
+  @override
+  Future<void> applyOptions(LiteUac2Settings settings) async {}
 
   @override
   Future<void> reset() async {

@@ -7,9 +7,11 @@ import '../../app/lite_theme.dart';
 import '../../debug/lite_perf.dart';
 import '../../widgets/lite_controls.dart';
 import '../../widgets/lite_frosted.dart';
+import '../autoeq/lite_autoeq_catalog.dart';
 import '../lite_audio_dsp.dart';
 import '../lite_audio_link.dart';
 import '../lite_audio_models.dart';
+import '../lite_audio_ports.dart';
 import '../widgets/lite_audio_controls.dart';
 import 'lite_uac2_page.dart';
 
@@ -121,7 +123,7 @@ class _LiteAudioSettingsPageState extends State<LiteAudioSettingsPage> {
                       title: '设备、格式与高级选项',
                       subtitle: widget.link.uac2Status.active
                           ? '当前输出：${widget.link.uac2Status.routeLabel.isEmpty ? widget.link.uac2Status.deviceId : widget.link.uac2Status.routeLabel}'
-                          : '连接 USB DAC 后在这里选择输入输出格式和实验性策略',
+                          : '连接 USB DAC 后配置权限、等时直传、格式、DSD 和恢复策略',
                       value: widget.link.uac2Status.stateLabel,
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
@@ -151,20 +153,20 @@ class _EngineSection extends StatelessWidget {
         (
           LiteAudioEngine.androidManaged,
           '系统托管',
-          'SYSTEM MEDIA PLAYER',
-          '跟随 Android 混音器和系统采样率，兼容性最好；插入 USB DAC 时由系统自动路由。',
+          'RUST / OBOE SHARED',
+          'Flick Rust 解码后经 Oboe 交给 Android 音频混音器；兼容性最好，DSP 全链路仍然生效。',
         ),
         (
           LiteAudioEngine.lowLatency,
           '低延迟',
-          'LOW LATENCY',
-          '使用 Android 低延迟音频属性并降低调度缓冲；设备不支持时仍会安全回落到系统路径。',
+          'RUST / AAUDIO LOW LATENCY',
+          '强制优先使用 AAudio 的低延迟共享流，降低交互延迟；失败时 Oboe 自动回落到可用后端。',
         ),
         (
           LiteAudioEngine.usbDac,
-          'USB DAC 优先',
-          'PREFERRED USB OUTPUT',
-          '把当前 MediaPlayer 首选输出固定到所选 UAC2 设备；这是系统混音器内首选路由，不等同于绕过混音器。',
+          'USB DAC 直传',
+          'RUST / UAC2 ISOCHRONOUS',
+          '声明 USB 音频控制与播放接口，经 Flick UAC2 等时传输直接写入 DAC；可协商 PCM、DoP 和原生 DSD。',
         ),
       ];
 
@@ -176,17 +178,19 @@ class _EngineSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         LiteAudioGuide(
-          title: '三种播放后端，同一播放权威',
-          body: '三种模式共用现有 BasicAudioChannel，不复制队列或播放状态。切换时会在原位置重建输出会话，避免 UI 与声音脱节。',
-          status: status.sessionId == null ? '待播放' : '已生效',
+          title: '三种引擎都是真实的 Flick 原生输出',
+          body:
+              'Lite 的解码、DSP 和输出由 Flick Rust 引擎持有；系统托管、低延迟和 USB 直传只改变输出策略，不复制队列或播放状态。',
+          status: status.active ? '引擎已配置' : '待配置',
         ),
         if (status.error.isNotEmpty)
           LiteAudioStatusLine(text: status.error, warning: true)
         else
           LiteAudioStatusLine(
             text:
-                '${_engineName(status.engine)} · ${status.lowLatency ? '低延迟属性' : '标准媒体属性'}'
-                '${status.sessionId == null ? ' · 尚无会话' : ' · 会话 ${status.sessionId}'}',
+                '${_engineName(status.engine)} · ${status.lowLatency ? 'AAudio 低延迟' : '自适应输出'}'
+                '${link.uac2Status.active ? ' · ${link.uac2Status.routeLabel}' : ''}'
+                '${link.uac2Status.currentFormat == null ? '' : ' · ${link.uac2Status.currentFormat!.label}'}',
           ),
         if (dsp.active || dsp.skipped.isNotEmpty)
           LiteAudioStatusLine(
@@ -227,11 +231,54 @@ class _EngineSection extends StatelessWidget {
         LiteAudioGuide(
           title: '什么时候选哪个',
           body:
-              '日常音乐优先系统托管；需要交互更跟手时试低延迟；外接 DAC 且系统路由错误时才选 USB DAC 优先。'
-              '设为首选路由并不宣称“比特完美”，真正的直通需要设备、系统与原生 USB 音频链路同时支持。',
+              '日常播放选系统托管；需要更跟手时选低延迟；接入 UAC2 DAC 并验证权限后选 USB 直传。'
+              'USB 直传失败会明确报错，不会悄悄退回系统混音器冒充成功。',
+        ),
+        LiteAudioGuide(
+          title: '信号路径',
+          body:
+              'Flick Rust 解码 → 图形/参数均衡器 → 压缩器 → 空间与时间 FX → 卷积 IR → 末端限制器 → 音量。'
+              'Bit-perfect 或原始流会旁路软件 DSP，避免处理链破坏逐位输出。',
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: LiteTerminalButton(
+              key: const ValueKey<String>('lite-audio-reset'),
+              label: '恢复高级音频默认值',
+              onPressed: () => unawaited(_resetAll(context)),
+            ),
+          ),
         ),
       ],
     );
+  }
+
+  Future<void> _resetAll(BuildContext context) async {
+    final bool? confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) => AlertDialog(
+        title: const Text('恢复高级音频默认值'),
+        content: const Text(
+          '这会清除 EQ、动态、FX、IR、扩展音量、淡入淡出和 UAC2 策略，并切回系统托管输出。',
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('恢复'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await link.routeUac2('');
+    await link.update(const LiteAudioConfig());
+    await link.flush();
   }
 }
 
@@ -373,7 +420,10 @@ class _EqualizerSection extends StatelessWidget {
 
   Future<void> _applyPreset(List<double> gains) async {
     await link.update(
-      config.copyWith(eq: config.eq.copyWith(enabled: true), graphicEq: gains),
+      config.copyWith(
+        eq: config.eq.copyWith(enabled: true, autoEq: null),
+        graphicEq: gains,
+      ),
     );
     await link.flush();
   }
@@ -381,7 +431,11 @@ class _EqualizerSection extends StatelessWidget {
   Future<void> _reset() async {
     await link.update(
       config.copyWith(
-        eq: config.eq.copyWith(preampDb: 0, tone: const LiteToneControl()),
+        eq: config.eq.copyWith(
+          preampDb: 0,
+          tone: const LiteToneControl(),
+          autoEq: null,
+        ),
         graphicEq: const <double>[0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
       ),
     );
@@ -391,7 +445,62 @@ class _EqualizerSection extends StatelessWidget {
   void _setBand(int index, double value) {
     final List<double> gains = List<double>.of(config.graphicEq);
     gains[index] = value;
-    unawaited(link.update(config.copyWith(graphicEq: gains)));
+    unawaited(
+      link.update(
+        config.copyWith(
+          eq: config.eq.copyWith(autoEq: null),
+          graphicEq: gains,
+        ),
+      ),
+    );
+  }
+
+  void _setTone(LiteToneControl tone) {
+    unawaited(
+      link.update(
+        config.copyWith(
+          eq: config.eq.copyWith(tone: tone, autoEq: null),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _chooseAutoEq(BuildContext context) async {
+    LiteAutoEqEntry? applied;
+    await showDialog<void>(
+      context: context,
+      builder: (BuildContext dialogContext) => _AutoEqDialog(
+        onSelected: (LiteAutoEqEntry entry) async {
+          applied = entry;
+          await _applyAutoEq(entry);
+        },
+      ),
+    );
+    if (applied == null || !context.mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('已应用 AutoEQ：${applied!.name}')));
+  }
+
+  Future<void> _applyAutoEq(LiteAutoEqEntry selected) async {
+    await link.update(
+      config.copyWith(
+        eq: LiteEqualizerConfig(
+          enabled: true,
+          preampDb: selected.profile.preampDb,
+          autoEq: selected.profile,
+        ),
+        graphicEq: const <double>[0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+      ),
+    );
+    await link.flush();
+  }
+
+  Future<void> _clearAutoEq() async {
+    await link.update(
+      config.copyWith(eq: config.eq.copyWith(autoEq: null)),
+    );
+    await link.flush();
   }
 
   @override
@@ -404,7 +513,7 @@ class _EqualizerSection extends StatelessWidget {
           title: '前置放大负责余量，图示均衡器负责频响',
           body:
               '提升多个频段会叠加峰值。先降前置放大留出余量，再用低/中/高音和 10 段图示均衡器塑形；'
-              '低/中/高音与 10 段增益会在发送给系统效果链时合并。',
+              '这些频段会变成 Flick Rust 的双二阶滤波器，直接进入原生 DSP 回调。',
           status: enabled ? '已开启' : '旁路',
         ),
         const LiteSectionHeading(
@@ -463,13 +572,14 @@ class _EqualizerSection extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 12),
-                LiteAudioEqGraph(
-                  gains: config.graphicEq,
-                  toneLowDb: config.eq.tone.lowDb,
-                  toneMidDb: config.eq.tone.midDb,
-                  toneHighDb: config.eq.tone.highDb,
-                  enabled: enabled,
-                ),
+                if (config.eq.autoEq == null)
+                  LiteAudioEqGraph(
+                    gains: config.graphicEq,
+                    toneLowDb: config.eq.tone.lowDb,
+                    toneMidDb: config.eq.tone.midDb,
+                    toneHighDb: config.eq.tone.highDb,
+                    enabled: enabled,
+                  ),
                 const SizedBox(height: 8),
                 LiteAudioSliderRow(
                   key: const ValueKey<String>('lite-eq-preamp'),
@@ -495,6 +605,98 @@ class _EqualizerSection extends StatelessWidget {
             ),
           ),
         ),
+        const LiteAudioSectionHeading(
+          index: 'AE',
+          title: 'AutoEQ 耳机曲线',
+          caption: 'AUTOEQ / PARAMETRIC',
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: LiteSurfaceCard(
+            accent: config.eq.autoEq != null,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        config.eq.autoEq?.name ?? '选择耳机型号',
+                        style: TextStyle(
+                          color: LitePalette.of(context).ink,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    LiteTerminalButton(
+                      key: const ValueKey<String>('lite-autoeq-entry'),
+                      label: config.eq.autoEq == null ? '搜索' : '更换',
+                      onPressed: () => unawaited(_chooseAutoEq(context)),
+                    ),
+                    if (config.eq.autoEq != null) ...<Widget>[
+                      const SizedBox(width: 8),
+                      LiteTerminalButton(
+                        key: const ValueKey<String>('lite-autoeq-clear'),
+                        label: '清除',
+                        onPressed: () => unawaited(_clearAutoEq()),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  config.eq.autoEq == null
+                      ? '使用 Flick 上游内置的 AutoEQ 参数结果。选择型号后会写入真实双二阶频段、前置放大，并清除手动图示增益，避免两套曲线叠加。'
+                      : '${config.eq.autoEq!.measurementType} · ${config.eq.autoEq!.source} · '
+                          '${config.eq.autoEq!.bands.length} 段 · 前置放大 ${_db(config.eq.autoEq!.preampDb)}',
+                  style: TextStyle(
+                    color: LitePalette.of(context).muted,
+                    fontSize: 10,
+                    height: 1.5,
+                  ),
+                ),
+                if (config.eq.autoEq != null) ...<Widget>[
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: <Widget>[
+                      for (final LiteParametricEqBand band
+                          in config.eq.autoEq!.bands.take(8))
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 4,
+                          ),
+                          color: LitePalette.of(context).surface,
+                          child: Text(
+                            '${_frequencyLabel(band.frequencyHz)} ${_db(band.gainDb)} '
+                            'Q${band.q.toStringAsFixed(2)}',
+                            style: TextStyle(
+                              color: LitePalette.of(context).muted,
+                              fontSize: 8,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  if (config.eq.autoEq!.bands.length > 8)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        '另有 ${config.eq.autoEq!.bands.length - 8} 段已写入原生 PEQ',
+                        style: TextStyle(
+                          color: LitePalette.of(context).muted,
+                          fontSize: 9,
+                        ),
+                      ),
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ),
         const LiteSectionHeading(
           index: 'TM',
           title: '低中高音',
@@ -511,15 +713,8 @@ class _EqualizerSection extends StatelessWidget {
                   valueLabel: _db(config.eq.tone.lowDb),
                   value: config.eq.tone.lowDb,
                   enabled: enabled,
-                  onChanged: (double value) => unawaited(
-                    link.update(
-                      config.copyWith(
-                        eq: config.eq.copyWith(
-                          tone: config.eq.tone.copyWith(lowDb: value),
-                        ),
-                      ),
-                    ),
-                  ),
+                  onChanged: (double value) =>
+                      _setTone(config.eq.tone.copyWith(lowDb: value)),
                   onEnd: (_) => unawaited(link.flush()),
                 ),
                 _ToneSlider(
@@ -528,15 +723,8 @@ class _EqualizerSection extends StatelessWidget {
                   valueLabel: _db(config.eq.tone.midDb),
                   value: config.eq.tone.midDb,
                   enabled: enabled,
-                  onChanged: (double value) => unawaited(
-                    link.update(
-                      config.copyWith(
-                        eq: config.eq.copyWith(
-                          tone: config.eq.tone.copyWith(midDb: value),
-                        ),
-                      ),
-                    ),
-                  ),
+                  onChanged: (double value) =>
+                      _setTone(config.eq.tone.copyWith(midDb: value)),
                   onEnd: (_) => unawaited(link.flush()),
                 ),
                 _ToneSlider(
@@ -545,15 +733,8 @@ class _EqualizerSection extends StatelessWidget {
                   valueLabel: _db(config.eq.tone.highDb),
                   value: config.eq.tone.highDb,
                   enabled: enabled,
-                  onChanged: (double value) => unawaited(
-                    link.update(
-                      config.copyWith(
-                        eq: config.eq.copyWith(
-                          tone: config.eq.tone.copyWith(highDb: value),
-                        ),
-                      ),
-                    ),
-                  ),
+                  onChanged: (double value) =>
+                      _setTone(config.eq.tone.copyWith(highDb: value)),
                   onEnd: (_) => unawaited(link.flush()),
                 ),
               ],
@@ -662,7 +843,7 @@ class _DynamicsSection extends StatelessWidget {
           title: '先压缩动态，再用限制器守最后一道峰值',
           body:
               '压缩器平滑超过阈值的峰值并提高平均响度；限制器只处理接近 0 dBFS 的瞬态。'
-              '两者会写入同一个系统动态处理会话，关闭时保留参数。',
+              '两者由 Flick Rust 音频回调实时处理，限制器位于软件链末端；关闭时保留参数但不再处理声音。',
           status: compressor.enabled || limiter.enabled ? '运行中' : '旁路',
         ),
         LiteAudioSectionHeading(
@@ -896,58 +1077,19 @@ class _FxSection extends StatelessWidget {
   final LiteAudioConfig config;
 
   Future<void> _editIr(BuildContext context) async {
-    final TextEditingController path = TextEditingController(
-      text: config.convolver.path,
-    );
-    final TextEditingController name = TextEditingController(
-      text: config.convolver.displayName,
-    );
-    final bool? save = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext dialogContext) => AlertDialog(
-        title: const Text('卷积脉冲响应'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            TextField(
-              controller: path,
-              decoration: const InputDecoration(
-                labelText: 'IR 文件路径或 URI',
-                hintText: '/storage/emulated/0/Download/room.wav',
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: name,
-              decoration: const InputDecoration(labelText: '显示名称'),
-            ),
-          ],
+    final LiteIrFileSelection? picked =
+        await MethodChannelLiteAudio().pickIrFile();
+    if (picked == null) return;
+    await link.update(
+      config.copyWith(
+        convolver: config.convolver.copyWith(
+          enabled: true,
+          path: picked.path,
+          displayName: picked.name,
         ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('保存'),
-          ),
-        ],
       ),
     );
-    if (save == true) {
-      await link.update(
-        config.copyWith(
-          convolver: config.convolver.copyWith(
-            path: path.text.trim(),
-            displayName: name.text.trim(),
-          ),
-        ),
-      );
-      await link.flush();
-    }
-    path.dispose();
-    name.dispose();
+    await link.flush();
   }
 
   @override
@@ -958,11 +1100,10 @@ class _FxSection extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         LiteAudioGuide(
-          title: '空间与时间分成系统效果和预留 DSP',
+          title: '空间与时间由 Flick 原生 FX 网络处理',
           body:
-              'Android 公共效果链可以准确落地混响大小、阻尼、湿声和立体声宽度；'
-              '延迟、反馈、节拍与滤波参数会完整保存并发送给后端，但当前系统后端没有原生延迟网络，'
-              '所以状态区会明确标记“未应用”，不会伪装成功。卷积 IR 同样先提供配置接口。',
+              '延迟、反馈、节拍、阻尼、滤波、湿声和宽度都进入 Flick Rust 音频回调；'
+              '卷积 IR 在引擎线程之外解码与重采样，再无缝换入实时卷积器。',
           status: fx.enabled ? '已启用' : '旁路',
           accent: true,
         ),
@@ -1042,7 +1183,7 @@ class _FxSection extends StatelessWidget {
                   link: link,
                   config: config,
                   title: '滤波频率',
-                  description: '延迟反馈网络的低通截止，当前作为原生 DSP 预留参数。',
+                  description: '延迟反馈网络的低通截止，直接作用于原生 FX。',
                   valueLabel: _frequencyLabel(fx.filterHz.round()),
                   value: fx.filterHz,
                   min: 200,
@@ -1056,7 +1197,7 @@ class _FxSection extends StatelessWidget {
                   link: link,
                   config: config,
                   title: '延迟',
-                  description: '回声间隔，当前作为原生 DSP 预留参数。',
+                  description: '回声间隔，直接写入原生延迟网络。',
                   valueLabel: '${fx.delayMs.round()} ms',
                   value: fx.delayMs,
                   min: 10,
@@ -1098,7 +1239,7 @@ class _FxSection extends StatelessWidget {
                   link: link,
                   config: config,
                   title: '反馈',
-                  description: '当前映射到反射电平；原生延迟网络会将此值用于回授。',
+                  description: '反馈越高，回声持续越久；接近上限时更接近自激边缘。',
                   valueLabel: _percent(fx.feedback),
                   value: fx.feedback,
                   min: 0,
@@ -1112,7 +1253,7 @@ class _FxSection extends StatelessWidget {
                   link: link,
                   config: config,
                   title: '立体声宽度',
-                  description: '小于 100% 收窄，大于 100% 扩展；系统 Virtualizer 只处理扩展部分。',
+                  description: '小于 100% 收窄，大于 100% 扩展，由原生空间处理器执行。',
                   valueLabel: _width(fx.width),
                   value: fx.width,
                   min: 0,
@@ -1140,7 +1281,7 @@ class _FxSection extends StatelessWidget {
                   key: const ValueKey<String>('lite-convolver-toggle'),
                   title: '启用卷积',
                   subtitle: 'IMPULSE RESPONSE',
-                  description: '保存 IR 路径与混合比例；系统后端不支持的会话会在状态里说明。',
+                  description: '从文件选择器载入 WAV / FLAC / AIFF 脉冲响应；解码失败会保留上一份 IR。',
                   value: convolver.enabled,
                   onChanged: (bool value) => unawaited(
                     link.update(
@@ -1170,7 +1311,7 @@ class _FxSection extends StatelessWidget {
                           const SizedBox(height: 3),
                           Text(
                             convolver.path.isEmpty
-                                ? '支持 WAV / FLAC / AIFF 接口'
+                                ? '尚未选择卷积文件'
                                 : convolver.path,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -1185,9 +1326,28 @@ class _FxSection extends StatelessWidget {
                     const SizedBox(width: 10),
                     LiteTerminalButton(
                       key: const ValueKey<String>('lite-convolver-path'),
-                      label: '设置 IR',
+                      label: '选择 IR',
                       onPressed: () => unawaited(_editIr(context)),
                     ),
+                    if (convolver.path.isNotEmpty) ...<Widget>[
+                      const SizedBox(width: 8),
+                      LiteTerminalButton(
+                        key: const ValueKey<String>('lite-convolver-clear'),
+                        label: '清除',
+                        onPressed: () => unawaited(() async {
+                          await link.update(
+                            config.copyWith(
+                              convolver: convolver.copyWith(
+                                enabled: false,
+                                path: '',
+                                displayName: '',
+                              ),
+                            ),
+                          );
+                          await link.flush();
+                        }()),
+                      ),
+                    ],
                   ],
                 ),
                 const SizedBox(height: 12),
@@ -1278,7 +1438,7 @@ class _VolumeSection extends StatelessWidget {
       children: <Widget>[
         LiteAudioGuide(
           title: '扩展音量是增益，不是系统音量',
-          body: '扩展音量只给 Lite 的媒体会话增加增益，不修改设备系统音量。防削波会强制启用限制器并把峰值压在设定上限下方。',
+          body: '扩展音量走 Flick 的源级增益路径，不修改设备系统音量。防削波会强制启用末端限制器，把峰值压在设定上限下方。',
           status: config.extendedVolume > 1
               ? '+${(boostMb / 100).toStringAsFixed(2)} dB'
               : '0 dB',
@@ -1313,7 +1473,7 @@ class _VolumeSection extends StatelessWidget {
                   key: const ValueKey<String>('lite-anti-clip'),
                   title: '防止削波',
                   subtitle: 'ANTI-CLIPPING',
-                  description: '强制启用末端限制器；限制器参数仍可在动态页调整。',
+                  description: '强制启用 Flick DSP 末端限制器；限制器参数仍可在动态页调整。',
                   value: config.antlClip,
                   onChanged: (bool value) =>
                       unawaited(link.update(config.copyWith(antlClip: value))),
@@ -1357,6 +1517,336 @@ class _VolumeSection extends StatelessWidget {
               '以免改变现有队列、缓存与无缝播放行为。',
         ),
       ],
+    );
+  }
+}
+
+class _AutoEqDialog extends StatefulWidget {
+  const _AutoEqDialog({required this.onSelected});
+
+  final Future<void> Function(LiteAutoEqEntry entry) onSelected;
+
+  @override
+  State<_AutoEqDialog> createState() => _AutoEqDialogState();
+}
+
+class _AutoEqDialogState extends State<_AutoEqDialog> {
+  final LiteAutoEqCatalog _catalog = LiteAutoEqCatalog.instance;
+  final TextEditingController _query = TextEditingController();
+  List<LiteAutoEqEntry> _entries = const <LiteAutoEqEntry>[];
+  List<String> _brands = const <String>[];
+  List<LiteAutoEqSearchResult> _results = const <LiteAutoEqSearchResult>[];
+  String? _brand;
+  bool _loading = true;
+  bool _applying = false;
+  bool _searchingOnline = false;
+  String _onlineMessage = '';
+  bool _onlineFailed = false;
+  String _error = '';
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    final Stopwatch watch = Stopwatch()..start();
+    try {
+      final List<LiteAutoEqEntry> entries = await _catalog.load();
+      final List<String> brands = await _catalog.brands();
+      if (!mounted) return;
+      setState(() {
+        _entries = entries;
+        _brands = brands;
+        _loading = false;
+        _results = _catalog.search('', limit: 60);
+      });
+      watch.stop();
+      if (kDebugMode) {
+        LitePerfMonitor.duration('autoeq_dialog_load', watch.elapsed);
+        LitePerfMonitor.event('autoeq_dialog_load', <String, Object?>{
+          'entries': _entries.length,
+          'brands': _brands.length,
+        });
+      }
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = 'AutoEQ 目录加载失败：$error';
+      });
+    }
+  }
+
+  void _search() {
+    if (_entries.isEmpty) return;
+    final Stopwatch watch = Stopwatch()..start();
+    final List<LiteAutoEqSearchResult> results = _catalog.search(
+      _query.text,
+      brand: _brand,
+      limit: 60,
+    );
+    setState(() => _results = results);
+    watch.stop();
+    if (kDebugMode) {
+      LitePerfMonitor.duration('autoeq_search', watch.elapsed);
+      LitePerfMonitor.event('autoeq_search', <String, Object?>{
+        'query': _query.text,
+        'brand': _brand ?? '',
+        'results': _results.length,
+      });
+    }
+  }
+
+  Future<void> _apply(LiteAutoEqEntry entry) async {
+    if (_applying) return;
+    setState(() => _applying = true);
+    await widget.onSelected(entry);
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  Future<void> _searchOnline() async {
+    if (_searchingOnline) return;
+    FocusScope.of(context).unfocus();
+    final String query = _query.text.trim();
+    if (query.isEmpty) return;
+    String brand = _brand ?? '';
+    String model = query;
+    if (brand.isEmpty) {
+      final String known = _brands.firstWhere(
+        (String value) => query.toLowerCase().startsWith(value.toLowerCase()),
+        orElse: () => '',
+      );
+      if (known.isNotEmpty) {
+        brand = known;
+        model = query.substring(known.length).trim();
+      }
+    }
+    setState(() {
+      _searchingOnline = true;
+      _onlineMessage = '正在查询 AutoEQ 上游固定版本...';
+      _onlineFailed = false;
+    });
+    LiteAutoEqEntry? entry;
+    try {
+      entry = await _catalog.fetchOnline(brand, model);
+    } on Object {
+      entry = null;
+    }
+    if (!mounted) return;
+    setState(() {
+      _searchingOnline = false;
+      if (entry == null) {
+        _onlineFailed = true;
+        _onlineMessage = '没有找到唯一匹配，或网络查询失败';
+      } else {
+        final LiteAutoEqEntry found = entry;
+        _onlineFailed = false;
+        _onlineMessage = '在线找到 ${found.name}';
+        _results = <LiteAutoEqSearchResult>[
+          LiteAutoEqSearchResult(found, 999),
+          ..._results.where(
+            (LiteAutoEqSearchResult result) =>
+                result.entry.profile.id != found.profile.id,
+          ),
+        ];
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _query.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final LitePalette palette = LitePalette.of(context);
+    return Dialog(
+      backgroundColor: palette.paper,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: 560,
+          maxHeight: MediaQuery.sizeOf(context).height * .84,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      'AutoEQ 耳机曲线',
+                      style: TextStyle(
+                        color: palette.ink,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  LiteTerminalButton(
+                    label: '关闭',
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '使用 Flick 上游内置的 AutoEQ 参数结果，按品牌或型号检索精确匹配。',
+                style: TextStyle(color: palette.muted, fontSize: 9, height: 1.45),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                key: const ValueKey<String>('lite-autoeq-search'),
+                controller: _query,
+                enabled: !_loading,
+                textInputAction: TextInputAction.search,
+                onChanged: (_) => _search(),
+                decoration: const InputDecoration(
+                  labelText: '搜索品牌或型号',
+                  hintText: 'Moondrop Blessing 3 / HD 650',
+                  prefixIcon: Icon(Icons.search),
+                ),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String?>(
+                initialValue: _brand,
+                decoration: const InputDecoration(labelText: '品牌筛选'),
+                items: <DropdownMenuItem<String?>>[
+                  const DropdownMenuItem<String?>(
+                    value: null,
+                    child: Text('全部品牌'),
+                  ),
+                  for (final String brand in _brands)
+                    DropdownMenuItem<String?>(
+                      value: brand,
+                      child: Text(brand),
+                    ),
+                ],
+                onChanged: _loading
+                    ? null
+                    : (String? value) {
+                        setState(() => _brand = value);
+                        _search();
+                      },
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: <Widget>[
+                  LiteTerminalButton(
+                    key: const ValueKey<String>('lite-autoeq-online'),
+                    label: _searchingOnline ? '查询中' : '在线搜索',
+                    onPressed: _loading || _searchingOnline
+                        ? null
+                        : () => unawaited(_searchOnline()),
+                  ),
+                  if (_onlineMessage.isNotEmpty) ...<Widget>[
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        _onlineMessage,
+                        style: TextStyle(
+                          color: _onlineFailed
+                              ? LitePalette.amber
+                              : palette.muted,
+                          fontSize: 9,
+                          height: 1.4,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              const SizedBox(height: 10),
+              Expanded(
+                child: _loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : _error.isNotEmpty
+                    ? SingleChildScrollView(
+                        child: LiteAudioStatusLine(text: _error, warning: true),
+                      )
+                    : _results.isEmpty
+                    ? Center(
+                        child: Text(
+                          '没有匹配的 AutoEQ 型号',
+                          style: TextStyle(color: palette.muted, fontSize: 11),
+                        ),
+                      )
+                    : ListView.separated(
+                        itemCount: _results.length,
+                        separatorBuilder: (_, _) =>
+                            Divider(height: 1, color: palette.line),
+                        itemBuilder: (BuildContext context, int index) {
+                          final LiteAutoEqEntry entry = _results[index].entry;
+                          return InkWell(
+                            key: ValueKey<String>(
+                              'lite-autoeq-result-${entry.profile.id}',
+                            ),
+                            onTap: _applying
+                                ? null
+                                : () => unawaited(_apply(entry)),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 10),
+                              child: Row(
+                                children: <Widget>[
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: <Widget>[
+                                        Text(
+                                          entry.name,
+                                          style: TextStyle(
+                                            color: palette.ink,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          '${entry.profile.measurementType} · '
+                                          '${entry.profile.source} · '
+                                          '${entry.profile.bands.length} 段',
+                                          style: TextStyle(
+                                            color: palette.muted,
+                                            fontSize: 8,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Text(
+                                    _db(entry.profile.preampDb),
+                                    style: TextStyle(
+                                      color: palette.muted,
+                                      fontSize: 9,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  LiteTerminalButton(
+                                    key: ValueKey<String>(
+                                      'lite-autoeq-apply-${entry.profile.id}',
+                                    ),
+                                    label: '应用',
+                                    onPressed: _applying
+                                        ? null
+                                        : () => unawaited(_apply(entry)),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

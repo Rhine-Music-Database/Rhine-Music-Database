@@ -112,6 +112,29 @@ void main() {
           enabled: true,
           preampDb: -3,
           tone: LiteToneControl(lowDb: 2, midDb: -1, highDb: 3),
+          autoEq: LiteAutoEqProfile(
+            id: 'autoeq_demo',
+            brand: 'Demo',
+            model: 'Headphone',
+            measurementType: 'over-ear',
+            source: 'AutoEQ',
+            preampDb: -6,
+            displayName: 'Demo Headphone',
+            bands: <LiteParametricEqBand>[
+              LiteParametricEqBand(
+                frequencyHz: 105,
+                gainDb: -2,
+                q: .7,
+                type: LiteEqBandType.lowShelf,
+              ),
+              LiteParametricEqBand(
+                frequencyHz: 3200,
+                gainDb: 3,
+                q: 1.2,
+                type: LiteEqBandType.peaking,
+              ),
+            ],
+          ),
         ),
         graphicEq: <double>[1, -2, 3, 4, 5, 6, 7, 8, 9, 10],
         compressor: LiteCompressorConfig(
@@ -177,6 +200,24 @@ void main() {
         ),
       );
       expect(LiteAudioConfig.fromJson(source.toJson()), source);
+    });
+
+    test('clearing AutoEQ preserves the remaining EQ parameters', () {
+      final LiteEqualizerConfig config = const LiteEqualizerConfig(
+        preampDb: -4,
+        autoEq: LiteAutoEqProfile(
+          id: 'autoeq_demo',
+          brand: 'Demo',
+          model: 'Headphone',
+          measurementType: 'over-ear',
+          source: 'AutoEQ',
+          preampDb: -6,
+          bands: <LiteParametricEqBand>[],
+        ),
+      );
+      final LiteEqualizerConfig cleared = config.copyWith(autoEq: null);
+      expect(cleared.autoEq, isNull);
+      expect(cleared.preampDb, -4);
     });
 
     test('legacy partial JSON falls back to safe defaults', () {

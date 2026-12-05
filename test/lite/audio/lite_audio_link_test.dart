@@ -309,7 +309,7 @@ void main() {
       expect(link.config.fx, const LiteFxConfig());
       expect(
         storage.values['lite-audio-config'],
-        contains('"schemaVersion":2'),
+        contains('"schemaVersion":3'),
       );
       expect(
         storage.values['lite-audio-config'],
@@ -564,6 +564,40 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 20));
     expect(uac2.routeCalls, 0);
     expect(link.uac2Status.active, isFalse);
+    addTearDown(link.dispose);
+  });
+
+  test('UAC2 auto-reconnect restores the same direct route', () async {
+    final _RichUac2 uac2 = _RichUac2();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: MemoryBasicSettingsPort(),
+      dsp: _Dsp(),
+      uac2: uac2,
+      storageKey: 'lite-audio-config',
+    );
+    await link.load();
+    const LiteUac2Device device = LiteUac2Device(
+      id: 'usb-dac',
+      productName: 'Portable DAC',
+      vendorId: 0x1234,
+      productId: 0x5678,
+      serial: 'SN-1',
+    );
+    uac2.emitDevices(const <LiteUac2Device>[device]);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(link.uac2Status.active, isTrue);
+
+    uac2.emitDevices(const <LiteUac2Device>[]);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(link.uac2Status.active, isFalse);
+    expect(link.uac2Status.warning, contains('等待重新枚举'));
+
+    uac2.emitDevices(const <LiteUac2Device>[device]);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(link.uac2Status.active, isTrue);
+    expect(link.config.engine, LiteAudioEngine.usbDac);
+    expect(uac2.playbackActive, isTrue);
     addTearDown(link.dispose);
   });
 }

@@ -7,6 +7,13 @@ import 'lite_audio_models.dart';
 
 const String liteAudioChannelName = 'rhine.music.database/lite_audio';
 
+class LiteIrFileSelection {
+  const LiteIrFileSelection({required this.path, required this.name});
+
+  final String path;
+  final String name;
+}
+
 abstract interface class LiteAudioPort {
   Future<int?> audioSessionId();
 
@@ -18,6 +25,10 @@ abstract interface class LiteAudioPort {
   Future<LiteDspStatus> apply(LiteAudioPayload payload);
 
   Future<void> release();
+}
+
+abstract interface class LiteAudioOptionsPort {
+  Future<void> applyOptions(LiteUac2Settings settings);
 }
 
 class MethodChannelLiteAudio implements LiteAudioPort {
@@ -87,6 +98,23 @@ class MethodChannelLiteAudio implements LiteAudioPort {
       return;
     } on PlatformException {
       return;
+    }
+  }
+
+  Future<LiteIrFileSelection?> pickIrFile() async {
+    try {
+      final Object? value = await _channel.invokeMethod<Object?>('pickIrFile');
+      if (value is! Map) return null;
+      final String path = value['path'] is String ? value['path']! as String : '';
+      if (path.isEmpty) return null;
+      return LiteIrFileSelection(
+        path: path,
+        name: value['name'] is String ? value['name']! as String : path,
+      );
+    } on MissingPluginException {
+      return null;
+    } on PlatformException {
+      return null;
     }
   }
 }

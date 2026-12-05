@@ -95,11 +95,10 @@ class _LiteUac2PageState extends State<LiteUac2Page> {
                 ),
                 const SizedBox(height: 10),
                 LiteAudioGuide(
-                  title: '系统首选路由与比特完美必须分开看',
+                  title: 'Flick UAC2 直接接管 USB 音频接口',
                   body:
-                      '这里通过 Android 公共 API 枚举 USB 输出并尝试首选路由；'
-                      '设备信息、支持的 PCM 格式和权限来自系统。真正的独占、原生 DSD 与直通需要原生 USB 音频后端，'
-                      '未注册时会明确显示“直通未注册”。',
+                      '刷新会枚举 USB Audio Class 设备；连接时申请权限并声明 AudioControl 与 AudioStreaming 接口。'
+                      '启用 USB 直传后，Flick Rust 引擎通过等时端点写入 DAC，不再经过 Android 混音器。',
                   status: widget.link.uac2Status.stateLabel,
                   accent: widget.link.uac2Status.active,
                 ),
@@ -191,8 +190,8 @@ class _DevicesTab extends StatelessWidget {
                       ),
                       const SizedBox(height: 7),
                       Text(
-                        '连接 UAC2 DAC 或 USB 耳机后点“刷新”。没有设备时系统不会提供采样率、位深和声道能力，'
-                        '因此这里不会显示伪造的格式。',
+                        '连接 UAC2 DAC 或 USB 耳机后点“刷新”。行列出的采样率、位深和声道能力来自'
+                        ' USB 描述符、Android 路由或 Rust 直传探测；没有数据时不会伪造能力。',
                         style: TextStyle(
                           color: LitePalette.of(context).muted,
                           fontSize: 10,
@@ -257,7 +256,7 @@ class _DevicesTab extends StatelessWidget {
                   value: status.routeLabel.isEmpty ? '系统默认' : status.routeLabel,
                 ),
                 _InfoRow(
-                  label: '系统直通',
+                  label: 'USB 直传',
                   value: status.directUsbRegistered ? '已注册' : '未注册',
                 ),
                 _InfoRow(
@@ -282,6 +281,17 @@ class _DevicesTab extends StatelessWidget {
             ),
           ),
         ),
+        if (status.active && status.hasVolumeControl) ...<Widget>[
+          const LiteAudioSectionHeading(
+            index: 'VM',
+            title: '设备音量',
+            caption: 'HARDWARE / SYSTEM',
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: _Uac2VolumeCard(link: link, status: status),
+          ),
+        ],
         if (status.active)
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
@@ -294,6 +304,92 @@ class _DevicesTab extends StatelessWidget {
             ),
           ),
       ],
+    );
+  }
+}
+
+class _Uac2VolumeCard extends StatefulWidget {
+  const _Uac2VolumeCard({required this.link, required this.status});
+
+  final LiteAudioLink link;
+  final LiteUac2Status status;
+
+  @override
+  State<_Uac2VolumeCard> createState() => _Uac2VolumeCardState();
+}
+
+class _Uac2VolumeCardState extends State<_Uac2VolumeCard> {
+  late double _volume;
+  bool _dragging = false;
+  bool _sendingMute = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _volume = widget.status.volumeFraction ?? .5;
+  }
+
+  @override
+  void didUpdateWidget(_Uac2VolumeCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final double? next = widget.status.volumeFraction;
+    if (!_dragging && next != null && next != oldWidget.status.volumeFraction) {
+      _volume = next;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool muted = widget.status.muted == true;
+    final bool hardware =
+        widget.status.volumeMode == LiteUac2VolumeMode.hardware;
+    return LiteSurfaceCard(
+      accent: hardware,
+      child: Column(
+        children: <Widget>[
+          LiteAudioSliderRow(
+            key: const ValueKey<String>('lite-uac2-volume'),
+            title: '设备音量',
+            description: hardware
+                ? '直接写 DAC 的 UAC2 Feature Unit，并使用代次校验避免旧设备回写。'
+                : 'DAC 没有暴露硬件音量，改由 Android 系统媒体音量控制。',
+            valueLabel: '${(_volume * 100).round()}%',
+            value: _volume,
+            min: 0,
+            max: 1,
+            divisions: 50,
+            onChanged: (double value) {
+              _dragging = true;
+              setState(() => _volume = value);
+            },
+            onChangeEnd: (double value) {
+              _dragging = false;
+              unawaited(
+                widget.link.setUac2Volume(
+                  value,
+                  hardwareOnly: hardware,
+                ),
+              );
+            },
+          ),
+          LiteAudioToggleRow(
+            key: const ValueKey<String>('lite-uac2-muted'),
+            title: '静音',
+            subtitle: hardware ? 'HARDWARE MUTE' : 'SYSTEM MUTE',
+            description: '使用当前音量权威静音，不会额外改写另一条音量链。',
+            value: muted,
+            enabled: !_sendingMute,
+            onChanged: (bool value) => unawaited(() async {
+              setState(() => _sendingMute = true);
+              await widget.link.setUac2Muted(
+                value,
+                hardwareOnly: hardware,
+              );
+              if (mounted) setState(() => _sendingMute = false);
+            }()),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -381,7 +477,8 @@ class _DeviceRow extends StatelessWidget {
                         ? '系统未报告采样率'
                         : '最高 ${maxRate ~/ 1000} kHz · '
                               '${device.formats.length} 组可用格式 · '
-                              '${device.channels} 声道',
+                              '${device.channels} 声道 · '
+                              '${device.hasPermission ? '已授权' : '连接时请求权限'}',
                     style: TextStyle(color: palette.muted, fontSize: 9),
                   ),
                 ],
@@ -532,8 +629,8 @@ class _FormatTab extends StatelessWidget {
         LiteAudioGuide(
           title: '格式策略决定“请求什么”，设备能力决定“能提供什么”',
           body:
-              'Android 公共播放路径会把请求交给系统混音器，系统可能重采样，也可能选择设备支持的格式。'
-              '这里的自定义格式会持久化并发送给 Lite 后端；界面不会声称系统一定按该格式输出。',
+              'UAC2 直传会按策略选择设备支持的采样率、位深、声道和 DSD 载体；'
+              '设备不接受请求时会停止切换并显示真实错误，不会用系统混音器结果冒充协商成功。',
           status: enabled ? '格式控制开启' : '格式控制关闭',
         ),
         const LiteAudioSectionHeading(
@@ -646,8 +743,8 @@ class _FormatTab extends StatelessWidget {
         LiteAudioGuide(
           title: '比特完美开关为什么可能不可用',
           body:
-              '系统 MediaPlayer 会经过 Android 混音器，无法保证逐位不变。只有检测到独占 USB 后端时，'
-              'Bit-perfect 才能成为真正的直通策略；否则它会保留配置，但状态区会显示未注册。',
+              'Bit-perfect 需要 UAC2 接口已声明并通过 Rust 直传生效；此时软件 DSP 会自动旁路。'
+              '普通系统托管输出会经过 Android 混音器，因此界面不会把“已配置”显示成“已逐位输出”。',
           status: settings.bitPerfect ? '策略已保存' : '未请求',
         ),
       ],
@@ -676,7 +773,7 @@ class _ExperimentalTab extends StatelessWidget {
         (
           LiteDsdOutputMode.native,
           '原生 DSD',
-          '需要独占 USB 与设备原生 DSD 能力，当前系统后端不会声称可用。',
+          '需要 UAC2 直传和设备原生 DSD 能力；不可用时会停止请求并明确回落原因。',
         ),
       ],
     );
@@ -692,17 +789,17 @@ class _ExperimentalTab extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         LiteAudioGuide(
-          title: '实验性功能先保存策略，再报告真实能力',
+          title: 'DSD 与参考调音会直接修改 Flick 引擎',
           body:
-              '这些开关会影响可直通设备的格式协商。当前 Android 系统路由没有注册独占 USB 直通，'
-              '因此开启不会让普通系统 MediaPlayer 变成比特完美；界面会在实际未生效时说明原因。',
+              'DSD 模式、字节顺序、线序和子槽会同步到 Rust 输出层；432 Hz 会把播放速度压到 432/440。'
+              '高风险组合只应针对已确认兼容的 DAC 使用。',
           status: master ? '实验区已启用' : '实验区关闭',
           accent: master,
         ),
         const LiteAudioSectionHeading(
           index: 'EX',
           title: '实验性',
-          caption: 'BIT-PERFECT / DSD',
+          caption: 'DSD / REFERENCE PITCH',
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -719,45 +816,6 @@ class _ExperimentalTab extends StatelessWidget {
                   onChanged: (bool value) => unawaited(
                     link.updateUac2(settings.copyWith(experimental: value)),
                   ),
-                ),
-                LiteAudioToggleRow(
-                  key: const ValueKey<String>('lite-uac2-bit-perfect'),
-                  title: 'Bit-perfect 策略',
-                  subtitle: 'EXCLUSIVE / PASSTHROUGH',
-                  description: '只有原生直通后端注册后才可能逐位输出。',
-                  value: settings.bitPerfect,
-                  onChanged: master
-                      ? (bool value) => unawaited(
-                          link.updateUac2(settings.copyWith(bitPerfect: value)),
-                        )
-                      : (_) {},
-                  enabled: master,
-                ),
-                LiteAudioToggleRow(
-                  key: const ValueKey<String>('lite-uac2-raw-stream'),
-                  title: '原始流',
-                  subtitle: 'RAW STREAM',
-                  description: '请求绕过系统重采样；系统路由下可能只能保留策略。',
-                  value: settings.rawStream,
-                  onChanged: master
-                      ? (bool value) => unawaited(
-                          link.updateUac2(settings.copyWith(rawStream: value)),
-                        )
-                      : (_) {},
-                  enabled: master,
-                ),
-                LiteAudioToggleRow(
-                  key: const ValueKey<String>('lite-uac2-dsd-hint'),
-                  title: 'DSD 能力提示',
-                  subtitle: 'DSD HINT',
-                  description: '设备未暴露 DSD 描述符时仍允许尝试；失败必须回落到 PCM。',
-                  value: settings.dsdHint,
-                  onChanged: master
-                      ? (bool value) => unawaited(
-                          link.updateUac2(settings.copyWith(dsdHint: value)),
-                        )
-                      : (_) {},
-                  enabled: master,
                 ),
                 _NavigationRow(
                   key: const ValueKey<String>('lite-uac2-dsd-mode'),
@@ -776,7 +834,7 @@ class _ExperimentalTab extends StatelessWidget {
                   key: const ValueKey<String>('lite-uac2-432'),
                   title: '432 Hz 调音',
                   subtitle: 'REFERENCE PITCH',
-                  description: '保存 432 Hz 参考请求；系统 MediaPlayer 不会自动重采样。',
+                  description: '播放速度变为 432/440；会离开 bit-perfect 直通并启用软件重采样。',
                   value: settings.tuning432Hz,
                   onChanged: master
                       ? (bool value) => unawaited(
@@ -795,8 +853,8 @@ class _ExperimentalTab extends StatelessWidget {
           text:
               '直通注册：${link.uac2Status.directUsbRegistered ? '已注册' : '未注册'} · '
               '独占接口：${link.uac2Status.usbInterfaceClaimed ? '已申请' : '无'} · '
-              '当前策略：${settings.bitPerfect ? '请求 Bit-perfect' : '普通系统输出'}',
-          warning: settings.bitPerfect && !link.uac2Status.directUsbRegistered,
+              'DSD：${_dsdLabel(settings.dsdOutputMode)}',
+          warning: settings.tuning432Hz && settings.bitPerfect,
         ),
       ],
     );
@@ -834,14 +892,49 @@ class _AdvancedTab extends StatelessWidget {
         LiteAudioGuide(
           title: '高级选项影响路由稳定性、恢复和诊断',
           body:
-              '自动恢复和退出释放用于避免无声或 USB 句柄泄漏；缓冲参数会在支持原生后端的设备上生效。'
-              'DSD 字节顺序、线序和子槽仅供开发者与明确启用实验区的用户调整。',
+              'Bit-perfect 会请求独占锁并旁路软件 DSP；自动恢复、退出释放和开发者诊断直接影响 UAC2 生命周期。'
+              '传输缓冲由 USB 描述符、端点和 Rust 等时调度器决定，不使用系统播放器的缓冲设置冒充。',
           status: settings.developerDiagnostics ? '诊断开启' : '标准模式',
+        ),
+        const LiteAudioSectionHeading(
+          index: 'BP',
+          title: 'USB 输出策略',
+          caption: 'BIT-PERFECT / RAW STREAM',
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: LiteSurfaceCard(
+            accent: settings.bitPerfect || settings.rawStream,
+            child: Column(
+              children: <Widget>[
+                LiteAudioToggleRow(
+                  key: const ValueKey<String>('lite-uac2-bit-perfect'),
+                  title: 'Bit-perfect 策略',
+                  subtitle: 'EXCLUSIVE / PASSTHROUGH',
+                  description: '要求 UAC2 直传逐位输出；生效时 EQ、动态、FX 和卷积会自动旁路。',
+                  value: settings.bitPerfect,
+                  onChanged: (bool value) => unawaited(
+                    link.updateUac2(settings.copyWith(bitPerfect: value)),
+                  ),
+                ),
+                LiteAudioToggleRow(
+                  key: const ValueKey<String>('lite-uac2-raw-stream'),
+                  title: '原始流',
+                  subtitle: 'RAW STREAM',
+                  description: '请求不做软件重采样；Rust 引擎仍会验证设备实际采样率并报告结果。',
+                  value: settings.rawStream,
+                  onChanged: (bool value) => unawaited(
+                    link.updateUac2(settings.copyWith(rawStream: value)),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
         const LiteAudioSectionHeading(
           index: 'AD',
           title: '高级',
-          caption: 'RECOVERY / BUFFER / DIAGNOSTICS',
+          caption: 'RECOVERY / LIFECYCLE / DIAGNOSTICS',
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -862,7 +955,7 @@ class _AdvancedTab extends StatelessWidget {
                   key: const ValueKey<String>('lite-uac2-auto-reconnect'),
                   title: '自动恢复',
                   subtitle: 'AUTO RECONNECT',
-                  description: '设备短暂断开后尝试恢复原路由与会话。',
+                  description: '同一 DAC 重新枚举后恢复直传；素材或格式不兼容时保留错误。',
                   value: settings.autoReconnect,
                   onChanged: (bool value) => unawaited(
                     link.updateUac2(settings.copyWith(autoReconnect: value)),
@@ -889,69 +982,6 @@ class _AdvancedTab extends StatelessWidget {
                       settings.copyWith(developerDiagnostics: value),
                     ),
                   ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const LiteAudioSectionHeading(
-          index: 'BF',
-          title: '缓冲与时序',
-          caption: 'BUFFER / TIMEOUT',
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: LiteSurfaceCard(
-            child: Column(
-              children: <Widget>[
-                LiteAudioSliderRow(
-                  key: const ValueKey<String>('lite-uac2-buffer-size'),
-                  title: '缓冲帧数',
-                  description: '小缓冲降低延迟，大缓冲提高抗欠载能力。',
-                  valueLabel: '${settings.bufferSize} 帧',
-                  value: settings.bufferSize.toDouble(),
-                  min: 64,
-                  max: 16384,
-                  divisions: 255,
-                  onChanged: (double value) => unawaited(
-                    link.updateUac2(
-                      settings.copyWith(bufferSize: value.round()),
-                    ),
-                  ),
-                  onChangeEnd: (_) => unawaited(link.flush()),
-                ),
-                LiteAudioSliderRow(
-                  key: const ValueKey<String>('lite-uac2-buffer-count'),
-                  title: '缓冲队列',
-                  description: '更多缓冲提高稳定性，也会增加端到端延迟。',
-                  valueLabel: '${settings.bufferCount} 组',
-                  value: settings.bufferCount.toDouble(),
-                  min: 2,
-                  max: 16,
-                  divisions: 14,
-                  onChanged: (double value) => unawaited(
-                    link.updateUac2(
-                      settings.copyWith(bufferCount: value.round()),
-                    ),
-                  ),
-                  onChangeEnd: (_) => unawaited(link.flush()),
-                ),
-                LiteAudioSliderRow(
-                  key: const ValueKey<String>('lite-uac2-timeout'),
-                  title: '连接超时',
-                  description: '超过该时间未完成格式协商就回落到默认输出。',
-                  valueLabel:
-                      '${(settings.timeoutMs / 1000).toStringAsFixed(1)} s',
-                  value: settings.timeoutMs / 1000,
-                  min: .5,
-                  max: 30,
-                  divisions: 59,
-                  onChanged: (double value) => unawaited(
-                    link.updateUac2(
-                      settings.copyWith(timeoutMs: (value * 1000).round()),
-                    ),
-                  ),
-                  onChangeEnd: (_) => unawaited(link.flush()),
                 ),
               ],
             ),
@@ -1307,3 +1337,10 @@ Future<T?> _pickOption<T>(
     ),
   );
 }
+
+String _dsdLabel(LiteDsdOutputMode mode) => switch (mode) {
+  LiteDsdOutputMode.auto => '自动',
+  LiteDsdOutputMode.forcePcm => '强制 PCM',
+  LiteDsdOutputMode.forceDop => '强制 DoP',
+  LiteDsdOutputMode.native => '原生 DSD',
+};

@@ -1,5 +1,6 @@
 package rhine.music.database
 
+import android.content.Intent
 import android.os.Bundle
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -56,5 +57,19 @@ abstract class ModeFlutterActivity : FlutterActivity() {
         modeChannel = null
         ModeLaunchSession.detach(this)
         super.onDestroy()
+    }
+
+    override fun onActivityResult(
+        requestCode: Int,
+        resultCode: Int,
+        data: Intent?,
+    ) {
+        if (
+            installLiteAudio &&
+            LiteAudioChannel.handleActivityResult(this, requestCode, resultCode, data)
+        ) {
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
     }
 }

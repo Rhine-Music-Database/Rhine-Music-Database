@@ -1,5 +1,7 @@
 library;
 
+const Object _unset = Object();
+
 enum LiteAudioEngine { androidManaged, lowLatency, usbDac }
 
 class LiteEngineStatus {
@@ -102,31 +104,171 @@ class LiteToneControl {
   int get hashCode => Object.hash(lowDb, midDb, highDb);
 }
 
+enum LiteEqBandType { peaking, lowShelf, highShelf }
+
+class LiteParametricEqBand {
+  const LiteParametricEqBand({
+    required this.frequencyHz,
+    required this.gainDb,
+    required this.q,
+    this.type = LiteEqBandType.peaking,
+  });
+
+  final double frequencyHz;
+  final double gainDb;
+  final double q;
+  final LiteEqBandType type;
+
+  factory LiteParametricEqBand.fromJson(Object? value) {
+    final Map<String, Object?> map = _map(value);
+    return LiteParametricEqBand(
+      frequencyHz: _clamp(_db(map['frequencyHz']), 10, 24000),
+      gainDb: _clamp(_db(map['gainDb']), -24, 24),
+      q: _clamp(_db(map['q']), .1, 12),
+      type: _enum(
+        LiteEqBandType.values,
+        map['type'],
+        LiteEqBandType.peaking,
+      ),
+    );
+  }
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'frequencyHz': frequencyHz,
+    'gainDb': gainDb,
+    'q': q,
+    'type': type.name,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is LiteParametricEqBand &&
+      other.frequencyHz == frequencyHz &&
+      other.gainDb == gainDb &&
+      other.q == q &&
+      other.type == type;
+
+  @override
+  int get hashCode => Object.hash(frequencyHz, gainDb, q, type);
+}
+
+class LiteAutoEqProfile {
+  const LiteAutoEqProfile({
+    required this.id,
+    required this.brand,
+    required this.model,
+    required this.measurementType,
+    required this.source,
+    required this.preampDb,
+    required this.bands,
+    this.displayName = '',
+  });
+
+  final String id;
+  final String brand;
+  final String model;
+  final String measurementType;
+  final String source;
+  final double preampDb;
+  final List<LiteParametricEqBand> bands;
+  final String displayName;
+
+  String get name =>
+      displayName.isEmpty ? '$brand $model'.trim() : displayName;
+
+  factory LiteAutoEqProfile.fromJson(Object? value) {
+    final Map<String, Object?> map = _map(value);
+    final List<LiteParametricEqBand> parsedBands = <LiteParametricEqBand>[
+      if (map['bands'] is List)
+        for (final Object? item in map['bands']! as List)
+          if (item is Map) LiteParametricEqBand.fromJson(item),
+    ];
+    return LiteAutoEqProfile(
+      id: _text(map['id']),
+      brand: _text(map['brand']),
+      model: _text(map['model']),
+      measurementType: _text(map['measurementType']),
+      source: _text(map['source']),
+      preampDb: _preamp(_db(map['preampDb'])),
+      bands: List<LiteParametricEqBand>.unmodifiable(
+        parsedBands.take(31),
+      ),
+      displayName: _text(map['displayName']),
+    );
+  }
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'id': id,
+    'brand': brand,
+    'model': model,
+    'measurementType': measurementType,
+    'source': source,
+    'preampDb': preampDb,
+    'bands': <Map<String, Object?>>[
+      for (final LiteParametricEqBand band in bands) band.toJson(),
+    ],
+    'displayName': displayName,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is LiteAutoEqProfile &&
+      other.id == id &&
+      other.brand == brand &&
+      other.model == model &&
+      other.measurementType == measurementType &&
+      other.source == source &&
+      other.preampDb == preampDb &&
+      other.displayName == displayName &&
+      other.bands.length == bands.length &&
+      other.bands.asMap().entries.every(
+        (MapEntry<int, LiteParametricEqBand> entry) =>
+            entry.value == bands[entry.key],
+      );
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    brand,
+    model,
+    measurementType,
+    source,
+    preampDb,
+    displayName,
+    Object.hashAll(bands),
+  );
+}
+
 class LiteEqualizerConfig {
   const LiteEqualizerConfig({
     this.enabled = false,
     this.preampDb = 0,
     this.tone = const LiteToneControl(),
+    this.autoEq,
   });
 
   final bool enabled;
   final double preampDb;
   final LiteToneControl tone;
+  final LiteAutoEqProfile? autoEq;
 
   LiteEqualizerConfig copyWith({
     bool? enabled,
     double? preampDb,
     LiteToneControl? tone,
+    Object? autoEq = _unset,
   }) => LiteEqualizerConfig(
     enabled: enabled ?? this.enabled,
     preampDb: _preamp(preampDb ?? this.preampDb),
     tone: tone ?? this.tone,
+    autoEq: identical(autoEq, _unset) ? this.autoEq : autoEq as LiteAutoEqProfile?,
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
     'enabled': enabled,
     'preampDb': preampDb,
     'tone': tone.toJson(),
+    'autoEq': autoEq?.toJson(),
   };
 
   factory LiteEqualizerConfig.fromJson(Object? value) {
@@ -135,6 +277,7 @@ class LiteEqualizerConfig {
       enabled: map['enabled'] == true,
       preampDb: _preamp(_db(map['preampDb'])),
       tone: LiteToneControl.fromJson(_map(map['tone'])),
+      autoEq: map['autoEq'] is Map ? LiteAutoEqProfile.fromJson(map['autoEq']) : null,
     );
   }
 
@@ -143,10 +286,11 @@ class LiteEqualizerConfig {
       other is LiteEqualizerConfig &&
       other.enabled == enabled &&
       other.preampDb == preampDb &&
-      other.tone == tone;
+      other.tone == tone &&
+      other.autoEq == autoEq;
 
   @override
-  int get hashCode => Object.hash(enabled, preampDb, tone);
+  int get hashCode => Object.hash(enabled, preampDb, tone, autoEq);
 }
 
 class LiteCompressorConfig {
@@ -845,7 +989,8 @@ class LiteUac2Settings {
 }
 
 class LiteAudioConfig {
-  static const int schemaVersion = 2;
+  static const int schemaVersion = 3;
+  static const int _legacyDefaultsSchemaVersion = 2;
   static const int graphicBandCount = 10;
   static const List<double> defaultGraphicFrequenciesHz = <double>[
     32,
@@ -910,6 +1055,7 @@ class LiteAudioConfig {
               midDb: _gain(eq.tone.midDb),
               highDb: _gain(eq.tone.highDb),
             ),
+            autoEq: eq.autoEq,
           ),
     graphicEq: _graphicBands(graphicEq ?? this.graphicEq),
     compressor: compressor == null
@@ -999,14 +1145,21 @@ class LiteAudioConfig {
             in (map['graphicEq'] as List<Object?>? ?? <Object?>[]))
           _db(item),
       ]),
-      compressor: version < schemaVersion && _legacyCompressor(compressor)
+      compressor:
+          version < _legacyDefaultsSchemaVersion &&
+              _legacyCompressor(compressor)
           ? const LiteCompressorConfig()
           : compressor,
-      limiter: version < schemaVersion && _legacyLimiter(limiter)
+      limiter:
+          version < _legacyDefaultsSchemaVersion && _legacyLimiter(limiter)
           ? const LiteLimiterConfig()
           : limiter,
-      fx: version < schemaVersion && _legacyFx(fx) ? const LiteFxConfig() : fx,
-      convolver: version < schemaVersion && _legacyConvolver(convolver)
+      fx: version < _legacyDefaultsSchemaVersion && _legacyFx(fx)
+          ? const LiteFxConfig()
+          : fx,
+      convolver:
+          version < _legacyDefaultsSchemaVersion &&
+              _legacyConvolver(convolver)
           ? const LiteConvolverConfig()
           : convolver,
       extendedVolume: _clamp(_db(map['extendedVolume']), 1, 2),
@@ -1068,6 +1221,7 @@ class LiteUac2Device {
     this.volumeFraction,
     this.volumeMode = LiteUac2VolumeMode.unavailable,
     this.muted = false,
+    this.hasPermission = false,
     this.active = false,
   });
 
@@ -1087,6 +1241,7 @@ class LiteUac2Device {
   final double? volumeFraction;
   final LiteUac2VolumeMode volumeMode;
   final bool muted;
+  final bool hasPermission;
   final bool active;
 
   factory LiteUac2Device.fromMap(Object? value) {
@@ -1132,6 +1287,7 @@ class LiteUac2Device {
         LiteUac2VolumeMode.unavailable,
       ),
       muted: map['muted'] == true,
+      hasPermission: map['hasPermission'] == true,
       active: map['active'] == true,
     );
   }
@@ -1155,6 +1311,7 @@ class LiteUac2Device {
       other.volumeFraction == volumeFraction &&
       other.volumeMode == volumeMode &&
       other.muted == muted &&
+      other.hasPermission == hasPermission &&
       other.active == active &&
       other.sampleRates.asMap().entries.every(
         (MapEntry<int, int> entry) => entry.value == sampleRates[entry.key],
@@ -1185,6 +1342,7 @@ class LiteUac2Device {
     volumeFraction,
     volumeMode,
     muted,
+    hasPermission,
     active,
   );
 }

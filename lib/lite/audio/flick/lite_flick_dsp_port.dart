@@ -64,6 +64,8 @@ abstract interface class LiteFlickDspBackend {
 
   Future<void> setExtendedGain(double gainDb);
 
+  Future<void> applyOptions(LiteUac2Settings settings);
+
   Future<void> reset();
 
   String get activeEngine;
@@ -183,6 +185,55 @@ class FlickNativeDspBackend implements LiteFlickDspBackend {
       rust_audio.audioSetReplaygain(gainDb: gainDb);
 
   @override
+  Future<void> applyOptions(LiteUac2Settings settings) async {
+    rust_audio.audioSetDsdOutputMode(
+      mode: switch (settings.dsdOutputMode) {
+        LiteDsdOutputMode.auto => 3,
+        LiteDsdOutputMode.forcePcm => 0,
+        LiteDsdOutputMode.forceDop => 1,
+        LiteDsdOutputMode.native => 2,
+      },
+    );
+    rust_audio.audioSetDsdBigEndianOverride(
+      value: switch (settings.dsdByteOrder) {
+        LiteDsdByteOrder.auto => null,
+        LiteDsdByteOrder.littleEndian => false,
+        LiteDsdByteOrder.bigEndian => true,
+      },
+    );
+    rust_audio.audioSetSasWireVariant(
+      variant: switch (settings.dsdWireVariant) {
+        LiteDsdWireVariant.auto || LiteDsdWireVariant.beMsb => 0,
+        LiteDsdWireVariant.leMsb => 1,
+        LiteDsdWireVariant.beLsb => 2,
+        LiteDsdWireVariant.leLsb => 3,
+      },
+    );
+    rust_audio.audioSetSasWireGrouping(
+      grouping: switch (settings.dsdWireGrouping) {
+        LiteDsdWireGrouping.auto || LiteDsdWireGrouping.u8 => 2,
+        LiteDsdWireGrouping.u32 => 0,
+        LiteDsdWireGrouping.u16 => 1,
+      },
+    );
+    rust_audio.audioSetDsdSubslotOverride(
+      value: settings.dsdSubslotOverride == 0
+          ? null
+          : settings.dsdSubslotOverride,
+    );
+    rust_audio.audioSet432HzTuningEnabled(enabled: settings.tuning432Hz);
+    if (audioInitialized) {
+      try {
+        rust_audio.audioSetPipelineModePassthrough(
+          enabled: settings.bitPerfect || settings.rawStream,
+        );
+      } on Object {
+        // The setting is also replayed after the next engine start.
+      }
+    }
+  }
+
+  @override
   Future<void> reset() async {
     if (!audioInitialized) return;
     await setEqualizer(
@@ -227,7 +278,7 @@ class FlickNativeDspBackend implements LiteFlickDspBackend {
   }
 }
 
-class LiteFlickDspPort implements LiteAudioPort {
+class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
   LiteFlickDspPort({
     LiteFlickDspBackend? backend,
     this.performanceLogging = kDebugMode,
@@ -238,6 +289,7 @@ class LiteFlickDspPort implements LiteAudioPort {
 
   LiteAudioPayload? _stagedPayload;
   LiteAudioEngine _engine = LiteAudioEngine.androidManaged;
+  LiteUac2Settings _options = const LiteUac2Settings();
   String _activeEngine = 'uninitialized';
   bool _disposed = false;
 
@@ -295,10 +347,22 @@ class LiteFlickDspPort implements LiteAudioPort {
       return const LiteDspStatus(message: 'DSP 已释放');
     }
     final LiteAudioPayload? payload = _stagedPayload;
-    if (payload == null || !_backend.audioInitialized) {
+    if (!_backend.audioInitialized) {
+      return const LiteDspStatus(message: '尚无待应用 DSP 配置');
+    }
+    await _backend.applyOptions(_options);
+    if (payload == null) {
       return const LiteDspStatus(message: '尚无待应用 DSP 配置');
     }
     return _applyPayload(payload);
+  }
+
+  @override
+  Future<void> applyOptions(LiteUac2Settings settings) async {
+    if (_disposed) return;
+    _options = settings;
+    if (!_backend.audioInitialized) return;
+    await _backend.applyOptions(settings);
   }
 
   Future<LiteDspStatus> _applyPayload(LiteAudioPayload payload) async {
@@ -307,6 +371,47 @@ class LiteFlickDspPort implements LiteAudioPort {
     final List<String> skipped = <String>[];
     try {
       final Map<String, Object?> eqMap = payload.eq;
+      if (_options.bitPerfect || _options.rawStream) {
+        await _backend.setEqualizer(
+          enabled: false,
+          preampDb: 0,
+          specs: const <rust_eq.EqBandSpec>[],
+        );
+        await _backend.setCompressor(
+          enabled: false,
+          thresholdDb: -18,
+          ratio: 3,
+          attackMs: 12,
+          releaseMs: 140,
+          makeupGainDb: 0,
+        );
+        await _backend.setLimiter(
+          enabled: false,
+          inputGainDb: 0,
+          ceilingDb: -.8,
+          releaseMs: 80,
+        );
+        await _backend.setFx(
+          enabled: false,
+          balance: 0,
+          tempo: 1,
+          damp: .35,
+          filterHz: 6800,
+          delayMs: 240,
+          size: .55,
+          mix: .25,
+          feedback: .35,
+          width: 1,
+        );
+        await _backend.setConvolver(enabled: false, mix: 1);
+        await _backend.setExtendedGain(0);
+        return LiteDspStatus(
+          sessionId: payload.audioSessionId,
+          skipped: const <String>[
+            'Bit-perfect/原始流模式会旁路软件 DSP，以保证数据逐位输出',
+          ],
+        );
+      }
       final LiteToneControl tone = _tone(eqMap['tone']);
       final bool eqEnabled = payload.enabled && eqMap['enabled'] == true;
       final double preampDb = _number(eqMap['preampDb']);
@@ -315,6 +420,10 @@ class LiteFlickDspPort implements LiteAudioPort {
         tone: tone,
         graphicEq: payload.graphicEq,
         frequencies: LiteAudioConfig.defaultGraphicFrequenciesHz,
+        parametricEq: <LiteParametricEqBand>[
+          for (final Map<String, Object?> band in payload.parametricEq)
+            LiteParametricEqBand.fromJson(band),
+        ],
       );
       await _backend.setEqualizer(
         enabled: eqEnabled,
@@ -436,9 +545,27 @@ List<rust_eq.EqBandSpec> buildFlickEqBands({
   required LiteToneControl tone,
   required List<double> graphicEq,
   required List<double> frequencies,
+  List<LiteParametricEqBand> parametricEq = const <LiteParametricEqBand>[],
 }) {
   if (!enabled) return const <rust_eq.EqBandSpec>[];
   final List<rust_eq.EqBandSpec> bands = <rust_eq.EqBandSpec>[];
+  if (parametricEq.isNotEmpty) {
+    for (final LiteParametricEqBand band in parametricEq.take(31)) {
+      bands.add(
+        rust_eq.EqBandSpec(
+          bandType: switch (band.type) {
+            LiteEqBandType.peaking => rust_eq.EqBandType.peaking,
+            LiteEqBandType.lowShelf => rust_eq.EqBandType.lowShelf,
+            LiteEqBandType.highShelf => rust_eq.EqBandType.highShelf,
+          },
+          freqHz: band.frequencyHz,
+          gainDb: band.gainDb,
+          q: band.q,
+        ),
+      );
+    }
+    return List<rust_eq.EqBandSpec>.unmodifiable(bands);
+  }
   if (tone.lowDb.abs() > .01) {
     bands.add(
       rust_eq.EqBandSpec(
