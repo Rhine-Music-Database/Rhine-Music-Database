@@ -24,6 +24,7 @@ import android.provider.OpenableColumns
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import com.mossapps.flick.FlickEngine
 import rhine.music.database.basic.BasicAudioChannel
 import java.io.File
 import kotlin.math.absoluteValue
@@ -54,6 +55,20 @@ class LiteAudioChannel(
         uac2.attach()
         methodChannel.setMethodCallHandler { call, result ->
             when (call.method) {
+                "initializeAndroidContext" -> {
+                    val context = contextProvider()
+                    val initialized = if (context == null) {
+                        false
+                    } else {
+                        runCatching {
+                            System.loadLibrary("rust_lib_flick_player")
+                            FlickEngine().initialize(context)
+                        }.getOrDefault(false)
+                    }
+                    result.success(
+                        initialized,
+                    )
+                }
                 "audioSessionId" -> result.success(audioSessionId())
                 "configureEngine" -> {
                     val arguments = call.arguments as? Map<*, *>

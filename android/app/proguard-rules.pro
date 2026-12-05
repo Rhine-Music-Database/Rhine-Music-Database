@@ -7,3 +7,4 @@
 # Flick's Rust library exports JNI symbols using this exact class name and
 # method names. Renaming or stripping these methods breaks direct USB.
 -keep class com.mossapps.flick.MainActivity { *; }
+-keep class com.mossapps.flick.FlickEngine { *; }
