@@ -1,6 +1,8 @@
 // [file] lite_player_page.dart - 区块索引: [detail] [lyrics] [queue] [seek]
 import 'dart:async';
+import 'dart:io' show File;
 import 'dart:math' as math;
+import 'dart:typed_data' show Uint8List;
 import 'dart:ui' as ui show Image;
 
 import 'package:flutter/material.dart';
@@ -8,8 +10,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
+import '../../basic/basic_art_cache.dart' show BasicArtCache;
+import '../../basic/basic_art_cache_worker.dart'
+    show basicArtOriginalRequestUrl, basicArtRequestUrl;
 import '../../basic/basic_models.dart';
 import '../../basic/siren_controller.dart';
+import '../../platform/gallery.dart';
 import '../app/lite_theme.dart';
 import '../widgets/lite_controls.dart';
 import '../widgets/lite_detail_flight.dart';
@@ -29,6 +35,7 @@ class LiteSongPage extends StatefulWidget {
     this.onOpenComments,
     this.onOpenAudioSettings,
     this.onTogglePlay,
+    this.gallery = const GalleryPort(),
   });
 
   final BasicController controller;
@@ -56,6 +63,9 @@ class LiteSongPage extends StatefulWidget {
   /// 底部工具栏的「高级音频设置」入口。
   final VoidCallback? onOpenAudioSettings;
   final VoidCallback? onTogglePlay;
+
+  /// [cover] 长按封面「保存封面」的落盘端口（测试注入假通道）。
+  final GalleryPort gallery;
 
   @override
   State<LiteSongPage> createState() => _LiteSongPageState();
@@ -116,6 +126,173 @@ class _LiteSongPageState extends State<LiteSongPage> {
 
   void _toggleLyrics() {
     setState(() => _lyricsExpanded = !_lyricsExpanded);
+  }
+
+  // [cover] 长按封面「保存封面」：封面矩形实测键 + 上屏文件记录（onPath
+  // 契约：只赋值不 setState）。保存目标在长按时刻快照锁定，弹层存续期间
+  // 切歌/换图不影响保存对象。
+  final GlobalKey _coverKey = GlobalKey();
+  String? _displayedCover;
+  String? _displayedCoverPath;
+
+  /// 长按封面：锁定封面矩形与快照，弹出「保存封面」按钮。按钮以外任意
+  /// 区域点击（barrier）即取消。
+  void _openCoverSaveSheet(SirenSong song) {
+    final BuildContext? ctx = _coverKey.currentContext;
+    if (ctx == null) return;
+    final RenderBox? box = ctx.findRenderObject() as RenderBox?;
+    if (box == null || !box.attached || box.size.isEmpty) return;
+    final Rect coverRect = box.localToGlobal(Offset.zero) & box.size;
+    final _CoverSnapshot snapshot = _CoverSnapshot(
+      song: song,
+      cover: song.cover,
+      path: _displayedCover == song.cover ? _displayedCoverPath : null,
+    );
+    showGeneralDialog(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: '关闭保存封面',
+      barrierColor: Colors.transparent,
+      pageBuilder: (_, _, _) => _SaveCoverSheet(
+        coverRect: coverRect,
+        onSave: () => _saveCover(snapshot),
+      ),
+    );
+  }
+
+  /// 保存长按时刻的封面：解析字节 → 通道落盘 → 轻提示。失败如实提示并带
+  /// 具体原因，不假装成功。
+  Future<void> _saveCover(_CoverSnapshot snapshot) async {
+    (Uint8List, String)? resolved;
+    String? failure;
+    try {
+      resolved = await _coverBytes(snapshot);
+    } on _CoverSourceError catch (error) {
+      failure = error.detail;
+    }
+    if (!mounted) return;
+    if (resolved == null) {
+      _toast('封面保存失败：$failure');
+      return;
+    }
+    final (Uint8List bytes, String mime) = resolved;
+    final String? error = await widget.gallery.save(
+      bytes: bytes,
+      name: _coverFileName(snapshot.song),
+      mime: mime,
+    );
+    if (!mounted) return;
+    _toast(error == null ? '已保存到相册' : '封面保存失败：$error');
+  }
+
+  /// 解析封面字节与 MIME：上屏本地文件优先（详情页原图未到时快照里是
+  /// 缩略图，再试一次原图缓存）；直链文件与 data: URI 兜底。失败抛
+  /// [_CoverSourceError]（带具体原因），由 [_saveCover] 收敛成提示。
+  Future<(Uint8List, String)> _coverBytes(_CoverSnapshot snapshot) async {
+    final String cover = snapshot.cover.trim();
+    if (cover.isEmpty) {
+      throw const _CoverSourceError('封面地址为空');
+    }
+    if (cover.startsWith('data:image/')) {
+      final UriData data;
+      try {
+        data = UriData.parse(cover);
+      } on FormatException {
+        throw const _CoverSourceError('封面数据解析失败');
+      }
+      final Uint8List bytes = data.contentAsBytes();
+      if (bytes.isEmpty) {
+        throw const _CoverSourceError('封面数据为空');
+      }
+      final String mime = data.mimeType == 'text/plain'
+          ? 'image/png'
+          : data.mimeType;
+      return (bytes, _sniffMime(bytes, mime));
+    }
+    // 缓存链路只认 http(s)：file:/// 与本地路径单独读。
+    String? path = snapshot.path;
+    final Uri? uri = Uri.tryParse(cover);
+    final bool remote =
+        uri != null && (uri.scheme == 'http' || uri.scheme == 'https');
+    if (remote) {
+      final BasicArtCache? cache = widget.controller.artCache;
+      if (cache == null) {
+        throw const _CoverSourceError('封面缓存不可用');
+      }
+      // 原图缓存 → 缩略图缓存 → 上屏文件，逐级回退。
+      path =
+          await cache.localPath(
+            basicArtOriginalRequestUrl(cover),
+            original: true,
+          ) ??
+          await cache.localPath(basicArtRequestUrl(cover)) ??
+          path;
+      if (path == null || path.isEmpty) {
+        throw const _CoverSourceError('封面尚未缓存完成，请稍后重试');
+      }
+    } else if (path == null && cover.startsWith('file://')) {
+      path = uri?.toFilePath();
+      if (path == null || path.isEmpty) {
+        throw const _CoverSourceError('封面路径无效');
+      }
+    } else if (cover.startsWith('/')) {
+      path = cover;
+    } else {
+      throw const _CoverSourceError('无法识别的封面地址');
+    }
+    final File file = File(path);
+    if (!await file.exists()) {
+      throw _CoverSourceError('封面文件不存在：$path');
+    }
+    final Uint8List bytes = await file.readAsBytes();
+    if (bytes.isEmpty) {
+      throw _CoverSourceError('封面文件为空：$path');
+    }
+    return (bytes, _sniffMime(bytes, null));
+  }
+
+  /// 魔数嗅探图片类型；无法识别时退回调用方给出的 MIME（data URI）或 jpg。
+  static String _sniffMime(Uint8List bytes, String? fallback) {
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xFF &&
+        bytes[1] == 0xD8 &&
+        bytes[2] == 0xFF) {
+      return 'image/jpeg';
+    }
+    if (bytes.length >= 8 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47) {
+      return 'image/png';
+    }
+    if (bytes.length >= 12 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return 'image/webp';
+    }
+    if (bytes.length >= 6 &&
+        bytes[0] == 0x47 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46) {
+      return 'image/gif';
+    }
+    return fallback ?? 'image/jpeg';
+  }
+
+  /// 相册里的展示名：`艺术家 - 曲名`（路径非法字符收敛成 `_`）。
+  static String _coverFileName(SirenSong song) {
+    final String raw = '${song.artist} - ${song.title}'.trim();
+    final String safe = raw.replaceAll(RegExp(r'[\\/:*?"<>|\n\r]'), '_');
+    return safe.isEmpty ? 'cover' : safe;
+  }
+
+  void _toast(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   /// [seek] 详情页内所有 seek 入口（拖动条提交、点歌词行）的共享目标：
@@ -332,15 +509,27 @@ class _LiteSongPageState extends State<LiteSongPage> {
                                               ),
                                             );
                                           },
-                                      child: LiteCover(
-                                        key: widget.flightKeys?.cover,
-                                        cover: song.cover,
-                                        artCache: controller.artCache,
-                                        glyph: LiteGlyph.album,
-                                        dimension: coverSize,
-                                        // [cover] 详情页要原图：播放时已预热
-                                        // 进缓存目录，命中就不再下载。
-                                        source: LiteCoverSource.original,
+                                      child: GestureDetector(
+                                        key: _coverKey,
+                                        // [cover] 长按封面弹出「保存封面」。
+                                        onLongPress: () =>
+                                            _openCoverSaveSheet(song),
+                                        child: LiteCover(
+                                          key: widget.flightKeys?.cover,
+                                          cover: song.cover,
+                                          artCache: controller.artCache,
+                                          glyph: LiteGlyph.album,
+                                          dimension: coverSize,
+                                          // [cover] 详情页要原图：播放时已预热
+                                          // 进缓存目录，命中就不再下载。
+                                          source: LiteCoverSource.original,
+                                          // [cover] 上屏文件记录（保存封面用）：
+                                          // onPath 契约——只赋值，不 setState。
+                                          onPath: (String cover, String? path) {
+                                            _displayedCover = cover;
+                                            _displayedCoverPath = path;
+                                          },
+                                        ),
                                       ),
                                     ),
                                   ),
@@ -1890,6 +2079,106 @@ class _ToolbarEntry extends StatelessWidget {
         onTap: onTap,
         child: Center(
           child: Icon(icon, size: kEntryIconSize, color: palette.ink),
+        ),
+      ),
+    );
+  }
+}
+
+/// [cover] 长按封面时刻的快照：保存的目标（曲目 + 封面 URL + 上屏文件）。
+/// 弹层存续期间切歌或换图都不影响这份目标。
+class _CoverSnapshot {
+  const _CoverSnapshot({
+    required this.song,
+    required this.cover,
+    required this.path,
+  });
+  final SirenSong song;
+  final String cover;
+  final String? path;
+}
+
+/// [cover] 封面来源解析失败（带具体原因，供保存提示如实展示）。
+class _CoverSourceError implements Exception {
+  const _CoverSourceError(this.detail);
+  final String detail;
+  @override
+  String toString() => detail;
+}
+
+/// [cover] 长按封面浮层：唯一内容是一颗磨砂「保存封面」胶囊，钉在封面
+/// 下方（放不下时挪到上方）；胶囊以外整屏都是 barrier，点击即取消。
+class _SaveCoverSheet extends StatelessWidget {
+  const _SaveCoverSheet({required this.coverRect, required this.onSave});
+
+  final Rect coverRect;
+  final VoidCallback onSave;
+
+  static const double _margin = 16;
+  static const double _buttonHeight = 46;
+
+  @override
+  Widget build(BuildContext context) {
+    final Size screen = MediaQuery.sizeOf(context);
+    final double below = coverRect.bottom + _margin;
+    // 默认钉在封面下方；贴近屏幕底部时挪到封面上方。
+    final double top = below + _buttonHeight <= screen.height - _margin
+        ? below
+        : coverRect.top - _margin - _buttonHeight;
+    // Material(transparency) 提供 DefaultTextStyle：showGeneralDialog 的
+    // 内容没有 Material 祖先时，Text 会回落成「双下划线」默认样式。
+    return Material(
+      type: MaterialType.transparency,
+      child: Stack(
+        children: <Widget>[
+          Positioned(
+            left: 0,
+            right: 0,
+            top: top.clamp(_margin, screen.height - _margin - _buttonHeight),
+            child: Center(child: _pill(context)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _pill(BuildContext context) {
+    final LitePalette palette = LitePalette.of(context);
+    final bool dark = Theme.brightnessOf(context) == Brightness.dark;
+    // 不用 BackdropFilter：blur 在 ClipRRect 裁剪边界会渗出一道亮接缝，
+    // 与描边叠成「两条线」；小胶囊用半透明实底 + 描边即可。
+    return GestureDetector(
+      onTap: () {
+        Navigator.of(context).pop();
+        onSave();
+      },
+      child: Container(
+        height: _buttonHeight,
+        padding: const EdgeInsets.symmetric(horizontal: 20),
+        decoration: BoxDecoration(
+          color: (dark ? Colors.black : Colors.white).withValues(
+            alpha: dark ? .62 : .78,
+          ),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: palette.line.withValues(alpha: .8),
+            width: .7,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            LiteIcon(LiteGlyph.download, size: 16, color: palette.ink),
+            const SizedBox(width: 8),
+            Text(
+              '保存封面',
+              style: TextStyle(
+                color: palette.ink,
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
         ),
       ),
     );

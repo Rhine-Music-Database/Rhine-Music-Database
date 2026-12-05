@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:rhine_music_database/basic/basic_models.dart';
 import 'package:rhine_music_database/basic/platform_playback.dart';
 import 'package:rhine_music_database/basic/siren_controller.dart';
 import 'package:rhine_music_database/lite/pages/lite_player_page.dart';
+import 'package:rhine_music_database/lite/widgets/lite_media_row.dart';
+import 'package:rhine_music_database/platform/gallery.dart';
 
 const SirenSong _songA = SirenSong(
   id: 'track-a',
@@ -104,6 +107,7 @@ Widget _page(
   VoidCallback? onOpenQueue,
   void Function(SirenSong song)? onOpenComments,
   VoidCallback? onOpenAudioSettings,
+  GalleryPort? gallery,
 }) => MaterialApp(
   home: Scaffold(
     body: LiteSongPage(
@@ -113,9 +117,53 @@ Widget _page(
       onOpenQueue: onOpenQueue,
       onOpenComments: onOpenComments,
       onOpenAudioSettings: onOpenAudioSettings,
+      gallery: gallery ?? const GalleryPort(),
     ),
   ),
 );
+
+// [cover] 保存封面的测试素材：PNG/JPEG 魔数各一份（_sniffMime 只看魔数）。
+final Uint8List _pngBytes = Uint8List.fromList(<int>[
+  0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3, //
+]);
+final Uint8List _jpgBytes = Uint8List.fromList(<int>[
+  0xFF, 0xD8, 0xFF, 0xE0, 9, 8, 7, //
+]);
+
+SirenSong _songWithCover(String id, String title, String cover) => SirenSong(
+  id: id,
+  title: title,
+  artist: '歌手',
+  album: '',
+  albumId: '',
+  cover: cover,
+  sourceUrl: '',
+  lyricUrl: '',
+  durationMs: 90000,
+);
+
+/// 保存封面的假通道记录（一次保存一条）。
+class _SavedImage {
+  Uint8List? bytes;
+  String? name;
+  String? mime;
+}
+
+/// 注入假相册通道并登记捕获（返回 GalleryPort）。ok=false 模拟 native
+/// 「返回空」失败（真实 native 失败走 PlatformException，Dart 侧同一收敛）。
+GalleryPort _fakeGallery(_SavedImage saved, {bool ok = true}) {
+  const MethodChannel channel = MethodChannel('test.rhine/gallery');
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(channel, (MethodCall call) async {
+        final Map<Object?, Object?> args =
+            call.arguments as Map<Object?, Object?>;
+        saved.bytes = args['bytes'] as Uint8List?;
+        saved.name = args['name'] as String?;
+        saved.mime = args['mime'] as String?;
+        return ok ? 'content://media/saved' : null;
+      });
+  return GalleryPort(channel: channel);
+}
 
 void main() {
   testWidgets('跟随模式（播放条进入）：切歌时详情整体换曲', (tester) async {
@@ -704,5 +752,135 @@ void main() {
       tester.widget<Slider>(find.byType(Slider)).value,
       closeTo(backward, 1e-6),
     );
+  });
+
+  testWidgets('长按封面弹出保存按钮，点击其他区域取消', (tester) async {
+    final _Controller controller = _Controller();
+    addTearDown(controller.dispose);
+    final SirenSong song = _songWithCover(
+      'cover-a',
+      '封面甲',
+      UriData.fromBytes(_pngBytes, mimeType: 'image/png').toString(),
+    );
+    controller.update(_playing(song));
+    await tester.pumpWidget(_page(controller, song, follow: true));
+    await tester.pumpAndSettle();
+    expect(find.text('保存封面'), findsNothing);
+
+    await tester.longPress(find.byType(LiteCover));
+    await tester.pumpAndSettle();
+    expect(find.text('保存封面'), findsOneWidget);
+
+    // 点击按钮以外任意区域（barrier）：取消，不触发保存。
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    expect(find.text('保存封面'), findsNothing);
+  });
+
+  testWidgets('点击保存封面：写入通道收到封面字节与展示名', (tester) async {
+    final _Controller controller = _Controller();
+    addTearDown(controller.dispose);
+    final _SavedImage saved = _SavedImage();
+    final SirenSong song = _songWithCover(
+      'cover-a',
+      '封面甲',
+      UriData.fromBytes(_pngBytes, mimeType: 'image/png').toString(),
+    );
+    controller.update(_playing(song));
+    await tester.pumpWidget(
+      _page(controller, song, follow: true, gallery: _fakeGallery(saved)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.byType(LiteCover));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存封面'));
+    await tester.pumpAndSettle();
+
+    expect(saved.bytes, _pngBytes);
+    expect(saved.mime, 'image/png');
+    expect(saved.name, '歌手 - 封面甲');
+    // 保存后弹层已关闭。
+    expect(find.text('保存封面'), findsNothing);
+  });
+
+  testWidgets('弹层存续期间切歌：保存的仍是长按时刻那张封面', (tester) async {
+    final _Controller controller = _Controller();
+    addTearDown(controller.dispose);
+    final _SavedImage saved = _SavedImage();
+    final SirenSong songA = _songWithCover(
+      'cover-a',
+      '封面甲',
+      UriData.fromBytes(_pngBytes, mimeType: 'image/png').toString(),
+    );
+    final SirenSong songB = _songWithCover(
+      'cover-b',
+      '封面乙',
+      UriData.fromBytes(_jpgBytes, mimeType: 'image/jpeg').toString(),
+    );
+    controller.update(_playing(songA));
+    await tester.pumpWidget(
+      _page(controller, songA, follow: true, gallery: _fakeGallery(saved)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.longPress(find.byType(LiteCover));
+    await tester.pumpAndSettle();
+
+    // 弹层开着时切歌：保存目标不跟随（快照在长按时刻锁定）。
+    controller.update(_playing(songB));
+    await tester.pumpAndSettle();
+    expect(find.text('封面乙'), findsOneWidget);
+
+    await tester.tap(find.text('保存封面'));
+    await tester.pumpAndSettle();
+    expect(saved.bytes, _pngBytes);
+    expect(saved.mime, 'image/png');
+    expect(saved.name, '歌手 - 封面甲');
+  });
+
+  testWidgets('保存失败：提示携带具体原因（通道失败）', (tester) async {
+    final _Controller controller = _Controller();
+    addTearDown(controller.dispose);
+    final _SavedImage saved = _SavedImage();
+    final SirenSong song = _songWithCover(
+      'cover-a',
+      '封面甲',
+      UriData.fromBytes(_pngBytes, mimeType: 'image/png').toString(),
+    );
+    controller.update(_playing(song));
+    await tester.pumpWidget(
+      // 假通道返回 false：通道失败，提示应带上原因。
+      _page(
+        controller,
+        song,
+        follow: true,
+        gallery: _fakeGallery(saved, ok: false),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.longPress(find.byType(LiteCover));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存封面'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('封面保存失败：写入未完成'), findsOneWidget);
+  });
+
+  testWidgets('封面地址无法识别：提示带上来源原因', (tester) async {
+    final _Controller controller = _Controller();
+    addTearDown(controller.dispose);
+    final _SavedImage saved = _SavedImage();
+    final SirenSong song = _songWithCover('cover-x', '封面丙', 'not-a-url');
+    controller.update(_playing(song));
+    await tester.pumpWidget(
+      _page(controller, song, follow: true, gallery: _fakeGallery(saved)),
+    );
+    await tester.pumpAndSettle();
+    await tester.longPress(find.byType(LiteCover));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('保存封面'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('封面保存失败：无法识别的封面地址'), findsOneWidget);
+    expect(saved.bytes, isNull);
   });
 }

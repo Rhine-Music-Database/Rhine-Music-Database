@@ -9,6 +9,7 @@ import io.flutter.plugin.common.MethodChannel
 import rhine.music.database.basic.BasicAudioChannel
 import rhine.music.database.porting.BasicSettingsChannel
 import rhine.music.database.lite.LiteAudioChannel
+import rhine.music.database.porting.GalleryChannel
 import rhine.music.database.porting.MediaKitChannel
 import rhine.music.database.porting.MediaSessionChannel
 import rhine.music.database.porting.PluginBridgeChannel
@@ -36,6 +37,8 @@ abstract class ModeFlutterActivity : FlutterActivity() {
         BasicAudioChannel.install(binaryMessenger) { this }
         BasicSettingsChannel.install(binaryMessenger, application)
         PluginBridgeChannel.install(binaryMessenger, application)
+        // 相册写入（详情页长按封面保存）：API 28 的运行时授权结果从这里转发。
+        GalleryChannel.install(binaryMessenger, application, this)
         if (installLiteAudio) {
             LiteAudioChannel.install(binaryMessenger) { this }
         }
@@ -48,6 +51,7 @@ abstract class ModeFlutterActivity : FlutterActivity() {
         messenger?.let { owner ->
             BasicAudioChannel.uninstall(owner)
             BasicSettingsChannel.uninstall(owner)
+            GalleryChannel.uninstall(owner)
             if (installLiteAudio) {
                 LiteAudioChannel.uninstall(owner)
             }
@@ -57,6 +61,15 @@ abstract class ModeFlutterActivity : FlutterActivity() {
         modeChannel = null
         ModeLaunchSession.detach(this)
         super.onDestroy()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        GalleryChannel.dispatchPermissionResult(requestCode, grantResults)
     }
 
     override fun onActivityResult(

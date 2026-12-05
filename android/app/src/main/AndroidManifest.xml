@@ -16,6 +16,12 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- media-kit WakeLockManager 在真实播放期间持有 PARTIAL_WAKE_LOCK。 -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 相册写入（详情页长按封面保存）：API 29+ 走 MediaStore scoped storage
+         无需权限；API 28（minSdk）写共享存储需要这条运行时权限，通道在首次
+         保存时按需请求，被拒不阻塞（Dart 侧收到失败提示）。 -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <application
         android:allowBackup="false"
