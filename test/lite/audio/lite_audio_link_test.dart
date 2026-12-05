@@ -137,6 +137,17 @@ class _Dsp implements LiteAudioPort {
   }
 }
 
+class _DspWithOptions extends _Dsp implements LiteAudioOptionsPort {
+  _DspWithOptions();
+
+  LiteUac2Settings? options;
+
+  @override
+  Future<void> applyOptions(LiteUac2Settings settings) async {
+    options = settings;
+  }
+}
+
 class _Uac2 implements LiteUac2Port {
   _Uac2({this.events});
 
@@ -288,6 +299,37 @@ void main() {
         events,
         containsAllInOrder(<String>['dsp.configure', 'uac2.devices']),
       );
+    },
+  );
+
+  test(
+    'bit-perfect strategy locks DSP only while UAC2 route is active',
+    () async {
+      final _DspWithOptions dsp = _DspWithOptions();
+      final LiteAudioLink link = LiteAudioLink(
+        audio: _Audio(),
+        storage: MemoryBasicSettingsPort(),
+        dsp: dsp,
+        uac2: _Uac2(),
+        storageKey: 'lite-audio-config',
+      );
+      addTearDown(link.dispose);
+      await link.load();
+      await link.update(
+        link.config.copyWith(
+          eq: const LiteEqualizerConfig(enabled: true, preampDb: -6),
+          uac2: link.config.uac2.copyWith(bitPerfect: true),
+        ),
+      );
+      expect(dsp.options?.bitPerfect, isFalse);
+      expect(dsp.payload?.eq['enabled'], isTrue);
+
+      expect(await link.routeUac2('dac'), isTrue);
+      expect(dsp.options?.bitPerfect, isTrue);
+
+      expect(await link.routeUac2(''), isTrue);
+      expect(dsp.options?.bitPerfect, isFalse);
+      expect(dsp.payload?.eq['enabled'], isTrue);
     },
   );
 

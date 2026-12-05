@@ -81,14 +81,12 @@ class LiteAudioLink extends ChangeNotifier {
     // UAC2 capability reads call into the Flick Rust bridge, so the engine
     // must initialize and load the native library before device enumeration.
     await configureEngine(fallbackOnFailure: true);
-    if (dsp is LiteAudioOptionsPort) {
-      await (dsp as LiteAudioOptionsPort).applyOptions(_config.uac2);
-    }
     await refreshUac2();
     if (uac2 is LiteUac2EventPort && !_uac2HandlerAttached) {
       (uac2 as LiteUac2EventPort).setDeviceChangeHandler(_uac2DevicesChanged);
       _uac2HandlerAttached = true;
     }
+    await _applyDspOptions(_config.uac2);
     await applyDsp();
   }
 
@@ -155,9 +153,7 @@ class LiteAudioLink extends ChangeNotifier {
       return false;
     }
     await uac2.updateSettings(snapshot.uac2);
-    if (dsp is LiteAudioOptionsPort) {
-      await (dsp as LiteAudioOptionsPort).applyOptions(snapshot.uac2);
-    }
+    await _applyDspOptions(snapshot.uac2);
     if (_uac2Status.active && uac2 is LiteUac2ControlPort) {
       await (uac2 as LiteUac2ControlPort).setExclusiveMode(
         snapshot.uac2.bitPerfect,
@@ -280,6 +276,10 @@ class LiteAudioLink extends ChangeNotifier {
         !_uac2Status.active &&
         devices.isNotEmpty) {
       unawaited(routeUac2(devices.first.id));
+      return;
+    }
+    if (!_uac2Status.active) {
+      unawaited(_applyDspOptionsAndPayload());
     }
   }
 
@@ -304,6 +304,7 @@ class LiteAudioLink extends ChangeNotifier {
       _config = _config.copyWith(engine: LiteAudioEngine.androidManaged);
       await storage.write(storageKey, jsonEncode(_config.toJson()));
       await configureEngine();
+      await _applyDspOptions(_config.uac2);
       await applyDsp();
       result = true;
     } else {
@@ -326,6 +327,7 @@ class LiteAudioLink extends ChangeNotifier {
         _config = _config.copyWith(engine: LiteAudioEngine.usbDac);
         await storage.write(storageKey, jsonEncode(_config.toJson()));
         await configureEngine();
+        await _applyDspOptions(_config.uac2);
         await applyDsp();
         if (uac2 is LiteUac2ControlPort) {
           await (uac2 as LiteUac2ControlPort).setPlaybackActive(true);
@@ -346,6 +348,20 @@ class LiteAudioLink extends ChangeNotifier {
       });
     }
     return result;
+  }
+
+  Future<void> _applyDspOptions(LiteUac2Settings settings) async {
+    if (dsp is! LiteAudioOptionsPort) return;
+    await (dsp as LiteAudioOptionsPort).applyOptions(
+      _uac2Status.active
+          ? settings
+          : settings.copyWith(bitPerfect: false, rawStream: false),
+    );
+  }
+
+  Future<void> _applyDspOptionsAndPayload() async {
+    await _applyDspOptions(_config.uac2);
+    await applyDsp();
   }
 
   Future<bool> updateUac2(LiteUac2Settings settings) async {
