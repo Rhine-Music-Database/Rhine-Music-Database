@@ -129,14 +129,19 @@ class _LiteSongPageState extends State<LiteSongPage> {
   }
 
   // [cover] 长按封面「保存封面」：封面矩形实测键 + 上屏文件记录（onPath
-  // 契约：只赋值不 setState）。保存目标在长按时刻快照锁定，弹层存续期间
-  // 切歌/换图不影响保存对象。
+  // 契约：只赋值不 setState）。保存目标在长按时刻快照锁定；浮层存续期间
+  // 发生曲目切换则立即自动取消（浮层键用于精准 pop 这一条路由）。
   final GlobalKey _coverKey = GlobalKey();
+  final GlobalKey _coverSheetKey = GlobalKey();
   String? _displayedCover;
   String? _displayedCoverPath;
 
+  /// 浮层打开状态与打开时的曲目 id（切歌自动取消的判据）。
+  bool _coverSheetOpen = false;
+  String? _coverSheetSongId;
+
   /// 长按封面：锁定封面矩形与快照，弹出「保存封面」按钮。按钮以外任意
-  /// 区域点击（barrier）即取消。
+  /// 区域点击（barrier）即取消；切歌同样取消。
   void _openCoverSaveSheet(SirenSong song) {
     final BuildContext? ctx = _coverKey.currentContext;
     if (ctx == null) return;
@@ -148,16 +153,33 @@ class _LiteSongPageState extends State<LiteSongPage> {
       cover: song.cover,
       path: _displayedCover == song.cover ? _displayedCoverPath : null,
     );
+    _coverSheetOpen = true;
+    _coverSheetSongId = song.id;
     showGeneralDialog(
       context: context,
       barrierDismissible: true,
       barrierLabel: '关闭保存封面',
       barrierColor: Colors.transparent,
-      pageBuilder: (_, _, _) => _SaveCoverSheet(
-        coverRect: coverRect,
-        onSave: () => _saveCover(snapshot),
+      pageBuilder: (_, _, _) => KeyedSubtree(
+        key: _coverSheetKey,
+        child: _SaveCoverSheet(
+          coverRect: coverRect,
+          onSave: () => _saveCover(snapshot),
+        ),
       ),
-    );
+    ).whenComplete(() {
+      _coverSheetOpen = false;
+      _coverSheetSongId = null;
+    });
+  }
+
+  /// 精准取消「保存封面」浮层：经浮层自身 context pop，不会误关其他路由；
+  /// 浮层已不在（手动点过按钮/barrier）则跳过。
+  void _cancelCoverSheet() {
+    if (!_coverSheetOpen) return;
+    final BuildContext? ctx = _coverSheetKey.currentContext;
+    if (ctx == null) return;
+    Navigator.of(ctx).pop();
   }
 
   /// 保存长按时刻的封面：解析字节 → 通道落盘 → 轻提示。失败如实提示并带
@@ -328,6 +350,14 @@ class _LiteSongPageState extends State<LiteSongPage> {
           _lyricsExpanded && showLyrics && state.lyrics.isNotEmpty;
       final String subtitle = liteSongSubtitle(song.artist, song.album);
       final LitePalette palette = LitePalette.of(context);
+      // [cover] 曲目切换即取消「保存封面」浮层：build 期间不动导航栈，
+      // 帧后经浮层自身 context 精准 pop（清掉判据防重入）。
+      if (_coverSheetOpen && _coverSheetSongId != song.id) {
+        _coverSheetSongId = null;
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _cancelCoverSheet(),
+        );
+      }
       // [lyrics] 帧后实测中部区域高度（封面居中换算依赖它），变化才刷新。
       WidgetsBinding.instance.addPostFrameCallback((_) => _measureLayout());
       return LayoutBuilder(

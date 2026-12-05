@@ -804,7 +804,7 @@ void main() {
     expect(find.text('保存封面'), findsNothing);
   });
 
-  testWidgets('弹层存续期间切歌：保存的仍是长按时刻那张封面', (tester) async {
+  testWidgets('弹层存续期间切歌：立即取消浮层且不触发保存', (tester) async {
     final _Controller controller = _Controller();
     addTearDown(controller.dispose);
     final _SavedImage saved = _SavedImage();
@@ -826,17 +826,14 @@ void main() {
 
     await tester.longPress(find.byType(LiteCover));
     await tester.pumpAndSettle();
+    expect(find.text('保存封面'), findsOneWidget);
 
-    // 弹层开着时切歌：保存目标不跟随（快照在长按时刻锁定）。
+    // 弹层开着时切歌：浮层立即自动取消，保存不触发。
     controller.update(_playing(songB));
     await tester.pumpAndSettle();
     expect(find.text('封面乙'), findsOneWidget);
-
-    await tester.tap(find.text('保存封面'));
-    await tester.pumpAndSettle();
-    expect(saved.bytes, _pngBytes);
-    expect(saved.mime, 'image/png');
-    expect(saved.name, '歌手 - 封面甲');
+    expect(find.text('保存封面'), findsNothing);
+    expect(saved.bytes, isNull);
   });
 
   testWidgets('保存失败：提示携带具体原因（通道失败）', (tester) async {
