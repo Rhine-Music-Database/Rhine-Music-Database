@@ -85,6 +85,7 @@ class LiteSongPage extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
+                      SizedBox(height: (MediaQuery.sizeOf(context).height) * .025),
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
@@ -127,15 +128,15 @@ class LiteSongPage extends StatelessWidget {
                           ),
                           const SizedBox(width: 16),
                           // 参考图右上角扩散波标志的占位：纯白圆点，不接手势。
-                          Container(
-                            key: const ValueKey<String>('lite-detail-orb'),
-                            width: 36,
-                            height: 36,
-                            decoration: const BoxDecoration(
-                              color: Colors.white,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
+                          // Container(
+                          //   key: const ValueKey<String>('lite-detail-orb'),
+                          //   width: 36,
+                          //   height: 36,
+                          //   decoration: const BoxDecoration(
+                          //     color: Colors.white,
+                          //     shape: BoxShape.circle,
+                          //   ),
+                          // ),
                         ],
                       ),
                       SizedBox(
