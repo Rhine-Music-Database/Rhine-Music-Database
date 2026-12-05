@@ -1347,6 +1347,14 @@ bool Engine::keyEventImpl(int keyCode, int modifiers, QString text, bool autoRep
     case Qt::Key_Escape:
         text = "Escape";
         break;
+#ifdef Q_OS_ANDROID
+    case Qt::Key_Back:
+        // Android maps KEYCODE_BACK to Key_Back before QML sees it. Route it
+        // through the existing Escape action so a modal closes before the
+        // Activity itself can finish.
+        text = "Escape";
+        break;
+#endif
     case Qt::Key_Tab:
         text = modifiers & Qt::ShiftModifier ? "Backtab" : "Tab";
         break;

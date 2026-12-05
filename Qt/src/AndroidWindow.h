@@ -1,11 +1,17 @@
 #pragma once
+#include <QString>
+
 class QWindow;
 class Engine;
 
-// Android 的窗口形态由 Activity 决定：全屏、横屏、常亮三者都必须落到 Window/Activity 上，
-// QML 的 Window 属性在这一层没有对应概念。声明里的 sensorLandscape 负责"启动即横屏"，
-// 这里再请求一次是为了覆盖多窗口/分屏后系统把 Activity 改回竖屏的情况。
+// Android 的窗口形态由 Activity 决定：全屏与常亮必须落到 Window/Activity 上，
+// QML 的 Window 属性在这一层没有对应概念。方向由 MainActivity 按设备形态选择，
+// 这里不再用旧的 sensorLandscape 覆盖手机竖屏与平板横屏契约。
 void configureAndroidWindow(QWindow *window, Engine *backend);
+
+// 写入和 Flutter 入口相同的 SharedPreferences 模式键。返回 true 只代表
+// 同步 commit 与读回均成功；调用方负责提示用户重启后生效。
+bool saveAndroidAppMode(const QString &mode);
 
 /**
  * 关闭 Qt 的 Android 无障碍桥。必须在 QGuiApplication 创建之后、加载任何 QML 场景之前调用。

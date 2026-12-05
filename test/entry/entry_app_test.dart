@@ -112,6 +112,27 @@ void main() {
     expect(find.byKey(const Key('entry-retry')), findsOneWidget);
   });
 
+  testWidgets('mode store read failure stays at the launch surface', (
+    WidgetTester tester,
+  ) async {
+    final _Launcher launcher = _Launcher();
+    await _pumpEntry(
+      tester,
+      EntryApp(
+        store: _Store(
+          ModeSelection.missing,
+          readError: StateError('mode read failed'),
+        ),
+        launcher: launcher,
+      ),
+    );
+
+    expect(launcher.starts, isEmpty);
+    expect(find.byKey(const Key('entry-error')), findsOneWidget);
+    expect(find.textContaining('mode read failed'), findsOneWidget);
+    expect(find.byKey(const Key('entry-retry')), findsOneWidget);
+  });
+
   testWidgets('invalid mode can be retried or exited', (
     WidgetTester tester,
   ) async {

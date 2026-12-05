@@ -8,6 +8,9 @@
 #include "SentryTelemetry.h"
 #endif
 #include "PlatformFeatures.h"
+#ifdef Q_OS_ANDROID
+#include "AndroidWindow.h"
+#endif
 #include "MusicData.h"
 #include "MusicDiscover.h"
 #include "ProviderRegistry.h"
@@ -943,6 +946,16 @@ void NativeHud::playerAction(const QStringList &parts) {
 void NativeHud::action(QString value) {
     stopSettingsFlick();
     stopCompactFlick();
+#ifdef Q_OS_ANDROID
+    if (value == QLatin1String("app-mode:lite")) {
+        m_music->status =
+            saveAndroidAppMode(QStringLiteral("lite"))
+                ? QStringLiteral("已保存行动模式，完全退出并重新启动应用后生效")
+                : QStringLiteral("无法保存行动模式，请重试");
+        m_host->invalidate();
+        return;
+    }
+#endif
     if (value == "settings" && compactSettingsOpen() && !closing &&
         (!m_settingsShowCategories || !m_settingsSearch.isEmpty())) {
         value = "settings:index";

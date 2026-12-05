@@ -354,7 +354,7 @@ if (qtRuntimeProblems.isNotEmpty()) {
 // ---------------------------------------------------------------------------
 // Dart 入口校验：Android 包必须由 lib/android_entrypoints.dart 编出来。
 //
-// 那一个文件同时导出 main（完全模式（过时））与 liteMain（行动模式）。只打 lib/main.dart 的包，
+// 那一个文件同时导出 Flutter 入口 main（只做模式引导并移交 Qt）与 liteMain（行动模式）。只打 lib/main.dart 的包，
 // kernel/AOT 里没有 liteMain：lite.MainActivity 用 getDartEntrypointFunctionName()
 // 请求 "liteMain"（android/app/src/main/kotlin/rhine/music/database/lite/MainActivity.kt:10），
 // 引擎找不到入口，Flutter 视图永远不出帧 —— 表现就是启动即黑屏。
@@ -395,7 +395,7 @@ val verifyAndroidDartEntrypoint = tasks.register("verifyAndroidDartEntrypoint") 
         if (problem != null) {
             throw org.gradle.api.GradleException(
                 "$problem。\n" +
-                    "Android 包必须从 $expectedPath 编出来：它同时导出 main（完全模式（过时））与 liteMain（行动模式）。" +
+                    "Android 包必须从 $expectedPath 编出来：它同时导出入口 main 与 liteMain（行动模式）。" +
                     "只打 lib/main.dart 的包在行动模式下请求不到 liteMain，引擎不出帧 = 启动黑屏；" +
                     "模式选择存在本机，选过行动模式后这类包每次启动都是黑的。\n" +
                     "修法：npm run build:flutter:android" +
@@ -430,7 +430,7 @@ qtRuntimeLibsXml.copyTo(
 // 修法：把与 qrc 同源的 MusicBridge 子树打进 APK assets（真值目录
 // output/android-resources/MusicBridge，Qt 的 Android.cmake 编 .so 用的就是它），
 // PluginBridge 启动 Node 前发现文件缺失时自行从 assets 解包。两边内容同源，
-// 完全模式（过时）的行为不变；行动模式拿到的是与 qrc 逐字节相同的运行时。
+// FullMode 继续使用 Qt 自己的 AndroidAssets；LiteMode 拿到的是与 qrc 逐字节相同的运行时。
 // ---------------------------------------------------------------------------
 val musicBridgeSourceDir: File = File(repoRootDir, "output/android-resources/MusicBridge")
 if (!File(musicBridgeSourceDir, "ios-runtime.cjs").isFile ||

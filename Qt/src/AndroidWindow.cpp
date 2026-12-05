@@ -11,9 +11,6 @@
 #include <QtGlobal>
 
 namespace {
-// android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE。
-// 用数值而不是新加一层 Java 常量：Android 的这组常量是稳定 ABI，不会随版本变化。
-constexpr jint kSensorLandscape = 6;
 // WindowManager.LayoutParams.FLAG_FULLSCREEN | FLAG_KEEP_SCREEN_ON。
 constexpr jint kWindowFlags = 0x00000400 | 0x00000080;
 // View 的 systemUiVisibility：沉浸式粘滞 + 隐藏状态栏/导航栏 + 两种布局扩展。
@@ -21,9 +18,16 @@ constexpr jint kWindowFlags = 0x00000400 | 0x00000080;
 // 且不需要按 SDK 版本分叉。
 constexpr jint kImmersiveSticky = 0x00000002 | 0x00000004 | 0x00000100 | 0x00000200 | 0x00000400 | 0x00001000;
 
-/** 把横屏与全屏请求落到 Activity 上；任何一步失败都只降级、不中断启动。 */
+void updateAndroidRenderOrientation(QWindow *window) {
+    const int width = window->width();
+    const int height = window->height();
+    const bool portrait = height > 0 && double(width) / height < 1.05;
+    qputenv("RHINE_RENDER_PORTRAIT", portrait ? "1" : "0");
+}
+
+/** 把全屏与沉浸式请求落到 Activity 上；任何一步失败都只降级、不中断启动。 */
 void applyWindowShape() {
-    // View/Window 的标志与方向只能由 Android UI 线程改：Qt 主线程直接调 JNI 会抛
+    // View/Window 的标志只能由 Android UI 线程改：Qt 主线程直接调 JNI 会抛
     // CalledFromWrongThreadException（logcat 实测：Window.setFlags 与
     // View.setSystemUiVisibility 都在 checkThread 处拒绝）。runOnAndroidMainThread 把
     // 整段投递到 UI 线程，异步即可——失败也只是丢一次沉浸式设置。
@@ -32,10 +36,9 @@ void applyWindowShape() {
         // QJniObject，不依赖那个类型在各 Qt 版本里的具体形态。
         const QJniObject activity(QNativeInterface::QAndroidApplication::context());
         if (!activity.isValid()) {
-            qWarning("Android: 取不到 Activity，横屏与沉浸式设置未下发");
+            qWarning("Android: 取不到 Activity，全屏与沉浸式设置未下发");
             return {};
         }
-        activity.callMethod<void>("setRequestedOrientation", "(I)V", kSensorLandscape);
         const QJniObject window = activity.callObjectMethod("getWindow", "()Landroid/view/Window;");
         if (!window.isValid()) {
             qWarning("Android: 取不到 Window，全屏标志未下发");
@@ -59,6 +62,23 @@ void applyWindowShape() {
 void swallowAccessibilityUpdate(QAccessibleEvent *) {}
 }
 
+bool saveAndroidAppMode(const QString &mode) {
+    if (mode != QLatin1String("full") && mode != QLatin1String("lite")) {
+        return false;
+    }
+    const QJniObject context(QNativeInterface::QAndroidApplication::context());
+    if (!context.isValid()) {
+        return false;
+    }
+    const QJniObject value = QJniObject::fromString(mode);
+    return QJniObject::callStaticMethod<jboolean>(
+        "rhine/music/database/ModeSwitchBridge",
+        "save",
+        "(Landroid/content/Context;Ljava/lang/String;)Z",
+        context,
+        value);
+}
+
 /** 见 AndroidWindow.h：关掉无障碍桥，避免前台滑动被可访问树遍历拖成 ANR。 */
 void configureAndroidAccessibility() {
     if (qEnvironmentVariableIntValue("RHINE_ANDROID_ACCESSIBILITY") == 1) {
@@ -74,14 +94,18 @@ void configureAndroidWindow(QWindow *window, Engine *backend) {
     if (!window) {
         return;
     }
+    updateAndroidRenderOrientation(window);
+    QObject::connect(window, &QWindow::widthChanged, window,
+                     [window] { updateAndroidRenderOrientation(window); });
+    QObject::connect(window, &QWindow::heightChanged, window,
+                     [window] { updateAndroidRenderOrientation(window); });
     // 应用一启动就拉起前台服务（待机通知）：保活窗口覆盖整个生命周期，
     // 而不是等第一次播放才受保护——厂商管控在启动后几秒内就可能冻结后台进程。
     AndroidMediaSession::ensureStarted();
-    // 首帧之前下发：先竖屏建表面再转横屏会让第一帧按竖屏尺寸渲染，出现一次可见的重排。
+    // 首帧之前下发，避免启动阶段先出现带系统栏的中间帧。
     applyWindowShape();
     window->showFullScreen();
-    // 从后台回到前台时系统可能重建 Activity（进程被回收后恢复、分屏切换），
-    // 重建出来的窗口是竖屏的；这里重新请求一次，避免要用户手动转屏。
+    // 从后台回到前台时系统可能归还系统栏或改变窗口形态，这里重新下发一次。
     QObject::connect(qGuiApp, &QGuiApplication::applicationStateChanged, window,
                      [window](Qt::ApplicationState state) {
                          if (state == Qt::ApplicationActive) {

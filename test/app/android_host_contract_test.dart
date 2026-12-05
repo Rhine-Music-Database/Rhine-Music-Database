@@ -30,6 +30,10 @@ void main() {
       _stripKotlinComments(_source(
         'android/app/src/main/kotlin/rhine/music/database/ModeLaunchSession.kt',
       ));
+  final String modeBridge =
+      _stripKotlinComments(_source(
+        'android/app/src/main/kotlin/rhine/music/database/ModeSwitchBridge.kt',
+      ));
   final String lite =
       _stripKotlinComments(_source(
         'android/app/src/main/kotlin/rhine/music/database/lite/MainActivity.kt',
@@ -52,6 +56,17 @@ void main() {
       expect(manifestCode, contains('android:name=".MainActivity"'));
       expect(manifestCode, contains('android:name="android.app.lib_name"'));
       expect(manifestCode, contains('android:value="RhineMusicDatabase"'));
+      final String fullActivity =
+          RegExp(r'<activity\s+android:name="\.MainActivity"[^>]*>')
+              .firstMatch(manifestCode)!
+              .group(0)!;
+      expect(fullActivity, isNot(contains('android:screenOrientation')));
+      expect(
+        manifestCode,
+        contains(
+          'android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY',
+        ),
+      );
       expect(
         manifestCode,
         isNot(contains('android:windowSoftInputMode="adjustNothing"')),
@@ -116,6 +131,28 @@ void main() {
     test('FullMode explicitly leaves the old render-only environment', () {
       expect(full, contains('android.system.Os.unsetenv("RHINE_QT_EMBEDDED")'));
       expect(full, contains('ModeLaunchSession.attach(this, RhineMode.FULL)'));
+    });
+
+    test('FullMode follows the iOS phone/tablet orientation contract', () {
+      expect(full, contains('smallestScreenWidthDp >= 600'));
+      expect(full, contains('SCREEN_ORIENTATION_PORTRAIT'));
+      expect(full, contains('SCREEN_ORIENTATION_SENSOR_LANDSCAPE'));
+    });
+
+    test('FullMode changes the same persisted mode used by Flutter', () {
+      expect(modeBridge, contains('LiteModeStore(context).write(requested)'));
+      expect(modeBridge, contains('RhineMode.parse(mode)'));
+      final String androidWindow = _source('Qt/src/AndroidWindow.cpp');
+      expect(androidWindow, contains('rhine/music/database/ModeSwitchBridge'));
+      expect(androidWindow, contains('"(Landroid/content/Context;Ljava/lang/String;)Z"'));
+      expect(androidWindow, contains('RHINE_RENDER_PORTRAIT'));
+      expect(androidWindow, contains('double(width) / height < 1.05'));
+    });
+
+    test('Android back is routed through the existing modal/back action', () {
+      final String engine = _source('Qt/src/Engine.cpp');
+      expect(engine, contains('case Qt::Key_Back:'));
+      expect(engine, contains('text = "Escape";'));
     });
   });
 

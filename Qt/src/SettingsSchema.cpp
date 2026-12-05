@@ -514,6 +514,20 @@ const QVector<SettingDescriptor> &descriptors() {
              .defaultValue = On,
              .choices = {{On, "显示"}, {Off, "隐藏"}},
              .visible = desktopHudVisible});
+#if defined(Q_OS_ANDROID)
+        add({.id = "app-mode",
+             .section = SectionId::Preferences,
+             .kind = SettingKind::Action,
+             .binding = {.kind = BindingKind::Action, .action = "app-mode:lite"},
+             .storage = StorageType::None,
+             .order = 104,
+             .titleEn = "APP MODE",
+             .titleZh = "使用模式",
+             .description = "切换后完全退出并重新启动应用，再从桌面图标进入行动模式。",
+             .showDescription = true,
+             .actionLabel = "切换到行动模式",
+             .restartHint = QStringLiteral("重启应用后生效")});
+#endif
         add({.id = "close-behavior",
              .section = SectionId::Preferences,
              .kind = SettingKind::Choice,
