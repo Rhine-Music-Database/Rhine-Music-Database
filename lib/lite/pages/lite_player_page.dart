@@ -2048,18 +2048,18 @@ class _PlayerToolbar extends StatelessWidget {
                 ),
                 Expanded(
                   child: _ToolbarEntry(
-                    key: const ValueKey<String>('lite-open-queue'),
-                    icon: LucideIcons.listMusic,
-                    label: '播放列表',
-                    onTap: onOpenQueue,
-                  ),
-                ),
-                Expanded(
-                  child: _ToolbarEntry(
                     key: const ValueKey<String>('lite-toolbar-lyrics'),
                     icon: LucideIcons.alignLeft,
                     label: '歌词',
                     onTap: onOpenLyrics,
+                  ),
+                ),
+                Expanded(
+                  child: _ToolbarEntry(
+                    key: const ValueKey<String>('lite-open-queue'),
+                    icon: LucideIcons.listMusic,
+                    label: '播放列表',
+                    onTap: onOpenQueue,
                   ),
                 ),
               ],
