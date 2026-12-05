@@ -72,6 +72,7 @@ class _LiteAudioSettingsPageState extends State<LiteAudioSettingsPage> {
               ),
               padding: const EdgeInsets.only(bottom: liteDetailBottomInset),
               children: <Widget>[
+                const SizedBox(height: 12),
                 const LitePageHeading(
                   title: '声学调音和音频链路',
                   index: 'AU',

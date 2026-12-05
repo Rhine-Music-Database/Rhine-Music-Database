@@ -83,6 +83,7 @@ Widget _page(
   required bool follow,
   VoidCallback? onOpenQueue,
   void Function(SirenSong song)? onOpenComments,
+  VoidCallback? onOpenAudioSettings,
 }) => MaterialApp(
   home: Scaffold(
     body: LiteSongPage(
@@ -91,6 +92,7 @@ Widget _page(
       followPlaying: follow,
       onOpenQueue: onOpenQueue,
       onOpenComments: onOpenComments,
+      onOpenAudioSettings: onOpenAudioSettings,
     ),
   ),
 );
@@ -209,6 +211,25 @@ void main() {
     await tester.tap(find.byKey(const ValueKey<String>('lite-toolbar-comment')));
     // 跟随模式解析后的当前曲（playingTrack）作为评论归属。
     expect(opened.single.id, 'track-a');
+  });
+
+  testWidgets('高级音频设置入口触发回调', (tester) async {
+    tester.view.physicalSize = const Size(400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final _Controller controller = _Controller();
+    addTearDown(controller.dispose);
+    int opens = 0;
+    controller.update(_playing(_songA));
+    await tester.pumpWidget(
+      _page(controller, _songA, follow: true, onOpenAudioSettings: () => opens++),
+    );
+
+    await tester.tap(
+      find.byKey(const ValueKey<String>('lite-toolbar-audio-settings')),
+    );
+    expect(opens, 1);
   });
 
   testWidgets('循环模式弹窗选择后落到播放器真值', (tester) async {

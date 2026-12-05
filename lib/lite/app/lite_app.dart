@@ -526,6 +526,7 @@ class _LiteAppState extends State<LiteApp> {
           song: song,
           onOpenQueue: _openQueue,
           onOpenComments: _openComments,
+          onOpenAudioSettings: _openAudioSettings,
           onTogglePlay: _togglePlayWithFade,
         ),
       ),
@@ -559,6 +560,7 @@ class _LiteAppState extends State<LiteApp> {
       flightKeys: keys,
       onOpenQueue: _openQueue,
       onOpenComments: _openComments,
+      onOpenAudioSettings: _openAudioSettings,
       onTogglePlay: _togglePlayWithFade,
     );
     _navigation.openDetail(
@@ -603,6 +605,11 @@ class _LiteAppState extends State<LiteApp> {
         child: LiteQueuePage(controller: _controller),
       ),
     );
+  }
+
+  /// 高级音频设置页：设置页入口与播放详情工具栏共用一条路径。
+  void _openAudioSettings() {
+    _navigation.openDetail(LiteAudioSettingsPage(link: _audioLink));
   }
 
   /// 评论页：先复位（load 不清 replyState，避免上一首的回复串味）再读
@@ -910,9 +917,7 @@ class _LiteAppState extends State<LiteApp> {
                 ),
               ),
             ),
-            onAudioSettings: () => _navigation.openDetail(
-              LiteAudioSettingsPage(link: _audioLink),
-            ),
+            onAudioSettings: _openAudioSettings,
           ),
           onRefresh: _refreshSettings,
           revision: (descriptor, _login, _login?.state, _restoring),

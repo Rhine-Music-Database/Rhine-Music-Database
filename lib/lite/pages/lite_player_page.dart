@@ -26,6 +26,7 @@ class LiteSongPage extends StatelessWidget {
     this.flightKeys,
     this.onOpenQueue,
     this.onOpenComments,
+    this.onOpenAudioSettings,
     this.onTogglePlay,
   });
 
@@ -50,6 +51,9 @@ class LiteSongPage extends StatelessWidget {
   /// 底部工具栏的「评论」入口：携带当前展示的曲目（follow 模式下是
   /// 跟随解析后的曲）。
   final void Function(SirenSong song)? onOpenComments;
+
+  /// 底部工具栏的「高级音频设置」入口。
+  final VoidCallback? onOpenAudioSettings;
   final VoidCallback? onTogglePlay;
 
   @override
@@ -259,6 +263,7 @@ class LiteSongPage extends StatelessWidget {
                         onOpenComments: onOpenComments == null
                             ? null
                             : () => onOpenComments!(song),
+                        onOpenAudioSettings: onOpenAudioSettings,
                       ),
                     ],
                   ),
@@ -978,13 +983,15 @@ class _RoundAction extends StatelessWidget {
 }
 
 /// 播放详情最底部五项工具入口：循环模式、评论、高级音频设置、播放队列、
-/// 歌词。当前接线循环模式、评论与播放队列；其余先落图标样式，手势留空待接。
+/// 歌词。当前接线循环模式、评论、高级音频设置与播放队列；歌词先落图标
+/// 样式，手势留空待接。
 class _PlayerToolbar extends StatelessWidget {
   const _PlayerToolbar({
     required this.onOpenQueue,
     required this.queueMode,
     this.onOpenLoopMode,
     this.onOpenComments,
+    this.onOpenAudioSettings,
   });
 
   final VoidCallback? onOpenQueue;
@@ -992,6 +999,9 @@ class _PlayerToolbar extends StatelessWidget {
 
   /// 评论入口（已绑定当前曲目；无控制器时为 null，无手势）。
   final VoidCallback? onOpenComments;
+
+  /// 高级音频设置入口。
+  final VoidCallback? onOpenAudioSettings;
 
   /// 当前播放模式（state.queueMode）：决定循环图标形状与语义标签。
   final String queueMode;
@@ -1035,11 +1045,12 @@ class _PlayerToolbar extends StatelessWidget {
                     onTap: onOpenComments,
                   ),
                 ),
-                const Expanded(
+                Expanded(
                   child: _ToolbarEntry(
-                    key: ValueKey<String>('lite-toolbar-audio-settings'),
+                    key: const ValueKey<String>('lite-toolbar-audio-settings'),
                     icon: LucideIcons.slidersHorizontal,
                     label: '打开高级音频设置',
+                    onTap: onOpenAudioSettings,
                   ),
                 ),
                 Expanded(
