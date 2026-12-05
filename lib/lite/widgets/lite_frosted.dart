@@ -130,3 +130,70 @@ class LiteFrostedPanel extends StatelessWidget {
     );
   }
 }
+
+/// [panel] 仅模糊的玻璃：无着色、无边框，模糊 + 饱和度参数与
+/// [LiteFrostedPanel] 默认值同源。
+///
+/// 给需要自定义着色/渐隐边缘的调用方用（详情页歌词玻璃）。BackdropFilter
+/// 不能包进 ShaderMask——saveLayer 里的 BackdropFilter 只能采到**层内**
+/// 已画内容，封面画在层外，模糊会整个消失；所以模糊与着色必须拆开，
+/// 着色单独走 [LiteFrostedTint] + ShaderMask 渐隐。
+class LiteFrostedBlur extends StatelessWidget {
+  const LiteFrostedBlur({required this.blur, super.key});
+
+  final double blur;
+
+  @override
+  Widget build(BuildContext context) => ClipRect(
+    child: BackdropFilter(
+      filter: LiteFrostedPanel._filter(blur),
+      child: const SizedBox.expand(),
+    ),
+  );
+}
+
+/// [panel] 仅着色的玻璃：与 [LiteFrostedPanel] 同一 tint 计算（上淡下浓、
+/// 掺亮/掺黑），无 BackdropFilter——可以安全放进 ShaderMask 做边缘渐隐。
+/// [backdropAlpha] 在渐变之下再垫一层模式背景色（深色模式掺黑、亮色模式
+/// 掺白），让玻璃在纯色底上也有可感知的明暗对比。
+class LiteFrostedTint extends StatelessWidget {
+  const LiteFrostedTint({
+    this.tintTop = .3,
+    this.tintBottom = .52,
+    this.backdropAlpha = 0,
+    super.key,
+  });
+
+  final double tintTop;
+  final double tintBottom;
+  final double backdropAlpha;
+
+  @override
+  Widget build(BuildContext context) {
+    final LitePalette palette = LitePalette.of(context);
+    final bool dark = Theme.brightnessOf(context) == Brightness.dark;
+    final Color tint = Color.alphaBlend(
+      (dark ? Colors.black : Colors.white).withValues(alpha: dark ? .3 : .55),
+      palette.paper,
+    );
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        // 模式背景色垫底：深色模式掺黑、亮色模式掺白（随强度淡入淡出）。
+        color: backdropAlpha > 0
+            ? (dark ? Colors.black : Colors.white).withValues(
+                alpha: backdropAlpha,
+              )
+            : null,
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: <Color>[
+            tint.withValues(alpha: tintTop),
+            tint.withValues(alpha: tintBottom),
+          ],
+        ),
+      ),
+      child: const SizedBox.expand(),
+    );
+  }
+}

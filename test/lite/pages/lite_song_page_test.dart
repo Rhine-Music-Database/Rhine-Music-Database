@@ -65,8 +65,22 @@ class _Controller extends BasicController {
 
   BasicViewState snapshot = const BasicViewState();
 
+  /// [lyrics] 点行跳转/播放的记录（快照控制器无真实播放链路）。
+  final List<double> seeks = <double>[];
+  int playToggles = 0;
+
   @override
   BasicViewState get state => snapshot;
+
+  @override
+  Future<void> seekToFraction(double fraction) async {
+    seeks.add(fraction);
+  }
+
+  @override
+  Future<void> togglePlay() async {
+    playToggles++;
+  }
 
   void update(BasicViewState value) {
     snapshot = value;
@@ -302,5 +316,170 @@ void main() {
 
     expect(find.text('原文'), findsOneWidget);
     expect(find.text('中文翻译'), findsOneWidget);
+  });
+
+  testWidgets('无歌词时歌词按钮不响应点击', (tester) async {
+    tester.view.physicalSize = const Size(400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final _Controller controller = _Controller();
+    addTearDown(controller.dispose);
+    controller.update(_playing(_songA));
+    await tester.pumpWidget(_page(controller, _songA, follow: true));
+
+    await tester.tap(find.byKey(const ValueKey<String>('lite-toolbar-lyrics')));
+    await tester.pumpAndSettle();
+    // 不展开歌词面板，摘要维持「暂无歌词」占位。
+    expect(find.byType(ListView), findsNothing);
+    expect(find.text('暂无歌词'), findsOneWidget);
+  });
+
+  testWidgets('歌词展开显示全部行并叠加磨砂遮罩，再点收起还原', (tester) async {
+    tester.view.physicalSize = const Size(400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final _Controller controller = _Controller();
+    addTearDown(controller.dispose);
+    controller.update(
+      const BasicViewState(
+        playingTrack: _songA,
+        song: _songA,
+        playing: true,
+        lyricIndex: 0,
+        lyrics: <BasicLyricLine>[
+          BasicLyricLine(startMs: 0, text: '第一句'),
+          BasicLyricLine(startMs: 1000, text: '第二句'),
+          BasicLyricLine(startMs: 2000, text: '第三句'),
+        ],
+      ),
+    );
+    await tester.pumpWidget(_page(controller, _songA, follow: true));
+
+    // 收起态：摘要只有当前句 + 下一句。
+    expect(find.byType(ListView), findsNothing);
+    expect(find.text('第三句'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey<String>('lite-toolbar-lyrics')));
+    await tester.pumpAndSettle();
+    // 展开态：整份歌词可滚动，摘要外的行淡入可见；封面叠上磨砂遮罩。
+    expect(find.byType(ListView), findsOneWidget);
+    expect(find.text('第三句'), findsOneWidget);
+    expect(find.byType(BackdropFilter), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey<String>('lite-toolbar-lyrics')));
+    await tester.pumpAndSettle();
+    // 反向：面板撤掉、遮罩消失，回到双行摘要。
+    expect(find.byType(ListView), findsNothing);
+    expect(find.byType(BackdropFilter), findsNothing);
+    expect(find.text('第三句'), findsNothing);
+    expect(
+      find.byKey(const ValueKey<String>('lite-lyric-primary')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('点击歌词行跳转到对应位置并恢复播放', (tester) async {
+    tester.view.physicalSize = const Size(400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final _Controller controller = _Controller();
+    addTearDown(controller.dispose);
+    // 暂停态：点行后应先 seek 再恢复播放。
+    controller.update(
+      const BasicViewState(
+        playingTrack: _songA,
+        song: _songA,
+        playing: false,
+        durationMs: 90000,
+        lyricIndex: 0,
+        lyrics: <BasicLyricLine>[
+          BasicLyricLine(startMs: 0, text: '第一句'),
+          BasicLyricLine(startMs: 10000, text: '第二句'),
+          BasicLyricLine(startMs: 20000, text: '第三句'),
+        ],
+      ),
+    );
+    await tester.pumpWidget(_page(controller, _songA, follow: true));
+
+    await tester.tap(find.byKey(const ValueKey<String>('lite-toolbar-lyrics')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('第二句'));
+    await tester.pumpAndSettle();
+
+    expect(controller.seeks.single, closeTo(10000 / 90000, 1e-9));
+    expect(controller.playToggles, 1);
+  });
+
+  testWidgets('单行歌词展开后停在第 1 行', (tester) async {
+    tester.view.physicalSize = const Size(400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final _Controller controller = _Controller();
+    addTearDown(controller.dispose);
+    controller.update(
+      const BasicViewState(
+        playingTrack: _songA,
+        song: _songA,
+        playing: true,
+        lyricIndex: 0,
+        lyrics: <BasicLyricLine>[BasicLyricLine(startMs: 0, text: '唯一一句')],
+      ),
+    );
+    await tester.pumpWidget(_page(controller, _songA, follow: true));
+
+    await tester.tap(find.byKey(const ValueKey<String>('lite-toolbar-lyrics')));
+    await tester.pumpAndSettle();
+    // 不具备滚动条件（单行）：面板展开到第 1 行且停在顶部（对称 padding
+    // 下偏移 0 即第 1 行正中）。
+    expect(find.byType(ListView), findsOneWidget);
+    expect(find.text('唯一一句'), findsOneWidget);
+    final ScrollController scroll = tester
+        .widget<ListView>(find.byType(ListView))
+        .controller!;
+    expect(scroll.offset, 0);
+  });
+
+  testWidgets('歌词滚动后 6 秒无操作自动回到当前行', (tester) async {
+    tester.view.physicalSize = const Size(400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final _Controller controller = _Controller();
+    addTearDown(controller.dispose);
+    controller.update(
+      BasicViewState(
+        playingTrack: _songA,
+        song: _songA,
+        playing: true,
+        lyricIndex: 0,
+        // 面板盖住整屏（除底部工具栏）后视口很高，行数要足够超出视口
+        // 才有滚动余量。
+        lyrics: <BasicLyricLine>[
+          for (int i = 0; i < 20; i++)
+            BasicLyricLine(startMs: i * 10000, text: '第${i + 1}句'),
+        ],
+      ),
+    );
+    await tester.pumpWidget(_page(controller, _songA, follow: true));
+
+    await tester.tap(find.byKey(const ValueKey<String>('lite-toolbar-lyrics')));
+    await tester.pumpAndSettle();
+    final ScrollController scroll = tester
+        .widget<ListView>(find.byType(ListView))
+        .controller!;
+
+    // 用户拖离当前行（当前行是第 1 行，滚动偏移应停在更下方）。
+    await tester.drag(find.byType(ListView), const Offset(0, -300));
+    await tester.pumpAndSettle();
+    expect(scroll.offset, greaterThan(0));
+
+    // 6 秒无操作：保持锁超时，自动回中当前行（第 1 行 → 偏移 0）。
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    expect(scroll.offset, 0);
   });
 }

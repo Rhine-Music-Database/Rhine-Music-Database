@@ -1,4 +1,4 @@
-// [file] lite_player_page.dart - 区块索引: [detail] [queue] [seek]
+// [file] lite_player_page.dart - 区块索引: [detail] [lyrics] [queue] [seek]
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui show Image;
@@ -17,7 +17,7 @@ import '../widgets/lite_frosted.dart';
 import '../widgets/lite_media_row.dart';
 
 // [detail] 对应 Full 竖屏歌曲详情与歌词页。
-class LiteSongPage extends StatelessWidget {
+class LiteSongPage extends StatefulWidget {
   const LiteSongPage({
     super.key,
     required this.controller,
@@ -57,20 +57,59 @@ class LiteSongPage extends StatelessWidget {
   final VoidCallback? onTogglePlay;
 
   @override
+  State<LiteSongPage> createState() => _LiteSongPageState();
+}
+
+class _LiteSongPageState extends State<LiteSongPage> {
+  /// [lyrics] 歌词展开态：工具栏「歌词」在展开/收起间切换。仅当前曲且有
+  /// 歌词时可展开（无歌词不响应；单行歌词展开后停在第 1 行）。
+  bool _lyricsExpanded = false;
+
+  /// [lyrics] 中部区域高度（封面垂直居中换算用）：区域是 Expanded 布局，
+  /// 高度构建期不可得（SliverFillRemaining 子树里不能用 LayoutBuilder——
+  /// 内在尺寸查询会抛异常），只能挂 GlobalKey 帧后实测。
+  final GlobalKey _lyricRegionKey = GlobalKey();
+  double? _lyricRegionExtent;
+
+  void _measureLyricRegion() {
+    final double? extent = _lyricRegionKey.currentContext?.size?.height;
+    if (extent == null) {
+      return;
+    }
+    final double? current = _lyricRegionExtent;
+    if (current == null || (extent - current).abs() > .5) {
+      setState(() => _lyricRegionExtent = extent);
+    }
+  }
+
+  void _toggleLyrics() {
+    setState(() => _lyricsExpanded = !_lyricsExpanded);
+  }
+
+  @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: controller,
+    listenable: widget.controller,
     builder: (context, child) {
+      final BasicController controller = widget.controller;
       final BasicViewState state = controller.state;
       // [follow] 播放条进来的详情跟随 playingTrack——控制器重建即整体换曲；
       // 点条目进来的固定显示打开时的那首。playingTrack 为空时回退到
       // 打开时的曲，此时页面按「非当前曲」渲染（中央键变回播放）。
-      final SirenSong song = followPlaying
-          ? (state.playingTrack ?? this.song)
-          : this.song;
+      final SirenSong song = widget.followPlaying
+          ? (state.playingTrack ?? widget.song)
+          : widget.song;
       final bool isCurrent = state.playingTrack?.id == song.id;
       final bool showLyrics = isCurrent && state.lyricsPreviewId.isEmpty;
+      // [lyrics] 展开生效条件：当前曲且有歌词；不满足时一律按收起渲染，
+      // 工具栏按钮也无手势（无歌词/非当前曲不响应点击）。
+      final bool lyricsExpanded =
+          _lyricsExpanded && showLyrics && state.lyrics.isNotEmpty;
       final String subtitle = liteSongSubtitle(song.artist, song.album);
       final LitePalette palette = LitePalette.of(context);
+      // [lyrics] 帧后实测中部区域高度（封面居中换算依赖它），变化才刷新。
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _measureLyricRegion(),
+      );
       return LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) {
           // 参考图里的封面占页面主体的大部分，但窄屏或矮屏仍要为歌词、进度
@@ -95,7 +134,9 @@ class LiteSongPage extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      SizedBox(height: (MediaQuery.sizeOf(context).height) * .025),
+                      SizedBox(
+                        height: (MediaQuery.sizeOf(context).height) * .025,
+                      ),
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
@@ -106,7 +147,7 @@ class LiteSongPage extends StatelessWidget {
                                 // [flight] 共享元素二：标题。
                                 LiteFlightFade(
                                   child: Text(
-                                    key: flightKeys?.title,
+                                    key: widget.flightKeys?.title,
                                     song.title,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
@@ -122,7 +163,7 @@ class LiteSongPage extends StatelessWidget {
                                   // [flight] 共享元素三：艺术家-专辑。
                                   LiteFlightFade(
                                     child: Text(
-                                      key: flightKeys?.artist,
+                                      key: widget.flightKeys?.artist,
                                       subtitle,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
@@ -155,37 +196,194 @@ class LiteSongPage extends StatelessWidget {
                           32.0,
                         ),
                       ),
-                      Center(
-                        // [flight] 共享元素一：封面（落点钥匙挂这里）。
-                        child: LiteFlightFade(
-                          child: LiteCover(
-                            key: flightKeys?.cover,
-                            cover: song.cover,
-                            artCache: controller.artCache,
-                            glyph: LiteGlyph.album,
-                            dimension: coverSize,
-                            // [cover] 详情页要原图：播放时已预热进缓存目录，
-                            // 命中就不再下载。
-                            source: LiteCoverSource.original,
-                          ),
+                      // [lyrics] 中部区域三明治：① 底层封面列（展开时
+                      // 封面缩到 75% 垫底，摘要让位）② 磨砂玻璃铺满
+                      // 中部区域并向外溢 16px——模糊只落在封面与周边
+                      // 底色上，标题/进度条/工具栏都在区域外保持清晰；
+                      // 边缘用 ShaderMask 渐隐，不留硬边（BackdropFilter
+                      // 的模糊逃不出遮罩，但平铺底色上模糊边缘不可见）
+                      // ③ 歌词面板盖在玻璃上。f=0 时不上 BackdropFilter
+                      // （Opacity 0 拦不住它，必须整层摘掉）。
+                      Expanded(
+                        child: Stack(
+                          clipBehavior: Clip.none,
+                          children: <Widget>[
+                            Column(
+                              key: _lyricRegionKey,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: <Widget>[
+                                // [lyrics] 展开时封面垂直移到区域正中（与
+                                // 活动歌词行同轴）：顶部预留 (区域高 - 缩放
+                                // 后封面)/2 的动画空隙，收起时为 0；区域高
+                                // 来自帧后实测。封面槽与下方空隙用同一条
+                                // 320ms 曲线，收起态两者为 0/原值，布局与
+                                // 旧版逐像素一致。
+                                AnimatedContainer(
+                                  height: lyricsExpanded
+                                      ? (((_lyricRegionExtent ?? 0) -
+                                                    coverSize * .75) /
+                                                2)
+                                            .clamp(0.0, double.infinity)
+                                      : 0,
+                                  duration: const Duration(milliseconds: 320),
+                                  curve: Curves.easeInOutCubic,
+                                ),
+                                Center(
+                                  // [flight] 共享元素一：封面（落点钥匙挂这里）。
+                                  child: LiteFlightFade(
+                                    // [lyrics] 展开歌词时封面缩到 75% 垫底
+                                    // （磨砂玻璃盖上来，见下方中部三明治）。
+                                    //
+                                    // 缩放用 FittedBox（scaleDown，比例恰为
+                                    // t）；封面 dimension 不随动画改——它参与
+                                    // cacheWidth 解码键，逐帧改值会反复解码。
+                                    child: TweenAnimationBuilder<double>(
+                                      tween: Tween<double>(
+                                        end: lyricsExpanded ? .75 : 1,
+                                      ),
+                                      duration: const Duration(
+                                        milliseconds: 320,
+                                      ),
+                                      curve: Curves.easeInOutCubic,
+                                      builder:
+                                          (
+                                            BuildContext context,
+                                            double t,
+                                            Widget? cover,
+                                          ) {
+                                            final double visual = coverSize * t;
+                                            return SizedBox(
+                                              width: visual,
+                                              height: visual,
+                                              child: Center(
+                                                child: FittedBox(
+                                                  fit: BoxFit.scaleDown,
+                                                  child: cover!,
+                                                ),
+                                              ),
+                                            );
+                                          },
+                                      child: LiteCover(
+                                        key: widget.flightKeys?.cover,
+                                        cover: song.cover,
+                                        artCache: controller.artCache,
+                                        glyph: LiteGlyph.album,
+                                        dimension: coverSize,
+                                        // [cover] 详情页要原图：播放时已预热
+                                        // 进缓存目录，命中就不再下载。
+                                        source: LiteCoverSource.original,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                // [lyrics] 封面与歌词块间距：展开时收拢为 0，
+                                // 让封面正中不受扰动；收起时为原值。
+                                AnimatedContainer(
+                                  height: lyricsExpanded
+                                      ? 0
+                                      : (constraints.maxHeight * .024).clamp(
+                                          16.0,
+                                          28.0,
+                                        ),
+                                  duration: const Duration(milliseconds: 320),
+                                  curve: Curves.easeInOutCubic,
+                                ),
+                                // [center] 收起态歌词块在封面与进度条之间的
+                                // 剩余空间里垂直居中：上下两个 Spacer 平分
+                                // 空隙。展开态摘要让位（玻璃+面板接管）。
+                                const Spacer(),
+                                if (lyricsExpanded)
+                                  const SizedBox.shrink()
+                                else
+                                  _LyricSummary(
+                                    controller: controller,
+                                    state: state,
+                                    available: showLyrics,
+                                    palette: palette,
+                                  ),
+                                const Spacer(),
+                              ],
+                            ),
+                            // [lyrics] 磨砂玻璃：模糊/着色参数与底栏、
+                            // 播放条面板（LiteFrostedPanel 默认值）一致，
+                            // 强度随展开/收起在同一条插值曲线上过渡。
+                            // 向外溢 16px 保证缩小后的封面完整落在玻璃
+                            // 内；IgnorePointer 让事件穿透到底层。
+                            if (showLyrics && state.lyrics.isNotEmpty)
+                              Positioned(
+                                top: -16,
+                                bottom: -16,
+                                left: -16,
+                                right: -16,
+                                child: IgnorePointer(
+                                  child: TweenAnimationBuilder<double>(
+                                    tween: Tween<double>(
+                                      end: lyricsExpanded ? 1 : 0,
+                                    ),
+                                    duration: const Duration(milliseconds: 320),
+                                    curve: Curves.easeInOutCubic,
+                                    builder:
+                                        (
+                                          BuildContext context,
+                                          double f,
+                                          Widget? _,
+                                        ) => f <= 0
+                                        ? const SizedBox.shrink()
+                                        // 模糊与着色拆层：BackdropFilter 不能
+                                        // 包进 ShaderMask（saveLayer 内只能采
+                                        // 到层内内容，模糊会消失）——模糊走
+                                        // LiteFrostedBlur（sigma 随 f），着色
+                                        // 单独包 ShaderMask 渐隐边缘。
+                                        : Stack(
+                                            fit: StackFit.expand,
+                                            children: <Widget>[
+                                              LiteFrostedBlur(blur: 26 * f),
+                                              ShaderMask(
+                                                shaderCallback: (Rect bounds) =>
+                                                    const LinearGradient(
+                                                      begin:
+                                                          Alignment.topCenter,
+                                                      end: Alignment
+                                                          .bottomCenter,
+                                                      colors: <Color>[
+                                                        Colors.transparent,
+                                                        Colors.white,
+                                                        Colors.white,
+                                                        Colors.transparent,
+                                                      ],
+                                                      stops: <double>[
+                                                        0,
+                                                        .12,
+                                                        .88,
+                                                        1,
+                                                      ],
+                                                    ).createShader(bounds),
+                                                blendMode: BlendMode.dstIn,
+                                                child: LiteFrostedTint(
+                                                  tintTop: .3 * f,
+                                                  tintBottom: .52 * f,
+                                                  // 模式背景色垫底：深色
+                                                  // 掺黑 5%、亮色掺白 5%。
+                                                  backdropAlpha: .05 * f,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                  ),
+                                ),
+                              ),
+                            // [lyrics] 歌词面板：玻璃之上、只占中部区域
+                            // ——标题/进度条/工具栏在区域外，照常可点。
+                            if (lyricsExpanded)
+                              Positioned.fill(
+                                child: _LyricPane(
+                                  controller: controller,
+                                  palette: palette,
+                                ),
+                              ),
+                          ],
                         ),
                       ),
-                      SizedBox(
-                        height: (constraints.maxHeight * .024).clamp(
-                          16.0,
-                          28.0,
-                        ),
-                      ),
-                      // [center] 歌词块在封面与进度条之间的剩余空间里垂直居中：
-                      // 上下两个 Spacer 平分空隙，固定小间距只作最小呼吸位。
-                      const Spacer(),
-                      _LyricSummary(
-                        controller: controller,
-                        state: state,
-                        available: showLyrics,
-                        palette: palette,
-                      ),
-                      const Spacer(),
                       if (isCurrent) ...[
                         _SeekControl(controller: controller, state: state),
                         const SizedBox(height: 8),
@@ -204,7 +402,8 @@ class LiteSongPage extends StatelessWidget {
                               primary: true,
                               onTap: state.buffering
                                   ? null
-                                  : onTogglePlay ?? controller.togglePlay,
+                                  : widget.onTogglePlay ??
+                                        controller.togglePlay,
                             ),
                             const SizedBox(width: 24),
                             _RoundAction(
@@ -256,14 +455,19 @@ class LiteSongPage extends StatelessWidget {
                         ),
                       ),
                       _PlayerToolbar(
-                        onOpenQueue: onOpenQueue,
+                        onOpenQueue: widget.onOpenQueue,
                         queueMode: state.queueMode,
                         onOpenLoopMode: () =>
                             _chooseQueueMode(context, controller),
-                        onOpenComments: onOpenComments == null
+                        onOpenComments: widget.onOpenComments == null
                             ? null
-                            : () => onOpenComments!(song),
-                        onOpenAudioSettings: onOpenAudioSettings,
+                            : () => widget.onOpenComments!(song),
+                        onOpenAudioSettings: widget.onOpenAudioSettings,
+                        // [lyrics] 当前曲且有歌词才可切换展开；无歌词/非当前
+                        // 曲不响应。
+                        onOpenLyrics: showLyrics && state.lyrics.isNotEmpty
+                            ? _toggleLyrics
+                            : null,
                       ),
                     ],
                   ),
@@ -297,10 +501,7 @@ class _LyricSummary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!available) {
-      return const Text(
-        '',
-        key: ValueKey<String>('lite-lyric-message'),
-      );
+      return const Text('', key: ValueKey<String>('lite-lyric-message'));
     }
     if (state.lyrics.isEmpty) {
       return Text(
@@ -362,6 +563,231 @@ class _LyricSummary extends StatelessWidget {
           ],
         );
       },
+    );
+  }
+}
+
+/// [lyrics] 展开态歌词面板：整份歌词可滚动、点行跳转播放、6 秒无操作
+/// 自动回中当前行。
+///
+/// 挂在详情页中部 Stack 的 Positioned.fill 上——盖在缩小+模糊后的封面
+/// 之上，占据封面顶到进度条之间的全部空间（Stack 的内在尺寸只算非
+/// positioned 子树，懒加载视口不会牵连 SliverFillRemaining 的内在查询）。
+///
+/// - 居中用 [Scrollable.ensureVisible]（alignment .5）：不依赖视口换算，
+///   单行歌词（不具备滚动条件）展开后自然停在第 1 行；
+/// - 用户拖拽（dragDetails 非空）即上 6 秒保持锁：期间活动行变化不跟随，
+///   锁满自动回中当前行；程序化滚动不重置锁；
+/// - 打开面板与活动行切换（未锁时）都平滑回中。
+class _LyricPane extends StatefulWidget {
+  const _LyricPane({required this.controller, required this.palette});
+
+  final BasicController controller;
+  final LitePalette palette;
+
+  @override
+  State<_LyricPane> createState() => _LyricPaneState();
+}
+
+class _LyricPaneState extends State<_LyricPane> {
+  /// 行高（含上下呼吸位）：与 ListView.itemExtent 锁同，行框稳定。
+  static const double _kLineExtent = 72;
+
+  /// 用户滚动后的保持窗口：期间不跟随活动行，超时回中当前行。
+  static const Duration _idleReturn = Duration(seconds: 6);
+
+  static const Duration _followDuration = Duration(milliseconds: 380);
+
+  final ScrollController _scroll = ScrollController();
+
+  /// 每行的 GlobalKey（按行号，供 ensureVisible 按行居中）。
+  final Map<int, GlobalKey> _lineKeys = <int, GlobalKey>{};
+
+  /// 用户交互后的保持锁：true = 活动行变化不自动回中。
+  bool _userHold = false;
+
+  Timer? _idleTimer;
+
+  /// 当前活动行（窄通道优先，未同步过回退发布态），无效返回 -1。
+  int get _activeIndex {
+    final List<BasicLyricLine> lines = widget.controller.state.lyrics;
+    final int narrow = widget.controller.lyricLineIndex.value;
+    if (narrow >= 0 && narrow < lines.length) {
+      return narrow;
+    }
+    final int published = widget.controller.state.lyricIndex;
+    return published >= 0 && published < lines.length ? published : -1;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.lyricLineIndex.addListener(_onActiveLineChanged);
+    // 面板挂载（展开）后把当前行平滑移到正中：收起态摘要只显示两行，
+    // 展开时其余行淡入、当前行从摘要位置平移到面板中央。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _centerOn(_activeIndex);
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(_LyricPane oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.lyricLineIndex.removeListener(_onActiveLineChanged);
+      widget.controller.lyricLineIndex.addListener(_onActiveLineChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.lyricLineIndex.removeListener(_onActiveLineChanged);
+    _idleTimer?.cancel();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _onActiveLineChanged() {
+    if (!mounted) {
+      return;
+    }
+    setState(() {}); // 高亮行刷新。
+    if (!_userHold) {
+      _centerOn(_activeIndex);
+    }
+  }
+
+  /// 把第 [index] 行滚到视口正中（alignment .5）；行未挂载或目标已在
+  /// 滚动边界外时由 ensureVisible 自行夹取（第 1 行/最后一行停边界）。
+  void _centerOn(int index) {
+    if (index < 0) {
+      return;
+    }
+    final BuildContext? ctx = _lineKeys[index]?.currentContext;
+    if (ctx == null) {
+      return;
+    }
+    Scrollable.ensureVisible(
+      ctx,
+      duration: _followDuration,
+      curve: Curves.easeOutCubic,
+      alignment: .5,
+    );
+  }
+
+  /// 用户交互（拖拽/点行）后的 6 秒保持锁，超时回中当前行。
+  void _hold() {
+    _userHold = true;
+    _idleTimer?.cancel();
+    _idleTimer = Timer(_idleReturn, () {
+      if (!mounted) {
+        return;
+      }
+      setState(() => _userHold = false);
+      _centerOn(_activeIndex);
+    });
+  }
+
+  bool _onScrollNotification(ScrollNotification notification) {
+    // 只认手指拖拽（dragDetails 非空）：程序化滚动不重置保持锁。
+    if (notification is ScrollUpdateNotification &&
+        notification.dragDetails != null) {
+      _hold();
+    }
+    return false;
+  }
+
+  /// 点行：seek 到该行起始位置并确保播放（暂停中先恢复），行本身立即居中。
+  void _openLine(int index) {
+    final List<BasicLyricLine> lines = widget.controller.state.lyrics;
+    if (index < 0 || index >= lines.length) {
+      return;
+    }
+    final BasicController controller = widget.controller;
+    // 时长优先取播放进度的窄通道（native 实报），未同步过回退发布态。
+    final ({double positionMs, double durationMs}) fresh =
+        controller.playbackPosition.value;
+    final double durationMs = fresh.durationMs > 0
+        ? fresh.durationMs
+        : controller.state.durationMs;
+    if (durationMs > 0) {
+      final double fraction = (lines[index].startMs / durationMs)
+          .clamp(0.0, 1.0)
+          .toDouble();
+      unawaited(controller.seekToFraction(fraction));
+      // 「跳转到对应位置播放」：暂停中先恢复播放。
+      if (!controller.state.playing) {
+        unawaited(controller.togglePlay());
+      }
+    }
+    _hold();
+    _centerOn(index);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final List<BasicLyricLine> lines = widget.controller.state.lyrics;
+    final LitePalette palette = widget.palette;
+    // 挂载渐入：展开瞬间整块歌词淡入（收起方向直接还原为摘要）。
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+      builder: (BuildContext context, double t, Widget? child) =>
+          Opacity(opacity: t, child: child),
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _onScrollNotification,
+        child: ListView.builder(
+          controller: _scroll,
+          physics: const AlwaysScrollableScrollPhysics(
+            parent: LiteScrollPhysics(),
+          ),
+          itemExtent: _kLineExtent,
+          itemCount: lines.length,
+          itemBuilder: (BuildContext context, int index) {
+            final BasicLyricLine line = lines[index];
+            final bool active = index == _activeIndex;
+            return GestureDetector(
+              key: _lineKeys.putIfAbsent(index, GlobalKey.new),
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _openLine(index),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  Text(
+                    line.text,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: active ? palette.ink : palette.muted,
+                      fontSize: active ? 18 : 15,
+                      fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                      height: 1.25,
+                    ),
+                  ),
+                  if (line.translation.trim().isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 3),
+                    Text(
+                      line.translation,
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: palette.muted,
+                        fontSize: 12,
+                        height: 1.2,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            );
+          },
+        ),
+      ),
     );
   }
 }
@@ -467,7 +893,10 @@ class _SeekControlState extends State<_SeekControl> {
 /// [BasicViewState.queueMode] 高亮当前项，选择经 [BasicController.setQueueMode]
 /// 落到 MusicPlayer.mode（navigate() 按它决定下一首），队列页签选中态随
 /// 控制器通知自动同步。
-Future<void> _chooseQueueMode(BuildContext context, BasicController controller) async {
+Future<void> _chooseQueueMode(
+  BuildContext context,
+  BasicController controller,
+) async {
   final String? selected = await showLiteDialog<String>(
     context: context,
     title: '循环模式',
@@ -493,7 +922,9 @@ Future<void> _chooseQueueMode(BuildContext context, BasicController controller) 
         );
       },
     ),
-    actions: const <LiteDialogAction<String>>[LiteDialogAction<String>('取消', '')],
+    actions: const <LiteDialogAction<String>>[
+      LiteDialogAction<String>('取消', ''),
+    ],
   );
   if (selected == null || selected.isEmpty) return;
   controller.setQueueMode(selected);
@@ -983,8 +1414,7 @@ class _RoundAction extends StatelessWidget {
 }
 
 /// 播放详情最底部五项工具入口：循环模式、评论、高级音频设置、播放队列、
-/// 歌词。当前接线循环模式、评论、高级音频设置与播放队列；歌词先落图标
-/// 样式，手势留空待接。
+/// 歌词。五项全部接线——歌词在详情页内展开/收起歌词面板（不另开页面）。
 class _PlayerToolbar extends StatelessWidget {
   const _PlayerToolbar({
     required this.onOpenQueue,
@@ -992,6 +1422,7 @@ class _PlayerToolbar extends StatelessWidget {
     this.onOpenLoopMode,
     this.onOpenComments,
     this.onOpenAudioSettings,
+    this.onOpenLyrics,
   });
 
   final VoidCallback? onOpenQueue;
@@ -1002,6 +1433,9 @@ class _PlayerToolbar extends StatelessWidget {
 
   /// 高级音频设置入口。
   final VoidCallback? onOpenAudioSettings;
+
+  /// [lyrics] 歌词展开/收起切换：无歌词或非当前曲时为 null（不响应）。
+  final VoidCallback? onOpenLyrics;
 
   /// 当前播放模式（state.queueMode）：决定循环图标形状与语义标签。
   final String queueMode;
@@ -1061,11 +1495,12 @@ class _PlayerToolbar extends StatelessWidget {
                     onTap: onOpenQueue,
                   ),
                 ),
-                const Expanded(
+                Expanded(
                   child: _ToolbarEntry(
-                    key: ValueKey<String>('lite-toolbar-lyrics'),
+                    key: const ValueKey<String>('lite-toolbar-lyrics'),
                     icon: LucideIcons.alignLeft,
                     label: '歌词',
+                    onTap: onOpenLyrics,
                   ),
                 ),
               ],
