@@ -75,7 +75,8 @@ class FlickNativeDspBackend implements LiteFlickDspBackend {
   const FlickNativeDspBackend();
 
   @override
-  Future<void> ensureInitialized() => LiteFlickRuntime.instance.ensureInitialized();
+  Future<void> ensureInitialized() =>
+      LiteFlickRuntime.instance.ensureInitialized();
 
   @override
   bool get audioInitialized =>
@@ -169,10 +170,8 @@ class FlickNativeDspBackend implements LiteFlickDspBackend {
   );
 
   @override
-  Future<void> setConvolver({
-    required bool enabled,
-    required double mix,
-  }) => rust_audio.audioSetConvolver(enabled: enabled, mix: mix);
+  Future<void> setConvolver({required bool enabled, required double mix}) =>
+      rust_audio.audioSetConvolver(enabled: enabled, mix: mix);
 
   @override
   Future<void> loadIr(String path) => rust_audio.audioLoadIr(path: path);
@@ -186,8 +185,9 @@ class FlickNativeDspBackend implements LiteFlickDspBackend {
 
   @override
   Future<void> applyOptions(LiteUac2Settings settings) async {
+    final LiteUac2Settings effective = settings.effectiveDspSettings;
     rust_audio.audioSetDsdOutputMode(
-      mode: switch (settings.dsdOutputMode) {
+      mode: switch (effective.dsdOutputMode) {
         LiteDsdOutputMode.auto => 3,
         LiteDsdOutputMode.forcePcm => 0,
         LiteDsdOutputMode.forceDop => 1,
@@ -195,14 +195,14 @@ class FlickNativeDspBackend implements LiteFlickDspBackend {
       },
     );
     rust_audio.audioSetDsdBigEndianOverride(
-      value: switch (settings.dsdByteOrder) {
+      value: switch (effective.dsdByteOrder) {
         LiteDsdByteOrder.auto => null,
         LiteDsdByteOrder.littleEndian => false,
         LiteDsdByteOrder.bigEndian => true,
       },
     );
     rust_audio.audioSetSasWireVariant(
-      variant: switch (settings.dsdWireVariant) {
+      variant: switch (effective.dsdWireVariant) {
         LiteDsdWireVariant.auto || LiteDsdWireVariant.beMsb => 0,
         LiteDsdWireVariant.leMsb => 1,
         LiteDsdWireVariant.beLsb => 2,
@@ -210,22 +210,22 @@ class FlickNativeDspBackend implements LiteFlickDspBackend {
       },
     );
     rust_audio.audioSetSasWireGrouping(
-      grouping: switch (settings.dsdWireGrouping) {
+      grouping: switch (effective.dsdWireGrouping) {
         LiteDsdWireGrouping.auto || LiteDsdWireGrouping.u8 => 2,
         LiteDsdWireGrouping.u32 => 0,
         LiteDsdWireGrouping.u16 => 1,
       },
     );
     rust_audio.audioSetDsdSubslotOverride(
-      value: settings.dsdSubslotOverride == 0
+      value: effective.dsdSubslotOverride == 0
           ? null
-          : settings.dsdSubslotOverride,
+          : effective.dsdSubslotOverride,
     );
-    rust_audio.audioSet432HzTuningEnabled(enabled: settings.tuning432Hz);
+    rust_audio.audioSet432HzTuningEnabled(enabled: effective.tuning432Hz);
     if (audioInitialized) {
       try {
         rust_audio.audioSetPipelineModePassthrough(
-          enabled: settings.bitPerfect || settings.rawStream,
+          enabled: effective.bitPerfect || effective.rawStream,
         );
       } on Object {
         // The setting is also replayed after the next engine start.
@@ -407,9 +407,7 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
         await _backend.setExtendedGain(0);
         return LiteDspStatus(
           sessionId: payload.audioSessionId,
-          skipped: const <String>[
-            'Bit-perfect/原始流模式会旁路软件 DSP，以保证数据逐位输出',
-          ],
+          skipped: const <String>['Bit-perfect/原始流模式会旁路软件 DSP，以保证数据逐位输出'],
         );
       }
       final LiteToneControl tone = _tone(eqMap['tone']);
@@ -526,11 +524,7 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
     _stagedPayload = null;
   }
 
-  void _perf(
-    String event,
-    Duration elapsed,
-    Map<String, Object?> fields,
-  ) {
+  void _perf(String event, Duration elapsed, Map<String, Object?> fields) {
     if (!performanceLogging) return;
     LitePerfMonitor.duration(event, elapsed);
     LitePerfMonitor.event(event, <String, Object?>{

@@ -220,6 +220,33 @@ void main() {
       expect(cleared.preampDb, -4);
     });
 
+    test('experimental DSD controls require the experimental gate', () {
+      const LiteUac2Settings gated = LiteUac2Settings(
+        dsdOutputMode: LiteDsdOutputMode.native,
+        dsdByteOrder: LiteDsdByteOrder.bigEndian,
+        dsdWireVariant: LiteDsdWireVariant.leLsb,
+        dsdWireGrouping: LiteDsdWireGrouping.u32,
+        dsdSubslotOverride: 4,
+        tuning432Hz: true,
+      );
+      final LiteUac2Settings effective = gated.effectiveDspSettings;
+      expect(effective.dsdOutputMode, LiteDsdOutputMode.auto);
+      expect(effective.dsdByteOrder, LiteDsdByteOrder.auto);
+      expect(effective.dsdWireVariant, LiteDsdWireVariant.auto);
+      expect(effective.dsdWireGrouping, LiteDsdWireGrouping.auto);
+      expect(effective.dsdSubslotOverride, 0);
+      expect(effective.tuning432Hz, isFalse);
+
+      expect(
+        gated.copyWith(experimental: true).effectiveDspSettings,
+        gated.copyWith(experimental: true),
+      );
+      expect(
+        gated.copyWith(developerDiagnostics: true).effectiveDspSettings,
+        gated.copyWith(developerDiagnostics: true),
+      );
+    });
+
     test('legacy partial JSON falls back to safe defaults', () {
       final LiteAudioConfig parsed = LiteAudioConfig.fromJson(<String, Object?>{
         'engine': 'lowLatency',
