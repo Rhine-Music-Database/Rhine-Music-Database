@@ -12,6 +12,7 @@ class LiteEngineStatus {
     this.sessionId,
     this.lowLatency = false,
     this.error = '',
+    this.errorEngine,
   });
 
   final LiteAudioEngine engine;
@@ -20,6 +21,10 @@ class LiteEngineStatus {
   final int? sessionId;
   final bool lowLatency;
   final String error;
+  final LiteAudioEngine? errorEngine;
+
+  LiteAudioEngine? get errorTarget =>
+      error.isEmpty ? null : (errorEngine ?? engine);
 
   factory LiteEngineStatus.fromMap(Object? value) {
     final Map<String, Object?> map = _map(value);

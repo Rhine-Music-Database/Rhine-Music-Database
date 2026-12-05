@@ -135,7 +135,8 @@ class LiteAudioLink extends ChangeNotifier {
     if (snapshot.engine != _lastConfiguredEngine) {
       await configureEngine();
       if (!_engineStatus.active) {
-        final String failure = _engineStatus.error;
+        final LiteEngineStatus failed = _engineStatus;
+        final String failure = failed.error;
         _config = _config.copyWith(engine: _lastConfiguredEngine);
         final LiteEngineStatus fallback = await dsp.configureEngine(
           _lastConfiguredEngine,
@@ -147,6 +148,7 @@ class LiteAudioLink extends ChangeNotifier {
           sessionId: fallback.sessionId,
           lowLatency: fallback.lowLatency,
           error: failure.isNotEmpty ? failure : fallback.error,
+          errorEngine: failure.isNotEmpty ? failed.engine : fallback.errorEngine,
         );
         _audioSessionIdSnapshot = _engineStatus.sessionId;
         notifyListeners();

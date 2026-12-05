@@ -185,7 +185,7 @@ void main() {
     );
   });
 
-  testWidgets('failed USB warning is not embedded in fallback engine rows', (
+  testWidgets('failed USB warning stays on the USB engine row', (
     WidgetTester tester,
   ) async {
     final _Dsp dsp = _Dsp()..failUsb = true;
@@ -205,7 +205,19 @@ void main() {
     await tester.pumpAndSettle();
     final Finder warning = find.text('USB 直传尚未激活，请先选择并授权 UAC2 设备');
     expect(warning, findsOneWidget);
-    for (final LiteAudioEngine engine in LiteAudioEngine.values) {
+    expect(
+      find.descendant(
+        of: find.byKey(
+          const ValueKey<String>('lite-engine-usbDac'),
+        ),
+        matching: warning,
+      ),
+      findsOneWidget,
+    );
+    for (final LiteAudioEngine engine in <LiteAudioEngine>[
+      LiteAudioEngine.androidManaged,
+      LiteAudioEngine.lowLatency,
+    ]) {
       expect(
         find.descendant(
           of: find.byKey(ValueKey<String>('lite-engine-${engine.name}')),

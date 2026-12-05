@@ -173,6 +173,7 @@ class _EngineSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final LiteEngineStatus status = link.engineStatus;
+    final LiteAudioEngine? errorEngine = status.errorTarget;
     final LiteDspStatus dsp = link.dspStatus;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -183,15 +184,12 @@ class _EngineSection extends StatelessWidget {
               'Lite 的解码、DSP 和输出由 Flick Rust 引擎持有；系统托管、低延迟和 USB 直传只改变输出策略，不复制队列或播放状态。',
           status: status.active ? '引擎已配置' : '待配置',
         ),
-        if (status.error.isNotEmpty)
-          LiteAudioStatusLine(text: status.error, warning: true)
-        else
-          LiteAudioStatusLine(
-            text:
-                '${_engineName(status.engine)} · ${status.lowLatency ? 'AAudio 低延迟' : '自适应输出'}'
-                '${link.uac2Status.active ? ' · ${link.uac2Status.routeLabel}' : ''}'
-                '${link.uac2Status.currentFormat == null ? '' : ' · ${link.uac2Status.currentFormat!.label}'}',
-          ),
+        LiteAudioStatusLine(
+          text:
+              '${_engineName(status.engine)} · ${status.lowLatency ? 'AAudio 低延迟' : '自适应输出'}'
+              '${link.uac2Status.active ? ' · ${link.uac2Status.routeLabel}' : ''}'
+              '${link.uac2Status.currentFormat == null ? '' : ' · ${link.uac2Status.currentFormat!.label}'}',
+        ),
         if (dsp.active || dsp.skipped.isNotEmpty)
           LiteAudioStatusLine(
             text:
@@ -221,6 +219,7 @@ class _EngineSection extends StatelessWidget {
                     description: description,
                     selected: config.engine == engine,
                     status: config.engine == engine ? status : null,
+                    error: errorEngine == engine ? status.error : '',
                     onSelect: () =>
                         unawaited(link.update(config.copyWith(engine: engine))),
                   ),
@@ -291,6 +290,7 @@ class _EngineRow extends StatelessWidget {
     required this.selected,
     required this.onSelect,
     this.status,
+    this.error = '',
     super.key,
   });
 
@@ -300,6 +300,7 @@ class _EngineRow extends StatelessWidget {
   final String description;
   final bool selected;
   final LiteEngineStatus? status;
+  final String error;
   final VoidCallback onSelect;
 
   @override
@@ -377,6 +378,17 @@ class _EngineRow extends StatelessWidget {
                       height: 1.45,
                     ),
                   ),
+                  if (error.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: 6),
+                    Text(
+                      error,
+                      style: TextStyle(
+                        color: palette.muted,
+                        fontSize: 9,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
