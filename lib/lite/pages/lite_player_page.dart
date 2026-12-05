@@ -14,6 +14,7 @@ import '../app/lite_theme.dart';
 import '../widgets/lite_controls.dart';
 import '../widgets/lite_detail_flight.dart';
 import '../widgets/lite_frosted.dart';
+import '../widgets/lite_infinity_loader.dart';
 import '../widgets/lite_media_row.dart';
 
 // [detail] 对应 Full 竖屏歌曲详情与歌词页。
@@ -463,12 +464,22 @@ class _LiteSongPageState extends State<LiteSongPage> {
                                   onTap: controller.previous,
                                 ),
                                 const SizedBox(width: 24),
+                                // 加载中/未知态与播放条主键同款：∞ 加载标识、
+                                // 不可点（判定对齐 LitePlayerBar 的加载类状态：
+                                // buffering 或 playerStatus 正在准备）。
                                 _RoundAction(
                                   glyph: state.playing
                                       ? LiteGlyph.pause
                                       : LiteGlyph.play,
                                   primary: true,
-                                  onTap: state.buffering
+                                  loading:
+                                      state.buffering ||
+                                      state.playerStatus.startsWith('正在准备'),
+                                  onTap:
+                                      state.buffering ||
+                                          state.playerStatus.startsWith(
+                                            '正在准备',
+                                          )
                                       ? null
                                       : widget.onTogglePlay ??
                                             controller.togglePlay,
@@ -1570,11 +1581,15 @@ class _RoundAction extends StatelessWidget {
     required this.glyph,
     required this.onTap,
     this.primary = false,
+    this.loading = false,
   });
 
   final LiteGlyph glyph;
   final VoidCallback? onTap;
   final bool primary;
+
+  /// 加载中/未知态：圆形内改画 ∞ 加载标识（与播放条主键同款），不可点。
+  final bool loading;
 
   @override
   Widget build(BuildContext context) {
@@ -1595,11 +1610,20 @@ class _RoundAction extends StatelessWidget {
           color: primary ? palette.surface : Colors.transparent,
         ),
         alignment: Alignment.center,
-        child: LiteIcon(
-          glyph,
-          size: primary ? 27 : 21,
-          color: onTap == null ? palette.muted : palette.ink,
-        ),
+        child: loading
+            ? RepaintBoundary(
+                // 与播放条主键（43 槽位 / 线宽 4）同比例缩进 58 圆内。
+                child: LiteInfinityLoader(
+                  width: 38,
+                  strokeWidth: 3.5,
+                  color: palette.ink,
+                ),
+              )
+            : LiteIcon(
+                glyph,
+                size: primary ? 27 : 21,
+                color: onTap == null ? palette.muted : palette.ink,
+              ),
       ),
     );
   }
