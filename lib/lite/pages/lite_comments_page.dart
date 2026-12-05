@@ -7,13 +7,14 @@ import '../../provider/provider_gateway.dart';
 import '../app/lite_theme.dart';
 import '../widgets/lite_controls.dart';
 import '../widgets/lite_frosted.dart';
+import '../widgets/lite_image_fade.dart';
 
 // [comments] Lite 评论页：对应 Full 的 comments modal（basic_app
 // 'music:comments'）。数据面复用 [CommentController]；控制器不是
 // Listenable，重建信号经 [rebuild]（onChanged 递增的 ValueNotifier）注入。
 
 /// 评论页：排序签 + 按阶段渲染（loading/empty/failed/loaded）+ 回复区。
-class LiteCommentsPage extends StatelessWidget {
+class LiteCommentsPage extends StatefulWidget {
   const LiteCommentsPage({
     super.key,
     required this.comments,
@@ -31,10 +32,25 @@ class LiteCommentsPage extends StatelessWidget {
   final SirenSong song;
 
   @override
+  State<LiteCommentsPage> createState() => _LiteCommentsPageState();
+}
+
+class _LiteCommentsPageState extends State<LiteCommentsPage> {
+  /// 已加载列表的滚动控制（页签双击回顶用）。
+  final ScrollController _scroll = ScrollController();
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final LitePalette palette = LitePalette.of(context);
+    final CommentController comments = widget.comments;
     return ListenableBuilder(
-      listenable: rebuild,
+      listenable: widget.rebuild,
       builder: (BuildContext context, _) {
         final CommentState state = comments.state;
         return Column(
@@ -55,6 +71,12 @@ class LiteCommentsPage extends StatelessWidget {
               selected: state.sort,
               onSelected: (Object value) =>
                   comments.setSort(value as ProviderCommentSort),
+              // [tabs] 连点页签回顶（与队列页同款交互）；列表未挂载时是 no-op。
+              onDoubleTap: (Object value) => liteScrollToTop(
+                _scroll,
+                target: 'comments',
+                rows: state.comments.length,
+              ),
             ),
             Expanded(
               child: switch (state.phase) {
@@ -98,7 +120,10 @@ class LiteCommentsPage extends StatelessWidget {
                     ),
                   ],
                 ),
-                CommentPhase.loaded => _CommentList(comments: comments),
+                CommentPhase.loaded => _CommentList(
+                  comments: comments,
+                  scroll: _scroll,
+                ),
               },
             ),
           ],
@@ -110,14 +135,16 @@ class LiteCommentsPage extends StatelessWidget {
 
 // [list] 已加载列表：评论行 + 尾部「加载更多」。
 class _CommentList extends StatelessWidget {
-  const _CommentList({required this.comments});
+  const _CommentList({required this.comments, required this.scroll});
 
   final CommentController comments;
+  final ScrollController scroll;
 
   @override
   Widget build(BuildContext context) {
     final CommentState state = comments.state;
     return ListView.builder(
+      controller: scroll,
       physics: const AlwaysScrollableScrollPhysics(parent: LiteScrollPhysics()),
       // [detail] 全屏详情无底部浮层，只留滚动收尾余量。
       padding: const EdgeInsets.only(bottom: liteDetailBottomInset),
@@ -162,7 +189,10 @@ class _CommentRow extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: <Widget>[
+              _Avatar(url: comment.avatarUrl, nickname: comment.nickname),
+              const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   comment.nickname,
@@ -255,7 +285,7 @@ class _CommentRow extends StatelessWidget {
   }
 }
 
-// [reply] 内联回复行（缩进、弱化字号）。
+// [reply] 内联回复行（缩进、弱化字号）；是回复时前缀被回复者昵称。
 class _ReplyLine extends StatelessWidget {
   const _ReplyLine({required this.comment, required this.palette});
 
@@ -264,13 +294,16 @@ class _ReplyLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final String prefix = comment.replyTo.isEmpty
+        ? ''
+        : '回复 @${comment.replyTo}：';
     return Padding(
       padding: const EdgeInsets.only(left: 16, top: 6),
       child: Text.rich(
         TextSpan(
           children: <InlineSpan>[
             TextSpan(
-              text: '${comment.nickname}：',
+              text: '${comment.nickname}：$prefix',
               style: TextStyle(color: palette.muted, fontSize: 12),
             ),
             TextSpan(
@@ -280,6 +313,53 @@ class _ReplyLine extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+// [avatar] 评论头像：http(s) 网络图淡入，空/非 http/加载失败回退昵称首字
+// 圆形占位（与账号页二维码同一套 URL 判定）。
+class _Avatar extends StatelessWidget {
+  const _Avatar({required this.url, required this.nickname});
+
+  final String url;
+  final String nickname;
+
+  @override
+  Widget build(BuildContext context) {
+    final LitePalette palette = LitePalette.of(context);
+    final Widget fallback = _fallback(palette);
+    Widget child = fallback;
+    final Uri? uri = Uri.tryParse(url);
+    if (uri != null &&
+        uri.host.isNotEmpty &&
+        (uri.scheme == 'https' || uri.scheme == 'http')) {
+      child = ClipOval(
+        child: Image.network(
+          url,
+          width: 28,
+          height: 28,
+          fit: BoxFit.cover,
+          frameBuilder: liteImageFadeBuilder(),
+          errorBuilder: (_, _, _) => fallback,
+        ),
+      );
+    }
+    return child;
+  }
+
+  Widget _fallback(LitePalette palette) {
+    final String char = nickname.isEmpty ? '?' : nickname.characters.first;
+    return Container(
+      width: 28,
+      height: 28,
+      alignment: AlignmentDirectional.center,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: palette.surface,
+        border: Border.all(color: palette.line, width: .7),
+      ),
+      child: Text(char, style: TextStyle(color: palette.muted, fontSize: 12)),
     );
   }
 }
