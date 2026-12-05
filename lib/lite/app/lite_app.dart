@@ -464,9 +464,12 @@ class _LiteAppState extends State<LiteApp> {
     _installProvider(service, reset: true);
   }
 
-  // [row] 点歌曲行直接起播；点到的就是当前这首时改为进详情页，不打断播放。
+  // [row] 点歌曲行直接起播；点到的就是正在播放这首时改为进详情页，不打断播放。
+  // 判定必须用 playingTrack（真正的播放身份）：打开歌单/专辑/歌手目录会把
+  // state.song 预选为第一首（只选中不播），拿它比较会让刷新/加载后的第一条
+  // 单击被误判成「点的是当前这首」而直接进详情页、不起播。
   void _playSong(SirenSong song) {
-    final SirenSong? current = _controller.state.song;
+    final SirenSong? current = _controller.state.playingTrack;
     if (kDebugMode) {
       LitePerfMonitor.event('play_song', <String, Object?>{
         'id': song.id,
