@@ -124,12 +124,8 @@ class LiteParametricEqBand {
     return LiteParametricEqBand(
       frequencyHz: _clamp(_db(map['frequencyHz']), 10, 24000),
       gainDb: _clamp(_db(map['gainDb']), -24, 24),
-      q: _clamp(_db(map['q']), .1, 12),
-      type: _enum(
-        LiteEqBandType.values,
-        map['type'],
-        LiteEqBandType.peaking,
-      ),
+      q: _clamp(_db(map['q']), .1, 20),
+      type: _enum(LiteEqBandType.values, map['type'], LiteEqBandType.peaking),
     );
   }
 
@@ -173,8 +169,7 @@ class LiteAutoEqProfile {
   final List<LiteParametricEqBand> bands;
   final String displayName;
 
-  String get name =>
-      displayName.isEmpty ? '$brand $model'.trim() : displayName;
+  String get name => displayName.isEmpty ? '$brand $model'.trim() : displayName;
 
   factory LiteAutoEqProfile.fromJson(Object? value) {
     final Map<String, Object?> map = _map(value);
@@ -190,9 +185,7 @@ class LiteAutoEqProfile {
       measurementType: _text(map['measurementType']),
       source: _text(map['source']),
       preampDb: _preamp(_db(map['preampDb'])),
-      bands: List<LiteParametricEqBand>.unmodifiable(
-        parsedBands.take(31),
-      ),
+      bands: List<LiteParametricEqBand>.unmodifiable(parsedBands.take(31)),
       displayName: _text(map['displayName']),
     );
   }
@@ -261,7 +254,9 @@ class LiteEqualizerConfig {
     enabled: enabled ?? this.enabled,
     preampDb: _preamp(preampDb ?? this.preampDb),
     tone: tone ?? this.tone,
-    autoEq: identical(autoEq, _unset) ? this.autoEq : autoEq as LiteAutoEqProfile?,
+    autoEq: identical(autoEq, _unset)
+        ? this.autoEq
+        : autoEq as LiteAutoEqProfile?,
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -277,7 +272,9 @@ class LiteEqualizerConfig {
       enabled: map['enabled'] == true,
       preampDb: _preamp(_db(map['preampDb'])),
       tone: LiteToneControl.fromJson(_map(map['tone'])),
-      autoEq: map['autoEq'] is Map ? LiteAutoEqProfile.fromJson(map['autoEq']) : null,
+      autoEq: map['autoEq'] is Map
+          ? LiteAutoEqProfile.fromJson(map['autoEq'])
+          : null,
     );
   }
 
@@ -1150,16 +1147,14 @@ class LiteAudioConfig {
               _legacyCompressor(compressor)
           ? const LiteCompressorConfig()
           : compressor,
-      limiter:
-          version < _legacyDefaultsSchemaVersion && _legacyLimiter(limiter)
+      limiter: version < _legacyDefaultsSchemaVersion && _legacyLimiter(limiter)
           ? const LiteLimiterConfig()
           : limiter,
       fx: version < _legacyDefaultsSchemaVersion && _legacyFx(fx)
           ? const LiteFxConfig()
           : fx,
       convolver:
-          version < _legacyDefaultsSchemaVersion &&
-              _legacyConvolver(convolver)
+          version < _legacyDefaultsSchemaVersion && _legacyConvolver(convolver)
           ? const LiteConvolverConfig()
           : convolver,
       extendedVolume: _clamp(_db(map['extendedVolume']), 1, 2),

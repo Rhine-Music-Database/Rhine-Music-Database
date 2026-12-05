@@ -120,8 +120,9 @@ class LiteAutoEqCatalog {
   }) {
     if (limit <= 0) return const <LiteAutoEqSearchResult>[];
     final String queryNorm = _normalize(query);
-    final String? brandNorm =
-        brand == null || brand.trim().isEmpty ? null : _normalize(brand);
+    final String? brandNorm = brand == null || brand.trim().isEmpty
+        ? null
+        : _normalize(brand);
     final List<String> tokens = query
         .split(RegExp(r'\s+'))
         .map(_normalize)
@@ -147,8 +148,7 @@ class LiteAutoEqCatalog {
         score = 500;
       } else if (entry.searchText.contains(queryNorm)) {
         score = 300;
-      } else if (tokens.isNotEmpty &&
-          tokens.every(entry.searchText.contains)) {
+      } else if (tokens.isNotEmpty && tokens.every(entry.searchText.contains)) {
         score = 50 * tokens.length;
       } else {
         continue;
@@ -177,7 +177,8 @@ class LiteAutoEqCatalog {
     final _LiteAutoEqOnlineIndex? index = await _loadOnlineIndex();
     if (index == null) return null;
     final String brandNorm = _normalize(brand);
-    final String modelBody = brandNorm.isNotEmpty && modelNorm.startsWith(brandNorm)
+    final String modelBody =
+        brandNorm.isNotEmpty && modelNorm.startsWith(brandNorm)
         ? modelNorm.substring(brandNorm.length)
         : modelNorm;
     final Set<String> candidates = <String>{
@@ -213,9 +214,7 @@ class LiteAutoEqCatalog {
       try {
         final (String resolvedBrand, String resolvedModel) = index.manufacturers
             .split(entry.name);
-        return candidates.contains(
-          _normalize('$resolvedBrand$resolvedModel'),
-        );
+        return candidates.contains(_normalize('$resolvedBrand$resolvedModel'));
       } on FormatException {
         return false;
       }
@@ -278,9 +277,9 @@ class LiteAutoEqCatalog {
       final HttpClientRequest request = await client
           .getUrl(uri)
           .timeout(const Duration(seconds: 15));
-      final HttpClientResponse response = await request
-          .close()
-          .timeout(const Duration(seconds: 15));
+      final HttpClientResponse response = await request.close().timeout(
+        const Duration(seconds: 15),
+      );
       if (response.statusCode != HttpStatus.ok) return null;
       return await utf8.decodeStream(response);
     } on Object {
@@ -363,7 +362,10 @@ List<_LiteAutoEqRecommendation> _parseAutoEqIndex(String markdown) {
         parts.last != name ||
         parts.any(
           (String part) =>
-              part.isEmpty || part == '.' || part == '..' || part.contains('\\'),
+              part.isEmpty ||
+              part == '.' ||
+              part == '..' ||
+              part.contains('\\'),
         )) {
       throw FormatException('Invalid AutoEQ path: $directory');
     }
@@ -425,7 +427,10 @@ List<_LiteAutoEqRecommendation> _parseAutoEqIndex(String markdown) {
   if (bands.isEmpty || bands.length > 31) {
     throw const FormatException('Unsupported AutoEQ band count');
   }
-  return (double.parse(preamp[1]!), List<LiteParametricEqBand>.unmodifiable(bands));
+  return (
+    double.parse(preamp[1]!),
+    List<LiteParametricEqBand>.unmodifiable(bands),
+  );
 }
 
 LiteParametricEqBand _bandFromJson(Object? value) {
@@ -442,7 +447,7 @@ LiteParametricEqBand _bandFromJson(Object? value) {
   return LiteParametricEqBand(
     frequencyHz: _finite(value[0], 'frequency', 10, 24000),
     gainDb: _finite(value[1], 'gain', -24, 24),
-    q: _finite(value[2], 'Q', .1, 12),
+    q: _finite(value[2], 'Q', .1, 20),
     type: type,
   );
 }
@@ -462,6 +467,7 @@ double _finite(Object? value, String field, double min, double max) {
 
 String _text(Object? value) => value is String ? value.trim() : '';
 
-String _normalize(String value) => value
-    .toLowerCase()
-    .replaceAll(RegExp(r'[^\p{L}\p{N}+]', unicode: true), '');
+String _normalize(String value) => value.toLowerCase().replaceAll(
+  RegExp(r'[^\p{L}\p{N}+]', unicode: true),
+  '',
+);
