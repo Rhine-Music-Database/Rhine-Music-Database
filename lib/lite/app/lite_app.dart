@@ -136,7 +136,12 @@ class _LiteAppState extends State<LiteApp> {
     _controller.addListener(_barVisibleChanged);
     _settings.addListener(_settingsChanged);
     _plugins.addListener(_pluginsChanged);
-    unawaited(_audioLink.load());
+    // Rust/Oboe startup can take several hundred milliseconds on first load.
+    // Start it after the first frame so app navigation and cached artwork paint
+    // before the native engine is configured.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_audioLink.load());
+    });
     unawaited(_start());
   }
 
