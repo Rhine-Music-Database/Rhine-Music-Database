@@ -590,8 +590,11 @@ class _LyricPane extends StatefulWidget {
 }
 
 class _LyricPaneState extends State<_LyricPane> {
-  /// 行高（含上下呼吸位）：与 ListView.itemExtent 锁同，行框稳定。
+  /// 行高（含上下呼吸位）：与 ListView.itemExtent 锁同，行框稳定。有翻译
+  /// 的曲目行高含翻译行；无翻译的曲目收紧行高，不给翻译行留高度。
   static const double _kLineExtent = 72;
+
+  static const double _kLineExtentPlain = 56;
 
   /// 用户滚动后的保持窗口：期间不跟随活动行，超时回中当前行。
   static const Duration _idleReturn = Duration(seconds: 6);
@@ -627,6 +630,15 @@ class _LyricPaneState extends State<_LyricPane> {
     }
     return 0;
   }
+
+  /// 当前歌词的有效行高：整份歌词里有任意一行带翻译即用完整行高，否则
+  /// 收紧（回中换算与 itemExtent 必须同源）。
+  double get _lineExtent =>
+      widget.controller.state.lyrics.any(
+        (BasicLyricLine line) => line.translation.trim().isNotEmpty,
+      )
+      ? _kLineExtent
+      : _kLineExtentPlain;
 
   @override
   void initState() {
@@ -708,8 +720,11 @@ class _LyricPaneState extends State<_LyricPane> {
     if (viewport <= 0) {
       return;
     }
-    final double target = (index * _kLineExtent - (viewport - _kLineExtent) / 2)
-        .clamp(0.0, _scroll.position.maxScrollExtent);
+    final double extent = _lineExtent;
+    final double target = (index * extent - (viewport - extent) / 2).clamp(
+      0.0,
+      _scroll.position.maxScrollExtent,
+    );
     _scroll.animateTo(
       target,
       duration: _followDuration,
@@ -786,7 +801,7 @@ class _LyricPaneState extends State<_LyricPane> {
               physics: const AlwaysScrollableScrollPhysics(
                 parent: LiteScrollPhysics(),
               ),
-              itemExtent: _kLineExtent,
+              itemExtent: _lineExtent,
               itemCount: lines.length,
               itemBuilder: (BuildContext context, int index) {
                 final BasicLyricLine line = lines[index];
