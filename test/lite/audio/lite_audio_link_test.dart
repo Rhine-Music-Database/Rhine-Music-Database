@@ -632,6 +632,32 @@ void main() {
     addTearDown(link.dispose);
   });
 
+  test('startup auto-engages an already authorized USB DAC', () async {
+    final _Dsp dsp = _Dsp();
+    final _RichUac2 uac2 = _RichUac2()
+      ..available = const <LiteUac2Device>[
+        LiteUac2Device(
+          id: 'usb-dac',
+          productName: 'Portable DAC',
+          hasPermission: true,
+        ),
+      ];
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: MemoryBasicSettingsPort(),
+      dsp: dsp,
+      uac2: uac2,
+      storageKey: 'lite-audio-config',
+    );
+    addTearDown(link.dispose);
+    await link.load();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(uac2.routeCalls, 1);
+    expect(link.uac2Status.active, isTrue);
+    expect(link.config.engine, LiteAudioEngine.usbDac);
+    expect(dsp.configuredEngine, LiteAudioEngine.usbDac);
+  });
+
   test('UAC2 hot-plug does not auto-route when disabled', () async {
     final MemoryBasicSettingsPort storage = MemoryBasicSettingsPort(
       values: <String, String>{

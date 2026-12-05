@@ -241,6 +241,12 @@ class LiteAudioLink extends ChangeNotifier {
       });
     }
     notifyListeners();
+    if (!_uac2Status.active && _config.uac2.autoEngageUsbDac) {
+      final LiteUac2Device? authorized = devices
+          .where((LiteUac2Device device) => device.hasPermission)
+          .firstOrNull;
+      if (authorized != null) unawaited(routeUac2(authorized.id));
+    }
     return devices;
   }
 
