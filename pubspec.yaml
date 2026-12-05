@@ -32,9 +32,14 @@ dependencies:
   clarity_flutter: ^1.10.1
   flutter:
     sdk: flutter
+  flutter_rust_bridge: 2.13.0
+  freezed_annotation: ^3.0.0
+  package_info_plus: ^10.2.2
   qr: ^4.0.1
   shared_preferences: ^2.5.6
   video_player: ^2.14.1
+  rust_lib_flick_player:
+    path: third_party/Flick/rust_builder
 
 dev_dependencies:
   sentry_dart_plugin: ^3.6.0
@@ -78,6 +83,7 @@ flutter:
   assets:
     - Assets/animation/
     - Assets/fonts/
+    - third_party/Flick/assets/autoeq/
     - Resources/
     # 平台 descriptor（schemaVersion 2，Qt ProviderRegistry 的真值文件）。
     # Flutter 侧只读这两份 JSON 来建平台表；插件 manifest 走插件目录，不进包。

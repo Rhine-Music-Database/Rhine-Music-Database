@@ -4,6 +4,7 @@ import 'package:rhine_music_database/lite/app/lite_app.dart';
 import 'package:rhine_music_database/lite/pages/lite_account_page.dart';
 import 'package:rhine_music_database/lite/pages/lite_plugins_page.dart';
 import 'package:rhine_music_database/lite/pages/lite_settings_page.dart';
+import 'package:rhine_music_database/lite/audio/pages/lite_audio_settings_page.dart';
 import 'package:rhine_music_database/plugin/plugin_manager.dart';
 import 'package:rhine_music_database/plugin/plugin_models.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -69,6 +70,13 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(visible(LitePluginsPage), findsNothing);
+      expect(visible(LiteSettingsPage), findsOneWidget);
+
+      await tapSettingsRow('高级音频设置');
+      expect(visible(LiteAudioSettingsPage), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(visible(LiteAudioSettingsPage), findsNothing);
       expect(visible(LiteSettingsPage), findsOneWidget);
       // [detail] 全屏化后详情期间底部导航整体隐藏，系统返回键是唯一出口。
       await tapSettingsRow('我的');

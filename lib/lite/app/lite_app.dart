@@ -9,7 +9,6 @@ import '../../basic/basic_art_cache.dart';
 import '../../basic/basic_index_worker.dart';
 import '../../basic/basic_models.dart';
 import '../../basic/basic_player_preferences.dart';
-import '../../basic/platform_playback.dart';
 import '../../basic/siren_controller.dart';
 import '../../data/settings/basic_settings_port.dart';
 import '../../data/storage/preference_store.dart';
@@ -31,6 +30,11 @@ import '../../provider/provider_gateway.dart';
 import '../../provider/provider_registry.dart';
 import '../../provider/provider_service.dart';
 import '../navigation/lite_navigation.dart';
+import '../audio/lite_audio_link.dart';
+import '../audio/lite_audio_ports.dart';
+import '../audio/pages/lite_audio_settings_page.dart';
+import '../audio/flick/lite_flick_audio_port.dart';
+import '../audio/flick/lite_flick_dsp_port.dart';
 import '../debug/lite_perf.dart';
 import '../pages/lite_account_page.dart';
 import '../pages/lite_discover_page.dart';
@@ -64,7 +68,16 @@ class _LiteAppState extends State<LiteApp> {
   final BasicSettingsPort _port = SharedPreferencesBasicSettingsPort();
   late final PluginManager _plugins = widget.pluginManager ?? PluginManager();
   final PluginBridgeClient _bridge = PluginBridgeClient();
-  late final MethodChannelBasicAudio _audio = MethodChannelBasicAudio();
+  late final LiteFlickDspPort _flickDsp = LiteFlickDspPort();
+  late final LiteFlickAudioPort _audio = LiteFlickAudioPort(
+    beforePlay: _flickDsp.applyStaged,
+  );
+  late final LiteAudioLink _audioLink = LiteAudioLink(
+    audio: _audio,
+    storage: _port,
+    dsp: _flickDsp,
+    uac2: MethodChannelLiteUac2(),
+  );
   late final BasicPlayerPreferences _preferences = BasicPlayerPreferences(
     _port,
   );
@@ -159,6 +172,12 @@ class _LiteAppState extends State<LiteApp> {
       setState(() => _ready = true);
       await _controller.boot();
       if (kDebugMode) LitePerfMonitor.event('controller_booted');
+      if (!mounted || _closing) return;
+      // Rust/Oboe startup can take several hundred milliseconds. Run it only
+      // after the initial settings, plugin registry, and controller boot have
+      // completed, so first-use navigation and artwork stay off that critical
+      // path.
+      unawaited(_audioLink.load());
     } on Object catch (error) {
       if (kDebugMode) {
         LitePerfMonitor.event('start_error', <String, Object?>{'error': error});
@@ -461,6 +480,14 @@ class _LiteAppState extends State<LiteApp> {
     unawaited(_controller.openSong(song));
   }
 
+  void _togglePlayWithFade() {
+    if (_controller.state.playing) {
+      unawaited(_audioLink.manualPause());
+      return;
+    }
+    unawaited(_audioLink.manualResume());
+  }
+
   void _openSong(SirenSong song) {
     if (kDebugMode) {
       LitePerfMonitor.event('open_song', <String, Object?>{'id': song.id});
@@ -476,6 +503,7 @@ class _LiteAppState extends State<LiteApp> {
           controller: _controller,
           song: song,
           onOpenQueue: _openQueue,
+          onTogglePlay: _togglePlayWithFade,
         ),
       ),
     );
@@ -507,6 +535,7 @@ class _LiteAppState extends State<LiteApp> {
       followPlaying: true,
       flightKeys: keys,
       onOpenQueue: _openQueue,
+      onTogglePlay: _togglePlayWithFade,
     );
     _navigation.openDetail(
       flight == null
@@ -674,7 +703,7 @@ class _LiteAppState extends State<LiteApp> {
     _settings.removeListener(_settingsChanged);
     _settings.dispose();
     _navigation.dispose();
-    unawaited(_audio.dispose());
+    unawaited(_audioLink.disposeAudio());
     super.dispose();
   }
 
@@ -824,6 +853,9 @@ class _LiteAppState extends State<LiteApp> {
                 ),
               ),
             ),
+            onAudioSettings: () => _navigation.openDetail(
+              LiteAudioSettingsPage(link: _audioLink),
+            ),
           ),
           onRefresh: _refreshSettings,
           revision: (descriptor, _login, _login?.state, _restoring),
@@ -832,6 +864,7 @@ class _LiteAppState extends State<LiteApp> {
       playerBarVisible: _playerBarVisible,
       playerBar: LitePlayerBar(
         controller: _controller,
+        onTogglePlay: _togglePlayWithFade,
         // [follow] 播放条进来的详情跟随当前播放曲目；点条目进来的保持固定曲。
         // [flight] onTrack 携带点击瞬间捕获的入场起点（条子/封面/标题/艺术家
         // 的全局矩形），播放条入口用它做展开式入场；null 回退普通打开。

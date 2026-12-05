@@ -24,6 +24,7 @@ class LiteSongPage extends StatelessWidget {
     this.followPlaying = false,
     this.flightKeys,
     this.onOpenQueue,
+    this.onTogglePlay,
   });
 
   final BasicController controller;
@@ -43,6 +44,7 @@ class LiteSongPage extends StatelessWidget {
 
   /// 播放详情底部的「播放队列」入口。
   final VoidCallback? onOpenQueue;
+  final VoidCallback? onTogglePlay;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -83,6 +85,7 @@ class LiteSongPage extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
+                      SizedBox(height: (MediaQuery.sizeOf(context).height) * .025),
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
@@ -125,15 +128,15 @@ class LiteSongPage extends StatelessWidget {
                           ),
                           const SizedBox(width: 16),
                           // 参考图右上角扩散波标志的占位：纯白圆点，不接手势。
-                          Container(
-                            key: const ValueKey<String>('lite-detail-orb'),
-                            width: 36,
-                            height: 36,
-                            decoration: const BoxDecoration(
-                              color: Colors.white,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
+                          // Container(
+                          //   key: const ValueKey<String>('lite-detail-orb'),
+                          //   width: 36,
+                          //   height: 36,
+                          //   decoration: const BoxDecoration(
+                          //     color: Colors.white,
+                          //     shape: BoxShape.circle,
+                          //   ),
+                          // ),
                         ],
                       ),
                       SizedBox(
@@ -163,6 +166,9 @@ class LiteSongPage extends StatelessWidget {
                           28.0,
                         ),
                       ),
+                      // [center] 歌词块在封面与进度条之间的剩余空间里垂直居中：
+                      // 上下两个 Spacer 平分空隙，固定小间距只作最小呼吸位。
+                      const Spacer(),
                       _LyricSummary(
                         controller: controller,
                         state: state,
@@ -188,7 +194,7 @@ class LiteSongPage extends StatelessWidget {
                               primary: true,
                               onTap: state.buffering
                                   ? null
-                                  : controller.togglePlay,
+                                  : onTogglePlay ?? controller.togglePlay,
                             ),
                             const SizedBox(width: 24),
                             _RoundAction(
@@ -281,6 +287,7 @@ class _LyricSummary extends StatelessWidget {
       return Text(
         state.lyricMessage.isEmpty ? '暂无歌词' : state.lyricMessage,
         key: const ValueKey<String>('lite-lyric-message'),
+        textAlign: TextAlign.center,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(color: palette.muted, fontSize: 13),
@@ -303,11 +310,12 @@ class _LyricSummary extends StatelessWidget {
             ? current.translation
             : (next?.text ?? '');
         return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: <Widget>[
             Text(
               current.text,
               key: const ValueKey<String>('lite-lyric-primary'),
+              textAlign: TextAlign.center,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -322,6 +330,7 @@ class _LyricSummary extends StatelessWidget {
               Text(
                 translation,
                 key: const ValueKey<String>('lite-lyric-secondary'),
+                textAlign: TextAlign.center,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(

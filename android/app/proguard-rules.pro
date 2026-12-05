@@ -3,3 +3,8 @@
 # Qt6Android.jar 自身不带 consumer rules，release 的 R8 一旦重命名或裁剪这些成员，
 # GetMethodID / GetStaticMethodID 就会落空，嵌入场景无法创建。
 -keep class org.qtproject.qt.android.** { *; }
+
+# Flick's Rust library exports JNI symbols using this exact class name and
+# method names. Renaming or stripping these methods breaks direct USB.
+-keep class com.mossapps.flick.MainActivity { *; }
+-keep class com.mossapps.flick.FlickEngine { *; }

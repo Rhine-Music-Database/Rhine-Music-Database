@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Bundle
 import android.os.Handler
@@ -298,6 +300,23 @@ class BasicAudioChannel private constructor(
         }
 
         /**
+         * Lite 的高级音频页只在行动模式调用这两个入口；FullMode 不调用，所以默认链路
+         * 仍然是 USAGE_MEDIA + CONTENT_TYPE_MUSIC，没有低延迟 flag 或 USB 首选设备。
+         */
+        fun currentAudioSessionId(): Int? = authority?.audioSessionId()
+
+        fun configureLiteOutput(
+            context: Context?,
+            engine: String,
+            deviceId: String?,
+        ): Map<String, Any?> = authority?.configureLiteOutput(context, engine, deviceId)
+            ?: mapOf(
+                "engine" to engine,
+                "active" to false,
+                "error" to "播放器尚未初始化",
+            )
+
+        /**
          * 宿主 Activity 销毁时断开：`current` 握 messenger（→ FlutterEngine → 平台视图 →
          * 旧 Activity）和 `contextProvider`（闭包捕获 Activity），而 `registerLifecycle()`
          * 注册在 Application（进程级单例）上的匿名回调又反向握着本对象——不在这里显式断，
@@ -368,6 +387,12 @@ private class PlaybackAuthority {
     private var error = ""
     private var positionMs = 0L
     private var durationMs = 0L
+    private var sourceUrl: String? = null
+
+    /** Lite 的引擎配置。默认值与 FullMode 的原链路完全一致。 */
+    private var outputEngine = "androidManaged"
+    private var preferredUsbDeviceId: String? = null
+    private var outputContext: Context? = null
 
     /** 应用内音量（0..1）。MediaPlayer 重建后要重新贴上去，所以留一份真值。 */
     private var volume = 1.0
@@ -464,7 +489,110 @@ private class PlaybackAuthority {
             "durationMs" to durationMs,
             "generation" to generation,
             "error" to error,
+            "audioSessionId" to audioSessionId(),
+            "engine" to outputEngine,
+            "volume" to volume,
         )
+    }
+
+    fun audioSessionId(): Int? = try {
+        player?.audioSessionId
+    } catch (_: IllegalStateException) {
+        null
+    }
+
+    /**
+     * 切换系统托管、低延迟或 USB 优先路由。已有音源时重建 MediaPlayer 并回到原位置，
+     * 新属性才会真正进入下一次输出；没有设备或首选路由失败时不谎报成功。
+     */
+    fun configureLiteOutput(
+        context: Context?,
+        engine: String,
+        deviceId: String?,
+    ): Map<String, Any?> {
+        outputContext = context?.applicationContext
+        val normalizedEngine = when (engine) {
+            "lowLatency", "usbDac" -> engine
+            else -> "androidManaged"
+        }
+        val manager = context?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val wantsUsb = normalizedEngine == "usbDac"
+        val usbDevice = if (wantsUsb) resolveUsbDevice(manager, deviceId) else null
+        if (wantsUsb && usbDevice == null) {
+            return mapOf(
+                "engine" to normalizedEngine,
+                "deviceId" to (deviceId ?: ""),
+                "active" to false,
+                "error" to if (manager == null) "音频服务不可用" else "未找到 USB 音频输出",
+            )
+        }
+
+        val sameProfile =
+            outputEngine == normalizedEngine &&
+                preferredUsbDeviceId == usbDevice?.id?.toString()
+        outputEngine = normalizedEngine
+        preferredUsbDeviceId = usbDevice?.id?.toString()
+        if (!sameProfile && hasSource && sourceUrl != null) {
+            recreatePlayerForOutput()
+        } else {
+            applyPreferredDevice(usbDevice)
+        }
+        val preferred = player?.preferredDevice
+        val preferredOk = !wantsUsb || preferred?.id == usbDevice?.id
+        return mapOf(
+            "engine" to outputEngine,
+            "deviceId" to (preferredUsbDeviceId ?: ""),
+            "active" to preferredOk,
+            "sessionId" to audioSessionId(),
+            "lowLatency" to (outputEngine == "lowLatency"),
+            "error" to if (preferredOk) "" else "USB 首选路由未生效",
+        )
+    }
+
+    private fun resolveUsbDevice(manager: AudioManager?, deviceId: String?): AudioDeviceInfo? {
+        if (manager == null) return null
+        val outputs = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        val usbOutputs = outputs.filter {
+            it.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+        }
+        if (deviceId.isNullOrBlank()) return usbOutputs.firstOrNull()
+        return usbOutputs.firstOrNull { it.id.toString() == deviceId }
+    }
+
+    private fun outputAudioAttributes(): AudioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+        .apply {
+            if (outputEngine == "lowLatency") {
+                setFlags(AudioAttributes.FLAG_LOW_LATENCY)
+            }
+        }
+        .build()
+
+    private fun applyPreferredDevice(device: AudioDeviceInfo?) {
+        val mp = player ?: return
+        try {
+            mp.setPreferredDevice(device)
+        } catch (failure: IllegalArgumentException) {
+            Log.w(TAG, "MediaPlayer.setPreferredDevice rejected", failure)
+        } catch (failure: IllegalStateException) {
+            Log.w(TAG, "MediaPlayer.setPreferredDevice rejected", failure)
+        }
+    }
+
+    private fun recreatePlayerForOutput() {
+        val url = sourceUrl ?: return
+        val resumeAt = positionMs
+        val resumePlaying = playing || playWhenPrepared
+        releasePlayer()
+        completed = false
+        error = ""
+        buffering = true
+        pendingSeekMs = resumeAt.takeIf { it > 0L }
+        playWhenPrepared = resumePlaying
+        openPlayer(url)
+        emit()
     }
 
     fun prepare(url: String, requestedGeneration: Int): Map<String, Any?> {
@@ -502,10 +630,17 @@ private class PlaybackAuthority {
         buffering = true
         playWhenPrepared = false
         pendingSeekMs = null
+        sourceUrl = url
+        openPlayer(url)
+        emit()
+        return snapshot()
+    }
+
+    private fun openPlayer(url: String) {
         val token = epoch
         val created = MediaPlayer()
         player = created
-        created.setAudioAttributes(AUDIO_ATTRIBUTES)
+        created.setAudioAttributes(outputAudioAttributes())
         // 应用内音量是会话级真值：换曲重建实例后必须重新贴上去，否则滑到 0 再换歌会突然变响。
         created.setVolume(volume.toFloat(), volume.toFloat())
         created.setOnPreparedListener { mp -> onPrepared(token, mp) }
@@ -515,14 +650,19 @@ private class PlaybackAuthority {
         created.setOnSeekCompleteListener { onSeekComplete(token) }
         try {
             created.setDataSource(url)
+            val manager = outputContext?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val device = if (outputEngine == "usbDac") {
+                resolveUsbDevice(manager, preferredUsbDeviceId)
+            } else {
+                null
+            }
+            applyPreferredDevice(device)
             created.prepareAsync()
         } catch (failure: Exception) {
             // setDataSource 的 IOException / prepareAsync 的 IllegalStateException /
             // SecurityException 都落这里：不给 Dart 报「正在加载」，直接是失败态。
             fail(token, "音频地址不可用：" + (failure.message ?: failure.javaClass.simpleName))
         }
-        emit()
-        return snapshot()
     }
 
     fun play(requestedGeneration: Int): Map<String, Any?> {
@@ -619,6 +759,7 @@ private class PlaybackAuthority {
         }
         releasePlayer()
         hasSource = false
+        sourceUrl = null
         completed = false
         error = ""
         positionMs = 0L
@@ -634,6 +775,7 @@ private class PlaybackAuthority {
         disposed = true
         releasePlayer()
         hasSource = false
+        sourceUrl = null
         completed = false
         error = ""
         positionMs = 0L
@@ -655,6 +797,7 @@ private class PlaybackAuthority {
         }
         releasePlayer()
         hasSource = false
+        sourceUrl = null
         prepared = false
         playing = false
         buffering = false
