@@ -560,6 +560,9 @@ class _LiteAppState extends State<LiteApp> {
               // [dismiss] 下拉退场过阈值：交给 back()（置 flightClosing 并
               // 递增关闭纪元），flight 从拖到的进度接着倒放。
               onDismiss: _navigation.back,
+              // [stale] 退场时拿实时曲目判断有没有切歌：切了就不出共享元素
+              // 副本，避免旧封面在返回瞬间闪现（见 LiteFlightLiveSong）。
+              liveSong: () => _controller.state.playingTrack ?? flight.song,
               child: page,
             ),
     );
