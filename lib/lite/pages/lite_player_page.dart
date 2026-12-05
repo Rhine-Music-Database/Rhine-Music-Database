@@ -777,56 +777,105 @@ class _LyricPaneState extends State<_LyricPane> {
       curve: Curves.easeOutCubic,
       builder: (BuildContext context, double t, Widget? child) =>
           Opacity(opacity: t, child: child),
-      child: NotificationListener<ScrollNotification>(
-        onNotification: _onScrollNotification,
-        child: ListView.builder(
-          controller: _scroll,
-          physics: const AlwaysScrollableScrollPhysics(
-            parent: LiteScrollPhysics(),
-          ),
-          itemExtent: _kLineExtent,
-          itemCount: lines.length,
-          itemBuilder: (BuildContext context, int index) {
-            final BasicLyricLine line = lines[index];
-            final bool active = index == _focusIndex;
-            return GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: () => _openLine(index),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: <Widget>[
-                  Text(
-                    line.text,
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: active ? palette.ink : palette.muted,
-                      fontSize: active ? 18 : 15,
-                      fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                      height: 1.25,
-                    ),
-                  ),
-                  if (line.translation.trim().isNotEmpty) ...<Widget>[
-                    const SizedBox(height: 3),
-                    Text(
-                      line.translation,
-                      textAlign: TextAlign.center,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      // 焦点行的翻译与原文同强调（ink）：非焦点行保持弱化。
-                      style: TextStyle(
-                        color: active ? palette.ink : palette.muted,
-                        fontSize: 12,
-                        height: 1.2,
-                      ),
-                    ),
-                  ],
-                ],
+      child: Stack(
+        children: <Widget>[
+          NotificationListener<ScrollNotification>(
+            onNotification: _onScrollNotification,
+            child: ListView.builder(
+              controller: _scroll,
+              physics: const AlwaysScrollableScrollPhysics(
+                parent: LiteScrollPhysics(),
               ),
-            );
-          },
-        ),
+              itemExtent: _kLineExtent,
+              itemCount: lines.length,
+              itemBuilder: (BuildContext context, int index) {
+                final BasicLyricLine line = lines[index];
+                final bool active = index == _focusIndex;
+                return GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => _openLine(index),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: <Widget>[
+                      Text(
+                        line.text,
+                        textAlign: TextAlign.center,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: active ? palette.ink : palette.muted,
+                          fontSize: active ? 18 : 15,
+                          fontWeight: active
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                          height: 1.25,
+                        ),
+                      ),
+                      if (line.translation.trim().isNotEmpty) ...<Widget>[
+                        const SizedBox(height: 3),
+                        Text(
+                          line.translation,
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          // 焦点行的翻译与原文同强调（ink）：非焦点行保持弱化。
+                          style: TextStyle(
+                            color: active ? palette.ink : palette.muted,
+                            fontSize: 12,
+                            height: 1.2,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+          // [lyrics] 顶/底渐隐遮罩：颜色与顶栏、底部控件背景一致（页面
+          // 底色 paper），歌词行在滚动边界被切割时有柔和过渡；不拦截点击，
+          // 点行手势照常穿透到列表。
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: <Color>[
+                      palette.paper,
+                      palette.paper.withValues(alpha: 0),
+                    ],
+                  ),
+                ),
+                child: const SizedBox(height: 64, width: double.infinity),
+              ),
+            ),
+          ),
+          Positioned(
+            bottom: 0,
+            left: 0,
+            right: 0,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.bottomCenter,
+                    end: Alignment.topCenter,
+                    colors: <Color>[
+                      palette.paper,
+                      palette.paper.withValues(alpha: 0),
+                    ],
+                  ),
+                ),
+                child: const SizedBox(height: 64, width: double.infinity),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
