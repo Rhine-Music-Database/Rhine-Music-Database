@@ -667,9 +667,10 @@ class _LyricPane extends StatefulWidget {
 class _LyricPaneState extends State<_LyricPane> {
   /// 行高（含上下呼吸位）：与 ListView.itemExtent 锁同，行框稳定。有翻译
   /// 的曲目行高含翻译行；无翻译的曲目收紧行高，不给翻译行留高度。
-  static const double _kLineExtent = 72;
+  /// 展开态行间距减半：72/56 的呼吸位压缩到 56/40（内容高不变）。
+  static const double _kLineExtent = 56;
 
-  static const double _kLineExtentPlain = 56;
+  static const double _kLineExtentPlain = 40;
 
   /// 用户滚动后的保持窗口：期间不跟随活动行，超时回中当前行。
   static const Duration _idleReturn = Duration(seconds: 6);

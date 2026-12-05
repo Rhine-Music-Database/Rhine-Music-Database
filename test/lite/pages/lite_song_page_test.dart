@@ -577,8 +577,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     final double viewport = scroll.position.viewportDimension;
-    // 用例歌词无翻译 → 行高取紧凑值 56（不给翻译行留高度）。
-    final double expected = (3 * 56 - (viewport - 56) / 2).clamp(
+    // 用例歌词无翻译 → 行高取紧凑值 40（不给翻译行留高度，间距减半）。
+    final double expected = (3 * 40 - (viewport - 40) / 2).clamp(
       0.0,
       scroll.position.maxScrollExtent,
     );
