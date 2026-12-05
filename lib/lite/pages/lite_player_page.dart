@@ -894,7 +894,8 @@ class _LyricPaneState extends State<_LyricPane> {
                 final BasicLyricLine line = lines[lineIndex];
                 final bool active = lineIndex == _focusIndex;
                 return GestureDetector(
-                  behavior: HitTestBehavior.opaque,
+                  // deferToChild：只在文字渲染范围内命中，行内空白不触发跳转。
+                  behavior: HitTestBehavior.deferToChild,
                   onTap: () => _openLine(lineIndex),
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
