@@ -48,8 +48,8 @@ class _LiteUac2PageState extends State<LiteUac2Page> {
     final String message = widget.link.uac2Status.error.isNotEmpty
         ? widget.link.uac2Status.error
         : widget.link.uac2Status.active
-        ? '已切换到 ${device.productName.isEmpty ? device.name : device.productName}'
-        : 'USB 路由未生效';
+        ? '已指定为 ${device.productName.isEmpty ? device.name : device.productName}'
+        : 'DAC 音频链路可能未生效？请留意音频输出';
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
   }
@@ -82,26 +82,26 @@ class _LiteUac2PageState extends State<LiteUac2Page> {
                     onPressed: _refreshing ? null : () => unawaited(_refresh()),
                   ),
                 ),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
-                    child: LiteChoiceBox(
-                      label: '返回',
-                      selected: false,
-                      onTap: () => Navigator.of(context).maybePop(),
-                    ),
-                  ),
-                ),
+                // Align(
+                //   alignment: Alignment.centerLeft,
+                //   child: Padding(
+                //     padding: const EdgeInsets.symmetric(horizontal: 20),
+                //     child: LiteChoiceBox(
+                //       label: '返回',
+                //       selected: false,
+                //       onTap: () => Navigator.of(context).maybePop(),
+                //     ),
+                //   ),
+                // ),
                 const SizedBox(height: 10),
-                LiteAudioGuide(
-                  title: 'Flick UAC2 直接接管 USB 音频接口',
-                  body:
-                      '刷新会枚举 USB Audio Class 设备；连接时申请权限并声明 AudioControl 与 AudioStreaming 接口。'
-                      '启用 USB 直传后，Flick Rust 引擎通过等时端点写入 DAC，不再经过 Android 混音器。',
-                  status: widget.link.uac2Status.stateLabel,
-                  accent: widget.link.uac2Status.active,
-                ),
+                // LiteAudioGuide(
+                //   title: 'Flick UAC2 直接接管 USB 音频接口',
+                //   body:
+                //       '刷新会枚举 USB Audio Class 设备；连接时申请权限并声明 AudioControl 与 AudioStreaming 接口。'
+                //       '启用 USB 直传后，Flick Rust 引擎通过等时端点写入 DAC，不再经过 Android 混音器。',
+                //   status: widget.link.uac2Status.stateLabel,
+                //   accent: widget.link.uac2Status.active,
+                // ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
                   child: LiteSegmentedTabs(
@@ -298,7 +298,7 @@ class _DevicesTab extends StatelessWidget {
             child: Align(
               alignment: Alignment.centerLeft,
               child: LiteTerminalButton(
-                label: '清除 USB 路由',
+                label: '清除信息缓存',
                 onPressed: () => unawaited(link.routeUac2('')),
               ),
             ),
@@ -350,9 +350,7 @@ class _Uac2VolumeCardState extends State<_Uac2VolumeCard> {
           LiteAudioSliderRow(
             key: const ValueKey<String>('lite-uac2-volume'),
             title: '设备音量',
-            description: hardware
-                ? '直接写 DAC 的 UAC2 Feature Unit，并使用代次校验避免旧设备回写。'
-                : 'DAC 没有暴露硬件音量，改由 Android 系统媒体音量控制。',
+            description: hardware ? '尝试控制硬件音量' : '可能不支持控制 DAC 硬件音量',
             valueLabel: '${(_volume * 100).round()}%',
             value: _volume,
             min: 0,
@@ -365,10 +363,7 @@ class _Uac2VolumeCardState extends State<_Uac2VolumeCard> {
             onChangeEnd: (double value) {
               _dragging = false;
               unawaited(
-                widget.link.setUac2Volume(
-                  value,
-                  hardwareOnly: hardware,
-                ),
+                widget.link.setUac2Volume(value, hardwareOnly: hardware),
               );
             },
           ),
@@ -376,15 +371,12 @@ class _Uac2VolumeCardState extends State<_Uac2VolumeCard> {
             key: const ValueKey<String>('lite-uac2-muted'),
             title: '静音',
             subtitle: hardware ? 'HARDWARE MUTE' : 'SYSTEM MUTE',
-            description: '使用当前音量权威静音，不会额外改写另一条音量链。',
+            // description: '使用当前音量权威静音，不会额外改写另一条音量链。',
             value: muted,
             enabled: !_sendingMute,
             onChanged: (bool value) => unawaited(() async {
               setState(() => _sendingMute = true);
-              await widget.link.setUac2Muted(
-                value,
-                hardwareOnly: hardware,
-              );
+              await widget.link.setUac2Muted(value, hardwareOnly: hardware);
               if (mounted) setState(() => _sendingMute = false);
             }()),
           ),
@@ -489,7 +481,7 @@ class _DeviceRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: <Widget>[
                 Text(
-                  active ? '输出中' : '选择',
+                  active ? '指定输出' : '未指定',
                   style: TextStyle(
                     color: active ? LitePalette.amber : palette.muted,
                     fontSize: 9,
@@ -626,13 +618,13 @@ class _FormatTab extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        LiteAudioGuide(
-          title: '格式策略决定“请求什么”，设备能力决定“能提供什么”',
-          body:
-              'UAC2 直传会按策略选择设备支持的采样率、位深、声道和 DSD 载体；'
-              '设备不接受请求时会停止切换并显示真实错误，不会用系统混音器结果冒充协商成功。',
-          status: enabled ? '格式控制开启' : '格式控制关闭',
-        ),
+        // LiteAudioGuide(
+        //   title: '格式策略决定“请求什么”，设备能力决定“能提供什么”',
+        //   body:
+        //       'UAC2 直传会按策略选择设备支持的采样率、位深、声道和 DSD 载体；'
+        //       '设备不接受请求时会停止切换并显示真实错误，不会用系统混音器结果冒充协商成功。',
+        //   status: enabled ? '格式控制开启' : '格式控制关闭',
+        // ),
         const LiteAudioSectionHeading(
           index: 'AF',
           title: '音频格式',
@@ -647,7 +639,7 @@ class _FormatTab extends StatelessWidget {
                   key: const ValueKey<String>('lite-uac2-format-enabled'),
                   title: '启用格式控制',
                   subtitle: 'AUDIO FORMAT',
-                  description: '关闭后保留策略和自定义格式，但播放端不主动请求格式切换。',
+                  // description: '关闭后保留策略和自定义格式，但播放端不主动请求格式切换。',
                   value: enabled,
                   onChanged: (bool value) => unawaited(
                     link.updateUac2(
@@ -717,7 +709,7 @@ class _FormatTab extends StatelessWidget {
           child: LiteSurfaceCard(
             child: active == null || active.formats.isEmpty
                 ? Text(
-                    '没有已连接的 USB 设备，或系统未报告格式能力。',
+                    '没有已连接的 USB 设备或未识别到格式能力',
                     style: TextStyle(
                       color: LitePalette.of(context).muted,
                       fontSize: 10,
@@ -740,13 +732,13 @@ class _FormatTab extends StatelessWidget {
                   ),
           ),
         ),
-        LiteAudioGuide(
-          title: '比特完美开关为什么可能不可用',
-          body:
-              'Bit-perfect 需要 UAC2 接口已声明并通过 Rust 直传生效；此时软件 DSP 会自动旁路。'
-              '普通系统托管输出会经过 Android 混音器，因此界面不会把“已配置”显示成“已逐位输出”。',
-          status: settings.bitPerfect ? '策略已保存' : '未请求',
-        ),
+        // LiteAudioGuide(
+        //   title: '比特完美开关为什么可能不可用',
+        //   body:
+        //       'Bit-perfect 需要 UAC2 接口已声明并通过 Rust 直传生效；此时软件 DSP 会自动旁路。'
+        //       '普通系统托管输出会经过 Android 混音器，因此界面不会把“已配置”显示成“已逐位输出”。',
+        //   status: settings.bitPerfect ? '策略已保存' : '未请求',
+        // ),
       ],
     );
   }
@@ -788,14 +780,14 @@ class _ExperimentalTab extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        LiteAudioGuide(
-          title: 'DSD 与参考调音会直接修改 Flick 引擎',
-          body:
-              'DSD 模式、字节顺序、线序和子槽会同步到 Rust 输出层；432 Hz 会把播放速度压到 432/440。'
-              '高风险组合只应针对已确认兼容的 DAC 使用。',
-          status: master ? '实验区已启用' : '实验区关闭',
-          accent: master,
-        ),
+        // LiteAudioGuide(
+        //   title: 'DSD 与参考调音会直接修改 Flick 引擎',
+        //   body:
+        //       'DSD 模式、字节顺序、线序和子槽会同步到 Rust 输出层；432 Hz 会把播放速度压到 432/440。'
+        //       '高风险组合只应针对已确认兼容的 DAC 使用。',
+        //   status: master ? '实验区已启用' : '实验区关闭',
+        //   accent: master,
+        // ),
         const LiteAudioSectionHeading(
           index: 'EX',
           title: '实验性',
@@ -889,13 +881,13 @@ class _AdvancedTab extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        LiteAudioGuide(
-          title: '高级选项影响路由稳定性、恢复和诊断',
-          body:
-              'Bit-perfect 会请求独占锁并旁路软件 DSP；自动恢复、退出释放和开发者诊断直接影响 UAC2 生命周期。'
-              '传输缓冲由 USB 描述符、端点和 Rust 等时调度器决定，不使用系统播放器的缓冲设置冒充。',
-          status: settings.developerDiagnostics ? '诊断开启' : '标准模式',
-        ),
+        // LiteAudioGuide(
+        //   title: '高级选项影响路由稳定性、恢复和诊断',
+        //   body:
+        //       'Bit-perfect 会请求独占锁并旁路软件 DSP；自动恢复、退出释放和开发者诊断直接影响 UAC2 生命周期。'
+        //       '传输缓冲由 USB 描述符、端点和 Rust 等时调度器决定，不使用系统播放器的缓冲设置冒充。',
+        //   status: settings.developerDiagnostics ? '诊断开启' : '标准模式',
+        // ),
         const LiteAudioSectionHeading(
           index: 'BP',
           title: 'USB 输出策略',
@@ -945,7 +937,7 @@ class _AdvancedTab extends StatelessWidget {
                   key: const ValueKey<String>('lite-uac2-auto-engage'),
                   title: '自动启用 USB DAC',
                   subtitle: 'AUTO ENGAGE',
-                  description: '检测到 USB DAC 时允许自动切换首选路由。',
+                  description: '检测到 USB DAC 时自动切换音频链路',
                   value: settings.autoEngageUsbDac,
                   onChanged: (bool value) => unawaited(
                     link.updateUac2(settings.copyWith(autoEngageUsbDac: value)),
@@ -955,7 +947,7 @@ class _AdvancedTab extends StatelessWidget {
                   key: const ValueKey<String>('lite-uac2-auto-reconnect'),
                   title: '自动恢复',
                   subtitle: 'AUTO RECONNECT',
-                  description: '同一 DAC 重新枚举后恢复直传；素材或格式不兼容时保留错误。',
+                  description: '同一 DAC 重新枚举后自动恢复',
                   value: settings.autoReconnect,
                   onChanged: (bool value) => unawaited(
                     link.updateUac2(settings.copyWith(autoReconnect: value)),
@@ -965,7 +957,7 @@ class _AdvancedTab extends StatelessWidget {
                   key: const ValueKey<String>('lite-uac2-stop-on-quit'),
                   title: '退出时停止 USB',
                   subtitle: 'STOP ON QUIT',
-                  description: '宿主销毁时释放 USB 路由并停止媒体输出。',
+                  description: '释放 USB 路由并停止媒体输出',
                   value: settings.killUsbOnQuit,
                   onChanged: (bool value) => unawaited(
                     link.updateUac2(settings.copyWith(killUsbOnQuit: value)),
@@ -975,7 +967,7 @@ class _AdvancedTab extends StatelessWidget {
                   key: const ValueKey<String>('lite-uac2-developer'),
                   title: '开发者诊断',
                   subtitle: 'DEVELOPER MODE',
-                  description: '显示原生路由、格式协商与失败原因。',
+                  // description: '显示原生路由、格式协商与失败原因。',
                   value: settings.developerDiagnostics,
                   onChanged: (bool value) => unawaited(
                     link.updateUac2(
@@ -992,131 +984,126 @@ class _AdvancedTab extends StatelessWidget {
           title: 'DSD 线序与子槽',
           caption: 'NATIVE DSD ONLY',
         ),
-        if (!deep)
-          const LiteAudioStatusLine(text: 'DSD 字节顺序、线序、分组和子槽只在开启实验区或开发者诊断后显示。')
-        else
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: LiteSurfaceCard(
-              child: Column(
-                children: <Widget>[
-                  _NavigationRow(
-                    title: '字节顺序',
-                    value: switch (settings.dsdByteOrder) {
-                      LiteDsdByteOrder.auto => '自动',
-                      LiteDsdByteOrder.littleEndian => '小端',
-                      LiteDsdByteOrder.bigEndian => '大端',
-                    },
-                    enabled: deep,
-                    onTap: () => unawaited(
-                      _choose<LiteDsdByteOrder>(
-                        context,
-                        title: 'DSD 字节顺序',
-                        current: settings.dsdByteOrder,
-                        options: const <(LiteDsdByteOrder, String, String)>[
-                          (LiteDsdByteOrder.auto, '自动', '按设备 quirk 表选择。'),
-                          (
-                            LiteDsdByteOrder.littleEndian,
-                            '小端',
-                            'LSB-first 线序。',
-                          ),
-                          (LiteDsdByteOrder.bigEndian, '大端', 'MSB-first 线序。'),
-                        ],
-                        apply: (value) =>
-                            settings.copyWith(dsdByteOrder: value),
-                      ),
+        // if (!deep)
+        // const LiteAudioStatusLine(text: 'DSD 字节顺序、线序、分组和子槽只在开启实验区或开发者诊断后显示。')
+        // else
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: LiteSurfaceCard(
+            child: Column(
+              children: <Widget>[
+                _NavigationRow(
+                  title: '字节顺序',
+                  value: switch (settings.dsdByteOrder) {
+                    LiteDsdByteOrder.auto => '自动',
+                    LiteDsdByteOrder.littleEndian => '小端',
+                    LiteDsdByteOrder.bigEndian => '大端',
+                  },
+                  enabled: deep,
+                  onTap: () => unawaited(
+                    _choose<LiteDsdByteOrder>(
+                      context,
+                      title: 'DSD 字节顺序',
+                      current: settings.dsdByteOrder,
+                      options: const <(LiteDsdByteOrder, String, String)>[
+                        (LiteDsdByteOrder.auto, '自动', '按设备 quirk 表选择。'),
+                        (LiteDsdByteOrder.littleEndian, '小端', 'LSB-first 线序。'),
+                        (LiteDsdByteOrder.bigEndian, '大端', 'MSB-first 线序。'),
+                      ],
+                      apply: (value) => settings.copyWith(dsdByteOrder: value),
                     ),
                   ),
-                  _NavigationRow(
-                    title: 'USB 线序变体',
-                    value: switch (settings.dsdWireVariant) {
-                      LiteDsdWireVariant.auto => '自动',
-                      LiteDsdWireVariant.beMsb => 'BE MSB',
-                      LiteDsdWireVariant.leMsb => 'LE MSB',
-                      LiteDsdWireVariant.beLsb => 'BE LSB',
-                      LiteDsdWireVariant.leLsb => 'LE LSB',
-                    },
-                    enabled: deep,
-                    onTap: () => unawaited(
-                      _choose<LiteDsdWireVariant>(
-                        context,
-                        title: 'USB 线序变体',
-                        current: settings.dsdWireVariant,
-                        options: const <(LiteDsdWireVariant, String, String)>[
-                          (LiteDsdWireVariant.auto, '自动', '读取 quirk 表。'),
-                          (LiteDsdWireVariant.beMsb, 'BE MSB', '大端、MSB 排列。'),
-                          (LiteDsdWireVariant.leMsb, 'LE MSB', '小端、MSB 排列。'),
-                          (LiteDsdWireVariant.beLsb, 'BE LSB', '大端、LSB 排列。'),
-                          (LiteDsdWireVariant.leLsb, 'LE LSB', '小端、LSB 排列。'),
-                        ],
-                        apply: (value) =>
-                            settings.copyWith(dsdWireVariant: value),
-                      ),
+                ),
+                _NavigationRow(
+                  title: 'USB 线序变体',
+                  value: switch (settings.dsdWireVariant) {
+                    LiteDsdWireVariant.auto => '自动',
+                    LiteDsdWireVariant.beMsb => 'BE MSB',
+                    LiteDsdWireVariant.leMsb => 'LE MSB',
+                    LiteDsdWireVariant.beLsb => 'BE LSB',
+                    LiteDsdWireVariant.leLsb => 'LE LSB',
+                  },
+                  enabled: deep,
+                  onTap: () => unawaited(
+                    _choose<LiteDsdWireVariant>(
+                      context,
+                      title: 'USB 线序变体',
+                      current: settings.dsdWireVariant,
+                      options: const <(LiteDsdWireVariant, String, String)>[
+                        (LiteDsdWireVariant.auto, '自动', '读取 quirk 表。'),
+                        (LiteDsdWireVariant.beMsb, 'BE MSB', '大端、MSB 排列。'),
+                        (LiteDsdWireVariant.leMsb, 'LE MSB', '小端、MSB 排列。'),
+                        (LiteDsdWireVariant.beLsb, 'BE LSB', '大端、LSB 排列。'),
+                        (LiteDsdWireVariant.leLsb, 'LE LSB', '小端、LSB 排列。'),
+                      ],
+                      apply: (value) =>
+                          settings.copyWith(dsdWireVariant: value),
                     ),
                   ),
-                  _NavigationRow(
-                    title: '字节分组',
-                    value: switch (settings.dsdWireGrouping) {
-                      LiteDsdWireGrouping.auto => '自动',
-                      LiteDsdWireGrouping.u32 => 'U32',
-                      LiteDsdWireGrouping.u16 => 'U16',
-                      LiteDsdWireGrouping.u8 => 'U8',
-                    },
-                    enabled: deep,
-                    onTap: () => unawaited(
-                      _choose<LiteDsdWireGrouping>(
-                        context,
-                        title: 'DSD 字节分组',
-                        current: settings.dsdWireGrouping,
-                        options: const <(LiteDsdWireGrouping, String, String)>[
-                          (LiteDsdWireGrouping.auto, '自动', '按设备描述符与 quirk 选择。'),
-                          (LiteDsdWireGrouping.u32, 'U32', '32 位子槽。'),
-                          (LiteDsdWireGrouping.u16, 'U16', '16 位子槽。'),
-                          (LiteDsdWireGrouping.u8, 'U8', '8 位子槽。'),
-                        ],
-                        apply: (value) =>
-                            settings.copyWith(dsdWireGrouping: value),
-                      ),
+                ),
+                _NavigationRow(
+                  title: '字节分组',
+                  value: switch (settings.dsdWireGrouping) {
+                    LiteDsdWireGrouping.auto => '自动',
+                    LiteDsdWireGrouping.u32 => 'U32',
+                    LiteDsdWireGrouping.u16 => 'U16',
+                    LiteDsdWireGrouping.u8 => 'U8',
+                  },
+                  enabled: deep,
+                  onTap: () => unawaited(
+                    _choose<LiteDsdWireGrouping>(
+                      context,
+                      title: 'DSD 字节分组',
+                      current: settings.dsdWireGrouping,
+                      options: const <(LiteDsdWireGrouping, String, String)>[
+                        (LiteDsdWireGrouping.auto, '自动', '按设备描述符与 quirk 选择。'),
+                        (LiteDsdWireGrouping.u32, 'U32', '32 位子槽。'),
+                        (LiteDsdWireGrouping.u16, 'U16', '16 位子槽。'),
+                        (LiteDsdWireGrouping.u8, 'U8', '8 位子槽。'),
+                      ],
+                      apply: (value) =>
+                          settings.copyWith(dsdWireGrouping: value),
                     ),
                   ),
-                  _NavigationRow(
-                    title: '子槽覆盖',
-                    value: settings.dsdSubslotOverride == 0
-                        ? '自动'
-                        : settings.dsdSubslotOverride.toString(),
-                    enabled: deep,
-                    onTap: () => unawaited(
-                      _choose<int>(
-                        context,
-                        title: '原生 DSD 子槽',
-                        current: settings.dsdSubslotOverride,
-                        options: const <(int, String, String)>[
-                          (0, '自动', '不强制覆盖。'),
-                          (1, 'U8', '1 字节子槽。'),
-                          (2, 'U16', '2 字节子槽。'),
-                          (4, 'U32', '4 字节子槽。'),
-                        ],
-                        apply: (value) =>
-                            settings.copyWith(dsdSubslotOverride: value),
-                      ),
+                ),
+                _NavigationRow(
+                  title: '子槽覆盖',
+                  value: settings.dsdSubslotOverride == 0
+                      ? '自动'
+                      : settings.dsdSubslotOverride.toString(),
+                  enabled: deep,
+                  onTap: () => unawaited(
+                    _choose<int>(
+                      context,
+                      title: '原生 DSD 子槽',
+                      current: settings.dsdSubslotOverride,
+                      options: const <(int, String, String)>[
+                        (0, '自动', '不强制覆盖。'),
+                        (1, 'U8', '1 字节子槽。'),
+                        (2, 'U16', '2 字节子槽。'),
+                        (4, 'U32', '4 字节子槽。'),
+                      ],
+                      apply: (value) =>
+                          settings.copyWith(dsdSubslotOverride: value),
                     ),
                   ),
-                  LiteAudioToggleRow(
-                    title: '播放时切换 DSD',
-                    subtitle: 'AUTO SWITCH DSD',
-                    description: '同类音量调整时允许临时切换 PCM 以免静音。',
-                    value: settings.autoSwitchDsdForVolume,
-                    enabled: deep,
-                    onChanged: (bool value) => unawaited(
-                      link.updateUac2(
-                        settings.copyWith(autoSwitchDsdForVolume: value),
-                      ),
+                ),
+                LiteAudioToggleRow(
+                  title: '播放时切换 DSD',
+                  subtitle: 'AUTO SWITCH DSD',
+                  description: '同类音量调整时允许临时切换 PCM',
+                  value: settings.autoSwitchDsdForVolume,
+                  enabled: deep,
+                  onChanged: (bool value) => unawaited(
+                    link.updateUac2(
+                      settings.copyWith(autoSwitchDsdForVolume: value),
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
+        ),
         LiteAudioSectionHeading(
           index: 'DG',
           title: '诊断',

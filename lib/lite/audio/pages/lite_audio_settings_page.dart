@@ -28,11 +28,11 @@ class _LiteAudioSettingsPageState extends State<LiteAudioSettingsPage> {
   String _section = 'engine';
 
   static const List<LiteTabItem> _tabs = <LiteTabItem>[
-    LiteTabItem('引擎', 'engine'),
+    LiteTabItem('Engine', 'engine'),
     LiteTabItem('EQ', 'eq'),
-    LiteTabItem('动态', 'dynamics'),
+    LiteTabItem('Dynamics', 'dynamics'),
     LiteTabItem('FX', 'fx'),
-    LiteTabItem('音量', 'volume'),
+    LiteTabItem('Volume', 'volume'),
   ];
 
   void _select(Object next) {
@@ -65,16 +65,14 @@ class _LiteAudioSettingsPageState extends State<LiteAudioSettingsPage> {
               padding: const EdgeInsets.only(bottom: liteDetailBottomInset),
               children: <Widget>[
                 const LitePageHeading(
-                  title: '高级音频',
+                  title: '声学调音',
                   index: 'AU',
-                  caption: 'AUDIO / 行动模式音频链路',
+                  caption: 'AUDIO / 音频链路',
                 ),
                 LiteAudioGuide(
-                  title: '只作用于行动模式',
-                  body:
-                      '完全模式继续使用默认音频链路。这里的设置立即写入 Lite 专用存储，'
-                      '并在当前音频会话可用时即时应用；拖动中的连续改动会合并提交，避免反复重启效果链。',
-                  status: widget.link.dspStatus.active ? '处理中' : '待命',
+                  title: '只在当前模式生效',
+                  body: '其他模式使用默认音频链路和参数',
+                  status: widget.link.dspStatus.active ? '处理中' : '等待',
                   accent: true,
                 ),
                 Padding(
@@ -110,7 +108,7 @@ class _LiteAudioSettingsPageState extends State<LiteAudioSettingsPage> {
                   ),
                 ),
                 const LiteSectionHeading(
-                  index: 'US',
+                  index: 'DL',
                   title: 'USB 音频 UAC2',
                   caption: 'DEVICE / FORMAT / ADVANCED',
                 ),
@@ -152,21 +150,21 @@ class _EngineSection extends StatelessWidget {
       <(LiteAudioEngine, String, String, String)>[
         (
           LiteAudioEngine.androidManaged,
-          '系统托管',
-          'RUST / OBOE SHARED',
-          'Flick Rust 解码后经 Oboe 交给 Android 音频混音器；兼容性最好，DSP 全链路仍然生效。',
+          '默认',
+          'Default / Auto',
+          'Flick Rust 解码后经 Oboe 交给 Android 音频混音器，兼容性最好',
         ),
         (
           LiteAudioEngine.lowLatency,
           '低延迟',
           'RUST / AAUDIO LOW LATENCY',
-          '强制优先使用 AAudio 的低延迟共享流，降低交互延迟；失败时 Oboe 自动回落到可用后端。',
+          '优先使用 AAudio，失败时自动回退',
         ),
         (
           LiteAudioEngine.usbDac,
-          'USB DAC 直传',
-          'RUST / UAC2 ISOCHRONOUS',
-          '声明 USB 音频控制与播放接口，经 Flick UAC2 等时传输直接写入 DAC；可协商 PCM、DoP 和原生 DSD。',
+          'DAC',
+          'USB DAC / UAC2 ISOCHRONOUS',
+          '授权独占后自动切换',
         ),
       ];
 
@@ -178,12 +176,13 @@ class _EngineSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        LiteAudioGuide(
-          title: '三种引擎都是真实的 Flick 原生输出',
-          body:
-              'Lite 的解码、DSP 和输出由 Flick Rust 引擎持有；系统托管、低延迟和 USB 直传只改变输出策略，不复制队列或播放状态。',
-          status: status.active ? '引擎已配置' : '待配置',
-        ),
+        // LiteAudioGuide(
+        //   title: '三种引擎都是真实的 Flick 原生输出',
+        //   body:
+        //       'Lite 的解码、DSP 和输出由 Flick Rust 引擎持有；系统托管、低延迟和 USB 直传只改变输出策略，不复制队列或播放状态。',
+        //   status: status.active ? '引擎已配置' : '待配置',
+        // ),
+        const SizedBox(height: 20),
         LiteAudioStatusLine(
           text:
               '${_engineName(status.engine)} · ${status.lowLatency ? 'AAudio 低延迟' : '自适应输出'}'
@@ -191,13 +190,17 @@ class _EngineSection extends StatelessWidget {
               '${link.uac2Status.currentFormat == null ? '' : ' · ${link.uac2Status.currentFormat!.label}'}',
         ),
         if (dsp.active || dsp.skipped.isNotEmpty)
-          LiteAudioStatusLine(
-            text:
-                '${dsp.active ? '已应用 ${dsp.applied.join('、')}' : '尚未应用效果'}'
-                '${dsp.skipped.isEmpty ? '' : '；${dsp.skipped.join('；')}'}',
-            warning: dsp.skipped.isNotEmpty,
+          // LiteAudioStatusLine(
+          //   text:
+          //       '${dsp.active ? '已应用 ${dsp.applied.join('、')}' : '尚未应用效果'}'
+          //       '${dsp.skipped.isEmpty ? '' : '；${dsp.skipped.join('；')}'}',
+          //   warning: dsp.skipped.isNotEmpty,
+          // ),
+          const LiteSectionHeading(
+            index: 'EN',
+            title: '播放引擎',
+            caption: 'ENGINE',
           ),
-        const LiteSectionHeading(index: 'EN', title: '播放引擎', caption: 'ENGINE'),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20),
           child: LiteSurfaceCard(
@@ -228,24 +231,30 @@ class _EngineSection extends StatelessWidget {
           ),
         ),
         LiteAudioGuide(
-          title: '什么时候选哪个',
+          title: 'NOTICE',
           body:
-              '日常播放选系统托管；需要更跟手时选低延迟；接入 UAC2 DAC 并验证权限后选 USB 直传。'
-              'USB 直传失败会明确报错，不会悄悄退回系统混音器冒充成功。',
+              '切换曲目后生效'
+              '启用或禁用 DAC 模式后切换曲目前可能没有音频输出',
         ),
-        LiteAudioGuide(
-          title: '信号路径',
-          body:
-              'Flick Rust 解码 → 图形/参数均衡器 → 压缩器 → 空间与时间 FX → 卷积 IR → 末端限制器 → 音量。'
-              'Bit-perfect 或原始流会旁路软件 DSP，避免处理链破坏逐位输出。',
-        ),
+        // LiteAudioGuide(
+        //   title: '什么时候选哪个',
+        //   body:
+        //       '日常播放选系统托管；需要更跟手时选低延迟；接入 UAC2 DAC 并验证权限后选 USB 直传。'
+        //       'USB 直传失败会明确报错，不会悄悄退回系统混音器冒充成功。',
+        // ),
+        // LiteAudioGuide(
+        //   title: '信号路径',
+        //   body:
+        //       'Flick Rust 解码 → 图形/参数均衡器 → 压缩器 → 空间与时间 FX → 卷积 IR → 末端限制器 → 音量。'
+        //       'Bit-perfect 或原始流会旁路软件 DSP，避免处理链破坏逐位输出。',
+        // ),
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
           child: Align(
             alignment: Alignment.centerLeft,
             child: LiteTerminalButton(
               key: const ValueKey<String>('lite-audio-reset'),
-              label: '恢复高级音频默认值',
+              label: '恢复默认值',
               onPressed: () => unawaited(_resetAll(context)),
             ),
           ),
@@ -259,9 +268,7 @@ class _EngineSection extends StatelessWidget {
       context: context,
       builder: (BuildContext dialogContext) => AlertDialog(
         title: const Text('恢复高级音频默认值'),
-        content: const Text(
-          '这会清除 EQ、动态、FX、IR、扩展音量、淡入淡出和 UAC2 策略，并切回系统托管输出。',
-        ),
+        content: const Text('这会清除所有自定义设置'),
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(false),
@@ -323,8 +330,8 @@ class _EngineRow extends StatelessWidget {
               color: selected ? LitePalette.amber : palette.paper,
               child: Text(
                 switch (engine) {
-                  LiteAudioEngine.androidManaged => 'SYS',
-                  LiteAudioEngine.lowLatency => 'LL',
+                  LiteAudioEngine.androidManaged => 'DEA',
+                  LiteAudioEngine.lowLatency => 'AAL',
                   LiteAudioEngine.usbDac => 'USB',
                 },
                 style: TextStyle(
@@ -392,12 +399,12 @@ class _EngineRow extends StatelessWidget {
                 ],
               ),
             ),
-            const SizedBox(width: 10),
-            LiteIcon(
-              selected ? LiteGlyph.chevronDown : LiteGlyph.chevronRight,
-              size: 14,
-              color: palette.muted,
-            ),
+            // const SizedBox(width: 10),
+            // LiteIcon(
+            //   selected ? LiteGlyph.chevronDown : LiteGlyph.chevronRight,
+            //   size: 14,
+            //   color: palette.muted,
+            // ),
           ],
         ),
       ),
@@ -412,7 +419,7 @@ class _EqualizerSection extends StatelessWidget {
   final LiteAudioConfig config;
 
   static const List<(String, List<double>)> _presets = <(String, List<double>)>[
-    ('平坦', <double>[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+    ('平直', <double>[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
     ('低音增强', <double>[6, 5, 4, 2, 0, -1, -2, -2, -2, -2]),
     ('人声', <double>[-2, -2, -1, 1, 3, 4, 3, 1, -1, -2]),
     ('高音增强', <double>[-2, -2, -2, -1, 0, 1, 3, 4, 5, 6]),
@@ -448,10 +455,7 @@ class _EqualizerSection extends StatelessWidget {
     gains[index] = value;
     unawaited(
       link.update(
-        config.copyWith(
-          eq: config.eq.copyWith(autoEq: null),
-          graphicEq: gains,
-        ),
+        config.copyWith(eq: config.eq.copyWith(autoEq: null), graphicEq: gains),
       ),
     );
   }
@@ -459,9 +463,7 @@ class _EqualizerSection extends StatelessWidget {
   void _setTone(LiteToneControl tone) {
     unawaited(
       link.update(
-        config.copyWith(
-          eq: config.eq.copyWith(tone: tone, autoEq: null),
-        ),
+        config.copyWith(eq: config.eq.copyWith(tone: tone, autoEq: null)),
       ),
     );
   }
@@ -478,9 +480,8 @@ class _EqualizerSection extends StatelessWidget {
       ),
     );
     if (applied == null || !context.mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text('已应用 AutoEQ：${applied!.name}')));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('已应用 AutoEQ：${applied!.name}')));
   }
 
   Future<void> _applyAutoEq(LiteAutoEqEntry selected) async {
@@ -498,9 +499,7 @@ class _EqualizerSection extends StatelessWidget {
   }
 
   Future<void> _clearAutoEq() async {
-    await link.update(
-      config.copyWith(eq: config.eq.copyWith(autoEq: null)),
-    );
+    await link.update(config.copyWith(eq: config.eq.copyWith(autoEq: null)));
     await link.flush();
   }
 
@@ -510,13 +509,13 @@ class _EqualizerSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        LiteAudioGuide(
-          title: '前置放大负责余量，图示均衡器负责频响',
-          body:
-              '提升多个频段会叠加峰值。先降前置放大留出余量，再用低/中/高音和 10 段图示均衡器塑形；'
-              '这些频段会变成 Flick Rust 的双二阶滤波器，直接进入原生 DSP 回调。',
-          status: enabled ? '已开启' : '旁路',
-        ),
+        // LiteAudioGuide(
+        //   title: '前置放大负责余量，图示均衡器负责频响',
+        //   body:
+        //       '提升多个频段会叠加峰值。先降前置放大留出余量，再用低/中/高音和 10 段图示均衡器塑形；'
+        //       '这些频段会变成 Flick Rust 的双二阶滤波器，直接进入原生 DSP 回调。',
+        //   status: enabled ? '已开启' : '旁路',
+        // ),
         const LiteSectionHeading(
           index: 'EQ',
           title: '均衡器',
@@ -540,6 +539,7 @@ class _EqualizerSection extends StatelessWidget {
                     ),
                   ),
                 ),
+                const SizedBox(height: 12),
                 Row(
                   children: <Widget>[
                     Expanded(
@@ -607,8 +607,8 @@ class _EqualizerSection extends StatelessWidget {
           ),
         ),
         const LiteAudioSectionHeading(
-          index: 'AE',
-          title: 'AutoEQ 耳机曲线',
+          index: 'AEQ',
+          title: 'AutoEQ',
           caption: 'AUTOEQ / PARAMETRIC',
         ),
         Padding(
@@ -648,9 +648,9 @@ class _EqualizerSection extends StatelessWidget {
                 const SizedBox(height: 8),
                 Text(
                   config.eq.autoEq == null
-                      ? '使用 Flick 上游内置的 AutoEQ 参数结果。选择型号后会写入真实双二阶频段、前置放大，并清除手动图示增益，避免两套曲线叠加。'
+                      ? '在线搜索配置'
                       : '${config.eq.autoEq!.measurementType} · ${config.eq.autoEq!.source} · '
-                          '${config.eq.autoEq!.bands.length} 段 · 前置放大 ${_db(config.eq.autoEq!.preampDb)}',
+                            '${config.eq.autoEq!.bands.length} 段 · 前置放大 ${_db(config.eq.autoEq!.preampDb)}',
                   style: TextStyle(
                     color: LitePalette.of(context).muted,
                     fontSize: 10,
@@ -686,7 +686,7 @@ class _EqualizerSection extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
                       child: Text(
-                        '另有 ${config.eq.autoEq!.bands.length - 8} 段已写入原生 PEQ',
+                        '另有 ${config.eq.autoEq!.bands.length - 8} 段已写入 PEQ',
                         style: TextStyle(
                           color: LitePalette.of(context).muted,
                           fontSize: 9,
@@ -699,8 +699,8 @@ class _EqualizerSection extends StatelessWidget {
           ),
         ),
         const LiteSectionHeading(
-          index: 'TM',
-          title: '低中高音',
+          index: 'BMT',
+          title: '音调控制',
           caption: 'BASS / MID / TREBLE',
         ),
         Padding(
@@ -743,7 +743,7 @@ class _EqualizerSection extends StatelessWidget {
           ),
         ),
         const LiteSectionHeading(
-          index: 'GE',
+          index: 'GEQ',
           title: '图形均衡器',
           caption: '10-BAND / 32 HZ — 16 KHZ',
         ),
@@ -762,11 +762,11 @@ class _EqualizerSection extends StatelessWidget {
                     title: _frequencyLabel(
                       LiteAudioConfig.defaultGraphicFrequenciesHz[index],
                     ),
-                    description: index == 0
-                        ? '超低频：增加量感，也最容易挤占动态余量。'
-                        : index == 9
-                        ? '空气感与齿音区：过高容易刺耳。'
-                        : '',
+                    // description: index == 0
+                    //     ? '超低频：增加量感，也最容易挤占动态余量。'
+                    //     : index == 9
+                    //     ? '空气感与齿音区：过高容易刺耳。'
+                    //     : '',
                     valueLabel: _db(config.graphicEq[index]),
                     value: config.graphicEq[index],
                     min: -20,
@@ -840,19 +840,19 @@ class _DynamicsSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        LiteAudioGuide(
-          title: '先压缩动态，再用限制器守最后一道峰值',
-          body:
-              '压缩器平滑超过阈值的峰值并提高平均响度；限制器只处理接近 0 dBFS 的瞬态。'
-              '两者由 Flick Rust 音频回调实时处理，限制器位于软件链末端；关闭时保留参数但不再处理声音。',
-          status: compressor.enabled || limiter.enabled ? '运行中' : '旁路',
-        ),
+        // LiteAudioGuide(
+        //   title: '先压缩动态，再用限制器守最后一道峰值',
+        //   body:
+        //       '压缩器平滑超过阈值的峰值并提高平均响度；限制器只处理接近 0 dBFS 的瞬态。'
+        //       '两者由 Flick Rust 音频回调实时处理，限制器位于软件链末端；关闭时保留参数但不再处理声音。',
+        //   status: compressor.enabled || limiter.enabled ? '运行中' : '旁路',
+        // ),
         LiteAudioSectionHeading(
           index: 'CO',
           title: '压缩器',
           caption: 'COMPRESSOR',
           action: LiteTerminalButton(
-            label: '重置动态',
+            label: '重置',
             onPressed: () => unawaited(_resetDynamics()),
           ),
         ),
@@ -865,7 +865,7 @@ class _DynamicsSection extends StatelessWidget {
                   key: const ValueKey<String>('lite-compressor-toggle'),
                   title: '启用压缩器',
                   subtitle: 'COMPRESSOR',
-                  description: '降低大音量段，抬升细节；阈值过高时几乎不动作。',
+                  // description: '降低大音量段，抬升细节；阈值过高时几乎不动作。',
                   value: compressor.enabled,
                   onChanged: (bool value) => unawaited(
                     link.update(
@@ -978,7 +978,7 @@ class _DynamicsSection extends StatelessWidget {
                   key: const ValueKey<String>('lite-limiter-toggle'),
                   title: '启用限制器',
                   subtitle: 'OUTPUT CEILING',
-                  description: '限制器应位于效果链末端；防止削波开启时会强制启用。',
+                  // description: '限制器应位于效果链末端；防止削波开启时会强制启用。',
                   value: limiter.enabled || config.antlClip,
                   onChanged: (bool value) => unawaited(
                     link.update(
@@ -1078,8 +1078,8 @@ class _FxSection extends StatelessWidget {
   final LiteAudioConfig config;
 
   Future<void> _editIr(BuildContext context) async {
-    final LiteIrFileSelection? picked =
-        await MethodChannelLiteAudio().pickIrFile();
+    final LiteIrFileSelection? picked = await MethodChannelLiteAudio()
+        .pickIrFile();
     if (picked == null) return;
     await link.update(
       config.copyWith(
@@ -1100,20 +1100,20 @@ class _FxSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        LiteAudioGuide(
-          title: '空间与时间由 Flick 原生 FX 网络处理',
-          body:
-              '延迟、反馈、节拍、阻尼、滤波、湿声和宽度都进入 Flick Rust 音频回调；'
-              '卷积 IR 在引擎线程之外解码与重采样，再无缝换入实时卷积器。',
-          status: fx.enabled ? '已启用' : '旁路',
-          accent: true,
-        ),
+        // LiteAudioGuide(
+        //   title: '空间与时间由 Flick 原生 FX 网络处理',
+        //   body:
+        //       '延迟、反馈、节拍、阻尼、滤波、湿声和宽度都进入 Flick Rust 音频回调；'
+        //       '卷积 IR 在引擎线程之外解码与重采样，再无缝换入实时卷积器。',
+        //   status: fx.enabled ? '已启用' : '旁路',
+        //   accent: true,
+        // ),
         LiteAudioSectionHeading(
           index: 'FX',
-          title: '空间与时间',
+          title: '效果',
           caption: 'SPATIAL & TIME',
           action: LiteTerminalButton(
-            label: '重置 FX',
+            label: '重置',
             onPressed: () => unawaited(() async {
               await link.update(config.copyWith(fx: const LiteFxConfig()));
               await link.flush();
@@ -1127,9 +1127,9 @@ class _FxSection extends StatelessWidget {
               children: <Widget>[
                 LiteAudioToggleRow(
                   key: const ValueKey<String>('lite-fx-toggle'),
-                  title: '启用空间与时间',
+                  title: '启用 FX',
                   subtitle: 'CREATIVE FX',
-                  description: '关闭后保留全部旋钮值，但停用混响与宽度扩展。',
+                  // description: '关闭后保留全部旋钮值，但停用混响与宽度扩展。',
                   value: fx.enabled,
                   onChanged: (bool value) => unawaited(
                     link.update(
@@ -1141,8 +1141,8 @@ class _FxSection extends StatelessWidget {
                   key: const ValueKey<String>('lite-fx-balance'),
                   link: link,
                   config: config,
-                  title: '左右平衡',
-                  description: '负值偏左，正值偏右；0 为居中。',
+                  title: '平衡',
+                  // description: '负值偏左，正值偏右；0 为居中。',
                   valueLabel: _balance(fx.balance),
                   value: fx.balance,
                   min: -1,
@@ -1155,8 +1155,8 @@ class _FxSection extends StatelessWidget {
                   key: const ValueKey<String>('lite-fx-tempo'),
                   link: link,
                   config: config,
-                  title: '节拍倍率',
-                  description: '1.00x 保持原速。',
+                  title: '速度',
+                  // description: '1.00x 保持原速。',
                   valueLabel: '${fx.tempo.toStringAsFixed(2)}x',
                   value: fx.tempo,
                   min: .5,
@@ -1169,8 +1169,8 @@ class _FxSection extends StatelessWidget {
                   key: const ValueKey<String>('lite-fx-damp'),
                   link: link,
                   config: config,
-                  title: '高频阻尼',
-                  description: '越高，混响尾音越暗。',
+                  title: '阻尼',
+                  // description: '越高，混响尾音越暗。',
                   valueLabel: _percent(fx.damp),
                   value: fx.damp,
                   min: 0,
@@ -1183,8 +1183,8 @@ class _FxSection extends StatelessWidget {
                   key: const ValueKey<String>('lite-fx-filter'),
                   link: link,
                   config: config,
-                  title: '滤波频率',
-                  description: '延迟反馈网络的低通截止，直接作用于原生 FX。',
+                  title: '滤波',
+                  // description: '延迟反馈网络的低通截止，直接作用于原生 FX。',
                   valueLabel: _frequencyLabel(fx.filterHz.round()),
                   value: fx.filterHz,
                   min: 200,
@@ -1198,7 +1198,7 @@ class _FxSection extends StatelessWidget {
                   link: link,
                   config: config,
                   title: '延迟',
-                  description: '回声间隔，直接写入原生延迟网络。',
+                  // description: '回声间隔，直接写入原生延迟网络。',
                   valueLabel: '${fx.delayMs.round()} ms',
                   value: fx.delayMs,
                   min: 10,
@@ -1211,8 +1211,8 @@ class _FxSection extends StatelessWidget {
                   key: const ValueKey<String>('lite-fx-size'),
                   link: link,
                   config: config,
-                  title: '空间大小',
-                  description: '映射到混响衰减时间与密度。',
+                  title: '空间',
+                  // description: '映射到混响衰减时间与密度。',
                   valueLabel: _percent(fx.size),
                   value: fx.size,
                   min: 0,
@@ -1225,8 +1225,8 @@ class _FxSection extends StatelessWidget {
                   key: const ValueKey<String>('lite-fx-mix'),
                   link: link,
                   config: config,
-                  title: '湿声混合',
-                  description: '0% 为全干声，100% 为全效果声。',
+                  title: '混合',
+                  // description: '0% 为全干声，100% 为全效果声。',
                   valueLabel: _percent(fx.mix),
                   value: fx.mix,
                   min: 0,
@@ -1240,7 +1240,7 @@ class _FxSection extends StatelessWidget {
                   link: link,
                   config: config,
                   title: '反馈',
-                  description: '反馈越高，回声持续越久；接近上限时更接近自激边缘。',
+                  // description: '反馈越高，回声持续越久；接近上限时更接近自激边缘。',
                   valueLabel: _percent(fx.feedback),
                   value: fx.feedback,
                   min: 0,
@@ -1253,8 +1253,8 @@ class _FxSection extends StatelessWidget {
                   key: const ValueKey<String>('lite-fx-width'),
                   link: link,
                   config: config,
-                  title: '立体声宽度',
-                  description: '小于 100% 收窄，大于 100% 扩展，由原生空间处理器执行。',
+                  title: '宽度',
+                  // description: '小于 100% 收窄，大于 100% 扩展，由原生空间处理器执行。',
                   valueLabel: _width(fx.width),
                   value: fx.width,
                   min: 0,
@@ -1282,7 +1282,7 @@ class _FxSection extends StatelessWidget {
                   key: const ValueKey<String>('lite-convolver-toggle'),
                   title: '启用卷积',
                   subtitle: 'IMPULSE RESPONSE',
-                  description: '从文件选择器载入 WAV / FLAC / AIFF 脉冲响应；解码失败会保留上一份 IR。',
+                  // description: '从文件选择器载入 WAV / FLAC / AIFF 脉冲响应；解码失败会保留上一份 IR。',
                   value: convolver.enabled,
                   onChanged: (bool value) => unawaited(
                     link.update(
@@ -1311,9 +1311,7 @@ class _FxSection extends StatelessWidget {
                           ),
                           const SizedBox(height: 3),
                           Text(
-                            convolver.path.isEmpty
-                                ? '尚未选择卷积文件'
-                                : convolver.path,
+                            convolver.path.isEmpty ? '未选择文件' : convolver.path,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -1354,7 +1352,7 @@ class _FxSection extends StatelessWidget {
                 const SizedBox(height: 12),
                 LiteAudioSliderRow(
                   key: const ValueKey<String>('lite-convolver-mix'),
-                  title: '卷积湿声',
+                  title: '混合',
                   valueLabel: _percent(convolver.mix),
                   value: convolver.mix,
                   min: 0,
@@ -1385,7 +1383,7 @@ class _FxSlider extends StatelessWidget {
     required this.link,
     required this.config,
     required this.title,
-    required this.description,
+    // required this.description,
     required this.valueLabel,
     required this.value,
     required this.min,
@@ -1399,7 +1397,7 @@ class _FxSlider extends StatelessWidget {
   final LiteAudioLink link;
   final LiteAudioConfig config;
   final String title;
-  final String description;
+  // final String description;
   final String valueLabel;
   final double value;
   final double min;
@@ -1411,7 +1409,7 @@ class _FxSlider extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LiteAudioSliderRow(
     title: title,
-    description: description,
+    // description: description,
     valueLabel: valueLabel,
     value: value,
     min: min,
@@ -1437,17 +1435,17 @@ class _VolumeSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        LiteAudioGuide(
-          title: '扩展音量是增益，不是系统音量',
-          body: '扩展音量走 Flick 的源级增益路径，不修改设备系统音量。防削波会强制启用末端限制器，把峰值压在设定上限下方。',
-          status: config.extendedVolume > 1
-              ? '+${(boostMb / 100).toStringAsFixed(2)} dB'
-              : '0 dB',
-          accent: config.extendedVolume > 1 || config.antlClip,
-        ),
+        // LiteAudioGuide(
+        //   title: '扩展音量是增益，不是系统音量',
+        //   body: '扩展音量走 Flick 的源级增益路径，不修改设备系统音量。防削波会强制启用末端限制器，把峰值压在设定上限下方。',
+        //   status: config.extendedVolume > 1
+        //       ? '+${(boostMb / 100).toStringAsFixed(2)} dB'
+        //       : '0 dB',
+        //   accent: config.extendedVolume > 1 || config.antlClip,
+        // ),
         const LiteSectionHeading(
           index: 'VL',
-          title: '扩展音量与安全',
+          title: '扩展',
           caption: 'GAIN / ANTI-CLIP',
         ),
         Padding(
@@ -1457,8 +1455,8 @@ class _VolumeSection extends StatelessWidget {
               children: <Widget>[
                 LiteAudioSliderRow(
                   key: const ValueKey<String>('lite-extended-volume'),
-                  title: '扩展音量',
-                  description: '100% 为原始增益，200% 约为 +6 dB。',
+                  title: '音量增强',
+                  // description: '100% 为原始增益，200% 约为 +6 dB。',
                   valueLabel:
                       '${(config.extendedVolume * 100).round()}% · +${(boostMb / 100).toStringAsFixed(1)} dB',
                   value: config.extendedVolume,
@@ -1474,7 +1472,7 @@ class _VolumeSection extends StatelessWidget {
                   key: const ValueKey<String>('lite-anti-clip'),
                   title: '防止削波',
                   subtitle: 'ANTI-CLIPPING',
-                  description: '强制启用 Flick DSP 末端限制器；限制器参数仍可在动态页调整。',
+                  // description: '强制启用 Flick DSP 末端限制器；限制器参数仍可在动态页调整。',
                   value: config.antlClip,
                   onChanged: (bool value) =>
                       unawaited(link.update(config.copyWith(antlClip: value))),
@@ -1485,7 +1483,7 @@ class _VolumeSection extends StatelessWidget {
         ),
         const LiteSectionHeading(
           index: 'FD',
-          title: '手动暂停淡入淡出',
+          title: '暂停时淡入淡出',
           caption: 'MANUAL PAUSE / RESUME ONLY',
         ),
         Padding(
@@ -1494,7 +1492,7 @@ class _VolumeSection extends StatelessWidget {
             child: LiteAudioSliderRow(
               key: const ValueKey<String>('lite-fade-duration'),
               title: '淡入淡出时长',
-              description: '只响应播放页和播放条上的手动暂停、继续。切歌、首次起播和系统媒体控制不触发；0 ms 等同关闭。',
+              // description: '只响应播放页和播放条上的手动暂停、继续。切歌、首次起播和系统媒体控制不触发；0 ms 等同关闭。',
               valueLabel: '${config.fade.durationMs} ms',
               value: config.fade.durationMs.toDouble(),
               min: 0,
@@ -1511,12 +1509,12 @@ class _VolumeSection extends StatelessWidget {
             ),
           ),
         ),
-        LiteAudioGuide(
-          title: '交叉淡化接口已保留',
-          body:
-              '数据结构保留切歌交叉淡化所需的时长与模式语义，但本轮不会在切歌时执行首尾重叠，'
-              '以免改变现有队列、缓存与无缝播放行为。',
-        ),
+        // LiteAudioGuide(
+        //   title: '交叉淡化接口已保留',
+        //   body:
+        //       '数据结构保留切歌交叉淡化所需的时长与模式语义，但本轮不会在切歌时执行首尾重叠，'
+        //       '以免改变现有队列、缓存与无缝播放行为。',
+        // ),
       ],
     );
   }
@@ -1640,11 +1638,11 @@ class _AutoEqDialogState extends State<_AutoEqDialog> {
       _searchingOnline = false;
       if (entry == null) {
         _onlineFailed = true;
-        _onlineMessage = '没有找到唯一匹配，或网络查询失败';
+        _onlineMessage = '没有找到唯一匹配或网络查询失败';
       } else {
         final LiteAutoEqEntry found = entry;
         _onlineFailed = false;
-        _onlineMessage = '在线找到 ${found.name}';
+        _onlineMessage = '找到 ${found.name}';
         _results = <LiteAutoEqSearchResult>[
           LiteAutoEqSearchResult(found, 999),
           ..._results.where(
@@ -1681,7 +1679,8 @@ class _AutoEqDialogState extends State<_AutoEqDialog> {
                 children: <Widget>[
                   Expanded(
                     child: Text(
-                      'AutoEQ 耳机曲线',
+                      // 'AutoEQ 耳机曲线',
+                      'AutoEQ',
                       style: TextStyle(
                         color: palette.ink,
                         fontSize: 16,
@@ -1697,8 +1696,12 @@ class _AutoEqDialogState extends State<_AutoEqDialog> {
               ),
               const SizedBox(height: 4),
               Text(
-                '使用 Flick 上游内置的 AutoEQ 参数结果，按品牌或型号检索精确匹配。',
-                style: TextStyle(color: palette.muted, fontSize: 9, height: 1.45),
+                '按品牌或型号检索匹配',
+                style: TextStyle(
+                  color: palette.muted,
+                  fontSize: 9,
+                  height: 1.45,
+                ),
               ),
               const SizedBox(height: 12),
               TextField(
@@ -1709,7 +1712,7 @@ class _AutoEqDialogState extends State<_AutoEqDialog> {
                 onChanged: (_) => _search(),
                 decoration: const InputDecoration(
                   labelText: '搜索品牌或型号',
-                  hintText: 'Moondrop Blessing 3 / HD 650',
+                  hintText: '建议使用英文',
                   prefixIcon: Icon(Icons.search),
                 ),
               ),
@@ -1723,10 +1726,7 @@ class _AutoEqDialogState extends State<_AutoEqDialog> {
                     child: Text('全部品牌'),
                   ),
                   for (final String brand in _brands)
-                    DropdownMenuItem<String?>(
-                      value: brand,
-                      child: Text(brand),
-                    ),
+                    DropdownMenuItem<String?>(value: brand, child: Text(brand)),
                 ],
                 onChanged: _loading
                     ? null
