@@ -9,7 +9,6 @@ import '../../basic/basic_art_cache.dart';
 import '../../basic/basic_index_worker.dart';
 import '../../basic/basic_models.dart';
 import '../../basic/basic_player_preferences.dart';
-import '../../basic/platform_playback.dart';
 import '../../basic/siren_controller.dart';
 import '../../data/settings/basic_settings_port.dart';
 import '../../data/storage/preference_store.dart';
@@ -34,6 +33,7 @@ import '../navigation/lite_navigation.dart';
 import '../audio/lite_audio_link.dart';
 import '../audio/lite_audio_ports.dart';
 import '../audio/pages/lite_audio_settings_page.dart';
+import '../audio/flick/lite_flick_audio_port.dart';
 import '../debug/lite_perf.dart';
 import '../pages/lite_account_page.dart';
 import '../pages/lite_discover_page.dart';
@@ -67,7 +67,7 @@ class _LiteAppState extends State<LiteApp> {
   final BasicSettingsPort _port = SharedPreferencesBasicSettingsPort();
   late final PluginManager _plugins = widget.pluginManager ?? PluginManager();
   final PluginBridgeClient _bridge = PluginBridgeClient();
-  late final MethodChannelBasicAudio _audio = MethodChannelBasicAudio();
+  late final LiteFlickAudioPort _audio = LiteFlickAudioPort();
   late final LiteAudioLink _audioLink = LiteAudioLink(
     audio: _audio,
     storage: _port,

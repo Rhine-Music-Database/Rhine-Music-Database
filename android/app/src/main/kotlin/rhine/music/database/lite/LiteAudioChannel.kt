@@ -14,6 +14,7 @@ import android.media.audiofx.EnvironmentalReverb
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.media.audiofx.Virtualizer
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -22,6 +23,7 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import rhine.music.database.basic.BasicAudioChannel
+import java.io.File
 import kotlin.math.absoluteValue
 
 class LiteAudioChannel(
@@ -67,6 +69,10 @@ class LiteAudioChannel(
                     releaseEffects()
                     result.success(null)
                 }
+                "stageAudioUri" -> stageAudioUri(
+                    (call.arguments as? Map<*, *>)?.get("uri") as? String,
+                    result,
+                )
                 "uac2Devices" -> result.success(uac2Devices())
                 "uac2Permission" -> requestUsbPermission(
                     (call.arguments as? Map<*, *>)?.get("deviceId") as? String,
@@ -102,6 +108,37 @@ class LiteAudioChannel(
         cleanupPermissionRequest()
     }
     private fun audioSessionId(): Int? = BasicAudioChannel.currentAudioSessionId()
+
+    private fun stageAudioUri(uri: String?, result: MethodChannel.Result) {
+        val context = contextProvider()
+        val parsed = uri?.let(Uri::parse)
+        if (context == null || parsed == null || parsed.scheme != "content") {
+            result.error("INVALID_ARGUMENT", "content:// audio URI is required", null)
+            return
+        }
+        Thread {
+            val staged = runCatching {
+                val root = File(context.cacheDir, "rust-audio").apply { mkdirs() }
+                val target = File(root, "stage-${parsed.toString().hashCode()}.audio")
+                context.contentResolver.openInputStream(parsed)?.use { input ->
+                    target.outputStream().use(input::copyTo)
+                } ?: error("无法读取 content:// 音频")
+                target.absolutePath
+            }
+            handler.post {
+                staged.fold(
+                    onSuccess = result::success,
+                    onFailure = { error ->
+                        result.error(
+                            "STAGE_FAILED",
+                            error.message ?: "音频暂存失败",
+                            null,
+                        )
+                    },
+                )
+            }
+        }.start()
+    }
 
     private fun apply(arguments: Any?): Map<String, Any?> {
         val map = arguments as? Map<*, *> ?: return mapOf(
