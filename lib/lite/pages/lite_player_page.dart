@@ -165,6 +165,9 @@ class LiteSongPage extends StatelessWidget {
                           28.0,
                         ),
                       ),
+                      // [center] 歌词块在封面与进度条之间的剩余空间里垂直居中：
+                      // 上下两个 Spacer 平分空隙，固定小间距只作最小呼吸位。
+                      const Spacer(),
                       _LyricSummary(
                         controller: controller,
                         state: state,
@@ -283,6 +286,7 @@ class _LyricSummary extends StatelessWidget {
       return Text(
         state.lyricMessage.isEmpty ? '暂无歌词' : state.lyricMessage,
         key: const ValueKey<String>('lite-lyric-message'),
+        textAlign: TextAlign.center,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: TextStyle(color: palette.muted, fontSize: 13),
@@ -305,11 +309,12 @@ class _LyricSummary extends StatelessWidget {
             ? current.translation
             : (next?.text ?? '');
         return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: <Widget>[
             Text(
               current.text,
               key: const ValueKey<String>('lite-lyric-primary'),
+              textAlign: TextAlign.center,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -324,6 +329,7 @@ class _LyricSummary extends StatelessWidget {
               Text(
                 translation,
                 key: const ValueKey<String>('lite-lyric-secondary'),
+                textAlign: TextAlign.center,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
