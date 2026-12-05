@@ -672,6 +672,10 @@ class _LyricPaneState extends State<_LyricPane> {
 
   static const double _kLineExtentPlain = 40;
 
+  /// 首尾垫行数：上下各垫 2 行空白，让第 1 行/最后一行也能滚到视口正中，
+  /// 不被顶部/底部渐变遮罩切虚。
+  static const int _kEdgePadLines = 2;
+
   /// 用户滚动后的保持窗口：期间不跟随活动行，超时回中当前行。
   static const Duration _idleReturn = Duration(seconds: 6);
 
@@ -797,10 +801,12 @@ class _LyricPaneState extends State<_LyricPane> {
       return;
     }
     final double extent = _lineExtent;
-    final double target = (index * extent - (viewport - extent) / 2).clamp(
-      0.0,
-      _scroll.position.maxScrollExtent,
-    );
+    // 列表前面垫了 _kEdgePadLines 行空白，歌词行 i 的实际位置要加上垫行数。
+    final double target =
+        ((index + _kEdgePadLines) * extent - (viewport - extent) / 2).clamp(
+          0.0,
+          _scroll.position.maxScrollExtent,
+        );
     _scroll.animateTo(
       target,
       duration: _followDuration,
@@ -878,13 +884,18 @@ class _LyricPaneState extends State<_LyricPane> {
                 parent: LiteScrollPhysics(),
               ),
               itemExtent: _lineExtent,
-              itemCount: lines.length,
+              itemCount: lines.length + _kEdgePadLines * 2,
               itemBuilder: (BuildContext context, int index) {
-                final BasicLyricLine line = lines[index];
-                final bool active = index == _focusIndex;
+                final int lineIndex = index - _kEdgePadLines;
+                if (lineIndex < 0 || lineIndex >= lines.length) {
+                  // 首尾垫行：只占行框高度，把边界行从渐变遮罩下让出来。
+                  return const SizedBox.shrink();
+                }
+                final BasicLyricLine line = lines[lineIndex];
+                final bool active = lineIndex == _focusIndex;
                 return GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTap: () => _openLine(index),
+                  onTap: () => _openLine(lineIndex),
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: <Widget>[
