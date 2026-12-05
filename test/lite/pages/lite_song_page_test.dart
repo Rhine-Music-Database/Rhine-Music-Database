@@ -330,6 +330,38 @@ void main() {
     expect(find.text('中文翻译'), findsOneWidget);
   });
 
+  testWidgets('展开态焦点行的翻译与原文同强调', (tester) async {
+    tester.view.physicalSize = const Size(400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final _Controller controller = _Controller();
+    addTearDown(controller.dispose);
+    controller.update(
+      const BasicViewState(
+        playingTrack: _songA,
+        song: _songA,
+        playing: true,
+        lyricIndex: 0,
+        lyrics: <BasicLyricLine>[
+          BasicLyricLine(startMs: 0, text: '原文', translation: '中文翻译'),
+          BasicLyricLine(startMs: 10000, text: '第二句', translation: '第二译'),
+        ],
+      ),
+    );
+    await tester.pumpWidget(_page(controller, _songA, follow: true));
+
+    await tester.tap(find.byKey(const ValueKey<String>('lite-toolbar-lyrics')));
+    await tester.pumpAndSettle();
+
+    // 焦点行（第 1 行）的翻译颜色与原文一致（ink）；非焦点行翻译保持弱化。
+    final Text active = tester.widget<Text>(find.text('中文翻译'));
+    final Text primary = tester.widget<Text>(find.text('原文'));
+    expect(active.style!.color, primary.style!.color);
+    final Text idle = tester.widget<Text>(find.text('第二译'));
+    expect(idle.style!.color, isNot(primary.style!.color));
+  });
+
   testWidgets('无歌词时歌词按钮不响应点击', (tester) async {
     tester.view.physicalSize = const Size(400, 1000);
     tester.view.devicePixelRatio = 1;

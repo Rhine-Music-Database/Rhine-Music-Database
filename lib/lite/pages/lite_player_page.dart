@@ -362,8 +362,8 @@ class _LiteSongPageState extends State<LiteSongPage> {
                                                 child: LiteFrostedTint(
                                                   tintTop: .3 * f,
                                                   tintBottom: .52 * f,
-                                                  // 模式背景色垫底：深色掺黑 5%、亮色掺白 5%。
-                                                  backdropAlpha: .25 * f,
+                                                  // 模式背景色垫底：深色掺黑、亮色掺白。
+                                                  backdropAlpha: .9 * f,
                                                 ),
                                               ),
                                             ],
@@ -814,8 +814,9 @@ class _LyricPaneState extends State<_LyricPane> {
                       textAlign: TextAlign.center,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
+                      // 焦点行的翻译与原文同强调（ink）：非焦点行保持弱化。
                       style: TextStyle(
-                        color: palette.muted,
+                        color: active ? palette.ink : palette.muted,
                         fontSize: 12,
                         height: 1.2,
                       ),
