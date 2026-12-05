@@ -164,15 +164,19 @@ void main() {
       '第二句',
     );
     expect(
-      find.byKey(const ValueKey<String>('lite-toolbar-placeholder-0')),
+      find.byKey(const ValueKey<String>('lite-toolbar-loop')),
       findsOneWidget,
     );
     expect(
-      find.byKey(const ValueKey<String>('lite-toolbar-placeholder-1')),
+      find.byKey(const ValueKey<String>('lite-toolbar-comment')),
       findsOneWidget,
     );
     expect(
-      find.byKey(const ValueKey<String>('lite-toolbar-placeholder-4')),
+      find.byKey(const ValueKey<String>('lite-toolbar-audio-settings')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('lite-toolbar-lyrics')),
       findsOneWidget,
     );
     expect(find.text('RHINE'), findsOneWidget);

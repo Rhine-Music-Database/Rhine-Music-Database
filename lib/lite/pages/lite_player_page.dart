@@ -927,8 +927,8 @@ class _RoundAction extends StatelessWidget {
   }
 }
 
-/// 播放详情最底部五项工具入口。除播放队列外全部是参考图要求的白色圆点
-/// 占位；五项在同一行上，行底下整条居中显示 RHINE，暂时替代截图里的 RG 数值。
+/// 播放详情最底部五项工具入口：循环模式、评论、高级音频设置、播放队列、
+/// 歌词。当前仅播放队列接线；其余先落图标样式，手势留空待接。
 class _PlayerToolbar extends StatelessWidget {
   const _PlayerToolbar({required this.onOpenQueue});
 
@@ -947,28 +947,42 @@ class _PlayerToolbar extends StatelessWidget {
           Expanded(
             child: Row(
               children: <Widget>[
-                const Expanded(child: _ToolbarPlaceholder(seed: 0)),
-                const Expanded(child: _ToolbarPlaceholder(seed: 1)),
-                const Expanded(child: _ToolbarPlaceholder(seed: 2)),
-                Expanded(
-                  child: Semantics(
-                    button: true,
-                    label: '打开播放队列',
-                    child: InkWell(
-                      key: const ValueKey<String>('lite-open-queue'),
-                      onTap: onOpenQueue,
-                      child: Center(
-                        child: LiteIcon(
-                          LiteGlyph.queue,
-                          size: 20,
-                          color:
-                              onOpenQueue == null ? palette.muted : palette.ink,
-                        ),
-                      ),
-                    ),
+                const Expanded(
+                  child: _ToolbarEntry(
+                    key: ValueKey<String>('lite-toolbar-loop'),
+                    glyph: LiteGlyph.loop,
+                    label: '循环模式',
                   ),
                 ),
-                const Expanded(child: _ToolbarPlaceholder(seed: 4)),
+                const Expanded(
+                  child: _ToolbarEntry(
+                    key: ValueKey<String>('lite-toolbar-comment'),
+                    glyph: LiteGlyph.comment,
+                    label: '打开评论页面',
+                  ),
+                ),
+                const Expanded(
+                  child: _ToolbarEntry(
+                    key: ValueKey<String>('lite-toolbar-audio-settings'),
+                    glyph: LiteGlyph.sliders,
+                    label: '打开高级音频设置',
+                  ),
+                ),
+                Expanded(
+                  child: _ToolbarEntry(
+                    key: const ValueKey<String>('lite-open-queue'),
+                    glyph: LiteGlyph.queue,
+                    label: '播放列表',
+                    onTap: onOpenQueue,
+                  ),
+                ),
+                const Expanded(
+                  child: _ToolbarEntry(
+                    key: ValueKey<String>('lite-toolbar-lyrics'),
+                    glyph: LiteGlyph.lyrics,
+                    label: '歌词',
+                  ),
+                ),
               ],
             ),
           ),
@@ -989,32 +1003,31 @@ class _PlayerToolbar extends StatelessWidget {
   }
 }
 
-class _ToolbarPlaceholder extends StatelessWidget {
-  const _ToolbarPlaceholder({required this.seed});
+/// 工具栏单项：图标居中，手势未接时同样以正常色呈现（仅无响应）。
+class _ToolbarEntry extends StatelessWidget {
+  const _ToolbarEntry({
+    required this.glyph,
+    required this.label,
+    this.onTap,
+    super.key,
+  });
 
-  final int seed;
-
-  @override
-  Widget build(BuildContext context) => Center(
-    child: SizedBox(
-      key: ValueKey<String>('lite-toolbar-placeholder-$seed'),
-      width: 28,
-      height: 28,
-      child: const Center(child: _ToolbarDot()),
-    ),
-  );
-}
-
-class _ToolbarDot extends StatelessWidget {
-  const _ToolbarDot();
+  final LiteGlyph glyph;
+  final String label;
+  final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => Container(
-    width: 9,
-    height: 9,
-    decoration: const BoxDecoration(
-      color: Colors.white,
-      shape: BoxShape.circle,
-    ),
-  );
+  Widget build(BuildContext context) {
+    final LitePalette palette = LitePalette.of(context);
+    return Semantics(
+      button: true,
+      label: label,
+      child: InkWell(
+        onTap: onTap,
+        child: Center(
+          child: LiteIcon(glyph, size: 20, color: palette.ink),
+        ),
+      ),
+    );
+  }
 }

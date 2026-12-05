@@ -30,6 +30,10 @@ enum LiteGlyph {
   back,
   download,
   arrowRight,
+  loop,
+  comment,
+  sliders,
+  lyrics,
 }
 
 // [icons] 自绘字形，避免依赖未打包的 Material Icons。
@@ -272,6 +276,79 @@ class _LiteIconPainter extends CustomPainter {
         canvas.drawLine(
           Offset(w * .62, h * .72),
           Offset(w * .82, h * .5),
+          stroke,
+        );
+      case LiteGlyph.loop:
+        // 循环模式：上下两段圆弧（正圆，避免椭圆弧被压扁），各带一枚
+        // 顺行方向的箭头。
+        final Rect ring = Rect.fromLTRB(w * .26, h * .26, w * .74, h * .74);
+        canvas.drawArc(ring, math.pi, math.pi, false, stroke);
+        canvas.drawArc(ring, 0, math.pi, false, stroke);
+        canvas.drawLine(
+          Offset(w * .74, h * .5),
+          Offset(w * .66, h * .4),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(w * .74, h * .5),
+          Offset(w * .82, h * .4),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(w * .26, h * .5),
+          Offset(w * .18, h * .6),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(w * .26, h * .5),
+          Offset(w * .34, h * .6),
+          stroke,
+        );
+      case LiteGlyph.comment:
+        // 评论：圆角气泡 + 左下尾巴。
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTRB(w * .16, h * .24, w * .84, h * .66),
+            Radius.circular(w * .12),
+          ),
+          stroke,
+        );
+        canvas.drawPath(
+          Path()
+            ..moveTo(w * .3, h * .64)
+            ..lineTo(w * .3, h * .8)
+            ..lineTo(w * .46, h * .66),
+          stroke,
+        );
+      case LiteGlyph.sliders:
+        // 高级音频设置：双滑轨，滑块错位摆放。
+        canvas.drawLine(
+          Offset(w * .16, h * .34),
+          Offset(w * .84, h * .34),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(w * .16, h * .66),
+          Offset(w * .84, h * .66),
+          stroke,
+        );
+        canvas.drawCircle(Offset(w * .4, h * .34), w * .09, fill);
+        canvas.drawCircle(Offset(w * .64, h * .66), w * .09, fill);
+      case LiteGlyph.lyrics:
+        // 歌词：左对齐、长度递减的三行文本。
+        canvas.drawLine(
+          Offset(w * .2, h * .32),
+          Offset(w * .8, h * .32),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(w * .2, h * .52),
+          Offset(w * .68, h * .52),
+          stroke,
+        );
+        canvas.drawLine(
+          Offset(w * .2, h * .72),
+          Offset(w * .54, h * .72),
           stroke,
         );
     }
