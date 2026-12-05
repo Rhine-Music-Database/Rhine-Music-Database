@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:rhine_music_database/basic/basic_models.dart';
 import 'package:rhine_music_database/basic/platform_playback.dart';
 import 'package:rhine_music_database/basic/siren_controller.dart';
@@ -183,6 +184,55 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey<String>('lite-open-queue')));
     expect(queueOpens, 1);
+  });
+
+  testWidgets('循环模式弹窗选择后落到播放器真值', (tester) async {
+    tester.view.physicalSize = const Size(400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final _Controller controller = _Controller();
+    addTearDown(controller.dispose);
+    controller.update(_playing(_songA));
+    await tester.pumpWidget(_page(controller, _songA, follow: true));
+
+    await tester.tap(find.byKey(const ValueKey<String>('lite-toolbar-loop')));
+    await tester.pumpAndSettle();
+    // 弹窗列出四个模式（与队列页顶部模式签同一份映射），当前项高亮由
+    // state.queueMode 决定（播放器默认 'all'）。
+    expect(find.text('顺序播放'), findsOneWidget);
+    expect(find.text('列表循环'), findsOneWidget);
+    expect(find.text('单曲循环'), findsOneWidget);
+    expect(find.text('随机播放'), findsOneWidget);
+
+    await tester.tap(find.text('随机播放'));
+    await tester.pumpAndSettle();
+    // 弹窗关闭且选择落到 MusicPlayer.mode——队列页签与实际播放顺序
+    // （navigate）都读这份真值，联动由控制器通知保证。
+    expect(find.text('顺序播放'), findsNothing);
+    expect(controller.queueMode, 'shuffle');
+
+    // 图标随模式切换（模拟 _publish 后 state 更新；快照控制器语义）。
+    // 图标取自 lucide_icons，断言用同一份映射锁定。
+    const Map<String, IconData> modeIcons = <String, IconData>{
+      'off': LucideIcons.arrowRight,
+      'all': LucideIcons.repeat,
+      'one': LucideIcons.repeat1,
+      'shuffle': LucideIcons.shuffle,
+    };
+    for (final MapEntry<String, IconData> entry in modeIcons.entries) {
+      controller.update(_playing(_songA).copyWith(queueMode: entry.key));
+      await tester.pumpAndSettle();
+      final Icon icon = tester.widget<Icon>(
+        find.descendant(
+          of: find.byKey(const ValueKey<String>('lite-toolbar-loop')),
+          matching: find.byType(Icon),
+        ),
+      );
+      expect(icon.icon, entry.value, reason: 'queueMode=${entry.key} 应显示 ${entry.value} 图标');
+      // 工具栏图标逻辑尺寸较常规（20）大 10%。
+      expect(icon.size, 22);
+    }
   });
 
   testWidgets('当前句有翻译时第二行优先显示翻译', (tester) async {

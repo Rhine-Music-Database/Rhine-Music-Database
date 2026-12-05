@@ -6,6 +6,7 @@ import 'dart:ui' as ui show Image;
 import 'package:flutter/material.dart';
 // [reorder] RenderRepaintBoundary：真身渲染快照（toImage）。
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../basic/basic_models.dart';
 import '../../basic/siren_controller.dart';
@@ -245,7 +246,12 @@ class LiteSongPage extends StatelessWidget {
                           22.0,
                         ),
                       ),
-                      _PlayerToolbar(onOpenQueue: onOpenQueue),
+                      _PlayerToolbar(
+                        onOpenQueue: onOpenQueue,
+                        queueMode: state.queueMode,
+                        onOpenLoopMode: () =>
+                            _chooseQueueMode(context, controller),
+                      ),
                     ],
                   ),
                 ),
@@ -442,6 +448,42 @@ class _SeekControlState extends State<_SeekControl> {
         : 0;
     return '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
   }
+}
+
+/// 循环模式弹窗：与队列页顶部模式签、实际播放顺序同一真值——读
+/// [BasicViewState.queueMode] 高亮当前项，选择经 [BasicController.setQueueMode]
+/// 落到 MusicPlayer.mode（navigate() 按它决定下一首），队列页签选中态随
+/// 控制器通知自动同步。
+Future<void> _chooseQueueMode(BuildContext context, BasicController controller) async {
+  final String? selected = await showLiteDialog<String>(
+    context: context,
+    title: '循环模式',
+    child: ListenableBuilder(
+      listenable: controller,
+      builder: (BuildContext context, _) {
+        final String current = controller.state.queueMode;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            for (final MapEntry<String, String> entry
+                in LiteQueuePage._modes.entries)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: LiteChoiceBox(
+                  label: entry.value,
+                  selected: entry.key == current,
+                  onTap: () => Navigator.pop(context, entry.key),
+                ),
+              ),
+          ],
+        );
+      },
+    ),
+    actions: const <LiteDialogAction<String>>[LiteDialogAction<String>('取消', '')],
+  );
+  if (selected == null || selected.isEmpty) return;
+  controller.setQueueMode(selected);
 }
 
 // [queue] 对应 Full `portrait_pages_queue.dart`。
@@ -928,11 +970,28 @@ class _RoundAction extends StatelessWidget {
 }
 
 /// 播放详情最底部五项工具入口：循环模式、评论、高级音频设置、播放队列、
-/// 歌词。当前仅播放队列接线；其余先落图标样式，手势留空待接。
+/// 歌词。当前接线循环模式与播放队列；其余先落图标样式，手势留空待接。
 class _PlayerToolbar extends StatelessWidget {
-  const _PlayerToolbar({required this.onOpenQueue});
+  const _PlayerToolbar({
+    required this.onOpenQueue,
+    required this.queueMode,
+    this.onOpenLoopMode,
+  });
 
   final VoidCallback? onOpenQueue;
+  final VoidCallback? onOpenLoopMode;
+
+  /// 当前播放模式（state.queueMode）：决定循环图标形状与语义标签。
+  final String queueMode;
+
+  /// 循环模式 → 图标：随当前模式切换，与弹窗、队列页签同一真值。
+  /// 图标取自 lucide_icons（包内自带 Lucide 字体，不依赖 MaterialIcons）。
+  static const Map<String, IconData> _modeIcons = <String, IconData>{
+    'off': LucideIcons.arrowRight,
+    'all': LucideIcons.repeat,
+    'one': LucideIcons.repeat1,
+    'shuffle': LucideIcons.shuffle,
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -947,31 +1006,33 @@ class _PlayerToolbar extends StatelessWidget {
           Expanded(
             child: Row(
               children: <Widget>[
-                const Expanded(
+                Expanded(
                   child: _ToolbarEntry(
-                    key: ValueKey<String>('lite-toolbar-loop'),
-                    glyph: LiteGlyph.loop,
-                    label: '循环模式',
+                    key: const ValueKey<String>('lite-toolbar-loop'),
+                    icon: _modeIcons[queueMode] ?? LucideIcons.repeat,
+                    label:
+                        '循环模式：${LiteQueuePage._modes[queueMode] ?? queueMode}',
+                    onTap: onOpenLoopMode,
                   ),
                 ),
                 const Expanded(
                   child: _ToolbarEntry(
                     key: ValueKey<String>('lite-toolbar-comment'),
-                    glyph: LiteGlyph.comment,
+                    icon: LucideIcons.messageSquare,
                     label: '打开评论页面',
                   ),
                 ),
                 const Expanded(
                   child: _ToolbarEntry(
                     key: ValueKey<String>('lite-toolbar-audio-settings'),
-                    glyph: LiteGlyph.sliders,
+                    icon: LucideIcons.slidersHorizontal,
                     label: '打开高级音频设置',
                   ),
                 ),
                 Expanded(
                   child: _ToolbarEntry(
                     key: const ValueKey<String>('lite-open-queue'),
-                    glyph: LiteGlyph.queue,
+                    icon: LucideIcons.listMusic,
                     label: '播放列表',
                     onTap: onOpenQueue,
                   ),
@@ -979,7 +1040,7 @@ class _PlayerToolbar extends StatelessWidget {
                 const Expanded(
                   child: _ToolbarEntry(
                     key: ValueKey<String>('lite-toolbar-lyrics'),
-                    glyph: LiteGlyph.lyrics,
+                    icon: LucideIcons.alignLeft,
                     label: '歌词',
                   ),
                 ),
@@ -1004,15 +1065,19 @@ class _PlayerToolbar extends StatelessWidget {
 }
 
 /// 工具栏单项：图标居中，手势未接时同样以正常色呈现（仅无响应）。
+/// 工具栏单项：图标居中，手势未接时同样以正常色呈现（仅无响应）。
+/// [kEntryIconSize] 较常规图标大 10%。
 class _ToolbarEntry extends StatelessWidget {
   const _ToolbarEntry({
-    required this.glyph,
+    required this.icon,
     required this.label,
     this.onTap,
     super.key,
   });
 
-  final LiteGlyph glyph;
+  static const double kEntryIconSize = 22;
+
+  final IconData icon;
   final String label;
   final VoidCallback? onTap;
 
@@ -1025,7 +1090,7 @@ class _ToolbarEntry extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: Center(
-          child: LiteIcon(glyph, size: 20, color: palette.ink),
+          child: Icon(icon, size: kEntryIconSize, color: palette.ink),
         ),
       ),
     );
