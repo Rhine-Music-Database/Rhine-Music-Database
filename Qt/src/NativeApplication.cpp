@@ -3,11 +3,8 @@
 #include "MobileTarget.h"
 #include "PlatformFeatures.h"
 #include "render/HotPathProbe.h"
-#if defined(Q_OS_ANDROID)
-#include "EmbeddedSceneHost.h"
-#include "render/HudPaintStats.h"
-#endif
 #include "AppStorage.h"
+#include <QElapsedTimer>
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonDocument>
@@ -159,8 +156,26 @@ void NativeApplication::playViewerTransition(bool wasVisible) {
 /** 建立原生音乐、HUD、场景的值接口；所有异步失效统一唤醒 Qt 帧调度。 */
 NativeApplication::NativeApplication(Host *host, Glyphs *glyphs, NativeScene *scene, QJsonObject content,
                                      QObject *parent)
-    : QObject(parent), music(host, content), hud(host, glyphs, &music, sceneActions(scene)),
+    : QObject(parent), music(host, content), shortcuts(host), hud(host, glyphs, &music, sceneActions(scene)),
       m_host(host), m_scene(scene) {
+    hud.shortcuts = &shortcuts;
+    connect(&shortcuts, &GlobalShortcuts::changed, host, &Host::invalidate);
+    connect(&shortcuts, &GlobalShortcuts::activated, this, [this](const QString &action) {
+        if (action == "toggle") {
+            music.player.toggle();
+        } else if (action == "prev" || action == "next") {
+            music.player.next(action == "next" ? 1 : -1);
+        } else if (action == "volume-up" || action == "volume-down") {
+            music.player.volume(std::clamp(
+                music.player.state["volume"].toDouble() + (action == "volume-up" ? 0.05 : -0.05), 0., 1.));
+        } else if (action == "like" && !music.player.current.isEmpty()) {
+            music.like(music.player.current);
+        } else if (action == "lyrics") {
+            m_host->setPreference("desktop-lyrics",
+                                  m_host->preference("desktop-lyrics") == "on" ? "off" : "on");
+        }
+        m_host->invalidate();
+    });
     connect(&music, &MusicLibrary::invalidated, host, &Host::invalidate);
     connect(&music, &MusicLibrary::pluginLoginSucceeded, this, [this] {
         if (!music.desktopArchiveEnabled() || m_protectedStartup != ProtectedStartup::None) {
@@ -199,16 +214,8 @@ NativeApplication::NativeApplication(Host *host, Glyphs *glyphs, NativeScene *sc
     connect(&music, &MusicLibrary::musicClearRequested, this, [scene]() { scene->musicClear(); });
 }
 void NativeApplication::initialize() {
-#if defined(Q_OS_ANDROID)
-    if (m_host->renderOnly) {
-        // 内嵌场景用暗色衬托 Flutter HUD 的浅色文字。播放和账号初始化由 Flutter 完成。
-        hud.dark = true;
-        m_scene->theme(hud.dark);
-        m_scene->reduced(hud.reduced);
-        m_scene->setMode("archive");
-        return;
-    }
-#endif
+    connect(&music, &MusicLibrary::archiveCollectionCacheCleared, this, &NativeApplication::saveSession,
+            Qt::UniqueConnection);
     m_scene->theme(hud.dark);
     m_scene->reduced(hud.reduced);
     const auto startupPreference = m_host->preference("startup-animation");
@@ -356,19 +363,6 @@ QJsonObject NativeApplication::step(double time, double width, bool reuseScene, 
                           {"state", hud.state()},
                           {"current", music.current},
                           {"cover", music.coverImage}};
-#if defined(Q_OS_ANDROID)
-    if (m_host->renderOnly) {
-        // 内嵌 render-only：Qt 侧不持有曲库/播放器，`music.current` 与 `music.coverImage`
-        // 永远是空的。渲染需要的「当前选中」由 Flutter 投影过来（读的是 Flutter 选中的
-        // 那一首，不是 playingTrack）；没有选中时投影为空 → Engine 拿到空 cover 会清旧图。
-        // 这条赋值只影响渲染取图：它不写曲库、不建播放器、不进 mediaControl。
-        const QJsonObject projected = RhineEmbedded::projectedCurrent();
-        if (!projected.isEmpty()) {
-            nacResult["current"] = projected;
-        }
-        nacResult["cover"] = RhineEmbedded::projectedCover();
-    }
-#endif
     if (nacProbe) {
         const double nacTotal = double(nacTimer.nsecsElapsed()) / 1e6;
         const double nacObserveMs = nacObserveEnd - nacSampleMs;

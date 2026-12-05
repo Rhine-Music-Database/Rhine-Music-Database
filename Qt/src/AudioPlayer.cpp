@@ -73,6 +73,22 @@ bool allowsPlaybackSource(const QUrl &url, bool offline, bool alternative, const
                : allowsMediaEndpoint(url, alternative, ProviderRegistry::instance().mediaPolicy(provider));
 }
 
+bool isAuthorizedCachedBlob(const QUrl &url, const std::shared_ptr<AudioCacheStore> &store) {
+    if (!store || !url.isLocalFile()) {
+        return false;
+    }
+    const auto root = QDir::cleanPath(store->rootDirectory() + QStringLiteral("/blobs"));
+    const auto file = QDir::cleanPath(url.toLocalFile());
+    const QFileInfo info(file);
+    return !root.isEmpty() && file.startsWith(root + QLatin1Char('/')) && info.exists() &&
+           info.isFile() && !info.isSymLink();
+}
+
+bool isHlsPlaylistUrl(const QUrl &url) {
+    return QFileInfo(url.path()).suffix().compare(QStringLiteral("m3u8"), Qt::CaseInsensitive) ==
+           0;
+}
+
 }
 /**
  * 系统输出格式的后台探测线程。

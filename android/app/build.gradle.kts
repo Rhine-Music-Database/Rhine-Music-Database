@@ -454,8 +454,21 @@ val syncMusicBridgeAssets = tasks.register<org.gradle.api.tasks.Sync>("syncMusic
     into(musicBridgeAssetsRoot)
 }
 
+// FullMode only consumes the Qt-owned MediaSession Java class. Copying the
+// whole Qt/android/src tree would also pull consent/GeoIP classes and their SDK
+// dependencies into a Flutter build that no longer uses them.
+val qtFullJavaRoot: File =
+    layout.buildDirectory.dir("generated/qt-full-java").get().asFile
+val syncQtFullJava = tasks.register<org.gradle.api.tasks.Sync>("syncQtFullJava") {
+    description = "Copy the Qt FullMode media service into the Android Java source set"
+    group = "qt"
+    from(File(repoRootDir, "Qt/android/src/rhine/music/database/RhineMediaService.java"))
+    into(File(qtFullJavaRoot, "rhine/music/database"))
+}
+
 android {
     sourceSets.getByName("main") {
+        java.srcDir(qtFullJavaRoot)
         // .so 走 jniLibs：AGP 按 ABI 目录收进 APK，并在安装时解包到 nativeLibraryDir。
         jniLibs.srcDir(qtAndroidLibsDir)
         // assets/android_rcc_bundle.rcc：Qt 的 Android 平台插件启动时从
@@ -489,6 +502,7 @@ android {
 // 打补丁 + 校验必须早于任何消费 jar 的编译/打包任务。
 tasks.named("preBuild") {
     dependsOn(patchQtAndroidJar)
+    dependsOn(syncQtFullJava)
     // mergeAssets 经由 preBuild 间接依赖本任务；assets srcDir 的内容先镜像后打包。
     dependsOn(syncMusicBridgeAssets)
 }

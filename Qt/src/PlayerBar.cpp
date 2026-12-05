@@ -280,14 +280,10 @@ void output(Painter &paint, const State &state, const QRectF &row) {
         paint.label("系统音量", x, yAt(53), 14, 78);
     }
     if (state.applicationVolume) {
-        paint.fill({x - 22, y + 23, 1, 50}, paint.line);
-        paint.label("OUTPUT / 输出", x, y + 29, 11, 180, "regular", true);
-#ifdef Q_OS_ANDROID
-        constexpr double volumeLabelWidth = 78;
-#else
+        paint.fill({x - 22, yAt(23), 1, 50 * heightScale}, paint.line);
+        paint.label("OUTPUT / 输出", x, yAt(29), 11, 180, "regular", true);
         const double volumeLabelWidth = scale > 1 ? 54 : 78;
-#endif
-        paint.label("音量", x, y + 53, 14, volumeLabelWidth);
+        paint.label("音量", x, yAt(53), 14, volumeLabelWidth);
         const auto volumeX = x + 58;
         paint.drawing.volume = QRectF(volumeX, yAt(47), 100, 28 * heightScale);
         paint.fill({volumeX, yAt(60), 100, 3}, paint.line);

@@ -177,17 +177,102 @@ void NativeScene::update(double time, std::optional<Cinema> cinema, bool songDet
     const auto chosen = cellPosition(m_actor.cell);
     const auto selectedRow = m_actor.cell.row;
     const auto selectedLane = m_actor.cell.lane;
-    m_shoulder.damp(selectedRow, m_reduced ? 35 : 5, seconds);
-    m_laneFocus.damp(selectedLane, m_reduced ? 35 : 4, seconds);
-#ifdef Q_OS_ANDROID
-    // 列表正在推窗口时不做重定心：内嵌场景的位置由 Flutter 提供。
-    const bool externalWindow = m_embeddedMode && m_clock <= m_externalUntil;
-#else
-    constexpr bool externalWindow = false;
-#endif
-    if (!m_holding && !m_momentum && !externalWindow) {
-        m_columnCamera.damp(chosen.x, m_reduced ? 35 : 3.7, seconds);
-        m_rail.damp(cinema ? 0 : -2.17 - chosen.z, m_reduced ? 35 : 3.7, seconds);
+    // 先跟随旧唱片落回原架位，再把轨道滑向新唱片。减弱动态效果时沿用快速切换。
+    constexpr double returnedLift = 0.05;
+    int returningFocusId = -1;
+    auto cameraCell = m_actor.cell;
+    if (archive && songDetail && !m_reduced && m_mode == "detail") {
+        const auto returning = std::find_if(m_returning.crbegin(), m_returning.crend(), [](const Actor &actor) {
+            return actor.returningFromDetail && (actor.returnY || actor.lift.value > returnedLift);
+        });
+        if (returning != m_returning.crend()) {
+            returningFocusId = returning->id;
+            cameraCell = returning->cell;
+        }
+    }
+    const double previewLane = cameraCell.lane + (archive ? m_archiveLaneOffset : 0);
+    const double previewRow = cameraCell.row + (archive ? m_archiveRowOffset : 0);
+    const int previousPreviewLane = m_archivePreviewCell.lane;
+    m_archivePreviewCell = cameraCell;
+    if (archive) {
+        if (m_archiveLaneOffset != 0) {
+            m_archivePreviewCell.lane = nearestArchiveLane(previewLane);
+        }
+        m_archivePreviewCell.row = int(std::round(previewRow));
+        if (m_archiveOverviewTarget && !m_archiveLaneDirect &&
+            m_archivePreviewCell.lane != previousPreviewLane) {
+            pulse(m_archivePreviewCell);
+        }
+        const int liftedLane = archiveStableCell(m_archivePreviewCell).lane;
+        m_archiveLift.try_emplace(liftedLane, 0.);
+        const auto liftBlend = m_reduced ? 1. : 1 - std::exp(-seconds * 12);
+        for (auto it = m_archiveLift.begin(); it != m_archiveLift.end();) {
+            const auto target = it.key() == liftedLane ? 0.28 : 0.;
+            it.value() = lerp(it.value(), target, liftBlend);
+            if (target == 0. && it.value() < 0.0001) {
+                it = m_archiveLift.erase(it);
+            } else {
+                ++it;
+            }
+        }
+        // 俯瞰切换行时，新旧预览唱片的取出与放回均使用与主唱片一致的弹簧曲线，避免瞬移。
+        const bool liftPreviewCell = returningFocusId < 0 &&
+            (m_archivePreviewCell != m_actor.cell || !archiveActorInSlot(m_actor.cell.lane)) &&
+            archiveTrackIndex(m_archivePreviewCell) >= 0;
+        const auto previewCell = liftPreviewCell ? std::optional{archiveStableCell(m_archivePreviewCell)}
+                                                 : std::nullopt;
+        if (previewCell) {
+            m_archivePreviewLifts.try_emplace(*previewCell);
+        }
+        for (auto it = m_archivePreviewLifts.begin(); it != m_archivePreviewLifts.end();) {
+            const double target = previewCell == it.key() ? ArchivePreviewLift : 0.;
+            if (m_reduced) {
+                it.value() = {target, 0.};
+            } else {
+                it.value().damp(target, 4.2, seconds);
+            }
+            if (target == 0. && std::abs(it.value().value) < 0.0005 &&
+                std::abs(it.value().velocity) < 0.0005) {
+                it = m_archivePreviewLifts.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    } else {
+        m_archivePreviewLifts.clear();
+    }
+    updateArchiveLabelNeighbors(archive);
+    m_shoulder.damp(previewRow, m_reduced ? 35 : 5, seconds);
+    m_laneFocus.damp(previewLane, m_reduced ? 35 : 4, seconds);
+    const double detailColumnX = chosen.x;
+    const double detailRailZ = -2.17 - chosen.z;
+    if (!m_holding && !m_momentum) {
+        const double targetX = chosen.x + (previewLane - selectedLane) * 5.2;
+        const double overviewShiftZ = archive ? -ArchiveOverviewRailShiftZ * m_archiveOverview : 0.;
+        const double targetZ =
+            cinema ? 0 : -2.17 - chosen.z - (previewRow - selectedRow) * 0.62 + overviewShiftZ;
+        if (archive && (m_reduced || m_archiveLaneDirect)) {
+            m_columnCamera = {targetX, 0};
+        } else if (archive && m_archiveOverviewTarget) {
+            // Underdamped snap to the selected rack, integrated analytically for variable frame times.
+            constexpr double decay = 17.;
+            constexpr double frequency = 20.;
+            const double offset = m_columnCamera.value - targetX;
+            const double velocity = m_columnCamera.velocity;
+            const double envelope = std::exp(-decay * seconds);
+            const double sine = std::sin(frequency * seconds);
+            const double cosine = std::cos(frequency * seconds);
+            const double b = (velocity + decay * offset) / frequency;
+            m_columnCamera.value = targetX + envelope * (offset * cosine + b * sine);
+            m_columnCamera.velocity = envelope * (velocity * cosine - (frequency * offset + decay * b) * sine);
+        } else {
+            m_columnCamera.damp(targetX, m_reduced ? 35 : 3.7, seconds);
+        }
+        if (archive && (m_reduced || m_archiveRowOffset != 0)) {
+            m_rail = {targetZ, 0};
+        } else {
+            m_rail.damp(targetZ, m_reduced ? 35 : 3.7, seconds);
+        }
     }
     if (!cinema && m_momentum) {
         const auto value = m_momentum->value();

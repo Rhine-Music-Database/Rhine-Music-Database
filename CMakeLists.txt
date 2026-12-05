@@ -179,6 +179,9 @@ set(RHINE_APP_SOURCES
     Qt/src/MusicArchive.cpp
     Qt/src/MusicLibrary.h
     Qt/src/NativeHud.h
+    Qt/src/NativeHudShortcuts.cpp
+    Qt/src/GlobalShortcuts.cpp
+    Qt/src/GlobalShortcuts.h
     Qt/src/ResponsiveHudCanvas.cpp
     Qt/src/ResponsiveHudCanvas.h
     Qt/src/ResponsiveLyrics.cpp
@@ -485,6 +488,25 @@ elseif(UNIX)
     message(FATAL_ERROR "Linux desktop Qt builds are no longer supported")
 else()
     message(FATAL_ERROR "Only Android Qt builds are supported")
+endif()
+if(ANDROID AND RHINE_FLUTTER_HOST_ONLY)
+    # Qt resolves the package source directory relative to the target source
+    # directory. Flutter builds keep that directory at an absolute path under
+    # Qt/android, and its generated .gradle cache must never be treated as IDE
+    # source. Excluding it also keeps configure stable while Gradle is running.
+    function(_qt_internal_expose_android_package_source_dir_to_ide target)
+        get_target_property(android_package_source_dir ${target} QT_ANDROID_PACKAGE_SOURCE_DIR)
+        if(NOT android_package_source_dir OR NOT EXISTS "${android_package_source_dir}")
+            return()
+        endif()
+        file(GLOB_RECURSE android_package_sources ABSOLUTE
+            LIST_DIRECTORIES false
+            "${android_package_source_dir}/*")
+        list(FILTER android_package_sources EXCLUDE REGEX "/\\.gradle/")
+        foreach(android_package_source IN LISTS android_package_sources)
+            _qt_internal_expose_source_file_to_ide(${target} "${android_package_source}")
+        endforeach()
+    endfunction()
 endif()
 qt_finalize_executable(RhineMusicDatabase)
 # Android（FLUTTER-ONLY-ANDROID-20261117）：Android 包只由 Flutter 工程产出，Qt 侧只编 native。

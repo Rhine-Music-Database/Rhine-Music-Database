@@ -21,6 +21,12 @@
 #include "LocalAudioCacheProxy.h"
 #include "storage/AudioCacheStore.h"
 
+struct AudioPlayerCacheOptions {
+    bool allowCache = false;
+    AudioCacheMeta meta;
+    AudioCachePin pin;
+};
+
 // 在线模式只接收锁定上游的播放链接；本地模式只接收文件 URL
 class AudioPlayer {
   public:

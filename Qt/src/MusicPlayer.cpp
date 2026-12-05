@@ -644,8 +644,11 @@ void MusicPlayer::fail(QString error, RhineSentry::PlaybackFailure failure) {
     emit changed();
 }
 
-/** 重新获取当前歌曲的地址并恢复位置 */
-void MusicPlayer::recoverPlayback() {
+/** 重新获取当前歌曲的地址并恢复位置。 */
+void MusicPlayer::recoverPlayback(double position, bool paused) {
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    invalidateAppleTransition(true);
+#endif
     ++m_recoveryAttempts;
     const auto generation = ++m_generation;
     m_resumePosition = position;
@@ -657,6 +660,10 @@ void MusicPlayer::recoverPlayback() {
     status = QStringLiteral("正在重连播放（%1/%2）…").arg(m_recoveryAttempts).arg(MaxPlaybackRecoveryAttempts);
 #else
     status = QStringLiteral("正在恢复播放（%1/2）…").arg(m_recoveryAttempts);
+#endif
+#ifdef Q_OS_IOS
+    m_playbackBackgroundTask = beginIOSPlaybackBackgroundTask();
+#endif
     m_host->mediaControl("stop");
     emit changed();
 #ifdef Q_OS_WIN

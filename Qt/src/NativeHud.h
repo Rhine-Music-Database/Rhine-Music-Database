@@ -1,6 +1,7 @@
 #pragma once
 #include "ResponsiveHudTransition.h"
 #include "DesktopLyricsLayout.h"
+#include "GlobalShortcuts.h"
 #include "Glyphs.h"
 #include "HudScroll.h"
 #include "HudGlassSurface.h"
@@ -69,6 +70,10 @@ class NativeHud : public QObject {
         return m_responsive.compact();
     }
     void action(QString action);
+    void showQueueFeedback(bool next, bool queued);
+    bool archiveEnterOpensDetails() const;
+    GlobalShortcuts *shortcuts = nullptr;
+    void shortcutsPanel(double x, double y, double width);
     void applyShortcutAction(const QString &value);
     void key(QString key, bool command);
     void wheel(double x, double y, double delta, std::optional<int> steps = std::nullopt,
@@ -125,7 +130,7 @@ class NativeHud : public QObject {
     QRectF detailBounds(double width) const;
     Layout containerLayout(double width) const;
     QJsonArray commands;
-#ifdef Q_OS_ANDROID
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
     /// 分层切分点：commands 里 [0, staticCommandCount()) 是静态前缀（遮罩 / 品牌 /
     /// 导航 / footer），其余是每帧可能变化的动态条带。0 表示这帧不分层
     /// （boot 启动动画、viewer 全屏播放页、竖屏紧凑页）。
@@ -315,7 +320,7 @@ class NativeHud : public QObject {
     UiMotion::SurfaceMotion m_glassSeekMotion;
     Glyphs *m_glyphs;
     MusicLibrary *m_music;
-#ifdef Q_OS_ANDROID
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
     /// commands 的静态前缀长度，见 public 区 staticCommandCount()。
     int m_staticCommands = 0;
 #endif
@@ -633,6 +638,10 @@ class NativeHud : public QObject {
     void refreshDesktopLyricsAppearance();
     void desktopLyricsPanel(double x, double y, double width);
     void applyDesktopLyricsAction(const QString &value);
+#ifdef Q_OS_MACOS
+    void menuBarLyricsPanel(double x, double y, double width);
+    void applyMenuBarLyricsAction(const QString &value);
+#endif
     void qualityPanel(double x, double y, double width);
     void qualityChoice(const QString &id, int number, double x, double y, double width, bool featured);
     void logo(double x, double y, double width);

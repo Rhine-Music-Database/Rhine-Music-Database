@@ -76,21 +76,26 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
     if (themeMode.isEmpty()) {
         themeMode = "system";
     }
-    dark = themeMode == "dark" || (themeMode == "system" && host->systemDark());
-    if (!host->renderOnly) {
-        // Host 已在系统配色变化时唤醒引擎；在下一帧前更新 HUD 和场景，避免复用旧主题的冻结帧。
-        connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this,
-                [this](Qt::ColorScheme scheme) {
-            const bool systemDark = scheme == Qt::ColorScheme::Dark;
-            if (themeMode != "system" || dark == systemDark) {
-                return;
-            }
-            dark = systemDark;
-            if (m_scene.theme) {
-                m_scene.theme(dark);
-            }
-        });
+    // 透明主题强制锁定深色界面，启动时同步修正残留的浅色或跟随系统偏好。
+    if (host->preference("case-appearance") == "glass") {
+        themeMode = "dark";
+        if (host->preference("theme") != "dark") {
+            host->setPreference("theme", "dark");
+        }
     }
+    dark = themeMode == "dark" || (themeMode == "system" && host->systemDark());
+    // Host 已在系统配色变化时唤醒引擎；在下一帧前更新 HUD 和场景，避免复用旧主题的冻结帧。
+    connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this,
+            [this](Qt::ColorScheme scheme) {
+                const bool systemDark = scheme == Qt::ColorScheme::Dark;
+                if (themeMode != "system" || dark == systemDark) {
+                    return;
+                }
+                dark = systemDark;
+                if (m_scene.theme) {
+                    m_scene.theme(dark);
+                }
+            });
     reduced = host->preference("motion") == "reduced";
     startupAnimation = host->preference("startup-animation") == "on";
 #ifdef Q_OS_DARWIN
@@ -360,6 +365,9 @@ void NativeHud::closeModal() {
         return;
     }
     const bool wasOpen = !modal.isEmpty() && !closing;
+    if (shortcuts && modal == "shortcuts") {
+        shortcuts->cancelRecording();
+    }
     m_sortRequest.reset();
     ++m_searchGeneration;
     if (modal == "login") {
@@ -979,7 +987,7 @@ void NativeHud::action(QString value) {
             const auto consent = RhineSentry::newConsent();
             if (!consent.isEmpty()) {
                 m_host->setPreference(value, consent);
-                // 远端遥测与遗留本地调试模式互斥，开启遥测时保持既有偏好约束。
+                // 远端遥测与本地 Crashpad 互斥，开启遥测时强制关闭调试模式。
                 m_host->setPreference("debug-mode", QStringLiteral("off"));
             }
         }
@@ -1197,6 +1205,20 @@ void NativeHud::action(QString value) {
         if constexpr (PlatformFeatures::DesktopLyrics) {
             applyDesktopLyricsAction(value);
         }
+        return;
+    }
+#ifdef Q_OS_MACOS
+    if (value.startsWith("menu-bar-lyrics:")) {
+        applyMenuBarLyricsAction(value);
+        return;
+    }
+#endif
+    if (value.startsWith("shortcuts:")) {
+        applyShortcutAction(value);
+        return;
+    }
+    if (value.startsWith("audio-cache:")) {
+        applyAudioCacheAction(value);
         return;
     }
     if (value.startsWith("setting:")) {
@@ -1755,6 +1777,10 @@ void NativeHud::action(QString value) {
     } else if (value == "disc-rotation:cancel") {
         openModal("settings", true);
     } else if (value == "theme") {
+        const auto *themeSetting = SettingsSchema::find("theme");
+        if (themeSetting && !SettingsSchema::enabled(*themeSetting, settingsContext())) {
+            return;
+        }
         themeMode = cycle({"light", "dark", "system"}, themeMode);
         dark = themeMode == "dark" || (themeMode == "system" && m_host->systemDark());
         m_scene.theme(dark);
@@ -1794,13 +1820,21 @@ void NativeHud::action(QString value) {
         m_host->setPreference("debug-mode", enabled ? "off" : "on");
     } else if (value == "graphics-backend") {
         // 后端切换需要重启生效：仅写入配置，由下次启动的 selectGraphicsBackend 应用。
-        // 顺序：默认（自动探测）→ Vulkan → OpenGL → 默认。
+        // 顺序：默认（自动探测）→ Vulkan → D3D12 → OpenGL → 默认。
         const auto current = m_host->preference("graphics-backend");
         QString next;
         if (current.isEmpty()) {
             next = QStringLiteral("vulkan");
         } else if (current == "vulkan") {
+#if defined(Q_OS_WIN) && RHINE_ENABLE_D3D12_BACKEND
+            next = QStringLiteral("d3d12");
+#else
             next = QStringLiteral("opengl");
+#endif
+#if defined(Q_OS_WIN) && RHINE_ENABLE_D3D12_BACKEND
+        } else if (current == "d3d12") {
+            next = QStringLiteral("opengl");
+#endif
         }
         m_host->setPreference("graphics-backend", next);
     } else if (value.startsWith("gpu-index:")) {
@@ -2076,8 +2110,16 @@ void NativeHud::key(QString value, bool command) {
         return;
     }
     if (value == "Escape") {
-        if (modal == "desktop-lyrics") {
+        if (modal == "shortcuts") {
+            action("shortcuts:back");
+        } else if (modal == "desktop-lyrics") {
             action("desktop-lyrics:back");
+        } else if (modal == "audio-cache") {
+            action("audio-cache:back");
+#ifdef Q_OS_MACOS
+        } else if (modal == "menu-bar-lyrics") {
+            action("menu-bar-lyrics:back");
+#endif
         } else if (modal.isEmpty()) {
             const bool returnToPlaying = frame["mode"] == "archive" && !lyricsMode && !commentsMode &&
                                          m_music->archiveCanReturnToPlaybackSource();

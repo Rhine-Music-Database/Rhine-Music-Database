@@ -877,7 +877,8 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     m_detailIdDrawn = false;
     commands = {};
     hits = {};
-#ifdef Q_OS_ANDROID
+    m_archiveMarqueeActive = m_playerAlbumMarqueeActive = false;
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
     m_staticCommands = 0;
 #endif
     playerBounds.reset();
@@ -963,36 +964,15 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         if (frame["mode"] == "archive" && !(lyricsMode && !m_music->player.current.isEmpty())) {
             archiveChrome(0, 0, [&] { archiveMask(width); });
         }
-        brand();
-        navigation(width);
-        footer(width);
-#ifdef Q_OS_ANDROID
+        archiveChrome(-72, -62, [&] { brand(); });
+        archiveChrome(62, -64, [&] { navigation(width); });
+        archiveChrome(0, 62, [&] { footer(width); });
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
         // 分层切分点：以上的遮罩 / 品牌 / 导航 / footer 只在换页、换主题、改名时变，
         // 之后的详情 / 列表 / 浮层 / 播放条每帧都在动（见 render/HudLayers.h）。
         // 切在 footer 之后而不是 archiveMask 之后，是因为 brand/navigation/footer 也
         // 都属于「静态背景」，把它们留在动态层等于每帧照画一遍静态大头。
         m_staticCommands = int(commands.size());
-#endif
-        if (modal != "search") {
-            if (frame["mode"] == "detail" || (lyricsMode && !m_music->player.current.isEmpty())) {
-                double opacity = lyricsMode ? 1 : frame["detail"].toDouble();
-                if (!lyricsMode && m_detailEnterWallMs >= 0) {
-                    // 500 ms 淡入，与场景曲线同形（smoothstep）。取两者较大值：
-                    // 正常路径完全由 frame["detail"] 主导，只有伪时钟被截断时
-                    // 墙钟才会接管，保证详情内容一定收敛到 alpha=1。
-                    const double wall = std::clamp(
-                        (QDateTime::currentMSecsSinceEpoch() - m_detailEnterWallMs) / 500.0, 0.0, 1.0);
-                    const double eased = wall * wall * (3 - 2 * wall);
-                    opacity = std::max(opacity, eased);
-#if defined(Q_OS_ANDROID)
-                    // 每次进入 detail 的前若干帧各打一次，用来区分「场景值没推进」
-                    // 与「场景值推进了但没画出来」。每 30 次 draw 一行，不刷屏。
-                    static int diagTick = 0;
-                    if (++diagTick % 30 == 1) {
-                        qInfo("HUD detail: scene=%.3f wall=%.3f alpha=%.3f enterMs=%lld",
-                              frame["detail"].toDouble(), eased, opacity,
-                              static_cast<long long>(m_detailEnterWallMs));
-                    }
 #endif
         if (modal != "search") {
             drawLandscapePage(width);

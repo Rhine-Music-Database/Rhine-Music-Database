@@ -5,6 +5,7 @@
 #include <QtGlobal>
 
 #include <algorithm>
+#include "AndroidRenderPolicy.h"
 
 namespace RhineRender {
 

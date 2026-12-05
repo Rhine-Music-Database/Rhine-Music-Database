@@ -30,34 +30,12 @@ class NativeScene {
     }
     void syncBootClock(double time) { m_bootStart = time - BootStartOffset; }
     void setMode(QString mode);
+    // FullMode never enters the retired Flutter render-only path. Kept as a
+    // narrow compatibility seam for that still-compiled, non-production code.
+    void setEmbeddedMode(bool) {}
     void select(int index, QJsonObject navigation = {});
     void navigate(QString axis, int direction);
     int selection() const;
-#ifdef Q_OS_ANDROID
-    void setEmbeddedMode(bool enabled) {
-        m_embeddedMode = enabled;
-    }
-    // 引擎自己的点选判据：无按压拖动且位移未过 7px。横滑锁在同一列，
-    // 轨道几乎不动，宿主必须问引擎而不能只看轨道位移。
-    bool tapLike() const {
-        return !m_moved && !m_drag.active;
-    }
-
-    // 详情页唱片的相对拖动角度（-0.8..0.8）；由 Flutter 决定翻哪一张。
-    double rotationTarget() const {
-        return m_targetRotation;
-    }
-    void resetRotation() {
-        m_targetRotation = 0;
-    }
-    // 归档轨道当前的**条目位置**（0 = 本列第一条；小数 = 两条之间）。
-    // Flutter 的 state.listPosition 与它是同一件事的两种写法：Flutter 侧是列表窗口真值，
-    // 这里只是把 Qt 的连续轨道折算回条目，供 pointer/wheel 结束后把增量回写给 Flutter。
-    double archiveTrackItem() const;
-    // 反向投影：把 Flutter 的窗口位置/所属列落到 Qt 的连续轨道上（只改位置，不动
-    // 指针/惯性以外的状态）。echo 判定在调用方（EmbeddedSceneHost）做。
-    void projectArchiveScroll(double item, int lane);
-#endif
     QString mode() const {
         return m_mode;
     }
@@ -86,19 +64,28 @@ class NativeScene {
     void energyIdle(bool value);
     void musicIdentity(QString key);
     void musicClear();
-#ifdef Q_OS_ANDROID
-    // 把每一格真实的业务 key 绑到它自己的位置上。键是 cellInstanceId(lane,row)，
-    // 值是 siren:<kind>:<id>。只影响"这一格画不画封面/标签"，不动矩阵、实例缓冲与选中态。
-    // 传空表即恢复纯占位档案壳。
-    void projectEmbeddedCellKeys(const QHash<quint32, QString> &keys);
-    int embeddedCellCount() const {
-        return int(m_embeddedCellKeys.size());
+    void setArchiveColumns(QJsonArray columns, int position, int track);
+    bool trySelectArchiveCell(int position, int track);
+    void setArchiveSlotSpines(QHash<int, QJsonObject> spines);
+    void clearArchiveColumns();
+    void setArchiveOverviewPositions(std::optional<QSet<int>> positions, int anchorIndex = 0);
+    void setArchiveGesture(bool overview, double laneOffset = 0, double rowOffset = 0,
+                           bool directLane = false);
+    void setArchiveCommitOffset(double laneOffset, double rowOffset);
+    double archiveLaneCameraOffset() const;
+    bool hasArchiveColumns() const {
+        return m_archiveEnabled;
     }
     bool hasArchiveTracks() const { return m_archiveHasTracks; }
     const QList<QJsonObject> &archiveLabelNeighbors() const {
         return m_archiveLabelNeighbors;
     }
-#endif
+    QPointF archiveColumnAxis() const;
+    double archiveColumnPitch() const;
+    std::optional<QPoint> archivePick(double x, double y);
+    struct ArchiveIndexTarget { int position; int laneOffset; };
+    std::optional<ArchiveIndexTarget> archiveIndexPick(double x, double y) const;
+    void setArchiveIndexHover(std::optional<QPointF> point);
     void pointer(QString type, double x, double y, double delta = 0);
     std::optional<SceneMotion::Cell> pick(double x, double y);
     void openViewer();
@@ -331,7 +318,7 @@ class NativeScene {
     std::optional<double> m_freeze;
     std::optional<double> m_sceneFreeze;
     std::optional<Cell> m_hover;
-    QHash<QString, double> m_hoverLifts;
+    QHash<Cell, double> m_hoverLifts;
     std::optional<QPointF> m_pendingHover;
     QPointF m_pointer;
     QPointF m_down;
@@ -346,15 +333,6 @@ class NativeScene {
     std::optional<SceneMotion::DragPosition> m_dragTrack;
     SceneMotion::DragPosition m_startTrack;
     std::optional<SceneMotion::ArchivePlaneMomentum> m_momentum;
-#ifdef Q_OS_ANDROID
-    bool m_embeddedMode = false;
-    // cellInstanceId → 业务 key。只有解析出真实身份的格才在这里；其余格保持纯占位壳。
-    QHash<quint32, QString> m_embeddedCellKeys;
-    // 外部窗口（Flutter 列表真值）刚投影过的时间戳；有效期内不要再把轨道
-    // damp 回选中卡，否则"列表推到第 300 行、3D 停在选中行"。
-    double m_externalUntil = -1;
-    int appendEmbeddedCellDraws(QSet<int> &retained, QJsonArray &draws, double time);
-#endif
     double m_momentumTime = 0;
     bool activeActorVisible(bool songDetail) const;
     void update(double time, std::optional<Cinema> cinema, bool songDetail = false);
