@@ -32,6 +32,23 @@ void main() {
     expect(volume.value, 1);
   });
 
+  test('resume mutes before starting transport', () async {
+    final List<String> calls = <String>[];
+    await LiteAudioFade.resume(
+      durationMs: 20,
+      baseVolume: 1,
+      play: () async => calls.add('play'),
+      setVolume: (double fraction) async =>
+          calls.add('volume:${fraction.toStringAsFixed(3)}'),
+    );
+    expect(
+      calls.first,
+      'volume:0.000',
+      reason: 'the first audible sample after resume must start at zero',
+    );
+    expect(calls, containsAllInOrder(<String>['volume:0.000', 'play']));
+  });
+
   test('zero duration calls transport immediately', () async {
     bool played = false;
     double? set;

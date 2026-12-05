@@ -28,12 +28,13 @@ class LiteAudioFade {
     required Future<void> Function() play,
     required Future<void> Function(double fraction) setVolume,
   }) async {
-    await play();
     if (durationMs <= 0) {
+      await play();
       await setVolume(baseVolume);
       return;
     }
     await setVolume(0);
+    await play();
     await _ramp(
       durationMs: durationMs,
       from: 0,
