@@ -78,14 +78,16 @@ class LiteAudioLink extends ChangeNotifier {
       _audioListenerAttached = true;
     }
     notifyListeners();
+    // UAC2 capability reads call into the Flick Rust bridge, so the engine
+    // must initialize and load the native library before device enumeration.
+    await configureEngine(fallbackOnFailure: true);
+    if (dsp is LiteAudioOptionsPort) {
+      await (dsp as LiteAudioOptionsPort).applyOptions(_config.uac2);
+    }
     await refreshUac2();
     if (uac2 is LiteUac2EventPort && !_uac2HandlerAttached) {
       (uac2 as LiteUac2EventPort).setDeviceChangeHandler(_uac2DevicesChanged);
       _uac2HandlerAttached = true;
-    }
-    await configureEngine(fallbackOnFailure: true);
-    if (dsp is LiteAudioOptionsPort) {
-      await (dsp as LiteAudioOptionsPort).applyOptions(_config.uac2);
     }
     await applyDsp();
   }
@@ -157,7 +159,9 @@ class LiteAudioLink extends ChangeNotifier {
       await (dsp as LiteAudioOptionsPort).applyOptions(snapshot.uac2);
     }
     if (_uac2Status.active && uac2 is LiteUac2ControlPort) {
-      await (uac2 as LiteUac2ControlPort).setExclusiveMode(snapshot.uac2.bitPerfect);
+      await (uac2 as LiteUac2ControlPort).setExclusiveMode(
+        snapshot.uac2.bitPerfect,
+      );
     }
     await applyDsp();
     if (!completer.isCompleted) completer.complete(true);
@@ -234,7 +238,9 @@ class LiteAudioLink extends ChangeNotifier {
         .firstOrNull;
     final bool activeDeviceStillPresent =
         !_uac2Status.active ||
-        devices.any((LiteUac2Device device) => device.id == _uac2Status.deviceId);
+        devices.any(
+          (LiteUac2Device device) => device.id == _uac2Status.deviceId,
+        );
     _uac2Devices = devices;
     if (_uac2Status.active && !activeDeviceStillPresent) {
       _reconnectDevice = previous;
@@ -365,10 +371,7 @@ class LiteAudioLink extends ChangeNotifier {
     return changed;
   }
 
-  Future<bool> setUac2Muted(
-    bool muted, {
-    bool hardwareOnly = false,
-  }) async {
+  Future<bool> setUac2Muted(bool muted, {bool hardwareOnly = false}) async {
     if (uac2 is! LiteUac2ControlPort) return false;
     final bool changed = await (uac2 as LiteUac2ControlPort).setMuted(
       muted,

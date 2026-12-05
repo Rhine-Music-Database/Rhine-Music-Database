@@ -81,6 +81,9 @@ class _Audio implements BasicAudioPort, BasicAudioVolumePort {
 }
 
 class _Dsp implements LiteAudioPort {
+  _Dsp({this.events});
+
+  final List<String>? events;
   LiteAudioPayload? payload;
   LiteAudioEngine? configuredEngine;
   String? configuredDeviceId;
@@ -98,6 +101,7 @@ class _Dsp implements LiteAudioPort {
     LiteAudioEngine engine, {
     String? deviceId,
   }) async {
+    events?.add('dsp.configure');
     configuredEngine = engine;
     configuredDeviceId = deviceId;
     if (failUsb && engine == LiteAudioEngine.usbDac) {
@@ -134,6 +138,9 @@ class _Dsp implements LiteAudioPort {
 }
 
 class _Uac2 implements LiteUac2Port {
+  _Uac2({this.events});
+
+  final List<String>? events;
   LiteUac2Settings? settings;
   int routeCalls = 0;
   LiteUac2Status routeStatus = const LiteUac2Status(
@@ -144,7 +151,10 @@ class _Uac2 implements LiteUac2Port {
   );
 
   @override
-  Future<List<LiteUac2Device>> devices() async => const <LiteUac2Device>[];
+  Future<List<LiteUac2Device>> devices() async {
+    events?.add('uac2.devices');
+    return const <LiteUac2Device>[];
+  }
 
   @override
   Future<bool> requestPermission(String deviceId) async => true;
@@ -184,9 +194,7 @@ class _RichUac2 extends _Uac2
   Future<List<LiteUac2Device>> devices() async => available;
 
   @override
-  void setDeviceChangeHandler(
-    void Function(List<LiteUac2Device>)? handler,
-  ) {
+  void setDeviceChangeHandler(void Function(List<LiteUac2Device>)? handler) {
     _handler = handler;
   }
 
@@ -262,6 +270,26 @@ void main() {
     await link.update(link.config);
     expect(storage.values['lite-audio-config'], contains('lowLatency'));
   });
+
+  test(
+    'initializes the native engine before enumerating UAC2 devices',
+    () async {
+      final List<String> events = <String>[];
+      final LiteAudioLink link = LiteAudioLink(
+        audio: _Audio(),
+        storage: MemoryBasicSettingsPort(),
+        dsp: _Dsp(events: events),
+        uac2: _Uac2(events: events),
+        storageKey: 'lite-audio-config',
+      );
+      addTearDown(link.dispose);
+      await link.load();
+      expect(
+        events,
+        containsAllInOrder(<String>['dsp.configure', 'uac2.devices']),
+      );
+    },
+  );
 
   test(
     'does not call the DSP channel before an audio session exists',
