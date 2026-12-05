@@ -418,6 +418,24 @@ void main() {
     expect(storage.values['lite-audio-config'], contains('1.6'));
   });
 
+  test('USB engine selection requires an active UAC2 route', () async {
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: MemoryBasicSettingsPort(),
+      dsp: _Dsp(),
+      uac2: _Uac2(),
+      storageKey: 'lite-audio-config',
+    );
+    addTearDown(link.dispose);
+    await link.load();
+    final bool changed = await link.update(
+      link.config.copyWith(engine: LiteAudioEngine.usbDac),
+    );
+    expect(changed, isFalse);
+    expect(link.config.engine, LiteAudioEngine.androidManaged);
+    expect(link.engineStatus.error, contains('UAC2'));
+  });
+
   test(
     'unsupported USB engine reverts without persisting invalid state',
     () async {
@@ -438,6 +456,7 @@ void main() {
       expect(changed, isFalse);
       expect(link.config.engine, LiteAudioEngine.androidManaged);
       expect(dsp.configuredEngine, LiteAudioEngine.androidManaged);
+      expect(link.engineStatus.error, contains('UAC2'));
       expect(
         storage.values['lite-audio-config'] ?? '',
         isNot(contains('usbDac')),

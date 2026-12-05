@@ -135,8 +135,19 @@ class LiteAudioLink extends ChangeNotifier {
     if (snapshot.engine != _lastConfiguredEngine) {
       await configureEngine();
       if (!_engineStatus.active) {
+        final String failure = _engineStatus.error;
         _config = _config.copyWith(engine: _lastConfiguredEngine);
-        _engineStatus = await dsp.configureEngine(_lastConfiguredEngine);
+        final LiteEngineStatus fallback = await dsp.configureEngine(
+          _lastConfiguredEngine,
+        );
+        _engineStatus = LiteEngineStatus(
+          engine: fallback.engine,
+          active: fallback.active,
+          deviceId: fallback.deviceId,
+          sessionId: fallback.sessionId,
+          lowLatency: fallback.lowLatency,
+          error: failure.isNotEmpty ? failure : fallback.error,
+        );
         _audioSessionIdSnapshot = _engineStatus.sessionId;
         notifyListeners();
         if (!completer.isCompleted) completer.complete(false);
@@ -166,12 +177,18 @@ class LiteAudioLink extends ChangeNotifier {
 
   Future<void> configureEngine({bool fallbackOnFailure = false}) async {
     if (_disposed || !_loaded) return;
-    LiteEngineStatus status = await dsp.configureEngine(
-      _config.engine,
-      deviceId: _config.engine == LiteAudioEngine.usbDac
-          ? _uac2Status.deviceId
-          : null,
-    );
+    LiteEngineStatus status =
+        _config.engine == LiteAudioEngine.usbDac && !_uac2Status.active
+        ? const LiteEngineStatus(
+            engine: LiteAudioEngine.usbDac,
+            error: 'USB 直传尚未激活，请先选择并授权 UAC2 设备',
+          )
+        : await dsp.configureEngine(
+            _config.engine,
+            deviceId: _config.engine == LiteAudioEngine.usbDac
+                ? _uac2Status.deviceId
+                : null,
+          );
     if (_disposed) return;
     if (!status.active &&
         fallbackOnFailure &&
