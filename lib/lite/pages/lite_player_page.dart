@@ -362,9 +362,8 @@ class _LiteSongPageState extends State<LiteSongPage> {
                                                 child: LiteFrostedTint(
                                                   tintTop: .3 * f,
                                                   tintBottom: .52 * f,
-                                                  // 模式背景色垫底：深色
-                                                  // 掺黑 5%、亮色掺白 5%。
-                                                  backdropAlpha: .05 * f,
+                                                  // 模式背景色垫底：深色掺黑 5%、亮色掺白 5%。
+                                                  backdropAlpha: .25 * f,
                                                 ),
                                               ),
                                             ],
@@ -574,10 +573,11 @@ class _LyricSummary extends StatelessWidget {
 /// 之上，占据封面顶到进度条之间的全部空间（Stack 的内在尺寸只算非
 /// positioned 子树，懒加载视口不会牵连 SliverFillRemaining 的内在查询）。
 ///
-/// - 居中用 [Scrollable.ensureVisible]（alignment .5）：不依赖视口换算，
-///   单行歌词（不具备滚动条件）展开后自然停在第 1 行；
+/// - 焦点行与缩小态摘要同一真值（窄通道 → 发布态 → 第 1 行），不自建
+///   行号语义；回中按行高直接换算偏移（懒加载视口里远处行未挂载也能
+///   跟随），单行歌词（不具备滚动条件）自然停在第 1 行；
 /// - 用户拖拽（dragDetails 非空）即上 6 秒保持锁：期间活动行变化不跟随，
-///   锁满自动回中当前行；程序化滚动不重置锁；
+///   锁满自动回中当前行；外部 seek（位置突变 >1.5s）提前解除锁并回中；
 /// - 打开面板与活动行切换（未锁时）都平滑回中。
 class _LyricPane extends StatefulWidget {
   const _LyricPane({required this.controller, required this.palette});
@@ -598,36 +598,47 @@ class _LyricPaneState extends State<_LyricPane> {
 
   static const Duration _followDuration = Duration(milliseconds: 380);
 
+  /// 跳转判定阈值：进度窄通道 tick 是 100ms 一拍，位置突变超过它即视为
+  /// 外部 seek（进度条/上一首/下一首等）——展开态必须立刻解除保持锁并
+  /// 回中焦点行（与缩小态摘要显示的行保持一致）。
+  static const double _kSeekJumpMs = 1500;
+
   final ScrollController _scroll = ScrollController();
 
-  /// 每行的 GlobalKey（按行号，供 ensureVisible 按行居中）。
-  final Map<int, GlobalKey> _lineKeys = <int, GlobalKey>{};
-
-  /// 用户交互后的保持锁：true = 活动行变化不自动回中。
+  /// 用户交互后的保持锁：true = 活动行变化不自动回中（外部 seek 会解除）。
   bool _userHold = false;
 
   Timer? _idleTimer;
 
-  /// 当前活动行（窄通道优先，未同步过回退发布态），无效返回 -1。
-  int get _activeIndex {
+  /// 上一次窄通道进度（跳转检测基准）。
+  double _lastPositionMs = 0;
+
+  /// 当前焦点行：与缩小态摘要同一真值、同一解析——窄通道优先，未同步过
+  /// 回退发布态，两者都无效落到第 1 行。面板不自建行号语义。
+  int get _focusIndex {
     final List<BasicLyricLine> lines = widget.controller.state.lyrics;
     final int narrow = widget.controller.lyricLineIndex.value;
     if (narrow >= 0 && narrow < lines.length) {
       return narrow;
     }
     final int published = widget.controller.state.lyricIndex;
-    return published >= 0 && published < lines.length ? published : -1;
+    if (published >= 0 && published < lines.length) {
+      return published;
+    }
+    return 0;
   }
 
   @override
   void initState() {
     super.initState();
     widget.controller.lyricLineIndex.addListener(_onActiveLineChanged);
+    widget.controller.playbackPosition.addListener(_onPositionChanged);
+    _lastPositionMs = widget.controller.playbackPosition.value.positionMs;
     // 面板挂载（展开）后把当前行平滑移到正中：收起态摘要只显示两行，
     // 展开时其余行淡入、当前行从摘要位置平移到面板中央。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        _centerOn(_activeIndex);
+        _centerOn(_focusIndex);
       }
     });
   }
@@ -638,15 +649,40 @@ class _LyricPaneState extends State<_LyricPane> {
     if (oldWidget.controller != widget.controller) {
       oldWidget.controller.lyricLineIndex.removeListener(_onActiveLineChanged);
       widget.controller.lyricLineIndex.addListener(_onActiveLineChanged);
+      oldWidget.controller.playbackPosition.removeListener(_onPositionChanged);
+      widget.controller.playbackPosition.addListener(_onPositionChanged);
+      _lastPositionMs = widget.controller.playbackPosition.value.positionMs;
     }
   }
 
   @override
   void dispose() {
     widget.controller.lyricLineIndex.removeListener(_onActiveLineChanged);
+    widget.controller.playbackPosition.removeListener(_onPositionChanged);
     _idleTimer?.cancel();
     _scroll.dispose();
     super.dispose();
+  }
+
+  /// 外部 seek（进度条拖动/上下一首）：位置突变即解除保持锁并回中焦点行，
+  /// 让展开态与缩小态摘要在跳转后始终指向同一句。正常播放 tick（100ms）
+  /// 不会误判。
+  void _onPositionChanged() {
+    if (!mounted) {
+      return;
+    }
+    final double positionMs =
+        widget.controller.playbackPosition.value.positionMs;
+    final double delta = (positionMs - _lastPositionMs).abs();
+    _lastPositionMs = positionMs;
+    if (delta <= _kSeekJumpMs) {
+      return;
+    }
+    if (_userHold) {
+      _idleTimer?.cancel();
+      _userHold = false;
+    }
+    _centerOn(_focusIndex);
   }
 
   void _onActiveLineChanged() {
@@ -655,29 +691,34 @@ class _LyricPaneState extends State<_LyricPane> {
     }
     setState(() {}); // 高亮行刷新。
     if (!_userHold) {
-      _centerOn(_activeIndex);
+      _centerOn(_focusIndex);
     }
   }
 
-  /// 把第 [index] 行滚到视口正中（alignment .5）；行未挂载或目标已在
-  /// 滚动边界外时由 ensureVisible 自行夹取（第 1 行/最后一行停边界）。
+  /// 把第 [index] 行滚到视口正中：偏移量按行高直接换算（index * 行高 -
+  /// (视口高 - 行高)/2，夹取到滚动边界），不依赖目标行的 GlobalKey——
+  /// 懒加载视口里远处行可能未挂载，ensureVisible 拿不到 context 会静默
+  /// 失败（跳转后歌词不跟随的主因）；偏移换算对未挂载行同样成立，
+  /// 第 1 行/最后一行/单行歌词由夹取自然停边界。
   void _centerOn(int index) {
-    if (index < 0) {
+    if (!_scroll.hasClients) {
       return;
     }
-    final BuildContext? ctx = _lineKeys[index]?.currentContext;
-    if (ctx == null) {
+    final double viewport = _scroll.position.viewportDimension;
+    if (viewport <= 0) {
       return;
     }
-    Scrollable.ensureVisible(
-      ctx,
+    final double target = (index * _kLineExtent - (viewport - _kLineExtent) / 2)
+        .clamp(0.0, _scroll.position.maxScrollExtent);
+    _scroll.animateTo(
+      target,
       duration: _followDuration,
       curve: Curves.easeOutCubic,
-      alignment: .5,
     );
   }
 
-  /// 用户交互（拖拽/点行）后的 6 秒保持锁，超时回中当前行。
+  /// 用户交互（拖拽）后的 6 秒保持锁，超时回中当前行。外部 seek（位置
+  /// 突变）会提前解除锁。
   void _hold() {
     _userHold = true;
     _idleTimer?.cancel();
@@ -686,7 +727,7 @@ class _LyricPaneState extends State<_LyricPane> {
         return;
       }
       setState(() => _userHold = false);
-      _centerOn(_activeIndex);
+      _centerOn(_focusIndex);
     });
   }
 
@@ -722,7 +763,6 @@ class _LyricPaneState extends State<_LyricPane> {
         unawaited(controller.togglePlay());
       }
     }
-    _hold();
     _centerOn(index);
   }
 
@@ -748,9 +788,8 @@ class _LyricPaneState extends State<_LyricPane> {
           itemCount: lines.length,
           itemBuilder: (BuildContext context, int index) {
             final BasicLyricLine line = lines[index];
-            final bool active = index == _activeIndex;
+            final bool active = index == _focusIndex;
             return GestureDetector(
-              key: _lineKeys.putIfAbsent(index, GlobalKey.new),
               behavior: HitTestBehavior.opaque,
               onTap: () => _openLine(index),
               child: Column(

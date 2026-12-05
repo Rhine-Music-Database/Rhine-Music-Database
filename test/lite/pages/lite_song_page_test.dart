@@ -84,6 +84,12 @@ class _Controller extends BasicController {
 
   void update(BasicViewState value) {
     snapshot = value;
+    // 窄通道与真实 _publish 同步（进度/歌词行），歌词跳转检测依赖它。
+    playbackPosition.value = (
+      positionMs: value.positionMs,
+      durationMs: value.durationMs,
+    );
+    lyricLineIndex.value = value.lyricIndex;
     notifyListeners();
   }
 }
@@ -214,15 +220,12 @@ void main() {
     final List<SirenSong> opened = <SirenSong>[];
     controller.update(_playing(_songA));
     await tester.pumpWidget(
-      _page(
-        controller,
-        _songA,
-        follow: true,
-        onOpenComments: opened.add,
-      ),
+      _page(controller, _songA, follow: true, onOpenComments: opened.add),
     );
 
-    await tester.tap(find.byKey(const ValueKey<String>('lite-toolbar-comment')));
+    await tester.tap(
+      find.byKey(const ValueKey<String>('lite-toolbar-comment')),
+    );
     // 跟随模式解析后的当前曲（playingTrack）作为评论归属。
     expect(opened.single.id, 'track-a');
   });
@@ -237,7 +240,12 @@ void main() {
     int opens = 0;
     controller.update(_playing(_songA));
     await tester.pumpWidget(
-      _page(controller, _songA, follow: true, onOpenAudioSettings: () => opens++),
+      _page(
+        controller,
+        _songA,
+        follow: true,
+        onOpenAudioSettings: () => opens++,
+      ),
     );
 
     await tester.tap(
@@ -289,7 +297,11 @@ void main() {
           matching: find.byType(Icon),
         ),
       );
-      expect(icon.icon, entry.value, reason: 'queueMode=${entry.key} 应显示 ${entry.value} 图标');
+      expect(
+        icon.icon,
+        entry.value,
+        reason: 'queueMode=${entry.key} 应显示 ${entry.value} 图标',
+      );
       // 工具栏图标逻辑尺寸较常规（20）大 10%。
       expect(icon.size, 22);
     }
@@ -481,5 +493,62 @@ void main() {
     await tester.pump(const Duration(seconds: 6));
     await tester.pumpAndSettle();
     expect(scroll.offset, 0);
+  });
+
+  testWidgets('外部 seek：位置突变解除保持锁，展开态跟随焦点行', (tester) async {
+    tester.view.physicalSize = const Size(400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final _Controller controller = _Controller();
+    addTearDown(controller.dispose);
+    controller.update(
+      BasicViewState(
+        playingTrack: _songA,
+        song: _songA,
+        playing: true,
+        lyricIndex: 0,
+        lyrics: <BasicLyricLine>[
+          for (int i = 0; i < 20; i++)
+            BasicLyricLine(startMs: i * 10000, text: '第${i + 1}句'),
+        ],
+      ),
+    );
+    await tester.pumpWidget(_page(controller, _songA, follow: true));
+
+    await tester.tap(find.byKey(const ValueKey<String>('lite-toolbar-lyrics')));
+    await tester.pumpAndSettle();
+    final ScrollController scroll = tester
+        .widget<ListView>(find.byType(ListView))
+        .controller!;
+
+    // 用户先拖离当前行，保持锁生效中。
+    await tester.drag(find.byType(ListView), const Offset(0, -300));
+    await tester.pumpAndSettle();
+    expect(scroll.offset, greaterThan(0));
+
+    // 外部 seek：进度突变到第 4 行（startMs 30s）——保持锁被解除，
+    // 展开态回中焦点行（与缩小态摘要显示的行一致）。
+    controller.update(
+      BasicViewState(
+        playingTrack: _songA,
+        song: _songA,
+        playing: true,
+        lyricIndex: 3,
+        positionMs: 31000,
+        durationMs: 200000,
+        lyrics: <BasicLyricLine>[
+          for (int i = 0; i < 20; i++)
+            BasicLyricLine(startMs: i * 10000, text: '第${i + 1}句'),
+        ],
+      ),
+    );
+    await tester.pumpAndSettle();
+    final double viewport = scroll.position.viewportDimension;
+    final double expected = (3 * 72 - (viewport - 72) / 2).clamp(
+      0.0,
+      scroll.position.maxScrollExtent,
+    );
+    expect(scroll.offset, expected);
   });
 }
