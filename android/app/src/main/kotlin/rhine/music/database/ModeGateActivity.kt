@@ -55,7 +55,7 @@ class ModeGateActivity : Activity() {
             message = (if (saveFailed) "未能保存模式，请重试。\n\n" else "") + MODE_MESSAGE,
             actions = listOf(
                 TerminalAction("行动模式", primary = true) { saveMode(RhineMode.LITE) },
-                TerminalAction("完全模式") { saveMode(RhineMode.FULL) },
+                TerminalAction("完全模式（过时）") { saveMode(RhineMode.FULL) },
                 TerminalAction("退出") { finishAffinity() },
             ),
         )
@@ -182,7 +182,7 @@ class ModeGateActivity : Activity() {
     }
 
     private companion object {
-        const val MODE_MESSAGE = """完全模式
+        const val MODE_MESSAGE = """完全模式（过时）
 和其他平台接近的界面样式和性能开销；不建议 GPU 性能低于 Snapdragon 8 Gen 5 的设备选择。
 
 行动模式

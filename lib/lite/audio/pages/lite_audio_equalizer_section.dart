@@ -137,7 +137,7 @@ class LiteEqualizerSection extends StatelessWidget {
                   key: const ValueKey<String>('lite-eq-toggle'),
                   title: '启用均衡器',
                   subtitle: 'EQUALIZER MASTER',
-                  description: '关闭后保留参数但不创建均衡器效果。',
+                  // description: '关闭后保留参数但不创建均衡器效果。',
                   value: enabled,
                   onChanged: (bool value) => unawaited(
                     link.update(
@@ -191,7 +191,7 @@ class LiteEqualizerSection extends StatelessWidget {
                 LiteAudioSliderRow(
                   key: const ValueKey<String>('lite-eq-preamp'),
                   title: '前置放大',
-                  description: '降低可给后续增益留余量；正值会提高削波风险。',
+                  // description: '降低可给后续增益留余量；正值会提高削波风险。',
                   valueLabel: formatDb(config.eq.preampDb),
                   value: config.eq.preampDb,
                   min: -24,

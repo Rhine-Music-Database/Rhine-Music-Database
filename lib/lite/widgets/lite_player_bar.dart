@@ -22,6 +22,7 @@ class LitePlayerBar extends StatefulWidget {
     required this.onTrack,
     required this.onQueue,
     this.onTogglePlay,
+    this.onCaptureReady,
   });
 
   final BasicController controller;
@@ -32,6 +33,13 @@ class LitePlayerBar extends StatefulWidget {
   final void Function(SirenSong song, LiteFlightSource? flight) onTrack;
   final VoidCallback onQueue;
   final VoidCallback? onTogglePlay;
+
+  /// [flight] 注册条子的实时捕获函数（[_LitePlayerBarState._captureFlight]）：
+  /// 详情退场时按当前播放曲目重新捕获条子现状，退场共享元素副本改飞当前
+  /// 这首——否则副本还是打开时那份，旧封面会在返回瞬间闪现。见
+  /// [LiteDetailFlight.liveSource]。
+  final void Function(LiteFlightSource? Function(SirenSong track))?
+  onCaptureReady;
 
   @override
   State<LitePlayerBar> createState() => _LitePlayerBarState();
@@ -74,6 +82,20 @@ class _LitePlayerBarState extends State<LitePlayerBar>
   _Neighbor? _nextNeighbor;
 
   Timer? _grace;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.onCaptureReady?.call(_captureFlight);
+  }
+
+  @override
+  void didUpdateWidget(LitePlayerBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.onCaptureReady != widget.onCaptureReady) {
+      widget.onCaptureReady?.call(_captureFlight);
+    }
+  }
 
   // [flight] 入场起点捕获钥匙：面板（含进度线的磨砂面）、封面、标题、艺术家。
   final GlobalKey _panelKey = GlobalKey();

@@ -65,6 +65,11 @@ class LiteApp extends StatefulWidget {
 
 class _LiteAppState extends State<LiteApp> {
   final LiteNavigation _navigation = LiteNavigation('archive');
+
+  /// [flight] 播放条注册的实时捕获函数：详情退场时按当前播放曲目重新捕获
+  /// 条子现状，切歌后退场副本改飞当前这首（见 LiteDetailFlight.liveSource）。
+  LiteFlightSource? Function(SirenSong)? _captureFlightFromBar;
+
   final BasicSettingsPort _port = SharedPreferencesBasicSettingsPort();
   late final PluginManager _plugins = widget.pluginManager ?? PluginManager();
   final PluginBridgeClient _bridge = PluginBridgeClient();
@@ -466,7 +471,10 @@ class _LiteAppState extends State<LiteApp> {
 
   // [row] 点歌曲行直接起播；点到的就是当前这首时改为进详情页，不打断播放。
   void _playSong(SirenSong song) {
-    final SirenSong? current = _controller.state.song;
+    // 判定必须用 playingTrack（真正的播放身份）：打开歌单/专辑/歌手目录会
+    // 把 state.song 预选为第一首（只选中不播），拿它比较会让列表刷新/加载
+    // 后的第一条单击被误判成「点的是当前这首」而直接进详情页、不起播。
+    final SirenSong? current = _controller.state.playingTrack;
     if (kDebugMode) {
       LitePerfMonitor.event('play_song', <String, Object?>{
         'id': song.id,
@@ -557,6 +565,15 @@ class _LiteAppState extends State<LiteApp> {
               // [dismiss] 下拉退场过阈值：交给 back()（置 flightClosing 并
               // 递增关闭纪元），flight 从拖到的进度接着倒放。
               onDismiss: _navigation.back,
+              // [stale] 退场时按当前播放曲目重新捕获条子现状：切歌后退场
+              // 副本改飞当前这首，旧封面不会在返回瞬间闪现，动画照常保留
+              // （见 LiteDetailFlight.liveSource）。
+              liveSource: () {
+                final SirenSong? track = _controller.state.playingTrack;
+                return track == null
+                    ? null
+                    : _captureFlightFromBar?.call(track);
+              },
               child: page,
             ),
     );
@@ -865,6 +882,8 @@ class _LiteAppState extends State<LiteApp> {
       playerBar: LitePlayerBar(
         controller: _controller,
         onTogglePlay: _togglePlayWithFade,
+        // [flight] 注册条子的实时捕获函数，退场时按当前播放曲目重新捕获。
+        onCaptureReady: (capture) => _captureFlightFromBar = capture,
         // [follow] 播放条进来的详情跟随当前播放曲目；点条目进来的保持固定曲。
         // [flight] onTrack 携带点击瞬间捕获的入场起点（条子/封面/标题/艺术家
         // 的全局矩形），播放条入口用它做展开式入场；null 回退普通打开。

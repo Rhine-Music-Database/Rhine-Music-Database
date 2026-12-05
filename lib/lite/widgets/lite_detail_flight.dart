@@ -89,6 +89,15 @@ class LiteSongFlightKeys {
   final GlobalKey artist = GlobalKey();
 }
 
+/// [flight] 退场时的实时捕获回调：详情开着的时候切了歌，条子上已经是
+/// 新曲目——退场前重新捕获条子现状（矩形 + 当前曲目 + 当前上屏的封面
+/// 路径），退场副本改飞当前这首。否则副本取**打开时那份**封面/文字，
+/// 带着旧封面飞回已显示新曲目的条子上，旧封面在返回的一瞬间闪现；且
+/// 落点那一刻副本内容与条子内容不同，摘层时还要再跳一次。捕获失败
+/// （null）沿用打开时捕获的 source，退场照旧。共享元素动画始终保留，
+/// 不因切歌而缺席。
+typedef LiteFlightLiveSource = LiteFlightSource? Function();
+
 /// 飞行进度（0..1，已过缓动；1 = 完成）。页面用它把共享元素真身藏到
 /// 交接窗口开始，再淡入接棒。
 class LiteFlightScope extends InheritedWidget {
@@ -150,6 +159,7 @@ class LiteDetailFlight extends StatefulWidget {
     required this.source,
     required this.flightKeys,
     required this.child,
+    this.liveSource,
     this.closeEpoch,
     this.onClosed,
     this.onDismiss,
@@ -158,6 +168,10 @@ class LiteDetailFlight extends StatefulWidget {
 
   final LiteFlightSource source;
   final LiteSongFlightKeys flightKeys;
+
+  /// [flight] 退场时的实时捕获回调（见 [LiteFlightLiveSource]）：详情开着
+  /// 时切了歌，退场副本改飞当前这首。
+  final LiteFlightLiveSource? liveSource;
 
   /// 真详情页（LiteSongPage，挂了 [LiteSongFlightKeys]）。
   final Widget child;
@@ -341,6 +355,11 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
   bool _closedNotified = false;
   _FlightRects? _rects;
 
+  /// [stale] 退场时重新捕获的条子现状（null = 沿用打开时的
+  /// [LiteDetailFlight.source]）：详情开着时切了歌的话，退场副本的内容与
+  /// 起点矩形都换成当前这首，落回条子无内容跳变。
+  LiteFlightSource? _closeSource;
+
   void _publish() {
     final double raw = _controller.value;
     final double t = _kCurve.transform(raw);
@@ -367,6 +386,19 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
   void _startClose() {
     if (_closing || !mounted) return;
     _closing = true;
+    // [stale] 退场前重新捕获条子现状：详情开着时切了歌的话，条子上已是
+    // 新曲目——副本改飞当前这首（矩形与内容一起换），落回条子无内容跳变，
+    // 旧封面不会在返回瞬间闪现。捕获失败沿用打开时那份，动画照旧。
+    final LiteFlightSource? fresh = widget.liveSource?.call();
+    if (fresh != null) {
+      final _FlightRects? rects = _measuredRects(fresh);
+      if (rects != null) {
+        setState(() {
+          _closeSource = fresh;
+          _rects = rects;
+        });
+      }
+    }
     if (_controller.value <= 0) {
       // 尚未起步就被关闭：没有可倒放的过程，直接收尾摘层。
       _notifyClosed();
@@ -378,10 +410,12 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
   }
 
   /// 用**实测**图层矩形组装（播放条点击瞬间捕获 + 首帧后量到的落点）。
+  /// [source] 是起点数据的来源：入场用 [LiteDetailFlight.source]，退场可能
+  /// 换成重新捕获的条子现状（[LiteDetailFlight.liveSource]）。
   /// 全局 → 图层局部走**完整逆变换**：壳层外还有 LiteDisplayScaleViewport
   /// 的整树 `Transform.scale`（设置里可调显示缩放），只做 `shift(-origin)`
   /// 平移在缩放 ≠ 1 时会把矩形按缩放系数整体错位。
-  _FlightRects? _measuredRects() {
+  _FlightRects? _measuredRects(LiteFlightSource source) {
     final RenderBox? self = context.findRenderObject() as RenderBox?;
     if (self == null || !self.attached || !self.hasSize) return null;
     final Matrix4 globalToLayer = self.getTransformTo(null)..invert();
@@ -402,7 +436,7 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
 
     // 连面窗口：播放条矩形向下扩到底栏底（图层底）。条子+底栏本来就是
     // 一块无缝的磨砂面，展开窗口以整块面为起点。
-    final Rect rawPanel = local(widget.source.panel);
+    final Rect rawPanel = local(source.panel);
     final Rect panel = Rect.fromLTRB(
       rawPanel.left,
       rawPanel.top,
@@ -412,9 +446,9 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
     return (
       layer: self.size,
       panel: panel,
-      cover: local(widget.source.cover),
-      title: local(widget.source.title),
-      artist: local(widget.source.artist),
+      cover: local(source.cover),
+      title: local(source.title),
+      artist: local(source.artist),
       // 落点实测；某个元素测不到（比如没有艺术家-专辑行的歌）就让它落回
       // 原地，随交接一起淡出。
       coverTo: rectOfKey(widget.flightKeys.cover) ?? panel,
@@ -425,7 +459,7 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
 
   void _measureAndStart() {
     if (!mounted) return;
-    final _FlightRects? rects = _measuredRects();
+    final _FlightRects? rects = _measuredRects(widget.source);
     if (rects == null) {
       // 布局未就绪（理论只在极端时序出现）：下一帧重试。绝不退回解析
       // 近似——缩放视口/任意祖先变换下解析值都可能错位，宁缺一帧不错位。
@@ -536,6 +570,9 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
             // 表面已完全不透明、条子被遮住，副本才独当一面，全程同一时刻
             // 只有一份清晰的字。退场倒放时同一条 opacity 反向，也严丝合缝。
             final double copyOpacity = (1 - reveal) * surfaceFade;
+            // [stale] 退场副本内容取重新捕获的那份（切歌后 = 当前这首），
+            // 未重新捕获（没切歌或捕获失败）沿用打开时那份。
+            final LiteFlightSource source = _closeSource ?? widget.source;
             return Stack(
               fit: StackFit.expand,
               children: <Widget>[
@@ -596,7 +633,7 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
                 //    用户报的「触发返回时闪一下」。常驻（隐形）后返回动画直接
                 //    用现成的那一帧反向飞回去。
                 _CoverCopy(
-                  source: widget.source,
+                  source: source,
                   rect: Rect.lerp(rects.cover, rects.coverTo, flyT)!,
                   dimension: rects.coverTo.shortestSide
                       .clamp(64.0, 560.0)
@@ -604,7 +641,7 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
                   opacity: copyOpacity,
                 ),
                 _TextCopy(
-                  text: widget.source.song.title,
+                  text: source.song.title,
                   from: rects.title,
                   to: rects.titleTo,
                   progress: flyT,
@@ -619,8 +656,8 @@ class _LiteDetailFlightState extends State<LiteDetailFlight>
                   // 副本淡出真身淡入时文本无跳变；出发帧与条子上的短文本
                   // 差异可接受（小字号且被表面覆盖瞬间）。
                   text: liteSongSubtitle(
-                    widget.source.song.artist,
-                    widget.source.song.album,
+                    source.song.artist,
+                    source.song.album,
                   ),
                   from: rects.artist,
                   to: rects.artistTo,

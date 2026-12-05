@@ -452,6 +452,77 @@ void main() {
     },
   );
 
+  // [stale] 详情开着时切了歌：退场前按当前播放曲目重新捕获条子现状，
+  // 退场副本改飞当前这首（内容与起点矩形一起换）——否则副本带着打开时
+  // 那份旧封面飞回已显示新曲目的条子上，返回瞬间闪旧封面。共享元素动画
+  // 始终保留，不因切歌而缺席。
+  testWidgets('close after a track change flies the live song back to the bar', (
+    tester,
+  ) async {
+    const SirenSong next = SirenSong(
+      id: 'flight-track-b',
+      title: '换曲后的标题',
+      artist: '换曲后的艺术家',
+      album: '',
+      albumId: '',
+      cover: '',
+      sourceUrl: '',
+      lyricUrl: '',
+      durationMs: 120000,
+    );
+    const LiteFlightSource recaptured = LiteFlightSource(
+      panel: _kPanel,
+      cover: _kCover,
+      title: _kTitle,
+      artist: _kArtist,
+      song: next,
+    );
+    final ValueNotifier<int> epoch = ValueNotifier<int>(0);
+    addTearDown(epoch.dispose);
+    int closedCount = 0;
+    final LiteSongFlightKeys keys = LiteSongFlightKeys();
+    final LiteDetailFlight flight = LiteDetailFlight(
+      source: const LiteFlightSource(
+        panel: _kPanel,
+        cover: _kCover,
+        title: _kTitle,
+        artist: _kArtist,
+        song: _song,
+      ),
+      flightKeys: keys,
+      // 详情开着时条子已换成 next：退场回调返回重新捕获的现状。
+      liveSource: () => recaptured,
+      closeEpoch: epoch,
+      onClosed: () => closedCount++,
+      child: Column(
+        children: <Widget>[
+          const SizedBox(height: 40),
+          SizedBox(key: keys.cover, width: 100, height: 100),
+          Text(key: keys.title, '换曲后的标题'),
+          Text(key: keys.artist, '换曲后的艺术家'),
+        ],
+      ),
+    );
+
+    await tester.pumpWidget(_harness(flight));
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.pumpAndSettle();
+
+    epoch.value++;
+    await tester.pumpAndSettle();
+
+    // 退场完成：副本回到条子矩形（动画保留），内容换成当前这首——
+    // 旧标题/旧艺术家不再出现，返回瞬间不会闪打开时的那份。
+    expect(closedCount, 1);
+    final Rect backRect = tester.getRect(find.byType(LiteCover));
+    expect(backRect.top, closeTo(_kCover.top, 24));
+    expect(backRect.left, closeTo(_kCover.left, 24));
+    expect(find.text('换曲后的标题'), findsNWidgets(2));
+    expect(find.text('换曲后的艺术家'), findsNWidgets(2));
+    expect(find.text('标题文本'), findsNothing);
+    expect(find.text('艺术家文本'), findsNothing);
+  });
+
   testWidgets(
     'missing artist row falls back gracefully (copy lands in place)',
     (tester) async {
