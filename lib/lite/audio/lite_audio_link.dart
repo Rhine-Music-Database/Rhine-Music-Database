@@ -260,8 +260,9 @@ class LiteAudioLink extends ChangeNotifier {
         devices.any(
           (LiteUac2Device device) => device.id == _uac2Status.deviceId,
         );
+    final bool routeLost = _uac2Status.active && !activeDeviceStillPresent;
     _uac2Devices = devices;
-    if (_uac2Status.active && !activeDeviceStillPresent) {
+    if (routeLost) {
       _reconnectDevice = previous;
       _uac2Status = LiteUac2Status(
         deviceId: _uac2Status.deviceId,
@@ -271,6 +272,11 @@ class LiteAudioLink extends ChangeNotifier {
         warning: _config.uac2.autoReconnect
             ? 'USB DAC 已断开，等待重新枚举'
             : 'USB DAC 已断开',
+      );
+      _engineStatus = LiteEngineStatus(
+        engine: LiteAudioEngine.usbDac,
+        deviceId: _uac2Status.deviceId,
+        error: 'USB DAC 已断开',
       );
     } else if (_uac2Status.active) {
       _reconnectDevice = null;
@@ -301,9 +307,7 @@ class LiteAudioLink extends ChangeNotifier {
       unawaited(routeUac2(devices.first.id));
       return;
     }
-    if (!_uac2Status.active) {
-      unawaited(_applyDspOptionsAndPayload());
-    }
+    if (routeLost) unawaited(_fallbackFromUsbRoute());
   }
 
   Future<bool> routeUac2(String deviceId) async {
@@ -385,6 +389,18 @@ class LiteAudioLink extends ChangeNotifier {
   Future<void> _applyDspOptionsAndPayload() async {
     await _applyDspOptions(_config.uac2);
     await applyDsp();
+  }
+
+  Future<void> _fallbackFromUsbRoute() async {
+    if (_disposed ||
+        _uac2Status.active ||
+        _config.engine != LiteAudioEngine.usbDac) {
+      return;
+    }
+    _config = _config.copyWith(engine: LiteAudioEngine.androidManaged);
+    await storage.write(storageKey, jsonEncode(_config.toJson()));
+    await configureEngine();
+    await _applyDspOptionsAndPayload();
   }
 
   Future<bool> updateUac2(LiteUac2Settings settings) async {

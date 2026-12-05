@@ -707,6 +707,8 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 20));
     expect(link.uac2Status.active, isFalse);
     expect(link.uac2Status.warning, contains('等待重新枚举'));
+    expect(link.config.engine, LiteAudioEngine.androidManaged);
+    expect(link.engineStatus.active, isTrue);
 
     uac2.emitDevices(const <LiteUac2Device>[device]);
     await Future<void>.delayed(const Duration(milliseconds: 20));
