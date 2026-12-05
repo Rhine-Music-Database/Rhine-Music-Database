@@ -54,6 +54,11 @@ class LiteNavigation extends ChangeNotifier {
   String get currentId => _currentId;
   Widget? get detail => _details.lastOrNull;
 
+  /// [stack] 详情栈全量（自底向上）。壳层按此整栈渲染：被顶部详情盖住的
+  /// 底层详情保持挂载——从队列等二级详情返回时，flight 详情不重挂，入场
+  /// 动画不重放、封面不重解析（返回闪旧封面的根源）。
+  List<Widget> get details => List.unmodifiable(_details);
+
   // Shell 在 provider 页面集变更后同步导航边界。
   void updatePages(List<LitePage> pages) {
     assert(

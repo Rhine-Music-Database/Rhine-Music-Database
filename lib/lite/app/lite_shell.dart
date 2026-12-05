@@ -386,16 +386,16 @@ class _LiteShellState extends State<LiteShell> {
                 // 塌回。RepaintBoundary 把 flight 的逐帧重绘隔离在独立图层——
                 // 不加边界的话每帧重绘会上溯到最近的边界祖先，把整棵壳层
                 // （列表/顶栏/浮层）拖着重录，debug 下卡顿极其明显。
-                if (flightOpen)
-                  Positioned.fill(child: RepaintBoundary(child: detail)),
-                // [detail] 其他详情页：同样在**顶层铺满整个安全区**，把品牌栏、
-                // 列表、播放条/底栏全部盖住（品牌栏留在布局里只是被盖住，
-                // 不是被抽掉）——下拉退出时它会跟着整页下移逐渐露出来，
-                // 打开/关闭也不会有「顶栏没了又多回来」的布局跳变。
-                if (detail != null && detail is! LiteDetailFlight)
+                // [stack] 整栈渲染详情：顶层详情盖上时，底下的详情（含
+                // flight）保持挂载——从队列返回时 flight 不重挂，入场动画
+                // 不重放、封面不重解析。各层自带上移/表面变换与纸底，自底
+                // 向上叠放，顶层自然盖住底层。
+                for (final Widget detail in navigation.details)
                   Positioned.fill(
-                    // [dismiss] 可下拉退出的详情自带上移变换与纸底，直接当整层。
-                    child: detail is LiteDetailDismiss
+                    child: detail is LiteDetailFlight
+                        ? RepaintBoundary(child: detail)
+                        // [dismiss] 可下拉退出的详情自带上移变换与纸底，直接当整层。
+                        : detail is LiteDetailDismiss
                         ? detail
                         : ColoredBox(
                             key: ValueKey<int>(detail.hashCode),

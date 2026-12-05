@@ -294,6 +294,58 @@ void main() {
     expect(find.text('RHINE LAB'), findsOneWidget);
   });
 
+  testWidgets(
+    'queue above a flight detail keeps the flight mounted after back',
+    (tester) async {
+      final navigation = LiteNavigation('archive');
+      addTearDown(navigation.dispose);
+      await tester.pumpWidget(_app(navigation));
+
+      const Key flightPage = ValueKey<String>('flight-page-content');
+      navigation.openDetail(
+        LiteDetailFlight(
+          source: const LiteFlightSource(
+            panel: Rect.fromLTWH(0, 500, 393, 40),
+            cover: Rect.fromLTWH(20, 508, 38, 38),
+            title: Rect.fromLTWH(70, 510, 120, 16),
+            artist: Rect.fromLTWH(70, 528, 90, 10),
+            song: SirenSong(
+              id: 'nav-flight',
+              title: '标题',
+              artist: '艺术家',
+              album: '',
+              albumId: '',
+              cover: '',
+              sourceUrl: '',
+              lyricUrl: '',
+              durationMs: 60000,
+            ),
+          ),
+          flightKeys: LiteSongFlightKeys(),
+          closeEpoch: navigation.flightCloseEpoch,
+          onClosed: navigation.finishFlightClose,
+          child: SizedBox.expand(key: flightPage),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // [stack] 在 flight 之上压一层二级详情（队列同款形态）：flight 必须
+      // 保持挂载——重挂会重放入场动画、封面重解析（返回闪旧封面）。
+      navigation.openDetail(const SizedBox.expand(key: _content));
+      await tester.pump();
+      expect(find.byKey(_content), findsOneWidget);
+      expect(find.byKey(flightPage), findsOneWidget);
+
+      // 返回揭掉顶层：flight 原样接棒，不重放入场（重放会驱动 500ms 动画
+      // 帧；整页此刻也不会回到透明）。
+      navigation.back();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(flightPage), findsOneWidget);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    },
+  );
+
   testWidgets('slide detail back defers removal until the reverse finishes', (
     tester,
   ) async {
