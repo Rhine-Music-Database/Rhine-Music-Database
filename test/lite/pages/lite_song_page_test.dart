@@ -584,4 +584,39 @@ void main() {
     );
     expect(scroll.offset, expected);
   });
+
+  testWidgets('小屏封面动态避让：标题与底部控件留在视口内', (tester) async {
+    tester.view.physicalSize = const Size(400, 560);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final _Controller controller = _Controller();
+    addTearDown(controller.dispose);
+    controller.update(
+      BasicViewState(
+        playingTrack: _songA,
+        song: _songA,
+        playing: true,
+        lyricIndex: 0,
+        lyrics: <BasicLyricLine>[
+          for (int i = 0; i < 3; i++)
+            BasicLyricLine(startMs: i * 10000, text: '第${i + 1}句'),
+        ],
+      ),
+    );
+    await tester.pumpWidget(_page(controller, _songA, follow: true));
+    await tester.pumpAndSettle();
+
+    // 封面避让后列内在高度不超视口：标题在顶部之内，工具栏底部不越界。
+    expect(
+      tester.getRect(find.text(_songA.title)).top,
+      greaterThanOrEqualTo(0),
+    );
+    expect(
+      tester
+          .getRect(find.byKey(const ValueKey<String>('lite-open-queue')))
+          .bottom,
+      lessThanOrEqualTo(560),
+    );
+  });
 }

@@ -71,14 +71,45 @@ class _LiteSongPageState extends State<LiteSongPage> {
   final GlobalKey _lyricRegionKey = GlobalKey();
   double? _lyricRegionExtent;
 
-  void _measureLyricRegion() {
-    final double? extent = _lyricRegionKey.currentContext?.size?.height;
-    if (extent == null) {
+  /// [lyrics] 页面固定开销（标题区 + 播放控制区 + 上下间距 + 工具栏）：
+  /// 这些块的高度不随 sliver 扩展变化，帧后实测，用于封面避让预算。
+  final GlobalKey _titleKey = GlobalKey();
+  final GlobalKey _controlsKey = GlobalKey();
+  double? _fixedOverhead;
+
+  /// LayoutBuilder 视口高度（构建期记录，测量里换算分数间距用）。
+  double _pageExtent = 0;
+
+  /// 帧后实测：中部区域高度（居中换算）与固定开销（封面避让预算）。
+  /// 变化超过 0.5px 才刷新，避免重建循环。
+  void _measureLayout() {
+    final double? regionExtent = _lyricRegionKey.currentContext?.size?.height;
+    if (regionExtent != null) {
+      final double? current = _lyricRegionExtent;
+      if (current == null || (regionExtent - current).abs() > .5) {
+        setState(() => _lyricRegionExtent = regionExtent);
+      }
+    }
+    final double? titleH = _titleKey.currentContext?.size?.height;
+    final double? controlsH = _controlsKey.currentContext?.size?.height;
+    if (titleH == null || controlsH == null) {
       return;
     }
-    final double? current = _lyricRegionExtent;
-    if (current == null || (extent - current).abs() > .5) {
-      setState(() => _lyricRegionExtent = extent);
+    final double gapTop = (_pageExtent * .035).clamp(18.0, 32.0);
+    final double gapBottom = (_pageExtent * .018).clamp(12.0, 22.0);
+    // 24 = SliverFillRemaining 子树的左右上下 padding（12+12）；顶部空隙
+    // 与外层 build 同式（屏幕高 * .025）；72 = _PlayerToolbar 固定高。
+    final double overhead =
+        24 +
+        MediaQuery.sizeOf(context).height * .025 +
+        titleH +
+        gapTop +
+        controlsH +
+        gapBottom +
+        72;
+    final double? current = _fixedOverhead;
+    if (current == null || (overhead - current).abs() > .5) {
+      setState(() => _fixedOverhead = overhead);
     }
   }
 
@@ -107,18 +138,40 @@ class _LiteSongPageState extends State<LiteSongPage> {
       final String subtitle = liteSongSubtitle(song.artist, song.album);
       final LitePalette palette = LitePalette.of(context);
       // [lyrics] 帧后实测中部区域高度（封面居中换算依赖它），变化才刷新。
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _measureLyricRegion(),
-      );
+      WidgetsBinding.instance.addPostFrameCallback((_) => _measureLayout());
       return LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) {
+          // [lyrics] 视口高度记录：帧后实测固定开销时换算分数间距用。
+          _pageExtent = constraints.maxHeight;
           // 参考图里的封面占页面主体的大部分，但窄屏或矮屏仍要为歌词、进度
           // 和两组控制留足空间；尺寸同时受可用宽高约束。
+          // [lyrics] 封面动态避让：固定开销（标题区/播放控制区/上下间距/
+          // 工具栏）帧后实测——这些块的高度不随 sliver 扩展变化，用它从
+          // 视口高度反推封面预算：cover ≤ 视口 - 固定开销 - 封面/摘要间距
+          // - 摘要槽。小屏上封面自动缩小让位，列内在高度恒 ≤ 视口，标题/
+          // 底部控件不再被挤出。首帧实测未到时沿用旧上限，下一帧校正。
+          final double lyricGap = (constraints.maxHeight * .024).clamp(
+            16.0,
+            28.0,
+          );
+          final double? overhead = _fixedOverhead;
           final double coverSize = math.min(
             560,
             math.min(
               math.max(120, constraints.maxWidth - 48),
-              math.max(140, constraints.maxHeight * .43),
+              math.min(
+                math.max(140, constraints.maxHeight * .43),
+                math.max(
+                  96,
+                  overhead == null
+                      ? double.infinity
+                      : constraints.maxHeight -
+                            overhead -
+                            lyricGap -
+                            _LyricSummary.kExtent -
+                            4,
+                ),
+              ),
             ),
           );
           return CustomScrollView(
@@ -137,7 +190,9 @@ class _LiteSongPageState extends State<LiteSongPage> {
                       SizedBox(
                         height: (MediaQuery.sizeOf(context).height) * .025,
                       ),
+                      // [lyrics] 标题行（键供帧后实测固定开销）。
                       Row(
+                        key: _titleKey,
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
                           Expanded(
@@ -277,14 +332,10 @@ class _LiteSongPageState extends State<LiteSongPage> {
                                   ),
                                 ),
                                 // [lyrics] 封面与歌词块间距：展开时收拢为 0，
-                                // 让封面正中不受扰动；收起时为原值。
+                                // 让封面正中不受扰动；收起时为原值（与封面
+                                // 避让上限共用同一 lyricGap 取值）。
                                 AnimatedContainer(
-                                  height: lyricsExpanded
-                                      ? 0
-                                      : (constraints.maxHeight * .024).clamp(
-                                          16.0,
-                                          28.0,
-                                        ),
+                                  height: lyricsExpanded ? 0 : lyricGap,
                                   duration: const Duration(milliseconds: 320),
                                   curve: Curves.easeInOutCubic,
                                 ),
@@ -295,11 +346,23 @@ class _LiteSongPageState extends State<LiteSongPage> {
                                 if (lyricsExpanded)
                                   const SizedBox.shrink()
                                 else
-                                  _LyricSummary(
-                                    controller: controller,
-                                    state: state,
-                                    available: showLyrics,
-                                    palette: palette,
+                                  // [lyrics] 摘要槽恒定占住两行高度（原文 +
+                                  // 翻译/下一行预览）：歌词异步加载完成前就
+                                  // 预留到位，列的内在高度不再随加载变化——
+                                  // 小屏上摘要晚出现时不会把底部控件挤出
+                                  // SliverFillRemaining 视口。内容垂直居中，
+                                  // 单行态（暂无歌词/加载中）也落在同一中心。
+                                  SizedBox(
+                                    height: _LyricSummary.kExtent,
+                                    width: double.infinity,
+                                    child: Center(
+                                      child: _LyricSummary(
+                                        controller: controller,
+                                        state: state,
+                                        available: showLyrics,
+                                        palette: palette,
+                                      ),
+                                    ),
                                   ),
                                 const Spacer(),
                               ],
@@ -383,70 +446,78 @@ class _LiteSongPageState extends State<LiteSongPage> {
                           ],
                         ),
                       ),
-                      if (isCurrent) ...[
-                        _SeekControl(controller: controller, state: state),
-                        const SizedBox(height: 8),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: <Widget>[
-                            _RoundAction(
-                              glyph: LiteGlyph.previous,
-                              onTap: controller.previous,
+                      // [lyrics] 播放控制区打包（键供帧后实测固定开销）；
+                      // stretch 与拆散版布局逐像素一致。
+                      Column(
+                        key: _controlsKey,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: <Widget>[
+                          if (isCurrent) ...[
+                            _SeekControl(controller: controller, state: state),
+                            const SizedBox(height: 8),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: <Widget>[
+                                _RoundAction(
+                                  glyph: LiteGlyph.previous,
+                                  onTap: controller.previous,
+                                ),
+                                const SizedBox(width: 24),
+                                _RoundAction(
+                                  glyph: state.playing
+                                      ? LiteGlyph.pause
+                                      : LiteGlyph.play,
+                                  primary: true,
+                                  onTap: state.buffering
+                                      ? null
+                                      : widget.onTogglePlay ??
+                                            controller.togglePlay,
+                                ),
+                                const SizedBox(width: 24),
+                                _RoundAction(
+                                  glyph: LiteGlyph.next,
+                                  onTap: controller.next,
+                                ),
+                              ],
                             ),
-                            const SizedBox(width: 24),
-                            _RoundAction(
-                              glyph: state.playing
-                                  ? LiteGlyph.pause
-                                  : LiteGlyph.play,
-                              primary: true,
-                              onTap: state.buffering
-                                  ? null
-                                  : widget.onTogglePlay ??
-                                        controller.togglePlay,
-                            ),
-                            const SizedBox(width: 24),
-                            _RoundAction(
-                              glyph: LiteGlyph.next,
-                              onTap: controller.next,
+                          ] else ...<Widget>[
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: <Widget>[
+                                const _RoundAction(
+                                  glyph: LiteGlyph.previous,
+                                  onTap: null,
+                                ),
+                                const SizedBox(width: 24),
+                                _RoundAction(
+                                  glyph: LiteGlyph.play,
+                                  primary: true,
+                                  onTap: () => controller.openSong(song),
+                                ),
+                                const SizedBox(width: 24),
+                                const _RoundAction(
+                                  glyph: LiteGlyph.next,
+                                  onTap: null,
+                                ),
+                              ],
                             ),
                           ],
-                        ),
-                      ] else ...<Widget>[
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: <Widget>[
-                            const _RoundAction(
-                              glyph: LiteGlyph.previous,
-                              onTap: null,
+                          if (isCurrent && state.playbackError.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Text(
+                                state.playbackError,
+                                textAlign: TextAlign.center,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: palette.muted,
+                                  fontSize: 11,
+                                ),
+                              ),
                             ),
-                            const SizedBox(width: 24),
-                            _RoundAction(
-                              glyph: LiteGlyph.play,
-                              primary: true,
-                              onTap: () => controller.openSong(song),
-                            ),
-                            const SizedBox(width: 24),
-                            const _RoundAction(
-                              glyph: LiteGlyph.next,
-                              onTap: null,
-                            ),
-                          ],
-                        ),
-                      ],
-                      if (isCurrent && state.playbackError.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 8),
-                          child: Text(
-                            state.playbackError,
-                            textAlign: TextAlign.center,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: palette.muted,
-                              fontSize: 11,
-                            ),
-                          ),
-                        ),
+                        ],
+                      ),
                       SizedBox(
                         height: (constraints.maxHeight * .018).clamp(
                           12.0,
@@ -491,6 +562,10 @@ class _LyricSummary extends StatelessWidget {
     required this.available,
     required this.palette,
   });
+
+  /// 摘要槽恒定高度：两行（原文 18·1.25 + 间距 7 + 次行 13·1.25）≈46px，
+  /// 取 48 留微余量。加载前就占位，列内在高度不随加载变化。
+  static const double kExtent = 48;
 
   final BasicController controller;
   final BasicViewState state;
