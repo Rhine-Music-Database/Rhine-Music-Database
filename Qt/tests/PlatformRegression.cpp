@@ -302,7 +302,7 @@ class AudioPlayerRegression {
 
     // 没有输出设备时不会访问网络，可验证真实 load 路径的本地文件与未知来源边界。
     static bool sourceRegression() {
-        AudioPlayer audio;
+        AudioPlayer audio(nullptr, false);
 #ifdef Q_OS_MACOS
         audio.useApplePlayback = false;
 #endif
@@ -384,7 +384,7 @@ class AudioPlayerRegression {
     }
 
     static bool run() {
-        AudioPlayer audio;
+        AudioPlayer audio(nullptr, false);
 #ifdef Q_OS_MACOS
         audio.useApplePlayback = false;
 #endif

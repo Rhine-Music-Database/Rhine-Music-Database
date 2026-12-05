@@ -11,15 +11,43 @@ void MusicLibrary::reloadSirenCollections() {
     const auto ids = collections->likedIDs();
     replaceLikedIDs(QJsonArray::fromStringList(ids));
     likedCursor = 0;
+    m_archiveRequestedLanes.remove(1);
     lists[1] = {};
     totals[1] = int(ids.size());
     hasMore[1] = !ids.isEmpty();
-    lists[2] = collections->playlists();
-    totals[2] = int(lists[2].size());
+    refreshSirenPlaylists();
     hasMore[2] = false;
     m_sourceErrors[1].clear();
     m_sourceErrors[2].clear();
     changed();
+}
+
+void MusicLibrary::refreshSirenPlaylists() {
+    auto playlists = collections ? collections->playlists() : QJsonArray{};
+    if (!playlists.isEmpty()) {
+        QHash<QString, QString> covers;
+        for (const auto &entry : lists[3]) {
+            const auto song = entry.toObject();
+            const auto cover = song["cover"].toString();
+            if (!cover.isEmpty()) {
+                covers.insert(song["id"].toString(), cover);
+            }
+        }
+        for (qsizetype index = 0; index < playlists.size(); ++index) {
+            auto playlist = playlists.at(index).toObject();
+            // 本地歌单按加入时间倒序，使用最近一首有封面的曲目。
+            for (const auto &id : collections->tracks(playlist["id"].toString())) {
+                const auto cover = covers.value(id);
+                if (!cover.isEmpty()) {
+                    playlist["cover"] = cover;
+                    playlists.replace(index, playlist);
+                    break;
+                }
+            }
+        }
+    }
+    lists[2] = playlists;
+    totals[2] = int(playlists.size());
 }
 
 /**
@@ -32,6 +60,7 @@ void MusicLibrary::loadSirenCatalog() {
     if (!sirenSongs.isEmpty()) {
         lists[3] = sirenSongs;
         lists[4] = sirenAlbums;
+        refreshSirenPlaylists();
         totals[3] = int(lists[3].size());
         totals[4] = int(lists[4].size());
         hasMore[3] = false;
@@ -55,12 +84,16 @@ void MusicLibrary::loadSirenCatalog() {
         [this](MusicReply result) {
             sirenCatalogLoading = false;
             if (!result.ok()) {
+                const bool searchPending = m_pendingSirenSearch;
                 m_pendingSirenSearch = false;
                 m_sourceErrors[3] = result.error;
                 m_sourceErrors[4] = result.error;
                 hasMore[3] = true;
                 hasMore[4] = true;
                 status = QStringLiteral("塞壬唱片曲库读取失败：") + result.error;
+                if (searchPending) {
+                    m_searchStatus = status;
+                }
                 changed();
                 return;
             }
@@ -69,6 +102,7 @@ void MusicLibrary::loadSirenCatalog() {
             sirenAlbums = value["albums"].toArray();
             lists[3] = sirenSongs;
             lists[4] = sirenAlbums;
+            refreshSirenPlaylists();
             totals[3] = int(lists[3].size());
             totals[4] = int(lists[4].size());
             hasMore[3] = false;
@@ -97,7 +131,7 @@ void MusicLibrary::searchSirenLocal(QString query, QString kind, int start, bool
     if (sirenSongs.isEmpty()) {
         m_pendingSirenSearch = true;
         searchLoading = false;
-        status = QStringLiteral("正在读取塞壬唱片曲库…");
+        setSearchStatus(QStringLiteral("正在读取塞壬唱片曲库…"));
         loadSirenCatalog();
         changed();
         return;
@@ -178,10 +212,10 @@ void MusicLibrary::searchSirenLocal(QString query, QString kind, int start, bool
     hasMore[0] = !page.isEmpty() && start + int(page.size()) < total;
     totals[0] = total;
     searchLoading = false;
-    status = page.isEmpty() ? (kind == "playlist" ? QStringLiteral("没有匹配的本地歌单")
-                                                  : QStringLiteral("没有匹配的音乐"))
-                            : QStringLiteral("找到 ") + QString::number(total) + QStringLiteral(" 条结果");
-    if (!more) {
+    setSearchStatus(!lists[0].isEmpty() ? QStringLiteral("找到 %1 条结果").arg(total)
+                    : kind == "playlist" ? QStringLiteral("没有匹配的本地歌单")
+                                         : QStringLiteral("没有匹配的音乐"));
+    if (!more && !desktopArchiveEnabled()) {
         showSource(0);
         emit modeRequested("archive");
         frame["mode"] = "archive";
@@ -253,8 +287,7 @@ void MusicLibrary::loadSirenSource(int lane) {
         return;
     }
     if (lane == 2) {
-        lists[2] = collections ? collections->playlists() : QJsonArray{};
-        totals[2] = int(lists[2].size());
+        refreshSirenPlaylists();
         hasMore[2] = false;
         m_sourceErrors[2].clear();
         status = lists[2].isEmpty() ? QStringLiteral("暂无本地歌单，可点击创建歌单")

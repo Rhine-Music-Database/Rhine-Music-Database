@@ -444,6 +444,45 @@ bool metalFrameGenerationSettings() {
 }
 #endif
 
+/** 法线图集按文件字节数兼容历史 RGBA8（131072B）与默认 RGBA16F（262144B），拒绝其余尺寸。 */
+bool normalAtlasFormatTable() {
+    using RhineRender::NormalAtlasFormat;
+    const auto name = [](NormalAtlasFormat format) -> QString {
+        switch (format) {
+        case NormalAtlasFormat::Rgba8:
+            return QStringLiteral("Rgba8");
+        case NormalAtlasFormat::Rgba16F:
+            return QStringLiteral("Rgba16F");
+        case NormalAtlasFormat::Invalid:
+            return QStringLiteral("Invalid");
+        }
+        return QStringLiteral("Unknown");
+    };
+    struct Case {
+        qint64 bytes;
+        NormalAtlasFormat expected;
+        const char *why;
+    };
+    const Case cases[]{
+        {131072, NormalAtlasFormat::Rgba8, "128×256×4 旧版 8 位法线图集必须保持兼容"},
+        {262144, NormalAtlasFormat::Rgba16F, "128×256×8 默认 RGBA16F 法线图集"},
+        {0, NormalAtlasFormat::Invalid, "空文件必须拒绝"},
+        {131071, NormalAtlasFormat::Invalid, "截断的 RGBA8 必须拒绝"},
+        {262143, NormalAtlasFormat::Invalid, "截断的 RGBA16F 必须拒绝"},
+        {524288, NormalAtlasFormat::Invalid, "未知尺寸必须拒绝"},
+    };
+    bool ok = true;
+    for (const auto &item : cases) {
+        const auto actual = RhineRender::classifyNormalAtlasBytes(item.bytes);
+        ok &= check(actual == item.expected,
+                    QStringLiteral("classifyNormalAtlasBytes(%1) [%2]")
+                        .arg(item.bytes)
+                        .arg(QString::fromUtf8(item.why)),
+                    name(item.expected), name(actual));
+    }
+    return ok;
+}
+
 } // namespace
 
 int main()
@@ -454,9 +493,26 @@ int main()
     ok &= timingTruthTable();
     ok &= timingStatusNames();
     ok &= motionModeTable();
+    ok &= normalAtlasFormatTable();
     ok &= materialSlotKeys();
     ok &= sceneSyncCache();
     ok &= frameGenerationHistory();
+    RhineRender::MetalFrameGenerationBudget budget;
+    budget.configure(1, {2560, 1440}, 120.);
+    budget.record(25.);
+    budget.record(5.);
+    budget.record(25.);
+    budget.record(25.);
+    ok &= check(!budget.blocked(), "GPU spike does not disable interpolation", "false", boolText(budget.blocked()));
+    budget.record(25.);
+    budget.configure(1, {2560, 1440}, 120.);
+    budget.record(5.);
+    ok &= check(budget.blocked(), "GPU overload stays on native frames", "true", boolText(budget.blocked()));
+    budget.configure(2, {2560, 1440}, 60.);
+    for (int i = 0; i < 3; ++i) {
+        budget.record(25.);
+    }
+    ok &= check(!budget.blocked(), "GPU budget follows display refresh and settings", "false", boolText(budget.blocked()));
 #ifdef Q_OS_DARWIN
     ok &= metalFrameGenerationSettings();
 #endif

@@ -99,8 +99,10 @@ function prepareResources() {
         'ios-runtime.cjs',
         'ios-web-apis.cjs',
         'ios-system-trust.cjs',
-        'android-web-apis.cjs',
         'lyrics-format.cjs',
+        'lyrics-furigana.cjs',
+        'lyrics-cantonese.cjs',
+        'cantonese-dictionary.cjs',
         'lyrics-text.cjs',
         'lyrics-source.json',
         'LyricsKit-LICENSE',
@@ -112,6 +114,9 @@ function prepareResources() {
     fs.cpSync('MusicBridge/client', path.join(bridge, 'client'), {
         recursive: true,
     });
+    if (win || mac) {
+        fs.cpSync('MusicBridge/cantonese-data', path.join(bridge, 'cantonese-data'), { recursive: true });
+    }
     fs.cpSync('MusicBridge/core', path.join(bridge, 'core'), {
         recursive: true,
     });

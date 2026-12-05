@@ -7,6 +7,8 @@
 #include "SceneMotion.h"
 #include "SceneTypes.h"
 #include <QHash>
+#include <QJsonArray>
+#include <QPoint>
 #include <QJsonObject>
 #include <QPointF>
 #include <array>
@@ -22,7 +24,11 @@ class NativeScene {
     explicit NativeScene(QString root);
     ~NativeScene();
     bool ready() const;
-    QJsonObject sample(double time, bool advance = true);
+    QJsonObject sample(double time, bool advance = true, bool songDetail = false);
+    bool bootFinishedAt(double time) const {
+        return m_mode == "boot" && m_freeze.value_or(time - m_bootStart) >= 35.;
+    }
+    void syncBootClock(double time) { m_bootStart = time - BootStartOffset; }
     void setMode(QString mode);
     void select(int index, QJsonObject navigation = {});
     void navigate(QString axis, int direction);
@@ -66,6 +72,16 @@ class NativeScene {
     }
     void resize(double width, double height);
     void theme(bool dark);
+    void setGlassCase(bool requested);
+    bool glassCaseRequested() const {
+        return m_glassCaseRequested;
+    }
+    bool glassCase() const {
+        return m_glassCase;
+    }
+    bool showsArchiveSpineTitles() const {
+        return !m_glassCase || m_width >= m_height;
+    }
     void reduced(bool value);
     void energyIdle(bool value);
     void musicIdentity(QString key);
@@ -78,11 +94,9 @@ class NativeScene {
     int embeddedCellCount() const {
         return int(m_embeddedCellKeys.size());
     }
-    // 归档轨道此刻是否在"快速移动"（拖动中、有惯性、或有可观测速度）。可见格的封面/标签
-    // 准入会与调用方传来的 scrolling 取并集：滚动期间一个都不新建，热资源照常显示。
-    bool archiveScrolling() const {
-        return m_dragging || m_drag.active || m_momentum.has_value() ||
-               std::abs(m_rail.velocity) > 0.25 || std::abs(m_columnCamera.velocity) > 0.25;
+    bool hasArchiveTracks() const { return m_archiveHasTracks; }
+    const QList<QJsonObject> &archiveLabelNeighbors() const {
+        return m_archiveLabelNeighbors;
     }
 #endif
     void pointer(QString type, double x, double y, double delta = 0);
@@ -99,6 +113,9 @@ class NativeScene {
         double metadataMs = 0;
         double buffersMs = 0;
         double engineMs = 0;
+        double archiveSyncMs = 0;
+        double applicationMs = 0;
+        double hudDrawMs = 0;
     };
     FrameTimings timings;
     void profileFrames(bool enabled) {
@@ -139,6 +156,8 @@ class NativeScene {
         double clarity = 0;
         double theme = 0;
         QString musicKey;
+        QJsonObject spineItem;
+        bool returningFromDetail = false;
         /// E04：归位已存在多久（秒）。用来丢弃"最老的一份"，也用来观察积压年龄。
         double age = 0;
     };
@@ -149,17 +168,113 @@ class NativeScene {
     };
     using Pulse = SceneMotion::FieldPulse;
     QString m_root;
+    bool m_glassCaseRequested = false;
+    bool m_glassCase = false;
     SceneAppearance m_appearance;
     SceneMotion::BootTimeline m_boot;
     NativeCards m_cards;
     NativePicking m_picking;
     std::unique_ptr<NativeViewer> m_viewer;
+    struct ArchiveColumn {
+        QJsonObject metadata;
+        QJsonArray songs;
+        int selected = 0;
+        int firstRow = 12;
+        bool operator==(const ArchiveColumn &other) const = default;
+    };
+    QHash<int, ArchiveColumn> m_archiveColumns;
+    QHash<int, QJsonObject> m_archiveSlotSpines;
+    struct RackSpineMetadata {
+        QVector<Cell> cells;
+        QJsonArray spines;
+        int priorityLane;
+        bool showTitles;
+        bool glass;
+    };
+    std::optional<RackSpineMetadata> m_rackSpineMetadata;
+    QVector<int> m_archiveLaneOrder;
+    std::optional<QSet<int>> m_archiveOverviewPositions;
+    int m_archiveFilterAnchor = 0;
+    int displayArchiveLane(int lane) const;
+    bool archiveActorInSlot(int lane) const;
+    void rebuildArchiveLaneOrder();
+    void invalidateArchiveSelectionMetadata();
+    void syncArchiveActorSong(const QString &priorKey);
+    QHash<int, double> m_archiveRackDropStarts;
+    QHash<int, double> m_archiveRackOffsets;
+    double m_archiveNextRackDrop = 0;
+    bool m_archiveRacksDropping = false;
+    QHash<int, double> m_archiveLift;
+    QHash<Cell, SceneMotion::Spring> m_archivePreviewLifts;
+    SceneMotion::Spring m_overviewLightLane{2, 0};
+    SceneMotion::Spring m_overviewLightY{0, 0};
+    Vector m_overviewLightPosition;
+    double m_overviewSelectedEmission = 1.;
+    double m_breathingPhase = 0.;
+    bool m_overviewLightInitialized = false;
+    Cell m_archiveCell{2, 12};
+    Cell m_archivePreviewCell{2, 12};
+    std::optional<Cell> m_archiveLabelCenter;
+    QList<QJsonObject> m_archiveLabelNeighbors;
+    bool m_archiveLabelIncludesAdjacent = false;
+    void updateArchiveLabelNeighbors(bool archive);
+    int m_archiveFirstLane = 2;
+    int m_archiveLanePeriod = 1;
+    struct ArchiveIndexHit {
+        Matrix model;
+        Matrix inverseModel;
+        int lane = 0;
+        int position = 0;
+        double minU = -0.54;
+        double maxU = 0.54;
+        double minV = -0.58;
+        double maxV = 0.58;
+    };
+    QVector<ArchiveIndexHit> m_archiveIndexHits;
+    std::optional<int> m_archiveIndexHover;
+    std::optional<QPointF> m_archiveCommitOffset;
+    static constexpr int ArchiveOverviewRacksPerSide = 4;
+    static constexpr double ArchiveOverviewRackStep = 0.8;
+    static constexpr double ArchiveOverviewRailShiftZ = 7.4;
+    static constexpr double ArchivePreviewLift = 0.70;
+    static constexpr double LegacyPreviewLift = 0.4;
+    static constexpr double DetailLift = 4.05;
+    double m_archiveLaneOffset = 0;
+    double m_archiveRowOffset = 0;
+    double m_archiveOverview = 0;
+    double m_archiveOverviewCamera = 0;
+    bool m_archiveLaneDirect = false;
+    bool m_archiveEnabled = false;
+    bool m_archiveHasTracks = false;
+    bool m_archiveOverviewTarget = false;
+    bool m_archiveInitialized = false;
+    QString m_lastMusicIdentity;
+    bool archiveLayout() const {
+        return m_archiveEnabled && m_archiveHasTracks && m_mode != "boot";
+    }
+    bool decorativeArchive() const {
+        return m_archiveEnabled && !m_archiveHasTracks && m_mode == "archive";
+    }
+    int canonicalArchiveLane(int lane) const;
+    int nearestArchiveLane(double lane) const;
+    QVector<int> archiveOverviewLanes(int racksPerSide, std::optional<int> centerLane = std::nullopt) const;
+    void updateArchiveRackDrops(const QVector<int> &lanes, double time);
+    int archiveTrackIndex(Cell cell) const;
+    Cell archiveStableCell(Cell cell) const;
+    void rebaseArchive();
+    QJsonObject archiveSong(Cell cell, bool sourceLane = false) const;
+    void selectCell(Cell cell);
+    void emitArchiveMetadata(const QVector<int> &overviewLanes, const QList<const Actor *> &visibleActors,
+                             bool drawRackSpines);
     std::array<QVector<int>, 5> m_columns;
     std::array<int, 5> m_memories{};
     Actor m_actor;
     QVector<Actor> m_returning;
     QVector<Cell> m_cells;
     QVector<Cell> m_drawnCells;
+    QList<qsizetype> m_glassInstanceOrder;
+    QVector<quint32> m_glassSourceIds;
+    QVector<quint32> m_glassSortedIds;
     QVector<Matrix> m_drawnMatrices;
     SceneMotion::ThemeWave m_theme;
     SceneMotion::Decryption m_decryption;
@@ -181,8 +296,9 @@ class NativeScene {
     double m_focus = 1;
     double m_aperture = 0;
     double m_clock = 0;
-    double m_last = 0;
-    double m_bootStart = -1.76;
+    double m_last = -1.;
+    static constexpr double BootStartOffset = 1.76;
+    double m_bootStart = -BootStartOffset;
     double m_reveal = 0;
     double m_targetReveal = 0;
     double m_detail = 0;
@@ -240,9 +356,10 @@ class NativeScene {
     int appendEmbeddedCellDraws(QSet<int> &retained, QJsonArray &draws, double time);
 #endif
     double m_momentumTime = 0;
-    void update(double time, std::optional<Cinema> cinema);
-    void updateCamera(double seconds, std::optional<Cinema> cinema);
-    void emitFrame(double time);
+    bool activeActorVisible(bool songDetail) const;
+    void update(double time, std::optional<Cinema> cinema, bool songDetail = false);
+    void updateCamera(double seconds, std::optional<Cinema> cinema, const Actor &focusActor);
+    void emitFrame(double time, bool songDetail);
     void rebase();
     void resetPointer(bool stopMomentum = true);
     void moveArchive(double x, double y);
@@ -255,7 +372,8 @@ class NativeScene {
     void pulse(Cell cell);
     double field(double row, double lane) const;
     double hoverLift(Cell cell) const;
-    QVector<Cell> visibleCells(double trackX, double trackZ) const;
+    double archivePreviewLift(Cell cell) const;
+    QVector<Cell> visibleCells(double trackX, double trackZ, const QVector<int> &lanes) const;
     bool intersectsCard(const SceneMath::Frustum &frustum, Vector position) const;
     static QJsonObject read(QString path);
 };

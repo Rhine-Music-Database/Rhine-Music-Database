@@ -1,6 +1,8 @@
 #pragma once
 
 #include <QString>
+#include <QSize>
+#include <cmath>
 
 /**
  * 渲染策略里可以离线判定的那一半：GPU 计时可信度、时间戳登记、运动矢量需求。
@@ -9,6 +11,37 @@
  * 写错的后果不是崩溃而是“数字看着合理但含义错”，只有用例拦得住。
  */
 namespace RhineRender {
+
+/** 同步补帧连续超过两个刷新周期时，让出 GPU 给原生帧；设置或显示规格变化后重新探测。 */
+class MetalFrameGenerationBudget {
+  public:
+    void configure(quint64 revision, QSize size, double refreshHz) {
+        if (m_revision != revision || m_size != size || m_refreshHz != refreshHz) {
+            m_revision = revision;
+            m_size = size;
+            m_refreshHz = refreshHz;
+            m_slowFrames = 0;
+        }
+    }
+
+    void record(double gpuMs) {
+        if (blocked() || !std::isfinite(gpuMs) || gpuMs <= 0. ||
+            !std::isfinite(m_refreshHz) || m_refreshHz <= 0.) {
+            return;
+        }
+        m_slowFrames = gpuMs > 2000. / m_refreshHz ? m_slowFrames + 1 : 0;
+    }
+
+    bool blocked() const {
+        return m_slowFrames >= 3;
+    }
+
+  private:
+    quint64 m_revision = 0;
+    QSize m_size;
+    double m_refreshHz = 0.;
+    int m_slowFrames = 0;
+};
 
 /**
  * GPU 计时可信度的四态。
@@ -86,6 +119,31 @@ inline bool timestampsRequested() {
 inline bool modeNeedsMotion(const QString &mode) {
     return mode == QLatin1String("taa") || mode == QLatin1String("fsr") ||
            mode == QLatin1String("fsr3");
+}
+
+/**
+ * 烘焙法线响应图集（archive-baked-normal.bin，128×256）的运行时位宽契约。
+ *
+ * 按文件字节数区分历史 8 位资源与默认 16 位浮点资源，不依赖编译期宏，
+ * 保证任意平台通过 RHINE_RESOURCES 指向旧资源目录时仍可正确创建纹理并解码。
+ */
+enum class NormalAtlasFormat {
+    Invalid,
+    Rgba8,
+    Rgba16F,
+};
+
+inline constexpr qint64 NormalAtlasRgba8Bytes = 128 * 256 * 4;
+inline constexpr qint64 NormalAtlasRgba16FBytes = 128 * 256 * 8;
+
+constexpr NormalAtlasFormat classifyNormalAtlasBytes(qint64 byteCount) {
+    if (byteCount == NormalAtlasRgba8Bytes) {
+        return NormalAtlasFormat::Rgba8;
+    }
+    if (byteCount == NormalAtlasRgba16FBytes) {
+        return NormalAtlasFormat::Rgba16F;
+    }
+    return NormalAtlasFormat::Invalid;
 }
 
 } // namespace RhineRender

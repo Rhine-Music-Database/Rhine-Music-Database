@@ -1,27 +1,19 @@
 """导出原始 Blender 网格和 glTF PBR 参数，不改变资源内容。"""
 
 import json
-import os
 import struct
 import pathlib
 import hashlib
 
 root = pathlib.Path(__file__).resolve().parents[1]
-# Android 用独立的一套 3D 源与产物：两个变量由 scripts/build-android.cjs 设置。
-# 不设置时逐值等于原来的公共路径，桌面与 iOS 的产物完全一致。
-source_directory = pathlib.Path(
-    os.environ.get("RHINE_3D_SOURCE", root / "Assets/models")
-)
-output_directory = pathlib.Path(
-    os.environ.get("RHINE_3D_OUTPUT", root / "output/resources")
-)
-# 副本里没有的文件（2D 字形 boot-lettering-art.json）仍取公共资源：它不属于 3D，
-# 保持共享，桌面路径下三个文件本来就都从这里读。
-default_config_directory = root / "Resources"
+source_directory = root / "Assets/models"
+output_directory = root / "output/resources"
+config_directory = root / "Resources"
 output_directory.mkdir(parents=True, exist_ok=True)
 # 原始模型与材质一同导出，不改变几何、变换或光学参数。
-for asset in ["archive-cassette", "archive-assembly"]:
-    source_bytes = (source_directory / f"{asset}.glb").read_bytes()
+(output_directory / "glass").mkdir(exist_ok=True)
+for output_asset in ("archive-cassette", "archive-assembly", "glass/archive-cassette", "glass/archive-assembly"):
+    source_bytes = (source_directory / f"{output_asset}.glb").read_bytes()
     length = struct.unpack_from("<I", source_bytes, 12)[0]
     gltf = json.loads(source_bytes[20 : 20 + length])
     binary = source_bytes[28 + length :]
@@ -81,6 +73,8 @@ for asset in ["archive-cassette", "archive-assembly"]:
         for primitive in gltf["meshes"][node["mesh"]]["primitives"]:
             material = gltf["materials"][primitive["material"]]
             name = material["name"].split(".")[0]
+            if output_asset.startswith("glass/") and name.startswith("Limb_"):
+                name = "Glass_" + name[5:]
             if name in {
                 "Carbon_Ink",
                 # 藏在磨砂外壳之后的内部结构，经多点平均的透射采样后细节不可辨：
@@ -125,13 +119,13 @@ for asset in ["archive-cassette", "archive-assembly"]:
                 )
             )
     # 原生绘制与拾取共用二进制坐标，不再生成脚本侧坐标副本。
-    (output_directory / f"{asset}.bin").write_bytes(
+    (output_directory / f"{output_asset}.bin").write_bytes(
         struct.pack("<" + "f" * len(vertices), *vertices)
     )
-    (output_directory / f"{asset}-indices.bin").write_bytes(
+    (output_directory / f"{output_asset}-indices.bin").write_bytes(
         struct.pack("<" + "I" * len(index_values), *index_values)
     )
-    (output_directory / f"{asset}.json").write_text(
+    (output_directory / f"{output_asset}.json").write_text(
         json.dumps(
             dict(sourceSHA256=hashlib.sha256(source_bytes).hexdigest(), meshes=parts),
             ensure_ascii=False,
@@ -140,7 +134,5 @@ for asset in ["archive-cassette", "archive-assembly"]:
     )
 
 for name in ["slots.json", "boot-lettering-art.json", "scene-fixture.json"]:
-    candidate = source_directory / name
-    source = candidate if candidate.is_file() else default_config_directory / name
-    (output_directory / name).write_bytes(source.read_bytes())
+    (output_directory / name).write_bytes((config_directory / name).read_bytes())
 print(output_directory)

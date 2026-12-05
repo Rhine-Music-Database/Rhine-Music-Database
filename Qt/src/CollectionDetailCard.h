@@ -28,6 +28,7 @@ struct Row {
     bool current = false;
 };
 struct Model {
+    bool drawBackground = true;
     // 外框与版式沿用宿主原有布局，卡片只在其内部重新排版。
     QRectF bounds;
     double left = 40;
@@ -49,8 +50,11 @@ struct Model {
     QString quote;
     QVector<Choice> tabs;
     Choice playAll;
+    Choice returnToPlayback;
     Choice sort;
+    Choice reverseSort;
     Choice search;
+    QJsonArray searchFill;
     Choice clearSearch;
     Choice rename;
     Choice remove;
@@ -78,5 +82,6 @@ struct Canvas {
     std::function<void(double, double, double, double, QString, QString)> hit;
     std::function<void(QString, double, double, double, double)> image;
 };
+QRectF searchBounds(double trackLeft, double trackWidth);
 void paint(const Model &model, const Canvas &canvas);
 }

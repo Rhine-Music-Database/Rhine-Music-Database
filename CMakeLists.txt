@@ -14,8 +14,8 @@ project(
     # build time.
     LANGUAGES CXX C)
 set(RHINE_APPLICATION_ID "rhine.music.database")
-# 移动端（iOS / Android）共用一个判定：两者都没有独立的播放服务进程、都不构建桌面回归。 平台专有的差异（框架、包格式、入口）仍在下面对应分支里单独处理。
-if(ANDROID OR IOS)
+# 移动端（iOS / iPadOS）没有独立的播放服务进程、也不构建桌面回归。
+if(IOS)
     set(RHINE_MOBILE_PLATFORM TRUE)
 else()
     set(RHINE_MOBILE_PLATFORM FALSE)
@@ -98,14 +98,6 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(taglib)
 # AMD FidelityFX（FSR3 组件 + Vulkan 后端）。 SDK 目标由 RhineMusicDatabase 链接，见文件末尾的
 # FidelityFX::SDK 段。
-if(ANDROID)
-    # FSR3 与帧生成都依赖 Vulkan/D3D12 呈现路径，而 Android 侧只烘了 GLSL ES 300 （见 qt_add_shaders），没有任何 SPIR-V 产物可以喂给
-    # Vulkan。这里默认关闭， 免得把 glslang/SPIRV-Tools 与整棵 FidelityFX 源码编进 APK 却永远走不到。 显式 -DRHINE_ENABLE_FIDELITYFX=ON
-    # 仍然可以覆盖（给将来的 Vulkan 端口留门）。
-    set(RHINE_ENABLE_FIDELITYFX
-        OFF
-        CACHE BOOL "Build the vendored FidelityFX SDK (FSR3 host components and backends)")
-endif()
 include(cmake/FidelityFX.cmake)
 # 自维护源码和锁定的二维码库构成独立应用目标。
 set(RHINE_APP_SOURCES
@@ -117,6 +109,12 @@ set(RHINE_APP_SOURCES
     Qt/src/AudioSpectrum.h
     Qt/src/HttpAudioStream.cpp
     Qt/src/HttpAudioStream.h
+    Qt/src/AudioCacheSession.cpp
+    Qt/src/AudioCacheSession.h
+    Qt/src/AudioCacheDevice.cpp
+    Qt/src/AudioCacheDevice.h
+    Qt/src/LocalAudioCacheProxy.cpp
+    Qt/src/LocalAudioCacheProxy.h
     Qt/src/PlaybackDiagnostics.cpp
     Qt/src/PlaybackDiagnostics.h
     Qt/src/AppStorage.cpp
@@ -160,6 +158,8 @@ set(RHINE_APP_SOURCES
     Qt/src/PlaybackQueue.h
     Qt/src/storage/StorageCoordinator.cpp
     Qt/src/storage/StorageCoordinator.h
+    Qt/src/storage/AudioCacheStore.cpp
+    Qt/src/storage/AudioCacheStore.h
     Qt/src/storage/CacheManager.cpp
     Qt/src/storage/CacheManager.h
     Qt/src/storage/CacheDatabase.cpp
@@ -176,13 +176,17 @@ set(RHINE_APP_SOURCES
     Qt/src/MusicSiren.cpp
     Qt/src/NativeHudLocal.cpp
     Qt/src/MusicLibrary.cpp
+    Qt/src/MusicArchive.cpp
     Qt/src/MusicLibrary.h
     Qt/src/NativeHud.h
     Qt/src/ResponsiveHudCanvas.cpp
     Qt/src/ResponsiveHudCanvas.h
     Qt/src/ResponsiveLyrics.cpp
+    Qt/src/LyricPronunciation.cpp
+    Qt/src/LyricPronunciation.h
     Qt/src/ResponsiveComments.cpp
     Qt/src/ResponsiveHudPages.cpp
+    Qt/src/ResponsiveSettings.cpp
     Qt/src/ResponsiveHudContent.cpp
     Qt/src/ResponsiveHudContent.h
     Qt/src/ResponsiveHudLayout.cpp
@@ -201,7 +205,11 @@ set(RHINE_APP_SOURCES
     Qt/src/PlayerBar.h
     Qt/src/PlaybackQueueCard.h
     Qt/src/PlaybackQueueCard.cpp
+    Qt/src/AudioCacheCard.h
+    Qt/src/AudioCacheCard.cpp
+    Qt/src/NativeHudAudioCache.cpp
     Qt/src/PlayerBar.cpp
+    Qt/src/GlassPlayerBar.cpp
     Qt/src/NativeHudLibrary.cpp
     Qt/src/NativeHudSearch.cpp
     Qt/src/NativeHudDiscover.cpp
@@ -276,6 +284,11 @@ set(RHINE_APP_SOURCES
     Qt/src/render/RhiPresentationBackend.cpp
     Qt/src/render/PresentationShell.cpp
     Qt/src/render/PresentationShell.h
+    Qt/src/ArchiveTextureWorker.cpp
+    Qt/src/ArchiveTextureWorker.h
+    Qt/src/render/ArchiveTextReveal.h
+    Qt/src/DiscLabelCache.cpp
+    Qt/src/DiscLabelCache.h
     Qt/src/Glyphs.cpp
     Qt/src/Glyphs.h
     vendor/qrcodegen/qrcodegen.cpp)
@@ -373,6 +386,8 @@ qt_add_resources(
     "Assets/animation"
     FILES
     Assets/animation/boot-tracks.json)
+qt_add_resources(RhineMusicDatabase "rhine_case" PREFIX "/models" BASE "Assets/models"
+                 FILES Assets/models/glass-surface.png)
 qt_add_resources(
     RhineMusicDatabase
     "rhine_icons"
@@ -470,23 +485,6 @@ elseif(UNIX)
     message(FATAL_ERROR "Linux desktop Qt builds are no longer supported")
 else()
     message(FATAL_ERROR "Only Android Qt builds are supported")
-endif()
-if(ANDROID AND RHINE_FLUTTER_HOST_ONLY)
-    # Qt 6.12 的 finalizer 在根目录执行，但 _qt_internal_expose_android_package_source_dir_to_ide
-    # 会把包源目录相对 target SOURCE_DIR（Qt/）求成 `android/...`；这个相对路径从根目录
-    # 解析不到（根下 android/ 是 Flutter 工程），generate 阶段直接报
-    # "Cannot find source file: android/AndroidManifest.xml"。
-    # 该函数只把 Android 包源文件挂到 IDE target，不参与 androiddeployqt；这里用绝对路径重写。
-    function(_qt_internal_expose_android_package_source_dir_to_ide target)
-        get_target_property(android_package_source_dir ${target} QT_ANDROID_PACKAGE_SOURCE_DIR)
-        if(NOT android_package_source_dir OR NOT EXISTS "${android_package_source_dir}")
-            return()
-        endif()
-        file(GLOB_RECURSE android_package_sources ABSOLUTE "${android_package_source_dir}/*")
-        foreach(android_package_source IN LISTS android_package_sources)
-            _qt_internal_expose_source_file_to_ide(${target} "${android_package_source}")
-        endforeach()
-    endfunction()
 endif()
 qt_finalize_executable(RhineMusicDatabase)
 # Android（FLUTTER-ONLY-ANDROID-20261117）：Android 包只由 Flutter 工程产出，Qt 侧只编 native。

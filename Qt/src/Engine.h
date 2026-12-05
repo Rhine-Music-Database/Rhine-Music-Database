@@ -24,6 +24,9 @@
 #include <QPointer>
 #include <array>
 #include <atomic>
+#ifdef Q_OS_DARWIN
+class AppleHudGlass;
+#endif
 class Engine : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantMap state READ state NOTIFY stateChanged)
@@ -66,7 +69,7 @@ class Engine : public QObject {
     const QJsonArray &commands() const {
         return m_commands;
     }
-    /// Android HUD 局部重绘：最近一次命令流变化对应的舞台矩形（1080 高度坐标系）。
+    /// HUD 局部重绘：最近一次命令流变化对应的舞台矩形（1080 高度坐标系）。
     QRectF hudDirtyStage() const {
         return m_hudDirtyStage;
     }
@@ -77,7 +80,7 @@ class Engine : public QObject {
 #ifdef Q_OS_ANDROID
     /// 分层（见 render/HudLayers.h）：为真时 Hud 用「静态纹理 + 动态纹理」两张节点合成，
     /// 静态层只在它自己的命令段变化时重画。为假表示退回单层（启动动画 / 全屏播放页 /
-    /// 前缀不自成作用域 / RHINE_HUD_LAYERED=0）。
+    /// 竖屏紧凑页 / 前缀不自成作用域 / RHINE_HUD_LAYERED=0）。
     bool hudLayered() const {
         return m_hudLayered;
     }
@@ -120,39 +123,51 @@ class Engine : public QObject {
     MusicPlayer &player() {
         return app->music.player;
     }
+    LyricPronunciation::Display &lyricDisplay() {
+        return app->hud.lyricDisplay();
+    }
     QString root() const {
         return host.root;
     }
     Q_INVOKABLE void importLocal(QList<QUrl> urls);
-    Q_INVOKABLE void importPluginFolder(QUrl url);
     Q_INVOKABLE void importPluginPackage(QUrl url);
     Q_INVOKABLE void resize(double width, double height);
     Q_INVOKABLE void action(QString action);
     Q_INVOKABLE void playSurfaceSound(bool opened);
     Q_INVOKABLE void submitForm(QString account, QString captcha);
     Q_INVOKABLE void sendLoginCode(QString phone);
-    Q_INVOKABLE bool keyEvent(int key, int modifiers, QString text);
+    Q_INVOKABLE bool keyEvent(int key, int modifiers, QString text, bool autoRepeat = false);
     /// 真正的按键处理；keyEvent 负责探针记录后转发。
-    bool keyEventImpl(int key, int modifiers, QString text);
+    bool keyEventImpl(int key, int modifiers, QString text, bool autoRepeat = false);
     Q_INVOKABLE void searchAccepted(QString text, int modifiers);
     Q_INVOKABLE void wheelInput(double x, double y, double pixelDelta, double angleDelta);
     Q_INVOKABLE void adjustPlayer(QString control, double x, double width);
+    Q_INVOKABLE void setGlassSeekExpanded(bool expanded);
     Q_INVOKABLE void toggleFullscreen();
     Q_INVOKABLE void minimizeWindow();
     // FG 路径呈现层是裸 QWindow（无 QQuickWindow），所以这里只要求 QWindow。
-    void setWindow(QWindow *window);
+    void setWindow(QWindow *window, QQuickWindow *renderWindow = nullptr);
     // 返回诊断帧间隔覆盖值，未指定时由呈现侧自适应限速。
     int frameIntervalMs() const;
     Q_INVOKABLE void query(QString query);
     Q_INVOKABLE void key(QString key, bool command);
-    Q_INVOKABLE void settingEditText(QString text);
-    Q_INVOKABLE void settingEditAccepted();
-    Q_INVOKABLE void settingEditCancel();
+    Q_INVOKABLE void settingsSearch(QString text);
+    Q_INVOKABLE bool stopSettingsFlick();
+    Q_INVOKABLE void dragSettings(double stageDistance);
+    Q_INVOKABLE void flickSettings(double stageVelocity);
+    Q_INVOKABLE bool stopCompactFlick();
+    Q_INVOKABLE void dragCompactScroll(double stageDistance, QString discoverRail);
+    Q_INVOKABLE void flickCompactScroll(double stageVelocity, QString discoverRail);
     Q_INVOKABLE void pointer(QString type, double x, double y);
     Q_INVOKABLE void wheel(double x, double y, double delta, bool pixels = false);
     Q_INVOKABLE void snapshot(QString path);
     void step(double time);
     QVariantMap performance() const;
+    bool profilingFrames() const { return scene.isProfiling(); }
+    bool idle() const { return m_sleeping; }
+    quint64 steps() const { return m_steps; }
+    quint64 sceneUpdates() const { return m_sceneUpdates; }
+    quint64 hudUpdates() const { return m_hudUpdates; }
     SceneDrawBuffers drawBuffers() const {
         return scene.drawBuffers;
     }
@@ -174,12 +189,15 @@ class Engine : public QObject {
     const MusicTextures &musicTextures() const {
         return m_musicTextureSnapshot;
     }
+    const QHash<QString, QColor> &archiveSpineColors() const {
+        return m_archiveSpineColors;
+    }
     /// 探针/诊断用：0 表示准入延迟已关闭。
     int textureAdmissionDelayMs() const {
         return m_admission.delayMs();
     }
     void trimMemory();
-    // 渲染遥测在桌面/Android 也会被 RhiScene 发布（非 Darwin 分支），
+    // 渲染遥测在非 Darwin 桌面后端也会被 RhiScene 发布，
     // 只有 RenderConfiguration 与 MetalFX 输入是 Darwin 专属。
     RhineRender::RenderTelemetry renderTelemetry;
 #ifdef Q_OS_DARWIN
@@ -224,8 +242,7 @@ class Engine : public QObject {
                                      bool available, bool wanted, bool active, bool depthReady,
                                      bool motionReady, QSize renderSize, QSize displaySize);
 #endif
-    /// 唤醒来源只影响诊断计数，不改变行为。
-    enum class WakeSource { Input, Host, Media, Other };
+    enum class WakeSource { Input, HudInput, ArchiveMotion, Host, Media, Other };
     void wake(bool input = true);
     void wake(WakeSource source);
     void start();
@@ -264,6 +281,8 @@ class Engine : public QObject {
     /// 回到主线程调用这里。这类变化在场景帧字段里看不出来，notifySceneRenderers 的
     /// 自然触发点（帧签名比较）捕捉不到，只能由发现者自己上报一次。
     Q_INVOKABLE void requestSceneContent();
+    /// The scene window submitted its first frame containing the static scene resources.
+    void startupScenePrepared();
     /// C01：渲染线程在 synchronize() 里量到的"自定义快照同步"耗时。它不是 Qt Quick 的
     /// sync 总时长，只是我们自己那一段，单独记才能分清钱花在哪。
     void recordSceneSync(double ms) {
@@ -316,7 +335,6 @@ class Engine : public QObject {
     void clearCredentials();
     void performanceRequested();
     void localImportRequested(bool folder);
-    void pluginImportRequested();
     void pluginPackageRequested();
     void mvRequested();
 
@@ -326,6 +344,91 @@ class Engine : public QObject {
   private:
     QQueue<QUrl> m_pluginImports;
     void startNextPluginImport();
+    bool handleArchiveShortcut(QKeyCombination combination, bool autoRepeat);
+    bool archiveInputAvailable(bool allowCompact = false) const;
+    bool archiveInputHit(QPointF point) const;
+    bool coalescingTrackDrag() const;
+    bool routeArchivePointer(const QString &type, QPointF point);
+    bool routeArchiveWheel(QPointF point, QPoint pixel, QPoint angle, Qt::ScrollPhase phase);
+    void advanceArchiveInput(qint64 now);
+    void releaseArchiveGesture();
+    void cancelArchiveInput();
+    void cancelArchiveSwipePlayback();
+    void queueArchiveSwipePlayback(int origin, qint64 target);
+    void submitArchiveSwipePlayback();
+    void syncArchiveOverview(const QVector<MusicLibrary::ArchiveColumn> &columns);
+    void previewArchiveOverview(double index, bool direct = false);
+    void selectArchiveOverviewPosition(int position);
+    void confirmArchiveOverview();
+    void updateArchiveGestureHint(qint64 now);
+    void syncArchiveScene();
+    void updateArchiveSpineCovers(const QJsonArray &tracks);
+    void loadArchiveSpineCovers();
+    void acceptArchiveSpineColor(const QString &url, QColor color);
+
+    struct ArchivePress {
+        QPointF origin;
+        qint64 started;
+        int position;
+        int track;
+        int target;
+        QPointF lastDragPoint = origin;
+        double overviewLane = 0;
+        bool moving = false;
+        bool horizontal = false;
+        bool enteredInOverview = false;
+    };
+    struct ArchiveOverview {
+        struct Column {
+            QString key;
+            int position;
+            bool operator==(const Column &) const = default;
+        };
+        QVector<Column> columns;
+        int basePosition = 0;
+        int period = 1;
+        int compactOrigin = 0;
+        bool playlists = true;
+        bool albums = true;
+        int selected = 0;
+
+        int wrapped(int index) const;
+        int lane(int index) const;
+        double indexForLane(double targetLane) const;
+        int position() const { return columns.isEmpty() ? -1 : columns.at(wrapped(selected)).position; }
+    };
+    std::optional<ArchivePress> m_archivePress;
+    std::optional<ArchiveOverview> m_archiveOverview;
+    qint64 m_archiveColumnKeyAt = -1;
+    struct ArchiveSwipePlayback {
+        std::weak_ptr<MusicDirectory> folder;
+        int origin;
+        QString originSong;
+        QString song;
+    };
+    std::optional<ArchiveSwipePlayback> m_archiveSwipePlayback;
+    QTimer m_archiveSwipeTimer;
+    bool m_archivePointerSequence = false;
+    bool m_archiveScene = false;
+    bool m_archiveDirty = true;
+    quint64 m_archiveContentRevision = 0;
+    QTimer m_archiveSpineTimer;
+    qint64 m_archiveSpineDownloadAfter = 0;
+    QJsonArray m_archiveSpineTracks;
+    QStringList m_archiveSpineCovers;
+    QSet<QString> m_archiveSpineCacheLoads;
+    QSet<QString> m_archiveSpineCacheMisses;
+    QSet<QString> m_archiveSpineLoads;
+    QCache<QString, QColor> m_archiveSpineColorCache{512};
+    QHash<QString, QColor> m_archiveSpineColors;
+    int m_archiveSpineEpoch = -1;
+    quint64 m_archiveSpineGeneration = 0;
+    bool m_archiveSpineChanged = false;
+    QString m_archivePlayingKey;
+    qint64 m_archiveWheelEnd = -1;
+    int m_archiveWheelTrack = -1;
+    int m_archiveWheelColumn = -1;
+    double m_archiveWheelDistance = 0;
     bool compactLayout() const;
     bool compactSceneObscured() const;
     bool compactScenePaused() const;
@@ -341,7 +444,7 @@ class Engine : public QObject {
     void updateDetailGrace(qint64 nowMs);
     /// 发布一份新的 HUD 命令流：置位「待呈现」并通知 Hud 标脏。
     void publishHudFrame();
-    void notifySceneRenderers(bool visualChanged);
+    void notifySceneRenderers(bool visualChanged, bool publishedSnapshot = true);
     void gamepadPressed(const QString &button);
     Gamepad m_gamepad;
     quint64 m_geometryRevision = 0;
@@ -487,7 +590,7 @@ class Engine : public QObject {
     double m_wheelDistance = 0;
     // 鼠标滚轮一格的距离，按帧衰减送入，触控板不经过这里。
     double m_wheelRemainingDistance = 0;
-    qint64 m_lastTick = 0, m_lastInput = 0;
+    qint64 m_lastTickNs = 0, m_lastInput = 0;
     // 节拍诊断（RHINE_PACE_DIAG=1）：tick 间隔与 step 耗时的累计量。
     qint64 m_paceEnterNs = 0, m_paceGapSum = 0, m_paceGapMax = 0;
     qint64 m_paceStepSum = 0, m_paceStepMax = 0;
@@ -555,6 +658,10 @@ class Engine : public QObject {
     qint64 m_detailEnterWallMs = -1;
     bool m_detailGrace = false;
     QPointer<QWindow> m_window;
+    QPointer<QQuickWindow> m_renderWindow;
+#ifdef Q_OS_DARWIN
+    std::unique_ptr<AppleHudGlass> m_appleHudGlass;
+#endif
     QWindow::Visibility m_windowedVisibility = QWindow::Windowed;
     QString m_loginMethod;
     QString m_cover;

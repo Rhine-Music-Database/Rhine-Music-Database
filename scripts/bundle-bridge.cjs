@@ -22,6 +22,26 @@ function failOnDynamicRequires(result) {
     throw new Error('Unbundled dynamic require found:\n' + details.join('\n'));
 }
 
+function copyFuriganaResources() {
+    const modules = path.join(source, 'node_modules');
+    fs.cpSync(path.join(modules, 'kuromoji/dict'), path.join(bridgeOutput, 'kuromoji-dict'), {
+        recursive: true,
+    });
+    const licenses = path.join(bridgeOutput, 'kuromoji-licenses');
+    fs.mkdirSync(licenses, { recursive: true });
+    for (const [name, file] of [
+        ['kuromoji', 'LICENSE-2.0.txt'],
+        ['kuromoji', 'NOTICE.md'],
+        ['wanakana', 'LICENSE'],
+        ['async', 'LICENSE'],
+        ['lodash', 'LICENSE'],
+        ['doublearray', 'LICENSE.txt'],
+        ['zlibjs', 'LICENSE'],
+    ]) {
+        fs.copyFileSync(path.join(modules, name, file), path.join(licenses, name + '-' + file));
+    }
+}
+
 async function main() {
     if (!fs.existsSync(path.join(source, 'node_modules'))) {
         throw new Error('Bridge dependencies are missing; run npm run build first');
@@ -34,6 +54,12 @@ async function main() {
             fs.cpSync(directory, path.join(bridgeOutput, name), { recursive: true });
         }
     }
+    if (desktopFurigana) {
+        copyFuriganaResources();
+        fs.cpSync(path.join(source, 'cantonese-data'), path.join(bridgeOutput, 'cantonese-data'), {
+            recursive: true,
+        });
+    }
     const result = await esbuild.build({
         entryPoints: [path.join(source, 'worker.cjs')],
         outfile: path.join(bridgeOutput, 'worker.cjs'),
@@ -41,7 +67,8 @@ async function main() {
         bundle: true,
         platform: 'node',
         format: 'cjs',
-        target: mobileRuntime ? 'node18' : 'node22',
+        target: iosRuntime ? 'node18' : 'node22',
+        define: { 'process.env.RHINE_DESKTOP_FURIGANA': desktopFurigana ? '"1"' : '"0"' },
         logLevel: 'warning',
         logOverride: { 'require-resolve-not-external': 'silent' },
         // 压缩 Android APK 内的 worker，沿用空白和语法压缩选项。
@@ -56,8 +83,8 @@ async function main() {
         bundle: true,
         platform: 'node',
         format: 'cjs',
-        target: mobileRuntime ? 'node18' : 'node22',
-        plugins: mobileRuntime ? [require('./mobile-bridge-plugin.cjs')(webApisFile)] : [],
+        target: iosRuntime ? 'node18' : 'node22',
+        plugins: iosRuntime ? [require('./mobile-bridge-plugin.cjs')('ios-web-apis.cjs')] : [],
     });
     const size = fs.statSync(path.join(bridgeOutput, 'worker.cjs')).size;
     console.log(`Bridge bundle: ${(size / 1024 / 1024).toFixed(2)} MB`);

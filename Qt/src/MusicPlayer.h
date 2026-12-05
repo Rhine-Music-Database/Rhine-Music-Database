@@ -12,9 +12,15 @@ class MusicPlayer : public QObject {
   public:
     MusicPlayer(Host *host, MusicApi *api, QObject *parent = nullptr);
     bool enqueue(const QJsonObject &track, bool next = false);
+    struct CollectionSource {
+        QString key;
+        QJsonArray ids;
+        bool restart = false;
+    };
     void play(QJsonObject track, std::optional<QJsonArray> source = std::nullopt,
               std::optional<int> queueIndex = std::nullopt, bool preview = false,
-              std::optional<QJsonObject> resume = std::nullopt);
+              std::optional<QJsonObject> resume = std::nullopt,
+              std::optional<CollectionSource> collection = std::nullopt);
     /// 按完整 ID 顺序补全队列；直接调用时同步补全，独立播放服务运行时交给服务。
     void loadQueue(const QJsonArray &ids, const QJsonArray &known);
     QJsonObject sessionState() const;
@@ -51,6 +57,7 @@ class MusicPlayer : public QObject {
     bool loading = false;
     bool failed = false;
     bool trial = false;
+    bool cachedPlayback = false;
     QString coverImage;
     QString mode = "all";
     QString status;
@@ -76,13 +83,20 @@ class MusicPlayer : public QObject {
     bool m_restoringSession = false;
     int m_recoveryAttempts = 0;
     int m_selectionSerial = 0;
+#ifdef Q_OS_WIN
+    qint64 m_servicePid = 0;
+#else
     bool m_receivedSnapshot = false;
+#endif
     QString m_playAttemptId;
     QElapsedTimer m_playAttemptClock;
     QString m_remoteCover;
     bool remoteCommand(const QString &method, QJsonObject arguments = {});
     void setLoading(bool value);
-    void recoverPlayback();
+    void recoverPlayback(double position, bool paused);
+#ifdef Q_OS_WIN
+    bool tryRecoverPlayback(double position, bool requested);
+#endif
     MusicApi::Valid valid(quint64 generation);
     void prepare(QJsonObject track, quint64 generation, bool reload = false, bool alreadyPlaying = false,
                  const QJsonObject &adoptedAudio = {});

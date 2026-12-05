@@ -48,11 +48,62 @@ QByteArray tone(int seconds = 4) {
 }
 }
 
+/**
+ * 校验媒体请求按插件声明发送 User-Agent，未声明时不注入自定义值。
+ * 使用本地回显服务，不访问音乐平台。
+ */
+bool userAgentHeader() {
+    QTcpServer server;
+    QByteArray lastRequest;
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+        while (auto *socket = server.nextPendingConnection()) {
+            auto buffer = std::make_shared<QByteArray>();
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, [socket, buffer, &lastRequest] {
+                *buffer += socket->readAll();
+                if (!buffer->contains("\r\n\r\n")) {
+                    return;
+                }
+                lastRequest = *buffer;
+                socket->write("HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nAccept-Ranges: bytes\r\n"
+                              "Content-Length: 4\r\nConnection: close\r\n\r\nRIFF");
+                socket->disconnectFromHost();
+            });
+            QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+        }
+    });
+    if (!check(server.listen(QHostAddress::LocalHost, 0), "User-Agent 回归服务必须启动")) {
+        return false;
+    }
+    const QUrl url(QStringLiteral("http://127.0.0.1:%1/track.wav").arg(server.serverPort()));
+
+    bool ok = true;
+    {
+        HttpAudioStream stream(url, QStringLiteral("RhineTestAgent/1.0"));
+        ok &= check(stream.start(), "声明 User-Agent 的媒体流必须启动");
+        ok &= check(waitFor([&] { return lastRequest.contains("RhineTestAgent/1.0"); }),
+                    "声明的 User-Agent 必须出现在媒体请求头中");
+        stream.cancel();
+    }
+    lastRequest.clear();
+    {
+        HttpAudioStream stream(url);
+        ok &= check(stream.start(), "未声明 User-Agent 的媒体流必须启动");
+        ok &= check(waitFor([&] { return !lastRequest.isEmpty(); }) &&
+                        !lastRequest.contains("RhineTestAgent/1.0"),
+                    "未声明 User-Agent 时不得注入自定义值");
+        stream.cancel();
+    }
+    return ok;
+}
+
 class AudioPlayerRegression {
   public:
+    enum class StopCase { None, HttpStream, CachedStream };
+
     /** 使用真实 HTTP、FFmpeg 与生产播放器验证断流；不访问音乐平台，不播放可听声音。 */
     static bool stream(int percent, bool transientError, bool managed = false, bool chunked = false,
-                       bool repair = true, bool slow = false, bool jump = false, bool cancel = false) {
+                       bool repair = true, bool slow = false, bool jump = false,
+                       StopCase stop = StopCase::None) {
         QTcpServer server;
         // 慢流覆盖超过 FFmpeg 探测窗口的音频，避免短文件探测本身必须读到 EOF。
         const int seconds = slow ? 12 : 4;
@@ -113,6 +164,7 @@ class AudioPlayerRegression {
         if (!check(server.listen(QHostAddress::LocalHost), "Local audio fixture must listen")) {
             return false;
         }
+        bool detachedBeforeRelease = false;
         AudioPlayer audio;
 #ifdef Q_OS_MACOS
         audio.useApplePlayback = false;
@@ -137,7 +189,25 @@ class AudioPlayerRegression {
         audio.progressClock.start();
         audio.playbackRequested = true;
         const QUrl source(QString("http://127.0.0.1:%1/tone.wav").arg(server.serverPort()));
-        if (managed) {
+        if (stop == StopCase::CachedStream) {
+            AudioCacheSession::Options options;
+            options.sourceUrl = source;
+            options.persistToCache = false;
+            options.allowsUrl = [source](const QUrl &candidate) { return candidate == source; };
+            audio.cacheSession = std::make_shared<AudioCacheSession>(std::move(options));
+            audio.cacheDevice = std::make_unique<AudioCacheDevice>(audio.cacheSession);
+            QObject::connect(audio.cacheDevice.get(), &QObject::destroyed, &server,
+                             [&audio, &detachedBeforeRelease] {
+                                 detachedBeforeRelease = !audio.player || audio.player->source().isEmpty();
+                             });
+            QObject::connect(audio.cacheSession.get(), &AudioCacheSession::ready, &server, [&] {
+                audio.player->setSourceDevice(audio.cacheDevice.get(), source);
+                audio.player->play();
+            });
+            if (!check(audio.cacheSession->start(), "Cached stream fixture must start")) {
+                return false;
+            }
+        } else if (managed) {
             audio.startMediaSource(source);
         } else {
             audio.player->setSource(source);
@@ -150,13 +220,15 @@ class AudioPlayerRegression {
                        "Playback must start before the server sends the second half")) {
                 return false;
             }
-            if (cancel) {
+            if (stop != StopCase::None) {
                 QElapsedTimer stopping;
                 stopping.start();
                 audio.control("stop");
-                return check(stopping.elapsed() < 1500 && !audio.stream && audio.player->source().isEmpty() &&
-                                 !audio.player->isPlaying(),
-                             "Stopping during a blocked network read must cancel and release the stream");
+                return check(stopping.elapsed() < 1500 && !audio.stream && !audio.cacheDevice &&
+                                 audio.player->source().isEmpty() && !audio.player->isPlaying(),
+                             "Stopping during a blocked network read must cancel and release the stream") &&
+                       check(stop != StopCase::CachedStream || detachedBeforeRelease,
+                             "The cache QIODevice must outlive the decoder using it");
             }
             if (jump) {
                 audio.control("seek", 10000);
@@ -244,13 +316,19 @@ int main(int argc, char **argv) {
     qputenv("QT_MEDIA_BACKEND", "ffmpeg");
     QCoreApplication app(argc, argv);
     // 只保留核心断流路径：完整流、截断恢复、托管重连、分块流、跳转与取消。
-    bool ok = AudioPlayerRegression::pausedError();
+    bool ok = userAgentHeader();
+    ok &= AudioPlayerRegression::pausedError();
     ok &= AudioPlayerRegression::stream(100, true);
     ok &= AudioPlayerRegression::stream(50, false);
     ok &= AudioPlayerRegression::stream(100, false, true, true);
     ok &= AudioPlayerRegression::stream(50, false, true);
     ok &= AudioPlayerRegression::stream(50, false, true, false, false);
     ok &= AudioPlayerRegression::stream(100, false, true, false, true, true, true);
-    ok &= AudioPlayerRegression::stream(100, false, true, false, true, true, false, true);
+    ok &= AudioPlayerRegression::stream(100, false, true, false, true, true, false,
+                                        AudioPlayerRegression::StopCase::HttpStream);
+#ifdef Q_OS_WIN
+    ok &= AudioPlayerRegression::stream(100, false, true, false, true, true, false,
+                                        AudioPlayerRegression::StopCase::CachedStream);
+#endif
     return ok ? 0 : 1;
 }

@@ -1,11 +1,5 @@
 #include <QtGlobal>
 
-// Android 的 native 崩溃捕获已交给 Bugly（ConsentStore 的 BUGLY_NATIVE_MONITOR）。
-// 下面这套 RHINE-SIGNAL 诊断链也会接管 SIGSEGV/SIGBUS/SIGABRT，两套 handler 不能并存；
-// 默认整体不编译。需要在不装 Bugly 的环境里抓崩溃现场时改成 1，并同时把
-// BUGLY_NATIVE_MONITOR 改回 false。
-#define RHINE_ANDROID_SIGNAL_DIAG 0
-
 #include "AppIdentity.h"
 #include "MobileTarget.h"
 #include "AppStorage.h"
@@ -465,7 +459,6 @@ void rhineOpenSignalDiagFile() {
 #if !RHINE_MOBILE
 #include "PlaybackConnection.h"
 #endif
-#ifndef Q_OS_ANDROID
 #include "PluginOpenRequest.h"
 #include <QPointer>
 #include <utility>
@@ -473,10 +466,6 @@ void rhineOpenSignalDiagFile() {
 #ifdef Q_OS_IOS
 #include "IOSDisplayLink.h"
 #include "IOSWindow.h"
-#endif
-#ifdef Q_OS_ANDROID
-#include "AndroidAssets.h"
-#include "AndroidWindow.h"
 #endif
 #include <QDir>
 #include <QFileInfo>
@@ -505,8 +494,7 @@ void rhineOpenSignalDiagFile() {
 #include <memory>
 /* Qt 的 Vulkan 类型只在「Qt 带 Vulkan 特性」且「应用侧能看到 vulkan.h」时声明，
  * 只判 QT_CONFIG(vulkan) 会在系统没有 vulkan.h 的机器上编译出使用未声明类型的代码。
- * 守卫必须同时覆盖 QT_CONFIG 与 __has_include 两半。
- * Android 与桌面同路径：NDK 自带 vulkan.h，.qsb 里的 SPIR-V 可直接消费。 */
+ * 守卫必须同时覆盖 QT_CONFIG 与 __has_include 两半。 */
 #if QT_CONFIG(vulkan) && __has_include(<vulkan/vulkan.h>) && !defined(Q_OS_DARWIN)
 #include <QVulkanFunctions>
 #include <QVulkanInstance>
@@ -763,7 +751,6 @@ static void activateWindow(QWindow *window) {
     window->requestActivate();
 }
 
-#ifndef Q_OS_ANDROID
 /** 在首个窗口就绪前保存系统交付的 URL，保留 iOS 文件提供者分配的访问权限。 */
 class PluginFileOpenRequests final : public QObject {
   public:
@@ -840,17 +827,12 @@ static void triggerSentryRenderCrashTest(RhineSentry::RenderTelemetryState state
 }
 #endif
 #endif
-#endif
 
 /**
  * 建立应用身份、Qt 引擎和原生窗口。
  * 离线测试与正式播放沿用同一入口，资源只从独立应用读取。
  */
 int main(int argc, char **argv) {
-#if defined(Q_OS_ANDROID) && RHINE_ANDROID_SIGNAL_DIAG
-    // 段错误诊断链必须抢在一切组件（Qt 插件、Node、GPU 驱动）可能安装的处理之前。
-    rhineInstallSignalDiag();
-#endif
 #if RHINE_SENTRY
     QElapsedTimer sentryStartup;
     sentryStartup.start();
@@ -859,13 +841,9 @@ int main(int argc, char **argv) {
     CrashDiagnostics crashDiagnostics;
     // 两个平台都明确使用 FFmpeg，设备切换和重连由播放器独立处理。
     // 必须在 Qt 初始化多媒体前选择后端，显式环境变量仍可用于兼容性对照。
-    // Android 例外：随包的 Android 插件是系统 MediaPlayer 后端，强制 ffmpeg 会找不到插件，
-    // 表现为"点了播放没反应"。
-#if !defined(Q_OS_ANDROID)
     if (qEnvironmentVariableIsEmpty("QT_MEDIA_BACKEND")) {
         qputenv("QT_MEDIA_BACKEND", "ffmpeg");
     }
-#endif
     // 平台插件必须在 QGuiApplication 构造时定下，晚一步就只能重启进程。
     // RHINE_QPA_PLATFORM 是给用户与打包脚本的稳定入口（等价于 QT_QPA_PLATFORM，但不受
     // 用户原有环境变量冲突影响）；纯 Xorg / XWayland 上写 xcb，Wayland 上写 wayland。
@@ -905,21 +883,9 @@ int main(int argc, char **argv) {
 #else
     QGuiApplication application(argc, argv);
 #endif
-#ifndef Q_OS_ANDROID
     PluginFileOpenRequests pluginFileOpenRequests;
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
     application.installEventFilter(&pluginFileOpenRequests);
-#endif
-#endif
-#if defined(Q_OS_ANDROID)
-    // 必须早于任何 QML 场景：系统无障碍服务一旦激活，Qt 会把每次对象显示/隐藏
-    // 同步回主线程递归遍历可访问树，滑动时能把主线程打满并触发前台 ANR。
-    configureAndroidAccessibility();
-#endif
-#if defined(Q_OS_ANDROID) && RHINE_ANDROID_SIGNAL_DIAG
-    // 现场日志此刻才能定位（AppDataLocation 依赖 JNI 上下文）；上次崩溃的记录
-    // 也在这里回读转发到 logcat，之后清空文件等待新现场。
-    rhineOpenSignalDiagFile();
 #endif
     QCoreApplication::setApplicationVersion(AppUpdater::currentVersion());
     application.setWindowIcon(QIcon(":/icons/icon-256.png"));
@@ -934,6 +900,15 @@ int main(int argc, char **argv) {
         if (directory.isEmpty() || !AppStorage::initializePortable(directory).isEmpty()) {
             return 1;
         }
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+        // 关窗用例验证“界面进程退出后服务随之回收”，
+        // 因此在隔离目录内显式选择退出播放器，而不是产品默认的驻留托盘。
+        if (args.contains("--playback-test-close")) {
+            auto settings = AppStorage::settings();
+            settings.setValue("panel/close-behavior", QStringLiteral("quit"));
+            settings.sync();
+        }
+#endif
     }
     const bool sentryCrashTest = args.contains("--sentry-crash-test");
     const bool sentryPlaybackFailureTest = args.contains("--sentry-playback-failure-test");
@@ -1164,11 +1139,6 @@ int main(int argc, char **argv) {
     }
     QString root = qEnvironmentVariable("RHINE_RESOURCES");
     if (root.isEmpty()) {
-#if defined(Q_OS_ANDROID)
-        // 随包资源要先从二进制里解出来：Node 与 QFontDatabase 都需要真实路径，
-        // APK 内路径只有 Qt 的 qrc 引擎认得。
-        const QStringList candidates{androidResourceRoot()};
-#else
         // iOS 使用专用资源目录
         const auto base = QCoreApplication::applicationDirPath();
 #ifdef Q_OS_MACOS
@@ -1178,7 +1148,6 @@ int main(int argc, char **argv) {
 #else
         const QStringList candidates{base + "/resources", base + "/../resources"};
 #endif
-#endif
         for (const auto &candidate : candidates) {
             if (QFileInfo(candidate + "/slots.json").exists()) {
                 root = QDir(candidate).absolutePath();
@@ -1186,8 +1155,6 @@ int main(int argc, char **argv) {
             }
         }
         if (root.isEmpty()) {
-            // 走到这里说明随包资源没找到：Android 上通常是解包失败（私有目录不可写或
-            // 二进制里没有内嵌资源），打一行明确日志，别让它表现为"界面全黑"。
             qWarning().noquote() << "找不到随包资源，回退到" << QDir::currentPath() + "/output/resources";
             root = QDir::currentPath() + "/output/resources";
         }
@@ -1251,6 +1218,11 @@ int main(int argc, char **argv) {
         if (attached["existing"].toBool()) {
             return 0;
         }
+#ifdef Q_OS_WIN
+        playback->enableRecovery(root, attachArguments,
+                                 playbackGuiTest ? args.value(args.indexOf("--playback-gui-test") + 1)
+                                                 : QString());
+#endif
         QObject::connect(
             playback.get(), &PlaybackConnection::pluginPackageOpened, &pluginFileOpenRequests,
             [&pluginFileOpenRequests](const QString &path) {
@@ -1276,12 +1248,15 @@ int main(int argc, char **argv) {
         RhineSentry::audioBackend(RhineSentry::AudioBackend::SeparateProcess);
     }
 #endif
-#ifndef Q_OS_ANDROID
     const auto acceptPluginFileOpens = [&](QWindow *window) {
         pluginFileOpenRequests.setReceiver(backend.get(), window);
 #if !RHINE_MOBILE
         if (playback) {
+#ifdef Q_OS_WIN
+            QTimer::singleShot(0, playback.get(), &PlaybackConnection::markInterfaceReady);
+#else
             QTimer::singleShot(0, playback.get(), [raw = playback.get()] { raw->call("interface.ready"); });
+#endif
         }
 #endif
     };
@@ -1297,7 +1272,6 @@ int main(int argc, char **argv) {
                      [engineBackend = backend.get(), panel = profiler.get()] {
         engineBackend->playSurfaceSound(panel->visible());
     });
-#endif
     backend->start();
     // 内部 debug-mode 偏好驱动采集生命周期；关闭会同时清空已有诊断数据。
     QObject::connect(
@@ -1388,13 +1362,7 @@ int main(int argc, char **argv) {
         qEnvironmentVariable("RHINE_FG_LAYER").compare("off", Qt::CaseInsensitive) == 0;
     // 离屏与最小平台没有原生窗口系统，呈现层无法创建交换链；必须直接走 Qt Quick 默认路径。
     // 否则无显示环境（CI、--playback-gui-test）会在接管 Metal 窗口时崩溃。
-    // Android 的"窗口"就是全屏 Activity：没有第二窗口、没有悬浮歌词、没有呈现层接管，
-    // 桌面歌词与 FG 的入口必须整体排除，而不是等到创建窗口时才报错。
-#if defined(Q_OS_ANDROID)
-    // Android 的"窗口"就是全屏 Activity：没有第二窗口、没有悬浮歌词、没有呈现层接管，
-    // 桌面歌词与 FG 的入口必须整体置为不可用，而不是等到创建窗口时才报错。
-    const bool hasNativeWindowSystem = false;
-#elif !defined(Q_OS_IOS)
+#ifndef Q_OS_IOS
     const auto platformName = QGuiApplication::platformName();
     const bool hasNativeWindowSystem =
         platformName != QStringLiteral("offscreen") && platformName != QStringLiteral("minimal");
@@ -1424,7 +1392,7 @@ int main(int argc, char **argv) {
         // 退出时 SIGABRT/SIGSEGV（实测两条都复现过）。原生窗口句柄、X11 的 Window
         // 是同一类问题，所以这条顺序修在公共路径，不进平台分支。
         QObject::connect(&engine, &QQmlEngine::quit, shell.get(), &PresentationShell::requestQuit);
-        if (shell->start() && shell->run() == 0) {
+        if (shell->start(startupWindowSize, startupPosition) && shell->run() == 0) {
 #ifdef Q_OS_IOS
             configureIOSWindow(shell->window(), backend.get());
             // 自检在 UIKit 完成启动后运行；排队回退，确保退出呈现回调后才释放 GPU 资源。
@@ -1477,7 +1445,6 @@ int main(int argc, char **argv) {
                              [raw = shell.get()] { raw->shutdown(); });
 #ifndef Q_OS_ANDROID
             acceptPluginFileOpens(shell->window());
-#endif
 #if RHINE_SENTRY
             RhineSentry::startup(sentryStartup.elapsed());
 #endif
@@ -1503,8 +1470,6 @@ int main(int argc, char **argv) {
     backend->setWindow(window);
 #ifdef Q_OS_IOS
     configureIOSWindow(window, backend.get());
-#elif defined(Q_OS_ANDROID)
-    configureAndroidWindow(window, backend.get());
 #endif
     window->installEventFilter(backend.get());
 #ifndef Q_OS_ANDROID
@@ -1566,7 +1531,11 @@ int main(int argc, char **argv) {
         }
         auto poll = new QTimer(backend.get());
         poll->setInterval(200);
+#ifdef Q_OS_LINUX
+        auto reviewed = std::make_shared<bool>(false);
+#else
         bool *reviewed = new bool(false);
+#endif
         QObject::connect(poll, &QTimer::timeout, backend.get(), [&, path, captureMode, poll, reviewed] {
             if (!backend->ready()) {
                 return;
@@ -1583,7 +1552,9 @@ int main(int argc, char **argv) {
                 return;
             }
             poll->stop();
+#ifndef Q_OS_LINUX
             delete reviewed;
+#endif
             backend->snapshot(path);
             auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
             if (window) {
@@ -1593,9 +1564,7 @@ int main(int argc, char **argv) {
         });
         poll->start();
     }
-#ifndef Q_OS_ANDROID
     acceptPluginFileOpens(window);
-#endif
 #if RHINE_SENTRY
     RhineSentry::startup(sentryStartup.elapsed());
 #endif

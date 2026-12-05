@@ -120,18 +120,16 @@ void Spring::damp(double target, double rate, double seconds) {
     value = target + (delta + impulse * seconds) * decay;
     velocity = (velocity - rate * impulse * seconds) * decay;
 }
-QString Cell::key() const {
-    return QString::number(lane) + ":" + QString::number(row);
-}
-double ArchiveField::sample(double row, double lane) const {
+double ArchiveField::sample(double row, double lane, double overview) const {
     const auto globalRow = row + origin.row;
     const auto globalLane = lane + origin.lane;
     const auto height = archiveWave(globalRow, globalLane, scanTime) * scanBlend;
-    const auto strength = 0.25 + 0.75 * bell(lane - laneFocus, 0.55);
+    const auto strength = std::lerp(0.25 + 0.75 * bell(lane - laneFocus, 0.55), 1., overview);
+    const double waveTime = breathingTime >= 0 ? breathingTime : time;
     const auto breathing =
-        (0.075 * std::sin(time * 3.14159265358979323846 * 2 / 8 + globalRow * 0.3 - globalLane * 0.45) +
-         0.027 * std::sin(time * 3.14159265358979323846 * 2 / 13 - globalRow * 0.17 + globalLane * 0.3)) *
-        idleGain;
+        (0.075 * std::sin(waveTime * 3.14159265358979323846 * 2 / 8 + globalRow * 0.3 - globalLane * 0.45) +
+         0.027 * std::sin(waveTime * 3.14159265358979323846 * 2 / 13 - globalRow * 0.17 + globalLane * 0.3)) *
+        idleGain * breathingScale;
     double ripple = 0;
     if (selectionWave) {
         for (const auto &pulse : pulses) {
@@ -155,7 +153,7 @@ void ThemeWave::set(bool dark, double time, Cell origin, bool immediate) {
         return;
     }
     m_backgroundFrom = immediate ? next : background(time);
-    m_from = immediate ? QHash<QString, double>() : m_latest;
+    m_from = immediate ? QHash<Cell, double>() : m_latest;
     target = next;
     m_start = immediate ? time - 10 : time;
     m_origin = origin;
@@ -176,9 +174,9 @@ double ThemeWave::sample(Cell cell, double time) {
     const auto delay = std::min(MAX_THEME_CELL_DELAY_SECONDS,
                                 std::abs(cell.row - m_origin.row) * 0.034 +
                                     std::abs(cell.lane - m_origin.lane) * 0.11);
-    const auto from = m_from.value(cell.key(), m_backgroundFrom);
+    const auto from = m_from.value(cell, m_backgroundFrom);
     const auto value = from + (target - from) * ease((time - m_start - delay) / THEME_CELL_BLEND_SECONDS);
-    m_latest.insert(cell.key(), value);
+    m_latest.insert(cell, value);
     return value;
 }
 
