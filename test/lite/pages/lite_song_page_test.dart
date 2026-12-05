@@ -82,6 +82,7 @@ Widget _page(
   SirenSong song, {
   required bool follow,
   VoidCallback? onOpenQueue,
+  void Function(SirenSong song)? onOpenComments,
 }) => MaterialApp(
   home: Scaffold(
     body: LiteSongPage(
@@ -89,6 +90,7 @@ Widget _page(
       song: song,
       followPlaying: follow,
       onOpenQueue: onOpenQueue,
+      onOpenComments: onOpenComments,
     ),
   ),
 );
@@ -184,6 +186,29 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey<String>('lite-open-queue')));
     expect(queueOpens, 1);
+  });
+
+  testWidgets('评论入口携带当前展示曲目', (tester) async {
+    tester.view.physicalSize = const Size(400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final _Controller controller = _Controller();
+    addTearDown(controller.dispose);
+    final List<SirenSong> opened = <SirenSong>[];
+    controller.update(_playing(_songA));
+    await tester.pumpWidget(
+      _page(
+        controller,
+        _songA,
+        follow: true,
+        onOpenComments: opened.add,
+      ),
+    );
+
+    await tester.tap(find.byKey(const ValueKey<String>('lite-toolbar-comment')));
+    // 跟随模式解析后的当前曲（playingTrack）作为评论归属。
+    expect(opened.single.id, 'track-a');
   });
 
   testWidgets('循环模式弹窗选择后落到播放器真值', (tester) async {

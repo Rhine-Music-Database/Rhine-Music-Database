@@ -18,6 +18,7 @@ import '../../domain/mv/mv_controller.dart';
 import '../../domain/search/catalog_search.dart';
 import '../../platform/media_session.dart';
 import '../../plugin/plugin_manager.dart';
+import '../../domain/comments/comment_controller.dart';
 import '../../plugin/plugin_models.dart';
 import '../../platform/capability_matrix.dart';
 import '../../provider/platform_switcher.dart';
@@ -37,6 +38,7 @@ import '../audio/flick/lite_flick_audio_port.dart';
 import '../audio/flick/lite_flick_dsp_port.dart';
 import '../debug/lite_perf.dart';
 import '../pages/lite_account_page.dart';
+import '../pages/lite_comments_page.dart';
 import '../pages/lite_discover_page.dart';
 import '../pages/lite_library_page.dart';
 import '../pages/lite_player_page.dart';
@@ -112,6 +114,11 @@ class _LiteAppState extends State<LiteApp> {
   ProviderService? _service;
   LoginController? _login;
   MvController? _mv;
+  CommentController? _comments;
+
+  /// [comments] 评论页重建信号：CommentController 不是 Listenable，其
+  /// onChanged 递增本计数，页面用 ListenableBuilder 监听。
+  final ValueNotifier<int> _commentsRevision = ValueNotifier<int>(0);
   final ValueNotifier<MvState> _mvState = ValueNotifier<MvState>(
     const MvState(),
   );
@@ -275,6 +282,7 @@ class _LiteAppState extends State<LiteApp> {
     }
     _closeLogin();
     _mv?.close();
+    _comments?.close();
     _service = service;
     final ProviderDescriptor? descriptor = service.current;
     if (reset) {
@@ -305,6 +313,12 @@ class _LiteAppState extends State<LiteApp> {
       onChanged: (MvState state) => _mvState.value = state,
     );
     _mv = mv;
+    // [comments] 评论走同一 gateway；capability 不支持时由 load() 落 failed
+    // 状态串（「当前来源不支持评论」），不在装配层拦截。
+    _comments = CommentController(
+      gateway: service.gateway,
+      onChanged: () => _commentsRevision.value++,
+    );
     unawaited(
       mv.attach(
         service.gateway,
@@ -511,6 +525,7 @@ class _LiteAppState extends State<LiteApp> {
           controller: _controller,
           song: song,
           onOpenQueue: _openQueue,
+          onOpenComments: _openComments,
           onTogglePlay: _togglePlayWithFade,
         ),
       ),
@@ -543,6 +558,7 @@ class _LiteAppState extends State<LiteApp> {
       followPlaying: true,
       flightKeys: keys,
       onOpenQueue: _openQueue,
+      onOpenComments: _openComments,
       onTogglePlay: _togglePlayWithFade,
     );
     _navigation.openDetail(
@@ -587,6 +603,28 @@ class _LiteAppState extends State<LiteApp> {
         child: LiteQueuePage(controller: _controller),
       ),
     );
+  }
+
+  /// 评论页：先复位（load 不清 replyState，避免上一首的回复串味）再读
+  /// 首屏；无 provider 网关（_comments 未装配）时按钮无手势。
+  void _openComments(SirenSong song) {
+    final CommentController? comments = _comments;
+    if (comments == null) {
+      return;
+    }
+    comments.close();
+    _navigation.openDetail(
+      LitePullToRefresh(
+        name: 'comments',
+        onRefresh: () => comments.refresh(),
+        child: LiteCommentsPage(
+          comments: comments,
+          rebuild: _commentsRevision,
+          song: song,
+        ),
+      ),
+    );
+    unawaited(comments.load(trackId: song.id, trackLabel: song.title));
   }
 
   void _openResult(Map<String, Object?> row) {
@@ -714,6 +752,8 @@ class _LiteAppState extends State<LiteApp> {
     _closeLogin();
     _mv?.close();
     _mvState.dispose();
+    _comments?.close();
+    _commentsRevision.dispose();
     _controller.removeListener(_themeChanged);
     _controller.removeListener(_barVisibleChanged);
     _controller.dispose();
