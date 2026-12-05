@@ -34,6 +34,7 @@ import '../audio/lite_audio_link.dart';
 import '../audio/lite_audio_ports.dart';
 import '../audio/pages/lite_audio_settings_page.dart';
 import '../audio/flick/lite_flick_audio_port.dart';
+import '../audio/flick/lite_flick_dsp_port.dart';
 import '../debug/lite_perf.dart';
 import '../pages/lite_account_page.dart';
 import '../pages/lite_discover_page.dart';
@@ -67,11 +68,14 @@ class _LiteAppState extends State<LiteApp> {
   final BasicSettingsPort _port = SharedPreferencesBasicSettingsPort();
   late final PluginManager _plugins = widget.pluginManager ?? PluginManager();
   final PluginBridgeClient _bridge = PluginBridgeClient();
-  late final LiteFlickAudioPort _audio = LiteFlickAudioPort();
+  late final LiteFlickDspPort _flickDsp = LiteFlickDspPort();
+  late final LiteFlickAudioPort _audio = LiteFlickAudioPort(
+    beforePlay: _flickDsp.applyStaged,
+  );
   late final LiteAudioLink _audioLink = LiteAudioLink(
     audio: _audio,
     storage: _port,
-    dsp: MethodChannelLiteAudio(),
+    dsp: _flickDsp,
     uac2: MethodChannelLiteUac2(),
   );
   late final BasicPlayerPreferences _preferences = BasicPlayerPreferences(
