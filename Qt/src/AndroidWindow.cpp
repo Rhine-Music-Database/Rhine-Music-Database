@@ -6,9 +6,12 @@
 #include <QDebug>
 #include <QGuiApplication>
 #include <QJniObject>
+#include <QMetaObject>
+#include <QPointer>
 #include <QQuickWindow>
 #include <QWindow>
 #include <QtGlobal>
+#include <functional>
 
 namespace {
 // WindowManager.LayoutParams.FLAG_FULLSCREEN | FLAG_KEEP_SCREEN_ON。
@@ -17,6 +20,7 @@ constexpr jint kWindowFlags = 0x00000400 | 0x00000080;
 // API 30 起官方推荐 WindowInsetsController，但旧标志在兼容模式下仍然生效，
 // 且不需要按 SDK 版本分叉。
 constexpr jint kImmersiveSticky = 0x00000002 | 0x00000004 | 0x00000100 | 0x00000200 | 0x00000400 | 0x00001000;
+std::function<void()> resumeWindow;
 
 void updateAndroidRenderOrientation(QWindow *window) {
     const int width = window->width();
@@ -62,6 +66,22 @@ void applyWindowShape() {
 void swallowAccessibilityUpdate(QAccessibleEvent *) {}
 }
 
+/**
+ * Qt can miss ApplicationActive when an Android permission dialog closes over
+ * the same Activity. MainActivity::onResume calls this JNI entrypoint so the
+ * native window is restored directly after the modal returns.
+ */
+extern "C" JNIEXPORT void JNICALL Java_rhine_music_database_RhineWindowBridge_resume(JNIEnv *, jclass) {
+    QMetaObject::invokeMethod(
+        qApp,
+        [] {
+            if (resumeWindow) {
+                resumeWindow();
+            }
+        },
+        Qt::QueuedConnection);
+}
+
 bool saveAndroidAppMode(const QString &mode) {
     if (mode != QLatin1String("full") && mode != QLatin1String("lite")) {
         return false;
@@ -94,6 +114,17 @@ void configureAndroidWindow(QWindow *window, Engine *backend) {
     if (!window) {
         return;
     }
+    resumeWindow = [guard = QPointer<QWindow>(window), engine = QPointer<Engine>(backend)] {
+        if (!guard || !engine) {
+            return;
+        }
+        applyWindowShape();
+        guard->showFullScreen();
+        if (auto *quick = qobject_cast<QQuickWindow *>(guard.data())) {
+            quick->setVisible(true);
+        }
+        engine->setVisible(true);
+    };
     updateAndroidRenderOrientation(window);
     QObject::connect(window, &QWindow::widthChanged, window,
                      [window] { updateAndroidRenderOrientation(window); });

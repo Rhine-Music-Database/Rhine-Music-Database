@@ -29,6 +29,15 @@ class MainActivity : QtActivityBase() {
         applyModeOrientation(newConfig)
     }
 
+    override fun onResume() {
+        super.onResume()
+        try {
+            RhineWindowBridge.resume()
+        } catch (_: Throwable) {
+            // The native window is not registered yet during the first resume.
+        }
+    }
+
     override fun onDestroy() {
         ModeLaunchSession.detach(this)
         super.onDestroy()

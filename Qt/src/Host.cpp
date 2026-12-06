@@ -1834,7 +1834,7 @@ QImage Host::image(const QString &key) const {
         if (!PluginInstaller::relativePath(relative)) {
             return {};
         }
-        const QStringList roots{AppStorage::dataDirectory() + "/plugins/" + provider,
+        const QStringList roots{pluginRoot() + "/" + provider,
                                 root + "/MusicBridge/local-plugins/" + provider};
         QImage image;
         for (const auto &base : roots) {

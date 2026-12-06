@@ -165,6 +165,40 @@ void main() {
         proguard,
         contains('-keep class rhine.music.database.ModeSwitchBridge'),
       );
+      expect(
+        proguard,
+        contains('-keep class rhine.music.database.RhineWindowBridge'),
+      );
+    });
+
+    test('Full and Lite scan the same Android plugin root and state file', () {
+      final String hostPlugins = _source('Qt/src/HostPlugins.cpp');
+      final String host = _source('Qt/src/Host.cpp');
+      final String pluginBridge =
+          _source(
+            'android/app/src/main/kotlin/rhine/music/database/porting/PluginBridge.kt',
+          );
+      expect(hostPlugins, contains('getExternalFilesDir'));
+      expect(hostPlugins, contains('parentPath + "/file/plugin"'));
+      expect(hostPlugins, contains('pluginRoot() + "/plugins-state.json"'));
+      expect(hostPlugins, contains('QDir(pluginRoot() + "/" + id).exists()'));
+      expect(hostPlugins, isNot(contains('AppStorage::dataDirectory() + "/plugins/" + id')));
+      expect(hostPlugins, contains('pluginRoot() + "/" + id'));
+      expect(
+        hostPlugins,
+        isNot(contains('AppStorage::dataDirectory() + "/plugins/" + id')),
+      );
+      expect(pluginBridge, contains('File(File(it, "file"), "plugin")'));
+    });
+
+    test('Android permission-dialog resume restores the Qt window', () {
+      final String androidWindow = _source('Qt/src/AndroidWindow.cpp');
+      expect(full, contains('RhineWindowBridge.resume()'));
+      expect(
+        androidWindow,
+        contains('Java_rhine_music_database_RhineWindowBridge_resume'),
+      );
+      expect(androidWindow, contains('std::function<void()> resumeWindow'));
     });
   });
 

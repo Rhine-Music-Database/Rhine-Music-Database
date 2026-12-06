@@ -18,6 +18,11 @@
 #include <QSaveFile>
 #include <QSet>
 #include <QUuid>
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+#include <QtCore/private/qandroidextras_p.h>
+#include <jni.h>
+#endif
 #include <algorithm>
 #include <utility>
 
@@ -29,6 +34,28 @@ const QString MarketProxy = QStringLiteral("https://plugin.mikequ.top");
 constexpr qint64 MarketIndexLimit = 8 * 1024 * 1024;
 constexpr int MarketDownloadTimeoutMs = 120000;
 constexpr int MarketSourceTimeoutMs = 30000;
+
+#ifdef Q_OS_ANDROID
+QString androidExternalPluginRoot() {
+    const QJniObject context(QNativeInterface::QAndroidApplication::context());
+    if (!context.isValid()) {
+        return {};
+    }
+    const QJniObject external = context.callObjectMethod(
+        "getExternalFilesDir", "(Ljava/lang/String;)Ljava/io/File;", static_cast<jstring>(nullptr));
+    if (!external.isValid()) {
+        return {};
+    }
+    const QJniObject parent =
+        external.callObjectMethod("getParentFile", "()Ljava/io/File;");
+    if (!parent.isValid()) {
+        return {};
+    }
+    const auto parentPath =
+        parent.callMethod<jstring>("getAbsolutePath").toString();
+    return parentPath.isEmpty() ? QString() : parentPath + "/file/plugin";
+}
+#endif
 
 QList<QUrl> marketMirrors(const QUrl &upstream, const QString &proxyPath) {
     static const QStringList prefixes{
@@ -150,6 +177,15 @@ void raceMarketReplies(QNetworkAccessManager &network, QObject *owner, const QLi
 }
 
 QString Host::pluginRoot() const {
+#ifdef Q_OS_ANDROID
+    // Lite installs through Android's external app files directory. FullMode
+    // must scan that same root so installed plugins and disabled state survive
+    // a mode switch without a copy or reinstall.
+    const auto external = androidExternalPluginRoot();
+    if (!external.isEmpty()) {
+        return external;
+    }
+#endif
     return AppStorage::dataDirectory() + "/plugins";
 }
 
@@ -282,7 +318,7 @@ QJsonArray Host::installedPluginManifests() const {
     return values;
 }
 QStringList Host::disabledPlugins() const {
-    QFile file(AppStorage::dataDirectory() + "/plugins-state.json");
+    QFile file(pluginRoot() + "/plugins-state.json");
     if (!file.open(QIODevice::ReadOnly)) {
         return {};
     }
@@ -297,7 +333,7 @@ QStringList Host::disabledPlugins() const {
     return values;
 }
 bool Host::writeDisabledPlugins(const QStringList &disabled) {
-    const auto directory = AppStorage::dataDirectory();
+    const auto directory = pluginRoot();
     if (!QDir().mkpath(directory)) {
         return false;
     }
@@ -331,7 +367,7 @@ QJsonArray Host::pluginManagerState() const {
             {"license", value["license"].toString()},
             {"enabled", pluginEnabled(id)},
             {"compatibilityProblem", pluginProblem(id)},
-            {"userInstalled", QDir(AppStorage::dataDirectory() + "/plugins/" + id).exists()},
+            {"userInstalled", QDir(pluginRoot() + "/" + id).exists()},
         });
     }
     return values;
@@ -345,7 +381,7 @@ QJsonObject Host::pluginDetail(QString id) const {
             result["compatibilityProblem"] = pluginProblem(id);
             result["installed"] = true;
             result["canLogin"] = pluginSupportsLogin(id);
-            result["userInstalled"] = QDir(AppStorage::dataDirectory() + "/plugins/" + id).exists();
+            result["userInstalled"] = QDir(pluginRoot() + "/" + id).exists();
             for (const auto &entry : marketplacePlugins) {
                 const auto market = entry.toObject();
                 if (market["id"].toString() == id) {

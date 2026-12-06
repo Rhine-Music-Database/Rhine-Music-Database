@@ -9,6 +9,7 @@
 # strip start/update/stop/save and fail at runtime with NoSuchMethodError.
 -keep class rhine.music.database.RhineMediaService { *; }
 -keep class rhine.music.database.ModeSwitchBridge { *; }
+-keep class rhine.music.database.RhineWindowBridge { *; }
 
 # Flick's Rust library exports JNI symbols using this exact class name and
 # method names. Renaming or stripping these methods breaks direct USB.
