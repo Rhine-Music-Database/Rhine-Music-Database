@@ -158,9 +158,8 @@ dependencies {
 }
 
 // ---------------------------------------------------------------------------
-// Qt 场景运行时（PARITY QT-OVERLAY-128）：APK 里的 Qt 只在**同一个进程**里跑，
-// 视图由 org.qtproject.qt.android.RhineQtView 挂进 Flutter 页面（platform view），
-// 不是另一个 Activity/APK。
+// Qt FullMode 运行时：APK 里的 Qt 在**同一个进程**里跑，但由独立的
+// QtActivityBase 承载窗口、HUD、3D、播放和插件，不挂进 Flutter PlatformView。
 //
 // 运行时来源必须是本仓库源码自己跑 androiddeployqt 的产物，而不是一个文件名带旧
 // SHA 的 APK：目录里必须有 libs/arm64-v8a/（含 libRhineMusicDatabase_arm64-v8a.so）、
@@ -508,9 +507,8 @@ tasks.named("preBuild") {
 }
 
 dependencies {
-    // Qt 的 Java 对端（QtNative/QtLoader/QtView/QtWindow…）必须与 app 在同一个
-    // classloader 里：RhineQtView 直接 extends QtView，QtLoader 又要在同一个进程里
-    // 启动 Qt。这里用 deploy 目录里的 jar，保证 Java 与 .so 来自同一次构建。
+    // Qt 的 Java 对端（QtActivityBase/QtNative/QtLoader/QtWindow…）必须与 app 在
+    // 同一个 classloader 里。这里用 deploy 目录里的 jar，保证 Java 与 .so 来自同一次构建。
     implementation(fileTree(qtAndroidLibsDir) { include("*.jar") })
 }
 
