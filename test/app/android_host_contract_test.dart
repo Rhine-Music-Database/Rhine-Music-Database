@@ -141,7 +141,7 @@ void main() {
       expect(full, isNot(contains('SCREEN_ORIENTATION_SENSOR_LANDSCAPE')));
     });
 
-    test('FullMode keeps Android system bars available', () {
+    test('FullMode keeps Android system bars available by edge swipe', () {
       final String bridge = _source(
         'android/app/src/main/java/rhine/music/database/RhineWindowBridge.java',
       );
@@ -152,6 +152,10 @@ void main() {
       expect(bridge, contains('Type.navigationBars()'));
       expect(bridge, contains('setStatusBarColor(Color.TRANSPARENT)'));
       expect(bridge, contains('setNavigationBarColor(Color.TRANSPARENT)'));
+      expect(bridge, contains('BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE'));
+      expect(bridge, contains('controller.hide(WindowInsets.Type.statusBars()'));
+      expect(bridge, contains('SYSTEM_UI_FLAG_IMMERSIVE_STICKY'));
+      expect(bridge, isNot(contains('controller.show(')));
       final String androidWindow = _source('Qt/src/AndroidWindow.cpp');
       expect(androidWindow, contains('RhineWindowBridge'));
       expect(androidWindow, contains('configureWindow'));
