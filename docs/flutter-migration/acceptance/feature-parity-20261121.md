@@ -321,3 +321,69 @@ Row Row:file:///…/lib/lite/widgets/lite_controls.dart:768:14
 唯一剩下的 `lite_flick_audio_port_test.dart` 是 Windows 路径分隔符差异
 （期望 `/music/...`、实际 `\music\a`），此前已用新旧 Flick pin 的 A/B 证明与改动无关，
 属平台相关断言，未改。
+## 17. 第 22 轮：全仓基线后续修复（`74957231` 之后）
+
+全仓一次跑（`flutter test`，10:35）基线 **`+4353 -131`**。逐簇定位后：
+
+| 簇 | 条数 | 病因 | 判定 | 处理 |
+|---|---|---|---|---|
+| `test/hud/paint_stack_test.dart` | 34 | `createTestImage` 在 `testWidgets` 的 fake-async 区裸 `await` 会死锁（探针：裸 await 10 分钟不返回，`tester.runAsync` 包装立即返回）；首条超时后 guard 未释放，后续 33 条全部 `Guarded function conflict` | 测试写法错 | 两处改为 `tester.runAsync(...)`；弧切线断言按 float32 精度放宽 `1e-6 → 1e-3` |
+| `test/hud/t32/semantics_test.dart` | 3 | `addTearDown(handle.dispose)` 在当前的 flutter_test 里晚于 end-of-test 校验执行 → 三处都报 `A SemanticsHandle was active at the end of the test` | 测试写法错 | 改为在用例体内显式 `handle.dispose()` |
+| `test/hud/ime_test.dart` | 10 | `describeEffect` 用 `effect.text ?? ''`，而全文件 11 处期望都以 `-` 表示"无文本"；另有 3 处 `inputFormatters!.single` 在产品新增默认 formatter 后抛 `Bad state: Too many elements` | 测试投影与产品演进不同步 | 投影改 `?? '-'`；断言改 `whereType<LengthLimitingTextInputFormatter>().single` |
+| `test/hud/settings_sections_test.dart` | 11 | ①`archive-mask` / `vsync` 的默认值是用户要求的故意偏离（Qt 50/on → 本项目 0/off），测试仍按 Qt 断言；②`settingsNormalizeValue` 只在显式 `steps` 非空时吸附档位，而 Qt 的候选集是 `numericValues()`（含 minimum/step/maximum 推导档位） | ①测试旧 ②**产品偏差** | ①测试改 `'0'` / `'off'` 并注明出处；②产品改用推导出的档位表 |
+
+产品改动：`lib/hud/modals/settings_modal.dart` 的 `settingsNormalizeValue` 整数分支
+改用 `settingsNumericValues(descriptor)` 作为吸附候选集（`archive-mask` 的 `55 → 50`、
+`56 → 60`、`999 → 100` 恢复与 Qt 一致）。`dart analyze lib` 仍 0 error。
+
+结果：`paint_stack` 34/34（10 分钟超时 → 1 秒全绿）、`semantics_test` 18/18、
+`ime_test` 68/71（13 → 3）、`settings_sections_test` 61/71（11 → 10）。
+
+未解（下一轮）：
+- `ime_test` 剩 3 条：断言 `发送短信验证码` / `提交表单` / 搜索占位三条语义标签，
+  但用例宿主只挂了 `TextInputOverlay`，没挂 `RhineSemanticsLayer`，按钮标签无人发布；
+  字段标签也仍命中不到。需先决定是补宿主语义层，还是把这些断言移到
+  `test/hud/t32/semantics_test.dart`（那里 `RhineSemanticsLayer` 已能命中同名标签）。
+- `settings_sections_test` 剩 10 条：3 条在偏好注册表（`settingsSwitchTarget(theme, 'system')`
+  期望 `light`、实际 `dark`），8 条在 performance/storage/update/footer 自定义区与整卡裁剪，
+  需逐条对 `NativeHudSettings.cpp:310-379` 与 `SettingsCard.cpp:294-327` 判定。
+- `playlist_form_test` 10 条、`basic_art_cache_worker` 6 条、`lib/hud` 其余簇尚未定位。
+## 18. 第 23 轮：playlist_form 与偏好默认值的收尾
+
+| 簇 | 条数 | 病因 | 判定 | 处理 |
+|---|---|---|---|---|
+| `test/hud/t36/playlist_form_test.dart` | 10 | 宿主的 `SizedBox` 按 Qt 舞台 1920x1080 摆位，但 `flutter test` 默认表面是 800x600，提交按钮落在 `Offset(1452, 548)`，`tap()` 明确告警"would not hit test"；于是所有"点提交"的用例端口一次都没被调用 | 测试环境尺寸缺失 | 文件内加 `_pump()` 帮助函数：`setSurfaceSize(1920x1080)` + `addTearDown` 还原，28 处 `pumpWidget` 全部改走它 |
+| `test/hud/settings_sections_test.dart` | 3 | `theme` 的"跟随系统"已按用户要求移除，只剩亮/暗两档，残留 `'system'` 先归到亮色；测试仍按 Qt 三档时代断言 `switchTarget('system') == 'light'`、`nextValue('system') == 'system'`、`archive-mask` 恢复到 50 | 测试旧 | 改为 `'dark'` / `'dark'` / `'archive-mask:0'`，并在断言旁写清两档语义 |
+
+结果：`playlist_form_test` **43/43 全绿**（33 → 43）。`settings_sections_test` 最后一次实测是
+62/71；此后又改了两处（`nextValue(theme,'system')` 与 `archive-mask:0` 的恢复默认断言），
+**这两处改动尚未跑验证**——切换到文档分支时中断了，下一轮回到 `feat/audiolink` 需重跑一次确认。
+
+当前仓库状态：分支 `repo/docs` = `feat/audiolink`（`74957231`）之上的文档提交，工作区里的
+第 23 轮代码/测试改动仍在 `stash@{0}`（`wip-round23-docs`），未提交。
+## 19. Flick 上游追平（2026-12-06）
+
+`third_party/Flick` 从 `a5408bc0aa32110eb88fa9c08205317fccaaea88` 追平到上游 `main` 的
+`cb2b505e75e45194a501892e058cc025b2cc8b28`（0.24.0-beta.1，30 个提交，67 文件 +6193/−931）。
+
+那 30 个提交只动了上游自己的 `lib/`、`test/`、`.impeccable/`、`DESIGN.md`：
+引导页音乐目录导入、有线输出的听力安全提示与 USB 音量交接、Diffuse 壁纸安装提示、
+参数均衡器条带面板、设置搜索目录。`rust/`、`rust_builder/`、`assets/`、各平台目录**零改动**。
+
+本仓库对 Flick 的消费面只有两处：`pubspec.yaml` 的 `path: third_party/Flick/rust_builder`
+与 `third_party/Flick/assets/autoeq/`；`lib/` 里没有任何 `package:flick/` 引用。因此上游
+Dart 层改动对宿主零影响，FFI 契约不变。
+
+验证：`dart analyze lib` 0 error（33k 条告警全在被一起扫描的 vendored `third_party/Flick`）；
+`lite_flick_audio_port_test` / `lite_flick_dsp_port_test` / `lite_audio_settings_page_test`
+16/17 通过，唯一失败是已知的 Windows 路径分隔符用例（期望 `/music/…`、实际 `\music\…`），
+与此前用新旧 pin 做的 A/B 结论一致。
+
+文档同步（提交 `54a6050b`）：`NOTICE` 的固定提交改为新 pin；`docs/ANDROID.md` 补 Flick
+子模块与 Rust 工具链前置条件、`librust_lib_flick_player.so` 的构建路径、bindgen 需要
+NDK sysroot，以及 §2.5 行动模式走 Flick Rust/Oboe 而非 Qt/MediaPlayer；`docs/audio/service-chain.md`
+声明只覆盖完全模式并指向 Lite 设计文档；`lite-audiolink` 的设计与计划补 pin 与消费边界；
+`AGENTS.md` 索引新增 Lite 音频链路与本文档两个入口。
+
+分支状态：`repo/docs` = `feat/audiolink` + 文档提交，合并时无冲突（没有发生三方合并，
+`git merge feat/audiolink` 报 already up to date，`git diff feat/audiolink HEAD` 只有文档改动）。
