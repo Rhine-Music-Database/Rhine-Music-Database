@@ -22,7 +22,7 @@ class ResponsiveHudLayout {
     static constexpr double SongInfoGap = 8;
     static constexpr double SongInfoHeight = 48;
     static constexpr double SourceWidth = 1920;
-    void resize(double stageWidth, double windowWidth = 393.);
+    void resize(double stageWidth, double windowWidth = 393., double compactUnit = 1.);
     bool compact() const {
         return m_compact;
     }

@@ -119,6 +119,7 @@ class Engine : public QObject {
     Q_INVOKABLE void importLocal(QList<QUrl> urls);
     Q_INVOKABLE void importPluginPackage(QUrl url);
     Q_INVOKABLE void resize(double width, double height);
+    void setDisplayMetrics(double devicePixelRatio, double logicalDpi, double verticalDpi);
     Q_INVOKABLE void action(QString action);
     Q_INVOKABLE void playSurfaceSound(bool opened);
     Q_INVOKABLE void submitForm(QString account, QString captcha);
@@ -548,6 +549,9 @@ class Engine : public QObject {
     QElapsedTimer clock;
     double m_width = 1280;
     double m_height = 720;
+    double m_devicePixelRatio = 1;
+    double m_logicalDpi = 160;
+    double m_verticalDpi = 160;
     QVariantMap m_state;
     QVariantList m_hits;
     QJsonObject m_frame, m_current;

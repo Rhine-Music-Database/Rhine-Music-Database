@@ -1,6 +1,7 @@
 #include "AndroidWindow.h"
 #include "AndroidMediaSession.h"
 #include "Engine.h"
+#include "HudDisplayScale.h"
 #include <QAccessible>
 #include <QCoreApplication>
 #include <QDebug>
@@ -9,6 +10,7 @@
 #include <QMetaObject>
 #include <QPointer>
 #include <QQuickWindow>
+#include <QScreen>
 #include <QWindow>
 #include <QtGlobal>
 #include <functional>
@@ -17,9 +19,13 @@ namespace {
 std::function<void()> resumeWindow;
 
 void updateAndroidRenderOrientation(QWindow *window) {
-    const int width = window->width();
-    const int height = window->height();
-    const bool portrait = height > 0 && double(width) / height < 1.05;
+    const auto *screen = window->screen();
+    const auto scale = RhineRender::hudDisplayScale(
+        {.logicalWidth = double(window->width()), .logicalHeight = double(window->height()),
+         .devicePixelRatio = window->devicePixelRatio(),
+         .logicalDpi = screen ? screen->logicalDotsPerInchX() : 160,
+         .verticalDpi = screen ? screen->logicalDotsPerInchY() : 160});
+    const bool portrait = scale.portrait;
     qputenv("RHINE_RENDER_PORTRAIT", portrait ? "1" : "0");
 }
 
@@ -103,10 +109,31 @@ void configureAndroidWindow(QWindow *window, Engine *backend) {
         engine->setVisible(true);
     };
     updateAndroidRenderOrientation(window);
+    auto syncDisplayMetrics = [window, backend] {
+        if (!window || !backend) {
+            return;
+        }
+        const auto *screen = window->screen();
+        backend->setDisplayMetrics(window->devicePixelRatio(),
+                                   screen ? screen->logicalDotsPerInchX() : 160,
+                                   screen ? screen->logicalDotsPerInchY() : 160);
+    };
+    syncDisplayMetrics();
     QObject::connect(window, &QWindow::widthChanged, window,
-                     [window] { updateAndroidRenderOrientation(window); });
+                     [window, syncDisplayMetrics] {
+                         updateAndroidRenderOrientation(window);
+                         syncDisplayMetrics();
+                     });
     QObject::connect(window, &QWindow::heightChanged, window,
-                     [window] { updateAndroidRenderOrientation(window); });
+                     [window, syncDisplayMetrics] {
+                         updateAndroidRenderOrientation(window);
+                         syncDisplayMetrics();
+                     });
+    QObject::connect(window, &QWindow::screenChanged, window,
+                     [window, syncDisplayMetrics](QScreen *) {
+                         updateAndroidRenderOrientation(window);
+                         syncDisplayMetrics();
+                     });
     // 应用一启动就拉起前台服务（待机通知）：保活窗口覆盖整个生命周期，
     // 而不是等第一次播放才受保护——厂商管控在启动后几秒内就可能冻结后台进程。
     AndroidMediaSession::ensureStarted();

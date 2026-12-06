@@ -62,7 +62,7 @@ void main() {
           RegExp(r'<activity\s+android:name="\.MainActivity"[^>]*>')
               .firstMatch(manifestCode)!
               .group(0)!;
-      expect(fullActivity, isNot(contains('android:screenOrientation')));
+      expect(fullActivity, contains('android:screenOrientation="fullUser"'));
       expect(
         manifestCode,
         contains(
@@ -207,7 +207,11 @@ void main() {
       expect(androidWindow, contains('rhine/music/database/ModeSwitchBridge'));
       expect(androidWindow, contains('"(Landroid/content/Context;Ljava/lang/String;)Z"'));
       expect(androidWindow, contains('RHINE_RENDER_PORTRAIT'));
-      expect(androidWindow, contains('double(width) / height < 1.05'));
+      expect(androidWindow, contains('RhineRender::hudDisplayScale'));
+      expect(androidWindow, contains('setDisplayMetrics'));
+      final String displayScale = _source('Qt/src/HudDisplayScale.h');
+      expect(displayScale, contains('input.logicalWidth / input.logicalHeight < 1.05'));
+      expect(displayScale, contains('densityWidth / DesignWidth * result.dpiScale'));
     });
 
     test('Android back is routed through the existing modal/back action', () {

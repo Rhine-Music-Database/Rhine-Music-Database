@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-void ResponsiveHudLayout::resize(double stageWidth, double windowWidth) {
+void ResponsiveHudLayout::resize(double stageWidth, double windowWidth, double compactUnit) {
     m_fields = {};
     m_song.reset();
     m_collection.reset();
@@ -24,7 +24,7 @@ void ResponsiveHudLayout::resize(double stageWidth, double windowWidth) {
         m_discoverTabKey.clear();
     }
     m_compact = next;
-    m_unit = stageWidth / 393;
+    m_unit = std::isfinite(compactUnit) && compactUnit > 0 ? std::clamp(compactUnit, .9, 1.3) : stageWidth / 393;
     m_height = 1080 / m_unit;
     if (m_compact && std::isfinite(windowWidth) && windowWidth > 0) {
         // 设置行按设计坐标排版，热区下限按窗口逻辑像素计算。

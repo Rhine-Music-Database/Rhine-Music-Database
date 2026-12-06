@@ -63,6 +63,7 @@
         <activity
             android:name=".MainActivity"
             android:exported="false"
+            android:screenOrientation="fullUser"
             android:theme="@style/LaunchTheme"
             android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
             android:enableOnBackInvokedCallback="true"

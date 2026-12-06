@@ -787,7 +787,8 @@ void NativeHud::drawLandscapePage(double width) {
 }
 
 /** 每帧清空绘制与命中数组，再按原顺序生成；文字动画由原生曲线维护。 */
-void NativeHud::draw(QJsonObject next, double stageWidth, double time, double windowWidth) {
+void NativeHud::draw(QJsonObject next, double stageWidth, double time, double windowWidth,
+                     double compactUnit) {
     if (stageWidth != m_settingsStageWidth) {
         stopSettingsFlick();
         stopCompactFlick();
@@ -808,7 +809,7 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
             qWarning().noquote() << "HUD 探针: 舞台宽度" << stageWidth << "模式" << next["mode"].toString();
         }
     }
-    m_responsive.resize(stageWidth, windowWidth);
+    m_responsive.resize(stageWidth, windowWidth, compactUnit);
     if (settingsLayoutChanged) {
         settingsScroll = m_settingsSearch.trimmed().isEmpty() ? settingsOffsets().value(m_settingsCategory) : 0.;
     }

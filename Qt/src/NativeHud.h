@@ -64,7 +64,8 @@ class NativeHud : public QObject {
     SleepTimerController &sleepTimer() {
         return m_sleepTimer;
     }
-    void draw(QJsonObject frame, double width, double time, double windowWidth = 393.);
+    void draw(QJsonObject frame, double width, double time, double windowWidth = 393.,
+              double compactUnit = 1.);
     bool setGlassSeekExpanded(bool expanded);
     GlassBackend glassBackend = GlassBackend::None;
     HudGlassSurface glassPlayerSurface;
