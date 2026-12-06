@@ -648,6 +648,9 @@ void main() {
 
     test('album：只匹配专辑的 title/artist', () async {
       final _Env env = await _readyEnv(
+        // Qt `MusicSiren.cpp:129-153`：曲库未就绪（sirenSongs 空）时整个检索提前返回，
+        // 所以夹具必须同时给歌曲，否则 album 分支根本走不到。
+        songs: <JsonMap>[_song('s9', title: '无关曲目')],
         albums: <JsonMap>[
           _album('al0', title: '月之专辑', artist: 'A'),
           _album('al1', title: '晨', artist: '月歌手'),
@@ -721,6 +724,8 @@ void main() {
 
     test('playlist：命中本地歌单，空态文案不同', () async {
       final _Env env = await _readyEnv(
+        // 同上：曲库未就绪时 Qt 整个检索提前返回，歌单分支需要曲库已加载。
+        songs: <JsonMap>[_song('s9', title: '无关曲目')],
         liked: <String>[],
         playlists: <JsonMap>[_playlistItem('p1', '夜曲')],
       );
@@ -931,7 +936,12 @@ void main() {
     });
 
     test('lane 4：曲库就绪时只落 hasMore，不发请求也不改文案', () async {
-      final _Env env = await _readyEnv(songs: <JsonMap>[_song('s0')]);
+      // lane 4 是专辑列：Qt `showSource`（MusicLibrary.cpp:994）判断的是
+      // `lists[lane].isEmpty`，所以夹具必须给 albums，否则会走"未就绪→加载曲库"分支。
+      final _Env env = await _readyEnv(
+        songs: <JsonMap>[_song('s0')],
+        albums: <JsonMap>[_album('al0', title: '专辑')],
+      );
       env.library.hasMore[3] = true;
       env.library.hasMore[4] = true;
       env.library.status = '哨兵';

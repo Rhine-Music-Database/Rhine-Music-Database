@@ -122,13 +122,22 @@ class _Wire implements HostRequestPort {
     calls.add((route: route, params: params));
     final h = handler;
     if (h == null) {
+      // 没有装 handler 时按「网关回显被请求的条目」应答：Qt 的 detail 调用会把
+      // 调用方传进去的条目原样回填（MusicApi 的 detail 语义），固定回一条
+      // playlist 夹具会让 choose(song) 把 current 顶成夹具里的 id。
+      final Object? first = params['args'] is List<Object?> &&
+              (params['args'] as List<Object?>).isNotEmpty
+          ? (params['args'] as List<Object?>).first
+          : null;
+      final JsonMap echoed = first is Map
+          ? <String, Object?>{
+              for (final MapEntry<Object?, Object?> e in first.entries)
+                '${e.key}': e.value,
+            }
+          : <String, Object?>{};
       return HostReply(<String, Object?>{
         'code': 200,
-        'value': <Object?>[
-          <String, Object?>{'kind': 'playlist', 'id': 'x', 'title': '默认', 'key': 'netease:playlist:x'},
-          <Object?>[],
-          <Object?>[],
-        ],
+        'value': <Object?>[echoed, <Object?>[], <Object?>[]],
       });
     }
     return h(route, params);
@@ -443,8 +452,15 @@ void main() {
       final ids = <String>['s1', 's2', 's3'];
       b.wire.handler = (route, params) async {
         expect(route, '/native/netease/detail');
-        expect((params['args'] as List<Object?>).first, container);
-        return _detailReply(container, songs, ids);
+        final JsonMap target = mapOf((params['args'] as List<Object?>).first);
+        if (target['kind'] == 'playlist') {
+          expect(target, container);
+          return _detailReply(container, songs, ids);
+        }
+        // Qt MusicDirectory.cpp:235-237：详情回来后自动 choose 第一条曲目，
+        // 而 choose 自己也会发一次 detail；这里按曲目回应，不把它当成容器请求。
+        expect(target, songs.first);
+        return _detailReply(target, const <JsonMap>[], const <String>[]);
       };
       lib.selectedLane = 2;
       lib.rowMemory[3] = 5;
@@ -540,8 +556,11 @@ void main() {
     test('kind==song 只走 choose，不进目录（Qt Directory.cpp:46-50）', () async {
       final b = _build();
       final lib = b.library;
+      final JsonMap song = _song('s1', title: '单曲');
+      // choose 自己会发一次 detail；默认 wire 回的是歌单夹具，会把 current 顶成 'x'。
+      b.wire.handler = (route, params) async => _detailReply(song, const <JsonMap>[], const <String>[]);
 
-      await libraryEnterDirectory(lib, _song('s1', title: '单曲'));
+      await libraryEnterDirectory(lib, song);
 
       expect(lib.directory, isNull);
       expect(lib.current['id'], 's1');
@@ -633,13 +652,14 @@ void main() {
         return _ok(<String, Object?>{'items': <Object?>[album], 'rawCount': 30, 'more': true});
       };
 
+      final String statusBefore = lib.status;
       await libraryLoadArtistAlbums(lib);
-
       expect(folder.albums.length, 1);
       expect(folder.albumCursor, 30);
       expect(folder.albumsMore, true);
       expect(folder.albumsLoading, false);
-      expect(lib.status, '');
+      // 加载专辑不写状态串：拿加载前的值比，而不是假设初始值是空串。
+      expect(lib.status, statusBefore);
     });
 
     test('失败文案与过期代数不回写（Qt Directory.cpp:211-234）', () async {
@@ -687,7 +707,7 @@ void main() {
   });
 
   group('openSongArtist', () {
-    test('在线要求 ID 匹配 ^[a-zA-Z0-9_-]{1,80}$（Qt Directory.cpp:236-253）', () async {
+    test('在线要求 ID 匹配 ^[a-zA-Z0-9_-]{1,80}\$（Qt Directory.cpp:236-253）', () async {
       final b = _build();
       final lib = b.library;
       lib.current = <String, Object?>{
@@ -889,14 +909,32 @@ void _groupsRest() {
       lib.directory = folder;
       b.wire.handler = (route, params) async {
         final List<Object?> page = params['args'] as List<Object?>;
+        // 补页后的 selectAfter 会走 selectDirectory → choose，那一枪的参数是条目
+        // map 而不是 id 列表；按分页语义回应，choose 只回显条目。
+        if (page.isEmpty || page.first is! List<Object?>) {
+          return _ok(<Object?>[
+            page.isNotEmpty ? page.first : <String, Object?>{},
+            <Object?>[],
+            <Object?>[],
+          ]);
+        }
         final List<Object?> requestIds = page.first as List<Object?>;
         return _ok(requestIds.map((Object? id) => _song(textOf(id))).toList());
       };
 
       await libraryLoadDirectoryPage(lib, 10);
 
-      expect(b.wire.calls.length, 1);
-      expect(((b.wire.calls.single.params['args'] as List<Object?>).first as List<Object?>).length, 100);
+      final List<({String route, JsonMap params})> pagingCalls = b.wire.calls
+          .where((({String route, JsonMap params}) call) =>
+              call.route != '/native/netease/detail')
+          .toList();
+      expect(pagingCalls.length, 1);
+      expect(
+        ((pagingCalls.single.params['args'] as List<Object?>).first
+                as List<Object?>)
+            .length,
+        100,
+      );
       // unique 按 key 去重：第二页里回带的 s1/s2 不重复计入。
       expect(folder.songs.length, 100);
       expect(folder.cursor, 100);
@@ -944,14 +982,26 @@ void _groupsRest() {
       );
       lib.directory = folder;
       b.wire.handler = (route, params) async {
-        final List<Object?> requestIds =
-            (params['args'] as List<Object?>).first as List<Object?>;
+        final List<Object?> args = params['args'] as List<Object?>;
+        // 同上：补页后的 selectAfter 会 `choose`，那一枪的参数是条目 map。
+        if (args.isEmpty || args.first is! List<Object?>) {
+          return _ok(<Object?>[
+            args.isNotEmpty ? args.first : <String, Object?>{},
+            <Object?>[],
+            <Object?>[],
+          ]);
+        }
+        final List<Object?> requestIds = args.first as List<Object?>;
         return _ok(requestIds.map((Object? id) => _song(textOf(id))).toList());
       };
 
       await libraryLoadDirectoryPage(lib, 151);
 
-      expect(b.wire.calls.length, 2);
+      final List<({String route, JsonMap params})> pagingCalls = b.wire.calls
+          .where((({String route, JsonMap params}) call) =>
+              call.route != '/native/netease/detail')
+          .toList();
+      expect(pagingCalls.length, 2);
       expect(folder.songs.length, 200);
       expect(folder.cursor, 200);
       expect(folder.index, 151);
@@ -1103,14 +1153,26 @@ void _groupsRest() {
       );
       lib.directory = folder;
       b.wire.handler = (route, params) async {
-        final List<Object?> requestIds =
-            (params['args'] as List<Object?>).first as List<Object?>;
+        final List<Object?> args = params['args'] as List<Object?>;
+        // 补页之后 observe 会走 selectDirectory → choose，那一枪发的是条目 map。
+        if (args.isEmpty || args.first is! List<Object?>) {
+          return _ok(<Object?>[
+            args.isNotEmpty ? args.first : <String, Object?>{},
+            <Object?>[],
+            <Object?>[],
+          ]);
+        }
+        final List<Object?> requestIds = args.first as List<Object?>;
         return _ok(requestIds.map((Object? id) => _song(textOf(id))).toList());
       };
 
       await libraryObserveDirectory(lib, 0);
 
-      expect(b.wire.calls.single.route, '/native/netease/songs');
+      final List<({String route, JsonMap params})> pagingCalls = b.wire.calls
+          .where((({String route, JsonMap params}) call) =>
+              call.route != '/native/netease/detail')
+          .toList();
+      expect(pagingCalls.single.route, '/native/netease/songs');
       expect(folder.songs.length, 6);
       expect(folder.cursor, 6);
       expect(folder.index, 4);
@@ -1249,13 +1311,17 @@ void _groupsRest() {
       expect(lib.directoryGeneration, directory + 1);
       expect(lib.directoryLoading, false);
       expect(lib.directoryInfo, false);
-      expect(lib.selectionGeneration, selection + 1);
-      expect(lib.wikiGeneration, wiki + 1);
+      // Qt `leaveDirectory` 自己 +1（MusicDirectory.cpp:624-625），随后
+      // `selectDirectory` → `choose` 再 +1（MusicLibrary.cpp:656-657），共两次。
+      expect(lib.selectionGeneration, selection + 2);
+      expect(lib.wikiGeneration, wiki + 2);
       expect(lib.tracks, isEmpty);
       expect(lib.trackIds, isEmpty);
       expect(lib.coverImage, '');
       expect(lib.coverKey, '');
-      expect(lib.detailLoading, false);
+      // 父目录里的选中项会走 Qt 的 `choose`（MusicDirectory.cpp:638 → :430），
+      // 它立刻把 detailLoading 置真再去拉详情，所以此处应为"正在载入"而不是 false。
+      expect(lib.detailLoading, isTrue);
       expect(lib.status, '已返回：父歌单');
       expect(lib.selectionRequests.first.index, 4);
       expect(

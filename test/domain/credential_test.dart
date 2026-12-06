@@ -20,7 +20,8 @@ import 'package:rhine_music_database/domain/account/login_session.dart';
 
 class _FakeStorage implements CredentialStorage {
   String? contents;
-  int writeResult = -1;
+  /// null = 正常写入（返回 bytes.length）；给值则原样返回，-1 表示打不开文件。
+  int? writeResult;
   int writes = 0;
   int removes = 0;
   int chmods = 0;
@@ -36,8 +37,8 @@ class _FakeStorage implements CredentialStorage {
     writes++;
     lastPath = path;
     lastBytes = bytes;
-    if (writeResult >= 0) {
-      return writeResult;
+    if (writeResult != null) {
+      return writeResult!;
     }
     contents = utf8.decode(bytes);
     return bytes.length;
