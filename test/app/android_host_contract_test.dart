@@ -34,6 +34,7 @@ void main() {
       _stripKotlinComments(_source(
         'android/app/src/main/kotlin/rhine/music/database/ModeSwitchBridge.kt',
       ));
+  final String proguard = _source('android/app/proguard-rules.pro');
   final String lite =
       _stripKotlinComments(_source(
         'android/app/src/main/kotlin/rhine/music/database/lite/MainActivity.kt',
@@ -153,6 +154,17 @@ void main() {
       final String engine = _source('Qt/src/Engine.cpp');
       expect(engine, contains('case Qt::Key_Back:'));
       expect(engine, contains('text = "Escape";'));
+    });
+
+    test('Release keeps JNI-addressed FullMode classes', () {
+      expect(
+        proguard,
+        contains('-keep class rhine.music.database.RhineMediaService'),
+      );
+      expect(
+        proguard,
+        contains('-keep class rhine.music.database.ModeSwitchBridge'),
+      );
     });
   });
 
