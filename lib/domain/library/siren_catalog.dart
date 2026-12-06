@@ -27,6 +27,16 @@ part of 'music_library.dart';
 // 保证 changed()/状态写入的先后与 Qt 相同。
 //
 
+/// 曲库是否有一次成功目录结果。
+///
+/// 空歌曲库和“只有专辑、没有歌曲”的上游结果都是合法状态，不能只看
+/// `sirenSongs`。恢复出的 3/4 栏在未重新下载时也能作为就绪快照。
+bool _sirenCatalogReady(MusicLibrary lib) {
+  return lib.sirenSongs.isNotEmpty ||
+      lib.sirenAlbums.isNotEmpty ||
+      (!lib.sirenCatalogLoading && !lib.hasMore[3] && !lib.hasMore[4]);
+}
+
 /// Qt MusicSiren.cpp:7-23 MusicLibrary::reloadSirenCollections。
 ///
 /// 本地收藏与自建歌单（LocalCollections，仅存本机）：喜欢列表清空后由
@@ -62,7 +72,7 @@ Future<void> librarySirenLoadCatalog(MusicLibrary lib) async {
   if (!lib.isSiren) {
     return;
   }
-  if (lib.sirenSongs.isNotEmpty) {
+  if (_sirenCatalogReady(lib)) {
     lib.lists[3] = lib.sirenSongs;
     lib.lists[4] = lib.sirenAlbums;
     lib.totals[3] = lib.lists[3].length;
@@ -142,12 +152,13 @@ Future<void> librarySirenSearchLocal(
   int start,
   bool more,
 ) async {
-  // Qt: 网络曲库尚未就绪时，用会话恢复的列表兜底。
+  // 网络曲库尚未就绪时，用会话恢复的列表兜底。
   if (lib.sirenSongs.isEmpty && lib.lists[3].isNotEmpty) {
     lib.sirenSongs = lib.lists[3];
     lib.sirenAlbums = lib.lists[4];
   }
-  if (lib.sirenSongs.isEmpty) {
+  // 本地歌单不依赖远端目录；只有歌曲、专辑和歌手检索需要先等待目录。
+  if (kind != 'playlist' && !_sirenCatalogReady(lib)) {
     lib.pendingSirenSearch = true;
     lib.searchLoading = false;
     lib.status = '正在读取塞壬唱片曲库…';
@@ -349,7 +360,7 @@ Future<void> librarySirenLoadSource(MusicLibrary lib, int lane) async {
   if (lane == 3 || lane == 4) {
     // Qt 这一段没有 changed()：曲库就绪时只把 hasMore 落下，未就绪时由
     // loadSirenCatalog 自己通知。
-    if (lib.lists[lane].isEmpty) {
+    if (!_sirenCatalogReady(lib)) {
       unawaited(librarySirenLoadCatalog(lib));
     } else {
       lib.hasMore[lane] = false;
