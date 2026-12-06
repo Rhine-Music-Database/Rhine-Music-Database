@@ -136,15 +136,13 @@ Android 构建由独立的 `.github/workflows/flutter.yaml` 承载，不再与�
 
 ### 2.1 窗口与方向
 
-FullMode 的独立 `MainActivity` 按设备最短宽度选择方向：`sw600dp` 以下固定竖屏，`sw600dp` 及以上允许 `sensorLandscape`。这与 iOS 的手机竖屏、iPad 横屏契约一致。`onConfigurationChanged` 会在折叠、展开或窗口类别变化时重新计算，但同一类别内不反复请求方向。
+FullMode 的独立 `MainActivity` 使用 `SCREEN_ORIENTATION_FULL_USER`，由系统自动旋转设置和用户方向锁决定横竖屏。手机、平板和折叠设备都能在竖屏与横屏之间切换；Qt 的 responsive HUD 负责随窗口尺寸重排。
 
-Android 16 对大屏默认忽略方向限制。清单在 Full Activity 上声明 `android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY=true`，让当前 targetSdk 36 继续遵守上述方向请求。该 opt-out 只保证 Android 16；未来 targetSdk 37 时系统会重新忽略大屏方向锁，届时需要重新评估平板是否改为双向自适应。
+Android 16 对大屏默认忽略方向限制。清单在 Full Activity 上声明 `android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY=true`，避免系统额外套用大屏方向策略。
 
 `configChanges` 包含方向与尺寸，因此旋转走 `onConfigurationChanged`，不重建 Activity。`Qt/src/AndroidWindow.cpp` 按窗口的实时宽高维护 `RHINE_RENDER_PORTRAIT`：宽高比小于 1.05 时启用手机竖屏 0.72 倍渲染目标折扣，否则回到横屏 0.9。纯 Qt 路径不再依赖已退场的 `EmbeddedSceneHost` 推送这条状态。
 
-同一处 JNI 还负责另外两个窗口属性：`FLAG_FULLSCREEN`（隐藏状态栏）与 `FLAG_KEEP_SCREEN_ON`（播放时不息屏），以及 `setSystemUiVisibility` 的沉浸式粘滞模式（隐藏导航栏，边缘滑动临时唤出）。这些标志只能由 Android UI 线程修改，Qt 主线程直接调 JNI 会抛 `CalledFromWrongThreadException`，所以整段通过 `runOnAndroidMainThread` 投递。
-
-`configureAndroidWindow()` 还负责 `FLAG_FULLSCREEN`、`FLAG_KEEP_SCREEN_ON` 与沉浸式系统栏，并在前后台切换时重放。方向请求本身归 `MainActivity`，不再由 Qt 窗口层硬写成全局 `sensorLandscape`。
+`RhineWindowBridge.configureWindow()` 负责 Android 窗口形态：保留 `FLAG_KEEP_SCREEN_ON`，清除 `FLAG_FULLSCREEN`，状态栏和导航栏保持可见、透明，顶部下滑仍由系统接管。API 30+ 使用 `WindowInsetsController.show()`；API 28–29 只保留 `LAYOUT_*` 标志，不再使用 `IMMERSIVE_STICKY` 隐藏系统栏。Activity 生命周期与 Qt 窗口层都会重放该配置，避免 Qt 重建 Surface 后恢复旧的全屏标志。
 
 ### 2.2 权限
 

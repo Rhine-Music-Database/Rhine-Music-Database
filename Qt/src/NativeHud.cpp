@@ -991,7 +991,10 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         }
     }
     if (!modal.isEmpty()) {
-        if (m_responsive.compact()) {
+        // Frosted pages are translucent, so keeping the wide-screen HUD underneath
+        // makes its labels show through the modal as a second UI layer. The 3D scene
+        // remains visible because it is rendered outside this command stream.
+        if (m_responsive.compact() || m_glassBackend == GlassBackend::Frosted) {
             commands = {};
             hits = {};
         }

@@ -194,6 +194,12 @@ void main() {
       expect(cmake, contains('Qt/shaders/enhancement/glassFinalFragment.frag'));
     });
 
+    test('transparent wide modals discard the previous HUD layer', () {
+      final String hud = _source('Qt/src/NativeHud.cpp');
+      expect(hud, contains('m_glassBackend == GlassBackend::Frosted'));
+      expect(hud, contains('commands = {};'));
+    });
+
     test('FullMode changes the same persisted mode used by Flutter', () {
       expect(modeBridge, contains('LiteModeStore(context).write(requested)'));
       expect(modeBridge, contains('RhineMode.parse(mode)'));
