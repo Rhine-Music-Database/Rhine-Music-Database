@@ -4870,6 +4870,44 @@ bool checkSearchStatusIsolation(const QString &root, Glyphs &glyphs, const QJson
     return containsText(QStringLiteral("检索失败")) && !containsText(accountNotice);
 }
 
+bool checkArchiveAdjacentLaneSelection(const QString &root, const QJsonObject &content) {
+    Host host(root, true);
+    MusicLibrary music(&host, content);
+    music.provider = music.api.provider = hudTestProvider();
+    music.hasMore.fill(false);
+    music.frame["mode"] = "archive";
+    const auto track = [&](int id) {
+        auto value = song(id);
+        value["provider"] = music.provider;
+        return value;
+    };
+    music.lists[1] = {track(1), track(2)};
+    music.lists[2] = {track(3), track(4)};
+    music.setDesktopArchiveEnabled(true);
+    const auto failed = [](const char *what) {
+        qCritical() << "Archive adjacent lane selection rejected:" << what;
+        return false;
+    };
+    if (music.archiveSourceLane() != 1 || music.archiveColumnPosition() != 0) {
+        return failed("the first lane is not the active source column");
+    }
+    if (!music.archiveSelectLane(2) || music.archiveSourceLane() != 2 ||
+        music.archiveColumnPosition() != 1) {
+        return failed("the adjacent lane did not become the active column");
+    }
+    if (!music.archiveSelectTrack(0, false) || music.current["id"] != "3") {
+        return failed("the track index resolved against the previous lane's list");
+    }
+    if (music.archiveSelectLane(2)) {
+        return failed("selecting the active lane reported a column change");
+    }
+    if (!music.archiveSelectLane(1) || music.archiveSourceLane() != 1 ||
+        !music.archiveSelectTrack(0, false) || music.current["id"] != "1") {
+        return failed("returning to the first lane lost its own track order");
+    }
+    return true;
+}
+
 bool checkArchiveDetailsAndSortedPagination(const QString &root, const QJsonObject &content) {
     Host host(root, true);
     MusicLibrary music(&host, content);
@@ -6747,6 +6785,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("search status and immediate submit", checkSearchStatusIsolation(root, glyphs, content));
     ok &= record("archive details and descending pagination", checkArchiveDetailsAndSortedPagination(root, content));
     ok &= record("archive playlist cache and refresh", checkArchivePlaylistCache(root, content));
+    ok &= record("archive adjacent lane selection", checkArchiveAdjacentLaneSelection(root, content));
     ok &= record("desktop archive columns", checkDesktopArchiveColumns(root, glyphs, content));
     ok &= record("album track selection", checkAlbumTrackSelection(root, glyphs, content));
     ok &= record("desktop archive startup and empty wave", checkDesktopArchiveStartup(root, host, glyphs, content));
