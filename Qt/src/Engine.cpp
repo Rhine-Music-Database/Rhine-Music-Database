@@ -2069,9 +2069,15 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
                 }
             }
         } else if (!archiveInputHit(point)) {
-            if (const auto picked = scene.archivePick(point.x(), point.y());
-                picked && picked->x() == done.position) {
+            if (const auto picked = scene.archivePick(point.x(), point.y())) {
                 cancelArchiveSwipePlayback();
+                // #102：点到相邻列的唱片，必须先把所属列表切过去，再在该列表里按下标播。
+                // 旧实现只判 picked->x() == done.position（显示槽位比列序号），相邻列要么
+                // 被静静丢掉，要么把 y 当成当前列表的下标，播成本列同一序号的歌。
+                const int lane = picked->x();
+                if (lane != music.archiveSourceLane()) {
+                    music.archiveSelectLane(lane);
+                }
                 app->hud.clickArchiveDisc(picked->y());
             }
         }

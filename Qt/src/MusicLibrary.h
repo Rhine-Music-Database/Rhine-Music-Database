@@ -87,6 +87,8 @@ class MusicLibrary : public QObject {
     void finishPluginArchivePreload();
     bool archiveMoveColumn(int step, bool fromDetail = false, bool play = false);
     bool archiveSelectColumnAtPosition(int position);
+  /// 按**来源列号**（NativeScene::archivePick 回的 lane）切到那一列；已经是该列则返回 false。
+  bool archiveSelectLane(int lane);
     bool archiveMoveTrack(int step, bool play);
     bool archiveCommitTrackTarget(qint64 index, bool play);
     bool archivePlayPendingTrack();
