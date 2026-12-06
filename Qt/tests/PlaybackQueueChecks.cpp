@@ -35,24 +35,6 @@ int main(int argc, char **argv) {
 
     PlaybackQueue queue(nullptr);
 
-    // 下架/无可用音源时的跳过策略（Qt/src/MusicPlayer.cpp:shouldSkipPlayback）。
-    const auto online = song("dead");
-    auto localTrack = online;
-    localTrack["provider"] = "local";
-    check(MusicPlayer::shouldSkipPlayback(false, false, online, true, 0, 2),
-          "a withdrawn online track asks to skip to the next song");
-    check(!MusicPlayer::shouldSkipPlayback(false, false, online, false, 0, 2),
-          "a transient provider failure still reports instead of skipping");
-    check(!MusicPlayer::shouldSkipPlayback(true, false, online, true, 0, 2),
-          "preview never skips on a missing source");
-    check(!MusicPlayer::shouldSkipPlayback(false, true, online, true, 0, 2) &&
-              !MusicPlayer::shouldSkipPlayback(false, false, localTrack, true, 0, 2),
-          "local tracks never skip on a missing source");
-    check(!MusicPlayer::shouldSkipPlayback(false, false, online, true, 2, 2),
-          "a fully withdrawn queue stops skipping after one round");
-    check(MusicPlayer::skipNotice("测试 1").contains("测试 1") && MusicPlayer::skipNotice("").contains("已跳过"),
-          "a skipped track shows one short bottom notice");
-
     // 替换只接受完整歌曲，按身份去重并保持输入顺序。
     queue.replace(QJsonArray{song("1"), song("2"), song("1"), QJsonObject{{"kind", "playlist"}}, song("3")},
                   song("2"));
@@ -189,6 +171,87 @@ int main(int argc, char **argv) {
         }
         return ready();
     };
+    {
+        const auto hydrationFixture = host.fixture;
+        const auto first = song("unavailable-a");
+        const auto second = song("unavailable-b");
+        const auto transient = song("transient");
+        QStringList playbackRequests;
+        host.fixture = [&](const QString &route, const QJsonObject &parameters) {
+            if (!route.endsWith("/playback")) {
+                return QJsonObject{{"body", QJsonObject{{"code", 200}}}};
+            }
+            const auto id = parameters["args"].toArray().first().toObject()["id"].toString();
+            playbackRequests.append(id);
+            const auto body = id == "transient"
+                ? QJsonObject{{"code", 503}, {"message", "temporary failure"}}
+                : QJsonObject{{"code", 200}, {"value", QJsonObject{}}};
+            return QJsonObject{{"body", body}};
+        };
+
+        MusicPlayer player(&host, &api);
+        int playbackStarts = 0;
+        QString lastStatus;
+        QStringList notices;
+        QObject::connect(&player, &MusicPlayer::playbackStarting, [&] { ++playbackStarts; });
+        QObject::connect(&player, &MusicPlayer::changed, [&] {
+            if (player.status != lastStatus && player.status.startsWith(QStringLiteral("已跳过"))) {
+                notices.append(player.status);
+            }
+            lastStatus = player.status;
+        });
+        player.setMode("one");
+        player.play(first, QJsonArray{first, second});
+        check(waitFor([&] { return player.failed && player.current == second; }) &&
+                  playbackRequests == QStringList{"unavailable-a", "unavailable-b"} &&
+                  notices.size() == 1 && notices.first().contains(first["title"].toString()),
+              "missing audio advances in repeat-one mode, notices once, and stops after one pass");
+        const auto marks = player.playbackSnapshot()["unavailable"].toArray();
+        check(marks.contains("alpha:unavailable-a") && marks.contains("alpha:unavailable-b") &&
+                  !player.sessionState().contains("unavailable"),
+              "both unavailable tracks reach the UI snapshot, including the last track");
+
+        playbackRequests.clear();
+        player.play(second, QJsonArray{second, transient});
+        check(waitFor([&] { return player.failed && player.current == transient; }) &&
+                  playbackRequests == QStringList{"unavailable-b", "transient"} &&
+                  player.status == "temporary failure" && !player.isUnavailable(transient),
+              "a fresh queue resets the skip run, retries a marked track, and stops on a provider error");
+
+        const auto saved = QJsonObject{{"current", first}, {"queue", QJsonArray{first, transient}},
+                                       {"index", 0}, {"mode", "all"}, {"position", 37}, {"requested", false}};
+        playbackStarts = 0;
+        player.restoreSessionState(saved);
+        check(waitFor([&] { return player.failed && player.current == transient; }) && playbackStarts == 0 &&
+                  !player.sessionState()["requested"].toBool() && player.sessionState()["position"].toDouble() == 0.,
+              "skipping during paused restore keeps the next song paused at its beginning");
+
+        playbackRequests.clear();
+        player.next(1, true);
+        check(waitFor([&] { return player.failed && player.current == transient; }) &&
+                  playbackRequests == QStringList{"transient"},
+              "automatic advancement skips marked tracks without requesting their URLs again");
+
+        player.setAlternative(true);
+        check(!player.isUnavailable(first) && !player.isUnavailable(second) &&
+                  player.playbackSnapshot()["unavailable"].toArray().isEmpty(),
+              "changing the source option clears old unavailable marks");
+
+        playbackRequests.clear();
+        bool replaceOnSkip = true;
+        QObject::connect(&player, &MusicPlayer::changed, [&] {
+            if (replaceOnSkip && player.status.startsWith(QStringLiteral("已跳过"))) {
+                replaceOnSkip = false;
+                player.play(transient, QJsonArray{transient, second});
+            }
+        });
+        player.play(first, QJsonArray{first, second});
+        check(waitFor([&] { return player.failed && player.current == transient; }) && !replaceOnSkip &&
+                  playbackRequests == QStringList{"unavailable-a", "transient"},
+              "a queued skip cannot advance a queue selected in the meantime");
+        player.stop();
+        host.fixture = hydrationFixture;
+    }
     QJsonArray ids;
     for (int index = 1; index <= 205; ++index) {
         ids.append(QString::number(index));

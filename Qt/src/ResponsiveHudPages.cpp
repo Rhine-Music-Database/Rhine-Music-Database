@@ -600,7 +600,7 @@ double ResponsiveHudLayout::collection(ResponsiveHudCanvas &c) {
         const auto row = m.rowAt ? m.rowAt(index) : m.rows[index];
         const auto image = m.image ? m.image(row.image) : row.image;
         c.row(y + index * 68., row.title, row.artist, row.stamp, row.action, row.number, row.current, {}, {},
-              image, !row.image.isEmpty());
+              image, !row.image.isEmpty(), row.unavailable);
     }
     y += count * 68.;
     if (count == 0) {

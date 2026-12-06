@@ -783,8 +783,8 @@ void NativeHud::container(double width, double opacity) {
         entry.current = directoryIndex == rawIndex ||
                         (!playingIdentity.isEmpty() && PlaybackQueue::identity(song) == playingIdentity);
         entry.action = (albums ? "music:artist-album:" : "music:track:") + QString::number(rawIndex);
-        entry.label = entry.title;
         entry.unavailable = m_music->player.isUnavailable(song);
+        entry.label = entry.unavailable ? entry.title + QStringLiteral(" · 无音源") : entry.title;
         return entry;
     };
     if (m_responsive.compact()) {

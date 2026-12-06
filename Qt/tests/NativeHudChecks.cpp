@@ -1819,7 +1819,7 @@ SceneMath::Matrix matrixFromJson(const QJsonArray &values) {
     return matrix;
 }
 
-bool checkArchiveUnavailableRowMark() {
+bool checkArchiveUnavailableRowMark(Glyphs &glyphs) {
     CollectionDetailCard::Model model;
     model.bounds = QRectF(40, 100, 1800, 800);
     model.rowHeight = 46;
@@ -1853,7 +1853,16 @@ bool checkArchiveUnavailableRowMark() {
         qCritical() << "Unavailable row still draws the play arrow" << texts;
         return false;
     }
-    return true;
+    ResponsiveHudLayout compact;
+    compact.resize(440., 393.);
+    compact.setCollection(model);
+    QJsonArray commands, hits;
+    compact.arrange(commands, hits, {{"mode", "detail"}, {"dark", true}}, "collection", glyphs);
+    const auto labeled = std::any_of(commands.cbegin(), commands.cend(), [](const auto &value) {
+        const auto command = value.toArray();
+        return command.at(0) == "text" && command.at(1) == QStringLiteral("无音源");
+    });
+    return labeled && hasAction(hits, row.action);
 }
 bool checkGlassArchiveScene(const QString &root) {
     QFile model(root + "/glass/archive-cassette.json");
@@ -6788,7 +6797,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("desktop archive startup and empty wave", checkDesktopArchiveStartup(root, host, glyphs, content));
     ok &= record("desktop archive scene", checkDesktopArchiveScene(root));
     ok &= record("glass archive picking and blend order", checkGlassArchiveScene(root));
-    ok &= record("archive unavailable row mark", checkArchiveUnavailableRowMark());
+    ok &= record("archive unavailable row mark", checkArchiveUnavailableRowMark(glyphs));
     QStringList providers;
     for (const auto &id : ProviderRegistry::instance().ids()) {
         if (id != "local" && id != "siren") {

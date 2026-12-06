@@ -274,7 +274,7 @@ void ResponsiveHudCanvas::section(double y, QString title, QString subtitle) {
 }
 void ResponsiveHudCanvas::row(double y, QString title, QString artist, QString stamp, QString action,
                               QString number, bool current, QString remove, QString playAction, QString image,
-                              bool hasImage) {
+                              bool hasImage, bool unavailable) {
     if (current) {
         fill({20, y, 353, 68}, raised);
         fill({20, y, 2, 68}, amber);
@@ -295,18 +295,20 @@ void ResponsiveHudCanvas::row(double y, QString title, QString artist, QString s
     }
     const double titleRight = playAction.isEmpty() && remove.isEmpty() ? 333 : 300;
     const double titleWidth = titleRight - left - 8;
-    text(title, left, y + 12, 14, titleWidth, "demibold", current ? QJsonArray{.455, .333, .098, 1} : ink);
+    const auto titleColor = unavailable ? muted : (current ? QJsonArray{.455, .333, .098, 1} : ink);
+    text(title, left, y + 12, 14, titleWidth, "demibold", titleColor);
     text(artist, left, y + 36, 11, titleRight - left, "regular", muted);
     if (remove.isEmpty()) {
         if (playAction.isEmpty()) {
-            text(stamp, 333, y + 26, 10, 40, "regular", muted);
+            text(unavailable ? QStringLiteral("无音源") : stamp, 333, y + 26, 10, 40, "regular", muted);
         }
     } else {
         icon("close", 342, y + 25, 16);
         hit({329, y + 12, 44, 44}, remove, "移除 " + title);
     }
     fill({20, y + 67, 353, .6}, line);
-    hit({20, y, remove.isEmpty() ? 353. : 305., 67}, action, title);
+    hit({20, y, remove.isEmpty() ? 353. : 305., 67}, action,
+        unavailable ? title + QStringLiteral(" · 无音源") : title);
     if (!playAction.isEmpty()) {
         text("▶ 全部", 309, y + 24, 10, 64);
         hit({302, y + 12, 71, 44}, playAction, "播放全部 " + title);

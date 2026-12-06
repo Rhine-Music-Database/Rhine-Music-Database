@@ -19,6 +19,7 @@ namespace {
 #ifdef Q_OS_WIN
 constexpr int MaxPlaybackRecoveryAttempts = 6;
 #endif
+const auto MissingSourceMessage = QStringLiteral("此歌曲暂无可用音源，请检查登录和歌曲权限");
 
 /** 试听信息判断 */
 bool isTrialPlayback(const QJsonObject &audio) {
@@ -139,6 +140,8 @@ void MusicPlayer::setQuality(const QString &value) {
         return;
     }
     quality = value;
+    m_unavailable.clear();
+    m_missingSourceRun.clear();
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     invalidateAppleTransition(true);
 #endif
@@ -169,20 +172,19 @@ void MusicPlayer::refreshQualityPreference() {
     }
     const auto saved = m_host->preference("quality");
     const auto options = ProviderRegistry::instance().qualityOptions(m_api->provider);
-    if (m_api->provider.isEmpty()) {
-        quality = saved;
-        return;
-    }
     const auto valid = std::any_of(options.begin(), options.end(),
                                    [&saved](const auto &option) { return option.first == saved; });
-    if (valid) {
-        quality = saved;
-        return;
+    auto nextQuality = saved;
+    if (!m_api->provider.isEmpty() && !valid) {
+        nextQuality = options.isEmpty() ? ProviderRegistry::instance().defaultQuality(m_api->provider)
+                                        : options.last().first;
+        if (nextQuality.isEmpty()) {
+            nextQuality = "standard";
+        }
     }
-    quality = options.isEmpty() ? ProviderRegistry::instance().defaultQuality(m_api->provider)
-                                : options.last().first;
-    if (quality.isEmpty()) {
-        quality = "standard";
+    if (quality != nextQuality) {
+        quality = nextQuality;
+        m_unavailable.clear();
     }
 }
 
@@ -249,10 +251,16 @@ MusicPlayer::MusicPlayer(Host *host, MusicApi *api, QObject *parent)
     connect(&lyrics, &LyricsController::changed, this, &MusicPlayer::changed);
     connect(m_host, &Host::pluginsReloaded, this, [this] {
         // 桌面 GUI 只显示服务快照；播放服务内的歌词控制器负责重新读取当前曲目。
-        if (m_host->playbackConnection() || current.isEmpty()) {
+        if (m_host->playbackConnection()) {
             return;
         }
-        lyrics.load(current, true);
+        if (!m_unavailable.isEmpty()) {
+            m_unavailable.clear();
+            emit changed();
+        }
+        if (!current.isEmpty()) {
+            lyrics.load(current, true);
+        }
     });
     connect(&lyrics, &LyricsController::coverMatched, this, [this](QString key, QString url) {
         if (current["provider"] != "local" || LyricsController::trackKey(current) != key ||
@@ -324,11 +332,21 @@ void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std:
     if (remoteCommand("play", arguments)) {
         return;
     }
+    startTrack(std::move(track), PlayReason::Requested, std::move(source), queueIndex, preview,
+               std::move(resume), std::move(collection));
+}
+
+void MusicPlayer::startTrack(QJsonObject track, PlayReason reason, std::optional<QJsonArray> source,
+                             std::optional<int> queueIndex, bool preview, std::optional<QJsonObject> resume,
+                             std::optional<CollectionSource> collection) {
     m_playAttemptId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     m_playAttemptClock.restart();
     if (track["kind"] != "song" || (m_api->provider == "local" && track["provider"] != "local") ||
         (m_api->provider != "local" && track["provider"] == "local")) {
         return;
+    }
+    if (reason != PlayReason::SkipUnavailable) {
+        m_missingSourceRun.clear();
     }
     const bool resumePaused = resume && !resume->value("requested").toBool();
     if (!resumePaused) {
@@ -377,7 +395,7 @@ void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std:
     cachedPlayback = false;
     status = QStringLiteral("正在准备：") + track["title"].toString();
     emit changed();
-    prepare(track, generation);
+    prepare(track, generation, false, false, {}, reason != PlayReason::Requested);
 }
 
 void MusicPlayer::loadQueue(const QJsonArray &ids, const QJsonArray &known) {
@@ -388,7 +406,7 @@ void MusicPlayer::loadQueue(const QJsonArray &ids, const QJsonArray &known) {
 }
 
 void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bool alreadyPlaying,
-                          const QJsonObject &adoptedAudio) {
+                          const QJsonObject &adoptedAudio, bool useUnavailableCache) {
     if (track["provider"] == "local" && !alreadyPlaying) {
         const QUrl source(track["url"].toString());
         if (m_api->provider != "local" || !source.isLocalFile() ||
@@ -474,6 +492,8 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
     }
     const auto trackId = track["id"].toString();
     const auto requestedQuality = effectivePlaybackQuality();
+    const auto requestedEpoch = m_api->accountEpoch();
+    const bool requestedAlternative = alternative;
     const auto cacheStore = m_host->audioCacheStore();
     const auto loadFromLocalCache = [this, track, cacheStore](const AudioCacheEntry &entry) {
         if (!cacheStore) {
@@ -505,6 +525,13 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
         finishOnlinePlayback(track, syntheticAudio);
         return true;
     };
+    const auto loadBestCached = [this, cacheStore, provider, trackId, loadFromLocalCache] {
+        if (previewRequested || !cacheStore || !cacheStore->isEnabled()) {
+            return false;
+        }
+        const auto hit = cacheStore->lookupBest(provider, trackId, alternative);
+        return hit && loadFromLocalCache(*hit);
+    };
     const auto buildCacheMeta = [provider, trackId, track, alt = alternative](
                                     const QJsonObject &audio, const QString &resolvedQuality) {
         AudioCacheMeta meta;
@@ -530,32 +557,21 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
             }
         }
     }
-    // 已经确认取不到音源的曲目：直接跳过，连取址请求都不发（列表里也已灰显）。
-    if (!previewRequested && isUnavailable(track) &&
-        shouldSkipPlayback(false, false, track, true, m_missingSourceSkips, queue.size())) {
-        ++m_missingSourceSkips;
-        failed = false;
-        setLoading(false);
-        if (!m_skipNoticeShown) {
-            m_skipNoticeShown = true;
-            status = skipNotice(track["title"].toString());
+    if (useUnavailableCache && !previewRequested && isUnavailable(track)) {
+        if (!loadBestCached()) {
+            fail(MissingSourceMessage, makePlaybackFailure(RhineSentry::PlaybackFailureStage::MissingSource,
+                                                           QStringLiteral("provider_source_missing")));
         }
-        emit changed();
-        QMetaObject::invokeMethod(this, [this] { next(1, false); }, Qt::QueuedConnection);
         return;
     }
     m_api->call(
         previewRequested ? "preview" : "playback", {track, requestedQuality, alternative},
-        [this, track, provider, trackId, requestedQuality, cacheStore, loadFromLocalCache,
-         buildCacheMeta](MusicReply result) {
+        [this, track, provider, trackId, requestedQuality, requestedEpoch, requestedAlternative, cacheStore,
+         loadFromLocalCache, loadBestCached, buildCacheMeta](MusicReply result) {
             if (!result.ok()) {
                 // 上游取址失败或离线时，自动回退播放本地已缓存的最高音质版本。
-                if (!previewRequested && cacheStore && cacheStore->isEnabled()) {
-                    if (const auto offlineHit = cacheStore->lookupBest(provider, trackId, alternative)) {
-                        if (loadFromLocalCache(*offlineHit)) {
-                            return;
-                        }
-                    }
+                if (loadBestCached()) {
+                    return;
                 }
                 auto failure = makePlaybackFailure(RhineSentry::PlaybackFailureStage::ProviderRequest,
                                                    providerFailureCode(result.failure));
@@ -573,20 +589,24 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
             const auto audio = result.value.toObject();
             const auto url = audio["url"].toString();
             if (url.isEmpty()) {
-                if (!previewRequested && cacheStore && cacheStore->isEnabled()) {
-                    if (const auto fallbackHit = cacheStore->lookupBest(provider, trackId, alternative)) {
-                        if (loadFromLocalCache(*fallbackHit)) {
-                            return;
-                        }
+                if (loadBestCached()) {
+                    return;
+                }
+                if (!previewRequested && requestedEpoch == m_api->accountEpoch() &&
+                    requestedAlternative == alternative && requestedQuality == effectivePlaybackQuality()) {
+                    if (m_unavailableEpoch != requestedEpoch) {
+                        m_unavailable.clear();
+                        m_unavailableEpoch = requestedEpoch;
+                    }
+                    if (const auto key = unavailableKey(track); !key.isEmpty()) {
+                        m_unavailable.insert(key);
                     }
                 }
-                fail(QStringLiteral("此歌曲暂无可用音源，请检查登录和歌曲权限"),
+                fail(MissingSourceMessage,
                      makePlaybackFailure(RhineSentry::PlaybackFailureStage::MissingSource,
                                          QStringLiteral("provider_source_missing")));
                 return;
             }
-            m_missingSourceSkips = 0;
-            m_skipNoticeShown = false;
             const bool isTrial = previewRequested || isTrialPlayback(audio);
             const auto resolvedQuality = sourceQuality(m_api->provider, audio, isTrial);
             const auto cacheQuality = resolvedQuality.isEmpty() ? requestedQuality : resolvedQuality;
@@ -637,6 +657,10 @@ QString MusicPlayer::effectivePlaybackQuality() const {
 
 /** 更新一次在线曲目状态；自然加载和接管已播放音源共用历史及音质处理。 */
 void MusicPlayer::finishOnlinePlayback(const QJsonObject &track, const QJsonObject &audio) {
+    m_missingSourceRun.clear();
+    if (!previewRequested && !isTrialPlayback(audio)) {
+        m_unavailable.remove(unavailableKey(track));
+    }
     m_resumePosition.reset();
     m_endSerial = m_host->mediaState().value("ended").toLongLong();
     auto entry = track;
@@ -664,31 +688,62 @@ void MusicPlayer::finishOnlinePlayback(const QJsonObject &track, const QJsonObje
     emit changed();
 }
 
-bool MusicPlayer::shouldSkipPlayback(bool preview, bool localSource, const QJsonObject &track,
-                                     bool unplayableSource, int skips, int queueSize) {
-    if (!unplayableSource || preview || localSource || track["provider"].toString() == "local") {
-        return false;
-    }
-    return skips + 1 <= std::max(1, queueSize);
-}
-
-QString MusicPlayer::skipNotice(const QString &title) {
-    return title.isEmpty() ? QStringLiteral("已跳过：此歌曲暂无可用音源")
-                           : QStringLiteral("已跳过「%1」：暂无可用音源").arg(title);
-}
-
-/** 曲目身份：provider + id。取不到音源时按它记账，列表据此灰显。 */
-static QString unavailableKey(const QJsonObject &track) {
+QString MusicPlayer::unavailableKey(const QJsonObject &track) const {
     const auto id = track["id"].toString();
-    if (id.isEmpty()) {
+    if (track["kind"] != "song" || id.isEmpty()) {
         return {};
     }
-    return track["provider"].toString() + QLatin1Char(':') + id;
+    const auto provider = track["provider"].toString();
+    return (provider.isEmpty() ? m_api->provider : provider) + QLatin1Char(':') + id;
 }
 
 bool MusicPlayer::isUnavailable(const QJsonObject &track) const {
-    const auto key = unavailableKey(track);
-    return !key.isEmpty() && m_unavailable.contains(key);
+    return (m_host->playbackConnection() || m_unavailableEpoch == m_api->accountEpoch()) &&
+           m_unavailable.contains(unavailableKey(track));
+}
+
+int MusicPlayer::nextAfterUnavailable() const {
+    // 缺失音源不能单曲循环；顺序播放仍在队尾停止。
+    const auto index = queue.nextIndex(mode == "one" ? QStringLiteral("all") : mode);
+    return index >= 0 && !m_missingSourceRun.contains(unavailableKey(queue.at(index))) ? index : -1;
+}
+
+bool MusicPlayer::skipUnavailable(const QString &error, bool paused) {
+    const auto key = unavailableKey(current);
+    if (key.isEmpty() || m_missingSourceRun.contains(key)) {
+        return false;
+    }
+    const bool first = m_missingSourceRun.isEmpty();
+    m_missingSourceRun.insert(key);
+    if (nextAfterUnavailable() < 0) {
+        return false;
+    }
+    const auto stillCurrent = valid(m_generation);
+    QMetaObject::invokeMethod(this, [this, stillCurrent, paused, error] {
+        if (!stillCurrent()) {
+            return;
+        }
+        const int index = nextAfterUnavailable();
+        if (index < 0) {
+            failed = true;
+            status = error;
+            emit changed();
+            return;
+        }
+        std::optional<QJsonObject> resume;
+        if (m_resumePosition ? m_resumePaused : paused) {
+            resume = QJsonObject{{"position", 0}, {"requested", false}};
+        }
+        startTrack(queue.at(index), PlayReason::SkipUnavailable, std::nullopt, index, false, resume);
+    }, Qt::QueuedConnection);
+    if (first) {
+        const auto title = current["title"].toString();
+        status = title.isEmpty() ? QStringLiteral("已跳过：此歌曲暂无可用音源")
+                                 : QStringLiteral("已跳过「%1」：暂无可用音源").arg(title);
+    }
+    failed = false;
+    emit changed();
+    return true;
 }
 
 void MusicPlayer::fail(QString error, RhineSentry::PlaybackFailure failure) {
@@ -708,6 +763,7 @@ void MusicPlayer::fail(QString error, RhineSentry::PlaybackFailure failure) {
 #else
     Q_UNUSED(failure)
 #endif
+    const bool paused = m_resumePosition && m_resumePaused;
     bool keepResumePosition = m_restoringSession;
 #ifdef Q_OS_WIN
     keepResumePosition = keepResumePosition || m_recoveryAttempts > 0;
@@ -720,25 +776,8 @@ void MusicPlayer::fail(QString error, RhineSentry::PlaybackFailure failure) {
 #ifdef Q_OS_IOS
     m_playbackBackgroundTask.reset();
 #endif
-    // 这首本身放不了时直接跳下一首：provider 正常应答但没有 url（下架/无音源）。
-    // 其它取址失败（网络、5xx、登录过期）不跳——那不是"下架"，跳过会把错误藏起来。
-    const bool unplayableSource = failure.stage == RhineSentry::PlaybackFailureStage::MissingSource;
-    if (shouldSkipPlayback(previewRequested, failure.localSource, current, unplayableSource,
-                           m_missingSourceSkips, queue.size())) {
-        // 跳过时不进入失败态、不弹提示。连续跳过只提示一次：第一首说明原因，
-        // 后面同一次连续跳过里静默进行（协作方：一个播放列表里提示一次就够）。
-        ++m_missingSourceSkips;
-        failed = false;
-        // 记下来，列表里灰显；下次点它直接跳过、不再发取址请求。
-        if (const auto key = unavailableKey(current); !key.isEmpty()) {
-            m_unavailable.insert(key);
-        }
-        if (!m_skipNoticeShown) {
-            m_skipNoticeShown = true;
-            status = skipNotice(current["title"].toString());
-        }
-        emit changed();
-        QMetaObject::invokeMethod(this, [this] { next(1, false); }, Qt::QueuedConnection);
+    if (!previewRequested && !failure.localSource &&
+        failure.stage == RhineSentry::PlaybackFailureStage::MissingSource && skipUnavailable(error, paused)) {
         return;
     }
     failed = true;
@@ -1145,7 +1184,7 @@ void MusicPlayer::next(int direction, bool ended) {
                                                   : RhineSentry::PlaybackAction::Next);
     }
 #endif
-    play(queue.at(selected), std::nullopt, selected);
+    startTrack(queue.at(selected), ended ? PlayReason::TrackEnded : PlayReason::Requested, std::nullopt, selected);
 }
 
 void MusicPlayer::remove(int selected) {
@@ -1248,6 +1287,9 @@ void MusicPlayer::setAlternative(bool enabled) {
         invalidateAppleTransition();
     }
 #endif
+    if (alternative != enabled) {
+        m_unavailable.clear();
+    }
     alternative = enabled;
     m_host->setPreference("alternate-source", enabled ? "on" : "off");
     emit changed();
@@ -1300,8 +1342,11 @@ bool MusicPlayer::isPreparingPlayback() const {
 }
 
 QJsonObject MusicPlayer::playbackSnapshot() const {
+    const auto unavailable =
+        m_unavailableEpoch == m_api->accountEpoch() ? QJsonArray::fromStringList(m_unavailable.values()) : QJsonArray{};
     return {{"current", current},
             {"queue", queue.toJson()},
+            {"unavailable", unavailable},
             {"history", history},
             {"index", queue.index()},
             {"mode", mode},
@@ -1333,6 +1378,12 @@ void MusicPlayer::applyPlaybackSnapshot() {
     const auto snapshot = connection->snapshot();
     current = snapshot["current"].toObject();
     queue.syncSnapshot(snapshot["queue"].toArray(), snapshot["index"].toInt(-1));
+    m_unavailable.clear();
+    for (const auto &value : snapshot["unavailable"].toArray()) {
+        if (const auto key = value.toString(); !key.isEmpty()) {
+            m_unavailable.insert(key);
+        }
+    }
     history = snapshot["history"].toArray();
     mode = snapshot["mode"].toString("all");
     state = snapshot["state"].toObject();

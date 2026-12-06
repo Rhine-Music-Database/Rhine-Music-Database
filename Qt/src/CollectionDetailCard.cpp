@@ -230,12 +230,11 @@ class Painter {
             fitted(row.title, titleX, yy + 13, 18, artistX - titleX - 30,
                    row.unavailable ? muted : ink, "demibold");
             fitted(row.artist, artistX, yy + 17, 13, timeEdge - artistX - 30, muted);
-            rightLabel(row.stamp, timeEdge, yy + 18, 12, muted);
             if (row.unavailable) {
-                // 无音源的行在序号位标出来，并在行尾把播放箭头换成禁播标记。
-                label("无音源", model.x + 13, yy + 18, 11, muted);
+                rightLabel("无音源", timeEdge, yy + 18, 12, muted);
                 rightLabel("✕", contentRight, yy + 13, 18, muted);
             } else {
+                rightLabel(row.stamp, timeEdge, yy + 18, 12, muted);
                 rightLabel("▷", contentRight, yy + 13, 18, row.current ? amber : muted);
             }
             rule(model.x, yy + model.rowHeight - 1, contentRight - model.x, 0.15);

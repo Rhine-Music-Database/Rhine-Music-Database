@@ -32,11 +32,8 @@ class MusicPlayer : public QObject {
     void seek(double fraction);
     void volume(double value);
     void next(int direction = 1, bool ended = false);
-    /// 本次运行里已经确认取不到音源的曲目（provider:id）；列表据此灰显，播放时直接跳过。
+    /// 当前播放配置下曾经取不到音源的曲目；仍可手动重试。
     bool isUnavailable(const QJsonObject &track) const;
-    bool hasUnavailable() const {
-        return !m_unavailable.isEmpty();
-    }
     void remove(int index);
     void clearUpcoming();
     void stop();
@@ -88,21 +85,9 @@ class MusicPlayer : public QObject {
     bool m_resumePaused = false;
     bool m_restoringSession = false;
     int m_recoveryAttempts = 0;
-    // 连续跳过多少首"无可用音源"的歌；取到可用地址时清零，防止整张碟都下架时无限跳。
-    int m_missingSourceSkips = 0;
-    // 一次连续跳过里只提示一次：放出一首正常的歌之后重新武装。
-    bool m_skipNoticeShown = false;
-    // 已确认取不到音源的曲目（provider:id），本次运行内有效。
+    QSet<QString> m_missingSourceRun;
     QSet<QString> m_unavailable;
-
-  public:
-    /// 播放失败后是否该自动跳下一首。unplayableSource 表示这首"放不了"而不是暂时性错误
-    /// （无音源，或不可重试且不是登录过期的取址失败）；试听、本地音源不跳；
-    /// 连续跳过次数以队列长度为上限，避免整张碟都放不了时无限跳。纯函数，便于回归测试。
-    static bool shouldSkipPlayback(bool preview, bool localSource, const QJsonObject &track,
-                                   bool unplayableSource, int skips, int queueSize);
-    /// 跳过时给底部的短提示；不进入失败态，提示随即被下一首的状态覆盖。
-    static QString skipNotice(const QString &title);
+    int m_unavailableEpoch = -1;
     int m_selectionSerial = 0;
 #ifdef Q_OS_WIN
     qint64 m_servicePid = 0;
@@ -122,10 +107,18 @@ class MusicPlayer : public QObject {
     bool tryRecoverPlayback(double position, bool requested);
 #endif
     MusicApi::Valid valid(quint64 generation);
+    enum class PlayReason { Requested, TrackEnded, SkipUnavailable };
+    void startTrack(QJsonObject track, PlayReason reason, std::optional<QJsonArray> source = std::nullopt,
+                    std::optional<int> queueIndex = std::nullopt, bool preview = false,
+                    std::optional<QJsonObject> resume = std::nullopt,
+                    std::optional<CollectionSource> collection = std::nullopt);
     void prepare(QJsonObject track, quint64 generation, bool reload = false, bool alreadyPlaying = false,
-                 const QJsonObject &adoptedAudio = {});
+                 const QJsonObject &adoptedAudio = {}, bool useUnavailableCache = false);
     QString effectivePlaybackQuality() const;
     void finishOnlinePlayback(const QJsonObject &track, const QJsonObject &audio);
+    QString unavailableKey(const QJsonObject &track) const;
+    int nextAfterUnavailable() const;
+    bool skipUnavailable(const QString &error, bool paused);
     void fail(QString error, RhineSentry::PlaybackFailure failure = {});
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     bool m_appleTransitionsEnabled = false;
