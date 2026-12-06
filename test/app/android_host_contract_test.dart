@@ -35,6 +35,7 @@ void main() {
         'android/app/src/main/kotlin/rhine/music/database/ModeSwitchBridge.kt',
       ));
   final String proguard = _source('android/app/proguard-rules.pro');
+  final String androidBuild = _source('android/build.gradle.kts');
   final String lite =
       _stripKotlinComments(_source(
         'android/app/src/main/kotlin/rhine/music/database/lite/MainActivity.kt',
@@ -182,11 +183,14 @@ void main() {
       expect(hostPlugins, contains('parentPath + "/file/plugin"'));
       expect(hostPlugins, contains('pluginRoot() + "/plugins-state.json"'));
       expect(hostPlugins, contains('QDir(pluginRoot() + "/" + id).exists()'));
-      expect(hostPlugins, isNot(contains('AppStorage::dataDirectory() + "/plugins/" + id')));
-      expect(hostPlugins, contains('pluginRoot() + "/" + id'));
       expect(
         hostPlugins,
         isNot(contains('AppStorage::dataDirectory() + "/plugins/" + id')),
+      );
+      expect(host, contains('pluginRoot() + "/" + provider'));
+      expect(
+        host,
+        isNot(contains('AppStorage::dataDirectory() + "/plugins/" + provider')),
       );
       expect(pluginBridge, contains('File(File(it, "file"), "plugin")'));
     });
@@ -199,6 +203,15 @@ void main() {
         contains('Java_rhine_music_database_RhineWindowBridge_resume'),
       );
       expect(androidWindow, contains('std::function<void()> resumeWindow'));
+    });
+
+    test('Flick receives AGP and Flutter profile before variants are locked', () {
+      expect(androidBuild, contains('project(":rust_lib_flick_player")'));
+      expect(
+        androidBuild,
+        contains('pluginManager.apply("com.android.library")'),
+      );
+      expect(androidBuild, contains('buildTypes.create("profile")'));
     });
   });
 

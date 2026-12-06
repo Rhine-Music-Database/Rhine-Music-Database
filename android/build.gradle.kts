@@ -1,3 +1,4 @@
+import com.android.build.api.dsl.LibraryExtension
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -27,6 +28,21 @@ subprojects {
     val newSubprojectBuildDir: Directory = newBuildDir.dir(project.name)
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 }
+
+// Flick's nested Android module still applies AGP from its own buildscript
+// classloader. AGP 9 asks the Kotlin Android plugin to find that Android plugin
+// on the project itself, so apply the root-declared plugin before the nested
+// build script evaluates. Its later legacy apply is idempotent.
+project(":rust_lib_flick_player") {
+    pluginManager.apply("com.android.library")
+    // Flutter adds its profile build type in afterEvaluate. AGP 9 locks the
+    // build-type container once CargoKit enumerates variants during evaluation,
+    // so create the standard type before that happens.
+    extensions.configure<LibraryExtension> {
+        buildTypes.create("profile")
+    }
+}
+
 subprojects {
     if (project.path != ":media-kit-core") {
         project.evaluationDependsOn(":app")
