@@ -1819,6 +1819,51 @@ SceneMath::Matrix matrixFromJson(const QJsonArray &values) {
     return matrix;
 }
 
+bool checkSceneArchivePickPosition(const QString &root) {
+    NativeScene scene(root);
+    scene.resize(1920, 1080);
+    if (!scene.review("archive")) {
+        qCritical() << "Archive scene fixture failed to load";
+        return false;
+    }
+    scene.setMode("archive");
+    scene.reduced(true);
+    QJsonArray columns;
+    for (int position = 0; position < 3; ++position) {
+        columns.append(QJsonObject{
+            {"position", position},
+            {"key", QStringLiteral("archive:pick:%1").arg(position)},
+            {"title", QStringLiteral("拾取列%1").arg(position)},
+            {"songs", QJsonArray{song(position * 2 + 1), song(position * 2 + 2)}},
+            {"selected", 0},
+        });
+    }
+    // 点击路径必须回真列序号：Three 列各自居中时，点画面中央的唱片要回自己的 position。
+    for (int position = 0; position < columns.size(); ++position) {
+        scene.setArchiveColumns(columns, position, 0);
+        scene.sample(1.5 + position * 0.25);
+        std::optional<QPoint> picked;
+        const QPointF points[] = {{960, 540}, {960, 520}, {960, 560}, {900, 540}, {1020, 540}};
+        for (const auto &point : points) {
+            picked = scene.archivePick(point.x(), point.y());
+            if (picked) {
+                break;
+            }
+        }
+        if (!picked || picked->x() != position) {
+            qCritical() << "Archive pick returned the wrong column position" << position
+                        << (picked ? picked->x() : -999);
+            return false;
+        }
+        if (picked->y() < 0 || picked->y() >= 2) {
+            qCritical() << "Archive pick returned a track index outside the column" << position
+                        << picked->y();
+            return false;
+        }
+    }
+    return true;
+}
+
 bool checkGlassArchiveScene(const QString &root) {
     QFile model(root + "/glass/archive-cassette.json");
     if (!model.open(QIODevice::ReadOnly)) {
@@ -6905,6 +6950,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("desktop archive startup and empty wave", checkDesktopArchiveStartup(root, host, glyphs, content));
     ok &= record("desktop archive scene", checkDesktopArchiveScene(root));
     ok &= record("glass archive picking and blend order", checkGlassArchiveScene(root));
+    ok &= record("archive pick column position", checkSceneArchivePickPosition(root));
     QStringList providers;
     for (const auto &id : ProviderRegistry::instance().ids()) {
         if (id != "local" && id != "siren") {

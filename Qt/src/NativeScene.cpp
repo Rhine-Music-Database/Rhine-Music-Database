@@ -799,7 +799,11 @@ std::optional<QPoint> NativeScene::archivePick(double x, double y) {
     // x 回的是**列序号**（0 基，和 MusicLibrary::archiveColumnPosition() 同一套编号），
     // 不是来源车道号：一个车道里可能排出多个歌单列，车道号和列号会错位（#102 复发）。
     // 调用方应拿它调 archiveSelectColumnAtPosition()，再按 y 在该列里选曲。
-    return QPoint(canonicalArchiveLane(cell->lane) - m_archiveFirstLane, track);
+    // x 回的是**列序号**（0 基，和 MusicLibrary::archiveColumnPosition() 同一套编号）。
+    // 场景里的列号按 setArchiveColumns() 的约定是 lane = 2 - position（见本文件 328、339 行），
+    // 所以要反着减；用 firstLane 平移会把两列映射成 1 和 0，点一列选到另一列。
+    // 用 displayArchiveLane 而不是 canonical：要和上面 archiveTrackIndex() 取曲目时用的列号一致。
+    return QPoint(2 - displayArchiveLane(cell->lane), track);
 }
 
 void NativeScene::freeze(std::optional<double> time) {
