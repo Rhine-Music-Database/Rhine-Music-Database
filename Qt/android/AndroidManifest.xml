@@ -86,6 +86,7 @@
             android:configChanges="orientation|screenLayout|screenSize|smallestScreenSize|keyboardHidden|uiMode"
             android:exported="true"
             android:label="-- %%INSERT_APP_NAME%% --"
+            android:screenOrientation="sensorLandscape"
             android:theme="@style/RhineConsent"
         >
             <intent-filter>
@@ -102,8 +103,9 @@
             android:exported="false"
         >
             <!--
-              FullMode 跟随系统方向与用户方向锁；MainActivity 还会请求 FULL_USER，
-              以覆盖进程恢复和模板入口的方向值。
+              FullMode follows the system rotation preference. MainActivity also
+              requests FULL_USER at runtime so process restore and template
+              entry points cannot force landscape.
             -->
             <meta-data
                 android:name="android.app.lib_name"

@@ -14,15 +14,6 @@ public final class RhineWindowBridge {
     private RhineWindowBridge() {}
 
     public static native void resume();
-    public static native void refreshDisplayMetrics();
-
-    /** Android density after per-display overrides, for Qt's logical-DPI bridge. */
-    public static float density(Activity activity) {
-        if (activity == null) {
-            return 0f;
-        }
-        return activity.getResources().getDisplayMetrics().density;
-    }
 
     /**
      * Keep the normal Android system bars visible while letting Qt draw edge to edge.

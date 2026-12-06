@@ -152,8 +152,6 @@ void main() {
       expect(bridge, contains('Type.navigationBars()'));
       expect(bridge, contains('setStatusBarColor(Color.TRANSPARENT)'));
       expect(bridge, contains('setNavigationBarColor(Color.TRANSPARENT)'));
-      expect(bridge, contains('public static native void refreshDisplayMetrics()'));
-      expect(bridge, contains('getDisplayMetrics().density'));
       final String androidWindow = _source('Qt/src/AndroidWindow.cpp');
       expect(androidWindow, contains('RhineWindowBridge'));
       expect(androidWindow, contains('configureWindow'));
@@ -209,17 +207,16 @@ void main() {
       expect(androidWindow, contains('rhine/music/database/ModeSwitchBridge'));
       expect(androidWindow, contains('"(Landroid/content/Context;Ljava/lang/String;)Z"'));
       expect(androidWindow, contains('RHINE_RENDER_PORTRAIT'));
-      expect(androidWindow, contains('RhineRender::hudDisplayScale'));
-      expect(androidWindow, contains('setDisplayMetrics'));
-      expect(androidWindow, contains('RhineWindowBridge'));
-      expect(androidWindow, contains('refreshDisplayMetrics'));
-      expect(full, contains('override fun onConfigurationChanged'));
-      expect(full, contains('RhineWindowBridge.refreshDisplayMetrics()'));
-      final String displayScale = _source('Qt/src/HudDisplayScale.h');
-      expect(displayScale, contains('input.logicalWidth / input.logicalHeight < 1.05'));
-      expect(displayScale, contains('result.stageScale = input.logicalHeight / DesignHeight'));
-      expect(displayScale, contains('result.stageWidth = input.logicalWidth / result.stageScale'));
-      expect(displayScale, contains('fullWidthUnit * result.dpiScale'));
+      expect(androidWindow, contains('double(width) / height < 1.05'));
+      final String engine = _source('Qt/src/Engine.cpp');
+      expect(engine, contains('scene.resize(width / (height / 1080), 1080)'));
+      expect(engine, contains('app->step(time, m_width / (m_height / 1080)'));
+      expect(engine, isNot(contains('hudDisplayScale')));
+      final String hud = _source('Qt/src/Hud.cpp');
+      expect(hud, contains('painter->scale(height() / 1080, height() / 1080)'));
+      final String layout = _source('Qt/src/ResponsiveHudLayout.cpp');
+      expect(layout, contains('m_unit = stageWidth / 393'));
+      expect(layout, isNot(contains('m_originX')));
     });
 
     test('Android back is routed through the existing modal/back action', () {

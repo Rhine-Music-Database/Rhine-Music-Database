@@ -22,7 +22,7 @@ class ResponsiveHudLayout {
     static constexpr double SongInfoGap = 8;
     static constexpr double SongInfoHeight = 48;
     static constexpr double SourceWidth = 1920;
-    void resize(double stageWidth, double windowWidth = 393., double compactUnit = 0.);
+    void resize(double stageWidth, double windowWidth = 393.);
     bool compact() const {
         return m_compact;
     }
@@ -31,9 +31,6 @@ class ResponsiveHudLayout {
     }
     bool showsSongPage() const {
         return m_fields.value("songPanelTop").isDouble();
-    }
-    double originX() const {
-        return m_originX;
     }
     double sourceWidth(double actual) const {
         return m_compact ? SourceWidth : actual;
@@ -153,7 +150,6 @@ class ResponsiveHudLayout {
     QString m_archiveKey;
     int m_archiveSelected = -1;
     double m_unit = 1;
-    double m_originX = 0;
     double m_height = 852;
     double m_scroll = 0;
     double m_maximum = 0;

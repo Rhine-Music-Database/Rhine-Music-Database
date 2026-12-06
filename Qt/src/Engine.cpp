@@ -7,7 +7,6 @@
 #include "ArchiveKeyboard.h"
 #include "PlatformFeatures.h"
 #include "DiscGeometry.h"
-#include "HudDisplayScale.h"
 #include "MusicData.h"
 #include "MusicDiscover.h"
 #include "RhiScene.h"
@@ -1130,25 +1129,7 @@ void Engine::resize(double width, double height) {
 #endif
     m_sceneViewportDirty = true;
     m_archiveDirty = true;
-    const auto scale = RhineRender::hudDisplayScale(
-        {.logicalWidth = width, .logicalHeight = height, .devicePixelRatio = m_devicePixelRatio,
-         .logicalDpi = m_logicalDpi, .verticalDpi = m_verticalDpi});
-    scene.resize(scale.stageWidth, scale.stageHeight);
-    wake();
-}
-void Engine::setDisplayMetrics(double devicePixelRatio, double logicalDpi, double verticalDpi) {
-    if (m_devicePixelRatio == devicePixelRatio && m_logicalDpi == logicalDpi && m_verticalDpi == verticalDpi) {
-        return;
-    }
-    m_devicePixelRatio = devicePixelRatio;
-    m_logicalDpi = logicalDpi;
-    m_verticalDpi = verticalDpi;
-    m_sceneViewportDirty = true;
-    m_archiveDirty = true;
-    const auto scale = RhineRender::hudDisplayScale(
-        {.logicalWidth = m_width, .logicalHeight = m_height, .devicePixelRatio = m_devicePixelRatio,
-         .logicalDpi = m_logicalDpi, .verticalDpi = m_verticalDpi});
-    scene.resize(scale.stageWidth, scale.stageHeight);
+    scene.resize(width / (height / 1080), 1080);
     wake();
 }
 void Engine::action(QString value) {
@@ -2397,13 +2378,7 @@ void Engine::step(double time) {
     if (applicationTimer.isValid()) {
         applicationTimer.restart();
     }
-    const auto scale = RhineRender::hudDisplayScale({.logicalWidth = m_width,
-                                                     .logicalHeight = m_height,
-                                                     .devicePixelRatio = m_devicePixelRatio,
-                                                     .logicalDpi = m_logicalDpi,
-                                                     .verticalDpi = m_verticalDpi});
-    const auto object = app->step(time, scale.stageWidth, reuse && !archiveChanged, m_width,
-                                  scale.compactUnit, scale.dpiScale);
+    const auto object = app->step(time, m_width / (m_height / 1080), reuse && !archiveChanged, m_width);
     if (applicationTimer.isValid()) {
         scene.timings.applicationMs = applicationTimer.nsecsElapsed() / 1e6;
     }
@@ -2654,13 +2629,8 @@ void Engine::step(double time) {
 #if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
     // 只比对一次：hudDirtyRect 内部的「公共前缀 + 公共后缀」顺带就能判出「逐条相同」，
     // 不必再跑一遍 `commands != m_commands` 的深比较——那是同一条命令流的第二遍遍历。
-    const auto hudScale = RhineRender::hudDisplayScale({.logicalWidth = m_width,
-                                                        .logicalHeight = m_height,
-                                                        .devicePixelRatio = m_devicePixelRatio,
-                                                        .logicalDpi = m_logicalDpi,
-                                                        .verticalDpi = m_verticalDpi});
-    const double stageWidth = hudScale.stageWidth;
-    const QSizeF stageSize(stageWidth, hudScale.stageHeight);
+    const double stageWidth = m_height > 0 ? m_width / (m_height / 1080) : 1920;
+    const QSizeF stageSize(stageWidth, 1080);
 #ifdef Q_OS_IOS
     const bool forceFullDuringTransition = clock.elapsed() < m_hudTransitionUntilMs || m_detailGrace;
 #else

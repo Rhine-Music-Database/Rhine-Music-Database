@@ -33,7 +33,7 @@ void platformSetActivates(bool value) {
 }
 #endif
 
-#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#ifdef Q_OS_LINUX
 #include <QCoreApplication>
 #include <QDBusConnection>
 #include <QDBusMessage>

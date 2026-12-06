@@ -19,7 +19,6 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
-#include <utility>
 
 namespace {
 using ArchivePlaylistState = MusicLibrary::ArchivePlaylistState;
@@ -788,8 +787,7 @@ void NativeHud::drawLandscapePage(double width) {
 }
 
 /** 每帧清空绘制与命中数组，再按原顺序生成；文字动画由原生曲线维护。 */
-void NativeHud::draw(QJsonObject next, double stageWidth, double time, double windowWidth, double compactUnit,
-                     double displayScale) {
+void NativeHud::draw(QJsonObject next, double stageWidth, double time, double windowWidth) {
     if (stageWidth != m_settingsStageWidth) {
         stopSettingsFlick();
         stopCompactFlick();
@@ -810,7 +808,7 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
             qWarning().noquote() << "HUD 探针: 舞台宽度" << stageWidth << "模式" << next["mode"].toString();
         }
     }
-    m_responsive.resize(stageWidth, windowWidth, compactUnit);
+    m_responsive.resize(stageWidth, windowWidth);
     if (settingsLayoutChanged) {
         settingsScroll = m_settingsSearch.trimmed().isEmpty() ? settingsOffsets().value(m_settingsCategory) : 0.;
     }
@@ -928,7 +926,6 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         if (frame["mode"] != "boot") {
             playerBar(0, 984, width);
         }
-        applyDisplayScale(displayScale, actualStageWidth);
         return;
     }
     if (m_responsive.compact() && frame["mode"] != "boot") {
@@ -1028,59 +1025,6 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         archiveGestureHint(width);
     }
     drawQueueFeedback(actualStageWidth);
-    applyDisplayScale(displayScale, actualStageWidth);
-}
-
-void NativeHud::applyDisplayScale(double scale, double stageWidth) {
-    if (m_responsive.compact() || !std::isfinite(scale) || scale <= 0 || std::abs(scale - 1.) < 1e-9 ||
-        stageWidth <= 0) {
-        return;
-    }
-    const double centerX = stageWidth / 2;
-    const double centerY = 540;
-    const auto point = [&](double x, double y, double &nextX, double &nextY) {
-        nextX = (x - centerX) * scale + centerX;
-        nextY = (y - centerY) * scale + centerY;
-    };
-    const auto transformRect = [&](QJsonObject value) {
-        if (!value.contains("x") || !value.contains("y") || !value.contains("width") ||
-            !value.contains("height")) {
-            return value;
-        }
-        double x = 0;
-        double y = 0;
-        point(value["x"].toDouble(), value["y"].toDouble(), x, y);
-        value["x"] = x;
-        value["y"] = y;
-        value["width"] = value["width"].toDouble() * scale;
-        value["height"] = value["height"].toDouble() * scale;
-        return value;
-    };
-    QJsonArray wrapped{
-        QJsonArray{"save"},
-        QJsonArray{"translate", centerX * (1. - scale), centerY * (1. - scale)},
-        QJsonArray{"scale", scale, scale},
-    };
-    for (const auto &command : std::as_const(commands)) {
-        wrapped.append(command);
-    }
-    wrapped.append(QJsonArray{"restore"});
-    commands = std::move(wrapped);
-    for (int index = 0; index < hits.size(); ++index) {
-        hits[index] = transformRect(hits[index].toObject());
-    }
-    const auto scaleOptional = [&](std::optional<QRectF> &rect) {
-        if (!rect) {
-            return;
-        }
-        double left = 0;
-        double top = 0;
-        point(rect->left(), rect->top(), left, top);
-        rect = QRectF(left, top, rect->width() * scale, rect->height() * scale);
-    };
-    scaleOptional(playerBounds);
-    scaleOptional(playerSeekRect);
-    scaleOptional(playerVolumeRect);
 }
 
 void NativeHud::drawQueueFeedback(double stageWidth) {

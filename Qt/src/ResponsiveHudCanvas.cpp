@@ -3,8 +3,8 @@
 #include <cmath>
 #include <utility>
 
-ResponsiveHudCanvas::ResponsiveHudCanvas(Glyphs &glyphs, double scale, double h, bool dark, double originX)
-    : height(h), unit(scale), m_glyphs(glyphs), m_dark(dark), m_originX(originX) {
+ResponsiveHudCanvas::ResponsiveHudCanvas(Glyphs &glyphs, double scale, double h, bool dark)
+    : height(h), unit(scale), m_glyphs(glyphs), m_dark(dark) {
     ink = dark ? QJsonArray{.925, .933, .886, 1} : QJsonArray{.082, .110, .090, 1};
     muted = dark ? QJsonArray{.63, .68, .60, 1} : QJsonArray{.404, .431, .388, 1};
     line = dark ? QJsonArray{.23, .28, .24, 1} : QJsonArray{.741, .753, .702, 1};
@@ -15,9 +15,6 @@ ResponsiveHudCanvas::ResponsiveHudCanvas(Glyphs &glyphs, double scale, double h,
     terminal = {.133, .165, .145, 1};
     terminalText = {.929, .941, .875, 1};
     commands.append(QJsonArray{"save"});
-    if (std::abs(m_originX) > 1e-9) {
-        commands.append(QJsonArray{"translate", m_originX, 0});
-    }
     commands.append(QJsonArray{"scale", unit, unit});
 }
 QJsonArray ResponsiveHudCanvas::paperColor(bool dark) {
@@ -218,7 +215,7 @@ void ResponsiveHudCanvas::hit(QRectF r, QString action, QString label, QJsonObje
     if (action.isEmpty() || r.isEmpty()) {
         return;
     }
-    details["x"] = r.x() * unit + m_originX;
+    details["x"] = r.x() * unit;
     details["y"] = r.y() * unit;
     details["width"] = r.width() * unit;
     details["height"] = r.height() * unit;
@@ -235,11 +232,7 @@ void ResponsiveHudCanvas::field(QString name, QRectF r) {
         return;
     }
     fields[name] = QJsonObject{
-        {"x", r.x() * unit + m_originX},
-        {"y", r.y() * unit},
-        {"width", r.width() * unit},
-        {"height", r.height() * unit},
-    };
+        {"x", r.x() * unit}, {"y", r.y() * unit}, {"width", r.width() * unit}, {"height", r.height() * unit}};
 }
 void ResponsiveHudCanvas::button(QRectF r, QString title, QString action, bool primary, bool selected) {
     fill(r, primary ? amber : selected ? raised : surface);
