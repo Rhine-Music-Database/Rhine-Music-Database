@@ -159,6 +159,41 @@ void main() {
       expect(androidWindow, isNot(contains('showFullScreen()')));
     });
 
+    test('host preference allowlist covers all live settings', () {
+      final String schema = _source('Qt/src/SettingsSchema.cpp');
+      final String host = _source('Qt/src/Host.cpp');
+      final int listStart = host.indexOf('const QStringList &preferenceKeys()');
+      final int listEnd = host.indexOf('QString Host::preference', listStart);
+      expect(listStart, greaterThanOrEqualTo(0));
+      expect(listEnd, greaterThan(listStart));
+      final String allowlist = host.substring(listStart, listEnd);
+      final RegExp schemaKey = RegExp(
+        r'.preferenceKey\s*=\s*(?:"([^"]+)"|QStringLiteral\("([^"]+)"\))',
+      );
+      for (final RegExpMatch match in schemaKey.allMatches(schema)) {
+        final String key = match.group(1) ?? match.group(2)!;
+        expect(allowlist, contains('"$key"'), reason: key);
+      }
+      for (final String key in <String>[
+        'lyrics-pronunciation',
+        'lyrics-translation',
+        'cantonese-track-overrides',
+        'audio-cache-limit-mib',
+        'desktop-lyrics-locked',
+        'desktop-lyrics-position',
+      ]) {
+        expect(allowlist, contains('"$key"'), reason: key);
+      }
+    });
+
+    test('transparent theme ships its complete shader family', () {
+      final String cmake = _source('CMakeLists.txt');
+      expect(cmake, contains('"rhine_glass_shaders"'));
+      expect(cmake, contains('Qt/shaders/enhancement/glassGeometry.vert'));
+      expect(cmake, contains('Qt/shaders/enhancement/glassSurface.frag'));
+      expect(cmake, contains('Qt/shaders/enhancement/glassFinalFragment.frag'));
+    });
+
     test('FullMode changes the same persisted mode used by Flutter', () {
       expect(modeBridge, contains('LiteModeStore(context).write(requested)'));
       expect(modeBridge, contains('RhineMode.parse(mode)'));
