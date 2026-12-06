@@ -352,8 +352,8 @@ Item {
                         pressOrigin = Qt.point(mouse.x, mouse.y);
                         pressMoved = false;
                     }
-                    onClicked: {
-                        if (!pressMoved) {
+                    onReleased: {
+                        if (!pressMoved && containsMouse) {
                             rhine.action(modelData.action);
                         }
                     }

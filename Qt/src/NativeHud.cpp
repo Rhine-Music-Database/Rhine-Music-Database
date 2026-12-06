@@ -594,6 +594,8 @@ QJsonObject NativeHud::sourceState() const {
         {"reduced", reduced},
         {"settingsSearchRect",
          desktopSettingsOpen() ? rect(desktopSettingsSearchRect()) : QJsonValue(QJsonValue::Null)},
+        {"settingsScrollRect",
+         desktopSettingsOpen() ? rect(desktopSettingsViewport()) : QJsonValue(QJsonValue::Null)},
         {"settingsSearchText", m_settingsSearch},
         {"settingsSearchFocus",
          categorizedSettingsOpen() && !closing && !shortcutSettingsVisible() &&
@@ -916,6 +918,9 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     }
     m_playerModeMotion.sample(time);
     m_lyricsControlsMotion.sample(time);
+    if (desktopSettingsOpen()) {
+        advanceSettingsFlick(time);
+    }
     if (closing || frame["viewer"].toBool() || frame["mode"] == "boot") {
         stopCompactFlick();
     }

@@ -351,6 +351,12 @@ void main() {
       expect(touchInput, contains('Math.abs(mouse.y - originY) <= 6'));
       expect(touchInput, contains('if (!wasDragging && action !== "")'));
       expect(touchInput, contains('root.backend.flickSettings(velocity)'));
+      final String hud = _source('Qt/src/NativeHud.cpp');
+      expect(hud, contains('desktopSettingsOpen() ? rect(desktopSettingsViewport())'));
+      expect(hud, contains('advanceSettingsFlick(time)'));
+      final String settings = _source('Qt/src/NativeHudSettings.cpp');
+      expect(settings, contains('!categorizedSettingsOpen()'));
+      expect(settings, contains('compactSettingsOpen() ? m_settingsStageWidth / 393. : 1.'));
     });
 
     test('wide touch scrolling starts over rows without firing their click', () {
@@ -362,7 +368,7 @@ void main() {
       final String overlay = _source('Qt/qml/Overlay.qml');
       expect(overlay, contains('property bool pressMoved: false'));
       expect(overlay, contains('Math.hypot(mouse.x - pressOrigin.x'));
-      expect(overlay, contains('if (!pressMoved) {\n                            rhine.action'));
+      expect(overlay, contains('if (!pressMoved && containsMouse) {\n                            rhine.action'));
     });
   });
 }
