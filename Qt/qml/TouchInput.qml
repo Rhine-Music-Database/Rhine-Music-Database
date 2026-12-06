@@ -20,22 +20,35 @@ Item {
         return "";
     }
 
-    // iOS 的资料库场景保留指针拖动与长按；列表、弹层与详情使用触摸滚动。
-    // 紧凑布局交给下面的专用手势，避免同一拖动触发两次滚轮。
-    DragHandler {
-        target: null
-        acceptedDevices: PointerDevice.TouchScreen
-        enabled: !root.stage.compactLayout && !root.backend.state.viewer &&
-            (!root.stage.ios || root.backend.state.archiveTrackList ||
-             !!root.backend.state.modal || root.backend.state.mode === "detail")
-        xAxis.enabled: false
-        property real previousY: 0
-        onActiveChanged: previousY = 0
-        onTranslationChanged: {
-            if (active) {
-                const delta = translation.y - previousY;
-                previousY = translation.y;
-                root.backend.wheelInput(centroid.scenePosition.x / root.stage.stageScale, centroid.scenePosition.y / root.stage.stageScale, delta / root.stage.stageScale, 0);
+    // 宽屏列表不依赖文字命中的 MouseArea。手势层先等待 8px 阈值，
+    // 越过阈值后从点击目标手中接管事件；纯点击仍由下方按钮在释放时执行。
+    // 高度止于播放条，使进度条和音量条的拖动不被列表滚动抢走。
+    Item {
+        id: wideScrollSurface
+        width: root.width
+        readonly property var player: root.backend.state.playerBounds
+        height: root.stage.compactLayout ? 0 :
+            (player ? Math.max(0, player.y * root.stage.stageScale) : root.height)
+
+        DragHandler {
+            target: null
+            acceptedDevices: PointerDevice.TouchScreen
+            grabPermissions: PointerHandler.CanTakeOverFromAnything
+            dragThreshold: 8
+            enabled: !root.stage.compactLayout && !root.backend.state.viewer &&
+                (!root.stage.ios || root.backend.state.archiveTrackList ||
+                 !!root.backend.state.modal || root.backend.state.mode === "detail")
+            xAxis.enabled: false
+            property real previousY: 0
+            onActiveChanged: previousY = 0
+            onTranslationChanged: {
+                if (active) {
+                    const delta = translation.y - previousY;
+                    previousY = translation.y;
+                    root.backend.wheelInput(centroid.scenePressPosition.x / root.stage.stageScale,
+                        centroid.scenePressPosition.y / root.stage.stageScale,
+                        delta / root.stage.stageScale, 0);
+                }
             }
         }
     }

@@ -352,5 +352,17 @@ void main() {
       expect(touchInput, contains('if (!wasDragging && action !== "")'));
       expect(touchInput, contains('root.backend.flickSettings(velocity)'));
     });
+
+    test('wide touch scrolling starts over rows without firing their click', () {
+      final String touchInput = _source('Qt/qml/TouchInput.qml');
+      expect(touchInput, contains('id: wideScrollSurface'));
+      expect(touchInput, contains('PointerHandler.CanTakeOverFromAnything'));
+      expect(touchInput, contains('dragThreshold: 8'));
+      expect(touchInput, contains('centroid.scenePressPosition'));
+      final String overlay = _source('Qt/qml/Overlay.qml');
+      expect(overlay, contains('property bool pressMoved: false'));
+      expect(overlay, contains('Math.hypot(mouse.x - pressOrigin.x'));
+      expect(overlay, contains('if (!pressMoved) {\n                            rhine.action'));
+    });
   });
 }

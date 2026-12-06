@@ -328,8 +328,14 @@ Item {
                     enabled: !hitItem.radioOption
                     hoverEnabled: true
                     cursorShape: backdrop ? Qt.ArrowCursor : Qt.PointingHandCursor
+                    property point pressOrigin
+                    property bool pressMoved: false
                     onEntered: rhine.pointer("pointerleave", 0, 0)
                     onPositionChanged: function (mouse) {
+                        if (pressed && Math.hypot(mouse.x - pressOrigin.x,
+                                                  mouse.y - pressOrigin.y) > 8) {
+                            pressMoved = true;
+                        }
                         // 集合标题可点击时，继续将悬停坐标交给 HUD 显示截断的全名。
                         if (hitItem.collectionDetails) {
                             const p = mapToItem(controls, mouse.x, mouse.y);
@@ -343,15 +349,15 @@ Item {
                     }
                     onPressed: {
                         inputLayer.forceActiveFocus();
-                        if (!overlay.ios) {
-                            rhine.action(modelData.action);
-                        }
+                        pressOrigin = Qt.point(mouse.x, mouse.y);
+                        pressMoved = false;
                     }
                     onClicked: {
-                        if (overlay.ios) {
+                        if (!pressMoved) {
                             rhine.action(modelData.action);
                         }
                     }
+                    onCanceled: pressMoved = false
                     onWheel: function (wheel) {
                         var p = mapToItem(inputLayer, wheel.x, wheel.y);
                         rhine.wheelInput(p.x / overlay.stageScale, p.y / overlay.stageScale, wheel.pixelDelta.y, wheel.angleDelta.y);
