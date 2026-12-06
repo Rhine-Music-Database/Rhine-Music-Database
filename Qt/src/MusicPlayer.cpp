@@ -530,6 +530,20 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
             }
         }
     }
+    // 已经确认取不到音源的曲目：直接跳过，连取址请求都不发（列表里也已灰显）。
+    if (!previewRequested && isUnavailable(track) &&
+        shouldSkipPlayback(false, false, track, true, m_missingSourceSkips, queue.size())) {
+        ++m_missingSourceSkips;
+        failed = false;
+        setLoading(false);
+        if (!m_skipNoticeShown) {
+            m_skipNoticeShown = true;
+            status = skipNotice(track["title"].toString());
+        }
+        emit changed();
+        QMetaObject::invokeMethod(this, [this] { next(1, false); }, Qt::QueuedConnection);
+        return;
+    }
     m_api->call(
         previewRequested ? "preview" : "playback", {track, requestedQuality, alternative},
         [this, track, provider, trackId, requestedQuality, cacheStore, loadFromLocalCache,
@@ -663,6 +677,20 @@ QString MusicPlayer::skipNotice(const QString &title) {
                            : QStringLiteral("已跳过「%1」：暂无可用音源").arg(title);
 }
 
+/** 曲目身份：provider + id。取不到音源时按它记账，列表据此灰显。 */
+static QString unavailableKey(const QJsonObject &track) {
+    const auto id = track["id"].toString();
+    if (id.isEmpty()) {
+        return {};
+    }
+    return track["provider"].toString() + QLatin1Char(':') + id;
+}
+
+bool MusicPlayer::isUnavailable(const QJsonObject &track) const {
+    const auto key = unavailableKey(track);
+    return !key.isEmpty() && m_unavailable.contains(key);
+}
+
 void MusicPlayer::fail(QString error, RhineSentry::PlaybackFailure failure) {
     failure.localSource = failure.localSource || current.value(QStringLiteral("provider")) == "local";
     failure.trial = failure.trial || trial || previewRequested;
@@ -692,18 +720,19 @@ void MusicPlayer::fail(QString error, RhineSentry::PlaybackFailure failure) {
 #ifdef Q_OS_IOS
     m_playbackBackgroundTask.reset();
 #endif
-    // 这首本身放不了时直接跳下一首，别让用户手动点：无音源，或不可重试且不是登录过期的取址失败
-    // （插件把"下架/无音源"当错误返回时走的是后者）。登录过期不跳，否则会静默吃空整个队列。
-    const bool unplayableSource =
-        failure.stage == RhineSentry::PlaybackFailureStage::MissingSource ||
-        (failure.stage == RhineSentry::PlaybackFailureStage::ProviderRequest && !failure.recoverable &&
-         !failure.details.value(QStringLiteral("authExpired")).toBool());
+    // 这首本身放不了时直接跳下一首：provider 正常应答但没有 url（下架/无音源）。
+    // 其它取址失败（网络、5xx、登录过期）不跳——那不是"下架"，跳过会把错误藏起来。
+    const bool unplayableSource = failure.stage == RhineSentry::PlaybackFailureStage::MissingSource;
     if (shouldSkipPlayback(previewRequested, failure.localSource, current, unplayableSource,
                            m_missingSourceSkips, queue.size())) {
         // 跳过时不进入失败态、不弹提示。连续跳过只提示一次：第一首说明原因，
         // 后面同一次连续跳过里静默进行（协作方：一个播放列表里提示一次就够）。
         ++m_missingSourceSkips;
         failed = false;
+        // 记下来，列表里灰显；下次点它直接跳过、不再发取址请求。
+        if (const auto key = unavailableKey(current); !key.isEmpty()) {
+            m_unavailable.insert(key);
+        }
         if (!m_skipNoticeShown) {
             m_skipNoticeShown = true;
             status = skipNotice(current["title"].toString());

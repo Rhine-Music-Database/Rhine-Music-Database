@@ -784,6 +784,7 @@ void NativeHud::container(double width, double opacity) {
                         (!playingIdentity.isEmpty() && PlaybackQueue::identity(song) == playingIdentity);
         entry.action = (albums ? "music:artist-album:" : "music:track:") + QString::number(rawIndex);
         entry.label = entry.title;
+        entry.unavailable = m_music->player.isUnavailable(song);
         return entry;
     };
     if (m_responsive.compact()) {

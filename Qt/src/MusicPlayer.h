@@ -3,6 +3,7 @@
 #include "PlaybackQueue.h"
 #include "SentryPlaybackFailure.h"
 #include <QElapsedTimer>
+#include <QSet>
 #include <QString>
 #include <memory>
 #include <optional>
@@ -31,6 +32,11 @@ class MusicPlayer : public QObject {
     void seek(double fraction);
     void volume(double value);
     void next(int direction = 1, bool ended = false);
+    /// 本次运行里已经确认取不到音源的曲目（provider:id）；列表据此灰显，播放时直接跳过。
+    bool isUnavailable(const QJsonObject &track) const;
+    bool hasUnavailable() const {
+        return !m_unavailable.isEmpty();
+    }
     void remove(int index);
     void clearUpcoming();
     void stop();
@@ -86,6 +92,8 @@ class MusicPlayer : public QObject {
     int m_missingSourceSkips = 0;
     // 一次连续跳过里只提示一次：放出一首正常的歌之后重新武装。
     bool m_skipNoticeShown = false;
+    // 已确认取不到音源的曲目（provider:id），本次运行内有效。
+    QSet<QString> m_unavailable;
 
   public:
     /// 播放失败后是否该自动跳下一首。unplayableSource 表示这首"放不了"而不是暂时性错误

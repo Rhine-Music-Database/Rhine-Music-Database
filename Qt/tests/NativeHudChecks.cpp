@@ -1819,6 +1819,42 @@ SceneMath::Matrix matrixFromJson(const QJsonArray &values) {
     return matrix;
 }
 
+bool checkArchiveUnavailableRowMark() {
+    CollectionDetailCard::Model model;
+    model.bounds = QRectF(40, 100, 1800, 800);
+    model.rowHeight = 46;
+    model.rowsY = 434;
+    CollectionDetailCard::Row row;
+    row.number = "01";
+    row.title = "下架曲目";
+    row.artist = "测试歌手";
+    row.stamp = "03:00";
+    row.action = "music:track:0";
+    row.label = row.title;
+    row.unavailable = true;
+    model.rows.append(row);
+    QStringList texts;
+    const auto noop = [](auto &&...) {};
+    const CollectionDetailCard::Canvas canvas{
+        noop,
+        [&](QString value, double, double, double, QString, double, QJsonArray) { texts.append(value); },
+        [](QString value, double, double, QString) { return value; },
+        [](QString value, double, double, QString) { return QStringList{value}; },
+        [](QString value, double, QString) { return double(value.size()) * 8; },
+        [](double, double, double, double, QString, QString) {},
+        [](QString, double, double, double, double) {},
+    };
+    CollectionDetailCard::paint(model, canvas);
+    if (!texts.contains(QStringLiteral("无音源"))) {
+        qCritical() << "Unavailable row has no mark" << texts;
+        return false;
+    }
+    if (texts.contains(QStringLiteral("▷"))) {
+        qCritical() << "Unavailable row still draws the play arrow" << texts;
+        return false;
+    }
+    return true;
+}
 bool checkGlassArchiveScene(const QString &root) {
     QFile model(root + "/glass/archive-cassette.json");
     if (!model.open(QIODevice::ReadOnly)) {
@@ -6752,6 +6788,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("desktop archive startup and empty wave", checkDesktopArchiveStartup(root, host, glyphs, content));
     ok &= record("desktop archive scene", checkDesktopArchiveScene(root));
     ok &= record("glass archive picking and blend order", checkGlassArchiveScene(root));
+    ok &= record("archive unavailable row mark", checkArchiveUnavailableRowMark());
     QStringList providers;
     for (const auto &id : ProviderRegistry::instance().ids()) {
         if (id != "local" && id != "siren") {

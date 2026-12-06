@@ -26,6 +26,8 @@ struct Row {
     QString action;
     QString label;
     bool current = false;
+    // 本次运行里已确认取不到音源：行尾标注并压暗标题。
+    bool unavailable = false;
 };
 struct Model {
     bool drawBackground = true;
