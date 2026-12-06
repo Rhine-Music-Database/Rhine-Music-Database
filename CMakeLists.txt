@@ -14,8 +14,8 @@ project(
     # build time.
     LANGUAGES CXX C)
 set(RHINE_APPLICATION_ID "rhine.music.database")
-# 移动端（iOS / iPadOS）没有独立的播放服务进程、也不构建桌面回归。
-if(IOS)
+# 移动端（Android / iOS / iPadOS）没有独立的播放服务进程，也不构建桌面回归。
+if(IOS OR ANDROID)
     set(RHINE_MOBILE_PLATFORM TRUE)
 else()
     set(RHINE_MOBILE_PLATFORM FALSE)

@@ -292,8 +292,8 @@ class Host : public QObject {
     void respond(const Waiter &waiter, QJsonObject response, QString error);
 };
 QByteArray platformCredential();
-QString platformSaveCredential(const QByteArray &data);
-void platformDeleteCredential();
+QString platformSaveCredential(const QByteArray &data, const QString &provider = {});
+void platformDeleteCredential(const QString &provider = {});
 QImage platformQR(const QString &text);
 void platformPlay(const QString &id, const QJsonObject &config, bool activate,
                   std::function<void(QString)> done);

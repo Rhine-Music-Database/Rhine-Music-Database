@@ -213,6 +213,32 @@ void main() {
       );
       expect(androidBuild, contains('buildTypes.create("profile")'));
     });
+
+    test('Qt and Flutter migrate the same plugin session cookies', () {
+      final String platformAndroid = _source('Qt/src/PlatformAndroid.cpp');
+      expect(platformAndroid, contains('FlutterSharedPreferences'));
+      expect(platformAndroid, contains('mergeFlutterCredentials(stored)'));
+      expect(
+        platformAndroid,
+        contains('flutter.panel/plugin-cookies-'),
+      );
+      expect(platformAndroid, contains('mirrorCredentialToFlutter'));
+      expect(platformAndroid, contains('platformDeleteCredential'));
+    });
+
+    test('Android FullMode skips desktop-only Qt regressions', () {
+      final String cmake = _source('CMakeLists.txt');
+      expect(cmake, contains('if(IOS OR ANDROID)'));
+      expect(
+        cmake,
+        contains('也不构建桌面回归'),
+      );
+      final String buildScript = _source('scripts/build-flutter-android.cjs');
+      expect(
+        buildScript,
+        contains('android-RhineMusicDatabase-deployment-settings.json'),
+      );
+    });
   });
 
   group('LiteMode remains independent', () {

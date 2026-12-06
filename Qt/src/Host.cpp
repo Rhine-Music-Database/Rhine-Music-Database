@@ -1482,7 +1482,8 @@ QString Host::saveCredential() {
     }
     return offline ? QString()
                    : platformSaveCredential(
-                         QJsonDocument(storageCredential(credentials)).toJson(QJsonDocument::Compact));
+                         QJsonDocument(storageCredential(credentials)).toJson(QJsonDocument::Compact),
+                         provider);
 }
 /**
  * 作废当前来源的请求并清理凭据，另一来源的账号保持独立。
@@ -1535,7 +1536,7 @@ void Host::logout() {
         if (any) {
             saveCredential();
         } else {
-            platformDeleteCredential();
+            platformDeleteCredential(provider);
         }
     }
 }

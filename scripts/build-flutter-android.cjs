@@ -312,14 +312,14 @@ function assertFile(file, message) {
 
 function findDeploymentSettings(directory) {
     // androiddeployqt 的 settings 只会在构建根或 Qt/ 子目录下，别递归扫整个编译树。
+    const expected = 'android-RhineMusicDatabase-deployment-settings.json';
     for (const candidate of [directory, path.join(directory, 'Qt')]) {
         if (!fs.existsSync(candidate)) {
             continue;
         }
-        for (const entry of fs.readdirSync(candidate)) {
-            if (/^android-.*deployment-settings\.json$/.test(entry)) {
-                return path.join(candidate, entry);
-            }
+        const exact = path.join(candidate, expected);
+        if (fs.existsSync(exact)) {
+            return exact;
         }
     }
     return '';
