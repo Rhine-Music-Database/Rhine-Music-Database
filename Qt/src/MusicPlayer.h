@@ -84,6 +84,8 @@ class MusicPlayer : public QObject {
     int m_recoveryAttempts = 0;
     // 连续跳过多少首"无可用音源"的歌；取到可用地址时清零，防止整张碟都下架时无限跳。
     int m_missingSourceSkips = 0;
+    // 一次连续跳过里只提示一次：放出一首正常的歌之后重新武装。
+    bool m_skipNoticeShown = false;
 
   public:
     /// 播放失败后是否该自动跳下一首。unplayableSource 表示这首"放不了"而不是暂时性错误

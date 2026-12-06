@@ -572,6 +572,7 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
                 return;
             }
             m_missingSourceSkips = 0;
+            m_skipNoticeShown = false;
             const bool isTrial = previewRequested || isTrialPlayback(audio);
             const auto resolvedQuality = sourceQuality(m_api->provider, audio, isTrial);
             const auto cacheQuality = resolvedQuality.isEmpty() ? requestedQuality : resolvedQuality;
@@ -699,10 +700,14 @@ void MusicPlayer::fail(QString error, RhineSentry::PlaybackFailure failure) {
          !failure.details.value(QStringLiteral("authExpired")).toBool());
     if (shouldSkipPlayback(previewRequested, failure.localSource, current, unplayableSource,
                            m_missingSourceSkips, queue.size())) {
-        // 跳过时不进入失败态、不弹提示：底部只说一句，随即被下一首的状态覆盖。
+        // 跳过时不进入失败态、不弹提示。连续跳过只提示一次：第一首说明原因，
+        // 后面同一次连续跳过里静默进行（协作方：一个播放列表里提示一次就够）。
         ++m_missingSourceSkips;
         failed = false;
-        status = skipNotice(current["title"].toString());
+        if (!m_skipNoticeShown) {
+            m_skipNoticeShown = true;
+            status = skipNotice(current["title"].toString());
+        }
         emit changed();
         QMetaObject::invokeMethod(this, [this] { next(1, false); }, Qt::QueuedConnection);
         return;
