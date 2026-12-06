@@ -308,64 +308,58 @@ class _DevicesTab extends StatelessWidget {
   }
 }
 
-class _Uac2VolumeCard extends StatefulWidget {
+class _Uac2VolumeCard extends StatelessWidget {
   const _Uac2VolumeCard({required this.link, required this.status});
 
   final LiteAudioLink link;
   final LiteUac2Status status;
 
   @override
-  State<_Uac2VolumeCard> createState() => _Uac2VolumeCardState();
-}
-
-class _Uac2VolumeCardState extends State<_Uac2VolumeCard> {
-  late double _volume;
-  bool _dragging = false;
-  bool _sendingMute = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _volume = widget.status.volumeFraction ?? .5;
-  }
-
-  @override
-  void didUpdateWidget(_Uac2VolumeCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final double? next = widget.status.volumeFraction;
-    if (!_dragging && next != null && next != oldWidget.status.volumeFraction) {
-      _volume = next;
-    }
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final bool muted = widget.status.muted == true;
-    final bool hardware =
-        widget.status.volumeMode == LiteUac2VolumeMode.hardware;
+    final bool muted = status.muted == true;
+    final bool hardware = status.volumeMode == LiteUac2VolumeMode.hardware;
+    // 音量条暂时下线：DAC 硬件音量现在每 250ms 自动跟随系统媒体音量
+    // （FlickUac2Backend.syncDacToSystemVolume），手动拖动会立刻被同步循环
+    // 覆盖，只保留提示文字与静音开关。恢复音量条时一并恢复下面的 State。
     return LiteSurfaceCard(
       accent: hardware,
       child: Column(
         children: <Widget>[
-          LiteAudioSliderRow(
-            key: const ValueKey<String>('lite-uac2-volume'),
-            title: '设备音量',
-            description: hardware ? '尝试控制硬件音量' : '可能不支持控制 DAC 硬件音量',
-            valueLabel: '${(_volume * 100).round()}%',
-            value: _volume,
-            min: 0,
-            max: 1,
-            divisions: 50,
-            onChanged: (double value) {
-              _dragging = true;
-              setState(() => _volume = value);
-            },
-            onChangeEnd: (double value) {
-              _dragging = false;
-              unawaited(
-                widget.link.setUac2Volume(value, hardwareOnly: hardware),
-              );
-            },
+          // LiteAudioSliderRow(
+          //   key: const ValueKey<String>('lite-uac2-volume'),
+          //   title: '设备音量',
+          //   description: hardware ? '尝试控制硬件音量' : '可能不支持控制 DAC 硬件音量',
+          //   valueLabel: '${(_volume * 100).round()}%',
+          //   value: _volume,
+          //   min: 0,
+          //   max: 1,
+          //   divisions: 50,
+          //   onChanged: (double value) {
+          //     _dragging = true;
+          //     setState(() => _volume = value);
+          //   },
+          //   onChangeEnd: (double value) {
+          //     _dragging = false;
+          //     unawaited(
+          //       widget.link.setUac2Volume(value, hardwareOnly: hardware),
+          //     );
+          //   },
+          // ),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 11),
+            child: Row(
+              children: <Widget>[
+                Expanded(
+                  child: Text(
+                    '当前版本跟随媒体音量控制',
+                    style: TextStyle(
+                      color: LitePalette.of(context).muted,
+                      fontSize: 11,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
           LiteAudioToggleRow(
             key: const ValueKey<String>('lite-uac2-muted'),
@@ -373,12 +367,8 @@ class _Uac2VolumeCardState extends State<_Uac2VolumeCard> {
             subtitle: hardware ? 'HARDWARE MUTE' : 'SYSTEM MUTE',
             // description: '使用当前音量权威静音，不会额外改写另一条音量链。',
             value: muted,
-            enabled: !_sendingMute,
-            onChanged: (bool value) => unawaited(() async {
-              setState(() => _sendingMute = true);
-              await widget.link.setUac2Muted(value, hardwareOnly: hardware);
-              if (mounted) setState(() => _sendingMute = false);
-            }()),
+            onChanged: (bool value) =>
+                unawaited(link.setUac2Muted(value, hardwareOnly: hardware)),
           ),
         ],
       ),
