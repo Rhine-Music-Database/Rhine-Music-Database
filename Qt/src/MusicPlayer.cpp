@@ -571,6 +571,7 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
                                          QStringLiteral("provider_source_missing")));
                 return;
             }
+            m_missingSourceSkips = 0;
             const bool isTrial = previewRequested || isTrialPlayback(audio);
             const auto resolvedQuality = sourceQuality(m_api->provider, audio, isTrial);
             const auto cacheQuality = resolvedQuality.isEmpty() ? requestedQuality : resolvedQuality;
@@ -648,6 +649,14 @@ void MusicPlayer::finishOnlinePlayback(const QJsonObject &track, const QJsonObje
     emit changed();
 }
 
+bool MusicPlayer::shouldSkipMissingSource(bool preview, bool localSource, const QJsonObject &track,
+                                          int skips, int queueSize) {
+    if (preview || localSource || track["provider"].toString() == "local") {
+        return false;
+    }
+    return skips + 1 <= std::max(1, queueSize);
+}
+
 void MusicPlayer::fail(QString error, RhineSentry::PlaybackFailure failure) {
     failure.localSource = failure.localSource || current.value(QStringLiteral("provider")) == "local";
     failure.trial = failure.trial || trial || previewRequested;
@@ -680,6 +689,13 @@ void MusicPlayer::fail(QString error, RhineSentry::PlaybackFailure failure) {
     m_playbackBackgroundTask.reset();
 #endif
     emit changed();
+    // 下架/无音源说明这首本身放不了，不是网络问题：直接跳到下一首，别让用户手动点。
+    if (failure.stage == RhineSentry::PlaybackFailureStage::MissingSource &&
+        shouldSkipMissingSource(previewRequested, failure.localSource, current, m_missingSourceSkips,
+                                queue.size())) {
+        ++m_missingSourceSkips;
+        QMetaObject::invokeMethod(this, [this] { next(1, false); }, Qt::QueuedConnection);
+    }
 }
 
 #ifdef Q_OS_WIN

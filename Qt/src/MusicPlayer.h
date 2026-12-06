@@ -82,6 +82,14 @@ class MusicPlayer : public QObject {
     bool m_resumePaused = false;
     bool m_restoringSession = false;
     int m_recoveryAttempts = 0;
+    // 连续跳过多少首"无可用音源"的歌；取到可用地址时清零，防止整张碟都下架时无限跳。
+    int m_missingSourceSkips = 0;
+
+  public:
+    /// 无可用音源（下架）时是否该自动跳下一首：试听、本地音源不跳；
+    /// 连续跳过的次数以队列长度为上限，避免整张碟都下架时无限跳。纯函数，便于回归测试。
+    static bool shouldSkipMissingSource(bool preview, bool localSource, const QJsonObject &track,
+                                        int skips, int queueSize);
     int m_selectionSerial = 0;
 #ifdef Q_OS_WIN
     qint64 m_servicePid = 0;

@@ -1,4 +1,5 @@
 #include "PlaybackQueue.h"
+#include "MusicPlayer.h"
 #include "AppStorage.h"
 #include "MusicApi.h"
 #include <QElapsedTimer>
@@ -33,6 +34,20 @@ int main(int argc, char **argv) {
     };
 
     PlaybackQueue queue(nullptr);
+
+    // 下架/无可用音源时的跳过策略（Qt/src/MusicPlayer.cpp:shouldSkipMissingSource）。
+    const auto online = song("dead");
+    auto localTrack = online;
+    localTrack["provider"] = "local";
+    check(MusicPlayer::shouldSkipMissingSource(false, false, online, 0, 2),
+          "a withdrawn online track asks to skip to the next song");
+    check(!MusicPlayer::shouldSkipMissingSource(true, false, online, 0, 2),
+          "preview never skips on a missing source");
+    check(!MusicPlayer::shouldSkipMissingSource(false, true, online, 0, 2) &&
+              !MusicPlayer::shouldSkipMissingSource(false, false, localTrack, 0, 2),
+          "local tracks never skip on a missing source");
+    check(!MusicPlayer::shouldSkipMissingSource(false, false, online, 2, 2),
+          "a fully withdrawn queue stops skipping after one round");
 
     // 替换只接受完整歌曲，按身份去重并保持输入顺序。
     queue.replace(QJsonArray{song("1"), song("2"), song("1"), QJsonObject{{"kind", "playlist"}}, song("3")},
