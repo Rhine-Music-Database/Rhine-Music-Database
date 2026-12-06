@@ -46,6 +46,11 @@ jobs:
         shell: bash
         run: git submodule update --init --depth 1 third_party/media-kit
 
+      - name: Check out Flick audio engine submodule
+        shell: bash
+        # pubspec 以路径依赖引用 third_party/Flick/rust_builder，缺了 pub get 直接失败。
+        run: git submodule update --init --depth 1 third_party/Flick
+
       - uses: actions/setup-node@v5
         with:
           node-version: '26.11.1'
