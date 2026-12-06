@@ -88,6 +88,7 @@ import 'basic_settings_runtime.dart';
 import 'basic_settings_store.dart';
 import 'basic_settings_view.dart';
 import 'basic_settings_portrait.dart';
+import 'basic_settings_search.dart';
 import 'basic_settings_window.dart';
 import 'basic_startup_view.dart';
 import '../plugin/plugin_models.dart';
@@ -178,6 +179,28 @@ const String basicArtistActionPrefix = 'music:artist:';
 
 /// 竖屏顶部来源 tab 的命中前缀：`mobile:lane:<lane>`。
 const String basicPortraitLaneActionPrefix = 'mobile:lane:';
+
+/// Qt compact 的来源列切换串（`Qt/src/ResponsiveHudPages.cpp:84` →
+/// `NativeHudController.cpp:1121`）：与 `mobile:lane:` 同义。两套串都接，避免
+/// 按 Qt 契约重放的 action 在 Flutter 侧落空。
+const String basicPortraitSourceActionPrefix = 'mobile:source:';
+
+/// 从来源列动作解出目标列；不是这两类串、解析失败或越界时返回 null。
+int? basicRequestedLane(String action, {required int laneCount}) {
+  final String? prefix = action.startsWith(basicPortraitLaneActionPrefix)
+      ? basicPortraitLaneActionPrefix
+      : action.startsWith(basicPortraitSourceActionPrefix)
+          ? basicPortraitSourceActionPrefix
+          : null;
+  if (prefix == null) {
+    return null;
+  }
+  final int? lane = int.tryParse(action.substring(prefix.length));
+  if (lane == null || lane < 0 || lane >= laneCount) {
+    return null;
+  }
+  return lane;
+}
 
 /// 竖屏检索页四列 tab 的命中前缀：`mobile:search-tab:<0..3>`。
 const String basicPortraitSearchTabActionPrefix = 'mobile:search-tab:';
@@ -2766,6 +2789,13 @@ class _BasicShellState extends State<_BasicShell>
                             ) ??
                             false,
                         onProviderAction: (String action) => _onAction(action),
+                        // 设置检索（Qt `setSettingsSearch` / `settings:search-submit`）：
+                        // 查询串与命中都由宿主持有，页面只负责画和回灌输入。
+                        searchQuery: _settingsQuery,
+                        searchHits: _settingsSearchHits(),
+                        onSearchQuery: (String query) {
+                          setState(() => _settingsQuery = query);
+                        },
                         onAction: (String action) =>
                             unawaited(_onSettingsAction(action)),
                       ),
@@ -2777,6 +2807,8 @@ class _BasicShellState extends State<_BasicShell>
                       // 横屏设置末尾补「插件管理」入口（竖屏设置页末尾那张同义卡）。
                       pluginsEntry: true,
                       model: _settingsPanelModel(),
+                      // 横屏没有输入框，但查询由宿主持有：带查询进来时只排命中项。
+                      searchQuery: _settingsQuery,
                       dark: state.dark,
                       scrollStorage: _settingsScroll,
                       scrollMaximumStorage: _settingsScrollMaximum,
@@ -3161,6 +3193,13 @@ class _BasicShellState extends State<_BasicShell>
 
   /// 设置面板滚动偏移（跨越开关面板保持；由 BasicSettingsWindow 写回）。
   final ValueNotifier<double> _settingsScroll = ValueNotifier<double>(0);
+
+  /// 设置检索输入串（Qt `m_settingsSearch`）；空串 = 分类排版。
+  String _settingsQuery = '';
+
+  /// 当前查询下命中的设置行（Qt `m_settingsMatches`）。
+  List<BasicSettingsSearchHit> _settingsSearchHits() =>
+      basicSettingsSearchHits(_settingsPanelModel(), _settingsQuery);
 
   BasicSettingsPanelModel _settingsPanelModel() {
     return basicSettingsPanelModel(
@@ -3612,9 +3651,11 @@ class _BasicShellState extends State<_BasicShell>
       return;
     }
     // 竖屏（compact）顶部来源 tab：直接换列（只选中不播放，见 selectLane）。
-    if (action.startsWith(basicPortraitLaneActionPrefix)) {
-      final int? lane = int.tryParse(
-        action.substring(basicPortraitLaneActionPrefix.length),
+    if (action.startsWith(basicPortraitLaneActionPrefix) ||
+        action.startsWith(basicPortraitSourceActionPrefix)) {
+      final int? lane = basicRequestedLane(
+        action,
+        laneCount: controller.state.laneColumns.length,
       );
       if (lane == null) {
         return;
@@ -3722,6 +3763,23 @@ class _BasicShellState extends State<_BasicShell>
     }
     if (action == basicDiscoverMoreAction) {
       unawaited(_loadDiscover(append: true));
+      return;
+    }
+    if (action.startsWith(portraitDiscoverSectionRetryPrefix)) {
+      // Qt `discover:section-retry:<source>`：只重拉失败的那一段。这里发现页是
+      // 单段列表，等价做法是清掉失败状态从头载一次。
+      final String source = action.substring(
+        portraitDiscoverSectionRetryPrefix.length,
+      );
+      if (source.isEmpty) {
+        return;
+      }
+      setState(() {
+        _discoverStatus = '';
+        _discoverMore = false;
+        _discoverRawCount = 0;
+      });
+      unawaited(_loadDiscover());
       return;
     }
     if (action.startsWith(basicDiscoverItemPrefix)) {
@@ -4417,6 +4475,25 @@ class _BasicShellState extends State<_BasicShell>
     }
     if (action == 'settings') {
       _setModal('settings');
+      return;
+    }
+    // 设置检索：`settings:search` 只开设置页并进入检索态；`clear-search` 清空；
+    // `search-submit` 等价 Qt `settings:found:0`——直接按第一条命中的行动作。
+    if (action == basicSettingsSearchFocusAction) {
+      _setModal('settings');
+      return;
+    }
+    if (action == basicSettingsClearSearchAction) {
+      setState(() => _settingsQuery = '');
+      return;
+    }
+    if (action == basicSettingsSearchSubmitAction) {
+      final List<BasicSettingsSearchHit> hits = _settingsSearchHits();
+      if (hits.isEmpty) {
+        _setNotice('没有匹配的设置项');
+        return;
+      }
+      unawaited(_onSettingsAction(hits.first.action));
       return;
     }
     // 插件：入口 'plugins'（设置页末尾的那张卡）+ 全部 'plugin:*' 动作。
@@ -5140,7 +5217,9 @@ class _BasicShellState extends State<_BasicShell>
     }
     // 'music:play-loaded'：曲库装载完成后"播放全部"热区，落到第一条真实条目并**播放**
     // （Qt/src/MusicLibrary.cpp:943-957 只在用户按下播放时才 replaceQueue）。
-    if (action == 'music:play-loaded') {
+    // compact 版式用 `mobile:play-archive` 触发同一个热区（ResponsiveHudPages.cpp:107
+    // → NativeHudController.cpp:1116），两条串都接到这里。
+    if (action == 'music:play-loaded' || action == 'mobile:play-archive') {
       if (basicLibraryItems(state).isEmpty) {
         return basicEmptyLibraryNotice;
       }

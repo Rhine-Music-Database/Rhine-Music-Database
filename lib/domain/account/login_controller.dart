@@ -499,7 +499,7 @@ class LoginController {
       if (status == 'scanned' || code == '802') {
         // :657-660 — Qt 这里不 return，继续同一轮轮询。
         _set(
-          _state.copyWith(phase: LoginPhase.confirming, status: '已扫描，请确认'),
+          _state.copyWith(phase: LoginPhase.confirming, status: '已扫描，请在手机上确认'),
         );
       }
       if (status == 'confirmed' || code == '803') {
@@ -732,7 +732,7 @@ class LoginController {
       );
       return;
     }
-    _set(_state.copyWith(loading: false, status: '验证码已发送'));
+    _set(_state.copyWith(loading: false, status: '验证码已发送，请查看手机短信'));
   }
 
   /// Qt `captchaLogin(phone, captcha)` :455-491。

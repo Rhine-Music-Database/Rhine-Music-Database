@@ -780,21 +780,33 @@ class LiteSectionHeading extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 12),
-          Text(
-            title,
-            style: TextStyle(
-              color: palette.ink,
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
+          // 标题与右侧 caption 都必须可收缩：紧凑屏（360 宽）下两者按固有宽度排
+          // 会横向溢出（实测 73px）。标题吃剩余宽度并省略，caption 封顶 160。
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: palette.ink,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
-          const Spacer(),
-          Text(
-            caption,
-            style: TextStyle(
-              color: palette.muted,
-              fontSize: 7,
-              letterSpacing: .8,
+          const SizedBox(width: 8),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 160),
+            child: Text(
+              caption,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.end,
+              style: TextStyle(
+                color: palette.muted,
+                fontSize: 7,
+                letterSpacing: .8,
+              ),
             ),
           ),
         ],
