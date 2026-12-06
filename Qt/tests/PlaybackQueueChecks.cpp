@@ -35,19 +35,23 @@ int main(int argc, char **argv) {
 
     PlaybackQueue queue(nullptr);
 
-    // 下架/无可用音源时的跳过策略（Qt/src/MusicPlayer.cpp:shouldSkipMissingSource）。
+    // 下架/无可用音源时的跳过策略（Qt/src/MusicPlayer.cpp:shouldSkipPlayback）。
     const auto online = song("dead");
     auto localTrack = online;
     localTrack["provider"] = "local";
-    check(MusicPlayer::shouldSkipMissingSource(false, false, online, 0, 2),
+    check(MusicPlayer::shouldSkipPlayback(false, false, online, true, 0, 2),
           "a withdrawn online track asks to skip to the next song");
-    check(!MusicPlayer::shouldSkipMissingSource(true, false, online, 0, 2),
+    check(!MusicPlayer::shouldSkipPlayback(false, false, online, false, 0, 2),
+          "a transient provider failure still reports instead of skipping");
+    check(!MusicPlayer::shouldSkipPlayback(true, false, online, true, 0, 2),
           "preview never skips on a missing source");
-    check(!MusicPlayer::shouldSkipMissingSource(false, true, online, 0, 2) &&
-              !MusicPlayer::shouldSkipMissingSource(false, false, localTrack, 0, 2),
+    check(!MusicPlayer::shouldSkipPlayback(false, true, online, true, 0, 2) &&
+              !MusicPlayer::shouldSkipPlayback(false, false, localTrack, true, 0, 2),
           "local tracks never skip on a missing source");
-    check(!MusicPlayer::shouldSkipMissingSource(false, false, online, 2, 2),
+    check(!MusicPlayer::shouldSkipPlayback(false, false, online, true, 2, 2),
           "a fully withdrawn queue stops skipping after one round");
+    check(MusicPlayer::skipNotice("测试 1").contains("测试 1") && MusicPlayer::skipNotice("").contains("已跳过"),
+          "a skipped track shows one short bottom notice");
 
     // 替换只接受完整歌曲，按身份去重并保持输入顺序。
     queue.replace(QJsonArray{song("1"), song("2"), song("1"), QJsonObject{{"kind", "playlist"}}, song("3")},

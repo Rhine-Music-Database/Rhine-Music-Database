@@ -86,10 +86,13 @@ class MusicPlayer : public QObject {
     int m_missingSourceSkips = 0;
 
   public:
-    /// 无可用音源（下架）时是否该自动跳下一首：试听、本地音源不跳；
-    /// 连续跳过的次数以队列长度为上限，避免整张碟都下架时无限跳。纯函数，便于回归测试。
-    static bool shouldSkipMissingSource(bool preview, bool localSource, const QJsonObject &track,
-                                        int skips, int queueSize);
+    /// 播放失败后是否该自动跳下一首。unplayableSource 表示这首"放不了"而不是暂时性错误
+    /// （无音源，或不可重试且不是登录过期的取址失败）；试听、本地音源不跳；
+    /// 连续跳过次数以队列长度为上限，避免整张碟都放不了时无限跳。纯函数，便于回归测试。
+    static bool shouldSkipPlayback(bool preview, bool localSource, const QJsonObject &track,
+                                   bool unplayableSource, int skips, int queueSize);
+    /// 跳过时给底部的短提示；不进入失败态，提示随即被下一首的状态覆盖。
+    static QString skipNotice(const QString &title);
     int m_selectionSerial = 0;
 #ifdef Q_OS_WIN
     qint64 m_servicePid = 0;

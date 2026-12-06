@@ -649,12 +649,17 @@ void MusicPlayer::finishOnlinePlayback(const QJsonObject &track, const QJsonObje
     emit changed();
 }
 
-bool MusicPlayer::shouldSkipMissingSource(bool preview, bool localSource, const QJsonObject &track,
-                                          int skips, int queueSize) {
-    if (preview || localSource || track["provider"].toString() == "local") {
+bool MusicPlayer::shouldSkipPlayback(bool preview, bool localSource, const QJsonObject &track,
+                                     bool unplayableSource, int skips, int queueSize) {
+    if (!unplayableSource || preview || localSource || track["provider"].toString() == "local") {
         return false;
     }
     return skips + 1 <= std::max(1, queueSize);
+}
+
+QString MusicPlayer::skipNotice(const QString &title) {
+    return title.isEmpty() ? QStringLiteral("已跳过：此歌曲暂无可用音源")
+                           : QStringLiteral("已跳过「%1」：暂无可用音源").arg(title);
 }
 
 void MusicPlayer::fail(QString error, RhineSentry::PlaybackFailure failure) {
@@ -681,21 +686,30 @@ void MusicPlayer::fail(QString error, RhineSentry::PlaybackFailure failure) {
     if (!keepResumePosition) {
         m_resumePosition.reset();
     }
-    failed = true;
     actualQuality.clear();
-    status = error;
     setLoading(false);
 #ifdef Q_OS_IOS
     m_playbackBackgroundTask.reset();
 #endif
-    emit changed();
-    // 下架/无音源说明这首本身放不了，不是网络问题：直接跳到下一首，别让用户手动点。
-    if (failure.stage == RhineSentry::PlaybackFailureStage::MissingSource &&
-        shouldSkipMissingSource(previewRequested, failure.localSource, current, m_missingSourceSkips,
-                                queue.size())) {
+    // 这首本身放不了时直接跳下一首，别让用户手动点：无音源，或不可重试且不是登录过期的取址失败
+    // （插件把"下架/无音源"当错误返回时走的是后者）。登录过期不跳，否则会静默吃空整个队列。
+    const bool unplayableSource =
+        failure.stage == RhineSentry::PlaybackFailureStage::MissingSource ||
+        (failure.stage == RhineSentry::PlaybackFailureStage::ProviderRequest && !failure.recoverable &&
+         !failure.details.value(QStringLiteral("authExpired")).toBool());
+    if (shouldSkipPlayback(previewRequested, failure.localSource, current, unplayableSource,
+                           m_missingSourceSkips, queue.size())) {
+        // 跳过时不进入失败态、不弹提示：底部只说一句，随即被下一首的状态覆盖。
         ++m_missingSourceSkips;
+        failed = false;
+        status = skipNotice(current["title"].toString());
+        emit changed();
         QMetaObject::invokeMethod(this, [this] { next(1, false); }, Qt::QueuedConnection);
+        return;
     }
+    failed = true;
+    status = error;
+    emit changed();
 }
 
 #ifdef Q_OS_WIN
