@@ -65,7 +65,7 @@ class NativeHud : public QObject {
         return m_sleepTimer;
     }
     void draw(QJsonObject frame, double width, double time, double windowWidth = 393.,
-              double compactUnit = 1.);
+              double compactUnit = 0., double displayScale = 1.);
     bool setGlassSeekExpanded(bool expanded);
     GlassBackend glassBackend = GlassBackend::None;
     HudGlassSurface glassPlayerSurface;
@@ -379,6 +379,7 @@ class NativeHud : public QObject {
     QString m_queueFeedback;
     QTimer m_queueFeedbackTimer;
     void drawQueueFeedback(double stageWidth);
+    void applyDisplayScale(double scale, double stageWidth);
     struct PlaylistContext {
         QString id;
         bool contained = false;

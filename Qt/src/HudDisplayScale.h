@@ -7,8 +7,12 @@
  * One DPI/spacing source for the native HUD in landscape and portrait.
  *
  * Qt window sizes are logical pixels. devicePixelRatio gives physical pixels.
- * logicalDpiX/Y are the platform's DPI after Android's density override. The
- * design contract is Android's baseline: 393dp grid width and 1080 stage height.
+ * logicalDpiX/Y are the platform's DPI after Android's density override.
+ *
+ * Hud::paint() scales the 1080-high stage to the item height. Its stage width
+ * must therefore remain itemWidth / (itemHeight / 1080); changing the stage
+ * height or rotating the stage independently makes painted commands, hits and
+ * QML input targets disagree.
  */
 namespace RhineRender {
 
@@ -16,8 +20,8 @@ struct HudDisplayInput {
     double logicalWidth = 0;
     double logicalHeight = 0;
     double devicePixelRatio = 1;
-    double logicalDpi = 160;
-    double verticalDpi = 160;
+    double logicalDpi = 0;
+    double verticalDpi = 0;
 };
 
 struct HudDisplayScale {
@@ -27,7 +31,6 @@ struct HudDisplayScale {
     double physicalDpi = 160;
     double dpiScale = 1;
     double compactUnit = 1;
-    double effectiveHeight = 1080;
     double stageScale = 0;
     double stageWidth = 1920;
     double stageHeight = 1080;
@@ -37,13 +40,15 @@ inline HudDisplayScale hudDisplayScale(HudDisplayInput input) {
     constexpr double DesignWidth = 393;
     constexpr double DesignHeight = 1080;
     constexpr double BaselineDpi = 160;
-    constexpr double AndroidBaselineDensity = 315;
+    constexpr double AndroidLogicalBaseDpi = 72;
+    constexpr double AndroidReferenceDensity = 2.625;
+    constexpr double CompactMinimumDesignHeight = 660;
     const double dpr =
         std::isfinite(input.devicePixelRatio) && input.devicePixelRatio > 0 ? input.devicePixelRatio : 1;
-    const double horizontalDpi =
-        std::isfinite(input.logicalDpi) && input.logicalDpi > 0 ? input.logicalDpi : BaselineDpi;
+    const bool hasDpi = std::isfinite(input.logicalDpi) && input.logicalDpi > 0;
+    const double logicalDpi = hasDpi ? input.logicalDpi : BaselineDpi;
     const double verticalDpi =
-        std::isfinite(input.verticalDpi) && input.verticalDpi > 0 ? input.verticalDpi : horizontalDpi;
+        hasDpi && std::isfinite(input.verticalDpi) && input.verticalDpi > 0 ? input.verticalDpi : logicalDpi;
     const double physicalWidth =
         std::isfinite(input.logicalWidth) && input.logicalWidth > 0 ? input.logicalWidth * dpr : 0;
     const double physicalHeight =
@@ -55,24 +60,17 @@ inline HudDisplayScale hudDisplayScale(HudDisplayInput input) {
     result.portrait = input.logicalWidth / input.logicalHeight < 1.05;
     result.physicalWidth = physicalWidth;
     result.physicalHeight = physicalHeight;
-    // The short edge is the physical screen axis that does not swap on rotation.
-    result.physicalDpi = std::sqrt(horizontalDpi * verticalDpi);
-    result.dpiScale =
-        std::clamp(result.physicalDpi / AndroidBaselineDensity, 0.75, 1.2);
-    const double densityWidth = input.logicalWidth;
-    result.compactUnit =
-        std::clamp(densityWidth / DesignWidth * result.dpiScale, 0.9, 1.3);
-    result.effectiveHeight = input.logicalHeight * result.dpiScale;
-    if (result.portrait) {
-        // Portrait keeps the existing 1080-wide stage and computes its height.
-        result.stageWidth = DesignHeight;
-        result.stageScale = input.logicalWidth / DesignHeight * result.dpiScale;
-        result.stageHeight = input.logicalHeight * result.dpiScale / result.stageScale;
-    } else {
-        result.stageHeight = DesignHeight;
-        result.stageScale = result.effectiveHeight / DesignHeight;
-        result.stageWidth = input.logicalWidth * result.dpiScale / result.stageScale;
-    }
+    // Qt Android's logical DPI is Android density * 72. Platforms that do not
+    // provide metrics keep the neutral scale.
+    const double androidDensity = std::clamp(logicalDpi / AndroidLogicalBaseDpi, 0.75, 4.);
+    result.physicalDpi = std::sqrt(logicalDpi * verticalDpi);
+    result.dpiScale = hasDpi ? std::clamp(androidDensity / AndroidReferenceDensity, 0.85, 1.15) : 1.;
+    result.stageScale = input.logicalHeight / DesignHeight;
+    result.stageWidth = input.logicalWidth / result.stageScale;
+    result.stageHeight = DesignHeight;
+    const double fullWidthUnit = result.stageWidth / DesignWidth;
+    const double safeUnit = DesignHeight / CompactMinimumDesignHeight;
+    result.compactUnit = std::min({fullWidthUnit, safeUnit, std::max(0.9, fullWidthUnit * result.dpiScale)});
     return result;
 }
 

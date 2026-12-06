@@ -2397,11 +2397,13 @@ void Engine::step(double time) {
     if (applicationTimer.isValid()) {
         applicationTimer.restart();
     }
-    const auto scale = RhineRender::hudDisplayScale(
-        {.logicalWidth = m_width, .logicalHeight = m_height, .devicePixelRatio = m_devicePixelRatio,
-         .logicalDpi = m_logicalDpi, .verticalDpi = m_verticalDpi});
-    const auto object =
-        app->step(time, scale.stageWidth, reuse && !archiveChanged, m_width, scale.compactUnit);
+    const auto scale = RhineRender::hudDisplayScale({.logicalWidth = m_width,
+                                                     .logicalHeight = m_height,
+                                                     .devicePixelRatio = m_devicePixelRatio,
+                                                     .logicalDpi = m_logicalDpi,
+                                                     .verticalDpi = m_verticalDpi});
+    const auto object = app->step(time, scale.stageWidth, reuse && !archiveChanged, m_width,
+                                  scale.compactUnit, scale.dpiScale);
     if (applicationTimer.isValid()) {
         scene.timings.applicationMs = applicationTimer.nsecsElapsed() / 1e6;
     }
@@ -2652,11 +2654,13 @@ void Engine::step(double time) {
 #if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
     // 只比对一次：hudDirtyRect 内部的「公共前缀 + 公共后缀」顺带就能判出「逐条相同」，
     // 不必再跑一遍 `commands != m_commands` 的深比较——那是同一条命令流的第二遍遍历。
-    const auto hudScale = RhineRender::hudDisplayScale(
-        {.logicalWidth = m_width, .logicalHeight = m_height, .devicePixelRatio = m_devicePixelRatio,
-         .logicalDpi = m_logicalDpi, .verticalDpi = m_verticalDpi});
+    const auto hudScale = RhineRender::hudDisplayScale({.logicalWidth = m_width,
+                                                        .logicalHeight = m_height,
+                                                        .devicePixelRatio = m_devicePixelRatio,
+                                                        .logicalDpi = m_logicalDpi,
+                                                        .verticalDpi = m_verticalDpi});
     const double stageWidth = hudScale.stageWidth;
-    const QSizeF stageSize(stageWidth, 1080);
+    const QSizeF stageSize(stageWidth, hudScale.stageHeight);
 #ifdef Q_OS_IOS
     const bool forceFullDuringTransition = clock.elapsed() < m_hudTransitionUntilMs || m_detailGrace;
 #else

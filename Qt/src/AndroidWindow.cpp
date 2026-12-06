@@ -17,14 +17,41 @@
 
 namespace {
 std::function<void()> resumeWindow;
+std::function<void()> refreshDisplayMetrics;
+
+double androidLogicalDpi(const QScreen *screen) {
+    const QJniObject activity(QNativeInterface::QAndroidApplication::context());
+    if (activity.isValid()) {
+        const jfloat density = QJniObject::callStaticMethod<jfloat>(
+            "rhine/music/database/RhineWindowBridge", "density", "(Landroid/app/Activity;)F", activity);
+        if (density > 0) {
+            // Qt Android reports logicalDpi as density * 72, while
+            // DisplayMetrics.density is already normalized to mdpi=1.
+            return double(density) * 72;
+        }
+    }
+    return screen ? screen->logicalDotsPerInchX() : 160;
+}
+
+double androidVerticalLogicalDpi(const QScreen *screen) {
+    const QJniObject activity(QNativeInterface::QAndroidApplication::context());
+    if (activity.isValid()) {
+        const jfloat density = QJniObject::callStaticMethod<jfloat>(
+            "rhine/music/database/RhineWindowBridge", "density", "(Landroid/app/Activity;)F", activity);
+        if (density > 0) {
+            return double(density) * 72;
+        }
+    }
+    return screen ? screen->logicalDotsPerInchY() : 160;
+}
 
 void updateAndroidRenderOrientation(QWindow *window) {
     const auto *screen = window->screen();
-    const auto scale = RhineRender::hudDisplayScale(
-        {.logicalWidth = double(window->width()), .logicalHeight = double(window->height()),
-         .devicePixelRatio = window->devicePixelRatio(),
-         .logicalDpi = screen ? screen->logicalDotsPerInchX() : 160,
-         .verticalDpi = screen ? screen->logicalDotsPerInchY() : 160});
+    const auto scale = RhineRender::hudDisplayScale({.logicalWidth = double(window->width()),
+                                                     .logicalHeight = double(window->height()),
+                                                     .devicePixelRatio = window->devicePixelRatio(),
+                                                     .logicalDpi = androidLogicalDpi(screen),
+                                                     .verticalDpi = androidVerticalLogicalDpi(screen)});
     const bool portrait = scale.portrait;
     qputenv("RHINE_RENDER_PORTRAIT", portrait ? "1" : "0");
 }
@@ -60,6 +87,18 @@ extern "C" JNIEXPORT void JNICALL Java_rhine_music_database_RhineWindowBridge_re
         [] {
             if (resumeWindow) {
                 resumeWindow();
+            }
+        },
+        Qt::QueuedConnection);
+}
+
+extern "C" JNIEXPORT void JNICALL Java_rhine_music_database_RhineWindowBridge_refreshDisplayMetrics(JNIEnv *,
+                                                                                                    jclass) {
+    QMetaObject::invokeMethod(
+        qApp,
+        [] {
+            if (refreshDisplayMetrics) {
+                refreshDisplayMetrics();
             }
         },
         Qt::QueuedConnection);
@@ -114,9 +153,13 @@ void configureAndroidWindow(QWindow *window, Engine *backend) {
             return;
         }
         const auto *screen = window->screen();
-        backend->setDisplayMetrics(window->devicePixelRatio(),
-                                   screen ? screen->logicalDotsPerInchX() : 160,
-                                   screen ? screen->logicalDotsPerInchY() : 160);
+        backend->setDisplayMetrics(window->devicePixelRatio(), androidLogicalDpi(screen),
+                                   androidVerticalLogicalDpi(screen));
+    };
+    refreshDisplayMetrics = [guard = QPointer<QWindow>(window), syncDisplayMetrics] {
+        if (guard) {
+            syncDisplayMetrics();
+        }
     };
     syncDisplayMetrics();
     QObject::connect(window, &QWindow::widthChanged, window,

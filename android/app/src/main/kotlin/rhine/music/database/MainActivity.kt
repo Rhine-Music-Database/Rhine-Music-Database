@@ -2,6 +2,7 @@ package rhine.music.database
 
 import android.annotation.SuppressLint
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.os.Bundle
 import org.qtproject.qt.android.QtActivityBase
 
@@ -30,6 +31,11 @@ class MainActivity : QtActivityBase() {
         } catch (_: Throwable) {
             // The native window is not registered yet during the first resume.
         }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        RhineWindowBridge.refreshDisplayMetrics()
     }
 
     override fun onDestroy() {

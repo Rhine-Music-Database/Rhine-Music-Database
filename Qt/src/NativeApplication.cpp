@@ -291,7 +291,7 @@ static int nacFrames = 0;
 
 #endif
 QJsonObject NativeApplication::step(double time, double width, bool reuseScene, double windowWidth,
-                                    double compactUnit) {
+                                    double compactUnit, double displayScale) {
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
     const bool nacProbe = qEnvironmentVariableIntValue("RHINE_STEP_PROBE") == 1;
     QElapsedTimer nacTimer;
@@ -319,7 +319,8 @@ QJsonObject NativeApplication::step(double time, double width, bool reuseScene, 
         completeProtectedStartup();
         reuseScene = false;
     }
-    const auto frame = reuseScene ? music.frame : m_scene->sample(time, true, music.current.value("kind") == "song");
+    const auto frame =
+        reuseScene ? music.frame : m_scene->sample(time, true, music.current.value("kind") == "song");
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
     const double nacSampleMs = double(nacTimer.nsecsElapsed()) / 1e6;
 #endif
@@ -349,7 +350,7 @@ QJsonObject NativeApplication::step(double time, double width, bool reuseScene, 
         drawClock.start();
     }
 #endif
-    hud.draw(frame, width, time, windowWidth, compactUnit);
+    hud.draw(frame, width, time, windowWidth, compactUnit, displayScale);
     const double drawMs = drawClock.isValid() ? drawClock.nsecsElapsed() / 1e6 : 0;
     if (m_scene->isProfiling()) {
         m_scene->timings.hudDrawMs = drawMs;

@@ -24,8 +24,10 @@ void ResponsiveHudLayout::resize(double stageWidth, double windowWidth, double c
         m_discoverTabKey.clear();
     }
     m_compact = next;
-    m_unit = std::isfinite(compactUnit) && compactUnit > 0 ? std::clamp(compactUnit, .9, 1.3) : stageWidth / 393;
+    m_unit =
+        std::isfinite(compactUnit) && compactUnit > 0 ? std::clamp(compactUnit, .9, 4.) : stageWidth / 393;
     m_height = 1080 / m_unit;
+    m_originX = m_compact ? std::max(0., (stageWidth - 393. * m_unit) / 2.) : 0.;
     if (m_compact && std::isfinite(windowWidth) && windowWidth > 0) {
         // 设置行按设计坐标排版，热区下限按窗口逻辑像素计算。
         m_settingsTouchSize = 44. * std::max(1., 393. / windowWidth);
@@ -70,7 +72,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     prepare(scope, home);
     const bool newScope = m_scopeChanged;
     m_scopeChanged = false;
-    ResponsiveHudCanvas c(glyphs, m_unit, m_height, source["dark"].toBool());
+    ResponsiveHudCanvas c(glyphs, m_unit, m_height, source["dark"].toBool(), m_originX);
     if (lyricVisual) {
         c.setForeground(source["lyricsColors"].toObject().value("top").toObject());
     }

@@ -6,7 +6,7 @@
 // 393 pt 设计坐标；可视区域、命中区域与输入区域由同一次排版产生。
 class ResponsiveHudCanvas {
   public:
-    ResponsiveHudCanvas(Glyphs &glyphs, double unit, double height, bool dark);
+    ResponsiveHudCanvas(Glyphs &glyphs, double unit, double height, bool dark, double originX = 0.);
     static QJsonArray paperColor(bool dark);
     void setForeground(const QJsonObject &colors);
     QJsonArray commands;
@@ -71,6 +71,7 @@ class ResponsiveHudCanvas {
     QString fitText(QString value, double size, double width, const QString &weight);
     Glyphs &m_glyphs;
     const bool m_dark;
+    const double m_originX;
     double m_clipTop = 0;
     bool m_content = false;
 };

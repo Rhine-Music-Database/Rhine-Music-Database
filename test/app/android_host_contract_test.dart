@@ -152,6 +152,8 @@ void main() {
       expect(bridge, contains('Type.navigationBars()'));
       expect(bridge, contains('setStatusBarColor(Color.TRANSPARENT)'));
       expect(bridge, contains('setNavigationBarColor(Color.TRANSPARENT)'));
+      expect(bridge, contains('public static native void refreshDisplayMetrics()'));
+      expect(bridge, contains('getDisplayMetrics().density'));
       final String androidWindow = _source('Qt/src/AndroidWindow.cpp');
       expect(androidWindow, contains('RhineWindowBridge'));
       expect(androidWindow, contains('configureWindow'));
@@ -209,9 +211,15 @@ void main() {
       expect(androidWindow, contains('RHINE_RENDER_PORTRAIT'));
       expect(androidWindow, contains('RhineRender::hudDisplayScale'));
       expect(androidWindow, contains('setDisplayMetrics'));
+      expect(androidWindow, contains('RhineWindowBridge'));
+      expect(androidWindow, contains('refreshDisplayMetrics'));
+      expect(full, contains('override fun onConfigurationChanged'));
+      expect(full, contains('RhineWindowBridge.refreshDisplayMetrics()'));
       final String displayScale = _source('Qt/src/HudDisplayScale.h');
       expect(displayScale, contains('input.logicalWidth / input.logicalHeight < 1.05'));
-      expect(displayScale, contains('densityWidth / DesignWidth * result.dpiScale'));
+      expect(displayScale, contains('result.stageScale = input.logicalHeight / DesignHeight'));
+      expect(displayScale, contains('result.stageWidth = input.logicalWidth / result.stageScale'));
+      expect(displayScale, contains('fullWidthUnit * result.dpiScale'));
     });
 
     test('Android back is routed through the existing modal/back action', () {
