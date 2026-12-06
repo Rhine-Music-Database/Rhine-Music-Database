@@ -50,73 +50,93 @@ Item {
         y: region ? region.y * root.stage.stageScale : 0
         width: region ? region.width * root.stage.stageScale : 0
         height: region ? region.height * root.stage.stageScale : 0
+        acceptedButtons: Qt.LeftButton
+        preventStealing: true
+        property bool gestureActive: false
+        property bool dragged: false
+        property real originY: 0
+        property real previousY: 0
+        property real velocity: 0
+        property real lastMoveMs: 0
         property string pressedAction: ""
 
-        onPressed: function (mouse) {
-            root.stage.focusInputLayer();
-            pressedAction = "";
-            if (root.backend.stopSettingsFlick()) {
-                return;
-            }
-            const stageX = (x + mouse.x) / root.stage.stageScale;
-            const stageY = (y + mouse.y) / root.stage.stageScale;
+        function actionAt(mouseX, mouseY) {
+            const stageX = (x + mouseX) / root.stage.stageScale;
+            const stageY = (y + mouseY) / root.stage.stageScale;
             const hits = root.backend.hits;
             for (let index = hits.length - 1; index >= 0; --index) {
                 const hit = hits[index];
                 if (stageX >= hit.x && stageX <= hit.x + hit.width &&
                     stageY >= hit.y && stageY <= hit.y + hit.height) {
-                    pressedAction = hit.action;
-                    break;
+                    return hit.action;
                 }
             }
+            return "";
         }
-        onClicked: {
-            if (pressedAction !== "") {
-                root.backend.action(pressedAction);
+
+        function finishGesture(released) {
+            if (!gestureActive) {
+                return;
             }
+            const action = pressedAction;
+            const wasDragging = dragged;
+            gestureActive = false;
+            dragged = false;
             pressedAction = "";
+            if (!released) {
+                return;
+            }
+            if (!wasDragging && action !== "") {
+                root.backend.action(action);
+            } else if (wasDragging && Date.now() - lastMoveMs <= 90) {
+                root.backend.flickSettings(velocity);
+            }
         }
-        onCanceled: pressedAction = ""
+
+        onPressed: function (mouse) {
+            root.stage.focusInputLayer();
+            const stoppedFlick = root.backend.stopSettingsFlick();
+            gestureActive = true;
+            dragged = false;
+            originY = mouse.y;
+            previousY = mouse.y;
+            velocity = 0;
+            lastMoveMs = Date.now();
+            pressedAction = stoppedFlick ? "" : actionAt(mouse.x, mouse.y);
+        }
+        onPositionChanged: function (mouse) {
+            if (!gestureActive || !pressed) {
+                return;
+            }
+            if (!dragged && Math.abs(mouse.y - originY) <= 6) {
+                return;
+            }
+            dragged = true;
+            pressedAction = "";
+            const delta = mouse.y - previousY;
+            previousY = mouse.y;
+            if (delta === 0) {
+                return;
+            }
+            const now = Date.now();
+            const elapsed = Math.max(8, now - lastMoveMs);
+            const distance = -delta / root.stage.stageScale;
+            const sample = distance * 1000 / elapsed;
+            velocity = sample * velocity <= 0 || elapsed > 90 ? sample : .65 * sample + .35 * velocity;
+            lastMoveMs = now;
+            root.backend.dragSettings(distance);
+        }
+        onReleased: finishGesture(true)
+        onCanceled: finishGesture(false)
+        onVisibleChanged: {
+            if (!visible) {
+                finishGesture(false);
+            }
+        }
         onWheel: function (wheel) {
             root.backend.wheelInput((x + wheel.x) / root.stage.stageScale,
                 (y + wheel.y) / root.stage.stageScale, wheel.pixelDelta.y, wheel.angleDelta.y);
             wheel.accepted = true;
-        }
-
-        DragHandler {
-            target: null
-            acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Mouse
-            xAxis.enabled: false
-            property real previousY: 0
-            property real velocity: 0
-            property real lastMoveMs: 0
-            onActiveChanged: {
-                if (active) {
-                    settingsInput.pressedAction = "";
-                    root.backend.stopSettingsFlick();
-                    previousY = 0;
-                    velocity = 0;
-                    lastMoveMs = 0;
-                }
-            }
-            onActiveTranslationChanged: {
-                if (active) {
-                    const delta = activeTranslation.y - previousY;
-                    previousY = activeTranslation.y;
-                    if (delta !== 0) {
-                        root.backend.dragSettings(-delta / root.stage.stageScale);
-                        velocity = -centroid.velocity.y / root.stage.stageScale;
-                        lastMoveMs = Date.now();
-                    }
-                }
-            }
-            onGrabChanged: function (transition, point) {
-                // 停顿后松手、系统取消或跨页面时都不续滑。
-                if (transition === PointerDevice.UngrabExclusive && settingsInput.visible &&
-                    Date.now() - lastMoveMs <= 90) {
-                    root.backend.flickSettings(velocity);
-                }
-            }
         }
     }
 

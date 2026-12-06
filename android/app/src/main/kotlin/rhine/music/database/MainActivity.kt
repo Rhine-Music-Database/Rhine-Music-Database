@@ -2,7 +2,6 @@ package rhine.music.database
 
 import android.annotation.SuppressLint
 import android.content.pm.ActivityInfo
-import android.content.res.Configuration
 import android.os.Bundle
 import org.qtproject.qt.android.QtActivityBase
 
@@ -13,24 +12,19 @@ import org.qtproject.qt.android.QtActivityBase
  * already completed its entry/selection job before this component starts.
  */
 class MainActivity : QtActivityBase() {
-    private var tabletLayout: Boolean? = null
-
     override fun onCreate(savedInstanceState: Bundle?) {
-        applyModeOrientation(resources.configuration)
+        requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_FULL_USER
         // A previous embedded run could have exported this process-wide flag.
         // FullMode must take the normal Qt application path.
         clearEmbeddedFlag()
         ModeLaunchSession.attach(this, RhineMode.FULL)
         super.onCreate(savedInstanceState)
-    }
-
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        applyModeOrientation(newConfig)
+        RhineWindowBridge.configureWindow(this)
     }
 
     override fun onResume() {
         super.onResume()
+        RhineWindowBridge.configureWindow(this)
         try {
             RhineWindowBridge.resume()
         } catch (_: Throwable) {
@@ -41,24 +35,6 @@ class MainActivity : QtActivityBase() {
     override fun onDestroy() {
         ModeLaunchSession.detach(this)
         super.onDestroy()
-    }
-
-    /**
-     * Match the iOS form-factor contract: phones stay upright, tablets use the
-     * two landscape directions. The manifest opts this Activity out of
-     * Android 16's large-screen orientation override so targetSdk 36 keeps
-     * the requested form factor. Qt's responsive HUD still covers resize
-     * transitions between the two categories.
-     */
-    private fun applyModeOrientation(configuration: Configuration) {
-        val tablet = configuration.smallestScreenWidthDp >= 600
-        if (tabletLayout == tablet) return
-        tabletLayout = tablet
-        requestedOrientation = if (tablet) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-        }
     }
 
     @SuppressLint("NewApi")

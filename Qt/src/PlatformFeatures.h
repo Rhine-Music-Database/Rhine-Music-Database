@@ -4,6 +4,11 @@
 
 // 平台特性宏
 namespace PlatformFeatures {
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+inline constexpr bool TouchInterface = true;
+#else
+inline constexpr bool TouchInterface = false;
+#endif
 #ifdef Q_OS_IOS
 bool isIPad();
 inline bool desktopHudAvailable() {

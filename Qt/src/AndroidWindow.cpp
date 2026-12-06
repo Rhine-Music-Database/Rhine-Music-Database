@@ -14,12 +14,6 @@
 #include <functional>
 
 namespace {
-// WindowManager.LayoutParams.FLAG_FULLSCREEN | FLAG_KEEP_SCREEN_ON。
-constexpr jint kWindowFlags = 0x00000400 | 0x00000080;
-// View 的 systemUiVisibility：沉浸式粘滞 + 隐藏状态栏/导航栏 + 两种布局扩展。
-// API 30 起官方推荐 WindowInsetsController，但旧标志在兼容模式下仍然生效，
-// 且不需要按 SDK 版本分叉。
-constexpr jint kImmersiveSticky = 0x00000002 | 0x00000004 | 0x00000100 | 0x00000200 | 0x00000400 | 0x00001000;
 std::function<void()> resumeWindow;
 
 void updateAndroidRenderOrientation(QWindow *window) {
@@ -29,32 +23,15 @@ void updateAndroidRenderOrientation(QWindow *window) {
     qputenv("RHINE_RENDER_PORTRAIT", portrait ? "1" : "0");
 }
 
-/** 把全屏与沉浸式请求落到 Activity 上；任何一步失败都只降级、不中断启动。 */
+/** 恢复可见的系统栏；窗口形态的 SDK 分支由 Java 桥统一处理。 */
 void applyWindowShape() {
-    // View/Window 的标志只能由 Android UI 线程改：Qt 主线程直接调 JNI 会抛
-    // CalledFromWrongThreadException（logcat 实测：Window.setFlags 与
-    // View.setSystemUiVisibility 都在 checkThread 处拒绝）。runOnAndroidMainThread 把
-    // 整段投递到 UI 线程，异步即可——失败也只是丢一次沉浸式设置。
-    QNativeInterface::QAndroidApplication::runOnAndroidMainThread([]() -> QVariant {
-        // context() 返回 QtJniTypes::Context（QJniObject 的派生类型）。显式构造成
-        // QJniObject，不依赖那个类型在各 Qt 版本里的具体形态。
-        const QJniObject activity(QNativeInterface::QAndroidApplication::context());
-        if (!activity.isValid()) {
-            qWarning("Android: 取不到 Activity，全屏与沉浸式设置未下发");
-            return {};
-        }
-        const QJniObject window = activity.callObjectMethod("getWindow", "()Landroid/view/Window;");
-        if (!window.isValid()) {
-            qWarning("Android: 取不到 Window，全屏标志未下发");
-            return {};
-        }
-        window.callMethod<void>("addFlags", "(I)V", kWindowFlags);
-        const QJniObject decor = window.callObjectMethod("getDecorView", "()Landroid/view/View;");
-        if (decor.isValid()) {
-            decor.callMethod<void>("setSystemUiVisibility", "(I)V", kImmersiveSticky);
-        }
-        return {};
-    });
+    const QJniObject activity(QNativeInterface::QAndroidApplication::context());
+    if (!activity.isValid()) {
+        qWarning("Android: 取不到 Activity，系统栏设置未下发");
+        return;
+    }
+    QJniObject::callStaticMethod<void>("rhine/music/database/RhineWindowBridge",
+                                       "configureWindow", "(Landroid/app/Activity;)V", activity);
 }
 
 /**
@@ -118,8 +95,8 @@ void configureAndroidWindow(QWindow *window, Engine *backend) {
         if (!guard || !engine) {
             return;
         }
+        guard->show();
         applyWindowShape();
-        guard->showFullScreen();
         if (auto *quick = qobject_cast<QQuickWindow *>(guard.data())) {
             quick->setVisible(true);
         }
@@ -133,15 +110,15 @@ void configureAndroidWindow(QWindow *window, Engine *backend) {
     // 应用一启动就拉起前台服务（待机通知）：保活窗口覆盖整个生命周期，
     // 而不是等第一次播放才受保护——厂商管控在启动后几秒内就可能冻结后台进程。
     AndroidMediaSession::ensureStarted();
-    // 首帧之前下发，避免启动阶段先出现带系统栏的中间帧。
+    window->show();
+    // 首帧之前恢复系统栏，Qt 重建表面后也可能再次请求全屏。
     applyWindowShape();
-    window->showFullScreen();
-    // 从后台回到前台时系统可能归还系统栏或改变窗口形态，这里重新下发一次。
+    // 从后台回到前台时系统可能改变窗口形态，这里重新下发一次。
     QObject::connect(qGuiApp, &QGuiApplication::applicationStateChanged, window,
                      [window](Qt::ApplicationState state) {
                          if (state == Qt::ApplicationActive) {
+                             window->show();
                              applyWindowShape();
-                             window->showFullScreen();
                          }
                      });
     QObject::connect(qGuiApp, &QGuiApplication::applicationStateChanged, backend,

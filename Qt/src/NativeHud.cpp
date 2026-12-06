@@ -1591,7 +1591,7 @@ void NativeHud::archive(double width) {
         archiveChrome(-42, 64, [&] {
             if (m_showArchiveTutorial && desktop && music.desktopArchiveViewing() && item["kind"] == "song" &&
                 !trackListMode && modal.isEmpty()) {
-                if (PlatformFeatures::isIPad()) {
+                if (PlatformFeatures::TouchInterface) {
                     archiveTouchGuide();
                 } else {
                     archiveShortcutGuide(canReturnToPlaying);
@@ -1809,7 +1809,10 @@ void NativeHud::archiveTabButton(double width) {
     if (m_music->desktopArchiveEnabled()) {
         const QString title = "孤星模式";
         const auto keyX = x + m_glyphs->width(title, 18, "demibold") + 14.;
-        const auto keyWidth = std::max(38., m_glyphs->width("Tab", 15, "demibold") + 14.);
+        const auto keyLabel = PlatformFeatures::TouchInterface
+                                  ? (trackListMode ? QStringLiteral("隐藏列表") : QStringLiteral("显示列表"))
+                                  : QStringLiteral("Tab");
+        const auto keyWidth = std::max(38., m_glyphs->width(keyLabel, 15, "demibold") + 14.);
         const auto foreground = ink();
         text(title, x, 866, 18, "demibold");
         if (trackListMode) {
@@ -1822,8 +1825,10 @@ void NativeHud::archiveTabButton(double width) {
         const auto keyInk = trackListMode
                                 ? (dark ? QJsonArray{0.08, 0.10, 0.11, 1} : QJsonArray{0.97, 0.96, 0.93, 1})
                                 : foreground;
-        text("Tab", keyX + (keyWidth - m_glyphs->width("Tab", 15, "demibold")) / 2, 866, 15, "demibold", 0,
-             keyInk);
+        text(keyLabel, keyX + (keyWidth - m_glyphs->width(keyLabel, 15, "demibold")) / 2, 866, 15,
+             "demibold", 0, keyInk);
+        hit(x - 8, 852, keyX + keyWidth - x + 16, 50, "archive:tab-mode",
+            trackListMode ? "关闭孤星模式" : "打开孤星模式");
         return;
     }
     hit(x - 8, 854, 186, 48, "archive:tab-mode", "Tab Mode，按 Tab 切换");

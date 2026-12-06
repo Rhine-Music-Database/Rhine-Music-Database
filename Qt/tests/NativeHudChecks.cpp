@@ -3725,9 +3725,19 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
             return command.at(0) == "text" && command.at(1) == name;
         });
     };
-    if (!hasText("孤星模式") || !hasText("Tab") || hasAction(hud.hits, "archive:tab-mode") ||
+    if (!hasText("孤星模式") || !hasText("Tab") || !hasAction(hud.hits, "archive:tab-mode") ||
         hasAction(hud.hits, "column-next")) {
-        qCritical() << "Archive keycap must use Tab without a clickable button or legacy controls";
+        qCritical() << "Archive tab mode must expose a clickable control";
+        return false;
+    }
+    hud.action("archive:tab-mode");
+    if (!hud.trackListMode) {
+        qCritical() << "Archive tab-mode control did not toggle the track list";
+        return false;
+    }
+    hud.action("archive:tab-mode");
+    if (hud.trackListMode) {
+        qCritical() << "Archive tab-mode control did not restore the rack view";
         return false;
     }
     const int started = playRequests;

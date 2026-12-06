@@ -135,10 +135,28 @@ void main() {
       expect(full, contains('ModeLaunchSession.attach(this, RhineMode.FULL)'));
     });
 
-    test('FullMode follows the iOS phone/tablet orientation contract', () {
-      expect(full, contains('smallestScreenWidthDp >= 600'));
-      expect(full, contains('SCREEN_ORIENTATION_PORTRAIT'));
-      expect(full, contains('SCREEN_ORIENTATION_SENSOR_LANDSCAPE'));
+    test('FullMode follows the system rotation preference on every device', () {
+      expect(full, contains('SCREEN_ORIENTATION_FULL_USER'));
+      expect(full, isNot(contains('SCREEN_ORIENTATION_PORTRAIT')));
+      expect(full, isNot(contains('SCREEN_ORIENTATION_SENSOR_LANDSCAPE')));
+    });
+
+    test('FullMode keeps Android system bars available', () {
+      final String bridge = _source(
+        'android/app/src/main/java/rhine/music/database/RhineWindowBridge.java',
+      );
+      expect(bridge, contains('configureWindow(Activity activity)'));
+      expect(bridge, contains('FLAG_FULLSCREEN'));
+      expect(bridge, contains('setDecorFitsSystemWindows(false)'));
+      expect(bridge, contains('Type.statusBars()'));
+      expect(bridge, contains('Type.navigationBars()'));
+      expect(bridge, contains('setStatusBarColor(Color.TRANSPARENT)'));
+      expect(bridge, contains('setNavigationBarColor(Color.TRANSPARENT)'));
+      final String androidWindow = _source('Qt/src/AndroidWindow.cpp');
+      expect(androidWindow, contains('RhineWindowBridge'));
+      expect(androidWindow, contains('configureWindow'));
+      expect(androidWindow, isNot(contains('kImmersiveSticky')));
+      expect(androidWindow, isNot(contains('showFullScreen()')));
     });
 
     test('FullMode changes the same persisted mode used by Flutter', () {
@@ -270,6 +288,15 @@ void main() {
       expect(main, contains('Scene3D {'));
       expect(main, contains('Overlay {'));
       expect(main, contains('rhine.resize(width, height)'));
+    });
+
+    test('settings gestures distinguish taps from scrolling', () {
+      final String touchInput = _source('Qt/qml/TouchInput.qml');
+      expect(touchInput, contains('id: settingsInput'));
+      expect(touchInput, contains('property bool dragged: false'));
+      expect(touchInput, contains('Math.abs(mouse.y - originY) <= 6'));
+      expect(touchInput, contains('if (!wasDragging && action !== "")'));
+      expect(touchInput, contains('root.backend.flickSettings(velocity)'));
     });
   });
 }
