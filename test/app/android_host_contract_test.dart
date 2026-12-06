@@ -223,6 +223,7 @@ void main() {
         contains('flutter.panel/plugin-cookies-'),
       );
       expect(platformAndroid, contains('mirrorCredentialToFlutter'));
+      expect(platformAndroid, contains('flutterPreferenceExists'));
       expect(platformAndroid, contains('platformDeleteCredential'));
     });
 

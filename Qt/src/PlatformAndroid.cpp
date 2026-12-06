@@ -49,6 +49,16 @@ QString flutterPreference(const QString &key) {
         .toString();
 }
 
+bool flutterPreferenceExists(const QString &key) {
+    const QJniObject prefs = flutterPreferences();
+    if (!prefs.isValid()) {
+        return false;
+    }
+    const QJniObject name = QJniObject::fromString(key);
+    return prefs.callMethod<jboolean>(
+        "contains", "(Ljava/lang/String;)Z", name.object<jstring>());
+}
+
 bool writeFlutterPreference(const QString &key, const QString &value) {
     const QJniObject prefs = flutterPreferences();
     if (!prefs.isValid()) {
@@ -80,8 +90,17 @@ QJsonObject mergeFlutterCredentials(QJsonObject stored) {
     auto settings = AppStorage::settings();
     bool settingsChanged = false;
     for (const auto &provider : ProviderRegistry::instance().ids()) {
+        const auto cookieKey =
+            QStringLiteral("flutter.panel/plugin-cookies-") + provider;
+        if (!flutterPreferenceExists(cookieKey)) {
+            continue;
+        }
         const auto cookies = flutterCookies(provider);
         if (cookies.isEmpty()) {
+            providers.remove(provider);
+            settings.remove(QStringLiteral("panel/account-id-") + provider);
+            settings.remove(QStringLiteral("panel/welcome-name-") + provider);
+            settingsChanged = true;
             continue;
         }
         auto entry = providers.value(provider).toObject();
