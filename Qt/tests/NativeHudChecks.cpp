@@ -4891,19 +4891,129 @@ bool checkArchiveAdjacentLaneSelection(const QString &root, const QJsonObject &c
     if (music.archiveSourceLane() != 1 || music.archiveColumnPosition() != 0) {
         return failed("the first lane is not the active source column");
     }
-    if (!music.archiveSelectLane(2) || music.archiveSourceLane() != 2 ||
-        music.archiveColumnPosition() != 1) {
-        return failed("the adjacent lane did not become the active column");
+    // 点击相邻列 = 按列序号切列（NativeScene::archivePick 的 x 就是列序号）。
+    if (!music.archiveSelectColumnAtPosition(1) || music.archiveColumnPosition() != 1) {
+        return failed("the adjacent column did not become the active column");
     }
     if (!music.archiveSelectTrack(0, false) || music.current["id"] != "3") {
-        return failed("the track index resolved against the previous lane's list");
+        return failed("the track index resolved against the previous column's list");
     }
-    if (music.archiveSelectLane(2)) {
-        return failed("selecting the active lane reported a column change");
+    if (music.archiveSelectColumnAtPosition(1)) {
+        return failed("selecting the active column reported a column change");
     }
-    if (!music.archiveSelectLane(1) || music.archiveSourceLane() != 1 ||
+    if (!music.archiveSelectColumnAtPosition(0) || music.archiveColumnPosition() != 0 ||
         !music.archiveSelectTrack(0, false) || music.current["id"] != "1") {
-        return failed("returning to the first lane lost its own track order");
+        return failed("returning to the first column lost its own track order");
+    }
+    return true;
+}
+
+bool checkArchivePlaylistCreateAndDelete(const QString &root, const QJsonObject &content) {
+    Host host(root, true);
+    MusicLibrary music(&host, content);
+    music.provider = music.api.provider = "netease";
+    music.uid = "playlist-catalog";
+    music.hasMore.fill(false);
+    music.frame["mode"] = "archive";
+    const auto track = [&](int id) {
+        auto value = song(id);
+        value["provider"] = music.provider;
+        return value;
+    };
+    const auto playlist = [&](const QString &id, const QString &title) {
+        return MusicData::item("playlist", id, title, {}, music.provider);
+    };
+    music.lists[1] = {track(1)};
+    music.lists[2] = {playlist("302", "歌单A"), playlist("303", "歌单B")};
+    music.setDesktopArchiveEnabled(true);
+    const auto failed = [](const char *what) {
+        qCritical() << "Archive playlist catalog change rejected:" << what;
+        return false;
+    };
+    if (!music.desktopArchiveViewing() || music.archiveColumnPosition() != 0) {
+        return failed("the archive did not open on the source column");
+    }
+    if (!music.archiveSelectColumnAtPosition(2) || music.archiveColumnPosition() != 2) {
+        return failed("the second playlist column could not be selected");
+    }
+    // 登录后用户新建歌单：目录多一项，已选中的列不能漂到别的歌单上。
+    music.lists[2] = {playlist("302", "歌单A"), playlist("303", "歌单B"), playlist("304", "歌单C")};
+    music.refreshDesktopArchive();
+    if (music.archiveColumnPosition() != 2 || music.archiveSelectColumnAtPosition(2)) {
+        return failed("creating a playlist moved the selected column");
+    }
+    // 新建的那一列必须真的出现（第四列可选中），否则上面的"位置没变"是空断言。
+    if (!music.archiveSelectColumnAtPosition(3) || music.archiveColumnPosition() != 3 ||
+        !music.archiveSelectColumnAtPosition(2) || music.archiveColumnPosition() != 2) {
+        return failed("the new playlist column did not appear in the archive");
+    }
+    // 用户删掉正在看的歌单：那一列要消失，选中列回落到仍然存在的列。
+    music.lists[2] = {playlist("302", "歌单A"), playlist("304", "歌单C")};
+    music.refreshDesktopArchive();
+    const int position = music.archiveColumnPosition();
+    if (position < 0 || position > 2 || music.archiveSelectColumnAtPosition(position)) {
+        return failed("deleting the viewed playlist left a dangling column");
+    }
+    if (music.archiveSelectColumnAtPosition(3)) {
+        return failed("the deleted playlist column is still reachable");
+    }
+    const int other = position == 1 ? 2 : 1;
+    if (!music.archiveSelectColumnAtPosition(other) || music.archiveColumnPosition() != other) {
+        return failed("the remaining playlist columns are no longer selectable");
+    }
+    return true;
+}
+
+bool checkArchivePlaylistCatalogExpiredSession(const QString &root, const QJsonObject &content) {
+    Host host(root, true);
+    MusicLibrary music(&host, content);
+    music.provider = music.api.provider = "netease";
+    music.uid = "playlist-expired";
+    music.hasMore.fill(false);
+    music.frame["mode"] = "archive";
+    auto track = song(1);
+    track["provider"] = music.provider;
+    const auto playlist = MusicData::item("playlist", "401", "过期歌单", {}, music.provider);
+    music.lists[1] = {track};
+    music.lists[2] = {playlist};
+    int requests = 0;
+    // 登录过期：歌单详情一律回未登录。
+    host.fixture = [&](const QString &route, const QJsonObject &) -> QJsonObject {
+        if (route.endsWith("/netease/detail")) {
+            ++requests;
+            return {{"body", QJsonObject{{"code", 301}, {"message", "需要登录"}}}};
+        }
+        return {};
+    };
+    music.setDesktopArchiveEnabled(true);
+    const auto failed = [](const char *what) {
+        qCritical() << "Archive playlist expired session rejected:" << what;
+        return false;
+    };
+    if (!music.openArchiveCollection(playlist, false)) {
+        return failed("the playlist column could not be opened");
+    }
+    QElapsedTimer timer;
+    timer.start();
+    while (music.archivePlaylistState() == MusicLibrary::ArchivePlaylistState::Loading &&
+           timer.elapsed() < 3000) {
+        QCoreApplication::processEvents();
+        QThread::msleep(1);
+    }
+    if (music.archivePlaylistState() == MusicLibrary::ArchivePlaylistState::Loading) {
+        return failed("an expired session left the playlist loading forever");
+    }
+    // 登录过期期间用户删掉这个歌单，目录刷新后第二列必须消失，且不能卡在加载态。
+    if (music.archiveColumnPosition() != 1) {
+        return failed("the playlist column was not active before deletion");
+    }
+    music.lists[2] = {};
+    music.refreshDesktopArchive();
+    if (music.archivePlaylistState() == MusicLibrary::ArchivePlaylistState::Loading) {
+        return failed("deleting the playlist kept the expired column loading");
+    }
+    if (music.archiveColumnPosition() != 0) {
+        return failed("the deleted playlist column survived the catalog refresh");
     }
     return true;
 }
@@ -6786,6 +6896,10 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("archive details and descending pagination", checkArchiveDetailsAndSortedPagination(root, content));
     ok &= record("archive playlist cache and refresh", checkArchivePlaylistCache(root, content));
     ok &= record("archive adjacent lane selection", checkArchiveAdjacentLaneSelection(root, content));
+    ok &= record("archive playlist catalog create and delete",
+                 checkArchivePlaylistCreateAndDelete(root, content));
+    ok &= record("archive playlist expired session create and delete",
+                 checkArchivePlaylistCatalogExpiredSession(root, content));
     ok &= record("desktop archive columns", checkDesktopArchiveColumns(root, glyphs, content));
     ok &= record("album track selection", checkAlbumTrackSelection(root, glyphs, content));
     ok &= record("desktop archive startup and empty wave", checkDesktopArchiveStartup(root, host, glyphs, content));

@@ -1910,12 +1910,23 @@ void Engine::advanceArchiveInput(qint64 now) {
         return;
     }
     const auto &music = app->music;
-    if ((m_archivePress && (m_archivePress->position != music.archiveColumnPosition() ||
-                            m_archivePress->track != music.archiveTrackIndex())) ||
-        (m_archiveWheelEnd >= 0 && (m_archiveWheelColumn != music.archiveColumnPosition() ||
-                                    m_archiveWheelTrack != music.archiveTrackIndex()))) {
+    if (m_archivePress && m_archivePress->position != music.archiveColumnPosition()) {
         releaseArchiveGesture();
         return;
+    }
+    if (m_archiveWheelEnd >= 0 && (m_archiveWheelColumn != music.archiveColumnPosition() ||
+                                   m_archiveWheelTrack != music.archiveTrackIndex())) {
+        releaseArchiveGesture();
+        return;
+    }
+    // 曲目索引会随播放推进、列表刷新或后台同步变化；按键位置没变，把基准跟着平移即可。
+    // 直接丢弃整个手势会让一次正常的点击变成没反应。
+    if (m_archivePress) {
+        const int track = music.archiveTrackIndex();
+        if (m_archivePress->track != track) {
+            m_archivePress->target += track - m_archivePress->track;
+            m_archivePress->track = track;
+        }
     }
     if (!compactLayout() && m_archivePress && !m_archivePress->moving && now - m_archivePress->started >= ArchiveHoldMs) {
         cancelArchiveSwipePlayback();
@@ -2052,8 +2063,9 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
             return true;
         }
         auto &music = app->music;
-        if (done.moving) {
-            if (done.target != done.track && !music.libraryItems().isEmpty()) {
+        // 拖动过但松手时又回到原来那一张，等于没拖动：按点击处理，否则这一下被吞掉。
+        if (done.moving && done.target != done.track) {
+            if (!music.libraryItems().isEmpty()) {
                 const int count = int(music.libraryItems().size());
                 if (!music.archiveTrackHasMore() || done.target < count) {
                     scene.setArchiveCommitOffset(0, done.target - done.track);
@@ -2071,12 +2083,11 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
         } else if (!archiveInputHit(point)) {
             if (const auto picked = scene.archivePick(point.x(), point.y())) {
                 cancelArchiveSwipePlayback();
-                // #102：点到相邻列的唱片，必须先把所属列表切过去，再在该列表里按下标播。
-                // 旧实现只判 picked->x() == done.position（显示槽位比列序号），相邻列要么
-                // 被静静丢掉，要么把 y 当成当前列表的下标，播成本列同一序号的歌。
-                const int lane = picked->x();
-                if (lane != music.archiveSourceLane()) {
-                    music.archiveSelectLane(lane);
+                // #102：点到别的列的唱片，必须先把那一列切过去，再在该列里按下标播。
+                // 按列序号（picked->x()）而不是来源车道号：同一车道可能排出多个歌单列。
+                const int column = picked->x();
+                if (music.archiveColumnPosition() != column) {
+                    music.archiveSelectColumnAtPosition(column);
                 }
                 app->hud.clickArchiveDisc(picked->y());
             }

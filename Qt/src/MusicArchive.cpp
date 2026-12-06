@@ -1138,26 +1138,6 @@ bool MusicLibrary::archiveSelectColumnAtPosition(int position) {
     return true;
 }
 
-bool MusicLibrary::archiveSelectLane(int lane) {
-    if (!desktopArchiveViewing() || lane == archiveSourceLane()) {
-        return false;
-    }
-    const auto activate = [this, lane](const QStringList &keys) {
-        for (const auto &key : keys) {
-            const auto entry = m_archiveEntries.constFind(key);
-            if (entry != m_archiveEntries.cend() && entry->sourceLane == lane) {
-                activateArchiveColumn(key);
-                return true;
-            }
-        }
-        return false;
-    };
-    if (activate(m_archiveOrder)) {
-        return true;
-    }
-    return activate(TemporaryColumns);
-}
-
 bool MusicLibrary::archiveMoveDetailTrack(int step, TrackAction action) {
     if (!m_desktopArchiveEnabled || step == 0) {
         return false;

@@ -61,6 +61,8 @@ class MusicLibrary : public QObject {
         int total = -1;
     };
     void setDesktopArchiveEnabled(bool enabled);
+    /// 歌单目录变化（登录后新建/删除歌单）后重建资料库列。
+    void refreshDesktopArchive();
     void restoreArchivePlaybackSelection();
     bool desktopArchiveEnabled() const { return m_desktopArchiveEnabled; }
     bool desktopArchiveViewing() const;
@@ -87,8 +89,6 @@ class MusicLibrary : public QObject {
     void finishPluginArchivePreload();
     bool archiveMoveColumn(int step, bool fromDetail = false, bool play = false);
     bool archiveSelectColumnAtPosition(int position);
-  /// 按**来源列号**（NativeScene::archivePick 回的 lane）切到那一列；已经是该列则返回 false。
-  bool archiveSelectLane(int lane);
     bool archiveMoveTrack(int step, bool play);
     bool archiveCommitTrackTarget(qint64 index, bool play);
     bool archivePlayPendingTrack();
@@ -386,7 +386,6 @@ class MusicLibrary : public QObject {
     bool isArchivePlaybackFolder(const std::shared_ptr<MusicDirectory> &folder) const;
     void rememberArchivePlaybackSource(const std::shared_ptr<MusicDirectory> &folder);
     void scheduleArchiveRefresh();
-    void refreshDesktopArchive();
     QString archiveItemKey(const QJsonObject &item) const;
     void playDirectoryTrack(const QJsonObject &song, const QueueSource &source, bool restart = false);
     QString archiveKeyAtPosition(int position) const;

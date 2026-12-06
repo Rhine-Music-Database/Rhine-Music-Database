@@ -796,10 +796,10 @@ std::optional<QPoint> NativeScene::archivePick(double x, double y) {
     if (track < 0) {
         return std::nullopt;
     }
-    // x 回的是**来源列号**（canonicalArchiveLane），不是显示槽位：调用方要拿它和
-    // MusicLibrary::archiveSourceLane() 比、并按它切列；显示槽位是相对镜头/远景筛选的
-    // 偏移，跟列号没有可比性（#102：拿它当行号索引当前列表，就播成了本列同一序号）。
-    return QPoint(canonicalArchiveLane(cell->lane), track);
+    // x 回的是**列序号**（0 基，和 MusicLibrary::archiveColumnPosition() 同一套编号），
+    // 不是来源车道号：一个车道里可能排出多个歌单列，车道号和列号会错位（#102 复发）。
+    // 调用方应拿它调 archiveSelectColumnAtPosition()，再按 y 在该列里选曲。
+    return QPoint(canonicalArchiveLane(cell->lane) - m_archiveFirstLane, track);
 }
 
 void NativeScene::freeze(std::optional<double> time) {
