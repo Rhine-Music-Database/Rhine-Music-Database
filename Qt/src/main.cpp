@@ -1113,10 +1113,12 @@ int main(int argc, char **argv) {
     QSize startupWindowSize(1280, 720);
     std::optional<QPoint> startupPosition;
 #ifdef Q_OS_WIN
+    bool startupMaximized = false;
     if (rememberWindowSize) {
         const auto placement = WindowsWindowSize::restore(startupWindowSize);
         startupWindowSize = placement.size;
         startupPosition = placement.position;
+        startupMaximized = placement.maximized;
     }
 #endif
     // 排障：接管与否只看这一行。之前出现过"设了 RHINE_FG_LAYER=on 才接管"的怪现象，
@@ -1189,6 +1191,9 @@ int main(int argc, char **argv) {
             taskbar.bindWindow(shell->window());
             if (rememberWindowSize) {
                 WindowsWindowSize::track(shell->window());
+                if (startupMaximized) {
+                    shell->window()->showMaximized();
+                }
             }
 #endif
 #if !defined(Q_OS_ANDROID) && \
@@ -1255,6 +1260,9 @@ int main(int argc, char **argv) {
     window->show();
     if (rememberWindowSize) {
         WindowsWindowSize::track(window);
+        if (startupMaximized) {
+            window->showMaximized();
+        }
     }
     // 无边框主窗口创建后补一次 DWM 圆角请求
     applyWindowsRoundedCorners(window);

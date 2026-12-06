@@ -1,5 +1,7 @@
 # RHINE MUSIC DATABASE
 
+[Flutter repo](https://github.com/Rhine-Music-Database/Rhine-Music-Database-Flutter)
+
 **基于莱茵生命终端的音乐面板**
 
 本项目是对《明日方舟》特别映像「莱茵生命：访问」终端界面的非官方复刻。
@@ -28,6 +30,7 @@ Flutter 入口只做模式交接；FullMode 与 LiteMode 的 UI 所有权互斥�
 ### 获取应用
 
 请从 [GitHub Releases](https://github.com/MikeQu223/Rhine-Music-Database/releases) 获取 Android arm64 APK。源码构建的默认产物为：
+请从 [GitHub Releases](https://github.com/Rhine-Music-Database/Rhine-Music-Database/releases) 下载对应平台的安装包。源码构建产物位于：
 
 ```text
 build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
@@ -157,6 +160,9 @@ Android 构建使用独立 CI job，本机与 CI 共用 `npm run build:flutter:a
    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=rhine-music-database/rhine-music-database%2Crhine-music-database/rhine-music-database-flutter&type=date&theme=dark&legend=top-left" />
    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=rhine-music-database/rhine-music-database%2Crhine-music-database/rhine-music-database-flutter&type=date&legend=top-left" />
    <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=rhine-music-database/rhine-music-database%2Crhine-music-database/rhine-music-database-flutter&type=date&legend=top-left" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=Rhine-Music-Database/Rhine-Music-Database&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=Rhine-Music-Database/Rhine-Music-Database&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=Rhine-Music-Database/Rhine-Music-Database&type=date&legend=top-left" />
  </picture>
 </a>
 

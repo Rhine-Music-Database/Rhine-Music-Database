@@ -209,7 +209,7 @@ void settingsControl(ResponsiveHudCanvas &c, const SettingsCard::RowModel &row, 
             const QRectF target{x, control.top(), touchSize, touchSize};
             const QRectF button{x + (touchSize - 28.) / 2., cy - 14., 28., 28.};
             const auto action = descriptor.binding.actionPrefix + value;
-            c.border(button, focus == action ? c.amber : c.line);
+            c.border(button, c.line);
             c.centered(sign, target.center().x(), cy, 17., "regular",
                        row.enabled && !value.isEmpty() ? c.ink : c.muted);
             if (row.enabled && !value.isEmpty()) {
@@ -218,6 +218,11 @@ void settingsControl(ResponsiveHudCanvas &c, const SettingsCard::RowModel &row, 
         };
         step(control.right() - 2 * touchSize, "−", row.decrementValue, "减小");
         step(control.right() - touchSize, "+", row.incrementValue, "增大");
+        // 数值控件只要获得焦点，就框住整块控制区；不再只高亮单个加减按钮。
+        const auto prefix = descriptor.binding.actionPrefix;
+        if (row.enabled && !prefix.isEmpty() && focus.startsWith(prefix)) {
+            c.border(control, c.amber);
+        }
         return;
     }
     const bool choice = isChoice(kind);
@@ -449,10 +454,11 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
                 }
                 const QRectF control{Right - controlWidth, y, controlWidth, touchSize};
                 const double titleWidth = control.left() - Left - 16.;
-                const auto titleLines = c.wrap(descriptor.titleZh, titleWidth, 14., "demibold");
+                const auto &rowTitle = row.title.isEmpty() ? descriptor.titleZh : row.title;
+                const auto titleLines = c.wrap(rowTitle, titleWidth, 14., "demibold");
                 const auto lineCount = std::min<qsizetype>(2, titleLines.size());
                 const double labelTop = y + (touchSize - lineCount * 17.) / 2.;
-                c.paragraph(descriptor.titleZh, Left + 6., labelTop, 14., titleWidth,
+                c.paragraph(rowTitle, Left + 6., labelTop, 14., titleWidth,
                             row.enabled ? c.ink : c.muted, "demibold", 2, 17. / 14.);
                 c.paragraph(settingNote(descriptor), Left + 6., y + touchSize, 12., Width - 12., c.muted,
                             "regular", 0, NotePitch / 12.);

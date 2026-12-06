@@ -679,6 +679,181 @@ void MusicPlayer::recoverPlayback(double position, bool paused) {
 #endif
 }
 
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+/** 当前曲目稳定起播后立即按队列顺序准备下一首，接管前保留当前曲目。 */
+void MusicPlayer::prepareAppleTransition() {
+    if (m_appleTransitionEpoch != m_host->epoch) {
+        invalidateAppleTransition();
+        m_appleTransitionEpoch = m_host->epoch;
+    }
+    if (!m_appleTransitionsEnabled || m_appleTransitionAttempted || loading || failed || current.isEmpty() ||
+        !state["playing"].toBool() || state["buffering"].toBool()) {
+        return;
+    }
+    if (previewRequested || trial || pauseAfterCurrentTrack) {
+        m_host->setAppleTransitionPreparation(AppleTransitionPreparation::Natural);
+        return;
+    }
+    const auto durationMs = state["duration"].toInteger();
+    if (durationMs <= 0) {
+        return;
+    }
+    if (mode == "one" || durationMs < 8000) {
+        m_host->setAppleTransitionPreparation(AppleTransitionPreparation::Natural);
+        return;
+    }
+    const bool local = m_api->provider == "local";
+    // 本曲边下边播尚未完成且剩余时长充足时，暂缓启动过渡下载，避免与当前流抢占带宽。
+    if (!local && m_host->isStreamingAudioCacheActive() &&
+        durationMs - state["position"].toInteger() > 25000) {
+        return;
+    }
+    m_appleTransitionAttempted = true;
+    if (m_appleNextIndex < 0) {
+        m_appleNextIndex = queue.nextIndex(mode);
+    }
+    const auto next = queue.at(m_appleNextIndex);
+    if (next.isEmpty() || next["provider"].toString(m_api->provider) != m_api->provider ||
+        PlaybackQueue::identity(next) == PlaybackQueue::identity(current)) {
+        m_host->setAppleTransitionPreparation(AppleTransitionPreparation::Natural);
+        return;
+    }
+    m_appleOutgoingKey = PlaybackQueue::identity(current);
+    m_appleIncomingKey = PlaybackQueue::identity(next);
+    if (local) {
+        const QUrl url(next["url"].toString());
+        if (url.isLocalFile() && QFileInfo(url.toLocalFile()).isReadable()) {
+            m_host->prepareAppleTransition(url, false);
+        } else {
+            m_host->setAppleTransitionPreparation(AppleTransitionPreparation::SourceUnavailable);
+        }
+        return;
+    }
+
+    auto nextProvider = next["provider"].toString();
+    if (nextProvider.isEmpty()) {
+        nextProvider = m_api->provider;
+    }
+    const auto nextId = next["id"].toString();
+    const auto requestedQuality = effectivePlaybackQuality();
+    const auto cacheStore = m_host->audioCacheStore();
+    if (cacheStore && cacheStore->isEnabled() && requestedQuality != QLatin1String("auto")) {
+        if (const auto hit = cacheStore->lookup(nextProvider, nextId, requestedQuality, alternative)) {
+            const auto fileUrl = QUrl::fromLocalFile(hit->blobPath);
+            AudioPlayer::CacheOptions nextCacheOptions;
+            nextCacheOptions.allowCache = false;
+            nextCacheOptions.meta = hit->meta;
+            nextCacheOptions.pin = cacheStore->pin(hit->cacheKey, hit->blobPath);
+            if (m_host->prepareAppleTransition(fileUrl, false, std::move(nextCacheOptions))) {
+                m_appleNextAudio = {
+                    {"url", fileUrl.toString()},      {"tier", hit->meta.quality},
+                    {"level", hit->meta.quality},     {"providerTier", hit->meta.quality},
+                    {"format", hit->meta.format},     {"br", double(hit->meta.bitrate)},
+                    {"size", double(hit->sizeBytes)}, {"__cached", true},
+                };
+            }
+            return;
+        }
+    }
+
+    const auto stillPlaying = valid(m_generation);
+    const auto revision = m_appleTransitionRevision;
+    const auto epoch = m_host->epoch;
+    m_host->setAppleTransitionPreparation(AppleTransitionPreparation::ResolvingSource);
+    m_api->call(
+        "playback", {next, requestedQuality, alternative},
+        [this, next, nextProvider, nextId, requestedQuality, cacheStore](MusicReply result) {
+            const auto audio = result.value.toObject();
+            const QUrl url(audio["url"].toString());
+            if (!result.ok() || url.isEmpty()) {
+                m_host->setAppleTransitionPreparation(AppleTransitionPreparation::SourceUnavailable);
+                return;
+            }
+            if (isTrialPlayback(audio)) {
+                // 下一首若返回试听片段，交给曲尾的自然推进流程。
+                m_host->setAppleTransitionPreparation(AppleTransitionPreparation::Natural);
+                return;
+            }
+            const auto resolvedQuality = sourceQuality(m_api->provider, audio, false);
+            const auto cacheQuality = resolvedQuality.isEmpty() ? requestedQuality : resolvedQuality;
+            if (cacheStore && cacheStore->isEnabled() && !cacheQuality.isEmpty()) {
+                if (const auto exactHit =
+                        cacheStore->lookup(nextProvider, nextId, cacheQuality, alternative)) {
+                    const auto fileUrl = QUrl::fromLocalFile(exactHit->blobPath);
+                    AudioPlayer::CacheOptions nextCacheOptions;
+                    nextCacheOptions.allowCache = false;
+                    nextCacheOptions.meta = exactHit->meta;
+                    nextCacheOptions.pin = cacheStore->pin(exactHit->cacheKey, exactHit->blobPath);
+                    if (m_host->prepareAppleTransition(fileUrl, false, std::move(nextCacheOptions))) {
+                        m_appleNextAudio = {
+                            {"url", fileUrl.toString()},           {"tier", exactHit->meta.quality},
+                            {"level", exactHit->meta.quality},     {"providerTier", exactHit->meta.quality},
+                            {"format", exactHit->meta.format},     {"br", double(exactHit->meta.bitrate)},
+                            {"size", double(exactHit->sizeBytes)}, {"__cached", true},
+                        };
+                    }
+                    return;
+                }
+            }
+            AudioPlayer::CacheOptions nextCacheOptions;
+            nextCacheOptions.allowCache = cacheStore && cacheStore->isEnabled() && !cacheQuality.isEmpty();
+            if (nextCacheOptions.allowCache) {
+                nextCacheOptions.meta.provider = nextProvider;
+                nextCacheOptions.meta.trackId = nextId;
+                nextCacheOptions.meta.title = next["title"].toString();
+                nextCacheOptions.meta.artist = next["artist"].toString();
+                nextCacheOptions.meta.album = next["album"].toString();
+                nextCacheOptions.meta.cover = next["cover"].toString();
+                nextCacheOptions.meta.durationMs = next["duration"].toInteger();
+                nextCacheOptions.meta.quality = cacheQuality;
+                nextCacheOptions.meta.format = audio["format"].toString(audio["type"].toString());
+                nextCacheOptions.meta.bitrate = audio["bitrate"].toInteger(audio["br"].toInteger());
+                nextCacheOptions.meta.alternative = alternative;
+            }
+            if (m_host->prepareAppleTransition(url, alternative, std::move(nextCacheOptions))) {
+                m_appleNextAudio = audio;
+            }
+        },
+        [this, stillPlaying, revision, epoch] {
+            return stillPlaying() && revision == m_appleTransitionRevision && epoch == m_host->epoch;
+        });
+}
+
+void MusicPlayer::invalidateAppleTransition(bool keepSelection) {
+    ++m_appleTransitionRevision;
+    if (!keepSelection) {
+        m_appleNextIndex = -1;
+    }
+    m_appleNextAudio = {};
+    m_appleOutgoingKey.clear();
+    m_appleIncomingKey.clear();
+    m_appleTransitionAttempted = false;
+    m_host->cancelAppleTransition();
+}
+
+/** 已预卷曲目接管时提交选曲、歌词和平台音质，避免重复请求或从零重新打开。 */
+void MusicPlayer::commitAppleTransition() {
+    const auto selected = m_appleNextIndex;
+    const auto next = queue.at(selected);
+    if (next.isEmpty()) {
+        return;
+    }
+    const auto generation = ++m_generation;
+    m_resumePosition.reset();
+    m_restoringSession = false;
+    m_recoveryAttempts = 0;
+    previewRequested = false;
+    trial = false;
+    coverImage.clear();
+    current = next;
+    const auto audio = m_appleNextAudio;
+    state = QJsonObject::fromVariantMap(m_host->mediaState());
+    queue.select(selected);
+    prepare(next, generation, false, true, audio);
+    lyrics.sync(state["position"].toDouble());
+}
+#endif
+
 void MusicPlayer::tick(double time, bool force) {
     if (m_host->playbackConnection()) {
         return;
@@ -711,6 +886,14 @@ void MusicPlayer::tick(double time, bool force) {
     if (!current.isEmpty() && !loading && state.contains("ended") &&
         state["ended"].toInteger() != m_endSerial) {
         m_endSerial = state["ended"].toInteger();
+        if (pauseAfterCurrentTrack) {
+            pauseAfterCurrentTrack = false;
+            ++sleepStopSerial;
+            qInfo().noquote() << "曲目结束，按定时停止播放";
+            setPaused(true);
+            emit changed();
+            return;
+        }
         qInfo().noquote() << "曲目结束，推进下一首";
         if (onEnd) {
             onEnd();
@@ -834,7 +1017,12 @@ void MusicPlayer::next(int direction, bool ended) {
     if (queue.isEmpty()) {
         return;
     }
-    const auto selected = queue.navigate(direction, mode);
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    invalidateAppleTransition();
+#endif
+    // 手动下一首沿队列前进，单曲循环只在当前曲目自然结束时重复。
+    const auto navigationMode = !ended && direction == 1 && mode == "one" ? QStringLiteral("all") : mode;
+    const auto selected = queue.navigate(direction, navigationMode);
     if (selected < 0) {
         status = QStringLiteral("队列已播放完");
         emit changed();
@@ -941,6 +1129,25 @@ void MusicPlayer::setAlternative(bool enabled) {
     emit changed();
 }
 
+void MusicPlayer::setPauseAfterCurrentTrack(bool enabled) {
+    if (remoteCommand("pauseAfterTrack", {{"enabled", enabled}})) {
+        return;
+    }
+    if (pauseAfterCurrentTrack == enabled) {
+        return;
+    }
+    pauseAfterCurrentTrack = enabled;
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    if (enabled) {
+        invalidateAppleTransition();
+        m_host->setAppleTransitionPreparation(AppleTransitionPreparation::Natural);
+    } else {
+        m_appleTransitionAttempted = false;
+    }
+#endif
+    emit changed();
+}
+
 void MusicPlayer::clearHistory() {
     if (remoteCommand("clearHistory")) {
         return;
@@ -990,6 +1197,7 @@ bool MusicPlayer::isPreparingPlayback() const {
 QJsonObject MusicPlayer::playbackSnapshot() const {
     return {{"current", current},
             {"queue", queue.toJson()},
+            {"collectionKey", queue.collectionKey()},
             {"history", history},
             {"index", queue.index()},
             {"mode", mode},
@@ -1004,6 +1212,8 @@ QJsonObject MusicPlayer::playbackSnapshot() const {
             {"quality", quality},
             {"actualQuality", actualQuality},
             {"alternative", alternative},
+            {"pauseAfterCurrentTrack", pauseAfterCurrentTrack},
+            {"sleepStopSerial", sleepStopSerial},
             {"lyrics", lyrics.playbackSnapshot()}};
 }
 
@@ -1020,7 +1230,8 @@ void MusicPlayer::applyPlaybackSnapshot() {
 #endif
     const auto snapshot = connection->snapshot();
     current = snapshot["current"].toObject();
-    queue.syncSnapshot(snapshot["queue"].toArray(), snapshot["index"].toInt(-1));
+    queue.syncSnapshot(snapshot["queue"].toArray(), snapshot["index"].toInt(-1),
+                       snapshot["collectionKey"].toString());
     history = snapshot["history"].toArray();
     mode = snapshot["mode"].toString("all");
     state = snapshot["state"].toObject();
@@ -1033,6 +1244,8 @@ void MusicPlayer::applyPlaybackSnapshot() {
     quality = snapshot["quality"].toString();
     actualQuality = snapshot["actualQuality"].toString();
     alternative = snapshot["alternative"].toBool();
+    pauseAfterCurrentTrack = snapshot["pauseAfterCurrentTrack"].toBool();
+    sleepStopSerial = snapshot["sleepStopSerial"].toInteger();
     lyrics.applyPlaybackSnapshot(snapshot["lyrics"].toObject());
     const auto cover = current["cover"].toString();
     if (m_remoteCover != cover) {
@@ -1071,8 +1284,9 @@ QJsonObject MusicPlayer::sessionState() const {
     const bool requested = m_resumePosition
                                ? !m_resumePaused
                                : loading || live.value("requested", state["playing"].toVariant()).toBool();
-    return {{"current", current},   {"queue", queue.toJson()}, {"index", queue.index()},     {"mode", mode},
-            {"position", position}, {"requested", requested},  {"preview", previewRequested}};
+    return {{"current", current},   {"queue", queue.toJson()}, {"index", queue.index()}, {"mode", mode},
+            {"position", position}, {"requested", requested},  {"preview", previewRequested},
+            {"collectionKey", queue.collectionKey()}};
 }
 
 void MusicPlayer::restoreSessionState(const QJsonObject &saved) {
@@ -1085,8 +1299,9 @@ void MusicPlayer::restoreSessionState(const QJsonObject &saved) {
     queue.setShuffle(mode == "shuffle", false);
     const auto track = saved["current"].toObject();
     const auto savedQueue = saved["queue"].toArray();
+    const auto collectionKey = saved["collectionKey"].toString();
     if (track.isEmpty()) {
-        queue.restore(savedQueue, saved["index"].toInt(-1), !m_host->playbackConnection());
+        queue.restore(savedQueue, saved["index"].toInt(-1), !m_host->playbackConnection(), collectionKey);
         emit changed();
         return;
     }
@@ -1094,6 +1309,6 @@ void MusicPlayer::restoreSessionState(const QJsonObject &saved) {
         return;
     }
     // 先恢复队列再按身份选曲，损坏的旧索引不能使下一首跳到无关位置。
-    queue.restore(savedQueue, saved["index"].toInt(-1), !m_host->playbackConnection());
+    queue.restore(savedQueue, saved["index"].toInt(-1), !m_host->playbackConnection(), collectionKey);
     play(track, std::nullopt, std::nullopt, saved["preview"].toBool(), saved);
 }

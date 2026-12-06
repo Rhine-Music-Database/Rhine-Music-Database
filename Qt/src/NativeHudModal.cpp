@@ -4,12 +4,14 @@
 #include "NativeHud.h"
 #include "PlatformFeatures.h"
 #include "ProviderRegistry.h"
+#include "ResponsiveHudCanvas.h"
 #include <algorithm>
 
 namespace {
 QString modalTitle(const QString &modal, const MusicLibrary &music) {
     static const QHash<QString, QString> titles{{"settings", "SYSTEM SETTINGS"},
                                                 {"desktop-lyrics", "DESKTOP LYRICS"},
+                                                {"menu-bar-lyrics", "MENU BAR LYRICS"},
                                                 {"quality", "AUDIO QUALITY"},
                                                 {"disc-rotation-warning", "DISC ROTATION"},
                                                 {"saved", "MY MUSIC"},
@@ -33,6 +35,7 @@ QString modalTitle(const QString &modal, const MusicLibrary &music) {
 QString modalSubtitle(const QString &modal, const MusicLibrary &music) {
     static const QHash<QString, QString> subtitles{{"settings", "终端偏好设置"},
                                                    {"desktop-lyrics", "桌面歌词 / 样式与同步"},
+                                                   {"menu-bar-lyrics", "菜单栏歌词 / 显示与布局"},
                                                    {"quality", "声音档案 / 播放音质"},
                                                    {"disc-rotation-warning", "开启前请确认资源与功耗风险"},
                                                    {"player", "播放队列 / QUEUE"},
@@ -67,7 +70,9 @@ void NativeHud::modalDraw(double width) {
         paintModal(width, false);
         return;
     }
-    const bool floatingMenu = modal == "lyrics-offset" || modal == "detail-sort" || modal == "lyrics-source";
+    const bool floatingMenu =
+        modal == "lyrics-offset" || modal == "detail-sort" || modal == "lyrics-source" ||
+        modal == "sleep-timer";
     const bool frosted = m_glassBackend == GlassBackend::Frosted;
     if (!floatingMenu || frosted) {
         // 磨砂底板与遮罩和前景共用原有入场曲线。
@@ -108,6 +113,132 @@ void NativeHud::paintModal(double width, bool glass) {
     if (desktopSettingsOpen()) {
         hits = {};
         desktopSettingsPanel(glass);
+        if (shortcutSettingsVisible()) {
+            paintShortcutSettings(width);
+        }
+        restore();
+        return;
+    }
+    if (modal == "sleep-timer") {
+        const auto bounds = modalBounds(width);
+        const auto x = bounds.x() + 18;
+        const auto y = bounds.y();
+        const auto innerWidth = bounds.width() - 36;
+        translate(0, motion.offset);
+        hits = {};
+        m_modalControls = true;
+        // 菜单之外的点击收起弹窗。
+        hit(0, -motion.offset, width, 1080, "close-modal", "关闭定时停止菜单");
+        if (!glass) {
+            fill(bounds.x(), y, bounds.width(), bounds.height(),
+                 dark ? QJsonArray{0.15, 0.15, 0.15, 1, "calibratedWhite"}
+                      : QJsonArray{0.929, 0.922, 0.894, 1});
+            auto border = ink();
+            border[3] = dark ? 0.24 : 0.18;
+            fill(bounds.x(), y, bounds.width(), 1, border);
+            fill(bounds.x(), y + bounds.height() - 1, bounds.width(), 1, border);
+            fill(bounds.x(), y, 1, bounds.height(), border);
+            fill(bounds.x() + bounds.width() - 1, y, 1, bounds.height(), border);
+        }
+        // 拦截弹窗内部空白区域点击，防止穿透到外部关闭热区。
+        hit(bounds.x(), y, bounds.width(), bounds.height(), "noop", "");
+        auto muted = ink();
+        muted[3] = dark ? 0.65 : 0.58;
+        const QJsonArray amber{0.863, 0.651, 0.227, 1};
+        text("定时停止播放", x, y + 18, 17, "demibold");
+        QString summary;
+        if (m_sleepTimer.mode() == SleepTimerController::Mode::Countdown) {
+            summary = QStringLiteral("剩余 %1 后停止播放").arg(m_sleepTimer.badgeText());
+        } else if (m_sleepTimer.mode() == SleepTimerController::Mode::AfterTrack) {
+            summary = QStringLiteral("当前歌曲播完后停止播放");
+        } else if (!m_sleepTimer.statusMessage().isEmpty()) {
+            summary = m_sleepTimer.statusMessage();
+        } else {
+            summary = QStringLiteral("未开启定时停止");
+        }
+        text(fit(summary, 13, m_sleepTimer.active() ? innerWidth - 94 : innerWidth), x, y + 56, 13,
+             m_sleepTimer.active() ? "demibold" : "regular", 0, m_sleepTimer.active() ? amber : muted);
+        if (m_sleepTimer.active()) {
+            button("取消定时", x + innerWidth - 86, y + 46, 86, 32, "player:sleep-cancel", 12);
+        }
+        // 预设档位（先选中，点确定后再开始计时）
+        const int displayMinutes = m_sleepCustomInput.isEmpty()
+                                       ? m_sleepCustomMinutes
+                                       : std::clamp(m_sleepCustomInput.toInt(),
+                                                    SleepTimerController::MinMinutes,
+                                                    SleepTimerController::MaxMinutes);
+        static constexpr int presets[4] = {15, 30, 45, 60};
+        const double presetGap = 8.;
+        const double presetW = (innerWidth - presetGap * 3) / 4.;
+        for (int i = 0; i < 4; ++i) {
+            const bool selected = displayMinutes == presets[i];
+            const double px = x + i * (presetW + presetGap);
+            const auto label = QString::number(presets[i]) + QStringLiteral("分");
+            button(label, px, y + 90, presetW, 38,
+                   "player:sleep-preset:" + QString::number(presets[i]), 13);
+            if (selected) {
+                fill(px, y + 125.5, presetW, 2.5, amber);
+            }
+        }
+        // 自定义分钟数（按钮步进 + 键盘直接数字输入）
+        text("自定义时长（可直接键入数字，点击确定开始）", x, y + 142, 12, "regular", 0, muted);
+        const double stepY = y + 168;
+        button("−5", x, stepY, 46, 38, "player:sleep-custom:-5", 13);
+        button("−1", x + 52, stepY, 42, 38, "player:sleep-custom:-1", 13);
+        const double valueX = x + 100;
+        const double valueW = innerWidth - 200;
+        auto boxFill = ink();
+        boxFill[3] = dark ? 0.1 : 0.06;
+        fill(valueX, stepY, valueW, 38, boxFill);
+        text(QString::number(displayMinutes) + QStringLiteral(" 分钟"), valueX + 12, stepY + 11, 13,
+             "demibold");
+        button("+1", valueX + valueW + 6, stepY, 42, 38, "player:sleep-custom:+1", 13);
+        button("+5", valueX + valueW + 54, stepY, 46, 38, "player:sleep-custom:+5", 13);
+        // 原生折角 Checkbox（与拖动选择歌单界面 cornerChoice 样式一致，不使用文字/系统 Checkbox）
+        const double checkY = y + 220;
+        constexpr double checkH = 42.;
+        const auto borderColor = ink();
+        const QString borderPath = QStringLiteral("M %1 %2 L %3 %2 L %3 %4 L %1 %4 Z")
+                                       .arg(x)
+                                       .arg(checkY)
+                                       .arg(x + innerWidth)
+                                       .arg(checkY + checkH);
+        op({"path", borderPath, 1.4, borderColor});
+        const QString checkText = QStringLiteral("定时结束后播完当前歌曲再停止");
+        const auto checkBounds = m_glyphs->bounds(checkText, 13, "demibold");
+        text(checkText, x + 14. - checkBounds["x"].toDouble(),
+             checkY + (checkH - checkBounds["height"].toDouble()) / 2. - checkBounds["y"].toDouble(), 13,
+             "demibold");
+        if (m_sleepDraftAfterTrack) {
+            ResponsiveHudCanvas::checkedCorner(commands, x + innerWidth, checkY, borderColor,
+                                               dark ? QJsonArray{.09, .1, .1, 1} : QJsonArray{1, 1, 1, 1});
+        }
+        hit(x, checkY, innerWidth, checkH, "player:sleep-after-track",
+            checkText + (m_sleepDraftAfterTrack ? QStringLiteral("，已选中") : QStringLiteral("，未选中")));
+        // 底部左右对半按钮：左侧取消（关闭弹窗），右侧确定（开始计时并关闭弹窗）。
+        const double confirmY = y + 276;
+        const double halfW = (innerWidth - 12.) / 2.;
+        auto cancelFill = ink();
+        cancelFill[3] = dark ? 0.14 : 0.1;
+        fill(x, confirmY, halfW, 42, cancelFill);
+        const QString cancelText = QStringLiteral("取消");
+        const auto cancelBounds = m_glyphs->bounds(cancelText, 14, "regular");
+        text(cancelText, x + (halfW - cancelBounds["width"].toDouble()) / 2. - cancelBounds["x"].toDouble(),
+             confirmY + (42. - cancelBounds["height"].toDouble()) / 2. - cancelBounds["y"].toDouble(), 14,
+             "regular");
+        hit(x, confirmY, halfW, 42, "close-modal", cancelText);
+        const double confirmX = x + halfW + 12.;
+        fill(confirmX, confirmY, halfW, 42, amber);
+        const QJsonArray confirmInk{0.141, 0.161, 0.145, 1};
+        const QString confirmText = QStringLiteral("确定");
+        const auto confirmBounds = m_glyphs->bounds(confirmText, 14, "demibold");
+        text(confirmText,
+             confirmX + (halfW - confirmBounds["width"].toDouble()) / 2. - confirmBounds["x"].toDouble(),
+             confirmY + (42. - confirmBounds["height"].toDouble()) / 2. - confirmBounds["y"].toDouble(), 14,
+             "demibold", 0, confirmInk);
+        hit(confirmX, confirmY, halfW, 42, "player:sleep-confirm",
+            QStringLiteral("确定（%1 分钟后停止）").arg(displayMinutes));
+        m_modalControls = false;
         restore();
         return;
     }
@@ -270,6 +401,8 @@ void NativeHud::paintModal(double width, bool glass) {
         category = "SYSTEM PREFERENCES";
     } else if (modal == "desktop-lyrics") {
         category = "DESKTOP LYRICS";
+    } else if (modal == "menu-bar-lyrics") {
+        category = "MENU BAR LYRICS";
     } else if (modal == "player") {
         category = "AUDIO TERMINAL";
     } else if (modal == "quality") {
@@ -281,15 +414,15 @@ void NativeHud::paintModal(double width, bool glass) {
     text("RHINE LAB / MUSIC DATABASE / " + category, x + 53, y + 37,
          pluginPage ? 12 : (modal == "settings" ? 14 : 11));
     button("← 返回", x + usable - 220, y + 18, 167, 54,
-           modal == "desktop-lyrics" ? "desktop-lyrics:back"
-           : "close-modal",
+           modal == "desktop-lyrics"    ? "desktop-lyrics:back"
+           : modal == "menu-bar-lyrics" ? "menu-bar-lyrics:back"
+                                        : "close-modal",
            20, "demibold");
     const auto extra = textScale() - 1;
     const double titleSize = pluginPage ? 44. : 38.;
     const double subtitleSize = pluginPage ? 17. : (modal == "settings" ? 18. : 15.);
-    const bool archiveShortcuts = modal == "shortcuts" && m_archiveShortcutSettings;
-    const auto title = archiveShortcuts ? QStringLiteral("资料库快捷键") : modalTitle(modal, music);
-    const auto subtitle = archiveShortcuts ? QStringLiteral("仅在歌曲资料库中响应") : modalSubtitle(modal, music);
+    const auto title = modalTitle(modal, music);
+    const auto subtitle = modalSubtitle(modal, music);
     if (extra > 0) {
         limited(title, x + 53, y + 91 - titleSize * extra, titleSize, usable - 106,
                 "demibold");
@@ -370,6 +503,10 @@ void NativeHud::modalBody(double x, double y, double usable) {
         settingsPanel(x, y, usable);
     } else if (modal == "desktop-lyrics") {
         desktopLyricsPanel(x, y, usable);
+#ifdef Q_OS_MACOS
+    } else if (modal == "menu-bar-lyrics") {
+        menuBarLyricsPanel(x, y, usable);
+#endif
     } else if (modal == "login") {
         loginPanel(x, y, usable);
     } else {
@@ -380,7 +517,7 @@ void NativeHud::modalBody(double x, double y, double usable) {
 QVector<ResponsiveHudContent::Item> NativeHud::auxiliaryContent() {
     ResponsiveHudContent::Model content;
     QScopedValueRollback<ResponsiveHudContent::Model *> sink(m_contentSink, &content);
-    if (QStringList{"lyrics-offset", "lyrics-source", "detail-sort"}.contains(modal)) {
+    if (QStringList{"lyrics-offset", "lyrics-source", "detail-sort", "sleep-timer"}.contains(modal)) {
         modalDraw(width);
     } else {
         modalBody(0, 0, width);

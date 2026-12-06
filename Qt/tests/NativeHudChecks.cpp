@@ -170,9 +170,20 @@ bool checkSettingsSchema() {
     const QVector<QPair<SettingsSchema::SectionId, QStringList>> expectedRows{
         {SettingsSchema::SectionId::Audio, audio},
         {SettingsSchema::SectionId::Playback,
-         {"desktop-lyrics",
-          "single-play-mode", "detail-autoplay",
-          "skip-detail-on-switch"}},
+         {
+             "lyrics-font-scale", "lyrics-blur",
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+             "cantonese-spelling",
+#endif
+             "desktop-lyrics",
+#ifdef Q_OS_MACOS
+             "menu-bar-lyrics",
+#endif
+             "global-shortcuts-settings", "archive-shortcuts-settings", "single-play-mode",
+             "archive-disc-action", "archive-enter-action", "archive-arrow-keys",
+             "archive-track-key-action", "archive-column-key-action",
+             "archive-wheel-action", "archive-drag-action",
+             "detail-autoplay", "skip-detail-on-switch"}},
         {SettingsSchema::SectionId::Preferences, preferences},
         {SettingsSchema::SectionId::Rendering,
          {"graphics-backend", "gpu-index", "vsync", "render-scale", "aa-mode", "aa-scale", "msaa",
@@ -221,6 +232,27 @@ bool checkSettingsSchema() {
         SettingsSchema::normalize(*caseAppearance, context, "invalid") != "classic" ||
         !Host::isPreferenceKey("case-appearance")) {
         qCritical() << "主题设置缺少默认值、莱茵/透明候选项、归一化或偏好键";
+        return false;
+    }
+    const auto *arrowKeys = SettingsSchema::find("archive-arrow-keys");
+    const auto *trackArrow = SettingsSchema::find("archive-track-key-action");
+    const auto *columnArrow = SettingsSchema::find("archive-column-key-action");
+    const auto arrowDefault = ArchiveKeyboard::DefaultVerticalCollections
+                                  ? QString::fromLatin1(ArchiveKeyboard::VerticalCollectionsValue)
+                                  : QString::fromLatin1(ArchiveKeyboard::VerticalTracksValue);
+    if (!arrowKeys || !trackArrow || !columnArrow ||
+        !Host::isPreferenceKey(ArchiveKeyboard::PreferenceKey) ||
+        SettingsSchema::resolvedDefault(*arrowKeys, context) != arrowDefault ||
+        SettingsSchema::choices(*arrowKeys, context).size() != 2 ||
+        SettingsSchema::normalize(*arrowKeys, context, "vertical-tracks") != "vertical-tracks" ||
+        SettingsSchema::normalize(*arrowKeys, context, "invalid") != arrowDefault ||
+        SettingsSchema::displayTitle(*trackArrow, context) !=
+            (ArchiveKeyboard::DefaultVerticalCollections ? QStringLiteral("左右方向键操作")
+                                                         : QStringLiteral("上下方向键操作")) ||
+        SettingsSchema::displayTitle(*columnArrow, context) !=
+            (ArchiveKeyboard::DefaultVerticalCollections ? QStringLiteral("上下方向键操作")
+                                                         : QStringLiteral("左右方向键操作"))) {
+        qCritical() << "方向键布局设置或关联标题缺少默认值、选项或归一化";
         return false;
     }
     const auto *mask = SettingsSchema::find("archive-mask");
@@ -912,6 +944,174 @@ bool checkCollectionCard(const QString &root, Glyphs &glyphs, const QJsonObject 
     return true;
 }
 
+bool checkCollectionPlaybackStatus(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    MusicLibrary music(&host, content);
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
+    const QJsonObject frame{{"mode", "detail"}, {"detail", 1}};
+    music.setDesktopArchiveEnabled(true);
+    auto playing = song(51);
+    playing["provider"] = music.provider;
+    playing["title"] = "播放曲目";
+    auto previous = song(52);
+    previous["provider"] = music.provider;
+    previous["title"] = "上次选中的曲目";
+    if (!music.openArchiveSnapshot("播放来源", {playing, previous}, playing, true) ||
+        !music.archiveSelectionIsPlaybackSource()) {
+        qCritical() << "Could not set the active collection for the detail card";
+        return false;
+    }
+    music.selectDirectory(1, "detail");
+    music.showDirectoryInfo();
+    hud.draw(frame, 1280., 51.);
+    const auto renderedText = [&](const QString &text) -> QJsonArray {
+        for (const auto &value : hud.commands) {
+            const auto command = value.toArray();
+            if (command.at(0) == "text" && command.at(1) == text) {
+                return command;
+            }
+        }
+        return {};
+    };
+    const auto rowTitle = renderedText(previous["title"].toString());
+    const auto note = renderedText(QStringLiteral("（上次选择）"));
+    const auto disabledPlay = renderedText(QStringLiteral("正在播放"));
+    const auto trackLayout = hud.containerLayout(1280.);
+    const auto highlight = [&](double top) {
+        return std::any_of(hud.commands.cbegin(), hud.commands.cend(), [&](const auto &value) {
+            const auto command = value.toArray();
+            return command.at(0) == "fill" && command.at(2).toDouble() == trackLayout.x - 8 &&
+                   command.at(3).toDouble() == top && command.at(4).toDouble() == 3;
+        });
+    };
+    if (rowTitle.isEmpty() || note.isEmpty() || note.at(2).toDouble() <= rowTitle.at(2).toDouble() ||
+        note.at(4).toDouble() >= rowTitle.at(4).toDouble() || !highlight(trackLayout.rowsY) ||
+        highlight(trackLayout.rowsY + trackLayout.rowHeight) || disabledPlay.at(3).toDouble() != 351. ||
+        hasAction(hud.hits, "music:play-loaded")) {
+        qCritical() << "Collection details did not distinguish the previous selection and current playback";
+        return false;
+    }
+    hud.draw(frame, 440., 52.);
+    if (renderedText(QStringLiteral("正在播放")).isEmpty() ||
+        renderedText(QStringLiteral("（上次选择）")).isEmpty() || hasAction(hud.hits, "music:play-loaded")) {
+        qCritical() << "Compact collection details lost the disabled playback control or selection note";
+        return false;
+    }
+    if (!music.openArchiveSnapshot("另一张歌单", {previous, playing}, previous, false, true)) {
+        return false;
+    }
+    music.showDirectoryInfo();
+    hud.draw(frame, 1280., 53.);
+    if (!hasAction(hud.hits, "music:play-loaded") || !renderedText(QStringLiteral("（上次选择）")).isEmpty()) {
+        qCritical() << "An unopened track was marked as the last selection";
+        return false;
+    }
+    music.selectDirectory(0, "detail");
+    music.showDirectoryInfo();
+    hud.draw(frame, 1280., 54.);
+    if (renderedText(QStringLiteral("（上次选择）")).isEmpty()) {
+        qCritical() << "An explicit selection of the first track was not remembered";
+        return false;
+    }
+
+    music.setDesktopArchiveEnabled(false);
+    music.directory = std::make_shared<MusicDirectory>();
+    music.directory->item = MusicData::item("playlist", "61", "移动端播放来源", {}, music.provider);
+    music.directory->songs = {playing, previous};
+    music.directory->ids = {playing["id"], previous["id"]};
+    music.showDirectoryInfo();
+    music.playDirectory(true);
+    if (music.archiveSelectionIsPlaybackSource() || !music.directoryIsPlaybackSource()) {
+        qCritical() << "Playback source was not recognized without the desktop archive";
+        return false;
+    }
+    music.showDirectoryInfo();
+    hud.draw(frame, 440., 55.);
+    if (renderedText(QStringLiteral("正在播放")).isEmpty() || hasAction(hud.hits, "music:play-loaded")) {
+        qCritical() << "Mobile collection details did not disable the button for its playback source";
+        return false;
+    }
+    // Two collections can contain the same playing track.
+    music.directory = std::make_shared<MusicDirectory>(*music.directory);
+    music.directory->item = MusicData::item("playlist", "62", "其它移动端歌单", {}, music.provider);
+    music.showDirectoryInfo();
+    hud.draw(frame, 440., 56.);
+    return !music.directoryIsPlaybackSource() && hasAction(hud.hits, "music:play-loaded");
+}
+
+bool checkRenderScaleStepper(Glyphs &glyphs) {
+    const auto *descriptor = SettingsSchema::find("render-scale");
+    const auto sections = SettingsSchema::sections();
+    const auto section = std::find_if(sections.cbegin(), sections.cend(), [](const auto &entry) {
+        return entry.id == SettingsSchema::SectionId::Rendering;
+    });
+    if (!descriptor || section == sections.cend()) {
+        return false;
+    }
+
+    const auto savedTextScale = glyphs.textScale();
+    const auto savedRenderScale = qgetenv("RHINE_RENDER_SCALE");
+    const auto savedSupersample = qgetenv("RHINE_SUPERSAMPLE");
+    const auto restore = qScopeGuard([&] {
+        glyphs.setTextScale(savedTextScale);
+        for (const auto &[key, value] : {std::pair{"RHINE_RENDER_SCALE", savedRenderScale},
+                                         std::pair{"RHINE_SUPERSAMPLE", savedSupersample}}) {
+            if (value.isNull()) {
+                qunsetenv(key);
+            } else {
+                qputenv(key, value);
+            }
+        }
+    });
+    SettingsCard::Model model;
+    model.desktop = true;
+    model.viewport = {0, 0, 750, 420};
+    model.sections.append({&*section, {SettingsCard::RowModel{.descriptor = descriptor}}});
+    auto &row = model.sections.first().rows.first();
+    row.numericValues = descriptor->steps;
+    QHash<QString, QPointF> text;
+    QStringList actions;
+    const auto noop = [](auto &&...) {};
+    const SettingsCard::Canvas canvas{
+        noop,
+        [&](const QString &value, double x, double y, double, QString, double, QJsonArray) {
+            text.insert(value, {x, y});
+        },
+        [&glyphs](QString value, double size, double width, const QString &weight) {
+            return glyphs.width(value, size, weight) <= width ? value : QStringLiteral("…");
+        },
+        [&](double, double, double, double, QString action, QString) { actions.append(action); },
+        noop, noop, noop};
+    const SettingsSchema::SettingsContext context;
+    for (const double textScale : {1., 1.3}) {
+        model.textScale = textScale;
+        glyphs.setTextScale(textScale);
+        for (const int factor : {1, 2}) {
+            qputenv("RHINE_SUPERSAMPLE", QByteArray::number(factor));
+            for (const int percent : descriptor->steps) {
+                qputenv("RHINE_RENDER_SCALE", QByteArray::number(percent));
+                row.value = SettingsSchema::read(*descriptor, context);
+                row.label = SettingsSchema::displayLabel(*descriptor, context);
+                row.decrementValue = SettingsSchema::nextValue(*descriptor, context, -1);
+                row.incrementValue = SettingsSchema::nextValue(*descriptor, context, 1);
+                text.clear();
+                actions.clear();
+                SettingsCard::paint(model, SettingsCard::layout(model), {}, canvas);
+                const QString value = QString::number(percent) + "%";
+                const auto note = row.label.section(QStringLiteral(" · "), 1);
+                if (!text.contains(value) || (!note.isEmpty() &&
+                        (!text.contains(note) || text[note].y() <= text[value].y())) ||
+                    !actions.contains(QStringLiteral("render-scale:") + QString::number(percent))) {
+                    qCritical() << "Render scale stepper lost a value, note or hit target" << row.label << textScale;
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
 /** 歌曲详情里的同专辑曲目测试 */
 bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
     Host host(root, true);
@@ -1522,6 +1722,23 @@ bool checkArchiveShortcutGuide(Host &host, Glyphs &glyphs, const QJsonObject &co
         qCritical() << "Archive tutorial did not return after being enabled";
         return false;
     }
+    host.preferenceChanged("archive-arrow-keys", "vertical-tracks");
+    hud.draw(archive, 1920, 10.3);
+    const auto swappedTrackY = textY("上下选曲");
+    const auto swappedAlbumY = textY("切换歌单 / 专辑");
+    const auto upKeyY = textY("↑");
+    const auto leftKeyY = textY("←");
+    if (!swappedTrackY || textY("左右选曲") || !swappedAlbumY || !upKeyY || !leftKeyY ||
+        *upKeyY >= *leftKeyY) {
+        qCritical() << "Archive tutorial did not update for vertical-tracks arrow layout";
+        return false;
+    }
+    host.preferenceChanged("archive-arrow-keys", "vertical-collections");
+    hud.draw(archive, 1920, 10.4);
+    if (!textY("左右选曲") || textY("上下选曲")) {
+        qCritical() << "Archive tutorial did not restore vertical-collections arrow layout";
+        return false;
+    }
 
     host.preferenceChanged("archive-enter-action", "details");
     hud.draw(archive, 1920, 10.5);
@@ -1544,14 +1761,69 @@ bool checkArchiveShortcutGuide(Host &host, Glyphs &glyphs, const QJsonObject &co
         return false;
     }
 
-    hud.action("shortcuts:archive");
+    hud.reduced = false;
+    hud.openModal("settings");
+    hud.action("settings:category:interface");
     hud.draw(archive, 1920, 12.);
-    if (hud.modal != "shortcuts" || !hasAction(hud.hits, "shortcuts:record:archive-play") ||
+    hud.key("ArrowDown", false);
+    hud.draw(archive, 1920, 12.1);
+    const double settingsScroll = hud.settingsScroll;
+    hud.action("shortcuts:archive");
+    hud.draw(archive, 1920, 12.16);
+    const auto hasFade = [&] {
+        return std::any_of(hud.commands.cbegin(), hud.commands.cend(), [](const auto &entry) {
+            const auto command = entry.toArray();
+            return command.at(0) == "alpha" && command.at(1).toDouble() > 0. &&
+                   command.at(1).toDouble() < 1.;
+        });
+    };
+    if (!hasFade() || hud.modal != "settings" || !textY("设置") || !textY("资料库快捷键") ||
+        hasAction(hud.hits, "settings:category:interface")) {
+        qCritical() << "Shortcut editor did not fade over the settings page and block background controls";
+        return false;
+    }
+    hud.draw(archive, 1920, 12.4);
+    if (!hasAction(hud.hits, "shortcuts:close") || !textY("关闭") ||
+        !hasAction(hud.hits, "shortcuts:record:archive-play") ||
         !hasAction(hud.hits, "shortcuts:record:archive-append") ||
         !hasAction(hud.hits, "shortcuts:record:archive-next") ||
         hasAction(hud.hits, "shortcuts:enabled") || hasAction(hud.hits, "shortcuts:record:toggle")) {
         qCritical() << "Archive shortcut settings should expose only local playback bindings";
         return false;
+    }
+    hud.key("ArrowDown", false);
+    hud.action("shortcuts:record:archive-play");
+    hud.action("shortcuts:close");
+    hud.draw(archive, 1920, 12.49);
+    if (!hasFade() || !textY("关闭") || !shortcuts.recording().isEmpty() ||
+        hasAction(hud.hits, "settings:category:interface") ||
+        hasAction(hud.hits, "shortcuts:record:archive-play")) {
+        qCritical() << "Closing shortcuts did not cancel recording and fade out before restoring settings input";
+        return false;
+    }
+    hud.draw(archive, 1920, 12.6);
+    if (hud.modal != "settings" || hud.settingsScroll != settingsScroll || textY("关闭") ||
+        !hasAction(hud.hits, "settings:category:interface")) {
+        qCritical() << "The settings page did not retain its scroll position after closing shortcuts";
+        return false;
+    }
+    if constexpr (PlatformFeatures::GlobalShortcuts) {
+        hud.draw(archive, 1000, 13.);
+        hud.action("settings:category:interface");
+        hud.action("shortcuts:open");
+        hud.draw(archive, 1000, 13.3);
+        if (hud.modal != "settings" || !hasAction(hud.hits, "shortcuts:record:toggle") ||
+            !hasAction(hud.hits, "shortcuts:record:window") ||
+            hasAction(hud.hits, "shortcuts:record:archive-play")) {
+            qCritical() << "Global shortcut editor did not retain its controls in compact settings";
+            return false;
+        }
+        hud.key("Escape", false);
+        hud.draw(archive, 1000, 13.6);
+        if (hud.modal != "settings" || hud.state()["shortcutSettingsVisible"].toBool()) {
+            qCritical() << "Escape did not close only the shortcut editor";
+            return false;
+        }
     }
     shortcuts.restoreDefaults(true);
     return true;
@@ -3743,8 +4015,13 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
     const int started = playRequests;
     const auto nextTrackKey = RHINE_MOBILE ? "ArrowDown" : "ArrowRight";
     const auto previousTrackKey = RHINE_MOBILE ? "ArrowUp" : "ArrowLeft";
-    const auto nextCollectionKey = RHINE_MOBILE ? "ArrowLeft" : "ArrowUp";
-    const auto previousCollectionKey = RHINE_MOBILE ? "ArrowRight" : "ArrowDown";
+    const auto nextCollectionKey = RHINE_MOBILE ? "ArrowLeft" : "ArrowDown";
+    const auto previousCollectionKey = RHINE_MOBILE ? "ArrowRight" : "ArrowUp";
+    if (ArchiveKeyboard::collectionStep(u"ArrowUp", true, true) != 1 ||
+        ArchiveKeyboard::collectionStep(u"ArrowDown", true, true) != -1) {
+        qCritical() << "Gamepad collection navigation changed with the keyboard mapping";
+        return false;
+    }
     hud.key(nextTrackKey, false);
     if (music.archiveTrackIndex() != 1 || playRequests != started) {
         qCritical() << "Keyboard browsing started playback with the direct-play preference off";
@@ -3931,6 +4208,33 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
         qCritical() << "Track preview from details changed playback";
         return false;
     }
+    // 切换方向键布局后，上下键应切歌、左右键应切换专辑/歌单。
+    host.preferenceChanged("archive-arrow-keys", "vertical-tracks");
+    host.preferenceChanged("archive-column-key-action", "preview");
+    hud.draw(archive, 1920, 58.2);
+    hud.key("ArrowUp", false);
+    if (music.current["id"] != "2") {
+        qCritical() << "ArrowUp did not move to previous track in vertical-tracks layout";
+        return false;
+    }
+    const int swappedColumn = music.archiveColumnPosition();
+    hud.key("ArrowRight", false);
+    if (music.archiveColumnPosition() != swappedColumn - 1) {
+        qCritical() << "ArrowRight did not move to previous collection in vertical-tracks layout";
+        return false;
+    }
+    hud.key("ArrowLeft", false);
+    if (music.archiveColumnPosition() != swappedColumn) {
+        qCritical() << "ArrowLeft did not return to collection in vertical-tracks layout";
+        return false;
+    }
+    hud.key("ArrowDown", false);
+    if (music.current["id"] != "3") {
+        qCritical() << "ArrowDown did not move to next track in vertical-tracks layout";
+        return false;
+    }
+    host.preferenceChanged("archive-column-key-action", "play");
+    host.preferenceChanged("archive-arrow-keys", "vertical-collections");
     const int originColumn = music.archiveColumnPosition();
     const auto discoveryPosition = int(music.archiveColumns().size()) - 3;
     const auto discovery = music.archiveColumns().at(discoveryPosition);
@@ -4992,6 +5296,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
 #endif
     ok &= record("portrait settings", checkPortraitSettings(host, glyphs, content));
     ok &= record("supersampling settings", checkSupersamplingSettings(host, glyphs, content));
+    ok &= record("render scale stepper labels", checkRenderScaleStepper(glyphs));
     ok &= record("play button styles", checkPlayButtonStyles(glyphs));
     ok &= record("desktop lyrics browsing", checkLyricsBrowsing(host, glyphs, content, 1920));
     ok &= record("compact lyrics browsing", checkLyricsBrowsing(host, glyphs, content, 393. * 1080 / 852));
@@ -5106,6 +5411,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("reverse collection sorting", checkReverseCollectionSort(host, glyphs, content));
     ok &= record("archive playback shortcut guide", checkArchiveShortcutGuide(host, glyphs, content));
     ok &= record("desktop archive playback actions", checkDesktopArchivePlaybackActions(host, glyphs, content));
+    ok &= record("collection playback and previous selection", checkCollectionPlaybackStatus(root, glyphs, content));
     ok &= record("desktop archive song list direct play", checkArchiveTrackListPlayback(host, glyphs, content));
     ok &= record("cover controls", checkCoverControls(host, glyphs, content));
     ok &= record("glass player theme, layout and input", checkGlassPlayerBar(host, glyphs, content));

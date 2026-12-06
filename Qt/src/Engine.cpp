@@ -1254,10 +1254,8 @@ void Engine::toggleFullscreen() {
     }
 }
 void Engine::gamepadPressed(const QString &button) {
-    if (button == "up") {
-        key("ArrowUp", false);
-    } else if (button == "down") {
-        key("ArrowDown", false);
+    if (button == "up" || button == "down") {
+        handleNavigationKey(button == "up" ? "ArrowUp" : "ArrowDown", false, true);
     } else if (button == "left") {
         key("ArrowLeft", false);
     } else if (button == "right") {
@@ -1363,7 +1361,8 @@ bool Engine::keyEventImpl(int keyCode, int modifiers, QString text, bool autoRep
     if (text.isEmpty()) {
         return false;
     }
-    if (autoRepeat && modifiers == Qt::NoModifier && ArchiveKeyboard::trackStep(text) != 0 &&
+    if (autoRepeat && modifiers == Qt::NoModifier &&
+        ArchiveKeyboard::trackStep(text, app->hud.archiveVerticalCollections()) != 0 &&
         archiveInputAvailable() && scene.hasArchiveTracks() && !app->music.isLocal()) {
         // Let the visible window settle before fetching cold thumbnails for passing rows.
         m_archiveSpineDownloadAfter = clock.elapsed() + 120;
@@ -1433,9 +1432,14 @@ void Engine::query(QString value) {
     wake();
 }
 void Engine::key(QString value, bool command) {
+    handleNavigationKey(value, command, false);
+}
+
+void Engine::handleNavigationKey(const QString &value, bool command, bool fromGamepad) {
     const bool archiveInput = archiveInputAvailable();
-    const int collectionStep = ArchiveKeyboard::collectionStep(value);
-    const int trackStep = ArchiveKeyboard::trackStep(value);
+    const bool verticalCollections = app->hud.archiveVerticalCollections();
+    const int collectionStep = ArchiveKeyboard::collectionStep(value, verticalCollections, fromGamepad);
+    const int trackStep = ArchiveKeyboard::trackStep(value, verticalCollections);
     if (!command && collectionStep != 0 && archiveInput) {
         const qint64 now = clock.elapsed();
         // Accept the first key immediately. Ignore events inside the interval so
@@ -1481,7 +1485,7 @@ void Engine::key(QString value, bool command) {
             }
         }
     }
-    app->hud.key(value, command);
+    app->hud.key(value, command, fromGamepad);
     wake();
 }
 void Engine::settingsSearch(QString text) {

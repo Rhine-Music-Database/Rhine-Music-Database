@@ -56,6 +56,13 @@ find_package(
                Concurrent
                ShaderTools
                Multimedia)
+if(WIN32 OR (APPLE AND NOT IOS) OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(Qt6 6.12 REQUIRED COMPONENTS Widgets)
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # MPRIS：Linux 桌面媒体控件通过会话 D-Bus 发现播放器。
+    find_package(Qt6 6.12 REQUIRED COMPONENTS DBus)
+endif()
 if(NOT TARGET Qt6::GuiPrivate)
     find_package(Qt6GuiPrivate REQUIRED)
 endif()
@@ -205,6 +212,8 @@ set(RHINE_APP_SOURCES
     Qt/src/SongDetailCard.cpp
     Qt/src/CollectionDetailCard.cpp
     Qt/src/NativeHudPlayer.cpp
+    Qt/src/SleepTimerController.h
+    Qt/src/SleepTimerController.cpp
     Qt/src/PlayerBar.h
     Qt/src/PlaybackQueueCard.h
     Qt/src/PlaybackQueueCard.cpp
@@ -311,6 +320,35 @@ list(FILTER RHINE_CORE_SOURCES EXCLUDE REGEX
 list(REMOVE_ITEM RHINE_APP_SOURCES ${RHINE_CORE_SOURCES})
 # 场景、字形、资料库与 HUD 由主应用目标直接链接。
 set(RHINE_SYSTEM_CORE RhineCore)
+if(NOT RHINE_MOBILE_PLATFORM)
+    set(RHINE_PLAYBACK_SOURCES ${RHINE_CORE_SOURCES})
+    list(
+        FILTER
+        RHINE_PLAYBACK_SOURCES
+        INCLUDE
+        REGEX
+        "/(AppUpdater|AppStorage|AudioPlayer|AudioSpectrum|HttpAudioStream|AudioCacheSession|AudioCacheDevice|LocalAudioCacheProxy|PlaybackDiagnostics|PlaybackConnection|Host|HostPlugins|MusicApi|MusicPlayer|PlaybackQueue|LyricsController|Platform|ProviderRegistry|PluginInstaller)\\.(cpp|h)$|/storage/(CacheDatabase|CacheManager|StorageCoordinator|AudioCacheStore)\\.(cpp|h)$|/qrcodegen\\.cpp$"
+    )
+    list(REMOVE_ITEM RHINE_CORE_SOURCES ${RHINE_PLAYBACK_SOURCES})
+    add_library(RhinePlaybackCore STATIC ${RHINE_PLAYBACK_SOURCES})
+    target_include_directories(
+        RhinePlaybackCore
+        PUBLIC Qt/src
+        PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" vendor/qrcodegen)
+    target_compile_definitions(
+        RhinePlaybackCore
+        PUBLIC RHINE_APPLICATION_ID="${RHINE_APPLICATION_ID}" RHINE_VERSION="${PROJECT_VERSION}"
+               RHINE_RELEASE_BUILD=$<BOOL:${RHINE_RELEASE_BUILD}>)
+    target_link_libraries(
+        RhinePlaybackCore
+        PUBLIC RhineAudioOutput Qt6::Core Qt6::Gui Qt6::Network Qt6::Concurrent Qt6::Multimedia
+               $<$<PLATFORM_ID:Linux>:Qt6::DBus>
+        PRIVATE Qt6::MultimediaPrivate)
+    if(MSVC)
+        target_compile_options(RhinePlaybackCore PRIVATE /utf-8)
+    endif()
+    set(RHINE_SYSTEM_CORE RhinePlaybackCore)
+endif()
 add_library(RhineCore STATIC ${RHINE_CORE_SOURCES})
 target_include_directories(
     RhineCore
@@ -323,6 +361,7 @@ target_compile_definitions(
 target_link_libraries(
     RhineCore
     PUBLIC RhineAudioOutput Qt6::Core Qt6::Gui Qt6::Network Qt6::Concurrent Qt6::Multimedia
+           $<$<PLATFORM_ID:Linux>:Qt6::DBus>
     PRIVATE Qt6::MultimediaPrivate tag)
 target_compile_definitions(${RHINE_SYSTEM_CORE} PUBLIC RHINE_SQL_CACHE=$<BOOL:${RHINE_SQL_CACHE}>)
 if(RHINE_SQL_CACHE)
@@ -566,6 +605,13 @@ if(WIN32)
     target_include_directories(RhineWindowsBridgeProxyRegression PRIVATE Qt/src)
     target_link_libraries(RhineWindowsBridgeProxyRegression PRIVATE Qt6::Network)
     add_test(NAME qt_windows_bridge_proxy_regression COMMAND RhineWindowsBridgeProxyRegression)
+    qt_add_executable(RhineWindowsWindowSizeRegression Qt/tests/WindowsWindowSizeChecks.cpp
+                      Qt/src/WindowsWindowSize.cpp Qt/src/AppStorage.cpp)
+    target_include_directories(RhineWindowsWindowSizeRegression PRIVATE Qt/src)
+    target_compile_options(RhineWindowsWindowSizeRegression PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
+    target_link_libraries(RhineWindowsWindowSizeRegression PRIVATE Qt6::Gui user32)
+    add_test(NAME qt_windows_window_size_regression COMMAND RhineWindowsWindowSizeRegression)
+    set_tests_properties(qt_windows_window_size_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows")
     target_link_libraries(
         RhinePlatformRegression
         PRIVATE Qt6::Qml
@@ -885,6 +931,14 @@ if(MSVC)
     target_compile_options(RhinePlaybackQueueRegression PRIVATE /utf-8)
 endif()
 add_test(NAME qt_playback_queue_regression COMMAND RhinePlaybackQueueRegression)
+
+qt_add_executable(RhineSleepTimerRegression Qt/tests/SleepTimerChecks.cpp)
+target_include_directories(RhineSleepTimerRegression PRIVATE Qt/src)
+target_link_libraries(RhineSleepTimerRegression PRIVATE RhineCore)
+if(MSVC)
+    target_compile_options(RhineSleepTimerRegression PRIVATE /utf-8)
+endif()
+add_test(NAME qt_sleep_timer_regression COMMAND RhineSleepTimerRegression)
 
 qt_add_executable(RhineMvRegression Qt/tests/MvChecks.cpp Qt/src/MvController.cpp Qt/src/MvController.h
                   Qt/src/DesktopWallpaper.cpp Qt/src/DesktopWallpaper.h)

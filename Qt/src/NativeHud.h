@@ -1,4 +1,5 @@
 #pragma once
+#include "ArchiveKeyboard.h"
 #include "ResponsiveHudTransition.h"
 #include "DesktopLyricsLayout.h"
 #include "GlobalShortcuts.h"
@@ -8,6 +9,7 @@
 #include "ResponsiveHudLayout.h"
 #include "MusicLibrary.h"
 #include "SettingsSchema.h"
+#include "SleepTimerController.h"
 #include "UiMotion.h"
 #include "fg/FgConfig.h"
 #include <QCache>
@@ -59,6 +61,9 @@ class NativeHud : public QObject {
     LyricPronunciation::Display &lyricDisplay() {
         return m_lyricDisplay;
     }
+    SleepTimerController &sleepTimer() {
+        return m_sleepTimer;
+    }
     void draw(QJsonObject frame, double width, double time, double windowWidth = 393.);
     bool setGlassSeekExpanded(bool expanded);
     GlassBackend glassBackend = GlassBackend::None;
@@ -72,10 +77,11 @@ class NativeHud : public QObject {
     void action(QString action);
     void showQueueFeedback(bool next, bool queued);
     bool archiveEnterOpensDetails() const;
+    bool archiveVerticalCollections() const {
+        return m_verticalCollections;
+    }
     GlobalShortcuts *shortcuts = nullptr;
-    void shortcutsPanel(double x, double y, double width);
-    void applyShortcutAction(const QString &value);
-    void key(QString key, bool command);
+    void key(QString key, bool command, bool fromGamepad = false);
     void wheel(double x, double y, double delta, std::optional<int> steps = std::nullopt,
                std::optional<double> distance = std::nullopt);
     void form(QJsonObject fields);
@@ -124,6 +130,11 @@ class NativeHud : public QObject {
     }
     QVector<Row> rows(int lane);
     QRectF modalBounds(double width) const;
+    QRectF modalInputBounds() const {
+        return shortcutSettingsVisible() && !m_shortcutSettingsBounds.isEmpty()
+                   ? m_shortcutSettingsBounds
+                   : modalBounds(width).translated(0, modalOffset());
+    }
     double modalOffset() const {
         return desktopSettingsOpen() ? 0. : motion.offset;
     }
@@ -398,6 +409,10 @@ class NativeHud : public QObject {
     QVector<int> m_playlistSearchOrder;
     QString m_playlistSearchQuery;
     QString m_playlistSearchStatus;
+    SleepTimerController m_sleepTimer;
+    int m_sleepCustomMinutes = 30;
+    QString m_sleepCustomInput;
+    bool m_sleepDraftAfterTrack = false;
     int m_playlistSearchRequestedCursor = -1;
     int m_playlistSearchLoaded = 0;
     int m_playlistSearchTotal = 0;
@@ -590,6 +605,10 @@ class NativeHud : public QObject {
     QStringList pluginInstallLines() const;
     void pluginDetailPanel(double x, double y, double width);
     void settingsPanel(double x, double y, double width);
+    void paintShortcutSettings(double width);
+    void applyShortcutAction(const QString &value);
+    void closeShortcutSettings();
+    bool shortcutSettingsVisible() const;
     bool desktopSettingsOpen() const;
     bool compactSettingsOpen() const;
     bool categorizedSettingsOpen() const;
@@ -599,6 +618,7 @@ class NativeHud : public QObject {
     MusicLibrary::TrackAction m_dragAction = MusicLibrary::TrackAction::Play;
     MusicLibrary::TrackAction m_trackKeyAction = MusicLibrary::TrackAction::Preview;
     bool m_columnKeyPlays = false;
+    bool m_verticalCollections = ArchiveKeyboard::DefaultVerticalCollections;
     bool m_showArchiveTutorial = true;
     bool desktopSettingsWide() const;
     QRectF desktopSettingsViewport() const;
@@ -625,6 +645,9 @@ class NativeHud : public QObject {
     double m_settingsStageWidth = 1920;
     bool m_settingsShowCategories = true;
     bool m_archiveShortcutSettings = false;
+    bool m_shortcutSettingsOpen = false;
+    UiMotion::SurfaceMotion m_shortcutSettingsMotion;
+    QRectF m_shortcutSettingsBounds;
     QList<ResponsiveHudLayout::SettingsMatch> m_settingsMatches;
     QString m_settingsTarget;
     QString m_settingsTargetRenderer;

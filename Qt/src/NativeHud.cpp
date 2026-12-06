@@ -461,6 +461,15 @@ QRectF NativeHud::modalBounds(double width) const {
         const double extra = m_lyricDisplay.canSetCantonese() ? 52. : 0.;
         return {width * 0.56, 690 - extra, 320, 216 + extra};
     }
+    if (modal == "sleep-timer") {
+        constexpr double menuWidth = 356.;
+        constexpr double menuHeight = 338.;
+        const double lyricsX = width - (PlatformFeatures::MusicVideo ? 490. : 470.);
+        const double anchorX = lyricsX - 58.;
+        const double left = std::clamp(anchorX - menuWidth / 2., 24., std::max(24., width - menuWidth - 24.));
+        const double top = std::max(24., 1080. - PlayerBar::RowHeight - 16. - menuHeight);
+        return {left, top, menuWidth, menuHeight};
+    }
     double modalWidth = std::min(1260.0, width - 100);
     if (modal == "search") {
         modalWidth = std::min(width - 100, std::max(760.0, std::min(1000.0, width * 0.5 - 59)));
@@ -587,7 +596,10 @@ QJsonObject NativeHud::sourceState() const {
          desktopSettingsOpen() ? rect(desktopSettingsSearchRect()) : QJsonValue(QJsonValue::Null)},
         {"settingsSearchText", m_settingsSearch},
         {"settingsSearchFocus",
-         categorizedSettingsOpen() && !closing && m_settingsFocus == "settings:search"},
+         categorizedSettingsOpen() && !closing && !shortcutSettingsVisible() &&
+             m_settingsFocus == "settings:search"},
+        {"shortcutSettingsVisible", shortcutSettingsVisible()},
+        {"shortcutSettingsOpacity", m_shortcutSettingsMotion.opacity},
         {"archiveMaskStrength", archiveMaskStrength},
         {"trackListMode", trackListMode},
         {"archiveTrackList", trackListMode && m_music->desktopArchiveViewing() && supportsTrackList()},
@@ -874,6 +886,7 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         m_lyricDisplay.sync(m_music->player.lyrics.document(), m_music->player.current);
     }
     motion.sample(time);
+    m_shortcutSettingsMotion.sample(time);
     if (closing && motion.finished()) {
         modal.clear();
         closing = false;
@@ -952,6 +965,9 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         }
         playerBar(0, 984, width);
         drawMobile(time, scope, actualStageWidth);
+        if (shortcutSettingsVisible()) {
+            paintShortcutSettings(actualStageWidth);
+        }
         drawQueueFeedback(actualStageWidth);
         return;
     }
@@ -1698,8 +1714,10 @@ void NativeHud::archiveShortcutGuide(bool canReturnToPlaying) {
         const double right = shortcutGuideRow(firstRowY + index * rowHeight, keyX, label, keys, longPress);
         guideRight = std::max(guideRight, right);
     };
-    row(0, "左右选曲", {"←", "→"});
-    row(1, "切换歌单 / 专辑", {"↑", "↓"});
+    row(0, m_verticalCollections ? "左右选曲" : "上下选曲",
+        m_verticalCollections ? QStringList{"←", "→"} : QStringList{"↑", "↓"});
+    row(1, "切换歌单 / 专辑",
+        m_verticalCollections ? QStringList{"↑", "↓"} : QStringList{"←", "→"});
 #ifdef Q_OS_MACOS
     row(2, "前后跳 8 首", {"Option", "↑ / ↓"});
 #else
