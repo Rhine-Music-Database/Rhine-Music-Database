@@ -180,6 +180,19 @@ jobs:
           cp .github/gradle/ci-repositories.gradle \
              "$HOME/.gradle/init.d/rhine-repositories.gradle"
 
+      - name: Point bindgen at the Android NDK sysroot
+        shell: bash
+        # opus-sys / wavpack-sys 的 bindgen 默认去翻宿主 /usr/include，报
+        # "bits/libc-header-start.h file not found"；显式给 NDK sysroot 才能生成
+        # aarch64-linux-android 的绑定。上游 Flick 构建文档同样要求显式传 sysroot。
+        run: |
+          set -euo pipefail
+          sysroot="$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+          flags="--target=aarch64-linux-android21 --sysroot=$sysroot"
+          flags="$flags -I$sysroot/usr/include -I$sysroot/usr/include/aarch64-linux-android"
+          echo "BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android=$flags" >> "$GITHUB_ENV"
+          echo "BINDGEN_EXTRA_CLANG_ARGS=$flags" >> "$GITHUB_ENV"
+
       - name: Build Android APK (shared with local)
         shell: bash
         env:
