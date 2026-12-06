@@ -370,5 +370,19 @@ void main() {
       expect(overlay, contains('Math.hypot(mouse.x - pressOrigin.x'));
       expect(overlay, contains('if (!pressMoved && containsMouse) {\n                            rhine.action'));
     });
+
+    test('Android keeps HUD raster cache and async session serialization', () {
+      final String hud = _source('Qt/src/Hud.cpp');
+      expect(hud, contains("qEnvironmentVariable(\"RHINE_HUD_TEXT_CACHE\") != QLatin1String(\"0\")"));
+      final String glyphs = _source('Qt/src/Glyphs.cpp');
+      expect(glyphs, contains('#if defined(Q_OS_DARWIN) || defined(Q_OS_ANDROID)'));
+      expect(glyphs, contains('rasterized = cacheText && drawRasterCommand(c, a)'));
+      final String session = _source('Qt/src/MusicSession.cpp');
+      expect(session, contains('QtConcurrent::run'));
+      expect(session, contains('writeSessionBytes(directory, bytes)'));
+      expect(session, contains('void NativeApplication::saveSessionSync()'));
+      final String nativeApplication = _source('Qt/src/NativeApplication.cpp');
+      expect(nativeApplication, contains('saveSessionSync();'));
+    });
   });
 }

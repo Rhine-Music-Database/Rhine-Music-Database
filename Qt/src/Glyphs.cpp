@@ -18,7 +18,7 @@
 #include <QRegularExpression>
 #include <cmath>
 #include "render/HudPaintStats.h"
-#ifdef Q_OS_DARWIN
+#if defined(Q_OS_DARWIN) || defined(Q_OS_ANDROID)
 #include <QDataStream>
 #include <QColorSpace>
 #include <QPaintEngine>
@@ -827,7 +827,7 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
                 continue;
             }
             bool rasterized = false;
-#ifdef Q_OS_DARWIN
+#if defined(Q_OS_DARWIN) || defined(Q_OS_ANDROID)
             rasterized = cacheText && drawRasterCommand(c, a);
 #endif
             if (!rasterized) {
@@ -852,7 +852,7 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
                 const auto row = entry.toArray();
                 const auto label = row.at(0).toString();
                 const double top = row.at(1).toDouble();
-#ifdef Q_OS_DARWIN
+#if defined(Q_OS_DARWIN) || defined(Q_OS_ANDROID)
                 if (cacheText && drawRasterCommand(c, {"text", label, left, top, size, weight, tracking, a[10]})) {
                     continue;
                 }
@@ -958,7 +958,7 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
                 ++culled;
                 continue;
             }
-#ifdef Q_OS_DARWIN
+#if defined(Q_OS_DARWIN) || defined(Q_OS_ANDROID)
             if (cacheText && drawRasterCommand(c, a)) {
                 continue;
             }
@@ -1092,7 +1092,7 @@ void saveImageNative(const QImage &image, const QString &path) {
     image.save(path);
 }
 
-#ifdef Q_OS_DARWIN
+#if defined(Q_OS_DARWIN) || defined(Q_OS_ANDROID)
 /** 用原轮廓和 tracking 求设备像素范围，不猜测字体上升部或侧边距。 */
 QRect Glyphs::rasterCommandBounds(const QJsonArray &command, const QTransform &transform) {
     if (command[0].toString() == "right-mask") {

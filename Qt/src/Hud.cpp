@@ -206,8 +206,12 @@ void Hud::paintCommands(QPainter *painter, const QJsonArray &commands) {
         return;
     }
 #endif
-#if defined(Q_OS_DARWIN)
+#if defined(Q_OS_DARWIN) || defined(Q_OS_ANDROID)
+#if defined(Q_OS_ANDROID)
+    static const bool cacheText = qEnvironmentVariable("RHINE_HUD_TEXT_CACHE") != QLatin1String("0");
+#else
     static const bool cacheText = qEnvironmentVariableIntValue("RHINE_HUD_TEXT_CACHE") == 1;
+#endif
     m_engine->glyphs()->commands(*painter, commands,
                                  [this](QString key) { return m_engine->host.image(key); }, cacheText);
 #else

@@ -50,7 +50,7 @@ class Glyphs : public QObject {
     void art(QPainter &ctx, QString key, double x, double y, double size, int count, double tracking);
     QPainterPath path(const QString &svg);
     void commands(QPainter &ctx, const QJsonArray &commands, std::function<QImage(QString)> image);
-#ifdef Q_OS_DARWIN
+#if defined(Q_OS_DARWIN) || defined(Q_OS_ANDROID)
     void commands(QPainter &ctx, const QJsonArray &commands, std::function<QImage(QString)> image,
                   bool cacheText);
     void clearRasterCache();
@@ -95,7 +95,7 @@ class Glyphs : public QObject {
     /// 命令分发的唯一实现；cacheText 只在 Apple 栅格缓存可用时生效，其他平台恒为 false。
     void renderCommands(QPainter &ctx, const QJsonArray &commands, std::function<QImage(QString)> image,
                         bool cacheText);
-#ifdef Q_OS_DARWIN
+#if defined(Q_OS_DARWIN) || defined(Q_OS_ANDROID)
     struct RasterText {
         QImage image;
         QImage background;

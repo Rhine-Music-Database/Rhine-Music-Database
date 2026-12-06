@@ -6,10 +6,26 @@
 #include <QDir>
 #include <QJsonDocument>
 #include <QSaveFile>
+#include <QtConcurrentRun>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <mutex>
 
 namespace {
+std::atomic<quint64> sessionSaveGeneration{0};
+std::mutex sessionSaveMutex;
+
+bool writeSessionBytes(const QString &directory, const QByteArray &bytes) {
+    QSaveFile file(directory + "/session.json");
+    if (!QDir().mkpath(directory) || !file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() ||
+        !file.commit()) {
+        qWarning("无法保存上次会话");
+        return false;
+    }
+    return true;
+}
+
 // 会话保留元数据与逻辑索引；播放时重新获取有时效的在线音源。
 QJsonObject directoryState(const MusicDirectory &folder) {
     return {{"item", folder.item},
@@ -90,7 +106,7 @@ QJsonObject MusicLibrary::sessionState() const {
             if (entry->needsRevalidation) {
                 snapshot.insert("needsRevalidation", true);
             }
-            const auto bytes = QJsonDocument(snapshot).toJson(QJsonDocument::Compact).size();
+            const qint64 bytes = 4096 + qint64(songs.size()) * 1024 + qint64(folder.ids.size()) * 64;
             if (bytes > byteBudget) {
                 continue;
             }
@@ -344,15 +360,35 @@ void NativeApplication::saveSession() {
     if (m_host->offline) {
         return;
     }
+    const auto snapshot = sessionState();
     const auto directory = AppStorage::dataDirectory();
-    QSaveFile file(directory + "/session.json");
-    const auto bytes = QJsonDocument(sessionState()).toJson(QJsonDocument::Compact);
+    const auto generation = sessionSaveGeneration.fetch_add(1, std::memory_order_relaxed) + 1;
+    (void)QtConcurrent::run([snapshot, directory, generation] {
+        const auto bytes = QJsonDocument(snapshot).toJson(QJsonDocument::Compact);
+        if (bytes.size() > 64 * 1024 * 1024) {
+            qWarning("会话过大，已保留原有存档");
+            return;
+        }
+        std::lock_guard lock(sessionSaveMutex);
+        if (sessionSaveGeneration.load(std::memory_order_relaxed) != generation) {
+            return;
+        }
+        writeSessionBytes(directory, bytes);
+    });
+}
+
+void NativeApplication::saveSessionSync() {
+    if (m_host->offline) {
+        return;
+    }
+    const auto snapshot = sessionState();
+    sessionSaveGeneration.fetch_add(1, std::memory_order_relaxed);
+    const auto bytes = QJsonDocument(snapshot).toJson(QJsonDocument::Compact);
+    const auto directory = AppStorage::dataDirectory();
     if (bytes.size() > 64 * 1024 * 1024) {
         qWarning("会话过大，已保留原有存档");
         return;
     }
-    if (!QDir().mkpath(directory) || !file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() ||
-        !file.commit()) {
-        qWarning("无法保存上次会话");
-    }
+    std::lock_guard lock(sessionSaveMutex);
+    writeSessionBytes(directory, bytes);
 }

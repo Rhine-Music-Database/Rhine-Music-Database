@@ -278,7 +278,7 @@ void NativeApplication::initialize() {
     sessionSaver->start();
     connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
         if (state == Qt::ApplicationInactive || state == Qt::ApplicationSuspended) {
-            saveSession();
+            saveSessionSync();
         }
     });
 #endif

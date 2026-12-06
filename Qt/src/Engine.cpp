@@ -154,7 +154,7 @@ Engine::Engine(QString path, bool offline, QObject *parent, PlaybackConnection *
     });
     app->initialize();
     connect(QCoreApplication::instance(), &QCoreApplication::aboutToQuit, this,
-            [this] { app->saveSession(); });
+            [this] { app->saveSessionSync(); });
     connect(&host, &Host::invalidated, this, [this] { wake(WakeSource::Host); });
     connect(&host, &Host::mediaChanged, this, &Engine::pollMedia, Qt::QueuedConnection);
     connect(&host, &Host::mediaAction, this, [this](QString value) {

@@ -12,6 +12,7 @@ class NativeApplication : public QObject {
     QJsonObject sessionState() const;
     bool restoreSessionState(const QJsonObject &saved);
     void saveSession();
+    void saveSessionSync();
     QJsonObject step(double time, double width, bool reuseScene = false, double windowWidth = 393.);
     void poll(double time, bool force = false);
     void mediaAction(QString action);
