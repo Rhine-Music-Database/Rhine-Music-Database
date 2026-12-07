@@ -8,6 +8,34 @@ Item {
     width: stage.width
     height: stage.height
 
+    // Android OEM 兜底：某些系统能收到顶部边缘手势，却不把隐藏的
+    // 状态栏标记为 transient-visible。只处理顶部窄带，系统栏随后自动回隐。
+    Item {
+        visible: Qt.platform.os === "android"
+        width: root.width
+        height: Math.min(root.height, 24 * root.stage.stageScale)
+
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton
+            property real originY: 0
+            property bool revealed: false
+
+            onPressed: function (mouse) {
+                originY = mouse.y;
+                revealed = false;
+            }
+            onPositionChanged: function (mouse) {
+                if (!revealed && mouse.y - originY > 8 * root.stage.stageScale) {
+                    revealed = true;
+                    root.backend.revealSystemBars();
+                }
+            }
+            onReleased: revealed = false
+            onCanceled: revealed = false
+        }
+    }
+
     function discoverGroupAt(stageX, stageY) {
         const zones = root.backend.state.discoverSwipeZones || [];
         for (let index = zones.length - 1; index >= 0; --index) {

@@ -3,6 +3,9 @@
 #include <ctime>
 #endif
 #include "Engine.h"
+#ifdef Q_OS_ANDROID
+#include "AndroidWindow.h"
+#endif
 #include "AppStorage.h"
 #include "ArchiveKeyboard.h"
 #include "PlatformFeatures.h"
@@ -1240,6 +1243,11 @@ void Engine::minimizeWindow() {
     }
     m_window->setWindowStates(m_window->windowStates() | Qt::WindowMinimized);
     m_window->setVisible(true);
+}
+void Engine::revealSystemBars() {
+#ifdef Q_OS_ANDROID
+    revealAndroidSystemBars();
+#endif
 }
 void Engine::toggleFullscreen() {
     if (!m_window) {

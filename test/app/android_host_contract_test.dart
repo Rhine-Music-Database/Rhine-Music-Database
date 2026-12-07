@@ -155,12 +155,18 @@ void main() {
       expect(bridge, contains('BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE'));
       expect(bridge, contains('controller.hide(WindowInsets.Type.statusBars()'));
       expect(bridge, contains('SYSTEM_UI_FLAG_IMMERSIVE_STICKY'));
-      expect(bridge, isNot(contains('controller.show(')));
+      expect(bridge, contains('revealSystemBars(Activity activity)'));
+      expect(bridge, contains('controller.show(WindowInsets.Type.statusBars()'));
+      expect(bridge, contains('TRANSIENT_BARS_MS = 3500L'));
       final String androidWindow = _source('Qt/src/AndroidWindow.cpp');
       expect(androidWindow, contains('RhineWindowBridge'));
       expect(androidWindow, contains('configureWindow'));
+      expect(androidWindow, contains('revealSystemBars'));
       expect(androidWindow, isNot(contains('kImmersiveSticky')));
       expect(androidWindow, isNot(contains('showFullScreen()')));
+      final String touchInput = _source('Qt/qml/TouchInput.qml');
+      expect(touchInput, contains('visible: Qt.platform.os === "android"'));
+      expect(touchInput, contains('root.backend.revealSystemBars()'));
     });
 
     test('host preference allowlist covers all live settings', () {
@@ -366,6 +372,18 @@ void main() {
       expect(touchInput, contains('dragThreshold: 8'));
       expect(touchInput, contains('centroid.scenePressPosition'));
       final String overlay = _source('Qt/qml/Overlay.qml');
+      expect(
+        overlay,
+        contains(
+          'TouchInput {\n'
+          '        anchors.fill: parent\n'
+          '        stage: overlay\n'
+          '        backend: rhine\n'
+          '        // 页面按钮由后面的 controls hit 层绘制；仲裁层必须位于它们之上，\n'
+          '        // 才能在按住文字后越过阈值时接管为滚动，并在纯点击释放时分发原 action。\n'
+          '        z: 1',
+        ),
+      );
       expect(overlay, contains('property bool pressMoved: false'));
       expect(overlay, contains('Math.hypot(mouse.x - pressOrigin.x'));
       expect(overlay, contains('if (!pressMoved && containsMouse) {\n                            rhine.action'));
@@ -389,6 +407,32 @@ void main() {
       expect(session, contains('void NativeApplication::saveSessionSync()'));
       final String nativeApplication = _source('Qt/src/NativeApplication.cpp');
       expect(nativeApplication, contains('saveSessionSync();'));
+    });
+
+    test('Android 3D policy reaches the renderer defaults', () {
+      final String renderer = _source('Qt/src/RhiScene.cpp');
+      final String policy = _source('Qt/src/render/AndroidRenderPolicy.h');
+      expect(renderer, contains('#include "render/AndroidRenderPolicy.h"'));
+      expect(
+        renderer,
+        contains(
+          'RhineRender::renderFlag("RHINE_VK_COMPACT_INSTANCES", true, false)',
+        ),
+      );
+      expect(
+        renderer,
+        contains(
+          'RhineRender::renderFlag("RHINE_VK_DISCARD_UNUSED_DEPTH", true, false)',
+        ),
+      );
+      expect(renderer, contains('RhineRender::androidInstancePoolOnGles()'));
+      expect(renderer, contains('rhi->backend() == QRhi::OpenGLES2'));
+      expect(renderer, contains('RhineRender::androidSkipIdleMotionWork()'));
+      expect(renderer, contains('RhineRender::androidDifferentialGlobals()'));
+      expect(renderer, contains('globalsSnapshotValid'));
+      expect(policy, contains('androidInstancePoolOnGles()'));
+      expect(policy, contains('androidSkipIdleMotionWork()'));
+      expect(policy, contains('androidDifferentialGlobals()'));
     });
   });
 }

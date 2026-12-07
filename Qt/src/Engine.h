@@ -132,6 +132,7 @@ class Engine : public QObject {
     Q_INVOKABLE void setGlassSeekExpanded(bool expanded);
     Q_INVOKABLE void toggleFullscreen();
     Q_INVOKABLE void minimizeWindow();
+    Q_INVOKABLE void revealSystemBars();
     // FG 路径呈现层是裸 QWindow（无 QQuickWindow），所以这里只要求 QWindow。
     void setWindow(QWindow *window, QQuickWindow *renderWindow = nullptr);
     // 返回诊断帧间隔覆盖值，未指定时由呈现侧自适应限速。

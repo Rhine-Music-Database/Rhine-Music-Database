@@ -43,6 +43,15 @@ void applyWindowShape() {
 void swallowAccessibilityUpdate(QAccessibleEvent *) {}
 }
 
+void revealAndroidSystemBars() {
+    const QJniObject activity(QNativeInterface::QAndroidApplication::context());
+    if (!activity.isValid()) {
+        return;
+    }
+    QJniObject::callStaticMethod<void>("rhine/music/database/RhineWindowBridge",
+                                       "revealSystemBars", "(Landroid/app/Activity;)V", activity);
+}
+
 /**
  * Qt can miss ApplicationActive when an Android permission dialog closes over
  * the same Activity. MainActivity::onResume calls this JNI entrypoint so the
