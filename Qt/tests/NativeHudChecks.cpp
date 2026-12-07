@@ -61,6 +61,16 @@ bool hasAction(const QJsonArray &hits, const QString &action) {
     return false;
 }
 
+int actionCount(const QJsonArray &hits, const QString &action) {
+    int count = 0;
+    for (const auto &value : hits) {
+        if (value.toObject()["action"].toString() == action) {
+            ++count;
+        }
+    }
+    return count;
+}
+
 // 辅助函数：获取指定 action 的 hit 对象
 QJsonObject getHit(const QJsonArray &hits, const QString &action) {
     for (const auto &value : hits) {
@@ -2168,6 +2178,19 @@ bool checkPortraitSettings(Host &host, Glyphs &glyphs, const QJsonObject &conten
         qCritical() << "The combined source page did not return to the settings index";
         return false;
     }
+    hud.action("settings:category:graphics");
+    draw();
+    const int discRotations = actionCount(hud.hits, "disc-rotation");
+    if (PlatformFeatures::discRotationAvailable() && discRotations != 1) {
+        qCritical() << "Graphics settings lost the disc rotation row";
+        return false;
+    }
+#ifdef Q_OS_ANDROID
+    if (hasHudText(hud.commands, "性能与诊断")) {
+        qCritical() << "Graphics settings kept an empty diagnostics section";
+        return false;
+    }
+#endif
 
     const auto originalTheme = hud.themeMode;
     const QString targetTheme = originalTheme == "light" ? "dark" : "light";

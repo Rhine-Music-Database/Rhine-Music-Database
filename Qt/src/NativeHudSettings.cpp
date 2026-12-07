@@ -444,10 +444,13 @@ SettingsCard::Model NativeHud::categorizedSettingsModel() {
     }
     if (!searching) {
         model.sections.removeIf([&](const auto &section) {
-            if (section.meta->customRenderer.isEmpty()) {
-                return section.rows.isEmpty();
+            if (settingsCategory(section.meta->id) != m_settingsCategory) {
+                return true;
             }
-            return settingsCategory(section.meta->id) != m_settingsCategory;
+            if (!section.meta->customRenderer.isEmpty()) {
+                return settingsCustomContent(section.meta->customRenderer, model.viewport.width()).isEmpty();
+            }
+            return section.rows.isEmpty();
         });
     }
     return model;
@@ -1158,10 +1161,8 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
 
     if (renderer == "performance") {
 #ifdef Q_OS_ANDROID
-        sectionRow(102, "DISC ROTATION", QStringLiteral("唱片旋转"),
-                   discRotation ? QStringLiteral("开启 / 点击关闭") : QStringLiteral("关闭 / 点击了解风险"),
-                   "disc-rotation", QStringLiteral("唱片旋转"),
-                   QStringLiteral("默认关闭；开启会增加持续渲染、耗电和发热。"));
+        // 唱片旋转由实验性功能承载；Android 的性能区没有诊断面板。
+        return;
 #else
         sectionRow(4, "PERFORMANCE", QStringLiteral("性能面板"), QStringLiteral("显示 / 隐藏 · F10"),
                    "performance:toggle", QStringLiteral("性能面板"),
