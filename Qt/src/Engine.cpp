@@ -1272,27 +1272,80 @@ void Engine::minimizeWindow() {
     m_window->setWindowStates(m_window->windowStates() | Qt::WindowMinimized);
     m_window->setVisible(true);
 }
+#ifdef Q_OS_WIN
+namespace {
+// Windows 11 给活动窗口画 1px 的 DWM 边框；窗口化时被标题栏遮住，全屏时整圈可见。
+void hideNativeBorder(HWND handle) {
+    using Setter = HRESULT(WINAPI *)(HWND, DWORD, LPCVOID, DWORD);
+    static const auto setter = [] {
+        const auto module = LoadLibraryW(L"dwmapi.dll");
+        return module ? reinterpret_cast<Setter>(GetProcAddress(module, "DwmSetWindowAttribute"))
+                      : nullptr;
+    }();
+    if (!setter) {
+        return;
+    }
+    const DWORD none = 0xFFFFFFFE;  // DWMWA_COLOR_NONE
+    constexpr DWORD BorderColor = 38;  // DWMWA_BORDER_COLOR
+    setter(handle, BorderColor, &none, sizeof(none));
+}
+}  // namespace
+#endif
+
 void Engine::toggleFullscreen() {
     if (!m_window) {
         return;
     }
 #ifdef Q_OS_WIN
-    // 两条实测结论：自定义边框窗口直接 showFullScreen() 会退化成最大化（客户区只到
-    // 工作区 1920x1040，于是露出边框）；而先最大化再进全屏，客户区就是完整的
-    // 1920x1080。所以这里固定走「先最大化、再全屏」，不再自己改窗口样式。
-    if (m_nativeFullscreen || m_window->visibility() == QWindow::FullScreen) {
-        m_nativeFullscreen = false;
-        m_window->showNormal();
-        if (m_fullscreenWasMaximized) {
-            m_window->showMaximized();
+    // 只在 Qt 的 FullScreen 状态下窗口才允许铺满整屏（普通/最大化都会被夹到工作区）。
+    // 所以先 showFullScreen() 拿到 1920x1080 的几何，再在下一帧把原生边框换成 WS_POPUP
+    // 去掉标题栏与可调边框，并清掉 Windows 11 的 1px 焦点边框。
+    const auto handle = reinterpret_cast<HWND>(m_window->winId());
+    if (!m_nativeFullscreen) {
+        RECT current{};
+        if (GetWindowRect(handle, &current)) {
+            m_fullscreenRect = QRect(current.left, current.top, current.right - current.left,
+                                     current.bottom - current.top);
         }
+        m_fullscreenWasMaximized = (m_window->windowStates() & Qt::WindowMaximized) != 0;
+        m_nativeFullscreen = true;
+        m_window->showFullScreen();
+        QTimer::singleShot(0, this, [this] {
+            if (!m_window) {
+                return;
+            }
+            const auto h = reinterpret_cast<HWND>(m_window->winId());
+            MONITORINFO mi{sizeof(MONITORINFO)};
+            if (!GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi)) {
+                return;
+            }
+            const auto style = GetWindowLongPtrW(h, GWL_STYLE);
+            m_fullscreenStyle = style;
+            SetWindowLongPtrW(h, GWL_STYLE,
+                              (style & ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX |
+                                         WS_MAXIMIZEBOX | WS_SYSMENU)) |
+                                  WS_POPUP);
+            // 往屏幕外多铺 1px：Windows 11 会给顶层窗口画 1px 焦点边框，
+            // 让它落在屏幕之外，画面四边就干净了。
+            SetWindowPos(h, HWND_TOPMOST, mi.rcMonitor.left - 1, mi.rcMonitor.top - 1,
+                         mi.rcMonitor.right - mi.rcMonitor.left + 2,
+                         mi.rcMonitor.bottom - mi.rcMonitor.top + 2,
+                         SWP_FRAMECHANGED | SWP_NOZORDER);
+            hideNativeBorder(h);
+            SetForegroundWindow(h);
+        });
         return;
     }
-    m_fullscreenWasMaximized = (m_window->windowStates() & Qt::WindowMaximized) != 0;
-    m_window->showMaximized();
-    m_window->showFullScreen();
-    m_window->requestActivate();
-    m_nativeFullscreen = true;
+    m_nativeFullscreen = false;
+    if (m_fullscreenStyle) {
+        SetWindowLongPtrW(handle, GWL_STYLE, LONG_PTR(m_fullscreenStyle));
+        SetWindowPos(handle, HWND_NOTOPMOST, 0, 0, 0, 0,
+                     SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
+    }
+    m_window->showNormal();
+    if (m_fullscreenWasMaximized) {
+        m_window->showMaximized();
+    }
     return;
 #endif
     if (m_window->visibility() == QWindow::FullScreen) {

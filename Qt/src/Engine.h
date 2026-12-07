@@ -592,6 +592,8 @@ class Engine : public QObject {
 #ifdef Q_OS_WIN
     bool m_nativeFullscreen = false;
     bool m_fullscreenWasMaximized = false;
+    qint64 m_fullscreenStyle = 0;
+    QRect m_fullscreenRect;
     QShortcut *m_fullscreenShortcut = nullptr;
 #endif
     QString m_loginMethod;
