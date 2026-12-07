@@ -503,27 +503,6 @@ bool WindowsTaskbar::nativeEventFilter(const QByteArray &, void *message, qintpt
             *result = 0;
             return true;
         }
-        // 严格边界保护：非全屏时窗口不得越过工作区——一旦越界就压在任务栏上。
-        // 放在 WM_WINDOWPOSCHANGING 里钳制，覆盖最大化、还原、外部 SetWindowPos 所有路径。
-        if (event->message == WM_WINDOWPOSCHANGING &&
-            m_window->visibility() != QWindow::FullScreen) {
-            auto *position = reinterpret_cast<WINDOWPOS *>(event->lParam);
-            MONITORINFO monitor{sizeof(MONITORINFO)};
-            if (position && !(position->flags & SWP_NOSIZE) &&
-                GetMonitorInfoW(MonitorFromWindow(m_handle, MONITOR_DEFAULTTONEAREST), &monitor)) {
-                const auto &work = monitor.rcWork;
-                const int workLeft = int(work.left);
-                const int workTop = int(work.top);
-                const int workRight = int(work.right);
-                const int workBottom = int(work.bottom);
-                position->cx = std::min(position->cx, workRight - workLeft);
-                position->cy = std::min(position->cy, workBottom - workTop);
-                if (!(position->flags & SWP_NOMOVE)) {
-                    position->x = std::clamp(position->x, workLeft, workRight - position->cx);
-                    position->y = std::clamp(position->y, workTop, workBottom - position->cy);
-                }
-            }
-        }
         if (event->message == WM_NCHITTEST && m_window->visibility() != QWindow::FullScreen) {
             POINT point{short(LOWORD(event->lParam)), short(HIWORD(event->lParam))};
             ScreenToClient(m_handle, &point);
