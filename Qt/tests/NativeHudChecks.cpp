@@ -162,6 +162,14 @@ bool checkSettingsSchema() {
             return false;
         }
     }
+    const auto storage = std::find_if(sections.cbegin(), sections.cend(), [](const auto &section) {
+        return section.id == SettingsSchema::SectionId::Storage;
+    });
+    if (storage == sections.cend() || storage->customRenderer != "storage" ||
+        storage->customHeight < 274) {
+        qCritical() << "Storage section height no longer clears history before defaults";
+        return false;
+    }
     QStringList audio{"quality"};
     if constexpr (PlatformFeatures::AutomaticTransition) {
         audio.append("apple-smart-transition");
