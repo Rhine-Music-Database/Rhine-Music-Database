@@ -24,6 +24,9 @@
 #include "render/HudDirtyRect.h"
 #include "render/HudLayers.h"
 #endif
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 #include <QAccessible>
 #include <QCoreApplication>
 #include <QDir>
@@ -1261,6 +1264,44 @@ void Engine::toggleFullscreen() {
     if (!m_window) {
         return;
     }
+#ifdef Q_OS_WIN
+    // Qt 的 showFullScreen() 在带自定义边框的窗口上会退化成最大化：普通窗口按 F11 后
+    // 样式仍带 WS_MAXIMIZE + WS_THICKFRAME，客户区只铺到工作区，四周就露出边框。
+    // 这里直接用 Win32 做真全屏：换 WS_POPUP 并铺满显示器，退出时还原样式与像素位置。
+    const auto handle = reinterpret_cast<HWND>(m_window->winId());
+    if (!m_nativeFullscreen) {
+        MONITORINFO monitor{sizeof(MONITORINFO)};
+        const bool monitorOk = GetMonitorInfoW(MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST), &monitor);
+        RECT current{};
+        const bool rectOk = GetWindowRect(handle, &current);
+        if (!monitorOk || !rectOk) {
+            return;
+        }
+        m_fullscreenStyle = GetWindowLongPtrW(handle, GWL_STYLE);
+        m_fullscreenRect = QRect(current.left, current.top, current.right - current.left,
+                                 current.bottom - current.top);
+        m_fullscreenWasMaximized = IsZoomed(handle);
+        SetWindowLongPtrW(handle, GWL_STYLE,
+                          (m_fullscreenStyle & ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX |
+                                                 WS_MAXIMIZEBOX | WS_SYSMENU)) |
+                              WS_POPUP);
+        SetWindowPos(handle, HWND_TOP, monitor.rcMonitor.left, monitor.rcMonitor.top,
+                     monitor.rcMonitor.right - monitor.rcMonitor.left,
+                     monitor.rcMonitor.bottom - monitor.rcMonitor.top,
+                     SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+        m_nativeFullscreen = true;
+    } else {
+        SetWindowLongPtrW(handle, GWL_STYLE, LONG_PTR(m_fullscreenStyle));
+        SetWindowPos(handle, nullptr, m_fullscreenRect.x(), m_fullscreenRect.y(),
+                     m_fullscreenRect.width(), m_fullscreenRect.height(),
+                     SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOOWNERZORDER);
+        if (m_fullscreenWasMaximized) {
+            ShowWindow(handle, SW_MAXIMIZE);
+        }
+        m_nativeFullscreen = false;
+    }
+    return;
+#endif
     if (m_window->visibility() == QWindow::FullScreen) {
         m_window->setVisibility(m_windowedVisibility);
     } else {

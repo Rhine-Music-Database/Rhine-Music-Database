@@ -587,6 +587,12 @@ class Engine : public QObject {
     std::unique_ptr<AppleHudGlass> m_appleHudGlass;
 #endif
     QWindow::Visibility m_windowedVisibility = QWindow::Windowed;
+#ifdef Q_OS_WIN
+    bool m_nativeFullscreen = false;
+    qint64 m_fullscreenStyle = 0;
+    QRect m_fullscreenRect;
+    bool m_fullscreenWasMaximized = false;
+#endif
     QString m_loginMethod;
     QString m_cover;
     QImage m_coverImage;
