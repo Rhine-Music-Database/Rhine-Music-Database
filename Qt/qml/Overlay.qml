@@ -221,6 +221,9 @@ Item {
         anchors.fill: parent
         stage: overlay
         backend: rhine
+        // 页面按钮由后面的 controls hit 层绘制；仲裁层必须位于它们之上，
+        // 才能在按住文字后越过阈值时接管为滚动，并在纯点击释放时分发原 action。
+        z: 1
     }
     // 阻止事件进入资料库
     MouseArea {
