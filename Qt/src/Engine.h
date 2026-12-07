@@ -591,9 +591,7 @@ class Engine : public QObject {
     QWindow::Visibility m_windowedVisibility = QWindow::Windowed;
 #ifdef Q_OS_WIN
     bool m_nativeFullscreen = false;
-    bool m_fullscreenWasMaximized = false;
-    qint64 m_fullscreenStyle = 0;
-    QRect m_fullscreenRect;
+    bool m_fsWasMaximized = false;
     QShortcut *m_fullscreenShortcut = nullptr;
 #endif
     QString m_loginMethod;

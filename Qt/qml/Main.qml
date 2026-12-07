@@ -9,6 +9,8 @@ import Rhine.Native 1.0
 Window {
     id: root
     readonly property bool ios: Qt.platform.os === "ios"
+    width: 1280
+    height: 720
     // iOS 窗口尺寸跟随屏幕；给桌面保留的最小尺寸在手机上会把布局顶破。
     minimumWidth: ios ? 0 : 320
     minimumHeight: ios ? 0 : 540
@@ -42,11 +44,6 @@ Window {
     onWidthChanged: rhine.resize(width, height)
     onHeightChanged: rhine.resize(width, height)
     Component.onCompleted: {
-        // 起始尺寸用赋值而不是绑定：绑定会盖掉 Engine 与全屏切换对窗口几何的设置。
-        if (width <= 0 || height <= 0) {
-            width = 1280;
-            height = 720;
-        }
         rhine.resize(width, height);
         // 焦点原本落在 Window 里的 inputLayer 上；拆层后它在 Overlay 内部。
         overlay.focusInputLayer();
