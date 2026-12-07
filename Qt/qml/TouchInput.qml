@@ -53,6 +53,98 @@ Item {
         }
     }
 
+    // 孤星曲目的文字热区同样会先收到按压。给整列一个稳定视口，
+    // 点击在释放时执行，垂直拖动改走现有滚轮选曲语义。
+    MouseArea {
+        id: archiveTrackScrollInput
+        objectName: "archiveTrackScrollInput"
+        readonly property var region: root.backend.state.archiveTrackScrollRect
+        visible: !!region && !root.backend.state.closing && !root.backend.state.viewer
+        x: region ? region.x * root.stage.stageScale : 0
+        y: region ? region.y * root.stage.stageScale : 0
+        width: region ? region.width * root.stage.stageScale : 0
+        height: region ? region.height * root.stage.stageScale : 0
+        acceptedButtons: Qt.LeftButton
+        preventStealing: true
+        property bool gestureActive: false
+        property bool dragged: false
+        property real originY: 0
+        property real previousY: 0
+        property real accumulatedY: 0
+        readonly property real stepDistance: 88 * root.stage.stageScale
+        property string pressedAction: ""
+
+        function actionAt(mouseX, mouseY) {
+            const stageX = (x + mouseX) / root.stage.stageScale;
+            const stageY = (y + mouseY) / root.stage.stageScale;
+            for (let index = root.backend.hits.length - 1; index >= 0; --index) {
+                const hit = root.backend.hits[index];
+                if (stageX >= hit.x && stageX <= hit.x + hit.width &&
+                    stageY >= hit.y && stageY <= hit.y + hit.height) {
+                    return hit.action;
+                }
+            }
+            return "";
+        }
+
+        onPressed: function (mouse) {
+            root.stage.focusInputLayer();
+            gestureActive = true;
+            dragged = false;
+            originY = mouse.y;
+            previousY = mouse.y;
+            accumulatedY = 0;
+            pressedAction = actionAt(mouse.x, mouse.y);
+        }
+        onPositionChanged: function (mouse) {
+            if (!gestureActive || !pressed) {
+                return;
+            }
+            if (!dragged && Math.abs(mouse.y - originY) <= 6) {
+                return;
+            }
+            dragged = true;
+            pressedAction = "";
+            const delta = mouse.y - previousY;
+            previousY = mouse.y;
+            if (delta === 0) {
+                return;
+            }
+            accumulatedY += delta;
+            const steps = Math.trunc(Math.abs(accumulatedY) / stepDistance);
+            if (steps > 0) {
+                const keyName = accumulatedY < 0 ? "ArrowDown" : "ArrowUp";
+                for (let index = 0; index < steps; ++index) {
+                    root.backend.key(keyName, false);
+                }
+                accumulatedY += steps * stepDistance * (accumulatedY < 0 ? 1 : -1);
+            }
+        }
+        onReleased: {
+            if (!gestureActive) {
+                return;
+            }
+            const action = pressedAction;
+            const wasDragging = dragged;
+            gestureActive = false;
+            dragged = false;
+            pressedAction = "";
+            if (!wasDragging && action !== "") {
+                root.backend.action(action);
+            }
+        }
+        onCanceled: {
+            gestureActive = false;
+            dragged = false;
+            pressedAction = "";
+        }
+        onWheel: function (wheel) {
+            root.backend.wheelInput((x + wheel.x) / root.stage.stageScale,
+                (y + wheel.y) / root.stage.stageScale, wheel.pixelDelta.y, wheel.angleDelta.y);
+            wheel.accepted = true;
+        }
+    }
+
     // 设置正文以稳定输入面接收点按和拖动，滚动过程中行重建也不会改变按压目标。
     MouseArea {
         id: settingsInput
