@@ -186,14 +186,14 @@ class _EntryAppState extends State<EntryApp> {
         Text('选择使用模式', style: Theme.of(context).textTheme.headlineSmall),
         const SizedBox(height: 12),
         const Text(
-          '完全模式使用原生 Qt 界面、3D 资料库与完整播放链路。\n'
+          '驻派模式使用原生 Qt 界面、3D 资料库与完整播放链路。\n'
           '行动模式使用 Flutter 界面与独立播放能力，不提供 3D 资料库。',
         ),
         const SizedBox(height: 24),
         FilledButton(
           key: const Key('entry-full'),
           onPressed: () => unawaited(_start(RhineMode.full)),
-          child: const Text('完全模式'),
+          child: const Text('驻派模式'),
         ),
         const SizedBox(height: 12),
         OutlinedButton(

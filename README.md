@@ -6,7 +6,7 @@
 
 本项目是对《明日方舟》特别映像「莱茵生命：访问」终端界面的非官方复刻。
 
-当前发布目标为 **Android Flutter 入口 + Flutter LiteMode + 纯 Qt FullMode**。Flutter 负责任务入口、模式选择和行动模式；选择完全模式后由独立 Qt Activity 承担全部界面、3D、播放和插件运行时，不再通过 Flutter PlatformView 混挂业务页面。支持 Android 9（API 28）及以上、`arm64-v8a`。
+当前发布目标为 **Android Flutter 入口 + Flutter LiteMode + 纯 Qt FullMode**。Flutter 负责任务入口、模式选择和行动模式；选择驻派模式后由独立 Qt Activity 承担全部界面、3D、播放和插件运行时，不再通过 Flutter PlatformView 混挂业务页面。支持 Android 9（API 28）及以上、`arm64-v8a`。
 
 Rhine Music Database 提供插件化多来源检索、账号登录、播放、同步歌词、关联 MV 与 Android 系统媒体控制。
 
