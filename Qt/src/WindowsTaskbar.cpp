@@ -503,9 +503,9 @@ bool WindowsTaskbar::nativeEventFilter(const QByteArray &, void *message, qintpt
             *result = 0;
             return true;
         }
-        // 严格边界保护：普通窗口不得越过工作区（最大化由 WM_NCCALCSIZE 自己算客户区，
-        // 窗口外扩的 8px 是不可见边框，钳制它反而会让内容留出黑边）。
-        if (event->message == WM_WINDOWPOSCHANGING && !IsZoomed(m_handle) &&
+        // 严格边界保护：非全屏时窗口不得越过工作区——一旦越界就压在任务栏上。
+        // 放在 WM_WINDOWPOSCHANGING 里钳制，覆盖最大化、还原、外部 SetWindowPos 所有路径。
+        if (event->message == WM_WINDOWPOSCHANGING &&
             m_window->visibility() != QWindow::FullScreen) {
             auto *position = reinterpret_cast<WINDOWPOS *>(event->lParam);
             MONITORINFO monitor{sizeof(MONITORINFO)};
