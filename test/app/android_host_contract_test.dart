@@ -369,6 +369,8 @@ void main() {
       expect(overlay, contains('property bool pressMoved: false'));
       expect(overlay, contains('Math.hypot(mouse.x - pressOrigin.x'));
       expect(overlay, contains('if (!pressMoved && containsMouse) {\n                            rhine.action'));
+      expect(overlay, contains('function scrollableAction(action)'));
+      expect(overlay, contains('mouse.device === PointerDevice.Mouse'));
       final String hud = _source('Qt/src/NativeHud.cpp');
       expect(hud, contains('archiveTrackScrollRect'));
       expect(touchInput, contains('id: archiveTrackScrollInput'));

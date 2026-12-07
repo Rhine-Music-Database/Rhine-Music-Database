@@ -74,6 +74,19 @@ Item {
         accountField.text = "";
         captchaField.text = "";
     }
+    function scrollableAction(action) {
+        return action.startsWith("archive:track:") ||
+            action.startsWith("music:result:") ||
+            action.startsWith("music:expand:") ||
+            action.startsWith("music:track:") ||
+            action.startsWith("music:album-track:") ||
+            action.startsWith("music:artist-album:") ||
+            action.startsWith("player:queue:") ||
+            action.startsWith("audio-cache:") ||
+            action.startsWith("comments:") ||
+            action.startsWith("discover:") ||
+            action.startsWith("plugin");
+    }
 
     Connections {
         target: rhine
@@ -204,6 +217,11 @@ Item {
             event.accepted = rhine.keyEvent(event.key, event.modifiers, event.text, event.isAutoRepeat);
         }
     }
+    TouchInput {
+        anchors.fill: parent
+        stage: overlay
+        backend: rhine
+    }
     // 阻止事件进入资料库
     MouseArea {
         objectName: "playerBarInputShield"
@@ -332,6 +350,14 @@ Item {
                     property bool pressMoved: false
                     onEntered: rhine.pointer("pointerleave", 0, 0)
                     onPositionChanged: function (mouse) {
+                        // Desktop mouse drag should start immediately; touch is
+                        // arbitrated by TouchInput because the hit layer sits above it.
+                        if (pressed && mouse.device === PointerDevice.Mouse &&
+                            scrollableAction(modelData.action)) {
+                            const p = mapToItem(inputLayer, mouse.x, mouse.y);
+                            rhine.wheelInput(p.x / overlay.stageScale,
+                                             p.y / overlay.stageScale, 0, -1);
+                        }
                         if (pressed && Math.hypot(mouse.x - pressOrigin.x,
                                                   mouse.y - pressOrigin.y) > 8) {
                             pressMoved = true;
@@ -432,10 +458,6 @@ Item {
                 wheel.accepted = true;
             }
         }
-    }
-    TouchInput {
-        stage: overlay
-        backend: rhine
     }
     // 封面查看页的触控：单指拖动交给 inputLayer → NativeViewer 做球面旋转；
     // 双指捏合走与桌面滚轮同一条通路做缩放；双指拖动（质心位移）做平移。

@@ -35,7 +35,7 @@ Item {
             acceptedDevices: PointerDevice.TouchScreen
             grabPermissions: PointerHandler.CanTakeOverFromAnything
             dragThreshold: 8
-            enabled: !root.stage.compactLayout && !root.backend.state.viewer &&
+            enabled: !root.stage.compactLayout && !root.backend.state.viewer && !root.backend.state.archiveTrackList &&
                 (!root.stage.ios || root.backend.state.archiveTrackList ||
                  !!root.backend.state.modal || root.backend.state.mode === "detail")
             xAxis.enabled: false
@@ -252,20 +252,6 @@ Item {
         width: root.stage.width
         height: (root.backend.state.archiveListY || 0) * root.stage.stageScale
 
-        DragHandler {
-            target: null
-            acceptedDevices: PointerDevice.TouchScreen
-            xAxis.enabled: false
-            property real previousY: 0
-            onActiveChanged: previousY = 0
-            onTranslationChanged: {
-                if (active) {
-                    const delta = translation.y - previousY;
-                    previousY = translation.y;
-                    root.backend.wheelInput(centroid.scenePressPosition.x / root.stage.stageScale, centroid.scenePressPosition.y / root.stage.stageScale, root.stage.compactLayout ? delta : delta / root.stage.stageScale, 0);
-                }
-            }
-        }
     }
 
     // 在稳定的输入面上区分点击与拖动，内容重绘时仍保留原来的手势目标。
@@ -290,6 +276,8 @@ Item {
         preventStealing: true
         hoverEnabled: true
         cursorShape: discover || hoverAction !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor
+        readonly property var player: root.backend.state.playerBounds
+        readonly property real playerTop: player ? player.y * root.stage.stageScale : root.height
 
         property bool gestureActive: false
         property bool archiveGesture: false
@@ -340,6 +328,12 @@ Item {
 
         onPressed: function (mouse) {
             root.stage.focusInputLayer();
+            const globalY = y + mouse.y;
+            // 播放条上缘 30 个舞台单位仍属于页面；更低区域交给宿主播放条本身。
+            if (!archive && globalY >= playerTop + 30 * root.stage.stageScale) {
+                mouse.accepted = false;
+                return;
+            }
             const stoppedFlick = root.backend.stopCompactFlick();
             gestureActive = true;
             archiveGesture = archive;

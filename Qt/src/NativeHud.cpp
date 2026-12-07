@@ -539,14 +539,14 @@ QJsonObject NativeHud::sourceState() const {
     }
     const auto visibleQuery = isPlaylistSearchScoped() ? m_playlistSearchQuery : query;
     const auto inset = glassInsetColor();
-    QJsonObject archiveTrackScrollRect;
-    if (trackListMode && supportsTrackList() && !m_responsive.compact() && !m_archiveOverviewSelection) {
+    QJsonObject archiveScrollRect;
+    if (trackListMode && !m_responsive.compact() && !m_archiveOverviewSelection) {
         const auto left = navigationLeft(width);
-        archiveTrackScrollRect = {
+        archiveScrollRect = {
             {"x", left - 4.},
-            {"y", 219.},
+            {"y", 50.},
             {"width", std::max(0., width - left + 4.)},
-            {"height", 610.},
+            {"height", std::max(0., 900. - 50.)},
         };
     }
     return {
@@ -616,7 +616,7 @@ QJsonObject NativeHud::sourceState() const {
         {"trackListMode", trackListMode},
         {"archiveTrackList", trackListMode && m_music->desktopArchiveViewing() && supportsTrackList()},
         {"archiveTrackScrollRect",
-         archiveTrackScrollRect.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(archiveTrackScrollRect)},
+         archiveScrollRect.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(archiveScrollRect)},
         {"detailSort", detailSort},
         {"detailQuery", detailQuery},
         {"searchStatus", m_music->sourceMessage(0)},
