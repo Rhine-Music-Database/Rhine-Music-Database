@@ -13,6 +13,8 @@
 #include <QQueue>
 #include <QElapsedTimer>
 #include <QSet>
+
+class QShortcut;
 #include <QPointF>
 #include <QRectF>
 #include <QVariantMap>
@@ -589,10 +591,8 @@ class Engine : public QObject {
     QWindow::Visibility m_windowedVisibility = QWindow::Windowed;
 #ifdef Q_OS_WIN
     bool m_nativeFullscreen = false;
-    qint64 m_fullscreenStyle = 0;
-    QRect m_fullscreenRect;
-    QRect m_fullscreenLogical;
     bool m_fullscreenWasMaximized = false;
+    QShortcut *m_fullscreenShortcut = nullptr;
 #endif
     QString m_loginMethod;
     QString m_cover;

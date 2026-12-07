@@ -251,7 +251,9 @@ Item {
         onActivated: Qt.quit()
     }
     Shortcut {
-        sequences: Qt.platform.os === "osx" ? [StandardKey.FullScreen, "F11"] : ["F11"]
+        // Windows 由 Engine 的应用级 QShortcut 处理（不依赖窗口激活），这里只负责其它平台。
+        sequences: Qt.platform.os === "windows" ? []
+                                                   : (Qt.platform.os === "osx" ? [StandardKey.FullScreen, "F11"] : ["F11"])
         context: overlay.shortcutContext
         enabled: overlay.hostShortcutsEnabled
         onActivated: rhine.toggleFullscreen()

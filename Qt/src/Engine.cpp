@@ -41,6 +41,7 @@
 #include <QPainter>
 #include <QQuickWindow>
 #include <QScreen>
+#include <QShortcut>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QWheelEvent>
@@ -1231,6 +1232,17 @@ void Engine::setWindow(QWindow *window, QQuickWindow *renderWindow) {
 #endif
     m_window = window;
     m_renderWindow = renderWindow ? renderWindow : qobject_cast<QQuickWindow *>(window);
+#ifdef Q_OS_WIN
+    // F11 不能只靠 QML 里的 Shortcut：那条要求宿主窗口 active，而全屏切换本身要改窗口样式，
+    // 正是最容易掉激活的操作；一旦掉了，快捷键就再也按不动。这里挂应用级 QShortcut。
+    delete m_fullscreenShortcut;
+    m_fullscreenShortcut = nullptr;
+    if (m_window) {
+        m_fullscreenShortcut = new QShortcut(QKeySequence(Qt::Key_F11), m_window);
+        m_fullscreenShortcut->setContext(Qt::ApplicationShortcut);
+        connect(m_fullscreenShortcut, &QShortcut::activated, this, &Engine::toggleFullscreen);
+    }
+#endif
 }
 int Engine::frameIntervalMs() const {
     // 返回 >0 表示「人为覆盖帧间隔」；返回 -1 表示交给 tick() 里的动态自适应。
@@ -1265,46 +1277,22 @@ void Engine::toggleFullscreen() {
         return;
     }
 #ifdef Q_OS_WIN
-    // Qt 的 showFullScreen() 在带自定义边框的窗口上会退化成最大化：普通窗口按 F11 后
-    // 样式仍带 WS_MAXIMIZE + WS_THICKFRAME，客户区只铺到工作区，四周就露出边框。
-    // 这里直接用 Win32 做真全屏：换 WS_POPUP 并铺满显示器，退出时还原样式与像素位置。
-    const auto handle = reinterpret_cast<HWND>(m_window->winId());
-    MONITORINFO monitor{sizeof(MONITORINFO)};
-    const bool monitorOk = GetMonitorInfoW(MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST), &monitor);
-    RECT current{};
-    const bool rectOk = GetWindowRect(handle, &current);
-    if (!m_nativeFullscreen) {
-        if (!monitorOk || !rectOk) {
-            return;
-        }
-        m_fullscreenStyle = GetWindowLongPtrW(handle, GWL_STYLE);
-        m_fullscreenRect = QRect(current.left, current.top, current.right - current.left,
-                                 current.bottom - current.top);
-        m_fullscreenLogical = m_window->geometry();
-        m_fullscreenWasMaximized = IsZoomed(handle);
-        SetWindowLongPtrW(handle, GWL_STYLE,
-                          (m_fullscreenStyle & ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX |
-                                                 WS_MAXIMIZEBOX | WS_SYSMENU)) |
-                              WS_POPUP);
-        SetWindowPos(handle, HWND_TOP, 0, 0, 0, 0,
-                     SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER);
-        // 样式只能通过 Win32 改，尺寸必须回到 Qt：只调 SetWindowPos 时 QQuickWindow 不知道
-        // 自己变大了，离屏层按旧尺寸重建，画面停在原来高度上，看起来就像留了一圈边框。
-        const auto *screen = m_window->screen();
-        if (screen) {
-            m_window->setGeometry(screen->geometry());
-        }
-        m_nativeFullscreen = true;
-    } else {
-        SetWindowLongPtrW(handle, GWL_STYLE, LONG_PTR(m_fullscreenStyle));
-        SetWindowPos(handle, nullptr, 0, 0, 0, 0,
-                     SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER);
-        m_window->setGeometry(m_fullscreenLogical);
+    // 两条实测结论：自定义边框窗口直接 showFullScreen() 会退化成最大化（客户区只到
+    // 工作区 1920x1040，于是露出边框）；而先最大化再进全屏，客户区就是完整的
+    // 1920x1080。所以这里固定走「先最大化、再全屏」，不再自己改窗口样式。
+    if (m_nativeFullscreen || m_window->visibility() == QWindow::FullScreen) {
+        m_nativeFullscreen = false;
+        m_window->showNormal();
         if (m_fullscreenWasMaximized) {
             m_window->showMaximized();
         }
-        m_nativeFullscreen = false;
+        return;
     }
+    m_fullscreenWasMaximized = (m_window->windowStates() & Qt::WindowMaximized) != 0;
+    m_window->showMaximized();
+    m_window->showFullScreen();
+    m_window->requestActivate();
+    m_nativeFullscreen = true;
     return;
 #endif
     if (m_window->visibility() == QWindow::FullScreen) {
