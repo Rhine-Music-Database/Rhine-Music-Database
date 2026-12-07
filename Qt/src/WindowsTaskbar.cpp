@@ -488,11 +488,17 @@ bool WindowsTaskbar::nativeEventFilter(const QByteArray &, void *message, qintpt
         if (event->message == WM_NCCALCSIZE && event->wParam) {
             // Retain the custom title bar; maximized client geometry must exclude
             // the taskbar rather than extending to the entire monitor.
-            if (IsZoomed(m_handle)) {
-                MONITORINFO monitor{sizeof(MONITORINFO)};
-                if (GetMonitorInfoW(MonitorFromWindow(m_handle, MONITOR_DEFAULTTONEAREST), &monitor)) {
-                    reinterpret_cast<NCCALCSIZE_PARAMS *>(event->lParam)->rgrc[0] = monitor.rcWork;
+            MONITORINFO monitor{sizeof(MONITORINFO)};
+            const bool known =
+                GetMonitorInfoW(MonitorFromWindow(m_handle, MONITOR_DEFAULTTONEAREST), &monitor);
+            if (m_window->visibility() == QWindow::FullScreen) {
+                // 全屏必须显式铺满整个显示器：部分驱动/缩放下 Qt 会保留 WS_THICKFRAME，
+                // 沿用系统算出的客户区就会在四周留下边框。
+                if (known) {
+                    reinterpret_cast<NCCALCSIZE_PARAMS *>(event->lParam)->rgrc[0] = monitor.rcMonitor;
                 }
+            } else if (IsZoomed(m_handle) && known) {
+                reinterpret_cast<NCCALCSIZE_PARAMS *>(event->lParam)->rgrc[0] = monitor.rcWork;
             }
             *result = 0;
             return true;
