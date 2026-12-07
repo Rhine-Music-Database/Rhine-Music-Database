@@ -1337,11 +1337,14 @@ void Engine::toggleFullscreen() {
         return;
     }
     m_nativeFullscreen = false;
+    SetWindowPos(handle, HWND_NOTOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     if (m_fullscreenStyle) {
         SetWindowLongPtrW(handle, GWL_STYLE, LONG_PTR(m_fullscreenStyle));
-        SetWindowPos(handle, HWND_NOTOPMOST, 0, 0, 0, 0,
-                     SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
+        m_fullscreenStyle = 0;
     }
+    // 样式必须交回 Qt：残留的 WS_POPUP 会让接下来的最大化窗口盖住任务栏。
+    m_window->setFlags(m_window->flags());
     m_window->showNormal();
     if (m_fullscreenWasMaximized) {
         m_window->showMaximized();
