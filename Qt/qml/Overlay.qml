@@ -21,7 +21,7 @@ Item {
     // 舞台换算：原来是 Window 上的 root.stageScale 与 root.stageWidth。
     // 默认由 Main.qml 注入；不注入时按自身尺寸回退，这样 FG 宿主只设置尺寸
     // 也能得到同一套舞台坐标。height 为 0 时避免除零（离屏窗口创建到设尺寸之间会短暂为 0）。
-    property real stageScale: height > 0 ? height / 1080 : 1
+    property real stageScale: (Screen.height > 0 ? Screen.height : height) / 1080
     property real stageWidth: width / stageScale
 
     // 受控呈现使用原生 QWindow；默认路径由 Main.qml 注入 QML Window。

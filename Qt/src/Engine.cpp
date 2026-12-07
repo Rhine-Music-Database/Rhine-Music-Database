@@ -2702,7 +2702,11 @@ void Engine::step(double time) {
 #if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
     // 只比对一次：hudDirtyRect 内部的「公共前缀 + 公共后缀」顺带就能判出「逐条相同」，
     // 不必再跑一遍 `commands != m_commands` 的深比较——那是同一条命令流的第二遍遍历。
-    const double stageWidth = m_height > 0 ? m_width / (m_height / 1080) : 1920;
+    // 舞台宽度与 QML 侧保持同一基准：按屏幕高度换算，窗口化与全屏切换时控件尺寸不变。
+    const auto *screen = m_window ? m_window->screen() : nullptr;
+    const double screenHeight =
+        screen && screen->geometry().height() > 0 ? screen->geometry().height() : m_height;
+    const double stageWidth = screenHeight > 0 ? m_width / (screenHeight / 1080) : 1920;
     const QSizeF stageSize(stageWidth, 1080);
 #ifdef Q_OS_IOS
     const bool forceFullDuringTransition = clock.elapsed() < m_hudTransitionUntilMs || m_detailGrace;
