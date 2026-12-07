@@ -1269,34 +1269,39 @@ void Engine::toggleFullscreen() {
     // 样式仍带 WS_MAXIMIZE + WS_THICKFRAME，客户区只铺到工作区，四周就露出边框。
     // 这里直接用 Win32 做真全屏：换 WS_POPUP 并铺满显示器，退出时还原样式与像素位置。
     const auto handle = reinterpret_cast<HWND>(m_window->winId());
+    MONITORINFO monitor{sizeof(MONITORINFO)};
+    const bool monitorOk = GetMonitorInfoW(MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST), &monitor);
+    RECT current{};
+    const bool rectOk = GetWindowRect(handle, &current);
     if (!m_nativeFullscreen) {
-        MONITORINFO monitor{sizeof(MONITORINFO)};
-        const bool monitorOk = GetMonitorInfoW(MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST), &monitor);
-        RECT current{};
-        const bool rectOk = GetWindowRect(handle, &current);
         if (!monitorOk || !rectOk) {
             return;
         }
         m_fullscreenStyle = GetWindowLongPtrW(handle, GWL_STYLE);
         m_fullscreenRect = QRect(current.left, current.top, current.right - current.left,
                                  current.bottom - current.top);
+        m_fullscreenLogical = m_window->geometry();
         m_fullscreenWasMaximized = IsZoomed(handle);
         SetWindowLongPtrW(handle, GWL_STYLE,
                           (m_fullscreenStyle & ~(WS_CAPTION | WS_THICKFRAME | WS_MINIMIZEBOX |
                                                  WS_MAXIMIZEBOX | WS_SYSMENU)) |
                               WS_POPUP);
-        SetWindowPos(handle, HWND_TOP, monitor.rcMonitor.left, monitor.rcMonitor.top,
-                     monitor.rcMonitor.right - monitor.rcMonitor.left,
-                     monitor.rcMonitor.bottom - monitor.rcMonitor.top,
-                     SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+        SetWindowPos(handle, HWND_TOP, 0, 0, 0, 0,
+                     SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER);
+        // 样式只能通过 Win32 改，尺寸必须回到 Qt：只调 SetWindowPos 时 QQuickWindow 不知道
+        // 自己变大了，离屏层按旧尺寸重建，画面停在原来高度上，看起来就像留了一圈边框。
+        const auto *screen = m_window->screen();
+        if (screen) {
+            m_window->setGeometry(screen->geometry());
+        }
         m_nativeFullscreen = true;
     } else {
         SetWindowLongPtrW(handle, GWL_STYLE, LONG_PTR(m_fullscreenStyle));
-        SetWindowPos(handle, nullptr, m_fullscreenRect.x(), m_fullscreenRect.y(),
-                     m_fullscreenRect.width(), m_fullscreenRect.height(),
-                     SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOOWNERZORDER);
+        SetWindowPos(handle, nullptr, 0, 0, 0, 0,
+                     SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER);
+        m_window->setGeometry(m_fullscreenLogical);
         if (m_fullscreenWasMaximized) {
-            ShowWindow(handle, SW_MAXIMIZE);
+            m_window->showMaximized();
         }
         m_nativeFullscreen = false;
     }
