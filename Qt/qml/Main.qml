@@ -36,9 +36,7 @@ Window {
     }
     // 舞台换算留在 Window 上：Overlay 注入后与原值完全相同，但公开属性不变，
     // 外部（测试/后续 FG 宿主）仍可按原方式读取。
-    // 布局基准取屏幕高度而不是窗口高度：窗口化与全屏之间切换时控件尺寸保持不变，
-    // 否则同一个控制框会因为高度从 1040 变 1080 而整体拉长。
-    property real stageScale: (Screen.height > 0 ? Screen.height : height) / 1080
+    property real stageScale: height / 1080
     property real stageWidth: width / stageScale
     onVisibilityChanged: function (visibility) {
         rhine.setVisible(visible && visibility !== Window.Minimized);
