@@ -18,6 +18,7 @@
 #include "render/ArchiveHudLabel.h"
 #include "render/ArchiveTextReveal.h"
 #include "render/ArchiveIndexDigits.h"
+#include "render/AndroidRenderPolicy.h"
 #include "render/CoverPrepBudget.h"
 #include "render/HotPathProbe.h"
 #include "render/MaterialSlotKey.h"
@@ -334,6 +335,11 @@ class Renderer {
     // 运动矢量附件当前是否真的分配了。它是目标形状的一部分，必须和尺寸/采样数/
     // AA 模式一起参与 resize() 的早退比较，否则切换 AA 模式后会沿用旧目标。
     bool motionTarget = false;
+#if defined(Q_OS_ANDROID)
+    // Globals 差分上传的上一帧字节快照；首帧或 Renderer 重建时强制上传。
+    std::array<unsigned char, sizeof(Globals)> globalsSnapshot{};
+    bool globalsSnapshotValid = false;
+#endif
     QString root;
     std::vector<std::unique_ptr<QRhiResource>> resources, sized, transient;
     QHash<QString, Mesh> meshes;
@@ -475,7 +481,8 @@ class Renderer {
     // Metal 的非时域路径沿用 80 字节实例；只有消费者需要时才扩展历史矩阵。
     const bool compactInstanceRequested = true;
 #else
-    const bool compactInstanceRequested = qEnvironmentVariableIntValue("RHINE_VK_COMPACT_INSTANCES") == 1;
+    const bool compactInstanceRequested =
+        RhineRender::renderFlag("RHINE_VK_COMPACT_INSTANCES", true, false);
 #endif
     /// E05b：布局与 buffer 身份分离。启用后用占位 SRB 建 pipeline，arena 换 buffer 不再清管线。
     const bool layoutOnlyPipelines = qEnvironmentVariableIntValue("RHINE_VK_LAYOUT_ONLY_PIPELINES") == 1;
@@ -560,7 +567,7 @@ class Renderer {
     /// 只改 pass 结束后的 storeOp，不改深度测试与颜色；且 resize() 用保守的
     /// depthStoreRequired() 兜底——motion / TAA / warp / MetalFX 任一存在就照旧 store。
     const bool discardUnusedDepthRequested =
-        qEnvironmentVariableIntValue("RHINE_VK_DISCARD_UNUSED_DEPTH") == 1;
+        RhineRender::renderFlag("RHINE_VK_DISCARD_UNUSED_DEPTH", true, false);
     bool discardUnusedDepth = discardUnusedDepthRequested;
     /// 本次 resize 定下的策略；它变了必须重建目标（render pass 的 storeOp 写在描述符里）。
     bool sizedDepthStore = true;
@@ -1646,7 +1653,10 @@ class Renderer {
             return false;
         }
 #else
-        if (instancePoolEnabled && rhi->backend() != QRhi::Vulkan) {
+        const bool backendAllowed =
+            rhi->backend() == QRhi::Vulkan ||
+            (RhineRender::androidInstancePoolOnGles() && rhi->backend() == QRhi::OpenGLES2);
+        if (instancePoolEnabled && !backendAllowed) {
             instancePoolEnabled = false;
             poolFallback = QStringLiteral("非 Vulkan 后端");
             return false;
@@ -4252,6 +4262,15 @@ class Renderer {
 #endif
         const auto jitter = rasterJitter(frame);
         auto g = globals(frame, jitter);
+#if defined(Q_OS_ANDROID)
+        const bool idleMotionWork = !RhineRender::androidSkipIdleMotionWork() ||
+                                    postProcess->motionConfigured() ||
+                                    qEnvironmentVariableIsSet("RHINE_WARP_PROBE");
+        const bool differentialGlobals =
+            RhineRender::androidDifferentialGlobals() && rhi->backend() == QRhi::OpenGLES2;
+#else
+        [[maybe_unused]] constexpr bool idleMotionWork = false;
+#endif
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
         // 速度用未抖动 VP（光栅位置仍带抖动），口径与 motion.vert 一致。
 #ifdef Q_OS_DARWIN
@@ -4266,19 +4285,30 @@ class Renderer {
         }
 #endif
         const auto unjitteredVp = matrix(frame["projection"].toArray()) * matrix(frame["view"].toArray());
-        g.currentViewProjection = PackedMatrix(unjitteredVp);
+        if (!idleMotionWork) {
+            g.currentViewProjection = PackedMatrix(unjitteredVp);
 #ifdef Q_OS_DARWIN
-        g.previousViewProjection = PackedMatrix(metalHistory.valid() ? metalHistory.viewProjection()
-                                                                      : unjitteredVp);
+            g.previousViewProjection = PackedMatrix(metalHistory.valid() ? metalHistory.viewProjection()
+                                                                          : unjitteredVp);
 #else
-        g.previousViewProjection =
-            motionHistoryValid ? PackedMatrix(previousViewProjection) : PackedMatrix(unjitteredVp);
+            g.previousViewProjection =
+                motionHistoryValid ? PackedMatrix(previousViewProjection) : PackedMatrix(unjitteredVp);
 #endif
+        }
 #endif
+#if defined(Q_OS_ANDROID)
+        if (!glassAtlas && (!differentialGlobals || !globalsSnapshotValid ||
+                            std::memcmp(globalsSnapshot.data(), &g, sizeof(g)) != 0)) {
+            updates->updateDynamicBuffer(globalBuffer, 0, sizeof(g), &g);
+            std::memcpy(globalsSnapshot.data(), &g, sizeof(g));
+            globalsSnapshotValid = true;
+        }
+#else
         if (!glassAtlas) {
             // 原莱茵主题保持原有全局 UBO 提交时机不变。
             updates->updateDynamicBuffer(globalBuffer, 0, sizeof(g), &g);
         }
+#endif
         const double setupMs = markCpu();
         ++generation;
         // 帧号先递增：updateMusic 里的"准入→换绑"样本靠它算帧差。成品回收则移到需求
@@ -4586,8 +4616,10 @@ class Renderer {
         }
 #elif defined(Q_OS_LINUX)
         // 运动矢量已随主渲染输出（MRT），这里只发布输入并保存上一帧状态。
-        publishMotionInputs(frame);
-        previousViewProjection = unjitteredVp;
+        if (!idleMotionWork) {
+            publishMotionInputs(frame);
+            previousViewProjection = unjitteredVp;
+        }
         previousInstanceMatrices.clear();
         previousInstanceBlocks.clear();
         // 没有运动矢量附件时（AA 模式让路或 FG 关闭）previousModel 根本没人读，

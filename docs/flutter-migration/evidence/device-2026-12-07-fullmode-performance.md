@@ -68,3 +68,33 @@ adb -s <serial> shell simpleperf report \
   -i /data/local/tmp/rhine-fullmode.perf.data \
   --sort comm,tid,dso,symbol --children -n --percent-limit 1
 ```
+
+## 3D 默认策略复测
+
+后续检查发现 `AndroidRenderPolicy.h` 仍在，但 `RhiScene.cpp` 已不再消费其中的
+GLES 实例池、紧凑实例、空闲运动跳过和 Globals 差分默认值。恢复这些消费点后，
+在同一台 OPD2511、同一横屏尺寸和同一组 12 次横向拖动上复测：
+
+| 指标 | 未挂接策略 | 第一次复测 | 第二次复测 |
+| --- | ---: | ---: | ---: |
+| 总帧数 | 225 | 345 | 383 |
+| Janky frames | 33.33% | 8.41% | 7.05% |
+| 50th percentile | 12 ms | 5 ms | 5 ms |
+| 90th percentile | 21 ms | 14 ms | 13 ms |
+| 99th percentile | 57 ms | 61 ms | 48 ms |
+
+两次复测的截图均保持唱片、玻璃壳、标签和 HUD 位置完整，进程日志没有
+`FATAL`、`SIGABRT`、`SIGSEGV`、GL 错误或 OOM；复测后 PSS 为 624,963 KiB，
+Native Heap 为 135,252 KiB。采样噪声仍存在，因此这里以同一负载的
+`gfxinfo` 帧分布为主，`simpleperf` 只用于确认剩余热点。
+
+恢复的策略包括：
+
+- GLES 允许使用实例池；
+- 无运动矢量消费者时使用 80 字节紧凑实例；
+- 不保留无人读取的深度；
+- 跳过没有消费者的运动矢量收尾；
+- 仅 GLES 后端对 Globals 做字节差分上传。
+
+桌面和 iOS 的默认值保持不变，所有项仍可用原有 `RHINE_VK_*` 环境变量单项关闭，
+`RHINE_ANDROID_RENDER_TUNING=0` 可整体回退。
