@@ -196,6 +196,16 @@ Android（Flutter）版本已拆分至独立仓库维护，本仓库仅维护基
 
 iOS / iPadOS 构建需要对应的 Qt kit、Xcode 及平台工具链。部分功能（如 FSR3）依赖完整子模块，缺失时可能被跳过或导致构建失败。
 
+**Nix-build**
+
+在前面的下载，切换目录等步骤如git等都一样
+
+**nix-build命令:**
+
+```
+nix-build --cores 6
+```
+
 ### 调试
 
 默认使用 **Release** 构建，Linux 自动启用 LTO 优化（不可用时降级并告警）。CI 使用 `RHINE_REQUIRE_LTO=1` 强制要求 LTO。
