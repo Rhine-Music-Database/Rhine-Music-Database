@@ -446,7 +446,10 @@ if(TARGET FidelityFX::SDK)
 endif()
 if(RHINE_FFX_VK_AVAILABLE AND RHINE_FFX_SHADER_BLOBS_AVAILABLE)
     target_compile_definitions(RhineMusicDatabase PRIVATE RHINE_FSR3_VULKAN=1)
+    # 设置页编在 RhineCore 里，只凭"后端名"猜不出构建是否真编进了 FSR3：同一个后端 在不同构建配置下可能可用也可能不可用。把能力宏一并传给 RhineCore，让置灰逻辑
+    # 按实际编译结果判断。这里只传宏，不链接 FidelityFX。
     target_compile_definitions(RhineCore PRIVATE RHINE_FSR3_VULKAN=1)
+    # 保持 Vulkan 呈现原有的构建门控，只把设备/交换链操作移入适配器。
     target_compile_definitions(RhineMusicDatabase PRIVATE RHINE_VULKAN_PRESENTATION=1)
     target_sources(RhineMusicDatabase PRIVATE Qt/src/fg/VulkanPresenter.cpp Qt/src/fg/VulkanPresenter.h
                                               Qt/src/render/VulkanPresentationBackend.cpp)
@@ -887,6 +890,9 @@ if(WIN32)
     target_link_libraries(RhineWindowsWindowSizeRegression PRIVATE Qt6::Gui user32)
     add_test(NAME qt_windows_window_size_regression COMMAND RhineWindowsWindowSizeRegression)
     set_tests_properties(qt_windows_window_size_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows")
+    add_test(NAME qt_windows_window_size_scaled_regression COMMAND RhineWindowsWindowSizeRegression)
+    set_tests_properties(qt_windows_window_size_scaled_regression
+                         PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows;QT_SCALE_FACTOR=1.25")
     target_link_libraries(
         RhinePlatformRegression
         PRIVATE Qt6::Qml

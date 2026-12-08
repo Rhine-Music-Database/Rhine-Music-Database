@@ -13,8 +13,6 @@
 #include <QQueue>
 #include <QElapsedTimer>
 #include <QSet>
-
-class QShortcut;
 #include <QPointF>
 #include <QRectF>
 #include <QVariantMap>
@@ -23,8 +21,12 @@ class QShortcut;
 #include <QPointer>
 #include <array>
 #include <atomic>
+#include <optional>
 #ifdef Q_OS_DARWIN
 class AppleHudGlass;
+#endif
+#ifdef Q_OS_WIN
+class QShortcut;
 #endif
 class Engine : public QObject {
     Q_OBJECT
@@ -134,13 +136,8 @@ class Engine : public QObject {
     Q_INVOKABLE void setGlassSeekExpanded(bool expanded);
     Q_INVOKABLE void toggleFullscreen();
 #ifdef Q_OS_WIN
-    /// 目标状态先于 Qt 的异步 visibility() 更新，供原生窗口过程判断客户区。
-    bool nativeFullscreenRequested() const {
-        return m_nativeFullscreen;
-    }
+    bool nativeFullscreenRequested() const;
 #endif
-    /// 最大化/全屏关闭 DWM 圆角，窗口化时恢复。
-    void syncWindowCorners();
     Q_INVOKABLE void minimizeWindow();
     // FG 路径呈现层是裸 QWindow（无 QQuickWindow），所以这里只要求 QWindow。
     void setWindow(QWindow *window, QQuickWindow *renderWindow = nullptr);
@@ -160,21 +157,11 @@ class Engine : public QObject {
     Q_INVOKABLE void snapshot(QString path);
     void step(double time);
     QVariantMap performance() const;
-    bool profilingFrames() const {
-        return scene.isProfiling();
-    }
-    bool idle() const {
-        return m_sleeping;
-    }
-    quint64 steps() const {
-        return m_steps;
-    }
-    quint64 sceneUpdates() const {
-        return m_sceneUpdates;
-    }
-    quint64 hudUpdates() const {
-        return m_hudUpdates;
-    }
+    bool profilingFrames() const { return scene.isProfiling(); }
+    bool idle() const { return m_sleeping; }
+    quint64 steps() const { return m_steps; }
+    quint64 sceneUpdates() const { return m_sceneUpdates; }
+    quint64 hudUpdates() const { return m_hudUpdates; }
     SceneDrawBuffers drawBuffers() const {
         return scene.drawBuffers;
     }
@@ -381,9 +368,7 @@ class Engine : public QObject {
         int wrapped(int index) const;
         int lane(int index) const;
         double indexForLane(double targetLane) const;
-        int position() const {
-            return columns.isEmpty() ? -1 : columns.at(wrapped(selected)).position;
-        }
+        int position() const { return columns.isEmpty() ? -1 : columns.at(wrapped(selected)).position; }
     };
     std::optional<ArchivePress> m_archivePress;
     std::optional<ArchiveOverview> m_archiveOverview;
@@ -610,10 +595,9 @@ class Engine : public QObject {
 #endif
     QWindow::Visibility m_windowedVisibility = QWindow::Windowed;
 #ifdef Q_OS_WIN
-    bool m_nativeFullscreen = false;
-    bool m_fsWasMaximized = false;
-    QRect m_fsSavedGeometry;
-    QShortcut *m_fullscreenShortcut = nullptr;
+    void syncWindowCorners();
+    std::optional<bool> m_fullscreenTarget;
+    QPointer<QShortcut> m_fullscreenShortcut;
 #endif
     QString m_loginMethod;
     QString m_cover;

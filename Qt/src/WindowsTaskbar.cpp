@@ -487,21 +487,13 @@ bool WindowsTaskbar::nativeEventFilter(const QByteArray &, void *message, qintpt
     if (event->hwnd == m_handle && m_window->flags().testFlag(Qt::FramelessWindowHint)) {
         if (event->message == WM_NCCALCSIZE && event->wParam) {
             // Retain the custom title bar; maximized client geometry must exclude
-            // the taskbar rather than extending to the entire monitor.
-            MONITORINFO monitor{sizeof(MONITORINFO)};
-            const bool known =
-                GetMonitorInfoW(MonitorFromWindow(m_handle, MONITOR_DEFAULTTONEAREST), &monitor);
-            RECT wr{};
-            GetWindowRect(m_handle, &wr);
-            const bool monitorCovered =
-                known && wr.left <= monitor.rcMonitor.left && wr.top <= monitor.rcMonitor.top &&
-                wr.right >= monitor.rcMonitor.right && wr.bottom >= monitor.rcMonitor.bottom;
-            // Qt 的 visibility() 在状态切换中可能滞后，Engine 的目标状态先于它更新。
-            const bool fullscreen = m_engine->nativeFullscreenRequested();
-            if (fullscreen && (monitorCovered || m_window->visibility() == QWindow::FullScreen)) {
-                reinterpret_cast<NCCALCSIZE_PARAMS *>(event->lParam)->rgrc[0] = monitor.rcMonitor;
-            } else if (IsZoomed(m_handle) && known) {
-                reinterpret_cast<NCCALCSIZE_PARAMS *>(event->lParam)->rgrc[0] = monitor.rcWork;
+            // the taskbar. In fullscreen, keep the rectangle proposed by Qt.
+            if (!m_engine->nativeFullscreenRequested() && IsZoomed(m_handle)) {
+                auto &client = reinterpret_cast<NCCALCSIZE_PARAMS *>(event->lParam)->rgrc[0];
+                MONITORINFO monitor{sizeof(MONITORINFO)};
+                if (GetMonitorInfoW(MonitorFromRect(&client, MONITOR_DEFAULTTONEAREST), &monitor)) {
+                    client = monitor.rcWork;
+                }
             }
             *result = 0;
             return true;
