@@ -496,10 +496,9 @@ bool WindowsTaskbar::nativeEventFilter(const QByteArray &, void *message, qintpt
             const bool monitorCovered =
                 known && wr.left <= monitor.rcMonitor.left && wr.top <= monitor.rcMonitor.top &&
                 wr.right >= monitor.rcMonitor.right && wr.bottom >= monitor.rcMonitor.bottom;
-            // 两个条件都满足才铺满显示器：只看 visibility 会在退出全屏的瞬间误判
-            // （窗口已缩小、客户区却设成整屏，实测 1280x720 的窗口里出现 1920x1080 客户区）；
-            // 只看窗口矩形又会在窗口还铺满时把非全屏状态误判成全屏。
-            if (monitorCovered && m_window->visibility() == QWindow::FullScreen) {
+            // Qt 的 visibility() 在状态切换中可能滞后，Engine 的目标状态先于它更新。
+            const bool fullscreen = m_engine->nativeFullscreenRequested();
+            if (fullscreen && (monitorCovered || m_window->visibility() == QWindow::FullScreen)) {
                 reinterpret_cast<NCCALCSIZE_PARAMS *>(event->lParam)->rgrc[0] = monitor.rcMonitor;
             } else if (IsZoomed(m_handle) && known) {
                 reinterpret_cast<NCCALCSIZE_PARAMS *>(event->lParam)->rgrc[0] = monitor.rcWork;
@@ -507,7 +506,7 @@ bool WindowsTaskbar::nativeEventFilter(const QByteArray &, void *message, qintpt
             *result = 0;
             return true;
         }
-        if (event->message == WM_NCHITTEST && m_window->visibility() != QWindow::FullScreen) {
+        if (event->message == WM_NCHITTEST && !m_engine->nativeFullscreenRequested()) {
             POINT point{short(LOWORD(event->lParam)), short(HIWORD(event->lParam))};
             ScreenToClient(m_handle, &point);
             const auto dpr = m_window->devicePixelRatio();

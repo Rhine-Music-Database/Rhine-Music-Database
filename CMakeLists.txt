@@ -447,11 +447,6 @@ endif()
 if(RHINE_FFX_VK_AVAILABLE AND RHINE_FFX_SHADER_BLOBS_AVAILABLE)
     target_compile_definitions(RhineMusicDatabase PRIVATE RHINE_FSR3_VULKAN=1)
     target_compile_definitions(RhineCore PRIVATE RHINE_FSR3_VULKAN=1)
-endif()
-# Vulkan 呈现层只依赖 Qt 的 Vulkan 接口，不依赖 FidelityFX：单独按 Vulkan 可用性编译。
-# 之前把它挂在 FSR3 Vulkan 门控下，导致机器上有 Vulkan 但没有 FFX 工具链时，退回 QRhi 的
-# D3D12/Vulkan 交换链，尺寸行为与官方构建（自建 Vulkan 交换链）不一致。
-if(Vulkan_FOUND OR VULKAN_FOUND)
     target_compile_definitions(RhineMusicDatabase PRIVATE RHINE_VULKAN_PRESENTATION=1)
     target_sources(RhineMusicDatabase PRIVATE Qt/src/fg/VulkanPresenter.cpp Qt/src/fg/VulkanPresenter.h
                                               Qt/src/render/VulkanPresentationBackend.cpp)
