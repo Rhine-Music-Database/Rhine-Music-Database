@@ -22,7 +22,6 @@
 #include <iterator>
 
 namespace {
-constexpr UINT FIRST_BUTTON_ID = 0x5200;
 enum Icon { Previous, Play, Pause, Next, Like, Liked };
 
 QString windowCaption(HWND window) {
@@ -134,6 +133,8 @@ HICON createButtonIcon(int kind) {
 }
 
 WindowsTaskbar::WindowsTaskbar(Engine *engine, QWindow *window) : m_engine(engine) {
+    m_buttonActivation = [this](ThumbnailButton button) { activateButton(button); };
+    m_buttonAction = [this](const QString &action) { m_engine->action(action); };
     m_showTrackTitle = engine->host.preference(QStringLiteral("taskbar-title")) != "app";
     connect(&engine->host, &Host::preferenceChanged, this, [this](const QString &key, const QString &value) {
         if (key == QLatin1String("taskbar-title")) {
@@ -193,13 +194,12 @@ void WindowsTaskbar::bindWindow(QWindow *window) {
 }
 
 void WindowsTaskbar::resetToolbar() {
-    releasePreview();
+    resetPreview();
     if (m_taskbar) {
         m_taskbar->Release();
         m_taskbar = nullptr;
     }
     m_taskbarTooltip.reset();
-    m_taskbarTooltipHandle = nullptr;
     m_buttonsAdded = false;
     m_lastState = -1;
 }
@@ -227,60 +227,37 @@ void WindowsTaskbar::initializeToolbar() {
 }
 
 void WindowsTaskbar::initializePreview() {
-    auto window = std::make_unique<QWindow>();
-    window->setFlags(Qt::Tool | Qt::WindowDoesNotAcceptFocus);
-    window->setTransientParent(m_window);
-    window->setTitle(m_window->title());
-    window->resize(256, 256);
-    const auto handle = reinterpret_cast<HWND>(window->winId());
-
-    // 封面属于任务栏标签；主窗口继续由 DWM 生成 Alt+Tab 预览。
+    if (!m_handle) {
+        return;
+    }
+    // ITaskbarList3 的按钮属于真实任务栏按钮；DWM 缩略图也必须由同一个顶层 HWND 提供。
+    // 注册隐藏 tab 会生成第二张缩略图，按钮命令和自定义预览都可能落到错误窗口。
     const BOOL enabled = TRUE;
-    auto result = DwmSetWindowAttribute(handle, DWMWA_FORCE_ICONIC_REPRESENTATION, &enabled, sizeof(enabled));
+    auto result =
+        DwmSetWindowAttribute(m_handle, DWMWA_FORCE_ICONIC_REPRESENTATION, &enabled, sizeof(enabled));
     if (SUCCEEDED(result)) {
-        result = DwmSetWindowAttribute(handle, DWMWA_HAS_ICONIC_BITMAP, &enabled, sizeof(enabled));
-    }
-    if (SUCCEEDED(result)) {
-        result = m_taskbar->RegisterTab(handle, m_handle);
+        result = DwmSetWindowAttribute(m_handle, DWMWA_HAS_ICONIC_BITMAP, &enabled, sizeof(enabled));
     }
     if (FAILED(result)) {
-        qWarning() << "Taskbar cover tab registration failed:" << result;
-        return;
+        qWarning() << "Taskbar custom preview setup failed:" << result;
     }
-    m_previewWindow = std::move(window);
-    m_previewHandle = handle;
-    result = m_taskbar->SetTabOrder(handle, nullptr);
-    if (FAILED(result)) {
-        qWarning() << "Taskbar cover tab ordering failed:" << result;
-        releasePreview();
-        return;
-    }
-    m_taskbar->SetTabActive(handle, m_handle, 0);
-    ITaskbarList4 *taskbar = nullptr;
-    if (SUCCEEDED(m_taskbar->QueryInterface(IID_PPV_ARGS(&taskbar)))) {
-        taskbar->SetTabProperties(handle, STPF_USEAPPPEEKALWAYS);
-        taskbar->Release();
-    }
+    m_previewConfigured = SUCCEEDED(result);
+    // 属性生效后强制提交一次当前状态，避免属性设置前的变更被缓存挡住。
+    m_previewStateKey.clear();
     updateTitle();
     updatePreview();
 }
 
-void WindowsTaskbar::releasePreview() {
-    if (m_taskbar && m_previewHandle) {
-        const auto handle = m_previewHandle;
-        m_previewHandle = nullptr;
-        m_taskbar->UnregisterTab(handle);
-    }
-    m_previewWindow.reset();
-    m_previewCaption.reset();
+void WindowsTaskbar::resetPreview() {
+    m_previewConfigured = false;
     m_previewStateKey.clear();
     m_previewCoverKey.clear();
     m_previewCover = {};
     m_previewTitle.clear();
     m_previewArtist.clear();
+    m_previewStatus.clear();
     m_previewPositionMs = 0;
     m_previewDurationMs = 0;
-    m_previewPlaying = false;
 }
 
 void WindowsTaskbar::updateTitle() {
@@ -301,8 +278,27 @@ void WindowsTaskbar::updateTitle() {
     }
     // Explorer 读取原生窗口标题，直接设置 caption 以统一分隔符和软件名称。
     updateWindowCaption(m_handle, title, m_windowCaption);
-    updateWindowCaption(m_previewHandle, title, m_previewCaption);
     updateTaskbarTooltip();
+}
+
+QString WindowsTaskbar::playbackStatusLabel() const {
+    const auto &player = m_engine->app->music.player;
+    if (player.current.isEmpty()) {
+        return QString::fromLatin1(AppIdentity::DisplayName);
+    }
+    if (player.loading) {
+        return QStringLiteral("加载中…");
+    }
+    if (player.failed || !player.state.value("error").toString().isEmpty()) {
+        return QStringLiteral("播放失败");
+    }
+    if (player.state.value("buffering").toBool()) {
+        return QStringLiteral("缓冲中…");
+    }
+    if (player.state.value("requested").toBool() || player.state.value("playing").toBool()) {
+        return QStringLiteral("播放中");
+    }
+    return QStringLiteral("已暂停");
 }
 
 /** 原生任务栏提示保留完整歌曲信息，避免缩略图标题被系统截断。 */
@@ -326,26 +322,23 @@ void WindowsTaskbar::updateTaskbarTooltip() {
         } else if (!album.isEmpty()) {
             lines.append(album);
         }
-        lines.append(player.state.value("playing").toBool() ? QStringLiteral("播放中")
-                                                            : QStringLiteral("已暂停"));
+        lines.append(playbackStatusLabel());
         tooltip = lines.join(QLatin1Char('\n'));
     } else {
         tooltip = QString::fromLatin1(AppIdentity::DisplayName);
     }
-    const auto target = toolbarHandle();
-    if (m_taskbarTooltipHandle == target && m_taskbarTooltip && *m_taskbarTooltip == tooltip) {
+    if (m_taskbarTooltip && *m_taskbarTooltip == tooltip) {
         return;
     }
-    const auto result = m_taskbar->SetThumbnailTooltip(target, reinterpret_cast<LPCWSTR>(tooltip.utf16()));
+    const auto result = m_taskbar->SetThumbnailTooltip(m_handle, reinterpret_cast<LPCWSTR>(tooltip.utf16()));
     if (SUCCEEDED(result)) {
-        m_taskbarTooltipHandle = target;
         m_taskbarTooltip = tooltip;
         ++m_tooltipRefreshCount;
     }
 }
 
 void WindowsTaskbar::updatePreview() {
-    if (!m_previewHandle) {
+    if (!m_handle) {
         return;
     }
     const auto &player = m_engine->app->music.player;
@@ -353,23 +346,23 @@ void WindowsTaskbar::updatePreview() {
     const auto coverKey = player.coverImage;
     const auto duration = player.state.value("duration").toVariant().toLongLong();
     const auto position = player.state.value("position").toVariant().toLongLong();
-    const auto playing = player.state.value("playing").toBool();
     m_previewTitle = track["title"].toString().simplified();
     m_previewArtist = track["artist"].toString().simplified();
     if (m_previewArtist.isEmpty()) {
         m_previewArtist = track["album"].toString().simplified();
     }
+    m_previewStatus = playbackStatusLabel();
     m_previewPositionMs = position;
     m_previewDurationMs = duration;
-    m_previewPlaying = playing;
     const auto key = QStringList{PlaybackQueue::identity(track),
                                  m_previewTitle,
                                  m_previewArtist,
                                  coverKey,
                                  QString::number(position / 1000),
-                                 playing ? QStringLiteral("1") : QStringLiteral("0")}
+                                 QString::number(duration / 1000),
+                                 m_previewStatus}
                          .join(QChar(0x1f));
-    const bool coverPending = !coverKey.isEmpty() && m_previewCover.isNull();
+    const bool coverPending = !coverKey.isEmpty() && coverKey != m_previewCoverKey;
     if (key == m_previewStateKey && !coverPending) {
         return;
     }
@@ -377,14 +370,11 @@ void WindowsTaskbar::updatePreview() {
     if (!coverKey.isEmpty() && cover.isNull()) {
         cover = m_engine->host.image(coverKey);
     }
-    if (!coverKey.isEmpty() && cover.isNull()) {
-        return;
-    }
     m_previewStateKey = key;
     m_previewCoverKey = coverKey;
     m_previewCover = cover;
     ++m_previewRefreshCount;
-    DwmInvalidateIconicBitmaps(m_previewHandle);
+    DwmInvalidateIconicBitmaps(m_handle);
 }
 
 QImage WindowsTaskbar::previewImage(QSize bounds) const {
@@ -452,10 +442,13 @@ QImage WindowsTaskbar::previewImage(QSize bounds) const {
     painter.drawText(artistRect, Qt::AlignLeft | Qt::AlignVCenter,
                      artistMetrics.elidedText(artist, Qt::ElideRight, artistRect.width()));
 
+    const bool showTransientStatus = m_previewStatus == QStringLiteral("加载中…") ||
+                                     m_previewStatus == QStringLiteral("缓冲中…") ||
+                                     m_previewStatus == QStringLiteral("播放失败");
     const auto timing =
-        m_previewDurationMs > 0
-            ? elapsedTime(m_previewPositionMs) + QStringLiteral(" / ") + elapsedTime(m_previewDurationMs)
-            : (m_previewPlaying ? QStringLiteral("播放中") : QStringLiteral("已暂停"));
+        showTransientStatus || m_previewDurationMs <= 0
+            ? m_previewStatus
+            : elapsedTime(m_previewPositionMs) + QStringLiteral(" / ") + elapsedTime(m_previewDurationMs);
     painter.setFont(detailFont);
     painter.setPen(QColor(139, 150, 168));
     const QRect timingRect(margin, qRound(side * 0.88), side - margin * 2, qRound(side * 0.06));
@@ -477,45 +470,54 @@ QImage WindowsTaskbar::previewImage(QSize bounds) const {
     return image;
 }
 
-HWND WindowsTaskbar::toolbarHandle() const {
-    return m_previewHandle ? m_previewHandle : m_handle;
+UINT WindowsTaskbar::buttonId(ThumbnailButton button) {
+    return FirstButtonId + UINT(button);
 }
 
-bool WindowsTaskbar::handlePreviewEvent(const MSG &event, qintptr *result) {
-    const auto command = event.wParam & 0xfff0;
-    const bool close = event.message == WM_CLOSE || (event.message == WM_SYSCOMMAND && command == SC_CLOSE);
-    const bool activate = (event.message == WM_ACTIVATE && LOWORD(event.wParam) != WA_INACTIVE) ||
-                          (event.message == WM_SYSCOMMAND && command == SC_RESTORE);
-    if (event.message == WM_DWMSENDICONICTHUMBNAIL) {
+std::optional<WindowsTaskbar::ThumbnailButton> WindowsTaskbar::buttonFromId(UINT id) {
+    if (id < FirstButtonId || id > buttonId(ThumbnailButton::Like)) {
+        return std::nullopt;
+    }
+    return ThumbnailButton(id - FirstButtonId);
+}
+
+int WindowsTaskbar::ThumbnailState::packed() const {
+    return int(enabled[0]) | (int(enabled[1]) << 1) | (int(enabled[2]) << 2) | (int(enabled[3]) << 3) |
+           (int(playing) << 4) | (int(liked) << 5);
+}
+
+bool WindowsTaskbar::handleWindowEvent(const MSG &event, qintptr *result) {
+    if (event.message == WM_DWMSENDICONICTHUMBNAIL || event.message == WM_DWMSENDICONICLIVEPREVIEWBITMAP) {
         const auto picture = previewImage(QSize(HIWORD(event.lParam), LOWORD(event.lParam)));
         if (!picture.isNull()) {
             if (const auto bitmap = createBitmap(picture)) {
-                DwmSetIconicThumbnail(event.hwnd, bitmap, 0);
+                if (event.message == WM_DWMSENDICONICTHUMBNAIL) {
+                    DwmSetIconicThumbnail(event.hwnd, bitmap, 0);
+                } else {
+                    DwmSetIconicLivePreviewBitmap(event.hwnd, bitmap, nullptr, 0);
+                }
                 DeleteObject(bitmap);
             }
         }
-    } else if (close || activate) {
-        const auto handle = m_handle;
-        QTimer::singleShot(0, this, [this, handle, close] {
-            if (!m_window || handle != m_handle) {
-                return;
-            }
-            if (close) {
-                m_window->close();
-                return;
-            }
-            if (IsIconic(handle)) {
-                ShowWindow(handle, SW_RESTORE);
-            }
-            SetForegroundWindow(handle);
-        });
-    } else {
-        return false;
+        if (result) {
+            *result = 0;
+        }
+        return true;
     }
-    if (result) {
-        *result = 0;
+    if (event.message == WM_COMMAND && HIWORD(event.wParam) == THBN_CLICKED) {
+        const auto button = buttonFromId(LOWORD(event.wParam));
+        if (!button) {
+            return false;
+        }
+        if (buttonEnabled(*button)) {
+            QTimer::singleShot(0, this, [this, button = *button] { m_buttonActivation(button); });
+        }
+        if (result) {
+            *result = 0;
+        }
+        return true;
     }
-    return true;
+    return false;
 }
 
 bool WindowsTaskbar::eventFilter(QObject *watched, QEvent *event) {
@@ -564,49 +566,83 @@ WindowsTaskbar::~WindowsTaskbar() {
     }
 }
 
-void WindowsTaskbar::updateButtons() {
-    if (!m_taskbar || !m_window) {
-        return;
-    }
+WindowsTaskbar::ThumbnailState WindowsTaskbar::thumbnailState() const {
     const auto &music = m_engine->app->music;
     const auto &player = music.player;
     const auto track = player.current;
     const bool hasTrack = !track.isEmpty();
-    const bool playing = player.state["playing"].toBool();
-    const bool canPlay = hasTrack && !player.loading;
     const bool canSkip = hasTrack && !player.queue.isEmpty();
     const bool canLike = hasTrack && track["kind"] == "song" && music.editable() && !music.uid.isEmpty() &&
                          !music.writeLoading && music.canMutate("/like");
     const bool liked = (music.likedIDs && MusicData::indexOf(*music.likedIDs, track["id"]) >= 0) ||
                        MusicData::indexOfId(music.lists[1], track["id"].toString()) >= 0 ||
                        music.subscriptionStates.value(track["key"].toString()) == "subscribed";
-    const int state =
-        int(playing) | (int(canPlay) << 1) | (int(canSkip) << 2) | (int(canLike) << 3) | (int(liked) << 4);
+    ThumbnailState state;
+    state.enabled[int(ThumbnailButton::Previous)] = canSkip;
+    // 加载中仍允许暂停载入意图；失败后的同一个按钮也负责重试。
+    state.enabled[int(ThumbnailButton::Toggle)] = hasTrack;
+    state.enabled[int(ThumbnailButton::Next)] = canSkip;
+    state.enabled[int(ThumbnailButton::Like)] = canLike;
+    state.playing = hasTrack &&
+                    (player.state.value("requested").toBool() || player.state.value("playing").toBool()) &&
+                    !player.failed;
+    state.liked = liked;
+    return state;
+}
+
+bool WindowsTaskbar::buttonEnabled(ThumbnailButton button) const {
+    return thumbnailState().enabled[int(button)];
+}
+
+void WindowsTaskbar::activateButton(ThumbnailButton button) {
+    if (!buttonEnabled(button)) {
+        return;
+    }
+    QString action;
+    switch (button) {
+    case ThumbnailButton::Previous:
+        action = QStringLiteral("player:prev");
+        break;
+    case ThumbnailButton::Toggle:
+        action = QStringLiteral("player:toggle");
+        break;
+    case ThumbnailButton::Next:
+        action = QStringLiteral("player:next");
+        break;
+    case ThumbnailButton::Like:
+        action = QStringLiteral("music:like-current");
+        break;
+    }
+    m_buttonAction(action);
+    updateButtons();
+}
+
+void WindowsTaskbar::updateButtons() {
+    if (!m_taskbar || !m_window || !m_handle) {
+        return;
+    }
+    const auto model = thumbnailState();
+    const int state = model.packed();
     if (m_buttonsAdded && state == m_lastState) {
         return;
     }
-    const std::array<int, 4> icons{Previous, playing ? Pause : Play, Next, liked ? Liked : Like};
-    const std::array<const wchar_t *, 4> tips{L"上一首", playing ? L"暂停" : L"播放", L"下一首",
-                                              liked ? L"取消喜欢" : L"喜欢"};
-    const std::array<bool, 4> enabled{canSkip, canPlay, canSkip, canLike};
+    const auto &player = m_engine->app->music.player;
+    const std::array<int, 4> icons{Previous, model.playing ? Pause : Play, Next, model.liked ? Liked : Like};
+    const auto toggleTip = player.loading ? L"暂停加载" : model.playing ? L"暂停" : L"播放";
+    const std::array<const wchar_t *, 4> tips{L"上一首", toggleTip, L"下一首",
+                                              model.liked ? L"取消喜欢" : L"喜欢"};
     std::array<THUMBBUTTON, 4> buttons{};
     for (int i = 0; i < int(buttons.size()); ++i) {
         auto &button = buttons[i];
         button.dwMask = THB_ICON | THB_TOOLTIP | THB_FLAGS;
-        button.iId = FIRST_BUTTON_ID + i;
+        button.iId = FirstButtonId + UINT(i);
         button.hIcon = m_icons[icons[i]];
         lstrcpynW(button.szTip, tips[i], int(std::size(button.szTip)));
-        button.dwFlags = enabled[i] ? THBF_ENABLED : THBF_DISABLED;
+        button.dwFlags = model.enabled[i] ? THBF_ENABLED : THBF_DISABLED;
     }
-    auto result =
-        m_buttonsAdded
-            ? m_taskbar->ThumbBarUpdateButtons(toolbarHandle(), UINT(buttons.size()), buttons.data())
-            : m_taskbar->ThumbBarAddButtons(toolbarHandle(), UINT(buttons.size()), buttons.data());
-    if (FAILED(result) && m_previewHandle && !m_buttonsAdded) {
-        qWarning() << "Taskbar cover tab could not accept playback buttons:" << result;
-        releasePreview();
-        result = m_taskbar->ThumbBarAddButtons(m_handle, UINT(buttons.size()), buttons.data());
-    }
+    auto result = m_buttonsAdded
+                      ? m_taskbar->ThumbBarUpdateButtons(m_handle, UINT(buttons.size()), buttons.data())
+                      : m_taskbar->ThumbBarAddButtons(m_handle, UINT(buttons.size()), buttons.data());
     if (SUCCEEDED(result)) {
         m_buttonsAdded = true;
         m_lastState = state;
@@ -633,10 +669,10 @@ bool WindowsTaskbar::nativeEventFilter(const QByteArray &, void *message, qintpt
             m_handle = nullptr;
         }
     }
-    if (!m_window || (event->hwnd != m_handle && event->hwnd != m_previewHandle)) {
+    if (!m_window || event->hwnd != m_handle) {
         return false;
     }
-    if (event->hwnd == m_previewHandle && handlePreviewEvent(*event, result)) {
+    if (handleWindowEvent(*event, result)) {
         return true;
     }
     if (event->hwnd == m_handle && m_window->flags().testFlag(Qt::FramelessWindowHint)) {
@@ -663,42 +699,6 @@ bool WindowsTaskbar::nativeEventFilter(const QByteArray &, void *message, qintpt
                 return true;
             }
         }
-    }
-    if (event->hwnd == toolbarHandle() && event->message == WM_COMMAND &&
-        HIWORD(event->wParam) == THBN_CLICKED) {
-        const auto id = LOWORD(event->wParam);
-        if (id < FIRST_BUTTON_ID || id >= FIRST_BUTTON_ID + 4 || !m_buttonsAdded) {
-            return false;
-        }
-        // 离开原生消息栈后再改播放状态，按钮不激活窗口，也不依赖 HUD 当前选中的歌曲。
-        QTimer::singleShot(0, this, [this, id] {
-            updateButtons();
-            int enabledBit = 2;
-            if (id == FIRST_BUTTON_ID + 1) {
-                enabledBit = 1;
-            } else if (id == FIRST_BUTTON_ID + 3) {
-                enabledBit = 3;
-            }
-            if (!(m_lastState & (1 << enabledBit))) {
-                return;
-            }
-            auto &music = m_engine->app->music;
-            if (id == FIRST_BUTTON_ID + 3) {
-                if (!music.player.current.isEmpty() && music.editable() && !music.uid.isEmpty() &&
-                    !music.writeLoading && music.canMutate("/like")) {
-                    music.like(music.player.current);
-                    m_engine->wake();
-                }
-            } else {
-                static const std::array<QString, 3> actions{"player:prev", "player:toggle", "player:next"};
-                m_engine->action(actions[id - FIRST_BUTTON_ID]);
-            }
-            updateButtons();
-        });
-        if (result) {
-            *result = 0;
-        }
-        return true;
     }
     return false;
 }

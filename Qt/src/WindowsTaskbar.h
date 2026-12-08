@@ -5,7 +5,7 @@
 #include <QPointer>
 #include <QSet>
 #include <array>
-#include <memory>
+#include <functional>
 #include <optional>
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -30,40 +30,53 @@ class WindowsTaskbar : public QObject, public QAbstractNativeEventFilter {
 
   private:
     friend bool runWindowsTaskbarChecks(Engine &engine);
+    enum class ThumbnailButton : UINT { Previous = 0, Toggle = 1, Next = 2, Like = 3 };
+    static constexpr UINT FirstButtonId = 0x5200;
+    struct ThumbnailState {
+        std::array<bool, 4> enabled{};
+        bool playing = false;
+        bool liked = false;
+        int packed() const;
+    };
+
     void updateButtons();
     void resetToolbar();
     void initializeToolbar();
     void initializePreview();
-    void releasePreview();
+    void resetPreview();
     void updatePreview();
     void updateTitle();
     void updateTaskbarTooltip();
+    QString playbackStatusLabel() const;
+    ThumbnailState thumbnailState() const;
+    bool buttonEnabled(ThumbnailButton button) const;
+    void activateButton(ThumbnailButton button);
+    static std::optional<ThumbnailButton> buttonFromId(UINT id);
+    static UINT buttonId(ThumbnailButton button);
     QImage previewImage(QSize bounds) const;
-    bool handlePreviewEvent(const MSG &event, qintptr *result);
-    HWND toolbarHandle() const;
+    bool handleWindowEvent(const MSG &event, qintptr *result);
     Engine *m_engine;
     QPointer<QWindow> m_window;
     HWND m_handle = nullptr;
     std::optional<QString> m_windowCaption;
-    std::unique_ptr<QWindow> m_previewWindow;
-    HWND m_previewHandle = nullptr;
-    std::optional<QString> m_previewCaption;
     QString m_previewCoverKey;
     QImage m_previewCover;
     QString m_previewStateKey;
     QString m_previewTitle;
     QString m_previewArtist;
+    QString m_previewStatus;
     qint64 m_previewPositionMs = 0;
     qint64 m_previewDurationMs = 0;
-    bool m_previewPlaying = false;
     std::optional<QString> m_taskbarTooltip;
-    HWND m_taskbarTooltipHandle = nullptr;
     quint64 m_previewRefreshCount = 0;
     quint64 m_tooltipRefreshCount = 0;
+    std::function<void(ThumbnailButton)> m_buttonActivation;
+    std::function<void(const QString &)> m_buttonAction;
     ITaskbarList3 *m_taskbar = nullptr;
     UINT m_createdMessage = 0;
     QSet<quintptr> m_readyWindows;
     bool m_comInitialized = false;
+    bool m_previewConfigured = false;
     bool m_buttonsAdded = false;
     bool m_showTrackTitle = false;
     int m_lastState = -1;

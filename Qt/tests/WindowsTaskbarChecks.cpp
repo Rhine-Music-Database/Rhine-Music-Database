@@ -8,7 +8,9 @@
 #include <QScopedValueRollback>
 #include <QThread>
 #include <QWindow>
+#include <dwmapi.h>
 #include <functional>
+#include <vector>
 
 namespace {
 QString caption(HWND window) {
@@ -36,6 +38,10 @@ bool runWindowsTaskbarChecks(Engine &engine) {
         passed = passed && value;
     };
     WindowsTaskbar taskbar(&engine);
+    std::vector<QString> activatedActions;
+    taskbar.m_buttonAction = [&activatedActions](const QString &action) {
+        activatedActions.push_back(action);
+    };
     QWindow window;
     window.setTitle(QStringLiteral("Rhine taskbar regression"));
     window.setFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowTitleHint | Qt::WindowSystemMenuHint |
@@ -60,31 +66,45 @@ bool runWindowsTaskbarChecks(Engine &engine) {
     check(waitFor([&] { return taskbar.m_taskbar && taskbar.m_buttonsAdded; }),
           "native taskbar accepts thumbnail buttons");
     const auto hwnd = reinterpret_cast<HWND>(window.winId());
-    const auto tab = taskbar.m_previewHandle;
-    check(tab && tab != hwnd && taskbar.toolbarHandle() == tab && GetWindow(tab, GW_OWNER) == hwnd &&
-              !IsWindowVisible(tab) && (GetWindowLongPtrW(tab, GWL_EXSTYLE) & WS_EX_TOOLWINDOW),
-          "taskbar cover and buttons use a hidden owned tab");
-    check(taskbar.m_taskbarTooltipHandle == tab,
-          "taskbar tooltip follows the registered thumbnail cover tab");
+    check(taskbar.m_handle == hwnd && taskbar.m_previewConfigured,
+          "custom preview and thumbnail controls share the real taskbar window");
+    check(!taskbar.buttonFromId(WindowsTaskbar::FirstButtonId - 1) &&
+              taskbar.buttonFromId(WindowsTaskbar::FirstButtonId) ==
+                  WindowsTaskbar::ThumbnailButton::Previous &&
+              taskbar.buttonFromId(taskbar.buttonId(WindowsTaskbar::ThumbnailButton::Like)) ==
+                  WindowsTaskbar::ThumbnailButton::Like &&
+              !taskbar.buttonFromId(taskbar.buttonId(WindowsTaskbar::ThumbnailButton::Like) + 1),
+          "thumbnail button id mapping covers every valid boundary");
     {
         QScopedValueRollback<bool> preferences(engine.host.offline, false);
         check(engine.host.preference("taskbar-title").isEmpty(),
               "taskbar test starts with an empty preference");
         const auto appCaption = caption(hwnd);
-        const auto tabCaption = caption(tab);
         const auto softwareSuffix = QStringLiteral(" - ") + QString::fromLatin1(AppIdentity::DisplayName);
         const auto trackTitle = QStringLiteral("测试歌曲 - 测试歌手") + softwareSuffix;
         auto &player = engine.app->music.player;
-        player.current = {
-            {"kind", "song"}, {"title", QStringLiteral("测试歌曲")}, {"artist", QStringLiteral("测试歌手")}};
-        player.state = {{"playing", true}, {"position", 45000}, {"duration", 180000}};
+        const QJsonObject firstTrack{{"kind", "song"},
+                                     {"id", "taskbar-first"},
+                                     {"key", "taskbar-first"},
+                                     {"title", QStringLiteral("测试歌曲")},
+                                     {"artist", QStringLiteral("测试歌手")}};
+        const QJsonObject secondTrack{{"kind", "song"},
+                                      {"id", "taskbar-second"},
+                                      {"key", "taskbar-second"},
+                                      {"title", QStringLiteral("下一首")},
+                                      {"artist", QStringLiteral("测试歌手")}};
+        player.current = firstTrack;
+        player.queue.syncSnapshot({firstTrack, secondTrack}, 0);
+        player.loading = false;
+        player.failed = false;
+        player.state = {{"playing", true},   {"requested", true},  {"buffering", false},
+                        {"position", 45000}, {"duration", 180000}, {"error", ""}};
         emit player.changed();
-        check(caption(hwnd) == trackTitle && caption(tab) == trackTitle,
-              "track title with the application name is selected by default");
+        check(caption(hwnd) == trackTitle, "track title with the application name is selected by default");
         check(taskbar.m_previewTitle == QStringLiteral("测试歌曲") &&
                   taskbar.m_previewArtist == QStringLiteral("测试歌手") &&
                   taskbar.m_previewPositionMs == 45000 && taskbar.m_previewDurationMs == 180000 &&
-                  taskbar.m_previewPlaying,
+                  taskbar.m_previewStatus == QStringLiteral("播放中"),
               "native preview receives title, artist, playback time and state");
         const auto previewRefreshes = taskbar.m_previewRefreshCount;
         const auto tooltipRefreshes = taskbar.m_tooltipRefreshCount;
@@ -101,50 +121,137 @@ bool runWindowsTaskbarChecks(Engine &engine) {
               "thumbnail refresh is coalesced to displayed seconds");
 
         engine.app->hud.action("setting:taskbar-title:app");
-        check(caption(hwnd) == appCaption && caption(tab) == tabCaption &&
-                  engine.host.preference("taskbar-title") == "app",
+        check(caption(hwnd) == appCaption && engine.host.preference("taskbar-title") == "app",
               "selecting the application title takes effect during playback");
         engine.app->hud.action("setting:taskbar-title:track");
-        check(caption(hwnd) == trackTitle && caption(tab) == trackTitle &&
-                  engine.host.preference("taskbar-title") == "track",
+        check(caption(hwnd) == trackTitle && engine.host.preference("taskbar-title") == "track",
               "track title updates the native taskbar captions and saves the preference");
 
         player.current = {{"kind", "song"}, {"title", QStringLiteral("另一首歌")}};
         emit player.changed();
-        check(caption(hwnd) == QStringLiteral("另一首歌") + softwareSuffix && caption(tab) == caption(hwnd),
+        check(caption(hwnd) == QStringLiteral("另一首歌") + softwareSuffix,
               "track changes update both captions and omit missing artist metadata");
         player.current = {};
+        player.queue.clear();
+        player.state = {{"playing", false}, {"requested", false}, {"buffering", false}, {"error", ""}};
         emit player.changed();
-        check(caption(hwnd) == appCaption && caption(tab) == tabCaption,
-              "clearing playback restores the original captions");
+        check(caption(hwnd) == appCaption, "clearing playback restores the original caption");
+
+        auto model = taskbar.thumbnailState();
+        check(taskbar.playbackStatusLabel() == QString::fromLatin1(AppIdentity::DisplayName) &&
+                  !model.enabled[int(WindowsTaskbar::ThumbnailButton::Previous)] &&
+                  !model.enabled[int(WindowsTaskbar::ThumbnailButton::Toggle)] &&
+                  !model.enabled[int(WindowsTaskbar::ThumbnailButton::Next)],
+              "empty playback disables transport controls and shows the application identity");
+
+        player.current = firstTrack;
+        player.queue.syncSnapshot({firstTrack, secondTrack}, 0);
+        player.loading = true;
+        player.failed = false;
+        player.state = {{"playing", false}, {"requested", true}, {"buffering", false},
+                        {"position", 0},    {"duration", 0},     {"error", ""}};
+        emit player.changed();
+        model = taskbar.thumbnailState();
+        check(taskbar.playbackStatusLabel() == QStringLiteral("加载中…") &&
+                  taskbar.m_previewStatus == QStringLiteral("加载中…"),
+              "loading has an explicit status instead of being reported as paused");
+        check(model.playing && model.enabled[int(WindowsTaskbar::ThumbnailButton::Previous)] &&
+                  model.enabled[int(WindowsTaskbar::ThumbnailButton::Toggle)] &&
+                  model.enabled[int(WindowsTaskbar::ThumbnailButton::Next)],
+              "loading keeps previous, pause-intent and next controls available");
+
+        activatedActions.clear();
+        const auto clickButton = [&](WindowsTaskbar::ThumbnailButton button) {
+            PostMessageW(hwnd, WM_COMMAND, MAKEWPARAM(taskbar.buttonId(button), THBN_CLICKED), 0);
+        };
+        clickButton(WindowsTaskbar::ThumbnailButton::Previous);
+        clickButton(WindowsTaskbar::ThumbnailButton::Toggle);
+        clickButton(WindowsTaskbar::ThumbnailButton::Next);
+        check(waitFor([&] { return activatedActions.size() == 3; }),
+              "thumbnail command messages reach the real taskbar window");
+        check(activatedActions == std::vector<QString>{QStringLiteral("player:prev"),
+                                                       QStringLiteral("player:toggle"),
+                                                       QStringLiteral("player:next")},
+              "transport buttons map to previous, toggle and next");
+        PostMessageW(hwnd, WM_COMMAND, MAKEWPARAM(0x7fff, THBN_CLICKED), 0);
+        QThread::msleep(25);
+        QCoreApplication::processEvents();
+        check(activatedActions.size() == 3, "unknown thumbnail button ids are ignored");
+
+        player.current = {};
+        player.queue.clear();
+        player.loading = false;
+        player.state = {{"playing", false}, {"requested", false}, {"buffering", false}, {"error", ""}};
+        taskbar.updateButtons();
+        PostMessageW(hwnd, WM_COMMAND,
+                     MAKEWPARAM(taskbar.buttonId(WindowsTaskbar::ThumbnailButton::Toggle), THBN_CLICKED), 0);
+        QThread::msleep(25);
+        QCoreApplication::processEvents();
+        check(activatedActions.size() == 3, "disabled thumbnail controls do not dispatch playback");
+
+        player.current = firstTrack;
+        player.queue.syncSnapshot({firstTrack, secondTrack}, 0);
+        player.state = {{"playing", false}, {"requested", true}, {"buffering", true},
+                        {"position", 0},    {"duration", 0},     {"error", ""}};
+        check(taskbar.playbackStatusLabel() == QStringLiteral("缓冲中…") && taskbar.thumbnailState().playing,
+              "buffering is distinct from paused and keeps the pause control visible");
+
+        player.state = {{"playing", false}, {"requested", false}, {"buffering", false},
+                        {"position", 0},    {"duration", 0},      {"error", ""}};
+        check(taskbar.playbackStatusLabel() == QStringLiteral("已暂停"),
+              "an intentional stopped request is reported as paused");
+
+        player.failed = true;
+        player.state["error"] = QStringLiteral("decoder failed");
+        model = taskbar.thumbnailState();
+        check(taskbar.playbackStatusLabel() == QStringLiteral("播放失败") && model.enabled[1] &&
+                  !model.playing,
+              "failed playback exposes retry through the play control");
+        player.failed = false;
+
+        player.coverImage = QStringLiteral("missing-taskbar-cover");
+        player.loading = false;
+        player.state = {{"playing", false}, {"requested", false}, {"buffering", false},
+                        {"position", 0},    {"duration", 0},      {"error", ""}};
+        emit player.changed();
+        check(taskbar.m_previewCover.isNull() && !taskbar.m_previewStateKey.isEmpty() &&
+                  !taskbar.previewImage({160, 120}).isNull(),
+              "a missing cover falls back without leaving the preview unloaded");
+        const auto missingCoverRefreshes = taskbar.m_previewRefreshCount;
+        emit player.changed();
+        check(taskbar.m_previewRefreshCount == missingCoverRefreshes,
+              "an unchanged missing cover does not churn DWM invalidations");
     }
     MSG preview{};
     preview.hwnd = hwnd;
     qintptr result = 0;
     preview.message = WM_DWMSENDICONICTHUMBNAIL;
     preview.lParam = MAKELPARAM(160, 240);
-    check(!taskbar.nativeEventFilter({}, &preview, &result), "DWM owns the window thumbnail");
+    check(taskbar.nativeEventFilter({}, &preview, &result) && result == 0,
+          "the taskbar window supplies its iconic thumbnail");
     preview.message = WM_DWMSENDICONICLIVEPREVIEWBITMAP;
-    check(!taskbar.nativeEventFilter({}, &preview, &result), "DWM owns the live window preview");
-    if (tab) {
-        preview.hwnd = tab;
-        preview.message = WM_DWMSENDICONICTHUMBNAIL;
-        check(taskbar.nativeEventFilter({}, &preview, &result), "taskbar tab supplies its own thumbnail");
-        taskbar.m_previewCover = QImage(24, 16, QImage::Format_RGB32);
-        taskbar.m_previewCover.fill(Qt::red);
-        const auto cover = taskbar.previewImage({180, 120});
-        check(cover.size() == QSize(120, 120) && cover.pixelColor(60, 30) == QColor(Qt::red) &&
-                  cover.pixelColor(104, 16) == QColor(Qt::red) && cover.pixelColor(60, 112).lightness() < 120,
-              "thumbnail renders an edge-to-edge cover without a non-interactive playback badge");
-        const auto shortThumbnail = taskbar.previewImage({96, 48});
-        check(shortThumbnail.size() == QSize(48, 48),
-              "thumbnail never exceeds the shorter dimension requested by DWM");
-        const auto tinyThumbnail = taskbar.previewImage({31, 17});
-        check(tinyThumbnail.size() == QSize(17, 17),
-              "thumbnail honors DWM requests below the former 64px floor");
-        const auto bounded = taskbar.previewImage({4096, 4096});
-        check(bounded.size() == QSize(512, 512), "thumbnail rendering remains bounded at 512px");
-    }
+    check(taskbar.nativeEventFilter({}, &preview, &result) && result == 0,
+          "the taskbar window supplies its live preview");
+    taskbar.m_previewCover = QImage(24, 16, QImage::Format_RGB32);
+    taskbar.m_previewCover.fill(Qt::red);
+    const auto cover = taskbar.previewImage({180, 120});
+    check(cover.size() == QSize(120, 120) && cover.pixelColor(60, 30) == QColor(Qt::red) &&
+              cover.pixelColor(104, 16) == QColor(Qt::red) && cover.pixelColor(60, 112).lightness() < 120,
+          "thumbnail renders an edge-to-edge cover without a non-interactive playback badge");
+    const auto shortThumbnail = taskbar.previewImage({96, 48});
+    check(shortThumbnail.size() == QSize(48, 48),
+          "thumbnail never exceeds the shorter dimension requested by DWM");
+    const auto tinyThumbnail = taskbar.previewImage({31, 17});
+    check(tinyThumbnail.size() == QSize(17, 17), "thumbnail honors DWM requests below the former 64px floor");
+    const auto tallThumbnail = taskbar.previewImage({48, 96});
+    check(tallThumbnail.size() == QSize(48, 48),
+          "thumbnail also bounds width when DWM requests a tall image");
+    const auto onePixelThumbnail = taskbar.previewImage({1, 1});
+    check(onePixelThumbnail.size() == QSize(1, 1), "thumbnail accepts a one-pixel DWM request");
+    const auto invalidThumbnail = taskbar.previewImage({0, 10});
+    check(invalidThumbnail.isNull(), "thumbnail rejects zero-sized DWM requests");
+    const auto bounded = taskbar.previewImage({4096, 4096});
+    check(bounded.size() == QSize(512, 512), "thumbnail rendering remains bounded at 512px");
     const auto style = GetWindowLongPtrW(hwnd, GWL_STYLE);
     check((style & WS_CAPTION) == WS_CAPTION && (style & WS_THICKFRAME),
           "frameless window retains FancyZones eligibility styles");
@@ -160,13 +267,12 @@ bool runWindowsTaskbarChecks(Engine &engine) {
     check(window.winId() == handle && taskbar.m_buttonsAdded,
           "restoration preserves the handle and registered buttons");
     window.destroy();
-    check(!window.handle() && !taskbar.m_handle && !taskbar.m_previewHandle && !IsWindow(tab) &&
-              !taskbar.m_buttonsAdded,
+    check(!window.handle() && !taskbar.m_handle && !taskbar.m_buttonsAdded,
           "native destruction clears registration without recreating a window");
     window.show();
     check(waitFor([&] {
               return taskbar.m_handle == reinterpret_cast<HWND>(window.winId()) && taskbar.m_taskbar &&
-                     taskbar.m_previewHandle && taskbar.m_buttonsAdded;
+                     taskbar.m_buttonsAdded;
           }),
           "new native handle registers thumbnail buttons");
     QWindow lateWindow;
