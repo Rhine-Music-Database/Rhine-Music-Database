@@ -22,6 +22,7 @@
 #include "render/RenderPolicy.h"
 #include "FrameProfiler.h"
 #include "GraphicsBackend.h"
+#include "AndroidGlassRhi.h"
 #include "Hud.h"
 #include "LyricsBackdrop.h"
 #include "PluginInstaller.h"
@@ -1020,6 +1021,7 @@ int main(int argc, char **argv) {
     qmlRegisterType<RhiScene>("Rhine.Native", 1, 0, "RhiScene");
     qmlRegisterType<Hud>("Rhine.Native", 1, 0, "Hud");
     qmlRegisterType<LyricsBackdrop>("Rhine.Native", 1, 0, "LyricsBackdrop");
+    qmlRegisterType<AndroidGlass>("Rhine.Native", 1, 0, "AndroidGlass");
     qmlRegisterUncreatableType<Engine>("Rhine.Native", 1, 0, "Engine", "Provided by application");
     // 无边框
     if (qEnvironmentVariableIntValue("RHINE_FRAMELESS_PREVIEW") == 1) {
