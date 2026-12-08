@@ -40,6 +40,7 @@ bool runWindowsTaskbarChecks(Engine &engine) {
     window.setTitle(QStringLiteral("Rhine taskbar regression"));
     window.setFlags(Qt::Window | Qt::FramelessWindowHint);
     window.resize(480, 320);
+    engine.setWindow(&window);
     window.show();
     check(waitFor([&] { return taskbar.m_readyWindows.contains(quintptr(window.winId())); }),
           "readiness arrives before window binding");
@@ -109,6 +110,33 @@ bool runWindowsTaskbarChecks(Engine &engine) {
     check(SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(title.x(), title.y())) == HTCAPTION,
           "custom title bar uses native window movement");
     const auto handle = window.winId();
+    engine.toggleFullscreen();
+    check(waitFor([&] {
+              RECT client{};
+              MONITORINFO monitor{sizeof(MONITORINFO)};
+              return window.visibility() == QWindow::FullScreen && GetClientRect(hwnd, &client) &&
+                     GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor) &&
+                     client.right - client.left == monitor.rcMonitor.right - monitor.rcMonitor.left &&
+                     client.bottom - client.top == monitor.rcMonitor.bottom - monitor.rcMonitor.top;
+          }),
+          "fullscreen uses the requested target state for the client area");
+    engine.toggleFullscreen();
+    check(waitFor([&] { return !engine.nativeFullscreenRequested(); }),
+          "leaving fullscreen clears the requested target state");
+    MONITORINFO monitor{sizeof(MONITORINFO)};
+    check(GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor),
+          "fullscreen regression resolves the active monitor");
+    NCCALCSIZE_PARAMS params{};
+    params.rgrc[0] = monitor.rcWork;
+    MSG calculate{};
+    calculate.hwnd = hwnd;
+    calculate.message = WM_NCCALCSIZE;
+    calculate.wParam = TRUE;
+    calculate.lParam = reinterpret_cast<LPARAM>(&params);
+    qintptr calculateResult = 0;
+    check(taskbar.nativeEventFilter({}, &calculate, &calculateResult) && calculateResult == 0 &&
+              params.rgrc[0].bottom == monitor.rcWork.bottom,
+          "stale fullscreen visibility cannot turn a restored client area into the whole monitor");
     window.hide();
     window.show();
     check(waitFor([&] { return window.isExposed(); }), "window restores after hiding");
