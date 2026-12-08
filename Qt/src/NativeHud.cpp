@@ -836,7 +836,8 @@ void NativeHud::drawLandscapePage(double width) {
                 glassPageSurface.opacity = page.opacity * (2. * progress - 1.) / progress;
             }
         }
-    } else if (outgoingOpacity > 0. && m_glassBackend == GlassBackend::Apple &&
+    } else if (outgoingOpacity > 0. &&
+               (m_glassBackend == GlassBackend::Apple || m_glassBackend == GlassBackend::Liquid) &&
                !m_outgoingLandscapeGlass.bounds.isEmpty()) {
         glassPageSurface = m_outgoingLandscapeGlass;
         glassPageSurface.opacity = outgoingOpacity;
@@ -929,7 +930,8 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     glassSurfaces = {};
     const bool landscapeGlass = !compactLayout && actualStageWidth > 1080.;
     const bool compactGlass = compactLayout && dark && frame["mode"] != "boot" &&
-                              glassBackend == GlassBackend::Apple;
+                              (glassBackend == GlassBackend::Apple ||
+                               glassBackend == GlassBackend::Liquid);
     m_glassBackend = frame["glassCase"].toBool() && (landscapeGlass || compactGlass)
                          ? glassBackend : GlassBackend::None;
     m_frostedPagePainted = false;
@@ -1014,7 +1016,8 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         const bool home = modal.isEmpty() && frame["mode"] == "archive" && !frame["viewer"].toBool() &&
                           !lyricsMode && !commentsMode;
         m_glassSeekMotion.sample(time);
-        m_responsive.prepare(scope, home, m_glassBackend == GlassBackend::Apple,
+        m_responsive.prepare(scope, home, m_glassBackend == GlassBackend::Apple ||
+                                                m_glassBackend == GlassBackend::Liquid,
                              nativeBottomBarInset.value_or(0.));
         if (!frame["viewer"].toBool()) {
             continueCompactScroll(m_responsive.advanceFlick(), home);
@@ -1139,7 +1142,8 @@ void NativeHud::drawQueueFeedback(double stageWidth) {
     }
     const auto foreground = colorArray(foregroundColor);
     const auto accent = glassAccent(colorArray(QColor::fromRgb(dark ? 0xD5A348 : 0x805600)));
-    const bool appleGlass = m_glassBackend == GlassBackend::Apple;
+    const bool appleGlass = m_glassBackend == GlassBackend::Apple ||
+                            m_glassBackend == GlassBackend::Liquid;
     const QRectF panel(left, top, width, height);
     constexpr double glassRadius = 10.;
     QJsonArray underlay;
@@ -1201,6 +1205,7 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     }
     auto mobile = sourceState();
     mobile["appleGlass"] = m_glassBackend == GlassBackend::Apple;
+    mobile["liquidGlass"] = m_glassBackend == GlassBackend::Liquid;
     if (m_glassBackend == GlassBackend::Apple && nativeBottomBarInset) {
         mobile["nativeBottomBarInset"] = *nativeBottomBarInset;
     }
