@@ -135,4 +135,5 @@ class AudioPlayer {
     bool sourceEnded = false;
     void handleStreamFailure();
     void checkPlaybackHealth();
+    QJsonObject streamTransportState() const;
 };

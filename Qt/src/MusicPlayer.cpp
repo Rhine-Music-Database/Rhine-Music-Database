@@ -645,13 +645,13 @@ void MusicPlayer::fail(QString error, RhineSentry::PlaybackFailure failure) {
     emit changed();
 }
 
-static bool shouldRecoverProviderFailure(bool recoverable, bool authExpired, bool offline,
+bool MusicPlayer::shouldRecoverProviderFailure(bool recoverable, bool authExpired, bool offline,
                                                const QJsonObject &track, int attempts) {
     return recoverable && !authExpired && !offline && track["provider"].toString() != "local" &&
            attempts < MaxPlaybackRecoveryAttempts;
 }
 
-static int recoveryDelayMs(int attempts, int retryAfterMs) {
+int MusicPlayer::recoveryDelayMs(int attempts, int retryAfterMs) {
     const int shift = std::clamp(attempts, 0, 4);
     const int backoff = std::min(MaxRecoveryDelayMs, 250 << shift);
     // 服务端明确说了 retryAfterMs 就听它的（上限 60s），否则用我们自己的退避。
@@ -661,7 +661,7 @@ static int recoveryDelayMs(int attempts, int retryAfterMs) {
     return floorMs + jitter;
 }
 
-static bool recoveryBudgetAllows(const QVector<qint64> &stamps, qint64 now) {
+bool MusicPlayer::recoveryBudgetAllows(const QVector<qint64> &stamps, qint64 now) {
     int recent = 0;
     for (const qint64 stamp : stamps) {
         if (now - stamp <= RecoveryWindowMs) {
