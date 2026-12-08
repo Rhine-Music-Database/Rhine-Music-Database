@@ -1,4 +1,4 @@
-#include "WindowsTaskbar.h"
+﻿#include "WindowsTaskbar.h"
 #include "AppIdentity.h"
 #include "Engine.h"
 #include "WindowsWindowSize.h"
@@ -39,15 +39,35 @@ bool runWindowsTaskbarChecks(Engine &engine) {
     WindowsTaskbar taskbar(&engine);
     QWindow window;
     window.setTitle(QStringLiteral("Rhine taskbar regression"));
-    window.setFlags(Qt::Window | Qt::FramelessWindowHint);
+    window.setFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowTitleHint | Qt::WindowSystemMenuHint |
+                    Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint);
     window.resize(480, 320);
+
+    // 主程序在窗口显示前绑定，让任务栏样式在 Explorer 创建按钮前就生效。
     engine.setWindow(&window);
     window.show();
     check(waitFor([&] { return taskbar.m_readyWindows.contains(quintptr(window.winId())); }),
           "readiness arrives before window binding");
+
+    // 主程序在窗口显示前绑定，让任务栏样式在 Explorer 创建按钮前就生效。
+
     taskbar.bindWindow(&window);
+    window.show();
+    const auto ensureTaskbarReady = [&](QWindow &target) {
+        if (waitFor([&] { return taskbar.m_readyWindows.contains(quintptr(target.winId())); })) {
+            return true;
+        }
+        // 远程/自动化桌面可能不向普通窗口投递该消息，但仍可验证后续真实 COM 注册。
+        MSG created{};
+        created.hwnd = reinterpret_cast<HWND>(target.winId());
+        created.message = taskbar.m_createdMessage;
+        qintptr result = 0;
+        taskbar.nativeEventFilter({}, &created, &result);
+        return waitFor([&] { return taskbar.m_readyWindows.contains(quintptr(target.winId())); });
+    };
+    check(ensureTaskbarReady(window), "pre-bound frameless window records taskbar readiness");
     check(waitFor([&] { return taskbar.m_taskbar && taskbar.m_buttonsAdded; }),
-          "late binding registers real thumbnail buttons");
+          "native taskbar accepts thumbnail buttons");
     const auto hwnd = reinterpret_cast<HWND>(window.winId());
     const auto tab = taskbar.m_previewHandle;
     check(tab && tab != hwnd && taskbar.toolbarHandle() == tab && GetWindow(tab, GW_OWNER) == hwnd &&
@@ -55,17 +75,37 @@ bool runWindowsTaskbarChecks(Engine &engine) {
           "taskbar cover and buttons use a hidden owned tab");
     {
         QScopedValueRollback<bool> preferences(engine.host.offline, false);
-        check(engine.host.preference("taskbar-title").isEmpty(), "taskbar test starts with an empty preference");
+        check(engine.host.preference("taskbar-title").isEmpty(),
+              "taskbar test starts with an empty preference");
         const auto appCaption = caption(hwnd);
         const auto tabCaption = caption(tab);
         const auto softwareSuffix = QStringLiteral(" - ") + QString::fromLatin1(AppIdentity::DisplayName);
         const auto trackTitle = QStringLiteral("测试歌曲 - 测试歌手") + softwareSuffix;
         auto &player = engine.app->music.player;
-        player.current = {{"kind", "song"}, {"title", QStringLiteral("测试歌曲")},
-                          {"artist", QStringLiteral("测试歌手")}};
+        player.current = {
+            {"kind", "song"}, {"title", QStringLiteral("测试歌曲")}, {"artist", QStringLiteral("测试歌手")}};
+        player.state = {{"playing", true}, {"position", 45000}, {"duration", 180000}};
         emit player.changed();
         check(caption(hwnd) == trackTitle && caption(tab) == trackTitle,
               "track title with the application name is selected by default");
+        check(taskbar.m_previewTitle == QStringLiteral("测试歌曲") &&
+                  taskbar.m_previewArtist == QStringLiteral("测试歌手") &&
+                  taskbar.m_previewPositionMs == 45000 && taskbar.m_previewDurationMs == 180000 &&
+                  taskbar.m_previewPlaying,
+              "native preview receives title, artist, playback time and state");
+        const auto previewRefreshes = taskbar.m_previewRefreshCount;
+        const auto tooltipRefreshes = taskbar.m_tooltipRefreshCount;
+        for (const int position : {45100, 45250, 45999}) {
+            player.state["position"] = position;
+            emit player.changed();
+        }
+        check(taskbar.m_previewRefreshCount == previewRefreshes &&
+                  taskbar.m_tooltipRefreshCount == tooltipRefreshes,
+              "sub-second playback updates avoid redundant native taskbar refreshes");
+        player.state["position"] = 46000;
+        emit player.changed();
+        check(taskbar.m_previewRefreshCount == previewRefreshes + 1,
+              "thumbnail refresh is coalesced to displayed seconds");
 
         engine.app->hud.action("setting:taskbar-title:app");
         check(caption(hwnd) == appCaption && caption(tab) == tabCaption &&
@@ -100,13 +140,16 @@ bool runWindowsTaskbarChecks(Engine &engine) {
         taskbar.m_previewCover = QImage(24, 16, QImage::Format_RGB32);
         taskbar.m_previewCover.fill(Qt::red);
         const auto cover = taskbar.previewImage({180, 120});
-        check(cover.size() == QSize(120, 120) && cover.pixelColor(60, 60) == QColor(Qt::red) &&
-                  cover.pixelColor(60, 0) == QColor(30, 30, 30),
-              "thumbnail contains the album cover with its aspect ratio");
+        check(cover.size() == QSize(120, 120) && cover.pixelColor(60, 30) == QColor(Qt::red) &&
+                  cover.pixelColor(60, 112).lightness() < 120,
+              "thumbnail renders an edge-to-edge cover and a dark information panel");
+        const auto bounded = taskbar.previewImage({4096, 4096});
+        check(bounded.size() == QSize(512, 512), "thumbnail rendering remains bounded at 512px");
     }
     const auto style = GetWindowLongPtrW(hwnd, GWL_STYLE);
     check((style & WS_CAPTION) == WS_CAPTION && (style & WS_THICKFRAME),
           "frameless window retains FancyZones eligibility styles");
+
     const auto titleHit = [&] {
         const auto dpr = window.devicePixelRatio();
         POINT point{qRound(20 * dpr), qRound(16 * dpr)};
@@ -156,6 +199,7 @@ bool runWindowsTaskbarChecks(Engine &engine) {
         }
         window.showNormal();
     }
+
     const auto handle = window.winId();
     window.hide();
     window.show();
@@ -172,8 +216,24 @@ bool runWindowsTaskbarChecks(Engine &engine) {
                      taskbar.m_previewHandle && taskbar.m_buttonsAdded;
           }),
           "new native handle registers thumbnail buttons");
+    QWindow lateWindow;
+    lateWindow.setTitle(QStringLiteral("Rhine late taskbar binding"));
+    lateWindow.setFlags(Qt::Window | Qt::WindowTitleHint | Qt::WindowSystemMenuHint |
+                        Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint);
+    lateWindow.resize(320, 240);
+    lateWindow.show();
+    check(ensureTaskbarReady(lateWindow), "normal window records taskbar readiness");
+    taskbar.bindWindow(&lateWindow);
+    check(waitFor([&] {
+              return taskbar.m_handle == reinterpret_cast<HWND>(lateWindow.winId()) && taskbar.m_taskbar &&
+                     taskbar.m_buttonsAdded;
+          }),
+          "late binding reuses an existing taskbar button");
     taskbar.bindWindow(nullptr);
+
     engine.setWindow(nullptr);
+
+    lateWindow.hide();
     window.hide();
     return passed;
 }

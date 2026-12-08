@@ -37,6 +37,7 @@ class WindowsTaskbar : public QObject, public QAbstractNativeEventFilter {
     void releasePreview();
     void updatePreview();
     void updateTitle();
+    void updateTaskbarTooltip();
     QImage previewImage(QSize bounds) const;
     bool handlePreviewEvent(const MSG &event, qintptr *result);
     HWND toolbarHandle() const;
@@ -49,6 +50,15 @@ class WindowsTaskbar : public QObject, public QAbstractNativeEventFilter {
     std::optional<QString> m_previewCaption;
     QString m_previewCoverKey;
     QImage m_previewCover;
+    QString m_previewStateKey;
+    QString m_previewTitle;
+    QString m_previewArtist;
+    qint64 m_previewPositionMs = 0;
+    qint64 m_previewDurationMs = 0;
+    bool m_previewPlaying = false;
+    std::optional<QString> m_taskbarTooltip;
+    quint64 m_previewRefreshCount = 0;
+    quint64 m_tooltipRefreshCount = 0;
     ITaskbarList3 *m_taskbar = nullptr;
     UINT m_createdMessage = 0;
     QSet<quintptr> m_readyWindows;
