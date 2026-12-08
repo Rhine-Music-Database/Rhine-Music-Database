@@ -746,7 +746,7 @@ void NativeHud::prepareCompactSettings() {
 void NativeHud::desktopSettingsPanel(bool glass) {
     const auto bounds = modalBounds(m_settingsStageWidth);
     const auto viewport = desktopSettingsViewport();
-    const auto accent = QJsonArray{0.835, 0.639, 0.282, 1};
+    const auto accent = glassAccent({0.835, 0.639, 0.282, 1});
     const auto color = ink();
     const auto soft = fade(color, .065);
     const auto line = fade(color, .23);
@@ -783,10 +783,12 @@ void NativeHud::desktopSettingsPanel(bool glass) {
         const auto width = wide ? SettingsSidebarWidth - 18. : viewport.width();
         double y = viewport.top();
         for (const auto &item : SettingsCategories) {
-            const bool active =
-                !m_settingsShowCategories && item.id == m_settingsCategory && search.isEmpty();
+            // 所有分类走同一套画法，唯一区别是"是不是当前分类"。原来这里叠加了
+            // m_settingsShowCategories 与搜索态两个条件，非当前分类根本画不到底色块，
+            // 于是靠另一层画的焦点描边来区分，看起来就和「播放与音频」不一致（#124）。
+            const bool active = item.id == m_settingsCategory;
             if (active) {
-                fill(left, y, width, 56, soft);
+                fill(left, y, width, 56, fade(color, .16));
                 fill(left, y, 3, 56, accent);
             }
             const auto route = "settings:category:" + QString::fromLatin1(item.id);
@@ -881,36 +883,6 @@ void NativeHud::desktopSettingsPanel(bool glass) {
         settingsScroll = 0.;
     }
 
-    if (!m_settingsFocus.isEmpty() && m_settingsFocus != "settings:search") {
-        QRectF focusRect;
-        if (settingsFocusControl) {
-            focusRect = *settingsFocusControl;
-        } else {
-            for (const auto &entry : hits) {
-                const auto element = entry.toObject();
-                if (element.value("action").toString() != m_settingsFocus) {
-                    continue;
-                }
-                focusRect = QRectF(element.value("x").toDouble(), element.value("y").toDouble(),
-                                   element.value("width").toDouble(),
-                                   element.value("height").toDouble());
-                break;
-            }
-        }
-        if (!focusRect.isEmpty() && (!settingsFocusControl || viewport.intersects(focusRect))) {
-            if (settingsFocusControl) {
-                save();
-                clip(viewport.left(), viewport.top(), viewport.width(), viewport.height());
-            }
-            fill(focusRect.left(), focusRect.top(), focusRect.width(), 2., accent);
-            fill(focusRect.left(), focusRect.bottom() - 2., focusRect.width(), 2., accent);
-            fill(focusRect.left(), focusRect.top(), 2., focusRect.height(), accent);
-            fill(focusRect.right() - 2., focusRect.top(), 2., focusRect.height(), accent);
-            if (settingsFocusControl) {
-                restore();
-            }
-        }
-    }
 }
 
 QStringList NativeHud::providerPlaylistEditors() const {
@@ -971,7 +943,8 @@ double NativeHud::paintProviderCards(double x, double y, double width) {
         fill(left, cardTop, cardWidth, height, tint);
         hit(left, cardTop, cardWidth, height, "provider:" + id, name);
         if (selected) {
-            const auto accent = dark ? QJsonArray{0.7, 0.75, 0.53, 1} : QJsonArray{0.44, 0.49, 0.36, 1};
+            const auto accent =
+                glassAccent(dark ? QJsonArray{0.7, 0.75, 0.53, 1} : QJsonArray{0.44, 0.49, 0.36, 1});
             fill(left, cardTop, 3, height, accent);
         }
         limited(label + (selected ? " / ACTIVE" : ""),

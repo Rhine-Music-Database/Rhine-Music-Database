@@ -391,4 +391,3 @@ void NativeApplication::saveSessionSync() {
     }
     std::lock_guard lock(sessionSaveMutex);
     writeSessionBytes(directory, bytes);
-}

@@ -483,7 +483,7 @@ void NativeHud::setQuery(QString value, bool submit) {
 bool NativeHud::isLikedArchive() const {
     const bool supportsLikedSongs =
         ProviderRegistry::instance().capability(m_music->provider, "likedSongs", false);
-    return modal.isEmpty() && !closing && supportsLikedSongs && !m_music->directory &&
+    return modal.isEmpty() && !closing && supportsLikedSongs && m_music->laneVisible(1) && !m_music->directory &&
            m_music->selectedLane == 1 && m_music->groupLane != 1 && frame["mode"] == "archive";
 }
 
@@ -2383,7 +2383,8 @@ bool NativeHud::animating(double time) const {
                            m_trackListCurve && time - m_trackListCurve->start < m_trackListCurve->duration;
     const bool adaptiveColors = m_lyricsColorStart >= 0 && time - m_lyricsColorStart < .34;
     // 播放键变形期间保持出帧，否则引擎休眠会让图标停在半变形状态。
-    const bool playMorphing = m_playMorphStart >= 0 && time - m_playMorphStart < PlayMorphDuration;
+    const bool playMorphing = (m_playMorphStart >= 0 && time - m_playMorphStart < PlayMorphDuration) ||
+                              m_glassPlayMotion.active(time);
     const bool revealingId = m_detailIdDrawn && time < m_detailIdStart + DetailIdStep * m_detailIdCharacters.size();
     if (revealingId || marqueeActive() || m_sleepTimer.waitingForTrackEnd() || !motion.finished() ||
         !m_playerModeMotion.finished() ||

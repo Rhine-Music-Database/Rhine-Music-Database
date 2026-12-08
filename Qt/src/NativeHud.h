@@ -2,6 +2,7 @@
 #include "ArchiveKeyboard.h"
 #include "ResponsiveHudTransition.h"
 #include "DesktopLyricsLayout.h"
+#include "GlassPlayerBar.h"
 #include "GlobalShortcuts.h"
 #include "Glyphs.h"
 #include "HudScroll.h"
@@ -67,9 +68,11 @@ class NativeHud : public QObject {
     void draw(QJsonObject frame, double width, double time, double windowWidth = 393.);
     bool setGlassSeekExpanded(bool expanded);
     GlassBackend glassBackend = GlassBackend::None;
+    std::optional<double> nativeBottomBarInset;
     HudGlassSurface glassPlayerSurface;
     HudGlassSurface glassPageSurface;
     HudGlassSurface glassQueueFeedbackSurface;
+    QVector<HudGlassSurface> glassSurfaces;
     QJsonObject state() const;
     bool compactLayout() const {
         return m_responsive.compact();
@@ -273,6 +276,7 @@ class NativeHud : public QObject {
     double m_playMorphStart = -1;
     bool m_playMorphTarget = false;
     bool m_playMorphReady = false;
+    GlassPlayerBar::PlayMotion m_glassPlayMotion;
     bool m_boxedPlayButton = false;
     double m_interfaceScale = 1.;
     double m_appliedInterfaceScale = 1.;
@@ -471,6 +475,7 @@ class NativeHud : public QObject {
     QJsonObject m_lyricsColors;
     QJsonObject m_lyricsColorFrom;
     QJsonObject m_lyricsColorTarget;
+    bool m_lyricsColorGlass = false;
     QString m_lyricsColorCoverKey;
     double m_lyricsColorStart = -1;
     double m_lyricsWidth = 0;
@@ -554,6 +559,7 @@ class NativeHud : public QObject {
     void paintFrostedPage(const QRectF &bounds);
     QColor glassInsetColor() const;
     QJsonArray glassInsetFill() const;
+    QJsonArray glassAccent(const QJsonArray &fallback) const;
     void albumTrackList(double x, double width);
     void lyricsPanel(double x, double width);
     void commentsPanel(double x, double width);
@@ -669,7 +675,7 @@ class NativeHud : public QObject {
     void qualityChoice(const QString &id, int number, double x, double y, double width, bool featured);
     void logo(double x, double y, double width);
     void boot(double width);
-    void drawStartupProgress(double stageWidth);
+    void drawStartupControls(double stageWidth);
     void scan(const QJsonObject &boot);
     static QString clock(double ms);
 };
