@@ -26,3 +26,13 @@ void applyWindowsRoundedCorners(QWindow *window) {
     // Windows 10 及更早系统不认识该属性，调用失败时保持原有方角外观。
     DwmSetWindowAttribute(handle, WINDOW_CORNER_PREFERENCE, &preference, sizeof(preference));
 }
+
+void setWindowsRoundedCorners(QWindow *window, bool rounded) {
+    if (!window) {
+        return;
+    }
+    const auto handle = reinterpret_cast<HWND>(window->winId());
+    // 1 = DWMWCP_DONOTROUND，2 = DWMWCP_ROUND。
+    int preference = rounded ? 2 : 1;
+    DwmSetWindowAttribute(handle, WINDOW_CORNER_PREFERENCE, &preference, sizeof(preference));
+}

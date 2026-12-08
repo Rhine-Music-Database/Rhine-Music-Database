@@ -491,12 +491,16 @@ bool WindowsTaskbar::nativeEventFilter(const QByteArray &, void *message, qintpt
             MONITORINFO monitor{sizeof(MONITORINFO)};
             const bool known =
                 GetMonitorInfoW(MonitorFromWindow(m_handle, MONITOR_DEFAULTTONEAREST), &monitor);
-            if (m_window->visibility() == QWindow::FullScreen) {
-                // 全屏必须显式铺满整个显示器：部分驱动/缩放下 Qt 会保留 WS_THICKFRAME，
-                // 沿用系统算出的客户区就会在四周留下边框。
-                if (known) {
-                    reinterpret_cast<NCCALCSIZE_PARAMS *>(event->lParam)->rgrc[0] = monitor.rcMonitor;
-                }
+            RECT wr{};
+            GetWindowRect(m_handle, &wr);
+            const bool monitorCovered =
+                known && wr.left <= monitor.rcMonitor.left && wr.top <= monitor.rcMonitor.top &&
+                wr.right >= monitor.rcMonitor.right && wr.bottom >= monitor.rcMonitor.bottom;
+            // 两个条件都满足才铺满显示器：只看 visibility 会在退出全屏的瞬间误判
+            // （窗口已缩小、客户区却设成整屏，实测 1280x720 的窗口里出现 1920x1080 客户区）；
+            // 只看窗口矩形又会在窗口还铺满时把非全屏状态误判成全屏。
+            if (monitorCovered && m_window->visibility() == QWindow::FullScreen) {
+                reinterpret_cast<NCCALCSIZE_PARAMS *>(event->lParam)->rgrc[0] = monitor.rcMonitor;
             } else if (IsZoomed(m_handle) && known) {
                 reinterpret_cast<NCCALCSIZE_PARAMS *>(event->lParam)->rgrc[0] = monitor.rcWork;
             }

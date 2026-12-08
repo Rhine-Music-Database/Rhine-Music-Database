@@ -133,6 +133,8 @@ class Engine : public QObject {
     Q_INVOKABLE void adjustPlayer(QString control, double x, double width);
     Q_INVOKABLE void setGlassSeekExpanded(bool expanded);
     Q_INVOKABLE void toggleFullscreen();
+    /// 最大化/全屏关闭 DWM 圆角，窗口化时恢复。
+    void syncWindowCorners();
     Q_INVOKABLE void minimizeWindow();
     // FG 路径呈现层是裸 QWindow（无 QQuickWindow），所以这里只要求 QWindow。
     void setWindow(QWindow *window, QQuickWindow *renderWindow = nullptr);
@@ -592,6 +594,7 @@ class Engine : public QObject {
 #ifdef Q_OS_WIN
     bool m_nativeFullscreen = false;
     bool m_fsWasMaximized = false;
+    QRect m_fsSavedGeometry;
     QShortcut *m_fullscreenShortcut = nullptr;
 #endif
     QString m_loginMethod;

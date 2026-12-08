@@ -36,6 +36,10 @@
 #include <QWheelEvent>
 #include <QWindow>
 
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+
 #include <rhi/qrhi.h>
 #include <rhi/qrhi_platform.h>
 
@@ -442,13 +446,31 @@ void PresentationShell::syncSizes() {
                               << pixelSize();
         }
     }
-    const QSize windowSize = m_window->size();
+    QSize windowSize = m_window->size();
     if (windowSize.isEmpty()) {
         return;
     }
+#ifdef Q_OS_WIN
+    {   // Qt 的窗口尺寸在某些切换下会滞后（实测窗口 1920x1040 而 Qt 仍报 1280x720，
+        // 渲染层跟着停在 720，下方 320px 全黑）。真实客户区才是权威尺寸；只在差异
+        // 超过 8px 时采用，避免把过渡瞬间的 1~2px 抖动当成新尺寸。
+        RECT cr{};
+        if (GetClientRect(HWND(m_window->winId()), &cr)) {
+            const QSize client(cr.right - cr.left, cr.bottom - cr.top);
+            if (!client.isEmpty() &&
+                (std::abs(client.width() - windowSize.width()) > 8 ||
+                 std::abs(client.height() - windowSize.height()) > 8)) {
+                windowSize = client;
+            }
+        }
+    }
+#endif
     if (windowSize != m_size) {
         m_size = windowSize;
         m_host->resize(m_size);
+        // 尺寸变化后必须立刻有一帧：应用空闲时不会自己渲染，交换链重建与重绘不调度
+        // 就会停在旧画面/黑块上（实测取消最大化后画面不跟随窗口）。
+        scheduleNext();
         // 交换链是应用自己持有的，尺寸变了必须显式重建。
         m_needRecreate = true;
     }
@@ -462,7 +484,6 @@ void PresentationShell::syncSizes() {
     // 弹窗右列、播放条右半边这些按 width 相对定位的内容全被画到离屏层外面，看起来
     // 就是"UI 少了一整块"；同时 fit() 不再截断，文字也变长。
     // Engine::resize() 对相同尺寸会早退，所以这里每帧调用没有额外开销。
-    m_backend->resize(m_size.width(), m_size.height());
     // GPU 侧的尺寸确认（只确认、不重建）：有待重建时留给 recreateSwapchain()，
     // 抢在这里重建会拿到按旧尺寸插出来的帧。后端只做尺寸比较，不会 finish。
     if (m_presenter && !m_needRecreate && m_presenter->extent() == pixelSize()) {

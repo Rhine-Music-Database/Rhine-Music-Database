@@ -134,7 +134,15 @@ WindowsWindowSize::Placement WindowsWindowSize::restore(QSize defaultSize) {
         return {size.expandedTo(minimumSize), std::nullopt, maximized};
     }
     const auto work = screen->availableGeometry();
-    const auto restored = size.expandedTo(minimumSize).boundedTo(work.size().expandedTo(minimumSize));
+    // 「正常窗口尺寸」必须小于工作区：一旦等于工作区（例如用户在最大化状态下退出、
+    // 或窗口被拉伸到满屏），再最大化时系统不会外扩窗口矩形，Qt 便按其边框扣掉
+    // 16px，画面右下留黑边。这种情况回落到默认尺寸。
+    const auto rememberedSize = size.expandedTo(minimumSize);
+    const auto restored = rememberedSize.boundedTo(work.size().expandedTo(minimumSize));
+    if (restored.width() >= work.width() && restored.height() >= work.height()) {
+        return {defaultSize.expandedTo(minimumSize).boundedTo(work.size()), std::nullopt,
+                maximized};
+    }
     const auto savedOffset = settings.value(QLatin1String(positionKey));
     if (!savedOffset.canConvert<QPoint>()) {
         return {restored, std::nullopt, maximized};

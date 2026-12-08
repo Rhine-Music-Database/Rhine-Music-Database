@@ -1198,9 +1198,9 @@ int main(int argc, char **argv) {
             taskbar.bindWindow(shell->window());
             if (rememberWindowSize) {
                 WindowsWindowSize::track(shell->window());
-                if (startupMaximized) {
-                    shell->window()->showMaximized();
-                }
+                // 启动不自动最大化（对齐 v2.0.0）：启动即最大化会把系统的"正常窗口尺寸"
+                // 记成工作区大小，之后任何最大化都停在 1920x1040 而非外扩形态，Qt 便按
+                // 其边框扣掉 16px，画面右下留黑边。最大化交给用户走系统标准路径。
             }
 #endif
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX)
@@ -1266,9 +1266,7 @@ int main(int argc, char **argv) {
     window->show();
     if (rememberWindowSize) {
         WindowsWindowSize::track(window);
-        if (startupMaximized) {
-            window->showMaximized();
-        }
+        // 同上：启动不自动最大化，避免把工作区尺寸写成"正常窗口尺寸"。
     }
     // 无边框主窗口创建后补一次 DWM 圆角请求
     applyWindowsRoundedCorners(window);

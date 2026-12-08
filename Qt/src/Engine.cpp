@@ -1,4 +1,7 @@
 #include <QtGlobal>
+
+#include <QPointer>
+#include <QTimer>
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
 #include <ctime>
 #endif
@@ -6,6 +9,7 @@
 #include "AppStorage.h"
 #include "ArchiveKeyboard.h"
 #include "PlatformFeatures.h"
+#include "WindowsRoundedCorners.h"
 #include "DiscGeometry.h"
 #include "MusicData.h"
 #include "MusicDiscover.h"
@@ -1239,8 +1243,15 @@ void Engine::setWindow(QWindow *window, QQuickWindow *renderWindow) {
     m_fullscreenShortcut = nullptr;
     if (m_window) {
         m_fullscreenShortcut = new QShortcut(QKeySequence(Qt::Key_F11), m_window);
-        m_fullscreenShortcut->setContext(Qt::ApplicationShortcut);
+        // 只在主窗口处于活动状态时响应：MV 窗口自带 F11/Esc（MvWindow.qml），
+    // 用 ApplicationShortcut 会在 MV 窗口里也触发主窗口全屏，两边抢同一个按键。
+    m_fullscreenShortcut->setContext(Qt::WindowShortcut);
         connect(m_fullscreenShortcut, &QShortcut::activated, this, &Engine::toggleFullscreen);
+    if (m_window) {
+        connect(m_window, &QWindow::windowStateChanged, this,
+                [this](Qt::WindowState) { syncWindowCorners(); });
+        syncWindowCorners();
+    }
     }
 #endif
 }
@@ -1292,25 +1303,60 @@ void hideNativeBorder(HWND handle) {
 }  // namespace
 #endif
 
+void Engine::syncWindowCorners() {
+    if (!m_window) {
+        return;
+    }
+    // 最大化与全屏时关闭 DWM 圆角：圆角会把四角削掉一块，露出桌面。
+    const auto states = m_window->windowStates();
+    const bool rounded = !(states.testFlag(Qt::WindowMaximized) ||
+                           m_window->visibility() == QWindow::FullScreen);
+    setWindowsRoundedCorners(m_window, rounded);
+}
+
 void Engine::toggleFullscreen() {
     if (!m_window) {
         return;
     }
 #ifdef Q_OS_WIN
-    // 只用 Qt API。实测：从普通窗口直接 showFullScreen() 会被 Qt 退化成最大化
-    // （客户区停在 1920x1040），而先最大化再全屏能拿到 1920x1080 且 Qt 与窗口尺寸一致。
+    const HWND hwnd = reinterpret_cast<HWND>(m_window->winId());
     if (!m_nativeFullscreen) {
         m_fsWasMaximized = (m_window->windowStates() & Qt::WindowMaximized) != 0;
+        m_fsSavedGeometry = m_window->geometry();
         m_nativeFullscreen = true;
-        // 同一轮事件里先最大化再全屏：不产生可见的中间态，且 Qt 会把几何算成整屏。
-        m_window->showMaximized();
+        // 全屏期间关闭 DWM 圆角：圆角会把屏幕四角削掉一块。
+        setWindowsRoundedCorners(m_window, false);
         m_window->showFullScreen();
+        // 全屏后重新应用一次：Qt 在状态切换时可能重建原生窗口，属性会丢。
+        QTimer::singleShot(0, m_window, [this] {
+            syncWindowCorners();
+        });
+        // 样式变更后 Qt 会按新的边框度量再排一次几何；延迟一拍把窗口矩形钉到显示器，
+        // 保证客户区与窗口矩形完全重合。
+        QTimer::singleShot(0, m_window, [hwnd, guard = QPointer<QWindow>(m_window)] {
+            if (!guard || !IsWindow(hwnd)) {
+                return;
+            }
+            RECT mon{};
+            MONITORINFO info{sizeof(MONITORINFO)};
+            if (!GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &info)) {
+                return;
+            }
+            mon = info.rcMonitor;
+            SetWindowPos(hwnd, HWND_TOP, mon.left, mon.top, mon.right - mon.left,
+                         mon.bottom - mon.top, SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        });
         return;
     }
     m_nativeFullscreen = false;
     m_window->showNormal();
+    QTimer::singleShot(0, m_window, [this] {
+        syncWindowCorners();
+    });
     if (m_fsWasMaximized) {
-        m_window->showMaximized();
+        PostMessage(hwnd, WM_SYSCOMMAND, SC_MAXIMIZE, 0);
+    } else if (!m_fsSavedGeometry.isNull()) {
+        m_window->setGeometry(m_fsSavedGeometry);
     }
     return;
 #endif
