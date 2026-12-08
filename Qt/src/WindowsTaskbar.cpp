@@ -199,6 +199,7 @@ void WindowsTaskbar::resetToolbar() {
         m_taskbar = nullptr;
     }
     m_taskbarTooltip.reset();
+    m_taskbarTooltipHandle = nullptr;
     m_buttonsAdded = false;
     m_lastState = -1;
 }
@@ -331,11 +332,13 @@ void WindowsTaskbar::updateTaskbarTooltip() {
     } else {
         tooltip = QString::fromLatin1(AppIdentity::DisplayName);
     }
-    if (m_taskbarTooltip && *m_taskbarTooltip == tooltip) {
+    const auto target = toolbarHandle();
+    if (m_taskbarTooltipHandle == target && m_taskbarTooltip && *m_taskbarTooltip == tooltip) {
         return;
     }
-    const auto result = m_taskbar->SetThumbnailTooltip(m_handle, reinterpret_cast<LPCWSTR>(tooltip.utf16()));
+    const auto result = m_taskbar->SetThumbnailTooltip(target, reinterpret_cast<LPCWSTR>(tooltip.utf16()));
     if (SUCCEEDED(result)) {
+        m_taskbarTooltipHandle = target;
         m_taskbarTooltip = tooltip;
         ++m_tooltipRefreshCount;
     }
@@ -389,7 +392,7 @@ QImage WindowsTaskbar::previewImage(QSize bounds) const {
     if (available <= 0) {
         return {};
     }
-    const int side = std::clamp(available, 64, 512);
+    const int side = std::min(available, 512);
     QImage image(side, side, QImage::Format_ARGB32_Premultiplied);
     image.fill(QColor(15, 18, 24));
     QPainter painter(&image);
@@ -469,29 +472,6 @@ QImage WindowsTaskbar::previewImage(QSize bounds) const {
         QRect(progressBack.topLeft(), QSize(qRound(progressBack.width() * progress), progressHeight)),
         QColor(207, 179, 118));
 
-    const qreal badgeRadius = qMax<qreal>(8, side * 0.055);
-    const QRectF badge(side - margin - badgeRadius * 2, margin, badgeRadius * 2, badgeRadius * 2);
-    painter.setPen(QPen(QColor(255, 255, 255, 34), 1));
-    painter.setBrush(QColor(12, 15, 21, 180));
-    painter.drawEllipse(badge);
-    painter.setPen(Qt::NoPen);
-    painter.setBrush(QColor(245, 247, 252));
-    if (m_previewPlaying) {
-        const auto barWidth = qMax<qreal>(2, side * 0.015);
-        const auto barHeight = qMax<qreal>(8, side * 0.055);
-        const auto gap = qMax<qreal>(3, side * 0.018);
-        painter.drawRect(QRectF(badge.center().x() - gap / 2 - barWidth, badge.center().y() - barHeight / 2,
-                                barWidth, barHeight));
-        painter.drawRect(
-            QRectF(badge.center().x() + gap / 2, badge.center().y() - barHeight / 2, barWidth, barHeight));
-    } else {
-        QPainterPath play;
-        play.moveTo(badge.center().x() - side * 0.018, badge.center().y() - side * 0.032);
-        play.lineTo(badge.center().x() + side * 0.035, badge.center().y());
-        play.lineTo(badge.center().x() - side * 0.018, badge.center().y() + side * 0.032);
-        play.closeSubpath();
-        painter.drawPath(play);
-    }
     painter.setPen(QPen(QColor(207, 179, 118), qMax(1, side / 256)));
     painter.drawLine(0, 0, side, 0);
     return image;

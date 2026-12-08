@@ -64,6 +64,8 @@ bool runWindowsTaskbarChecks(Engine &engine) {
     check(tab && tab != hwnd && taskbar.toolbarHandle() == tab && GetWindow(tab, GW_OWNER) == hwnd &&
               !IsWindowVisible(tab) && (GetWindowLongPtrW(tab, GWL_EXSTYLE) & WS_EX_TOOLWINDOW),
           "taskbar cover and buttons use a hidden owned tab");
+    check(taskbar.m_taskbarTooltipHandle == tab,
+          "taskbar tooltip follows the registered thumbnail cover tab");
     {
         QScopedValueRollback<bool> preferences(engine.host.offline, false);
         check(engine.host.preference("taskbar-title").isEmpty(),
@@ -132,8 +134,14 @@ bool runWindowsTaskbarChecks(Engine &engine) {
         taskbar.m_previewCover.fill(Qt::red);
         const auto cover = taskbar.previewImage({180, 120});
         check(cover.size() == QSize(120, 120) && cover.pixelColor(60, 30) == QColor(Qt::red) &&
-                  cover.pixelColor(60, 112).lightness() < 120,
-              "thumbnail renders an edge-to-edge cover and a dark information panel");
+                  cover.pixelColor(104, 16) == QColor(Qt::red) && cover.pixelColor(60, 112).lightness() < 120,
+              "thumbnail renders an edge-to-edge cover without a non-interactive playback badge");
+        const auto shortThumbnail = taskbar.previewImage({96, 48});
+        check(shortThumbnail.size() == QSize(48, 48),
+              "thumbnail never exceeds the shorter dimension requested by DWM");
+        const auto tinyThumbnail = taskbar.previewImage({31, 17});
+        check(tinyThumbnail.size() == QSize(17, 17),
+              "thumbnail honors DWM requests below the former 64px floor");
         const auto bounded = taskbar.previewImage({4096, 4096});
         check(bounded.size() == QSize(512, 512), "thumbnail rendering remains bounded at 512px");
     }

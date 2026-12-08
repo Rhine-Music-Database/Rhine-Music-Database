@@ -57,6 +57,7 @@ class WindowsTaskbar : public QObject, public QAbstractNativeEventFilter {
     qint64 m_previewDurationMs = 0;
     bool m_previewPlaying = false;
     std::optional<QString> m_taskbarTooltip;
+    HWND m_taskbarTooltipHandle = nullptr;
     quint64 m_previewRefreshCount = 0;
     quint64 m_tooltipRefreshCount = 0;
     ITaskbarList3 *m_taskbar = nullptr;
