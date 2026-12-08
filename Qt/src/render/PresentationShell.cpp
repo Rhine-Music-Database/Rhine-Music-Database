@@ -484,6 +484,7 @@ void PresentationShell::syncSizes() {
     // 弹窗右列、播放条右半边这些按 width 相对定位的内容全被画到离屏层外面，看起来
     // 就是"UI 少了一整块"；同时 fit() 不再截断，文字也变长。
     // Engine::resize() 对相同尺寸会早退，所以这里每帧调用没有额外开销。
+    m_backend->resize(m_size.width(), m_size.height());
     // GPU 侧的尺寸确认（只确认、不重建）：有待重建时留给 recreateSwapchain()，
     // 抢在这里重建会拿到按旧尺寸插出来的帧。后端只做尺寸比较，不会 finish。
     if (m_presenter && !m_needRecreate && m_presenter->extent() == pixelSize()) {
