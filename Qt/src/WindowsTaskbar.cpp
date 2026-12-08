@@ -5,8 +5,12 @@
 #include <QCoreApplication>
 #include <QDebug>
 #include <QEvent>
+#include <QFont>
+#include <QFontDatabase>
+#include <QFontMetrics>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPlatformSurfaceEvent>
@@ -26,6 +30,11 @@ QString windowCaption(HWND window) {
     QString caption(length + 1, Qt::Uninitialized);
     caption.resize(GetWindowTextW(window, reinterpret_cast<LPWSTR>(caption.data()), length + 1));
     return caption;
+}
+
+QString elapsedTime(qint64 milliseconds) {
+    const auto seconds = qMax<qint64>(0, milliseconds) / 1000;
+    return QStringLiteral("%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QLatin1Char('0'));
 }
 
 void updateWindowCaption(HWND window, const QString &trackTitle, std::optional<QString> &originalCaption) {
@@ -63,7 +72,7 @@ HBITMAP createBitmap(const QImage &source) {
     return bitmap;
 }
 
-// Windows 菜单栏控制配置
+// 任务栏缩略图按钮图标
 HICON createButtonIcon(int kind) {
     constexpr int SIZE = 32;
     QImage image(SIZE, SIZE, QImage::Format_ARGB32_Premultiplied);
@@ -189,6 +198,7 @@ void WindowsTaskbar::resetToolbar() {
         m_taskbar->Release();
         m_taskbar = nullptr;
     }
+    m_taskbarTooltip.reset();
     m_buttonsAdded = false;
     m_lastState = -1;
 }
@@ -211,6 +221,7 @@ void WindowsTaskbar::initializeToolbar() {
         }
         initializePreview();
     }
+    updateTaskbarTooltip();
     updateButtons();
 }
 
@@ -261,8 +272,14 @@ void WindowsTaskbar::releasePreview() {
     }
     m_previewWindow.reset();
     m_previewCaption.reset();
+    m_previewStateKey.clear();
     m_previewCoverKey.clear();
     m_previewCover = {};
+    m_previewTitle.clear();
+    m_previewArtist.clear();
+    m_previewPositionMs = 0;
+    m_previewDurationMs = 0;
+    m_previewPlaying = false;
 }
 
 void WindowsTaskbar::updateTitle() {
@@ -284,6 +301,44 @@ void WindowsTaskbar::updateTitle() {
     // Explorer 读取原生窗口标题，直接设置 caption 以统一分隔符和软件名称。
     updateWindowCaption(m_handle, title, m_windowCaption);
     updateWindowCaption(m_previewHandle, title, m_previewCaption);
+    updateTaskbarTooltip();
+}
+
+/** 原生任务栏提示保留完整歌曲信息，避免缩略图标题被系统截断。 */
+void WindowsTaskbar::updateTaskbarTooltip() {
+    if (!m_taskbar || !m_handle) {
+        return;
+    }
+    const auto &player = m_engine->app->music.player;
+    const auto &track = player.current;
+    QString tooltip;
+    if (m_showTrackTitle && track["kind"] == "song") {
+        QStringList lines;
+        const auto title = track["title"].toString().simplified();
+        const auto artist = track["artist"].toString().simplified();
+        const auto album = track["album"].toString().simplified();
+        if (!title.isEmpty()) {
+            lines.append(title);
+        }
+        if (!artist.isEmpty()) {
+            lines.append(artist);
+        } else if (!album.isEmpty()) {
+            lines.append(album);
+        }
+        lines.append(player.state.value("playing").toBool() ? QStringLiteral("播放中")
+                                                            : QStringLiteral("已暂停"));
+        tooltip = lines.join(QLatin1Char('\n'));
+    } else {
+        tooltip = QString::fromLatin1(AppIdentity::DisplayName);
+    }
+    if (m_taskbarTooltip && *m_taskbarTooltip == tooltip) {
+        return;
+    }
+    const auto result = m_taskbar->SetThumbnailTooltip(m_handle, reinterpret_cast<LPCWSTR>(tooltip.utf16()));
+    if (SUCCEEDED(result)) {
+        m_taskbarTooltip = tooltip;
+        ++m_tooltipRefreshCount;
+    }
 }
 
 void WindowsTaskbar::updatePreview() {
@@ -291,35 +346,154 @@ void WindowsTaskbar::updatePreview() {
         return;
     }
     const auto &player = m_engine->app->music.player;
-    const auto key = player.current.isEmpty() ? QString() : player.coverImage;
-    if (key == m_previewCoverKey && (key.isEmpty() || !m_previewCover.isNull())) {
+    const auto &track = player.current;
+    const auto coverKey = player.coverImage;
+    const auto duration = player.state.value("duration").toVariant().toLongLong();
+    const auto position = player.state.value("position").toVariant().toLongLong();
+    const auto playing = player.state.value("playing").toBool();
+    m_previewTitle = track["title"].toString().simplified();
+    m_previewArtist = track["artist"].toString().simplified();
+    if (m_previewArtist.isEmpty()) {
+        m_previewArtist = track["album"].toString().simplified();
+    }
+    m_previewPositionMs = position;
+    m_previewDurationMs = duration;
+    m_previewPlaying = playing;
+    const auto key = QStringList{PlaybackQueue::identity(track),
+                                 m_previewTitle,
+                                 m_previewArtist,
+                                 coverKey,
+                                 QString::number(position / 1000),
+                                 playing ? QStringLiteral("1") : QStringLiteral("0")}
+                         .join(QChar(0x1f));
+    const bool coverPending = !coverKey.isEmpty() && m_previewCover.isNull();
+    if (key == m_previewStateKey && !coverPending) {
         return;
     }
-    const auto cover = key.isEmpty() ? QImage() : m_engine->host.image(key);
-    if (key == m_previewCoverKey && cover.isNull()) {
+    auto cover = coverKey == m_previewCoverKey ? m_previewCover : QImage();
+    if (!coverKey.isEmpty() && cover.isNull()) {
+        cover = m_engine->host.image(coverKey);
+    }
+    if (!coverKey.isEmpty() && cover.isNull()) {
         return;
     }
-    m_previewCoverKey = key;
+    m_previewStateKey = key;
+    m_previewCoverKey = coverKey;
     m_previewCover = cover;
+    ++m_previewRefreshCount;
     DwmInvalidateIconicBitmaps(m_previewHandle);
 }
 
 QImage WindowsTaskbar::previewImage(QSize bounds) const {
-    const int side = std::min({bounds.width(), bounds.height(), 1024});
-    if (side <= 0) {
+    const int available = std::min(bounds.width(), bounds.height());
+    if (available <= 0) {
         return {};
     }
+    const int side = std::clamp(available, 64, 512);
     QImage image(side, side, QImage::Format_ARGB32_Premultiplied);
-    image.fill(QColor(30, 30, 30));
-    const auto cover =
-        m_previewCover.isNull() ? QGuiApplication::windowIcon().pixmap(side, side).toImage() : m_previewCover;
+    image.fill(QColor(15, 18, 24));
+    QPainter painter(&image);
+    painter.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing |
+                           QPainter::SmoothPixmapTransform);
+
+    const auto coverHeight = qRound(side * 0.68);
+    const QRect coverRect(0, 0, side, coverHeight);
+    const auto cover = m_previewCover.isNull() ? QImage() : m_previewCover;
     if (!cover.isNull()) {
-        const auto size = cover.size().scaled(image.size(), Qt::KeepAspectRatio);
-        const QRect target(QPoint((side - size.width()) / 2, (side - size.height()) / 2), size);
-        QPainter painter(&image);
-        painter.setRenderHint(QPainter::SmoothPixmapTransform);
-        painter.drawImage(target, cover);
+        const auto scaled =
+            cover.scaled(coverRect.size(), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+        const QRect sourceRect((scaled.width() - side) / 2, (scaled.height() - coverHeight) / 2, side,
+                               coverHeight);
+        painter.drawImage(coverRect, scaled, sourceRect);
+    } else {
+        painter.fillRect(coverRect, QColor(28, 32, 43));
+        const auto iconSide = qMax(32, qRound(side * 0.30));
+        const auto icon = QGuiApplication::windowIcon().pixmap(iconSide, iconSide).toImage();
+        if (!icon.isNull()) {
+            painter.drawImage(QRect((side - iconSide) / 2, (coverHeight - iconSide) / 2, iconSide, iconSide),
+                              icon);
+        }
     }
+
+    QLinearGradient shade(0, coverHeight - side * 0.14, 0, coverHeight + side * 0.10);
+    shade.setColorAt(0, QColor(12, 15, 21, 0));
+    shade.setColorAt(0.45, QColor(12, 15, 21, 205));
+    shade.setColorAt(1, QColor(12, 15, 21));
+    painter.fillRect(
+        QRect(0, qRound(coverHeight - side * 0.14), side, qRound(side - coverHeight + side * 0.14)), shade);
+
+    const int margin = qMax(8, qRound(side * 0.06));
+    auto titleFont = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
+    titleFont.setWeight(QFont::DemiBold);
+    titleFont.setPixelSize(qMax(10, qRound(side * 0.075)));
+    auto artistFont = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
+    artistFont.setPixelSize(qMax(8, qRound(side * 0.055)));
+    auto detailFont = QFontDatabase::systemFont(QFontDatabase::GeneralFont);
+    detailFont.setPixelSize(qMax(7, qRound(side * 0.047)));
+
+    const auto title =
+        m_previewTitle.isEmpty() ? QString::fromLatin1(AppIdentity::DisplayName) : m_previewTitle;
+    painter.setFont(titleFont);
+    painter.setPen(QColor(245, 247, 252));
+    const QFontMetrics titleMetrics(titleFont);
+    const QRect titleRect(margin, qRound(side * 0.69), side - margin * 2, qRound(side * 0.10));
+    painter.drawText(titleRect, Qt::AlignLeft | Qt::AlignVCenter,
+                     titleMetrics.elidedText(title, Qt::ElideRight, titleRect.width()));
+
+    painter.setFont(artistFont);
+    painter.setPen(QColor(174, 184, 201));
+    const QFontMetrics artistMetrics(artistFont);
+    const auto artist =
+        m_previewArtist.isEmpty() ? QString::fromLatin1(AppIdentity::DisplayName) : m_previewArtist;
+    const QRect artistRect(margin, qRound(side * 0.79), side - margin * 2, qRound(side * 0.08));
+    painter.drawText(artistRect, Qt::AlignLeft | Qt::AlignVCenter,
+                     artistMetrics.elidedText(artist, Qt::ElideRight, artistRect.width()));
+
+    const auto timing =
+        m_previewDurationMs > 0
+            ? elapsedTime(m_previewPositionMs) + QStringLiteral(" / ") + elapsedTime(m_previewDurationMs)
+            : (m_previewPlaying ? QStringLiteral("播放中") : QStringLiteral("已暂停"));
+    painter.setFont(detailFont);
+    painter.setPen(QColor(139, 150, 168));
+    const QRect timingRect(margin, qRound(side * 0.88), side - margin * 2, qRound(side * 0.06));
+    painter.drawText(timingRect, Qt::AlignRight | Qt::AlignVCenter, timing);
+
+    const auto progress = m_previewDurationMs > 0
+                              ? std::clamp(double(m_previewPositionMs) / m_previewDurationMs, 0.0, 1.0)
+                              : 0.0;
+    const int progressTop = qRound(side * 0.955);
+    const int progressHeight = qMax(2, qRound(side * 0.012));
+    const QRect progressBack(margin, progressTop, side - margin * 2, progressHeight);
+    painter.fillRect(progressBack, QColor(255, 255, 255, 38));
+    painter.fillRect(
+        QRect(progressBack.topLeft(), QSize(qRound(progressBack.width() * progress), progressHeight)),
+        QColor(207, 179, 118));
+
+    const qreal badgeRadius = qMax<qreal>(8, side * 0.055);
+    const QRectF badge(side - margin - badgeRadius * 2, margin, badgeRadius * 2, badgeRadius * 2);
+    painter.setPen(QPen(QColor(255, 255, 255, 34), 1));
+    painter.setBrush(QColor(12, 15, 21, 180));
+    painter.drawEllipse(badge);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(QColor(245, 247, 252));
+    if (m_previewPlaying) {
+        const auto barWidth = qMax<qreal>(2, side * 0.015);
+        const auto barHeight = qMax<qreal>(8, side * 0.055);
+        const auto gap = qMax<qreal>(3, side * 0.018);
+        painter.drawRect(QRectF(badge.center().x() - gap / 2 - barWidth, badge.center().y() - barHeight / 2,
+                                barWidth, barHeight));
+        painter.drawRect(
+            QRectF(badge.center().x() + gap / 2, badge.center().y() - barHeight / 2, barWidth, barHeight));
+    } else {
+        QPainterPath play;
+        play.moveTo(badge.center().x() - side * 0.018, badge.center().y() - side * 0.032);
+        play.lineTo(badge.center().x() + side * 0.035, badge.center().y());
+        play.lineTo(badge.center().x() - side * 0.018, badge.center().y() + side * 0.032);
+        play.closeSubpath();
+        painter.drawPath(play);
+    }
+    painter.setPen(QPen(QColor(207, 179, 118), qMax(1, side / 256)));
+    painter.drawLine(0, 0, side, 0);
     return image;
 }
 
@@ -456,6 +630,7 @@ void WindowsTaskbar::updateButtons() {
     if (SUCCEEDED(result)) {
         m_buttonsAdded = true;
         m_lastState = state;
+        updateTaskbarTooltip();
     } else {
         qWarning() << "Taskbar thumbnail toolbar update failed:" << result;
     }
