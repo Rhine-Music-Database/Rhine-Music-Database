@@ -196,13 +196,12 @@ Android（Flutter）版本已拆分至独立仓库维护，本仓库仅维护基
 
 iOS / iPadOS 构建需要对应的 Qt kit、Xcode 及平台工具链。部分功能（如 FSR3）依赖完整子模块，缺失时可能被跳过或导致构建失败。
 
-**Nix-build**
 
-在前面的下载，切换目录等步骤如git等都一样
-
-**nix-build命令:**
+**Nix-build命令:**
 
 ```
+git clone --recurse-submodules https://github.com/Rhine-Music-Database/Rhine-Music-Database
+cd Rhine-Music-Database/
 nix-build --cores 6
 ```
 
