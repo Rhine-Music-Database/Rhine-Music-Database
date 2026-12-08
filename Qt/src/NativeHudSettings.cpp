@@ -444,11 +444,9 @@ SettingsCard::Model NativeHud::categorizedSettingsModel() {
     }
     if (!searching) {
         model.sections.removeIf([&](const auto &section) {
-            if (settingsCategory(section.meta->id) != m_settingsCategory) {
-                return true;
-            }
             if (!section.meta->customRenderer.isEmpty()) {
-                return settingsCustomContent(section.meta->customRenderer, model.viewport.width()).isEmpty();
+                return settingsCategory(section.meta->id) != m_settingsCategory ||
+                       settingsCustomContent(section.meta->customRenderer, model.viewport.width()).isEmpty();
             }
             return section.rows.isEmpty();
         });

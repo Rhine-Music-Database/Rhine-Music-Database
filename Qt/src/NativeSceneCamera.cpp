@@ -142,18 +142,13 @@ bool NativeScene::intersectsCard(const SceneMath::Frustum &frustum, Vector posit
 
 QPointF NativeScene::archiveColumnAxis() const {
     const auto projection = m_projection * m_view;
-    const auto stageDirection = [&](Vector axis) {
-        const auto projected = projection.point(m_aim + axis) - projection.point(m_aim - axis);
-        return QPointF(projected.x * m_width, -projected.y * m_height);
-    };
-    const auto rack = stageDirection({0, 0, 1});
-    const auto across = stageDirection({1, 0, 0});
-    const double length = std::hypot(rack.x(), rack.y());
-    if (length < 1e-8) {
-        return {1, 0};
-    }
-    const QPointF axis(rack.y() / length, -rack.x() / length);
-    return QPointF::dotProduct(axis, across) < 0 ? -axis : axis;
+    // 相邻专辑列的实际位移是 x + overview 上的 y；用它的投影方向换算触摸向量，
+    // 否则斜向弹层会把纵向滑动当作垂直于移动轴而完全丢弃。
+    const Vector halfPitch{2.6, ArchiveOverviewRackStep * m_archiveOverview / 2., 0};
+    const auto projected = projection.point(m_aim + halfPitch) - projection.point(m_aim - halfPitch);
+    const QPointF screenDelta(projected.x * m_width / 2., -projected.y * m_height / 2.);
+    const double length = std::hypot(screenDelta.x(), screenDelta.y());
+    return length < 1. ? QPointF{1., 0.} : screenDelta / length;
 }
 
 double NativeScene::archiveColumnPitch() const {
@@ -161,7 +156,7 @@ double NativeScene::archiveColumnPitch() const {
     const Vector halfPitch{2.6, ArchiveOverviewRackStep * m_archiveOverview / 2., 0};
     const auto delta = projected.point(m_aim + halfPitch) - projected.point(m_aim - halfPitch);
     const QPointF screenDelta(delta.x * m_width / 2., -delta.y * m_height / 2.);
-    return std::max(1., std::abs(QPointF::dotProduct(screenDelta, archiveColumnAxis())));
+    return std::max(1., std::hypot(screenDelta.x(), screenDelta.y()));
 }
 
 QVector<NativeScene::Cell> NativeScene::visibleCells(double trackX, double trackZ,

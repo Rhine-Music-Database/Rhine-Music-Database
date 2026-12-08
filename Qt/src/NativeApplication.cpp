@@ -273,9 +273,8 @@ void NativeApplication::initialize() {
 #if RHINE_MOBILE
     // 移动端上滑关闭会直接收到 SIGKILL，aboutToQuit 不会触发；
     // 仅在切歌与失活/退后台时落盘，避免周期定时器在静止时反复写盘。
-    connect(
-        &music.player, &MusicPlayer::trackSelected, this, [this](QJsonObject) { saveSession(); },
-        Qt::UniqueConnection);
+    connect(&music.player, &MusicPlayer::trackSelected, this,
+            [this](QJsonObject) { saveSession(); });
     connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
         if (state == Qt::ApplicationInactive || state == Qt::ApplicationSuspended) {
             saveSessionSync();

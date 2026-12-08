@@ -64,8 +64,9 @@ Item {
             grabPermissions: PointerHandler.CanTakeOverFromAnything
             dragThreshold: 8
             enabled: !root.stage.compactLayout && !root.backend.state.viewer && !root.backend.state.archiveTrackList &&
-                (!root.stage.ios || root.backend.state.archiveTrackList ||
-                 !!root.backend.state.modal || root.backend.state.mode === "detail")
+                     !root.backend.state.archiveOverviewSelection &&
+                     (!root.stage.ios || root.backend.state.archiveTrackList ||
+                      !!root.backend.state.modal || root.backend.state.mode === "detail")
             xAxis.enabled: false
             property real previousY: 0
             onActiveChanged: previousY = 0
