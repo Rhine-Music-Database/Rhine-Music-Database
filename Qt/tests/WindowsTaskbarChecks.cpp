@@ -54,14 +54,15 @@ bool runWindowsTaskbarChecks(Engine &engine) {
           "taskbar cover and buttons use a hidden owned tab");
     {
         QScopedValueRollback<bool> preferences(engine.host.offline, false);
-        check(engine.host.preference("taskbar-title").isEmpty(), "taskbar test starts with an empty preference");
+        check(engine.host.preference("taskbar-title").isEmpty(),
+              "taskbar test starts with an empty preference");
         const auto appCaption = caption(hwnd);
         const auto tabCaption = caption(tab);
         const auto softwareSuffix = QStringLiteral(" - ") + QString::fromLatin1(AppIdentity::DisplayName);
         const auto trackTitle = QStringLiteral("测试歌曲 - 测试歌手") + softwareSuffix;
         auto &player = engine.app->music.player;
-        player.current = {{"kind", "song"}, {"title", QStringLiteral("测试歌曲")},
-                          {"artist", QStringLiteral("测试歌手")}};
+        player.current = {
+            {"kind", "song"}, {"title", QStringLiteral("测试歌曲")}, {"artist", QStringLiteral("测试歌手")}};
         emit player.changed();
         check(caption(hwnd) == trackTitle && caption(tab) == trackTitle,
               "track title with the application name is selected by default");
@@ -106,8 +107,10 @@ bool runWindowsTaskbarChecks(Engine &engine) {
     const auto style = GetWindowLongPtrW(hwnd, GWL_STYLE);
     check((style & WS_CAPTION) == WS_CAPTION && (style & WS_THICKFRAME),
           "frameless window retains FancyZones eligibility styles");
-    const QPoint title = window.mapToGlobal(QPoint(20, 16)) * window.devicePixelRatio();
-    check(SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(title.x(), title.y())) == HTCAPTION,
+    const auto scale = window.devicePixelRatio();
+    POINT titlePoint{qRound(20 * scale), qRound(16 * scale)};
+    ClientToScreen(hwnd, &titlePoint);
+    check(SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(titlePoint.x, titlePoint.y)) == HTCAPTION,
           "custom title bar uses native window movement");
     const auto handle = window.winId();
     engine.toggleFullscreen();
