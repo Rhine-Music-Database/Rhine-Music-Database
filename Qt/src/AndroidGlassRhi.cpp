@@ -9,7 +9,6 @@
 #include <QQuickWindow>
 #include <QSGTexture>
 #include <QSGTextureProvider>
-#include <QShader>
 #include <rhi/qrhi.h>
 
 namespace {
@@ -161,7 +160,7 @@ class AndroidGlassRenderer : public QQuickRhiItemRenderer {
                     qFatal("Cannot create android glass placeholder texture");
                 }
             }
-            const auto *texture = m_background ? m_background : m_placeholderTexture;
+            QRhiTexture *texture = m_background ? m_background : m_placeholderTexture;
             m_bindings->setBindings({
                 QRhiShaderResourceBinding::uniformBuffer(0, QRhiShaderResourceBinding::VertexStage |
                                                              QRhiShaderResourceBinding::FragmentStage,
@@ -268,7 +267,7 @@ QRhiTexture *AndroidGlass::backgroundTexture() const {
         return nullptr;
     }
     auto *texture = provider->texture();
-    return texture ? texture->rhiTexture() : nullptr;
+    return texture ? const_cast<QRhiTexture *>(texture->rhiTexture()) : nullptr;
 }
 
 void AndroidGlass::setEngine(Engine *engine) {
