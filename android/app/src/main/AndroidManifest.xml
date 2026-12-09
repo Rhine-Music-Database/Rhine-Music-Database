@@ -25,12 +25,10 @@
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <application
         android:allowBackup="false"
-        android:appComponentFactory="rhine.music.database.RhineComponentFactory"
         android:label="RHINE MUSIC DATABASE"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
-        android:usesCleartextTraffic="true"
-        tools:replace="android:appComponentFactory">
+        android:usesCleartextTraffic="true">
         <!-- usesCleartextTraffic：插件平台的 MV 直链是 http（网易云 CDN
              vodkgeyttp8.vod.126.net/…mp4?wsSecret=…），Android 9+ 默认拒绝明文，
              video_player(ExoPlayer) 会直接报「Cleartext HTTP traffic not permitted」。

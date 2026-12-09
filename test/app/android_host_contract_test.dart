@@ -136,8 +136,23 @@ void main() {
     test('stale business tasks return to Flutter entry instead of bypassing it', () {
       expect(session, contains('private const val FULL_COMPONENT = "rhine.music.database.MainActivity"'));
       expect(session, contains('private const val LITE_COMPONENT = "rhine.music.database.lite.MainActivity"'));
-      expect(session, contains('!ModeLaunchSession.isAllowed(mode)'));
-      expect(session, contains('return EntryActivity()'));
+      expect(session, contains('fun startEntry(activity: Activity)'));
+      // 不能用 AppComponentFactory 顶替宿主类：实例仍按原 ComponentName 记账，
+      // 入口的 CLEAR_TOP|SINGLE_TOP 会复用被顶替的实例自己。
+      expect(session, isNot(contains('CoreComponentFactory')));
+      expect(manifestCode, isNot(contains('appComponentFactory')));
+      final int gate = full.indexOf('ModeLaunchSession.isAllowed(RhineMode.FULL)');
+      final int qtSuper = full.indexOf('super.onCreate(savedInstanceState)');
+      expect(gate, greaterThanOrEqualTo(0));
+      expect(gate < qtSuper, isTrue);
+      final String modeHost =
+          _stripKotlinComments(_source(
+            'android/app/src/main/kotlin/rhine/music/database/ModeFlutterActivity.kt',
+          ));
+      final int liteGate = modeHost.indexOf('ModeLaunchSession.isAllowed(rhineMode)');
+      final int fltSuper = modeHost.indexOf('super.onCreate(savedInstanceState)');
+      expect(liteGate, greaterThanOrEqualTo(0));
+      expect(liteGate < fltSuper, isTrue);
     });
   });
 

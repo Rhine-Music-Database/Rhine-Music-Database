@@ -23,6 +23,8 @@ class MainActivity : ModeFlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 父类在无当次模式会话时会转回 Flutter 入口并 finish；此时不能再挂对话框。
+        if (isFinishing || isDestroyed) return
         // 启动即处于横屏（如分屏或上一次横屏进入）时同样提醒。
         syncLandscapeNotice(resources.configuration)
     }
