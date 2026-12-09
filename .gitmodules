@@ -100,16 +100,3 @@
 	pinned-commit = a6174cff4f7d773ac4343c8bf99f5f314d8510da
 	shallow = true
 	ignore = untracked
-[submodule "third_party/liquidglass"]
-	path = third_party/liquidglass
-	url = https://github.com/dilmurod3037729-max/liquidglass.git
-# liquidglass v0.5.0：物理折射液态玻璃核心（C++ Scene + GLSL ES 3.0 shader）。
-# Rhine 只用 core/ 的 Scene 与 shader 源码；上游的 Qt backend 是 QOpenGLWidget，
-# 与本项目 QRhi/QQuickWindow 路径不兼容，改为自写 QQuickRhiItem 适配器。
-[submodule "third_party/liquidglass"]
-	path = third_party/liquidglass
-	url = https://github.com/dilmurod3037729-max/liquidglass.git
-	branch = v0.5.0
-	pinned-commit = 149a841ff9d8a852483dcb76d3b250d9ab427e6e
-	shallow = true
-	ignore = untracked

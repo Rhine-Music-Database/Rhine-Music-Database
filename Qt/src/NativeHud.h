@@ -499,7 +499,6 @@ class NativeHud : public QObject {
     void playerAction(const QStringList &parts);
     QJsonArray ink() const;
     void op(QJsonArray command);
-    QJsonArray glassShapesJson() const;
     void save();
     void restore();
     void alpha(double value);

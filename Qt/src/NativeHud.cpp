@@ -204,37 +204,6 @@ void NativeHud::op(QJsonArray command) {
         commands.append(command);
     }
 }
-
-/** 收集当前帧所有玻璃面（播放条 + 底栏 + queue 反馈），供 Android 液态玻璃渲染。 */
-QJsonArray NativeHud::glassShapesJson() const {
-    const auto encode = [](const HudGlassSurface &surface) {
-        return QJsonObject{{"x", surface.bounds.x()},
-                           {"y", surface.bounds.y()},
-                           {"w", surface.bounds.width()},
-                           {"h", surface.bounds.height()},
-                           {"radius", surface.cornerRadius},
-                           {"reach", 0.},
-                           {"active", !surface.bounds.isEmpty()},
-                           {"stretch", 0.},
-                           {"bevel", 1.},
-                           {"thick", 1.},
-                           {"tintR", 0.},
-                           {"tintG", 0.},
-                           {"tintB", 0.},
-                           {"tintA", 0.}};
-    };
-    QJsonArray result;
-    if (m_glassPlayerActive && !glassPlayerSurface.bounds.isEmpty()) {
-        result.append(encode(glassPlayerSurface));
-    }
-    for (const auto &surface : glassSurfaces) {
-        if (!surface.bounds.isEmpty()) {
-            result.append(encode(surface));
-        }
-    }
-    return result;
-}
-
 void NativeHud::movePageToGlass(const QRectF &bounds, QJsonArray underlay) {
     glassPageSurface = {bounds, 0, std::move(commands)};
     commands.swap(underlay);
@@ -625,7 +594,6 @@ QJsonObject NativeHud::sourceState() const {
         {"glassPage", m_frostedPagePainted || !glassPageSurface.bounds.isEmpty()},
         {"nativeGlassPage", !glassPageSurface.bounds.isEmpty()},
         {"glassInsetColor", inset.isValid() ? inset.name() : QString()},
-        {"glassShapes", glassShapesJson()},
         {"seek", rect(playerSeekRect)},
         {"volume", rect(playerVolumeRect)},
         {"loginMethod", m_music->loginMethod},

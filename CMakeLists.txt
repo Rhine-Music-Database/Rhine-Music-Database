@@ -276,9 +276,6 @@ set(RHINE_APP_SOURCES
     Qt/src/Hud.h
     Qt/src/LyricsBackdrop.cpp
     Qt/src/LyricsBackdrop.h
-    Qt/src/AndroidGlassRhi.cpp
-    Qt/src/AndroidGlassRhi.h
-    third_party/liquidglass/core/src/scene.cpp
     Qt/src/RhiScene.cpp
     Qt/src/RhiScene.h
     Qt/src/render/MotionPass.cpp
@@ -421,8 +418,7 @@ if(RHINE_FFX_VK_AVAILABLE AND RHINE_FFX_SHADER_BLOBS_AVAILABLE)
     target_sources(RhineMusicDatabase PRIVATE Qt/src/fg/VulkanPresenter.cpp Qt/src/fg/VulkanPresenter.h
                                               Qt/src/render/VulkanPresentationBackend.cpp)
 endif()
-target_include_directories(RhineMusicDatabase PRIVATE vendor/qrcodegen Qt/src
-                                                      third_party/liquidglass/core/include)
+target_include_directories(RhineMusicDatabase PRIVATE vendor/qrcodegen Qt/src)
 qt_add_resources(
     RhineMusicDatabase
     "rhine_animation"
@@ -526,18 +522,6 @@ qt_add_shaders(
     Qt/shaders/enhancement/glassSurface.frag
     Qt/shaders/enhancement/glassSurfaceNoMrt.frag
     Qt/shaders/enhancement/glassFinalFragment.frag)
-qt_add_shaders(
-    RhineMusicDatabase
-    "rhine_android_glass_shaders"
-    PREFIX
-    "/shaders/glass"
-    BASE
-    "Qt/shaders/glass"
-    GLSL
-    "130,150,300es"
-    FILES
-    Qt/shaders/glass/androidGlass.vert
-    Qt/shaders/glass/androidGlass.frag)
 
 target_compile_definitions(RhineMusicDatabase PRIVATE RHINE_APPLICATION_ID="${RHINE_APPLICATION_ID}"
                                                       $<$<CONFIG:Debug>:QT_QML_DEBUG>)
