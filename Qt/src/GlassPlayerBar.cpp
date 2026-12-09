@@ -216,12 +216,12 @@ void GlassPlayerBar::appendPlayIcon(QJsonArray &commands, QPointF center, double
 /** 玻璃播放栏共用已定位的控件，进度条的外观和命中区独立于经典播放栏。 */
 PlayerBar::Drawing GlassPlayerBar::render(const PlayerBar::State &state, const QRectF &row, bool dark,
                                           Glyphs &glyphs, HudGlassSurface *nativeSurface, double focus,
-                                          bool frosted) {
+                                          bool frosted, bool liquidGlass) {
     const auto muted = dark ? QJsonArray{.83, .86, .80, 1} : QJsonArray{.23, .26, .24, 1};
     const auto line = dark ? QJsonArray{.60, .63, .57, 1} : QJsonArray{.31, .35, .31, 1};
     const auto accent = dark ? QJsonArray{110. / 255., 180. / 255., 255. / 255., 1.}
                              : QJsonArray{34. / 255., 102. / 255., 190. / 255., 1.};
-    const bool glass = nativeSurface || frosted;
+    const bool glass = nativeSurface || frosted || liquidGlass;
     auto drawing =
         glass ? PlayerBar::renderGlassControls(state, row, dark, glyphs, CornerRadius, muted, line, accent)
               : PlayerBar::renderGlassControls(state, row, dark, glyphs, CornerRadius, {}, {}, accent);

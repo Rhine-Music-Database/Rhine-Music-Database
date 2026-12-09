@@ -21,6 +21,10 @@ class AndroidGlass : public QQuickRhiItem {
     Q_OBJECT
     Q_PROPERTY(Engine *engine READ engine WRITE setEngine NOTIFY engineChanged)
     Q_PROPERTY(QQuickItem *background READ background WRITE setBackground NOTIFY backgroundChanged)
+    Q_PROPERTY(QQuickItem *backgroundOverlay READ backgroundOverlay WRITE setBackgroundOverlay
+                   NOTIFY backgroundOverlayChanged)
+    Q_PROPERTY(qreal backgroundOverlayOpacity READ backgroundOverlayOpacity WRITE setBackgroundOverlayOpacity
+                   NOTIFY backgroundOverlayOpacityChanged)
     Q_PROPERTY(QVariantList shapes READ shapes WRITE setShapes NOTIFY shapesChanged)
     Q_PROPERTY(bool dark READ dark WRITE setDark NOTIFY darkChanged)
     Q_PROPERTY(qreal lightX READ lightX WRITE setLightX NOTIFY lightChanged)
@@ -30,11 +34,17 @@ class AndroidGlass : public QQuickRhiItem {
     explicit AndroidGlass(QQuickItem *parent = nullptr);
 
     QRhiTexture *backgroundTexture() const;
+    QRhiTexture *backgroundOverlayTexture() const;
+    Q_INVOKABLE void requestRender() { update(); }
 
     Engine *engine() const { return m_engine; }
     void setEngine(Engine *engine);
     QQuickItem *background() const { return m_background; }
     void setBackground(QQuickItem *background);
+    QQuickItem *backgroundOverlay() const { return m_backgroundOverlay; }
+    void setBackgroundOverlay(QQuickItem *background);
+    qreal backgroundOverlayOpacity() const { return m_backgroundOverlayOpacity; }
+    void setBackgroundOverlayOpacity(qreal opacity);
     QVariantList shapes() const { return m_shapes; }
     void setShapes(const QVariantList &shapes);
     bool dark() const { return m_dark; }
@@ -47,6 +57,8 @@ class AndroidGlass : public QQuickRhiItem {
   signals:
     void engineChanged();
     void backgroundChanged();
+    void backgroundOverlayChanged();
+    void backgroundOverlayOpacityChanged();
     void shapesChanged();
     void darkChanged();
     void lightChanged();
@@ -57,6 +69,8 @@ class AndroidGlass : public QQuickRhiItem {
   private:
     Engine *m_engine = nullptr;
     QPointer<QQuickItem> m_background;
+    QPointer<QQuickItem> m_backgroundOverlay;
+    qreal m_backgroundOverlayOpacity = 0;
     QVariantList m_shapes;
     bool m_dark = false;
     qreal m_lightX = -0.25;

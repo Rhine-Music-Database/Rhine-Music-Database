@@ -2408,7 +2408,9 @@ void Engine::step(double time) {
         }
 #endif
 #ifdef Q_OS_ANDROID
-        if (m_width <= m_height) {
+        // Liquid 是 QQuickRhiItem 的 QML 层，不依赖 GPU API 模式；
+        // 横屏 FullMode 也走同一套玻璃渲染。
+        if (m_width > 0 && m_height > 0) {
             glassBackend = NativeHud::GlassBackend::Liquid;
         }
 #endif
