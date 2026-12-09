@@ -48,14 +48,17 @@ object PluginBridgeChannel {
         // 位置参数数组（Qt `MusicApi::call` 的 `arguments` 就是数组）。
         val args: Any? = call.argument<Any?>("args")
         // host.cjs 期望 `{name: value}` 对象（数组会被摊成数字键）。
-        val cookies: Map<String, String> =
-            (call.argument<Map<String, String>>("cookies")) ?: emptyMap()
-        if (provider.isEmpty() || operation.isEmpty()) {
+        val cookies = call.argument<Map<String, Any?>>("cookies").orEmpty()
+        val environment = call.argument<Map<String, String>>("environment").orEmpty()
+        val responseSecretKeys = call.argument<List<String>>("responseSecretKeys").orEmpty()
+        if (!provider.matches(Regex("[a-z0-9-]{1,40}")) || operation.isEmpty()) {
             result.success(mapOf("ok" to false, "error" to "缺少 provider 或 operation"))
             return
         }
         worker.execute {
-            val reply = runCatching { PluginBridge.request(context, provider, operation, args, cookies) }
+            val reply = runCatching {
+                PluginBridge.request(context, provider, operation, args, cookies, environment, responseSecretKeys)
+            }
                 .getOrElse { error ->
                     mapOf("ok" to false, "error" to (error.message ?: "插件请求失败"))
                 }

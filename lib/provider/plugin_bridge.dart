@@ -16,7 +16,12 @@ const String pluginBridgeChannelName = 'rhine.music/plugin_bridge';
 
 /// 一次插件请求的结果。
 class PluginBridgeReply {
-  const PluginBridgeReply({this.value, this.error = '', this.cookies = const <String>[]});
+  const PluginBridgeReply({
+    this.value,
+    this.error = '',
+    this.cookies = const <String>[],
+    this.secrets = const <String, Object?>{},
+  });
 
   /// `body.value`（已转成普通 Dart 结构）。
   final Object? value;
@@ -26,6 +31,9 @@ class PluginBridgeReply {
 
   /// 上游下发的 cookie（登录态需要它，但持久化由插件自己管）。
   final List<String> cookies;
+
+  /// Private worker state returned by the plugin, kept separate from UI values.
+  final Map<String, Object?> secrets;
 
   /// 是否成功。
   bool get ok => error.isEmpty;
@@ -124,7 +132,9 @@ class PluginBridgeClient {
     String provider,
     String operation, [
     Object? args = const <Object?>[],
-    Map<String, String> cookies = const <String, String>{},
+    Map<String, Object?> cookies = const <String, Object?>{},
+    Map<String, String> environment = const <String, String>{},
+    List<String> responseSecretKeys = const <String>[],
   ]) async {
     try {
       final Object? raw = await _channel.invokeMethod<Object?>('request', <String, Object?>{
@@ -132,6 +142,8 @@ class PluginBridgeClient {
         'operation': operation,
         'args': args,
         'cookies': cookies,
+        'environment': environment,
+        'responseSecretKeys': responseSecretKeys,
       });
       if (raw is! Map) {
         return const PluginBridgeReply(error: '插件通道返回了意外的结果');
@@ -139,14 +151,24 @@ class PluginBridgeClient {
       final List<String> replyCookies = <String>[
         if (raw['cookies'] is List) ...<String>[for (final Object? item in raw['cookies'] as List) '$item'],
       ];
+      final Map<String, Object?> replySecrets = raw['secrets'] is Map
+          ? (raw['secrets'] as Map).map(
+              (Object? key, Object? value) => MapEntry<String, Object?>('$key', value),
+            )
+          : const <String, Object?>{};
       if (raw['ok'] != true) {
         final String message = '${raw['error'] ?? ''}';
         return PluginBridgeReply(
           error: message.isEmpty ? '插件请求失败' : message,
           cookies: replyCookies,
+          secrets: replySecrets,
         );
       }
-      return PluginBridgeReply(value: raw['value'], cookies: replyCookies);
+      return PluginBridgeReply(
+        value: raw['value'],
+        cookies: replyCookies,
+        secrets: replySecrets,
+      );
     } on PlatformException catch (error) {
       return PluginBridgeReply(error: error.message ?? '插件通道调用失败');
     } on MissingPluginException {

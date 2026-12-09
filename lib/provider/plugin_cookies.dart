@@ -1,5 +1,16 @@
 import 'dart:convert';
 
+Map<String, Object?> decodePluginSecrets(String raw) {
+  if (raw.isEmpty) return <String, Object?>{};
+  try {
+    final Object? decoded = jsonDecode(raw);
+    if (decoded is Map<String, Object?>) return decoded;
+  } on FormatException {
+    // A damaged session can be recreated by logging in again.
+  }
+  return <String, Object?>{};
+}
+
 /// Decodes the shared plugin session, including the old Set-Cookie list.
 Map<String, String> decodePluginCookies(String raw) {
   if (raw.isEmpty) {

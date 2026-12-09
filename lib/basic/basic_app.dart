@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -106,7 +105,6 @@ import '../provider/provider_gateway.dart'
         UnavailableProviderGateway;
 import '../provider/platform_switcher.dart' show PlatformSwitcher;
 import '../provider/plugin_bridge.dart';
-import '../provider/plugin_cookies.dart';
 import '../provider/plugin_gateway.dart';
 import '../provider/provider_service.dart';
 import '../provider/qt_plugin_descriptors.dart';
@@ -1143,16 +1141,11 @@ class _BasicShellState extends State<_BasicShell>
       gatewayFactory: (ProviderDescriptor descriptor) {
         if (descriptor.userInstalled) {
           // 插件平台：真实数据面在插件的 Node worker 里（`/native/<id>/<op>`）。
-          final String cookieKey = 'plugin-cookies-${descriptor.id}';
-          return PluginGateway(
+          return PluginGateway.withPreferences(
             descriptor: descriptor,
             bridge: _pluginBridge,
-            cookies: decodePluginCookies(
-              widget.playerPreferences.read(cookieKey),
-            ),
-            // 会话 cookie 落偏好：重启后 `account()` 仍能认出已登录（Qt 用钥匙串）。
-            onCookies: (Map<String, String> cookies) =>
-                widget.playerPreferences.write(cookieKey, jsonEncode(cookies)),
+            read: widget.playerPreferences.read,
+            write: widget.playerPreferences.write,
             onDiagnostic: (String message) => debugPrint('[plugin] $message'),
           );
         }
@@ -1259,7 +1252,8 @@ class _BasicShellState extends State<_BasicShell>
       setState(() => _accountRestoring = true);
     }
     try {
-      await login.open(descriptor, service.gatewayFor(descriptor.id));
+      final ProviderGateway gateway = service.gateway;
+      await login.open(descriptor, gateway, variant: gateway is PluginGateway ? gateway.variant : '');
     } on Object catch (error) {
       debugPrint('[plugin] restore account failed: $error');
     } finally {
@@ -1904,7 +1898,8 @@ class _BasicShellState extends State<_BasicShell>
     // 打开面板这一刻已经有的账号不算「刚登录成功」：已登录时登录页展示的是已登录
     // 卡片（`portrait_pages_login.dart` 的 `_paintLoggedIn`），不该被立刻关掉。
     _loginSettledAccountId = login.state.accountId;
-    await login.open(descriptor, service.gateway);
+    final ProviderGateway gateway = service.gateway;
+    await login.open(descriptor, gateway, variant: gateway is PluginGateway ? gateway.variant : '');
     if (!mounted) {
       return;
     }
