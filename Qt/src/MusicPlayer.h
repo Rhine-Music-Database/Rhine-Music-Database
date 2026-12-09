@@ -28,6 +28,10 @@ class MusicPlayer : public QObject {
     void tick(double time, bool force = false);
     void toggle();
     void setPaused(bool paused);
+    /// 加载中按过暂停：加载完成后要保持暂停，任务栏「暂停加载」靠它判断是否已生效。
+    bool waitsForPause() const {
+        return m_resumePosition.has_value() && m_resumePaused;
+    }
     void seek(double fraction);
     void volume(double value);
     void next(int direction = 1, bool ended = false);

@@ -209,6 +209,19 @@ bool runWindowsTaskbarChecks(Engine &engine) {
               "failed playback exposes retry through the play control");
         player.failed = false;
 
+        // 加载新歌时点「暂停加载」：按钮要可用，且点下去要记住"加载完成后保持暂停"。
+        player.loading = true;
+        player.state = {{"playing", false}, {"requested", true}, {"buffering", true},
+                        {"position", 0},    {"duration", 0},     {"error", ""}};
+        emit player.changed();
+        model = taskbar.thumbnailState();
+        check(model.enabled[1], "loading a new track keeps the pause control enabled");
+        player.toggle();
+        check(player.waitsForPause(), "pausing while loading is remembered for the pending track");
+        player.loading = false;
+        player.state["requested"] = false;
+        emit player.changed();
+
         player.coverImage = QStringLiteral("missing-taskbar-cover");
         player.loading = false;
         player.state = {{"playing", false}, {"requested", false}, {"buffering", false},

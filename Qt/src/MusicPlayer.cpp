@@ -1025,7 +1025,12 @@ void MusicPlayer::toggle() {
         setPaused(!m_resumePaused);
         return;
     }
-    if (!loading && !current.isEmpty()) {
+    if (loading) {
+        // 加载中按暂停 = 加载完成后保持暂停；否则任务栏那颗「暂停加载」按钮点了没反应。
+        setPaused(true);
+        return;
+    }
+    if (!current.isEmpty()) {
         setPaused(state["playing"].toBool());
     }
 }
