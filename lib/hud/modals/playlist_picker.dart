@@ -262,7 +262,6 @@ class PlaylistPickerModal {
     required this.search,
     required this.opacity,
     required this.offset,
-    required this.provider,
     required this.status,
     required this.listOffset,
     required this.playlists,
@@ -299,12 +298,8 @@ class PlaylistPickerModal {
   /// Current surface offset, i.e. `motion.offset` (`Qt/src/NativeHudModal.cpp:166`).
   final double offset;
 
-  /// `music.provider`: `"qq"` gates the editable-only rows and the empty state
-  /// (`Qt/src/NativeHudModal.cpp:224-233`).
-  final String provider;
-
   /// `music.status`, painted through `limited()` at `usable - 420` px
-  /// (`Qt/src/NativeHudModal.cpp:239`).
+  /// (`Qt/src/NativeHudModal.cpp:486`).
   final String status;
 
   /// `listOffset`: first visible row of `lists[2]`. The window is
@@ -401,9 +396,11 @@ class PlaylistPickerModal {
     p.text(_title, x + 53, y + 91, 38, 'demibold');
     p.text(_subtitle, x + 53, y + 147, 15);
 
-    // Body: Qt/src/NativeHudModal.cpp:222-239.
+    // Body: Qt/src/NativeHudModal.cpp:472-486. The empty state and the per-row
+    // skip are driven by the generic `canEditPlaylist` predicate for every
+    // provider — Qt has no provider-id branch here.
     p.text(_bodyTitle, x + 53, y + 240, 18);
-    if (provider == 'qq' && !_anyEditable) {
+    if (!_anyEditable) {
       p.text(_emptyState, x + 53, y + 320, 16);
     }
     for (int index = 0; index < PlaylistPickerActionTable.pageStride; index++) {
@@ -412,8 +409,8 @@ class PlaylistPickerModal {
         break;
       }
       final PlaylistPickerRow row = playlists[position];
-      if (provider == 'qq' && !row.editable) {
-        // Qt/src/NativeHudModal.cpp:231-233 — the row is skipped but the loop index
+      if (!row.editable) {
+        // Qt/src/NativeHudModal.cpp:479-481 — the row is skipped but the loop index
         // is still consumed, so following rows keep the skipped slot's y and the
         // page still holds seven positions.
         continue;

@@ -44,6 +44,7 @@ import '../hud/modals/settings_modal.dart'
         SettingsOperatingSystem,
         SettingsPreferenceContext,
         SettingsPreferenceSnapshot;
+import '../hud/widgets/settings_row.dart' show SettingsChoice;
 import '../hud/modals/queue_modal.dart' show queueModalMaximumOffset;
 import '../hud/player/player_bar.dart'
     show playerBarHeaderHeight, playerBarRowHeight;
@@ -687,6 +688,12 @@ class _BasicShellState extends State<_BasicShell>
     }
     return _currentDescriptor?.operation('comments', fallback: false) ?? false;
   }
+
+  /// 当前平台的歌单名长度上限（descriptor 的 `library.playlistNameMaxLength`，
+  /// Qt NativeHudModal.cpp:493-495 / MusicMutation.cpp:472；descriptor 缺失时用
+  /// Qt 的兜底值 100）。
+  int get _playlistNameMaxLength =>
+      _currentDescriptor?.playlistNameMaxLength ?? 100;
 
   /// 已装载的平台表（`display.order` 升序，见 [ProviderRegistry.ids]）。
   /// 装载完成前是空表：音乐平台页画空态，不伪造平台行。
@@ -2531,6 +2538,16 @@ class _BasicShellState extends State<_BasicShell>
       // 当前平台的显示名与「是否内置塞壬」（Qt `isSiren()`）：页头/详情页的
       // `provider` 与 `providerName` 都从这里走，切到插件平台后不再残留塞壬字样。
       providerName: _currentDescriptor?.name ?? '',
+      // 页脚会话标签（Qt ProviderRegistry::sessionLabel(provider)，descriptor 的
+      // display.sessionLabel）。
+      providerSessionLabel: _currentDescriptor?.sessionLabel ?? '',
+      // 详情页 descriptor 派生能力（Qt NativeHudDetail.cpp:223/288-293）：
+      // 官方入口文案 / subscriptionStatus 操作 / preview 能力。
+      officialEntry: _currentDescriptor?.text('officialEntry') ?? '',
+      subscriptionStatusSupported:
+          _currentDescriptor?.operation('subscriptionStatus', fallback: false) ?? false,
+      previewAvailable:
+          _currentDescriptor?.capability('preview', fallback: false) ?? false,
       isSirenProvider: _providerId == 'siren',
       // 页脚会话串的真值（Qt `uid` / `isLocal()`）：登录后不再恒显 GUEST SESSION。
       accountUid: _loginController?.state.accountId ?? '',
@@ -2974,6 +2991,9 @@ class _BasicShellState extends State<_BasicShell>
                   formKind: _playlistFormKind!,
                   provider: _providerId,
                   providerName: _currentDescriptor?.name ?? '',
+                  // descriptor 的 library.playlistNameMaxLength（Qt
+                  // NativeHudModal.cpp:493-495 / MusicMutation.cpp:472）。
+                  playlistNameMaxLength: _playlistNameMaxLength,
                   status: _playlistFormStatus,
                   uid: _loginController?.state.accountId ?? '',
                   writeLoading: false,
@@ -3218,14 +3238,33 @@ class _BasicShellState extends State<_BasicShell>
   }
 
   /// 面板上下文：当前平台的真实能力（无桌面歌词 / 官方音源 / 应用音量），
-  /// 走 `PlatformCapabilities.forTarget` 的平台识别。
+  /// 走 `PlatformCapabilities.forTarget` 的平台识别。平台相关字段一律来自
+  /// 当前 provider 的 descriptor（Qt SettingsContext 持 music 指针间接读
+  /// ProviderRegistry；这里注入等价的 descriptor 派生值），无平台 id 特判。
   SettingsPreferenceContext _settingsContext() {
+    ProviderDescriptor? descriptor;
+    for (final ProviderDescriptor entry in _providers) {
+      if (entry.id == _providerId) {
+        descriptor = entry;
+        break;
+      }
+    }
     return SettingsPreferenceContext(
       capabilities: PlatformCapabilities.forTarget(defaultTargetPlatform),
       operatingSystem: PlatformCapabilities.operatingSystemFor(defaultTargetPlatform),
-      providerId: sirenProvider,
+      providerId: _providerId,
       musicEnabled: true,
-      providerIsLocal: false,
+      providerIsLocal: _providerId == 'local',
+      providerQualityOptions: <SettingsChoice>[
+        for (final Map<String, Object?> option in descriptor?.qualityOptions ?? const <Map<String, Object?>>[])
+          if ((option['id'] as String?)?.isNotEmpty ?? false)
+            SettingsChoice(
+              value: option['id']! as String,
+              label: (option['label'] as String?) ?? option['id']! as String,
+            ),
+      ],
+      providerCapabilityAlternativeSource:
+          descriptor?.capability('alternativeSource', fallback: false) ?? false,
       gpuDeviceCount: 1,
       direct3d12Available: false,
       temporalAntialiasingAvailable: false,

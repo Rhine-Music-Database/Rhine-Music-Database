@@ -167,27 +167,32 @@ class HudChrome {
     hudControl(sink, text, updaterAvailable ? '设置 · 更新' : '设置', x + 400, 118, 120, 'settings', dark: dark); // :355
   }
 
-  /// Qt NativeHud::footer() (NativeHud.cpp:357-373)。
-  void footer({required double width, required bool isLocal, required bool isSiren, required String uid, required String provider}) {
-    hudFill(sink, <Object?>[119.0 / 255, 123.0 / 255, 96.0 / 255, 1], 59, 971, 5, 5);                      // :358
-    String session = isLocal ? 'LOCAL LIBRARY' : 'GUEST SESSION';                                  // :359
+  /// Qt NativeHud::footer() (NativeHud.cpp:1494-1507)。
+  ///
+  /// 会话串由 descriptor 的 `display.sessionLabel` 驱动（Qt
+  /// `ProviderRegistry::sessionLabel(provider)`），宿主把解析好的标签传入；
+  /// 本层不再按平台 id 分支。uid 为空时 Qt 显示固定串 GUEST SESSION。
+  void footer({
+    required double width,
+    required bool isLocal,
+    required bool isSiren,
+    required String uid,
+    required String sessionLabel,
+  }) {
+    hudFill(sink, <Object?>[119.0 / 255, 123.0 / 255, 96.0 / 255, 1], 59, 971, 5, 5);                      // :1495
+    String session = isLocal ? sessionLabel : 'GUEST SESSION';                                             // :1496-1497
     if (isSiren) {
-      session = 'SIREN RECORDS';                                                                       // :361
-    } else if (uid.isNotEmpty) {                                                                           // :362 !uid.isEmpty()
-      session = 'NETEASE SESSION';                                                                     // :363
-      if (provider == 'qq') {                                                                               // :364
-        session = 'QQ SESSION';                                                                        // :365
-      } else if (provider == 'kugou') {                                                                     // :366
-        session = 'KUGOU SESSION';                                                                     // :367
-      }
+      session = sessionLabel;                                                                              // :1498-1499
+    } else if (uid.isNotEmpty) {                                                                           // :1500
+      session = sessionLabel;                                                                              // :1501
     }
     // Qt 原点就是 967：10pt 字的墨迹底约 977.4，落在 984 的播放条顶线之上，
     // 与 `music-number` 也留 14.1 的缝。抬到 952 是把被安全区截短的舞台高度错算到了文字头上。
     const double footerBaselineY = 967;
-    hudText(sink, session, 75, footerBaselineY, 10, weight: 'regular', tracking: 0.9, dark: dark);          // :370
-    const String credit = 'POWERED BY RHINE LAB';                                                                // :371
-    final double creditWidth = text.glyphWidth(credit, 10, 'demibold');                                    // :372 m_glyphs->width(...)
-    hudText(sink, credit, width - 59 - creditWidth, footerBaselineY, 10, weight: 'demibold', dark: dark);   // :372
+    hudText(sink, session, 75, footerBaselineY, 10, weight: 'regular', tracking: 0.9, dark: dark);          // :1504
+    const String credit = 'POWERED BY RHINE LAB';                                                                // :1505
+    final double creditWidth = text.glyphWidth(credit, 10, 'demibold');                                    // :1506
+    hudText(sink, credit, width - 59 - creditWidth, footerBaselineY, 10, weight: 'demibold', dark: dark);   // :1506
   }
 
   /// Qt NativeHud::archiveMask() (NativeHud.cpp:313-327)。
@@ -222,7 +227,7 @@ class HudChrome {
     required bool isLocal,
     required bool isSiren,
     required String uid,
-    required String provider,
+    required String sessionLabel,
     required int archiveMaskStrength,
     required bool updaterAvailable,
   }) {
@@ -231,6 +236,6 @@ class HudChrome {
     }
     brand(libraryName: libraryName, width: width);                                                          // :275
     navigation(width: width, isLocal: isLocal, isSiren: isSiren, updaterAvailable: updaterAvailable);        // :276
-    footer(width: width, isLocal: isLocal, isSiren: isSiren, uid: uid, provider: provider);                  // :277
+    footer(width: width, isLocal: isLocal, isSiren: isSiren, uid: uid, sessionLabel: sessionLabel);          // :277
   }
 }

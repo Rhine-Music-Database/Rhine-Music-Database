@@ -189,6 +189,10 @@ abstract class DiscoverHostPort {
   /// Qt MusicLibrary.h:194 subscriptions（artists 页把 key 写进这里）。
   Set<String> get subscriptions;
 
+  /// Qt ProviderRegistry::discoverTabs(provider)：descriptor 的 discover.tabs，
+  /// 每项 {id,label}；未配置返回空表（面板回退内置七栏）。
+  List<DiscoverJson> get discoverTabs;
+
   /// Qt MusicLibrary.h:44 changed()。
   void changed();
 
@@ -374,14 +378,14 @@ class MusicDiscoverState {
       accept(const DiscoverReply(error: '登录后查看每日推荐'), tab, start, append);
       return;
     }
-    if (tab == 'artists' && (host.uid.isEmpty || host.provider != 'netease')) {
-      accept(const DiscoverReply(error: '登录网易云后查看收藏歌手'), tab, start, append);
+    if (tab == 'artists' && host.uid.isEmpty) {
+      accept(const DiscoverReply(error: '登录后查看收藏歌手'), tab, start, append);
       return;
     }
     if (tab == 'history') {
       final history = <DiscoverJson>[];
       for (final value in host.history) {
-        if (_stringOr(value['provider'], 'netease') == host.provider) {
+        if (_stringOr(value['provider'], host.provider) == host.provider) {
           history.add(value);
         }
       }
@@ -397,86 +401,15 @@ class MusicDiscoverState {
       );
       return;
     }
+    // Qt MusicDiscover::load（MusicDiscover.cpp:58-64）：所有平台统一走插件的
+    // discover 操作，路由细节（含 netease 的 /personalized 等）由插件端实现。
     final currentTab = tab;
-    if (host.provider != 'netease') {
-      api.call(
-        'discover',
-        <Object?>[tab, start, tab == 'new-songs' ? newSongArea : category],
-        (reply) => accept(reply, currentTab, start, append),
-        valid: alive,
-      );
-      return;
-    }
-    var route = '';
-    var parameters = <String, Object?>{};
-    var kind = 'playlist';
-    var field = '';
-    if (tab == 'playlists') {
-      route = '/personalized';
-      parameters = <String, Object?>{'limit': 30};
-      field = 'result';
-    } else if (tab == 'daily') {
-      route = '/recommend/songs';
-      kind = 'song';
-    } else if (tab == 'charts') {
-      route = '/toplist';
-      field = 'list';
-    } else if (tab == 'albums') {
-      route = '/album/newest';
-      field = 'albums';
-      kind = 'album';
-    } else if (tab == 'categories') {
-      route = '/top/playlist';
-      parameters = <String, Object?>{
-        'cat': category,
-        'limit': 30,
-        'offset': start,
-      };
-      field = 'playlists';
-    } else if (tab == 'artists') {
-      route = '/artist/sublist';
-      parameters = <String, Object?>{'limit': 30, 'offset': start};
-      field = 'data';
-      kind = 'artist';
-    } else {
-      accept(const DiscoverReply(error: '不支持的发现类别'), tab, start, append);
-      return;
-    }
-    api.request(route, parameters, (reply) {
-      if (!reply.ok) {
-        accept(reply, currentTab, start, append);
-        return;
-      }
-      final body = _object(reply.value);
-      var rawList = _array(body[field]);
-      if (currentTab == 'daily') {
-        final daily = _object(body['data'])['dailySongs'];
-        rawList = daily is List ? daily : _array(body['recommend']);
-      }
-      final values = <DiscoverJson>[];
-      for (final value in rawList) {
-        final entry = data.parseItem(_object(value), kind);
-        if (entry != null && entry.isNotEmpty) {
-          values.add(entry);
-        }
-      }
-      var pageMore = false;
-      if (currentTab == 'categories') {
-        pageMore = _bool(body['more']);
-      } else if (currentTab == 'artists') {
-        pageMore = _bool(body['hasMore']);
-      }
-      accept(
-        DiscoverReply(value: <String, Object?>{
-          'items': values,
-          'rawCount': rawList.length,
-          'more': pageMore,
-        }),
-        currentTab,
-        start,
-        append,
-      );
-    }, valid: alive);
+    api.call(
+      'discover',
+      <Object?>[tab, start, tab == 'new-songs' ? newSongArea : category],
+      (reply) => accept(reply, currentTab, start, append),
+      valid: alive,
+    );
   }
 
   /// Qt MusicDiscover::accept（.cpp:124-150）。
@@ -485,9 +418,7 @@ class MusicDiscoverState {
       status = result.error;
     } else {
       final page = _object(result.value);
-      if (currentTab == 'categories' &&
-          host.provider == 'qq' &&
-          page['category'] is String) {
+      if (currentTab == 'categories' && page['category'] is String) {
         category = page['category'] as String;
       }
       if (currentTab == 'new-songs') {
@@ -528,22 +459,9 @@ class MusicDiscoverState {
       }
     }
 
-    if (host.provider != 'netease') {
-      api.call('categories', const <Object?>[], acceptCategories, valid: alive);
-      return;
-    }
-    api.request('/playlist/catlist', const <String, Object?>{}, (reply) {
-      if (!reply.ok) {
-        acceptCategories(reply);
-        return;
-      }
-      final values = <DiscoverJson>[];
-      for (final value in _array(_object(reply.value)['sub'])) {
-        final text = _string(_object(value)['name']);
-        values.add(<String, Object?>{'id': text, 'name': text});
-      }
-      acceptCategories(DiscoverReply(value: values));
-    }, valid: alive);
+    // Qt MusicDiscover::loadCategories（MusicDiscover.cpp:251-273）：分类同样
+    // 统一走插件操作，无平台分支。
+    api.call('categories', const <Object?>[], acceptCategories, valid: alive);
   }
 
   /// Qt MusicDiscover::cancel（.cpp:183-194）；Qt 侧不调 changed()。
@@ -590,17 +508,24 @@ class DiscoverPanelState {
   String scrollScope = '';
 }
 
-/// Qt NativeHudController.cpp:605-607 的 allCategory：
-/// (provider != "qq" || categories.isEmpty) ? 1 : 0 —— 即是否前置「全部」。
-int categoryAllCount(String provider, int rawCount) {
-  return provider != 'qq' || rawCount == 0 ? 1 : 0;
+/// Qt NativeHudController.cpp:1732-1735 的 allCategory：
+/// categories 为空或已含「全部」（id/name 任一）时记 1，否则 0。
+int categoryAllCount(List<DiscoverJson> categories) {
+  if (categories.isEmpty) {
+    return 1;
+  }
+  for (final value in categories) {
+    if (_string(value['id']) == '全部' || _string(value['name']) == '全部') {
+      return 1;
+    }
+  }
+  return 0;
 }
 
-/// Qt NativeHudDiscover.cpp:46-47：pages = max(1, ceil(prepended / 40))，
-/// prepended = rawCount + allCount。与 NativeHudController.cpp:606-607 的
-/// (rawCount + all + 39) / 40 数学等价，这里只保留一个实现避免漂移。
-int categoryPageCount(String provider, int rawCount) {
-  final prepared = rawCount + categoryAllCount(provider, rawCount);
+/// Qt NativeHudDiscover.cpp:46-47 / NativeHudController.cpp:1736：
+/// pages = max(1, (size + allCount + 39) / 40)。
+int categoryPageCount(List<DiscoverJson> categories) {
+  final prepared = categories.length + categoryAllCount(categories);
   return math.max(1, (prepared + categoryPageSize - 1) ~/ categoryPageSize);
 }
 
@@ -635,21 +560,24 @@ DiscoverModel buildDiscoverPanel({
   model.more = discover.more;
   model.loadedCount = discover.items.length;
 
-  final tabs = <List<String>>[
-    <String>['playlists', '推荐歌单'],
-    <String>['daily', host.provider == 'qq' ? '每日 30 首' : '每日推荐'],
-    <String>['charts', '排行榜'],
-    <String>['albums', '新专辑'],
-    <String>['categories', '分类歌单'],
+  // Qt NativeHudDiscover.cpp:122-135：tab 从 descriptor 的 discover.tabs 读
+  // （{id,label}），descriptor 未配置时回退内置七栏；无任何平台特判。
+  var tabs = <List<String>>[
+    for (final value in host.discoverTabs)
+      if (_string(value['id']).isNotEmpty)
+        <String>[_string(value['id']), _stringOr(value['label'], _string(value['id']))],
   ];
-  if (host.provider == 'qq') {
-    tabs.insert(2, <String>['guess', '猜你喜欢']);
-    tabs.insert(3, <String>['new-songs', '新歌速递']);
+  if (tabs.isEmpty) {
+    tabs = <List<String>>[
+      <String>['playlists', '推荐歌单'],
+      <String>['daily', '每日推荐'],
+      <String>['charts', '排行榜'],
+      <String>['albums', '新专辑'],
+      <String>['categories', '分类歌单'],
+      <String>['artists', '收藏歌手'],
+      <String>['history', '历史'],
+    ];
   }
-  if (host.provider == 'netease') {
-    tabs.add(<String>['artists', '收藏歌手']);
-  }
-  tabs.add(<String>['history', '历史']);
   for (final entry in tabs) {
     model.tabs.add(
       _choice(entry[1], 'discover:tab:${entry[0]}', discover.tab == entry[0]),
@@ -657,15 +585,15 @@ DiscoverModel buildDiscoverPanel({
   }
 
   if (discover.tab == 'categories') {
-    // Qt NativeHudDiscover.cpp:37-43：「全部」只在非 qq 或分类为空时前置。
+    // Qt NativeHudDiscover.cpp:139-143：「全部」只在分类为空时前置。
     final prepared = <DiscoverJson>[];
-    if (host.provider != 'qq' || discover.categories.isEmpty) {
+    if (discover.categories.isEmpty) {
       prepared.add(<String, Object?>{'id': '全部', 'name': '全部'});
     }
     prepared.addAll(discover.categories);
     if (panel.categoryPicker) {
       model.categoryPicker = true;
-      final pages = categoryPageCount(host.provider, discover.categories.length);
+      final pages = categoryPageCount(discover.categories);
       panel.categoryPage = panel.categoryPage.clamp(0, pages - 1).toInt();
       model.categoryPages = pages;
       model.categoryPage = panel.categoryPage;
@@ -880,7 +808,7 @@ DiscoverActionResult handleDiscoverAction(
     return const DiscoverActionResult(closeModal: true);
   } else if (name == 'open') {
     return DiscoverActionResult(closeModal: host.openDaily());
-  } else if (name == 'area' && host.provider == 'qq') {
+  } else if (name == 'area') {
     panel.scroll = 0;
     discover.newSongArea = argument;
     discover.load('new-songs');
@@ -891,7 +819,7 @@ DiscoverActionResult handleDiscoverAction(
       discover.loadCategories();
     }
   } else if (name == 'category-page') {
-    final pages = categoryPageCount(host.provider, discover.categories.length);
+    final pages = categoryPageCount(discover.categories);
     final step = argument == 'prev' ? -1 : 1;
     panel.categoryPage = (panel.categoryPage + step).clamp(0, pages - 1).toInt();
   } else if (name == 'category') {

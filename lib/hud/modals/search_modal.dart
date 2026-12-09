@@ -937,10 +937,12 @@ SearchModalLayout buildSearchFooterLayout({
   return SearchModalLayout(ops: List<SearchDrawOp>.unmodifiable(ops));
 }
 
-// (k) Query length limits - Qt/src/MusicLibrary.cpp:435-455
+// (k) Query length limits - Qt/src/MusicLibrary.cpp:879-885
 
-/// Qt provider == "qq" ? 60 : 100 (MusicLibrary.cpp:440).
-int searchQueryLimit(String provider) => provider == 'qq' ? 60 : 100;
+/// Qt MusicLibrary.cpp:881：搜索上限 = ProviderRegistry::maxQueryLength(provider)，
+/// 即 descriptor 的 `search.maxQueryLength`（缺省 100）。上限由各插件在 manifest
+/// 里声明（netease 100、qq 60、bodian 60），宿主层不做任何按平台 id 的固化。
+/// 码点计数与越界判定见 [searchQueryLength] / [searchQueryEmptyOrOverflow]。
 
 /// Qt query.trimmed().toUcs4().size() (MusicLibrary.cpp:441): trimmed Unicode
 /// code point count. Dart String.length is UTF-16 code units and MUST NOT be
