@@ -5,8 +5,7 @@
 #include <QSize>
 #include <QVariantList>
 
-#include "Engine.h"
-
+class Engine;
 class QQuickWindow;
 class QRhiTexture;
 

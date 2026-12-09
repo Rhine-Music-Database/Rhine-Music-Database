@@ -319,7 +319,7 @@ target_link_libraries(RhineAudioOutput PUBLIC Qt6::Core Qt6::Multimedia)
 # Core/Gui/Network/Concurrent/Multimedia。
 set(RHINE_CORE_SOURCES ${RHINE_APP_SOURCES})
 list(FILTER RHINE_CORE_SOURCES EXCLUDE REGEX
-     "/(main|Engine|Icon|RhiScene|AndroidGlassRhi|Hud|LyricsBackdrop|FrameProfiler)\\.(cpp|h)$|/tests/|/fsr/|/fg/|/render/")
+     "/(main|Engine|Icon|RhiScene|Hud|LyricsBackdrop|FrameProfiler)\\.(cpp|h)$|/tests/|/fsr/|/fg/|/render/")
 list(REMOVE_ITEM RHINE_APP_SOURCES ${RHINE_CORE_SOURCES})
 # 场景、字形、资料库与 HUD 由主应用目标直接链接。
 set(RHINE_SYSTEM_CORE RhineCore)
@@ -357,8 +357,7 @@ target_include_directories(
     RhineCore
     PUBLIC Qt/src
     PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" vendor/qrcodegen "${taglib_SOURCE_DIR}/taglib"
-            "${taglib_SOURCE_DIR}/taglib/toolkit" "${taglib_BINARY_DIR}"
-            third_party/liquidglass/core/include)
+            "${taglib_SOURCE_DIR}/taglib/toolkit" "${taglib_BINARY_DIR}")
 target_compile_definitions(
     RhineCore PUBLIC RHINE_APPLICATION_ID="${RHINE_APPLICATION_ID}" RHINE_VERSION="${PROJECT_VERSION}"
                      RHINE_RELEASE_BUILD=$<BOOL:${RHINE_RELEASE_BUILD}>)
@@ -549,7 +548,6 @@ target_link_libraries(
             Qt6::GuiPrivate
             Qt6::Qml
             Qt6::Quick
-            Qt6::ShaderTools
             Qt6::Network
             Qt6::Concurrent
             Qt6::Multimedia)
