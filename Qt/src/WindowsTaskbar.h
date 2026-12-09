@@ -60,6 +60,9 @@ class WindowsTaskbar : public QObject, public QAbstractNativeEventFilter {
     Engine *m_engine;
     QPointer<QWindow> m_window;
     HWND m_handle = nullptr;
+    HWND m_iconHandle = nullptr;
+    void ensureIconWindow();
+    HWND thumbnailWindow() const { return m_iconHandle ? m_iconHandle : m_handle; }
     std::optional<QString> m_windowCaption;
     QString m_previewCoverKey;
     QImage m_previewCover;

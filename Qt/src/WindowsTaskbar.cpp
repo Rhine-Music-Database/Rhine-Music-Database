@@ -226,17 +226,50 @@ void WindowsTaskbar::initializeToolbar() {
     updateButtons();
 }
 
+void WindowsTaskbar::ensureIconWindow() {
+    if (m_iconHandle || !m_handle) {
+        return;
+    }
+    static constexpr wchar_t kClass[] = LR"(RhineTaskbarIconWindow)";
+    static bool registered = false;
+    if (!registered) {
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(wc);
+        wc.lpfnWndProc = DefWindowProcW;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = kClass;
+        RegisterClassExW(&wc);
+        registered = true;
+    }
+    m_iconHandle = CreateWindowExW(WS_EX_TOOLWINDOW, kClass, LR"(Rhine taskbar icon)", WS_POPUP, 0, 0, 1, 1,
+                                   m_handle, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (m_iconHandle) {
+        const auto caption = QString::fromLatin1(AppIdentity::DisplayName);
+        SetWindowTextW(m_iconHandle, reinterpret_cast<LPCWSTR>(caption.utf16()));
+    }
+}
 void WindowsTaskbar::initializePreview() {
     if (!m_handle) {
         return;
     }
     // ITaskbarList3 的按钮属于真实任务栏按钮；DWM 缩略图也必须由同一个顶层 HWND 提供。
     // 注册隐藏 tab 会生成第二张缩略图，按钮命令和自定义预览都可能落到错误窗口。
+    // 隐藏辅助窗口承载自绘缩略图，主窗口保持系统默认，Peek 才是实况。
+    ensureIconWindow();
     const BOOL enabled = TRUE;
-    auto result =
-        DwmSetWindowAttribute(m_handle, DWMWA_FORCE_ICONIC_REPRESENTATION, &enabled, sizeof(enabled));
-    if (SUCCEEDED(result)) {
-        result = DwmSetWindowAttribute(m_handle, DWMWA_HAS_ICONIC_BITMAP, &enabled, sizeof(enabled));
+    HRESULT result = E_FAIL;
+    if (m_iconHandle) {
+        result = DwmSetWindowAttribute(m_iconHandle, DWMWA_HAS_ICONIC_BITMAP, &enabled, sizeof(enabled));
+        if (SUCCEEDED(result)) {
+            result = DwmSetWindowAttribute(m_iconHandle, DWMWA_FORCE_ICONIC_REPRESENTATION, &enabled,
+                                           sizeof(enabled));
+        }
+        if (SUCCEEDED(result) && m_taskbar) {
+            result = m_taskbar->RegisterTab(m_iconHandle, m_handle);
+            if (SUCCEEDED(result)) {
+                result = m_taskbar->SetTabOrder(m_iconHandle, m_handle);
+            }
+        }
     }
     if (FAILED(result)) {
         qWarning() << "Taskbar custom preview setup failed:" << result;
@@ -250,6 +283,13 @@ void WindowsTaskbar::initializePreview() {
 
 void WindowsTaskbar::resetPreview() {
     m_previewConfigured = false;
+    if (m_iconHandle) {
+        if (m_taskbar) {
+            m_taskbar->UnregisterTab(m_iconHandle);
+        }
+        DestroyWindow(m_iconHandle);
+        m_iconHandle = nullptr;
+    }
     m_previewStateKey.clear();
     m_previewCoverKey.clear();
     m_previewCover = {};
@@ -374,7 +414,15 @@ void WindowsTaskbar::updatePreview() {
     m_previewCoverKey = coverKey;
     m_previewCover = cover;
     ++m_previewRefreshCount;
-    DwmInvalidateIconicBitmaps(m_handle);
+    const auto target = thumbnailWindow();
+    DwmInvalidateIconicBitmaps(target);
+    if (const auto picture = previewImage(previewBounds(MSG{.hwnd = target, .message = WM_DWMSENDICONICTHUMBNAIL}));
+        !picture.isNull()) {
+        if (const auto bitmap = createBitmap(picture)) {
+            DwmSetIconicThumbnail(target, bitmap, 0);
+            DeleteObject(bitmap);
+        }
+    }
 }
 
 QImage WindowsTaskbar::previewImage(QSize bounds) const {
@@ -516,7 +564,8 @@ bool WindowsTaskbar::handleWindowEvent(const MSG &event, qintptr *result) {
                 if (event.message == WM_DWMSENDICONICTHUMBNAIL) {
                     DwmSetIconicThumbnail(event.hwnd, bitmap, 0);
                 } else {
-                    DwmSetIconicLivePreviewBitmap(event.hwnd, bitmap, nullptr, 0);
+                    POINT offset{-30000, -30000};
+                    DwmSetIconicLivePreviewBitmap(event.hwnd, bitmap, &offset, 0);
                 }
                 DeleteObject(bitmap);
             }
@@ -662,9 +711,17 @@ void WindowsTaskbar::updateButtons() {
                   int(std::size(button.szTip)));
         button.dwFlags = model.enabled[i] ? THBF_ENABLED : THBF_DISABLED;
     }
-    auto result = m_buttonsAdded
-                      ? m_taskbar->ThumbBarUpdateButtons(m_handle, UINT(buttons.size()), buttons.data())
-                      : m_taskbar->ThumbBarAddButtons(m_handle, UINT(buttons.size()), buttons.data());
+    auto applyButtons = [&](HWND target) {
+        return m_buttonsAdded ? m_taskbar->ThumbBarUpdateButtons(target, UINT(buttons.size()), buttons.data())
+                              : m_taskbar->ThumbBarAddButtons(target, UINT(buttons.size()), buttons.data());
+    };
+    auto result = applyButtons(m_handle);
+    if (m_iconHandle) {
+        const auto iconResult = applyButtons(m_iconHandle);
+        if (FAILED(result)) {
+            result = iconResult;
+        }
+    }
     if (SUCCEEDED(result)) {
         m_buttonsAdded = true;
         m_lastState = state;
@@ -691,7 +748,7 @@ bool WindowsTaskbar::nativeEventFilter(const QByteArray &, void *message, qintpt
             m_handle = nullptr;
         }
     }
-    if (!m_window || event->hwnd != m_handle) {
+    if (!m_window || (event->hwnd != m_handle && event->hwnd != m_iconHandle)) {
         return false;
     }
     if (handleWindowEvent(*event, result)) {
