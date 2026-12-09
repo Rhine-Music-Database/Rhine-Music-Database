@@ -1,10 +1,12 @@
 # RHINE MUSIC DATABASE
 
+[Flutter repo](https://github.com/Rhine-Music-Database/Rhine-Music-Database-Flutter)
+
 **基于莱茵生命终端的音乐面板**
 
 本项目是对《明日方舟》特别映像「莱茵生命：访问」终端界面的非官方复刻。
 
-当前发布目标为 **Android Flutter + Android Qt native**：Flutter 负责界面、交互、业务页面和 Flutter PlatformView 宿主，Qt/C++ 在同一个 Android 进程内提供原生 3D 场景；插件请求由内嵌 Node.js 运行时处理。支持 Android 9（API 28）及以上、`arm64-v8a`。
+当前发布目标为 **Android Flutter 入口 + Flutter LiteMode + 纯 Qt FullMode**。Flutter 负责任务入口、模式选择和行动模式；选择驻派模式后由独立 Qt Activity 承担全部界面、3D、播放和插件运行时，不再通过 Flutter PlatformView 混挂业务页面。支持 Android 9（API 28）及以上、`arm64-v8a`。
 
 Rhine Music Database 提供插件化多来源检索、账号登录、播放、同步歌词、关联 MV 与 Android 系统媒体控制。
 
@@ -16,18 +18,19 @@ Rhine Music Database 提供插件化多来源检索、账号登录、播放、�
 
 ## 架构
 
-- **Flutter 应用层：** `lib/` 中的页面、HUD、业务状态、音频通道和平台能力入口。
-- **Android 宿主：** Kotlin 侧注册 Flutter PlatformView、MethodChannel、媒体会话和插件桥通道。
-- **Qt native 场景：** `Qt/src/EmbeddedSceneHost.*` 在 Flutter PlatformView 内创建 Qt 场景，保留唱片、资料库和 MV 相关原生视觉与交互状态。
+- **Flutter 入口：** `lib/entry/` 只负责模式选择和启动交接；`lib/lite/` 是独立的 Flutter 行动模式。
+- **Android 宿主：** Flutter `EntryActivity` 负责入口，Lite 与 Full 使用独立 Activity；媒体会话由各模式自己的 Android 实现承接。
+- **Qt FullMode：** `android/.../MainActivity.kt` 直接继承 `QtActivityBase`，Qt/C++ 独占窗口、HUD、3D 资料库、播放、插件和设置页面。
 - **Node 桥：** Android 不允许从应用私有目录启动独立可执行文件，Node.js 运行时以 `libnode.so` 编入进程，Worker 通过带随机令牌的本地连接与控制通道通信。
 
-Qt 与 Flutter 的进程内边界、平台通道和平台判断均属于 Android 运行契约，必须保留。
+Flutter 入口只做模式交接；FullMode 与 LiteMode 的 UI 所有权互斥。插件目录、凭据和缓存路径属于两种模式的共享运行契约，必须保持一致。
 
 ## 快速开始
 
 ### 获取应用
 
 请从 [GitHub Releases](https://github.com/MikeQu223/Rhine-Music-Database/releases) 获取 Android arm64 APK。源码构建的默认产物为：
+请从 [GitHub Releases](https://github.com/Rhine-Music-Database/Rhine-Music-Database/releases) 下载对应平台的安装包。源码构建产物位于：
 
 ```text
 build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
@@ -60,7 +63,6 @@ Android 包只包含 `arm64-v8a`。安装和升级需要使用相同签名；默
 - [x] 关联 MV 视频播放、视频版本选择与独立播放页
 - [x] 插件安装、启用、禁用、更新与回滚
 - [ ] 云盘、电台
-- [ ] 音乐下载
 
 ### Android 播放与系统集成
 
@@ -139,7 +141,7 @@ Android 构建使用独立 CI job，本机与 CI 共用 `npm run build:flutter:a
 ## Android 运行与诊断
 
 - 图形后端在启动时选择，Android 原生场景优先 Vulkan，不可用时回退 OpenGL ES。
-- Flutter 界面与 PlatformView 的输入、生命周期和返回键由 Android 宿主协调。
+- Flutter 入口负责模式选择；FullMode 的输入、生命周期和返回键由独立 Qt Activity 协调，LiteMode 由 Flutter Activity 协调。
 - 插件桥运行在应用进程内，不依赖独立 Node 可执行文件或后台播放服务。
 - Android 诊断入口、缓存清理和同意门属于现有平台隔离逻辑，不应删除。
 
@@ -158,6 +160,9 @@ Android 构建使用独立 CI job，本机与 CI 共用 `npm run build:flutter:a
    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=rhine-music-database/rhine-music-database%2Crhine-music-database/rhine-music-database-flutter&type=date&theme=dark&legend=top-left" />
    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=rhine-music-database/rhine-music-database%2Crhine-music-database/rhine-music-database-flutter&type=date&legend=top-left" />
    <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=rhine-music-database/rhine-music-database%2Crhine-music-database/rhine-music-database-flutter&type=date&legend=top-left" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=Rhine-Music-Database/Rhine-Music-Database&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=Rhine-Music-Database/Rhine-Music-Database&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=Rhine-Music-Database/Rhine-Music-Database&type=date&legend=top-left" />
  </picture>
 </a>
 

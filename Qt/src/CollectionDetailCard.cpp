@@ -3,6 +3,11 @@
 
 namespace CollectionDetailCard {
 namespace {
+constexpr double ReverseSortOffset = 390;
+constexpr double ReverseSortWidth = 104;
+constexpr double ToolbarTop = 339;
+constexpr double ToolbarHeight = 44;
+
 QJsonArray withAlpha(QJsonArray color, double alpha) {
     color[3] = alpha;
     return color;
@@ -21,11 +26,16 @@ class Painter {
             line = {0.30, 0.34, 0.29, 1};
             soft = {0.16, 0.20, 0.16, 1};
             inverse = {0.12, 0.15, 0.13, 1};
+            if (model.glass) {
+                amber = {110. / 255., 180. / 255., 255. / 255., 1.};
+            }
         }
     }
 
     void paint() {
-        canvas.fill(model.bounds.x(), model.bounds.y(), model.bounds.width(), model.bounds.height(), paper);
+        if (model.drawBackground) {
+            canvas.fill(model.bounds.x(), model.bounds.y(), model.bounds.width(), model.bounds.height(), paper);
+        }
         sheet();
         header();
         toolbar();
@@ -47,7 +57,7 @@ class Painter {
     QJsonArray line{0.80, 0.808, 0.753, 1};
     QJsonArray soft{0.898, 0.906, 0.855, 1};
     QJsonArray inverse{0.973, 0.969, 0.933, 1};
-    const QJsonArray amber{0.835, 0.639, 0.282, 1};
+    QJsonArray amber{0.835, 0.639, 0.282, 1};
 
     void label(const QString &value, double x, double y, double size, const QJsonArray &color,
                const QString &weight = "regular", double tracking = 0) {
@@ -92,12 +102,16 @@ class Painter {
         if (choice.action.isEmpty()) {
             return;
         }
-        const auto border = withAlpha(line, 0.9);
+        if (choice.selected) {
+            canvas.fill(x, y, width, height, soft);
+        }
+        const auto border = choice.selected ? ink : withAlpha(line, 0.9);
         canvas.fill(x, y, width, 1, border);
         canvas.fill(x, y + height - 1, width, 1, border);
         canvas.fill(x, y, 1, height, border);
         canvas.fill(x + width - 1, y, 1, height, border);
-        canvas.hit(x, y, width, height, choice.action, choice.label);
+        canvas.hit(x, y, width, height, choice.action,
+                   choice.selected ? choice.label + "，已开启" : choice.label);
         canvas.text(canvas.fit(choice.label, size, width - 24, "regular"), x + 12,
                     y + (height - size) / 2 - 4, size, "regular", 0, ink);
     }
@@ -106,14 +120,18 @@ class Painter {
         if (choice.action.isEmpty()) {
             return;
         }
-        canvas.fill(x, y, width, height, ink);
-        canvas.hit(x, y, width, height, choice.action, choice.label);
+        canvas.fill(x, y, width, height, choice.enabled ? ink : soft);
+        if (choice.enabled) {
+            canvas.hit(x, y, width, height, choice.action, choice.label);
+        }
         canvas.text(canvas.fit(choice.label, 16, width - 44, "demibold"), x + 22, y + 12, 16, "demibold", 0,
-                    inverse);
+                    choice.enabled ? inverse : muted);
     }
 
     void sheet() {
-        canvas.fill(model.x - 18, model.bounds.y(), model.width + 18, model.bounds.height(), panel);
+        if (model.drawBackground) {
+            canvas.fill(model.x - 18, model.bounds.y(), model.width + 18, model.bounds.height(), panel);
+        }
         // 顶线需要延伸到左边缘，与纵向分隔线在左上角接合成完整外框。
         canvas.fill(model.x - 18, model.bounds.y(), model.width + 18, 3, ink);
         canvas.fill(model.x - 18, model.bounds.y() + 3, 1, model.bounds.height() - 29, withAlpha(line, 0.85));
@@ -141,12 +159,14 @@ class Painter {
     }
 
     void toolbar() {
-        primaryButton(model.playAll, model.x, 339, 180, 44);
-        if (!model.sort.action.isEmpty()) {
-            outlinedButton(model.sort, model.x + 195, 339, 180, 44, 16);
-        }
-        if (!model.search.action.isEmpty()) {
-            searchField(model.x + 390, 339, 270, 44);
+        primaryButton(model.playAll, model.x, ToolbarTop, 180, ToolbarHeight);
+        outlinedButton(model.sort, model.x + 195, ToolbarTop, 180, ToolbarHeight, 16);
+        outlinedButton(model.reverseSort, model.x + ReverseSortOffset, ToolbarTop, ReverseSortWidth,
+                       ToolbarHeight, 15);
+        const auto search = searchBounds(model.x, model.width);
+        const bool showSearch = !model.search.action.isEmpty() && search.width() > 40;
+        if (showSearch) {
+            searchField(search.x(), search.y(), search.width(), search.height());
         }
         for (int index = 0; index < model.tabs.size(); ++index) {
             const auto &tab = model.tabs.at(index);
@@ -157,12 +177,16 @@ class Painter {
                 canvas.fill(left, 377, 42, 3, amber);
             }
         }
-        rightLabel("TRACK INDEX / 曲目目录", right - 22, 354, 11, muted, "regular", 0.5);
+        const auto indexLabel = QStringLiteral("TRACK INDEX / 曲目目录");
+        const auto labelWidth = canvas.measure(indexLabel, 11, "regular");
+        if (!showSearch || search.right() + labelWidth + 15 <= right - 22) {
+            rightLabel(indexLabel, right - 22, 354, 11, muted, "regular", 0.5);
+        }
     }
 
     void searchField(double x, double y, double width, double height) {
         const auto border = withAlpha(line, 0.9);
-        canvas.fill(x, y, width, height, soft);
+        canvas.fill(x, y, width, height, model.searchFill.isEmpty() ? soft : model.searchFill);
         canvas.fill(x, y, width, 1, border);
         canvas.fill(x, y + height - 1, width, 1, border);
         canvas.fill(x, y, 1, height, border);
@@ -208,7 +232,19 @@ class Painter {
             } else {
                 label(row.number, model.x + 13, yy + 18, 11, row.current ? ink : muted);
             }
-            fitted(row.title, titleX, yy + 13, 18, artistX - titleX - 30, ink, "demibold");
+            const auto titleWidth = artistX - titleX - 30;
+            if (row.titleNote.isEmpty()) {
+                fitted(row.title, titleX, yy + 13, 18, titleWidth, ink, "demibold");
+            } else {
+                constexpr double noteSize = 13.;
+                constexpr double gap = 6.;
+                const auto noteWidth = canvas.measure(row.titleNote, noteSize, "regular");
+                const auto title = canvas.fit(row.title, 18, titleWidth - noteWidth - gap, "demibold");
+                label(title, titleX, yy + 13, 18, ink, "demibold");
+                const auto noteX = titleX + canvas.measure(title, 18, "demibold") + gap;
+                label(row.titleNote, noteX, yy + 17, noteSize,
+                      model.dark ? amber : QJsonArray{.455, .333, .098, 1});
+            }
             fitted(row.artist, artistX, yy + 17, 13, timeEdge - artistX - 30, muted);
             rightLabel(row.stamp, timeEdge, yy + 18, 12, muted);
             rightLabel("▷", contentRight, yy + 13, 18, row.current ? amber : muted);
@@ -285,6 +321,11 @@ class Painter {
         rightTextButton(model.source, moreVisible ? contentRight - 170 : contentRight, 931, 11, ink);
     }
 };
+}
+
+QRectF searchBounds(double trackLeft, double trackWidth) {
+    constexpr double offset = ReverseSortOffset + ReverseSortWidth + 15;
+    return {trackLeft + offset, ToolbarTop, std::clamp(trackWidth - offset - 22, 0., 270.), ToolbarHeight};
 }
 
 /** 只绘制详情卡内部；外框、滚动和动作路由仍由宿主控制器决定。 */

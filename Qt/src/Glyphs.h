@@ -1,6 +1,7 @@
 #pragma once
 #include <QCache>
 #include <QHash>
+#include <QPair>
 #include <QFile>
 #include <memory>
 #include <vector>
@@ -12,11 +13,19 @@
 #include <QPainterPath>
 #include <QRawFont>
 #include <QStringList>
+#include <QThreadPool>
+#include <atomic>
 #include <QVariantMap>
 class Glyphs : public QObject {
     Q_OBJECT
   public:
     explicit Glyphs(const QString &root);
+    struct RegisteredFonts {
+        QString root;
+        QHash<QString, QString> families;
+    };
+    RegisteredFonts registeredFonts() const;
+    explicit Glyphs(const RegisteredFonts &registered);
     ~Glyphs() override;
     struct Glyph {
         double advance = 1;
@@ -28,7 +37,10 @@ class Glyphs : public QObject {
     Q_INVOKABLE QVariantMap bounds(QString text, double size, QString weight = "regular");
     Q_INVOKABLE double inset(QString text, double size, QString weight = "regular");
     Q_INVOKABLE QStringList wrap(QString text, double width, double size, QString weight = "regular");
+    /// 在后台提前完成复杂文本的排版/字形轮廓准备，避免歌词滚到该行时才在主线程卡一下。
+    void prefetch(const QVector<QPair<QString, QString>> &items);
     double widthAtSize(const QString &text, double size, const QString &weight, double tracking = 0);
+    QVariantMap boundsAtSize(const QString &text, double size, const QString &weight);
     QStringList wrapAtSize(const QString &text, double width, double size, const QString &weight);
     Q_INVOKABLE double artWidth(QString key, double size, double tracking = 0, int count = -1);
     void text(QPainter &ctx, QString text, double x, double y, double size, QString weight, double tracking,
@@ -38,7 +50,7 @@ class Glyphs : public QObject {
     void art(QPainter &ctx, QString key, double x, double y, double size, int count, double tracking);
     QPainterPath path(const QString &svg);
     void commands(QPainter &ctx, const QJsonArray &commands, std::function<QImage(QString)> image);
-#ifdef Q_OS_DARWIN
+#if defined(Q_OS_DARWIN) || defined(Q_OS_ANDROID)
     void commands(QPainter &ctx, const QJsonArray &commands, std::function<QImage(QString)> image,
                   bool cacheText);
     void clearRasterCache();
@@ -46,12 +58,18 @@ class Glyphs : public QObject {
     quint64 rasterCacheHits();
 #endif
     QImage label(const QJsonObject &item);
+    static QStringList labelLines(const QJsonObject &item);
     void clearBlurCache();
+    int scaledImageCacheBytes();
+    quint64 scaledImageCacheHits();
 
   private:
+    Glyphs(const QString &root, const QHash<QString, QString> *registeredFamilies);
+    QString resourceRoot;
     // 界面线程测量时读取倍率，绘制线程直接消费命令中的实际字号。
     double m_textScale = 1.;
-    QVariantMap boundsAtSize(const QString &text, double size, const QString &weight);
+    QImage scaledImageForDraw(const QImage &source, const QRectF &targetRect,
+                              const QTransform &deviceTransform);
     // 字体只读映射必须晚于 QRawFont 析构，避免后端仍引用输入字节。
     std::vector<std::unique_ptr<QFile>> mappedFonts;
     QRawFont loadFont(const QString &filename);
@@ -67,25 +85,17 @@ class Glyphs : public QObject {
         QRectF localRect;
     };
     QCache<QString, BlurredText> blurredTexts{8 * 1024 * 1024};
+    /// HUD 缩略封面预缩放缓存：避免在绘制热路径里每帧把 1024×1024 封面 CPU 双线性缩到 34pt。
+    QCache<QString, QImage> scaledImages{8 * 1024 * 1024};
+    quint64 scaledImageHits = 0;
     QList<int> applicationFonts;
     QHash<QString, QString> layoutFamilies;
     QCache<QString, Glyph> shapedText{32 * 1024};
-#if defined(Q_OS_ANDROID)
-    /// 整段文本 / 整串字形合并成一条路径后的缓存（em 单位，与字号无关）。
-    /// 见 docs/ANDROID.md「滑动列表掉帧」：Android 上 QPainter 是软件栅格，逐字形
-    /// fillPath 每次都要重做「变换 + 抗锯齿扫描线」，实测 HUD 重绘占单帧 sync 的绝大部分。
-    QPainterPath textRunPath(const QString &value, const QString &weight, double trackingEm);
-    QPainterPath artRunPath(const QString &key, int count, double trackingEm);
-    bool drawCachedMask(QPainter &ctx, const QJsonArray &command);
-    static bool runCacheEnabled();
-    QCache<QString, QPainterPath> runPaths{512 * 1024};
-    QCache<QString, QImage> maskGradients{8 * 1024};
-#endif
     QCache<QString, bool> layoutRequired{1024};
     /// 命令分发的唯一实现；cacheText 只在 Apple 栅格缓存可用时生效，其他平台恒为 false。
     void renderCommands(QPainter &ctx, const QJsonArray &commands, std::function<QImage(QString)> image,
                         bool cacheText);
-#ifdef Q_OS_DARWIN
+#if defined(Q_OS_DARWIN) || defined(Q_OS_ANDROID)
     struct RasterText {
         QImage image;
         QImage background;
@@ -102,8 +112,11 @@ class Glyphs : public QObject {
 
 #endif
     bool needsLayout(const QString &text, const QString &weight);
-    Glyph layoutText(const QString &text, const QString &weight, double spacing);
-    Glyph glyph(QString ch, QString weight);
+    Glyph layoutText(const QString &text, const QString &weight, double spacing,
+                     const QHash<QString, QRawFont> &rawFonts);
+    Glyph glyph(const QString &ch, const QString &weight, const QHash<QString, QRawFont> &rawFonts);
+    QThreadPool m_prefetchPool;
+    std::atomic_bool m_stoppingPrefetch{false};
 };
 
 void saveImageNative(const QImage &image, const QString &path);

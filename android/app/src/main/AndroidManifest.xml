@@ -48,7 +48,7 @@
         <provider android:name="io.sentry.android.core.SentryPerformanceProvider" tools:node="remove" />
         <provider android:name="io.sentry.ndk.SentryNdkPreloadProvider" tools:node="remove" />
         <activity
-            android:name=".ModeGateActivity"
+            android:name=".EntryActivity"
             android:enableOnBackInvokedCallback="false"
             android:exported="true"
             android:launchMode="singleTop"
@@ -58,30 +58,23 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <!-- DEDUP-37 + 预测性返回退出：返回键交给 MainActivity 的 onBackPressed（全部
-             API 级别）统一路由，顺序是 IME → Qt 宿主视图 → Flutter 默认返回。
-             enableOnBackInvokedCallback=false 是系统级「不支持预测性返回」声明：
-             targetSdk 36（Android 16）起预测性返回动画默认开启，这里显式退出——
-             系统不再派发 OnBackInvokedDispatcher（API 33+），返回事件走
-             onBackPressed；MainActivity 里的 dispatcher 注册降级为休眠防御，路由
-             行为不变。Qt 在 <application> 上声明同一开关（Qt/android/AndroidManifest.xml:64），
-             这里只声明在本 activity 上，不动 application 级与其它属性。 -->
+        <!-- FullMode 是独立 QtActivity：不创建 Flutter engine，也不挂平台视图。
+             Flutter 入口只负责选择模式，随后把窗口和业务权威完整交给 Qt。 -->
         <activity
             android:name=".MainActivity"
             android:exported="false"
+            android:screenOrientation="fullUser"
             android:theme="@style/LaunchTheme"
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|navigation|mcc|mnc|density|uiMode"
-            android:enableOnBackInvokedCallback="false"
+            android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
+            android:enableOnBackInvokedCallback="true"
             android:hardwareAccelerated="true"
-            android:windowSoftInputMode="adjustNothing">
-            <!-- Specifies an Android theme to apply to this Activity as soon as
-                 the Android process has started. This theme is visible to the user
-                 while the Flutter UI initializes. After that, this theme continues
-                 to determine the Window background behind the Flutter UI. -->
+            android:launchMode="singleTop">
+            <property
+                android:name="android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY"
+                android:value="true" />
             <meta-data
-              android:name="io.flutter.embedding.android.NormalTheme"
-              android:resource="@style/NormalTheme"
-              />
+                android:name="android.app.lib_name"
+                android:value="RhineMusicDatabase" />
         </activity>
         <activity
             android:name=".lite.MainActivity"
@@ -103,6 +96,11 @@
              媒体控件与后台播放继续存活。 -->
         <service
             android:name="rhine.music.database.porting.MediaPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+        <!-- Qt FullMode 的媒体会话后端。类名由 C++ JNI 直接查找，保留原名。 -->
+        <service
+            android:name="rhine.music.database.RhineMediaService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
         <!-- Don't delete the meta-data below.

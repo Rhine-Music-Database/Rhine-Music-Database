@@ -1,4 +1,5 @@
 #include "HttpAudioStream.h"
+#include "HttpRetryAfter.h"
 #include <QDir>
 #include <QMap>
 #include <QMutex>
@@ -35,6 +36,7 @@ struct HttpAudioStream::State {
     bool transferring = false;
     bool announced = false;
     int httpStatus = 0;
+    int retryAfterMs = 0;
     int networkError = 0;
     int reconnects = 0;
 
@@ -175,6 +177,10 @@ class HttpAudioStream::Worker : public QObject {
         responseEnd = -1;
         headersAccepted = false;
         QNetworkRequest request(owner->source);
+        // 部分平台 CDN 会拒绝 Qt 默认的 Mozilla/5.0，必须发送插件声明的 User-Agent。
+        if (!owner->userAgent.isEmpty()) {
+            request.setRawHeader("User-Agent", owner->userAgent.toUtf8());
+        }
         request.setRawHeader("Range", "bytes=" + QByteArray::number(offset) + '-');
         request.setRawHeader("Accept-Encoding", "identity");
         if (!validator.isEmpty() && offset > 0) {
@@ -211,6 +217,7 @@ class HttpAudioStream::Worker : public QObject {
         {
             QMutexLocker lock(&shared.mutex);
             shared.httpStatus = status;
+            shared.retryAfterMs = status >= 500 ? httpRetryAfterMs(*reply) : 0;
         }
         // 重定向由 Qt Network 处理
         if (status >= 300 && status < 400) {
@@ -364,9 +371,9 @@ class HttpAudioStream::Worker : public QObject {
     }
 };
 
-HttpAudioStream::HttpAudioStream(QUrl url, QObject *parent)
+HttpAudioStream::HttpAudioStream(QUrl url, QString agent, QObject *parent)
     : QIODevice(parent), state(std::make_unique<State>()), cache(QDir::tempPath() + "/rhine-stream-XXXXXX"),
-      source(std::move(url)) {
+      source(std::move(url)), userAgent(std::move(agent)) {
 }
 
 HttpAudioStream::~HttpAudioStream() {
@@ -483,5 +490,5 @@ QJsonObject HttpAudioStream::diagnosticState() const {
     return {{"mediaHttpStatus", state->httpStatus},          {"mediaNetworkError", state->networkError},
             {"mediaTransferBytes", double(state->received)}, {"mediaExpectedBytes", double(state->total)},
             {"mediaReconnects", state->reconnects},          {"mediaTransferActive", state->transferring},
-            {"mediaTransferFailed", state->broken}};
+            {"mediaTransferFailed", state->broken},          {"mediaRetryAfterMs", state->retryAfterMs}};
 }

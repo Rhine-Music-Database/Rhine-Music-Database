@@ -7,7 +7,7 @@
 
 #include <QColor>
 #include <QDebug>
-#ifdef Q_OS_LINUX
+#if defined(Q_OS_LINUX) || defined(Q_OS_WIN)
 #include <QElapsedTimer>
 #endif
 #include <QQmlComponent>
@@ -155,7 +155,14 @@ bool SceneLayerHost::startInternal(QQmlEngine &engine, const QUrl &scene3dUrl, c
 #endif
     const auto watch = [this](Layer &layer) {
         const auto invalidate = [this, &layer] {
-#ifdef Q_OS_LINUX
+#if defined(Q_OS_WIN)
+            // Scene3D has its own content revision and explicit QML composition changes.
+            // Qt Quick can also emit these signals as a side effect of recording a frame.
+            if (&layer == &m_scene) {
+                return;
+            }
+            layer.dirty = true;
+#elif defined(Q_OS_LINUX)
             ++m_dirtyQt;
 #else
             layer.dirty = true;
@@ -308,6 +315,19 @@ bool SceneLayerHost::loadLayer(Layer &layer, QQmlEngine &engine, const QUrl &url
     item->setTransformOrigin(QQuickItem::TopLeft);
     item->setScale(1.0);
     layer.rootItem = item;
+#ifdef Q_OS_WIN
+    if (&layer == &m_scene) {
+        // A compact-layout fade changes how the existing 3D texture is composed.
+        const auto invalidate = [this] {
+            markSceneDirty();
+            if (requestRender) {
+                requestRender();
+            }
+        };
+        QObject::connect(item, &QQuickItem::opacityChanged, item, invalidate);
+        QObject::connect(item, &QQuickItem::visibleChanged, item, invalidate);
+    }
+#endif
     return true;
 }
 
@@ -365,17 +385,38 @@ bool SceneLayerHost::renderLayer(Layer &layer, const char *name) {
     // 官方推荐的顺序：polishItems() 在 beginFrame() 之前，sync()/render() 必须在
     // beginFrame()/endFrame() 之间（QQuickRenderControl 文档的更新步骤示例）。
     layer.dirty = false;
+#ifdef Q_OS_WIN
+    QElapsedTimer timings;
+    auto takeStageMs = [&timings] {
+        const double elapsed = timings.nsecsElapsed() / 1e6;
+        timings.restart();
+        return elapsed;
+    };
+    if (m_profileLayers) {
+        timings.start();
+    }
+#endif
 #ifdef Q_OS_LINUX
     const auto blendMs = [](double prev, qint64 ns) { return prev * 0.8 + double(ns) / 1e6 * 0.2; };
     QElapsedTimer stage;
     stage.start();
 #endif
     control->polishItems();
+#ifdef Q_OS_WIN
+    if (m_profileLayers) {
+        layer.timings.totalMs = takeStageMs();
+    }
+#endif
 #ifdef Q_OS_LINUX
     layer.polishMs = blendMs(layer.polishMs, stage.nsecsElapsed());
     stage.restart();
 #endif
     control->beginFrame();
+#ifdef Q_OS_WIN
+    if (m_profileLayers) {
+        layer.timings.beginMs = takeStageMs();
+    }
+#endif
 #ifdef Q_OS_LINUX
     layer.beginMs = blendMs(layer.beginMs, stage.nsecsElapsed());
     stage.restart();
@@ -390,6 +431,11 @@ bool SceneLayerHost::renderLayer(Layer &layer, const char *name) {
     // "这一层本帧是否真的产出了新内容"。是否重渲只由 dirty 标记决定，上层用
     // sceneRenderCount() 的差分判断"有没有新场景"，这里保持无条件累加。
     control->sync();
+#ifdef Q_OS_WIN
+    if (m_profileLayers) {
+        layer.timings.syncMs = takeStageMs();
+    }
+#endif
 #ifdef Q_OS_LINUX
     // 三段计时：sync 是 CPU（同步场景图），render 是 CPU（录制命令），endFrame 是
     // 提交并等 GPU。三段谁大，决定了 18ms 该从 CPU 侧还是 GPU 侧下手。
@@ -397,6 +443,11 @@ bool SceneLayerHost::renderLayer(Layer &layer, const char *name) {
     stage.restart();
 #endif
     control->render();
+#ifdef Q_OS_WIN
+    if (m_profileLayers) {
+        layer.timings.recordMs = takeStageMs();
+    }
+#endif
 #ifdef Q_OS_LINUX
     layer.recordMs = blendMs(layer.recordMs, stage.nsecsElapsed());
     stage.restart();
@@ -407,6 +458,13 @@ bool SceneLayerHost::renderLayer(Layer &layer, const char *name) {
     }
 #endif
     control->endFrame();
+#ifdef Q_OS_WIN
+    if (m_profileLayers) {
+        layer.timings.submitMs = takeStageMs();
+        layer.timings.totalMs += layer.timings.beginMs + layer.timings.syncMs +
+                                layer.timings.recordMs + layer.timings.submitMs;
+    }
+#endif
 #ifdef Q_OS_LINUX
     layer.submitMs = blendMs(layer.submitMs, stage.nsecsElapsed());
 #endif
@@ -451,7 +509,11 @@ bool SceneLayerHost::setSceneLayerPolicy(bool visible, bool frozen) {
     }
     m_sceneLayerVisible = visible;
     m_sceneLayerFrozen = frozen;
+#ifdef Q_OS_WIN
+    if (visible) {
+#else
     if (sceneLayerActive()) {
+#endif
         m_scene.dirty = true;
     }
     return true;
@@ -462,6 +524,11 @@ bool SceneLayerHost::sceneNeedsRender() const {
         return false;
     }
     if (m_sceneLayerFrozen) {
+#ifdef Q_OS_WIN
+        if (m_scene.dirty) {
+            return true;
+        }
+#endif
         // Qt 信号和兜底置脏不能反复录制同一张静态场景。
         return !m_sceneTargetReady || m_renderedSceneRevision != m_resourceRevision;
     }
@@ -469,6 +536,12 @@ bool SceneLayerHost::sceneNeedsRender() const {
 }
 
 bool SceneLayerHost::renderFrame() {
+#ifdef Q_OS_WIN
+    if (m_profileLayers) {
+        m_scene.timings = {};
+        m_overlay.timings = {};
+    }
+#endif
     // 失败原因已经在 fail() 里打印过一次，这里直接返回，避免每帧刷屏。
     if (!m_valid || !resumeGraphics()) {
         return false;
@@ -496,6 +569,7 @@ bool SceneLayerHost::renderFrame() {
     // 压到 ~0.3s，其余帧完全交给 Qt 的 renderRequested/sceneChanged 与显式标脏。
     // 兜底间隔可用 RHINE_LAYER_SAFETY_FRAMES 调（<=0 表示恢复每帧置脏）。
 #endif
+#ifndef Q_OS_WIN
     if (m_rhi->backend() != QRhi::Metal) {
 #ifdef Q_OS_LINUX
         if (m_safetyFrames <= 0) {
@@ -513,6 +587,7 @@ bool SceneLayerHost::renderFrame() {
         m_overlay.dirty = true;
 #endif
     }
+#endif
 #ifdef Q_OS_LINUX
     // 挂起释放后 control 可能为空，与 dirty 一起判断，避免对空控制对象录制。
     if (sceneNeedsRender() && m_scene.control) {
@@ -680,6 +755,9 @@ void SceneLayerHost::setResourceRevision(quint64 sceneRevision, quint64 hudRevis
         }
         return;
     }
+#elif defined(Q_OS_WIN)
+    m_scene.dirty |= sceneRevision != m_resourceRevision;
+    m_overlay.dirty |= hudRevision != m_hudResourceRevision;
 #endif
     m_resourceRevision = sceneRevision;
     m_hudResourceRevision = hudRevision;

@@ -85,8 +85,8 @@ MethodChannel `rhine.music.database/basic_audio` 提供：
 - `getState()`
 
 EventChannel `rhine.music.database/basic_audio_state` 推送七个字段：
-
 | 字段 | 语义 |
+
 | --- | --- |
 | `playing` | `MediaPlayer.isPlaying()` 的当前真实值 |
 | `buffering` | 平台播放器是否正在缓冲 |

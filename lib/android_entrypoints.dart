@@ -1,8 +1,8 @@
-// The Android bundle keeps both roots. Neither root imports the other.
+// The Android bundle keeps the Flutter entry root and the independent Lite root.
 import 'lite/main.dart' as lite;
-import 'main.dart' as full;
+import 'main.dart' as entry;
 
-Future<void> main() => full.main();
+Future<void> main() => entry.main();
 
 @pragma('vm:entry-point')
 Future<void> liteMain() => lite.main();

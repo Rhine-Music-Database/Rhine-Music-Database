@@ -158,9 +158,8 @@ dependencies {
 }
 
 // ---------------------------------------------------------------------------
-// Qt 场景运行时（PARITY QT-OVERLAY-128）：APK 里的 Qt 只在**同一个进程**里跑，
-// 视图由 org.qtproject.qt.android.RhineQtView 挂进 Flutter 页面（platform view），
-// 不是另一个 Activity/APK。
+// Qt FullMode 运行时：APK 里的 Qt 在**同一个进程**里跑，但由独立的
+// QtActivityBase 承载窗口、HUD、3D、播放和插件，不挂进 Flutter PlatformView。
 //
 // 运行时来源必须是本仓库源码自己跑 androiddeployqt 的产物，而不是一个文件名带旧
 // SHA 的 APK：目录里必须有 libs/arm64-v8a/（含 libRhineMusicDatabase_arm64-v8a.so）、
@@ -354,7 +353,7 @@ if (qtRuntimeProblems.isNotEmpty()) {
 // ---------------------------------------------------------------------------
 // Dart 入口校验：Android 包必须由 lib/android_entrypoints.dart 编出来。
 //
-// 那一个文件同时导出 main（完全模式（过时））与 liteMain（行动模式）。只打 lib/main.dart 的包，
+// 那一个文件同时导出 Flutter 入口 main（只做模式引导并移交 Qt）与 liteMain（行动模式）。只打 lib/main.dart 的包，
 // kernel/AOT 里没有 liteMain：lite.MainActivity 用 getDartEntrypointFunctionName()
 // 请求 "liteMain"（android/app/src/main/kotlin/rhine/music/database/lite/MainActivity.kt:10），
 // 引擎找不到入口，Flutter 视图永远不出帧 —— 表现就是启动即黑屏。
@@ -395,7 +394,7 @@ val verifyAndroidDartEntrypoint = tasks.register("verifyAndroidDartEntrypoint") 
         if (problem != null) {
             throw org.gradle.api.GradleException(
                 "$problem。\n" +
-                    "Android 包必须从 $expectedPath 编出来：它同时导出 main（完全模式（过时））与 liteMain（行动模式）。" +
+                    "Android 包必须从 $expectedPath 编出来：它同时导出入口 main 与 liteMain（行动模式）。" +
                     "只打 lib/main.dart 的包在行动模式下请求不到 liteMain，引擎不出帧 = 启动黑屏；" +
                     "模式选择存在本机，选过行动模式后这类包每次启动都是黑的。\n" +
                     "修法：npm run build:flutter:android" +
@@ -430,7 +429,7 @@ qtRuntimeLibsXml.copyTo(
 // 修法：把与 qrc 同源的 MusicBridge 子树打进 APK assets（真值目录
 // output/android-resources/MusicBridge，Qt 的 Android.cmake 编 .so 用的就是它），
 // PluginBridge 启动 Node 前发现文件缺失时自行从 assets 解包。两边内容同源，
-// 完全模式（过时）的行为不变；行动模式拿到的是与 qrc 逐字节相同的运行时。
+// FullMode 继续使用 Qt 自己的 AndroidAssets；LiteMode 拿到的是与 qrc 逐字节相同的运行时。
 // ---------------------------------------------------------------------------
 val musicBridgeSourceDir: File = File(repoRootDir, "output/android-resources/MusicBridge")
 if (!File(musicBridgeSourceDir, "ios-runtime.cjs").isFile ||
@@ -454,8 +453,21 @@ val syncMusicBridgeAssets = tasks.register<org.gradle.api.tasks.Sync>("syncMusic
     into(musicBridgeAssetsRoot)
 }
 
+// FullMode only consumes the Qt-owned MediaSession Java class. Copying the
+// whole Qt/android/src tree would also pull consent/GeoIP classes and their SDK
+// dependencies into a Flutter build that no longer uses them.
+val qtFullJavaRoot: File =
+    layout.buildDirectory.dir("generated/qt-full-java").get().asFile
+val syncQtFullJava = tasks.register<org.gradle.api.tasks.Sync>("syncQtFullJava") {
+    description = "Copy the Qt FullMode media service into the Android Java source set"
+    group = "qt"
+    from(File(repoRootDir, "Qt/android/src/rhine/music/database/RhineMediaService.java"))
+    into(File(qtFullJavaRoot, "rhine/music/database"))
+}
+
 android {
     sourceSets.getByName("main") {
+        java.srcDir(qtFullJavaRoot)
         // .so 走 jniLibs：AGP 按 ABI 目录收进 APK，并在安装时解包到 nativeLibraryDir。
         jniLibs.srcDir(qtAndroidLibsDir)
         // assets/android_rcc_bundle.rcc：Qt 的 Android 平台插件启动时从
@@ -489,14 +501,14 @@ android {
 // 打补丁 + 校验必须早于任何消费 jar 的编译/打包任务。
 tasks.named("preBuild") {
     dependsOn(patchQtAndroidJar)
+    dependsOn(syncQtFullJava)
     // mergeAssets 经由 preBuild 间接依赖本任务；assets srcDir 的内容先镜像后打包。
     dependsOn(syncMusicBridgeAssets)
 }
 
 dependencies {
-    // Qt 的 Java 对端（QtNative/QtLoader/QtView/QtWindow…）必须与 app 在同一个
-    // classloader 里：RhineQtView 直接 extends QtView，QtLoader 又要在同一个进程里
-    // 启动 Qt。这里用 deploy 目录里的 jar，保证 Java 与 .so 来自同一次构建。
+    // Qt 的 Java 对端（QtActivityBase/QtNative/QtLoader/QtWindow…）必须与 app 在
+    // 同一个 classloader 里。这里用 deploy 目录里的 jar，保证 Java 与 .so 来自同一次构建。
     implementation(fileTree(qtAndroidLibsDir) { include("*.jar") })
 }
 

@@ -1,22 +1,42 @@
 #include "NativeApplication.h"
 #include "AppStorage.h"
+#include "MusicData.h"
 #include "MusicDiscover.h"
+#include <QDateTime>
 #include <QDir>
 #include <QJsonDocument>
 #include <QSaveFile>
+#include <QtConcurrentRun>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <mutex>
 
 namespace {
+std::atomic<quint64> sessionSaveGeneration{0};
+std::mutex sessionSaveMutex;
+
+bool writeSessionBytes(const QString &directory, const QByteArray &bytes) {
+    QSaveFile file(directory + "/session.json");
+    if (!QDir().mkpath(directory) || !file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() ||
+        !file.commit()) {
+        qWarning("无法保存上次会话");
+        return false;
+    }
+    return true;
+}
+
 // 会话保留元数据与逻辑索引；播放时重新获取有时效的在线音源。
 QJsonObject directoryState(const MusicDirectory &folder) {
     return {{"item", folder.item},
             {"songs", folder.songs},
             {"sortField", folder.sortField},
+            {"sortDescending", folder.sortDescending},
             {"ids", folder.ids},
             {"albums", folder.albums},
             {"cursor", folder.cursor},
             {"index", folder.index},
+            {"lastSelectedTrack", folder.lastSelectedTrack},
             {"anchor", folder.anchor},
             {"page", folder.page},
             {"parentPhysical", folder.parentPhysical},
@@ -43,8 +63,59 @@ QJsonObject MusicLibrary::sessionState() const {
                                    {"row", rowMemory[lane]}});
     }
     QJsonArray folders;
-    for (auto folder = directory; folder && folders.size() < 64; folder = folder->parent) {
+    for (auto folder = desktopArchiveEnabled() ? nullptr : directory;
+         folder && folders.size() < 64; folder = folder->parent) {
         folders.prepend(directoryState(*folder));
+    }
+    QJsonObject archiveCollections;
+    const auto now = QDateTime::currentMSecsSinceEpoch();
+    if (desktopArchiveEnabled() && m_archiveAccount == accountKey() + ':' + uid &&
+        m_archiveAccountGeneration == m_accountGeneration) {
+        auto order = m_archiveOrder;
+        order.removeAll(m_archiveKey);
+        order.prepend(m_archiveKey);
+        qsizetype byteBudget = 8 * 1024 * 1024;
+        for (const auto &key : order) {
+            const auto entry = m_archiveEntries.constFind(key);
+            if (entry == m_archiveEntries.cend() ||
+                (entry->item["kind"] != "playlist" && entry->item["kind"] != "album") ||
+                !entry->loaded || !entry->folder || entry->fetchedMs == 0 || entry->fetchedMs > now ||
+                entry->folder->ids.size() > ArchiveCollectionCachedIds) {
+                continue;
+            }
+            if (!isOnlineArchivePlaylist(entry->item) && now - entry->fetchedMs >= ArchiveCollectionFreshnessMs) {
+                continue;
+            }
+            const auto &folder = *entry->folder;
+            // 本地专辑从索引直接读取，截断的快照无法走在线分页补齐。
+            if (isLocal() && (folder.songs.size() > ArchiveCollectionCachedSongs ||
+                              folder.songs.size() < folder.ids.size())) {
+                continue;
+            }
+            const auto songs = MusicData::slice(folder.songs, 0, ArchiveCollectionCachedSongs);
+            if (songs.size() < folder.songs.size() && MusicData::cursor(songs, folder.ids) >= folder.ids.size()) {
+                continue;
+            }
+            QJsonObject snapshot{{"fetchedMs", entry->fetchedMs},
+                                 {"trackCount", entry->item["trackCount"]},
+                                 {"songs", songs},
+                                 {"ids", folder.ids}};
+            if (!entry->needsDetails) {
+                snapshot.insert("detail", folder.item);
+            }
+            if (entry->needsRevalidation) {
+                snapshot.insert("needsRevalidation", true);
+            }
+            const qint64 bytes = 4096 + qint64(songs.size()) * 1024 + qint64(folder.ids.size()) * 64;
+            if (bytes > byteBudget) {
+                continue;
+            }
+            byteBudget -= bytes;
+            archiveCollections.insert(key, snapshot);
+            if (archiveCollections.size() == ArchiveCollectionCacheLimit) {
+                break;
+            }
+        }
     }
     QJsonArray indices;
     for (auto index : groupIndices) {
@@ -55,15 +126,16 @@ QJsonObject MusicLibrary::sessionState() const {
             {"uid", uid},
             {"sources", sources},
             {"directories", folders},
-            {"current", current},
+            {"archiveCollections", archiveCollections},
+            {"current", desktopArchiveEnabled() ? QJsonObject{} : current},
             {"selectedPhysical", selectedPhysical},
             {"selectedLane", selectedLane},
             {"keyword", keyword},
             {"searchKind", searchKind},
             {"status", status},
             {"searchLoading", searchLoading},
-            {"directoryLoading", directoryLoading},
-            {"detailLoading", detailLoading},
+            {"directoryLoading", !desktopArchiveEnabled() && directoryLoading},
+            {"detailLoading", !desktopArchiveEnabled() && detailLoading},
             {"privateSelection", privateSelection},
             {"searchCursor", searchCursor},
             {"playlistCursor", playlistCursor},
@@ -73,11 +145,11 @@ QJsonObject MusicLibrary::sessionState() const {
             {"groupName", groupName},
             {"groupIndices", indices},
             {"groupLane", groupLane},
-            {"tracks", tracks},
-            {"trackIDs", trackIDs},
+            {"tracks", desktopArchiveEnabled() ? QJsonArray{} : tracks},
+            {"trackIDs", desktopArchiveEnabled() ? QJsonArray{} : trackIDs},
             {"trackCursor", trackCursor},
             {"albumLoaded", albumLoaded},
-            {"playContext", playContext},
+            {"playContext", desktopArchiveEnabled() ? QJsonArray{} : playContext},
             {"directoryInfo", directoryInfo},
             {"wantsSongDetails", wantsSongDetails},
             {"discover", QJsonObject{{"tab", discover->tab},
@@ -108,6 +180,11 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
     ++m_selectionGeneration;
     ++m_directoryGeneration;
     ++m_wikiGeneration;
+    m_restoredArchiveCollections = saved.value("archiveCollections").toObject(
+        saved.value("archivePlaylists").toObject());
+    if (m_restoredArchiveCollections.size() > ArchiveCollectionCacheLimit) {
+        m_restoredArchiveCollections = {};
+    }
     for (int i = 0; i < 5; ++i) {
         const auto source = sources[i].toObject();
         lists[i] = source["items"].toArray();
@@ -124,13 +201,15 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
         folder->item = value["item"].toObject();
         folder->songs = value["songs"].toArray();
         const auto sortField = value["sortField"].toString("none");
-        if (QStringList{"none", "title", "album", "artist"}.contains(sortField)) {
+        if (MusicData::trackSortFields().contains(sortField)) {
             folder->sortField = sortField;
         }
+        folder->sortDescending = sortField == "reverse" || value["sortDescending"].toBool();
         folder->ids = value["ids"].toArray();
         folder->albums = value["albums"].toArray();
         folder->cursor = std::clamp(value["cursor"].toInt(), 0, int(folder->ids.size()));
         folder->index = std::clamp(value["index"].toInt(), 0, std::max(0, int(folder->songs.size()) - 1));
+        folder->lastSelectedTrack = value["lastSelectedTrack"].toString();
         folder->anchor = std::clamp(value["anchor"].toInt(), 0, 39);
         folder->page = folder->index / 40 * 40;
         folder->parentPhysical = std::clamp(value["parentPhysical"].toInt(), 0, 39);
@@ -199,8 +278,6 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
         if (!collections) {
             collections = std::make_unique<LocalCollections>(provider, QString(), this);
         }
-        // 必须在恢复 likedCursor 之后重建：本地列表从磁盘重建，旧游标不能沿用。
-        reloadSirenCollections();
         if (!sirenSongs.isEmpty()) {
             lists[3] = sirenSongs;
             lists[4] = sirenAlbums;
@@ -209,6 +286,8 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
             hasMore[3] = false;
             hasMore[4] = false;
         }
+        // 本地列表从磁盘重建，旧收藏游标不能沿用；歌单封面依赖已恢复的曲库。
+        reloadSirenCollections();
         for (int lane = 3; lane <= 4; ++lane) {
             sirenOffsets[lane] = int(lists[lane].size());
         }
@@ -278,22 +357,38 @@ bool NativeApplication::restoreSessionState(const QJsonObject &saved) {
 }
 
 void NativeApplication::saveSession() {
-    // RHINE PATCH：内嵌 render-only 模式下 session.json 的唯一写入者
-    // 是 Flutter（lib/data/storage/app_storage.dart 的 sessionPath 就是同一个文件）。Qt 侧
-    // 这时既没有曲库也没有播放器，一旦 aboutToQuit 真的触发就会用空状态覆盖 Flutter 的会话
-    // —— 那是第二个业务权威。离线已经拦过一路，这里必须连 renderOnly 一起拦。
-    if (m_host->offline || m_host->renderOnly) {
+    if (m_host->offline) {
         return;
     }
+    const auto snapshot = sessionState();
     const auto directory = AppStorage::dataDirectory();
-    QSaveFile file(directory + "/session.json");
-    const auto bytes = QJsonDocument(sessionState()).toJson(QJsonDocument::Compact);
+    const auto generation = sessionSaveGeneration.fetch_add(1, std::memory_order_relaxed) + 1;
+    (void)QtConcurrent::run([snapshot, directory, generation] {
+        const auto bytes = QJsonDocument(snapshot).toJson(QJsonDocument::Compact);
+        if (bytes.size() > 64 * 1024 * 1024) {
+            qWarning("会话过大，已保留原有存档");
+            return;
+        }
+        std::lock_guard lock(sessionSaveMutex);
+        if (sessionSaveGeneration.load(std::memory_order_relaxed) != generation) {
+            return;
+        }
+        writeSessionBytes(directory, bytes);
+    });
+}
+
+void NativeApplication::saveSessionSync() {
+    if (m_host->offline) {
+        return;
+    }
+    const auto snapshot = sessionState();
+    sessionSaveGeneration.fetch_add(1, std::memory_order_relaxed);
+    const auto bytes = QJsonDocument(snapshot).toJson(QJsonDocument::Compact);
+    const auto directory = AppStorage::dataDirectory();
     if (bytes.size() > 64 * 1024 * 1024) {
         qWarning("会话过大，已保留原有存档");
         return;
     }
-    if (!QDir().mkpath(directory) || !file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() ||
-        !file.commit()) {
-        qWarning("无法保存上次会话");
-    }
+    std::lock_guard lock(sessionSaveMutex);
+    writeSessionBytes(directory, bytes);
 }

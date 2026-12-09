@@ -6,8 +6,6 @@
 - 模型、标志与档案：原样复用本项目及其来源记录，未添加新美术。正式分发原生应用前，仍需按仓库原有署名与许可记录确认分发范围。
 
 - @kitlangton/rolling-number 0.4.1，MIT：`Qt/src/UiMotion.cpp` 保留其运动曲线算法。以下保留两个 MIT 组件的完整许可；构建包随附本文件。
-- Microsoft Clarity 3.10.0（Android SDK），MIT：仅 Android 包引入的会话分析，完整许可见下文「Microsoft Clarity（Android SDK）」。
-- Bugly SDK 4.1.9.7（`com.tencent.bugly:crashreport`），The Bugly Software License, Version 1.0：仅 Android 包引入的崩溃与 ANR 上报，只在中国大陆用户同意数据传输许可后初始化；来源与许可见下文「Bugly（Android SDK）」。
 
 ## MIT notices
 
@@ -202,10 +200,6 @@ SOFTWARE.
 ## Qt
 
 Qt 6 Core / Gui / Qml / Quick / Network / Multimedia 通过官方 Qt 安装包动态链接。来源：https://code.qt.io/ 。许可及再分发义务：https://www.qt.io/licensing/open-source-lgpl-obligations 。部署包随附所使用 Qt 安装目录中的许可证。Qt 的独立许可不改变本项目与其他组件的许可。
-
-Android 包把同一批 Qt 共享库随 APK 的 `lib/arm64-v8a/` 分发（LGPL v3 要求的可替换形式：用户可自行替换
-这些 `.so` 后重签安装），多媒体后端使用系统 `MediaPlayer` 而非 FFmpeg；APK 内的 Qt 许可证文本由打包脚本
-从 `licenses/Qt` 复制。
 
 原场景和素材的来源路径与输入哈希保留在 licenses/source-manifest.json；YesPlayMusic 与二维码实现的固定版本及来源分别见 MusicBridge/upstream/source.json 和 vendor/qrcodegen/source.json。
 

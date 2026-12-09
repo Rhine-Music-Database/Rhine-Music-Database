@@ -7,12 +7,23 @@
 #include <QUrl>
 #include <QJsonDocument>
 #include <QPointer>
+#include <QRandomGenerator>
+#include <QTimer>
+#include <QDateTime>
 #include <QUuid>
 #include <QRegularExpression>
 #include <algorithm>
 #include <cmath>
 
 namespace {
+// 重连上限与退避/风控预算：跨平台（之前整块被 #ifdef Q_OS_WIN 包着，
+// 非 Windows 平台既没有上限也没有重连，一次网络抖动就永久停播）。
+constexpr int MaxPlaybackRecoveryAttempts = 6;
+constexpr int MaxRecoveryDelayMs = 4000;
+// 风控预算：60 秒窗口内最多 8 次重连（连续失败一整张歌单也只会花掉这个上限）。
+constexpr qint64 RecoveryWindowMs = 60000;
+constexpr int MaxRecoveryPerWindow = 8;
+
 /** 试听信息判断 */
 bool isTrialPlayback(const QJsonObject &audio) {
     const auto freeTrial = audio["freeTrialInfo"];
@@ -187,7 +198,11 @@ MusicPlayer::MusicPlayer(Host *host, MusicApi *api, QObject *parent)
             setLoading(false);
             failed = true;
             state["playing"] = false;
+#ifdef Q_OS_WIN
+            status = m_host->playbackConnection()->error();
+#else
             status = QStringLiteral("后台播放服务已断开，请重新打开应用");
+#endif
             emit changed();
         });
         applyPlaybackSnapshot();
@@ -270,10 +285,16 @@ bool MusicPlayer::enqueue(const QJsonObject &track, bool next) {
 
 /** 停止旧音源并推进代数，先完成元数据再交付播放；迟到的地址不能恢复旧曲目。 */
 void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std::optional<int> queueIndex,
-                       bool preview, std::optional<QJsonObject> resume) {
+                       bool preview, std::optional<QJsonObject> resume,
+                       std::optional<CollectionSource> collection) {
     QJsonObject arguments{{"track", track}, {"preview", preview}};
     if (source) {
         arguments["source"] = *source;
+        if (collection) {
+            arguments["collection"] = QJsonObject{{"key", collection->key},
+                                                    {"ids", collection->ids},
+                                                    {"restart", collection->restart}};
+        }
     }
     if (queueIndex) {
         arguments["index"] = *queueIndex;
@@ -302,11 +323,10 @@ void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std:
     if (source) {
         queue.replace(*source);
     }
-    queue.selectTrack(track);
     if (queueIndex) {
         queue.select(*queueIndex);
     }
-    if (source && mode == "shuffle") {
+    if (source && !collection && mode == "shuffle") {
         queue.shuffle();
     }
     const auto generation = ++m_generation;
@@ -323,6 +343,7 @@ void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std:
     setLoading(true);
     failed = false;
     trial = false;
+    cachedPlayback = false;
     status = QStringLiteral("正在准备：") + track["title"].toString();
     emit changed();
     prepare(track, generation);
@@ -410,18 +431,97 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
         return;
     }
     if (alreadyPlaying) {
+        cachedPlayback = adoptedAudio[QStringLiteral("__cached")].toBool();
         m_host->mediaMetadata(track["title"].toString(), track["artist"].toString(),
                               track["album"].toString(), track["cover"].toString());
         finishOnlinePlayback(track, adoptedAudio);
         return;
     }
+    auto provider = track["provider"].toString();
+    if (provider.isEmpty()) {
+        provider = m_api->provider;
+    }
+    const auto trackId = track["id"].toString();
+    const auto requestedQuality = effectivePlaybackQuality();
+    const auto cacheStore = m_host->audioCacheStore();
+    const auto loadFromLocalCache = [this, track, cacheStore](const AudioCacheEntry &entry) {
+        if (!cacheStore) {
+            return false;
+        }
+        auto pin = cacheStore->pin(entry.cacheKey, entry.blobPath);
+        const auto fileUrl = QUrl::fromLocalFile(entry.blobPath).toString();
+        m_host->mediaMetadata(track["title"].toString(), track["artist"].toString(),
+                              track["album"].toString(), track["cover"].toString());
+        AudioPlayer::CacheOptions options;
+        options.allowCache = false;
+        options.meta = entry.meta;
+        options.pin = std::move(pin);
+        if (!m_host->mediaLoadWithCache(fileUrl, false, m_resumePosition.value_or(0),
+                                        m_resumePosition && m_resumePaused, std::move(options))) {
+            return false;
+        }
+        cachedPlayback = true;
+        const QJsonObject syntheticAudio{
+            {"url", fileUrl},
+            {"tier", entry.meta.quality},
+            {"level", entry.meta.quality},
+            {"providerTier", entry.meta.quality},
+            {"format", entry.meta.format},
+            {"br", double(entry.meta.bitrate)},
+            {"bitrate", double(entry.meta.bitrate)},
+            {"size", double(entry.sizeBytes)},
+        };
+        finishOnlinePlayback(track, syntheticAudio);
+        return true;
+    };
+    const auto buildCacheMeta = [provider, trackId, track, alt = alternative](
+                                    const QJsonObject &audio, const QString &resolvedQuality) {
+        AudioCacheMeta meta;
+        meta.provider = provider;
+        meta.trackId = trackId;
+        meta.title = track["title"].toString();
+        meta.artist = track["artist"].toString();
+        meta.album = track["album"].toString();
+        meta.cover = track["cover"].toString();
+        meta.durationMs = track["duration"].toInteger();
+        meta.quality = resolvedQuality;
+        meta.format = audio["format"].toString(audio["type"].toString());
+        meta.bitrate = audio["bitrate"].toInteger(audio["br"].toInteger());
+        meta.alternative = alt;
+        return meta;
+    };
+    // 偏好为明确音质且本地已有完整缓存时，零网络请求直接本地秒开（支持离线播放）。
+    if (!previewRequested && cacheStore && cacheStore->isEnabled() &&
+        requestedQuality != QLatin1String("auto")) {
+        if (const auto hit = cacheStore->lookup(provider, trackId, requestedQuality, alternative)) {
+            if (loadFromLocalCache(*hit)) {
+                return;
+            }
+        }
+    }
     m_api->call(
-        previewRequested ? "preview" : "playback", {track, effectivePlaybackQuality(), alternative},
-        [this, track](MusicReply result) {
+        previewRequested ? "preview" : "playback", {track, requestedQuality, alternative},
+        [this, track, provider, trackId, requestedQuality, cacheStore, loadFromLocalCache,
+         buildCacheMeta](MusicReply result) {
             if (!result.ok()) {
+                // 上游取址失败或离线时，自动回退播放本地已缓存的最高音质版本。
+                if (!previewRequested && cacheStore && cacheStore->isEnabled()) {
+                    if (const auto offlineHit = cacheStore->lookupBest(provider, trackId, alternative)) {
+                        if (loadFromLocalCache(*offlineHit)) {
+                            return;
+                        }
+                    }
+                }
                 auto failure = makePlaybackFailure(RhineSentry::PlaybackFailureStage::ProviderRequest,
                                                    providerFailureCode(result.failure));
                 failure.recoverable = result.failure.value(QStringLiteral("retryable")).toBool();
+                if (shouldRecoverProviderFailure(failure.recoverable,
+                                                 result.failure["authExpired"].toBool(),
+                                                 m_host->offline, current, m_recoveryAttempts) &&
+                    tryRecoverPlayback(m_resumePosition.value_or(0), !m_resumePaused,
+                                       result.failure.value(QStringLiteral("retryAfterMs")).toInt())) {
+                    return;
+                }
                 failure.details = result.failure;
                 fail(result.error, failure);
                 return;
@@ -429,15 +529,39 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
             const auto audio = result.value.toObject();
             const auto url = audio["url"].toString();
             if (url.isEmpty()) {
+                if (!previewRequested && cacheStore && cacheStore->isEnabled()) {
+                    if (const auto fallbackHit = cacheStore->lookupBest(provider, trackId, alternative)) {
+                        if (loadFromLocalCache(*fallbackHit)) {
+                            return;
+                        }
+                    }
+                }
                 fail(QStringLiteral("此歌曲暂无可用音源，请检查登录和歌曲权限"),
                      makePlaybackFailure(RhineSentry::PlaybackFailureStage::MissingSource,
                                          QStringLiteral("provider_source_missing")));
                 return;
             }
+            const bool isTrial = previewRequested || isTrialPlayback(audio);
+            const auto resolvedQuality = sourceQuality(m_api->provider, audio, isTrial);
+            const auto cacheQuality = resolvedQuality.isEmpty() ? requestedQuality : resolvedQuality;
+            if (!isTrial && cacheStore && cacheStore->isEnabled() && !cacheQuality.isEmpty()) {
+                // 偏好为自动或平台实际降级时，按实际音质二次命中本地缓存，避免重复下载。
+                if (const auto exactHit = cacheStore->lookup(provider, trackId, cacheQuality, alternative)) {
+                    if (loadFromLocalCache(*exactHit)) {
+                        return;
+                    }
+                }
+            }
+            cachedPlayback = false;
             m_host->mediaMetadata(track["title"].toString(), track["artist"].toString(),
                                   track["album"].toString(), track["cover"].toString());
-            if (!m_host->mediaLoad(url, alternative, m_resumePosition.value_or(0),
-                                   m_resumePosition && m_resumePaused)) {
+            AudioPlayer::CacheOptions options;
+            options.allowCache = !isTrial && cacheStore && cacheStore->isEnabled() && !cacheQuality.isEmpty();
+            if (options.allowCache) {
+                options.meta = buildCacheMeta(audio, cacheQuality);
+            }
+            if (!m_host->mediaLoadWithCache(url, alternative, m_resumePosition.value_or(0),
+                                            m_resumePosition && m_resumePaused, std::move(options))) {
                 fail(QStringLiteral("音频地址不可用"),
                      makePlaybackFailure(RhineSentry::PlaybackFailureStage::MediaLoad,
                                          QStringLiteral("online_media_load_failed")));
@@ -511,7 +635,7 @@ void MusicPlayer::fail(QString error, RhineSentry::PlaybackFailure failure) {
 #else
     Q_UNUSED(failure)
 #endif
-    if (!m_restoringSession) {
+    if (!m_restoringSession && m_recoveryAttempts == 0) {
         m_resumePosition.reset();
     }
     failed = true;
@@ -521,20 +645,244 @@ void MusicPlayer::fail(QString error, RhineSentry::PlaybackFailure failure) {
     emit changed();
 }
 
-/** 重新获取当前歌曲的地址并恢复位置 */
-void MusicPlayer::recoverPlayback() {
+bool MusicPlayer::shouldRecoverProviderFailure(bool recoverable, bool authExpired, bool offline,
+                                               const QJsonObject &track, int attempts) {
+    return recoverable && !authExpired && !offline && track["provider"].toString() != "local" &&
+           attempts < MaxPlaybackRecoveryAttempts;
+}
+
+int MusicPlayer::recoveryDelayMs(int attempts, int retryAfterMs) {
+    const int shift = std::clamp(attempts, 0, 4);
+    const int backoff = std::min(MaxRecoveryDelayMs, 250 << shift);
+    // 服务端明确说了 retryAfterMs 就听它的（上限 60s），否则用我们自己的退避。
+    const int floorMs = std::max(backoff, std::clamp(retryAfterMs, 0, 60000));
+    // 只向上抖动，避免早于服务端要求。
+    const int jitter = QRandomGenerator::global()->bounded(floorMs / 5 + 1);
+    return floorMs + jitter;
+}
+
+bool MusicPlayer::recoveryBudgetAllows(const QVector<qint64> &stamps, qint64 now) {
+    int recent = 0;
+    for (const qint64 stamp : stamps) {
+        if (now - stamp <= RecoveryWindowMs) {
+            ++recent;
+        }
+    }
+    return recent < MaxRecoveryPerWindow;
+}
+
+bool MusicPlayer::tryRecoverPlayback(double position, bool requested, int retryAfterMs) {
+    if (!requested ||
+        !shouldRecoverProviderFailure(true, false, m_host->offline, current, m_recoveryAttempts)) {
+        return false;
+    }
+    // 风控预算：60 秒内最多 8 次。整张歌单都 502 时，超出预算就停下来等用户手动重试，
+    // 而不是继续对服务端刷请求（那正是容易被风控的行为）。
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    m_recoveryStamps.removeIf([now](qint64 stamp) { return now - stamp > RecoveryWindowMs; });
+    if (!recoveryBudgetAllows(m_recoveryStamps, now)) {
+        return false;
+    }
+    const int delay = recoveryDelayMs(m_recoveryAttempts, retryAfterMs);
     ++m_recoveryAttempts;
     const auto generation = ++m_generation;
-    m_resumePosition = state["position"].toDouble();
-    m_resumePaused = !state["requested"].toBool();
+    m_resumePosition = position;
+    m_resumePaused = false;
     setLoading(true);
     failed = false;
     actualQuality.clear();
-    status = QStringLiteral("正在恢复播放（%1/2）…").arg(m_recoveryAttempts);
+    status = QStringLiteral("正在恢复播放（%1/%2）…")
+                 .arg(m_recoveryAttempts)
+                 .arg(MaxPlaybackRecoveryAttempts);
+#ifdef Q_OS_IOS
+    m_playbackBackgroundTask = beginIOSPlaybackBackgroundTask();
+#endif
     m_host->mediaControl("stop");
     emit changed();
-    prepare(current, generation, true);
+    // 换歌和停止会作废代数；暂停或跳转更新当前的恢复意图。
+    QTimer::singleShot(delay, Qt::PreciseTimer, this, [this, generation, canRetry = valid(generation)] {
+        if (canRetry()) {
+            m_recoveryStamps.append(QDateTime::currentMSecsSinceEpoch());
+            prepare(current, generation, true);
+        }
+    });
+    return true;
 }
+
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+/** 当前曲目稳定起播后立即按队列顺序准备下一首，接管前保留当前曲目。 */
+void MusicPlayer::prepareAppleTransition() {
+    if (m_appleTransitionEpoch != m_host->epoch) {
+        invalidateAppleTransition();
+        m_appleTransitionEpoch = m_host->epoch;
+    }
+    if (!m_appleTransitionsEnabled || m_appleTransitionAttempted || loading || failed || current.isEmpty() ||
+        !state["playing"].toBool() || state["buffering"].toBool()) {
+        return;
+    }
+    if (previewRequested || trial || pauseAfterCurrentTrack) {
+        m_host->setAppleTransitionPreparation(AppleTransitionPreparation::Natural);
+        return;
+    }
+    const auto durationMs = state["duration"].toInteger();
+    if (durationMs <= 0) {
+        return;
+    }
+    if (mode == "one" || durationMs < 8000) {
+        m_host->setAppleTransitionPreparation(AppleTransitionPreparation::Natural);
+        return;
+    }
+    const bool local = m_api->provider == "local";
+    // 本曲边下边播尚未完成且剩余时长充足时，暂缓启动过渡下载，避免与当前流抢占带宽。
+    if (!local && m_host->isStreamingAudioCacheActive() &&
+        durationMs - state["position"].toInteger() > 25000) {
+        return;
+    }
+    m_appleTransitionAttempted = true;
+    if (m_appleNextIndex < 0) {
+        m_appleNextIndex = queue.nextIndex(mode);
+    }
+    const auto next = queue.at(m_appleNextIndex);
+    if (next.isEmpty() || next["provider"].toString(m_api->provider) != m_api->provider ||
+        PlaybackQueue::identity(next) == PlaybackQueue::identity(current)) {
+        m_host->setAppleTransitionPreparation(AppleTransitionPreparation::Natural);
+        return;
+    }
+    m_appleOutgoingKey = PlaybackQueue::identity(current);
+    m_appleIncomingKey = PlaybackQueue::identity(next);
+    if (local) {
+        const QUrl url(next["url"].toString());
+        if (url.isLocalFile() && QFileInfo(url.toLocalFile()).isReadable()) {
+            m_host->prepareAppleTransition(url, false);
+        } else {
+            m_host->setAppleTransitionPreparation(AppleTransitionPreparation::SourceUnavailable);
+        }
+        return;
+    }
+
+    auto nextProvider = next["provider"].toString();
+    if (nextProvider.isEmpty()) {
+        nextProvider = m_api->provider;
+    }
+    const auto nextId = next["id"].toString();
+    const auto requestedQuality = effectivePlaybackQuality();
+    const auto cacheStore = m_host->audioCacheStore();
+    if (cacheStore && cacheStore->isEnabled() && requestedQuality != QLatin1String("auto")) {
+        if (const auto hit = cacheStore->lookup(nextProvider, nextId, requestedQuality, alternative)) {
+            const auto fileUrl = QUrl::fromLocalFile(hit->blobPath);
+            AudioPlayer::CacheOptions nextCacheOptions;
+            nextCacheOptions.allowCache = false;
+            nextCacheOptions.meta = hit->meta;
+            nextCacheOptions.pin = cacheStore->pin(hit->cacheKey, hit->blobPath);
+            if (m_host->prepareAppleTransition(fileUrl, false, std::move(nextCacheOptions))) {
+                m_appleNextAudio = {
+                    {"url", fileUrl.toString()},      {"tier", hit->meta.quality},
+                    {"level", hit->meta.quality},     {"providerTier", hit->meta.quality},
+                    {"format", hit->meta.format},     {"br", double(hit->meta.bitrate)},
+                    {"size", double(hit->sizeBytes)}, {"__cached", true},
+                };
+            }
+            return;
+        }
+    }
+
+    const auto stillPlaying = valid(m_generation);
+    const auto revision = m_appleTransitionRevision;
+    const auto epoch = m_host->epoch;
+    m_host->setAppleTransitionPreparation(AppleTransitionPreparation::ResolvingSource);
+    m_api->call(
+        "playback", {next, requestedQuality, alternative},
+        [this, next, nextProvider, nextId, requestedQuality, cacheStore](MusicReply result) {
+            const auto audio = result.value.toObject();
+            const QUrl url(audio["url"].toString());
+            if (!result.ok() || url.isEmpty()) {
+                m_host->setAppleTransitionPreparation(AppleTransitionPreparation::SourceUnavailable);
+                return;
+            }
+            if (isTrialPlayback(audio)) {
+                // 下一首若返回试听片段，交给曲尾的自然推进流程。
+                m_host->setAppleTransitionPreparation(AppleTransitionPreparation::Natural);
+                return;
+            }
+            const auto resolvedQuality = sourceQuality(m_api->provider, audio, false);
+            const auto cacheQuality = resolvedQuality.isEmpty() ? requestedQuality : resolvedQuality;
+            if (cacheStore && cacheStore->isEnabled() && !cacheQuality.isEmpty()) {
+                if (const auto exactHit =
+                        cacheStore->lookup(nextProvider, nextId, cacheQuality, alternative)) {
+                    const auto fileUrl = QUrl::fromLocalFile(exactHit->blobPath);
+                    AudioPlayer::CacheOptions nextCacheOptions;
+                    nextCacheOptions.allowCache = false;
+                    nextCacheOptions.meta = exactHit->meta;
+                    nextCacheOptions.pin = cacheStore->pin(exactHit->cacheKey, exactHit->blobPath);
+                    if (m_host->prepareAppleTransition(fileUrl, false, std::move(nextCacheOptions))) {
+                        m_appleNextAudio = {
+                            {"url", fileUrl.toString()},           {"tier", exactHit->meta.quality},
+                            {"level", exactHit->meta.quality},     {"providerTier", exactHit->meta.quality},
+                            {"format", exactHit->meta.format},     {"br", double(exactHit->meta.bitrate)},
+                            {"size", double(exactHit->sizeBytes)}, {"__cached", true},
+                        };
+                    }
+                    return;
+                }
+            }
+            AudioPlayer::CacheOptions nextCacheOptions;
+            nextCacheOptions.allowCache = cacheStore && cacheStore->isEnabled() && !cacheQuality.isEmpty();
+            if (nextCacheOptions.allowCache) {
+                nextCacheOptions.meta.provider = nextProvider;
+                nextCacheOptions.meta.trackId = nextId;
+                nextCacheOptions.meta.title = next["title"].toString();
+                nextCacheOptions.meta.artist = next["artist"].toString();
+                nextCacheOptions.meta.album = next["album"].toString();
+                nextCacheOptions.meta.cover = next["cover"].toString();
+                nextCacheOptions.meta.durationMs = next["duration"].toInteger();
+                nextCacheOptions.meta.quality = cacheQuality;
+                nextCacheOptions.meta.format = audio["format"].toString(audio["type"].toString());
+                nextCacheOptions.meta.bitrate = audio["bitrate"].toInteger(audio["br"].toInteger());
+                nextCacheOptions.meta.alternative = alternative;
+            }
+            if (m_host->prepareAppleTransition(url, alternative, std::move(nextCacheOptions))) {
+                m_appleNextAudio = audio;
+            }
+        },
+        [this, stillPlaying, revision, epoch] {
+            return stillPlaying() && revision == m_appleTransitionRevision && epoch == m_host->epoch;
+        });
+}
+
+void MusicPlayer::invalidateAppleTransition(bool keepSelection) {
+    ++m_appleTransitionRevision;
+    if (!keepSelection) {
+        m_appleNextIndex = -1;
+    }
+    m_appleNextAudio = {};
+    m_appleOutgoingKey.clear();
+    m_appleIncomingKey.clear();
+    m_appleTransitionAttempted = false;
+    m_host->cancelAppleTransition();
+}
+
+/** 已预卷曲目接管时提交选曲、歌词和平台音质，避免重复请求或从零重新打开。 */
+void MusicPlayer::commitAppleTransition() {
+    const auto selected = m_appleNextIndex;
+    const auto next = queue.at(selected);
+    if (next.isEmpty()) {
+        return;
+    }
+    const auto generation = ++m_generation;
+    m_resumePosition.reset();
+    m_restoringSession = false;
+    m_recoveryAttempts = 0;
+    previewRequested = false;
+    trial = false;
+    coverImage.clear();
+    current = next;
+    const auto audio = m_appleNextAudio;
+    state = QJsonObject::fromVariantMap(m_host->mediaState());
+    queue.select(selected);
+    prepare(next, generation, false, true, audio);
+    lyrics.sync(state["position"].toDouble());
+}
+#endif
 
 void MusicPlayer::tick(double time, bool force) {
     if (m_host->playbackConnection()) {
@@ -568,6 +916,14 @@ void MusicPlayer::tick(double time, bool force) {
     if (!current.isEmpty() && !loading && state.contains("ended") &&
         state["ended"].toInteger() != m_endSerial) {
         m_endSerial = state["ended"].toInteger();
+        if (pauseAfterCurrentTrack) {
+            pauseAfterCurrentTrack = false;
+            ++sleepStopSerial;
+            qInfo().noquote() << "曲目结束，按定时停止播放";
+            setPaused(true);
+            emit changed();
+            return;
+        }
         qInfo().noquote() << "曲目结束，推进下一首";
         if (onEnd) {
             onEnd();
@@ -579,23 +935,21 @@ void MusicPlayer::tick(double time, bool force) {
     const auto playbackError = state["error"].toString();
     if (!loading && !current.isEmpty() && !playbackError.isEmpty() &&
         (!failed || !actualQuality.isEmpty() || status != playbackError)) {
-        constexpr int maxRecoveryAttempts = 2;
-        if (!failed && state["recoverable"].toBool() && m_recoveryAttempts < maxRecoveryAttempts &&
-            current["provider"] != "local") {
-            recoverPlayback();
+        if (!failed && state["recoverable"].toBool() &&
+            tryRecoverPlayback(state["position"].toDouble(), state["requested"].toBool(),
+                               state["retryAfterMs"].toInt())) {
             return;
         }
         const auto backendFailureCategory = state.value(QStringLiteral("backendFailureCategory")).toInt();
-        auto failure = makePlaybackFailure(
-            RhineSentry::playbackFailureStageForBackendCategory(backendFailureCategory),
-            RhineSentry::playbackFailureCodeForBackendCategory(backendFailureCategory));
+        auto failure =
+            makePlaybackFailure(RhineSentry::playbackFailureStageForBackendCategory(backendFailureCategory),
+                                RhineSentry::playbackFailureCodeForBackendCategory(backendFailureCategory));
         failure.recoverable = state.value(QStringLiteral("recoverable")).toBool();
         failure.details = QJsonObject{
             {QStringLiteral("recoverable"), state.value(QStringLiteral("recoverable")).toBool()},
             {QStringLiteral("errorCode"), state.value(QStringLiteral("errorCode")).toInt()},
             {QStringLiteral("backendFailureCategory"), backendFailureCategory},
-            {QStringLiteral("reportedHttpStatus"),
-             state.value(QStringLiteral("reportedHttpStatus")).toInt()},
+            {QStringLiteral("reportedHttpStatus"), state.value(QStringLiteral("reportedHttpStatus")).toInt()},
             {QStringLiteral("mediaStatus"), state.value(QStringLiteral("mediaStatus")).toInt()},
             {QStringLiteral("sourceKind"),
              RhineSentry::playbackSourceKindName(state.value(QStringLiteral("sourceKind")).toInt())},
@@ -611,7 +965,10 @@ void MusicPlayer::toggle() {
         return;
     }
     if (failed && !current.isEmpty()) {
-        const auto resume = m_resumePosition ? std::optional<QJsonObject>(sessionState()) : std::nullopt;
+        std::optional<QJsonObject> resume;
+        if (m_resumePosition) {
+            resume = QJsonObject{{"position", *m_resumePosition}, {"requested", true}};
+        }
         play(current, std::nullopt, queue.index(), previewRequested, resume);
         return;
     }
@@ -631,9 +988,12 @@ void MusicPlayer::setPaused(bool paused) {
 #if RHINE_SENTRY
     if (!current.isEmpty()) {
         RhineSentry::playbackAction(paused ? RhineSentry::PlaybackAction::Pause
-                                         : RhineSentry::PlaybackAction::Resume);
+                                           : RhineSentry::PlaybackAction::Resume);
     }
 #endif
+    if (paused && loading && !m_resumePosition) {
+        m_resumePosition = 0.;
+    }
     if (m_resumePosition) {
         m_resumePaused = paused;
     }
@@ -675,7 +1035,12 @@ void MusicPlayer::next(int direction, bool ended) {
     if (queue.isEmpty()) {
         return;
     }
-    const auto selected = queue.navigate(direction, mode);
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    invalidateAppleTransition();
+#endif
+    // 手动下一首沿队列前进，单曲循环只在当前曲目自然结束时重复。
+    const auto navigationMode = !ended && direction == 1 && mode == "one" ? QStringLiteral("all") : mode;
+    const auto selected = queue.navigate(direction, navigationMode);
     if (selected < 0) {
         status = QStringLiteral("队列已播放完");
         emit changed();
@@ -715,6 +1080,8 @@ void MusicPlayer::stop() {
     lyrics.clear();
     setLoading(false);
     failed = false;
+    trial = false;
+    cachedPlayback = false;
     status.clear();
     actualQuality.clear();
     coverImage.clear();
@@ -780,6 +1147,25 @@ void MusicPlayer::setAlternative(bool enabled) {
     emit changed();
 }
 
+void MusicPlayer::setPauseAfterCurrentTrack(bool enabled) {
+    if (remoteCommand("pauseAfterTrack", {{"enabled", enabled}})) {
+        return;
+    }
+    if (pauseAfterCurrentTrack == enabled) {
+        return;
+    }
+    pauseAfterCurrentTrack = enabled;
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    if (enabled) {
+        invalidateAppleTransition();
+        m_host->setAppleTransitionPreparation(AppleTransitionPreparation::Natural);
+    } else {
+        m_appleTransitionAttempted = false;
+    }
+#endif
+    emit changed();
+}
+
 void MusicPlayer::clearHistory() {
     if (remoteCommand("clearHistory")) {
         return;
@@ -807,15 +1193,19 @@ void MusicPlayer::registerStorageOperations(StorageCoordinator &storage) {
             done({StorageCoordinator::result("cache.sqlite", "unavailable")});
         }
     });
-    storage.addCacheOperation([this](StorageCoordinator::Completion done) {
-        done({m_host->clearNetworkImages()});
+    storage.addStatsOperation([this](StorageCoordinator::Completion done) {
+        if (auto store = m_host->audioCacheStore()) {
+            done({store->stats().toJson()});
+        } else {
+            done({StorageCoordinator::result("audio.cache", "unavailable")});
+        }
     });
-    storage.addCacheOperation([this](StorageCoordinator::Completion done) {
-        m_host->clearMetadata(std::move(done));
-    });
-    storage.addCacheOperation([this](StorageCoordinator::Completion done) {
-        lyrics.clearCache(std::move(done));
-    });
+    storage.addCacheOperation(
+        [this](StorageCoordinator::Completion done) { done({m_host->clearNetworkImages()}); });
+    storage.addCacheOperation(
+        [this](StorageCoordinator::Completion done) { m_host->clearMetadata(std::move(done)); });
+    storage.addCacheOperation(
+        [this](StorageCoordinator::Completion done) { lyrics.clearCache(std::move(done)); });
 }
 
 bool MusicPlayer::isPreparingPlayback() const {
@@ -825,6 +1215,7 @@ bool MusicPlayer::isPreparingPlayback() const {
 QJsonObject MusicPlayer::playbackSnapshot() const {
     return {{"current", current},
             {"queue", queue.toJson()},
+            {"collectionKey", queue.collectionKey()},
             {"history", history},
             {"index", queue.index()},
             {"mode", mode},
@@ -833,11 +1224,14 @@ QJsonObject MusicPlayer::playbackSnapshot() const {
             {"preparingPlayback", isPreparingPlayback()},
             {"failed", failed},
             {"trial", trial},
+            {"cachedPlayback", cachedPlayback},
             {"preview", previewRequested},
             {"status", status},
             {"quality", quality},
             {"actualQuality", actualQuality},
             {"alternative", alternative},
+            {"pauseAfterCurrentTrack", pauseAfterCurrentTrack},
+            {"sleepStopSerial", sleepStopSerial},
             {"lyrics", lyrics.playbackSnapshot()}};
 }
 
@@ -847,20 +1241,29 @@ void MusicPlayer::applyPlaybackSnapshot() {
     if (!connection) {
         return;
     }
+#ifdef Q_OS_WIN
+    if (!connection->isConnected()) {
+        return;
+    }
+#endif
     const auto snapshot = connection->snapshot();
     current = snapshot["current"].toObject();
-    queue.syncSnapshot(snapshot["queue"].toArray(), snapshot["index"].toInt(-1));
+    queue.syncSnapshot(snapshot["queue"].toArray(), snapshot["index"].toInt(-1),
+                       snapshot["collectionKey"].toString());
     history = snapshot["history"].toArray();
     mode = snapshot["mode"].toString("all");
     state = snapshot["state"].toObject();
     setLoading(snapshot["loading"].toBool());
     failed = snapshot["failed"].toBool();
     trial = snapshot["trial"].toBool();
+    cachedPlayback = snapshot["cachedPlayback"].toBool();
     previewRequested = snapshot["preview"].toBool();
     status = snapshot["status"].toString();
     quality = snapshot["quality"].toString();
     actualQuality = snapshot["actualQuality"].toString();
     alternative = snapshot["alternative"].toBool();
+    pauseAfterCurrentTrack = snapshot["pauseAfterCurrentTrack"].toBool();
+    sleepStopSerial = snapshot["sleepStopSerial"].toInteger();
     lyrics.applyPlaybackSnapshot(snapshot["lyrics"].toObject());
     const auto cover = current["cover"].toString();
     if (m_remoteCover != cover) {
@@ -876,8 +1279,14 @@ void MusicPlayer::applyPlaybackSnapshot() {
         }
     }
     const auto serial = snapshot["selectionSerial"].toInt();
+#ifdef Q_OS_WIN
+    const auto servicePid = snapshot["servicePid"].toInteger();
+    const bool selected = m_servicePid != 0 && m_servicePid == servicePid && serial != m_selectionSerial;
+    m_servicePid = servicePid;
+#else
     const bool selected = m_receivedSnapshot && serial != m_selectionSerial;
     m_receivedSnapshot = true;
+#endif
     m_selectionSerial = serial;
     emit changed();
     if (selected) {
@@ -887,19 +1296,16 @@ void MusicPlayer::applyPlaybackSnapshot() {
 
 /** 会话存档属于播放核心；后台服务不链接 MusicSession.cpp，入口必须留在本文件。 */
 QJsonObject MusicPlayer::sessionState() const {
-    const auto live = m_host->mediaState();
-    const auto position =
-        m_resumePosition.value_or(live.value("position", state["position"].toVariant()).toDouble());
-    const bool requested = m_resumePosition
-                               ? !m_resumePaused
-                               : loading || live.value("requested", state["playing"].toVariant()).toBool();
-    return {{"current", current},   {"queue", queue.toJson()}, {"index", queue.index()},     {"mode", mode},
-            {"position", position}, {"requested", requested},  {"preview", previewRequested}};
+    return {{"current", current},
+            {"queue", queue.toJson()},
+            {"index", queue.index()},
+            {"mode", mode},
+            {"preview", previewRequested},
+            {"collectionKey", queue.collectionKey()}};
 }
 
 void MusicPlayer::restoreSessionState(const QJsonObject &saved) {
-    const auto position = saved["position"].toDouble(-1);
-    if (!std::isfinite(position) || position < 0 || position > 1e12) {
+    if (saved.isEmpty()) {
         return;
     }
     const auto savedMode = saved["mode"].toString();
@@ -907,8 +1313,9 @@ void MusicPlayer::restoreSessionState(const QJsonObject &saved) {
     queue.setShuffle(mode == "shuffle", false);
     const auto track = saved["current"].toObject();
     const auto savedQueue = saved["queue"].toArray();
+    const auto collectionKey = saved["collectionKey"].toString();
     if (track.isEmpty()) {
-        queue.restore(savedQueue, saved["index"].toInt(-1), !m_host->playbackConnection());
+        queue.restore(savedQueue, saved["index"].toInt(-1), !m_host->playbackConnection(), collectionKey);
         emit changed();
         return;
     }
@@ -916,6 +1323,8 @@ void MusicPlayer::restoreSessionState(const QJsonObject &saved) {
         return;
     }
     // 先恢复队列再按身份选曲，损坏的旧索引不能使下一首跳到无关位置。
-    queue.restore(savedQueue, saved["index"].toInt(-1), !m_host->playbackConnection());
-    play(track, std::nullopt, std::nullopt, saved["preview"].toBool(), saved);
+    queue.restore(savedQueue, saved["index"].toInt(-1), !m_host->playbackConnection(), collectionKey);
+    // 会话不再恢复播放进度与播放状态，统一从曲目开头以暂停态载入。
+    const QJsonObject resume{{"position", 0.0}, {"requested", false}};
+    play(track, std::nullopt, std::nullopt, saved["preview"].toBool(), resume);
 }

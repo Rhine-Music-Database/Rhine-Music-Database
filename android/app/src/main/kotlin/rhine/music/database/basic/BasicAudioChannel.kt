@@ -288,7 +288,7 @@ class BasicAudioChannel private constructor(
         private var current: BasicAudioChannel? = null
 
         /**
-         * 完全模式（过时）与行动模式的宿主各为自己的 engine 装一次（主线程）。
+         * Qt FullMode 与 Flutter LiteMode 各为自己的 engine 装一次（主线程）。
          *
          * @param messenger engine 的 binary messenger。
          * @param contextProvider 现取 Context（MainActivity 传 { this }），不把 Activity 存成长期字段。

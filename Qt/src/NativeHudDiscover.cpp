@@ -7,13 +7,16 @@
 #include <algorithm>
 
 /** 仅适配发现页的真实数据、权限入口与显示偏移；平台加载和打开动作仍由原控制器执行。 */
-void NativeHud::discoverPanel(double x, double y, double width) {
+void NativeHud::discoverPanel(double x, double y, double width, bool glass) {
     auto &music = *m_music;
     const auto &discover = *music.discover;
     DiscoverMusicCard::Model model;
+    model.drawBackground = !glass;
+    model.inset = glassInsetFill();
     model.textScale = textScale();
     model.bounds = {x, y, width, 836};
     model.dark = dark;
+    model.glass = frame["glassCase"].toBool();
     model.tab = discover.tab;
     model.status = discover.status;
     model.loading = discover.loading;

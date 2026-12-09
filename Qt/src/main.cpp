@@ -1,11 +1,5 @@
 #include <QtGlobal>
 
-// Android 的 native 崩溃捕获已交给 Bugly（ConsentStore 的 BUGLY_NATIVE_MONITOR）。
-// 下面这套 RHINE-SIGNAL 诊断链也会接管 SIGSEGV/SIGBUS/SIGABRT，两套 handler 不能并存；
-// 默认整体不编译。需要在不装 Bugly 的环境里抓崩溃现场时改成 1，并同时把
-// BUGLY_NATIVE_MONITOR 改回 false。
-#define RHINE_ANDROID_SIGNAL_DIAG 0
-
 #include "AppIdentity.h"
 #include "MobileTarget.h"
 #include "AppStorage.h"
@@ -18,442 +12,12 @@
 #include <QScopeGuard>
 #endif
 #include "Engine.h"
-#ifdef Q_OS_ANDROID
-#include "EmbeddedSceneHost.h"
+#if !RHINE_MOBILE
+#include "MvController.h"
 #endif
+#include <QQmlComponent>
 #include "fg/FgCapability.h"
 #include "fg/FgConfig.h"
-#ifdef Q_OS_ANDROID
-// 注意：当前默认禁用（RHINE_ANDROID_SIGNAL_DIAG=0），native 崩溃由 Bugly 接管；
-// 下面这套链只保留作离线排障的回退手段，include 供文件后面的代码使用。
-//
-// 段错误诊断链：Android 应用进程的 fd 2 通向 /dev/null，只写 stderr 会全部丢失。
-// v2 = 两条确定性通道 + 两个静默死亡形态的封堵：
-//   通道 1：__android_log_write 直接进 logcat（写路径不分配内存）。
-//   通道 2：预打开 AppDataLocation/rhine-signal.log，handler 只 write 已持有的句柄，
-//           下次启动回读转发后清空。
-//   封堵 A：启动时在主线程 SIG_UNBLOCK 六个致命信号，之后创建的线程继承未屏蔽掩码。
-//   封堵 B：看门狗每 2 秒扫 /proc/self/task，点名屏蔽了致命信号的线程。
-// handler 先落通道再收尾：恢复旧处置后 tgkill 重投递，让 libc 照常打 Fatal signal
-// 并产出 tombstone，绝不返回出错指令。
-#include <QDebug>
-#include <QStandardPaths>
-#include <QString>
-#include <android/log.h>
-#include <chrono>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <dirent.h>
-#include <fcntl.h>
-#include <pthread.h>
-#include <signal.h>
-#include <thread>
-#include <unistd.h>
-#include <ucontext.h>
-
-// Bugly 接管 native 时整段不编译；include 留在外面给文件后面的代码用。
-#if RHINE_ANDROID_SIGNAL_DIAG
-namespace {
-
-struct RhineSignalPrevious {
-    struct sigaction action;
-    bool valid;
-};
-RhineSignalPrevious rhineSignalPrevious[3]; // SIGSEGV / SIGBUS / SIGABRT 的旧处置
-int rhineSignalLogFd = -1;                  // 预打开的现场日志；-1 表示 QGuiApplication 尚未就绪
-
-// ---- 异步信号安全的小工具：手写拼装，绕开一切可能分配内存的路径。
-
-struct RhineSignalEmitter {
-    char *cursor;
-    const char *end;
-    void text(const char *value, size_t length) {
-        if (static_cast<size_t>(end - cursor) > length) {
-            memcpy(cursor, value, length);
-            cursor += length;
-        }
-    }
-    void text(const char *value) {
-        text(value, strlen(value));
-    }
-    void hex(unsigned long value) { // 递减式十六进制
-        char digits[16];
-        int length = 0;
-        do {
-            digits[length++] = static_cast<char>("0123456789abcdef"[value & 0xF]);
-            value >>= 4;
-        } while (value != 0);
-        while (length > 0 && cursor < end) {
-            *cursor++ = digits[--length];
-        }
-    }
-    void dec(unsigned long value) {
-        char digits[20];
-        int length = 0;
-        do {
-            digits[length++] = static_cast<char>('0' + value % 10);
-            value /= 10;
-        } while (value != 0);
-        while (length > 0 && cursor < end) {
-            *cursor++ = digits[--length];
-        }
-    }
-};
-
-// 三条通道一起发：logd、预打开文件、stderr（调试态 attach 时可见）。
-void rhineSignalEmitLine(const char *line, size_t length) {
-    __android_log_write(ANDROID_LOG_FATAL, "RHINE-SIGNAL", line);
-    if (rhineSignalLogFd >= 0) {
-        ssize_t toFile = ::write(rhineSignalLogFd, line, length);
-        toFile = ::write(rhineSignalLogFd, "\n", 1);
-        (void)toFile;
-    }
-    ssize_t toStderr = ::write(2, line, length);
-    toStderr = ::write(2, "\n", 1);
-    (void)toStderr;
-}
-
-void rhineSignalThreadName(int tid, char *out, size_t capacity) {
-    char path[64];
-    snprintf(path, sizeof(path), "/proc/self/task/%d/comm", tid);
-    out[0] = '\0';
-    const int fd = ::open(path, O_RDONLY | O_CLOEXEC);
-    if (fd < 0) {
-        return;
-    }
-    const ssize_t got = ::read(fd, out, capacity - 1);
-    ::close(fd);
-    if (got <= 0) {
-        out[0] = '\0';
-        return;
-    }
-    size_t length = static_cast<size_t>(got);
-    while (length > 0 && (out[length - 1] == '\n' || out[length - 1] == '\r')) {
-        --length;
-    }
-    out[length] = '\0';
-}
-
-// maps 行首三个十六进制字段：起址-止址 权限 偏移，第三个就是文件内偏移。
-bool rhineParseMapsHead(const char *&cursor, unsigned long &start, unsigned long &end,
-                        unsigned long &offset) {
-    const auto parse = [&cursor](unsigned long &value) {
-        while (*cursor == ' ') {
-            ++cursor;
-        }
-        value = 0;
-        int digits = 0;
-        while (*cursor && *cursor != ' ' && *cursor != '-') {
-            const char c = *cursor;
-            unsigned digit;
-            if (c >= '0' && c <= '9') {
-                digit = static_cast<unsigned>(c - '0');
-            } else if (c >= 'a' && c <= 'f') {
-                digit = static_cast<unsigned>(c - 'a' + 10);
-            } else if (c >= 'A' && c <= 'F') {
-                digit = static_cast<unsigned>(c - 'A' + 10);
-            } else {
-                return false;
-            }
-            value = value * 16 + digit;
-            ++cursor;
-            ++digits;
-        }
-        return digits > 0;
-    };
-    if (!parse(start) || *cursor != '-') {
-        return false;
-    }
-    ++cursor;
-    return parse(end) && parse(offset);
-}
-
-// 在 /proc/self/maps 里找包含 address 的映射：文件内偏移（llvm-symbolizer 的输入）
-// 放在行首保证不被截断，映射行原样跟随（路径与权限都留着）。匿名映射也照发——
-// JIT 代码区与线程栈的边界同样是信息。
-void rhineSignalEmitMapping(unsigned long address, const char *what) {
-    char line[512];
-    char out[768];
-    size_t filled = 0;
-    bool matched = false;
-    const int fd = ::open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
-    if (fd >= 0) {
-        char chunk[1024];
-        ssize_t got;
-        while (!matched && (got = ::read(fd, chunk, sizeof(chunk))) > 0) {
-            for (ssize_t index = 0; index < got && !matched; ++index) {
-                const char c = chunk[index];
-                if (c != '\n') {
-                    if (filled + 1 < sizeof(line)) {
-                        line[filled++] = c;
-                    }
-                    continue;
-                }
-                line[filled] = '\0';
-                filled = 0;
-                const char *cursor = line;
-                unsigned long start = 0, end = 0, offset = 0;
-                if (!rhineParseMapsHead(cursor, start, end, offset) || address < start || address >= end) {
-                    continue;
-                }
-                matched = true;
-                RhineSignalEmitter emitter{out, out + sizeof(out) - 1};
-                emitter.text("RHINE-SIGNAL map-");
-                emitter.text(what);
-                emitter.text("+0x");
-                emitter.hex(address - start + offset);
-                emitter.text(" | ");
-                emitter.text(line);
-                *emitter.cursor = '\0';
-                rhineSignalEmitLine(out, static_cast<size_t>(emitter.cursor - out));
-            }
-        }
-        ::close(fd);
-    }
-    if (!matched) {
-        RhineSignalEmitter emitter{out, out + sizeof(out) - 1};
-        emitter.text("RHINE-SIGNAL map-");
-        emitter.text(what);
-        emitter.text(": 0x");
-        emitter.hex(address);
-        emitter.text(" (no mapping)");
-        *emitter.cursor = '\0';
-        rhineSignalEmitLine(out, static_cast<size_t>(emitter.cursor - out));
-    }
-}
-
-void rhineSignalDiag(int signal, siginfo_t *info, void *context) {
-    const int tid = static_cast<int>(gettid());
-    char name[32];
-    rhineSignalThreadName(tid, name, sizeof(name));
-
-    unsigned long pc = 0, lr = 0, sp = 0;
-#if defined(__aarch64__)
-    const auto *machine = &static_cast<ucontext_t *>(context)->uc_mcontext;
-    pc = static_cast<unsigned long>(machine->pc);
-    lr = static_cast<unsigned long>(machine->regs[30]);
-    sp = static_cast<unsigned long>(machine->sp);
-#endif
-
-    char line[384];
-    RhineSignalEmitter emitter{line, line + sizeof(line) - 1};
-    emitter.text("RHINE-SIGNAL sig=");
-    emitter.dec(static_cast<unsigned long>(signal));
-    emitter.text(" code=");
-    emitter.dec(info ? static_cast<unsigned long>(info->si_code) : 0UL);
-    emitter.text(" addr=0x");
-    emitter.hex(info ? reinterpret_cast<unsigned long>(info->si_addr) : 0UL);
-    emitter.text(" pc=0x");
-    emitter.hex(pc);
-    emitter.text(" lr=0x");
-    emitter.hex(lr);
-    emitter.text(" sp=0x");
-    emitter.hex(sp);
-    emitter.text(" tid=");
-    emitter.dec(static_cast<unsigned long>(tid));
-    emitter.text(" thread=");
-    emitter.text(name);
-    *emitter.cursor = '\0';
-    rhineSignalEmitLine(line, static_cast<size_t>(emitter.cursor - line));
-
-    // 栈溢出形态：出错地址落在 sp 下方 128KB 内，fault 大概率就是栈撞守卫页，
-    // 此时 pc 已不可信，栈区间本身才是重点。
-    const unsigned long address = info ? reinterpret_cast<unsigned long>(info->si_addr) : 0UL;
-    if (sp != 0 && address < sp && sp - address < (1UL << 17)) {
-        rhineSignalEmitLine("RHINE-SIGNAL stack-overflow suspected: addr below sp",
-                            sizeof("RHINE-SIGNAL stack-overflow suspected: addr below sp") - 1);
-    }
-
-    rhineSignalEmitMapping(pc, "pc");
-    if (lr != pc && lr != 0) {
-        rhineSignalEmitMapping(lr, "lr");
-    }
-    rhineSignalEmitMapping(sp, "sp");
-
-    // 收尾：恢复旧处置后由真正的信号分发重投递——libc 的 debuggerd 接手时照常
-    // 打 "Fatal signal" 并产出 tombstone；没有可用旧处置（含 SIG_IGN，同步 fault
-    // 撞上它只会无限重故障）就按默认方式自杀。末尾的死循环只为不返回出错指令。
-    const auto slot = signal == SIGSEGV ? 0 : signal == SIGBUS ? 1 : 2;
-    struct sigaction restore;
-    bool usable =
-        (signal == SIGSEGV || signal == SIGBUS || signal == SIGABRT) && rhineSignalPrevious[slot].valid;
-    if (usable) {
-        restore = rhineSignalPrevious[slot].action;
-        if (restore.sa_handler == SIG_IGN) {
-            usable = false;
-        }
-    }
-    if (!usable) {
-        memset(&restore, 0, sizeof(restore));
-        restore.sa_handler = SIG_DFL;
-    }
-    sigaction(signal, &restore, nullptr);
-    tgkill(getpid(), tid, signal);
-    for (;;) {
-        pause();
-    }
-}
-
-// ---- SIGBLK 看门狗：致命同步信号 ILL(4) TRAP(5) ABRT(6) BUS(7) FPE(8) SEGV(11)
-// 在掩码里对应位 3~10（信号 n 占位 n-1）。只报增量，避免刷屏。
-void rhineScanThreadMasks(bool snapshot) {
-    static unsigned long reported[64];
-    static int reportedCount = 0;
-    DIR *tasks = opendir("/proc/self/task");
-    if (!tasks) {
-        return;
-    }
-    char line[256];
-    struct dirent *entry;
-    while ((entry = readdir(tasks)) != nullptr) {
-        const unsigned long tid = strtoul(entry->d_name, nullptr, 10);
-        if (tid == 0) {
-            continue;
-        }
-        char path[64];
-        snprintf(path, sizeof(path), "/proc/self/task/%lu/status", tid);
-        FILE *status = fopen(path, "r");
-        if (!status) {
-            continue;
-        }
-        char name[64] = "?";
-        unsigned long blockedMask = 0;
-        while (fgets(line, sizeof(line), status)) {
-            if (strncmp(line, "Name:", 5) == 0) {
-                const char *cursor = line + 5;
-                while (*cursor == ' ' || *cursor == '\t') {
-                    ++cursor;
-                }
-                size_t length = 0;
-                while (cursor[length] && cursor[length] != '\n' && length < sizeof(name) - 1) {
-                    name[length] = cursor[length];
-                    ++length;
-                }
-                name[length] = '\0';
-            } else if (strncmp(line, "SigBlk:", 7) == 0) {
-                blockedMask = strtoul(line + 7, nullptr, 16);
-            }
-        }
-        fclose(status);
-        const unsigned long fatalBits =
-            (1UL << 3) | (1UL << 4) | (1UL << 5) | (1UL << 6) | (1UL << 7) | (1UL << 10);
-        const unsigned long blocked = blockedMask & fatalBits;
-        if (blocked == 0) {
-            continue;
-        }
-        bool isNew = true;
-        for (int index = 0; index < reportedCount; ++index) {
-            if (reported[index] == tid) {
-                isNew = false;
-                break;
-            }
-        }
-        if (!isNew && !snapshot) {
-            continue;
-        }
-        char message[192];
-        snprintf(message, sizeof(message), "RHINE-SIGBLK tid=%lu thread=%s fatal=0x%lx", tid, name, blocked);
-        __android_log_write(ANDROID_LOG_WARN, "RHINE-SIGNAL", message);
-        if (isNew && reportedCount < 64) {
-            reported[reportedCount++] = tid;
-        }
-    }
-    closedir(tasks);
-}
-
-void rhineStartSigmaskWatchdog() {
-    std::thread([] {
-        __android_log_write(ANDROID_LOG_INFO, "RHINE-SIGNAL", "RHINE-SIGBLK watchdog started");
-        rhineScanThreadMasks(true);
-        for (;;) {
-            std::this_thread::sleep_for(std::chrono::seconds(2));
-            rhineScanThreadMasks(false);
-        }
-    }).detach();
-}
-
-void rhineInstallSignalDiag() {
-    // 封堵 A：主线程解锁致命同步信号，此后创建的线程继承未屏蔽掩码。
-    sigset_t fatal;
-    sigemptyset(&fatal);
-    sigaddset(&fatal, SIGSEGV);
-    sigaddset(&fatal, SIGBUS);
-    sigaddset(&fatal, SIGABRT);
-    sigaddset(&fatal, SIGILL);
-    sigaddset(&fatal, SIGTRAP);
-    sigaddset(&fatal, SIGFPE);
-    pthread_sigmask(SIG_UNBLOCK, &fatal, nullptr);
-
-    // 备用信号栈：主线程栈溢出时 handler 仍有立足之地。子线程的 altstack 无法
-    // 代管——栈溢出若发生在库线程上，只能靠看门狗与面包屑旁证。
-    static char altStack[65536] __attribute__((aligned(16)));
-    stack_t alternate;
-    memset(&alternate, 0, sizeof(alternate));
-    alternate.ss_sp = altStack;
-    alternate.ss_size = sizeof(altStack);
-    alternate.ss_flags = 0;
-    sigaltstack(&alternate, nullptr);
-
-    struct sigaction handler;
-    memset(&handler, 0, sizeof(handler));
-    handler.sa_sigaction = rhineSignalDiag;
-    handler.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER;
-    const int watchedSignals[] = {SIGSEGV, SIGBUS, SIGABRT};
-    for (int index = 0; index < 3; ++index) {
-        auto &previous = rhineSignalPrevious[index];
-        previous.valid = sigaction(watchedSignals[index], &handler, &previous.action) == 0;
-    }
-    rhineStartSigmaskWatchdog();
-}
-
-// QGuiApplication 构造后调用：定位现场日志文件（AppDataLocation 依赖 JNI 上下文，
-// 此刻才可用），并回读上次崩溃的记录转发到 logcat，然后清空等待新现场。
-void rhineOpenSignalDiagFile() {
-    const QString path = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) +
-                         QStringLiteral("/rhine-signal.log");
-    const int fd = ::open(path.toUtf8().constData(), O_RDWR | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
-    if (fd < 0) {
-        qWarning().noquote() << "RHINE-SIGNAL: 现场日志文件不可用：" << path;
-        return;
-    }
-    char chunk[1024];
-    char line[640];
-    size_t filled = 0;
-    const auto flushLine = [&line, &filled] {
-        if (filled == 0) {
-            return;
-        }
-        line[filled] = '\0';
-        filled = 0;
-        __android_log_write(ANDROID_LOG_FATAL, "RHINE-SIGNAL-PREV", line);
-        qWarning().noquote() << "RHINE-SIGNAL-PREV:" << line;
-    };
-    if (::lseek(fd, 0, SEEK_END) > 0) {
-        ::lseek(fd, 0, SEEK_SET);
-        qWarning().noquote() << "RHINE-SIGNAL: 发现上次运行的崩溃现场，转发到 logcat";
-        ssize_t got;
-        while ((got = ::read(fd, chunk, sizeof(chunk))) > 0) {
-            for (ssize_t index = 0; index < got; ++index) {
-                if (chunk[index] == '\n' || filled + 1 >= sizeof(line)) {
-                    flushLine();
-                    if (chunk[index] != '\n') {
-                        line[filled++] = chunk[index];
-                    }
-                } else {
-                    line[filled++] = chunk[index];
-                }
-            }
-        }
-        flushLine();
-        ::ftruncate(fd, 0);
-    }
-    rhineSignalLogFd = fd;
-}
-} // namespace
-#endif // RHINE_ANDROID_SIGNAL_DIAG
-#endif // Q_OS_ANDROID
-#include "render/AndroidRenderPolicy.h"
 #include "render/PresentationShell.h"
 #include "render/RenderPolicy.h"
 #include "FrameProfiler.h"
@@ -461,14 +25,23 @@ void rhineOpenSignalDiagFile() {
 #include "Hud.h"
 #include "LyricsBackdrop.h"
 #include "PluginInstaller.h"
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#include "LinuxGraphics.h"
+#include "LinuxX11.h"
+#endif
 #include "RhiScene.h"
 #if !RHINE_MOBILE
 #include "PlaybackConnection.h"
 #endif
-#ifndef Q_OS_ANDROID
 #include "PluginOpenRequest.h"
 #include <QPointer>
 #include <utility>
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#include "DesktopLyricsController.h"
+#include "DesktopLyricsSettings.h"
+#endif
+#ifdef Q_OS_MACOS
+#include "InterfaceWindowMac.h"
 #endif
 #ifdef Q_OS_IOS
 #include "IOSDisplayLink.h"
@@ -485,6 +58,11 @@ void rhineOpenSignalDiagFile() {
 #endif
 #include <QFontDatabase>
 #include <QGuiApplication>
+#if !defined(Q_OS_ANDROID) && \
+    (defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX))
+#include "DesktopTray.h"
+#include <QApplication>
+#endif
 #include <QIcon>
 #include <QLoggingCategory>
 #include <QQmlApplicationEngine>
@@ -499,14 +77,14 @@ void rhineOpenSignalDiagFile() {
 #include <QThread>
 #include <QTimer>
 #include <QUuid>
+#include <algorithm>
 #include <csignal>
 #include <cstdio>
 #include <cstring>
 #include <memory>
 /* Qt 的 Vulkan 类型只在「Qt 带 Vulkan 特性」且「应用侧能看到 vulkan.h」时声明，
  * 只判 QT_CONFIG(vulkan) 会在系统没有 vulkan.h 的机器上编译出使用未声明类型的代码。
- * 守卫必须同时覆盖 QT_CONFIG 与 __has_include 两半。
- * Android 与桌面同路径：NDK 自带 vulkan.h，.qsb 里的 SPIR-V 可直接消费。 */
+ * 守卫必须同时覆盖 QT_CONFIG 与 __has_include 两半。 */
 #if QT_CONFIG(vulkan) && __has_include(<vulkan/vulkan.h>) && !defined(Q_OS_DARWIN)
 #include <QVulkanFunctions>
 #include <QVulkanInstance>
@@ -519,6 +97,13 @@ int makeIcon(const QString &directory);
 bool runPlaybackServiceChecks(const QString &resources, const QString &executable, const QString &gui);
 bool runWindowTransitionChecks();
 #endif
+#ifdef Q_OS_WIN
+#include "WindowsRoundedCorners.h"
+#include "WindowsTaskbar.h"
+#include "WindowsWindowSize.h"
+bool runWindowsTaskbarChecks(Engine &engine);
+void initializeWindowsGraphics();
+#endif
 #if !defined(Q_OS_DARWIN)
 /**
  * 探测是否存在可用的 Vulkan 物理设备。
@@ -529,15 +114,25 @@ static bool vulkanDeviceAvailable() {
     QVulkanInstance probe;
     probe.setApiVersion(QVersionNumber(1, 0));
     if (!probe.create()) {
+#ifdef Q_OS_LINUX
+        qWarning() << "Vulkan: 无法创建探测实例（loader 缺失或驱动不可用）";
+#endif
         return false;
     }
     // QVulkanInstance 不公开设备列表，直接按 Vulkan API 枚举，避免依赖 QVulkanWindow。
     quint32 devices = 0;
     const auto result = probe.functions()->vkEnumeratePhysicalDevices(probe.vkInstance(), &devices, nullptr);
     if (result != VK_SUCCESS) {
+#ifdef Q_OS_LINUX
+        // 只报"Vulkan 不可用"会把排障推回用户：这里必须区分驱动/loader 报错与根本没有设备。
+        qWarning() << "Vulkan: vkEnumeratePhysicalDevices 失败，VkResult" << int(result);
+#endif
         return false;
     }
     if (devices == 0) {
+#ifdef Q_OS_LINUX
+        qWarning() << "Vulkan: 物理设备数为 0（缺 /dev/dri、ICD 未安装或驱动被禁用）";
+#endif
         return false;
     }
     return true;
@@ -548,22 +143,55 @@ static bool vulkanDeviceAvailable() {
 #endif
 /**
  * 选择场景图后端：显式 RHINE_GRAPHICS 优先，否则可用时使用 Vulkan。
- * 3D 场景与全屏后处理链在 Vulkan 上可省去驱动侧的隐式状态验证。
+ * 3D 场景与全屏后处理链在 Vulkan 上可省去驱动侧的隐式状态验证，Windows 与 Linux 均适用。
  */
-/** 图形设置的持久化位置：与 Host::preference 相同。
+/** 图形设置的持久化位置：与 Host::preference 相同（Windows 便携 data，其余平台为应用配置）。
  *  设置页经 Host::preference 写入 panel/graphics-backend，这里必须读同一个文件，
  *  否则设置页的切换在下次启动时读不到——上一轮正是败在这里。 */
 static QSettings graphicsSettings() {
     return AppStorage::settings();
 }
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+/**
+ * 当前显示服务器上 Vulkan 能不能呈现。设备枚举判不出这件事：Mesa 在创建交换链时才查 DRI3，
+ * 缺了就 abort 而不是返回错误（详见 LinuxX11.h）。结果只探一次，日志同样只打一次。
+ */
+static bool vulkanPresentationAvailable() {
+    static const bool verdict = [] {
+        const auto platform = QGuiApplication::platformName();
+        const bool overrideRequested = qEnvironmentVariableIntValue("RHINE_X11_ALLOW_VULKAN") > 0;
+        const auto dri3 =
+            platform == QLatin1String("xcb") ? RhineLinux::probeDri3() : RhineLinux::Dri3::Unknown;
+        const bool allowed = RhineLinux::vulkanAllowedOn(platform, dri3, overrideRequested);
+        if (!allowed) {
+            qWarning().noquote() << "Vulkan:" << RhineLinux::describeVulkanBlock(platform, dri3);
+        }
+        return allowed;
+    }();
+    return verdict;
+}
+#endif
 /** 应用命名后端；Vulkan 先探测物理设备，不可用时返回 false 由调用方回退。
  *  仅在非 macOS 下编译：macOS 只提供 Metal，本函数的两个调用点都在 #else 分支里，
  *  而 vulkanDeviceAvailable() 同样只在非 macOS 下定义。 */
 #if !defined(Q_OS_DARWIN)
+/** Vulkan 既要有设备、也要能呈现到当前显示服务器。
+ *  Linux 桌面要额外过 DRI3 探测；Windows 只要设备存在即可。 */
 static bool vulkanUsable() {
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+    return vulkanDeviceAvailable() && vulkanPresentationAvailable();
+#else
     return vulkanDeviceAvailable();
+#endif
 }
 static bool applyNamedBackend(const QString &requested) {
+#if defined(Q_OS_WIN) && RHINE_ENABLE_D3D12_BACKEND
+    if (requested == "d3d12") {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D12);
+        RhineGraphics::setActiveBackend(QStringLiteral("d3d12"));
+        return true;
+    }
+#endif
     if (requested == "opengl") {
         QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
         RhineGraphics::setActiveBackend(QStringLiteral("opengl"));
@@ -582,9 +210,6 @@ static bool applyNamedBackend(const QString &requested) {
 }
 #endif
 static void selectGraphicsBackend() {
-    // Android 的图形后端链：显式环境变量 → 设置页偏好 → Vulkan 优先、GLES 回退。
-    // .qsb 里自带 SPIR-V（GLSL 130,150,300es 只是附加翻译产物），两个后端都有管线可用；
-    // 老版本构建里保存的 opengl 偏好在 Vulkan 可用的设备上仍然生效，这是用户自己的选择。
     // 停用的 D3D 后端
     if (!qEnvironmentVariableIsEmpty("QSG_RHI_BACKEND")) {
         const auto overrideBackend = qEnvironmentVariable("QSG_RHI_BACKEND").trimmed().toLower();
@@ -616,7 +241,8 @@ static void selectGraphicsBackend() {
             qInfo() << "RHINE_GRAPHICS" << requested << "applied for this launch only.";
             return;
         }
-        // 探测失败的 Vulkan 不能就此返回，继续走下面的默认选择。
+        // 已移除的 d3d11 或探测失败的 Vulkan 不能就此返回：Qt 在 Windows 的平台默认
+        // 后端是 D3D11，返回等于把它又请回来，所以继续走下面的默认选择。
         qWarning() << "RHINE_GRAPHICS" << requested << "is unavailable; using the default backend.";
     }
     // 其次是设置页/上次启动保存的选择（与 Host::preference 的 "panel/" 前缀一致）。
@@ -626,18 +252,26 @@ static void selectGraphicsBackend() {
             qInfo() << "Using saved graphics backend:" << saved;
             return;
         }
-        // 无法识别的旧配置不能直接返回，否则会覆盖后续的平台默认选择。
+        // 旧配置里可能还留着已移除的 d3d11；同样不能直接返回，否则会落回 D3D11。
         qWarning() << "Saved graphics backend" << saved << "is unavailable; using the default backend.";
     }
-    // Android 使用 Vulkan 优先、OpenGL 回退；不能交给 Qt 的平台默认选择。
+    // Windows 与 Linux 共用 Vulkan 优先、OpenGL 回退；不能交给 Qt 的平台默认选择。
     if (vulkanUsable()) {
         QQuickWindow::setGraphicsApi(QSGRendererInterface::Vulkan);
         RhineGraphics::setActiveBackend(QStringLiteral("vulkan"));
         qInfo() << "No backend configured; Vulkan detected and selected as default.";
     } else {
+#if defined(Q_OS_WIN) && RHINE_ENABLE_D3D12_BACKEND
+        // 不能交给平台默认：Qt 在 Windows 的默认后端是 D3D11，本项目已彻底移除该后端，
+        // 必须显式指定 D3D12，否则会把 D3D11 请回来。
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D12);
+        RhineGraphics::setActiveBackend(QStringLiteral("d3d12"));
+        qInfo() << "No backend configured; Vulkan unavailable, using Direct3D 12 on Windows.";
+#else
         QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
         RhineGraphics::setActiveBackend(QStringLiteral("opengl"));
         qInfo() << "Vulkan unavailable; using OpenGL.";
+#endif
     }
 #endif
 }
@@ -711,7 +345,7 @@ static void applyAntialiasingSetting() {
  */
 static void applyFrameGenerationSetting() {
 #ifndef Q_OS_DARWIN
-    // 插帧（帧生成）已从非 Apple 设置界面下线：启动时恒按"关"下发，
+    // 插帧（帧生成）已从 Windows/Linux 设置界面下线：启动时恒按"关"下发，
     // 显式 RHINE_FG=on 仍保留为排障对照（呈现层据此决定要不要接管窗口并插帧）。
     if (qEnvironmentVariableIsEmpty("RHINE_FG")) {
         qputenv("RHINE_FG", "off");
@@ -740,11 +374,7 @@ static void applyRenderScaleSetting() {
     if (!qEnvironmentVariableIsEmpty("RHINE_RENDER_SCALE")) {
         return;
     }
-    // 默认值与设置页描述符共用 AndroidRenderPolicy.h 里的同一个函数：Android 取 75%，
-    // 其它平台仍是 100。用户显式设过 preference / 环境变量时这两条分支都不参与。
-    // 注意这里下发的是"设定值"，Android 实际像素还要再乘 renderTargetDiscount()（0.9）。
-    const auto percent =
-        graphicsSettings().value("panel/render-scale", RhineRender::androidDefaultRenderScale()).toInt();
+    const auto percent = graphicsSettings().value("panel/render-scale", 100).toInt();
     if (percent > 0 && percent != 100) {
         qputenv("RHINE_RENDER_SCALE", QByteArray::number(qBound(50, percent, 200)));
     }
@@ -763,7 +393,6 @@ static void activateWindow(QWindow *window) {
     window->requestActivate();
 }
 
-#ifndef Q_OS_ANDROID
 /** 在首个窗口就绪前保存系统交付的 URL，保留 iOS 文件提供者分配的访问权限。 */
 class PluginFileOpenRequests final : public QObject {
   public:
@@ -840,16 +469,18 @@ static void triggerSentryRenderCrashTest(RhineSentry::RenderTelemetryState state
 }
 #endif
 #endif
-#endif
 
 /**
  * 建立应用身份、Qt 引擎和原生窗口。
  * 离线测试与正式播放沿用同一入口，资源只从独立应用读取。
  */
 int main(int argc, char **argv) {
-#if defined(Q_OS_ANDROID) && RHINE_ANDROID_SIGNAL_DIAG
-    // 段错误诊断链必须抢在一切组件（Qt 插件、Node、GPU 驱动）可能安装的处理之前。
-    rhineInstallSignalDiag();
+#ifdef Q_OS_WIN
+    const bool taskbarSelfTest = std::any_of(argv + 1, argv + argc, [](const char *arg) {
+        return std::strcmp(arg, "--taskbar-self-test") == 0;
+    });
+    // 自检使用独立的绿色版目录，保留到引擎、应用与诊断对象退出后。
+    std::optional<QTemporaryDir> taskbarTestDirectory;
 #endif
 #if RHINE_SENTRY
     QElapsedTimer sentryStartup;
@@ -857,11 +488,25 @@ int main(int argc, char **argv) {
 #endif
     // 诊断对象必须比应用实例更晚析构，保留窗口与 GPU 资源销毁阶段的崩溃采集。
     CrashDiagnostics crashDiagnostics;
-    // 两个平台都明确使用 FFmpeg，设备切换和重连由播放器独立处理。
-    // 必须在 Qt 初始化多媒体前选择后端，显式环境变量仍可用于兼容性对照。
-    // Android 例外：随包的 Android 插件是系统 MediaPlayer 后端，强制 ffmpeg 会找不到插件，
-    // 表现为"点了播放没反应"。
-#if !defined(Q_OS_ANDROID)
+#ifdef Q_OS_WIN
+    auto storageDirectory = AppStorage::executableDirectory();
+    if (taskbarSelfTest) {
+        taskbarTestDirectory.emplace(QDir::temp().filePath(QStringLiteral("rhine-taskbar-test-XXXXXX")));
+        if (!taskbarTestDirectory->isValid()) {
+            std::fprintf(stderr, "Cannot create isolated taskbar test directory: %s\n",
+                         taskbarTestDirectory->errorString().toUtf8().constData());
+            return 1;
+        }
+        storageDirectory = taskbarTestDirectory->path();
+    }
+    const auto storageError = AppStorage::initializePortable(storageDirectory);
+    if (!storageError.isEmpty()) {
+        std::fprintf(stderr, "%s\n", storageError.toUtf8().constData());
+        return 1;
+    }
+#endif
+    // 桌面明确使用 FFmpeg；Android 使用 Qt kit 的平台后端。
+#ifndef Q_OS_ANDROID
     if (qEnvironmentVariableIsEmpty("QT_MEDIA_BACKEND")) {
         qputenv("QT_MEDIA_BACKEND", "ffmpeg");
     }
@@ -872,9 +517,10 @@ int main(int argc, char **argv) {
     if (!qEnvironmentVariableIsEmpty("RHINE_QPA_PLATFORM")) {
         qputenv("QT_QPA_PLATFORM", qgetenv("RHINE_QPA_PLATFORM"));
     }
-    // 部分桌面环境的 GUI 子系统会把 Qt 日志送到调试器；测试必须写入标准错误管道。
+    // Windows GUI 子系统默认可能将 Qt 日志送到调试器；测试必须写入 CTest 的标准错误管道。
     for (int i = 1; i < argc; ++i) {
-        if (std::strcmp(argv[i], "--self-test") == 0 || std::strcmp(argv[i], "--playback-gui-test") == 0) {
+        if (std::strcmp(argv[i], "--self-test") == 0 || std::strcmp(argv[i], "--playback-gui-test") == 0 ||
+            std::strcmp(argv[i], "--taskbar-self-test") == 0) {
             qInstallMessageHandler(
                 [](QtMsgType type, const QMessageLogContext &context, const QString &message) {
                     const auto text = qFormatLogMessage(type, context, message).toUtf8();
@@ -892,34 +538,37 @@ int main(int argc, char **argv) {
         qputenv("QT_PLUGIN_PATH", bundledPlugins.absolutePath().toUtf8());
     }
 #endif
-    // 组织名与程序名决定 QSettings 的落点，必须在创建应用实例前设置。
+    // 组织名与程序名决定 QSettings 的落点。Linux 选显卡要在创建应用实例之前读
+    // panel/gpu-index，因此这三个静态设置必须提前落位（它们不依赖 QCoreApplication 实例）。
     QCoreApplication::setOrganizationName(AppIdentity::Organization);
     QCoreApplication::setOrganizationDomain(AppIdentity::Id);
     QCoreApplication::setApplicationName(AppIdentity::Id);
+#ifdef Q_OS_WIN
+    platformSetApplicationIdentity();
+    initializeWindowsGraphics();
+#endif
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+    // Linux 没有 QT_D3D_ADAPTER_INDEX 那样的单一入口，选择只能落成厂商环境变量，
+    // 所以同样要早于任何 QQuickWindow——RHI 在创建窗口时就定下了用哪块卡。
+    initializeLinuxGraphics();
+#endif
 #ifdef Q_OS_IOS
     // ProMotion 的 plist 只放开上限；Qt 的 DisplayLink 还要显式请求 80–120Hz。
     configureIOSDisplayLinkFrameRate();
 #endif
-#if defined(Q_OS_MACOS)
+#if !defined(Q_OS_ANDROID) && \
+    (defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX))
+    // 托盘实现依赖 QtWidgets（QSystemTrayIcon/QMenu），因此 Linux 也使用 QApplication。
     QApplication application(argc, argv);
 #else
     QGuiApplication application(argc, argv);
 #endif
-#ifndef Q_OS_ANDROID
+#ifdef Q_OS_ANDROID
+    configureAndroidAccessibility();
+#endif
     PluginFileOpenRequests pluginFileOpenRequests;
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
     application.installEventFilter(&pluginFileOpenRequests);
-#endif
-#endif
-#if defined(Q_OS_ANDROID)
-    // 必须早于任何 QML 场景：系统无障碍服务一旦激活，Qt 会把每次对象显示/隐藏
-    // 同步回主线程递归遍历可访问树，滑动时能把主线程打满并触发前台 ANR。
-    configureAndroidAccessibility();
-#endif
-#if defined(Q_OS_ANDROID) && RHINE_ANDROID_SIGNAL_DIAG
-    // 现场日志此刻才能定位（AppDataLocation 依赖 JNI 上下文）；上次崩溃的记录
-    // 也在这里回读转发到 logcat，之后清空文件等待新现场。
-    rhineOpenSignalDiagFile();
 #endif
     QCoreApplication::setApplicationVersion(AppUpdater::currentVersion());
     application.setWindowIcon(QIcon(":/icons/icon-256.png"));
@@ -934,6 +583,15 @@ int main(int argc, char **argv) {
         if (directory.isEmpty() || !AppStorage::initializePortable(directory).isEmpty()) {
             return 1;
         }
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+        // 关窗用例验证“界面进程退出后服务随之回收”，
+        // 因此在隔离目录内显式选择退出播放器，而不是产品默认的驻留托盘。
+        if (args.contains("--playback-test-close")) {
+            auto settings = AppStorage::settings();
+            settings.setValue("panel/close-behavior", QStringLiteral("quit"));
+            settings.sync();
+        }
+#endif
     }
     const bool sentryCrashTest = args.contains("--sentry-crash-test");
     const bool sentryPlaybackFailureTest = args.contains("--sentry-playback-failure-test");
@@ -968,12 +626,12 @@ int main(int argc, char **argv) {
 #endif
     }
 #endif
-    // 调试模式默认关闭；Android 的 CrashDiagnostics 为空实现，不保留本地方案转储。
+    // 调试模式默认关闭；关闭时不注册 Crashpad，也不保留上次会话的诊断数据。
 #if RHINE_SENTRY
     const auto sentryClose = qScopeGuard([] { RhineSentry::stop(); });
     const bool sentryNormalStartup = !args.contains("--self-test") && !args.contains("--offline") &&
-                                     !args.contains("--playback-gui-test") && !args.contains("--make-icon") &&
-                                     !args.contains("--capture") &&
+                                     !args.contains("--playback-gui-test") && !args.contains("--taskbar-self-test") &&
+                                     !args.contains("--make-icon") && !args.contains("--capture") &&
                                      qEnvironmentVariableIntValue("RHINE_OFFLINE") != 1;
     const bool sentryEnabled = RhineSentry::enabled();
     const bool forceSentryOverDebug = sentryNormalStartup && sentryEnabled;
@@ -1163,12 +821,12 @@ int main(int argc, char **argv) {
         return makeIcon(args.value(args.indexOf("--make-icon") + 1));
     }
     QString root = qEnvironmentVariable("RHINE_RESOURCES");
+#ifdef Q_OS_ANDROID
     if (root.isEmpty()) {
-#if defined(Q_OS_ANDROID)
-        // 随包资源要先从二进制里解出来：Node 与 QFontDatabase 都需要真实路径，
-        // APK 内路径只有 Qt 的 qrc 引擎认得。
-        const QStringList candidates{androidResourceRoot()};
-#else
+        root = androidResourceRoot();
+    }
+#endif
+    if (root.isEmpty()) {
         // iOS 使用专用资源目录
         const auto base = QCoreApplication::applicationDirPath();
 #ifdef Q_OS_MACOS
@@ -1178,7 +836,6 @@ int main(int argc, char **argv) {
 #else
         const QStringList candidates{base + "/resources", base + "/../resources"};
 #endif
-#endif
         for (const auto &candidate : candidates) {
             if (QFileInfo(candidate + "/slots.json").exists()) {
                 root = QDir(candidate).absolutePath();
@@ -1186,8 +843,6 @@ int main(int argc, char **argv) {
             }
         }
         if (root.isEmpty()) {
-            // 走到这里说明随包资源没找到：Android 上通常是解包失败（私有目录不可写或
-            // 二进制里没有内嵌资源），打一行明确日志，别让它表现为"界面全黑"。
             qWarning().noquote() << "找不到随包资源，回退到" << QDir::currentPath() + "/output/resources";
             root = QDir::currentPath() + "/output/resources";
         }
@@ -1195,6 +850,12 @@ int main(int argc, char **argv) {
     const bool test = args.contains("--self-test");
     const bool offline =
         test || args.contains("--offline") || qEnvironmentVariableIntValue("RHINE_OFFLINE") == 1;
+#ifdef Q_OS_WIN
+    if (taskbarSelfTest) {
+        Engine direct(root, true);
+        return runWindowsTaskbarChecks(direct) ? 0 : 1;
+    }
+#endif
     if (test) {
 #if !RHINE_MOBILE
 #ifdef Q_OS_MACOS
@@ -1214,7 +875,6 @@ int main(int argc, char **argv) {
         Engine direct(root, offline);
         return direct.selfTest();
     }
-#ifndef Q_OS_ANDROID
     QString profilePath;
     if (args.contains("--frame-profile")) {
         profilePath = args.value(args.indexOf("--frame-profile") + 1);
@@ -1223,7 +883,6 @@ int main(int argc, char **argv) {
             return 1;
         }
     }
-#endif
     // 桌面版：音频、账号与播放队列由独立后台服务持有，界面进程只负责渲染。
     // 服务随界面启动并与其生命周期绑定：界面退出或崩溃都会停止播放并结束服务。
     std::unique_ptr<PlaybackConnection> playback;
@@ -1243,14 +902,32 @@ int main(int argc, char **argv) {
         if (!startupPackages.isEmpty()) {
             attachArguments["pluginPackages"] = startupPackages;
         }
+#ifdef Q_OS_LINUX
+        // 带上本次已经解析出的后端：后台服务据此判断在跑的界面进程是否还符合当前配置。
+        attachArguments["backend"] = RhineGraphics::activeBackend();
+#endif
         const auto attached = playback->call("attach", attachArguments);
         if (!playback->error().isEmpty()) {
             qCritical().noquote() << playback->error();
             return 1;
         }
         if (attached["existing"].toBool()) {
+#ifdef Q_OS_LINUX
+            // 这两条分支都只让本进程退出；不打日志的话，"点了没有窗口"与启动失败无法区分。
+            if (attached["restarted"].toBool()) {
+                qInfo().noquote() << "图形后端已变更，后台服务正在按新配置重建界面进程。";
+            } else {
+                qInfo().noquote() << "已有界面进程在运行，本次启动只激活该窗口（后端"
+                                  << RhineGraphics::activeBackend() << "）。";
+            }
+#endif
             return 0;
         }
+#ifdef Q_OS_WIN
+        playback->enableRecovery(root, attachArguments,
+                                 playbackGuiTest ? args.value(args.indexOf("--playback-gui-test") + 1)
+                                                 : QString());
+#endif
         QObject::connect(
             playback.get(), &PlaybackConnection::pluginPackageOpened, &pluginFileOpenRequests,
             [&pluginFileOpenRequests](const QString &path) {
@@ -1259,6 +936,13 @@ int main(int argc, char **argv) {
         // 服务在界面连接断开时自行停止，退出流程里不再发送可能阻塞的同步命令。
         QObject::connect(playback.get(), &PlaybackConnection::quitRequested, &application,
                          &QCoreApplication::quit, Qt::QueuedConnection);
+#ifdef Q_OS_LINUX
+        // 图形后端切换后由服务要求重建界面。挂在 application 上而不是某个窗口对象上：
+        // 呈现层路径和直接 QML 路径都要能退出，只挂 PlaybackSessionWindow 会漏掉后者。
+        QObject::connect(
+            playback.get(), &PlaybackConnection::restartRequested, &application,
+            [] { QCoreApplication::quit(); }, Qt::QueuedConnection);
+#endif
     } else {
         for (const auto &path : startupPackages) {
             pluginFileOpenRequests.enqueue(QUrl::fromLocalFile(path.toString()));
@@ -1276,20 +960,18 @@ int main(int argc, char **argv) {
         RhineSentry::audioBackend(RhineSentry::AudioBackend::SeparateProcess);
     }
 #endif
-#ifndef Q_OS_ANDROID
     const auto acceptPluginFileOpens = [&](QWindow *window) {
         pluginFileOpenRequests.setReceiver(backend.get(), window);
 #if !RHINE_MOBILE
         if (playback) {
+#ifdef Q_OS_WIN
+            QTimer::singleShot(0, playback.get(), &PlaybackConnection::markInterfaceReady);
+#else
             QTimer::singleShot(0, playback.get(), [raw = playback.get()] { raw->call("interface.ready"); });
+#endif
         }
 #endif
     };
-#endif
-#ifdef Q_OS_ANDROID
-    // Flutter 内嵌场景不启动 Qt 性能面板或采样。
-    std::unique_ptr<FrameProfiler> profiler;
-#else
     auto profiler = std::make_unique<FrameProfiler>(backend.get(), profilePath);
     QObject::connect(backend.get(), &Engine::performanceRequested, profiler.get(),
                      &FrameProfiler::toggleVisible);
@@ -1297,7 +979,6 @@ int main(int argc, char **argv) {
                      [engineBackend = backend.get(), panel = profiler.get()] {
         engineBackend->playSurfaceSound(panel->visible());
     });
-#endif
     backend->start();
     // 内部 debug-mode 偏好驱动采集生命周期；关闭会同时清空已有诊断数据。
     QObject::connect(
@@ -1334,27 +1015,6 @@ int main(int argc, char **argv) {
                 crashDiagnostics.stop();
             }
         });
-#ifdef Q_OS_ANDROID
-    // Flutter 内嵌路径：宿主 Activity 是 FlutterActivity，
-    // 场景视图由 Java 侧的 RhineQtView 在自己的父窗口上创建。所以这里只做进程级准备：
-    // QML 类型注册、场景字体、把 Engine/FrameProfiler 发布给后来的 QQuickView。
-    // 不创建 QQmlApplicationEngine，不加载 Main.qml，也就不存在第二个 Qt 窗口、
-    // 不了锁横屏、不改 Activity 的窗口形态（沉浸式由 Flutter 宿主自己负责）。
-    if (backend->host.renderOnly) {
-        // 内嵌窗口由 Flutter 的 PlatformView 持有，Activity 销毁时会被同步销毁；
-        // quitOnLastWindowClosed 默认 true 会让 Qt 跟着退出，整个进程随 Activity 一起死。
-        QGuiApplication::setQuitOnLastWindowClosed(false);
-        qmlRegisterType<RhiScene>("Rhine.Native", 1, 0, "RhiScene");
-        qmlRegisterType<Hud>("Rhine.Native", 1, 0, "Hud");
-        qmlRegisterUncreatableType<Engine>("Rhine.Native", 1, 0, "Engine", "Provided by application");
-        const auto embeddedFontId = QFontDatabase::addApplicationFont(root + "/RhineMiSans-regular.otf");
-        const auto embeddedFamilies = QFontDatabase::applicationFontFamilies(embeddedFontId);
-        RhineEmbedded::publish(backend.get(), profiler.get(),
-                               embeddedFamilies.isEmpty() ? QString("sans-serif") : embeddedFamilies.first());
-        qInfo("RHINE_QT_EMBEDDED_READY resource=%s ready=%d", qPrintable(root), int(backend->ready()));
-        return application.exec();
-    }
-#endif
     // 声明顺序决定析构顺序：QML 引擎必须晚于业务引擎，才能先销毁 QML 对象。
     QQmlApplicationEngine engine;
     qmlRegisterType<RhiScene>("Rhine.Native", 1, 0, "RhiScene");
@@ -1365,12 +1025,49 @@ int main(int argc, char **argv) {
     if (qEnvironmentVariableIntValue("RHINE_FRAMELESS_PREVIEW") == 1) {
         engine.setInitialProperties({{"windowsFrameless", true}});
     }
+#ifdef Q_OS_WIN
+    // 创建窗口时先保持隐藏，配置管线缓存后再显示，避免首次渲染写到系统缓存。
+    engine.setInitialProperties({{"visible", false}, {"windowsFrameless", true}});
+#endif
     const auto fontId = QFontDatabase::addApplicationFont(root + "/RhineMiSans-regular.otf");
     const auto families = QFontDatabase::applicationFontFamilies(fontId);
     engine.rootContext()->setContextProperty("rhineFontFamily",
                                              families.isEmpty() ? QString("sans-serif") : families.first());
     engine.rootContext()->setContextProperty("rhine", backend.get());
     engine.rootContext()->setContextProperty("profiler", profiler.get());
+#if !RHINE_MOBILE
+    MvController mv(&backend->host, &backend->app->music.player);
+    engine.rootContext()->setContextProperty("rhineMv", &mv);
+    QObject::connect(backend.get(), &Engine::mvRequested, &mv, &MvController::openWindow);
+    std::unique_ptr<QObject> mvWindow;
+    std::unique_ptr<QObject> mvWallpaper;
+    const auto initializeMvWindows = [&] {
+        if (offline) {
+            return;
+        }
+        QQmlComponent component(&engine, QUrl(QStringLiteral("qrc:/qt/qml/RhineMusic/MvWindow.qml")));
+        mvWindow.reset(component.create());
+        if (auto window = qobject_cast<QWindow *>(mvWindow.get())) {
+            QQmlEngine::setObjectOwnership(window, QQmlEngine::CppOwnership);
+            mv.setWindow(window);
+            QObject::connect(window, &QWindow::visibleChanged, backend.get(), &Engine::playSurfaceSound);
+        } else {
+            qWarning() << "MV window:" << component.errors();
+        }
+        if (mv.wallpaperSupported()) {
+            QQmlComponent wallpaperComponent(&engine,
+                                             QUrl(QStringLiteral("qrc:/qt/qml/RhineMusic/MvWallpaper.qml")));
+            mvWallpaper.reset(wallpaperComponent.create());
+            if (auto window = qobject_cast<QWindow *>(mvWallpaper.get())) {
+                QQmlEngine::setObjectOwnership(window, QQmlEngine::CppOwnership);
+                mv.setWallpaperWindow(window);
+            } else {
+                qWarning() << "MV wallpaper:" << wallpaperComponent.errors();
+                mv.setWallpaper(false);
+            }
+        }
+    };
+#endif
     if (!offline && RHINE_RELEASE_BUILD) {
         QTimer::singleShot(8000, backend.get(), [raw = backend.get()] {
             if (raw->host.preference("auto-update") != "off") {
@@ -1388,16 +1085,31 @@ int main(int argc, char **argv) {
         qEnvironmentVariable("RHINE_FG_LAYER").compare("off", Qt::CaseInsensitive) == 0;
     // 离屏与最小平台没有原生窗口系统，呈现层无法创建交换链；必须直接走 Qt Quick 默认路径。
     // 否则无显示环境（CI、--playback-gui-test）会在接管 Metal 窗口时崩溃。
-    // Android 的"窗口"就是全屏 Activity：没有第二窗口、没有悬浮歌词、没有呈现层接管，
-    // 桌面歌词与 FG 的入口必须整体排除，而不是等到创建窗口时才报错。
 #if defined(Q_OS_ANDROID)
-    // Android 的"窗口"就是全屏 Activity：没有第二窗口、没有悬浮歌词、没有呈现层接管，
-    // 桌面歌词与 FG 的入口必须整体置为不可用，而不是等到创建窗口时才报错。
     const bool hasNativeWindowSystem = false;
 #elif !defined(Q_OS_IOS)
     const auto platformName = QGuiApplication::platformName();
     const bool hasNativeWindowSystem =
         platformName != QStringLiteral("offscreen") && platformName != QStringLiteral("minimal");
+#endif
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+    // 悬浮歌词只在有原生窗口系统的桌面路径创建；窗口本身延迟到首次开启。
+    std::unique_ptr<DesktopLyricsSettings> desktopLyricsSettings;
+    std::unique_ptr<DesktopLyricsController> desktopLyricsController;
+    if (!test && !playbackGuiTest && !args.contains("--capture") && hasNativeWindowSystem) {
+        desktopLyricsSettings = std::make_unique<DesktopLyricsSettings>(&backend->host);
+        desktopLyricsController =
+            std::make_unique<DesktopLyricsController>(backend.get(), desktopLyricsSettings.get());
+    }
+#endif
+#ifdef Q_OS_LINUX
+    // 插帧关闭时不接管呈现层（RHINE_FG_LAYER=on 可强制接管做对照）。
+    // 依据：呈现层在 fg=off 时只是每帧重渲重上屏，把两层离屏录制、合成与 present
+    // 全压在 GUI 线程上，反而挤掉引擎节拍（实测内容帧低约 35%）。
+    // 代价：切换插帧从此需要重启才生效。
+    const bool fgForced = qEnvironmentVariable("RHINE_FG_LAYER").compare("on", Qt::CaseInsensitive) == 0;
+    // 即使启动时超采样暂时屏蔽插帧，仍按请求准备呈现层，降回原生倍率时才能热恢复。
+    const bool interpolationWanted = fgForced || RhineFg::parseBool(qgetenv("RHINE_FG"), false);
 #endif
     const bool fgCandidate =
 #if defined(Q_OS_DARWIN)
@@ -1405,7 +1117,27 @@ int main(int argc, char **argv) {
         false;
 #else
         !test && !args.contains("--capture") && !fgLayerDisabled && hasNativeWindowSystem &&
+#ifdef Q_OS_LINUX
+        interpolationWanted &&
+#endif
         PresentationShell::supportsBackend(RhineGraphics::activeBackend());
+#endif
+#ifdef Q_OS_WIN
+    // 呈现层启动会显示窗口并处理原生消息，必须提前接收 Explorer 的任务栏就绪通知。
+    WindowsTaskbar taskbar(backend.get());
+    const bool rememberWindowSize = !test && !playbackGuiTest && !args.contains("--capture") &&
+                                    hasNativeWindowSystem;
+#endif
+    QSize startupWindowSize(1280, 720);
+    std::optional<QPoint> startupPosition;
+#ifdef Q_OS_WIN
+    bool startupMaximized = false;
+    if (rememberWindowSize) {
+        const auto placement = WindowsWindowSize::restore(startupWindowSize);
+        startupWindowSize = placement.size;
+        startupPosition = placement.position;
+        startupMaximized = placement.maximized;
+    }
 #endif
     // 排障：接管与否只看这一行。之前出现过"设了 RHINE_FG_LAYER=on 才接管"的怪现象，
     // 把每个输入的实测值打出来，比逐条读代码猜快得多。
@@ -1420,11 +1152,11 @@ int main(int argc, char **argv) {
         // 然后什么都不发生——快捷键看着触发了，进程却不退。
         auto shell = std::make_unique<PresentationShell>(engine, *backend, RhineGraphics::activeBackend());
         // 退出顺序有讲究：先拆呈现层（VkSwapchainKHR / VkSurfaceKHR），再让事件循环退出。
-        // 反过来的话窗口先被关闭，驱动 WSI 会对已销毁的原生 surface 做 roundtrip，
-        // 退出时 SIGABRT/SIGSEGV（实测两条都复现过）。原生窗口句柄、X11 的 Window
+        // 反过来的话窗口先被关闭，驱动 WSI 会对已销毁的 wl_surface 做 roundtrip，
+        // 退出时 SIGABRT/SIGSEGV（实测两条都复现过）。Win32 的 HWND、X11 的 Window
         // 是同一类问题，所以这条顺序修在公共路径，不进平台分支。
         QObject::connect(&engine, &QQmlEngine::quit, shell.get(), &PresentationShell::requestQuit);
-        if (shell->start() && shell->run() == 0) {
+        if (shell->start(startupWindowSize, startupPosition) && shell->run() == 0) {
 #ifdef Q_OS_IOS
             configureIOSWindow(shell->window(), backend.get());
             // 自检在 UIKit 完成启动后运行；排队回退，确保退出呈现回调后才释放 GPU 资源。
@@ -1473,11 +1205,40 @@ int main(int argc, char **argv) {
             }
 #endif
             // FG 使用独立的 QWindow，也必须保留任务栏控制和关闭后驻留托盘的行为。
+#ifdef Q_OS_MACOS
+            configureMacImmersiveWindow(shell->window());
+            updateMacWindowAppearance(shell->window(), backend->state()["dark"].toBool());
+            QObject::connect(backend.get(), &Engine::stateChanged, shell->window(),
+                             [window = shell->window(), raw = backend.get()] {
+                                 updateMacWindowAppearance(window, raw->state()["dark"].toBool());
+                             });
+#endif
+#ifdef Q_OS_WIN
+            taskbar.bindWindow(shell->window());
+            if (rememberWindowSize) {
+                WindowsWindowSize::track(shell->window());
+                if (startupMaximized) {
+                    shell->window()->showMaximized();
+                }
+            }
+#endif
+#if !defined(Q_OS_ANDROID) && \
+    (defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX))
+            std::unique_ptr<DesktopTray> tray;
+            tray = std::make_unique<DesktopTray>(shell->window(), backend.get(), &application);
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+            if (tray && desktopLyricsSettings) {
+                tray->attachDesktopLyrics(desktopLyricsSettings.get());
+            }
+#endif
+#endif
             QObject::connect(&application, &QCoreApplication::aboutToQuit, shell.get(),
                              [raw = shell.get()] { raw->shutdown(); });
-#ifndef Q_OS_ANDROID
-            acceptPluginFileOpens(shell->window());
+#if !RHINE_MOBILE
+            // Establish the primary presentation window before an enabled MV can show.
+            QTimer::singleShot(0, &engine, initializeMvWindows);
 #endif
+            acceptPluginFileOpens(shell->window());
 #if RHINE_SENTRY
             RhineSentry::startup(sentryStartup.elapsed());
 #endif
@@ -1493,6 +1254,14 @@ int main(int argc, char **argv) {
     auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
     CrashDiagnostics::attach(window);
     QQuickGraphicsConfiguration graphics;
+#ifdef Q_OS_WIN
+    graphics.setAutomaticPipelineCache(false);
+    const auto pipelineCache = AppStorage::cacheDirectory() + "/shaders/pipeline.cache";
+    if (QFileInfo::exists(pipelineCache)) {
+        graphics.setPipelineCacheLoadFile(pipelineCache);
+    }
+    graphics.setPipelineCacheSaveFile(pipelineCache);
+#endif
     // 让 Qt Quick 的 RHI 开启时间戳查询；渲染器在每帧结束时读取
     // lastCompletedGpuTime() 并发布到性能面板。后端不支持时该值保持为空。
     graphics.setTimestamps(true);
@@ -1500,16 +1269,48 @@ int main(int argc, char **argv) {
     // 这里和 VulkanPresentationBackend 各登记一次，因为存在只走其中一条路径的启动方式。
     RhineRender::requestTimestamps();
     window->setGraphicsConfiguration(graphics);
+#if !RHINE_MOBILE
+    // A saved MV preference must not make the auxiliary window the first rendered window.
+    // frameSwapped comes from the render thread; create QML windows on the GUI thread afterwards.
+    QObject::connect(window, &QQuickWindow::frameSwapped, &engine, initializeMvWindows,
+                     Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection));
+#endif
+#ifdef Q_OS_WIN
+    taskbar.bindWindow(window);
+    if (rememberWindowSize) {
+        if (startupPosition) {
+            window->setPosition(*startupPosition);
+        }
+        window->resize(startupWindowSize);
+    }
+    window->show();
+    if (rememberWindowSize) {
+        WindowsWindowSize::track(window);
+        if (startupMaximized) {
+            window->showMaximized();
+        }
+    }
+    // 无边框主窗口创建后补一次 DWM 圆角请求
+    applyWindowsRoundedCorners(window);
+#endif
     backend->setWindow(window);
+#if !defined(Q_OS_ANDROID) && \
+    (defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX))
+    std::unique_ptr<DesktopTray> tray;
+    tray = std::make_unique<DesktopTray>(window, backend.get(), &application);
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+    if (tray && desktopLyricsSettings) {
+        tray->attachDesktopLyrics(desktopLyricsSettings.get());
+    }
+#endif
+#endif
 #ifdef Q_OS_IOS
     configureIOSWindow(window, backend.get());
 #elif defined(Q_OS_ANDROID)
     configureAndroidWindow(window, backend.get());
 #endif
     window->installEventFilter(backend.get());
-#ifndef Q_OS_ANDROID
     profiler->attach(window);
-#endif
 #if !RHINE_MOBILE
     if (playbackGuiTest) {
         qInfo("PLAYBACK_GUI_READY");
@@ -1566,7 +1367,11 @@ int main(int argc, char **argv) {
         }
         auto poll = new QTimer(backend.get());
         poll->setInterval(200);
+#ifdef Q_OS_LINUX
+        auto reviewed = std::make_shared<bool>(false);
+#else
         bool *reviewed = new bool(false);
+#endif
         QObject::connect(poll, &QTimer::timeout, backend.get(), [&, path, captureMode, poll, reviewed] {
             if (!backend->ready()) {
                 return;
@@ -1583,7 +1388,9 @@ int main(int argc, char **argv) {
                 return;
             }
             poll->stop();
+#ifndef Q_OS_LINUX
             delete reviewed;
+#endif
             backend->snapshot(path);
             auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
             if (window) {
@@ -1593,9 +1400,7 @@ int main(int argc, char **argv) {
         });
         poll->start();
     }
-#ifndef Q_OS_ANDROID
     acceptPluginFileOpens(window);
-#endif
 #if RHINE_SENTRY
     RhineSentry::startup(sentryStartup.elapsed());
 #endif

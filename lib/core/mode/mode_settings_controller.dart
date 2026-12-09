@@ -5,7 +5,7 @@ import 'mode_store.dart';
 const String modeRestartHint = '请完全退出应用，再从桌面图标启动以应用变更。';
 
 String modeLabel(RhineMode mode) => switch (mode) {
-  RhineMode.full => '完全模式（过时）',
+  RhineMode.full => '驻派模式',
   RhineMode.lite => '行动模式',
 };
 

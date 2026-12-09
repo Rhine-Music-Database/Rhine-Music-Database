@@ -6,14 +6,12 @@
 #include <QElapsedTimer>
 #include <QPainter>
 #include <QQuickWindow>
-#if defined(Q_OS_MACOS) || defined(Q_OS_ANDROID)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#include "render/HudPaintStats.h"
 #include "render/HudUploadTexture.h"
 #include <QSGSimpleTextureNode>
 #include <QSGTransformNode>
 #include <QtMath>
-#endif
-#if defined(Q_OS_ANDROID)
-#include "render/HudPaintStats.h"
 #endif
 Hud::Hud(QQuickItem *parent) : QQuickPaintedItem(parent) {
     setOpaquePainting(false);
@@ -30,6 +28,10 @@ void Hud::setEngine(Engine *engine) {
     if (engine) {
         connect(engine, &Engine::hudUpdated, this, [this] { scheduleUpdate(); });
     }
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+    m_dynamicDirty = m_staticDirty = true;
+    m_fullRepaint = m_staticFullRepaint = true;
+#endif
     emit engineChanged();
     update();
 }
@@ -42,8 +44,12 @@ void Hud::requestWindowFrame() {
         w->update();
     }
 }
-#if defined(Q_OS_ANDROID)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
 namespace {
+bool hudPartialUpdatesEnabled() {
+    static const bool enabled = qEnvironmentVariable("RHINE_HUD_DIRTY_RECT") != QLatin1String("0");
+    return enabled;
+}
 /// 舞台坐标脏区 → item 逻辑坐标。归因失效（空矩形、不足 1 像素、超过 92% 画布）
 /// 时返回 full=true，调用方整块重画——绝不能静默跳过，那会让纹理停在上一份内容。
 struct HudItemRegion {
@@ -76,23 +82,8 @@ HudItemRegion hudItemRegion(QRectF stage, double scale, double itemWidth, double
 #endif
 
 void Hud::scheduleUpdate() {
-#if defined(Q_OS_ANDROID)
-    // HUDFLOW 诊断（第六轮，默认开、限流）：区分「调度没发生」和「调度了但出帧链断了」。
-    static int schedCount = 0;
-    if (++schedCount % 240 == 1) {
-        qWarning("HUDFLOW 调度 #%d: fullRepaint=%d staticFull=%d engineDirtyFull=%d item=%dx%d",
-                 schedCount, int(m_fullRepaint), int(m_staticFullRepaint),
-                 int(m_engine && m_engine->hudDirtyFull()), int(width()), int(height()));
-    }
-    // 局部重绘：命令流比对出改动区域，只重画这块、只上传这块（见 render/HudDirtyRect.h）。
-    // 默认开启；RHINE_HUD_DIRTY_RECT=0 退回整窗重绘，方便 A/B。
-    // 注意别写成 qEnvironmentVariableIntValue(...) != 0——变量未设置时它返回 0，
-    // 那个写法会让"默认开启"的开关实际是关的。
-    static const bool partial = [] {
-        const auto value = qEnvironmentVariable("RHINE_HUD_DIRTY_RECT");
-        return value.isEmpty() || value != QLatin1String("0");
-    }();
-    if (partial && m_engine && width() > 0 && height() > 0) {
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+    if (hudPartialUpdatesEnabled() && m_engine && width() > 0 && height() > 0) {
         const double scale = height() / 1080;
         const bool layered = m_engine->hudLayered();
         QRectF pending;
@@ -117,18 +108,19 @@ void Hud::scheduleUpdate() {
             target = target.isNull() ? region.rect : target.united(region.rect);
             pending = pending.isNull() ? region.rect : pending.united(region.rect);
         };
-        accumulate(m_engine->hudDirtyStage(), m_engine->hudDirtyFull(),
-                   !layered || m_engine->hudDynamicChanged(), m_dynamicDirty, m_fullRepaint,
-                   m_pendingDirty);
+#ifdef Q_OS_IOS
+        const bool dynamicChanged = !layered || m_engine->hudDynamicChanged();
+#else
+        const bool dynamicChanged = m_engine->hudDynamicChanged();
+#endif
+        accumulate(m_engine->hudDirtyStage(), m_engine->hudDirtyFull(), dynamicChanged,
+                   m_dynamicDirty, m_fullRepaint, m_pendingDirty);
         if (layered) {
             accumulate(m_engine->hudStaticDirtyStage(), m_engine->hudStaticDirtyFull(),
                        m_engine->hudStaticChanged(), m_staticDirty, m_staticFullRepaint,
                        m_pendingStatic);
         }
         if (!m_dynamicDirty && !m_staticDirty) {
-            // 过渡期 Engine 会「命令流没变也发一帧」逼呈现。这一帧确实无事可画，
-            // 直接回报已消费，别让引擎的兜底轮询空转到超时。
-            m_engine->noteHudFramePainted();
             return;
         }
         if (m_fullRepaint || m_staticFullRepaint) {
@@ -137,21 +129,6 @@ void Hud::scheduleUpdate() {
         if (anyFull) {
             QQuickPaintedItem::update();
         } else {
-            // 观测：滑动时到底脏了多少。设备上设不了环境变量，所以默认开着、
-            // 只按次数限流（每 240 次局部重绘一行），定位完这段可以删。
-            static int probeFrames = 0;
-            static double probeArea = 0;
-            static double probePeak = 0;
-            const double ratio = pending.width() * pending.height() / (width() * height());
-            probeArea += ratio;
-            probePeak = qMax(probePeak, ratio);
-            if (++probeFrames >= 240) {
-                qInfo("HUD 脏区: 平均 %.1f%% / 峰值 %.1f%% 画布", probeArea / probeFrames * 100,
-                      probePeak * 100);
-                probeArea = 0;
-                probePeak = 0;
-                probeFrames = 0;
-            }
             QQuickPaintedItem::update(pending.toAlignedRect());
         }
         requestWindowFrame();
@@ -229,8 +206,12 @@ void Hud::paintCommands(QPainter *painter, const QJsonArray &commands) {
         return;
     }
 #endif
-#if defined(Q_OS_DARWIN)
+#if defined(Q_OS_DARWIN) || defined(Q_OS_ANDROID)
+#if defined(Q_OS_ANDROID)
+    static const bool cacheText = qEnvironmentVariable("RHINE_HUD_TEXT_CACHE") != QLatin1String("0");
+#else
     static const bool cacheText = qEnvironmentVariableIntValue("RHINE_HUD_TEXT_CACHE") == 1;
+#endif
     m_engine->glyphs()->commands(*painter, commands,
                                  [this](QString key) { return m_engine->host.image(key); }, cacheText);
 #else
@@ -239,82 +220,30 @@ void Hud::paintCommands(QPainter *painter, const QJsonArray &commands) {
 #endif
 }
 
-#ifdef Q_OS_DARWIN
-/** Metal 排障候选：复用原绘制顺序和物理尺寸，只替换纹理上传策略。 */
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+/** 独立保存静态与动态 HUD 像素，重画并上传发生变化的区域。 */
 QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData) {
-#ifdef Q_OS_MACOS
-    static const bool partialUpload = qEnvironmentVariableIntValue("RHINE_HUD_PARTIAL_UPLOAD") == 1;
-    if (partialUpload && window() && window()->rhi() && window()->rhi()->backend() == QRhi::Metal) {
-        const QSize logical(qCeil(width()), qCeil(height()));
-        const auto pixels = logical * window()->effectiveDevicePixelRatio();
-        if (pixels.isEmpty()) {
-            delete oldNode;
-            return nullptr;
-        }
-        auto node = static_cast<QSGSimpleTextureNode *>(oldNode);
-        auto texture = node ? static_cast<RhineRender::HudUploadTexture *>(node->texture())
-                            : new RhineRender::HudUploadTexture();
-        texture->paint(pixels, [&](QPainter &painter) {
-            painter.scale(double(pixels.width()) / logical.width(),
-                          double(pixels.height()) / logical.height());
-            paint(&painter);
-        });
-        if (!node) {
-            node = new QSGSimpleTextureNode();
-            node->setTexture(texture);
-            node->setOwnsTexture(true);
-        }
-        node->setRect(0, 0, logical.width(), logical.height());
-        node->setSourceRect(QRectF(QPointF(), pixels));
-        node->setFiltering(smooth() ? QSGTexture::Linear : QSGTexture::Nearest);
-        node->markDirty(QSGNode::DirtyMaterial);
-        return node;
+#ifdef Q_OS_WIN
+    // Diagnostic A/B keeps input and HUD command generation active while removing rasterization and upload.
+    static const bool skipPaint = qEnvironmentVariableIntValue("RHINE_HUD_SKIP_PAINT") == 1;
+    if (skipPaint) {
+        delete oldNode;
+        return nullptr;
     }
 #endif
-    return QQuickPaintedItem::updatePaintNode(oldNode, updateData);
-}
-
-#endif
-
-#if defined(Q_OS_ANDROID)
-/**
- * Android：把 HUD 画进自己管的纹理，只重传改动过的子矩形。
- *
- * 默认的 QQuickPaintedItem 节点不管脏区大小，每次 commit 都 `uploadTexture(整张)`，
- * 2880x1800 就是每帧 20.7MB 的写带宽；叠上整张画布的透明清屏，滑动时等于每帧
- * 白白来回搬 40MB 以上。这里换成子区域上传，块大小由命令流比对给出。
- *
- * 分层（见 render/HudLayers.h）：命令流被切成「静态前缀 / 动态条带」两段，各一张纹理、
- * 各一个节点，静态在前动态在后。静态前缀（列表遮罩、品牌、导航、footer）不变时
- * 这一层完全不画、不上传——滑列表时它覆盖整个列表条带，正是单层脏区退化成整屏的原因。
- */
-QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData) {
-    const bool hadNode = oldNode != nullptr;
-    static const bool partial = [] {
-        const auto value = qEnvironmentVariable("RHINE_HUD_DIRTY_RECT");
-        return value.isEmpty() || value != QLatin1String("0");
-    }();
-    // 分层开关：默认开，RHINE_HUD_LAYERED=0 退回单层（A/B 与现场排障用）。
-    static const bool layeredEnabled = [] {
-        const auto value = qEnvironmentVariable("RHINE_HUD_LAYERED");
-        return value.isEmpty() || value != QLatin1String("0");
-    }();
-    if (!partial || !window() || !window()->rhi()) {
-        if (m_engine) {
-            m_engine->noteHudFramePainted();
-        }
-        if (m_layeredNode) {
-            // 退回默认绘制路径：节点形态不同，不能把这个容器节点交给基类强转。
-            delete oldNode;
-            m_layeredNode = false;
-            m_fullRepaint = true;
-            m_staticFullRepaint = true;
-            m_dynamicDirty = true;
-            m_staticDirty = true;
-        }
+    auto *rhi = window() ? window()->rhi() : nullptr;
+    const bool useCustomTexture = hudPartialUpdatesEnabled() && rhi;
+    if (useCustomTexture != m_customTextureNode) {
+        // Qt 的默认节点与自有纹理节点使用不同类型，切换渲染设备时从空节点开始。
+        delete oldNode;
+        oldNode = nullptr;
+        m_layeredNode = false;
+        m_customTextureNode = useCustomTexture;
+    }
+    if (!useCustomTexture) {
         return QQuickPaintedItem::updatePaintNode(oldNode, updateData);
     }
-    const QSize logical(qCeil(width()), qCeil(height()));
+    const QSizeF logical(width(), height());
     if (logical.isEmpty()) {
         delete oldNode;
         m_layeredNode = false;
@@ -329,7 +258,9 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
     const double dpr = window()->effectiveDevicePixelRatio();
     const QSize pixels(qMax(1, qRound(logical.width() * dpr * texScale)),
                        qMax(1, qRound(logical.height() * dpr * texScale)));
-    const bool layered = layeredEnabled && m_engine && m_engine->hudLayered();
+    const bool layered = m_engine && m_engine->hudLayered();
+    const bool geometryChanged = m_renderedSize != logical;
+    m_renderedSize = logical;
     // item 逻辑坐标 → 纹理像素：脏区按比例换算并向外取整 1 像素，避免取整切掉边缘。
     auto pixelRegion = [&](const QRectF &dirty, bool full) {
         if (full || dirty.isNull()) {
@@ -356,6 +287,7 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
         texture->paintRegion(pixels, region, [&](QPainter &painter) {
             painter.scale(double(pixels.width()) / logical.width(),
                           double(pixels.height()) / logical.height());
+            painter.scale(height() / 1080, height() / 1080);
             paintCommands(&painter, commands);
         });
     };
@@ -380,9 +312,9 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
             root = new QSGTransformNode;
             background = new QSGSimpleTextureNode;
             foreground = new QSGSimpleTextureNode;
-            background->setTexture(new RhineRender::HudUploadTexture);
+            background->setTexture(new RhineRender::HudUploadTexture(rhi));
             background->setOwnsTexture(true);
-            foreground->setTexture(new RhineRender::HudUploadTexture);
+            foreground->setTexture(new RhineRender::HudUploadTexture(rhi));
             foreground->setOwnsTexture(true);
             root->appendChildNode(background);
             root->appendChildNode(foreground);
@@ -392,19 +324,16 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
             m_dynamicDirty = true;
             m_staticDirty = true;
         }
-        const QRect staticRegion = m_staticDirty ? pixelRegion(m_pendingStatic, m_staticFullRepaint)
-                                                 : QRect();
-        const QRect dynamicRegion = m_dynamicDirty ? pixelRegion(m_pendingDirty, m_fullRepaint)
-                                                   : QRect();
-        // HUDFLOW 诊断（默认开、限流）：sync 真发生了才有这行。两层都 0x0 表示这一帧
-        // 被判定为「无事可画」——若此时 Engine 侧 pending 仍置位，说明握手没被清掉。
-        static int nodeCount = 0;
-        if (++nodeCount % 240 == 1) {
-            qWarning("HUDFLOW sync #%d: layered bg=%dx%d fg=%dx%d full=%d/%d node=%d", nodeCount,
-                     staticRegion.width(), staticRegion.height(), dynamicRegion.width(),
-                     dynamicRegion.height(), int(m_staticFullRepaint), int(m_fullRepaint),
-                     int(hadNode));
-        }
+        auto bgTex = static_cast<RhineRender::HudUploadTexture *>(background->texture());
+        auto fgTex = static_cast<RhineRender::HudUploadTexture *>(foreground->texture());
+        const bool bgResized = geometryChanged || bgTex->textureSize() != pixels;
+        const bool fgResized = geometryChanged || fgTex->textureSize() != pixels;
+        const QRect staticRegion =
+            (m_staticDirty || bgResized) ? pixelRegion(m_pendingStatic, m_staticFullRepaint || bgResized)
+                                         : QRect();
+        const QRect dynamicRegion =
+            (m_dynamicDirty || fgResized) ? pixelRegion(m_pendingDirty, m_fullRepaint || fgResized)
+                                          : QRect();
         if (!staticRegion.isEmpty() || !dynamicRegion.isEmpty()) {
             // 与单层路径同一口径：一帧记一次 paints，命令条数记两段之和，
             // hudNs 覆盖两层的栅格化时间（这才是这一帧真实的 HUD 成本）。
@@ -424,15 +353,6 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
         m_fullRepaint = false;
         m_pendingStatic = QRectF();
         m_pendingDirty = QRectF();
-        if ((!staticRegion.isEmpty() || !dynamicRegion.isEmpty()) &&
-            m_engine->noteHudFramePainted()) {
-            static int consumedFrames = 0;
-            if (++consumedFrames % 20 == 1) {
-                qInfo("HUD frame: consumed bg=%dx%d fg=%dx%d (render sync 已发生)",
-                      staticRegion.width(), staticRegion.height(), dynamicRegion.width(),
-                      dynamicRegion.height());
-            }
-        }
         return root;
     }
     if (m_layeredNode) {
@@ -447,16 +367,10 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
     }
     auto node = static_cast<QSGSimpleTextureNode *>(oldNode);
     auto texture = node ? static_cast<RhineRender::HudUploadTexture *>(node->texture())
-                        : new RhineRender::HudUploadTexture();
-    const QRect region = m_dynamicDirty ? pixelRegion(m_pendingDirty, m_fullRepaint) : QRect();
-    // HUDFLOW 诊断（第六轮，默认开、限流）：region=0x0 表示被判定为「无事可画」——
-    // 若此时 Engine 侧 pending 仍置位，说明 item 脏位/基线出了问题。
-    static int nodeCount = 0;
-    if (++nodeCount % 240 == 1) {
-        qWarning("HUDFLOW sync #%d: region=%dx%d full=%d pending=%dx%d node=%d", nodeCount,
-                 region.width(), region.height(), int(m_fullRepaint), int(m_pendingDirty.width()),
-                 int(m_pendingDirty.height()), int(node != nullptr));
-    }
+                        : new RhineRender::HudUploadTexture(rhi);
+    const bool resized = geometryChanged || texture->textureSize() != pixels;
+    const QRect region =
+        (m_dynamicDirty || resized) ? pixelRegion(m_pendingDirty, m_fullRepaint || resized) : QRect();
     if (!node) {
         node = new QSGSimpleTextureNode();
         node->setTexture(texture);
@@ -484,17 +398,6 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
     m_staticFullRepaint = false;
     m_pendingDirty = QRectF();
     m_pendingStatic = QRectF();
-    if (m_engine && !region.isEmpty()) {
-        // 只有真正把命令流画进了纹理才允许 Engine 恢复连轴转；上面 fallback 分支
-        // 也在自己的出口清位。区域为空时不画也不清位（交给 Engine 的 2 秒兜底）。
-        if (m_engine->noteHudFramePainted()) {
-            static int consumedFrames = 0;
-            if (++consumedFrames % 20 == 1) {
-                qInfo("HUD frame: consumed region=%dx%d (render sync 已发生)", region.width(),
-                      region.height());
-            }
-        }
-    }
     return node;
 }
 #endif

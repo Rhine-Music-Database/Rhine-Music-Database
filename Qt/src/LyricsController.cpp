@@ -52,11 +52,13 @@ QString recordingVersion(const QJsonObject &track) {
     return versions.join('/');
 }
 
-// 持久化只接收歌词协议字段，插件返回的扩展数据留在内存。
-QJsonObject cacheDocument(const QJsonObject &document) {
+QJsonArray cachedLyricLines(const QJsonArray &source) {
     QJsonArray lines;
-    for (const auto &value : document["lines"].toArray()) {
+    for (const auto &value : source) {
         const auto line = value.toObject();
+        if (!line["startMs"].isDouble() || !line["text"].isString()) {
+            continue;
+        }
         QJsonObject stored{{"startMs", line["startMs"]}, {"text", line["text"]}};
         if (line["endMs"].isDouble()) {
             stored["endMs"] = line["endMs"];
@@ -81,8 +83,40 @@ QJsonObject cacheDocument(const QJsonObject &document) {
         }
         lines.append(stored);
     }
-    return {{"version", 1}, {"source", document["source"].toString()}, {"timing", document["timing"]},
-            {"offsetMs", document["offsetMs"]}, {"plainText", document["plainText"]}, {"lines", lines}};
+    return lines;
+}
+
+// 保存原文及罗马音的独立时间轴，离线读取时也能按原句重新对齐。
+QJsonObject cacheDocument(const QJsonObject &document) {
+    QJsonObject cached{{"version", 1},
+                       {"source", document["source"].toString()},
+                       {"timing", document["timing"]},
+                       {"offsetMs", document["offsetMs"]},
+                       {"plainText", document["plainText"]},
+                       {"lines", cachedLyricLines(document["lines"].toArray())}};
+    const auto romanization = document["romanization"].toObject();
+    const auto language = document["language"].toString();
+    if (!language.isEmpty() && language.size() <= 80) {
+        cached["language"] = language;
+    }
+    QJsonObject tracks;
+    for (const auto *name : {"line", "word"}) {
+        const auto track = romanization.value(name).toObject();
+        const auto offset = track["offsetMs"];
+        const auto lines = track["lines"].toArray();
+        if (offset.isDouble() && std::abs(offset.toDouble()) <= 10000 && !lines.isEmpty() &&
+            lines.size() <= 5000) {
+            tracks[name] = QJsonObject{{"offsetMs", offset}, {"lines", cachedLyricLines(lines)}};
+        }
+    }
+    if (!tracks.isEmpty()) {
+        const auto scheme = romanization["scheme"].toString();
+        if (!scheme.isEmpty() && scheme.size() <= 40) {
+            tracks["scheme"] = scheme;
+        }
+        cached["romanization"] = tracks;
+    }
+    return cached;
 }
 
 QString providerVersion(const QString &id) {
@@ -90,6 +124,10 @@ QString providerVersion(const QString &id) {
     return registry.manifest(id)["version"].toString(
         registry.descriptor(id)["version"].toString(QStringLiteral("0")));
 }
+}
+
+bool LyricsController::hasNeteaseLyrics() const {
+    return m_providers.contains(QStringLiteral("netease"));
 }
 
 void LyricsController::rebuildProviders() {
@@ -105,6 +143,7 @@ void LyricsController::rebuildProviders() {
         api->provider = id;
         m_apis.emplace(id, std::move(api));
     }
+    sirenSource = hasNeteaseLyrics() ? QStringLiteral("netease") : QStringLiteral("siren");
 }
 
 /** 插件 Registry 换代后重建歌词来源与 API 路由，旧异步结果由代数隔离。 */
@@ -118,6 +157,15 @@ void LyricsController::reloadProviders() {
     rebuildProviders();
     if (localSource != "auto" && localSource != "local" && !m_providers.contains(localSource)) {
         localSource = "auto";
+    }
+    if (!hasNeteaseLyrics()) {
+        // 网易云插件卸载或禁用后，清除按曲目记录的网易云歌词偏好，统一回退塞壬官方源。
+        const auto keys = m_sirenSources.keys();
+        for (const auto &key : keys) {
+            if (m_sirenSources.value(key).toString() == "netease") {
+                m_sirenSources.remove(key);
+            }
+        }
     }
     emit changed();
 }
@@ -231,12 +279,9 @@ MusicApi &LyricsController::api(const QString &provider) {
     if (hit != m_apis.end()) {
         return *hit->second;
     }
-    static std::unique_ptr<MusicApi> fallback;
-    if (!fallback) {
-        fallback = std::make_unique<MusicApi>(m_host);
-    }
-    fallback->provider = provider;
-    return *fallback;
+    auto api = std::make_unique<MusicApi>(m_host);
+    api->provider = provider;
+    return *m_apis.emplace(provider, std::move(api)).first->second;
 }
 
 MusicApi::Valid LyricsController::valid(const Pending &pending) {
@@ -298,19 +343,39 @@ void LyricsController::loadCandidateCover(const Pending &pending, const QJsonObj
         valid(pending));
 }
 
-/** 本地歌曲歌词来源选择 */
+/** 本地与塞壬歌曲的歌词来源选择。 */
 void LyricsController::selectLocalSource(const QJsonObject &track, const QString &source) {
     if (remoteCommand("source", {{"track", track}, {"source", source}})) {
         return;
     }
-    if (track["provider"] != "local" || track["id"].toString().isEmpty() ||
-        (!QStringList{"auto", "local"}.contains(source) && !m_providers.contains(source))) {
+    const auto provider = track["provider"].toString();
+    const auto trackId = track["id"].toString();
+    if (trackId.isEmpty()) {
         return;
     }
-    if (m_localSources.size() >= 200 && !m_localSources.contains(track["id"].toString())) {
+    if (provider == "siren") {
+        if (source != "siren" && source != "netease") {
+            return;
+        }
+        if (source == "netease" && !hasNeteaseLyrics()) {
+            return;
+        }
+        if (m_sirenSources.size() >= 200 && !m_sirenSources.contains(trackId)) {
+            m_sirenSources = {};
+        }
+        m_sirenSources[trackId] = source;
+        sirenSource = source;
+        m_lyricsRetryAfter.remove(trackKey(track));
+        load(track, true);
+        return;
+    }
+    if (provider != "local" || (!QStringList{"auto", "local"}.contains(source) && !m_providers.contains(source))) {
+        return;
+    }
+    if (m_localSources.size() >= 200 && !m_localSources.contains(trackId)) {
         m_localSources = {};
     }
-    m_localSources[track["id"].toString()] = source;
+    m_localSources[trackId] = source;
     load(track, true);
 }
 
@@ -334,7 +399,22 @@ void LyricsController::load(const QJsonObject &track, bool retry) {
         loadLocal(track, pending, retry);
         return;
     }
-    const auto pending = newLoad(track, QStringLiteral("auto"));
+    QString selection = QStringLiteral("auto");
+    if (track["provider"] == "siren") {
+        // 安装网易云插件后无论是否登录都默认走网易云，未安装时回退塞壬官方歌词源。
+        const auto defaultSource =
+            hasNeteaseLyrics() ? QStringLiteral("netease") : QStringLiteral("siren");
+        auto chosen = m_sirenSources.value(track["id"].toString()).toString(defaultSource);
+        if (chosen != "siren" && chosen != "netease") {
+            chosen = defaultSource;
+        }
+        if (chosen == "netease" && !hasNeteaseLyrics()) {
+            chosen = QStringLiteral("siren");
+        }
+        sirenSource = chosen;
+        selection = sirenSource;
+    }
+    const auto pending = newLoad(track, selection);
     pending->needsCover = track["cover"].toString().isEmpty();
     if (retry) {
         loadOnline(pending);
@@ -349,16 +429,40 @@ void LyricsController::load(const QJsonObject &track, bool retry) {
 
 void LyricsController::loadOnline(const Pending &pending) {
     if (pending->track["provider"] == "siren") {
-        if (m_lyricsRetryAfter.value(currentKey) > QDateTime::currentMSecsSinceEpoch()) {
-            status = "empty";
-            message = QStringLiteral("暂无歌词");
+        if (pending->selection == "netease" && hasNeteaseLyrics()) {
+            if (m_lyricsRetryAfter.value(currentKey) > QDateTime::currentMSecsSinceEpoch()) {
+                status = "empty";
+                message = QStringLiteral("暂无歌词");
+                emit changed();
+                return;
+            }
+            status = "loading";
+            message = QStringLiteral("正在从网易云音乐读取歌词…");
             emit changed();
+            pending->lyricSource = QStringLiteral("netease");
+            supplement(pending);
             return;
         }
         status = "loading";
-        message = QStringLiteral("正在匹配歌词来源…");
+        message = QStringLiteral("正在读取歌词…");
         emit changed();
-        supplement(pending);
+        api(QStringLiteral("siren"))
+            .call(
+                "lyrics", {pending->track},
+                [this, pending](MusicReply result) {
+                    pending->networkFailed = !result.ok();
+                    const auto document = result.value.toObject();
+                    if (result.ok() && validDocument(document) &&
+                        (!document["lines"].toArray().isEmpty() ||
+                         !document["plainText"].toString().isEmpty())) {
+                        pending->native = document;
+                        pending->lyricsProvider = QStringLiteral("siren");
+                        accept(document, pending);
+                        return;
+                    }
+                    finish(pending);
+                },
+                valid(pending));
         return;
     }
     status = "loading";
@@ -869,7 +973,8 @@ QJsonObject LyricsController::playbackSnapshot() const {
             {"offsetMs", offsetMs},
             {"positionMs", positionMs},
             {"globalOffsetMs", m_globalOffsetMs},
-            {"localSource", localSource}};
+            {"localSource", localSource},
+            {"sirenSource", sirenSource}};
 }
 
 void LyricsController::applyPlaybackSnapshot(const QJsonObject &snapshot) {
@@ -882,4 +987,6 @@ void LyricsController::applyPlaybackSnapshot(const QJsonObject &snapshot) {
     positionMs = snapshot["positionMs"].toDouble();
     m_globalOffsetMs = snapshot["globalOffsetMs"].toDouble();
     localSource = snapshot["localSource"].toString("auto");
+    sirenSource = snapshot["sirenSource"].toString(
+        hasNeteaseLyrics() ? QStringLiteral("netease") : QStringLiteral("siren"));
 }

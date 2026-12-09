@@ -94,8 +94,18 @@ async function main() {
         } else if (file.endsWith('.qml')) {
             // 默认只调整排版，不排序导入和属性，保持 QML 初始化顺序。
             const qtRoot = process.env.QT_ROOT || '';
-            const qmlformat = process.env.QMLFORMAT || path.join(qtRoot, 'bin', 'qmlformat');
-            formatted = run(qmlformat, ['--indent-width', '4', '--newline', 'unix', file]);
+            const candidates = [
+                process.env.QMLFORMAT,
+                path.join(qtRoot, 'lib', 'qt6', 'bin', 'qmlformat'),
+                path.join(qtRoot, 'lib64', 'qt6', 'bin', 'qmlformat'),
+                path.join(qtRoot, 'bin', 'qmlformat'),
+                '/usr/lib/qt6/bin/qmlformat',
+            ].filter(Boolean);
+            const qmlformat = candidates.find((candidate) => fs.existsSync(candidate));
+            if (!qmlformat) {
+                throw new Error('找不到 Qt 6 qmlformat；请设置 QMLFORMAT 或 QT_ROOT');
+            }
+            formatted = run(qmlformat, ['--newline', 'unix', file]);
         } else if (file.endsWith('.py')) {
             formatted = run(python, ['-m', 'black', '--quiet', '--config', 'pyproject.toml', '-'], {
                 input: source,

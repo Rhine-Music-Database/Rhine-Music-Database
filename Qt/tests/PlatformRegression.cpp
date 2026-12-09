@@ -222,7 +222,8 @@ bool storageRegression(const QString &directory) {
     }
 #if defined(Q_OS_LINUX)
     const QByteArray credential("offline-credential-fixture");
-    ok &= check(platformSaveCredential(credential).isEmpty(), "Linux credential saved locally");
+    ok &= check(platformSaveCredential(credential, "alpha").isEmpty(),
+                "Linux credential saved locally");
     ok &= check(QFile::exists(first + "/data/account.credential"), "Credential file stays portable");
     // 登录态只允许当前用户读写，命令行与备份工具不会意外外泄。
     struct stat status{};
@@ -230,7 +231,7 @@ bool storageRegression(const QString &directory) {
                     (status.st_mode & 0777) == 0600,
                 "Linux credential file is owner-only");
     ok &= check(platformCredential() == credential, "Linux credential round trip");
-    platformDeleteCredential();
+    platformDeleteCredential("alpha");
     ok &= check(!QFile::exists(first + "/data/account.credential"), "Credential logout removes local file");
 #endif
     const auto second = directory + "/独立应用 B";
@@ -302,7 +303,7 @@ class AudioPlayerRegression {
 
     // 没有输出设备时不会访问网络，可验证真实 load 路径的本地文件与未知来源边界。
     static bool sourceRegression() {
-        AudioPlayer audio;
+        AudioPlayer audio(nullptr, false);
 #ifdef Q_OS_MACOS
         audio.useApplePlayback = false;
 #endif
@@ -384,7 +385,7 @@ class AudioPlayerRegression {
     }
 
     static bool run() {
-        AudioPlayer audio;
+        AudioPlayer audio(nullptr, false);
 #ifdef Q_OS_MACOS
         audio.useApplePlayback = false;
 #endif

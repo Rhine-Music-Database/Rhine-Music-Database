@@ -253,8 +253,7 @@ void MusicLibrary::mutate(QString route, QJsonObject values, std::function<void(
         const auto id = values["id"].toString();
         const bool ok = collections && collections->deletePlaylist(id);
         if (ok) {
-            lists[2] = collections->playlists();
-            totals[2] = int(lists[2].size());
+            refreshSirenPlaylists();
             status = QStringLiteral("已删除歌单");
             if (success) {
                 success({{"id", id}});
@@ -490,8 +489,7 @@ void MusicLibrary::playlistForm(QString kind, QString name, QString id, Completi
         if (kind == "create") {
             ok = !collections->createPlaylist(name).isEmpty();
             if (ok) {
-                lists[2] = collections->playlists();
-                totals[2] = int(lists[2].size());
+                refreshSirenPlaylists();
                 status = QStringLiteral("已创建歌单：") + name;
             } else {
                 status = QStringLiteral("无法创建歌单，请检查名称或数量上限");
@@ -499,8 +497,7 @@ void MusicLibrary::playlistForm(QString kind, QString name, QString id, Completi
         } else if (kind == "rename") {
             ok = collections->renamePlaylist(id, name);
             if (ok) {
-                lists[2] = collections->playlists();
-                totals[2] = int(lists[2].size());
+                refreshSirenPlaylists();
                 if (directory && directory->item["id"] == id) {
                     directory->item["title"] = name;
                 }
@@ -552,6 +549,7 @@ void MusicLibrary::playlistForm(QString kind, QString name, QString id, Completi
                 if (directory && directory->item["id"] == id) {
                     directory->item["title"] = verifiedName;
                 }
+                archivePlaylistEdited(id, false);
             }
             totals[2] = int(lists[2].size());
         },
@@ -586,21 +584,7 @@ void MusicLibrary::playlistTrack(QString id, QJsonObject value, bool remove, Com
             }
             return;
         }
-        const auto previous = lists[2];
-        auto updated = collections->playlists();
-        for (qsizetype row = 0; row < updated.size(); ++row) {
-            auto item = updated.at(row).toObject();
-            for (const auto &old : previous) {
-                const auto object = old.toObject();
-                if (object["id"] == item["id"] && !object["cover"].toString().isEmpty()) {
-                    item["cover"] = object["cover"];
-                    break;
-                }
-            }
-            updated.replace(row, item);
-        }
-        lists[2] = updated;
-        totals[2] = int(lists[2].size());
+        refreshSirenPlaylists();
         if (directory && directory->item["id"] == id && (remove ? existed : !existed)) {
             const auto contained = MusicData::indexOfId(directory->songs, songID) >= 0;
             // 歌单曲目从新到旧
@@ -644,22 +628,37 @@ void MusicLibrary::playlistTrack(QString id, QJsonObject value, bool remove, Com
     mutate(
         "/playlist/tracks", {{"pid", id}, {"tracks", value["id"]}, {"op", remove ? "del" : "add"}},
         [this, id, value, remove](QJsonObject) {
-            if (!directory || directory->item["id"] != id) {
+            archivePlaylistEdited(id, true);
+            if (!directory || directory->item["id"] != id || directory->item["kind"] != "playlist") {
                 return;
             }
-            const auto contained = MusicData::indexOfId(directory->songs, value["id"].toString()) >= 0;
-            const auto songs = remove ? without(directory->songs, "id", value["id"])
-                                      : MusicData::unique(directory->songs, {value});
+            const auto songId = value["id"].toString();
+            const bool contained = MusicData::indexOfId(directory->songs, songId) >= 0;
+            const bool archive = desktopArchiveViewing();
+            const auto old = MusicData::indexOf(directory->ids, songId);
+            if (archive && !remove && (contained || old >= 0)) {
+                return;
+            }
+            QJsonArray songs;
+            if (remove) {
+                songs = without(directory->songs, "id", songId);
+            } else if (archive) {
+                songs = MusicData::unique({value}, directory->songs);
+            } else {
+                songs = MusicData::unique(directory->songs, {value});
+            }
             directory->updateSongs(songs, directory->sortField);
             if (remove) {
-                const auto old = MusicData::indexOf(directory->ids, value["id"]);
                 if (old >= 0 && old < directory->cursor) {
-                    directory->cursor = std::max(0, directory->cursor - 1);
+                    --directory->cursor;
                 }
-                directory->ids = without(directory->ids, {}, value["id"]);
+                directory->ids = without(directory->ids, {}, songId);
                 directory->item["trackCount"] = std::max(0, directory->item["trackCount"].toInt() - 1);
-                directory->index = std::min(directory->index, std::max(0, int(directory->songs.size()) - 1));
             } else if (!contained) {
+                if (archive) {
+                    directory->ids.prepend(songId);
+                    ++directory->cursor;
+                }
                 directory->item["trackCount"] = directory->item["trackCount"].toInt() + 1;
             }
         },

@@ -4,18 +4,22 @@
 #include "../DeferredWindowTransition.h"
 #include "../fg/FgStats.h"
 #include "../fg/FgFrameTap.h"
+#include "../fg/AcquireBackoff.h"
 #include "PresentationBackend.h"
 #include "PresentationStartupProbe.h"
 #include "FrameGenerator.h"
 
 #include <QByteArray>
 #include <QImage>
+#include <QJsonArray>
 #include <QVariantMap>
 #include <QElapsedTimer>
 #include <QHash>
 #include <QList>
 #include <QObject>
 #include <QPointer>
+#include <QPoint>
+#include <optional>
 #include <QSize>
 #include <QString>
 #include <array>
@@ -76,7 +80,7 @@ class PresentationShell : public QObject {
     void shutdown();
     void requestQuit();
 
-    bool start();
+    bool start(QSize initialSize, std::optional<QPoint> position = {});
 
     /// 启动后的收尾：返回给 main() 的退出码。渲染由事件循环里的定时器驱动。
     int run();
@@ -114,7 +118,7 @@ class PresentationShell : public QObject {
     qreal m_dpr = 1.0;
     /// 真实窗口上次的 devicePixelRatio，用来发现屏幕/缩放变化。
     qreal m_windowDpr = 1.0;
-    bool initializeBackend();
+    bool initializeBackend(std::optional<QPoint> position);
     bool initializeLayers();
     bool ensureSwapchainResources();
     void releaseSwapchainResources();
@@ -196,6 +200,10 @@ class PresentationShell : public QObject {
     quint64 m_interpolatedFrames = 0;
     // 场景真实重渲的帧数（不是呈现帧数）：面板里的"渲染 FPS"用它。
     quint64 m_renderedFrames = 0;
+    quint64 m_cameraTraceScene = 0;
+    quint64 m_cameraTraceRevision = 0;
+    QJsonArray m_cameraTracePose;
+    QByteArray m_cameraTrace;
     QString m_error;
 
     // —— 性能面板用的运行时统计 ——
@@ -252,6 +260,9 @@ class PresentationShell : public QObject {
     /// 排障计数：acquire 超时 / OutOfDate 的次数（空转时靠它们判断卡在哪条提前返回）。
     quint64 m_acquireTimeoutCount = 0;
     quint64 m_outOfDateCount = 0;
+    /// 连续 acquire 超时次数（成功呈现或窗口事件清零）。窗口被别的窗口盖住时合成器
+    /// 不取图，acquire 会一直超时；用它决定要不要从"立即重试"退到定时重试。
+    RhineFg::AcquireBackoff m_acquireBackoff;
     /// 连续强制重建的次数（有一帧成功上屏就清零）。用来区分"重建能救活"和
     /// "这台设备就是不能呈现"：后者重建多少次都没用，要尽快判定失败让上层回退。
     int m_recreateStreak = 0;

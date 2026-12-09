@@ -1,4 +1,5 @@
 #include "NativeHud.h"
+#include "DiscoverArtwork.h"
 #include "HudScroll.h"
 #include "ProviderRegistry.h"
 #include <algorithm>
@@ -100,7 +101,8 @@ void NativeHud::libraryToolbar(double x, double y, double width) {
     const auto gold = accent();
     const auto barWidth = usable - libraryToolbarActionWidth();
 
-    fill(left, y + LibraryBarTop, barWidth, LibraryBarHeight, libraryBarFill(dark));
+    const auto inset = glassInsetFill();
+    fill(left, y + LibraryBarTop, barWidth, LibraryBarHeight, inset.isEmpty() ? libraryBarFill(dark) : inset);
     fill(left, y + LibraryBarTop, 3, LibraryBarHeight, gold);
     text("QUERY / 检索词", left + 18, y + LibraryBarTop + 10, 9, "regular", 0.08, muted);
 
@@ -117,15 +119,16 @@ void NativeHud::libraryToolbar(double x, double y, double width) {
         libraryOutlineButton(refresh, QStringLiteral("刷新个人库"), "music:refresh-personal", 12);
     }
 
-    const QStringList filters = m_music->columns.mid(1);
-    const auto selected = musicCollection - 1;
     double cursor = left;
-    for (int index = 0; index < filters.size(); ++index) {
-        const auto label = filters.at(index);
+    for (int lane = 1; lane < m_music->columns.size(); ++lane) {
+        if (!m_music->laneVisible(lane)) {
+            continue;
+        }
+        const auto label = m_music->columns.at(lane);
         const auto labelWidth = m_glyphs->width(label, 13, "regular");
-        const bool active = index == selected;
+        const bool active = lane == musicCollection;
         hit(cursor - 4, y + LibraryTabTop, labelWidth + 8, LibraryTabHeight,
-            "music:collection:" + QString::number(index + 1), label);
+            "music:collection:" + QString::number(lane), label);
         text(label, cursor, y + LibraryTabTop + 10, 13, active ? "demibold" : "regular", 0,
              active ? ink() : muted);
         if (active) {
@@ -167,7 +170,8 @@ void NativeHud::libraryToolbar(double x, double y, double width) {
 
     rule(left, y + LibraryTabTop + LibraryTabHeight, usable, 0.18);
     text("ID / 编号", left, y + LibraryTableY, 9, "regular", 0.07, muted);
-    text("TITLE / 音乐", left + LibraryTitleX, y + LibraryTableY, 9, "regular", 0.07, muted);
+    text("TITLE / 音乐", left + LibraryTitleX + LibraryCoverColumn, y + LibraryTableY, 9, "regular", 0.07,
+         muted);
     text("OPEN", x + width - LibraryActionWidth, y + LibraryTableY, 9, "regular", 0.07, muted);
     rule(left, y + LibraryTableY + 16, usable, 0.24);
 
@@ -205,11 +209,14 @@ void NativeHud::libraryResultList(double x, double y, double width) {
     save();
     clip(viewport.x(), viewport.y(), viewport.width(), viewport.height());
     const auto first = std::max(0, int(std::floor(savedScroll / ResultRowHeight)) - 1);
-    const auto last = std::min(int(values.size()) - 1,
-                               int(std::ceil((savedScroll + viewport.height()) / ResultRowHeight)) + 1);
-    for (int index = first; index <= last; ++index) {
+    const auto last = std::min(int(values.size()),
+                               int(std::ceil((savedScroll + viewport.height()) / ResultRowHeight)) + 2);
+    auto &artwork = prepareLibraryArtwork(values, lane, first, last);
+    for (int index = first; index < last; ++index) {
         const auto rowY = y + ResultListTop + index * ResultRowHeight - savedScroll;
-        resultListRow(values.at(index), x, rowY, width, query, lane);
+        const auto &row = values.at(index);
+        const auto cover = artwork.image(row.value["cover"].toString());
+        resultListRow(row, x, rowY, width, query, lane, cover);
     }
     restore();
     HudScroll::clipHits(hits, int(firstHit), viewport);
@@ -224,6 +231,23 @@ void NativeHud::libraryResultList(double x, double y, double width) {
     if (rail.visible) {
         fill(rail.thumb.x(), rail.thumb.y(), rail.thumb.width(), rail.thumb.height(), faintInk(ink(), 0.45));
     }
+}
+
+DiscoverArtwork &NativeHud::prepareLibraryArtwork(const QVector<Row> &rows, int lane, int first, int last,
+                                                    bool gallery) {
+    auto *&artwork = gallery ? m_libraryGalleryArtwork : m_libraryArtwork;
+    if (!artwork) {
+        artwork = gallery ? new DiscoverArtwork(m_host, this)
+                          : new DiscoverArtwork(m_host, this, CoverThumbnailDimension);
+    }
+    QStringList urls;
+    for (int index = first; index < last; ++index) {
+        urls.append(rows.at(index).value["cover"].toString());
+    }
+    const auto scope = m_music->provider + ":" + QString::number(m_music->accountGeneration()) +
+                       ":" + QString::number(lane);
+    artwork->show(scope, urls);
+    return *artwork;
 }
 
 void NativeHud::libraryFooter(double x, double y, double width) {

@@ -3,6 +3,9 @@
 #include "RenderPolicy.h"
 #include "../fg/VulkanPresenter.h"
 #include "../AppStorage.h"
+#ifdef Q_OS_WIN
+#include "../WindowsRoundedCorners.h"
+#endif
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
@@ -42,7 +45,7 @@ class VulkanPresentationBackend final : public PresentationBackend {
         m_window.reset();
         m_instance.reset();
     }
-    bool initialize(QSize logicalSize, bool vsync) override {
+    bool initialize(QSize logicalSize, bool vsync, std::optional<QPoint> position) override {
         m_instance = std::make_unique<QVulkanInstance>();
         // 交换链与 present 只要 1.1 就够；调高只会让旧驱动在设备创建时更容易失败。
         m_instance->setApiVersion(QVersionNumber(1, 1));
@@ -57,13 +60,30 @@ class VulkanPresentationBackend final : public PresentationBackend {
         // 那样 surfaceForWindow() 永远返回 VK_NULL_HANDLE。
         m_window->setSurfaceType(QSurface::VulkanSurface);
         m_window->setVulkanInstance(m_instance.get());
+#ifdef Q_OS_WIN
+        m_window->setTitle(QStringLiteral("RHINE MUSIC DATABASE"));
+        m_window->setMinimumSize(QSize(320, 540));
+        // 必须在创建 HWND 和 Vulkan surface 前确定无边框属性。
+        m_window->setFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowTitleHint |
+                           Qt::WindowSystemMenuHint | Qt::WindowMinMaxButtonsHint |
+                           Qt::WindowCloseButtonHint | Qt::WindowFullscreenButtonHint);
+#else
         m_window->setTitle(QStringLiteral("Rhine Music Database"));
+#endif
+        if (position) {
+            m_window->setPosition(*position);
+        }
         m_window->resize(logicalSize);
         m_window->create();
         if (!m_window->handle()) {
             m_error = QStringLiteral("QWindow 没有创建出平台窗口");
             return false;
         }
+#ifdef Q_OS_WIN
+        // 无边框窗口没有标准框架，HWND 创建后补一次 DWM 圆角请求。
+        applyWindowsRoundedCorners(m_window.get());
+#endif
+
         m_window->show();
         // Wayland 下 surface 要等窗口真正 expose 之后才存在，只 create() 会拿到空句柄。
         QElapsedTimer exposeClock;
@@ -369,8 +389,13 @@ class VulkanPresentationBackend final : public PresentationBackend {
 
         m_size = m_window->size();
         m_presenter = std::make_unique<VulkanPresenter>();
+#ifdef Q_OS_WIN
+        // Windows 高 DPI 下交换链按物理像素建立。
+        const QSize swapchainSize = m_size * m_window->devicePixelRatio();
+#else
         // 其他平台由 surface 的 currentExtent 决定交换链大小。
         const QSize swapchainSize = m_size;
+#endif
         if (!m_presenter->init(m_rhi.get(), surface, swapchainSize, m_vsync)) {
             m_error = QStringLiteral("交换链创建失败：%1").arg(m_presenter->lastError());
             return false;

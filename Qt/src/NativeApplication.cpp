@@ -1,21 +1,34 @@
 #include <QtGlobal>
 #include "NativeApplication.h"
 #include "MobileTarget.h"
+#include "PlatformFeatures.h"
 #include "render/HotPathProbe.h"
-#if defined(Q_OS_ANDROID)
-#include "EmbeddedSceneHost.h"
-#include "render/HudPaintStats.h"
-#endif
 #include "AppStorage.h"
+#include <QElapsedTimer>
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonDocument>
-#include <QTimer>
 #include <algorithm>
 #include <cmath>
 
 HudSceneActions NativeApplication::sceneActions(NativeScene *scene) {
-    return {[this](QString mode) { setSceneMode(std::move(mode)); },
+    return {[this](QString mode) {
+                if (m_protectedStartup != ProtectedStartup::None && m_scene->mode() == "boot") {
+                    if (mode == "archive" && m_startupReady) {
+                        traceProtectedStartup("skip-accepted");
+                        finishDesktopStartup();
+                        completeProtectedStartup();
+                    } else if (mode != "boot") {
+                        traceProtectedStartup("skip-blocked");
+                    }
+                    return;
+                }
+                if (mode == "archive" && music.desktopArchiveEnabled() && m_scene->mode() == "boot") {
+                    finishDesktopStartup();
+                } else {
+                    setSceneMode(std::move(mode));
+                }
+            },
             [scene](bool dark) { scene->theme(dark); },
             [scene](bool reduced) { scene->reduced(reduced); },
             [scene](QString type, double x, double y, double delta) { scene->pointer(type, x, y, delta); },
@@ -37,7 +50,93 @@ HudSceneActions NativeApplication::sceneActions(NativeScene *scene) {
             [scene](bool front) { scene->coverFront(front); }};
 }
 
+void NativeApplication::setStartupScenePrepared() {
+    if (!m_startupScenePrepared) {
+        m_startupScenePrepared = true;
+        if (m_protectedStartup != ProtectedStartup::None) {
+            m_host->invalidate();
+        }
+    }
+}
+
+void NativeApplication::beginProtectedStartup(ProtectedStartup reason) {
+    hud.action("replay");
+    m_protectedStartup = reason;
+    m_bootClockPending = true;
+    m_startupReady = false;
+    hud.setStartupProgress(0., QStringLiteral("准备三维场景…"));
+    traceProtectedStartup("begin");
+    m_host->invalidate();
+}
+
+void NativeApplication::updateProtectedStartupProgress(double time) {
+    if (m_protectedStartup == ProtectedStartup::None || m_startupReady) {
+        return;
+    }
+    const double elapsed = time - m_startupStartedAt;
+    // Other desktop backends may prepare their first scene when the boot camera starts.
+    constexpr double sceneWaitLimit = 26.;
+    constexpr double pluginWaitLimit = 12.;
+    if (!m_startupScenePrepared && elapsed < sceneWaitLimit) {
+        return;
+    }
+
+    bool deferred = !m_startupScenePrepared;
+    if (m_protectedStartup == ProtectedStartup::PluginLogin) {
+        const auto stage = music.pluginArchivePreloadStage();
+        if (elapsed < pluginWaitLimit && stage == MusicLibrary::PluginArchivePreload::Catalog) {
+            hud.setStartupProgress(0.4, QStringLiteral("读取插件歌单目录…"));
+            return;
+        }
+        if (elapsed < pluginWaitLimit && stage == MusicLibrary::PluginArchivePreload::Tracks) {
+            hud.setStartupProgress(0.7, QStringLiteral("预载首批歌单曲目…"));
+            return;
+        }
+        deferred |= stage != MusicLibrary::PluginArchivePreload::Ready;
+        music.finishPluginArchivePreload();
+    }
+    hud.setStartupProgress(1., deferred ? QStringLiteral("部分资料稍后加载") : QStringLiteral("准备完成"));
+    m_startupReady = true;
+    traceProtectedStartup("ready");
+}
+
+void NativeApplication::completeProtectedStartup() {
+    if (m_protectedStartup == ProtectedStartup::None) {
+        return;
+    }
+    if (m_protectedStartup == ProtectedStartup::FirstRun) {
+        m_host->setPreference("startup-animation", "off");
+    } else {
+        music.finishPluginArchivePreload();
+    }
+    traceProtectedStartup("complete");
+    m_protectedStartup = ProtectedStartup::None;
+    hud.setStartupProgress(0., {});
+}
+
+void NativeApplication::traceProtectedStartup(const char *event) const {
+    if (qEnvironmentVariableIntValue("RHINE_STARTUP_TRACE") > 0) {
+        qInfo("startup_animation event=%s reason=%s", event,
+              m_protectedStartup == ProtectedStartup::FirstRun ? "first-run" : "plugin-login");
+    }
+}
+
+void NativeApplication::finishDesktopStartup() {
+    const auto &track = music.current;
+    if (music.accountExpired || track["kind"] != "song" || track["id"].toString().isEmpty() ||
+        !music.desktopArchiveViewing() || music.directoryInfo) {
+        music.frame["mode"] = "archive";
+        setSceneMode("archive");
+        return;
+    }
+    music.frame["mode"] = "detail";
+    m_scene->setMode("detail");
+    m_startupDetailKey = track["key"].toString();
+    music.loadSongWiki();
+}
+
 void NativeApplication::setSceneMode(QString mode) {
+    m_startupDetailKey.clear();
     const bool wasDetail = m_scene->mode() == "detail";
     const bool isDetail = mode == "detail";
     m_scene->setMode(std::move(mode));
@@ -53,46 +152,83 @@ void NativeApplication::playViewerTransition(bool wasVisible) {
     }
 }
 
-// 与 RhineMediaService.ACTION_SEEK 对应；会话回调的动作串形如 rhine.media.SEEK:<毫秒>。
-constexpr char kSeekActionPrefix[] = "rhine.media.SEEK:";
-
 /** 建立原生音乐、HUD、场景的值接口；所有异步失效统一唤醒 Qt 帧调度。 */
 NativeApplication::NativeApplication(Host *host, Glyphs *glyphs, NativeScene *scene, QJsonObject content,
                                      QObject *parent)
-    : QObject(parent), music(host, content), hud(host, glyphs, &music, sceneActions(scene)),
+    : QObject(parent), music(host, content), shortcuts(host), hud(host, glyphs, &music, sceneActions(scene)),
       m_host(host), m_scene(scene) {
+    hud.shortcuts = &shortcuts;
+    connect(&shortcuts, &GlobalShortcuts::changed, host, &Host::invalidate);
+    connect(&shortcuts, &GlobalShortcuts::activated, this, [this](const QString &action) {
+        if (action == "toggle") {
+            music.player.toggle();
+        } else if (action == "prev" || action == "next") {
+            music.player.next(action == "next" ? 1 : -1);
+        } else if (action == "volume-up" || action == "volume-down") {
+            music.player.volume(std::clamp(
+                music.player.state["volume"].toDouble() + (action == "volume-up" ? 0.05 : -0.05), 0., 1.));
+        } else if (action == "like" && !music.player.current.isEmpty()) {
+            music.like(music.player.current);
+        } else if (action == "lyrics") {
+            m_host->setPreference("desktop-lyrics",
+                                  m_host->preference("desktop-lyrics") == "on" ? "off" : "on");
+        }
+        m_host->invalidate();
+    });
     connect(&music, &MusicLibrary::invalidated, host, &Host::invalidate);
+    connect(&music, &MusicLibrary::pluginLoginSucceeded, this, [this] {
+        if (!music.desktopArchiveEnabled() || m_protectedStartup != ProtectedStartup::None) {
+            return;
+        }
+        const auto account = music.accountGeneration();
+        hud.confirmPluginInitialization(music.providerName(), [this, account] {
+            if (music.accountGeneration() != account || music.accountExpired || music.uid.isEmpty() ||
+                m_protectedStartup != ProtectedStartup::None) {
+                return;
+            }
+            beginProtectedStartup(ProtectedStartup::PluginLogin);
+            music.preloadPluginArchive();
+        });
+    });
     connect(&music, &MusicLibrary::selectionRequested, this,
-            [scene](int index, QJsonObject navigation) { scene->select(index, navigation); });
-    connect(&music, &MusicLibrary::modeRequested, this, &NativeApplication::setSceneMode);
+            [this, scene](int index, QJsonObject navigation) {
+                if (!music.desktopArchiveViewing() || scene->mode() != "archive") {
+                    scene->select(index, navigation);
+                }
+            });
+    connect(&music, &MusicLibrary::modeRequested, this, [this](QString mode) {
+        // 启动阶段允许资料库预加载，切页仍由片头或用户的跳过动作决定。
+        if (!music.desktopArchiveEnabled() || m_scene->mode() != "boot") {
+            setSceneMode(std::move(mode));
+        }
+    });
     connect(&music, &MusicLibrary::navigationRequested, this,
-            [scene](QString axis, int direction) { scene->navigate(axis, direction); });
+            [this, scene](QString axis, int direction) {
+                if (!music.desktopArchiveViewing() || scene->mode() != "archive") {
+                    scene->navigate(axis, direction);
+                }
+            });
     connect(&music, &MusicLibrary::musicIdentityRequested, this,
             [scene](QString key) { scene->musicIdentity(key); });
     connect(&music, &MusicLibrary::musicClearRequested, this, [scene]() { scene->musicClear(); });
 }
 void NativeApplication::initialize() {
-#if defined(Q_OS_ANDROID)
-    if (m_host->renderOnly) {
-        // 内嵌场景用暗色衬托 Flutter HUD 的浅色文字。播放和账号初始化由 Flutter 完成。
-        hud.dark = true;
-        m_scene->theme(hud.dark);
-        m_scene->reduced(hud.reduced);
-        m_scene->setMode("archive");
-        return;
-    }
-#endif
+    connect(&music, &MusicLibrary::archiveCollectionCacheCleared, this, &NativeApplication::saveSession,
+            Qt::UniqueConnection);
     m_scene->theme(hud.dark);
     m_scene->reduced(hud.reduced);
     const auto startupPreference = m_host->preference("startup-animation");
-    // 仅首次启动展示动画
+    // 播放服务先于界面启动，并会写入默认音量，不能用音量判断是否首次启动。
     const bool firstLaunch = startupPreference.isEmpty() && m_host->preference("theme").isEmpty() &&
-                             m_host->preference("provider").isEmpty() &&
-                             m_host->preference("volume").isEmpty();
+                             m_host->preference("provider").isEmpty();
+    // 持久化未完成状态，异常退出后仍须重新播放首次启动动画。
+    const bool protectedFirstLaunch = !RHINE_MOBILE && !m_host->offline &&
+                                      (firstLaunch || startupPreference == "first-run-pending");
     if (startupPreference.isEmpty()) {
-        m_host->setPreference("startup-animation", "off");
+        m_host->setPreference("startup-animation", protectedFirstLaunch ? "first-run-pending" : "off");
     }
-    if (!firstLaunch && !hud.startupAnimation) {
+    const bool playStartup = protectedFirstLaunch || firstLaunch || hud.startupAnimation;
+    if (!playStartup) {
         m_scene->setMode("archive");
     }
     const auto saved = m_host->preference("volume");
@@ -104,11 +240,28 @@ void NativeApplication::initialize() {
     if (!m_host->offline) {
         QFile file(AppStorage::dataDirectory() + "/session.json");
         if (file.open(QIODevice::ReadOnly) && file.size() <= 64 * 1024 * 1024) {
-            restoreSessionState(QJsonDocument::fromJson(file.readAll()).object());
+            const auto raw = file.readAll();
+            if (restoreSessionState(QJsonDocument::fromJson(raw).object())) {
+                m_lastSavedSession = raw;
+            }
+        }
+    }
+    if (PlatformFeatures::desktopHudAvailable()) {
+        music.setDesktopArchiveEnabled(true);
+        music.restoreArchivePlaybackSelection();
+        hud.trackListMode = false;
+        hud.lyricsMode = false;
+        if (!hud.modal.isEmpty()) {
+            hud.action("close-modal");
+        }
+        if (!playStartup) {
+            finishDesktopStartup();
         }
     }
     // 会话先恢复浏览与播放状态，再决定是否展示初始化页，避免旧场景模式覆盖开关。
-    if (firstLaunch || hud.startupAnimation) {
+    if (protectedFirstLaunch) {
+        beginProtectedStartup(ProtectedStartup::FirstRun);
+    } else if (playStartup) {
         hud.action("replay");
     }
     music.restoreAccount();
@@ -118,16 +271,13 @@ void NativeApplication::initialize() {
         m_host->checkPluginUpdates();
     }
 #if RHINE_MOBILE
-    // 移动端没有"干净退出"：滑掉应用是 SIGKILL，aboutToQuit 永远不触发，桌面那套
-    // 「退出时写 session.json」在这里一次都不会发生，表现为重启后不恢复上次状态。
-    // 改成周期落盘 + 退后台立即落盘，与桌面恢复逻辑共用同一个文件与格式。
-    auto *sessionSaver = new QTimer(this);
-    sessionSaver->setInterval(15 * 1000);
-    connect(sessionSaver, &QTimer::timeout, this, [this] { saveSession(); });
-    sessionSaver->start();
+    // 移动端上滑关闭会直接收到 SIGKILL，aboutToQuit 不会触发；
+    // 仅在切歌与失活/退后台时落盘，避免周期定时器在静止时反复写盘。
+    connect(&music.player, &MusicPlayer::trackSelected, this,
+            [this](QJsonObject) { saveSession(); });
     connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
         if (state == Qt::ApplicationInactive || state == Qt::ApplicationSuspended) {
-            saveSession();
+            saveSessionSync();
         }
     });
 #endif
@@ -139,19 +289,35 @@ static double nacSampleMax = 0, nacObserveMax = 0, nacDrawMax = 0, nacRestMax = 
 static int nacFrames = 0;
 
 #endif
-QJsonObject NativeApplication::step(double time, double width, bool reuseScene) {
+QJsonObject NativeApplication::step(double time, double width, bool reuseScene, double windowWidth) {
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
-#if defined(Q_OS_ANDROID)
-    // Android 上无条件计时：设备设不了 RHINE_STEP_PROBE，而切歌动画的瓶颈就落在这几段里。
-    // 三段各一次 nsecsElapsed，开销可忽略；数字走性能 JSON 的 step*Ms 字段。
-    const bool nacProbe = false;
-#else
     const bool nacProbe = qEnvironmentVariableIntValue("RHINE_STEP_PROBE") == 1;
-#endif
     QElapsedTimer nacTimer;
     nacTimer.start();
 #endif
-    const auto frame = reuseScene ? music.frame : m_scene->sample(time);
+    // A cached song can be ready before account verification returns.
+    if (!m_startupDetailKey.isEmpty() && !music.restoringAccount) {
+        if (music.accountExpired && m_scene->mode() == "detail" &&
+            (music.current.isEmpty() || music.current["key"] == m_startupDetailKey)) {
+            setSceneMode("archive");
+            reuseScene = false;
+        }
+        m_startupDetailKey.clear();
+    }
+    if (m_bootClockPending) {
+        // The last scene frame may predate a long wait at the login confirmation.
+        m_scene->syncBootClock(time);
+        m_startupStartedAt = time;
+        m_bootClockPending = false;
+        reuseScene = false;
+    }
+    updateProtectedStartupProgress(time);
+    if (music.desktopArchiveEnabled() && m_scene->bootFinishedAt(time)) {
+        finishDesktopStartup();
+        completeProtectedStartup();
+        reuseScene = false;
+    }
+    const auto frame = reuseScene ? music.frame : m_scene->sample(time, true, music.current.value("kind") == "song");
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
     const double nacSampleMs = double(nacTimer.nsecsElapsed()) / 1e6;
 #endif
@@ -163,29 +329,32 @@ QJsonObject NativeApplication::step(double time, double width, bool reuseScene) 
     QElapsedTimer nacObserveClock;
     nacObserveClock.start();
 #endif
-    music.observe(frame["selected"].toInt());
+    if (!music.desktopArchiveViewing()) {
+        music.observe(frame["selected"].toInt());
+    }
     if (hud.tab != "overview" && music.wantsSongDetails && frame["mode"] == "detail") {
         music.sameAlbum();
     }
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
     const double nacObserveEnd = double(nacTimer.nsecsElapsed()) / 1e6;
-    QElapsedTimer nacDrawClock;
-    nacDrawClock.start();
 #endif
-    hud.draw(frame, width, time);
+    QElapsedTimer drawClock;
+    if (m_scene->isProfiling()) {
+        drawClock.start();
+    }
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
-    const double nacDrawMs = double(nacDrawClock.nsecsElapsed()) / 1e6;
-    const double nacDrawEnd = double(nacTimer.nsecsElapsed()) / 1e6;
-    RhineRender::hotPathWindow().frames.fetch_add(1);
-#if defined(Q_OS_ANDROID)
-    {
-        auto &phase = RhineRender::stepPhaseStats();
-        phase.count.fetch_add(1, std::memory_order_relaxed);
-        phase.sceneSampleNs.fetch_add(quint64(nacSampleMs * 1e6), std::memory_order_relaxed);
-        phase.observeNs.fetch_add(quint64((nacObserveEnd - nacSampleMs) * 1e6), std::memory_order_relaxed);
-        phase.hudDrawNs.fetch_add(quint64(nacDrawMs * 1e6), std::memory_order_relaxed);
+    if (nacProbe && !drawClock.isValid()) {
+        drawClock.start();
     }
 #endif
+    hud.draw(frame, width, time, windowWidth);
+    const double drawMs = drawClock.isValid() ? drawClock.nsecsElapsed() / 1e6 : 0;
+    if (m_scene->isProfiling()) {
+        m_scene->timings.hudDrawMs = drawMs;
+    }
+#if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
+    const double nacDrawEnd = double(nacTimer.nsecsElapsed()) / 1e6;
+    RhineRender::hotPathWindow().frames.fetch_add(1);
 
     // 返回对象的构建会把 hud.commands 等大对象整份拷进新 QJsonObject，单独计时。
     QJsonObject nacResult{{"commands", hud.commands},
@@ -193,29 +362,16 @@ QJsonObject NativeApplication::step(double time, double width, bool reuseScene) 
                           {"state", hud.state()},
                           {"current", music.current},
                           {"cover", music.coverImage}};
-#if defined(Q_OS_ANDROID)
-    if (m_host->renderOnly) {
-        // 内嵌 render-only：Qt 侧不持有曲库/播放器，`music.current` 与 `music.coverImage`
-        // 永远是空的。渲染需要的「当前选中」由 Flutter 投影过来（读的是 Flutter 选中的
-        // 那一首，不是 playingTrack）；没有选中时投影为空 → Engine 拿到空 cover 会清旧图。
-        // 这条赋值只影响渲染取图：它不写曲库、不建播放器、不进 mediaControl。
-        const QJsonObject projected = RhineEmbedded::projectedCurrent();
-        if (!projected.isEmpty()) {
-            nacResult["current"] = projected;
-        }
-        nacResult["cover"] = RhineEmbedded::projectedCover();
-    }
-#endif
     if (nacProbe) {
         const double nacTotal = double(nacTimer.nsecsElapsed()) / 1e6;
         const double nacObserveMs = nacObserveEnd - nacSampleMs;
         nacSampleSum += nacSampleMs;
         nacObserveSum += nacObserveMs;
-        nacDrawSum += nacDrawMs;
+        nacDrawSum += drawMs;
         nacRestSum += nacTotal - nacDrawEnd;
         nacSampleMax = std::max(nacSampleMax, nacSampleMs);
         nacObserveMax = std::max(nacObserveMax, nacObserveMs);
-        nacDrawMax = std::max(nacDrawMax, nacDrawMs);
+        nacDrawMax = std::max(nacDrawMax, drawMs);
         nacRestMax = std::max(nacRestMax, nacTotal - nacDrawEnd);
         if (++nacFrames >= 60) {
             const double n = nacFrames;
@@ -258,12 +414,6 @@ void NativeApplication::mediaAction(QString action) {
         music.player.setPaused(action == "pause");
     } else if (action == "next" || action == "prev") {
         music.player.next(action == "next" ? 1 : -1);
-    } else if (action.startsWith(kSeekActionPrefix)) {
-        const auto position = action.mid(int(sizeof(kSeekActionPrefix) - 1)).toDouble();
-        const auto duration = music.player.state["duration"].toDouble();
-        if (duration > 0) {
-            music.player.seek(qBound(0.0, position / duration, 1.0));
-        }
     } else {
         hud.action("player:" + action);
     }
@@ -328,7 +478,7 @@ void NativeApplication::pointer(QString type, double x, double y) {
         } else if (type == "pointermove" && m_dragging && std::hypot(x - m_down.x(), y - m_down.y()) > 6) {
             m_moved = true;
         } else if (type == "pointerup") {
-            const auto bounds = hud.modalBounds(hud.width).translated(0, hud.motion.offset);
+            const auto bounds = hud.modalInputBounds();
             const bool isClick = !m_moved && std::hypot(x - m_down.x(), y - m_down.y()) <= 6;
             if (m_dragging && isClick && !bounds.contains(m_down) && !bounds.contains(x, y) && !hud.closing) {
                 hud.closeModal();

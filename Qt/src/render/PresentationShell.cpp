@@ -16,6 +16,7 @@
 #include "../Engine.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDebug>
 #include <QElapsedTimer>
 #include <QEvent>
@@ -23,6 +24,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QHoverEvent>
+#include <QKeyEvent>
 #include <QList>
 #include <QMatrix4x4>
 #include <QMouseEvent>
@@ -99,6 +101,12 @@ void PresentationShell::requestQuit() {
     if (m_releaseTimer) {
         m_releaseTimer->stop();
     }
+#ifdef Q_OS_WIN
+    // 隐藏只改变可见性，原生窗口与 Vulkan surface 必须保留到交换链清理完成。
+    if (m_window) {
+        m_window->hide();
+    }
+#endif
     m_quitTransition.request();
 }
 
@@ -109,6 +117,10 @@ void PresentationShell::shutdown() {
         return;
     }
     m_stopped = true;
+    if (!m_cameraTrace.isEmpty()) {
+        qInfo().noquote() << m_cameraTrace;
+        m_cameraTrace.clear();
+    }
     if (m_timer) {
         m_timer->stop();
     }
@@ -163,6 +175,11 @@ bool PresentationShell::compiledIn() {
 }
 
 bool PresentationShell::supportsBackend(const QString &name) {
+#if defined(Q_OS_WIN) && RHINE_ENABLE_D3D12_BACKEND
+    if (name == QLatin1String("d3d12")) {
+        return true;
+    }
+#endif
 #if QT_CONFIG(metal)
     if (name == QLatin1String("metal")) {
         return true;
@@ -205,9 +222,9 @@ QString PresentationShell::resolveQmlUrl(const QString &file) const {
     return candidates.first();
 }
 
-bool PresentationShell::initializeBackend() {
+bool PresentationShell::initializeBackend(std::optional<QPoint> position) {
     m_presenter = RhineRender::createPresentationBackend(m_backendName);
-    if (!m_presenter || !m_presenter->initialize(m_size, FgConfig::fromEnvironment().vsync)) {
+    if (!m_presenter || !m_presenter->initialize(m_size, FgConfig::fromEnvironment().vsync, position)) {
         m_error = m_presenter ? m_presenter->lastError() : QStringLiteral("当前呈现后端未编入");
         return false;
     }
@@ -242,7 +259,12 @@ bool PresentationShell::initializeLayers() {
     // FG 路径不加载 Main.qml，没人把焦点交给 inputLayer；离屏窗口又永远不会被激活，
     // Qt 不会自动传播 activeFocus，按键到了窗口也无处投递。这里显式恢复当前面板的焦点。
     if (QQuickItem *overlayRoot = m_host->overlayRootItem()) {
+#ifdef Q_OS_WIN
+        const bool focused =
+            QMetaObject::invokeMethod(overlayRoot, "restoreInputFocus", Qt::DirectConnection);
+#else
         const bool focused = QMetaObject::invokeMethod(overlayRoot, "focusInputLayer", Qt::DirectConnection);
+#endif
         QQuickItem *focusItem = m_host->overlayWindow()->activeFocusItem();
         qInfo().noquote() << "FG: 覆盖层输入焦点" << (focused && focusItem ? "已建立" : "未建立")
                           << "activeFocusItem:"
@@ -636,6 +658,7 @@ void PresentationShell::publishStats(bool interpolatedThisStep) {
     m_stats.swapchainRecreates = m_presenter ? m_presenter->swapchainRecreates() : 0;
     m_stats.deviceIdleWaits = m_presenter ? m_presenter->deviceIdleWaits() : 0;
     m_stats.resizeSkips = m_presenter ? m_presenter->resizeSkips() : 0;
+    m_stats.acquireTimeouts = m_acquireTimeoutCount;
     // 离屏提交按"实际调用"计——呈现层取后端累计数（在真正 begin 成功处 +1），
     // QML 场景层/UI 层由 step() 对 SceneLayerHost 的两个公开计数取差分后累加。
     // 发布值 = 自上次 publishStats 以来发生的 beginFrame/endFrame 对数：正常一帧 3 次
@@ -766,6 +789,26 @@ bool PresentationShell::presentOne(const RhineRender::PresentationBackend::Frame
         return false;
     }
     ++m_presentedFrames;
+    static const bool traceCameraTail = qEnvironmentVariableIntValue("RHINE_CAMERA_TAIL_TRACE") == 1;
+    if (traceCameraTail && m_cameraTrace.size() < 4 * 1024 * 1024) {
+        const auto serial = m_host->sceneRenderCount();
+        if (serial != m_cameraTraceScene) {
+            m_cameraTraceScene = serial;
+            m_cameraTraceRevision = m_backend->geometryRevision();
+            m_cameraTracePose = m_backend->frame()["stats"].toObject()["cameraTail"].toArray();
+        }
+        if (!m_cameraTracePose.isEmpty()) {
+            m_cameraTrace += QString::asprintf(
+                "camera_tail_probe event=sample epoch=%lld camera_rev=%llu serial=%llu "
+                "x=%.8f y=%.8f z=%.8f overview=%.8f simulated=%.8f moving=%d real=%d slot_ms=%.3f racks=%d cards=%d\n",
+                QDateTime::currentMSecsSinceEpoch(), static_cast<unsigned long long>(m_cameraTraceRevision),
+                static_cast<unsigned long long>(serial), m_cameraTracePose.at(0).toDouble(),
+                m_cameraTracePose.at(1).toDouble(), m_cameraTracePose.at(2).toDouble(),
+                m_cameraTracePose.at(3).toDouble(), m_cameraTracePose.at(4).toDouble(),
+                m_cameraTracePose.at(5).toBool(), !interpolated, m_stats.slotWaitMs,
+                m_cameraTracePose.at(6).toInt(), m_cameraTracePose.at(7).toInt()).toUtf8();
+        }
+    }
     if (interpolated) {
         ++m_interpolatedFrames;
     }
@@ -816,37 +859,33 @@ void PresentationShell::step() {
         m_stats.idleGapMs = blend(m_stats.idleGapMs, double(m_stepClock.nsecsElapsed() - m_stepEndNs) / 1e6);
     }
     if (!m_window->isVisible() || !m_window->isExposed() || m_window->visibility() == QWindow::Minimized) {
-#if defined(Q_OS_ANDROID)
-        // 第六轮：这里原本是静默 return——呈现泵的自续循环就此断掉，画面冻结在
-        // 最后一帧，只能等下一次外部唤醒（hudUpdated / 输入转发 markContentDirty）
-        // 重新排一步。「休眠后进详情 HUD 不显示、点一下就恢复」与它同症状。
-        // Android 上 Surface 状态可能瞬时抖动（合成器回收、切台），低频轮询续命：
-        // 每 100ms 一次空转成本可忽略，可见性恢复后 ≤100ms 自动复活。
-        static int hiddenSteps = 0;
-        if (++hiddenSteps % 60 == 1) {
-            qWarning("HUDFLOW step 停摆: visible=%d exposed=%d minimized=%d（累计 %d 步）",
-                     int(m_window->isVisible()), int(m_window->isExposed()),
-                     int(m_window->visibility() == QWindow::Minimized), hiddenSteps);
-        }
-        scheduleNext(100);
-#endif
         return;
     }
-    const bool idle = m_backend->performance().value(QStringLiteral("idle")).toBool();
-    // Vulkan 沿用引擎驱动的呈现节拍，包括异步模型与纹理的轮询兜底。
+    const bool idle = m_backend->idle();
+#ifndef Q_OS_WIN
     const bool engineDriven = m_backendName != QLatin1String("metal");
+#endif
     syncSizes();
+    // 遮挡期间（acquire 连续超时到深层退避）不再推进场景层：那些帧只会被画进没人取的
+    // 交换链图像里，白烧采样与绘制时间，还把 GUI 线程占住。恢复可见时窗口事件会标脏
+    // 两层并强制上屏，画面不会停在冻结那一帧。
+    const bool occluded = m_acquireBackoff.occluded();
     const bool scenePolicyChanged =
-        m_host->setSceneLayerPolicy(m_backend->sceneLayerVisible(), m_backend->sceneLayerFrozen());
+        m_host->setSceneLayerPolicy(occluded ? false : m_backend->sceneLayerVisible(),
+                                    occluded ? false : m_backend->sceneLayerFrozen());
     const bool sceneLayerActive = m_host->sceneLayerActive();
     if (scenePolicyChanged) {
         m_pendingRealFrame = false;
         m_forcePresent = true;
     }
+#ifdef Q_OS_WIN
+    m_host->setResourceRevision(m_backend->sceneRevision(), m_backend->hudRevision());
+#else
     if (!sceneLayerActive) {
         // 冻结层由修订号决定是否需要重画，先于本拍的 contentDirty 检查更新。
         m_host->setResourceRevision(m_backend->sceneRevision(), m_backend->hudRevision());
     }
+#endif
     const bool interpolationWanted = sceneLayerActive && requested();
     if (!interpolationWanted && m_fg) {
         // 恢复动态场景或降回原生倍率后，从新帧重建插值历史。
@@ -870,23 +909,16 @@ void PresentationShell::step() {
         return;
     }
 
-    // 引擎每走一拍就放行一次渲染。这条**不能删**：模型/纹理是异步加载的，加载完成
-    // 不一定伴随 sceneUpdated，一旦只看脏标记，3D 房间几何就会永远不出现（实测如此）。
-    // 用 steps 的意义就是"引擎前进了"，代价是没变也要重渲——这是正确性的前提。
-    // 引擎计时推进不等于画面改变。两层都无更新且没有待呈现帧时让事件循环休眠。
 #ifdef Q_OS_LINUX
-    const auto engineSteps =
-        m_backend ? m_backend->performance().value(QStringLiteral("steps")).toULongLong() : 0;
+    const auto engineSteps = m_backend->steps();
     // 内容代次精细化：引擎"步进"不等于"画面变了"。m_steps 每拍都涨，但 HUD 命令
     // 列表与场景内容只在真正变化时才涨 hudUpdates/sceneUpdates。用这两个代次判断
     // 是否需要上屏，才能既不丢帧也不做无内容变化的重复上屏。
     // RHINE_PRESENT_CONTENT_ONLY=1 启用（默认仍用旧的 engineAdvanced 判据）。
     static const bool contentOnly =
         qEnvironmentVariableIntValue("RHINE_PRESENT_CONTENT_ONLY") == 1;
-    const auto engineHud =
-        m_backend ? m_backend->performance().value(QStringLiteral("hudUpdates")).toULongLong() : 0;
-    const auto engineScene =
-        m_backend ? m_backend->performance().value(QStringLiteral("sceneUpdates")).toULongLong() : 0;
+    const auto engineHud = m_backend->hudUpdates();
+    const auto engineScene = m_backend->sceneUpdates();
     const bool contentAdvanced = contentOnly
                                      ? (engineHud != m_lastEngineHud || engineScene != m_lastEngineScene)
                                      : (engineSteps != m_lastEngineSteps);
@@ -899,14 +931,17 @@ void PresentationShell::step() {
             ? qEnvironmentVariableIntValue("RHINE_PRESENT_ALWAYS") != 0
             : true;
     if (!presentAlways && !m_host->contentDirty() && !engineAdvanced && !m_forcePresent &&
-         !m_pendingRealFrame) {
+        !m_pendingRealFrame) {
+#elif defined(Q_OS_WIN)
+    if (!m_host->contentDirty() && !m_forcePresent && !m_pendingRealFrame) {
 #else
-    const auto engineSteps = m_backend->performance().value(QStringLiteral("steps")).toULongLong();
+    const auto engineSteps = m_backend->steps();
     const bool engineAdvanced = engineDriven && engineSteps != m_lastEngineSteps;
     if (!m_host->contentDirty() && !engineAdvanced && !m_forcePresent && !m_pendingRealFrame) {
 #endif
         ++m_skippedSteps;
         publishStats(false);
+#ifndef Q_OS_WIN
         if (engineDriven) {
 #ifdef Q_OS_LINUX
             // 看门狗：连续跳过太久说明可能有人漏标脏，强制补渲一次把画面拉回来。
@@ -920,9 +955,12 @@ void PresentationShell::step() {
 #endif
             scheduleNext(idle ? 100 : 4);
         }
+#endif
         return;
     }
+#ifndef Q_OS_WIN
     m_lastEngineSteps = engineSteps;
+#endif
 #ifdef Q_OS_LINUX
     m_lastEngineHud = engineHud;
     m_lastEngineScene = engineScene;
@@ -948,6 +986,8 @@ void PresentationShell::step() {
             if (!presentOne(frame, false, nullptr)) {
                 qWarning().noquote() << "FG: present 失败" << m_presenter->lastError();
                 m_needRecreate = true;
+            } else {
+                m_acquireBackoff.notePresented();
             }
         }
         // Timeout/Error：插值帧已经上屏，少补一帧即可，不必重建整条交换链。
@@ -984,36 +1024,26 @@ void PresentationShell::step() {
             qWarning().noquote() << "FG: acquire 超时（窗口不可见/合成器未取图），累计"
                                  << m_acquireTimeoutCount;
         }
-        // 立即重试：出帧优先。acquire 超时通常意味着窗口不可见或合成器未取图，
-        // 这里不做节流，避免把上限压在人为延迟上。
-        scheduleNext();
+        // 前几次仍立即重试：前台窗口偶尔超时，退避会把出帧拖慢。连续超时说明窗口被
+        // 整块盖住、合成器不取图，再连轴转只是空转烧 CPU，按次数退到定时重试；
+        // 成功呈现或任何窗口事件会把计数清零，恢复可见时立刻回到全速。
+        m_acquireBackoff.noteTimeout();
+        scheduleNext(m_acquireBackoff.retryDelayMs());
         return;
     }
 
     m_probe.restart();
-    // 把引擎侧内容版本推进到本帧。必须在 renderFrame() 之前——脏标记是在那一刻
-    // 被消费的，晚一行就要等到下一帧才生效。默认（RHINE_LAYER_REVISION 未开）这里只
-    // 记录版本，置脏仍由 sceneUpdated/hudUpdated 信号驱动，行为与优化前一致。
+#ifndef Q_OS_WIN
+    // Windows 在检查脏标记前已经同步了两层版本。
     m_host->setResourceRevision(m_backend->sceneRevision(), m_backend->hudRevision());
-#if defined(Q_OS_ANDROID)
-    // 第六轮轮询兜底：hudUpdated → requestOverlayContent → 出帧 这条事件链在
-    // 「列表按需休眠后进详情」场景确实存在断点（前五轮在链路各环节修过全部无效：
-    // 数据侧判据、notifySceneRenderers、alpha 冻结、伪时钟、0/1ms 让出握手）。
-    // 改成不变量轮询：只要 HUD 纹理还落后于命令流（m_hudFramePending 未被
-    // Hud::updatePaintNode 清位），每个呈现步都强制 overlay 层置脏，逼本次
-    // renderFrame 把最新命令流画进纹理。pending 清位后这段零开销；
-    // Engine 侧 2 秒 failsafe 兜住「永远画不出来」的病态，不会无限烧 CPU。
-    if (m_backend->hudFramePending()) {
-        m_host->markOverlayDirty();
-        static int pollKicks = 0;
-        if (++pollKicks % 60 == 1) {
-            qWarning("HUDFLOW 轮询兜底: overlay 置脏（累计 %d 次）", pollKicks);
-        }
-    }
 #endif
     const auto previousSceneFrames = m_host->sceneRenderCount();
     const auto previousOverlayFrames = m_host->overlayRenderCount();
     const auto previousInputSerial = currentFrameInputs().serial;
+#ifdef Q_OS_WIN
+    const bool profileLayers = m_backend->profilingFrames();
+    m_host->profileLayers(profileLayers);
+#endif
     const bool sceneRendered = m_host->renderFrame();
     m_stats.sceneMs = blend(m_stats.sceneMs, tookMs());
     // QML 场景层/UI 层每次真正渲染都是一次 QQuickRenderControl 的 beginFrame/endFrame。
@@ -1043,28 +1073,36 @@ void PresentationShell::step() {
         scheduleNext();
         return;
     }
+#ifdef Q_OS_WIN
+    if (profileLayers) {
+        m_stats.lastProfiledPresentMs = QDateTime::currentMSecsSinceEpoch();
+        m_stats.sceneLayerTiming = m_host->sceneTimings();
+        m_stats.overlayLayerTiming = m_host->overlayTimings();
+    }
+#endif
 
     // 插值帧已经上屏，同一帧的真实版本留到下一步再上屏（见上面的 pendingRealFrame）。
     m_pendingRealFrame = interpolated;
     publishStats(interpolated);
     m_forcePresent = false;
+    m_acquireBackoff.notePresented();
     reportStats();
-    // 新更新和待呈现的真实帧继续排队；其余情况等待下一次内容更新。
+    // 插帧后的真实帧还要上屏，其他 Windows 更新由内容变化或资源就绪唤醒。
+#ifdef Q_OS_WIN
+    if (m_pendingRealFrame || m_host->contentDirty()) {
+        scheduleNext();
+    }
+#else
     if (engineDriven) {
         // 尾部立刻自续：关掉 vsync 时这个应用要的是"能跑多快跑多快"，限速会把帧率
         // 钉死在刷新率上，与设计意图相反。
         // 空转（同一画面反复提交）不再靠限速解决，而是靠 SceneLayerHost 的脏帧剔除：
         // 没有新内容时这里会自动落进上面的跳过分支，不会再重复渲染。
         scheduleNext(idle ? 100 : 0);
-    } else if (m_pendingRealFrame || m_host->contentDirty()
-#if defined(Q_OS_ANDROID)
-               // GLES 回退后端没有 vulkan 的尾部自续：pending 期间必须继续排队，
-               // 否则上面轮询兜底置的脏永远轮不到 renderFrame 来消费。
-               || m_backend->hudFramePending()
-#endif
-    ) {
+    } else if (m_pendingRealFrame || m_host->contentDirty()) {
         scheduleNext();
     }
+#endif
 }
 
 void PresentationShell::reportStats() {
@@ -1126,7 +1164,11 @@ void PresentationShell::scheduleNext(int delayMs) {
     if (!m_timer || m_stopped || m_quitRequested || m_failed) {
         return;
     }
-#ifdef Q_OS_LINUX
+#ifdef Q_OS_WIN
+    if (m_timer->isActive() && m_timer->remainingTime() <= delayMs) {
+        return;
+    }
+#elif defined(Q_OS_LINUX)
     if (delayMs == 0 && m_timer->isActive()) {
         // 已经排着一步：不重启定时器，只记下这次唤醒，等当前步跑完再补。
         m_wakePending = true;
@@ -1158,6 +1200,13 @@ bool PresentationShell::eventFilter(QObject *watched, QEvent *event) {
                 m_releaseTimer->stop();
             }
             m_forcePresent = true;
+            m_acquireBackoff.noteWindowVisible();
+            // 回来第一帧必须整帧重画。遮挡期间场景层会停止推进、交换链里留的是停顿前的
+            // 纹理；只"强制上屏"等于把旧内容先推上去，观感就是一闪空白、再慢慢补回来。
+            if (m_host) {
+                m_host->markSceneDirty();
+                m_host->markOverlayDirty();
+            }
             scheduleNext();
         } else {
             m_startupProbe.reset();
@@ -1182,6 +1231,10 @@ bool PresentationShell::eventFilter(QObject *watched, QEvent *event) {
             scheduleNext();
         }
         break;
+#ifdef Q_OS_WIN
+    case QEvent::DevicePixelRatioChange:
+    case QEvent::ScreenChangeInternal:
+#endif
     case QEvent::Resize:
         m_needRecreate = true;
         m_forcePresent = true;
@@ -1203,10 +1256,32 @@ bool PresentationShell::eventFilter(QObject *watched, QEvent *event) {
                           << "修饰键=" << int(key->modifiers());
     }
 
+    // QML shortcuts belong to a hidden window under QQuickRenderControl.
+    // Handle F10 on the native host before forwarding input to the overlay.
+    if (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) {
+        const auto *key = static_cast<QKeyEvent *>(event);
+        if (key->key() == Qt::Key_F10 && key->modifiers() == Qt::NoModifier) {
+            event->accept();
+            if (event->type() == QEvent::KeyPress && !key->isAutoRepeat()) {
+                m_backend->action(QStringLiteral("performance:toggle"));
+                if (m_host) {
+                    m_host->markOverlayDirty();
+                    scheduleNext();
+                }
+            }
+            return true;
+        }
+    }
+
     // QQuickRenderControl 没有自己的事件来源：可见窗口收到的输入必须原样转发给
     // 离屏的 UI 窗口，否则按钮、滚轮、快捷键全部失效。
     if (QQuickWindow *overlay = m_host ? m_host->overlayWindow() : nullptr) {
+#ifdef Q_OS_WIN
+        const qreal inputRatio = 1.0;
+#else
+        // 非 Windows 原样保留补丁前的输入坐标规则。
         const qreal inputRatio = m_backendName == "metal" ? 1.0 : m_dpr;
+#endif
         switch (event->type()) {
         case QEvent::KeyPress:
             // 兜底且是真正的保障：按键到达时离屏窗口若没有焦点项，KeyPress 会被
@@ -1275,16 +1350,22 @@ bool PresentationShell::eventFilter(QObject *watched, QEvent *event) {
             // 焦点由「可见窗口」这唯一真实来源决定：启动时建立一次，按键到达时兜底。
             break;
         case QEvent::ShortcutOverride:
+#ifdef Q_OS_WIN
+            // 粘贴等组合键要在快捷键匹配之前发给当前输入框。
+            ensureOverlayFocus(overlay);
+#endif
             QCoreApplication::sendEvent(overlay, event);
             break;
         default:
             break;
         }
     }
+#ifndef Q_OS_WIN
     if (m_host && (event->isInputEvent() || event->type() == QEvent::InputMethod)) {
         m_host->markOverlayDirty();
         scheduleNext();
     }
+#endif
     return QObject::eventFilter(watched, event);
 }
 
@@ -1293,21 +1374,33 @@ void PresentationShell::ensureOverlayFocus(QQuickWindow *overlay) {
     if (!overlay || !m_host) {
         return;
     }
+#ifdef Q_OS_WIN
+    QQuickItem *root = m_host->overlayRootItem();
+    if (!root) {
+        return;
+    }
+    auto *focusItem = overlay->activeFocusItem();
+    if (!focusItem || focusItem == overlay->contentItem() || focusItem == root ||
+        root->property("phoneLoginNeedsFocus").toBool()) {
+        QMetaObject::invokeMethod(root, "restoreInputFocus", Qt::DirectConnection);
+    }
+#else
     if (overlay->activeFocusItem()) {
         return;
     }
     if (QQuickItem *root = m_host->overlayRootItem()) {
         QMetaObject::invokeMethod(root, "focusInputLayer", Qt::DirectConnection);
     }
+#endif
 }
 
-bool PresentationShell::start() {
+bool PresentationShell::start(QSize initialSize, std::optional<QPoint> position) {
     if (!supportsBackend(m_backendName)) {
         m_error = QStringLiteral("这个构建未编入所选呈现后端");
         return false;
     }
-    m_size = QSize(1280, 720);
-    if (!initializeBackend()) {
+    m_size = initialSize;
+    if (!initializeBackend(position)) {
         return false;
     }
     if (!initializeLayers()) {
@@ -1334,7 +1427,7 @@ bool PresentationShell::start() {
     connect(m_backend, &Engine::sceneUpdated, this, [this] {
 #ifdef Q_OS_LINUX
         m_host->requestSceneContent();
-#else
+#elif !defined(Q_OS_WIN)
         m_host->markSceneDirty();
 #endif
         scheduleNext();
@@ -1462,7 +1555,7 @@ bool PresentationShell::start() {
     }
 
     if (m_backend) {
-        m_backend->setWindow(m_window);
+        m_backend->setWindow(m_window, m_host->sceneWindow());
         m_window->installEventFilter(m_backend);
     }
     m_started = true;
@@ -1550,6 +1643,17 @@ QVariantMap PresentationShell::renderState() const {
             {"graphicsDevice", m_rhi != nullptr},
 #ifdef Q_OS_DARWIN
             {"renderer", m_backend ? m_backend->renderTelemetry.snapshot() : QVariantMap{}},
+#endif
+#ifdef Q_OS_WIN
+            {"windowDpr", m_window ? m_window->devicePixelRatio() : 0.0},
+            {"sceneDpr", sceneWindow() ? sceneWindow()->effectiveDevicePixelRatio() : 0.0},
+            {"overlayDpr", inputWindow() ? inputWindow()->effectiveDevicePixelRatio() : 0.0},
+            {"logicalWidth", m_size.width()},
+            {"logicalHeight", m_size.height()},
+            {"targetWidth", m_host ? m_host->pixelSize().width() : 0},
+            {"targetHeight", m_host ? m_host->pixelSize().height() : 0},
+            {"swapchainWidth", m_presenter ? m_presenter->extent().width() : 0},
+            {"swapchainHeight", m_presenter ? m_presenter->extent().height() : 0},
 #endif
             {"backend", m_backendName}};
 }

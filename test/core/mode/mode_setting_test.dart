@@ -39,7 +39,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('完全模式（过时）'), findsOneWidget);
+    expect(find.text('驻派模式'), findsOneWidget);
     await tester.tap(find.widgetWithText(ListTile, '模式切换'));
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(SimpleDialogOption, '行动模式'));

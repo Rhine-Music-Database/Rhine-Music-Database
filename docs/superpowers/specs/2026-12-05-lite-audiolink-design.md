@@ -2,7 +2,7 @@
 
 ## 目标
 
-行动模式（LiteMode）获得与 Flick 上游一致的音频能力；完全模式（过时）（FullMode）不初始化 Flick Rust 引擎、不导入 Lite 音频页面，继续使用默认 `MethodChannelBasicAudio`。
+行动模式（LiteMode）获得与 Flick 上游一致的音频能力；驻派模式（FullMode）是独立 Qt Activity，不初始化 Flick Rust 引擎、不导入 Lite 音频页面，继续使用 Qt 的默认播放链路。
 
 ## 功能范围
 

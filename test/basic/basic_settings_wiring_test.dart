@@ -562,19 +562,20 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('IME never resizes the stage: Scaffold keeps its body and manifest is adjustNothing',
+  testWidgets('IME never resizes the Flutter stage; FullMode leaves IME to QtActivity',
       (WidgetTester tester) async {
     await pumpShell(tester);
     final Scaffold scaffold = tester.widget<Scaffold>(find.byType(Scaffold).first);
     expect(scaffold.resizeToAvoidBottomInset, isFalse);
 
-    // Manifest 与 Dart 侧必须一致（否则窗口仍会被系统压缩）。
+    // Flutter Lite 侧保持自己的 resizing 语义；FullMode 是纯 Qt Activity，
+    // 不再声明旧 embedded-Flutter 的 adjustNothing 窗口模式。
     final String manifest =
         File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
     final String fullActivity = RegExp(r'<activity\s+android:name="\.MainActivity"[^>]*>')
         .firstMatch(manifest)!
         .group(0)!;
-    expect(fullActivity, contains('android:windowSoftInputMode="adjustNothing"'));
+    expect(fullActivity, isNot(contains('android:windowSoftInputMode')));
 
     // 键盘弹出（viewInsets）不许改变舞台几何。
     tester.view.viewInsets = const FakeViewPadding(bottom: 900);

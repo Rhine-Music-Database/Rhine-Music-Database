@@ -36,7 +36,7 @@ Future<void> _mount(WidgetTester tester, _Store store) async {
 Future<void> _chooseFull(WidgetTester tester) async {
   await tester.tap(find.widgetWithText(LiteSettingRow, '模式切换'));
   await tester.pumpAndSettle();
-  await tester.tap(find.text('完全模式（过时）').last);
+  await tester.tap(find.text('驻派模式').last);
   await tester.pumpAndSettle();
 }
 
@@ -53,7 +53,7 @@ void main() {
     expect(store.writes, <RhineMode>[RhineMode.full]);
     expect(store.selection, ModeSelection.full);
     expect(find.byType(LiteModeSetting), findsOneWidget);
-    expect(find.text('完全模式（过时）'), findsOneWidget);
+    expect(find.text('驻派模式'), findsOneWidget);
     expect(find.text('完全退出后从桌面图标冷启生效'), findsOneWidget);
     expect(find.text(modeRestartHint), findsOneWidget);
   });
