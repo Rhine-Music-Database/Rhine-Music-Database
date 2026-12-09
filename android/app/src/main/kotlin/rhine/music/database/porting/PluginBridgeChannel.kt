@@ -7,11 +7,12 @@ import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.Executors
 
 /**
- * `rhine.music/plugin_bridge` 通道：Dart 侧只用两个方法。
+ * `rhine.music/plugin_bridge` 通道：Dart 侧只用三个方法。
  *
  *  - `status`：运行时是否就绪、资源根、插件根、最近错误（面板上要显示真话）。
  *  - `request`：`{provider, operation, args}` → `{ok, value|error, cookies}`，
  *    等价于 Qt `MusicApi::call` 的 `send("/native/<provider>/<operation>", {{args}})`。
+ *  - `restart`：插件安装/卸载/启停后重开会话，让 worker 重扫插件目录。
  *
  * 通道回调必须在主线程回复，但 Node 传输是阻塞的，所以真正的工作丢给单线程池；
  * 该线程池只做排队，真正的 IO 在 [PluginBridge] 自己的线程里。
@@ -31,6 +32,10 @@ object PluginBridgeChannel {
                 // 由 Qt 的 descriptor 决定），所以这里把 files 根给出去。
                 "filesDir" -> result.success(context.filesDir.absolutePath)
                 "request" -> handleRequest(call, result, context)
+                "restart" -> worker.execute {
+                    runCatching { PluginBridge.restart(context) }
+                    android.os.Handler(android.os.Looper.getMainLooper()).post { result.success(null) }
+                }
                 else -> result.notImplemented()
             }
         }

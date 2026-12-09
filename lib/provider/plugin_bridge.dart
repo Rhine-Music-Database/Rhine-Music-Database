@@ -106,6 +106,19 @@ class PluginBridgeClient {
     }
   }
 
+  /// 插件安装/卸载/启停后重开会话：Node worker 的插件 registry 在进程内只构建
+  /// 一次，不重开的话后续 `/native` 请求看不到磁盘上的变化。桌面端没有这条通道，
+  /// 静默跳过（Qt 宿主自己管理插件生命周期）。
+  Future<void> restart() async {
+    try {
+      await _channel.invokeMethod<void>('restart');
+    } on PlatformException {
+      // 桌面构建没有插件桥：插件由 Qt 宿主加载，无需重开。
+    } on MissingPluginException {
+      // 同上。
+    }
+  }
+
   /// 发一条 `/native/<provider>/<operation>` 请求。
   Future<PluginBridgeReply> request(
     String provider,

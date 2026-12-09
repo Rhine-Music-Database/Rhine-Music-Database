@@ -73,7 +73,8 @@ class _LiteAppState extends State<LiteApp> {
   LiteFlightSource? Function(SirenSong)? _captureFlightFromBar;
 
   final BasicSettingsPort _port = SharedPreferencesBasicSettingsPort();
-  late final PluginManager _plugins = widget.pluginManager ?? PluginManager();
+  late final PluginManager _plugins =
+      widget.pluginManager ?? PluginManager(reloadRuntime: _bridge.restart);
   final PluginBridgeClient _bridge = PluginBridgeClient();
   late final LiteFlickDspPort _flickDsp = LiteFlickDspPort();
   late final LiteFlickAudioPort _audio = LiteFlickAudioPort(

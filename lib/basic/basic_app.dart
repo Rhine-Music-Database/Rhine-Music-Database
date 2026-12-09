@@ -876,7 +876,8 @@ class _BasicShellState extends State<_BasicShell>
   ///
   /// 目录来自 `pluginDir()`（`<pkg>/file/plugin`），与 Qt 的私有 `files/plugins`
   /// 不同——用户要求插件文件放在外部目录里能直接看到。
-  late final PluginManager _plugins = PluginManager();
+  late final PluginManager _plugins =
+      PluginManager(reloadRuntime: _pluginBridge.restart);
 
   /// 平台表重读中：插件回调里连续触发（装→启→扫）时只跑一轮。
   bool _providersLoading = false;

@@ -254,9 +254,12 @@ object PluginBridge {
                                 ),
                             )
                         ).toString()
-                        out.write(envelope)
-                        out.write("\n")
-                        out.flush()
+                        // restart 可能并发写 start 帧：与它共用 out 的对象锁，避免交错出半行。
+                        synchronized(out) {
+                            out.write(envelope)
+                            out.write("\n")
+                            out.flush()
+                        }
                     }
                 }, "rhine-plugin-writer").apply { isDaemon = true }
                 writerThread.start()
@@ -308,6 +311,48 @@ object PluginBridge {
     private fun finishStart() {
         synchronized(startLock) { starting = false }
         ready.countDown()
+    }
+
+    /**
+     * 插件目录变化后重开会话：向运行时重发一帧 `start`（`ios-runtime.cjs` 收到
+     * `start` 会 terminate 旧 worker，再按新 env 拉起新 worker），新 worker 在首个
+     * 请求时重扫插件目录。`worker.cjs` 的 registry 在进程内只构建一次，不重开
+     * 会话的话，安装/卸载/启停后请求会一直打到旧 registry（表现为「插件不可用」）。
+     * 运行中才需要重开；从未启动或正在启动时交给 [ensureStarted]。
+     */
+    fun restart(context: Context) {
+        val out = writer
+        if (out == null) {
+            if (!starting) {
+                ensureStarted(context)
+            }
+            return
+        }
+        val plugins = pluginRoot(context)
+        val disabled = readDisabledPlugins(plugins)
+        val newSession = UUID.randomUUID().toString()
+        // 与 writer 线程互斥：同一 BufferedWriter 的两次 write 绝不能交错出半行。
+        synchronized(out) {
+            session = newSession
+            out.write(JSONObject(
+                mapOf(
+                    "type" to "start",
+                    "session" to newSession,
+                    "script" to File(resourcesRoot(context), "MusicBridge/worker.cjs").absolutePath,
+                    "stderrLog" to true,
+                    "env" to mapOf(
+                        "RHINE_USER_PLUGINS" to plugins.absolutePath,
+                        "RHINE_DISABLED_PLUGINS" to disabled,
+                        "TMPDIR" to File(context.cacheDir, "rhine-node").apply { mkdirs() }.absolutePath,
+                    ),
+                )
+            ).toString())
+            out.write("\n")
+            out.flush()
+        }
+        // 旧会话的在途请求立刻失败，不逼用户等 60s 超时；新请求走新 worker。
+        pending.values.forEach { it.completeExceptionally(IllegalStateException("插件运行时已重载")) }
+        pending.clear()
     }
 
     /** 发一条 `/native/<provider>/<operation>` 请求，返回 `body`（已校验 code）。 */

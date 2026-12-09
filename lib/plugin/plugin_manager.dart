@@ -208,6 +208,7 @@ class PluginManager extends ChangeNotifier {
     Future<Directory?> Function()? rootResolver,
     String? marketUrl,
     HttpClient Function()? httpClient,
+    this.reloadRuntime,
   })  : _rootResolver = rootResolver ?? (() => resolvePluginRoot()),
         _marketUrl = (marketUrl ??
                 Platform.environment['RHINE_PLUGIN_MARKETPLACE_URL'] ??
@@ -218,6 +219,17 @@ class PluginManager extends ChangeNotifier {
 
   final Future<Directory?> Function() _rootResolver;
   final String _marketUrl;
+
+  /// 插件文件落盘后让 Node 运行时重开会话的钩子（Android 注入桥接的 restart）。
+  ///
+  /// worker 的插件 registry 在进程内只构建一次，目录变化后不重开会话的话，
+  /// `/native` 请求看不到新插件（lite 模式安装后提示「插件不可用」的根因）。
+  final Future<void> Function()? reloadRuntime;
+
+  /// 目录内容或禁用状态变化后调用；钩子缺失（纯 Dart/桌面）时是空操作。
+  void _reloadNodeRuntime() {
+    unawaited(reloadRuntime?.call());
+  }
   final HttpClient Function() _httpClient;
 
   Directory? _root;
@@ -532,6 +544,7 @@ class PluginManager extends ChangeNotifier {
       _progress = const PluginInstallProgress();
       _status = '已安装 ${entry.label}';
       await _scanInstalled();
+      _reloadNodeRuntime();
       notifyListeners();
     } on PluginManifestError catch (error) {
       await _discard(staging);
@@ -608,6 +621,7 @@ class PluginManager extends ChangeNotifier {
       _disabled.remove(id);
       await _writeState();
       await _scanInstalled();
+      _reloadNodeRuntime();
       // _message = '已卸载 $id';
       notifyListeners();
       return '';
@@ -627,6 +641,7 @@ class PluginManager extends ChangeNotifier {
     }
     await _writeState();
     await _scanInstalled();
+    _reloadNodeRuntime();
     _message = enabled ? '已启用插件' : '已禁用插件';
     notifyListeners();
   }
@@ -678,6 +693,7 @@ class PluginManager extends ChangeNotifier {
     }
     await _discard(staging);
     await _scanInstalled();
+    _reloadNodeRuntime();
     _message = '插件已回滚';
     notifyListeners();
     return '';
