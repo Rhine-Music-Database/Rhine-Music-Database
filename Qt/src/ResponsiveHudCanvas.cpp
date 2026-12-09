@@ -38,9 +38,9 @@ QString roundedRectPath(const QRectF &rect, double radius) {
 } // namespace
 
 ResponsiveHudCanvas::ResponsiveHudCanvas(Glyphs &glyphs, double scale, double h, bool dark, bool glass,
-                                         bool appleGlass, bool nativeGlassSurface)
+                                         bool appleGlass)
     : height(h), unit(scale), m_glyphs(glyphs), m_dark(dark), m_glass(dark && glass),
-      m_appleGlass(dark && glass && appleGlass), m_nativeGlassSurface(nativeGlassSurface) {
+      m_appleGlass(dark && glass && appleGlass) {
     paper = paperColor(dark, glass);
     if (m_glass) {
         // 竖屏透明主题沿用 3D 场景的深蓝底色，搭配冰空蓝强调色与同色相层级表面。
@@ -107,23 +107,19 @@ void ResponsiveHudCanvas::beginGlassSurface(QRectF rect, double radius) {
     m_inGlassSurface = true;
     m_glassRect = rect;
     m_glassRadius = radius;
-    if (m_nativeGlassSurface) {
-        m_outerCommands.swap(commands);
-        commands = {};
-        commands.append(QJsonArray{"save"});
-        commands.append(QJsonArray{"scale", unit, unit});
-    }
+    m_outerCommands.swap(commands);
+    commands = {};
+    commands.append(QJsonArray{"save"});
+    commands.append(QJsonArray{"scale", unit, unit});
 }
 void ResponsiveHudCanvas::endGlassSurface() {
     if (!m_inGlassSurface) {
         return;
     }
+    commands.append(QJsonArray{"restore"});
     QJsonArray surfaceCommands;
-    if (m_nativeGlassSurface) {
-        commands.append(QJsonArray{"restore"});
-        surfaceCommands.swap(commands);
-        commands.swap(m_outerCommands);
-    }
+    surfaceCommands.swap(commands);
+    commands.swap(m_outerCommands);
     m_inGlassSurface = false;
     glassSurfaces.append(HudGlassSurface{QRectF(m_glassRect.topLeft() * unit, m_glassRect.size() * unit),
                                          m_glassRadius * unit, std::move(surfaceCommands)});

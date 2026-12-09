@@ -7,19 +7,17 @@
 
 layout(std140, binding = 0) uniform GlassBlock {
     mat4 correction;
-    vec4 u_res;          // xy = physical pixel size; z = dpr; w = 保留
+    vec4 u_res;          // xy = physical pixel size; z = dpr; w = flip (1 = Y 向下)
     vec4 u_params0;      // x = IOR, y = thickness, z = bevel, w = dispersion
     vec4 u_params1;      // x = blur, y = spec, z = absorb, w = merge
     vec4 u_light;        // xy = -1..1; z = shadowK; w = shadowOff
     vec4 u_pass;         // x = transparent; y = specMul; z = thickMul; w = extraLod
-    vec4 u_background;   // x = lyrics opacity; y = HUD backdrop opacity
     vec4 u_shapes[4];    // 逐面：xy = center px, zw = half size px
-    vec4 u_meta[4];      // 逐面：x = corner radius, y = reach, z = active, w = 拖尾距离
+    vec4 u_meta[4];      // 逐面：x = corner radius, y = reach, z = bevelScale, w = thickScale
     vec4 u_tints[4];     // 逐面：rgb + 强度
 };
 
 layout(binding = 1) uniform sampler2D uBg;
-layout(binding = 2) uniform sampler2D uBgOverlay;
 
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 fragColor;
@@ -39,10 +37,8 @@ float smin(float a, float b, float k) {
 vec4 shp(int i, int k) {
     // 上游 tail 静止时等于形状中心；当前没有拖尾形状，直接用中心，否则
     // sdDrop 会把远离原点的面当成完全拉伸的液滴。
-    // Android 面当前都是静态矩形：尾点等于中心，bevel/thick 固定为 1。
-    // 拖尾与逐面材质以后接入时再扩展 uniforms。
-    return k == 0 ? u_shapes[i] : k == 1 ? vec4(u_shapes[i].xy, 1.0, 1.0) : k == 2
-               ? vec4(u_meta[i].x, u_meta[i].y, u_meta[i].z, u_meta[i].w)
+    return k == 0 ? u_shapes[i] : k == 1 ? vec4(u_shapes[i].xy, u_meta[i].z, u_meta[i].w) : k == 2
+               ? vec4(u_meta[i].x, u_meta[i].y, 1.0, 0.0)
                : u_tints[i];
 }
 
@@ -96,13 +92,8 @@ float sdAll(vec2 p) {
 
 vec3 bgAt(vec2 px, float lod) {
     vec2 uv = clamp(px / u_res.xy, vec2(0.001), vec2(0.999));
-    vec3 scene = textureLod(uBg, uv, lod).rgb;
-    float lyricsOpacity = u_background.x;
-    if (lyricsOpacity > 0.0) {
-        vec4 lyrics = textureLod(uBgOverlay, uv, lod);
-        scene = lyrics.rgb * lyricsOpacity + scene * (1.0 - lyrics.a * lyricsOpacity);
-    }
-    return scene;
+    if (u_res.w > 0.5) uv.y = 1.0 - uv.y;
+    return textureLod(uBg, uv, lod).rgb;
 }
 
 vec2 refractOffset(float ior, vec3 Nn, float t, float dist, out float tir) {
@@ -119,6 +110,7 @@ vec2 refractOffset(float ior, vec3 Nn, float t, float dist, out float tir) {
 void main() {
     float dpr = u_res.z;
     vec2 px = v_uv * u_res.xy;
+    if (u_res.w > 0.5) px.y = u_res.y - px.y;
     vec3 col = bgAt(px, 0.0);
     float lum = clamp(dot(bgAt(px, 6.0), vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
     float d = sdAll(px);

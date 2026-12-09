@@ -29,5 +29,5 @@ void appendPlayIcon(QJsonArray &commands, QPointF center, double height, const P
                     const QJsonArray &color);
 
 PlayerBar::Drawing render(const PlayerBar::State &state, const QRectF &row, bool dark, Glyphs &glyphs,
-                          HudGlassSurface *nativeSurface, double focus, bool frosted, bool liquidGlass = false);
+                          HudGlassSurface *nativeSurface, double focus, bool frosted);
 }

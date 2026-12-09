@@ -9,7 +9,7 @@
 class ResponsiveHudCanvas {
   public:
     ResponsiveHudCanvas(Glyphs &glyphs, double unit, double height, bool dark, bool glass = false,
-                        bool appleGlass = false, bool nativeGlassSurface = false);
+                        bool appleGlass = false);
     static QJsonArray paperColor(bool dark, bool glass = false);
     bool glass() const {
         return m_glass;
@@ -95,7 +95,6 @@ class ResponsiveHudCanvas {
     const bool m_dark;
     const bool m_glass;
     const bool m_appleGlass;
-    const bool m_nativeGlassSurface;
     QJsonArray m_outerCommands;
     QRectF m_glassRect;
     double m_glassRadius = 0;

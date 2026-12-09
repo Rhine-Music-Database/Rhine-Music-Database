@@ -61,9 +61,7 @@ Window {
         smooth: true
         live: true
         format: ShaderEffectSource.RGBA8
-        mipmap: true
-        // textureSize 留空让 Qt 按 source item 尺寸 × effectiveDevicePixelRatio
-        // 生成物理分辨率，避免高 DPR 设备上液态玻璃折射采样变糊。
+        textureSize: Qt.size(width, height)
         hideSource: false
         visible: true
         Scene3D {

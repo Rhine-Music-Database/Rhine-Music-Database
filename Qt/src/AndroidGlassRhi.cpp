@@ -3,9 +3,7 @@
 #include "Engine.h"
 
 #include <array>
-#include <algorithm>
 #include <cstring>
-#include <utility>
 #include <QFile>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -36,7 +34,6 @@ struct GlassUniforms {
     std::array<float, 4> params1;
     std::array<float, 4> light;
     std::array<float, 4> pass;
-    std::array<float, 4> background;
     std::array<std::array<float, 4>, kMaxShapes> shapes;
     std::array<std::array<float, 4>, kMaxShapes> meta;
     std::array<std::array<float, 4>, kMaxShapes> tints;
@@ -67,12 +64,6 @@ class AndroidGlassRenderer : public QQuickRhiItemRenderer {
     void initialize(QRhiCommandBuffer *commandBuffer) override {
         Q_UNUSED(commandBuffer);
         ensureResources();
-        // RhiItem 会在每次 sync 后调用 initialize。backing texture 没变时，
-        // target 和 pipeline 可以复用；只有纹理重建（尺寸/格式/混合变化）才重建。
-        if (m_target && m_pipeline && m_boundColorTexture == colorTexture() &&
-            m_target->pixelSize() == colorTexture()->pixelSize()) {
-            return;
-        }
         if (m_pipeline) {
             m_pipeline->deleteLater();
             m_pipeline = nullptr;
@@ -92,7 +83,6 @@ class AndroidGlassRenderer : public QQuickRhiItemRenderer {
         if (!m_target->create()) {
             qFatal("Cannot create android glass render target");
         }
-        m_boundColorTexture = colorTexture();
         createPipeline();
     }
 
@@ -101,10 +91,8 @@ class AndroidGlassRenderer : public QQuickRhiItemRenderer {
         m_dark = glass->dark();
         m_lightX = float(glass->lightX());
         m_lightY = float(glass->lightY());
-        m_backgroundOverlayOpacity = float(glass->backgroundOverlayOpacity());
         parseShapes(glass->shapes());
         setBackgroundTexture(glass->backgroundTexture());
-        setBackgroundOverlayTexture(glass->backgroundOverlayTexture());
     }
 
     void render(QRhiCommandBuffer *commandBuffer) override {
@@ -118,37 +106,16 @@ class AndroidGlassRenderer : public QQuickRhiItemRenderer {
         const auto targetSize = m_target->pixelSize();
         const auto correction = rhi()->clipSpaceCorrMatrix();
         std::memcpy(data.correction.data(), correction.constData(), sizeof(data.correction));
-        // Keep the physical refraction, but use a thin, neutral surface for dock UI.
-        // The upstream defaults are designed for standalone thick-glass objects.
-        data.params0 = {1.42f, 13.0f, 9.0f, 0.012f};
-        data.params1 = {0.45f, 0.8f, 0.2f, 0.5f};
-        data.light = {m_lightX, m_lightY, 0.22f, 5.0f};
-        data.pass = {1.0f, 0.5f, 0.75f, 0.0f};
-        data.background = {m_backgroundOverlay ? m_backgroundOverlayOpacity : 0.0f, 0.0f, 0.0f, 0.0f};
-        // glassShapes 使用 1080 高 HUD 舞台坐标。直接映射到目标纹理，
-        // 避免遗漏舞台到窗口的缩放（仅使用 item DPR 会让玻璃面偏移/越界）。
-        const float scale = float(targetSize.height()) / 1080.0f;
-        // Keep the player dock and navigation bar as separate liquid surfaces.
-        // u_res.z 是舞台到玻璃像素的比例；坐标已经在 uniforms 中换算，但 shader
-        // 的阴影、倒角与折射距离仍按物理像素阈值缩放。
-        // ShaderEffectSource 默认 MirrorVertically 已把纹理归一化为 top-down，
-        // 与 v_uv 的 top-down 约定一致，所以采样不需要按后端翻转。
-        data.res = {float(targetSize.width()), float(targetSize.height()), scale,
-                    m_backgroundOverlay ? m_backgroundOverlayOpacity : 0.0f};
+        data.res = {float(targetSize.width()), float(targetSize.height()),
+                    2.0f, 0.0f};
+        data.params0 = {1.55f, 40.0f, 26.0f, 0.04f};
+        data.params1 = {0.35f, 1.1f, 0.2f, 48.0f};
+        data.light = {m_lightX, m_lightY, 0.30f, 7.0f};
+        data.pass = {1.0f, 1.0f, 1.0f, 0.7f};
         for (int i = 0; i < kMaxShapes; ++i) {
-            const auto &raw = m_shapes[i];
-            if (raw.active) {
-                data.shapes[i] = {raw.x * scale, raw.y * scale,
-                                  raw.halfWidth * scale, raw.halfHeight * scale};
-                data.meta[i] = {raw.radius * scale, raw.reach * scale,
-                                raw.active ? 1.0f : 0.0f, 0.0f};
-            } else {
-                // 固定 4 槽位数组：未使用的槽位放到远处，避免零尺寸形状
-                // 干扰 smin 合成。
-                data.shapes[i] = {0.0f, -100000.0f, 1.0f, 1.0f};
-                data.meta[i] = {1.0f, 0.0f, 0.0f, 0.0f};
-            }
-            data.tints[i] = raw.tint;
+            data.shapes[i] = m_shapes[i].shape;
+            data.meta[i] = m_shapes[i].meta;
+            data.tints[i] = m_shapes[i].tint;
         }
 
         auto *updates = rhi()->nextResourceUpdateBatch();
@@ -165,19 +132,14 @@ class AndroidGlassRenderer : public QQuickRhiItemRenderer {
 
   private:
     struct ShapeUniform {
-        float x = 0.0f;
-        float y = 0.0f;
-        float halfWidth = 0.0f;
-        float halfHeight = 0.0f;
-        float radius = 0.0f;
-        float reach = 0.0f;
-        bool active = false;
+        std::array<float, 4> shape{};
+        std::array<float, 4> meta{};
         std::array<float, 4> tint{};
     };
 
     void ensureResources() {
         if (!m_sampler) {
-            m_sampler = rhi()->newSampler(QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::Linear,
+            m_sampler = rhi()->newSampler(QRhiSampler::Linear, QRhiSampler::Linear, QRhiSampler::None,
                                           QRhiSampler::ClampToEdge, QRhiSampler::ClampToEdge);
             if (!m_sampler->create()) {
                 qFatal("Cannot create android glass sampler");
@@ -205,10 +167,6 @@ class AndroidGlassRenderer : public QQuickRhiItemRenderer {
                                                          m_uniforms),
                 QRhiShaderResourceBinding::sampledTexture(1, QRhiShaderResourceBinding::FragmentStage,
                                                           texture, m_sampler),
-                QRhiShaderResourceBinding::sampledTexture(2, QRhiShaderResourceBinding::FragmentStage,
-                                                          m_backgroundOverlay ? m_backgroundOverlay
-                                                                              : m_placeholderTexture,
-                                                          m_sampler),
             });
             if (!m_bindings->create()) {
                 qFatal("Cannot create android glass resource bindings");
@@ -223,9 +181,7 @@ class AndroidGlassRenderer : public QQuickRhiItemRenderer {
              {QRhiShaderStage::Fragment, loadShader(QStringLiteral("androidGlass.frag"))}});
         QRhiGraphicsPipeline::TargetBlend blend;
         blend.enable = true;
-        // shader 输出预乘 alpha（glassC * glassM / 阴影为黑色 alpha），
-        // 源色系数必须用 One，否则边缘会被二次乘 alpha 而发暗。
-        blend.srcColor = QRhiGraphicsPipeline::One;
+        blend.srcColor = QRhiGraphicsPipeline::SrcAlpha;
         blend.dstColor = QRhiGraphicsPipeline::OneMinusSrcAlpha;
         blend.srcAlpha = QRhiGraphicsPipeline::One;
         blend.dstAlpha = QRhiGraphicsPipeline::OneMinusSrcAlpha;
@@ -241,22 +197,26 @@ class AndroidGlassRenderer : public QQuickRhiItemRenderer {
     }
 
     void parseShapes(const QVariantList &shapes) {
-        std::array<ShapeUniform, kMaxShapes> parsed{};
+        std::fill(m_shapes.begin(), m_shapes.end(), ShapeUniform{});
         for (int i = 0; i < kMaxShapes && i < int(shapes.size()); ++i) {
             const auto map = shapes[i].toMap();
-            auto &target = parsed[i];
-            // glassShapesJson 发送左上角 + 全尺寸；shader 的 sdDrop 期望中心 + 半尺寸。
-            const double w = map.value("w").toDouble();
-            const double h = map.value("h").toDouble();
-            target.x = float(map.value("x").toDouble());
-            target.y = float(map.value("y").toDouble());
-            target.x += float(w / 2.0);
-            target.y += float(h / 2.0);
-            target.halfWidth = float(w / 2.0);
-            target.halfHeight = float(h / 2.0);
-            target.radius = float(map.value("radius").toDouble());
-            target.reach = float(map.value("reach").toDouble());
-            target.active = map.value("active").toBool();
+            auto &target = m_shapes[i];
+            target.shape = {
+                float(map.value("x").toDouble()),
+                float(map.value("y").toDouble()),
+                float(map.value("w").toDouble() / 2.0),
+                float(map.value("h").toDouble() / 2.0),
+            };
+            target.meta = {
+                float(map.value("radius").toDouble()),
+                float(map.value("reach").toDouble()),
+                map.value("active").toBool() ? 1.0f : 0.0f,
+                float(map.value("stretch").toDouble()),
+            };
+            // meta[2] 是 bevelScale，meta[3] 是 thickScale。上游 sdDrop 用 [0]=radius,
+            // [1]=reach, [2]=active, [3]=stretch；material 走 shp(i,1).zw。
+            target.meta[2] = float(map.value("bevel").toDouble());
+            target.meta[3] = float(map.value("thick").toDouble());
             target.tint = {
                 float(map.value("tintR").toDouble()),
                 float(map.value("tintG").toDouble()),
@@ -264,7 +224,6 @@ class AndroidGlassRenderer : public QQuickRhiItemRenderer {
                 float(map.value("tintA").toDouble()),
             };
         }
-        m_shapes = std::move(parsed);
     }
 
     void setBackgroundTexture(QRhiTexture *texture) {
@@ -278,31 +237,17 @@ class AndroidGlassRenderer : public QQuickRhiItemRenderer {
         }
     }
 
-    void setBackgroundOverlayTexture(QRhiTexture *texture) {
-        if (texture == m_backgroundOverlay) {
-            return;
-        }
-        m_backgroundOverlay = texture;
-        if (m_bindings) {
-            m_bindings->deleteLater();
-            m_bindings = nullptr;
-        }
-    }
-
     QRhiBuffer *m_uniforms = nullptr;
     QRhiShaderResourceBindings *m_bindings = nullptr;
     QRhiGraphicsPipeline *m_pipeline = nullptr;
     QRhiTextureRenderTarget *m_target = nullptr;
     QRhiRenderPassDescriptor *m_renderPass = nullptr;
-    QRhiTexture *m_boundColorTexture = nullptr;
     QRhiSampler *m_sampler = nullptr;
     QRhiTexture *m_background = nullptr;
-    QRhiTexture *m_backgroundOverlay = nullptr;
     QRhiTexture *m_placeholderTexture = nullptr;
     std::array<ShapeUniform, kMaxShapes> m_shapes{};
     float m_lightX = -0.25f;
     float m_lightY = -0.55f;
-    float m_backgroundOverlayOpacity = 0.0f;
     bool m_dark = false;
 };
 
@@ -325,18 +270,6 @@ QRhiTexture *AndroidGlass::backgroundTexture() const {
     return texture ? const_cast<QRhiTexture *>(texture->rhiTexture()) : nullptr;
 }
 
-QRhiTexture *AndroidGlass::backgroundOverlayTexture() const {
-    if (!m_backgroundOverlay) {
-        return nullptr;
-    }
-    auto *provider = m_backgroundOverlay->textureProvider();
-    if (!provider) {
-        return nullptr;
-    }
-    auto *texture = provider->texture();
-    return texture ? const_cast<QRhiTexture *>(texture->rhiTexture()) : nullptr;
-}
-
 void AndroidGlass::setEngine(Engine *engine) {
     if (engine == m_engine) {
         return;
@@ -352,25 +285,6 @@ void AndroidGlass::setBackground(QQuickItem *background) {
     }
     m_background = background;
     emit backgroundChanged();
-    update();
-}
-
-void AndroidGlass::setBackgroundOverlay(QQuickItem *background) {
-    if (background == m_backgroundOverlay) {
-        return;
-    }
-    m_backgroundOverlay = background;
-    emit backgroundOverlayChanged();
-    update();
-}
-
-void AndroidGlass::setBackgroundOverlayOpacity(qreal opacity) {
-    opacity = std::clamp(opacity, qreal(0), qreal(1));
-    if (qFuzzyCompare(opacity + 1, m_backgroundOverlayOpacity + 1)) {
-        return;
-    }
-    m_backgroundOverlayOpacity = opacity;
-    emit backgroundOverlayOpacityChanged();
     update();
 }
 

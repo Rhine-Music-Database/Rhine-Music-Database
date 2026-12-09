@@ -1142,11 +1142,12 @@ void NativeHud::drawQueueFeedback(double stageWidth) {
     }
     const auto foreground = colorArray(foregroundColor);
     const auto accent = glassAccent(colorArray(QColor::fromRgb(dark ? 0xD5A348 : 0x805600)));
-    const bool nativeGlass = m_glassBackend == GlassBackend::Apple;
+    const bool appleGlass = m_glassBackend == GlassBackend::Apple ||
+                            m_glassBackend == GlassBackend::Liquid;
     const QRectF panel(left, top, width, height);
     constexpr double glassRadius = 10.;
     QJsonArray underlay;
-    if (nativeGlass) {
+    if (appleGlass) {
         // NSGlassEffectView / UIGlassEffect 裁切边缘，HUD 只交付标记和文字。
         commands.swap(underlay);
     } else if (m_glassBackend == GlassBackend::Frosted) {
@@ -1180,7 +1181,7 @@ void NativeHud::drawQueueFeedback(double stageWidth) {
          (height - bounds["height"].toDouble()) / 2 - bounds["y"].toDouble(), fontSize, "demibold", 0.,
          foreground);
     restore();
-    if (nativeGlass) {
+    if (appleGlass) {
         glassQueueFeedbackSurface = {
             QRectF(left * unit, top * unit, width * unit, height * unit),
             glassRadius * unit,

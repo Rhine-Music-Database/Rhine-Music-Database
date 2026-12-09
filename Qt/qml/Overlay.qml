@@ -187,26 +187,15 @@ Item {
     AndroidGlass {
         id: androidGlass
         anchors.fill: parent
-        z: 1
         engine: rhine
         background: overlay.sceneSource
-        backgroundOverlay: lyricsBackdrop.visible ? lyricsBackdrop : null
-        backgroundOverlayOpacity: lyricsBackdrop.opacity
         shapes: rhine.state.glassShapes || []
         dark: rhine.state.dark === true
-        visible: rhine.state.dark === true && rhine.state.glassCase === true &&
-                 (rhine.state.glassShapes || []).length > 0
-    }
-    Timer {
-        interval: 16
-        repeat: true
-        running: androidGlass.visible
-        onTriggered: androidGlass.requestRender()
+        visible: overlay.compactLayout && rhine.state.dark === true &&
+                 rhine.state.glassCase === true && (rhine.state.glassShapes || []).length > 0
     }
     Hud {
-        id: hud
         anchors.fill: parent
-        z: 2
         engine: rhine
     }
     // 透明 QML 输入层使用原舞台坐标；可见画面由同一份字形和材质绘制。

@@ -80,12 +80,12 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     const bool home = modal.isEmpty() && source["mode"] == "archive" && !source["viewer"].toBool() &&
                       !lyric && !comments;
     const bool appleGlass = source["appleGlass"].toBool() || source["liquidGlass"].toBool();
-    const bool nativeTabs = source["appleGlass"].toBool() && source["nativeBottomBarInset"].isDouble();
+    const bool nativeTabs = appleGlass && source["nativeBottomBarInset"].isDouble();
     prepare(scope, home, appleGlass, source["nativeBottomBarInset"].toDouble());
     const bool newScope = m_scopeChanged;
     m_scopeChanged = false;
     ResponsiveHudCanvas c(glyphs, m_unit, m_height, source["dark"].toBool(), source["glassCase"].toBool(),
-                          appleGlass, source["appleGlass"].toBool());
+                          appleGlass);
     if (lyricVisual) {
         c.setForeground(source["lyricsColors"].toObject().value("top").toObject());
     }
