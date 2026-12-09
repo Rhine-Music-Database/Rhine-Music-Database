@@ -35,9 +35,7 @@ float smin(float a, float b, float k) {
 }
 
 vec4 shp(int i, int k) {
-    // 上游 tail 静止时等于形状中心；当前没有拖尾形状，直接用中心，否则
-    // sdDrop 会把远离原点的面当成完全拉伸的液滴。
-    return k == 0 ? u_shapes[i] : k == 1 ? vec4(u_shapes[i].xy, u_meta[i].z, u_meta[i].w) : k == 2
+    return k == 0 ? u_shapes[i] : k == 1 ? vec4(0.0, 0.0, u_meta[i].z, u_meta[i].w) : k == 2
                ? vec4(u_meta[i].x, u_meta[i].y, 1.0, 0.0)
                : u_tints[i];
 }
