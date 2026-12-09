@@ -194,6 +194,10 @@ void main() {
       expect(bridge, contains('revealSystemBars(Activity activity)'));
       expect(bridge, contains('controller.show(WindowInsets.Type.statusBars()'));
       expect(bridge, contains('TRANSIENT_BARS_MS = 3500L'));
+      // 延迟收栏不能把已销毁的 Activity 续命。
+      expect(bridge, contains('WeakReference<Activity>'));
+      expect(bridge, contains('public static void release(Activity activity)'));
+      expect(full, contains('RhineWindowBridge.release(this)'));
       final String androidWindow = _source('Qt/src/AndroidWindow.cpp');
       expect(androidWindow, contains('RhineWindowBridge'));
       expect(androidWindow, contains('configureWindow'));
