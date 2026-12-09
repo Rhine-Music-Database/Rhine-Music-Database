@@ -93,7 +93,7 @@ class _LiteUac2PageState extends State<LiteUac2Page> {
                 //     ),
                 //   ),
                 // ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
                 // LiteAudioGuide(
                 //   title: 'Flick UAC2 直接接管 USB 音频接口',
                 //   body:
@@ -1249,6 +1249,8 @@ class _NavigationRow extends StatelessWidget {
     subtitle: subtitle ?? (enabled ? '点击选择' : '需开启实验性或开发者诊断'),
     value: value,
     last: last,
+    // 与卡内 toggle/choice 行对齐：去掉默认 20px 水平留白，交给卡片统一缩进。
+    padding: const EdgeInsets.symmetric(vertical: 8),
     onTap: enabled ? onTap : null,
   );
 }

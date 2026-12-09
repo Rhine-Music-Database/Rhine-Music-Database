@@ -102,7 +102,7 @@ class LiteEngineSection extends StatelessWidget {
               '切换曲目后生效，启用或禁用 DAC 模式后切换曲目前可能没有音频输出',
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
           child: Align(
             alignment: Alignment.centerLeft,
             child: LiteTerminalButton(
