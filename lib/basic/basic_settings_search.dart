@@ -1,3 +1,4 @@
+// [file] basic_settings_search.dart - 区块索引: [basic-settings-search-hit]
 /// 设置检索：把设置面板模型投影成一份扁平命中列表。
 ///
 /// Qt 真值 `Qt/src/NativeHudSettings.cpp`：
@@ -22,6 +23,7 @@ const String basicSettingsSearchSubmitAction = 'settings:search-submit';
 /// 清空检索（Qt `settings:clear-search`）。
 const String basicSettingsClearSearchAction = 'settings:clear-search';
 
+// [basic-settings-search-hit] BasicSettingsSearchHit
 /// 一条设置命中：所属区块标题 + 行 id + 行标题 + 该行的动作串。
 class BasicSettingsSearchHit {
   const BasicSettingsSearchHit({

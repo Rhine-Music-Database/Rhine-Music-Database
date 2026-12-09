@@ -1,3 +1,4 @@
+// [file] playlist_picker.dart - 区块索引: [playlist-picker-measure-text] [playlist-picker-motion] [playlist-picker-row] [playlist-picker-modal]
 /// Flutter port of the Qt landscape `playlist-picker` modal, reproduced 1:1.
 ///
 /// This library is self-contained: it imports nothing (only `dart:core` is used
@@ -29,6 +30,7 @@
 ///   `Qt/src/NativeHudController.cpp:913-922` (Escape).
 library;
 
+// [playlist-picker-measure-text] PlaylistPickerMeasureText
 /// Measures one text run exactly like Qt `Glyphs::width(text, size, weight)`
 /// (the three-argument overload used by `NativeHud::fit`, `Qt/src/NativeHud.cpp:57`).
 ///
@@ -94,6 +96,7 @@ List<double> _mapRect(
   return mapped;
 }
 
+// [playlist-picker-motion] PlaylistPickerMotion
 /// Port of Qt `UiMotion::SurfaceMotion` (`Qt/src/UiMotion.h:24-42`,
 /// `Qt/src/UiMotion.cpp:86-120`) for the modal surface only.
 ///
@@ -171,6 +174,7 @@ class PlaylistPickerMotion {
   }
 }
 
+// [playlist-picker-row] PlaylistPickerRow
 /// One row of `music.lists[2]` as the picker paints it: `{id, title, editable}`.
 ///
 /// [editable] is the host's `MusicLibrary::canEditPlaylist` answer
@@ -250,6 +254,7 @@ class PlaylistPickerActionTable {
   static const int pageStride = 7;
 }
 
+// [playlist-picker-modal] PlaylistPickerModal
 /// Injected state of the Qt `playlist-picker` modal plus the pure [build] entry
 /// point. Nothing here mutates: opacity/offset/closing/dark/reduced/width and every
 /// domain value arrive from the host.

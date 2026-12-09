@@ -1,3 +1,4 @@
+// [file] basic_settings_portrait.dart - 区块索引: [basic-portrait-settings-page]
 // 竖屏设置整页（Qt compact `ResponsiveHudLayout::settings()`）。
 //
 // 不复用 BasicSettingsWindow：那套几何是给 1080 舞台 + 1260 面板设计的绝对坐标，
@@ -41,6 +42,7 @@ const Key basicPortraitSettingsSearchFieldKey = ValueKey<String>(
   'settings-search-field',
 );
 
+// [basic-portrait-settings-page] BasicPortraitSettingsPage
 /// 竖屏设置整页：只有内容区是真实 Flutter 控件（文本/点击/滚动/焦点都是 widget）。
 class BasicPortraitSettingsPage extends StatefulWidget {
   const BasicPortraitSettingsPage({

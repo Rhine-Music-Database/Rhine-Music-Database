@@ -1,5 +1,7 @@
+// [file] plugin_cookies.dart - 区块索引: [decode-plugin-secrets]
 import 'dart:convert';
 
+// [decode-plugin-secrets] decodePluginSecrets
 Map<String, Object?> decodePluginSecrets(String raw) {
   if (raw.isEmpty) return <String, Object?>{};
   try {

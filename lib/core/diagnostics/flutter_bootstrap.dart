@@ -1,3 +1,4 @@
+// [file] flutter_bootstrap.dart - 区块索引: [run-rhine-app]
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -10,6 +11,7 @@ import 'package:sentry_flutter/sentry_flutter.dart';
 /// `init` 会关掉上一个 hub 并重装集成，Clarity 也会重复注册。后续宿主只换 root。
 bool _diagnosticsInstalled = false;
 
+// [run-rhine-app] runRhineApp
 Future<void> runRhineApp(Widget root) async {
   final config = ClarityConfig(
     projectId: "z8vbz4b078",

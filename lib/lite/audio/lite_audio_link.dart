@@ -1,3 +1,4 @@
+// [file] lite_audio_link.dart - 区块索引: [lite-audio-link]
 library;
 
 import 'dart:async';
@@ -13,6 +14,7 @@ import 'lite_audio_fade.dart';
 import 'lite_audio_models.dart';
 import 'lite_audio_ports.dart';
 
+// [lite-audio-link] LiteAudioLink
 class LiteAudioLink extends ChangeNotifier {
   LiteAudioLink({
     required this.audio,

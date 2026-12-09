@@ -1,3 +1,4 @@
+// [file] basic_settings_window.dart - 区块索引: [basic-settings-control-key] [basic-settings-window-actions]
 // FINAL-ACCEPTANCE-155  settings window = real Flutter widget layer
 //
 // m03428（LATEST_DIRECT_USER_FLUTTER_SETTINGS4）把设置页从"HUD 命令/命中
@@ -39,6 +40,7 @@ import 'basic_settings_surface.dart';
 /// 设置窗口根 widget 的 key（测试用 finder）。
 const Key basicSettingsWindowKey = ValueKey<String>('settings-window');
 
+// [basic-settings-control-key] basicSettingsControlKey
 /// 单行控件的 key 前缀：`settings-control-<rowId>`。
 String basicSettingsControlKey(String rowId) => 'settings-control-$rowId';
 
@@ -1255,6 +1257,7 @@ class _BasicSettingsWindowState extends State<BasicSettingsWindow> {
 
 }
 
+// [basic-settings-window-actions] basicSettingsWindowActions
 /// 供测试/semantics 断言：本层现在展示的控件动作（不含滚动两枚）。
 /// 供测试/semantics 断言：本层现在展示的控件动作（不含滚动两枚）。
 @visibleForTesting

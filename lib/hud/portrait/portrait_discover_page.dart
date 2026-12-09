@@ -1,3 +1,4 @@
+// [file] portrait_discover_page.dart - 区块索引: [portrait-discover-columns-for-width]
 /// 竖屏「发现音乐」页（Qt compact `ResponsiveHudLayout::discover`）。
 ///
 /// 行动模式对应页位于 `lib/lite/pages/lite_discover_page.dart`，两侧共享发现数据。
@@ -41,6 +42,7 @@ const String portraitPlayDiscoverPrefix = 'mobile:play-discover:';
 /// 横屏不受影响：走 Qt 桌面弹层的 `DiscoverCard`（固定五列）。
 const double portraitDiscoverTileMaxWidth = portraitTileMaxWidth;
 
+// [portrait-discover-columns-for-width] portraitDiscoverColumnsForWidth
 /// 发现页瓦片列数：按页宽动态，2..6 列（口径见 [portraitTileColumnsForWidth]）。
 int portraitDiscoverColumnsForWidth(double gridWidth) =>
     portraitTileColumnsForWidth(gridWidth);

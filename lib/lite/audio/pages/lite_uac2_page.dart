@@ -1,3 +1,4 @@
+// [file] lite_uac2_page.dart - 区块索引: [lite-uac2-page]
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -9,6 +10,7 @@ import '../lite_audio_link.dart';
 import '../lite_audio_models.dart';
 import '../widgets/lite_audio_controls.dart';
 
+// [lite-uac2-page] LiteUac2Page
 class LiteUac2Page extends StatefulWidget {
   const LiteUac2Page({super.key, required this.link});
 

@@ -1,3 +1,4 @@
+// [file] lite_flick_audio_port.dart - 区块索引: [lite-flick-audio-port]
 library;
 
 import 'dart:async';
@@ -11,6 +12,7 @@ import '../../flick_bridge/audio/source.dart' as rust_source;
 import '../lite_audio_ports.dart';
 import 'lite_flick_audio_backend.dart';
 
+// [lite-flick-audio-port] LiteFlickAudioPort
 class LiteFlickAudioPort implements BasicAudioPort, BasicAudioVolumePort, LiteStreamInfoPort {
   LiteFlickAudioPort({
     LiteFlickAudioBackend? backend,

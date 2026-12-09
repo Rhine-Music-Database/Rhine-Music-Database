@@ -1,3 +1,4 @@
+// [file] basic_app.dart - 区块索引: [basic-app]
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -265,6 +266,7 @@ const String basicPlayCollectionPrefix = 'mobile:play-collection:';
 /// 远端（插件平台）检索结果的行点击前缀（见 `BasicController.openRemoteSong`）。
 const String basicSearchOpenPrefix = 'music:search-open:';
 
+// [basic-app] BasicApp
 /// 组合根：唯一 [BasicController] + 字形资源 → HUD 业务外壳。
 ///
 /// 生产依赖只在这里装配，两者都可注入；注入方持有所有权，本 widget 只 dispose 自己创建的。

@@ -1,3 +1,4 @@
+// [file] basic_hud.dart - 区块索引: [basic-navigation-left] [basic-prefetch-direction] [basic-discover-prefetch-identity] [basic-hud-region-rects] [basic-hud-owns-stage-point] [basic-hud-surface]
 import 'dart:collection';
 import 'dart:math' as math;
 
@@ -83,6 +84,7 @@ const double basicPortraitListOffset = 1080.0;
 const double basicPortraitListShift =
     basicPortraitListOffset - ruler.trackRulerWindowTop;
 
+// [basic-navigation-left] basicNavigationLeft
 /// 侧栏起点：Qt NativeHud.cpp:408 `navigationLeft(width) = width - 789`。
 double basicNavigationLeft(double width) => width - 789;
 
@@ -155,6 +157,7 @@ final class _MappedReadOnlyList<S, T> extends ListBase<T> {
       throw UnsupportedError('read-only projection');
 }
 
+// [basic-prefetch-direction] BasicPrefetchDirection
 /// 一帧的扁平命令流 + 命中集合。绘制（HudStagePainter）与命中（HitLayer）
 /// 消费同一份，禁止各自再推导坐标。
 /// 相邻行封面预热的方向追踪器（HUD 一侧，纯状态，不碰几何也不碰网络）。
@@ -274,6 +277,7 @@ class BasicHudPrefetch {
   }
 }
 
+// [basic-discover-prefetch-identity] basicDiscoverPrefetchIdentity
 /// 竖屏发现页的预热身份：模态页 + tab + 瓦片列数。
 ///
 /// tab 变了内容就换了（「推荐歌单」与「新歌速递」是两套列表），列数变了行边界
@@ -2766,6 +2770,7 @@ Rect basicLibraryListStageRect({
   );
 }
 
+// [basic-hud-region-rects] basicHudRegionRects
 /// HUD 自己的触摸区域（stage 坐标，闭区间）：每个命中形状（含 android 的触控
 /// 余量，口径与 [HitLayer.effectiveRect] 同一处）＋曲目列矩形。
 ///
@@ -2846,6 +2851,7 @@ List<Rect> basicHudOwnedStageRects({
   );
 }
 
+// [basic-hud-owns-stage-point] basicHudOwnsStagePoint
 /// 这条 stage 坐标的指针是否归 HUD 消费（闭区间，与 [HitLayer.containsClosed]
 /// 同一约定：右/下边界也算命中）。
 bool basicHudOwnsStagePoint(
@@ -2929,6 +2935,7 @@ class _LibraryDragRecognizer extends VerticalDragGestureRecognizer {
   }
 }
 
+// [basic-hud-surface] BasicHudSurface
 /// 命中/绘制共用外壳：CustomPaint 只重放本帧命令，手势层只解析命中。
 class BasicHudSurface extends StatefulWidget {
   const BasicHudSurface({

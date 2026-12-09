@@ -1,3 +1,4 @@
+// [file] entry_app.dart - 区块索引: [mode-launcher]
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -6,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../core/mode/mode_store.dart';
 import '../core/mode/mode_settings_controller.dart';
 
+// [mode-launcher] ModeLauncher
 abstract interface class ModeLauncher {
   Future<void> start(RhineMode mode);
 

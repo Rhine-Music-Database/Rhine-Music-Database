@@ -1,3 +1,4 @@
+// [file] lite_flick_audio_backend.dart - 区块索引: [lite-flick-source] [flick-native-audio-backend]
 library;
 
 import 'package:flutter/services.dart';
@@ -8,6 +9,7 @@ import 'lite_flick_runtime.dart';
 
 const String _liteAudioChannel = 'rhine.music.database/lite_audio';
 
+// [lite-flick-source] LiteFlickSource
 class LiteFlickSource {
   const LiteFlickSource._({this.path, this.url, this.headers = const {}});
 
@@ -70,6 +72,7 @@ abstract interface class LiteFlickAudioBackend {
   int? getBitrate();
 }
 
+// [flick-native-audio-backend] FlickNativeAudioBackend
 class FlickNativeAudioBackend implements LiteFlickAudioBackend {
   const FlickNativeAudioBackend({
     this.stagingChannel = const MethodChannel(_liteAudioChannel),

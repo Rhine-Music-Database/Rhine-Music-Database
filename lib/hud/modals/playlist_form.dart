@@ -1,3 +1,4 @@
+// [file] playlist_form.dart - 区块索引: [playlist-form-spec] [playlist-form-kind] [hud-text-slot] [playlist-form-validation] [playlist-form-row] [saved-playlist-table-port]
 // 个人库「创建/重命名歌单」写操作浮层（playlist-form）。
 //
 // 几何与文案逐值取自 Qt（Overlay.qml 的 formFields、NativeHudModal 的面板头、
@@ -13,6 +14,7 @@ import 'package:flutter/services.dart';
 
 import '../input/text_input_overlay.dart';
 
+// [playlist-form-spec] PlaylistFormSpec
 /// 逐字取自 Qt 源的常量（含行号注释，禁止改写成同义串）。
 abstract final class PlaylistFormSpec {
   /// 弹层 kind：Overlay.qml:357 / NativeHudController.cpp:67。
@@ -130,6 +132,7 @@ abstract final class PlaylistFormSpec {
   static const double libraryActionGap = 10;
 }
 
+// [playlist-form-kind] PlaylistFormKind
 /// playlist-form 的模式（wire 串与 HUD state 的 formKind 完全一致）。
 enum PlaylistFormKind {
   create(PlaylistFormSpec.formKindCreate),
@@ -269,6 +272,7 @@ class PlaylistFormView {
   int get nameMaximum => playlistNameMaxLength;
 }
 
+// [hud-text-slot] HudTextSlot
 /// HUD 文本槽：text(value, x, y, size, weight)（NativeHud.cpp:40-43）的 Flutter 侧等价。
 @immutable
 class HudTextSlot {
@@ -462,6 +466,7 @@ class PlaylistFormLayout {
   List<PlaylistFormHit> nativeHits() => const <PlaylistFormHit>[];
 }
 
+// [playlist-form-validation] PlaylistFormValidation
 /// 名称校验结果。
 @immutable
 class PlaylistFormValidation {
@@ -532,6 +537,7 @@ class PlaylistFormTextInputFormatter extends TextInputFormatter {
   }
 }
 
+// [playlist-form-row] PlaylistFormRow
 /// 写回表格的一行（字段取自 MusicMutation.cpp:470-491 用到的 playlist 对象键）。
 @immutable
 class PlaylistFormRow {
@@ -589,6 +595,7 @@ abstract interface class PlaylistFormPort {
   Future<PlaylistFormResult> renamePlaylist({required String id, required String name});
 }
 
+// [saved-playlist-table-port] SavedPlaylistTablePort
 /// 表格刷新端口（契约，由 library_modal 实现；本文件不实现表格，也不造数据）。
 ///
 /// 语义逐条来自 MusicMutation.cpp:470-491 与 siren 分支 :432-433 / :441-442：

@@ -1,3 +1,4 @@
+// [file] plugin_gateway.dart - 区块索引: [plugin-gateway] [provider-request-error]
 /// 用户安装插件（netease/qq/kugou/…）的真实网关：把 `ProviderGateway` 的每个操作
 /// 映射到插件 worker 的 `/native/<id>/<operation>` 路由。
 ///
@@ -13,6 +14,7 @@ import 'plugin_cookies.dart';
 import 'provider_descriptor.dart';
 import 'provider_gateway.dart';
 
+// [plugin-gateway] PluginGateway
 /// 插件网关。一个实例只服务一个平台。
 class PluginGateway implements ProviderGateway {
   PluginGateway({
@@ -685,6 +687,7 @@ class PluginGateway implements ProviderGateway {
   }
 }
 
+// [provider-request-error] ProviderRequestError
 /// 插件请求失败（`body.code != 200` 或传输错误）。
 class ProviderRequestError implements Exception {
   const ProviderRequestError(this.message);
