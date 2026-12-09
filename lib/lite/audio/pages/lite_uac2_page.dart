@@ -367,6 +367,7 @@ class _Uac2VolumeCard extends StatelessWidget {
             subtitle: hardware ? 'HARDWARE MUTE' : 'SYSTEM MUTE',
             // description: '使用当前音量权威静音，不会额外改写另一条音量链。',
             value: muted,
+            last: true,
             onChanged: (bool value) =>
                 unawaited(link.setUac2Muted(value, hardwareOnly: hardware)),
           ),
@@ -683,6 +684,7 @@ class _FormatTab extends StatelessWidget {
                           LiteUac2FormatPreference.custom
                       ? (enabled ? '点击编辑' : '格式控制已关闭')
                       : '选择“自定义”策略后可编辑',
+                  last: true,
                   onTap: () => unawaited(_editCustom(context)),
                 ),
               ],
@@ -818,6 +820,7 @@ class _ExperimentalTab extends StatelessWidget {
                   subtitle: 'REFERENCE PITCH',
                   description: '播放速度变为 432/440；会离开 bit-perfect 直通并启用软件重采样。',
                   value: settings.tuning432Hz,
+                  last: true,
                   onChanged: master
                       ? (bool value) => unawaited(
                           link.updateUac2(
@@ -905,6 +908,7 @@ class _AdvancedTab extends StatelessWidget {
                   subtitle: 'RAW STREAM',
                   description: '请求不做软件重采样；Rust 引擎仍会验证设备实际采样率并报告结果。',
                   value: settings.rawStream,
+                  last: true,
                   onChanged: (bool value) => unawaited(
                     link.updateUac2(settings.copyWith(rawStream: value)),
                   ),
@@ -959,6 +963,7 @@ class _AdvancedTab extends StatelessWidget {
                   subtitle: 'DEVELOPER MODE',
                   // description: '显示原生路由、格式协商与失败原因。',
                   value: settings.developerDiagnostics,
+                  last: true,
                   onChanged: (bool value) => unawaited(
                     link.updateUac2(
                       settings.copyWith(developerDiagnostics: value),
@@ -1084,6 +1089,7 @@ class _AdvancedTab extends StatelessWidget {
                   description: '同类音量调整时允许临时切换 PCM',
                   value: settings.autoSwitchDsdForVolume,
                   enabled: deep,
+                  last: true,
                   onChanged: (bool value) => unawaited(
                     link.updateUac2(
                       settings.copyWith(autoSwitchDsdForVolume: value),
@@ -1141,6 +1147,7 @@ class _ChoiceRow<T> extends StatelessWidget {
     required this.selected,
     required this.enabled,
     required this.onTap,
+    this.last = false,
   });
 
   final String title;
@@ -1148,6 +1155,7 @@ class _ChoiceRow<T> extends StatelessWidget {
   final bool selected;
   final bool enabled;
   final VoidCallback onTap;
+  final bool last;
 
   @override
   Widget build(BuildContext context) {
@@ -1157,7 +1165,11 @@ class _ChoiceRow<T> extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 11),
         decoration: BoxDecoration(
-          border: Border(bottom: BorderSide(color: palette.line, width: .7)),
+          border: Border(
+            bottom: last
+                ? BorderSide.none
+                : BorderSide(color: palette.line, width: .7),
+          ),
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1220,6 +1232,7 @@ class _NavigationRow extends StatelessWidget {
     required this.enabled,
     required this.onTap,
     this.subtitle,
+    this.last = false,
     super.key,
   });
 
@@ -1228,12 +1241,14 @@ class _NavigationRow extends StatelessWidget {
   final bool enabled;
   final VoidCallback onTap;
   final String? subtitle;
+  final bool last;
 
   @override
   Widget build(BuildContext context) => LiteSettingRow(
     title: title,
     subtitle: subtitle ?? (enabled ? '点击选择' : '需开启实验性或开发者诊断'),
     value: value,
+    last: last,
     onTap: enabled ? onTap : null,
   );
 }
@@ -1300,6 +1315,7 @@ Future<T?> _pickOption<T>(
                 description: description,
                 selected: value == current,
                 enabled: true,
+                last: value == options.last.$1,
                 onTap: () => Navigator.of(dialogContext).pop(value),
               ),
           ],

@@ -823,6 +823,7 @@ class LiteSettingRow extends StatelessWidget {
     this.onTap,
     this.icon = LiteGlyph.chevronRight,
     this.control,
+    this.last = false,
     super.key,
   });
 
@@ -832,6 +833,7 @@ class LiteSettingRow extends StatelessWidget {
   final VoidCallback? onTap;
   final LiteGlyph icon;
   final Widget? control;
+  final bool last;
 
   @override
   Widget build(BuildContext context) {
@@ -843,7 +845,11 @@ class LiteSettingRow extends StatelessWidget {
         constraints: const BoxConstraints(minHeight: 55),
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
         decoration: BoxDecoration(
-          border: Border(bottom: BorderSide(color: palette.line, width: .7)),
+          border: Border(
+            bottom: last
+                ? BorderSide.none
+                : BorderSide(color: palette.line, width: .7),
+          ),
         ),
         child: Row(
           children: <Widget>[

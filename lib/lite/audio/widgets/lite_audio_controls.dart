@@ -75,6 +75,7 @@ class LiteAudioToggleRow extends StatelessWidget {
     required this.onChanged,
     this.description = '',
     this.enabled = true,
+    this.last = false,
     super.key,
   });
 
@@ -84,6 +85,7 @@ class LiteAudioToggleRow extends StatelessWidget {
   final bool value;
   final ValueChanged<bool> onChanged;
   final bool enabled;
+  final bool last;
 
   @override
   Widget build(BuildContext context) {
@@ -97,7 +99,11 @@ class LiteAudioToggleRow extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.fromLTRB(0, 11, 0, 11),
           decoration: BoxDecoration(
-            border: Border(bottom: BorderSide(color: palette.line, width: .7)),
+            border: Border(
+              bottom: last
+                  ? BorderSide.none
+                  : BorderSide(color: palette.line, width: .7),
+            ),
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
