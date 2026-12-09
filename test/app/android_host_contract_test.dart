@@ -365,7 +365,10 @@ void main() {
         contains('Qt/android/src/rhine/music/database/RhineMediaService.java'),
       );
       expect(androidAppBuild, contains('qtFullMediaServiceSource.isFile'));
-      expect(androidAppBuild, contains('ClassNotFoundException'));
+      expect(
+        androidAppBuild,
+        contains('ClassNotFoundException'),
+      );
     });
 
     test('Qt and Flutter migrate the same plugin session cookies', () {

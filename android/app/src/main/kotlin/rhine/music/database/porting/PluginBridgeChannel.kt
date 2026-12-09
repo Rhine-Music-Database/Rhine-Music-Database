@@ -22,6 +22,9 @@ object PluginBridgeChannel {
     private val worker = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "rhine-plugin-channel").apply { isDaemon = true }
     }
+    /** 当前装配的 messenger；销毁时只拆自己的，旧宿主的收尾不能动新宿主。 */
+    @Volatile
+    private var installedMessenger: BinaryMessenger? = null
 
     fun install(messenger: BinaryMessenger, context: Context) {
         MethodChannel(messenger, channelName).setMethodCallHandler { call, result ->
@@ -39,6 +42,16 @@ object PluginBridgeChannel {
                 else -> result.notImplemented()
             }
         }
+        installedMessenger = messenger
+    }
+
+    /** 归属校验后摘 handler：静态通道对象不能经 MethodChannel 反向握住已销毁的 engine。 */
+    fun uninstall(messenger: BinaryMessenger?) {
+        if (messenger == null || installedMessenger !== messenger) {
+            return
+        }
+        MethodChannel(messenger, channelName).setMethodCallHandler(null)
+        installedMessenger = null
     }
 
     private fun handleRequest(call: MethodCall, result: MethodChannel.Result, context: Context) {
