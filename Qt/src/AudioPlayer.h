@@ -12,22 +12,37 @@
 #include <QVariantMap>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include "HttpAudioStream.h"
+#include "AudioCacheDevice.h"
+#include "AudioCacheSession.h"
 #include "AudioSpectrum.h"
 #include "AudioPcmOutput.h"
+#include "LocalAudioCacheProxy.h"
+#include "storage/AudioCacheStore.h"
+
+struct AudioPlayerCacheOptions {
+    bool allowCache = false;
+    AudioCacheMeta meta;
+    AudioCachePin pin;
+};
 
 // 在线模式只接收锁定上游的播放链接；本地模式只接收文件 URL
 class AudioPlayer {
   public:
+    using CacheOptions = AudioPlayerCacheOptions;
+
     explicit AudioPlayer(std::function<void()> changed = {}, bool allowSmartPlayback = true);
     ~AudioPlayer();
+    void setAudioCache(std::shared_ptr<AudioCacheStore> store, LocalAudioCacheProxy *proxy);
     bool load(QString input, bool offline, bool alternative = false, QString provider = {},
-              double position = 0, bool paused = false);
+              double position = 0, bool paused = false, CacheOptions cacheOptions = {});
     void control(QString action, double value = 0);
     QVariantMap state() const;
     bool isPlaybackRequested() const {
         return playbackRequested;
     }
+    bool isStreamingCacheActive() const;
     QJsonObject diagnosticState() const;
     void enableDiagnostics(bool enabled);
     void enableSpectrum(bool enabled);
@@ -50,7 +65,21 @@ class AudioPlayer {
     std::unique_ptr<QMediaPlayer> player;
     std::unique_ptr<QAudioBufferOutput> decodedOutput;
     std::unique_ptr<HttpAudioStream> stream;
-    void startMediaSource(const QUrl &url);
+    std::shared_ptr<AudioCacheStore> audioCacheStore;
+    LocalAudioCacheProxy *audioCacheProxy = nullptr;
+    std::shared_ptr<AudioCacheSession> cacheSession;
+    std::unique_ptr<AudioCacheDevice> cacheDevice;
+    QString cacheProxyToken;
+    AudioCachePin activeCachePin;
+    struct PersistTaskGuard {
+        std::mutex mutex;
+        bool cancelled = false;
+        QObject *receiver = nullptr;
+        AudioPlayer *player = nullptr;
+    };
+    std::shared_ptr<PersistTaskGuard> persistGuard;
+    void releaseAudioCacheSession();
+    void startMediaSource(const QUrl &url, const CacheOptions &cacheOptions = {}, bool playlist = false);
     void releasePlayer();
     bool diagnosticsEnabled = false;
     QMetaObject::Connection decoderConnection;
@@ -63,6 +92,8 @@ class AudioPlayer {
     int sourceSerial = 0;
     int sourceKind = 0;
     int sourceProvider = 0;
+    // 当前音源所属平台，用于按插件声明补齐媒体请求的 User-Agent。
+    QString mediaProvider;
     int errorCode = 0;
     int backendFailureCategory = 0;
     int reportedHttpStatus = 0;
@@ -102,5 +133,7 @@ class AudioPlayer {
     bool pendingFailure = false;
     bool failureRecoverable = false;
     bool sourceEnded = false;
+    void handleStreamFailure();
     void checkPlaybackHealth();
+    QJsonObject streamTransportState() const;
 };

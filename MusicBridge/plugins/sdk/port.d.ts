@@ -237,6 +237,8 @@ export interface ProviderMedia {
     coverHosts?: string[];
     allowHttp?: boolean;
     schemePolicy?: 'https' | 'http-or-https';
+    /** 媒体请求使用的 User-Agent；缺省时由宿主保留其默认行为。 */
+    userAgent?: string;
     cover?: {
         transform?: 'none' | 'query';
         key?: string;
@@ -430,13 +432,27 @@ export interface LyricLine {
     words?: LyricWord[];
 }
 
-export interface LyricsDocument {
-    version: 1;
-    source: string;
-    timing: 'none' | 'line' | 'word';
+export interface LyricTimeline {
     offsetMs: number;
     lines: LyricLine[];
+}
+
+export interface LyricRomanization {
+    /** 来源使用的拼法，例如 jyutping。未知时省略。 */
+    scheme?: string;
+    line?: LyricTimeline;
+    word?: LyricTimeline;
+}
+
+export interface LyricsDocument extends LyricTimeline {
+    version: 1;
+    source: string;
+    /** 原词语言标签，例如 yue-HK。 */
+    language?: string;
+    timing: 'none' | 'line' | 'word';
     plainText?: string;
+    /** 当前曲目的罗马音时间轴。插件只返回实际取得的时间轴。 */
+    romanization?: LyricRomanization;
 }
 
 export type Account = { uid: string; nickname: string };
@@ -582,6 +598,8 @@ export interface PluginHost {
     delay(milliseconds: number, callback: () => void): void;
     authenticated(): boolean;
     env(): Record<string, string>;
+    /** Windows 桌面宿主按目标 HTTP(S) URL 查询系统代理。直连返回空串，代理返回 http、https 或 socks5h URL，查询失败时拒绝。 */
+    resolveSystemProxy?(url: string): Promise<string>;
     request(
         route: string,
         params: Record<string, unknown>,

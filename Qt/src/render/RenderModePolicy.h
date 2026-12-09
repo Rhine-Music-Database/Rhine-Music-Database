@@ -1,12 +1,11 @@
 #pragma once
 
-#include "AndroidRenderPolicy.h"
-
 #include <QSize>
 #include <QString>
 #include <QtGlobal>
 
 #include <algorithm>
+#include "AndroidRenderPolicy.h"
 
 namespace RhineRender {
 
@@ -178,7 +177,7 @@ inline RenderMode resolveRenderMode(int renderPercent, int supersample, const QS
 
 inline RenderMode currentRenderMode(const QString &requestedAaMode, bool requestedFrameGeneration) {
     const int renderPercent = qEnvironmentVariableIntValue("RHINE_RENDER_SCALE");
-    return resolveRenderMode(renderPercent > 0 ? renderPercent : androidDefaultRenderScale(),
+    return resolveRenderMode(renderPercent > 0 ? renderPercent : 100,
                              qEnvironmentVariableIntValue("RHINE_SUPERSAMPLE"), requestedAaMode,
                              requestedFrameGeneration);
 }

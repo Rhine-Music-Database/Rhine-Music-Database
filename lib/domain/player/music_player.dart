@@ -530,6 +530,10 @@ class MusicPlayer {
     queue.clearUpcoming(_current);
   }
 
+  /// 把第 [from] 行移动到 [to] 行（Lite 队列页长按拖拽重排；Qt 无对应动作）。
+  /// 当前曲目行号随移动平移，播放本身不受影响；越界/原位是空操作。
+  bool moveQueueItem(int from, int to) => queue.move(from, to);
+
   /// :603-625。停止播放并作废当前代数；音量与历史等可恢复偏好保持不变（:603）。
   /// 只重置 playing/position/duration 三个键，volume 与 seekable 保留（:621-623）。
   void stop() {

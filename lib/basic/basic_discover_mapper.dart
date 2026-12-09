@@ -1,6 +1,8 @@
 /// 发现页的宿主侧投影：把 provider descriptor 的 `discover` 段和本地数据
 /// 折成竖屏页需要的 chip / 条目。
 ///
+/// 行动模式 `lib/lite/pages/lite_discover_page.dart` 用同一 descriptor、网关与播放历史。
+///
 /// Qt 的真源是 `Qt/src/DiscoverController.cpp`（provider 声明 `discover.enabled`
 /// 与 `discover.tabs` 时才装页），竖屏版式见 `Qt/src/ResponsiveHudPages.cpp:376-470`。
 /// 本仓库的网关层目前恒为 `UnavailableProviderGateway`（数据面在 Qt 侧），所以：

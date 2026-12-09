@@ -48,8 +48,8 @@ async function main() {
             ? require(path.join(directory, 'build.cjs'))
             : null;
         const plugins = [
-            ...(mobileRuntime
-                ? [require('./mobile-bridge-plugin.cjs')(webApisFile, pluginBuild?.resetHook || '')]
+            ...(iosRuntime
+                ? [require('./mobile-bridge-plugin.cjs')('ios-web-apis.cjs', pluginBuild?.resetHook || '')]
                 : []),
             ...(pluginBuild?.plugins || []),
         ];

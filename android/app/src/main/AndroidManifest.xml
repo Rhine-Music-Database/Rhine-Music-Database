@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- 面板内容全部来自远端接口：release 变体不继承 debug/profile 的 INTERNET（X20-F06），
          必须在主 manifest 声明，否则 release APK 在 socket 层就失败。
          ACCESS_NETWORK_STATE 与 INTERNET 在 Qt 原文成对声明（Qt/android/AndroidManifest.xml:19-21）。 -->
@@ -15,6 +16,13 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- media-kit WakeLockManager 在真实播放期间持有 PARTIAL_WAKE_LOCK。 -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 相册写入（详情页长按封面保存）：API 29+ 走 MediaStore scoped storage
+         无需权限；API 28（minSdk）写共享存储需要这条运行时权限，通道在首次
+         保存时按需请求，被拒不阻塞（Dart 侧收到失败提示）。 -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <application
         android:allowBackup="false"
         android:label="RHINE MUSIC DATABASE"
@@ -32,32 +40,52 @@
         <meta-data
             android:name="io.flutter.embedding.android.EnableImpeller"
             android:value="false" />
-        <!-- DEDUP-37：返回键交给 MainActivity 的 OnBackInvokedCallback（API 33+）与
-             onBackPressed（旧版）处理，顺序是 IME → Qt 宿主视图 → Flutter 默认返回。
-             Qt 在 <application> 上声明同一开关（Qt/android/AndroidManifest.xml:64）；
-             这里只声明在本 activity 上，不动 application 级与其它属性。 -->
+        <!-- 诊断由放行后的 Dart 入口初始化；进程启动时不注册 Sentry profiler / native hooks。 -->
+        <meta-data android:name="io.sentry.auto-init" android:value="false" />
+        <provider android:name="io.sentry.android.core.SentryInitProvider" tools:node="remove" />
+        <provider android:name="io.sentry.android.core.SentryPerformanceProvider" tools:node="remove" />
+        <provider android:name="io.sentry.ndk.SentryNdkPreloadProvider" tools:node="remove" />
         <activity
-            android:name=".MainActivity"
+            android:name=".EntryActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|navigation|mcc|mnc|density|uiMode"
+            android:enableOnBackInvokedCallback="false"
             android:exported="true"
             android:launchMode="singleTop"
-            android:taskAffinity=""
+            android:theme="@style/LaunchTheme">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- FullMode 是独立 QtActivity：不创建 Flutter engine，也不挂平台视图。
+             Flutter 入口只负责选择模式，随后把窗口和业务权威完整交给 Qt。 -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="false"
+            android:screenOrientation="fullUser"
             android:theme="@style/LaunchTheme"
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|navigation|mcc|mnc|density|uiMode"
+            android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
             android:enableOnBackInvokedCallback="true"
             android:hardwareAccelerated="true"
-            android:windowSoftInputMode="adjustNothing">
-            <!-- Specifies an Android theme to apply to this Activity as soon as
-                 the Android process has started. This theme is visible to the user
-                 while the Flutter UI initializes. After that, this theme continues
-                 to determine the Window background behind the Flutter UI. -->
+            android:launchMode="singleTop">
+            <property
+                android:name="android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY"
+                android:value="true" />
             <meta-data
-              android:name="io.flutter.embedding.android.NormalTheme"
-              android:resource="@style/NormalTheme"
-              />
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN"/>
-                <category android:name="android.intent.category.LAUNCHER"/>
-            </intent-filter>
+                android:name="android.app.lib_name"
+                android:value="RhineMusicDatabase" />
+        </activity>
+        <activity
+            android:name=".lite.MainActivity"
+            android:exported="false"
+            android:theme="@style/LaunchTheme"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|navigation|mcc|mnc|density|uiMode"
+            android:enableOnBackInvokedCallback="false"
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize">
+            <meta-data
+                android:name="io.flutter.embedding.android.NormalTheme"
+                android:resource="@style/NormalTheme" />
         </activity>
         <!-- 常驻前台播放服务：锁屏 / 通知 / 耳机键的宿主。
              对应 Qt/android/AndroidManifest.xml:143-147（RhineMediaService 条目）：
@@ -67,6 +95,11 @@
              媒体控件与后台播放继续存活。 -->
         <service
             android:name="rhine.music.database.porting.MediaPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+        <!-- Qt FullMode 的媒体会话后端。类名由 C++ JNI 直接查找，保留原名。 -->
+        <service
+            android:name="rhine.music.database.RhineMediaService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
         <!-- Don't delete the meta-data below.

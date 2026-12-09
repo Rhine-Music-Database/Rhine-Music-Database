@@ -31,6 +31,10 @@ QJsonArray fade(const QJsonArray &color, double alpha) {
     return value;
 }
 
+QString rowTitle(const RowModel &row) {
+    return row.title.isEmpty() ? row.descriptor->titleZh : row.title;
+}
+
 QString actionFor(const RowModel &row) {
     return row.descriptor->binding.actionPrefix.isEmpty() ? row.descriptor->binding.action
                                                           : row.descriptor->binding.actionPrefix;
@@ -44,34 +48,18 @@ void drawSectionHeader(const SectionLayout &section, const Colors &colors, const
     const auto header = section.header;
     const auto left = header.left() + ContentInset;
     const auto width = header.width() - ContentInset * 2;
+    if (section.desktop) {
+        canvas.text(section.section->meta->titleZh, left, header.top() + scaled(8, section.textScale), 18,
+                    "demibold", 0, colors.ink);
+        canvas.fill(left, header.bottom() - 1, width, 1, colors.line);
+        return;
+    }
     canvas.text(QString::number(section.section->meta->number).rightJustified(2, '0'), left,
                 header.top() + scaled(12, section.textScale), 11, "regular", 0.05, colors.muted);
     canvas.text(section.section->meta->titleEn + " / " + section.section->meta->titleZh,
                 left + scaled(26, section.textScale),
                 header.top() + scaled(9, section.textScale), 14, "demibold", 0.06, colors.ink);
     canvas.fill(left, header.bottom() - 1, width, 1, colors.line);
-}
-
-void drawOptions(const RowLayout &layout, const RowModel &row, const Colors &colors, const Canvas &canvas) {
-    const auto options = layout.options;
-    canvas.fill(options.left(), options.top(), options.width(), options.height(), colors.soft);
-    canvas.stroke(options, colors.line);
-    const auto scale = layout.textScale;
-    const auto optionHeight = scaled(OptionHeight, scale);
-    for (int index = 0; index < row.choices.size(); ++index) {
-        const auto &choice = row.choices.at(index);
-        const auto rect = QRectF(options.left() + scaled(2, scale),
-                                 options.top() + scaled(2, scale) + index * optionHeight,
-                                 options.width() - scaled(4, scale), optionHeight - scaled(4, scale));
-        const bool active = choice.value == row.value.canonical;
-        if (active) {
-            canvas.fill(rect.left(), rect.top(), 3, rect.height(), colors.gold);
-        }
-        canvas.text(canvas.fit(choice.label, 15, rect.width() - 32, "regular"), rect.left() + 14,
-                    rect.top() + scaled(15, scale), 15, active ? "demibold" : "regular", 0, colors.ink);
-        canvas.hit(rect.left(), rect.top(), rect.width(), rect.height(), actionFor(row) + choice.value,
-                   choice.label);
-    }
 }
 
 void drawChoice(const RowLayout &layout, const RowModel &row, const Colors &colors, const Canvas &canvas) {
@@ -86,23 +74,18 @@ void drawChoice(const RowLayout &layout, const RowModel &row, const Colors &colo
                 row.enabled ? colors.muted : fade(colors.muted, 0.3));
     if (row.enabled) {
         canvas.hit(control.left(), control.top(), control.width(), control.height(),
-                   "expand:" + row.descriptor->id, row.descriptor->titleZh);
-        // Android 不注册下面这个左侧标题热区。它绑定的是旧版 binding.action「一键循环到
-        // 下一个值」，手指在设置页点选或滚动时擦到名称就会误改设置且没有撤销；右侧控件
-        // 已经能完成全部设值：点 control 展开下拉，再点具体选项走 setting:<id>:<value>，
-        // Stepper 的 ±/轨道、Action、TextInput、Link 与自定义区块按钮也都在右侧。
-        // 桌面 / iOS 走下面的分支，代码逐字不变；想恢复旧行为去掉这对预处理指令即可。
-#if !defined(Q_OS_ANDROID)
+                   "expand:" + row.descriptor->id, rowTitle(row));
         // 保留旧版值循环动作的可达性：点标题区仍可切换，右侧控件负责下拉。
         if (!row.descriptor->binding.action.isEmpty()) {
-            const auto labelLeft = layout.bounds.left() + 30;
-            const auto labelWidth = control.left() - labelLeft - 8;
+            const bool stacked = layout.desktop && control.top() > layout.bounds.top() + scaled(50, scale);
+            const auto labelLeft = layout.bounds.left() + (layout.desktop ? 0. : 30.);
+            const auto labelWidth = stacked ? layout.bounds.width() : control.left() - labelLeft - 8.;
+            const auto labelHeight = stacked ? control.top() - layout.bounds.top() : layout.bounds.height();
             if (labelWidth > 0) {
-                canvas.hit(labelLeft, layout.bounds.top() + 4, labelWidth, layout.bounds.height() - 8,
-                           row.descriptor->binding.action, row.descriptor->titleZh);
+                canvas.hit(labelLeft, layout.bounds.top() + 4, labelWidth, labelHeight - 8,
+                           row.descriptor->binding.action, rowTitle(row));
             }
         }
-#endif
     }
 }
 
@@ -112,10 +95,19 @@ void drawStepper(const RowLayout &layout, const RowModel &row, const Colors &col
     canvas.fill(control.left(), control.top(), control.width(), control.height(), colors.soft);
     canvas.stroke(control, colors.line);
 
-    // 数值在减号左侧；进度条垂直居中并位于加减按钮之间。
-    canvas.text(canvas.fit(row.label, 15, 96, "demibold"), control.left() + 2,
-                control.center().y() - scaled(7, scale), 15,
-                "demibold", 0, row.enabled ? colors.ink : fade(colors.ink, 0.35));
+    // 倍率和采样说明分行，给减号和滑轨保留原来的空间。
+    const auto labelColor = row.enabled ? colors.ink : fade(colors.ink, 0.35);
+    const auto separator = row.descriptor->id == "render-scale" ? row.label.indexOf(QStringLiteral(" · ")) : -1;
+    if (separator >= 0) {
+        const auto x = control.left() + 8;
+        canvas.text(canvas.fit(row.label.left(separator), 15, 86, "demibold"), x,
+                    control.center().y() - scaled(17, scale), 15, "demibold", 0, labelColor);
+        canvas.text(canvas.fit(row.label.mid(separator + 3), 12, 86, "regular"), x,
+                    control.center().y() + scaled(2, scale), 12, "regular", 0, labelColor);
+    } else {
+        canvas.text(canvas.fit(row.label, 15, 96, "demibold"), control.left() + 2,
+                    control.center().y() - scaled(7, scale), 15, "demibold", 0, labelColor);
+    }
     const auto buttonSize = scaled(32, scale);
     const auto minus = QRectF(control.left() + 100, control.center().y() - buttonSize / 2,
                               buttonSize, buttonSize);
@@ -126,7 +118,7 @@ void drawStepper(const RowLayout &layout, const RowModel &row, const Colors &col
     canvas.centered("−", minus.center().x(), minus.center().y(), 19, "regular", true);
     canvas.centered("＋", plus.center().x(), plus.center().y(), 16, "regular", true);
 
-    if (row.numericValues.size() > 1) {
+    if (row.numericValues.size() > 1 && plus.left() - minus.right() > scaled(32, scale)) {
         const auto track =
             QRectF(minus.right() + scaled(12, scale), control.center().y() - scaled(2, scale),
                    plus.left() - minus.right() - scaled(24, scale), scaled(4, scale));
@@ -185,22 +177,6 @@ void drawAction(const RowLayout &layout, const RowModel &row, const Colors &colo
     }
 }
 
-void drawTextInput(const RowLayout &layout, const RowModel &row, const Colors &colors, const Canvas &canvas) {
-    const auto control = layout.control;
-    const auto scale = layout.textScale;
-    canvas.fill(control.left(), control.top(), control.width(), control.height(), colors.soft);
-    canvas.stroke(control, colors.line);
-    canvas.text(canvas.fit(row.label, 15, control.width() - 48, "regular"), control.left() + 14,
-                control.center().y() - scaled(7, scale), 15, "regular", 0,
-                row.enabled ? colors.ink : fade(colors.ink, 0.35));
-    canvas.text("✎", control.right() - 24, control.center().y() - scaled(7, scale), 14, "regular", 0,
-                row.enabled ? colors.muted : fade(colors.muted, 0.3));
-    if (row.enabled) {
-        canvas.hit(control.left(), control.top(), control.width(), control.height(),
-                   "setting-edit:" + row.descriptor->id, row.descriptor->titleZh);
-    }
-}
-
 void drawLink(const RowLayout &layout, const RowModel &row, const Colors &colors, const Canvas &canvas) {
     const auto rect = layout.bounds;
     const auto scale = layout.textScale;
@@ -214,7 +190,7 @@ void drawLink(const RowLayout &layout, const RowModel &row, const Colors &colors
 }
 
 void drawRow(const RowLayout &layout, const RowModel &row, int index, const Colors &colors,
-             const Canvas &canvas, const QRectF &viewport) {
+             const Canvas &canvas) {
     if (row.descriptor->kind == SettingsSchema::SettingKind::Link) {
         drawLink(layout, row, colors, canvas);
         return;
@@ -224,15 +200,38 @@ void drawRow(const RowLayout &layout, const RowModel &row, int index, const Colo
     const auto ink = row.enabled ? colors.ink : fade(colors.ink, 0.35);
     const auto muted = row.enabled ? colors.muted : fade(colors.muted, 0.28);
     canvas.fill(rect.left(), rect.bottom() - 1, rect.width(), 1, colors.line);
-    canvas.text(rowIndex(index), rect.left(), rect.top() + scaled(25, scale), 11, "regular", 0.04, muted);
-    const auto titleLeft = rect.left() + scaled(30, scale);
-    canvas.text(row.descriptor->titleEn, titleLeft, rect.top() + scaled(10, scale), 11, "regular", 0.08, muted);
-    canvas.text(row.descriptor->titleZh, titleLeft, rect.top() + scaled(25, scale), RowTitleTextSize, "demibold",
-                -0.01, ink);
-    const auto &hint =
-        row.descriptor->showDescription ? row.descriptor->description : row.descriptor->restartHint;
-    if (!hint.isEmpty()) {
-        canvas.text(hint, titleLeft, rect.top() + scaled(47, scale), RowHintTextSize, "regular", 0.03, muted);
+    if (layout.desktop) {
+        const bool stacked = layout.control.top() > rect.top() + scaled(50, scale);
+        const auto titleWidth = stacked ? rect.width() : layout.control.left() - rect.left() - 20;
+        canvas.text(canvas.fit(rowTitle(row), 18, titleWidth, "demibold"), rect.left(),
+                    rect.top() + scaled(10, scale), 18, "demibold", 0, ink);
+        if (!row.descriptor->description.isEmpty()) {
+            canvas.text(canvas.fit(row.descriptor->description, 13, titleWidth, "regular"), rect.left(),
+                        rect.top() + scaled(36, scale), 13, "regular", 0, muted);
+        }
+        auto timing = row.descriptor->restartHint;
+        if (timing.isEmpty() && row.descriptor->kind != SettingsSchema::SettingKind::Action) {
+            timing = QStringLiteral("立即生效");
+        }
+        if (!timing.isEmpty()) {
+            const auto top = row.descriptor->description.isEmpty() ? 36. : 56.;
+            canvas.text(canvas.fit(timing, 12, titleWidth, "regular"), rect.left(),
+                        rect.top() + scaled(top, scale), 12, "regular", 0,
+                        row.enabled ? colors.timingHint : fade(colors.timingHint, 0.55));
+        }
+    } else {
+        canvas.text(rowIndex(index), rect.left(), rect.top() + scaled(25, scale), 11, "regular", 0.04, muted);
+        const auto titleLeft = rect.left() + scaled(30, scale);
+        canvas.text(row.descriptor->titleEn, titleLeft, rect.top() + scaled(10, scale), 11, "regular", 0.08,
+                    muted);
+        canvas.text(rowTitle(row), titleLeft, rect.top() + scaled(25, scale), RowTitleTextSize,
+                    "demibold", -0.01, ink);
+        const auto &hint =
+            row.descriptor->showDescription ? row.descriptor->description : row.descriptor->restartHint;
+        if (!hint.isEmpty()) {
+            canvas.text(hint, titleLeft, rect.top() + scaled(47, scale), RowHintTextSize, "regular", 0.03,
+                        muted);
+        }
     }
 
     switch (row.descriptor->kind) {
@@ -252,20 +251,55 @@ void drawRow(const RowLayout &layout, const RowModel &row, int index, const Colo
     case SettingsSchema::SettingKind::Link:
         drawLink(layout, row, colors, canvas);
         break;
-    case SettingsSchema::SettingKind::TextInput:
-        drawTextInput(layout, row, colors, canvas);
-        break;
     case SettingsSchema::SettingKind::Custom:
         break;
     }
 
-    if (row.expanded && row.enabled) {
-        const auto options = layout.options;
-        if (options.intersects(viewport)) {
-            drawOptions(layout, row, colors, canvas);
+}
+
+}
+
+QVector<OptionCell> choiceMenu(const RowModel &row, const QRectF &control, const QRectF &viewport,
+                               double rowHeight, int offset) {
+    const int count = int(row.choices.size());
+    if (!control.intersects(viewport) || !count) {
+        return {};
+    }
+    const double below = viewport.bottom() - control.bottom();
+    const double above = control.top() - viewport.top();
+    const bool down = below >= count * rowHeight || below >= above;
+    const double space = down ? below : above;
+    if (space <= 0.) {
+        return {};
+    }
+    rowHeight = std::min(rowHeight, space / std::min(count, 2));
+    const int capacity = std::max(1, int(space / rowHeight));
+    const bool paged = capacity < count;
+    const int pageSize = paged ? std::max(1, capacity - 1) : count;
+    const int first = paged ? std::clamp(offset, 0, count - 1) / pageSize * pageSize : 0;
+    const int end = std::min(count, first + pageSize);
+    double y = down ? control.bottom() : control.top() - (end - first + int(paged)) * rowHeight;
+    QVector<OptionCell> cells;
+    for (int i = first; i < end; ++i) {
+        const auto &choice = row.choices.at(i);
+        cells.append({{control.left(), y, control.width(), rowHeight}, choice.label,
+                      actionFor(row) + choice.value, choice.value == row.value.canonical});
+        y += rowHeight;
+    }
+    if (paged) {
+        const bool previous = first > 0;
+        const bool next = end < count;
+        const double width = previous && next ? control.width() / 2 : control.width();
+        if (previous) {
+            cells.append({{control.left(), y, width, rowHeight}, "↑ 上一页",
+                          "settings:options-from:" + QString::number(first - pageSize), false});
+        }
+        if (next) {
+            cells.append({{control.right() - width, y, width, rowHeight}, "↓ 下一页",
+                          "settings:options-from:" + QString::number(end), false});
         }
     }
-}
+    return cells;
 }
 
 Layout layout(const Model &model) {
@@ -279,11 +313,14 @@ Layout layout(const Model &model) {
         SectionLayout sectionLayout;
         sectionLayout.section = &section;
         sectionLayout.textScale = scale;
+        sectionLayout.desktop = model.desktop;
         const auto headerHeight = scaled(HeaderHeight, scale);
         sectionLayout.header = QRectF(model.viewport.left(), cursor, model.viewport.width(), headerHeight);
         cursor += headerHeight;
         if (!section.meta->customRenderer.isEmpty()) {
-            const auto bodyHeight = scaled(std::max(0., section.meta->customHeight), scale);
+            const auto bodyHeight = scaled(
+                section.customHeight >= 0 ? section.customHeight : std::max(0., section.meta->customHeight),
+                scale);
             sectionLayout.body = QRectF(left, cursor, width, bodyHeight);
             sectionLayout.height = headerHeight + bodyHeight;
             cursor += bodyHeight + scaled(SectionGap, scale);
@@ -305,22 +342,23 @@ Layout layout(const Model &model) {
         } else {
             const auto bodyTop = cursor;
             for (auto &row : section.rows) {
-                const auto hasHint = row.descriptor->showDescription ? !row.descriptor->description.isEmpty()
-                                                                     : !row.descriptor->restartHint.isEmpty();
-                const auto rowHeight = scaled(hasHint ? RowHeightWithHint : RowHeight, scale);
+                const auto hasHint = model.desktop || (row.descriptor->showDescription
+                                                           ? !row.descriptor->description.isEmpty()
+                                                           : !row.descriptor->restartHint.isEmpty());
+                const bool stacked = model.desktop && width < scaled(630, scale);
+                const auto rowHeight =
+                    scaled((hasHint ? RowHeightWithHint : RowHeight) + (stacked ? 50. : 0.), scale);
+                const auto controlWidth = std::min(ControlWidth, width - scaled(20, scale));
                 RowLayout rowLayout;
                 rowLayout.row = &row;
                 rowLayout.textScale = scale;
+                rowLayout.desktop = model.desktop;
                 rowLayout.bounds = QRectF(left, cursor, width, rowHeight);
-                rowLayout.control = QRectF(left + width - ControlWidth, cursor + scaled(9, scale), ControlWidth,
-                                           scaled(48, scale));
-                if (row.expanded && row.enabled) {
-                    rowLayout.optionsHeight = row.choices.size() * scaled(OptionHeight, scale) + scaled(4, scale);
-                    rowLayout.options = QRectF(rowLayout.control.left(), cursor + rowHeight + scaled(2, scale), ControlWidth,
-                                               rowLayout.optionsHeight);
-                }
+                rowLayout.control = QRectF(left + width - controlWidth,
+                                           cursor + scaled(stacked ? (hasHint ? 77. : 61.) : 9., scale),
+                                           controlWidth, scaled(48, scale));
                 sectionLayout.rows.append(rowLayout);
-                cursor += rowHeight + scaled(RowGap, scale) + rowLayout.optionsHeight;
+                cursor += rowHeight + scaled(RowGap, scale);
             }
             sectionLayout.body = QRectF(left, bodyTop, width, cursor - bodyTop);
             sectionLayout.height = headerHeight + (cursor - bodyTop);
@@ -334,6 +372,7 @@ Layout layout(const Model &model) {
 }
 
 void paint(const Model &model, const Layout &layout, const Colors &colors, const Canvas &canvas) {
+    QVector<OptionCell> menu;
     for (const auto &section : layout.sections) {
         SectionLayout scrolled = section;
         scrolled.header.translate(0, -model.scroll);
@@ -341,7 +380,6 @@ void paint(const Model &model, const Layout &layout, const Colors &colors, const
         for (auto &row : scrolled.rows) {
             row.bounds.translate(0, -model.scroll);
             row.control.translate(0, -model.scroll);
-            row.options.translate(0, -model.scroll);
         }
         if (scrolled.header.intersects(model.viewport)) {
             drawSectionHeader(scrolled, colors, canvas);
@@ -354,17 +392,27 @@ void paint(const Model &model, const Layout &layout, const Colors &colors, const
         }
         int index = 0;
         for (const auto &rowLayout : scrolled.rows) {
-            const bool rowVisible = rowLayout.bounds.intersects(model.viewport);
-            const bool optionsVisible =
-                rowLayout.row->expanded && rowLayout.options.intersects(model.viewport);
-            if (rowVisible) {
-                drawRow(rowLayout, *rowLayout.row, index, colors, canvas, model.viewport);
-            }
-            if (optionsVisible && !rowVisible) {
-                drawOptions(rowLayout, *rowLayout.row, colors, canvas);
+            if (rowLayout.bounds.intersects(model.viewport)) {
+                drawRow(rowLayout, *rowLayout.row, index, colors, canvas);
+                if (rowLayout.row->expanded) {
+                    menu = choiceMenu(*rowLayout.row, rowLayout.control, model.viewport,
+                                      scaled(OptionHeight, rowLayout.textScale), model.optionOffset);
+                }
             }
             ++index;
         }
+    }
+    for (const auto &cell : menu) {
+        const auto &rect = cell.bounds;
+        canvas.fill(rect.x(), rect.y(), rect.width(), rect.height(), colors.panel);
+        canvas.stroke(rect, colors.line);
+        if (cell.selected) {
+            canvas.fill(rect.x(), rect.y(), 3., rect.height(), colors.gold);
+        }
+        const auto weight = cell.selected ? "demibold" : "regular";
+        canvas.text(canvas.fit(cell.label, 15, rect.width() - 28, weight), rect.x() + 14,
+                    rect.center().y() - scaled(7, model.textScale), 15, weight, 0, colors.ink);
+        canvas.hit(rect.x(), rect.y(), rect.width(), rect.height(), cell.action, cell.label);
     }
 }
 }

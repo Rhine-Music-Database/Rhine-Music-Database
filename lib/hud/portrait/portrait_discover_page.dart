@@ -1,5 +1,7 @@
 /// 竖屏「发现音乐」页（Qt compact `ResponsiveHudLayout::discover`）。
 ///
+/// 行动模式对应页位于 `lib/lite/pages/lite_discover_page.dart`，两侧共享发现数据。
+///
 /// 真源：`Qt/src/ResponsiveHudPages.cpp:376-470`。本页与其它竖屏页同口径，用
 /// `c.gridWidth` 相对推算宽度（Qt 用 393 设计稿常量），DPI 适配后不会挤成窄柱。
 ///
@@ -23,6 +25,14 @@ const double portraitDiscoverContentTop = 130;
 /// 动作串（与 Qt 常量一致，勿新造）。
 const String portraitDiscoverItemPrefix = 'discover:item:';
 const String portraitDiscoverMoreAction = 'discover:more';
+
+/// 分区失败后的重试（Qt `discover:section-retry:<source>`，`ResponsiveHudPages.cpp`
+/// 的失败态把「重试 ↗」挂在 status 段落下沿）。
+const String portraitDiscoverSectionRetryPrefix = 'discover:section-retry:';
+
+/// 播放历史 tab 的 id（与 `basicDiscoverHistoryTab` 同值；页面不能反向 import
+/// 宿主侧的 mapper，否则成环）。
+const String portraitDiscoverHistoryTab = 'history';
 const String portraitDiscoverTabPrefix = 'discover:tab:';
 const String portraitPlayDiscoverPrefix = 'mobile:play-discover:';
 
@@ -287,6 +297,16 @@ double paintPortraitDiscoverPage(
 
   if (entries.isEmpty && !categoryPicker && status.isNotEmpty) {
     y = c.paragraph(status, 20, y + 15, size: 14, width: w - 40, color: c.muted) + 20;
+    // 播放历史是本地数据，没有可重试的远端来源；其余 tab 的 status 都来自网关。
+    if (tab.isNotEmpty && tab != portraitDiscoverHistoryTab) {
+      y += 8;
+      c.button(
+        Rect.fromLTWH(20, y, w - 40, 44),
+        '重试 ↗',
+        '$portraitDiscoverSectionRetryPrefix$tab',
+      );
+      y += 56;
+    }
   }
   if (more) {
     c.button(

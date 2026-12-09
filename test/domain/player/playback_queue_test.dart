@@ -106,6 +106,53 @@ void main() {
     });
   });
 
+  group('move（Lite 拖拽重排；Qt 无对应动作）', () {
+    test('下移：当前项行号在移动方向上随行平移', () {
+      final queue = PlaybackQueue(null);
+      queue.replace(<Map<String, Object?>>[song('a'), song('b'), song('c')]);
+      queue.select(0); // 当前 = a
+      expect(queue.move(0, 2), isTrue);
+      expect(ids(queue), <Object?>['b', 'c', 'a']);
+      expect(queue.index, 2); // a 跟着走
+    });
+
+    test('上移：当前项行号在移动方向上随行平移', () {
+      final queue = PlaybackQueue(null);
+      queue.replace(<Map<String, Object?>>[song('a'), song('b'), song('c')]);
+      queue.select(2); // 当前 = c
+      expect(queue.move(2, 0), isTrue);
+      expect(ids(queue), <Object?>['c', 'a', 'b']);
+      expect(queue.index, 0); // c 跟着走
+    });
+
+    test('移动其它行跨过当前项：当前项行号反向平移', () {
+      final queue = PlaybackQueue(null);
+      queue.replace(
+        <Map<String, Object?>>[song('a'), song('b'), song('c'), song('d')],
+      );
+      queue.select(2); // 当前 = c
+      // a 移到 d 之后：from(0) < index(2)，to(3) >= index → index 前移。
+      expect(queue.move(0, 3), isTrue);
+      expect(ids(queue), <Object?>['b', 'c', 'd', 'a']);
+      expect(queue.index, 1);
+      // d 移到队首：from(3) > index(1)，to(0) <= index → index 后移。
+      expect(queue.move(3, 0), isTrue);
+      expect(ids(queue), <Object?>['a', 'b', 'c', 'd']);
+      expect(queue.index, 2);
+    });
+
+    test('越界与原位是空操作', () {
+      final queue = PlaybackQueue(null);
+      queue.replace(<Map<String, Object?>>[song('a'), song('b')]);
+      queue.select(1);
+      expect(queue.move(-1, 0), isFalse);
+      expect(queue.move(0, 2), isFalse);
+      expect(queue.move(1, 1), isFalse);
+      expect(ids(queue), <Object?>['a', 'b']);
+      expect(queue.index, 1);
+    });
+  });
+
   group('navigate（PlaybackQueue.cpp:256-283）', () {
     test('off 到末尾返回 -1 且不改索引（:277-279）', () {
       final queue = PlaybackQueue(null);

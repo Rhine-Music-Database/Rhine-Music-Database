@@ -42,6 +42,7 @@ class PlaybackQueue {
   String _selectedKey = '';
   int _index = -1;
   int _generation = 0;
+  int _revision = 0;
   bool _loading = false;
 
   final List<void Function()> _listeners = <void Function()>[];
@@ -52,6 +53,7 @@ class PlaybackQueue {
   void removeListener(void Function() listener) => _listeners.remove(listener);
 
   void _emit() {
+    ++_revision;
     for (final listener in List<void Function()>.of(_listeners)) {
       listener();
     }
@@ -85,6 +87,8 @@ class PlaybackQueue {
   }
 
   List<Track> get items => [for (final track in _items) Map<String, Object?>.of(track)];
+
+  int get revision => _revision;
 
   int get size => _items.length;
 
@@ -221,6 +225,31 @@ class PlaybackQueue {
     _items.removeAt(row);
     if (row < _index) {
       --_index;
+    }
+    _emit();
+    return true;
+  }
+
+  /// 把第 [from] 行移动到 [to] 行（Lite 队列页长按拖拽重排；Qt 无对应动作）。
+  ///
+  /// 语义 = `insert(to, removeAt(from))`（与 ReorderableListView.onReorder
+  /// 的官方转换一致，from→to 跨过当前项时 UI 层负责把 newIndex 减 1）。
+  /// 当前曲目本身也可拖动：[_index] 随移动平移，不触发播放状态变化；
+  /// 随机模式的历史按歌曲身份记录，不受行号移动影响。
+  bool move(int from, int to) {
+    if (from < 0 || from >= _items.length) {
+      return false;
+    }
+    if (to < 0 || to >= _items.length || from == to) {
+      return false;
+    }
+    _items.insert(to, _items.removeAt(from));
+    if (_index == from) {
+      _index = to;
+    } else if (from < _index && to >= _index) {
+      --_index;
+    } else if (from > _index && to <= _index) {
+      ++_index;
     }
     _emit();
     return true;

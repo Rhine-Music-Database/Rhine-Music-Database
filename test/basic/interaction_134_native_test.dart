@@ -182,7 +182,11 @@ class _RouteController extends BasicController {
   final List<bool> enteredAlbumPlays = <bool>[];
 
   @override
-  Future<void> enterAlbumColumn(SirenAlbum album, {bool play = false}) async {
+  Future<void> enterAlbumColumn(
+    SirenAlbum album, {
+    bool play = false,
+    bool preserveQuery = false,
+  }) async {
     enteredAlbums.add(album.id);
     enteredAlbumPlays.add(play);
   }
@@ -394,6 +398,18 @@ void main() {
       expect(albums.enteredAlbumPlays, <bool>[true], reason: 'play-loaded 要起播');
       expect(albums.openedAlbums, isEmpty, reason: '进列不抽唱片');
       expect(albums.openedSongs, isEmpty);
+
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('mobile:play-archive 与 music:play-loaded 是同一热区（Qt compact 版串）',
+        (WidgetTester tester) async {
+      final _RouteController songs = await _pumpShell(tester, _libraryState(lane: 3));
+
+      _fire(tester, 'mobile:play-archive');
+      await tester.pump();
+      expect(songs.openedSongs, <String>['s1'], reason: 'compact 的「播放全部」落到第一条曲目');
+      expect(songs.openedAlbums, isEmpty);
 
       await tester.pumpWidget(const SizedBox());
     });

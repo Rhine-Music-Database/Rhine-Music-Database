@@ -35,9 +35,15 @@ class ProviderAssetLoader {
   }
 
   /// 读全部内置 descriptor（顺序固定，解析失败项跳过并回报）。
-  Future<List<Map<String, Object?>>> readBuiltins({void Function(String id, String reason)? onRejected}) async {
+  Future<List<Map<String, Object?>>> readBuiltins({
+    Set<String> excludedIds = const <String>{},
+    void Function(String id, String reason)? onRejected,
+  }) async {
     final List<Map<String, Object?>> out = <Map<String, Object?>>[];
     for (final String id in builtinIds) {
+      if (excludedIds.contains(id)) {
+        continue;
+      }
       final Map<String, Object?>? json = await readJson('$builtinDescriptorDirectory/$id.json');
       if (json == null) {
         onRejected?.call(id, '内置平台描述符缺失');
@@ -52,9 +58,13 @@ class ProviderAssetLoader {
   Future<ProviderRegistry> load({
     Iterable<Map<String, Object?>> userManifests = const <Map<String, Object?>>[],
     Set<String> disabled = const <String>{},
+    Set<String> excludedBuiltins = const <String>{},
     void Function(String id, String reason)? onRejected,
   }) async {
-    final List<Map<String, Object?>> builtins = await readBuiltins(onRejected: onRejected);
+    final List<Map<String, Object?>> builtins = await readBuiltins(
+      excludedIds: excludedBuiltins,
+      onRejected: onRejected,
+    );
     return ProviderRegistry.load(
       builtins: builtins,
       userManifests: userManifests,

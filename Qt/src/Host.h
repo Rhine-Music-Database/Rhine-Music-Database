@@ -4,6 +4,7 @@
 #include "PlaybackDiagnostics.h"
 #include "AppUpdater.h"
 #include <QCache>
+#include <QDeadlineTimer>
 #include <QImage>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -34,6 +35,8 @@ class Host : public QObject {
     void schedule(int ms, std::function<void()> callback);
     void loadCover(QString url, TextReply callback, int maximumDimension = 1024,
                    bool allowPlaybackOnly = false);
+    void loadArchiveSpineColor(const QString &url, std::function<void(QColor)> callback);
+    void lookupArchiveSpineColor(const QString &url, std::function<void(QColor)> callback);
     void playOfficial(QString id, TextReply callback);
     Q_INVOKABLE void invalidate() {
         emit invalidated();
@@ -54,15 +57,17 @@ class Host : public QObject {
     Q_INVOKABLE void refreshPluginMarketplace();
     Q_INVOKABLE QString installMarketplacePlugin(QString id);
     Q_INVOKABLE bool pluginEnabled(QString id) const;
+    bool pluginSupportsLogin(const QString &id) const;
     Q_INVOKABLE bool pluginUpdateAvailable(QString id) const;
     Q_INVOKABLE QString setPluginEnabled(QString id, bool enabled);
     Q_INVOKABLE QString rollbackPlugin(QString id);
     Q_INVOKABLE QString uninstallPlugin(QString id);
-    QString importPlugin(QString directory);
     QString importPluginPackage(const QUrl &url);
     void confirmPluginInstall();
     void cancelPluginInstall();
-    bool pluginInstallPending() const { return bool(m_pluginStaging); }
+    bool pluginInstallPending() const {
+        return bool(m_pluginStaging);
+    }
     QJsonObject pluginCatalog() const;
     void reloadPlugins();
     // v2 凭据封装：按 provider 隔离 cookie 与 secretState；旧扁平 jar 在加载时迁移。
@@ -77,6 +82,9 @@ class Host : public QObject {
                                    const QString &coverUrl = {});
     Q_INVOKABLE bool mediaLoad(QString url, bool alternative = false, double position = 0,
                                bool paused = false);
+    bool mediaLoadWithCache(QString url, bool alternative, double position, bool paused,
+                            AudioPlayer::CacheOptions cacheOptions);
+    bool isStreamingAudioCacheActive() const;
     Q_INVOKABLE void mediaControl(QString action, double value = 0);
     Q_INVOKABLE QVariantMap mediaState() const;
     bool isMusicPlaybackRequested() const;
@@ -100,6 +108,11 @@ class Host : public QObject {
     QString writeStoragePreference(const QString &key, const QString &value);
     void forgetPreference(const QString &key);
     CacheManager *cacheManager() const;
+    std::shared_ptr<AudioCacheStore> audioCacheStore() const;
+    QJsonObject audioCacheList() const;
+    QJsonObject audioCacheDelete(const QStringList &keys);
+    QJsonObject audioCacheClear();
+    QJsonObject audioCacheSetLimit(qint64 limitMiB);
     QString cacheAccountScope(const QString &service) const;
     QString cacheVariant(const QString &service) const;
     QByteArray cacheScopeIdentity(const QString &service) const;
@@ -150,12 +163,14 @@ class Host : public QObject {
     void audioSpectrumChanged(QJsonArray levels);
     void playbackDiagnostic(QString event, QJsonObject values);
     void invalidated();
+    void coverCacheCleared();
     void pluginsReloaded();
     void pluginInstallConfirmation(QJsonObject details);
     void pluginInstallFinished(QString error);
     void pluginRuntimeFailed(QString id, QString reason);
 
   private:
+    bool canLoadLocalCover() const;
     friend class AudioPlayerRegression;
     struct Waiter {
         JsonReply callback;
@@ -172,6 +187,7 @@ class Host : public QObject {
         std::optional<CacheKey> diskKey;
         quint64 diskGeneration = 0;
         int cacheRevision = 0;
+        bool bypassCache = false;
 #ifdef Q_OS_IOS
         bool retriedAfterDisconnect = false;
 #endif
@@ -186,6 +202,10 @@ class Host : public QObject {
     QHash<QString, QString> pending;
     QQueue<QString> queue;
     BridgeProcess child;
+#ifdef Q_OS_WIN
+    quint64 m_bridgeGeneration = 0;
+    void resolveBridgeProxy(const QJsonObject &message);
+#endif
     std::unique_ptr<AudioPlayer> audio;
     std::unique_ptr<QTemporaryDir> temporary;
     QByteArray buffer;
@@ -195,6 +215,8 @@ class Host : public QObject {
     void refreshMediaCover();
     int metadataRevision = 0;
     std::unique_ptr<CacheManager> m_cacheManager;
+    std::shared_ptr<AudioCacheStore> m_audioCacheStore;
+    std::unique_ptr<LocalAudioCacheProxy> m_audioCacheProxy;
     quint64 imageCacheGeneration = 0;
     mutable qint64 lastMediaUpdate = 0;
     QNetworkAccessManager network;
@@ -206,6 +228,7 @@ class Host : public QObject {
     std::unique_ptr<QLockFile> m_pluginStageLease;
     QJsonArray marketplacePlugins;
     QString marketplaceStatus;
+    QString marketplaceCompatibilityNotice;
     bool marketplaceLoading = false;
     bool marketplaceInstalling = false;
     QString marketplaceInstallId;
@@ -234,9 +257,11 @@ class Host : public QObject {
     QStringList disabledPlugins() const;
     bool writeDisabledPlugins(const QStringList &disabled);
     QString marketplaceUrl() const;
-    void downloadPluginFile(const QUrl &url, const QString &path, qint64 limit, TextReply done);
-    void downloadPluginFiles(QStringList files, QUrl base, QString directory,
-                             std::function<void(QString)> done);
+    void readMarketplaceJson(const QUrl &url,
+                             std::function<void(const QJsonDocument &, const QString &)> done,
+                             std::function<bool(const QJsonDocument &)> prefersHistory = {});
+    void downloadPluginPackage(const QList<QUrl> &urls, const QString &path, qint64 size,
+                               const QByteArray &sha256, bool useMirrors, QDeadlineTimer deadline, TextReply done);
     mutable QCache<QString, QImage> images{32 * 1024};
     mutable QCache<QString, QImage> thumbnailImages{8 * 1024};
     qint64 lastStart = 0;
@@ -260,14 +285,15 @@ class Host : public QObject {
     void pump();
     void dispatchRequest(const QString &key);
     void clearLegacyMetadata(StorageCoordinator::Completion done);
+    void ensureAudioPlayer();
     void recordPlaybackDiagnostic(const QString &event, const QJsonObject &values);
     void send(QString key);
     void finish(QString key, QJsonObject response, QString error = {});
     void respond(const Waiter &waiter, QJsonObject response, QString error);
 };
 QByteArray platformCredential();
-QString platformSaveCredential(const QByteArray &data);
-void platformDeleteCredential();
+QString platformSaveCredential(const QByteArray &data, const QString &provider = {});
+void platformDeleteCredential(const QString &provider = {});
 QImage platformQR(const QString &text);
 void platformPlay(const QString &id, const QJsonObject &config, bool activate,
                   std::function<void(QString)> done);

@@ -1,4 +1,5 @@
 #include "ResponsiveHudLayout.h"
+#include "GlassPlayerBar.h"
 #include "MusicData.h"
 #include "ProviderRegistry.h"
 #include <algorithm>
@@ -33,37 +34,44 @@ QString collectionPlayRoute(const QJsonObject &item) {
     const auto json = QJsonDocument(item).toJson(QJsonDocument::Compact);
     return "mobile:play-collection:" + QString::fromUtf8(QUrl::toPercentEncoding(QString::fromUtf8(json)));
 }
-QString settingRoute(const SettingsCard::RowModel &row) {
-    return row.descriptor->binding.actionPrefix.isEmpty() ? row.descriptor->binding.action
-                                                          : row.descriptor->binding.actionPrefix;
-}
 }
 /** 主界面列表顶部；上方留给页头与真实场景，下方到迷你栏。 */
-double ResponsiveHudLayout::archiveListTop() const {
-    return std::max(m_height * .5, m_height - BottomGestureInset - 110. - ArchiveRowHeight * 4);
+double ResponsiveHudLayout::archiveListTop(bool appleGlass) const {
+    // 宽而矮的竖屏不能再把列表压到半屏以下，否则四行会越过遮罩并挤掉底部导航命中区。
+    const double footerHeight = appleGlass ? glassFooterHeight() + 14. : BottomGestureInset + 110.;
+    return std::max(196., m_height - footerHeight - ArchiveRowHeight * 4);
 }
 /** 竖屏主界面：tab 列表取代资料卡与上下切换，收藏集导航移到页头右侧。 */
 double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s) {
     const auto rows = s["archiveRows"].toArray();
+    const auto playlistMessage = s["archivePlaylistMessage"].toString();
+    const bool playlistRetry = s["archivePlaylistRetry"].toBool();
     const auto rawIndices = s["archiveRawIndices"].toArray();
     m_archiveSourceIndices.clear();
     for (const auto &value : rawIndices) {
         m_archiveSourceIndices.append(value.toInt());
     }
-    const double listTop = archiveListTop();
+    const bool appleGlass = c.appleGlass();
+    const double listTop = archiveListTop(appleGlass);
     const bool playlistDirectory = s["archivePlaylist"].toBool();
     m_archiveListY = listTop * c.unit;
     const int index = s["archiveIndex"].toInt(0);
     const int total = s["archiveTotal"].toInt(int(rows.size()));
     const int selected = rows.isEmpty() ? -1 : std::clamp(index, 0, int(rows.size()) - 1);
-    // 歌单工具栏需要更早进入纸色遮罩，避免复杂背景穿透按钮文字。
-    const double maskStart = listTop - (playlistDirectory ? 112. : 32.);
-    const double maskDistance = playlistDirectory ? 118. : 100.;
-    for (double y = maskStart; y < m_height - BottomGestureInset - 110; y += 8) {
+    // 底部控制层悬浮时，遮罩贯通至窗口底边并略降浓度，既消除胶囊上方的断层接缝，又保留 3D 光影透射。
+    double maskOffset = 32.;
+    double fadeHeight = 88.;
+    if (playlistDirectory) {
+        maskOffset = appleGlass ? 104. : 112.;
+        fadeHeight = appleGlass ? 112. : 118.;
+    }
+    const double maskStart = listTop - maskOffset;
+    const double maskEnd = appleGlass ? m_height : m_height - BottomGestureInset - 110.;
+    if (maskEnd > maskStart) {
         auto paper = c.paper;
-        paper[3] = playlistDirectory ? std::clamp((y - maskStart) / maskDistance, 0., 1.) * .88
-                                     : std::clamp((y - listTop + 32.) / 100., 0., .88);
-        c.fill({0, y, 393, 8}, paper);
+        paper[3] = appleGlass ? .80 : .88;
+        c.commands.append(
+            QJsonArray{"vertical-mask", paper, 0, maskStart, 393, maskEnd - maskStart, fadeHeight});
     }
     c.text("RHINE LAB", 23, 22, 17, 235, "bold");
     c.text("MUSIC ARCHIVE / 音乐资料库", 23, 43, 7, 270, "regular", c.muted);
@@ -86,54 +94,82 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
               source["label"].toString());
     }
     c.fill({tabIndicator("archive", selectedTabX), 98, tabWidth - 8, 2}, c.amber);
-    const auto countBadge = QString::number(total);
+    const bool showPlaylistStateInHeader = !rows.isEmpty() && !playlistMessage.isEmpty();
+    const auto countBadge = showPlaylistStateInHeader ? QStringLiteral("加载中") : QString::number(total);
     const double countBadgeWidth =
-        playlistDirectory ? std::clamp(c.measure(countBadge, 10, "demibold") + 18., 34., 62.) : 0.;
+        showPlaylistStateInHeader && playlistRetry
+            ? 76.
+            : (playlistDirectory ? std::clamp(c.measure(countBadge, 10, "demibold") + 18., 34., 62.) : 0.);
     const double countBadgeX = 370. - countBadgeWidth;
     c.text(s["archiveName"].toString("音乐档案"), 23, 123, 23, playlistDirectory ? countBadgeX - 35. : 244,
            "bold");
-    if (playlistDirectory) {
+    if (showPlaylistStateInHeader && playlistRetry) {
+        c.button({countBadgeX, 113, countBadgeWidth, 40}, QStringLiteral("重试"), "archive:retry-playlist",
+                 true);
+    } else if (playlistDirectory) {
         c.fill({countBadgeX, 121, countBadgeWidth, 24}, c.ink);
         c.centered(countBadge, countBadgeX + countBadgeWidth / 2., 133, 10, "demibold", c.paper);
     }
-    if (!playlistDirectory && s["canPlayArchive"].toBool()) {
+    const bool showPlayAll = s["archiveShowPlayAll"].toBool(true);
+    const bool canReturnToPlaying = s["archiveCanReturnToPlaybackSource"].toBool();
+    if (!playlistDirectory && showPlayAll && s["canPlayArchive"].toBool()) {
         c.icon("play", 288, 126, 15);
         c.text("播放全部", 309, 127, 11, 65);
         c.hit({280, 114, 94, 44}, "mobile:play-archive", "播放全部");
     }
 
     if (playlistDirectory) {
-        constexpr double actionHeight = 54.;
+        const double actionHeight = appleGlass ? 48. : 54.;
         constexpr double actionGap = 6.;
-        constexpr double sideWidth = 90.;
-        const double actionTop = listTop - 68.;
-        const double playWidth = 353. - sideWidth * 2. - actionGap * 2.;
+        const double actionTop = listTop - (appleGlass ? 60. : 68.);
+        const double playWidth = showPlayAll ? (canReturnToPlaying ? 105. : 161.) : 0.;
+        const double returnWidth = canReturnToPlaying ? 116. : 0.;
+        const double sideX = 20. + (showPlayAll ? playWidth + actionGap : 0.) +
+                             (canReturnToPlaying ? returnWidth + actionGap : 0.);
+        const double sideWidth = (373. - sideX - actionGap) / 2.;
         const auto sortField = s["archiveSort"].toString();
         QString sortLabel = QStringLiteral("默认");
-        if (sortField == "title") {
+        if (sortField == "reverse") {
+            sortLabel = QStringLiteral("倒序");
+        } else if (sortField == "title") {
             sortLabel = QStringLiteral("歌名");
         } else if (sortField == "artist") {
             sortLabel = QStringLiteral("歌手");
         } else if (sortField == "album") {
             sortLabel = QStringLiteral("专辑");
         }
+        if (sortField != "none" && sortField != "reverse" && s["archiveSortDescending"].toBool()) {
+            sortLabel += QStringLiteral("↓");
+        }
         const bool playEnabled = s["archivePlayEnabled"].toBool();
         const auto playAction = playEnabled ? s["archivePlayAction"].toString() : QString();
-        c.actionButton({20, actionTop, playWidth, actionHeight}, "play", "播放全部", playAction, playEnabled,
-                       false, playEnabled);
-        c.actionButton({20 + playWidth + actionGap, actionTop, sideWidth, actionHeight}, "search", "搜索",
-                       "mobile:playlist-search");
-        c.actionButton(
-            {20 + playWidth + actionGap + sideWidth + actionGap, actionTop, sideWidth, actionHeight}, "sort",
-            sortLabel, "mobile:playlist-sort", false, sortField != "none");
+        if (showPlayAll) {
+            c.actionButton({20, actionTop, playWidth, actionHeight}, "play", "播放全部", playAction,
+                           playEnabled, false, playEnabled);
+        }
+        const QRectF searchBounds(sideX, actionTop, sideWidth, actionHeight);
+        const auto sortBounds = searchBounds.translated(sideWidth + actionGap, 0);
+        if (canReturnToPlaying) {
+            const double returnX = 20. + (showPlayAll ? playWidth + actionGap : 0.);
+            c.button({returnX, actionTop, returnWidth, actionHeight}, "返回播放列表",
+                     "archive:return-playing");
+            c.button(searchBounds, "搜索", "mobile:playlist-search");
+            c.button(sortBounds, sortLabel, "mobile:playlist-sort", false, sortField != "none");
+        } else {
+            c.actionButton(searchBounds, "search", "搜索", "mobile:playlist-search");
+            c.actionButton(sortBounds, "sort", sortLabel, "mobile:playlist-sort", false, sortField != "none");
+        }
     } else {
+        if (canReturnToPlaying) {
+            c.button({204, 148, 169, 30}, "返回正在播放的列表", "archive:return-playing");
+        }
         const double trackLabelY = listTop - 18.;
         c.text("上下滑动浏览 / TRACK INDEX", 23, trackLabelY, 8, 270, "regular", c.muted);
         c.rightText(total > 0 ? MusicData::pad(std::max(0, index + 1)) + " / " + QString::number(total)
                               : QString("0 / 0"),
                     370, trackLabelY, 9, "regular", c.muted);
     }
-    c.fill({23, listTop - 4, 347, .7}, c.ink);
+    c.fill({appleGlass ? 20. : 23., listTop - 4, appleGlass ? 353. : 347., .7}, c.ink);
     // 四条槽位之外不绘制或接收列表输入；背景继续展示真实资料库。
     c.contentBottom = listTop + ArchiveRowHeight * 4;
     // 选中槽固定在第二行；内容按行吸附滚动，槽位上的选项立即切换。
@@ -141,6 +177,7 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
     const QString key = s["archiveKey"].toString(s["archiveName"].toString() + ":" +
                                                  QString::number(s["archiveColumnIndex"].toInt()));
     if (key != m_archiveKey) {
+        stopFlick();
         m_archiveKey = key;
         m_archiveSelection = -1;
         m_archiveCurve.reset();
@@ -149,6 +186,7 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         m_archiveOffset = std::clamp(selected * ArchiveRowHeight, 0., maximum);
         m_archiveSelected = selected;
     } else if (m_archiveSelection < 0 && selected != m_archiveSelected) {
+        stopFlick();
         // 外部选曲（播放队列、收藏集异步更新）时让该行回到选中槽。
         m_archiveOffset = std::clamp(selected * ArchiveRowHeight, 0., maximum);
         m_archiveCurve.reset();
@@ -158,7 +196,7 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
     }
     m_archiveCount = int(rows.size());
     const double targetOffset = std::round(m_archiveOffset / ArchiveRowHeight) * ArchiveRowHeight;
-    if (!m_archiveDragging && !m_archiveCurve &&
+    if (!m_archiveDragging && !m_archiveCurve && !m_scrollFlick &&
         (m_archiveReleaseRequested || m_time - m_archiveLastScroll > .12) &&
         std::abs(m_archiveOffset - targetOffset) > .01) {
         m_archiveCurve.emplace(m_archiveOffset, targetOffset, 0, m_time, .24);
@@ -180,6 +218,11 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         highlight[3] = .14;
         c.fill({20, slotY + 2, 353, ArchiveRowHeight - 4}, highlight);
         c.fill({20, slotY + 2, 2, ArchiveRowHeight - 4}, c.amber);
+    } else if (!playlistMessage.isEmpty()) {
+        c.text(playlistMessage, 23, listTop + 18, 13, 347, "demibold", c.muted);
+        if (playlistRetry) {
+            c.button({23, listTop + 48, 120, 42}, QStringLiteral("重试"), "archive:retry-playlist", true);
+        }
     }
     const auto [first, last] =
         c.visibleRows(slotY - offsetRows * ArchiveRowHeight, ArchiveRowHeight, int(rows.size()));
@@ -190,12 +233,17 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         }
         const bool current = row == slot;
         const double distance = std::abs(row - offsetRows);
+        // 悬浮迷你播放胶囊上方不再有实色底栏挡边，底部出入槽位的非选中行做柔和渐隐避免半字硬切。
+        const double bottomFade =
+            appleGlass && !current ? std::clamp((c.contentBottom - (y + 8.)) / 26., 0., 1.) : 1.;
         auto color = current ? c.ink : c.muted;
+        auto numberColor = c.muted;
         if (!current) {
-            color[3] = std::clamp(.85 - distance * .13, .2, .85);
+            color[3] = std::clamp(.85 - distance * .13, .2, .85) * bottomFade;
+            numberColor[3] = bottomFade;
         }
         const auto item = rows[row].toObject();
-        c.text(MusicData::pad(row + 1), 27, y + 19, 8, 23, "regular", c.muted);
+        c.text(MusicData::pad(row + 1), 27, y + 19, 8, 23, "regular", numberColor);
         c.text(item["title"].toString(), 56, y + 14, current ? 18 : 14,
                item["kind"] == "playlist" ? 224 : 290, current ? "demibold" : "regular", color);
         if (current && item["kind"] != "playlist") {
@@ -207,7 +255,9 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
             c.hit({0, hitTop, 393, hitBottom - hitTop},
                   current ? "open" : "mobile:archive:" + QString::number(row), item["title"].toString());
             if (item["kind"] == "playlist" && hitBottom - hitTop >= 32) {
-                c.text("▶ 全部", 309, y + 18, 10, 64);
+                auto actionInk = c.ink;
+                actionInk[3] = bottomFade;
+                c.text("▶ 全部", 309, y + 18, 10, 64, "regular", actionInk);
                 c.hit({302, hitTop, 71, hitBottom - hitTop}, collectionPlayRoute(item), "播放全部");
             }
         }
@@ -240,10 +290,14 @@ ResponsiveHudLayout::SongLayout ResponsiveHudLayout::songLayout(Glyphs &glyphs) 
 }
 
 /** 以固定的底部功能区为基准布局，标题换行时只压缩 3D 区域。 */
-double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, const QJsonObject &s) {
+double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const QJsonObject &s) {
     const auto &model = *m_song;
     double resultBottom = c.contentBottom;
     const bool current = s["selectedSongIsCurrent"].toBool();
+    bool playbackFailed = false;
+#ifdef Q_OS_WIN
+    playbackFailed = current && m_player.failed && !m_player.status.isEmpty();
+#endif
     const auto &layout = m_songLayout;
     const double top = layout.panelTop;
     const double lyricProgress = std::clamp(s["playerModeProgress"].toDouble(0.), 0., 1.);
@@ -255,9 +309,8 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, const QJsonObject &s) {
         }
     };
     useGroup("top");
-    const double controlsOpacity = lyricTarget
-                                        ? std::clamp(s["lyricsControlsOpacity"].toDouble(1.), 0., 1.)
-                                        : 1.;
+    const double controlsOpacity =
+        lyricTarget ? std::clamp(s["lyricsControlsOpacity"].toDouble(1.), 0., 1.) : 1.;
     const double controlsOffset = lyricTarget ? s["lyricsControlsOffset"].toDouble(0.) : 0.;
     const auto smooth = [](double value) {
         const double clamped = std::clamp(value, 0., 1.);
@@ -268,48 +321,7 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, const QJsonObject &s) {
     const double infoIn = smooth((lyricProgress - .28) / .62);
     c.fields["songPanelTop"] = top / m_height;
     c.fields["songPanelTransition"] = layout.panelTransition / m_height;
-    const double body = top + layout.bodyOffset;
-    const double titleTop = top + 27.;
-    c.save();
-    c.alpha(infoOut);
-    const double titleX = 15. + 65. * infoEase;
-    const double titleY = titleTop + (layout.infoTop + 4. - titleTop) * infoEase;
-    const double titleSize = 30. + (17. - 30.) * infoEase;
-    const double titleWidth = 310. + (252. - 310.) * infoEase;
-    c.paragraph(model.title, titleX, titleY, titleSize, titleWidth, {}, "demibold", 2, 1.2);
-    const auto liked = s["selectedSongLiked"];
-    const double likeSize = 20. + 2. * infoEase;
-    const double likeTop = titleY + (titleSize - likeSize) * .5;
-    c.icon(liked.toBool() ? "heart-filled" : "heart", 345, likeTop, likeSize,
-           liked.toBool() ? c.amber : c.ink);
-    if (infoOut > .05) {
-        for (const auto &action : model.primaryActions) {
-            if (action.route == "music:like") {
-                c.hit({327, likeTop - 17., 52, 52}, action.route, action.label);
-            }
-        }
-    }
-    const double metaTop = body + 69.;
-    const double artistX = 15. + 65. * infoEase;
-    const double artistY = metaTop + (layout.infoTop + 28. - metaTop) * infoEase;
-    const double artistSize = 12. + (11. - 12.) * infoEase;
-    const double artistWidth = 310. + (252. - 310.) * infoEase;
-    c.text(model.artist, artistX, artistY, artistSize, artistWidth, "regular", c.ink);
-    if (!model.album.isEmpty()) {
-        c.text(model.album, 15, metaTop + 16, 9, 310, "regular", c.muted);
-    }
     const bool playing = current && m_player.playing;
-    const double statusTop = body + 97.;
-    c.commands.append(QJsonArray{"ellipse", c.amber, 15, statusTop + 4, 4, 4});
-    QString playbackState = "尚未播放";
-    if (current) {
-        playbackState = "已暂停";
-        if (m_player.loading) {
-            playbackState = "正在载入";
-        } else if (playing) {
-            playbackState = "正在播放";
-        }
-    }
     const auto quality = [&] {
         if (!current) {
             return model.quality;
@@ -322,9 +334,91 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, const QJsonObject &s) {
         }
         return label;
     }();
-    c.text(playbackState, 24, statusTop, 8, 180, "regular", c.muted);
-    c.rightText("STEREO", 376, statusTop, 8, "regular", c.muted);
-    c.rightText(quality, 320, statusTop, 8, "regular", c.amber);
+    const bool cachedHit = current && !model.local && s["playerCachedPlayback"].toBool();
+    const auto qualityDisplay =
+        cachedHit && !quality.isEmpty() ? quality + QStringLiteral(" · 本地") : quality;
+    const auto liked = s["selectedSongLiked"];
+    const double body = top + layout.bodyOffset;
+    c.save();
+    c.alpha(infoOut);
+    if (c.glass()) {
+        // 透明主题歌曲页只保留曲名、同字号柔和歌手名与整体居中对齐的爱心，去除重复的专辑/状态/音质与 STEREO。
+        const double baseTitleTop = layout.bodyOffset > 0. ? top + 27. : top + 38.;
+        const double baseArtistTop = baseTitleTop + (layout.bodyOffset > 0. ? 76. : 40.);
+        const double titleX = 20. + 60. * infoEase;
+        const double titleY = baseTitleTop + (layout.infoTop + 4. - baseTitleTop) * infoEase;
+        const double titleSize = 30. + (17. - 30.) * infoEase;
+        const double titleWidth = 310. + (252. - 310.) * infoEase;
+        c.paragraph(model.title, titleX, titleY, titleSize, titleWidth, {}, "demibold", 2, 1.2);
+
+        const double artistX = 20. + 60. * infoEase;
+        const double artistY = baseArtistTop + (layout.infoTop + 28. - baseArtistTop) * infoEase;
+        const double artistSize = (30. + (11. - 30.) * infoEase) * (2. / 3.);
+        const double artistWidth = 310. + (252. - 310.) * infoEase;
+        const bool lightInk = c.ink.at(0).toDouble(1.) >= .5;
+        QJsonArray artistColor = lightInk ? QJsonArray{1., 1., 1., .28} : c.ink;
+        if (!lightInk) {
+            artistColor[3] = .22;
+        }
+        c.text(model.artist, artistX, artistY, artistSize, artistWidth, "regular", artistColor);
+
+        const double likeSize = 20. + 2. * infoEase;
+        const double likeX = 373. - likeSize;
+        const double blockCenterY = (titleY + artistY + artistSize) * .5;
+        const double likeTop = blockCenterY - likeSize * .5;
+        c.icon(liked.toBool() ? "heart-filled" : "heart", likeX, likeTop, likeSize,
+               liked.toBool() ? c.likedColor() : c.ink);
+        if (infoOut > .05) {
+            for (const auto &action : model.primaryActions) {
+                if (action.route == "music:like") {
+                    c.hit({likeX - 16., likeTop - 16., 52., 52.}, action.route, action.label);
+                }
+            }
+        }
+    } else {
+        const double titleTop = top + 27.;
+        const double titleX = 15. + 65. * infoEase;
+        const double titleY = titleTop + (layout.infoTop + 4. - titleTop) * infoEase;
+        const double titleSize = 30. + (17. - 30.) * infoEase;
+        const double titleWidth = 310. + (252. - 310.) * infoEase;
+        c.paragraph(model.title, titleX, titleY, titleSize, titleWidth, {}, "demibold", 2, 1.2);
+        const double likeSize = 20. + 2. * infoEase;
+        const double likeTop = titleY + (titleSize - likeSize) * .5;
+        c.icon(liked.toBool() ? "heart-filled" : "heart", 345, likeTop, likeSize,
+               liked.toBool() ? c.amber : c.ink);
+        if (infoOut > .05) {
+            for (const auto &action : model.primaryActions) {
+                if (action.route == "music:like") {
+                    c.hit({327, likeTop - 17., 52, 52}, action.route, action.label);
+                }
+            }
+        }
+        const double metaTop = body + 69.;
+        const double artistX = 15. + 65. * infoEase;
+        const double artistY = metaTop + (layout.infoTop + 28. - metaTop) * infoEase;
+        const double artistSize = 12. + (11. - 12.) * infoEase;
+        const double artistWidth = 310. + (252. - 310.) * infoEase;
+        c.text(model.artist, artistX, artistY, artistSize, artistWidth, "regular", c.ink);
+        if (!model.album.isEmpty()) {
+            c.text(model.album, 15, metaTop + 16, 9, 310, "regular", c.muted);
+        }
+        const double statusTop = body + 97.;
+        c.commands.append(QJsonArray{"ellipse", c.amber, 15, statusTop + 4, 4, 4});
+        QString playbackState = "尚未播放";
+        if (current) {
+            playbackState = "已暂停";
+            if (playbackFailed) {
+                playbackState = m_player.status;
+            } else if (m_player.loading) {
+                playbackState = "正在载入";
+            } else if (playing) {
+                playbackState = "正在播放";
+            }
+        }
+        c.text(playbackState, 24, statusTop, 8, 180, "regular", c.muted);
+        c.rightText("STEREO", 376, statusTop, 8, "regular", c.muted);
+        c.rightText(qualityDisplay, 320, statusTop, 8, "regular", c.amber);
+    }
     c.restore();
 
     // 歌词模式端点：封面、标题与歌手移动到顶部；专辑和状态信息淡出。
@@ -339,9 +433,10 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, const QJsonObject &s) {
             c.border({20, layout.infoTop, 48, 48}, c.line);
         }
         c.text(model.title, 80, layout.infoTop + 4., 17, 252, "demibold", c.ink);
-        c.text(model.artist, 80, layout.infoTop + 28., 11, 252, "regular", c.muted);
-            c.icon(liked.toBool() ? "heart-filled" : "heart", 345, layout.infoTop + 1., 22,
-               liked.toBool() ? c.amber : c.ink);
+        c.text(playbackFailed ? m_player.status : model.artist, 80, layout.infoTop + 28., 11, 252,
+               "regular", c.muted);
+        c.icon(liked.toBool() ? "heart-filled" : "heart", 345, layout.infoTop + 1., 22,
+               liked.toBool() ? c.likedColor() : c.ink);
         if (infoIn > .5) {
             for (const auto &action : model.primaryActions) {
                 if (action.route == "music:like") {
@@ -361,7 +456,7 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, const QJsonObject &s) {
         c.alpha(lyricsIn);
         c.translate(0, 8. * (1. - lyricsIn));
         c.clip({0, lyricsTop, 393, std::max(0., lyricsBottom - lyricsTop)});
-        const double lyricsEnd = lyrics(c, s, lyricsTop, lyricsBottom);
+        const double lyricsEnd = lyrics(c, glyphs, s, lyricsTop, lyricsBottom);
         c.restore();
         resultBottom = m_height + std::max(0., lyricsEnd - lyricsBottom);
     }
@@ -382,76 +477,140 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, const QJsonObject &s) {
         };
         const double progressTop = layout.progressTop;
         const auto utilityInk = c.ink;
-        c.text(current ? time(m_player.positionMs) : "00:00", 15, progressTop, 13, 100, "demibold", c.ink);
-        auto progressCaption = c.ink;
-        progressCaption[3] = .72;
-        c.centered("PLAYBACK POSITION", 196.5, progressTop + 5, 8, "demibold", progressCaption);
-        c.rightText(current ? time(m_player.durationMs) : model.duration, 376, progressTop, 13, "demibold",
-                    c.ink);
         const double fraction = current && m_player.durationMs > 0
                                     ? std::clamp(m_player.positionMs / m_player.durationMs, 0., 1.)
                                     : 0.;
-        const double trackY = progressTop + 28.;
-        auto trackColor = c.ink;
-        trackColor[3] = .38;
-        c.fill({15, trackY, 361, 2}, trackColor);
-        c.fill({15, trackY, 361 * fraction, 2}, c.amber);
-        c.fill({13.5 + 361 * fraction, trackY - 4, 3, 10}, c.ink);
-        auto tickColor = c.ink;
-        tickColor[3] = .55;
-        auto tickLabel = c.ink;
-        tickLabel[3] = .78;
-        for (int tick = 0; tick <= 20; ++tick) {
-            const bool major = tick % 5 == 0;
-            c.fill({15 + tick * 18.05, trackY + 7, .6, major ? 8. : 4.}, tickColor);
-            const int labelIndex = tick / 5;
-            if (major && labelIndex > 0 && labelIndex < 4 && current && m_player.durationMs > 0) {
-                const double tickMs = m_player.durationMs * (tick / 20.);
-                c.centered(time(tickMs), 15 + 361 * (tick / 20.), trackY + 23, 7, "demibold", tickLabel);
+        if (c.glass()) {
+            const auto clockText = [](double ms) {
+                const qint64 seconds = qint64(std::max(0., ms) / 1000.);
+                return QStringLiteral("%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QLatin1Char('0'));
+            };
+            const bool canSeek = current && m_player.seekable && m_player.durationMs > 0;
+            const double expansion = canSeek ? std::clamp(s["glassSeekFocus"].toDouble(0.), 0., 1.) : 0.;
+            constexpr double restThickness = 4.;
+            constexpr double expandedThickness = 11.;
+            const double thickness = std::lerp(restThickness, expandedThickness, expansion);
+            const double trackCenterY = progressTop + 10.;
+            const QRectF track(20., trackCenterY - thickness / 2., 353., thickness);
+            const bool lightInk = c.ink.at(0).toDouble(1.) >= .5;
+            const QJsonArray playedColor = lightInk ? QJsonArray{1., 1., 1., 1.} : c.ink;
+            QJsonArray railColor = playedColor;
+            railColor[3] = lightInk ? .28 : .22;
+            c.roundedFill(track, thickness / 2., railColor);
+            if (fraction > 0.) {
+                c.save();
+                c.clip({track.left(), track.top(), track.width() * fraction, track.height()});
+                c.roundedFill(track, thickness / 2., playedColor);
+                c.restore();
             }
+            if (canSeek) {
+                c.field("seek", {20., trackCenterY - 18., 353., 36.});
+            }
+            const double timeY = trackCenterY + expandedThickness / 2. + 7.;
+            QJsonArray timeColor = playedColor;
+            timeColor[3] = std::lerp(.58, .96, expansion);
+            c.text(current ? clockText(m_player.positionMs) : QStringLiteral("0:00"), 20., timeY, 11., 100.,
+                   "demibold", timeColor);
+            QString remainingText = QStringLiteral("0:00");
+            if (current && m_player.durationMs > 0) {
+                remainingText = QStringLiteral("−") +
+                                clockText(std::max(0., m_player.durationMs - m_player.positionMs));
+            } else if (!model.duration.isEmpty()) {
+                remainingText = QStringLiteral("−") + model.duration;
+            }
+            c.rightText(remainingText, 373., timeY, 11., "demibold", timeColor);
+            if (!qualityDisplay.isEmpty()) {
+                const double badgeW =
+                    std::clamp(c.measure(qualityDisplay, 9.5, "demibold") + 16., 40., 136.);
+                const QRectF badgeRect(196.5 - badgeW / 2., timeY - 2., badgeW, 18.);
+                QJsonArray badgeBg = playedColor;
+                badgeBg[3] = .15;
+                QJsonArray badgeFg = playedColor;
+                badgeFg[3] = .88;
+                c.roundedFill(badgeRect, 5., badgeBg);
+                c.centered(qualityDisplay, 196.5, badgeRect.center().y(), 9.5, "demibold", badgeFg);
+            }
+            const double centerY = layout.transportTop + 38.;
+            const PlayerBar::State idlePlayer;
+            GlassPlayerBar::appendSkipIcon(c.commands, {85., centerY}, GlassPlayerBar::SkipHeight, -1.,
+                                           playedColor);
+            GlassPlayerBar::appendPlayIcon(c.commands, {196.5, centerY}, GlassPlayerBar::PlayHeight,
+                                           current ? m_player : idlePlayer, playedColor);
+            GlassPlayerBar::appendSkipIcon(c.commands, {308., centerY}, GlassPlayerBar::SkipHeight, 1.,
+                                           playedColor);
+            c.hit({57., centerY - 26., 56., 52.}, "player:prev", "上一首");
+            c.hit({160., centerY - 32., 73., 64.}, current ? "player:toggle" : "music:play",
+                  playing ? "暂停" : "播放");
+            c.hit({280., centerY - 26., 56., 52.}, "player:next", "下一首");
+        } else {
+            c.text(current ? time(m_player.positionMs) : "00:00", 15, progressTop, 13, 100, "demibold",
+                   c.ink);
+            auto progressCaption = c.ink;
+            progressCaption[3] = .72;
+            c.centered("PLAYBACK POSITION", 196.5, progressTop + 5, 8, "demibold", progressCaption);
+            c.rightText(current ? time(m_player.durationMs) : model.duration, 376, progressTop, 13, "demibold",
+                        c.ink);
+            const double trackY = progressTop + 28.;
+            auto trackColor = c.ink;
+            trackColor[3] = .38;
+            c.fill({15, trackY, 361, 2}, trackColor);
+            c.fill({15, trackY, 361 * fraction, 2}, c.amber);
+            c.fill({13.5 + 361 * fraction, trackY - 4, 3, 10}, c.ink);
+            auto tickColor = c.ink;
+            tickColor[3] = .55;
+            auto tickLabel = c.ink;
+            tickLabel[3] = .78;
+            for (int tick = 0; tick <= 20; ++tick) {
+                const bool major = tick % 5 == 0;
+                c.fill({15 + tick * 18.05, trackY + 7, .6, major ? 8. : 4.}, tickColor);
+                const int labelIndex = tick / 5;
+                if (major && labelIndex > 0 && labelIndex < 4 && current && m_player.durationMs > 0) {
+                    const double tickMs = m_player.durationMs * (tick / 20.);
+                    c.centered(time(tickMs), 15 + 361 * (tick / 20.), trackY + 23, 7, "demibold", tickLabel);
+                }
+            }
+            if (current && m_player.seekable) {
+                c.field("seek", {15, trackY - 18, 361, 44});
+            }
+            // 进度刻度与底部分割线之间的净空间重新取中，避免播放键偏下。
+            const double centerY = layout.transportTop + 47.;
+            auto ringLine = c.ink;
+            ringLine[3] = .72;
+            auto ringInner = ringLine;
+            ringInner[3] = .56;
+            for (const auto &ring :
+                 {QRectF(152.5, centerY - 44, 88, 88), QRectF(157.5, centerY - 39, 78, 78)}) {
+                const auto color = ring.width() > 80 ? ringLine : ringInner;
+                c.ellipseOutline(ring, color, ring.width() > 80 ? 1. : .8);
+            }
+            auto button = current ? m_player : PlayerBar::State{.boxedPlayButton = m_player.boxedPlayButton};
+            // 统一播放页始终使用透明双环，方框播放键偏好只影响桌面播放栏。
+            button.boxedPlayButton = false;
+            PlayerBar::appendPlayButton(c.commands, button, {196.5, centerY}, 52, c.ink, c.paper);
+            c.commands.append(QJsonArray{"ellipse", c.amber, 210.5, centerY - 39, 5, 5});
+            c.icon("transport-prev", 101, centerY - 12, 24, c.ink);
+            c.icon("transport-next", 268, centerY - 12, 24, c.ink);
+            c.hit({92, centerY - 24, 48, 48}, "player:prev", "上一首");
+            c.hit({160, centerY - 32, 73, 68}, current ? "player:toggle" : "music:play",
+                  playing ? "暂停" : "播放");
+            c.hit({256, centerY - 24, 48, 48}, "player:next", "下一首");
         }
-        if (current && m_player.seekable) {
-            c.field("seek", {15, trackY - 18, 361, 44});
-        }
-        // 进度刻度与底部分割线之间的净空间重新取中，避免播放键偏下。
-        const double centerY = layout.transportTop + 47.;
-        auto ringLine = c.ink;
-        ringLine[3] = .72;
-        auto ringInner = ringLine;
-        ringInner[3] = .56;
-        for (const auto &ring : {QRectF(152.5, centerY - 44, 88, 88), QRectF(157.5, centerY - 39, 78, 78)}) {
-            const auto color = ring.width() > 80 ? ringLine : ringInner;
-            c.ellipseOutline(ring, color, ring.width() > 80 ? 1. : .8);
-        }
-        auto button = current ? m_player : PlayerBar::State{.boxedPlayButton = m_player.boxedPlayButton};
-        // 统一播放页始终使用透明双环，方框播放键偏好只影响桌面播放栏。
-        button.boxedPlayButton = false;
-        PlayerBar::appendPlayButton(c.commands, button, {196.5, centerY}, 52, c.ink, c.paper);
-        c.commands.append(QJsonArray{"ellipse", c.amber, 210.5, centerY - 39, 5, 5});
-        c.icon("transport-prev", 101, centerY - 12, 24, c.ink);
-        c.icon("transport-next", 268, centerY - 12, 24, c.ink);
-        c.hit({92, centerY - 24, 48, 48}, "player:prev", "上一首");
-        c.hit({160, centerY - 32, 73, 68}, current ? "player:toggle" : "music:play",
-              playing ? "暂停" : "播放");
-        c.hit({256, centerY - 24, 48, 48}, "player:next", "下一首");
         const double utilityTop = layout.utilityTop;
         auto divider = c.ink;
         divider[3] = .25;
         c.fill({20, utilityTop - 10, 353, .6}, divider);
-        constexpr double ColumnWidth = 353. / 5.;
+        constexpr double columnWidth = 353. / 5.;
         const auto utility = [&](int index, const QString &title, const QString &accessibilityLabel,
                                  const QString &route, bool available, const QJsonArray &color) {
-            const double x = 20. + index * ColumnWidth;
-            const double centerX = x + ColumnWidth / 2.;
-            // 五个二字节入口使用同一字号、字重和光学中心。
+            const double x = 20. + index * columnWidth;
+            const double centerX = x + columnWidth / 2.;
             c.centered(title, centerX, utilityTop + 22., 14., "demibold", color);
             if (available) {
-                c.hit({x, utilityTop, ColumnWidth, 44}, route, accessibilityLabel);
+                c.hit({x, utilityTop, columnWidth, 44}, route, accessibilityLabel);
             }
         };
         const bool commentsAvailable = s["commentsAvailable"].toBool();
-        utility(0, "歌词", "歌词", "player:lyrics", current,
-                lyricProgress > .01 ? c.amber : utilityInk);
+        utility(0, "歌词", "歌词", "player:lyrics", current, lyricProgress > .01 ? c.amber : utilityInk);
         utility(1, "评论", "评论", "music:comments", commentsAvailable, utilityInk);
         QString modeTitle = "顺序";
         QString modeLabel = "顺序播放";
@@ -479,16 +638,39 @@ double ResponsiveHudLayout::collection(ResponsiveHudCanvas &c) {
     c.text(m.kind.toUpper() + " / " + QString::number(m.totalCount) + " TRACKS", 150, y + 6, 8, 223,
            "regular", c.muted);
     c.paragraph(m.title, 150, y + 29, 20, 145, {}, "demibold", 2, 1.2);
-    c.icon("play", 310, y + 30, 14);
-    c.text("播放全部", 328, y + 32, 9, 45);
-    c.hit({302, y + 19, 71, 44}, m.playAll.action, "播放全部");
+    const bool showPlayAll = !m.playAll.action.isEmpty();
+    if (showPlayAll) {
+        const auto color = m.playAll.enabled ? c.ink : c.muted;
+        const auto label = m.playAll.enabled ? QStringLiteral("播放全部") : m.playAll.label;
+        c.icon("play", 310, y + 30, 14, color);
+        c.text(label, 328, y + 32, 9, 45, "regular", color);
+        if (m.playAll.enabled) {
+            c.hit({302, y + 19, 71, 44}, m.playAll.action, label);
+        }
+    }
     c.text(m.artist, 150, y + 92, 11, 223, "regular", c.muted);
     y += 141;
-    c.button({20, y, 172, 44}, m.playAll.label, m.playAll.action, true);
+    if (showPlayAll) {
+        if (m.playAll.enabled) {
+            c.button({20, y, 172, 44}, m.playAll.label, m.playAll.action, true);
+        } else {
+            c.actionButton({20, y, 172, 44}, "play", m.playAll.label, m.playAll.action, true, false, false);
+        }
+    }
+    double secondaryX = showPlayAll ? 201. : 20.;
+    if (!m.returnToPlayback.action.isEmpty()) {
+        c.button({secondaryX, y, 172, 44}, m.returnToPlayback.label, m.returnToPlayback.action);
+        if (showPlayAll) {
+            y += 56;
+            secondaryX = 20.;
+        } else {
+            secondaryX = 201.;
+        }
+    }
     if (!m.subscribe.action.isEmpty()) {
-        c.button({201, y, 172, 44}, m.subscribe.label, m.subscribe.action, false, m.subscribe.selected);
+        c.button({secondaryX, y, 172, 44}, m.subscribe.label, m.subscribe.action, false, m.subscribe.selected);
     } else {
-        c.button({201, y, 172, 44}, "查看队列", "player:open");
+        c.button({secondaryX, y, 172, 44}, "查看队列", "player:open");
     }
     y += 61;
     c.fill({20, y, 353, .6}, c.line);
@@ -547,7 +729,7 @@ double ResponsiveHudLayout::collection(ResponsiveHudCanvas &c) {
         const auto row = m.rowAt ? m.rowAt(index) : m.rows[index];
         const auto image = m.image ? m.image(row.image) : row.image;
         c.row(y + index * 68., row.title, row.artist, row.stamp, row.action, row.number, row.current, {}, {},
-              image, !row.image.isEmpty());
+              image, !row.image.isEmpty(), row.titleNote);
     }
     y += count * 68.;
     if (count == 0) {
@@ -570,12 +752,12 @@ double ResponsiveHudLayout::discover(ResponsiveHudCanvas &c) {
     const QJsonArray errorText = m.dark ? c.amber : QJsonArray{153. / 255., 67. / 255., 32. / 255., 1.};
     auto separator = ink;
     separator[3] = .3;
-    const QRectF contentClip{0, 130, 393, std::max(0., c.contentBottom - 130)};
+    const QRectF hitClip{0, 130, 393, std::max(0., c.interactionBottom() - 130)};
     const QRectF railViewport{20, 130, 353, std::max(0., c.contentBottom - 130)};
     m_discoverSwipeZones = {};
 
     const auto zone = [&](const QString &group, const QRectF &rect) {
-        const auto visible = rect.intersected(contentClip);
+        const auto visible = rect.intersected(hitClip);
         if (visible.width() >= 8 && visible.height() >= 8) {
             m_discoverSwipeZones.append(QJsonObject{{"group", group},
                                                     {"x", visible.x() * c.unit},
@@ -586,7 +768,7 @@ double ResponsiveHudLayout::discover(ResponsiveHudCanvas &c) {
     };
     const auto visibleHit = [&](const QRectF &rect, const QRectF &clip, const QString &action,
                                 const QString &name) {
-        const auto target = rect.intersected(clip).intersected(contentClip);
+        const auto target = rect.intersected(clip).intersected(hitClip);
         if (target.width() >= 8 && target.height() >= 8) {
             c.hit(target, action, name);
         }
@@ -777,163 +959,154 @@ double ResponsiveHudLayout::queue(ResponsiveHudCanvas &c, bool newScope, const Q
         y += 62;
     }
     return std::max(y + m_scroll + 20,
-                    409. + std::max(0, int(m_queue.tracks.size()) - 1) * 68. + c.contentBottom - 158);
-}
-double ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &s) {
-    double y = 130 - m_scroll;
-    c.fill({20, y, 353, 96}, c.surface);
-    c.fill({20, y, 2, 96}, c.amber);
-    c.text("ACCESS / 音乐平台", 33, y + 12, 8, 220, "regular", c.muted);
-    c.text(s["providerName"].toString(), 33, y + 32, 18, 210, "demibold");
-    c.text("切换平台 ↗", 281, y + 15, 10, 83);
-    c.hit({269, y, 104, 44}, "provider", "切换音乐平台");
-    const bool logged = s["loggedIn"].toBool();
-    c.text(logged ? s["userName"].toString() : "尚未登录", 33, y + 71, 10, 205, "regular", c.muted);
-    c.text(logged ? "退出登录 ↗" : "登录账号 ↗", 281, y + 71, 10, 83, "regular", c.muted);
-    c.hit({269, y + 52, 104, 44}, logged ? "music:logout" : "music:login", logged ? "退出登录" : "登录");
-    y += 116;
-    // 平台卡固定为 01，后续设置分组从 02 开始。
-    int sectionNumber = 2;
-    for (const auto &section : m_settings->sections) {
-        if (!section.meta->customRenderer.isEmpty()) {
-            if (section.meta->customRenderer == "provider-card") {
-                continue;
-            }
-            terminalSection(c, y, MusicData::pad(sectionNumber++), section.meta->titleZh,
-                            section.meta->titleEn);
-            y += 27;
-            for (const auto &item : m_settingsCustom.value(section.meta->customRenderer)) {
-                if (!item.field.isEmpty()) {
-                    continue;
-                }
-                if (!item.action.isEmpty()) {
-                    c.button({20, y, 353, 44}, item.title, item.action);
-                    y += 54;
-                } else {
-                    y = c.paragraph(item.title, 20, y, 12, 353, c.muted) + 12;
-                }
-            }
-            y += 14;
-            continue;
-        }
-        terminalSection(c, y, MusicData::pad(sectionNumber++), section.meta->titleZh, section.meta->titleEn);
-        y += 27;
-        for (const auto &row : section.rows) {
-            const auto *d = row.descriptor;
-            double rowHeight = 56;
-            c.text(d->titleZh, 20, y + 19, 12, 170);
-            const auto hint = d->showDescription ? d->description : d->restartHint;
-            if (!hint.isEmpty()) {
-                const double noteBottom = c.paragraph(hint, 20, y + 34, 12, 165, c.muted, "regular", 0, 1.5);
-                rowHeight = std::max(rowHeight, noteBottom - y + 5.);
-            }
-            c.fill({20, y + rowHeight - 1, 353, .6}, c.line);
-            if (d->kind == SettingsSchema::SettingKind::TextInput && s["editingSettingId"] == d->id) {
-                c.fill({201, y + 4, 172, 44}, c.raised);
-                c.field("setting", {201, y + 4, 172, 44});
-            } else if (d->kind == SettingsSchema::SettingKind::Slider ||
-                       d->kind == SettingsSchema::SettingKind::Stepper) {
-                c.text(row.label, 201, y + 19, 11, 70, "regular", c.muted);
-                c.button({279, y + 4, 44, 44}, "−",
-                         row.enabled ? settingRoute(row) + row.decrementValue : QString());
-                c.button({329, y + 4, 44, 44}, "+",
-                         row.enabled ? settingRoute(row) + row.incrementValue : QString());
-            } else {
-                const bool choice = d->kind == SettingsSchema::SettingKind::Choice ||
-                                    d->kind == SettingsSchema::SettingKind::Switch;
-                const QString route = !row.enabled ? QString()
-                                      : choice     ? "expand:" + d->id
-                                      : d->kind == SettingsSchema::SettingKind::TextInput
-                                          ? "setting-edit:" + d->id
-                                          : d->binding.action;
-                c.fill({201, y + 9, 172, 34}, c.surface);
-                c.text(d->actionLabel.isEmpty() ? row.label : d->actionLabel, 211, y + 19, 11, 137, "regular",
-                       c.muted);
-                c.text(choice ? "⌄" : "↗", 355, y + 18, 12, 16, "regular", c.muted);
-                c.hit({195, y + 4, 178, 44}, route, d->titleZh);
-            }
-            y += rowHeight;
-            if (row.expanded) {
-                for (const auto &option : row.choices) {
-                    c.chip({20, y, 353, 40}, option.label, settingRoute(row) + option.value,
-                           option.value == row.value.canonical);
-                    y += 48;
-                }
-            }
-        }
-        y += 14;
-    }
-    return y + m_scroll + 20;
-}
-/** 竖屏音乐平台页 */
-double ResponsiveHudLayout::providerPage(ResponsiveHudCanvas &c, const QJsonObject &s) {
-    double y = 158 - m_scroll;
-    auto muted = c.muted;
-    const auto providers = s["providers"].toArray();
-    terminalSection(c, y, "01", "音乐平台", "PROVIDER ACCESS");
-    y += 26;
-    if (providers.isEmpty()) {
-        y = c.paragraph("当前没有可用的音乐平台。", 20, y, 12, 353, muted) + 16;
-    }
-    for (const auto &value : providers) {
-        const auto item = value.toObject();
-        const auto id = item["id"].toString();
-        const auto name = item["name"].toString();
-        const bool selected = item["selected"].toBool();
-        constexpr double rowHeight = 64;
-        if (selected) {
-            c.fill({20, y, 353, rowHeight}, c.raised);
-            c.fill({20, y, 2, rowHeight}, c.amber);
-        }
-        c.text(name, 32, y + 10, 15, 208, "demibold");
-        c.rightText(item["label"].toString(), 361, y + 13, 8, "regular", muted);
-        c.text(item["detail"].toString(), 32, y + 34, 10, 240, "regular", muted);
-        c.rightText(selected ? "当前平台" : "切换 →", 361, y + 35, 10, selected ? "demibold" : "regular",
-                    selected ? c.amber : muted);
-        c.fill({20, y + rowHeight - .6, 353, .6}, c.line);
-        c.hit({20, y, 353, rowHeight}, "provider:" + id, "切换到 " + name);
-        y += rowHeight;
-    }
-    y += 18;
-    terminalSection(c, y, "02", "第三方平台插件", "PLUGINS");
-    y += 26;
-    c.indexRow(y, "插件市场", "安装与管理第三方平台插件", "plugins", "database");
-    y += 74;
-    terminalSection(c, y, "03", "账号与歌单", "ACCOUNT");
-    y += 26;
-    if (s["localMusic"].toBool()) {
-        c.text(s["providerName"].toString(), 20, y + 8, 15, 353, "demibold");
-        c.text("本地索引 / 无需账号，文件保留在原目录", 20, y + 30, 10, 353, "regular", muted);
-        y += 50;
-        c.button({20, y, 353, 44}, "文件夹管理 ＋", "discover");
-        y += 58;
-    } else if (s["provider"].toString() == "siren") {
-        c.text(s["providerName"].toString(), 20, y + 8, 15, 353, "demibold");
-        y = c.paragraph("官网曲库 / 无需登录", 20, y + 30, 10, 353, muted) + 14;
-    } else {
-        const bool logged = s["loggedIn"].toBool();
-        c.text(s["providerName"].toString(), 20, y + 8, 15, 240, "demibold");
-        c.rightText(logged ? "已登录" : "未登录", 373, y + 11, 10, "regular", logged ? c.ink : muted);
-        c.text(logged ? s["userName"].toString() : "登录后可同步收藏与歌单", 20, y + 30, 10, 353, "regular",
-               muted);
-        y += 50;
-        c.button({20, y, 353, 44}, "账号登录 / " + s["providerName"].toString(), "music:login");
-        y += 58;
-    }
-    const auto editors = s["providerPlaylistEditors"].toArray();
-    if (!editors.isEmpty()) {
-        QStringList names;
-        for (const auto &value : editors) {
-            names.append(value.toString());
-        }
-        y = c.paragraph("支持歌单编辑：" + names.join("、"), 20, y, 10, 353, muted) + 10;
-    } else {
-        y = c.paragraph("平台能力由插件声明。", 20, y, 10, 353, muted) + 10;
-    }
-    y = c.paragraph("切换平台会停止当前播放，各平台账号与个人音乐独立保存。", 20, y, 10, 353, muted) + 16;
-    return y + m_scroll + 20;
+                    409. + std::max(0, int(m_queue.tracks.size()) - 1) * 68. + c.interactionBottom() - 158);
 }
 
+/** 移动端本地音频缓存管理页：延续播放队列布局，支持查看大小、音质、上限步进与多选删除。 */
+double ResponsiveHudLayout::audioCachePage(ResponsiveHudCanvas &c) {
+    double y = 158 - m_scroll;
+    c.fill({20, y, 353, 102}, c.surface);
+    c.border({20, y, 353, 102}, c.line);
+    c.fill({20, y, 2, 102}, c.amber);
+    c.text("LOCAL AUDIO CACHE / 本地缓存", 37, y + 14, 9, 319, "regular", c.muted);
+    c.text(AudioCacheCard::formatBytes(m_audioCache.totalBytes) + "  /  " +
+               AudioCacheCard::formatLimit(m_audioCache.limitMiB),
+           37, y + 34, 18, 319, "demibold");
+    c.fill({37, y + 64, 319, 2}, c.line);
+    if (m_audioCache.limitMiB > 0 && m_audioCache.totalBytes > 0) {
+        const double ratio = std::clamp(
+            double(m_audioCache.totalBytes) / (double(m_audioCache.limitMiB) * 1024.0 * 1024.0), 0.0, 1.0);
+        c.fill({37, y + 64, std::max(3.0, 319.0 * ratio), 2}, c.amber);
+    } else if (m_audioCache.limitMiB < 0 && m_audioCache.totalBytes > 0) {
+        c.fill({37, y + 64, 319, 2}, c.amber);
+    }
+    const QString summaryNote =
+        m_audioCache.limitMiB == 0
+            ? QStringLiteral("已关闭自动缓存 · 仍可管理已有缓存")
+            : QStringLiteral("已缓存 %1 首 · 命中时优先本地离线播放").arg(m_audioCache.entries.size());
+    c.text(summaryNote, 37, y + 74, 10, 319, "regular", c.muted);
+    y += 120;
+
+    // 缓存上限设置行：与设置页 Stepper 行保持一致，避免铺开占用多行空间。
+    const QVector<qint64> limitSteps{0, 512, 1024, 2048, 4096, 8192, -1};
+    auto effectiveOrder = [](qint64 limitMiB) {
+        return limitMiB < 0 ? std::numeric_limits<qint64>::max() : limitMiB;
+    };
+    const qint64 currentOrder = effectiveOrder(m_audioCache.limitMiB);
+    std::optional<qint64> prevLimit;
+    std::optional<qint64> nextLimit;
+    for (const qint64 step : limitSteps) {
+        const qint64 stepOrder = effectiveOrder(step);
+        if (stepOrder < currentOrder) {
+            prevLimit = step;
+        } else if (stepOrder > currentOrder && !nextLimit.has_value()) {
+            nextLimit = step;
+        }
+    }
+    c.text("缓存上限", 20, y + 19, 12, 170);
+    c.text(AudioCacheCard::formatLimit(m_audioCache.limitMiB), 201, y + 19, 11, 70, "regular", c.muted);
+    c.button({279, y + 4, 44, 44}, "−",
+             prevLimit ? QStringLiteral("audio-cache:limit:%1").arg(*prevLimit) : QString());
+    c.button({329, y + 4, 44, 44}, "+",
+             nextLimit ? QStringLiteral("audio-cache:limit:%1").arg(*nextLimit) : QString());
+    c.fill({20, y + 55, 353, .6}, c.line);
+    y += 72;
+
+    int selectedCount = 0;
+    qint64 selectedBytes = 0;
+    for (const auto &value : m_audioCache.entries) {
+        const auto obj = value.toObject();
+        if (m_audioCache.selectedKeys.contains(obj["cacheKey"].toString())) {
+            ++selectedCount;
+            selectedBytes += obj["sizeBytes"].toInteger();
+        }
+    }
+    const bool allSelected = !m_audioCache.entries.isEmpty() && selectedCount == m_audioCache.entries.size();
+    c.section(y, selectedCount > 0 ? QStringLiteral("已选 %1 首 · %2")
+                                         .arg(selectedCount)
+                                         .arg(AudioCacheCard::formatBytes(selectedBytes))
+                                   : QStringLiteral("已缓存曲目  %1").arg(m_audioCache.entries.size()));
+    if (!m_audioCache.entries.isEmpty()) {
+        c.text(allSelected ? "取消" : "全选", 252, y + 4, 12, 48, "regular", c.muted);
+        c.hit({242, y - 5, 58, 44}, "audio-cache:select-all", allSelected ? "取消全选" : "全选");
+        c.text("清空缓存", 310, y + 4, 12, 63, "regular", c.muted);
+        c.hit({300, y - 5, 73, 44}, "audio-cache:clear", "清空缓存");
+    }
+    y += 45;
+    if (selectedCount > 0) {
+        c.button({20, y, 110, 44}, allSelected ? "取消全选" : "全选", "audio-cache:select-all");
+        c.button({138, y, 132, 44}, QStringLiteral("删除选中 (%1)").arg(selectedCount),
+                 QStringLiteral("audio-cache:delete-selected"), true);
+        c.button({278, y, 95, 44}, "清空", "audio-cache:clear");
+        y += 56;
+    }
+
+    const auto [first, last] = c.visibleRows(y, 68, int(m_audioCache.entries.size()));
+    for (int index = first; index < last; ++index) {
+        const auto entry = m_audioCache.entries.at(index).toObject();
+        const auto cacheKey = entry["cacheKey"].toString();
+        const bool selected = m_audioCache.selectedKeys.contains(cacheKey);
+        const double top = y + index * 68.;
+        if (selected) {
+            c.fill({20, top, 353, 68}, c.raised);
+            c.fill({20, top, 2, 68}, c.amber);
+        }
+        const auto coverUrl = entry["cover"].toString();
+        const auto cover = m_audioCache.image ? m_audioCache.image(coverUrl) : coverUrl;
+        const QRectF art(20, top + 12, 44, 44);
+        c.fill(art, c.surface);
+        if (!cover.isEmpty()) {
+            c.image(cover, art);
+        }
+        c.border(art, c.line);
+        if (selected) {
+            const QRectF checkRect(48, top + 12, 16, 16);
+            c.fill(checkRect, c.ink);
+            c.centered("✓", checkRect.center().x(), checkRect.center().y(), 10, "demibold", c.paper);
+        }
+        const auto provider = entry["provider"].toString();
+        const auto qualityId = entry["quality"].toString();
+        auto qualityName =
+            m_audioCache.qualityLabel ? m_audioCache.qualityLabel(provider, qualityId) : qualityId;
+        const auto fmt = entry["format"].toString().toUpper();
+        if (!fmt.isEmpty() && !qualityName.contains(fmt, Qt::CaseInsensitive)) {
+            qualityName += " · " + fmt;
+        }
+        const auto title = entry["title"].toString("未知曲目");
+        const auto artist = entry["artist"].toString();
+        const auto sizeText = AudioCacheCard::formatBytes(entry["sizeBytes"].toInteger());
+        QStringList metaParts;
+        if (!artist.isEmpty()) {
+            metaParts.append(artist);
+        }
+        if (!qualityName.isEmpty()) {
+            metaParts.append(qualityName);
+        }
+        metaParts.append(sizeText);
+        c.text(title, 74, top + 12, 14, 248, "demibold");
+        c.text(metaParts.join(QStringLiteral(" · ")), 74, top + 36, 11, 248, "regular", c.muted);
+        c.icon("close", 342, top + 25, 16);
+        c.hit({329, top + 12, 44, 44}, "audio-cache:delete:" + QString::number(index), "删除缓存 " + title);
+        c.fill({20, top + 67, 353, .6}, c.line);
+        c.hit({20, top, 305, 67}, "audio-cache:toggle:" + QString::number(index),
+              (selected ? "取消选择 " : "选择 ") + title);
+    }
+    y += m_audioCache.entries.size() * 68.;
+    if (m_audioCache.loading && m_audioCache.entries.isEmpty()) {
+        c.text("正在读取本地音频缓存…", 20, y + 20, 15, 353);
+        y += 60;
+    } else if (!m_audioCache.available) {
+        c.text("本地音频缓存暂不可用", 20, y + 20, 16, 353, "demibold");
+        y = c.paragraph("请检查本地存储目录权限或重启后重试。", 20, y + 50, 12, 353, c.muted) + 20;
+    } else if (m_audioCache.entries.isEmpty()) {
+        c.text("暂无本地音频缓存", 20, y + 20, 16, 353, "demibold");
+        y = c.paragraph("播放远程歌曲时会自动边下边播并缓存到本地。", 20, y + 50, 12, 353, c.muted) + 20;
+    }
+    if (!m_audioCache.status.isEmpty()) {
+        y = c.paragraph(m_audioCache.status, 20, y + 12, 11, 353, c.muted) + 16;
+    }
+    return y + m_scroll + 24;
+}
 /** 竖屏插件页：市场与已安装分组排列，操作按钮保持 44 pt 触摸高度。 */
 double ResponsiveHudLayout::pluginsPage(ResponsiveHudCanvas &c, const QJsonObject &s) {
     double y = 158 - m_scroll;
@@ -945,13 +1118,6 @@ double ResponsiveHudLayout::pluginsPage(ResponsiveHudCanvas &c, const QJsonObjec
     y += 26;
     if (s["pluginPackageAvailable"].toBool()) {
         c.button({20, y, 172, 44}, "导入插件包", "plugin:import-package");
-        c.button({201, y, 172, 44}, "刷新", "plugin:refresh");
-        if (s["pluginImportAvailable"].toBool()) {
-            c.button({20, y + 50, 172, 44}, "导入文件夹", "plugin:import");
-            y += 50;
-        }
-    } else if (s["pluginImportAvailable"].toBool()) {
-        c.button({20, y, 172, 44}, "导入文件夹", "plugin:import");
         c.button({201, y, 172, 44}, "刷新", "plugin:refresh");
     } else {
         c.button({20, y, 353, 44}, "刷新市场", "plugin:refresh");
@@ -966,6 +1132,10 @@ double ResponsiveHudLayout::pluginsPage(ResponsiveHudCanvas &c, const QJsonObjec
                   " MB/s";
     }
     y = c.paragraph(status, 20, y, 10, 353, muted) + 8;
+    const auto notice = marketplace["compatibilityNotice"].toString();
+    if (!notice.isEmpty()) {
+        y = c.paragraph(notice, 20, y, 10, 353, c.amber) + 8;
+    }
     if (installing) {
         const auto progress = std::clamp(marketplace["installProgress"].toDouble(), 0., 1.);
         c.fill({20, y, 353, 3}, c.line);
@@ -1009,6 +1179,10 @@ double ResponsiveHudLayout::pluginsPage(ResponsiveHudCanvas &c, const QJsonObjec
         }
         c.button({261, y + 10, 112, 40}, label, busy ? QString() : "plugin:market:" + id,
                  !busy && (current.isEmpty() || canUpdate));
+        if (value["canLogin"].toBool()) {
+            c.button({261, y + 56, 112, 40}, "账号登录", "music:login:" + id);
+            y += 46;
+        }
         c.fill({20, y + 76, 353, .6}, c.line);
         y += 78;
     }
@@ -1017,8 +1191,7 @@ double ResponsiveHudLayout::pluginsPage(ResponsiveHudCanvas &c, const QJsonObjec
     y += 26;
     if (installed.isEmpty()) {
         c.text("尚未安装插件", 20, y + 4, 14, 353, "demibold");
-        c.paragraph("可从上方市场安装插件。", 20, y + 28, 10, 353, muted, "regular",
-                    2);
+        c.paragraph("可从上方市场安装插件。", 20, y + 28, 10, 353, muted, "regular", 2);
         y += 76;
     }
     for (const auto &value : installed) {
@@ -1027,12 +1200,11 @@ double ResponsiveHudLayout::pluginsPage(ResponsiveHudCanvas &c, const QJsonObjec
         const bool enabled = entry["enabled"].toBool();
         const bool userInstalled = entry["userInstalled"].toBool();
         c.text(entry["name"].toString(id), 20, y + 10, 14, 250, "demibold");
-        const auto state = enabled ? QStringLiteral("已启用") :
-                           entry["compatibilityProblem"].toString().isEmpty() ?
-                               QStringLiteral("已禁用") : QStringLiteral("暂停加载");
+        const auto state = enabled                                              ? QStringLiteral("已启用")
+                           : entry["compatibilityProblem"].toString().isEmpty() ? QStringLiteral("已禁用")
+                                                                                : QStringLiteral("暂停加载");
         c.rightText(state, 373, y + 10, 9, "regular", enabled ? c.ink : muted);
-        c.fill({373 - c.measure(state, 9) - 11, y + 14, 5, 5},
-               enabled ? c.amber : muted);
+        c.fill({373 - c.measure(state, 9) - 11, y + 14, 5, 5}, enabled ? c.amber : muted);
         c.text(id + " / " + entry["version"].toString() + " / " + entry["publisher"].toString(), 20, y + 31,
                9, 340, "regular", muted);
         if (userInstalled) {
@@ -1073,8 +1245,8 @@ double ResponsiveHudLayout::pluginInstallPage(ResponsiveHudCanvas &c, const QJso
     for (const auto &line : s["pluginInstallLines"].toArray()) {
         y = c.paragraph(line.toString(), 20, y, 13, 353, c.ink, "regular", 4) + 13;
     }
-    const auto label = preview["willEnable"].toBool() ? QStringLiteral("确认安装并启用") :
-                                                       QStringLiteral("确认安装");
+    const auto label =
+        preview["willEnable"].toBool() ? QStringLiteral("确认安装并启用") : QStringLiteral("确认安装");
     c.button({20, y + 6, 172, 44}, label, "plugin:confirm-install", true);
     c.button({201, y + 6, 172, 44}, "取消", "close-modal");
     return y + m_scroll + 70;
@@ -1131,6 +1303,10 @@ double ResponsiveHudLayout::pluginDetailPage(ResponsiveHudCanvas &c, const QJson
         c.button({20, y, 172, 44}, enabled ? "禁用插件" : "启用插件", "plugin:toggle:" + id);
         c.button({201, y, 172, 44}, "回滚上一版本", "plugin:rollback:" + id);
         y += 56;
+        if (detail["canLogin"].toBool()) {
+            c.button({20, y, 353, 44}, "账号登录", "music:login:" + id);
+            y += 56;
+        }
         if (userInstalled) {
             c.button({20, y, 353, 44}, "卸载插件", "plugin:uninstall:" + id);
             y += 56;
@@ -1149,6 +1325,12 @@ double ResponsiveHudLayout::library(ResponsiveHudCanvas &c, const QJsonObject &s
     double y = (s["modal"] == "search" ? 130 : 158) - m_scroll;
     const bool search = s["modal"] == "search";
     const auto columns = s["collectionLabels"].toArray();
+    QVector<int> collections;
+    for (int lane = 1; lane < columns.size(); ++lane) {
+        if (columns.at(lane).isString()) {
+            collections.append(lane);
+        }
+    }
     if (!search && m_savedOverview) {
         c.fill({20, y, 353, 102}, c.surface);
         c.border({20, y, 353, 102}, c.line);
@@ -1159,7 +1341,7 @@ double ResponsiveHudLayout::library(ResponsiveHudCanvas &c, const QJsonObject &s
         y += 126;
         c.section(y, "收藏与档案", "PERSONAL INDEX");
         y += 36;
-        for (int lane = 1; lane < columns.size(); ++lane) {
+        for (const int lane : collections) {
             c.indexRow(y, columns[lane].toString(), lane == 1 ? "PERSONAL TRACKS" : "COLLECTION ARCHIVE",
                        "music:collection:" + QString::number(lane), lane == 1 ? "heart" : "folder");
             y += 68;
@@ -1203,17 +1385,22 @@ double ResponsiveHudLayout::library(ResponsiveHudCanvas &c, const QJsonObject &s
             const int row = entry["index"].toInt(index);
             auto value = entry["value"].toObject();
             c.row(y + row * 68., value["title"].toString(), value["artist"].toString(),
-                  MusicData::time(value), entry["action"].toString(), MusicData::pad(row + 1));
+                  MusicData::time(value), entry["action"].toString(), MusicData::pad(row + 1), false,
+                  {}, {}, value["image"].toString(), value["kind"] == "song");
         }
         y += resultCount * 68.;
         return y + m_scroll + 20;
     }
-    const bool gallery =
-        !search && !entries.isEmpty() && entries[0].toObject()["value"].toObject()["kind"] != "song";
+    const bool gallery = s["resultGallery"].toBool();
     if (gallery) {
-        for (int index = 2; index < columns.size(); ++index) {
-            c.chip({20 + (index - 2) * 120., y, 113, 36}, columns[index].toString(),
-                   "music:collection:" + QString::number(index), s["musicCollection"].toInt() == index);
+        double x = 20;
+        for (const int lane : collections) {
+            if (lane == 1) {
+                continue;
+            }
+            c.chip({x, y, 113, 36}, columns[lane].toString(),
+                   "music:collection:" + QString::number(lane), s["musicCollection"].toInt() == lane);
+            x += 120;
         }
         y += 53;
         for (int index = 0; index < entries.size(); ++index) {
@@ -1233,11 +1420,8 @@ double ResponsiveHudLayout::library(ResponsiveHudCanvas &c, const QJsonObject &s
         }
         return y + m_scroll + ((resultCount + 1) / 2) * 224 + 20;
     }
-    c.fill({20, y, 353, 47}, c.surface);
-    c.border({20, y, 353, 47}, c.line);
-    c.icon("search", 32, y + 15, 17);
+    c.terminalSearchField({20, y, 353, 47});
     c.field("input", {58, y, 277, 47});
-    c.icon("right", 345, y + 15, 17);
     c.hit({329, y, 44, 47}, "mobile:search-submit", "检索");
     y += 54;
     const bool scopedPlaylistSearch = search && s["playlistSearchScoped"].toBool();
@@ -1257,32 +1441,29 @@ double ResponsiveHudLayout::library(ResponsiveHudCanvas &c, const QJsonObject &s
         c.rightText(scopeState, 360, y + 12, 8, "regular", c.muted);
         y += 53;
     }
-    const QStringList labels = search ? QStringList{"歌曲", "歌手", "专辑", "歌单"}
-                                      : QStringList{columns[1].toString(), columns[2].toString(),
-                                                    columns[3].toString(), columns[4].toString()};
-    const QVector<int> order = search ? QVector<int>{0, 3, 1, 2} : QVector<int>{1, 2, 3, 4};
+    const QStringList searchLabels{"歌曲", "歌手", "专辑", "歌单"};
+    const QStringList searchKinds{"song", "artist", "album", "playlist"};
+    const QVector<int> order = search ? QVector<int>{0, 3, 1, 2} : collections;
     int selectedType = 0;
     if (!scopedPlaylistSearch) {
-        for (int i = 0; i < 4; ++i) {
-            if (search && s["searchKind"] == QStringList{"song", "artist", "album", "playlist"}[i]) {
-                selectedType = i;
-            } else if (!search && s["musicCollection"].toInt() == order[i]) {
+        for (int i = 0; i < order.size(); ++i) {
+            const int lane = order.at(i);
+            const bool selected = search ? s["searchKind"] == searchKinds.at(i)
+                                         : s["musicCollection"].toInt() == lane;
+            if (selected) {
                 selectedType = i;
             }
-            indexTab(c, {20 + i * 90., y, 83, 44}, labels[i],
-                     search ? "music:kind:" + QString::number(order[i])
-                            : "music:collection:" + QString::number(order[i]),
-                     search ? s["searchKind"] == QStringList{"song", "artist", "album", "playlist"}[i]
-                            : s["musicCollection"].toInt() == order[i]);
+            indexTab(c, {20 + i * 90., y, 83, 44}, search ? searchLabels.at(i) : columns[lane].toString(),
+                     (search ? "music:kind:" : "music:collection:") + QString::number(lane), selected);
         }
         c.fill({tabIndicator(search ? "search" : "collections", 20 + selectedType * 90.), y + 39, 76, 2},
                c.amber);
         y += 53;
     }
+    const bool searching =
+        search && s[scopedPlaylistSearch ? "playlistSearchLoading" : "searchLoading"].toBool();
     terminalSection(c, y, "01", search ? "检索结果" : "音乐档案",
-                    (scopedPlaylistSearch && s["playlistSearchLoading"].toBool()
-                         ? QStringLiteral("SEARCHING / ")
-                         : QStringLiteral("INDEX / ")) +
+                    (searching ? QStringLiteral("SEARCHING / ") : QStringLiteral("INDEX / ")) +
                         QString::number(resultCount));
     y += 29;
     for (int i = 0; i < entries.size(); ++i) {
@@ -1290,7 +1471,8 @@ double ResponsiveHudLayout::library(ResponsiveHudCanvas &c, const QJsonObject &s
         auto value = entry["value"].toObject();
         const int row = entry["index"].toInt(i);
         c.row(y + row * 68., value["title"].toString(), value["artist"].toString(), MusicData::time(value),
-              entry["action"].toString(), MusicData::pad(row + 1));
+              entry["action"].toString(), MusicData::pad(row + 1), false, {}, {},
+              value["image"].toString(), !search && value["kind"] == "song");
     }
     y += resultCount * 68.;
     if (resultCount == 0) {
@@ -1309,14 +1491,14 @@ double ResponsiveHudLayout::library(ResponsiveHudCanvas &c, const QJsonObject &s
             }
             emptyDetail = s["playlistSearchStatus"].toString(
                 emptyQuery ? QStringLiteral("输入歌曲、歌手或专辑名称") : QStringLiteral("没有匹配的歌曲"));
+        } else if (search && searching) {
+            emptyTitle = QStringLiteral("正在检索音乐");
+        } else if (emptyQuery) {
+            emptyTitle = QStringLiteral("检索音乐档案");
+            emptyDetail = QStringLiteral("输入歌曲、歌手、专辑或歌单名称");
         } else {
-            if (emptyQuery) {
-                emptyTitle = QStringLiteral("检索音乐档案");
-                emptyDetail = QStringLiteral("输入歌曲、歌手、专辑或歌单名称");
-            } else {
-                emptyTitle = QStringLiteral("暂无匹配档案");
-                emptyDetail = s["status"].toString();
-            }
+            emptyTitle = QStringLiteral("暂无匹配档案");
+            emptyDetail = s[search ? "searchStatus" : "status"].toString();
         }
         c.text(emptyTitle, 60, y + 30, 16, 310, "demibold");
         y = c.paragraph(emptyDetail, 60, y + 60, 11, 308, c.muted) + 24;

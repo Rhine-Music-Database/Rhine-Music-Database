@@ -16,7 +16,12 @@ const String pluginBridgeChannelName = 'rhine.music/plugin_bridge';
 
 /// 一次插件请求的结果。
 class PluginBridgeReply {
-  const PluginBridgeReply({this.value, this.error = '', this.cookies = const <String>[]});
+  const PluginBridgeReply({
+    this.value,
+    this.error = '',
+    this.cookies = const <String>[],
+    this.secrets = const <String, Object?>{},
+  });
 
   /// `body.value`（已转成普通 Dart 结构）。
   final Object? value;
@@ -26,6 +31,9 @@ class PluginBridgeReply {
 
   /// 上游下发的 cookie（登录态需要它，但持久化由插件自己管）。
   final List<String> cookies;
+
+  /// Private worker state returned by the plugin, kept separate from UI values.
+  final Map<String, Object?> secrets;
 
   /// 是否成功。
   bool get ok => error.isEmpty;
@@ -106,12 +114,27 @@ class PluginBridgeClient {
     }
   }
 
+  /// 插件安装/卸载/启停后重开会话：Node worker 的插件 registry 在进程内只构建
+  /// 一次，不重开的话后续 `/native` 请求看不到磁盘上的变化。桌面端没有这条通道，
+  /// 静默跳过（Qt 宿主自己管理插件生命周期）。
+  Future<void> restart() async {
+    try {
+      await _channel.invokeMethod<void>('restart');
+    } on PlatformException {
+      // 桌面构建没有插件桥：插件由 Qt 宿主加载，无需重开。
+    } on MissingPluginException {
+      // 同上。
+    }
+  }
+
   /// 发一条 `/native/<provider>/<operation>` 请求。
   Future<PluginBridgeReply> request(
     String provider,
     String operation, [
     Object? args = const <Object?>[],
-    Map<String, String> cookies = const <String, String>{},
+    Map<String, Object?> cookies = const <String, Object?>{},
+    Map<String, String> environment = const <String, String>{},
+    List<String> responseSecretKeys = const <String>[],
   ]) async {
     try {
       final Object? raw = await _channel.invokeMethod<Object?>('request', <String, Object?>{
@@ -119,6 +142,8 @@ class PluginBridgeClient {
         'operation': operation,
         'args': args,
         'cookies': cookies,
+        'environment': environment,
+        'responseSecretKeys': responseSecretKeys,
       });
       if (raw is! Map) {
         return const PluginBridgeReply(error: '插件通道返回了意外的结果');
@@ -126,14 +151,24 @@ class PluginBridgeClient {
       final List<String> replyCookies = <String>[
         if (raw['cookies'] is List) ...<String>[for (final Object? item in raw['cookies'] as List) '$item'],
       ];
+      final Map<String, Object?> replySecrets = raw['secrets'] is Map
+          ? (raw['secrets'] as Map).map(
+              (Object? key, Object? value) => MapEntry<String, Object?>('$key', value),
+            )
+          : const <String, Object?>{};
       if (raw['ok'] != true) {
         final String message = '${raw['error'] ?? ''}';
         return PluginBridgeReply(
           error: message.isEmpty ? '插件请求失败' : message,
           cookies: replyCookies,
+          secrets: replySecrets,
         );
       }
-      return PluginBridgeReply(value: raw['value'], cookies: replyCookies);
+      return PluginBridgeReply(
+        value: raw['value'],
+        cookies: replyCookies,
+        secrets: replySecrets,
+      );
     } on PlatformException catch (error) {
       return PluginBridgeReply(error: error.message ?? '插件通道调用失败');
     } on MissingPluginException {

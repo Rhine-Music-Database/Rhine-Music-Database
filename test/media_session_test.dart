@@ -244,12 +244,12 @@ void main() {
       await subscription.cancel();
     });
 
-    test('Kotlin channel names and MainActivity registration stay in sync', () {
+    test('Kotlin channel names and shared host registration stay in sync', () {
       final String kotlin = File(
         'android/app/src/main/kotlin/rhine/music/database/porting/MediaSessionChannel.kt',
       ).readAsStringSync();
-      final String activity = File(
-        'android/app/src/main/kotlin/rhine/music/database/MainActivity.kt',
+      final String modeHost = File(
+        'android/app/src/main/kotlin/rhine/music/database/ModeFlutterActivity.kt',
       ).readAsStringSync();
 
       expect(
@@ -268,12 +268,13 @@ void main() {
       expect(kotlin, contains('MediaSessionHost.install(appContext)'));
       expect(kotlin, contains('"no_activity"'));
 
-      final int superIndex =
-          activity.indexOf('super.configureFlutterEngine(flutterEngine)');
-      final int installIndex =
-          activity.indexOf('MediaSessionChannel.install(');
+      final int superIndex = modeHost.indexOf(
+        'super.configureFlutterEngine(flutterEngine)',
+      );
+      final int installIndex = modeHost.indexOf('MediaSessionChannel.install(');
       expect(superIndex, greaterThanOrEqualTo(0));
       expect(installIndex, greaterThan(superIndex));
+      expect(modeHost, contains('MediaSessionChannel.uninstall(this)'));
     });
   });
 }

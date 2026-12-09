@@ -26,6 +26,8 @@ struct Model {
     QString quality;
     QString badgeKey;
     double badgeWidth = 0;
+    double qualityTextWidth = 0;
+    bool cached = false;
     QString tab;
     int trackCount = 0;
     bool comments = false;
@@ -38,6 +40,7 @@ struct Canvas {
     std::function<void(double, double, double, double, QJsonArray)> fill;
     std::function<void(QString, double, double, double, QString, QJsonArray)> text;
     std::function<void(QString, double, double, double, double, QString)> limited;
+    std::function<QString(QString, double, double, QString)> fit;
     std::function<void(double, double, double, double, QString, QString)> hit;
     std::function<void(QString, double, double, double, double)> image;
 };

@@ -307,7 +307,60 @@ void NativeHud::boot(double width) {
         fill(width - 84, 955, 25, 6);
         restore();
     }
-    button("ENTER SYSTEM ↗", width - 261, 994, 202, 40, "skip", 14);
+}
+
+void NativeHud::setStartupProgress(double progress, QString status) {
+    m_startupProgress = std::clamp(progress, 0., 1.);
+    m_startupStatus = std::move(status);
+}
+
+void NativeHud::drawStartupControls(double stageWidth) {
+    const bool compact = m_responsive.compact();
+    const double unit = compact ? stageWidth / 393. : 1.;
+    const double buttonHeight = compact ? 48. * unit : 40.;
+    const double buttonTop = compact ? 1080. - ResponsiveHudLayout::BottomGestureInset * unit - buttonHeight
+                                     : 994.;
+    const auto entryButton = [&](const QString &label, double desktopWidth, double desktopSize) {
+        if (!compact) {
+            button(label, stageWidth - 261., buttonTop, desktopWidth, buttonHeight, "skip", desktopSize);
+            return;
+        }
+
+        const double width = 202. * unit;
+        hit((stageWidth - width) / 2., buttonTop, width, buttonHeight, "skip", label);
+        const double size = 13. * unit;
+        const auto bounds = m_glyphs->bounds(label, size, "regular");
+        const double x = (stageWidth - bounds["width"].toDouble()) / 2. - bounds["x"].toDouble();
+        const double y = buttonTop + (buttonHeight - bounds["height"].toDouble()) / 2. -
+                         bounds["y"].toDouble();
+        auto color = ink();
+        color[3] = 0.76;
+        text(label, x, y, size, "regular", 0., color);
+    };
+    if (m_startupStatus.isEmpty()) {
+        if (!frame["boot"].toObject().isEmpty()) {
+            entryButton(QStringLiteral("ENTER SYSTEM ↗"), 202., 14.);
+        }
+        return;
+    }
+
+    const double barWidth = compact ? std::min(360., stageWidth * .82) : 300.;
+    const double left = compact ? (stageWidth - barWidth) / 2. : stageWidth - barWidth - 285.;
+    const double top = compact ? buttonTop - 60. : 990.;
+    const double fontSize = compact ? 22. : 16.;
+    const auto barColor = ink();
+    const auto percent = QString::number(int(m_startupProgress * 100.)) + '%';
+    auto trackColor = barColor;
+    trackColor[3] = 0.22;
+    limited(m_startupStatus, left, top, fontSize, barWidth - 65.);
+    text(percent, left + barWidth - m_glyphs->width(percent, fontSize), top, fontSize);
+    fill(left, top + fontSize + 10., barWidth, 4., trackColor);
+    if (m_startupProgress > 0.) {
+        fill(left, top + fontSize + 10., barWidth * m_startupProgress, 4., barColor);
+    }
+    if (m_startupProgress >= 1.) {
+        entryButton(QStringLiteral("进入资料库 ↗"), 162., fontSize);
+    }
 }
 
 void NativeHud::scan(const QJsonObject &boot) {

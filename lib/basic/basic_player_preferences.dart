@@ -16,7 +16,8 @@ library;
 import 'dart:async';
 
 import '../domain/player/music_player.dart' show PreferencePort;
-import 'basic_settings_store.dart' show BasicSettingsPort, basicSettingsPreferencePrefix;
+import '../data/settings/basic_settings_port.dart'
+    show BasicSettingsPort, basicSettingsPreferencePrefix;
 
 /// 播放器窄偏好的同步实现（内存镜像 + 端口异步落盘）。
 class BasicPlayerPreferences implements PreferencePort {
@@ -39,7 +40,8 @@ class BasicPlayerPreferences implements PreferencePort {
       if (!key.startsWith(basicSettingsPreferencePrefix)) {
         continue;
       }
-      _values[key.substring(basicSettingsPreferencePrefix.length)] = entry.value;
+      _values[key.substring(basicSettingsPreferencePrefix.length)] =
+          entry.value;
     }
   }
 

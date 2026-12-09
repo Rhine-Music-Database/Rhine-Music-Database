@@ -64,6 +64,10 @@ const QVector<NativeCards::Part> &NativeCards::decodeParts(quint64 revision, con
         item.hasMap = part["hasMap"].toBool();
         item.interpolateAttenuation = part["interpolateAttenuation"].toBool();
         item.localIdentity = localMatrix(item.localValues).isIdentity();
+        if (item.name.toString().startsWith("Glass_")) {
+            const auto name = item.name.toString();
+            item.visibility = name == "Glass_Rack" || name == "Glass_RackGlass" ? Part::Shelved : Part::Selected;
+        }
         item.frosted = part["name"].toString() == "Frosted_Polymer";
         decoded.append(item);
     }
@@ -126,6 +130,15 @@ QJsonObject NativeCards::makeDraw(const Part &part, const QJsonObject &card, con
     draw["castShadow"] = part.castShadow;
     draw["musicKey"] = card["musicKey"];
     draw["musicSelected"] = card["selected"];
+    if (card.contains("glassFade")) {
+        draw["glassFade"] = card["glassFade"];
+    }
+    if (card.contains("rhineDetailFade")) {
+        draw["rhineDetailFade"] = card["rhineDetailFade"];
+        if (part.frosted) {
+            draw["rhineShellOpacity"] = card["rhineShellOpacity"];
+        }
+    }
     draw["shadowOnly"] = shadowOnly;
     draw["instanced"] = false;
     draw["floor"] = false;
@@ -195,7 +208,9 @@ QString NativeCards::expandMetal(QJsonObject &frame, const QByteArray &bytes, Sc
         for (qsizetype partOffset = 0; partOffset < partList.size(); ++partOffset) {
             const auto &part = partList[partOffset];
             const bool shadowOnly = card["shadowOnly"].toBool();
-            if (shadowOnly && !part.castShadow.toBool()) {
+            if ((part.visibility != Part::Always &&
+                 !part.visible(card["selected"].toBool() || card["glassFade"].toDouble() > 0.001)) ||
+                (shadowOnly && !part.castShadow.toBool())) {
                 continue;
             }
             const auto id = -(actorId * 256 + part.partIndex + 1);
@@ -270,7 +285,9 @@ QString NativeCards::expand(QJsonObject &frame, const QByteArray &bytes, SceneDr
         const QVector<quint32> ids{quint32(card["id"].toInt())};
         for (const auto &part : partList) {
             const bool shadowOnly = card["shadowOnly"].toBool();
-            if (shadowOnly && !part.castShadow.toBool()) {
+            if ((part.visibility != Part::Always &&
+                 !part.visible(card["selected"].toBool() || card["glassFade"].toDouble() > 0.001)) ||
+                (shadowOnly && !part.castShadow.toBool())) {
                 continue;
             }
             auto draw = makeDraw(part, card, state, frame["globalSubdued"]);

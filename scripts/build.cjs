@@ -97,10 +97,13 @@ function prepareResources() {
         'plugin-control-cli.cjs',
         'plugin-package.cjs',
         'ios-runtime.cjs',
+        'android-web-apis.cjs',
         'ios-web-apis.cjs',
         'ios-system-trust.cjs',
-        'android-web-apis.cjs',
         'lyrics-format.cjs',
+        'lyrics-furigana.cjs',
+        'lyrics-cantonese.cjs',
+        'cantonese-dictionary.cjs',
         'lyrics-text.cjs',
         'lyrics-source.json',
         'LyricsKit-LICENSE',
@@ -110,6 +113,10 @@ function prepareResources() {
         fs.copyFileSync(path.join('MusicBridge', file), path.join(bridge, file));
     }
     fs.cpSync('MusicBridge/client', path.join(bridge, 'client'), {
+        recursive: true,
+    });
+    // The Cantonese dictionary is shared by desktop and embedded mobile runtimes.
+    fs.cpSync('MusicBridge/cantonese-data', path.join(bridge, 'cantonese-data'), {
         recursive: true,
     });
     fs.cpSync('MusicBridge/core', path.join(bridge, 'core'), {

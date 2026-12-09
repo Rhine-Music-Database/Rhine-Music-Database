@@ -61,11 +61,16 @@ class Painter {
             ink = {0.93, 0.94, 0.88, 1};
             muted = {0.65, 0.69, 0.62, 1};
             soft = {0.16, 0.20, 0.16, 1};
+            if (model.glass) {
+                amber = {110. / 255., 180. / 255., 255. / 255., 1.};
+            }
         }
     }
 
     void paint() {
-        canvas.fill(model.bounds.x(), y, model.bounds.width(), model.bounds.height(), paper);
+        if (model.drawBackground) {
+            canvas.fill(model.bounds.x(), y, model.bounds.width(), model.bounds.height(), paper);
+        }
         canvas.fill(model.bounds.x(), y, model.bounds.width(), 3, ink);
         header();
         tabs();
@@ -96,7 +101,7 @@ class Painter {
     QJsonArray ink{0.133, 0.165, 0.145, 1};
     QJsonArray muted{0.39, 0.43, 0.38, 1};
     QJsonArray soft{0.89, 0.90, 0.85, 1};
-    const QJsonArray amber{0.835, 0.639, 0.282, 1};
+    QJsonArray amber{0.835, 0.639, 0.282, 1};
     const QJsonArray night{0.133, 0.165, 0.145, 1};
     const QJsonArray white{0.95, 0.95, 0.9, 1};
 
@@ -258,13 +263,23 @@ class Painter {
         const auto artSize = std::min(184.0, rectangle.width() * 0.4);
         const auto copyWidth = rectangle.width() - artSize - 80;
         const bool playable = canPlayAll(entry);
-        canvas.fill(rectangle.x(), rectangle.y(), rectangle.width(), rectangle.height(), soft);
-        label("01", rectangle.right() - 120, 361, 94, 120, "light",
-              model.dark ? QJsonArray{0.24, 0.29, 0.23, 1} : QJsonArray{0.788, 0.812, 0.737, 1});
-        label("FEATURED ARCHIVE / 精选推荐", x + 24, 250, 10, copyWidth, "regular", muted);
+        auto fill = soft;
+        auto meta = muted;
+        auto number = model.dark ? QJsonArray{0.24, 0.29, 0.23, 1} : QJsonArray{0.788, 0.812, 0.737, 1};
+        if (!model.inset.isEmpty()) {
+            fill = model.inset;
+            fill[3] = .64;
+            meta = ink;
+            meta[3] = .82;
+            number = ink;
+            number[3] = .14;
+        }
+        canvas.fill(rectangle.x(), rectangle.y(), rectangle.width(), rectangle.height(), fill);
+        label("01", rectangle.right() - 120, 361, 94, 120, "light", number);
+        label("FEATURED ARCHIVE / 精选推荐", x + 24, 250, 10, copyWidth, "regular", meta);
         title(entry, x + 24, 288 - 10 * (model.textScale - 1), 27, copyWidth);
         label(entry.artist.isEmpty() ? kind(entry) : entry.artist, x + 24, 382, 12, copyWidth, "regular",
-              muted);
+              meta);
         label(entry.kind == "song" ? "▶ 播放歌曲" : "打开音乐档案 ↗", x + (playable ? 174 : 24),
               playable ? 427.5 : 425, playable ? 13 : 12, copyWidth - (playable ? 150 : 0));
         framedArtwork(entry, rectangle.right() - artSize - 28, 257, artSize);
@@ -278,14 +293,27 @@ class Painter {
         const auto rectangle = entryBounds(model.bounds, 1);
         const auto sideX = rectangle.x();
         const auto sideWidth = rectangle.width();
-        canvas.fill(sideX, rectangle.y(), sideWidth, rectangle.height(), night);
+        auto fill = model.inset.isEmpty() ? night : model.inset;
+        if (!model.inset.isEmpty()) {
+            fill[3] = .80;
+        }
+        canvas.fill(sideX, rectangle.y(), sideWidth, rectangle.height(), fill);
         label("NEXT DISCOVERY / 继续探索", sideX + 20, 250, 10, sideWidth - 40, "regular", white);
         const auto center = sideX + sideWidth - 70;
-        const QJsonArray ring{0.40, 0.46, 0.37, 1};
-        canvas.circle(center, y + 310, 37, ring);
-        canvas.circle(center, y + 310, 36, night);
-        canvas.circle(center, y + 310, 28, ring);
-        canvas.circle(center, y + 310, 27, night);
+        if (model.inset.isEmpty()) {
+            const QJsonArray ring{0.40, 0.46, 0.37, 1};
+            canvas.circle(center, y + 310, 37, ring);
+            canvas.circle(center, y + 310, 36, night);
+            canvas.circle(center, y + 310, 28, ring);
+            canvas.circle(center, y + 310, 27, night);
+        } else {
+            auto ring = white;
+            ring[3] = .28;
+            for (const double radius : {36.5, 27.5}) {
+                canvas.command({"ellipse-stroke", ring, center - radius, y + 310 - radius,
+                                radius * 2, radius * 2, 1});
+            }
+        }
         canvas.circle(center + 25, y + 283, 3, amber);
         if (entry) {
             const bool playable = canPlayAll(*entry);

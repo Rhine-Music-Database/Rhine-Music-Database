@@ -37,6 +37,7 @@ class _RecordingWorker implements BasicArtCacheWorker {
     String url, {
     required String? baseDirectory,
     required BasicArtRequestPriority priority,
+    bool original = false,
   }) {
     localPathCalls += 1;
     priorities.add(priority);
@@ -108,6 +109,7 @@ class _ImmediateWorker implements BasicArtCacheWorker {
     String url, {
     required String? baseDirectory,
     required BasicArtRequestPriority priority,
+    bool original = false,
   }) async {
     localPathCalls += 1;
     return null;
@@ -139,6 +141,7 @@ class _FlakyWorker implements BasicArtCacheWorker {
     String url, {
     required String? baseDirectory,
     required BasicArtRequestPriority priority,
+    bool original = false,
   }) async {
     localPathCalls += 1;
     priorities.add(priority);

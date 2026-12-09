@@ -9,7 +9,8 @@ const path = require('node:path');
 const readline = require('node:readline');
 const { PluginRegistry } = require('./core/registry.cjs');
 const { createHost } = require('./core/host.cjs');
-const { assertValid } = require('./plugins/sdk/models.cjs');
+const { createSystemProxyResolver } = require('./core/system-proxy.cjs');
+const { assertValid, normalizeLyricsRomanization } = require('./plugins/sdk/models.cjs');
 const { createHostContext } = require('./plugins/sdk/compatibility.cjs');
 const {
     errorBody,
@@ -27,6 +28,10 @@ function buildRegistry({ clientVersion, platform, userRoot, disabled }) {
 }
 
 let pluginRegistry;
+const systemProxy =
+    process.platform === 'win32' && process.env.RHINE_WINDOWS_SYSTEM_PROXY === '1'
+        ? createSystemProxyResolver(send)
+        : undefined;
 let hostConfiguration = {
     clientVersion: process.env.RHINE_CLIENT_VERSION,
     platform: process.env.RHINE_PLATFORM,
@@ -77,13 +82,22 @@ function pluginDispatchFailure(provider, error, host) {
     return response;
 }
 
-async function dispatchPluginNative(message, provider, operation, args) {
-    const events = playbackDiagnosticContext.getStore();
-    const host = createHost(
+function validatePluginResult(operation, value) {
+    return assertValid(operation, operation === 'lyrics' ? normalizeLyricsRomanization(value) : value);
+}
+
+function createPluginHost(message, events) {
+    return createHost(
         message,
         dispatchRequest,
         events ? (fields) => recordPluginDiagnostic(events, fields) : undefined,
+        systemProxy?.resolve,
     );
+}
+
+async function dispatchPluginNative(message, provider, operation, args) {
+    const events = playbackDiagnosticContext.getStore();
+    const host = createPluginHost(message, events);
     try {
         if (!pluginRegistry.has(provider)) {
             return {
@@ -100,10 +114,7 @@ async function dispatchPluginNative(message, provider, operation, args) {
             };
         }
         const plugin = await pluginRegistry.load(provider, host);
-        const value = await plugin.dispatchNative(operation, args);
-        if (operation !== 'request') {
-            assertValid(operation, value);
-        }
+        const value = validatePluginResult(operation, await plugin.dispatchNative(operation, args));
         if (events && ['playback', 'preview'].includes(operation)) {
             recordPluginDiagnostic(events, {
                 operation: 4,
@@ -131,12 +142,7 @@ async function dispatchPluginNative(message, provider, operation, args) {
 }
 
 async function dispatchPluginRoute(message, provider, route, params) {
-    const events = playbackDiagnosticContext.getStore();
-    const host = createHost(
-        message,
-        dispatchRequest,
-        events ? (fields) => recordPluginDiagnostic(events, fields) : undefined,
-    );
+    const host = createPluginHost(message, playbackDiagnosticContext.getStore());
     try {
         const plugin = await pluginRegistry.load(provider, host);
         if (!plugin) {
@@ -167,7 +173,7 @@ async function dispatchRequest(message) {
             }
             return dispatchPluginRoute(message, provider, route, message.params?.params || {});
         }
-        const host = createHost(message, dispatchRequest);
+        const host = createPluginHost(message);
         try {
             const plugin = await pluginRegistry.load(provider, host);
             if (!plugin) {
@@ -185,10 +191,7 @@ async function dispatchRequest(message) {
                 };
             }
             const args = Array.isArray(message.params?.args) ? message.params.args : [];
-            const value = await plugin.dispatchNative(operation, args);
-            if (operation !== 'request') {
-                assertValid(operation, value);
-            }
+            const value = validatePluginResult(operation, await plugin.dispatchNative(operation, args));
             return {
                 body: { code: 200, value: value ?? null },
                 cookies: host.receivedCookies(),
@@ -201,6 +204,15 @@ async function dispatchRequest(message) {
                 ...host.secretState(),
             };
         }
+    }
+    if (process.env.RHINE_DESKTOP_FURIGANA !== '0' && message.route === '/local/furigana') {
+        const { lyricsFurigana } = require('./lyrics-furigana.cjs');
+        return { body: await lyricsFurigana(message.params?.lines), cookies: [] };
+    }
+    if (process.env.RHINE_DESKTOP_FURIGANA !== '0' && message.route === '/local/cantonese') {
+        const { lyricsCantonese } = require('./lyrics-cantonese.cjs');
+        const { lines, spelling, sourceScheme } = message.params ?? {};
+        return { body: await lyricsCantonese(lines, spelling, sourceScheme), cookies: [] };
     }
     if (message.route === '/local/lyrics') {
         let content = message.params?.content;
@@ -336,6 +348,10 @@ readline
         let message;
         try {
             message = JSON.parse(line);
+            if (message.control === 'systemProxy.resolved') {
+                systemProxy?.receive(message);
+                return;
+            }
             // 移动端 Worker 不保证继承 env。仅接受来自父进程的首帧配置，不通过插件音乐路由分派。
             if (message.control === 'plugins.configure' && !pluginRegistry) {
                 hostConfiguration = message;

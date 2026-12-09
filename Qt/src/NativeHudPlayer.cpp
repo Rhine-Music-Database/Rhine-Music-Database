@@ -1,5 +1,6 @@
 #include "NativeHud.h"
 #include "DiscoverArtwork.h"
+#include "GlassPlayerBar.h"
 #include "MusicData.h"
 #include "PlayerBar.h"
 #include "PlaybackQueueCard.h"
@@ -19,8 +20,15 @@ void NativeHud::playerBar(double x, double y, double width) {
     state.durationMs = player.state["duration"].toDouble();
     state.volume = player.state["volume"].toDouble();
     state.playing = player.state["playing"].toBool();
+    state.loading = player.loading;
+    const bool glass = frame["glassCase"].toBool() && (!m_responsive.compact() || dark);
+    if (glass) {
+        state.glassPlayPose = m_glassPlayMotion.update(state.playing, lastTime, reduced || state.loading);
+    } else {
+        m_glassPlayMotion = {};
+    }
     // 播放状态翻转时从当前形态（可能正处在上一次过渡中途）开始新的变形；减少动态效果时直接跳到终点。
-    if (!m_playMorphReady || reduced) {
+    if (!m_playMorphReady || reduced || frame["glassCase"].toBool()) {
         m_playMorphReady = true;
         m_playMorphTarget = state.playing;
         m_playMorphFrom = state.playing ? 1 : 0;
@@ -32,7 +40,6 @@ void NativeHud::playerBar(double x, double y, double width) {
     }
     state.playMorph = playMorph(lastTime);
     state.boxedPlayButton = m_boxedPlayButton;
-    state.loading = player.loading;
     state.failed = player.failed;
     state.hasTrack = !player.current.isEmpty();
     const auto liked = m_music->songLiked(player.current);
@@ -44,13 +51,45 @@ void NativeHud::playerBar(double x, double y, double width) {
     state.seekable = player.state["seekable"].toBool();
     state.applicationVolume = PlatformFeatures::ApplicationVolume;
     state.musicVideo = PlatformFeatures::MusicVideo;
+    state.sleepTimerActive = m_sleepTimer.active();
+    state.sleepTimerWaitingTrack = m_sleepTimer.waitingForTrackEnd();
+    state.sleepTimerAnimTime = reduced ? -1. : lastTime;
+    state.sleepTimerLabel = m_sleepTimer.badgeText();
     if (m_responsive.compact()) {
         m_responsive.setPlayer(state);
         return;
     }
-    const auto drawing = PlayerBar::render(state, {x, y, width, PlayerBar::RowHeight}, dark, *m_glyphs);
-    for (const auto &command : drawing.commands) {
-        commands.append(command);
+    if (m_playerAlbumTitle != state.album) {
+        m_playerAlbumTitle = state.album;
+        m_playerAlbumChanged = lastTime;
+    }
+    if (m_music->desktopArchiveEnabled() && !reduced && modal.isEmpty()) {
+        state.albumScrollTime = std::max(0., lastTime - m_playerAlbumChanged);
+    }
+    QRectF bounds(x, y, width, PlayerBar::RowHeight);
+    m_glassPlayerActive = frame["glassCase"].toBool();
+    if (m_glassPlayerActive) {
+        constexpr double inset = GlassPlayerBar::EdgeInset;
+        bounds.setTop(bounds.bottom() - GlassPlayerBar::RowHeight);
+        bounds.translate(0, -inset);
+        bounds.adjust(inset, 0, -inset, 0);
+    }
+    m_glassSeekMotion.sample(lastTime);
+    const bool appleGlass = m_glassPlayerActive && m_glassBackend == GlassBackend::Apple;
+    const bool frosted = m_glassPlayerActive && m_glassBackend == GlassBackend::Frosted;
+    const auto drawing = m_glassPlayerActive
+                             ? GlassPlayerBar::render(state, bounds, dark, *m_glyphs,
+                                                      appleGlass ? &glassPlayerSurface : nullptr,
+                                                      m_glassSeekMotion.opacity, frosted)
+                             : PlayerBar::render(state, bounds, dark, *m_glyphs);
+    m_playerAlbumMarqueeActive = drawing.albumScrolling;
+    if (frosted) {
+        paintFrostedPanel(bounds, GlassPlayerBar::CornerRadius, GlassPlayerBar::FrostedOpacity);
+    }
+    if (!appleGlass) {
+        for (const auto &command : drawing.commands) {
+            commands.append(command);
+        }
     }
     for (const auto &target : drawing.hits) {
         hits.append(target);
@@ -58,6 +97,18 @@ void NativeHud::playerBar(double x, double y, double width) {
     playerBounds = drawing.inputBounds;
     playerSeekRect = drawing.seek;
     playerVolumeRect = drawing.volume;
+}
+
+bool NativeHud::setGlassSeekExpanded(bool expanded) {
+    const bool hasSeek = playerSeekRect.has_value() ||
+                         (m_responsive.compact() && !state().value("seek").isNull());
+    expanded = expanded && m_glassPlayerActive && hasSeek;
+    if (m_glassSeekExpanded == expanded) {
+        return false;
+    }
+    m_glassSeekExpanded = expanded;
+    m_glassSeekMotion.set(expanded, lastTime, reduced, .13, .16);
+    return true;
 }
 
 /** 播放键形态 0..1，smoothstep 缓动；静止时直接返回目标端点。 */
@@ -91,6 +142,7 @@ void NativeHud::playerPanel(double x, double y, double width) {
     model.offset = queueOffset;
     model.playing = player.state["playing"].toBool();
     model.dark = dark;
+    model.glass = frame["glassCase"].toBool();
     model.image = [this](QString url) { return m_queueArtwork ? m_queueArtwork->image(url) : QString(); };
     PlaybackQueueCard::Canvas canvas;
     canvas.fill = [this](double left, double top, double w, double h, QJsonArray color) {

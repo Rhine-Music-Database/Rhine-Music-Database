@@ -11,7 +11,6 @@ account.dpapi
 *.dSYM/
 node-*
 */__pycache__/
-/.gradle/
 
 # 本地 Filament 研究克隆，不参与构建
 /third_party/filament-src/
@@ -85,3 +84,6 @@ Thumbs.db
 sentry-wizard
 .sentry-dsn
 sentry.properties
+
+# Widget Preview related
+.widget_preview/

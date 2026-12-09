@@ -84,6 +84,196 @@
 
 - 240Hz 3D 与列表卡顿本体是 GPU fence stall；Impeller→Skia 只是止血。
 - 横屏插件管理页沿用竖屏 widget 页（Qt 桌面端是 `pluginsPage` 画布版），未做桌面专用版式。
+  **（2026-12-06 复核：此条已不成立。）** `lib/basic/basic_plugins_portrait.dart:952` 的
+  `BasicLandscapePluginsPage` 是按 Qt `NativeHudModal.cpp:424-625` 的 modal 几何实现的双栏版式
+  （面板内缩 53、两栏各自滚动），`basic_app.dart:2872` 也按横屏分发到它。
+
+## 12. action 面审计（2026-12-06）
+
+用 HUD 契约里的 action 字符串做比对（Qt 侧 `\.hit(...)` 字面量 vs Flutter 侧派发分支），
+Qt 命中 40 条，Flutter 缺 13 条。按价值分类与处理状态：
+
+| action | 移动端相关 | 状态 |
+|---|---|---|
+| `discover:section-retry:<source>` | 是 | 已补：失败态给「重试 ↗」，`portrait_discover_page.dart`，用例 `test/basic/discover_wiring_test.dart` |
+| `mobile:play-archive` | 是 | 已补：与 `music:play-loaded` 同一热区，用例 `test/basic/interaction_134_native_test.dart` |
+| `audio-cache:back/clear/delete:/limit:/select-all/toggle:` | 是 | 未做：Qt 侧是 `NativeHudAudioCache`(257) + `AudioCacheSession`(1225) + `AudioCacheStore`(883) + `AudioCacheCard`(271)，且 Flutter 没有音频缓存后端，属于需要新后端的功能块 |
+| `settings:search` / `settings:search-submit` | 是 | 已补（竖屏）：`lib/basic/basic_settings_search.dart` 把面板模型投影成扁平命中，`BasicPortraitSettingsPage` 顶部加检索框、命中非空时替换分类排版；`settings:search` 开页进检索态、`settings:clear-search` 清空、`settings:search-submit` 按第一条命中的行动作（= Qt `settings:found:0`）。用例 `test/basic/settings_search_test.dart`。横屏 `BasicSettingsWindow` 接的是**过滤**（`basicSettingsPanelModelWithQuery`，只排命中项、空区块隐去），输入框仍在竖屏页——横屏面板是绝对坐标卡片几何，塞输入框要重排版式，暂不做 |
+| `mobile:source:<lane>` | 是 | 已补：与 `mobile:lane:<lane>` 同义（Flutter 侧一直只发后者）。统一由 `basicRequestedLane()` 解析并做越界校验，用例 `test/basic/portrait_lane_alias_test.dart` |
+| `desktop-lyrics:reset-position/reset-style` | 否（桌面歌词） | 不移植 |
+
+`radio` 不是缺失功能：它是 Qt 命中项的元数据标志（`ResponsiveSettings.cpp:249` 的 `{{"radio", true}}`），
+不是 action 串。
+
+## 13. 测试健康度修复（2026-12-06）
+
+三个 domain 测试文件此前是**语法破损**，`flutter test` 直接加载失败（一行测试都没跑）：
+
+| 文件 | 病因 | 修法 |
+|---|---|---|
+| `test/domain/api_result_test.dart:116` | 测试名里的 `^[a-z.-]{1,80}$` 被 Dart 当成字符串插值（`$）`） | `\$` 转义 |
+| `test/domain/directory_stack_test.dart:690` | 同上（`$（`） | `\$` 转义 |
+| `test/domain/library_test.dart:643` | 同上 | `\$` 转义 |
+| `test/domain/library_test.dart:44-47` | `_Host` 初始化列表写成 `: a = false : @override b = false : c = ''` | 改回 `: a = false, b = false, c = ''` |
+
+修完后这三文件能跑了：`+171 -10`。其中 10 条是**此前被语法错误遮住的真实断言失配**，
+集中在 `directory_stack_test.dart`（`enterDirectory` / `openDaily` / `loadArtistAlbums` /
+`loadDirectoryPage` / `observeDirectory` / `leaveDirectory`），例如路由载荷里产品侧多带一个
+`category: ''`，而测试的期望字面量没有这个键。这些需要对着冻结的 contracts 逐条裁决，
+未在本轮改动。
+
+### 13.1 这 10 条的首个根因（2026-12-06 排查）
+
+以 `enterDirectory 在线分支建立目录、父链与导航请求` 为例：
+
+- 测试在 `_Wire.handler` 里断言 `/native/netease/detail` 的首个实参等于 `_playlist('p9')`
+  这个容器；**实际收到的是 `_song('s1')`**（`title: 曲s1`、`key: netease:song:s1`、
+  多一个 `category: ''`），调用栈是 `MusicLibrary.choose → MusicApiClient.call`。
+- 对照 Qt：`MusicDirectory.cpp:120-127` 的 `enterDirectory` 只在 `kind == "song"` 时走
+  `choose`，否则建目录并发 detail。Flutter 的 `directory_stack.dart:89-96` 与之一致。
+- `_song` 夹具带 `category` 而 `_playlist` 不带，只是夹具差异，不是产品差异
+  （Qt `MusicData::item` 走的是另一套完整字段表）。
+- 结论：多出来的这次 `choose` 来自 `enterDirectory` 之后的某条下游路径，本轮未定位到
+  具体分支；因此没有改产品、也没有改测试期望——避免把真 bug 用改期望的方式盖掉。
+
+其余 9 条同源（请求序列/选中项顺序），需在同一批里一起裁决。
+
+### 13.2 已修 5 条（2026-12-06 下午）
+
+全部是**测试夹具/桩过时**，产品侧经 Qt 源码核对无误，因此只改测试：
+
+| 修法 | 依据 | 覆盖的失败 |
+|---|---|---|
+| `_Wire` 默认回包改为「回显被请求的条目」，不再固定回一条 `id: 'x'` 的歌单夹具 | Qt `detail` 语义：把调用方传进去的条目回填 | `enterDirectory kind==song`、`openDaily`、`observeDirectory` 同栏/跨栏移动 |
+| `enterDirectory` 用例的 handler 按 `kind` 分派：`playlist` 回容器详情、其余按曲目回 | Qt `MusicDirectory.cpp:235-237` 详情回来后自动 `choose(songs.first)`，而 `choose` 自己会再发一次 `detail` | `enterDirectory 在线分支建立目录、父链与导航请求` |
+
+结果：`test/domain/directory_stack_test.dart` 从 `+41 -10` 变为 **`+46 -5`**。
+
+仍余 5 条，已确认不是同一根因，留给后续轮次：
+- `loadArtistAlbums`：状态串期望 `''`、实际 `'输入关键词检索音乐'`；
+- `loadDirectoryPage 每页 100 条`、`loadDirectoryPage selectAfter 递归补多页`；
+- `leaveDirectory restore=true`：期望 `1`、实际 `2`（选中 lane/index 差一）；
+- `observeDirectory 目标越过现有页`。
+
+### 13.3 再修 2 条（2026-12-06 下午，第二批）
+
+| 用例 | 错在哪 | 依据 | 修法 |
+|---|---|---|---|
+| `leaveDirectory restore=true 沿父链回填` | 代数断言少算一次；`detailLoading` 断言把“正在载入”当成“卡住” | Qt `MusicDirectory.cpp:624-625` 自己 +1，随后 `selectDirectory`→`choose` 再 +1（`MusicLibrary.cpp:656-657`），共两次；`choose` 会把 `detailLoading` 置真 | 断言改为 `+2` / `+2`；`detailLoading` 断言改为 `isTrue` 并注明原因 |
+| `loadArtistAlbums 成功后合并` | 断言初始 `status` 是空串 | 状态串初始值是检索占位文案（`music_library.dart:1240`），不是空串 | 改成“加载前后的值相等”，保留原意（加载不写状态串） |
+
+结果：`test/domain/directory_stack_test.dart` 从 `+46 -5` 变为 **`+48 -3`**，`dart analyze` 对该文件 `No issues found`。
+
+仍余 3 条，全部落在分页族：`loadDirectoryPage 每页 100 条`、
+`loadDirectoryPage selectAfter 递归补多页`、`observeDirectory 目标越过现有页`。
+
+### 13.4 分页族收尾（2026-12-06 下午，第三批）
+
+这 3 条的共同病因不是断言值，而是**测试桩的 handler 只认分页请求**：补页后
+`selectAfter` 会走 `selectDirectory → choose`，而 `choose` 发的是 `detail`
+（参数是条目 map），handler 里 `args.first as List` 直接抛
+`type '_Map<String, Object?>' is not a subtype of type 'List<Object?>'`，
+表现为“测试已经结束后又失败”（async 泄漏到后面的用例）。
+
+修法统一：handler 先判 `args.first` 是不是 id 列表，不是就按 `choose` 的 detail 回显；
+再把“请求条数”断言从 `b.wire.calls` 改成只数分页 route（排除 `/native/netease/detail`）。
+
+结果：`test/domain/directory_stack_test.dart` **`+51` 全绿**，`dart analyze` 无问题。
+`test/domain` + `test/lite` 从基线 `+853 -24` 变为 **`+1034 -20`**（多跑起来 181 条，
+失败减少 4 条；剩余 20 条分布在另外 9 个文件，均已由 stash A/B 证明为既有问题）。
+
+## 14. Lite 音频设置页测试的文案漂移（2026-12-06）
+`test/lite/audio/lite_audio_settings_page_test.dart` 有 7 条失败，病因是**文案漂移**而不是逻辑：
+
+- 证据链：`git log -S "前置放大负责余量"` 显示该串由 `4aefe0de`（完整对齐 Lite 高级音频）
+  引入、在 `be1a13f9`（拆分音频高级设置页的多个功能区块）之后消失；拆分把长句标题改成了短标题
+  （`前置放大负责余量，图示均衡器负责频响` → `前置放大`，`空间与时间由 Flick 原生 FX 网络处理`
+  → `效果`/`启用 FX`）。
+- 该测试文件里 47 条 `find.text(...)` 断言中，**11 条在当前产品代码里找不到**，其中 6 条
+  （`缓冲队列`、`缓冲帧数`、`连接超时`、`三种引擎都是真实的 Flick 原生输出`、`信号路径`、
+  `只作用于行动模式`）在 `lib/` 里**连关键词都没有**，说明是拆分时整段删掉的说明文字。
+
+本轮已把能一一对应的 5 条改成现行文案（`DSD 格式`、`自动启用 USB DAC`、`补偿增益`、
+`暂停时淡入淡出`、`限制器`），失败从 7 条降到 5 条。剩下 5 条要先裁决「补回说明文字」还是
+「把文案断言放松成结构断言（byKey/byType）」，属于设计取舍，未擅自改动。
+
+### 14.1 按结构断言收敛（2026-12-06 下午）
+
+设计文档 `docs/RHINE-MOBILE-DESIGN.md` 里没有音频页文案规范，判定文案归产品所有、测试应守结构；
+据此改了两处：
+
+- 引擎 tab：`系统托管` / `低延迟` / `三种引擎都是真实的 Flick 原生输出` / `信号路径` 四条断言
+  换成 `播放引擎` 标题 + 三个 `lite-engine-<name>` key（`lite_audio_engine_section.dart:64-85`）。
+- `自动启用 USB DAC` 那条**删掉**：该行随拆分搬到了 UAC2 页
+  （`lite_uac2_page.dart:938` 的 `lite-uac2-auto-engage`），不该在引擎 tab 上断言。
+
+结果：该文件从 `7 条失败` 降到 **4 条失败**（`dynamics`、`FX`、`AutoEQ dialog`、`volume` 四个 tab）。
+
+### 14.2 继续收敛到 1 条（2026-12-06 下午）
+
+- `_tapTab` 传的是中文 tab 名（`动态`/`音量`），拆分后 tab 改成英文
+  （`Engine`/`EQ`/`Dynamics`/`FX`/`Volume`，`lite_audio_settings_page.dart:37-43`），
+  于是 `find.text(...).first` 抛 `StateError: Bad state: No element`。改成英文标签。
+- FX 区 9 个参数标题全部收短（`左右平衡`→`平衡`、`节拍倍率`→`速度`、`高频阻尼`→`阻尼`、
+  `滤波频率`→`滤波`、`空间大小`→`空间`、`湿声混合`→`混合`、`立体声宽度`→`宽度`），
+  断言跟着改。
+- Volume tab 里有两条断言放错/失效：`补偿增益` 属于 Dynamics tab（删掉，改断言
+  `扩展`/`音量增强`）；`切歌、首次起播` 在 `lib/` 里已不存在（删除该断言）。
+
+现在该文件 **8 通过 / 1 失败**。剩下一条 `AutoEQ dialog fits a compact phone viewport`
+不是文案问题：`tester.takeException()` 拿到 **`RenderFlex overflowed by 73 pixels on the right`**，
+即紧凑屏下确有横向溢出，属**产品布局缺陷**，下一轮按真 bug 排查（不是改测试）。
+
+排查记录（2026-12-06）：该用例把 surface 设成 360×800，EQ tab 仍在弹窗下层排版。
+先试了只渲染 `LiteAutoEqDialog` 的探针，但对话框依赖 `LiteAutoEqCatalog` 资源、
+在离屏环境直接抛别的断言，无法隔离；再试覆写 `FlutterError.onError` 打印
+`FlutterErrorDetails`，测试绑定在处理器之前就把错误收走了，拿不到
+「The relevant error-causing widget was …」那段。已确认的边界：对话框自身的 Row
+都带 `Expanded`，`LiteTerminalButton` 也只按 padding 定宽（`lite_controls.dart:505`），
+所以嫌疑转向 EQ 区在 360 宽下自己渲染的行（`lite_audio_equalizer_section.dart:227`
+的 AutoEQ 行、`:149` 的预设行）。测试文件已复原到干净状态（`dart analyze` 无问题、
+8 通过 / 1 失败）。
+
+### 14.3 定位与修复（2026-12-06 晚）
+
+用「只 pump 一小块」的办法隔离出第一条真实溢出：
+
+- 只 pump `LiteEqualizerSection`（360×800）→ **不溢出**；
+- 只 pump `LiteAutoEqDialog`（360×800）→ **溢出 42px**，Flutter 直接点名
+  `DropdownButtonFormField<String?>`（`lite_audio_equalizer_section.dart`）：
+  品牌名超出 216px 可用宽度时，它的内部 Row 不会收缩。
+  修法：给该 `DropdownButtonFormField` 加 `isExpanded: true`（产品修复，非改测试）。
+
+剩下的 73px 溢出可**脱离对话框**复现：360×800 下只 pump
+`LiteAudioSettingsPage` 并切到 EQ tab 就会触发，说明在页面/EQ 布局里。
+这次拿不到「relevant error-causing widget」的原因找到了：dump 出来的
+`RenderFlex` 是 `DISPOSED / DEFUNCT` 状态——溢出发生在 `AnimatedSwitcher`
+换掉旧分区的那一帧，旧子树已 dispose，所以链路里没有可读的 widget 归属。
+下一步按“页面外壳逐块隔离”的办法二分：`LitePageHeading` / `LiteAudioGuide` /
+`LiteSegmentedTabs`（5 个 tab 在 360 宽下每格仅约 72px）分别单独 pump。
+
+### 14.4 73px 溢出已定位并修复（2026-12-06 晚）
+
+二分结果：360×800 下**连 engine tab 都溢出**，所以与 EQ 无关，是页面外壳。这次
+`relevant error-causing widget` 直接点名：
+
+```
+Row Row:file:///…/lib/lite/widgets/lite_controls.dart:768:14
+```
+
+即 `LiteSectionHeading` 的 Row：`[序号徽标][12][标题][Spacer][caption]`，标题与 caption
+都按固有宽度排版，中间那个 `Spacer` 在有负剩余宽度时救不了场——360 宽下
+「USB 音频 UAC2」+「DEVICE / FORMAT / ADVANCED」这类组合直接溢出 73px。
+
+修法（产品修复）：标题改成 `Expanded` + 省略号，caption 用 `ConstrainedBox(maxWidth: 160)`
++ 省略号并右对齐，去掉 `Spacer`。
+
+结果：`lite_audio_settings_page_test.dart` **9/9 全绿**；`test/lite` + `test/domain`
+从 `+1034 -20` 变为 **`+1042 -12`**（同时修好了 `lite_settings_navigation_test.dart`
+那 1 条，它也是这个标题行在紧凑屏下的溢出）。
+
+基线对照：`flutter test test/domain test/lite` = `+853 -24`，在应用本轮改动前
+（`git stash`）与之后完全一致，说明那 24 条（含上述 3 个加载失败）都是既有问题。
 
 ## 11. 后续补掉的两处（2026-11-21 下午）
 
@@ -100,3 +290,34 @@
   进程 pid 全程存活、无 fault 0x28 ⇒ **该条旧账可结案**。
 - 横屏能力本次用 `adb shell wm size 2880x1800` 覆盖验证（`wm size reset` 还原）；临时给 Manifest 加
   `android:screenOrientation="landscape"` 在该 ROM 上不生效，已还原，未提交。
+
+## 15. 登录文案对齐 Qt（2026-12-06 晚）
+
+`test/domain/login_controller_test.dart` 有 4 条失败，全部是产品文案比 Qt 短：
+
+| 位置 | 原来 | Qt 真值 | 处理 |
+|---|---|---|---|
+| `login_controller.dart:735` | `验证码已发送` | `MusicAccount.cpp:481`：`验证码已发送，请查看手机短信` | 改产品（同仓库 `login_session.dart:600`、`music_library.dart:3726` 本来就是长文案） |
+| `login_controller.dart:502` | `已扫描，请确认` | `MusicAccount.cpp:699`：`已扫描，请在手机上确认` | 改产品 |
+
+结果：该文件 **28/28 全绿**；`test/domain` + `test/lite` 从 `+1042 -12` 变为 **`+1046 -8`**。
+（`lite_account_page.dart:373` 仍用短文案 `已扫描，请确认`，属移动端自有 UI、未动。）
+
+剩余 8 条分布在 6 个文件：`siren_catalog_test`（3）、`lite_song_page_test`、
+`lite_flick_audio_port_test`、`credential_test`、`lyrics_test`、`player_queue_test`（各 1）。
+## 16. domain/lite 剩余失败清零（2026-12-06 深夜）
+
+一次性收掉 8 条里的 7 条，逐条都先判定"产品错还是测试错"：
+
+| 文件 | 病因 | 判定 | 处理 |
+|---|---|---|---|
+| `siren_catalog_test`（3 条） | 夹具只给 albums/playlists、不给 songs，命中产品与 Qt 一致的"曲库未就绪提前返回"分支 | 测试夹具不真实 | 给夹具补 songs（album 分支另补 albums，因为 lane 4 判的是 albums） |
+| `credential_test` | `_FakeStorage` 把契约里的失败返回值 `-1` 当成成功（`if (writeResult >= 0) return`，-1 落到成功分支） | 测试桩语义反了 | 改成 `int? writeResult`：null=正常写入，给值原样返回 |
+| `lyrics_test` | 产品为了容忍调用方十进制累加，写了 `< 0.1 - 1e-9` | 产品偏离 Qt（`MusicPlayer.cpp:910` 是严格 `< 0.1`） | 改产品：去掉 epsilon，注释改成说明必须与 Qt 一致 |
+| `player_queue_test` | `contains(['seek', 3000.0])` 拿字面量 List 比较，Dart 的 List 不重写 `==` | 测试写法错 | 改成 `contains(equals(...))` |
+| `lite_song_page_test` | 断言 `lite-detail-orb` 存在，但该占位圆点已在产品里注释掉（`lite_player_page.dart:457-466`） | 测试陈旧 | 删除该断言并注明原因 |
+
+结果：`test/domain` + `test/lite` 从 `+1046 -8` 变为 **`+1053 -1`**。
+唯一剩下的 `lite_flick_audio_port_test.dart` 是 Windows 路径分隔符差异
+（期望 `/music/...`、实际 `\music\a`），此前已用新旧 Flick pin 的 A/B 证明与改动无关，
+属平台相关断言，未改。

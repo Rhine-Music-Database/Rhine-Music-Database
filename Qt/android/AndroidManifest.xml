@@ -100,14 +100,12 @@
             android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
             android:label="-- %%INSERT_APP_NAME%% --"
             android:launchMode="singleTop"
-            android:screenOrientation="sensorLandscape"
             android:exported="false"
         >
             <!--
-              sensorLandscape：两个横屏方向都允许（屏幕宽度 ≥ 高度），转 180° 时内容跟着
-              翻转，而不是像 landscape 那样锁死一个方向、让用户看着倒过来的画面。
-              运行期 configureAndroidWindow() 会再请求一次同一个值，用于覆盖分屏、
-              多窗口以及进程被回收后重建 Activity 的情况。
+              FullMode follows the system rotation preference. MainActivity also
+              requests FULL_USER at runtime so process restore and template
+              entry points cannot force landscape.
             -->
             <meta-data
                 android:name="android.app.lib_name"

@@ -1,6 +1,6 @@
 # Android（arm64-v8a）构建与平台说明
 
-Android 版本只支持一个 ABI：`arm64-v8a`。目标设备是 Android 9（API 28）以上的手机与平板，界面固定横屏。默认用工作区内的调试密钥签名，可以直接侧载；项目根存在发布密钥时会自动改用它，产物加 `-signed` 后缀。
+Android 版本只支持一个 ABI：`arm64-v8a`。目标设备是 Android 9（API 28）以上的手机与平板。Flutter 只负责入口与 LiteMode，FullMode 启动独立 Qt Activity，界面、3D、播放与插件运行时全部由 Qt 承担。方向契约对齐 iOS：手机固定竖屏，平板允许两个横屏方向。默认用工作区内的调试密钥签名，可以直接侧载；项目根存在发布密钥时会自动改用它，产物加 `-signed` 后缀。
 
 ## 1. 环境与构建
 
@@ -90,10 +90,12 @@ npm run build:flutter:android -- --debug
 
 依赖定位与 JDK 选择也由脚本统一处理：Gradle 用 JDK 17–25（`RHINE_GRADLE_JDK` > `JAVA_HOME` > Android Studio JBR），`patchQtAndroidJar` 单独用 javac 27（`RHINE_JAVAC_HOME` / `JDK27_HOME`），两者互不干扰。CI 只额外负责装 SDK/NDK/宿主 Qt 与缓存 kit，出包命令与本地相同。
 
-- 部署目录读取顺序：`-PrhineQtAndroidDeployDir` > `RHINE_QT_ANDROID_DEPLOY_DIR` > 缺省 `output/qt-android-flutter/Qt/android-build`（`android/app/build.gradle.kts:158-184`）。缺 `libs/arm64-v8a` 或 `res/values/libs.xml` 时**配置阶段**直接失败，不允许静默产出没有 Qt 运行时的空场景包。
-- **入口层级**：`npm run` 与裸 `flutter build apk` 是同一条流水线的两个入口，不是两套构建。`npm run build:flutter:android` 只是 `package.json` 的别名，指向编排脚本，脚本最后一步调的就是 `flutter build apk`。裸命令"也能出包"的原因：`android/app/build.gradle.kts:271-278` 的 `sourceSets` 把磁盘上的 staging（`libs/`、`assets/`、`res/`）直接挂成 `jniLibs`/`assets`/`res`，gradle 只认目录现状、不验证出处——staging 缺失时配置阶段失败（上一条），staging 是旧的则照打。于是裸命令只执行了流水线最后一步，静默跳过：资源收集（qrc 输入陈旧）、CMake configure 钉参（LTO/RGBA8/SIZE_OPT 档位不保证）、主 so 编译（旧 `libRhineMusicDatabase` 直接进包）、`--split-per-abi --target-platform android-arm64`（出 universal 胖包）与 `force-version-code-ignoring-abi=true`（versionCode +2000 → 81900，机制见下）、末尾的 aapt2 断言。裸命令只允许在 staging 与 native 均未变化时快速重打 Dart 层，且必须自行补齐上述参数；任何正式产物一律走 `npm run`。
+- 部署目录读取顺序：`-PrhineQtAndroidDeployDir` > `RHINE_QT_ANDROID_DEPLOY_DIR` > 缺省 `output/qt-android-flutter/Qt/android-build`（`android/app/build.gradle.kts`）。**配置阶段**按该目录自己的 `res/values/libs.xml` 逐项核对 staging：`qt_libs` / `bundled_libs` / `load_local_libs` 清单里的每个 `.so`、Qt 应用库 `libRhineMusicDatabase_<abi>.so`、`assets/android_rcc_bundle.rcc`、`libs/*.jar`，缺任何一项（或 0 字节、或不带 ELF 头）都直接失败，错误信息里逐条列出缺什么。只判断"目录在不在"是不够的：`androiddeployqt --aux-mode` 半途失败会留下一个只有应用 .so 的 `libs/arm64-v8a`，那种包装得上、也启动得起来，但 QtLoader 按清单逐个 `System.load` 时找不到库，表现就是启动即黑屏。
+- **Dart 入口守卫**：`lib/android_entrypoints.dart` 同时导出 Flutter 入口 `main` 与 `liteMain`。`main` 只显示模式选择并把 FullMode 交给独立 Qt Activity，不在 Flutter 中挂 Qt 平台视图。裸 `flutter build apk` / `flutter run` 默认 target 是 `lib/main.dart`，编出来的 kernel/AOT 里没有 `liteMain`，`lite.MainActivity` 请求不到入口，Flutter 视图永远不出帧。Gradle 任务 `verifyAndroidDartEntrypoint`（挂在 `preBuild` 上，执行期而不是配置期：IDE 同步不带 `-Ptarget`）在打包前核对 `-Ptarget` / `flutter.target`，不是 `lib/android_entrypoints.dart` 就失败。
+- **入口层级**：`npm run` 与裸 `flutter build apk` 是同一条流水线的两个入口，不是两套构建。`npm run build:flutter:android` 只是 `package.json` 的别名，指向编排脚本，脚本最后一步调的就是 `flutter build apk`。裸命令"也能出包"的原因：`android/app/build.gradle.kts:271-278` 的 `sourceSets` 把磁盘上的 staging（`libs/`、`assets/`、`res/`）直接挂成 `jniLibs`/`assets`/`res`，gradle 只认目录现状、不验证出处——staging 缺失时配置阶段失败（上一条），staging 是旧的则照打。于是裸命令只执行了流水线最后一步，静默跳过：资源收集（qrc 输入陈旧）、CMake configure 钉参（LTO/RGBA8/SIZE_OPT 档位不保证）、主 so 编译（旧 `libRhineMusicDatabase` 直接进包）、`--split-per-abi --target-platform android-arm64`（出 universal 胖包）与 `force-version-code-ignoring-abi=true`（versionCode +2000 → 81900，机制见下）、末尾的 aapt2 断言。裸命令只允许在 staging 与 native 均未变化时快速重打 Dart 层，且必须显式带 `--target lib/android_entrypoints.dart`（否则入口守卫直接失败）；任何正式产物一律走 `npm run`。
 - `npm run build:android` 自 2026-11-17 起在任何动作前 `process.exit(1)`（`scripts/build-android.cjs:23-37`），**不再产出** `output/android-build`；旧文档若让你指向它，那是封堵前的路径。
 - Gradle 任务 `patchQtAndroidJar`（`android/app/build.gradle.kts:201`，实际调用 `apply.sh`）在打包前用 `android/app/javapatch/apply.sh` 按 class 内容 sha256 校验并替换 `QtEmbeddedDelegate`、`QtView`、`QtClipboardManager` 三个类。
+- **MusicBridge 运行时随包 assets**：Qt FullMode 由 `AndroidAssets` 解包 qrc 运行时；LiteMode 没有 Qt，插件桥找不到 `ios-runtime.cjs` / `worker.cjs`。`android/app/build.gradle.kts` 的 `syncMusicBridgeAssets` 任务把 `output/android-resources/MusicBridge`（与 qrc `/rhine-assets` 同源）镜像进 APK assets，`PluginBridge.ensureBundledBridge` 在文件缺失或内容指纹（文件数|CRC32）不符时整目录重建。配置阶段校验源目录里必须有 `ios-runtime.cjs` 与 `worker.cjs`，缺失即失败并提示重跑 `build:android`。
 - release 会启用 R8 与资源压缩（Flutter Gradle 插件的默认行为）。Qt 的 Java 桥与 QtLoader 按名字读取的资源没有静态引用，必须靠 `android/app/proguard-rules.pro`（保留 `org.qtproject.qt.android.**`）和 `android/app/src/main/res/raw/keep.xml`（保留 `qt_libs` / `use_local_qt_libs` 等）保活；否则设备上会停在 `QtLoader: Use local Qt libs is false`，随后全部 JNI 方法 `UnsatisfiedLinkError`。
 - Impeller 关闭：`android/app/src/main/AndroidManifest.xml:37` 写 `io.flutter.embedding.android.EnableImpeller=false`，实际走 Skia(OpenGL)；崩溃链与量化结论见 `docs/flutter-migration/archive/qt-flutter-state-2026-11-19.md`。
 - 产物是 `build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`（debug 为 `app-arm64-v8a-debug.apk`）——`--split-per-abi` 让文件名带 ABI，且只切 arm64-v8a 一片，没有 universal APK；每次构建覆盖：必须另存独立文件名并记 sha256 与字节数，文件名本身不是证据。分片本身会让 Flutter 把 versionCode 改写成 `ABI 系数*1000 + pubspec build number`（arm64-v8a 系数 2，即 +2000，`FlutterPlugin.kt:659-676`）。本项目只出 arm64 一片，不需要 ABI 区分码，脚本因此显式传 `--android-project-arg=force-version-code-ignoring-abi=true` 关掉它：**APK 里的 versionCode 就等于 `pubspec.yaml` 的 `+N`**（`+79900` → 79900，不是 81900）。脚本末尾还会用 aapt2 断言这一点，偏移一旦回来直接出包失败，不会等发版时才发现版本号对不上。
@@ -132,17 +134,15 @@ Android 构建由独立的 `.github/workflows/flutter.yaml` 承载，不再与�
 
 ## 2. 平台集成
 
-### 2.1 横屏与窗口
+### 2.1 窗口与方向
 
-Android 上的「横屏」由三件事共同保证，缺一件就会看到竖屏或旋转后重排：
+FullMode 的独立 `MainActivity` 使用 `SCREEN_ORIENTATION_FULL_USER`，由系统自动旋转设置和用户方向锁决定横竖屏。手机、平板和折叠设备都能在竖屏与横屏之间切换；Qt 的 responsive HUD 负责随窗口尺寸重排。
 
-1. 清单声明：`Qt/android/AndroidManifest.xml` 里 `android:screenOrientation="sensorLandscape"`。`sensorLandscape` 允许左右两个横屏方向，转 180° 时界面跟着翻转；`landscape` 会锁死一个方向，倒过来拿就是上下颠倒的画面。
-2. 运行期再请求一次：`Qt/src/AndroidWindow.cpp` 通过 JNI 调 `Activity.setRequestedOrientation(SCREEN_ORIENTATION_SENSOR_LANDSCAPE)`。分屏、多窗口、进程被系统回收后重建 Activity 都可能把方向改回竖屏，只靠清单不够。
-3. `configChanges` 必须包含方向与尺寸：清单里的 `orientation|screenLayout|screenSize|smallestScreenSize` 让旋转走 `onConfigurationChanged`，而不是重建 Activity。Qt 的渲染表面会跟着尺寸变化，不需要重走启动流程。
+Android 16 对大屏默认忽略方向限制。清单在 Full Activity 上声明 `android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY=true`，避免系统额外套用大屏方向策略。
 
-同一处 JNI 还负责另外两个窗口属性：`FLAG_FULLSCREEN`（隐藏状态栏）与 `FLAG_KEEP_SCREEN_ON`（播放时不息屏），以及 `setSystemUiVisibility` 的沉浸式粘滞模式（隐藏导航栏，边缘滑动临时唤出）。这些标志只能由 Android UI 线程修改，Qt 主线程直接调 JNI 会抛 `CalledFromWrongThreadException`，所以整段通过 `runOnAndroidMainThread` 投递。
+`configChanges` 包含方向与尺寸，因此旋转走 `onConfigurationChanged`，不重建 Activity。`Qt/src/AndroidWindow.cpp` 按窗口的实时宽高维护 `RHINE_RENDER_PORTRAIT`：宽高比小于 1.05 时启用手机竖屏 0.72 倍渲染目标折扣，否则回到横屏 0.9。纯 Qt 路径不再依赖已退场的 `EmbeddedSceneHost` 推送这条状态。
 
-清单里的 `android:resizeableActivity="false"` 表示固定横屏的 3D 面板没有合理的分屏布局。Android 12 起大屏可能忽略该标记，那时由 `configureAndroidWindow()` 重新请求横屏兜底。
+`RhineWindowBridge.configureWindow()` 负责 Android 窗口形态：保留 `FLAG_KEEP_SCREEN_ON`，清除 `FLAG_FULLSCREEN`，状态栏和导航栏保持可见、透明，顶部下滑仍由系统接管。API 30+ 使用 `WindowInsetsController.show()`；API 28–29 只保留 `LAYOUT_*` 标志，不再使用 `IMMERSIVE_STICKY` 隐藏系统栏。Activity 生命周期与 Qt 窗口层都会重放该配置，避免 Qt 重建 Surface 后恢复旧的全屏标志。
 
 ### 2.2 权限
 
@@ -351,7 +351,7 @@ Android 的 3D 走 `RhiScene`（`QQuickRhiItem`）加 `QRhi::OpenGLES2`（GLES 3
 
 **Android 在实际渲染目标上再乘 0.9。** 设定值（`RHINE_RENDER_SCALE` 的数值口径，也是设置页与性能面板显示的数字）不变，但 `RenderModePolicy.h::AndroidRenderTargetDiscount = 0.9` 会在 `renderTargetFactor()` 里落到最终像素：先按 2× 封顶、再乘折扣，所以 100 档实际是 0.9 倍（不是原生像素），200 档实际是 1.8 倍。折扣乘在消费点而不是默认值上，因此用户改过设置后仍然成立；`renderTargetDiscount()` 只在 `Q_OS_ANDROID` 且 `RHINE_ANDROID_RENDER_TUNING != 0` 时返回 0.9，桌面与 iOS 恒为 1.0。HUD/UI 是独立的 QML item，不吃这条折扣，文字仍是满分辨率（见 4.5）。
 
-**竖屏在 0.9 之上再乘 0.8（合计 0.72）。** 手机竖屏的可视面积只有横屏的一部分，却照旧按整幅离屏像素付带宽，所以 `RenderModePolicy.h::AndroidPortraitRenderTargetDiscount = 0.8` 只在竖屏生效：横屏 0.9、竖屏 0.9×0.8=0.72，100 档在 1080×1920 窗口上实际是 778×1382。方向真值在 Flutter（`classifyOrientation()`，阈值 `lib/app/orientation_state.dart` 的 1.05）：`BasicSceneSettings.portrait` 随每份场景快照下发，`Qt/src/EmbeddedSceneHost.cpp` 把它翻成 `RHINE_RENDER_PORTRAIT`（只写环境变量、不写偏好——朝向是逐帧事实，不是用户的设定），`ScenePostProcess::renderSize()` 每帧读它，转屏后下一帧就按新尺寸重建目标，不需要重启。刻意不在 Dart 里把百分比乘成 60 再下发：`panel/render-scale` 是用户设定值的落盘位置，写进去会让转一次屏就改掉用户设的 75，而且 50% 档乘完会被 50 下限夹回。竖屏折扣同样吃 `RHINE_ANDROID_RENDER_TUNING=0` 的一键回退。
+**竖屏在 0.9 之上再乘 0.8（合计 0.72）。** `RenderModePolicy.h::AndroidPortraitRenderTargetDiscount = 0.8` 只在窗口宽高比小于 1.05 时生效：横屏 0.9、竖屏 0.9×0.8=0.72。纯 Qt FullMode 在 `Qt/src/AndroidWindow.cpp` 监听 `QWindow::widthChanged` / `heightChanged`，把方向事实写进 `RHINE_RENDER_PORTRAIT`；环境变量只表达当前朝向，不写用户偏好。`ScenePostProcess::renderSize()` 每帧读取它，转屏后下一帧按新尺寸重建目标，不需要重启。LiteMode 继续由自己的 Flutter 布局提供方向事实。竖屏折扣同样吃 `RHINE_ANDROID_RENDER_TUNING=0` 的一键回退。
 
 优先级：显式 `RHINE_RENDER_SCALE` 环境变量 > 用户在设置页存下的 preference > 默认 75。`RHINE_ANDROID_RENDER_SCALE=50..100` 可以只改默认值，`RHINE_ANDROID_RENDER_TUNING=0` 退回 100 并同时关掉 0.9 折扣。桌面与 iOS 恒为 100，`applyRenderScaleSetting()` 在它们身上的分支逐值不变。
 
@@ -817,7 +817,7 @@ CMake 缓存漂移是这次真正修掉的不一致。`Qt/Android.cmake` 用 `se
 | Gradle 报 `Unsupported class file major version`                                                                               | Gradle 跑在了 JDK 22 以上的 JVM 上。用 `npm run build:qt:android` 重跑，它会钉住 JDK 21；或先 `export JAVA_HOME=<JDK 21>` 再直接跑 `ninja`                                                                                                       |
 | 首次启动白屏十几秒                                                                                                             | 正在解包资源（约 45 MB）到应用私有目录，只在版本号或提交变化后的第一次发生                                                                                                                                                                       |
 | 界面能起但列表空白                                                                                                             | Node 运行时没起来；`adb logcat` 里看 `Android:` 与 node 的 stderr 输出。本仓库不做实机调试                                                                                                                                                       |
-| 画面上下颠倒                                                                                                                   | 清单被模板覆盖回 `unspecified`；`scripts/audit-android.py` 会直接报 `screenOrientation is not sensorLandscape`                                                                                                                                   |
+| 手机显示成横屏或平板没有按方向契约运行                                                                                         | 检查 `MainActivity.kt` 的 `smallestScreenWidthDp >= 600` 分支；Android 16 大屏还需确认 `PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY=true`，targetSdk 37 起该 opt-out 将失效 |
 | `Qt/android/build.gradle 的前缀不再等于…`                                                                                      | Qt 升级换了 Gradle 模板；跑 `node scripts/android-gradle-sync.cjs` 重新生成，末尾追加的依赖会保留                                                                                                                                                |
 | Clarity 后台没有会话                                                                                                           | 清单 `android:name` 被改回 `QtApplication`；`scripts/audit-android.py` 会报 `RhineApplication (Clarity entry point) missing`                                                                                                                     |
 | Clarity 回放只有点击、没有画面                                                                                                 | 已知限制：Clarity 只重画 View 树，拍不到 GL 内容，换容器或后端都没用，见 2.3                                                                                                                                                                     |

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -7,7 +6,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart';
 
-import '../data/storage/preference_store.dart' show PreferencePort;
 import '../domain/collection/local_collection_store.dart';
 import '../domain/mv/mv_controller.dart';
 import '../app/consent_gate.dart';
@@ -45,6 +43,7 @@ import '../hud/modals/settings_modal.dart'
         SettingsOperatingSystem,
         SettingsPreferenceContext,
         SettingsPreferenceSnapshot;
+import '../hud/widgets/settings_row.dart' show SettingsChoice;
 import '../hud/modals/queue_modal.dart' show queueModalMaximumOffset;
 import '../hud/player/player_bar.dart'
     show playerBarHeaderHeight, playerBarRowHeight;
@@ -89,6 +88,7 @@ import 'basic_settings_runtime.dart';
 import 'basic_settings_store.dart';
 import 'basic_settings_view.dart';
 import 'basic_settings_portrait.dart';
+import 'basic_settings_search.dart';
 import 'basic_settings_window.dart';
 import 'basic_startup_view.dart';
 import '../plugin/plugin_models.dart';
@@ -178,6 +178,28 @@ const String basicArtistActionPrefix = 'music:artist:';
 
 /// 竖屏顶部来源 tab 的命中前缀：`mobile:lane:<lane>`。
 const String basicPortraitLaneActionPrefix = 'mobile:lane:';
+
+/// Qt compact 的来源列切换串（`Qt/src/ResponsiveHudPages.cpp:84` →
+/// `NativeHudController.cpp:1121`）：与 `mobile:lane:` 同义。两套串都接，避免
+/// 按 Qt 契约重放的 action 在 Flutter 侧落空。
+const String basicPortraitSourceActionPrefix = 'mobile:source:';
+
+/// 从来源列动作解出目标列；不是这两类串、解析失败或越界时返回 null。
+int? basicRequestedLane(String action, {required int laneCount}) {
+  final String? prefix = action.startsWith(basicPortraitLaneActionPrefix)
+      ? basicPortraitLaneActionPrefix
+      : action.startsWith(basicPortraitSourceActionPrefix)
+          ? basicPortraitSourceActionPrefix
+          : null;
+  if (prefix == null) {
+    return null;
+  }
+  final int? lane = int.tryParse(action.substring(prefix.length));
+  if (lane == null || lane < 0 || lane >= laneCount) {
+    return null;
+  }
+  return lane;
+}
 
 /// 竖屏检索页四列 tab 的命中前缀：`mobile:search-tab:<0..3>`。
 const String basicPortraitSearchTabActionPrefix = 'mobile:search-tab:';
@@ -329,7 +351,7 @@ class _BasicAppState extends State<BasicApp> {
   /// 异步 `PreferencePort`（read/write/remove），而设置端口只按 `panel/` 前缀
   /// 直接落盘，所以要包一层把键拼成 `panel/collections/<provider>.json`。
   late final LocalCollectionStore _collections = LocalCollectionStore(
-    port: _BasicSettingsPreferencePort(_settingsStore),
+    port: BasicPanelPreferencePort(_settingsStore.port, qualified: false),
   );
 
   BasicHudResources? _resources;
@@ -665,6 +687,12 @@ class _BasicShellState extends State<_BasicShell>
     return _currentDescriptor?.operation('comments', fallback: false) ?? false;
   }
 
+  /// 当前平台的歌单名长度上限（descriptor 的 `library.playlistNameMaxLength`，
+  /// Qt NativeHudModal.cpp:493-495 / MusicMutation.cpp:472；descriptor 缺失时用
+  /// Qt 的兜底值 100）。
+  int get _playlistNameMaxLength =>
+      _currentDescriptor?.playlistNameMaxLength ?? 100;
+
   /// 已装载的平台表（`display.order` 升序，见 [ProviderRegistry.ids]）。
   /// 装载完成前是空表：音乐平台页画空态，不伪造平台行。
   List<ProviderDescriptor> _providers = const <ProviderDescriptor>[];
@@ -846,7 +874,8 @@ class _BasicShellState extends State<_BasicShell>
   ///
   /// 目录来自 `pluginDir()`（`<pkg>/file/plugin`），与 Qt 的私有 `files/plugins`
   /// 不同——用户要求插件文件放在外部目录里能直接看到。
-  late final PluginManager _plugins = PluginManager();
+  late final PluginManager _plugins =
+      PluginManager(reloadRuntime: _pluginBridge.restart);
 
   /// 平台表重读中：插件回调里连续触发（装→启→扫）时只跑一轮。
   bool _providersLoading = false;
@@ -1003,42 +1032,6 @@ class _BasicShellState extends State<_BasicShell>
   /// 顺序与 `ProviderAssetLoader.load` 一致：读 assets → `ProviderRegistry.load`。
   /// 失败不阻断启动：平台页退回空表（画空态），原因进动作槽。
   /// 读回持久化的插件会话 cookie（JSON 对象 `{name: value}`；坏数据当空）。
-  static Map<String, String> _decodePluginCookies(String raw) {
-    if (raw.isEmpty) {
-      return const <String, String>{};
-    }
-    try {
-      final Object? decoded = jsonDecode(raw);
-      if (decoded is Map) {
-        return <String, String>{
-          for (final MapEntry<Object?, Object?> entry in decoded.entries)
-            '${entry.key}': '${entry.value}',
-        };
-      }
-      if (decoded is List) {
-        // 兼容早期版本写下的 `Set-Cookie` 行数组：解析成 `name -> value`。
-        final Map<String, String> jar = <String, String>{};
-        for (final Object? line in decoded) {
-          final RegExpMatch? match = RegExp(r'^\s*([^=;]+)=([^;]*)')
-              .firstMatch('$line');
-          if (match == null) {
-            continue;
-          }
-          final String name = match.group(1)!.trim();
-          if ('$line'.toLowerCase().contains('max-age=0')) {
-            jar.remove(name);
-          } else {
-            jar[name] = match.group(2) ?? '';
-          }
-        }
-        return jar;
-      }
-    } on FormatException {
-      return const <String, String>{};
-    }
-    return const <String, String>{};
-  }
-
   Future<void> _loadProviders() async {
     try {
       // 平台来源有两类：内置 descriptor（assets 里的 siren.json）与插件
@@ -1148,16 +1141,11 @@ class _BasicShellState extends State<_BasicShell>
       gatewayFactory: (ProviderDescriptor descriptor) {
         if (descriptor.userInstalled) {
           // 插件平台：真实数据面在插件的 Node worker 里（`/native/<id>/<op>`）。
-          final String cookieKey = 'plugin-cookies-${descriptor.id}';
-          return PluginGateway(
+          return PluginGateway.withPreferences(
             descriptor: descriptor,
             bridge: _pluginBridge,
-            cookies: _decodePluginCookies(
-              widget.playerPreferences.read(cookieKey),
-            ),
-            // 会话 cookie 落偏好：重启后 `account()` 仍能认出已登录（Qt 用钥匙串）。
-            onCookies: (Map<String, String> cookies) =>
-                widget.playerPreferences.write(cookieKey, jsonEncode(cookies)),
+            read: widget.playerPreferences.read,
+            write: widget.playerPreferences.write,
             onDiagnostic: (String message) => debugPrint('[plugin] $message'),
           );
         }
@@ -1264,7 +1252,8 @@ class _BasicShellState extends State<_BasicShell>
       setState(() => _accountRestoring = true);
     }
     try {
-      await login.open(descriptor, service.gatewayFor(descriptor.id));
+      final ProviderGateway gateway = service.gateway;
+      await login.open(descriptor, gateway, variant: gateway is PluginGateway ? gateway.variant : '');
     } on Object catch (error) {
       debugPrint('[plugin] restore account failed: $error');
     } finally {
@@ -1909,7 +1898,8 @@ class _BasicShellState extends State<_BasicShell>
     // 打开面板这一刻已经有的账号不算「刚登录成功」：已登录时登录页展示的是已登录
     // 卡片（`portrait_pages_login.dart` 的 `_paintLoggedIn`），不该被立刻关掉。
     _loginSettledAccountId = login.state.accountId;
-    await login.open(descriptor, service.gateway);
+    final ProviderGateway gateway = service.gateway;
+    await login.open(descriptor, gateway, variant: gateway is PluginGateway ? gateway.variant : '');
     if (!mounted) {
       return;
     }
@@ -2544,6 +2534,16 @@ class _BasicShellState extends State<_BasicShell>
       // 当前平台的显示名与「是否内置塞壬」（Qt `isSiren()`）：页头/详情页的
       // `provider` 与 `providerName` 都从这里走，切到插件平台后不再残留塞壬字样。
       providerName: _currentDescriptor?.name ?? '',
+      // 页脚会话标签（Qt ProviderRegistry::sessionLabel(provider)，descriptor 的
+      // display.sessionLabel）。
+      providerSessionLabel: _currentDescriptor?.sessionLabel ?? '',
+      // 详情页 descriptor 派生能力（Qt NativeHudDetail.cpp:223/288-293）：
+      // 官方入口文案 / subscriptionStatus 操作 / preview 能力。
+      officialEntry: _currentDescriptor?.text('officialEntry') ?? '',
+      subscriptionStatusSupported:
+          _currentDescriptor?.operation('subscriptionStatus', fallback: false) ?? false,
+      previewAvailable:
+          _currentDescriptor?.capability('preview', fallback: false) ?? false,
       isSirenProvider: _providerId == 'siren',
       // 页脚会话串的真值（Qt `uid` / `isLocal()`）：登录后不再恒显 GUEST SESSION。
       accountUid: _loginController?.state.accountId ?? '',
@@ -2802,6 +2802,13 @@ class _BasicShellState extends State<_BasicShell>
                             ) ??
                             false,
                         onProviderAction: (String action) => _onAction(action),
+                        // 设置检索（Qt `setSettingsSearch` / `settings:search-submit`）：
+                        // 查询串与命中都由宿主持有，页面只负责画和回灌输入。
+                        searchQuery: _settingsQuery,
+                        searchHits: _settingsSearchHits(),
+                        onSearchQuery: (String query) {
+                          setState(() => _settingsQuery = query);
+                        },
                         onAction: (String action) =>
                             unawaited(_onSettingsAction(action)),
                       ),
@@ -2813,6 +2820,8 @@ class _BasicShellState extends State<_BasicShell>
                       // 横屏设置末尾补「插件管理」入口（竖屏设置页末尾那张同义卡）。
                       pluginsEntry: true,
                       model: _settingsPanelModel(),
+                      // 横屏没有输入框，但查询由宿主持有：带查询进来时只排命中项。
+                      searchQuery: _settingsQuery,
                       dark: state.dark,
                       scrollStorage: _settingsScroll,
                       scrollMaximumStorage: _settingsScrollMaximum,
@@ -2978,6 +2987,9 @@ class _BasicShellState extends State<_BasicShell>
                   formKind: _playlistFormKind!,
                   provider: _providerId,
                   providerName: _currentDescriptor?.name ?? '',
+                  // descriptor 的 library.playlistNameMaxLength（Qt
+                  // NativeHudModal.cpp:493-495 / MusicMutation.cpp:472）。
+                  playlistNameMaxLength: _playlistNameMaxLength,
                   status: _playlistFormStatus,
                   uid: _loginController?.state.accountId ?? '',
                   writeLoading: false,
@@ -3198,6 +3210,13 @@ class _BasicShellState extends State<_BasicShell>
   /// 设置面板滚动偏移（跨越开关面板保持；由 BasicSettingsWindow 写回）。
   final ValueNotifier<double> _settingsScroll = ValueNotifier<double>(0);
 
+  /// 设置检索输入串（Qt `m_settingsSearch`）；空串 = 分类排版。
+  String _settingsQuery = '';
+
+  /// 当前查询下命中的设置行（Qt `m_settingsMatches`）。
+  List<BasicSettingsSearchHit> _settingsSearchHits() =>
+      basicSettingsSearchHits(_settingsPanelModel(), _settingsQuery);
+
   BasicSettingsPanelModel _settingsPanelModel() {
     return basicSettingsPanelModel(
       context: _settingsContext(),
@@ -3215,14 +3234,33 @@ class _BasicShellState extends State<_BasicShell>
   }
 
   /// 面板上下文：当前平台的真实能力（无桌面歌词 / 官方音源 / 应用音量），
-  /// 走 `PlatformCapabilities.forTarget` 的平台识别。
+  /// 走 `PlatformCapabilities.forTarget` 的平台识别。平台相关字段一律来自
+  /// 当前 provider 的 descriptor（Qt SettingsContext 持 music 指针间接读
+  /// ProviderRegistry；这里注入等价的 descriptor 派生值），无平台 id 特判。
   SettingsPreferenceContext _settingsContext() {
+    ProviderDescriptor? descriptor;
+    for (final ProviderDescriptor entry in _providers) {
+      if (entry.id == _providerId) {
+        descriptor = entry;
+        break;
+      }
+    }
     return SettingsPreferenceContext(
       capabilities: PlatformCapabilities.forTarget(defaultTargetPlatform),
       operatingSystem: PlatformCapabilities.operatingSystemFor(defaultTargetPlatform),
-      providerId: sirenProvider,
+      providerId: _providerId,
       musicEnabled: true,
-      providerIsLocal: false,
+      providerIsLocal: _providerId == 'local',
+      providerQualityOptions: <SettingsChoice>[
+        for (final Map<String, Object?> option in descriptor?.qualityOptions ?? const <Map<String, Object?>>[])
+          if ((option['id'] as String?)?.isNotEmpty ?? false)
+            SettingsChoice(
+              value: option['id']! as String,
+              label: (option['label'] as String?) ?? option['id']! as String,
+            ),
+      ],
+      providerCapabilityAlternativeSource:
+          descriptor?.capability('alternativeSource', fallback: false) ?? false,
       gpuDeviceCount: 1,
       direct3d12Available: false,
       temporalAntialiasingAvailable: false,
@@ -3648,9 +3686,11 @@ class _BasicShellState extends State<_BasicShell>
       return;
     }
     // 竖屏（compact）顶部来源 tab：直接换列（只选中不播放，见 selectLane）。
-    if (action.startsWith(basicPortraitLaneActionPrefix)) {
-      final int? lane = int.tryParse(
-        action.substring(basicPortraitLaneActionPrefix.length),
+    if (action.startsWith(basicPortraitLaneActionPrefix) ||
+        action.startsWith(basicPortraitSourceActionPrefix)) {
+      final int? lane = basicRequestedLane(
+        action,
+        laneCount: controller.state.laneColumns.length,
       );
       if (lane == null) {
         return;
@@ -3758,6 +3798,23 @@ class _BasicShellState extends State<_BasicShell>
     }
     if (action == basicDiscoverMoreAction) {
       unawaited(_loadDiscover(append: true));
+      return;
+    }
+    if (action.startsWith(portraitDiscoverSectionRetryPrefix)) {
+      // Qt `discover:section-retry:<source>`：只重拉失败的那一段。这里发现页是
+      // 单段列表，等价做法是清掉失败状态从头载一次。
+      final String source = action.substring(
+        portraitDiscoverSectionRetryPrefix.length,
+      );
+      if (source.isEmpty) {
+        return;
+      }
+      setState(() {
+        _discoverStatus = '';
+        _discoverMore = false;
+        _discoverRawCount = 0;
+      });
+      unawaited(_loadDiscover());
       return;
     }
     if (action.startsWith(basicDiscoverItemPrefix)) {
@@ -4453,6 +4510,25 @@ class _BasicShellState extends State<_BasicShell>
     }
     if (action == 'settings') {
       _setModal('settings');
+      return;
+    }
+    // 设置检索：`settings:search` 只开设置页并进入检索态；`clear-search` 清空；
+    // `search-submit` 等价 Qt `settings:found:0`——直接按第一条命中的行动作。
+    if (action == basicSettingsSearchFocusAction) {
+      _setModal('settings');
+      return;
+    }
+    if (action == basicSettingsClearSearchAction) {
+      setState(() => _settingsQuery = '');
+      return;
+    }
+    if (action == basicSettingsSearchSubmitAction) {
+      final List<BasicSettingsSearchHit> hits = _settingsSearchHits();
+      if (hits.isEmpty) {
+        _setNotice('没有匹配的设置项');
+        return;
+      }
+      unawaited(_onSettingsAction(hits.first.action));
       return;
     }
     // 插件：入口 'plugins'（设置页末尾的那张卡）+ 全部 'plugin:*' 动作。
@@ -5176,7 +5252,9 @@ class _BasicShellState extends State<_BasicShell>
     }
     // 'music:play-loaded'：曲库装载完成后"播放全部"热区，落到第一条真实条目并**播放**
     // （Qt/src/MusicLibrary.cpp:943-957 只在用户按下播放时才 replaceQueue）。
-    if (action == 'music:play-loaded') {
+    // compact 版式用 `mobile:play-archive` 触发同一个热区（ResponsiveHudPages.cpp:107
+    // → NativeHudController.cpp:1116），两条串都接到这里。
+    if (action == 'music:play-loaded' || action == 'mobile:play-archive') {
       if (basicLibraryItems(state).isEmpty) {
         return basicEmptyLibraryNotice;
       }
@@ -5878,35 +5956,5 @@ class _PlaylistFormPortAdapter implements PlaylistFormPort {
     return ok
         ? PlaylistFormResult.accepted(verifiedTitle: name.trim())
         : PlaylistFormResult.rejected(status: status);
-  }
-}
-
-class _BasicSettingsPreferencePort implements PreferencePort {
-  _BasicSettingsPreferencePort(this._store);
-
-  final BasicSettingsStore _store;
-
-  static const String _prefix = 'panel/';
-
-  @override
-  Future<String?> read(String key) async {
-    final Map<String, String> all = await _store.port.readAll();
-    final String? value = all['$_prefix$key'];
-    return (value == null || value.isEmpty) ? null : value;
-  }
-
-  @override
-  Future<void> write(String key, String value) async {
-    // 收藏是整份 JSON，不在 `PreferenceStore` 的白名单里，会被静默丢弃；
-    // 这里直接落端口层，与 Qt 把收藏存成独立文件同构。
-    final bool written = await _store.port.write('$_prefix$key', value);
-    if (!written) {
-      throw StateError('settings write rejected: $_prefix$key');
-    }
-  }
-
-  @override
-  Future<void> remove(String key) async {
-    await _store.port.remove('$_prefix$key');
   }
 }

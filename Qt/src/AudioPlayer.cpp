@@ -4,23 +4,62 @@
 #endif
 #include "PlatformFeatures.h"
 #include "ProviderRegistry.h"
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QUrl>
+#include <QUuid>
 #include <QMediaMetaData>
 #include <QMediaFormat>
 #include <QAudioBuffer>
 #include <QRegularExpression>
+#ifdef Q_OS_LINUX
+#include <QTimer>
+#endif
 #include <algorithm>
 #include <cmath>
 #include <condition_variable>
 #include <mutex>
 #include <thread>
 #include <utility>
+#include <QNetworkReply>
 
 namespace {
 // 系统采样率变化不会触发 Qt 的设备通知，播放中仍需低频兜底重读。
 constexpr qint64 OUTPUT_FORMAT_PROBE_INTERVAL_MS = 5000;
 // 观测值超过一个探测周期加余量后不再可信：期间可能已经 seek、暂停或重建过输出。
 constexpr qint64 OUTPUT_FORMAT_OBSERVATION_MAX_AGE_MS = 15000;
+
+bool retryableStreamFailure(const QJsonObject &transport, bool fallbackRecoverable = false,
+                            bool allowExpiredUrlRecovery = false) {
+    if (transport["mediaNetworkError"].toInt() == QNetworkReply::SslHandshakeFailedError) {
+        return false;
+    }
+    const int status = transport["mediaHttpStatus"].toInt();
+    if (allowExpiredUrlRecovery && (status == 401 || status == 403 || status == 410)) {
+        return true;
+    }
+    if (status >= 400 && status < 500) {
+        return false;
+    }
+    // 首次请求收到 5xx 时，传输可能已结束且还没重连过。
+    if (status >= 500 && status < 600) {
+        return true;
+    }
+    return fallbackRecoverable || ((status == 0 || status == 200 || status == 206) &&
+                                   (transport["mediaTransferActive"].toBool() ||
+                                    transport["mediaReconnects"].toInt() > 0));
+}
+
+#ifdef Q_OS_WIN
+
+QString windowsOutputDeviceBusyMessage(const QJsonObject &diagnostics) {
+    if (diagnostics["outputWasapiError"].toInt() == AUDCLNT_E_DEVICE_IN_USE) {
+        return QStringLiteral("音频设备被占用，释放或切换后重试");
+    }
+    return {};
+}
+#endif
 
 /** 正常起播和下一首预卷必须通过相同的媒体协议与主机校验。 */
 bool allowsMediaEndpoint(const QUrl &url, bool alternative, const QJsonObject &media) {
@@ -46,6 +85,22 @@ bool allowsPlaybackSource(const QUrl &url, bool offline, bool alternative, const
     return offline || provider == "local"
                ? url.isLocalFile()
                : allowsMediaEndpoint(url, alternative, ProviderRegistry::instance().mediaPolicy(provider));
+}
+
+bool isAuthorizedCachedBlob(const QUrl &url, const std::shared_ptr<AudioCacheStore> &store) {
+    if (!store || !url.isLocalFile()) {
+        return false;
+    }
+    const auto root = QDir::cleanPath(store->rootDirectory() + QStringLiteral("/blobs"));
+    const auto file = QDir::cleanPath(url.toLocalFile());
+    const QFileInfo info(file);
+    return !root.isEmpty() && file.startsWith(root + QLatin1Char('/')) && info.exists() &&
+           info.isFile() && !info.isSymLink();
+}
+
+bool isHlsPlaylistUrl(const QUrl &url) {
+    return QFileInfo(url.path()).suffix().compare(QStringLiteral("m3u8"), Qt::CaseInsensitive) ==
+           0;
 }
 
 }
@@ -298,7 +353,11 @@ void AudioPlayer::checkPlaybackHealth() {
     if (!invalid && progressClock.elapsed() < timeoutMs) {
         return;
     }
-    failureRecoverable = lastPosition > 0 && !invalid;
+    const auto transport = streamTransportState();
+    const bool allowExpiredUrlRecovery =
+        lastPosition > 0 || transport["mediaTransferBytes"].toDouble() > 0;
+    failureRecoverable =
+        retryableStreamFailure(transport, lastPosition > 0 && !invalid, allowExpiredUrlRecovery);
     pendingFailure = false;
     error = QStringLiteral("音频读取失败，请重试或打开来源页面");
     playbackWatchdog.stop();
@@ -311,31 +370,155 @@ void AudioPlayer::checkPlaybackHealth() {
     }
 }
 
-/** 在线音源使用可续传的字节流 */
-void AudioPlayer::startMediaSource(const QUrl &url) {
+void AudioPlayer::handleStreamFailure() {
+    pendingFailure = true;
+    if (player->source().isEmpty()) {
+        error = QStringLiteral("音频连接失败，请重试或打开来源页面");
+        failureRecoverable = retryableStreamFailure(streamTransportState());
+        if (!failureRecoverable) {
+            playbackRequested = false;
+        }
+        pendingSource.clear();
+        playbackWatchdog.stop();
+    }
+    if (playbackChanged) {
+        playbackChanged();
+    }
+}
+
+/** 绑定远程流本地缓存仓库与 Apple 回环代理。 */
+void AudioPlayer::setAudioCache(std::shared_ptr<AudioCacheStore> store, LocalAudioCacheProxy *proxy) {
+    audioCacheStore = std::move(store);
+    audioCacheProxy = proxy;
+}
+
+bool AudioPlayer::isStreamingCacheActive() const {
+    if (cacheSession && !cacheSession->isComplete() && !cacheSession->isBroken() &&
+        !cacheSession->isCancelled()) {
+        return true;
+    }
+#ifdef Q_OS_WIN
+    if (applePlayer && applePlayer->isStreamingCacheActive()) {
+        return true;
+    }
+#endif
+    return false;
+}
+
+void AudioPlayer::releaseAudioCacheSession() {
+    if (audioCacheProxy && !cacheProxyToken.isEmpty()) {
+        audioCacheProxy->unregisterSession(cacheProxyToken);
+        cacheProxyToken.clear();
+    }
+    if (cacheDevice) {
+        cacheDevice->cancel();
+        cacheDevice.reset();
+    }
+    if (cacheSession) {
+        cacheSession->cancel();
+        cacheSession.reset();
+    }
+    activeCachePin.release();
+}
+
+/** 在线音源使用可续传的字节流；允许缓存时改由 AudioCacheSession 边下边播落盘。 */
+void AudioPlayer::startMediaSource(const QUrl &url, const CacheOptions &cacheOptions, bool playlist) {
 #if RHINE_SENTRY
     RhineSentry::audioBackend(pcmEnabled ? RhineSentry::AudioBackend::QtFfmpeg
                                          : RhineSentry::AudioBackend::QtMultimedia);
 #endif
-#ifdef Q_OS_ANDROID
-    // Android 后端的 setMedia 会忽略 QIODevice、直接把 URL 交给系统播放器流式播放
-    // （qandroidmediaplayer.cpp 的 setMedia 只取 URL）；若仍启动 HttpAudioStream 预下载，
-    // 只会产生一份用不上的流量。Range 续传与 seek 由系统播放器自己处理。
-    player->setSource(url);
-    if (playbackRequested && recoveryPosition < 0) {
-        player->play();
-    }
-    return;
-#endif
-    if (url.isLocalFile()) {
+    if (url.isLocalFile() || playlist || isHlsPlaylistUrl(url)) {
+        // 由播放器解析清单 URL，保留相对分片地址的来源。
         player->setSource(url);
         if (playbackRequested && recoveryPosition < 0) {
             player->play();
         }
         return;
     }
+    if (cacheOptions.allowCache && audioCacheStore && audioCacheStore->isEnabled()) {
+        pendingSource = url;
+        AudioCacheSession::Options options;
+        options.sourceUrl = url;
+        options.meta = cacheOptions.meta;
+        options.store = audioCacheStore;
+        options.persistToCache = true;
+        options.userAgent = ProviderRegistry::instance().mediaUserAgent(mediaProvider);
+        const auto providerName = cacheOptions.meta.provider;
+        const auto allowAlternative = cacheOptions.meta.alternative;
+        options.allowsUrl = [providerName, allowAlternative](const QUrl &candidate) {
+            return allowsMediaEndpoint(candidate, allowAlternative,
+                                       ProviderRegistry::instance().mediaPolicy(providerName));
+        };
+        cacheSession = std::make_shared<AudioCacheSession>(std::move(options));
+        cacheDevice = std::make_unique<AudioCacheDevice>(cacheSession);
+        const auto sessionToken = sourceSerial;
+        QObject::connect(cacheSession.get(), &AudioCacheSession::ready, player.get(),
+                         [this, url, sessionToken] {
+                             if (sessionToken != sourceSerial || outputUnavailable || !cacheDevice) {
+                                 return;
+                             }
+                             pendingSource.clear();
+                             progressClock.restart();
+                             player->setSourceDevice(cacheDevice.get(), url);
+                             if (playbackRequested && recoveryPosition < 0) {
+                                 player->play();
+                             }
+                             if (playbackChanged) {
+                                 playbackChanged();
+                             }
+                         });
+        QObject::connect(cacheSession.get(), &AudioCacheSession::transportChanged, player.get(),
+                         [this, sessionToken] {
+                             if (sessionToken == sourceSerial) {
+                                 diagnose("media-transfer");
+                             }
+                         });
+        QObject::connect(cacheSession.get(), &AudioCacheSession::failed, player.get(), [this, sessionToken] {
+            if (sessionToken == sourceSerial) {
+                handleStreamFailure();
+            }
+        });
+        QObject::connect(cacheSession.get(), &AudioCacheSession::cacheBypassRequested, player.get(),
+                         [this, url, sessionToken](bool playlist) {
+                             if (sessionToken != sourceSerial) {
+                                 return;
+                             }
+                             const auto pos = playbackPosition();
+                             if (pos > 0) {
+                                 recoveryPosition = pos;
+                                 lastPosition = pos;
+                             }
+                             if (player) {
+                                 player->stop();
+                                 player->setSource({});
+                             }
+#ifdef Q_OS_LINUX
+                             // 缓存会话仍在发射信号，延长其生命周期到下一轮事件循环。
+                             QTimer::singleShot(0, &playbackWatchdog,
+                                                [session = cacheSession]() mutable { session.reset(); });
+#endif
+                             releaseAudioCacheSession();
+                             pendingFailure = false;
+                             error.clear();
+                             startMediaSource(url, {}, playlist);
+                         });
+        QObject::connect(cacheSession.get(), &AudioCacheSession::committed, player.get(),
+                         [this, sessionToken](AudioCacheEntry entry) {
+                             if (sessionToken == sourceSerial && audioCacheStore) {
+                                 activeCachePin = audioCacheStore->pin(entry.cacheKey, entry.blobPath);
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+                                 appleAnalysisFile = std::make_shared<const QString>(entry.blobPath);
+#endif
+                             }
+                         });
+        if (cacheSession->start()) {
+            return;
+        }
+        // 本地缓存暂存文件不可写时，无缝回退到原有 HttpAudioStream 流式路径继续播放。
+        releaseAudioCacheSession();
+    }
     pendingSource = url;
-    stream = std::make_unique<HttpAudioStream>(url);
+    stream = std::make_unique<HttpAudioStream>(url, ProviderRegistry::instance().mediaUserAgent(mediaProvider));
     stream->ready = [this, url] {
         if (outputUnavailable) {
             return;
@@ -351,18 +534,7 @@ void AudioPlayer::startMediaSource(const QUrl &url) {
         }
     };
     stream->transportChanged = [this] { diagnose("media-transfer"); };
-    stream->failed = [this] {
-        pendingFailure = true;
-        if (player->source().isEmpty()) {
-            error = QStringLiteral("音频连接失败，请重试或打开来源页面");
-            pendingSource.clear();
-            playbackRequested = false;
-            playbackWatchdog.stop();
-        }
-        if (playbackChanged) {
-            playbackChanged();
-        }
-    };
+    stream->failed = [this] { handleStreamFailure(); };
     if (!stream->start()) {
         error = QStringLiteral("无法创建音频缓冲，请检查临时目录空间");
         pendingSource.clear();
@@ -529,12 +701,15 @@ bool AudioPlayer::applyPendingOutputFormatObservation() {
  * 校验音源并交给系统解码播放，沿用原生状态和错误反馈。
  */
 bool AudioPlayer::load(QString input, bool offline, bool alternative, QString provider, double position,
-                       bool paused) {
+                       bool paused, CacheOptions cacheOptions) {
     if (!std::isfinite(position) || position < 0 || position > 1e12) {
         return false;
     }
     QUrl url(input);
-    if (!allowsPlaybackSource(url, offline, alternative, provider)) {
+    const bool cachedBlob =
+        (cacheOptions.pin.valid() && url.isLocalFile() && url.toLocalFile() == cacheOptions.pin.filePath()) ||
+        isAuthorizedCachedBlob(url, audioCacheStore);
+    if (!cachedBlob && !allowsPlaybackSource(url, offline, alternative, provider)) {
         diagnose("load-rejected");
         return false;
     }
@@ -561,6 +736,7 @@ bool AudioPlayer::load(QString input, bool offline, bool alternative, QString pr
     decodeClock.restart();
     // 每次加载隔离旧媒体会话，防止旧解码器的迟到错误污染新曲目。
     createPlayer();
+    activeCachePin = std::move(cacheOptions.pin);
     if (diagnosticsEnabled || spectrumEnabled) {
         observeDecodedBuffers();
     }
@@ -588,7 +764,7 @@ bool AudioPlayer::load(QString input, bool offline, bool alternative, QString pr
     playbackRequested = !paused;
     pcm.reset(output.device(), outputPolicy, qint64(position));
     pcm.pause(paused);
-    startMediaSource(url);
+    startMediaSource(url, cacheOptions);
     if (playbackRequested) {
         playbackWatchdog.start();
     }
@@ -670,8 +846,17 @@ void AudioPlayer::control(QString action, double value) {
         output.setVolume(float(std::clamp(value, 0., 1.)));
     }
 }
+
+QJsonObject AudioPlayer::streamTransportState() const {
+    if (stream) {
+        return stream->diagnosticState();
+    }
+    return cacheSession ? cacheSession->diagnosticState() : QJsonObject{};
+}
+
 QVariantMap AudioPlayer::state() const {
     const auto position = recoveryPosition >= 0 ? recoveryPosition : playbackPosition();
+    const int retryAfterMs = failureRecoverable ? streamTransportState()["mediaRetryAfterMs"].toInt() : 0;
     return {{"playing", playbackRequested && !outputUnavailable && error.isEmpty() &&
                             (player->isPlaying() || decoderThrottled || (decoderEnded && !sourceEnded))},
             {"position", position},
@@ -681,6 +866,7 @@ QVariantMap AudioPlayer::state() const {
             {"ended", ended},
             {"error", error},
             {"recoverable", failureRecoverable},
+            {"retryAfterMs", retryAfterMs},
             {"errorCode", errorCode},
             {"backendFailureCategory", backendFailureCategory},
             {"reportedHttpStatus", reportedHttpStatus},
@@ -731,7 +917,8 @@ QJsonObject AudioPlayer::diagnosticState() const {
         codec > int(QMediaFormat::AudioCodec::LastAudioCodec)) {
         codec = int(QMediaFormat::AudioCodec::Unspecified);
     }
-    auto values = stream ? stream->diagnosticState() : QJsonObject{};
+    auto values =
+        stream ? stream->diagnosticState() : (cacheSession ? cacheSession->diagnosticState() : QJsonObject{});
     const auto outputValues = pcm.snapshot();
     for (auto it = outputValues.begin(); it != outputValues.end(); ++it) {
         values[it.key()] = it.value();
@@ -850,6 +1037,12 @@ void AudioPlayer::observeDecodedBuffers() {
 }
 
 AudioPlayer::~AudioPlayer() {
+    if (persistGuard) {
+        std::lock_guard<std::mutex> lock(persistGuard->mutex);
+        persistGuard->cancelled = true;
+        persistGuard->receiver = nullptr;
+        persistGuard->player = nullptr;
+    }
     playbackWatchdog.stop();
     // 先停探测线程再释放播放器与 PCM：退出最多等一次在途的平台调用。
     outputFormatProbe.reset();
@@ -867,6 +1060,12 @@ void AudioPlayer::releasePlayer() {
     if (stream) {
         stream->cancel();
     }
+    if (cacheDevice) {
+        cacheDevice->cancel();
+    }
+    if (cacheSession) {
+        cacheSession->cancel();
+    }
     if (player) {
         // 销毁旧会话期间不再发送状态快照，避免访问正在释放的成员。
         player->blockSignals(true);
@@ -874,6 +1073,7 @@ void AudioPlayer::releasePlayer() {
     decodedOutput.reset();
     player.reset();
     stream.reset();
+    releaseAudioCacheSession();
 }
 
 qint64 AudioPlayer::playbackPosition() const {

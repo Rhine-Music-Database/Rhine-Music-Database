@@ -1,4 +1,5 @@
 #include "SettingsSchema.h"
+#include "ArchiveKeyboard.h"
 #include "GraphicsBackend.h"
 #include "Host.h"
 #include "MusicLibrary.h"
@@ -8,7 +9,6 @@
 #if RHINE_SENTRY
 #include "SentryTelemetry.h"
 #endif
-#include "render/AndroidRenderPolicy.h"
 #include "render/RenderModePolicy.h"
 #include "fg/FgCapability.h"
 #include "fg/FgConfig.h"
@@ -39,6 +39,34 @@ QVector<SettingChoice> motionChoices() {
 
 QVector<SettingChoice> trayQuitChoices() {
     return {{"quit", QStringLiteral("退出播放器")}, {"tray", QStringLiteral("最小化到托盘")}};
+}
+
+QVector<SettingChoice> archiveTrackChoices() {
+    return {{"play", QStringLiteral("直接播放")}, {"preview", QStringLiteral("查看下首歌名")},
+            {"details", QStringLiteral("展示详情")}};
+}
+
+bool archiveVerticalCollections(const SettingsContext &context) {
+    return ArchiveKeyboard::verticalCollections(
+        context.host ? context.host->preference(QLatin1String(ArchiveKeyboard::PreferenceKey)) : QString());
+}
+
+QString archiveTrackKeyTitle(const SettingsContext &context) {
+    return archiveVerticalCollections(context) ? QStringLiteral("左右方向键操作")
+                                               : QStringLiteral("上下方向键操作");
+}
+
+QString archiveColumnKeyTitle(const SettingsContext &context) {
+    return archiveVerticalCollections(context) ? QStringLiteral("上下方向键操作")
+                                               : QStringLiteral("左右方向键操作");
+}
+
+QString archivePreviewDefault(const SettingsContext &) {
+    return PlatformFeatures::isIPad() ? QStringLiteral("preview") : QStringLiteral("play");
+}
+
+QString archiveEnterDefault(const SettingsContext &) {
+    return PlatformFeatures::isIPad() ? QStringLiteral("details") : QStringLiteral("play");
 }
 
 QVector<SettingChoice> appendReplaceChoices() {
@@ -72,6 +100,10 @@ bool textScaleVisible(const SettingsContext &) {
 
 bool desktopWindowVisible(const SettingsContext &) {
     return PlatformFeatures::DesktopWindowControls;
+}
+
+bool desktopHudVisible(const SettingsContext &) {
+    return PlatformFeatures::desktopHudAvailable();
 }
 
 bool desktopLyricsVisible(const SettingsContext &) {
@@ -152,14 +184,13 @@ QString aaMode(const SettingsContext &context) {
 }
 
 int renderPercent(const SettingsContext &context) {
-    const auto fallback = RhineRender::androidDefaultRenderScale();
     const auto environment = qgetenv("RHINE_RENDER_SCALE");
     const auto raw = environment.isEmpty()
                          ? (context.host ? context.host->preference("render-scale") : QString())
                          : QString::fromUtf8(environment);
     bool valid = false;
     const int value = raw.toInt(&valid);
-    return RhineRender::normalizedRenderPercent(valid ? value : 0, fallback);
+    return RhineRender::normalizedRenderPercent(valid ? value : 0, 100);
 }
 
 int supersample(const SettingsContext &context) {
@@ -309,6 +340,10 @@ QVector<SettingChoice> aaChoices(const SettingsContext &) {
             {"taa", "TAA"},
             {"fsr", "FSR"}};
 #endif
+}
+
+bool colorThemeEnabled(const SettingsContext &context) {
+    return !context.host || context.host->preference("case-appearance") != "glass";
 }
 
 QString themeLabel(const SettingsContext &, const SettingsValue &value) {
@@ -482,6 +517,33 @@ const QVector<SettingDescriptor> &descriptors() {
              .titleZh = "窗口显示",
              .actionLabel = "切换全屏 / F11",
              .visible = desktopWindowVisible});
+        add({.id = "archive-tutorial",
+             .section = SectionId::Preferences,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "archive-tutorial",
+                         .actionPrefix = "setting:archive-tutorial:"},
+             .storage = StorageType::OnOff,
+             .order = 118,
+             .titleEn = "ARCHIVE TUTORIAL",
+             .titleZh = "新手教程",
+             .defaultValue = On,
+             .choices = {{On, "显示"}, {Off, "隐藏"}},
+             .visible = desktopHudVisible});
+#if defined(Q_OS_ANDROID)
+        add({.id = "app-mode",
+             .section = SectionId::Preferences,
+             .kind = SettingKind::Action,
+             .binding = {.kind = BindingKind::Action, .action = "app-mode:lite"},
+             .storage = StorageType::None,
+             .order = 104,
+             .titleEn = "APP MODE",
+             .titleZh = "使用模式",
+             .description = "切换后完全退出并重新启动应用，再从桌面图标进入行动模式。",
+             .showDescription = true,
+             .actionLabel = "切换到行动模式",
+             .restartHint = QStringLiteral("重启应用后生效")});
+#endif
         add({.id = "close-behavior",
              .section = SectionId::Preferences,
              .kind = SettingKind::Choice,
@@ -493,7 +555,11 @@ const QVector<SettingDescriptor> &descriptors() {
              .order = 130,
              .titleEn = "CLOSE WINDOW",
              .titleZh = "点击关闭窗口",
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+             .defaultValue = "tray",
+#else
              .defaultValue = "quit",
+#endif
              .choices = trayQuitChoices(),
              .visible = closeVisible});
         add({.id = "theme",
@@ -506,7 +572,20 @@ const QVector<SettingDescriptor> &descriptors() {
              .titleZh = "界面配色",
              .defaultValue = "system",
              .choices = themeChoices(),
+             .enabled = colorThemeEnabled,
              .label = themeLabel});
+        add({.id = "case-appearance",
+             .section = SectionId::Preferences,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "case-appearance",
+                         .actionPrefix = "setting:case-appearance:"},
+             .storage = StorageType::Enum,
+             .order = 103,
+             .titleEn = "THEME",
+             .titleZh = "主题",
+             .defaultValue = "classic",
+             .choices = {{"classic", "莱茵"}, {"glass", "透明"}}});
         add({.id = "text-scale",
              .section = SectionId::Preferences,
              .kind = SettingKind::Choice,
@@ -532,6 +611,20 @@ const QVector<SettingDescriptor> &descriptors() {
              .titleZh = "播放键样式",
              .defaultValue = "plain",
              .choices = {{"boxed", QStringLiteral("方块")}, {"plain", QStringLiteral("无方块")}}});
+#ifdef Q_OS_WIN
+        add({.id = "taskbar-title",
+             .section = SectionId::Preferences,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "taskbar-title",
+                         .actionPrefix = "setting:taskbar-title:"},
+             .storage = StorageType::Enum,
+             .order = 116,
+             .titleEn = "TASKBAR TITLE",
+             .titleZh = "任务栏标题",
+             .defaultValue = "track",
+             .choices = {{"track", QStringLiteral("歌名 - 歌手 - 软件名")}, {"app", QStringLiteral("软件名称")}}});
+#endif
         if constexpr (PlatformFeatures::InterfaceSounds) {
             add({.id = "ui-sounds",
                  .section = SectionId::Preferences,
@@ -692,7 +785,7 @@ const QVector<SettingDescriptor> &descriptors() {
              .order = 140,
              .titleEn = "KEEP LIST ON SWITCH",
              .titleZh = "切歌不打开详情",
-             .description = "上一首、下一首与自动切歌保持在当前列表；资料库按 ENTER 直接播放，不进入详情。",
+             .description = "播放器切歌时保持在当前列表。",
              .defaultValue = Off,
              .choices = onOffChoices()});
         add({.id = "single-play-mode",
@@ -708,6 +801,149 @@ const QVector<SettingDescriptor> &descriptors() {
              .titleZh = "点击播放单曲",
              .defaultValue = "replace",
              .choices = appendReplaceChoices()});
+        add({.id = "archive-disc-action",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "archive-disc-action",
+                         .actionPrefix = "setting:archive-disc-action:"},
+             .storage = StorageType::Enum,
+             .order = 121,
+             .titleEn = "DISC CLICK",
+             .titleZh = "点唱片的操作",
+             .defaultValue = "play",
+             .defaultTarget = archivePreviewDefault,
+             .choices = archiveTrackChoices(),
+             .visible = desktopHudVisible});
+        add({.id = "archive-enter-action",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "archive-enter-action",
+                         .actionPrefix = "setting:archive-enter-action:"},
+             .storage = StorageType::Enum,
+             .order = 122,
+             .titleEn = "ENTER KEY ACTION",
+             .titleZh = "Enter 键操作",
+             .defaultValue = "play",
+             .defaultTarget = archiveEnterDefault,
+             .choices = {{"details", "打开歌曲详情"}, {"play", "播放歌曲"}},
+             .visible = desktopHudVisible});
+        add({.id = "archive-arrow-keys",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = ArchiveKeyboard::PreferenceKey,
+                         .actionPrefix = "setting:archive-arrow-keys:"},
+             .storage = StorageType::Enum,
+             .order = 123,
+             .titleEn = "ARROW KEY LAYOUT",
+             .titleZh = "方向键布局",
+             .defaultValue = ArchiveKeyboard::DefaultVerticalCollections
+                                 ? ArchiveKeyboard::VerticalCollectionsValue
+                                 : ArchiveKeyboard::VerticalTracksValue,
+             .choices = {{ArchiveKeyboard::VerticalCollectionsValue, QStringLiteral("左右选曲 / 上下换专辑")},
+                         {ArchiveKeyboard::VerticalTracksValue, QStringLiteral("上下选曲 / 左右换专辑")}},
+             .visible = desktopHudVisible});
+        add({.id = "archive-track-key-action",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "archive-track-key-action",
+                         .actionPrefix = "setting:archive-track-key-action:"},
+             .storage = StorageType::Enum,
+             .order = 124,
+             .titleEn = "TRACK ARROW KEYS",
+             .titleZh = ArchiveKeyboard::DefaultVerticalCollections ? "左右方向键操作" : "上下方向键操作",
+             .defaultValue = "preview",
+             .choices = archiveTrackChoices(),
+             .visible = desktopHudVisible,
+             .title = archiveTrackKeyTitle});
+        add({.id = "archive-column-key-action",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "archive-column-key-action",
+                         .actionPrefix = "setting:archive-column-key-action:"},
+             .storage = StorageType::Enum,
+             .order = 125,
+             .titleEn = "ALBUM ARROW KEYS",
+             .titleZh = ArchiveKeyboard::DefaultVerticalCollections ? "上下方向键操作" : "左右方向键操作",
+             .defaultValue = "preview",
+             .choices = {{"preview", QStringLiteral("预览专辑")}, {"play", QStringLiteral("直接切换播放")}},
+             .visible = desktopHudVisible,
+             .title = archiveColumnKeyTitle});
+        add({.id = "archive-wheel-action",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "archive-wheel-action",
+                         .actionPrefix = "setting:archive-wheel-action:"},
+             .storage = StorageType::Enum,
+             .order = 126,
+             .titleEn = "MOUSE WHEEL",
+             .titleZh = "鼠标滚轮操作",
+             .defaultValue = "play",
+             .defaultTarget = archivePreviewDefault,
+             .choices = archiveTrackChoices(),
+             .visible = desktopHudVisible});
+        add({.id = "archive-drag-action",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "archive-drag-action",
+                         .actionPrefix = "setting:archive-drag-action:"},
+             .storage = StorageType::Enum,
+             .order = 127,
+             .titleEn = "DISC DRAG",
+             .titleZh = "拖动唱片的操作",
+             .defaultValue = "play",
+             .defaultTarget = archivePreviewDefault,
+             .choices = archiveTrackChoices(),
+             .visible = desktopHudVisible});
+        add({.id = "lyrics-font-scale",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "lyrics-font-scale",
+                         .actionPrefix = "setting:lyrics-font-scale:"},
+             .storage = StorageType::Enum,
+             .order = 89,
+             .titleEn = "LYRIC FONT SIZE",
+             .titleZh = "主歌词字号",
+             .description = "调整主歌词页正文与翻译的文字大小。",
+             .defaultValue = "100",
+             .choices = {{"85", "85%"}, {"100", "100%"}, {"115", "115%"}, {"130", "130%"}},
+             .visible = desktopHudVisible});
+        add({.id = "lyrics-blur",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "lyrics-blur",
+                         .actionPrefix = "setting:lyrics-blur:"},
+             .storage = StorageType::OnOff,
+             .order = 90,
+             .titleEn = "LYRIC BLUR",
+             .titleZh = "模糊后续歌词",
+             .description = "跟随播放时弱化后续歌词，手动浏览时显示清晰文本。",
+             .defaultValue = On,
+             .choices = onOffChoices(),
+             .visible = desktopHudVisible});
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+        add({.id = "cantonese-spelling",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "cantoneseSpelling",
+                         .actionPrefix = "setting:cantonese-spelling:"},
+             .storage = StorageType::Enum,
+             .order = 95,
+             .titleEn = "CANTONESE ROMANIZATION",
+             .titleZh = "粤语注音拼法",
+             .description = "用于主歌词和桌面歌词，例如「你好」可显示为 néih hóu 或 nei⁵ hou²。",
+             .defaultValue = "yale",
+             .choices = {{"yale", "耶鲁拼音"}, {"jyutping", "粤拼"}}});
+#endif
         add({.id = "desktop-lyrics",
              .section = SectionId::Playback,
              .kind = SettingKind::Action,
@@ -742,7 +978,7 @@ const QVector<SettingDescriptor> &descriptors() {
              .order = 110,
              .titleEn = "RIGHT MASK",
              .titleZh = "右侧画面遮罩",
-              // 出厂默认 0（关闭）：曲库页不压暗右侧画面。
+             // 出厂默认 0（关闭）：曲库页不压暗右侧画面。
              .defaultValue = "0",
              .minimum = 0,
              .maximum = 100,
@@ -944,7 +1180,7 @@ const QVector<SettingsSection> &sections() {
         {SectionId::Rendering, 5, 50, "RENDERING SETTINGS", "渲染设置", {}, 0, alwaysVisible},
         {SectionId::Experimental, 6, 60, "EXPERIMENTAL FEATURES", "实验性功能", "experimental", 120,
          discRotationVisible},
-        {SectionId::Storage, 7, 70, "STORAGE", "存储与缓存", "storage", 174, alwaysVisible},
+        {SectionId::Storage, 7, 70, "STORAGE", "存储与缓存", "storage", 274, alwaysVisible},
 #if RHINE_SENTRY && defined(Q_OS_MACOS)
         {SectionId::Performance, 8, 80, "PERFORMANCE", "性能与诊断", "performance", 436, alwaysVisible},
 #elif RHINE_SENTRY
@@ -1016,8 +1252,7 @@ QString normalize(const SettingDescriptor &descriptor, const SettingsContext &co
         bool ok = false;
         auto value = raw.toInt(&ok);
         if (descriptor.id == "render-scale") {
-            return QString::number(RhineRender::normalizedRenderPercent(
-                ok ? value : 0, RhineRender::androidDefaultRenderScale()));
+            return QString::number(RhineRender::normalizedRenderPercent(ok ? value : 0, 100));
         }
         if (!ok) {
             value = fallback.toInt(&ok);
@@ -1133,6 +1368,13 @@ SettingsValue read(const SettingDescriptor &descriptor, const SettingsContext &c
     value.integer = value.canonical.toInt(&ok);
     value.valid = ok || !value.canonical.isEmpty();
     return value;
+}
+
+QString displayTitle(const SettingDescriptor &descriptor, const SettingsContext &context) {
+    if (descriptor.title) {
+        return descriptor.title(context);
+    }
+    return descriptor.titleZh;
 }
 
 QString displayLabel(const SettingDescriptor &descriptor, const SettingsContext &context) {

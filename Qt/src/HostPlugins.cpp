@@ -4,7 +4,9 @@
 #endif
 #include "AppStorage.h"
 #include "PluginInstaller.h"
+#include "PluginMarketRelease.h"
 #include "ProviderRegistry.h"
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
@@ -16,9 +18,271 @@
 #include <QSaveFile>
 #include <QSet>
 #include <QUuid>
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+#include <QtCore/private/qandroidextras_p.h>
+#include <jni.h>
+#endif
+#include <algorithm>
 #include <utility>
 
+namespace {
+const QString MarketRepository = QStringLiteral("Rhine-Music-Database/Rhine-Plugin-Market");
+const QString MarketApi = QStringLiteral("https://api.github.com/repos/") + MarketRepository + "/releases";
+const QString MarketDownloads = QStringLiteral("https://github.com/") + MarketRepository + "/releases/download/";
+const QString MarketProxy = QStringLiteral("https://plugin.mikequ.top");
+constexpr qint64 MarketIndexLimit = 8 * 1024 * 1024;
+constexpr int MarketDownloadTimeoutMs = 120000;
+constexpr int MarketSourceTimeoutMs = 30000;
+
+#ifdef Q_OS_ANDROID
+QString androidExternalPluginRoot() {
+    const QJniObject context(QNativeInterface::QAndroidApplication::context());
+    if (!context.isValid()) {
+        return {};
+    }
+    const QJniObject external = context.callObjectMethod(
+        "getExternalFilesDir", "(Ljava/lang/String;)Ljava/io/File;", static_cast<jstring>(nullptr));
+    if (!external.isValid()) {
+        return {};
+    }
+    const QJniObject parent =
+        external.callObjectMethod("getParentFile", "()Ljava/io/File;");
+    if (!parent.isValid()) {
+        return {};
+    }
+    const auto parentPath =
+        parent.callMethod<jstring>("getAbsolutePath").toString();
+    return parentPath.isEmpty() ? QString() : parentPath + "/file/plugin";
+}
+#endif
+
+QList<QUrl> marketMirrors(const QUrl &upstream, const QString &proxyPath) {
+    static const QStringList prefixes{
+        "https://gh-proxy.org/", "https://v4.gh-proxy.org/", "https://v6.gh-proxy.org/",
+        "https://cdn.gh-proxy.org/", "https://axisnow.gh-proxy.org/",
+    };
+    QList<QUrl> urls{upstream};
+    for (const auto &prefix : prefixes) {
+        urls.append(QUrl(prefix + upstream.toString(QUrl::FullyEncoded)));
+    }
+    urls.append(QUrl(MarketProxy + proxyPath));
+    return urls;
+}
+
+struct MarketPackage {
+    QString id;
+    QString name;
+    QString version;
+    QString sha256;
+    qint64 size;
+};
+
+struct MarketIndexAsset {
+    QList<QUrl> urls;
+    QByteArray sha256;
+};
+
+QByteArray readSha256Digest(const QString &value) {
+    static const QRegularExpression digest(QStringLiteral(R"(\Asha256:([0-9a-f]{64})\z)"));
+    const auto match = digest.match(value);
+    return match.hasMatch() ? match.captured(1).toLatin1() : QByteArray();
+}
+
+bool isSameMarketSite(const QUrl &index, const QUrl &target) {
+    if (index.isLocalFile()) {
+        return target.isLocalFile();
+    }
+    return target.scheme() == "https" && target.host() == index.host() &&
+           target.port(443) == index.port(443);
+}
+
+MarketPackage readMarketPackage(const QJsonObject &file) {
+    // 发布包以 <id>-<SemVer>.rhineplugin 命名，文件名中的下划线表示构建元数据的加号。
+    static const QRegularExpression filename(QStringLiteral(
+        R"(\A([a-z0-9-]{1,40}?)-((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))"
+        R"((?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:_[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?))"
+        R"(\.rhineplugin\z)"));
+    const auto name = file["name"].toString();
+    const auto identity = filename.match(name);
+    const auto hash = readSha256Digest(file["digest"].toString());
+    const auto id = identity.captured(1);
+    const auto size = file["size"].toInteger();
+    if (!PluginInstaller::validId(id) || hash.isEmpty() ||
+        size <= 0 || size > PluginInstaller::MaxPackageBytes) {
+        return {};
+    }
+    auto version = identity.captured(2);
+    version.replace('_', '+');
+    return {id, name, version, QString::fromLatin1(hash), size};
+}
+
+MarketIndexAsset findMarketIndexAsset(const QJsonArray &files, const QUrl &index, const QString &tag,
+                                      bool useMirrors, bool isOfficialMarket) {
+    for (const auto &entry : files) {
+        const auto file = entry.toObject();
+        if (file["name"].toString() != "index.json") {
+            continue;
+        }
+        const auto sha256 = readSha256Digest(file["digest"].toString());
+        if (useMirrors) {
+            if (PluginMarketRelease::version(tag).isNull() || !tag.startsWith('v')) {
+                return {};
+            }
+            const auto path = QStringLiteral("/releases/download/") + tag + "/index.json";
+            return {marketMirrors(QUrl(MarketDownloads + tag + "/index.json"), path), sha256};
+        }
+        const auto download = file["download_url"].toString(file["browser_download_url"].toString());
+        const auto assetUrl = index.resolved(QUrl(download));
+        const auto releasePath = QStringLiteral("/releases/download/") + tag + "/index.json";
+        if (download.isEmpty() || !assetUrl.isValid() || !isSameMarketSite(index, assetUrl) ||
+            !assetUrl.userInfo().isEmpty() || assetUrl.fileName() != "index.json" ||
+            (isOfficialMarket && assetUrl.path() != releasePath)) {
+            return {};
+        }
+        return {{assetUrl}, sha256};
+    }
+    return {};
+}
+
+QJsonArray readMarketIndex(const QJsonDocument &document, const QUrl &index, const QString &tag,
+                           bool useMirrors, bool isOfficialMarket) {
+    static const QRegularExpression sha256Pattern(QStringLiteral(R"(\A[0-9a-f]{64}\z)"));
+    QJsonArray plugins;
+    QSet<QString> seen;
+    const auto releasePrefix = MarketDownloads + tag + "/";
+    const auto officialPathPrefix = QStringLiteral("/releases/download/") + tag + "/";
+    for (const auto &entry : document.object()["plugins"].toArray()) {
+        const auto value = entry.toObject();
+        const auto id = value["id"].toString();
+        const auto version = value["version"].toString();
+        const auto package = value["package"].toObject();
+        const auto rawUrl = package["url"].toString();
+        const auto size = package["size"].toInteger();
+        const auto sha256 = package["sha256"].toString();
+        if (!PluginInstaller::validId(id) || seen.contains(id) || version.isEmpty() ||
+            size <= 0 || size > PluginInstaller::MaxPackageBytes || !sha256Pattern.match(sha256).hasMatch()) {
+            continue;
+        }
+        QUrl packageUrl;
+        if (useMirrors) {
+            if (!rawUrl.startsWith(releasePrefix)) {
+                continue;
+            }
+            packageUrl = QUrl(rawUrl);
+            const auto fileName = rawUrl.sliced(releasePrefix.size());
+            if (!packageUrl.isValid() || !packageUrl.userInfo().isEmpty() || fileName.isEmpty() ||
+                fileName.contains('/') || !fileName.endsWith(".rhineplugin")) {
+                continue;
+            }
+        } else {
+            packageUrl = index.resolved(QUrl(rawUrl));
+            const auto fileName = packageUrl.fileName();
+            if (rawUrl.isEmpty() || !packageUrl.isValid() || !isSameMarketSite(index, packageUrl) ||
+                !packageUrl.userInfo().isEmpty() || !fileName.endsWith(".rhineplugin") ||
+                (isOfficialMarket && packageUrl.path() != officialPathPrefix + fileName)) {
+                continue;
+            }
+        }
+        seen.insert(id);
+        const auto displayName = value["name"].toString();
+        plugins.append(QJsonObject{{"id", id},
+                                   {"name", displayName.isEmpty() ? id : displayName},
+                                   {"version", version},
+                                   {"package", QJsonObject{{"url", packageUrl.toString()},
+                                                           {"size", size},
+                                                           {"sha256", sha256}}}});
+    }
+    return plugins;
+}
+
+struct PackageTransfer {
+    QCryptographicHash digest{QCryptographicHash::Sha256};
+    QString error;
+    bool writeFailed = false;
+};
+
+using MarketReplyFilter = std::function<bool(QNetworkReply *)>;
+using MarketReplyReady = std::function<void(QNetworkReply *, const QUrl &)>;
+
+/** 同时发出有限大小的请求。胜出后交接该连接，并立即停止其他请求。 */
+void raceMarketReplies(QNetworkAccessManager &network, QObject *owner, const QList<QUrl> &urls,
+                       int timeoutMs, qint64 bufferLimit, bool waitForBody, bool useMirrors,
+                       MarketReplyFilter accepts, MarketReplyReady ready) {
+    auto *race = new QObject(owner);
+    auto pending = std::make_shared<QSet<QNetworkReply *>>();
+    const auto select = [race, pending, ready](QNetworkReply *winner, const QUrl &url) {
+        const auto replies = std::exchange(*pending, {});
+        for (auto *reply : replies) {
+            QObject::disconnect(reply, nullptr, race, nullptr);
+            if (reply != winner) {
+                reply->abort();
+                reply->deleteLater();
+            }
+        }
+        race->deleteLater();
+        ready(winner, url);
+    };
+    if (urls.isEmpty()) {
+        select(nullptr, {});
+        return;
+    }
+    for (const auto &url : urls) {
+        QNetworkRequest request{url};
+        request.setTransferTimeout(timeoutMs);
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                             useMirrors ? QNetworkRequest::NoLessSafeRedirectPolicy
+                                        : QNetworkRequest::SameOriginRedirectPolicy);
+        auto *reply = network.get(request);
+        pending->insert(reply);
+        reply->setReadBufferSize(bufferLimit);
+        auto *timer = new QTimer(reply);
+        timer->setSingleShot(true);
+        timer->setTimerType(Qt::PreciseTimer);
+        QObject::connect(timer, &QTimer::timeout, reply, &QNetworkReply::abort);
+        timer->start(timeoutMs);
+        const auto trySelect = [reply, url, pending, timer, accepts, select] {
+            if (!pending->contains(reply) || reply->error() != QNetworkReply::NoError ||
+                reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200 || !accepts(reply)) {
+                return false;
+            }
+            timer->stop();
+            select(reply, url);
+            return true;
+        };
+        if (waitForBody) {
+            QObject::connect(reply, &QNetworkReply::readyRead, race, [reply, bufferLimit] {
+                if (reply->bytesAvailable() >= bufferLimit) {
+                    reply->abort();
+                }
+            });
+        } else {
+            QObject::connect(reply, &QNetworkReply::metaDataChanged, race, trySelect);
+        }
+        QObject::connect(reply, &QNetworkReply::finished, race, [reply, pending, trySelect, select] {
+            if (trySelect()) {
+                return;
+            }
+            pending->remove(reply);
+            reply->deleteLater();
+            if (pending->isEmpty()) {
+                select(nullptr, {});
+            }
+        });
+    }
+}
+}
+
 QString Host::pluginRoot() const {
+#ifdef Q_OS_ANDROID
+    // Lite installs through Android's external app files directory. FullMode
+    // must scan that same root so installed plugins and disabled state survive
+    // a mode switch without a copy or reinstall.
+    const auto external = androidExternalPluginRoot();
+    if (!external.isEmpty()) {
+        return external;
+    }
+#endif
     return AppStorage::dataDirectory() + "/plugins";
 }
 
@@ -151,7 +415,7 @@ QJsonArray Host::installedPluginManifests() const {
     return values;
 }
 QStringList Host::disabledPlugins() const {
-    QFile file(AppStorage::dataDirectory() + "/plugins-state.json");
+    QFile file(pluginRoot() + "/plugins-state.json");
     if (!file.open(QIODevice::ReadOnly)) {
         return {};
     }
@@ -166,7 +430,7 @@ QStringList Host::disabledPlugins() const {
     return values;
 }
 bool Host::writeDisabledPlugins(const QStringList &disabled) {
-    const auto directory = AppStorage::dataDirectory();
+    const auto directory = pluginRoot();
     if (!QDir().mkpath(directory)) {
         return false;
     }
@@ -200,7 +464,7 @@ QJsonArray Host::pluginManagerState() const {
             {"license", value["license"].toString()},
             {"enabled", pluginEnabled(id)},
             {"compatibilityProblem", pluginProblem(id)},
-            {"userInstalled", QDir(AppStorage::dataDirectory() + "/plugins/" + id).exists()},
+            {"userInstalled", QDir(pluginRoot() + "/" + id).exists()},
         });
     }
     return values;
@@ -213,7 +477,8 @@ QJsonObject Host::pluginDetail(QString id) const {
             result["enabled"] = pluginEnabled(id);
             result["compatibilityProblem"] = pluginProblem(id);
             result["installed"] = true;
-            result["userInstalled"] = QDir(AppStorage::dataDirectory() + "/plugins/" + id).exists();
+            result["canLogin"] = pluginSupportsLogin(id);
+            result["userInstalled"] = QDir(pluginRoot() + "/" + id).exists();
             for (const auto &entry : marketplacePlugins) {
                 const auto market = entry.toObject();
                 if (market["id"].toString() == id) {
@@ -238,16 +503,17 @@ QJsonObject Host::pluginDetail(QString id) const {
     return {};
 }
 QString Host::marketplaceUrl() const {
-    static const QString fallback =
-        QStringLiteral("https://raw.githubusercontent.com/MikeQu223/Rhine-Plugin-Market/main/index.json");
+    static const QString fallback = MarketApi + "/latest";
     const auto configured = qEnvironmentVariable("RHINE_PLUGIN_MARKETPLACE_URL");
     return configured.isEmpty() ? fallback : configured;
 }
 QJsonObject Host::pluginMarketplaceState() const {
     QHash<QString, QString> installedVersions;
+    QHash<QString, QString> installedNames;
     for (const auto &manifest : installedPluginManifests()) {
         const auto value = manifest.toObject();
         installedVersions.insert(value["id"].toString(), value["version"].toString());
+        installedNames.insert(value["id"].toString(), value["display"].toObject()["name"].toString());
     }
     QJsonArray plugins;
     int updatesAvailable = 0;
@@ -256,7 +522,14 @@ QJsonObject Host::pluginMarketplaceState() const {
         const auto id = value["id"].toString();
         const auto installedVersion = installedVersions.value(id);
         const auto updateAvailable = m_marketComparisons[id].toInt() > 0;
+        const auto marketName = value["name"].toString();
+        auto displayName = installedNames.value(id);
+        if (displayName.isEmpty()) {
+            displayName = marketName.isEmpty() ? id : marketName;
+        }
+        value["name"] = displayName;
         value["installedVersion"] = installedVersion;
+        value["canLogin"] = pluginSupportsLogin(id);
         value["updateAvailable"] = updateAvailable;
         if (updateAvailable) {
             ++updatesAvailable;
@@ -275,6 +548,7 @@ QJsonObject Host::pluginMarketplaceState() const {
             {"installProgress", marketplaceInstallProgress},
             {"updatesAvailable", updatesAvailable},
             {"status", marketplaceStatus},
+            {"compatibilityNotice", marketplaceCompatibilityNotice},
             {"plugins", plugins}};
 }
 void Host::updateMarketplaceInstallProgress(bool force) {
@@ -307,14 +581,15 @@ void Host::checkPluginUpdates() {
     refreshPluginMarketplace();
 }
 void Host::refreshPluginMarketplace() {
-    const auto url = marketplaceUrl();
-    if (offline && !QUrl(url).isLocalFile()) {
+    const QUrl index(marketplaceUrl());
+    if (offline && !index.isLocalFile()) {
         marketplaceStatus = QStringLiteral("离线模式，可导入本地插件包");
         emit invalidated();
         return;
     }
-    if (url.isEmpty()) {
-        marketplaceStatus = QStringLiteral("未配置插件市场地址");
+    if (!index.isValid() || !index.userInfo().isEmpty() ||
+        (!index.isLocalFile() && (index.scheme() != "https" || index.host().isEmpty()))) {
+        marketplaceStatus = QStringLiteral("插件市场地址必须使用 HTTPS");
         emit invalidated();
         return;
     }
@@ -324,20 +599,58 @@ void Host::refreshPluginMarketplace() {
     marketplaceLoading = true;
     marketplaceStatus = QStringLiteral("正在读取插件市场…");
     emit invalidated();
-    const auto apply = [this](const QByteArray &bytes) {
-        const auto document = QJsonDocument::fromJson(bytes).object();
+    const auto client = PluginMarketRelease::version(PluginInstaller::clientVersion());
+    const bool useMirrors = index == QUrl(MarketApi + "/latest");
+    const bool isOfficialMarket = useMirrors || index == QUrl(MarketProxy + "/api/files");
+    const auto finishError = [this](const QString &error) {
+        marketplaceLoading = false;
+        marketplaceStatus = error;
+        emit invalidated();
+    };
+    const auto pluginsForRelease = [index, useMirrors, isOfficialMarket](const QJsonArray &files, const QString &tag) {
         QJsonArray plugins;
-        for (const auto &entry : document["plugins"].toArray()) {
-            const auto value = entry.toObject();
-            const auto id = value["id"].toString();
-            const auto path = value["path"].toString();
-            if (!value["id"].isString() || !PluginInstaller::validId(id) || !value["path"].isString() ||
-                !PluginInstaller::relativePath(path)) {
+        QSet<QString> seen;
+        for (const auto &entry : files) {
+            const auto file = entry.toObject();
+            const auto package = readMarketPackage(file);
+            if (package.id.isEmpty() || seen.contains(package.id)) {
                 continue;
             }
-            plugins.append(value);
+            QUrl packageUrl;
+            if (useMirrors) {
+                if (PluginMarketRelease::version(tag).isNull() || !tag.startsWith('v')) {
+                    continue;
+                }
+                packageUrl = QUrl(MarketDownloads + tag + "/" + package.name);
+            } else {
+                const auto download = file["download_url"].toString(file["browser_download_url"].toString());
+                packageUrl = index.resolved(QUrl(download));
+                const auto sameSite = index.isLocalFile()
+                                          ? packageUrl.isLocalFile()
+                                          : packageUrl.scheme() == "https" && packageUrl.host() == index.host() &&
+                                                packageUrl.port(443) == index.port(443);
+                const auto releasePath = "/releases/download/" + tag + "/" + package.name;
+                if (download.isEmpty() || !packageUrl.isValid() || !sameSite ||
+                    !packageUrl.userInfo().isEmpty() || packageUrl.fileName() != package.name ||
+                    (isOfficialMarket && packageUrl.path() != releasePath)) {
+                    continue;
+                }
+            }
+            seen.insert(package.id);
+            plugins.append(QJsonObject{{"id", package.id},
+                                       {"version", package.version},
+                                       {"package", QJsonObject{{"url", packageUrl.toString()},
+                                                               {"size", package.size},
+                                                               {"sha256", package.sha256}}}});
         }
+        return plugins;
+    };
+    const auto apply = [this](const QJsonArray &plugins, bool olderRelease) {
         marketplacePlugins = plugins;
+        marketplaceCompatibilityNotice.clear();
+        if (olderRelease) {
+            marketplaceCompatibilityNotice = QStringLiteral("当前插件非最新版本，请升级客户端");
+        }
         updateMarketplaceComparisons();
         int updatesAvailable = 0;
         for (const auto &entry : plugins) {
@@ -355,52 +668,177 @@ void Host::refreshPluginMarketplace() {
         marketplaceLoading = false;
         emit invalidated();
     };
-    if (url.startsWith("file:")) {
-        QFile file(QUrl(url).toLocalFile());
-        if (!file.open(QIODevice::ReadOnly)) {
-            marketplaceLoading = false;
-            marketplaceStatus = QStringLiteral("插件市场读取失败");
-            emit invalidated();
+    const auto resolveRelease = [this, index, useMirrors, isOfficialMarket, pluginsForRelease, apply,
+                                 finishError](const QJsonArray &files, const QString &tag, bool olderRelease) {
+        const auto fallback = pluginsForRelease(files, tag);
+        const auto indexAsset = findMarketIndexAsset(files, index, tag, useMirrors, isOfficialMarket);
+        if (indexAsset.urls.isEmpty()) {
+            apply(fallback, olderRelease);
             return;
         }
-        if (file.size() >= 8 * 1024 * 1024) {
-            marketplaceLoading = false;
-            marketplaceStatus = QStringLiteral("插件市场索引超出大小限制");
-            emit invalidated();
+        const auto finishFromBytes = [index, tag, useMirrors, isOfficialMarket, indexAsset, fallback,
+                                      olderRelease, apply, finishError](const QByteArray &bytes) {
+            if (!bytes.isEmpty() &&
+                (indexAsset.sha256.isEmpty() ||
+                 QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex() == indexAsset.sha256)) {
+                const auto parsed =
+                    readMarketIndex(QJsonDocument::fromJson(bytes), index, tag, useMirrors, isOfficialMarket);
+                if (!parsed.isEmpty()) {
+                    apply(parsed, olderRelease);
+                    return;
+                }
+            }
+            if (!fallback.isEmpty()) {
+                apply(fallback, olderRelease);
+                return;
+            }
+            finishError(QStringLiteral("插件市场读取失败"));
+        };
+        if (indexAsset.urls.first().isLocalFile()) {
+            QFile file(indexAsset.urls.first().toLocalFile());
+            const auto bytes = file.open(QIODevice::ReadOnly) ? file.read(MarketIndexLimit) : QByteArray();
+            finishFromBytes(bytes.size() < MarketIndexLimit ? bytes : QByteArray());
             return;
         }
-        apply(file.readAll());
-        return;
-    }
-    QNetworkRequest request{QUrl(url)};
-    request.setTransferTimeout(20000);
-    auto reply = network.get(request);
-    reply->setReadBufferSize(8 * 1024 * 1024);
-    connect(reply, &QNetworkReply::readyRead, reply, [reply] {
-        if (reply->bytesAvailable() >= 8 * 1024 * 1024) {
-            reply->abort();
-        }
-    });
-    QTimer::singleShot(20000, reply, [reply] {
-        if (!reply->isFinished()) {
-            reply->abort();
-        }
-    });
-    connect(reply, &QNetworkReply::finished, this, [this, reply, apply] {
-        const auto bytes = reply->readAll();
-        const auto ok = reply->error() == QNetworkReply::NoError &&
-                        reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200 &&
-                        bytes.size() < 8 * 1024 * 1024;
-        reply->deleteLater();
-        marketplaceLoading = false;
-        if (!ok) {
-            marketplaceStatus = QStringLiteral("插件市场读取失败");
-            emit invalidated();
+        const auto accepts = [index, tag, useMirrors, isOfficialMarket, indexAsset](QNetworkReply *reply) {
+            if (reply->bytesAvailable() >= MarketIndexLimit) {
+                return false;
+            }
+            const auto bytes = reply->peek(reply->bytesAvailable());
+            if (!indexAsset.sha256.isEmpty() &&
+                QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex() != indexAsset.sha256) {
+                return false;
+            }
+            return !readMarketIndex(QJsonDocument::fromJson(bytes), index, tag, useMirrors, isOfficialMarket)
+                        .isEmpty();
+        };
+        raceMarketReplies(network, this, indexAsset.urls, 20000, MarketIndexLimit, true, useMirrors, accepts,
+                          [finishFromBytes](QNetworkReply *reply, const QUrl &) {
+                              if (!reply) {
+                                  finishFromBytes({});
+                                  return;
+                              }
+                              const auto bytes = reply->readAll();
+                              reply->deleteLater();
+                              finishFromBytes(bytes);
+                          });
+    };
+    readMarketplaceJson(index, [this, index, client, useMirrors, isOfficialMarket, pluginsForRelease,
+                                resolveRelease, finishError](const QJsonDocument &document, const QString &error) {
+        if (!error.isEmpty()) {
+            finishError(error);
             return;
         }
-        apply(bytes);
+        const auto latest = document.object();
+        const auto files = PluginMarketRelease::latestAssets(latest);
+        if (!files.isArray()) {
+            finishError(QStringLiteral("插件市场发布列表格式无效"));
+            return;
+        }
+        const auto latestTag = PluginMarketRelease::latestTag(latest);
+        if (PluginMarketRelease::canUseLatest(latest, client, isOfficialMarket)) {
+            resolveRelease(files.toArray(), latestTag, false);
+            return;
+        }
+
+        const auto history = useMirrors ? QUrl(MarketApi)
+                                         : index.resolved(QUrl(index.isLocalFile() ? "releases.json" : "releases"));
+        const auto latestVersion = PluginMarketRelease::version(latestTag);
+        const auto selectRelease = [client, latestVersion, isOfficialMarket, pluginsForRelease](
+                                       const QJsonDocument &document) {
+            return PluginMarketRelease::newestCompatible(
+                document.array(), client, latestVersion, isOfficialMarket,
+                [&pluginsForRelease](const QJsonObject &release) {
+                    return !pluginsForRelease(release["assets"].toArray(), release["tag_name"].toString()).isEmpty();
+                });
+        };
+        readMarketplaceJson(
+            history,
+            [this, latestTag, selectRelease, resolveRelease, finishError](
+                const QJsonDocument &document, const QString &historyError) {
+                if (!historyError.isEmpty() || !document.isArray()) {
+                    finishError(historyError.isEmpty() ? QStringLiteral("插件市场历史发布列表格式无效") : historyError);
+                    return;
+                }
+                const auto release = selectRelease(document);
+                if (release.isEmpty()) {
+                    marketplacePlugins = {};
+                    marketplaceCompatibilityNotice.clear();
+                    updateMarketplaceComparisons();
+                    finishError(QStringLiteral("当前客户端没有兼容的插件，请升级客户端"));
+                    return;
+                }
+                const auto tag = release["tag_name"].toString();
+                resolveRelease(release["assets"].toArray(), tag, tag != latestTag);
+            },
+            [selectRelease](const QJsonDocument &document) {
+                return !selectRelease(document).isEmpty();
+            });
     });
 }
+
+void Host::readMarketplaceJson(const QUrl &index,
+                               std::function<void(const QJsonDocument &, const QString &)> done,
+                               std::function<bool(const QJsonDocument &)> prefersHistory) {
+    if (index.isLocalFile()) {
+        QFile file(index.toLocalFile());
+        if (!file.open(QIODevice::ReadOnly)) {
+            done({}, QStringLiteral("插件市场读取失败"));
+            return;
+        }
+        const auto bytes = file.read(MarketIndexLimit);
+        if (bytes.size() >= MarketIndexLimit) {
+            done({}, QStringLiteral("插件市场索引超出大小限制"));
+            return;
+        }
+        done(QJsonDocument::fromJson(bytes), {});
+        return;
+    }
+    const bool isLatest = index == QUrl(MarketApi + "/latest");
+    const bool useMirrors = isLatest || index == QUrl(MarketApi);
+    const auto urls = useMirrors ? marketMirrors(index, isLatest ? "/api/files" : "/api/releases")
+                                 : QList<QUrl>{index};
+    const auto sawHistory = std::make_shared<bool>(false);
+    const auto accepts = [isLatest, useMirrors, prefersHistory, sawHistory](QNetworkReply *reply) {
+        if (reply->bytesAvailable() >= MarketIndexLimit) {
+            return false;
+        }
+        const auto document = QJsonDocument::fromJson(reply->peek(reply->bytesAvailable()));
+        if (prefersHistory) {
+            if (!document.isArray()) {
+                return false;
+            }
+            // 有效但没有可安装版本的历史不能抢先取消其他源。
+            *sawHistory = true;
+            return prefersHistory(document);
+        }
+        if (!useMirrors) {
+            return !document.isNull();
+        }
+        const auto release = document.object();
+        const auto tag = PluginMarketRelease::latestTag(release);
+        const auto files = PluginMarketRelease::latestAssets(release).toArray();
+        return tag.startsWith('v') && !PluginMarketRelease::version(tag).isNull() &&
+               std::any_of(files.begin(), files.end(), [](const QJsonValue &file) {
+                   return !readMarketPackage(file.toObject()).id.isEmpty();
+               });
+    };
+    raceMarketReplies(network, this, urls, 20000, MarketIndexLimit, true, useMirrors, accepts,
+                      [done = std::move(done), sawHistory](QNetworkReply *reply, const QUrl &) {
+        if (!reply) {
+            if (*sawHistory) {
+                done(QJsonDocument(QJsonArray{}), {});
+            } else {
+                done({}, QStringLiteral("插件市场读取失败"));
+            }
+            return;
+        }
+        const auto document = QJsonDocument::fromJson(reply->readAll());
+        reply->deleteLater();
+        done(document, {});
+    });
+}
+
 namespace {
 QString copyPluginFile(QIODevice &source, QSaveFile &destination, qint64 limit) {
     qint64 total = 0;
@@ -419,7 +857,17 @@ QString copyPluginFile(QIODevice &source, QSaveFile &destination, qint64 limit) 
 }
 }
 
-void Host::downloadPluginFile(const QUrl &url, const QString &path, qint64 limit, TextReply done) {
+void Host::downloadPluginPackage(const QList<QUrl> &urls, const QString &path,
+                                 qint64 size, const QByteArray &sha256, bool useMirrors,
+                                 QDeadlineTimer deadline, TextReply done) {
+    if (deadline.hasExpired()) {
+        done(QStringLiteral("插件下载超时"));
+        return;
+    }
+    if (urls.isEmpty()) {
+        done(QStringLiteral("所有插件下载源均不可用"));
+        return;
+    }
     if (!QDir().mkpath(QFileInfo(path).path())) {
         done(QStringLiteral("无法创建插件暂存目录"));
         return;
@@ -429,113 +877,132 @@ void Host::downloadPluginFile(const QUrl &url, const QString &path, qint64 limit
         done(QStringLiteral("无法写入插件暂存文件"));
         return;
     }
-    if (url.isLocalFile()) {
-        QFile source(url.toLocalFile());
-        if (!source.open(QIODevice::ReadOnly) || source.size() > limit) {
+    if (urls.first().isLocalFile()) {
+        QFile source(urls.first().toLocalFile());
+        if (!source.open(QIODevice::ReadOnly) || source.size() > size) {
             done(QStringLiteral("插件文件缺失或超出大小限制"));
             return;
         }
-        auto error = copyPluginFile(source, *output, limit);
+        auto error = copyPluginFile(source, *output, size);
         if (error.isEmpty() && !output->commit()) {
             error = QStringLiteral("写入插件文件失败");
         }
         if (error.isEmpty()) {
             marketplaceInstallFileBytes = source.size();
             marketplaceInstallFileTotal = source.size();
-            marketplaceInstallBytes += source.size();
+            marketplaceInstallBytes = source.size();
             updateMarketplaceInstallProgress(true);
         }
         done(error);
         return;
     }
-    QNetworkRequest request{url};
-    request.setTransferTimeout(30000);
-    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
-    auto *reply = network.get(request);
-    reply->setReadBufferSize(256 * 1024);
-    auto failure = std::make_shared<QString>();
-    const auto drain = [this, reply, output, failure, limit] {
-        while (reply->bytesAvailable() > 0 && failure->isEmpty()) {
-            const auto bytes = reply->read(128 * 1024);
-            if (bytes.isEmpty() || bytes.size() > limit - marketplaceInstallFileBytes) {
-                *failure = QStringLiteral("插件下载超出大小限制");
-                return;
-            }
-            if (output->write(bytes) != bytes.size()) {
-                *failure = QStringLiteral("写入插件文件失败");
-                return;
-            }
-            marketplaceInstallFileBytes += bytes.size();
-            marketplaceInstallBytes += bytes.size();
-        }
-        updateMarketplaceInstallProgress();
-    };
-    connect(reply, &QNetworkReply::downloadProgress, reply,
-            [this, limit, reply, failure](qint64, qint64 total) {
-                if (total > limit) {
-                    *failure = QStringLiteral("插件下载超出大小限制");
-                    reply->abort();
-                } else if (total > 0) {
-                    marketplaceInstallFileTotal = total;
-                }
-            });
-    connect(reply, &QNetworkReply::readyRead, this, [reply, drain, failure] {
-        drain();
-        if (!failure->isEmpty()) {
-            reply->abort();
-        }
-    });
-    connect(reply, &QNetworkReply::finished, this, [reply, output, failure, drain, done] {
-        if (reply->error() == QNetworkReply::NoError) {
-            drain();
-        }
-        const bool ok = reply->error() == QNetworkReply::NoError &&
-                        reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200;
-        reply->deleteLater();
-        if (failure->isEmpty() && (!ok || !output->commit())) {
-            *failure = QStringLiteral("插件下载或写入失败");
-        }
-        done(*failure);
-    });
-    QTimer::singleShot(120000, reply, [reply] {
-        if (!reply->isFinished()) {
-            reply->abort();
-        }
-    });
-}
 
-void Host::downloadPluginFiles(QStringList files, QUrl base, QString directory, TextReply done) {
-    auto step = std::make_shared<std::function<void(int)>>();
-    const std::weak_ptr<std::function<void(int)>> next(step);
-    *step = [this, files = std::move(files), base = std::move(base), directory = std::move(directory), next,
-             done = std::move(done)](int index) {
-        if (index >= files.size()) {
-            done({});
+    const auto accepts = [size](QNetworkReply *reply) {
+        bool knownLength = false;
+        const auto length = reply->header(QNetworkRequest::ContentLengthHeader).toLongLong(&knownLength);
+        return !knownLength || length == size;
+    };
+    // 即使只剩一个镜像，Release 附件也可能重定向到 CDN。
+    const auto selectionTimeoutMs = int(qMin<qint64>(MarketSourceTimeoutMs, deadline.remainingTime()));
+    raceMarketReplies(network, this, urls, selectionTimeoutMs, 256 * 1024, false, useMirrors, accepts,
+                      [this, urls, path, size, sha256, output, useMirrors, deadline, done](
+                          QNetworkReply *reply, const QUrl &winner) {
+        if (deadline.hasExpired()) {
+            output->cancelWriting();
+            if (reply) {
+                reply->abort();
+                reply->deleteLater();
+            }
+            done(QStringLiteral("插件下载超时"));
             return;
         }
-        const auto name = files.at(index);
-        marketplaceInstallFile = name;
-        marketplaceInstallFileBytes = 0;
-        marketplaceInstallFileTotal = 0;
-        updateMarketplaceInstallProgress(true);
-        const auto limit =
-            qMin(PluginInstaller::MaxFileBytes, PluginInstaller::MaxExtractedBytes - marketplaceInstallBytes);
-        QUrl relative;
-        relative.setPath(name);
-        downloadPluginFile(base.resolved(relative), directory + "/" + name, limit,
-                           [this, continuation = next.lock(), done, index](QString error) {
-                               if (!error.isEmpty()) {
-                                   done(error);
-                                   return;
-                               }
-                               marketplaceInstallFileBytes = 0;
-                               marketplaceInstallFileTotal = 0;
-                               ++marketplaceInstallFilesDone;
-                               updateMarketplaceInstallProgress(true);
-                               (*continuation)(index + 1);
-                           });
-    };
-    (*step)(0);
+        if (!reply) {
+            output->cancelWriting();
+            done(QStringLiteral("所有插件下载源均不可用"));
+            return;
+        }
+        const auto transfer = std::make_shared<PackageTransfer>();
+        marketplaceInstallFileTotal = size;
+        const auto drain = [this, reply, output, transfer, size] {
+            while (reply->bytesAvailable() > 0 && transfer->error.isEmpty()) {
+                const auto bytes = reply->read(128 * 1024);
+                if (bytes.isEmpty() || bytes.size() > size - marketplaceInstallFileBytes) {
+                    transfer->error = QStringLiteral("插件下载超出大小限制");
+                    return;
+                }
+                if (output->write(bytes) != bytes.size()) {
+                    transfer->error = QStringLiteral("写入插件文件失败");
+                    transfer->writeFailed = true;
+                    return;
+                }
+                transfer->digest.addData(bytes);
+                marketplaceInstallFileBytes += bytes.size();
+                marketplaceInstallBytes += bytes.size();
+            }
+            updateMarketplaceInstallProgress();
+        };
+        const auto complete = [this, urls, winner, path, size, sha256, reply, output, transfer, drain,
+                               useMirrors, deadline, done] {
+            if (deadline.hasExpired()) {
+                output->cancelWriting();
+                reply->deleteLater();
+                done(QStringLiteral("插件下载超时"));
+                return;
+            }
+            if (reply->error() == QNetworkReply::NoError) {
+                drain();
+            }
+            const auto networkError = reply->error() == QNetworkReply::NoError ? QString() : reply->errorString();
+            reply->deleteLater();
+            if (!networkError.isEmpty() || !transfer->error.isEmpty() ||
+                marketplaceInstallFileBytes != size || transfer->digest.result().toHex() != sha256) {
+                output->cancelWriting();
+                auto remaining = urls;
+                remaining.removeAll(winner);
+                if (!remaining.isEmpty() && !transfer->writeFailed) {
+                    marketplaceInstallFileBytes = 0;
+                    marketplaceInstallBytes = 0;
+                    marketplaceInstallStartedAt = QDateTime::currentMSecsSinceEpoch();
+                    updateMarketplaceInstallProgress(true);
+                    downloadPluginPackage(remaining, path, size, sha256, useMirrors, deadline, done);
+                    return;
+                }
+                if (!transfer->error.isEmpty()) {
+                    done(transfer->error);
+                } else if (!networkError.isEmpty()) {
+                    done(QStringLiteral("插件下载失败：") + networkError);
+                } else {
+                    done(QStringLiteral("插件包大小或 SHA-256 与市场索引不一致"));
+                }
+                return;
+            }
+            if (!output->commit()) {
+                done(QStringLiteral("写入插件文件失败"));
+                return;
+            }
+            done({});
+        };
+        if (reply->isFinished()) {
+            complete();
+            return;
+        }
+        connect(reply, &QNetworkReply::finished, this, complete);
+        const auto readAvailable = [reply, drain, transfer] {
+            drain();
+            if (!transfer->error.isEmpty()) {
+                reply->abort();
+            }
+        };
+        connect(reply, &QNetworkReply::readyRead, this, readAvailable);
+        if (reply->bytesAvailable() > 0) {
+            readAvailable();
+        }
+        QTimer::singleShot(deadline.remainingTime(), Qt::PreciseTimer, reply, [reply] {
+            if (!reply->isFinished()) {
+                reply->abort();
+            }
+        });
+    });
 }
 
 QString Host::beginPluginInstall(const QString &id) {
@@ -732,81 +1199,36 @@ QString Host::installMarketplacePlugin(QString id) {
     if (!PluginInstaller::validId(id) || entry.isEmpty()) {
         return QStringLiteral("插件市场中没有该插件");
     }
-    const auto index = QUrl(marketplaceUrl());
-    if (index.scheme() != "https" && !index.isLocalFile()) {
-        return QStringLiteral("插件市场地址必须使用 HTTPS");
-    }
-    const auto entryFile = entry["entry"].toObject()["file"].toString();
-    auto expected = QJsonObject{{"id", id}, {"version", entry["version"]}, {"entry", entry["entry"]}};
-    if (entry.contains("package")) {
-        const auto package = entry["package"].toObject();
-        const auto url = index.resolved(QUrl(package["url"].toString()));
-        const auto size = package["size"].toInteger();
-        static const QRegularExpression sha256(QStringLiteral("\\A[0-9a-f]{64}\\z"));
-        if (package["url"].toString().isEmpty() || size <= 0 || size > PluginInstaller::MaxPackageBytes ||
-            !sha256.match(package["sha256"].toString()).hasMatch() || !url.userInfo().isEmpty() ||
-            (index.isLocalFile() ? !url.isLocalFile() : url.scheme() != "https")) {
-            return QStringLiteral("市场插件包地址、大小或摘要无效");
-        }
-        const auto error = beginPluginInstall(id);
-        if (!error.isEmpty()) {
-            return error;
-        }
-        expected["size"] = size;
-        expected["sha256"] = package["sha256"];
-        const auto archive = m_pluginStaging->filePath("package.rhineplugin");
-        marketplaceInstallFilesTotal = 1;
-        marketplaceInstallFile = QFileInfo(url.path()).fileName();
-        downloadPluginFile(url, archive, size, [this, archive, expected](QString problem) {
-            if (!problem.isEmpty()) {
-                finishPluginInstall(problem);
-                return;
-            }
-            preparePlugin(archive, "package", QStringLiteral("插件市场"), expected);
-        });
-        return {};
-    }
-    const auto folder = entry["path"].toString();
-    if (!PluginInstaller::relativePath(folder) || !PluginInstaller::relativePath(entryFile)) {
-        return QStringLiteral("插件市场文件路径无效");
-    }
-    QStringList files{QStringLiteral("manifest.json"), entryFile};
-    for (const auto &value : entry["files"].toArray()) {
-        const auto name = value.isString() ? value.toString() : value.toObject()["path"].toString();
-        if (!PluginInstaller::relativePath(name)) {
-            return QStringLiteral("插件市场文件路径无效");
-        }
-        files.append(name);
-    }
-    files.removeDuplicates();
-    if (files.size() > 512) {
-        return QStringLiteral("插件市场文件数量超出限制");
-    }
-    QSet<QString> normalizedNames;
-    for (const auto &file : files) {
-        const auto normalized = file.normalized(QString::NormalizationForm_C).toCaseFolded();
-        if (normalizedNames.contains(normalized)) {
-            return QStringLiteral("插件市场文件名称冲突");
-        }
-        normalizedNames.insert(normalized);
-    }
+    const auto package = entry["package"].toObject();
+    const auto packageUrl = package["url"].toString();
+    const QUrl url(packageUrl);
+    const auto size = package["size"].toInteger();
     const auto error = beginPluginInstall(id);
     if (!error.isEmpty()) {
         return error;
     }
-    marketplaceInstallFilesTotal = files.size();
-    const auto directory = m_pluginStaging->filePath("download");
-    QUrl relative;
-    relative.setPath(folder + "/");
-    downloadPluginFiles(std::move(files), index.resolved(relative), directory,
-                        [this, directory, expected](QString problem) {
-                            if (!problem.isEmpty()) {
-                                finishPluginInstall(problem);
-                                return;
-                            }
-                            preparePlugin(directory, "directory", QStringLiteral("插件市场"), expected);
-                        });
+    const QJsonObject expected{{"id", id}, {"version", entry["version"]},
+                               {"size", size}, {"sha256", package["sha256"]}};
+    const auto archive = m_pluginStaging->filePath("package.rhineplugin");
+    marketplaceInstallFilesTotal = 1;
+    marketplaceInstallFile = url.fileName();
+    const bool useMirrors = packageUrl.startsWith(MarketDownloads);
+    const auto urls = useMirrors ? marketMirrors(url, "/releases/download/" + packageUrl.sliced(MarketDownloads.size()))
+                                 : QList<QUrl>{url};
+    downloadPluginPackage(urls, archive, size, package["sha256"].toString().toLatin1(), useMirrors,
+                          QDeadlineTimer(MarketDownloadTimeoutMs, Qt::PreciseTimer),
+                          [this, archive, expected](QString problem) {
+        if (!problem.isEmpty()) {
+            finishPluginInstall(problem);
+            return;
+        }
+        preparePlugin(archive, "package", QStringLiteral("插件市场"), expected);
+    });
     return {};
+}
+
+bool Host::pluginSupportsLogin(const QString &id) const {
+    return !ProviderRegistry::instance().loginMethods(id).isEmpty() && pluginEnabled(id);
 }
 
 bool Host::pluginEnabled(QString id) const {
@@ -912,24 +1334,6 @@ QString Host::uninstallPlugin(QString id) {
     reloadPlugins();
     return {};
 }
-QString Host::importPlugin(QString directory) {
-    const QFileInfo source(directory);
-    const auto canonical = source.canonicalFilePath();
-    const auto installedRoot = QFileInfo(pluginRoot()).canonicalFilePath();
-    if (!source.isDir() || source.isSymLink() || canonical.isEmpty() ||
-        (!installedRoot.isEmpty() &&
-         (canonical == installedRoot || canonical.startsWith(installedRoot + "/") ||
-          installedRoot.startsWith(canonical + "/")))) {
-        return QStringLiteral("请选择安装目录以外的插件文件夹");
-    }
-    const auto error = beginPluginInstall();
-    if (!error.isEmpty()) {
-        return error;
-    }
-    preparePlugin(canonical, "directory", QStringLiteral("本地文件夹"));
-    return {};
-}
-
 QString Host::importPluginPackage(const QUrl &url) {
     if (!url.isLocalFile() || !url.fileName().endsWith(".rhineplugin", Qt::CaseInsensitive)) {
         return QStringLiteral("请选择 .rhineplugin 插件包");

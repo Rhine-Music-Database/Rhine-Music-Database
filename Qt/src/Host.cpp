@@ -47,6 +47,8 @@ constexpr qint64 CoverThumbnailCacheBudgetBytes = 32LL * 1024 * 1024;
 constexpr qint64 CoverCacheEntryLimitBytes = 8LL * 1024 * 1024;
 constexpr int CoverListRequestDimension = 512;
 constexpr int CoverLargeRequestDimension = 1024;
+const QString coverPaletteKey = QStringLiteral("RhineSpinePaletteV1");
+const QByteArray coverThumbnailHeader = QByteArrayLiteral("RHINE-THUMB-1:");
 
 /**
  * 封面写任务与清除缓存共用的代数状态。
@@ -113,9 +115,8 @@ static QUrl coverRequestUrl(const QUrl &url, int maximumDimension) {
     if (host != QLatin1String("music.126.net") && !host.endsWith(QLatin1String(".music.126.net"))) {
         return url;
     }
-    const auto dimension = maximumDimension <= CoverListRequestDimension
-                               ? CoverListRequestDimension
-                               : CoverLargeRequestDimension;
+    const auto dimension = maximumDimension <= CoverListRequestDimension ? CoverListRequestDimension
+                                                                         : CoverLargeRequestDimension;
     auto requestUrl = url;
     QUrlQuery query(requestUrl);
     query.removeAllQueryItems(QStringLiteral("param"));
@@ -123,6 +124,24 @@ static QUrl coverRequestUrl(const QUrl &url, int maximumDimension) {
                        QString::number(dimension) + QLatin1Char('y') + QString::number(dimension));
     requestUrl.setQuery(query);
     return requestUrl;
+}
+
+bool coverUrlAllowed(const QUrl &url) {
+    const auto domain = url.host();
+    const auto patterns = ProviderRegistry::instance().coverHosts();
+    return std::any_of(patterns.cbegin(), patterns.cend(), [&domain](const auto &pattern) {
+        return pattern == domain || (pattern.startsWith("*.") && domain.endsWith(pattern.mid(1)));
+    });
+}
+
+QString localCoverFingerprint(const QString &url, const QString &path) {
+    const QFileInfo info(path);
+    return url + '\n' + QString::number(info.size()) + '\n' +
+           QString::number(info.lastModified().toMSecsSinceEpoch());
+}
+
+QString thumbnailImageKey(const QString &cacheKey, int dimension) {
+    return "cover-thumb:" + hash(cacheKey.toUtf8()) + ':' + QString::number(dimension);
 }
 
 void cleanupLegacyCoverCaches() {
@@ -165,6 +184,82 @@ QImage decodeCover(const QByteArray &bytes, int dimension) {
         reader.setScaledSize(size.scaled(dimension, dimension, Qt::KeepAspectRatio));
     }
     return reader.read();
+}
+
+void attachSpineColor(QImage &image) {
+    if (image.isNull()) {
+        return;
+    }
+    const auto sample = image.scaled(8, 8, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    double red = 0;
+    double green = 0;
+    double blue = 0;
+    double weight = 0;
+    for (int y = 0; y < sample.height(); ++y) {
+        for (int x = 0; x < sample.width(); ++x) {
+            const auto pixel = sample.pixelColor(x, y);
+            const double amount = pixel.alphaF() * (0.15 + pixel.hsvSaturationF()) * pixel.valueF();
+            red += pixel.redF() * amount;
+            green += pixel.greenF() * amount;
+            blue += pixel.blueF() * amount;
+            weight += amount;
+        }
+    }
+    QColor paper("#71604f");
+    if (weight > 0) {
+        red = 0.6 * red / weight + 0.4 * 0.46;
+        green = 0.6 * green / weight + 0.4 * 0.36;
+        blue = 0.6 * blue / weight + 0.4 * 0.27;
+        const auto luma = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+        const auto scale = std::min(1.0, 0.54 / std::max(0.001, luma));
+        paper = QColor::fromRgbF(red * scale, green * scale, blue * scale);
+    }
+    image.setText(coverPaletteKey, paper.name());
+}
+
+void pruneCoverCache(const QString &directory, qint64 budgetBytes);
+
+void writeCoverCache(const QString &path, const QByteArray &bytes,
+                     const std::shared_ptr<CoverCacheGenerationState> &state, quint64 generation,
+                     qint64 budgetBytes = 0) {
+    std::lock_guard<std::mutex> lock(state->mutex);
+    const auto directory = QFileInfo(path).absolutePath();
+    if (state->generation != generation || !QDir().mkpath(directory)) {
+        return;
+    }
+    QSaveFile file(path);
+    if (file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit() && budgetBytes > 0) {
+        pruneCoverCache(directory, budgetBytes);
+    }
+}
+
+QImage readCoverCache(const QString &path, int dimension, bool thumbnail,
+                      const std::shared_ptr<CoverCacheGenerationState> &state, quint64 generation) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || file.size() >= CoverCacheEntryLimitBytes) {
+        return {};
+    }
+    auto bytes = file.readAll();
+    file.close();
+    const bool hasHeader = thumbnail && bytes.startsWith(coverThumbnailHeader);
+    const auto headerSize = coverThumbnailHeader.size() + 7;
+    const auto color = hasHeader ? QColor(QString::fromLatin1(bytes.mid(coverThumbnailHeader.size(), 7)))
+                                 : QColor();
+    if (hasHeader) {
+        bytes.remove(0, headerSize);
+    }
+    auto image = decodeCover(bytes, dimension);
+    if (thumbnail && !image.isNull()) {
+        if (color.isValid()) {
+            image.setText(coverPaletteKey, color.name());
+        } else {
+            // 旧缩略图只补一次色号，原有编码无需重做。
+            attachSpineColor(image);
+            writeCoverCache(path, coverThumbnailHeader + image.text(coverPaletteKey).toLatin1() + bytes,
+                            state, generation);
+        }
+    }
+    return image;
 }
 
 void pruneCoverCache(const QString &directory, qint64 budgetBytes) {
@@ -226,21 +321,11 @@ void storeCoverCache(const QString &path, const QImage &image, qint64 budgetByte
     if (encoded.isEmpty() || encoded.size() >= CoverCacheEntryLimitBytes) {
         return;
     }
-    const auto directory = QFileInfo(path).absolutePath();
-    // 与清除缓存共用同一互斥边界：要么旧任务先提交后被整体删除，
-    // 要么先清除再让旧任务放弃。
-    std::lock_guard<std::mutex> lock(generationState->mutex);
-    if (generationState->generation != expectedGeneration) {
-        return;
+    const auto palette = image.text(coverPaletteKey);
+    if (!palette.isEmpty() && budgetBytes == CoverThumbnailCacheBudgetBytes) {
+        encoded.prepend(coverThumbnailHeader + palette.toLatin1());
     }
-    if (!QDir().mkpath(directory)) {
-        return;
-    }
-    QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly) || file.write(encoded) != encoded.size() || !file.commit()) {
-        return;
-    }
-    pruneCoverCache(directory, budgetBytes);
+    writeCoverCache(path, encoded, generationState, expectedGeneration, budgetBytes);
 }
 
 void touchCoverCache(const QString &path) {
@@ -248,6 +333,31 @@ void touchCoverCache(const QString &path) {
     if (file.open(QIODevice::ReadOnly)) {
         file.setFileTime(QDateTime::currentDateTime(), QFileDevice::FileModificationTime);
     }
+}
+
+QColor readCachedSpineColor(const QString &path, const std::shared_ptr<CoverCacheGenerationState> &state,
+                           quint64 generation) {
+    const auto prefixSize = coverThumbnailHeader.size() + 7;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly) || file.size() <= prefixSize ||
+        file.size() >= CoverCacheEntryLimitBytes) {
+        return {};
+    }
+    const auto prefix = file.read(prefixSize);
+    file.close();
+    if (prefix.startsWith(coverThumbnailHeader)) {
+        const QColor color(QString::fromLatin1(prefix.mid(coverThumbnailHeader.size())));
+        if (color.isValid()) {
+            touchCoverCache(path);
+            return color;
+        }
+    }
+    // 只有旧记录或损坏的色号头需要解码缩略图并补写色号。
+    const auto image = readCoverCache(path, CoverThumbnailDimension, true, state, generation);
+    if (!image.isNull()) {
+        touchCoverCache(path);
+    }
+    return QColor(image.text(coverPaletteKey));
 }
 
 // 插件清单声明可落盘的操作，响应还必须通过凭据和临时地址检查。
@@ -531,9 +641,7 @@ Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConne
     connect(&updater, &AppUpdater::changed, this, &Host::invalidate);
     if (remote) {
         connect(remote, &PlaybackConnection::pluginRuntimeFailed, this, &Host::markPluginRuntimeFailure);
-        connect(remote, &PlaybackConnection::storageInvalidated, this, [this] {
-            clearNetworkImages();
-        });
+        connect(remote, &PlaybackConnection::storageInvalidated, this, [this] { clearNetworkImages(); });
         connect(remote, &PlaybackConnection::spectrumChanged, this, &Host::audioSpectrumChanged);
         connect(remote, &PlaybackConnection::diagnosticEvent, this,
                 [this](QString event, QJsonObject values) { playbackDiagnostics.record(event, values); });
@@ -561,7 +669,8 @@ Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConne
     if ((!offline && !remote) || (offline && !isolatedCachePath.isEmpty())) {
         const auto cacheRoot = AppStorage::cacheDirectory();
         if (!cacheRoot.isEmpty() || !isolatedCachePath.isEmpty()) {
-            const auto database = isolatedCachePath.isEmpty() ? cacheRoot + "/cache.sqlite" : isolatedCachePath;
+            const auto database =
+                isolatedCachePath.isEmpty() ? cacheRoot + "/cache.sqlite" : isolatedCachePath;
             m_cacheManager = std::make_unique<CacheManager>(database);
             const auto settings = AppStorage::settings();
             const auto quota = [&settings](const QString &name, int fallback, int maximum) {
@@ -581,13 +690,40 @@ Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConne
             }
         }
     }
-    // 内嵌模式下 Flutter 侧持有账号，Qt 不再自取凭据（main 的 credentials 迁移逻辑保留）。
-    if (!offline && !remote && !renderOnly) {
+    if (!remote) {
+        const auto cacheRoot = isolatedCachePath.isEmpty() ? AppStorage::cacheDirectory()
+                                                           : QFileInfo(isolatedCachePath).absolutePath();
+        if (!cacheRoot.isEmpty()) {
+            bool validLimit = false;
+            const auto savedLimit =
+                AppStorage::settings().value("panel/audio-cache-limit-mib").toLongLong(&validLimit);
+            const qint64 limitMiB = validLimit && savedLimit >= -1 && savedLimit <= 1048576
+                                        ? savedLimit
+                                        : AudioCacheStore::DefaultLimitMiB;
+            m_audioCacheStore =
+                std::make_shared<AudioCacheStore>(cacheRoot + QStringLiteral("/audio"), limitMiB);
+            m_audioCacheStore->open();
+            m_audioCacheProxy = std::make_unique<LocalAudioCacheProxy>(this);
+#ifdef Q_OS_IOS
+            if (qGuiApp) {
+                connect(qGuiApp, &QGuiApplication::applicationStateChanged, m_audioCacheProxy.get(),
+                        [proxy = m_audioCacheProxy.get()](Qt::ApplicationState state) {
+                            if (state == Qt::ApplicationSuspended) {
+                                proxy->markListenerStale();
+                            } else if (state == Qt::ApplicationActive && proxy->needsListenerRefresh()) {
+                                proxy->restartListener();
+                            }
+                        });
+            }
+#endif
+        }
+    }
+    if (!offline && !remote) {
         credentials = migrateCredential(QJsonDocument::fromJson(platformCredential()).object());
     } else {
         interval = 0;
     }
-    if (!offline && !remote && !renderOnly) {
+    if (!offline && !remote) {
         platformMediaCommands([this](QString action) {
             QMetaObject::invokeMethod(
                 this, [this, action] { emit mediaAction(action); }, Qt::QueuedConnection);
@@ -596,6 +732,9 @@ Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConne
     connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this,
             [this] { emit invalidated(); });
     connect(&child, &BridgeProcess::started, this, [this] {
+#ifdef Q_OS_WIN
+        ++m_bridgeGeneration;
+#endif
         const auto keys = pending.values();
         pending.clear();
         for (const auto &key : keys) {
@@ -624,6 +763,12 @@ Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConne
             const auto line = buffer.left(end);
             buffer.remove(0, end + 1);
             const auto response = QJsonDocument::fromJson(line).object();
+#ifdef Q_OS_WIN
+            if (response["control"] == QLatin1String("systemProxy.resolve")) {
+                resolveBridgeProxy(response);
+                continue;
+            }
+#endif
             const auto id = response["id"].toString();
             if (pending.contains(id)) {
                 finish(pending.take(id), response);
@@ -644,11 +789,11 @@ Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConne
                 !request->waiters.isEmpty() && request->waiters.first().epoch == epoch) {
                 const auto &route = request->route;
                 const auto operation = route.section('/', 3, 3);
-                const bool canRetry = route == "/local/lyrics" || route == "/song/url" ||
-                                      route == "/song/url/v1" ||
-                                      (route.startsWith("/native/") &&
-                                       QStringList{"playback", "preview", "search", "songs", "lyrics",
-                                                   "comments", "commentReplies"}.contains(operation));
+                const bool canRetry =
+                    route == "/local/lyrics" || route == "/song/url" || route == "/song/url/v1" ||
+                    (route.startsWith("/native/") && QStringList{"playback", "preview", "search", "songs",
+                                                                 "lyrics", "comments", "commentReplies"}
+                                                         .contains(operation));
                 if (canRetry) {
                     // 新请求 ID 隔离旧连接上的超时定时器，原有等待者继续等待结果。
                     request->retriedAfterDisconnect = true;
@@ -728,7 +873,10 @@ void Host::requestJson(QString route, QJsonObject values, JsonReply callback) {
     if (stopped) {
         return;
     }
-    if (provider == "local" && route != "/local/lyrics" &&
+    // 跳过缓存标记只作用于宿主层，不在缓存键和下游插件参数中透传。
+    const bool bypassCache = values.take(QStringLiteral("_bypassCache")).toBool();
+    if (provider == "local" && route != "/local/lyrics" && route != "/local/furigana" &&
+        route != "/local/cantonese" &&
         !(route.startsWith("/native/") &&
           QStringList{"search", "lyrics", "songs"}.contains(route.section('/', 3, 3)))) {
         callback({}, QStringLiteral("本地模式已禁用在线平台操作"));
@@ -798,12 +946,10 @@ void Host::requestJson(QString route, QJsonObject values, JsonReply callback) {
         cachePolicy["version"].toString(manifest["version"].toString(QStringLiteral("0")));
     const auto cacheOperation = route.section('/', 3, 3);
     const auto variant = variantFor(service);
-    const auto key =
-        cached
-            ? cacheKey(service + ":" + cacheVersion + ":" + variant + ":" + scope + ":" +
-                           QString::number(metadataRevision),
-                       route, values)
-            : QUuid::createUuid().toString();
+    const auto key = cached ? cacheKey(service + ":" + cacheVersion + ":" + variant + ":" + scope + ":" +
+                                           QString::number(metadataRevision),
+                                       route, values)
+                            : QUuid::createUuid().toString();
     const auto diskOperations = cachePolicy["diskOperations"].toArray();
     bool diskOperation = false;
     for (const auto &value : diskOperations) {
@@ -814,12 +960,18 @@ void Host::requestJson(QString route, QJsonObject values, JsonReply callback) {
         }
     }
     Waiter waiter{std::move(callback), epoch};
-    if (cached && cache.contains(key) && cache[key].expiry > QDateTime::currentMSecsSinceEpoch()) {
+    if (!bypassCache && cached && cache.contains(key) &&
+        cache[key].expiry > QDateTime::currentMSecsSinceEpoch()) {
         auto body = cache[key].body;
-        QTimer::singleShot(0, this, [=, this] { respond(waiter, {{"body", body}}, {}); });
+        QTimer::singleShot(0, this, [=, this] {
+            respond(waiter, {{"body", body}, {"_metadataCacheHit", true}}, {});
+        });
         return;
     }
     if (flights.contains(key)) {
+        if (bypassCache) {
+            flights[key].bypassCache = true;
+        }
         flights[key].waiters.append(waiter);
         return;
     }
@@ -831,19 +983,27 @@ void Host::requestJson(QString route, QJsonObject values, JsonReply callback) {
                            QByteArray::fromHex(cacheKey(variant, route, values).toLatin1())};
         diskGeneration = m_cacheManager->generation("metadata");
     }
-    flights.insert(key, {QUuid::createUuid().toString(), route, key, values, scopedCookies, {waiter},
-                         diskKey, diskGeneration, metadataRevision});
-    if (diskKey) {
+    flights.insert(key, {QUuid::createUuid().toString(),
+                         route,
+                         key,
+                         values,
+                         scopedCookies,
+                         {waiter},
+                         diskKey,
+                         diskGeneration,
+                         metadataRevision,
+                         bypassCache});
+    if (diskKey && !bypassCache) {
         m_cacheManager->lookup(*diskKey, diskGeneration, [this, key](std::optional<QJsonObject> hit) {
             if (stopped || !flights.contains(key)) {
                 return;
             }
             const auto &flight = flights[key];
-            if (hit && flight.cacheRevision == metadataRevision && !flight.waiters.isEmpty() &&
-                flight.waiters.first().epoch == epoch) {
+            if (hit && !flight.bypassCache && flight.cacheRevision == metadataRevision &&
+                !flight.waiters.isEmpty() && flight.waiters.first().epoch == epoch) {
                 const auto work = flights.take(key);
                 for (const auto &waiting : work.waiters) {
-                    respond(waiting, {{"body", *hit}}, {});
+                    respond(waiting, {{"body", *hit}, {"_metadataCacheHit", true}}, {});
                 }
                 return;
             }
@@ -853,6 +1013,30 @@ void Host::requestJson(QString route, QJsonObject values, JsonReply callback) {
     }
     dispatchRequest(key);
 }
+
+#ifdef Q_OS_WIN
+void Host::resolveBridgeProxy(const QJsonObject &message) {
+    const auto id = message["proxyRequestId"].toInteger(-1);
+    if (id < 0) {
+        return;
+    }
+    // A PAC lookup can take seconds. Keep both GUI and playback IPC responsive while Windows resolves it.
+    auto *watcher = new QFutureWatcher<QJsonObject>(this);
+    connect(watcher, &QFutureWatcher<QJsonObject>::finished, this,
+            [this, watcher, id, generation = m_bridgeGeneration] {
+                watcher->deleteLater();
+                if (generation != m_bridgeGeneration || child.state() != QProcess::Running) {
+                    return;
+                }
+                auto reply = watcher->result();
+                reply.insert("control", QStringLiteral("systemProxy.resolved"));
+                reply.insert("proxyRequestId", id);
+                child.write(QJsonDocument(reply).toJson(QJsonDocument::Compact) + '\n');
+            });
+    watcher->setFuture(QtConcurrent::run(WindowsBridgeProxy::resolve,
+                                         QUrl(message["url"].toString(), QUrl::StrictMode)));
+}
+#endif
 
 void Host::dispatchRequest(const QString &key) {
     const auto route = flights.value(key).route;
@@ -895,7 +1079,8 @@ void Host::send(QString key) {
         return;
     }
     auto work = flights[key];
-    if (offline) {
+    // 夹具也可覆盖在线策略测试，避免启动真实插件进程。
+    if (offline || fixture) {
         QTimer::singleShot(0, this, [=, this] {
             if (fixture) {
                 finish(key, fixture(work.route, work.params));
@@ -914,8 +1099,7 @@ void Host::send(QString key) {
         const auto installedPlugins = pluginRoot();
         const auto userPlugins = QFileInfo(installedPlugins).isSymLink() ? QString() : installedPlugins;
 #if RHINE_MOBILE
-        // 移动端由进程内的 Node 运行时执行同一个 worker，路径必须是真实文件系统路径
-        // （Android 侧已把内嵌资源解包到应用私有目录，root 指向解包结果）。
+        // 移动端由进程内的 Node 运行时执行同一个 worker，路径必须是真实文件系统路径。
         pending.insert(work.id, key);
         child.start(root, temporary->path(),
                     {{"RHINE_USER_PLUGINS", userPlugins},
@@ -1013,6 +1197,7 @@ void Host::finish(QString key, QJsonObject response, QString error) {
         response.remove(it.key());
     }
     response.remove("_credentialKey");
+    response.remove("_metadataCacheHit");
     const auto body = response["body"].toObject();
     const auto code = body["code"].toInt(200);
     const auto expiredCodes =
@@ -1051,9 +1236,8 @@ void Host::finish(QString key, QJsonObject response, QString error) {
             if (work.diskKey && !work.waiters.isEmpty() && work.waiters.first().epoch == epoch &&
                 cacheAccountScope(service) == "guest" && response["cookies"].toArray().isEmpty() &&
                 !response.contains("cookie") && !response["authExpired"].toBool() && !secretsChanged) {
-                m_cacheManager->store(*work.diskKey, work.diskGeneration, body,
-                                      lifetime(work.route) * 1000LL, {},
-                                      [](const QJsonObject &value) { return isDiskCachePayload(value); });
+                m_cacheManager->store(*work.diskKey, work.diskGeneration, body, lifetime(work.route) * 1000LL,
+                                      {}, [](const QJsonObject &value) { return isDiskCachePayload(value); });
             }
         }
     }
@@ -1311,7 +1495,8 @@ QString Host::saveCredential() {
     }
     return offline ? QString()
                    : platformSaveCredential(
-                         QJsonDocument(storageCredential(credentials)).toJson(QJsonDocument::Compact));
+                         QJsonDocument(storageCredential(credentials)).toJson(QJsonDocument::Compact),
+                         provider);
 }
 /**
  * 作废当前来源的请求并清理凭据，另一来源的账号保持独立。
@@ -1364,10 +1549,65 @@ void Host::logout() {
         if (any) {
             saveCredential();
         } else {
-            platformDeleteCredential();
+            platformDeleteCredential(provider);
         }
     }
 }
+void Host::loadArchiveSpineColor(const QString &url, std::function<void(QColor)> callback) {
+    loadCover(url, [this, callback = std::move(callback)](const QString &key) {
+        callback(QColor(image(key).text(coverPaletteKey)));
+    }, CoverThumbnailDimension);
+}
+
+bool Host::canLoadLocalCover() const {
+    return provider == "local" || offline ||
+           (remote && remote->snapshot()["current"].toObject()["provider"] == "local");
+}
+
+/** 只查封面缓存。命中时返回色号，未命中时由资料库决定何时调度网络。 */
+void Host::lookupArchiveSpineColor(const QString &url, std::function<void(QColor)> callback) {
+    const QUrl local(url);
+    QString cacheKey;
+    if (local.isLocalFile()) {
+        if (canLoadLocalCover()) {
+            cacheKey = localCoverFingerprint(url, local.toLocalFile());
+        }
+    } else {
+        auto normalized = url;
+        const QUrl remoteUrl(normalized.replace("http://", "https://"));
+        if (coverUrlAllowed(remoteUrl)) {
+            cacheKey = coverRequestUrl(remoteUrl, CoverThumbnailDimension).toString();
+        }
+    }
+    if (cacheKey.isEmpty()) {
+        callback({});
+        return;
+    }
+    if (const auto image = thumbnailImages.object(thumbnailImageKey(cacheKey, CoverThumbnailDimension))) {
+        const QColor color(image->text(coverPaletteKey));
+        if (color.isValid()) {
+            callback(color);
+            return;
+        }
+    }
+    const auto path = coverCachePath(cacheKey, true, CoverThumbnailDimension);
+    const auto generation = imageCacheGeneration;
+    const auto requestEpoch = epoch;
+    const auto state = coverCacheGenerationState(this);
+    auto watcher = new QFutureWatcher<QColor>(this);
+    connect(watcher, &QFutureWatcher<QColor>::finished, this,
+            [this, watcher, generation, requestEpoch, callback = std::move(callback)] {
+                const auto color = watcher->result();
+                watcher->deleteLater();
+                if (!stopped && epoch == requestEpoch && imageCacheGeneration == generation) {
+                    callback(color);
+                }
+            });
+    watcher->setFuture(QtConcurrent::run([path, state, generation] {
+        return readCachedSpineColor(path, state, generation);
+    }));
+}
+
 void Host::loadCover(QString input, TextReply callback, int maximumDimension, bool allowPlaybackOnly) {
     const bool thumbnail = maximumDimension <= CoverThumbnailDimension;
     const auto dimension = std::clamp(maximumDimension, CoverThumbnailDimension, 1024);
@@ -1378,24 +1618,32 @@ void Host::loadCover(QString input, TextReply callback, int maximumDimension, bo
     }
     const QUrl local(input);
     if (local.isLocalFile()) {
-        if (provider != "local" && !offline &&
-            !(remote && remote->snapshot()["current"].toObject()["provider"] == "local")) {
+        if (!canLoadLocalCover()) {
+            callback({});
             return;
         }
-        const auto key =
-            thumbnail ? "cover-thumb:" + hash(input.toUtf8()) + ":" + QString::number(dimension) : input;
+        const auto path = local.toLocalFile();
+        const auto fingerprint = thumbnail ? localCoverFingerprint(input, path) : QString();
+        const auto key = thumbnail ? thumbnailImageKey(fingerprint, dimension) : input;
         auto &memoryCache = thumbnail ? thumbnailImages : images;
         if (memoryCache.contains(key)) {
             callback(key);
             return;
         }
         const auto generation = epoch;
+        const auto imageGeneration = imageCacheGeneration;
+        const auto generationState = coverCacheGenerationState(this);
+        const auto cachePath = thumbnail ? coverCachePath(fingerprint, thumbnail, dimension) : QString();
         auto watcher = new QFutureWatcher<QImage>(this);
         connect(watcher, &QFutureWatcher<QImage>::finished, this,
-                [this, watcher, generation, key, thumbnail, callback] {
+                [this, watcher, generation, imageGeneration, key, thumbnail, callback] {
                     const auto image = watcher->result();
                     watcher->deleteLater();
                     if (generation == epoch && !stopped) {
+                        if (imageGeneration != imageCacheGeneration) {
+                            callback({});
+                            return;
+                        }
                         if (!image.isNull()) {
                             auto &target = thumbnail ? thumbnailImages : images;
                             target.insert(key, new QImage(image), qMax(1, int(image.sizeInBytes() / 1024)));
@@ -1403,7 +1651,14 @@ void Host::loadCover(QString input, TextReply callback, int maximumDimension, bo
                         callback(image.isNull() ? QString() : key);
                     }
                 });
-        watcher->setFuture(QtConcurrent::run([path = local.toLocalFile(), dimension] {
+        watcher->setFuture(QtConcurrent::run([path, dimension, cachePath, generationState, imageGeneration] {
+            if (!cachePath.isEmpty()) {
+                auto cached = readCoverCache(cachePath, dimension, true, generationState, imageGeneration);
+                if (!cached.isNull()) {
+                    touchCoverCache(cachePath);
+                    return cached;
+                }
+            }
             QImageReader reader(path);
             const auto size = reader.size();
             if (!size.isValid() || size.width() > 8192 || size.height() > 8192) {
@@ -1412,33 +1667,25 @@ void Host::loadCover(QString input, TextReply callback, int maximumDimension, bo
             if (size.width() > dimension || size.height() > dimension) {
                 reader.setScaledSize(size.scaled(dimension, dimension, Qt::KeepAspectRatio));
             }
-            return reader.read();
+            auto image = reader.read();
+            if (!cachePath.isEmpty() && !image.isNull()) {
+                attachSpineColor(image);
+                storeCoverCache(cachePath, image, CoverThumbnailCacheBudgetBytes, generationState,
+                                imageGeneration);
+            }
+            return image;
         }));
         return;
     }
     QUrl url(input.replace("http://", "https://"));
-    const auto domain = url.host();
-    const auto patterns = ProviderRegistry::instance().coverHosts();
-    const auto allowed = [&domain, &patterns] {
-        for (const auto &pattern : patterns) {
-            if (pattern == domain) {
-                return true;
-            }
-            if (pattern.startsWith("*.") && domain.endsWith(pattern.mid(1))) {
-                return true;
-            }
-        }
-        return false;
-    }();
-    if (!allowed) {
+    if (!coverUrlAllowed(url)) {
         callback({});
         return;
     }
     // 解码尺寸保持调用方要求；网易云网络请求统一使用 512/1024 两档缩略图。
     const auto requestUrl = coverRequestUrl(url, dimension);
     const auto urlKey = requestUrl.toString();
-    const auto key =
-        thumbnail ? "cover-thumb:" + hash(urlKey.toUtf8()) + ":" + QString::number(dimension) : urlKey;
+    const auto key = thumbnail ? thumbnailImageKey(urlKey, dimension) : urlKey;
     auto &memoryCache = thumbnail ? thumbnailImages : images;
     if (memoryCache.contains(key)) {
         callback(key);
@@ -1454,7 +1701,6 @@ void Host::loadCover(QString input, TextReply callback, int maximumDimension, bo
         return;
     }
     coverFlights[flightKey] = {{callback, epoch}};
-    cleanupLegacyCoverCaches();
     const auto cachePath = coverCachePath(urlKey, thumbnail, dimension);
     const auto failFlight = [this, flightKey] {
         const auto waiters = coverFlights.take(flightKey);
@@ -1464,8 +1710,8 @@ void Host::loadCover(QString input, TextReply callback, int maximumDimension, bo
             }
         }
     };
-    const auto completeFlight = [this, key, cachePath, flightKey, imageEpoch, imageGeneration, generationState,
-                                 thumbnail](QImage image, QByteArray sourceBytes = {}) {
+    const auto completeFlight = [this, key, cachePath, flightKey, imageEpoch, imageGeneration,
+                                 generationState, thumbnail](QImage image, bool storeOnDisk = false) {
         const auto waiters = coverFlights.take(flightKey);
         // 账号切换后旧响应既不能进入内存缓存，也不能通知当前账号的 waiter。
         if (stopped || imageEpoch != epoch || imageGeneration != imageCacheGeneration || image.isNull()) {
@@ -1478,7 +1724,7 @@ void Host::loadCover(QString input, TextReply callback, int maximumDimension, bo
         }
         auto &target = thumbnail ? thumbnailImages : images;
         target.insert(key, new QImage(image), qMax(1, int(image.sizeInBytes() / 1024)));
-        if (!sourceBytes.isEmpty() && !cachePath.isEmpty()) {
+        if (storeOnDisk && !cachePath.isEmpty()) {
             const auto budget = thumbnail ? CoverThumbnailCacheBudgetBytes : CoverCacheBudgetBytes;
             (void)QtConcurrent::run([cachePath, image, budget, generationState, imageGeneration] {
                 storeCoverCache(cachePath, image, budget, generationState, imageGeneration);
@@ -1490,7 +1736,7 @@ void Host::loadCover(QString input, TextReply callback, int maximumDimension, bo
             }
         }
     };
-    const auto requestNetwork = [this, requestUrl, cachePath, dimension, failFlight, completeFlight] {
+    const auto requestNetwork = [this, requestUrl, dimension, thumbnail, failFlight, completeFlight] {
         if (offline) {
             failFlight();
             return;
@@ -1506,7 +1752,7 @@ void Host::loadCover(QString input, TextReply callback, int maximumDimension, bo
             }
         });
         connect(reply, &QNetworkReply::finished, this,
-                [this, reply, cachePath, dimension, failFlight, completeFlight]() {
+                [this, reply, dimension, thumbnail, failFlight, completeFlight]() {
                     const auto bytes = reply->readAll();
                     const bool valid =
                         reply->error() == QNetworkReply::NoError &&
@@ -1520,35 +1766,45 @@ void Host::loadCover(QString input, TextReply callback, int maximumDimension, bo
                     // 解码在工作线程执行，结果和持久化仍由 Host 生命周期内完成。
                     auto watcher = new QFutureWatcher<QImage>(this);
                     connect(watcher, &QFutureWatcher<QImage>::finished, this,
-                            [watcher, bytes, completeFlight] {
+                            [watcher, completeFlight] {
                                 const auto image = watcher->result();
                                 watcher->deleteLater();
-                                completeFlight(image, bytes);
+                                completeFlight(image, true);
                             });
-                    watcher->setFuture(
-                        QtConcurrent::run([bytes, dimension] { return decodeCover(bytes, dimension); }));
+                    watcher->setFuture(QtConcurrent::run([bytes, dimension, thumbnail] {
+                        auto image = decodeCover(bytes, dimension);
+                        if (thumbnail) {
+                            attachSpineColor(image);
+                        }
+                        return image;
+                    }));
                 });
     };
-    if (!cachePath.isEmpty() && QFileInfo::exists(cachePath)) {
+    if (!cachePath.isEmpty()) {
         auto watcher = new QFutureWatcher<QImage>(this);
         connect(watcher, &QFutureWatcher<QImage>::finished, this,
-                [this, watcher, cachePath, dimension, completeFlight, requestNetwork] {
+                [this, watcher, imageEpoch, imageGeneration, failFlight, completeFlight,
+                 requestNetwork] {
                     const auto image = watcher->result();
                     watcher->deleteLater();
+                    if (stopped || imageEpoch != epoch || imageGeneration != imageCacheGeneration) {
+                        failFlight();
+                        return;
+                    }
                     if (image.isNull()) {
-                        QFile::remove(cachePath);
                         requestNetwork();
                         return;
                     }
-                    touchCoverCache(cachePath);
                     completeFlight(image);
                 });
-        watcher->setFuture(QtConcurrent::run([cachePath, dimension] {
-            QFile file(cachePath);
-            if (!file.open(QIODevice::ReadOnly) || file.size() >= CoverCacheEntryLimitBytes) {
-                return QImage();
+        watcher->setFuture(QtConcurrent::run([cachePath, dimension, thumbnail, generationState,
+                                              imageGeneration] {
+            cleanupLegacyCoverCaches();
+            auto image = readCoverCache(cachePath, dimension, thumbnail, generationState, imageGeneration);
+            if (!image.isNull()) {
+                touchCoverCache(cachePath);
             }
-            return decodeCover(file.readAll(), dimension);
+            return image;
         }));
         return;
     }
@@ -1592,7 +1848,7 @@ QImage Host::image(const QString &key) const {
         if (!PluginInstaller::relativePath(relative)) {
             return {};
         }
-        const QStringList roots{AppStorage::dataDirectory() + "/plugins/" + provider,
+        const QStringList roots{pluginRoot() + "/" + provider,
                                 root + "/MusicBridge/local-plugins/" + provider};
         QImage image;
         for (const auto &base : roots) {
@@ -1672,12 +1928,31 @@ void Host::playOfficial(QString id, TextReply callback) {
         }
     });
 }
-bool Host::mediaLoad(QString url, bool alternative, double position, bool paused) {
-    if (renderOnly) {
-        // 内嵌：Flutter 的 BasicAudioChannel 是唯一播放通道，这里连 AudioPlayer 都不建，
-        // 否则会在内嵌进程里多出一个 QMediaPlayer（及其 Android MediaPlayer 的 mContext 根）。
-        return false;
+void Host::ensureAudioPlayer() {
+    if (audio) {
+        return;
     }
+    audio = std::make_unique<AudioPlayer>([this] { emit mediaChanged(); });
+    audio->setAudioCache(m_audioCacheStore, m_audioCacheProxy.get());
+    audio->diagnosticEvent = [this](const QString &event, const QJsonObject &values) {
+        recordPlaybackDiagnostic(event, values);
+    };
+    if constexpr (!PlatformFeatures::NativeAppleAudio) {
+        audio->setOutputPolicy(preference("audio-output-policy") == "source"
+                                   ? AudioOutputFormat::Policy::Source
+                                   : AudioOutputFormat::Policy::System);
+    }
+    audio->enableDiagnostics(audioDiagnosticsEnabled);
+    audio->spectrumChanged = [this](QJsonArray levels) { emit audioSpectrumChanged(levels); };
+    audio->enableSpectrum(audioSpectrumEnabled);
+}
+
+bool Host::mediaLoad(QString url, bool alternative, double position, bool paused) {
+    return mediaLoadWithCache(std::move(url), alternative, position, paused, {});
+}
+
+bool Host::mediaLoadWithCache(QString url, bool alternative, double position, bool paused,
+                              AudioPlayer::CacheOptions cacheOptions) {
     if (remote) {
         return remote
             ->call("host.mediaLoad", {{"url", url},
@@ -1700,17 +1975,15 @@ bool Host::mediaLoad(QString url, bool alternative, double position, bool paused
     }
 #if RHINE_SENTRY
     auto *trace = RhineSentry::beginPlaybackPreparation();
-    const bool prepared = audio->load(url, offline, alternative, provider, position, paused);
+    const bool prepared =
+        audio->load(url, offline, alternative, provider, position, paused, std::move(cacheOptions));
     RhineSentry::finishPlaybackPreparation(trace, prepared);
     return prepared;
 #else
-    return audio->load(url, offline, alternative, provider, position, paused);
+    return audio->load(url, offline, alternative, provider, position, paused, std::move(cacheOptions));
 #endif
 }
 void Host::mediaControl(QString action, double value) {
-    if (renderOnly) {
-        return;
-    }
     if (remote) {
         remote->call("host.mediaControl", {{"action", action}, {"value", value}});
         return;
@@ -1756,9 +2029,6 @@ void Host::mediaMetadata(QString title, QString artist, QString album, const QSt
 /** 把当前曲目的封面取到本地（系统媒体控件的 artwork 需要真实文件/位图，不能是远端地址）。
  *  复用 loadCover 的下载与去重，把回调拿到的键反查回 QImage 缓存再落盘。 */
 void Host::refreshMediaCover() {
-    if (renderOnly) {
-        return;
-    }
     mediaCoverPath.clear();
     if (mediaCoverUrl.isEmpty()) {
         lastMediaUpdate = 0;
@@ -1766,13 +2036,17 @@ void Host::refreshMediaCover() {
     }
     loadCover(
         mediaCoverUrl,
-        [this](QString key) {
+        [this, coverUrl = mediaCoverUrl](QString key) {
+            if (coverUrl != mediaCoverUrl) {
+                return;
+            }
             const QImage *image = key.isEmpty() ? nullptr : images.object(key);
             if (!image || image->isNull()) {
                 return;
             }
             const auto path = AppStorage::cacheDirectory() + "/media-cover.png";
-            if (image->save(path, "PNG")) {
+            QSaveFile file(path);
+            if (file.open(QIODevice::WriteOnly) && image->save(&file, "PNG") && file.commit()) {
                 mediaCoverPath = path;
                 // 下一秒的常规上报会把封面带给平台媒体控件。
                 lastMediaUpdate = 0;
@@ -1785,8 +2059,7 @@ bool Host::isMusicPlaybackRequested() const {
         const auto &snapshot = remote->snapshot();
         const auto state = snapshot.value("state").toObject();
         const bool preparing = snapshot.value("preparingPlayback").toBool(snapshot.value("loading").toBool());
-        return preparing || state.value("playing").toBool() ||
-               state.value("requested").toBool();
+        return preparing || state.value("playing").toBool() || state.value("requested").toBool();
     }
     return audio && audio->isPlaybackRequested();
 }
@@ -1852,7 +2125,8 @@ void Host::clearLegacyMetadata(StorageCoordinator::Completion done) {
     watcher->setFuture(QtConcurrent::run([path = AppStorage::cacheDirectory() + "/metadata"] {
         const QFileInfo directory(path);
         if (directory.isSymLink() || (directory.exists() && !directory.isReadable())) {
-            return StorageCoordinator::result("legacy-metadata", "failed", QStringLiteral("无法读取缓存目录"));
+            return StorageCoordinator::result("legacy-metadata", "failed",
+                                              QStringLiteral("无法读取缓存目录"));
         }
         const QDir metadata(path);
         const QRegularExpression key(QStringLiteral("^[0-9a-f]{64}\\.json$"));
@@ -1883,7 +2157,7 @@ void Host::clearLegacyMetadata(StorageCoordinator::Completion done) {
 
 QJsonObject Host::clearNetworkImages() {
     const auto generationState = coverCacheGenerationState(this);
-    std::lock_guard<std::mutex> generationLock(generationState->mutex);
+    std::unique_lock<std::mutex> generationLock(generationState->mutex);
     ++imageCacheGeneration;
     generationState->generation = imageCacheGeneration;
     const auto costBefore = images.totalCost() + thumbnailImages.totalCost();
@@ -1912,6 +2186,8 @@ QJsonObject Host::clearNetworkImages() {
     result["entries"] = removed;
     result["memoryBytes"] = (costBefore - images.totalCost() - thumbnailImages.totalCost()) * 1024LL;
     result["diskBytes"] = diskBytes;
+    generationLock.unlock();
+    emit coverCacheCleared();
     return result;
 }
 /** 清除可重建的缓存；登录凭据、账号设置与本地音乐库保持不变。 */
@@ -1932,17 +2208,53 @@ const QStringList &preferenceKeys() {
 #if RHINE_SENTRY
         QString::fromLatin1(RhineSentry::ConsentKey),
 #endif
-        "search-history", "play-history", "local-cover-cache", "theme", "motion", "startup-animation",
-        "detail-autoplay", "skip-detail-on-switch", "single-play-mode", "disc-rotation", "scene-enhancement",
-        "play-button-style", "ui-sounds", "text-scale",
-        "archive-mask-strength", "debug-mode", "graphics-backend", "mv-auto", "mv-opacity",
-        "mv-screen", "mv-offsets", "mv-versions", "mv-mode",
+        "search-history",
+        "play-history",
+        "local-cover-cache",
+        "theme",
+        "motion",
+        "startup-animation",
+        "archive-tutorial",
+        "detail-autoplay",
+        "skip-detail-on-switch",
+        "archive-disc-action",
+        "archive-enter-action",
+        "archive-arrow-keys",
+        "archive-track-key-action",
+        "archive-wheel-action",
+        "archive-drag-action",
+        "archive-column-key-action",
+        "single-play-mode",
+        "disc-rotation",
+        "case-appearance",
+        "apple-smart-transition",
+        "scene-enhancement",
+        "play-button-style",
+        "taskbar-title",
+        "ui-sounds",
+        "text-scale",
+        "archive-mask-strength",
+        "debug-mode",
+        "audio-exclusive",
+        "graphics-backend",
+        "mv-auto",
+        "mv-opacity",
+        "mv-screen",
+        "mv-offsets",
+        "mv-versions",
+        "mv-mode",
+        "global-shortcuts",
+        "global-shortcuts-enabled",
+        "archive-shortcuts",
         // Linux 显卡选择：存的是 /sys/class/drm 里 cardN 的序号（0 基），不是型号。
         // 换卡后序号可能指向另一张卡或不存在，启动时由 initializeLinuxGraphics 校验并回退。
         "gpu-index", "vsync", "supersample", "render-scale", "aa-mode", "aa-scale", "msaa", "fsr-quality",
         "fsr-sharpness", "fg", "close-behavior", "auto-update", "volume", "quality", "alternate-source",
-        "audio-output-policy",
+        "audio-output-policy", "audio-cache-limit-mib",
         "provider", "lyrics-cache", "lyrics-global-offset-ms", "desktop-lyrics", "desktop-lyrics-size",
+        "lyrics-blur", "lyrics-font-scale", "lyrics-pronunciation", "lyrics-translation",
+        "cantoneseSpelling", "cantonese-track-overrides",
+        "desktop-lyrics-locked", "desktop-lyrics-position",
         "desktop-lyrics-translation-size", "desktop-lyrics-opacity", "desktop-lyrics-line-color",
         "desktop-lyrics-translation-color", "desktop-lyrics-line-weight", "desktop-lyrics-translation-weight",
         "desktop-lyrics-line-outline", "desktop-lyrics-translation-outline",
@@ -1980,15 +2292,15 @@ void Host::readPreferenceAsync(const QString &key, TextReply callback) {
     }
     remote->request("host.preference", {{"key", key}},
                     [owner = QPointer(this), key, callback = std::move(callback)](const QJsonObject &result,
-                                                                                const QString &error) {
-        if (!owner) {
-            return;
-        }
-        if (error.isEmpty() && !owner->remotePreferences.contains(key)) {
-            owner->remotePreferences.insert(key, result.value("value").toString());
-        }
-        callback(owner->remotePreferences.value(key));
-    });
+                                                                                  const QString &error) {
+                        if (!owner) {
+                            return;
+                        }
+                        if (error.isEmpty() && !owner->remotePreferences.contains(key)) {
+                            owner->remotePreferences.insert(key, result.value("value").toString());
+                        }
+                        callback(owner->remotePreferences.value(key));
+                    });
 }
 
 void Host::setPreference(QString key, QString value) {
@@ -2062,6 +2374,64 @@ void Host::forgetPreference(const QString &key) {
 
 CacheManager *Host::cacheManager() const {
     return m_cacheManager.get();
+}
+
+std::shared_ptr<AudioCacheStore> Host::audioCacheStore() const {
+    return m_audioCacheStore;
+}
+
+QJsonObject Host::audioCacheList() const {
+    if (!m_audioCacheStore) {
+        return {{"available", false},
+                {"entries", QJsonArray{}},
+                {"entryCount", 0},
+                {"totalBytes", 0},
+                {"limitMiB", double(AudioCacheStore::DefaultLimitMiB)}};
+    }
+    const auto stats = m_audioCacheStore->stats();
+    QJsonArray entries;
+    for (const auto &entry : m_audioCacheStore->listEntries()) {
+        entries.append(entry.toJson());
+    }
+    return {
+        {"available", stats.available},           {"entries", entries},
+        {"entryCount", double(stats.entryCount)}, {"totalBytes", double(stats.totalBytes)},
+        {"limitMiB", double(stats.limitMiB)},
+    };
+}
+
+QJsonObject Host::audioCacheDelete(const QStringList &keys) {
+    if (!m_audioCacheStore) {
+        return {{"available", false}, {"removedCount", 0}, {"freedBytes", 0}};
+    }
+    const auto removal = m_audioCacheStore->removeKeys(keys);
+    auto result = removal.toJson();
+    result.insert(QStringLiteral("available"), m_audioCacheStore->isAvailable());
+    result.insert(QStringLiteral("limitMiB"), double(m_audioCacheStore->limitMiB()));
+    return result;
+}
+
+QJsonObject Host::audioCacheClear() {
+    if (!m_audioCacheStore) {
+        return {{"available", false}, {"removedCount", 0}, {"freedBytes", 0}};
+    }
+    const auto removal = m_audioCacheStore->clearAll();
+    auto result = removal.toJson();
+    result.insert(QStringLiteral("available"), m_audioCacheStore->isAvailable());
+    result.insert(QStringLiteral("limitMiB"), double(m_audioCacheStore->limitMiB()));
+    return result;
+}
+
+QJsonObject Host::audioCacheSetLimit(qint64 limitMiB) {
+    const qint64 clamped = limitMiB < 0 ? -1 : std::clamp<qint64>(limitMiB, 0, 1048576);
+    setPreference(QStringLiteral("audio-cache-limit-mib"), QString::number(clamped));
+    if (!m_audioCacheStore) {
+        return {{"available", false}, {"limitMiB", double(clamped)}};
+    }
+    const auto stats = m_audioCacheStore->setLimitMiB(clamped);
+    auto result = stats.toJson();
+    result.insert(QStringLiteral("available"), stats.available);
+    return result;
 }
 
 QString Host::cacheAccountScope(const QString &service) const {
@@ -2140,6 +2510,8 @@ void Host::shutdown() {
         platformMediaInfo({}, {}, {}, {});
     }
     audio.reset();
+    m_audioCacheProxy.reset();
+    m_audioCacheStore.reset();
     disconnect(&child, nullptr, this, nullptr);
     child.closeWriteChannel();
     if (child.state() != BridgeProcess::NotRunning) {

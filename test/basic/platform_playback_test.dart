@@ -50,11 +50,11 @@ void main() {
     events = _RecordingStreamHandler();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(methodChannel, (MethodCall call) async {
-      calls.add(call);
-      // 默认不回包：调用成功但返回 null。状态只由测试显式推的事件决定，
-      // 这样边界断言不会被 mock 的"回包"污染。
-      return null;
-    });
+          calls.add(call);
+          // 默认不回包：调用成功但返回 null。状态只由测试显式推的事件决定，
+          // 这样边界断言不会被 mock 的"回包"污染。
+          return null;
+        });
   });
 
   tearDown(() {
@@ -77,28 +77,31 @@ void main() {
   }
 
   group('MethodChannelBasicAudio transport', () {
-    test('sends prepare with the caller generation and a loading state', () async {
-      final MethodChannelBasicAudio audio = await createAudio();
+    test(
+      'sends prepare with the caller generation and a loading state',
+      () async {
+        final MethodChannelBasicAudio audio = await createAudio();
 
-      await audio.prepare('https://example.test/a.mp3', generation: 3);
-      await pumpEventQueue();
+        await audio.prepare('https://example.test/a.mp3', generation: 3);
+        await pumpEventQueue();
 
-      expect(calls.length, 1);
-      expect(calls.single.method, 'prepare');
-      expect(calls.single.arguments, <String, Object?>{
-        'url': 'https://example.test/a.mp3',
-        'generation': 3,
-      });
-      // 本地先落"正在加载"：没有播放（没有声音就不可能有 playing），代际是调用方给的。
-      expect(audio.state.buffering, isTrue);
-      expect(audio.state.playing, isFalse);
-      expect(audio.state.generation, 3);
-      expect(audio.state.positionMs, 0);
-      expect(audio.state.durationMs, 0);
-      expect(audio.state.error, '');
+        expect(calls.length, 1);
+        expect(calls.single.method, 'prepare');
+        expect(calls.single.arguments, <String, Object?>{
+          'url': 'https://example.test/a.mp3',
+          'generation': 3,
+        });
+        // 本地先落"正在加载"：没有播放（没有声音就不可能有 playing），代际是调用方给的。
+        expect(audio.state.buffering, isTrue);
+        expect(audio.state.playing, isFalse);
+        expect(audio.state.generation, 3);
+        expect(audio.state.positionMs, 0);
+        expect(audio.state.durationMs, 0);
+        expect(audio.state.error, '');
 
-      await audio.dispose();
-    });
+        await audio.dispose();
+      },
+    );
 
     test('refuses an empty url without touching the platform', () async {
       final MethodChannelBasicAudio audio = await createAudio();
@@ -123,7 +126,11 @@ void main() {
       await audio.seekTo(1000, generation: 2);
       await pumpEventQueue();
 
-      expect(calls, isEmpty, reason: 'stale generation must not reach the platform');
+      expect(
+        calls,
+        isEmpty,
+        reason: 'stale generation must not reach the platform',
+      );
 
       await audio.dispose();
     });
@@ -138,10 +145,11 @@ void main() {
       await audio.seekTo(1500, generation: 4);
       await pumpEventQueue();
 
-      expect(
-        calls.map((MethodCall call) => call.method).toList(),
-        <String>['play', 'pause', 'seekTo'],
-      );
+      expect(calls.map((MethodCall call) => call.method).toList(), <String>[
+        'play',
+        'pause',
+        'seekTo',
+      ]);
       expect(calls.last.arguments, <String, Object?>{
         'positionMs': 1500.0,
         'generation': 4,
@@ -160,12 +168,14 @@ void main() {
       final List<BasicAudioState> seen = <BasicAudioState>[];
       audio.addListener(seen.add);
 
-      events.emit(stateMap(
-        playing: true,
-        positionMs: 900,
-        durationMs: 4000,
-        generation: 4,
-      ));
+      events.emit(
+        stateMap(
+          playing: true,
+          positionMs: 900,
+          durationMs: 4000,
+          generation: 4,
+        ),
+      );
       await pumpEventQueue();
 
       expect(audio.state.generation, 5);
@@ -196,12 +206,14 @@ void main() {
         'generation': 1,
       });
 
-      events.emit(stateMap(
-        playing: true,
-        positionMs: 120,
-        durationMs: 3000,
-        generation: 1,
-      ));
+      events.emit(
+        stateMap(
+          playing: true,
+          positionMs: 120,
+          durationMs: 3000,
+          generation: 1,
+        ),
+      );
       await pumpEventQueue();
 
       expect(second.state.playing, isTrue);
@@ -211,86 +223,96 @@ void main() {
       await second.dispose();
     });
 
-    test('a stale snapshot pushed on listen does not swallow the first prepare',
-        () async {
-      // 真实 EventChannel 的 onListen 会立刻补推一份当前快照（Kotlin :109）。authority 跨客户端
-      // 复用，所以这份快照可能还带着上一次会话的代际（这里用 7）：Dart 若按「小于已采纳代际
-      // 就丢弃」处理 prepare，新客户端的 prepare(1) 连通道都发不出去 → 首曲无声、error 为空。
-      // Kotlin 侧的 onClientAttached 已把 generation 归零；这里同时钉住 Dart 侧不再自设地板砖。
-      final MethodChannelBasicAudio audio = await createAudio();
+    test(
+      'a stale snapshot pushed on listen does not swallow the first prepare',
+      () async {
+        // 真实 EventChannel 的 onListen 会立刻补推一份当前快照（Kotlin :109）。authority 跨客户端
+        // 复用，所以这份快照可能还带着上一次会话的代际（这里用 7）：Dart 若按「小于已采纳代际
+        // 就丢弃」处理 prepare，新客户端的 prepare(1) 连通道都发不出去 → 首曲无声、error 为空。
+        // Kotlin 侧的 onClientAttached 已把 generation 归零；这里同时钉住 Dart 侧不再自设地板砖。
+        final MethodChannelBasicAudio audio = await createAudio();
 
-      events.emit(stateMap(
-        playing: true,
-        positionMs: 5000,
-        durationMs: 9000,
-        generation: 7,
-      ));
-      await pumpEventQueue();
-      expect(audio.state.generation, 7, reason: '旧快照被采纳，地板砖被抬到 7');
+        events.emit(
+          stateMap(
+            playing: true,
+            positionMs: 5000,
+            durationMs: 9000,
+            generation: 7,
+          ),
+        );
+        await pumpEventQueue();
+        expect(audio.state.generation, 7, reason: '旧快照被采纳，地板砖被抬到 7');
 
-      await audio.prepare('https://example.test/first.mp3', generation: 1);
-      await pumpEventQueue();
+        await audio.prepare('https://example.test/first.mp3', generation: 1);
+        await pumpEventQueue();
 
-      expect(calls.map((MethodCall call) => call.method).toList(), <String>['prepare']);
-      expect(calls.single.arguments, <String, Object?>{
-        'url': 'https://example.test/first.mp3',
-        'generation': 1,
-      });
-      expect(audio.state.generation, 1);
-      expect(audio.state.buffering, isTrue);
-      expect(audio.state.error, '');
+        expect(calls.map((MethodCall call) => call.method).toList(), <String>[
+          'prepare',
+        ]);
+        expect(calls.single.arguments, <String, Object?>{
+          'url': 'https://example.test/first.mp3',
+          'generation': 1,
+        });
+        expect(audio.state.generation, 1);
+        expect(audio.state.buffering, isTrue);
+        expect(audio.state.error, '');
 
-      // 采纳 1 之后 play(1) 也必须能下发：否则就是「准备成功但按了没反应」。
-      calls.clear();
-      await audio.play(generation: 1);
-      await pumpEventQueue();
-      expect(calls.single.method, 'play');
+        // 采纳 1 之后 play(1) 也必须能下发：否则就是「准备成功但按了没反应」。
+        calls.clear();
+        await audio.play(generation: 1);
+        await pumpEventQueue();
+        expect(calls.single.method, 'play');
 
-      await audio.dispose();
-    });
+        await audio.dispose();
+      },
+    );
 
-    test('adopts the accepted generation and notifies once per distinct state',
-        () async {
-      final MethodChannelBasicAudio audio = await createAudio();
-      await audio.prepare('https://example.test/a.mp3', generation: 5);
-      await pumpEventQueue();
+    test(
+      'adopts the accepted generation and notifies once per distinct state',
+      () async {
+        final MethodChannelBasicAudio audio = await createAudio();
+        await audio.prepare('https://example.test/a.mp3', generation: 5);
+        await pumpEventQueue();
 
-      final List<BasicAudioState> seen = <BasicAudioState>[];
-      audio.addListener(seen.add);
+        final List<BasicAudioState> seen = <BasicAudioState>[];
+        audio.addListener(seen.add);
 
-      final Map<String, Object?> playing = stateMap(
-        playing: true,
-        positionMs: 400,
-        durationMs: 3000,
-        generation: 5,
-      );
-      events.emit(playing);
-      await pumpEventQueue();
-      expect(audio.state.playing, isTrue);
-      expect(audio.state.positionMs, 400);
-      expect(audio.state.durationMs, 3000);
-      expect(seen.length, 1);
+        final Map<String, Object?> playing = stateMap(
+          playing: true,
+          positionMs: 400,
+          durationMs: 3000,
+          generation: 5,
+        );
+        events.emit(playing);
+        await pumpEventQueue();
+        expect(audio.state.playing, isTrue);
+        expect(audio.state.positionMs, 400);
+        expect(audio.state.durationMs, 3000);
+        expect(seen.length, 1);
 
-      // 同一份快照再来一次：值对象相等，不再通知。
-      events.emit(playing);
-      await pumpEventQueue();
-      expect(seen.length, 1);
+        // 同一份快照再来一次：值对象相等，不再通知。
+        events.emit(playing);
+        await pumpEventQueue();
+        expect(seen.length, 1);
 
-      events.emit(stateMap(
-        playing: false,
-        completed: true,
-        positionMs: 3000,
-        durationMs: 3000,
-        generation: 5,
-      ));
-      await pumpEventQueue();
-      expect(audio.state.completed, isTrue);
-      expect(audio.state.playing, isFalse);
-      expect(seen.length, 2);
-      expect(seen.last.completed, isTrue);
+        events.emit(
+          stateMap(
+            playing: false,
+            completed: true,
+            positionMs: 3000,
+            durationMs: 3000,
+            generation: 5,
+          ),
+        );
+        await pumpEventQueue();
+        expect(audio.state.completed, isTrue);
+        expect(audio.state.playing, isFalse);
+        expect(seen.length, 2);
+        expect(seen.last.completed, isTrue);
 
-      await audio.dispose();
-    });
+        await audio.dispose();
+      },
+    );
 
     test('ignores a payload that is not a state map', () async {
       final MethodChannelBasicAudio audio = await createAudio();
@@ -308,28 +330,35 @@ void main() {
   });
 
   group('seek boundaries', () {
-    test('clamps to [0, duration] with the platform-reported duration', () async {
-      final MethodChannelBasicAudio audio = await createAudio();
-      await audio.prepare('https://example.test/a.mp3', generation: 1);
-      // 平台上一次报的真实时长；夹取上界取这个值。
-      events.emit(stateMap(durationMs: 5000, generation: 1));
-      await pumpEventQueue();
-      calls.clear();
+    test(
+      'clamps to [0, duration] with the platform-reported duration',
+      () async {
+        final MethodChannelBasicAudio audio = await createAudio();
+        await audio.prepare('https://example.test/a.mp3', generation: 1);
+        // 平台上一次报的真实时长；夹取上界取这个值。
+        events.emit(stateMap(durationMs: 5000, generation: 1));
+        await pumpEventQueue();
+        calls.clear();
 
-      await audio.seekTo(-100, generation: 1);
-      await audio.seekTo(999999, generation: 1);
-      await audio.seekTo(double.nan, generation: 1);
-      await audio.seekTo(double.infinity, generation: 1);
-      await audio.seekTo(2500, generation: 1);
+        await audio.seekTo(-100, generation: 1);
+        await audio.seekTo(999999, generation: 1);
+        await audio.seekTo(double.nan, generation: 1);
+        await audio.seekTo(double.infinity, generation: 1);
+        await audio.seekTo(2500, generation: 1);
 
-      expect(
-        calls.map((MethodCall call) =>
-            (call.arguments as Map<Object?, Object?>)['positionMs']).toList(),
-        <double>[0.0, 5000.0, 0.0, 5000.0, 2500.0],
-      );
+        expect(
+          calls
+              .map(
+                (MethodCall call) =>
+                    (call.arguments as Map<Object?, Object?>)['positionMs'],
+              )
+              .toList(),
+          <double>[0.0, 5000.0, 0.0, 5000.0, 2500.0],
+        );
 
-      await audio.dispose();
-    });
+        await audio.dispose();
+      },
+    );
 
     test('clampSeekPosition is the single boundary rule', () {
       expect(clampSeekPosition(-1, 0), 0);
@@ -343,58 +372,69 @@ void main() {
   });
 
   group('error states', () {
-    test('reports a platform error instead of throwing when the channel is absent',
-        () async {
-      // 模拟非 Android 平台：通道没有任何实现。
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(methodChannel, null);
-      final MethodChannelBasicAudio audio = await createAudio();
+    test(
+      'reports a platform error instead of throwing when the channel is absent',
+      () async {
+        // 模拟非 Android 平台：通道没有任何实现。
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(methodChannel, null);
+        final MethodChannelBasicAudio audio = await createAudio();
 
-      await audio.prepare('https://example.test/a.mp3', generation: 1);
-      await pumpEventQueue();
+        await audio.prepare('https://example.test/a.mp3', generation: 1);
+        await pumpEventQueue();
 
-      expect(audio.state.error, isNotEmpty);
-      expect(audio.state.playing, isFalse);
-      expect(audio.state.buffering, isFalse);
-      expect(audio.state.generation, 1);
+        expect(audio.state.error, isNotEmpty);
+        expect(audio.state.playing, isFalse);
+        expect(audio.state.buffering, isFalse);
+        expect(audio.state.generation, 1);
 
-      await audio.dispose();
-    });
+        await audio.dispose();
+      },
+    );
 
-    test('a platform error event sets the error and clears the playback flags',
-        () async {
-      final MethodChannelBasicAudio audio = await createAudio();
-      await audio.prepare('https://example.test/a.mp3', generation: 6);
-      await pumpEventQueue();
-      final List<BasicAudioState> seen = <BasicAudioState>[];
-      audio.addListener(seen.add);
+    test(
+      'a platform error event sets the error and clears the playback flags',
+      () async {
+        final MethodChannelBasicAudio audio = await createAudio();
+        await audio.prepare('https://example.test/a.mp3', generation: 6);
+        await pumpEventQueue();
+        final List<BasicAudioState> seen = <BasicAudioState>[];
+        audio.addListener(seen.add);
 
-      events.emit(stateMap(
-        playing: false,
-        error: '播放失败（what=1, extra=-1004）',
-        generation: 6,
-      ));
-      await pumpEventQueue();
+        events.emit(
+          stateMap(
+            playing: false,
+            error: '播放失败（what=1, extra=-1004）',
+            generation: 6,
+          ),
+        );
+        await pumpEventQueue();
 
-      expect(audio.state.error, contains('what=1'));
-      expect(audio.state.playing, isFalse);
-      expect(audio.state.buffering, isFalse);
-      expect(seen.single.error, contains('what=1'));
+        expect(audio.state.error, contains('what=1'));
+        expect(audio.state.playing, isFalse);
+        expect(audio.state.buffering, isFalse);
+        expect(seen.single.error, contains('what=1'));
 
-      await audio.dispose();
-    });
+        await audio.dispose();
+      },
+    );
 
     test('refresh reads the state through getState', () async {
       final MethodChannelBasicAudio audio = await createAudio();
 
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(methodChannel, (MethodCall call) async {
-        calls.add(call);
-        if (call.method == 'getState') {
-          return stateMap(playing: true, positionMs: 700, durationMs: 2000, generation: 2);
-        }
-        return null;
-      });
+            calls.add(call);
+            if (call.method == 'getState') {
+              return stateMap(
+                playing: true,
+                positionMs: 700,
+                durationMs: 2000,
+                generation: 2,
+              );
+            }
+            return null;
+          });
 
       await audio.prepare('https://example.test/a.mp3', generation: 2);
       final BasicAudioState? refreshed = await audio.refresh();
@@ -440,7 +480,10 @@ void main() {
       await pumpEventQueue();
 
       expect(notifications, afterDispose);
-      expect(calls.where((MethodCall call) => call.method == 'dispose').length, 1);
+      expect(
+        calls.where((MethodCall call) => call.method == 'dispose').length,
+        1,
+      );
     });
 
     test('cancels the event subscription exactly once', () async {
@@ -460,15 +503,19 @@ void main() {
       expect(BasicAudioState.tryParse('nope'), isNull);
       expect(BasicAudioState.tryParse(<Object?>[]), isNull);
 
-      final BasicAudioState? parsed = BasicAudioState.tryParse(<String, Object?>{
-        'playing': 'yes', // 只有布尔 true 才算真（QJsonValue::toBool 语义）
-        'buffering': true,
-        'completed': 1,
-        'positionMs': -5,
-        'durationMs': 'x',
-        'generation': 3.0,
-        'error': 42,
-      });
+      final BasicAudioState? parsed = BasicAudioState.tryParse(
+        <String, Object?>{
+          'playing': 'yes', // 只有布尔 true 才算真（QJsonValue::toBool 语义）
+          'buffering': true,
+          'completed': 1,
+          'positionMs': -5,
+          'durationMs': 'x',
+          'generation': 3.0,
+          'error': 42,
+          'volume': 1.2,
+          'audioSessionId': 1897,
+        },
+      );
 
       expect(parsed, isNotNull);
       expect(parsed!.playing, isFalse);
@@ -479,6 +526,8 @@ void main() {
       expect(parsed.generation, 3);
       expect(parsed.error, '');
       expect(parsed.hasError, isFalse);
+      expect(parsed.volume, 1);
+      expect(parsed.audioSessionId, 1897);
     });
 
     test('is a value object with copyWith', () {
@@ -497,9 +546,14 @@ void main() {
       expect(left, right);
       expect(left.hashCode, right.hashCode);
 
-      final BasicAudioState next = left.copyWith(playing: false, error: 'x');
+      final BasicAudioState next = left.copyWith(
+        playing: false,
+        error: 'x',
+        volume: .4,
+      );
       expect(next.playing, isFalse);
       expect(next.error, 'x');
+      expect(next.volume, .4);
       expect(next.positionMs, 100);
       expect(next, isNot(left));
       expect(left.toMap().keys.toSet(), <String>{
@@ -510,27 +564,38 @@ void main() {
         'durationMs',
         'generation',
         'error',
+        'volume',
+        'audioSessionId',
       });
     });
   });
 
   group('source contract', () {
-    test('Kotlin channel names, real MediaPlayer use and MainActivity stay in sync',
-        () {
+    test('Kotlin channel names, real MediaPlayer use and MainActivity stay in sync', () {
       final String kotlin = File(
         'android/app/src/main/kotlin/rhine/music/database/basic/BasicAudioChannel.kt',
       ).readAsStringSync();
       final String activity = File(
         'android/app/src/main/kotlin/rhine/music/database/MainActivity.kt',
       ).readAsStringSync();
+      final String sharedHost = File(
+        'android/app/src/main/kotlin/rhine/music/database/ModeFlutterActivity.kt',
+      ).readAsStringSync();
+      final String liteHost = File(
+        'android/app/src/main/kotlin/rhine/music/database/lite/MainActivity.kt',
+      ).readAsStringSync();
 
       expect(
         kotlin,
-        contains('const val METHOD_CHANNEL = "rhine.music.database/basic_audio"'),
+        contains(
+          'const val METHOD_CHANNEL = "rhine.music.database/basic_audio"',
+        ),
       );
       expect(
         kotlin,
-        contains('const val EVENT_CHANNEL = "rhine.music.database/basic_audio_state"'),
+        contains(
+          'const val EVENT_CHANNEL = "rhine.music.database/basic_audio_state"',
+        ),
       );
       // 真播放：系统 MediaPlayer + 音乐用途 + 异步准备。
       expect(kotlin, contains('import android.media.MediaPlayer'));
@@ -552,21 +617,26 @@ void main() {
       expect(kotlin, isNot(contains('MediaSessionCompat')));
       expect(kotlin, isNot(contains('MediaSessionChannel.install')));
 
-      final int superIndex =
-          activity.indexOf('super.configureFlutterEngine(flutterEngine)');
-      final int mediaIndex = activity.indexOf('MediaSessionChannel.install(');
-      final int audioIndex = activity.indexOf('BasicAudioChannel.install(');
-      // 3D 场景现在是 Qt 自己的 PlatformView（view type "rhine/qt_scene"）：
-      // 工厂在 engine 装配后注册一次，不再是 WebView/Three.js 那套 BasicSceneViewFactory。
-      final int sceneIndex = activity.indexOf('registerViewFactory(');
-      expect(activity, contains('QT_SCENE_VIEW_TYPE'));
+      final int superIndex = sharedHost.indexOf(
+        'super.configureFlutterEngine(flutterEngine)',
+      );
+      final int mediaIndex = sharedHost.indexOf('MediaSessionChannel.install(');
+      final int audioIndex = sharedHost.indexOf('BasicAudioChannel.install(');
       expect(superIndex, greaterThanOrEqualTo(0));
       expect(mediaIndex, greaterThan(superIndex));
       expect(audioIndex, greaterThan(mediaIndex));
-      expect(sceneIndex, greaterThan(audioIndex));
-      // 既有返回键与窗口形态的入口一个都不能动。
-      expect(activity, contains('override fun setFrameworkHandlesBack'));
-      expect(activity, contains('applyImmersiveSticky()'));
+
+      // FullMode 不再创建 Flutter engine：Qt Activity 自己装载完整业务。
+      expect(activity, contains('class MainActivity : QtActivityBase()'));
+      expect(activity, isNot(contains('FlutterActivity')));
+      expect(activity, isNot(contains('registerViewFactory(')));
+      expect(activity, isNot(contains('QT_SCENE_VIEW_TYPE')));
+      expect(activity, isNot(contains('BasicAudioChannel.install(')));
+
+      // Lite 仍使用共享 Flutter 宿主与 liteMain。
+      expect(liteHost, contains('class MainActivity : ModeFlutterActivity()'));
+      expect(liteHost, contains('getDartEntrypointFunctionName(): String = "liteMain"'));
+      expect(liteHost, isNot(contains('registerViewFactory(')));
     });
   });
 }

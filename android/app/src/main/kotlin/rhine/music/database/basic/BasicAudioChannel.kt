@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Bundle
 import android.os.Handler
@@ -73,9 +75,8 @@ import rhine.music.database.porting.MediaSessionHost
  *
  * 生命周期（与 Qt 的差异写在报告里）：
  *  - 切后台（onStop/onPause）**不释放**正在播放的实例：声音继续，通知与媒体会话仍可用。
- *  - Activity onDestroy 释放：本应用只有一个 Activity（AndroidManifest.xml:25-47，且带
- *    configChanges 所以旋转不重建），Activity 销毁即引擎 detach，此时没有前台服务可以托住
- *    MediaPlayer（Qt 侧由 RhineMediaService 承担），不释放就会留下裸放的实例。
+ *  - 当前 Flutter 宿主 onDestroy 释放：宿主销毁即引擎 detach，此时没有独立服务托住
+ *    MediaPlayer。不释放就会留下无客户端的播放实例。
  *  - dispose()（Dart 主动）与 stop() 也释放。onCancel（Dart 取消事件订阅）只清 sink，不释放。
  *  - 重新 install（engine 重建）复用同一个 PlaybackAuthority，不会把正在播放的实例弄丢；
  *    新客户端接管时 generation 归零——代际是**客户端命名空间**，不是进程级计数器
@@ -211,8 +212,7 @@ class BasicAudioChannel private constructor(
     /**
      * 只在 onDestroy 释放（见文件头「生命周期」）。
      *
-     * 本应用是单 Activity：AndroidManifest.xml:25-47 只有 .MainActivity，且 configChanges 覆盖
-     * 方向/尺寸/密度，旋转不重建。所以任何一次 onActivityDestroyed 都等价于「宿主要收尾了」。
+     * Application 也会收到原生启动门等非宿主的销毁事件，必须核对 Activity 与通道身份。
      */
     private fun registerLifecycle() {
         if (lifecycleCallbacks != null) {
@@ -227,19 +227,10 @@ class BasicAudioChannel private constructor(
             override fun onActivityStopped(activity: Activity) {}
             override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
             override fun onActivityDestroyed(activity: Activity) {
-                // 兜底路径：正常收尾走 uninstall()（那里的注销发生在本次 dispatch 之前，
-                // 所以本回调通常不会触发）。真触发时同样必须一起收尾媒体会话，
-                // 否则会留下"没有播放器却可点"的通知。
-                //
-                // 必须和 uninstall() 逐项对齐：只放播放器
-                // 而不摘通道，`current` 仍然握着 messenger → FlutterEngine → 平台视图，
-                // 外加 contextProvider 闭包捕获的 Activity —— 那条链会把刚销毁的宿主钉住，
-                // 正是本类注释自己警告过的形态。
-                current?.detach()
-                current = null
-                MediaSessionChannel.uninstall()
-                authority.releaseForHostShutdown()
-                MediaSessionHost.shutdown()
+                // 正常宿主收尾先卸载通道，回调仅作兜底；Gate finish 不得影响播放。
+                if (activity === contextProvider() && current === this@BasicAudioChannel) {
+                    uninstall(messenger)
+                }
             }
         }
         try {
@@ -297,7 +288,7 @@ class BasicAudioChannel private constructor(
         private var current: BasicAudioChannel? = null
 
         /**
-         * MainActivity.configureFlutterEngine 调用（每个 engine 一次，主线程）。
+         * Qt FullMode 与 Flutter LiteMode 各为自己的 engine 装一次（主线程）。
          *
          * @param messenger engine 的 binary messenger。
          * @param contextProvider 现取 Context（MainActivity 传 { this }），不把 Activity 存成长期字段。
@@ -309,18 +300,29 @@ class BasicAudioChannel private constructor(
         }
 
         /**
+         * Lite 的高级音频页只在行动模式调用这两个入口；FullMode 不调用，所以默认链路
+         * 仍然是 USAGE_MEDIA + CONTENT_TYPE_MUSIC，没有低延迟 flag 或 USB 首选设备。
+         */
+        fun currentAudioSessionId(): Int? = authority?.audioSessionId()
+
+        fun configureLiteOutput(
+            context: Context?,
+            engine: String,
+            deviceId: String?,
+        ): Map<String, Any?> = authority?.configureLiteOutput(context, engine, deviceId)
+            ?: mapOf(
+                "engine" to engine,
+                "active" to false,
+                "error" to "播放器尚未初始化",
+            )
+
+        /**
          * 宿主 Activity 销毁时断开：`current` 握 messenger（→ FlutterEngine → 平台视图 →
          * 旧 Activity）和 `contextProvider`（闭包捕获 Activity），而 `registerLifecycle()`
          * 注册在 Application（进程级单例）上的匿名回调又反向握着本对象——不在这里显式断，
          * 旧 Activity 永远进不了回收（132R 的 cycle 探针 activity=false 就是它）。
          *
-         * 前提（写清楚，免得当成 bug 再次踩）：本方法的收尾力度是"整个宿主结束"，不是
-         * "换一个 Activity"。它假定 uninstall 之后进程内不再有 live Activity/engine 需要播放——
-         * 也就是配置变化都被 AndroidManifest 的 configChanges 吸收（当前覆盖 orientation/
-         * screenSize/density/uiMode 等）。若将来出现 configChanges 未覆盖的重建，旧 Activity 的
-         * uninstall 会晚于新 Activity 的 install 执行，那时它会把新 engine 的通道一并摘掉并停掉
-         * 播放；真要做多 Activity/多 engine 支持，必须改成按 owner 守卫（install 记 owner，
-         * uninstall(owner) 在 current !== owner 时直接返回）。
+         * 只允许当前 engine 收尾。若新 Activity 已接管通道，迟到的旧 Activity 销毁不会停播。
          *
          * 断通道**同时**收尾唯一播放实例与媒体会话（MEDIA-CONTROLS-146）：
          *   - 断完通道就不存在能发命令的客户端了，留着 MediaPlayer 只会是"没有主人的声音"；
@@ -331,7 +333,8 @@ class BasicAudioChannel private constructor(
          *   - 服务只保留 application 级资源（MediaSessionHost.appContext），不留 Activity/Engine
          *     闭包，前台通知由 MediaSessionHost.shutdown 撤掉后 stopSelf。
          */
-        fun uninstall() {
+        fun uninstall(messenger: BinaryMessenger) {
+            if (current?.messenger !== messenger) return
             current?.detach()
             current = null
             // 先摘两个通道：这一句才真正掐断 Activity/Engine 闭包（MEDIA-CONTROLS-146 之前
@@ -384,6 +387,12 @@ private class PlaybackAuthority {
     private var error = ""
     private var positionMs = 0L
     private var durationMs = 0L
+    private var sourceUrl: String? = null
+
+    /** Lite 的引擎配置。默认值与 FullMode 的原链路完全一致。 */
+    private var outputEngine = "androidManaged"
+    private var preferredUsbDeviceId: String? = null
+    private var outputContext: Context? = null
 
     /** 应用内音量（0..1）。MediaPlayer 重建后要重新贴上去，所以留一份真值。 */
     private var volume = 1.0
@@ -480,7 +489,110 @@ private class PlaybackAuthority {
             "durationMs" to durationMs,
             "generation" to generation,
             "error" to error,
+            "audioSessionId" to audioSessionId(),
+            "engine" to outputEngine,
+            "volume" to volume,
         )
+    }
+
+    fun audioSessionId(): Int? = try {
+        player?.audioSessionId
+    } catch (_: IllegalStateException) {
+        null
+    }
+
+    /**
+     * 切换系统托管、低延迟或 USB 优先路由。已有音源时重建 MediaPlayer 并回到原位置，
+     * 新属性才会真正进入下一次输出；没有设备或首选路由失败时不谎报成功。
+     */
+    fun configureLiteOutput(
+        context: Context?,
+        engine: String,
+        deviceId: String?,
+    ): Map<String, Any?> {
+        outputContext = context?.applicationContext
+        val normalizedEngine = when (engine) {
+            "lowLatency", "usbDac" -> engine
+            else -> "androidManaged"
+        }
+        val manager = context?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        val wantsUsb = normalizedEngine == "usbDac"
+        val usbDevice = if (wantsUsb) resolveUsbDevice(manager, deviceId) else null
+        if (wantsUsb && usbDevice == null) {
+            return mapOf(
+                "engine" to normalizedEngine,
+                "deviceId" to (deviceId ?: ""),
+                "active" to false,
+                "error" to if (manager == null) "音频服务不可用" else "未找到 USB 音频输出",
+            )
+        }
+
+        val sameProfile =
+            outputEngine == normalizedEngine &&
+                preferredUsbDeviceId == usbDevice?.id?.toString()
+        outputEngine = normalizedEngine
+        preferredUsbDeviceId = usbDevice?.id?.toString()
+        if (!sameProfile && hasSource && sourceUrl != null) {
+            recreatePlayerForOutput()
+        } else {
+            applyPreferredDevice(usbDevice)
+        }
+        val preferred = player?.preferredDevice
+        val preferredOk = !wantsUsb || preferred?.id == usbDevice?.id
+        return mapOf(
+            "engine" to outputEngine,
+            "deviceId" to (preferredUsbDeviceId ?: ""),
+            "active" to preferredOk,
+            "sessionId" to audioSessionId(),
+            "lowLatency" to (outputEngine == "lowLatency"),
+            "error" to if (preferredOk) "" else "USB 首选路由未生效",
+        )
+    }
+
+    private fun resolveUsbDevice(manager: AudioManager?, deviceId: String?): AudioDeviceInfo? {
+        if (manager == null) return null
+        val outputs = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        val usbOutputs = outputs.filter {
+            it.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                it.type == AudioDeviceInfo.TYPE_USB_HEADSET
+        }
+        if (deviceId.isNullOrBlank()) return usbOutputs.firstOrNull()
+        return usbOutputs.firstOrNull { it.id.toString() == deviceId }
+    }
+
+    private fun outputAudioAttributes(): AudioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+        .apply {
+            if (outputEngine == "lowLatency") {
+                setFlags(AudioAttributes.FLAG_LOW_LATENCY)
+            }
+        }
+        .build()
+
+    private fun applyPreferredDevice(device: AudioDeviceInfo?) {
+        val mp = player ?: return
+        try {
+            mp.setPreferredDevice(device)
+        } catch (failure: IllegalArgumentException) {
+            Log.w(TAG, "MediaPlayer.setPreferredDevice rejected", failure)
+        } catch (failure: IllegalStateException) {
+            Log.w(TAG, "MediaPlayer.setPreferredDevice rejected", failure)
+        }
+    }
+
+    private fun recreatePlayerForOutput() {
+        val url = sourceUrl ?: return
+        val resumeAt = positionMs
+        val resumePlaying = playing || playWhenPrepared
+        releasePlayer()
+        completed = false
+        error = ""
+        buffering = true
+        pendingSeekMs = resumeAt.takeIf { it > 0L }
+        playWhenPrepared = resumePlaying
+        openPlayer(url)
+        emit()
     }
 
     fun prepare(url: String, requestedGeneration: Int): Map<String, Any?> {
@@ -518,10 +630,17 @@ private class PlaybackAuthority {
         buffering = true
         playWhenPrepared = false
         pendingSeekMs = null
+        sourceUrl = url
+        openPlayer(url)
+        emit()
+        return snapshot()
+    }
+
+    private fun openPlayer(url: String) {
         val token = epoch
         val created = MediaPlayer()
         player = created
-        created.setAudioAttributes(AUDIO_ATTRIBUTES)
+        created.setAudioAttributes(outputAudioAttributes())
         // 应用内音量是会话级真值：换曲重建实例后必须重新贴上去，否则滑到 0 再换歌会突然变响。
         created.setVolume(volume.toFloat(), volume.toFloat())
         created.setOnPreparedListener { mp -> onPrepared(token, mp) }
@@ -531,14 +650,19 @@ private class PlaybackAuthority {
         created.setOnSeekCompleteListener { onSeekComplete(token) }
         try {
             created.setDataSource(url)
+            val manager = outputContext?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            val device = if (outputEngine == "usbDac") {
+                resolveUsbDevice(manager, preferredUsbDeviceId)
+            } else {
+                null
+            }
+            applyPreferredDevice(device)
             created.prepareAsync()
         } catch (failure: Exception) {
             // setDataSource 的 IOException / prepareAsync 的 IllegalStateException /
             // SecurityException 都落这里：不给 Dart 报「正在加载」，直接是失败态。
             fail(token, "音频地址不可用：" + (failure.message ?: failure.javaClass.simpleName))
         }
-        emit()
-        return snapshot()
     }
 
     fun play(requestedGeneration: Int): Map<String, Any?> {
@@ -635,6 +759,7 @@ private class PlaybackAuthority {
         }
         releasePlayer()
         hasSource = false
+        sourceUrl = null
         completed = false
         error = ""
         positionMs = 0L
@@ -650,6 +775,7 @@ private class PlaybackAuthority {
         disposed = true
         releasePlayer()
         hasSource = false
+        sourceUrl = null
         completed = false
         error = ""
         positionMs = 0L
@@ -671,6 +797,7 @@ private class PlaybackAuthority {
         }
         releasePlayer()
         hasSource = false
+        sourceUrl = null
         prepared = false
         playing = false
         buffering = false

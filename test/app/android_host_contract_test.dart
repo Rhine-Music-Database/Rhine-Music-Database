@@ -1,317 +1,533 @@
-// Android 宿主契约（原子 A24 / DEDUP-37）——返回键路由的源文件形状。
-//
-// 被测文件：
-//   android/app/src/main/AndroidManifest.xml
-//   android/app/src/main/kotlin/rhine/music/database/MainActivity.kt
-//   android/app/src/main/kotlin/rhine/music/database/porting/QtPlatformViewHost.kt
-//
-// 对照来源：
-//   Qt/android/AndroidManifest.xml:64                        application 上的
-//                                                            enableOnBackInvokedCallback
-//   QtActivityBase.java:271、:291-297 → QtInputDelegate.java:503、:524、:544
-//                                                            Qt 的返回键入口（包内可见）
-//   FlutterActivity.java:658-676、:701-726、:940-943          Flutter 自己的槽位与终点
-//
-// 这些断言只读源码文本，不启动 Android、不跑 flutter test 之外的任何东西；
-// 本 worktree 禁止执行验证，**RED/GREEN 均未执行**，文件头如实声明。
-// 计划执行入口：flutter test test/app/android_host_contract_test.dart
+// Android 模式宿主契约：Flutter 入口 / Flutter Lite / 原生 Qt Full。
 
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-/// 取第一个匹配到的元素文本（属性里不含 '>'，所以截到 '>' 为止是安全的）。
-String _element(String text, String open) {
-  final int start = text.indexOf(open);
-  expect(start, isNot(-1), reason: 'missing $open');
-  final int end = text.indexOf('>', start);
-  return text.substring(start, end + 1);
-}
+String _source(String path) => File(path).readAsStringSync();
 
-/// [needle] 在 [text] 中、[from] 之后的下标；找不到时失败并给出可读理由。
-int _indexAfter(String text, String needle, {int from = 0, String? reason}) {
-  final int index = text.indexOf(needle, from);
-  expect(index, isNot(-1), reason: reason ?? ('missing $needle'));
-  return index;
-}
-
-/// 去掉 Kotlin 行注释与块注释。
-///
-/// "实现里没有方向锁"这类守卫必须只看代码：MainActivity 的 KDoc 逐字写着
-/// "不搬 :38 的 setRequestedOrientation"，lifecycle.dart 的文档也提到同一名字。
-/// 把注释算进来会把"解释为什么不用它"误判成"用了它"。
-String _stripKotlinComments(String text) {
-  final String noBlocks = text.replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '');
-  return noBlocks.replaceAll(RegExp(r'//[^\n]*'), '');
-}
+String _stripKotlinComments(String text) => text
+    .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '')
+    .replaceAll(RegExp(r'//[^\n]*'), '');
 
 void main() {
-  final String manifest = File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
-  final String activityKt = File(
-    'android/app/src/main/kotlin/rhine/music/database/MainActivity.kt',
-  ).readAsStringSync();
-  final String hostKt = File(
-    'android/app/src/main/kotlin/rhine/music/database/porting/QtPlatformViewHost.kt',
-  ).readAsStringSync();
-  final String manifestCode = manifest.replaceAll(RegExp(r'<!--[\s\S]*?-->'), '');
-  final String activityCode = _stripKotlinComments(activityKt);
+  final String manifest = _source('android/app/src/main/AndroidManifest.xml');
+  final String manifestCode =
+      manifest.replaceAll(RegExp(r'<!--[\s\S]*?-->'), '');
+  final String entry =
+      _stripKotlinComments(_source(
+        'android/app/src/main/kotlin/rhine/music/database/EntryActivity.kt',
+      ));
+  final String full =
+      _stripKotlinComments(_source(
+        'android/app/src/main/kotlin/rhine/music/database/MainActivity.kt',
+      ));
+  final String launch =
+      _stripKotlinComments(_source(
+        'android/app/src/main/kotlin/rhine/music/database/EntryLaunchChannel.kt',
+      ));
+  final String session =
+      _stripKotlinComments(_source(
+        'android/app/src/main/kotlin/rhine/music/database/ModeLaunchSession.kt',
+      ));
+  final String modeBridge =
+      _stripKotlinComments(_source(
+        'android/app/src/main/kotlin/rhine/music/database/ModeSwitchBridge.kt',
+      ));
+  final String proguard = _source('android/app/proguard-rules.pro');
+  final String androidBuild = _source('android/build.gradle.kts');
+  final String androidAppBuild = _source('android/app/build.gradle.kts');
+  final String lite =
+      _stripKotlinComments(_source(
+        'android/app/src/main/kotlin/rhine/music/database/lite/MainActivity.kt',
+      ));
 
-  group('AndroidManifest.xml (DEDUP-37)', () {
-    test('activity 打开 enableOnBackInvokedCallback，且只打开一次', () {
-      final String activity = _element(manifestCode, '<activity');
-      expect(activity.contains('android:name=".MainActivity"'), isTrue);
-      expect(activity.contains('android:enableOnBackInvokedCallback="true"'), isTrue);
-      expect(
-        'android:enableOnBackInvokedCallback'.allMatches(manifestCode).length,
-        1,
-        reason: '开关只声明在本 activity 上（Qt 声明在 application 上）',
+  group('AndroidManifest', () {
+    test('Flutter EntryActivity is the only exported launcher', () {
+      final RegExp launchers = RegExp(
+        r'<category\s+android:name="android\.intent\.category\.LAUNCHER"',
       );
+      expect(launchers.allMatches(manifestCode).length, 1);
+      expect(
+        manifestCode,
+        contains('android:name=".EntryActivity"'),
+      );
+      expect(manifestCode, isNot(contains('.ModeGateActivity')));
     });
 
-    test('原有 configChanges / allowBackup 未被改写', () {
-      final String activity = _element(manifestCode, '<activity');
-      for (final String flag in <String>[
+    test('EntryActivity keeps the Flutter engine across configuration changes', () {
+      final String entryActivity =
+          RegExp(r'<activity\s+android:name="\.EntryActivity"[^>]*>')
+              .firstMatch(manifestCode)!
+              .group(0)!;
+      for (final String change in <String>[
         'orientation',
-        'keyboardHidden',
         'screenSize',
         'smallestScreenSize',
         'uiMode',
+        'density',
       ]) {
-        expect(activity.contains(flag), isTrue, reason: flag);
+        expect(
+          entryActivity,
+          contains(change),
+          reason:
+              '旋转/分屏重建会在同一进程里重启 Flutter 入口与诊断 SDK',
+        );
       }
-      final String application = _element(manifestCode, '<application');
-      expect(application.contains('android:allowBackup="false"'), isTrue);
     });
 
-    test('DEDUP-39：不写 screenOrientation，不锁方向', () {
-      expect(manifestCode.contains('android:screenOrientation'), isFalse);
-    });
-  });
-
-  group('MainActivity.kt (DEDUP-37)', () {
-    test('仍是 FlutterActivity，不引 androidx、不锁方向、不直接 finish 业务页', () {
-      expect(activityKt.contains('class MainActivity : FlutterActivity()'), isTrue);
-      expect(activityKt.contains('import androidx.'), isFalse);
-      expect(activityCode.contains('setRequestedOrientation'), isFalse);
-      expect(activityCode.contains('requestedOrientation'), isFalse);
-      expect(activityKt.contains('finish('), isFalse);
-    });
-
-    test('两个返回入口都在：onBackPressed 与 setFrameworkHandlesBack', () {
-      expect(activityKt.contains('override fun onBackPressed()'), isTrue);
+    test('Full MainActivity points QtLoader at the staged application library', () {
+      expect(manifestCode, contains('android:name=".MainActivity"'));
+      expect(manifestCode, contains('android:name="android.app.lib_name"'));
+      expect(manifestCode, contains('android:value="RhineMusicDatabase"'));
+      final String fullActivity =
+          RegExp(r'<activity\s+android:name="\.MainActivity"[^>]*>')
+              .firstMatch(manifestCode)!
+              .group(0)!;
+      expect(fullActivity, contains('android:screenOrientation="fullUser"'));
       expect(
-        activityKt.contains('override fun setFrameworkHandlesBack(frameworkHandlesBack: Boolean)'),
-        isTrue,
-      );
-      expect(activityKt.contains('super.onBackPressed()'), isTrue);
-    });
-
-    test('API 33+ 用 OnBackInvokedCallback 注册 PRIORITY_DEFAULT，且失败不崩', () {
-      expect(activityKt.contains('OnBackInvokedDispatcher.PRIORITY_DEFAULT'), isTrue);
-      expect(activityKt.contains('registerOnBackInvokedCallback('), isTrue);
-      expect(activityKt.contains('unregisterOnBackInvokedCallback('), isTrue);
-      expect(activityKt.contains('IllegalArgumentException'), isTrue);
-    });
-
-    test('顺序是 IME → 询问 Qt 宿主视图 → 未认领才回落 Flutter', () {
-      final int routing = _indexAfter(activityKt, 'private fun dispatchHostBack()');
-      final int ime = _indexAfter(activityKt, 'if (hideImeIfVisible()) return', from: routing);
-      final int hostBack = _indexAfter(activityKt, 'QtPlatformViewHost.dispatchBackVerb {',
-          from: routing);
-      expect(ime < hostBack, isTrue, reason: 'IME 必须先于 Qt 视图');
-
-      // 认领才停：claimed 为 true 直接从回调返回；否则走 fallBackToFlutter()。
-      final int claimCheck = _indexAfter(activityKt, 'if (claimed) return@dispatchBackVerb',
-          from: hostBack);
-      final int fallbackCall = _indexAfter(activityKt, 'fallBackToFlutter()', from: claimCheck);
-      expect(hostBack < claimCheck, isTrue);
-      expect(claimCheck < fallbackCall, isTrue);
-
-      // 回落的唯一终点是 super.onBackPressed()，且不在 Activity 收尾后补发。
-      final int fallbackBody = _indexAfter(activityKt, 'private fun fallBackToFlutter()');
-      final int finishingGuard = _indexAfter(activityKt, 'if (isFinishing || isDestroyed) return',
-          from: fallbackBody);
-      final int superCall = _indexAfter(activityKt, 'super.onBackPressed()', from: finishingGuard);
-      expect(finishingGuard < superCall, isTrue);
-    });
-
-    test('两个返回入口都不做同步判定，统一交给 dispatchHostBack', () {
-      final int pressed = _indexAfter(activityKt, 'override fun onBackPressed()');
-      final int routed = _indexAfter(activityKt, 'dispatchHostBack()', from: pressed);
-      expect(pressed < routed, isTrue);
-
-      // 入口里不得出现旧的同步 consume 写法（handleHostBack 返回 Boolean 的老形状）。
-      expect(activityKt.contains('handleHostBack'), isFalse);
-      expect(activityKt.contains('dispatchBackVerb()'), isFalse);
-    });
-
-    test('IME 可见性按 SDK 分支，隐藏用 InputMethodManager', () {
-      expect(activityKt.contains('hideSoftInputFromWindow('), isTrue);
-      expect(activityKt.contains('WindowInsets.Type.ime()'), isTrue);
-      expect(activityKt.contains('getWindowVisibleDisplayFrame('), isTrue);
-    });
-  });
-
-  group('QtPlatformViewHost.kt (DEDUP-37)', () {
-    test('back verb 是控制通道上的出站方法名常量，询问协议带 Result 回调', () {
-      expect(hostKt.contains('const val METHOD_BACK = "back"'), isTrue);
-      expect(hostKt.contains('internal fun dispatchBackVerb(onResult: (Boolean) -> Unit)'), isTrue);
-      expect(hostKt.contains('internal fun forwardBackVerb(onResult: (Boolean) -> Unit)'), isTrue);
-      expect(
-        hostKt.contains('control.invokeMethod(QtPlatformViewHost.METHOD_BACK, payload, reply)'),
-        isTrue,
-      );
-    });
-
-    test('只有显式 Boolean true 才算认领：null / false / error / notImplemented 都回落', () {
-      final int forwardAt = _indexAfter(hostKt, 'internal fun forwardBackVerb(onResult: (Boolean) -> Unit)');
-      final int trueOnly = _indexAfter(hostKt, 'val claimed = result == true', from: forwardAt);
-      final int successFn = _indexAfter(hostKt, 'override fun success(', from: forwardAt);
-      final int errorFn = _indexAfter(hostKt, 'override fun error(', from: successFn);
-      final int notImpl = _indexAfter(hostKt, 'override fun notImplemented()', from: errorFn);
-      final int invoke = _indexAfter(
-        hostKt,
-        'control.invokeMethod(QtPlatformViewHost.METHOD_BACK, payload, reply)',
-        from: notImpl,
-      );
-      expect(successFn < trueOnly, isTrue);
-      expect(errorFn < notImpl, isTrue);
-      expect(notImpl < invoke, isTrue);
-
-      // error / notImplemented 两条分支都必须显式回 false，不能只 log 就算处理了。
-      final int errorBody = _indexAfter(hostKt, 'onResult(false)', from: errorFn);
-      expect(errorFn < errorBody, isTrue);
-      expect(errorBody < notImpl, isTrue);
-      // 旧的"调用没抛异常就算成功"的写法必须已经消失。
-      expect(hostKt.contains('.isSuccess'), isFalse);
-    });
-
-    test('没有 Qt 视图 / 未 ready 时不发问，直接回 false 让 Activity 回落', () {
-      final int forwardAt = _indexAfter(hostKt, 'internal fun forwardBackVerb(onResult: (Boolean) -> Unit)');
-      final int guard = _indexAfter(hostKt, 'if (qtView == null)', from: forwardAt);
-      final int verdictGuard = _indexAfter(hostKt, 'if (status["verdict"] != "ready")', from: forwardAt);
-      final int invoke = _indexAfter(
-        hostKt,
-        'control.invokeMethod(QtPlatformViewHost.METHOD_BACK, payload, reply)',
-        from: forwardAt,
-      );
-      expect(guard < invoke, isTrue);
-      expect(verdictGuard < invoke, isTrue);
-      final int guardBody = _indexAfter(hostKt, 'onResult(false)', from: guard);
-      expect(guard < guardBody, isTrue);
-      expect(guardBody < verdictGuard, isTrue);
-    });
-
-    test('dispatchBackVerb 没有归属者立即回落，且回复只认一次 + 250ms 超时兜底', () {
-      final int dispatchAt = _indexAfter(hostKt, 'internal fun dispatchBackVerb(onResult: (Boolean) -> Unit)');
-      final int ownerGuard = _indexAfter(hostKt, 'if (owner == null)', from: dispatchAt);
-      final int immediateFalse = _indexAfter(hostKt, 'onResult(false)', from: ownerGuard);
-      final int forward = _indexAfter(hostKt, 'owner.forwardBackVerb { claimed ->', from: dispatchAt);
-      expect(ownerGuard < forward, isTrue);
-      expect(immediateFalse < forward, isTrue);
-
-      final int settled = _indexAfter(hostKt, 'val settled = AtomicBoolean(false)', from: dispatchAt);
-      // 全文只有这一处一次性闸门：超时分支 + 回复分支共用同一个 settled。
-      expect(RegExp(r'settled\.compareAndSet\(false, true\)').allMatches(hostKt).length, 2);
-      final int timeoutConst = _indexAfter(hostKt, 'const val BACK_VERB_TIMEOUT_MS = 250L');
-      final int timeoutRunnable = _indexAfter(hostKt, 'val timeout = Runnable {', from: settled);
-      final int timeoutCas =
-          _indexAfter(hostKt, 'settled.compareAndSet(false, true)', from: timeoutRunnable);
-      final int postDelayed = _indexAfter(hostKt, 'mainHandler.postDelayed(timeout, BACK_VERB_TIMEOUT_MS)',
-          from: timeoutRunnable);
-      // 一次性闸门出现两次：超时 Runnable 里一次（源码在 postDelayed 之前定义），
-      // 回复回调里一次（postDelayed 之后）；两处都拿同一个 settled 做先到先得。
-      final int replyCas = _indexAfter(hostKt, 'settled.compareAndSet(false, true)', from: postDelayed);
-      final int removeCallbacks =
-          _indexAfter(hostKt, 'mainHandler.removeCallbacks(timeout)', from: postDelayed);
-      expect(timeoutConst < postDelayed, isTrue);
-      expect(settled < postDelayed, isTrue);
-      expect(timeoutRunnable < timeoutCas, isTrue);
-      expect(timeoutCas < postDelayed, isTrue);
-      expect(postDelayed < replyCas, isTrue);
-      expect(replyCas < removeCallbacks, isTrue);
-    });
-  });
-
-
-  // ── commit 2: DEDUP-39 沉浸式窗口形态（不含方向锁）─────────────────────────
-  group('MainActivity.kt (DEDUP-39)', () {
-    test('onCreate 与 onResume 都重放沉浸式，且 onCreate 在 super 之后', () {
-      final int onCreate = _indexAfter(activityKt, 'override fun onCreate(savedInstanceState: Bundle?)');
-      final int onCreateEnd = _indexAfter(activityKt, '\n    }', from: onCreate);
-      final String onCreateBody = activityKt.substring(onCreate, onCreateEnd);
-      expect(onCreateBody.contains('super.onCreate(savedInstanceState)'), isTrue);
-      expect(onCreateBody.contains('applyImmersiveSticky()'), isTrue);
-      expect(
-        onCreateBody.indexOf('super.onCreate(savedInstanceState)') <
-            onCreateBody.indexOf('applyImmersiveSticky()'),
-        isTrue,
-      );
-
-      final int onResume = _indexAfter(activityKt, 'override fun onResume()');
-      final int onResumeEnd = _indexAfter(activityKt, '\n    }', from: onResume);
-      final String onResumeBody = activityKt.substring(onResume, onResumeEnd);
-      expect(onResumeBody.contains('super.onResume()'), isTrue);
-      expect(onResumeBody.contains('applyImmersiveSticky()'), isTrue);
-    });
-
-    test('SDK 分支：API 30+ 用 WindowInsetsController，低版本用 legacy flags', () {
-      final int apply = _indexAfter(activityKt, 'private fun applyImmersiveSticky()');
-      final int sdkGuard = _indexAfter(
-        activityKt,
-        'Build.VERSION.SDK_INT >= Build.VERSION_CODES.R',
-        from: apply,
-      );
-      final int edge = _indexAfter(activityKt, 'applyEdgeToEdgeImmersive()', from: sdkGuard);
-      final int legacy = _indexAfter(activityKt, 'applyLegacyImmersiveSticky()', from: edge);
-      expect(apply < sdkGuard, isTrue);
-      expect(sdkGuard < edge, isTrue);
-      expect(edge < legacy, isTrue);
-      expect(activityKt.contains('FLAG_KEEP_SCREEN_ON'), isTrue);
-
-      final int edgeFn = _indexAfter(activityKt, 'private fun applyEdgeToEdgeImmersive()');
-      final String edgeBody = activityKt.substring(edgeFn);
-      expect(edgeBody.contains('window.setDecorFitsSystemWindows(false)'), isTrue);
-      expect(
-        edgeBody.contains('WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE'),
-        isTrue,
-      );
-      expect(
-        edgeBody.contains(
-          'WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars()',
+        manifestCode,
+        contains(
+          'android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY',
         ),
-        isTrue,
       );
-
-      final int legacyFn = _indexAfter(activityKt, 'private fun applyLegacyImmersiveSticky()');
-      final String legacyBody = activityKt.substring(legacyFn);
       expect(
-        legacyBody.contains('window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)'),
-        isTrue,
+        manifestCode,
+        isNot(contains('android:windowSoftInputMode="adjustNothing"')),
       );
-      expect(legacyBody.contains('systemUiVisibility = IMMERSIVE_STICKY_FLAGS'), isTrue);
+    });
 
-      final int flags = _indexAfter(activityKt, 'const val IMMERSIVE_STICKY_FLAGS: Int =');
-      final String flagsBlock = activityKt.substring(flags, flags + 400);
-      for (final String flag in <String>[
-        'SYSTEM_UI_FLAG_IMMERSIVE_STICKY',
-        'SYSTEM_UI_FLAG_LAYOUT_STABLE',
-        'SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION',
-        'SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN',
-        'SYSTEM_UI_FLAG_HIDE_NAVIGATION',
-        'SYSTEM_UI_FLAG_FULLSCREEN',
+    test('both replay authorities have a foreground media service', () {
+      expect(manifestCode, contains('rhine.music.database.porting.MediaPlaybackService'));
+      expect(manifestCode, contains('rhine.music.database.RhineMediaService'));
+      expect(
+        RegExp(r'android:foregroundServiceType="mediaPlayback"')
+            .allMatches(manifestCode)
+            .length,
+        2,
+      );
+    });
+  });
+
+  group('Flutter entry host', () {
+    test('EntryActivity owns no business channel and only installs mode launch', () {
+      expect(entry, contains('class EntryActivity : FlutterActivity()'));
+      expect(entry, contains('ModeChannel.install'));
+      expect(entry, contains('EntryLaunchChannel.install'));
+      expect(entry, isNot(contains('QtSceneChannel')));
+      expect(entry, isNot(contains('QtPlatformViewHost')));
+      expect(entry, isNot(contains('BasicAudioChannel')));
+    });
+
+    test('launch persists the mode, binds the session, then starts a fixed component', () {
+      final int persist = launch.indexOf('LiteModeStore(activity).write(mode)');
+      final int helper = launch.indexOf('launchModeActivity(activity, mode)', persist);
+      final int finish = launch.indexOf('activity.finish()', helper);
+      expect(persist, greaterThanOrEqualTo(0));
+      expect(helper, greaterThanOrEqualTo(0));
+      expect(finish, greaterThanOrEqualTo(0));
+      expect(persist < helper && helper < finish, isTrue);
+      expect(launch, contains('ModeLaunchSession.allow(mode)'));
+      expect(launch, contains('activity.startActivity(intent)'));
+      expect(launch, contains('ModeLaunchSession.intent(activity, mode)'));
+      expect(launch, isNot(contains('getParcelableExtra')));
+      expect(launch, isNot(contains('setClassName(call')));
+    });
+
+    test('stale business tasks return to Flutter entry instead of bypassing it', () {
+      expect(session, contains('private const val FULL_COMPONENT = "rhine.music.database.MainActivity"'));
+      expect(session, contains('private const val LITE_COMPONENT = "rhine.music.database.lite.MainActivity"'));
+      expect(session, contains('fun startEntry(activity: Activity)'));
+      // 不能用 AppComponentFactory 顶替宿主类：实例仍按原 ComponentName 记账，
+      // 入口的 CLEAR_TOP|SINGLE_TOP 会复用被顶替的实例自己。
+      expect(session, isNot(contains('CoreComponentFactory')));
+      expect(manifestCode, isNot(contains('appComponentFactory')));
+      final int gate = full.indexOf('ModeLaunchSession.isAllowed(RhineMode.FULL)');
+      final int qtSuper = full.indexOf('super.onCreate(savedInstanceState)');
+      expect(gate, greaterThanOrEqualTo(0));
+      expect(gate < qtSuper, isTrue);
+      final String modeHost =
+          _stripKotlinComments(_source(
+            'android/app/src/main/kotlin/rhine/music/database/ModeFlutterActivity.kt',
+          ));
+      final int liteGate = modeHost.indexOf('ModeLaunchSession.isAllowed(rhineMode)');
+      final int fltSuper = modeHost.indexOf('super.onCreate(savedInstanceState)');
+      expect(liteGate, greaterThanOrEqualTo(0));
+      expect(liteGate < fltSuper, isTrue);
+    });
+  });
+
+  group('FullMode host', () {
+    test('MainActivity is a pure Qt window host', () {
+      expect(full, contains('class MainActivity : QtActivityBase()'));
+      expect(full, contains('org.qtproject.qt.android.QtActivityBase'));
+      expect(full, isNot(contains('FlutterActivity')));
+      expect(full, isNot(contains('FlutterEngine')));
+      expect(full, isNot(contains('PlatformView')));
+      expect(full, isNot(contains('BasicApp')));
+    });
+
+    test('FullMode explicitly leaves the old render-only environment', () {
+      expect(full, contains('android.system.Os.unsetenv("RHINE_QT_EMBEDDED")'));
+      expect(full, contains('ModeLaunchSession.attach(this, RhineMode.FULL)'));
+    });
+
+    test('FullMode follows the system rotation preference on every device', () {
+      expect(full, contains('SCREEN_ORIENTATION_FULL_USER'));
+      expect(full, isNot(contains('SCREEN_ORIENTATION_PORTRAIT')));
+      expect(full, isNot(contains('SCREEN_ORIENTATION_SENSOR_LANDSCAPE')));
+    });
+
+    test('FullMode keeps Android system bars available by edge swipe', () {
+      final String bridge = _source(
+        'android/app/src/main/java/rhine/music/database/RhineWindowBridge.java',
+      );
+      expect(bridge, contains('configureWindow(Activity activity)'));
+      expect(bridge, contains('FLAG_FULLSCREEN'));
+      expect(bridge, contains('setDecorFitsSystemWindows(false)'));
+      expect(bridge, contains('Type.statusBars()'));
+      expect(bridge, contains('Type.navigationBars()'));
+      expect(bridge, contains('setStatusBarColor(Color.TRANSPARENT)'));
+      expect(bridge, contains('setNavigationBarColor(Color.TRANSPARENT)'));
+      expect(bridge, contains('BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE'));
+      expect(bridge, contains('controller.hide(WindowInsets.Type.statusBars()'));
+      expect(bridge, contains('SYSTEM_UI_FLAG_IMMERSIVE_STICKY'));
+      expect(bridge, contains('revealSystemBars(Activity activity)'));
+      expect(bridge, contains('controller.show(WindowInsets.Type.statusBars()'));
+      expect(bridge, contains('TRANSIENT_BARS_MS = 3500L'));
+      // 延迟收栏不能把已销毁的 Activity 续命。
+      expect(bridge, contains('WeakReference<Activity>'));
+      expect(bridge, contains('public static void release(Activity activity)'));
+      expect(full, contains('RhineWindowBridge.release(this)'));
+      final String androidWindow = _source('Qt/src/AndroidWindow.cpp');
+      expect(androidWindow, contains('RhineWindowBridge'));
+      expect(androidWindow, contains('configureWindow'));
+      expect(androidWindow, contains('revealSystemBars'));
+      expect(androidWindow, isNot(contains('kImmersiveSticky')));
+      expect(androidWindow, isNot(contains('showFullScreen()')));
+      final String touchInput = _source('Qt/qml/TouchInput.qml');
+      expect(touchInput, contains('visible: Qt.platform.os === "android"'));
+      expect(touchInput, contains('root.backend.revealSystemBars()'));
+    });
+
+    test('host preference allowlist covers all live settings', () {
+      final String schema = _source('Qt/src/SettingsSchema.cpp');
+      final String host = _source('Qt/src/Host.cpp');
+      final int listStart = host.indexOf('const QStringList &preferenceKeys()');
+      final int listEnd = host.indexOf('QString Host::preference', listStart);
+      expect(listStart, greaterThanOrEqualTo(0));
+      expect(listEnd, greaterThan(listStart));
+      final String allowlist = host.substring(listStart, listEnd);
+      final RegExp schemaKey = RegExp(
+        r'.preferenceKey\s*=\s*(?:"([^"]+)"|QStringLiteral\("([^"]+)"\))',
+      );
+      for (final RegExpMatch match in schemaKey.allMatches(schema)) {
+        final String key = match.group(1) ?? match.group(2)!;
+        expect(allowlist, contains('"$key"'), reason: key);
+      }
+      for (final String key in <String>[
+        'lyrics-pronunciation',
+        'lyrics-translation',
+        'cantonese-track-overrides',
+        'audio-cache-limit-mib',
+        'desktop-lyrics-locked',
+        'desktop-lyrics-position',
       ]) {
-        expect(flagsBlock.contains(flag), isTrue, reason: flag);
+        expect(allowlist, contains('"$key"'), reason: key);
       }
     });
 
-    test('不锁方向：没有 setRequestedOrientation，Manifest 没有 screenOrientation', () {
-      expect(activityCode.contains('setRequestedOrientation'), isFalse);
-      expect(activityCode.contains('requestedOrientation'), isFalse);
-      expect(manifestCode.contains('android:screenOrientation'), isFalse);
+    test('transparent theme ships its complete shader family', () {
+      final String cmake = _source('CMakeLists.txt');
+      expect(cmake, contains('"rhine_glass_shaders"'));
+      expect(cmake, contains('Qt/shaders/enhancement/glassGeometry.vert'));
+      expect(cmake, contains('Qt/shaders/enhancement/glassSurface.frag'));
+      expect(cmake, contains('Qt/shaders/enhancement/glassFinalFragment.frag'));
     });
 
-    // 用户 m10088：lib/app/lifecycle.dart（68b4d60 的架构中立生命周期层）已整体撤回——
-    // 它没有任何直接调用方，也不是用户指定要做的功能；断言该文件文档内容的用例随之停用。
+    test('transparent wide modals discard the previous HUD layer', () {
+      final String hud = _source('Qt/src/NativeHud.cpp');
+      expect(hud, contains('m_glassBackend == GlassBackend::Frosted'));
+      expect(hud, contains('commands = {};'));
+    });
+
+    test('FullMode changes the same persisted mode used by Flutter', () {
+      expect(modeBridge, contains('LiteModeStore(context).write(requested)'));
+      expect(modeBridge, contains('RhineMode.parse(mode)'));
+      final String androidWindow = _source('Qt/src/AndroidWindow.cpp');
+      expect(androidWindow, contains('rhine/music/database/ModeSwitchBridge'));
+      expect(androidWindow, contains('"(Landroid/content/Context;Ljava/lang/String;)Z"'));
+      expect(androidWindow, contains('RHINE_RENDER_PORTRAIT'));
+      expect(androidWindow, contains('double(width) / height < 1.05'));
+      final String engine = _source('Qt/src/Engine.cpp');
+      expect(engine, contains('scene.resize(width / (height / 1080), 1080)'));
+      expect(engine, contains('app->step(time, m_width / (m_height / 1080)'));
+      expect(engine, isNot(contains('hudDisplayScale')));
+      final String hud = _source('Qt/src/Hud.cpp');
+      expect(hud, contains('painter->scale(height() / 1080, height() / 1080)'));
+      final String layout = _source('Qt/src/ResponsiveHudLayout.cpp');
+      expect(layout, contains('m_unit = stageWidth / 393'));
+      expect(layout, isNot(contains('m_originX')));
+    });
+
+    test('Android back is routed through the existing modal/back action', () {
+      final String engine = _source('Qt/src/Engine.cpp');
+      expect(engine, contains('case Qt::Key_Back:'));
+      expect(engine, contains('text = "Escape";'));
+    });
+
+    test('Release keeps JNI-addressed FullMode classes', () {
+      expect(
+        proguard,
+        contains('-keep class rhine.music.database.RhineMediaService'),
+      );
+      expect(
+        proguard,
+        contains('-keep class rhine.music.database.ModeSwitchBridge'),
+      );
+      expect(
+        proguard,
+        contains('-keep class rhine.music.database.RhineWindowBridge'),
+      );
+    });
+
+    test('Full and Lite scan the same Android plugin root and state file', () {
+      final String hostPlugins = _source('Qt/src/HostPlugins.cpp');
+      final String host = _source('Qt/src/Host.cpp');
+      final String pluginBridge =
+          _source(
+            'android/app/src/main/kotlin/rhine/music/database/porting/PluginBridge.kt',
+          );
+      expect(hostPlugins, contains('getExternalFilesDir'));
+      expect(hostPlugins, contains('parentPath + "/file/plugin"'));
+      expect(hostPlugins, contains('pluginRoot() + "/plugins-state.json"'));
+      expect(hostPlugins, contains('QDir(pluginRoot() + "/" + id).exists()'));
+      expect(
+        hostPlugins,
+        isNot(contains('AppStorage::dataDirectory() + "/plugins/" + id')),
+      );
+      expect(host, contains('pluginRoot() + "/" + provider'));
+      expect(
+        host,
+        isNot(contains('AppStorage::dataDirectory() + "/plugins/" + provider')),
+      );
+      expect(pluginBridge, contains('File(File(it, "file"), "plugin")'));
+    });
+
+    test('Android permission-dialog resume restores the Qt window', () {
+      final String androidWindow = _source('Qt/src/AndroidWindow.cpp');
+      expect(full, contains('RhineWindowBridge.resume()'));
+      expect(
+        androidWindow,
+        contains('Java_rhine_music_database_RhineWindowBridge_resume'),
+      );
+      expect(androidWindow, contains('std::function<void()> resumeWindow'));
+    });
+
+    test('Flutter mode hosts release every static channel they install', () {
+      final String modeHost =
+          _stripKotlinComments(_source(
+            'android/app/src/main/kotlin/rhine/music/database/ModeFlutterActivity.kt',
+          ));
+      final String pluginChannel =
+          _stripKotlinComments(_source(
+            'android/app/src/main/kotlin/rhine/music/database/porting/PluginBridgeChannel.kt',
+          ));
+      final int destroy = modeHost.indexOf('override fun onDestroy()');
+      expect(destroy, greaterThanOrEqualTo(0));
+      final String teardown = modeHost.substring(destroy);
+      for (final String uninstall in <String>[
+        'BasicAudioChannel.uninstall(owner)',
+        'BasicSettingsChannel.uninstall(owner)',
+        'PluginBridgeChannel.uninstall(owner)',
+        'GalleryChannel.uninstall(owner)',
+        'LiteAudioChannel.uninstall(owner)',
+      ]) {
+        expect(teardown, contains(uninstall), reason: uninstall);
+      }
+      // 只拆自己的 messenger：旧宿主收尾不能拆掉新宿主刚装上的 handler。
+      expect(pluginChannel, contains('installedMessenger !== messenger'));
+      expect(pluginChannel, contains('setMethodCallHandler(null)'));
+    });
+
+    test('Flick receives AGP and Flutter profile before variants are locked', () {
+      expect(androidBuild, contains('project(":rust_lib_flick_player")'));
+      expect(
+        androidBuild,
+        contains('pluginManager.apply("com.android.library")'),
+      );
+      expect(androidBuild, contains('buildTypes.create("profile")'));
+    });
+
+    test('FullMode media service source is guarded before the silent Sync', () {
+      expect(
+        androidAppBuild,
+        contains('Qt/android/src/rhine/music/database/RhineMediaService.java'),
+      );
+      expect(androidAppBuild, contains('qtFullMediaServiceSource.isFile'));
+      expect(
+        androidAppBuild,
+        contains('ClassNotFoundException'),
+      );
+    });
+
+    test('Qt and Flutter migrate the same plugin session cookies', () {
+      final String platformAndroid = _source('Qt/src/PlatformAndroid.cpp');
+      expect(platformAndroid, contains('FlutterSharedPreferences'));
+      expect(platformAndroid, contains('mergeFlutterCredentials(stored)'));
+      expect(
+        platformAndroid,
+        contains('flutter.panel/plugin-cookies-'),
+      );
+      expect(platformAndroid, contains('mirrorCredentialToFlutter'));
+      expect(platformAndroid, contains('flutterPreferenceExists'));
+      expect(platformAndroid, contains('platformDeleteCredential'));
+    });
+
+    test('Android FullMode skips desktop-only Qt regressions', () {
+      final String cmake = _source('CMakeLists.txt');
+      expect(cmake, contains('if(IOS OR ANDROID)'));
+      expect(
+        cmake,
+        contains('也不构建桌面回归'),
+      );
+      final String buildScript = _source('scripts/build-flutter-android.cjs');
+      expect(
+        buildScript,
+        contains('android-RhineMusicDatabase-deployment-settings.json'),
+      );
+    });
+  });
+
+  group('LiteMode remains independent', () {
+    test('Lite keeps its Flutter host and liteMain entry', () {
+      expect(lite, contains('class MainActivity : ModeFlutterActivity()'));
+      expect(lite, contains('getDartEntrypointFunctionName(): String = "liteMain"'));
+    });
+  });
+
+  group('Qt FullMode window entry', () {
+    test('the full QML composition root and overlay inputs are shipped', () {
+      final String qtCmake = _source('Qt/CMakeLists.txt');
+      for (final String file in <String>[
+        'qml/Main.qml',
+        'qml/Overlay.qml',
+        'qml/TouchInput.qml',
+        'qml/LocalMusicDialogs.qml',
+        'qml/PerformancePanel.qml',
+        'qml/WindowChrome.qml',
+        'qml/Scene3D.qml',
+      ]) {
+        expect(qtCmake, contains(file), reason: file);
+      }
+    });
+
+    test('Main.qml composes the native scene and HUD overlay', () {
+      final String main = _source('Qt/qml/Main.qml');
+      expect(main, contains('Scene3D {'));
+      expect(main, contains('Overlay {'));
+      expect(main, contains('rhine.resize(width, height)'));
+    });
+
+    test('settings gestures distinguish taps from scrolling', () {
+      final String touchInput = _source('Qt/qml/TouchInput.qml');
+      expect(touchInput, contains('id: settingsInput'));
+      expect(touchInput, contains('property bool dragged: false'));
+      expect(touchInput, contains('Math.abs(mouse.y - originY) <= 6'));
+      expect(touchInput, contains('if (!wasDragging && action !== "")'));
+      expect(touchInput, contains('root.backend.flickSettings(velocity)'));
+      final String hud = _source('Qt/src/NativeHud.cpp');
+      expect(hud, contains('desktopSettingsOpen() ? rect(desktopSettingsViewport())'));
+      expect(hud, contains('advanceSettingsFlick(time)'));
+      final String settings = _source('Qt/src/NativeHudSettings.cpp');
+      expect(settings, contains('!categorizedSettingsOpen()'));
+      expect(settings, contains('compactSettingsOpen() ? m_settingsStageWidth / 393. : 1.'));
+    });
+
+    test('wide touch scrolling starts over rows without firing their click', () {
+      final String touchInput = _source('Qt/qml/TouchInput.qml');
+      expect(touchInput, contains('id: wideScrollSurface'));
+      expect(touchInput, contains('PointerHandler.CanTakeOverFromAnything'));
+      expect(touchInput, contains('dragThreshold: 8'));
+      expect(touchInput, contains('centroid.scenePressPosition'));
+      final String overlay = _source('Qt/qml/Overlay.qml');
+      expect(
+        overlay,
+        contains(
+          'TouchInput {\n'
+          '        anchors.fill: parent\n'
+          '        stage: overlay\n'
+          '        backend: rhine\n'
+          '        // 页面按钮由后面的 controls hit 层绘制；仲裁层必须位于它们之上，\n'
+          '        // 才能在按住文字后越过阈值时接管为滚动，并在纯点击释放时分发原 action。\n'
+          '        z: 1',
+        ),
+      );
+      expect(overlay, contains('property bool pressMoved: false'));
+      expect(overlay, contains('Math.hypot(mouse.x - pressOrigin.x'));
+      expect(overlay, contains('if (!pressMoved && containsMouse) {\n                            rhine.action'));
+      expect(overlay, contains('function scrollableAction(action)'));
+      expect(overlay, contains('mouse.device === PointerDevice.Mouse'));
+      final String hud = _source('Qt/src/NativeHud.cpp');
+      expect(hud, contains('archiveTrackScrollRect'));
+      expect(touchInput, contains('id: archiveTrackScrollInput'));
+      expect(touchInput, contains('root.backend.key(keyName, false)'));
+    });
+
+    test('Android keeps HUD raster cache and async session serialization', () {
+      final String hud = _source('Qt/src/Hud.cpp');
+      expect(hud, contains("qEnvironmentVariable(\"RHINE_HUD_TEXT_CACHE\") != QLatin1String(\"0\")"));
+      final String glyphs = _source('Qt/src/Glyphs.cpp');
+      expect(glyphs, contains('#if defined(Q_OS_DARWIN) || defined(Q_OS_ANDROID)'));
+      expect(glyphs, contains('rasterized = cacheText && drawRasterCommand(c, a)'));
+      final String session = _source('Qt/src/MusicSession.cpp');
+      expect(session, contains('QtConcurrent::run'));
+      expect(session, contains('writeSessionBytes(directory, bytes)'));
+      expect(session, contains('void NativeApplication::saveSessionSync()'));
+      final String nativeApplication = _source('Qt/src/NativeApplication.cpp');
+      expect(nativeApplication, contains('saveSessionSync();'));
+    });
+
+    test('Android 3D policy reaches the renderer defaults', () {
+      final String renderer = _source('Qt/src/RhiScene.cpp');
+      final String policy = _source('Qt/src/render/AndroidRenderPolicy.h');
+      expect(renderer, contains('#include "render/AndroidRenderPolicy.h"'));
+      expect(
+        renderer,
+        contains(
+          'RhineRender::renderFlag("RHINE_VK_COMPACT_INSTANCES", true, false)',
+        ),
+      );
+      expect(
+        renderer,
+        contains(
+          'RhineRender::renderFlag("RHINE_VK_DISCARD_UNUSED_DEPTH", true, false)',
+        ),
+      );
+      expect(renderer, contains('RhineRender::androidInstancePoolOnGles()'));
+      expect(renderer, contains('rhi->backend() == QRhi::OpenGLES2'));
+      expect(renderer, contains('RhineRender::androidSkipIdleMotionWork()'));
+      expect(renderer, contains('RhineRender::androidDifferentialGlobals()'));
+      expect(renderer, contains('globalsSnapshotValid'));
+      expect(policy, contains('androidInstancePoolOnGles()'));
+      expect(policy, contains('androidSkipIdleMotionWork()'));
+      expect(policy, contains('androidDifferentialGlobals()'));
+    });
+  });
+
+  group('lite/MainActivity.kt 行动模式横屏提醒', () {
+    final String liteKt = File(
+      'android/app/src/main/kotlin/rhine/music/database/lite/MainActivity.kt',
+    ).readAsStringSync();
+    final String liteCode = _stripKotlinComments(liteKt);
+
+    test('不锁方向，横屏提醒走原生 AlertDialog 且由 onConfigurationChanged 接管', () {
+      expect(liteCode.contains('setRequestedOrientation'), isFalse);
+      expect(liteCode.contains('android:screenOrientation'), isFalse);
+      expect(liteCode.contains('AlertDialog.Builder'), isTrue);
+      expect(liteCode.contains('onConfigurationChanged'), isTrue);
+      expect(liteCode.contains('super.onConfigurationChanged(newConfig)'), isTrue,
+          reason: '转发给 FlutterActivity，保持 Flutter 自身的显示指标更新');
+    });
   });
 }

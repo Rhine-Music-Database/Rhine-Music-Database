@@ -164,7 +164,11 @@ class _TrackingController extends BasicController {
   final List<String> enteredAlbums = <String>[];
 
   @override
-  Future<void> enterAlbumColumn(SirenAlbum album, {bool play = false}) async {
+  Future<void> enterAlbumColumn(
+    SirenAlbum album, {
+    bool play = false,
+    bool preserveQuery = false,
+  }) async {
     enteredAlbums.add(album.id);
   }
 

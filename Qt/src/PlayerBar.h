@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Glyphs.h"
+#include "HudGlassSurface.h"
 #include <QJsonArray>
 #include <QRectF>
 #include <optional>
@@ -14,12 +15,14 @@ struct State {
     QString cover;
     QString status;
     QString mode;
+    double albumScrollTime = -1;
     double positionMs = 0;
     double durationMs = 0;
     double volume = 1;
     bool playing = false;
     /// 播放键形态：0 = 播放三角，1 = 暂停双竖杠，中间值为变形过渡；小于 0 时按 playing 直接取端点。
     double playMorph = -1;
+    std::optional<GlassPlayPose> glassPlayPose;
     bool boxedPlayButton = false;
     bool loading = false;
     bool failed = false;
@@ -30,6 +33,10 @@ struct State {
     bool likeKnown = false;
     bool canLike = false;
     bool musicVideo = false;
+    bool sleepTimerActive = false;
+    bool sleepTimerWaitingTrack = false;
+    double sleepTimerAnimTime = -1.;
+    QString sleepTimerLabel;
 };
 
 enum class Surface { Embedded, Floating };
@@ -38,6 +45,7 @@ struct Drawing {
     QJsonArray commands;
     QJsonArray hits;
     QRectF inputBounds;
+    bool albumScrolling = false;
     std::optional<QRectF> seek;
     std::optional<QRectF> volume;
 };
@@ -48,6 +56,9 @@ constexpr double HeaderHeight = 44;
 constexpr double FooterHeight = 28;
 void appendPlayButton(QJsonArray &commands, const State &state, QPointF center, double size,
                       const QJsonArray &ink, const QJsonArray &paper);
+Drawing renderGlassControls(const State &state, const QRectF &row, bool dark, Glyphs &glyphs,
+                            double cornerRadius, const QJsonArray &muted, const QJsonArray &line,
+                            const QJsonArray &accent);
 Drawing render(const State &state, const QRectF &bounds, bool dark, Glyphs &glyphs,
                Surface surface = Surface::Embedded);
 }

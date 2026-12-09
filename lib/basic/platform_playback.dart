@@ -42,6 +42,8 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+const Object _unset = Object();
+
 /// Kotlin 侧 BasicAudioChannel.METHOD_CHANNEL 的逐字对应。
 const String basicAudioChannel = 'rhine.music.database/basic_audio';
 
@@ -64,6 +66,8 @@ class BasicAudioState {
     this.durationMs = 0,
     this.generation = 0,
     this.error = '',
+    this.volume = 1,
+    this.audioSessionId,
   });
 
   /// 空闲态：没有音源、没有错误、第 0 代。
@@ -76,6 +80,8 @@ class BasicAudioState {
   final double durationMs;
   final int generation;
   final String error;
+  final double volume;
+  final int? audioSessionId;
 
   /// 是否处于失败态（error 非空）。失败后必须先 prepare 新一代，play 不会静默复活。
   bool get hasError => error.isNotEmpty;
@@ -88,6 +94,8 @@ class BasicAudioState {
     double? durationMs,
     int? generation,
     String? error,
+    double? volume,
+    Object? audioSessionId = _unset,
   }) {
     return BasicAudioState(
       playing: playing ?? this.playing,
@@ -97,6 +105,10 @@ class BasicAudioState {
       durationMs: durationMs ?? this.durationMs,
       generation: generation ?? this.generation,
       error: error ?? this.error,
+      volume: volume ?? this.volume,
+      audioSessionId: identical(audioSessionId, _unset)
+          ? this.audioSessionId
+          : audioSessionId as int?,
     );
   }
 
@@ -110,6 +122,8 @@ class BasicAudioState {
       'durationMs': durationMs,
       'generation': generation,
       'error': error,
+      'volume': volume,
+      'audioSessionId': audioSessionId,
     };
   }
 
@@ -130,6 +144,8 @@ class BasicAudioState {
       durationMs: _millis(value['durationMs']),
       generation: _count(value['generation']),
       error: rawError is String ? rawError : '',
+      volume: _fraction(value['volume'], fallback: 1),
+      audioSessionId: _positiveInt(value['audioSessionId']),
     );
   }
 
@@ -151,6 +167,22 @@ class BasicAudioState {
     return 0;
   }
 
+  static double _fraction(Object? value, {required double fallback}) {
+    if (value is num) {
+      final double parsed = value.toDouble();
+      if (parsed.isFinite) return parsed.clamp(0.0, 1.0);
+    }
+    return fallback;
+  }
+
+  static int? _positiveInt(Object? value) {
+    if (value is num) {
+      final int parsed = value.toInt();
+      if (parsed > 0) return parsed;
+    }
+    return null;
+  }
+
   @override
   bool operator ==(Object other) {
     return other is BasicAudioState &&
@@ -160,7 +192,9 @@ class BasicAudioState {
         other.positionMs == positionMs &&
         other.durationMs == durationMs &&
         other.generation == generation &&
-        other.error == error;
+        other.error == error &&
+        other.volume == volume &&
+        other.audioSessionId == audioSessionId;
   }
 
   @override
@@ -173,6 +207,8 @@ class BasicAudioState {
       durationMs,
       generation,
       error,
+      volume,
+      audioSessionId,
     );
   }
 
@@ -180,7 +216,8 @@ class BasicAudioState {
   String toString() {
     return 'BasicAudioState(playing: $playing, buffering: $buffering, '
         'completed: $completed, positionMs: $positionMs, durationMs: $durationMs, '
-        'generation: $generation, error: $error)';
+        'generation: $generation, error: $error, volume: $volume, '
+        'audioSessionId: $audioSessionId)';
   }
 }
 
@@ -211,7 +248,6 @@ abstract class BasicAudioPort {
 
   Future<void> seekTo(double positionMs, {required int generation});
 
-
   Future<void> stop();
 
   Future<void> dispose();
@@ -226,12 +262,13 @@ class MethodChannelBasicAudio implements BasicAudioPort, BasicAudioVolumePort {
   MethodChannelBasicAudio({
     MethodChannel? methodChannel,
     EventChannel? eventChannel,
-  })  : _methodChannel = methodChannel ?? const MethodChannel(basicAudioChannel),
-        _eventChannel = eventChannel ?? const EventChannel(basicAudioStateChannel) {
+  }) : _methodChannel = methodChannel ?? const MethodChannel(basicAudioChannel),
+       _eventChannel =
+           eventChannel ?? const EventChannel(basicAudioStateChannel) {
     _subscription = _eventChannel.receiveBroadcastStream().listen(
-          _onPlatformState,
-          onError: _onPlatformError,
-        );
+      _onPlatformState,
+      onError: _onPlatformError,
+    );
   }
 
   final MethodChannel _methodChannel;
@@ -289,15 +326,17 @@ class MethodChannelBasicAudio implements BasicAudioPort, BasicAudioVolumePort {
     }
     _acceptedGeneration = generation;
     // 先落一份"正在加载"：这是本地意图，不是播放进度；位置与时长同时归零，等平台真读数。
-    _publish(_state.copyWith(
-      playing: false,
-      buffering: true,
-      completed: false,
-      positionMs: 0,
-      durationMs: 0,
-      generation: generation,
-      error: '',
-    ));
+    _publish(
+      _state.copyWith(
+        playing: false,
+        buffering: true,
+        completed: false,
+        positionMs: 0,
+        durationMs: 0,
+        generation: generation,
+        error: '',
+      ),
+    );
     await _invoke('prepare', <String, Object?>{
       'url': url,
       'generation': generation,
@@ -309,7 +348,9 @@ class MethodChannelBasicAudio implements BasicAudioPort, BasicAudioVolumePort {
     if (_disposed) {
       return;
     }
-    await _invoke('setVolume', <String, Object?>{'fraction': fraction.clamp(0.0, 1.0)});
+    await _invoke('setVolume', <String, Object?>{
+      'fraction': fraction.clamp(0.0, 1.0),
+    });
   }
 
   @override
@@ -371,8 +412,9 @@ class MethodChannelBasicAudio implements BasicAudioPort, BasicAudioVolumePort {
     if (_disposed) {
       return null;
     }
-    final BasicAudioState? parsed =
-        BasicAudioState.tryParse(await _invokeRaw('getState'));
+    final BasicAudioState? parsed = BasicAudioState.tryParse(
+      await _invokeRaw('getState'),
+    );
     if (parsed == null) {
       return null;
     }

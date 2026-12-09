@@ -12,6 +12,9 @@
 //   npm run build:flutter:android -- --verbose    # 附上 flutter build 的 --verbose 全量日志
 //                                                 # （可与 --debug 同用；也可用 RHINE_FLUTTER_VERBOSE=1）
 //   npm run build:flutter:android -- --silent     # 本地默认已开 verbose，用它关掉
+//   npm run build:flutter:android -- --debug --flutter-only
+//                                                 # 仅 Dart/Android 层；复用当前 Qt staging，
+//                                                 # 不配置或编译 Qt native。改过 Qt 时不要用。
 //
 // 环境前提（脚本会逐项检查并给出缺什么）：
 //   * Flutter SDK、Android SDK/NDK、CMake + Ninja；
@@ -26,11 +29,13 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const toolchain = require('./android-toolchain.cjs');
+const { applyFlickPatches, restoreFlickPatches } = require('./flick-patches.cjs');
 
 const root = path.resolve(__dirname, '..');
 process.chdir(root);
 
 const debug = process.argv.includes('--debug');
+const flutterOnly = process.argv.includes('--flutter-only');
 const buildType = debug ? 'Debug' : 'Release';
 const modeFlag = debug ? '--debug' : '--release';
 // Flutter 自己的 --verbose：只在 flutter build apk 这步生效，CMake/androiddeployqt
@@ -308,14 +313,14 @@ function assertFile(file, message) {
 
 function findDeploymentSettings(directory) {
     // androiddeployqt 的 settings 只会在构建根或 Qt/ 子目录下，别递归扫整个编译树。
+    const expected = 'android-RhineMusicDatabase-deployment-settings.json';
     for (const candidate of [directory, path.join(directory, 'Qt')]) {
         if (!fs.existsSync(candidate)) {
             continue;
         }
-        for (const entry of fs.readdirSync(candidate)) {
-            if (/^android-.*deployment-settings\.json$/.test(entry)) {
-                return path.join(candidate, entry);
-            }
+        const exact = path.join(candidate, expected);
+        if (fs.existsSync(exact)) {
+            return exact;
         }
     }
     return '';
@@ -361,92 +366,108 @@ const environment = {
     RHINE_QT_ANDROID_DEPLOY_DIR: deployDirectory,
 };
 
-// 1) Node 运行时与 Android 资源（字体、场景、桥接 bundle）。
-run('node', ['scripts/build-android.cjs', '--prepare-only'], { env: environment });
+if (flutterOnly) {
+    // [dev-loop] staging 是本分支上一次完整构建的 Qt 输入；这里只替换 Dart 层。
+    // 必须先验证三类产物，防止空目录被 AGP 当成“没有 Qt”也能出包。
+    for (const file of [
+        path.join(deployDirectory, 'libs/arm64-v8a/libRhineMusicDatabase_arm64-v8a.so'),
+        path.join(deployDirectory, 'libs/Qt6Android.jar'),
+        path.join(deployDirectory, 'assets/android_rcc_bundle.rcc'),
+        path.join(deployDirectory, 'res/values/libs.xml'),
+    ]) {
+        assertFile(file, '--flutter-only 需要已有完整 Qt staging；改过 Qt 时先做一次完整构建。');
+    }
+    console.log('  mode       : Flutter-only（复用现有 Qt staging，不编译 Qt）');
+} else {
+    // 1) Node 运行时与 Android 资源（字体、场景、桥接 bundle）。
+    run('node', ['scripts/build-android.cjs', '--prepare-only'], { env: environment });
 
-// 2) Qt native：只编宿主库，不产出纯 Qt APK。
-//    hostTools 见上方：钉住时是 <pin>/usr，否则就是 hostQt。
-run(
-    'cmake',
-    [
-        '-S',
-        '.',
-        '-B',
-        buildDirectory,
-        '-G',
-        'Ninja',
-        `-DCMAKE_TOOLCHAIN_FILE=${path.join(kit, 'lib/cmake/Qt6/qt.toolchain.cmake')}`,
-        `-DQT_HOST_PATH=${hostQt}`,
-        `-DQT_HOST_PATH_CMAKE_DIR=${path.join(hostQt, 'lib/cmake')}`,
-        // 钉住同版本工具时，只覆盖 Qt6QmlTools（qmlcachegen/qmlaotstats 在这里）。
-        // Core/Gui/Widgets 的宿主工具（moc/rcc/uic）在 6.12.0 与 6.12.1 之间没有
-        // ABI 变化，继续用发行版那套；换掉它们反而要求压缩包里的每个工具
-        // （syncqt 等）都被解出来，install-qt 布局下会缺文件。
-        ...(pinnedToolsUsable
-            ? [`-DQt6QmlTools_DIR=${path.join(hostTools, 'lib/cmake/Qt6QmlTools')}`]
-            : []),
-        '-DQT_QMAKE_TARGET_MKSPEC=android-clang',
-        '-DANDROID_ABI=arm64-v8a',
-        '-DANDROID_PLATFORM=android-28',
-        `-DANDROID_NDK_ROOT=${ndk}`,
-        `-DANDROID_SDK_ROOT=${sdk}`,
-        `-DCMAKE_BUILD_TYPE=${buildType}`,
-        `-DCMAKE_MAKE_PROGRAM=${ninja}`,
-        // 显式钉住 cache 默认值：CMake 不会用源码里的新默认覆盖已有 cache。
-        //   LTO / SIZE_OPT 与 build-android.cjs 同款，可用环境变量覆盖；
-        //   NORMAL_RGBA8 必须与烘焙硬编码 RHINE_BAKE_NORMAL_RGBA8 同步，否则启动 qFatal。
-        `-DRHINE_ANDROID_LTO=${process.env.RHINE_ANDROID_LTO || 'full'}`,
-        `-DRHINE_ANDROID_SIZE_OPT=${process.env.RHINE_ANDROID_SIZE_OPT || 'oz'}`,
-        '-DRHINE_ANDROID_NORMAL_RGBA8=ON',
-        '-DRHINE_FLUTTER_HOST_ONLY=ON',
-        '-DQT_NO_GLOBAL_APK_TARGET_PART_OF_ALL=ON',
-        `-DRHINE_ANDROID_NODE_ROOT=${path.resolve('output/dependencies/node-mobile')}`,
-        `-DRHINE_ANDROID_RESOURCES=${path.resolve('output/android-resources')}`,
-    ],
-    { env: environment },
-);
-
-// 3) 编 .so 并放进 staging/libs/arm64-v8a；aux 模式要求应用库已经在那里。
-run('cmake', ['--build', buildDirectory, '--target', 'RhineMusicDatabase_prepare_apk_dir', '--', `-j${jobs}`], {
-    env: environment,
-});
-
-// 4) androiddeployqt --aux-mode：只补 Qt 依赖、qt_libs 资源与 jar，不跑 Gradle。
-const settings = findDeploymentSettings(buildDirectory);
-assertFile(settings, '找不到 androiddeployqt 的 deployment-settings.json。');
-// androiddeployqt 是宿主侧工具，交叉编译的 kit 不产出它（qtbase 的工具门控
-// qt_internal_return_unless_building_tools，-qt-host-path 模式下宿主工具全部
-// 复用宿主 Qt）。官方安装器布局在 <host>/bin；发行版包会拆开：Fedora 在
-// /usr/lib/qt6/bin，有的发行版在 /usr/lib64/qt6/bin——都不在 <host>/bin。
-// PATH 兜底可能命中别的版本，所以排在显式路径之后；kit 的 bin 最后。
-const deployQtCandidates = [
-    path.join(hostQt, 'bin/androiddeployqt'),
-    path.join(hostQt, 'lib/qt6/bin/androiddeployqt'),
-    path.join(hostQt, 'lib64/qt6/bin/androiddeployqt'),
-    executable('androiddeployqt'),
-    path.join(kit, 'bin/androiddeployqt'),
-];
-const deployQt = deployQtCandidates.find(
-    (candidate) => candidate !== '' && fs.existsSync(candidate),
-);
-if (!deployQt) {
-    throw new Error(
-        '找不到 androiddeployqt（宿主 Qt 或 Android kit 的 bin 目录）。\n' +
-            `  已查：\n    ${deployQtCandidates.join('\n    ')}`,
+    // 2) Qt native：只编宿主库，不产出纯 Qt APK。
+    //    hostTools 见上方：钉住时是 <pin>/usr，否则就是 hostQt。
+    run(
+        'cmake',
+        [
+            '-S',
+            '.',
+            '-B',
+            buildDirectory,
+            '-G',
+            'Ninja',
+            `-DCMAKE_TOOLCHAIN_FILE=${path.join(kit, 'lib/cmake/Qt6/qt.toolchain.cmake')}`,
+            `-DQT_HOST_PATH=${hostQt}`,
+            `-DQT_HOST_PATH_CMAKE_DIR=${path.join(hostQt, 'lib/cmake')}`,
+            // 钉住同版本工具时，只覆盖 Qt6QmlTools（qmlcachegen/qmlaotstats 在这里）。
+            // Core/Gui/Widgets 的宿主工具（moc/rcc/uic）在 6.12.0 与 6.12.1 之间没有
+            // ABI 变化，继续用发行版那套；换掉它们反而要求压缩包里的每个工具
+            // （syncqt 等）都被解出来，install-qt 布局下会缺文件。
+            ...(pinnedToolsUsable
+                ? [`-DQt6QmlTools_DIR=${path.join(hostTools, 'lib/cmake/Qt6QmlTools')}`]
+                : []),
+            '-DQT_QMAKE_TARGET_MKSPEC=android-clang',
+            '-DANDROID_ABI=arm64-v8a',
+            '-DANDROID_PLATFORM=android-28',
+            `-DANDROID_NDK_ROOT=${ndk}`,
+            `-DANDROID_SDK_ROOT=${sdk}`,
+            `-DCMAKE_BUILD_TYPE=${buildType}`,
+            `-DCMAKE_MAKE_PROGRAM=${ninja}`,
+            // 显式钉住 cache 默认值：CMake 不会用源码里的新默认覆盖已有 cache。
+            //   LTO / SIZE_OPT 与 build-android.cjs 同款，可用环境变量覆盖；
+            //   NORMAL_RGBA8 必须与烘焙硬编码 RHINE_BAKE_NORMAL_RGBA8 同步，否则启动 qFatal。
+            `-DRHINE_ANDROID_LTO=${process.env.RHINE_ANDROID_LTO || 'full'}`,
+            `-DRHINE_ANDROID_SIZE_OPT=${process.env.RHINE_ANDROID_SIZE_OPT || 'oz'}`,
+            '-DRHINE_ANDROID_NORMAL_RGBA8=ON',
+            '-DRHINE_FLUTTER_HOST_ONLY=ON',
+            '-DQT_NO_GLOBAL_APK_TARGET_PART_OF_ALL=ON',
+            `-DRHINE_ANDROID_NODE_ROOT=${path.resolve('output/dependencies/node-mobile')}`,
+            `-DRHINE_ANDROID_RESOURCES=${path.resolve('output/android-resources')}`,
+        ],
+        { env: environment },
     );
-}
-run(deployQt, ['--input', settings, '--output', deployDirectory, '--aux-mode'], { env: environment });
 
-for (const file of [
-    path.join(deployDirectory, 'libs/arm64-v8a/libRhineMusicDatabase_arm64-v8a.so'),
-    path.join(deployDirectory, 'libs/Qt6Android.jar'),
-    path.join(deployDirectory, 'res/values/libs.xml'),
-    path.join(deployDirectory, 'assets/android_rcc_bundle.rcc'),
-]) {
-    assertFile(file, 'staging 不完整，androiddeployqt 没有产出 Qt 运行时。');
+    // 3) 编 .so 并放进 staging/libs/arm64-v8a；aux 模式要求应用库已经在那里。
+    run('cmake', ['--build', buildDirectory, '--target', 'RhineMusicDatabase_prepare_apk_dir', '--', `-j${jobs}`], {
+        env: environment,
+    });
+
+    // 4) androiddeployqt --aux-mode：只补 Qt 依赖、qt_libs 资源与 jar，不跑 Gradle。
+    const settings = findDeploymentSettings(buildDirectory);
+    assertFile(settings, '找不到 androiddeployqt 的 deployment-settings.json。');
+    // androiddeployqt 是宿主侧工具，交叉编译的 kit 不产出它（qtbase 的工具门控
+    // qt_internal_return_unless_building_tools，-qt-host-path 模式下宿主工具全部
+    // 复用宿主 Qt）。官方安装器布局在 <host>/bin；发行版包会拆开：Fedora 在
+    // /usr/lib/qt6/bin，有的发行版在 /usr/lib64/qt6/bin——都不在 <host>/bin。
+    // PATH 兜底可能命中别的版本，所以排在显式路径之后；kit 的 bin 最后。
+    const deployQtCandidates = [
+        path.join(hostQt, 'bin/androiddeployqt'),
+        path.join(hostQt, 'lib/qt6/bin/androiddeployqt'),
+        path.join(hostQt, 'lib64/qt6/bin/androiddeployqt'),
+        executable('androiddeployqt'),
+        path.join(kit, 'bin/androiddeployqt'),
+    ];
+    const deployQt = deployQtCandidates.find(
+        (candidate) => candidate !== '' && fs.existsSync(candidate),
+    );
+    if (!deployQt) {
+        throw new Error(
+            '找不到 androiddeployqt（宿主 Qt 或 Android kit 的 bin 目录）。\n' +
+                `  已查：\n    ${deployQtCandidates.join('\n    ')}`,
+        );
+    }
+    run(deployQt, ['--input', settings, '--output', deployDirectory, '--aux-mode'], { env: environment });
+
+    for (const file of [
+        path.join(deployDirectory, 'libs/arm64-v8a/libRhineMusicDatabase_arm64-v8a.so'),
+        path.join(deployDirectory, 'libs/Qt6Android.jar'),
+        path.join(deployDirectory, 'res/values/libs.xml'),
+        path.join(deployDirectory, 'assets/android_rcc_bundle.rcc'),
+    ]) {
+        assertFile(file, 'staging 不完整，androiddeployqt 没有产出 Qt 运行时。');
+    }
 }
 
-// 5) Flutter 出包。release 的 R8/资源压缩规则由 android/app/proguard-rules.pro 与
+// 5) Flick 补丁：cargokit 在 Gradle 里编译 rust_builder 前先把 patches/flick/
+//    应用到子模块工作树（幂等；CI 与本地同一份补丁）。
+// 6) Flutter 出包。release 的 R8/资源压缩规则由 android/app/proguard-rules.pro 与
 //    android/app/src/main/res/raw/keep.xml 保活 Qt 的反射入口，CI 与本地完全一致。
 //    --split-per-abi + 单个 --target-platform：AGP 只切出 arm64-v8a 一片，不再出
 //    universal APK（isUniversalApk=false）。README/CI 拿到的永远是 ABI 明确的包。
@@ -455,91 +476,108 @@ for (const file of [
 //    FlutterPlugin.kt:659-676）。本项目只出 arm64 一片，不需要 ABI 区分码，
 //    显式关掉后 APK 的 versionCode 就是 pubspec.yaml 里写的 `+N`——否则
 //    `+79900` 会被写成 81900，和版本口径对不上。
-run(
-    flutter,
-    [
-        'build',
-        'apk',
-        modeFlag,
-        '--split-per-abi',
-        '--target-platform',
-        'android-arm64',
-        '--android-project-arg',
-        `rhineJavacHome=${javacHome}`,
-        '--android-project-arg',
-        'force-version-code-ignoring-abi=true',
-        ...(flutterVerbose ? ['--verbose'] : []),
-    ],
-    { env: environment },
-);
+//
+//    子模块**不允许保持 dirty**：补丁改动只存在于 Gradle 编译期，出包结束
+//    （成功或失败）都在 finally 里还原——中断遗留的 dirty 也会被下次运行的
+//    finally 收拾（与 build-qt-android.cjs 的 Qt 补丁同一铁律）。所以从应用
+//    补丁到全部收尾校验都包在 try 里，任何一步失败都不会把补丁留在树上。
+try {
+    applyFlickPatches(root);
 
-// --split-per-abi 后产物按 ABI 命名（flutter_tools listApkPaths: app-<abi>-<buildType>.apk）。
-const apkDirectory = path.resolve('build/app/outputs/flutter-apk');
-const apk = path.join(apkDirectory, `app-arm64-v8a-${debug ? 'debug' : 'release'}.apk`);
-assertFile(apk, 'Flutter 构建结束但没有找到 arm64-v8a 分片 APK。');
+    run(
+        flutter,
+        [
+            'build',
+            'apk',
+            modeFlag,
+            '--target',
+            'lib/android_entrypoints.dart',
+            '--split-per-abi',
+            '--target-platform',
+            'android-arm64',
+            '--android-project-arg',
+            `rhineJavacHome=${javacHome}`,
+            '--android-project-arg',
+            'force-version-code-ignoring-abi=true',
+            ...(flutterVerbose ? ['--verbose'] : []),
+        ],
+        { env: environment },
+    );
 
-// 从产物本身确认"只有 arm64-v8a"：分 ABI 后 AGP 按 .so 目录切分片，依赖里混进别的 ABI
-// 就会多出分片。查目录有没有残留文件会误判历史产物，所以直接读 APK 的 native-code。
-// 找不到 aapt2 时只告警：这条是护栏，不该成为本地出包的硬依赖。
-function readBadging(file) {
-    const buildTools = path.join(sdk, 'build-tools');
-    if (!fs.existsSync(buildTools)) {
-        return null;
-    }
-    const candidates = fs
-        .readdirSync(buildTools)
-        .filter((version) => fs.existsSync(path.join(buildTools, version, 'aapt2')))
-        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-    if (candidates.length === 0) {
-        return null;
-    }
-    const badging = spawnSync(path.join(buildTools, candidates.pop(), 'aapt2'), ['dump', 'badging', file], {
-        encoding: 'utf8',
-        maxBuffer: 8 << 20,
-    });
-    return badging.status === 0 ? badging.stdout || '' : null;
-}
+    // --split-per-abi 后产物按 ABI 命名（flutter_tools listApkPaths: app-<abi>-<buildType>.apk）。
+    const apkDirectory = path.resolve('build/app/outputs/flutter-apk');
+    const apk = path.join(apkDirectory, `app-arm64-v8a-${debug ? 'debug' : 'release'}.apk`);
+    assertFile(apk, 'Flutter 构建结束但没有找到 arm64-v8a 分片 APK。');
 
-function nativeCodeOf(badging) {
-    const line = /^native-code:(.*)$/m.exec(badging);
-    return line ? [...line[1].matchAll(/'([^']+)'/g)].map((match) => match[1]) : [];
-}
-
-function versionCodeOf(badging) {
-    const match = /versionCode='(\d+)'/.exec(badging);
-    return match ? Number(match[1]) : null;
-}
-
-const badging = readBadging(apk);
-const nativeCode = badging === null ? null : nativeCodeOf(badging);
-const versionCode = badging === null ? null : versionCodeOf(badging);
-if (badging === null) {
-    console.warn('  跳过 ABI / versionCode 校验：build-tools 里找不到可用的 aapt2。');
-} else {
-    if (nativeCode.length !== 1 || nativeCode[0] !== 'arm64-v8a') {
-        throw new Error(
-            `APK 的 native-code 不是单一 arm64-v8a：${nativeCode.join(', ') || '(空)'}——检查依赖或 staging 里的 .so ABI。`,
+    // 从产物本身确认"只有 arm64-v8a"：分 ABI 后 AGP 按 .so 目录切分片，依赖里混进别的 ABI
+    // 就会多出分片。查目录有没有残留文件会误判历史产物，所以直接读 APK 的 native-code。
+    // 找不到 aapt2 时只告警：这条是护栏，不该成为本地出包的硬依赖。
+    function readBadging(file) {
+        const buildTools = path.join(sdk, 'build-tools');
+        if (!fs.existsSync(buildTools)) {
+            return null;
+        }
+        const candidates = fs
+            .readdirSync(buildTools)
+            .filter((version) => fs.existsSync(path.join(buildTools, version, 'aapt2')))
+            .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+        if (candidates.length === 0) {
+            return null;
+        }
+        const badging = spawnSync(
+            path.join(buildTools, candidates.pop(), 'aapt2'),
+            ['dump', 'badging', file],
+            { encoding: 'utf8', maxBuffer: 8 << 20 },
         );
+        return badging.status === 0 ? badging.stdout || '' : null;
     }
-    // versionCode 必须**等于** pubspec 的 build number：分 ABI 时 Flutter 会再加
-    // `ABI 系数*1000`（arm64-v8a = +2000），本项目用 force-version-code-ignoring-abi
-    // 关掉了它。这条断言把"偏移又生效"挡在出包这一步，而不是等发版时才发现版本号对不上。
-    const pubspec = fs.readFileSync(path.resolve('pubspec.yaml'), 'utf8');
-    const buildNumberMatch = /^version:\s*[^\s+]+\+(\d+)\s*$/m.exec(pubspec);
-    const buildNumber = buildNumberMatch ? Number(buildNumberMatch[1]) : NaN;
-    if (!Number.isInteger(buildNumber)) {
-        throw new Error('pubspec.yaml 的 version 缺少 +<build number>，无法核对 APK 的 versionCode。');
-    }
-    if (versionCode !== buildNumber) {
-        throw new Error(
-            `APK 的 versionCode ${versionCode} ≠ pubspec.yaml 的 +${buildNumber}——ABI 偏移又生效了` +
-                '（Flutter 分片会给 versionCode 加 ABI 系数*1000，arm64-v8a 是 +2000）。' +
-                '检查 --android-project-arg force-version-code-ignoring-abi=true 是否还在。',
-        );
-    }
-    console.log(`  versionCode ${versionCode} = pubspec +${buildNumber}（ABI 偏移已关闭）`);
-}
 
-console.log(
-    `\nAPK: ${apk}${nativeCode ? ` (native-code ${nativeCode.join(', ')}${versionCode === null ? '' : `, versionCode ${versionCode}`})` : ''}`,
-);
+    function nativeCodeOf(badging) {
+        const line = /^native-code:(.*)$/m.exec(badging);
+        return line ? [...line[1].matchAll(/'([^']+)'/g)].map((match) => match[1]) : [];
+    }
+
+    function versionCodeOf(badging) {
+        const match = /versionCode='(\d+)'/.exec(badging);
+        return match ? Number(match[1]) : null;
+    }
+
+    const badging = readBadging(apk);
+    const nativeCode = badging === null ? null : nativeCodeOf(badging);
+    const versionCode = badging === null ? null : versionCodeOf(badging);
+    if (badging === null) {
+        console.warn('  跳过 ABI / versionCode 校验：build-tools 里找不到可用的 aapt2。');
+    } else {
+        if (nativeCode.length !== 1 || nativeCode[0] !== 'arm64-v8a') {
+            throw new Error(
+                `APK 的 native-code 不是单一 arm64-v8a：${nativeCode.join(', ') || '(空)'}——检查依赖或 staging 里的 .so ABI。`,
+            );
+        }
+        // versionCode 必须**等于** pubspec 的 build number：分 ABI 时 Flutter 会再加
+        // `ABI 系数*1000`（arm64-v8a = +2000），本项目用 force-version-code-ignoring-abi
+        // 关掉了它。这条断言把"偏移又生效"挡在出包这一步，而不是等发版时才发现版本号对不上。
+        const pubspec = fs.readFileSync(path.resolve('pubspec.yaml'), 'utf8');
+        const buildNumberMatch = /^version:\s*[^\s+]+\+(\d+)\s*$/m.exec(pubspec);
+        const buildNumber = buildNumberMatch ? Number(buildNumberMatch[1]) : NaN;
+        if (!Number.isInteger(buildNumber)) {
+            throw new Error('pubspec.yaml 的 version 缺少 +<build number>，无法核对 APK 的 versionCode。');
+        }
+        if (versionCode !== buildNumber) {
+            throw new Error(
+                `APK 的 versionCode ${versionCode} ≠ pubspec.yaml 的 +${buildNumber}——ABI 偏移又生效了` +
+                    '（Flutter 分片会给 versionCode 加 ABI 系数*1000，arm64-v8a 是 +2000）。' +
+                    '检查 --android-project-arg force-version-code-ignoring-abi=true 是否还在。',
+            );
+        }
+        console.log(`  versionCode ${versionCode} = pubspec +${buildNumber}（ABI 偏移已关闭）`);
+    }
+
+    console.log(
+        `\nAPK: ${apk}${nativeCode ? ` (native-code ${nativeCode.join(', ')}${versionCode === null ? '' : `, versionCode ${versionCode}`})` : ''}`,
+    );
+} finally {
+    const reverted = restoreFlickPatches(root);
+    if (reverted.length > 0) {
+        console.log(`Flick patches reverted: ${reverted.join(', ')}`);
+    }
+}

@@ -7,7 +7,7 @@
 #include <algorithm>
 
 namespace {
-constexpr int SongActionFeedbackDurationMs = 2000;
+constexpr int QueueFeedbackDurationMs = 2000;
 
 int wrap(int value, int count) {
     return count > 0 ? (value % count + count) % count : 0;
@@ -15,6 +15,17 @@ int wrap(int value, int count) {
 QString decode(QString value) {
     return QUrl::fromPercentEncoding(value.toUtf8());
 }
+}
+
+void NativeHud::showQueueFeedback(bool next, bool queued) {
+    if (!queued) {
+        m_queueFeedback = QStringLiteral("未能加入队列，请重试");
+    } else {
+        m_queueFeedback = next ? QStringLiteral("已设为下一首") : QStringLiteral("已加入播放队列");
+    }
+    m_queueFeedbackTimer.start(QueueFeedbackDurationMs);
+    emit queueFeedbackShown(m_queueFeedback);
+    m_host->invalidate();
 }
 
 /**
@@ -70,6 +81,15 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
     auto &music = *m_music;
     const auto name = parts.value(1);
     const auto last = parts.constLast().toInt();
+    if (name == "login" && parts.size() > 2) {
+        const auto target = parts.value(2);
+        if (!m_host->pluginSupportsLogin(target)) {
+            return;
+        }
+        if (target != music.provider) {
+            music.switchProvider(target);
+        }
+    }
     // 塞壬唱片本地操作
     if (music.isSiren() && QStringList{"login", "logout", "qr", "login-method", "variant", "subscribe",
                                        "refresh-personal", "activate"}
@@ -102,18 +122,28 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         trackOffset = 0;
         m_host->invalidate();
     } else if (name == "sort-menu") {
-        if (music.current["kind"] == "playlist" && frame["mode"] == "detail") {
+        if ((music.current["kind"] == "playlist" || music.current["kind"] == "album") && frame["mode"] == "detail") {
             openModal("detail-sort");
         }
     } else if (name == "sort") {
-        const auto field = parts.value(3);
-        if (!QStringList{"none", "title", "album", "artist"}.contains(field)) {
+        auto field = parts.value(3);
+        bool descending = music.directory ? music.directory->sortDescending : detailSortDescending;
+        if (field == "toggle-reverse") {
+            field = music.directory ? music.directory->sortField : detailSort;
+            descending = !descending;
+        } else if (field == "reverse") {
+            field = "none";
+            descending = true;
+        } else if (parts.value(4) == "forward") {
+            descending = false;
+        }
+        if (!MusicData::trackSortFields().contains(field)) {
             return;
         }
-        const bool playlistDirectory = music.directory && music.directory->item["kind"] == "playlist";
-        const bool playlistPage = music.current["kind"] == "playlist" || playlistDirectory;
+        const auto kind = music.directory ? music.directory->item["kind"] : music.current["kind"];
+        const bool sortable = kind == "playlist" || kind == "album";
         if (parts.value(2) == "detail" && (frame["mode"] == "detail" || frame["mode"] == "archive") &&
-            playlistPage) {
+            sortable) {
             // 先收起菜单再补页，排序请求才能绑定仍然打开的歌单详情。
             if (modal == "detail-sort") {
                 playSurfaceSound(false);
@@ -122,8 +152,9 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
                 ++m_searchGeneration;
             }
             detailSort = field;
+            detailSortDescending = descending;
             trackOffset = 0;
-            music.setDirectorySort(field);
+            music.setDirectorySort(field, descending);
             beginSort();
         }
     } else if (name == "slot") {
@@ -158,8 +189,43 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             const auto raw = music.groupLane == music.selectedLane ? music.groupIndices.value(last) : last;
             music.selectResult(raw, music.selectedLane, false);
         }
-    } else if (name == "result") {
-        music.selectResult(parts.value(3).toInt(), parts.value(2).toInt());
+    } else if (name == "result" || name == "search-play") {
+        bool validLane = false;
+        bool validIndex = false;
+        const auto lane = parts.value(2).toInt(&validLane);
+        const auto index = parts.value(3).toInt(&validIndex);
+        if (!validLane || !validIndex || lane < 0 || lane >= int(music.lists.size()) ||
+            index < 0 || index >= music.lists[lane].size()) {
+            return;
+        }
+        const auto selected = music.lists[lane].at(index).toObject();
+        const bool archiveSong = music.desktopArchiveEnabled() && lane == 0 && selected["kind"] == "song";
+        if (name == "search-play" && !archiveSong) {
+            return;
+        }
+        if (modal == "search" && lane == 0 && lyricsMode) {
+            // Stop following the playing song before notifications can replace the search selection.
+            lyricsMode = false;
+            music.followPlaybackForLyrics = false;
+            suspendLyricsControls();
+            m_lyricsBrowse.reset();
+        }
+        if (archiveSong) {
+            QJsonArray songs;
+            for (const auto &row : rows(0)) {
+                if (row.value["kind"] == "song") {
+                    songs.append(row.value);
+                }
+            }
+            const auto title = music.keyword.isEmpty() ? QStringLiteral("检索")
+                                                       : QStringLiteral("检索 · %1").arg(music.keyword);
+            if (music.openArchiveSnapshot(title, songs, selected, name == "search-play")) {
+                music.directory->lastSelectedTrack = PlaybackQueue::identity(selected);
+                closeModal();
+            }
+            return;
+        }
+        music.selectResult(index, lane);
         tab = "overview";
         trackOffset = 0;
         bodyOffset = 0;
@@ -188,7 +254,9 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
     } else if (name == "parent") {
         playlistSearchActive = false;
         detailQuery.clear();
-        music.leaveDirectory();
+        if (!music.archiveBack()) {
+            music.leaveDirectory();
+        }
     } else if (name == "directory-more") {
         if (music.directory) {
             music.loadDirectoryPage();
@@ -257,6 +325,13 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         activeGroup.clear();
         listOffset = 0;
         resetResultViews();
+    } else if (name == "open-album") {
+        playlistSearchActive = false;
+        detailQuery.clear();
+        tab = "overview";
+        trackOffset = 0;
+        bodyOffset = 0;
+        music.openSongAlbum();
     } else if (name == "artist") {
         playlistSearchActive = false;
         detailQuery.clear();
@@ -278,7 +353,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
     } else if (name == "artist-more") {
         music.loadArtistAlbums();
     } else if (name == "collection") {
-        if (last < 0 || last >= 5) {
+        if (last < 0 || last >= 5 || !music.laneVisible(last)) {
             return;
         }
         activeGroup.clear();
@@ -286,8 +361,11 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         musicCollection = last;
         listOffset = 0;
         resetResultViews();
-        if (music.lists[last].isEmpty()) {
+        if (music.lists[last].isEmpty() && music.hasMore[last]) {
+            music.cancelPersonalRefresh();
             music.loadMoreSource(last);
+        } else {
+            music.schedulePersonalRefresh(last);
         }
     } else if (name == "more") {
         if (last >= 0 && last < 5) {
@@ -296,35 +374,17 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
     } else if (name == "page-prev" || name == "page-next") {
         pageResults(name == "page-prev" ? -1 : 1);
     } else if (name == "play") {
-        music.play();
+        if (frame["mode"] == "archive" && music.desktopArchiveViewing()) {
+            music.archiveSelectTrack(music.archiveTrackIndex(), true);
+        } else {
+            music.play();
+        }
     } else if (name == "preview" &&
                ProviderRegistry::instance().capability(music.provider, "preview", false)) {
         music.player.play(music.current, std::nullopt, std::nullopt, true);
     } else if (name == "play-next" || name == "enqueue") {
-        const auto key = music.uid + ":" + PlaybackQueue::identity(music.current);
-        if (m_songQueueFeedbackKey != key) {
-            m_songQueueFeedbackKey = key;
-            m_songQueueFeedback.clear();
-        }
-        const bool queued = music.player.enqueue(music.current, name == "play-next");
-        QString notice = "未能加入，请重试";
-        if (queued) {
-            notice = name == "play-next" ? "✓ 已设为下一首" : "✓ 已加入队列";
-        }
-        m_songQueueFeedback[name] = notice;
-        auto timer = m_songQueueFeedbackTimers.value(name);
-        if (!timer) {
-            timer = new QTimer(this);
-            timer->setSingleShot(true);
-            timer->setTimerType(Qt::PreciseTimer);
-            connect(timer, &QTimer::timeout, this, [this, name] {
-                m_songQueueFeedback.remove(name);
-                // 主动唤醒静止界面，不依赖鼠标移动或持续动画来恢复按钮。
-                m_host->invalidate();
-            });
-            m_songQueueFeedbackTimers.insert(name, timer);
-        }
-        timer->start(SongActionFeedbackDurationMs);
+        const bool next = name == "play-next";
+        showQueueFeedback(next, music.player.enqueue(music.current, next));
     } else if (name == "play-loaded") {
         music.playDirectory();
     } else if (name == "remove-track") {
@@ -398,7 +458,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         }
     } else if (name.startsWith("project-")) {
         static const QHash<QString, QString> links{
-            {"project-home", "https://github.com/MikeQu223/Rhine-Music-Database"},
+            {"project-home", "https://github.com/Rhine-Music-Database/Rhine-Music-Database"},
             {"project-rhine", "https://github.com/LBEILC/RhineLabUI"},
             {"project-lyricsx", "https://github.com/MxIris-LyricsX-Project/LyricsX"},
             {"project-lyricskit", "https://github.com/MxIris-LyricsX-Project/LyricsKit"},

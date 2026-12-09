@@ -1008,6 +1008,7 @@ class _RecordingArtWorker implements BasicArtCacheWorker {
     String url, {
     required String? baseDirectory,
     required BasicArtRequestPriority priority,
+    bool original = false,
   }) {
     requests.add(url);
     priorities.add(priority);
@@ -1059,6 +1060,7 @@ class _HoldingArtWorker implements BasicArtCacheWorker {
     String url, {
     required String? baseDirectory,
     required BasicArtRequestPriority priority,
+    bool original = false,
   }) {
     requests.add(url);
     priorities.add(priority);

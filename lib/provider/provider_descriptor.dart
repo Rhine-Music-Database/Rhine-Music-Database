@@ -64,6 +64,8 @@ class ProviderDescriptor {
     required this.strings,
     required this.variants,
     required this.variantPreferenceKey,
+    this.credentials = const <String, Object?>{},
+    this.runtimeEnvironment = const <String, Object?>{},
     required this.maxQueryLength,
     required this.userInstalled,
     required this.raw,
@@ -155,6 +157,19 @@ class ProviderDescriptor {
 
   /// 变体偏好键（`variantPreference`）。
   final String variantPreferenceKey;
+
+  /// Plugin credentials policy projected from `credentials` in the manifest.
+  final Map<String, Object?> credentials;
+
+  /// Plugin runtime environment templates, expanded by the host per request.
+  final Map<String, Object?> runtimeEnvironment;
+
+  String resolveVariant(String preferred) {
+    for (final variant in variants) {
+      if (variant['id'] == preferred) return preferred;
+    }
+    return variants.isEmpty ? '' : _trim(variants.first['id']);
+  }
 
   /// 检索词上限（`search.maxQueryLength`，缺省 100）。
   final int maxQueryLength;
@@ -278,6 +293,7 @@ class ProviderDescriptor {
     final Map<String, Object?> discoverMap = _map(discover);
     final Object? search = json['search'];
     final Map<String, Object?> searchMap = _map(search);
+    final Map<String, Object?> credentials = _map(json['credentials']);
     final List<Map<String, Object?>> loginMethods = <Map<String, Object?>>[
       for (final Object? value in _list(loginMap['methods']))
         if (value is Map) ...<Map<String, Object?>>[_map(value)],
@@ -329,10 +345,18 @@ class ProviderDescriptor {
       discoverDefaultTab: _text(discoverMap['defaultTab'], ''),
       strings: _stringMap(json['strings']),
       variants: <Map<String, Object?>>[
-        for (final Object? value in _list(json['variants']))
-          if (value is Map) ...<Map<String, Object?>>[_map(value)],
+        for (final Object? value in _list(
+          credentials['variants'] is List
+              ? credentials['variants']
+              : json['variants'],
+        ))
+          if (value is Map && _trim(value['id']).isNotEmpty) _map(value),
       ],
-      variantPreferenceKey: _text(json['variantPreference'], ''),
+      variantPreferenceKey: credentials['variantPreference'] is String
+          ? credentials['variantPreference'] as String
+          : _text(json['variantPreference'], ''),
+      credentials: credentials,
+      runtimeEnvironment: _map(_map(json['runtime'])['env']),
       maxQueryLength: _int(searchMap['maxQueryLength'], 100),
       userInstalled: userInstalled,
       raw: Map<String, Object?>.of(json),

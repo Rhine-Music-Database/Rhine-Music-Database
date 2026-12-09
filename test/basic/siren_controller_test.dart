@@ -34,7 +34,10 @@ Future<void> _settle() async {
 }
 
 SirenHttpResult _json(Object? body, {int statusCode = 200}) {
-  return SirenHttpResult(statusCode: statusCode, bytes: utf8.encode(jsonEncode(body)));
+  return SirenHttpResult(
+    statusCode: statusCode,
+    bytes: utf8.encode(jsonEncode(body)),
+  );
 }
 
 SirenHttpResult _text(String body, {int statusCode = 200}) {
@@ -45,7 +48,8 @@ SirenHttpResult _text(String body, {int statusCode = 200}) {
 class _FakeAudio implements BasicAudioPort {
   BasicAudioState _state = const BasicAudioState();
   final List<String> calls = <String>[];
-  final List<void Function(BasicAudioState)> _listeners = <void Function(BasicAudioState)>[];
+  final List<void Function(BasicAudioState)> _listeners =
+      <void Function(BasicAudioState)>[];
 
   @override
   BasicAudioState get state => _state;
@@ -134,11 +138,28 @@ class _Server {
       }
       return _json(<String, Object?>{
         'code': 0,
-        'data': emptyCatalog ? <Object?>[] : <Object?>[
-          <String, Object?>{'cid': 's1', 'name': 'Song One', 'albumCid': 'a1', 'artists': <Object?>['A']},
-          <String, Object?>{'cid': 's2', 'name': 'Song Two', 'albumCid': 'a1', 'artists': <Object?>['A']},
-          <String, Object?>{'cid': 's3', 'name': 'Song Three', 'albumCid': 'a2', 'artists': <Object?>['B']},
-        ],
+        'data': emptyCatalog
+            ? <Object?>[]
+            : <Object?>[
+                <String, Object?>{
+                  'cid': 's1',
+                  'name': 'Song One',
+                  'albumCid': 'a1',
+                  'artists': <Object?>['A'],
+                },
+                <String, Object?>{
+                  'cid': 's2',
+                  'name': 'Song Two',
+                  'albumCid': 'a1',
+                  'artists': <Object?>['A'],
+                },
+                <String, Object?>{
+                  'cid': 's3',
+                  'name': 'Song Three',
+                  'albumCid': 'a2',
+                  'artists': <Object?>['B'],
+                },
+              ],
       });
     }
     if (uri.path == '/api/albums') {
@@ -147,20 +168,22 @@ class _Server {
       }
       return _json(<String, Object?>{
         'code': 0,
-        'data': emptyCatalog ? <Object?>[] : <Object?>[
-          <String, Object?>{
-            'cid': 'a1',
-            'name': 'Album One',
-            'artistes': <Object?>['A'],
-            'coverUrl': 'https://cover.test/a1.jpg',
-          },
-          <String, Object?>{
-            'cid': 'a2',
-            'name': 'Album Two',
-            'artistes': <Object?>['B'],
-            'coverUrl': 'https://cover.test/a2.jpg',
-          },
-        ],
+        'data': emptyCatalog
+            ? <Object?>[]
+            : <Object?>[
+                <String, Object?>{
+                  'cid': 'a1',
+                  'name': 'Album One',
+                  'artistes': <Object?>['A'],
+                  'coverUrl': 'https://cover.test/a1.jpg',
+                },
+                <String, Object?>{
+                  'cid': 'a2',
+                  'name': 'Album Two',
+                  'artistes': <Object?>['B'],
+                  'coverUrl': 'https://cover.test/a2.jpg',
+                },
+              ],
       });
     }
     if (uri.path.startsWith('/api/song/')) {
@@ -185,8 +208,16 @@ class _Server {
           'coverUrl': 'https://cover.test/a1.jpg',
           'artistes': <Object?>['A'],
           'songs': <Object?>[
-            <String, Object?>{'cid': 's1', 'name': 'Song One', 'artistes': <Object?>['A']},
-            <String, Object?>{'cid': 's2', 'name': 'Song Two', 'artistes': <Object?>['A']},
+            <String, Object?>{
+              'cid': 's1',
+              'name': 'Song One',
+              'artistes': <Object?>['A'],
+            },
+            <String, Object?>{
+              'cid': 's2',
+              'name': 'Song Two',
+              'artistes': <Object?>['A'],
+            },
           ],
         },
       });
@@ -199,7 +230,11 @@ class _Server {
           'coverUrl': 'https://cover.test/a2.jpg',
           'artistes': <Object?>['B'],
           'songs': <Object?>[
-            <String, Object?>{'cid': 's3', 'name': 'Song Three', 'artistes': <Object?>['B']},
+            <String, Object?>{
+              'cid': 's3',
+              'name': 'Song Three',
+              'artistes': <Object?>['B'],
+            },
           ],
         },
       });
@@ -214,12 +249,25 @@ class _Server {
   }
 
   SirenRepository repository() {
-    return SirenRepository(baseUri: Uri.parse('https://example.test'), get: handle);
+    return SirenRepository(
+      baseUri: Uri.parse('https://example.test'),
+      get: handle,
+    );
   }
 }
 
-BasicController _controller(_Server server, _FakeAudio audio, {bool dark = true}) {
-  return BasicController(audio: audio, repository: server.repository(), dark: dark);
+BasicController _controller(
+  _Server server,
+  _FakeAudio audio, {
+  bool dark = true,
+  bool narrow = false,
+}) {
+  return BasicController(
+    audio: audio,
+    repository: server.repository(),
+    dark: dark,
+    narrowProgressNotify: narrow,
+  );
 }
 
 void main() {
@@ -241,7 +289,11 @@ void main() {
       expect(controller.state.error, '');
       expect(controller.state.songs.length, 3);
       expect(controller.state.albums.length, 2);
-      expect(controller.state.albums.first.songs.length, 2, reason: '曲库阶段按 albumCid 归组');
+      expect(
+        controller.state.albums.first.songs.length,
+        2,
+        reason: '曲库阶段按 albumCid 归组',
+      );
     });
 
     test('失败：读取失败文案 + error 上屏，retry 后恢复', () async {
@@ -314,7 +366,11 @@ void main() {
       await controller.setQuery('album');
       // Qt/src/MusicSiren.cpp:110-116 的曲目匹配是 title/album/artist 三字段 contains；
       // 假曲库的 a2 名字是 'Album Two'，也含 album，所以三首都命中（不是两首）。
-      expect(controller.state.songs.length, 3, reason: 'title/album/artist 三字段命中 s1/s2/s3');
+      expect(
+        controller.state.songs.length,
+        3,
+        reason: 'title/album/artist 三字段命中 s1/s2/s3',
+      );
       // 分类检索之后「歌曲」分类只给曲目行（Qt MusicSiren.cpp:91-190 的 kind 分支），
       // 专辑行属于「专辑」分类，不再混在歌曲结果里。
       expect(controller.state.albums, isEmpty);
@@ -343,7 +399,9 @@ void main() {
       await controller.boot();
       await _settle();
 
-      final SirenAlbum catalogAlbum = controller.state.albums.firstWhere((SirenAlbum album) => album.id == 'a1');
+      final SirenAlbum catalogAlbum = controller.state.albums.firstWhere(
+        (SirenAlbum album) => album.id == 'a1',
+      );
       await controller.openAlbum(catalogAlbum);
       await _settle();
 
@@ -352,7 +410,10 @@ void main() {
       expect(controller.state.album?.id, 'a1');
       expect(controller.state.album?.name, 'Album One');
       expect(controller.state.album?.songCount, 2);
-      expect(controller.state.songs.map((SirenSong song) => song.id).toList(), <String>['s1', 's2']);
+      expect(
+        controller.state.songs.map((SirenSong song) => song.id).toList(),
+        <String>['s1', 's2'],
+      );
       expect(controller.state.status, '已打开：Album One');
     });
 
@@ -365,7 +426,9 @@ void main() {
       await _settle();
 
       server.albumDetailStatus = 500;
-      final SirenAlbum catalogAlbum = controller.state.albums.firstWhere((SirenAlbum album) => album.id == 'a1');
+      final SirenAlbum catalogAlbum = controller.state.albums.firstWhere(
+        (SirenAlbum album) => album.id == 'a1',
+      );
       await controller.openAlbum(catalogAlbum);
       await _settle();
 
@@ -384,25 +447,48 @@ void main() {
       addTearDown(controller.dispose);
       await controller.boot();
       await _settle();
-      await controller.openAlbum(controller.state.albums.firstWhere((SirenAlbum album) => album.id == 'a1'));
+      await controller.openAlbum(
+        controller.state.albums.firstWhere(
+          (SirenAlbum album) => album.id == 'a1',
+        ),
+      );
       await _settle();
 
-      final SirenSong song = controller.state.songs.firstWhere((SirenSong item) => item.id == 's2');
+      final SirenSong song = controller.state.songs.firstWhere(
+        (SirenSong item) => item.id == 's2',
+      );
       await controller.openSong(song);
       await _settle();
 
       expect(controller.state.phase, BasicPhase.detail);
       expect(controller.state.song?.id, 's2');
-      expect(controller.state.queue.map((SirenSong item) => item.id).toList(), <String>['s1', 's2']);
+      expect(
+        controller.state.queue.map((SirenSong item) => item.id).toList(),
+        <String>['s1', 's2'],
+      );
       expect(controller.state.queueIndex, 1);
-      expect(controller.state.song?.sourceUrl, 'https://file.test/s2.flac',
-          reason: 'sourceUrl 由播放前的 fresh /api/song/s2 提供，不是曲库缓存');
+      expect(
+        controller.state.song?.sourceUrl,
+        'https://file.test/s2.flac',
+        reason: 'sourceUrl 由播放前的 fresh /api/song/s2 提供，不是曲库缓存',
+      );
       expect(audio.calls, contains('prepare:https://file.test/s2.flac:1'));
       expect(audio.calls, contains('play:1'));
       expect(controller.state.playerStatus, '正在播放：Song Two');
-      expect(controller.state.playing, isFalse, reason: 'playing 只来自 native 回报');
+      expect(
+        controller.state.playing,
+        isFalse,
+        reason: 'playing 只来自 native 回报',
+      );
 
-      audio.emit(const BasicAudioState(playing: true, positionMs: 0, durationMs: 10000, generation: 1));
+      audio.emit(
+        const BasicAudioState(
+          playing: true,
+          positionMs: 0,
+          durationMs: 10000,
+          generation: 1,
+        ),
+      );
       controller.pumpForTest(0.2);
       expect(controller.state.playing, isTrue);
     });
@@ -420,7 +506,10 @@ void main() {
 
       expect(controller.state.playbackError, sirenNoSourceMessage);
       expect(controller.state.playerStatus, sirenNoSourceMessage);
-      expect(audio.calls.where((String call) => call.startsWith('prepare:')), isEmpty);
+      expect(
+        audio.calls.where((String call) => call.startsWith('prepare:')),
+        isEmpty,
+      );
     });
 
     test('进度只认 native：连拍多次 pump 不产生 position；native 回报后原样上屏', () async {
@@ -439,16 +528,162 @@ void main() {
       expect(controller.state.positionMs, 0, reason: '没有 native 回报就没有进度');
       expect(controller.state.progressFraction, 0);
 
-      audio.emit(const BasicAudioState(
-        playing: true,
-        positionMs: 1200,
-        durationMs: 10000,
-        generation: 1,
-      ));
+      audio.emit(
+        const BasicAudioState(
+          playing: true,
+          positionMs: 1200,
+          durationMs: 10000,
+          generation: 1,
+        ),
+      );
       controller.pumpForTest(0.6);
       expect(controller.state.positionMs, 1200);
       expect(controller.state.durationMs, 10000);
       expect(controller.state.progressFraction, closeTo(0.12, 0.0001));
+    });
+  });
+
+  group('进度窄通知（narrowProgressNotify）', () {
+    test('开启：进度拍与歌词行变化不 notifyListeners，窄通道与快照照常更新', () async {
+      final _Server server = _Server();
+      final _FakeAudio audio = _FakeAudio();
+      final BasicController controller = _controller(
+        server,
+        audio,
+        narrow: true,
+      );
+      addTearDown(controller.dispose);
+      int notifies = 0;
+      controller.addListener(() => notifies += 1);
+      await controller.boot();
+      await _settle();
+      await controller.openSong(controller.state.songs.first);
+      await _settle();
+
+      // 播放开始（playing false→true）是真实变化：必须通知全树。
+      audio.emit(
+        const BasicAudioState(
+          playing: true,
+          positionMs: 0,
+          durationMs: 10000,
+          generation: 1,
+        ),
+      );
+      controller.pumpForTest(0.2);
+      final int startNotifies = notifies;
+      expect(startNotifies, greaterThan(0));
+
+      // 纯进度拍：只有 position 变化 → 不 notifyListeners，但快照与窄通道都更新。
+      notifies = 0;
+      audio.emit(
+        const BasicAudioState(
+          playing: true,
+          positionMs: 1200,
+          durationMs: 10000,
+          generation: 1,
+        ),
+      );
+      controller.pumpForTest(0.3);
+      expect(controller.state.positionMs, 1200);
+      expect(controller.state.durationMs, 10000);
+      expect(controller.playbackPosition.value.positionMs, 1200);
+      expect(controller.playbackPosition.value.durationMs, 10000);
+      expect(notifies, 0, reason: '进度拍不得惊动全树（滚动掉帧的根源）');
+
+      // 歌词活动行变化：同样只走 lyricLineIndex 窄通道。
+      notifies = 0;
+      audio.emit(
+        const BasicAudioState(
+          playing: true,
+          positionMs: 1500,
+          durationMs: 10000,
+          generation: 1,
+        ),
+      );
+      controller.pumpForTest(0.4);
+      expect(controller.state.lyricIndex, 1);
+      expect(controller.lyricLineIndex.value, 1);
+      expect(notifies, 0, reason: '歌词行推进也是进度拍');
+
+      // 暂停是真实状态变化：恢复 notifyListeners。
+      audio.emit(
+        const BasicAudioState(
+          playing: false,
+          positionMs: 1500,
+          durationMs: 10000,
+          generation: 1,
+        ),
+      );
+      controller.pumpForTest(0.5);
+      expect(controller.state.playing, isFalse);
+      expect(notifies, greaterThan(0));
+    });
+
+    test('开启：setDark 仍触发 notifyListeners（主题切换曾被快照预写吞掉）', () async {
+      final _Server server = _Server();
+      final _FakeAudio audio = _FakeAudio();
+      final BasicController controller = _controller(
+        server,
+        audio,
+        narrow: true,
+      );
+      addTearDown(controller.dispose);
+      int notifies = 0;
+      controller.addListener(() => notifies += 1);
+      await controller.boot();
+      await _settle();
+
+      final bool before = controller.dark;
+      notifies = 0;
+      controller.setDark(!before);
+      expect(
+        notifies,
+        1,
+        reason:
+            'setDark 必须通知全树：先 _state.copyWith 预写新值再 publish，'
+            '会让窄比较「全等」而吞掉通知（亮暗切换失灵的根因）',
+      );
+      expect(controller.dark, !before);
+      expect(controller.state.dark, !before);
+
+      // 相同值写入是幂等空操作，不再通知。
+      controller.setDark(!before);
+      expect(notifies, 1);
+    });
+
+    test('关闭（默认）：进度拍仍逐拍 notifyListeners（HUD 旧行为不变）', () async {
+      final _Server server = _Server();
+      final _FakeAudio audio = _FakeAudio();
+      final BasicController controller = _controller(server, audio);
+      addTearDown(controller.dispose);
+      int notifies = 0;
+      controller.addListener(() => notifies += 1);
+      await controller.boot();
+      await _settle();
+      await controller.openSong(controller.state.songs.first);
+      await _settle();
+
+      audio.emit(
+        const BasicAudioState(
+          playing: true,
+          positionMs: 0,
+          durationMs: 10000,
+          generation: 1,
+        ),
+      );
+      controller.pumpForTest(0.2);
+      notifies = 0;
+      audio.emit(
+        const BasicAudioState(
+          playing: true,
+          positionMs: 1200,
+          durationMs: 10000,
+          generation: 1,
+        ),
+      );
+      controller.pumpForTest(0.3);
+      expect(controller.state.positionMs, 1200);
+      expect(notifies, greaterThan(0), reason: '窄通知关闭时保持逐拍发布的旧行为');
     });
   });
 
@@ -460,51 +695,103 @@ void main() {
       addTearDown(controller.dispose);
       await controller.boot();
       await _settle();
-      await controller.openSong(controller.state.songs.firstWhere((SirenSong item) => item.id == 's1'));
+      await controller.openSong(
+        controller.state.songs.firstWhere((SirenSong item) => item.id == 's1'),
+      );
       await _settle();
 
       expect(controller.state.lyricStatus, 'ready');
       expect(controller.state.lyrics.length, 3);
       expect(controller.state.lyricIndex, 0, reason: 'position 0 命中第一行');
 
-      audio.emit(const BasicAudioState(playing: true, positionMs: 1500, durationMs: 10000, generation: 1));
+      audio.emit(
+        const BasicAudioState(
+          playing: true,
+          positionMs: 1500,
+          durationMs: 10000,
+          generation: 1,
+        ),
+      );
       controller.pumpForTest(0.2);
       expect(controller.state.positionMs, 1500);
       expect(controller.state.lyricIndex, 1);
 
-      audio.emit(const BasicAudioState(playing: true, positionMs: 6000, durationMs: 10000, generation: 1));
+      audio.emit(
+        const BasicAudioState(
+          playing: true,
+          positionMs: 6000,
+          durationMs: 10000,
+          generation: 1,
+        ),
+      );
       controller.pumpForTest(0.3);
       expect(controller.state.lyricIndex, 2);
 
-      audio.emit(const BasicAudioState(playing: true, positionMs: 9000, durationMs: 10000, generation: 1));
+      audio.emit(
+        const BasicAudioState(
+          playing: true,
+          positionMs: 9000,
+          durationMs: 10000,
+          generation: 1,
+        ),
+      );
       controller.pumpForTest(0.4);
       expect(controller.state.lyricIndex, 2, reason: '最后一行保持到结束');
     });
 
-    test('seekToFraction：下发 seek + 立即重算 index，但 position 仍等 native 回报', () async {
-      final _Server server = _Server();
-      final _FakeAudio audio = _FakeAudio();
-      final BasicController controller = _controller(server, audio);
-      addTearDown(controller.dispose);
-      await controller.boot();
-      await _settle();
-      await controller.openSong(controller.state.songs.firstWhere((SirenSong item) => item.id == 's1'));
-      await _settle();
+    test(
+      'seekToFraction：下发 seek + 立即重算 index，但 position 仍等 native 回报',
+      () async {
+        final _Server server = _Server();
+        final _FakeAudio audio = _FakeAudio();
+        final BasicController controller = _controller(server, audio);
+        addTearDown(controller.dispose);
+        await controller.boot();
+        await _settle();
+        await controller.openSong(
+          controller.state.songs.firstWhere(
+            (SirenSong item) => item.id == 's1',
+          ),
+        );
+        await _settle();
 
-      audio.emit(const BasicAudioState(playing: true, positionMs: 0, durationMs: 10000, generation: 1));
-      controller.pumpForTest(0.2);
-      expect(controller.state.lyricIndex, 0);
+        audio.emit(
+          const BasicAudioState(
+            playing: true,
+            positionMs: 0,
+            durationMs: 10000,
+            generation: 1,
+          ),
+        );
+        controller.pumpForTest(0.2);
+        expect(controller.state.lyricIndex, 0);
 
-      await controller.seekToFraction(0.5);
+        await controller.seekToFraction(0.5);
 
-      expect(audio.calls, contains('seek:5000:1'), reason: '比例 × native 时长 = 5000ms');
-      expect(controller.state.lyricIndex, 2, reason: 'seek 后立即按目标位置重算');
-      expect(controller.state.positionMs, 0, reason: '本地绝不先把 position 改成 5000');
+        expect(
+          audio.calls,
+          contains('seek:5000:1'),
+          reason: '比例 × native 时长 = 5000ms',
+        );
+        expect(controller.state.lyricIndex, 2, reason: 'seek 后立即按目标位置重算');
+        expect(
+          controller.state.positionMs,
+          0,
+          reason: '本地绝不先把 position 改成 5000',
+        );
 
-      audio.emit(const BasicAudioState(playing: true, positionMs: 5000, durationMs: 10000, generation: 1));
-      controller.pumpForTest(0.3);
-      expect(controller.state.positionMs, 5000);
-    });
+        audio.emit(
+          const BasicAudioState(
+            playing: true,
+            positionMs: 5000,
+            durationMs: 10000,
+            generation: 1,
+          ),
+        );
+        controller.pumpForTest(0.3);
+        expect(controller.state.positionMs, 5000);
+      },
+    );
 
     test('歌词资源 500 → lyricStatus=empty，但 message 是真实错误而不是"暂无歌词"', () async {
       final _Server server = _Server()..lyricStatus = 500;
@@ -553,42 +840,53 @@ void main() {
   });
 
   group('导航（唯一 authority）', () {
-    test('openLyrics 需要有当前曲；closeLyrics 回到 detail；back 回 library 但保留播放曲', () async {
-      final _Server server = _Server();
-      final _FakeAudio audio = _FakeAudio();
-      final BasicController controller = _controller(server, audio);
-      addTearDown(controller.dispose);
-      await controller.boot();
-      await _settle();
+    test(
+      'openLyrics 需要有当前曲；closeLyrics 回到 detail；back 回 library 但保留播放曲',
+      () async {
+        final _Server server = _Server();
+        final _FakeAudio audio = _FakeAudio();
+        final BasicController controller = _controller(server, audio);
+        addTearDown(controller.dispose);
+        await controller.boot();
+        await _settle();
 
-      // 首屏默认选中第一行（Qt 的 current 一进库就有一条；封面/唱片需要它），
-      // 所以"没有当前曲目"要用真实的空列来构造：← 到「我的歌单」列（没有本地歌单）。
-      await controller.navigateColumn(-1);
-      expect(controller.state.song, isNull, reason: '空列清掉选中身份');
-      await controller.openLyrics();
-      expect(controller.state.phase, BasicPhase.library, reason: '没有当前曲目不允许进歌词页');
+        // 首屏默认选中第一行（Qt 的 current 一进库就有一条；封面/唱片需要它），
+        // 所以"没有当前曲目"要用真实的空列来构造：← 到「我的歌单」列（没有本地歌单）。
+        await controller.navigateColumn(-1);
+        expect(controller.state.song, isNull, reason: '空列清掉选中身份');
+        await controller.openLyrics();
+        expect(
+          controller.state.phase,
+          BasicPhase.library,
+          reason: '没有当前曲目不允许进歌词页',
+        );
 
-      // 回到「全部歌曲」列继续原来的断言（列 3 有 3 首真实曲目）。
-      await controller.navigateColumn(1);
-      await controller.openSong(controller.state.songs.first);
-      await _settle();
-      expect(controller.state.phase, BasicPhase.detail);
+        // 回到「全部歌曲」列继续原来的断言（列 3 有 3 首真实曲目）。
+        await controller.navigateColumn(1);
+        await controller.openSong(controller.state.songs.first);
+        await _settle();
+        expect(controller.state.phase, BasicPhase.detail);
 
-      await controller.openLyrics();
-      expect(controller.state.phase, BasicPhase.lyrics);
+        await controller.openLyrics();
+        expect(controller.state.phase, BasicPhase.lyrics);
 
-      await controller.closeLyrics();
-      expect(controller.state.phase, BasicPhase.detail);
+        await controller.closeLyrics();
+        expect(controller.state.phase, BasicPhase.detail);
 
-      await controller.openLyrics();
-      await controller.back();
-      expect(controller.state.phase, BasicPhase.detail, reason: 'back 在歌词页等同 closeLyrics');
+        await controller.openLyrics();
+        await controller.back();
+        expect(
+          controller.state.phase,
+          BasicPhase.detail,
+          reason: 'back 在歌词页等同 closeLyrics',
+        );
 
-      await controller.back();
-      expect(controller.state.phase, BasicPhase.library);
-      expect(controller.state.album, isNull, reason: '专辑详情被关闭');
-      expect(controller.state.song?.id, 's1', reason: '正在播放的歌不因返回而丢失');
-    });
+        await controller.back();
+        expect(controller.state.phase, BasicPhase.library);
+        expect(controller.state.album, isNull, reason: '专辑详情被关闭');
+        expect(controller.state.song?.id, 's1', reason: '正在播放的歌不因返回而丢失');
+      },
+    );
   });
 
   group('传输控制（MusicPlayer 状态机）', () {
@@ -596,9 +894,18 @@ void main() {
       final BasicController controller = _controller(server, audio);
       await controller.boot();
       await _settle();
-      await controller.openSong(controller.state.songs.firstWhere((SirenSong item) => item.id == 's1'));
+      await controller.openSong(
+        controller.state.songs.firstWhere((SirenSong item) => item.id == 's1'),
+      );
       await _settle();
-      audio.emit(const BasicAudioState(playing: true, positionMs: 0, durationMs: 10000, generation: 1));
+      audio.emit(
+        const BasicAudioState(
+          playing: true,
+          positionMs: 0,
+          durationMs: 10000,
+          generation: 1,
+        ),
+      );
       controller.pumpForTest(0.2);
       return controller;
     }
@@ -613,7 +920,14 @@ void main() {
       await controller.togglePlay();
       expect(audio.calls, contains('pause:1'));
 
-      audio.emit(const BasicAudioState(playing: false, positionMs: 0, durationMs: 10000, generation: 1));
+      audio.emit(
+        const BasicAudioState(
+          playing: false,
+          positionMs: 0,
+          durationMs: 10000,
+          generation: 1,
+        ),
+      );
       controller.pumpForTest(0.3);
       await controller.togglePlay();
       expect(audio.calls, contains('play:1'));
@@ -678,15 +992,30 @@ void main() {
       controller.dispose();
 
       expect(() {
-        audio.emit(const BasicAudioState(playing: true, positionMs: 3000, durationMs: 10000, generation: 1));
+        audio.emit(
+          const BasicAudioState(
+            playing: true,
+            positionMs: 3000,
+            durationMs: 10000,
+            generation: 1,
+          ),
+        );
       }, returnsNormally);
-      expect(audio.calls, isNot(contains('dispose')), reason: 'BasicAudioPort 由组合根 lane D 持有');
+      expect(
+        audio.calls,
+        isNot(contains('dispose')),
+        reason: 'BasicAudioPort 由组合根 lane D 持有',
+      );
     });
 
     test('dark 跟随构造参数（基础版不做主题切换）', () async {
       final _Server server = _Server();
       final _FakeAudio audio = _FakeAudio();
-      final BasicController controller = _controller(server, audio, dark: false);
+      final BasicController controller = _controller(
+        server,
+        audio,
+        dark: false,
+      );
       addTearDown(controller.dispose);
       await controller.boot();
       expect(controller.state.dark, isFalse);
@@ -697,8 +1026,10 @@ void main() {
     test('迟到的曲库响应整份丢弃，且 loading 保持（Qt MusicSiren.cpp:52-56）', () async {
       final _Server server = _Server();
       final _FakeAudio audio = _FakeAudio();
-      final List<Completer<SirenHttpResult>> songGates = <Completer<SirenHttpResult>>[];
-      final List<Completer<SirenHttpResult>> albumGates = <Completer<SirenHttpResult>>[];
+      final List<Completer<SirenHttpResult>> songGates =
+          <Completer<SirenHttpResult>>[];
+      final List<Completer<SirenHttpResult>> albumGates =
+          <Completer<SirenHttpResult>>[];
       server.override = (Uri uri) {
         final Completer<SirenHttpResult> gate = Completer<SirenHttpResult>();
         if (uri.path == '/api/songs') {
@@ -722,23 +1053,65 @@ void main() {
       expect(songGates.length, 2);
       expect(albumGates.length, 2);
 
-      songGates[0].complete(_json(<String, Object?>{'code': 0, 'data': <Object?>[
-        <String, Object?>{'cid': 'old', 'name': 'Old', 'albumCid': 'a1', 'artists': <Object?>['A']},
-      ]}));
-      albumGates[0].complete(_json(<String, Object?>{'code': 0, 'data': <Object?>[
-        <String, Object?>{'cid': 'a1', 'name': 'Old Album', 'artistes': <Object?>['A']},
-      ]}));
+      songGates[0].complete(
+        _json(<String, Object?>{
+          'code': 0,
+          'data': <Object?>[
+            <String, Object?>{
+              'cid': 'old',
+              'name': 'Old',
+              'albumCid': 'a1',
+              'artists': <Object?>['A'],
+            },
+          ],
+        }),
+      );
+      albumGates[0].complete(
+        _json(<String, Object?>{
+          'code': 0,
+          'data': <Object?>[
+            <String, Object?>{
+              'cid': 'a1',
+              'name': 'Old Album',
+              'artistes': <Object?>['A'],
+            },
+          ],
+        }),
+      );
       await _settle();
 
       expect(controller.state.songs, isEmpty, reason: '迟到的一代不许写入状态');
-      expect(controller.state.loading, isTrue, reason: 'Qt 的 valid 失败分支不复位 loading');
+      expect(
+        controller.state.loading,
+        isTrue,
+        reason: 'Qt 的 valid 失败分支不复位 loading',
+      );
 
-      songGates[1].complete(_json(<String, Object?>{'code': 0, 'data': <Object?>[
-        <String, Object?>{'cid': 's1', 'name': 'Song One', 'albumCid': 'a1', 'artists': <Object?>['A']},
-      ]}));
-      albumGates[1].complete(_json(<String, Object?>{'code': 0, 'data': <Object?>[
-        <String, Object?>{'cid': 'a1', 'name': 'Album One', 'artistes': <Object?>['A']},
-      ]}));
+      songGates[1].complete(
+        _json(<String, Object?>{
+          'code': 0,
+          'data': <Object?>[
+            <String, Object?>{
+              'cid': 's1',
+              'name': 'Song One',
+              'albumCid': 'a1',
+              'artists': <Object?>['A'],
+            },
+          ],
+        }),
+      );
+      albumGates[1].complete(
+        _json(<String, Object?>{
+          'code': 0,
+          'data': <Object?>[
+            <String, Object?>{
+              'cid': 'a1',
+              'name': 'Album One',
+              'artistes': <Object?>['A'],
+            },
+          ],
+        }),
+      );
       await _settle();
 
       expect(controller.state.songs.single.id, 's1');
@@ -754,15 +1127,20 @@ void main() {
       await controller.boot();
       await _settle();
 
-      final List<Completer<SirenHttpResult>> gates = <Completer<SirenHttpResult>>[];
+      final List<Completer<SirenHttpResult>> gates =
+          <Completer<SirenHttpResult>>[];
       server.override = (Uri uri) {
         final Completer<SirenHttpResult> gate = Completer<SirenHttpResult>();
         gates.add(gate);
         return gate.future;
       };
 
-      final SirenAlbum a1 = controller.state.albums.firstWhere((SirenAlbum album) => album.id == 'a1');
-      final SirenAlbum a2 = controller.state.albums.firstWhere((SirenAlbum album) => album.id == 'a2');
+      final SirenAlbum a1 = controller.state.albums.firstWhere(
+        (SirenAlbum album) => album.id == 'a1',
+      );
+      final SirenAlbum a2 = controller.state.albums.firstWhere(
+        (SirenAlbum album) => album.id == 'a2',
+      );
 
       unawaited(controller.openAlbum(a1));
       await _settle();
@@ -770,23 +1148,37 @@ void main() {
       await _settle();
       expect(gates.length, 2);
 
-      gates[0].complete(_json(<String, Object?>{'code': 0, 'data': <String, Object?>{
-        'name': 'Album One (late)',
-        'artistes': <Object?>['A'],
-        'songs': <Object?>[],
-      }}));
+      gates[0].complete(
+        _json(<String, Object?>{
+          'code': 0,
+          'data': <String, Object?>{
+            'name': 'Album One (late)',
+            'artistes': <Object?>['A'],
+            'songs': <Object?>[],
+          },
+        }),
+      );
       await _settle();
 
       expect(controller.state.album?.id, 'a2', reason: '迟到的 a1 详情不许抢回页面');
       expect(controller.state.loading, isTrue);
 
-      gates[1].complete(_json(<String, Object?>{'code': 0, 'data': <String, Object?>{
-        'name': 'Album Two',
-        'artistes': <Object?>['B'],
-        'songs': <Object?>[
-          <String, Object?>{'cid': 's3', 'name': 'Song Three', 'artistes': <Object?>['B']},
-        ],
-      }}));
+      gates[1].complete(
+        _json(<String, Object?>{
+          'code': 0,
+          'data': <String, Object?>{
+            'name': 'Album Two',
+            'artistes': <Object?>['B'],
+            'songs': <Object?>[
+              <String, Object?>{
+                'cid': 's3',
+                'name': 'Song Three',
+                'artistes': <Object?>['B'],
+              },
+            ],
+          },
+        }),
+      );
       await _settle();
 
       expect(controller.state.album?.id, 'a2');
@@ -846,7 +1238,11 @@ void main() {
         reason: 'Qt directorySource()：目录内播放队列就是目录曲目（MusicLibrary.cpp:975-984）',
       );
       expect(controller.state.queueIndex, 1);
-      expect(controller.state.directory?.index, 1, reason: 'selectDirectory 先写 index 再 choose');
+      expect(
+        controller.state.directory?.index,
+        1,
+        reason: 'selectDirectory 先写 index 再 choose',
+      );
       expect(audio.calls, contains('prepare:https://file.test/s2.flac:1'));
       expect(audio.calls, contains('play:1'));
       expect(controller.state.playerStatus, '正在播放：Song Two');
@@ -872,7 +1268,11 @@ void main() {
       // 的 `current = details.value(key, folder->parentItem)`：返回资料库根时 current 被
       // 恢复成**打开目录那一刻**的选中身份。首屏已默认选中第一行，所以 parentItem 不是空
       // 对象，恢复回来就是 s1（不是"清空"）。它与播放队列无关：队列/播放不因返回而变。
-      expect(controller.state.song?.id, 's1', reason: 'parentItem = 打开时的 current');
+      expect(
+        controller.state.song?.id,
+        's1',
+        reason: 'parentItem = 打开时的 current',
+      );
       expect(controller.state.selection?.id, 's1');
     });
 
@@ -927,7 +1327,9 @@ void main() {
       expect(controller.state.directory?.id, 'a1');
       expect(controller.state.directory?.title, 'Album One');
       expect(
-        controller.state.directory?.songs.map((SirenSong song) => song.id).toList(),
+        controller.state.directory?.songs
+            .map((SirenSong song) => song.id)
+            .toList(),
         <String>['s1', 's2'],
         reason: '目录曲目来自 /api/album/a1/detail',
       );
@@ -946,8 +1348,9 @@ void main() {
       await _settle();
       audio.clearCalls();
 
-      final SirenAlbum single =
-          controller.state.albums.firstWhere((SirenAlbum album) => album.id == 'a2');
+      final SirenAlbum single = controller.state.albums.firstWhere(
+        (SirenAlbum album) => album.id == 'a2',
+      );
       await controller.enterAlbumColumn(single);
       await _settle();
 
@@ -972,12 +1375,17 @@ void main() {
       audio.clearCalls();
 
       await controller.enterAlbumColumn(
-        controller.state.albums.firstWhere((SirenAlbum album) => album.id == 'a2'),
+        controller.state.albums.firstWhere(
+          (SirenAlbum album) => album.id == 'a2',
+        ),
         play: true,
       );
       await _settle();
 
-      expect(controller.state.queue.map((SirenSong song) => song.id).toList(), <String>['s3']);
+      expect(
+        controller.state.queue.map((SirenSong song) => song.id).toList(),
+        <String>['s3'],
+      );
       expect(audio.calls, contains('prepare:https://file.test/s3.flac:1'));
       expect(audio.calls, contains('play:1'));
     });
@@ -1024,7 +1432,11 @@ void main() {
       await controller.openArtistAlbum(0);
       await _settle();
       expect(controller.state.directory?.kind, 'album', reason: '专辑替换了歌手目录');
-      expect(controller.state.directory?.parent?.kind, 'artist', reason: '父目录是歌手页');
+      expect(
+        controller.state.directory?.parent?.kind,
+        'artist',
+        reason: '父目录是歌手页',
+      );
 
       await controller.back();
       // 恢复出来的父目录还是歌手：phase 必须跟着回到 detail，否则歌手页的

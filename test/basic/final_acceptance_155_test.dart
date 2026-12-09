@@ -292,6 +292,7 @@ class _GatedThrowingCache extends BasicArtCache {
   Future<String?> localPath(
     String url, {
     BasicArtRequestPriority priority = BasicArtRequestPriority.visible,
+    bool original = false,
   }) async {
     final Completer<void>? gate = gates[url];
     if (gate != null) {

@@ -148,23 +148,26 @@ void main() {
       expect(service, contains('mediaKitBridge?.setPlaying('));
     });
 
-    test('service activation and Flutter capability channel are wired', () {
-      final String host = readSource(
-        'android/app/src/main/kotlin/rhine/music/database/porting/MediaSessionHost.kt',
-      );
-      final String activity = readSource(
-        'android/app/src/main/kotlin/rhine/music/database/MainActivity.kt',
-      );
-      final String channel = readSource(
-        'android/app/src/main/kotlin/rhine/music/database/porting/MediaKitChannel.kt',
-      );
+    test(
+      'service activation and the shared host capability channel are wired',
+      () {
+        final String host = readSource(
+          'android/app/src/main/kotlin/rhine/music/database/porting/MediaSessionHost.kt',
+        );
+        final String modeHost = readSource(
+          'android/app/src/main/kotlin/rhine/music/database/ModeFlutterActivity.kt',
+        );
+        final String channel = readSource(
+          'android/app/src/main/kotlin/rhine/music/database/porting/MediaKitChannel.kt',
+        );
 
-      expect(host, contains('MediaKitPlatformBridge.tryStartService'));
-      expect(activity, contains('MediaKitChannel.install('));
-      expect(activity, contains('MediaKitChannel.uninstall(this)'));
-      expect(channel, contains('rhine.music.database/media_kit'));
-      expect(channel, contains('METHOD_CAPABILITIES = "capabilities"'));
-    });
+        expect(host, contains('MediaKitPlatformBridge.tryStartService'));
+        expect(modeHost, contains('MediaKitChannel.install('));
+        expect(modeHost, contains('MediaKitChannel.uninstall(this)'));
+        expect(channel, contains('rhine.music.database/media_kit'));
+        expect(channel, contains('METHOD_CAPABILITIES = "capabilities"'));
+      },
+    );
 
     test('Gradle, Manifest, CI and license packaging carry the component', () {
       final String settings = readSource('android/settings.gradle.kts');
