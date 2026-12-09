@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "Gamepad.h"
 #include "Glyphs.h"
 #include "Host.h"
@@ -412,7 +412,6 @@ class Engine : public QObject {
     bool m_hasFrozenScene = false;
     bool m_hiddenSceneDirty = false;
     bool m_sceneViewportDirty = false;
-    bool m_wantDesktopArchive = true;
     bool m_sceneDark = false;
     /// 按真实墙钟刷新详情淡入宽限期；tick() 开头与 step() 更新 m_frame 后都要调用。
     void updateDetailGrace(qint64 nowMs);

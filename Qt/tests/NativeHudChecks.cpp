@@ -1,4 +1,4 @@
-﻿#include "PluginTestPackage.h"
+#include "PluginTestPackage.h"
 #include <QEventLoop>
 #include "NativeHud.h"
 #include "DesktopLyricsLayout.h"
@@ -5045,7 +5045,7 @@ bool checkResponsiveHud(const QString &root, Glyphs &glyphs, const QJsonObject &
     }
     hud.action("viewer");
     hud.draw({{"mode", "detail"}, {"detail", 1}}, width, 100);
-    if (hasAction(hud.hits, "music:enqueue")) {
+    if (hasAction(hud.hits, "music:enqueue") || hasAction(hud.hits, "viewer")) {
         qCritical() << "Opening the cover viewer left the compact options sheet open";
         return false;
     }
@@ -7550,7 +7550,7 @@ static bool checkPortraitCoverViewer(const QString &root, Glyphs &glyphs, const 
     }
     hud.action("viewer");
     hud.draw(frame, 393, 10.4);
-    if (hasAction(hud.hits, "music:enqueue")) {
+    if (hasAction(hud.hits, "music:enqueue") || hasAction(hud.hits, "viewer")) {
         qCritical() << "Opening the portrait cover viewer left the options sheet open";
         return false;
     }
