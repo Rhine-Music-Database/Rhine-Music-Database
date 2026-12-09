@@ -25,7 +25,7 @@ Flutter BasicMediaSessionAdapter
     → media-kit MediaKit / MediaNotificationPost / WakeLockManager
 ```
 
-Android 不使用 Qt 桌面播放服务、`QLocalSocket`、`QMediaPlayer`、`QAudioSink` 或随包 FFmpeg。Qt native 场景只负责 PlatformView 内的渲染；完全模式的音频权威是 Kotlin 进程内的 `android.media.MediaPlayer`（行动模式的权威是 Flick Rust 引擎）。媒体服务的启动、通知生命周期和播放期唤醒锁由未修改的 media-kit 子模块承担。
+Android 不使用 Qt 桌面播放服务、`QLocalSocket`、`QMediaPlayer`、`QAudioSink` 或随包 FFmpeg。完全模式由独立 Qt Activity 独占窗口与场景，不存在 Flutter PlatformView 内混挂的 Qt 宿主；音频权威是 Kotlin 进程内的 `android.media.MediaPlayer`（行动模式的权威是 Flick Rust 引擎）。媒体服务的启动、通知生命周期和播放期唤醒锁由未修改的 media-kit 子模块承担。
 
 ## 1. 责任边界
 

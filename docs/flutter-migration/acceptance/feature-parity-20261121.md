@@ -387,3 +387,30 @@ NDK sysroot，以及 §2.5 行动模式走 Flick Rust/Oboe 而非 Qt/MediaPlayer
 
 分支状态：`repo/docs` = `feat/audiolink` + 文档提交，合并时无冲突（没有发生三方合并，
 `git merge feat/audiolink` 报 already up to date，`git diff feat/audiolink HEAD` 只有文档改动）。
+
+## 20. 对齐 `mainline`（2026-12-10）
+
+本节只记录 `45cd22a14..mainline` 的事实与文档对齐，不代表新增测试或真机验收。
+
+- 范围：`45cd22a14..df649f3f8`（`mainline`），527 个提交，499 个文件，`+98734/−31122`。
+  主体是纯 Qt FullMode（`Qt/src` 169 文件）与 LiteMode（`lib/lite` 66 文件）；`lib/domain` 删除
+  `music_library`/`search_controller`/`siren_catalog`/`account_manager`/`credential_store` 等
+  Flutter 资料库领域层，业务权威移到 Qt `MusicLibrary`/`MusicApi`。
+- 入口：`lib/main.dart` 只剩 `runRhineApp(EntryApp())`；`lib/android_entrypoints.dart` 同时导出
+  `main` 与 `liteMain`，FullMode 由 `.MainActivity : QtActivityBase` 独立承担，不再有 PlatformView 混合宿主。
+- 模式与宿主：`EntryActivity`（Flutter）→ Lite `.lite.MainActivity`（Flutter）或 Full `.MainActivity`（Qt）。
+  两个 Flutter Activity 的 `enableOnBackInvokedCallback=false`，Full 为 `fullUser` + `singleTop`，
+  无会话启动回退入口（`ModeLaunchSession`）；入口旋转不重建 Flutter 引擎。
+- 音频：Full 走 Kotlin `BasicAudioChannel`/`android.media.MediaPlayer`；Lite 走 Flick Rust/Oboe
+  （`lib/lite/audio/flick/*`），UAC2 直传在 `FlickUac2Backend.kt`。系统媒体会话两种模式共用第 4 节链路。
+- 插件：`PluginBridge`/`PluginBridgeChannel` 支持运行时重载（`pluginsReloaded`），宿主销毁时摘掉通道；
+  APK 由 `syncMusicBridgeAssets` 把 `output/android-resources/MusicBridge` 镜像为 assets，Lite 无 Qt 也能起桥。
+  Lite 登录与平台设置直接走插件桥（`2c4460253`）。
+- 设置：界面配色只有亮/暗两档，「跟随系统」已移除，旧偏好 `system` 归到亮色
+  （`lib/hud/modals/settings_modal.dart` 的 `SettingsStorageType.theme` 分支）。音量改为跟随系统媒体音量。
+
+文档同步：`README.md` 功能列表去掉「跟随系统」、补行动模式能力；`docs/文件系统.md`、
+`docs/插件系统.md`、`docs/audio/service-chain.md` 改为「Flutter 入口 + 独立 Qt Activity」口径。
+
+未验证：本轮只核对源码与提交历史，未构建 APK，也未重跑 Flutter/Qt 测试；上文第 17–19 节的
+测试数字仍是当时的局部结果。
