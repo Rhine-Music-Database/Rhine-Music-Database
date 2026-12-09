@@ -186,8 +186,8 @@ class _EntryAppState extends State<EntryApp> {
         Text('选择使用模式', style: Theme.of(context).textTheme.headlineSmall),
         const SizedBox(height: 12),
         const Text(
-          '驻派模式使用原生 Qt 界面、3D 资料库与完整播放链路。\n'
-          '行动模式使用 Flutter 界面与独立播放能力，不提供 3D 资料库。',
+          '驻派模式与其他平台相似，处理器建议：骁龙 8 Elite 及以上\n'
+          '行动模式针对音频链路增强，不提供 3D 界面',
         ),
         const SizedBox(height: 24),
         FilledButton(
