@@ -54,6 +54,27 @@ void main() {
       expect(manifestCode, isNot(contains('.ModeGateActivity')));
     });
 
+    test('EntryActivity keeps the Flutter engine across configuration changes', () {
+      final String entryActivity =
+          RegExp(r'<activity\s+android:name="\.EntryActivity"[^>]*>')
+              .firstMatch(manifestCode)!
+              .group(0)!;
+      for (final String change in <String>[
+        'orientation',
+        'screenSize',
+        'smallestScreenSize',
+        'uiMode',
+        'density',
+      ]) {
+        expect(
+          entryActivity,
+          contains(change),
+          reason:
+              '旋转/分屏重建会在同一进程里重启 Flutter 入口与诊断 SDK',
+        );
+      }
+    });
+
     test('Full MainActivity points QtLoader at the staged application library', () {
       expect(manifestCode, contains('android:name=".MainActivity"'));
       expect(manifestCode, contains('android:name="android.app.lib_name"'));

@@ -49,6 +49,7 @@
         <provider android:name="io.sentry.ndk.SentryNdkPreloadProvider" tools:node="remove" />
         <activity
             android:name=".EntryActivity"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|navigation|mcc|mnc|density|uiMode"
             android:enableOnBackInvokedCallback="false"
             android:exported="true"
             android:launchMode="singleTop"
