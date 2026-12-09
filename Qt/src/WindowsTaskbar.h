@@ -54,6 +54,8 @@ class WindowsTaskbar : public QObject, public QAbstractNativeEventFilter {
     static std::optional<ThumbnailButton> buttonFromId(UINT id);
     static UINT buttonId(ThumbnailButton button);
     QImage previewImage(QSize bounds) const;
+    QSize previewBounds(const MSG &event) const;
+    QString toggleTooltip() const;
     bool handleWindowEvent(const MSG &event, qintptr *result);
     Engine *m_engine;
     QPointer<QWindow> m_window;

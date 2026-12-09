@@ -486,9 +486,31 @@ int WindowsTaskbar::ThumbnailState::packed() const {
            (int(playing) << 4) | (int(liked) << 5);
 }
 
+QSize WindowsTaskbar::previewBounds(const MSG &event) const {
+    if (event.message == WM_DWMSENDICONICLIVEPREVIEWBITMAP) {
+        // Peek 的实时预览不带尺寸，lParam 在这条消息下没有意义；按窗口客户区估一个方形边，
+        // 否则 lParam=0 会算出 0×0，消息被标记已处理却没有提交位图。
+        if (!m_window) {
+            return {};
+        }
+        const auto dpr = m_window->devicePixelRatio();
+        return QSize(qRound(m_window->width() * dpr), qRound(m_window->height() * dpr));
+    }
+    return QSize(HIWORD(event.lParam), LOWORD(event.lParam));
+}
+
+QString WindowsTaskbar::toggleTooltip() const {
+    const auto &player = m_engine->app->music.player;
+    if (!player.loading) {
+        return thumbnailState().playing ? QStringLiteral("暂停") : QStringLiteral("播放");
+    }
+    // 加载中点过暂停后，这颗按钮用来取消暂停意图，文案必须跟着状态走。
+    return player.waitsForPause() ? QStringLiteral("继续加载") : QStringLiteral("暂停加载");
+}
+
 bool WindowsTaskbar::handleWindowEvent(const MSG &event, qintptr *result) {
     if (event.message == WM_DWMSENDICONICTHUMBNAIL || event.message == WM_DWMSENDICONICLIVEPREVIEWBITMAP) {
-        const auto picture = previewImage(QSize(HIWORD(event.lParam), LOWORD(event.lParam)));
+        const auto picture = previewImage(previewBounds(event));
         if (!picture.isNull()) {
             if (const auto bitmap = createBitmap(picture)) {
                 if (event.message == WM_DWMSENDICONICTHUMBNAIL) {
@@ -628,16 +650,16 @@ void WindowsTaskbar::updateButtons() {
     }
     const auto &player = m_engine->app->music.player;
     const std::array<int, 4> icons{Previous, model.playing ? Pause : Play, Next, model.liked ? Liked : Like};
-    const auto toggleTip = player.loading ? L"暂停加载" : model.playing ? L"暂停" : L"播放";
-    const std::array<const wchar_t *, 4> tips{L"上一首", toggleTip, L"下一首",
-                                              model.liked ? L"取消喜欢" : L"喜欢"};
+    const std::array<QString, 4> tips{QStringLiteral("上一首"), toggleTooltip(), QStringLiteral("下一首"),
+                                      model.liked ? QStringLiteral("取消喜欢") : QStringLiteral("喜欢")};
     std::array<THUMBBUTTON, 4> buttons{};
     for (int i = 0; i < int(buttons.size()); ++i) {
         auto &button = buttons[i];
         button.dwMask = THB_ICON | THB_TOOLTIP | THB_FLAGS;
         button.iId = FirstButtonId + UINT(i);
         button.hIcon = m_icons[icons[i]];
-        lstrcpynW(button.szTip, tips[i], int(std::size(button.szTip)));
+        lstrcpynW(button.szTip, reinterpret_cast<const wchar_t *>(tips[i].utf16()),
+                  int(std::size(button.szTip)));
         button.dwFlags = model.enabled[i] ? THBF_ENABLED : THBF_DISABLED;
     }
     auto result = m_buttonsAdded

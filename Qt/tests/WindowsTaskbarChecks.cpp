@@ -216,8 +216,12 @@ bool runWindowsTaskbarChecks(Engine &engine) {
         emit player.changed();
         model = taskbar.thumbnailState();
         check(model.enabled[1], "loading a new track keeps the pause control enabled");
+        check(taskbar.toggleTooltip() == QStringLiteral("暂停加载"),
+              "the toggle tooltip announces the pending load");
         player.toggle();
         check(player.waitsForPause(), "pausing while loading is remembered for the pending track");
+        check(taskbar.toggleTooltip() == QStringLiteral("继续加载"),
+              "the toggle tooltip follows the paused-while-loading state");
         player.loading = false;
         player.state["requested"] = false;
         emit player.changed();
@@ -245,6 +249,15 @@ bool runWindowsTaskbarChecks(Engine &engine) {
     preview.message = WM_DWMSENDICONICLIVEPREVIEWBITMAP;
     check(taskbar.nativeEventFilter({}, &preview, &result) && result == 0,
           "the taskbar window supplies its live preview");
+    {
+        // Peek 的实时预览不带尺寸：lParam 为空时也必须自己算出边界并交出位图。
+        MSG peek{};
+        peek.hwnd = hwnd;
+        peek.message = WM_DWMSENDICONICLIVEPREVIEWBITMAP;
+        const auto bounds = taskbar.previewBounds(peek);
+        check(!bounds.isEmpty() && !taskbar.previewImage(bounds).isNull(),
+              "peek live preview derives its own size when lParam is empty");
+    }
     taskbar.m_previewCover = QImage(24, 16, QImage::Format_RGB32);
     taskbar.m_previewCover.fill(Qt::red);
     const auto cover = taskbar.previewImage({180, 120});
