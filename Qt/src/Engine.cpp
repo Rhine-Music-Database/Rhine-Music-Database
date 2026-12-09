@@ -2596,7 +2596,8 @@ void Engine::step(double time) {
         m_sceneSleeping = true;
     }
     const bool compactSong = compact && hudState.value("songPanelTop").isDouble();
-    const bool dedicatedScene = m_frame.value("viewer").toBool() || m_frame.value("mode") == "boot";
+    const bool dedicatedScene =
+        scene.viewerOpen() || m_frame.value("viewer").toBool() || m_frame.value("mode") == "boot";
     const bool compactHome = compact && m_frame.value("mode") == "archive" && !compactSceneObscured();
     const auto cover = object["cover"].toString();
     const auto coverRevision = host.image(cover).cacheKey();
