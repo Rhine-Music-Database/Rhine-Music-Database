@@ -360,6 +360,12 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             end = y + m_scroll + 20;
         }
         c.endContent();
+        // 照横屏那条「查看封面 ↗」文字链放在 CD 左下角；内容区裁剪会挡掉面板上方的命中，
+        // 所以画在 endContent 之后。
+        if (songPage && !lyricVisual) {
+            c.text("查看封面 ↗", 46., 368., 14., 160., "demibold", c.muted);
+            c.hit({38., 352., 170., 40.}, "viewer", "查看封面");
+        }
         m_maximum = std::max(0., end - c.interactionBottom());
         m_scroll = std::clamp(m_scroll, 0., m_maximum);
         if (!songPage) {

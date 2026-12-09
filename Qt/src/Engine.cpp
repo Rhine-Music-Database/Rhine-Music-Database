@@ -1140,7 +1140,11 @@ void Engine::resize(double width, double height) {
     // 快速点击（返回打断动画未结束就点页签）会出现「点了页签但页面没换」（issue #134）。
     // 竖屏改用移动端同一套处理，和平台上其它桌面档案功能的门控保持一致。
     if (app && !PlatformFeatures::isIPad()) {
-        app->music.setDesktopArchiveEnabled(m_width >= m_height);
+        m_wantDesktopArchive = m_width >= m_height;
+        // 查看器占着封面时不立刻关档案：关闭会丢弃聚焦唱片，查看器退化成占位盘。
+        if (!scene.viewerOpen()) {
+            app->music.setDesktopArchiveEnabled(m_wantDesktopArchive);
+        }
     }
 #ifdef Q_OS_DARWIN
     // 横竖屏切换时先移除上一布局的玻璃面板，避免首帧停留在旧坐标。
@@ -2631,6 +2635,11 @@ void Engine::step(double time) {
     const bool layerNeedsDraw = m_hiddenSceneDirty ||
                                 (sceneLayer() != layer && !(layer == SceneLayer::Frozen && keepFrozen));
     setSceneLayer(layer);
+    // 查看器关闭后兑现竖屏档案门控，避免在 viewer 期间丢失聚焦唱片。
+    if (app && !PlatformFeatures::isIPad() && !scene.viewerOpen() &&
+        app->music.desktopArchiveEnabled() != m_wantDesktopArchive) {
+        app->music.setDesktopArchiveEnabled(m_wantDesktopArchive);
+    }
     updateArchiveSpineCovers(sceneLayerVisible() ? m_frame.value("archiveSpines").toArray() : QJsonArray());
     m_hasFrozenScene = layer == SceneLayer::Frozen || (layer == SceneLayer::Hidden && keepFrozen);
     if (sceneLayerVisible()) {
