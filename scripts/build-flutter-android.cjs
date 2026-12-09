@@ -464,7 +464,11 @@ if (flutterOnly) {
     }
 }
 
-// 5) Flutter 出包。release 的 R8/资源压缩规则由 android/app/proguard-rules.pro 与
+// 5) Flick 补丁：cargokit 在 Gradle 里编译 rust_builder 前先把 patches/flick/
+//    应用到子模块工作树（幂等；CI 与本地同一份补丁）。子模块源码保持上游原样。
+run('node', ['scripts/apply-flick-patches.cjs'], { env: environment });
+
+// 6) Flutter 出包。release 的 R8/资源压缩规则由 android/app/proguard-rules.pro 与
 //    android/app/src/main/res/raw/keep.xml 保活 Qt 的反射入口，CI 与本地完全一致。
 //    --split-per-abi + 单个 --target-platform：AGP 只切出 arm64-v8a 一片，不再出
 //    universal APK（isUniversalApk=false）。README/CI 拿到的永远是 ABI 明确的包。

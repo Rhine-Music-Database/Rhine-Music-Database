@@ -62,6 +62,12 @@ abstract interface class LiteFlickAudioBackend {
   rust_audio.AudioEventType? pollEvent();
 
   int? getSampleRate();
+
+  int? getChannels();
+
+  int? getBitDepth();
+
+  int? getBitrate();
 }
 
 class FlickNativeAudioBackend implements LiteFlickAudioBackend {
@@ -181,5 +187,24 @@ class FlickNativeAudioBackend implements LiteFlickAudioBackend {
   int? getSampleRate() {
     if (!LiteFlickRuntime.instance.initialized) return null;
     return rust_audio.audioGetSampleRate();
+  }
+
+  @override
+  int? getChannels() {
+    if (!LiteFlickRuntime.instance.initialized) return null;
+    final BigInt? channels = rust_audio.audioGetChannels();
+    return channels?.toInt();
+  }
+
+  @override
+  int? getBitDepth() {
+    if (!LiteFlickRuntime.instance.initialized) return null;
+    return rust_audio.audioGetBitDepth();
+  }
+
+  @override
+  int? getBitrate() {
+    if (!LiteFlickRuntime.instance.initialized) return null;
+    return rust_audio.audioGetBitrate();
   }
 }

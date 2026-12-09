@@ -524,6 +524,7 @@ class _LiteAppState extends State<LiteApp> {
         child: LiteSongPage(
           controller: _controller,
           song: song,
+          audioLink: _audioLink,
           onOpenQueue: _openQueue,
           onOpenComments: _openComments,
           onOpenAudioSettings: _openAudioSettings,
@@ -557,6 +558,7 @@ class _LiteAppState extends State<LiteApp> {
       controller: _controller,
       song: initial,
       followPlaying: true,
+      audioLink: _audioLink,
       flightKeys: keys,
       onOpenQueue: _openQueue,
       onOpenComments: _openComments,
