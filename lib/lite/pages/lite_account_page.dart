@@ -489,7 +489,7 @@ class _LoginCode extends StatelessWidget {
   }
 
   Widget _textCode() {
-    if (text.isEmpty) return const Center(child: Text('登录二维码暂不可用'));
+    if (text.isEmpty) return const Center(child: Text('暂不可用或正在加载'));
     try {
       final QrImage code = QrImage(
         QrCode(
