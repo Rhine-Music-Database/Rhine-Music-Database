@@ -79,7 +79,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     const bool comments = source["commentsMode"].toBool() && modal.isEmpty();
     const bool home = modal.isEmpty() && source["mode"] == "archive" && !source["viewer"].toBool() &&
                       !lyric && !comments;
-    const bool appleGlass = source["appleGlass"].toBool() || source["liquidGlass"].toBool();
+    const bool appleGlass = source["appleGlass"].toBool();
     const bool nativeTabs = appleGlass && source["nativeBottomBarInset"].isDouble();
     prepare(scope, home, appleGlass, source["nativeBottomBarInset"].toDouble());
     const bool newScope = m_scopeChanged;
@@ -558,10 +558,8 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
     }
 
     const double top = c.contentBottom;
-    if (!c.appleGlass()) {
-        c.fill({0, top, 393, m_height - top}, c.paper);
-        c.fill({0, top, 393, .6}, c.line);
-    }
+    c.fill({0, top, 393, m_height - top}, c.paper);
+    c.fill({0, top, 393, .6}, c.line);
     const double fraction =
         m_player.durationMs > 0 ? std::clamp(m_player.positionMs / m_player.durationMs, 0., 1.) : 0;
     if (immersive) {

@@ -2407,11 +2407,6 @@ void Engine::step(double time) {
             glassBackend = NativeHud::GlassBackend::Apple;
         }
 #endif
-#ifdef Q_OS_ANDROID
-        if (m_width <= m_height) {
-            glassBackend = NativeHud::GlassBackend::Liquid;
-        }
-#endif
     }
 #ifdef Q_OS_DARWIN
     if (app->hud.glassBackend == NativeHud::GlassBackend::Apple &&

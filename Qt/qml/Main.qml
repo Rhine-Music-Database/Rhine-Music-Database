@@ -53,21 +53,8 @@ Window {
     // 而 Overlay.qml 在两条路径下都会被实例化，所以只保留那一份定义，
     // 默认路径不会出现重复注册。
     // 3D 层：RhiScene。
-    ShaderEffectSource {
-        id: sceneSource
+    Scene3D {
         anchors.fill: parent
-        sourceItem: scene3d
-        recursive: false
-        smooth: true
-        live: true
-        format: ShaderEffectSource.RGBA8
-        textureSize: Qt.size(width, height)
-        hideSource: false
-        visible: true
-        Scene3D {
-            id: scene3d
-            anchors.fill: parent
-        }
     }
     // UI 层：原 Main.qml:78-336 的 HUD、输入层、面板、搜索框、窗口边框与性能面板。
     Overlay {
@@ -77,6 +64,5 @@ Window {
         stageWidth: root.stageWidth
         hostWindow: root
         frameless: root.windowsFrameless
-        sceneSource: sceneSource
     }
 }

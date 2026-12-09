@@ -30,7 +30,6 @@ Item {
     readonly property bool macos: Qt.platform.os === "osx"
     readonly property bool controlledMetalHost: macos && controlledHost
     property Window hostWindow: null
-    property Item sceneSource: null
     readonly property var chromeHostWindow: windows && controlledHost ? rhineHostWindow : hostWindow
     readonly property var macHostWindow: controlledMetalHost ? rhineHostWindow : hostWindow
     property bool frameless: controlledHost && Qt.platform.os === "windows"
@@ -180,19 +179,6 @@ Item {
         controlsTop: (rhine.state.lyricsControlsTop || 0) / 1080
         opacity: rhine.state.playerModeProgress || 0
         visible: overlay.compactLayout && rhine.state.modal === "" && (rhine.state.playerModeProgress || 0) > 0.001
-    }
-    // Android FullMode 液态玻璃：折射 Scene3D 内容。玻璃面形状来自
-    // rhine.state.glassShapes；玻璃前景（文字/图标）由 Hud 自己画在玻璃之上，
-    // 本层只负责玻璃底。HUD 页面在玻璃面上的不透明底色已由 C++ 侧去掉。
-    AndroidGlass {
-        id: androidGlass
-        anchors.fill: parent
-        engine: rhine
-        background: overlay.sceneSource
-        shapes: rhine.state.glassShapes || []
-        dark: rhine.state.dark === true
-        visible: overlay.compactLayout && rhine.state.dark === true &&
-                 rhine.state.glassCase === true && (rhine.state.glassShapes || []).length > 0
     }
     Hud {
         anchors.fill: parent

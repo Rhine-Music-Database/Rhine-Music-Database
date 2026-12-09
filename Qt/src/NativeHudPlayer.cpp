@@ -75,8 +75,7 @@ void NativeHud::playerBar(double x, double y, double width) {
         bounds.adjust(inset, 0, -inset, 0);
     }
     m_glassSeekMotion.sample(lastTime);
-    const bool appleGlass = m_glassPlayerActive && (m_glassBackend == GlassBackend::Apple ||
-                                                   m_glassBackend == GlassBackend::Liquid);
+    const bool appleGlass = m_glassPlayerActive && m_glassBackend == GlassBackend::Apple;
     const bool frosted = m_glassPlayerActive && m_glassBackend == GlassBackend::Frosted;
     const auto drawing = m_glassPlayerActive
                              ? GlassPlayerBar::render(state, bounds, dark, *m_glyphs,

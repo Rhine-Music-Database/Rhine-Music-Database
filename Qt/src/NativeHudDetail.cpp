@@ -118,8 +118,7 @@ void NativeHud::detail(double width, double opacity) {
     const auto buttonWidth = (usable - gap * 2) / 3;
     const auto bounds = detailBounds(width);
     const bool useGlass = !lyricsMode && modal.isEmpty() && !bounds.isEmpty();
-    const bool appleGlass = useGlass && (m_glassBackend == GlassBackend::Apple ||
-                                         m_glassBackend == GlassBackend::Liquid);
+    const bool appleGlass = useGlass && m_glassBackend == GlassBackend::Apple;
     const bool frosted = useGlass && m_glassBackend == GlassBackend::Frosted;
     QJsonArray underlay;
     const auto finishCard = [&] {
@@ -836,8 +835,7 @@ void NativeHud::container(double width, double opacity) {
         button(card.returnToPlayback.label, layout.x, 211, 252, 54, card.returnToPlayback.action, 16);
     }
     const bool useGlass = !card.bounds.isEmpty() && modal.isEmpty();
-    const bool appleGlass = useGlass && (m_glassBackend == GlassBackend::Apple ||
-                                         m_glassBackend == GlassBackend::Liquid);
+    const bool appleGlass = useGlass && m_glassBackend == GlassBackend::Apple;
     const bool frosted = useGlass && m_glassBackend == GlassBackend::Frosted;
     card.drawBackground = !appleGlass && !frosted;
     QJsonArray underlay;

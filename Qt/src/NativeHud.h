@@ -39,7 +39,7 @@ class UiSoundFeedback;
 class NativeHud : public QObject {
     Q_OBJECT
   public:
-    enum class GlassBackend { None, Apple, Frosted, Liquid };
+    enum class GlassBackend { None, Apple, Frosted };
 
     struct Row {
         int index = -1;
