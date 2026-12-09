@@ -36,6 +36,7 @@ void main() {
       ));
   final String proguard = _source('android/app/proguard-rules.pro');
   final String androidBuild = _source('android/build.gradle.kts');
+  final String androidAppBuild = _source('android/app/build.gradle.kts');
   final String lite =
       _stripKotlinComments(_source(
         'android/app/src/main/kotlin/rhine/music/database/lite/MainActivity.kt',
@@ -323,6 +324,32 @@ void main() {
       expect(androidWindow, contains('std::function<void()> resumeWindow'));
     });
 
+    test('Flutter mode hosts release every static channel they install', () {
+      final String modeHost =
+          _stripKotlinComments(_source(
+            'android/app/src/main/kotlin/rhine/music/database/ModeFlutterActivity.kt',
+          ));
+      final String pluginChannel =
+          _stripKotlinComments(_source(
+            'android/app/src/main/kotlin/rhine/music/database/porting/PluginBridgeChannel.kt',
+          ));
+      final int destroy = modeHost.indexOf('override fun onDestroy()');
+      expect(destroy, greaterThanOrEqualTo(0));
+      final String teardown = modeHost.substring(destroy);
+      for (final String uninstall in <String>[
+        'BasicAudioChannel.uninstall(owner)',
+        'BasicSettingsChannel.uninstall(owner)',
+        'PluginBridgeChannel.uninstall(owner)',
+        'GalleryChannel.uninstall(owner)',
+        'LiteAudioChannel.uninstall(owner)',
+      ]) {
+        expect(teardown, contains(uninstall), reason: uninstall);
+      }
+      // 只拆自己的 messenger：旧宿主收尾不能拆掉新宿主刚装上的 handler。
+      expect(pluginChannel, contains('installedMessenger !== messenger'));
+      expect(pluginChannel, contains('setMethodCallHandler(null)'));
+    });
+
     test('Flick receives AGP and Flutter profile before variants are locked', () {
       expect(androidBuild, contains('project(":rust_lib_flick_player")'));
       expect(
@@ -330,6 +357,15 @@ void main() {
         contains('pluginManager.apply("com.android.library")'),
       );
       expect(androidBuild, contains('buildTypes.create("profile")'));
+    });
+
+    test('FullMode media service source is guarded before the silent Sync', () {
+      expect(
+        androidAppBuild,
+        contains('Qt/android/src/rhine/music/database/RhineMediaService.java'),
+      );
+      expect(androidAppBuild, contains('qtFullMediaServiceSource.isFile'));
+      expect(androidAppBuild, contains('ClassNotFoundException'));
     });
 
     test('Qt and Flutter migrate the same plugin session cookies', () {
