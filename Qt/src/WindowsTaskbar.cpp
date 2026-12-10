@@ -235,18 +235,43 @@ void WindowsTaskbar::ensureIconWindow() {
     if (!registered) {
         WNDCLASSEXW wc{};
         wc.cbSize = sizeof(wc);
-        wc.lpfnWndProc = DefWindowProcW;
+        // 隐藏标签必须有自己的窗口过程：DWM 的缩略图请求和 Explorer 的按钮命令都是同步投递，
+        // 不走 Qt 的事件循环，接在 QAbstractNativeEventFilter 上收不到。
+        wc.lpfnWndProc = iconWindowProc;
         wc.hInstance = GetModuleHandleW(nullptr);
         wc.lpszClassName = kClass;
         RegisterClassExW(&wc);
         registered = true;
     }
     m_iconHandle = CreateWindowExW(WS_EX_TOOLWINDOW, kClass, LR"(Rhine taskbar icon)", WS_POPUP, 0, 0, 1, 1,
-                                   m_handle, nullptr, GetModuleHandleW(nullptr), nullptr);
+                                   m_handle, nullptr, GetModuleHandleW(nullptr), this);
     if (m_iconHandle) {
+        SetWindowLongPtrW(m_iconHandle, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
         const auto caption = QString::fromLatin1(AppIdentity::DisplayName);
         SetWindowTextW(m_iconHandle, reinterpret_cast<LPCWSTR>(caption.utf16()));
     }
+}
+
+LRESULT CALLBACK WindowsTaskbar::iconWindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
+    if (message == WM_NCCREATE) {
+        const auto *create = reinterpret_cast<const CREATESTRUCTW *>(lParam);
+        SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
+        return DefWindowProcW(window, message, wParam, lParam);
+    }
+    auto *taskbar = reinterpret_cast<WindowsTaskbar *>(GetWindowLongPtrW(window, GWLP_USERDATA));
+    if (!taskbar) {
+        return DefWindowProcW(window, message, wParam, lParam);
+    }
+    MSG event{};
+    event.hwnd = window;
+    event.message = message;
+    event.wParam = wParam;
+    event.lParam = lParam;
+    qintptr result = 0;
+    if (taskbar->handleWindowEvent(event, &result)) {
+        return result;
+    }
+    return DefWindowProcW(window, message, wParam, lParam);
 }
 void WindowsTaskbar::initializePreview() {
     if (!m_handle) {
@@ -268,6 +293,15 @@ void WindowsTaskbar::initializePreview() {
             result = m_taskbar->RegisterTab(m_iconHandle, m_handle);
             if (SUCCEEDED(result)) {
                 result = m_taskbar->SetTabOrder(m_iconHandle, m_handle);
+            }
+        }
+        // 缩略图（悬停预览）用隐藏标签的自绘位图；Peek 仍然显示主窗口实况，
+        // 否则 Peek 会把这张静态位图放大到全屏。
+        if (SUCCEEDED(result)) {
+            ITaskbarList4 *advance = nullptr;
+            if (SUCCEEDED(m_taskbar->QueryInterface(IID_PPV_ARGS(&advance))) && advance) {
+                advance->SetTabProperties(m_iconHandle, STPF_USEAPPPEEKALWAYS);
+                advance->Release();
             }
         }
     }
@@ -414,15 +448,8 @@ void WindowsTaskbar::updatePreview() {
     m_previewCoverKey = coverKey;
     m_previewCover = cover;
     ++m_previewRefreshCount;
-    const auto target = thumbnailWindow();
-    DwmInvalidateIconicBitmaps(target);
-    if (const auto picture = previewImage(previewBounds(MSG{.hwnd = target, .message = WM_DWMSENDICONICTHUMBNAIL}));
-        !picture.isNull()) {
-        if (const auto bitmap = createBitmap(picture)) {
-            DwmSetIconicThumbnail(target, bitmap, 0);
-            DeleteObject(bitmap);
-        }
-    }
+    // 只作废缓存，让 DWM 带真实尺寸重新来讨；自己推位图时必须猜尺寸，容易提交超过请求的图。
+    DwmInvalidateIconicBitmaps(thumbnailWindow());
 }
 
 QImage WindowsTaskbar::previewImage(QSize bounds) const {
@@ -531,42 +558,25 @@ std::optional<WindowsTaskbar::ThumbnailButton> WindowsTaskbar::buttonFromId(UINT
 
 int WindowsTaskbar::ThumbnailState::packed() const {
     return int(enabled[0]) | (int(enabled[1]) << 1) | (int(enabled[2]) << 2) | (int(enabled[3]) << 3) |
-           (int(playing) << 4) | (int(liked) << 5);
-}
-
-QSize WindowsTaskbar::previewBounds(const MSG &event) const {
-    if (event.message == WM_DWMSENDICONICLIVEPREVIEWBITMAP) {
-        // Peek 的实时预览不带尺寸，lParam 在这条消息下没有意义；按窗口客户区估一个方形边，
-        // 否则 lParam=0 会算出 0×0，消息被标记已处理却没有提交位图。
-        if (!m_window) {
-            return {};
-        }
-        const auto dpr = m_window->devicePixelRatio();
-        return QSize(qRound(m_window->width() * dpr), qRound(m_window->height() * dpr));
-    }
-    return QSize(HIWORD(event.lParam), LOWORD(event.lParam));
+           (int(playing) << 4) | (int(liked) << 5) | (int(waitingForPause) << 6);
 }
 
 QString WindowsTaskbar::toggleTooltip() const {
     const auto &player = m_engine->app->music.player;
     if (!player.loading) {
-        return thumbnailState().playing ? QStringLiteral("暂停") : QStringLiteral("播放");
+        return player.playIntent() ? QStringLiteral("暂停") : QStringLiteral("播放");
     }
     // 加载中点过暂停后，这颗按钮用来取消暂停意图，文案必须跟着状态走。
     return player.waitsForPause() ? QStringLiteral("继续加载") : QStringLiteral("暂停加载");
 }
 
 bool WindowsTaskbar::handleWindowEvent(const MSG &event, qintptr *result) {
-    if (event.message == WM_DWMSENDICONICTHUMBNAIL || event.message == WM_DWMSENDICONICLIVEPREVIEWBITMAP) {
-        const auto picture = previewImage(previewBounds(event));
+    if (event.message == WM_DWMSENDICONICTHUMBNAIL) {
+        ++m_thumbnailRequests;
+        const auto picture = previewImage(QSize(HIWORD(event.lParam), LOWORD(event.lParam)));
         if (!picture.isNull()) {
             if (const auto bitmap = createBitmap(picture)) {
-                if (event.message == WM_DWMSENDICONICTHUMBNAIL) {
-                    DwmSetIconicThumbnail(event.hwnd, bitmap, 0);
-                } else {
-                    POINT offset{-30000, -30000};
-                    DwmSetIconicLivePreviewBitmap(event.hwnd, bitmap, &offset, 0);
-                }
+                DwmSetIconicThumbnail(event.hwnd, bitmap, 0);
                 DeleteObject(bitmap);
             }
         }
@@ -654,10 +664,10 @@ WindowsTaskbar::ThumbnailState WindowsTaskbar::thumbnailState() const {
     state.enabled[int(ThumbnailButton::Toggle)] = hasTrack;
     state.enabled[int(ThumbnailButton::Next)] = canSkip;
     state.enabled[int(ThumbnailButton::Like)] = canLike;
-    state.playing = hasTrack &&
-                    (player.state.value("requested").toBool() || player.state.value("playing").toBool()) &&
-                    !player.failed;
+    state.playing = player.playIntent();
     state.liked = liked;
+    // 服务模式下暂停意图只存在于服务快照，必须用 waitsForPause() 而不是本地字段。
+    state.waitingForPause = hasTrack && player.loading && player.waitsForPause();
     return state;
 }
 
@@ -675,7 +685,11 @@ void WindowsTaskbar::activateButton(ThumbnailButton button) {
         action = QStringLiteral("player:prev");
         break;
     case ThumbnailButton::Toggle:
-        action = QStringLiteral("player:toggle");
+        // 图标与命令使用同一个播放意图：缓冲时 requested=true、playing=false，
+        // 统一走 toggle 会被判成「恢复」；加载中已点过暂停则要发恢复来取消暂停意图。
+        action = thumbnailState().waitingForPause || !thumbnailState().playing
+                     ? QStringLiteral("player:resume")
+                     : QStringLiteral("player:pause");
         break;
     case ThumbnailButton::Next:
         action = QStringLiteral("player:next");
@@ -725,6 +739,7 @@ void WindowsTaskbar::updateButtons() {
     if (SUCCEEDED(result)) {
         m_buttonsAdded = true;
         m_lastState = state;
+        m_submittedTips = tips;
         updateTaskbarTooltip();
     } else {
         qWarning() << "Taskbar thumbnail toolbar update failed:" << result;
@@ -748,7 +763,8 @@ bool WindowsTaskbar::nativeEventFilter(const QByteArray &, void *message, qintpt
             m_handle = nullptr;
         }
     }
-    if (!m_window || (event->hwnd != m_handle && event->hwnd != m_iconHandle)) {
+    if (!m_window || event->hwnd != m_handle) {
+        // 隐藏标签的同步消息由它自己的窗口过程处理，这里不重复接管。
         return false;
     }
     if (handleWindowEvent(*event, result)) {
@@ -757,17 +773,18 @@ bool WindowsTaskbar::nativeEventFilter(const QByteArray &, void *message, qintpt
     if (event->hwnd == m_handle && m_window->flags().testFlag(Qt::FramelessWindowHint)) {
         if (event->message == WM_NCCALCSIZE && event->wParam) {
             // Retain the custom title bar; maximized client geometry must exclude
-            // the taskbar rather than extending to the entire monitor.
-            if (IsZoomed(m_handle)) {
+            // the taskbar. In fullscreen, keep the rectangle proposed by Qt.
+            if (!m_engine->nativeFullscreenRequested() && IsZoomed(m_handle)) {
+                auto &client = reinterpret_cast<NCCALCSIZE_PARAMS *>(event->lParam)->rgrc[0];
                 MONITORINFO monitor{sizeof(MONITORINFO)};
-                if (GetMonitorInfoW(MonitorFromWindow(m_handle, MONITOR_DEFAULTTONEAREST), &monitor)) {
-                    reinterpret_cast<NCCALCSIZE_PARAMS *>(event->lParam)->rgrc[0] = monitor.rcWork;
+                if (GetMonitorInfoW(MonitorFromRect(&client, MONITOR_DEFAULTTONEAREST), &monitor)) {
+                    client = monitor.rcWork;
                 }
             }
             *result = 0;
             return true;
         }
-        if (event->message == WM_NCHITTEST && m_window->visibility() != QWindow::FullScreen) {
+        if (event->message == WM_NCHITTEST && !m_engine->nativeFullscreenRequested()) {
             POINT point{short(LOWORD(event->lParam)), short(HIWORD(event->lParam))};
             ScreenToClient(m_handle, &point);
             const auto dpr = m_window->devicePixelRatio();

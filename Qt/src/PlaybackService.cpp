@@ -653,7 +653,8 @@ bool PlaybackService::playerCommand(const QString &method, const QJsonObject &ar
                 ? std::nullopt
                 : std::optional(MusicPlayer::CollectionSource{collection["key"].toString(),
                                                                collection["ids"].toArray(),
-                                                               collection["restart"].toBool()}));
+                                                               collection["restart"].toBool(),
+                                                               collection["temporary"].toBool()}));
     } else if (method == "enqueue") {
         m_player.enqueue(arguments["track"].toObject(), arguments["next"].toBool());
     } else if (method == "loadQueue") {
@@ -755,6 +756,7 @@ void PlaybackService::shutdown() {
     // 先提交最终状态再等后台写完，退出时不会丢掉最后一次进度。
     saveSession();
     m_sessionWriter->flush();
+    m_player.flushPlaybackReport(true, 1500, true);
     for (auto socket : m_clients.keys()) {
         send(socket, {{"event", "quit"}});
         if (socket->state() == QLocalSocket::ConnectedState && socket->bytesToWrite() > 0) {

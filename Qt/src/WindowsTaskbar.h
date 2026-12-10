@@ -36,6 +36,8 @@ class WindowsTaskbar : public QObject, public QAbstractNativeEventFilter {
         std::array<bool, 4> enabled{};
         bool playing = false;
         bool liked = false;
+        /// 「继续加载」文案；必须计入缓存比较，否则其他状态位不变时 Explorer 收不到新文案。
+        bool waitingForPause = false;
         int packed() const;
     };
 
@@ -54,9 +56,10 @@ class WindowsTaskbar : public QObject, public QAbstractNativeEventFilter {
     static std::optional<ThumbnailButton> buttonFromId(UINT id);
     static UINT buttonId(ThumbnailButton button);
     QImage previewImage(QSize bounds) const;
-    QSize previewBounds(const MSG &event) const;
     QString toggleTooltip() const;
     bool handleWindowEvent(const MSG &event, qintptr *result);
+    // 隐藏窗口自己处理 Explorer/DWM 的同步消息；Qt 的事件过滤器只覆盖 Qt 创建的窗口。
+    static LRESULT CALLBACK iconWindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
     Engine *m_engine;
     QPointer<QWindow> m_window;
     HWND m_handle = nullptr;
@@ -75,6 +78,9 @@ class WindowsTaskbar : public QObject, public QAbstractNativeEventFilter {
     std::optional<QString> m_taskbarTooltip;
     quint64 m_previewRefreshCount = 0;
     quint64 m_tooltipRefreshCount = 0;
+    /// 实际提交给 Explorer 的按钮文案，供自检核对缓存比较有没有漏掉文案变化。
+    std::array<QString, 4> m_submittedTips{};
+    quint64 m_thumbnailRequests = 0;
     std::function<void(ThumbnailButton)> m_buttonActivation;
     std::function<void(const QString &)> m_buttonAction;
     ITaskbarList3 *m_taskbar = nullptr;

@@ -1,6 +1,7 @@
 #include "WindowsTaskbar.h"
 #include "AppIdentity.h"
 #include "Engine.h"
+#include "WindowsWindowSize.h"
 #include <QCoreApplication>
 #include <QDebug>
 #include <QElapsedTimer>
@@ -48,6 +49,7 @@ bool runWindowsTaskbarChecks(Engine &engine) {
                     Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint);
     window.resize(480, 320);
     // 主程序在窗口显示前绑定，让任务栏样式在 Explorer 创建按钮前就生效。
+    engine.setWindow(&window);
     taskbar.bindWindow(&window);
     window.show();
     const auto ensureTaskbarReady = [&](QWindow &target) {
@@ -66,8 +68,12 @@ bool runWindowsTaskbarChecks(Engine &engine) {
     check(waitFor([&] { return taskbar.m_taskbar && taskbar.m_buttonsAdded; }),
           "native taskbar accepts thumbnail buttons");
     const auto hwnd = reinterpret_cast<HWND>(window.winId());
+    const auto tab = taskbar.m_iconHandle;
     check(taskbar.m_handle == hwnd && taskbar.m_previewConfigured,
           "custom preview and thumbnail controls share the real taskbar window");
+    check(tab && tab != hwnd && taskbar.thumbnailWindow() == tab && GetWindow(tab, GW_OWNER) == hwnd &&
+              !IsWindowVisible(tab) && (GetWindowLongPtrW(tab, GWL_EXSTYLE) & WS_EX_TOOLWINDOW),
+          "taskbar cover and buttons use a hidden owned tab");
     check(!taskbar.buttonFromId(WindowsTaskbar::FirstButtonId - 1) &&
               taskbar.buttonFromId(WindowsTaskbar::FirstButtonId) ==
                   WindowsTaskbar::ThumbnailButton::Previous &&
@@ -170,9 +176,9 @@ bool runWindowsTaskbarChecks(Engine &engine) {
         check(waitFor([&] { return activatedActions.size() == 3; }),
               "thumbnail command messages reach the real taskbar window");
         check(activatedActions == std::vector<QString>{QStringLiteral("player:prev"),
-                                                       QStringLiteral("player:toggle"),
+                                                       QStringLiteral("player:pause"),
                                                        QStringLiteral("player:next")},
-              "transport buttons map to previous, toggle and next");
+              "transport buttons map to previous, intent-based pause and next");
         PostMessageW(hwnd, WM_COMMAND, MAKEWPARAM(0x7fff, THBN_CLICKED), 0);
         QThread::msleep(25);
         QCoreApplication::processEvents();
@@ -195,6 +201,16 @@ bool runWindowsTaskbarChecks(Engine &engine) {
                         {"position", 0},    {"duration", 0},     {"error", ""}};
         check(taskbar.playbackStatusLabel() == QStringLiteral("缓冲中…") && taskbar.thumbnailState().playing,
               "buffering is distinct from paused and keeps the pause control visible");
+
+        // 缓冲时 requested=true、playing=false：图标是暂停，点击也必须发暂停，
+        // 不能交给 toggle() 按 playing 判成恢复。
+        activatedActions.clear();
+        taskbar.updateButtons();
+        PostMessageW(hwnd, WM_COMMAND,
+                     MAKEWPARAM(taskbar.buttonId(WindowsTaskbar::ThumbnailButton::Toggle), THBN_CLICKED), 0);
+        check(waitFor([&] { return activatedActions.size() == 1; }) &&
+                  activatedActions.front() == QStringLiteral("player:pause"),
+              "buffering sends a pause command instead of resuming");
 
         player.state = {{"playing", false}, {"requested", false}, {"buffering", false},
                         {"position", 0},    {"duration", 0},      {"error", ""}};
@@ -222,6 +238,36 @@ bool runWindowsTaskbarChecks(Engine &engine) {
         check(player.waitsForPause(), "pausing while loading is remembered for the pending track");
         check(taskbar.toggleTooltip() == QStringLiteral("继续加载"),
               "the toggle tooltip follows the paused-while-loading state");
+        // 文案也要进缓存比较，否则其他状态位不变时 Explorer 仍拿着旧文案。
+        taskbar.updateButtons();
+        check(taskbar.m_submittedTips[1] == QStringLiteral("继续加载"),
+              "the paused-while-loading label is submitted to Explorer");
+        // 已经点过暂停：同一颗按钮要能取消暂停意图，不能继续发暂停。
+        activatedActions.clear();
+        PostMessageW(hwnd, WM_COMMAND,
+                     MAKEWPARAM(taskbar.buttonId(WindowsTaskbar::ThumbnailButton::Toggle), THBN_CLICKED), 0);
+        check(waitFor([&] { return activatedActions.size() == 1; }) &&
+                  activatedActions.front() == QStringLiteral("player:resume"),
+              "the waiting-for-pause button asks for a resume");
+        // 命令链确实走到播放器，而不只是发了字符串。
+        engine.app->hud.action("player:resume");
+        check(!player.waitsForPause(), "resume cancels the pending pause for a loading track");
+        engine.app->hud.action("player:pause");
+        check(player.waitsForPause(), "pause keeps a loading track paused when it finishes");
+
+        // 服务模式：暂停意图由服务持有，界面只能读快照里的 preparingPlayback。
+        player.playbackFromService = true;
+        player.preparingPlayback = false;
+        player.failed = false;
+        taskbar.updateButtons();
+        check(player.waitsForPause() && taskbar.m_submittedTips[1] == QStringLiteral("继续加载"),
+              "a service snapshot that stopped preparing submits the resumed-load label");
+        player.preparingPlayback = true;
+        taskbar.updateButtons();
+        check(!player.waitsForPause() && taskbar.m_submittedTips[1] == QStringLiteral("暂停加载"),
+              "a still-preparing service snapshot submits the pause-load label");
+        player.playbackFromService = false;
+        player.preparingPlayback = false;
         player.loading = false;
         player.state["requested"] = false;
         emit player.changed();
@@ -246,17 +292,36 @@ bool runWindowsTaskbarChecks(Engine &engine) {
     preview.lParam = MAKELPARAM(160, 240);
     check(taskbar.nativeEventFilter({}, &preview, &result) && result == 0,
           "the taskbar window supplies its iconic thumbnail");
+    qintptr liveResult = -1;
     preview.message = WM_DWMSENDICONICLIVEPREVIEWBITMAP;
-    check(taskbar.nativeEventFilter({}, &preview, &result) && result == 0,
-          "the taskbar window supplies its live preview");
-    {
-        // Peek 的实时预览不带尺寸：lParam 为空时也必须自己算出边界并交出位图。
-        MSG peek{};
-        peek.hwnd = hwnd;
-        peek.message = WM_DWMSENDICONICLIVEPREVIEWBITMAP;
-        const auto bounds = taskbar.previewBounds(peek);
-        check(!bounds.isEmpty() && !taskbar.previewImage(bounds).isNull(),
-              "peek live preview derives its own size when lParam is empty");
+    check(!taskbar.nativeEventFilter({}, &preview, &liveResult) && liveResult == -1,
+          "Peek keeps the main window live instead of a static bitmap");
+    if (tab) {
+        // DWM 的缩略图请求是同步投递到标签 HWND 的，不经过 Qt 的事件过滤器。
+        // 这里用 SendMessageW 复现真实投递：隐藏窗口必须有自己的窗口过程。
+        const auto before = taskbar.m_thumbnailRequests;
+        check(SendMessageW(tab, WM_DWMSENDICONICTHUMBNAIL, 0, MAKELPARAM(160, 240)) == 0 &&
+                  taskbar.m_thumbnailRequests == before + 1,
+              "the hidden tab answers synchronous thumbnail requests");
+        const auto smallBefore = taskbar.m_thumbnailRequests;
+        check(SendMessageW(tab, WM_DWMSENDICONICTHUMBNAIL, 0, MAKELPARAM(96, 48)) == 0 &&
+                  taskbar.m_thumbnailRequests == smallBefore + 1,
+              "small thumbnails still reach the hidden tab");
+        MSG filtered{};
+        filtered.hwnd = tab;
+        filtered.message = WM_DWMSENDICONICTHUMBNAIL;
+        filtered.lParam = MAKELPARAM(96, 48);
+        qintptr filteredResult = -1;
+        check(!taskbar.nativeEventFilter({}, &filtered, &filteredResult),
+              "the hidden tab no longer relies on the Qt event filter");
+        // 悬浮预览的按钮属于注册的标签，点击回到标签 HWND。
+        activatedActions.clear();
+        taskbar.updateButtons();
+        PostMessageW(tab, WM_COMMAND,
+                     MAKEWPARAM(taskbar.buttonId(WindowsTaskbar::ThumbnailButton::Next), THBN_CLICKED), 0);
+        check(waitFor([&] { return activatedActions.size() == 1; }) &&
+                  activatedActions.front() == QStringLiteral("player:next"),
+              "thumbnail commands posted to the hidden tab are handled");
     }
     taskbar.m_previewCover = QImage(24, 16, QImage::Format_RGB32);
     taskbar.m_previewCover.fill(Qt::red);
@@ -281,11 +346,55 @@ bool runWindowsTaskbarChecks(Engine &engine) {
     const auto style = GetWindowLongPtrW(hwnd, GWL_STYLE);
     check((style & WS_CAPTION) == WS_CAPTION && (style & WS_THICKFRAME),
           "frameless window retains FancyZones eligibility styles");
-    const auto scale = window.devicePixelRatio();
-    POINT titlePoint{qRound(20 * scale), qRound(16 * scale)};
-    ClientToScreen(hwnd, &titlePoint);
-    check(SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(titlePoint.x, titlePoint.y)) == HTCAPTION,
-          "custom title bar uses native window movement");
+    const auto titleHit = [&] {
+        const auto dpr = window.devicePixelRatio();
+        POINT point{qRound(20 * dpr), qRound(16 * dpr)};
+        ClientToScreen(hwnd, &point);
+        return SendMessageW(hwnd, WM_NCHITTEST, 0, MAKELPARAM(point.x, point.y));
+    };
+    check(titleHit() == HTCAPTION, "custom title bar uses native window movement");
+
+    const auto normalGeometry = window.geometry();
+    MONITORINFO monitor{sizeof(MONITORINFO)};
+    const bool knownMonitor = GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor);
+    check(knownMonitor, "fullscreen regression resolves the active monitor");
+    if (knownMonitor) {
+        const auto clientMatches = [&](const RECT &expected) {
+            RECT client{};
+            return GetClientRect(hwnd, &client) && client.right == expected.right - expected.left &&
+                   client.bottom == expected.bottom - expected.top &&
+                   WindowsWindowSize::logicalClientSize(window) == window.size();
+        };
+        for (const bool maximized : {false, true}) {
+            if (maximized) {
+                window.showMaximized();
+                check(waitFor([&] { return IsZoomed(hwnd) && clientMatches(monitor.rcWork); }),
+                      "maximized client area excludes the taskbar");
+            }
+            engine.toggleFullscreen();
+            check(waitFor([&] {
+                      return engine.nativeFullscreenRequested() && clientMatches(monitor.rcMonitor);
+                  }),
+                  maximized ? "fullscreen from maximized covers the monitor"
+                            : "fullscreen from a normal window covers the monitor");
+            check(titleHit() != HTCAPTION, "fullscreen client area does not act as a title bar");
+            engine.toggleFullscreen();
+            check(waitFor([&] {
+                      if (engine.nativeFullscreenRequested()) {
+                          return false;
+                      }
+                      if (maximized) {
+                          return IsZoomed(hwnd) && clientMatches(monitor.rcWork);
+                      }
+                      return window.geometry() == normalGeometry &&
+                             WindowsWindowSize::logicalClientSize(window) == normalGeometry.size();
+                  }),
+                  maximized ? "exiting fullscreen restores the maximized client area"
+                            : "exiting fullscreen restores the normal client area");
+            check(titleHit() == HTCAPTION, "exiting fullscreen restores title bar hit testing");
+        }
+        window.showNormal();
+    }
     const auto handle = window.winId();
     window.hide();
     window.show();
@@ -293,7 +402,8 @@ bool runWindowsTaskbarChecks(Engine &engine) {
     check(window.winId() == handle && taskbar.m_buttonsAdded,
           "restoration preserves the handle and registered buttons");
     window.destroy();
-    check(!window.handle() && !taskbar.m_handle && !taskbar.m_buttonsAdded,
+    check(!window.handle() && !taskbar.m_handle && !taskbar.m_iconHandle && (!tab || !IsWindow(tab)) &&
+              !taskbar.m_buttonsAdded,
           "native destruction clears registration without recreating a window");
     window.show();
     check(waitFor([&] {
@@ -316,6 +426,7 @@ bool runWindowsTaskbarChecks(Engine &engine) {
           "late binding reuses an existing taskbar button");
     taskbar.bindWindow(nullptr);
     lateWindow.hide();
+    engine.setWindow(nullptr);
     window.hide();
     return passed;
 }
