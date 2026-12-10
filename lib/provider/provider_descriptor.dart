@@ -1,3 +1,4 @@
+// [file] provider_descriptor.dart - 区块索引: [provider-descriptor-error]
 /// 平台 descriptor 的 Dart 侧只读投影（Qt `ProviderRegistry` 的纯数据面）。
 ///
 /// 真值来源（逐条对应，改字段先改这里并同步测试）：
@@ -17,6 +18,7 @@
 /// 本文件是**纯 Dart**：不 import flutter，不触网、不写盘。
 library;
 
+// [provider-descriptor-error] ProviderDescriptorError
 /// 平台描述符解析失败的原因（与 Qt 的拒绝条件一一对应）。
 ///
 /// 文案与 `Qt/src/Host.cpp` 的插件校验串同源，出现在插件页/平台页之前，所以保持原样。

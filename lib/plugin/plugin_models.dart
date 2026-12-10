@@ -1,3 +1,4 @@
+// [file] plugin_models.dart - 区块索引: [plugin-manifest] [market-plugin-entry] [installed-plugin]
 /// 插件（provider plugin）的数据模型与 manifest 校验。
 ///
 /// 契约真值（与 Node 侧 `MusicBridge/core/registry.cjs`、Qt 侧
@@ -29,6 +30,7 @@ const Set<String> pluginReservedIds = <String>{'local', 'siren'};
 /// 这里刻意不 pin minor——插件跟进 SDK 更新 minor 时不应被 Dart 门禁拒之门外。
 final RegExp pluginApiVersionPattern = RegExp(r'^2\.\d+$');
 
+// [plugin-manifest] PluginManifest
 /// 插件 manifest：只保留宿主真的会用到的字段，其余原样留在 [raw]。
 class PluginManifest {
   const PluginManifest({
@@ -147,6 +149,7 @@ PluginManifest parsePluginManifest(
   );
 }
 
+// [market-plugin-entry] MarketPluginEntry
 /// 市场索引里的一个条目（`index.json` 的 `plugins[]`）。
 ///
 /// 市场索引字段全集见 `Qt/src/Host.cpp:1631-1660`：宿主只消费
@@ -226,6 +229,7 @@ MarketPluginEntry? parseMarketEntry(Object? json) {
   );
 }
 
+// [installed-plugin] InstalledPlugin
 /// 已安装插件 + 它与市场的对照结果。
 class InstalledPlugin {
   const InstalledPlugin({

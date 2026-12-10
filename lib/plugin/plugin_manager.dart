@@ -1,3 +1,4 @@
+// [file] plugin_manager.dart - 区块索引: [plugin-mirror-label] [plugin-snapshot] [plugin-manager]
 /// 插件市场与本地安装（PLUGIN-1）——Qt `Host` 插件子系统的 Dart 侧对应物。
 ///
 /// 权威源（逐条对齐，便于双向核对）：
@@ -52,6 +53,7 @@ const List<String> pluginMarketMirrorPrefixes = <String>[
 /// 串行要等满 30s 超时，用户看到的是「一直读不出来」；这里用对冲，谁先回谁赢。
 const Duration pluginMirrorResponseWindow = Duration(milliseconds: 200);
 
+// [plugin-mirror-label] pluginMirrorLabel
 /// 镜像前缀的人类可读名字（页脚展示用）。
 String pluginMirrorLabel(String prefix) {
   if (prefix.isEmpty) {
@@ -136,6 +138,7 @@ class PluginInstallProgress {
   }
 }
 
+// [plugin-snapshot] PluginSnapshot
 /// 插件管理器的内存快照，UI 只读这个（不做 IO）。
 class PluginSnapshot {
   const PluginSnapshot({
@@ -199,6 +202,7 @@ class PluginSnapshot {
   }
 }
 
+// [plugin-manager] PluginManager
 /// 插件管理器：市场读取、安装、卸载、启用状态、给 UI 的快照。
 ///
 /// 所有网络与文件操作都串行（同一时刻只有一个安装），与 Qt 的 `marketplaceInstalling`

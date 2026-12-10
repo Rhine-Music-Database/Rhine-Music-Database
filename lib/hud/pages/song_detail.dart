@@ -1,3 +1,4 @@
+// [file] song_detail.dart - 区块索引: [song-detail-rect] [song-detail-player-state] [song-detail-glyphs-port] [song-detail-pad] [song-detail-body]
 /// Qt 歌曲详情页（stage 单位）的纯数据构建器。
 ///
 /// 真值来源（逐字移植，行号对应 Qt/src）：
@@ -27,6 +28,7 @@ library;
 // 本文件只依赖 dart:math（min/max），不引入任何 Flutter 依赖。
 import 'dart:math' as math;
 
+// [song-detail-rect] SongDetailRect
 /// 舞台矩形（Qt stage 单位，1920 基准宽）。
 class SongDetailRect {
   const SongDetailRect(this.x, this.y, this.width, this.height);
@@ -128,6 +130,7 @@ class SongDetailItem {
   String get identity => '$provider:$id';
 }
 
+// [song-detail-player-state] SongDetailPlayerState
 /// Qt music.player 中被本页读取的字段（NativeHudDetail.cpp:103-117）。
 class SongDetailPlayerState {
   const SongDetailPlayerState({
@@ -270,6 +273,7 @@ class SongDetailState {
   final String localQuality;
 }
 
+// [song-detail-glyphs-port] SongDetailGlyphsPort
 /// 字形度量端口（Qt Glyphs，Glyphs.h:25-28）。
 abstract class SongDetailGlyphsPort {
   /// Qt Glyphs::width(text, size, weight, tracking = 0)。
@@ -364,6 +368,7 @@ List<Object?> _cardInverse(bool dark) =>
 /// Qt SongDetailCard 的 Amber（SongDetailCard.cpp:5）。
 const List<Object?> songDetailAmber = <Object?>[0.835, 0.639, 0.282, 1];
 
+// [song-detail-pad] songDetailPad
 /// Qt MusicData::pad(value, width = 2)（MusicData.cpp:148-150）。
 String songDetailPad(int value, [int width = 2]) =>
     value.toString().padLeft(width, '0');
@@ -740,6 +745,7 @@ void _paintCard(_Painter p, _CardModel model) {
   }
 }
 
+// [song-detail-body] songDetailBody
 /// Qt NativeHud::body()（NativeHudDetail.cpp:8-43）。
 /// 注意：本页只在 !albumTracks 分支调用它，且此时 kind 必为 "song"；仍按 Qt 原样保留全部分支。
 String songDetailBody(SongDetailState state) {

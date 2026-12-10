@@ -1,9 +1,11 @@
+// [file] chrome.dart - 区块索引: [hud-wire-command] [hud-aligned]
 import 'package:rhine_music_database/hud/protocol/hud_hit.dart';
 
 // HudHit has a single definition in the protocol layer. Re-exporting it keeps every
 // existing `import 'chrome.dart'` call site compiling while removing the duplicate class.
 export 'package:rhine_music_database/hud/protocol/hud_hit.dart' show HudHit;
 
+// [hud-wire-command] HudWireCommand
 /// Wire command alias: a flat JSON array appended to the sink in Qt emission order.
 /// The sealed decoded model is protocol/hud_command.dart's HudCommand; this alias is
 /// only the unparsed wire shape accepted by [HudSurfaceSink.op].
@@ -61,6 +63,7 @@ void hudText(HudSurfaceSink sink, String value, double x, double y, double size,
       (color == null || color.isEmpty) ? hudInk(dark) : color]); // :42
 }
 
+// [hud-aligned] hudAligned
 /// Qt NativeHud::aligned() (NativeHud.cpp:44-46)：x 左移 glyph inset 后再 text()。
 /// Qt aligned() has no color parameter (NativeHud.h:247-248): it always takes text()'s ink default,
 /// so this helper deliberately exposes no color override either.

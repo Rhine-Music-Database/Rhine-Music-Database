@@ -1,3 +1,4 @@
+// [file] plugin_bridge.dart - 区块索引: [plugin-bridge-reply] [plugin-bridge-client]
 /// 插件平台的 Node 传输桥（Dart 侧）。
 ///
 /// Kotlin 实现在 `android/app/src/main/kotlin/rhine/music/database/porting/`：
@@ -14,6 +15,7 @@ import 'package:flutter/services.dart';
 /// 通道名，与 Kotlin `PluginBridgeChannel.channelName` 逐字节相同。
 const String pluginBridgeChannelName = 'rhine.music/plugin_bridge';
 
+// [plugin-bridge-reply] PluginBridgeReply
 /// 一次插件请求的结果。
 class PluginBridgeReply {
   const PluginBridgeReply({
@@ -83,6 +85,7 @@ class PluginBridgeStatus {
   }
 }
 
+// [plugin-bridge-client] PluginBridgeClient
 /// 通道的薄封装：只负责编解码，不藏状态机。
 class PluginBridgeClient {
   PluginBridgeClient({MethodChannel? channel})

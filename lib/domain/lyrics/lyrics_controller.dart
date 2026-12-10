@@ -1,3 +1,4 @@
+// [file] lyrics_controller.dart - 区块索引: [lyrics-preference-port]
 /// Qt -> Flutter 迁移 · 歌词侧的运行时（的依赖）。
 ///
 /// Qt 移植源：Qt/src/LyricsController.cpp（全局偏移 → 当前偏移 → 活动行这三条主线）
@@ -34,6 +35,7 @@ import 'lyrics_timeline.dart';
 /// lib/data/storage/preference_store.dart:69 的 prefix），所以域层与 Qt 一样只认裸键。
 const String lyricsGlobalOffsetPreferenceKey = 'lyrics-global-offset-ms';
 
+// [lyrics-preference-port] LyricsPreferencePort
 /// 注入的偏好端口：数据层 PreferencePort（lib/data/storage/preference_store.dart:41-50）
 /// **收窄后的同形**——同名同参的 read/write，另有三处差异，转接时不必再猜：
 /// - 没有 remove（本类只读一次、只写一次，不需要删键）；

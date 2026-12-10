@@ -1,3 +1,4 @@
+// [file] lite_audio_ports.dart - 区块索引: [lite-ir-file-selection] [lite-uac2-port]
 library;
 
 import 'package:flutter/services.dart';
@@ -7,6 +8,7 @@ import 'lite_audio_models.dart';
 
 const String liteAudioChannelName = 'rhine.music.database/lite_audio';
 
+// [lite-ir-file-selection] LiteIrFileSelection
 class LiteIrFileSelection {
   const LiteIrFileSelection({required this.path, required this.name});
 
@@ -137,6 +139,7 @@ class MethodChannelLiteAudio implements LiteAudioPort {
   }
 }
 
+// [lite-uac2-port] LiteUac2Port
 abstract interface class LiteUac2Port {
   Future<List<LiteUac2Device>> devices();
 

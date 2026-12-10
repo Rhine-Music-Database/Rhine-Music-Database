@@ -1,3 +1,4 @@
+// [file] provider_modal.dart - 区块索引: [provider-modal-entry] [provider-modal]
 /// Flutter port of the Qt landscape 'provider' modal body (modal == 'provider').
 ///
 /// Content only. The shared frame — save(), alpha(motion.opacity), the full-stage
@@ -39,6 +40,7 @@ import 'package:rhine_music_database/hud/pages/chrome.dart';
 
 // Literal table copied from Qt (NativeHudModal.cpp:12-24)
 
+// [provider-modal-entry] ProviderModalEntry
 /// One row of the platform table. The table itself is injected by the host from
 /// `ProviderRegistry`（descriptor 的 display 段 + playlistEditable 能力），
 /// 见 lib/basic/basic_hud.dart 的 `_paintProviderModal`。
@@ -98,6 +100,7 @@ final class ProviderModalFrame {
 
 // Modal
 
+// [provider-modal] ProviderModal
 /// The provider modal body, drawn inside the shared [ModalShell].
 final class ProviderModal {
   const ProviderModal({

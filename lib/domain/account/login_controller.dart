@@ -1,3 +1,4 @@
+// [file] login_controller.dart - 区块索引: [login-phase] [login-controller]
 /// 多平台登录状态机：Qt `MusicAccount.cpp` 登录流程的 Dart 移植。
 ///
 /// 六阶段 + sms：startLogin / prepareQR / pollQR / confirmLogin / 取消与登出，
@@ -17,6 +18,7 @@ import '../../provider/provider_descriptor.dart';
 import '../../provider/provider_gateway.dart';
 import '../player/music_player.dart' show PreferencePort;
 
+// [login-phase] LoginPhase
 /// Qt 登录阶段。wire 即 Qt 字面量（多一个 [sms]，见文件头差异 1/3）。
 enum LoginPhase {
   idle('idle'),
@@ -140,6 +142,7 @@ const String kDefaultCodePattern = r'^[0-9]{4,8}$';
 /// Qt `SMS_RESEND_INTERVAL_MS`（MusicAccount.cpp:441 附近的常量）。
 const int kSmsResendIntervalMs = 60000;
 
+// [login-controller] LoginController
 /// 登录控制器：一个实例管一个平台的一次登录会话。
 class LoginController {
   bool _restoring = false;

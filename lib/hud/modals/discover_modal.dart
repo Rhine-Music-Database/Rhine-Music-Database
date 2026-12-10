@@ -1,3 +1,4 @@
+// [file] discover_modal.dart - 区块索引: [discover-json] [percent-encode] [discover-api-port] [discover-data-port] [music-discover-state] [discover-panel-state]
 /// Qt 发现页（Discover）状态机与面板模型装配的 1:1 Dart 移植。
 ///
 /// 蓝本（只读证据，逐函数对应；行号以 baseline 8ed3067b 为准）：
@@ -22,6 +23,7 @@ import 'dart:ui' show Rect;
 import '../widgets/discover_card.dart'
     show DiscoverCard, DiscoverChoice, DiscoverEntry, DiscoverModel;
 
+// [discover-json] DiscoverJson
 /// Qt 的 QJsonObject 等价物；发现页条目、分类、区域都用它承载。
 typedef DiscoverJson = Map<String, Object?>;
 
@@ -85,6 +87,7 @@ bool _isHexUnit(int unit) {
       (unit >= 0x61 && unit <= 0x66);
 }
 
+// [percent-encode] percentEncode
 /// 复刻 QUrl::toPercentEncoding：仅 ALPHA / DIGIT / - . _ ~ 原样保留，其余按
 /// UTF-8 字节百分号编码，十六进制大写。
 String percentEncode(String value) {
@@ -148,6 +151,7 @@ class DiscoverReply {
   }
 }
 
+// [discover-api-port] DiscoverApiPort
 /// Qt MusicApi（Qt/src/MusicApi.h:22-25）。valid 在 API 层投递前拦截
 /// （Qt/src/MusicApi.cpp:98），端口实现必须先判 valid 再回调。
 abstract class DiscoverApiPort {
@@ -218,6 +222,7 @@ abstract class DiscoverHostPort {
   bool openDaily();
 }
 
+// [discover-data-port] DiscoverDataPort
 /// Qt MusicData::parse（Qt/src/MusicData.h:9、.cpp:41-80）；非法项返回 null。
 abstract class DiscoverDataPort {
   DiscoverJson? parseItem(DiscoverJson raw, String kind);
@@ -311,6 +316,7 @@ class DiscoverArtwork {
 
 // MusicDiscover 等价状态机（Qt/src/MusicDiscover.h:5-28、.cpp:1-211）
 
+// [music-discover-state] MusicDiscoverState
 class MusicDiscoverState {
   MusicDiscoverState({
     required this.host,
@@ -497,6 +503,7 @@ class MusicDiscoverState {
   }
 }
 
+// [discover-panel-state] DiscoverPanelState
 /// Qt NativeHud 上属于发现页的三个字段（Qt/src/NativeHud.h:87-91）。
 class DiscoverPanelState {
   bool categoryPicker = false;
