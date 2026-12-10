@@ -200,6 +200,7 @@ void WindowsTaskbar::resetToolbar() {
         m_taskbar = nullptr;
     }
     m_taskbarTooltip.reset();
+    m_submittedTips = {};
     m_buttonsAdded = false;
     m_lastState = -1;
 }
@@ -300,7 +301,10 @@ void WindowsTaskbar::initializePreview() {
         if (SUCCEEDED(result)) {
             ITaskbarList4 *advance = nullptr;
             if (SUCCEEDED(m_taskbar->QueryInterface(IID_PPV_ARGS(&advance))) && advance) {
-                advance->SetTabProperties(m_iconHandle, STPF_USEAPPPEEKALWAYS);
+                // 记下实际生效的属性：Peek 一旦回退到标签位图，自检要能看到。
+                if (SUCCEEDED(advance->SetTabProperties(m_iconHandle, STPF_USEAPPPEEKALWAYS))) {
+                    m_tabProperties = STPF_USEAPPPEEKALWAYS;
+                }
                 advance->Release();
             }
         }
@@ -317,11 +321,14 @@ void WindowsTaskbar::initializePreview() {
 
 void WindowsTaskbar::resetPreview() {
     m_previewConfigured = false;
+    m_tabProperties = 0;
     if (m_iconHandle) {
-        if (m_taskbar) {
+        if (m_taskbar && IsWindow(m_iconHandle)) {
             m_taskbar->UnregisterTab(m_iconHandle);
         }
-        DestroyWindow(m_iconHandle);
+        if (IsWindow(m_iconHandle)) {
+            DestroyWindow(m_iconHandle);
+        }
         m_iconHandle = nullptr;
     }
     m_previewStateKey.clear();
@@ -363,7 +370,7 @@ QString WindowsTaskbar::playbackStatusLabel() const {
     if (player.loading) {
         return QStringLiteral("加载中…");
     }
-    if (player.failed || !player.state.value("error").toString().isEmpty()) {
+    if (playbackFailed()) {
         return QStringLiteral("播放失败");
     }
     if (player.state.value("buffering").toBool()) {
@@ -409,6 +416,11 @@ void WindowsTaskbar::updateTaskbarTooltip() {
         m_taskbarTooltip = tooltip;
         ++m_tooltipRefreshCount;
     }
+}
+
+bool WindowsTaskbar::playbackFailed() const {
+    const auto &player = m_engine->app->music.player;
+    return player.failed || !player.state.value("error").toString().isEmpty();
 }
 
 void WindowsTaskbar::updatePreview() {
@@ -558,7 +570,7 @@ std::optional<WindowsTaskbar::ThumbnailButton> WindowsTaskbar::buttonFromId(UINT
 
 int WindowsTaskbar::ThumbnailState::packed() const {
     return int(enabled[0]) | (int(enabled[1]) << 1) | (int(enabled[2]) << 2) | (int(enabled[3]) << 3) |
-           (int(playing) << 4) | (int(liked) << 5) | (int(waitingForPause) << 6);
+           (int(playing) << 4) | (int(liked) << 5) | (int(waitingForPause) << 6) | (int(loading) << 7);
 }
 
 QString WindowsTaskbar::toggleTooltip() const {
@@ -667,7 +679,8 @@ WindowsTaskbar::ThumbnailState WindowsTaskbar::thumbnailState() const {
     state.playing = player.playIntent();
     state.liked = liked;
     // 服务模式下暂停意图只存在于服务快照，必须用 waitsForPause() 而不是本地字段。
-    state.waitingForPause = hasTrack && player.loading && player.waitsForPause();
+    state.waitingForPause = hasTrack && player.waitsForPause();
+    state.loading = hasTrack && player.loading;
     return state;
 }
 
@@ -684,13 +697,16 @@ void WindowsTaskbar::activateButton(ThumbnailButton button) {
     case ThumbnailButton::Previous:
         action = QStringLiteral("player:prev");
         break;
-    case ThumbnailButton::Toggle:
+    case ThumbnailButton::Toggle: {
         // 图标与命令使用同一个播放意图：缓冲时 requested=true、playing=false，
         // 统一走 toggle 会被判成「恢复」；加载中已点过暂停则要发恢复来取消暂停意图。
-        action = thumbnailState().waitingForPause || !thumbnailState().playing
-                     ? QStringLiteral("player:resume")
-                     : QStringLiteral("player:pause");
+        // 失败后的同一颗按钮负责重试，重试和换曲重载都只能回到 toggle() 的失败分支。
+        const auto model = thumbnailState();
+        action = playbackFailed()                          ? QStringLiteral("player:toggle")
+                 : model.waitingForPause || !model.playing ? QStringLiteral("player:resume")
+                                                           : QStringLiteral("player:pause");
         break;
+    }
     case ThumbnailButton::Next:
         action = QStringLiteral("player:next");
         break;

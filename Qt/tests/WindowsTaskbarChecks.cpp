@@ -74,6 +74,8 @@ bool runWindowsTaskbarChecks(Engine &engine) {
     check(tab && tab != hwnd && taskbar.thumbnailWindow() == tab && GetWindow(tab, GW_OWNER) == hwnd &&
               !IsWindowVisible(tab) && (GetWindowLongPtrW(tab, GWL_EXSTYLE) & WS_EX_TOOLWINDOW),
           "taskbar cover and buttons use a hidden owned tab");
+    check((taskbar.m_tabProperties & STPF_USEAPPPEEKALWAYS) == STPF_USEAPPPEEKALWAYS,
+          "the hidden tab keeps the app window as the Peek source");
     check(!taskbar.buttonFromId(WindowsTaskbar::FirstButtonId - 1) &&
               taskbar.buttonFromId(WindowsTaskbar::FirstButtonId) ==
                   WindowsTaskbar::ThumbnailButton::Previous &&
@@ -223,6 +225,14 @@ bool runWindowsTaskbarChecks(Engine &engine) {
         check(taskbar.playbackStatusLabel() == QStringLiteral("播放失败") && model.enabled[1] &&
                   !model.playing,
               "failed playback exposes retry through the play control");
+        // 失败后重试不能变成 setPaused(false)：只能走 toggle() 的失败分支重新拉流。
+        activatedActions.clear();
+        taskbar.updateButtons();
+        PostMessageW(hwnd, WM_COMMAND,
+                     MAKEWPARAM(taskbar.buttonId(WindowsTaskbar::ThumbnailButton::Toggle), THBN_CLICKED), 0);
+        check(waitFor([&] { return activatedActions.size() == 1; }) &&
+                  activatedActions.front() == QStringLiteral("player:toggle"),
+              "a failed track keeps the retry path on the play control");
         player.failed = false;
 
         // 加载新歌时点「暂停加载」：按钮要可用，且点下去要记住"加载完成后保持暂停"。
@@ -234,6 +244,20 @@ bool runWindowsTaskbarChecks(Engine &engine) {
         check(model.enabled[1], "loading a new track keeps the pause control enabled");
         check(taskbar.toggleTooltip() == QStringLiteral("暂停加载"),
               "the toggle tooltip announces the pending load");
+        // 播放中 → 加载新歌：图标都是暂停，只有文案从「暂停」变成「暂停加载」，
+        // 缓存必须包含加载状态，否则 Explorer 一直拿到旧文案。
+        player.state = {{"playing", true},   {"requested", true},  {"buffering", false},
+                        {"position", 45000}, {"duration", 180000}, {"error", ""}};
+        player.loading = false;
+        taskbar.updateButtons();
+        check(taskbar.m_submittedTips[1] == QStringLiteral("暂停"),
+              "a playing track submits the pause label");
+        player.state = {{"playing", false}, {"requested", true}, {"buffering", true},
+                        {"position", 0},    {"duration", 0},     {"error", ""}};
+        player.loading = true;
+        taskbar.updateButtons();
+        check(taskbar.m_submittedTips[1] == QStringLiteral("暂停加载"),
+              "switching to a loading track resubmits the loading label");
         player.toggle();
         check(player.waitsForPause(), "pausing while loading is remembered for the pending track");
         check(taskbar.toggleTooltip() == QStringLiteral("继续加载"),
@@ -256,15 +280,33 @@ bool runWindowsTaskbarChecks(Engine &engine) {
         check(player.waitsForPause(), "pause keeps a loading track paused when it finishes");
 
         // 服务模式：暂停意图由服务持有，界面只能读快照里的 preparingPlayback。
+        // 快照来自 playbackSnapshot()（服务进程里就是这么算的），不手写期望值。
+        player.playbackFromService = false;
+        const auto pausedSnapshot = player.playbackSnapshot();
+        // 先把缓存推到另一个状态，否则下面的断言可能只是读到上一次的提交结果。
+        player.loading = false;
+        player.state = {{"playing", true},   {"requested", true},  {"buffering", false},
+                        {"position", 45000}, {"duration", 180000}, {"error", ""}};
+        taskbar.updateButtons();
+        check(taskbar.m_submittedTips[1] == QStringLiteral("暂停"),
+              "the service block starts from a submitted pause label");
+        // 应用服务快照：加载中且服务已接受暂停意图。
         player.playbackFromService = true;
-        player.preparingPlayback = false;
-        player.failed = false;
+        player.loading = pausedSnapshot["loading"].toBool();
+        player.preparingPlayback = pausedSnapshot["preparingPlayback"].toBool();
         taskbar.updateButtons();
-        check(player.waitsForPause() && taskbar.m_submittedTips[1] == QStringLiteral("继续加载"),
-              "a service snapshot that stopped preparing submits the resumed-load label");
-        player.preparingPlayback = true;
+        check(!pausedSnapshot["preparingPlayback"].toBool() && player.waitsForPause() &&
+                  taskbar.m_submittedTips[1] == QStringLiteral("继续加载"),
+              "a paused-while-loading service snapshot submits the resumed-load label");
+
+        player.playbackFromService = false;
+        player.setPaused(false);
+        const auto preparingSnapshot = player.playbackSnapshot();
+        player.playbackFromService = true;
+        player.preparingPlayback = preparingSnapshot["preparingPlayback"].toBool();
         taskbar.updateButtons();
-        check(!player.waitsForPause() && taskbar.m_submittedTips[1] == QStringLiteral("暂停加载"),
+        check(preparingSnapshot["preparingPlayback"].toBool() && !player.waitsForPause() &&
+                  taskbar.m_submittedTips[1] == QStringLiteral("暂停加载"),
               "a still-preparing service snapshot submits the pause-load label");
         player.playbackFromService = false;
         player.preparingPlayback = false;
@@ -403,7 +445,7 @@ bool runWindowsTaskbarChecks(Engine &engine) {
           "restoration preserves the handle and registered buttons");
     window.destroy();
     check(!window.handle() && !taskbar.m_handle && !taskbar.m_iconHandle && (!tab || !IsWindow(tab)) &&
-              !taskbar.m_buttonsAdded,
+              !taskbar.m_buttonsAdded && taskbar.m_tabProperties == 0,
           "native destruction clears registration without recreating a window");
     window.show();
     check(waitFor([&] {

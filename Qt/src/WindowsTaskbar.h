@@ -38,6 +38,8 @@ class WindowsTaskbar : public QObject, public QAbstractNativeEventFilter {
         bool liked = false;
         /// 「继续加载」文案；必须计入缓存比较，否则其他状态位不变时 Explorer 收不到新文案。
         bool waitingForPause = false;
+        /// 加载中与播放中可能徽标相同但文案不同（「暂停加载」/「暂停」），也必须计入比较。
+        bool loading = false;
         int packed() const;
     };
 
@@ -50,6 +52,8 @@ class WindowsTaskbar : public QObject, public QAbstractNativeEventFilter {
     void updateTitle();
     void updateTaskbarTooltip();
     QString playbackStatusLabel() const;
+    /// 失败判定与文案保持一致：`MusicPlayer::failed` 与状态里的错误字段要共用同一条件。
+    bool playbackFailed() const;
     ThumbnailState thumbnailState() const;
     bool buttonEnabled(ThumbnailButton button) const;
     void activateButton(ThumbnailButton button);
@@ -81,6 +85,8 @@ class WindowsTaskbar : public QObject, public QAbstractNativeEventFilter {
     /// 实际提交给 Explorer 的按钮文案，供自检核对缓存比较有没有漏掉文案变化。
     std::array<QString, 4> m_submittedTips{};
     quint64 m_thumbnailRequests = 0;
+    /// 实际生效的标签属性，供自检核对 Peek 没有回退到静态位图。
+    DWORD m_tabProperties = 0;
     std::function<void(ThumbnailButton)> m_buttonActivation;
     std::function<void(const QString &)> m_buttonAction;
     ITaskbarList3 *m_taskbar = nullptr;
