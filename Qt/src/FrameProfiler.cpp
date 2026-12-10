@@ -37,6 +37,7 @@
 #include <QDateTime>
 #include <QJsonArray>
 #include <QQuickWindow>
+#include <QRect>
 
 namespace {
 #ifdef Q_OS_IOS
@@ -184,6 +185,11 @@ QString graphicsApiName(QQuickWindow *window) {
     default:
         return {};
     }
+}
+
+/** 矩形拆成数值键：QRect 直接放进 QVariantMap 会被 QJsonValue 转成 null。 */
+QVariantMap rectFields(const QRect &rect) {
+    return {{"x", rect.x()}, {"y", rect.y()}, {"width", rect.width()}, {"height", rect.height()}};
 }
 } // namespace
 
@@ -640,6 +646,17 @@ void FrameProfiler::sample() {
     m_metrics.insert("displayWidth", displayWidth);
     m_metrics.insert("displayHeight", displayHeight);
     m_metrics.insert("effectiveRenderScale", displayWidth > 0 ? double(renderWidth) / displayWidth : 0.);
+    {
+        const QScreen *screen = m_window ? m_window->screen() : nullptr;
+        m_metrics.insert("windowWidth", m_window ? m_window->width() : 0);
+        m_metrics.insert("windowHeight", m_window ? m_window->height() : 0);
+        m_metrics.insert("windowState", m_window ? int(m_window->windowState()) : 0);
+        m_metrics.insert("screenName", screen ? screen->name() : QString());
+        m_metrics.insert("screenGeometry", rectFields(screen ? screen->geometry() : QRect()));
+        m_metrics.insert("screenAvailableGeometry",
+                         rectFields(screen ? screen->availableGeometry() : QRect()));
+        m_metrics.insert("screenDpr", screen ? screen->devicePixelRatio() : 0.);
+    }
 #ifdef Q_OS_DARWIN
     const auto renderSettings = m_engine->renderConfiguration.snapshot();
     const bool fgGpuBudgetExceeded = renderer.value("details").toMap().value("presentation").toMap()
@@ -1274,7 +1291,15 @@ QJsonObject FrameProfiler::environment() const {
             {"windowWidth", m_window ? m_window->width() : 0},
             {"windowHeight", m_window ? m_window->height() : 0},
             {"devicePixelRatio", m_window ? m_window->devicePixelRatio() : 0},
-            {"screenRefreshHz", m_window && m_window->screen() ? m_window->screen()->refreshRate() : 0}};
+            {"screenRefreshHz", m_window && m_window->screen() ? m_window->screen()->refreshRate() : 0},
+            {"screenName", m_window && m_window->screen() ? m_window->screen()->name() : QString()},
+            {"screenGeometry",
+             QJsonObject::fromVariantMap(rectFields(m_window && m_window->screen() ? m_window->screen()->geometry()
+                                                                                    : QRect()))},
+            {"screenAvailableGeometry",
+             QJsonObject::fromVariantMap(
+                 rectFields(m_window && m_window->screen() ? m_window->screen()->availableGeometry() : QRect()))},
+            {"screenDpr", m_window && m_window->screen() ? m_window->screen()->devicePixelRatio() : 0.}};
 }
 
 /** 手动开启有界采集；与界面可见性解耦，便于记录最小化后的内存释放。 */
