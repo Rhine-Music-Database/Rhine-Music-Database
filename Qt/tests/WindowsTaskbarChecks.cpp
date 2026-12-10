@@ -76,6 +76,8 @@ bool runWindowsTaskbarChecks(Engine &engine) {
           "taskbar cover and buttons use a hidden owned tab");
     check((taskbar.m_tabProperties & STPF_USEAPPPEEKALWAYS) == STPF_USEAPPPEEKALWAYS,
           "the hidden tab keeps the app window as the Peek source");
+    check(taskbar.m_taskbarTooltipTarget == tab && taskbar.m_taskbarTooltip,
+          "the thumbnail tooltip follows the displayed tab instead of the main window");
     check(!taskbar.buttonFromId(WindowsTaskbar::FirstButtonId - 1) &&
               taskbar.buttonFromId(WindowsTaskbar::FirstButtonId) ==
                   WindowsTaskbar::ThumbnailButton::Previous &&

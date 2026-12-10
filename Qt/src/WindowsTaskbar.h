@@ -80,6 +80,8 @@ class WindowsTaskbar : public QObject, public QAbstractNativeEventFilter {
     qint64 m_previewPositionMs = 0;
     qint64 m_previewDurationMs = 0;
     std::optional<QString> m_taskbarTooltip;
+    /// 提示实际提交到的窗口；标签重建或创建晚于首次设提示时都要重新提交。
+    HWND m_taskbarTooltipTarget = nullptr;
     quint64 m_previewRefreshCount = 0;
     quint64 m_tooltipRefreshCount = 0;
     /// 实际提交给 Explorer 的按钮文案，供自检核对缓存比较有没有漏掉文案变化。

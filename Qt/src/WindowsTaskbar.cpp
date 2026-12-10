@@ -339,6 +339,7 @@ void WindowsTaskbar::resetPreview() {
     m_previewStatus.clear();
     m_previewPositionMs = 0;
     m_previewDurationMs = 0;
+    m_taskbarTooltipTarget = nullptr;
 }
 
 void WindowsTaskbar::updateTitle() {
@@ -408,11 +409,15 @@ void WindowsTaskbar::updateTaskbarTooltip() {
     } else {
         tooltip = QString::fromLatin1(AppIdentity::DisplayName);
     }
-    if (m_taskbarTooltip && *m_taskbarTooltip == tooltip) {
+    // 提示必须跟着实际显示缩略图的窗口走：悬停缩略图由注册的隐藏标签提供，
+    // 发给主窗口时 Explorer 读不到，也会在标签重建后继续用旧目标。
+    const auto target = thumbnailWindow();
+    if (m_taskbarTooltipTarget == target && m_taskbarTooltip && *m_taskbarTooltip == tooltip) {
         return;
     }
-    const auto result = m_taskbar->SetThumbnailTooltip(m_handle, reinterpret_cast<LPCWSTR>(tooltip.utf16()));
+    const auto result = m_taskbar->SetThumbnailTooltip(target, reinterpret_cast<LPCWSTR>(tooltip.utf16()));
     if (SUCCEEDED(result)) {
+        m_taskbarTooltipTarget = target;
         m_taskbarTooltip = tooltip;
         ++m_tooltipRefreshCount;
     }
