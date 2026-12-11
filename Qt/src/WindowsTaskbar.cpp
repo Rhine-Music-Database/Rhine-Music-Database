@@ -263,6 +263,9 @@ LRESULT CALLBACK WindowsTaskbar::iconWindowProc(HWND window, UINT message, WPARA
     if (!taskbar) {
         return DefWindowProcW(window, message, wParam, lParam);
     }
+    if (taskbar->forwardIconWindowCommand(message, wParam, lParam)) {
+        return 0;
+    }
     MSG event{};
     event.hwnd = window;
     event.message = message;
@@ -274,6 +277,53 @@ LRESULT CALLBACK WindowsTaskbar::iconWindowProc(HWND window, UINT message, WPARA
     }
     return DefWindowProcW(window, message, wParam, lParam);
 }
+
+bool WindowsTaskbar::forwardIconWindowCommand(UINT message, WPARAM wParam, LPARAM lParam) {
+    // 隐藏标签不是独立窗口，它只是主窗口在任务栏上的第二张脸：Explorer 点缩略图、
+    // 系统菜单的还原/最小化、以及关闭都会投给它。留在标签上只会操作这颗 1×1 窗口
+    // （主窗口仍最小化，关闭也只销毁标签并留下失效句柄）。
+    switch (message) {
+    case WM_ACTIVATE:
+        // 与微软 TabThumbnails 示例一致：任务栏激活标签时把激活交回主窗口。
+        if (LOWORD(wParam) == WA_ACTIVE && m_window) {
+            QTimer::singleShot(0, this, [this] {
+                if (m_window) {
+                    m_window->requestActivate();
+                }
+            });
+        }
+        return false;
+    case WM_SYSCOMMAND: {
+        // 除关闭外的系统命令一律转给主窗口，移动/缩放/最小化/还原才作用在真正的窗口上。
+        if ((wParam & 0xFFF0) == SC_CLOSE) {
+            return false;
+        }
+        if (m_handle && IsWindow(m_handle)) {
+            SendMessageW(m_handle, WM_SYSCOMMAND, wParam, lParam);
+            return true;
+        }
+        return false;
+    }
+    case WM_CLOSE:
+        // 关闭缩略图等于关闭应用：交回主窗口走正常关闭流程，标签本身保留到窗口真正析构。
+        if (m_window) {
+            QTimer::singleShot(0, this, [this] {
+                if (m_window) {
+                    m_window->close();
+                }
+            });
+        }
+        return true;
+    case WM_NCDESTROY:
+        // 窗口被系统销毁时不留失效句柄，注册与自检都以句柄是否存在为准。
+        m_iconHandle = nullptr;
+        m_tabProperties = 0;
+        return false;
+    default:
+        return false;
+    }
+}
+
 void WindowsTaskbar::initializePreview() {
     if (!m_handle) {
         return;
@@ -587,6 +637,16 @@ QString WindowsTaskbar::toggleTooltip() const {
     return player.waitsForPause() ? QStringLiteral("继续加载") : QStringLiteral("暂停加载");
 }
 
+bool WindowsTaskbar::toggleWantsPause() const {
+    const auto &player = m_engine->app->music.player;
+    // 冷加载取址时 requested 与 playing 都是 false，playIntent() 会把「暂停加载」判成
+    // 恢复；加载中必须按等待暂停意图判断，与 toggleTooltip() 的文案同源。
+    if (player.loading) {
+        return !player.waitsForPause();
+    }
+    return player.playIntent();
+}
+
 bool WindowsTaskbar::handleWindowEvent(const MSG &event, qintptr *result) {
     if (event.message == WM_DWMSENDICONICTHUMBNAIL) {
         ++m_thumbnailRequests;
@@ -681,7 +741,8 @@ WindowsTaskbar::ThumbnailState WindowsTaskbar::thumbnailState() const {
     state.enabled[int(ThumbnailButton::Toggle)] = hasTrack;
     state.enabled[int(ThumbnailButton::Next)] = canSkip;
     state.enabled[int(ThumbnailButton::Like)] = canLike;
-    state.playing = player.playIntent();
+    // 图标、提示与命令同源：加载中按等待暂停意图，其余按播放意图。
+    state.playing = toggleWantsPause();
     state.liked = liked;
     // 服务模式下暂停意图只存在于服务快照，必须用 waitsForPause() 而不是本地字段。
     state.waitingForPause = hasTrack && player.waitsForPause();
@@ -703,13 +764,13 @@ void WindowsTaskbar::activateButton(ThumbnailButton button) {
         action = QStringLiteral("player:prev");
         break;
     case ThumbnailButton::Toggle: {
-        // 图标与命令使用同一个播放意图：缓冲时 requested=true、playing=false，
-        // 统一走 toggle 会被判成「恢复」；加载中已点过暂停则要发恢复来取消暂停意图。
+        // 图标、提示与命令使用同一判定（toggleWantsPause）：加载中看等待暂停意图，
+        // 否则冷加载取址阶段 requested/playing 都为假，会把「暂停加载」发成恢复。
         // 失败后的同一颗按钮负责重试，重试和换曲重载都只能回到 toggle() 的失败分支。
         const auto model = thumbnailState();
-        action = playbackFailed()                          ? QStringLiteral("player:toggle")
-                 : model.waitingForPause || !model.playing ? QStringLiteral("player:resume")
-                                                           : QStringLiteral("player:pause");
+        action = playbackFailed() ? QStringLiteral("player:toggle")
+                 : model.playing  ? QStringLiteral("player:pause")
+                                  : QStringLiteral("player:resume");
         break;
     }
     case ThumbnailButton::Next:

@@ -5,6 +5,7 @@
 #include <QCoreApplication>
 #include <QDebug>
 #include <QElapsedTimer>
+#include <QEvent>
 #include <QGuiApplication>
 #include <QScopedValueRollback>
 #include <QThread>
@@ -68,7 +69,7 @@ bool runWindowsTaskbarChecks(Engine &engine) {
     check(waitFor([&] { return taskbar.m_taskbar && taskbar.m_buttonsAdded; }),
           "native taskbar accepts thumbnail buttons");
     const auto hwnd = reinterpret_cast<HWND>(window.winId());
-    const auto tab = taskbar.m_iconHandle;
+    auto tab = taskbar.m_iconHandle;
     check(taskbar.m_handle == hwnd && taskbar.m_previewConfigured,
           "custom preview and thumbnail controls share the real taskbar window");
     check(tab && tab != hwnd && taskbar.thumbnailWindow() == tab && GetWindow(tab, GW_OWNER) == hwnd &&
@@ -85,6 +86,22 @@ bool runWindowsTaskbarChecks(Engine &engine) {
                   WindowsTaskbar::ThumbnailButton::Like &&
               !taskbar.buttonFromId(taskbar.buttonId(WindowsTaskbar::ThumbnailButton::Like) + 1),
           "thumbnail button id mapping covers every valid boundary");
+    // 隐藏标签在任务栏上代表主窗口：点击缩略图的还原、系统菜单的最小化/还原、关闭
+    // 都要交回主窗口。留在标签上只会操作这颗 1×1 窗口（主窗口仍最小化，关闭只销毁标签）。
+    SendMessageW(hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0);
+    check(waitFor([&] { return IsIconic(hwnd); }), "the regression window minimizes for the forwarding check");
+    SendMessageW(tab, WM_SYSCOMMAND, SC_RESTORE, 0);
+    check(waitFor([&] { return !IsIconic(hwnd); }), "restoring the hidden tab restores the main window");
+    SendMessageW(tab, WM_SYSCOMMAND, SC_MINIMIZE, 0);
+    check(waitFor([&] { return IsIconic(hwnd); }), "minimizing the hidden tab minimizes the main window");
+    SendMessageW(tab, WM_SYSCOMMAND, SC_RESTORE, 0);
+    check(waitFor([&] { return !IsIconic(hwnd); }),
+          "the main window restores again for the remaining checks");
+    // 最小化/还原会让 Qt 重新注册任务栏标签，后面的断言必须用新句柄。
+    check(waitFor([&] { return taskbar.m_iconHandle != nullptr && IsWindow(taskbar.m_iconHandle); }),
+          "the hidden tab is registered again after restore");
+    tab = taskbar.m_iconHandle;
+
     {
         QScopedValueRollback<bool> preferences(engine.host.offline, false);
         check(engine.host.preference("taskbar-title").isEmpty(),
@@ -316,6 +333,31 @@ bool runWindowsTaskbarChecks(Engine &engine) {
         player.state["requested"] = false;
         emit player.changed();
 
+        // 冷加载首次取址：requested 与 playing 都为假、服务仍在准备。文案是「暂停加载」，
+        // 点下去必须是暂停；按 playIntent() 判断会发成恢复，歌曲拿到地址后仍会自动播放。
+        player.playbackFromService = true;
+        player.preparingPlayback = true;
+        player.loading = true;
+        player.failed = false;
+        player.state = {{"playing", false}, {"requested", false}, {"buffering", false},
+                        {"position", 0},    {"duration", 0},      {"error", ""}};
+        emit player.changed();
+        check(!player.playIntent() && !player.waitsForPause() &&
+                  taskbar.toggleTooltip() == QStringLiteral("暂停加载"),
+              "the first address fetch announces the pending pause");
+        check(taskbar.thumbnailState().playing,
+              "the loading control shows pause before any play intent exists");
+        activatedActions.clear();
+        taskbar.updateButtons();
+        PostMessageW(hwnd, WM_COMMAND,
+                     MAKEWPARAM(taskbar.buttonId(WindowsTaskbar::ThumbnailButton::Toggle), THBN_CLICKED), 0);
+        check(waitFor([&] { return activatedActions.size() == 1; }) &&
+                  activatedActions.front() == QStringLiteral("player:pause"),
+              "the first address fetch pauses instead of resuming");
+        player.playbackFromService = false;
+        player.preparingPlayback = false;
+        player.loading = false;
+
         player.coverImage = QStringLiteral("missing-taskbar-cover");
         player.loading = false;
         player.state = {{"playing", false}, {"requested", false}, {"buffering", false},
@@ -340,19 +382,22 @@ bool runWindowsTaskbarChecks(Engine &engine) {
     preview.message = WM_DWMSENDICONICLIVEPREVIEWBITMAP;
     check(!taskbar.nativeEventFilter({}, &preview, &liveResult) && liveResult == -1,
           "Peek keeps the main window live instead of a static bitmap");
-    if (tab) {
+    {
         // DWM 的缩略图请求是同步投递到标签 HWND 的，不经过 Qt 的事件过滤器。
         // 这里用 SendMessageW 复现真实投递：隐藏窗口必须有自己的窗口过程。
+        // 最小化等生命周期会让 Qt 重新注册标签，所以每次都取当前句柄。
+        const auto liveTab = taskbar.m_iconHandle;
+        check(liveTab && IsWindow(liveTab), "the hidden tab is registered for synchronous messages");
         const auto before = taskbar.m_thumbnailRequests;
-        check(SendMessageW(tab, WM_DWMSENDICONICTHUMBNAIL, 0, MAKELPARAM(160, 240)) == 0 &&
+        check(SendMessageW(liveTab, WM_DWMSENDICONICTHUMBNAIL, 0, MAKELPARAM(160, 240)) == 0 &&
                   taskbar.m_thumbnailRequests == before + 1,
               "the hidden tab answers synchronous thumbnail requests");
         const auto smallBefore = taskbar.m_thumbnailRequests;
-        check(SendMessageW(tab, WM_DWMSENDICONICTHUMBNAIL, 0, MAKELPARAM(96, 48)) == 0 &&
+        check(SendMessageW(liveTab, WM_DWMSENDICONICTHUMBNAIL, 0, MAKELPARAM(96, 48)) == 0 &&
                   taskbar.m_thumbnailRequests == smallBefore + 1,
               "small thumbnails still reach the hidden tab");
         MSG filtered{};
-        filtered.hwnd = tab;
+        filtered.hwnd = liveTab;
         filtered.message = WM_DWMSENDICONICTHUMBNAIL;
         filtered.lParam = MAKELPARAM(96, 48);
         qintptr filteredResult = -1;
@@ -361,7 +406,7 @@ bool runWindowsTaskbarChecks(Engine &engine) {
         // 悬浮预览的按钮属于注册的标签，点击回到标签 HWND。
         activatedActions.clear();
         taskbar.updateButtons();
-        PostMessageW(tab, WM_COMMAND,
+        PostMessageW(liveTab, WM_COMMAND,
                      MAKEWPARAM(taskbar.buttonId(WindowsTaskbar::ThumbnailButton::Next), THBN_CLICKED), 0);
         check(waitFor([&] { return activatedActions.size() == 1; }) &&
                   activatedActions.front() == QStringLiteral("player:next"),
@@ -455,6 +500,29 @@ bool runWindowsTaskbarChecks(Engine &engine) {
                      taskbar.m_buttonsAdded;
           }),
           "new native handle registers thumbnail buttons");
+    {
+        // 关闭缩略图等于关闭应用：关闭请求要交给主窗口处理，标签不能留下失效句柄。
+        // 这里拦下 QCloseEvent，主窗口保持可用，只验证投递方向与句柄状态。
+        struct CloseWatcher : QObject {
+            int *requests = nullptr;
+            bool eventFilter(QObject *, QEvent *event) override {
+                if (event->type() == QEvent::Close) {
+                    ++*requests;
+                    return true;
+                }
+                return false;
+            }
+        } watcher;
+        int closeRequests = 0;
+        watcher.requests = &closeRequests;
+        window.installEventFilter(&watcher);
+        SendMessageW(taskbar.m_iconHandle, WM_CLOSE, 0, 0);
+        check(waitFor([&] { return closeRequests == 1; }),
+              "closing the hidden tab asks the main window to close");
+        check(!taskbar.m_iconHandle || IsWindow(taskbar.m_iconHandle),
+              "closing never leaves a stale tab handle");
+        window.removeEventFilter(&watcher);
+    }
     QWindow lateWindow;
     lateWindow.setTitle(QStringLiteral("Rhine late taskbar binding"));
     lateWindow.setFlags(Qt::Window | Qt::WindowTitleHint | Qt::WindowSystemMenuHint |

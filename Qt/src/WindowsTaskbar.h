@@ -61,7 +61,12 @@ class WindowsTaskbar : public QObject, public QAbstractNativeEventFilter {
     static UINT buttonId(ThumbnailButton button);
     QImage previewImage(QSize bounds) const;
     QString toggleTooltip() const;
+    /// 任务栏「切换」按钮下一次点击是否表示暂停：加载中按等待暂停意图，其余按播放意图。
+    /// 图标、提示与命令共用它，冷加载取址时 requested/playing 都为假也不会误发恢复。
+    bool toggleWantsPause() const;
     bool handleWindowEvent(const MSG &event, qintptr *result);
+    /// 隐藏标签在任务栏上代表主窗口：激活、系统命令与关闭都转给主窗口，标签自己只承接缩略图。
+    bool forwardIconWindowCommand(UINT message, WPARAM wParam, LPARAM lParam);
     // 隐藏窗口自己处理 Explorer/DWM 的同步消息；Qt 的事件过滤器只覆盖 Qt 创建的窗口。
     static LRESULT CALLBACK iconWindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam);
     Engine *m_engine;
