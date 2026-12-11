@@ -296,6 +296,8 @@ set(RHINE_APP_SOURCES
     Qt/src/render/RhiPresentationBackend.cpp
     Qt/src/render/PresentationShell.cpp
     Qt/src/render/PresentationShell.h
+    Qt/src/ArchiveTextureWorker.cpp
+    Qt/src/ArchiveTextureWorker.h
     Qt/src/DiscLabelCache.cpp
     Qt/src/DiscLabelCache.h
     Qt/src/Glyphs.cpp
@@ -868,6 +870,10 @@ if(RHINE_SQL_CACHE)
 endif()
 if(WIN32)
     target_sources(RhinePlatformRegression PRIVATE Qt/src/PlatformWindows.cpp)
+    qt_add_executable(RhineWindowsBridgeProxyRegression Qt/tests/WindowsBridgeProxyChecks.cpp)
+    target_include_directories(RhineWindowsBridgeProxyRegression PRIVATE Qt/src)
+    target_link_libraries(RhineWindowsBridgeProxyRegression PRIVATE Qt6::Network)
+    add_test(NAME qt_windows_bridge_proxy_regression COMMAND RhineWindowsBridgeProxyRegression)
     target_link_libraries(
         RhinePlatformRegression
         PRIVATE Qt6::Qml
