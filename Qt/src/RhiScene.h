@@ -10,6 +10,9 @@
 
 class Engine;
 
+/** #155：极窄竖屏歌曲页不再绘制资料库架体（Glass_Rack）的判定，供渲染端与回归测试共用。 */
+bool hideRackForNarrowSongPage(const QJsonObject &frame);
+
 /** 唯一的场景渲染入口：烘焙材质、唱片、时域输入及最终合成。 */
 class RhiScene : public QQuickRhiItem {
     Q_OBJECT

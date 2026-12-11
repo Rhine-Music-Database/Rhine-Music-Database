@@ -226,6 +226,7 @@ void NativeScene::emitFrame(double time, bool songDetail) {
              {"returningAgeMax", returningAgeMax},
              {"time", time},
              {"draws", draws},
+             {"aspect", m_height > 0. ? m_width / m_height : 1.},
              {"view", m_view.json()},
              {"projection", m_projection.json()},
              {"eye", m_eye.json()},
