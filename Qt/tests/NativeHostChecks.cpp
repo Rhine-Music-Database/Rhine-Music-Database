@@ -14,10 +14,12 @@
 #include <QElapsedTimer>
 #include <QJsonArray>
 #include <QThread>
+#include "RhiScene.h"
 
 #ifdef Q_OS_IOS
 bool runIOSBridgeChecks(const QString &root);
 #endif
+bool checkNarrowSongPageRackVisibility();
 
 namespace {
 bool waitFor(const std::function<bool()> &ready) {
@@ -213,6 +215,7 @@ bool runNativeHostChecks(const QString &root) {
     };
     int replies = 0;
     bool ok = checkMarketReleaseCompatibility();
+    ok &= checkNarrowSongPageRackVisibility();
     // descriptor 在桥启动前加载；core-only 时仍保留 siren/local。
     const auto &registry = ProviderRegistry::instance();
     ok &= registry.contains("siren") && registry.contains("local");
@@ -514,3 +517,62 @@ bool runNativeHostChecks(const QString &root) {
             << (ok ? "passed" : "FAILED");
     return ok;
 }
+
+// ===== issue #155：极窄竖屏歌曲页隐藏资料库架体 =====
+bool checkNarrowSongPageRackVisibility() {
+    struct RackCase {
+        QString name;
+        QJsonObject frame;
+        bool expected;
+    };
+    const auto base = [] {
+        return QJsonObject{{"mobileHud", true},
+                           {"mode", QStringLiteral("detail")},
+                           {"viewer", false},
+                           {"songPanelTop", .42},
+                           {"aspect", .2577}};
+    };
+    const auto tweak = [](QJsonObject frame, const char *key, const QJsonValue &value) {
+        frame[key] = value;
+        return frame;
+    };
+    QVector<RackCase> cases{
+        {QStringLiteral("narrow 0.2577"), base(), true},
+        {QStringLiteral("aspect 0.28 boundary"), tweak(base(), "aspect", .28), false},
+        {QStringLiteral("aspect 0.35"), tweak(base(), "aspect", .35), false},
+        {QStringLiteral("aspect 0.4613"), tweak(base(), "aspect", .4613), false},
+        {QStringLiteral("aspect 1.0385"), tweak(base(), "aspect", 1.0385), false},
+        {QStringLiteral("aspect 1.7778"), tweak(base(), "aspect", 1.7778), false},
+        {QStringLiteral("viewer"), tweak(base(), "viewer", true), false},
+        {QStringLiteral("archive mode"), tweak(base(), "mode", QStringLiteral("archive")), false},
+        {QStringLiteral("no song panel"), tweak(base(), "songPanelTop", 0.), false},
+        {QStringLiteral("desktop hud"), tweak(base(), "mobileHud", false), false},
+    };
+    auto missingAspect = base();
+    missingAspect.remove(QStringLiteral("aspect"));
+    cases.append({QStringLiteral("missing aspect"), missingAspect, false});
+
+    bool ok = true;
+    for (const auto &entry : cases) {
+        const bool actual = hideRackForNarrowSongPage(entry.frame);
+        qInfo().noquote() << "[narrow-rack] case=" << entry.name << "expected=" << (entry.expected ? 1 : 0)
+                          << "actual=" << (actual ? 1 : 0) << (actual == entry.expected ? "PASS" : "FAIL");
+        if (actual != entry.expected) {
+            qCritical() << "Narrow song page rack gate mismatch" << entry.name << "expected" << entry.expected
+                        << "actual" << actual << entry.frame;
+            ok = false;
+        }
+    }
+    // 邊界必須嚴格小於 0.28：0.2799 隱藏、0.2801 保留。
+    const bool belowBoundary = hideRackForNarrowSongPage(tweak(base(), "aspect", .2799));
+    const bool aboveBoundary = hideRackForNarrowSongPage(tweak(base(), "aspect", .2801));
+    qInfo().noquote() << "[narrow-rack] boundary 0.2799=" << (belowBoundary ? 1 : 0) << "0.2801="
+                      << (aboveBoundary ? 1 : 0) << (belowBoundary && !aboveBoundary ? "PASS" : "FAIL");
+    if (!belowBoundary || aboveBoundary) {
+        qCritical() << "Narrow song page rack threshold is not a strict upper bound at 0.28";
+        ok = false;
+    }
+    return ok;
+}
+// ===== end issue #155 =====
+

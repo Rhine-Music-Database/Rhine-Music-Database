@@ -67,6 +67,16 @@
 #include <map>
 #include <vector>
 
+bool hideRackForNarrowSongPage(const QJsonObject &frame) {
+    // #155：极窄竖屏歌曲页按 6.3/aspect 放大竖向视角，资料库架体会被拉进画面并压住唱片下缘。
+    // 歌曲页不展示架体：实测 aspect=0.2577 时遮挡唱片 1190 个采样像素，0.28/0.35/0.42/0.46
+    // 与 393×852（0.4613）均为 0，故取 0.28 为上界。
+    constexpr double rackHiddenBelowAspect = 0.28;
+    return frame.value("mobileHud").toBool() && frame.value("mode") == "detail" &&
+           !frame.value("viewer").toBool() && frame.value("songPanelTop").toDouble() > 0. &&
+           frame.value("aspect").toDouble(1.) < rackHiddenBelowAspect;
+}
+
 // 烘焙场景与最终合成共用唯一渲染入口。
 namespace RhineRendering {
 // 同一渲染通道和 GLSL 方程经 Qt Shader Tools 编译为 Metal / HLSL / SPIR-V。
@@ -2261,6 +2271,9 @@ class Renderer {
         for (auto v : f["draws"].toArray()) {
             auto d = v.toObject();
             const auto name = d["name"].toString();
+            if (name == "Glass_Rack" && hideRackForNarrowSongPage(f)) {
+                continue;
+            }
             if (name.startsWith("Glass_")) {
                 const bool selected = d["musicSelected"].toBool();
                 const auto cardKey = selected ? currentKey : d["musicKey"].toString();
