@@ -309,7 +309,7 @@ bool MusicPlayer::enqueue(const QJsonObject &track, bool next) {
 /** 停止旧音源并推进代数，先完成元数据再交付播放；迟到的地址不能恢复旧曲目。 */
 void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std::optional<int> queueIndex,
                        bool preview, std::optional<QJsonObject> resume,
-                       std::optional<CollectionSource> collection) {
+                       std::optional<CollectionSource> collection, bool loadPaused) {
     QJsonObject arguments{{"track", track}, {"preview", preview}};
     if (source) {
         arguments["source"] = *source;
@@ -336,7 +336,9 @@ void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std:
         return;
     }
     m_reporter.onTrackFinished(QStringLiteral("switched"), state["position"].toDouble());
-    const bool resumePaused = resume && !resume->value("requested").toBool();
+    // loadPaused 是“以暂停姿态装载”的独立语义，不能借 resume 对象表达：
+    // resume 会置 m_restoringSession，跳过 trackSelected，界面无法跟随暂停态切歌。
+    const bool resumePaused = resume ? !resume->value("requested").toBool() : loadPaused;
     if (!resumePaused) {
         emit playbackStarting();
     }
@@ -364,7 +366,8 @@ void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std:
         queue.shuffle();
     }
     const auto generation = ++m_generation;
-    m_resumePosition = resume ? std::optional<double>(resume->value("position").toDouble()) : std::nullopt;
+    m_resumePosition = resume ? std::optional<double>(resume->value("position").toDouble())
+                              : (loadPaused ? std::optional<double>(0.) : std::nullopt);
     m_resumePaused = resumePaused;
     m_restoringSession = resume.has_value();
     m_recoveryAttempts = 0;
@@ -1103,12 +1106,12 @@ void MusicPlayer::volume(double value) {
     m_host->setPreference("volume", QString::number(volume));
 }
 
-void MusicPlayer::next(int direction, bool ended) {
-    if (remoteCommand("next", {{"direction", direction}, {"ended", ended}})) {
-        return;
+bool MusicPlayer::next(int direction, bool ended, bool paused) {
+    if (remoteCommand("next", {{"direction", direction}, {"ended", ended}, {"paused", paused}})) {
+        return true;
     }
     if (queue.isEmpty()) {
-        return;
+        return false;
     }
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     invalidateAppleTransition();
@@ -1119,7 +1122,7 @@ void MusicPlayer::next(int direction, bool ended) {
     if (selected < 0) {
         status = QStringLiteral("队列已播放完");
         emit changed();
-        return;
+        return false;
     }
 #if RHINE_SENTRY
     if (!ended) {
@@ -1127,7 +1130,13 @@ void MusicPlayer::next(int direction, bool ended) {
                                                   : RhineSentry::PlaybackAction::Next);
     }
 #endif
-    play(queue.at(selected), std::nullopt, selected);
+    if (paused) {
+        // 暂停/停止状态下切歌：以暂停姿态装载，避免先出声再压住；trackSelected 照常发射。
+        play(queue.at(selected), std::nullopt, selected, false, std::nullopt, std::nullopt, true);
+    } else {
+        play(queue.at(selected), std::nullopt, selected);
+    }
+    return true;
 }
 
 void MusicPlayer::remove(int selected) {
