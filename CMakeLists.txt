@@ -899,10 +899,16 @@ if(WIN32)
     target_compile_options(RhineWindowsWindowSizeRegression PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
     target_link_libraries(RhineWindowsWindowSizeRegression PRIVATE Qt6::Gui user32)
     add_test(NAME qt_windows_window_size_regression COMMAND RhineWindowsWindowSizeRegression)
-    set_tests_properties(qt_windows_window_size_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows")
+    # 测试在 initializePortable() 之前就构造 QTemporaryDir，此时用的是进程启动时的 TEMP。
+    # 目录必须预先存在，否则 QTemporaryDir 分配失败会误报「Could not isolate window placement settings」。
+    file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/test-temp/window-size
+                        ${CMAKE_CURRENT_BINARY_DIR}/test-temp/window-size-scaled)
+    set_tests_properties(qt_windows_window_size_regression PROPERTIES ENVIRONMENT
+        "QT_QPA_PLATFORM=windows;TEMP=${CMAKE_CURRENT_BINARY_DIR}/test-temp/window-size;TMP=${CMAKE_CURRENT_BINARY_DIR}/test-temp/window-size")
     add_test(NAME qt_windows_window_size_scaled_regression COMMAND RhineWindowsWindowSizeRegression)
     set_tests_properties(qt_windows_window_size_scaled_regression
-                         PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows;QT_SCALE_FACTOR=1.25")
+                         PROPERTIES ENVIRONMENT
+        "QT_QPA_PLATFORM=windows;QT_SCALE_FACTOR=1.25;TEMP=${CMAKE_CURRENT_BINARY_DIR}/test-temp/window-size-scaled;TMP=${CMAKE_CURRENT_BINARY_DIR}/test-temp/window-size-scaled")
     target_link_libraries(
         RhinePlatformRegression
         PRIVATE Qt6::Qml

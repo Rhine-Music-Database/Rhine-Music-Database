@@ -2,6 +2,7 @@
 
 #include "AppStorage.h"
 
+#include <QAbstractNativeEventFilter>
 #include <QEvent>
 #include <QGuiApplication>
 #include <QScreen>
@@ -21,7 +22,7 @@ constexpr auto screenKey = "window/normal-screen";
 constexpr auto maximizedKey = "window/maximized";
 constexpr auto minimumSize = QSize(320, 540);
 
-class WindowSizeTracker final : public QObject {
+class WindowSizeTracker final : public QObject, public QAbstractNativeEventFilter {
   public:
     explicit WindowSizeTracker(QWindow *window) : QObject(window), m_window(window) {
         m_saveTimer.setSingleShot(true);
@@ -30,7 +31,35 @@ class WindowSizeTracker final : public QObject {
         connect(qApp, &QCoreApplication::aboutToQuit, this, &WindowSizeTracker::save);
         connect(window, &QWindow::windowStateChanged, this, &WindowSizeTracker::rememberState);
         window->installEventFilter(this);
+        qApp->installNativeEventFilter(this);
         rememberState(window->windowState());
+    }
+
+    ~WindowSizeTracker() override {
+        qApp->removeNativeEventFilter(this);
+    }
+
+    bool nativeEventFilter(const QByteArray &, void *message, qintptr *) override {
+        const auto *event = static_cast<MSG *>(message);
+        if (event->message != WM_ENTERSIZEMOVE && event->message != WM_EXITSIZEMOVE) {
+            return false;
+        }
+        const auto handle = reinterpret_cast<HWND>(m_window->winId());
+        if (!handle || event->hwnd != handle) {
+            return false;
+        }
+        // 只有用户手势（拖边缩放、拖标题栏移动）能进入 Win32 的模态尺寸循环，
+        // 程序自己调的 resize()/setGeometry() 不会触发这对消息。
+        if (event->message == WM_ENTERSIZEMOVE) {
+            m_userGesture = true;
+        } else {
+            m_userGesture = false;
+            // 循环结束时取最终几何：拖动过程中的 Resize 可能还落后于原生客户区。
+            // 手势已定稿，直接落盘，不必等 300ms 防抖。
+            remember();
+            save();
+        }
+        return false;
     }
 
   protected:
@@ -38,7 +67,9 @@ class WindowSizeTracker final : public QObject {
         switch (event->type()) {
         case QEvent::Move:
         case QEvent::Resize:
-            remember();
+            if (m_userGesture) {
+                remember();
+            }
             break;
         case QEvent::Hide:
         case QEvent::Close:
@@ -52,20 +83,17 @@ class WindowSizeTracker final : public QObject {
 
   private:
     void rememberState(Qt::WindowState state) {
-        if (state == Qt::WindowNoState) {
-            remember();
-        } else if (state != Qt::WindowMaximized) {
-            // Minimize and fullscreen preserve the last windowed state.
-            save();
+        if (state == Qt::WindowNoState || state == Qt::WindowMaximized) {
+            const bool maximized = state == Qt::WindowMaximized;
+            if (m_maximized != maximized) {
+                m_maximized = maximized;
+                m_dirty = true;
+                m_saveTimer.start();
+            }
             return;
         }
-
-        const bool maximized = state == Qt::WindowMaximized;
-        if (m_maximized != maximized) {
-            m_maximized = maximized;
-            m_dirty = true;
-            m_saveTimer.start();
-        }
+        // Minimize and fullscreen preserve the last windowed state.
+        save();
     }
 
     void remember() {
@@ -84,11 +112,10 @@ class WindowSizeTracker final : public QObject {
         if (m_window->windowStates() & (Qt::WindowMinimized | Qt::WindowMaximized | Qt::WindowFullScreen)) {
             return false;
         }
-        // Qt may deliver the resize before publishing its new state. The main window
-        // has WS_THICKFRAME in windowed mode, which Qt removes before resizing to fullscreen.
+        // 主窗是无边框的，没有 WS_THICKFRAME，不能用样式位区分"用户窗口"与全屏；
+        // 真正要排除的是原生的最大化/最小化状态。
         const auto handle = reinterpret_cast<HWND>(m_window->winId());
-        const auto style = GetWindowLongPtrW(handle, GWL_STYLE);
-        return (style & WS_THICKFRAME) && !(style & (WS_MINIMIZE | WS_MAXIMIZE));
+        return handle && !IsZoomed(handle) && !IsIconic(handle);
     }
 
     void save() {
@@ -114,6 +141,7 @@ class WindowSizeTracker final : public QObject {
     QTimer m_saveTimer;
     bool m_maximized = false;
     bool m_dirty = false;
+    bool m_userGesture = false;
 };
 } // namespace
 
