@@ -24,6 +24,9 @@ class WindowsTaskbar : public QObject, public QAbstractNativeEventFilter {
     ~WindowsTaskbar() override;
     void bindWindow(QWindow *window);
     bool nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result) override;
+    HWND previewWindow() const { return m_iconHandle; }
+    /// 缩略图请求的 lParam 低字是宽、高字是高（`WM_DWMSENDICONICTHUMBNAIL` 约定）。
+    static QSize thumbnailSizeFromLParam(LPARAM lParam);
 
   protected:
     bool eventFilter(QObject *watched, QEvent *event) override;

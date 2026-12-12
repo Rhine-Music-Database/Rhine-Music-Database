@@ -244,12 +244,17 @@ void WindowsTaskbar::ensureIconWindow() {
         RegisterClassExW(&wc);
         registered = true;
     }
-    m_iconHandle = CreateWindowExW(WS_EX_TOOLWINDOW, kClass, LR"(Rhine taskbar icon)", WS_POPUP, 0, 0, 1, 1,
-                                   m_handle, nullptr, GetModuleHandleW(nullptr), this);
+    m_iconHandle =
+        CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED, kClass, LR"(Rhine taskbar icon)",
+                        WS_POPUP, 0, 0, 1, 1, m_handle, nullptr, GetModuleHandleW(nullptr), this);
     if (m_iconHandle) {
         SetWindowLongPtrW(m_iconHandle, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
         const auto caption = QString::fromLatin1(AppIdentity::DisplayName);
         SetWindowTextW(m_iconHandle, reinterpret_cast<LPCWSTR>(caption.utf16()));
+        // DWM 只给参与合成的窗口投递缩略图请求；不显示的窗口拿不到请求，只能画成白色占位。
+        // 全透明 + 不激活让它在合成里存在，但对用户不可见、也不抢焦点。
+        SetLayeredWindowAttributes(m_iconHandle, 0, 0, LWA_ALPHA);
+        ShowWindow(m_iconHandle, SW_SHOWNOACTIVATE);
     }
 }
 
@@ -647,10 +652,14 @@ bool WindowsTaskbar::toggleWantsPause() const {
     return player.playIntent();
 }
 
+QSize WindowsTaskbar::thumbnailSizeFromLParam(LPARAM lParam) {
+    return QSize(LOWORD(lParam), HIWORD(lParam));
+}
+
 bool WindowsTaskbar::handleWindowEvent(const MSG &event, qintptr *result) {
     if (event.message == WM_DWMSENDICONICTHUMBNAIL) {
         ++m_thumbnailRequests;
-        const auto picture = previewImage(QSize(HIWORD(event.lParam), LOWORD(event.lParam)));
+        const auto picture = previewImage(thumbnailSizeFromLParam(event.lParam));
         if (!picture.isNull()) {
             if (const auto bitmap = createBitmap(picture)) {
                 DwmSetIconicThumbnail(event.hwnd, bitmap, 0);

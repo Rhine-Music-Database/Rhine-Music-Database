@@ -76,8 +76,8 @@ bool runWindowsTaskbarChecks(Engine &engine) {
     check(taskbar.m_handle == hwnd && taskbar.m_previewConfigured,
           "custom preview and thumbnail controls share the real taskbar window");
     check(tab && tab != hwnd && taskbar.thumbnailWindow() == tab && GetWindow(tab, GW_OWNER) == hwnd &&
-              !IsWindowVisible(tab) && (GetWindowLongPtrW(tab, GWL_EXSTYLE) & WS_EX_TOOLWINDOW),
-          "taskbar cover and buttons use a hidden owned tab");
+              IsWindowVisible(tab) && (GetWindowLongPtrW(tab, GWL_EXSTYLE) & WS_EX_TOOLWINDOW),
+          "taskbar cover and buttons use a transparent owned tab");
     check((taskbar.m_tabProperties & STPF_USEAPPPEEKALWAYS) == STPF_USEAPPPEEKALWAYS,
           "the hidden tab keeps the app window as the Peek source");
     check(taskbar.m_taskbarTooltipTarget == tab && taskbar.m_taskbarTooltip,
@@ -89,7 +89,83 @@ bool runWindowsTaskbarChecks(Engine &engine) {
                   WindowsTaskbar::ThumbnailButton::Like &&
               !taskbar.buttonFromId(taskbar.buttonId(WindowsTaskbar::ThumbnailButton::Like) + 1),
           "thumbnail button id mapping covers every valid boundary");
-    // 隐藏标签在任务栏上代表主窗口：点击缩略图的还原、系统菜单的最小化/还原、关闭
+
+    // #163：DWM 只向参与合成的窗口投递 WM_DWMSENDICONICTHUMBNAIL。标签窗口必须真实显示
+    // （全透明 + 不激活），否则悬停预览只剩白色占位。
+    {
+        const auto inspect = [&](const char *name, bool ok, const QString &actual) {
+            qInfo().noquote() << (ok ? "PASS:" : "FAIL:") << name << "[" << actual << "]";
+            passed = passed && ok;
+        };
+        const auto preview = taskbar.previewWindow();
+        const auto exStyle = preview ? GetWindowLongPtrW(preview, GWL_EXSTYLE) : 0;
+        const bool visible = preview && IsWindowVisible(preview);
+        inspect("taskbar creates a preview window for hover thumbnails", preview != nullptr,
+                QStringLiteral("preview=0x%1").arg(quintptr(preview), 0, 16));
+        inspect("the preview window joins DWM composition", visible,
+                QStringLiteral("visible=%1").arg(visible ? 1 : 0));
+        inspect("the preview window is layered, non-activating and not a taskbar app window",
+                (exStyle & WS_EX_LAYERED) && (exStyle & WS_EX_NOACTIVATE) && !(exStyle & WS_EX_APPWINDOW),
+                QStringLiteral("exStyle=0x%1").arg(quint64(exStyle), 0, 16));
+        COLORREF color = 0;
+        BYTE alpha = 0;
+        DWORD flags = 0;
+        const auto layered = preview ? GetLayeredWindowAttributes(preview, &color, &alpha, &flags) : 0;
+        inspect("the preview window is fully transparent for the user",
+                layered != 0 && flags == LWA_ALPHA && alpha == 0,
+                QStringLiteral("layered=%1 alpha=%2 flags=%3").arg(layered ? 1 : 0).arg(int(alpha)).arg(flags));
+        inspect("thumbnailWindow prefers the preview window over the main window",
+                preview != nullptr && taskbar.thumbnailWindow() == preview,
+                QStringLiteral("thumbnail=0x%1").arg(quintptr(taskbar.thumbnailWindow()), 0, 16));
+    }    // #163 附：DWM 用 lParam 的高/低位传请求宽高，而 previewImage 取 min(cx,cy) 再 clamp 512，
+    // 宽高互换在产出上必然相同——该断言固定「入口可达 + 取 min + clamp」这条不变量。
+    {
+        const auto report = [&](const char *name, bool ok, const QString &actual) {
+            qInfo().noquote() << (ok ? "PASS:" : "FAIL:") << name << "[" << actual << "]";
+            passed = passed && ok;
+        };
+        MSG request{};
+        request.hwnd = tab;
+        request.message = WM_DWMSENDICONICTHUMBNAIL;
+        request.lParam = MAKELPARAM(512, 128);
+        const auto before = taskbar.m_thumbnailRequests;
+        qintptr result = -1;
+        const bool handled = taskbar.handleWindowEvent(request, &result);
+        report("the DWM thumbnail request reaches the size parser", handled && result == 0 &&
+                                                                       taskbar.m_thumbnailRequests == before + 1,
+               QStringLiteral("handled=%1 result=%2 requests=%3->%4")
+                   .arg(handled ? 1 : 0)
+                   .arg(result)
+                   .arg(before)
+                   .arg(taskbar.m_thumbnailRequests));
+        const auto wide = taskbar.previewImage(QSize(512, 128));
+        const auto tall = taskbar.previewImage(QSize(128, 512));
+        report("the thumbnail bitmap honours min(width, height) and the 512 clamp",
+               wide.size() == QSize(128, 128) && tall.size() == QSize(128, 128),
+               QStringLiteral("512x128=%1x%2 128x512=%3x%4")
+                   .arg(wide.width())
+                   .arg(wide.height())
+                   .arg(tall.width())
+                   .arg(tall.height()));
+        const auto parsed = [](LPARAM value) { return WindowsTaskbar::thumbnailSizeFromLParam(value); };
+        const auto showSize = [](const QSize &size) {
+            return QStringLiteral("%1x%2").arg(size.width()).arg(size.height());
+        };
+        report("the lParam low word is the thumbnail width",
+               parsed(MAKELPARAM(512, 128)) == QSize(512, 128) &&
+                   parsed(MAKELPARAM(128, 512)) == QSize(128, 512),
+               QStringLiteral("512x128->%1 128x512->%2")
+                   .arg(showSize(parsed(MAKELPARAM(512, 128))), showSize(parsed(MAKELPARAM(128, 512)))));
+        report("the lParam parser keeps the two 16-bit halves apart",
+               parsed(MAKELPARAM(0, 0)) == QSize(0, 0) &&
+                   parsed(MAKELPARAM(0xFFFF, 0xFFFF)) == QSize(65535, 65535) &&
+                   parsed(MAKELPARAM(1, 0xFFFF)) == QSize(1, 65535),
+               QStringLiteral("0x0->%1 FFFFxFFF->%2 1xFFF->%3")
+                   .arg(showSize(parsed(MAKELPARAM(0, 0))), showSize(parsed(MAKELPARAM(0xFFFF, 0xFFFF))),
+                        showSize(parsed(MAKELPARAM(1, 0xFFFF)))));
+        report("swapping width and height cannot change the thumbnail bitmap", wide == tall,
+               QStringLiteral("identical=%1").arg(wide == tall ? 1 : 0));
+    }    // 隐藏标签在任务栏上代表主窗口：点击缩略图的还原、系统菜单的最小化/还原、关闭
     // 都要交回主窗口。留在标签上只会操作这颗 1×1 窗口（主窗口仍最小化，关闭只销毁标签）。
     SendMessageW(hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0);
     check(waitFor([&] { return IsIconic(hwnd); }), "the regression window minimizes for the forwarding check");
@@ -588,7 +664,10 @@ bool runWindowsTaskbarChecks(Engine &engine) {
                      taskbar.m_buttonsAdded;
           }),
           "late binding reuses an existing taskbar button");
+    const auto retiredTab = taskbar.previewWindow();
     taskbar.bindWindow(nullptr);
+    check(taskbar.previewWindow() == nullptr && !IsWindow(retiredTab),
+          "unbinding destroys the preview window instead of keeping a stale handle");
     lateWindow.hide();
     engine.setWindow(nullptr);
     window.hide();
