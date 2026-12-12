@@ -74,8 +74,15 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         fadeHeight = appleGlass ? 112. : 118.;
     }
     const double titleY = overview ? 95. : 76.;
+    // 矮画布下四行列表会压到播放条上，改为只保留两行槽位（选中槽仍是第二行）。
+    const bool shortArchive = listTop + ArchiveRowHeight * 4. > m_height - BottomGestureInset - 110.;
+    const int archiveSlots = shortArchive ? 2 : 4;
+    const double listBottom = listTop + ArchiveRowHeight * archiveSlots;
     const double maskStart = listTop - maskOffset;
-    const double maskEnd = appleGlass ? m_height : m_height - BottomGestureInset - 110.;
+    double maskEnd = appleGlass ? m_height : m_height - BottomGestureInset - 110.;
+    if (shortArchive) {
+        maskEnd = std::min(maskEnd, listBottom);
+    }
     if (maskEnd > maskStart) {
         auto paper = c.paper;
         paper[3] = appleGlass ? .80 : .88;
@@ -189,8 +196,8 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
                     370, trackLabelY, 9, "regular", c.muted);
     }
     c.fill({appleGlass ? 20. : 23., listTop - 4, appleGlass ? 353. : 347., .7}, c.ink);
-    // 四条槽位之外不绘制或接收列表输入；背景继续展示真实资料库。
-    c.contentBottom = listTop + ArchiveRowHeight * 4;
+    // 槽位之外不绘制或接收列表输入；背景继续展示真实资料库。
+    c.contentBottom = listBottom;
     // 选中槽固定在第二行；内容按行吸附滚动，槽位上的选项立即切换。
     const double maximum = std::max(0., (rows.size() - 1) * ArchiveRowHeight);
     const QString key = s["archiveKey"].toString(s["archiveName"].toString() + ":" +
@@ -303,13 +310,17 @@ ResponsiveHudLayout::SongLayout ResponsiveHudLayout::songLayout(Glyphs &glyphs) 
     layout.bodyOffset = titleLines > 1 ? titleReserve : 0.;
     layout.infoTop = TopSafeInset + NavigationHitHeight + SongInfoGap;
     layout.lyricsTop = layout.infoTop + SongInfoHeight + SongInfoGap;
-    // 保持现有歌曲页比例，只在当前面板内部优化信息、进度与控制区。
-    layout.panelTop = std::max(260., m_height - BottomGestureInset - 354. - titleReserve);
+    // 面板固定占高 = 标题预留 36 + 控制区 354 + 底部安全区 BottomGestureInset，合计 424。
+    // 画布矮于 424（aspect > 393/424 ≈ 0.927）时等比压缩面板内部偏移（sheetScale），字形不动，
+    // 保证面板底恰好落在画布底边，控制区不再被推出画面（#148）。
+    constexpr double panelNeed = titleReserve + 354. + BottomGestureInset;
+    const double sheetScale = std::min(1., m_height / panelNeed);
+    layout.panelTop = std::max(0., m_height - panelNeed * sheetScale);
     // 播放控制区整体上移，同时把进度行比播放键多上移 10pt，
     // 让播放键上下两侧都获得更充足的呼吸空间。
-    layout.progressTop = layout.panelTop + titleReserve + 110.;
-    layout.transportTop = layout.panelTop + titleReserve + 183.;
-    layout.utilityTop = layout.panelTop + titleReserve + 309.;
+    layout.progressTop = layout.panelTop + (titleReserve + 110.) * sheetScale;
+    layout.transportTop = layout.panelTop + (titleReserve + 183.) * sheetScale;
+    layout.utilityTop = layout.panelTop + (titleReserve + 309.) * sheetScale;
     layout.panelTransition = std::clamp(m_height * .052, 40., 56.);
     return layout;
 }

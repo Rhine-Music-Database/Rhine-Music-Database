@@ -67,6 +67,16 @@
 #include <map>
 #include <vector>
 
+bool hideRecordForShortSongPage(const QJsonObject &frame) {
+    // 歌曲页面板固定占高 424（标题预留 36 + 控制区 354 + 底部安全区 34），底对齐后留给唱片区的
+    // 高度是 m_height - 424，而 m_height = 393 / aspect。唱片区至少要让出表头（60 + 48 = 108）
+    // 才算可用：393 / aspect - 424 >= 108 → aspect <= 393 / 532 = 0.7387，取 0.739 为上界。
+    constexpr double recordHiddenAboveAspect = 0.739;
+    return frame.value("mobileHud").toBool() && frame.value("mode") == "detail" &&
+           !frame.value("viewer").toBool() && frame.value("songPanelTop").toDouble() > 0. &&
+           frame.value("aspect").toDouble(1.) > recordHiddenAboveAspect;
+}
+
 // 烘焙场景与最终合成共用唯一渲染入口。
 namespace RhineRendering {
 // 同一渲染通道和 GLSL 方程经 Qt Shader Tools 编译为 Metal / HLSL / SPIR-V。
@@ -2261,6 +2271,11 @@ class Renderer {
         for (auto v : f["draws"].toArray()) {
             auto d = v.toObject();
             const auto name = d["name"].toString();
+            // #148：近正方形歌曲页顶部已无唱片区，隐藏唱片与架体，避免它们压到面板与表头上。
+            if (hideRecordForShortSongPage(f) &&
+                (name.startsWith("Glass_") || name == "CD_Spine" || name == "Frosted_Polymer")) {
+                continue;
+            }
             if (name.startsWith("Glass_")) {
                 const bool selected = d["musicSelected"].toBool();
                 const auto cardKey = selected ? currentKey : d["musicKey"].toString();
