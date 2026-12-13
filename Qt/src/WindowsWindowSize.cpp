@@ -32,6 +32,7 @@ class WindowSizeTracker final : public QObject, public QAbstractNativeEventFilte
         m_normalSize = settings.value(QLatin1String(settingsKey)).toSize();
         m_offset = settings.value(QLatin1String(positionKey)).toPoint();
         m_screenName = settings.value(QLatin1String(screenKey)).toString();
+        m_hasPlacement = !m_screenName.isEmpty();
         m_saveTimer.setSingleShot(true);
         m_saveTimer.setInterval(300);
         connect(&m_saveTimer, &QTimer::timeout, this, &WindowSizeTracker::save);
@@ -78,6 +79,7 @@ class WindowSizeTracker final : public QObject, public QAbstractNativeEventFilte
         }
         m_offset = geometry.topLeft() - screen.availableGeometry().topLeft();
         m_screenName = screen.name();
+        m_hasPlacement = true;
         m_dirty = true;
         m_saveTimer.start();
     }
@@ -87,6 +89,8 @@ class WindowSizeTracker final : public QObject, public QAbstractNativeEventFilte
         switch (event->type()) {
         case QEvent::Move:
         case QEvent::Resize:
+            // 只有进入 Win32 模态循环的拖动/缩放才算用户选择：Aero Snap（Win+方向键）、
+            // Win+Shift+移屏这类系统放置不发 ENTER/EXITSIZEMOVE，因此不会被持久化，是有意为之。
             if (m_userGesture) {
                 if (event->type() == QEvent::Resize && m_window->size() != m_gestureSize) {
                     m_sizeChanged = true;
@@ -96,6 +100,9 @@ class WindowSizeTracker final : public QObject, public QAbstractNativeEventFilte
             break;
         case QEvent::Hide:
         case QEvent::Close:
+            // 手势中窗口被销毁时收不到配对的 WM_EXITSIZEMOVE，复位避免状态残留。
+            m_userGesture = false;
+            m_sizeChanged = false;
             save();
             break;
         default:
@@ -144,8 +151,12 @@ class WindowSizeTracker final : public QObject, public QAbstractNativeEventFilte
         m_saveTimer.stop();
         m_dirty = false;
         auto settings = AppStorage::settings();
+        // 尺寸与位置分开落盘：全新配置下用户可能只移动过窗口，此时没有尺寸可写，
+        // 但位置/屏幕必须保存，否则重启后回到默认位置。
         if (!m_normalSize.isEmpty()) {
             settings.setValue(QLatin1String(settingsKey), m_normalSize);
+        }
+        if (m_hasPlacement) {
             settings.setValue(QLatin1String(positionKey), m_offset);
             settings.setValue(QLatin1String(screenKey), m_screenName);
         }
@@ -163,6 +174,7 @@ class WindowSizeTracker final : public QObject, public QAbstractNativeEventFilte
     bool m_userGesture = false;
     QSize m_gestureSize;
     bool m_sizeChanged = false;
+    bool m_hasPlacement = false;
 };
 } // namespace
 

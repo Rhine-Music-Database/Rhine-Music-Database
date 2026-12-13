@@ -132,6 +132,7 @@ int checkScreenSwitch() {
 int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
     QTemporaryDir directory;
+    QTemporaryDir freshDirectory;
     if (!directory.isValid() || !AppStorage::initializePortable(directory.path()).isEmpty()) {
         qCritical() << "Could not isolate window placement settings";
         return 1;
@@ -277,6 +278,40 @@ int main(int argc, char **argv) {
         if (!checkMovedPlacement(reopened, *reopened.screen(), maximized)) {
             return 1;
         }
+    }
+
+    // 首次运行：只移动窗口也必须保存位置，且不能凭空写出尺寸。
+    {
+        if (!freshDirectory.isValid() || !AppStorage::initializePortable(freshDirectory.path()).isEmpty()) {
+            qCritical() << "Could not isolate the fresh window placement settings";
+            return 1;
+        }
+        QWindow fresh;
+        fresh.setFlags(window.flags());
+        fresh.setMinimumSize(QSize(320, 540));
+        fresh.resize(QSize(520, 600).boundedTo(workArea.size()).expandedTo(QSize(320, 540)));
+        fresh.setPosition(workArea.topLeft() + QPoint(20, 20));
+        fresh.show();
+        QCoreApplication::processEvents();
+        WindowsWindowSize::track(&fresh);
+        const auto freshHandle = reinterpret_cast<HWND>(fresh.winId());
+        postMessage(freshHandle, WM_ENTERSIZEMOVE);
+        fresh.setPosition(fresh.position() + QPoint(40, 0));
+        QCoreApplication::processEvents();
+        postMessage(freshHandle, WM_EXITSIZEMOVE);
+        flush(fresh);
+        if (!savedSize().isEmpty()) {
+            qCritical() << "A move-only gesture invented a window size:" << savedSize();
+            return 1;
+        }
+        const auto expectedFreshOffset =
+            fresh.geometry().topLeft() - fresh.screen()->availableGeometry().topLeft();
+        if (savedOffset() != expectedFreshOffset) {
+            qCritical() << "A move-only gesture on a fresh profile saved no position:" << savedOffset()
+                        << expectedFreshOffset;
+            return 1;
+        }
+        fresh.hide();
     }
 
     // 评审 P2#1：只移动窗口不得覆盖已保存尺寸（复刻评审步骤）。
