@@ -190,6 +190,30 @@ void main() {
     expect(backend.convolverMix, .4);
   });
 
+  test('unchanged convolver path is not decoded on every DSP update', () async {
+    final _FakeDspBackend backend = _FakeDspBackend()..audioInitialized = true;
+    final LiteFlickDspPort port = LiteFlickDspPort(
+      backend: backend,
+      performanceLogging: false,
+    );
+    LiteAudioPayload payload(double preampDb) => buildLiteAudioPayload(
+      LiteAudioConfig(
+        eq: LiteEqualizerConfig(enabled: true, preampDb: preampDb),
+        convolver: const LiteConvolverConfig(
+          enabled: true,
+          path: '/tmp/room.wav',
+          displayName: 'Room',
+        ),
+      ),
+      audioSessionId: 1,
+    );
+
+    await port.apply(payload(-1));
+    await port.apply(payload(-2));
+
+    expect(backend.loadIrCalls, 1);
+  });
+
   test('graphic EQ keeps the ten configured frequency positions', () async {
     final _FakeDspBackend backend = _FakeDspBackend()..audioInitialized = true;
     final LiteFlickDspPort port = LiteFlickDspPort(
@@ -357,6 +381,7 @@ class _FakeDspBackend implements LiteFlickDspBackend {
   bool? fxEnabled;
   double? fxWidth;
   String? loadedIr;
+  int loadIrCalls = 0;
   bool? convolverEnabled;
   double? convolverMix;
   double? extendedGainDb;
@@ -436,6 +461,7 @@ class _FakeDspBackend implements LiteFlickDspBackend {
 
   @override
   Future<void> loadIr(String path) async {
+    loadIrCalls += 1;
     loadedIr = path;
   }
 

@@ -80,9 +80,11 @@ class _LiteAudioSettingsPageState extends State<LiteAudioSettingsPage> {
                 ),
                 LiteAudioGuide(
                   title: '只在当前模式生效',
-                  body: '其他模式使用默认音频链路和参数',
+                  body: widget.link.dspStatus.skipped.isEmpty
+                      ? '其他模式使用默认音频链路和参数'
+                      : widget.link.dspStatus.skipped.join('；'),
                   status: widget.link.dspStatus.active ? '处理中' : '等待',
-                  accent: true,
+                  accent: widget.link.dspStatus.skipped.isEmpty,
                 ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),

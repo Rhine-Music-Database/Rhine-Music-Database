@@ -324,6 +324,7 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
   LiteAudioPayload? _stagedPayload;
   LiteAudioEngine _engine = LiteAudioEngine.androidManaged;
   LiteUac2Settings _options = const LiteUac2Settings();
+  String? _loadedIrPath;
   String _activeEngine = 'uninitialized';
   bool _disposed = false;
 
@@ -507,7 +508,10 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
           payload.enabled && convolver['enabled'] == true;
       final String convolverPath = (convolver['path'] as String? ?? '').trim();
       if (convolverEnabled && convolverPath.isNotEmpty) {
-        await _backend.loadIr(convolverPath);
+        if (_loadedIrPath != convolverPath) {
+          await _backend.loadIr(convolverPath);
+          _loadedIrPath = convolverPath;
+        }
         await _backend.setConvolver(
           enabled: true,
           mix: _number(convolver['mix'], 1),
@@ -515,6 +519,10 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
         applied.add('卷积脉冲响应');
       } else {
         await _backend.setConvolver(enabled: false, mix: 1);
+        if (convolverPath.isEmpty && _loadedIrPath != null) {
+          await _backend.clearIr();
+          _loadedIrPath = null;
+        }
         if (convolverEnabled) skipped.add('卷积已开启但未选择 IR 文件');
       }
 
@@ -556,6 +564,7 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
       });
     }
     _stagedPayload = null;
+    _loadedIrPath = null;
   }
 
   void _perf(String event, Duration elapsed, Map<String, Object?> fields) {
