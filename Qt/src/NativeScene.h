@@ -39,6 +39,12 @@ class NativeScene {
     bool viewerOpen() const;
     bool viewerTargetVisible() const;
     bool detailSettled() const;
+    /** 镜头是否已收敛到当前视口的目标构图（含 resize 后的插值）。 */
+    bool cameraSettled() const {
+        return m_cameraSettled;
+    }
+    /** 停稳判据的分项状态：回归测试用它报「哪一项拖到最后」。 */
+    QJsonObject settleState() const;
     bool archiveOverviewBreathingOnly() const;
     bool themeSettled() const {
         return m_theme.settled(m_clock);
@@ -303,6 +309,8 @@ class NativeScene {
     double m_idleGain = 0;
     double m_pulseGain = 1;
     double m_clearance = 0;
+    bool m_cameraSettled = false;
+    bool m_rackHidden = false;
     bool m_canInspect = false;
     bool m_looping = false;
     bool m_profileFrames = false;

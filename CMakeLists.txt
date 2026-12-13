@@ -253,6 +253,8 @@ set(RHINE_APP_SOURCES
     Qt/src/SceneTypes.h
     Qt/src/SceneAppearance.h
     Qt/src/SceneAppearance.cpp
+    Qt/src/SceneRackVisibility.h
+    Qt/src/SceneRackVisibility.cpp
     Qt/src/NativeApplication.h
     Qt/src/NativeApplication.cpp
     Qt/src/NativeScene.h

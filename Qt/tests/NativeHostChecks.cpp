@@ -14,12 +14,14 @@
 #include <QElapsedTimer>
 #include <QJsonArray>
 #include <QThread>
-#include "RhiScene.h"
+#include "NativeScene.h"
+#include "SceneRackVisibility.h"
 
 #ifdef Q_OS_IOS
 bool runIOSBridgeChecks(const QString &root);
 #endif
 bool checkNarrowSongPageRackVisibility();
+bool checkSongPageRackProbe(const QString &root);
 
 namespace {
 bool waitFor(const std::function<bool()> &ready) {
@@ -216,6 +218,7 @@ bool runNativeHostChecks(const QString &root) {
     int replies = 0;
     bool ok = checkMarketReleaseCompatibility();
     ok &= checkNarrowSongPageRackVisibility();
+    ok &= checkSongPageRackProbe(root);
     // descriptor 在桥启动前加载；core-only 时仍保留 siren/local。
     const auto &registry = ProviderRegistry::instance();
     ok &= registry.contains("siren") && registry.contains("local");
@@ -518,61 +521,196 @@ bool runNativeHostChecks(const QString &root) {
     return ok;
 }
 
-// ===== issue #155：极窄竖屏歌曲页隐藏资料库架体 =====
+// ===== issue #194：歌曲页背景架体随视口与停稳状态收敛 =====
 bool checkNarrowSongPageRackVisibility() {
-    struct RackCase {
+    struct GateCase {
         QString name;
-        QJsonObject frame;
+        bool portrait;
+        bool viewer;
+        double aspect;
+        double detail;
+        bool settled;
+        bool previously;
         bool expected;
     };
-    const auto base = [] {
-        return QJsonObject{{"mobileHud", true},
-                           {"mode", QStringLiteral("detail")},
-                           {"viewer", false},
-                           {"songPanelTop", .42},
-                           {"aspect", .2577}};
+    const QVector<GateCase> cases{
+        {QStringLiteral("narrow 0.2577"), true, false, .2577, .5, true, false, true},
+        {QStringLiteral("0.2799 below"), true, false, .2799, .5, false, false, true},
+        {QStringLiteral("0.28 boundary"), true, false, .28, .5, true, false, false},
+        {QStringLiteral("0.2801 above"), true, false, .2801, .5, false, false, false},
+        {QStringLiteral("portrait 0.4613"), true, false, .4613, .5, true, false, false},
+        {QStringLiteral("desktop 1.7778"), false, false, 1.7778, .5, true, false, false},
+        {QStringLiteral("viewer"), true, true, .3, .5, true, false, false},
+        {QStringLiteral("archive"), true, false, .3, 0., true, false, false},
+        {QStringLiteral("detail just visible"), true, false, .3, .02, true, false, false},
+        {QStringLiteral("widen before camera settles"), true, false, .5, .5, false, true, true},
+        {QStringLiteral("widen after camera settles"), true, false, .5, .5, true, true, false},
+        {QStringLiteral("widen while archive"), true, false, .5, 0., false, true, false},
     };
-    const auto tweak = [](QJsonObject frame, const char *key, const QJsonValue &value) {
-        frame[key] = value;
-        return frame;
-    };
-    QVector<RackCase> cases{
-        {QStringLiteral("narrow 0.2577"), base(), true},
-        {QStringLiteral("aspect 0.28 boundary"), tweak(base(), "aspect", .28), false},
-        {QStringLiteral("aspect 0.35"), tweak(base(), "aspect", .35), false},
-        {QStringLiteral("aspect 0.4613"), tweak(base(), "aspect", .4613), false},
-        {QStringLiteral("aspect 1.0385"), tweak(base(), "aspect", 1.0385), false},
-        {QStringLiteral("aspect 1.7778"), tweak(base(), "aspect", 1.7778), false},
-        {QStringLiteral("viewer"), tweak(base(), "viewer", true), false},
-        {QStringLiteral("archive mode"), tweak(base(), "mode", QStringLiteral("archive")), false},
-        {QStringLiteral("no song panel"), tweak(base(), "songPanelTop", 0.), false},
-        {QStringLiteral("desktop hud"), tweak(base(), "mobileHud", false), false},
-    };
-    auto missingAspect = base();
-    missingAspect.remove(QStringLiteral("aspect"));
-    cases.append({QStringLiteral("missing aspect"), missingAspect, false});
-
     bool ok = true;
     for (const auto &entry : cases) {
-        const bool actual = hideRackForNarrowSongPage(entry.frame);
-        qInfo().noquote() << "[narrow-rack] case=" << entry.name << "expected=" << (entry.expected ? 1 : 0)
+        const bool actual = songPageRackHidden(entry.portrait, entry.viewer, entry.aspect, entry.detail,
+                                               entry.settled, entry.previously);
+        qInfo().noquote() << "[rack-gate] case=" << entry.name << "expected=" << (entry.expected ? 1 : 0)
                           << "actual=" << (actual ? 1 : 0) << (actual == entry.expected ? "PASS" : "FAIL");
         if (actual != entry.expected) {
-            qCritical() << "Narrow song page rack gate mismatch" << entry.name << "expected" << entry.expected
-                        << "actual" << actual << entry.frame;
+            qCritical() << "Song page rack gate mismatch" << entry.name << "expected" << entry.expected
+                        << "actual" << actual;
             ok = false;
         }
     }
-    // 邊界必須嚴格小於 0.28：0.2799 隱藏、0.2801 保留。
-    const bool belowBoundary = hideRackForNarrowSongPage(tweak(base(), "aspect", .2799));
-    const bool aboveBoundary = hideRackForNarrowSongPage(tweak(base(), "aspect", .2801));
-    qInfo().noquote() << "[narrow-rack] boundary 0.2799=" << (belowBoundary ? 1 : 0) << "0.2801="
-                      << (aboveBoundary ? 1 : 0) << (belowBoundary && !aboveBoundary ? "PASS" : "FAIL");
-    if (!belowBoundary || aboveBoundary) {
-        qCritical() << "Narrow song page rack threshold is not a strict upper bound at 0.28";
-        ok = false;
+    return ok;
+}
+
+bool checkSongPageRackProbe(const QString &root) {
+    const auto canonical = [](QJsonObject frame) {
+        for (const auto key : {QStringLiteral("time"), QStringLiteral("stats"), QStringLiteral("labels"),
+                               QStringLiteral("boot"), QStringLiteral("pointerCursor"),
+                               QStringLiteral("jitter"), QStringLiteral("temporalReset")}) {
+            frame.remove(key);
+        }
+        std::function<QJsonValue(const QJsonValue &)> norm = [&](const QJsonValue &value) -> QJsonValue {
+            if (value.isDouble()) {
+                return std::round(value.toDouble() * 1000) / 1000;
+            }
+            if (value.isArray()) {
+                QJsonArray out;
+                for (const auto &item : value.toArray()) {
+                    out.append(norm(item));
+                }
+                return out;
+            }
+            if (value.isObject()) {
+                QJsonObject out;
+                const auto source = value.toObject();
+                for (auto it = source.constBegin(); it != source.constEnd(); ++it) {
+                    out[it.key()] = norm(it.value());
+                }
+                return out;
+            }
+            return value;
+        };
+        return norm(frame).toObject();
+    };
+    struct Parts {
+        bool rack = false;
+        bool disc = false;
+        bool spine = false;
+    };
+    const auto parts = [](const QJsonObject &frame) {
+        Parts found;
+        for (const auto &entry : frame["draws"].toArray()) {
+            const auto name = entry.toObject()["name"].toString();
+            found.rack = found.rack || name == "Glass_Rack" || name == "Glass_RackGlass";
+            found.disc = found.disc || name == "Glass_Disc";
+            found.spine = found.spine || name == "CD_Spine";
+        }
+        return found;
+    };
+    struct Trial {
+        double width;
+        double height;
+        bool hidden;
+    };
+    const QVector<Trial> trials{
+        {344, 1375, true}, {345, 1339, true}, {393, 852, false}, {720, 1080, false}, {1200, 900, false},
+    };
+    bool ok = true;
+    for (const auto &trial : trials) {
+        NativeScene scene(root);
+        scene.resize(trial.width, trial.height);
+        scene.theme(true);
+        scene.setGlassCase(true);
+        scene.setMode("detail");
+        scene.musicIdentity(QStringLiteral("fixture-song"));
+        QJsonObject frame;
+        int framesToSettle = -1;
+        for (int step = 0; step < 460; ++step) {
+            frame = scene.sample(step / 60., true, true);
+            if (framesToSettle < 0 && scene.detailSettled() && scene.cameraSettled()) {
+                framesToSettle = step + 1;
+            }
+        }
+        const auto found = parts(frame);
+        const bool settled = scene.detailSettled() && scene.cameraSettled();
+        const bool match = settled && frame["rackHidden"].toBool() == trial.hidden &&
+                           found.rack == !trial.hidden && found.disc && found.spine;
+        qInfo().noquote() << "[rack-probe]" << trial.width << "x" << trial.height
+                          << "hidden=" << (frame["rackHidden"].toBool() ? 1 : 0)
+                          << "rack=" << (found.rack ? 1 : 0) << "disc=" << (found.disc ? 1 : 0)
+                          << "spine=" << (found.spine ? 1 : 0) << "settled=" << (settled ? 1 : 0)
+                          << "state=" << scene.settleState() << (match ? "PASS" : "FAIL");
+        qInfo().noquote() << "[rack-settle]" << trial.width << "x" << trial.height
+                          << "framesToSettle=" << framesToSettle << "state=" << scene.settleState();
+        ok &= match;
+        if (match) {
+            const auto frozen = canonical(scene.sample(460 / 60., true, true));
+            const auto again = canonical(scene.sample(461 / 60., true, true));
+            QStringList differingKeys;
+            for (auto it = frozen.constBegin(); it != frozen.constEnd(); ++it) {
+                if (again.value(it.key()) != it.value()) {
+                    differingKeys.append(it.key());
+                }
+            }
+            for (auto it = again.constBegin(); it != again.constEnd(); ++it) {
+                if (!frozen.contains(it.key())) {
+                    differingKeys.append(it.key());
+                }
+            }
+            qInfo().noquote() << "[rack-freeze]" << trial.width << "x" << trial.height
+                              << "frozen=" << (differingKeys.isEmpty() ? "true" : "false") << "differingKeys="
+                              << (differingKeys.isEmpty() ? QStringLiteral("none") : differingKeys.join(','));
+            if (!differingKeys.isEmpty()) {
+                qCritical() << "Settled song page frame is not frozen" << trial.width << trial.height
+                            << differingKeys;
+                ok = false;
+            }
+        }
+    }
+    {
+        NativeScene scene(root);
+        scene.resize(344, 1375);
+        scene.theme(true);
+        scene.setGlassCase(true);
+        scene.setMode("detail");
+        scene.musicIdentity(QStringLiteral("fixture-song"));
+        scene.reduced(true);
+        const auto first = scene.sample(0., true, true);
+        const bool firstCameraSettled = scene.cameraSettled();
+        qInfo().noquote() << "[rack-probe] reduced motion first frame cameraSettled="
+                          << (firstCameraSettled ? 1 : 0)
+                          << "detailSettled=" << (scene.detailSettled() ? 1 : 0)
+                          << "hidden=" << (first["rackHidden"].toBool() ? 1 : 0);
+        ok &= firstCameraSettled && !first["rackHidden"].toBool();
+    }
+    {
+        NativeScene scene(root);
+        scene.resize(344, 1375);
+        scene.theme(true);
+        scene.setGlassCase(true);
+        scene.setMode("detail");
+        scene.musicIdentity(QStringLiteral("fixture-song"));
+        for (int step = 0; step < 460; ++step) {
+            scene.sample(step / 60., true, true);
+        }
+        scene.resize(600, 1100);
+        QJsonObject widened;
+        bool hiddenDuringTransition = false;
+        for (int step = 460; step < 640; ++step) {
+            widened = scene.sample(step / 60., true, true);
+            hiddenDuringTransition = hiddenDuringTransition || widened["rackHidden"].toBool();
+        }
+        const auto wide = parts(widened);
+        const bool restored =
+            !widened["rackHidden"].toBool() && wide.rack && scene.cameraSettled() && hiddenDuringTransition;
+        qInfo().noquote() << "[rack-probe] widen restored=" << (restored ? 1 : 0)
+                          << "hiddenDuringTransition=" << (hiddenDuringTransition ? 1 : 0)
+                          << "hidden=" << (widened["rackHidden"].toBool() ? 1 : 0)
+                          << "rack=" << (wide.rack ? 1 : 0) << "disc=" << (wide.disc ? 1 : 0)
+                          << "cameraSettled=" << (scene.cameraSettled() ? 1 : 0)
+                          << "state=" << scene.settleState();
+        ok &= restored;
     }
     return ok;
 }
-// ===== end issue #155 =====
-
+// ===== end issue #194 =====
