@@ -267,8 +267,3 @@ class LiteEngineRow extends StatelessWidget {
   }
 }
 
-String _engineName(LiteAudioEngine engine) => switch (engine) {
-  LiteAudioEngine.androidManaged => '系统托管',
-  LiteAudioEngine.lowLatency => '低延迟',
-  LiteAudioEngine.usbDac => 'USB DAC 优先',
-};
