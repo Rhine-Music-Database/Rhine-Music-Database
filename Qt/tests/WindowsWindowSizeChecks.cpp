@@ -80,6 +80,25 @@ int main(int argc, char **argv) {
         qCritical() << "Could not isolate window placement settings";
         return 1;
     }
+    // 启动尺寸保险：舞台永不超出客户区，不可信的 Qt 几何取保守一侧。
+    using namespace WindowsWindowSize;
+    const QSize wideOver(1920, 1080), tallOver(1600, 1300), bothOver(2000, 1200), fits(1600, 900);
+    if (clampStageToClient(wideOver, fits) != QSize(1600, 900) ||
+        clampStageToClient(tallOver, fits) != QSize(1600, 900) ||
+        clampStageToClient(bothOver, fits) != QSize(1600, 900) ||
+        clampStageToClient(fits, fits) != fits || clampStageToClient(QSize(1920, 1080), QSize(0, 900)) != wideOver ||
+        clampStageToClient(wideOver, QSize(1600, -5)) != wideOver ||
+        clampStageToClient(QSize(0, 0), fits) != QSize(0, 0) ||
+        clampStageToClient(QSize(-1, 1080), fits) != QSize(-1, 1080) ||
+        clampStageToClient(QSize(2880, 1620), QSize(1920, 1080)) != QSize(1920, 1080) ||
+        resolvedWindowSize(QSize(860, 507), QSize(1290, 760), 1.0) != QSize(860, 507) ||
+        resolvedWindowSize(QSize(860, 507), QSize(1290, 760), 1.5) != QSize(860, 507) ||
+        resolvedWindowSize(QSize(1293, 763), QSize(1290, 760), 1.0) != QSize(1290, 760) ||
+        resolvedWindowSize(QSize(860, 507), QSize(), 1.0) != QSize(860, 507) ||
+        resolvedWindowSize(QSize(1293, 763), QSize(1293, 760), 1.0) != QSize(1293, 760)) {
+        qCritical() << "Startup size resolution must clamp to the client and prefer the conservative size";
+        return 1;
+    }
     if (app.arguments().contains("--screen-switch")) {
         return checkScreenSwitch();
     }

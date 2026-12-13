@@ -15,6 +15,10 @@
 #include <QJsonArray>
 #include <QThread>
 
+#ifdef Q_OS_WIN
+#include "WindowsWindowSize.h"
+#endif
+
 #ifdef Q_OS_IOS
 bool runIOSBridgeChecks(const QString &root);
 #endif
@@ -38,6 +42,30 @@ QJsonObject marketAsset(const QString &name, const QByteArray &bytes) {
             {"digest", "sha256:" + QString::fromLatin1(digest)},
             {"download_url", download.toString(QUrl::FullyEncoded)}};
 }
+
+#ifdef Q_OS_WIN
+/** 启动尺寸保险：舞台永不超出客户区；不可信的 Qt 几何一律取保守一侧。 */
+bool checkStartupWindowSizing() {
+    using namespace WindowsWindowSize;
+    bool ok = true;
+    ok &= clampStageToClient(QSize(1920, 1080), QSize(1600, 900)) == QSize(1600, 900);
+    ok &= clampStageToClient(QSize(1600, 1300), QSize(1600, 900)) == QSize(1600, 900);
+    ok &= clampStageToClient(QSize(2000, 1200), QSize(1600, 900)) == QSize(1600, 900);
+    ok &= clampStageToClient(QSize(1600, 900), QSize(1600, 900)) == QSize(1600, 900);
+    ok &= clampStageToClient(QSize(1920, 1080), QSize(0, 900)) == QSize(1920, 1080);
+    ok &= clampStageToClient(QSize(1920, 1080), QSize(1600, -5)) == QSize(1920, 1080);
+    ok &= clampStageToClient(QSize(0, 0), QSize(1600, 900)) == QSize(0, 0);
+    ok &= clampStageToClient(QSize(-1, 1080), QSize(1600, 900)) == QSize(-1, 1080);
+    ok &= clampStageToClient(QSize(2880, 1620), QSize(1920, 1080)) == QSize(1920, 1080);
+
+    ok &= resolvedWindowSize(QSize(860, 507), QSize(1290, 760), 1.0) == QSize(860, 507);
+    ok &= resolvedWindowSize(QSize(860, 507), QSize(1290, 760), 1.5) == QSize(860, 507);
+    ok &= resolvedWindowSize(QSize(1293, 763), QSize(1290, 760), 1.0) == QSize(1290, 760);
+    ok &= resolvedWindowSize(QSize(860, 507), QSize(), 1.0) == QSize(860, 507);
+    ok &= resolvedWindowSize(QSize(1293, 763), QSize(1293, 760), 1.0) == QSize(1293, 760);
+    return ok;
+}
+#endif
 
 bool checkMarketReleaseCompatibility() {
     using namespace PluginMarketRelease;
@@ -213,6 +241,9 @@ bool runNativeHostChecks(const QString &root) {
     };
     int replies = 0;
     bool ok = checkMarketReleaseCompatibility();
+#ifdef Q_OS_WIN
+    ok &= checkStartupWindowSizing();
+#endif
     // descriptor 在桥启动前加载；core-only 时仍保留 siren/local。
     const auto &registry = ProviderRegistry::instance();
     ok &= registry.contains("siren") && registry.contains("local");

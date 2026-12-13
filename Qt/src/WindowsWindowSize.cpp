@@ -198,10 +198,55 @@ void WindowsWindowSize::track(QWindow *window, bool startMaximized) {
     }
 }
 
+namespace {
+// 启动早期 QWindow::devicePixelRatio() 可能还没跟上显示器缩放（150% 机器上仍是 1.0），
+// 直接拿它除物理像素会把客户区放大 1.5 倍。按窗口真实 DPI 折算是可信来源。
+qreal windowScaleFactor(const QWindow &window) {
+    const auto handle = reinterpret_cast<HWND>(window.winId());
+    const UINT dpi = handle ? GetDpiForWindow(handle) : 0;
+    const qreal factor = dpi ? qreal(dpi) / 96. : window.devicePixelRatio();
+    // QT_SCALE_FACTOR 会合法地高于系统 DPI；只有 Qt 的比例落后于窗口真实 DPI 时才采用后者。
+    return std::max(factor > 0. ? factor : 1., window.devicePixelRatio());
+}
+
+bool sameAxis(int a, int b) {
+    return std::abs(a - b) <= 2;
+}
+
+int conservativeAxis(int qtSize, int nativeSize) {
+    return sameAxis(qtSize, nativeSize) ? nativeSize : std::min(qtSize, nativeSize);
+}
+} // namespace
+
 QSize WindowsWindowSize::logicalClientSize(const QWindow &window) {
     RECT client{};
     if (!window.handle() || !GetClientRect(reinterpret_cast<HWND>(window.winId()), &client)) {
         return {};
     }
-    return QSize(client.right - client.left, client.bottom - client.top) / window.devicePixelRatio();
+    const qreal scale = windowScaleFactor(window);
+    return QSize(qRound((client.right - client.left) / scale), qRound((client.bottom - client.top) / scale));
+}
+
+QSize WindowsWindowSize::resolvedWindowSize(QSize qtSize, QSize nativeLogicalClient, qreal devicePixelRatio) {
+    if (nativeLogicalClient.width() <= 0 || nativeLogicalClient.height() <= 0) {
+        return qtSize;
+    }
+    if (qtSize.width() <= 0 || qtSize.height() <= 0) {
+        return nativeLogicalClient;
+    }
+    // 原生客户区恰好是 Qt 尺寸乘 DPR，说明它是物理像素漏进了逻辑尺寸，一律回到 Qt 值。
+    if (devicePixelRatio > 1. &&
+        sameAxis(nativeLogicalClient.width(), qRound(qtSize.width() * devicePixelRatio)) &&
+        sameAxis(nativeLogicalClient.height(), qRound(qtSize.height() * devicePixelRatio))) {
+        return qtSize;
+    }
+    return QSize(conservativeAxis(qtSize.width(), nativeLogicalClient.width()),
+                 conservativeAxis(qtSize.height(), nativeLogicalClient.height()));
+}
+
+QSize WindowsWindowSize::clampStageToClient(QSize stage, QSize logicalClient) {
+    if (logicalClient.width() <= 0 || logicalClient.height() <= 0 || stage.width() <= 0 || stage.height() <= 0) {
+        return stage;
+    }
+    return QSize(std::min(stage.width(), logicalClient.width()), std::min(stage.height(), logicalClient.height()));
 }
