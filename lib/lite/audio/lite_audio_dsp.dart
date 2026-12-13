@@ -70,7 +70,10 @@ LiteAudioPayload buildLiteAudioPayload(
           autoEq?.bands.isNotEmpty == true);
   final bool dynamics = config.compressor.enabled || config.limiter.enabled;
   final bool fxEnabled =
-      config.fx.enabled && (config.fx.balance.abs() > .01 || config.fx.mix > .01 || config.fx.width > 1.01);
+      config.fx.enabled &&
+      (config.fx.balance.abs() > .01 ||
+          config.fx.mix > .01 ||
+          (config.fx.width - 1).abs() > .01);
   final bool enabled =
       eqEnabled ||
       dynamics ||

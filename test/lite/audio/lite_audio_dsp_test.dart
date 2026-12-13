@@ -46,6 +46,18 @@ void main() {
     expect(payload.eq['enabled'], isTrue);
   });
 
+  test('narrow stereo width activates dry-only FX', () {
+    final LiteAudioPayload payload = buildLiteAudioPayload(
+      const LiteAudioConfig(
+        fx: LiteFxConfig(enabled: true, width: .5, mix: 0),
+      ),
+      audioSessionId: 3,
+    );
+    expect(payload.enabled, isTrue);
+    expect(payload.fx['enabled'], isTrue);
+    expect(payload.fx['width'], .5);
+  });
+
   test('all compressor, limiter and FX values reach the backend payload', () {
     const LiteAudioConfig config = LiteAudioConfig(
       eq: LiteEqualizerConfig(enabled: true, preampDb: -3),
