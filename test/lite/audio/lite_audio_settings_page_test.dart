@@ -554,7 +554,7 @@ void main() {
     await _tapTab(tester, '高级');
     expect(find.text('USB 输出策略'), findsOneWidget);
     expect(find.text('Bit-perfect 策略'), findsOneWidget);
-    expect(find.text('原始流'), findsOneWidget);
+    expect(find.text('旁路软件 DSP'), findsOneWidget);
     expect(find.text('自动启用 USB DAC'), findsOneWidget);
     expect(find.text('缓冲帧数'), findsNothing);
     expect(find.text('缓冲队列'), findsNothing);

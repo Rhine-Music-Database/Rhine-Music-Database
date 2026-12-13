@@ -904,9 +904,10 @@ class _AdvancedTab extends StatelessWidget {
                 ),
                 LiteAudioToggleRow(
                   key: const ValueKey<String>('lite-uac2-raw-stream'),
-                  title: '原始流',
-                  subtitle: 'RAW STREAM',
-                  description: '请求不做软件重采样；Rust 引擎仍会验证设备实际采样率并报告结果。',
+                  title: '旁路软件 DSP',
+                  subtitle: 'DSP BYPASS',
+                  description:
+                      '不申请独占，但会旁路 EQ、动态、FX 和卷积；设备不支持源采样率时仍由引擎协商。',
                   value: settings.rawStream,
                   last: true,
                   onChanged: (bool value) => unawaited(
