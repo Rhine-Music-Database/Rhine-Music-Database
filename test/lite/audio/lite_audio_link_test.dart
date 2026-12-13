@@ -604,6 +604,23 @@ void main() {
     expect(audio.calls.where((String call) => call == 'dispose'), hasLength(1));
   });
 
+  test('shutdown disposes the link and releases audio once', () async {
+    final _Audio audio = _Audio();
+    final _Dsp dsp = _Dsp();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: audio,
+      storage: MemoryBasicSettingsPort(),
+      dsp: dsp,
+      uac2: _Uac2(),
+      storageKey: 'lite-audio-config',
+    );
+    await link.load();
+    await link.shutdown();
+    await link.shutdown();
+    expect(dsp.releaseCount, 1);
+    expect(audio.calls.where((String call) => call == 'dispose'), hasLength(1));
+  });
+
   test('UAC2 hot-plug auto-engages direct USB and control state', () async {
     final _Dsp dsp = _Dsp();
     final _RichUac2 uac2 = _RichUac2();

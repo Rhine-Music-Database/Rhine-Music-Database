@@ -23,6 +23,7 @@ class LiteAudioLink extends ChangeNotifier {
     required this.uac2,
     this.storageKey = '${basicSettingsPreferencePrefix}lite-audio-config',
     this.fadeDurationMs,
+    this.streamInfoPollingEnabled = true,
   });
 
   final BasicAudioPort audio;
@@ -31,6 +32,7 @@ class LiteAudioLink extends ChangeNotifier {
   final LiteUac2Port uac2;
   final String storageKey;
   final int? fadeDurationMs;
+  final bool streamInfoPollingEnabled;
 
   LiteAudioConfig _config = const LiteAudioConfig();
   LiteEngineStatus _engineStatus = const LiteEngineStatus();
@@ -50,10 +52,12 @@ class LiteAudioLink extends ChangeNotifier {
   bool _uac2HandlerAttached = false;
   bool _sessionProbeInFlight = false;
   bool _uac2RouteInFlight = false;
+  bool _audioReleased = false;
   LiteUac2Device? _reconnectDevice;
   Timer? _commitTimer;
   Completer<bool>? _commitCompleter;
   Future<bool>? _commitInFlight;
+  Future<void>? _shutdownInFlight;
 
   /// 当前音频链路流信息（如 `48kHz 24-Bit`），每 2 秒从链路真值刷新：
   /// USB 直传时读 UAC2 协商出的流格式，否则直读 Flick 引擎运行态的
@@ -89,19 +93,25 @@ class LiteAudioLink extends ChangeNotifier {
     // UAC2 capability reads call into the Flick Rust bridge, so the engine
     // must initialize and load the native library before device enumeration.
     await configureEngine(fallbackOnFailure: true);
+    if (_disposed) return;
     await refreshUac2();
+    if (_disposed) return;
     if (uac2 is LiteUac2EventPort && !_uac2HandlerAttached) {
       (uac2 as LiteUac2EventPort).setDeviceChangeHandler(_uac2DevicesChanged);
       _uac2HandlerAttached = true;
     }
     await _applyDspOptions(_config.uac2);
+    if (_disposed) return;
     await applyDsp();
-    // 链路流信息轮询：引擎初始化完成后才直读运行态，2s 一拍。
-    _refreshStreamInfo();
-    _streamInfoTimer ??= Timer.periodic(
-      const Duration(seconds: 2),
-      (_) => _refreshStreamInfo(),
-    );
+    if (_disposed) return;
+    if (streamInfoPollingEnabled) {
+      // 链路流信息轮询：引擎初始化完成后才直读运行态，2s 一拍。
+      _refreshStreamInfo();
+      _streamInfoTimer ??= Timer.periodic(
+        const Duration(seconds: 2),
+        (_) => _refreshStreamInfo(),
+      );
+    }
   }
 
   Future<bool> update(LiteAudioConfig value) {
@@ -552,9 +562,24 @@ class LiteAudioLink extends ChangeNotifier {
   }
 
   Future<void> disposeAudio() async {
-    await dsp.release();
-    await audio.dispose();
-    streamInfo.value = '';
+    if (_audioReleased) return;
+    _audioReleased = true;
+    try {
+      await dsp.release();
+    } finally {
+      await audio.dispose();
+      if (!_disposed) streamInfo.value = '';
+    }
+  }
+
+  /// 完整关闭链路：先停止监听/定时器，再释放 native 音频后端。
+  Future<void> shutdown() {
+    return _shutdownInFlight ??= _shutdown();
+  }
+
+  Future<void> _shutdown() async {
+    if (!_disposed) dispose();
+    await disposeAudio();
   }
 
   /// 每 2s 读取一次当前音频链路真值，变化时才通知（ValueNotifier 去重）。

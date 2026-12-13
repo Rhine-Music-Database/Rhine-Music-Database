@@ -135,6 +135,7 @@ LiteAudioLink _link({_Dsp? dsp, _Uac2? uac2}) {
     storage: MemoryBasicSettingsPort(),
     dsp: dsp ?? _Dsp(),
     uac2: uac2 ?? _Uac2(),
+    streamInfoPollingEnabled: false,
   );
 }
 

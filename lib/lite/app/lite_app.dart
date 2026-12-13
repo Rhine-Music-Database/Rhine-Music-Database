@@ -796,7 +796,7 @@ class _LiteAppState extends State<LiteApp> {
     _settings.removeListener(_settingsChanged);
     _settings.dispose();
     _navigation.dispose();
-    unawaited(_audioLink.disposeAudio());
+    unawaited(_audioLink.shutdown());
     super.dispose();
   }
 
