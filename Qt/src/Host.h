@@ -31,8 +31,10 @@ class Host : public QObject {
   public:
     using JsonReply = std::function<void(QJsonObject, QString)>;
     using TextReply = std::function<void(QString)>;
+    enum class CredentialStorage { Platform, MemoryOnly };
     explicit Host(QString root, bool offline = false, QObject *parent = nullptr, bool playbackOnly = false,
-                  PlaybackConnection *connection = nullptr, QString isolatedCachePath = {});
+                  PlaybackConnection *connection = nullptr, QString isolatedCachePath = {},
+                  CredentialStorage credentialStorage = CredentialStorage::Platform);
     ~Host() override;
     void requestJson(QString route, QJsonObject params, JsonReply callback);
     void schedule(int ms, std::function<void()> callback);
@@ -90,6 +92,10 @@ class Host : public QObject {
     bool isStreamingAudioCacheActive() const;
     Q_INVOKABLE void mediaControl(QString action, double value = 0);
     Q_INVOKABLE QVariantMap mediaState() const;
+    void setMediaMode(const QString &value);
+    void setMediaStatus(const QString &value);
+    /// 媒体控件需要的即时上报（不受 1 秒节流限制）；状态切换后调用。
+    void pushMediaState();
     bool isMusicPlaybackRequested() const;
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     void setAppleTransitionPreparation(AppleTransitionPreparation preparation);
@@ -189,6 +195,7 @@ class Host : public QObject {
         quint64 diskGeneration = 0;
         int cacheRevision = 0;
         bool bypassCache = false;
+        bool searchIndexCache = false;
 #ifdef Q_OS_IOS
         bool retriedAfterDisconnect = false;
 #endif
@@ -211,9 +218,14 @@ class Host : public QObject {
     std::unique_ptr<QTemporaryDir> temporary;
     QByteArray buffer;
     QString mediaTitle, mediaArtist, mediaAlbum;
+    /// 播放模式（off/all/one/shuffle）；播放服务在每次上报前同步，供系统媒体控件读取。
+    QString mediaMode;
+    /// 播放状态（Playing/Paused/Stopped）；播放服务计算后同步，系统媒体控件只读取。
+    QString mediaStatus;
     /** 系统媒体控件的封面：URL 是 QML 上报的原始地址，Path 是下载到私有缓存的落盘结果。 */
     QString mediaCoverUrl, mediaCoverPath;
     void refreshMediaCover();
+    QVariantMap platformMediaReport() const;
     int metadataRevision = 0;
     std::unique_ptr<CacheManager> m_cacheManager;
     std::shared_ptr<AudioCacheStore> m_audioCacheStore;
@@ -283,6 +295,8 @@ class Host : public QObject {
 #endif
     bool audioSpectrumEnabled = false;
     PlaybackConnection *remote = nullptr;
+    // 模拟在线的测试可以切换 offline，凭据隔离在构造后始终有效。
+    const bool persistPlatformCredentials;
     mutable QHash<QString, QString> remotePreferences;
     bool playbackOnly = false;
     int diagnosticRequestSerial = 0;

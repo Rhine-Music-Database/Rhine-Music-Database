@@ -309,7 +309,7 @@ bool MusicPlayer::enqueue(const QJsonObject &track, bool next) {
 /** 停止旧音源并推进代数，先完成元数据再交付播放；迟到的地址不能恢复旧曲目。 */
 void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std::optional<int> queueIndex,
                        bool preview, std::optional<QJsonObject> resume,
-                       std::optional<CollectionSource> collection) {
+                       std::optional<CollectionSource> collection, bool loadPaused) {
     QJsonObject arguments{{"track", track}, {"preview", preview}};
     if (source) {
         arguments["source"] = *source;
@@ -336,7 +336,9 @@ void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std:
         return;
     }
     m_reporter.onTrackFinished(QStringLiteral("switched"), state["position"].toDouble());
-    const bool resumePaused = resume && !resume->value("requested").toBool();
+    // loadPaused 是“以暂停姿态装载”的独立语义，不能借 resume 对象表达：
+    // resume 会置 m_restoringSession，跳过 trackSelected，界面无法跟随暂停态切歌。
+    const bool resumePaused = resume ? !resume->value("requested").toBool() : loadPaused;
     if (!resumePaused) {
         emit playbackStarting();
     }
@@ -364,7 +366,8 @@ void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std:
         queue.shuffle();
     }
     const auto generation = ++m_generation;
-    m_resumePosition = resume ? std::optional<double>(resume->value("position").toDouble()) : std::nullopt;
+    m_resumePosition = resume ? std::optional<double>(resume->value("position").toDouble())
+                              : (loadPaused ? std::optional<double>(0.) : std::nullopt);
     m_resumePaused = resumePaused;
     m_restoringSession = resume.has_value();
     m_recoveryAttempts = 0;
@@ -374,6 +377,7 @@ void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std:
     m_playbackBackgroundTask = beginIOSPlaybackBackgroundTask();
 #endif
     m_host->mediaControl("stop");
+    const auto previousTrackIdentity = current.isEmpty() ? QString() : PlaybackQueue::identity(current);
     current = track;
     actualQuality.clear();
     lyrics.clear();
@@ -384,7 +388,7 @@ void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std:
     cachedPlayback = false;
     status = QStringLiteral("正在准备：") + track["title"].toString();
     emit changed();
-    prepare(track, generation);
+    prepare(track, generation, false, false, {}, previousTrackIdentity);
 }
 
 void MusicPlayer::loadQueue(const QJsonArray &ids, const QJsonArray &known) {
@@ -395,7 +399,7 @@ void MusicPlayer::loadQueue(const QJsonArray &ids, const QJsonArray &known) {
 }
 
 void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bool alreadyPlaying,
-                          const QJsonObject &adoptedAudio) {
+                          const QJsonObject &adoptedAudio, const QString &previousTrackIdentity) {
     if (track["provider"] == "local" && !alreadyPlaying) {
         const QUrl source(track["url"].toString());
         if (m_api->provider != "local" || !source.isLocalFile() ||
@@ -438,7 +442,7 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
             });
         }
         if (!m_restoringSession) {
-            emit trackSelected(current);
+            emit trackSelected(current, previousTrackIdentity);
         }
         lyrics.load(current);
     }
@@ -923,11 +927,12 @@ void MusicPlayer::commitAppleTransition() {
     previewRequested = false;
     trial = false;
     coverImage.clear();
+    const auto previousTrackIdentity = PlaybackQueue::identity(current);
     current = next;
     const auto audio = m_appleNextAudio;
     state = QJsonObject::fromVariantMap(m_host->mediaState());
     queue.select(selected);
-    prepare(next, generation, false, true, audio);
+    prepare(next, generation, false, true, audio, previousTrackIdentity);
     lyrics.sync(state["position"].toDouble());
 }
 #endif
@@ -1035,9 +1040,21 @@ void MusicPlayer::toggle() {
         setPaused(!m_resumePaused);
         return;
     }
-    if (!loading && !current.isEmpty()) {
-        setPaused(state["playing"].toBool());
+    if (loading) {
+        // 加载中按暂停 = 加载完成后保持暂停；否则任务栏那颗「暂停加载」按钮点了没反应。
+        setPaused(true);
+        return;
     }
+    if (!current.isEmpty()) {
+        // 按播放意图决定：缓冲时 requested=true、playing=false，按 playing 判断会在图标显示
+        // 「暂停」时发出恢复命令。
+        setPaused(playIntent());
+    }
+}
+
+bool MusicPlayer::playIntent() const {
+    return !failed && !current.isEmpty() &&
+           (state.value("requested").toBool() || state.value("playing").toBool());
 }
 
 void MusicPlayer::setPaused(bool paused) {
@@ -1089,12 +1106,12 @@ void MusicPlayer::volume(double value) {
     m_host->setPreference("volume", QString::number(volume));
 }
 
-void MusicPlayer::next(int direction, bool ended) {
-    if (remoteCommand("next", {{"direction", direction}, {"ended", ended}})) {
-        return;
+bool MusicPlayer::next(int direction, bool ended, bool paused) {
+    if (remoteCommand("next", {{"direction", direction}, {"ended", ended}, {"paused", paused}})) {
+        return true;
     }
     if (queue.isEmpty()) {
-        return;
+        return false;
     }
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     invalidateAppleTransition();
@@ -1105,7 +1122,7 @@ void MusicPlayer::next(int direction, bool ended) {
     if (selected < 0) {
         status = QStringLiteral("队列已播放完");
         emit changed();
-        return;
+        return false;
     }
 #if RHINE_SENTRY
     if (!ended) {
@@ -1113,7 +1130,13 @@ void MusicPlayer::next(int direction, bool ended) {
                                                   : RhineSentry::PlaybackAction::Next);
     }
 #endif
-    play(queue.at(selected), std::nullopt, selected);
+    if (paused) {
+        // 暂停/停止状态下切歌：以暂停姿态装载，避免先出声再压住；trackSelected 照常发射。
+        play(queue.at(selected), std::nullopt, selected, false, std::nullopt, std::nullopt, true);
+    } else {
+        play(queue.at(selected), std::nullopt, selected);
+    }
+    return true;
 }
 
 void MusicPlayer::remove(int selected) {
@@ -1167,9 +1190,10 @@ bool MusicPlayer::remoteCommand(const QString &method, QJsonObject arguments) {
     if (!connection) {
         return false;
     }
-    const bool startsPlayback = method == "play" || (method == "next" && !queue.isEmpty()) ||
-                                (method == "toggle" && !current.isEmpty() && !state["playing"].toBool()) ||
-                                (method == "pause" && !current.isEmpty() && !arguments["paused"].toBool());
+    const bool startsPlayback =
+        method == "play" || (method == "next" && !queue.isEmpty()) ||
+        (method == "toggle" && !playIntent()) ||
+        (method == "pause" && !current.isEmpty() && !arguments["paused"].toBool());
     if (startsPlayback) {
         emit playbackStarting();
     }
@@ -1286,6 +1310,11 @@ void MusicPlayer::registerStorageOperations(StorageCoordinator &storage) {
 }
 
 bool MusicPlayer::isPreparingPlayback() const {
+    // 服务模式下加载与暂停意图都由服务持有，本地 m_resumePosition 不随快照更新，
+    // 界面只能读快照里的 preparingPlayback；服务进程自身没收到快照，仍按本地字段推导。
+    if (playbackFromService) {
+        return preparingPlayback;
+    }
     return loading && (!m_resumePosition || !m_resumePaused);
 }
 
@@ -1329,6 +1358,7 @@ void MusicPlayer::applyPlaybackSnapshot() {
     }
 #endif
     const auto snapshot = connection->snapshot();
+    const auto previousTrack = current;
     current = snapshot["current"].toObject();
     queue.syncSnapshot(snapshot["queue"].toArray(), snapshot["index"].toInt(-1),
                        snapshot["collectionKey"].toString(), snapshot["collectionTemporary"].toBool());
@@ -1336,9 +1366,11 @@ void MusicPlayer::applyPlaybackSnapshot() {
     mode = snapshot["mode"].toString("all");
     state = snapshot["state"].toObject();
     setLoading(snapshot["loading"].toBool());
+    playbackFromService = true;
     failed = snapshot["failed"].toBool();
     trial = snapshot["trial"].toBool();
     cachedPlayback = snapshot["cachedPlayback"].toBool();
+    preparingPlayback = snapshot["preparingPlayback"].toBool();
     previewRequested = snapshot["preview"].toBool();
     status = snapshot["status"].toString();
     quality = snapshot["quality"].toString();
@@ -1372,19 +1404,26 @@ void MusicPlayer::applyPlaybackSnapshot() {
     m_selectionSerial = serial;
     emit changed();
     if (selected) {
-        emit trackSelected(snapshot["selectedTrack"].toObject());
+        const auto previousTrackIdentity = snapshot["previousTrackIdentity"].toString(
+            previousTrack.isEmpty() ? QString() : PlaybackQueue::identity(previousTrack));
+        emit trackSelected(snapshot["selectedTrack"].toObject(), previousTrackIdentity);
     }
 }
 
 /** 会话存档属于播放核心；后台服务不链接 MusicSession.cpp，入口必须留在本文件。 */
 QJsonObject MusicPlayer::sessionState() const {
-    return {{"current", current},
-            {"queue", queue.toJson()},
-            {"index", queue.index()},
-            {"mode", mode},
-            {"preview", previewRequested},
-            {"collectionKey", queue.collectionKey()},
-            {"collectionTemporary", queue.collectionTemporary()}};
+    QJsonObject saved{{"current", current},
+                      {"queue", queue.toJson()},
+                      {"index", queue.index()},
+                      {"mode", mode},
+                      {"preview", previewRequested},
+                      {"collectionKey", queue.collectionKey()},
+                      {"collectionTemporary", queue.collectionTemporary()}};
+    const auto orderBeforeShuffle = queue.orderBeforeShuffle();
+    if (!orderBeforeShuffle.isEmpty()) {
+        saved["queueOrderBeforeShuffle"] = orderBeforeShuffle;
+    }
+    return saved;
 }
 
 void MusicPlayer::restoreSessionState(const QJsonObject &saved) {
@@ -1398,9 +1437,10 @@ void MusicPlayer::restoreSessionState(const QJsonObject &saved) {
     const auto savedQueue = saved["queue"].toArray();
     const auto collectionKey = saved["collectionKey"].toString();
     const bool collectionTemporary = saved["collectionTemporary"].toBool();
+    const auto orderBeforeShuffle = saved["queueOrderBeforeShuffle"].toArray();
     if (track.isEmpty()) {
         queue.restore(savedQueue, saved["index"].toInt(-1), !m_host->playbackConnection(), collectionKey,
-                      collectionTemporary);
+                      collectionTemporary, orderBeforeShuffle);
         emit changed();
         return;
     }
@@ -1409,7 +1449,7 @@ void MusicPlayer::restoreSessionState(const QJsonObject &saved) {
     }
     // 先恢复队列再按身份选曲，损坏的旧索引不能使下一首跳到无关位置。
     queue.restore(savedQueue, saved["index"].toInt(-1), !m_host->playbackConnection(), collectionKey,
-                  collectionTemporary);
+                  collectionTemporary, orderBeforeShuffle);
     // 会话不再恢复播放进度与播放状态，统一从曲目开头以暂停态载入。
     const QJsonObject resume{{"position", 0.0}, {"requested", false}};
     play(track, std::nullopt, std::nullopt, saved["preview"].toBool(), resume);
