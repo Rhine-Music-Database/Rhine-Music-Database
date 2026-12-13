@@ -406,7 +406,7 @@ void main() {
       expect(link.config.fx, const LiteFxConfig());
       expect(
         storage.values['lite-audio-config'],
-        contains('"schemaVersion":3'),
+        contains('"schemaVersion":4'),
       );
       expect(
         storage.values['lite-audio-config'],
@@ -435,7 +435,7 @@ void main() {
     expect(link.config.toJson(), const LiteAudioConfig().toJson());
     expect(
       storage.values['lite-audio-config'],
-      contains('"schemaVersion":3'),
+      contains('"schemaVersion":4'),
     );
   });
 

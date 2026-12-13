@@ -746,7 +746,6 @@ class LiteUac2Settings {
     this.customIsNativeDsd = false,
     this.bitPerfect = false,
     this.rawStream = false,
-    this.dsdHint = false,
     this.dsdOutputMode = LiteDsdOutputMode.auto,
     this.dsdByteOrder = LiteDsdByteOrder.auto,
     this.dsdWireVariant = LiteDsdWireVariant.auto,
@@ -757,9 +756,6 @@ class LiteUac2Settings {
     this.autoEngageUsbDac = true,
     this.autoReconnect = true,
     this.killUsbOnQuit = true,
-    this.bufferSize = 2048,
-    this.bufferCount = 4,
-    this.timeoutMs = 5000,
     this.developerDiagnostics = false,
   });
 
@@ -771,7 +767,6 @@ class LiteUac2Settings {
   final bool customIsNativeDsd;
   final bool bitPerfect;
   final bool rawStream;
-  final bool dsdHint;
   final LiteDsdOutputMode dsdOutputMode;
   final LiteDsdByteOrder dsdByteOrder;
   final LiteDsdWireVariant dsdWireVariant;
@@ -782,9 +777,6 @@ class LiteUac2Settings {
   final bool autoEngageUsbDac;
   final bool autoReconnect;
   final bool killUsbOnQuit;
-  final int bufferSize;
-  final int bufferCount;
-  final int timeoutMs;
   final bool developerDiagnostics;
 
   bool get advancedDspControlsEnabled => experimental || developerDiagnostics;
@@ -822,7 +814,6 @@ class LiteUac2Settings {
     bool? customIsNativeDsd,
     bool? bitPerfect,
     bool? rawStream,
-    bool? dsdHint,
     LiteDsdOutputMode? dsdOutputMode,
     LiteDsdByteOrder? dsdByteOrder,
     LiteDsdWireVariant? dsdWireVariant,
@@ -833,9 +824,6 @@ class LiteUac2Settings {
     bool? autoEngageUsbDac,
     bool? autoReconnect,
     bool? killUsbOnQuit,
-    int? bufferSize,
-    int? bufferCount,
-    int? timeoutMs,
     bool? developerDiagnostics,
   }) => LiteUac2Settings(
     formatPreference: formatPreference ?? this.formatPreference,
@@ -849,7 +837,6 @@ class LiteUac2Settings {
     customIsNativeDsd: customIsNativeDsd ?? this.customIsNativeDsd,
     bitPerfect: bitPerfect ?? this.bitPerfect,
     rawStream: rawStream ?? this.rawStream,
-    dsdHint: dsdHint ?? this.dsdHint,
     dsdOutputMode: dsdOutputMode ?? this.dsdOutputMode,
     dsdByteOrder: dsdByteOrder ?? this.dsdByteOrder,
     dsdWireVariant: dsdWireVariant ?? this.dsdWireVariant,
@@ -863,9 +850,6 @@ class LiteUac2Settings {
     autoEngageUsbDac: autoEngageUsbDac ?? this.autoEngageUsbDac,
     autoReconnect: autoReconnect ?? this.autoReconnect,
     killUsbOnQuit: killUsbOnQuit ?? this.killUsbOnQuit,
-    bufferSize: (bufferSize ?? this.bufferSize).clamp(64, 16384),
-    bufferCount: (bufferCount ?? this.bufferCount).clamp(2, 16),
-    timeoutMs: (timeoutMs ?? this.timeoutMs).clamp(500, 30000),
     developerDiagnostics: developerDiagnostics ?? this.developerDiagnostics,
   );
 
@@ -878,7 +862,6 @@ class LiteUac2Settings {
     'customIsNativeDsd': customIsNativeDsd,
     'bitPerfect': bitPerfect,
     'rawStream': rawStream,
-    'dsdHint': dsdHint,
     'dsdOutputMode': dsdOutputMode.name,
     'dsdByteOrder': dsdByteOrder.name,
     'dsdWireVariant': dsdWireVariant.name,
@@ -889,9 +872,6 @@ class LiteUac2Settings {
     'autoEngageUsbDac': autoEngageUsbDac,
     'autoReconnect': autoReconnect,
     'killUsbOnQuit': killUsbOnQuit,
-    'bufferSize': bufferSize,
-    'bufferCount': bufferCount,
-    'timeoutMs': timeoutMs,
     'developerDiagnostics': developerDiagnostics,
   };
 
@@ -913,7 +893,6 @@ class LiteUac2Settings {
       customIsNativeDsd: map['customIsNativeDsd'] == true,
       bitPerfect: map['bitPerfect'] == true,
       rawStream: map['rawStream'] == true,
-      dsdHint: map['dsdHint'] == true,
       dsdOutputMode: _enum(
         LiteDsdOutputMode.values,
         map['dsdOutputMode'],
@@ -940,9 +919,6 @@ class LiteUac2Settings {
       autoEngageUsbDac: map['autoEngageUsbDac'] != false,
       autoReconnect: map['autoReconnect'] != false,
       killUsbOnQuit: map['killUsbOnQuit'] != false,
-      bufferSize: _int(map['bufferSize'], 2048).clamp(64, 16384),
-      bufferCount: _int(map['bufferCount'], 4).clamp(2, 16),
-      timeoutMs: _int(map['timeoutMs'], 5000).clamp(500, 30000),
       developerDiagnostics: map['developerDiagnostics'] == true,
     );
   }
@@ -958,7 +934,6 @@ class LiteUac2Settings {
       other.customIsNativeDsd == customIsNativeDsd &&
       other.bitPerfect == bitPerfect &&
       other.rawStream == rawStream &&
-      other.dsdHint == dsdHint &&
       other.dsdOutputMode == dsdOutputMode &&
       other.dsdByteOrder == dsdByteOrder &&
       other.dsdWireVariant == dsdWireVariant &&
@@ -969,9 +944,6 @@ class LiteUac2Settings {
       other.autoEngageUsbDac == autoEngageUsbDac &&
       other.autoReconnect == autoReconnect &&
       other.killUsbOnQuit == killUsbOnQuit &&
-      other.bufferSize == bufferSize &&
-      other.bufferCount == bufferCount &&
-      other.timeoutMs == timeoutMs &&
       other.developerDiagnostics == developerDiagnostics;
 
   @override
@@ -984,7 +956,6 @@ class LiteUac2Settings {
     customIsNativeDsd,
     bitPerfect,
     rawStream,
-    dsdHint,
     dsdOutputMode,
     dsdByteOrder,
     dsdWireVariant,
@@ -995,15 +966,12 @@ class LiteUac2Settings {
     autoEngageUsbDac,
     autoReconnect,
     killUsbOnQuit,
-    bufferSize,
-    bufferCount,
-    timeoutMs,
     developerDiagnostics,
   ]);
 }
 
 class LiteAudioConfig {
-  static const int schemaVersion = 3;
+  static const int schemaVersion = 4;
   static const int _legacyDefaultsSchemaVersion = 2;
   static const int graphicBandCount = 10;
   static const List<double> defaultGraphicFrequenciesHz = <double>[

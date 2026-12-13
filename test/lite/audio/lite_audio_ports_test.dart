@@ -177,7 +177,6 @@ void main() {
         customSampleRate: 96000,
         bitPerfect: true,
         dsdOutputMode: LiteDsdOutputMode.forceDop,
-        bufferSize: 4096,
       );
       await MethodChannelLiteUac2(channel: channel).updateSettings(settings);
       expect(sent, settings.toJson());

@@ -30,7 +30,6 @@ void main() {
       expect(config.uac2.customChannels, 2);
       expect(config.uac2.dsdOutputMode, LiteDsdOutputMode.auto);
       expect(config.uac2.autoEngageUsbDac, isTrue);
-      expect(config.uac2.bufferCount, 4);
     });
 
     test('clamps every editable range', () {
@@ -69,9 +68,6 @@ void main() {
           customSampleRate: 999999,
           customBitDepth: 99,
           customChannels: 0,
-          bufferSize: 1,
-          bufferCount: 99,
-          timeoutMs: 999999,
           dsdSubslotOverride: 99,
         ),
       );
@@ -98,9 +94,6 @@ void main() {
       expect(config.uac2.customSampleRate, 768000);
       expect(config.uac2.customBitDepth, 64);
       expect(config.uac2.customChannels, 1);
-      expect(config.uac2.bufferSize, 64);
-      expect(config.uac2.bufferCount, 16);
-      expect(config.uac2.timeoutMs, 30000);
       expect(config.uac2.dsdSubslotOverride, 4);
     });
 
@@ -179,7 +172,6 @@ void main() {
           customIsDop: true,
           bitPerfect: true,
           rawStream: true,
-          dsdHint: true,
           dsdOutputMode: LiteDsdOutputMode.native,
           dsdByteOrder: LiteDsdByteOrder.bigEndian,
           dsdWireVariant: LiteDsdWireVariant.beMsb,
@@ -190,9 +182,6 @@ void main() {
           autoEngageUsbDac: false,
           autoReconnect: false,
           killUsbOnQuit: false,
-          bufferSize: 4096,
-          bufferCount: 8,
-          timeoutMs: 8000,
           developerDiagnostics: true,
         ),
       );
