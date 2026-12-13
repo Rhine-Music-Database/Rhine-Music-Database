@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rhine_music_database/lite/audio/flick/lite_flick_dsp_port.dart';
 import 'package:rhine_music_database/lite/audio/lite_audio_dsp.dart';
@@ -214,6 +216,45 @@ void main() {
     expect(backend.loadIrCalls, 1);
   });
 
+  test('DSP payload applications cannot interleave native setters', () async {
+    final _FakeDspBackend backend = _FakeDspBackend()..audioInitialized = true;
+    final LiteFlickDspPort port = LiteFlickDspPort(
+      backend: backend,
+      performanceLogging: false,
+    );
+    final Completer<void> started = Completer<void>();
+    final Completer<void> gate = Completer<void>();
+    backend
+      ..eqStarted = started
+      ..eqGate = gate;
+
+    final Future<LiteDspStatus> first = port.apply(
+      buildLiteAudioPayload(
+        const LiteAudioConfig(
+          eq: LiteEqualizerConfig(enabled: true, preampDb: -1),
+        ),
+        audioSessionId: 1,
+      ),
+    );
+    await started.future;
+    final Future<LiteDspStatus> second = port.apply(
+      buildLiteAudioPayload(
+        const LiteAudioConfig(
+          eq: LiteEqualizerConfig(enabled: true, preampDb: -2),
+        ),
+        audioSessionId: 1,
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(backend.eqCalls, 1);
+
+    gate.complete();
+    await first;
+    await second;
+    expect(backend.eqCalls, 2);
+    expect(backend.preampDb, -2);
+  });
+
   test('graphic EQ keeps the ten configured frequency positions', () async {
     final _FakeDspBackend backend = _FakeDspBackend()..audioInitialized = true;
     final LiteFlickDspPort port = LiteFlickDspPort(
@@ -374,6 +415,9 @@ class _FakeDspBackend implements LiteFlickDspBackend {
   bool? eqEnabled;
   double? preampDb;
   List<rust_eq.EqBandSpec> eqBands = const <rust_eq.EqBandSpec>[];
+  int eqCalls = 0;
+  Completer<void>? eqStarted;
+  Completer<void>? eqGate;
   bool? compressorEnabled;
   double? thresholdDb;
   bool? limiterEnabled;
@@ -404,6 +448,12 @@ class _FakeDspBackend implements LiteFlickDspBackend {
     required double preampDb,
     required List<rust_eq.EqBandSpec> specs,
   }) async {
+    eqCalls += 1;
+    eqStarted?.complete();
+    eqStarted = null;
+    final Completer<void>? gate = eqGate;
+    eqGate = null;
+    if (gate != null) await gate.future;
     eqEnabled = enabled;
     this.preampDb = preampDb;
     eqBands = specs;

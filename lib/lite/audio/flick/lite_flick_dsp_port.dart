@@ -327,6 +327,19 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
   String? _loadedIrPath;
   String _activeEngine = 'uninitialized';
   bool _disposed = false;
+  Future<void> _operationTail = Future<void>.value();
+
+  Future<T> _runExclusive<T>(Future<T> Function() operation) {
+    final Completer<T> completer = Completer<T>();
+    _operationTail = _operationTail.then((_) async {
+      try {
+        completer.complete(await operation());
+      } on Object catch (error, stackTrace) {
+        completer.completeError(error, stackTrace);
+      }
+    });
+    return completer.future;
+  }
 
   @override
   Future<int?> audioSessionId() async => null;
@@ -374,7 +387,7 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
         skipped: const <String>['等待 Flick 引擎启动后应用'],
       );
     }
-    return _applyPayload(payload);
+    return _runExclusive(() => _applyPayload(payload));
   }
 
   Future<LiteDspStatus> applyStaged() async {
@@ -385,11 +398,14 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
     if (!_backend.audioInitialized) {
       return const LiteDspStatus(message: '尚无待应用 DSP 配置');
     }
-    await _backend.applyOptions(_options);
     if (payload == null) {
       return const LiteDspStatus(message: '尚无待应用 DSP 配置');
     }
-    return _applyPayload(payload);
+    final LiteUac2Settings options = _options;
+    return _runExclusive(() async {
+      await _backend.applyOptions(options);
+      return _applyPayload(payload);
+    });
   }
 
   @override
@@ -397,7 +413,8 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
     if (_disposed) return;
     _options = settings.effectiveDspSettings;
     if (!_backend.audioInitialized) return;
-    await _backend.applyOptions(_options);
+    final LiteUac2Settings options = _options;
+    await _runExclusive(() => _backend.applyOptions(options));
   }
 
   Future<LiteDspStatus> _applyPayload(LiteAudioPayload payload) async {
@@ -557,6 +574,7 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
     if (_disposed) return;
     _disposed = true;
     try {
+      await _operationTail;
       await _backend.reset();
     } on Object catch (error) {
       _perf('audio_dsp_release_error', Duration.zero, <String, Object?>{
