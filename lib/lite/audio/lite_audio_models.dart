@@ -331,7 +331,7 @@ class LiteCompressorConfig {
     ratio: _clamp(ratio ?? this.ratio, 1, 12),
     attackMs: _clamp(attackMs ?? this.attackMs, 1, 100),
     releaseMs: _clamp(releaseMs ?? this.releaseMs, 20, 500),
-    makeupGainDb: _clamp(makeupGainDb ?? this.makeupGainDb, -20, 20),
+    makeupGainDb: _clamp(makeupGainDb ?? this.makeupGainDb, -12, 12),
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -363,7 +363,7 @@ class LiteCompressorConfig {
         20,
         500,
       ),
-      makeupGainDb: _clamp(_db(map['makeupGainDb']), -20, 20),
+      makeupGainDb: _clamp(_db(map['makeupGainDb']), -12, 12),
     );
   }
 
@@ -1088,7 +1088,7 @@ class LiteAudioConfig {
             ratio: _clamp(compressor.ratio, 1, 12),
             attackMs: _clamp(compressor.attackMs, 1, 100),
             releaseMs: _clamp(compressor.releaseMs, 20, 500),
-            makeupGainDb: _clamp(compressor.makeupGainDb, -20, 20),
+            makeupGainDb: _clamp(compressor.makeupGainDb, -12, 12),
           ),
     limiter: limiter == null
         ? this.limiter

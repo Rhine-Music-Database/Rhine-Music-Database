@@ -84,7 +84,7 @@ void main() {
       expect(config.compressor.ratio, 12);
       expect(config.compressor.attackMs, 1);
       expect(config.compressor.releaseMs, 500);
-      expect(config.compressor.makeupGainDb, 20);
+      expect(config.compressor.makeupGainDb, 12);
       expect(config.limiter.inputGainDb, 12);
       expect(config.limiter.ceilingDb, -0.1);
       expect(config.limiter.releaseMs, 20);
