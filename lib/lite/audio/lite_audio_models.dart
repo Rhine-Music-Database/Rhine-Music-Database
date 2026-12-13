@@ -793,8 +793,13 @@ class LiteUac2Settings {
       );
     }
     if (!tuning432Hz) return this;
-    // 432 Hz 必须走软件重采样；它和两种 passthrough 策略不能同时成立。
-    return copyWith(bitPerfect: false, rawStream: false);
+    // 432 Hz 必须走软件重采样；它和两种 passthrough 策略及 DSD 线传
+    // 不能同时成立，因此固定为 PCM decimation。
+    return copyWith(
+      bitPerfect: false,
+      rawStream: false,
+      dsdOutputMode: LiteDsdOutputMode.forcePcm,
+    );
   }
 
   LiteUac2AudioFormat get customFormat => LiteUac2AudioFormat(

@@ -816,6 +816,9 @@ class _ExperimentalTab extends StatelessWidget {
                               tuning432Hz: value,
                               bitPerfect: value ? false : settings.bitPerfect,
                               rawStream: value ? false : settings.rawStream,
+                              dsdOutputMode: value
+                                  ? LiteDsdOutputMode.forcePcm
+                                  : settings.dsdOutputMode,
                             ),
                           ),
                         )

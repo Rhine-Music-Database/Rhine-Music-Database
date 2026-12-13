@@ -232,14 +232,18 @@ void main() {
         isTrue,
       );
 
-      expect(
-        gated.copyWith(experimental: true).effectiveDspSettings,
+      for (final LiteUac2Settings advanced in <LiteUac2Settings>[
         gated.copyWith(experimental: true),
-      );
-      expect(
-        gated.copyWith(developerDiagnostics: true).effectiveDspSettings,
         gated.copyWith(developerDiagnostics: true),
-      );
+      ]) {
+        final LiteUac2Settings unlocked = advanced.effectiveDspSettings;
+        expect(unlocked.dsdByteOrder, LiteDsdByteOrder.bigEndian);
+        expect(unlocked.dsdWireVariant, LiteDsdWireVariant.leLsb);
+        expect(unlocked.dsdWireGrouping, LiteDsdWireGrouping.u32);
+        expect(unlocked.dsdSubslotOverride, 4);
+        expect(unlocked.tuning432Hz, isTrue);
+        expect(unlocked.dsdOutputMode, LiteDsdOutputMode.forcePcm);
+      }
     });
 
     test('432 Hz tuning takes precedence over passthrough requests', () {
@@ -248,11 +252,13 @@ void main() {
         tuning432Hz: true,
         bitPerfect: true,
         rawStream: true,
+        dsdOutputMode: LiteDsdOutputMode.native,
       );
       final LiteUac2Settings effective = settings.effectiveDspSettings;
       expect(effective.tuning432Hz, isTrue);
       expect(effective.bitPerfect, isFalse);
       expect(effective.rawStream, isFalse);
+      expect(effective.dsdOutputMode, LiteDsdOutputMode.forcePcm);
     });
 
     test('legacy partial JSON falls back to safe defaults', () {
