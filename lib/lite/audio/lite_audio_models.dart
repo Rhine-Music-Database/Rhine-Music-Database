@@ -797,8 +797,6 @@ class LiteUac2Settings {
         dsdWireVariant: LiteDsdWireVariant.auto,
         dsdWireGrouping: LiteDsdWireGrouping.auto,
         dsdSubslotOverride: 0,
-        bitPerfect: false,
-        rawStream: false,
         tuning432Hz: false,
       );
     }

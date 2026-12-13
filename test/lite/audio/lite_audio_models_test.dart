@@ -235,6 +235,13 @@ void main() {
       expect(effective.bitPerfect, isFalse);
       expect(effective.rawStream, isFalse);
       expect(effective.tuning432Hz, isFalse);
+      expect(
+        gated
+            .copyWith(bitPerfect: true, rawStream: true)
+            .effectiveDspSettings
+            .bitPerfect,
+        isTrue,
+      );
 
       expect(
         gated.copyWith(experimental: true).effectiveDspSettings,
