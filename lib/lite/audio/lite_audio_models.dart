@@ -789,16 +789,23 @@ class LiteUac2Settings {
 
   bool get advancedDspControlsEnabled => experimental || developerDiagnostics;
 
-  LiteUac2Settings get effectiveDspSettings => advancedDspControlsEnabled
-      ? this
-      : copyWith(
-          dsdOutputMode: LiteDsdOutputMode.auto,
-          dsdByteOrder: LiteDsdByteOrder.auto,
-          dsdWireVariant: LiteDsdWireVariant.auto,
-          dsdWireGrouping: LiteDsdWireGrouping.auto,
-          dsdSubslotOverride: 0,
-          tuning432Hz: false,
-        );
+  LiteUac2Settings get effectiveDspSettings {
+    if (!advancedDspControlsEnabled) {
+      return copyWith(
+        dsdOutputMode: LiteDsdOutputMode.auto,
+        dsdByteOrder: LiteDsdByteOrder.auto,
+        dsdWireVariant: LiteDsdWireVariant.auto,
+        dsdWireGrouping: LiteDsdWireGrouping.auto,
+        dsdSubslotOverride: 0,
+        bitPerfect: false,
+        rawStream: false,
+        tuning432Hz: false,
+      );
+    }
+    if (!tuning432Hz) return this;
+    // 432 Hz 必须走软件重采样；它和两种 passthrough 策略不能同时成立。
+    return copyWith(bitPerfect: false, rawStream: false);
+  }
 
   LiteUac2AudioFormat get customFormat => LiteUac2AudioFormat(
     sampleRate: customSampleRate,

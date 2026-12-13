@@ -826,7 +826,11 @@ class _ExperimentalTab extends StatelessWidget {
                   onChanged: master
                       ? (bool value) => unawaited(
                           link.updateUac2(
-                            settings.copyWith(tuning432Hz: value),
+                            settings.copyWith(
+                              tuning432Hz: value,
+                              bitPerfect: value ? false : settings.bitPerfect,
+                              rawStream: value ? false : settings.rawStream,
+                            ),
                           ),
                         )
                       : (_) {},
@@ -901,7 +905,12 @@ class _AdvancedTab extends StatelessWidget {
                   description: '要求 UAC2 直传逐位输出；生效时 EQ、动态、FX 和卷积会自动旁路。',
                   value: settings.bitPerfect,
                   onChanged: (bool value) => unawaited(
-                    link.updateUac2(settings.copyWith(bitPerfect: value)),
+                    link.updateUac2(
+                      settings.copyWith(
+                        bitPerfect: value,
+                        tuning432Hz: value ? false : settings.tuning432Hz,
+                      ),
+                    ),
                   ),
                 ),
                 LiteAudioToggleRow(
@@ -912,7 +921,12 @@ class _AdvancedTab extends StatelessWidget {
                   value: settings.rawStream,
                   last: true,
                   onChanged: (bool value) => unawaited(
-                    link.updateUac2(settings.copyWith(rawStream: value)),
+                    link.updateUac2(
+                      settings.copyWith(
+                        rawStream: value,
+                        tuning432Hz: value ? false : settings.tuning432Hz,
+                      ),
+                    ),
                   ),
                 ),
               ],
