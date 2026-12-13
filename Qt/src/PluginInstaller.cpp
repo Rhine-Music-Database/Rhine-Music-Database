@@ -151,7 +151,24 @@ void run(QObject *context, const QString &root, QJsonObject request, Reply reply
 #endif
 }
 
+namespace {
+int blockingDepth = 0;
+}
+
+int synchronousBlockingDepth() {
+    return blockingDepth;
+}
+
+BlockingScope::BlockingScope() {
+    ++blockingDepth;
+}
+
+BlockingScope::~BlockingScope() {
+    --blockingDepth;
+}
+
 QJsonObject runSynchronously(const QString &root, QJsonObject request, QString &error) {
+    BlockingScope blocking;
     QEventLoop wait;
     QJsonObject result;
     bool completed = false;

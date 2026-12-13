@@ -9,6 +9,7 @@
 #include "DiscGeometry.h"
 #include "MusicData.h"
 #include "MusicDiscover.h"
+#include "PluginInstaller.h"
 #include "RhiScene.h"
 #ifdef Q_OS_WIN
 #include "WindowsRoundedCorners.h"
@@ -3160,8 +3161,8 @@ void Engine::step(double seconds) {
         emit stateChanged();
     }
     auto hits = object["hits"].toArray().toVariantList();
-    if (hits != m_hits) {
-        m_hits = hits;
+    if (m_hitsGate.submit(hits, PluginInstaller::synchronousBlockingDepth() > 0)) {
+        m_hits = m_hitsGate.value();
         emit hitsChanged();
     }
     if (scene.isProfiling()) {

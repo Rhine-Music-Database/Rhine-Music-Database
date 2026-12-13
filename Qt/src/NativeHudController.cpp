@@ -1654,48 +1654,59 @@ void NativeHud::action(QString value) {
         return;
     }
     if (value == "plugins") {
-        pluginManagerMessage.clear();
-        openModal("plugins", modal == "plugin-detail");
-        // 市场索引可能在应用运行期间更新，进入面板时总是重新读取，避免显示过期版本。
-        m_host->refreshPluginMarketplace();
+        // 市场扫描会跑同步校验器（嵌套事件循环），必须等本次输入处理完全退出后再进入。
+        QTimer::singleShot(0, this, [this] {
+            pluginManagerMessage.clear();
+            openModal("plugins", modal == "plugin-detail");
+            // 市场索引可能在应用运行期间更新，进入面板时总是重新读取，避免显示过期版本。
+            m_host->refreshPluginMarketplace();
+        });
         return;
     }
     if (value == "plugin:refresh") {
-        m_host->refreshPluginMarketplace();
+        QTimer::singleShot(0, this, [this] { m_host->refreshPluginMarketplace(); });
         return;
     }
     if (value == "plugin:import-package") {
-        emit pluginPackageRequested();
+        // FileDialog.open() 在 Windows 上会进原生模态循环，同样要等输入栈退出。
+        QTimer::singleShot(0, this, [this] { emit pluginPackageRequested(); });
         return;
     }
     if (value == "plugin:confirm-install" && modal == "plugin-install") {
-        pluginInstall = {};
-        openModal("plugins");
-        m_host->confirmPluginInstall();
+        QTimer::singleShot(0, this, [this] {
+            pluginInstall = {};
+            openModal("plugins");
+            m_host->confirmPluginInstall();
+        });
         return;
     }
     if (value.startsWith("plugin:market:")) {
-        const auto error = m_host->installMarketplacePlugin(value.mid(QString("plugin:market:").size()));
-        pluginManagerMessage = error;
-        if (error.isEmpty()) {
-            openModal("plugins");
-        }
-        m_host->invalidate();
+        const auto id = value.mid(QString("plugin:market:").size());
+        QTimer::singleShot(0, this, [this, id] {
+            const auto error = m_host->installMarketplacePlugin(id);
+            pluginManagerMessage = error;
+            if (error.isEmpty()) {
+                openModal("plugins");
+            }
+            m_host->invalidate();
+        });
         return;
     }
     if (value.startsWith("plugin:toggle:")) {
         const auto id = value.mid(QString("plugin:toggle:").size());
-        const auto enabled = m_host->pluginEnabled(id);
-        if (enabled && m_music && id == m_music->provider) {
-            pluginManagerMessage = QStringLiteral("请先切换到其他来源后再禁用插件");
+        QTimer::singleShot(0, this, [this, id] {
+            const auto enabled = m_host->pluginEnabled(id);
+            if (enabled && m_music && id == m_music->provider) {
+                pluginManagerMessage = QStringLiteral("请先切换到其他来源后再禁用插件");
+                m_host->invalidate();
+                return;
+            }
+            const auto error = m_host->setPluginEnabled(id, !enabled);
+            pluginManagerMessage = !error.isEmpty() ? error
+                                   : enabled        ? QStringLiteral("已禁用插件")
+                                                    : QStringLiteral("已启用插件");
             m_host->invalidate();
-            return;
-        }
-        const auto error = m_host->setPluginEnabled(id, !enabled);
-        pluginManagerMessage = !error.isEmpty() ? error
-                               : enabled        ? QStringLiteral("已禁用插件")
-                                                : QStringLiteral("已启用插件");
-        m_host->invalidate();
+        });
         return;
     }
     if (value.startsWith("plugin:detail:")) {
@@ -1771,7 +1782,8 @@ void NativeHud::action(QString value) {
         const auto name = parts.value(1);
         const auto roots = music.local->roots();
         if ((name == "folder" || name == "files") && !music.local->busy) {
-            emit localImportRequested(name == "folder");
+            // 原生目录/文件选择器会起嵌套事件循环，必须等输入处理栈退出。
+            QTimer::singleShot(0, this, [this, name] { emit localImportRequested(name == "folder"); });
         } else if (name == "rescan") {
             music.local->rescan();
         } else if (name == "cancel") {

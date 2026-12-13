@@ -2,6 +2,7 @@
 #include "Gamepad.h"
 #include "Glyphs.h"
 #include "Host.h"
+#include "HitsGate.h"
 #include "ArchiveDoubleClick.h"
 #include "NativeApplication.h"
 #include "render/FramePacingPolicy.h"
@@ -577,6 +578,7 @@ class Engine : public QObject {
     double m_height = 720;
     QVariantMap m_state;
     QVariantList m_hits;
+    HitsGate m_hitsGate;
     QJsonObject m_frame, m_current;
     QJsonArray m_commands;
     /// 见 render/HudDirtyRect.h：Hud 只重画这块，纹理也只上传这块。

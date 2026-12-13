@@ -1,4 +1,6 @@
 #include "PluginTestPackage.h"
+#include "HitsGate.h"
+#include "PluginInstaller.h"
 #include <QEventLoop>
 #include "NativeHud.h"
 #include "DesktopLyricsLayout.h"
@@ -10452,8 +10454,10 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
                          [&] { packageRequested = true; });
         const auto action = getHit(hud.hits, "plugin:import-package")["action"].toString();
         hud.action(action);
+        const auto immediate = packageRequested;
+        QCoreApplication::processEvents();
         ok &= record("plugin package import action",
-                     packageRequested && !hasAction(hud.hits, "plugin:import") &&
+                     !immediate && packageRequested && !hasAction(hud.hits, "plugin:import") &&
                          hasAction(hud.hits, "plugin:refresh"));
     }
     ok &= record("plugin reload", checkPluginReload(root, content));
@@ -11785,6 +11789,132 @@ bool checkPlaybackFollowGuard(Host &host, const QJsonObject &content) {
 }
 
 #ifdef RHINE_HUD_REGRESSION_TEST_MAIN
+// 插件安装链路的命中项发布策略：阻塞作用域内只记账、不发布，结束后补发一次。
+bool checkPluginInstallDeferral() {
+    if (PluginInstaller::synchronousBlockingDepth() != 0) {
+        qCritical() << "阻塞深度初始值不是 0：" << PluginInstaller::synchronousBlockingDepth();
+        return false;
+    }
+    {
+        PluginInstaller::BlockingScope outer;
+        if (PluginInstaller::synchronousBlockingDepth() != 1) {
+            qCritical() << "进入阻塞作用域后深度不是 1";
+            return false;
+        }
+        {
+            PluginInstaller::BlockingScope inner;
+            if (PluginInstaller::synchronousBlockingDepth() != 2) {
+                qCritical() << "嵌套阻塞作用域深度不是 2";
+                return false;
+            }
+        }
+        if (PluginInstaller::synchronousBlockingDepth() != 1) {
+            qCritical() << "退出内层后深度不是 1";
+            return false;
+        }
+    }
+    if (PluginInstaller::synchronousBlockingDepth() != 0) {
+        qCritical() << "退出阻塞作用域后深度不是 0";
+        return false;
+    }
+
+    HitsGate gate;
+    if (!gate.submit(QVariantList{1}, false) || gate.value() != QVariantList{1}) {
+        qCritical() << "空闲时首个命中应当立即发布";
+        return false;
+    }
+    if (gate.submit(QVariantList{1}, false)) {
+        qCritical() << "空闲时相同命中不应重复发布";
+        return false;
+    }
+    if (!gate.submit(QVariantList{2}, false) || gate.value() != QVariantList{2}) {
+        qCritical() << "空闲时新命中应当立即发布";
+        return false;
+    }
+
+    // 这里模拟 QML 信号处理在阻塞作用域里同步跑到 Engine 帧：命中变化必须只记账。
+    {
+        PluginInstaller::BlockingScope blocking;
+        if (gate.submit(QVariantList{3}, PluginInstaller::synchronousBlockingDepth() > 0)) {
+            qCritical() << "阻塞期间不得发布命中";
+            return false;
+        }
+        if (gate.submit(QVariantList{4}, PluginInstaller::synchronousBlockingDepth() > 0)) {
+            qCritical() << "阻塞期间第二次变化也不得发布";
+            return false;
+        }
+        if (!gate.pending()) {
+            qCritical() << "阻塞期间应记录待发布的命中";
+            return false;
+        }
+        if (gate.value() != QVariantList{2}) {
+            qCritical() << "阻塞期间已发布值不应改变";
+            return false;
+        }
+    }
+    if (!gate.submit(QVariantList{4}, PluginInstaller::synchronousBlockingDepth() > 0)) {
+        qCritical() << "阻塞结束后应补发一次命中";
+        return false;
+    }
+    if (gate.value() != QVariantList{4} || gate.pending()) {
+        qCritical() << "补发值不是阻塞期间的最新命中";
+        return false;
+    }
+    if (gate.submit(QVariantList{4}, false)) {
+        qCritical() << "补发之后相同命中不应再次发布";
+        return false;
+    }
+
+    // 阻塞期 A→B→A：回到已发布值后解除阻塞不得补发，更不能把过期 B 发出去。
+    {
+        PluginInstaller::BlockingScope blocking;
+        if (gate.submit(QVariantList{5}, PluginInstaller::synchronousBlockingDepth() > 0)) {
+            qCritical() << "A→B 阻塞期间不得发布";
+            return false;
+        }
+        if (gate.submit(QVariantList{4}, PluginInstaller::synchronousBlockingDepth() > 0)) {
+            qCritical() << "A→B→A 阻塞期间不得发布";
+            return false;
+        }
+        if (gate.pending()) {
+            qCritical() << "回到已发布值后不应残留待发布项";
+            return false;
+        }
+    }
+    if (gate.submit(QVariantList{4}, false)) {
+        qCritical() << "A→B→A 解除阻塞后不得发布（含过期 B）";
+        return false;
+    }
+    if (gate.value() != QVariantList{4}) {
+        qCritical() << "A→B→A 后已发布值被改变";
+        return false;
+    }
+
+    // 阻塞期 A→B→B：解除阻塞只补发一次。
+    {
+        PluginInstaller::BlockingScope blocking;
+        if (gate.submit(QVariantList{6}, PluginInstaller::synchronousBlockingDepth() > 0) ||
+            gate.submit(QVariantList{6}, PluginInstaller::synchronousBlockingDepth() > 0)) {
+            qCritical() << "A→B→B 阻塞期间不得发布";
+            return false;
+        }
+    }
+    int emitted = 0;
+    if (gate.submit(QVariantList{6}, false)) {
+        ++emitted;
+    }
+    if (emitted != 1 || gate.value() != QVariantList{6}) {
+        qCritical() << "A→B→B 解除阻塞应恰好补发一次";
+        return false;
+    }
+    if (gate.submit(QVariantList{6}, false)) {
+        qCritical() << "A→B→B 补发后相同命中不应再次发布";
+        return false;
+    }
+    qInfo() << "plugin-install-deferral checks passed";
+    return true;
+}
+
 int main(int argc, char **argv) {
     // Windows 的 Qt 日志可能只送到调试器，回归失败必须输出到 CTest 标准错误。
     qInstallMessageHandler([](QtMsgType type, const QMessageLogContext &context, const QString &message) {
@@ -11859,6 +11989,9 @@ int main(int argc, char **argv) {
     }
     if (application.arguments().contains("--archive-overview-detail")) {
         return checkArchiveOverviewDetail(root) && checkGlassArchiveScene(root) ? 0 : 1;
+    }
+    if (application.arguments().contains("--plugin-install-deferral")) {
+        return checkPluginInstallDeferral() ? 0 : 1;
     }
     if (application.arguments().contains("--plugin-initialization")) {
         return checkPluginInitialization(root, glyphs) ? 0 : 1;
