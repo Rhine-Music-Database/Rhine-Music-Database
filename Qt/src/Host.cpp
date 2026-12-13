@@ -657,6 +657,13 @@ Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConne
         connect(remote, &PlaybackConnection::spectrumChanged, this, &Host::audioSpectrumChanged);
         connect(remote, &PlaybackConnection::diagnosticEvent, this,
                 [this](QString event, QJsonObject values) { playbackDiagnostics.record(event, values); });
+#ifdef Q_OS_WIN
+        if (platformMediaNeedsServiceWiring(offline, remote)) {
+            platformMediaCommands([this](QString action) { emit mediaAction(action); });
+            connect(remote, &PlaybackConnection::snapshotChanged, this, &Host::syncRemotePlatformMedia,
+                    Qt::QueuedConnection);
+        }
+#endif
 #ifdef Q_OS_MACOS
         platformInterfaceMediaCommands([this](QString action) { emit mediaAction(action); });
         connect(
@@ -2717,6 +2724,36 @@ void Host::enablePlaybackDiagnostics(bool enabled) {
     if (audio) {
         audio->enableDiagnostics(enabled);
     }
+}
+
+/** 服务模式的系统媒体控件：标题、封面与状态都取远端快照，本地状态只用于离线模式。 */
+void Host::syncRemotePlatformMedia() {
+    if (!remote) {
+        return;
+    }
+    const auto snapshot = remote->snapshot();
+    const auto track = snapshot["current"].toObject();
+    const auto state = snapshot["state"].toObject();
+    const PlatformMediaSignature next{track["title"].toString().left(256),
+                                      track["artist"].toString().left(256),
+                                      track["album"].toString().left(256),
+                                      track["cover"].toString(),
+                                      mediaCoverPath,
+                                      state["playing"].toBool(),
+                                      qint64(state["duration"].toDouble())};
+    // 进度快照每秒都到；没有关键字段变化就不重建系统媒体控件。
+    if (next == m_platformMedia) {
+        ++m_platformMediaSkips;
+        return;
+    }
+    mediaMetadata(next.title, next.artist, next.album, next.coverUrl);
+    m_platformMedia = next;
+    platformMediaInfo(next.title, next.artist, next.album, state.toVariantMap(), mediaCoverPath);
+    qInfo() << "Platform media submitted; skipped" << m_platformMediaSkips;
+}
+
+bool platformMediaNeedsServiceWiring(bool offline, bool remote) {
+    return !offline && remote;
 }
 
 QJsonObject Host::playbackSnapshot() const {

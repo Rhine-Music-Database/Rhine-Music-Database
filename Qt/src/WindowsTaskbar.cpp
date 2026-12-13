@@ -667,8 +667,12 @@ bool WindowsTaskbar::handleWindowEvent(const MSG &event, qintptr *result) {
         if (!button) {
             return false;
         }
-        if (buttonEnabled(*button)) {
+        const int index = int(*button);
+        if (m_appliedEnabled[index]) {
             QTimer::singleShot(0, this, [this, button = *button] { m_buttonActivation(button); });
+        } else {
+            qInfo() << "Taskbar thumbnail click ignored:" << index << m_appliedEnabled[0] << m_appliedEnabled[1]
+                    << m_appliedEnabled[2] << m_appliedEnabled[3];
         }
         if (result) {
             *result = 0;
@@ -750,12 +754,10 @@ WindowsTaskbar::ThumbnailState WindowsTaskbar::thumbnailState() const {
     return state;
 }
 
-bool WindowsTaskbar::buttonEnabled(ThumbnailButton button) const {
-    return thumbnailState().enabled[int(button)];
-}
-
 void WindowsTaskbar::activateButton(ThumbnailButton button) {
-    if (!buttonEnabled(button)) {
+    if (!m_appliedEnabled[int(button)]) {
+        qInfo() << "Taskbar thumbnail activation ignored:" << int(button) << m_appliedEnabled[0] << m_appliedEnabled[1]
+                << m_appliedEnabled[2] << m_appliedEnabled[3];
         return;
     }
     QString action;
@@ -821,6 +823,7 @@ void WindowsTaskbar::updateButtons() {
     if (SUCCEEDED(result)) {
         m_buttonsAdded = true;
         m_lastState = state;
+        m_appliedEnabled = model.enabled;
         m_submittedTips = tips;
         updateTaskbarTooltip();
     } else {

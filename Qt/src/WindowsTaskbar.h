@@ -55,7 +55,6 @@ class WindowsTaskbar : public QObject, public QAbstractNativeEventFilter {
     /// 失败判定与文案保持一致：`MusicPlayer::failed` 与状态里的错误字段要共用同一条件。
     bool playbackFailed() const;
     ThumbnailState thumbnailState() const;
-    bool buttonEnabled(ThumbnailButton button) const;
     void activateButton(ThumbnailButton button);
     static std::optional<ThumbnailButton> buttonFromId(UINT id);
     static UINT buttonId(ThumbnailButton button);
@@ -91,6 +90,8 @@ class WindowsTaskbar : public QObject, public QAbstractNativeEventFilter {
     quint64 m_tooltipRefreshCount = 0;
     /// 实际提交给 Explorer 的按钮文案，供自检核对缓存比较有没有漏掉文案变化。
     std::array<QString, 4> m_submittedTips{};
+    /// 实际提交给 Explorer 的启用位；点击只按它判断，与画出来的按钮状态同源。
+    std::array<bool, 4> m_appliedEnabled{};
     quint64 m_thumbnailRequests = 0;
     /// 实际生效的标签属性，供自检核对 Peek 没有回退到静态位图。
     DWORD m_tabProperties = 0;

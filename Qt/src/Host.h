@@ -25,6 +25,18 @@
 
 inline constexpr int CoverThumbnailDimension = 128;
 
+/// 服务模式的系统媒体控件只在关键字段变化时提交；播放进度这类高频字段不参与比较。
+struct PlatformMediaSignature {
+    QString title;
+    QString artist;
+    QString album;
+    QString coverUrl;
+    QString coverPath;
+    bool playing = false;
+    qint64 duration = 0;
+    bool operator==(const PlatformMediaSignature &) const = default;
+};
+
 // 系统边界：只通过管道调用锁定的上游；凭据不进入参数、环境或日志。
 class Host : public QObject {
     Q_OBJECT
@@ -96,6 +108,7 @@ class Host : public QObject {
     void setMediaStatus(const QString &value);
     /// 媒体控件需要的即时上报（不受 1 秒节流限制）；状态切换后调用。
     void pushMediaState();
+    void syncRemotePlatformMedia();
     bool isMusicPlaybackRequested() const;
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     void setAppleTransitionPreparation(AppleTransitionPreparation preparation);
@@ -295,6 +308,8 @@ class Host : public QObject {
 #endif
     bool audioSpectrumEnabled = false;
     PlaybackConnection *remote = nullptr;
+    PlatformMediaSignature m_platformMedia{};
+    quint64 m_platformMediaSkips = 0;
     // 模拟在线的测试可以切换 offline，凭据隔离在构造后始终有效。
     const bool persistPlatformCredentials;
     mutable QHash<QString, QString> remotePreferences;
@@ -321,6 +336,8 @@ void platformSetActivates(bool value);
 void platformMediaCommands(std::function<void(QString)> callback);
 void platformMediaInfo(QString title, QString artist, QString album, QVariantMap state,
                        const QString &coverPath = {});
+/// 系统媒体控件（媒体键、音量浮层）是否需要接线：只有服务模式走这条路径，本地模式由本地快照路径负责。
+bool platformMediaNeedsServiceWiring(bool offline, bool remote);
 #ifdef Q_OS_WIN
 void platformSetApplicationIdentity();
 void platformRegisterMediaApplication(const QString &guiExecutable);

@@ -1,6 +1,7 @@
 #include "WindowsTaskbar.h"
 #include "AppIdentity.h"
 #include "Engine.h"
+#include "Host.h"
 #include "MusicData.h"
 #include "WindowsWindowSize.h"
 #include <QCoreApplication>
@@ -208,16 +209,94 @@ bool runWindowsTaskbarChecks(Engine &engine) {
         QCoreApplication::processEvents();
         check(activatedActions.size() == 3, "unknown thumbnail button ids are ignored");
 
+        // H3：Explorer 重新创建任务栏按钮时，产品会先 resetToolbar() 再对同一 HWND 重注册。
+        // 这里用真实的 TaskbarButtonCreated 消息复现该序列；Win32 不允许对同一窗口重复
+        // ThumbBarAddButtons，若重注册失败，四颗按钮应立刻失效。
+        {
+            const auto handleBefore = taskbar.m_handle;
+            activatedActions.clear();
+            clickButton(WindowsTaskbar::ThumbnailButton::Previous);
+            check(waitFor([&] { return activatedActions.size() == 1; }),
+                  "buttons dispatch before the taskbar button is re-created");
+            check(activatedActions.size() == 1 && activatedActions.front() == QStringLiteral("player:prev"),
+                  "the pre-rebind click maps to previous like any other click");
+            activatedActions.clear();
+
+            MSG created{};
+            created.hwnd = hwnd;
+            created.message = taskbar.m_createdMessage;
+            qintptr ignored = 0;
+            taskbar.nativeEventFilter({}, &created, &ignored);
+            taskbar.updateButtons();
+            check(taskbar.m_handle == handleBefore, "re-creating the taskbar button keeps the native handle");
+            check(taskbar.m_buttonsAdded, "re-created taskbar buttons register again on the same window");
+            clickButton(WindowsTaskbar::ThumbnailButton::Previous);
+            check(waitFor([&] { return activatedActions.size() == 1; }),
+                  "re-created taskbar buttons still dispatch playback");
+            activatedActions.clear();
+        }
+
         player.current = {};
         player.queue.clear();
         player.loading = false;
         player.state = {{"playing", false}, {"requested", false}, {"buffering", false}, {"error", ""}};
         taskbar.updateButtons();
+        const auto dispatchedBeforeDisabled = activatedActions.size();
         PostMessageW(hwnd, WM_COMMAND,
                      MAKEWPARAM(taskbar.buttonId(WindowsTaskbar::ThumbnailButton::Toggle), THBN_CLICKED), 0);
         QThread::msleep(25);
         QCoreApplication::processEvents();
-        check(activatedActions.size() == 3, "disabled thumbnail controls do not dispatch playback");
+        check(activatedActions.size() == dispatchedBeforeDisabled,
+              "disabled thumbnail controls do not dispatch playback");
+
+        // 点击按实际提交给 Explorer 的启用位判断：状态已变但按钮还没重画时，仍要按画出来的样子派发。
+        player.current = firstTrack;
+        player.queue.syncSnapshot({firstTrack, secondTrack}, 0);
+        player.loading = false;
+        player.failed = false;
+        player.state = {{"playing", true},
+                        {"requested", true},
+                        {"buffering", false},
+                        {"duration", 215000},
+                        {"position", 1000}};
+        emit player.changed();
+        QCoreApplication::processEvents();
+        player.current = {};
+        player.queue.clear();
+        // Explorer 上实际画出来的仍是启用态（例如工具栏更新失败或尚未重画），点击必须按它派发。
+        taskbar.m_appliedEnabled = {true, true, true, false};
+        activatedActions.clear();
+        taskbar.activateButton(WindowsTaskbar::ThumbnailButton::Next);
+        check(activatedActions == std::vector<QString>{QStringLiteral("player:next")},
+              "clicks follow the applied taskbar state while the live state is already gone");
+
+        taskbar.updateButtons();
+        player.state = {{"playing", false}, {"requested", false}, {"buffering", false}, {"error", ""}};
+        emit player.changed();
+        QCoreApplication::processEvents();
+        activatedActions.clear();
+        clickButton(WindowsTaskbar::ThumbnailButton::Toggle);
+        QThread::msleep(25);
+        QCoreApplication::processEvents();
+        check(activatedActions.empty(), "clicks without a track dispatch nothing and keep the app alive");
+
+        check(!platformMediaNeedsServiceWiring(false, false),
+              "local playback wires the system media controls through the local snapshot path");
+        check(platformMediaNeedsServiceWiring(false, true), "service playback wires the system media controls");
+        check(!platformMediaNeedsServiceWiring(true, false), "offline checks leave the system media controls alone");
+        const PlatformMediaSignature firstMedia{QStringLiteral("标题"), QStringLiteral("歌手"),
+                                                QStringLiteral("专辑"), QStringLiteral("cover://a"),
+                                                QStringLiteral("C:/tmp/a.png"), true, 215000};
+        auto sameMedia = firstMedia;
+        check(sameMedia == firstMedia, "platform media signatures compare by value");
+        sameMedia.playing = false;
+        check(!(sameMedia == firstMedia), "a playback state change re-submits the platform media info");
+        sameMedia = firstMedia;
+        sameMedia.duration = 215001;
+        check(!(sameMedia == firstMedia), "a duration change re-submits the platform media info");
+        sameMedia = firstMedia;
+        sameMedia.coverUrl = QStringLiteral("cover://b");
+        check(!(sameMedia == firstMedia), "a cover change re-submits the platform media info");
 
         player.current = firstTrack;
         player.queue.syncSnapshot({firstTrack, secondTrack}, 0);
@@ -409,6 +488,8 @@ bool runWindowsTaskbarChecks(Engine &engine) {
         // 悬浮预览的按钮属于注册的标签，点击回到标签 HWND。
         activatedActions.clear();
         taskbar.updateButtons();
+        QCoreApplication::processEvents();
+        activatedActions.clear();
         PostMessageW(liveTab, WM_COMMAND,
                      MAKEWPARAM(taskbar.buttonId(WindowsTaskbar::ThumbnailButton::Next), THBN_CLICKED), 0);
         check(waitFor([&] { return activatedActions.size() == 1; }) &&
