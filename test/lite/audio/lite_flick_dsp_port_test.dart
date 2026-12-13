@@ -24,6 +24,20 @@ void main() {
     );
   });
 
+  test('DAP bit-perfect follows the UAC2 bit-perfect preference', () {
+    expect(
+      flickOutputConfigurationFor(
+        const LiteUac2Settings(bitPerfect: false),
+      ).dapBitPerfect,
+      isFalse,
+    );
+    final FlickOutputConfiguration enabled = flickOutputConfigurationFor(
+      const LiteUac2Settings(bitPerfect: true, rawStream: false),
+    );
+    expect(enabled.dapBitPerfect, isTrue);
+    expect(enabled.pipelinePassthrough, isTrue);
+  });
+
   test('Flick DSP stages before engine start and applies the full chain', () async {
     final _FakeDspBackend backend = _FakeDspBackend();
     final LiteFlickDspPort port = LiteFlickDspPort(

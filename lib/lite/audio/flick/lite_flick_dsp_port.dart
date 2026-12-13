@@ -78,6 +78,12 @@ typedef FlickEngineConfiguration = ({
   bool highResMode,
 });
 
+typedef FlickOutputConfiguration = ({
+  bool dapBitPerfect,
+  bool pipelinePassthrough,
+  bool tuning432Hz,
+});
+
 @visibleForTesting
 FlickEngineConfiguration flickEngineConfigurationFor(LiteAudioEngine engine) =>
     switch (engine) {
@@ -93,6 +99,18 @@ FlickEngineConfiguration flickEngineConfigurationFor(LiteAudioEngine engine) =>
         highResMode: false,
       ),
     };
+
+@visibleForTesting
+FlickOutputConfiguration flickOutputConfigurationFor(
+  LiteUac2Settings settings,
+) {
+  final LiteUac2Settings effective = settings.effectiveDspSettings;
+  return (
+    dapBitPerfect: effective.bitPerfect,
+    pipelinePassthrough: effective.bitPerfect || effective.rawStream,
+    tuning432Hz: effective.tuning432Hz,
+  );
+}
 
 // [flick-native-dsp-backend] FlickNativeDspBackend
 class FlickNativeDspBackend implements LiteFlickDspBackend {
@@ -198,6 +216,8 @@ class FlickNativeDspBackend implements LiteFlickDspBackend {
   @override
   Future<void> applyOptions(LiteUac2Settings settings) async {
     final LiteUac2Settings effective = settings.effectiveDspSettings;
+    final FlickOutputConfiguration output =
+        flickOutputConfigurationFor(effective);
     rust_audio.audioSetDsdOutputMode(
       mode: switch (effective.dsdOutputMode) {
         LiteDsdOutputMode.auto => 3,
@@ -233,11 +253,12 @@ class FlickNativeDspBackend implements LiteFlickDspBackend {
           ? null
           : effective.dsdSubslotOverride,
     );
-    rust_audio.audioSet432HzTuningEnabled(enabled: effective.tuning432Hz);
+    rust_audio.audioSetDapBitPerfectEnabled(enabled: output.dapBitPerfect);
+    rust_audio.audioSet432HzTuningEnabled(enabled: output.tuning432Hz);
     if (audioInitialized) {
       try {
         rust_audio.audioSetPipelineModePassthrough(
-          enabled: effective.bitPerfect || effective.rawStream,
+          enabled: output.pipelinePassthrough,
         );
       } on Object {
         // The setting is also replayed after the next engine start.
@@ -373,9 +394,9 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
   @override
   Future<void> applyOptions(LiteUac2Settings settings) async {
     if (_disposed) return;
-    _options = settings;
+    _options = settings.effectiveDspSettings;
     if (!_backend.audioInitialized) return;
-    await _backend.applyOptions(settings);
+    await _backend.applyOptions(_options);
   }
 
   Future<LiteDspStatus> _applyPayload(LiteAudioPayload payload) async {

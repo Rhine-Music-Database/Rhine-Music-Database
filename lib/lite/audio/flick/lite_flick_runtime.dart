@@ -46,7 +46,9 @@ class LiteFlickRuntime {
     }
     rust_audio.audioInit();
     rust_audio.audioSetHighResMode(enabled: false);
-    rust_audio.audioSetDapBitPerfectEnabled(enabled: true);
+    // UI 的 bit-perfect 默认关闭；真实偏好由 LiteAudioLink 加载后下发。
+    // 这里不能预置 true，否则新引擎会绕过 DSP，而设置页仍显示未启用。
+    rust_audio.audioSetDapBitPerfectEnabled(enabled: false);
     _initialized = true;
     if (kDebugMode) {
       debugPrint('LiteMode: Flick Rust audio engine initialized');
