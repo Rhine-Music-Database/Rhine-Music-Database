@@ -12,7 +12,8 @@
 bool NativeScene::detailSettled() const {
     // 镜头还在适配视口时不能算停稳：否则暂停中缩放窗口会把插值中的画面冻结下来。
     return m_mode == "detail" && m_detail >= .999 && std::abs(m_actor.lift.value - DetailLift) < .01 &&
-           (m_reduced || m_decryption.settled()) && themeSettled() && m_cameraSettled;
+           !m_motionResolution.low() && (m_reduced || m_decryption.settled()) && themeSettled() &&
+           m_cameraSettled;
 }
 
 QJsonObject NativeScene::settleState() const {
@@ -33,6 +34,7 @@ bool NativeScene::archiveOverviewBreathingOnly() const {
     return m_mode == "archive" && m_archiveOverviewTarget && m_archiveOverviewCamera >= .998 &&
            !m_holding && !m_momentum && !m_archiveLaneDirect && !m_archiveRacksDropping &&
            previewSettled && m_returning.isEmpty() && m_pulses.isEmpty() &&
+           !m_motionResolution.low() &&
            std::abs(m_columnCamera.velocity) <= motionThreshold && std::abs(m_rail.velocity) <= motionThreshold &&
            std::abs(m_actor.lift.velocity) <= motionThreshold && themeSettled();
 }
@@ -50,6 +52,11 @@ QJsonObject NativeScene::sample(double time, bool advance, bool songDetail) {
     const auto elapsed = m_freeze.value_or(time - m_bootStart);
     if (bootFinishedAt(time)) {
         setMode(m_archiveEnabled ? "archive" : "detail");
+    }
+    if (m_archivePlaybackScrollRequested) {
+        // 集合与唱片转场先更新档位，再由本次自动跟随决定首帧分辨率。
+        m_motionResolution.beginPlaybackScroll();
+        m_archivePlaybackScrollRequested = false;
     }
     if (m_mode == "detail" && songDetail) {
         // 切到另一架位会清除上张唱片的解密状态，即使当前页仍是 detail 也要重新启动。
@@ -79,6 +86,7 @@ QJsonObject NativeScene::sample(double time, bool advance, bool songDetail) {
         drawBuffers.remove(ArchiveHudDrawId);
         drawBuffers.remove(ArchiveIndexDrawId);
         frame.remove("archiveOverview");
+        frame.remove("motionRenderLow");
         frame.remove("lightEmitter");
         frame.remove("selectedEmission");
         drawBuffers.remove(ArchiveSpineDrawId);
@@ -112,7 +120,8 @@ QJsonObject NativeScene::sample(double time, bool advance, bool songDetail) {
          std::abs(m_actor.lift.velocity) > 0.002 || time - m_lastInteraction < 1.0);
     const bool landscapeDiscReturning = m_mode == "archive" && !m_sceneFreeze &&
                                         frame.value("songDetailOpacity").toDouble() > 0.;
-    m_changed = detailFading || archiveMoving || landscapeDiscReturning;
+    m_changed = detailFading || archiveMoving || landscapeDiscReturning ||
+                (m_motionResolution.active() && !m_sceneFreeze && !m_captureOnly && !m_viewer->isOpen());
     return frame;
 }
 
@@ -136,7 +145,6 @@ void NativeScene::emitFrame(double time, bool songDetail) {
     const bool useCoarseSpines = overview >= HideTitlesAt;
     const bool distant = overview >= DistantDetailAt;
     const bool showSpineTitles = showsArchiveSpineTitles() && (!useCoarseSpines || distant);
-    const bool useDistantRack = distant && !m_appearance.distantRack.isEmpty();
     // Freeze the near-to-far source before assigning any per-material draw buffers.
     const auto instanceBytes = drawBuffers.value(10);
     SceneDrawData glassInstances;
@@ -183,9 +191,9 @@ void NativeScene::emitFrame(double time, bool songDetail) {
     const double rackAspect = m_height > 0. ? m_width / m_height : 1.;
     m_rackHidden = songPageRackHidden(m_width < m_height, m_viewer->isOpen(), rackAspect, detail,
                                       m_cameraSettled, m_rackHidden);
-    const auto rackDraws = useDistantRack ? QJsonArray{m_appearance.distantRack} : m_appearance.instances;
+    // 总览只降低盒脊文字细节，架上的唱片始终使用主题自身的实例网格和材质。
     if (!m_rackHidden) {
-        for (const auto &entry : rackDraws) {
+        for (const auto &entry : m_appearance.instances) {
             auto draw = entry.toObject();
             const auto id = draw["id"].toInt();
             retained.insert(id);
@@ -256,6 +264,9 @@ void NativeScene::emitFrame(double time, bool songDetail) {
              {"boot", m_boot.sample(time)},
              {"focus", m_focus},
              {"aperture", m_aperture}};
+    if (m_motionResolution.low() && !m_sceneFreeze && !m_captureOnly) {
+        frame["motionRenderLow"] = true;
+    }
     if (useCoarseSpines) {
         frame["archiveSpineLowDetail"] = true;
     }

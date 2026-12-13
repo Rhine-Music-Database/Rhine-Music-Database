@@ -10,6 +10,7 @@
 #include "render/DiscRotation.h"
 #include "render/FrameGenerationHistory.h"
 #include "render/MaterialSlotKey.h"
+#include "render/LyricsBackdropPolicy.h"
 #include "render/RenderModePolicy.h"
 #include "render/RenderPolicy.h"
 #include "render/SceneSyncCache.h"
@@ -54,6 +55,90 @@ QString statusText(RhineRender::GpuTimingStatus status)
 QString quoted(const QString &value)
 {
     return QStringLiteral("\"%1\"").arg(value);
+}
+
+bool motionResolution() {
+    RhineRender::MotionResolution resolution;
+    const auto step = [&](bool scrolling, bool settled) {
+        resolution.advance(scrolling, settled);
+        return resolution.low();
+    };
+    bool ok = true;
+    for (const int intervalMs : {5, 16, 42}) {
+        resolution.beginScroll(0);
+        for (int ms = intervalMs; ms <= 600; ms += intervalMs) {
+            resolution.scroll(intervalMs * .004, ms);
+        }
+        ok &= check(!resolution.low(), "Slow scrolling uses the cap at different input rates",
+                    "cap", boolText(resolution.low()));
+
+        resolution.beginScroll(0);
+        for (int ms = intervalMs; ms <= 120; ms += intervalMs) {
+            resolution.scroll(intervalMs * .009, ms);
+        }
+        ok &= check(step(false, true) && step(true, true) && step(false, false),
+                    "A medium swipe drops once, even if released before sampling",
+                    "low", boolText(resolution.low()));
+        resolution.scroll(-1., 130);
+        ok &= check(step(false, false) && !step(false, true),
+                    "Reversal holds low until the scene settles", "low then cap", boolText(resolution.low()));
+    }
+
+    resolution.beginScroll(0);
+    resolution.scroll(.4, 15);
+    resolution.scroll(-.4, 20);
+    resolution.scroll(.4, 25);
+    ok &= check(!resolution.low(), "Reversals below the travel threshold use the cap",
+                "cap", boolText(resolution.low()));
+
+    resolution.beginScroll(0);
+    resolution.scroll(.8, 30);
+    resolution.beginDiscTransition(false, false);
+    resolution.beginScroll(30);
+    resolution.scroll(.8, 60);
+    ok &= check(!step(false, false) && !step(false, true) && !resolution.active(),
+                "Extraction locks the sampled cap even with a pending low request",
+                "cap", boolText(resolution.low()));
+
+    resolution.beginDiscTransition(true, false);
+    ok &= check(step(false, false) && step(false, false) && !step(false, true),
+                "Extraction locks the sampled low tier until settled",
+                "low then cap", boolText(resolution.low()));
+
+    resolution.beginDiscTransition(false, true);
+    resolution.beginScroll(0);
+    resolution.scroll(.2, 30);
+    ok &= check(!step(true, false), "Slow browsing during a return stays at the cap",
+                "cap", boolText(resolution.low()));
+    resolution.scroll(.8, 60);
+    ok &= check(step(true, false) && step(false, false) && !step(false, true) && !resolution.active(),
+                "Fast browsing can take over during a return", "low then cap", boolText(resolution.low()));
+
+    resolution.beginCollectionTransition(true);
+    ok &= check(step(false, true) && step(false, false) && !step(false, true),
+                "iPhone collection switch immediately uses low through settling",
+                "low then cap", boolText(resolution.low()));
+
+    resolution.beginScroll(0);
+    resolution.scroll(.8, 30);
+    resolution.beginCollectionTransition(false);
+    resolution.beginScroll(30);
+    resolution.scroll(.8, 60);
+    ok &= check(!step(true, false) && !step(false, true) && !resolution.active(),
+                "Other platforms use the cap during collection switches", "cap", boolText(resolution.low()));
+    const QSize screen(1000, 2000);
+    ok &= check(RhineRender::motionRenderViewport({750, 1500}, screen, true, false).size() == QSize(600, 1200) &&
+                    RhineRender::motionRenderViewport({500, 1000}, screen, true, false).size() == QSize(500, 1000) &&
+                    RhineRender::motionRenderViewport({1500, 3000}, screen, true, false).size() == QSize(600, 1200),
+                "Low uses 60% of output and respects smaller caps", "600×1200 or cap", "viewport check");
+    const QSize target(1179, 2557);
+    const auto metal = RhineRender::motionRenderViewport(target, target, true, false);
+    const auto gl = RhineRender::motionRenderViewport(target, target, true, true);
+    ok &= check(metal == QRect(0, 1023, 707, 1534) && gl == QRect(0, 0, 707, 1534) &&
+                    RhineRender::motionRenderViewport(target, target, false, false) == QRect(QPoint(), target),
+                "Scaled viewport keeps the texture origin and full-size destination", "60% anchored to texture",
+                QStringLiteral("%1x%2, y=%3/%4").arg(metal.width()).arg(metal.height()).arg(metal.y()).arg(gl.y()));
+    return ok;
 }
 
 /** 超采样时保留画质请求，降回原生或更低倍率时恢复。 */
@@ -510,12 +595,57 @@ bool discRotationReset() {
     return ok;
 }
 
+bool lyricsBackdropColors() {
+    using namespace RhineRender;
+    constexpr std::array<float, 4> glass{.055f, .078f, .125f, 1.f};
+    const auto blue = lyricsBackdropTint({.11f, .14f, .23f}, glass, true);
+    const auto accent = lyricsBackdropTint({.42f, .51f, .66f}, glass, true);
+    const auto white = lyricsBackdropTint({1.f, 1.f, 1.f}, glass, true);
+    bool ok = check(blue[0] < blue[1] && blue[1] < blue[2], QStringLiteral("歌词背景保留蓝色封面色相"),
+                    "R < G < B", QString::number(blue[2]));
+    ok &= check(accent[2] - blue[2] > .14f, QStringLiteral("深蓝封面保留次色与主色的层次"),
+                "> 0.14", QString::number(accent[2] - blue[2]));
+    ok &= check(white[2] < .30f && white[2] > blue[2], QStringLiteral("白色封面压缩高光"),
+                "blue < white < 0.30", QString::number(white[2]));
+    const auto light = lyricsBackdropTint({1.f, 1.f, 1.f}, {.933f, .925f, .894f, .84f}, false);
+    ok &= check(light[0] > .9f, QStringLiteral("浅色歌词背景不套用暗色压缩"), "> 0.90",
+                QString::number(light[0]));
+    return ok;
+}
+
+bool lyricsBackdropMotion() {
+    using namespace RhineRender;
+    bool ok = true;
+    for (int mask = 0; mask < 16; ++mask) {
+        const bool active = lyricsBackdropShouldAnimate(mask & 1, mask & 2, mask & 4, mask & 8);
+        ok &= check(active == (mask == 11), QStringLiteral("歌词背景播放与可见性门控 %1").arg(mask),
+                    boolText(mask == 11), boolText(active));
+    }
+    for (int index = 0; index < 4; ++index) {
+        double distance = 0;
+        double largestStep = 0;
+        auto previous = lyricsBackdropCenter(index, 0);
+        for (int frame = 1; frame <= 900; ++frame) {
+            const auto center = lyricsBackdropCenter(index, frame * LyricsBackdropIntervalMs / 1000.);
+            const auto delta = center - previous;
+            const double step = std::hypot(delta.x(), delta.y());
+            distance += step;
+            largestStep = std::max(largestStep, step);
+            previous = center;
+        }
+        ok &= check(distance > 4., QStringLiteral("歌词色块一分钟累计位移"), "> 4", QString::number(distance));
+        ok &= check(largestStep < .01, QStringLiteral("歌词色块单帧位移"), "< 0.01", QString::number(largestStep));
+    }
+    return ok;
+}
+
 } // namespace
 
 int main()
 {
     bool ok = true;
     ok &= renderModePolicy();
+    ok &= motionResolution();
     ok &= timingTruthTable();
     ok &= timingStatusNames();
     ok &= motionModeTable();
@@ -525,6 +655,8 @@ int main()
     ok &= sceneSyncCache();
     ok &= frameGenerationHistory();
     ok &= discRotationReset();
+    ok &= lyricsBackdropMotion();
+    ok &= lyricsBackdropColors();
     RhineRender::MetalFrameGenerationBudget budget;
     budget.configure(1, {2560, 1440}, 120.);
     budget.record(25.);

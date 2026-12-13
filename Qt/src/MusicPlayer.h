@@ -23,7 +23,8 @@ class MusicPlayer : public QObject {
     void play(QJsonObject track, std::optional<QJsonArray> source = std::nullopt,
               std::optional<int> queueIndex = std::nullopt, bool preview = false,
               std::optional<QJsonObject> resume = std::nullopt,
-              std::optional<CollectionSource> collection = std::nullopt);
+              std::optional<CollectionSource> collection = std::nullopt,
+              bool loadPaused = false);
     /// 按完整 ID 顺序补全队列；直接调用时同步补全，独立播放服务运行时交给服务。
     void loadQueue(const QJsonArray &ids, const QJsonArray &known);
     QJsonObject sessionState() const;
@@ -42,7 +43,7 @@ class MusicPlayer : public QObject {
     }
     void seek(double fraction);
     void volume(double value);
-    void next(int direction = 1, bool ended = false);
+    bool next(int direction = 1, bool ended = false, bool paused = false);
     /// 本地退避 250ms 起翻倍至 4s，与服务端等待取较大值，再向上抖动。
     static int recoveryDelayMs(int attempts, int retryAfterMs = 0);
     /// 60 秒滑动窗口内的重连预算（防触发服务端风控）：窗口内最多 8 次。

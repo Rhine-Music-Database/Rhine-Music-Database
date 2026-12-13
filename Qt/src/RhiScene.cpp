@@ -85,8 +85,7 @@ struct Globals {
     PackedMatrix emitterInverse;
     QVector4D opticalLight;
     QVector4D emissionColor;
-    // 法线图集的实际位宽（x=1 表示 RGBA8）。着色器据此决定是否乘回 4.0/0.25，
-    // 与 C++ 的纹理格式共用同一个运行时判定，不再依赖编译宏。
+    // x 表示法线图集位宽（1 为 RGBA8），y 表示俯瞰过渡，zw 为合成采样的有效纹理比例。
     QVector4D normalParams;
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
     PackedMatrix previousViewProjection;
@@ -347,8 +346,6 @@ class Renderer {
     QRhiBuffer *globalBuffer = nullptr, *floor = nullptr, *coverPlane = nullptr, *musicLabelPlane = nullptr,
                *discBody = nullptr, *discHub = nullptr, *caseDecoration = nullptr,
                *caseLetteringFront = nullptr, *caseLetteringSpine = nullptr, *archiveSpinePlane = nullptr;
-    QRhiBuffer *distantRackBox = nullptr;
-    static constexpr int DistantRackVertexCount = 36;
     int glassSpineMesh = -1;
     QRhiTexture *glassAtlas = nullptr;
     QVector4D glassDiscPlane;
@@ -658,6 +655,8 @@ class Renderer {
     bool coverProbe = qEnvironmentVariableIntValue("RHINE_TEXTURE_PROBE") == 1;
     QSize size;
     QSize viewSize;
+    QRect sceneViewport;
+    bool croppedViewport = false;
     std::unique_ptr<Glyphs> glyphs;
     std::unique_ptr<ArchiveTextureWorker> archiveTextureWorker;
     const bool archiveTextureWorkerEnabled = qEnvironmentVariable("RHINE_ARCHIVE_TEXTURE_ASYNC") != "0";
@@ -1090,7 +1089,6 @@ class Renderer {
             tint = paper(focusedSpine);
         }
         g.emissionColor = {tint.redF(), tint.greenF(), tint.blueF(), 1.f};
-        g.normalParams.setZ(1.f);
         glassNeighbors.resize(rack.ids.size());
         for (qsizetype i = 0; i < rack.ids.size(); ++i) {
             const int neighbor = glassNeighborSpines.at(i);
@@ -1644,35 +1642,6 @@ class Renderer {
         return buffer(QByteArray(reinterpret_cast<const char *>(vertices.data()), vertices.size() * 4),
                       QRhiBuffer::VertexBuffer);
     }
-    QRhiBuffer *makeDistantRackBox(const QJsonObject &shell) {
-        const auto low = vector(shell["minimum"]);
-        const auto span = vector(shell["maximum"]) - low;
-        const QVector3D x{span.x(), 0, 0};
-        const QVector3D y{0, span.y(), 0};
-        const QVector3D z{0, 0, span.z()};
-        struct Face {
-            QVector3D origin, u, v;
-        };
-        const Face faces[] = {{low, z, y},     {low + x, y, z}, {low, x, z},
-                              {low + y, z, x}, {low, y, x},     {low + z, x, y}};
-        std::vector<float> vertices;
-        vertices.reserve(DistantRackVertexCount * 8);
-        for (const auto &face : faces) {
-            const auto &origin = face.origin;
-            const auto u = origin + face.u;
-            const auto v = origin + face.v;
-            const auto uv = u + face.v;
-            const auto normal = QVector3D::crossProduct(face.u, face.v).normalized();
-            for (const auto &point : {origin, u, uv, origin, uv, v}) {
-                const float vertex[] = {point.x(),  point.y(),  point.z(), normal.x(),
-                                        normal.y(), normal.z(), 0.f,       0.f};
-                vertices.insert(vertices.end(), std::begin(vertex), std::end(vertex));
-            }
-        }
-        return buffer(
-            QByteArray(reinterpret_cast<const char *>(vertices.data()), vertices.size() * sizeof(float)),
-            QRhiBuffer::VertexBuffer);
-    }
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
     Target makeTarget(QRhiTexture *texture, QRhiTexture *depth = nullptr, QRhiTexture *resolve = nullptr,
                       QRhiTexture *vectors = nullptr, bool discardDepth = false) {
@@ -2014,19 +1983,10 @@ class Renderer {
 #endif
     }
     /** 根据采样率与时域消费者分配两种主题共用的场景目标。 */
-    void resize(QSize value, bool needsReadbackTarget, [[maybe_unused]] bool compactSongPanel) {
+    void resize(QSize value, bool needsReadbackTarget) {
         const int maxTextureDimension = rhi->resourceLimit(QRhi::TextureSizeMax);
 #ifdef Q_OS_DARWIN
-        QSize renderSize = settings.renderSize(value);
-#ifdef Q_OS_IOS
-        if (compactSongPanel) {
-            // 歌曲页下半部本身会磨砂。仅降低 3D 内部像素量，保留合成目标和 HUD 的原始清晰度。
-            constexpr double compactSongScale = RhineRender::CompactSongRenderLimitPercent / 100.0;
-            renderSize.setWidth(qMin(renderSize.width(), qMax(1, qRound(value.width() * compactSongScale))));
-            renderSize.setHeight(qMin(renderSize.height(), qMax(1, qRound(value.height() * compactSongScale))));
-        }
-#endif
-        const auto nextSize = RhineRender::fitRenderTextureSize(renderSize, maxTextureDimension);
+        const auto nextSize = RhineRender::fitRenderTextureSize(settings.renderSize(value), maxTextureDimension);
         const bool wantMotion =
             settings.temporal() || settings.frameGeneration();
         const bool wantDepthStore = wantMotion;
@@ -2177,7 +2137,8 @@ class Renderer {
                 // 查看封面页不再叠加原版像素，光照强度无需再压低，否则整页偏暗发平。
                 {lightPower, 1.f, 0.62f, lightPower * selectedGlow},
                 {1.f, 0.72f, 0.38f, 1.f},
-                {normalAtlasRgba8 ? 1.f : 0.f, n(f, "archiveOverview"), 0.f, 0.f}};
+                {normalAtlasRgba8 ? 1.f : 0.f, n(f, "archiveOverview"),
+                 float(sceneViewport.width()) / size.width(), float(sceneViewport.height()) / size.height()}};
     }
     QVector3D dark(QString name) {
         static const QHash<QString, uint32_t> colors = {
@@ -2203,8 +2164,7 @@ class Renderer {
         }
         bool optical = name.startsWith("Optical_Glass") || name == "Optical_Bridge_Glass";
         const int mesh = d["mesh"].toInt();
-        float type = d["distantRack"].toBool()                                                    ? 17
-                     : d["discArtwork"].toBool()                                                  ? 16
+        float type = d["discArtwork"].toBool()                                                  ? 16
                      : name == "Glass_Disc"                                                       ? 14
                      : name == "Glass_Glass" || name == "Glass_Back" || name == "Glass_RackGlass" ? 15
                      : name.startsWith("Glass_")                                                  ? 13
@@ -2229,9 +2189,7 @@ class Renderer {
         const auto base = vector(d["color"]);
         const float overviewFloor = d["floor"].toBool() ? n(d, "archiveOverview") : 0.f;
         // The overview exposes much more of the floor. Its already-themed color keeps labels legible.
-        const auto darkColor = d["distantRack"].toBool()
-                                   ? vector(d["darkColor"])
-                                   : dark(name) * (1.f - overviewFloor) + base * overviewFloor;
+        const auto darkColor = dark(name) * (1.f - overviewFloor) + base * overviewFloor;
         const bool rotatedDisc = type == 6 || type == 14 || type == 16;
         const float coverWeight = d.contains("sharpCover") ? float(d["sharpCover"].toDouble())
                                   : d.contains("coverFade") ? float(d["coverFade"].toDouble())
@@ -3586,18 +3544,10 @@ class Renderer {
                        mesh < meshes[d["asset"].toString()].parts.size()) {
                 auto m = meshes[d["asset"].toString()];
                 auto part = m.parts[mesh].toObject();
-                if (d["distantRack"].toBool()) {
-                    if (!distantRackBox) {
-                        distantRackBox = makeDistantRackBox(part);
-                    }
-                    vertices = distantRackBox;
-                    count = DistantRackVertexCount;
-                } else {
-                    start = part["start"].toInt();
-                    count = part["count"].toInt();
-                    vertices = m.vertices;
-                    indices = m.indices;
-                }
+                start = part["start"].toInt();
+                count = part["count"].toInt();
+                vertices = m.vertices;
+                indices = m.indices;
             } else if (d["label"].toBool()) {
                 vertices = musicLabelPlane;
             } else if (!d["floor"].toBool()) {
@@ -3986,7 +3936,8 @@ class Renderer {
 #endif
         });
         const double orderingMs = mark();
-        const QRhiViewport viewport{0, 0, float(size.width()), float(size.height())};
+        const QRhiViewport viewport{float(sceneViewport.x()), float(sceneViewport.y()),
+                                    float(sceneViewport.width()), float(sceneViewport.height())};
         bool viewportSet = false;
         QRhiGraphicsPipeline *boundPass = nullptr;
         QRhiShaderResourceBindings *boundBindings = nullptr;
@@ -4126,14 +4077,16 @@ class Renderer {
     void composite(QRhiCommandBuffer *cb, QRhiRenderTarget *destination) {
 #ifndef Q_OS_DARWIN
         auto finalDestination = destination;
-        if (postProcess->active()) {
+        const bool usePostProcess = postProcess->active() &&
+                                    (!croppedViewport || !RhineRender::modeNeedsMotion(sizedAaMode));
+        if (usePostProcess) {
             destination = postProcess->inputTarget();
         }
 #endif
 #ifdef Q_OS_DARWIN
         QRhiTexture *sceneColor = color.texture;
         implementation = QStringLiteral("off");
-        if (settings.temporal()) {
+        if (settings.temporal() && !croppedViewport) {
             const auto offset = temporalFrame["jitter"].toArray();
             const QPointF jitter =
                 offset.size() == 2 ? QPointF(offset[0].toDouble(), offset[1].toDouble()) : QPointF();
@@ -4159,12 +4112,12 @@ class Renderer {
                 implementation = metalFx->active() ? QStringLiteral("metalfx-temporal")
                                                    : QStringLiteral("metalfx-unavailable");
             }
-        } else if (metalFx || lightTemporal) {
+        } else if (!settings.temporal() && (metalFx || lightTemporal)) {
             clearPostBindings();
             metalFx.reset();
             lightTemporal.reset();
         }
-        if (postColor != sceneColor && !lightTemporal) {
+        if (!croppedViewport && postColor != sceneColor && !lightTemporal) {
             clearPostBindings();
             postColor = sceneColor;
         }
@@ -4174,8 +4127,8 @@ class Renderer {
         auto &binding = postBindings["final/" + QString::number(quintptr(sceneColor))];
 #else
         // RHINE_WARP_SHOW=1 时最终合成改读重投影结果，用于肉眼判断拉丝。
-        const bool showWarp = qEnvironmentVariableIsSet("RHINE_WARP_SHOW") && warp.texture &&
-                              qEnvironmentVariableIsSet("RHINE_WARP_PROBE");
+        const bool showWarp = !croppedViewport && qEnvironmentVariableIsSet("RHINE_WARP_SHOW") &&
+                              warp.texture && qEnvironmentVariableIsSet("RHINE_WARP_PROBE");
         auto &binding = postBindings[showWarp
                                          ? "final/warp/" + QString::number(quintptr(warp.texture))
                                          : QStringLiteral("final")];
@@ -4211,7 +4164,9 @@ class Renderer {
 #ifdef Q_OS_LINUX
 #ifndef Q_OS_DARWIN
         // 探针：最终合成前先产出一张重投影中间帧（默认关闭，RHINE_WARP_PROBE=1 才走）。
-        warpFrame(cb, color.texture);
+        if (!croppedViewport) {
+            warpFrame(cb, color.texture);
+        }
 #endif
 #endif
         cb->beginPass(destination, Qt::black, {1, 0});
@@ -4223,7 +4178,7 @@ class Renderer {
         ++drawCalls;
         cb->endPass();
 #ifndef Q_OS_DARWIN
-        if (postProcess->active()) {
+        if (usePostProcess) {
             postProcess->resolve(cb, finalDestination, motionInputs);
         }
 #endif
@@ -4324,9 +4279,6 @@ class Renderer {
         const auto initialPipelines = pipelinesLive;
         const auto initialPool = instancePool.buffer;
         transient.clear();
-#ifdef Q_OS_DARWIN
-        temporalFrame = frame;
-#endif
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
         motionSelectedCell = frame["stats"].toObject()["selectedCell"].toObject();
 #endif
@@ -4337,23 +4289,33 @@ class Renderer {
         if (!updates) {
             updates = rhi->nextResourceUpdateBatch();
         }
-        const bool compactSongPanel = frame.value("mobileHud").toBool() &&
-                                      frame.value("mode") == "detail" &&
-                                      !frame.value("viewer").toBool() &&
-                                      frame.value("songPanelTop").toDouble() > 0.;
-        resize(dimensions, !finalTarget, compactSongPanel);
+        resize(dimensions, !finalTarget);
+        // 两个档位共用场景纹理。低档由最终合成放大有效区域，整纹理时域消费者在恢复后重建历史。
+        const bool lowResolution = frame.value("motionRenderLow").toBool();
+        sceneViewport = RhineRender::motionRenderViewport(size, viewSize, lowResolution,
+                                                         rhi->isYUpInFramebuffer());
+        const bool wasCropped = croppedViewport;
+        croppedViewport = sceneViewport.size() != size;
+        if (wasCropped && !croppedViewport) {
+            frame["temporalReset"] = true;
+        }
+#ifdef Q_OS_DARWIN
+        temporalFrame = frame;
+#endif
 #ifdef Q_OS_LINUX
         QElapsedTimer dbgPre;
         dbgPre.start();
 #endif
 #ifndef Q_OS_DARWIN
-        postProcess->prepare(size, viewSize, frame);
+        if (!croppedViewport || !RhineRender::modeNeedsMotion(sizedAaMode)) {
+            postProcess->prepare(size, viewSize, frame);
+        }
 #endif
 #ifdef Q_OS_LINUX
         const double dbgPostMs = double(dbgPre.nsecsElapsed()) / 1e6;
         dbgPre.restart();
 #endif
-        const auto jitter = rasterJitter(frame);
+        const auto jitter = croppedViewport ? QPointF() : rasterJitter(frame);
         auto g = globals(frame, jitter);
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
         // 速度用未抖动 VP（光栅位置仍带抖动），口径与 motion.vert 一致。
@@ -4670,8 +4632,10 @@ class Renderer {
             }
         }
 #ifdef Q_OS_DARWIN
-        publishMotionInputs(frame);
-        if (motionTarget) {
+        if (!croppedViewport) {
+            publishMotionInputs(frame);
+        }
+        if (motionTarget && !croppedViewport) {
             SceneDrawBuffers currentTransforms;
             currentTransforms.reserve(data.size());
             for (const auto &draw : data) {
@@ -4690,14 +4654,18 @@ class Renderer {
         }
 #elif defined(Q_OS_LINUX)
         // 运动矢量已随主渲染输出（MRT），这里只发布输入并保存上一帧状态。
-        publishMotionInputs(frame);
+        if (croppedViewport) {
+            RhineFg::publish({});
+        } else {
+            publishMotionInputs(frame);
+        }
         previousViewProjection = unjitteredVp;
         previousInstanceMatrices.clear();
         previousInstanceBlocks.clear();
         // 没有运动矢量附件时（AA 模式让路或 FG 关闭）previousModel 根本没人读，
         // 每帧上千条记录纯属开销，直接跳过。重新分配目标一定会走 resize()，
         // 那里已经清空历史，所以不会跨目标重建复用旧矩阵。
-        if (motionTarget) {
+        if (motionTarget && !croppedViewport) {
             for (const auto &draw : data) {
                 const int drawId = draw.data["id"].toInt();
                 // 整块字节始终按 draw 记一份：旧路径要按上一帧的下标取矩阵，只有它保得住顺序。
@@ -4720,7 +4688,7 @@ class Renderer {
                 }
             }
         }
-        motionHistoryValid = true;
+        motionHistoryValid = !croppedViewport;
         // 配对探针：每 120 帧一行，说明这一帧到底有多少实例是按 id 配上的、
         // 退回平移列配上的、以及完全没配上（速度按 0 处理）的。
         // 静止画面下应当全部是"按 id"；滚动时允许回退计数短暂占多数。
@@ -4733,7 +4701,11 @@ class Renderer {
             motionByIdHits = motionFallbackHits = motionMisses = 0;
         }
 #else
-        velocityPass(cb, data, frame, jitter);
+        if (croppedViewport) {
+            RhineFg::publish({});
+        } else {
+            velocityPass(cb, data, frame, jitter);
+        }
 #endif
         composite(cb, finalTarget ? finalTarget : target.rt);
         const double compositeMs = markCpu();
@@ -5047,13 +5019,19 @@ class ItemRenderer : public QQuickRhiItemRenderer {
             hasOrigin = true;
         }
         const bool contextReset = generationHistory.update(frame, item, cover.cacheKey());
-        const bool reset = frame.value("temporalReset").toBool() || originReset || contextReset;
+        const bool lowResolution = frame.value("motionRenderLow").toBool() &&
+                                   renderer->settings.renderPercent * renderer->settings.supersample >
+                                       RhineRender::MotionRenderPercent;
+        const bool restoredResolution = renderer->croppedViewport && !lowResolution;
+        const bool reset = frame.value("temporalReset").toBool() || originReset || contextReset ||
+                           restoredResolution;
         QJsonObject submitted = frame;
         if (reset) {
             submitted["temporalReset"] = true;
         }
         const bool useGeneration =
-            !sceneFrozen && renderer->settings.frameGeneration() && presentation && presentation->supported();
+            !sceneFrozen && !lowResolution && renderer->settings.frameGeneration() && presentation &&
+            presentation->supported();
         bool renderedReal = true;
         if (useGeneration && presentation->asynchronous()) {
             if (reset) {
@@ -5101,7 +5079,11 @@ class ItemRenderer : public QQuickRhiItemRenderer {
             }
         } else {
             if (presentation) {
-                presentation->suspend();
+                if (lowResolution) {
+                    presentation->invalidate();
+                } else {
+                    presentation->suspend();
+                }
             }
             renderer->render(cb, submitted, renderTarget()->pixelSize(), item, cover, renderTarget(),
                              musicTextures);
@@ -5145,7 +5127,8 @@ class ItemRenderer : public QQuickRhiItemRenderer {
         presentationDetails.insert("supersampling",
                                    RhineRender::supersamplingEnabled(renderer->settings.renderPercent,
                                                                      renderer->settings.supersample));
-        backend->renderTelemetry.publish(renderer->size, renderer->viewSize, 1, renderer->implementation,
+        backend->renderTelemetry.publish(renderer->sceneViewport.size(), renderer->viewSize,
+                                         1, renderer->implementation,
                                          true,
                                          {{"motionSource", renderer->motionTarget ? "main-mrt" : "none"},
                                           {"instancePool", renderer->instancePoolEnabled},
@@ -5160,9 +5143,13 @@ class ItemRenderer : public QQuickRhiItemRenderer {
                                           {"presentation", presentationDetails}});
 #else
         if (backend) {
-            backend->renderTelemetry.publish(renderer->size, renderer->viewSize, renderer->sampleCount,
-                                             renderer->postProcess->implementation(),
-                                             renderer->postProcess->active());
+            const bool temporalBypassed = renderer->croppedViewport &&
+                                          RhineRender::modeNeedsMotion(renderer->sizedAaMode);
+            backend->renderTelemetry.publish(renderer->sceneViewport.size(), renderer->viewSize,
+                                             renderer->sampleCount,
+                                             temporalBypassed ? QStringLiteral("off")
+                                                              : renderer->postProcess->implementation(),
+                                             !temporalBypassed && renderer->postProcess->active());
         }
 #endif
         if (backend) {
