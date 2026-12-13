@@ -268,6 +268,7 @@ void main() {
       });
       expect(parsed.engine, LiteAudioEngine.lowLatency);
       expect(parsed.graphicEq, List<double>.filled(10, 0));
+      expect(parsed.limiter.ceilingDb, -.8);
       expect(parsed.fx.tempo, 1);
       expect(parsed.uac2.customSampleRate, 48000);
       expect(parsed.uac2.autoEngageUsbDac, isTrue);

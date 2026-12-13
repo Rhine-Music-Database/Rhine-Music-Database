@@ -415,6 +415,30 @@ void main() {
     },
   );
 
+  test('recovers from malformed persisted JSON', () async {
+    final MemoryBasicSettingsPort storage = MemoryBasicSettingsPort(
+      values: <String, String>{'lite-audio-config': '{not-json'},
+    );
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: storage,
+      dsp: _Dsp(),
+      uac2: _Uac2(),
+      storageKey: 'lite-audio-config',
+      streamInfoPollingEnabled: false,
+    );
+    addTearDown(link.dispose);
+
+    await link.load();
+
+    expect(link.loaded, isTrue);
+    expect(link.config.toJson(), const LiteAudioConfig().toJson());
+    expect(
+      storage.values['lite-audio-config'],
+      contains('"schemaVersion":3'),
+    );
+  });
+
   test('continuous slider updates coalesce into one final commit', () async {
     final MemoryBasicSettingsPort storage = MemoryBasicSettingsPort();
     final _Dsp dsp = _Dsp();

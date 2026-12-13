@@ -426,7 +426,11 @@ class LiteLimiterConfig {
     return LiteLimiterConfig(
       enabled: map['enabled'] == true,
       inputGainDb: _clamp(_db(map['inputGainDb']), 0, 12),
-      ceilingDb: _clamp(_db(map['ceilingDb']), -12, -0.1),
+      ceilingDb: _clamp(
+        map['ceilingDb'] is num ? _db(map['ceilingDb']) : -.8,
+        -12,
+        -0.1,
+      ),
       releaseMs: _clamp(
         map['releaseMs'] is num ? _db(map['releaseMs']) : 80,
         20,

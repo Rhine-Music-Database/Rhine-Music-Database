@@ -79,12 +79,20 @@ class LiteAudioLink extends ChangeNotifier {
     final Map<String, String> values = await storage.readAll();
     if (_disposed) return;
     final String? raw = values[storageKey];
-    final Object? decoded = raw == null ? null : jsonDecode(raw);
+    Object? decoded;
+    bool repaired = false;
+    try {
+      decoded = raw == null ? null : jsonDecode(raw);
+    } on FormatException {
+      decoded = null;
+      repaired = true;
+    }
     final int version = decoded is Map && decoded['schemaVersion'] is num
         ? (decoded['schemaVersion']! as num).toInt()
         : 0;
     _config = LiteAudioConfig.fromJson(decoded);
-    if (raw != null && version < LiteAudioConfig.schemaVersion) {
+    if (raw != null &&
+        (repaired || version < LiteAudioConfig.schemaVersion)) {
       await storage.write(storageKey, jsonEncode(_config.toJson()));
     }
     _loaded = true;
