@@ -48,21 +48,37 @@ QJsonObject marketAsset(const QString &name, const QByteArray &bytes) {
 bool checkStartupWindowSizing() {
     using namespace WindowsWindowSize;
     bool ok = true;
-    ok &= clampStageToClient(QSize(1920, 1080), QSize(1600, 900)) == QSize(1600, 900);
-    ok &= clampStageToClient(QSize(1600, 1300), QSize(1600, 900)) == QSize(1600, 900);
-    ok &= clampStageToClient(QSize(2000, 1200), QSize(1600, 900)) == QSize(1600, 900);
-    ok &= clampStageToClient(QSize(1600, 900), QSize(1600, 900)) == QSize(1600, 900);
-    ok &= clampStageToClient(QSize(1920, 1080), QSize(0, 900)) == QSize(1920, 1080);
-    ok &= clampStageToClient(QSize(1920, 1080), QSize(1600, -5)) == QSize(1920, 1080);
-    ok &= clampStageToClient(QSize(0, 0), QSize(1600, 900)) == QSize(0, 0);
-    ok &= clampStageToClient(QSize(-1, 1080), QSize(1600, 900)) == QSize(-1, 1080);
-    ok &= clampStageToClient(QSize(2880, 1620), QSize(1920, 1080)) == QSize(1920, 1080);
+    const auto expect = [&ok](const char *name, const QSize &actual, const QSize &expected) {
+        if (actual != expected) {
+            qCritical().noquote() << "FAIL: startup sizing" << name << "expected" << expected << "actual"
+                                  << actual;
+            ok = false;
+        } else {
+            qInfo().noquote() << "PASS: startup sizing" << name << expected;
+        }
+    };
+    const auto clamp = [&expect](const char *name, QSize stage, QSize client, QSize expected) {
+        expect(name, clampStageToClient(stage, client), expected);
+    };
+    const auto resolve = [&expect](const char *name, QSize qt, QSize client, qreal dpr, QSize expected) {
+        expect(name, resolvedWindowSize(qt, client, dpr), expected);
+    };
+    clamp("clamp: width overflow", {1920, 1080}, {1600, 900}, {1600, 900});
+    clamp("clamp: height overflow", {1600, 1300}, {1600, 900}, {1600, 900});
+    clamp("clamp: both overflow", {2000, 1200}, {1600, 900}, {1600, 900});
+    clamp("clamp: already fits", {1600, 900}, {1600, 900}, {1600, 900});
+    clamp("clamp: client width zero", {1920, 1080}, {0, 900}, {1920, 1080});
+    clamp("clamp: client height negative", {1920, 1080}, {1600, -5}, {1920, 1080});
+    clamp("clamp: stage zero", {0, 0}, {1600, 900}, {0, 0});
+    clamp("clamp: stage negative", {-1, 1080}, {1600, 900}, {-1, 1080});
+    clamp("clamp: 3d stage 2880x1620", {2880, 1620}, {1920, 1080}, {1920, 1080});
 
-    ok &= resolvedWindowSize(QSize(860, 507), QSize(1290, 760), 1.0) == QSize(860, 507);
-    ok &= resolvedWindowSize(QSize(860, 507), QSize(1290, 760), 1.5) == QSize(860, 507);
-    ok &= resolvedWindowSize(QSize(1293, 763), QSize(1290, 760), 1.0) == QSize(1290, 760);
-    ok &= resolvedWindowSize(QSize(860, 507), QSize(), 1.0) == QSize(860, 507);
-    ok &= resolvedWindowSize(QSize(1293, 763), QSize(1293, 760), 1.0) == QSize(1293, 760);
+    // native == qt * dpr 时 client 只是物理像素漏入，必须保留 Qt 逻辑尺寸。
+    resolve("resolve: stale dpr=1.0", {860, 507}, {1290, 760}, 1.0, {860, 507});
+    resolve("resolve: consistent dpr=1.5", {860, 507}, {1290, 760}, 1.5, {860, 507});
+    resolve("resolve: client lags 3px", {1293, 763}, {1290, 760}, 1.0, {1290, 760});
+    resolve("resolve: client empty", {860, 507}, {}, 1.0, {860, 507});
+    resolve("resolve: one axis consistent", {1293, 763}, {1293, 760}, 1.0, {1293, 760});
     return ok;
 }
 #endif

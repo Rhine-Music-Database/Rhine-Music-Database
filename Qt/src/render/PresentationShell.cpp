@@ -447,6 +447,7 @@ void PresentationShell::syncSizes() {
         }
     }
     QSize windowSize = m_window->size();
+    const QSize qtSize = windowSize;
 #ifdef Q_OS_WIN
     // Qt geometry can lag behind the native client area during window state changes.
     // 但启动早期 Qt 的 DPR 也可能还是 1.0，客户区会以物理像素出现；采用前先做自洽校验。
@@ -481,7 +482,8 @@ void PresentationShell::syncSizes() {
 #ifdef Q_OS_WIN
     const QSize stage = WindowsWindowSize::clampStageToClient(m_size, clientSize);
     if (stage != m_size) {
-        qWarning().noquote() << "Stage size clamped to client:" << m_size << "client" << clientSize;
+        qWarning().noquote() << "Stage size clamped to client:" << m_size << "Qt geometry" << qtSize << "client"
+                             << clientSize << "DPR" << m_window->devicePixelRatio();
     }
     m_backend->resize(stage.width(), stage.height());
 #else
