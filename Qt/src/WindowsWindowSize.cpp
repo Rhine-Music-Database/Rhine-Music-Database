@@ -26,6 +26,12 @@ constexpr auto minimumSize = QSize(320, 540);
 class WindowSizeTracker final : public QObject, public QAbstractNativeEventFilter {
   public:
     explicit WindowSizeTracker(QWindow *window) : QObject(window), m_window(window) {
+        // 「只移动窗口」也要能把位置写回，而尺寸必须沿用上次记住的值：
+        // 启动时 restore() 钳制过的几何不能冒充用户尺寸。
+        const auto settings = AppStorage::settings();
+        m_normalSize = settings.value(QLatin1String(settingsKey)).toSize();
+        m_offset = settings.value(QLatin1String(positionKey)).toPoint();
+        m_screenName = settings.value(QLatin1String(screenKey)).toString();
         m_saveTimer.setSingleShot(true);
         m_saveTimer.setInterval(300);
         connect(&m_saveTimer, &QTimer::timeout, this, &WindowSizeTracker::save);
@@ -53,18 +59,23 @@ class WindowSizeTracker final : public QObject, public QAbstractNativeEventFilte
         // 程序自己调的 resize()/setGeometry() 不会触发这对消息。
         if (event->message == WM_ENTERSIZEMOVE) {
             m_userGesture = true;
+            m_gestureSize = m_window->size();
+            m_sizeChanged = false;
         } else {
             m_userGesture = false;
             // 循环结束时取最终几何：拖动过程中的 Resize 可能还落后于原生客户区。
             // 手势已定稿，直接落盘，不必等 300ms 防抖。
-            remember();
+            remember(m_sizeChanged);
             save();
         }
         return false;
     }
 
-    void rememberPlacement(const QScreen &screen, const QRect &geometry) {
-        m_normalSize = geometry.size();
+    void rememberPlacement(const QScreen &screen, const QRect &geometry, bool sizeChanged) {
+        // 只移动窗口时不得覆盖用户尺寸：启动时被工作区钳制的几何不是用户的选择。
+        if (sizeChanged) {
+            m_normalSize = geometry.size();
+        }
         m_offset = geometry.topLeft() - screen.availableGeometry().topLeft();
         m_screenName = screen.name();
         m_dirty = true;
@@ -77,7 +88,10 @@ class WindowSizeTracker final : public QObject, public QAbstractNativeEventFilte
         case QEvent::Move:
         case QEvent::Resize:
             if (m_userGesture) {
-                remember();
+                if (event->type() == QEvent::Resize && m_window->size() != m_gestureSize) {
+                    m_sizeChanged = true;
+                }
+                remember(m_sizeChanged);
             }
             break;
         case QEvent::Hide:
@@ -105,12 +119,12 @@ class WindowSizeTracker final : public QObject, public QAbstractNativeEventFilte
         save();
     }
 
-    void remember() {
+    void remember(bool sizeChanged = false) {
         const auto *screen = m_window->screen();
         if (!screen || !m_window->isVisible() || !isNormalWindow() || m_window->size().isEmpty()) {
             return;
         }
-        rememberPlacement(*screen, m_window->geometry());
+        rememberPlacement(*screen, m_window->geometry(), sizeChanged);
     }
 
     bool isNormalWindow() const {
@@ -147,6 +161,8 @@ class WindowSizeTracker final : public QObject, public QAbstractNativeEventFilte
     bool m_maximized = false;
     bool m_dirty = false;
     bool m_userGesture = false;
+    QSize m_gestureSize;
+    bool m_sizeChanged = false;
 };
 } // namespace
 
@@ -196,7 +212,7 @@ void WindowsWindowSize::moveToScreen(QWindow &window, QScreen &target) {
     // Qt 可能在重新最大化或全屏后才派发 Move，届时跟踪器会忽略非普通窗口的位置。
     for (auto *child : window.children()) {
         if (auto *tracker = dynamic_cast<WindowSizeTracker *>(child)) {
-            tracker->rememberPlacement(target, geometry);
+            tracker->rememberPlacement(target, geometry, true);
             break;
         }
     }

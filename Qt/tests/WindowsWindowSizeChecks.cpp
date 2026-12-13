@@ -2,6 +2,8 @@
 #include "WindowsWindowSize.h"
 
 #include <QDebug>
+#include <QEventLoop>
+#include <QTimer>
 #include <QGuiApplication>
 #include <QScreen>
 #include <QTemporaryDir>
@@ -32,6 +34,36 @@ void userResize(QWindow &window, QSize size) {
 
 QSize savedSize() {
     return AppStorage::settings().value(QStringLiteral("window/normal-size")).toSize();
+}
+
+QPoint savedOffset() {
+    return AppStorage::settings().value(QStringLiteral("window/normal-offset")).toPoint();
+}
+
+void writePlacement(QSize size, QPoint offset, const QString &screenName) {
+    auto settings = AppStorage::settings();
+    settings.setValue(QStringLiteral("window/normal-size"), size);
+    settings.setValue(QStringLiteral("window/normal-offset"), offset);
+    settings.setValue(QStringLiteral("window/normal-screen"), screenName);
+    settings.setValue(QStringLiteral("window/maximized"), false);
+    settings.sync();
+}
+
+// 关窗即落盘；不依赖两次 processEvents() 恰好跑过 300ms 防抖。
+void flush(QWindow &window) {
+    window.hide();
+    window.show();
+    QCoreApplication::processEvents();
+}
+
+// 复刻 WindowsTaskbar.cpp:173-180：绑定任务栏后给无边框窗补标准边框样式。
+void applyTaskbarWindowStyle(QWindow &window) {
+    const auto handle = reinterpret_cast<HWND>(window.winId());
+    SetWindowLongPtrW(handle, GWL_STYLE,
+                      GetWindowLongPtrW(handle, GWL_STYLE) |
+                          WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
+    SetWindowPos(handle, nullptr, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
 }
 
 } // namespace
@@ -157,12 +189,14 @@ int main(int argc, char **argv) {
     {
         const auto userSize = QSize(520, 600).boundedTo(workArea.size()).expandedTo(QSize(320, 540));
         userResize(window, userSize);
+        flush(window);
         const auto remembered = savedSize();
         if (remembered != userSize) {
             qCritical() << "A user resize was not remembered: expected" << userSize << "got" << remembered;
             return 1;
         }
         userResize(window, normalSize);
+        flush(window);
         if (savedSize() != normalSize) {
             qCritical() << "Restoring the original size via gesture was not remembered" << savedSize();
             return 1;
@@ -243,6 +277,74 @@ int main(int argc, char **argv) {
         if (!checkMovedPlacement(reopened, *reopened.screen(), maximized)) {
             return 1;
         }
+    }
+
+    // 评审 P2#1：只移动窗口不得覆盖已保存尺寸（复刻评审步骤）。
+    {
+        const auto bigSize = QSize(540, workArea.height() + 200);
+        writePlacement(bigSize, QPoint(0, 0), window.screen()->name());
+        const auto clamped = WindowsWindowSize::restore(QSize(1280, 720));
+        QWindow moved;
+        moved.setFlags(window.flags());
+        moved.setMinimumSize(QSize(320, 540));
+        moved.setGeometry(QRect(clamped.position.value_or(workArea.topLeft()), clamped.size));
+        moved.show();
+        QCoreApplication::processEvents();
+        WindowsWindowSize::track(&moved);
+        const auto handleMoved = reinterpret_cast<HWND>(moved.winId());
+        postMessage(handleMoved, WM_ENTERSIZEMOVE);
+        moved.setPosition(moved.position() + QPoint(40, 0));
+        QCoreApplication::processEvents();
+        postMessage(handleMoved, WM_EXITSIZEMOVE);
+        flush(moved);
+        if (savedSize() != bigSize) {
+            qCritical() << "Moving a window overwrote the saved size:" << savedSize() << bigSize;
+            return 1;
+        }
+        const auto expectedOffset =
+            moved.geometry().topLeft() - moved.screen()->availableGeometry().topLeft();
+        if (savedOffset() != expectedOffset) {
+            qCritical() << "Moving a window did not update the saved offset:" << savedOffset() << expectedOffset;
+            return 1;
+        }
+
+        // 评审 P2#2：手势中 300ms 防抖到期也不得把被钳制的尺寸写回。
+        postMessage(handleMoved, WM_ENTERSIZEMOVE);
+        moved.setPosition(moved.position() + QPoint(40, 0));
+        QCoreApplication::processEvents();
+        {
+            QEventLoop loop;
+            QTimer::singleShot(400, &loop, &QEventLoop::quit);
+            loop.exec();
+        }
+        if (savedSize() != bigSize) {
+            qCritical() << "A move-only gesture saved a clamped size after the debounce timer:" << savedSize();
+            return 1;
+        }
+        postMessage(handleMoved, WM_EXITSIZEMOVE);
+        flush(moved);
+        moved.hide();
+    }
+
+    // 评审 P3：补齐任务栏样式（生产主窗）后，用户缩放必须被保存。
+    {
+        QWindow styled;
+        styled.setFlags(window.flags());
+        styled.setMinimumSize(QSize(320, 540));
+        styled.resize(QSize(520, 600).boundedTo(workArea.size()).expandedTo(QSize(320, 540)));
+        styled.setPosition(workArea.topLeft() + QPoint(10, 10));
+        styled.show();
+        QCoreApplication::processEvents();
+        applyTaskbarWindowStyle(styled);
+        WindowsWindowSize::track(&styled);
+        const auto styledSize = QSize(560, 640).boundedTo(workArea.size()).expandedTo(QSize(320, 540));
+        userResize(styled, styledSize);
+        flush(styled);
+        if (savedSize() != styledSize) {
+            qCritical() << "A resized production-style window was not remembered:" << savedSize() << styledSize;
+            return 1;
+        }
+        styled.hide();
     }
     return 0;
 }
