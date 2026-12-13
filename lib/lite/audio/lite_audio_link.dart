@@ -42,6 +42,8 @@ class LiteAudioLink extends ChangeNotifier {
   List<LiteUac2Device> _uac2Devices = const <LiteUac2Device>[];
   bool _loaded = false;
   bool _disposed = false;
+  int _configRevision = 0;
+  int _committedRevision = 0;
   int _applyGeneration = 0;
   int? _lastAppliedSessionId;
   int? _audioSessionIdSnapshot;
@@ -117,6 +119,7 @@ class LiteAudioLink extends ChangeNotifier {
   Future<bool> update(LiteAudioConfig value) {
     if (_disposed || !_loaded) return Future<bool>.value(false);
     _config = value;
+    _configRevision += 1;
     notifyListeners();
     final Completer<bool> completer = _commitCompleter ??= Completer<bool>();
     _commitTimer?.cancel();
@@ -129,33 +132,53 @@ class LiteAudioLink extends ChangeNotifier {
   Future<bool> flush() {
     _commitTimer?.cancel();
     _commitTimer = null;
-    return _commitInFlight ?? _commit();
+    return _commit();
   }
 
-  Future<bool> _commit() async {
+  Future<bool> _commit() {
     final Future<bool>? running = _commitInFlight;
     if (running != null) return running;
-    final Completer<bool>? completer = _commitCompleter;
-    _commitCompleter = null;
-    if (completer == null || _disposed || !_loaded) {
-      return false;
-    }
     final Stopwatch persistWatch = Stopwatch()..start();
-    final Future<bool> operation = _commitNow(completer);
-    _commitInFlight = operation;
-    try {
-      return await operation;
-    } finally {
+    late final Future<bool> operation;
+    operation = _drainCommits().whenComplete(() {
       persistWatch.stop();
       if (kDebugMode) {
         LitePerfMonitor.duration('audio_persist', persistWatch.elapsed);
       }
       if (identical(_commitInFlight, operation)) _commitInFlight = null;
-    }
+    });
+    _commitInFlight = operation;
+    return operation;
   }
 
-  Future<bool> _commitNow(Completer<bool> completer) async {
-    LiteAudioConfig snapshot = _config;
+  Future<bool> _drainCommits() async {
+    bool succeeded = true;
+    while (!_disposed &&
+        _loaded &&
+        _committedRevision < _configRevision) {
+      final int targetRevision = _configRevision;
+      final Completer<bool>? completer = _commitCompleter;
+      _commitCompleter = null;
+      final bool committed = await _commitNow();
+      _committedRevision = targetRevision;
+      succeeded = succeeded && committed;
+      if (completer != null && !completer.isCompleted) {
+        if (committed) {
+          completer.complete(true);
+        } else {
+          completer.complete(false);
+        }
+      }
+    }
+    if (_disposed) {
+      _commitCompleter?.complete(false);
+      _commitCompleter = null;
+    }
+    return succeeded;
+  }
+
+  Future<bool> _commitNow() async {
+    final LiteAudioConfig snapshot = _config;
     if (snapshot.engine != _lastConfiguredEngine) {
       await configureEngine();
       if (!_engineStatus.active) {
@@ -176,19 +199,14 @@ class LiteAudioLink extends ChangeNotifier {
         );
         _audioSessionIdSnapshot = _engineStatus.sessionId;
         notifyListeners();
-        if (!completer.isCompleted) completer.complete(false);
         return false;
       }
-      snapshot = _config;
     }
     final bool written = await storage.write(
       storageKey,
       jsonEncode(snapshot.toJson()),
     );
-    if (!written) {
-      if (!completer.isCompleted) completer.complete(false);
-      return false;
-    }
+    if (!written) return false;
     await uac2.updateSettings(snapshot.uac2);
     await _applyDspOptions(snapshot.uac2);
     if (_uac2Status.active && uac2 is LiteUac2ControlPort) {
@@ -197,7 +215,6 @@ class LiteAudioLink extends ChangeNotifier {
       );
     }
     await applyDsp();
-    if (!completer.isCompleted) completer.complete(true);
     return true;
   }
 

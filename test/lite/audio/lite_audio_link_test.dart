@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rhine_music_database/basic/platform_playback.dart';
 import 'package:rhine_music_database/data/settings/basic_settings_port.dart';
@@ -238,6 +240,22 @@ class _RichUac2 extends _Uac2
   }
 }
 
+class _BlockingSettingsStorage extends MemoryBasicSettingsPort {
+  final Completer<void> firstWriteStarted = Completer<void>();
+  final Completer<void> releaseFirstWrite = Completer<void>();
+  int writeCalls = 0;
+
+  @override
+  Future<bool> write(String key, String value) async {
+    writeCalls += 1;
+    if (writeCalls == 1) {
+      firstWriteStarted.complete();
+      await releaseFirstWrite.future;
+    }
+    return super.write(key, value);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -416,6 +434,36 @@ void main() {
     expect(dsp.payload?.extendedVolumeMb, greaterThan(0));
     expect(dsp.applyCount - initialApplies, 1);
     expect(storage.values['lite-audio-config'], contains('1.6'));
+  });
+
+  test('flush drains an update that arrives during an active commit', () async {
+    final _BlockingSettingsStorage storage = _BlockingSettingsStorage();
+    final _Dsp dsp = _Dsp();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: storage,
+      dsp: dsp,
+      uac2: _Uac2(),
+      storageKey: 'lite-audio-config',
+    );
+    addTearDown(link.dispose);
+    await link.load();
+
+    final Future<bool> first = link.update(
+      link.config.copyWith(extendedVolume: 1.2),
+    );
+    await storage.firstWriteStarted.future.timeout(const Duration(seconds: 1));
+    final Future<bool> latest = link.update(
+      link.config.copyWith(extendedVolume: 1.6),
+    );
+    final Future<bool> flushed = link.flush();
+
+    storage.releaseFirstWrite.complete();
+    expect(await first, isTrue);
+    expect(await latest, isTrue);
+    expect(await flushed, isTrue);
+    expect(storage.values['lite-audio-config'], contains('1.6'));
+    expect(dsp.payload?.extendedVolumeMb, volumeBoostMb(1.6));
   });
 
   test('USB engine selection requires an active UAC2 route', () async {
