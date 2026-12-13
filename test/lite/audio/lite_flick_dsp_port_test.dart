@@ -150,6 +150,55 @@ void main() {
     expect(backend.extendedGainDb, 0);
   });
 
+  test('graphic EQ keeps the ten configured frequency positions', () async {
+    final _FakeDspBackend backend = _FakeDspBackend()..audioInitialized = true;
+    final LiteFlickDspPort port = LiteFlickDspPort(
+      backend: backend,
+      performanceLogging: false,
+    );
+    const List<double> graphicEq = <double>[
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+    ];
+    await port.apply(
+      buildLiteAudioPayload(
+        const LiteAudioConfig(
+          eq: LiteEqualizerConfig(
+            enabled: true,
+            tone: LiteToneControl(lowDb: 3, midDb: -2, highDb: 1),
+          ),
+          graphicEq: graphicEq,
+        ),
+        audioSessionId: 1,
+      ),
+    );
+
+    expect(backend.eqBands.first.freqHz, 80);
+    expect(backend.eqBands.first.gainDb, 3);
+    final List<rust_eq.EqBandSpec> graphicBands = backend.eqBands
+        .skip(1)
+        .take(10)
+        .toList(growable: false);
+    expect(
+      graphicBands.map((rust_eq.EqBandSpec band) => band.freqHz),
+      LiteAudioConfig.defaultGraphicFrequenciesHz,
+    );
+    expect(
+      graphicBands.map((rust_eq.EqBandSpec band) => band.gainDb),
+      graphicEq,
+    );
+    expect(backend.eqBands.last.freqHz, 12000);
+    expect(backend.eqBands.last.gainDb, 1);
+  });
+
   test('bit-perfect options bypass software DSP', () async {
     final _FakeDspBackend backend = _FakeDspBackend()..audioInitialized = true;
     final LiteFlickDspPort port = LiteFlickDspPort(

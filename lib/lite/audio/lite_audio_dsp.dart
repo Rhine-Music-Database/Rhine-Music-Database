@@ -53,18 +53,21 @@ LiteAudioPayload buildLiteAudioPayload(
   required int? audioSessionId,
 }) {
   final bool eqActive = config.eq.enabled;
-  final List<double> configuredBands = config.graphicEq;
-  final List<double> bands = <double>[
-    config.eq.tone.lowDb,
-    ...configuredBands,
-    config.eq.tone.midDb,
-    config.eq.tone.highDb,
-  ];
-  final bool hasBands = bands.any((double gain) => gain.abs() > .01);
+  final bool hasGraphicBands = config.graphicEq.any(
+    (double gain) => gain.abs() > .01,
+  );
+  final bool hasTone =
+      config.eq.tone.lowDb.abs() > .01 ||
+      config.eq.tone.midDb.abs() > .01 ||
+      config.eq.tone.highDb.abs() > .01;
   final bool hasPreamp = config.eq.preampDb.abs() > .01;
   final LiteAutoEqProfile? autoEq = config.eq.autoEq;
   final bool eqEnabled =
-      eqActive && (hasBands || hasPreamp || autoEq?.bands.isNotEmpty == true);
+      eqActive &&
+      (hasGraphicBands ||
+          hasTone ||
+          hasPreamp ||
+          autoEq?.bands.isNotEmpty == true);
   final bool dynamics = config.compressor.enabled || config.limiter.enabled;
   final bool fxEnabled =
       config.fx.enabled && (config.fx.balance.abs() > .01 || config.fx.mix > .01 || config.fx.width > 1.01);
@@ -78,7 +81,9 @@ LiteAudioPayload buildLiteAudioPayload(
     enabled: enabled,
     audioSessionId: audioSessionId,
     eq: config.eq.copyWith(enabled: eqEnabled).toJson(),
-    graphicEq: bands,
+    // tone 已完整保存在 eq.tone 中，由 DSP 端统一映射到 80/1k/12k；
+    // graphicEq 必须保持原始 10 段顺序，否则频段索引会整体错位。
+    graphicEq: config.graphicEq,
     parametricEq: <Map<String, Object?>>[
       if (autoEq != null)
         for (final LiteParametricEqBand band in autoEq.bands) band.toJson(),
