@@ -17,11 +17,13 @@ class LiteFlickAudioPort implements BasicAudioPort, BasicAudioVolumePort, LiteSt
   LiteFlickAudioPort({
     LiteFlickAudioBackend? backend,
     this.beforePlay,
+    this.afterPlay,
     this.pollInterval = const Duration(milliseconds: 100),
   }) : _backend = backend ?? const FlickNativeAudioBackend();
 
   final LiteFlickAudioBackend _backend;
   final Future<void> Function()? beforePlay;
+  final Future<void> Function()? afterPlay;
   final Duration pollInterval;
 
   final List<void Function(BasicAudioState)> _listeners =
@@ -131,6 +133,9 @@ class LiteFlickAudioPort implements BasicAudioPort, BasicAudioVolumePort, LiteSt
             ? _pendingPositionMs / 1000.0
             : null,
       );
+      // audioPlay 可能按真实曲目采样率关闭预启动引擎并创建新引擎；
+      // 新 handle 不继承 compression/FX/convolver 等运行态，必须再次重放。
+      await afterPlay?.call();
       _started = true;
       _pendingPositionMs = 0;
       watch.stop();

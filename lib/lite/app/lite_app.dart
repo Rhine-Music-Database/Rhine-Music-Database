@@ -78,6 +78,7 @@ class _LiteAppState extends State<LiteApp> {
   late final LiteFlickDspPort _flickDsp = LiteFlickDspPort();
   late final LiteFlickAudioPort _audio = LiteFlickAudioPort(
     beforePlay: _flickDsp.applyStaged,
+    afterPlay: _flickDsp.applyStaged,
   );
   late final LiteAudioLink _audioLink = LiteAudioLink(
     audio: _audio,

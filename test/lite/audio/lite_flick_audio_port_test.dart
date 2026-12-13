@@ -12,10 +12,12 @@ void main() {
   test('Flick audio port drives the native transport lifecycle', () async {
     final _FakeBackend backend = _FakeBackend();
     int beforePlayCalls = 0;
+    int afterPlayCalls = 0;
     final LiteFlickAudioPort port = LiteFlickAudioPort(
       backend: backend,
       pollInterval: const Duration(milliseconds: 10),
       beforePlay: () async => beforePlayCalls += 1,
+      afterPlay: () async => afterPlayCalls += 1,
     );
 
     await port.prepare('https://example.test/song.flac', generation: 7);
@@ -26,6 +28,7 @@ void main() {
     await port.play(generation: 7);
     expect(backend.preparedEngine, isTrue);
     expect(beforePlayCalls, 1);
+    expect(afterPlayCalls, 1);
     expect(backend.playedSource?.isRemote, isTrue);
     expect(port.state.playing, isTrue);
 
@@ -197,4 +200,13 @@ class _FakeBackend implements LiteFlickAudioBackend {
 
   @override
   int? getSampleRate() => 48000;
+
+  @override
+  int? getChannels() => 2;
+
+  @override
+  int? getBitDepth() => 24;
+
+  @override
+  int? getBitrate() => 1411200;
 }
