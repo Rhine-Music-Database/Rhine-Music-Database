@@ -44,7 +44,7 @@ class LiteAudioLink extends ChangeNotifier {
   bool _disposed = false;
   int _configRevision = 0;
   int _committedRevision = 0;
-  int _applyGeneration = 0;
+  bool _dspApplyRequested = false;
   int? _lastAppliedSessionId;
   int? _audioSessionIdSnapshot;
   bool _hasAudioSnapshot = false;
@@ -59,6 +59,7 @@ class LiteAudioLink extends ChangeNotifier {
   Timer? _commitTimer;
   Completer<bool>? _commitCompleter;
   Future<bool>? _commitInFlight;
+  Future<void>? _dspApplyInFlight;
   Future<void>? _shutdownInFlight;
 
   /// 当前音频链路流信息（如 `48kHz 24-Bit`），每 2 秒从链路真值刷新：
@@ -507,32 +508,54 @@ class LiteAudioLink extends ChangeNotifier {
     }
   }
 
-  Future<void> applyDsp() async {
-    final int generation = ++_applyGeneration;
-    final int? sessionId = _hasAudioSnapshot ? _audioSessionIdSnapshot : null;
-    if (_disposed || generation != _applyGeneration) return;
-    _lastAppliedSessionId = sessionId;
-    if (sessionId == null) {
-      _dspStatus = const LiteDspStatus(message: '等待音频会话');
-      if (kDebugMode) LitePerfMonitor.event('audio_dsp_wait_session');
+  Future<void> applyDsp() {
+    if (_disposed) return Future<void>.value();
+    _dspApplyRequested = true;
+    final Future<void>? running = _dspApplyInFlight;
+    if (running != null) return running;
+
+    late final Future<void> operation;
+    operation = _drainDspApplies().whenComplete(() {
+      if (identical(_dspApplyInFlight, operation)) _dspApplyInFlight = null;
+    });
+    _dspApplyInFlight = operation;
+    return operation;
+  }
+
+  Future<void> _drainDspApplies() async {
+    while (_dspApplyRequested && !_disposed) {
+      _dspApplyRequested = false;
+      final int? sessionId = _hasAudioSnapshot
+          ? _audioSessionIdSnapshot
+          : null;
+      if (sessionId == null) {
+        _lastAppliedSessionId = null;
+        _dspStatus = const LiteDspStatus(message: '等待音频会话');
+        if (kDebugMode) LitePerfMonitor.event('audio_dsp_wait_session');
+        notifyListeners();
+        return;
+      }
+      _lastAppliedSessionId = sessionId;
+      final LiteAudioConfig snapshot = _config;
+      final Stopwatch watch = Stopwatch()..start();
+      final LiteDspStatus status = await dsp.apply(
+        buildLiteAudioPayload(snapshot, audioSessionId: sessionId),
+      );
+      watch.stop();
+      if (_disposed) return;
+      if (_dspApplyRequested) continue;
+      _dspStatus = status;
+      if (kDebugMode) {
+        LitePerfMonitor.duration('audio_dsp_apply', watch.elapsed);
+        LitePerfMonitor.event('audio_dsp_apply', <String, Object?>{
+          'session': sessionId,
+          'applied': status.applied.length,
+          'skipped': status.skipped.length,
+          'us': watch.elapsedMicroseconds,
+        });
+      }
       notifyListeners();
-      return;
     }
-    final Stopwatch watch = Stopwatch()..start();
-    _dspStatus = await dsp.apply(
-      buildLiteAudioPayload(_config, audioSessionId: sessionId),
-    );
-    watch.stop();
-    if (kDebugMode) {
-      LitePerfMonitor.duration('audio_dsp_apply', watch.elapsed);
-      LitePerfMonitor.event('audio_dsp_apply', <String, Object?>{
-        'session': sessionId,
-        'applied': _dspStatus.applied.length,
-        'skipped': _dspStatus.skipped.length,
-        'us': watch.elapsedMicroseconds,
-      });
-    }
-    if (!_disposed) notifyListeners();
   }
 
   void _audioStateChanged(BasicAudioState state) {

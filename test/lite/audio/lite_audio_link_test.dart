@@ -93,6 +93,9 @@ class _Dsp implements LiteAudioPort {
   int applyCount = 0;
   int releaseCount = 0;
   bool failUsb = false;
+  Completer<void>? applyStarted;
+  Completer<void>? applyGate;
+  final List<LiteAudioPayload> payloads = <LiteAudioPayload>[];
   LiteDspStatus status = const LiteDspStatus(
     sessionId: 7,
     applied: <String>['均衡器'],
@@ -129,6 +132,12 @@ class _Dsp implements LiteAudioPort {
   @override
   Future<LiteDspStatus> apply(LiteAudioPayload payload) async {
     applyCount++;
+    payloads.add(payload);
+    applyStarted?.complete();
+    applyStarted = null;
+    final Completer<void>? gate = applyGate;
+    applyGate = null;
+    if (gate != null) await gate.future;
     this.payload = payload;
     return status;
   }
@@ -593,6 +602,39 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(dsp.applyCount, before + 1);
     expect(dsp.payload?.audioSessionId, 9);
+  });
+
+  test('overlapping DSP requests apply the latest configuration last', () async {
+    final _Dsp dsp = _Dsp();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: MemoryBasicSettingsPort(),
+      dsp: dsp,
+      uac2: _Uac2(),
+      storageKey: 'lite-audio-config',
+    );
+    addTearDown(link.dispose);
+    await link.load();
+
+    final Completer<void> started = Completer<void>();
+    final Completer<void> gate = Completer<void>();
+    dsp
+      ..applyStarted = started
+      ..applyGate = gate;
+    final Future<void> first = link.applyDsp();
+    await started.future;
+
+    final Future<bool> update = link.update(
+      link.config.copyWith(extendedVolume: 1.5),
+    );
+    final Future<void> latest = link.applyDsp();
+    gate.complete();
+
+    await first;
+    await latest;
+    expect(await update, isTrue);
+    expect(dsp.payload?.extendedVolumeMb, volumeBoostMb(1.5));
+    expect(dsp.payloads.last.extendedVolumeMb, volumeBoostMb(1.5));
   });
 
   test('uac2 route auto-selects USB engine and persists it', () async {
