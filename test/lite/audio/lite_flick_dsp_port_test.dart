@@ -150,6 +150,32 @@ void main() {
     expect(backend.extendedGainDb, 0);
   });
 
+  test('convolver-only configuration applies the selected IR', () async {
+    final _FakeDspBackend backend = _FakeDspBackend()..audioInitialized = true;
+    final LiteFlickDspPort port = LiteFlickDspPort(
+      backend: backend,
+      performanceLogging: false,
+    );
+    final LiteDspStatus status = await port.apply(
+      buildLiteAudioPayload(
+        const LiteAudioConfig(
+          convolver: LiteConvolverConfig(
+            enabled: true,
+            path: '/tmp/room.wav',
+            displayName: 'Room',
+            mix: .4,
+          ),
+        ),
+        audioSessionId: 1,
+      ),
+    );
+
+    expect(status.applied, contains('卷积脉冲响应'));
+    expect(backend.loadedIr, '/tmp/room.wav');
+    expect(backend.convolverEnabled, isTrue);
+    expect(backend.convolverMix, .4);
+  });
+
   test('graphic EQ keeps the ten configured frequency positions', () async {
     final _FakeDspBackend backend = _FakeDspBackend()..audioInitialized = true;
     final LiteFlickDspPort port = LiteFlickDspPort(

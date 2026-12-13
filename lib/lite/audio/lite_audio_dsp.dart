@@ -72,7 +72,12 @@ LiteAudioPayload buildLiteAudioPayload(
   final bool fxEnabled =
       config.fx.enabled && (config.fx.balance.abs() > .01 || config.fx.mix > .01 || config.fx.width > 1.01);
   final bool enabled =
-      eqEnabled || dynamics || fxEnabled || config.antlClip || config.extendedVolume > 1;
+      eqEnabled ||
+      dynamics ||
+      fxEnabled ||
+      config.convolver.enabled ||
+      config.antlClip ||
+      config.extendedVolume > 1;
   final LiteLimiterConfig limiter = config.antlClip
       ? config.limiter.copyWith(enabled: true)
       : config.limiter;

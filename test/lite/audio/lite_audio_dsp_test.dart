@@ -118,6 +118,7 @@ void main() {
       ),
       audioSessionId: null,
     );
+    expect(payload.enabled, isTrue);
     expect(payload.requiresSession, isTrue);
     expect(payload.convolver['path'], '/tmp/room.wav');
     expect(payload.convolver['enabled'], isTrue);
