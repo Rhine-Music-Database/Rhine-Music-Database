@@ -4,8 +4,26 @@ import 'package:rhine_music_database/lite/audio/lite_audio_dsp.dart';
 import 'package:rhine_music_database/lite/audio/lite_audio_models.dart';
 import 'package:rhine_music_database/lite/flick_bridge/audio/equalizer.dart'
     as rust_eq;
+import 'package:rhine_music_database/lite/flick_bridge/audio/engine.dart'
+    as rust_engine;
 
 void main() {
+  test('all Lite engines keep Android direct USB enabled', () {
+    for (final LiteAudioEngine engine in LiteAudioEngine.values) {
+      final FlickEngineConfiguration configuration =
+          flickEngineConfigurationFor(engine);
+      expect(
+        configuration.highResMode,
+        isFalse,
+        reason: '${engine.name} must not disable direct USB',
+      );
+    }
+    expect(
+      flickEngineConfigurationFor(LiteAudioEngine.usbDac).audioApi,
+      rust_engine.AudioApiPreference.aAudio,
+    );
+  });
+
   test('Flick DSP stages before engine start and applies the full chain', () async {
     final _FakeDspBackend backend = _FakeDspBackend();
     final LiteFlickDspPort port = LiteFlickDspPort(

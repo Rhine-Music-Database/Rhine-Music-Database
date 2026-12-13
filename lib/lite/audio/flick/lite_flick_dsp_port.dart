@@ -73,6 +73,27 @@ abstract interface class LiteFlickDspBackend {
   String get activeEngine;
 }
 
+typedef FlickEngineConfiguration = ({
+  rust_engine.AudioApiPreference audioApi,
+  bool highResMode,
+});
+
+@visibleForTesting
+FlickEngineConfiguration flickEngineConfigurationFor(LiteAudioEngine engine) =>
+    switch (engine) {
+      LiteAudioEngine.androidManaged => (
+        audioApi: rust_engine.AudioApiPreference.auto,
+        highResMode: false,
+      ),
+      LiteAudioEngine.lowLatency || LiteAudioEngine.usbDac => (
+        audioApi: rust_engine.AudioApiPreference.aAudio,
+        // Flick 的 high-res 模式会反向关闭 Android direct USB。UAC2 直传
+        // 已经通过 nativeRegisterRustDirectUsbDevice 单独注册，不能在这里
+        // 打开 high-res，否则即使路由显示活跃也会退回系统混音输出。
+        highResMode: false,
+      ),
+    };
+
 // [flick-native-dsp-backend] FlickNativeDspBackend
 class FlickNativeDspBackend implements LiteFlickDspBackend {
   const FlickNativeDspBackend();
@@ -87,23 +108,11 @@ class FlickNativeDspBackend implements LiteFlickDspBackend {
 
   @override
   void configureEngine(LiteAudioEngine engine) {
-    switch (engine) {
-      case LiteAudioEngine.androidManaged:
-        rust_audio.audioSetAudioApi(
-          preference: rust_engine.AudioApiPreference.auto,
-        );
-        rust_audio.audioSetHighResMode(enabled: false);
-      case LiteAudioEngine.lowLatency:
-        rust_audio.audioSetAudioApi(
-          preference: rust_engine.AudioApiPreference.aAudio,
-        );
-        rust_audio.audioSetHighResMode(enabled: false);
-      case LiteAudioEngine.usbDac:
-        rust_audio.audioSetAudioApi(
-          preference: rust_engine.AudioApiPreference.aAudio,
-        );
-        rust_audio.audioSetHighResMode(enabled: true);
-    }
+    final FlickEngineConfiguration configuration = flickEngineConfigurationFor(
+      engine,
+    );
+    rust_audio.audioSetAudioApi(preference: configuration.audioApi);
+    rust_audio.audioSetHighResMode(enabled: configuration.highResMode);
   }
 
   @override
