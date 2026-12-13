@@ -188,6 +188,10 @@ class LiteAudioLink extends ChangeNotifier {
 
   Future<bool> _commitNow() async {
     final LiteAudioConfig snapshot = _config;
+    if (snapshot.engine != LiteAudioEngine.usbDac && _uac2Status.active) {
+      // 默认/低延迟是系统托管链路，不能与已经注册的 UAC2 直传同时存在。
+      await routeUac2('');
+    }
     if (snapshot.engine != _lastConfiguredEngine) {
       await configureEngine();
       if (!_engineStatus.active) {
@@ -380,7 +384,9 @@ class LiteAudioLink extends ChangeNotifier {
       if (uac2 is LiteUac2ControlPort) {
         await (uac2 as LiteUac2ControlPort).setPlaybackActive(false);
       }
-      _config = _config.copyWith(engine: LiteAudioEngine.androidManaged);
+      if (_config.engine == LiteAudioEngine.usbDac) {
+        _config = _config.copyWith(engine: LiteAudioEngine.androidManaged);
+      }
       await storage.write(storageKey, jsonEncode(_config.toJson()));
       await configureEngine();
       await _applyDspOptions(_config.uac2);

@@ -165,6 +165,7 @@ class _Uac2 implements LiteUac2Port {
   final List<String>? events;
   LiteUac2Settings? settings;
   int routeCalls = 0;
+  int clearCalls = 0;
   LiteUac2Status routeStatus = const LiteUac2Status(
     deviceId: 'dac',
     connected: true,
@@ -192,7 +193,10 @@ class _Uac2 implements LiteUac2Port {
   }
 
   @override
-  Future<LiteUac2Status> clearRoute() async => LiteUac2Status.disconnected;
+  Future<LiteUac2Status> clearRoute() async {
+    clearCalls += 1;
+    return LiteUac2Status.disconnected;
+  }
 
   @override
   Future<void> updateSettings(LiteUac2Settings settings) async {
@@ -682,6 +686,34 @@ void main() {
     expect(storage.values['lite-audio-config'], contains('usbDac'));
     await link.updateUac2(link.config.uac2.copyWith(bitPerfect: true));
     expect(uac2.settings?.bitPerfect, isTrue);
+  });
+
+  test('selecting a managed engine releases an active UAC2 route', () async {
+    final _Uac2 uac2 = _Uac2();
+    final _Dsp dsp = _Dsp();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: MemoryBasicSettingsPort(),
+      dsp: dsp,
+      uac2: uac2,
+      storageKey: 'lite-audio-config',
+    );
+    addTearDown(link.dispose);
+    await link.load();
+    await link.routeUac2('dac');
+    expect(link.uac2Status.active, isTrue);
+
+    expect(
+      await link.update(
+        link.config.copyWith(engine: LiteAudioEngine.lowLatency),
+      ),
+      isTrue,
+    );
+
+    expect(link.uac2Status.active, isFalse);
+    expect(link.config.engine, LiteAudioEngine.lowLatency);
+    expect(dsp.configuredEngine, LiteAudioEngine.lowLatency);
+    expect(uac2.clearCalls, greaterThanOrEqualTo(1));
   });
 
   test('clear route returns to system-managed output', () async {
