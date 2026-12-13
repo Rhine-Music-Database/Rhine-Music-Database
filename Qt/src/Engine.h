@@ -329,7 +329,7 @@ class Engine : public QObject {
     bool archiveInputHit(QPointF point) const;
     bool coalescingTrackDrag() const;
     bool routeArchivePointer(const QString &type, QPointF point);
-    bool routeArchiveWheel(QPointF point, QPoint pixel, QPoint angle, Qt::ScrollPhase phase);
+    bool routeArchiveWheel(QPointF point, QPointF pixel, QPoint angle, Qt::ScrollPhase phase);
     void advanceArchiveInput(qint64 now);
     void releaseArchiveGesture();
     void cancelArchiveInput();
@@ -615,16 +615,16 @@ class Engine : public QObject {
         std::optional<qint64> pressedAt;
         std::optional<qint64> lastTapAt;
     } m_searchShift;
+#endif
     QMetaObject::Connection m_playerScreenChanged;
     QMetaObject::Connection m_playerScreenGeometryChanged;
-#endif
 #ifdef Q_OS_DARWIN
     std::unique_ptr<AppleHudGlass> m_appleHudGlass;
     QRectF m_performancePanelBounds;
 #endif
     QWindow::Visibility m_windowedVisibility = QWindow::Windowed;
 #ifdef Q_OS_WIN
-    void syncWindowCorners();
+    void syncWindowState();
     std::optional<bool> m_fullscreenTarget;
     QPointer<QShortcut> m_fullscreenShortcut;
 #endif

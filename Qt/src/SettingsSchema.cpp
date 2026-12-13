@@ -1153,7 +1153,7 @@ const QVector<SettingDescriptor> &descriptors() {
              .storage = StorageType::OnOff,
              .order = 135,
              .titleEn = "DYNAMIC RESOLUTION",
-             .titleZh = "可变刷新率",
+             .titleZh = "可变分辨率",
              .description = QStringLiteral("开启后可在运动中降低 3D 渲染分辨率，停稳后恢复上限。"),
              .showDescription = true,
              .defaultValue = On,

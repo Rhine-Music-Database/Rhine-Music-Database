@@ -12,6 +12,7 @@
 #include "RhiScene.h"
 #ifdef Q_OS_WIN
 #include "WindowsRoundedCorners.h"
+#include "WindowsWindowSize.h"
 #include <QScopedValueRollback>
 #include <QShortcut>
 #endif
@@ -1296,6 +1297,33 @@ void Engine::action(QString value) {
         toggleFullscreen();
         return;
     }
+#ifdef Q_OS_WIN
+    if (value == "window:next-screen") {
+        const auto screens = QGuiApplication::screens();
+        if (m_window && screens.size() > 1) {
+            auto *next = screens.at((screens.indexOf(m_window->screen()) + 1) % screens.size());
+            // 复用全屏切换，保留进入全屏前的最大化状态及原生窗口边框。
+            const bool fullscreen = nativeFullscreenRequested();
+            if (fullscreen) {
+                toggleFullscreen();
+            }
+            WindowsWindowSize::moveToScreen(*m_window, *next);
+            if (fullscreen) {
+                toggleFullscreen();
+            }
+        }
+        return;
+    }
+    if (value == "window:drag-fullscreen") {
+        if (m_window && nativeFullscreenRequested()) {
+            // 拖动交给系统后，主窗口可能收不到鼠标释放事件。
+            m_pressed = false;
+            const QScopedValueRollback target(m_fullscreenTarget, std::optional<bool>{false});
+            WindowsWindowSize::dragFromFullscreen(*m_window);
+        }
+        return;
+    }
+#endif
     if (value == "mobile:archive-begin") {
         scene.beginArchiveScroll(clock.elapsed());
     }
@@ -1341,7 +1369,7 @@ void Engine::setWindow(QWindow *window, QQuickWindow *renderWindow) {
 #endif
 #ifdef Q_OS_WIN
     if (m_window && m_window != window) {
-        disconnect(m_window, &QWindow::windowStateChanged, this, &Engine::syncWindowCorners);
+        disconnect(m_window, &QWindow::windowStateChanged, this, &Engine::syncWindowState);
     }
     delete m_fullscreenShortcut.data();
 #endif
@@ -1360,13 +1388,13 @@ void Engine::setWindow(QWindow *window, QQuickWindow *renderWindow) {
     if (window) {
         // The MV window has its own F11 shortcut.
         m_fullscreenShortcut = new QShortcut(QKeySequence(Qt::Key_F11), window);
+        m_fullscreenShortcut->setAutoRepeat(false);
         connect(m_fullscreenShortcut, &QShortcut::activated, this, &Engine::toggleFullscreen);
-        connect(window, &QWindow::windowStateChanged, this, &Engine::syncWindowCorners,
+        connect(window, &QWindow::windowStateChanged, this, &Engine::syncWindowState,
                 Qt::UniqueConnection);
-        syncWindowCorners();
     }
+    syncWindowState();
 #endif
-#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     disconnect(m_playerScreenChanged);
     disconnect(m_playerScreenGeometryChanged);
     if (window) {
@@ -1381,7 +1409,6 @@ void Engine::setWindow(QWindow *window, QQuickWindow *renderWindow) {
         m_playerScreenChanged = connect(window, &QWindow::screenChanged, this, watchScreen);
         watchScreen(window->screen());
     }
-#endif
 }
 int Engine::frameIntervalMs() const {
     // 返回 >0 表示「人为覆盖帧间隔」；返回 -1 表示交给 tick() 里的动态自适应。
@@ -1417,10 +1444,15 @@ bool Engine::nativeFullscreenRequested() const {
     return m_fullscreenTarget.value_or(m_window && m_window->windowStates().testFlag(Qt::WindowFullScreen));
 }
 
-void Engine::syncWindowCorners() {
+void Engine::syncWindowState() {
+    const bool fullscreen = nativeFullscreenRequested();
+    if (app->hud.escapeExitsFullscreen != fullscreen) {
+        app->hud.escapeExitsFullscreen = fullscreen;
+        wake(WakeSource::HudInput);
+    }
     if (m_window) {
         const bool maximized = m_window->windowStates().testFlag(Qt::WindowMaximized);
-        setWindowsRoundedCorners(m_window, !nativeFullscreenRequested() && !maximized);
+        setWindowsRoundedCorners(m_window, !fullscreen && !maximized);
     }
 }
 #endif
@@ -1530,6 +1562,18 @@ bool Engine::keyEventImpl(int keyCode, int modifiers, QString text, bool autoRep
         text = "Enter";
         break;
     case Qt::Key_Escape:
+#ifdef Q_OS_WIN
+        // 首次按下可能已经退出全屏，后续连发不能再触发页面返回。
+        if (modifiers == Qt::NoModifier && autoRepeat) {
+            return true;
+        }
+        // 输入框自行处理 Esc，浮层、查看器和资料库概览也保留原来的返回行为。
+        if (modifiers == Qt::NoModifier && nativeFullscreenRequested() && app->hud.modal.isEmpty() &&
+            !scene.viewerOpen() && !m_archiveOverview) {
+            toggleFullscreen();
+            return true;
+        }
+#endif
         text = "Escape";
         break;
     case Qt::Key_Tab:
@@ -1594,7 +1638,7 @@ void Engine::searchAccepted(QString text, int modifiers) {
     }
 }
 void Engine::wheelInput(double x, double y, double pixelDelta, double angleDelta) {
-    if (!routeArchiveWheel({x, y}, {0, qRound(pixelDelta)}, {0, qRound(angleDelta)}, Qt::NoScrollPhase)) {
+    if (!routeArchiveWheel({x, y}, {0., pixelDelta}, {0, qRound(angleDelta)}, Qt::NoScrollPhase)) {
         wheel(x, y, pixelDelta != 0 ? pixelDelta : angleDelta / 8, pixelDelta != 0);
     }
 }
@@ -2180,7 +2224,8 @@ void Engine::advanceArchiveInput(qint64 now) {
         cancelArchiveInput();
         const int count = int(music.libraryItems().size());
         if (count > 0 && offset != 0) {
-            if (!music.archiveTrackHasMore() || track + offset < count) {
+            const bool clamped = app->hud.trackListMode && std::clamp(track + offset, 0, count - 1) == track;
+            if (!clamped && (!music.archiveTrackHasMore() || track + offset < count)) {
                 scene.setArchiveCommitOffset(0, offset);
                 m_archiveDirty = true;
             }
@@ -2198,7 +2243,11 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
     if (type == "pointercancel" || type == "lostpointercapture") {
         const bool handled = m_archivePointerSequence;
         m_archiveDoubleClick.clear();
-        releaseArchiveGesture();
+        if (app->hud.trackListMode && !m_archivePress && !m_archiveOverview) {
+            m_archivePointerSequence = false;
+        } else {
+            releaseArchiveGesture();
+        }
         return handled;
     }
     if (!archiveInputAvailable(true)) {
@@ -2206,8 +2255,14 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
         return false;
     }
     const bool compact = compactLayout();
-    if ((!scene.hasArchiveTracks() && !(compact && m_archiveOverview)) || app->hud.trackListMode) {
+    if (!scene.hasArchiveTracks() && !(compact && m_archiveOverview)) {
         cancelArchiveInput();
+        return true;
+    }
+    if (app->hud.trackListMode) {
+        if (m_archivePress || m_archiveOverview) {
+            cancelArchiveInput();
+        }
         return true;
     }
     if (type == "pointerdown") {
@@ -2392,7 +2447,7 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
     return true;
 }
 
-bool Engine::routeArchiveWheel(QPointF point, QPoint pixel, QPoint angle, Qt::ScrollPhase phase) {
+bool Engine::routeArchiveWheel(QPointF point, QPointF pixel, QPoint angle, Qt::ScrollPhase phase) {
     const bool compact = compactLayout();
     if (m_archiveOverview && archiveInputAvailable(compact)) {
         return !compact || point.y() < app->hud.state()["archiveListY"].toDouble();
@@ -2437,7 +2492,22 @@ bool Engine::routeArchiveWheel(QPointF point, QPoint pixel, QPoint angle, Qt::Sc
         m_archiveWheelDistance -= delta;
     }
     m_archiveWheelEnd = phase == Qt::ScrollEnd ? now : now + 150;
-    if (!app->hud.trackListMode) {
+    if (app->hud.trackListMode) {
+        const int step = int(std::trunc(m_archiveWheelDistance / ArchiveTrackDragPitch));
+        if (step != 0) {
+            m_archiveWheelDistance -= step * ArchiveTrackDragPitch;
+            const int before = music.archiveTrackIndex();
+            app->hud.scrollArchiveTracks(step);
+            if (before != music.archiveTrackIndex()) {
+                scene.recordArchiveScroll(step, now);
+            } else {
+                // 到达列表边界未发生翻页时清零余量，避免反向回拉还要先抵消越界死区。
+                m_archiveWheelDistance = 0;
+            }
+            m_archiveWheelTrack = music.archiveTrackIndex();
+            m_archiveWheelColumn = music.archiveColumnPosition();
+        }
+    } else {
         const double offset = m_archiveWheelDistance / ArchiveTrackDragPitch;
         const auto preview = music.archiveTrackHasMore()
                                  ? std::min(offset, double(count - 1 - m_archiveWheelTrack))
@@ -2678,7 +2748,7 @@ void Engine::step(double seconds) {
     }
     updateArchiveGestureHint(clock.elapsed());
     auto glassBackend = NativeHud::GlassBackend::None;
-#ifdef Q_OS_MACOS
+#ifdef Q_OS_DARWIN
     const bool spotlightGlass = app->hud.spotlightSearchOpen();
 #else
     constexpr bool spotlightGlass = false;
@@ -2711,10 +2781,8 @@ void Engine::step(double seconds) {
     if (applicationTimer.isValid()) {
         applicationTimer.restart();
     }
-#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     const auto *screen = m_window ? m_window->screen() : nullptr;
     app->hud.setDesktopPlayerViewport(m_height, screen ? screen->geometry().height() : 0.);
-#endif
     const auto object = app->step(seconds, m_width / (m_height / 1080), reuse && !archiveChanged, m_width);
     if (applicationTimer.isValid()) {
         scene.timings.applicationMs = applicationTimer.nsecsElapsed() / 1e6;
@@ -3772,6 +3840,28 @@ int Engine::selfTest() {
         held = held && music.archiveTrackIndex() == track && music.current["id"] == song["id"] &&
                music.player.current["id"] == nextSong["id"] && !m_archiveSwipePlayback &&
                !m_archiveSwipeTimer.isActive() && scene.mode() == "archive";
+        // 孤星模式：触控接管取消指针序列、以及亚像素纵向拖动，仍应实时滚动列表。
+        app->hud.trackListMode = true;
+        step(2.16);
+        host.preferenceChanged("archive-wheel-action", "preview");
+        pointer("pointerdown", 1200., 500.);
+        pointer("pointercancel", 0., 0.);
+        for (int step = 0; step < 30; ++step) {
+            wheelInput(1200., 500., -0.4, 0.);
+        }
+        wheelInput(1200., 500., -42., 0.);
+        pointer("pointermove", 1200., 520.);
+        held = held && music.archiveTrackIndex() == track + 1;
+        // 滑到列表末尾后继续向下滑不再跳回列表头。
+        wheelInput(1200., 500., -(ArchiveTrackDragPitch + 4.), 0.);
+        held = held && music.archiveTrackIndex() == track + 1;
+        wheelInput(1200., 500., ArchiveTrackDragPitch + 4., 0.);
+        held = held && music.archiveTrackIndex() == track;
+        // 滑到列表顶部后继续向上滑不再跳回列表尾。
+        wheelInput(1200., 500., ArchiveTrackDragPitch + 4., 0.);
+        held = held && music.archiveTrackIndex() == track;
+        app->hud.trackListMode = false;
+        cancelArchiveInput();
 #ifdef Q_OS_WIN
         host.preferenceChanged("archive-wheel-action", "preview");
         m_inputPending = false;

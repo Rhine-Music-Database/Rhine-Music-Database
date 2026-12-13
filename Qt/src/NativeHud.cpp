@@ -480,8 +480,7 @@ QRectF NativeHud::modalBounds(double width) const {
     if (modal == "sleep-timer") {
         constexpr double menuWidth = 356.;
         constexpr double menuHeight = 338.;
-        const double lyricsX = width - (PlatformFeatures::MusicVideo ? 490. : 470.);
-        const double anchorX = lyricsX - 58.;
+        const double anchorX = width - PlayerBar::sleepTimerAnchorOffset(PlatformFeatures::MusicVideo);
         const double left = std::clamp(anchorX - menuWidth / 2., 24., std::max(24., width - menuWidth - 24.));
         const double top = std::max(24., desktopPlayerTop() - 16. - menuHeight);
         return {left, top, menuWidth, menuHeight};
@@ -1522,7 +1521,8 @@ void NativeHud::archiveMask(double width) {
 void NativeHud::brand() {
     const auto name = m_music->libraryName();
     const auto top = 115.425 - 40 * (textScale() - 1);
-    const auto available = std::min(720.0, width * 0.45);
+    const double navLeft = m_music->isSiren() ? navigationLeft(width) + 210. : navigationLeft(width);
+    const auto available = std::max(0., std::min({720.0, width * 0.45, navLeft - 59. - 28.}));
     const auto measured = m_glyphs->width(name, 44, "bold");
     if (m_archiveAlbumTitle != name) {
         m_archiveAlbumTitle = name;
@@ -1786,9 +1786,11 @@ constexpr double shortcutGuideKeyHeight = 23.;
 void NativeHud::archiveShortcutGuide(bool canReturnToPlaying, double bottom) {
     const double guideScale = textScale();
     const double rowHeight = 32. * guideScale;
-    const QString returnLabel = QStringLiteral("返回正在播放的列表");
+    const bool showEscape = escapeExitsFullscreen || canReturnToPlaying;
+    const QString escapeLabel = escapeExitsFullscreen ? QStringLiteral("退出全屏")
+                                                      : QStringLiteral("返回正在播放的列表");
     double labelWidth = std::max(m_glyphs->width("切换歌单 / 专辑", 15., "demibold"),
-                                 m_glyphs->width(returnLabel, 15., "demibold"));
+                                 m_glyphs->width(escapeLabel, 15., "demibold"));
     QList<QPair<QString, QString>> playBindings;
     if (shortcuts) {
         static const QList<QPair<QString, QString>> playActions{
@@ -1815,7 +1817,7 @@ void NativeHud::archiveShortcutGuide(bool canReturnToPlaying, double bottom) {
         }
     }
     const double keyX = 60. + labelWidth + 18.;
-    const int lastRow = 4 + int(playBindings.size()) + (canReturnToPlaying ? 1 : 0);
+    const int lastRow = 4 + int(playBindings.size()) + (showEscape ? 1 : 0);
     const double firstRowY = bottom - shortcutGuideKeyHeight * guideScale / 2. - lastRow * rowHeight;
     double guideRight = keyX;
     const auto row = [&](int index, const QString &label, const QStringList &keys, bool longPress = false) {
@@ -1837,8 +1839,8 @@ void NativeHud::archiveShortcutGuide(bool canReturnToPlaying, double bottom) {
     for (const auto &[label, binding] : playBindings) {
         row(playRow++, label, {binding});
     }
-    if (canReturnToPlaying) {
-        row(playRow, returnLabel, {"Esc"});
+    if (showEscape) {
+        row(playRow, escapeLabel, {"Esc"});
     }
     archiveTutorialClose(guideRight + 8. * guideScale, firstRowY);
 }
