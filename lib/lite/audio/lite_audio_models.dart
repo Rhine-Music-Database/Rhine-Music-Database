@@ -738,7 +738,6 @@ class LiteUac2AudioFormat {
 
 class LiteUac2Settings {
   const LiteUac2Settings({
-    this.audioFormatEnabled = true,
     this.formatPreference = LiteUac2FormatPreference.highestQuality,
     this.customSampleRate = 48000,
     this.customBitDepth = 24,
@@ -753,7 +752,6 @@ class LiteUac2Settings {
     this.dsdWireVariant = LiteDsdWireVariant.auto,
     this.dsdWireGrouping = LiteDsdWireGrouping.auto,
     this.dsdSubslotOverride = 0,
-    this.autoSwitchDsdForVolume = false,
     this.tuning432Hz = false,
     this.experimental = false,
     this.autoEngageUsbDac = true,
@@ -765,7 +763,6 @@ class LiteUac2Settings {
     this.developerDiagnostics = false,
   });
 
-  final bool audioFormatEnabled;
   final LiteUac2FormatPreference formatPreference;
   final int customSampleRate;
   final int customBitDepth;
@@ -780,7 +777,6 @@ class LiteUac2Settings {
   final LiteDsdWireVariant dsdWireVariant;
   final LiteDsdWireGrouping dsdWireGrouping;
   final int dsdSubslotOverride;
-  final bool autoSwitchDsdForVolume;
   final bool tuning432Hz;
   final bool experimental;
   final bool autoEngageUsbDac;
@@ -820,7 +816,6 @@ class LiteUac2Settings {
   );
 
   LiteUac2Settings copyWith({
-    bool? audioFormatEnabled,
     LiteUac2FormatPreference? formatPreference,
     int? customSampleRate,
     int? customBitDepth,
@@ -835,7 +830,6 @@ class LiteUac2Settings {
     LiteDsdWireVariant? dsdWireVariant,
     LiteDsdWireGrouping? dsdWireGrouping,
     int? dsdSubslotOverride,
-    bool? autoSwitchDsdForVolume,
     bool? tuning432Hz,
     bool? experimental,
     bool? autoEngageUsbDac,
@@ -846,7 +840,6 @@ class LiteUac2Settings {
     int? timeoutMs,
     bool? developerDiagnostics,
   }) => LiteUac2Settings(
-    audioFormatEnabled: audioFormatEnabled ?? this.audioFormatEnabled,
     formatPreference: formatPreference ?? this.formatPreference,
     customSampleRate: (customSampleRate ?? this.customSampleRate).clamp(
       8000,
@@ -867,8 +860,6 @@ class LiteUac2Settings {
       0,
       4,
     ),
-    autoSwitchDsdForVolume:
-        autoSwitchDsdForVolume ?? this.autoSwitchDsdForVolume,
     tuning432Hz: tuning432Hz ?? this.tuning432Hz,
     experimental: experimental ?? this.experimental,
     autoEngageUsbDac: autoEngageUsbDac ?? this.autoEngageUsbDac,
@@ -881,7 +872,6 @@ class LiteUac2Settings {
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
-    'audioFormatEnabled': audioFormatEnabled,
     'formatPreference': formatPreference.name,
     'customSampleRate': customSampleRate,
     'customBitDepth': customBitDepth,
@@ -896,7 +886,6 @@ class LiteUac2Settings {
     'dsdWireVariant': dsdWireVariant.name,
     'dsdWireGrouping': dsdWireGrouping.name,
     'dsdSubslotOverride': dsdSubslotOverride,
-    'autoSwitchDsdForVolume': autoSwitchDsdForVolume,
     'tuning432Hz': tuning432Hz,
     'experimental': experimental,
     'autoEngageUsbDac': autoEngageUsbDac,
@@ -911,7 +900,6 @@ class LiteUac2Settings {
   factory LiteUac2Settings.fromJson(Object? value) {
     final Map<String, Object?> map = _map(value);
     return LiteUac2Settings(
-      audioFormatEnabled: map['audioFormatEnabled'] != false,
       formatPreference: LiteUac2FormatPreference.values.firstWhere(
         (LiteUac2FormatPreference preference) =>
             preference.name == map['formatPreference'],
@@ -949,7 +937,6 @@ class LiteUac2Settings {
         LiteDsdWireGrouping.auto,
       ),
       dsdSubslotOverride: _int(map['dsdSubslotOverride'], 0).clamp(0, 4),
-      autoSwitchDsdForVolume: map['autoSwitchDsdForVolume'] == true,
       tuning432Hz: map['tuning432Hz'] == true,
       experimental: map['experimental'] == true,
       autoEngageUsbDac: map['autoEngageUsbDac'] != false,
@@ -965,7 +952,6 @@ class LiteUac2Settings {
   @override
   bool operator ==(Object other) =>
       other is LiteUac2Settings &&
-      other.audioFormatEnabled == audioFormatEnabled &&
       other.formatPreference == formatPreference &&
       other.customSampleRate == customSampleRate &&
       other.customBitDepth == customBitDepth &&
@@ -980,7 +966,6 @@ class LiteUac2Settings {
       other.dsdWireVariant == dsdWireVariant &&
       other.dsdWireGrouping == dsdWireGrouping &&
       other.dsdSubslotOverride == dsdSubslotOverride &&
-      other.autoSwitchDsdForVolume == autoSwitchDsdForVolume &&
       other.tuning432Hz == tuning432Hz &&
       other.experimental == experimental &&
       other.autoEngageUsbDac == autoEngageUsbDac &&
@@ -993,7 +978,6 @@ class LiteUac2Settings {
 
   @override
   int get hashCode => Object.hashAll(<Object?>[
-    audioFormatEnabled,
     formatPreference,
     customSampleRate,
     customBitDepth,
@@ -1008,7 +992,6 @@ class LiteUac2Settings {
     dsdWireVariant,
     dsdWireGrouping,
     dsdSubslotOverride,
-    autoSwitchDsdForVolume,
     tuning432Hz,
     experimental,
     autoEngageUsbDac,

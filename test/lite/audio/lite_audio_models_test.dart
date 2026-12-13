@@ -25,7 +25,6 @@ void main() {
       expect(config.fx.width, 1);
       expect(config.convolver.mix, 1);
       expect(config.fade.durationMs, 240);
-      expect(config.uac2.audioFormatEnabled, isTrue);
       expect(config.uac2.customSampleRate, 48000);
       expect(config.uac2.customBitDepth, 24);
       expect(config.uac2.customChannels, 2);
@@ -173,7 +172,6 @@ void main() {
         antlClip: true,
         fade: LiteFadeConfig(durationMs: 320),
         uac2: LiteUac2Settings(
-          audioFormatEnabled: false,
           formatPreference: LiteUac2FormatPreference.custom,
           customSampleRate: 96000,
           customBitDepth: 32,
@@ -187,7 +185,6 @@ void main() {
           dsdWireVariant: LiteDsdWireVariant.beMsb,
           dsdWireGrouping: LiteDsdWireGrouping.u32,
           dsdSubslotOverride: 4,
-          autoSwitchDsdForVolume: true,
           tuning432Hz: true,
           experimental: true,
           autoEngageUsbDac: false,

@@ -540,7 +540,6 @@ void main() {
 
     await _tapTab(tester, '格式');
     expect(find.text('音频格式'), findsOneWidget);
-    expect(find.text('启用格式控制'), findsOneWidget);
     expect(find.text('最高质量'), findsOneWidget);
     expect(find.text('兼容模式'), findsOneWidget);
     expect(find.text('自定义'), findsOneWidget);

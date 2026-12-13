@@ -601,7 +601,6 @@ class _FormatTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool enabled = settings.audioFormatEnabled;
     final LiteUac2Device? active = link.uac2Devices
         .cast<LiteUac2Device?>()
         .firstWhere(
@@ -628,18 +627,6 @@ class _FormatTab extends StatelessWidget {
           child: LiteSurfaceCard(
             child: Column(
               children: <Widget>[
-                LiteAudioToggleRow(
-                  key: const ValueKey<String>('lite-uac2-format-enabled'),
-                  title: '启用格式控制',
-                  subtitle: 'AUDIO FORMAT',
-                  // description: '关闭后保留策略和自定义格式，但播放端不主动请求格式切换。',
-                  value: enabled,
-                  onChanged: (bool value) => unawaited(
-                    link.updateUac2(
-                      settings.copyWith(audioFormatEnabled: value),
-                    ),
-                  ),
-                ),
                 for (final (
                       LiteUac2FormatPreference preference,
                       String title,
@@ -666,7 +653,7 @@ class _FormatTab extends StatelessWidget {
                     title: title,
                     description: description,
                     selected: settings.formatPreference == preference,
-                    enabled: enabled,
+                    enabled: true,
                     onTap: () => unawaited(
                       link.updateUac2(
                         settings.copyWith(formatPreference: preference),
@@ -678,13 +665,12 @@ class _FormatTab extends StatelessWidget {
                   title: '当前自定义格式',
                   value: settings.customFormat.label,
                   enabled:
-                      enabled &&
                       settings.formatPreference ==
-                          LiteUac2FormatPreference.custom,
+                      LiteUac2FormatPreference.custom,
                   subtitle:
                       settings.formatPreference ==
                           LiteUac2FormatPreference.custom
-                      ? (enabled ? '点击编辑' : '格式控制已关闭')
+                      ? '点击编辑'
                       : '选择“自定义”策略后可编辑',
                   last: true,
                   onTap: () => unawaited(_editCustom(context)),
@@ -1096,19 +1082,6 @@ class _AdvancedTab extends StatelessWidget {
                       ],
                       apply: (value) =>
                           settings.copyWith(dsdSubslotOverride: value),
-                    ),
-                  ),
-                ),
-                LiteAudioToggleRow(
-                  title: '播放时切换 DSD',
-                  subtitle: 'AUTO SWITCH DSD',
-                  description: '同类音量调整时允许临时切换 PCM',
-                  value: settings.autoSwitchDsdForVolume,
-                  enabled: deep,
-                  last: true,
-                  onChanged: (bool value) => unawaited(
-                    link.updateUac2(
-                      settings.copyWith(autoSwitchDsdForVolume: value),
                     ),
                   ),
                 ),
