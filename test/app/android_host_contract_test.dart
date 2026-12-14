@@ -390,6 +390,10 @@ void main() {
       expect(uac2, contains('dsd_effective_mode'));
       expect(uac2, contains('stream_active'));
       expect(uac2, isNot(contains('transport == "dop"')));
+      expect(uac2, contains('stoppingConnection'));
+      expect(uac2, contains('DEACTIVATE_MAX_RETRIES'));
+      expect(uac2, contains('adoptRetainedConnection'));
+      expect(uac2, contains('retainedConnection'));
     });
 
     test('Qt and Flutter migrate the same plugin session cookies', () {

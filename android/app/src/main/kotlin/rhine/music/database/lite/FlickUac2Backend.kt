@@ -72,10 +72,14 @@ internal class FlickUac2Backend(
     private var developerMode = false
     private var systemVolumeSync: Runnable? = null
     private var deferredDeactivate: Runnable? = null
+    private var stoppingConnection: DirectConnection? = null
+    private var deactivateRetryCount = 0
+    private var stopFailureReason = ""
     @Volatile
     private var nativeReady = false
 
     fun attach() {
+        adoptRetainedConnection()
         registerHotplugReceiver()
         maybeRequestConnectedDevicePermission()
         startSystemVolumeSync()
@@ -91,8 +95,64 @@ internal class FlickUac2Backend(
         cleanupAutoPermission()
         unregisterHotplugReceiver()
         stopSystemVolumeSync()
-        if (killUsbOnQuit) deactivate()
+        if (killUsbOnQuit) {
+            deactivate()
+        } else {
+            retainConnectionForNextAttach()
+        }
         channel.setMethodCallHandler(null)
+    }
+
+    private fun adoptRetainedConnection() {
+        if (connection != null) return
+        val active = retainedConnection ?: return
+        val retainedFormatValue = retainedFormat
+        val retainedSettingsValue = retainedSettings
+        val stopping = retainedStopping
+        retainedConnection = null
+        retainedFormat = null
+        retainedSettings = emptyMap()
+        retainedStopping = false
+
+        val context = contextProvider()
+        val manager = context?.getSystemService(Context.USB_SERVICE) as? UsbManager
+        val devicePresent = manager?.deviceList?.get(active.device.deviceName)
+            ?.let { manager.hasPermission(it) } == true
+        if (!devicePresent) {
+            discardRetainedConnection(active)
+            return
+        }
+
+        connection = active
+        selectedFormat = retainedFormatValue
+        settings = retainedSettingsValue
+        killUsbOnQuit = retainedSettingsValue["killUsbOnQuit"] != false
+        playbackActive = false
+        if (stopping) {
+            stoppingConnection = active
+            stopFailureReason = "保留的 Flick USB 会话仍未停止"
+        }
+    }
+
+    private fun retainConnectionForNextAttach() {
+        val active = connection ?: return
+        if (deferredDeactivate != null || stoppingConnection === active) return
+        retainedConnection = active
+        retainedFormat = selectedFormat
+        retainedSettings = settings
+        retainedStopping = false
+        connection = null
+        selectedFormat = null
+        playbackActive = false
+    }
+
+    private fun discardRetainedConnection(active: DirectConnection) {
+        runCatching { native.nativeSetRustDirectUsbLockEnabled(false) }
+        runCatching { native.nativeClearRustDirectUsbPlayback() }
+        active.interfaces.forEach { usbInterface ->
+            runCatching { active.connection.releaseInterface(usbInterface) }
+        }
+        runCatching { active.connection.close() }
     }
 
     /**
@@ -531,6 +591,9 @@ internal class FlickUac2Backend(
             error("USB permission unavailable for $deviceName")
         }
         if (connection?.device?.deviceName == deviceName) {
+            if (stoppingConnection === connection) {
+                return activeStatus(connection!!, state = "error")
+            }
             applyNativeFormat(connection!!, settings)
             val exclusiveRequested = settings["bitPerfect"] == true
             val exclusiveApplied = setExclusiveLock(exclusiveRequested)
@@ -599,8 +662,12 @@ internal class FlickUac2Backend(
 
     private fun deactivate(): Boolean {
         val active = connection ?: return true
+        if (stoppingConnection === active && deferredDeactivate != null) return false
         playbackActive = false
         selectedFormat = null
+        stoppingConnection = active
+        deactivateRetryCount = 0
+        stopFailureReason = "等待 Flick USB 会话停止，暂未释放设备"
         runCatching { native.nativeSetRustDirectUsbLockEnabled(false) }
         runCatching { native.nativeClearRustDirectUsbPlayback() }
         deferredDeactivate?.let(handler::removeCallbacks)
@@ -615,10 +682,14 @@ internal class FlickUac2Backend(
                         native.nativeWaitRustDirectUsbSessionStopped(100)
                     }.getOrDefault(false)
                     if (ready) {
-                        if (deferredDeactivate === this) deferredDeactivate = null
                         releaseDirectConnection(active)
-                    } else {
+                    } else if (++deactivateRetryCount < DEACTIVATE_MAX_RETRIES) {
                         handler.postDelayed(this, 100)
+                    } else {
+                        if (deferredDeactivate === this) deferredDeactivate = null
+                        stopFailureReason =
+                            "Flick USB 会话在 ${DEACTIVATE_MAX_RETRIES * 100}ms 内未停止"
+                        notifyChange("stop-timeout")
                     }
                 }
             }
@@ -632,8 +703,17 @@ internal class FlickUac2Backend(
 
     private fun releaseDirectConnection(active: DirectConnection) {
         if (connection !== active) return
+        deferredDeactivate?.let(handler::removeCallbacks)
+        deferredDeactivate = null
+        stoppingConnection = null
+        deactivateRetryCount = 0
+        stopFailureReason = ""
         connection = null
         selectedFormat = null
+        if (retainedConnection === active) retainedConnection = null
+        retainedFormat = null
+        retainedSettings = emptyMap()
+        retainedStopping = false
         active.interfaces.forEach { usbInterface ->
             if (
                 usbInterface.interfaceSubclass == USB_SUBCLASS_AUDIOSTREAMING &&
@@ -777,10 +857,10 @@ internal class FlickUac2Backend(
     )
 
     private fun nativeDirectState(fallback: String): DirectState {
-        if (deferredDeactivate != null) {
+        if (stoppingConnection != null) {
             return DirectState(
                 state = "error",
-                error = "等待 Flick USB 会话停止，暂未释放设备",
+                error = stopFailureReason,
             )
         }
         val root = nativeDebugRoot() ?: return DirectState(fallback)
@@ -1158,5 +1238,14 @@ internal class FlickUac2Backend(
         const val USB_SUBCLASS_AUDIOSTREAMING = 0x02
         const val USB_SUBCLASS_MIDISTREAMING = 0x03
         const val SYSTEM_VOLUME_SYNC_INTERVAL_MS = 250L
+        const val DEACTIVATE_MAX_RETRIES = 50
+        /**
+         * Application-process owner for the explicit "do not stop USB on exit"
+         * mode. It intentionally contains no Activity/Context references.
+         */
+        private var retainedConnection: DirectConnection? = null
+        private var retainedFormat: UsbFormat? = null
+        private var retainedSettings: Map<String, Any?> = emptyMap()
+        private var retainedStopping = false
     }
 }
