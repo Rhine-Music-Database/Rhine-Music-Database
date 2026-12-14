@@ -540,6 +540,7 @@ internal class FlickUac2Backend(
         }
         val interfaces = findPlaybackInterfaces(opened, device)
         val claimed = mutableListOf<UsbInterface>()
+        var pendingConnection: DirectConnection? = null
         try {
             for (usbInterface in interfaces) {
                 check(opened.claimInterface(usbInterface, true)) {
@@ -557,6 +558,7 @@ internal class FlickUac2Backend(
             )
             check(registered) { "Flick Rust rejected direct USB registration" }
             val active = DirectConnection(device, opened, interfaces)
+            pendingConnection = active
             connection = active
             applyNativeFormat(active, settings)
             val exclusiveRequested = settings["bitPerfect"] == true
@@ -569,6 +571,12 @@ internal class FlickUac2Backend(
             notifyChange("activated")
             return activeStatus(active, state = "streaming")
         } catch (error: Exception) {
+            if (connection === pendingConnection) {
+                connection = null
+                selectedFormat = null
+                playbackActive = false
+                abandonAudioFocus()
+            }
             claimed.forEach { usbInterface ->
                 runCatching { opened.releaseInterface(usbInterface) }
             }
