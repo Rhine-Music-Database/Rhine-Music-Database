@@ -76,6 +76,30 @@ function applyFlickPatches(root = path.resolve(__dirname, '..')) {
         return [];
     }
 
+    const patchFiles = patches.map((patch) => path.join(patchDir(root), patch));
+    // Individual reverse checks stop being reliable once later patches overlap
+    // earlier hunks. A crashed build may therefore leave the full stack applied
+    // and make the next run fail on patch 0002. Reverse the whole stack first;
+    // --check is transactional, so a partial stack is left untouched.
+    const reversed = [];
+    for (const file of patchFiles.slice().reverse()) {
+        const result = git(submodule, ['apply', '--reverse', file]);
+        if (result.status !== 0) {
+            for (const restore of reversed.slice().reverse()) {
+                const restored = git(submodule, ['apply', restore]);
+                if (restored.status !== 0) {
+                    throw new Error(`恢复部分反转的 Flick 补丁失败：\n${restored.stderr}`);
+                }
+            }
+            reversed.length = 0;
+            break;
+        }
+        reversed.push(file);
+    }
+    if (reversed.length === patchFiles.length) {
+        console.log('检测到完整的 Flick 补丁栈，已先整体还原。');
+    }
+
     const applied = [];
     for (const patch of patches) {
         const file = path.join(patchDir(root), patch);
