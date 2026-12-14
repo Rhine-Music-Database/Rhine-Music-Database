@@ -10,8 +10,6 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
-import android.media.AudioAttributes
-import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.os.Build
@@ -72,16 +70,10 @@ internal class FlickUac2Backend(
     private var exclusiveLock = false
     private var killUsbOnQuit = true
     private var developerMode = false
-    private var audioFocusRequest: AudioFocusRequest? = null
-    private var audioFocusGain: Int? = null
     private var systemVolumeSync: Runnable? = null
     private var deferredDeactivate: Runnable? = null
     @Volatile
     private var nativeReady = false
-    private val focusListener =
-        AudioManager.OnAudioFocusChangeListener { change ->
-            Log.i(TAG, "Direct USB audio focus changed: $change")
-        }
 
     fun attach() {
         registerHotplugReceiver()
@@ -100,7 +92,6 @@ internal class FlickUac2Backend(
         unregisterHotplugReceiver()
         stopSystemVolumeSync()
         if (killUsbOnQuit) deactivate()
-        abandonAudioFocus()
         channel.setMethodCallHandler(null)
     }
 
@@ -426,14 +417,12 @@ internal class FlickUac2Backend(
 
     fun setPlaybackActive(active: Boolean): Boolean {
         playbackActive = active
-        updateAudioFocus()
         return true
     }
 
     fun setExclusiveMode(enabled: Boolean): Boolean {
         if (!activeConnectionUsable()) return false
         val applied = setExclusiveLock(enabled)
-        updateAudioFocus()
         return applied
     }
 
@@ -549,7 +538,6 @@ internal class FlickUac2Backend(
                 error("Flick Rust rejected USB exclusive mode")
             }
             playbackActive = true
-            updateAudioFocus()
             return activeStatus(connection!!, state = "streaming")
         }
         if (connection != null && !deactivate()) {
@@ -592,7 +580,6 @@ internal class FlickUac2Backend(
                 error("Flick Rust rejected USB exclusive mode")
             }
             playbackActive = true
-            updateAudioFocus()
             notifyChange("activated")
             return activeStatus(active, state = "streaming")
         } catch (error: Exception) {
@@ -600,7 +587,6 @@ internal class FlickUac2Backend(
                 connection = null
                 selectedFormat = null
                 playbackActive = false
-                abandonAudioFocus()
             }
             claimed.forEach { usbInterface ->
                 runCatching { opened.releaseInterface(usbInterface) }
@@ -615,7 +601,6 @@ internal class FlickUac2Backend(
         val active = connection ?: return true
         playbackActive = false
         selectedFormat = null
-        abandonAudioFocus()
         runCatching { native.nativeSetRustDirectUsbLockEnabled(false) }
         runCatching { native.nativeClearRustDirectUsbPlayback() }
         deferredDeactivate?.let(handler::removeCallbacks)
@@ -948,64 +933,6 @@ internal class FlickUac2Backend(
         }.getOrDefault(false)
         exclusiveLock = applied
         return applied
-    }
-
-    private fun updateAudioFocus() {
-        val shouldHold = playbackActive && connection != null
-        if (shouldHold) {
-            if (audioFocusGain == null) requestAudioFocus()
-        } else {
-            abandonAudioFocus()
-        }
-    }
-
-    private fun requestAudioFocus() {
-        val context = contextProvider() ?: return
-        val manager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-        val attributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
-            .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-            .build()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(attributes)
-                .setOnAudioFocusChangeListener(focusListener)
-                .build()
-            audioFocusRequest = request
-            val result = manager.requestAudioFocus(request)
-            audioFocusGain = if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-                AudioManager.AUDIOFOCUS_GAIN
-            } else {
-                null
-            }
-        } else {
-            @Suppress("DEPRECATION")
-            val result = manager.requestAudioFocus(
-                focusListener,
-                AudioManager.STREAM_MUSIC,
-                AudioManager.AUDIOFOCUS_GAIN,
-            )
-            audioFocusGain = if (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
-                AudioManager.AUDIOFOCUS_GAIN
-            } else {
-                null
-            }
-        }
-    }
-
-    private fun abandonAudioFocus() {
-        val context = contextProvider()
-        val manager = context?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-        if (manager != null) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                audioFocusRequest?.let(manager::abandonAudioFocusRequest)
-            } else {
-                @Suppress("DEPRECATION")
-                manager.abandonAudioFocus(focusListener)
-            }
-        }
-        audioFocusRequest = null
-        audioFocusGain = null
     }
 
     private fun registerHotplugReceiver() {

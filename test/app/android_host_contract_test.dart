@@ -371,6 +371,23 @@ void main() {
       );
     });
 
+    test('the media session is the only Lite audio-focus owner', () {
+      final String host = _source(
+        'android/app/src/main/kotlin/rhine/music/database/porting/'
+        'MediaSessionHost.kt',
+      );
+      final String uac2 = _stripKotlinComments(
+        _source(
+          'android/app/src/main/kotlin/rhine/music/database/lite/'
+          'FlickUac2Backend.kt',
+        ),
+      );
+      expect(host, contains('requestAudioFocus'));
+      expect(host, contains('abandonAudioFocusRequest'));
+      expect(uac2, isNot(contains('AudioFocus')));
+      expect(uac2, isNot(contains('requestAudioFocus')));
+    });
+
     test('Qt and Flutter migrate the same plugin session cookies', () {
       final String platformAndroid = _source('Qt/src/PlatformAndroid.cpp');
       expect(platformAndroid, contains('FlutterSharedPreferences'));
