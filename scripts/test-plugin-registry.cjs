@@ -106,6 +106,36 @@ test('resolves default and capability only when unambiguous', (t) => {
     assert.equal(registry.can('missing', 'search'), false);
 });
 
+test('rehearsal analysis needs provider opt-in and accepts only boolean overrides', (t) => {
+    const siren = require('../MusicBridge/plugins/descriptors/siren.json');
+    const local = require('../MusicBridge/plugins/descriptors/local.json');
+    assert.equal(siren.capabilities.rehearsalAnalysis, true);
+    assert.notEqual(local.capabilities.rehearsalAnalysis, true);
+    const registry = createRegistry(t, {
+        alpha: {
+            manifest: manifest('alpha', {}, { capabilities: { playback: true, rehearsalAnalysis: true } }),
+        },
+        beta: { manifest: manifest('beta', {}, { capabilities: { playback: true } }) },
+        invalid: { manifest: manifest('invalid', {}, { capabilities: { rehearsalAnalysis: 'true' } }) },
+    });
+    assert.equal(registry.can('alpha', 'rehearsalAnalysis'), true);
+    assert.equal(registry.supportsOperation('alpha', 'rehearsalAnalysis'), false);
+    assert.equal(registry.can('beta', 'rehearsalAnalysis'), false);
+    assert.equal(registry.has('invalid'), false);
+
+    const source = { url: 'https://example.test/track', tier: 'original' };
+    assert.equal(assertValid('playback', source), source);
+    for (const rehearsalAnalysis of [true, false]) {
+        const result = { ...source, rehearsalAnalysis };
+        assert.equal(assertValid('playback', result), result);
+        assertValid('capabilities', { rehearsalAnalysis });
+    }
+    for (const rehearsalAnalysis of [null, 'true', 'false', 1, 0, {}, []]) {
+        assert.throws(() => assertValid('playback', { ...source, rehearsalAnalysis }), /rehearsalAnalysis/);
+        assert.throws(() => assertValid('capabilities', { rehearsalAnalysis }), /rehearsalAnalysis/);
+    }
+});
+
 test('returns no default when none or several plugins claim it', (t) => {
     const none = createRegistry(t, { plugin: { manifest: manifest('plugin') } });
     assert.equal(none.default(), null);
