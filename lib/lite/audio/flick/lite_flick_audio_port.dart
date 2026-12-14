@@ -9,11 +9,17 @@ import '../../../basic/platform_playback.dart';
 import '../../debug/lite_perf.dart';
 import '../../flick_bridge/api/audio_api.dart' as rust_audio;
 import '../../flick_bridge/audio/source.dart' as rust_source;
+import '../lite_audio_models.dart';
 import '../lite_audio_ports.dart';
 import 'lite_flick_audio_backend.dart';
 
 // [lite-flick-audio-port] LiteFlickAudioPort
-class LiteFlickAudioPort implements BasicAudioPort, BasicAudioVolumePort, LiteStreamInfoPort {
+class LiteFlickAudioPort
+    implements
+        BasicAudioPort,
+        BasicAudioVolumePort,
+        LiteStreamInfoPort,
+        LiteDspStatusPort {
   LiteFlickAudioPort({
     LiteFlickAudioBackend? backend,
     this.beforePlay,
@@ -22,8 +28,8 @@ class LiteFlickAudioPort implements BasicAudioPort, BasicAudioVolumePort, LiteSt
   }) : _backend = backend ?? const FlickNativeAudioBackend();
 
   final LiteFlickAudioBackend _backend;
-  final Future<void> Function()? beforePlay;
-  final Future<void> Function()? afterPlay;
+  final Future<LiteDspStatus?> Function()? beforePlay;
+  final Future<LiteDspStatus?> Function()? afterPlay;
   final Duration pollInterval;
 
   final List<void Function(BasicAudioState)> _listeners =
@@ -39,6 +45,7 @@ class LiteFlickAudioPort implements BasicAudioPort, BasicAudioVolumePort, LiteSt
   bool _disposed = false;
   bool _polling = false;
   Timer? _poller;
+  void Function(LiteDspStatus)? _dspStatusListener;
 
   @override
   BasicAudioState get state => _state;
@@ -54,6 +61,11 @@ class LiteFlickAudioPort implements BasicAudioPort, BasicAudioVolumePort, LiteSt
 
   @override
   int? engineBitrate() => _backend.getBitrate();
+
+  @override
+  void setDspStatusListener(void Function(LiteDspStatus)? listener) {
+    _dspStatusListener = listener;
+  }
 
   @override
   void addListener(void Function(BasicAudioState) listener) {
@@ -115,6 +127,7 @@ class LiteFlickAudioPort implements BasicAudioPort, BasicAudioVolumePort, LiteSt
       _setError(_state.error, generation: generation);
       return;
     }
+    bool nativeStarted = false;
     try {
       if (_started && _state.generation == generation) {
         if (_state.positionMs > 0 && !_state.playing) {
@@ -126,16 +139,25 @@ class LiteFlickAudioPort implements BasicAudioPort, BasicAudioVolumePort, LiteSt
       }
       final Stopwatch watch = Stopwatch()..start();
       await _backend.prepareEngine();
-      await beforePlay?.call();
+      final LiteDspStatus? preStatus = await beforePlay?.call();
+      _reportDspStatus(preStatus);
+      if (preStatus?.message.isNotEmpty == true) {
+        throw StateError(preStatus!.message);
+      }
       final rust_source.SourceIdentity accepted = await _backend.play(
         source,
         positionSecs: _pendingPositionMs > 0
             ? _pendingPositionMs / 1000.0
             : null,
       );
+      nativeStarted = true;
       // audioPlay 可能按真实曲目采样率关闭预启动引擎并创建新引擎；
       // 新 handle 不继承 compression/FX/convolver 等运行态，必须再次重放。
-      await afterPlay?.call();
+      final LiteDspStatus? postStatus = await afterPlay?.call();
+      _reportDspStatus(postStatus);
+      if (postStatus?.message.isNotEmpty == true) {
+        throw StateError(postStatus!.message);
+      }
       _started = true;
       _pendingPositionMs = 0;
       watch.stop();
@@ -156,6 +178,13 @@ class LiteFlickAudioPort implements BasicAudioPort, BasicAudioVolumePort, LiteSt
       );
       _startPolling();
     } on Object catch (error) {
+      if (nativeStarted) {
+        try {
+          await _backend.stop();
+        } on Object {
+          // Preserve the DSP failure as the actionable startup error.
+        }
+      }
       _setError('Flick 音频引擎启动失败：$error', generation: generation);
     }
   }
@@ -327,10 +356,7 @@ class LiteFlickAudioPort implements BasicAudioPort, BasicAudioVolumePort, LiteSt
       _perfDuration('audio_state_poll', watch.elapsed);
     } on Object catch (error) {
       _stopPolling();
-      _setError(
-        'Flick 音频状态读取失败：$error',
-        generation: _acceptedGeneration,
-      );
+      _setError('Flick 音频状态读取失败：$error', generation: _acceptedGeneration);
     }
   }
 
@@ -353,6 +379,11 @@ class LiteFlickAudioPort implements BasicAudioPort, BasicAudioVolumePort, LiteSt
     for (final void Function(BasicAudioState) listener in listeners) {
       listener(next);
     }
+  }
+
+  void _reportDspStatus(LiteDspStatus? status) {
+    if (_disposed || status == null) return;
+    _dspStatusListener?.call(status);
   }
 
   void _perfDuration(String name, Duration elapsed) {

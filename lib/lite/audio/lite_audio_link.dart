@@ -51,6 +51,7 @@ class LiteAudioLink extends ChangeNotifier {
   int? _observedAudioGeneration;
   int? _probedAudioGeneration;
   bool _audioListenerAttached = false;
+  bool _dspStatusListenerAttached = false;
   bool _uac2HandlerAttached = false;
   bool _sessionProbeInFlight = false;
   Future<void> _uac2RouteTail = Future<void>.value();
@@ -96,14 +97,17 @@ class LiteAudioLink extends ChangeNotifier {
       _config = const LiteAudioConfig();
       repaired = true;
     }
-    if (raw != null &&
-        (repaired || version < LiteAudioConfig.schemaVersion)) {
+    if (raw != null && (repaired || version < LiteAudioConfig.schemaVersion)) {
       await storage.write(storageKey, jsonEncode(_config.toJson()));
     }
     _loaded = true;
     if (!_audioListenerAttached) {
       audio.addListener(_audioStateChanged);
       _audioListenerAttached = true;
+    }
+    if (audio is LiteDspStatusPort && !_dspStatusListenerAttached) {
+      (audio as LiteDspStatusPort).setDspStatusListener(_audioDspStatusChanged);
+      _dspStatusListenerAttached = true;
     }
     notifyListeners();
     // UAC2 capability reads call into the Flick Rust bridge, so the engine
@@ -177,9 +181,7 @@ class LiteAudioLink extends ChangeNotifier {
 
   Future<bool> _drainCommits() async {
     bool succeeded = true;
-    while (!_disposed &&
-        _loaded &&
-        _committedRevision < _configRevision) {
+    while (!_disposed && _loaded && _committedRevision < _configRevision) {
       final int targetRevision = _configRevision;
       final Completer<bool>? completer = _commitCompleter;
       _commitCompleter = null;
@@ -223,7 +225,9 @@ class LiteAudioLink extends ChangeNotifier {
           sessionId: fallback.sessionId,
           lowLatency: fallback.lowLatency,
           error: failure.isNotEmpty ? failure : fallback.error,
-          errorEngine: failure.isNotEmpty ? failed.engine : fallback.errorEngine,
+          errorEngine: failure.isNotEmpty
+              ? failed.engine
+              : fallback.errorEngine,
         );
         _audioSessionIdSnapshot = _engineStatus.sessionId;
         notifyListeners();
@@ -244,9 +248,7 @@ class LiteAudioLink extends ChangeNotifier {
       _config = _config.copyWith(
         uac2: _config.uac2.copyWith(bitPerfect: false),
       );
-      _uac2Status = _uac2Status.copyWith(
-        warning: '独占模式未生效，已回退到软件 DSP 路径',
-      );
+      _uac2Status = _uac2Status.copyWith(warning: '独占模式未生效，已回退到软件 DSP 路径');
       notifyListeners();
     }
     final bool written = await storage.write(
@@ -545,8 +547,8 @@ class LiteAudioLink extends ChangeNotifier {
   Future<void> refreshUac2RouteStatus() async {
     if (!_uac2Status.active || _uac2Status.deviceId.isEmpty) return;
     if (uac2 is LiteUac2StatusPort) {
-      final LiteUac2Status refreshed =
-          await (uac2 as LiteUac2StatusPort).status();
+      final LiteUac2Status refreshed = await (uac2 as LiteUac2StatusPort)
+          .status();
       if (_disposed) return;
       _uac2Status = refreshed;
       notifyListeners();
@@ -593,9 +595,7 @@ class LiteAudioLink extends ChangeNotifier {
   Future<void> _drainDspApplies() async {
     while (_dspApplyRequested && !_disposed) {
       _dspApplyRequested = false;
-      final int? sessionId = _hasAudioSnapshot
-          ? _audioSessionIdSnapshot
-          : null;
+      final int? sessionId = _hasAudioSnapshot ? _audioSessionIdSnapshot : null;
       if (sessionId == null) {
         _lastAppliedSessionId = null;
         _dspStatus = const LiteDspStatus(message: '等待音频会话');
@@ -661,6 +661,12 @@ class LiteAudioLink extends ChangeNotifier {
     }
     _sessionProbeInFlight = true;
     unawaited(_applyForCurrentSession());
+  }
+
+  void _audioDspStatusChanged(LiteDspStatus status) {
+    if (_disposed) return;
+    _dspStatus = status;
+    notifyListeners();
   }
 
   Future<void> _applyForCurrentSession() async {
@@ -777,6 +783,10 @@ class LiteAudioLink extends ChangeNotifier {
     if (_audioListenerAttached) {
       audio.removeListener(_audioStateChanged);
       _audioListenerAttached = false;
+    }
+    if (_dspStatusListenerAttached && audio is LiteDspStatusPort) {
+      (audio as LiteDspStatusPort).setDspStatusListener(null);
+      _dspStatusListenerAttached = false;
     }
     if (_uac2HandlerAttached && uac2 is LiteUac2EventPort) {
       (uac2 as LiteUac2EventPort).setDeviceChangeHandler(null);

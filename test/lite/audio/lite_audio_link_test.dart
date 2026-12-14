@@ -8,17 +8,23 @@ import 'package:rhine_music_database/lite/audio/lite_audio_link.dart';
 import 'package:rhine_music_database/lite/audio/lite_audio_models.dart';
 import 'package:rhine_music_database/lite/audio/lite_audio_ports.dart';
 
-class _Audio implements BasicAudioPort, BasicAudioVolumePort {
+class _Audio
+    implements BasicAudioPort, BasicAudioVolumePort, LiteDspStatusPort {
   BasicAudioState _state = const BasicAudioState(playing: true, generation: 1);
   final List<String> calls = <String>[];
   final List<void Function(BasicAudioState)> _listeners =
       <void Function(BasicAudioState)>[];
+  void Function(LiteDspStatus)? dspStatusListener;
 
   void emit(BasicAudioState state) {
     _state = state;
     for (final void Function(BasicAudioState) listener in _listeners) {
       listener(state);
     }
+  }
+
+  void emitDspStatus(LiteDspStatus status) {
+    dspStatusListener?.call(status);
   }
 
   @override
@@ -31,6 +37,11 @@ class _Audio implements BasicAudioPort, BasicAudioVolumePort {
   @override
   void removeListener(void Function(BasicAudioState) listener) =>
       _listeners.remove(listener);
+
+  @override
+  void setDspStatusListener(void Function(LiteDspStatus)? listener) {
+    dspStatusListener = listener;
+  }
 
   @override
   Future<void> prepare(String url, {required int generation}) async {
@@ -506,10 +517,7 @@ void main() {
 
     expect(link.loaded, isTrue);
     expect(link.config.toJson(), const LiteAudioConfig().toJson());
-    expect(
-      storage.values['lite-audio-config'],
-      contains('"schemaVersion":4'),
-    );
+    expect(storage.values['lite-audio-config'], contains('"schemaVersion":4'));
   });
 
   test('recovers from structurally invalid persisted fields', () async {
@@ -532,10 +540,7 @@ void main() {
 
     expect(link.loaded, isTrue);
     expect(link.config.graphicEq, List<double>.filled(10, 0));
-    expect(
-      storage.values['lite-audio-config'],
-      contains('"schemaVersion":4'),
-    );
+    expect(storage.values['lite-audio-config'], contains('"schemaVersion":4'));
   });
 
   test('continuous slider updates coalesce into one final commit', () async {
@@ -705,6 +710,26 @@ void main() {
     expect(audio.calls, isEmpty);
   });
 
+  test('playback-engine DSP status reaches the link', () async {
+    final _Audio audio = _Audio();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: audio,
+      storage: MemoryBasicSettingsPort(),
+      dsp: _Dsp(),
+      uac2: _Uac2(),
+      streamInfoPollingEnabled: false,
+    );
+    await link.load();
+
+    audio.emitDspStatus(
+      const LiteDspStatus(sessionId: 7, applied: <String>['卷积脉冲响应']),
+    );
+
+    expect(link.dspStatus.applied, contains('卷积脉冲响应'));
+    link.dispose();
+    expect(audio.dspStatusListener, isNull);
+  });
+
   test('a newly created audio session triggers a fresh DSP apply', () async {
     final _Audio audio = _Audio();
     final _Dsp dsp = _Dsp();
@@ -727,70 +752,84 @@ void main() {
     expect(dsp.payload?.audioSessionId, 9);
   });
 
-  test('session changes during an active apply drain to the latest session', () async {
-    final _Audio audio = _Audio();
-    final _Dsp dsp = _Dsp();
-    final LiteAudioLink link = LiteAudioLink(
-      audio: audio,
-      storage: MemoryBasicSettingsPort(),
-      dsp: dsp,
-      uac2: _Uac2(),
-      storageKey: 'lite-audio-config',
-    );
-    addTearDown(link.dispose);
-    await link.load();
+  test(
+    'session changes during an active apply drain to the latest session',
+    () async {
+      final _Audio audio = _Audio();
+      final _Dsp dsp = _Dsp();
+      final LiteAudioLink link = LiteAudioLink(
+        audio: audio,
+        storage: MemoryBasicSettingsPort(),
+        dsp: dsp,
+        uac2: _Uac2(),
+        storageKey: 'lite-audio-config',
+      );
+      addTearDown(link.dispose);
+      await link.load();
 
-    final Completer<void> started = Completer<void>();
-    final Completer<void> gate = Completer<void>();
-    dsp
-      ..applyStarted = started
-      ..applyGate = gate;
-    audio.emit(
-      const BasicAudioState(buffering: true, generation: 2, audioSessionId: 8),
-    );
-    await started.future;
-    audio.emit(
-      const BasicAudioState(buffering: true, generation: 3, audioSessionId: 9),
-    );
-    gate.complete();
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+      final Completer<void> started = Completer<void>();
+      final Completer<void> gate = Completer<void>();
+      dsp
+        ..applyStarted = started
+        ..applyGate = gate;
+      audio.emit(
+        const BasicAudioState(
+          buffering: true,
+          generation: 2,
+          audioSessionId: 8,
+        ),
+      );
+      await started.future;
+      audio.emit(
+        const BasicAudioState(
+          buffering: true,
+          generation: 3,
+          audioSessionId: 9,
+        ),
+      );
+      gate.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
 
-    expect(dsp.payload?.audioSessionId, 9);
-    expect(dsp.payloads.last.audioSessionId, 9);
-  });
+      expect(dsp.payload?.audioSessionId, 9);
+      expect(dsp.payloads.last.audioSessionId, 9);
+    },
+  );
 
-  test('overlapping DSP requests apply the latest configuration last', () async {
-    final _Dsp dsp = _Dsp();
-    final LiteAudioLink link = LiteAudioLink(
-      audio: _Audio(),
-      storage: MemoryBasicSettingsPort(),
-      dsp: dsp,
-      uac2: _Uac2(),
-      storageKey: 'lite-audio-config',
-    );
-    addTearDown(link.dispose);
-    await link.load();
+  test(
+    'overlapping DSP requests apply the latest configuration last',
+    () async {
+      final _Dsp dsp = _Dsp();
+      final LiteAudioLink link = LiteAudioLink(
+        audio: _Audio(),
+        storage: MemoryBasicSettingsPort(),
+        dsp: dsp,
+        uac2: _Uac2(),
+        storageKey: 'lite-audio-config',
+      );
+      addTearDown(link.dispose);
+      await link.load();
 
-    final Completer<void> started = Completer<void>();
-    final Completer<void> gate = Completer<void>();
-    dsp
-      ..applyStarted = started
-      ..applyGate = gate;
-    final Future<void> first = link.applyDsp();
-    await started.future;
+      final Completer<void> started = Completer<void>();
+      final Completer<void> gate = Completer<void>();
+      dsp
+        ..applyStarted = started
+        ..applyGate = gate;
+      final Future<void> first = link.applyDsp();
+      await started.future;
 
-    final Future<bool> update = link.update(
-      link.config.copyWith(extendedVolume: 1.5),
-    );
-    final Future<void> latest = link.applyDsp();
-    gate.complete();
+      final Future<bool> update = link.update(
+        link.config.copyWith(extendedVolume: 1.5),
+      );
+      final Future<void> latest = link.applyDsp();
+      gate.complete();
 
-    await first;
-    await latest;
-    expect(await update, isTrue);
-    expect(dsp.payload?.extendedVolumeMb, volumeBoostMb(1.5));
-    expect(dsp.payloads.last.extendedVolumeMb, volumeBoostMb(1.5));
-  });
+      await first;
+      await latest;
+      expect(await update, isTrue);
+      expect(dsp.payload?.extendedVolumeMb, volumeBoostMb(1.5));
+      expect(dsp.payloads.last.extendedVolumeMb, volumeBoostMb(1.5));
+    },
+  );
 
   test('uac2 route auto-selects USB engine and persists it', () async {
     final MemoryBasicSettingsPort storage = MemoryBasicSettingsPort();
@@ -832,9 +871,7 @@ void main() {
 
     expect(
       await link.update(
-        link.config.copyWith(
-          uac2: link.config.uac2.copyWith(bitPerfect: true),
-        ),
+        link.config.copyWith(uac2: link.config.uac2.copyWith(bitPerfect: true)),
       ),
       isFalse,
     );
@@ -883,10 +920,7 @@ void main() {
     await link.routeUac2('dac');
     expect(link.uac2Status.active, isTrue);
 
-    expect(
-      await link.selectEngine(LiteAudioEngine.lowLatency),
-      isTrue,
-    );
+    expect(await link.selectEngine(LiteAudioEngine.lowLatency), isTrue);
 
     expect(link.uac2Status.active, isFalse);
     expect(link.config.engine, LiteAudioEngine.lowLatency);

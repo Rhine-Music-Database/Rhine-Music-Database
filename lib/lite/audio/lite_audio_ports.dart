@@ -51,6 +51,13 @@ abstract interface class LiteStreamInfoPort {
   int? engineBitrate();
 }
 
+/// Receives DSP status produced while the transport is starting or rebuilding
+/// its native engine. The audio link uses this to avoid publishing a healthy
+/// playback state after a post-start DSP application failed.
+abstract interface class LiteDspStatusPort {
+  void setDspStatusListener(void Function(LiteDspStatus)? listener);
+}
+
 class MethodChannelLiteAudio implements LiteAudioPort {
   MethodChannelLiteAudio({MethodChannel? channel})
     : _channel = channel ?? const MethodChannel(liteAudioChannelName);
@@ -79,10 +86,7 @@ class MethodChannelLiteAudio implements LiteAudioPort {
     try {
       final Object? value = await _channel.invokeMethod<Object?>(
         'configureEngine',
-        <String, Object?>{
-          'engine': engine.name,
-          'deviceId': deviceId,
-        },
+        <String, Object?>{'engine': engine.name, 'deviceId': deviceId},
       );
       return LiteEngineStatus.fromMap(value);
     } on MissingPluginException {
@@ -125,7 +129,9 @@ class MethodChannelLiteAudio implements LiteAudioPort {
     try {
       final Object? value = await _channel.invokeMethod<Object?>('pickIrFile');
       if (value is! Map) return null;
-      final String path = value['path'] is String ? value['path']! as String : '';
+      final String path = value['path'] is String
+          ? value['path']! as String
+          : '';
       if (path.isEmpty) return null;
       return LiteIrFileSelection(
         path: path,
@@ -277,9 +283,7 @@ class MethodChannelLiteUac2
   }
 
   @override
-  void setDeviceChangeHandler(
-    void Function(List<LiteUac2Device>)? handler,
-  ) {
+  void setDeviceChangeHandler(void Function(List<LiteUac2Device>)? handler) {
     _deviceChangeHandler = handler;
   }
 

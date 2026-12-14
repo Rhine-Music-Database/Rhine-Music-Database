@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rhine_music_database/lite/audio/flick/lite_flick_audio_backend.dart';
 import 'package:rhine_music_database/lite/audio/flick/lite_flick_audio_port.dart';
+import 'package:rhine_music_database/lite/audio/lite_audio_models.dart';
 import 'package:rhine_music_database/lite/flick_bridge/api/audio_api.dart'
     as rust_audio;
 import 'package:rhine_music_database/lite/flick_bridge/audio/source.dart'
@@ -16,8 +17,14 @@ void main() {
     final LiteFlickAudioPort port = LiteFlickAudioPort(
       backend: backend,
       pollInterval: const Duration(milliseconds: 10),
-      beforePlay: () async => beforePlayCalls += 1,
-      afterPlay: () async => afterPlayCalls += 1,
+      beforePlay: () async {
+        beforePlayCalls += 1;
+        return null;
+      },
+      afterPlay: () async {
+        afterPlayCalls += 1;
+        return null;
+      },
     );
 
     await port.prepare('https://example.test/song.flac', generation: 7);
@@ -73,29 +80,29 @@ void main() {
     expect(backend.shutdownCalls, 1);
   });
 
-  test('Flick audio port rejects stale generations and missing sources', () async {
-    final _FakeBackend backend = _FakeBackend();
-    final LiteFlickAudioPort port = LiteFlickAudioPort(backend: backend);
+  test(
+    'Flick audio port rejects stale generations and missing sources',
+    () async {
+      final _FakeBackend backend = _FakeBackend();
+      final LiteFlickAudioPort port = LiteFlickAudioPort(backend: backend);
 
-    await port.prepare('', generation: 2);
-    expect(port.state.error, '音频地址不可用');
-    expect(backend.playCalls, 0);
+      await port.prepare('', generation: 2);
+      expect(port.state.error, '音频地址不可用');
+      expect(backend.playCalls, 0);
 
-    await port.prepare('/tmp/song.flac', generation: 4);
-    await port.play(generation: 3);
-    expect(backend.playCalls, 0);
+      await port.prepare('/tmp/song.flac', generation: 4);
+      await port.play(generation: 3);
+      expect(backend.playCalls, 0);
 
-    await port.play(generation: 4);
-    expect(backend.playCalls, 1);
-    expect(backend.playedSource?.path, '/tmp/song.flac');
-    await port.dispose();
-  });
+      await port.play(generation: 4);
+      expect(backend.playCalls, 1);
+      expect(backend.playedSource?.path, '/tmp/song.flac');
+      await port.dispose();
+    },
+  );
 
   test('source kinds keep local paths and reject file URI decoding gaps', () {
-    expect(
-      LiteFlickSource.fromUrl('/music/a.flac').path,
-      '/music/a.flac',
-    );
+    expect(LiteFlickSource.fromUrl('/music/a.flac').path, '/music/a.flac');
     expect(
       LiteFlickSource.fromUrl('file:///music/a%20b.flac').path,
       '/music/a b.flac',
@@ -105,13 +112,35 @@ void main() {
       'https://example.test/a.flac',
     );
   });
+
+  test(
+    'post-start DSP failure stops the transport and reaches the link',
+    () async {
+      final _FakeBackend backend = _FakeBackend();
+      LiteDspStatus? published;
+      final LiteFlickAudioPort port = LiteFlickAudioPort(
+        backend: backend,
+        afterPlay: () async =>
+            const LiteDspStatus(sessionId: 1, message: 'Flick DSP 应用失败'),
+      )..setDspStatusListener((LiteDspStatus status) => published = status);
+
+      await port.prepare('/tmp/song.flac', generation: 9);
+      await port.play(generation: 9);
+
+      expect(backend.playCalls, 1);
+      expect(backend.stopCalls, 1);
+      expect(port.state.playing, isFalse);
+      expect(port.state.error, contains('Flick DSP 应用失败'));
+      expect(published?.message, 'Flick DSP 应用失败');
+      await port.dispose();
+    },
+  );
 }
 
 class _FakeBackend implements LiteFlickAudioBackend {
   String state = 'idle';
   rust_audio.AudioProgress? progress;
-  final List<rust_audio.AudioEventType> events =
-      <rust_audio.AudioEventType>[];
+  final List<rust_audio.AudioEventType> events = <rust_audio.AudioEventType>[];
 
   bool preparedEngine = false;
   int playCalls = 0;
