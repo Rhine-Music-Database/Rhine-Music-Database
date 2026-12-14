@@ -14,6 +14,12 @@ import 'lite_audio_fade.dart';
 import 'lite_audio_models.dart';
 import 'lite_audio_ports.dart';
 
+typedef _CommitOutcome = ({
+  bool success,
+  LiteAudioConfig? applied,
+  String error,
+});
+
 // [lite-audio-link] LiteAudioLink
 class LiteAudioLink extends ChangeNotifier {
   LiteAudioLink({
@@ -35,6 +41,8 @@ class LiteAudioLink extends ChangeNotifier {
   final bool streamInfoPollingEnabled;
 
   LiteAudioConfig _config = const LiteAudioConfig();
+  LiteAudioConfig _lastStableConfig = const LiteAudioConfig();
+  String _configError = '';
   LiteEngineStatus _engineStatus = const LiteEngineStatus();
   LiteAudioEngine _lastConfiguredEngine = LiteAudioEngine.androidManaged;
   LiteDspStatus _dspStatus = const LiteDspStatus();
@@ -86,6 +94,7 @@ class LiteAudioLink extends ChangeNotifier {
   LiteUac2Status get uac2Status => _uac2Status;
   List<LiteUac2Device> get uac2Devices => _uac2Devices;
   bool get loaded => _loaded;
+  String get configError => _configError;
 
   Future<void> load() async {
     final Map<String, String> values = await storage.readAll();
@@ -108,6 +117,7 @@ class LiteAudioLink extends ChangeNotifier {
       _config = const LiteAudioConfig();
       repaired = true;
     }
+    _lastStableConfig = _config;
     if (raw != null && (repaired || version < LiteAudioConfig.schemaVersion)) {
       await storage.write(storageKey, jsonEncode(_config.toJson()));
     }
@@ -137,6 +147,8 @@ class LiteAudioLink extends ChangeNotifier {
     if (_disposed) return;
     await applyDsp();
     if (_disposed) return;
+    _lastStableConfig = _config;
+    _configError = '';
     if (streamInfoPollingEnabled) {
       // 链路流信息轮询：引擎初始化完成后才直读运行态，2s 一拍。
       _refreshStreamInfo();
@@ -206,15 +218,32 @@ class LiteAudioLink extends ChangeNotifier {
       final Completer<bool>? completer = _commitCompleter;
       _commitCompleter = null;
       bool committed = false;
+      _CommitOutcome? outcome;
+      String failure = '';
       try {
-        committed = await _commitNow();
+        outcome = await _commitNow();
+        committed = outcome.success;
       } on Object catch (error) {
+        failure = error.toString();
         if (kDebugMode) {
           LitePerfMonitor.event('audio_commit_error', <String, Object?>{
             'revision': targetRevision,
             'error': error.toString(),
           });
         }
+      }
+      final LiteAudioConfig? applied = outcome?.applied;
+      if (applied != null) _lastStableConfig = applied;
+      if (!committed && _configRevision == targetRevision) {
+        if (applied == null) _config = _lastStableConfig;
+        _configError = outcome?.error.isNotEmpty == true
+            ? outcome!.error
+            : failure.isNotEmpty
+            ? '音频设置未生效：$failure'
+            : '音频设置未生效';
+        if (!_disposed) notifyListeners();
+      } else if (committed) {
+        _configError = '';
       }
       _committedRevision = targetRevision;
       succeeded = succeeded && committed;
@@ -233,17 +262,25 @@ class LiteAudioLink extends ChangeNotifier {
     return succeeded;
   }
 
-  Future<bool> _commitNow() async {
-    if (_disposed) return false;
+  Future<_CommitOutcome> _commitNow() async {
+    if (_disposed) {
+      return (success: false, applied: null, error: '音频链路已释放');
+    }
     LiteAudioConfig snapshot = _config;
     if (snapshot.engine != LiteAudioEngine.usbDac && _uac2RouteHeld) {
       // 默认/低延迟是系统托管链路，不能与已经注册的 UAC2 直传同时存在。
-      if (!await _clearUac2ForManagedOutput()) return false;
-      if (_disposed) return false;
+      if (!await _clearUac2ForManagedOutput()) {
+        return (success: false, applied: null, error: 'UAC2 路由未能释放');
+      }
+      if (_disposed) {
+        return (success: false, applied: null, error: '音频链路已释放');
+      }
     }
     if (snapshot.engine != _lastConfiguredEngine) {
       await configureEngine();
-      if (_disposed) return false;
+      if (_disposed) {
+        return (success: false, applied: null, error: '音频链路已释放');
+      }
       if (!_engineStatus.active) {
         final LiteEngineStatus failed = _engineStatus;
         final String failure = failed.error;
@@ -264,17 +301,27 @@ class LiteAudioLink extends ChangeNotifier {
         );
         _audioSessionIdSnapshot = _engineStatus.sessionId;
         notifyListeners();
-        return false;
+        return (
+          success: false,
+          applied: _config,
+          error: failure.isNotEmpty ? failure : fallback.error,
+        );
       }
     }
-    if (!await uac2.updateSettings(snapshot.uac2)) return false;
-    if (_disposed) return false;
+    if (!await uac2.updateSettings(snapshot.uac2)) {
+      return (success: false, applied: null, error: 'UAC2 设置未生效');
+    }
+    if (_disposed) {
+      return (success: false, applied: null, error: '音频链路已释放');
+    }
     bool exclusiveApplied = true;
     if (_uac2Status.active && uac2 is LiteUac2ControlPort) {
       exclusiveApplied = await (uac2 as LiteUac2ControlPort).setExclusiveMode(
         snapshot.uac2.bitPerfect,
       );
-      if (_disposed) return false;
+      if (_disposed) {
+        return (success: false, applied: null, error: '音频链路已释放');
+      }
     }
     if (snapshot.uac2.bitPerfect && !exclusiveApplied) {
       snapshot = snapshot.copyWith(
@@ -290,11 +337,19 @@ class LiteAudioLink extends ChangeNotifier {
       storageKey,
       jsonEncode(snapshot.toJson()),
     );
-    if (!written) return false;
-    if (_disposed) return false;
+    if (!written) {
+      return (success: false, applied: null, error: '音频设置保存失败');
+    }
+    if (_disposed) {
+      return (success: false, applied: null, error: '音频链路已释放');
+    }
     await _applyDspOptions(snapshot.uac2);
     await applyDsp();
-    return exclusiveApplied;
+    return (
+      success: exclusiveApplied,
+      applied: snapshot,
+      error: exclusiveApplied ? '' : '独占模式未生效，已回退到软件 DSP 路径',
+    );
   }
 
   Future<void> configureEngine({bool fallbackOnFailure = false}) async {
@@ -319,6 +374,7 @@ class LiteAudioLink extends ChangeNotifier {
       status = await dsp.configureEngine(LiteAudioEngine.androidManaged);
       if (_disposed) return;
       await storage.write(storageKey, jsonEncode(_config.toJson()));
+      _lastStableConfig = _config;
     }
     _engineStatus = status;
     if (status.active) _lastConfiguredEngine = _config.engine;
@@ -423,6 +479,7 @@ class LiteAudioLink extends ChangeNotifier {
       await _fallbackFailedUsbRoute();
       return;
     }
+    _lastStableConfig = _config;
     if (!_disposed) notifyListeners();
   }
 
@@ -545,6 +602,7 @@ class LiteAudioLink extends ChangeNotifier {
       await configureEngine();
       await _applyDspOptions(_config.uac2);
       await applyDsp();
+      _lastStableConfig = _config;
       result = !_uac2RouteHeld && _uac2Status.error.isEmpty;
     } else {
       final bool allowed = await uac2.requestPermission(deviceId);
@@ -578,13 +636,16 @@ class LiteAudioLink extends ChangeNotifier {
         await storage.write(storageKey, jsonEncode(_config.toJson()));
         await _applyDspOptions(_config.uac2);
         await applyDsp();
+        _lastStableConfig = _config;
         if (uac2 is LiteUac2ControlPort) {
           await (uac2 as LiteUac2ControlPort).setPlaybackActive(true);
           await (uac2 as LiteUac2ControlPort).setExclusiveMode(
             _config.uac2.bitPerfect,
           );
         }
-      } else if (hadHeldRoute || _config.engine == LiteAudioEngine.usbDac) {
+      } else if (hadHeldRoute ||
+          _uac2RouteHeld ||
+          _config.engine == LiteAudioEngine.usbDac) {
         final String failure = targetStatus.error.isNotEmpty
             ? '切换到 USB DAC $deviceId 失败：${targetStatus.error}'
             : '切换到 USB DAC $deviceId 未生效';
@@ -629,6 +690,7 @@ class LiteAudioLink extends ChangeNotifier {
     await storage.write(storageKey, jsonEncode(_config.toJson()));
     await configureEngine();
     await _applyDspOptionsAndPayload();
+    _lastStableConfig = _config;
   }
 
   Future<bool> _fallbackFailedUsbRoute({String error = ''}) async {
@@ -645,6 +707,7 @@ class LiteAudioLink extends ChangeNotifier {
     if (_disposed) return false;
     await configureEngine();
     await _applyDspOptionsAndPayload();
+    _lastStableConfig = _config;
     if (error.isNotEmpty && !_disposed) {
       _uac2Status = _uac2Status.copyWith(
         state: LiteUac2State.error,

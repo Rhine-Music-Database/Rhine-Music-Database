@@ -177,6 +177,7 @@ class _Uac2 implements LiteUac2Port {
   LiteUac2Settings? settings;
   int routeCalls = 0;
   int clearCalls = 0;
+  bool rejectSettings = false;
   LiteUac2Status routeStatus = const LiteUac2Status(
     deviceId: 'dac',
     connected: true,
@@ -212,7 +213,7 @@ class _Uac2 implements LiteUac2Port {
   @override
   Future<bool> updateSettings(LiteUac2Settings settings) async {
     this.settings = settings;
-    return true;
+    return !rejectSettings;
   }
 }
 
@@ -1153,6 +1154,44 @@ void main() {
       storage.values['lite-audio-config'] ?? '',
       isNot(contains('"bitPerfect":true')),
     );
+  });
+
+  test('rejected UAC2 settings roll back and expose an error', () async {
+    final _RichUac2 uac2 = _RichUac2();
+    uac2.routeStatus = const LiteUac2Status(
+      deviceId: 'dac-a',
+      connected: true,
+      active: true,
+      state: LiteUac2State.streaming,
+    );
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: MemoryBasicSettingsPort(),
+      dsp: _Dsp(),
+      uac2: uac2,
+      storageKey: 'lite-audio-config',
+      streamInfoPollingEnabled: false,
+    );
+    addTearDown(link.dispose);
+    await link.load();
+    expect(await link.routeUac2('dac-a'), isTrue);
+    final LiteUac2Settings stable = link.config.uac2;
+
+    uac2.rejectSettings = true;
+    final bool committed = await link.update(
+      link.config.copyWith(
+        uac2: stable.copyWith(
+          formatPreference: LiteUac2FormatPreference.custom,
+          customSampleRate: 384000,
+          customBitDepth: 32,
+          customChannels: 8,
+        ),
+      ),
+    );
+
+    expect(committed, isFalse);
+    expect(link.config.uac2, stable);
+    expect(link.configError, contains('UAC2'));
   });
 
   test('denied DAC switch preserves the existing direct route', () async {

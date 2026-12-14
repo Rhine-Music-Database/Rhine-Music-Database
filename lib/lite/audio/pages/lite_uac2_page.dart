@@ -96,6 +96,11 @@ class _LiteUac2PageState extends State<LiteUac2Page> {
                 //   ),
                 // ),
                 const SizedBox(height: 12),
+                if (widget.link.configError.isNotEmpty)
+                  LiteAudioStatusLine(
+                    text: widget.link.configError,
+                    warning: true,
+                  ),
                 // LiteAudioGuide(
                 //   title: 'Flick UAC2 直接接管 USB 音频接口',
                 //   body:

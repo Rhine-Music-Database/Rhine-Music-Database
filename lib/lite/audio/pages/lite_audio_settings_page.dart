@@ -86,6 +86,11 @@ class _LiteAudioSettingsPageState extends State<LiteAudioSettingsPage> {
                   status: widget.link.dspStatus.active ? '处理中' : '等待',
                   accent: widget.link.dspStatus.skipped.isEmpty,
                 ),
+                if (widget.link.configError.isNotEmpty)
+                  LiteAudioStatusLine(
+                    text: widget.link.configError,
+                    warning: true,
+                  ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
                   child: LiteSegmentedTabs(
