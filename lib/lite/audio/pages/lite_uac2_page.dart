@@ -757,6 +757,7 @@ class _ExperimentalTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool master = settings.experimental;
+    final LiteUac2Settings effective = settings.effectiveDspSettings;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -792,13 +793,13 @@ class _ExperimentalTab extends StatelessWidget {
                 _NavigationRow(
                   key: const ValueKey<String>('lite-uac2-dsd-mode'),
                   title: 'DSD 输出模式',
-                  value: switch (settings.dsdOutputMode) {
+                  value: switch (effective.dsdOutputMode) {
                     LiteDsdOutputMode.auto => '自动',
                     LiteDsdOutputMode.forcePcm => '强制 PCM',
                     LiteDsdOutputMode.forceDop => '强制 DoP',
                     LiteDsdOutputMode.native => '原生 DSD',
                   },
-                  enabled: master,
+                  enabled: master && !settings.tuning432Hz,
                   onTap: () =>
                       unawaited(_chooseDsd(context, settings.dsdOutputMode)),
                 ),
@@ -833,7 +834,7 @@ class _ExperimentalTab extends StatelessWidget {
           text:
               '直通注册：${link.uac2Status.directUsbRegistered ? '已注册' : '未注册'} · '
               '独占接口：${link.uac2Status.usbInterfaceClaimed ? '已申请' : '无'} · '
-              'DSD：${_dsdLabel(settings.dsdOutputMode)}',
+              'DSD：${_dsdLabel(effective.dsdOutputMode)}',
           warning: settings.tuning432Hz && settings.bitPerfect,
         ),
       ],
