@@ -1,0 +1,110 @@
+diff --git a/rust/src/api/audio_api.rs b/rust/src/api/audio_api.rs
+index a0529d4..17634fb 100644
+--- a/rust/src/api/audio_api.rs
++++ b/rust/src/api/audio_api.rs
+@@ -311,17 +311,26 @@ fn explicit_native_dsd_error(
+ 
+ struct DsdContextRollback {
+     generation: u32,
++    track_rate: u32,
++    source_channels: u32,
+     armed: bool,
+ }
+ 
+ impl DsdContextRollback {
+     fn new() -> Self {
++        let _guard = lock_dsd_context();
+         Self {
+-            generation: DSD_CONTEXT_GENERATION.load(Ordering::Acquire),
++            generation: 0,
++            track_rate: CURRENT_DSD_TRACK_RATE.load(Ordering::Relaxed),
++            source_channels: CURRENT_DSD_SOURCE_CHANNELS.load(Ordering::Relaxed),
+             armed: true,
+         }
+     }
+ 
++    fn arm_current(&mut self) {
++        self.generation = DSD_CONTEXT_GENERATION.load(Ordering::Acquire);
++    }
++
+     fn disarm(mut self) {
+         self.armed = false;
+     }
+@@ -330,7 +339,12 @@ impl DsdContextRollback {
+ impl Drop for DsdContextRollback {
+     fn drop(&mut self) {
+         if self.armed {
+-            clear_dsd_context_if_generation(self.generation);
++            let _guard = lock_dsd_context();
++            if DSD_CONTEXT_GENERATION.load(Ordering::Acquire) == self.generation {
++                CURRENT_DSD_TRACK_RATE.store(self.track_rate, Ordering::Relaxed);
++                CURRENT_DSD_SOURCE_CHANNELS.store(self.source_channels, Ordering::Relaxed);
++                DSD_CONTEXT_GENERATION.fetch_add(1, Ordering::AcqRel);
++            }
+         }
+     }
+ }
+@@ -1606,9 +1620,10 @@ pub fn audio_play(
+                 (decoder.sample_rate(), decoder.channels())
+             };
+             let dsd_rate_enum = DsdRate::from_sample_rate(dsd_sample_rate);
++            let mut context_rollback = DsdContextRollback::new();
+             set_dsd_track_rate(dsd_sample_rate);
+             set_dsd_source_channels(dsd_source_channels);
+-            let context_rollback = DsdContextRollback::new();
++            context_rollback.arm_current();
+             clear_dsd_native_failure();
+             let mut effective_mode = effective_dsd_output_mode_for_rate_and_channels(
+                 requested_mode,
+@@ -1787,9 +1802,10 @@ pub fn audio_queue_next(
+                     (decoder.sample_rate(), decoder.channels())
+                 };
+                 let dsd_rate_enum = DsdRate::from_sample_rate(dsd_sample_rate);
++                let mut context_rollback = DsdContextRollback::new();
+                 set_dsd_track_rate(dsd_sample_rate);
+                 set_dsd_source_channels(dsd_source_channels);
+-                let context_rollback = DsdContextRollback::new();
++                context_rollback.arm_current();
+                 clear_dsd_native_failure();
+                 let mut effective_mode = effective_dsd_output_mode_for_rate_and_channels(
+                     requested_mode,
+@@ -2490,22 +2506,34 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn dsd_context_rollback_only_clears_the_observed_generation() {
++    fn dsd_context_rollback_restores_the_previous_track() {
+         let _guard = DSD_CONTEXT_TEST_LOCK.lock().unwrap();
+         clear_dsd_track_rate();
+         set_dsd_track_rate(176_400);
+         set_dsd_source_channels(2);
+-        let rollback = DsdContextRollback::new();
++        let mut rollback = DsdContextRollback::new();
+         set_dsd_track_rate(352_800);
++        rollback.arm_current();
+         drop(rollback);
+-        assert_eq!(current_dsd_track_rate(), Some(352_800));
++        assert_eq!(current_dsd_track_rate(), Some(176_400));
++        assert_eq!(current_dsd_source_channels(), Some(2));
++    }
+ 
++    #[test]
++    fn dsd_context_rollback_keeps_a_newer_concurrent_track() {
++        let _guard = DSD_CONTEXT_TEST_LOCK.lock().unwrap();
+         clear_dsd_track_rate();
+         set_dsd_track_rate(176_400);
+         set_dsd_source_channels(2);
+-        let rollback = DsdContextRollback::new();
++        let mut rollback = DsdContextRollback::new();
++        set_dsd_track_rate(5_644_800);
++        set_dsd_source_channels(6);
++        rollback.arm_current();
++        set_dsd_track_rate(11_289_600);
++        set_dsd_source_channels(8);
+         drop(rollback);
+-        assert_eq!(current_dsd_track_rate(), None);
++        assert_eq!(current_dsd_track_rate(), Some(11_289_600));
++        assert_eq!(current_dsd_source_channels(), Some(8));
+         clear_dsd_track_rate();
+     }
+ 
