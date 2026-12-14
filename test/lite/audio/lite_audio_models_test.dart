@@ -257,7 +257,8 @@ void main() {
       expect(
         diagnosticsOnly.dsdOutputMode,
         LiteDsdOutputMode.auto,
-        reason: 'developer diagnostics is not the experimental output-mode gate',
+        reason:
+            'developer diagnostics is not the experimental output-mode gate',
       );
     });
 
@@ -428,6 +429,38 @@ void main() {
       expect(legacy.customFormat.isNativeDsd, isFalse);
       expect(legacy.customFormat.sampleRate, 96000);
       expect(legacy.customFormat.bitDepth, 24);
+    });
+
+    test('DSD carrier rates are not clamped to the PCM ceiling', () {
+      final LiteUac2AudioFormat nativeDsd = LiteUac2AudioFormat.fromMap(
+        const <String, Object?>{
+          'sampleRate': 1411200,
+          'bitDepth': 1,
+          'channels': 2,
+          'isNativeDsd': true,
+        },
+      );
+      final LiteUac2AudioFormat dopDsd = LiteUac2AudioFormat.fromMap(
+        const <String, Object?>{
+          'sampleRate': 5644800,
+          'bitDepth': 24,
+          'channels': 2,
+          'isDop': true,
+        },
+      );
+      final LiteUac2AudioFormat pcm = LiteUac2AudioFormat.fromMap(
+        const <String, Object?>{
+          'sampleRate': 1536000,
+          'bitDepth': 24,
+          'channels': 2,
+        },
+      );
+
+      expect(nativeDsd.sampleRate, 1411200);
+      expect(nativeDsd.dsdRateLabel, 'DSD256');
+      expect(dopDsd.sampleRate, 5644800);
+      expect(dopDsd.dsdRateLabel, 'DSD2048');
+      expect(pcm.sampleRate, 768000);
     });
 
     test('status keeps route, volume and direct-pass state', () {

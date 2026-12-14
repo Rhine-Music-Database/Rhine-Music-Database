@@ -689,6 +689,8 @@ class LiteUac2AudioFormat {
 
   String get dsdRateLabel {
     final int rate = dsdBitRateHz;
+    if (rate >= 90316800) return 'DSD2048';
+    if (rate >= 45158400) return 'DSD1024';
     if (rate >= 22579200) return 'DSD512';
     if (rate >= 11289600) return 'DSD256';
     if (rate >= 5644800) return 'DSD128';
@@ -708,12 +710,19 @@ class LiteUac2AudioFormat {
 
   factory LiteUac2AudioFormat.fromMap(Object? value) {
     final Map<String, Object?> map = _map(value);
+    final bool isDop = map['isDop'] == true;
+    final bool isNativeDsd = map['isNativeDsd'] == true;
+    final int sampleRate = _int(map['sampleRate'], 48000);
     return LiteUac2AudioFormat(
-      sampleRate: _int(map['sampleRate'], 48000).clamp(8000, 768000),
+      // DSD transports use their carrier/byte rate, which exceeds the PCM
+      // 768 kHz ceiling (DoP DSD2048 = 5.6448 MHz, native = 11.2896 MHz).
+      sampleRate: isDop || isNativeDsd
+          ? sampleRate.clamp(8000, 11289600)
+          : sampleRate.clamp(8000, 768000),
       bitDepth: _int(map['bitDepth'], 24).clamp(1, 64),
       channels: _int(map['channels'], 2).clamp(1, 32),
-      isDop: map['isDop'] == true,
-      isNativeDsd: map['isNativeDsd'] == true,
+      isDop: isDop,
+      isNativeDsd: isNativeDsd,
     );
   }
 
