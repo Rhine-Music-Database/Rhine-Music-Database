@@ -8,9 +8,10 @@
 // 保持 dirty，dirty 的 submodule = bug（与 scripts/qt-android-patches.cjs 同一铁律）。
 //
 // 应用幂等语义：
-//   * 补丁可干净应用          → 应用；
-//   * 已经应用过（反向可应用）→ 跳过；
-//   * 都不行                  → 报错退出，绝不半套应用或静默跳过。
+//   * 先把补丁触及文件恢复到底层 gitlink 基线，再顺序应用整套栈；
+//   * 不逐补丁猜测“已应用/未应用”，因此中断留下的前缀栈、完整栈或空栈
+//     都会收敛到同一个基线；
+//   * 任一补丁失败直接报错，构建入口的 finally 会把子模块恢复干净。
 //   * 子模块未初始化          → 跳过（初始化由文档/CI 的 submodule update 负责，
 //     后续 Flutter 构建会因缺 rust_builder 自行失败并给出明确原因）。
 //
@@ -76,29 +77,10 @@ function applyFlickPatches(root = path.resolve(__dirname, '..')) {
         return [];
     }
 
-    const patchFiles = patches.map((patch) => path.join(patchDir(root), patch));
-    // Individual reverse checks stop being reliable once later patches overlap
-    // earlier hunks. A crashed build may therefore leave the full stack applied
-    // and make the next run fail on patch 0002. Reverse the whole stack first;
-    // --check is transactional, so a partial stack is left untouched.
-    const reversed = [];
-    for (const file of patchFiles.slice().reverse()) {
-        const result = git(submodule, ['apply', '--reverse', file]);
-        if (result.status !== 0) {
-            for (const restore of reversed.slice().reverse()) {
-                const restored = git(submodule, ['apply', restore]);
-                if (restored.status !== 0) {
-                    throw new Error(`恢复部分反转的 Flick 补丁失败：\n${restored.stderr}`);
-                }
-            }
-            reversed.length = 0;
-            break;
-        }
-        reversed.push(file);
-    }
-    if (reversed.length === patchFiles.length) {
-        console.log('检测到完整的 Flick 补丁栈，已先整体还原。');
-    }
+    // Later patches overlap earlier hunks, so independent reverse checks cannot
+    // diagnose every interrupted prefix stack. Always restore to the pinned
+    // gitlink baseline before applying the sorted stack from the beginning.
+    restoreFlickPatches(root);
 
     const applied = [];
     for (const patch of patches) {
@@ -113,20 +95,14 @@ function applyFlickPatches(root = path.resolve(__dirname, '..')) {
             applied.push(patch);
             continue;
         }
-        const reverseCheck = git(submodule, ['apply', '--reverse', '--check', file]);
-        if (reverseCheck.status === 0) {
-            console.log(`Flick 补丁已生效，跳过：${patch}`);
-            continue;
-        }
         const head = git(submodule, ['rev-parse', '--short', 'HEAD']).stdout?.trim() || '(未知)';
         throw new Error(
-            `补丁 ${patch} 既不能应用也不能反向应用——third_party/Flick 工作树状态` +
+            `补丁 ${patch} 无法从 Flick 基线应用——third_party/Flick 工作树状态` +
                 `（HEAD ${head}）与补丁基线不符。\n` +
-                '  * 若子模块被手动改过：先还原（git -C third_party/Flick checkout -- rust/src）；\n' +
                 '  * 若升级了 Flick：按脚本头注释重新固化补丁。',
         );
     }
-    console.log(`Flick 补丁处理完成：新应用 ${applied.length}，已生效 ${patches.length - applied.length}。`);
+    console.log(`Flick 补丁处理完成：基线恢复后应用 ${applied.length} 个。`);
     return applied;
 }
 

@@ -1,0 +1,69 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const test = require('node:test');
+
+const { applyFlickPatches, restoreFlickPatches } = require('./flick-patches.cjs');
+
+const sourceRoot = path.resolve(__dirname, '..');
+const sourceSubmodule = path.join(sourceRoot, 'third_party', 'Flick');
+
+function git(cwd, args) {
+    const result = spawnSync('git', ['-C', cwd, ...args], {
+        encoding: 'utf8',
+        maxBuffer: 8 << 20,
+    });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    return result.stdout.trim();
+}
+
+test('an interrupted patch prefix converges back to the complete stack', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rhine-flick-patches-'));
+    try {
+        const submodule = path.join(root, 'third_party', 'Flick');
+        fs.mkdirSync(submodule, { recursive: true });
+        fs.cpSync(
+            path.join(sourceSubmodule, 'rust', 'src'),
+            path.join(submodule, 'rust', 'src'),
+            { recursive: true },
+        );
+        fs.cpSync(
+            path.join(sourceRoot, 'patches', 'flick'),
+            path.join(root, 'patches', 'flick'),
+            { recursive: true },
+        );
+
+        git(submodule, ['init']);
+        git(submodule, ['config', 'user.name', 'Flick Patch Test']);
+        git(submodule, ['config', 'user.email', 'flick-patch-test@localhost']);
+        git(submodule, ['add', '.']);
+        git(submodule, ['commit', '-m', 'base']);
+
+        const patches = fs
+            .readdirSync(path.join(root, 'patches', 'flick'))
+            .filter((file) => file.endsWith('.patch'))
+            .sort();
+        const prefix = patches.slice(0, 4);
+        for (const patch of prefix) {
+            git(submodule, [
+                'apply',
+                path.join(root, 'patches', 'flick', patch),
+            ]);
+        }
+        assert.notEqual(
+            git(submodule, ['status', '--porcelain']),
+            '',
+            'the fixture must start from an interrupted prefix stack',
+        );
+
+        const applied = applyFlickPatches(root);
+        assert.equal(applied.length, patches.length);
+
+        restoreFlickPatches(root);
+        assert.equal(git(submodule, ['status', '--porcelain']), '');
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+});
