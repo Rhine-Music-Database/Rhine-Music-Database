@@ -435,9 +435,7 @@ void main() {
     await port.applyOptions(const LiteUac2Settings(bitPerfect: true));
     await port.apply(
       buildLiteAudioPayload(
-        const LiteAudioConfig(
-          eq: LiteEqualizerConfig(enabled: true, preampDb: -3),
-        ),
+        const LiteAudioConfig(compressor: LiteCompressorConfig(enabled: true)),
         audioSessionId: 1,
       ),
     );
@@ -446,10 +444,10 @@ void main() {
 
     expect(status.retained, isFalse);
     expect(status.skipped, contains(contains('新引擎已回退到软件 DSP')));
-    expect(status.applied, contains('均衡器'));
-    expect(backend.eqEnabled, isTrue);
-    expect(backend.preampDb, -3);
-    expect(backend.eqCalls, 1);
+    expect(status.applied, contains('压缩器'));
+    expect(backend.compressorEnabled, isTrue);
+    expect(backend.appliedOptions.last.bitPerfect, isFalse);
+    expect(backend.appliedOptions.last.rawStream, isFalse);
   });
 
   test('AutoEQ parametric bands replace the manual curve exactly', () async {
@@ -547,6 +545,7 @@ class _FakeDspBackend implements LiteFlickDspBackend {
   bool? convolverEnabled;
   double? convolverMix;
   double? extendedGainDb;
+  final List<LiteUac2Settings> appliedOptions = <LiteUac2Settings>[];
   int resetCalls = 0;
   Completer<void>? ensureStarted;
   Completer<void>? ensureGate;
@@ -650,7 +649,9 @@ class _FakeDspBackend implements LiteFlickDspBackend {
   }
 
   @override
-  Future<void> applyOptions(LiteUac2Settings settings) async {}
+  Future<void> applyOptions(LiteUac2Settings settings) async {
+    appliedOptions.add(settings);
+  }
 
   @override
   Future<bool?> passthroughAllowed() async => passthroughAllowedValue;

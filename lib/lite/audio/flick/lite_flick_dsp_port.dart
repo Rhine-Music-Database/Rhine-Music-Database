@@ -440,7 +440,13 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
     }
     final LiteUac2Settings options = _options;
     return _runExclusive(() async {
-      await _backend.applyOptions(options);
+      final bool passthroughVerified =
+          await _backend.passthroughAllowed() == true;
+      await _backend.applyOptions(
+        (options.bitPerfect || options.rawStream) && !passthroughVerified
+            ? options.copyWith(bitPerfect: false, rawStream: false)
+            : options,
+      );
       // The new engine starts with no DSP runtime state. If passthrough was
       // not verified, replay the configured chain instead of claiming that
       // the previous handle's state was retained.
