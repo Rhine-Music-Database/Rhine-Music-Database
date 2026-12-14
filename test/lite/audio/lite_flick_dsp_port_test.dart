@@ -424,6 +424,34 @@ void main() {
     },
   );
 
+  test('engine restart reapplies DSP when passthrough is unverified', () async {
+    final _FakeDspBackend backend = _FakeDspBackend()
+      ..audioInitialized = true
+      ..passthroughAllowedValue = false;
+    final LiteFlickDspPort port = LiteFlickDspPort(
+      backend: backend,
+      performanceLogging: false,
+    );
+    await port.applyOptions(const LiteUac2Settings(bitPerfect: true));
+    await port.apply(
+      buildLiteAudioPayload(
+        const LiteAudioConfig(
+          eq: LiteEqualizerConfig(enabled: true, preampDb: -3),
+        ),
+        audioSessionId: 1,
+      ),
+    );
+
+    final LiteDspStatus status = await port.reapplyAfterEngineStart();
+
+    expect(status.retained, isFalse);
+    expect(status.skipped, contains(contains('新引擎已回退到软件 DSP')));
+    expect(status.applied, contains('均衡器'));
+    expect(backend.eqEnabled, isTrue);
+    expect(backend.preampDb, -3);
+    expect(backend.eqCalls, 1);
+  });
+
   test('AutoEQ parametric bands replace the manual curve exactly', () async {
     final _FakeDspBackend backend = _FakeDspBackend()..audioInitialized = true;
     final LiteFlickDspPort port = LiteFlickDspPort(

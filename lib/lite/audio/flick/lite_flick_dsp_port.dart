@@ -405,7 +405,9 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
         skipped: const <String>['等待 Flick 引擎启动后应用'],
       );
     }
-    return _runExclusive(() => _applyPayload(payload));
+    return _runExclusive(
+      () => _applyPayload(payload, preserveUnverifiedDsp: true),
+    );
   }
 
   Future<LiteDspStatus> applyStaged() async {
@@ -422,14 +424,28 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
     final LiteUac2Settings options = _options;
     return _runExclusive(() async {
       await _backend.applyOptions(options);
-      return _applyPayload(payload);
+      return _applyPayload(payload, preserveUnverifiedDsp: true);
     });
   }
 
   /// 新 Rust engine handle 不继承已加载 IR，普通缓存必须失效后完整重放。
-  Future<LiteDspStatus> reapplyAfterEngineStart() {
+  Future<LiteDspStatus> reapplyAfterEngineStart() async {
+    if (_disposed) {
+      return const LiteDspStatus(message: 'DSP 已释放');
+    }
     _loadedIrPath = null;
-    return applyStaged();
+    final LiteAudioPayload? payload = _stagedPayload;
+    if (!_backend.audioInitialized || payload == null) {
+      return applyStaged();
+    }
+    final LiteUac2Settings options = _options;
+    return _runExclusive(() async {
+      await _backend.applyOptions(options);
+      // The new engine starts with no DSP runtime state. If passthrough was
+      // not verified, replay the configured chain instead of claiming that
+      // the previous handle's state was retained.
+      return _applyPayload(payload, preserveUnverifiedDsp: false);
+    });
   }
 
   @override
@@ -441,57 +457,66 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
     await _runExclusive(() => _backend.applyOptions(options));
   }
 
-  Future<LiteDspStatus> _applyPayload(LiteAudioPayload payload) async {
+  Future<LiteDspStatus> _applyPayload(
+    LiteAudioPayload payload, {
+    required bool preserveUnverifiedDsp,
+  }) async {
     final Stopwatch watch = Stopwatch()..start();
     final List<String> applied = <String>[];
     final List<String> skipped = <String>[];
     try {
       final Map<String, Object?> eqMap = payload.eq;
       if (_options.bitPerfect || _options.rawStream) {
-        if (await _backend.passthroughAllowed() != true) {
+        final bool passthroughVerified =
+            await _backend.passthroughAllowed() == true;
+        if (!passthroughVerified) {
+          if (preserveUnverifiedDsp) {
+            return LiteDspStatus(
+              sessionId: payload.audioSessionId,
+              skipped: const <String>['Bit-perfect/原始流模式未获验证或无法读取，已保留 DSP 配置'],
+              retained: true,
+            );
+          }
+          skipped.add('直通验证未通过，新引擎已回退到软件 DSP');
+        } else {
+          await _backend.setEqualizer(
+            enabled: false,
+            preampDb: 0,
+            specs: const <rust_eq.EqBandSpec>[],
+          );
+          await _backend.setCompressor(
+            enabled: false,
+            thresholdDb: -18,
+            ratio: 3,
+            attackMs: 12,
+            releaseMs: 140,
+            makeupGainDb: 0,
+          );
+          await _backend.setLimiter(
+            enabled: false,
+            inputGainDb: 0,
+            ceilingDb: -.8,
+            releaseMs: 80,
+          );
+          await _backend.setFx(
+            enabled: false,
+            balance: 0,
+            tempo: 1,
+            damp: .35,
+            filterHz: 6800,
+            delayMs: 240,
+            size: .55,
+            mix: .25,
+            feedback: .35,
+            width: 1,
+          );
+          await _backend.setConvolver(enabled: false, mix: 1);
+          await _backend.setExtendedGain(0);
           return LiteDspStatus(
             sessionId: payload.audioSessionId,
-            skipped: const <String>['Bit-perfect/原始流模式未获验证或无法读取，已保留 DSP 配置'],
-            retained: true,
+            skipped: const <String>['Bit-perfect/原始流模式会旁路软件 DSP，以保证数据逐位输出'],
           );
         }
-        await _backend.setEqualizer(
-          enabled: false,
-          preampDb: 0,
-          specs: const <rust_eq.EqBandSpec>[],
-        );
-        await _backend.setCompressor(
-          enabled: false,
-          thresholdDb: -18,
-          ratio: 3,
-          attackMs: 12,
-          releaseMs: 140,
-          makeupGainDb: 0,
-        );
-        await _backend.setLimiter(
-          enabled: false,
-          inputGainDb: 0,
-          ceilingDb: -.8,
-          releaseMs: 80,
-        );
-        await _backend.setFx(
-          enabled: false,
-          balance: 0,
-          tempo: 1,
-          damp: .35,
-          filterHz: 6800,
-          delayMs: 240,
-          size: .55,
-          mix: .25,
-          feedback: .35,
-          width: 1,
-        );
-        await _backend.setConvolver(enabled: false, mix: 1);
-        await _backend.setExtendedGain(0);
-        return LiteDspStatus(
-          sessionId: payload.audioSessionId,
-          skipped: const <String>['Bit-perfect/原始流模式会旁路软件 DSP，以保证数据逐位输出'],
-        );
       }
       final LiteToneControl tone = _tone(eqMap['tone']);
       final bool eqEnabled = payload.enabled && eqMap['enabled'] == true;
