@@ -2,6 +2,8 @@
 #include "Gamepad.h"
 #include "Glyphs.h"
 #include "Host.h"
+#include "HitsGate.h"
+#include "ArchiveDoubleClick.h"
 #include "NativeApplication.h"
 #include "render/FramePacingPolicy.h"
 #include "render/MusicTextureAdmission.h"
@@ -121,6 +123,7 @@ class Engine : public QObject {
         return host.root;
     }
     Q_INVOKABLE void importLocal(QList<QUrl> urls);
+    Q_INVOKABLE void importImpulse(QUrl url);
     Q_INVOKABLE void importPluginPackage(QUrl url);
     Q_INVOKABLE void resize(double width, double height);
     Q_INVOKABLE void action(QString action);
@@ -134,6 +137,7 @@ class Engine : public QObject {
     Q_INVOKABLE void wheelInput(double x, double y, double pixelDelta, double angleDelta);
     Q_INVOKABLE void adjustPlayer(QString control, double x, double width);
     Q_INVOKABLE void setGlassSeekExpanded(bool expanded);
+    Q_INVOKABLE void setPerformancePanelBounds(QRectF bounds);
     Q_INVOKABLE void toggleFullscreen();
 #ifdef Q_OS_WIN
     bool nativeFullscreenRequested() const;
@@ -154,9 +158,10 @@ class Engine : public QObject {
     Q_INVOKABLE void dragCompactScroll(double stageDistance, QString discoverRail);
     Q_INVOKABLE void flickCompactScroll(double stageVelocity, QString discoverRail);
     Q_INVOKABLE void pointer(QString type, double x, double y);
+    Q_INVOKABLE void hoverPlayerOverflow(bool inside, double x, double y);
     Q_INVOKABLE void wheel(double x, double y, double delta, bool pixels = false);
     Q_INVOKABLE void snapshot(QString path);
-    void step(double time);
+    void step(double seconds);
     QVariantMap performance() const;
     bool profilingFrames() const { return scene.isProfiling(); }
     bool idle() const { return m_sleeping; }
@@ -308,8 +313,10 @@ class Engine : public QObject {
     void clearCredentials();
     void performanceRequested();
     void localImportRequested(bool folder);
+    void impulseRequested();
     void pluginPackageRequested();
     void mvRequested();
+    void songMvRequested(QJsonObject track, QString videoID);
 
   protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -318,12 +325,15 @@ class Engine : public QObject {
     QQueue<QUrl> m_pluginImports;
     void startNextPluginImport();
     bool handleArchiveShortcut(QKeyCombination combination, bool autoRepeat);
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    bool handleSearchShortcut(QEvent &event);
+#endif
     void handleNavigationKey(const QString &key, bool command, bool fromGamepad);
     bool archiveInputAvailable(bool allowCompact = false) const;
     bool archiveInputHit(QPointF point) const;
     bool coalescingTrackDrag() const;
     bool routeArchivePointer(const QString &type, QPointF point);
-    bool routeArchiveWheel(QPointF point, QPoint pixel, QPoint angle, Qt::ScrollPhase phase);
+    bool routeArchiveWheel(QPointF point, QPointF pixel, QPoint angle, Qt::ScrollPhase phase);
     void advanceArchiveInput(qint64 now);
     void releaseArchiveGesture();
     void cancelArchiveInput();
@@ -348,6 +358,7 @@ class Engine : public QObject {
         int track;
         int target;
         QPointF lastDragPoint = origin;
+        double scrollPosition = 0.;
         double overviewLane = 0;
         bool moving = false;
         bool horizontal = false;
@@ -372,9 +383,15 @@ class Engine : public QObject {
         int wrapped(int index) const;
         int lane(int index) const;
         double indexForLane(double targetLane) const;
-        int position() const { return columns.isEmpty() ? -1 : columns.at(wrapped(selected)).position; }
+        int position() const {
+            if (columns.isEmpty()) {
+                return -1;
+            }
+            return columns.at(wrapped(selected)).position;
+        }
     };
     std::optional<ArchivePress> m_archivePress;
+    ArchiveDoubleClick m_archiveDoubleClick;
     std::optional<ArchiveOverview> m_archiveOverview;
     qint64 m_archiveColumnKeyAt = -1;
     struct ArchiveSwipePlayback {
@@ -408,6 +425,7 @@ class Engine : public QObject {
     double m_archiveWheelDistance = 0;
     bool compactLayout() const;
     bool compactSceneObscured() const;
+    bool compactSearchBackdrop() const;
     bool compactScenePaused() const;
     bool canReuseFrozenScene() const;
     void setSceneLayer(SceneLayer layer);
@@ -541,6 +559,8 @@ class Engine : public QObject {
     double m_discAngle = 0;
     double m_discTime = 0;
     bool m_discRotating = false;
+    /// 关闭唱片旋转后正在回正：与 m_discRotating 一样让引擎保持调度，收敛到 0 即结束。
+    bool m_discResetting = false;
     QString m_discIdentity;
     quint64 m_steps = 0, m_sceneUpdates = 0, m_hudUpdates = 0;
     int m_stableFrames = 0;
@@ -561,6 +581,8 @@ class Engine : public QObject {
     double m_height = 720;
     QVariantMap m_state;
     QVariantList m_hits;
+    HitsGate m_hitsGate;
+    std::function<void()> m_disconnectBlockingCleared;
     QJsonObject m_frame, m_current;
     QJsonArray m_commands;
     /// 见 render/HudDirtyRect.h：Hud 只重画这块，纹理也只上传这块。
@@ -595,15 +617,20 @@ class Engine : public QObject {
     QPointer<QWindow> m_window;
     QPointer<QQuickWindow> m_renderWindow;
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    struct {
+        std::optional<qint64> pressedAt;
+        std::optional<qint64> lastTapAt;
+    } m_searchShift;
+#endif
     QMetaObject::Connection m_playerScreenChanged;
     QMetaObject::Connection m_playerScreenGeometryChanged;
-#endif
 #ifdef Q_OS_DARWIN
     std::unique_ptr<AppleHudGlass> m_appleHudGlass;
+    QRectF m_performancePanelBounds;
 #endif
     QWindow::Visibility m_windowedVisibility = QWindow::Windowed;
 #ifdef Q_OS_WIN
-    void syncWindowCorners();
+    void syncWindowState();
     std::optional<bool> m_fullscreenTarget;
     QPointer<QShortcut> m_fullscreenShortcut;
 #endif

@@ -1,4 +1,5 @@
 #include "ResponsiveHudCanvas.h"
+#include "PlaybackCapabilities.h"
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -39,11 +40,13 @@ QString roundedRectPath(const QRectF &rect, double radius) {
 
 ResponsiveHudCanvas::ResponsiveHudCanvas(Glyphs &glyphs, double scale, double h, bool dark, bool glass,
                                          bool appleGlass)
-    : height(h), unit(scale), m_glyphs(glyphs), m_dark(dark), m_glass(dark && glass),
-      m_appleGlass(dark && glass && appleGlass) {
+    : height(h), unit(scale), m_glyphs(glyphs), m_dark(dark), m_glass(glass),
+      m_appleGlass(glass && appleGlass) {
     paper = paperColor(dark, glass);
     if (m_glass) {
-        // 竖屏透明主题沿用 3D 场景的深蓝底色，搭配冰空蓝强调色与同色相层级表面。
+        // 透明主题只提供深色界面：配色只由 glass 决定，不跟随可能残留的浅色主题，
+        // 否则浅色 ink 会压在不铺纸色的深蓝场景上。竖屏透明主题沿用 3D 场景的深蓝底色，
+        // 搭配冰空蓝强调色与同色相层级表面。
         amber = {110. / 255., 180. / 255., 255. / 255., 1};
         ink = {236. / 255., 241. / 255., 248. / 255., 1};
         muted = {154. / 255., 168. / 255., 190. / 255., 1};
@@ -66,7 +69,7 @@ ResponsiveHudCanvas::ResponsiveHudCanvas(Glyphs &glyphs, double scale, double h,
     commands.append(QJsonArray{"scale", unit, unit});
 }
 QJsonArray ResponsiveHudCanvas::paperColor(bool dark, bool glass) {
-    if (dark && glass) {
+    if (glass) {
         return {14. / 255., 20. / 255., 32. / 255., 1};
     }
     return dark ? QJsonArray{.075, .110, .094, 1} : QJsonArray{.933, .925, .894, 1};
@@ -208,6 +211,11 @@ void ResponsiveHudCanvas::rightText(QString v, double right, double y, double si
 QStringList ResponsiveHudCanvas::wrap(QString v, double width, double size, QString weight) {
     return m_glyphs.wrap(v, width, size, weight);
 }
+QRectF ResponsiveHudCanvas::textBounds(QString value, double size, double width, const QString &weight) {
+    const auto bounds = m_glyphs.bounds(fitText(value, size, width, weight), size, weight);
+    return {bounds["x"].toDouble(), bounds["y"].toDouble(),
+            bounds["width"].toDouble(), bounds["height"].toDouble()};
+}
 double ResponsiveHudCanvas::measure(QString v, double size, QString weight) {
     return m_glyphs.width(v, size, weight);
 }
@@ -232,6 +240,7 @@ void ResponsiveHudCanvas::icon(QString name, double x, double y, double size, QJ
     static const QHash<QString, QString> paths{
         {"search", "M 21 21 L 16 16 M 18 10 C 18 14.4 14.4 18 10 18 C 5.6 18 2 14.4 2 10 C 2 5.6 5.6 2 10 2 "
                    "C 14.4 2 18 5.6 18 10 Z"},
+        {"equalizer", "M 4 9 V 15 M 8 4 V 20 M 12 7 V 17 M 16 2 V 22 M 20 8 V 16"},
         {"settings", "M 4 6 L 20 6 M 4 12 L 20 12 M 4 18 L 20 18 M 8 3 L 8 9 M 16 9 L 16 15 M 10 15 L 10 21"},
         {"back", "M 15 5 L 8 12 L 15 19"},
         {"left", "M 20 12 L 4 12 L 10 6 M 4 12 L 10 18"},
@@ -307,6 +316,10 @@ void ResponsiveHudCanvas::hit(QRectF r, QString action, QString label, QJsonObje
     details["fixed"] = true;
     hits.append(details);
 }
+void ResponsiveHudCanvas::storeField(QString name, QRectF r) {
+    fields[name] = QJsonObject{
+        {"x", r.x() * unit}, {"y", r.y() * unit}, {"width", r.width() * unit}, {"height", r.height() * unit}};
+}
 void ResponsiveHudCanvas::field(QString name, QRectF r) {
     if (m_content) {
         const double bottom = interactionBottom();
@@ -315,8 +328,11 @@ void ResponsiveHudCanvas::field(QString name, QRectF r) {
     if (r.isEmpty()) {
         return;
     }
-    fields[name] = QJsonObject{
-        {"x", r.x() * unit}, {"y", r.y() * unit}, {"width", r.width() * unit}, {"height", r.height() * unit}};
+    storeField(name, r);
+}
+/** 输入层要按未裁剪几何交给 QML 自己裁剪：被内容带裁掉的部分不能连坐标一起消失。 */
+void ResponsiveHudCanvas::fieldUnclipped(QString name, QRectF r) {
+    storeField(name, r);
 }
 void ResponsiveHudCanvas::button(QRectF r, QString title, QString action, bool primary, bool selected) {
     fill(r, primary ? amber : selected ? raised : surface);
@@ -479,6 +495,10 @@ void ResponsiveHudCanvas::header(QString title, bool back, bool libraryBack, boo
     }
     if (!showSettings) {
         return;
+    }
+    if (PlaybackCapabilities::tuningAvailable()) {
+        icon("equalizer", 297, 79);
+        hit({285, 66, 44, 44}, "tuning", "声学调音");
     }
     icon("settings", 341, 79);
     hit({329, 66, 44, 44}, "settings", "设置");

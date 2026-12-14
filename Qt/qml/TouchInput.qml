@@ -63,7 +63,8 @@ Item {
             acceptedDevices: PointerDevice.TouchScreen
             grabPermissions: PointerHandler.CanTakeOverFromAnything
             dragThreshold: 8
-            enabled: !root.stage.compactLayout && !root.backend.state.viewer && !root.backend.state.archiveTrackList &&
+            enabled: !tuningInput.track && !root.stage.compactLayout && !root.backend.state.viewer &&
+                     !root.backend.state.archiveTrackList &&
                      !root.backend.state.archiveOverviewSelection &&
                      (!root.stage.ios || root.backend.state.archiveTrackList ||
                       !!root.backend.state.modal || root.backend.state.mode === "detail")
@@ -74,8 +75,8 @@ Item {
                 if (active) {
                     const delta = translation.y - previousY;
                     previousY = translation.y;
-                    root.backend.wheelInput(centroid.scenePressPosition.x / root.stage.stageScale,
-                        centroid.scenePressPosition.y / root.stage.stageScale,
+                    root.backend.wheelInput(centroid.scenePosition.x / root.stage.stageScale,
+                        centroid.scenePosition.y / root.stage.stageScale,
                         delta / root.stage.stageScale, 0);
                 }
             }
@@ -272,6 +273,81 @@ Item {
                 (y + wheel.y) / root.stage.stageScale, wheel.pixelDelta.y, wheel.angleDelta.y);
             wheel.accepted = true;
         }
+    }
+
+    // 设置重绘会替换 Repeater 子项。整次手势由稳定的输入面持有，越界也不切换滑轨。
+    MouseArea {
+        id: tuningInput
+        anchors.fill: parent
+        visible: root.backend.state.modal === "tuning" && !root.backend.state.closing &&
+            !root.backend.state.viewer && root.backend.hits.some(hit => hit.tuningTrack === true)
+        onWidthChanged: track = null
+        onHeightChanged: track = null
+        onVisibleChanged: track = null
+        preventStealing: true
+        property var track: null
+        property point origin
+        property real lastY
+        property string axis: ""
+        property string lastAction: ""
+
+        function adjust(px) {
+            const fraction = Math.max(0, Math.min(1, (px / root.stage.stageScale - track.x) / track.width));
+            const steps = (track.maximum - track.minimum) / track.step;
+            const value = track.minimum + Math.round(fraction * steps) * track.step;
+            const action = track.action.slice(0, track.action.lastIndexOf(":") + 1) + value;
+            if (action !== lastAction) {
+                lastAction = action;
+                root.backend.action(action);
+            }
+        }
+
+        onPressed: function(mouse) {
+            const x = mouse.x / root.stage.stageScale;
+            const y = mouse.y / root.stage.stageScale;
+            const hits = root.backend.hits;
+            for (let i = hits.length - 1; i >= 0; --i) {
+                const hit = hits[i];
+                if (x < hit.x || x > hit.x + hit.width || y < hit.y || y > hit.y + hit.height)
+                    continue;
+                if (!hit.tuningTrack)
+                    break;
+                root.stage.focusInputLayer();
+                root.backend.stopSettingsFlick();
+                track = hit;
+                origin = Qt.point(mouse.x, mouse.y);
+                lastY = mouse.y;
+                lastAction = "";
+                axis = "";
+                return;
+            }
+            mouse.accepted = false;
+        }
+        onPositionChanged: function(mouse) {
+            if (!track)
+                return;
+            if (!axis) {
+                const dx = Math.abs(mouse.x - origin.x);
+                const dy = Math.abs(mouse.y - origin.y);
+                if (Math.max(dx, dy) < 5)
+                    return;
+                axis = dx > dy ? "x" : "y";
+            }
+            if (axis === "x")
+                adjust(mouse.x);
+            else if (root.stage.compactLayout)
+                root.backend.dragSettings((lastY - mouse.y) / root.stage.stageScale);
+            else
+                root.backend.wheelInput(origin.x / root.stage.stageScale, origin.y / root.stage.stageScale,
+                    (mouse.y - lastY) / root.stage.stageScale, 0);
+            lastY = mouse.y;
+        }
+        onReleased: function(mouse) {
+            if (track && axis !== "y")
+                adjust(mouse.x);
+            track = null;
+        }
+        onCanceled: track = null
     }
 
     // 场景和列表各自接收从本区域开始的拖动，跨区后不切换手势所有者。
