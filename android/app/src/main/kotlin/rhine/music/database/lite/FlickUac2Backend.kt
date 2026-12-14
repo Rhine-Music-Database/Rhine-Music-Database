@@ -646,7 +646,7 @@ internal class FlickUac2Backend(
             "volumeMode" to if (hardware) "hardware" else "system",
             "hasVolumeControl" to true,
             "volumeControlWritable" to true,
-            "volume" to volume,
+            "volumeFraction" to volume,
             "muted" to getMuted(hardwareOnly = false),
             "hardwareVolumeGeneration" to if (hardware) {
                 runCatching {
