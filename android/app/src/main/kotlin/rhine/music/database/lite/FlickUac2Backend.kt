@@ -312,6 +312,7 @@ internal class FlickUac2Backend(
     }
 
     fun listDevices(): List<Map<String, Any?>> {
+        resumePendingRelease()
         val context = contextProvider() ?: return emptyList()
         val usbManager = context.getSystemService(Context.USB_SERVICE) as? UsbManager
             ?: return emptyList()
@@ -589,6 +590,7 @@ internal class FlickUac2Backend(
     )
 
     fun status(): Map<String, Any?> {
+        resumePendingRelease()
         val active = connection ?: return mapOf(
             "deviceId" to "",
             "connected" to false,
@@ -712,6 +714,7 @@ internal class FlickUac2Backend(
     }
 
     private fun activate(deviceName: String): Map<String, Any?> {
+        resumePendingRelease()
         val context = contextProvider() ?: error("Activity unavailable")
         val usbManager = context.getSystemService(Context.USB_SERVICE) as? UsbManager
             ?: error("USB service unavailable")
@@ -795,6 +798,7 @@ internal class FlickUac2Backend(
     }
 
     private fun deactivate(): Boolean {
+        resumePendingRelease()
         val active = connection ?: return true
         if (stoppingConnection === active && deferredDeactivate != null) return false
         playbackActive = false
