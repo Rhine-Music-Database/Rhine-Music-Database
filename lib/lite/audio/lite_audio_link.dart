@@ -67,6 +67,9 @@ class LiteAudioLink extends ChangeNotifier {
   Future<void>? _manualPauseInFlight;
   Future<void>? _manualResumeInFlight;
   Future<bool>? _uac2RecoveryInFlight;
+  String? _pendingUac2RouteDeviceId;
+  int? _pendingUac2RouteRequestId;
+  int _uac2RouteRequestSequence = 0;
 
   bool get _uac2RouteHeld => _uac2Status.routeHeld;
 
@@ -379,7 +382,9 @@ class LiteAudioLink extends ChangeNotifier {
       final LiteUac2Device? authorized = devices
           .where((LiteUac2Device device) => device.hasPermission)
           .firstOrNull;
-      if (authorized != null) unawaited(routeUac2(authorized.id));
+      if (authorized != null && _pendingUac2RouteDeviceId != authorized.id) {
+        unawaited(routeUac2(authorized.id));
+      }
     }
     return devices;
   }
@@ -458,7 +463,8 @@ class LiteAudioLink extends ChangeNotifier {
     }
     if (_config.uac2.autoEngageUsbDac &&
         !_uac2RouteHeld &&
-        devices.isNotEmpty) {
+        devices.isNotEmpty &&
+        _pendingUac2RouteDeviceId != devices.first.id) {
       unawaited(routeUac2(devices.first.id));
       return;
     }
@@ -476,6 +482,11 @@ class LiteAudioLink extends ChangeNotifier {
     if (_disposed) return Future<bool>.value(false);
     final Future<bool>? recovery = _uac2RecoveryInFlight;
     if (deviceId.isEmpty && recovery != null) return recovery;
+    final int requestId = ++_uac2RouteRequestSequence;
+    if (deviceId.isNotEmpty) {
+      _pendingUac2RouteDeviceId = deviceId;
+      _pendingUac2RouteRequestId = requestId;
+    }
     final Completer<bool> completer = Completer<bool>();
     _uac2RouteTail = _uac2RouteTail.then((_) async {
       if (_disposed) {
@@ -486,6 +497,11 @@ class LiteAudioLink extends ChangeNotifier {
         completer.complete(await _routeUac2(deviceId));
       } on Object catch (error, stackTrace) {
         completer.completeError(error, stackTrace);
+      } finally {
+        if (_pendingUac2RouteRequestId == requestId) {
+          _pendingUac2RouteRequestId = null;
+          _pendingUac2RouteDeviceId = null;
+        }
       }
     });
     return completer.future;

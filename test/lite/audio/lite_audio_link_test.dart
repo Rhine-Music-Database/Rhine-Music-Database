@@ -451,6 +451,21 @@ class _DelayedReleaseUac2 extends _Uac2 implements LiteUac2StatusPort {
   }
 }
 
+class _BlockingPermissionUac2 extends _RichUac2 {
+  Completer<void>? permissionStarted;
+  Completer<void>? permissionGate;
+
+  @override
+  Future<bool> requestPermission(String deviceId) async {
+    permissionStarted?.complete();
+    permissionStarted = null;
+    final Completer<void>? gate = permissionGate;
+    permissionGate = null;
+    if (gate != null) await gate.future;
+    return true;
+  }
+}
+
 class _RetainedUac2 extends _RichUac2 implements LiteUac2StatusPort {
   _RetainedUac2() {
     available = const <LiteUac2Device>[
@@ -1556,6 +1571,39 @@ void main() {
     expect(dsp.configuredEngine, LiteAudioEngine.usbDac);
     addTearDown(link.dispose);
   });
+
+  test(
+    'permission notification does not duplicate an explicit route',
+    () async {
+      final Completer<void> started = Completer<void>();
+      final Completer<void> gate = Completer<void>();
+      final _BlockingPermissionUac2 uac2 = _BlockingPermissionUac2()
+        ..permissionStarted = started
+        ..permissionGate = gate;
+      final LiteAudioLink link = LiteAudioLink(
+        audio: _Audio(),
+        storage: MemoryBasicSettingsPort(),
+        dsp: _Dsp(),
+        uac2: uac2,
+        storageKey: 'lite-audio-config',
+        streamInfoPollingEnabled: false,
+      );
+      addTearDown(link.dispose);
+      await link.load();
+
+      final Future<bool> route = link.routeUac2('dac');
+      await started.future;
+      uac2.emitDevices(const <LiteUac2Device>[
+        LiteUac2Device(id: 'dac', hasPermission: true),
+      ]);
+      gate.complete();
+
+      expect(await route, isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(uac2.routeCalls, 1);
+      expect(link.uac2Status.deviceId, 'dac');
+    },
+  );
 
   test('startup auto-engages an already authorized USB DAC', () async {
     final _Dsp dsp = _Dsp();
