@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rhine_music_database/lite/audio/flick/lite_flick_audio_backend.dart';
 import 'package:rhine_music_database/lite/audio/flick/lite_flick_audio_port.dart';
@@ -112,6 +114,24 @@ void main() {
       'https://example.test/a.flac',
     );
   });
+
+  test(
+    'a late source resolution cannot replace the latest generation',
+    () async {
+      final _BlockingResolveBackend backend = _BlockingResolveBackend();
+      final LiteFlickAudioPort port = LiteFlickAudioPort(backend: backend);
+
+      final Future<void> first = port.prepare('/tmp/first.flac', generation: 1);
+      await backend.firstStarted.future;
+      await port.prepare('/tmp/second.flac', generation: 2);
+      backend.releaseFirst.complete();
+      await first;
+
+      await port.play(generation: 2);
+      expect(backend.playedSource?.path, '/tmp/second.flac');
+      await port.dispose();
+    },
+  );
 
   test(
     'post-start DSP failure stops the transport and reaches the link',
@@ -238,4 +258,41 @@ class _FakeBackend implements LiteFlickAudioBackend {
 
   @override
   int? getBitrate() => 1411200;
+}
+
+class _BlockingResolveBackend extends FlickNativeAudioBackend {
+  final Completer<void> firstStarted = Completer<void>();
+  final Completer<void> releaseFirst = Completer<void>();
+  LiteFlickSource? playedSource;
+
+  @override
+  Future<void> prepareEngine({int? preferredSampleRate}) async {}
+
+  @override
+  Future<LiteFlickSource> resolveSource(String value) async {
+    if (value.endsWith('first.flac')) {
+      firstStarted.complete();
+      await releaseFirst.future;
+    }
+    return LiteFlickSource.staged(value);
+  }
+
+  @override
+  Future<rust_source.SourceIdentity> play(
+    LiteFlickSource source, {
+    double? positionSecs,
+  }) async {
+    playedSource = source;
+    return rust_source.SourceIdentity(
+      path: source.path ?? source.url ?? '',
+      range: const rust_source.PlaybackRange(startSecs: 0),
+      playbackId: BigInt.one,
+    );
+  }
+
+  @override
+  Future<void> stop() async {}
+
+  @override
+  Future<void> shutdown() async {}
 }

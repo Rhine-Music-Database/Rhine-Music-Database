@@ -103,14 +103,18 @@ class LiteFlickAudioPort
     try {
       final Stopwatch watch = Stopwatch()..start();
       final LiteFlickAudioBackend backend = _backend;
+      final LiteFlickSource resolved;
       if (backend is FlickNativeAudioBackend) {
-        _source = await backend.resolveSource(url);
+        resolved = await backend.resolveSource(url);
       } else {
-        _source = LiteFlickSource.fromUrl(url);
+        resolved = LiteFlickSource.fromUrl(url);
       }
+      if (_disposed || generation != _acceptedGeneration) return;
+      _source = resolved;
       watch.stop();
       _perfDuration('audio_source_resolve', watch.elapsed);
     } on Object catch (error) {
+      if (_disposed || generation != _acceptedGeneration) return;
       _setError('音频地址不可用：$error', generation: generation);
     }
   }
