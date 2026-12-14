@@ -795,6 +795,14 @@ class LiteUac2Settings {
         tuning432Hz: false,
       );
     }
+    // Developer diagnostics may unlock transport-level overrides, but it must
+    // not override the user-facing experimental master switch.
+    if (!experimental) {
+      return normalized.copyWith(
+        dsdOutputMode: LiteDsdOutputMode.auto,
+        tuning432Hz: false,
+      );
+    }
     if (!tuning432Hz) return normalized;
     // 432 Hz 必须走软件重采样；它和两种 passthrough 策略及 DSD 线传
     // 不能同时成立，因此固定为 PCM decimation。

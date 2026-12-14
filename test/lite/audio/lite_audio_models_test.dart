@@ -232,18 +232,33 @@ void main() {
         isTrue,
       );
 
-      for (final LiteUac2Settings advanced in <LiteUac2Settings>[
-        gated.copyWith(experimental: true),
-        gated.copyWith(developerDiagnostics: true),
-      ]) {
-        final LiteUac2Settings unlocked = advanced.effectiveDspSettings;
-        expect(unlocked.dsdByteOrder, LiteDsdByteOrder.bigEndian);
-        expect(unlocked.dsdWireVariant, LiteDsdWireVariant.leLsb);
-        expect(unlocked.dsdWireGrouping, LiteDsdWireGrouping.u32);
-        expect(unlocked.dsdSubslotOverride, 4);
-        expect(unlocked.tuning432Hz, isTrue);
-        expect(unlocked.dsdOutputMode, LiteDsdOutputMode.forcePcm);
-      }
+      final LiteUac2Settings experimental = gated
+          .copyWith(experimental: true)
+          .effectiveDspSettings;
+      expect(experimental.dsdByteOrder, LiteDsdByteOrder.bigEndian);
+      expect(experimental.dsdWireVariant, LiteDsdWireVariant.leLsb);
+      expect(experimental.dsdWireGrouping, LiteDsdWireGrouping.u32);
+      expect(experimental.dsdSubslotOverride, 4);
+      expect(experimental.tuning432Hz, isTrue);
+      expect(experimental.dsdOutputMode, LiteDsdOutputMode.forcePcm);
+
+      final LiteUac2Settings diagnosticsOnly = gated
+          .copyWith(developerDiagnostics: true)
+          .effectiveDspSettings;
+      expect(diagnosticsOnly.dsdByteOrder, LiteDsdByteOrder.bigEndian);
+      expect(diagnosticsOnly.dsdWireVariant, LiteDsdWireVariant.leLsb);
+      expect(diagnosticsOnly.dsdWireGrouping, LiteDsdWireGrouping.u32);
+      expect(diagnosticsOnly.dsdSubslotOverride, 4);
+      expect(
+        diagnosticsOnly.tuning432Hz,
+        isFalse,
+        reason: 'developer diagnostics must not bypass the experimental master',
+      );
+      expect(
+        diagnosticsOnly.dsdOutputMode,
+        LiteDsdOutputMode.auto,
+        reason: 'developer diagnostics is not the experimental output-mode gate',
+      );
     });
 
     test('432 Hz tuning takes precedence over passthrough requests', () {
