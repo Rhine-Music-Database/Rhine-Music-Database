@@ -1026,6 +1026,26 @@ void main() {
     expect(uac2.clearCalls, greaterThanOrEqualTo(1));
   });
 
+  test('failed route clear does not select a managed engine', () async {
+    final _ClearFailureUac2 uac2 = _ClearFailureUac2();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: MemoryBasicSettingsPort(),
+      dsp: _Dsp(),
+      uac2: uac2,
+      storageKey: 'lite-audio-config',
+      streamInfoPollingEnabled: false,
+    );
+    addTearDown(link.dispose);
+    await link.load();
+    expect(await link.routeUac2('dac'), isTrue);
+
+    expect(await link.selectEngine(LiteAudioEngine.lowLatency), isFalse);
+    expect(link.config.engine, LiteAudioEngine.usbDac);
+    expect(link.uac2Status.active, isTrue);
+    expect(link.uac2Status.error, contains('会话停止'));
+  });
+
   test('managed engine selection suppresses later UAC2 auto-engage', () async {
     final _RichUac2 uac2 = _RichUac2();
     final LiteAudioLink link = LiteAudioLink(
@@ -1082,6 +1102,28 @@ void main() {
     expect(uac2.clearCalls, 1);
     expect(link.uac2Status.active, isFalse);
     expect(link.config.engine, LiteAudioEngine.androidManaged);
+  });
+
+  test('UAC2 route rolls back when USB engine configuration fails', () async {
+    final _Uac2 uac2 = _Uac2();
+    final _Dsp dsp = _Dsp()..failUsb = true;
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: MemoryBasicSettingsPort(),
+      dsp: dsp,
+      uac2: uac2,
+      storageKey: 'lite-audio-config',
+      streamInfoPollingEnabled: false,
+    );
+    addTearDown(link.dispose);
+    await link.load();
+
+    expect(await link.routeUac2('dac'), isFalse);
+    expect(uac2.clearCalls, 1);
+    expect(link.uac2Status.active, isFalse);
+    expect(link.config.engine, LiteAudioEngine.androidManaged);
+    expect(link.engineStatus.active, isTrue);
+    expect(dsp.configuredEngine, LiteAudioEngine.androidManaged);
   });
 
   test('failed USB stop keeps the route and reports failure', () async {
@@ -1235,6 +1277,36 @@ void main() {
     expect(dsp.configuredEngine, LiteAudioEngine.usbDac);
     expect(storage.values['lite-audio-config'], contains('"engine":"usbDac"'));
   });
+
+  test(
+    'startup adopts an active route before auto-engaging another DAC',
+    () async {
+      final MemoryBasicSettingsPort storage = MemoryBasicSettingsPort(
+        values: <String, String>{
+          'lite-audio-config':
+              '{"schemaVersion":4,"uac2":{"autoEngageUsbDac":true}}',
+        },
+      );
+      final _RetainedUac2 uac2 = _RetainedUac2();
+      final _Dsp dsp = _Dsp();
+      final LiteAudioLink link = LiteAudioLink(
+        audio: _Audio(),
+        storage: storage,
+        dsp: dsp,
+        uac2: uac2,
+        storageKey: 'lite-audio-config',
+        streamInfoPollingEnabled: false,
+      );
+      addTearDown(link.dispose);
+
+      await link.load();
+
+      expect(uac2.routeCalls, 0);
+      expect(link.uac2Status.deviceId, 'dac');
+      expect(link.config.engine, LiteAudioEngine.usbDac);
+      expect(dsp.configuredEngine, LiteAudioEngine.usbDac);
+    },
+  );
 
   test('UAC2 hot-plug does not auto-route when disabled', () async {
     final MemoryBasicSettingsPort storage = MemoryBasicSettingsPort(

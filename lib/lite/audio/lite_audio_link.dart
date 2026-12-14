@@ -151,7 +151,12 @@ class LiteAudioLink extends ChangeNotifier {
 
   /// 用户显式选择托管引擎时，同时关闭自动 DAC 接管，避免下一次枚举或
   /// 热插拔又把链路切回 UAC2；用户仍可在 UAC2 高级设置中重新开启。
-  Future<bool> selectEngine(LiteAudioEngine engine) {
+  Future<bool> selectEngine(LiteAudioEngine engine) async {
+    if (engine != LiteAudioEngine.usbDac &&
+        _uac2Status.active &&
+        !await routeUac2('')) {
+      return false;
+    }
     final LiteUac2Settings uac2Settings = engine == LiteAudioEngine.usbDac
         ? _config.uac2
         : _config.uac2.copyWith(autoEngageUsbDac: false);
@@ -329,7 +334,9 @@ class LiteAudioLink extends ChangeNotifier {
       });
     }
     notifyListeners();
-    if (!_uac2Status.active && _config.uac2.autoEngageUsbDac) {
+    if (!_uac2Status.active &&
+        _config.uac2.autoEngageUsbDac &&
+        !devices.any((LiteUac2Device device) => device.active)) {
       final LiteUac2Device? authorized = devices
           .where((LiteUac2Device device) => device.hasPermission)
           .firstOrNull;
@@ -352,6 +359,10 @@ class LiteAudioLink extends ChangeNotifier {
     await storage.write(storageKey, jsonEncode(_config.toJson()));
     if (_disposed) return;
     await configureEngine();
+    if (!_engineStatus.active) {
+      await _fallbackFailedUsbRoute();
+      return;
+    }
     if (!_disposed) notifyListeners();
   }
 
@@ -478,8 +489,12 @@ class LiteAudioLink extends ChangeNotifier {
       if (_uac2Status.active) {
         _reconnectDevice = null;
         _config = _config.copyWith(engine: LiteAudioEngine.usbDac);
-        await storage.write(storageKey, jsonEncode(_config.toJson()));
         await configureEngine();
+        if (!_engineStatus.active) {
+          await _fallbackFailedUsbRoute();
+          return false;
+        }
+        await storage.write(storageKey, jsonEncode(_config.toJson()));
         await _applyDspOptions(_config.uac2);
         await applyDsp();
         if (uac2 is LiteUac2ControlPort) {
@@ -528,6 +543,23 @@ class LiteAudioLink extends ChangeNotifier {
     await storage.write(storageKey, jsonEncode(_config.toJson()));
     await configureEngine();
     await _applyDspOptionsAndPayload();
+  }
+
+  Future<bool> _fallbackFailedUsbRoute() async {
+    _uac2Status = await uac2.clearRoute();
+    if (_uac2Status.active || _uac2Status.error.isNotEmpty) {
+      if (!_disposed) notifyListeners();
+      return false;
+    }
+    if (uac2 is LiteUac2ControlPort) {
+      await (uac2 as LiteUac2ControlPort).setPlaybackActive(false);
+    }
+    _config = _config.copyWith(engine: LiteAudioEngine.androidManaged);
+    await storage.write(storageKey, jsonEncode(_config.toJson()));
+    if (_disposed) return false;
+    await configureEngine();
+    await _applyDspOptionsAndPayload();
+    return _engineStatus.active;
   }
 
   Future<bool> updateUac2(LiteUac2Settings settings) async {
