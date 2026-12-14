@@ -196,7 +196,17 @@ class LiteAudioLink extends ChangeNotifier {
       final int targetRevision = _configRevision;
       final Completer<bool>? completer = _commitCompleter;
       _commitCompleter = null;
-      final bool committed = await _commitNow();
+      bool committed = false;
+      try {
+        committed = await _commitNow();
+      } on Object catch (error) {
+        if (kDebugMode) {
+          LitePerfMonitor.event('audio_commit_error', <String, Object?>{
+            'revision': targetRevision,
+            'error': error.toString(),
+          });
+        }
+      }
       _committedRevision = targetRevision;
       succeeded = succeeded && committed;
       if (completer != null && !completer.isCompleted) {

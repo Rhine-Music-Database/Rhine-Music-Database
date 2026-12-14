@@ -300,6 +300,13 @@ class _BlockingSettingsStorage extends MemoryBasicSettingsPort {
   }
 }
 
+class _ThrowingSettingsStorage extends MemoryBasicSettingsPort {
+  @override
+  Future<bool> write(String key, String value) async {
+    throw StateError('settings storage unavailable');
+  }
+}
+
 class _BlockingRouteUac2 extends _Uac2 {
   final Completer<void> routeStarted = Completer<void>();
   final Completer<void> releaseRoute = Completer<void>();
@@ -690,6 +697,27 @@ void main() {
     expect(await flushed, isTrue);
     expect(storage.values['lite-audio-config'], contains('1.6'));
     expect(dsp.payload?.extendedVolumeMb, volumeBoostMb(1.6));
+  });
+
+  test('a throwing commit settles the pending update as failed', () async {
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: _ThrowingSettingsStorage(),
+      dsp: _Dsp(),
+      uac2: _Uac2(),
+      storageKey: 'lite-audio-config',
+      streamInfoPollingEnabled: false,
+    );
+    addTearDown(link.dispose);
+    await link.load();
+
+    final Future<bool> update = link.update(
+      link.config.copyWith(extendedVolume: 1.4),
+    );
+    final Future<bool> flushed = link.flush();
+
+    expect(await flushed.timeout(const Duration(seconds: 1)), isFalse);
+    expect(await update.timeout(const Duration(seconds: 1)), isFalse);
   });
 
   test('USB engine selection requires an active UAC2 route', () async {
