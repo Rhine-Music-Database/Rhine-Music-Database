@@ -66,6 +66,7 @@ class LiteAudioLink extends ChangeNotifier {
   Future<void>? _shutdownInFlight;
   Future<void>? _manualPauseInFlight;
   Future<void>? _manualResumeInFlight;
+  Future<void> _manualFadeTail = Future<void>.value();
   Future<bool>? _uac2RecoveryInFlight;
   String? _pendingUac2RouteDeviceId;
   int? _pendingUac2RouteRequestId;
@@ -328,9 +329,10 @@ class LiteAudioLink extends ChangeNotifier {
 
   Future<void> manualPause() {
     if (_disposed || !audio.state.playing) return Future<void>.value();
-    return _manualPauseInFlight ??= _manualPause().whenComplete(() {
-      _manualPauseInFlight = null;
-    });
+    return _manualPauseInFlight ??= _enqueueManualFade(_manualPause)
+        .whenComplete(() {
+          _manualPauseInFlight = null;
+        });
   }
 
   Future<void> _manualPause() async {
@@ -346,9 +348,23 @@ class LiteAudioLink extends ChangeNotifier {
 
   Future<void> manualResume() {
     if (_disposed || audio.state.playing) return Future<void>.value();
-    return _manualResumeInFlight ??= _manualResume().whenComplete(() {
-      _manualResumeInFlight = null;
+    return _manualResumeInFlight ??= _enqueueManualFade(_manualResume)
+        .whenComplete(() {
+          _manualResumeInFlight = null;
+        });
+  }
+
+  Future<void> _enqueueManualFade(Future<void> Function() operation) {
+    final Completer<void> completer = Completer<void>();
+    _manualFadeTail = _manualFadeTail.then((_) async {
+      try {
+        await operation();
+        completer.complete();
+      } on Object catch (error, stackTrace) {
+        completer.completeError(error, stackTrace);
+      }
     });
+    return completer.future;
   }
 
   Future<void> _manualResume() async {

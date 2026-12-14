@@ -930,6 +930,35 @@ void main() {
     expect(audio.state.volume, .5);
   });
 
+  test('manual pause queues behind an active resume fade', () async {
+    final _Audio audio = _Audio();
+    audio.emit(const BasicAudioState(generation: 1, volume: .7));
+    final LiteAudioLink link = LiteAudioLink(
+      audio: audio,
+      storage: MemoryBasicSettingsPort(),
+      dsp: _Dsp(),
+      uac2: _Uac2(),
+      storageKey: 'lite-audio-config',
+      fadeDurationMs: 40,
+    );
+    addTearDown(link.dispose);
+    await link.load();
+    audio.calls.clear();
+
+    final Future<void> resume = link.manualResume();
+    for (int attempt = 0; attempt < 20 && !audio.state.playing; attempt += 1) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    expect(audio.state.playing, isTrue);
+    final Future<void> pause = link.manualPause();
+    await Future.wait(<Future<void>>[resume, pause]);
+
+    expect(audio.calls.where((String call) => call == 'play'), hasLength(1));
+    expect(audio.calls.where((String call) => call == 'pause'), hasLength(1));
+    expect(audio.state.playing, isFalse);
+    expect(audio.state.volume, .7);
+  });
+
   test('manual pause does not run when audio already paused', () async {
     final _Audio audio = _Audio();
     audio.emit(const BasicAudioState(generation: 1, volume: .7));
