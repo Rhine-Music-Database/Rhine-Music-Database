@@ -68,6 +68,8 @@ abstract interface class LiteFlickDspBackend {
 
   Future<void> applyOptions(LiteUac2Settings settings);
 
+  Future<bool?> passthroughAllowed();
+
   Future<void> reset();
 
   String get activeEngine;
@@ -216,8 +218,9 @@ class FlickNativeDspBackend implements LiteFlickDspBackend {
   @override
   Future<void> applyOptions(LiteUac2Settings settings) async {
     final LiteUac2Settings effective = settings.effectiveDspSettings;
-    final FlickOutputConfiguration output =
-        flickOutputConfigurationFor(effective);
+    final FlickOutputConfiguration output = flickOutputConfigurationFor(
+      effective,
+    );
     rust_audio.audioSetDsdOutputMode(
       mode: switch (effective.dsdOutputMode) {
         LiteDsdOutputMode.auto => 3,
@@ -263,6 +266,18 @@ class FlickNativeDspBackend implements LiteFlickDspBackend {
       } on Object {
         // The setting is also replayed after the next engine start.
       }
+    }
+  }
+
+  @override
+  Future<bool?> passthroughAllowed() async {
+    if (!audioInitialized) return null;
+    try {
+      final rust_audio.AudioRuntimeDebugJsonState state = await rust_audio
+          .audioGetRuntimeDebugJsonState();
+      return state.passthroughAllowed;
+    } on Object {
+      return null;
     }
   }
 
@@ -433,6 +448,12 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
     try {
       final Map<String, Object?> eqMap = payload.eq;
       if (_options.bitPerfect || _options.rawStream) {
+        if (await _backend.passthroughAllowed() == false) {
+          return LiteDspStatus(
+            sessionId: payload.audioSessionId,
+            skipped: const <String>['Bit-perfect/原始流模式未通过时钟或路由验证，已保留 DSP 配置'],
+          );
+        }
         await _backend.setEqualizer(
           enabled: false,
           preampDb: 0,

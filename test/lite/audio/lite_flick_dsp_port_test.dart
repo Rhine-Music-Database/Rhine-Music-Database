@@ -36,9 +36,8 @@ void main() {
 
   test('DAP bit-perfect follows the UAC2 bit-perfect preference', () {
     expect(
-      flickOutputConfigurationFor(
-        const LiteUac2Settings(bitPerfect: false),
-      ).dapBitPerfect,
+      flickOutputConfigurationFor(const LiteUac2Settings(bitPerfect: false))
+          .dapBitPerfect,
       isFalse,
     );
     final FlickOutputConfiguration enabled = flickOutputConfigurationFor(
@@ -48,111 +47,106 @@ void main() {
     expect(enabled.pipelinePassthrough, isTrue);
   });
 
-  test('Flick DSP stages before engine start and applies the full chain', () async {
-    final _FakeDspBackend backend = _FakeDspBackend();
-    final LiteFlickDspPort port = LiteFlickDspPort(
-      backend: backend,
-      performanceLogging: false,
-    );
-    final LiteAudioConfig config = LiteAudioConfig(
-      engine: LiteAudioEngine.usbDac,
-      eq: const LiteEqualizerConfig(
-        enabled: true,
-        preampDb: 2,
-        tone: LiteToneControl(lowDb: 3, midDb: -2, highDb: 1),
-      ),
-      graphicEq: const <double>[
-        -3,
-        2,
-        0,
-        0,
-        4,
-        -1,
-        0,
-        1,
-        0,
-        -2,
-      ],
-      compressor: const LiteCompressorConfig(
-        enabled: true,
-        thresholdDb: -24,
-        ratio: 4,
-        attackMs: 8,
-        releaseMs: 180,
-        makeupGainDb: 3,
-      ),
-      limiter: const LiteLimiterConfig(
-        enabled: true,
-        inputGainDb: 1,
-        ceilingDb: -.3,
-        releaseMs: 60,
-      ),
-      fx: const LiteFxConfig(
-        enabled: true,
-        balance: .2,
-        tempo: .8,
-        damp: .4,
-        filterHz: 7200,
-        delayMs: 320,
-        size: .7,
-        mix: .4,
-        feedback: .5,
-        width: 1.4,
-      ),
-      convolver: const LiteConvolverConfig(
-        enabled: true,
-        path: '/music/room.wav',
-        displayName: 'room.wav',
-        mix: .65,
-      ),
-      extendedVolume: 1.5,
-      antlClip: true,
-    );
-    final LiteAudioPayload payload = buildLiteAudioPayload(
-      config,
-      audioSessionId: 9,
-    );
+  test(
+    'Flick DSP stages before engine start and applies the full chain',
+    () async {
+      final _FakeDspBackend backend = _FakeDspBackend();
+      final LiteFlickDspPort port = LiteFlickDspPort(
+        backend: backend,
+        performanceLogging: false,
+      );
+      final LiteAudioConfig config = LiteAudioConfig(
+        engine: LiteAudioEngine.usbDac,
+        eq: const LiteEqualizerConfig(
+          enabled: true,
+          preampDb: 2,
+          tone: LiteToneControl(lowDb: 3, midDb: -2, highDb: 1),
+        ),
+        graphicEq: const <double>[-3, 2, 0, 0, 4, -1, 0, 1, 0, -2],
+        compressor: const LiteCompressorConfig(
+          enabled: true,
+          thresholdDb: -24,
+          ratio: 4,
+          attackMs: 8,
+          releaseMs: 180,
+          makeupGainDb: 3,
+        ),
+        limiter: const LiteLimiterConfig(
+          enabled: true,
+          inputGainDb: 1,
+          ceilingDb: -.3,
+          releaseMs: 60,
+        ),
+        fx: const LiteFxConfig(
+          enabled: true,
+          balance: .2,
+          tempo: .8,
+          damp: .4,
+          filterHz: 7200,
+          delayMs: 320,
+          size: .7,
+          mix: .4,
+          feedback: .5,
+          width: 1.4,
+        ),
+        convolver: const LiteConvolverConfig(
+          enabled: true,
+          path: '/music/room.wav',
+          displayName: 'room.wav',
+          mix: .65,
+        ),
+        extendedVolume: 1.5,
+        antlClip: true,
+      );
+      final LiteAudioPayload payload = buildLiteAudioPayload(
+        config,
+        audioSessionId: 9,
+      );
 
-    final LiteEngineStatus engine = await port.configureEngine(
-      LiteAudioEngine.usbDac,
-      deviceId: 'usb-1',
-    );
-    expect(engine.active, isTrue);
-    expect(backend.configuredEngine, LiteAudioEngine.usbDac);
+      final LiteEngineStatus engine = await port.configureEngine(
+        LiteAudioEngine.usbDac,
+        deviceId: 'usb-1',
+      );
+      expect(engine.active, isTrue);
+      expect(backend.configuredEngine, LiteAudioEngine.usbDac);
 
-    backend.audioInitialized = false;
-    final LiteDspStatus staged = await port.apply(payload);
-    expect(staged.applied, isEmpty);
-    expect(staged.skipped, contains('等待 Flick 引擎启动后应用'));
+      backend.audioInitialized = false;
+      final LiteDspStatus staged = await port.apply(payload);
+      expect(staged.applied, isEmpty);
+      expect(staged.skipped, contains('等待 Flick 引擎启动后应用'));
 
-    backend.audioInitialized = true;
-    final LiteDspStatus applied = await port.applyStaged();
-    expect(applied.sessionId, 9);
-    expect(applied.applied, containsAll(<String>[
-      '均衡器',
-      '压缩器',
-      '限制器',
-      '空间与时间 FX',
-      '卷积脉冲响应',
-      '扩展音量',
-    ]));
-    expect(backend.eqEnabled, isTrue);
-    expect(backend.preampDb, 2);
-    expect(backend.eqBands.length, 9);
-    expect(backend.compressorEnabled, isTrue);
-    expect(backend.thresholdDb, -24);
-    expect(backend.limiterEnabled, isTrue);
-    expect(backend.limiterCeilingDb, -.3);
-    expect(backend.fxEnabled, isTrue);
-    expect(backend.fxWidth, 1.4);
-    expect(backend.loadedIr, '/music/room.wav');
-    expect(backend.convolverEnabled, isTrue);
-    expect(backend.convolverMix, .65);
-    expect(backend.extendedGainDb, closeTo(3.52, .01));
+      backend.audioInitialized = true;
+      final LiteDspStatus applied = await port.applyStaged();
+      expect(applied.sessionId, 9);
+      expect(
+        applied.applied,
+        containsAll(<String>[
+          '均衡器',
+          '压缩器',
+          '限制器',
+          '空间与时间 FX',
+          '卷积脉冲响应',
+          '扩展音量',
+        ]),
+      );
+      expect(backend.eqEnabled, isTrue);
+      expect(backend.preampDb, 2);
+      expect(backend.eqBands.length, 9);
+      expect(backend.compressorEnabled, isTrue);
+      expect(backend.thresholdDb, -24);
+      expect(backend.limiterEnabled, isTrue);
+      expect(backend.limiterCeilingDb, -.3);
+      expect(backend.fxEnabled, isTrue);
+      expect(backend.fxWidth, 1.4);
+      expect(backend.loadedIr, '/music/room.wav');
+      expect(backend.convolverEnabled, isTrue);
+      expect(backend.convolverMix, .65);
+      expect(backend.extendedGainDb, closeTo(3.52, .01));
 
-    await port.release();
-    expect(backend.resetCalls, 1);
-  });
+      await port.release();
+      expect(backend.resetCalls, 1);
+    },
+  );
 
   test('disabled DSP disables every native stage', () async {
     final _FakeDspBackend backend = _FakeDspBackend()..audioInitialized = true;
@@ -320,18 +314,7 @@ void main() {
       backend: backend,
       performanceLogging: false,
     );
-    const List<double> graphicEq = <double>[
-      1,
-      2,
-      3,
-      4,
-      5,
-      6,
-      7,
-      8,
-      9,
-      10,
-    ];
+    const List<double> graphicEq = <double>[1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
     await port.apply(
       buildLiteAudioPayload(
         const LiteAudioConfig(
@@ -387,6 +370,30 @@ void main() {
     expect(backend.fxEnabled, isFalse);
   });
 
+  test('unverified passthrough keeps the existing DSP chain', () async {
+    final _FakeDspBackend backend = _FakeDspBackend()
+      ..audioInitialized = true
+      ..passthroughAllowedValue = false
+      ..eqEnabled = true;
+    final LiteFlickDspPort port = LiteFlickDspPort(
+      backend: backend,
+      performanceLogging: false,
+    );
+    await port.applyOptions(const LiteUac2Settings(bitPerfect: true));
+    final LiteDspStatus status = await port.apply(
+      buildLiteAudioPayload(
+        const LiteAudioConfig(
+          eq: LiteEqualizerConfig(enabled: true, preampDb: -3),
+        ),
+        audioSessionId: 1,
+      ),
+    );
+
+    expect(status.skipped, contains(contains('未通过时钟或路由验证')));
+    expect(backend.eqEnabled, isTrue);
+    expect(backend.eqCalls, 0);
+  });
+
   test('AutoEQ parametric bands replace the manual curve exactly', () async {
     final _FakeDspBackend backend = _FakeDspBackend()..audioInitialized = true;
     final LiteFlickDspPort port = LiteFlickDspPort(
@@ -412,11 +419,7 @@ void main() {
                 q: .7,
                 type: LiteEqBandType.lowShelf,
               ),
-              LiteParametricEqBand(
-                frequencyHz: 3200,
-                gainDb: 3,
-                q: 1.2,
-              ),
+              LiteParametricEqBand(frequencyHz: 3200, gainDb: 3, q: 1.2),
               LiteParametricEqBand(
                 frequencyHz: 10000,
                 gainDb: -4,
@@ -438,38 +441,36 @@ void main() {
     expect(backend.eqBands.last.bandType, rust_eq.EqBandType.highShelf);
   });
 
-  test('EQ mapping includes shelves, tone and every non-neutral graphic band', () {
-    final List<rust_eq.EqBandSpec> bands = buildFlickEqBands(
-      enabled: true,
-      tone: const LiteToneControl(lowDb: 3, midDb: -2, highDb: 1),
-      graphicEq: const <double>[
-        -3,
-        2,
-        0,
-        0,
-        4,
-        -1,
-        0,
-        1,
-        0,
-        -2,
-      ],
-      frequencies: LiteAudioConfig.defaultGraphicFrequenciesHz,
-    );
-    expect(bands.first.bandType, rust_eq.EqBandType.lowShelf);
-    expect(bands.first.freqHz, 80);
-    expect(bands.last.bandType, rust_eq.EqBandType.highShelf);
-    expect(bands.last.freqHz, 12000);
-    expect(
-      bands.where((rust_eq.EqBandSpec band) => band.bandType == rust_eq.EqBandType.peaking).length,
-      7,
-    );
-  });
+  test(
+    'EQ mapping includes shelves, tone and every non-neutral graphic band',
+    () {
+      final List<rust_eq.EqBandSpec> bands = buildFlickEqBands(
+        enabled: true,
+        tone: const LiteToneControl(lowDb: 3, midDb: -2, highDb: 1),
+        graphicEq: const <double>[-3, 2, 0, 0, 4, -1, 0, 1, 0, -2],
+        frequencies: LiteAudioConfig.defaultGraphicFrequenciesHz,
+      );
+      expect(bands.first.bandType, rust_eq.EqBandType.lowShelf);
+      expect(bands.first.freqHz, 80);
+      expect(bands.last.bandType, rust_eq.EqBandType.highShelf);
+      expect(bands.last.freqHz, 12000);
+      expect(
+        bands
+            .where(
+              (rust_eq.EqBandSpec band) =>
+                  band.bandType == rust_eq.EqBandType.peaking,
+            )
+            .length,
+        7,
+      );
+    },
+  );
 }
 
 class _FakeDspBackend implements LiteFlickDspBackend {
   @override
   bool audioInitialized = false;
+  bool? passthroughAllowedValue;
   LiteAudioEngine? configuredEngine;
   bool? eqEnabled;
   double? preampDb;
@@ -592,6 +593,9 @@ class _FakeDspBackend implements LiteFlickDspBackend {
 
   @override
   Future<void> applyOptions(LiteUac2Settings settings) async {}
+
+  @override
+  Future<bool?> passthroughAllowed() async => passthroughAllowedValue;
 
   @override
   Future<void> reset() async {
