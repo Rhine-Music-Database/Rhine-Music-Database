@@ -782,8 +782,11 @@ class LiteUac2Settings {
   bool get advancedDspControlsEnabled => experimental || developerDiagnostics;
 
   LiteUac2Settings get effectiveDspSettings {
+    final LiteUac2Settings normalized = bitPerfect && rawStream
+        ? copyWith(rawStream: false)
+        : this;
     if (!advancedDspControlsEnabled) {
-      return copyWith(
+      return normalized.copyWith(
         dsdOutputMode: LiteDsdOutputMode.auto,
         dsdByteOrder: LiteDsdByteOrder.auto,
         dsdWireVariant: LiteDsdWireVariant.auto,
@@ -792,10 +795,10 @@ class LiteUac2Settings {
         tuning432Hz: false,
       );
     }
-    if (!tuning432Hz) return this;
+    if (!tuning432Hz) return normalized;
     // 432 Hz 必须走软件重采样；它和两种 passthrough 策略及 DSD 线传
     // 不能同时成立，因此固定为 PCM decimation。
-    return copyWith(
+    return normalized.copyWith(
       bitPerfect: false,
       rawStream: false,
       dsdOutputMode: LiteDsdOutputMode.forcePcm,

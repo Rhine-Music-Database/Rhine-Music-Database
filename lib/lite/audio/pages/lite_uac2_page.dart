@@ -898,6 +898,7 @@ class _AdvancedTab extends StatelessWidget {
                     link.updateUac2(
                       settings.copyWith(
                         bitPerfect: value,
+                        rawStream: value ? false : settings.rawStream,
                         tuning432Hz: value ? false : settings.tuning432Hz,
                       ),
                     ),
@@ -915,6 +916,7 @@ class _AdvancedTab extends StatelessWidget {
                     link.updateUac2(
                       settings.copyWith(
                         rawStream: value,
+                        bitPerfect: value ? false : settings.bitPerfect,
                         tuning432Hz: value ? false : settings.tuning432Hz,
                       ),
                     ),

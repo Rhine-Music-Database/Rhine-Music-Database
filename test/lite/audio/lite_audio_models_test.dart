@@ -261,6 +261,16 @@ void main() {
       expect(effective.dsdOutputMode, LiteDsdOutputMode.forcePcm);
     });
 
+    test('bit-perfect takes precedence over raw DSP bypass', () {
+      const LiteUac2Settings settings = LiteUac2Settings(
+        bitPerfect: true,
+        rawStream: true,
+      );
+      final LiteUac2Settings effective = settings.effectiveDspSettings;
+      expect(effective.bitPerfect, isTrue);
+      expect(effective.rawStream, isFalse);
+    });
+
     test('legacy partial JSON falls back to safe defaults', () {
       final LiteAudioConfig parsed = LiteAudioConfig.fromJson(<String, Object?>{
         'engine': 'lowLatency',
