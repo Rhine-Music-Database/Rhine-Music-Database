@@ -269,6 +269,7 @@ class LiteFlickAudioPort
       await _backend.stop();
     } on Object catch (error) {
       _setError('停止失败：$error', generation: _acceptedGeneration);
+      return;
     }
     _publish(
       _state.copyWith(

@@ -181,6 +181,20 @@ void main() {
       await port.dispose();
     },
   );
+
+  test('a failed native stop keeps the actionable error', () async {
+    final _FakeBackend backend = _FakeBackend()..failStop = true;
+    final LiteFlickAudioPort port = LiteFlickAudioPort(backend: backend);
+
+    await port.prepare('/tmp/song.flac', generation: 11);
+    await port.play(generation: 11);
+    await port.stop();
+
+    expect(port.state.playing, isFalse);
+    expect(port.state.error, contains('停止失败'));
+    expect(port.state.error, contains('native stop failed'));
+    await port.dispose();
+  });
 }
 
 class _FakeBackend implements LiteFlickAudioBackend {
@@ -193,6 +207,7 @@ class _FakeBackend implements LiteFlickAudioBackend {
   int pauseCalls = 0;
   int stopCalls = 0;
   int shutdownCalls = 0;
+  bool failStop = false;
   double? lastSeekSecs;
   double? lastVolume;
   double? lastReplaygainDb;
@@ -253,6 +268,7 @@ class _FakeBackend implements LiteFlickAudioBackend {
   @override
   Future<void> stop() async {
     stopCalls += 1;
+    if (failStop) throw StateError('native stop failed');
     state = 'stopped';
   }
 
