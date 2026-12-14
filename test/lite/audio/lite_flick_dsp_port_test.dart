@@ -279,6 +279,33 @@ void main() {
     expect(backend.preampDb, -2);
   });
 
+  test('release waits for an in-flight engine initialization', () async {
+    final _FakeDspBackend backend = _FakeDspBackend()..audioInitialized = true;
+    final Completer<void> started = Completer<void>();
+    final Completer<void> gate = Completer<void>();
+    backend
+      ..ensureStarted = started
+      ..ensureGate = gate;
+    final LiteFlickDspPort port = LiteFlickDspPort(
+      backend: backend,
+      performanceLogging: false,
+    );
+
+    final Future<LiteEngineStatus> configure = port.configureEngine(
+      LiteAudioEngine.lowLatency,
+    );
+    await started.future;
+    final Future<void> release = port.release();
+    gate.complete();
+
+    final LiteEngineStatus status = await configure;
+    expect(status.active, isFalse);
+    expect(status.error, contains('释放'));
+    await release;
+    expect(backend.configuredEngine, isNull);
+    expect(backend.resetCalls, 1);
+  });
+
   test('graphic EQ keeps the ten configured frequency positions', () async {
     final _FakeDspBackend backend = _FakeDspBackend()..audioInitialized = true;
     final LiteFlickDspPort port = LiteFlickDspPort(
@@ -454,9 +481,17 @@ class _FakeDspBackend implements LiteFlickDspBackend {
   double? convolverMix;
   double? extendedGainDb;
   int resetCalls = 0;
+  Completer<void>? ensureStarted;
+  Completer<void>? ensureGate;
 
   @override
-  Future<void> ensureInitialized() async {}
+  Future<void> ensureInitialized() async {
+    ensureStarted?.complete();
+    ensureStarted = null;
+    final Completer<void>? gate = ensureGate;
+    ensureGate = null;
+    if (gate != null) await gate.future;
+  }
 
   @override
   String get activeEngine => audioInitialized ? 'rust' : 'uninitialized';

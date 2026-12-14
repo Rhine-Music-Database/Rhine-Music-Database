@@ -348,13 +348,16 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
   Future<LiteEngineStatus> configureEngine(
     LiteAudioEngine engine, {
     String? deviceId,
-  }) async {
+  }) => _runExclusive(() async {
     if (_disposed) {
       return LiteEngineStatus(engine: engine, error: 'DSP 已释放');
     }
     final Stopwatch watch = Stopwatch()..start();
     try {
       await _backend.ensureInitialized();
+      if (_disposed) {
+        return LiteEngineStatus(engine: engine, error: 'DSP 已释放');
+      }
       _backend.configureEngine(engine);
       _engine = engine;
       _activeEngine = _backend.activeEngine;
@@ -373,7 +376,7 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
     } on Object catch (error) {
       return LiteEngineStatus(engine: engine, error: error.toString());
     }
-  }
+  });
 
   @override
   Future<LiteDspStatus> apply(LiteAudioPayload payload) async {

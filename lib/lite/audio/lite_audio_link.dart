@@ -389,8 +389,13 @@ class LiteAudioLink extends ChangeNotifier {
   }
 
   Future<bool> routeUac2(String deviceId) {
+    if (_disposed) return Future<bool>.value(false);
     final Completer<bool> completer = Completer<bool>();
     _uac2RouteTail = _uac2RouteTail.then((_) async {
+      if (_disposed) {
+        completer.complete(false);
+        return;
+      }
       try {
         completer.complete(await _routeUac2(deviceId));
       } on Object catch (error, stackTrace) {
@@ -401,6 +406,7 @@ class LiteAudioLink extends ChangeNotifier {
   }
 
   Future<bool> _routeUac2(String deviceId) async {
+    if (_disposed) return false;
     final Stopwatch watch = Stopwatch()..start();
     bool result = false;
     if (deviceId.isEmpty) {
@@ -451,7 +457,7 @@ class LiteAudioLink extends ChangeNotifier {
       }
       result = _uac2Status.active;
     }
-    notifyListeners();
+    if (!_disposed) notifyListeners();
     if (kDebugMode) {
       LitePerfMonitor.duration('audio_uac2_route', watch.elapsed);
       LitePerfMonitor.event('audio_uac2_route', <String, Object?>{

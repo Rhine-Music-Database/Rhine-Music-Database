@@ -164,7 +164,7 @@ class FlickNativeAudioBackend implements LiteFlickAudioBackend {
 
   @override
   Future<void> shutdown() async {
-    if (!LiteFlickRuntime.instance.initialized) return;
+    await ensureInitialized();
     await rust_audio.audioShutdown();
   }
 
