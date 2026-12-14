@@ -366,7 +366,7 @@ class LiteAudioLink extends ChangeNotifier {
                 device.serial == previousDevice.serial);
       }).firstOrNull;
       if (match != null) {
-        unawaited(routeUac2(match.id));
+        unawaited(_reconnectOrFallback(match.id));
         return;
       }
     } else if (!_config.uac2.autoReconnect) {
@@ -379,6 +379,13 @@ class LiteAudioLink extends ChangeNotifier {
       return;
     }
     if (routeLost) unawaited(_fallbackFromUsbRoute());
+  }
+
+  Future<void> _reconnectOrFallback(String deviceId) async {
+    if (await routeUac2(deviceId)) return;
+    if (_disposed) return;
+    _reconnectDevice = null;
+    await _fallbackFromUsbRoute();
   }
 
   Future<bool> routeUac2(String deviceId) {
@@ -476,6 +483,7 @@ class LiteAudioLink extends ChangeNotifier {
         _config.engine != LiteAudioEngine.usbDac) {
       return;
     }
+    _reconnectDevice = null;
     _config = _config.copyWith(engine: LiteAudioEngine.androidManaged);
     await storage.write(storageKey, jsonEncode(_config.toJson()));
     await configureEngine();

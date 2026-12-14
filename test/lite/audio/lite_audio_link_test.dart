@@ -210,6 +210,7 @@ class _RichUac2 extends _Uac2
   void Function(List<LiteUac2Device>)? _handler;
   bool playbackActive = false;
   bool exclusive = false;
+  bool rejectRoutes = false;
 
   void emitDevices(List<LiteUac2Device> devices) {
     available = devices;
@@ -218,6 +219,23 @@ class _RichUac2 extends _Uac2
 
   @override
   Future<List<LiteUac2Device>> devices() async => available;
+
+  @override
+  Future<LiteUac2Status> route(
+    String deviceId,
+    LiteUac2Settings settings,
+  ) async {
+    routeCalls += 1;
+    this.settings = settings;
+    if (rejectRoutes) {
+      return LiteUac2Status(
+        deviceId: deviceId,
+        error: 'USB DAC reconnect rejected',
+        state: LiteUac2State.error,
+      );
+    }
+    return routeStatus;
+  }
 
   @override
   void setDeviceChangeHandler(void Function(List<LiteUac2Device>)? handler) {
@@ -1047,6 +1065,40 @@ void main() {
     expect(link.uac2Status.active, isTrue);
     expect(link.config.engine, LiteAudioEngine.usbDac);
     expect(uac2.playbackActive, isTrue);
+    addTearDown(link.dispose);
+  });
+
+  test('failed UAC2 reconnect returns to managed output', () async {
+    final _RichUac2 uac2 = _RichUac2();
+    final _Dsp dsp = _Dsp();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: MemoryBasicSettingsPort(),
+      dsp: dsp,
+      uac2: uac2,
+      storageKey: 'lite-audio-config',
+    );
+    await link.load();
+    const LiteUac2Device device = LiteUac2Device(
+      id: 'usb-dac',
+      productName: 'Portable DAC',
+      vendorId: 0x1234,
+      productId: 0x5678,
+      serial: 'SN-1',
+    );
+    uac2.emitDevices(const <LiteUac2Device>[device]);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(link.uac2Status.active, isTrue);
+
+    uac2.emitDevices(const <LiteUac2Device>[]);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    uac2.rejectRoutes = true;
+    uac2.emitDevices(const <LiteUac2Device>[device]);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+
+    expect(link.uac2Status.active, isFalse);
+    expect(link.config.engine, LiteAudioEngine.androidManaged);
+    expect(dsp.configuredEngine, LiteAudioEngine.androidManaged);
     addTearDown(link.dispose);
   });
 }
