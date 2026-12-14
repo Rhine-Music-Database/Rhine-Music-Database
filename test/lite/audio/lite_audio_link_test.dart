@@ -269,6 +269,23 @@ class _BlockingSettingsStorage extends MemoryBasicSettingsPort {
   }
 }
 
+class _BlockingRouteUac2 extends _Uac2 {
+  final Completer<void> routeStarted = Completer<void>();
+  final Completer<void> releaseRoute = Completer<void>();
+
+  @override
+  Future<LiteUac2Status> route(
+    String deviceId,
+    LiteUac2Settings settings,
+  ) async {
+    routeCalls += 1;
+    this.settings = settings;
+    routeStarted.complete();
+    await releaseRoute.future;
+    return routeStatus;
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -714,6 +731,32 @@ void main() {
     expect(link.config.engine, LiteAudioEngine.lowLatency);
     expect(dsp.configuredEngine, LiteAudioEngine.lowLatency);
     expect(uac2.clearCalls, greaterThanOrEqualTo(1));
+  });
+
+  test('clear route waits for an in-flight UAC2 route', () async {
+    final _BlockingRouteUac2 uac2 = _BlockingRouteUac2();
+    final _Dsp dsp = _Dsp();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: MemoryBasicSettingsPort(),
+      dsp: dsp,
+      uac2: uac2,
+      storageKey: 'lite-audio-config',
+    );
+    addTearDown(link.dispose);
+    await link.load();
+
+    final Future<bool> route = link.routeUac2('dac');
+    await uac2.routeStarted.future;
+    final Future<bool> clear = link.routeUac2('');
+    expect(uac2.clearCalls, 0);
+    uac2.releaseRoute.complete();
+
+    expect(await route, isTrue);
+    expect(await clear, isTrue);
+    expect(uac2.clearCalls, 1);
+    expect(link.uac2Status.active, isFalse);
+    expect(link.config.engine, LiteAudioEngine.androidManaged);
   });
 
   test('clear route returns to system-managed output', () async {

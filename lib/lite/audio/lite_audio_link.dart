@@ -53,7 +53,7 @@ class LiteAudioLink extends ChangeNotifier {
   bool _audioListenerAttached = false;
   bool _uac2HandlerAttached = false;
   bool _sessionProbeInFlight = false;
-  bool _uac2RouteInFlight = false;
+  Future<void> _uac2RouteTail = Future<void>.value();
   bool _audioReleased = false;
   LiteUac2Device? _reconnectDevice;
   Timer? _commitTimer;
@@ -190,7 +190,7 @@ class LiteAudioLink extends ChangeNotifier {
     final LiteAudioConfig snapshot = _config;
     if (snapshot.engine != LiteAudioEngine.usbDac && _uac2Status.active) {
       // 默认/低延迟是系统托管链路，不能与已经注册的 UAC2 直传同时存在。
-      await routeUac2('');
+      if (!await routeUac2('')) return false;
     }
     if (snapshot.engine != _lastConfiguredEngine) {
       await configureEngine();
@@ -366,14 +366,16 @@ class LiteAudioLink extends ChangeNotifier {
     if (routeLost) unawaited(_fallbackFromUsbRoute());
   }
 
-  Future<bool> routeUac2(String deviceId) async {
-    if (_uac2RouteInFlight) return false;
-    _uac2RouteInFlight = true;
-    try {
-      return await _routeUac2(deviceId);
-    } finally {
-      _uac2RouteInFlight = false;
-    }
+  Future<bool> routeUac2(String deviceId) {
+    final Completer<bool> completer = Completer<bool>();
+    _uac2RouteTail = _uac2RouteTail.then((_) async {
+      try {
+        completer.complete(await _routeUac2(deviceId));
+      } on Object catch (error, stackTrace) {
+        completer.completeError(error, stackTrace);
+      }
+    });
+    return completer.future;
   }
 
   Future<bool> _routeUac2(String deviceId) async {
