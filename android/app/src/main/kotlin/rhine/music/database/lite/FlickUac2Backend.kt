@@ -91,6 +91,7 @@ internal class FlickUac2Backend(
     private var nativeReady = false
 
     fun attach() {
+        resumePendingRelease()
         adoptRetainedConnection()
         registerHotplugReceiver()
         maybeRequestConnectedDevicePermission()
@@ -159,6 +160,17 @@ internal class FlickUac2Backend(
             stoppingConnection = active
             stopFailureReason = "保留的 Flick USB 会话仍未停止"
         }
+    }
+
+    private fun resumePendingRelease() {
+        if (connection != null) return
+        val active = pendingReleaseConnection ?: return
+        pendingReleaseConnection = null
+        connection = active
+        playbackActive = false
+        stoppingConnection = active
+        stopFailureReason = "继续释放上一次退出时未停止的 Flick USB 会话"
+        if (nativeReady) deactivate()
     }
 
     private fun reregisterAdoptedConnection() {
@@ -798,6 +810,14 @@ internal class FlickUac2Backend(
                         if (deferredDeactivate === this) deferredDeactivate = null
                         stopFailureReason =
                             "Flick USB 会话在 $DEACTIVATE_TIMEOUT_MS ms 内未停止"
+                        if (connection === active) {
+                            pendingReleaseConnection = active
+                            connection = null
+                            selectedFormat = null
+                            playbackActive = false
+                            stoppingConnection = null
+                            adoptedRetainedConnection = false
+                        }
                         notifyChange("stop-timeout")
                     }
                 }
@@ -820,6 +840,7 @@ internal class FlickUac2Backend(
         adoptedRetainedConnection = false
         connection = null
         selectedFormat = null
+        if (pendingReleaseConnection === active) pendingReleaseConnection = null
         if (retainedConnection === active) retainedConnection = null
         retainedFormat = null
         retainedSettings = emptyMap()
@@ -1420,5 +1441,6 @@ internal class FlickUac2Backend(
         private var retainedFormat: UsbFormat? = null
         private var retainedSettings: Map<String, Any?> = emptyMap()
         private var retainedStopping = false
+        private var pendingReleaseConnection: DirectConnection? = null
     }
 }
