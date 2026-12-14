@@ -48,6 +48,13 @@ internal class FlickUac2Backend(
         val isNativeDsd: Boolean,
     )
 
+    private data class DirectAltCapability(
+        val formatTag: String,
+        val bitResolution: Int,
+        val channels: Int,
+        val sampleRates: List<Int>,
+    )
+
     private val channel = MethodChannel(messenger, CHANNEL)
     private val native = MainActivity()
     private val handler = Handler(Looper.getMainLooper())
@@ -146,7 +153,6 @@ internal class FlickUac2Backend(
         val usbManager = context.getSystemService(Context.USB_SERVICE) as? UsbManager
             ?: return emptyList()
         val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-        val routeDevice = matchingAudioDevice(audioManager, connection?.device)
         val capabilities = nativeCapabilities()
         val systemMax = audioManager
             ?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
@@ -160,6 +166,25 @@ internal class FlickUac2Backend(
             .sortedBy { it.deviceName }
             .map { device ->
                 val isActive = connection?.device?.deviceName == device.deviceName
+                val routeDevice = matchingAudioDevice(audioManager, device)
+                val altFormats: List<Map<String, Any?>> = if (isActive) {
+                    capabilities?.altSettings
+                        ?.filter { it.formatTag == "PCM" }
+                        ?.flatMap { alt ->
+                            alt.sampleRates.map { rate ->
+                                mapOf(
+                                    "sampleRate" to rate,
+                                    "bitDepth" to alt.bitResolution,
+                                    "channels" to alt.channels,
+                                    "isDop" to false,
+                                    "isNativeDsd" to false,
+                                )
+                            }
+                        }
+                        .orEmpty()
+                } else {
+                    emptyList()
+                }
                 val supportedRates = if (isActive && capabilities?.sampleRates?.isNotEmpty() == true) {
                     capabilities.sampleRates
                 } else {
@@ -187,18 +212,22 @@ internal class FlickUac2Backend(
                         (systemVolume.toDouble() / systemMax).coerceIn(0.0, 1.0)
                     else -> null
                 }
-                val formats = buildList {
-                    for (rate in supportedRates) {
-                        for (depth in supportedDepths) {
-                            add(
-                                mapOf(
-                                    "sampleRate" to rate,
-                                    "bitDepth" to depth,
-                                    "channels" to channels,
-                                    "isDop" to false,
-                                    "isNativeDsd" to false,
-                                ),
-                            )
+                val formats = if (altFormats.isNotEmpty()) {
+                    altFormats.distinct()
+                } else {
+                    buildList {
+                        for (rate in supportedRates) {
+                            for (depth in supportedDepths) {
+                                add(
+                                    mapOf(
+                                        "sampleRate" to rate,
+                                        "bitDepth" to depth,
+                                        "channels" to channels,
+                                        "isDop" to false,
+                                        "isNativeDsd" to false,
+                                    ),
+                                )
+                            }
                         }
                     }
                 }
@@ -672,6 +701,13 @@ internal class FlickUac2Backend(
             )
         }
         val capabilities = nativeCapabilities()
+        val bestPcmAlt = capabilities?.altSettings
+            ?.filter { it.formatTag == "PCM" }
+            ?.maxWithOrNull(
+                compareBy<DirectAltCapability> { it.sampleRates.maxOrNull() ?: 0 }
+                    .thenBy { it.bitResolution }
+                    .thenBy { it.channels },
+            )
         val rates = capabilities?.sampleRates?.takeIf { it.isNotEmpty() }
             ?: matchingAudioDevice(
                 contextProvider()?.getSystemService(Context.AUDIO_SERVICE) as? AudioManager,
@@ -685,9 +721,11 @@ internal class FlickUac2Backend(
             )?.encodings?.toList()?.mapNotNull(::bitDepthForEncoding)
             ?: listOf(24)
         return UsbFormat(
-            sampleRate = rates.maxOrNull() ?: 48000,
-            bitDepth = depths.maxOrNull() ?: 24,
-            channels = capabilities?.channels?.maxOrNull() ?: 2,
+            sampleRate = bestPcmAlt?.sampleRates?.maxOrNull()
+                ?: rates.maxOrNull()
+                ?: 48000,
+            bitDepth = bestPcmAlt?.bitResolution ?: depths.maxOrNull() ?: 24,
+            channels = bestPcmAlt?.channels ?: capabilities?.channels?.maxOrNull() ?: 2,
             isDop = false,
             isNativeDsd = false,
         )
@@ -833,6 +871,30 @@ internal class FlickUac2Backend(
                 sampleRates = direct.intList("supported_sample_rates"),
                 bitDepths = direct.intList("supported_bit_depths"),
                 channels = direct.intList("supported_channels"),
+                altSettings = buildList {
+                    val array = direct.optJSONArray("available_alt_settings")
+                    for (index in 0 until (array?.length() ?: 0)) {
+                        val item = array?.optJSONObject(index) ?: continue
+                        add(
+                            DirectAltCapability(
+                                formatTag = item.optString("format_tag"),
+                                bitResolution = item.optInt("bit_resolution", 0),
+                                channels = item.optInt("channels", 0),
+                                sampleRates = item
+                                    .optJSONArray("sample_rates")
+                                    ?.let { rates ->
+                                        buildList {
+                                            for (rateIndex in 0 until rates.length()) {
+                                                val rate = rates.optInt(rateIndex, 0)
+                                                if (rate > 0) add(rate)
+                                            }
+                                        }
+                                    }
+                                    .orEmpty(),
+                            ),
+                        )
+                    }
+                },
             )
         }.getOrNull()
     }
@@ -1109,6 +1171,7 @@ internal class FlickUac2Backend(
         val sampleRates: List<Int>,
         val bitDepths: List<Int>,
         val channels: List<Int>,
+        val altSettings: List<DirectAltCapability>,
     )
 
     private fun JSONObject.intList(key: String): List<Int> {
