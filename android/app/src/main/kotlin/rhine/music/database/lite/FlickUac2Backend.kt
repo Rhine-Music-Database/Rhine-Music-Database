@@ -183,7 +183,7 @@ internal class FlickUac2Backend(
             Log.w(TAG, "Failed to restore retained UAC2 registration", error)
             adoptedRetainedConnection = false
             runCatching { native.nativeClearRustDirectUsbPlayback() }
-            releaseDirectConnection(active)
+            deactivate()
         }
     }
 
