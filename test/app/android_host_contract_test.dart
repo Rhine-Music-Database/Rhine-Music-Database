@@ -386,6 +386,10 @@ void main() {
       expect(host, contains('abandonAudioFocusRequest'));
       expect(uac2, isNot(contains('AudioFocus')));
       expect(uac2, isNot(contains('requestAudioFocus')));
+      expect(uac2, contains('"engine"'));
+      expect(uac2, contains('dsd_effective_mode'));
+      expect(uac2, contains('stream_active'));
+      expect(uac2, isNot(contains('transport == "dop"')));
     });
 
     test('Qt and Flutter migrate the same plugin session cookies', () {

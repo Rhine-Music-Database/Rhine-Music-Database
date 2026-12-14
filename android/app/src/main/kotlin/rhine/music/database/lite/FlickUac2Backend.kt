@@ -718,6 +718,7 @@ internal class FlickUac2Backend(
 
     private fun activeStatus(active: DirectConnection, state: String): Map<String, Any?> {
         val format = nativeCurrentFormat() ?: selectedFormat
+        val actualState = nativeDirectState(fallback = state)
         val hardware = hasHardwareVolume()
         val volume = if (hardware) {
             runCatching { native.nativeGetRustDirectUsbHardwareVolume() }
@@ -730,7 +731,7 @@ internal class FlickUac2Backend(
             "deviceId" to active.device.deviceName,
             "connected" to true,
             "active" to true,
-            "state" to state,
+            "state" to actualState.state,
             "routeLabel" to "${safeProductName(active.device)} · Flick USB 直传",
             "routeType" to "usb",
             "externallyRouted" to true,
@@ -764,9 +765,44 @@ internal class FlickUac2Backend(
             } else {
                 "USB DAC 未暴露硬件音量，Flick 将使用系统媒体音量层。"
             },
-            "warning" to "",
-            "error" to "",
+            "warning" to actualState.warning,
+            "error" to actualState.error,
         )
+    }
+
+    private data class DirectState(
+        val state: String,
+        val warning: String = "",
+        val error: String = "",
+    )
+
+    private fun nativeDirectState(fallback: String): DirectState {
+        if (deferredDeactivate != null) {
+            return DirectState(
+                state = "error",
+                error = "等待 Flick USB 会话停止，暂未释放设备",
+            )
+        }
+        val root = nativeDebugRoot() ?: return DirectState(fallback)
+        val direct = root.optJSONObject("direct_usb") ?: return DirectState(fallback)
+        val engineState = direct.optString("engine_state").lowercase()
+        val reason = direct.optString("engine_state_reason").takeIf { it.isNotBlank() }
+        if (engineState == "error") {
+            return DirectState(
+                state = "error",
+                error = reason ?: "Flick USB 直传失败",
+            )
+        }
+        val streamActive = if (direct.has("stream_active")) {
+            direct.optBoolean("stream_active", false)
+        } else {
+            null
+        }
+        return when {
+            streamActive == true -> DirectState("streaming")
+            fallback == "streaming" -> DirectState("connected")
+            else -> DirectState(fallback)
+        }
     }
 
     private fun findPlaybackInterfaces(
@@ -885,16 +921,18 @@ internal class FlickUac2Backend(
     }
 
     private fun nativeCurrentFormat(): UsbFormat? {
-        val root = readNativeDebugJson()?.let { runCatching { JSONObject(it) }.getOrNull() }
-            ?: return null
+        val root = nativeDebugRoot() ?: return null
+        val engine = root.optJSONObject("engine")
         val direct = root.optJSONObject("direct_usb") ?: return null
         val sampleRate = direct.optInt("playback_format_sample_rate", 0)
         val bitDepth = direct.optInt("playback_format_bit_depth", 0)
         val channels = direct.optInt("playback_format_channels", 0)
         if (sampleRate <= 0 || bitDepth <= 0 || channels <= 0) return null
         val transport = direct.optString("transport_format").lowercase()
-        val isDop = transport == "dop"
-        val isNativeDsd = transport == "dsd"
+        val effectiveDsdMode = engine?.optString("dsd_effective_mode").orEmpty().lowercase()
+        val isDop = effectiveDsdMode == "dop"
+        val isNativeDsd = effectiveDsdMode == "native" ||
+            (effectiveDsdMode.isEmpty() && transport == "dsd")
         val effectiveSampleRate = if (isNativeDsd) {
             val subslot = direct.optInt("transport_subslot_size", 4).coerceIn(1, 4)
             sampleRate * 8 * subslot
@@ -916,6 +954,9 @@ internal class FlickUac2Backend(
         } else {
             null
         }
+
+    private fun nativeDebugRoot(): JSONObject? =
+        readNativeDebugJson()?.let { runCatching { JSONObject(it) }.getOrNull() }
 
     private fun hasHardwareVolume(): Boolean =
         activeConnectionUsable() &&
