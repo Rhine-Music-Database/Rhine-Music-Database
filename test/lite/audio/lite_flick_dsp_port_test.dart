@@ -389,10 +389,40 @@ void main() {
       ),
     );
 
-    expect(status.skipped, contains(contains('未通过时钟或路由验证')));
+    expect(status.skipped, contains(contains('未获验证')));
+    expect(status.retained, isTrue);
+    expect(status.active, isTrue);
     expect(backend.eqEnabled, isTrue);
     expect(backend.eqCalls, 0);
   });
+
+  test(
+    'unknown passthrough verification keeps the existing DSP chain',
+    () async {
+      final _FakeDspBackend backend = _FakeDspBackend()
+        ..audioInitialized = true
+        ..passthroughAllowedValue = null
+        ..eqEnabled = true;
+      final LiteFlickDspPort port = LiteFlickDspPort(
+        backend: backend,
+        performanceLogging: false,
+      );
+      await port.applyOptions(const LiteUac2Settings(rawStream: true));
+      final LiteDspStatus status = await port.apply(
+        buildLiteAudioPayload(
+          const LiteAudioConfig(
+            eq: LiteEqualizerConfig(enabled: true, preampDb: -3),
+          ),
+          audioSessionId: 1,
+        ),
+      );
+
+      expect(status.skipped, contains(contains('无法读取')));
+      expect(status.retained, isTrue);
+      expect(backend.eqEnabled, isTrue);
+      expect(backend.eqCalls, 0);
+    },
+  );
 
   test('AutoEQ parametric bands replace the manual curve exactly', () async {
     final _FakeDspBackend backend = _FakeDspBackend()..audioInitialized = true;
@@ -470,7 +500,7 @@ void main() {
 class _FakeDspBackend implements LiteFlickDspBackend {
   @override
   bool audioInitialized = false;
-  bool? passthroughAllowedValue;
+  bool? passthroughAllowedValue = true;
   LiteAudioEngine? configuredEngine;
   bool? eqEnabled;
   double? preampDb;

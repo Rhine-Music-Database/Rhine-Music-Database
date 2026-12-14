@@ -448,10 +448,11 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
     try {
       final Map<String, Object?> eqMap = payload.eq;
       if (_options.bitPerfect || _options.rawStream) {
-        if (await _backend.passthroughAllowed() == false) {
+        if (await _backend.passthroughAllowed() != true) {
           return LiteDspStatus(
             sessionId: payload.audioSessionId,
-            skipped: const <String>['Bit-perfect/原始流模式未通过时钟或路由验证，已保留 DSP 配置'],
+            skipped: const <String>['Bit-perfect/原始流模式未获验证或无法读取，已保留 DSP 配置'],
+            retained: true,
           );
         }
         await _backend.setEqualizer(

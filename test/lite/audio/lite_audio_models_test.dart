@@ -483,6 +483,11 @@ void main() {
       expect(dsp.active, isTrue);
       expect(dsp.applied, hasLength(2));
       expect(dsp.skipped, contains('卷积'));
+
+      final LiteDspStatus retained = LiteDspStatus.fromMap(<String, Object?>{
+        'retained': true,
+      });
+      expect(retained.active, isTrue);
     });
   });
 }

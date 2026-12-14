@@ -52,14 +52,16 @@ class LiteDspStatus {
     this.applied = const <String>[],
     this.skipped = const <String>[],
     this.message = '',
+    this.retained = false,
   });
 
   final int? sessionId;
   final List<String> applied;
   final List<String> skipped;
   final String message;
+  final bool retained;
 
-  bool get active => applied.isNotEmpty;
+  bool get active => applied.isNotEmpty || retained;
 
   factory LiteDspStatus.fromMap(Object? value) {
     final Map<String, Object?> map = _map(value);
@@ -70,6 +72,7 @@ class LiteDspStatus {
       applied: _strings(map['applied']),
       skipped: _strings(map['skipped']),
       message: _text(map['message']),
+      retained: map['retained'] == true,
     );
   }
 }
