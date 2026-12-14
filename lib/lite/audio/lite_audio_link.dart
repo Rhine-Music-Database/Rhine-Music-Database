@@ -54,6 +54,7 @@ class LiteAudioLink extends ChangeNotifier {
   bool _dspStatusListenerAttached = false;
   bool _uac2HandlerAttached = false;
   bool _sessionProbeInFlight = false;
+  bool _streamInfoRefreshRequested = false;
   Future<void> _uac2RouteTail = Future<void>.value();
   bool _audioReleased = false;
   LiteUac2Device? _reconnectDevice;
@@ -61,6 +62,7 @@ class LiteAudioLink extends ChangeNotifier {
   Completer<bool>? _commitCompleter;
   Future<bool>? _commitInFlight;
   Future<void>? _dspApplyInFlight;
+  Future<void>? _streamInfoRefreshInFlight;
   Future<void>? _shutdownInFlight;
 
   /// 当前音频链路流信息（如 `48kHz 24-Bit`），每 2 秒从链路真值刷新：
@@ -771,7 +773,30 @@ class LiteAudioLink extends ChangeNotifier {
   @visibleForTesting
   Future<void> refreshStreamInfo() => _refreshStreamInfoNow();
 
-  Future<void> _refreshStreamInfoNow() async {
+  Future<void> _refreshStreamInfoNow() {
+    if (_disposed) return Future<void>.value();
+    _streamInfoRefreshRequested = true;
+    final Future<void>? running = _streamInfoRefreshInFlight;
+    if (running != null) return running;
+
+    late final Future<void> operation;
+    operation = _drainStreamInfoRefreshes().whenComplete(() {
+      if (identical(_streamInfoRefreshInFlight, operation)) {
+        _streamInfoRefreshInFlight = null;
+      }
+    });
+    _streamInfoRefreshInFlight = operation;
+    return operation;
+  }
+
+  Future<void> _drainStreamInfoRefreshes() async {
+    while (_streamInfoRefreshRequested && !_disposed) {
+      _streamInfoRefreshRequested = false;
+      await _refreshStreamInfoOnce();
+    }
+  }
+
+  Future<void> _refreshStreamInfoOnce() async {
     if (_uac2Status.active) await refreshUac2RouteStatus();
     final String label = await _streamLabel();
     if (_disposed) return;

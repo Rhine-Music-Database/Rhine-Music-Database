@@ -385,6 +385,33 @@ class _RetainedUac2 extends _RichUac2 implements LiteUac2StatusPort {
   );
 }
 
+class _SequencedStatusUac2 extends _RichUac2 implements LiteUac2StatusPort {
+  final Completer<void> firstStarted = Completer<void>();
+  final Completer<void> releaseFirst = Completer<void>();
+  int statusCalls = 0;
+
+  @override
+  Future<LiteUac2Status> status() async {
+    statusCalls += 1;
+    final int sampleRate = statusCalls == 1 ? 48000 : 96000;
+    if (statusCalls == 1) {
+      firstStarted.complete();
+      await releaseFirst.future;
+    }
+    return LiteUac2Status(
+      deviceId: 'dac',
+      connected: true,
+      active: true,
+      state: LiteUac2State.streaming,
+      currentFormat: LiteUac2AudioFormat(
+        sampleRate: sampleRate,
+        bitDepth: 24,
+        channels: 2,
+      ),
+    );
+  }
+}
+
 class _StreamInfoAudio extends _Audio implements LiteStreamInfoPort {
   _StreamInfoAudio({
     required this.engineSampleRateValue,
@@ -1018,6 +1045,31 @@ void main() {
     );
     await link.refreshStreamInfo();
     expect(link.streamInfo.value, isEmpty);
+  });
+
+  test('streamInfo serializes refreshes with latest state winning', () async {
+    final _SequencedStatusUac2 uac2 = _SequencedStatusUac2();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: MemoryBasicSettingsPort(),
+      dsp: _Dsp(),
+      uac2: uac2,
+      storageKey: 'lite-audio-config',
+      streamInfoPollingEnabled: false,
+    );
+    addTearDown(link.dispose);
+    await link.load();
+    expect(await link.routeUac2('dac'), isTrue);
+
+    final Future<void> first = link.refreshStreamInfo();
+    await uac2.firstStarted.future;
+    final Future<void> second = link.refreshStreamInfo();
+    uac2.releaseFirst.complete();
+    await Future.wait(<Future<void>>[first, second]);
+
+    expect(uac2.statusCalls, 2);
+    expect(link.uac2Status.currentFormat?.sampleRate, 96000);
+    expect(link.streamInfo.value, '96kHz 24-Bit');
   });
 
   test('updateUac2 reports a failed active-route reapply', () async {
