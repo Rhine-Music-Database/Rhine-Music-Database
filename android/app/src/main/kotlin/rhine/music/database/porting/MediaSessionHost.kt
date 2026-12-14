@@ -15,6 +15,19 @@ import android.media.session.MediaSession
 import android.os.Build
 import android.util.Log
 
+internal enum class AudioFocusUpdate { acquire, release, none }
+
+internal fun audioFocusUpdateFor(
+    playingNow: Boolean,
+    focusHeld: Boolean,
+): AudioFocusUpdate = when {
+    playingNow && !focusHeld -> AudioFocusUpdate.acquire
+    !playingNow && focusHeld -> AudioFocusUpdate.release
+    else -> AudioFocusUpdate.none
+}
+
+internal fun shouldDuckSystemAudio(playingNow: Boolean): Boolean = playingNow
+
 /**
  * 原生媒体会话后端的共享状态与静态入口（Qt Android → Flutter 的 1:1 移植）。
  *
@@ -98,8 +111,13 @@ object MediaSessionHost {
      * 只有仍在 pendingActions 里的动作会交给新 sink，因此换 sink 不会产生重复交付。
      */
     fun install(context: Context, dispatch: (String) -> Unit) {
-        if (appContext == null) {
-            appContext = context.applicationContext
+        val application = appContext ?: context.applicationContext
+        appContext = application
+        // Audio focus is not a foreground-service capability. Initializing it
+        // here keeps focus ownership available even if Android rejects the
+        // notification service start.
+        if (audioManager == null) {
+            audioManager = application.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         }
         commandSink = dispatch
         drainPending()
@@ -240,8 +258,10 @@ object MediaSessionHost {
             // recycle 之后就是 use-after-free。丢掉引用交给 GC。
             coverBitmap = decoded
         }
-        if (playing) {
-            acquireFocus()
+        when (audioFocusUpdateFor(playing, focusHeld)) {
+            AudioFocusUpdate.acquire -> acquireFocus()
+            AudioFocusUpdate.release -> releaseFocus()
+            AudioFocusUpdate.none -> Unit
         }
         instance?.publish()
     }
@@ -470,7 +490,11 @@ object MediaSessionHost {
             restoreDuckedVolume()
             enqueue("pause")
         } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
-            duckSystemVolume()
+            if (shouldDuckSystemAudio(playing)) {
+                duckSystemVolume()
+            } else {
+                restoreDuckedVolume()
+            }
         }
     }
 
