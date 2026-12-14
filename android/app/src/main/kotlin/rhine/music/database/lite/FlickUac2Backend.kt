@@ -34,6 +34,12 @@ internal fun uac2PermissionCallbackTarget(
     expiredRequestId: Int?,
 ): Boolean = pendingRequestId == callbackRequestId || expiredRequestId == callbackRequestId
 
+internal fun uac2HardwareMuteTarget(
+    volumeFraction: Double,
+    systemMuted: Boolean,
+    explicitHardwareMute: Boolean?,
+): Boolean = explicitHardwareMute ?: (volumeFraction <= 0.0 || systemMuted)
+
 internal class FlickUac2Backend(
     messenger: BinaryMessenger,
     private val contextProvider: () -> Context?,
@@ -85,6 +91,7 @@ internal class FlickUac2Backend(
     private var killUsbOnQuit = true
     private var developerMode = false
     private var systemVolumeSync: Runnable? = null
+    private var explicitHardwareMute: Boolean? = null
     private val volumeSyncWorker = Executors.newSingleThreadExecutor { task ->
         Thread(task, "lite-uac2-volume-sync").apply { isDaemon = true }
     }
@@ -291,6 +298,16 @@ internal class FlickUac2Backend(
         val max = manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
         val fraction =
             manager.getStreamVolume(AudioManager.STREAM_MUSIC).toDouble() / max
+        val systemMuted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            manager.isStreamMute(AudioManager.STREAM_MUSIC)
+        } else {
+            false
+        }
+        val hardwareMute = uac2HardwareMuteTarget(
+            fraction,
+            systemMuted,
+            explicitHardwareMute,
+        )
         if (connection == null || stoppingConnection != null) return
         if (!volumeSyncInFlight.compareAndSet(false, true)) return
         try {
@@ -307,6 +324,9 @@ internal class FlickUac2Backend(
                             generation,
                             false,
                         )
+                    }
+                    runCatching {
+                        native.nativeSetRustDirectUsbHardwareMute(hardwareMute, generation)
                     }
                 } finally {
                     volumeSyncInFlight.set(false)
@@ -698,9 +718,13 @@ internal class FlickUac2Backend(
                 MainActivity.nativeGetRustDirectUsbHardwareVolumeGeneration(true)
             }.getOrDefault(-1)
             if (generation < 0) return false
-            return runCatching {
+            val previous = explicitHardwareMute
+            explicitHardwareMute = muted
+            val applied = runCatching {
                 native.nativeSetRustDirectUsbHardwareMute(muted, generation)
             }.getOrDefault(false)
+            if (!applied) explicitHardwareMute = previous
+            return applied
         }
         if (hardwareOnly) return false
         val context = contextProvider() ?: return false
@@ -772,6 +796,7 @@ internal class FlickUac2Backend(
         if (connection != null && !deactivate()) {
             error("Previous Flick USB session is still stopping")
         }
+        explicitHardwareMute = null
 
         val opened = usbManager.openDevice(device)
             ?: error("Failed to open USB device $deviceName")
@@ -886,6 +911,7 @@ internal class FlickUac2Backend(
         adoptedRetainedConnection = false
         connection = null
         selectedFormat = null
+        explicitHardwareMute = null
         if (pendingReleaseConnection === active) pendingReleaseConnection = null
         if (retainedConnection === active) retainedConnection = null
         retainedFormat = null
