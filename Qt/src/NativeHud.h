@@ -399,6 +399,7 @@ class NativeHud : public QObject {
     void impulseRequested();
     void pluginPackageRequested();
     void mvRequested();
+    void rehearsalRequested();
     void songMvRequested(QJsonObject track, QString videoID);
     void queueFeedbackShown(const QString &message);
     void archiveOverviewPreviewRequested(int position);
@@ -632,6 +633,7 @@ class NativeHud : public QObject {
     void suspendLyricsControls();
     void musicAction(const QStringList &parts, const QString &action);
     void playerAction(const QStringList &parts);
+    bool canRehearse() const;
     QJsonArray ink() const;
     void op(QJsonArray command);
     void save();

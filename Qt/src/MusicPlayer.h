@@ -55,6 +55,24 @@ class MusicPlayer : public QObject {
     void setQuality(const QString &value);
     void refreshQualityPreference();
     void setMode(const QString &value);
+    QString preferredMode() const {
+#if RHINE_REHEARSAL
+        if (!m_modeBeforeAnalysis.isEmpty()) {
+            return m_modeBeforeAnalysis;
+        }
+#endif
+        return mode;
+    }
+#if RHINE_REHEARSAL
+    // A nonempty track arms repeat-one for this analysis job. An empty track
+    // releases only that job, even when a later job analyses the same song.
+    void setAnalysisRepeat(const QString &job, const QString &track);
+    // 服务持有唯一播放意图。非零票据只允许为当前曲目提交一次完整混音。
+    QString continuousMix = "off";
+    quint64 mixTicket = 0;
+    void setContinuousMix(const QString &preset);
+    void provideContinuousMix(quint64 ticket, const QString &path);
+#endif
     void setAlternative(bool enabled);
     void setPauseAfterCurrentTrack(bool enabled);
     void clearHistory();
@@ -108,6 +126,13 @@ class MusicPlayer : public QObject {
     double m_lastPoll = -1;
     std::optional<double> m_resumePosition;
     bool m_resumePaused = false;
+#if RHINE_REHEARSAL
+    QString m_analysisRepeatJob, m_modeBeforeAnalysis;
+    void clearAnalysisRepeat();
+    int m_mixEpoch = 0;
+    double m_pendingMixFraction = -1.;
+    void waitForContinuousMix(bool reload);
+#endif
     bool m_restoringSession = false;
     int m_recoveryAttempts = 0;
     // 60 秒窗口内已花掉的重连时间戳（毫秒）：整张歌单都失败时不让客户端狂刷服务端。

@@ -652,7 +652,11 @@ void NativeHud::detail(double width, double opacity) {
         text(detailIdLabel(item["id"].toString()), 60, 845 + footerShift, 37);
         text("MUSIC DATABASE", 60, 893 + footerShift, 10);
         text("DRAG TO INSPECT", 60, 917 + footerShift, 10);
-        button("查看封面 ↗", 60, 944 + footerShift, 260, 35, "viewer", 14);
+        const bool rehearsal = canRehearse();
+        button("查看封面 ↗", 60, 944 + footerShift, rehearsal ? 143 : 260, 35, "viewer", 14);
+        if (rehearsal) {
+            button("排练室 ↗", 214, 944 + footerShift, 154, 35, "player:rehearsal", 14, "demibold");
+        }
         if (lyricsMode) {
             lyricsPanel(x, usable);
             restore();

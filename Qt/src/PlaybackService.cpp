@@ -230,7 +230,10 @@ PlaybackService::PlaybackService(QString root, QString guiExecutable, bool offli
             // 走 MusicPlayer::volume，系统面板调音量也会同步持久化 volume 偏好。
             m_player.volume(action.mid(7).toDouble());
         } else if (action.startsWith("seek:")) {
-            m_host.mediaControl("seek", action.mid(5).toDouble());
+            const auto duration = m_player.state["duration"].toDouble();
+            if (duration > 0) {
+                m_player.seek(action.mid(5).toDouble() / duration);
+            }
         } else if (action.startsWith("mode:")) {
             // 系统媒体控件写循环/随机；shuffle:off 恢复进入随机前的模式。
             const auto mode = action.mid(5);
@@ -238,8 +241,8 @@ PlaybackService::PlaybackService(QString root, QString guiExecutable, bool offli
                 m_player.setMode(m_lastNonShuffleMode);
             } else {
                 if (mode == QLatin1String("shuffle") &&
-                    m_player.mode != QLatin1String("shuffle")) {
-                    m_lastNonShuffleMode = m_player.mode;
+                    m_player.preferredMode() != QLatin1String("shuffle")) {
+                    m_lastNonShuffleMode = m_player.preferredMode();
                 }
                 m_player.setMode(mode);
             }
@@ -260,6 +263,11 @@ PlaybackService::PlaybackService(QString root, QString guiExecutable, bool offli
 #endif
                 if (guiDisconnected) {
                     m_gui.clear();
+#if RHINE_REHEARSAL
+                    if (m_player.mode != m_player.preferredMode()) {
+                        m_player.setMode(m_player.preferredMode());
+                    }
+#endif
 #ifdef Q_OS_LINUX
                     m_guiBackend.clear();
                     m_interfaceReadyDeadline.stop();
@@ -297,8 +305,8 @@ PlaybackService::PlaybackService(QString root, QString guiExecutable, bool offli
         m_player.tick(m_clock.elapsed() / 1000.0, true);
 #ifdef Q_OS_LINUX
         // MPRIS 的曲目、进度、播放状态与循环模式由服务持有；Host 内部按 1 秒节流后上报。
-        if (m_player.mode != QLatin1String("shuffle")) {
-            m_lastNonShuffleMode = m_player.mode;
+        if (m_player.preferredMode() != QLatin1String("shuffle")) {
+            m_lastNonShuffleMode = m_player.preferredMode();
         }
         // 自然播到末尾时也进入停止态，让面板显示 Stopped 且再次播放从头开始。
         // ended 是自增序号（AudioPlayer 每次自然播完 +1），不是布尔值；
@@ -746,6 +754,12 @@ QJsonObject PlaybackService::hostCommand(const QString &method, const QJsonObjec
     } else if (method == "mediaControl") {
         m_host.mediaControl(arguments["action"].toString(), arguments["value"].toDouble());
     } else if (method == "mediaLoad") {
+#if RHINE_REHEARSAL
+        if (m_player.continuousMix != "off") {
+            result["value"] = false;
+            return result;
+        }
+#endif
         result["value"] = m_host.mediaLoad(arguments["url"].toString(), arguments["alternative"].toBool(),
                                            arguments["position"].toDouble(), arguments["paused"].toBool());
     } else if (method == "invalidateMetadata") {
@@ -774,7 +788,8 @@ bool PlaybackService::playerCommand(const QString &method, const QJsonObject &ar
                 : std::optional(MusicPlayer::CollectionSource{collection["key"].toString(),
                                                                collection["ids"].toArray(),
                                                                collection["restart"].toBool(),
-                                                               collection["temporary"].toBool()}));
+                                                               collection["temporary"].toBool()}),
+            arguments["loadPaused"].toBool());
     } else if (method == "enqueue") {
         m_player.enqueue(arguments["track"].toObject(), arguments["next"].toBool());
     } else if (method == "loadQueue") {
@@ -800,6 +815,14 @@ bool PlaybackService::playerCommand(const QString &method, const QJsonObject &ar
         m_player.setQuality(arguments["value"].toString());
     } else if (method == "mode") {
         m_player.setMode(arguments["value"].toString());
+#if RHINE_REHEARSAL
+    } else if (method == "analysisRepeat") {
+        m_player.setAnalysisRepeat(arguments["job"].toString(), arguments["track"].toString());
+    } else if (method == "continuousMix") {
+        m_player.setContinuousMix(arguments["value"].toString());
+    } else if (method == "provideContinuousMix") {
+        m_player.provideContinuousMix(quint64(arguments["ticket"].toInteger()), arguments["path"].toString());
+#endif
     } else if (method == "alternative") {
         m_player.setAlternative(arguments["enabled"].toBool());
     } else if (method == "pauseAfterTrack") {

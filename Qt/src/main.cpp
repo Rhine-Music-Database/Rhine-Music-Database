@@ -17,6 +17,9 @@
 #endif
 #include "Engine.h"
 #include "MvController.h"
+#if RHINE_REHEARSAL
+#include "RehearsalController.h"
+#endif
 #include <QQmlComponent>
 #include "fg/FgCapability.h"
 #include "fg/FgConfig.h"
@@ -1033,6 +1036,13 @@ int main(int argc, char **argv) {
     engine.rootContext()->setContextProperty("profiler", profiler.get());
 #if !RHINE_MOBILE
     MvController mv(&backend->host, &backend->app->music.player);
+#if RHINE_REHEARSAL
+    RehearsalController rehearsal(&backend->host, &backend->app->music.player, &mv);
+    engine.rootContext()->setContextProperty("rhineRehearsal", &rehearsal);
+    QObject::connect(&backend->app->hud, &NativeHud::rehearsalRequested, &rehearsal,
+                     &RehearsalController::open);
+    QObject::connect(backend.get(), &Engine::compactChanged, &rehearsal, &RehearsalController::resize);
+#endif
     engine.rootContext()->setContextProperty("rhineMv", &mv);
     QObject::connect(backend.get(), &Engine::mvRequested, &mv, &MvController::openWindow);
     QObject::connect(backend.get(), &Engine::songMvRequested, &mv, &MvController::openTrackVersion);
@@ -1178,6 +1188,9 @@ int main(int argc, char **argv) {
                 Qt::QueuedConnection);
 #endif
 #if !RHINE_MOBILE
+#if RHINE_REHEARSAL
+            rehearsal.setPlayerWindow(shell->window());
+#endif
             if (playbackGuiTest) {
                 qInfo("PLAYBACK_GUI_READY");
                 if (args.contains("--playback-test-quit")) {
@@ -1241,6 +1254,9 @@ int main(int argc, char **argv) {
         return 1;
     }
     auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+#if !RHINE_MOBILE && RHINE_REHEARSAL
+    rehearsal.setPlayerWindow(window);
+#endif
     CrashDiagnostics::attach(window);
     QQuickGraphicsConfiguration graphics;
 #ifdef Q_OS_WIN

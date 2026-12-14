@@ -315,6 +315,7 @@ class Engine : public QObject {
     void impulseRequested();
     void pluginPackageRequested();
     void mvRequested();
+    void compactChanged(bool compact);
     void songMvRequested(QJsonObject track, QString videoID);
 
   protected:

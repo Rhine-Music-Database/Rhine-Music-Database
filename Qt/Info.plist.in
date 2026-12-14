@@ -11,6 +11,7 @@
         <key>CFBundleIconFile</key><string>AppIcon</string>
         <key>LSMinimumSystemVersion</key><string>14.4</string>
         <key>NSHighResolutionCapable</key><true/>
+        @RHINE_REHEARSAL_PERMISSION@
         <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
         <key>CFBundleDocumentTypes</key>
         <array>

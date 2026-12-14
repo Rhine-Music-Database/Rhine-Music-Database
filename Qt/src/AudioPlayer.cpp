@@ -6,6 +6,7 @@
 #include "PlatformFeatures.h"
 #include "AppStorage.h"
 #include "ProviderRegistry.h"
+#include "PlaybackSourcePolicy.h"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -81,25 +82,7 @@ QString windowsOutputDeviceBusyMessage(const QJsonObject &diagnostics) {
 }
 #endif
 
-/** 正常起播和下一首预卷必须通过相同的媒体协议与主机校验。 */
-bool allowsMediaEndpoint(const QUrl &url, bool alternative, const QJsonObject &media) {
-    const auto host = url.host();
-    const auto matchesHost = [&host](const QJsonArray &values) {
-        for (const auto &value : values) {
-            const auto pattern = value.toString();
-            if (pattern == host || (pattern.startsWith("*.") && host.endsWith(pattern.mid(1)))) {
-                return true;
-            }
-        }
-        return false;
-    };
-    const bool trusted = matchesHost(media["hosts"].toArray());
-    const bool alternateHost = alternative && matchesHost(media["alternativeHosts"].toArray());
-    const bool httpAllowed =
-        media["allowHttp"].toBool() || media["schemePolicy"].toString() == "http-or-https";
-    const bool schemeAllowed = url.scheme() == "https" || (url.scheme() == "http" && httpAllowed);
-    return (trusted || alternateHost) && schemeAllowed;
-}
+using PlaybackSourcePolicy::allowsMediaEndpoint;
 
 bool allowsPlaybackSource(const QUrl &url, bool offline, bool alternative, const QString &provider) {
     return offline || provider == "local"

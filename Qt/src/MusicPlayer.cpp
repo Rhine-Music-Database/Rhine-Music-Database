@@ -3,6 +3,7 @@
 #include "SentryTelemetry.h"
 #endif
 #include "ProviderRegistry.h"
+#include "PlaybackSourcePolicy.h"
 #include <QFileInfo>
 #include <QUrl>
 #include <QJsonDocument>
@@ -24,14 +25,7 @@ constexpr int MaxRecoveryDelayMs = 4000;
 constexpr qint64 RecoveryWindowMs = 60000;
 constexpr int MaxRecoveryPerWindow = 8;
 
-/** 试听信息判断 */
-bool isTrialPlayback(const QJsonObject &audio) {
-    const auto freeTrial = audio["freeTrialInfo"];
-    return audio["trial"].toBool() || audio["preview"].toBool() || freeTrial.isObject() ||
-           freeTrial.isArray() ||
-           (freeTrial.isString() && !freeTrial.toString().isEmpty() && freeTrial.toString() != "null") ||
-           (freeTrial.isBool() && freeTrial.toBool()) || (freeTrial.isDouble() && freeTrial.toDouble() != 0);
-}
+using PlaybackSourcePolicy::isTrialPlayback;
 }
 
 /** 本地音质近似分级 */
@@ -307,6 +301,9 @@ void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std:
     if (resume) {
         arguments["resume"] = *resume;
     }
+    if (loadPaused) {
+        arguments["loadPaused"] = true;
+    }
     if (remoteCommand("play", arguments)) {
         return;
     }
@@ -318,6 +315,11 @@ void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std:
         (m_api->provider != "local" && track["provider"] == "local")) {
         return;
     }
+#if RHINE_REHEARSAL
+    if (!m_analysisRepeatJob.isEmpty() && PlaybackQueue::identity(track) != PlaybackQueue::identity(current)) {
+        clearAnalysisRepeat();
+    }
+#endif
     m_reporter.onTrackFinished(QStringLiteral("switched"), state["position"].toDouble());
     // loadPaused 是“以暂停姿态装载”的独立语义，不能借 resume 对象表达：
     // resume 会置 m_restoringSession，跳过 trackSelected，界面无法跟随暂停态切歌。
@@ -345,10 +347,14 @@ void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std:
     if (queueIndex) {
         queue.select(*queueIndex);
     }
-    if (source && !collection && mode == "shuffle") {
+    if (source && !collection && preferredMode() == "shuffle") {
         queue.shuffle();
     }
     const auto generation = ++m_generation;
+#if RHINE_REHEARSAL
+    mixTicket = 0;
+    m_pendingMixFraction = -1.;
+#endif
     m_resumePosition = resume ? std::optional<double>(resume->value("position").toDouble())
                               : (loadPaused ? std::optional<double>(0.) : std::nullopt);
     m_resumePaused = resumePaused;
@@ -380,6 +386,129 @@ void MusicPlayer::loadQueue(const QJsonArray &ids, const QJsonArray &known) {
     }
     queue.load(ids, known);
 }
+
+#if RHINE_REHEARSAL
+void MusicPlayer::clearAnalysisRepeat() {
+    if (!m_modeBeforeAnalysis.isEmpty()) {
+        mode = m_modeBeforeAnalysis;
+        m_modeBeforeAnalysis.clear();
+        m_analysisRepeatJob.clear();
+    }
+}
+
+void MusicPlayer::setAnalysisRepeat(const QString &job, const QString &track) {
+    if (job.isEmpty() || remoteCommand("analysisRepeat", {{"job", job}, {"track", track}})) {
+        return;
+    }
+    if (track.isEmpty()) {
+        if (job != m_analysisRepeatJob) {
+            return;
+        }
+        clearAnalysisRepeat();
+    } else {
+        if (continuousMix != "off" || mode == "one" || current.isEmpty() ||
+            track != PlaybackQueue::identity(current)) {
+            return;
+        }
+        // The user may have a shuffled queue. Keep its exact order, and never
+        // persist or report the temporary repeat as a change of preference.
+        m_analysisRepeatJob = job;
+        m_modeBeforeAnalysis = mode;
+        mode = QStringLiteral("one");
+    }
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+    invalidateAppleTransition();
+#endif
+    emit changed();
+}
+
+void MusicPlayer::setContinuousMix(const QString &preset) {
+    if (preset != "off" && preset != "vocals" && preset != "noDrums") {
+        return;
+    }
+    if (remoteCommand("continuousMix", {{"value", preset}})) {
+        return;
+    }
+    if ((preset != "off" && preferredMode() == "shuffle") ||
+        (continuousMix == preset && (!failed || preset == "off"))) {
+        return;
+    }
+    clearAnalysisRepeat();
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+    invalidateAppleTransition();
+#endif
+    continuousMix = preset;
+    mixTicket = 0;
+    if (current.isEmpty()) {
+        emit changed();
+        return;
+    }
+    // 与切换音质一样保留位置和暂停意图，且旧的音源请求必须先失效。
+    if (!m_resumePosition) {
+        const auto live = m_host->mediaState();
+        m_resumePaused = loading ? !isPreparingPlayback()
+                                 : !(live.value("requested").toBool() || live.value("playing").toBool());
+        m_resumePosition = loading ? 0. : live.value("position", state["position"].toDouble()).toDouble();
+    }
+    const auto generation = ++m_generation;
+    m_host->mediaControl("stop");
+    m_recoveryAttempts = 0;
+    failed = false;
+    cachedPlayback = false;
+    actualQuality.clear();
+    setLoading(true);
+    status = QStringLiteral("正在切换音源…");
+    prepare(current, generation, true);
+    emit changed();
+}
+
+void MusicPlayer::waitForContinuousMix(bool reload) {
+    m_mixEpoch = m_host->epoch;
+    mixTicket = m_generation;
+    if (!m_resumePosition) {
+        m_resumePosition = 0.;
+    }
+    const auto duration = reload && state["duration"].toDouble() > 0
+                              ? state["duration"].toDouble()
+                              : std::max(0., current["duration"].toDouble());
+    // 旧解码器已停止。等待期间只维护用户的目标进度，不让后台轮询把它重置为零。
+    state = {{"position", *m_resumePosition}, {"duration", duration}, {"seekable", duration > 0},
+             {"playing", false}, {"requested", !m_resumePaused}, {"buffering", true},
+             {"volume", state["volume"].toDouble(.7)}};
+    m_host->mediaMetadata(current["title"].toString(), current["artist"].toString(),
+                          current["album"].toString(), current["cover"].toString());
+    status = QStringLiteral("等待分轨 · 可在排练室查看进度或切回原声");
+    lyrics.sync(*m_resumePosition);
+    emit changed();
+}
+
+void MusicPlayer::provideContinuousMix(quint64 ticket, const QString &path) {
+    if (!ticket || ticket != mixTicket ||
+        remoteCommand("provideContinuousMix", {{"ticket", qint64(ticket)}, {"path", path}})) {
+        return;
+    }
+    if (ticket != m_generation || continuousMix == "off" || !loading || current.isEmpty()) {
+        return;
+    }
+    const auto provider = current["provider"].toString();
+    if (m_mixEpoch != m_host->epoch || previewRequested || trial || provider != m_api->provider ||
+        (provider != "local" && !ProviderRegistry::instance().capability(provider, "rehearsalAnalysis", false)) ||
+        !m_host->loadContinuousMix(path, continuousMix, m_resumePosition.value_or(0.), m_resumePaused,
+                                   m_pendingMixFraction)) {
+        status = QStringLiteral("分轨不可用 · 请在排练室重试或切回原声");
+        emit changed();
+        return;
+    }
+    mixTicket = 0;
+    m_pendingMixFraction = -1.;
+    m_resumePosition.reset();
+    state = QJsonObject::fromVariantMap(m_host->mediaState());
+    m_endSerial = state.value("ended").toInteger();
+    status = continuousMix == "vocals" ? QStringLiteral("清唱") : QStringLiteral("去鼓点");
+    setLoading(false);
+    emit changed();
+}
+#endif
 
 void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bool alreadyPlaying,
                           const QJsonObject &adoptedAudio, const QString &previousTrackIdentity) {
@@ -427,6 +556,13 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
         }
         lyrics.load(current);
     }
+#if RHINE_REHEARSAL
+    // 必须早于本地原文件、在线缓存命中和网络取址，避免切歌或重试时漏播原声。
+    if (continuousMix != "off") {
+        waitForContinuousMix(reload);
+        return;
+    }
+#endif
     if (track["provider"] == "local") {
         const auto url = QUrl(track["url"].toString());
         if (!alreadyPlaying && (m_api->provider != "local" || !url.isLocalFile() ||
@@ -585,19 +721,7 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
 
 /** 按当前平台支持的档位解析正常播放和提前准备使用的音源。 */
 QString MusicPlayer::effectivePlaybackQuality() const {
-    auto effectiveQuality = quality;
-    const auto options = ProviderRegistry::instance().qualityOptions(m_api->provider);
-    const auto supported = std::any_of(options.begin(), options.end(),
-                                       [this](const auto &option) { return option.first == quality; });
-    if (!supported) {
-        effectiveQuality = options.isEmpty() ? ProviderRegistry::instance().defaultQuality(m_api->provider)
-                                             : options.last().first;
-    }
-    if (m_api->provider == "siren" && effectiveQuality.isEmpty()) {
-        effectiveQuality = "original";
-    }
-
-    return effectiveQuality;
+    return PlaybackSourcePolicy::quality(m_api->provider, quality);
 }
 
 /** 更新一次在线曲目状态；自然加载和接管已播放音源共用历史及音质处理。 */
@@ -627,12 +751,15 @@ void MusicPlayer::finishOnlinePlayback(const QJsonObject &track, const QJsonObje
             QStringLiteral("（已切换为") + audio["qualityFallback"].toString() + QStringLiteral("音质）");
     }
     setLoading(false);
-    m_reporter.beginTrack(track, audio, queue.collectionKey(), queue.collectionTemporary(), mode,
+    m_reporter.beginTrack(track, audio, queue.collectionKey(), queue.collectionTemporary(), preferredMode(),
                           trial || previewRequested, cachedPlayback, alternative, reload);
     emit changed();
 }
 
 void MusicPlayer::fail(QString error, FailureReason reason, const QJsonObject &details) {
+#if RHINE_REHEARSAL
+    mixTicket = 0;
+#endif
 #if RHINE_SENTRY
     if (!failed && !m_host->playbackConnection()) {
         reportFailure(reason, details);
@@ -724,6 +851,11 @@ bool MusicPlayer::tryRecoverPlayback(double position, bool requested, int retryA
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
 /** 当前曲目稳定起播后立即按队列顺序准备下一首，接管前保留当前曲目。 */
 void MusicPlayer::prepareAppleTransition() {
+#if RHINE_REHEARSAL
+    if (continuousMix != "off") {
+        return;
+    }
+#endif
     if (m_appleTransitionEpoch != m_host->epoch) {
         invalidateAppleTransition();
         m_appleTransitionEpoch = m_host->epoch;
@@ -906,11 +1038,26 @@ void MusicPlayer::tick(double time, bool force) {
         return;
     }
     m_lastPoll = time;
+#if RHINE_REHEARSAL
+    if (mixTicket) {
+        if (m_mixEpoch != m_host->epoch) {
+            ++m_generation;
+            waitForContinuousMix(true);
+        }
+        return;
+    }
+#endif
     const auto previous = state;
     const auto update = QJsonObject::fromVariantMap(m_host->mediaState());
     for (auto it = update.begin(); it != update.end(); ++it) {
         state[it.key()] = it.value();
     }
+#if RHINE_REHEARSAL
+    // 尚无时长时请求过跳转，随后在等待中切回原声。
+    if (m_pendingMixFraction >= 0 && !loading && state["seekable"].toBool() && state["duration"].toDouble() > 0) {
+        seek(m_pendingMixFraction);
+    }
+#endif
 #ifdef Q_OS_IOS
     if (m_playbackBackgroundTask && !loading && (state["playing"].toBool() || !state["requested"].toBool())) {
         m_playbackBackgroundTask.reset();
@@ -933,7 +1080,7 @@ void MusicPlayer::tick(double time, bool force) {
     lyrics.sync(state["position"].toDouble());
     const bool trackEnded = !current.isEmpty() && !loading && state.contains("ended") &&
                             state["ended"].toInteger() != m_endSerial;
-    m_reporter.onTick(state, loading, failed, mode, trackEnded);
+    m_reporter.onTick(state, loading, failed, preferredMode(), trackEnded);
     // 播放结束或错误状态只在播放中或加载完成后触发
     if (trackEnded) {
         m_endSerial = state["ended"].toInteger();
@@ -1023,6 +1170,13 @@ void MusicPlayer::setPaused(bool paused, bool manual, bool toggleIntent) {
     if (!paused && !current.isEmpty()) {
         emit playbackStarting();
     }
+#if RHINE_REHEARSAL
+    if (mixTicket) {
+        state["requested"] = !paused;
+        emit changed();
+        return;
+    }
+#endif
 #if RHINE_DSP
     if (manual) {
         m_host->mediaControl(paused ? "manual-pause" : "manual-resume", toggleIntent ? 1 : 0);
@@ -1036,11 +1190,25 @@ void MusicPlayer::setPaused(bool paused, bool manual, bool toggleIntent) {
 }
 
 void MusicPlayer::seek(double fraction) {
-    if (remoteCommand("seek", {{"value", fraction}})) {
+    if (!std::isfinite(fraction) || remoteCommand("seek", {{"value", fraction}})) {
         return;
     }
+#if RHINE_REHEARSAL
+    m_pendingMixFraction = -1.;
+    if (mixTicket && state["duration"].toDouble() <= 0.) {
+        m_pendingMixFraction = std::clamp(fraction, 0., 1.);
+        return;
+    }
+#endif
     if (m_resumePosition) {
         m_resumePosition = std::clamp(fraction, 0., 1.) * state["duration"].toDouble();
+#if RHINE_REHEARSAL
+        if (mixTicket) {
+            state["position"] = *m_resumePosition;
+            lyrics.sync(*m_resumePosition);
+            emit changed();
+        }
+#endif
         return;
     }
     if (state["seekable"].toBool()) {
@@ -1060,6 +1228,12 @@ void MusicPlayer::volume(double value) {
     const auto volume = std::clamp(value, 0., 1.);
     m_host->mediaControl("volume", volume);
     m_host->setPreference("volume", QString::number(volume));
+#if RHINE_REHEARSAL
+    if (mixTicket) {
+        state["volume"] = volume;
+        emit changed();
+    }
+#endif
 }
 
 bool MusicPlayer::next(int direction, bool ended, bool paused) {
@@ -1073,7 +1247,10 @@ bool MusicPlayer::next(int direction, bool ended, bool paused) {
     invalidateAppleTransition();
 #endif
     // 手动下一首沿队列前进，单曲循环只在当前曲目自然结束时重复。
-    const auto navigationMode = !ended && direction == 1 && mode == "one" ? QStringLiteral("all") : mode;
+    auto navigationMode = ended ? mode : preferredMode();
+    if (!ended && direction == 1 && navigationMode == "one") {
+        navigationMode = QStringLiteral("all");
+    }
     const auto selected = queue.navigate(direction, navigationMode);
     if (selected < 0) {
         status = QStringLiteral("队列已播放完");
@@ -1117,6 +1294,11 @@ void MusicPlayer::stop() {
     m_reporter.onTrackFinished(QStringLiteral("stopped"), state["position"].toDouble());
     m_reporter.resetSession();
     ++m_generation;
+#if RHINE_REHEARSAL
+    clearAnalysisRepeat();
+    mixTicket = 0;
+    m_pendingMixFraction = -1.;
+#endif
     m_resumePosition.reset();
     m_recoveryAttempts = 0;
     lyrics.clear();
@@ -1175,6 +1357,13 @@ void MusicPlayer::setMode(const QString &value) {
         return;
     }
     if (QStringList{"off", "all", "one", "shuffle"}.contains(value)) {
+#if RHINE_REHEARSAL
+        // Even selecting "one" explicitly transfers ownership back to the user.
+        clearAnalysisRepeat();
+        if (value == "shuffle" && continuousMix != "off") {
+            setContinuousMix("off");
+        }
+#endif
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
         if (mode != value) {
             invalidateAppleTransition();
@@ -1280,6 +1469,11 @@ void MusicPlayer::flushPlaybackReport(bool waitForCompletion, int timeoutMs, boo
 
 QJsonObject MusicPlayer::playbackSnapshot() const {
     return {{"current", current},
+#if RHINE_REHEARSAL
+            {"modeBeforeAnalysis", m_modeBeforeAnalysis},
+            {"continuousMix", continuousMix},
+            {"mixTicket", qint64(mixTicket)},
+#endif
             {"queue", queue.toJson()},
             {"collectionKey", queue.collectionKey()},
             {"collectionTemporary", queue.collectionTemporary()},
@@ -1320,6 +1514,11 @@ void MusicPlayer::applyPlaybackSnapshot() {
                        snapshot["collectionKey"].toString(), snapshot["collectionTemporary"].toBool());
     history = snapshot["history"].toArray();
     mode = snapshot["mode"].toString("all");
+#if RHINE_REHEARSAL
+    m_modeBeforeAnalysis = snapshot["modeBeforeAnalysis"].toString();
+    continuousMix = snapshot["continuousMix"].toString("off");
+    mixTicket = quint64(snapshot["mixTicket"].toInteger());
+#endif
     state = snapshot["state"].toObject();
     setLoading(snapshot["loading"].toBool());
     playbackFromService = true;
@@ -1371,7 +1570,7 @@ QJsonObject MusicPlayer::sessionState() const {
     QJsonObject saved{{"current", current},
                       {"queue", queue.toJson()},
                       {"index", queue.index()},
-                      {"mode", mode},
+                      {"mode", preferredMode()},
                       {"preview", previewRequested},
                       {"collectionKey", queue.collectionKey()},
                       {"collectionTemporary", queue.collectionTemporary()}};
@@ -1387,6 +1586,9 @@ void MusicPlayer::restoreSessionState(const QJsonObject &saved) {
         return;
     }
     const auto savedMode = saved["mode"].toString();
+#if RHINE_REHEARSAL
+    clearAnalysisRepeat();
+#endif
     mode = QStringList{"all", "one", "off", "shuffle"}.contains(savedMode) ? savedMode : "all";
     queue.setShuffle(mode == "shuffle", false);
     const auto track = saved["current"].toObject();

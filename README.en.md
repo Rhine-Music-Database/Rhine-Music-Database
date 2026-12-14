@@ -12,6 +12,8 @@ Android repository: [Flutter repo](https://github.com/Rhine-Music-Database/Rhine
 
 Rhine Music Database provides plugin-based multi-source search, account sign-in, playback, synchronized lyrics, local music, and associated music videos (MVs).
 
+On Windows, macOS, and Linux, open the [Rehearsal Room](docs/排练室.md) from the current track's details or lyrics in landscape mode. Install the optional local analysis tools in the player to isolate instruments, listen to vocals across the queue, or sing along with a pitch guide. You can also connect the Arknights desktop pet to show a band on your desktop.
+
 By default, it supports **Monster Siren Records** (official website audio source) and **Local Music**. Third-party music sources can be installed, enabled, or uninstalled via the Plugin Marketplace.
 
 **Audio quality and playback depend on your account permissions; this project does not provide music downloads.**

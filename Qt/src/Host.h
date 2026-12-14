@@ -87,6 +87,10 @@ class Host : public QObject {
                                bool paused = false);
     bool mediaLoadWithCache(QString url, bool alternative, double position, bool paused,
                             AudioPlayer::CacheOptions cacheOptions);
+#if RHINE_REHEARSAL
+    bool loadContinuousMix(const QString &path, const QString &preset, double position, bool paused,
+                           double pendingFraction);
+#endif
     bool isStreamingAudioCacheActive() const;
     Q_INVOKABLE void mediaControl(QString action, double value = 0);
     Q_INVOKABLE QVariantMap mediaState() const;

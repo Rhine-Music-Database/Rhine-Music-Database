@@ -21,10 +21,11 @@ function check(system, expected, env = {}, error) {
 }
 
 test('community platform limits and npm overrides', () => {
-    check('Windows', 'DSP;UPDATER;SENTRY;SQL_CACHE;D3D12_BACKEND;FIDELITYFX');
-    check('Linux', 'UPDATER;SQL_CACHE;FIDELITYFX', { RHINE_ENABLE_SENTRY: 'ON', RHINE_ENABLE_DSP: 'ON' });
+    check('Windows', 'DSP;UPDATER;SENTRY;SQL_CACHE;D3D12_BACKEND;FIDELITYFX;REHEARSAL');
+    check('Linux', 'UPDATER;SQL_CACHE;FIDELITYFX;REHEARSAL', { RHINE_ENABLE_SENTRY: 'ON', RHINE_ENABLE_DSP: 'ON' });
     for (const system of ['Darwin', 'iOS']) {
-        check(system, 'DSP;UPDATER;SENTRY;SQL_CACHE', {
+        check(system, 'DSP;UPDATER;SENTRY;SQL_CACHE' + (system === 'Darwin' ? ';REHEARSAL' : ''), {
+            RHINE_ENABLE_REHEARSAL: 'ON',
             RHINE_ENABLE_FIDELITYFX: 'ON',
             RHINE_ENABLE_D3D12_BACKEND: 'ON',
         });
@@ -33,6 +34,7 @@ test('community platform limits and npm overrides', () => {
         RHINE_ENABLE_FIDELITYFX: 'OFF',
         RHINE_ENABLE_DSP: 'OFF',
         RHINE_ENABLE_SQL_CACHE: 'OFF',
+        RHINE_ENABLE_REHEARSAL: 'OFF',
         RHINE_ENABLE_D3D12_BACKEND: 'OFF',
     });
     check('Linux', '', { RHINE_DISTRIBUTION: 'unknown' }, /Unsupported RHINE_DISTRIBUTION/);

@@ -6277,6 +6277,55 @@ bool checkPortraitGlassContrast(Host &host, Glyphs &glyphs, const QJsonObject &c
     return true;
 }
 
+/** The rehearsal follows the playing song. A stale click after a resize must not open it. */
+bool checkRehearsalEntry(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    std::unique_ptr<MusicLibrary> music(createTestMusicLibrary(&host, hudTestProvider(), content));
+    HudSceneActions scene;
+    scene.mode = [](QString) {};
+    scene.pointer = [](QString, double, double, double) {};
+    NativeHud hud(&host, &glyphs, music.get(), scene);
+    hud.reduced = true;
+    const QJsonObject frame{{"mode", "detail"}, {"detail", 1}};
+    const auto route = QStringLiteral("player:rehearsal");
+    int requests = 0;
+    QObject::connect(&hud, &NativeHud::rehearsalRequested, &hud, [&requests] { ++requests; });
+    const auto check = [&](double width, bool expected) {
+        hud.draw(frame, width, 100);
+        const auto hit = getHit(hud.hits, route);
+        const auto viewer = getHit(hud.hits, "viewer");
+        const auto before = requests;
+        hud.action(route);
+        if ((!hit.isEmpty()) != expected || requests - before != int(expected)) {
+            qCritical() << "Rehearsal visibility or stale input mismatch" << width << hud.lyricsMode << hit;
+            return false;
+        }
+        if (expected &&
+            (viewer.isEmpty() || hit["y"] != viewer["y"] ||
+             hit["x"].toDouble() < viewer["x"].toDouble() + viewer["width"].toDouble() ||
+             hit["x"].toDouble() + hit["width"].toDouble() > width)) {
+            qCritical() << "Rehearsal entry misaligned with cover viewer or outside window" << viewer << hit;
+            return false;
+        }
+        return true;
+    };
+    for (const bool lyrics : {false, true}) {
+        hud.lyricsMode = lyrics;
+        for (const double width : {1920., 1079., 540., 1080., 1920.}) {
+            if (!check(width, PlatformFeatures::Rehearsal && width >= 1080)) {
+                return false;
+            }
+        }
+    }
+    hud.lyricsMode = false;
+    music->player.current = song(2);
+    if (!check(1920, false)) {
+        return false;
+    }
+    music->player.current = {};
+    return check(1920, false);
+}
+
 bool checkResponsiveHud(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
     ResponsiveHudLayout policy;
     for (const double aspect : {.54, .99, 1., 1.01, .999, 1.}) {
@@ -11690,6 +11739,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     // #149 播放條控件排布（幾何檢查不需要音樂來源外掛）。
     ok &= record("player bar", checkPlayerBar(glyphs));
     ok &= record("player bar control layout", checkPlayerBarControlLayout(glyphs));
+    ok &= record("rehearsal entry", checkRehearsalEntry(root, glyphs, content));
 
     QStringList providers;
     for (const auto &id : ProviderRegistry::instance().ids()) {
@@ -13193,6 +13243,10 @@ int main(int argc, char **argv) {
         return checkPlaybackFollowGuard(host, content) ? 0 : 1;
     }
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
+    if (application.arguments().contains("--rehearsal-entry")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkRehearsalEntry(root, glyphs, content) ? 0 : 1;
+    }
     if (application.arguments().contains("--distribution-settings")) {
         Host host(root, true);
         const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();

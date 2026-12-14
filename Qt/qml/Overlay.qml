@@ -63,6 +63,10 @@ Item {
     }
     // 离屏窗口失去焦点后按当前面板恢复，不能把输入框焦点一律交回快捷键层。
     function restoreInputFocus() {
+        if (rehearsalLoader.item) {
+            rehearsalLoader.item.forceActiveFocus();
+            return;
+        }
         if (settingsSearchInput.visible && rhine.state.settingsSearchFocus) {
             settingsSearchInput.forceActiveFocus();
             return;
@@ -1095,6 +1099,35 @@ Item {
             Keys.onReturnPressed: function (event) { submitSearch(event) }
             Keys.onEnterPressed: function (event) { submitSearch(event) }
             Keys.onEscapePressed: rhine.key("Escape", false)
+        }
+    }
+
+    // 未包含排练室的发行包没有对应的 QML 类型，仅在桌面会话打开后按 URL 加载。
+    Loader {
+        id: rehearsalLoader
+        readonly property var session: typeof rhineRehearsal !== "undefined" ? rhineRehearsal : null
+        readonly property bool requested: session !== null && session.opened
+        anchors.fill: parent
+        z: 900
+        focus: requested
+        onLoaded: item.forceActiveFocus()
+        onRequestedChanged: {
+            if (!requested) {
+                source = "";
+                overlay.focusInputLayer();
+                return;
+            }
+            setSource("Rehearsal.qml", {
+                session: rehearsalLoader.session,
+                fontName: Qt.binding(() => rhineFontFamily),
+                host: Qt.binding(() => overlay.controlledHost ? rhineHostWindow : overlay.hostWindow),
+                compact: Qt.binding(() => overlay.compactLayout || overlay.width < overlay.height),
+                dark: Qt.binding(() => rhine.state.dark === true),
+                textScale: Qt.binding(() => overlay.textScale),
+                chromeHeight: Qt.binding(() => macTitleBarDragArea.visible ? macTitleBarDragArea.height
+                    : overlay.frameless && overlay.chromeHostWindow && overlay.chromeHostWindow.visibility !== Window.FullScreen ? 32 : 0),
+                barHeight: Qt.binding(() => Math.ceil(overlay.stageScale * (rhine.state.playerBounds ? 1080 - rhine.state.playerBounds.y : 102)))
+            });
         }
     }
 

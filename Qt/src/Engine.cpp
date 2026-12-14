@@ -1253,11 +1253,15 @@ void Engine::resize(double width, double height) {
     if (height <= 0 || (m_width == width && m_height == height)) {
         return;
     }
-    if (m_archiveOverview && compactLayout() != (width < height)) {
+    const bool previousCompact = compactLayout();
+    if (m_archiveOverview && previousCompact != (width < height)) {
         cancelArchiveInput();
     }
     m_width = width;
     m_height = height;
+    if (previousCompact != compactLayout()) {
+        emit compactChanged(compactLayout());
+    }
 #ifdef Q_OS_DARWIN
     // 横竖屏切换时先移除上一布局的玻璃面板，避免首帧停留在旧坐标。
     const bool nextCompact = (width / (height / 1080.)) < 1080.;

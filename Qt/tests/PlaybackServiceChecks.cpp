@@ -91,6 +91,12 @@ bool runPlaybackServiceChecks(const QString &sourceResources, const QString &exe
     endpoint.prepend("/tmp/");
 #endif
     QProcess service;
+#if RHINE_REHEARSAL
+    auto serviceEnvironment = QProcessEnvironment::systemEnvironment();
+    serviceEnvironment.insert("USERPROFILE", directory.path());
+    serviceEnvironment.insert("HOME", directory.path());
+    service.setProcessEnvironment(serviceEnvironment);
+#endif
     service.setProcessChannelMode(QProcess::MergedChannels);
     service.start(executable, {"--resources", resources, "--gui", gui, "--offline-test", directory.path()});
     if (!service.waitForStarted()) {
@@ -160,12 +166,97 @@ bool runPlaybackServiceChecks(const QString &sourceResources, const QString &exe
               return !connection->snapshot()["state"].toObject()["requested"].toBool();
           }),
           "pause reaches the playback service");
+#if RHINE_REHEARSAL
+    const auto repeat = [&](const QString &job, const QString &track = {}) {
+        connection->call("player.analysisRepeat", {{"job", job}, {"track", track}});
+    };
+    repeat("late", "local:1");
+    check(connection->snapshot()["mode"] == "off", "a late analysis cannot repeat another song");
+    repeat("manual", "local:0");
+    const auto held = connection->snapshot();
+    check(held["mode"] == "one" && held["modeBeforeAnalysis"] == "off" &&
+              !held["state"].toObject()["requested"].toBool(),
+          "the playback service repeats the song without resuming a pause");
+    repeat("stale");
+    check(connection->snapshot()["mode"] == "one", "only the active job can release its repeat");
+#endif
     connection->call("player.toggle");
     check(waitFor([&] {
               connection->call("hello");
               return connection->snapshot()["state"].toObject()["requested"].toBool();
           }),
           "resume reaches the playback service");
+#if RHINE_REHEARSAL
+    connection->call("player.next", {{"direction", 1}, {"ended", true}});
+    check(connection->snapshot()["current"].toObject()["id"] == "0" &&
+              connection->snapshot()["index"] == 0 && connection->snapshot()["mode"] == "one",
+          "the service restarts the same recording at natural end during manual analysis");
+    repeat("manual");
+    check(connection->snapshot()["mode"] == "off" &&
+              connection->snapshot()["modeBeforeAnalysis"].toString().isEmpty(),
+          "the service restores the previous mode without moving the queue");
+    repeat("explicit", "local:0");
+    connection->call("player.mode", {{"value", "all"}});
+    repeat("explicit");
+    check(connection->snapshot()["mode"] == "all", "a user-selected mode wins over analysis cleanup");
+    connection->call("player.mode", {{"value", "off"}});
+    // 只给服务提交生成的静音 WAV。预混未就绪时绝不恢复原曲或接受过期票据。
+    const auto session = directory.filePath(".rhine-rehearsal/sessions/session-0123456789abcdef0123456789abcdef");
+    const auto vocals = session + "/vocals.wav";
+    const auto noDrums = session + "/noDrums.wav";
+    check(QDir().mkpath(session) && writeWave(vocals) && writeWave(noDrums), "prepare continuous mixes");
+    const auto ticket = [&] { return connection->snapshot()["mixTicket"].toInteger(); };
+    const auto provide = [&](qint64 number, const QString &path) {
+        connection->call("player.provideContinuousMix", {{"ticket", number}, {"path", path}});
+    };
+    connection->call("player.continuousMix", {{"value", "vocals"}});
+    repeat("continuous", "local:0");
+    check(connection->snapshot()["mode"] == "off", "continuous mixes cannot acquire an analysis repeat");
+    const auto firstTicket = ticket();
+    check(firstTicket > 0 && connection->snapshot()["preparingPlayback"].toBool() &&
+              !connection->snapshot()["state"].toObject()["playing"].toBool(),
+          "switching during playback waits without playing the original");
+    auto timed = queue[0].toObject();
+    timed["duration"] = 120000;
+    connection->call("player.play", {{"track", timed}, {"index", 0}});
+    const auto secondTicket = ticket();
+    check(secondTicket && secondTicket != firstTicket, "reselecting the song invalidates the previous mix");
+    connection->call("player.pause", {{"paused", true}});
+    connection->call("player.seek", {{"value", .25}});
+    provide(secondTicket, vocals);
+    check(ticket() == secondTicket, "a mix without a temporary marker is refused");
+    QFile marker(session + "/.rhine-temporary");
+    check(marker.open(QIODevice::WriteOnly), "create mix marker");
+    marker.close();
+    provide(firstTicket, vocals);
+    provide(secondTicket, directory.filePath("silence.wav"));
+    provide(secondTicket, noDrums);
+    check(ticket() == secondTicket && !connection->snapshot()["preparingPlayback"].toBool() &&
+              connection->snapshot()["state"].toObject()["position"].toDouble() == 30000,
+          "rejected paths and stale tickets preserve pause and seek");
+    connection->call("player.continuousMix", {{"value", "noDrums"}});
+    const auto thirdTicket = ticket();
+    check(thirdTicket && thirdTicket != secondTicket &&
+              connection->snapshot()["state"].toObject()["position"].toDouble() == 30000,
+          "changing mix preserves the requested seek");
+    provide(thirdTicket, noDrums);
+    const auto mixed = connection->snapshot();
+    check(!ticket() && !mixed["loading"].toBool() && !mixed["failed"].toBool() &&
+              !mixed["state"].toObject()["requested"].toBool() &&
+              mixed["current"].toObject()["url"] == timed["url"] && mixed["continuousMix"] == "noDrums",
+          "the service starts the authorized mix paused and retains the original song identity");
+    connection->call("player.next", {{"direction", 1}, {"ended", true}});
+    check(ticket() && connection->snapshot()["current"].toObject()["id"] == "1" &&
+              connection->snapshot()["continuousMix"] == "noDrums",
+          "the next song also waits for the selected mix");
+    connection->call("player.mode", {{"value", "shuffle"}});
+    connection->call("player.continuousMix", {{"value", "vocals"}});
+    check(!ticket() && connection->snapshot()["mode"] == "shuffle" &&
+              connection->snapshot()["continuousMix"] == "off" && !connection->snapshot()["loading"].toBool(),
+          "shuffle restores normal playback and rejects continuous mixes");
+    connection->call("player.mode", {{"value", "off"}});
+    connection->call("player.play", {{"track", queue[0]}, {"source", queue}});
+#endif
     auto launchGui = [&](QProcess &process, const QStringList &extra) {
         auto environment = QProcessEnvironment::systemEnvironment();
         environment.insert("RHINE_RESOURCES", resources);
