@@ -327,8 +327,14 @@ class LiteFlickAudioPort
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    _transportEpoch += 1;
     _stopPolling();
     _listeners.clear();
+    try {
+      await _playTail.timeout(const Duration(seconds: 2));
+    } on Object {
+      // A native call that never returns must not make disposal hang forever.
+    }
     try {
       await _backend.shutdown();
     } on Object catch (error) {
