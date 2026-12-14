@@ -25,6 +25,7 @@ bool runIOSBridgeChecks(const QString &root);
 bool checkIssue148RecordGate();
 bool checkIssue148SheetScale(Glyphs &glyphs);
 bool checkIssue148ArchiveRows(Glyphs &glyphs);
+bool checkIssue197SongNav(Glyphs &glyphs);
 
 namespace {
 bool waitFor(const std::function<bool()> &ready) {
@@ -522,6 +523,7 @@ bool runNativeHostChecks(const QString &root) {
         Glyphs layoutGlyphs(root);
         ok &= checkIssue148SheetScale(layoutGlyphs);
         ok &= checkIssue148ArchiveRows(layoutGlyphs);
+        ok &= checkIssue197SongNav(layoutGlyphs);
     }
     qInfo() << "Native Host callbacks, request merging, cache, epoch, images and shutdown:"
             << (ok ? "passed" : "FAILED");
@@ -659,6 +661,73 @@ bool checkIssue148RecordGate() {
     return ok;
 }
 
+bool checkIssue197SongNav(Glyphs &glyphs) {
+    bool ok = true;
+    constexpr double navBottom = 108.;
+    constexpr double panelNeed = 424.;
+    constexpr double titleWidth = 310.;
+    for (const double aspect : {0.460, 0.600, 0.739, 0.750, 0.800, 0.850, 0.900, 0.920, 0.950, 0.990}) {
+        ResponsiveHudLayout layout;
+        layout.resize(1080. * aspect);
+        const double mHeight = 1080. / layout.unit();
+        PlayerBar::State player;
+        player.title = QStringLiteral("Magic Theorem (Instrumental)");
+        player.artist = QStringLiteral("塞壬唱片-MSR");
+        player.durationMs = 243000;
+        layout.setPlayer(player);
+        SongDetailCard::Model song;
+        song.title = player.title;
+        song.artist = player.artist;
+        song.dark = true;
+        layout.setSong(song);
+        QJsonObject source{{"dark", true},
+                           {"mode", QStringLiteral("detail")},
+                           {"selectedSongIsCurrent", true},
+                           {"songPanelTop", .42}};
+        QJsonArray commands;
+        QJsonArray hits;
+        layout.arrange(commands, hits, source, QStringLiteral("detail"), glyphs);
+        const QJsonObject state = layout.state(source);
+        const double panelTop = state[QStringLiteral("songPanelTop")].toDouble() * mHeight;
+        double contentTop = mHeight;
+        double contentBottom = 0.;
+        for (const QJsonValue &entry : commands) {
+            const QJsonArray command = entry.toArray();
+            if (command.size() < 5 || command.at(0).toString() != QStringLiteral("text")) {
+                continue;
+            }
+            const double y = command.at(3).toDouble();
+            const double size = command.at(4).toDouble();
+            if (y >= navBottom - 0.5) {
+                contentTop = std::min(contentTop, y);
+                contentBottom = std::max(contentBottom, y + size * 1.2);
+            }
+        }
+        // 右侧爱心在最宽形态下左沿 373-22=351；标题块 20+310=330，留 21pt 间距。
+        const double titleRight = 20. + titleWidth;
+        const double likeLeft = 373. - 22.;
+        const bool clearsNav = panelTop >= navBottom - 0.5 && contentTop >= navBottom - 0.5;
+        const bool clearsLike = titleRight <= likeLeft - 0.5;
+        const bool fits = contentBottom <= mHeight + 0.5;
+        qInfo("[197] aspect %.3f height %.2f panelTop %.2f content %.2f..%.2f titleRight %.1f "
+              "likeLeft %.1f nav %s like %s fit %s",
+              aspect, mHeight, panelTop, contentTop, contentBottom, titleRight, likeLeft,
+              clearsNav ? "ok" : "FAIL", clearsLike ? "ok" : "FAIL", fits ? "ok" : "FAIL");
+        if (!clearsNav || !clearsLike || !fits) {
+            ok = false;
+        }
+        if (aspect <= 0.600) {
+            const bool unchanged = std::abs(panelTop - std::max(0., mHeight - panelNeed)) < 1e-6;
+            if (!unchanged) {
+                qCritical() << "[197] tall layout changed for aspect" << aspect << "panelTop"
+                            << panelTop;
+                ok = false;
+            }
+        }
+    }
+    return ok;
+}
+
 bool checkIssue148SheetScale(Glyphs &glyphs) {
     bool ok = true;
     for (const double aspect : {0.600, 0.750, 0.920, 0.950, 0.999}) {
@@ -675,14 +744,15 @@ bool checkIssue148SheetScale(Glyphs &glyphs) {
             ok = false;
         }
     }
-    const auto below = probeSongLayout148(glyphs, 0.926);
-    const auto above = probeSongLayout148(glyphs, 0.928);
+    const auto below = probeSongLayout148(glyphs, 393. / 533.);
+    const auto above = probeSongLayout148(glyphs, 393. / 531.);
     const bool boundaryOk = std::abs(below.sheetScale - 1.) < 1e-6 && above.sheetScale < 1. - 1e-6;
-    qInfo().noquote() << "[148] sheet boundary 0.926=" << QString::number(below.sheetScale, 'f', 4)
-                      << " 0.928=" << QString::number(above.sheetScale, 'f', 4)
+    qInfo().noquote() << "[148] sheet boundary 0.737=" << QString::number(below.sheetScale, 'f', 4)
+                      << " 0.740=" << QString::number(above.sheetScale, 'f', 4)
                       << (boundaryOk ? "PASS" : "FAIL");
     if (!boundaryOk) {
-        qCritical() << "[148] sheet scale boundary is not at aspect 393/424=0.9269" << below.sheetScale
+        qCritical() << "[148] sheet scale boundary is not at aspect 393/(424+108)=0.7387"
+                    << below.sheetScale
                     << above.sheetScale;
         ok = false;
     }

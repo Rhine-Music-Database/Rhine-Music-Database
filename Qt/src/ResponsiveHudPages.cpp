@@ -314,8 +314,12 @@ ResponsiveHudLayout::SongLayout ResponsiveHudLayout::songLayout(Glyphs &glyphs) 
     // 画布矮于 424（aspect > 393/424 ≈ 0.927）时等比压缩面板内部偏移（sheetScale），字形不动，
     // 保证面板底恰好落在画布底边，控制区不再被推出画面（#148）。
     constexpr double panelNeed = titleReserve + 354. + BottomGestureInset;
-    const double sheetScale = std::min(1., m_height / panelNeed);
-    layout.panelTop = std::max(0., m_height - panelNeed * sheetScale);
+    // 导航行（返回 / 标题 / 计数，60..108）不能被卡片压住（#197）：先在画面高度里预留顶栏，
+    // 再把剩余高度等比压进面板内部偏移，面板顶从此永远落在导航行下方。
+    constexpr double navReserve = TopSafeInset + NavigationHitHeight;
+    const double available = std::max(0., m_height - navReserve);
+    const double sheetScale = std::min(1., available / panelNeed);
+    layout.panelTop = std::max(navReserve, m_height - panelNeed * sheetScale);
     // 播放控制区整体上移，同时把进度行比播放键多上移 10pt，
     // 让播放键上下两侧都获得更充足的呼吸空间。
     layout.progressTop = layout.panelTop + (titleReserve + 110.) * sheetScale;
