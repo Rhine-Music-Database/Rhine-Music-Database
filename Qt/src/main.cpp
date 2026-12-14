@@ -10,6 +10,7 @@
 #include "storage/RenderCacheStorage.h"
 #include <optional>
 #include "CrashDiagnostics.h"
+#include "InputFocusCheck.h"
 #if RHINE_SENTRY
 #include "SentryTelemetry.h"
 #include <QElapsedTimer>
@@ -847,7 +848,8 @@ int main(int argc, char **argv) {
     }
     const bool test = args.contains("--self-test");
     const bool offline =
-        test || args.contains("--offline") || qEnvironmentVariableIntValue("RHINE_OFFLINE") == 1;
+        test || args.contains("--offline") || args.contains("--check-input-focus") ||
+        qEnvironmentVariableIntValue("RHINE_OFFLINE") == 1;
 #ifdef Q_OS_WIN
     if (taskbarSelfTest) {
         Engine direct(root, true);
@@ -1137,7 +1139,7 @@ int main(int argc, char **argv) {
     qWarning().noquote() << "FG gate: candidate" << fgCandidate << "layerDisabled" << fgLayerDisabled
                          << "test" << test << "backend" << RhineGraphics::activeBackend() << "compiledIn"
                          << PresentationShell::compiledIn();
-    if (fgCandidate) {
+    if (fgCandidate && !args.contains("--check-input-focus")) {
         // FG 路径从不调用 QQmlApplicationEngine::load()（Main.qml 不加载，两个离屏层
         // 都是手工用 QQuickRenderControl 建的），而"QML 里的 Qt.quit() 真能退出进程"
         // 正是 load() 内部接的那根线。少了它，Overlay.qml 的 Ctrl+Q 会打出
@@ -1241,6 +1243,9 @@ int main(int argc, char **argv) {
         return 1;
     }
     auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+    if (args.contains("--check-input-focus")) {
+        return runInputFocusCheck(*backend, window);
+    }
     CrashDiagnostics::attach(window);
     QQuickGraphicsConfiguration graphics;
 #ifdef Q_OS_WIN

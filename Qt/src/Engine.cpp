@@ -1252,6 +1252,15 @@ void Engine::resize(double width, double height) {
     wake();
 }
 void Engine::action(QString value) {
+    if (value.startsWith("test:")) {
+        if (!m_testActions) {
+            return;
+        }
+        if (value == "test:open-form") {
+            app->hud.openModalForTest(QStringLiteral("playlist-form"));
+        }
+        return;
+    }
     if (m_archiveSwipePlayback) {
         cancelArchiveSwipePlayback();
     }
@@ -1507,6 +1516,7 @@ void Engine::gamepadPressed(const QString &button) {
 }
 
 bool Engine::keyEvent(int keyCode, int modifiers, QString text, bool autoRepeat) {
+    ++m_keyEventCount;
     const bool accepted = keyEventImpl(keyCode, modifiers, text, autoRepeat);
     // 探针：确认按键真的走进了 QML 输入层，以及有没有被消费掉（RHINE_KEY_PROBE=1）。
     if (qEnvironmentVariableIntValue("RHINE_KEY_PROBE") == 1) {
