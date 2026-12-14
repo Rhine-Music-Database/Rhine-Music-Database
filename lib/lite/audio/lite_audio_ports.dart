@@ -149,7 +149,7 @@ abstract interface class LiteUac2Port {
 
   Future<LiteUac2Status> clearRoute();
 
-  Future<void> updateSettings(LiteUac2Settings settings);
+  Future<bool> updateSettings(LiteUac2Settings settings);
 }
 
 abstract interface class LiteUac2EventPort {
@@ -265,13 +265,14 @@ class MethodChannelLiteUac2
   }
 
   @override
-  Future<void> updateSettings(LiteUac2Settings settings) async {
+  Future<bool> updateSettings(LiteUac2Settings settings) async {
     try {
       await _channel.invokeMethod<void>('uac2Settings', settings.toJson());
+      return true;
     } on MissingPluginException {
-      return;
+      return false;
     } on PlatformException {
-      return;
+      return false;
     }
   }
 

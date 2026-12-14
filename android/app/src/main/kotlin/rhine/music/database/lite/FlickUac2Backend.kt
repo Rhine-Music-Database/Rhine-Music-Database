@@ -307,11 +307,7 @@ internal class FlickUac2Backend(
         runCatching { native.nativeSetRustDeveloperMode(developerMode) }
         if (connection != null) {
             applyNativeFormat(connection!!, value)
-            if (value["bitPerfect"] == true) {
-                check(setExclusiveLock(true)) { "Flick Rust rejected USB exclusive mode" }
-            } else {
-                setExclusiveLock(false)
-            }
+            setExclusiveLock(value["bitPerfect"] == true)
         }
     }
 

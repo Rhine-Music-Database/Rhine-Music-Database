@@ -199,8 +199,9 @@ class _Uac2 implements LiteUac2Port {
   }
 
   @override
-  Future<void> updateSettings(LiteUac2Settings settings) async {
+  Future<bool> updateSettings(LiteUac2Settings settings) async {
     this.settings = settings;
+    return true;
   }
 }
 
@@ -210,6 +211,7 @@ class _RichUac2 extends _Uac2
   void Function(List<LiteUac2Device>)? _handler;
   bool playbackActive = false;
   bool exclusive = false;
+  bool exclusiveResult = true;
   bool rejectRoutes = false;
 
   void emitDevices(List<LiteUac2Device> devices) {
@@ -266,8 +268,8 @@ class _RichUac2 extends _Uac2
 
   @override
   Future<bool> setExclusiveMode(bool enabled) async {
-    exclusive = enabled;
-    return true;
+    exclusive = enabled && exclusiveResult;
+    return exclusiveResult;
   }
 }
 
@@ -811,6 +813,39 @@ void main() {
     expect(storage.values['lite-audio-config'], contains('usbDac'));
     await link.updateUac2(link.config.uac2.copyWith(bitPerfect: true));
     expect(uac2.settings?.bitPerfect, isTrue);
+  });
+
+  test('failed USB exclusive request rolls back bit-perfect', () async {
+    final _RichUac2 uac2 = _RichUac2()..exclusiveResult = false;
+    final _DspWithOptions dsp = _DspWithOptions();
+    final MemoryBasicSettingsPort storage = MemoryBasicSettingsPort();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: storage,
+      dsp: dsp,
+      uac2: uac2,
+      storageKey: 'lite-audio-config',
+    );
+    addTearDown(link.dispose);
+    await link.load();
+    expect(await link.routeUac2('dac'), isTrue);
+
+    expect(
+      await link.update(
+        link.config.copyWith(
+          uac2: link.config.uac2.copyWith(bitPerfect: true),
+        ),
+      ),
+      isFalse,
+    );
+
+    expect(link.config.uac2.bitPerfect, isFalse);
+    expect(link.uac2Status.warning, contains('独占'));
+    expect(dsp.options?.bitPerfect, isFalse);
+    expect(
+      storage.values['lite-audio-config'] ?? '',
+      isNot(contains('"bitPerfect":true')),
+    );
   });
 
   test('UAC2 route refresh reads the actual native format', () async {

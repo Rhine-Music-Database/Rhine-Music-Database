@@ -1358,6 +1358,44 @@ class LiteUac2Status {
 
   static const LiteUac2Status disconnected = LiteUac2Status();
 
+  LiteUac2Status copyWith({
+    String? deviceId,
+    bool? connected,
+    bool? active,
+    String? error,
+    LiteUac2State? state,
+    String? routeLabel,
+    String? warning,
+    String? compatibilityNotice,
+    LiteUac2AudioFormat? currentFormat,
+    LiteUac2VolumeMode? volumeMode,
+    bool? hasVolumeControl,
+    bool? volumeControlWritable,
+    double? volumeFraction,
+    bool? muted,
+    bool? directUsbRegistered,
+    bool? usbInterfaceClaimed,
+    bool? externalRoute,
+  }) => LiteUac2Status(
+    deviceId: deviceId ?? this.deviceId,
+    connected: connected ?? this.connected,
+    active: active ?? this.active,
+    error: error ?? this.error,
+    state: state ?? this.state,
+    routeLabel: routeLabel ?? this.routeLabel,
+    warning: warning ?? this.warning,
+    compatibilityNotice: compatibilityNotice ?? this.compatibilityNotice,
+    currentFormat: currentFormat ?? this.currentFormat,
+    volumeMode: volumeMode ?? this.volumeMode,
+    hasVolumeControl: hasVolumeControl ?? this.hasVolumeControl,
+    volumeControlWritable: volumeControlWritable ?? this.volumeControlWritable,
+    volumeFraction: volumeFraction ?? this.volumeFraction,
+    muted: muted ?? this.muted,
+    directUsbRegistered: directUsbRegistered ?? this.directUsbRegistered,
+    usbInterfaceClaimed: usbInterfaceClaimed ?? this.usbInterfaceClaimed,
+    externalRoute: externalRoute ?? this.externalRoute,
+  );
+
   final String deviceId;
   final bool connected;
   final bool active;

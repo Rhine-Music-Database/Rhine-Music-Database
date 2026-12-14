@@ -124,8 +124,9 @@ class _Uac2 implements LiteUac2Port {
   Future<LiteUac2Status> clearRoute() async => LiteUac2Status.disconnected;
 
   @override
-  Future<void> updateSettings(LiteUac2Settings settings) async {
+  Future<bool> updateSettings(LiteUac2Settings settings) async {
     this.settings = settings;
+    return true;
   }
 }
 

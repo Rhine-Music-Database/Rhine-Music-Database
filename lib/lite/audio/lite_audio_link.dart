@@ -202,7 +202,7 @@ class LiteAudioLink extends ChangeNotifier {
   }
 
   Future<bool> _commitNow() async {
-    final LiteAudioConfig snapshot = _config;
+    LiteAudioConfig snapshot = _config;
     if (snapshot.engine != LiteAudioEngine.usbDac && _uac2Status.active) {
       // 默认/低延迟是系统托管链路，不能与已经注册的 UAC2 直传同时存在。
       if (!await routeUac2('')) return false;
@@ -230,20 +230,33 @@ class LiteAudioLink extends ChangeNotifier {
         return false;
       }
     }
+    if (!await uac2.updateSettings(snapshot.uac2)) return false;
+    bool exclusiveApplied = true;
+    if (_uac2Status.active && uac2 is LiteUac2ControlPort) {
+      exclusiveApplied = await (uac2 as LiteUac2ControlPort).setExclusiveMode(
+        snapshot.uac2.bitPerfect,
+      );
+    }
+    if (snapshot.uac2.bitPerfect && !exclusiveApplied) {
+      snapshot = snapshot.copyWith(
+        uac2: snapshot.uac2.copyWith(bitPerfect: false),
+      );
+      _config = _config.copyWith(
+        uac2: _config.uac2.copyWith(bitPerfect: false),
+      );
+      _uac2Status = _uac2Status.copyWith(
+        warning: '独占模式未生效，已回退到软件 DSP 路径',
+      );
+      notifyListeners();
+    }
     final bool written = await storage.write(
       storageKey,
       jsonEncode(snapshot.toJson()),
     );
     if (!written) return false;
-    await uac2.updateSettings(snapshot.uac2);
     await _applyDspOptions(snapshot.uac2);
-    if (_uac2Status.active && uac2 is LiteUac2ControlPort) {
-      await (uac2 as LiteUac2ControlPort).setExclusiveMode(
-        snapshot.uac2.bitPerfect,
-      );
-    }
     await applyDsp();
-    return true;
+    return exclusiveApplied;
   }
 
   Future<void> configureEngine({bool fallbackOnFailure = false}) async {
