@@ -190,6 +190,8 @@ set(RHINE_CORE_SOURCES
     Qt/src/MusicSession.cpp
     Qt/src/storage/RenderCacheStorage.cpp
     Qt/src/storage/RenderCacheStorage.h
+    Qt/src/TransitionPcm.cpp
+    Qt/src/TransitionPcm.h
     Qt/src/MusicData.cpp
     Qt/src/MusicData.h
     Qt/src/LocalMusicLibrary.cpp
