@@ -527,6 +527,8 @@ class LiteAudioLink extends ChangeNotifier {
     if (_disposed) return false;
     final Stopwatch watch = Stopwatch()..start();
     bool result = false;
+    final LiteUac2Status previousStatus = _uac2Status;
+    final bool hadHeldRoute = previousStatus.routeHeld;
     if (deviceId.isEmpty) {
       _uac2Status = await uac2.clearRoute();
       if (_uac2RouteHeld || _uac2Status.error.isNotEmpty) {
@@ -547,7 +549,9 @@ class LiteAudioLink extends ChangeNotifier {
     } else {
       final bool allowed = await uac2.requestPermission(deviceId);
       if (!allowed) {
-        _uac2Status = LiteUac2Status(deviceId: deviceId, error: '需要 USB 权限');
+        _uac2Status = hadHeldRoute
+            ? previousStatus.copyWith(error: '切换到 USB DAC $deviceId 需要权限')
+            : LiteUac2Status(deviceId: deviceId, error: '需要 USB 权限');
         notifyListeners();
         if (kDebugMode) {
           LitePerfMonitor.event('audio_uac2_route_failed', <String, Object?>{
@@ -558,7 +562,11 @@ class LiteAudioLink extends ChangeNotifier {
         }
         return false;
       }
-      _uac2Status = await uac2.route(deviceId, _config.uac2);
+      final LiteUac2Status targetStatus = await uac2.route(
+        deviceId,
+        _config.uac2,
+      );
+      _uac2Status = targetStatus;
       if (_uac2Status.active) {
         _reconnectDevice = null;
         _config = _config.copyWith(engine: LiteAudioEngine.usbDac);
@@ -576,8 +584,11 @@ class LiteAudioLink extends ChangeNotifier {
             _config.uac2.bitPerfect,
           );
         }
-      } else if (_uac2RouteHeld) {
-        await _fallbackFailedUsbRoute();
+      } else if (hadHeldRoute || _config.engine == LiteAudioEngine.usbDac) {
+        final String failure = targetStatus.error.isNotEmpty
+            ? '切换到 USB DAC $deviceId 失败：${targetStatus.error}'
+            : '切换到 USB DAC $deviceId 未生效';
+        await _fallbackFailedUsbRoute(error: failure);
         return false;
       }
       result = _uac2Status.active;
@@ -620,7 +631,7 @@ class LiteAudioLink extends ChangeNotifier {
     await _applyDspOptionsAndPayload();
   }
 
-  Future<bool> _fallbackFailedUsbRoute() async {
+  Future<bool> _fallbackFailedUsbRoute({String error = ''}) async {
     _uac2Status = await uac2.clearRoute();
     if (_uac2RouteHeld || _uac2Status.error.isNotEmpty) {
       if (!_disposed) notifyListeners();
@@ -634,6 +645,13 @@ class LiteAudioLink extends ChangeNotifier {
     if (_disposed) return false;
     await configureEngine();
     await _applyDspOptionsAndPayload();
+    if (error.isNotEmpty && !_disposed) {
+      _uac2Status = _uac2Status.copyWith(
+        state: LiteUac2State.error,
+        error: error,
+      );
+      notifyListeners();
+    }
     return _engineStatus.active;
   }
 

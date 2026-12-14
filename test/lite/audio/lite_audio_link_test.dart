@@ -223,6 +223,7 @@ class _RichUac2 extends _Uac2
   bool playbackActive = false;
   bool exclusive = false;
   bool exclusiveResult = true;
+  bool rejectPermission = false;
   bool rejectRoutes = false;
 
   void emitDevices(List<LiteUac2Device> devices) {
@@ -232,6 +233,9 @@ class _RichUac2 extends _Uac2
 
   @override
   Future<List<LiteUac2Device>> devices() async => available;
+
+  @override
+  Future<bool> requestPermission(String deviceId) async => !rejectPermission;
 
   @override
   Future<LiteUac2Status> route(
@@ -1149,6 +1153,67 @@ void main() {
       storage.values['lite-audio-config'] ?? '',
       isNot(contains('"bitPerfect":true')),
     );
+  });
+
+  test('denied DAC switch preserves the existing direct route', () async {
+    final _RichUac2 uac2 = _RichUac2();
+    uac2.routeStatus = const LiteUac2Status(
+      deviceId: 'dac-a',
+      connected: true,
+      active: true,
+      state: LiteUac2State.streaming,
+    );
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: MemoryBasicSettingsPort(),
+      dsp: _Dsp(),
+      uac2: uac2,
+      storageKey: 'lite-audio-config',
+      streamInfoPollingEnabled: false,
+    );
+    addTearDown(link.dispose);
+    await link.load();
+    expect(await link.routeUac2('dac-a'), isTrue);
+
+    uac2.rejectPermission = true;
+    expect(await link.routeUac2('dac-b'), isFalse);
+
+    expect(link.uac2Status.deviceId, 'dac-a');
+    expect(link.uac2Status.active, isTrue);
+    expect(link.uac2Status.error, contains('dac-b'));
+    expect(link.config.engine, LiteAudioEngine.usbDac);
+    expect(uac2.clearCalls, 0);
+  });
+
+  test('failed DAC switch clears the old route and falls back', () async {
+    final _RichUac2 uac2 = _RichUac2();
+    uac2.routeStatus = const LiteUac2Status(
+      deviceId: 'dac-a',
+      connected: true,
+      active: true,
+      state: LiteUac2State.streaming,
+    );
+    final _Dsp dsp = _Dsp();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: MemoryBasicSettingsPort(),
+      dsp: dsp,
+      uac2: uac2,
+      storageKey: 'lite-audio-config',
+      streamInfoPollingEnabled: false,
+    );
+    addTearDown(link.dispose);
+    await link.load();
+    expect(await link.routeUac2('dac-a'), isTrue);
+
+    uac2.rejectRoutes = true;
+    expect(await link.routeUac2('dac-b'), isFalse);
+
+    expect(uac2.clearCalls, 1);
+    expect(link.uac2Status.routeHeld, isFalse);
+    expect(link.uac2Status.error, contains('dac-b'));
+    expect(link.config.engine, LiteAudioEngine.androidManaged);
+    expect(dsp.configuredEngine, LiteAudioEngine.androidManaged);
   });
 
   test(
