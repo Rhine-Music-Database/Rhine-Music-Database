@@ -72,6 +72,7 @@ object MediaSessionHost {
      * 用这个标志统一两条路径的"已持有"语义，避免重复申请或漏释放。
      */
     private var focusHeld = false
+    private var duckedSystemVolume: Int? = null
 
     /** 是否已尝试申请 POST_NOTIFICATIONS（镜像 AndroidMediaSession.cpp:35-39 的 static bool requested）。 */
     private var permissionRequested = false
@@ -433,6 +434,7 @@ object MediaSessionHost {
 
     /** Java:241-246。 */
     internal fun releaseFocus() {
+        restoreDuckedVolume()
         if (!focusHeld) {
             return
         }
@@ -457,13 +459,44 @@ object MediaSessionHost {
 
     /** Java:248-254。 */
     private fun onFocusChange(change: Int) {
-        if (change == AudioManager.AUDIOFOCUS_LOSS) {
+        if (change == AudioManager.AUDIOFOCUS_GAIN) {
+            restoreDuckedVolume()
+        } else if (change == AudioManager.AUDIOFOCUS_LOSS) {
+            restoreDuckedVolume()
             focusHeld = false
             focusRequest = null
             enqueue("pause")
         } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            restoreDuckedVolume()
             enqueue("pause")
+        } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+            duckSystemVolume()
         }
-        // AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK 不暂停：音乐应用被语音导航压低音量即可。
+    }
+
+    private fun duckSystemVolume() {
+        val manager = audioManager ?: return
+        if (duckedSystemVolume != null) return
+        val original = manager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val target = (original / 5).coerceAtLeast(1)
+        if (target >= original) return
+        duckedSystemVolume = original
+        runCatching {
+            manager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+        }.onFailure {
+            duckedSystemVolume = null
+            Log.w(TAG, "Unable to duck media volume", it)
+        }
+    }
+
+    private fun restoreDuckedVolume() {
+        val original = duckedSystemVolume ?: return
+        duckedSystemVolume = null
+        val manager = audioManager ?: return
+        runCatching {
+            manager.setStreamVolume(AudioManager.STREAM_MUSIC, original, 0)
+        }.onFailure {
+            Log.w(TAG, "Unable to restore ducked media volume", it)
+        }
     }
 }
