@@ -1,0 +1,17 @@
+diff --git a/rust/src/api/audio_api.rs b/rust/src/api/audio_api.rs
+--- a/rust/src/api/audio_api.rs
++++ b/rust/src/api/audio_api.rs
+@@ -356,9 +356,12 @@
+                 }
+                 None => read_audio_engine(|handle| handle.instance_id()).is_none(),
+             };
++            let _guard = lock_dsd_context();
++            // Read the stop generation only after taking the same lock stop
++            // takes before clearing. This makes the check and rollback one
++            // atomic decision instead of a read-then-lock TOCTOU.
+             let stop_unchanged =
+                 DSD_STOP_GENERATION.load(Ordering::Acquire) == self.stop_generation;
+-            let _guard = lock_dsd_context();
+             if DSD_CONTEXT_GENERATION.load(Ordering::Acquire) == self.generation {
+                 if engine_still_current && stop_unchanged {
+                     CURRENT_DSD_TRACK_RATE.store(self.track_rate, Ordering::Relaxed);
