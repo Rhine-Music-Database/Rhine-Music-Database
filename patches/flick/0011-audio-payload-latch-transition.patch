@@ -1,0 +1,38 @@
+diff --git a/rust/src/uac2/payload_audit_latch.rs b/rust/src/uac2/payload_audit_latch.rs
+index 44b4e9b..fd57e01 100644
+--- a/rust/src/uac2/payload_audit_latch.rs
++++ b/rust/src/uac2/payload_audit_latch.rs
+@@ -43,7 +43,6 @@ impl PayloadAuditLatch {
+             Some(since) => {
+                 if self.verified && now.duration_since(since) >= self.grace {
+                     self.verified = false;
+-                    self.constant_since = Some(now);
+                     return Some(false);
+                 }
+                 None
+@@ -111,6 +110,25 @@ mod tests {
+         assert!(!latch.is_verified());
+     }
+ 
++    #[test]
++    fn clearing_keeps_the_accumulated_failure_window() {
++        let mut latch = latch();
++        let start = Instant::now();
++        latch.observe(true, start);
++        latch.observe(false, start + Duration::from_millis(100));
++
++        assert_eq!(
++            latch.observe(false, start + Duration::from_millis(1700)),
++            Some(false)
++        );
++        assert!(!latch.is_verified());
++        assert!(
++            latch
++                .constant_for(start + Duration::from_millis(1700))
++                .is_some_and(|window| window >= Duration::from_millis(1500))
++        );
++    }
++
+     #[test]
+     fn recovery_reverifies() {
+         let mut latch = latch();
