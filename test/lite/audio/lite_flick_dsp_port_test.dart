@@ -216,6 +216,30 @@ void main() {
     expect(backend.loadIrCalls, 1);
   });
 
+  test('engine restart reloads the same convolver path', () async {
+    final _FakeDspBackend backend = _FakeDspBackend()..audioInitialized = true;
+    final LiteFlickDspPort port = LiteFlickDspPort(
+      backend: backend,
+      performanceLogging: false,
+    );
+    final LiteAudioPayload payload = buildLiteAudioPayload(
+      const LiteAudioConfig(
+        convolver: LiteConvolverConfig(
+          enabled: true,
+          path: '/tmp/room.wav',
+          displayName: 'Room',
+        ),
+      ),
+      audioSessionId: 1,
+    );
+
+    await port.apply(payload);
+    await port.reapplyAfterEngineStart();
+
+    expect(backend.loadIrCalls, 2);
+    expect(backend.convolverEnabled, isTrue);
+  });
+
   test('DSP payload applications cannot interleave native setters', () async {
     final _FakeDspBackend backend = _FakeDspBackend()..audioInitialized = true;
     final LiteFlickDspPort port = LiteFlickDspPort(

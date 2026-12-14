@@ -408,6 +408,12 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
     });
   }
 
+  /// 新 Rust engine handle 不继承已加载 IR，普通缓存必须失效后完整重放。
+  Future<LiteDspStatus> reapplyAfterEngineStart() {
+    _loadedIrPath = null;
+    return applyStaged();
+  }
+
   @override
   Future<void> applyOptions(LiteUac2Settings settings) async {
     if (_disposed) return;
