@@ -614,7 +614,6 @@ class LiteAudioLink extends ChangeNotifier {
         _config.engine != LiteAudioEngine.usbDac) {
       return;
     }
-    _reconnectDevice = null;
     _config = _config.copyWith(engine: LiteAudioEngine.androidManaged);
     await storage.write(storageKey, jsonEncode(_config.toJson()));
     await configureEngine();

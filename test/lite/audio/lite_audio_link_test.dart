@@ -1777,6 +1777,55 @@ void main() {
     addTearDown(link.dispose);
   });
 
+  test(
+    'UAC2 auto-reconnect still works when auto-engage is disabled',
+    () async {
+      final MemoryBasicSettingsPort storage = MemoryBasicSettingsPort(
+        values: <String, String>{
+          'lite-audio-config': '{"schemaVersion":4,"uac2":{"autoEngageUsbDac":false,"autoReconnect":true}}',
+        },
+      );
+      final _RichUac2 uac2 = _RichUac2();
+      uac2.routeStatus = const LiteUac2Status(
+        deviceId: 'usb-dac',
+        connected: true,
+        active: true,
+        state: LiteUac2State.streaming,
+      );
+      final LiteAudioLink link = LiteAudioLink(
+        audio: _Audio(),
+        storage: storage,
+        dsp: _Dsp(),
+        uac2: uac2,
+        storageKey: 'lite-audio-config',
+        streamInfoPollingEnabled: false,
+      );
+      await link.load();
+      const LiteUac2Device device = LiteUac2Device(
+        id: 'usb-dac',
+        productName: 'Portable DAC',
+        vendorId: 0x1234,
+        productId: 0x5678,
+        serial: 'SN-1',
+      );
+      uac2.emitDevices(const <LiteUac2Device>[device]);
+      expect(uac2.routeCalls, 0);
+      expect(await link.routeUac2(device.id), isTrue);
+      expect(link.config.engine, LiteAudioEngine.usbDac);
+
+      uac2.emitDevices(const <LiteUac2Device>[]);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(link.config.engine, LiteAudioEngine.androidManaged);
+
+      uac2.emitDevices(const <LiteUac2Device>[device]);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(uac2.routeCalls, 2);
+      expect(link.uac2Status.active, isTrue);
+      expect(link.config.engine, LiteAudioEngine.usbDac);
+      addTearDown(link.dispose);
+    },
+  );
+
   test('failed UAC2 reconnect returns to managed output', () async {
     final _RichUac2 uac2 = _RichUac2();
     final _Dsp dsp = _Dsp();
