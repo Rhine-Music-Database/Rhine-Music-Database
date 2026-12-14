@@ -519,7 +519,7 @@ int main(int argc, char **argv) {
                            {"duration", 3000},    {"url", QUrl::fromLocalFile(path).toString()}};
     };
     const auto a = song("alpha"), b = song("beta"), c = song("gamma");
-    const auto complete = [&](const QJsonObject &job) -> QString {
+    const auto complete = [&](const QJsonObject &job, bool denseActivity = false) -> QString {
         const auto base =
             temp.filePath(".rhine-rehearsal/sessions/session-" + QUuid::createUuid().toString(QUuid::Id128));
         QFile marker(base + "/.rhine-temporary"), manifest(base + "/manifest.json");
@@ -535,6 +535,16 @@ int main(int argc, char **argv) {
             "leadInMs":0,"cache":false,"vocalState":"vocals","vocals":"vocals.wav","noDrums":"noDrums.wav"})")
                         .object();
         data["purpose"] = job["options"].toObject()["purpose"];
+        if (denseActivity) {
+            // Whole-song activity regularly takes a continuous manifest past 4 KiB.
+            auto parts = data["activity"].toObject();
+            QJsonArray spans;
+            for (int start = 1000; start < 3000; start += 20) {
+                spans.append(QJsonArray{start, start + 10});
+            }
+            parts["bass"] = spans;
+            data["activity"] = parts;
+        }
         manifest.write(QJsonDocument(data).toJson());
         manifest.close();
         reply({{"type", "analysis.ready"}, {"job", job["job"]}, {"manifest", manifest.fileName()}});
@@ -678,6 +688,10 @@ int main(int argc, char **argv) {
         room.selectModel("demucs");
     }
     player.setPaused(true);
+    if (!live) {
+        // If the provider omitted the duration, seek must wait for the analysis manifest.
+        player.state["duration"] = 0.;
+    }
     player.seek(.25);
     room.close();
     if (!check(player.mixTicket && player.waitsForPause() && room.queueMix() == "vocals",
@@ -694,7 +708,10 @@ int main(int argc, char **argv) {
                    "local continuous mix works with the desktop band disabled and absent")) {
             return 1;
         }
-        firstDir = complete(job);
+        firstDir = complete(job, true);
+        if (!check(QFileInfo(firstDir + "/manifest.json").size() > 4096, "large activity manifest")) {
+            return 1;
+        }
     }
     if (!check(waitUntil([&] { return (!player.mixTicket && room.queueBusy()) || room.queueFailed(); },
                          live ? 90000 : 5000) &&

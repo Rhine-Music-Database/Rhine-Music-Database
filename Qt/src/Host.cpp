@@ -1720,7 +1720,8 @@ bool Host::loadContinuousMix(const QString &path, const QString &preset, double 
     if (pendingFraction >= 0.) {
         // 原曲未提供时长时，先从已完成的整曲清单换算时间，再启动解码器。
         const auto manifest = RehearsalFiles::manifestPath(QFileInfo(file).dir().filePath("manifest.json"));
-        if (manifest.isEmpty() || QFileInfo(manifest).size() > 4096) {
+        // The manifest includes activity for the entire song. Use the same bounded reader as the queue.
+        if (manifest.isEmpty()) {
             return false;
         }
         const auto duration = RehearsalFiles::readObject(manifest)["durationMs"].toDouble();
