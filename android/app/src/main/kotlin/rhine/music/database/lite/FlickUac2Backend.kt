@@ -54,6 +54,9 @@ internal class FlickUac2Backend(
     private var connection: DirectConnection? = null
     private var permissionReceiver: BroadcastReceiver? = null
     private var pendingPermission: PendingPermission? = null
+    private var permissionTimeout: Runnable? = null
+    private var autoPermissionReceiver: BroadcastReceiver? = null
+    private var autoPermissionTimeout: Runnable? = null
     private var permissionSequence = 1
     private var hotplugReceiver: BroadcastReceiver? = null
     private var settings: Map<String, Any?> = emptyMap()
@@ -86,6 +89,7 @@ internal class FlickUac2Backend(
 
     fun detach() {
         cleanupPermission()
+        cleanupAutoPermission()
         unregisterHotplugReceiver()
         stopSystemVolumeSync()
         if (killUsbOnQuit) deactivate()
@@ -248,7 +252,7 @@ internal class FlickUac2Backend(
             result.success(true)
             return
         }
-        if (pendingPermission != null) {
+        if (pendingPermission != null || autoPermissionReceiver != null) {
             result.error(
                 "USB_PERMISSION_PENDING",
                 "Another USB permission request is pending",
@@ -289,7 +293,11 @@ internal class FlickUac2Backend(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         usbManager.requestPermission(device, pendingIntent)
-        handler.postDelayed({ finishPermission(false) }, 10_000L)
+        val timeout = Runnable {
+            if (pendingPermission?.id == request.id) finishPermission(false)
+        }
+        permissionTimeout = timeout
+        handler.postDelayed(timeout, 10_000L)
     }
 
     fun updateSettings(value: Map<String, Any?>) {
@@ -983,13 +991,15 @@ internal class FlickUac2Backend(
         val device = manager.deviceList.values
             .firstOrNull { isLikelyUac2Device(it) && !manager.hasPermission(it) }
             ?: return
-        if (pendingPermission != null) return
+        if (pendingPermission != null || autoPermissionReceiver != null) return
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 if (intent?.action != ACTION_USB_PERMISSION) return
+                finishAutoPermission()
                 notifyChange("permission")
             }
         }
+        autoPermissionReceiver = receiver
         val requestIntent = Intent(ACTION_USB_PERMISSION)
             .setPackage(context.packageName)
         val pendingIntent = PendingIntent.getBroadcast(
@@ -1006,15 +1016,19 @@ internal class FlickUac2Backend(
             context.registerReceiver(receiver, filter)
         }
         manager.requestPermission(device, pendingIntent)
-        handler.postDelayed({
-            runCatching { context.unregisterReceiver(receiver) }
+        val timeout = Runnable {
+            finishAutoPermission()
             notifyChange("permission")
-        }, 10_000L)
+        }
+        autoPermissionTimeout = timeout
+        handler.postDelayed(timeout, 10_000L)
     }
 
     private fun finishPermission(granted: Boolean) {
         val request = pendingPermission ?: return
         pendingPermission = null
+        permissionTimeout?.let(handler::removeCallbacks)
+        permissionTimeout = null
         permissionReceiver?.let { receiver ->
             runCatching { contextProvider()?.unregisterReceiver(receiver) }
         }
@@ -1025,6 +1039,21 @@ internal class FlickUac2Backend(
 
     private fun cleanupPermission() {
         finishPermission(false)
+    }
+
+    private fun finishAutoPermission() {
+        autoPermissionTimeout?.let(handler::removeCallbacks)
+        autoPermissionTimeout = null
+        autoPermissionReceiver?.let { receiver ->
+            runCatching { contextProvider()?.unregisterReceiver(receiver) }
+        }
+        autoPermissionReceiver = null
+    }
+
+    private fun cleanupAutoPermission() {
+        if (autoPermissionReceiver != null || autoPermissionTimeout != null) {
+            finishAutoPermission()
+        }
     }
 
     private fun notifyChange(reason: String) {
