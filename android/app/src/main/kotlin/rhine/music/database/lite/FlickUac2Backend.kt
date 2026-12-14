@@ -28,6 +28,12 @@ import kotlin.math.roundToInt
 internal fun uac2NativeDsdCarrierRate(wireFrameRate: Int, subslotSize: Int): Int =
     wireFrameRate * subslotSize.coerceIn(1, 4)
 
+internal fun uac2PermissionCallbackTarget(
+    callbackRequestId: Int,
+    pendingRequestId: Int?,
+    expiredRequestId: Int?,
+): Boolean = pendingRequestId == callbackRequestId || expiredRequestId == callbackRequestId
+
 internal class FlickUac2Backend(
     messenger: BinaryMessenger,
     private val contextProvider: () -> Context?,
@@ -66,6 +72,7 @@ internal class FlickUac2Backend(
     private var permissionReceiver: BroadcastReceiver? = null
     private var pendingPermission: PendingPermission? = null
     private var permissionTimeout: Runnable? = null
+    private var expiredPermissionRequestId: Int? = null
     private var autoPermissionReceiver: BroadcastReceiver? = null
     private var autoPermissionTimeout: Runnable? = null
     private var autoPermissionDeviceName: String? = null
@@ -442,6 +449,7 @@ internal class FlickUac2Backend(
             return
         }
         if (usbManager.hasPermission(device)) {
+            cleanupExpiredPermission()
             result.success(true)
             return
         }
@@ -475,7 +483,14 @@ internal class FlickUac2Backend(
                 val allowed =
                     intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) &&
                         usbManager.deviceList[deviceId]?.let(usbManager::hasPermission) == true
-                finishPermission(allowed)
+                if (uac2PermissionCallbackTarget(
+                        request.id,
+                        pendingPermission?.id,
+                        expiredPermissionRequestId,
+                    )
+                ) {
+                    finishPermissionRegistration(allowed, request.id)
+                }
             }
         }
         val filter = IntentFilter(ACTION_USB_PERMISSION)
@@ -501,7 +516,15 @@ internal class FlickUac2Backend(
             )
             usbManager.requestPermission(device, pendingIntent)
             val timeout = Runnable {
-                if (pendingPermission?.id == request.id) finishPermission(false)
+                if (pendingPermission?.id == request.id) {
+                    pendingPermission = null
+                    expiredPermissionRequestId = request.id
+                    permissionTimeout = null
+                    request.result.success(false)
+                    // Keep the receiver until the user answers; the system
+                    // permission dialog may remain open beyond this deadline.
+                    notifyChange("permission-timeout")
+                }
             }
             permissionTimeout = timeout
             handler.postDelayed(timeout, 10_000L)
@@ -1341,8 +1364,13 @@ internal class FlickUac2Backend(
             }
             manager.requestPermission(device, pendingIntent)
             val timeout = Runnable {
-                finishAutoPermission(false)
-                notifyChange("permission")
+                autoPermissionTimeout = null
+                val waiters = autoPermissionWaiters.toList()
+                autoPermissionWaiters.clear()
+                waiters.forEach { it.success(false) }
+                // Keep the receiver for a late grant. The permission dialog
+                // belongs to the system and can outlive the Dart-facing wait.
+                notifyChange("permission-timeout")
             }
             autoPermissionTimeout = timeout
             handler.postDelayed(timeout, 10_000L)
@@ -1355,19 +1383,41 @@ internal class FlickUac2Backend(
 
     private fun finishPermission(granted: Boolean) {
         val request = pendingPermission ?: return
+        finishPermissionRegistration(granted, request.id)
+    }
+
+    private fun finishPermissionRegistration(granted: Boolean, requestId: Int) {
+        val matchedPending = pendingPermission?.takeIf { it.id == requestId }
+        if (matchedPending == null && expiredPermissionRequestId != requestId) return
         pendingPermission = null
+        expiredPermissionRequestId = null
         permissionTimeout?.let(handler::removeCallbacks)
         permissionTimeout = null
         permissionReceiver?.let { receiver ->
             runCatching { contextProvider()?.unregisterReceiver(receiver) }
         }
         permissionReceiver = null
-        request.result.success(granted)
+        matchedPending?.result?.success(granted)
         if (granted) notifyChange("permission")
     }
 
     private fun cleanupPermission() {
-        finishPermission(false)
+        if (pendingPermission != null) {
+            finishPermission(false)
+        } else {
+            cleanupExpiredPermission()
+        }
+    }
+
+    private fun cleanupExpiredPermission() {
+        if (expiredPermissionRequestId == null && permissionReceiver == null) return
+        expiredPermissionRequestId = null
+        permissionTimeout?.let(handler::removeCallbacks)
+        permissionTimeout = null
+        permissionReceiver?.let { receiver ->
+            runCatching { contextProvider()?.unregisterReceiver(receiver) }
+        }
+        permissionReceiver = null
     }
 
     private fun finishAutoPermission(granted: Boolean = false) {
