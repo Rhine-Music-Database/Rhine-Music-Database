@@ -64,6 +64,8 @@ class LiteAudioLink extends ChangeNotifier {
   Future<void>? _dspApplyInFlight;
   Future<void>? _streamInfoRefreshInFlight;
   Future<void>? _shutdownInFlight;
+  Future<void>? _manualPauseInFlight;
+  Future<void>? _manualResumeInFlight;
 
   bool get _uac2RouteHeld => _uac2Status.routeHeld;
 
@@ -320,7 +322,14 @@ class LiteAudioLink extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> manualPause() async {
+  Future<void> manualPause() {
+    if (_disposed || !audio.state.playing) return Future<void>.value();
+    return _manualPauseInFlight ??= _manualPause().whenComplete(() {
+      _manualPauseInFlight = null;
+    });
+  }
+
+  Future<void> _manualPause() async {
     if (_disposed || !audio.state.playing) return;
     final int generation = audio.state.generation;
     await LiteAudioFade.pause(
@@ -331,7 +340,14 @@ class LiteAudioLink extends ChangeNotifier {
     );
   }
 
-  Future<void> manualResume() async {
+  Future<void> manualResume() {
+    if (_disposed || audio.state.playing) return Future<void>.value();
+    return _manualResumeInFlight ??= _manualResume().whenComplete(() {
+      _manualResumeInFlight = null;
+    });
+  }
+
+  Future<void> _manualResume() async {
     if (_disposed || audio.state.playing) return;
     final int generation = audio.state.generation;
     await LiteAudioFade.resume(

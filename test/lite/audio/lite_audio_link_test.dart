@@ -852,6 +852,28 @@ void main() {
     expect(audio.state.volume, .4);
   });
 
+  test('concurrent manual resume starts the transport once', () async {
+    final _Audio audio = _Audio();
+    audio.emit(const BasicAudioState(generation: 1, volume: .5));
+    final LiteAudioLink link = LiteAudioLink(
+      audio: audio,
+      storage: MemoryBasicSettingsPort(),
+      dsp: _Dsp(),
+      uac2: _Uac2(),
+      storageKey: 'lite-audio-config',
+      fadeDurationMs: 20,
+    );
+    addTearDown(link.dispose);
+    await link.load();
+    audio.calls.clear();
+
+    await Future.wait(<Future<void>>[link.manualResume(), link.manualResume()]);
+
+    expect(audio.calls.where((String call) => call == 'play'), hasLength(1));
+    expect(audio.state.playing, isTrue);
+    expect(audio.state.volume, .5);
+  });
+
   test('manual pause does not run when audio already paused', () async {
     final _Audio audio = _Audio();
     audio.emit(const BasicAudioState(generation: 1, volume: .7));

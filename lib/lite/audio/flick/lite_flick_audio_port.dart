@@ -145,6 +145,9 @@ class LiteFlickAudioPort
     required int transportEpoch,
   }) async {
     if (!_isCurrentPlay(generation, transportEpoch)) return;
+    if (_started && _state.generation == generation && _state.playing) {
+      return;
+    }
     final LiteFlickSource? source = _source;
     if (source == null) {
       _setError('尚未准备音源', generation: generation);

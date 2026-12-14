@@ -182,6 +182,19 @@ void main() {
     await port.dispose();
   });
 
+  test('playing the same generation again is idempotent', () async {
+    final _FakeBackend backend = _FakeBackend();
+    final LiteFlickAudioPort port = LiteFlickAudioPort(backend: backend);
+
+    await port.prepare('/tmp/song.flac', generation: 1);
+    await port.play(generation: 1);
+    await port.play(generation: 1);
+
+    expect(backend.playCalls, 1);
+    expect(port.state.playing, isTrue);
+    await port.dispose();
+  });
+
   test('stop invalidates a play waiting before the native start', () async {
     final _FakeBackend backend = _FakeBackend();
     final Completer<void> hookStarted = Completer<void>();
