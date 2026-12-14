@@ -92,7 +92,7 @@ void main() {
       expect(config.extendedVolume, 2);
       expect(config.fade.durationMs, 1000);
       expect(config.uac2.customSampleRate, 768000);
-      expect(config.uac2.customBitDepth, 64);
+      expect(config.uac2.customBitDepth, 32);
       expect(config.uac2.customChannels, 1);
       expect(config.uac2.dsdSubslotOverride, 4);
     });

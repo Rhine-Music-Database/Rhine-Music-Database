@@ -827,13 +827,36 @@ class LiteUac2Settings {
 
   LiteUac2AudioFormat get customFormat => LiteUac2AudioFormat(
     sampleRate: customSampleRate,
-    bitDepth: customBitDepth,
+    bitDepth: _pcmBitDepth(customBitDepth),
     channels: customChannels,
     // Legacy DSD flags remain readable for stored-schema compatibility, but
     // custom PCM formatting and DSD transport now have separate owners.
     isDop: false,
     isNativeDsd: false,
   );
+
+  /// Settings that cannot change on an already-open native stream. DSP,
+  /// passthrough and 432 Hz are omitted because their runtime setters already
+  /// take effect without rebuilding the engine.
+  String get outputConfigKey {
+    final LiteUac2Settings effective = effectiveDspSettings;
+    return <String>[
+      formatPreference.name,
+      if (formatPreference == LiteUac2FormatPreference.custom) ...<String>[
+        customSampleRate.toString(),
+        customFormat.bitDepth.toString(),
+        customChannels.toString(),
+      ],
+      effective.dsdOutputMode.name,
+      effective.dsdByteOrder.name,
+      effective.dsdWireVariant.name,
+      effective.dsdWireGrouping.name,
+      effective.dsdSubslotOverride.toString(),
+    ].join('|');
+  }
+
+  bool requiresOutputReloadFrom(LiteUac2Settings previous) =>
+      outputConfigKey != previous.outputConfigKey;
 
   LiteUac2Settings copyWith({
     LiteUac2FormatPreference? formatPreference,
@@ -861,7 +884,7 @@ class LiteUac2Settings {
       8000,
       768000,
     ),
-    customBitDepth: (customBitDepth ?? this.customBitDepth).clamp(1, 64),
+    customBitDepth: _pcmBitDepth(customBitDepth ?? this.customBitDepth),
     customChannels: (customChannels ?? this.customChannels).clamp(1, 32),
     customIsDop: customIsDop ?? this.customIsDop,
     customIsNativeDsd: customIsNativeDsd ?? this.customIsNativeDsd,
@@ -917,7 +940,7 @@ class LiteUac2Settings {
         map['customSampleRate'],
         48000,
       ).clamp(8000, 768000),
-      customBitDepth: _int(map['customBitDepth'], 24).clamp(1, 64),
+      customBitDepth: _pcmBitDepth(_int(map['customBitDepth'], 24)),
       customChannels: _int(map['customChannels'], 2).clamp(1, 32),
       customIsDop: map['customIsDop'] == true,
       customIsNativeDsd: map['customIsNativeDsd'] == true,
@@ -1042,6 +1065,12 @@ class LiteAudioConfig {
   final bool antlClip;
   final LiteFadeConfig fade;
   final LiteUac2Settings uac2;
+
+  /// Engine API choice and DAC stream geometry require a native output rebuild.
+  /// EQ, dynamics, FX, passthrough and tuning remain real-time setters.
+  bool requiresOutputReloadFrom(LiteAudioConfig previous) =>
+      engine != previous.engine ||
+      uac2.requiresOutputReloadFrom(previous.uac2);
 
   LiteAudioConfig copyWith({
     LiteAudioEngine? engine,
@@ -1531,6 +1560,21 @@ class LiteUac2Status {
 }
 
 double _db(Object? value) => value is num ? value.toDouble() : 0;
+
+/// PCM DAC formats accepted by the Android direct path. Keep the model's
+/// persisted value executable instead of accepting 1..64 and letting the
+/// native layer silently rewrite it to a different depth.
+int _pcmBitDepth(int value) {
+  const List<int> valid = <int>[16, 24, 32];
+  if (valid.contains(value)) return value;
+  return valid.reduce((int best, int candidate) {
+    final int bestDistance = (value - best).abs();
+    final int candidateDistance = (value - candidate).abs();
+    if (candidateDistance < bestDistance) return candidate;
+    if (candidateDistance == bestDistance && candidate < best) return candidate;
+    return best;
+  });
+}
 
 double _clamp(double value, double min, double max) =>
     value.clamp(min, max).toDouble();
