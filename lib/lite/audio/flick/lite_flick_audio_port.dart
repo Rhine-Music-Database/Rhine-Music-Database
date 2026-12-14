@@ -300,15 +300,18 @@ class LiteFlickAudioPort
   Future<void> stop() async {
     if (_disposed) return;
     _transportEpoch += 1;
+    final int stopEpoch = _transportEpoch;
     _stopPolling();
     _started = false;
     _source = null;
     _pendingPositionMs = 0;
     try {
       await _backend.stop();
-      if (_disposed) return;
+      if (!_isCurrentTransport(stopEpoch)) return;
     } on Object catch (error) {
-      _setError('停止失败：$error', generation: _acceptedGeneration);
+      if (_isCurrentTransport(stopEpoch)) {
+        _setError('停止失败：$error', generation: _acceptedGeneration);
+      }
       return;
     }
     _publish(
@@ -452,6 +455,9 @@ class LiteFlickAudioPort
 
   bool _isCurrentPlay(int generation, int transportEpoch) =>
       _isCurrentGeneration(generation) && transportEpoch == _transportEpoch;
+
+  bool _isCurrentTransport(int transportEpoch) =>
+      !_disposed && transportEpoch == _transportEpoch;
 
   Future<void> _stopStaleTransport() async {
     try {

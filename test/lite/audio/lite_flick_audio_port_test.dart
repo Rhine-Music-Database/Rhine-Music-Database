@@ -249,6 +249,29 @@ void main() {
     },
   );
 
+  test('a stale failed stop cannot fail a newer prepare', () async {
+    final Completer<void> stopStarted = Completer<void>();
+    final Completer<void> stopGate = Completer<void>();
+    final _FakeBackend backend = _FakeBackend()
+      ..failStop = true
+      ..stopStarted = stopStarted
+      ..stopGate = stopGate;
+    final LiteFlickAudioPort port = LiteFlickAudioPort(backend: backend);
+
+    await port.prepare('/tmp/first.flac', generation: 1);
+    await port.play(generation: 1);
+    final Future<void> staleStop = port.stop();
+    await stopStarted.future;
+    await port.prepare('/tmp/second.flac', generation: 2);
+    stopGate.complete();
+    await staleStop;
+
+    expect(port.state.generation, 2);
+    expect(port.state.buffering, isTrue);
+    expect(port.state.error, isEmpty);
+    await port.dispose();
+  });
+
   test(
     'post-start DSP failure stops the transport and reaches the link',
     () async {
@@ -300,6 +323,8 @@ class _FakeBackend implements LiteFlickAudioBackend {
   bool failStop = false;
   Completer<void>? playStarted;
   Completer<void>? playGate;
+  Completer<void>? stopStarted;
+  Completer<void>? stopGate;
   double? lastSeekSecs;
   double? lastVolume;
   double? lastReplaygainDb;
@@ -365,6 +390,11 @@ class _FakeBackend implements LiteFlickAudioBackend {
   @override
   Future<void> stop() async {
     stopCalls += 1;
+    stopStarted?.complete();
+    stopStarted = null;
+    final Completer<void>? gate = stopGate;
+    stopGate = null;
+    if (gate != null) await gate.future;
     if (failStop) throw StateError('native stop failed');
     state = 'stopped';
   }
