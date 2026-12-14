@@ -165,12 +165,14 @@ class LiteAudioLink extends ChangeNotifier {
   }
 
   Future<bool> flush() {
+    if (_disposed) return Future<bool>.value(false);
     _commitTimer?.cancel();
     _commitTimer = null;
     return _commit();
   }
 
   Future<bool> _commit() {
+    if (_disposed) return Future<bool>.value(false);
     final Future<bool>? running = _commitInFlight;
     if (running != null) return running;
     final Stopwatch persistWatch = Stopwatch()..start();
@@ -211,13 +213,16 @@ class LiteAudioLink extends ChangeNotifier {
   }
 
   Future<bool> _commitNow() async {
+    if (_disposed) return false;
     LiteAudioConfig snapshot = _config;
     if (snapshot.engine != LiteAudioEngine.usbDac && _uac2Status.active) {
       // 默认/低延迟是系统托管链路，不能与已经注册的 UAC2 直传同时存在。
       if (!await routeUac2('')) return false;
+      if (_disposed) return false;
     }
     if (snapshot.engine != _lastConfiguredEngine) {
       await configureEngine();
+      if (_disposed) return false;
       if (!_engineStatus.active) {
         final LiteEngineStatus failed = _engineStatus;
         final String failure = failed.error;
@@ -242,11 +247,13 @@ class LiteAudioLink extends ChangeNotifier {
       }
     }
     if (!await uac2.updateSettings(snapshot.uac2)) return false;
+    if (_disposed) return false;
     bool exclusiveApplied = true;
     if (_uac2Status.active && uac2 is LiteUac2ControlPort) {
       exclusiveApplied = await (uac2 as LiteUac2ControlPort).setExclusiveMode(
         snapshot.uac2.bitPerfect,
       );
+      if (_disposed) return false;
     }
     if (snapshot.uac2.bitPerfect && !exclusiveApplied) {
       snapshot = snapshot.copyWith(
@@ -256,13 +263,14 @@ class LiteAudioLink extends ChangeNotifier {
         uac2: _config.uac2.copyWith(bitPerfect: false),
       );
       _uac2Status = _uac2Status.copyWith(warning: '独占模式未生效，已回退到软件 DSP 路径');
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
     final bool written = await storage.write(
       storageKey,
       jsonEncode(snapshot.toJson()),
     );
     if (!written) return false;
+    if (_disposed) return false;
     await _applyDspOptions(snapshot.uac2);
     await applyDsp();
     return exclusiveApplied;

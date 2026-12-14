@@ -334,6 +334,18 @@ class _ClearFailureUac2 extends _Uac2 {
   }
 }
 
+class _BlockingUpdateUac2 extends _RichUac2 {
+  final Completer<void> updateStarted = Completer<void>();
+  final Completer<void> releaseUpdate = Completer<void>();
+
+  @override
+  Future<bool> updateSettings(LiteUac2Settings settings) async {
+    updateStarted.complete();
+    await releaseUpdate.future;
+    return super.updateSettings(settings);
+  }
+}
+
 class _StatusUac2 extends _Uac2 implements LiteUac2StatusPort {
   @override
   Future<LiteUac2Status> status() async => LiteUac2Status(
@@ -934,6 +946,32 @@ void main() {
       isNot(contains('"bitPerfect":true')),
     );
   });
+
+  test(
+    'disposing during a blocked commit does not notify a disposed link',
+    () async {
+      final _BlockingUpdateUac2 uac2 = _BlockingUpdateUac2();
+      final LiteAudioLink link = LiteAudioLink(
+        audio: _Audio(),
+        storage: MemoryBasicSettingsPort(),
+        dsp: _DspWithOptions(),
+        uac2: uac2,
+        storageKey: 'lite-audio-config',
+        streamInfoPollingEnabled: false,
+      );
+      await link.load();
+      expect(await link.routeUac2('dac'), isTrue);
+
+      final Future<bool> update = link.update(
+        link.config.copyWith(uac2: link.config.uac2.copyWith(rawStream: true)),
+      );
+      await uac2.updateStarted.future;
+      link.dispose();
+      uac2.releaseUpdate.complete();
+
+      expect(await update, isFalse);
+    },
+  );
 
   test('UAC2 route refresh reads the actual native format', () async {
     final _StatusUac2 uac2 = _StatusUac2();
