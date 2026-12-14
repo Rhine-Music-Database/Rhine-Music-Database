@@ -286,6 +286,23 @@ class _BlockingRouteUac2 extends _Uac2 {
   }
 }
 
+class _ClearFailureUac2 extends _Uac2 {
+  @override
+  Future<LiteUac2Status> clearRoute() async {
+    clearCalls += 1;
+    return const LiteUac2Status(
+      deviceId: 'dac',
+      connected: true,
+      active: true,
+      state: LiteUac2State.error,
+      error: '等待 Flick USB 会话停止',
+      directUsbRegistered: true,
+      usbInterfaceClaimed: true,
+      externalRoute: true,
+    );
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -788,6 +805,26 @@ void main() {
     expect(uac2.clearCalls, 1);
     expect(link.uac2Status.active, isFalse);
     expect(link.config.engine, LiteAudioEngine.androidManaged);
+  });
+
+  test('failed USB stop keeps the route and reports failure', () async {
+    final _ClearFailureUac2 uac2 = _ClearFailureUac2();
+    final _Dsp dsp = _Dsp();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: MemoryBasicSettingsPort(),
+      dsp: dsp,
+      uac2: uac2,
+      storageKey: 'lite-audio-config',
+    );
+    addTearDown(link.dispose);
+    await link.load();
+    expect(await link.routeUac2('dac'), isTrue);
+
+    expect(await link.routeUac2(''), isFalse);
+    expect(link.uac2Status.active, isTrue);
+    expect(link.uac2Status.error, contains('会话停止'));
+    expect(dsp.configuredEngine, LiteAudioEngine.usbDac);
   });
 
   test('clear route returns to system-managed output', () async {

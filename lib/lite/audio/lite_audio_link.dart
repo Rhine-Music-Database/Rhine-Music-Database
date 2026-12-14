@@ -393,6 +393,10 @@ class LiteAudioLink extends ChangeNotifier {
     bool result = false;
     if (deviceId.isEmpty) {
       _uac2Status = await uac2.clearRoute();
+      if (_uac2Status.active || _uac2Status.error.isNotEmpty) {
+        notifyListeners();
+        return false;
+      }
       if (uac2 is LiteUac2ControlPort) {
         await (uac2 as LiteUac2ControlPort).setPlaybackActive(false);
       }
@@ -403,7 +407,7 @@ class LiteAudioLink extends ChangeNotifier {
       await configureEngine();
       await _applyDspOptions(_config.uac2);
       await applyDsp();
-      result = true;
+      result = !_uac2Status.active && _uac2Status.error.isEmpty;
     } else {
       final bool allowed = await uac2.requestPermission(deviceId);
       if (!allowed) {

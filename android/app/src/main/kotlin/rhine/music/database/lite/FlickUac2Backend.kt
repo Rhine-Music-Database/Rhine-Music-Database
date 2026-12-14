@@ -65,6 +65,7 @@ internal class FlickUac2Backend(
     private var audioFocusRequest: AudioFocusRequest? = null
     private var audioFocusGain: Int? = null
     private var systemVolumeSync: Runnable? = null
+    private var deferredDeactivate: Runnable? = null
     @Volatile
     private var nativeReady = false
     private val focusListener =
@@ -330,7 +331,19 @@ internal class FlickUac2Backend(
     }
 
     fun clearRoute(): Map<String, Any?> {
-        deactivate()
+        val released = deactivate()
+        if (!released) {
+            return mapOf(
+                "deviceId" to connection?.device?.deviceName.orEmpty(),
+                "connected" to true,
+                "active" to true,
+                "state" to "error",
+                "error" to "等待 Flick USB 会话停止，暂未释放设备",
+                "directUsbRegistered" to true,
+                "usbInterfaceClaimed" to true,
+                "externalRoute" to true,
+            )
+        }
         return mapOf(
             "deviceId" to "",
             "connected" to false,
@@ -489,7 +502,9 @@ internal class FlickUac2Backend(
             updateAudioFocus()
             return activeStatus(connection!!, state = "streaming")
         }
-        if (connection != null) deactivate()
+        if (connection != null && !deactivate()) {
+            error("Previous Flick USB session is still stopping")
+        }
 
         val opened = usbManager.openDevice(device)
             ?: error("Failed to open USB device $deviceName")
@@ -540,13 +555,42 @@ internal class FlickUac2Backend(
 
     private fun deactivate(): Boolean {
         val active = connection ?: return true
-        connection = null
         playbackActive = false
         selectedFormat = null
         abandonAudioFocus()
         runCatching { native.nativeSetRustDirectUsbLockEnabled(false) }
         runCatching { native.nativeClearRustDirectUsbPlayback() }
-        runCatching { native.nativeWaitRustDirectUsbSessionStopped(500) }
+        deferredDeactivate?.let(handler::removeCallbacks)
+        val stopped = runCatching {
+            native.nativeWaitRustDirectUsbSessionStopped(100)
+        }.getOrDefault(false)
+        if (!stopped) {
+            val retry = object : Runnable {
+                override fun run() {
+                    if (connection !== active) return
+                    val ready = runCatching {
+                        native.nativeWaitRustDirectUsbSessionStopped(100)
+                    }.getOrDefault(false)
+                    if (ready) {
+                        if (deferredDeactivate === this) deferredDeactivate = null
+                        releaseDirectConnection(active)
+                    } else {
+                        handler.postDelayed(this, 100)
+                    }
+                }
+            }
+            deferredDeactivate = retry
+            handler.postDelayed(retry, 100)
+            return false
+        }
+        releaseDirectConnection(active)
+        return true
+    }
+
+    private fun releaseDirectConnection(active: DirectConnection) {
+        if (connection !== active) return
+        connection = null
+        selectedFormat = null
         active.interfaces.forEach { usbInterface ->
             if (
                 usbInterface.interfaceSubclass == USB_SUBCLASS_AUDIOSTREAMING &&
@@ -558,7 +602,6 @@ internal class FlickUac2Backend(
         }
         runCatching { active.connection.close() }
         notifyChange("detached")
-        return true
     }
 
     private fun applyNativeFormat(active: DirectConnection, values: Map<String, Any?>) {
