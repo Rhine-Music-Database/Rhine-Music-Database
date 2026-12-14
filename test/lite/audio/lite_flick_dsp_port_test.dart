@@ -47,6 +47,22 @@ void main() {
     expect(enabled.pipelinePassthrough, isTrue);
   });
 
+  test('cold playback before settings load is not a DSP failure', () async {
+    final _FakeDspBackend backend = _FakeDspBackend()..audioInitialized = true;
+    final LiteFlickDspPort port = LiteFlickDspPort(
+      backend: backend,
+      performanceLogging: false,
+    );
+
+    final LiteDspStatus staged = await port.applyStaged();
+    final LiteDspStatus replayed = await port.reapplyAfterEngineStart();
+
+    expect(staged.message, isEmpty);
+    expect(staged.skipped, contains('等待音频设置加载'));
+    expect(replayed.message, isEmpty);
+    expect(replayed.skipped, contains('等待音频设置加载'));
+  });
+
   test(
     'Flick DSP stages before engine start and applies the full chain',
     () async {

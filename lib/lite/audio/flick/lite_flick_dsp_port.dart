@@ -415,11 +415,11 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
       return const LiteDspStatus(message: 'DSP 已释放');
     }
     final LiteAudioPayload? payload = _stagedPayload;
-    if (!_backend.audioInitialized) {
-      return const LiteDspStatus(message: '尚无待应用 DSP 配置');
-    }
     if (payload == null) {
-      return const LiteDspStatus(message: '尚无待应用 DSP 配置');
+      return const LiteDspStatus(skipped: <String>['等待音频设置加载']);
+    }
+    if (!_backend.audioInitialized) {
+      return const LiteDspStatus(skipped: <String>['等待 Flick 引擎启动后应用']);
     }
     final LiteUac2Settings options = _options;
     return _runExclusive(() async {
