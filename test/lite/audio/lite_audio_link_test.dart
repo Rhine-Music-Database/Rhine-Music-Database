@@ -477,6 +477,32 @@ void main() {
     );
   });
 
+  test('recovers from structurally invalid persisted fields', () async {
+    final MemoryBasicSettingsPort storage = MemoryBasicSettingsPort(
+      values: <String, String>{
+        'lite-audio-config': '{"schemaVersion":4,"graphicEq":"broken"}',
+      },
+    );
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: storage,
+      dsp: _Dsp(),
+      uac2: _Uac2(),
+      storageKey: 'lite-audio-config',
+      streamInfoPollingEnabled: false,
+    );
+    addTearDown(link.dispose);
+
+    await link.load();
+
+    expect(link.loaded, isTrue);
+    expect(link.config.graphicEq, List<double>.filled(10, 0));
+    expect(
+      storage.values['lite-audio-config'],
+      contains('"schemaVersion":4'),
+    );
+  });
+
   test('continuous slider updates coalesce into one final commit', () async {
     final MemoryBasicSettingsPort storage = MemoryBasicSettingsPort();
     final _Dsp dsp = _Dsp();
