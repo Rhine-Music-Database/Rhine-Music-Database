@@ -24,6 +24,14 @@ void main() {
       flickEngineConfigurationFor(LiteAudioEngine.usbDac).audioApi,
       rust_engine.AudioApiPreference.aAudio,
     );
+    expect(
+      flickEngineConfigurationFor(LiteAudioEngine.androidManaged).audioApi,
+      rust_engine.AudioApiPreference.auto,
+    );
+    expect(
+      flickEngineConfigurationFor(LiteAudioEngine.lowLatency).audioApi,
+      rust_engine.AudioApiPreference.aAudio,
+    );
   });
 
   test('DAP bit-perfect follows the UAC2 bit-perfect preference', () {

@@ -1,0 +1,87 @@
+diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
+index 04b81338..369dffaa 100644
+--- a/rust/src/audio/engine.rs
++++ b/rust/src/audio/engine.rs
+@@ -3805,7 +3805,7 @@ fn open_android_output_stream(
+     let frames_per_callback = if is_bluetooth {
+         0
+     } else {
+-        android_frames_per_callback(target_sample_rate)
++        android_frames_per_callback(target_sample_rate, audio_api_pref)
+     };
+     let sharing_modes: &[SharingMode] = if prefer_exclusive && !is_bluetooth {
+         &[SharingMode::Exclusive, SharingMode::Shared]
+@@ -4248,8 +4248,15 @@ fn android_output_device_priority(device_type: AudioDeviceType) -> u8 {
+ }
+ 
+ #[cfg(target_os = "android")]
+-fn android_frames_per_callback(target_sample_rate: u32) -> i32 {
+-    ((target_sample_rate / 100).clamp(96, 1024)) as i32
++fn android_frames_per_callback(
++    target_sample_rate: u32,
++    audio_api_pref: AudioApiPreference,
++) -> i32 {
++    if audio_api_pref == AudioApiPreference::AAudio {
++        ((target_sample_rate / 200).clamp(64, 512)) as i32
++    } else {
++        ((target_sample_rate / 100).clamp(96, 1024)) as i32
++    }
+ }
+ 
+ #[cfg(target_os = "android")]
+@@ -4270,9 +4277,8 @@ fn audio_api_attempts(pref: AudioApiPreference, is_bluetooth: bool) -> Vec<Audio
+         return vec![AudioApi::Unspecified];
+     }
+     match pref {
+-        AudioApiPreference::Auto | AudioApiPreference::AAudio => {
+-            vec![AudioApi::AAudio, AudioApi::Unspecified]
+-        }
++        AudioApiPreference::Auto => vec![AudioApi::Unspecified],
++        AudioApiPreference::AAudio => vec![AudioApi::AAudio, AudioApi::Unspecified],
+         AudioApiPreference::OpenSLES => vec![AudioApi::OpenSLES, AudioApi::Unspecified],
+     }
+ }
+@@ -7739,7 +7745,7 @@ mod tests {
+     fn audio_api_attempts_wired_puts_preference_first() {
+         assert_eq!(
+             audio_api_attempts(AudioApiPreference::Auto, false),
+-            vec![AudioApi::AAudio, AudioApi::Unspecified]
++            vec![AudioApi::Unspecified]
+         );
+         assert_eq!(
+             audio_api_attempts(AudioApiPreference::AAudio, false),
+@@ -7751,6 +7757,19 @@ mod tests {
+         );
+     }
+ 
++    #[cfg(target_os = "android")]
++    #[test]
++    fn low_latency_uses_a_smaller_callback_burst() {
++        assert_eq!(
++            android_frames_per_callback(48_000, AudioApiPreference::Auto),
++            480
++        );
++        assert_eq!(
++            android_frames_per_callback(48_000, AudioApiPreference::AAudio),
++            240
++        );
++    }
++
+     fn build_dop_callback_data() -> AudioCallbackData {
+         let (finished_tx, _finished_rx) = bounded(8);
+         let data = AudioCallbackData::new(
+diff --git a/rust/src/audio/manager.rs b/rust/src/audio/manager.rs
+index 5d391005..9b54e121 100644
+--- a/rust/src/audio/manager.rs
++++ b/rust/src/audio/manager.rs
+@@ -333,7 +333,9 @@ impl EngineManager {
+                     return false;
+                 }
+ 
+-                if handle.output_signature() == desired_signature {
++                if handle.output_signature() == desired_signature
++                    && handle.audio_api_pref() == audio_api_preference
++                {
+                     return true;
+                 }
+ 
