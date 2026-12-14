@@ -1,15 +1,8 @@
 package rhine.music.database.lite
 
 import android.app.Activity
-import android.app.PendingIntent
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
-import android.hardware.usb.UsbDevice
-import android.hardware.usb.UsbManager
-import android.media.AudioDeviceInfo
-import android.media.AudioManager
 import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.EnvironmentalReverb
 import android.media.audiofx.Equalizer
@@ -43,11 +36,6 @@ class LiteAudioChannel(
     private var virtualizer: Virtualizer? = null
     private var booster: LoudnessEnhancer? = null
     private var attachedSessionId: Int? = null
-    private var lastRoutedDeviceId: String? = null
-    private var uac2Settings: Map<String, Any?> = emptyMap()
-    private var permissionReceiver: BroadcastReceiver? = null
-    private var pendingPermissionResult: MethodChannel.Result? = null
-    private var pendingPermissionTimeout: Runnable? = null
     private var pendingIrResult: MethodChannel.Result? = null
     private val handler = Handler(Looper.getMainLooper())
 
@@ -96,7 +84,7 @@ class LiteAudioChannel(
                 )
                 "pickIrFile" -> pickIrFile(result)
                 "uac2Devices" -> result.success(uac2.listDevices())
-                "uac2Permission" -> requestUsbPermission(
+                "uac2Permission" -> uac2.requestPermission(
                     (call.arguments as? Map<*, *>)?.get("deviceId") as? String,
                     result,
                 )
@@ -112,14 +100,14 @@ class LiteAudioChannel(
                 "uac2ClearRoute" -> result.success(uac2.clearRoute())
                 "uac2Settings" -> {
                     val arguments = call.arguments as? Map<*, *>
-                    uac2Settings = arguments
+                    val settings = arguments
                         ?.entries
                         ?.associate { (key, value) ->
                             key.toString() to value
                         }
                         ?: emptyMap()
-                    uac2.updateSettings(uac2Settings)
-                    result.success(uac2Settings)
+                    uac2.updateSettings(settings)
+                    result.success(settings)
                 }
                 "uac2Diagnostics" -> result.success(uac2.diagnostics())
                 "uac2SetPlaybackActive" -> result.success(
@@ -170,7 +158,6 @@ class LiteAudioChannel(
         methodChannel.setMethodCallHandler(null)
         uac2.detach()
         releaseEffects()
-        cleanupPermissionRequest()
         pendingIrResult?.error("DETACHED", "界面已关闭，文件选择已取消", null)
         pendingIrResult = null
     }
@@ -565,212 +552,9 @@ class LiteAudioChannel(
         attachedSessionId = null
     }
 
-    private fun requestUsbPermission(
-        deviceId: String?,
-        result: MethodChannel.Result,
-    ) {
-        if (deviceId.isNullOrBlank()) {
-            result.error("INVALID_ARGUMENT", "deviceId is required", null)
-            return
-        }
-        val context = contextProvider()
-        if (context == null) {
-            result.success(false)
-            return
-        }
-        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-        val usbManager = context.getSystemService(Context.USB_SERVICE) as? UsbManager
-        val audio = audioManager
-            ?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            ?.firstOrNull {
-                (it.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
-                    it.type == AudioDeviceInfo.TYPE_USB_HEADSET) &&
-                    it.id.toString() == deviceId
-            }
-        val usb = audio?.let { findUsbDevice(usbManager?.deviceList?.values.orEmpty(), it) }
-        if (usbManager == null || usb == null) {
-            result.success(true)
-            return
-        }
-        if (usbManager.hasPermission(usb)) {
-            result.success(true)
-            return
-        }
-        if (pendingPermissionResult != null) {
-            result.success(false)
-            return
-        }
-        pendingPermissionResult = result
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(receiverContext: Context?, intent: Intent?) {
-                if (intent?.action != ACTION_USB_PERMISSION) return
-                val granted = intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false)
-                finishPermissionRequest(granted)
-            }
-        }
-        permissionReceiver = receiver
-        val filter = IntentFilter(ACTION_USB_PERMISSION)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("DEPRECATION")
-            context.registerReceiver(receiver, filter)
-        }
-        val permissionIntent = PendingIntent.getBroadcast(
-            context,
-            usb.deviceId,
-            Intent(ACTION_USB_PERMISSION).setPackage(context.packageName),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        usbManager.requestPermission(usb, permissionIntent)
-        val timeout = Runnable { finishPermissionRequest(false) }
-        pendingPermissionTimeout = timeout
-        handler.postDelayed(timeout, 10_000L)
-    }
-
-    private fun finishPermissionRequest(granted: Boolean) {
-        pendingPermissionTimeout?.let(handler::removeCallbacks)
-        pendingPermissionTimeout = null
-        permissionReceiver?.let { receiver ->
-            runCatching { contextProvider()?.unregisterReceiver(receiver) }
-        }
-        permissionReceiver = null
-        val result = pendingPermissionResult
-        pendingPermissionResult = null
-        result?.success(granted)
-    }
-
-    private fun cleanupPermissionRequest() {
-        if (pendingPermissionResult != null) finishPermissionRequest(false)
-    }
-
-    private fun uac2Devices(): List<Map<String, Any?>> {
-        val context = contextProvider() ?: return emptyList()
-        val manager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return emptyList()
-        val usbManager = context.getSystemService(Context.USB_SERVICE) as? UsbManager
-        val usbDevices = usbManager?.deviceList?.values.orEmpty()
-        val streamMax = manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-        val streamVolume = manager.getStreamVolume(AudioManager.STREAM_MUSIC)
-        return manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            .filter { it.type == AudioDeviceInfo.TYPE_USB_DEVICE || it.type == AudioDeviceInfo.TYPE_USB_HEADSET }
-            .map { device ->
-                val usb = findUsbDevice(usbDevices, device)
-                val rates = device.sampleRates.toList()
-                val depths = device.encodings.map { encoding ->
-                    when (encoding) {
-                        android.media.AudioFormat.ENCODING_PCM_8BIT -> 8
-                        android.media.AudioFormat.ENCODING_PCM_16BIT -> 16
-                        android.media.AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24
-                        android.media.AudioFormat.ENCODING_PCM_32BIT -> 32
-                        else -> 0
-                    }
-                }.filter { it > 0 }.distinct().sorted()
-                val channels = device.channelCounts.maxOrNull()?.toInt() ?: 2
-                val effectiveRates = if (rates.isEmpty()) listOf(48000) else rates
-                val effectiveDepths = if (depths.isEmpty()) listOf(24) else depths
-                val formats = buildList {
-                    for (rate in effectiveRates) {
-                        for (depth in effectiveDepths) {
-                            add(
-                                mapOf(
-                                    "sampleRate" to rate,
-                                    "bitDepth" to depth,
-                                    "channels" to channels,
-                                    "isDop" to false,
-                                    "isNativeDsd" to false,
-                                ),
-                            )
-                        }
-                    }
-                }
-                mapOf(
-                    "id" to device.id.toString(),
-                    "name" to (usb?.productName ?: device.productName?.toString()).orEmpty(),
-                    "manufacturer" to (usb?.manufacturerName ?: Build.MANUFACTURER).orEmpty(),
-                    "productName" to (usb?.productName ?: device.productName?.toString()).orEmpty(),
-                    "serial" to (usb?.serialNumber ?: "").orEmpty(),
-                    "vendorId" to (usb?.vendorId ?: 0),
-                    "productId" to (usb?.productId ?: 0),
-                    "deviceType" to if (device.type == AudioDeviceInfo.TYPE_USB_HEADSET) "USB Headset" else "USB DAC",
-                    "isExternal" to true,
-                    "sampleRates" to rates,
-                    "bitDepths" to depths,
-                    "channels" to channels,
-                    "formats" to formats,
-                    "volumeFraction" to (streamVolume.toDouble() / streamMax).coerceIn(0.0, 1.0),
-                    "volumeMode" to "system",
-                    "muted" to manager.isStreamMute(AudioManager.STREAM_MUSIC),
-                    "active" to (lastRoutedDeviceId == device.id.toString()),
-                )
-            }
-    }
-
-    private fun findUsbDevice(
-        devices: Collection<UsbDevice>,
-        audio: AudioDeviceInfo,
-    ): UsbDevice? {
-        val name = audio.productName?.toString()?.lowercase().orEmpty()
-        return devices.firstOrNull {
-            val product = it.productName?.lowercase().orEmpty()
-            product == name ||
-                (!name.isEmpty() && product.contains(name))
-        } ?: devices.singleOrNull()
-    }
-
-    private fun route(arguments: Any?): Map<String, Any?> {
-        val deviceId = (arguments as? Map<*, *>)?.get("deviceId") as? String ?: return mapOf("error" to "deviceId required")
-        val settings = (arguments as? Map<*, *>)?.get("settings") as? Map<*, *>
-        if (settings != null) {
-            uac2Settings = settings.entries.associate { (key, value) ->
-                key.toString() to value
-            }
-        }
-        val configured = BasicAudioChannel.configureLiteOutput(
-            contextProvider(),
-            "usbDac",
-            deviceId,
-        )
-        val active = configured["active"] == true
-        if (active) lastRoutedDeviceId = deviceId
-        return configured + mapOf(
-            "deviceId" to deviceId,
-            "connected" to active,
-            "active" to active,
-            "state" to if (active) "streaming" else "error",
-            "routeLabel" to if (active) "系统首选 USB 路由" else "",
-            "volumeMode" to "system",
-            "hasVolumeControl" to true,
-            "volumeControlWritable" to false,
-            "directUsbRegistered" to false,
-            "usbInterfaceClaimed" to false,
-            "externalRoute" to active,
-            "compatibilityNotice" to
-                "Android 公共 API 只提供系统首选路由；比特完美与原生 DSD 需要额外原生直通后端。",
-            "warning" to if (active) "" else (configured["error"] as? String ?: "USB 路由未生效"),
-        )
-    }
-
-    private fun clearRoute(): Map<String, Any?> {
-        lastRoutedDeviceId = null
-        val configured = BasicAudioChannel.configureLiteOutput(
-            contextProvider(),
-            "androidManaged",
-            null,
-        )
-        return configured + mapOf(
-            "deviceId" to "",
-            "connected" to false,
-            "active" to false,
-            "state" to "idle",
-            "routeLabel" to "系统默认输出",
-        )
-    }
-
     companion object {
         private const val TAG = "LiteAudio"
         private const val CHANNEL = "rhine.music.database/lite_audio"
-        private const val ACTION_USB_PERMISSION =
-            "rhine.music.database.lite.USB_PERMISSION"
         private const val REQUEST_PICK_IR = 4101
 
         private var current: LiteAudioChannel? = null
