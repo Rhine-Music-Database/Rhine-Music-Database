@@ -143,11 +143,13 @@ class LiteFlickAudioPort
       }
       final Stopwatch watch = Stopwatch()..start();
       await _backend.prepareEngine();
+      if (!_isCurrentGeneration(generation)) return;
       final LiteDspStatus? preStatus = await beforePlay?.call();
       _reportDspStatus(preStatus);
       if (preStatus?.message.isNotEmpty == true) {
         throw StateError(preStatus!.message);
       }
+      if (!_isCurrentGeneration(generation)) return;
       final rust_source.SourceIdentity accepted = await _backend.play(
         source,
         positionSecs: _pendingPositionMs > 0
@@ -155,12 +157,20 @@ class LiteFlickAudioPort
             : null,
       );
       nativeStarted = true;
+      if (!_isCurrentGeneration(generation)) {
+        await _stopStaleTransport();
+        return;
+      }
       // audioPlay 可能按真实曲目采样率关闭预启动引擎并创建新引擎；
       // 新 handle 不继承 compression/FX/convolver 等运行态，必须再次重放。
       final LiteDspStatus? postStatus = await afterPlay?.call();
       _reportDspStatus(postStatus);
       if (postStatus?.message.isNotEmpty == true) {
         throw StateError(postStatus!.message);
+      }
+      if (!_isCurrentGeneration(generation)) {
+        await _stopStaleTransport();
+        return;
       }
       _started = true;
       _pendingPositionMs = 0;
@@ -388,6 +398,17 @@ class LiteFlickAudioPort
   void _reportDspStatus(LiteDspStatus? status) {
     if (_disposed || status == null) return;
     _dspStatusListener?.call(status);
+  }
+
+  bool _isCurrentGeneration(int generation) =>
+      !_disposed && generation == _acceptedGeneration;
+
+  Future<void> _stopStaleTransport() async {
+    try {
+      await _backend.stop();
+    } on Object {
+      // The newer generation owns error reporting for the shared transport.
+    }
   }
 
   void _perfDuration(String name, Duration elapsed) {
