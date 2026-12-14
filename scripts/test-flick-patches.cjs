@@ -52,6 +52,7 @@ test('an interrupted patch prefix converges back to the complete stack', () => {
                 path.join(root, 'patches', 'flick', patch),
             ]);
         }
+        git(submodule, ['add', '.']);
         assert.notEqual(
             git(submodule, ['status', '--porcelain']),
             '',

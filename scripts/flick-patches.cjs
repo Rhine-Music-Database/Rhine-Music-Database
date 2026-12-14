@@ -124,10 +124,17 @@ function restoreFlickPatches(root = path.resolve(__dirname, '..')) {
     if (files.length === 0) {
         return [];
     }
-    const result = git(submodule, ['checkout', '--', ...files]);
+    const result = git(submodule, [
+        'restore',
+        '--source=HEAD',
+        '--staged',
+        '--worktree',
+        '--',
+        ...files,
+    ]);
     if (result.status !== 0) {
         throw new Error(
-            `git checkout 还原 Flick 补丁文件失败：${(result.stderr || result.stdout || '').trim()}`,
+            `git restore 还原 Flick 补丁文件失败：${(result.stderr || result.stdout || '').trim()}`,
         );
     }
     const dirty = git(submodule, ['status', '--porcelain', '--', ...files]);
