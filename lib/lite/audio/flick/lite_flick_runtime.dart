@@ -12,10 +12,16 @@ import '../../flick_bridge/frb_generated.dart';
 ///
 /// FullMode never imports this file, so its MediaPlayer path is untouched.
 class LiteFlickRuntime {
-  LiteFlickRuntime._();
+  LiteFlickRuntime._({Future<void> Function()? initializer})
+    : _initializer = initializer;
+
+  @visibleForTesting
+  LiteFlickRuntime.test(Future<void> Function() initializer)
+    : this._(initializer: initializer);
 
   static final LiteFlickRuntime instance = LiteFlickRuntime._();
 
+  final Future<void> Function()? _initializer;
   Future<void>? _initializing;
   bool _initialized = false;
 
@@ -23,21 +29,36 @@ class LiteFlickRuntime {
 
   Future<void> ensureInitialized() {
     if (_initialized) return Future<void>.value();
-    return _initializing ??= _initialize();
+    final Future<void>? running = _initializing;
+    if (running != null) return running;
+    late final Future<void> operation;
+    operation = _initialize()
+        .then((_) {
+          _initialized = true;
+        })
+        .whenComplete(() {
+          if (identical(_initializing, operation)) _initializing = null;
+        });
+    _initializing = operation;
+    return operation;
   }
 
   Future<void> _initialize() async {
+    final Future<void> Function()? initializer = _initializer;
+    if (initializer != null) {
+      await initializer();
+      return;
+    }
     if (kDebugMode) debugPrint('LiteMode: loading Flick Rust bridge');
     await RustLib.init();
     // RustLib.init creates the FRB entrypoint but does not necessarily open the
     // .so until the first generated API call. Force the dynamic library load
     // before invoking the JNI context initializer.
     rust_audio.audioIsNativeAvailable();
-    final Object? contextReady = await const MethodChannel(
-      'rhine.music.database/lite_audio',
-    ).invokeMethod<Object?>(
-      'initializeAndroidContext',
-    ).timeout(const Duration(seconds: 3));
+    final Object? contextReady =
+        await const MethodChannel('rhine.music.database/lite_audio')
+            .invokeMethod<Object?>('initializeAndroidContext')
+            .timeout(const Duration(seconds: 3));
     if (kDebugMode) {
       debugPrint('LiteMode: Flick Android context ready=$contextReady');
     }
@@ -49,7 +70,6 @@ class LiteFlickRuntime {
     // UI 的 bit-perfect 默认关闭；真实偏好由 LiteAudioLink 加载后下发。
     // 这里不能预置 true，否则新引擎会绕过 DSP，而设置页仍显示未启用。
     rust_audio.audioSetDapBitPerfectEnabled(enabled: false);
-    _initialized = true;
     if (kDebugMode) {
       debugPrint('LiteMode: Flick Rust audio engine initialized');
     }
