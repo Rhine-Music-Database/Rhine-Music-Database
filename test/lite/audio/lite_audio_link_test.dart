@@ -410,6 +410,47 @@ class _HeldRouteFailureUac2 extends _Uac2 {
   }
 }
 
+class _DelayedReleaseUac2 extends _Uac2 implements LiteUac2StatusPort {
+  bool unhealthy = false;
+  bool released = false;
+
+  @override
+  Future<LiteUac2Status> status() async {
+    if (released) return LiteUac2Status.disconnected;
+    if (unhealthy) {
+      return const LiteUac2Status(
+        deviceId: 'dac',
+        connected: true,
+        active: false,
+        state: LiteUac2State.error,
+        error: '等待 Flick USB 会话停止',
+        directUsbRegistered: true,
+        usbInterfaceClaimed: true,
+        externalRoute: true,
+      );
+    }
+    return routeStatus;
+  }
+
+  @override
+  Future<LiteUac2Status> clearRoute() async {
+    clearCalls += 1;
+    if (unhealthy && !released) {
+      return const LiteUac2Status(
+        deviceId: 'dac',
+        connected: true,
+        active: true,
+        state: LiteUac2State.error,
+        error: '等待 Flick USB 会话停止',
+        directUsbRegistered: true,
+        usbInterfaceClaimed: true,
+        externalRoute: true,
+      );
+    }
+    return LiteUac2Status.disconnected;
+  }
+}
+
 class _RetainedUac2 extends _RichUac2 implements LiteUac2StatusPort {
   _RetainedUac2() {
     available = const <LiteUac2Device>[
@@ -1277,6 +1318,37 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 20));
 
       expect(uac2.clearCalls, 1);
+      expect(link.uac2Status.routeHeld, isFalse);
+      expect(link.config.engine, LiteAudioEngine.androidManaged);
+      expect(link.engineStatus.active, isTrue);
+    },
+  );
+
+  test(
+    'a route released after a failed clear still falls back to managed output',
+    () async {
+      final _DelayedReleaseUac2 uac2 = _DelayedReleaseUac2();
+      final LiteAudioLink link = LiteAudioLink(
+        audio: _Audio(),
+        storage: MemoryBasicSettingsPort(),
+        dsp: _Dsp(),
+        uac2: uac2,
+        storageKey: 'lite-audio-config',
+        streamInfoPollingEnabled: false,
+      );
+      addTearDown(link.dispose);
+      await link.load();
+      expect(await link.routeUac2('dac'), isTrue);
+
+      uac2.unhealthy = true;
+      await link.refreshUac2RouteStatus();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(link.uac2Status.routeHeld, isTrue);
+      expect(link.config.engine, LiteAudioEngine.usbDac);
+
+      uac2.released = true;
+      await link.refreshUac2RouteStatus();
+
       expect(link.uac2Status.routeHeld, isFalse);
       expect(link.config.engine, LiteAudioEngine.androidManaged);
       expect(link.engineStatus.active, isTrue);

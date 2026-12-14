@@ -646,6 +646,14 @@ class LiteAudioLink extends ChangeNotifier {
       if (_disposed) return;
       _uac2Status = refreshed;
       notifyListeners();
+      if (wasHeld && !_uac2RouteHeld) {
+        if (_config.engine == LiteAudioEngine.usbDac) {
+          await _fallbackFromUsbRoute();
+        } else {
+          await _applyDspOptionsAndPayload();
+        }
+        return;
+      }
       if (wasHeld && _uac2RouteHeld && !refreshed.active) {
         _scheduleUnhealthyRouteCleanup();
       }
