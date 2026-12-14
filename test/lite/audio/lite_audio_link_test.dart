@@ -905,6 +905,26 @@ void main() {
     expect(link.uac2Status.currentFormat?.bitDepth, 24);
   });
 
+  test('updateUac2 reports a failed active-route reapply', () async {
+    final _RichUac2 uac2 = _RichUac2();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: MemoryBasicSettingsPort(),
+      dsp: _Dsp(),
+      uac2: uac2,
+      storageKey: 'lite-audio-config',
+    );
+    addTearDown(link.dispose);
+    await link.load();
+    expect(await link.routeUac2('dac'), isTrue);
+
+    uac2.rejectRoutes = true;
+    expect(
+      await link.updateUac2(link.config.uac2.copyWith(autoReconnect: false)),
+      isFalse,
+    );
+  });
+
   test('selecting a managed engine releases an active UAC2 route', () async {
     final _Uac2 uac2 = _Uac2();
     final _Dsp dsp = _Dsp();

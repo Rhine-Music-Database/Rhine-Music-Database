@@ -513,10 +513,8 @@ class LiteAudioLink extends ChangeNotifier {
 
   Future<bool> updateUac2(LiteUac2Settings settings) async {
     final bool changed = await update(_config.copyWith(uac2: settings));
-    if (changed && _uac2Status.active) {
-      await routeUac2(_uac2Status.deviceId);
-    }
-    return changed;
+    if (!changed || !_uac2Status.active) return changed;
+    return routeUac2(_uac2Status.deviceId);
   }
 
   Future<bool> setUac2Volume(
