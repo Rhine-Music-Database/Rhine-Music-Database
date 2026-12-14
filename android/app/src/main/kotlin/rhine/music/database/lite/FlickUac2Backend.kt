@@ -298,7 +298,11 @@ internal class FlickUac2Backend(
         runCatching { native.nativeSetRustDeveloperMode(developerMode) }
         if (connection != null) {
             applyNativeFormat(connection!!, value)
-            setExclusiveLock(value["bitPerfect"] == true)
+            if (value["bitPerfect"] == true) {
+                check(setExclusiveLock(true)) { "Flick Rust rejected USB exclusive mode" }
+            } else {
+                setExclusiveLock(false)
+            }
         }
     }
 
@@ -364,9 +368,10 @@ internal class FlickUac2Backend(
     }
 
     fun setExclusiveMode(enabled: Boolean): Boolean {
-        setExclusiveLock(enabled)
+        if (!activeConnectionUsable()) return false
+        val applied = setExclusiveLock(enabled)
         updateAudioFocus()
-        return true
+        return applied
     }
 
     fun setVolume(
@@ -475,7 +480,11 @@ internal class FlickUac2Backend(
         }
         if (connection?.device?.deviceName == deviceName) {
             applyNativeFormat(connection!!, settings)
-            setExclusiveLock(settings["bitPerfect"] == true)
+            val exclusiveRequested = settings["bitPerfect"] == true
+            val exclusiveApplied = setExclusiveLock(exclusiveRequested)
+            if (exclusiveRequested && !exclusiveApplied) {
+                error("Flick Rust rejected USB exclusive mode")
+            }
             playbackActive = true
             updateAudioFocus()
             return activeStatus(connection!!, state = "streaming")
@@ -510,7 +519,11 @@ internal class FlickUac2Backend(
             val active = DirectConnection(device, opened, interfaces)
             connection = active
             applyNativeFormat(active, settings)
-            setExclusiveLock(settings["bitPerfect"] == true)
+            val exclusiveRequested = settings["bitPerfect"] == true
+            val exclusiveApplied = setExclusiveLock(exclusiveRequested)
+            if (exclusiveRequested && !exclusiveApplied) {
+                error("Flick Rust rejected USB exclusive mode")
+            }
             playbackActive = true
             updateAudioFocus()
             notifyChange("activated")
@@ -765,11 +778,16 @@ internal class FlickUac2Backend(
 
     private fun activeConnectionUsable(): Boolean = connection != null
 
-    private fun setExclusiveLock(enabled: Boolean) {
-        exclusiveLock = enabled
-        if (activeConnectionUsable()) {
-            runCatching { native.nativeSetRustDirectUsbLockEnabled(enabled) }
+    private fun setExclusiveLock(enabled: Boolean): Boolean {
+        if (!activeConnectionUsable()) {
+            exclusiveLock = false
+            return false
         }
+        val applied = runCatching {
+            native.nativeSetRustDirectUsbLockEnabled(enabled)
+        }.getOrDefault(false)
+        exclusiveLock = applied
+        return applied
     }
 
     private fun updateAudioFocus() {
