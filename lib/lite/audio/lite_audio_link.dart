@@ -709,6 +709,9 @@ class LiteAudioLink extends ChangeNotifier {
     unawaited(_refreshStreamInfoNow());
   }
 
+  @visibleForTesting
+  Future<void> refreshStreamInfo() => _refreshStreamInfoNow();
+
   Future<void> _refreshStreamInfoNow() async {
     if (_uac2Status.active) await refreshUac2RouteStatus();
     final String label = await _streamLabel();
@@ -720,6 +723,7 @@ class LiteAudioLink extends ChangeNotifier {
 
   /// 组当前链路流信息串；链路无活动流时为空串。
   Future<String> _streamLabel() async {
+    if (!audio.state.playing && !audio.state.buffering) return '';
     // USB 直传：显示 UAC2 协商出的流格式（位深/DSD 在 directUsb 链路里是实况）。
     final LiteUac2AudioFormat? uac2 = _uac2Status.active
         ? _uac2Status.currentFormat
@@ -732,24 +736,24 @@ class LiteAudioLink extends ChangeNotifier {
     }
     // 系统托管：直读 Flick 引擎运行态的输出采样率/声道，位深/码率取解码器
     // 对当前源上报的 codec 参数真值（本地与 HTTP 一致）；没有在响的流不显示。
-    if (audio.state.playing || audio.state.positionMs > 0) {
-      final LiteStreamInfoPort? port = audio is LiteStreamInfoPort
-          ? audio as LiteStreamInfoPort
-          : null;
-      if (port != null) {
-        final int? sampleRate = port.engineSampleRate();
-        if (sampleRate != null && sampleRate > 0) {
-          final int? bitDepth = port.engineBitDepth();
-          final int? bitrate = port.engineBitrate();
-          final int? channels = port.engineChannels();
-          return <String>[
-            _kHzLabel(sampleRate),
-            if (bitDepth != null && bitDepth > 0) '$bitDepth-Bit',
-            if (bitrate != null && bitrate > 0)
-              '${(bitrate / 1000).round()}kbps',
-            if (channels != null && channels > 0) '${channels}ch',
-          ].join(' ');
-        }
+    final LiteStreamInfoPort? port = audio is LiteStreamInfoPort
+        ? audio as LiteStreamInfoPort
+        : null;
+    if (port != null) {
+      final int? sampleRate = port.engineSampleRate();
+      if (sampleRate != null && sampleRate > 0) {
+        final int? bitDepth = port.engineBitDepth();
+        final int? bitrate = port.engineBitrate();
+        final int? channels = port.engineChannels();
+        final String output = <String>[
+          _kHzLabel(sampleRate),
+          if (channels != null && channels > 0) '${channels}ch',
+        ].join(' ');
+        final String source = <String>[
+          if (bitDepth != null && bitDepth > 0) '$bitDepth-Bit',
+          if (bitrate != null && bitrate > 0) '${(bitrate / 1000).round()}kbps',
+        ].join(' ');
+        return source.isEmpty ? '输出 $output' : '输出 $output · 源 $source';
       }
     }
     return '';

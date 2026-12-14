@@ -349,6 +349,32 @@ class _StatusUac2 extends _Uac2 implements LiteUac2StatusPort {
   );
 }
 
+class _StreamInfoAudio extends _Audio implements LiteStreamInfoPort {
+  _StreamInfoAudio({
+    required this.engineSampleRateValue,
+    required this.bitDepthValue,
+    required this.bitrateValue,
+    required this.channelsValue,
+  });
+
+  final int engineSampleRateValue;
+  final int bitDepthValue;
+  final int bitrateValue;
+  final int channelsValue;
+
+  @override
+  int? engineSampleRate() => engineSampleRateValue;
+
+  @override
+  int? engineChannels() => channelsValue;
+
+  @override
+  int? engineBitDepth() => bitDepthValue;
+
+  @override
+  int? engineBitrate() => bitrateValue;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -903,6 +929,33 @@ void main() {
 
     expect(link.uac2Status.currentFormat?.sampleRate, 96000);
     expect(link.uac2Status.currentFormat?.bitDepth, 24);
+  });
+
+  test('streamInfo keeps output and source parameters distinct', () async {
+    final _StreamInfoAudio audio = _StreamInfoAudio(
+      engineSampleRateValue: 48000,
+      bitDepthValue: 16,
+      bitrateValue: 900000,
+      channelsValue: 2,
+    );
+    final LiteAudioLink link = LiteAudioLink(
+      audio: audio,
+      storage: MemoryBasicSettingsPort(),
+      dsp: _Dsp(),
+      uac2: _Uac2(),
+      streamInfoPollingEnabled: false,
+    );
+    addTearDown(link.dispose);
+    await link.load();
+    await link.refreshStreamInfo();
+
+    expect(link.streamInfo.value, '输出 48kHz 2ch · 源 16-Bit 900kbps');
+
+    audio.emit(
+      const BasicAudioState(playing: false, generation: 1, positionMs: 30000),
+    );
+    await link.refreshStreamInfo();
+    expect(link.streamInfo.value, isEmpty);
   });
 
   test('updateUac2 reports a failed active-route reapply', () async {
