@@ -138,6 +138,16 @@ class LiteAudioLink extends ChangeNotifier {
     return completer.future;
   }
 
+  /// 用户显式选择托管引擎时，同时关闭自动 DAC 接管，避免下一次枚举或
+  /// 热插拔又把链路切回 UAC2；用户仍可在 UAC2 高级设置中重新开启。
+  Future<bool> selectEngine(LiteAudioEngine engine) {
+    final LiteUac2Settings uac2Settings = engine == LiteAudioEngine.usbDac
+        ? _config.uac2
+        : _config.uac2.copyWith(autoEngageUsbDac: false);
+    if (engine != LiteAudioEngine.usbDac) _reconnectDevice = null;
+    return update(_config.copyWith(engine: engine, uac2: uac2Settings));
+  }
+
   Future<bool> flush() {
     _commitTimer?.cancel();
     _commitTimer = null;

@@ -89,8 +89,7 @@ class LiteEngineSection extends StatelessWidget {
                     status: config.engine == engine ? status : null,
                     error: errorEngine == engine ? status.error : '',
                     last: engine == _engines.last.$1,
-                    onSelect: () =>
-                        unawaited(link.update(config.copyWith(engine: engine))),
+                    onSelect: () => unawaited(link.selectEngine(engine)),
                   ),
               ],
             ),

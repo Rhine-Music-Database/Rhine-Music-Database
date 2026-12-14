@@ -721,16 +721,47 @@ void main() {
     expect(link.uac2Status.active, isTrue);
 
     expect(
-      await link.update(
-        link.config.copyWith(engine: LiteAudioEngine.lowLatency),
-      ),
+      await link.selectEngine(LiteAudioEngine.lowLatency),
       isTrue,
     );
 
     expect(link.uac2Status.active, isFalse);
     expect(link.config.engine, LiteAudioEngine.lowLatency);
+    expect(link.config.uac2.autoEngageUsbDac, isFalse);
     expect(dsp.configuredEngine, LiteAudioEngine.lowLatency);
     expect(uac2.clearCalls, greaterThanOrEqualTo(1));
+  });
+
+  test('managed engine selection suppresses later UAC2 auto-engage', () async {
+    final _RichUac2 uac2 = _RichUac2();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: MemoryBasicSettingsPort(),
+      dsp: _Dsp(),
+      uac2: uac2,
+      storageKey: 'lite-audio-config',
+    );
+    addTearDown(link.dispose);
+    await link.load();
+
+    uac2.available = const <LiteUac2Device>[
+      LiteUac2Device(
+        id: 'usb-dac',
+        productName: 'Portable DAC',
+        sampleRates: <int>[48000],
+        hasPermission: true,
+      ),
+    ];
+    expect(await link.routeUac2('usb-dac'), isTrue);
+    expect(await link.selectEngine(LiteAudioEngine.lowLatency), isTrue);
+    final int routeCalls = uac2.routeCalls;
+
+    await link.refreshUac2();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    expect(uac2.routeCalls, routeCalls);
+    expect(link.uac2Status.active, isFalse);
+    expect(link.config.engine, LiteAudioEngine.lowLatency);
   });
 
   test('clear route waits for an in-flight UAC2 route', () async {
