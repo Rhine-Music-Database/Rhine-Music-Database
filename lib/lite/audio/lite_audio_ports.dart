@@ -174,8 +174,16 @@ abstract interface class LiteUac2ControlPort {
   Future<bool> setExclusiveMode(bool enabled);
 }
 
+abstract interface class LiteUac2StatusPort {
+  Future<LiteUac2Status> status();
+}
+
 class MethodChannelLiteUac2
-    implements LiteUac2Port, LiteUac2EventPort, LiteUac2ControlPort {
+    implements
+        LiteUac2Port,
+        LiteUac2EventPort,
+        LiteUac2ControlPort,
+        LiteUac2StatusPort {
   MethodChannelLiteUac2({MethodChannel? channel})
     : _channel = channel ?? const MethodChannel(liteAudioChannelName) {
     _channel.setMethodCallHandler(_handlePlatformCall);
@@ -369,6 +377,18 @@ class MethodChannelLiteUac2
       return false;
     } on PlatformException {
       return false;
+    }
+  }
+
+  @override
+  Future<LiteUac2Status> status() async {
+    try {
+      final Object? value = await _channel.invokeMethod<Object?>('uac2Status');
+      return LiteUac2Status.fromMap(value);
+    } on MissingPluginException {
+      return LiteUac2Status.disconnected;
+    } on PlatformException catch (error) {
+      return LiteUac2Status(error: error.message ?? error.code);
     }
   }
 

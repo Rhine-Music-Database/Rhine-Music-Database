@@ -321,6 +321,21 @@ class _ClearFailureUac2 extends _Uac2 {
   }
 }
 
+class _StatusUac2 extends _Uac2 implements LiteUac2StatusPort {
+  @override
+  Future<LiteUac2Status> status() async => LiteUac2Status(
+    deviceId: 'dac',
+    connected: true,
+    active: true,
+    state: LiteUac2State.streaming,
+    currentFormat: const LiteUac2AudioFormat(
+      sampleRate: 96000,
+      bitDepth: 24,
+      channels: 2,
+    ),
+  );
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -796,6 +811,26 @@ void main() {
     expect(storage.values['lite-audio-config'], contains('usbDac'));
     await link.updateUac2(link.config.uac2.copyWith(bitPerfect: true));
     expect(uac2.settings?.bitPerfect, isTrue);
+  });
+
+  test('UAC2 route refresh reads the actual native format', () async {
+    final _StatusUac2 uac2 = _StatusUac2();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: MemoryBasicSettingsPort(),
+      dsp: _Dsp(),
+      uac2: uac2,
+      storageKey: 'lite-audio-config',
+    );
+    addTearDown(link.dispose);
+    await link.load();
+    expect(await link.routeUac2('dac'), isTrue);
+    expect(link.uac2Status.currentFormat, isNull);
+
+    await link.refreshUac2RouteStatus();
+
+    expect(link.uac2Status.currentFormat?.sampleRate, 96000);
+    expect(link.uac2Status.currentFormat?.bitDepth, 24);
   });
 
   test('selecting a managed engine releases an active UAC2 route', () async {

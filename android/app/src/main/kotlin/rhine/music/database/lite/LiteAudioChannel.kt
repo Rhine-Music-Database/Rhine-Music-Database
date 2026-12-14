@@ -110,6 +110,7 @@ class LiteAudioChannel(
                     result.success(settings)
                 }
                 "uac2Diagnostics" -> result.success(uac2.diagnostics())
+                "uac2Status" -> result.success(uac2.status())
                 "uac2SetPlaybackActive" -> result.success(
                     uac2.setPlaybackActive(
                         (call.arguments as? Map<*, *>)?.get("active") == true,

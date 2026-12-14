@@ -531,7 +531,13 @@ class LiteAudioLink extends ChangeNotifier {
 
   Future<void> refreshUac2RouteStatus() async {
     if (!_uac2Status.active || _uac2Status.deviceId.isEmpty) return;
-    if (uac2 is LiteUac2ControlPort) {
+    if (uac2 is LiteUac2StatusPort) {
+      final LiteUac2Status refreshed =
+          await (uac2 as LiteUac2StatusPort).status();
+      if (_disposed) return;
+      _uac2Status = refreshed;
+      notifyListeners();
+    } else if (uac2 is LiteUac2ControlPort) {
       final double? volume = await (uac2 as LiteUac2ControlPort).volume();
       final bool? muted = await (uac2 as LiteUac2ControlPort).muted();
       _uac2Status = LiteUac2Status(
@@ -687,7 +693,9 @@ class LiteAudioLink extends ChangeNotifier {
   }
 
   Future<void> _refreshStreamInfoNow() async {
+    if (_uac2Status.active) await refreshUac2RouteStatus();
     final String label = await _streamLabel();
+    if (_disposed) return;
     if (streamInfo.value != label) {
       streamInfo.value = label;
     }

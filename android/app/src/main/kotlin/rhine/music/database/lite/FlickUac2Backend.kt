@@ -374,6 +374,23 @@ internal class FlickUac2Backend(
         "rust" to readNativeDebugJson(),
     )
 
+    fun status(): Map<String, Any?> {
+        val active = connection ?: return mapOf(
+            "deviceId" to "",
+            "connected" to false,
+            "active" to false,
+            "state" to "idle",
+            "routeLabel" to "系统默认输出",
+            "directUsbRegistered" to false,
+            "usbInterfaceClaimed" to false,
+            "externalRoute" to false,
+        )
+        return activeStatus(
+            active,
+            state = if (playbackActive) "streaming" else "connected",
+        )
+    }
+
     fun setPlaybackActive(active: Boolean): Boolean {
         playbackActive = active
         updateAudioFocus()
@@ -665,7 +682,7 @@ internal class FlickUac2Backend(
     }
 
     private fun activeStatus(active: DirectConnection, state: String): Map<String, Any?> {
-        val format = selectedFormat
+        val format = nativeCurrentFormat() ?: selectedFormat
         val hardware = hasHardwareVolume()
         val volume = if (hardware) {
             runCatching { native.nativeGetRustDirectUsbHardwareVolume() }
@@ -806,6 +823,32 @@ internal class FlickUac2Backend(
                 channels = direct.intList("supported_channels"),
             )
         }.getOrNull()
+    }
+
+    private fun nativeCurrentFormat(): UsbFormat? {
+        val root = readNativeDebugJson()?.let { runCatching { JSONObject(it) }.getOrNull() }
+            ?: return null
+        val direct = root.optJSONObject("direct_usb") ?: return null
+        val sampleRate = direct.optInt("playback_format_sample_rate", 0)
+        val bitDepth = direct.optInt("playback_format_bit_depth", 0)
+        val channels = direct.optInt("playback_format_channels", 0)
+        if (sampleRate <= 0 || bitDepth <= 0 || channels <= 0) return null
+        val transport = direct.optString("transport_format").lowercase()
+        val isDop = transport == "dop"
+        val isNativeDsd = transport == "dsd"
+        val effectiveSampleRate = if (isNativeDsd) {
+            val subslot = direct.optInt("transport_subslot_size", 4).coerceIn(1, 4)
+            sampleRate * 8 * subslot
+        } else {
+            sampleRate
+        }
+        return UsbFormat(
+            sampleRate = effectiveSampleRate,
+            bitDepth = if (isNativeDsd) 1 else bitDepth,
+            channels = channels,
+            isDop = isDop,
+            isNativeDsd = isNativeDsd,
+        )
     }
 
     private fun readNativeDebugJson(): String? =

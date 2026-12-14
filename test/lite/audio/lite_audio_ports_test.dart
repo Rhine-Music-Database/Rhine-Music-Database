@@ -131,6 +131,18 @@ void main() {
               'routeLabel': '系统首选 USB 路由',
               'directUsbRegistered': false,
             };
+          case 'uac2Status':
+            return <String, Object?>{
+              'deviceId': 'dac',
+              'active': true,
+              'connected': true,
+              'state': 'streaming',
+              'currentFormat': <String, Object?>{
+                'sampleRate': 96000,
+                'bitDepth': 24,
+                'channels': 2,
+              },
+            };
         }
         return null;
       });
@@ -163,6 +175,9 @@ void main() {
       );
       expect(route.state, LiteUac2State.streaming);
       expect(route.directUsbRegistered, isFalse);
+      final LiteUac2Status status = await uac2.status();
+      expect(status.currentFormat?.sampleRate, 96000);
+      expect(status.currentFormat?.bitDepth, 24);
     });
 
     test('uac2 settings are sent verbatim to native', () async {
@@ -199,6 +214,17 @@ void main() {
         return switch (call.method) {
           'uac2GetVolume' => 0.42,
           'uac2GetMuted' => false,
+          'uac2Status' => <String, Object?>{
+            'deviceId': 'dac',
+            'active': true,
+            'connected': true,
+            'state': 'streaming',
+            'currentFormat': <String, Object?>{
+              'sampleRate': 96000,
+              'bitDepth': 24,
+              'channels': 2,
+            },
+          },
           _ => true,
         };
       });
@@ -209,6 +235,10 @@ void main() {
       expect(await uac2.muted(hardwareOnly: true), isFalse);
       expect(await uac2.setPlaybackActive(true), isTrue);
       expect(await uac2.setExclusiveMode(true), isTrue);
+      expect(
+        (await uac2.status()).currentFormat?.sampleRate,
+        96000,
+      );
       expect(calls, containsAll(<String>[
         'uac2SetVolume',
         'uac2GetVolume',
@@ -216,6 +246,7 @@ void main() {
         'uac2GetMuted',
         'uac2SetPlaybackActive',
         'uac2SetExclusiveMode',
+        'uac2Status',
       ]));
     });
 
