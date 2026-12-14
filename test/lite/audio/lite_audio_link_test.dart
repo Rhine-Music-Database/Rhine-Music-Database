@@ -666,6 +666,38 @@ void main() {
     expect(dsp.payload?.audioSessionId, 9);
   });
 
+  test('session changes during an active apply drain to the latest session', () async {
+    final _Audio audio = _Audio();
+    final _Dsp dsp = _Dsp();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: audio,
+      storage: MemoryBasicSettingsPort(),
+      dsp: dsp,
+      uac2: _Uac2(),
+      storageKey: 'lite-audio-config',
+    );
+    addTearDown(link.dispose);
+    await link.load();
+
+    final Completer<void> started = Completer<void>();
+    final Completer<void> gate = Completer<void>();
+    dsp
+      ..applyStarted = started
+      ..applyGate = gate;
+    audio.emit(
+      const BasicAudioState(buffering: true, generation: 2, audioSessionId: 8),
+    );
+    await started.future;
+    audio.emit(
+      const BasicAudioState(buffering: true, generation: 3, audioSessionId: 9),
+    );
+    gate.complete();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    expect(dsp.payload?.audioSessionId, 9);
+    expect(dsp.payloads.last.audioSessionId, 9);
+  });
+
   test('overlapping DSP requests apply the latest configuration last', () async {
     final _Dsp dsp = _Dsp();
     final LiteAudioLink link = LiteAudioLink(

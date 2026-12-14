@@ -595,8 +595,14 @@ class LiteAudioLink extends ChangeNotifier {
     final bool sessionChanged = state.audioSessionId != _audioSessionIdSnapshot;
     _audioSessionIdSnapshot = state.audioSessionId;
     _hasAudioSnapshot = true;
-    if (!generationChanged && _lastAppliedSessionId != null) return;
-    if (!generationChanged && _probedAudioGeneration == state.generation) {
+    if (!generationChanged &&
+        !sessionChanged &&
+        _lastAppliedSessionId != null) {
+      return;
+    }
+    if (!generationChanged &&
+        !sessionChanged &&
+        _probedAudioGeneration == state.generation) {
       return;
     }
     _probedAudioGeneration = state.generation;
@@ -611,7 +617,10 @@ class LiteAudioLink extends ChangeNotifier {
         'sessionApplied': _lastAppliedSessionId ?? 0,
       });
     }
-    if (_sessionProbeInFlight) return;
+    if (_sessionProbeInFlight) {
+      if (sessionChanged) _dspApplyRequested = true;
+      return;
+    }
     _sessionProbeInFlight = true;
     unawaited(_applyForCurrentSession());
   }
