@@ -512,22 +512,28 @@ internal class FlickUac2Backend(
     }
 
     fun updateSettings(value: Map<String, Any?>) {
+        storeSettings(value)
+        connection?.let { active ->
+            applyNativeFormat(active, value)
+            setExclusiveLock(value["bitPerfect"] == true)
+        }
+    }
+
+    private fun storeSettings(value: Map<String, Any?>) {
         settings = value
         killUsbOnQuit = value["killUsbOnQuit"] != false
         developerMode = value["developerDiagnostics"] == true
         runCatching { native.nativeSetRustDeveloperMode(developerMode) }
-        if (connection != null) {
-            applyNativeFormat(connection!!, value)
-            setExclusiveLock(value["bitPerfect"] == true)
-        }
     }
 
     fun route(deviceId: String?, settingsValue: Map<String, Any?>?): Map<String, Any?> {
         if (deviceId.isNullOrBlank()) {
             return mapOf("error" to "deviceId required", "active" to false)
         }
-        settings = settingsValue.orEmpty()
-        updateSettings(settings)
+        // Apply settings to the routed device after activation. Applying them to
+        // the currently connected DAC first can reject an otherwise valid switch
+        // when the old device does not support the new device's format.
+        storeSettings(settingsValue.orEmpty())
         return try {
             activate(deviceId)
         } catch (error: Exception) {
