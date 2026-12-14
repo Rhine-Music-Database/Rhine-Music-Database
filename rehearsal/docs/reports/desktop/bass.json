@@ -1,0 +1,130 @@
+{
+  "before": [
+    {
+      "program": 32,
+      "reference": 64,
+      "predicted": 135,
+      "matches": 0,
+      "f1": 0.0
+    },
+    {
+      "program": 33,
+      "reference": 64,
+      "predicted": 97,
+      "matches": 41,
+      "f1": 0.5093
+    },
+    {
+      "program": 34,
+      "reference": 64,
+      "predicted": 65,
+      "matches": 23,
+      "f1": 0.3566
+    },
+    {
+      "program": 35,
+      "reference": 64,
+      "predicted": 64,
+      "matches": 58,
+      "f1": 0.9062
+    },
+    {
+      "program": 36,
+      "reference": 64,
+      "predicted": 77,
+      "matches": 64,
+      "f1": 0.9078
+    },
+    {
+      "program": 37,
+      "reference": 64,
+      "predicted": 84,
+      "matches": 37,
+      "f1": 0.5
+    },
+    {
+      "program": 38,
+      "reference": 64,
+      "predicted": 64,
+      "matches": 58,
+      "f1": 0.9062
+    },
+    {
+      "program": 39,
+      "reference": 64,
+      "predicted": 65,
+      "matches": 57,
+      "f1": 0.8837
+    }
+  ],
+  "after": [
+    {
+      "program": 32,
+      "reference": 64,
+      "predicted": 130,
+      "matches": 3,
+      "f1": 0.0309
+    },
+    {
+      "program": 33,
+      "reference": 64,
+      "predicted": 81,
+      "matches": 49,
+      "f1": 0.6759
+    },
+    {
+      "program": 34,
+      "reference": 64,
+      "predicted": 69,
+      "matches": 64,
+      "f1": 0.9624
+    },
+    {
+      "program": 35,
+      "reference": 64,
+      "predicted": 64,
+      "matches": 58,
+      "f1": 0.9062
+    },
+    {
+      "program": 36,
+      "reference": 64,
+      "predicted": 69,
+      "matches": 64,
+      "f1": 0.9624
+    },
+    {
+      "program": 37,
+      "reference": 64,
+      "predicted": 82,
+      "matches": 62,
+      "f1": 0.8493
+    },
+    {
+      "program": 38,
+      "reference": 64,
+      "predicted": 64,
+      "matches": 58,
+      "f1": 0.9062
+    },
+    {
+      "program": 39,
+      "reference": 64,
+      "predicted": 65,
+      "matches": 57,
+      "f1": 0.8837
+    }
+  ],
+  "total_before": {
+    "reference": 512,
+    "predicted": 651,
+    "matches": 338,
+    "f1": 0.5813
+  },
+  "total_after": {
+    "reference": 512,
+    "predicted": 624,
+    "matches": 415,
+    "f1": 0.7306
+  }
+}

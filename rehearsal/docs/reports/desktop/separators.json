@@ -1,0 +1,330 @@
+{
+  "date": "2026-12-14",
+  "platform": "Windows x64 / Intel Core Ultra 7 356H / 32 GiB",
+  "python": "3.12.16",
+  "numpy": "1.26.4",
+  "onnxruntime": "1.32.0",
+  "provider": "CPUExecutionProvider",
+  "intraOpThreads": 6,
+  "rate": 44100,
+  "models": {
+    "demucs": {
+      "weights": "5c90dfd2-34c22ccb.th",
+      "bytes": 54996327,
+      "sha256": "34c22ccb381c6f9fdbf324f04e1e2fe21aaaf293f5ded163a162697ff9a02ddd",
+      "stems": 6,
+      "overlap": 0.35
+    },
+    "scnet": {
+      "weights": "scnet_small_T476_f16w.onnx",
+      "bytes": 22970286,
+      "sha256": "26027c926d6f7043875dd0c0d41bf0220857121680a9b4c1c3a09fe7f6b17113",
+      "stems": 4,
+      "overlap": 0.25
+    },
+    "large": {
+      "weights": "scnet-large.int8.onnx",
+      "bytes": 45082486,
+      "sha256": "b2dc586a1e0e6c0afe4915e9057ea29111397b7bbf589edc3d85de91de79cd72",
+      "stems": 4,
+      "overlap": 0.25
+    },
+    "roformer": {
+      "weights": "bs_roformer_sw_6stem_fp16.onnx",
+      "bytes": 352778874,
+      "sha256": "d3d2bac77a7023282cb5f35a5807179e34076b60589867b572275f1a8ec36444",
+      "stems": 6,
+      "overlap": 0.25
+    }
+  },
+  "referenceMeanSI_SDR_dB": {
+    "demucs": {
+      "vocals": 19.874,
+      "drums": 19.875667,
+      "noDrums": 19.875667
+    },
+    "scnet": {
+      "vocals": 19.846667,
+      "drums": 19.879667,
+      "noDrums": 19.876
+    },
+    "large": {
+      "vocals": 20.571,
+      "drums": 20.544333,
+      "noDrums": 20.543
+    },
+    "roformer": {
+      "vocals": 21.414667,
+      "drums": 21.415,
+      "noDrums": 21.414667
+    }
+  },
+  "clips": [
+    {
+      "id": "ejb2",
+      "title": "El Jubilate, part 2",
+      "start": 0.9984580498866213,
+      "seconds": 24.0,
+      "scores": {
+        "demucs": {
+          "vocalState": "vocals",
+          "vocals": 20.092,
+          "drums": 20.093,
+          "noDrums": 20.093
+        },
+        "scnet": {
+          "vocalState": "vocals",
+          "vocals": 20.102,
+          "drums": 20.136,
+          "noDrums": 20.131
+        },
+        "large": {
+          "vocalState": "vocals",
+          "vocals": 20.835,
+          "drums": 20.807,
+          "noDrums": 20.805
+        },
+        "roformer": {
+          "vocalState": "vocals",
+          "vocals": 21.588,
+          "drums": 21.589,
+          "noDrums": 21.588
+        }
+      }
+    },
+    {
+      "id": "hcb",
+      "title": "Hoy comamos y bebamos",
+      "start": 0.9984580498866213,
+      "seconds": 24.0,
+      "scores": {
+        "demucs": {
+          "vocalState": "vocals",
+          "vocals": 19.507,
+          "drums": 19.509,
+          "noDrums": 19.509
+        },
+        "scnet": {
+          "vocalState": "vocals",
+          "vocals": 19.376,
+          "drums": 19.405,
+          "noDrums": 19.402
+        },
+        "large": {
+          "vocalState": "vocals",
+          "vocals": 20.112,
+          "drums": 20.086,
+          "noDrums": 20.085
+        },
+        "roformer": {
+          "vocalState": "vocals",
+          "vocals": 20.89,
+          "drums": 20.89,
+          "noDrums": 20.89
+        }
+      }
+    },
+    {
+      "id": "vbp",
+      "title": "Virgen Bendita sin par",
+      "start": 7.999274376417233,
+      "seconds": 24.0,
+      "scores": {
+        "demucs": {
+          "vocalState": "vocals",
+          "vocals": 20.023,
+          "drums": 20.025,
+          "noDrums": 20.025
+        },
+        "scnet": {
+          "vocalState": "vocals",
+          "vocals": 20.062,
+          "drums": 20.098,
+          "noDrums": 20.095
+        },
+        "large": {
+          "vocalState": "vocals",
+          "vocals": 20.766,
+          "drums": 20.74,
+          "noDrums": 20.739
+        },
+        "roformer": {
+          "vocalState": "vocals",
+          "vocals": 21.766,
+          "drums": 21.766,
+          "noDrums": 21.766
+        }
+      }
+    },
+    {
+      "id": "514572",
+      "title": "Прощание",
+      "start": 86,
+      "seconds": 22.0,
+      "reference": "232290",
+      "shiftFrames": 5728,
+      "original": 3.272,
+      "scores": {
+        "demucs": {
+          "vocalState": "vocals",
+          "instrumental": 12.183
+        },
+        "scnet": {
+          "vocalState": "vocals",
+          "instrumental": 15.598
+        },
+        "large": {
+          "vocalState": "vocals",
+          "instrumental": 17.702
+        },
+        "roformer": {
+          "vocalState": "vocals",
+          "instrumental": 18.434
+        }
+      }
+    },
+    {
+      "id": "779440",
+      "title": "A Necessary Message",
+      "start": 110,
+      "seconds": 22.0,
+      "reference": "514599",
+      "shiftFrames": 0,
+      "original": 9.893,
+      "scores": {
+        "demucs": {
+          "vocalState": "vocals",
+          "instrumental": 16.262
+        },
+        "scnet": {
+          "vocalState": "vocals",
+          "instrumental": 16.282
+        },
+        "large": {
+          "vocalState": "vocals",
+          "instrumental": 16.593
+        },
+        "roformer": {
+          "vocalState": "vocals",
+          "instrumental": 17.561
+        }
+      }
+    },
+    {
+      "id": "125018",
+      "title": "Requiem",
+      "start": 103,
+      "seconds": 22.0,
+      "reference": "779436",
+      "shiftFrames": 0,
+      "original": -4.083,
+      "scores": {
+        "demucs": {
+          "vocalState": "vocals",
+          "instrumental": -0.157
+        },
+        "scnet": {
+          "vocalState": "vocals",
+          "instrumental": -0.227
+        },
+        "large": {
+          "vocalState": "vocals",
+          "instrumental": -0.179
+        },
+        "roformer": {
+          "vocalState": "vocals",
+          "instrumental": 0.2
+        }
+      }
+    },
+    {
+      "id": "461106",
+      "title": "Whisper a Secret to Me",
+      "start": 82,
+      "seconds": 22.0,
+      "reference": "953931",
+      "shiftFrames": -16049,
+      "original": 1.105,
+      "scores": {
+        "demucs": {
+          "vocalState": "vocals",
+          "instrumental": 0.291
+        },
+        "scnet": {
+          "vocalState": "vocals",
+          "instrumental": 0.804
+        },
+        "large": {
+          "vocalState": "vocals",
+          "instrumental": 0.809
+        },
+        "roformer": {
+          "vocalState": "vocals",
+          "instrumental": 1.109
+        }
+      }
+    },
+    {
+      "id": "125095",
+      "title": "同伴（钢琴演奏版）",
+      "start": 81,
+      "seconds": 22.0,
+      "scores": {
+        "demucs": {
+          "vocalState": "instrumental",
+          "piano": 23.635,
+          "vocalLevelDb": -54.134
+        },
+        "scnet": {
+          "vocalState": "instrumental",
+          "vocalLevelDb": -39.483
+        },
+        "large": {
+          "vocalState": "instrumental",
+          "vocalLevelDb": -58.016
+        },
+        "roformer": {
+          "vocalState": "instrumental",
+          "piano": 42.419,
+          "vocalLevelDb": -63.292
+        }
+      }
+    }
+  ],
+  "timing": [
+    {
+      "id": "461106",
+      "title": "Whisper a Secret to Me",
+      "start": 82,
+      "seconds": 22.0,
+      "original": 1.105,
+      "separationSeconds": {
+        "demucs": 8.648,
+        "scnet": 6.512,
+        "large": 24.621,
+        "roformer": 50.25
+      },
+      "instrumental": {
+        "demucs": 0.291,
+        "scnet": 0.804,
+        "large": 0.809,
+        "roformer": 1.109
+      }
+    },
+    {
+      "id": "125018",
+      "title": "Requiem",
+      "start": 0,
+      "seconds": 259.914,
+      "original": -4.412,
+      "separationSeconds": {
+        "demucs": 75.287,
+        "scnet": 63.368
+      },
+      "instrumental": {
+        "demucs": -0.589,
+        "scnet": -0.101
+      }
+    }
+  ]
+}

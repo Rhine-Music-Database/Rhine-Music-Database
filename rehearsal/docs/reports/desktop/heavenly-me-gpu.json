@@ -1,0 +1,277 @@
+{
+  "date": "2026-12-14",
+  "title": "Heavenly Me",
+  "siren": "953957",
+  "source": "Rehearsal session original.wav, 44100 Hz stereo PCM24, no lead-in",
+  "model": "BS-RoFormer-SW 6 stems FP16 weights",
+  "weightsBytes": 352778874,
+  "sha256": "d3d2bac77a7023282cb5f35a5807179e34076b60589867b572275f1a8ec36444",
+  "platform": "Windows x64 / Core Ultra 7 356H / 32 GiB",
+  "gpu": "NVIDIA RTX PRO 1000 Blackwell Generation Laptop GPU",
+  "driver": "597.13",
+  "vramMiB": 8151,
+  "python": "3.12.16",
+  "numpy": "1.26.4",
+  "cpuObservedWorkerSecondsApprox": 482,
+  "runs": [
+    {
+      "sessionSeconds": 3.353,
+      "separationSeconds": 71.198,
+      "frames": 8437542,
+      "seconds": 191.327483,
+      "rms": {
+        "bass": 0.12559083,
+        "drums": 0.13718365,
+        "other": 0.06299994,
+        "vocals": 0.121918,
+        "guitar": 0.02115098,
+        "piano": 0.05829098
+      },
+      "workerSeconds": 105.019,
+      "vocalState": "vocals",
+      "tracks": [
+        "voice_1",
+        "voice_2",
+        "voice_3",
+        "piano",
+        "drums",
+        "guitar",
+        "bass",
+        "other"
+      ],
+      "backend": "dml",
+      "adapter": 0,
+      "runtime": "1.24.4",
+      "compact": false,
+      "dmlFusion": false,
+      "probe": {
+        "offset": 63.0,
+        "placement": {
+          "DmlExecutionProvider": 6531
+        },
+        "cpuAgreementDb": {
+          "bass": 125.848,
+          "drums": 124.046,
+          "other": 111.618,
+          "vocals": 119.3,
+          "guitar": 78.379,
+          "piano": 117.319
+        }
+      }
+    },
+    {
+      "sessionSeconds": 2.922,
+      "separationSeconds": 59.58,
+      "frames": 8437542,
+      "seconds": 191.327483,
+      "rms": {
+        "bass": 0.12559082,
+        "drums": 0.13718365,
+        "other": 0.06299993,
+        "vocals": 0.12191799,
+        "guitar": 0.02115098,
+        "piano": 0.05829097
+      },
+      "workerSeconds": 93.057,
+      "vocalState": "vocals",
+      "tracks": [
+        "voice_1",
+        "voice_2",
+        "voice_3",
+        "piano",
+        "drums",
+        "guitar",
+        "bass",
+        "other"
+      ],
+      "backend": "cuda",
+      "adapter": 0,
+      "runtime": "1.32.0",
+      "compact": true,
+      "probe": {
+        "offset": 63.0,
+        "placement": {
+          "CUDAExecutionProvider": 6412
+        },
+        "cpuAgreementDb": {
+          "bass": 128.812,
+          "drums": 126.726,
+          "other": 114.596,
+          "vocals": 123.074,
+          "guitar": 78.384,
+          "piano": 119.844
+        }
+      }
+    },
+    {
+      "sessionSeconds": 3.799,
+      "separationSeconds": 68.94,
+      "frames": 8437542,
+      "seconds": 191.327483,
+      "rms": {
+        "bass": 0.05429386,
+        "drums": 0.10594908,
+        "other": 0.11721056,
+        "vocals": 0.28102195,
+        "guitar": 0.05272103,
+        "piano": 0.09038311
+      },
+      "workerSeconds": 100.879,
+      "vocalState": "vocals",
+      "tracks": [
+        "voice_1",
+        "voice_2",
+        "piano",
+        "drums",
+        "guitar",
+        "bass",
+        "other"
+      ],
+      "backend": "dml",
+      "adapter": 0,
+      "runtime": "1.24.4",
+      "dmlFusion": true,
+      "probe": {
+        "offset": 63.0,
+        "placement": {
+          "DmlExecutionProvider": 193
+        },
+        "cpuAgreementDb": {
+          "bass": -9.492,
+          "drums": -26.846,
+          "other": -4.459,
+          "vocals": -3.467,
+          "guitar": -22.208,
+          "piano": -2.179
+        }
+      }
+    },
+    {
+      "sessionSeconds": 2.318,
+      "separationSeconds": 250.439,
+      "frames": 8437542,
+      "seconds": 191.327483,
+      "rms": {
+        "bass": 0.12559171,
+        "drums": 0.13718505,
+        "other": 0.06299912,
+        "vocals": 0.12191868,
+        "guitar": 0.02115088,
+        "piano": 0.05828945
+      },
+      "workerSeconds": 286.063,
+      "vocalState": "vocals",
+      "tracks": [
+        "voice_1",
+        "voice_2",
+        "voice_3",
+        "piano",
+        "drums",
+        "guitar",
+        "bass",
+        "other"
+      ],
+      "backend": "cuda",
+      "adapter": 0,
+      "runtime": "1.32.0"
+    }
+  ],
+  "dependenciesBytes": {
+    "cpu": {
+      "name": "onnxruntime",
+      "version": "1.32.0",
+      "download": 16698767,
+      "installed": 50580913
+    },
+    "dml": {
+      "packages": [
+        {
+          "name": "mpmath",
+          "version": "1.3.0",
+          "download": 536198,
+          "installed": 1950823
+        },
+        {
+          "name": "onnxruntime-directml",
+          "version": "1.24.4",
+          "download": 25111930,
+          "installed": 70324941
+        },
+        {
+          "name": "sympy",
+          "version": "1.14.0",
+          "download": 6299353,
+          "installed": 26889640
+        }
+      ],
+      "total": {
+        "download": 31947481,
+        "installed": 99165404
+      },
+      "net": {
+        "download": 15248714,
+        "installed": 48584491
+      }
+    },
+    "cuda": {
+      "packages": [
+        {
+          "name": "nvidia-cublas",
+          "version": "13.11.0.59",
+          "download": 382714188,
+          "installed": 508244081
+        },
+        {
+          "name": "nvidia-cuda-nvrtc",
+          "version": "13.5.79",
+          "download": 50215425,
+          "installed": 119317310
+        },
+        {
+          "name": "nvidia-cuda-runtime",
+          "version": "13.5.76",
+          "download": 2799982,
+          "installed": 9922142
+        },
+        {
+          "name": "nvidia-cudnn-cu13",
+          "version": "9.29.0.40",
+          "download": 408467699,
+          "installed": 604639019
+        },
+        {
+          "name": "nvidia-cufft",
+          "version": "12.5.0.65",
+          "download": 165610015,
+          "installed": 236538767
+        },
+        {
+          "name": "nvidia-curand",
+          "version": "10.4.5.76",
+          "download": 77153122,
+          "installed": 107263268
+        },
+        {
+          "name": "nvidia-nvjitlink",
+          "version": "13.5.79",
+          "download": 42267627,
+          "installed": 103696241
+        },
+        {
+          "name": "onnxruntime-gpu",
+          "version": "1.32.0",
+          "download": 157765830,
+          "installed": 237454346
+        }
+      ],
+      "total": {
+        "download": 1286993888,
+        "installed": 1927075174
+      },
+      "net": {
+        "download": 1270295121,
+        "installed": 1876494261
+      }
+    }
+  }
+}
