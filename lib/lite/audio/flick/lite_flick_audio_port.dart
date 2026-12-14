@@ -45,6 +45,7 @@ class LiteFlickAudioPort
   bool _disposed = false;
   bool _polling = false;
   Timer? _poller;
+  Future<void> _playTail = Future<void>.value();
   void Function(LiteDspStatus)? _dspStatusListener;
 
   @override
@@ -120,7 +121,23 @@ class LiteFlickAudioPort
   }
 
   @override
-  Future<void> play({required int generation}) async {
+  Future<void> play({required int generation}) {
+    if (_disposed || generation != _acceptedGeneration) {
+      return Future<void>.value();
+    }
+    final Completer<void> completer = Completer<void>();
+    _playTail = _playTail.then((_) async {
+      try {
+        await _play(generation: generation);
+        completer.complete();
+      } on Object catch (error, stackTrace) {
+        completer.completeError(error, stackTrace);
+      }
+    });
+    return completer.future;
+  }
+
+  Future<void> _play({required int generation}) async {
     if (_disposed || generation != _acceptedGeneration) return;
     final LiteFlickSource? source = _source;
     if (source == null) {

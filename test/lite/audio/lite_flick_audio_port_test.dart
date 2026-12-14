@@ -159,6 +159,29 @@ void main() {
     await port.dispose();
   });
 
+  test('a stale play cannot stop a queued newer play', () async {
+    final Completer<void> playStarted = Completer<void>();
+    final Completer<void> playGate = Completer<void>();
+    final _FakeBackend backend = _FakeBackend()
+      ..playStarted = playStarted
+      ..playGate = playGate;
+    final LiteFlickAudioPort port = LiteFlickAudioPort(backend: backend);
+
+    await port.prepare('/tmp/first.flac', generation: 1);
+    final Future<void> stalePlay = port.play(generation: 1);
+    await playStarted.future;
+    await port.prepare('/tmp/second.flac', generation: 2);
+    final Future<void> currentPlay = port.play(generation: 2);
+    playGate.complete();
+    await Future.wait(<Future<void>>[stalePlay, currentPlay]);
+
+    expect(backend.playCalls, 2);
+    expect(backend.playedSource?.path, '/tmp/second.flac');
+    expect(port.state.generation, 2);
+    expect(port.state.playing, isTrue);
+    await port.dispose();
+  });
+
   test(
     'post-start DSP failure stops the transport and reaches the link',
     () async {
@@ -208,6 +231,8 @@ class _FakeBackend implements LiteFlickAudioBackend {
   int stopCalls = 0;
   int shutdownCalls = 0;
   bool failStop = false;
+  Completer<void>? playStarted;
+  Completer<void>? playGate;
   double? lastSeekSecs;
   double? lastVolume;
   double? lastReplaygainDb;
@@ -228,6 +253,11 @@ class _FakeBackend implements LiteFlickAudioBackend {
     double? positionSecs,
   }) async {
     playCalls += 1;
+    playStarted?.complete();
+    playStarted = null;
+    final Completer<void>? gate = playGate;
+    playGate = null;
+    if (gate != null) await gate.future;
     playedSource = source;
     state = 'playing';
     final rust_source.SourceIdentity accepted = rust_source.SourceIdentity(
