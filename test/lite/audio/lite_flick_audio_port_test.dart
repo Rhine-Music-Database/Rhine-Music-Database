@@ -195,6 +195,96 @@ void main() {
     await port.dispose();
   });
 
+  test('output reload keeps the playing transport and current position', () async {
+    final _FakeBackend backend = _FakeBackend()
+      ..progress = const rust_audio.AudioProgress(
+        positionSecs: 12.5,
+        durationSecs: 180,
+        bufferLevel: .5,
+      );
+    final LiteFlickAudioPort port = LiteFlickAudioPort(
+      backend: backend,
+      pollInterval: const Duration(milliseconds: 10),
+    );
+    await port.prepare('/tmp/song.flac', generation: 1);
+    await port.play(generation: 1);
+    await port.setVolume(.35);
+    await port.setReplaygain(-3);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    await port.reloadForOutputChange(preferredSampleRate: 48000);
+
+    expect(backend.reloadCalls, 1);
+    expect(backend.lastReloadPreferredSampleRate, 48000);
+    expect(backend.playCalls, 2);
+    expect(backend.playedSource?.path, '/tmp/song.flac');
+    expect(backend.lastVolume, .35);
+    expect(backend.lastReplaygainDb, -3);
+    expect(port.state.playing, isTrue);
+    expect(port.state.positionMs, 12500);
+    await port.dispose();
+  });
+
+  test('output reload preserves a paused transport', () async {
+    final _FakeBackend backend = _FakeBackend()
+      ..progress = const rust_audio.AudioProgress(
+        positionSecs: 42,
+        durationSecs: 180,
+        bufferLevel: .5,
+      );
+    final LiteFlickAudioPort port = LiteFlickAudioPort(backend: backend);
+    await port.prepare('/tmp/song.flac', generation: 1);
+    await port.play(generation: 1);
+    await port.pause(generation: 1);
+
+    await port.reloadForOutputChange();
+
+    expect(backend.reloadCalls, 1);
+    expect(backend.playCalls, 2);
+    expect(backend.pauseCalls, 2);
+    expect(port.state.playing, isFalse);
+    await port.dispose();
+  });
+
+  test('output reload surfaces a native rebuild failure', () async {
+    final _FakeBackend backend = _FakeBackend()..failReload = true;
+    final LiteFlickAudioPort port = LiteFlickAudioPort(backend: backend);
+    await port.prepare('/tmp/song.flac', generation: 1);
+    await port.play(generation: 1);
+
+    await expectLater(
+      port.reloadForOutputChange(preferredSampleRate: 96000),
+      throwsA(isA<StateError>()),
+    );
+
+    expect(port.state.error, contains('音频链路重载失败'));
+    await port.dispose();
+  });
+
+  test('pause queued during output reload cannot resume a closed engine', () async {
+    final Completer<void> reloadStarted = Completer<void>();
+    final Completer<void> releaseReload = Completer<void>();
+    final _FakeBackend backend = _FakeBackend()
+      ..reloadStarted = reloadStarted
+      ..reloadGate = releaseReload;
+    final LiteFlickAudioPort port = LiteFlickAudioPort(backend: backend);
+    await port.prepare('/tmp/song.flac', generation: 1);
+    await port.play(generation: 1);
+
+    final Future<void> reload = port.reloadForOutputChange(
+      preferredSampleRate: 96000,
+    );
+    await reloadStarted.future;
+    final Future<void> pause = port.pause(generation: 1);
+    releaseReload.complete();
+    await Future.wait(<Future<void>>[reload, pause]);
+
+    expect(backend.playCalls, 2);
+    expect(backend.pauseCalls, 1);
+    expect(port.state.playing, isFalse);
+    await port.dispose();
+  });
+
   test('stop invalidates a play waiting before the native start', () async {
     final _FakeBackend backend = _FakeBackend();
     final Completer<void> hookStarted = Completer<void>();
@@ -211,9 +301,10 @@ void main() {
     await port.prepare('/tmp/song.flac', generation: 1);
     final Future<void> pendingPlay = port.play(generation: 1);
     await hookStarted.future;
-    await port.stop();
+    final Future<void> stopping = port.stop();
     releaseHook.complete();
     await pendingPlay;
+    await stopping;
 
     expect(backend.playCalls, 0);
     expect(port.state.playing, isFalse);
@@ -272,6 +363,24 @@ void main() {
     await port.dispose();
   });
 
+  test('a stop overtaken by prepare does not stop the newer transport', () async {
+    final _FakeBackend backend = _FakeBackend();
+    final LiteFlickAudioPort port = LiteFlickAudioPort(backend: backend);
+
+    await port.prepare('/tmp/first.flac', generation: 1);
+    await port.play(generation: 1);
+    final Future<void> staleStop = port.stop();
+    await port.prepare('/tmp/second.flac', generation: 2);
+    await port.play(generation: 2);
+    await staleStop;
+
+    expect(backend.playCalls, 2);
+    expect(backend.stopCalls, 0);
+    expect(port.state.playing, isTrue);
+    expect(port.state.generation, 2);
+    await port.dispose();
+  });
+
   test(
     'post-start DSP failure stops the transport and reaches the link',
     () async {
@@ -320,7 +429,12 @@ class _FakeBackend implements LiteFlickAudioBackend {
   int pauseCalls = 0;
   int stopCalls = 0;
   int shutdownCalls = 0;
+  int reloadCalls = 0;
+  int? lastReloadPreferredSampleRate;
   bool failStop = false;
+  bool failReload = false;
+  Completer<void>? reloadStarted;
+  Completer<void>? reloadGate;
   Completer<void>? playStarted;
   Completer<void>? playGate;
   Completer<void>? stopStarted;
@@ -359,6 +473,19 @@ class _FakeBackend implements LiteFlickAudioBackend {
     );
     lastSource = accepted;
     return accepted;
+  }
+
+  @override
+  Future<void> reloadOutput({int? preferredSampleRate}) async {
+    reloadCalls += 1;
+    lastReloadPreferredSampleRate = preferredSampleRate;
+    reloadStarted?.complete();
+    reloadStarted = null;
+    final Completer<void>? gate = reloadGate;
+    reloadGate = null;
+    if (gate != null) await gate.future;
+    if (failReload) throw StateError('native reload failed');
+    state = 'idle';
   }
 
   @override

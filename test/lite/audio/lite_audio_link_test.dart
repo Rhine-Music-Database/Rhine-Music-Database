@@ -9,9 +9,16 @@ import 'package:rhine_music_database/lite/audio/lite_audio_models.dart';
 import 'package:rhine_music_database/lite/audio/lite_audio_ports.dart';
 
 class _Audio
-    implements BasicAudioPort, BasicAudioVolumePort, LiteDspStatusPort {
+    implements
+        BasicAudioPort,
+        BasicAudioVolumePort,
+        LiteDspStatusPort,
+        LiteAudioOutputReloadPort {
   BasicAudioState _state = const BasicAudioState(playing: true, generation: 1);
   final List<String> calls = <String>[];
+  int reloadCalls = 0;
+  int? lastReloadPreferredSampleRate;
+  bool failReload = false;
   final List<void Function(BasicAudioState)> _listeners =
       <void Function(BasicAudioState)>[];
   void Function(LiteDspStatus)? dspStatusListener;
@@ -90,6 +97,22 @@ class _Audio
   Future<void> setVolume(double fraction) async {
     calls.add('volume:${fraction.toStringAsFixed(3)}');
     _state = _state.copyWith(volume: fraction);
+  }
+
+  @override
+  Future<void> reloadForOutputChange({int? preferredSampleRate}) async {
+    reloadCalls += 1;
+    lastReloadPreferredSampleRate = preferredSampleRate;
+    calls.add('reload-output');
+    if (failReload) throw StateError('reload failed');
+    emit(
+      BasicAudioState(
+        playing: _state.playing,
+        generation: _state.generation,
+        volume: _state.volume,
+        positionMs: _state.positionMs,
+      ),
+    );
   }
 }
 
@@ -1125,6 +1148,141 @@ void main() {
     expect(uac2.settings?.bitPerfect, isTrue);
   });
 
+  test('real-time DSP changes do not reload the output engine', () async {
+    final _Audio audio = _Audio();
+    final _Dsp dsp = _Dsp();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: audio,
+      storage: MemoryBasicSettingsPort(),
+      dsp: dsp,
+      uac2: _Uac2(),
+      storageKey: 'lite-audio-config',
+      streamInfoPollingEnabled: false,
+    );
+    addTearDown(link.dispose);
+    await link.load();
+    final int applies = dsp.applyCount;
+
+    expect(
+      await link.update(
+        link.config.copyWith(
+          eq: link.config.eq.copyWith(
+            enabled: true,
+            preampDb: 2,
+            tone: const LiteToneControl(lowDb: 1),
+          ),
+        ),
+      ),
+      isTrue,
+    );
+
+    expect(dsp.applyCount, greaterThan(applies));
+    expect(audio.reloadCalls, 0);
+    expect(audio.calls, isNot(contains('reload-output')));
+  });
+
+  test('switching the output engine reloads the active transport', () async {
+    final _Audio audio = _Audio();
+    final _Dsp dsp = _Dsp();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: audio,
+      storage: MemoryBasicSettingsPort(),
+      dsp: dsp,
+      uac2: _Uac2(),
+      storageKey: 'lite-audio-config',
+      streamInfoPollingEnabled: false,
+    );
+    addTearDown(link.dispose);
+    await link.load();
+
+    expect(await link.selectEngine(LiteAudioEngine.lowLatency), isTrue);
+
+    expect(dsp.configuredEngine, LiteAudioEngine.lowLatency);
+    expect(audio.reloadCalls, 1);
+    expect(audio.calls, contains('reload-output'));
+    expect(audio.calls, isNot(contains('stop')));
+    expect(audio.state.playing, isTrue);
+  });
+
+  test('DAC stream geometry changes reload without stopping playback', () async {
+    final _Audio audio = _Audio();
+    final _RichUac2 uac2 = _RichUac2();
+    uac2.routeStatus = const LiteUac2Status(
+      deviceId: 'dac-a',
+      connected: true,
+      active: true,
+      state: LiteUac2State.streaming,
+    );
+    final LiteAudioLink link = LiteAudioLink(
+      audio: audio,
+      storage: MemoryBasicSettingsPort(),
+      dsp: _Dsp(),
+      uac2: uac2,
+      storageKey: 'lite-audio-config',
+      streamInfoPollingEnabled: false,
+    );
+    addTearDown(link.dispose);
+    await link.load();
+    expect(await link.routeUac2('dac-a'), isTrue);
+    expect(audio.state.playing, isTrue);
+
+    expect(
+      await link.updateUac2(
+        link.config.uac2.copyWith(
+          formatPreference: LiteUac2FormatPreference.custom,
+          customSampleRate: 96000,
+          customBitDepth: 24,
+          customChannels: 2,
+        ),
+      ),
+      isTrue,
+    );
+
+    expect(audio.reloadCalls, 1);
+    expect(audio.calls, contains('reload-output'));
+    expect(audio.calls, isNot(contains('stop')));
+    expect(audio.lastReloadPreferredSampleRate, 96000);
+    expect(audio.state.playing, isTrue);
+  });
+
+  test('a failed output reload does not persist the rejected geometry', () async {
+    final _Audio audio = _Audio()..failReload = true;
+    final MemoryBasicSettingsPort storage = MemoryBasicSettingsPort();
+    final _RichUac2 uac2 = _RichUac2();
+    uac2.routeStatus = const LiteUac2Status(
+      deviceId: 'dac-a',
+      connected: true,
+      active: true,
+      state: LiteUac2State.streaming,
+    );
+    final LiteAudioLink link = LiteAudioLink(
+      audio: audio,
+      storage: storage,
+      dsp: _Dsp(),
+      uac2: uac2,
+      storageKey: 'lite-audio-config',
+      streamInfoPollingEnabled: false,
+    );
+    addTearDown(link.dispose);
+    await link.load();
+    expect(await link.routeUac2('dac-a'), isTrue);
+    final String persisted = storage.values['lite-audio-config'] ?? '';
+
+    expect(
+      await link.updateUac2(
+        link.config.uac2.copyWith(
+          formatPreference: LiteUac2FormatPreference.custom,
+          customSampleRate: 96000,
+        ),
+      ),
+      isFalse,
+    );
+
+    expect(link.config.uac2.formatPreference, isNot(LiteUac2FormatPreference.custom));
+    expect(storage.values['lite-audio-config'] ?? '', persisted);
+    expect(link.configError, contains('重载失败'));
+  });
+
   test('failed USB exclusive request rolls back bit-perfect', () async {
     final _RichUac2 uac2 = _RichUac2()..exclusiveResult = false;
     final _DspWithOptions dsp = _DspWithOptions();
@@ -1150,6 +1308,7 @@ void main() {
     expect(link.config.uac2.bitPerfect, isFalse);
     expect(link.uac2Status.warning, contains('独占'));
     expect(dsp.options?.bitPerfect, isFalse);
+    expect(uac2.exclusive, isFalse);
     expect(
       storage.values['lite-audio-config'] ?? '',
       isNot(contains('"bitPerfect":true')),

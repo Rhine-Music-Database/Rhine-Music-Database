@@ -53,6 +53,7 @@ class LiteAudioLink extends ChangeNotifier {
   int _configRevision = 0;
   int _committedRevision = 0;
   bool _dspApplyRequested = false;
+  LiteAudioConfig? _dspApplyConfig;
   int? _lastAppliedSessionId;
   int? _audioSessionIdSnapshot;
   bool _hasAudioSnapshot = false;
@@ -267,6 +268,8 @@ class LiteAudioLink extends ChangeNotifier {
       return (success: false, applied: null, error: '音频链路已释放');
     }
     LiteAudioConfig snapshot = _config;
+    final LiteAudioConfig previous = _lastStableConfig;
+    final bool engineChanged = snapshot.engine != previous.engine;
     if (snapshot.engine != LiteAudioEngine.usbDac && _uac2RouteHeld) {
       // 默认/低延迟是系统托管链路，不能与已经注册的 UAC2 直传同时存在。
       if (!await _clearUac2ForManagedOutput()) {
@@ -276,7 +279,7 @@ class LiteAudioLink extends ChangeNotifier {
         return (success: false, applied: null, error: '音频链路已释放');
       }
     }
-    if (snapshot.engine != _lastConfiguredEngine) {
+    if (engineChanged) {
       await configureEngine();
       if (_disposed) {
         return (success: false, applied: null, error: '音频链路已释放');
@@ -309,6 +312,7 @@ class LiteAudioLink extends ChangeNotifier {
       }
     }
     if (!await uac2.updateSettings(snapshot.uac2)) {
+      await _restoreNativeState(previous);
       return (success: false, applied: null, error: 'UAC2 设置未生效');
     }
     if (_disposed) {
@@ -331,20 +335,70 @@ class LiteAudioLink extends ChangeNotifier {
         uac2: _config.uac2.copyWith(bitPerfect: false),
       );
       _uac2Status = _uac2Status.copyWith(warning: '独占模式未生效，已回退到软件 DSP 路径');
+      if (uac2 is LiteUac2ControlPort) {
+        await (uac2 as LiteUac2ControlPort).setExclusiveMode(false);
+      }
       if (!_disposed) notifyListeners();
     }
-    final bool written = await storage.write(
-      storageKey,
-      jsonEncode(snapshot.toJson()),
-    );
+    try {
+      await _applyDspOptions(snapshot.uac2);
+    } on Object catch (error) {
+      await _restoreNativeState(previous);
+      return (
+        success: false,
+        applied: null,
+        error: '音频链路设置未生效：$error',
+      );
+    }
+    if (snapshot.requiresOutputReloadFrom(previous)) {
+      final bool reloaded = await _reloadOutputAndApply(snapshot);
+      if (!reloaded) {
+        await _restoreNativeState(previous);
+        return (
+          success: false,
+          applied: null,
+          error: _configError.isNotEmpty ? _configError : '音频链路重载失败',
+        );
+      }
+      if (_disposed) {
+        return (success: false, applied: null, error: '音频链路已释放');
+      }
+    }
+    // Non-real-time changes may reopen the native output at a different actual
+    // format. Refresh the link's visible truth after the transport resumes.
+    if (!_disposed) await refreshUac2RouteStatus();
+    if (_disposed) {
+      return (success: false, applied: null, error: '音频链路已释放');
+    }
+    try {
+      await applyDsp();
+    } on Object catch (error) {
+      await _restoreNativeState(previous);
+      return (
+        success: false,
+        applied: null,
+        error: '音频设置未生效：$error',
+      );
+    }
+    // Keep the persisted snapshot behind the native transaction. If the
+    // output rebuild fails, the old settings remain the startup truth.
+    bool written;
+    try {
+      written = await storage.write(
+        storageKey,
+        jsonEncode(snapshot.toJson()),
+      );
+    } on Object catch (error) {
+      await _restoreNativeState(previous);
+      return (success: false, applied: null, error: '音频设置保存失败：$error');
+    }
     if (!written) {
+      await _restoreNativeState(previous);
       return (success: false, applied: null, error: '音频设置保存失败');
     }
     if (_disposed) {
       return (success: false, applied: null, error: '音频链路已释放');
     }
-    await _applyDspOptions(snapshot.uac2);
-    await applyDsp();
     return (
       success: exclusiveApplied,
       applied: snapshot,
@@ -675,6 +729,83 @@ class LiteAudioLink extends ChangeNotifier {
     );
   }
 
+  Future<bool> _reloadOutputAndApply(LiteAudioConfig snapshot) async {
+    try {
+      await configureEngine();
+      if (_disposed || !_engineStatus.active) return false;
+      final BasicAudioPort target = audio;
+      if (target is LiteAudioOutputReloadPort) {
+        await (target as LiteAudioOutputReloadPort).reloadForOutputChange(
+          preferredSampleRate: _preferredOutputSampleRate(snapshot),
+        );
+      }
+      if (_disposed) return false;
+      await _applyDspOptions(snapshot.uac2);
+      return true;
+    } on Object catch (error) {
+      if (!_disposed) {
+        _configError = '音频链路重载失败：$error';
+        notifyListeners();
+      }
+      return false;
+    }
+  }
+
+  int? _preferredOutputSampleRate(LiteAudioConfig config) {
+    if (config.engine == LiteAudioEngine.usbDac && _uac2RouteHeld) {
+      return switch (config.uac2.formatPreference) {
+        LiteUac2FormatPreference.custom => config.uac2.customSampleRate,
+        LiteUac2FormatPreference.compatibility => 48000,
+        LiteUac2FormatPreference.highestQuality => null,
+      };
+    }
+    final LiteStreamInfoPort? stream = audio is LiteStreamInfoPort
+        ? audio as LiteStreamInfoPort
+        : null;
+    return stream?.engineSampleRate();
+  }
+
+  /// Best-effort compensation for a failed native transaction. The persisted
+  /// snapshot is not written until the rebuild succeeds, so this only has to
+  /// restore the live format/options that the native ports already accepted.
+  Future<void> _restoreNativeState(LiteAudioConfig previous) async {
+    if (_disposed) return;
+    if (previous.engine == LiteAudioEngine.usbDac && !_uac2RouteHeld) {
+      // The failed transition already released the direct route; there is no
+      // device to restore without re-requesting permission and rerouting.
+      return;
+    }
+    try {
+      if (_uac2RouteHeld) {
+        await uac2.updateSettings(previous.uac2);
+        if (uac2 is LiteUac2ControlPort) {
+          await (uac2 as LiteUac2ControlPort).setExclusiveMode(
+            previous.uac2.bitPerfect,
+          );
+        }
+      }
+      final LiteEngineStatus status = await dsp.configureEngine(
+        previous.engine,
+        deviceId: previous.engine == LiteAudioEngine.usbDac
+            ? _uac2Status.deviceId
+            : null,
+      );
+      _engineStatus = status;
+      _audioSessionIdSnapshot = status.sessionId;
+      await _applyDspOptions(previous.uac2);
+      final BasicAudioPort target = audio;
+      if (target is LiteAudioOutputReloadPort) {
+        await (target as LiteAudioOutputReloadPort).reloadForOutputChange(
+          preferredSampleRate: _preferredOutputSampleRate(previous),
+        );
+      }
+      await applyDsp(previous);
+    } on Object {
+      // The original failure remains the actionable error. A subsequent
+      // route/health refresh will expose any compensation failure.
+    }
+  }
+
   Future<void> _applyDspOptionsAndPayload() async {
     await _applyDspOptions(_config.uac2);
     await applyDsp();
@@ -828,9 +959,10 @@ class LiteAudioLink extends ChangeNotifier {
     return recovery ?? routeUac2('');
   }
 
-  Future<void> applyDsp() {
+  Future<void> applyDsp([LiteAudioConfig? config]) {
     if (_disposed) return Future<void>.value();
     _dspApplyRequested = true;
+    _dspApplyConfig = config;
     final Future<void>? running = _dspApplyInFlight;
     if (running != null) return running;
 
@@ -854,7 +986,8 @@ class LiteAudioLink extends ChangeNotifier {
         return;
       }
       _lastAppliedSessionId = sessionId;
-      final LiteAudioConfig snapshot = _config;
+      final LiteAudioConfig snapshot = _dspApplyConfig ?? _config;
+      _dspApplyConfig = null;
       final Stopwatch watch = Stopwatch()..start();
       final LiteDspStatus status = await dsp.apply(
         buildLiteAudioPayload(snapshot, audioSessionId: sessionId),

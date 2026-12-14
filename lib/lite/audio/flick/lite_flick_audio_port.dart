@@ -19,7 +19,8 @@ class LiteFlickAudioPort
         BasicAudioPort,
         BasicAudioVolumePort,
         LiteStreamInfoPort,
-        LiteDspStatusPort {
+        LiteDspStatusPort,
+        LiteAudioOutputReloadPort {
   LiteFlickAudioPort({
     LiteFlickAudioBackend? backend,
     this.beforePlay,
@@ -238,36 +239,64 @@ class LiteFlickAudioPort
   }
 
   @override
-  Future<void> pause({required int generation}) async {
-    if (_disposed || generation != _acceptedGeneration) return;
-    _transportEpoch += 1;
-    try {
-      await _backend.pause();
-      if (!_isCurrentGeneration(generation)) return;
-      _publish(_state.copyWith(playing: false, buffering: false));
-      _startPolling();
-    } on Object catch (error) {
-      if (_isCurrentGeneration(generation)) {
-        _setError('暂停失败：$error', generation: generation);
-      }
+  Future<void> pause({required int generation}) {
+    if (_disposed || generation != _acceptedGeneration) {
+      return Future<void>.value();
     }
+    final Completer<void> completer = Completer<void>();
+    _playTail = _playTail.then((_) async {
+      if (!_isCurrentGeneration(generation) || !_started) {
+        completer.complete();
+        return;
+      }
+      _transportEpoch += 1;
+      try {
+        await _backend.pause();
+        if (!_isCurrentGeneration(generation)) return;
+        _publish(_state.copyWith(playing: false, buffering: false));
+        _startPolling();
+        completer.complete();
+      } on Object catch (error) {
+        if (_isCurrentGeneration(generation)) {
+          _setError('暂停失败：$error', generation: generation);
+        }
+        completer.complete();
+      }
+    });
+    return completer.future;
   }
 
   @override
-  Future<void> seekTo(double positionMs, {required int generation}) async {
-    if (_disposed || generation != _acceptedGeneration) return;
+  Future<void> seekTo(double positionMs, {required int generation}) {
+    if (_disposed || generation != _acceptedGeneration) {
+      return Future<void>.value();
+    }
     final double target = clampSeekPosition(positionMs, _state.durationMs);
-    if (!_started) {
-      _pendingPositionMs = target;
-      _publish(_state.copyWith(positionMs: target));
-      return;
-    }
-    try {
-      await _backend.seek(target / 1000.0);
-      _publish(_state.copyWith(positionMs: target));
-    } on Object catch (error) {
-      _setError('定位失败：$error', generation: generation);
-    }
+    final Completer<void> completer = Completer<void>();
+    _playTail = _playTail.then((_) async {
+      if (!_isCurrentGeneration(generation)) {
+        completer.complete();
+        return;
+      }
+      if (!_started) {
+        _pendingPositionMs = target;
+        _publish(_state.copyWith(positionMs: target));
+        completer.complete();
+        return;
+      }
+      try {
+        await _backend.seek(target / 1000.0);
+        if (!_isCurrentGeneration(generation)) return;
+        _publish(_state.copyWith(positionMs: target));
+        completer.complete();
+      } on Object catch (error) {
+        if (_isCurrentGeneration(generation)) {
+          _setError('定位失败：$error', generation: generation);
+        }
+        completer.complete();
+      }
+    });
+    return completer.future;
   }
 
   @override
@@ -297,33 +326,151 @@ class LiteFlickAudioPort
   }
 
   @override
-  Future<void> stop() async {
-    if (_disposed) return;
+  Future<void> reloadForOutputChange({int? preferredSampleRate}) {
+    if (_disposed) {
+      return Future<void>.value();
+    }
+    final int generation = _acceptedGeneration;
+    final int transportEpoch = _transportEpoch;
+    final Completer<void> completer = Completer<void>();
+    _playTail = _playTail.then((_) async {
+      try {
+        await _reloadOutput(
+          generation: generation,
+          transportEpoch: transportEpoch,
+          preferredSampleRate: preferredSampleRate,
+        );
+        completer.complete();
+      } on Object catch (error, stackTrace) {
+        completer.completeError(error, stackTrace);
+      }
+    });
+    return completer.future;
+  }
+
+  Future<void> _reloadOutput({
+    required int generation,
+    required int transportEpoch,
+    required int? preferredSampleRate,
+  }) async {
+    if (!_isCurrentPlay(generation, transportEpoch)) return;
+    final LiteFlickSource? source = _source;
+    final bool hasActiveSource = _started && source != null;
+    final rust_audio.AudioProgress? progress = hasActiveSource
+        ? _backend.getProgress()
+        : null;
+    final double positionSecs =
+        progress?.positionSecs ?? (_state.positionMs / 1000.0);
+    final bool wasPlaying =
+        hasActiveSource && (_state.playing || _state.buffering);
+    bool nativeRestarted = false;
+    try {
+      await _backend.reloadOutput(preferredSampleRate: preferredSampleRate);
+      if (!_isCurrentPlay(generation, transportEpoch)) return;
+      // With no active source there is nothing to replay, but rebuilding the
+      // output is still required so the next start uses the new geometry.
+      if (!hasActiveSource) return;
+      final LiteFlickSource activeSource = source;
+      final rust_source.SourceIdentity accepted = await _backend.play(
+        activeSource,
+        positionSecs: positionSecs,
+      );
+      nativeRestarted = true;
+      if (!_isCurrentPlay(generation, transportEpoch)) {
+        await _stopStaleTransport();
+        return;
+      }
+      final LiteDspStatus? postStatus = await afterPlay?.call();
+      if (!_isCurrentPlay(generation, transportEpoch)) {
+        await _stopStaleTransport();
+        return;
+      }
+      _reportDspStatus(postStatus);
+      if (postStatus?.message.isNotEmpty == true) {
+        throw StateError(postStatus!.message);
+      }
+      // A newly created engine does not inherit application volume/ReplayGain
+      // setters. Reapply the values held by the transport before publishing
+      // the preserved state.
+      await applyCurrentTechniques();
+      if (!wasPlaying) {
+        await _backend.pause();
+        if (!_isCurrentPlay(generation, transportEpoch)) return;
+      }
+      _publish(
+        _state.copyWith(
+          playing: wasPlaying,
+          buffering: false,
+          completed: false,
+          positionMs: positionSecs * 1000.0,
+          error: '',
+          audioSessionId: accepted.playbackId.toInt(),
+        ),
+      );
+      if (wasPlaying) {
+        _startPolling();
+      } else {
+        _stopPolling();
+      }
+    } on Object catch (error) {
+      if (_isCurrentPlay(generation, transportEpoch)) {
+        _setError('音频链路重载失败：$error', generation: generation);
+      }
+      if (nativeRestarted) {
+        try {
+          await _backend.stop();
+        } on Object {
+          // Preserve the reload failure as the actionable error.
+        }
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<void> stop() {
+    if (_disposed) return Future<void>.value();
+    // Stop is an intent boundary: invalidate a play/reload that has not
+    // reached its native step yet, while the actual stop still runs behind the
+    // serialized transport queue.
     _transportEpoch += 1;
     final int stopEpoch = _transportEpoch;
     _stopPolling();
     _started = false;
     _source = null;
     _pendingPositionMs = 0;
-    try {
-      await _backend.stop();
-      if (!_isCurrentTransport(stopEpoch)) return;
-    } on Object catch (error) {
-      if (_isCurrentTransport(stopEpoch)) {
-        _setError('停止失败：$error', generation: _acceptedGeneration);
+    final Completer<void> completer = Completer<void>();
+    _playTail = _playTail.then((_) async {
+      if (_disposed || !_isCurrentTransport(stopEpoch)) {
+        completer.complete();
+        return;
       }
-      return;
-    }
-    _publish(
-      _state.copyWith(
-        playing: false,
-        buffering: false,
-        completed: false,
-        positionMs: 0,
-        durationMs: 0,
-        error: '',
-      ),
-    );
+      try {
+        await _backend.stop();
+        if (!_isCurrentTransport(stopEpoch)) {
+          completer.complete();
+          return;
+        }
+      } on Object catch (error) {
+        if (_isCurrentTransport(stopEpoch)) {
+          _setError('停止失败：$error', generation: _acceptedGeneration);
+        }
+        completer.complete();
+        return;
+      }
+      _publish(
+        _state.copyWith(
+          playing: false,
+          buffering: false,
+          completed: false,
+          positionMs: 0,
+          durationMs: 0,
+          error: '',
+        ),
+      );
+      completer.complete();
+    });
+    return completer.future;
   }
 
   @override

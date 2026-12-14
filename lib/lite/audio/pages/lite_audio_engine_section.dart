@@ -98,7 +98,7 @@ class LiteEngineSection extends StatelessWidget {
         const LiteAudioGuide(
           title: 'NOTICE',
           body:
-              '切换曲目后生效，启用或禁用 DAC 模式后切换曲目前可能没有音频输出',
+              '切换输出引擎会立即重建音频链路，并保留当前曲目、播放位置和暂停状态。',
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
