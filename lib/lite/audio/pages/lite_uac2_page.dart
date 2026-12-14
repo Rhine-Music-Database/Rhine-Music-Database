@@ -66,6 +66,7 @@ class _LiteUac2PageState extends State<LiteUac2Page> {
           listenable: widget.link,
           builder: (BuildContext context, Widget? child) {
             final LiteUac2Settings settings = widget.link.config.uac2;
+            final String configError = widget.link.configError;
             return ListView(
               key: const PageStorageKey<String>('lite-uac2'),
               physics: const AlwaysScrollableScrollPhysics(
@@ -96,11 +97,9 @@ class _LiteUac2PageState extends State<LiteUac2Page> {
                 //   ),
                 // ),
                 const SizedBox(height: 12),
-                if (widget.link.configError.isNotEmpty)
-                  LiteAudioStatusLine(
-                    text: widget.link.configError,
-                    warning: true,
-                  ),
+                if (configError.isNotEmpty &&
+                    configError != widget.link.uac2Status.error)
+                  LiteAudioStatusLine(text: configError, warning: true),
                 // LiteAudioGuide(
                 //   title: 'Flick UAC2 直接接管 USB 音频接口',
                 //   body:

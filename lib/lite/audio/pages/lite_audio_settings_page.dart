@@ -65,6 +65,7 @@ class _LiteAudioSettingsPageState extends State<LiteAudioSettingsPage> {
           builder: (BuildContext context, Widget? child) {
             if (kDebugMode) LitePerfMonitor.count('audio_page_build');
             final LiteAudioConfig config = widget.link.config;
+            final String configError = widget.link.configError;
             return ListView(
               key: const PageStorageKey<String>('lite-audio-settings'),
               physics: const AlwaysScrollableScrollPhysics(
@@ -86,11 +87,9 @@ class _LiteAudioSettingsPageState extends State<LiteAudioSettingsPage> {
                   status: widget.link.dspStatus.active ? '处理中' : '等待',
                   accent: widget.link.dspStatus.skipped.isEmpty,
                 ),
-                if (widget.link.configError.isNotEmpty)
-                  LiteAudioStatusLine(
-                    text: widget.link.configError,
-                    warning: true,
-                  ),
+                if (configError.isNotEmpty &&
+                    configError != widget.link.engineStatus.error)
+                  LiteAudioStatusLine(text: configError, warning: true),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
                   child: LiteSegmentedTabs(
