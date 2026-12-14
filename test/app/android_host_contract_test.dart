@@ -390,12 +390,21 @@ void main() {
       expect(uac2, contains('dsd_effective_mode'));
       expect(uac2, contains('stream_active'));
       expect(uac2, isNot(contains('transport == "dop"')));
+      expect(uac2, contains('uac2NativeDsdCarrierRate'));
+      expect(uac2, isNot(contains('sampleRate * 8 * subslot')));
+      expect(uac2, contains('engineState == "fallback"'));
+      expect(uac2, contains('actualState.registered'));
       expect(uac2, contains('stoppingConnection'));
       expect(uac2, contains('DEACTIVATE_MAX_RETRIES'));
       expect(uac2, contains('adoptRetainedConnection'));
       expect(uac2, contains('retainedConnection'));
+      expect(uac2, contains('reregisterAdoptedConnection'));
+      expect(uac2, contains('nativeDirectRegistered'));
       expect(uac2, contains('autoPermissionDeviceName'));
       expect(uac2, contains('pendingPermission?.deviceName'));
+      expect(uac2, contains('FLAG_MUTABLE or PendingIntent.FLAG_ONE_SHOT'));
+      expect(uac2, contains('AtomicInteger'));
+      expect(uac2, contains('usbDeviceFromIntent(intent)?.deviceName'));
     });
 
     test('Qt and Flutter migrate the same plugin session cookies', () {

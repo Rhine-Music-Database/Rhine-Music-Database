@@ -20,7 +20,11 @@ import com.mossapps.flick.MainActivity
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
+
+internal fun uac2NativeDsdCarrierRate(wireFrameRate: Int, subslotSize: Int): Int =
+    wireFrameRate * subslotSize.coerceIn(1, 4)
 
 internal class FlickUac2Backend(
     messenger: BinaryMessenger,
@@ -63,7 +67,6 @@ internal class FlickUac2Backend(
     private var autoPermissionReceiver: BroadcastReceiver? = null
     private var autoPermissionTimeout: Runnable? = null
     private var autoPermissionDeviceName: String? = null
-    private var permissionSequence = 1
     private var hotplugReceiver: BroadcastReceiver? = null
     private var settings: Map<String, Any?> = emptyMap()
     private var selectedFormat: UsbFormat? = null
@@ -76,6 +79,8 @@ internal class FlickUac2Backend(
     private var stoppingConnection: DirectConnection? = null
     private var deactivateRetryCount = 0
     private var stopFailureReason = ""
+    private var adoptedRetainedConnection = false
+    private var pendingRetainedDiscard: PendingRetainedDiscard? = null
     @Volatile
     private var nativeReady = false
 
@@ -89,6 +94,9 @@ internal class FlickUac2Backend(
 
     fun markNativeReady() {
         nativeReady = true
+        pendingRetainedDiscard?.let(::startRetainedDiscard)
+        if (stoppingConnection != null && deferredDeactivate == null) deactivate()
+        reregisterAdoptedConnection()
     }
 
     fun detach() {
@@ -97,6 +105,7 @@ internal class FlickUac2Backend(
         unregisterHotplugReceiver()
         stopSystemVolumeSync()
         if (killUsbOnQuit) {
+            pendingRetainedDiscard?.let(::startRetainedDiscard)
             deactivate()
         } else {
             retainConnectionForNextAttach()
@@ -120,7 +129,16 @@ internal class FlickUac2Backend(
         val devicePresent = manager?.deviceList?.get(active.device.deviceName)
             ?.let { manager.hasPermission(it) } == true
         if (!devicePresent) {
-            discardRetainedConnection(active)
+            val discard = PendingRetainedDiscard(
+                active = active,
+                format = retainedFormatValue,
+                settings = retainedSettingsValue,
+            )
+            if (nativeReady) {
+                startRetainedDiscard(discard)
+            } else {
+                pendingRetainedDiscard = discard
+            }
             return
         }
 
@@ -129,31 +147,88 @@ internal class FlickUac2Backend(
         settings = retainedSettingsValue
         killUsbOnQuit = retainedSettingsValue["killUsbOnQuit"] != false
         playbackActive = false
+        adoptedRetainedConnection = true
         if (stopping) {
             stoppingConnection = active
             stopFailureReason = "保留的 Flick USB 会话仍未停止"
         }
     }
 
-    private fun retainConnectionForNextAttach() {
+    private fun reregisterAdoptedConnection() {
+        if (!nativeReady || !adoptedRetainedConnection) return
         val active = connection ?: return
-        if (deferredDeactivate != null || stoppingConnection === active) return
+        if (stoppingConnection === active) return
+        try {
+            val alreadyRegistered = nativeDirectRegistered() ?: false
+            if (!alreadyRegistered) {
+                val registered = native.nativeRegisterRustDirectUsbDevice(
+                    active.connection.fileDescriptor,
+                    active.device.vendorId,
+                    active.device.productId,
+                    safeProductName(active.device),
+                    active.device.deviceName,
+                    active.interfaces.map { it.id }.toIntArray(),
+                )
+                check(registered) { "Flick Rust rejected retained direct USB registration" }
+            }
+            applyNativeFormat(active, settings)
+            val exclusiveRequested = settings["bitPerfect"] == true
+            val exclusiveApplied = setExclusiveLock(exclusiveRequested)
+            if (exclusiveRequested && !exclusiveApplied) {
+                error("Flick Rust rejected retained USB exclusive mode")
+            }
+            adoptedRetainedConnection = false
+            notifyChange("retained-reregistered")
+        } catch (error: Exception) {
+            Log.w(TAG, "Failed to restore retained UAC2 registration", error)
+            adoptedRetainedConnection = false
+            runCatching { native.nativeClearRustDirectUsbPlayback() }
+            releaseDirectConnection(active)
+        }
+    }
+
+    private fun retainConnectionForNextAttach() {
+        pendingRetainedDiscard?.let { discard ->
+            pendingRetainedDiscard = null
+            retainedConnection = discard.active
+            retainedFormat = discard.format
+            retainedSettings = discard.settings
+            retainedStopping = true
+            connection = null
+            selectedFormat = null
+            playbackActive = false
+            adoptedRetainedConnection = false
+            stoppingConnection = null
+            return
+        }
+        val active = connection ?: return
+        deferredDeactivate?.let(handler::removeCallbacks)
+        deferredDeactivate = null
         retainedConnection = active
         retainedFormat = selectedFormat
         retainedSettings = settings
-        retainedStopping = false
+        retainedStopping = stoppingConnection === active
         connection = null
         selectedFormat = null
         playbackActive = false
+        adoptedRetainedConnection = false
+        stoppingConnection = null
     }
 
-    private fun discardRetainedConnection(active: DirectConnection) {
-        runCatching { native.nativeSetRustDirectUsbLockEnabled(false) }
-        runCatching { native.nativeClearRustDirectUsbPlayback() }
-        active.interfaces.forEach { usbInterface ->
-            runCatching { active.connection.releaseInterface(usbInterface) }
-        }
-        runCatching { active.connection.close() }
+    private data class PendingRetainedDiscard(
+        val active: DirectConnection,
+        val format: UsbFormat?,
+        val settings: Map<String, Any?>,
+    )
+
+    private fun startRetainedDiscard(discard: PendingRetainedDiscard) {
+        if (pendingRetainedDiscard === discard) pendingRetainedDiscard = null
+        if (connection != null) return
+        connection = discard.active
+        selectedFormat = discard.format
+        settings = discard.settings
+        adoptedRetainedConnection = false
+        deactivate()
     }
 
     /**
@@ -341,12 +416,13 @@ internal class FlickUac2Backend(
             )
             return
         }
-        val request = PendingPermission(++permissionSequence, deviceId, result)
+        val request = PendingPermission(nextPermissionRequestId(), deviceId, result)
         pendingPermission = request
         permissionReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 if (intent?.action != ACTION_USB_PERMISSION) return
                 if (intent.getIntExtra(EXTRA_REQUEST_ID, -1) != request.id) return
+                if (usbDeviceFromIntent(intent)?.deviceName != deviceId) return
                 val allowed =
                     intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) &&
                         usbManager.deviceList[deviceId]?.let(usbManager::hasPermission) == true
@@ -372,7 +448,7 @@ internal class FlickUac2Backend(
                 context,
                 request.id,
                 requestIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_ONE_SHOT,
             )
             usbManager.requestPermission(device, pendingIntent)
             val timeout = Runnable {
@@ -598,6 +674,10 @@ internal class FlickUac2Backend(
         }
         if (connection?.device?.deviceName == deviceName) {
             if (stoppingConnection === connection) {
+                if (deferredDeactivate == null) {
+                    deactivate()
+                    if (connection == null) return activate(deviceName)
+                }
                 return activeStatus(connection!!, state = "error")
             }
             applyNativeFormat(connection!!, settings)
@@ -678,29 +758,29 @@ internal class FlickUac2Backend(
         runCatching { native.nativeClearRustDirectUsbPlayback() }
         deferredDeactivate?.let(handler::removeCallbacks)
         val stopped = runCatching {
-            native.nativeWaitRustDirectUsbSessionStopped(100)
+            native.nativeWaitRustDirectUsbSessionStopped(0)
         }.getOrDefault(false)
         if (!stopped) {
             val retry = object : Runnable {
                 override fun run() {
                     if (connection !== active) return
                     val ready = runCatching {
-                        native.nativeWaitRustDirectUsbSessionStopped(100)
+                        native.nativeWaitRustDirectUsbSessionStopped(0)
                     }.getOrDefault(false)
                     if (ready) {
                         releaseDirectConnection(active)
                     } else if (++deactivateRetryCount < DEACTIVATE_MAX_RETRIES) {
-                        handler.postDelayed(this, 100)
+                        handler.postDelayed(this, DEACTIVATE_POLL_INTERVAL_MS)
                     } else {
                         if (deferredDeactivate === this) deferredDeactivate = null
                         stopFailureReason =
-                            "Flick USB 会话在 ${DEACTIVATE_MAX_RETRIES * 100}ms 内未停止"
+                            "Flick USB 会话在 $DEACTIVATE_TIMEOUT_MS ms 内未停止"
                         notifyChange("stop-timeout")
                     }
                 }
             }
             deferredDeactivate = retry
-            handler.postDelayed(retry, 100)
+            handler.postDelayed(retry, DEACTIVATE_POLL_INTERVAL_MS)
             return false
         }
         releaseDirectConnection(active)
@@ -714,6 +794,7 @@ internal class FlickUac2Backend(
         stoppingConnection = null
         deactivateRetryCount = 0
         stopFailureReason = ""
+        adoptedRetainedConnection = false
         connection = null
         selectedFormat = null
         if (retainedConnection === active) retainedConnection = null
@@ -819,13 +900,13 @@ internal class FlickUac2Backend(
         return mapOf(
             "deviceId" to active.device.deviceName,
             "connected" to true,
-            "active" to true,
+            "active" to actualState.active,
             "state" to actualState.state,
             "routeLabel" to "${safeProductName(active.device)} · Flick USB 直传",
             "routeType" to "usb",
-            "externallyRouted" to true,
-            "externalRoute" to true,
-            "directUsbRegistered" to true,
+            "externallyRouted" to actualState.active,
+            "externalRoute" to actualState.active,
+            "directUsbRegistered" to actualState.registered,
             "usbInterfaceClaimed" to true,
             "preferredUsbDeviceDetected" to true,
             "volumeMode" to if (hardware) "hardware" else "system",
@@ -863,6 +944,8 @@ internal class FlickUac2Backend(
         val state: String,
         val warning: String = "",
         val error: String = "",
+        val active: Boolean = true,
+        val registered: Boolean = true,
     )
 
     private fun nativeDirectState(fallback: String): DirectState {
@@ -870,16 +953,38 @@ internal class FlickUac2Backend(
             return DirectState(
                 state = "error",
                 error = stopFailureReason,
+                active = false,
             )
         }
         val root = nativeDebugRoot() ?: return DirectState(fallback)
         val direct = root.optJSONObject("direct_usb") ?: return DirectState(fallback)
+        val registered = if (direct.has("registered")) {
+            direct.optBoolean("registered", false)
+        } else {
+            true
+        }
+        if (!registered) {
+            return DirectState(
+                state = "error",
+                error = "Flick USB native registration unavailable",
+                active = false,
+                registered = false,
+            )
+        }
         val engineState = direct.optString("engine_state").lowercase()
         val reason = direct.optString("engine_state_reason").takeIf { it.isNotBlank() }
         if (engineState == "error") {
             return DirectState(
                 state = "error",
                 error = reason ?: "Flick USB 直传失败",
+                active = false,
+            )
+        }
+        if (engineState == "fallback") {
+            return DirectState(
+                state = "error",
+                warning = reason ?: "Flick USB 直传已回退到系统输出",
+                active = false,
             )
         }
         val streamActive = if (direct.has("stream_active")) {
@@ -1024,7 +1129,9 @@ internal class FlickUac2Backend(
             (effectiveDsdMode.isEmpty() && transport == "dsd")
         val effectiveSampleRate = if (isNativeDsd) {
             val subslot = direct.optInt("transport_subslot_size", 4).coerceIn(1, 4)
-            sampleRate * 8 * subslot
+            // The Dart format model applies the native DSD factor of eight.
+            // Restore only the Rust wire frame to its DSD bit-rate carrier here.
+            uac2NativeDsdCarrierRate(sampleRate, subslot)
         } else {
             sampleRate
         }
@@ -1046,6 +1153,16 @@ internal class FlickUac2Backend(
 
     private fun nativeDebugRoot(): JSONObject? =
         readNativeDebugJson()?.let { runCatching { JSONObject(it) }.getOrNull() }
+
+    private fun nativeDirectRegistered(): Boolean? {
+        val root = nativeDebugRoot() ?: return null
+        val direct = root.optJSONObject("direct_usb") ?: return null
+        return if (direct.has("registered")) {
+            direct.optBoolean("registered", false)
+        } else {
+            null
+        }
+    }
 
     private fun hasHardwareVolume(): Boolean =
         activeConnectionUsable() &&
@@ -1122,11 +1239,12 @@ internal class FlickUac2Backend(
             .firstOrNull { isLikelyUac2Device(it) && !manager.hasPermission(it) }
             ?: return
         if (pendingPermission != null || autoPermissionReceiver != null) return
-        val requestId = ++permissionSequence
+        val requestId = nextPermissionRequestId()
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 if (intent?.action != ACTION_USB_PERMISSION) return
                 if (intent.getIntExtra(EXTRA_REQUEST_ID, -1) != requestId) return
+                if (usbDeviceFromIntent(intent)?.deviceName != device.deviceName) return
                 finishAutoPermission()
                 notifyChange("permission")
             }
@@ -1140,7 +1258,7 @@ internal class FlickUac2Backend(
             context,
             requestId,
             requestIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_ONE_SHOT,
         )
         try {
             val filter = IntentFilter(ACTION_USB_PERMISSION)
@@ -1231,6 +1349,8 @@ internal class FlickUac2Backend(
     private fun normalize(value: String): String =
         value.lowercase().replace(Regex("[^a-z0-9]+"), " ").trim()
 
+    private fun nextPermissionRequestId(): Int = permissionSequence.getAndIncrement()
+
     private fun bitDepthForEncoding(encoding: Int): Int? = when (encoding) {
         AudioFormat.ENCODING_PCM_8BIT -> 8
         AudioFormat.ENCODING_PCM_16BIT -> 16
@@ -1265,7 +1385,10 @@ internal class FlickUac2Backend(
         const val USB_SUBCLASS_AUDIOSTREAMING = 0x02
         const val USB_SUBCLASS_MIDISTREAMING = 0x03
         const val SYSTEM_VOLUME_SYNC_INTERVAL_MS = 250L
-        const val DEACTIVATE_MAX_RETRIES = 50
+        const val DEACTIVATE_POLL_INTERVAL_MS = 50L
+        const val DEACTIVATE_MAX_RETRIES = 100
+        const val DEACTIVATE_TIMEOUT_MS = DEACTIVATE_MAX_RETRIES * DEACTIVATE_POLL_INTERVAL_MS
+        private val permissionSequence = AtomicInteger(1)
         /**
          * Application-process owner for the explicit "do not stop USB on exit"
          * mode. It intentionally contains no Activity/Context references.
