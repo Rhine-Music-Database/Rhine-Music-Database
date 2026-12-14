@@ -20,6 +20,8 @@ import com.mossapps.flick.MainActivity
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONObject
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
@@ -75,6 +77,10 @@ internal class FlickUac2Backend(
     private var killUsbOnQuit = true
     private var developerMode = false
     private var systemVolumeSync: Runnable? = null
+    private val volumeSyncWorker = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "lite-uac2-volume-sync").apply { isDaemon = true }
+    }
+    private val volumeSyncInFlight = AtomicBoolean(false)
     private var deferredDeactivate: Runnable? = null
     private var stoppingConnection: DirectConnection? = null
     private var deactivateRetryCount = 0
@@ -104,6 +110,7 @@ internal class FlickUac2Backend(
         cleanupAutoPermission()
         unregisterHotplugReceiver()
         stopSystemVolumeSync()
+        volumeSyncWorker.shutdownNow()
         if (killUsbOnQuit) {
             pendingRetainedDiscard?.let(::startRetainedDiscard)
             deactivate()
@@ -264,14 +271,30 @@ internal class FlickUac2Backend(
         val max = manager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
         val fraction =
             manager.getStreamVolume(AudioManager.STREAM_MUSIC).toDouble() / max
-        if (connection == null) return
-        val generation =
-            runCatching {
-                MainActivity.nativeGetRustDirectUsbHardwareVolumeGeneration(true)
-            }.getOrDefault(-1)
-        if (generation < 0) return
-        runCatching {
-            native.nativeSetRustDirectUsbHardwareVolume(fraction, generation, false)
+        if (connection == null || stoppingConnection != null) return
+        if (!volumeSyncInFlight.compareAndSet(false, true)) return
+        try {
+            volumeSyncWorker.execute {
+                try {
+                    val generation =
+                        runCatching {
+                            MainActivity.nativeGetRustDirectUsbHardwareVolumeGeneration(true)
+                        }.getOrDefault(-1)
+                    if (generation < 0) return@execute
+                    runCatching {
+                        native.nativeSetRustDirectUsbHardwareVolume(
+                            fraction,
+                            generation,
+                            false,
+                        )
+                    }
+                } finally {
+                    volumeSyncInFlight.set(false)
+                }
+            }
+        } catch (error: Exception) {
+            volumeSyncInFlight.set(false)
+            Log.w(TAG, "Failed to schedule UAC2 hardware volume sync", error)
         }
     }
 
