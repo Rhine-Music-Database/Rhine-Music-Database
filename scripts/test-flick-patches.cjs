@@ -19,32 +19,37 @@ function git(cwd, args) {
     return result.stdout.trim();
 }
 
-test('an interrupted patch prefix converges back to the complete stack', () => {
+function createFixture() {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rhine-flick-patches-'));
+    const submodule = path.join(root, 'third_party', 'Flick');
+    fs.mkdirSync(submodule, { recursive: true });
+    fs.cpSync(
+        path.join(sourceSubmodule, 'rust', 'src'),
+        path.join(submodule, 'rust', 'src'),
+        { recursive: true },
+    );
+    fs.cpSync(
+        path.join(sourceRoot, 'patches', 'flick'),
+        path.join(root, 'patches', 'flick'),
+        { recursive: true },
+    );
+
+    git(submodule, ['init']);
+    git(submodule, ['config', 'user.name', 'Flick Patch Test']);
+    git(submodule, ['config', 'user.email', 'flick-patch-test@localhost']);
+    git(submodule, ['add', '.']);
+    git(submodule, ['commit', '-m', 'base']);
+
+    const patches = fs
+        .readdirSync(path.join(root, 'patches', 'flick'))
+        .filter((file) => file.endsWith('.patch'))
+        .sort();
+    return { root, submodule, patches };
+}
+
+test('an interrupted patch prefix converges back to the complete stack', () => {
+    const { root, submodule, patches } = createFixture();
     try {
-        const submodule = path.join(root, 'third_party', 'Flick');
-        fs.mkdirSync(submodule, { recursive: true });
-        fs.cpSync(
-            path.join(sourceSubmodule, 'rust', 'src'),
-            path.join(submodule, 'rust', 'src'),
-            { recursive: true },
-        );
-        fs.cpSync(
-            path.join(sourceRoot, 'patches', 'flick'),
-            path.join(root, 'patches', 'flick'),
-            { recursive: true },
-        );
-
-        git(submodule, ['init']);
-        git(submodule, ['config', 'user.name', 'Flick Patch Test']);
-        git(submodule, ['config', 'user.email', 'flick-patch-test@localhost']);
-        git(submodule, ['add', '.']);
-        git(submodule, ['commit', '-m', 'base']);
-
-        const patches = fs
-            .readdirSync(path.join(root, 'patches', 'flick'))
-            .filter((file) => file.endsWith('.patch'))
-            .sort();
         const prefix = patches.slice(0, 4);
         for (const patch of prefix) {
             git(submodule, [
@@ -59,11 +64,40 @@ test('an interrupted patch prefix converges back to the complete stack', () => {
             'the fixture must start from an interrupted prefix stack',
         );
 
-        const applied = applyFlickPatches(root);
+        const applied = applyFlickPatches(root, { expectedBaseline: null });
         assert.equal(applied.length, patches.length);
 
-        restoreFlickPatches(root);
+        restoreFlickPatches(root, { expectedBaseline: null });
         assert.equal(git(submodule, ['status', '--porcelain']), '');
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test('restore refuses locally edited managed files', () => {
+    const { root, submodule } = createFixture();
+    try {
+        const managed = path.join(submodule, 'rust', 'src', 'audio', 'engine.rs');
+        const before = fs.readFileSync(managed, 'utf8');
+        fs.appendFileSync(managed, '\n// local unpublished edit\n');
+
+        assert.throws(
+            () => applyFlickPatches(root, { expectedBaseline: null }),
+            /非补丁栈本地修改/,
+        );
+        assert.equal(fs.readFileSync(managed, 'utf8'), `${before}\n// local unpublished edit\n`);
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test('apply refuses a mismatched Flick baseline', () => {
+    const { root } = createFixture();
+    try {
+        assert.throws(
+            () => applyFlickPatches(root, { expectedBaseline: 'deadbeef' }),
+            /补丁基线/,
+        );
     } finally {
         fs.rmSync(root, { recursive: true, force: true });
     }

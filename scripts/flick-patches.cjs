@@ -23,9 +23,11 @@
 // 基线：所有补丁基于 gitlink c6cb115fcff04cad98e45165a8b9cb27aec9bb60 生成。
 // 升级 Flick 时先 `git apply --reverse` 卸掉补丁再升，然后重新固化。
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
+const FLICK_BASELINE_COMMIT = 'c6cb115fcff04cad98e45165a8b9cb27aec9bb60';
 const patchDir = (root) => path.join(root, 'patches', 'flick');
 const submoduleDir = (root) => path.join(root, 'third_party', 'Flick');
 
@@ -57,21 +59,83 @@ function patchedFiles(root) {
     return [...files];
 }
 
+function patchNames(root) {
+    return fs
+        .readdirSync(patchDir(root))
+        .filter((file) => file.endsWith('.patch'))
+        .sort();
+}
+
+function assertFlickBaseline(submodule, expectedBaseline) {
+    if (!expectedBaseline) return;
+    const head = git(submodule, ['rev-parse', 'HEAD']).stdout?.trim();
+    if (head !== expectedBaseline) {
+        throw new Error(
+            `Flick 子模块 HEAD ${head || '(未知)'} 与补丁基线 ${expectedBaseline} 不一致；` +
+                '拒绝应用或还原补丁。',
+        );
+    }
+}
+
+/**
+ * Prove the dirty worktree is exactly an empty state, a patch prefix, or the
+ * complete stack before any restore is allowed. The current user diff is
+ * compared with cumulative patch diffs materialized in a temporary Git index,
+ * so locally edited managed files are rejected without being overwritten.
+ */
+function worktreeIsOwnedPatchState(root, submodule, files, patches) {
+    const diffArgs = ['diff', 'HEAD', '--binary', '--', ...files];
+    const current = git(submodule, diffArgs);
+    if (current.status !== 0) {
+        throw new Error(`读取 Flick 工作树 diff 失败：${current.stderr}`);
+    }
+    if ((current.stdout || '').length === 0) return true;
+
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rhine-flick-index-'));
+    const indexFile = path.join(tempDir, 'index');
+    const env = { ...process.env, GIT_INDEX_FILE: indexFile };
+    try {
+        const readTree = git(submodule, ['read-tree', 'HEAD'], { env });
+        if (readTree.status !== 0) {
+            throw new Error(`初始化 Flick 临时索引失败：${readTree.stderr}`);
+        }
+        for (const patch of patches) {
+            const file = path.join(patchDir(root), patch);
+            const apply = git(submodule, ['apply', '--cached', file], { env });
+            if (apply.status !== 0) {
+                throw new Error(`临时索引无法应用补丁 ${patch}：${apply.stderr}`);
+            }
+            const expected = git(
+                submodule,
+                ['diff', '--cached', '--binary', 'HEAD', '--', ...files],
+                { env },
+            );
+            if (expected.status !== 0) {
+                throw new Error(`读取 Flick 补丁前缀 diff 失败：${expected.stderr}`);
+            }
+            if ((expected.stdout || '') === (current.stdout || '')) return true;
+        }
+        return false;
+    } finally {
+        fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+}
+
 /**
  * 把 patches/flick/ 下的补丁应用到 third_party/Flick 工作树。
  * 返回新应用的补丁文件名列表（全部已生效则为空）；
  * 锚点失配（既不能应用也不能反向应用）直接抛错，绝不静默略过。
  */
-function applyFlickPatches(root = path.resolve(__dirname, '..')) {
+function applyFlickPatches(
+    root = path.resolve(__dirname, '..'),
+    options = {},
+) {
     const submodule = submoduleDir(root);
     if (!fs.existsSync(path.join(submodule, '.git'))) {
         console.log('跳过 Flick 补丁：third_party/Flick 未初始化。');
         return [];
     }
-    const patches = fs
-        .readdirSync(patchDir(root))
-        .filter((file) => file.endsWith('.patch'))
-        .sort();
+    const patches = patchNames(root);
     if (patches.length === 0) {
         console.log('没有 Flick 补丁，跳过。');
         return [];
@@ -80,7 +144,11 @@ function applyFlickPatches(root = path.resolve(__dirname, '..')) {
     // Later patches overlap earlier hunks, so independent reverse checks cannot
     // diagnose every interrupted prefix stack. Always restore to the pinned
     // gitlink baseline before applying the sorted stack from the beginning.
-    restoreFlickPatches(root);
+    assertFlickBaseline(
+        submodule,
+        'expectedBaseline' in options ? options.expectedBaseline : FLICK_BASELINE_COMMIT,
+    );
+    restoreFlickPatches(root, options);
 
     const applied = [];
     for (const patch of patches) {
@@ -115,7 +183,10 @@ function applyFlickPatches(root = path.resolve(__dirname, '..')) {
  * 重新固化补丁。用 git checkout 而不是反向文本替换：还原语义交给 git，锚点
  * 再变也不会把半新半旧的文件留在树上。树上这些文件本就没有改动时同样无害。
  */
-function restoreFlickPatches(root = path.resolve(__dirname, '..')) {
+function restoreFlickPatches(
+    root = path.resolve(__dirname, '..'),
+    options = {},
+) {
     const submodule = submoduleDir(root);
     if (!fs.existsSync(path.join(submodule, '.git'))) {
         return [];
@@ -123,6 +194,16 @@ function restoreFlickPatches(root = path.resolve(__dirname, '..')) {
     const files = patchedFiles(root);
     if (files.length === 0) {
         return [];
+    }
+    const patches = patchNames(root);
+    assertFlickBaseline(
+        submodule,
+        'expectedBaseline' in options ? options.expectedBaseline : FLICK_BASELINE_COMMIT,
+    );
+    if (!worktreeIsOwnedPatchState(root, submodule, files, patches)) {
+        throw new Error(
+            'Flick 补丁触及的文件包含非补丁栈本地修改；拒绝 git restore，先保存或移走这些修改。',
+        );
     }
     const result = git(submodule, [
         'restore',
