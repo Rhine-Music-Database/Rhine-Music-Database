@@ -398,7 +398,7 @@ object MediaSessionHost {
         if (focusHeld) {
             return
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(
                     AudioAttributes.Builder()
@@ -409,21 +409,26 @@ object MediaSessionHost {
                 .setOnAudioFocusChangeListener(focusListener)
                 .build()
             focusRequest = request
-            manager.requestAudioFocus(request)
+            manager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         } else {
             requestLegacyFocus(manager)
+        }
+        if (!granted) {
+            focusRequest = null
+            focusHeld = false
+            return
         }
         focusHeld = true
     }
 
     /** 版本分支③（<26 分支；minSdk 28 下不可达）：AudioFocusRequest 不可用，回落到流类型版申请。 */
     @Suppress("DEPRECATION")
-    private fun requestLegacyFocus(manager: AudioManager) {
-        manager.requestAudioFocus(
+    private fun requestLegacyFocus(manager: AudioManager): Boolean {
+        return manager.requestAudioFocus(
             focusListener,
             AudioManager.STREAM_MUSIC,
             AudioManager.AUDIOFOCUS_GAIN,
-        )
+        ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
     }
 
     /** Java:241-246。 */
@@ -452,9 +457,11 @@ object MediaSessionHost {
 
     /** Java:248-254。 */
     private fun onFocusChange(change: Int) {
-        if (change == AudioManager.AUDIOFOCUS_LOSS
-            || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
-        ) {
+        if (change == AudioManager.AUDIOFOCUS_LOSS) {
+            focusHeld = false
+            focusRequest = null
+            enqueue("pause")
+        } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
             enqueue("pause")
         }
         // AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK 不暂停：音乐应用被语音导航压低音量即可。
