@@ -65,6 +65,8 @@ class LiteAudioLink extends ChangeNotifier {
   Future<void>? _streamInfoRefreshInFlight;
   Future<void>? _shutdownInFlight;
 
+  bool get _uac2RouteHeld => _uac2Status.routeHeld;
+
   /// 当前音频链路流信息（如 `48kHz 24-Bit`），每 2 秒从链路真值刷新：
   /// USB 直传时读 UAC2 协商出的流格式，否则直读 Flick 引擎运行态的
   /// 输出采样率/声道。这是运行中的链路状态，不是曲目元数据。
@@ -155,7 +157,7 @@ class LiteAudioLink extends ChangeNotifier {
   /// 热插拔又把链路切回 UAC2；用户仍可在 UAC2 高级设置中重新开启。
   Future<bool> selectEngine(LiteAudioEngine engine) async {
     if (engine != LiteAudioEngine.usbDac &&
-        _uac2Status.active &&
+        _uac2RouteHeld &&
         !await routeUac2('')) {
       return false;
     }
@@ -227,7 +229,7 @@ class LiteAudioLink extends ChangeNotifier {
   Future<bool> _commitNow() async {
     if (_disposed) return false;
     LiteAudioConfig snapshot = _config;
-    if (snapshot.engine != LiteAudioEngine.usbDac && _uac2Status.active) {
+    if (snapshot.engine != LiteAudioEngine.usbDac && _uac2RouteHeld) {
       // 默认/低延迟是系统托管链路，不能与已经注册的 UAC2 直传同时存在。
       if (!await routeUac2('')) return false;
       if (_disposed) return false;
@@ -354,7 +356,7 @@ class LiteAudioLink extends ChangeNotifier {
       });
     }
     notifyListeners();
-    if (!_uac2Status.active &&
+    if (!_uac2RouteHeld &&
         _config.uac2.autoEngageUsbDac &&
         !devices.any((LiteUac2Device device) => device.active)) {
       final LiteUac2Device? authorized = devices
@@ -392,11 +394,11 @@ class LiteAudioLink extends ChangeNotifier {
         .where((LiteUac2Device device) => device.id == _uac2Status.deviceId)
         .firstOrNull;
     final bool activeDeviceStillPresent =
-        !_uac2Status.active ||
+        !_uac2RouteHeld ||
         devices.any(
           (LiteUac2Device device) => device.id == _uac2Status.deviceId,
         );
-    final bool routeLost = _uac2Status.active && !activeDeviceStillPresent;
+    final bool routeLost = _uac2RouteHeld && !activeDeviceStillPresent;
     _uac2Devices = devices;
     if (routeLost) {
       _reconnectDevice = previous;
@@ -414,7 +416,7 @@ class LiteAudioLink extends ChangeNotifier {
         deviceId: _uac2Status.deviceId,
         error: 'USB DAC 已断开',
       );
-    } else if (_uac2Status.active) {
+    } else if (_uac2RouteHeld) {
       _reconnectDevice = null;
     }
     notifyListeners();
@@ -438,7 +440,7 @@ class LiteAudioLink extends ChangeNotifier {
       _reconnectDevice = null;
     }
     if (_config.uac2.autoEngageUsbDac &&
-        !_uac2Status.active &&
+        !_uac2RouteHeld &&
         devices.isNotEmpty) {
       unawaited(routeUac2(devices.first.id));
       return;
@@ -476,7 +478,7 @@ class LiteAudioLink extends ChangeNotifier {
     bool result = false;
     if (deviceId.isEmpty) {
       _uac2Status = await uac2.clearRoute();
-      if (_uac2Status.active || _uac2Status.error.isNotEmpty) {
+      if (_uac2RouteHeld || _uac2Status.error.isNotEmpty) {
         notifyListeners();
         return false;
       }
@@ -490,7 +492,7 @@ class LiteAudioLink extends ChangeNotifier {
       await configureEngine();
       await _applyDspOptions(_config.uac2);
       await applyDsp();
-      result = !_uac2Status.active && _uac2Status.error.isEmpty;
+      result = !_uac2RouteHeld && _uac2Status.error.isEmpty;
     } else {
       final bool allowed = await uac2.requestPermission(deviceId);
       if (!allowed) {
@@ -523,6 +525,9 @@ class LiteAudioLink extends ChangeNotifier {
             _config.uac2.bitPerfect,
           );
         }
+      } else if (_uac2RouteHeld) {
+        await _fallbackFailedUsbRoute();
+        return false;
       }
       result = _uac2Status.active;
     }
@@ -554,7 +559,7 @@ class LiteAudioLink extends ChangeNotifier {
 
   Future<void> _fallbackFromUsbRoute() async {
     if (_disposed ||
-        _uac2Status.active ||
+        _uac2RouteHeld ||
         _config.engine != LiteAudioEngine.usbDac) {
       return;
     }
@@ -567,7 +572,7 @@ class LiteAudioLink extends ChangeNotifier {
 
   Future<bool> _fallbackFailedUsbRoute() async {
     _uac2Status = await uac2.clearRoute();
-    if (_uac2Status.active || _uac2Status.error.isNotEmpty) {
+    if (_uac2RouteHeld || _uac2Status.error.isNotEmpty) {
       if (!_disposed) notifyListeners();
       return false;
     }
@@ -584,7 +589,7 @@ class LiteAudioLink extends ChangeNotifier {
 
   Future<bool> updateUac2(LiteUac2Settings settings) async {
     final bool changed = await update(_config.copyWith(uac2: settings));
-    if (!changed || !_uac2Status.active) return changed;
+    if (!changed || !_uac2RouteHeld) return changed;
     return routeUac2(_uac2Status.deviceId);
   }
 
@@ -614,7 +619,7 @@ class LiteAudioLink extends ChangeNotifier {
   }
 
   Future<void> refreshUac2RouteStatus() async {
-    if (!_uac2Status.active || _uac2Status.deviceId.isEmpty) return;
+    if (!_uac2RouteHeld || _uac2Status.deviceId.isEmpty) return;
     if (uac2 is LiteUac2StatusPort) {
       final LiteUac2Status refreshed = await (uac2 as LiteUac2StatusPort)
           .status();
@@ -807,7 +812,7 @@ class LiteAudioLink extends ChangeNotifier {
   }
 
   Future<void> _refreshStreamInfoOnce() async {
-    if (_uac2Status.active) await refreshUac2RouteStatus();
+    if (_uac2RouteHeld) await refreshUac2RouteStatus();
     final String label = await _streamLabel();
     if (_disposed) return;
     if (streamInfo.value != label) {

@@ -368,6 +368,48 @@ class _StatusUac2 extends _Uac2 implements LiteUac2StatusPort {
   );
 }
 
+class _UnhealthyStatusUac2 extends _Uac2 implements LiteUac2StatusPort {
+  bool unhealthy = false;
+
+  @override
+  Future<LiteUac2Status> status() async {
+    if (!unhealthy) {
+      return routeStatus;
+    }
+    return const LiteUac2Status(
+      deviceId: 'dac',
+      connected: true,
+      active: false,
+      state: LiteUac2State.error,
+      error: 'Flick USB 直传失败',
+      directUsbRegistered: true,
+      usbInterfaceClaimed: true,
+      externalRoute: true,
+    );
+  }
+}
+
+class _HeldRouteFailureUac2 extends _Uac2 {
+  @override
+  Future<LiteUac2Status> route(
+    String deviceId,
+    LiteUac2Settings settings,
+  ) async {
+    routeCalls += 1;
+    this.settings = settings;
+    return const LiteUac2Status(
+      deviceId: 'dac',
+      connected: true,
+      active: false,
+      state: LiteUac2State.error,
+      error: 'Flick USB 直传失败',
+      directUsbRegistered: true,
+      usbInterfaceClaimed: true,
+      externalRoute: true,
+    );
+  }
+}
+
 class _RetainedUac2 extends _RichUac2 implements LiteUac2StatusPort {
   _RetainedUac2() {
     available = const <LiteUac2Device>[
@@ -1163,6 +1205,57 @@ void main() {
     expect(link.uac2Status.active, isTrue);
     expect(link.uac2Status.error, contains('会话停止'));
   });
+
+  test(
+    'managed selection releases an unhealthy but claimed UAC2 route',
+    () async {
+      final _UnhealthyStatusUac2 uac2 = _UnhealthyStatusUac2();
+      final LiteAudioLink link = LiteAudioLink(
+        audio: _Audio(),
+        storage: MemoryBasicSettingsPort(),
+        dsp: _Dsp(),
+        uac2: uac2,
+        storageKey: 'lite-audio-config',
+        streamInfoPollingEnabled: false,
+      );
+      addTearDown(link.dispose);
+      await link.load();
+      expect(await link.routeUac2('dac'), isTrue);
+
+      uac2.unhealthy = true;
+      await link.refreshUac2RouteStatus();
+      expect(link.uac2Status.active, isFalse);
+      expect(link.uac2Status.routeHeld, isTrue);
+
+      expect(await link.selectEngine(LiteAudioEngine.lowLatency), isTrue);
+      expect(uac2.clearCalls, 1);
+      expect(link.config.engine, LiteAudioEngine.lowLatency);
+      expect(link.uac2Status.routeHeld, isFalse);
+    },
+  );
+
+  test(
+    'a failed held UAC2 route releases the interface and falls back',
+    () async {
+      final _HeldRouteFailureUac2 uac2 = _HeldRouteFailureUac2();
+      final LiteAudioLink link = LiteAudioLink(
+        audio: _Audio(),
+        storage: MemoryBasicSettingsPort(),
+        dsp: _Dsp(),
+        uac2: uac2,
+        storageKey: 'lite-audio-config',
+        streamInfoPollingEnabled: false,
+      );
+      addTearDown(link.dispose);
+      await link.load();
+
+      expect(await link.routeUac2('dac'), isFalse);
+      expect(uac2.clearCalls, 1);
+      expect(link.uac2Status.routeHeld, isFalse);
+      expect(link.config.engine, LiteAudioEngine.androidManaged);
+      expect(link.engineStatus.active, isTrue);
+    },
+  );
 
   test('managed engine selection suppresses later UAC2 auto-engage', () async {
     final _RichUac2 uac2 = _RichUac2();

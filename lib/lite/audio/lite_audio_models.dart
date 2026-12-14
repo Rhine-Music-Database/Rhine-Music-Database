@@ -1436,6 +1436,10 @@ class LiteUac2Status {
   final bool usbInterfaceClaimed;
   final bool externalRoute;
 
+  /// The direct route still owns resources even when its health is error/fallback.
+  bool get routeHeld =>
+      active || directUsbRegistered || usbInterfaceClaimed || externalRoute;
+
   factory LiteUac2Status.fromMap(Object? value) {
     final Map<String, Object?> map = _map(value);
     final bool active = map['active'] == true;
