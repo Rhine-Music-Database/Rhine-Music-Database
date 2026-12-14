@@ -116,6 +116,8 @@ class LiteAudioLink extends ChangeNotifier {
     if (_disposed) return;
     await refreshUac2();
     if (_disposed) return;
+    await _adoptActiveUac2Route();
+    if (_disposed) return;
     if (uac2 is LiteUac2EventPort && !_uac2HandlerAttached) {
       (uac2 as LiteUac2EventPort).setDeviceChangeHandler(_uac2DevicesChanged);
       _uac2HandlerAttached = true;
@@ -334,6 +336,23 @@ class LiteAudioLink extends ChangeNotifier {
       if (authorized != null) unawaited(routeUac2(authorized.id));
     }
     return devices;
+  }
+
+  Future<void> _adoptActiveUac2Route() async {
+    if (_uac2Status.active || uac2 is! LiteUac2StatusPort) return;
+    final LiteUac2Device? active = _uac2Devices
+        .where((LiteUac2Device device) => device.active)
+        .firstOrNull;
+    if (active == null) return;
+    final LiteUac2Status status = await (uac2 as LiteUac2StatusPort).status();
+    if (_disposed || !status.active) return;
+    _uac2Status = status;
+    _reconnectDevice = null;
+    _config = _config.copyWith(engine: LiteAudioEngine.usbDac);
+    await storage.write(storageKey, jsonEncode(_config.toJson()));
+    if (_disposed) return;
+    await configureEngine();
+    if (!_disposed) notifyListeners();
   }
 
   void _uac2DevicesChanged(List<LiteUac2Device> devices) {

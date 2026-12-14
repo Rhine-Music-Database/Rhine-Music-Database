@@ -349,6 +349,30 @@ class _StatusUac2 extends _Uac2 implements LiteUac2StatusPort {
   );
 }
 
+class _RetainedUac2 extends _RichUac2 implements LiteUac2StatusPort {
+  _RetainedUac2() {
+    available = const <LiteUac2Device>[
+      LiteUac2Device(
+        id: 'dac',
+        productName: 'Retained DAC',
+        active: true,
+        hasPermission: true,
+      ),
+    ];
+  }
+
+  @override
+  Future<LiteUac2Status> status() async => const LiteUac2Status(
+    deviceId: 'dac',
+    connected: true,
+    active: true,
+    state: LiteUac2State.connected,
+    directUsbRegistered: true,
+    usbInterfaceClaimed: true,
+    externalRoute: true,
+  );
+}
+
 class _StreamInfoAudio extends _Audio implements LiteStreamInfoPort {
   _StreamInfoAudio({
     required this.engineSampleRateValue,
@@ -1183,6 +1207,33 @@ void main() {
     expect(link.uac2Status.active, isTrue);
     expect(link.config.engine, LiteAudioEngine.usbDac);
     expect(dsp.configuredEngine, LiteAudioEngine.usbDac);
+  });
+
+  test('startup adopts a retained route when auto-engage is off', () async {
+    final MemoryBasicSettingsPort storage = MemoryBasicSettingsPort(
+      values: <String, String>{
+        'lite-audio-config': '{"schemaVersion":4,"engine":"usbDac","uac2":{"autoEngageUsbDac":false}}',
+      },
+    );
+    final _RetainedUac2 uac2 = _RetainedUac2();
+    final _Dsp dsp = _Dsp();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: storage,
+      dsp: dsp,
+      uac2: uac2,
+      storageKey: 'lite-audio-config',
+      streamInfoPollingEnabled: false,
+    );
+    addTearDown(link.dispose);
+
+    await link.load();
+
+    expect(uac2.routeCalls, 0);
+    expect(link.uac2Status.active, isTrue);
+    expect(link.config.engine, LiteAudioEngine.usbDac);
+    expect(dsp.configuredEngine, LiteAudioEngine.usbDac);
+    expect(storage.values['lite-audio-config'], contains('"engine":"usbDac"'));
   });
 
   test('UAC2 hot-plug does not auto-route when disabled', () async {
