@@ -12,14 +12,13 @@ import '../../flick_bridge/frb_generated.dart';
 ///
 /// FullMode never imports this file, so its MediaPlayer path is untouched.
 class LiteFlickRuntime {
-  LiteFlickRuntime._({Future<void> Function()? initializer})
-    : _initializer = initializer;
+  LiteFlickRuntime._(this._initializer);
 
   @visibleForTesting
   LiteFlickRuntime.test(Future<void> Function() initializer)
-    : this._(initializer: initializer);
+    : this._(initializer);
 
-  static final LiteFlickRuntime instance = LiteFlickRuntime._();
+  static final LiteFlickRuntime instance = LiteFlickRuntime._(null);
 
   final Future<void> Function()? _initializer;
   Future<void>? _initializing;
