@@ -817,8 +817,10 @@ class LiteUac2Settings {
     sampleRate: customSampleRate,
     bitDepth: customBitDepth,
     channels: customChannels,
-    isDop: customIsDop,
-    isNativeDsd: customIsNativeDsd,
+    // Legacy DSD flags remain readable for stored-schema compatibility, but
+    // custom PCM formatting and DSD transport now have separate owners.
+    isDop: false,
+    isNativeDsd: false,
   );
 
   LiteUac2Settings copyWith({

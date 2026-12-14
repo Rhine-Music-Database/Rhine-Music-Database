@@ -416,6 +416,20 @@ void main() {
       expect(dop.rateLabel, contains('DSD128'));
     });
 
+    test('legacy custom DSD flags do not affect the PCM format display', () {
+      const LiteUac2Settings legacy = LiteUac2Settings(
+        formatPreference: LiteUac2FormatPreference.custom,
+        customSampleRate: 96000,
+        customBitDepth: 24,
+        customChannels: 2,
+        customIsDop: true,
+      );
+      expect(legacy.customFormat.isDop, isFalse);
+      expect(legacy.customFormat.isNativeDsd, isFalse);
+      expect(legacy.customFormat.sampleRate, 96000);
+      expect(legacy.customFormat.bitDepth, 24);
+    });
+
     test('status keeps route, volume and direct-pass state', () {
       final LiteUac2Status status = LiteUac2Status.fromMap(<String, Object?>{
         'deviceId': 'dac',
