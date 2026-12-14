@@ -182,6 +182,31 @@ void main() {
     await port.dispose();
   });
 
+  test('stop invalidates a play waiting before the native start', () async {
+    final _FakeBackend backend = _FakeBackend();
+    final Completer<void> hookStarted = Completer<void>();
+    final Completer<void> releaseHook = Completer<void>();
+    final LiteFlickAudioPort port = LiteFlickAudioPort(
+      backend: backend,
+      beforePlay: () async {
+        hookStarted.complete();
+        await releaseHook.future;
+        return null;
+      },
+    );
+
+    await port.prepare('/tmp/song.flac', generation: 1);
+    final Future<void> pendingPlay = port.play(generation: 1);
+    await hookStarted.future;
+    await port.stop();
+    releaseHook.complete();
+    await pendingPlay;
+
+    expect(backend.playCalls, 0);
+    expect(port.state.playing, isFalse);
+    await port.dispose();
+  });
+
   test(
     'post-start DSP failure stops the transport and reaches the link',
     () async {
