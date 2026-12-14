@@ -69,6 +69,7 @@ internal class FlickUac2Backend(
     private var autoPermissionReceiver: BroadcastReceiver? = null
     private var autoPermissionTimeout: Runnable? = null
     private var autoPermissionDeviceName: String? = null
+    private val autoPermissionWaiters = mutableListOf<MethodChannel.Result>()
     private var hotplugReceiver: BroadcastReceiver? = null
     private var settings: Map<String, Any?> = emptyMap()
     private var selectedFormat: UsbFormat? = null
@@ -443,12 +444,24 @@ internal class FlickUac2Backend(
             result.success(true)
             return
         }
-        if (pendingPermission != null || autoPermissionReceiver != null) {
+        if (pendingPermission != null) {
             result.error(
                 "USB_PERMISSION_PENDING",
                 "Another USB permission request is pending",
                 null,
             )
+            return
+        }
+        if (autoPermissionReceiver != null) {
+            if (autoPermissionDeviceName == deviceId) {
+                autoPermissionWaiters += result
+            } else {
+                result.error(
+                    "USB_PERMISSION_PENDING",
+                    "Another USB permission request is pending",
+                    null,
+                )
+            }
             return
         }
         val request = PendingPermission(nextPermissionRequestId(), deviceId, result)
@@ -1289,7 +1302,11 @@ internal class FlickUac2Backend(
                 if (intent?.action != ACTION_USB_PERMISSION) return
                 if (intent.getIntExtra(EXTRA_REQUEST_ID, -1) != requestId) return
                 if (usbDeviceFromIntent(intent)?.deviceName != device.deviceName) return
-                finishAutoPermission()
+                val allowed =
+                    intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) &&
+                        manager.deviceList[device.deviceName]
+                            ?.let(manager::hasPermission) == true
+                finishAutoPermission(allowed)
                 notifyChange("permission")
             }
         }
@@ -1314,14 +1331,14 @@ internal class FlickUac2Backend(
             }
             manager.requestPermission(device, pendingIntent)
             val timeout = Runnable {
-                finishAutoPermission()
+                finishAutoPermission(false)
                 notifyChange("permission")
             }
             autoPermissionTimeout = timeout
             handler.postDelayed(timeout, 10_000L)
         } catch (error: Exception) {
             Log.w(TAG, "Failed to request automatic USB permission", error)
-            finishAutoPermission()
+            finishAutoPermission(false)
             notifyChange("permission")
         }
     }
@@ -1343,7 +1360,7 @@ internal class FlickUac2Backend(
         finishPermission(false)
     }
 
-    private fun finishAutoPermission() {
+    private fun finishAutoPermission(granted: Boolean = false) {
         autoPermissionTimeout?.let(handler::removeCallbacks)
         autoPermissionTimeout = null
         autoPermissionReceiver?.let { receiver ->
@@ -1351,11 +1368,18 @@ internal class FlickUac2Backend(
         }
         autoPermissionReceiver = null
         autoPermissionDeviceName = null
+        val waiters = autoPermissionWaiters.toList()
+        autoPermissionWaiters.clear()
+        waiters.forEach { it.success(granted) }
     }
 
     private fun cleanupAutoPermission() {
-        if (autoPermissionReceiver != null || autoPermissionTimeout != null) {
-            finishAutoPermission()
+        if (
+            autoPermissionReceiver != null ||
+            autoPermissionTimeout != null ||
+            autoPermissionWaiters.isNotEmpty()
+        ) {
+            finishAutoPermission(false)
         }
     }
 
