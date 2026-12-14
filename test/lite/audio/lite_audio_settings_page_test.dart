@@ -221,9 +221,7 @@ void main() {
     expect(warning, findsOneWidget);
     expect(
       find.descendant(
-        of: find.byKey(
-          const ValueKey<String>('lite-engine-usbDac'),
-        ),
+        of: find.byKey(const ValueKey<String>('lite-engine-usbDac')),
         matching: warning,
       ),
       findsOneWidget,
@@ -327,9 +325,7 @@ void main() {
       tester,
       find.byKey(const ValueKey<String>('lite-autoeq-entry')),
     );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('lite-autoeq-entry')),
-    );
+    await tester.tap(find.byKey(const ValueKey<String>('lite-autoeq-entry')));
     for (
       int attempt = 0;
       attempt < 20 &&
@@ -401,10 +397,7 @@ void main() {
     expect(apply.hitTestable(), findsOneWidget);
     await tester.tap(apply);
     await tester.pump();
-    expect(
-      tester.widget<LiteTerminalButton>(apply).onPressed,
-      isNull,
-    );
+    expect(tester.widget<LiteTerminalButton>(apply).onPressed, isNull);
     await tester.pumpAndSettle();
     expect(
       find.byKey(const ValueKey<String>('lite-autoeq-search')),
@@ -484,9 +477,7 @@ void main() {
       tester,
       find.byKey(const ValueKey<String>('lite-autoeq-entry')),
     );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('lite-autoeq-entry')),
-    );
+    await tester.tap(find.byKey(const ValueKey<String>('lite-autoeq-entry')));
     for (
       int attempt = 0;
       attempt < 20 &&
@@ -546,6 +537,18 @@ void main() {
     expect(find.text('自定义'), findsOneWidget);
     expect(find.text('选择“自定义”策略后可编辑'), findsOneWidget);
 
+    await tester.tap(find.text('自定义'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('lite-uac2-custom-format')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('自定义音频格式'), findsOneWidget);
+    expect(find.text('DSD 格式'), findsNothing);
+    expect(find.text('原生 DSD'), findsNothing);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+
     await _tapTab(tester, '实验');
     expect(find.text('实验性'), findsOneWidget);
     expect(find.text('DSD 输出模式'), findsOneWidget);
@@ -566,6 +569,4 @@ void main() {
     );
     expect(find.text('开发者诊断'), findsOneWidget);
   });
-
-
 }

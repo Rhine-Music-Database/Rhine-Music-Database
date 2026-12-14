@@ -512,8 +512,6 @@ class _FormatTab extends StatelessWidget {
     final TextEditingController channels = TextEditingController(
       text: settings.customChannels.toString(),
     );
-    bool dsd = settings.customIsDop || settings.customIsNativeDsd;
-    bool native = settings.customIsNativeDsd;
     final bool? save = await showDialog<bool>(
       context: context,
       builder: (BuildContext dialogContext) => StatefulBuilder(
@@ -549,23 +547,6 @@ class _FormatTab extends StatelessWidget {
                     hintText: '1 / 2 / 4 / 6 / 8',
                   ),
                 ),
-                const SizedBox(height: 14),
-                LiteAudioToggleRow(
-                  title: 'DSD 格式',
-                  subtitle: 'DSD / DOP',
-                  value: dsd,
-                  onChanged: (bool value) => setLocal(() {
-                    dsd = value;
-                    if (!value) native = false;
-                  }),
-                ),
-                if (dsd)
-                  LiteAudioToggleRow(
-                    title: '原生 DSD',
-                    subtitle: 'NATIVE DSD',
-                    value: native,
-                    onChanged: (bool value) => setLocal(() => native = value),
-                  ),
               ],
             ),
           ),
@@ -589,8 +570,8 @@ class _FormatTab extends StatelessWidget {
           customSampleRate: int.tryParse(rate.text),
           customBitDepth: int.tryParse(depth.text),
           customChannels: int.tryParse(channels.text),
-          customIsDop: dsd && !native,
-          customIsNativeDsd: dsd && native,
+          customIsDop: false,
+          customIsNativeDsd: false,
         ),
       );
     }
@@ -646,7 +627,7 @@ class _FormatTab extends StatelessWidget {
                       (
                         LiteUac2FormatPreference.custom,
                         '自定义',
-                        '使用下方明确填写的采样率、位深、声道和 DSD 类型。',
+                        '使用下方明确填写的 PCM 采样率、位深和声道。',
                       ),
                     ])
                   _ChoiceRow<LiteUac2FormatPreference>(
@@ -908,8 +889,7 @@ class _AdvancedTab extends StatelessWidget {
                   key: const ValueKey<String>('lite-uac2-raw-stream'),
                   title: '旁路软件 DSP',
                   subtitle: 'DSP BYPASS',
-                  description:
-                      '不申请独占，但会旁路 EQ、动态、FX 和卷积；设备不支持源采样率时仍由引擎协商。',
+                  description: '不申请独占，但会旁路 EQ、动态、FX 和卷积；设备不支持源采样率时仍由引擎协商。',
                   value: settings.rawStream,
                   last: true,
                   onChanged: (bool value) => unawaited(

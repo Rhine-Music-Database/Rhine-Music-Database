@@ -758,8 +758,11 @@ internal class FlickUac2Backend(
                 sampleRate = intValue(values["customSampleRate"], 48000),
                 bitDepth = intValue(values["customBitDepth"], 24),
                 channels = intValue(values["customChannels"], 2),
-                isDop = values["customIsDop"] == true,
-                isNativeDsd = values["customIsNativeDsd"] == true,
+                // DSD transport is controlled by the dedicated output mode.
+                // The legacy custom flags remain persisted for compatibility,
+                // but must not create a competing PCM/DSD request.
+                isDop = false,
+                isNativeDsd = false,
             )
         }
         if (preference == "compatibility") {
