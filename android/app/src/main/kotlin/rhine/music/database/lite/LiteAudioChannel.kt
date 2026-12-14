@@ -37,9 +37,15 @@ class LiteAudioChannel(
     private var booster: LoudnessEnhancer? = null
     private var attachedSessionId: Int? = null
     private var pendingIrResult: MethodChannel.Result? = null
+    private var inFlightIrResult: MethodChannel.Result? = null
+    private val stagedAudioResults = mutableListOf<MethodChannel.Result>()
+    private var lifecycleEpoch = 0
+    private var detached = false
     private val handler = Handler(Looper.getMainLooper())
 
     fun attach() {
+        lifecycleEpoch += 1
+        detached = false
         uac2.attach()
         methodChannel.setMethodCallHandler { call, result ->
             when (call.method) {
@@ -156,11 +162,18 @@ class LiteAudioChannel(
     }
 
     fun detach() {
+        detached = true
+        lifecycleEpoch += 1
         methodChannel.setMethodCallHandler(null)
         uac2.detach()
         releaseEffects()
         pendingIrResult?.error("DETACHED", "界面已关闭，文件选择已取消", null)
         pendingIrResult = null
+        inFlightIrResult?.error("DETACHED", "界面已关闭，IR 暂存已取消", null)
+        inFlightIrResult = null
+        val staged = stagedAudioResults.toList()
+        stagedAudioResults.clear()
+        staged.forEach { it.error("DETACHED", "界面已关闭，音频暂存已取消", null) }
     }
 
     private fun pickIrFile(result: MethodChannel.Result) {
@@ -220,19 +233,24 @@ class LiteAudioChannel(
             pending.error("NO_CONTEXT", "Context unavailable", null)
             return true
         }
+        val appContext = context.applicationContext
+        val epoch = lifecycleEpoch
+        inFlightIrResult = pending
         Thread {
             val staged = runCatching {
-                val displayName = queryDisplayName(context, uri)
+                val displayName = queryDisplayName(appContext, uri)
                     ?: "impulse-response"
-                val root = File(context.cacheDir, "rust-audio/ir").apply { mkdirs() }
+                val root = File(appContext.cacheDir, "rust-audio/ir").apply { mkdirs() }
                 val extension = displayName.substringAfterLast('.', "audio")
                 val target = File(root, "ir-${uri.toString().hashCode()}.$extension")
-                context.contentResolver.openInputStream(uri)?.use { input ->
+                appContext.contentResolver.openInputStream(uri)?.use { input ->
                     target.outputStream().use(input::copyTo)
                 } ?: error("无法读取所选 IR 文件")
                 mapOf("path" to target.absolutePath, "name" to displayName)
             }
             handler.post {
+                if (detached || epoch != lifecycleEpoch) return@post
+                if (inFlightIrResult === pending) inFlightIrResult = null
                 staged.fold(
                     onSuccess = pending::success,
                     onFailure = { error ->
@@ -272,16 +290,21 @@ class LiteAudioChannel(
             result.error("INVALID_ARGUMENT", "content:// audio URI is required", null)
             return
         }
+        val appContext = context.applicationContext
+        val epoch = lifecycleEpoch
+        stagedAudioResults += result
         Thread {
             val staged = runCatching {
-                val root = File(context.cacheDir, "rust-audio").apply { mkdirs() }
+                val root = File(appContext.cacheDir, "rust-audio").apply { mkdirs() }
                 val target = File(root, "stage-${parsed.toString().hashCode()}.audio")
-                context.contentResolver.openInputStream(parsed)?.use { input ->
+                appContext.contentResolver.openInputStream(parsed)?.use { input ->
                     target.outputStream().use(input::copyTo)
                 } ?: error("无法读取 content:// 音频")
                 target.absolutePath
             }
             handler.post {
+                if (detached || epoch != lifecycleEpoch) return@post
+                stagedAudioResults.remove(result)
                 staged.fold(
                     onSuccess = result::success,
                     onFailure = { error ->
