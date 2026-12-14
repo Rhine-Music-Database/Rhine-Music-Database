@@ -394,6 +394,8 @@ void main() {
       expect(uac2, contains('DEACTIVATE_MAX_RETRIES'));
       expect(uac2, contains('adoptRetainedConnection'));
       expect(uac2, contains('retainedConnection'));
+      expect(uac2, contains('autoPermissionDeviceName'));
+      expect(uac2, contains('pendingPermission?.deviceName'));
     });
 
     test('Qt and Flutter migrate the same plugin session cookies', () {
