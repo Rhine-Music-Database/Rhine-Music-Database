@@ -66,6 +66,7 @@ class LiteAudioLink extends ChangeNotifier {
   Future<void>? _shutdownInFlight;
   Future<void>? _manualPauseInFlight;
   Future<void>? _manualResumeInFlight;
+  Future<bool>? _uac2RecoveryInFlight;
 
   bool get _uac2RouteHeld => _uac2Status.routeHeld;
 
@@ -160,7 +161,7 @@ class LiteAudioLink extends ChangeNotifier {
   Future<bool> selectEngine(LiteAudioEngine engine) async {
     if (engine != LiteAudioEngine.usbDac &&
         _uac2RouteHeld &&
-        !await routeUac2('')) {
+        !await _clearUac2ForManagedOutput()) {
       return false;
     }
     final LiteUac2Settings uac2Settings = engine == LiteAudioEngine.usbDac
@@ -233,7 +234,7 @@ class LiteAudioLink extends ChangeNotifier {
     LiteAudioConfig snapshot = _config;
     if (snapshot.engine != LiteAudioEngine.usbDac && _uac2RouteHeld) {
       // 默认/低延迟是系统托管链路，不能与已经注册的 UAC2 直传同时存在。
-      if (!await routeUac2('')) return false;
+      if (!await _clearUac2ForManagedOutput()) return false;
       if (_disposed) return false;
     }
     if (snapshot.engine != _lastConfiguredEngine) {
@@ -473,6 +474,8 @@ class LiteAudioLink extends ChangeNotifier {
 
   Future<bool> routeUac2(String deviceId) {
     if (_disposed) return Future<bool>.value(false);
+    final Future<bool>? recovery = _uac2RecoveryInFlight;
+    if (deviceId.isEmpty && recovery != null) return recovery;
     final Completer<bool> completer = Completer<bool>();
     _uac2RouteTail = _uac2RouteTail.then((_) async {
       if (_disposed) {
@@ -637,11 +640,15 @@ class LiteAudioLink extends ChangeNotifier {
   Future<void> refreshUac2RouteStatus() async {
     if (!_uac2RouteHeld || _uac2Status.deviceId.isEmpty) return;
     if (uac2 is LiteUac2StatusPort) {
+      final bool wasHeld = _uac2RouteHeld;
       final LiteUac2Status refreshed = await (uac2 as LiteUac2StatusPort)
           .status();
       if (_disposed) return;
       _uac2Status = refreshed;
       notifyListeners();
+      if (wasHeld && _uac2RouteHeld && !refreshed.active) {
+        _scheduleUnhealthyRouteCleanup();
+      }
     } else if (uac2 is LiteUac2ControlPort) {
       final double? volume = await (uac2 as LiteUac2ControlPort).volume();
       final bool? muted = await (uac2 as LiteUac2ControlPort).muted();
@@ -666,6 +673,39 @@ class LiteAudioLink extends ChangeNotifier {
       );
       notifyListeners();
     }
+  }
+
+  void _scheduleUnhealthyRouteCleanup() {
+    if (_disposed || _uac2RecoveryInFlight != null) return;
+    final Future<bool> operation = _recoverUnhealthyRoute();
+    _uac2RecoveryInFlight = operation;
+    unawaited(
+      operation.whenComplete(() {
+        if (identical(_uac2RecoveryInFlight, operation)) {
+          _uac2RecoveryInFlight = null;
+        }
+      }),
+    );
+  }
+
+  Future<bool> _recoverUnhealthyRoute() async {
+    try {
+      return await routeUac2('');
+    } on Object catch (error) {
+      if (!_disposed) {
+        _uac2Status = _uac2Status.copyWith(
+          state: LiteUac2State.error,
+          warning: 'UAC2 路由清理失败：$error',
+        );
+        notifyListeners();
+      }
+      return false;
+    }
+  }
+
+  Future<bool> _clearUac2ForManagedOutput() {
+    final Future<bool>? recovery = _uac2RecoveryInFlight;
+    return recovery ?? routeUac2('');
   }
 
   Future<void> applyDsp() {

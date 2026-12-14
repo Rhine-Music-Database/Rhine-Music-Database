@@ -1257,6 +1257,33 @@ void main() {
   );
 
   test(
+    'an unhealthy active route falls back and releases automatically',
+    () async {
+      final _UnhealthyStatusUac2 uac2 = _UnhealthyStatusUac2();
+      final LiteAudioLink link = LiteAudioLink(
+        audio: _Audio(),
+        storage: MemoryBasicSettingsPort(),
+        dsp: _Dsp(),
+        uac2: uac2,
+        storageKey: 'lite-audio-config',
+        streamInfoPollingEnabled: false,
+      );
+      addTearDown(link.dispose);
+      await link.load();
+      expect(await link.routeUac2('dac'), isTrue);
+
+      uac2.unhealthy = true;
+      await link.refreshUac2RouteStatus();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(uac2.clearCalls, 1);
+      expect(link.uac2Status.routeHeld, isFalse);
+      expect(link.config.engine, LiteAudioEngine.androidManaged);
+      expect(link.engineStatus.active, isTrue);
+    },
+  );
+
+  test(
     'a failed held UAC2 route releases the interface and falls back',
     () async {
       final _HeldRouteFailureUac2 uac2 = _HeldRouteFailureUac2();
