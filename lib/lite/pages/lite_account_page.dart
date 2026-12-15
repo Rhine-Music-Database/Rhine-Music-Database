@@ -5,8 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:qr/qr.dart';
 
 import '../../domain/account/login_controller.dart';
-import '../../ncm/lite_ncm_account_panel.dart';
-import '../../ncm/ncm_cli_port.dart';
+import '../../cli/cli_port.dart';
+import '../../cli/lite_cli_account_panel.dart';
 import '../../provider/provider_descriptor.dart';
 import '../../provider/provider_gateway.dart';
 import '../app/lite_theme.dart';
@@ -22,7 +22,7 @@ class LiteAccountPage extends StatefulWidget {
     required this.login,
     this.variant = '',
     this.onLogout,
-    this.ncmPort,
+    this.cliPort,
     this.onOpenUrl,
   });
 
@@ -31,8 +31,8 @@ class LiteAccountPage extends StatefulWidget {
   final String variant;
   final Future<void> Function()? onLogout;
 
-  /// ncm 运行壳专用端口；null 时退回通用账号页。
-  final NcmCliPort? ncmPort;
+  /// 通用 CLI 终端端口；null 时退回通用账号页。
+  final CliPort? cliPort;
 
   /// 打开外部文档（BasicSettingsPort.openUrl）。
   final Future<bool> Function(String url)? onOpenUrl;
@@ -102,6 +102,7 @@ class _LiteAccountPageState extends State<LiteAccountPage> {
     final ProviderDescriptor? provider = widget.descriptor;
     final LoginController? login = widget.login;
     final LoginState? state = login?.state;
+    final bool cliTerminal = provider?.id == 'cli';
     final bool supportsAccount =
         provider != null &&
         (provider.capability('account', fallback: false) ||
@@ -113,10 +114,10 @@ class _LiteAccountPageState extends State<LiteAccountPage> {
       // [detail] 全屏详情无底部浮层，只留滚动收尾余量。
       padding: const EdgeInsets.only(bottom: liteDetailBottomInset),
       children: <Widget>[
-        const LitePageHeading(
-          title: '我的',
-          index: 'AC',
-          caption: 'ACCOUNT / 账号',
+        LitePageHeading(
+          title: cliTerminal ? 'CLI' : '我的',
+          index: cliTerminal ? 'CL' : 'AC',
+          caption: cliTerminal ? 'CLI / AGENT 终端' : 'ACCOUNT / 账号',
         ),
         if (provider != null)
           Padding(
@@ -146,10 +147,10 @@ class _LiteAccountPageState extends State<LiteAccountPage> {
               ),
             ),
           ),
-        if (provider?.id == 'ncm' && widget.ncmPort != null)
-          LiteNcmAccountPanel(
+        if (provider?.id == 'cli' && widget.cliPort != null)
+          LiteCliAccountPanel(
             descriptor: provider!,
-            port: widget.ncmPort!,
+            port: widget.cliPort!,
             onOpenUrl: widget.onOpenUrl,
           )
         else if (provider == null)

@@ -23,16 +23,16 @@ class ProviderAssetLoader {
   static const String builtinDescriptorDirectory = 'MusicBridge/plugins/descriptors';
 
   /// 内置 descriptor 的 id 列表（与 `MusicBridge/plugins/descriptors/` 下的
-  /// 文件名一致；`ncm` 是 Lite 专属运行壳，descriptor 存放在 Lite 目录）。
-  static const List<String> builtinIds = <String>['siren', 'ncm', 'local'];
+  /// 文件名一致；`cli` 是 Lite 专属终端平台，descriptor 存放在 Lite 目录）。
+  static const List<String> builtinIds = <String>['siren', 'cli', 'local'];
 
   /// Lite 专属 descriptor 目录（不进 Qt 的全量 descriptor 导出，避免 FullMode
-  /// 也出现 ncm）。
+  /// 也出现 CLI 终端平台）。
   static const String liteDescriptorDirectory = 'MusicBridge/lite/descriptors';
 
   /// 按平台 id 取 descriptor asset 目录。
-  static String builtinDescriptorPath(String id) => id == 'ncm'
-      ? '$liteDescriptorDirectory/ncm.json'
+  static String builtinDescriptorPath(String id) => id == 'cli'
+      ? '$liteDescriptorDirectory/cli.json'
       : '$builtinDescriptorDirectory/$id.json';
 
   /// 读一份 JSON asset；缺失返回 null（Qt 里缺 descriptor 也只是少一个平台，不崩）。

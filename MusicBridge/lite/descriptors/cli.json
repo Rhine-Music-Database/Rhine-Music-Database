@@ -1,12 +1,12 @@
 {
     "schemaVersion": 2,
-    "id": "ncm",
+    "id": "cli",
     "display": {
-        "name": "网易云音乐ncm",
-        "label": "NETEASE NCM",
-        "detail": "ncm-cli 运行环境外壳",
-        "sessionLabel": "NETEASE NCM",
-        "archiveIdPrefix": "NCM ID / ",
+        "name": "CLI",
+        "label": "CLI",
+        "detail": "Agent 终端 · 为 Android 本地 OpenClaw 或类似程序提供 MCP 能力桥",
+        "sessionLabel": "CLI AGENT",
+        "archiveIdPrefix": "CLI ID / ",
         "order": 1,
         "default": false
     },
@@ -15,11 +15,11 @@
         "suggest": false,
         "resolveLink": false,
         "detail": false,
-        "playback": true,
+        "playback": false,
         "preview": false,
         "lyrics": false,
-        "account": true,
-        "login": true,
+        "account": false,
+        "login": false,
         "vip": false,
         "discover": false,
         "categories": false,
@@ -34,7 +34,7 @@
     },
     "library": {
         "columns": [
-            "ncm-cli 服务"
+            "MCP 能力桥"
         ],
         "sourceOrder": [
             0
@@ -62,38 +62,27 @@
         "fallbackRateLimitMs": 1500
     },
     "media": {
-        "hosts": [
-            "music.126.net",
-            "*.music.126.net"
-        ],
+        "hosts": [],
         "alternativeHosts": [],
-        "coverHosts": [
-            "music.126.net",
-            "*.music.126.net"
-        ],
+        "coverHosts": [],
         "allowHttp": false,
         "schemePolicy": "https",
         "userAgent": "RhineMusicDatabase/1.0"
     },
     "cache": {
-        "version": "ncm-1",
+        "version": "cli-1",
         "ttlByOperation": {},
         "ttlByRoute": {}
     },
     "login": {
-        "required": true,
-        "methods": [
-            {
-                "id": "qr",
-                "type": "qr",
-                "label": "扫码登录"
-            }
-        ],
+        "required": false,
+        "methods": [],
         "pollIntervalMs": 2000,
         "pollTimeoutMs": 300000
     },
     "strings": {
-        "runtimeShell": "本应用仅作为 ncm-cli 的运行环境外壳；登录、播放与账号行为均由其内置的 ncm-cli 执行。",
-        "terminalTitle": "ncm-cli 控制台"
+        "connectorTitle": "Agent 连接器 · MCP 能力桥",
+        "runtimeShell": "CLI 是通用终端型平台入口，为 Android 本地 OpenClaw 或类似程序提供 MCP 能力桥。终端提供隔离的 Node/npm 环境，可自行安装并运行命令行工具。",
+        "terminalTitle": "CLI Agent 终端"
     }
 }

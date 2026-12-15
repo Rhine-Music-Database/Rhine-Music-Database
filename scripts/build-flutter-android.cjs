@@ -364,8 +364,6 @@ const environment = {
     // build.gradle.kts 用它找 libs/Qt6Android.jar 与 res/values/libs.xml；
     // 统一写成绝对路径，避免 rootProject.file() 把相对路径解析到 android/ 下。
     RHINE_QT_ANDROID_DEPLOY_DIR: deployDirectory,
-    // 行动模式内置 ncm 兼容层：构建期固定拉取 ncm-cli 0.1.7（可用 RHINE_NCM_CLI=0 关掉）。
-    RHINE_NCM_CLI: process.env.RHINE_NCM_CLI ?? '1',
 };
 
 if (flutterOnly) {

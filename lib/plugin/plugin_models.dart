@@ -23,7 +23,7 @@ library;
 final RegExp pluginProviderIdPattern = RegExp(r'^[a-z0-9-]{1,40}$');
 
 /// 内置来源的保留 id（`registry.cjs:96-99`）。
-const Set<String> pluginReservedIds = <String>{'local', 'siren', 'ncm'};
+const Set<String> pluginReservedIds = <String>{'local', 'siren', 'cli'};
 
 /// 宿主接受的插件 API 版本形状：同主版本即可，具体区间由 Node 侧
 /// `registry.cjs` 的 `checkCompatibility` 按当前 SDK 契约锁裁决。

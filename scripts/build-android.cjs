@@ -191,10 +191,14 @@ function prepareResources() {
     const python = process.env.PYTHON || 'python3';
     run(python, ['scripts/export-assets.py'], { env: android3dEnv });
     run(python, ['scripts/bake-archive-lighting.py'], { env: android3dEnv });
-    // ncm 兼容层是 worker.cjs 的相对依赖，bundle 前要先把源码镜像到 staging。
-    fs.mkdirSync(path.resolve('output/resources/MusicBridge/ncm'), { recursive: true });
-    for (const name of ['module.cjs', 'cli-worker.cjs']) {
-        fs.copyFileSync(path.join('MusicBridge/ncm', name), path.resolve('output/resources/MusicBridge/ncm', name));
+    // 通用终端环境是 worker.cjs 的相对依赖，bundle 前先把源码镜像到 staging。
+    const cliSource = path.resolve('MusicBridge/cli');
+    const cliStaging = path.resolve('output/resources/MusicBridge/cli');
+    fs.mkdirSync(cliStaging, { recursive: true });
+    for (const name of fs.readdirSync(cliSource)) {
+        if (name.endsWith('.cjs')) {
+            fs.copyFileSync(path.join(cliSource, name), path.join(cliStaging, name));
+        }
     }
     // 与 iOS 同一套 Node 18 运行时，所以用同一份 bundle（fetch 补丁 + isUtf8 兼容）。
     run(process.execPath, ['scripts/bundle-bridge.cjs', 'output/resources/MusicBridge', bridgeBundle], {
@@ -219,20 +223,11 @@ function prepareResources() {
         fs.copyFileSync(path.join(bridgeBundle, 'MusicBridge', name), path.join(bridge, name));
     }
     // module.cjs 会被 esbuild 内联进 worker.cjs；运行期 __dirname 指向 MusicBridge，
-    // 因此 cli-worker.cjs 必须与 worker.cjs 同目录，不能只留在打包前的 staging。
-    fs.copyFileSync('MusicBridge/ncm/cli-worker.cjs', path.join(bridge, 'cli-worker.cjs'));
+    // 因此运行时 worker 脚本必须与 worker.cjs 同目录，不能只留在打包前的 staging。
+    fs.copyFileSync('MusicBridge/cli/cli-worker.cjs', path.join(bridge, 'cli-worker.cjs'));
     // 进程内运行时的 IPC 与 iOS 完全一致，直接复用同一份脚本（见 BridgeProcessAndroid.cpp）。
     // 注意：android-web-apis.cjs 不需要复制——它在 bundle 阶段就被 esbuild 内联进 worker.cjs。
     fs.copyFileSync('MusicBridge/ios-runtime.cjs', path.join(bridge, 'ios-runtime.cjs'));
-    if (process.env.RHINE_NCM_CLI === '1') {
-        // 行动模式内置 ncm 兼容层：构建期按固定版本拉取，不写工作区凭证。
-        run(process.execPath, ['scripts/fetch-ncm-cli.cjs']);
-        const ncmRuntime = path.resolve('output/ncm-cli/0.1.7');
-        if (!fs.existsSync(path.join(ncmRuntime, 'package.json'))) {
-            throw new Error('ncm-cli 0.1.7 拉取失败，请检查网络或 RHINE_NCM_CLI_TARBALL');
-        }
-        fs.cpSync(ncmRuntime, path.join(bridge, 'ncm-cli'), { recursive: true });
-    }
     fs.copyFileSync('licenses/nodejs-mobile/LICENSE', path.join(bridge, 'NODE-LICENSE'));
     fs.cpSync('licenses/nodejs-mobile', path.join(resources, 'third-party/nodejs-mobile'), {
         recursive: true,
