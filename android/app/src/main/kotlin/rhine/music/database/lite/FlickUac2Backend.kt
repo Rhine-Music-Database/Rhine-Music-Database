@@ -35,6 +35,13 @@ internal fun uac2PermissionCallbackTarget(
 ): Boolean =
     pendingRequestId == callbackRequestId || callbackRequestId in expiredRequestIds
 
+internal fun uac2CanJoinAutoPermissionRequest(
+    requestedDeviceName: String,
+    autoPermissionDeviceName: String?,
+    hasActiveTimeout: Boolean,
+): Boolean =
+    requestedDeviceName == autoPermissionDeviceName && hasActiveTimeout
+
 internal fun uac2HardwareMuteTarget(
     volumeFraction: Double,
     systemMuted: Boolean,
@@ -80,6 +87,7 @@ internal class FlickUac2Backend(
     private val permissionReceivers = mutableMapOf<Int, BroadcastReceiver>()
     private val permissionTimeouts = mutableMapOf<Int, Runnable>()
     private val expiredPermissionRequestIds = mutableSetOf<Int>()
+    private val expiredPermissionDeviceNames = mutableMapOf<Int, String>()
     private var autoPermissionReceiver: BroadcastReceiver? = null
     private var autoPermissionTimeout: Runnable? = null
     private var autoPermissionDeviceName: String? = null
@@ -483,18 +491,33 @@ internal class FlickUac2Backend(
             return
         }
         if (autoPermissionReceiver != null) {
-            if (autoPermissionDeviceName == deviceId) {
+            if (
+                uac2CanJoinAutoPermissionRequest(
+                    deviceId,
+                    autoPermissionDeviceName,
+                    autoPermissionTimeout != null,
+                )
+            ) {
                 autoPermissionWaiters += result
                 scheduleAutoPermissionTimeout()
-            } else {
+                return
+            }
+            if (autoPermissionDeviceName != deviceId) {
                 result.error(
                     "USB_PERMISSION_PENDING",
                     "Another USB permission request is pending",
                     null,
                 )
+                return
             }
-            return
+            // The automatic request timed out but its receiver was retained for
+            // a late answer. A new user action must issue a fresh system request
+            // instead of waiting forever on that expired PendingIntent.
+            finishAutoPermission(false)
         }
+        // A fresh user request supersedes any timed-out dialog callbacks. Drop
+        // their receivers so repeated retries cannot accumulate registrations.
+        cleanupExpiredPermission()
         val request = PendingPermission(nextPermissionRequestId(), deviceId, result)
         pendingPermission = request
         val receiver = object : BroadcastReceiver() {
@@ -542,6 +565,7 @@ internal class FlickUac2Backend(
                 if (pendingPermission?.id == request.id) {
                     pendingPermission = null
                     expiredPermissionRequestIds += request.id
+                    expiredPermissionDeviceNames[request.id] = deviceId
                     permissionTimeouts.remove(request.id)
                     request.result.success(false)
                     // Keep the receiver until the user answers; the system
@@ -1322,6 +1346,9 @@ internal class FlickUac2Backend(
                         if (detachedName != null && autoPermissionDeviceName == detachedName) {
                             finishAutoPermission()
                         }
+                        if (detachedName != null) {
+                            cleanupExpiredPermission(detachedName)
+                        }
                         if (detachedName == connection?.device?.deviceName) {
                             deactivate()
                         }
@@ -1412,6 +1439,7 @@ internal class FlickUac2Backend(
         if (matchedPending == null && requestId !in expiredPermissionRequestIds) return
         if (matchedPending != null) pendingPermission = null
         expiredPermissionRequestIds.remove(requestId)
+        expiredPermissionDeviceNames.remove(requestId)
         cleanupPermissionRequest(requestId)
         matchedPending?.result?.success(granted)
         if (granted) notifyChange("permission")
@@ -1424,10 +1452,15 @@ internal class FlickUac2Backend(
         cleanupExpiredPermission()
     }
 
-    private fun cleanupExpiredPermission() {
-        val requestIds = expiredPermissionRequestIds.toList()
-        requestIds.forEach(::cleanupPermissionRequest)
-        expiredPermissionRequestIds.clear()
+    private fun cleanupExpiredPermission(deviceName: String? = null) {
+        val requestIds = expiredPermissionRequestIds.filter { requestId ->
+            deviceName == null || expiredPermissionDeviceNames[requestId] == deviceName
+        }
+        requestIds.forEach { requestId ->
+            cleanupPermissionRequest(requestId)
+            expiredPermissionRequestIds.remove(requestId)
+            expiredPermissionDeviceNames.remove(requestId)
+        }
     }
 
     private fun cleanupPermissionRequest(requestId: Int) {

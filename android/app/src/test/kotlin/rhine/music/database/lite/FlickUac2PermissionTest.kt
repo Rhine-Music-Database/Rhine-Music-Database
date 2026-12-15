@@ -6,6 +6,39 @@ import org.junit.Test
 
 class FlickUac2PermissionTest {
     @Test
+    fun activeAutomaticPermissionRequestCanServeManualSelection() {
+        assertTrue(
+            uac2CanJoinAutoPermissionRequest(
+                requestedDeviceName = "dac-a",
+                autoPermissionDeviceName = "dac-a",
+                hasActiveTimeout = true,
+            ),
+        )
+    }
+
+    @Test
+    fun timedOutAutomaticPermissionRequestRequiresFreshManualRequest() {
+        assertFalse(
+            uac2CanJoinAutoPermissionRequest(
+                requestedDeviceName = "dac-a",
+                autoPermissionDeviceName = "dac-a",
+                hasActiveTimeout = false,
+            ),
+        )
+    }
+
+    @Test
+    fun manualSelectionCannotJoinAnotherDevicesAutomaticRequest() {
+        assertFalse(
+            uac2CanJoinAutoPermissionRequest(
+                requestedDeviceName = "dac-b",
+                autoPermissionDeviceName = "dac-a",
+                hasActiveTimeout = true,
+            ),
+        )
+    }
+
+    @Test
     fun activePermissionRequestStillOwnsItsCallback() {
         assertTrue(
             uac2PermissionCallbackTarget(
