@@ -1111,12 +1111,16 @@ Item {
         z: 900
         focus: requested
         onLoaded: item.forceActiveFocus()
-        onRequestedChanged: {
+        Component.onCompleted: if (requested) syncSource()
+        onRequestedChanged: syncSource()
+        function syncSource() {
             if (!requested) {
                 source = "";
                 overlay.focusInputLayer();
                 return;
             }
+            if (source.toString() !== "")
+                return;
             setSource("Rehearsal.qml", {
                 session: rehearsalLoader.session,
                 fontName: Qt.binding(() => rhineFontFamily),

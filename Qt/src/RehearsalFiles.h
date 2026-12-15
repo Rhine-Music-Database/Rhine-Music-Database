@@ -67,7 +67,8 @@ inline void clearTemporary(const QString &file) {
     }
     QDir dir = QFileInfo(path).dir();
     static const QRegularExpression temporary("^session-[0-9a-f]{32}$");
-    if (temporary.match(dir.dirName()).hasMatch() && dir.exists(".rhine-temporary")) {
+    const QFileInfo marker(dir.filePath(".rhine-temporary"));
+    if (temporary.match(dir.dirName()).hasMatch() && marker.isFile() && !marker.isSymLink()) {
         dir.removeRecursively();
     }
 }

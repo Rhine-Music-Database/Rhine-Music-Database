@@ -12,8 +12,10 @@ class RehearsalQueue : public QObject {
   public:
     RehearsalQueue(Host *host, MusicPlayer *player);
     void setModelId(const QString &model);
+    void stop();
     void shutdown();
-    void receive(const QJsonObject &event);
+    bool receive(const QJsonObject &event);
+    bool owns(const QString &manifest) const;
     QJsonObject currentActivity() const;
     void retry();
     bool busy() const {
@@ -40,6 +42,7 @@ class RehearsalQueue : public QObject {
         QJsonObject activity;
     };
     QString key(const QJsonObject &track) const;
+    QString remember(const QString &id, const QString &manifest);
     void refresh();
     void start(const QJsonObject &track, const QString &key);
     void submit(const QString &path, const QString &title);
@@ -57,4 +60,5 @@ class RehearsalQueue : public QObject {
     QString m_job, m_jobKey, m_error, m_errorKey, m_status, m_stage;
     double m_progress = 0, m_jobProgress = 0;
     bool m_submitted = false;
+    bool m_shutdown = false;
 };

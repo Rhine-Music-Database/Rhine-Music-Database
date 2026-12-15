@@ -3,6 +3,8 @@
 #include <QJsonArray>
 #include <QObject>
 #include <QStringList>
+#include <QThread>
+#include <functional>
 #include <memory>
 
 // 仅供排练室使用。时间坐标为原曲毫秒，轨道文件可以是原曲的一个选区。
@@ -80,18 +82,18 @@ class RehearsalAudio : public QObject {
     void finished();
 
   private:
-    struct State;
-    std::unique_ptr<State> d;
-    void refreshDevices();
-    void tick();
-    void capture();
-    void stopCalibration();
+    struct Stream;
+    struct Snapshot;
+    QThread m_audioThread;
+    Stream *m_stream;
+    std::unique_ptr<Snapshot> d;
+    int m_micRequest = 0;
+    void command(const std::function<void()> &action);
+    void apply(const Snapshot &snapshot);
+    static QByteArray completeFrames(QByteArray &remainder, QByteArray bytes, int frameSize);
     static float chirp(double seconds);
     static double measuredLatency(const QVector<float> &signal, int sampleRate);
-    void stopOutput();
-    void startOutput();
     QJsonArray audibleAtPosition(double positionMs) const;
-    double songTime(double elapsedMs) const;
     QByteArray render(const QAudioFormat &format, qint64 frame, int count);
     static double detectPitch(const float *samples, int count, int sampleRate);
     friend class RehearsalAudioRegression;

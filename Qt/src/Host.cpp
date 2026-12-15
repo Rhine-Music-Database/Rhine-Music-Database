@@ -1736,7 +1736,7 @@ bool Host::loadContinuousMix(const QString &path, const QString &preset, double 
 #endif
 
 bool Host::mediaLoadWithCache(QString url, bool alternative, double position, bool paused,
-                              AudioPlayer::CacheOptions cacheOptions) {
+                              AudioPlayer::CacheOptions cacheOptions, double initialFraction) {
     if (remote) {
         return remote
             ->call("host.mediaLoad", {{"url", url},
@@ -1748,12 +1748,13 @@ bool Host::mediaLoadWithCache(QString url, bool alternative, double position, bo
     ensureAudioPlayer();
 #if RHINE_SENTRY
     auto *trace = RhineSentry::beginPlaybackPreparation();
-    const bool prepared =
-        audio->load(url, offline, alternative, provider, position, paused, std::move(cacheOptions));
+    const bool prepared = audio->load(url, offline, alternative, provider, position, paused,
+                                      std::move(cacheOptions), initialFraction);
     RhineSentry::finishPlaybackPreparation(trace, prepared);
     return prepared;
 #else
-    return audio->load(url, offline, alternative, provider, position, paused, std::move(cacheOptions));
+    return audio->load(url, offline, alternative, provider, position, paused, std::move(cacheOptions),
+                       initialFraction);
 #endif
 }
 bool Host::isStreamingAudioCacheActive() const {

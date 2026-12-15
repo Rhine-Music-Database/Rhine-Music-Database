@@ -36,6 +36,9 @@ class PlaybackService : public QObject {
     QLocalServer m_server;
     QHash<QLocalSocket *, Client> m_clients;
     QPointer<QLocalSocket> m_gui;
+#if RHINE_REHEARSAL
+    QString m_detachedMixManifest;
+#endif
     QStringList m_pendingPluginPackages;
 #ifdef Q_OS_LINUX
     /// 当前界面进程启动时解析出的图形后端；与本次启动的解析结果不同即需要重建界面。

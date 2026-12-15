@@ -204,7 +204,15 @@ bool runPlaybackServiceChecks(const QString &sourceResources, const QString &exe
     const auto session = directory.filePath(".rhine-rehearsal/sessions/session-0123456789abcdef0123456789abcdef");
     const auto vocals = session + "/vocals.wav";
     const auto noDrums = session + "/noDrums.wav";
-    check(QDir().mkpath(session) && writeWave(vocals) && writeWave(noDrums), "prepare continuous mixes");
+    const auto manifest = session + "/manifest.json";
+    const auto prepareMix = [&] {
+        QFile file(manifest);
+        return QDir().mkpath(session) && writeWave(vocals) && writeWave(noDrums) &&
+               file.open(QIODevice::WriteOnly) &&
+               file.write(R"({"version":1,"purpose":"continuous","cache":false,"durationMs":120000,
+                               "startMs":0,"leadInMs":0,"model":"demucs"})") > 0;
+    };
+    check(prepareMix(), "prepare continuous mixes");
     const auto ticket = [&] { return connection->snapshot()["mixTicket"].toInteger(); };
     const auto provide = [&](qint64 number, const QString &path) {
         connection->call("player.provideContinuousMix", {{"ticket", number}, {"path", path}});
@@ -243,10 +251,12 @@ bool runPlaybackServiceChecks(const QString &sourceResources, const QString &exe
     const auto mixed = connection->snapshot();
     check(!ticket() && !mixed["loading"].toBool() && !mixed["failed"].toBool() &&
               !mixed["state"].toObject()["requested"].toBool() &&
+              mixed["mixManifest"] == QFileInfo(manifest).canonicalFilePath() &&
               mixed["current"].toObject()["url"] == timed["url"] && mixed["continuousMix"] == "noDrums",
           "the service starts the authorized mix paused and retains the original song identity");
     connection->call("player.next", {{"direction", 1}, {"ended", true}});
-    check(ticket() && connection->snapshot()["current"].toObject()["id"] == "1" &&
+    check(ticket() && connection->snapshot()["mixManifest"].toString().isEmpty() &&
+              connection->snapshot()["current"].toObject()["id"] == "1" &&
               connection->snapshot()["continuousMix"] == "noDrums",
           "the next song also waits for the selected mix");
     connection->call("player.mode", {{"value", "shuffle"}});
@@ -256,9 +266,25 @@ bool runPlaybackServiceChecks(const QString &sourceResources, const QString &exe
           "shuffle restores normal playback and rejects continuous mixes");
     connection->call("player.mode", {{"value", "off"}});
     connection->call("player.play", {{"track", queue[0]}, {"source", queue}});
+    const auto holdMix = [&](PlaybackConnection &client) {
+        client.call("host.setProvider", {{"provider", "local"}});
+        client.call("player.mode", {{"value", "one"}});
+        client.call("player.play", {{"track", queue[0]}, {"source", queue}});
+        client.call("player.pause", {{"paused", true}});
+        client.call("player.continuousMix", {{"value", "vocals"}});
+        const auto pending = client.snapshot()["mixTicket"].toInteger();
+        client.call("player.provideContinuousMix", {{"ticket", pending}, {"path", vocals}});
+        return pending && !client.snapshot()["mixTicket"].toInteger() &&
+               client.snapshot()["mixManifest"] == QFileInfo(manifest).canonicalFilePath();
+    };
+    check(holdMix(*connection), "service holds a paused WAV across GUI attachment");
 #endif
     auto launchGui = [&](QProcess &process, const QStringList &extra) {
         auto environment = QProcessEnvironment::systemEnvironment();
+#if RHINE_REHEARSAL
+        environment.insert("USERPROFILE", directory.path());
+        environment.insert("HOME", directory.path());
+#endif
         environment.insert("RHINE_RESOURCES", resources);
 #ifdef Q_OS_MACOS
         // 测试控制器保持辅助身份，正常 GUI 仍沿用用户启动时的应用身份。
@@ -299,6 +325,9 @@ bool runPlaybackServiceChecks(const QString &sourceResources, const QString &exe
     panel.waitForFinished();
     check(service.waitForFinished(10000) && service.exitCode() == 0,
           "playback service exits with the GUI process");
+#if RHINE_REHEARSAL
+    check(!QDir(session).exists(), "service cleanup releases the WAV before removing its session");
+#endif
     if (service.state() != QProcess::NotRunning) {
         service.kill();
         service.waitForFinished();
@@ -439,6 +468,11 @@ bool runPlaybackServiceChecks(const QString &sourceResources, const QString &exe
     QObject::connect(slowInterface.get(), &PlaybackConnection::restartRequested, slowInterface.get(),
                      [&] { restartRequested = true; });
     slowInterface->call("attach", {{"pid", 102}});
+#if RHINE_REHEARSAL
+    check(prepareMix() && marker.open(QIODevice::WriteOnly), "prepare a fresh restart session");
+    marker.close();
+    check(holdMix(*slowInterface), "old GUI selects a continuous mix");
+#endif
     requester.call("attach", {{"pid", 103}});
     check(waitFor([&] { return restartRequested; }), "startup deadline requests one interface restart");
     slowInterface->call("interface.ready");
@@ -452,9 +486,24 @@ bool runPlaybackServiceChecks(const QString &sourceResources, const QString &exe
                      requester.snapshot()["interfacePid"].toInteger() != 102;
           }),
           "the service launches a replacement GUI after the old connection closes");
+#if RHINE_REHEARSAL
+    check(QFileInfo(vocals).exists() &&
+              requester.snapshot()["mixManifest"] == QFileInfo(manifest).canonicalFilePath(),
+          "the new interface receives the active mix across a restart");
+    requester.call("player.continuousMix", {{"value", "noDrums"}});
+    check(waitFor([&] {
+              requester.call("hello");
+              return !requester.snapshot()["mixTicket"].toInteger() &&
+                     requester.snapshot()["continuousMix"] == "noDrums";
+          }),
+          "the replacement GUI switches presets without reanalysis");
+#endif
     requester.call("quit");
     check(service.waitForFinished(10000) && service.exitCode() == 0,
           "explicit quit stops the service after interface replacement");
+#if RHINE_REHEARSAL
+    check(!QDir(session).exists(), "restart session is deleted only when playback shuts down");
+#endif
     if (service.state() != QProcess::NotRunning) {
         service.kill();
         service.waitForFinished();

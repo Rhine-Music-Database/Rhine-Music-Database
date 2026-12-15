@@ -44,7 +44,8 @@ class AudioPlayer {
     ~AudioPlayer();
     void setAudioCache(std::shared_ptr<AudioCacheStore> store, LocalAudioCacheProxy *proxy);
     bool load(QString input, bool offline, bool alternative = false, QString provider = {},
-              double position = 0, bool paused = false, CacheOptions cacheOptions = {});
+              double position = 0, bool paused = false, CacheOptions cacheOptions = {},
+              double initialFraction = -1.);
     void control(QString action, double value = 0);
     QVariantMap state() const;
     bool isPlaybackRequested() const {
@@ -142,6 +143,7 @@ class AudioPlayer {
     bool outputUnavailable = false;
     qint64 lastPosition = 0;
     qint64 recoveryPosition = -1;
+    double recoveryFraction = -1.;
     QUrl pendingSource;
     int ended = 0;
     QString error;

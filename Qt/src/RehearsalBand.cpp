@@ -137,11 +137,6 @@ void RehearsalBand::cancelAnalysis() {
         // considered a reusable, whole-song result after preemption.
         m_activity = {};
         const auto job = std::exchange(m_job, QString());
-        // The worker may already have handed off a temporary result.
-        m_cancelled.prepend(job);
-        if (m_cancelled.size() > 16) {
-            m_cancelled.removeLast();
-        }
         m_room->m_engine.submit({{"type", "analysis.cancel"}, {"job", job}});
     }
     m_copy.reset();
@@ -271,11 +266,11 @@ void RehearsalBand::submit(const QString &path) {
 
 bool RehearsalBand::receive(const QJsonObject &event) {
     const auto job = event["job"].toString();
-    if (job.isEmpty() || (job != m_job && !m_cancelled.contains(job))) {
+    if (job.isEmpty() || job != m_job) {
         return false;
     }
-    const bool applicable = job == m_job && currentKey() == m_key && m_room->queueMix() == "off" &&
-                            !m_player->trial && !m_player->previewRequested && !m_player->failed;
+    const bool applicable = currentKey() == m_key && m_room->queueMix() == "off" && !m_player->trial &&
+                            !m_player->previewRequested && !m_player->failed;
     if (event["type"] == "analysis.progress" && applicable && event["activity"].isObject()) {
         m_activity = event["activity"].toObject();
         sync(playing());
@@ -284,23 +279,18 @@ bool RehearsalBand::receive(const QJsonObject &event) {
     if (event["type"] != "analysis.ready" && event["type"] != "analysis.error") {
         return true;
     }
-    const bool current = job == m_job;
-    m_cancelled.removeOne(job);
-    if (current) {
-        m_copy.reset();
-        m_job.clear();
-        m_activity = {};
-    }
+    m_copy.reset();
+    m_job.clear();
+    m_activity = {};
     if (event["type"] == "analysis.ready") {
         const auto path = manifestPath(event["manifest"].toString());
         const auto data = readObject(path);
-        if (data["purpose"] == "band" && !data["cache"].toBool()) {
-            clearTemporary(path);
-            if (applicable && data["version"] == 1 && data["model"] == m_room->modelId() &&
-                data["durationMs"].toDouble() > 0 && data["startMs"].toDouble() == 0) {
-                m_activity = data["activity"].toObject();
-                announce();
-            }
+        clearTemporary(path);
+        if (applicable && data["purpose"] == "band" && !data["cache"].toBool() && data["version"] == 1 &&
+            data["model"] == m_room->modelId() && data["durationMs"].toDouble() > 0 &&
+            data["startMs"].toDouble() == 0) {
+            m_activity = data["activity"].toObject();
+            announce();
         }
     }
     if (applicable) {

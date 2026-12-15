@@ -16,7 +16,7 @@ RehearsalQueue::RehearsalQueue(Host *host, MusicPlayer *player)
     m_refresh.setSingleShot(true);
     connect(&m_refresh, &QTimer::timeout, this, &RehearsalQueue::refresh);
     auto schedule = [this] {
-        if (m_player->continuousMix != "off" || busy() || !m_status.isEmpty()) {
+        if (!m_shutdown && (m_player->continuousMix != "off" || busy() || !m_status.isEmpty())) {
             m_refresh.start();
         }
     };
@@ -53,12 +53,12 @@ QString RehearsalQueue::key(const QJsonObject &track) const {
 }
 
 void RehearsalQueue::finish(bool cancel) {
+    const auto job = std::exchange(m_job, QString());
     if (std::exchange(m_submitted, false) && cancel) {
-        emit analysisRequested({{"type", "analysis.cancel"}, {"job", m_job}});
+        emit analysisRequested({{"type", "analysis.cancel"}, {"job", job}});
     }
     m_source.cancel();
     m_copy.reset();
-    m_job.clear();
     m_jobKey.clear();
     m_stage.clear();
     m_jobProgress = 0;
@@ -67,16 +67,38 @@ void RehearsalQueue::finish(bool cancel) {
 void RehearsalQueue::clear() {
     finish(true);
     for (const auto &result : std::as_const(m_results)) {
-        clearTemporary(result.manifest);
+        // The service keeps the active WAV open across an interface restart.
+        if (!m_shutdown || !m_host->playbackConnection() || result.manifest != m_player->mixManifest) {
+            clearTemporary(result.manifest);
+        }
     }
     m_results.clear();
     m_error.clear();
     m_errorKey.clear();
 }
 
-void RehearsalQueue::shutdown() {
+void RehearsalQueue::stop() {
     m_refresh.stop();
     clear();
+    updateStatus({}, 0);
+}
+
+void RehearsalQueue::shutdown() {
+    if (m_shutdown) {
+        return;
+    }
+    m_shutdown = true;
+    m_refresh.stop();
+    if (!m_host->playbackConnection() && !m_player->mixManifest.isEmpty()) {
+        m_host->mediaControl("stop");
+    }
+    clear();
+}
+
+bool RehearsalQueue::owns(const QString &manifest) const {
+    return manifest == m_player->mixManifest ||
+           std::any_of(m_results.cbegin(), m_results.cend(),
+                       [&](const auto &result) { return manifest == result.manifest; });
 }
 
 void RehearsalQueue::updateStatus(const QString &message, double progress) {
@@ -104,6 +126,11 @@ void RehearsalQueue::refresh() {
     const auto next = queue.at(queue.nextIndex(m_player->mode));
     const auto here = key(current);
     const auto ahead = key(next);
+    // A replacement GUI has no in-memory results. Revalidate the service's
+    // active session so switching presets need not rerun the separator.
+    if (m_results.isEmpty() && !m_player->mixManifest.isEmpty()) {
+        remember(here, manifestPath(m_player->mixManifest));
+    }
     for (auto it = m_results.begin(); it != m_results.end();) {
         if (it.key() == here || it.key() == ahead) {
             ++it;
@@ -237,9 +264,26 @@ void RehearsalQueue::retry() {
     m_refresh.start();
 }
 
-void RehearsalQueue::receive(const QJsonObject &event) {
+QString RehearsalQueue::remember(const QString &id, const QString &path) {
+    const auto data = readObject(path);
+    const auto dir = QFileInfo(path).dir();
+    if (data["model"].toString("demucs") != m_modelId) {
+        return QStringLiteral("分轨模型与选择不符，请检查分析组件");
+    }
+    if (data["version"] != 1 || data["purpose"] != "continuous" || data["cache"].toBool(true) ||
+        data["startMs"].toDouble(-1) != 0 || data["leadInMs"].toDouble(-1) != 0 ||
+        data["durationMs"].toDouble() <= 0 ||
+        continuousFile(dir.filePath("vocals.wav"), "vocals").isEmpty() ||
+        continuousFile(dir.filePath("noDrums.wav"), "noDrums").isEmpty()) {
+        return QStringLiteral("连续分轨结果无效，请重试");
+    }
+    m_results.insert(id, {path, data["vocalState"] == "instrumental", data["activity"].toObject()});
+    return {};
+}
+
+bool RehearsalQueue::receive(const QJsonObject &event) {
     if (!m_submitted || event["job"] != m_job) {
-        return;
+        return false;
     }
     const auto type = event["type"].toString();
     if (type == "analysis.progress") {
@@ -247,29 +291,19 @@ void RehearsalQueue::receive(const QJsonObject &event) {
         m_jobProgress = std::clamp(event["progress"].toDouble(), 0., 1.);
     } else if (type == "analysis.error") {
         fail(event["message"].toString());
-        return;
+        return true;
     } else if (type == "analysis.ready") {
         const auto path = manifestPath(event["manifest"].toString());
-        const auto data = readObject(path);
-        const auto dir = QFileInfo(path).dir();
-        if (data["model"].toString("demucs") != m_modelId) {
+        const auto error = remember(m_jobKey, path);
+        if (!error.isEmpty()) {
             clearTemporary(path);
-            fail(QStringLiteral("分轨模型与选择不符，请检查分析组件"));
-            return;
+            fail(error);
+            return true;
         }
-        if (data["version"] != 1 || data["purpose"] != "continuous" || data["cache"].toBool(true) ||
-            data["startMs"].toDouble(-1) != 0 || data["leadInMs"].toDouble(-1) != 0 ||
-            data["durationMs"].toDouble() <= 0 ||
-            continuousFile(dir.filePath("vocals.wav"), "vocals").isEmpty() ||
-            continuousFile(dir.filePath("noDrums.wav"), "noDrums").isEmpty()) {
-            clearTemporary(path);
-            fail(QStringLiteral("连续分轨结果无效，请重试"));
-            return;
-        }
-        m_results.insert(m_jobKey, {path, data["vocalState"] == "instrumental", data["activity"].toObject()});
         finish(false);
     } else {
-        return;
+        return true;
     }
     m_refresh.start();
+    return true;
 }

@@ -13,12 +13,17 @@
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QTemporaryDir>
 #include <QUuid>
 #include <QWindow>
 #include <QtConcurrentRun>
 #include <algorithm>
 #include <cmath>
 #include <utility>
+#if defined(Q_OS_LINUX) || defined(Q_OS_MACOS)
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 
 namespace {
 using namespace RehearsalFiles;
@@ -27,6 +32,22 @@ QString hash(const QString &value) {
 }
 QString endpoint() {
     return "rhine-pet-v1-" + hash(home()).left(16);
+}
+// Authenticate the peer before sending the handshake or accepting auto-band settings.
+bool sameUser(const QLocalSocket &socket) {
+#ifdef Q_OS_LINUX
+    struct ucred peer {};
+    socklen_t size = sizeof(peer);
+    return getsockopt(int(socket.socketDescriptor()), SOL_SOCKET, SO_PEERCRED, &peer, &size) == 0 &&
+           size == sizeof(peer) && peer.uid == geteuid();
+#elif defined(Q_OS_MACOS)
+    uid_t uid;
+    gid_t gid;
+    return getpeereid(int(socket.socketDescriptor()), &uid, &gid) == 0 && uid == geteuid();
+#else
+    Q_UNUSED(socket)
+    return true;
+#endif
 }
 QSettings settings() {
     return QSettings(root() + "/player.ini", QSettings::IniFormat);
@@ -128,8 +149,13 @@ RehearsalController::RehearsalController(Host *host, MusicPlayer *player, MvCont
                     : QStringLiteral("demucs");
     m_queue.setModelId(m_modelId);
     m_socket.setReadBufferSize(64 * 1024);
-    connect(&m_socket, &QLocalSocket::connected, this,
-            [this] { notifyBand({{"type", "hello"}, {"automatic", m_passive}, {"bandOnly", true}}); });
+    connect(&m_socket, &QLocalSocket::connected, this, [this] {
+        if (!sameUser(m_socket)) {
+            m_socket.abort();
+            return;
+        }
+        notifyBand({{"type", "hello"}, {"automatic", m_passive}, {"bandOnly", true}});
+    });
     connect(&m_socket, &QLocalSocket::readyRead, this, &RehearsalController::readBandMessages);
     connect(&m_socket, &QLocalSocket::disconnected, this, [this] {
         m_hello = false;
@@ -170,11 +196,11 @@ RehearsalController::RehearsalController(Host *host, MusicPlayer *player, MvCont
         }
     });
     connect(player, &MusicPlayer::changed, this, [this] {
-        if (!m_opened && m_results.isEmpty()) {
+        if (!m_opened && m_results.isEmpty() && m_analysisOptions.isEmpty()) {
             return;
         }
         const auto key = songKey();
-        if (!m_results.isEmpty() && m_resultKey != key) {
+        if (m_results.isEmpty() ? (!m_analysisOptions.isEmpty() && m_key != key) : m_resultKey != key) {
             discardResults();
         }
         if (!m_opened) {
@@ -425,6 +451,8 @@ void RehearsalController::setQueueMix(const QString &mix) {
     m_player->setContinuousMix(mix);
     if (queueMix() != "off") {
         release(true);
+    } else {
+        m_queue.stop();
     }
     m_status.clear();
     emit changed();
@@ -562,8 +590,15 @@ void RehearsalController::receive(const QJsonObject &event) {
     const auto type = event["type"].toString();
     const auto job = event["job"].toString();
     if (job.isEmpty() || job != m_job || !m_busy) {
-        if (!m_automatic.receive(event)) {
-            m_queue.receive(event);
+        if (!m_automatic.receive(event) && !m_queue.receive(event) && type == "analysis.ready") {
+            // A cancelled job may already have handed off a complete session.
+            // A duplicate notification must not remove a result still in use.
+            const auto path = manifestPath(event["manifest"].toString());
+            if (path != m_manifest && !m_queue.owns(path) &&
+                std::none_of(m_results.cbegin(), m_results.cend(),
+                             [&](const auto &result) { return result["manifest"] == path; })) {
+                clearTemporary(path);
+            }
         }
         return;
     }
@@ -635,6 +670,8 @@ void RehearsalController::analyze(const QVariantMap &values) {
     if (!m_opened || m_compact || m_busy || m_exporting || queueMix() != "off") {
         return;
     }
+    // A service-side mode change can precede the coalesced queue refresh.
+    m_queue.stop();
     m_jobOptions = analysisSettings(values);
     auto options = m_jobOptions;
     if (options["mode"] == "mix") {
@@ -710,7 +747,7 @@ void RehearsalController::cancel() {
         return;
     }
     m_source.cancel();
-    m_engine.submit({{"type", "analysis.cancel"}, {"job", m_job}});
+    m_engine.submit({{"type", "analysis.cancel"}, {"job", std::exchange(m_job, QString())}});
     fail(QStringLiteral("已取消分析"));
 }
 
@@ -1168,9 +1205,14 @@ void RehearsalController::exportTo(const QUrl &folder, bool midiOnly) {
         watcher->deleteLater();
         emit changed();
     });
-    watcher->setFuture(QtConcurrent::run([base, target, midiOnly] {
+    watcher->setFuture(QtConcurrent::run([base, target, midiOnly, manifest = m_manifest, title = m_title] {
+        if (!midiOnly && !RehearsalEngine::ensurePreview(manifest, title)) {
+            return false;
+        }
+        // Publish only complete exports. Failure removes just our private staging directory.
+        QTemporaryDir staging(target + ".XXXXXX");
         QDir dir;
-        if (!dir.mkdir(target)) {
+        if (!staging.isValid()) {
             return false;
         }
         QStringList names{"arrangement.mid"};
@@ -1181,7 +1223,7 @@ void RehearsalController::exportTo(const QUrl &folder, bool midiOnly) {
             if (subdir == "audio" && midiOnly) {
                 continue;
             }
-            if (!dir.mkdir(target + "/" + subdir)) {
+            if (!dir.mkdir(staging.filePath(subdir))) {
                 return false;
             }
             const auto entries =
@@ -1194,10 +1236,14 @@ void RehearsalController::exportTo(const QUrl &folder, bool midiOnly) {
         for (const auto &name : names) {
             const QFileInfo file(base + "/" + name);
             if (!file.canonicalFilePath().startsWith(base + "/") ||
-                !QFile::copy(file.absoluteFilePath(), target + "/" + name)) {
+                !QFile::copy(file.absoluteFilePath(), staging.filePath(name))) {
                 return false;
             }
         }
+        if (!dir.rename(staging.path(), target)) {
+            return false;
+        }
+        staging.setAutoRemove(false);
         return true;
     }));
 }

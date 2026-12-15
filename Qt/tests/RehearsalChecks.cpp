@@ -11,6 +11,7 @@
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QLocalServer>
+#include <QMediaDevices>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QUuid>
@@ -23,6 +24,12 @@
 struct RehearsalTestSource {
     static void complete(RehearsalController &room, const QString &path) {
         room.m_source.complete(std::make_shared<const QString>(path), {});
+    }
+    static bool exporting(const RehearsalController &room) {
+        return room.m_exporting;
+    }
+    static QString preview(const RehearsalController &room) {
+        return QFileInfo(room.m_manifest).dir().filePath("listen.html");
     }
 };
 
@@ -415,6 +422,38 @@ int main(int argc, char **argv) {
         return 1;
     }
     fprintf(stderr, "Rehearsal ready, tracks %d\n", int(room.tracks().size()));
+    const auto exportSession = [&](bool midiOnly) {
+        QDir output(temp.filePath(midiOnly ? "midi-export" : "full-export"));
+        if (!QDir().mkpath(output.path())) {
+            return false;
+        }
+        room.exportTo(QUrl::fromLocalFile(output.path()), midiOnly);
+        if (!RehearsalTestSource::exporting(room) ||
+            !waitUntil([&] { return !RehearsalTestSource::exporting(room); }, 60000)) {
+            return false;
+        }
+        const auto exported = output.entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot);
+        if (!live) {
+            // The simulated session lacks arrangement.mid. No partial files or
+            // staging directory may survive the failed copy.
+            return exported.isEmpty() &&
+                   room.property("status").toString().contains(QStringLiteral("导出失败"));
+        }
+        if (exported.size() != 1 || !output.cd(exported.first()) ||
+            QFileInfo(output.filePath("arrangement.mid")).size() <= 0) {
+            return false;
+        }
+        const QFileInfo preview(RehearsalTestSource::preview(room));
+        if (midiOnly) {
+            return !preview.exists() && !output.exists("listen.html") && !output.exists("audio");
+        }
+        return preview.size() > 0 && QFileInfo(output.filePath("listen.html")).size() == preview.size() &&
+               output.exists("notes.csv") && output.exists("summary.json") && output.exists("audio");
+    };
+    if (!check(exportSession(true), "MIDI export skips the preview and failed copies leave no output") ||
+        (live && !check(exportSession(false), "full export generates and copies the preview on demand"))) {
+        return 1;
+    }
     if (!live) {
         const auto clip = room.analysisOptions();
         room.selectModel("bogus");
@@ -798,6 +837,14 @@ int main(int argc, char **argv) {
                "repeat-one reuses the same mix")) {
         return 1;
     }
+    {
+        RehearsalQueue replacementQueue(&host, &player);
+        replacementQueue.setModelId(room.modelId());
+        if (!check(waitUntil([&] { return replacementQueue.currentActivity().contains("vocals"); }),
+                   "a replacement interface reuses the active session and its activity data")) {
+            return 1;
+        }
+    }
     room.setQueueMix("vocals");
     if (!check(waitUntil([&] { return !player.mixTicket; }) && checkContinuousBand({"vocals"}),
                "continuous a cappella suppresses all instruments")) {
@@ -811,7 +858,13 @@ int main(int argc, char **argv) {
         return 1;
     }
     const auto replacement = request("analysis.start");
-    reply({{"type", "analysis.error"}, {"job", oldNext["job"]}, {"message", "cancelled"}});
+    const auto lateNext = complete(oldNext);
+    reply({{"type", "analysis.ready"}, {"job", ahead["job"]}, {"manifest", secondDir + "/manifest.json"}});
+    if (!check(!lateNext.isEmpty() && waitUntil([&] { return !QDir(lateNext).exists(); }) &&
+                   QDir(secondDir).exists() && room.queueBusy(),
+               "late preloads are removed without deleting a duplicate notification's active mix")) {
+        return 1;
+    }
     reply({{"type", "analysis.error"}, {"job", replacement["job"]}, {"message", "test-error"}});
     if (!check(replacement["title"] == "gamma" && waitUntil([&] {
                    return room.queueFailed() && room.queueStatus().contains("test-error");
@@ -835,11 +888,33 @@ int main(int argc, char **argv) {
                "next song plays from preload, then prepares its own successor")) {
         return 1;
     }
+    room.setQueueMix("off");
+    // No event processing between disabling the queue and starting the foreground job.
+    room.analyze({{"mode", "mix"}});
+    if (!check(!room.queueBusy() && !QDir(thirdDir).exists() &&
+                   request("analysis.cancel")["job"] == following["job"],
+               "turning off the queue cancels its preload before manual submission")) {
+        return 1;
+    }
+    const auto manualJob = request("analysis.start");
+    room.cancel();
+    if (!check(!manualJob.isEmpty() && !manualJob["options"].toObject().contains("purpose") &&
+                   request("analysis.cancel")["job"] == manualJob["job"],
+               "manual analysis can start in the same event turn")) {
+        return 1;
+    }
+    const auto lateManual = complete(manualJob);
+    if (!check(!lateManual.isEmpty() && waitUntil([&] { return !QDir(lateManual).exists(); }) &&
+                   !room.ready(),
+               "late manual results after cancellation release their whole session")) {
+        return 1;
+    }
+    room.setQueueMix("vocals");
+    const auto beforeShuffle = request("analysis.start");
     player.setMode("shuffle");
     room.setQueueMix("vocals");
-    if (!check(request("analysis.cancel")["job"] == following["job"] && room.shuffle() &&
-                   room.queueMix() == "off" && !player.mixTicket && !room.queueBusy() &&
-                   !QDir(thirdDir).exists(),
+    if (!check(request("analysis.cancel")["job"] == beforeShuffle["job"] && room.shuffle() &&
+                   room.queueMix() == "off" && !player.mixTicket && !room.queueBusy(),
                "shuffle cancels, disables and releases results")) {
         return 1;
     }
@@ -984,6 +1059,41 @@ int main(int argc, char **argv) {
     player.play(a, QJsonArray{a, b, c}, 0, false, std::nullopt, std::nullopt, true);
     player.tick(0, true);
     room.open();
+    room.setQueueMix("vocals");
+    player.state["duration"] = 0.;
+    player.seek(.5);
+    room.setQueueMix("off");
+    // Do not poll MusicPlayer. Source readiness alone must apply the fractional seek.
+    if (!QMediaDevices::defaultAudioOutput().isNull() &&
+        !check(waitUntil([&] {
+                   const auto state = host.mediaState();
+                   return !state["requested"].toBool() &&
+                          std::abs(state["position"].toDouble() - 1500.) < 50.;
+               }),
+               "unknown-duration seek is applied on original source readiness before the next poll")) {
+        return 1;
+    }
+    player.setMode("one");
+    room.setQueueMix("vocals");
+    player.state["duration"] = 0.;
+    player.seek(.75);
+    api.provider = "siren"; // force the local source validation path through MusicPlayer::fail
+    room.setQueueMix("off");
+    api.provider = "local";
+    if (!check(player.failed && !player.mixTicket, "the failed fallback invalidates its mix ticket")) {
+        return 1;
+    }
+    room.setQueueMix("vocals");
+    player.setPaused(true);
+    const auto afterFailure = request("analysis.start");
+    if (!check(!afterFailure.isEmpty() && !complete(afterFailure).isEmpty() &&
+                   waitUntil([&] { return !player.mixTicket; }) && !player.failed &&
+                   host.mediaState()["position"].toDouble() < 100.,
+               "retry after a failed load does not inherit the previous fractional seek")) {
+        return 1;
+    }
+    room.setQueueMix("off");
+    player.setMode("off");
     room.analyze({{"path", QUrl::fromLocalFile(temp.filePath("missing.wav")).toString()}});
     if (!check(player.mode == "off" && analyses.isEmpty() && !room.property("busy").toBool(),
                "an invalid input never changes repeat mode")) {

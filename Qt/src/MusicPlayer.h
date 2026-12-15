@@ -70,6 +70,7 @@ class MusicPlayer : public QObject {
     // 服务持有唯一播放意图。非零票据只允许为当前曲目提交一次完整混音。
     QString continuousMix = "off";
     quint64 mixTicket = 0;
+    QString mixManifest; // The live service session, never persisted.
     void setContinuousMix(const QString &preset);
     void provideContinuousMix(quint64 ticket, const QString &path);
 #endif
@@ -125,12 +126,12 @@ class MusicPlayer : public QObject {
     qint64 m_endSerial = 0;
     double m_lastPoll = -1;
     std::optional<double> m_resumePosition;
+    double m_pendingMixFraction = -1.;
     bool m_resumePaused = false;
 #if RHINE_REHEARSAL
     QString m_analysisRepeatJob, m_modeBeforeAnalysis;
     void clearAnalysisRepeat();
     int m_mixEpoch = 0;
-    double m_pendingMixFraction = -1.;
     void waitForContinuousMix(bool reload);
 #endif
     bool m_restoringSession = false;

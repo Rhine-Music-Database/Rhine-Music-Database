@@ -488,11 +488,15 @@ ApplicationWindow {
         Loader {
             anchors.fill: parent
             readonly property bool requested: root.stageVisible
-            onRequestedChanged: {
+            Component.onCompleted: if (requested) syncSource()
+            onRequestedChanged: syncSource()
+            function syncSource() {
                 if (!requested) {
                     source = "";
                     return;
                 }
+                if (source.toString() !== "")
+                    return;
                 setSource("RehearsalStage.qml", {
                     session: root.rehearsal,
                     fontName: Qt.binding(() => root.font.family),

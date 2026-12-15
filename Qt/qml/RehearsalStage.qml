@@ -6,6 +6,7 @@ Item {
     required property var session
     required property string fontName
     property bool hasVideo: false
+    property bool preview: false
     readonly property var audio: session.audio
     readonly property real now: audio.positionMs
     readonly property bool hasLyrics: session.lines.length > 0
@@ -164,6 +165,23 @@ Item {
         color: stage.accurate ? stage.voice : stage.gold
         text: !stage.comparing ? "" : stage.accurate ? "音准 ✓" : stage.delta > 0 ? "偏高 ↓" : "偏低 ↑"
     }
+    // Coalesce microphone and transport updates. When the MV window has
+    // the main stage, keep the embedded preview at a lower refresh rate.
+    Timer {
+        id: repaint
+        objectName: "pitchRefresh"
+        interval: stage.preview ? 100 : 33
+        onTriggered: if (stage.visible) pitch.requestPaint()
+    }
+    function schedulePitch() {
+        if (visible && !repaint.running)
+            repaint.start();
+    }
+    Connections {
+        target: stage.session
+        enabled: stage.visible
+        function onTraceChanged() { stage.schedulePitch(); }
+    }
     Canvas {
         id: pitch
         anchors.left: parent.left
@@ -173,12 +191,9 @@ Item {
         anchors.top: legend.bottom
         anchors.topMargin: 4
         height: parent.height * (stage.hasLyrics ? 0.34 : 0.5)
-        readonly property var trace: stage.session.trace
-        onTraceChanged: requestPaint()
-        onWidthChanged: requestPaint()
-        onHeightChanged: requestPaint()
-        onVisibleChanged: if (visible)
-            requestPaint()
+        onWidthChanged: stage.schedulePitch()
+        onHeightChanged: stage.schedulePitch()
+        onVisibleChanged: stage.schedulePitch()
         onPaint: {
             if (height <= 0 || width <= 40)
                 return;
@@ -224,6 +239,7 @@ Item {
             ctx.strokeStyle = stage.voice;
             ctx.beginPath();
             let previous = -Infinity;
+            const trace = stage.session.trace;
             let lo = 0, hi = trace.length;
             while (lo < hi) {
                 const mid = (lo + hi) >> 1;
@@ -251,10 +267,9 @@ Item {
             ctx.restore();
         }
     }
-    onNowChanged: if (visible)
-        pitch.requestPaint()
-    onNotesChanged: pitch.requestPaint()
-    onSemitonesChanged: pitch.requestPaint()
+    onNowChanged: schedulePitch()
+    onNotesChanged: schedulePitch()
+    onSemitonesChanged: schedulePitch()
     Column {
         anchors.bottom: parent.bottom
         anchors.bottomMargin: Math.max(8, stage.height * 0.06)

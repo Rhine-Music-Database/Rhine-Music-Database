@@ -155,9 +155,8 @@ QStringList descriptions(const QList<QAudioDevice> &devices) {
     }
     return names;
 }
-}
 
-struct RehearsalAudio::State {
+struct AudioState {
     QTimer timer;
     QMediaDevices devices;
     QList<QAudioDevice> inputs, outputs;
@@ -174,8 +173,8 @@ struct RehearsalAudio::State {
     qint64 queuedFrames = 0;
     std::unique_ptr<QAudioSource> source;
     QIODevice *reader = nullptr;
+    QByteArray captureRemainder;
     bool monitor = false;
-    int micRequest = 0;
     double monitorVolume = .4, latency = 0, level = 0, pitch = -1;
     QVector<float> voice, feedback;
     QBuffer calibrationTone;
@@ -193,66 +192,312 @@ struct RehearsalAudio::State {
         pitch = -1;
     }
 };
-
-RehearsalAudio::RehearsalAudio(QObject *parent) : QObject(parent), d(std::make_unique<State>()) {
-    d->timer.setInterval(5);
-    d->timer.setTimerType(Qt::PreciseTimer);
-    connect(&d->timer, &QTimer::timeout, this, &RehearsalAudio::tick);
-    connect(&d->devices, &QMediaDevices::audioInputsChanged, this, &RehearsalAudio::refreshDevices);
-    connect(&d->devices, &QMediaDevices::audioOutputsChanged, this, &RehearsalAudio::refreshDevices);
 }
-RehearsalAudio::~RehearsalAudio() = default;
+
+// QML reads only copies. A queued mixer update can arrive after an explicit
+// pause, seek or track change, so always publish in stream sequence order.
+struct RehearsalAudio::Snapshot {
+    struct Controls {
+        bool loaded = false, playing = false, mic = false, monitor = false, calibrating = false;
+        int input = -1, output = -1;
+        double start = 0, duration = 0, speed = 1, volume = .8, monitorVolume = .4, latency = 0;
+        QString error;
+        QStringList inputs, outputs;
+        bool operator==(const Controls &) const = default;
+    } controls;
+    quint64 sequence = 0;
+    double position = 0, level = 0, pitch = -1, pitchTime = -1;
+    bool ended = false;
+};
+
+struct RehearsalAudio::Stream : QObject {
+    std::unique_ptr<AudioState> d;
+    QStringList inputNames, outputNames;
+    quint64 sequence = 0;
+    bool dirty = false, ended = false;
+    double pitchTime = -1;
+
+    void start(RehearsalAudio *owner) {
+        // These QObjects, including each QAudioSource/Sink and its QIODevice,
+        // are created, driven and released on this thread.
+        d = std::make_unique<AudioState>();
+        d->timer.setInterval(5);
+        d->timer.setTimerType(Qt::PreciseTimer);
+        connect(&d->timer, &QTimer::timeout, this, [this, owner] {
+            tick();
+            publish(owner);
+        });
+        const auto devicesChanged = [this, owner] {
+            refreshDevices();
+            publish(owner);
+        };
+        connect(&d->devices, &QMediaDevices::audioInputsChanged, this, devicesChanged);
+        connect(&d->devices, &QMediaDevices::audioOutputsChanged, this, devicesChanged);
+    }
+
+    Snapshot snapshot() {
+        dirty = false;
+        return {{loaded(), playing(), mic(), d->monitor, calibrating(), d->input, d->output, d->start,
+                 d->duration, d->speed, d->volume, d->monitorVolume, d->latency, d->error, inputNames,
+                 outputNames},
+                ++sequence,
+                d->position,
+                d->level,
+                d->pitch,
+                std::exchange(pitchTime, -1.),
+                std::exchange(ended, false)};
+    }
+
+    void publish(RehearsalAudio *owner) {
+        if (dirty) {
+            QMetaObject::invokeMethod(
+                owner, [owner, next = snapshot()] { owner->apply(next); }, Qt::QueuedConnection);
+        }
+    }
+
+    bool loaded() const {
+        return bool(d->original);
+    }
+    bool playing() const {
+        return bool(d->sink);
+    }
+    bool mic() const {
+        return bool(d->source);
+    }
+    bool calibrating() const {
+        return bool(d->calibrationSink);
+    }
+    void refreshDevices();
+    bool load(const QString &, const QJsonArray &, double, double, double);
+    void clear();
+    void mix(bool, const QJsonArray &);
+    void setVolume(double);
+    void setRate(double);
+    void setInputIndex(int);
+    void setOutputIndex(int);
+    void setMic(bool);
+    void setMonitor(bool);
+    void setMonitorVolume(double);
+    void setLatencyMs(double);
+    void play();
+    void pause();
+    void seek(double);
+    void loop(double, double);
+    void calibrate();
+    void tick();
+    void capture();
+    void stopCalibration();
+    void stopOutput();
+    void startOutput();
+    QJsonArray audibleAtPosition(double) const;
+    double songTime(double) const;
+    QByteArray render(const QAudioFormat &, qint64, int);
+};
+
+RehearsalAudio::RehearsalAudio(QObject *parent)
+    : QObject(parent), m_stream(new Stream), d(std::make_unique<Snapshot>()) {
+    m_stream->moveToThread(&m_audioThread);
+    connect(&m_audioThread, &QThread::started, m_stream, [this] { m_stream->start(this); });
+    connect(&m_audioThread, &QThread::finished, m_stream, &QObject::deleteLater);
+    m_audioThread.setObjectName(QStringLiteral("RhineRehearsalAudio"));
+    m_audioThread.start();
+}
+
+RehearsalAudio::~RehearsalAudio() {
+    m_audioThread.quit();
+    m_audioThread.wait();
+}
+
+void RehearsalAudio::apply(const Snapshot &next) {
+    if (next.sequence <= d->sequence) {
+        return;
+    }
+    const bool stateChanged = next.controls != d->controls;
+    const bool positionMoved = next.position != d->position;
+    const bool micUpdated = next.level != d->level || next.pitch != d->pitch;
+    *d = next;
+    if (stateChanged) {
+        emit changed();
+    }
+    if (positionMoved) {
+        emit positionChanged();
+    }
+    if (micUpdated) {
+        emit micChanged();
+    }
+    if (next.pitchTime >= 0 && d->sequence == next.sequence) {
+        emit pitch(next.pitchTime, next.pitch);
+    }
+    if (next.ended && d->sequence == next.sequence) {
+        emit finished();
+    }
+}
+
+// Commands are synchronous so callers can immediately inspect a load result
+// or delete closed WAV files. The audio thread never waits for the GUI.
+void RehearsalAudio::command(const std::function<void()> &action) {
+    Snapshot next;
+    QMetaObject::invokeMethod(
+        m_stream,
+        [&] {
+            action();
+            next = m_stream->snapshot();
+        },
+        Qt::BlockingQueuedConnection);
+    apply(next);
+}
+
+bool RehearsalAudio::load(const QString &original, const QJsonArray &tracks, double start, double duration,
+                          double leadIn) {
+    ++m_micRequest;
+    bool result = false;
+    command([&] { result = m_stream->load(original, tracks, start, duration, leadIn); });
+    return result;
+}
+void RehearsalAudio::clear() {
+    ++m_micRequest;
+    command([&] { m_stream->clear(); });
+}
+void RehearsalAudio::mix(bool original, const QJsonArray &tracks) {
+    command([&] { m_stream->mix(original, tracks); });
+}
+void RehearsalAudio::setMic(bool enabled) {
+    ++m_micRequest;
+    if (enabled && (!loaded() || mic())) {
+        return;
+    }
+#ifdef Q_OS_MACOS
+    if (enabled) {
+        QMicrophonePermission permission;
+        const auto status = qApp->checkPermission(permission);
+        if (status == Qt::PermissionStatus::Undetermined) {
+            qApp->requestPermission(permission, this, [this, request = m_micRequest](const QPermission &) {
+                if (m_micRequest == request) {
+                    setMic(true);
+                }
+            });
+            return;
+        }
+        if (status == Qt::PermissionStatus::Denied) {
+            command([&] { m_stream->d->error = QStringLiteral("请在系统设置中允许 RHINE 使用麦克风"); });
+            return;
+        }
+    }
+#endif
+    command([&] { m_stream->setMic(enabled); });
+}
+void RehearsalAudio::setRate(double value) {
+    command([&] { m_stream->setRate(value); });
+}
+void RehearsalAudio::setVolume(double value) {
+    command([&] { m_stream->setVolume(value); });
+}
+void RehearsalAudio::setInputIndex(int index) {
+    command([&] { m_stream->setInputIndex(index); });
+}
+void RehearsalAudio::setOutputIndex(int index) {
+    command([&] { m_stream->setOutputIndex(index); });
+}
+void RehearsalAudio::setMonitor(bool enabled) {
+    command([&] { m_stream->setMonitor(enabled); });
+}
+void RehearsalAudio::setMonitorVolume(double value) {
+    command([&] { m_stream->setMonitorVolume(value); });
+}
+void RehearsalAudio::setLatencyMs(double value) {
+    command([&] { m_stream->setLatencyMs(value); });
+}
+void RehearsalAudio::play() {
+    command([&] { m_stream->play(); });
+}
+void RehearsalAudio::pause() {
+    command([&] { m_stream->pause(); });
+}
+void RehearsalAudio::seek(double ms) {
+    command([&] { m_stream->seek(ms); });
+}
+void RehearsalAudio::loop(double a, double b) {
+    command([&] { m_stream->loop(a, b); });
+}
+void RehearsalAudio::calibrate() {
+    command([&] { m_stream->calibrate(); });
+}
+
+QJsonArray RehearsalAudio::activeTracks() const {
+    return playing() ? audibleAtPosition(positionMs()) : QJsonArray{};
+}
+QJsonArray RehearsalAudio::audibleAtPosition(double ms) const {
+    QJsonArray result;
+    QMetaObject::invokeMethod(
+        m_stream, [&] { result = m_stream->audibleAtPosition(ms); }, Qt::BlockingQueuedConnection);
+    return result;
+}
+QByteArray RehearsalAudio::render(const QAudioFormat &format, qint64 frame, int count) {
+    QByteArray result;
+    command([&] { result = m_stream->render(format, frame, count); });
+    return result;
+}
+
+QByteArray RehearsalAudio::completeFrames(QByteArray &remainder, QByteArray bytes, int frameSize) {
+    if (!remainder.isEmpty()) {
+        bytes.prepend(remainder);
+    }
+    const auto tail = bytes.size() % frameSize;
+    remainder = bytes.right(tail);
+    bytes.chop(tail);
+    return bytes;
+}
 
 bool RehearsalAudio::loaded() const {
-    return bool(d->original);
+    return d->controls.loaded;
 }
 bool RehearsalAudio::playing() const {
-    return bool(d->sink);
+    return d->controls.playing;
 }
 QString RehearsalAudio::error() const {
-    return d->error;
+    return d->controls.error;
 }
 double RehearsalAudio::positionMs() const {
     return d->position;
 }
 double RehearsalAudio::startMs() const {
-    return d->start;
+    return d->controls.start;
 }
 double RehearsalAudio::durationMs() const {
-    return d->duration;
+    return d->controls.duration;
 }
 double RehearsalAudio::volume() const {
-    return d->volume;
+    return d->controls.volume;
 }
 double RehearsalAudio::rate() const {
-    return d->speed;
+    return d->controls.speed;
 }
 QStringList RehearsalAudio::inputs() const {
-    return descriptions(d->inputs);
+    return d->controls.inputs;
 }
 QStringList RehearsalAudio::outputs() const {
-    return descriptions(d->outputs);
+    return d->controls.outputs;
 }
 int RehearsalAudio::inputIndex() const {
-    return d->input;
+    return d->controls.input;
 }
 int RehearsalAudio::outputIndex() const {
-    return d->output;
+    return d->controls.output;
 }
 bool RehearsalAudio::mic() const {
-    return bool(d->source);
+    return d->controls.mic;
 }
 bool RehearsalAudio::monitor() const {
-    return d->monitor;
+    return d->controls.monitor;
 }
 bool RehearsalAudio::calibrating() const {
-    return bool(d->calibrationSink);
+    return d->controls.calibrating;
 }
 double RehearsalAudio::monitorVolume() const {
-    return d->monitorVolume;
+    return d->controls.monitorVolume;
 }
 double RehearsalAudio::latencyMs() const {
-    return d->latency;
+    return d->controls.latency;
 }
 double RehearsalAudio::micLevel() const {
     return d->level;
@@ -261,13 +506,13 @@ double RehearsalAudio::pitchMidi() const {
     return d->pitch;
 }
 
-bool RehearsalAudio::load(const QString &original, const QJsonArray &tracks, double startMs,
-                          double durationMs, double leadInMs) {
+bool RehearsalAudio::Stream::load(const QString &original, const QJsonArray &tracks, double startMs,
+                                  double durationMs, double leadInMs) {
     clear();
     const auto fail = [this](const QString &detail) {
         d->tracks.clear();
         d->error = detail;
-        emit changed();
+        dirty = true;
         return false;
     };
     auto reference = std::make_unique<Recording>();
@@ -302,11 +547,11 @@ bool RehearsalAudio::load(const QString &original, const QJsonArray &tracks, dou
     d->original = std::move(reference);
     mix(true, {});
     refreshDevices();
-    emit positionChanged();
+    dirty = true;
     return true;
 }
 
-void RehearsalAudio::clear() {
+void RehearsalAudio::Stream::clear() {
     stopOutput();
     setMic(false);
     d->channels.clear();
@@ -315,11 +560,10 @@ void RehearsalAudio::clear() {
     d->base = d->start = d->position = d->duration = d->a = d->b = 0;
     d->speed = 1;
     d->error.clear();
-    emit changed();
-    emit positionChanged();
+    dirty = true;
 }
 
-void RehearsalAudio::mix(bool original, const QJsonArray &tracks) {
+void RehearsalAudio::Stream::mix(bool original, const QJsonArray &tracks) {
     d->channels.clear();
     if (!loaded()) {
         return;
@@ -344,11 +588,7 @@ void RehearsalAudio::mix(bool original, const QJsonArray &tracks) {
     }
 }
 
-QJsonArray RehearsalAudio::activeTracks() const {
-    return playing() ? audibleAtPosition(positionMs()) : QJsonArray{};
-}
-
-QJsonArray RehearsalAudio::audibleAtPosition(double position) const {
+QJsonArray RehearsalAudio::Stream::audibleAtPosition(double position) const {
     if (!loaded() || d->channels.empty() || d->volume <= 0 || position >= d->start + d->duration) {
         return {};
     }
@@ -406,21 +646,25 @@ QJsonArray RehearsalAudio::audibleAtPosition(double position) const {
     return ids;
 }
 
-void RehearsalAudio::setVolume(double value) {
+void RehearsalAudio::Stream::setVolume(double value) {
     if (std::isfinite(value)) {
         d->volume = std::clamp(value, 0., 1.);
-        emit changed();
+        dirty = true;
     }
 }
-void RehearsalAudio::setRate(double value) {
-    if (std::isfinite(value) && value != d->speed) {
-        d->speed = std::clamp(value, .5, 2.);
+void RehearsalAudio::Stream::setRate(double value) {
+    if (!std::isfinite(value)) {
+        return;
+    }
+    value = std::clamp(value, .5, 2.);
+    if (value != d->speed) {
+        d->speed = value;
         seek(d->position);
-        emit changed();
+        dirty = true;
     }
 }
 
-void RehearsalAudio::refreshDevices() {
+void RehearsalAudio::Stream::refreshDevices() {
     if (!loaded()) {
         return;
     }
@@ -441,6 +685,8 @@ void RehearsalAudio::refreshDevices() {
     };
     const bool inputLost = update(d->inputs, d->input, QMediaDevices::audioInputs());
     const bool outputLost = update(d->outputs, d->output, QMediaDevices::audioOutputs());
+    inputNames = descriptions(d->inputs);
+    outputNames = descriptions(d->outputs);
     if (inputLost || outputLost) {
         // 避免拔出耳机后意外在扬声器播放耳返或悄悄改用另一只麦克风。
         setMic(false);
@@ -449,9 +695,9 @@ void RehearsalAudio::refreshDevices() {
         }
         d->error = QStringLiteral("音频设备已断开，请重新选择设备");
     }
-    emit changed();
+    dirty = true;
 }
-void RehearsalAudio::setInputIndex(int index) {
+void RehearsalAudio::Stream::setInputIndex(int index) {
     if (index >= 0 && index < d->inputs.size() && index != d->input) {
         const bool on = mic();
         setMic(false);
@@ -459,10 +705,10 @@ void RehearsalAudio::setInputIndex(int index) {
         if (on) {
             setMic(true);
         }
-        emit changed();
+        dirty = true;
     }
 }
-void RehearsalAudio::setOutputIndex(int index) {
+void RehearsalAudio::Stream::setOutputIndex(int index) {
     if (index >= 0 && index < d->outputs.size() && index != d->output) {
         stopCalibration();
         setMonitor(false);
@@ -470,36 +716,36 @@ void RehearsalAudio::setOutputIndex(int index) {
         if (playing()) {
             startOutput();
         }
-        emit changed();
+        dirty = true;
     }
 }
 
-void RehearsalAudio::setMonitor(bool enabled) {
+void RehearsalAudio::Stream::setMonitor(bool enabled) {
     d->monitor = enabled && mic();
     d->feedback.clear();
     d->feedbackIndex = 0;
-    emit changed();
+    dirty = true;
 }
-void RehearsalAudio::setMonitorVolume(double value) {
+void RehearsalAudio::Stream::setMonitorVolume(double value) {
     if (std::isfinite(value)) {
         d->monitorVolume = std::clamp(value, 0., 1.);
-        emit changed();
+        dirty = true;
     }
 }
-void RehearsalAudio::setLatencyMs(double value) {
+void RehearsalAudio::Stream::setLatencyMs(double value) {
     if (std::isfinite(value)) {
         d->latency = std::clamp(value, -1000., 1000.);
-        emit changed();
+        dirty = true;
     }
 }
 
-void RehearsalAudio::setMic(bool enabled) {
-    ++d->micRequest;
+void RehearsalAudio::Stream::setMic(bool enabled) {
     if (!enabled) {
         stopCalibration();
         if (!mic()) {
             return;
         }
+        d->captureRemainder.clear();
         d->source.reset();
         d->reader = nullptr;
         d->monitor = false;
@@ -507,30 +753,12 @@ void RehearsalAudio::setMic(bool enabled) {
         if (!playing()) {
             d->timer.stop();
         }
-        emit micChanged();
-        emit changed();
+        dirty = true;
         return;
     }
     if (!loaded() || mic()) {
         return;
     }
-#ifdef Q_OS_MACOS
-    QMicrophonePermission permission;
-    const auto status = qApp->checkPermission(permission);
-    if (status == Qt::PermissionStatus::Undetermined) {
-        qApp->requestPermission(permission, this, [this, request = d->micRequest](const QPermission &) {
-            if (d->micRequest == request) {
-                setMic(true);
-            }
-        });
-        return;
-    }
-    if (status == Qt::PermissionStatus::Denied) {
-        d->error = QStringLiteral("请在系统设置中允许 RHINE 使用麦克风");
-        emit changed();
-        return;
-    }
-#endif
     const auto device = d->inputs.value(d->input);
     if (!device.isNull() && device.preferredFormat().isValid()) {
         d->source = std::make_unique<QAudioSource>(device, device.preferredFormat());
@@ -538,6 +766,7 @@ void RehearsalAudio::setMic(bool enabled) {
         d->reader = d->source->start();
     }
     if (!d->reader || d->source->error() != QtAudio::NoError) {
+        d->captureRemainder.clear();
         d->source.reset();
         d->reader = nullptr;
         d->error = QStringLiteral("无法打开麦克风，请检查设备及录音权限");
@@ -545,10 +774,10 @@ void RehearsalAudio::setMic(bool enabled) {
         d->error.clear();
         d->timer.start();
     }
-    emit changed();
+    dirty = true;
 }
 
-void RehearsalAudio::stopOutput() {
+void RehearsalAudio::Stream::stopOutput() {
     if (d->sink) {
         d->sink->reset();
         d->sink.reset();
@@ -562,7 +791,7 @@ void RehearsalAudio::stopOutput() {
         d->timer.stop();
     }
 }
-void RehearsalAudio::startOutput() {
+void RehearsalAudio::Stream::startOutput() {
     stopCalibration();
     stopOutput();
     d->base = d->position;
@@ -579,9 +808,9 @@ void RehearsalAudio::startOutput() {
         d->error.clear();
         d->timer.start();
     }
-    emit changed();
+    dirty = true;
 }
-void RehearsalAudio::play() {
+void RehearsalAudio::Stream::play() {
     if (loaded() && !playing()) {
         if (d->position >= d->start + d->duration) {
             d->position = d->b > d->a ? d->a : d->start;
@@ -589,13 +818,13 @@ void RehearsalAudio::play() {
         startOutput();
     }
 }
-void RehearsalAudio::pause() {
+void RehearsalAudio::Stream::pause() {
     if (playing()) {
         stopOutput();
-        emit changed();
+        dirty = true;
     }
 }
-void RehearsalAudio::seek(double ms) {
+void RehearsalAudio::Stream::seek(double ms) {
     if (!loaded() || !std::isfinite(ms)) {
         return;
     }
@@ -608,10 +837,9 @@ void RehearsalAudio::seek(double ms) {
     if (playing()) {
         startOutput();
     }
-    emit micChanged();
-    emit positionChanged();
+    dirty = true;
 }
-void RehearsalAudio::loop(double aMs, double bMs) {
+void RehearsalAudio::Stream::loop(double aMs, double bMs) {
     d->a = d->b = 0;
     if (std::isfinite(aMs) && std::isfinite(bMs)) {
         const double a = std::max(aMs, d->start), b = std::min(bMs, d->start + d->duration);
@@ -622,13 +850,13 @@ void RehearsalAudio::loop(double aMs, double bMs) {
     }
     seek(d->position);
 }
-double RehearsalAudio::songTime(double elapsedMs) const {
+double RehearsalAudio::Stream::songTime(double elapsedMs) const {
     const double t = d->base + elapsedMs * d->speed;
     return d->b > d->a && t >= d->b ? d->a + std::fmod(t - d->a, d->b - d->a) : t;
 }
 
 // 所有乐器使用同一输出采样序号，循环在采样边界内完成，时钟不依赖 UI 的帧率。
-QByteArray RehearsalAudio::render(const QAudioFormat &format, qint64 frame, int count) {
+QByteArray RehearsalAudio::Stream::render(const QAudioFormat &format, qint64 frame, int count) {
     QByteArray result(format.bytesPerFrame() * count, Qt::Uninitialized);
     char *out = result.data();
     const int channels = format.channelCount();
@@ -668,7 +896,7 @@ QByteArray RehearsalAudio::render(const QAudioFormat &format, qint64 frame, int 
     return result;
 }
 
-void RehearsalAudio::tick() {
+void RehearsalAudio::Stream::tick() {
     if (mic()) {
         capture();
     }
@@ -678,7 +906,7 @@ void RehearsalAudio::tick() {
     const auto fail = [this] {
         stopOutput();
         d->error = QStringLiteral("音频输出中断，请检查设备");
-        emit changed();
+        dirty = true;
     };
     if (d->sink->error() != QtAudio::NoError) {
         fail();
@@ -709,15 +937,14 @@ void RehearsalAudio::tick() {
         (heardMs + .1 >= submittedMs || d->sink->state() == QtAudio::IdleState)) {
         stopOutput();
         d->position = d->start + d->duration;
-        emit positionChanged();
-        emit changed();
-        emit finished();
+        dirty = true;
+        ended = true;
         return;
     }
     const double ms = std::min(songTime(heardMs), d->start + d->duration);
     if (ms < d->position || ms - d->position >= 10.) {
         d->position = ms;
-        emit positionChanged();
+        dirty = true;
     }
 }
 
@@ -755,15 +982,15 @@ double RehearsalAudio::detectPitch(const float *samples, int count, int sampleRa
     return -1;
 }
 
-void RehearsalAudio::capture() {
+void RehearsalAudio::Stream::capture() {
     if (d->source->error() != QtAudio::NoError || d->source->state() == QtAudio::StoppedState) {
         d->error = QStringLiteral("麦克风已断开，请检查设备及录音权限");
         setMic(false);
         return;
     }
     const auto format = d->source->format();
-    const auto bytes = d->reader->readAll();
     const int size = format.bytesPerFrame();
+    const auto bytes = completeFrames(d->captureRemainder, d->reader->readAll(), size);
     const int factor = std::max(1, format.sampleRate() / 11025);
     const int rate = format.sampleRate() / factor;
     for (qsizetype i = 0; i + size <= bytes.size(); i += size) {
@@ -790,7 +1017,7 @@ void RehearsalAudio::capture() {
         } else {
             d->latency = ms;
         }
-        emit changed();
+        dirty = true;
         return;
     }
     if (d->feedback.size() > format.sampleRate() / 20) {
@@ -809,11 +1036,11 @@ void RehearsalAudio::capture() {
     }
     d->level = std::min(peak, 1.);
     d->pitch = detectPitch(d->voice.constData(), window, rate);
-    emit micChanged();
+    dirty = true;
     if (playing()) {
         const double time = d->position - (20. + d->latency) * d->speed;
         if (time >= d->start && time < d->start + d->duration) {
-            emit pitch(time, d->pitch);
+            pitchTime = time;
         }
     }
 }
@@ -852,13 +1079,13 @@ double RehearsalAudio::measuredLatency(const QVector<float> &signal, int sampleR
     return latency;
 }
 
-void RehearsalAudio::stopCalibration() {
+void RehearsalAudio::Stream::stopCalibration() {
     d->calibrationSink.reset();
     d->calibrationTone.close();
     d->measurement.clear();
 }
 
-void RehearsalAudio::calibrate() {
+void RehearsalAudio::Stream::calibrate() {
     if (calibrating()) {
         return;
     }
@@ -866,7 +1093,7 @@ void RehearsalAudio::calibrate() {
     const auto format = device.preferredFormat();
     if (!mic() || playing() || device.isNull() || !format.isValid()) {
         d->error = QStringLiteral("请先暂停歌曲并打开麦克风，确认已连接输出设备");
-        emit changed();
+        dirty = true;
         return;
     }
     QByteArray tone(format.bytesForDuration(300000), Qt::Uninitialized);
@@ -882,7 +1109,10 @@ void RehearsalAudio::calibrate() {
     d->calibrationTone.open(QIODevice::ReadOnly);
     d->calibrationSink = std::make_unique<QAudioSink>(device, format);
     d->calibrationSink->setBufferSize(format.bytesForDuration(60000));
-    d->reader->readAll();
+    // Discard old complete frames but retain any tail for alignment of the next read.
+    completeFrames(d->captureRemainder, d->reader->readAll(), d->source->format().bytesPerFrame());
+    d->flushVoice();
+    d->measurement.clear();
     d->calibrationSink->start(&d->calibrationTone);
     d->calibrationTimer.start();
     d->error.clear();
@@ -890,5 +1120,5 @@ void RehearsalAudio::calibrate() {
         stopCalibration();
         d->error = QStringLiteral("无法播放校准音，请检查输出设备");
     }
-    emit changed();
+    dirty = true;
 }

@@ -727,6 +727,12 @@ void AudioPlayer::restorePlaybackPosition() {
     if (!ready || outputUnavailable || recoveryPosition < 0) {
         return;
     }
+    if (recoveryFraction >= 0. && player->isSeekable()) {
+        recoveryPosition = qint64(player->duration() * recoveryFraction);
+        pcm.reset(output.device(), outputPolicy, recoveryPosition);
+        pcm.pause(!playbackRequested);
+    }
+    recoveryFraction = -1.;
     // 不能跳转的实时流只能从当前起点恢复，不能因等待 seekable 而永久停住。
     const auto position = player->isSeekable() ? recoveryPosition : 0;
     recoveryPosition = -1;
@@ -926,7 +932,7 @@ bool AudioPlayer::applyPendingOutputFormatObservation() {
  * 校验音源并交给系统解码播放，沿用原生状态和错误反馈。
  */
 bool AudioPlayer::load(QString input, bool offline, bool alternative, QString provider, double position,
-                       bool paused, CacheOptions cacheOptions) {
+                       bool paused, CacheOptions cacheOptions, double initialFraction) {
     if (!std::isfinite(position) || position < 0 || position > 1e12) {
         return false;
     }
@@ -990,7 +996,10 @@ bool AudioPlayer::load(QString input, bool offline, bool alternative, QString pr
     progressClock.restart();
     pendingSource.clear();
     followDefaultOutput();
-    recoveryPosition = position > 0 ? qint64(position) : -1;
+    // Keep playback gated until the decoder knows the duration, even when
+    // the previous source had no timeline and the requested position was 0.
+    recoveryFraction = initialFraction >= 0. ? std::min(1., initialFraction) : -1.;
+    recoveryPosition = recoveryFraction >= 0. ? 0 : (position > 0 ? qint64(position) : -1);
     lastPosition = qint64(position);
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     if (useApplePlayback) {
@@ -1162,6 +1171,7 @@ void AudioPlayer::control(QString action, double value) {
         createPlayer();
         lastPosition = 0;
         recoveryPosition = -1;
+        recoveryFraction = -1.;
         pendingSource.clear();
         error.clear();
         errorCode = 0;
@@ -1171,6 +1181,7 @@ void AudioPlayer::control(QString action, double value) {
         failureRecoverable = false;
         progressClock.invalidate();
     } else if (action == "seek" && player->isSeekable()) {
+        recoveryFraction = -1.;
         clearSpectrum();
         progressClock.restart();
         lastPosition = qint64(std::clamp(value, 0., double(player->duration())));
@@ -2476,6 +2487,10 @@ void AudioPlayer::checkApplePlayback() {
         return;
     }
     if (recoveryPosition >= 0) {
+        if (recoveryFraction >= 0.) {
+            recoveryPosition = qint64(applePlayer->duration() * recoveryFraction);
+            recoveryFraction = -1.;
+        }
         const auto position = std::min(recoveryPosition, applePlayer->duration());
         recoveryPosition = -1;
         if (applePlayer->isSeekable() && position > 0) {
@@ -2556,6 +2571,7 @@ void AudioPlayer::controlApplePlayback(const QString &action, double value) {
     } else if (action == "seek" && state()["seekable"].toBool()) {
         resetAppleTransitionSchedule();
         recoveryPosition = -1;
+        recoveryFraction = -1.;
         sourceEnded = false;
         lastPosition = qint64(std::clamp(value, 0., double(applePlayer->duration())));
         applePlayer->seek(lastPosition);

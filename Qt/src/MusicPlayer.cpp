@@ -1,4 +1,7 @@
 #include "MusicPlayer.h"
+#if RHINE_REHEARSAL
+#include "RehearsalFiles.h"
+#endif
 #if RHINE_SENTRY
 #include "SentryTelemetry.h"
 #endif
@@ -353,6 +356,7 @@ void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std:
     const auto generation = ++m_generation;
 #if RHINE_REHEARSAL
     mixTicket = 0;
+    mixManifest.clear();
     m_pendingMixFraction = -1.;
 #endif
     m_resumePosition = resume ? std::optional<double>(resume->value("position").toDouble())
@@ -439,6 +443,9 @@ void MusicPlayer::setContinuousMix(const QString &preset) {
 #endif
     continuousMix = preset;
     mixTicket = 0;
+    if (preset == "off") {
+        mixManifest.clear();
+    }
     if (current.isEmpty()) {
         emit changed();
         return;
@@ -500,6 +507,7 @@ void MusicPlayer::provideContinuousMix(quint64 ticket, const QString &path) {
         return;
     }
     mixTicket = 0;
+    mixManifest = RehearsalFiles::manifestPath(QFileInfo(path).dir().filePath("manifest.json"));
     m_pendingMixFraction = -1.;
     m_resumePosition.reset();
     state = QJsonObject::fromVariantMap(m_host->mediaState());
@@ -572,11 +580,13 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
         }
         m_host->mediaMetadata(track["title"].toString(), track["artist"].toString(),
                               track["album"].toString(), track["cover"].toString());
-        if (!alreadyPlaying && !m_host->mediaLoad(url.toString(), false, m_resumePosition.value_or(0),
-                                                  m_resumePosition && m_resumePaused)) {
+        if (!alreadyPlaying &&
+            !m_host->mediaLoadWithCache(url.toString(), false, m_resumePosition.value_or(0),
+                                        m_resumePosition && m_resumePaused, {}, m_pendingMixFraction)) {
             fail(QStringLiteral("本地音频无法加载"), FailureReason::LocalLoad);
             return;
         }
+        m_pendingMixFraction = -1.;
         m_resumePosition.reset();
         m_endSerial = m_host->mediaState().value("ended").toLongLong();
         actualQuality = localQuality(track);
@@ -612,7 +622,8 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
         options.meta = entry.meta;
         options.pin = std::move(pin);
         if (!m_host->mediaLoadWithCache(fileUrl, false, m_resumePosition.value_or(0),
-                                        m_resumePosition && m_resumePaused, std::move(options))) {
+                                        m_resumePosition && m_resumePaused, std::move(options),
+                                        m_pendingMixFraction)) {
             return false;
         }
         cachedPlayback = true;
@@ -710,7 +721,8 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
                 options.meta = buildCacheMeta(audio, cacheQuality);
             }
             if (!m_host->mediaLoadWithCache(url, alternative, m_resumePosition.value_or(0),
-                                            m_resumePosition && m_resumePaused, std::move(options))) {
+                                            m_resumePosition && m_resumePaused, std::move(options),
+                                            m_pendingMixFraction)) {
                 fail(QStringLiteral("音频地址不可用"), FailureReason::OnlineLoad);
                 return;
             }
@@ -727,6 +739,7 @@ QString MusicPlayer::effectivePlaybackQuality() const {
 /** 更新一次在线曲目状态；自然加载和接管已播放音源共用历史及音质处理。 */
 void MusicPlayer::finishOnlinePlayback(const QJsonObject &track, const QJsonObject &audio,
                                          bool reload) {
+    m_pendingMixFraction = -1.;
     m_resumePosition.reset();
     m_endSerial = m_host->mediaState().value("ended").toLongLong();
     auto entry = track;
@@ -757,6 +770,7 @@ void MusicPlayer::finishOnlinePlayback(const QJsonObject &track, const QJsonObje
 }
 
 void MusicPlayer::fail(QString error, FailureReason reason, const QJsonObject &details) {
+    m_pendingMixFraction = -1.;
 #if RHINE_REHEARSAL
     mixTicket = 0;
 #endif
@@ -1052,12 +1066,6 @@ void MusicPlayer::tick(double time, bool force) {
     for (auto it = update.begin(); it != update.end(); ++it) {
         state[it.key()] = it.value();
     }
-#if RHINE_REHEARSAL
-    // 尚无时长时请求过跳转，随后在等待中切回原声。
-    if (m_pendingMixFraction >= 0 && !loading && state["seekable"].toBool() && state["duration"].toDouble() > 0) {
-        seek(m_pendingMixFraction);
-    }
-#endif
 #ifdef Q_OS_IOS
     if (m_playbackBackgroundTask && !loading && (state["playing"].toBool() || !state["requested"].toBool())) {
         m_playbackBackgroundTask.reset();
@@ -1297,6 +1305,7 @@ void MusicPlayer::stop() {
 #if RHINE_REHEARSAL
     clearAnalysisRepeat();
     mixTicket = 0;
+    mixManifest.clear();
     m_pendingMixFraction = -1.;
 #endif
     m_resumePosition.reset();
@@ -1473,6 +1482,7 @@ QJsonObject MusicPlayer::playbackSnapshot() const {
             {"modeBeforeAnalysis", m_modeBeforeAnalysis},
             {"continuousMix", continuousMix},
             {"mixTicket", qint64(mixTicket)},
+            {"mixManifest", mixManifest},
 #endif
             {"queue", queue.toJson()},
             {"collectionKey", queue.collectionKey()},
@@ -1518,6 +1528,7 @@ void MusicPlayer::applyPlaybackSnapshot() {
     m_modeBeforeAnalysis = snapshot["modeBeforeAnalysis"].toString();
     continuousMix = snapshot["continuousMix"].toString("off");
     mixTicket = quint64(snapshot["mixTicket"].toInteger());
+    mixManifest = snapshot["mixManifest"].toString();
 #endif
     state = snapshot["state"].toObject();
     setLoading(snapshot["loading"].toBool());

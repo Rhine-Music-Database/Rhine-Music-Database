@@ -28,6 +28,7 @@ class RehearsalController : public QObject {
     Q_PROPERTY(bool busy MEMBER m_busy NOTIFY changed FINAL)
     Q_PROPERTY(bool ready READ ready NOTIFY changed)
     Q_PROPERTY(QString modelId READ modelId NOTIFY changed)
+    Q_PROPERTY(QString songIdentity READ songIdentity NOTIFY changed)
     Q_PROPERTY(QString backendLabel READ backendLabel NOTIFY changed)
     Q_PROPERTY(QVariantMap analysisOptions READ analysisOptions NOTIFY changed)
     Q_PROPERTY(QString queueMix READ queueMix WRITE setQueueMix NOTIFY changed)
@@ -95,6 +96,9 @@ class RehearsalController : public QObject {
     Q_INVOKABLE void nextQueueTrack();
     QString modelId() const {
         return m_modelId;
+    }
+    QString songIdentity() const {
+        return m_key;
     }
     QString backendLabel() const {
         return m_backendLabel;

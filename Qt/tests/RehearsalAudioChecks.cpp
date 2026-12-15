@@ -56,6 +56,32 @@ bool close(double value, double expected) {
 
 class RehearsalAudioRegression {
   public:
+    static bool captureChecks() {
+        QByteArray pcm;
+        for (int i = 0; i < 96; ++i) {
+            pcm.append(char(i));
+        }
+        // Multipart reads can end inside a sample or between stereo channels.
+        for (int stride : {1, 2, 4, 6, 8}) {
+            for (int chunk = 1; chunk <= 2 * stride + 1; ++chunk) {
+                QByteArray tail, output;
+                for (int i = 0; i < pcm.size(); i += chunk) {
+                    const auto complete = RehearsalAudio::completeFrames(tail, pcm.mid(i, chunk), stride);
+                    if (!check(complete.size() % stride == 0 && tail.size() < stride &&
+                                   RehearsalAudio::completeFrames(tail, {}, stride).isEmpty(),
+                               "only complete microphone frames reach pitch and monitoring")) {
+                        return false;
+                    }
+                    output.append(complete);
+                }
+                if (!check(output == pcm && tail.isEmpty(), "split microphone frames retain byte order")) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     static bool pitchChecks() {
         constexpr int rate = 12000;
         QVector<float> samples(rate / 25);
@@ -203,6 +229,15 @@ class RehearsalAudioRegression {
                     "loop boundaries wrap continuously at output sample rate");
         audio.setRate(2.);
         ok &= check(close(sample(300), -.25) && close(sample(480), .25), "speed changes preserve loop");
+        bool worker = false;
+        audio.command([&] { worker = QThread::currentThread() != audio.thread(); });
+        ok &= check(worker, "audio commands are handled outside the GUI thread");
+        int changes = 0;
+        const auto connection = QObject::connect(&audio, &RehearsalAudio::changed, [&] { ++changes; });
+        audio.setRate(3.);
+        audio.setRate(4.);
+        QObject::disconnect(connection);
+        ok &= check(changes == 0 && audio.rate() == 2., "repeated clamped speeds leave playback unchanged");
         audio.loop(0., 0.);
         audio.seek(30900.);
         ok &= check(audio.render(format, 0, 5000).size() == 2400 * format.bytesPerFrame(),
@@ -223,7 +258,13 @@ class RehearsalAudioRegression {
             QTimer::singleShot(3500, &wait, &QEventLoop::quit);
             audio.play();
             if (audio.playing()) {
-                wait.exec();
+                // Simulate a blocked GUI. The worker must keep feeding the device.
+                QThread::msleep(180);
+                audio.command([] {});
+                ok &= check(audio.positionMs() > 30000., "playback advances without the GUI event loop");
+                if (!finished) {
+                    wait.exec();
+                }
             }
             ok &= check(finished && !audio.playing() && close(audio.positionMs(), 31000.),
                         "device drains the selected audio and stops at the expected position");
@@ -231,6 +272,28 @@ class RehearsalAudioRegression {
                 std::fprintf(stderr, "Output failure at %.1fms: %s\n", audio.positionMs(),
                              qPrintable(audio.error()));
             }
+
+            // Queue playback updates with no GUI loop, then clear while the
+            // device is active. Old positions must never revive the session.
+            audio.play();
+            ok &= check(audio.playing(), "restart the silent output before clearing");
+            QThread::msleep(120);
+            audio.clear();
+            QCoreApplication::processEvents();
+            ok &= check(!audio.loaded() && !audio.playing() && audio.positionMs() == 0.,
+                        "clearing invalidates queued playback updates");
+
+            // Closing the application can tear down the owner with audio
+            // still playing and events in flight. Do not call pause or clear.
+            {
+                RehearsalAudio closing;
+                ok &= check(closing.load(original, tracks, 0., 1000., 100.), "load for active shutdown");
+                closing.setVolume(0.);
+                closing.play();
+                ok &= check(closing.playing(), "start silent output before active shutdown");
+                QThread::msleep(80);
+            }
+            QCoreApplication::processEvents();
         }
         audio.clear();
         ok &= check(!audio.loaded() && !audio.mic() && !audio.playing(), "clear closes the session");
@@ -248,8 +311,8 @@ class RehearsalAudioRegression {
 
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
-    return RehearsalAudioRegression::pitchChecks() && RehearsalAudioRegression::activityChecks() &&
-                   RehearsalAudioRegression::mixChecks()
+    return RehearsalAudioRegression::captureChecks() && RehearsalAudioRegression::pitchChecks() &&
+                   RehearsalAudioRegression::activityChecks() && RehearsalAudioRegression::mixChecks()
                ? 0
                : 1;
 }

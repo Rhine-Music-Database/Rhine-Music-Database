@@ -61,26 +61,29 @@ FocusScope {
     property bool midiOnly: false
     property string path: ""
     property bool advanced: false
+    // Session.changed also reports progress. Ignore those notifications while
+    // the user is editing, but reset even when two songs have the same title.
+    readonly property string savedForm: JSON.stringify([session.songIdentity, session.analysisOptions])
+    property bool formReady: false
+    onSavedFormChanged: if (formReady) restoreAnalysisOptions()
 
     function analysisOptions() {
         return {
             path: desk.path,
             mode: sourceModes[mode.currentIndex],
             strings: mode.currentIndex === 0 && bowedStrings.checked,
-            start: range.currentIndex === 1 ? Number(start.text) : 0,
-            duration: range.currentIndex === 1 ? Number(duration.text) : 0,
+            start: range.currentIndex === 1 ? start.numberOr(0) : 0,
+            duration: range.currentIndex === 1 ? duration.numberOr(0) : 0,
             voices: voices.currentIndex + 1,
             sensitivity: sensitivity.value,
-            bpm: Number(bpm.text),
-            beat: beatAt.text === "" ? -1 : Number(beatAt.text),
+            bpm: bpm.numberOr(0),
+            beat: beatAt.numberOr(-1),
             device: mode.currentIndex === 0 ? ["auto", "cpu", "dml"][device.currentIndex] : "auto"
         };
     }
     function restoreAnalysisOptions() {
-        const saved = session.analysisOptions;
-        bowedStrings.checked = saved?.mode === "mix" && saved.strings === true;
-        if (!saved || !saved.mode)
-            return;
+        const saved = session.analysisOptions || {};
+        bowedStrings.checked = saved.mode === "mix" && saved.strings === true;
         mode.currentIndex = Math.max(0, sourceModes.indexOf(saved.mode));
         desk.path = saved.path || "";
         range.currentIndex = saved.start > 0 || saved.duration > 0 ? 1 : 0;
@@ -92,7 +95,10 @@ FocusScope {
         beatAt.text = saved.beat >= 0 ? String(saved.beat) : "";
         device.currentIndex = saved.device === "cpu" ? 1 : windows && saved.device === "dml" ? 2 : 0;
     }
-    Component.onCompleted: restoreAnalysisOptions()
+    Component.onCompleted: {
+        restoreAnalysisOptions();
+        formReady = true;
+    }
 
     function chooseModel(id, fromOptions) {
         if (session.busy || queueActive || session.modelId === id)
@@ -117,7 +123,9 @@ FocusScope {
         audio.seek(Math.max(audio.startMs, Math.min(endMs, audio.positionMs + delta * 60000 / (session.bpm || 120))));
     }
     function back() {
-        if (engine.approvalRequired)
+        if (compact)
+            session.close();
+        else if (engine.approvalRequired)
             engine.decline();
         else if (devices)
             devices = false;
@@ -405,6 +413,10 @@ FocusScope {
     }
     component Seconds: TextField {
         id: field
+        function numberOr(fallback) {
+            const value = Number(text);
+            return acceptableInput && text.trim() !== "" && Number.isFinite(value) ? value : fallback;
+        }
         implicitWidth: 84
         implicitHeight: 32
         maximumLength: 9
@@ -646,6 +658,7 @@ FocusScope {
                             }
                             MenuSelect {
                                 id: range
+                                objectName: "rehearsalRange"
                                 model: ["完整歌曲", "指定片段"]
                             }
                         }
@@ -657,6 +670,7 @@ FocusScope {
                             }
                             Seconds {
                                 id: start
+                                objectName: "rehearsalStart"
                                 placeholderText: "0"
                                 Accessible.name: "起点（秒）"
                             }
@@ -665,6 +679,7 @@ FocusScope {
                             }
                             Seconds {
                                 id: duration
+                                objectName: "rehearsalDuration"
                                 placeholderText: "至结尾"
                                 Accessible.name: "长度（秒）"
                             }
@@ -747,6 +762,7 @@ FocusScope {
                             }
                             Seconds {
                                 id: bpm
+                                objectName: "rehearsalBpm"
                                 placeholderText: "自动"
                                 Accessible.name: "速度 BPM"
                             }
@@ -755,6 +771,7 @@ FocusScope {
                             }
                             Seconds {
                                 id: beatAt
+                                objectName: "rehearsalBeatAt"
                                 placeholderText: "自动"
                                 Accessible.name: "片段内拍点（秒）"
                             }
@@ -1201,8 +1218,12 @@ FocusScope {
                     implicitWidth: desk.narrow ? 118 : 172
                     model: desk.vocals.map(t => t.label)
                     selectedIndex: desk.leadIndex
-                    displayText: desk.leadIndex < 0 ? "自由哼唱" : desk.vocals[desk.leadIndex].label
-                    onActivated: index => desk.session.track(desk.vocals[index].id, "lead", 0)
+                    displayText: desk.vocals[desk.leadIndex]?.label ?? "自由哼唱"
+                    onActivated: index => {
+                        const voice = desk.vocals[index];
+                        if (voice)
+                            desk.session.track(voice.id, "lead", 0);
+                    }
                 }
                 Key {
                     objectName: "rehearsalGuide"
@@ -1253,6 +1274,7 @@ FocusScope {
                     objectName: "rehearsalStage"
                     session: desk.session
                     fontName: desk.fontName
+                    preview: desk.session.stage
                 }
             }
             RowLayout {

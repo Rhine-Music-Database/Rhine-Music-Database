@@ -34,7 +34,6 @@ class RehearsalBand : public QObject {
     RehearsalSource::File m_copy;
     QTimer m_refresh, m_clock;
     QString m_key, m_mix, m_session, m_job;
-    QStringList m_cancelled;
     QJsonObject m_activity;
     double m_lastPosition = -1;
     qint64 m_marker = -1, m_readyMarker = -1;

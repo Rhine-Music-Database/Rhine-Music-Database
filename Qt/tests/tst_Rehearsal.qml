@@ -46,6 +46,7 @@ Item {
         property bool band: true
         property bool looping: false
         property string title: "本地测试歌曲"
+        property string songIdentity: "song-one"
         property string cover: ""
         property string status: ""
         property string leadId: "voice_1"
@@ -183,6 +184,8 @@ Item {
             pane.advanced = false;
             model.action = [];
             model.busy = false;
+            model.stage = false;
+            model.songIdentity = "song-one";
             model.modelId = "demucs";
             model.cachedModel = "";
             model.backendLabel = "";
@@ -281,6 +284,64 @@ Item {
             verify(model.ready);
             verify(button("karaokeRoformer").selected);
             verify(!pane.editing);
+        }
+        function test_incompleteNumbers() {
+            model.ready = false;
+            button("rehearsalRange").currentIndex = 1;
+            pane.advanced = true;
+            for (const field of ["Start", "Duration", "Bpm", "BeatAt"])
+                button("rehearsal" + field).text = ".";
+            mouseClick(button("startAnalysis"));
+            compare(model.options.start, 0);
+            compare(model.options.duration, 0);
+            compare(model.options.bpm, 0);
+            compare(model.options.beat, -1);
+            button("rehearsalBeatAt").text = "0";
+            compare(pane.analysisOptions().beat, 0);
+            button("rehearsalStart").text = "1.75";
+            compare(pane.analysisOptions().start, 1.75);
+        }
+        function test_resetFormOnSongAndOptionsChange() {
+            model.ready = false;
+            pane.path = "file:///edited.wav";
+            model.progress = 0.5;
+            model.analysisOptions = {mode: "mix"};
+            compare(pane.path, "file:///edited.wav");
+            model.queueMix = "vocals";
+            model.songIdentity = "another-track-with-the-same-title";
+            model.queueMix = "off";
+            compare(pane.path, "");
+            model.analysisOptions = {mode: "stems", path: "file:///folder", voices: 2};
+            compare(pane.path, "file:///folder");
+            compare(pane.analysisOptions().voices, 2);
+            model.analysisOptions = {};
+            compare(pane.analysisOptions().mode, "mix");
+            compare(pane.analysisOptions().voices, 4);
+            compare(pane.path, "");
+        }
+        function test_compactEscapeClosesDespiteHiddenPanels() {
+            pane.setup = true;
+            model.engine.approvalRequired = true;
+            pane.width = pane.height - 1;
+            pane.forceActiveFocus();
+            keyClick(Qt.Key_Escape);
+            compare(model.action, ["close"]);
+            verify(model.engine.approvalRequired);
+        }
+        function test_stagePreviewAndChangingVocalList() {
+            mouseClick(button("rehearsalKaraoke"));
+            const live = button("rehearsalStage");
+            const timer = findChild(live, "pitchRefresh");
+            compare(timer.interval, 33);
+            model.stage = true;
+            compare(timer.interval, 100);
+            const voice = button("rehearsalVoice");
+            model.tracks = [];
+            compare(voice.displayText, "自由哼唱");
+            voice.activated(0);
+            compare(model.action, []);
+            model.stage = false;
+            compare(timer.interval, 33);
         }
         function test_narrowModelLabels() {
             pane.width = pane.height;

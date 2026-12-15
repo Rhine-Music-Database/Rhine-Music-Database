@@ -1,5 +1,8 @@
 #include <QtGlobal>
 #include "PlaybackService.h"
+#if RHINE_REHEARSAL
+#include "RehearsalFiles.h"
+#endif
 #if RHINE_SENTRY
 #include "SentryTelemetry.h"
 #endif
@@ -264,6 +267,7 @@ PlaybackService::PlaybackService(QString root, QString guiExecutable, bool offli
                 if (guiDisconnected) {
                     m_gui.clear();
 #if RHINE_REHEARSAL
+                    m_detachedMixManifest = m_player.mixManifest;
                     if (m_player.mode != m_player.preferredMode()) {
                         m_player.setMode(m_player.preferredMode());
                     }
@@ -616,6 +620,14 @@ void PlaybackService::dispatch(QLocalSocket *socket, const QJsonObject &request)
 #endif
         } else {
             m_gui = socket;
+#if RHINE_REHEARSAL
+            // Playback may have advanced while there was no UI to retire
+            // the previous session. Otherwise hand it to the new UI.
+            if (m_detachedMixManifest != m_player.mixManifest) {
+                RehearsalFiles::clearTemporary(m_detachedMixManifest);
+            }
+            m_detachedMixManifest.clear();
+#endif
 #ifdef Q_OS_WIN
             m_interfaceDeadline.stop();
 #endif
@@ -908,5 +920,12 @@ void PlaybackService::shutdown() {
         }
     }
     m_host.shutdown();
+#if RHINE_REHEARSAL
+    // AudioPlayer has released the WAV handle, including on Windows.
+    RehearsalFiles::clearTemporary(m_player.mixManifest);
+    if (m_detachedMixManifest != m_player.mixManifest) {
+        RehearsalFiles::clearTemporary(m_detachedMixManifest);
+    }
+#endif
     QCoreApplication::quit();
 }
