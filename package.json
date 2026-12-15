@@ -8,6 +8,7 @@
         "build:android": "node scripts/build-android.cjs",
         "build:qt:android": "node scripts/build-qt-android.cjs",
         "build:flutter:android": "node scripts/build-flutter-android.cjs",
+        "fetch:ncm-cli": "node scripts/fetch-ncm-cli.cjs",
         "bundle:bridge": "node scripts/bundle-bridge.cjs",
         "bundle:plugins": "node scripts/bundle-plugins.cjs",
         "plugin:package": "node scripts/plugin-package.cjs",
@@ -17,7 +18,8 @@
         "check:provider-literals": "node scripts/check-provider-literals.cjs",
         "format": "node scripts/format.cjs",
         "format:check": "node scripts/format.cjs --check",
-        "lint": "eslint ."
+        "lint": "eslint .",
+        "test:ncm": "node --test scripts/test-ncm-compat.cjs"
     },
     "devDependencies": {
         "esbuild": "0.28.2",

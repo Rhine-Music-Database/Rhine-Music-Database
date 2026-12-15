@@ -32,7 +32,7 @@ class ProviderRegistry {
     required Iterable<Map<String, Object?>> builtins,
     Iterable<Map<String, Object?>> userManifests = const <Map<String, Object?>>[],
     Set<String> disabled = const <String>{},
-    Set<String> builtinIds = const <String>{'siren', 'local'},
+    Set<String> builtinIds = const <String>{'siren', 'ncm', 'local'},
     void Function(String id, String reason)? onRejected,
   }) {
     final Map<String, ProviderDescriptor> table = <String, ProviderDescriptor>{};

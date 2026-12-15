@@ -191,6 +191,11 @@ function prepareResources() {
     const python = process.env.PYTHON || 'python3';
     run(python, ['scripts/export-assets.py'], { env: android3dEnv });
     run(python, ['scripts/bake-archive-lighting.py'], { env: android3dEnv });
+    // ncm 兼容层是 worker.cjs 的相对依赖，bundle 前要先把源码镜像到 staging。
+    fs.mkdirSync(path.resolve('output/resources/MusicBridge/ncm'), { recursive: true });
+    for (const name of ['module.cjs', 'cli-worker.cjs']) {
+        fs.copyFileSync(path.join('MusicBridge/ncm', name), path.resolve('output/resources/MusicBridge/ncm', name));
+    }
     // 与 iOS 同一套 Node 18 运行时，所以用同一份 bundle（fetch 补丁 + isUtf8 兼容）。
     run(process.execPath, ['scripts/bundle-bridge.cjs', 'output/resources/MusicBridge', bridgeBundle], {
         env: { ...process.env, RHINE_ANDROID_BUILD: '1' },
@@ -216,6 +221,15 @@ function prepareResources() {
     // 进程内运行时的 IPC 与 iOS 完全一致，直接复用同一份脚本（见 BridgeProcessAndroid.cpp）。
     // 注意：android-web-apis.cjs 不需要复制——它在 bundle 阶段就被 esbuild 内联进 worker.cjs。
     fs.copyFileSync('MusicBridge/ios-runtime.cjs', path.join(bridge, 'ios-runtime.cjs'));
+    if (process.env.RHINE_NCM_CLI === '1') {
+        // 行动模式内置 ncm 兼容层：构建期按固定版本拉取，不写工作区凭证。
+        run(process.execPath, ['scripts/fetch-ncm-cli.cjs']);
+        const ncmRuntime = path.resolve('output/ncm-cli/0.1.7');
+        if (!fs.existsSync(path.join(ncmRuntime, 'package.json'))) {
+            throw new Error('ncm-cli 0.1.7 拉取失败，请检查网络或 RHINE_NCM_CLI_TARBALL');
+        }
+        fs.cpSync(ncmRuntime, path.join(bridge, 'ncm-cli'), { recursive: true });
+    }
     fs.copyFileSync('licenses/nodejs-mobile/LICENSE', path.join(bridge, 'NODE-LICENSE'));
     fs.cpSync('licenses/nodejs-mobile', path.join(resources, 'third-party/nodejs-mobile'), {
         recursive: true,

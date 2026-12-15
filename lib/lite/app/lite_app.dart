@@ -9,6 +9,7 @@ import '../../basic/basic_art_cache.dart';
 import '../../basic/basic_index_worker.dart';
 import '../../basic/basic_models.dart';
 import '../../basic/basic_player_preferences.dart';
+import '../../basic/platform_playback.dart';
 import '../../basic/siren_controller.dart';
 import '../../data/settings/basic_settings_port.dart';
 import '../../data/storage/preference_store.dart';
@@ -17,6 +18,10 @@ import '../../domain/collection/local_collection_store.dart';
 import '../../domain/mv/mv_controller.dart';
 import '../../domain/search/catalog_search.dart';
 import '../../platform/media_session.dart';
+import '../../ncm/ncm_cli_bridge.dart';
+import '../../ncm/ncm_cli_models.dart';
+import '../../ncm/ncm_gateway.dart';
+import '../../ncm/ncm_cli_port.dart';
 import '../../plugin/plugin_manager.dart';
 import '../../domain/comments/comment_controller.dart';
 import '../../plugin/plugin_models.dart';
@@ -112,6 +117,9 @@ class _LiteAppState extends State<LiteApp> {
     playerPreferences: _preferences,
   );
 
+  /// ncm 运行壳端口：挂在现有插件桥的 `/native/ncm/<op>` 路由下。
+  late final NcmCliPort _ncmPort = PluginBridgeNcmCliPort();
+
   ProviderService? _service;
   LoginController? _login;
   MvController? _mv;
@@ -149,7 +157,27 @@ class _LiteAppState extends State<LiteApp> {
     _controller.addListener(_barVisibleChanged);
     _settings.addListener(_settingsChanged);
     _plugins.addListener(_pluginsChanged);
+    _audio.addListener(_ncmAudioStateChanged);
     unawaited(_start());
+  }
+
+  void _ncmAudioStateChanged(BasicAudioState state) {
+    // ncm 的 daemon 只做“状态镜像”，不真正解码；Flick 才是唯一真值。
+    if (_service?.currentId != 'ncm') {
+      return;
+    }
+    final String trackId = _controller.state.playingTrack?.id ?? '';
+    if (trackId.isEmpty) {
+      return;
+    }
+    unawaited(_ncmPort.reportPlaybackState(NcmPlaybackState(
+      isPlaying: state.playing,
+      isPaused: !state.playing,
+      timePosMs: state.positionMs.round(),
+      durationMs: state.durationMs.round(),
+      title: _controller.state.playingTrack?.title ?? '',
+      encryptedId: trackId,
+    )).catchError((Object _) {}));
   }
 
   /// 播放条是否真的占着高度（队列非空）；底部导航跟它连成一面时用。
@@ -262,6 +290,9 @@ class _LiteAppState extends State<LiteApp> {
   }
 
   ProviderGateway _createGateway(ProviderDescriptor descriptor, {String? variant}) {
+    if (descriptor.id == 'ncm') {
+      return NcmCompatGateway(descriptor: descriptor, port: _ncmPort);
+    }
     if (!descriptor.userInstalled) {
       return UnavailableProviderGateway(descriptor, reason: '当前来源不支持该功能');
     }
@@ -793,6 +824,7 @@ class _LiteAppState extends State<LiteApp> {
     _commentsRevision.dispose();
     _controller.removeListener(_themeChanged);
     _controller.removeListener(_barVisibleChanged);
+    _audio.removeListener(_ncmAudioStateChanged);
     _controller.dispose();
     _settings.removeListener(_settingsChanged);
     _settings.dispose();
@@ -933,6 +965,8 @@ class _LiteAppState extends State<LiteApp> {
                   login: _login,
                   variant: _variantFor(service),
                   onLogout: _logout,
+                  ncmPort: _ncmPort,
+                  onOpenUrl: (String url) => _port.openUrl(url),
                 ),
               ),
             ),

@@ -1,0 +1,168 @@
+// ncm 兼容层离线测试：不触网、不用真实凭证，二维码短链使用占位样例。
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { EventEmitter } = require('node:events');
+const test = require('node:test');
+
+const {
+    createNcmModule,
+    parseLoginOutput,
+} = require('../MusicBridge/ncm/module.cjs');
+
+const LOGIN_OUTPUT = '请使用网易云音乐 App 扫码登录：\n'
+    + '\n'
+    + '或点击链接打开： https://163cn.tv/example\n'
+    + '等待扫码中 ...（最长等待 5 分钟）\n';
+const LOGIN_SUCCESS_OUTPUT = '{\n'
+    + '  "success": true,\n'
+    + '  "status": "success",\n'
+    + '  "message": "登录成功，欢迎 示例用户！ ",\n'
+    + '  "nickname": "示例用户"\n'
+    + '}';
+
+function fakeRunner(home) {
+    const commands = [];
+    let child = null;
+    return {
+        home,
+        commands,
+        get child() {
+            return child;
+        },
+        run: async (args) => {
+            commands.push(args);
+            if (args[0] === '--version') {
+                return { code: 0, stdout: '0.1.7\n', stderr: '' };
+            }
+            return { code: 0, stdout: '{"success":true}\n', stderr: '' };
+        },
+        start: (args) => {
+            commands.push(args);
+            const created = new EventEmitter();
+            created.stdout = new EventEmitter();
+            created.stderr = new EventEmitter();
+            let killed = false;
+            created.kill = () => {
+                killed = true;
+                created.emit('close', 0);
+            };
+            created.killed = () => killed;
+            child = created;
+            setTimeout(() => created.stdout.emit('data', LOGIN_OUTPUT), 5);
+            return created;
+        },
+    };
+}
+
+function fakeNet(reply) {
+    const sent = [];
+    const createConnection = () => {
+        const socket = new EventEmitter();
+        socket.write = (data) => {
+            sent.push(String(data));
+            setTimeout(() => socket.emit('data', `${reply}\n`), 5);
+        };
+        socket.end = () => socket.emit('close');
+        socket.destroy = () => socket.emit('close');
+        setTimeout(() => socket.emit('connect'), 5);
+        return socket;
+    };
+    return { createConnection, sent };
+}
+
+test('parses ncm-cli login output', () => {
+    const parsed = parseLoginOutput(LOGIN_OUTPUT + LOGIN_SUCCESS_OUTPUT);
+    assert.equal(parsed.qrText, 'https://163cn.tv/example');
+    assert.equal(parsed.confirmed, true);
+    assert.equal(parsed.nickname, '示例用户');
+});
+
+test('status reports config/runtime state without leaking values', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ncm-status-'));
+    const configHome = path.join(home, '.config', 'ncm-cli');
+    fs.mkdirSync(configHome, { recursive: true });
+    const runner = fakeRunner(home);
+    const module = createNcmModule({ runner });
+    const before = await module.status();
+    assert.equal(before.version, '0.1.7');
+    assert.equal(before.runtimeReady, true);
+    assert.equal(before.configured, false);
+    assert.equal(before.loggedIn, false);
+
+    fs.writeFileSync(path.join(configHome, 'credentials.enc.json'), '{}');
+    fs.writeFileSync(path.join(configHome, 'tokens.enc.json'), '{}');
+    const after = await module.status();
+    assert.equal(after.configured, true);
+    assert.equal(after.loggedIn, true);
+    assert.equal(JSON.stringify(after).includes('privateKey'), false);
+    fs.rmSync(home, { recursive: true, force: true });
+});
+
+test('configure writes credentials through ncm-cli config only', async () => {
+    const runner = fakeRunner(os.tmpdir());
+    const module = createNcmModule({ runner });
+    await module.configure('example-id', 'example-key');
+    assert.deepEqual(runner.commands, [
+        ['config', 'set', 'appId', 'example-id'],
+        ['config', 'set', 'privateKey', 'example-key'],
+    ]);
+});
+
+test('login begin/poll/cancel manage the ncm-cli login session', async () => {
+    const runner = fakeRunner(os.tmpdir());
+    const module = createNcmModule({ runner });
+    const ticket = await module.loginBegin();
+    assert.match(ticket.qrText, /^https:\/\/163cn\.tv\//);
+
+    assert.equal(module.loginPoll(ticket.token).status, 'waiting');
+
+    runner.child.stdout.emit('data', LOGIN_SUCCESS_OUTPUT);
+    const poll = module.loginPoll(ticket.token);
+    assert.equal(poll.status, 'confirmed');
+    assert.equal(poll.nickname, '示例用户');
+
+    const second = await module.loginBegin();
+    await module.loginCancel(second.token);
+    assert.throws(() => module.loginPoll(second.token), /登录会话不存在/);
+});
+
+test('console maps friendly commands onto the current daemon socket', async () => {
+    const net = fakeNet('{"ok":true}');
+    const runner = fakeRunner(os.tmpdir());
+    const module = createNcmModule({ runner, netImpl: net });
+    const reply = await module.console('state');
+    assert.deepEqual(JSON.parse(reply.text), { ok: true });
+    assert.equal(net.sent[0].trim(), '{"command":"getState"}');
+
+    const seekReply = await module.console('seek 12');
+    assert.equal(JSON.parse(seekReply.text).ok, true);
+    assert.equal(net.sent[1].trim(), '{"command":"seek","pos":12}');
+
+    const volumeReply = await module.console('volume 40');
+    assert.equal(JSON.parse(volumeReply.text).ok, true);
+    assert.equal(net.sent[2].trim(), '{"command":"setVolume","vol":40}');
+
+    await assert.rejects(() => module.console('search foo'), /未支持的命令/);
+    await assert.rejects(() => module.console(''), /命令不能为空/);
+});
+
+test('playbackState mirrors the host player into daemon state', async () => {
+    const net = fakeNet('{"ok":true}');
+    const runner = fakeRunner(os.tmpdir());
+    const module = createNcmModule({ runner, netImpl: net });
+    const reply = await module.dispatch('playbackState', [{
+        isPlaying: true,
+        isPaused: false,
+        timePosMs: 1500,
+        durationMs: 229000,
+        title: '示例曲目',
+        encryptedId: 'EXAMPLE0F2FE521567E08683ECCCF0143',
+    }]);
+    assert.deepEqual(reply, { ok: true });
+
+    await module.console('state');
+    const state = JSON.parse(net.sent[0]);
+    assert.equal(state.command, 'getState');
+});

@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:qr/qr.dart';
 
 import '../../domain/account/login_controller.dart';
+import '../../ncm/lite_ncm_account_panel.dart';
+import '../../ncm/ncm_cli_port.dart';
 import '../../provider/provider_descriptor.dart';
 import '../../provider/provider_gateway.dart';
 import '../app/lite_theme.dart';
@@ -20,12 +22,20 @@ class LiteAccountPage extends StatefulWidget {
     required this.login,
     this.variant = '',
     this.onLogout,
+    this.ncmPort,
+    this.onOpenUrl,
   });
 
   final ProviderDescriptor? descriptor;
   final LoginController? login;
   final String variant;
   final Future<void> Function()? onLogout;
+
+  /// ncm 运行壳专用端口；null 时退回通用账号页。
+  final NcmCliPort? ncmPort;
+
+  /// 打开外部文档（BasicSettingsPort.openUrl）。
+  final Future<bool> Function(String url)? onOpenUrl;
 
   @override
   State<LiteAccountPage> createState() => _LiteAccountPageState();
@@ -136,7 +146,13 @@ class _LiteAccountPageState extends State<LiteAccountPage> {
               ),
             ),
           ),
-        if (provider == null)
+        if (provider?.id == 'ncm' && widget.ncmPort != null)
+          LiteNcmAccountPanel(
+            descriptor: provider!,
+            port: widget.ncmPort!,
+            onOpenUrl: widget.onOpenUrl,
+          )
+        else if (provider == null)
           const _AccountNotice('平台尚未就绪')
         else if (!supportsAccount)
           const _AccountNotice('此平台无需账号')

@@ -1,0 +1,99 @@
+{
+    "schemaVersion": 2,
+    "id": "ncm",
+    "display": {
+        "name": "网易云音乐ncm",
+        "label": "NETEASE NCM",
+        "detail": "ncm-cli 运行环境外壳",
+        "sessionLabel": "NETEASE NCM",
+        "archiveIdPrefix": "NCM ID / ",
+        "order": 1,
+        "default": false
+    },
+    "capabilities": {
+        "search": false,
+        "suggest": false,
+        "resolveLink": false,
+        "detail": false,
+        "playback": true,
+        "preview": false,
+        "lyrics": false,
+        "account": true,
+        "login": true,
+        "vip": false,
+        "discover": false,
+        "categories": false,
+        "userPlaylists": false,
+        "likedSongs": false,
+        "likedAlbums": false,
+        "mv": false,
+        "officialPlayback": false,
+        "alternativeSource": false,
+        "mutations": {},
+        "playlistManagement": {}
+    },
+    "library": {
+        "columns": [
+            "ncm-cli 服务"
+        ],
+        "sourceOrder": [
+            0
+        ],
+        "lanes": 1,
+        "likedModel": "local",
+        "playlistNameMaxLength": 100,
+        "playlistEditableRule": "owned"
+    },
+    "quality": {
+        "default": "standard",
+        "options": [],
+        "labels": {}
+    },
+    "discover": {
+        "enabled": false,
+        "tabs": []
+    },
+    "lyrics": {
+        "sources": [],
+        "fallback": [],
+        "matchMode": "exact",
+        "rateLimitMs": 1500,
+        "retryDelaysMs": [],
+        "fallbackRateLimitMs": 1500
+    },
+    "media": {
+        "hosts": [
+            "music.126.net",
+            "*.music.126.net"
+        ],
+        "alternativeHosts": [],
+        "coverHosts": [
+            "music.126.net",
+            "*.music.126.net"
+        ],
+        "allowHttp": false,
+        "schemePolicy": "https",
+        "userAgent": "RhineMusicDatabase/1.0"
+    },
+    "cache": {
+        "version": "ncm-1",
+        "ttlByOperation": {},
+        "ttlByRoute": {}
+    },
+    "login": {
+        "required": true,
+        "methods": [
+            {
+                "id": "qr",
+                "type": "qr",
+                "label": "扫码登录"
+            }
+        ],
+        "pollIntervalMs": 2000,
+        "pollTimeoutMs": 300000
+    },
+    "strings": {
+        "runtimeShell": "本应用仅作为 ncm-cli 的运行环境外壳；登录、播放与账号行为均由其内置的 ncm-cli 执行。",
+        "terminalTitle": "ncm-cli 控制台"
+    }
+}

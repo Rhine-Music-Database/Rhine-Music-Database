@@ -77,7 +77,7 @@ void main() {
       expect(registry.defaultId, isNull);
       return;
     }
-    expect(registry.ids, <String>['siren', 'local']);
+    expect(registry.ids, <String>['siren', 'ncm', 'local']);
     expect(registry.descriptor('siren')!.name, '塞壬唱片');
     expect(registry.descriptor('local')!.name, '本地音乐');
     // 两份内置 descriptor 的 `display.default` 都是 false ⇒ defaultId 退回首个 id。
@@ -88,7 +88,7 @@ void main() {
     final ProviderRegistry registry = await ProviderAssetLoader().load(
       excludedBuiltins: const <String>{'local'},
     );
-    expect(registry.ids, <String>['siren']);
+    expect(registry.ids, <String>['siren', 'ncm']);
     expect(registry.descriptor('siren'), isNotNull);
     expect(registry.descriptor('local'), isNull);
     expect(registry.defaultId, 'siren');

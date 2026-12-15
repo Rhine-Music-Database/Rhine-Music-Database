@@ -32,6 +32,7 @@ function buildRegistry({ clientVersion, platform, userRoot, disabled }) {
 }
 
 let pluginRegistry;
+let ncmModule;
 const systemProxy =
     process.platform === 'win32' && process.env.RHINE_WINDOWS_SYSTEM_PROXY === '1'
         ? createSystemProxyResolver(send)
@@ -269,6 +270,11 @@ async function dispatchRequest(message) {
         }
         if (pluginRegistry.has(provider)) {
             return dispatchPluginNative(message, provider, operation, message.params?.args || []);
+        }
+        if (provider === 'ncm') {
+            ncmModule ||= require('./ncm/module.cjs').createNcmModule();
+            const value = await ncmModule.dispatch(operation, message.params?.args || []);
+            return { body: { code: 200, value }, cookies: [] };
         }
         if (provider === 'siren') {
             const client = await import('./client/dispatch.mjs');
