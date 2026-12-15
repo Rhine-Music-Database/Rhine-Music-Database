@@ -1501,6 +1501,33 @@ void main() {
     expect(link.configError, contains('UAC2'));
   });
 
+  test('rejected native DSP settings do not persist as successful', () async {
+    final _Dsp dsp = _Dsp();
+    final MemoryBasicSettingsPort storage = MemoryBasicSettingsPort();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: storage,
+      dsp: dsp,
+      uac2: _Uac2(),
+      storageKey: 'lite-audio-config',
+      streamInfoPollingEnabled: false,
+    );
+    addTearDown(link.dispose);
+    await link.load();
+    final LiteAudioConfig stable = link.config;
+    final String? persisted = storage.values['lite-audio-config'];
+
+    dsp.status = const LiteDspStatus(message: 'Flick DSP 应用失败');
+    final bool changed = await link.update(
+      stable.copyWith(eq: stable.eq.copyWith(preampDb: 3)),
+    );
+
+    expect(changed, isFalse);
+    expect(link.config, stable);
+    expect(link.configError, contains('Flick DSP 应用失败'));
+    expect(storage.values['lite-audio-config'], persisted);
+  });
+
   test('denied DAC switch preserves the existing direct route', () async {
     final _RichUac2 uac2 = _RichUac2();
     uac2.routeStatus = const LiteUac2Status(

@@ -403,6 +403,10 @@ class LiteAudioLink extends ChangeNotifier {
     }
     try {
       await applyDsp();
+      if (_dspStatus.message.isNotEmpty &&
+          _dspStatus.message != '等待音频会话') {
+        throw StateError(_dspStatus.message);
+      }
     } on Object catch (error) {
       await _restoreNativeState(previous);
       return (success: false, applied: null, error: '音频设置未生效：$error');
