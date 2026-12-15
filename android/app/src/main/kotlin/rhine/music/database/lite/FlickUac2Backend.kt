@@ -20,6 +20,7 @@ import com.mossapps.flick.MainActivity
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONObject
+import rhine.music.database.lite.MainActivity as LiteMainActivity
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
@@ -1381,6 +1382,10 @@ internal class FlickUac2Backend(
         val context = contextProvider() ?: return
         hotplugReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
+                if (isUsbDeviceStateChange(intent?.action)) {
+                    (contextProvider() as? LiteMainActivity)
+                        ?.showUsbChangeNotice()
+                }
                 when (intent?.action) {
                     UsbManager.ACTION_USB_DEVICE_ATTACHED -> {
                         maybeRequestConnectedDevicePermission()
