@@ -60,4 +60,4 @@ controller 侧应答必须带 `replyId`：`{"replyId":"rN","ok":true,...}`。
 | `configure [appId, privateKey]` | 转发给 `ncm-cli config set` |
 | `loginBegin/loginPoll/loginCancel` | 解析 `ncm-cli login` 输出里的二维码 |
 | `logout` | `ncm-cli logout` |
-| `console [cmd]` | 直连当前 daemon 的控制命令 |
+| `console [cmd]` | 在已运行的兼容层 daemon 上执行真实 ncm-cli 子命令（输出经 parentPort 回传） |

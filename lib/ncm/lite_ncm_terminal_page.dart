@@ -1,9 +1,9 @@
 // [file] lite_ncm_terminal_page.dart - 区块索引: [ncm-terminal]
 /// ncm-cli 控制台：连接**当前** ncm 服务，不会新开进程。
 ///
-/// 输入走 [NcmCliPort.console]；后端把命令映射到 player-daemon.sock 上的
-/// JSON 控制协议（见 MusicBridge/ncm/ncm-cli-protocol.md），并把应答转成
-/// 可显示文本。这里只负责“终端感”的展示：历史行、输入行与快捷键。
+/// 输入走 [NcmCliPort.console]；后端在已运行的兼容层 daemon 上执行真实
+/// ncm-cli 子命令（见 MusicBridge/ncm/ncm-cli-protocol.md）并返回输出文本。
+/// 这里只负责“终端感”的展示：历史行、输入行与快捷键。
 library;
 
 import 'package:flutter/material.dart';

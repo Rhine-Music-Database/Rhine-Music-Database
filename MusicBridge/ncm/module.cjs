@@ -3,9 +3,9 @@
 // 目标：
 //  * 让 Flutter 通过现有 `/native/ncm/<operation>` 路由使用 ncm-cli；
 //  * 登录/配置/状态机全部由 ncm-cli 自己完成，这里只做形状转换与进程编排；
-//  * `console` 直接连接**当前** player-daemon.sock，绝不新开 ncm 进程。
+//  * `console` 在当前兼容层 daemon 上执行 ncm-cli 子命令，不新开进程/daemon。
 //
-// 安全约束：appId/privateKey 只通过 spawn argv 传递，不写日志；二维码短链
+// 安全约束：appId/privateKey 只通过受限通道传递，不写日志；二维码短链
 // 只进返回值，不进日志；任何真实凭证不进入测试夹具。
 const crypto = require('node:crypto');
 const net = require('node:net');
@@ -15,14 +15,6 @@ const path = require('node:path');
 const fs = require('node:fs');
 
 const NCM_CLI_VERSION = '0.1.7';
-const DAEMON_COMMAND_MAP = {
-    state: { command: 'getState' },
-    pause: { command: 'pause' },
-    resume: { command: 'resume' },
-    stop: { command: 'stop' },
-    next: { command: 'next' },
-    prev: { command: 'prev' },
-};
 
 /** 从 `ncm-cli login` 的输出提取二维码短链与成功态（与 Dart 侧解析一致）。 */
 function parseLoginOutput(output) {
@@ -34,6 +26,55 @@ function parseLoginOutput(output) {
         confirmed: Boolean(successMatch),
         nickname: nicknameMatch ? nicknameMatch[1] : '',
     };
+}
+
+/** 把控制台一行命令拆成 argv；只支持引号与反斜杠转义，不经过 shell。 */
+function splitCommandLine(input) {
+    const args = [];
+    let current = '';
+    let quote = '';
+    let escaped = false;
+    for (const character of String(input || '').trim()) {
+        if (escaped) {
+            current += character;
+            escaped = false;
+            continue;
+        }
+        if (character === '\\' && quote !== "'") {
+            escaped = true;
+            continue;
+        }
+        if (quote) {
+            if (character === quote) {
+                quote = '';
+            } else {
+                current += character;
+            }
+            continue;
+        }
+        if (character === '"' || character === "'") {
+            quote = character;
+            continue;
+        }
+        if (/\s/.test(character)) {
+            if (current) {
+                args.push(current);
+                current = '';
+            }
+            continue;
+        }
+        current += character;
+    }
+    if (escaped) {
+        current += '\\';
+    }
+    if (quote) {
+        throw new Error('命令引号未闭合');
+    }
+    if (current) {
+        args.push(current);
+    }
+    return args;
 }
 
 function createChildProcessRunner({ cliBin = 'ncm-cli', configHome } = {}) {
@@ -94,11 +135,20 @@ function createWorkerRunner({
 } = {}) {
     const workerScript = path.join(__dirname, 'cli-worker.cjs');
     function spawnWorker(args, { role = 'cli', daemonEnv = {} } = {}) {
-        return new WorkerImpl(workerScript, {
-            workerData: { args, home, cliPath, tmpdir, role, daemonEnv },
+        const worker = new WorkerImpl(workerScript, {
             stdout: true,
             stderr: true,
         });
+        // nodejs-mobile 丢弃 workerData；用 parentPort 首帧传配置，避免 Android 上变成空命令。
+        worker.postMessage({
+            args,
+            home,
+            cliPath,
+            tmpdir,
+            role,
+            daemonEnv,
+        });
+        return worker;
     }
     return {
         home,
@@ -107,6 +157,15 @@ function createWorkerRunner({
                 const worker = spawnWorker(args);
                 let stdout = '';
                 let stderr = '';
+                worker.on('message', (message) => {
+                    if (message && message.type === 'ncm-cli-output') {
+                        if (message.stream === 'stderr') {
+                            stderr += String(message.data || '');
+                        } else {
+                            stdout += String(message.data || '');
+                        }
+                    }
+                });
                 const timer = setTimeout(() => {
                     worker.terminate().catch(() => {});
                     reject(new Error('ncm-cli 命令超时'));
@@ -136,6 +195,12 @@ function createWorkerRunner({
             child.stdout = new (require('node:events').EventEmitter)();
             child.stderr = new (require('node:events').EventEmitter)();
             child.on('close', () => {});
+            worker.on('message', (message) => {
+                if (message && message.type === 'ncm-cli-output') {
+                    const stream = message.stream === 'stderr' ? child.stderr : child.stdout;
+                    stream.emit('data', String(message.data || ''));
+                }
+            });
             worker.stdout.on('data', (chunk) => child.stdout.emit('data', chunk));
             worker.stderr.on('data', (chunk) => child.stderr.emit('data', chunk));
             worker.on('exit', (code) => child.emit('close', code ?? -1));
@@ -359,57 +424,6 @@ function createNcmModule({
         return daemonReady;
     }
 
-    /** 把控制台命令映射成 daemon JSON；连接失败时给出可显示错误。 */
-    function daemonCommand(input) {
-        const command = String(input || '').trim().toLowerCase();
-        if (!command) {
-            throw new Error('命令不能为空');
-        }
-        const seekMatch = /^seek\s+(\d+)$/.exec(command);
-        const volumeMatch = /^volume\s+(\d+)$/.exec(command);
-        if (seekMatch) {
-            return { command: 'seek', pos: Number(seekMatch[1]) };
-        }
-        if (volumeMatch) {
-            return { command: 'setVolume', vol: Number(volumeMatch[1]) };
-        }
-        if (!DAEMON_COMMAND_MAP[command]) {
-            throw new Error(`未支持的命令：${command}`);
-        }
-        return DAEMON_COMMAND_MAP[command];
-    }
-
-    async function console(input) {
-        const payload = daemonCommand(input);
-        return new Promise((resolve, reject) => {
-            const socketPath = path.join(configDir(runner.home), 'player-daemon.sock');
-            const socket = netImpl.createConnection(socketPath);
-            let buffer = '';
-            const fail = (error) => {
-                socket.destroy();
-                reject(new Error(`ncm daemon 未就绪：${error.message || error.code || error}`));
-            };
-            socket.on('error', fail);
-            socket.on('connect', () => {
-                socket.write(`${JSON.stringify(payload)}\n`);
-            });
-            socket.on('data', (chunk) => {
-                buffer += String(chunk);
-                if (!buffer.includes('\n')) {
-                    return;
-                }
-                const line = buffer.split('\n')[0];
-                socket.end();
-                try {
-                    resolve({ text: JSON.stringify(JSON.parse(line)) });
-                } catch {
-                    resolve({ text: line.trim() });
-                }
-            });
-            setTimeout(() => fail(new Error('响应超时')), 5000);
-        });
-    }
-
     async function ensureVersion() {
         const result = await runner.run(['--version']);
         const version = String(result.stdout || '').trim();
@@ -577,63 +591,31 @@ function createNcmModule({
         });
     }
 
-    /** 把控制台命令映射成 daemon JSON；连接失败时给出可显示错误。 */
-    function daemonCommand(input) {
-        const command = String(input || '').trim().toLowerCase();
-        if (!command) {
+    /** 执行一条真实 ncm-cli 子命令；先确保当前兼容层 daemon 在监听，避免 CLI 另起实例。 */
+    async function console(input) {
+        const args = splitCommandLine(input);
+        if (!args.length) {
             throw new Error('命令不能为空');
         }
-        const seekMatch = /^seek\s+(\d+)$/.exec(command);
-        const volumeMatch = /^volume\s+(\d+)$/.exec(command);
-        if (seekMatch) {
-            return { command: 'seek', pos: Number(seekMatch[1]) };
+        const command = args[0].toLowerCase();
+        if (command === 'tui' || command === 'configure' || command === 'login') {
+            throw new Error('交互式命令请在账号页操作');
         }
-        if (volumeMatch) {
-            return { command: 'setVolume', vol: Number(volumeMatch[1]) };
-        }
-        if (!DAEMON_COMMAND_MAP[command]) {
-            throw new Error(`未支持的命令：${command}`);
-        }
-        return DAEMON_COMMAND_MAP[command];
-    }
-
-    async function console(input) {
-        const payload = daemonCommand(input);
         try {
             await ensureDaemon();
         } catch (error) {
             throw new Error(`ncm daemon 未就绪：${error.message || error.code || error}`);
         }
-        return new Promise((resolve, reject) => {
-            const socketPath = path.join(configDir(runner.home), 'player-daemon.sock');
-            const socket = netImpl.createConnection(socketPath);
-            let buffer = '';
-            let timer = null;
-            const fail = (error) => {
-                clearTimeout(timer);
-                socket.destroy();
-                reject(new Error(`ncm daemon 未就绪：${error.message || error.code || error}`));
-            };
-            socket.on('error', fail);
-            socket.on('connect', () => {
-                socket.write(`${JSON.stringify(payload)}\n`);
-            });
-            socket.on('data', (chunk) => {
-                buffer += String(chunk);
-                if (!buffer.includes('\n')) {
-                    return;
-                }
-                const line = buffer.split('\n')[0];
-                clearTimeout(timer);
-                socket.end();
-                try {
-                    resolve({ text: JSON.stringify(JSON.parse(line)) });
-                } catch {
-                    resolve({ text: line.trim() });
-                }
-            });
-            timer = setTimeout(() => fail(new Error('响应超时')), 5000);
-        });
+        const result = await runner.run(args, { timeoutMs: 15000 });
+        const output = [
+            String(result.stdout || '').trimEnd(),
+            String(result.stderr || '').trimEnd(),
+        ].filter(Boolean).join('\n');
+        if (!output && result.code !== 0) {
+            const code = Number.isFinite(result.code) ? result.code : -1;
+            return { text: `命令失败（退出码 ${code}）` };
+        }
+        return { text: output };
     }
 
     async function dispatch(operation, args = []) {
@@ -717,4 +699,5 @@ module.exports = {
     createNcmModule,
     parseLoginOutput,
     resolveHome,
+    splitCommandLine,
 };

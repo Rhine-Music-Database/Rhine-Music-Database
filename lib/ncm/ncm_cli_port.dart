@@ -49,8 +49,8 @@ abstract interface class NcmCliPort {
   /// 状态与 Flick 实际播放一致。
   Future<void> reportPlaybackState(NcmPlaybackState state);
 
-  /// 给当前 ncm-cli 服务发一条控制台命令（绝不新开 ncm 进程）。
+  /// 在当前兼容层 daemon 上执行一条 ncm-cli 子命令（worker 线程，不新开进程）。
   ///
-  /// 返回一行可显示的 JSON/文本；UI 只负责展示。
+  /// 返回命令输出文本；UI 只负责展示。
   Future<String> console(String command);
 }
