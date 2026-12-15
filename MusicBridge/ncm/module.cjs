@@ -475,13 +475,22 @@ function createNcmModule({
         child.on('close', () => {
             session.finished = true;
         });
-        // ncm-cli 会先打印二维码；稍微等一下再解析，拿到 URL 即返回。
-        await new Promise((resolve) => setTimeout(resolve, 500));
-        const parsed = parseOutput(session.output);
+        child.on('error', () => {
+            session.finished = true;
+        });
+        // 获取登录短链需要请求 openapi；移动端 worker 冷启动可能明显超过 500ms。
+        const deadline = Date.now() + 15000;
+        let parsed = parseOutput(session.output);
+        while (!parsed.qrText && !session.finished && Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            parsed = parseOutput(session.output);
+        }
         if (!parsed.qrText) {
-            child.kill('SIGKILL');
+            if (!session.finished) {
+                child.kill('SIGKILL');
+            }
             sessions.delete(token);
-            throw new Error('未能从 ncm-cli 输出中取得登录二维码');
+            throw new Error(session.finished ? 'ncm-cli 登录未返回二维码' : '等待登录二维码超时');
         }
         return { token, qrText: parsed.qrText };
     }
@@ -637,8 +646,17 @@ function createNcmModule({
                     || !appId.trim() || !privateKey.trim()) {
                     throw new Error('appId 和 privateKey 都不能为空');
                 }
-                await runner.run(['config', 'set', 'appId', appId.trim()]);
-                await runner.run(['config', 'set', 'privateKey', privateKey.trim()]);
+                const setField = async (field, value) => {
+                    const result = await runner.run(['config', 'set', field, value]);
+                    if (!result || result.code !== 0) {
+                        const code = result && Number.isFinite(result.code)
+                            ? `（退出码 ${result.code}）`
+                            : '';
+                        throw new Error(`ncm-cli 配置 ${field} 失败${code}`);
+                    }
+                };
+                await setField('appId', appId.trim());
+                await setField('privateKey', privateKey.trim());
                 return { ok: true };
             }
             case 'loginBegin':

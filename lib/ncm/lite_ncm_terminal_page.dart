@@ -149,8 +149,11 @@ class _LiteNcmTerminalPageState extends State<LiteNcmTerminalPage> {
     try {
       final String output = await widget.target.port.console(trimmed);
       _lines.addAll(output.isEmpty ? const <String>['（无输出）'] : output.split('\n'));
-    } on NcmCliException catch (error) {
-      _lines.add('错误：${error.message}');
+    } on Object catch (error) {
+      final String message = error is NcmCliException && error.message.trim().isNotEmpty
+          ? error.message.trim()
+          : 'ncm-cli 操作失败';
+      _lines.add('错误：$message');
     } finally {
       _input.clear();
       setState(() => _busy = false);

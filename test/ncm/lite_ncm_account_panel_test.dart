@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rhine_music_database/ncm/lite_ncm_account_panel.dart';
 import 'package:rhine_music_database/ncm/ncm_cli_models.dart';
+import 'package:rhine_music_database/ncm/ncm_cli_port.dart';
 import 'package:rhine_music_database/provider/provider_descriptor.dart';
 
 import 'fake_ncm_port.dart';
@@ -85,6 +86,63 @@ void main() {
 
     expect(find.text('示例用户'), findsOneWidget);
     expect(find.text('123'), findsOneWidget);
+  });
+
+  testWidgets('configuration failures are shown instead of silently returning', (
+    tester,
+  ) async {
+    final FakeNcmPort port = FakeNcmPort()
+      ..configureError = const NcmCliException('ncm-cli 配置 appId 失败（退出码 1）');
+    await _mount(tester, port);
+    await tester.enterText(find.widgetWithText(TextField, 'appId'), 'example-id');
+    await tester.enterText(find.widgetWithText(TextField, 'privateKey'), 'example-key');
+    await tester.tap(find.text('保存并继续'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.byKey(const ValueKey<String>('ncm-account-error')),
+      findsOneWidget,
+    );
+    expect(find.text('ncm-cli 配置 appId 失败（退出码 1）'), findsOneWidget);
+    expect(port.beginLoginCalls, 0);
+    expect(find.text('保存并继续'), findsOneWidget);
+  });
+
+  testWidgets('unconfigured status after save is reported to the user', (
+    tester,
+  ) async {
+    final FakeNcmPort port = FakeNcmPort()
+      ..configureResult = const NcmCliStatus(
+        version: '0.1.7',
+        runtimeReady: true,
+        configured: false,
+      );
+    await _mount(tester, port);
+    await tester.enterText(find.widgetWithText(TextField, 'appId'), 'example-id');
+    await tester.enterText(find.widgetWithText(TextField, 'privateKey'), 'example-key');
+    await tester.tap(find.text('保存并继续'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('ncm-cli 配置未生效，请重新填写 appId 和 privateKey'),
+      findsOneWidget,
+    );
+    expect(port.beginLoginCalls, 0);
+  });
+
+  testWidgets('unexpected configuration errors show a safe fallback', (
+    tester,
+  ) async {
+    final FakeNcmPort port = FakeNcmPort()
+      ..configureError = StateError('internal failure with private details');
+    await _mount(tester, port);
+    await tester.enterText(find.widgetWithText(TextField, 'appId'), 'example-id');
+    await tester.enterText(find.widgetWithText(TextField, 'privateKey'), 'example-key');
+    await tester.tap(find.text('保存并继续'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('ncm-cli 操作失败'), findsOneWidget);
+    expect(find.textContaining('internal failure'), findsNothing);
   });
 
   testWidgets('doc button opens the pinned open-platform URL', (tester) async {

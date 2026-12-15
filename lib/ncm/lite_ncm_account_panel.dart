@@ -116,21 +116,14 @@ class _LiteNcmAccountPanelState extends State<LiteNcmAccountPanel> {
             ),
           ),
         ),
-        if (_error.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
-            child: Text(
-              _error,
-              style: TextStyle(
-                color: LitePalette.of(context).ink,
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
         if (!_configured) ...<Widget>[
           _NcmField(controller: _appId, label: 'appId', obscure: false),
           _NcmField(controller: _privateKey, label: 'privateKey', obscure: true),
+          if (_error.isNotEmpty)
+            _buildError(
+              context,
+              const EdgeInsets.fromLTRB(20, 2, 20, 4),
+            ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 20),
             child: Align(
@@ -193,6 +186,10 @@ class _LiteNcmAccountPanelState extends State<LiteNcmAccountPanel> {
               fontSize: 11,
             ),
           ),
+          if (_error.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 8),
+            _buildError(context, EdgeInsets.zero),
+          ],
           const SizedBox(height: 12),
           Row(
             children: <Widget>[
@@ -241,6 +238,10 @@ class _LiteNcmAccountPanelState extends State<LiteNcmAccountPanel> {
               _status?.accountId ?? '',
               style: TextStyle(color: LitePalette.of(context).muted, fontSize: 10),
             ),
+            if (_error.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 10),
+              _buildError(context, EdgeInsets.zero),
+            ],
             const SizedBox(height: 16),
             Align(
               alignment: AlignmentDirectional.centerEnd,
@@ -255,30 +256,59 @@ class _LiteNcmAccountPanelState extends State<LiteNcmAccountPanel> {
     );
   }
 
-  Future<void> _refreshStatus() async {
+  Widget _buildError(BuildContext context, EdgeInsets padding) => Padding(
+    padding: padding,
+    child: Text(
+      _error,
+      key: const ValueKey<String>('ncm-account-error'),
+      style: TextStyle(
+        color: LitePalette.of(context).ink,
+        fontSize: 11,
+        fontWeight: FontWeight.w600,
+      ),
+    ),
+  );
+
+  Future<NcmCliStatus?> _refreshStatus() async {
     try {
       final NcmCliStatus status = await widget.port.status();
-      if (!mounted) return;
+      if (!mounted) return null;
       setState(() {
         _status = status;
         _error = status.error;
-        if (!_status!.readyForLogin) _ticket = null;
+        if (!status.readyForLogin) {
+          _ticket = null;
+          _poll = null;
+        }
       });
-      if (_status!.loggedIn) {
+      if (status.loggedIn) {
         _stopPoll();
       }
-    } on NcmCliException catch (error) {
-      _fail(error.message);
+      return status;
+    } on Object catch (error) {
+      _fail(_messageFor(error, '读取 ncm-cli 状态失败'));
+      return null;
     }
   }
 
   Future<void> _configure() async {
+    FocusScope.of(context).unfocus();
     await _guard(() async {
       await widget.port.configure(appId: _appId.text, privateKey: _privateKey.text);
-      await _refreshStatus();
-      if (_status?.readyForLogin ?? false) {
-        await _doBeginLogin();
+      final NcmCliStatus? status = await _refreshStatus();
+      if (!mounted) return;
+      if (status == null) {
+        if (_error.isEmpty) _fail('读取 ncm-cli 状态失败');
+        return;
       }
+      if (!status.readyForLogin) {
+        throw NcmCliException(
+          status.error.trim().isNotEmpty
+              ? status.error.trim()
+              : 'ncm-cli 配置未生效，请重新填写 appId 和 privateKey',
+        );
+      }
+      await _doBeginLogin();
     });
   }
 
@@ -289,7 +319,13 @@ class _LiteNcmAccountPanelState extends State<LiteNcmAccountPanel> {
   Future<void> _doBeginLogin() async {
     final NcmLoginTicket ticket = await widget.port.beginLogin();
     if (!mounted) return;
-    setState(() => _ticket = ticket);
+    if (ticket.qrText.trim().isEmpty) {
+      throw const NcmCliException('ncm-cli 未返回登录二维码');
+    }
+    setState(() {
+      _ticket = ticket;
+      _poll = null;
+    });
     _startPoll();
   }
 
@@ -337,9 +373,9 @@ class _LiteNcmAccountPanelState extends State<LiteNcmAccountPanel> {
         _stopPoll();
         await _refreshStatus();
       }
-    } on NcmCliException catch (error) {
+    } on Object catch (error) {
       _stopPoll();
-      _fail(error.message);
+      _fail(_messageFor(error, '查询登录状态失败'));
     }
   }
 
@@ -351,13 +387,20 @@ class _LiteNcmAccountPanelState extends State<LiteNcmAccountPanel> {
     });
     try {
       await action();
-    } on NcmCliException catch (error) {
-      _fail(error.message);
+    } on Object catch (error) {
+      _fail(_messageFor(error, 'ncm-cli 操作失败'));
     } finally {
       if (mounted) {
         setState(() => _busy = false);
       }
     }
+  }
+
+  String _messageFor(Object error, String fallback) {
+    if (error is NcmCliException && error.message.trim().isNotEmpty) {
+      return error.message.trim();
+    }
+    return fallback;
   }
 
   void _fail(String message) {

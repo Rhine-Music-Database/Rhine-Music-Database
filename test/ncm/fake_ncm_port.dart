@@ -10,6 +10,8 @@ class FakeNcmPort implements NcmCliPort {
   NcmLoginTicket ticket = const NcmLoginTicket(token: 't1', qrText: 'https://163cn.tv/example');
   NcmLoginPoll poll = const NcmLoginPoll(status: 'waiting');
   String Function(String command)? consoleHandler;
+  Object? configureError;
+  NcmCliStatus? configureResult;
   final List<String> configureCalls = <String>[];
   final List<String> canceled = <String>[];
   final List<String> consoleCalls = <String>[];
@@ -19,13 +21,16 @@ class FakeNcmPort implements NcmCliPort {
   int logoutCalls = 0;
 
   @override
-  @override
   Future<NcmCliStatus> status() async => current;
 
   @override
   Future<void> configure({required String appId, required String privateKey}) async {
     configureCalls.add('$appId:$privateKey');
-    current = const NcmCliStatus(version: '0.1.7', runtimeReady: true, configured: true);
+    if (configureError != null) {
+      throw configureError!;
+    }
+    current = configureResult ??
+        const NcmCliStatus(version: '0.1.7', runtimeReady: true, configured: true);
   }
 
   @override

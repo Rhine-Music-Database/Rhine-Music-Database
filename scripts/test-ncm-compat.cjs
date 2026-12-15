@@ -23,7 +23,7 @@ const LOGIN_SUCCESS_OUTPUT = '{\n'
     + '  "nickname": "示例用户"\n'
     + '}';
 
-function fakeRunner(home) {
+function fakeRunner(home, loginDelayMs = 5) {
     const commands = [];
     let child = null;
     return {
@@ -51,7 +51,7 @@ function fakeRunner(home) {
             };
             created.killed = () => killed;
             child = created;
-            setTimeout(() => created.stdout.emit('data', LOGIN_OUTPUT), 5);
+            setTimeout(() => created.stdout.emit('data', LOGIN_OUTPUT), loginDelayMs);
             return created;
         },
     };
@@ -183,6 +183,29 @@ test('configure writes credentials through ncm-cli config only', async () => {
         ['config', 'set', 'appId', 'example-id'],
         ['config', 'set', 'privateKey', 'example-key'],
     ]);
+});
+
+test('configure reports non-zero exit codes without leaking stderr', async () => {
+    const runner = fakeRunner(os.tmpdir());
+    runner.run = async (args) => (args[0] === '--version'
+        ? { code: 0, stdout: '0.1.7\n', stderr: '' }
+        : { code: 1, stdout: '', stderr: 'privateKey=example-key' });
+    const module = createNcmModule({ runner });
+    await assert.rejects(
+        () => module.configure('example-id', 'example-key'),
+        (error) => {
+            assert.match(error.message, /ncm-cli 配置 appId 失败（退出码 1）/);
+            assert.equal(error.message.includes('example-key'), false);
+            return true;
+        },
+    );
+});
+
+test('login begin waits for a delayed qr response', async () => {
+    const runner = fakeRunner(os.tmpdir(), 650);
+    const module = createNcmModule({ runner });
+    const ticket = await module.loginBegin();
+    assert.match(ticket.qrText, /^https:\/\/163cn\.tv\//);
 });
 
 test('login begin/poll/cancel manage the ncm-cli login session', async () => {
