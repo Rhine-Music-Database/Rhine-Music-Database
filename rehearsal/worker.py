@@ -261,7 +261,7 @@ def _write_continuous(work, data, mix, stems, report):
 
 def _staging_dir(root, staging):
     return (staging is not None and staging.parent == root and staging.name.startswith(".working-")
-            and not staging.is_symlink() and (staging / ".rhine-temporary").is_file())
+            and staging.resolve() == root.resolve() / staging.name and (staging / ".rhine-temporary").is_file())
 
 
 @contextlib.contextmanager
@@ -281,7 +281,8 @@ def _publish_temporary(work, root, staging):
     if _staging_dir(root, staging):
         # The GUI can still reclaim this session if the worker is killed
         # after rename but before its analysis.ready line reaches the pipe.
-        (staging / "published").write_text(destination.name, encoding="utf-8")
+        with (staging / "published").open("x", encoding="utf-8") as marker:
+            marker.write(destination.name)
     work.rename(destination)
     return destination
 
@@ -322,7 +323,7 @@ def _cached_session(manifest, key=None):
     """Reject incomplete metadata and links escaping a session before using any audio."""
     try:
         folder = manifest.parent.resolve(strict=True)
-        if (folder.parent != cache_dir().resolve() or manifest.parent.is_symlink()
+        if (folder != cache_dir().resolve() / manifest.parent.name or manifest.parent.is_symlink()
                 or manifest.name != "manifest.json" or manifest.is_symlink()
                 or not manifest.is_file() or manifest.stat().st_size > 64 << 20):
             return None
@@ -364,6 +365,7 @@ def _cached_session(manifest, key=None):
 
 def export_player(manifest, title):
     """Build the offline desk only for a full export of a persistent local session."""
+    from rehearsal.polytrack.export import DRUMS
     from rehearsal.polytrack.player import write_player
 
     data = _cached_session(manifest)
@@ -374,6 +376,10 @@ def export_player(manifest, title):
     for row in data["tracks"]:
         if not row["midi"]:
             continue
+        # Older cached previews predate the HTML export metadata. Their
+        # recorded MIDI sound needs only the percussion channel distinction.
+        row.setdefault("ch", 9 if row["id"] in DRUMS else 0)
+        row.setdefault("program", 0)
         audio = folder / row["audio"] if row["audio"] else None
         rows.append(dict(row, audio=audio, preview=folder / row["midi"], lead_in=data["leadInMs"] / 1000))
     write_player(folder / "listen.html", title, data["durationMs"] / 1000, data["bpm"],
@@ -472,15 +478,13 @@ def _analyze(args, request, report, staging, live_activity):
         if not args.cache:
             destination = _publish_temporary(work, root, staging)
         else:
-            if destination.exists():
+            if destination.exists() or destination.is_symlink():
                 # Another worker may have repaired this entry during analysis.
                 if _cached_session(manifest, key) is not None:
                     return manifest
-                # Retire only this hash's corrupt cache, never a symlink target.
-                if destination.is_dir() and not destination.is_symlink() and destination.resolve().parent == root.resolve():
-                    destination.rename(work.parent / "invalid")
-                else:
-                    destination = root / ("repair-" + uuid.uuid4().hex)
+                # Rename this hash's corrupt entry itself, never a resolved
+                # symlink target. The staging directory reclaims it on exit.
+                destination.rename(work.parent / "invalid")
             work.rename(destination)
     return destination / "manifest.json"
 
