@@ -1242,6 +1242,49 @@ void main() {
     },
   );
 
+  test(
+    'managed engine selection cancels a DAC request waiting for permission',
+    () async {
+      final Completer<void> permissionStarted = Completer<void>();
+      final Completer<void> permissionGate = Completer<void>();
+      final _BlockingPermissionUac2 uac2 = _BlockingPermissionUac2()
+        ..permissionStarted = permissionStarted
+        ..permissionGate = permissionGate
+        ..available = const <LiteUac2Device>[
+          LiteUac2Device(id: 'usb-dac', productName: 'Portable DAC'),
+        ];
+      final LiteAudioLink link = LiteAudioLink(
+        audio: _Audio(),
+        storage: MemoryBasicSettingsPort(
+          values: <String, String>{
+            'lite-audio-config':
+                '{"schemaVersion":4,"uac2":{"autoEngageUsbDac":false}}',
+          },
+        ),
+        dsp: _Dsp(),
+        uac2: uac2,
+        storageKey: 'lite-audio-config',
+        streamInfoPollingEnabled: false,
+      );
+      addTearDown(link.dispose);
+      await link.load();
+
+      final Future<bool> dacSelection = link.selectEngine(
+        LiteAudioEngine.usbDac,
+      );
+      await permissionStarted.future;
+      final Future<bool> managedSelection = link.selectEngine(
+        LiteAudioEngine.lowLatency,
+      );
+      permissionGate.complete();
+
+      expect(await dacSelection, isFalse);
+      expect(await managedSelection, isTrue);
+      expect(uac2.routeCalls, 0);
+      expect(link.config.engine, LiteAudioEngine.lowLatency);
+    },
+  );
+
   test('real-time DSP changes do not reload the output engine', () async {
     final _Audio audio = _Audio();
     final _Dsp dsp = _Dsp();

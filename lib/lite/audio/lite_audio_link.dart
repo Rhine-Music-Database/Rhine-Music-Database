@@ -80,6 +80,8 @@ class LiteAudioLink extends ChangeNotifier {
   String? _pendingUac2RouteDeviceId;
   int? _pendingUac2RouteRequestId;
   int _uac2RouteRequestSequence = 0;
+  int _uac2RouteCancellationGeneration = 0;
+  int _engineSelectionRequestSequence = 0;
 
   bool get _uac2RouteHeld => _uac2Status.routeHeld;
 
@@ -176,13 +178,16 @@ class LiteAudioLink extends ChangeNotifier {
   /// 用户显式选择托管引擎时，同时关闭自动 DAC 接管，避免下一次枚举或
   /// 热插拔又把链路切回 UAC2；用户仍可在 UAC2 高级设置中重新开启。
   Future<bool> selectEngine(LiteAudioEngine engine) async {
+    final int selectionRequestId = ++_engineSelectionRequestSequence;
     if (engine == LiteAudioEngine.usbDac) {
       if (_uac2Status.active && _uac2RouteHeld) {
         if (_config.engine == LiteAudioEngine.usbDac) return true;
         return update(_config.copyWith(engine: LiteAudioEngine.usbDac));
       }
       final List<LiteUac2Device> devices = await uac2.devices();
-      if (_disposed) return false;
+      if (_disposed || selectionRequestId != _engineSelectionRequestSequence) {
+        return false;
+      }
       _uac2Devices = devices;
       final LiteUac2Device? target =
           devices.where((LiteUac2Device device) => device.active).firstOrNull ??
@@ -207,8 +212,10 @@ class LiteAudioLink extends ChangeNotifier {
       return routeUac2(target.id);
     }
     if (_uac2RouteHeld) {
+      if (_uac2RecoveryInFlight == null) _invalidatePendingUac2Route();
       return routeUac2('', managedEngine: engine);
     }
+    _invalidatePendingUac2Route();
     final LiteUac2Settings uac2Settings = engine == LiteAudioEngine.usbDac
         ? _config.uac2
         : _config.uac2.copyWith(autoEngageUsbDac: false);
@@ -644,19 +651,25 @@ class LiteAudioLink extends ChangeNotifier {
       });
     }
     final int requestId = ++_uac2RouteRequestSequence;
+    final int cancellationGeneration = _uac2RouteCancellationGeneration;
     if (deviceId.isNotEmpty) {
       _pendingUac2RouteDeviceId = deviceId;
       _pendingUac2RouteRequestId = requestId;
     }
     final Completer<bool> completer = Completer<bool>();
     _uac2RouteTail = _uac2RouteTail.then((_) async {
-      if (_disposed) {
+      if (_disposed ||
+          cancellationGeneration != _uac2RouteCancellationGeneration) {
         completer.complete(false);
         return;
       }
       try {
         completer.complete(
-          await _routeUac2(deviceId, managedEngine: managedEngine),
+          await _routeUac2(
+            deviceId,
+            cancellationGeneration: cancellationGeneration,
+            managedEngine: managedEngine,
+          ),
         );
       } on Object catch (error, stackTrace) {
         completer.completeError(error, stackTrace);
@@ -672,9 +685,13 @@ class LiteAudioLink extends ChangeNotifier {
 
   Future<bool> _routeUac2(
     String deviceId, {
+    required int cancellationGeneration,
     LiteAudioEngine? managedEngine,
   }) async {
-    if (_disposed) return false;
+    if (_disposed ||
+        cancellationGeneration != _uac2RouteCancellationGeneration) {
+      return false;
+    }
     final Stopwatch watch = Stopwatch()..start();
     bool result = false;
     final LiteUac2Status previousStatus = _uac2Status;
@@ -719,6 +736,10 @@ class LiteAudioLink extends ChangeNotifier {
       result = !_uac2RouteHeld && _uac2Status.error.isEmpty;
     } else {
       final bool allowed = await uac2.requestPermission(deviceId);
+      if (_disposed ||
+          cancellationGeneration != _uac2RouteCancellationGeneration) {
+        return false;
+      }
       if (!allowed) {
         _uac2Status = hadHeldRoute
             ? previousStatus.copyWith(error: '切换到 USB DAC $deviceId 需要权限')
@@ -737,6 +758,25 @@ class LiteAudioLink extends ChangeNotifier {
         deviceId,
         _config.uac2,
       );
+      if (_disposed ||
+          cancellationGeneration != _uac2RouteCancellationGeneration) {
+        if (targetStatus.routeHeld) {
+          _uac2Status = await uac2.clearRoute();
+          if (!_uac2RouteHeld) {
+            if (uac2 is LiteUac2ControlPort) {
+              await (uac2 as LiteUac2ControlPort).setPlaybackActive(false);
+            }
+            await configureEngine();
+            if (await _reloadOutputAndApply(
+              _config,
+              resumePlayback: false,
+            )) {
+              await applyDsp();
+            }
+          }
+        }
+        return false;
+      }
       _uac2Status = targetStatus;
       if (_uac2Status.active) {
         _reconnectDevice = null;
@@ -784,6 +824,12 @@ class LiteAudioLink extends ChangeNotifier {
       });
     }
     return result;
+  }
+
+  void _invalidatePendingUac2Route() {
+    _uac2RouteCancellationGeneration += 1;
+    _pendingUac2RouteRequestId = null;
+    _pendingUac2RouteDeviceId = null;
   }
 
   Future<void> _applyDspOptions(LiteUac2Settings settings) async {
