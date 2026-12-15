@@ -326,7 +326,10 @@ class LiteFlickAudioPort
   }
 
   @override
-  Future<void> reloadForOutputChange({int? preferredSampleRate}) {
+  Future<void> reloadForOutputChange({
+    int? preferredSampleRate,
+    bool resumePlayback = true,
+  }) {
     if (_disposed) {
       return Future<void>.value();
     }
@@ -339,6 +342,7 @@ class LiteFlickAudioPort
           generation: generation,
           transportEpoch: transportEpoch,
           preferredSampleRate: preferredSampleRate,
+          resumePlayback: resumePlayback,
         );
         completer.complete();
       } on Object catch (error, stackTrace) {
@@ -352,6 +356,7 @@ class LiteFlickAudioPort
     required int generation,
     required int transportEpoch,
     required int? preferredSampleRate,
+    required bool resumePlayback,
   }) async {
     if (!_isCurrentPlay(generation, transportEpoch)) return;
     final LiteFlickSource? source = _source;
@@ -362,7 +367,9 @@ class LiteFlickAudioPort
     final double positionSecs =
         progress?.positionSecs ?? (_state.positionMs / 1000.0);
     final bool wasPlaying =
-        hasActiveSource && (_state.playing || _state.buffering);
+        resumePlayback &&
+        hasActiveSource &&
+        (_state.playing || _state.buffering);
     bool nativeRestarted = false;
     try {
       await _backend.reloadOutput(preferredSampleRate: preferredSampleRate);

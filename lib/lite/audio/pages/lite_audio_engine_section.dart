@@ -41,7 +41,7 @@ class LiteEngineSection extends StatelessWidget {
           LiteAudioEngine.usbDac,
           'DAC',
           'USB DAC / UAC2 ISOCHRONOUS',
-          '授权独占后自动切换',
+          '选择后自动申请 USB 权限并切换',
         ),
       ];
 
@@ -55,7 +55,7 @@ class LiteEngineSection extends StatelessWidget {
       children: <Widget>[
         // const SizedBox(height: 20),
         // LiteAudioStatusLine(
-          // text:
+        // text:
         //       '${_engineName(status.engine)} · ${status.lowLatency ? 'AAudio 低延迟' : '自适应输出'}'
         //       '${link.uac2Status.active ? ' · ${link.uac2Status.routeLabel}' : ''}'
         //       '${link.uac2Status.currentFormat == null ? '' : ' · ${link.uac2Status.currentFormat!.label}'}',
@@ -97,8 +97,7 @@ class LiteEngineSection extends StatelessWidget {
         ),
         const LiteAudioGuide(
           title: 'NOTICE',
-          body:
-              '切换输出引擎会立即重建音频链路，并保留当前曲目、播放位置和暂停状态。',
+          body: '切换输出引擎会立即重建音频链路，并保留当前曲目、播放位置和暂停状态。',
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
@@ -140,6 +139,7 @@ class LiteEngineSection extends StatelessWidget {
     await link.flush();
   }
 }
+
 // [engine-row]
 class LiteEngineRow extends StatelessWidget {
   const LiteEngineRow({
@@ -264,4 +264,3 @@ class LiteEngineRow extends StatelessWidget {
     );
   }
 }
-

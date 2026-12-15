@@ -195,35 +195,38 @@ void main() {
     await port.dispose();
   });
 
-  test('output reload keeps the playing transport and current position', () async {
-    final _FakeBackend backend = _FakeBackend()
-      ..progress = const rust_audio.AudioProgress(
-        positionSecs: 12.5,
-        durationSecs: 180,
-        bufferLevel: .5,
+  test(
+    'output reload keeps the playing transport and current position',
+    () async {
+      final _FakeBackend backend = _FakeBackend()
+        ..progress = const rust_audio.AudioProgress(
+          positionSecs: 12.5,
+          durationSecs: 180,
+          bufferLevel: .5,
+        );
+      final LiteFlickAudioPort port = LiteFlickAudioPort(
+        backend: backend,
+        pollInterval: const Duration(milliseconds: 10),
       );
-    final LiteFlickAudioPort port = LiteFlickAudioPort(
-      backend: backend,
-      pollInterval: const Duration(milliseconds: 10),
-    );
-    await port.prepare('/tmp/song.flac', generation: 1);
-    await port.play(generation: 1);
-    await port.setVolume(.35);
-    await port.setReplaygain(-3);
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+      await port.prepare('/tmp/song.flac', generation: 1);
+      await port.play(generation: 1);
+      await port.setVolume(.35);
+      await port.setReplaygain(-3);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
 
-    await port.reloadForOutputChange(preferredSampleRate: 48000);
+      await port.reloadForOutputChange(preferredSampleRate: 48000);
 
-    expect(backend.reloadCalls, 1);
-    expect(backend.lastReloadPreferredSampleRate, 48000);
-    expect(backend.playCalls, 2);
-    expect(backend.playedSource?.path, '/tmp/song.flac');
-    expect(backend.lastVolume, .35);
-    expect(backend.lastReplaygainDb, -3);
-    expect(port.state.playing, isTrue);
-    expect(port.state.positionMs, 12500);
-    await port.dispose();
-  });
+      expect(backend.reloadCalls, 1);
+      expect(backend.lastReloadPreferredSampleRate, 48000);
+      expect(backend.playCalls, 2);
+      expect(backend.playedSource?.path, '/tmp/song.flac');
+      expect(backend.lastVolume, .35);
+      expect(backend.lastReplaygainDb, -3);
+      expect(port.state.playing, isTrue);
+      expect(port.state.positionMs, 12500);
+      await port.dispose();
+    },
+  );
 
   test('output reload preserves a paused transport', () async {
     final _FakeBackend backend = _FakeBackend()
@@ -246,6 +249,29 @@ void main() {
     await port.dispose();
   });
 
+  test(
+    'engine switch reload can leave the existing transport paused',
+    () async {
+      final _FakeBackend backend = _FakeBackend()
+        ..progress = const rust_audio.AudioProgress(
+          positionSecs: 42,
+          durationSecs: 180,
+          bufferLevel: .5,
+        );
+      final LiteFlickAudioPort port = LiteFlickAudioPort(backend: backend);
+      await port.prepare('/tmp/song.flac', generation: 1);
+      await port.play(generation: 1);
+
+      await port.reloadForOutputChange(resumePlayback: false);
+
+      expect(backend.playCalls, 2);
+      expect(backend.pauseCalls, 1);
+      expect(port.state.playing, isFalse);
+      expect(port.state.positionMs, 42000);
+      await port.dispose();
+    },
+  );
+
   test('output reload surfaces a native rebuild failure', () async {
     final _FakeBackend backend = _FakeBackend()..failReload = true;
     final LiteFlickAudioPort port = LiteFlickAudioPort(backend: backend);
@@ -261,29 +287,32 @@ void main() {
     await port.dispose();
   });
 
-  test('pause queued during output reload cannot resume a closed engine', () async {
-    final Completer<void> reloadStarted = Completer<void>();
-    final Completer<void> releaseReload = Completer<void>();
-    final _FakeBackend backend = _FakeBackend()
-      ..reloadStarted = reloadStarted
-      ..reloadGate = releaseReload;
-    final LiteFlickAudioPort port = LiteFlickAudioPort(backend: backend);
-    await port.prepare('/tmp/song.flac', generation: 1);
-    await port.play(generation: 1);
+  test(
+    'pause queued during output reload cannot resume a closed engine',
+    () async {
+      final Completer<void> reloadStarted = Completer<void>();
+      final Completer<void> releaseReload = Completer<void>();
+      final _FakeBackend backend = _FakeBackend()
+        ..reloadStarted = reloadStarted
+        ..reloadGate = releaseReload;
+      final LiteFlickAudioPort port = LiteFlickAudioPort(backend: backend);
+      await port.prepare('/tmp/song.flac', generation: 1);
+      await port.play(generation: 1);
 
-    final Future<void> reload = port.reloadForOutputChange(
-      preferredSampleRate: 96000,
-    );
-    await reloadStarted.future;
-    final Future<void> pause = port.pause(generation: 1);
-    releaseReload.complete();
-    await Future.wait(<Future<void>>[reload, pause]);
+      final Future<void> reload = port.reloadForOutputChange(
+        preferredSampleRate: 96000,
+      );
+      await reloadStarted.future;
+      final Future<void> pause = port.pause(generation: 1);
+      releaseReload.complete();
+      await Future.wait(<Future<void>>[reload, pause]);
 
-    expect(backend.playCalls, 2);
-    expect(backend.pauseCalls, 1);
-    expect(port.state.playing, isFalse);
-    await port.dispose();
-  });
+      expect(backend.playCalls, 2);
+      expect(backend.pauseCalls, 1);
+      expect(port.state.playing, isFalse);
+      await port.dispose();
+    },
+  );
 
   test('stop invalidates a play waiting before the native start', () async {
     final _FakeBackend backend = _FakeBackend();
@@ -363,23 +392,26 @@ void main() {
     await port.dispose();
   });
 
-  test('a stop overtaken by prepare does not stop the newer transport', () async {
-    final _FakeBackend backend = _FakeBackend();
-    final LiteFlickAudioPort port = LiteFlickAudioPort(backend: backend);
+  test(
+    'a stop overtaken by prepare does not stop the newer transport',
+    () async {
+      final _FakeBackend backend = _FakeBackend();
+      final LiteFlickAudioPort port = LiteFlickAudioPort(backend: backend);
 
-    await port.prepare('/tmp/first.flac', generation: 1);
-    await port.play(generation: 1);
-    final Future<void> staleStop = port.stop();
-    await port.prepare('/tmp/second.flac', generation: 2);
-    await port.play(generation: 2);
-    await staleStop;
+      await port.prepare('/tmp/first.flac', generation: 1);
+      await port.play(generation: 1);
+      final Future<void> staleStop = port.stop();
+      await port.prepare('/tmp/second.flac', generation: 2);
+      await port.play(generation: 2);
+      await staleStop;
 
-    expect(backend.playCalls, 2);
-    expect(backend.stopCalls, 0);
-    expect(port.state.playing, isTrue);
-    expect(port.state.generation, 2);
-    await port.dispose();
-  });
+      expect(backend.playCalls, 2);
+      expect(backend.stopCalls, 0);
+      expect(port.state.playing, isTrue);
+      expect(port.state.generation, 2);
+      await port.dispose();
+    },
+  );
 
   test(
     'post-start DSP failure stops the transport and reaches the link',

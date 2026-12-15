@@ -61,7 +61,10 @@ abstract interface class LiteDspStatusPort {
 /// Rebuilds the native output while preserving the current source, position
 /// and paused/playing state. Used only for settings an open stream cannot adopt.
 abstract interface class LiteAudioOutputReloadPort {
-  Future<void> reloadForOutputChange({int? preferredSampleRate});
+  Future<void> reloadForOutputChange({
+    int? preferredSampleRate,
+    bool resumePlayback = true,
+  });
 }
 
 class MethodChannelLiteAudio implements LiteAudioPort {
