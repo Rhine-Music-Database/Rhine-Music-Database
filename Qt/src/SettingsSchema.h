@@ -123,6 +123,14 @@ struct SettingDescriptor {
     QString customRenderer;
     double customHeight = 0;
     QString help;
+
+    // 紧凑布局共用一处说明栏，同时保留效果说明和生效时间。
+    QString compactNote() const {
+        if (!showDescription || description.isEmpty()) {
+            return restartHint;
+        }
+        return restartHint.isEmpty() ? description : description + QStringLiteral(" ") + restartHint;
+    }
 };
 
 struct SettingsSection {
@@ -145,6 +153,8 @@ QString displayTitle(const SettingDescriptor &descriptor, const SettingsContext 
 QString displayLabel(const SettingDescriptor &descriptor, const SettingsContext &context);
 QString displayLabel(const SettingDescriptor &descriptor, const SettingsContext &context, SettingsValue value);
 QVector<QPair<QString, QString>> playbackPresetValues(const QString &preset, const SettingsContext &context);
+QString defaultPlaybackPreset(bool mobile);
+QString defaultPlaybackPresetValue(const QString &settingId, bool mobile);
 QVector<SettingChoice> choices(const SettingDescriptor &descriptor, const SettingsContext &context);
 QString resolvedDefault(const SettingDescriptor &descriptor, const SettingsContext &context);
 bool visible(const SettingDescriptor &descriptor, const SettingsContext &context);

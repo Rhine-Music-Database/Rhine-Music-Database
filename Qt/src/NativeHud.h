@@ -1,4 +1,7 @@
 #pragma once
+#if RHINE_UPDATER
+#include "AppUpdater.h"
+#endif
 #include "ArchiveKeyboard.h"
 #include "ResponsiveHudTransition.h"
 #include "DesktopLyricsLayout.h"
@@ -40,6 +43,7 @@ class UiSoundFeedback;
 class NativeHud : public QObject {
     Q_OBJECT
   public:
+    void loadImpulse(const QUrl &url);
     enum class GlassBackend { None, Apple, Frosted };
 
     struct Row {
@@ -66,6 +70,13 @@ class NativeHud : public QObject {
     LyricPronunciation::Display &lyricDisplay() {
         return m_lyricDisplay;
     }
+#if RHINE_UPDATER
+    void checkForUpdatesAtStartup() {
+        if (m_host->preference("auto-update") != "off") {
+            m_updater.check();
+        }
+    }
+#endif
     SleepTimerController &sleepTimer() {
         return m_sleepTimer;
     }
@@ -127,6 +138,9 @@ class NativeHud : public QObject {
     bool flickCompactScroll(double stageVelocity, const QString &discoverRail);
     bool animating(double time) const;
     bool supportsTrackList() const;
+    bool archiveTrackListActive() const {
+        return m_responsive.compact() || trackListMode;
+    }
     bool marqueeActive() const {
         return m_archiveMarqueeActive || m_playerAlbumMarqueeActive;
     }
@@ -180,6 +194,9 @@ class NativeHud : public QObject {
         m_archiveGestureHint = std::move(hint);
         m_archiveGestureProgress = progress;
     }
+    const QString &archiveGestureHintText() const {
+        return m_archiveGestureHint;
+    }
     void setArchiveOverviewSelection(std::optional<int> position, bool playlists = true, bool albums = true,
                                      const QJsonArray &rows = {}) {
         m_filterPlaylists = playlists;
@@ -195,6 +212,7 @@ class NativeHud : public QObject {
     }
     void doubleClickArchiveDisc(int index);
     void scrollArchiveTracks(int step);
+    void commitArchiveWheelTrack(int target);
     MusicLibrary::TrackAction archiveDragAction() const {
         return m_dragAction;
     }
@@ -303,13 +321,15 @@ class NativeHud : public QObject {
     bool audioCacheLoading = false;
     bool audioCacheAvailable = true;
     QString audioCacheMessage;
+#if RHINE_SENTRY
     QString sentryDiagnosticMessage;
     bool sentryDiagnosticBusy = false;
+    void runSentryDiagnostic();
+#endif
     void refreshStorageUsage();
     void refreshAudioCache();
     void audioCachePanel(double x, double y, double width);
     void applyAudioCacheAction(const QString &value);
-    void runSentryDiagnostic();
     // 从主设置页进入桌面歌词页时保留原滚动位置。
     double settingsReturnScroll = 0;
     // 桌面歌词样式页使用独立滚动区。
@@ -358,6 +378,7 @@ class NativeHud : public QObject {
     bool m_playMorphReady = false;
     GlassPlayerBar::PlayMotion m_glassPlayMotion;
     bool m_boxedPlayButton = false;
+    bool m_musicVideoActive = false;
     double m_interfaceScale = 1.;
     double m_appliedInterfaceScale = 1.;
     double textScale() const {
@@ -375,6 +396,7 @@ class NativeHud : public QObject {
     bool m_playerModeTarget = false;
     std::optional<QRectF> playerBounds;
     std::optional<QRectF> playerOverflowBounds;
+    std::optional<QRectF> archiveTrackListBounds;
     std::optional<QRectF> playerOverflowTrigger;
     std::optional<QPointF> playerOverflowPointer;
     std::optional<QRectF> playerSeekRect;
@@ -382,6 +404,7 @@ class NativeHud : public QObject {
 
   signals:
     void localImportRequested(bool folder);
+    void impulseRequested();
     void pluginPackageRequested();
     void mvRequested();
     void songMvRequested(QJsonObject track, QString videoID);
@@ -416,6 +439,9 @@ class NativeHud : public QObject {
         int desired;
     };
     Host *m_host;
+#if RHINE_UPDATER
+    AppUpdater m_updater{m_host->offline};
+#endif
     GlassBackend m_glassBackend = GlassBackend::None;
     bool m_frostedPagePainted = false;
     bool m_glassPlayerActive = false;
@@ -808,6 +834,22 @@ class NativeHud : public QObject {
     void paintSettingsCards(const SettingsCard::Model &model, const SettingsCard::Layout &layout);
     QVector<ResponsiveHudContent::Item> settingsCustomContent(const QString &renderer, double width);
     void paintNarrowSettingsCustomSection(const QString &renderer, const QRectF &body);
+    bool m_confirmTuningReset = false;
+    QString m_irStatus;
+    int m_irGeneration = 0;
+    QString m_irName;
+    QString m_irCache;
+    int m_autoEqPending = -1;
+    int m_autoEqFailed = -1;
+    QHash<int, QJsonObject> m_autoEqDownloaded;
+    QString m_tuningMode;
+    QString m_tuningTab = "eq";
+    QString tuningPage() const {
+        return m_tuningMode == "advanced" ? m_tuningTab : m_tuningMode == "basic" ? "basic" : "choose";
+    }
+    bool showSettingsSearch() const {
+        return modal != "tuning" || m_tuningMode == "advanced" || !m_settingsSearch.isEmpty();
+    }
     QString m_settingsCategory = "playback";
     QString m_settingsSearch;
     QString m_settingsFocus;
