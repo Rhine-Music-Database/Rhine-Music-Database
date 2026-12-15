@@ -145,6 +145,31 @@ void main() {
     expect(find.textContaining('internal failure'), findsNothing);
   });
 
+  testWidgets('expired login stops polling and asks for a new qr', (tester) async {
+    final FakeNcmPort port = FakeNcmPort()
+      ..poll = const NcmLoginPoll(
+        status: 'expired',
+        message: '登录会话已结束，请重新生成二维码',
+      );
+    await _mount(tester, port);
+    await tester.enterText(find.widgetWithText(TextField, 'appId'), 'example-id');
+    await tester.enterText(find.widgetWithText(TextField, 'privateKey'), 'example-key');
+    await tester.tap(find.text('保存并继续'));
+    await tester.pumpAndSettle();
+    expect(find.text('等待扫码…'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 3));
+    await tester.pump();
+    expect(find.text('二维码已过期'), findsOneWidget);
+    expect(find.text('登录会话已结束，请重新生成二维码'), findsOneWidget);
+    expect(find.textContaining('登录会话不存在'), findsNothing);
+
+    final int callsAfterExpiry = port.pollLoginCalls;
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pump();
+    expect(port.pollLoginCalls, callsAfterExpiry);
+  });
+
   testWidgets('doc button opens the pinned open-platform URL', (tester) async {
     final FakeNcmPort port = FakeNcmPort();
     final List<String> openedUrls = <String>[];

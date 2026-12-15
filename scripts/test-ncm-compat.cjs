@@ -261,6 +261,20 @@ test('login begin/poll/cancel manage the ncm-cli login session', async () => {
     assert.throws(() => module.loginPoll(second.token), /登录会话不存在/);
 });
 
+test('expired login session stays expired instead of disappearing', async () => {
+    const runner = fakeRunner(os.tmpdir());
+    const module = createNcmModule({ runner });
+    const ticket = await module.loginBegin();
+    runner.child.emit('close', 0);
+
+    const first = module.loginPoll(ticket.token);
+    assert.equal(first.status, 'expired');
+    assert.match(first.message, /重新生成二维码/);
+    const second = module.loginPoll(ticket.token);
+    assert.equal(second.status, 'expired');
+    assert.match(second.message, /重新生成二维码/);
+});
+
 test('console executes ncm-cli subcommands while reusing current daemon', async () => {
     const net = fakeNet();
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ncm-console-'));

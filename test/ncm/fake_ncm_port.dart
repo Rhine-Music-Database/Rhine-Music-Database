@@ -19,6 +19,7 @@ class FakeNcmPort implements NcmCliPort {
   int beginLoginCalls = 0;
   int cancelLoginCalls = 0;
   int logoutCalls = 0;
+  int pollLoginCalls = 0;
 
   @override
   Future<NcmCliStatus> status() async => current;
@@ -41,7 +42,10 @@ class FakeNcmPort implements NcmCliPort {
   }
 
   @override
-  Future<NcmLoginPoll> pollLogin(String token) async => poll;
+  Future<NcmLoginPoll> pollLogin(String token) async {
+    pollLoginCalls += 1;
+    return poll;
+  }
 
   @override
   Future<void> cancelLogin() async {

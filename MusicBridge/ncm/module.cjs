@@ -491,6 +491,13 @@ function createNcmModule({
 
     async function loginBegin() {
         await ensureVersion();
+        // 同一时间只保留一个登录会话；重新生成二维码时终止旧的 ncm-cli login。
+        for (const [key, existing] of sessions) {
+            if (!existing.finished) {
+                existing.child?.kill?.('SIGTERM');
+            }
+            sessions.delete(key);
+        }
         const token = randomToken();
         const child = runner.start(['login', '--output', 'json']);
         const session = { child, output: '', finished: false };
@@ -540,8 +547,12 @@ function createNcmModule({
             return confirmed;
         }
         if (session.finished) {
-            sessions.delete(token);
-            return { status: 'expired', message: 'ncm-cli 登录会话已结束', accountId: '', nickname: '' };
+            return {
+                status: 'expired',
+                message: '登录会话已结束，请重新生成二维码',
+                accountId: '',
+                nickname: '',
+            };
         }
         return { status: 'waiting', message: '', accountId: '', nickname: '' };
     }

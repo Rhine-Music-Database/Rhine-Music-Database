@@ -147,9 +147,14 @@ class _LiteNcmAccountPanelState extends State<LiteNcmAccountPanel> {
     final String hint = widget.descriptor.text('scanHint').isNotEmpty
         ? widget.descriptor.text('scanHint')
         : '请使用网易云音乐 App 扫码并确认登录';
+    final bool expired = _poll?.status == 'expired';
     final String statusText;
     if (_poll?.status == 'confirmed') {
       statusText = _poll?.message.isEmpty ?? true ? '登录成功' : _poll!.message;
+    } else if (expired) {
+      statusText = _poll?.message.isEmpty ?? true
+          ? '登录会话已结束，请重新生成二维码'
+          : _poll!.message;
     } else if (_ticket == null) {
       statusText = '尚未开始扫码登录';
     } else {
@@ -166,7 +171,12 @@ class _LiteNcmAccountPanelState extends State<LiteNcmAccountPanel> {
               width: 232,
               padding: const EdgeInsets.all(14),
               color: Colors.white,
-              child: _NcmQr(qrText: _ticket?.qrText ?? ''),
+              child: expired
+                  ? const SizedBox.square(
+                      dimension: 200,
+                      child: Center(child: Text('二维码已过期')),
+                    )
+                  : _NcmQr(qrText: _ticket?.qrText ?? ''),
             ),
           ),
           const SizedBox(height: 8),
@@ -180,7 +190,7 @@ class _LiteNcmAccountPanelState extends State<LiteNcmAccountPanel> {
             statusText,
             textAlign: TextAlign.center,
             style: TextStyle(
-              color: _poll?.status == 'confirmed'
+              color: _poll?.status == 'confirmed' || expired
                   ? LitePalette.amber
                   : LitePalette.of(context).muted,
               fontSize: 11,
@@ -367,13 +377,16 @@ class _LiteNcmAccountPanelState extends State<LiteNcmAccountPanel> {
     }
     try {
       final NcmLoginPoll poll = await widget.port.pollLogin(ticket.token);
-      if (!mounted) return;
+      if (!mounted || _ticket?.token != ticket.token) return;
       setState(() => _poll = poll);
       if (poll.status == 'confirmed') {
         _stopPoll();
         await _refreshStatus();
+      } else if (poll.status == 'expired') {
+        _stopPoll();
       }
     } on Object catch (error) {
+      if (!mounted || _ticket?.token != ticket.token) return;
       _stopPoll();
       _fail(_messageFor(error, '查询登录状态失败'));
     }
