@@ -129,10 +129,15 @@ void RehearsalQueue::refresh() {
     // A replacement GUI has no in-memory results. Revalidate the service's
     // active session so switching presets need not rerun the separator.
     if (m_results.isEmpty() && !m_player->mixManifest.isEmpty()) {
-        remember(here, manifestPath(m_player->mixManifest));
+        const auto session = manifestPath(m_player->mixManifest);
+        if (!session.isEmpty()) {
+            remember(here, session);
+        }
     }
     for (auto it = m_results.begin(); it != m_results.end();) {
-        if (it.key() == here || it.key() == ahead) {
+        // A source preference can change the cache key without stopping playback.
+        const bool inUse = !m_player->mixTicket && it->manifest == m_player->mixManifest;
+        if (it.key() == here || it.key() == ahead || inUse) {
             ++it;
         } else {
             clearTemporary(it->manifest);
@@ -255,12 +260,13 @@ void RehearsalQueue::retry() {
     if (!failed() || m_player->continuousMix == "off" || m_player->mode == "shuffle") {
         return;
     }
-    clearTemporary(m_results.take(m_errorKey).manifest);
+    const auto failedManifest = m_results.take(m_errorKey).manifest;
     m_errorKey.clear();
     m_error.clear();
     if (m_player->failed) {
         m_player->setContinuousMix(m_player->continuousMix);
     }
+    clearTemporary(failedManifest);
     m_refresh.start();
 }
 
