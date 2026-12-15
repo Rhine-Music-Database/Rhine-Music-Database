@@ -1,0 +1,76 @@
+#include "RehearsalEngine.h"
+#include "RehearsalFiles.h"
+#include <QCoreApplication>
+#include <QTimer>
+#include <cstdio>
+
+namespace {
+const auto session = QStringLiteral("session-123456789abcdef0123456789abcdef0");
+
+// Act as the worker so the regression covers real QProcess delivery and cancellation
+// without a Python installation, a model download or timing-dependent sleeps.
+int worker(const QString &path) {
+    const auto job = RehearsalFiles::readObject(path)["job"].toString();
+    if (job == "manual") {
+        puts(R"({"v":1,"type":"analysis.ready","job":"manual"})");
+        return 0;
+    }
+    if (job != "prefetch") {
+        return 2;
+    }
+    const QDir staging = QFileInfo(path).dir();
+    const auto folder = RehearsalFiles::root() + "/sessions/" + session;
+    QFile published(staging.filePath("published"));
+    QFile marker(folder + "/.rhine-temporary"), manifest(folder + "/manifest.json");
+    if (!published.open(QFile::WriteOnly) || published.write(session.toUtf8()) != session.size() ||
+        !QDir().mkpath(folder) || !marker.open(QFile::WriteOnly) || !manifest.open(QFile::WriteOnly)) {
+        return 3;
+    }
+    published.close();
+    marker.close();
+    manifest.close();
+    puts(R"({"v":1,"type":"analysis.progress","job":"prefetch","stage":"published"})");
+    fflush(stdout);
+    return QCoreApplication::exec();
+}
+} // namespace
+
+int main(int argc, char **argv) {
+    QCoreApplication app(argc, argv);
+    if (app.arguments().value(1) == "-I") {
+        return worker(app.arguments().last());
+    }
+    QTemporaryDir temp;
+    if (!temp.isValid()) {
+        return 1;
+    }
+    qputenv("USERPROFILE", temp.path().toUtf8());
+    qputenv("HOME", temp.path().toUtf8());
+    qputenv("RHINE_ANALYSIS_PYTHON", QCoreApplication::applicationFilePath().toUtf8());
+    if (RehearsalFiles::root() != temp.path() + "/.rhine-rehearsal") {
+        return 1;
+    }
+    const auto folder = RehearsalFiles::root() + "/sessions/" + session;
+    RehearsalEngine engine;
+    bool cancelled = false;
+    QObject::connect(&engine, &RehearsalEngine::event, &app, [&](const QJsonObject &event) {
+        if (event["stage"] == "published") {
+            if (!QDir(folder).exists()) {
+                app.exit(4);
+                return;
+            }
+            engine.submit({{"type", "analysis.start"}, {"job", "manual"}});
+        } else if (event["type"] == "analysis.error") {
+            cancelled = event["job"] == "prefetch" && event["cancelled"].toBool();
+            if (!cancelled || QDir(folder).exists()) {
+                app.exit(5);
+            }
+        } else if (event["type"] == "analysis.ready") {
+            app.exit(cancelled && event["job"] == "manual" ? 0 : 6);
+        }
+    });
+    engine.submit({{"type", "analysis.start"}, {"job", "prefetch"},
+                   {"options", QJsonObject{{"purpose", "continuous"}, {"background", true}}}});
+    QTimer::singleShot(15000, &app, [] { QCoreApplication::exit(7); });
+    return app.exec();
+}

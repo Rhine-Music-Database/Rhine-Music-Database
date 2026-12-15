@@ -55,29 +55,52 @@ def demucs_graph():
     return _check(output.getvalue(), meta["sha256"])
 
 
+def _verify_stream(source, sha, output=None):
+    digest = hashlib.sha256()
+    total = 0
+    for block in iter(lambda: source.read(1 << 20), b""):
+        total += len(block)
+        if total > 80 << 20:
+            raise ValueError("Model file exceeds the expected download size")
+        digest.update(block)
+        if output is not None:
+            output.write(block)
+    if digest.hexdigest() != sha:
+        raise ValueError("Model checksum mismatch. Check the file in POLYTRACK_MODELS.")
+
+
 def model_file(demucs=False):
     folder = Path(os.environ.get("POLYTRACK_MODELS", "~/.cache/polytrack")).expanduser()
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / (DEMUCS_FILE if demucs else "nmp.onnx")
     sha = DEMUCS_SHA if demucs else MODEL_SHA
+    offline = os.environ.get("POLYTRACK_OFFLINE") == "1"
     if target.is_file():
-        _check(target.read_bytes(), sha)
-        return target
-    if os.environ.get("POLYTRACK_OFFLINE") == "1":
-        raise FileNotFoundError(f"Offline mode. Missing {target}")
+        try:
+            with target.open("rb") as source:
+                _verify_stream(source, sha)
+            return target
+        except ValueError:
+            if offline:
+                raise
+    if offline:
+        raise FileNotFoundError(f"Offline mode. Missing {target.name}")
     context = ssl.create_default_context()
     context.load_verify_locations(cafile=certifi.where())
-    with urllib.request.urlopen(
-        DEMUCS_URL if demucs else WHEEL, timeout=90, context=context
-    ) as response:
-        data = response.read(80 << 20)
-    if not demucs:
-        with zipfile.ZipFile(io.BytesIO(_check(data, WHEEL_SHA))) as z:
-            data = z.read("basic_pitch/saved_models/icassp_2022/nmp.onnx")
-    _check(data, sha)
-    with tempfile.NamedTemporaryFile(dir=folder, delete=False) as temp:
-        temp.write(data)
-    os.replace(temp.name, target)
+    # Replace only after all checks succeed. Concurrent workers always see
+    # either the existing file or the entire verified replacement.
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        pending = Path(tmp) / target.name
+        download = pending if demucs else Path(tmp) / "basic_pitch.whl"
+        with urllib.request.urlopen(
+            DEMUCS_URL if demucs else WHEEL, timeout=90, context=context
+        ) as response, download.open("wb") as output:
+            _verify_stream(response, sha if demucs else WHEEL_SHA, output)
+        if not demucs:
+            with zipfile.ZipFile(download) as archive:
+                with archive.open("basic_pitch/saved_models/icassp_2022/nmp.onnx") as source, pending.open("wb") as output:
+                    _verify_stream(source, sha, output)
+        pending.replace(target)
     return target
 
 

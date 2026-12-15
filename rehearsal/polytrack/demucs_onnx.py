@@ -9,6 +9,8 @@ import numpy as np
 from .audio import publish_prefix
 
 SOURCES = ("drums", "bass", "other", "vocals", "guitar", "piano")
+PROVIDERS = {"cpu": "CPUExecutionProvider", "cuda": "CUDAExecutionProvider",
+             "mps": "CoreMLExecutionProvider", "dml": "DmlExecutionProvider"}
 SEGMENT = 343980  # 39/5 s at 44.1 kHz
 NFFT = 4096
 HOP = NFFT // 4
@@ -54,21 +56,41 @@ def dml_adapter():
     return adapter
 
 
+class AcceleratorError(RuntimeError):
+    """Only accelerator failures qualify for automatic CPU retry."""
+
+
+def automatic_device():
+    import onnxruntime as ort
+
+    available = ort.get_available_providers()
+    if PROVIDERS["dml"] in available:
+        try:
+            dml_adapter()
+        except ValueError:
+            pass
+        else:
+            return "dml"
+    return "cuda" if PROVIDERS["cuda"] in available else "cpu"
+
+
 def _session(model_path, device):
     import onnxruntime as ort
 
-    providers = {"cpu": "CPUExecutionProvider", "cuda": "CUDAExecutionProvider",
-                 "mps": "CoreMLExecutionProvider", "dml": "DmlExecutionProvider"}
-    available = ort.get_available_providers()
-    automatic = device == "auto"
-    if automatic:
-        device = "cuda" if providers["cuda"] in available else "cpu"
-    if providers.get(device) not in available:
+    if device == "auto":
+        # Standalone CLI. The worker retries the entire job instead, so the
+        # cache, optional strings model and activity all use the same backend.
+        try:
+            return _session(model_path, automatic_device())
+        except AcceleratorError:
+            pass
+        return _session(model_path, "cpu")
+    if PROVIDERS.get(device) not in ort.get_available_providers():
         raise ValueError(f"当前 ONNX Runtime 不支持设备 {device}，请选择 CPU")
     options = ort.SessionOptions()
     options.intra_op_num_threads = min(6, os.cpu_count() or 1)
     options.inter_op_num_threads = 1
-    selected = [providers[device]]
+    selected = [PROVIDERS[device]]
     if device == "dml":
         adapter = dml_adapter()
         options.enable_mem_pattern = False
@@ -76,21 +98,34 @@ def _session(model_path, device):
         # DirectML graph fusion changes the output masks for BS-RoFormer-SW
         # on the tested NVIDIA driver. Disabling ORT optimizations alone does not help.
         options.add_session_config_entry("ep.dml.disable_graph_fusion", "1")
-        selected = [(providers[device], {"device_id": str(int(adapter))}), providers["cpu"]]
+        selected = [(PROVIDERS[device], {"device_id": str(int(adapter))}), PROVIDERS["cpu"]]
     model = model_path if isinstance(model_path, bytes) else str(model_path)
-    session = ort.InferenceSession(model, options, providers=selected)
-    if device == "dml":
+    if device == "cpu":
+        return ort.InferenceSession(model, options, providers=selected)
+    try:
+        session = ort.InferenceSession(model, options, providers=selected)
         session.disable_fallback()
-        if session.get_providers()[:1] != [providers[device]]:
-            raise RuntimeError("DirectML 初始化失败，请检查显卡和驱动")
-    if not automatic and providers[device] not in session.get_providers():
-        raise RuntimeError(f"无法初始化 {device}，请选择 CPU")
+        if session.get_providers()[:1] != [PROVIDERS[device]]:
+            raise RuntimeError("ONNX Runtime 未使用指定设备")
+    except Exception as exc:
+        name = "DirectML" if device == "dml" else device.upper()
+        raise AcceleratorError(f"{name} 初始化失败，请检查显卡和驱动或选择 CPU") from exc
     return session
 
 
+def run_model(session, outputs, inputs):
+    try:
+        return session.run(outputs, inputs)
+    except Exception as exc:
+        # Some drivers allocate GPU memory lazily on the first inference.
+        if session.get_providers()[:1] == [PROVIDERS["cpu"]]:
+            raise
+        raise AcceleratorError("加速设备推理失败，请检查显存或选择 CPU") from exc
+
+
 def _predict(session, wave, transform=map):
-    time, spectra = session.run(
-        ["waveforms", "spectra"], {"mix": wave[None], "spectrum": _spectrum(wave)}
+    time, spectra = run_model(
+        session, ["waveforms", "spectra"], {"mix": wave[None], "spectrum": _spectrum(wave)}
     )
     for stem, signal in zip(time[0], transform(_inverse, spectra[0])):
         stem += signal

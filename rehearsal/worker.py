@@ -11,6 +11,12 @@ import sys
 import tempfile
 import uuid
 
+if __name__ == "__main__":
+    # Isolate the protocol before loading any Python or native dependencies.
+    # redirect_stdout alone cannot intercept a native write to descriptor 1.
+    _protocol = os.fdopen(os.dup(1), "w", encoding="utf-8", newline="\n")
+    os.dup2(2, 1)
+
 if __name__ == "__main__" and not __package__:
     # -I excludes the script directory. Load just the sibling package so
     # the player installation and the working directory stay off sys.path.
@@ -28,14 +34,6 @@ FORMAT = 1
 ANALYSIS_REVISION = 6
 MODELS = {"demucs": "HTDemucs", "roformer": "BS-RoFormer-SW"}
 BACKENDS = {"cpu": "CPU", "dml": "DirectML", "cuda": "CUDA", "mps": "Core ML"}
-
-
-def automatic_device():
-    import onnxruntime as ort
-    providers = ort.get_available_providers()
-    if "DmlExecutionProvider" in providers:
-        return "dml"
-    return "cuda" if "CUDAExecutionProvider" in providers else "cpu"
 
 
 def parameters(request):
@@ -58,9 +56,11 @@ def parameters(request):
             or device not in ("auto", *BACKENDS)):
         raise ValueError("请检查拆谱范围、速度、设备和声部参数")
     if model and device == "auto":
+        from rehearsal.polytrack.demucs_onnx import automatic_device
+
         device = automatic_device()
     return Namespace(input=Path(request["path"]), title=request.get("title", ""), stems=mode == "stems",
-                     vocals_only=mode == "vocals", player=bool(opts.get("cache", True)), midi_only=False,
+                     vocals_only=mode == "vocals", player=False, cache=bool(opts.get("cache", True)), midi_only=False,
                      start=start, duration=duration or None, voices=voices, sensitivity=sensitivity,
                      model=model, device=device if model else "cpu", strings=strings,
                      bpm=bpm or None, beat=None if beat < 0 else beat)
@@ -71,6 +71,8 @@ def fingerprint(args, ranges=()):
     from rehearsal.polytrack.pitch import MODEL_SHA, DEMUCS_SHA
     from rehearsal.polytrack.vocals import backing_version
     settings = {k: v for k, v in vars(args).items() if k not in ("input", "title")}
+    # Preserve the previous cache key. HTML is now generated only on full export.
+    settings["player"] = settings.pop("cache")
     separation_sha = None
     if not (args.stems or args.vocals_only):
         if args.model == "roformer":
@@ -184,6 +186,7 @@ def render_tracks(folder, tracks, duration):
         if key.startswith("voice_"):
             entry["label"] = "人声 " + key[6:]
         if row:
+            entry.update(ch=row["ch"], program=row["program"])
             signal = _render(row, RATE, round(duration * RATE))
             target = .045 if parent == "drums" else .085
             signal *= min(target / max(1e-6, _level(signal, RATE)), .95 / max(1e-6, np.max(abs(signal))))
@@ -256,6 +259,33 @@ def _write_continuous(work, data, mix, stems, report):
             raise ValueError("连续播放音频与原曲未对齐")
 
 
+def _staging_dir(root, staging):
+    return (staging is not None and staging.parent == root and staging.name.startswith(".working-")
+            and not staging.is_symlink() and (staging / ".rhine-temporary").is_file())
+
+
+@contextlib.contextmanager
+def _workspace(root, staging):
+    # Nest each attempt in the GUI's staging area so a kill can be cleaned
+    # immediately, including during an accelerator retry.
+    parent = staging if _staging_dir(root, staging) else root
+    with tempfile.TemporaryDirectory(prefix=".working-", dir=parent) as tmp:
+        (Path(tmp) / ".rhine-temporary").touch()
+        work = Path(tmp) / "result"
+        work.mkdir()
+        yield work
+
+
+def _publish_temporary(work, root, staging):
+    destination = root / ("session-" + uuid.uuid4().hex)
+    if _staging_dir(root, staging):
+        # The GUI can still reclaim this session if the worker is killed
+        # after rename but before its analysis.ready line reaches the pipe.
+        (staging / "published").write_text(destination.name, encoding="utf-8")
+    work.rename(destination)
+    return destination
+
+
 def background_mix(args, root, report, staging, purpose, *, live_activity=False):
     """Separate once, without transcription. Only continuous playback needs recordings."""
     from rehearsal.polytrack.activity import ActivityProgress, stem_activity
@@ -279,29 +309,94 @@ def background_mix(args, root, report, staging, purpose, *, live_activity=False)
                 model=args.model, backendLabel=BACKENDS[args.device],
                 startMs=0, durationMs=len(mix)*1000/RATE, leadInMs=0,
                 activity=activity)
-    destination = root / ("session-" + uuid.uuid4().hex)
-    # The parent owns staging when launched by the desktop app. Direct worker
-    # calls use their own directory on the same filesystem as the destination.
-    if (staging is not None and staging.parent == root and staging.name.startswith(".working-")
-            and not staging.is_symlink() and (staging / ".rhine-temporary").is_file()):
-        workspace = contextlib.nullcontext(staging)
-    else:
-        workspace = tempfile.TemporaryDirectory(prefix=".working-", dir=root)
-    with workspace as tmp:
-        if tmp != staging:
-            (Path(tmp) / ".rhine-temporary").touch()
-        work = Path(tmp) / "result"
-        work.mkdir()
+    with _workspace(root, staging) as work:
         (work / ".rhine-temporary").touch()
         if purpose == "continuous":
             _write_continuous(work, data, mix, stems, report)
         (work / "manifest.json").write_text(json.dumps(data, allow_nan=False), encoding="utf-8")
-        work.rename(destination)
+        destination = _publish_temporary(work, root, staging)
     return destination / "manifest.json"
+
+
+def _cached_session(manifest, key=None):
+    """Reject incomplete metadata and links escaping a session before using any audio."""
+    try:
+        folder = manifest.parent.resolve(strict=True)
+        if (folder.parent != cache_dir().resolve() or manifest.parent.is_symlink()
+                or manifest.name != "manifest.json" or manifest.is_symlink()
+                or not manifest.is_file() or manifest.stat().st_size > 64 << 20):
+            return None
+        data = json.loads(manifest.read_text(encoding="utf-8"))
+        if (data["version"] != FORMAT or data["cache"] is not True
+                or (key is not None and data["fingerprint"] != key)
+                or not isinstance(data["tracks"], list) or not 1 <= len(data["tracks"]) <= 64
+                or not isinstance(data["leadId"], str) or data["original"] != "original.wav"
+                or not all(math.isfinite(data[k]) and data[k] >= 0
+                           for k in ("durationMs", "leadInMs", "startMs", "beat0Ms", "bpm"))
+                or not data["durationMs"] or not data["bpm"]):
+            return None
+
+        def local(name):
+            path = folder / name
+            return path.is_file() and path.resolve(strict=True).is_relative_to(folder) and path.stat().st_size > 0
+
+        if not local(data["original"]):
+            return None
+        parts = set()
+        for row in data["tracks"]:
+            part = row["id"]
+            if (not part.isidentifier() or part in parts or not (row["audio"] or row["midi"])
+                    or not isinstance(row["notes"], list)
+                    or any(not isinstance(note, list) or len(note) != 4 or not all(map(math.isfinite, note))
+                           for note in row["notes"])):
+                return None
+            parts.add(part)
+            for field, directory in (("audio", "audio"), ("midi", "preview")):
+                name = row[field]
+                if name != "" and (name != f"{directory}/{part}.wav" or not local(name)):
+                    return None
+        if data["leadId"] and data["leadId"] not in parts:
+            return None
+        return data
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, OverflowError):
+        return None
+
+
+def export_player(manifest, title):
+    """Build the offline desk only for a full export of a persistent local session."""
+    from rehearsal.polytrack.player import write_player
+
+    data = _cached_session(manifest)
+    if data is None:
+        raise ValueError("本地拆谱缓存无效，请重新拆谱")
+    folder = manifest.parent
+    rows = []
+    for row in data["tracks"]:
+        if not row["midi"]:
+            continue
+        audio = folder / row["audio"] if row["audio"] else None
+        rows.append(dict(row, audio=audio, preview=folder / row["midi"], lead_in=data["leadInMs"] / 1000))
+    write_player(folder / "listen.html", title, data["durationMs"] / 1000, data["bpm"],
+                 data["beat0Ms"] / 1000, rows, folder / data["original"], chords=data.get("chords", []))
 
 
 def analyze(request, report, *, staging=None, live_activity=False):
     args = parameters(request)
+    from rehearsal.polytrack.demucs_onnx import AcceleratorError
+
+    try:
+        return _analyze(args, request, report, staging, live_activity)
+    except AcceleratorError:
+        if request.get("options", {}).get("device", "auto") != "auto" or args.device == "cpu":
+            raise
+    # Drop the failing session and its traceback before allocating CPU buffers.
+    # Retrying from the cache lookup also keeps the true provider in the fingerprint.
+    report("加速设备不可用，切换到 CPU", .01)
+    args.device = "cpu"
+    return _analyze(args, request, report, staging, live_activity)
+
+
+def _analyze(args, request, report, staging, live_activity):
     if args.model:
         send = report
         prefix = f"{MODELS[args.model]} · {BACKENDS[args.device]} · "
@@ -325,28 +420,23 @@ def analyze(request, report, *, staging=None, live_activity=False):
     key = fingerprint(args, ranges)
     destination = root / key
     manifest = destination / "manifest.json"
-    if args.player and manifest.is_file():
-        session = json.loads(manifest.read_text(encoding="utf-8"))
-        if all((destination / path).is_file() for path in ["original.wav", *(
-                t[k] for t in session["tracks"] for k in ("audio", "midi") if t[k])]):
-            if "activity" not in session:
-                # Enrich older local results without re-running the separator.
-                # Read-only caches remain usable for listening.
-                pending = destination / (".activity-" + uuid.uuid4().hex)
-                try:
-                    session["activity"] = recording_activity(destination, session["tracks"], session["leadInMs"])
-                    pending.write_text(json.dumps(session, ensure_ascii=False, allow_nan=False), encoding="utf-8")
-                    pending.replace(manifest)
-                except (OSError, ValueError, RuntimeError):
-                    with contextlib.suppress(OSError):
-                        pending.unlink(missing_ok=True)
-            return manifest
+    session = _cached_session(manifest, key) if args.cache else None
+    if session is not None:
+        if "activity" not in session:
+            # Enrich older local results without re-running the separator.
+            # Read-only caches remain usable for listening.
+            pending = destination / (".activity-" + uuid.uuid4().hex)
+            try:
+                session["activity"] = recording_activity(destination, session["tracks"], session["leadInMs"])
+                pending.write_text(json.dumps(session, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+                pending.replace(manifest)
+            except (OSError, ValueError, RuntimeError):
+                with contextlib.suppress(OSError):
+                    pending.unlink(missing_ok=True)
+        return manifest
     # Per-job staging prevents partially exported audio from being discovered as a session.
-    with tempfile.TemporaryDirectory(prefix=".working-", dir=root) as tmp:
-        (Path(tmp) / ".rhine-temporary").touch()
-        work = Path(tmp) / "result"
-        work.mkdir()
-        if not args.player:
+    with _workspace(root, staging) as work:
+        if not args.cache:
             (work / ".rhine-temporary").touch()
         rows = []
         def render(tracks, duration):
@@ -371,7 +461,7 @@ def analyze(request, report, *, staging=None, live_activity=False):
                     dynamicLead=bool(meta["lead_id"] and len(voices) > 1),
                     startMs=args.start*1000, durationMs=meta["duration_s"]*1000,
                     leadInMs=meta["audio_lead_in_s"]*1000, bpm=meta["bpm"], leadId=lead_id,
-                    beat0Ms=meta["beat0_s"]*1000, cache=args.player)
+                    beat0Ms=meta["beat0_s"]*1000, cache=args.cache)
         if args.model:
             data.update(model=args.model, backendLabel=BACKENDS[args.device])
         report("检测声部演奏时段", .96)
@@ -379,28 +469,43 @@ def analyze(request, report, *, staging=None, live_activity=False):
         report("校验分轨文件", .98)
         (work / "manifest.json").write_text(json.dumps(data, ensure_ascii=False, allow_nan=False),
                                             encoding="utf-8")
-        if destination.exists() or not args.player:
-            destination = root / (("session-" if not args.player else "repair-") + uuid.uuid4().hex)
-        work.rename(destination)
+        if not args.cache:
+            destination = _publish_temporary(work, root, staging)
+        else:
+            if destination.exists():
+                # Another worker may have repaired this entry during analysis.
+                if _cached_session(manifest, key) is not None:
+                    return manifest
+                # Retire only this hash's corrupt cache, never a symlink target.
+                if destination.is_dir() and not destination.is_symlink() and destination.resolve().parent == root.resolve():
+                    destination.rename(work.parent / "invalid")
+                else:
+                    destination = root / ("repair-" + uuid.uuid4().hex)
+            work.rename(destination)
     return destination / "manifest.json"
 
 
-def main(path):
-    request = json.loads(Path(path).read_text(encoding="utf-8"))
+def main(path, protocol=None):
+    job = ""
+
     def send(kind, **fields):
-        event = dict(v=1, type="analysis." + kind, job=request["job"], **fields)
+        event = dict(v=1, type="analysis." + kind, job=job, **fields)
         line = json.dumps(event, ensure_ascii=True, separators=(",", ":"))
         # Do not truncate any part's history. For exceptionally long tracks
         # keep sending regular progress and let ready deliver the full manifest.
         if "activity" in event and len(line) >= 64 * 1024 - 2:
             del event["activity"]
             line = json.dumps(event, ensure_ascii=True, separators=(",", ":"))
-        print(line, file=sys.__stdout__, flush=True)
+        print(line, file=protocol or sys.__stdout__, flush=True)
 
     def report(stage, progress, **extra):
         send("progress", stage=stage, progress=progress, **extra)
 
     try:
+        request = json.loads(Path(path).read_text(encoding="utf-8"))
+        if not isinstance(request, dict) or not isinstance(request.get("job"), str) or not request["job"]:
+            raise ValueError("缺少分析任务编号")
+        job = request["job"]
         with contextlib.redirect_stdout(sys.stderr):
             target = analyze(request, report, staging=Path(path).parent, live_activity=True)
         session = json.loads(target.read_text(encoding="utf-8"))
@@ -412,4 +517,8 @@ def main(path):
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1]))
+    with _protocol:
+        if sys.argv[1:2] == ["--listen"]:
+            export_player(Path(sys.argv[2]), sys.argv[3] if len(sys.argv) > 3 else "")
+        else:
+            sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else "", _protocol))

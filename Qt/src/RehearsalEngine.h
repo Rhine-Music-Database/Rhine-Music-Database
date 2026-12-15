@@ -20,6 +20,7 @@ class RehearsalEngine final : public QObject {
     explicit RehearsalEngine(QObject *parent = nullptr);
     ~RehearsalEngine() override;
     void submit(const QJsonObject &message);
+    static bool ensurePreview(const QString &manifest, const QString &title);
     bool installed() const;
     bool approvalRequired() const {
         return m_approval;
@@ -51,11 +52,12 @@ class RehearsalEngine final : public QObject {
     void fail(const QString &message, bool cancelled = false);
     void finish(const QJsonObject &message);
     void readOutput();
+    void discardPublication();
     void launch(const QString &program, const QStringList &arguments, std::function<void(int)> done);
     void extract(const QByteArray &archive, const QJsonObject &package);
     void installedResult(const QString &error);
     std::unique_ptr<QTemporaryDir> m_bundle, m_work;
-    std::unique_ptr<QLockFile> m_lock;
+    std::unique_ptr<QLockFile> m_lock, m_bundleLock;
     QNetworkAccessManager *m_network = nullptr;
     QProcess *m_process = nullptr;
     bool m_installing = false;

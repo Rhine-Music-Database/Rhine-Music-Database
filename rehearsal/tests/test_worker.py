@@ -7,16 +7,94 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 import soundfile as sf
 
+from rehearsal.polytrack import demucs_onnx
 from rehearsal.polytrack.vocals import backing_version, guide_state, vocal_state
 from rehearsal import worker
 
 
 class SessionTest(unittest.TestCase):
+    def test_auto_fallback_rekeys_sessions_and_explicit_device_remains_strict(self):
+        def separate(mix, device, *args, **kwargs):
+            session = demucs_onnx._session(b"model", device)
+            demucs_onnx.run_model(session, [], {})
+            return dict(vocals=mix.copy(), drums=mix*0, other=mix*0)
+
+        cpu = "CPUExecutionProvider"
+        scenarios = [("dml", None, "init"), ("cuda", "band", "provider"), ("dml", "continuous", "run")]
+        for device, purpose, failure in scenarios:
+            with self.subTest(purpose=purpose), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                src = root / "song.wav"
+                sf.write(src, .15 * np.sin(np.arange(22050) * .1), 44100)
+                options = dict(bpm=120)
+                if purpose:
+                    options.update(purpose=purpose, cache=False)
+                request = dict(path=str(src), options=options)
+                gpu = demucs_onnx.PROVIDERS[device]
+                broken = Mock()
+                broken.get_providers.return_value = [cpu] if failure == "provider" else [gpu, cpu]
+                broken.run.side_effect = RuntimeError("no GPU memory")
+                if failure == "init":
+                    broken = RuntimeError("no GPU")
+                steps = []
+                with patch.object(worker, "cache_dir", return_value=root), \
+                        patch("onnxruntime.get_available_providers", return_value=[gpu, cpu]), \
+                        patch("onnxruntime.InferenceSession", side_effect=[broken, Mock(), broken]), \
+                        patch("rehearsal.polytrack.cli.separate", separate), \
+                        patch("rehearsal.polytrack.audio.separate", separate), \
+                        patch("rehearsal.polytrack.cli.trace_voices", return_value=[]):
+                    manifest = worker.analyze(request, lambda step, _: steps.append(step))
+                    data = json.loads(manifest.read_text(encoding="utf8"))
+                    self.assertEqual(data["backendLabel"], "CPU")
+                    self.assertIn(" · CPU · ", steps[-1])
+                    if not purpose:
+                        self.assertFalse((root / worker.fingerprint(worker.parameters(request))).exists())
+                        options.update(device="cpu")
+                        self.assertEqual(manifest.parent.name, worker.fingerprint(worker.parameters(request)))
+                        self.assertEqual(data["fingerprint"], manifest.parent.name)
+                    options.update(device=device)
+                    with self.assertRaises(demucs_onnx.AcceleratorError):
+                        worker.analyze(request, lambda *_: None)
+
+    def test_cache_rebuilds_malformed_or_escaping_manifest_and_exports_on_demand(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp).resolve()
+            root = home / ".rhine-rehearsal" / "sessions"
+            src = home / "song.wav"
+            sf.write(src, .15 * np.sin(np.arange(22050) * .1), 44100)
+            options = dict(mode="vocals", bpm=120, beat=.1)
+            request = dict(path=str(src), options=options)
+            with patch.object(worker, "cache_dir", return_value=root), \
+                    patch("rehearsal.polytrack.cli.trace_voices", return_value=[[(57, .1, .4, 90)]]) as trace:
+                manifest = worker.analyze(request, lambda *_: None)
+                data = json.loads(manifest.read_text(encoding="utf8"))
+                data["tracks"][0]["audio"] = "../../../song.wav"
+                for bad in ("{", "{}", json.dumps(data)):
+                    manifest.write_text(bad, encoding="utf8")
+                    self.assertEqual(worker.analyze(request, lambda *_: None), manifest)
+                    self.assertIsNotNone(worker._cached_session(manifest))
+                self.assertEqual(trace.call_count, 4)
+                staging = root / ".working-local"
+                staging.mkdir()
+                (staging / ".rhine-temporary").touch()
+                options.update(cache=False)
+                temporary = worker.analyze(request, lambda *_: None, staging=staging)
+                self.assertEqual((staging / "published").read_text(encoding="utf8"), temporary.parent.name)
+            html = manifest.parent / "listen.html"
+            self.assertFalse(html.exists())
+            result = subprocess.run([sys.executable, "-I", "-X", "utf8", "-u", worker.__file__,
+                                     "--listen", str(manifest), "Concert"],
+                                    env=dict(os.environ, HOME=str(home), USERPROFILE=str(home)),
+                                    capture_output=True, encoding="utf8", timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            page = html.read_text(encoding="utf8")
+            self.assertTrue(all(x in page for x in ('"title":"Concert"', 'id="reference"', 'id="midi0"', 'id="stem0"')))
+
     def test_model_and_resolved_device_separate_caches(self):
         with tempfile.TemporaryDirectory() as temp:
             src = Path(temp) / "a.wav"
@@ -139,14 +217,20 @@ class SessionTest(unittest.TestCase):
             folder.mkdir(parents=True)
             for name in ("worker.py", "runtime.py", "__init__.py"):
                 shutil.copy(Path(worker.__file__).with_name(name), folder)
+            with (folder / "runtime.py").open("a", encoding="utf8") as runtime:
+                runtime.write("\nimport os\nos.write(1, b'native noise\\n')\n")
             (bundle / "hashlib.py").write_text('raise ImportError("wrong runtime")')
             request = bundle / "request.json"
-            request.write_text('{"job": "isolated", "options": {"mode": "bad"}}')
-            result = subprocess.run([sys.executable, "-I", "-X", "utf8", "-u",
-                                     str(folder / "worker.py"), str(request)],
-                                    cwd=bundle, capture_output=True, text=True, timeout=30)
-            self.assertNotIn("wrong runtime", result.stderr)
-            self.assertEqual(json.loads(result.stdout)["type"], "analysis.error")
+            for body, job in [('{', ''), ('{}', ''), ('{"job": "isolated", "options": {"mode": "bad"}}', 'isolated')]:
+                request.write_text(body)
+                result = subprocess.run([sys.executable, "-I", "-X", "utf8", "-u",
+                                         str(folder / "worker.py"), str(request)],
+                                        cwd=bundle, capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("native noise", result.stderr)
+                self.assertNotIn("wrong runtime", result.stderr)
+                event = json.loads(result.stdout)
+                self.assertEqual((event["type"], event["job"]), ("analysis.error", job))
 
     @unittest.skipUnless(os.getenv("POLYTRACK_TEST_MODEL") == "1", "requires cached HTDemucs")
     def test_embedded_files_run_an_isolated_band_job(self):
@@ -303,7 +387,11 @@ class SessionTest(unittest.TestCase):
                 self.assertEqual(data["leadId"], "")
                 self.assertEqual(data["startMs"], 250)
                 self.assertEqual([r["id"] for r in data["tracks"]], ["violin", "cello"])
-                self.assertTrue((manifest.parent / "listen.html").is_file())
+                self.assertFalse((manifest.parent / "listen.html").exists())
+                with patch("rehearsal.polytrack.player._render", side_effect=AssertionError("extra render")):
+                    worker.export_player(manifest, "Sample")
+                html = (manifest.parent / "listen.html").read_text(encoding="utf-8")
+                self.assertTrue("Sample" in html and 'id="reference"' in html and 'id="midi0"' in html)
                 request["lyrics"] = {"document": {"plainText": "ignored"}}
                 with patch("rehearsal.polytrack.cli.run", side_effect=AssertionError("cache missed")):
                     self.assertEqual(run(), manifest)

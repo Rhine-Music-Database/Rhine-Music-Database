@@ -1,9 +1,12 @@
 import contextlib
+import hashlib
 import io
 import json
 import os
+import subprocess
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,6 +16,7 @@ import soundfile as sf
 
 from rehearsal.tools.evaluate import scores
 from rehearsal.tools.synthetic import synth
+from rehearsal.polytrack import audio, pitch, player
 from rehearsal.polytrack.cli import main
 from rehearsal.polytrack.export import make_tracks, write_midis
 from rehearsal.polytrack.lines import order_lines
@@ -61,6 +65,55 @@ class PipelineTests(unittest.TestCase):
             (self.root / "nmp.onnx").write_bytes(b"wrong")
             with self.assertRaises(ValueError):
                 model_file()
+
+    def test_damaged_model_replaced_only_after_complete_verified_download(self):
+        data = b"model"
+        wheel = io.BytesIO()
+        with zipfile.ZipFile(wheel, "w") as archive:
+            archive.writestr("basic_pitch/saved_models/icassp_2022/nmp.onnx", data)
+        target = self.root / "nmp.onnx"
+        target.write_bytes(b"damaged")
+        responses = [io.BytesIO(b"bad wheel"), io.BytesIO(wheel.getvalue()), io.BytesIO(wheel.getvalue())]
+        with patch.dict(os.environ, POLYTRACK_MODELS=str(self.root), POLYTRACK_OFFLINE="0"), \
+                patch.object(pitch, "MODEL_SHA", hashlib.sha256(data).hexdigest()), \
+                patch.object(pitch, "WHEEL_SHA", hashlib.sha256(wheel.getvalue()).hexdigest()), \
+                patch("urllib.request.urlopen", side_effect=responses) as download:
+            with self.assertRaisesRegex(ValueError, "checksum"):
+                model_file()
+            with patch.object(Path, "replace", side_effect=OSError("disk full")), self.assertRaises(OSError):
+                model_file()
+            self.assertEqual(list(self.root.iterdir()), [target])
+            self.assertEqual(target.read_bytes(), b"damaged")
+            self.assertEqual(model_file().read_bytes(), data)
+            self.assertEqual(model_file(), target)
+            self.assertEqual(download.call_count, 3)
+
+    def test_ffmpeg_failures_hide_paths_and_limit_decode_and_export(self):
+        private = self.root / "private.aac"
+        private.write_bytes(b"bad audio")
+        errors = [subprocess.CalledProcessError(1, ["ffmpeg", str(private)]),
+                  subprocess.TimeoutExpired(["ffmpeg", str(private)], 300)]
+        with patch.object(audio, "ffmpeg", return_value="ffmpeg"), \
+                patch("subprocess.run", side_effect=errors) as run:
+            with self.assertRaisesRegex(RuntimeError, "FFmpeg") as decode:
+                audio.decode(private)
+            with patch.object(sf, "write", side_effect=RuntimeError()), \
+                    self.assertRaisesRegex(RuntimeError, "超时") as export:
+                player._mp3(np.zeros(32), 44100)
+            for error in (decode, export):
+                self.assertNotIn(str(private), str(error.exception))
+            for call in run.call_args_list:
+                self.assertGreater(call.kwargs["timeout"], 0)
+                self.assertEqual(call.kwargs["creationflags"], getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+    def test_short_notes_and_reattacks_at_minimum_tempo(self):
+        notes = [(60, .0035, .0086, 90), (60, .0088, .014, 92), (64, .010, .022, 81), (64, .022, .0275, 84)]
+        tracks = make_tracks([notes], {}, .0275)
+        write_midis(self.root, tracks, 10, .0275, 0)
+        track = mido.MidiFile(self.root / "arrangement.mid").tracks[1]
+        self.assertEqual([(e.note, e.velocity) for e in track if e.type == "note_on"], [(60, 92), (64, 81), (64, 84)])
+        self.assertTrue(all(e.time > 0 for e in track if e.type == "note_off"))
+        self.assertEqual(sum(e.time for e in track), 4)
 
     def test_midi_timing_channels_and_duplicate_keys(self):
         events = [(60, 0.15, 0.6, 90), (60, 0.15, 0.5, 80), (60, 0.51, 0.65, 77)]

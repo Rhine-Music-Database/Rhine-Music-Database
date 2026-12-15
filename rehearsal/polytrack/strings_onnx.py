@@ -6,7 +6,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .demucs_onnx import _session
+from .demucs_onnx import _session, run_model
 from .dsp import istft
 
 STRINGS_FILE = "bowed_strings_v1.onnx"
@@ -66,7 +66,7 @@ def extract(mix, other, device, path, report=None, *, session_factory=None):
             padding = ((0, 0), (left, pad - left))
             audio = np.pad(audio, padding, mode="reflect")
             residual = np.pad(residual, padding, mode="reflect")
-        spec, = session.run(None, {"audio": np.ascontiguousarray(audio[None], dtype="f")})
+        spec, = run_model(session, None, {"audio": np.ascontiguousarray(audio[None], dtype="f")})
         block = project(spec, residual)
         output[span] += (block[:, keep] * fade[keep]).T
         weights[span] += fade[keep]

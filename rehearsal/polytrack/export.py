@@ -86,7 +86,7 @@ def write_midis(folder, tracks, bpm, duration, pad, *, chords=()):
     def tick(t):
         return round(mido.second2tick(t + pad, PPQ, tempo))
 
-    end = tick(duration)
+    end = max(1, tick(duration))
     meta = mido.MetaMessage
     msg = mido.Message
     headers = [
@@ -112,6 +112,7 @@ def write_midis(folder, tracks, bpm, duration, pad, *, chords=()):
         at = min(end, tick(chord["startMs"] / 1000))
         markers.append((at, 1, meta("marker", text=chord["label"])))
     song.tracks.append(render("Tempo", headers + markers))
+    expected = []
     with (folder / "notes.csv").open("w", encoding="utf-8", newline="") as f:
         w = csv.writer(f)
         w.writerow(
@@ -122,9 +123,25 @@ def write_midis(folder, tracks, bpm, duration, pad, *, chords=()):
             ev = []
             if ch != 9:
                 ev.append((0, -1, msg("program_change", channel=ch, program=tr["program"])))
+            # At 10 BPM a 5 ms note can be shorter than a tick. Keep one
+            # tick at the end of the song and merge indistinguishable attacks.
+            attacks = {}
             for p, a, b, v in tr["notes"]:
-                begin, finish = tick(a), tick(b)
-                assert finish > begin
+                begin = min(end - 1, tick(a))
+                finish = max(begin + 1, tick(b))
+                if (p, begin) in attacks:
+                    a, prev_b, prev_finish, prev_v = attacks[p, begin]
+                    b, finish, v = max(prev_b, b), max(prev_finish, finish), max(prev_v, v)
+                attacks[p, begin] = a, b, finish, v
+            # Moving a final attack back one tick may shorten its predecessor.
+            # clean() supplies ascending attacks, so the next key is known in reverse.
+            next_begin = {}
+            for (p, begin), (a, b, finish, v) in reversed(attacks.items()):
+                attacks[p, begin] = a, b, min(finish, next_begin.get(p, end)), v
+                next_begin[p] = begin
+            expected.append([])
+            for (p, begin), (a, b, finish, v) in attacks.items():
+                expected[-1].append((p, begin, finish, v))
                 ev.append((begin, 1, msg("note_on", channel=ch, note=p, velocity=v)))
                 ev.append((finish, 0, msg("note_off", channel=ch, note=p, velocity=0)))
                 w.writerow([tr["id"], p, round(a, 6), round(b, 6), v, begin, finish])
@@ -135,9 +152,9 @@ def write_midis(folder, tracks, bpm, duration, pad, *, chords=()):
     target = folder / "arrangement.mid"
     song.save(str(target))
     reread = mido.MidiFile(target)
-    if len(reread.tracks) != 1 + len(tracks) or abs(reread.length - duration - pad) > 0.002:
+    if len(reread.tracks) != 1 + len(tracks) or abs(reread.length - mido.tick2second(end, PPQ, tempo)) > 1e-6:
         raise ValueError("Unexpected MIDI track count or duration")
-    for row, track in zip(tracks, reread.tracks[1:]):
+    for row, track, quantized in zip(tracks, reread.tracks[1:], expected):
         q = 0
         playing = {}
         events = []
@@ -150,7 +167,5 @@ def write_midis(folder, tracks, bpm, duration, pad, *, chords=()):
             elif e.type == "note_off":
                 a, v = playing.pop(e.note)
                 events.append((e.note, a, q, v))
-        if playing or sorted(events) != sorted(
-            (p, tick(a), tick(b), v) for p, a, b, v in row["notes"]
-        ):
+        if playing or sorted(events) != sorted(quantized):
             raise ValueError("MIDI round-trip failed: " + row["name"])

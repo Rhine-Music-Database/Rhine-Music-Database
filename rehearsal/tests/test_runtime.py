@@ -1,4 +1,5 @@
 """Check the native bootstrap contract and compatibility with existing engines."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -35,12 +36,14 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(target["python"], "3.11" if key == "darwin-x86_64" else "3.12")
 
     def test_reuse_both_line_endings_even_offline(self):
+        lf = (runtime.HERE / "requirements.txt").read_bytes().replace(b"\r\n", b"\n")
+        crlf = lf.replace(b"\n", b"\r\n")
         with patch.object(sys, "platform", "win32"):
             windows = runtime._environment()
-            self.assertEqual(windows.name, "engine-8a8baf9eeafe")
+            self.assertEqual(windows.name, "engine-" + hashlib.sha256(crlf).hexdigest()[:12])
         with patch.object(sys, "platform", "linux"):
             unix = runtime._environment()
-            self.assertEqual(unix.name, "engine-316b67f42141")
+            self.assertEqual(unix.name, "engine-" + hashlib.sha256(lf).hexdigest()[:12])
         with patch.object(sys, "platform", "win32"), patch.object(subprocess, "run") as run:
             windows.mkdir()
             (windows / "ready").touch()  # An interrupted install has no interpreter.
@@ -56,6 +59,19 @@ class RuntimeTests(unittest.TestCase):
             runtime._python(windows).touch()
             runtime._python(windows).chmod(0o700)
             self.assertEqual(runtime._environment(), windows)
+
+    def test_timeout_and_competing_install_leave_no_ready_marker(self):
+        with patch("platform.machine", return_value="x86_64"), patch.object(subprocess, "run") as run:
+            with runtime._install_lock(), self.assertRaisesRegex(RuntimeError, "另一个进程"):
+                runtime.install(self.uv)
+            run.assert_not_called()
+            run.side_effect = subprocess.TimeoutExpired("uv", 300)
+            with self.assertRaisesRegex(RuntimeError, "超时"):
+                runtime.install(self.uv)
+            self.assertFalse((runtime._environment() / "ready").exists())
+            self.assertEqual(run.call_args.kwargs["timeout"], runtime.INSTALL_TIMEOUT)
+            with runtime._install_lock():
+                pass
 
     def test_preparation_fails_closed_and_is_retryable(self):
         with patch.object(sys, "platform", "darwin"), patch("platform.machine", return_value="x86_64"), \
@@ -78,6 +94,8 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(create.args[0][-2:], ["3.11", folder])
             self.assertIn("--managed-python", create.args[0])
             self.assertIn("--only-binary", install.args[0])
+            self.assertIn("--require-hashes", install.args[0])
+            self.assertEqual(install.kwargs["timeout"], runtime.INSTALL_TIMEOUT)
             self.assertIn(runtime._python(folder), install.args[0])
             self.assertEqual(install.args[0][-1], runtime.HERE / "requirements.txt")
             self.assertNotIn("PYTHONHOME", create.kwargs["env"])

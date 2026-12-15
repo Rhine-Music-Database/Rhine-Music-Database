@@ -7,6 +7,7 @@
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QProcess>
+#include <QStandardPaths>
 #include <QSysInfo>
 #include <QTimer>
 #include <QUrl>
@@ -83,14 +84,33 @@ QJsonObject packageForHost() {
 }
 
 void purgeStaleSessions() {
+    const auto cutoff = QDateTime::currentDateTimeUtc().addDays(-1);
+    const QDir homeDir(root());
+    if (!homeDir.exists() || QFileInfo(homeDir.path()).isSymLink()) {
+        return;
+    }
+    const auto folders = QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot | QDir::NoSymLinks;
+    const QRegularExpression worker("^\\.worker-[a-zA-Z0-9]{6}$");
+    for (const auto &folder : homeDir.entryInfoList({".worker-*"}, folders)) {
+        QDir dir(folder.filePath());
+        if (!worker.match(folder.fileName()).hasMatch() || folder.lastModified() >= cutoff ||
+            !dir.exists("worker.py") || !dir.exists("runtime.py") ||
+            folder.canonicalFilePath() != homeDir.canonicalPath() + '/' + folder.fileName()) {
+            continue;
+        }
+        QLockFile active(dir.filePath(".active"));
+        active.setStaleLockTime(0);
+        if (active.tryLock()) {
+            active.unlock();
+            dir.removeRecursively();
+        }
+    }
     const QDir base(root() + "/sessions");
     if (!base.exists() || QFileInfo(base.path()).isSymLink()) {
         return;
     }
-    const auto cutoff = QDateTime::currentDateTimeUtc().addDays(-1);
     const QRegularExpression session("^(session-[0-9a-f]{32}|\\.working-[a-zA-Z0-9_-]+)$");
-    for (const auto &folder :
-         base.entryInfoList(QDir::Dirs | QDir::Hidden | QDir::NoDotAndDotDot | QDir::NoSymLinks)) {
+    for (const auto &folder : base.entryInfoList(folders)) {
         if (!session.match(folder.fileName()).hasMatch() || folder.lastModified() >= cutoff) {
             continue;
         }
@@ -100,6 +120,23 @@ void purgeStaleSessions() {
             QDir(folder.filePath()).removeRecursively();
         }
     }
+}
+
+int priority(const QJsonObject &request) {
+    const auto options = request["options"].toObject();
+    return options["purpose"] == "band" ? 0 : options["background"].toBool() ? 1 : 2;
+}
+
+QProcessEnvironment workerEnvironment() {
+    auto env = QProcessEnvironment::systemEnvironment();
+    for (const auto *name : {"PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "CONDA_PREFIX"}) {
+        env.remove(name);
+    }
+    env.insert("PYTHONUTF8", "1");
+    env.insert("UV_PYTHON_INSTALL_DIR", root() + "/python");
+    env.insert("UV_PYTHON_INSTALL_BIN", "0");
+    env.insert("UV_HTTP_TIMEOUT", "60");
+    return env;
 }
 } // namespace
 
@@ -112,11 +149,61 @@ RehearsalEngine::~RehearsalEngine() {
         m_process->kill();
         m_process->waitForFinished(1500);
     }
+    discardPublication();
     if (m_network) {
         for (auto *reply : m_network->findChildren<QNetworkReply *>()) {
             reply->disconnect(this);
         }
     }
+}
+
+void RehearsalEngine::discardPublication() {
+    if (!m_work || !m_work->isValid()) {
+        return;
+    }
+    // A kill can land between the atomic publish and the ready message.
+    // Only accept a generated temporary session name, never a supplied path.
+    QFile published(m_work->filePath("published"));
+    if (published.open(QIODevice::ReadOnly)) {
+        const auto name = QString::fromUtf8(published.read(41));
+        static const QRegularExpression session("^session-[0-9a-f]{32}\\z");
+        if (session.match(name).hasMatch()) {
+            clearTemporary(root() + "/sessions/" + name + "/manifest.json");
+        }
+    }
+}
+
+bool RehearsalEngine::ensurePreview(const QString &manifest, const QString &title) {
+    const auto path = manifestPath(manifest);
+    if (path.isEmpty() || !readObject(path)["cache"].toBool()) {
+        return false;
+    }
+    QFileInfo preview(QFileInfo(path).dir(), "listen.html");
+    const auto valid = [&] { return preview.isFile() && !preview.isSymLink() && preview.size() > 0; };
+    if (valid()) {
+        return true;
+    }
+    const auto python = interpreter();
+    QTemporaryDir bundle(root() + "/.worker-XXXXXX");
+    if (python.isEmpty() || !bundle.isValid() || !copyResources(QDir(resources), bundle.path())) {
+        return false;
+    }
+    // Only invoked by the export task on the thread pool. Do not disturb
+    // a foreground analysis or require the GUI controller to remain alive.
+    QProcess process;
+    process.setProcessEnvironment(workerEnvironment());
+    process.setWorkingDirectory(bundle.path());
+    process.setStandardOutputFile(QProcess::nullDevice());
+    process.setStandardErrorFile(QProcess::nullDevice());
+    process.start(python, {"-I", "-X", "utf8", "-u", bundle.filePath("worker.py"), "--listen", path, title});
+    process.closeWriteChannel();
+    if (!process.waitForFinished(600000)) {
+        process.kill();
+        process.waitForFinished(1500);
+        return false;
+    }
+    preview.refresh();
+    return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0 && valid();
 }
 
 bool RehearsalEngine::installed() const {
@@ -164,12 +251,16 @@ void RehearsalEngine::dispatch(const QJsonObject &message) {
         return;
     }
     if (!m_request.isEmpty()) {
-        if (m_request.value("options").toObject()["purpose"] == "band" &&
-            message["options"].toObject()["purpose"] != "band" && !m_cancelled) {
+        if (!m_cancelled && priority(message) > priority(m_request)) {
             dispatch({{"type", "analysis.cancel"}, {"job", m_request.value("job")}});
         }
-        if (m_cancelled && m_pending.isEmpty()) {
+        if (m_cancelled && (m_pending.isEmpty() || priority(message) > priority(m_pending))) {
+            const auto superseded = m_pending;
             m_pending = message;
+            if (!superseded.isEmpty()) {
+                emit event({{"type", "analysis.error"}, {"job", superseded["job"]},
+                            {"message", QStringLiteral("已取消后台分析")}, {"cancelled", true}});
+            }
             return;
         }
         if (!m_request.isEmpty()) {
@@ -194,6 +285,11 @@ bool RehearsalEngine::prepare() {
         !QFileInfo::exists(bundle->filePath("worker.py"))) {
         return false;
     }
+    auto active = std::make_unique<QLockFile>(bundle->filePath(".active"));
+    if (!active->tryLock()) {
+        return false;
+    }
+    m_bundleLock = std::move(active);
     m_bundle = std::move(bundle);
     purgeStaleSessions();
     return true;
@@ -268,6 +364,9 @@ void RehearsalEngine::fail(const QString &message, bool cancelled) {
 
 void RehearsalEngine::finish(const QJsonObject &message) {
     const auto result = message;
+    if (result["type"] != "analysis.ready") {
+        discardPublication();
+    }
     m_work.reset();
     m_result = {};
     m_request = {};
@@ -305,14 +404,14 @@ void RehearsalEngine::launch(const QString &program, const QStringList &argument
                              std::function<void(int)> done) {
     m_stderr.clear();
     auto *p = m_process = new QProcess(this);
-    auto env = QProcessEnvironment::systemEnvironment();
-    env.remove("PYTHONPATH");
-    env.remove("PYTHONHOME");
-    env.remove("VIRTUAL_ENV");
-    env.remove("CONDA_PREFIX");
-    env.insert("PYTHONUTF8", "1");
-    env.insert("UV_PYTHON_INSTALL_DIR", root() + "/python");
-    env.insert("UV_PYTHON_INSTALL_BIN", "0");
+    auto env = workerEnvironment();
+    if (m_installing) {
+        QTimer::singleShot(720000, p, [p] {
+            if (p->state() != QProcess::NotRunning) {
+                p->kill();
+            }
+        });
+    }
     if (m_request.value("options").toObject()["purpose"] == "band") {
         env.insert("POLYTRACK_OFFLINE", "1");
     }
@@ -408,8 +507,12 @@ void RehearsalEngine::extract(const QByteArray &archive, const QJsonObject &pack
 #ifdef Q_OS_WIN
     const auto tar = qEnvironmentVariable("SystemRoot") + "/System32/tar.exe";
 #else
-    const auto tar = QStringLiteral("/usr/bin/tar");
+    const auto tar = QStandardPaths::findExecutable("tar");
 #endif
+    if (tar.isEmpty() || !QFileInfo(tar).isExecutable()) {
+        installedResult(QStringLiteral("无法解压分析组件，请检查系统 tar 工具"));
+        return;
+    }
     QFile file(m_bundle->filePath("uv.archive"));
     if (!file.open(QIODevice::WriteOnly) || file.write(archive) != archive.size() || !file.flush()) {
         installedResult(QStringLiteral("无法保存安装程序"));

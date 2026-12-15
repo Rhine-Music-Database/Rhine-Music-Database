@@ -1,12 +1,33 @@
 name: Polytrack verification
 on:
   push:
+    branches: [main]
+    paths:
+      - 'rehearsal/**'
+      - '.github/workflows/polytrack.yml'
+      - 'Qt/src/Rehearsal*'
+      - 'Qt/tests/Rehearsal*'
+      - 'CMakeLists.txt'
   pull_request:
+    paths:
+      - 'rehearsal/**'
+      - '.github/workflows/polytrack.yml'
+      - 'Qt/src/Rehearsal*'
+      - 'Qt/tests/Rehearsal*'
+      - 'CMakeLists.txt'
 permissions:
   contents: read
+concurrency:
+  group: polytrack-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
-  rehearsal:
-    runs-on: ubuntu-latest
+  offline:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -14,12 +35,34 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
-      - run: 'python -m pip install --only-binary=:all: -r rehearsal/requirements.txt'
+      - run: 'python -m pip install --require-hashes --only-binary=:all: -r rehearsal/requirements.txt'
       - name: Offline analysis tests
         run: python -m unittest discover -s rehearsal/tests -v
         env:
           POLYTRACK_OFFLINE: '1'
+          PYTHONUTF8: '1'
+  models:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - run: 'python -m pip install --require-hashes --only-binary=:all: -r rehearsal/requirements.txt'
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/polytrack
+          key: polytrack-models-${{ hashFiles('rehearsal/polytrack/pitch.py') }}
       - name: Model and isolated worker tests
-        run: python -m unittest discover -s rehearsal/tests -v
+        run: >-
+          python -m unittest -v
+          rehearsal.tests.test_demucs.SeparationTests.test_original_six_source_reference
+          rehearsal.tests.test_instruments.InstrumentTests.test_model_decodes_independent_line_at_same_level_as_rejected_copy
+          rehearsal.tests.test_pipeline.PipelineTests.test_auto_voice_count_and_export
+          rehearsal.tests.test_worker.SessionTest.test_embedded_files_run_an_isolated_band_job
+          rehearsal.tests.test_worker.SessionTest.test_instrumental_import_cache_and_temporary_session
         env:
           POLYTRACK_TEST_MODEL: '1'

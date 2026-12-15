@@ -4,7 +4,6 @@ import base64
 import io
 import json
 import math
-import subprocess
 import tempfile
 from importlib.util import find_spec
 from pathlib import Path
@@ -13,12 +12,14 @@ import numpy as np
 import soundfile as sf
 import soxr
 
-from .audio import ffmpeg
+from .audio import run_ffmpeg
 
 
-def _recording(path, sr, length):
+def _recording(path, sr, length, *, skip=0.):
     """Keep playback mono, and avoid nulling an anti-phase stereo stem."""
     with sf.SoundFile(path) as f:
+        if skip:
+            f.seek(round(skip * f.samplerate))
         audio = f.read(round(length * f.samplerate / sr), dtype="float32", always_2d=True)
         source_sr = f.samplerate
     mono = audio.mean(axis=1)
@@ -125,12 +126,8 @@ def _mp3(x, sr):
         # Older libsndfile packages do not include an MP3 encoder.
         with tempfile.TemporaryDirectory() as folder:
             target = Path(folder) / "part.mp3"
-            subprocess.run(
+            run_ffmpeg(
                 [
-                    ffmpeg(),
-                    "-v",
-                    "error",
-                    "-nostdin",
                     "-f",
                     "f32le",
                     "-ar",
@@ -145,8 +142,7 @@ def _mp3(x, sr):
                     "64k",
                     str(target),
                 ],
-                input=x.astype("<f4", copy=False).tobytes(),
-                check=True,
+                data=x.astype("<f4", copy=False).tobytes(),
             )
             return target.read_bytes()
 
@@ -231,12 +227,13 @@ def write_player(
                 if row["ch"] == 9 and all(p >= 42 for p, *_ in row["notes"]):
                     target = 0.042
                 if row["recorded"]:
-                    stem = _recording(track["audio"], sr, length)
+                    stem = _recording(track["audio"], sr, length, skip=track.get("lead_in", 0.))
                     stem *= min(trim, 0.91 / max(1e-6, float(np.abs(stem).max())))
                     target = np.clip(_level(stem, sr), 0.033, 0.135)
                     embed(f, f"stem{i}", stem)
                     del stem
-                synth = _render(row, sr, length)
+                synth = (_recording(track["preview"], sr, length)
+                         if track.get("preview") else _render(row, sr, length))
                 synth *= min(
                     target / _level(synth, sr),
                     0.74 / max(1e-6, float(np.abs(synth).max())),

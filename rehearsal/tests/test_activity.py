@@ -177,6 +177,7 @@ class BandWorkerTests(unittest.TestCase):
                 self.assertEqual(split.call_count, 1)
                 self.assertEqual(steps, sorted(steps))
                 self.assertRegex(manifest.parent.name, "^session-[0-9a-f]{32}$")
+                self.assertEqual((staging / "published").read_text(encoding="utf8"), manifest.parent.name)
                 self.assertEqual({p.name for p in manifest.parent.iterdir()}, {".rhine-temporary", "manifest.json"})
                 data = json.loads(manifest.read_text(encoding="utf8"))
                 self.assertEqual((data["model"], data["backendLabel"]), ("roformer", "DirectML"))
@@ -211,8 +212,10 @@ class BandWorkerTests(unittest.TestCase):
             sf.write(dest / "original.wav", x, RATE)
             sf.write(dest / "audio/piano.wav", x, RATE)
             manifest = dest / "manifest.json"
-            manifest.write_text(json.dumps(dict(leadInMs=0, tracks=[
-                dict(id="piano", audio="audio/piano.wav", midi="")])), encoding="utf8")
+            manifest.write_text(json.dumps(dict(version=1, leadInMs=0, durationMs=1000, startMs=0,
+                beat0Ms=0, bpm=120, leadId="", original="original.wav", cache=True,
+                fingerprint=dest.name, tracks=[dict(id="piano", audio="audio/piano.wav", midi="", notes=[])])),
+                encoding="utf8")
             with patch("rehearsal.polytrack.cli.run", side_effect=AssertionError("re-analysis")):
                 actual = worker.analyze(request, lambda *_: None)
             self.assertEqual(actual, manifest)

@@ -22,7 +22,7 @@ class PreviewTest(unittest.TestCase):
             samples[300:20000] = np.sin(np.arange(19700) * .05)
             sf.write(stem, np.column_stack((samples, -samples)), RATE, subtype="PCM_24")
             original = stem.read_bytes()
-            track = dict(id="guitar", label="Guitar", notes=[[60, .01, .4, 90]])
+            track = dict(id="guitar", ch=0, program=25, label="Guitar", notes=[[60, .01, .4, 90]])
             with patch("rehearsal.polytrack.player._render", return_value=samples.copy()):
                 row, = render_tracks(folder, [track], 1.0)
             self.assertEqual((folder / row["audio"]).read_bytes(), original)

@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from .audio import publish_prefix
-from .demucs_onnx import _session
+from .demucs_onnx import _session, run_model
 
 ROFORMER_FILE = "bs_roformer_sw_6stem_fp16.onnx"
 ROFORMER_SHA = "d3d2bac77a7023282cb5f35a5807179e34076b60589867b572275f1a8ec36444"
@@ -64,7 +64,7 @@ def istft(spec):
 
 def predict(session, wave):
     spec = stft(wave)
-    real, imag = session.run(["out_spec_real", "out_spec_imag"], {
+    real, imag = run_model(session, ["out_spec_real", "out_spec_imag"], {
         "spec_real": np.ascontiguousarray(spec.real[None]),
         "spec_imag": np.ascontiguousarray(spec.imag[None]),
     })

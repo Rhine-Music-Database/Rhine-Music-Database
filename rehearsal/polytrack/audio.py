@@ -20,6 +20,20 @@ def ffmpeg():
         return "ffmpeg"
 
 
+def run_ffmpeg(arguments, *, data=None):
+    """Keep terminal windows, native diagnostics and source paths out of the player."""
+    try:
+        return subprocess.run(
+            [ffmpeg(), "-v", "error", "-nostdin", *arguments],
+            input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True,
+            timeout=300, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        ).stdout
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("FFmpeg 音频处理超时") from None
+    except (OSError, RuntimeError, subprocess.CalledProcessError):
+        raise RuntimeError("FFmpeg 无法处理音频，请检查文件格式及分析组件") from None
+
+
 def decode(path, start=0.0, duration=None):
     path = Path(path).resolve(strict=True)
     if start < 0 or (duration is not None and duration <= 0):
@@ -34,11 +48,11 @@ def decode(path, start=0.0, duration=None):
             if inp.samplerate != RATE and len(x):
                 x = soxr.resample(x, inp.samplerate, RATE)
     except (sf.LibsndfileError, RuntimeError):
-        args = [ffmpeg(), "-v", "error", "-nostdin", "-ss", str(start), "-i", str(path)]
+        args = ["-ss", str(start), "-i", str(path)]
         if duration is not None:
             args += ["-t", str(duration)]
         args += ["-map", "0:a:0", "-ar", str(RATE), "-ac", "2", "-f", "f32le", "-"]
-        x = np.frombuffer(subprocess.check_output(args), dtype="<f4").reshape(-1, 2).copy()
+        x = np.frombuffer(run_ffmpeg(args), dtype="<f4").reshape(-1, 2).copy()
     if len(x) < RATE // 4 or not np.isfinite(x).all():
         raise ValueError(f"{path.name}: expected at least 0.25 s of finite audio")
     return np.repeat(x, 2, axis=1) if x.shape[1] == 1 else np.ascontiguousarray(x)
