@@ -49,6 +49,12 @@ internal fun uac2AutoPermissionBlocksDifferentDevice(
 ): Boolean =
     requestedDeviceName != autoPermissionDeviceName && hasActiveTimeout
 
+internal fun uac2RouteFailureHoldsInterface(
+    hasConnection: Boolean,
+    hasPendingReleaseConnection: Boolean,
+): Boolean =
+    hasConnection || hasPendingReleaseConnection
+
 internal fun uac2HardwareMuteTarget(
     volumeFraction: Double,
     systemMuted: Boolean,
@@ -621,17 +627,47 @@ internal class FlickUac2Backend(
             activate(deviceId)
         } catch (error: Exception) {
             Log.w(TAG, "Failed to route direct USB DAC", error)
-            mapOf(
+            routeFailureStatus(deviceId, error)
+        }
+    }
+
+    private fun routeFailureStatus(
+        deviceId: String,
+        error: Exception,
+    ): Map<String, Any?> {
+        val active = connection ?: pendingReleaseConnection
+        val failure = error.message ?: error.javaClass.simpleName
+        if (
+            !uac2RouteFailureHoldsInterface(
+                connection != null,
+                pendingReleaseConnection != null,
+            )
+        ) {
+            return mapOf(
                 "deviceId" to deviceId,
                 "connected" to false,
                 "active" to false,
                 "state" to "error",
-                "error" to (error.message ?: error.javaClass.simpleName),
+                "error" to failure,
                 "directUsbRegistered" to false,
                 "usbInterfaceClaimed" to false,
                 "externalRoute" to false,
             )
         }
+        val held = checkNotNull(active)
+        val registered = nativeDirectRegistered()
+            ?: (connection === held && stoppingConnection !== held)
+        return mapOf(
+            "deviceId" to held.device.deviceName,
+            "connected" to true,
+            "active" to false,
+            "state" to "error",
+            "routeLabel" to "${safeProductName(held.device)} · Flick USB 直传",
+            "error" to failure,
+            "directUsbRegistered" to registered,
+            "usbInterfaceClaimed" to true,
+            "externalRoute" to registered,
+        )
     }
 
     fun clearRoute(): Map<String, Any?> {

@@ -57,6 +57,28 @@ class FlickUac2PermissionTest {
     }
 
     @Test
+    fun failedRouteReportsInterfaceOwnershipWhileReleaseIsPending() {
+        assertTrue(
+            uac2RouteFailureHoldsInterface(
+                hasConnection = true,
+                hasPendingReleaseConnection = false,
+            ),
+        )
+        assertTrue(
+            uac2RouteFailureHoldsInterface(
+                hasConnection = false,
+                hasPendingReleaseConnection = true,
+            ),
+        )
+        assertFalse(
+            uac2RouteFailureHoldsInterface(
+                hasConnection = false,
+                hasPendingReleaseConnection = false,
+            ),
+        )
+    }
+
+    @Test
     fun activePermissionRequestStillOwnsItsCallback() {
         assertTrue(
             uac2PermissionCallbackTarget(
