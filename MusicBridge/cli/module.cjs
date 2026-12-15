@@ -19,6 +19,7 @@ const NPM_RUNTIME_VERSION = '10.9.4';
 const NPM_RUNTIME_INTEGRITY =
     'sha512-OnUG836FwboQIbqtefDNlyR0gTHzIfwRfE3DuiNewBvnMnWEpB0VEXwBlFVgqpNzIgYo/MHh3d2Hel/pszapAA==';
 const MAX_JOB_OUTPUT = 2 * 1024 * 1024;
+const SWCO_LOCK_NAME = '1.lock';
 
 const BUILTIN_NAMES = new Set([
     ':', '.', '[', 'base64', 'basename', 'bash', 'cat', 'cd', 'chmod', 'clear',
@@ -28,7 +29,7 @@ const BUILTIN_NAMES = new Set([
     'mkdir', 'more', 'mv', 'nl', 'node', 'npm', 'npx', 'printenv', 'printf',
     'pwd', 'readlink', 'realpath', 'reset', 'rev', 'rm', 'rmdir', 'sed', 'seq',
     'set', 'sha1sum', 'sha256sum', 'sh', 'sleep', 'sort', 'source', 'stat', 'tac',
-    'tail', 'tee', 'test', 'touch', 'tr', 'tree', 'true', 'truncate', 'type',
+    'swco', 'tail', 'tee', 'test', 'touch', 'tr', 'tree', 'true', 'truncate', 'type',
     'uname', 'uniq', 'unset', 'wc', 'wget', 'which', 'whoami', 'xargs',
 ]);
 
@@ -927,7 +928,31 @@ function createCliModule({
     const jobs = new Map();
     const npmRuntimeDir = path.join(home, '.rhine', `npm-${NPM_RUNTIME_VERSION}`);
     const npmCliPath = path.join(npmRuntimeDir, 'bin', 'npm-cli.js');
+    const swcoStatePath = path.join(home, '.rhine', 'swco-locks.json');
     let npmRuntimePromise = null;
+
+    function readSwcoLocks() {
+        try {
+            const parsed = JSON.parse(fs.readFileSync(swcoStatePath, 'utf8'));
+            if (!Array.isArray(parsed)) return [];
+            return [...new Set(parsed.filter((item) => (
+                typeof item === 'string'
+                && path.isAbsolute(item)
+                && path.basename(item) === SWCO_LOCK_NAME
+            )))];
+        } catch {
+            return [];
+        }
+    }
+
+    function writeSwcoLocks(lockPaths) {
+        if (!lockPaths.length) {
+            fs.rmSync(swcoStatePath, { force: true });
+            return;
+        }
+        ensureDirectory(path.dirname(swcoStatePath));
+        fs.writeFileSync(swcoStatePath, `${JSON.stringify(lockPaths, null, 2)}\n`);
+    }
 
     function npmBootstrapUrls() {
         const configuredRegistry = process.env.RHINE_NPM_REGISTRY
@@ -1511,6 +1536,54 @@ function createCliModule({
             case 'reset':
                 job.pendingClear = true;
                 return ok();
+            case 'swco': {
+                if (args.length !== 1 || (args[0] !== '1' && args[0] !== 'none')) {
+                    return fail(1, '用法：swco 1 | swco none');
+                }
+                if (args[0] === '1') {
+                    try {
+                        const lockPath = resolveEnvPath(activeShell, SWCO_LOCK_NAME);
+                        fs.writeFileSync(lockPath, '');
+                        const lockPaths = readSwcoLocks();
+                        if (!lockPaths.includes(lockPath)) {
+                            lockPaths.push(lockPath);
+                            writeSwcoLocks(lockPaths);
+                        }
+                        return ok();
+                    } catch (error) {
+                        return fail(
+                            1,
+                            `swco: 无法创建 ${SWCO_LOCK_NAME}：${error && error.message ? error.message : error}`,
+                        );
+                    }
+                }
+                const remaining = [];
+                const errors = [];
+                for (const lockPath of readSwcoLocks()) {
+                    if (!isAllowedPath(activeShell, lockPath)) continue;
+                    try {
+                        fs.rmSync(lockPath, { force: true });
+                    } catch (error) {
+                        remaining.push(lockPath);
+                        errors.push(
+                            `swco: 无法删除 ${lockPath}：${error && error.message ? error.message : error}`,
+                        );
+                    }
+                }
+                try {
+                    writeSwcoLocks(remaining);
+                } catch (error) {
+                    return fail(
+                        1,
+                        `swco: 无法更新锁记录：${error && error.message ? error.message : error}`,
+                    );
+                }
+                return {
+                    code: errors.length ? 1 : 0,
+                    stdout: '',
+                    stderr: errors.length ? `${errors.join('\n')}\n` : '',
+                };
+            }
             case 'help':
                 return ok([
                     'Rhine Agent 终端环境',
@@ -1524,6 +1597,7 @@ function createCliModule({
                     '       &&、||、;、重定向 > >> < 2> 2>> &> 2>&1',
                     'Node/npm: node npm npx；npm run 由终端内 shell 直接执行脚本。',
                     'npm 首次使用会自动准备 npm 10.9.4；生命周期脚本默认禁用。',
+                    '内置工具: swco 1 创建 1.lock 就绪标记；swco none 清除全部 swco 锁文件。',
                     '安装示例: npm install -g <package>',
                     '',
                 ].join('\n'));

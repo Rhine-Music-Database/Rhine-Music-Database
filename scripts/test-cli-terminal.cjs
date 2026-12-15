@@ -324,6 +324,61 @@ test('shell supports multiline, assignments, globs and redirections', async () =
     }
 });
 
+test('swco creates readiness locks and removes all locks it owns', async () => {
+    const env = createTestEnvironment();
+    try {
+        const manualLock = path.join(env.home, '1.lock');
+        fs.writeFileSync(manualLock, 'manual\n');
+
+        const firstDir = path.join(env.home, 'work', 'first');
+        await runCommand(env.module, `mkdir -p ${shellQuoteTest(firstDir)}`);
+        const created = await runCommand(
+            env.module,
+            `cd ${shellQuoteTest(firstDir)} && swco 1`,
+        );
+        assert.equal(created.exitCode, 0);
+        assert.equal(created.output, '');
+        assert.equal(fs.readFileSync(path.join(firstDir, '1.lock'), 'utf8'), '');
+
+        const secondDir = path.join(env.home, 'work', 'second');
+        await runCommand(env.module, `mkdir -p ${shellQuoteTest(secondDir)}`);
+        const createdAgain = await runCommand(
+            env.module,
+            `cd ${shellQuoteTest(secondDir)} && swco 1`,
+        );
+        assert.equal(createdAgain.exitCode, 0);
+        assert.ok(fs.existsSync(path.join(secondDir, '1.lock')));
+
+        const which = await runCommand(env.module, 'which swco');
+        assert.equal(which.exitCode, 0);
+        assert.match(which.output, /swco/);
+
+        for (const command of ['swco', 'swco 2', 'swco none extra']) {
+            const invalid = await runCommand(env.module, command);
+            assert.equal(invalid.exitCode, 1);
+            assert.match(invalid.output, /用法：swco 1 \| swco none/);
+        }
+        assert.ok(fs.existsSync(path.join(firstDir, '1.lock')));
+        assert.ok(fs.existsSync(path.join(secondDir, '1.lock')));
+
+        const removed = await runCommand(env.module, 'swco none');
+        assert.equal(removed.exitCode, 0);
+        assert.equal(removed.output, '');
+        assert.equal(fs.existsSync(path.join(firstDir, '1.lock')), false);
+        assert.equal(fs.existsSync(path.join(secondDir, '1.lock')), false);
+        assert.equal(fs.readFileSync(manualLock, 'utf8'), 'manual\n');
+
+        const empty = await runCommand(env.module, 'swco none');
+        assert.equal(empty.exitCode, 0);
+    } finally {
+        fs.rmSync(env.root, { recursive: true, force: true });
+    }
+});
+
+function shellQuoteTest(value) {
+    return `'${String(value).replace(/'/g, "'\\''")}'`;
+}
+
 test('common Unix commands work through the in-process shell', async () => {
     const env = createTestEnvironment();
     try {

@@ -6,6 +6,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -40,12 +41,17 @@ class _LiteCliTerminalPageState extends State<LiteCliTerminalPage> {
   final TextEditingController _input = TextEditingController();
   final ScrollController _scroll = ScrollController();
   String _terminal = '';
+  List<_TerminalBlock> _blocks = const <_TerminalBlock>[];
+  GlobalKey _qrKey = GlobalKey();
+  String _focusedQrSignature = '';
   Timer? _pollTimer;
   String _jobId = '';
   int _offset = 0;
   bool _running = false;
   bool _polling = false;
   bool _followTail = true;
+  bool _pendingQrFocus = false;
+  bool _focusingQr = false;
 
   @override
   void initState() {
@@ -53,6 +59,7 @@ class _LiteCliTerminalPageState extends State<LiteCliTerminalPage> {
     _terminal =
         'Rhine Agent 终端环境已就绪。\n'
         '支持 npm、node、全局及项目内 CLI，以及常用 Unix 命令；输入 help 查看命令。\n';
+    _blocks = <_TerminalBlock>[_TerminalTextBlock(_terminal)];
     _scroll.addListener(_onScroll);
   }
 
@@ -98,13 +105,9 @@ class _LiteCliTerminalPageState extends State<LiteCliTerminalPage> {
                 padding: const EdgeInsets.fromLTRB(20, 12, 20, 8),
                 child: SizedBox(
                   width: double.infinity,
-                  child: Text.rich(
-                    TextSpan(
-                      style: _terminalStyle(palette),
-                      children: _ansiSpans(_terminal, palette),
-                    ),
-                    key: const ValueKey<String>('cli-terminal-output'),
-                    softWrap: true,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: _buildTerminalWidgets(palette),
                   ),
                 ),
               ),
@@ -145,6 +148,59 @@ class _LiteCliTerminalPageState extends State<LiteCliTerminalPage> {
         ],
       ),
     );
+  }
+
+  List<Widget> _buildTerminalWidgets(LitePalette palette) {
+    int lastQrIndex = -1;
+    for (int index = 0; index < _blocks.length; index += 1) {
+      if (_blocks[index] is _TerminalQrBlock) lastQrIndex = index;
+    }
+    final List<Widget> widgets = <Widget>[];
+    int textIndex = 0;
+    for (int index = 0; index < _blocks.length; index += 1) {
+      final _TerminalBlock block = _blocks[index];
+      if (block is _TerminalTextBlock) {
+        widgets.add(
+          Text.rich(
+            TextSpan(
+              style: _terminalStyle(palette),
+              children: _ansiSpans(block.text, palette),
+            ),
+            key: textIndex == 0
+                ? const ValueKey<String>('cli-terminal-output')
+                : null,
+            softWrap: true,
+          ),
+        );
+        textIndex += 1;
+      } else if (block is _TerminalQrBlock) {
+        widgets.add(
+          _AnsiQrBlockWidget(
+            key: index == lastQrIndex ? _qrKey : null,
+            matrix: block.matrix,
+          ),
+        );
+      }
+    }
+    return widgets;
+  }
+
+  void _refreshTerminalBlocks() {
+    final List<_TerminalBlock> blocks = _splitTerminalBlocks(_terminal);
+    String latestSignature = '';
+    for (final _TerminalBlock block in blocks) {
+      if (block is _TerminalQrBlock) latestSignature = block.signature;
+    }
+    _blocks = blocks;
+    if (latestSignature.isNotEmpty && latestSignature != _focusedQrSignature) {
+      _focusedQrSignature = latestSignature;
+      _qrKey = GlobalKey();
+      _pendingQrFocus = true;
+      _followTail = false;
+    }
+    if (latestSignature.isEmpty) {
+      _focusedQrSignature = '';
+    }
   }
 
   TextStyle _terminalStyle(LitePalette palette) => TextStyle(
@@ -203,6 +259,8 @@ class _LiteCliTerminalPageState extends State<LiteCliTerminalPage> {
     _jobId = '';
     _offset = 0;
     _followTail = true;
+    _pendingQrFocus = false;
+    _focusingQr = false;
     setState(() {
       _running = true;
       _appendLine('> $trimmed');
@@ -257,6 +315,11 @@ class _LiteCliTerminalPageState extends State<LiteCliTerminalPage> {
         _terminal = '';
         _offset = 0;
         _followTail = true;
+        _focusedQrSignature = '';
+        _pendingQrFocus = false;
+        _focusingQr = false;
+        _qrKey = GlobalKey();
+        _refreshTerminalBlocks();
       }
       _offset = chunk.offset;
       _appendOutput(chunk.output);
@@ -319,6 +382,7 @@ class _LiteCliTerminalPageState extends State<LiteCliTerminalPage> {
       }
     }
     _trimTerminal();
+    _refreshTerminalBlocks();
   }
 
   void _appendLine(String line) {
@@ -327,6 +391,7 @@ class _LiteCliTerminalPageState extends State<LiteCliTerminalPage> {
     }
     _terminal += '$line\n';
     _trimTerminal();
+    _refreshTerminalBlocks();
   }
 
   void _appendError(Object error) {
@@ -347,14 +412,34 @@ class _LiteCliTerminalPageState extends State<LiteCliTerminalPage> {
   }
 
   void _onScroll() {
-    if (!_scroll.hasClients) return;
+    if (_focusingQr || !_scroll.hasClients) return;
     final ScrollPosition position = _scroll.position;
     _followTail = position.maxScrollExtent - position.pixels <= 72;
   }
 
   void _scrollToBottom({bool force = false}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_scroll.hasClients || (!force && !_followTail)) return;
+      if (!mounted || !_scroll.hasClients) return;
+      if (_pendingQrFocus) {
+        final BuildContext? qrContext = _qrKey.currentContext;
+        if (qrContext == null) return;
+        _pendingQrFocus = false;
+        _focusingQr = true;
+        _followTail = false;
+        unawaited(
+          Scrollable.ensureVisible(
+            qrContext,
+            alignment: 0.02,
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOut,
+          ).whenComplete(() {
+            _focusingQr = false;
+            _followTail = false;
+          }),
+        );
+        return;
+      }
+      if (!force && !_followTail) return;
       _scroll.jumpTo(_scroll.position.maxScrollExtent);
     });
   }
@@ -475,4 +560,188 @@ class _AppBarAction extends StatelessWidget {
       child: Center(child: child),
     );
   }
+}
+
+final RegExp _terminalAnsiPattern = RegExp(r'\x1B\[[0-9;?]*[A-Za-z]');
+final RegExp _terminalQrCellPattern = RegExp(
+  r'\x1B\[(40|47|100|107)m {2}(?:\x1B\[0m|\x1B\[49m)',
+);
+
+List<_TerminalBlock> _splitTerminalBlocks(String text) {
+  if (text.isEmpty) return const <_TerminalBlock>[];
+  final List<String> lines = text.split('\n');
+  final List<int> starts = <int>[];
+  int offset = 0;
+  for (final String line in lines) {
+    starts.add(offset);
+    offset += line.length + 1;
+  }
+  final List<_TerminalBlock> blocks = <_TerminalBlock>[];
+  int normalStart = 0;
+  int index = 0;
+  while (index < lines.length) {
+    if (_isAnsiQrLine(lines[index])) {
+      int end = index + 1;
+      while (end < lines.length && _isAnsiQrLine(lines[end])) {
+        end += 1;
+      }
+      if (end - index >= 8) {
+        final List<String> qrLines = lines.sublist(index, end);
+        final List<List<bool>>? matrix = _parseAnsiQrMatrix(qrLines);
+        if (matrix != null) {
+          final int qrStart = starts[index];
+          if (qrStart > normalStart) {
+            String normal = text.substring(normalStart, qrStart);
+            if (normal.endsWith('\n')) {
+              normal = normal.substring(0, normal.length - 1);
+            }
+            if (normal.isNotEmpty) {
+              blocks.add(_TerminalTextBlock(normal));
+            }
+          }
+          blocks.add(
+            _TerminalQrBlock(matrix: matrix, signature: qrLines.join('\n')),
+          );
+          normalStart = end < lines.length ? starts[end] : text.length;
+          index = end;
+          continue;
+        }
+      }
+    }
+    index += 1;
+  }
+  if (normalStart < text.length) {
+    final String normal = text.substring(normalStart);
+    if (normal.isNotEmpty) {
+      blocks.add(_TerminalTextBlock(normal));
+    }
+  }
+  return blocks;
+}
+
+bool _isAnsiQrLine(String line) {
+  if (line.isEmpty) return false;
+  final int cells = _terminalQrCellPattern.allMatches(line).length;
+  if (cells < 8) return false;
+  return line.replaceAll(_terminalAnsiPattern, '').trim().isEmpty;
+}
+
+List<List<bool>>? _parseAnsiQrMatrix(List<String> lines) {
+  if (lines.length < 8) return null;
+  final List<List<bool>> rows = <List<bool>>[];
+  int width = 0;
+  for (final String line in lines) {
+    final List<RegExpMatch> matches = _terminalQrCellPattern
+        .allMatches(line)
+        .toList();
+    if (matches.length < 8 ||
+        line.replaceAll(_terminalAnsiPattern, '').trim().isNotEmpty) {
+      return null;
+    }
+    final List<bool> row = <bool>[
+      for (final RegExpMatch match in matches)
+        match.group(1) == '40' || match.group(1) == '100',
+    ];
+    if (row.length > width) width = row.length;
+    rows.add(row);
+  }
+  if (width < 8) return null;
+  for (final List<bool> row in rows) {
+    while (row.length < width) {
+      row.add(false);
+    }
+  }
+  return rows;
+}
+
+abstract class _TerminalBlock {
+  const _TerminalBlock();
+}
+
+class _TerminalTextBlock extends _TerminalBlock {
+  const _TerminalTextBlock(this.text);
+
+  final String text;
+}
+
+class _TerminalQrBlock extends _TerminalBlock {
+  const _TerminalQrBlock({required this.matrix, required this.signature});
+
+  final List<List<bool>> matrix;
+  final String signature;
+}
+
+class _AnsiQrBlockWidget extends StatelessWidget {
+  const _AnsiQrBlockWidget({super.key, required this.matrix});
+
+  final List<List<bool>> matrix;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          final double available = constraints.maxWidth.isFinite
+              ? constraints.maxWidth
+              : 320;
+          final double side = math.min(available, 360);
+          return Center(
+            child: Semantics(
+              label: '二维码',
+              image: true,
+              child: Container(
+                width: side,
+                height: side,
+                color: Colors.white,
+                padding: const EdgeInsets.all(16),
+                child: CustomPaint(
+                  key: const ValueKey<String>('cli-terminal-qr'),
+                  painter: _QrMatrixPainter(matrix),
+                  isComplex: true,
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _QrMatrixPainter extends CustomPainter {
+  const _QrMatrixPainter(this.matrix);
+
+  final List<List<bool>> matrix;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final int rows = matrix.length;
+    final int columns = rows == 0 ? 0 : matrix.first.length;
+    if (rows == 0 || columns == 0) return;
+    final double cell = math.min(size.width / columns, size.height / rows);
+    final double originX = (size.width - cell * columns) / 2;
+    final double originY = (size.height - cell * rows) / 2;
+    final Paint black = Paint()
+      ..color = Colors.black
+      ..isAntiAlias = false;
+    for (int row = 0; row < rows; row += 1) {
+      for (int column = 0; column < columns; column += 1) {
+        if (!matrix[row][column]) continue;
+        canvas.drawRect(
+          Rect.fromLTWH(
+            originX + column * cell,
+            originY + row * cell,
+            cell + 0.2,
+            cell + 0.2,
+          ),
+          black,
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _QrMatrixPainter oldDelegate) =>
+      oldDelegate.matrix != matrix;
 }

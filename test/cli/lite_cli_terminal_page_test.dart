@@ -85,4 +85,55 @@ void main() {
     expect(find.textContaining('错误：终端环境不可用'), findsOneWidget);
     expect(find.text('执行'), findsOneWidget);
   });
+
+  testWidgets('renders ANSI QR blocks as a fitted QR matrix', (tester) async {
+    const String white = '\x1B[47m  \x1B[0m';
+    const String black = '\x1B[40m  \x1B[0m';
+    final List<String> qrLines = <String>[
+      for (int row = 0; row < 10; row += 1)
+        <String>[
+          for (int column = 0; column < 10; column += 1)
+            row == 0 || row == 9 || column == 0 || column == 9
+                ? white
+                : (row + column).isEven
+                ? black
+                : white,
+        ].join(),
+    ];
+    final String output = '请扫码登录：\n${qrLines.join('\n')}\n等待扫码中...\n';
+    final FakeCliPort port = FakeCliPort(
+      chunks: <CliTerminalChunk>[
+        CliTerminalChunk(
+          output: output,
+          offset: output.length,
+          done: true,
+          exitCode: 0,
+          cwd: '/env',
+        ),
+      ],
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: LiteCliTerminalPage(
+          target: CliConsoleTarget(port: port, title: 'CLI Agent 终端'),
+        ),
+      ),
+    );
+
+    await tester.enterText(
+      find.widgetWithText(TextField, '输入命令'),
+      'ncm-cli login',
+    );
+    await tester.tap(find.text('执行'));
+    for (int index = 0; index < 4; index += 1) {
+      await tester.pump(const Duration(milliseconds: 120));
+    }
+    await tester.pumpAndSettle();
+
+    final Finder qr = find.byKey(const ValueKey<String>('cli-terminal-qr'));
+    expect(qr, findsOneWidget);
+    expect(tester.widget<CustomPaint>(qr).painter, isNotNull);
+    expect(find.textContaining('等待扫码中'), findsOneWidget);
+    expect(find.textContaining('\x1B[47m'), findsNothing);
+  });
 }
