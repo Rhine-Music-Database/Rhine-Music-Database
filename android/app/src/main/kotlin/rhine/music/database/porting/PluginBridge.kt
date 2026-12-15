@@ -62,6 +62,10 @@ object PluginBridge {
             ?: File(context.filesDir, "plugins")
     }
 
+    /** ncm-cli 的 HOME 只落应用私有目录；Android 的 os.homedir() 可能指向不可写的 /data。 */
+    private fun ncmCliHome(context: Context): File =
+        File(context.filesDir, "plugin-data/ncm").apply { mkdirs() }
+
     fun status(context: Context): Map<String, Any?> {
         val root = resourcesRoot(context)
         return mapOf(
@@ -232,6 +236,7 @@ object PluginBridge {
                         "env" to mapOf(
                             "RHINE_USER_PLUGINS" to plugins.absolutePath,
                             "RHINE_DISABLED_PLUGINS" to disabled,
+                            "RHINE_NCM_CLI_HOME" to ncmCliHome(context).absolutePath,
                             "TMPDIR" to File(context.cacheDir, "rhine-node").apply { mkdirs() }.absolutePath,
                         ),
                     )
@@ -360,6 +365,7 @@ object PluginBridge {
                     "env" to mapOf(
                         "RHINE_USER_PLUGINS" to plugins.absolutePath,
                         "RHINE_DISABLED_PLUGINS" to disabled,
+                        "RHINE_NCM_CLI_HOME" to ncmCliHome(context).absolutePath,
                         "TMPDIR" to File(context.cacheDir, "rhine-node").apply { mkdirs() }.absolutePath,
                     ),
                 )

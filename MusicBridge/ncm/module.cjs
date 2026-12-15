@@ -37,9 +37,7 @@ function parseLoginOutput(output) {
 }
 
 function createChildProcessRunner({ cliBin = 'ncm-cli', configHome } = {}) {
-    const home = configHome
-        || process.env.RHINE_NCM_CLI_HOME
-        || os.homedir();
+    const home = resolveHome(configHome);
     // Android 上 ncm-cli 由构建脚本放进 MusicBridge/ncm-cli；这里优先用它，
     // 桌面验证可以直接用 PATH 里的 ncm-cli。
     const runtimeEntry = path.join(__dirname, 'ncm-cli', 'dist', 'index.js');
@@ -88,11 +86,16 @@ function createChildProcessRunner({ cliBin = 'ncm-cli', configHome } = {}) {
 }
 
 /** Node worker 版 runner：Android 上用 worker 跑 CLI，避免被禁止的 spawn。 */
-function createWorkerRunner({ home, cliPath, WorkerImpl = require('node:worker_threads').Worker } = {}) {
+function createWorkerRunner({
+    home,
+    cliPath,
+    tmpdir = process.env.TMPDIR || '',
+    WorkerImpl = require('node:worker_threads').Worker,
+} = {}) {
     const workerScript = path.join(__dirname, 'cli-worker.cjs');
     function spawnWorker(args, { role = 'cli', daemonEnv = {} } = {}) {
         return new WorkerImpl(workerScript, {
-            workerData: { args, home, cliPath, role, daemonEnv },
+            workerData: { args, home, cliPath, tmpdir, role, daemonEnv },
             stdout: true,
             stderr: true,
         });
@@ -145,9 +148,20 @@ function createWorkerRunner({ home, cliPath, WorkerImpl = require('node:worker_t
     };
 }
 
-/** 统一解析 HOME 根：桌面用家目录；App 内用可写数据目录。 */
-function resolveHome(configHome) {
-    return configHome || process.env.RHINE_NCM_CLI_HOME || os.homedir();
+/** 统一解析 HOME 根：App 内必须落私有数据目录，不能信 Android 的 os.homedir()。 */
+function resolveHome(configHome, env = process.env, platform = process.platform) {
+    const explicit = configHome || env.RHINE_NCM_CLI_HOME;
+    if (typeof explicit === 'string' && explicit.trim()) {
+        return explicit;
+    }
+    if (platform === 'android') {
+        const tmp = typeof env.TMPDIR === 'string' ? env.TMPDIR : '';
+        if (tmp) {
+            const appRoot = path.dirname(path.dirname(tmp));
+            return path.join(appRoot, 'files', 'plugin-data', 'ncm');
+        }
+    }
+    return os.homedir();
 }
 
 function configDir(homeRoot) {
@@ -182,18 +196,21 @@ function createNcmModule({
         cover: '',
     };
     let daemonServer = null;
+    let daemonReady = null;
     let replySeq = 0;
     let pendingPlayback = null;
     const controllerSockets = new Set();
     let controllerSocket = null;
 
     function ensureDaemon() {
-        if (daemonServer) {
-            return daemonServer;
+        if (daemonServer && daemonReady) {
+            return daemonReady;
         }
-        const socketPath = path.join(configDir(runner.home), 'player-daemon.sock');
+        const directory = configDir(runner.home);
+        fs.mkdirSync(directory, { recursive: true });
+        const socketPath = path.join(directory, 'player-daemon.sock');
         fs.rmSync(socketPath, { force: true });
-        daemonServer = netImpl.createServer((socket) => {
+        const server = netImpl.createServer((socket) => {
             let buffer = '';
             const write = (value) => {
                 socket.write(`${JSON.stringify(value)}\n`);
@@ -322,16 +339,24 @@ function createNcmModule({
                 }
             });
         });
-        daemonServer.on('error', (error) => {
-            daemonServer = null;
-            const waiter = pendingPlayback;
-            pendingPlayback = null;
-            if (waiter) {
-                waiter.reject(new Error(`ncm daemon 启动失败：${error.message}`));
-            }
+        daemonServer = server;
+        daemonReady = new Promise((resolve, reject) => {
+            server.once('listening', () => resolve(server));
+            server.once('error', (error) => {
+                if (daemonServer === server) {
+                    daemonServer = null;
+                    daemonReady = null;
+                }
+                const waiter = pendingPlayback;
+                pendingPlayback = null;
+                if (waiter) {
+                    waiter.reject(new Error(`ncm daemon 启动失败：${error.message}`));
+                }
+                reject(error);
+            });
+            server.listen(socketPath);
         });
-        daemonServer.listen(socketPath, () => {});
-        return daemonServer;
+        return daemonReady;
     }
 
     /** 把控制台命令映射成 daemon JSON；连接失败时给出可显示错误。 */
@@ -498,11 +523,15 @@ function createNcmModule({
     }
 
     /** 让 controller 解析播放地址；daemon 收到 `play` 后把 URL 交给 Dart。 */
-    function playback(encryptedId, _quality = '') {
+    async function playback(encryptedId, _quality = '') {
         if (!encryptedId) {
-            return Promise.reject(new Error('缺少 encryptedId'));
+            throw new Error('缺少 encryptedId');
         }
-        ensureDaemon();
+        try {
+            await ensureDaemon();
+        } catch (error) {
+            throw new Error(`ncm daemon 启动失败：${error.message || error.code || error}`);
+        }
         return new Promise((resolve, reject) => {
             pendingPlayback = { resolve, reject };
             const controller = runner.start([
@@ -561,11 +590,18 @@ function createNcmModule({
 
     async function console(input) {
         const payload = daemonCommand(input);
+        try {
+            await ensureDaemon();
+        } catch (error) {
+            throw new Error(`ncm daemon 未就绪：${error.message || error.code || error}`);
+        }
         return new Promise((resolve, reject) => {
             const socketPath = path.join(configDir(runner.home), 'player-daemon.sock');
             const socket = netImpl.createConnection(socketPath);
             let buffer = '';
+            let timer = null;
             const fail = (error) => {
+                clearTimeout(timer);
                 socket.destroy();
                 reject(new Error(`ncm daemon 未就绪：${error.message || error.code || error}`));
             };
@@ -579,6 +615,7 @@ function createNcmModule({
                     return;
                 }
                 const line = buffer.split('\n')[0];
+                clearTimeout(timer);
                 socket.end();
                 try {
                     resolve({ text: JSON.stringify(JSON.parse(line)) });
@@ -586,7 +623,7 @@ function createNcmModule({
                     resolve({ text: line.trim() });
                 }
             });
-            setTimeout(() => fail(new Error('响应超时')), 5000);
+            timer = setTimeout(() => fail(new Error('响应超时')), 5000);
         });
     }
 
@@ -661,4 +698,5 @@ module.exports = {
     createDefaultRunner,
     createNcmModule,
     parseLoginOutput,
+    resolveHome,
 };

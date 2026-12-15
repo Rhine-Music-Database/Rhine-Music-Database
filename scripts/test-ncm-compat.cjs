@@ -9,6 +9,7 @@ const test = require('node:test');
 const {
     createNcmModule,
     parseLoginOutput,
+    resolveHome,
 } = require('../MusicBridge/ncm/module.cjs');
 
 const LOGIN_OUTPUT = '请使用网易云音乐 App 扫码登录：\n'
@@ -58,6 +59,21 @@ function fakeRunner(home) {
 
 function fakeNet(reply) {
     const sent = [];
+    const servers = [];
+    const createServer = () => {
+        const server = new EventEmitter();
+        server.listen = (socketPath) => {
+            server.socketPath = socketPath;
+            server.emit('listening');
+        };
+        server.close = (callback) => {
+            if (callback) {
+                callback();
+            }
+        };
+        servers.push(server);
+        return server;
+    };
     const createConnection = () => {
         const socket = new EventEmitter();
         socket.write = (data) => {
@@ -69,7 +85,7 @@ function fakeNet(reply) {
         setTimeout(() => socket.emit('connect'), 5);
         return socket;
     };
-    return { createConnection, sent };
+    return { createConnection, createServer, sent, servers };
 }
 
 test('parses ncm-cli login output', () => {
@@ -77,6 +93,65 @@ test('parses ncm-cli login output', () => {
     assert.equal(parsed.qrText, 'https://163cn.tv/example');
     assert.equal(parsed.confirmed, true);
     assert.equal(parsed.nickname, '示例用户');
+});
+
+test('resolves an app-private home on Android', () => {
+    assert.equal(
+        resolveHome('', { RHINE_NCM_CLI_HOME: '/private/ncm' }, 'android'),
+        '/private/ncm',
+    );
+    assert.equal(
+        resolveHome('', { TMPDIR: '/data/user/0/app/cache/rhine-node' }, 'android'),
+        '/data/user/0/app/files/plugin-data/ncm',
+    );
+});
+
+test('worker wrapper pins home and tmpdir for ncm-cli', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ncm-worker-'));
+    const home = path.join(root, 'home');
+    const tmpdir = path.join(root, 'tmp');
+    const fakeCli = path.join(root, 'cli.cjs');
+    fs.writeFileSync(
+        fakeCli,
+        "const os=require('node:os');"
+            + "process.stdout.write(JSON.stringify({home:os.homedir(),tmp:os.tmpdir(),"
+            + "envHome:process.env.HOME,xdg:process.env.XDG_CONFIG_HOME,argv:process.argv.slice(2)}));",
+    );
+    const { Worker } = require('node:worker_threads');
+    try {
+        const result = await new Promise((resolve, reject) => {
+            const worker = new Worker(path.resolve(__dirname, '../MusicBridge/ncm/cli-worker.cjs'), {
+                workerData: {
+                    args: ['--version'],
+                    home,
+                    cliPath: fakeCli,
+                    tmpdir,
+                },
+                stdout: true,
+                stderr: true,
+            });
+            let output = '';
+            worker.stdout.on('data', (chunk) => {
+                output += String(chunk);
+            });
+            worker.on('error', reject);
+            worker.on('exit', () => {
+                try {
+                    resolve(JSON.parse(output));
+                } catch (error) {
+                    reject(error);
+                }
+            });
+        });
+        assert.equal(result.home, home);
+        assert.equal(result.tmp, tmpdir);
+        assert.equal(result.envHome, home);
+        assert.equal(result.xdg, path.join(home, '.config'));
+        assert.deepEqual(result.argv, ['--version']);
+        assert.equal(fs.existsSync(path.join(home, '.config', 'ncm-cli')), true);
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+    }
 });
 
 test('status reports config/runtime state without leaking values', async () => {
@@ -130,22 +205,29 @@ test('login begin/poll/cancel manage the ncm-cli login session', async () => {
 
 test('console maps friendly commands onto the current daemon socket', async () => {
     const net = fakeNet('{"ok":true}');
-    const runner = fakeRunner(os.tmpdir());
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ncm-console-'));
+    const home = path.join(root, 'data');
+    const runner = fakeRunner(home);
     const module = createNcmModule({ runner, netImpl: net });
-    const reply = await module.console('state');
-    assert.deepEqual(JSON.parse(reply.text), { ok: true });
-    assert.equal(net.sent[0].trim(), '{"command":"getState"}');
+    try {
+        const reply = await module.console('state');
+        assert.deepEqual(JSON.parse(reply.text), { ok: true });
+        assert.equal(net.sent[0].trim(), '{"command":"getState"}');
+        assert.equal(net.servers[0].socketPath, path.join(home, '.config', 'ncm-cli', 'player-daemon.sock'));
 
-    const seekReply = await module.console('seek 12');
-    assert.equal(JSON.parse(seekReply.text).ok, true);
-    assert.equal(net.sent[1].trim(), '{"command":"seek","pos":12}');
+        const seekReply = await module.console('seek 12');
+        assert.equal(JSON.parse(seekReply.text).ok, true);
+        assert.equal(net.sent[1].trim(), '{"command":"seek","pos":12}');
 
-    const volumeReply = await module.console('volume 40');
-    assert.equal(JSON.parse(volumeReply.text).ok, true);
-    assert.equal(net.sent[2].trim(), '{"command":"setVolume","vol":40}');
+        const volumeReply = await module.console('volume 40');
+        assert.equal(JSON.parse(volumeReply.text).ok, true);
+        assert.equal(net.sent[2].trim(), '{"command":"setVolume","vol":40}');
 
-    await assert.rejects(() => module.console('search foo'), /未支持的命令/);
-    await assert.rejects(() => module.console(''), /命令不能为空/);
+        await assert.rejects(() => module.console('search foo'), /未支持的命令/);
+        await assert.rejects(() => module.console(''), /命令不能为空/);
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+    }
 });
 
 test('playbackState mirrors the host player into daemon state', async () => {
