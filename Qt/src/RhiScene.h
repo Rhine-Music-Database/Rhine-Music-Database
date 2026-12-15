@@ -10,6 +10,9 @@
 
 class Engine;
 
+/** #148：近正方形竖屏歌曲页把面板底对齐后，顶部已放不下唱片，此时隐藏唱片与架体。 */
+bool hideRecordForShortSongPage(const QJsonObject &frame);
+
 /** 唯一的场景渲染入口：烘焙材质、唱片、时域输入及最终合成。 */
 class RhiScene : public QQuickRhiItem {
     Q_OBJECT
