@@ -47,6 +47,23 @@ if (parentPort) {
     process.stderr.write = capture('stderr');
 }
 
+function presentLinuxPlatform() {
+    if (process.platform !== 'android') {
+        return;
+    }
+    // ncm-cli 0.1.7 只识别 darwin/linux/win32，Android 会直接 Unsupported platform。
+    // 这里只影响隔离的 CLI worker；App 主进程和插件仍保留真实 android 平台。
+    Object.defineProperty(process, 'platform', {
+        value: 'linux',
+        configurable: true,
+    });
+    try {
+        os.platform = () => 'linux';
+    } catch {
+        // os.platform 已随 process.platform 更新时无需处理。
+    }
+}
+
 function start(config) {
     const {
         args = [],
@@ -75,6 +92,7 @@ function start(config) {
         process.env.TEMP = tempDirectory;
         os.tmpdir = () => tempDirectory;
     }
+    presentLinuxPlatform();
     process.argv = [process.argv[0] || 'node', cliPath, ...args];
     try {
         require(cliPath);

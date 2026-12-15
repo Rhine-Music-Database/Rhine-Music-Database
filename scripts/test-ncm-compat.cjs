@@ -136,6 +136,59 @@ test('worker wrapper receives config over parentPort and pins home/tmpdir', asyn
     }
 });
 
+test('android CLI worker presents a linux platform to ncm-cli', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ncm-platform-'));
+    const home = path.join(root, 'home');
+    const tmpdir = path.join(root, 'tmp');
+    const fakeCli = path.join(root, 'cli.cjs');
+    const wrapper = path.join(root, 'worker-wrapper.cjs');
+    const workerScript = path.resolve(__dirname, '../MusicBridge/ncm/cli-worker.cjs');
+    fs.writeFileSync(
+        fakeCli,
+        "const os=require('node:os');"
+            + "process.stdout.write(JSON.stringify({platform:process.platform,"
+            + "osPlatform:os.platform(),argv:process.argv.slice(2)}));"
+            + "process.exit(0);",
+    );
+    fs.writeFileSync(
+        wrapper,
+        "Object.defineProperty(process,'platform',{value:'android',configurable:true});"
+            + `require(${JSON.stringify(workerScript)});`,
+    );
+    const { Worker } = require('node:worker_threads');
+    try {
+        const result = await new Promise((resolve, reject) => {
+            const worker = new Worker(wrapper, { stdout: true, stderr: true });
+            let stdout = '';
+            let stderr = '';
+            worker.on('message', (message) => {
+                if (message && message.type === 'ncm-cli-output') {
+                    if (message.stream === 'stderr') {
+                        stderr += String(message.data || '');
+                    } else {
+                        stdout += String(message.data || '');
+                    }
+                }
+            });
+            worker.on('error', reject);
+            worker.on('exit', (code) => resolve({ code, stdout, stderr }));
+            worker.postMessage({
+                args: ['--version'],
+                home,
+                cliPath: fakeCli,
+                tmpdir,
+            });
+        });
+        assert.equal(result.code, 0);
+        const parsed = JSON.parse(result.stdout);
+        assert.equal(parsed.platform, 'linux');
+        assert.equal(parsed.osPlatform, 'linux');
+        assert.deepEqual(parsed.argv, ['--version']);
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+});
+
 test('status reports config/runtime state without leaking values', async () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ncm-status-'));
     const configHome = path.join(home, '.config', 'ncm-cli');

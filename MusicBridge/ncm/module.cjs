@@ -28,6 +28,20 @@ function parseLoginOutput(output) {
     };
 }
 
+/** 把 CLI 错误压缩成单行诊断；输入中的凭证值全部脱敏，避免把 id/key 带进 UI 错误。 */
+function sanitizeCommandOutput(result, secrets = []) {
+    let text = [result && result.stdout, result && result.stderr]
+        .map((value) => String(value || '').trim())
+        .filter(Boolean)
+        .join(' ');
+    for (const secret of secrets) {
+        if (typeof secret === 'string' && secret.length >= 4) {
+            text = text.split(secret).join('***');
+        }
+    }
+    return text.replace(/\s+/g, ' ').slice(0, 240);
+}
+
 /** 把控制台一行命令拆成 argv；只支持引号与反斜杠转义，不经过 shell。 */
 function splitCommandLine(input) {
     const args = [];
@@ -428,7 +442,8 @@ function createNcmModule({
         const result = await runner.run(['--version']);
         const version = String(result.stdout || '').trim();
         if (result.code !== 0 || !version) {
-            throw new Error('ncm-cli 运行时不可用');
+            const detail = sanitizeCommandOutput(result);
+            throw new Error(`ncm-cli 运行时不可用${detail ? `：${detail}` : ''}`);
         }
         if (version !== NCM_CLI_VERSION) {
             throw new Error(`ncm-cli 版本不符：期望 ${NCM_CLI_VERSION}，实际 ${version}`);
@@ -634,7 +649,10 @@ function createNcmModule({
                         const code = result && Number.isFinite(result.code)
                             ? `（退出码 ${result.code}）`
                             : '';
-                        throw new Error(`ncm-cli 配置 ${field} 失败${code}`);
+                        const detail = sanitizeCommandOutput(result, [appId.trim(), privateKey.trim()]);
+                        throw new Error(
+                            `ncm-cli 配置 ${field} 失败${code}${detail ? `：${detail}` : ''}`,
+                        );
                     }
                 };
                 await setField('appId', appId.trim());
