@@ -218,6 +218,9 @@ function prepareResources() {
     for (const name of bridgeFiles) {
         fs.copyFileSync(path.join(bridgeBundle, 'MusicBridge', name), path.join(bridge, name));
     }
+    // module.cjs 会被 esbuild 内联进 worker.cjs；运行期 __dirname 指向 MusicBridge，
+    // 因此 cli-worker.cjs 必须与 worker.cjs 同目录，不能只留在打包前的 staging。
+    fs.copyFileSync('MusicBridge/ncm/cli-worker.cjs', path.join(bridge, 'cli-worker.cjs'));
     // 进程内运行时的 IPC 与 iOS 完全一致，直接复用同一份脚本（见 BridgeProcessAndroid.cpp）。
     // 注意：android-web-apis.cjs 不需要复制——它在 bundle 阶段就被 esbuild 内联进 worker.cjs。
     fs.copyFileSync('MusicBridge/ios-runtime.cjs', path.join(bridge, 'ios-runtime.cjs'));
