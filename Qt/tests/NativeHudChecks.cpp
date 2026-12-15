@@ -11564,6 +11564,46 @@ static bool checkArchivePlaybackSourceAfterRestore(const QString &root, const QJ
         qCritical() << "Favorites did not restore by native or generated identity";
         return false;
     }
+
+    const auto likedTrackFromLibrary = [&]() {
+        Host host(root, true);
+        MusicLibrary music(&host, content);
+        const QString provider = music.provider = music.api.provider = "qq";
+        music.uid = "liked-switch-fixture";
+        music.hasMore.fill(false);
+        const auto playlist = MusicData::item("playlist", "other-playlist", "其他歌单", {}, provider);
+        QJsonArray liked;
+        for (int id = 1; id <= 5; ++id) {
+            liked.append(track(id, provider));
+        }
+        music.lists[1] = liked;
+        music.lists[2] = {playlist};
+        music.refreshArchive();
+        if (!music.openArchiveCollection(playlist, false)) {
+            qCritical() << "Failed to open other playlist before switching to liked songs";
+            return false;
+        }
+        music.selectResult(3, 1, true);
+        if (!music.archiveViewing() || music.archiveSourceLane() != 1 || music.current["id"] != "4" ||
+            music.archiveTrackIndex() != 3 || music.frame["mode"] != "detail") {
+            qCritical() << "Selecting a liked song from another playlist did not keep archive selection"
+                        << music.archiveViewing() << music.archiveSourceLane() << music.current["id"]
+                        << music.archiveTrackIndex() << music.frame["mode"];
+            return false;
+        }
+        music.selectResult(4, 1, false);
+        if (!music.archiveViewing() || music.archiveSourceLane() != 1 || music.current["id"] != "5" ||
+            music.archiveTrackIndex() != 4 || music.frame["mode"] != "archive") {
+            qCritical() << "Previewing a liked song from library did not stay in archive mode"
+                        << music.archiveViewing() << music.archiveSourceLane() << music.current["id"]
+                        << music.archiveTrackIndex() << music.frame["mode"];
+            return false;
+        }
+        return true;
+    };
+    if (!likedTrackFromLibrary()) {
+        return false;
+    }
     return true;
 }
 
@@ -13217,6 +13257,23 @@ bool checkPluginInstallDeferral(const QString &root, const QJsonObject &content)
     if (!packageRequested || hud.modal != QStringLiteral("plugins")) {
         qCritical() << "事件循环轮转后应完成延迟的插件动作";
         return false;
+    }
+    const QJsonObject manifest{{"id", "fixture"}, {"publisher", "Rhine Lab"}, {"official", true}};
+    for (const bool official : {false, true}) {
+        emit host.pluginInstallConfirmation({{"manifest", manifest}, {"official", official}});
+        for (const double width : {1920., 500.}) {
+            hud.draw({}, width, 50., width);
+            hud.draw({}, width, 51., width);
+            const auto title =
+                official ? QStringLiteral("【官方】fixture") : QStringLiteral("【第三方】fixture");
+            const auto action =
+                official ? QStringLiteral("确认安装") : QStringLiteral("我了解风险，继续安装");
+            if (!hasHudText(hud, title) || !hasHudText(hud, action) ||
+                !hasAction(hud.hits, "plugin:confirm-install")) {
+                qCritical() << "插件安装标识或确认操作缺失" << width << title << action;
+                return false;
+            }
+        }
     }
     return true;
 }
