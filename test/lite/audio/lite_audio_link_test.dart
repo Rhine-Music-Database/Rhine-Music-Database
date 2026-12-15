@@ -204,6 +204,7 @@ class _Uac2 implements LiteUac2Port {
   final List<String>? events;
   LiteUac2Settings? settings;
   int routeCalls = 0;
+  final List<String> routedDeviceIds = <String>[];
   int clearCalls = 0;
   bool rejectSettings = false;
   LiteUac2Status routeStatus = const LiteUac2Status(
@@ -272,6 +273,7 @@ class _RichUac2 extends _Uac2
     LiteUac2Settings settings,
   ) async {
     routeCalls += 1;
+    routedDeviceIds.add(deviceId);
     this.settings = settings;
     if (rejectRoutes) {
       return LiteUac2Status(
@@ -280,7 +282,7 @@ class _RichUac2 extends _Uac2
         state: LiteUac2State.error,
       );
     }
-    return routeStatus;
+    return routeStatus.copyWith(deviceId: deviceId);
   }
 
   @override
@@ -2029,6 +2031,30 @@ void main() {
     expect(uac2.exclusive, isFalse);
     expect(dsp.configuredEngine, LiteAudioEngine.usbDac);
     addTearDown(link.dispose);
+  });
+
+  test('UAC2 hot-plug prefers an already authorized DAC', () async {
+    final _RichUac2 uac2 = _RichUac2();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: MemoryBasicSettingsPort(),
+      dsp: _Dsp(),
+      uac2: uac2,
+      storageKey: 'lite-audio-config',
+      streamInfoPollingEnabled: false,
+    );
+    addTearDown(link.dispose);
+    await link.load();
+
+    uac2.emitDevices(const <LiteUac2Device>[
+      LiteUac2Device(id: 'unauthorized-dac'),
+      LiteUac2Device(id: 'authorized-dac', hasPermission: true),
+    ]);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    expect(uac2.routedDeviceIds, <String>['authorized-dac']);
+    expect(link.uac2Status.deviceId, 'authorized-dac');
+    expect(link.config.engine, LiteAudioEngine.usbDac);
   });
 
   test(

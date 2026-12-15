@@ -613,11 +613,14 @@ class LiteAudioLink extends ChangeNotifier {
     } else if (!_config.uac2.autoReconnect) {
       _reconnectDevice = null;
     }
+    final LiteUac2Device? autoEngageTarget = devices
+        .where((LiteUac2Device device) => device.hasPermission)
+        .firstOrNull ?? devices.firstOrNull;
     if (_config.uac2.autoEngageUsbDac &&
         !_uac2RouteHeld &&
-        devices.isNotEmpty &&
-        _pendingUac2RouteDeviceId != devices.first.id) {
-      unawaited(routeUac2(devices.first.id));
+        autoEngageTarget != null &&
+        _pendingUac2RouteDeviceId != autoEngageTarget.id) {
+      unawaited(routeUac2(autoEngageTarget.id));
       return;
     }
     if (routeLost) unawaited(_fallbackFromUsbRoute());
