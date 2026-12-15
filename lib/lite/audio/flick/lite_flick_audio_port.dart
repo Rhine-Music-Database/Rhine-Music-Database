@@ -393,6 +393,15 @@ class LiteFlickAudioPort
         await _stopStaleTransport();
         return;
       }
+      // A managed engine selected from an exclusive DAC must remain paused.
+      // Pause as soon as the new source has been installed, before replaying
+      // DSP state, which can take long enough to make the managed route audible.
+      if (!wasPlaying) {
+        await _backend.pause();
+        if (!_isCurrentPlay(generation, transportEpoch)) return;
+        _publish(_state.copyWith(playing: false, buffering: false));
+        _stopPolling();
+      }
       final LiteDspStatus? postStatus = await afterPlay?.call();
       if (!_isCurrentPlay(generation, transportEpoch)) {
         await _stopStaleTransport();
@@ -406,10 +415,6 @@ class LiteFlickAudioPort
       // setters. Reapply the values held by the transport before publishing
       // the preserved state.
       await applyCurrentTechniques();
-      if (!wasPlaying) {
-        await _backend.pause();
-        if (!_isCurrentPlay(generation, transportEpoch)) return;
-      }
       _publish(
         _state.copyWith(
           playing: wasPlaying,

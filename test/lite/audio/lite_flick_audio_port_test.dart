@@ -272,6 +272,48 @@ void main() {
     },
   );
 
+  test('paused output reload pauses before waiting for DSP replay', () async {
+    final Completer<void> dspReplayStarted = Completer<void>();
+    final Completer<void> releaseDspReplay = Completer<void>();
+    int afterPlayCalls = 0;
+    int pauseCallsWhenDspReplayStarted = -1;
+    final _FakeBackend backend = _FakeBackend()
+      ..progress = const rust_audio.AudioProgress(
+        positionSecs: 42,
+        durationSecs: 180,
+        bufferLevel: .5,
+      );
+    final LiteFlickAudioPort port = LiteFlickAudioPort(
+      backend: backend,
+      afterPlay: () async {
+        afterPlayCalls += 1;
+        if (afterPlayCalls == 2) {
+          pauseCallsWhenDspReplayStarted = backend.pauseCalls;
+          dspReplayStarted.complete();
+          await releaseDspReplay.future;
+        }
+        return null;
+      },
+    );
+    await port.prepare('/tmp/song.flac', generation: 1);
+    await port.play(generation: 1);
+
+    final Future<void> reload = port.reloadForOutputChange(
+      resumePlayback: false,
+    );
+    await dspReplayStarted.future;
+
+    expect(backend.pauseCalls, 1);
+    expect(pauseCallsWhenDspReplayStarted, 1);
+    expect(port.state.playing, isFalse);
+    releaseDspReplay.complete();
+    await reload;
+
+    expect(backend.pauseCalls, 1);
+    expect(port.state.playing, isFalse);
+    await port.dispose();
+  });
+
   test('output reload surfaces a native rebuild failure', () async {
     final _FakeBackend backend = _FakeBackend()..failReload = true;
     final LiteFlickAudioPort port = LiteFlickAudioPort(backend: backend);
