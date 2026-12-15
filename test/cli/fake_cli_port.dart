@@ -11,6 +11,9 @@ class FakeCliPort implements CliPort {
   final List<String> startedCommands = <String>[];
   final List<String> written = <String>[];
   final List<String> canceled = <String>[];
+  final Map<String, Object?> backendResponses = <String, Object?>{};
+  final List<String> backendCalls = <String>[];
+  Object? backendError;
   int pollCalls = 0;
   String jobId = 'job-1';
 
@@ -40,5 +43,17 @@ class FakeCliPort implements CliPort {
   @override
   Future<void> cancelCommand(String jobId) async {
     canceled.add(jobId);
+  }
+
+  @override
+  Future<Object?> invokeBackend(
+    String operation, [
+    List<Object?> args = const <Object?>[],
+  ]) async {
+    backendCalls.add(operation);
+    if (backendError != null) {
+      throw backendError!;
+    }
+    return backendResponses[operation];
   }
 }

@@ -11,21 +11,21 @@
         "default": false
     },
     "capabilities": {
-        "search": false,
+        "search": true,
         "suggest": false,
         "resolveLink": false,
-        "detail": false,
+        "detail": true,
         "playback": false,
         "preview": false,
         "lyrics": false,
-        "account": false,
+        "account": true,
         "login": false,
         "vip": false,
         "discover": false,
         "categories": false,
-        "userPlaylists": false,
-        "likedSongs": false,
-        "likedAlbums": false,
+        "userPlaylists": true,
+        "likedSongs": true,
+        "likedAlbums": true,
         "mv": false,
         "officialPlayback": false,
         "alternativeSource": false,
@@ -34,13 +34,21 @@
     },
     "library": {
         "columns": [
-            "MCP 能力桥"
+            "搜索结果",
+            "红心歌曲",
+            "我的歌单",
+            "收藏歌单",
+            "收藏专辑"
         ],
         "sourceOrder": [
+            1,
+            2,
+            3,
+            4,
             0
         ],
-        "lanes": 1,
-        "likedModel": "local",
+        "lanes": 5,
+        "likedModel": "likedIDs",
         "playlistNameMaxLength": 100,
         "playlistEditableRule": "owned"
     },
@@ -79,6 +87,25 @@
         "methods": [],
         "pollIntervalMs": 2000,
         "pollTimeoutMs": 300000
+    },
+    "search": {
+        "enabled": true,
+        "maxQueryLength": 100,
+        "suggest": false,
+        "parseLinks": false,
+        "linkPatterns": []
+    },
+    "operations": {
+        "search": true,
+        "songs": true,
+        "detail": true,
+        "userPlaylists": true,
+        "likedIDs": true,
+        "likedSongs": true,
+        "likedAlbums": true,
+        "playback": false,
+        "lyrics": false,
+        "capabilities": true
     },
     "strings": {
         "connectorTitle": "Agent 连接器 · MCP 能力桥",

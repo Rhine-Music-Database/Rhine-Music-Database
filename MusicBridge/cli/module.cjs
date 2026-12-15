@@ -19,6 +19,8 @@ const NPM_RUNTIME_VERSION = '10.9.4';
 const NPM_RUNTIME_INTEGRITY =
     'sha512-OnUG836FwboQIbqtefDNlyR0gTHzIfwRfE3DuiNewBvnMnWEpB0VEXwBlFVgqpNzIgYo/MHh3d2Hel/pszapAA==';
 const MAX_JOB_OUTPUT = 2 * 1024 * 1024;
+const MAX_BACKEND_OUTPUT = 8 * 1024 * 1024;
+const BACKEND_TIMEOUT_MS = 30000;
 const SWCO_LOCK_NAME = '1.lock';
 
 const BUILTIN_NAMES = new Set([
@@ -829,6 +831,123 @@ function humanSize(bytes) {
         : `${value >= 10 ? value.toFixed(0) : value.toFixed(1)}${units[index]}`;
 }
 
+function backendText(value) {
+    if (value === undefined || value === null) return '';
+    return String(value).trim();
+}
+
+function sanitizeBackendText(value) {
+    return backendText(value)
+        .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
+        .replace(/https?:\/\/\S+/g, '<url>')
+        .replace(/[A-Za-z0-9+/_=-]{80,}/g, '<redacted>')
+        .replace(/\s+/g, ' ')
+        .slice(0, 240);
+}
+
+function parseBackendOutput(output) {
+    const text = backendText(output)
+        .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
+        .replace(/\r/g, '');
+    if (!text) return null;
+    const candidates = [text];
+    let first = -1;
+    for (const marker of ['{', '[']) {
+        const start = text.indexOf(marker);
+        if (start >= 0 && (first < 0 || start < first)) first = start;
+    }
+    if (first > 0) candidates.push(text.slice(first));
+    if (first >= 0) {
+        const last = Math.max(text.lastIndexOf('}'), text.lastIndexOf(']'));
+        if (last > first) candidates.push(text.slice(first, last + 1));
+    }
+    for (const candidate of candidates) {
+        try {
+            return JSON.parse(candidate);
+        } catch {
+            // 继续尝试去掉 CLI 启动日志后的 JSON 主体。
+        }
+    }
+    return null;
+}
+
+function unwrapBackendData(payload) {
+    if (payload && typeof payload === 'object' && !Array.isArray(payload)
+        && Object.prototype.hasOwnProperty.call(payload, 'data')) {
+        const code = Number(payload.code);
+        if (Number.isFinite(code) && code !== 0 && code !== 200) {
+            const message = sanitizeBackendText(payload.message);
+            throw new Error(`CLI 后端调用失败${message ? `：${message}` : ''}`);
+        }
+        return payload.data;
+    }
+    return payload;
+}
+
+function backendRows(payload) {
+    if (Array.isArray(payload)) return payload;
+    if (payload && Array.isArray(payload.records)) return payload.records;
+    if (payload && Array.isArray(payload.items)) return payload.items;
+    return [];
+}
+
+function backendArtistRows(row) {
+    const source = Array.isArray(row?.artists) && row.artists.length
+        ? row.artists
+        : (Array.isArray(row?.fullArtists) ? row.fullArtists : []);
+    return source
+        .filter((item) => item && typeof item === 'object')
+        .map((item) => ({
+            id: backendText(item.id),
+            name: backendText(item.name),
+        }))
+        .filter((item) => item.id || item.name);
+}
+
+function mapBackendSong(row) {
+    const artists = backendArtistRows(row);
+    const album = row && row.album && typeof row.album === 'object' ? row.album : {};
+    const duration = Number(row && row.duration);
+    return {
+        kind: 'song',
+        id: backendText(row?.id),
+        originalID: backendText(row?.originalId),
+        title: backendText(row?.name),
+        artist: artists.map((item) => item.name).filter(Boolean).join(' / '),
+        artists,
+        album: backendText(album.name),
+        albumID: backendText(album.id),
+        cover: backendText(row?.coverImgUrl),
+        duration: Number.isFinite(duration) && duration > 0 ? duration : 0,
+        liked: row?.liked === true,
+    };
+}
+
+function mapBackendPlaylist(row, creatorID = '') {
+    const count = Number(row?.trackCount);
+    return {
+        kind: 'playlist',
+        id: backendText(row?.id),
+        title: backendText(row?.name),
+        cover: backendText(row?.coverImgUrl),
+        trackCount: Number.isFinite(count) && count > 0 ? count : 0,
+        creatorID,
+    };
+}
+
+function mapBackendAlbum(row) {
+    const artists = backendArtistRows(row);
+    const count = Number(row?.trackCount ?? row?.songCount);
+    return {
+        kind: 'album',
+        id: backendText(row?.id),
+        title: backendText(row?.name),
+        artist: artists.map((item) => item.name).filter(Boolean).join(' / '),
+        cover: backendText(row?.coverImgUrl),
+        trackCount: Number.isFinite(count) && count > 0 ? count : 0,
+    };
+}
+
 function formatMode(mode) {
     const type = (mode & 0o170000) === 0o120000
         ? 'l'
@@ -930,6 +1049,7 @@ function createCliModule({
     const npmCliPath = path.join(npmRuntimeDir, 'bin', 'npm-cli.js');
     const swcoStatePath = path.join(home, '.rhine', 'swco-locks.json');
     let npmRuntimePromise = null;
+    let backendLikedSongs = new Map();
 
     function readSwcoLocks() {
         try {
@@ -952,6 +1072,307 @@ function createCliModule({
         }
         ensureDirectory(path.dirname(swcoStatePath));
         fs.writeFileSync(swcoStatePath, `${JSON.stringify(lockPaths, null, 2)}\n`);
+    }
+
+    function resetBackendState() {
+        backendLikedSongs = new Map();
+    }
+
+    function backendReady() {
+        return readSwcoLocks().some((lockPath) => {
+            if (!isAllowedPath(shell, lockPath)) return false;
+            try {
+                return fs.statSync(lockPath).isFile();
+            } catch {
+                return false;
+            }
+        });
+    }
+
+    function backendErrorText(result) {
+        if (!result) return 'CLI 后端调用失败';
+        const parsed = parseBackendOutput(result.stdout);
+        const message = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+            ? sanitizeBackendText(parsed.message)
+            : '';
+        const detail = message || sanitizeBackendText(result.stderr || result.stdout);
+        return `CLI 后端调用失败${detail ? `：${detail}` : ''}`;
+    }
+
+    async function runBackendCommand(args, { timeoutMs = BACKEND_TIMEOUT_MS } = {}) {
+        if (!backendReady()) {
+            throw new Error('CLI 后端尚未配置');
+        }
+        const env = {
+            ...shell.env,
+            HOME: home,
+            PWD: home,
+            XDG_CONFIG_HOME: path.join(home, '.config'),
+            XDG_CACHE_HOME: path.join(home, '.cache'),
+            XDG_DATA_HOME: path.join(home, '.local', 'share'),
+        };
+        delete env.NCM_DAEMON;
+        const executable = findExecutable({ ...shell, cwd: home, env }, 'ncm-cli');
+        if (!executable) {
+            throw new Error('CLI 后端尚未安装');
+        }
+        if (!isJavaScriptEntry(executable.path)) {
+            throw new Error('CLI 后端无法在当前运行时启动');
+        }
+        const child = runner.spawn({
+            cliPath: executable.path,
+            args: [...args, '--output', 'json'],
+            argv0: executable.path,
+            commandName: 'ncm-cli',
+            env,
+            cwd: home,
+        });
+        try {
+            child.endInput?.();
+        } catch {
+            // worker 已退出时无需关闭输入。
+        }
+        let stdout = '';
+        let stderr = '';
+        const capture = (current, chunk) => (
+            current.length >= MAX_BACKEND_OUTPUT
+                ? current
+                : current + String(chunk).slice(0, MAX_BACKEND_OUTPUT - current.length)
+        );
+        child.stdout.on('data', (chunk) => {
+            stdout = capture(stdout, chunk);
+        });
+        child.stderr.on('data', (chunk) => {
+            stderr = capture(stderr, chunk);
+        });
+        const result = await new Promise((resolve, reject) => {
+            let settled = false;
+            const timer = setTimeout(() => {
+                if (settled) return;
+                settled = true;
+                try {
+                    child.kill();
+                } catch {
+                    // worker 已结束时忽略。
+                }
+                reject(new Error('CLI 后端请求超时'));
+            }, timeoutMs);
+            waitChild(child).then((code) => {
+                if (settled) return;
+                settled = true;
+                clearTimeout(timer);
+                resolve({ code, stdout, stderr });
+            });
+        });
+        if (result.code !== 0) {
+            throw new Error(backendErrorText(result));
+        }
+        const parsed = parseBackendOutput(result.stdout);
+        if (parsed === null) {
+            throw new Error('CLI 后端返回了无法解析的输出');
+        }
+        return unwrapBackendData(parsed);
+    }
+
+    async function backendAccount() {
+        if (!backendReady()) {
+            return { id: '', nickname: '', vipLevel: 'unknown', configured: false };
+        }
+        const data = await runBackendCommand(['user', 'info']);
+        const row = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+        const vip = Array.isArray(row.vipDetail) && row.vipDetail.length > 0;
+        return {
+            id: backendText(row.id),
+            nickname: backendText(row.nickname),
+            vipLevel: vip ? 'vip' : 'none',
+            configured: true,
+        };
+    }
+
+    async function loadPlaylistSongRows(playlistId, expectedCount = 0) {
+        const all = [];
+        const limit = 500;
+        let offset = 0;
+        for (let page = 0; page < 20; page += 1) {
+            const data = await runBackendCommand([
+                'playlist',
+                'tracks',
+                '--playlistId',
+                playlistId,
+                '--limit',
+                String(limit),
+                '--offset',
+                String(offset),
+            ]);
+            const rows = backendRows(data);
+            all.push(...rows);
+            if (rows.length < limit) break;
+            if (expectedCount > 0 && all.length >= expectedCount) break;
+            offset += rows.length;
+        }
+        return all;
+    }
+
+    async function loadFavoriteRows() {
+        const payload = await runBackendCommand(['user', 'favorite']);
+        const favorite = Array.isArray(payload) ? payload[0] : payload;
+        const playlistId = backendText(favorite?.id);
+        if (!playlistId) return [];
+        const expected = Number(favorite.trackCount) || 0;
+        return loadPlaylistSongRows(playlistId, expected);
+    }
+
+    function cacheBackendSongs(rawRows) {
+        const cache = new Map();
+        for (const raw of rawRows) {
+            const song = mapBackendSong(raw);
+            if (song.id) cache.set(song.id, song);
+        }
+        backendLikedSongs = cache;
+        return cache;
+    }
+
+    async function backendLikedIDs() {
+        const cache = cacheBackendSongs(await loadFavoriteRows());
+        return { items: [...cache.keys()] };
+    }
+
+    async function backendSongs(ids) {
+        const wanted = ids.map(backendText).filter(Boolean);
+        if (!wanted.length) return { items: [] };
+        if (wanted.some((id) => !backendLikedSongs.has(id))) {
+            cacheBackendSongs(await loadFavoriteRows());
+        }
+        return {
+            items: wanted
+                .map((id) => backendLikedSongs.get(id))
+                .filter(Boolean),
+        };
+    }
+
+    async function loadPlaylistCollection(scope) {
+        const all = [];
+        const limit = 500;
+        let offset = 0;
+        let total = 0;
+        for (let page = 0; page < 20; page += 1) {
+            const data = await runBackendCommand([
+                'playlist',
+                scope,
+                '--limit',
+                String(limit),
+                '--offset',
+                String(offset),
+            ]);
+            const rows = backendRows(data);
+            const count = Number(data?.recordCount);
+            if (Number.isFinite(count) && count > 0) total = count;
+            all.push(...rows);
+            if (rows.length < limit) break;
+            if (total > 0 && all.length >= total) break;
+            offset += rows.length;
+        }
+        return all;
+    }
+
+    async function backendUserPlaylists(uid) {
+        let accountId = backendText(uid);
+        if (!accountId) {
+            accountId = (await backendAccount()).id;
+        }
+        const created = await loadPlaylistCollection('created');
+        const collected = await loadPlaylistCollection('collected');
+        return {
+            items: [
+                ...created.map((row) => mapBackendPlaylist(row, accountId)),
+                ...collected.map((row) => mapBackendPlaylist(row, '')),
+            ],
+        };
+    }
+
+    async function backendLikedAlbums(offset, limit) {
+        const pageSize = Math.min(500, Math.max(1, Number(limit) || 100));
+        const data = await runBackendCommand([
+            'album',
+            'collected',
+            '--limit',
+            String(pageSize),
+            '--offset',
+            String(Math.max(0, Number(offset) || 0)),
+        ]);
+        return { items: backendRows(data).map(mapBackendAlbum) };
+    }
+
+    async function backendSearch(query, kind, start) {
+        const text = backendText(query);
+        if (!text) return { items: [] };
+        const category = ['song', 'playlist', 'album'].includes(kind) ? kind : '';
+        if (!category) return { items: [] };
+        const data = await runBackendCommand([
+            'search',
+            category,
+            '--keyword',
+            text,
+            '--limit',
+            '30',
+            '--offset',
+            String(Math.max(0, Number(start) || 0)),
+        ]);
+        const rows = backendRows(data);
+        return {
+            items: rows.map((row) => {
+                if (category === 'playlist') return mapBackendPlaylist(row);
+                if (category === 'album') return mapBackendAlbum(row);
+                return mapBackendSong(row);
+            }),
+        };
+    }
+
+    async function backendDetail(item) {
+        const kind = backendText(item?.kind);
+        const id = backendText(item?.id);
+        if (!id) return { items: [] };
+        let rows = [];
+        if (kind === 'playlist') {
+            rows = await loadPlaylistSongRows(id);
+        } else if (kind === 'album') {
+            rows = backendRows(await runBackendCommand(['album', 'tracks', '--albumId', id]));
+        }
+        return { items: rows.map(mapBackendSong) };
+    }
+
+    async function backendLikedState(ids) {
+        const cache = cacheBackendSongs(await loadFavoriteRows());
+        const wanted = Array.isArray(ids) ? ids.map(backendText).filter(Boolean) : [];
+        const matches = wanted.length
+            ? wanted.filter((id) => cache.has(id))
+            : [...cache.keys()];
+        return { items: matches };
+    }
+
+    async function backendInvoke(action, params = []) {
+        switch (String(action || '').toLowerCase()) {
+            case 'status':
+                return { ready: backendReady() };
+            case 'account':
+                return backendAccount();
+            case 'search':
+                return backendSearch(params[0], String(params[1] || 'song'), params[2]);
+            case 'likedids':
+                return backendLikedIDs();
+            case 'songs':
+                return backendSongs(Array.isArray(params[0]) ? params[0] : params);
+            case 'userplaylists':
+                return backendUserPlaylists(params[0]);
+            case 'likedalbums':
+                return backendLikedAlbums(params[0], params[1]);
+            case 'detail':
+                return backendDetail(params[0] && typeof params[0] === 'object' ? params[0] : {});
+            case 'likedstate':
+                return backendLikedState(params[0]);
+            default:
+                throw new Error(`CLI 后端未实现操作：${action}`);
+        }
     }
 
     function npmBootstrapUrls() {
@@ -1549,6 +1970,7 @@ function createCliModule({
                             lockPaths.push(lockPath);
                             writeSwcoLocks(lockPaths);
                         }
+                        resetBackendState();
                         return ok();
                     } catch (error) {
                         return fail(
@@ -1577,6 +1999,9 @@ function createCliModule({
                         1,
                         `swco: 无法更新锁记录：${error && error.message ? error.message : error}`,
                     );
+                }
+                if (!remaining.length) {
+                    resetBackendState();
                 }
                 return {
                     code: errors.length ? 1 : 0,
@@ -3795,6 +4220,11 @@ function createCliModule({
                 return writeTerminal(String(args[0] ?? ''), String(args[1] ?? ''));
             case 'terminalCancel':
                 return cancelTerminal(String(args[0] ?? ''));
+            case 'backendInvoke':
+                return backendInvoke(
+                    String(args[0] ?? ''),
+                    Array.isArray(args[1]) ? args[1] : [],
+                );
             default:
                 throw new Error(`终端环境未实现操作：${operation}`);
         }

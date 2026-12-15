@@ -130,6 +130,8 @@ class _LiteAppState extends State<LiteApp> {
     const MvState(),
   );
   String _accountId = '';
+  bool _deferLoginPersonalRefresh = false;
+  Future<void>? _cliRefreshInFlight;
   bool get _restoring => _login?.restoring ?? false;
   bool _dark = false;
   bool _ready = false;
@@ -269,7 +271,7 @@ class _LiteAppState extends State<LiteApp> {
 
   ProviderGateway _createGateway(ProviderDescriptor descriptor, {String? variant}) {
     if (descriptor.id == 'cli') {
-      return CliCompatGateway(descriptor: descriptor);
+      return CliCompatGateway(descriptor: descriptor, port: _cliPort);
     }
     if (!descriptor.userInstalled) {
       return UnavailableProviderGateway(descriptor, reason: '当前来源不支持该功能');
@@ -308,8 +310,10 @@ class _LiteAppState extends State<LiteApp> {
       _navigation.selectTab(LiteTab.settings);
     }
     final String storedQuality = _settings.quality;
+    final bool remoteLibrary =
+        descriptor?.userInstalled == true || descriptor?.id == 'cli';
     _controller.attachRemoteSearch(
-      descriptor?.userInstalled == true ? service.gateway : null,
+      remoteLibrary ? service.gateway : null,
       providerId: descriptor?.id ?? '',
       providerName: descriptor?.nameForVariant(_variantFor(service)) ?? '',
       columns: descriptor?.columns ?? basicSirenColumns,
@@ -358,10 +362,65 @@ class _LiteAppState extends State<LiteApp> {
     if (!mounted || _closing || login == null) return;
     final String id = login.state.accountId;
     if (id != _accountId) {
+      final bool hadAccount = _accountId.isNotEmpty;
       _accountId = id;
-      if (id.isNotEmpty) unawaited(_refreshPersonal(login, id));
+      if (!_deferLoginPersonalRefresh) {
+        if (id.isNotEmpty) {
+          unawaited(_refreshPersonal(login, id));
+        } else if (hadAccount) {
+          _controller.logoutAccount();
+        }
+      } else if (id.isEmpty && hadAccount) {
+        _controller.logoutAccount();
+      }
     }
     setState(() {});
+  }
+
+  Future<void> _refreshCliBackend() {
+    final Future<void>? pending = _cliRefreshInFlight;
+    if (pending != null) return pending;
+    final Future<void> next = _refreshCliBackendNow().whenComplete(() {
+      _cliRefreshInFlight = null;
+    });
+    _cliRefreshInFlight = next;
+    return next;
+  }
+
+  Future<void> _refreshCliBackendNow() async {
+    final ProviderService? service = _service;
+    final ProviderDescriptor? descriptor = service?.current;
+    final LoginController? login = _login;
+    if (!mounted ||
+        _closing ||
+        descriptor?.id != 'cli' ||
+        service == null ||
+        login == null) {
+      return;
+    }
+    _deferLoginPersonalRefresh = true;
+    try {
+      await login.open(
+        descriptor!,
+        service.gateway,
+        variant: _variantFor(service),
+      );
+    } finally {
+      _deferLoginPersonalRefresh = false;
+    }
+    if (!mounted || _closing || _descriptor?.id != 'cli') return;
+    final String id = _login?.state.accountId ?? '';
+    if (id.isEmpty) {
+      if (_accountId.isNotEmpty) {
+        _accountId = '';
+        _controller.logoutAccount();
+      }
+      setState(() {});
+      return;
+    }
+    _accountId = id;
+    await _refreshPersonal(login, id);
+    if (mounted) setState(() {});
   }
 
   Future<void> _refreshPersonal(LoginController login, String id) async {
@@ -381,6 +440,10 @@ class _LiteAppState extends State<LiteApp> {
         'lane': _controller.state.selectedLane,
         'remote': _controller.remoteSearchActive,
       });
+    }
+    if (_descriptor?.id == 'cli') {
+      await _refreshCliBackend();
+      if (!mounted || _closing) return;
     }
     if (!_controller.remoteSearchActive) {
       await _controller.retry();
@@ -943,6 +1006,7 @@ class _LiteAppState extends State<LiteApp> {
                   variant: _variantFor(service),
                   onLogout: _logout,
                   cliPort: _cliPort,
+                  onCliTerminalClosed: _refreshCliBackend,
                   onOpenUrl: (String url) => _port.openUrl(url),
                 ),
               ),

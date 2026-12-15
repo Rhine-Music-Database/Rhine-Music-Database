@@ -23,6 +23,7 @@ class LiteAccountPage extends StatefulWidget {
     this.variant = '',
     this.onLogout,
     this.cliPort,
+    this.onCliTerminalClosed,
     this.onOpenUrl,
   });
 
@@ -33,6 +34,9 @@ class LiteAccountPage extends StatefulWidget {
 
   /// 通用 CLI 终端端口；null 时退回通用账号页。
   final CliPort? cliPort;
+
+  /// 从内置终端返回后刷新后端状态与资料库。
+  final Future<void> Function()? onCliTerminalClosed;
 
   /// 打开外部文档（BasicSettingsPort.openUrl）。
   final Future<bool> Function(String url)? onOpenUrl;
@@ -151,6 +155,7 @@ class _LiteAccountPageState extends State<LiteAccountPage> {
           LiteCliAccountPanel(
             descriptor: provider!,
             port: widget.cliPort!,
+            onTerminalClosed: widget.onCliTerminalClosed,
             onOpenUrl: widget.onOpenUrl,
           )
         else if (provider == null)

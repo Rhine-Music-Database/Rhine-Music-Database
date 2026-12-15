@@ -1,10 +1,12 @@
 // [file] cli_gateway.dart - 区块索引: [cli-gateway]
 /// 通用 CLI 终端平台的 [ProviderGateway] 兼容桥接层。
 ///
-/// CLI 平台为 Android 本地 OpenClaw 或类似程序提供 MCP 能力桥与终端环境。
-/// 它不提供音乐搜索、播放或图形化账号登录；所有未实现路径诚实抛错，不伪造数据。
+/// CLI 平台为 Android 本地 OpenClaw 或类似程序提供 MCP 能力桥与终端环境；
+/// 终端内锁文件存在时，通过兼容后端向现有资料库入口提供账号与集合数据。
+/// 图形化登录、音频播放等尚未接通的路径继续诚实抛错，不伪造数据。
 library;
 
+import 'cli_port.dart';
 import '../provider/provider_descriptor.dart';
 import '../provider/provider_gateway.dart';
 
@@ -13,9 +15,10 @@ const String kCliTerminalOnlyMessage =
 
 // [cli-gateway] CliCompatGateway
 class CliCompatGateway implements ProviderGateway {
-  const CliCompatGateway({required this.descriptor});
+  const CliCompatGateway({required this.descriptor, this.port});
 
   final ProviderDescriptor descriptor;
+  final CliPort? port;
 
   @override
   String get providerId => descriptor.id;
@@ -32,7 +35,17 @@ class CliCompatGateway implements ProviderGateway {
   List<ProviderLoginMethod> get loginMethods => const <ProviderLoginMethod>[];
 
   @override
-  Future<ProviderAccount> account() async => const ProviderAccount();
+  Future<ProviderAccount> account() async {
+    if (port == null) return const ProviderAccount();
+    final Map<String, Object?> value = _map(await _invoke('account'));
+    return ProviderAccount(
+      id: _text(value['id']),
+      nickname: _text(value['nickname']),
+      vipLevel: _text(value['vipLevel']).isEmpty
+          ? 'unknown'
+          : _text(value['vipLevel']),
+    );
+  }
 
   @override
   Future<ProviderLoginSession> beginLogin(String method) {
@@ -59,8 +72,12 @@ class CliCompatGateway implements ProviderGateway {
     required String query,
     required ProviderSearchKind kind,
     required int start,
-  }) {
-    throw const ProviderUnavailableError(kCliTerminalOnlyMessage);
+  }) async {
+    final Object? value = await _invoke(
+      'search',
+      <Object?>[query, kind.id, start],
+    );
+    return _listOfMaps(value);
   }
 
   @override
@@ -123,13 +140,19 @@ class CliCompatGateway implements ProviderGateway {
   }
 
   @override
-  Future<List<String>> likedTrackIds({String uid = ''}) {
-    throw const ProviderUnavailableError(kCliTerminalOnlyMessage);
+  Future<List<String>> likedTrackIds({String uid = ''}) async {
+    final Object? value = await _invoke('likedIDs', <Object?>[uid]);
+    final Object? raw = value is List ? value : _map(value)['items'];
+    if (raw is! List) return const <String>[];
+    return <String>[
+      for (final Object? item in raw)
+        if (_text(item).isNotEmpty) _text(item),
+    ];
   }
 
   @override
-  Future<List<Map<String, Object?>>> userPlaylists({String uid = ''}) {
-    throw const ProviderUnavailableError(kCliTerminalOnlyMessage);
+  Future<List<Map<String, Object?>>> userPlaylists({String uid = ''}) async {
+    return _listOfMaps(await _invoke('userPlaylists', <Object?>[uid]));
   }
 
   @override
@@ -137,13 +160,21 @@ class CliCompatGateway implements ProviderGateway {
     String uid = '',
     int offset = 0,
     int limit = 60,
-  }) {
-    throw const ProviderUnavailableError(kCliTerminalOnlyMessage);
+  }) async {
+    return _listOfMaps(
+      await _invoke('likedAlbums', <Object?>[offset, 100]),
+    );
   }
 
   @override
-  Future<List<String>> likedState(List<String> trackIds) {
-    throw const ProviderUnavailableError(kCliTerminalOnlyMessage);
+  Future<List<String>> likedState(List<String> trackIds) async {
+    final Object? value = await _invoke('likedState', <Object?>[trackIds]);
+    final Object? raw = value is List ? value : _map(value)['items'];
+    if (raw is! List) return const <String>[];
+    return <String>[
+      for (final Object? item in raw)
+        if (_text(item).isNotEmpty) _text(item),
+    ];
   }
 
   @override
@@ -152,8 +183,8 @@ class CliCompatGateway implements ProviderGateway {
   }
 
   @override
-  Future<List<Map<String, Object?>>> songsByIds(List<String> ids) {
-    throw const ProviderUnavailableError(kCliTerminalOnlyMessage);
+  Future<List<Map<String, Object?>>> songsByIds(List<String> ids) async {
+    return _listOfMaps(await _invoke('songs', <Object?>[ids]));
   }
 
   @override
@@ -162,8 +193,10 @@ class CliCompatGateway implements ProviderGateway {
   }
 
   @override
-  Future<List<Map<String, Object?>>> detailSongs(Map<String, Object?> item) {
-    throw const ProviderUnavailableError(kCliTerminalOnlyMessage);
+  Future<List<Map<String, Object?>>> detailSongs(
+    Map<String, Object?> item,
+  ) async {
+    return _listOfMaps(await _invoke('detail', <Object?>[item]));
   }
 
   @override
@@ -185,4 +218,40 @@ class CliCompatGateway implements ProviderGateway {
   Future<void> submitLoginCode(String phone, String code, String method) {
     throw const ProviderUnavailableError('CLI 平台不支持图形化短信登录');
   }
+
+  Future<Object?> _invoke(
+    String operation, [
+    List<Object?> args = const <Object?>[],
+  ]) async {
+    final CliPort? source = port;
+    if (source == null) {
+      throw const ProviderUnavailableError('CLI 终端环境不可用');
+    }
+    try {
+      return await source.invokeBackend(operation, args);
+    } on CliException catch (error) {
+      throw ProviderUnavailableError(error.message);
+    }
+  }
+
+  Map<String, Object?> _map(Object? value) {
+    if (value is Map<String, Object?>) return value;
+    if (value is Map) {
+      return value.map(
+        (Object? key, Object? item) => MapEntry<String, Object?>('$key', item),
+      );
+    }
+    return const <String, Object?>{};
+  }
+
+  List<Map<String, Object?>> _listOfMaps(Object? value) {
+    final Object? raw = value is List ? value : _map(value)['items'];
+    if (raw is! List) return const <Map<String, Object?>>[];
+    return <Map<String, Object?>>[
+      for (final Object? item in raw)
+        if (item is Map) _map(item),
+    ];
+  }
+
+  String _text(Object? value) => value == null ? '' : '$value';
 }

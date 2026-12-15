@@ -34,4 +34,12 @@ abstract interface class CliPort {
 
   /// 中断当前命令。
   Future<void> cancelCommand(String jobId);
+
+  /// 调用终端环境内的兼容后端。
+  ///
+  /// 后端是否启用由终端内的锁文件决定；未启用时操作返回“尚未配置”。
+  Future<Object?> invokeBackend(
+    String operation, [
+    List<Object?> args = const <Object?>[],
+  ]);
 }

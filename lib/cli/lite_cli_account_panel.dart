@@ -24,11 +24,13 @@ class LiteCliAccountPanel extends StatefulWidget {
     super.key,
     required this.descriptor,
     required this.port,
+    this.onTerminalClosed,
     this.onOpenUrl,
   });
 
   final ProviderDescriptor descriptor;
   final CliPort port;
+  final Future<void> Function()? onTerminalClosed;
   final Future<bool> Function(String url)? onOpenUrl;
 
   @override
@@ -146,6 +148,7 @@ class _LiteCliAccountPanelState extends State<LiteCliAccountPanel> {
         ),
       ),
     );
+    await widget.onTerminalClosed?.call();
     if (mounted) {
       setState(() => _error = '');
     }

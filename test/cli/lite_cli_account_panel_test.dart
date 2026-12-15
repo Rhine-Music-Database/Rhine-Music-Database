@@ -17,6 +17,7 @@ Future<void> _mount(
   WidgetTester tester,
   FakeCliPort port, {
   Future<bool> Function(String url)? onOpenUrl,
+  Future<void> Function()? onTerminalClosed,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -26,6 +27,7 @@ Future<void> _mount(
             descriptor: _descriptor(),
             port: port,
             onOpenUrl: onOpenUrl,
+            onTerminalClosed: onTerminalClosed,
           ),
         ),
       ),
@@ -81,5 +83,26 @@ void main() {
     expect(openedUrls, <String>[
       kCliOpenPlatformDocsUrl,
     ]);
+  });
+
+  testWidgets('returning from the terminal refreshes backend readiness', (
+    tester,
+  ) async {
+    int refreshes = 0;
+    await _mount(
+      tester,
+      FakeCliPort(),
+      onTerminalClosed: () async {
+        refreshes += 1;
+      },
+    );
+
+    await tester.tap(find.text('进入终端'));
+    await tester.pumpAndSettle();
+    expect(find.text('CLI Agent 终端'), findsOneWidget);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(refreshes, 1);
   });
 }

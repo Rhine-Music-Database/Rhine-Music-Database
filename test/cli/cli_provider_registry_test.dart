@@ -21,9 +21,12 @@ void main() {
     expect(registry.ids, <String>['siren', 'cli', 'local']);
     expect(registry.name('cli'), 'CLI');
     expect(registry.capability('cli', 'login', fallback: false), isFalse);
-    expect(registry.capability('cli', 'account', fallback: false), isFalse);
+    expect(registry.capability('cli', 'account', fallback: false), isTrue);
     expect(registry.capability('cli', 'playback', fallback: false), isFalse);
-    expect(registry.capability('cli', 'search', fallback: true), isFalse);
+    expect(registry.capability('cli', 'search', fallback: false), isTrue);
+    expect(registry.capability('cli', 'likedSongs', fallback: false), isTrue);
+    expect(registry.capability('cli', 'userPlaylists', fallback: false), isTrue);
+    expect(registry.capability('cli', 'likedAlbums', fallback: false), isTrue);
   });
 
   test('cli is a reserved id and user plugins cannot override it', () {
@@ -43,13 +46,25 @@ void main() {
     expect(registry.name('cli'), 'CLI');
   });
 
-  test('cli descriptor is an agent connector with terminal-only login', () {
+  test('cli descriptor keeps generic copy and terminal-only login', () {
     final Map<String, Object?> raw =
         _load('MusicBridge/lite/descriptors/cli.json');
     final ProviderDescriptor descriptor =
         ProviderDescriptor.parse(raw);
     expect(descriptor.loginMethods, isEmpty);
     expect(descriptor.loginPollIntervalMs, 2000);
+    expect(descriptor.columns, <String>[
+      '搜索结果',
+      '红心歌曲',
+      '我的歌单',
+      '收藏歌单',
+      '收藏专辑',
+    ]);
+    expect(descriptor.operation('search'), isTrue);
+    expect(descriptor.operation('likedIDs'), isTrue);
+    expect(descriptor.operation('userPlaylists'), isTrue);
+    expect(descriptor.operation('likedAlbums'), isTrue);
+    expect(descriptor.operation('playback'), isFalse);
     expect(descriptor.text('connectorTitle'), contains('Agent 连接器'));
     expect(descriptor.text('runtimeShell'), contains('OpenClaw'));
     expect(descriptor.text('runtimeShell'), contains('MCP 能力桥'));

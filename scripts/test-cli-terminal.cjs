@@ -375,6 +375,146 @@ test('swco creates readiness locks and removes all locks it owns', async () => {
     }
 });
 
+function installFakeBackend(env) {
+    const packageDir = path.join(
+        env.home,
+        '.npm-global',
+        'lib',
+        'node_modules',
+        '@music163',
+        'ncm-cli',
+    );
+    fs.mkdirSync(path.join(packageDir, 'dist'), { recursive: true });
+    fs.writeFileSync(
+        path.join(packageDir, 'package.json'),
+        JSON.stringify({
+            name: '@music163/ncm-cli',
+            version: '0.1.7',
+            bin: { 'ncm-cli': 'dist/index.js' },
+        }),
+    );
+    fs.writeFileSync(
+        path.join(packageDir, 'dist', 'index.js'),
+        [
+            '#!/usr/bin/env node',
+            'const args = process.argv.slice(2);',
+            'const group = args[0] || "";',
+            'const action = args[1] || "";',
+            'const option = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] || "" : ""; };',
+            'const songs = [',
+            '  { id: "song-1", originalId: 11, name: "First", duration: 123000, artists: [{ id: "artist-1", name: "A" }], album: { id: "album-1", name: "Album" }, coverImgUrl: "https://cover.test/1.jpg", liked: true },',
+            '  { id: "song-2", originalId: 12, name: "Second", duration: 456000, artists: [{ id: "artist-2", name: "B" }], album: { id: "album-1", name: "Album" }, coverImgUrl: "https://cover.test/2.jpg", liked: true },',
+            '];',
+            'let data;',
+            'if (group === "user" && action === "info") data = { id: "user-1", nickname: "Tester", vipDetail: [] };',
+            'else if (group === "user" && action === "favorite") data = { id: "fav-1", trackCount: 2 };',
+            'else if (group === "playlist" && action === "tracks") data = Number(option("--offset") || 0) === 0 ? songs : [];',
+            'else if (group === "playlist" && action === "created") data = { recordCount: 1, records: [{ id: "pl-own", name: "Owned", coverImgUrl: "https://cover.test/own.jpg", trackCount: 3 }] };',
+            'else if (group === "playlist" && action === "collected") data = { recordCount: 1, records: [{ id: "pl-saved", name: "Saved", coverImgUrl: "https://cover.test/saved.jpg", trackCount: 2 }] };',
+            'else if (group === "album" && action === "collected") data = { recordCount: 1, records: [{ id: "album-1", name: "Album", coverImgUrl: "https://cover.test/album.jpg", artists: [{ id: "artist-1", name: "A" }] }] };',
+            'else if (group === "search") data = { recordCount: 2, records: songs };',
+            'else if (group === "album" && action === "tracks") data = songs;',
+            'else { process.stderr.write("unsupported mock command\\n"); process.exit(1); }',
+            'process.stdout.write(JSON.stringify({ code: 200, message: null, data }));',
+        ].join('\n'),
+    );
+}
+
+test('swco enables the CLI compatibility backend for account and library data', async () => {
+    const env = createTestEnvironment();
+    try {
+        installFakeBackend(env);
+        const invoke = (action, args = []) => env.module.dispatch(
+            'backendInvoke',
+            [action, args],
+        );
+
+        assert.deepEqual(await invoke('status'), { ready: false });
+        assert.equal((await invoke('account')).id, '');
+        await assert.rejects(
+            () => invoke('search', ['test', 'song', 0]),
+            /CLI 后端尚未配置/,
+        );
+
+        const ready = await runCommand(env.module, 'swco 1');
+        assert.equal(ready.exitCode, 0);
+        assert.deepEqual(await invoke('status'), { ready: true });
+
+        const account = await invoke('account');
+        assert.equal(account.id, 'user-1');
+        assert.equal(account.nickname, 'Tester');
+
+        const liked = await invoke('likedIDs', ['user-1']);
+        assert.deepEqual(liked.items, ['song-1', 'song-2']);
+
+        const songs = await invoke('songs', [['song-1', 'song-2']]);
+        assert.deepEqual(
+            songs.items.map((item) => ({
+                id: item.id,
+                title: item.title,
+                artist: item.artist,
+                album: item.album,
+                albumID: item.albumID,
+                duration: item.duration,
+            })),
+            [
+                {
+                    id: 'song-1',
+                    title: 'First',
+                    artist: 'A',
+                    album: 'Album',
+                    albumID: 'album-1',
+                    duration: 123000,
+                },
+                {
+                    id: 'song-2',
+                    title: 'Second',
+                    artist: 'B',
+                    album: 'Album',
+                    albumID: 'album-1',
+                    duration: 456000,
+                },
+            ],
+        );
+
+        const playlists = await invoke('userPlaylists', ['user-1']);
+        assert.deepEqual(
+            playlists.items.map((item) => ({
+                id: item.id,
+                title: item.title,
+                creatorID: item.creatorID,
+            })),
+            [
+                { id: 'pl-own', title: 'Owned', creatorID: 'user-1' },
+                { id: 'pl-saved', title: 'Saved', creatorID: '' },
+            ],
+        );
+
+        const albums = await invoke('likedAlbums', [0, 100]);
+        assert.equal(albums.items.length, 1);
+        assert.equal(albums.items[0].title, 'Album');
+        assert.equal(albums.items[0].artist, 'A');
+
+        const searched = await invoke('search', ['First', 'song', 0]);
+        assert.equal(searched.items[0].id, 'song-1');
+        assert.equal(searched.items[0].artist, 'A');
+
+        const detail = await invoke('detail', [{ kind: 'playlist', id: 'pl-own' }]);
+        assert.deepEqual(detail.items.map((item) => item.id), ['song-1', 'song-2']);
+
+        const disabled = await runCommand(env.module, 'swco none');
+        assert.equal(disabled.exitCode, 0);
+        assert.deepEqual(await invoke('status'), { ready: false });
+        assert.equal((await invoke('account')).id, '');
+        await assert.rejects(
+            () => invoke('search', ['test', 'song', 0]),
+            /CLI 后端尚未配置/,
+        );
+    } finally {
+        fs.rmSync(env.root, { recursive: true, force: true });
+    }
+});
+
 function shellQuoteTest(value) {
     return `'${String(value).replace(/'/g, "'\\''")}'`;
 }

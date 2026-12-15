@@ -67,6 +67,22 @@ class PluginBridgeCliPort implements CliPort {
     await _call('terminalCancel', <Object?>[jobId]);
   }
 
+  @override
+  Future<Object?> invokeBackend(
+    String operation, [
+    List<Object?> args = const <Object?>[],
+  ]) async {
+    final String trimmed = operation.trim();
+    if (trimmed.isEmpty) {
+      throw const CliException('后端操作不能为空');
+    }
+    final PluginBridgeReply reply = await _call(
+      'backendInvoke',
+      <Object?>[trimmed, args],
+    );
+    return reply.value;
+  }
+
   Future<PluginBridgeReply> _call(
     String operation, [
     List<Object?> args = const <Object?>[],
