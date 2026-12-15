@@ -36,6 +36,24 @@ class FlickUac2PermissionTest {
                 hasActiveTimeout = true,
             ),
         )
+        assertTrue(
+            uac2AutoPermissionBlocksDifferentDevice(
+                requestedDeviceName = "dac-b",
+                autoPermissionDeviceName = "dac-a",
+                hasActiveTimeout = true,
+            ),
+        )
+    }
+
+    @Test
+    fun timedOutAutomaticRequestDoesNotBlockAnotherManualDevice() {
+        assertFalse(
+            uac2AutoPermissionBlocksDifferentDevice(
+                requestedDeviceName = "dac-b",
+                autoPermissionDeviceName = "dac-a",
+                hasActiveTimeout = false,
+            ),
+        )
     }
 
     @Test

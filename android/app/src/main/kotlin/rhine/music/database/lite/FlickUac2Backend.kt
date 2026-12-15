@@ -42,6 +42,13 @@ internal fun uac2CanJoinAutoPermissionRequest(
 ): Boolean =
     requestedDeviceName == autoPermissionDeviceName && hasActiveTimeout
 
+internal fun uac2AutoPermissionBlocksDifferentDevice(
+    requestedDeviceName: String,
+    autoPermissionDeviceName: String?,
+    hasActiveTimeout: Boolean,
+): Boolean =
+    requestedDeviceName != autoPermissionDeviceName && hasActiveTimeout
+
 internal fun uac2HardwareMuteTarget(
     volumeFraction: Double,
     systemMuted: Boolean,
@@ -502,7 +509,13 @@ internal class FlickUac2Backend(
                 scheduleAutoPermissionTimeout()
                 return
             }
-            if (autoPermissionDeviceName != deviceId) {
+            if (
+                uac2AutoPermissionBlocksDifferentDevice(
+                    deviceId,
+                    autoPermissionDeviceName,
+                    autoPermissionTimeout != null,
+                )
+            ) {
                 result.error(
                     "USB_PERMISSION_PENDING",
                     "Another USB permission request is pending",
