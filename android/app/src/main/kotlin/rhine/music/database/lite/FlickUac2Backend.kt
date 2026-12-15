@@ -31,8 +31,9 @@ internal fun uac2NativeDsdCarrierRate(wireFrameRate: Int, subslotSize: Int): Int
 internal fun uac2PermissionCallbackTarget(
     callbackRequestId: Int,
     pendingRequestId: Int?,
-    expiredRequestId: Int?,
-): Boolean = pendingRequestId == callbackRequestId || expiredRequestId == callbackRequestId
+    expiredRequestIds: Set<Int>,
+): Boolean =
+    pendingRequestId == callbackRequestId || callbackRequestId in expiredRequestIds
 
 internal fun uac2HardwareMuteTarget(
     volumeFraction: Double,
@@ -75,10 +76,10 @@ internal class FlickUac2Backend(
     private val native = MainActivity()
     private val handler = Handler(Looper.getMainLooper())
     private var connection: DirectConnection? = null
-    private var permissionReceiver: BroadcastReceiver? = null
     private var pendingPermission: PendingPermission? = null
-    private var permissionTimeout: Runnable? = null
-    private var expiredPermissionRequestId: Int? = null
+    private val permissionReceivers = mutableMapOf<Int, BroadcastReceiver>()
+    private val permissionTimeouts = mutableMapOf<Int, Runnable>()
+    private val expiredPermissionRequestIds = mutableSetOf<Int>()
     private var autoPermissionReceiver: BroadcastReceiver? = null
     private var autoPermissionTimeout: Runnable? = null
     private var autoPermissionDeviceName: String? = null
@@ -484,6 +485,7 @@ internal class FlickUac2Backend(
         if (autoPermissionReceiver != null) {
             if (autoPermissionDeviceName == deviceId) {
                 autoPermissionWaiters += result
+                scheduleAutoPermissionTimeout()
             } else {
                 result.error(
                     "USB_PERMISSION_PENDING",
@@ -495,7 +497,7 @@ internal class FlickUac2Backend(
         }
         val request = PendingPermission(nextPermissionRequestId(), deviceId, result)
         pendingPermission = request
-        permissionReceiver = object : BroadcastReceiver() {
+        val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 if (intent?.action != ACTION_USB_PERMISSION) return
                 if (intent.getIntExtra(EXTRA_REQUEST_ID, -1) != request.id) return
@@ -506,24 +508,25 @@ internal class FlickUac2Backend(
                 if (uac2PermissionCallbackTarget(
                         request.id,
                         pendingPermission?.id,
-                        expiredPermissionRequestId,
+                        expiredPermissionRequestIds,
                     )
                 ) {
                     finishPermissionRegistration(allowed, request.id)
                 }
             }
         }
+        permissionReceivers[request.id] = receiver
         val filter = IntentFilter(ACTION_USB_PERMISSION)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 context.registerReceiver(
-                    permissionReceiver,
+                    receiver,
                     filter,
                     Context.RECEIVER_NOT_EXPORTED,
                 )
             } else {
                 @Suppress("DEPRECATION")
-                context.registerReceiver(permissionReceiver, filter)
+                context.registerReceiver(receiver, filter)
             }
             val requestIntent = Intent(ACTION_USB_PERMISSION)
                 .setPackage(context.packageName)
@@ -538,15 +541,15 @@ internal class FlickUac2Backend(
             val timeout = Runnable {
                 if (pendingPermission?.id == request.id) {
                     pendingPermission = null
-                    expiredPermissionRequestId = request.id
-                    permissionTimeout = null
+                    expiredPermissionRequestIds += request.id
+                    permissionTimeouts.remove(request.id)
                     request.result.success(false)
                     // Keep the receiver until the user answers; the system
                     // permission dialog may remain open beyond this deadline.
                     notifyChange("permission-timeout")
                 }
             }
-            permissionTimeout = timeout
+            permissionTimeouts[request.id] = timeout
             handler.postDelayed(timeout, 10_000L)
         } catch (error: Exception) {
             Log.w(TAG, "Failed to request USB permission", error)
@@ -805,10 +808,10 @@ internal class FlickUac2Backend(
             opened.close()
             error("USB device returned an invalid file descriptor")
         }
-        val interfaces = findPlaybackInterfaces(opened, device)
         val claimed = mutableListOf<UsbInterface>()
         var pendingConnection: DirectConnection? = null
         try {
+            val interfaces = findPlaybackInterfaces(opened, device)
             for (usbInterface in interfaces) {
                 check(opened.claimInterface(usbInterface, true)) {
                     "Could not claim USB audio interface ${usbInterface.id} on ${safeProductName(device)}"
@@ -837,16 +840,18 @@ internal class FlickUac2Backend(
             notifyChange("activated")
             return activeStatus(active, state = "streaming")
         } catch (error: Exception) {
-            if (connection === pendingConnection) {
-                connection = null
-                selectedFormat = null
-                playbackActive = false
+            val active = pendingConnection
+            if (active != null && connection === active) {
+                // Deactivation first asks Rust to stop and retains ownership
+                // of the FD until the direct session has actually stopped.
+                deactivate()
+            } else {
+                runCatching { native.nativeClearRustDirectUsbPlayback() }
+                claimed.forEach { usbInterface ->
+                    runCatching { opened.releaseInterface(usbInterface) }
+                }
+                runCatching { opened.close() }
             }
-            claimed.forEach { usbInterface ->
-                runCatching { opened.releaseInterface(usbInterface) }
-            }
-            runCatching { opened.close() }
-            runCatching { native.nativeClearRustDirectUsbPlayback() }
             throw error
         }
     }
@@ -1389,17 +1394,7 @@ internal class FlickUac2Backend(
                 context.registerReceiver(receiver, filter)
             }
             manager.requestPermission(device, pendingIntent)
-            val timeout = Runnable {
-                autoPermissionTimeout = null
-                val waiters = autoPermissionWaiters.toList()
-                autoPermissionWaiters.clear()
-                waiters.forEach { it.success(false) }
-                // Keep the receiver for a late grant. The permission dialog
-                // belongs to the system and can outlive the Dart-facing wait.
-                notifyChange("permission-timeout")
-            }
-            autoPermissionTimeout = timeout
-            handler.postDelayed(timeout, 10_000L)
+            scheduleAutoPermissionTimeout()
         } catch (error: Exception) {
             Log.w(TAG, "Failed to request automatic USB permission", error)
             finishAutoPermission(false)
@@ -1414,15 +1409,10 @@ internal class FlickUac2Backend(
 
     private fun finishPermissionRegistration(granted: Boolean, requestId: Int) {
         val matchedPending = pendingPermission?.takeIf { it.id == requestId }
-        if (matchedPending == null && expiredPermissionRequestId != requestId) return
-        pendingPermission = null
-        expiredPermissionRequestId = null
-        permissionTimeout?.let(handler::removeCallbacks)
-        permissionTimeout = null
-        permissionReceiver?.let { receiver ->
-            runCatching { contextProvider()?.unregisterReceiver(receiver) }
-        }
-        permissionReceiver = null
+        if (matchedPending == null && requestId !in expiredPermissionRequestIds) return
+        if (matchedPending != null) pendingPermission = null
+        expiredPermissionRequestIds.remove(requestId)
+        cleanupPermissionRequest(requestId)
         matchedPending?.result?.success(granted)
         if (granted) notifyChange("permission")
     }
@@ -1430,20 +1420,23 @@ internal class FlickUac2Backend(
     private fun cleanupPermission() {
         if (pendingPermission != null) {
             finishPermission(false)
-        } else {
-            cleanupExpiredPermission()
         }
+        cleanupExpiredPermission()
     }
 
     private fun cleanupExpiredPermission() {
-        if (expiredPermissionRequestId == null && permissionReceiver == null) return
-        expiredPermissionRequestId = null
-        permissionTimeout?.let(handler::removeCallbacks)
-        permissionTimeout = null
-        permissionReceiver?.let { receiver ->
-            runCatching { contextProvider()?.unregisterReceiver(receiver) }
+        val requestIds = expiredPermissionRequestIds.toList()
+        requestIds.forEach(::cleanupPermissionRequest)
+        expiredPermissionRequestIds.clear()
+    }
+
+    private fun cleanupPermissionRequest(requestId: Int) {
+        permissionTimeouts.remove(requestId)?.let(handler::removeCallbacks)
+        val receiver = permissionReceivers.remove(requestId)
+        receiver?.let { registeredReceiver ->
+            runCatching { contextProvider()?.unregisterReceiver(registeredReceiver) }
         }
-        permissionReceiver = null
+        if (pendingPermission?.id == requestId) pendingPermission = null
     }
 
     private fun finishAutoPermission(granted: Boolean = false) {
@@ -1457,6 +1450,21 @@ internal class FlickUac2Backend(
         val waiters = autoPermissionWaiters.toList()
         autoPermissionWaiters.clear()
         waiters.forEach { it.success(granted) }
+    }
+
+    private fun scheduleAutoPermissionTimeout() {
+        autoPermissionTimeout?.let(handler::removeCallbacks)
+        val timeout = Runnable {
+            autoPermissionTimeout = null
+            val waiters = autoPermissionWaiters.toList()
+            autoPermissionWaiters.clear()
+            waiters.forEach { it.success(false) }
+            // Keep the receiver for a late grant. The permission dialog
+            // belongs to the system and can outlive the Dart-facing wait.
+            notifyChange("permission-timeout")
+        }
+        autoPermissionTimeout = timeout
+        handler.postDelayed(timeout, 10_000L)
     }
 
     private fun cleanupAutoPermission() {
