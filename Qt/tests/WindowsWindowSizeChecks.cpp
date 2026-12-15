@@ -13,8 +13,8 @@
 
 namespace {
 
-// QAbstractNativeEventFilter 由 QEventDispatcherWin32::processEvents() 从消息队列取出时
-// 才派发；SendMessageW 会直呼 WndProc，完全绕过滤器的判定，测不出真实路径。
+// 模拟用户手势的排队路径：PostMessageW 把 WM_* 放进消息队列，
+// processEvents 再派发给 Qt 的事件过滤器与窗口过程。
 void postMessage(HWND handle, UINT message) {
     PostMessageW(handle, message, 0, 0);
     QCoreApplication::processEvents();
@@ -64,6 +64,177 @@ void applyTaskbarWindowStyle(QWindow &window) {
                           WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX);
     SetWindowPos(handle, nullptr, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+}
+
+bool checkImmediateExitSavesNativeSize(QWindow &prototype) {
+    QScreen *screen = prototype.screen();
+    if (!screen) {
+        qCritical() << "Immediate exit check has no screen";
+        return false;
+    }
+    const auto workArea = screen->availableGeometry();
+    const auto startSize = QSize(520, 600);
+    writePlacement(startSize, QPoint(0, 0), screen->name());
+    QWindow styled;
+    styled.setFlags(prototype.flags());
+    styled.setMinimumSize(QSize(320, 540));
+    styled.setGeometry(QRect(workArea.topLeft() + QPoint(10, 10), startSize));
+    styled.show();
+    QCoreApplication::processEvents();
+    applyTaskbarWindowStyle(styled);
+    QCoreApplication::processEvents();
+    WindowsWindowSize::track(&styled);
+    const auto handle = reinterpret_cast<HWND>(styled.winId());
+    const auto gestureStart = WindowsWindowSize::logicalClientSize(styled);
+    if (gestureStart != startSize) {
+        qCritical() << "Styled test window did not start at the requested logical size:" << gestureStart
+                    << startSize << styled.devicePixelRatio();
+        styled.hide();
+        return false;
+    }
+    RECT outer{};
+    if (!GetWindowRect(handle, &outer)) {
+        qCritical() << "Could not read the styled window rect";
+        styled.hide();
+        return false;
+    }
+    // 不在 ENTER / SetWindowPos / EXIT 之间处理事件：让 Qt 的 Resize 晚于 EXITSIZEMOVE。
+    SendMessageW(handle, WM_ENTERSIZEMOVE, 0, 0);
+    SetWindowPos(handle, nullptr, 0, 0, outer.right - outer.left + 80, outer.bottom - outer.top,
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    SendMessageW(handle, WM_EXITSIZEMOVE, 0, 0);
+    const auto finalSize = WindowsWindowSize::logicalClientSize(styled);
+    if (finalSize.width() <= gestureStart.width() || finalSize.height() != gestureStart.height()) {
+        qCritical() << "Native SetWindowPos did not grow the client width without processing events:"
+                    << finalSize << gestureStart << styled.devicePixelRatio();
+        styled.hide();
+        return false;
+    }
+    {
+        QEventLoop loop;
+        QTimer::singleShot(430, &loop, &QEventLoop::quit);
+        loop.exec();
+    }
+    styled.hide();
+    QCoreApplication::processEvents();
+    const auto saved = savedSize();
+    if (saved != finalSize) {
+        qCritical() << "WM_EXITSIZEMOVE without an intervening Qt resize saved the stale size:" << saved
+                    << finalSize << gestureStart << styled.devicePixelRatio();
+        return false;
+    }
+    return true;
+}
+
+bool checkCancelledResizeKeepsStoredSize(QWindow &prototype) {
+    QScreen *screen = prototype.screen();
+    if (!screen) {
+        qCritical() << "Cancelled resize check has no screen";
+        return false;
+    }
+    const auto workArea = screen->availableGeometry();
+    const auto bigSize = QSize(540, workArea.height() + 200);
+    writePlacement(bigSize, QPoint(0, 0), screen->name());
+    const auto clamped = WindowsWindowSize::restore(QSize(1280, 720));
+    QWindow cancelled;
+    cancelled.setFlags(prototype.flags());
+    cancelled.setMinimumSize(QSize(320, 540));
+    cancelled.setGeometry(QRect(clamped.position.value_or(workArea.topLeft()), clamped.size));
+    cancelled.show();
+    QCoreApplication::processEvents();
+    applyTaskbarWindowStyle(cancelled);
+    QCoreApplication::processEvents();
+    WindowsWindowSize::track(&cancelled);
+    const auto handle = reinterpret_cast<HWND>(cancelled.winId());
+    const auto gestureStart = WindowsWindowSize::logicalClientSize(cancelled);
+    if (gestureStart != clamped.size) {
+        qCritical() << "Clamped styled window did not start at the restored logical size:" << gestureStart
+                    << clamped.size << cancelled.devicePixelRatio();
+        cancelled.hide();
+        return false;
+    }
+    const auto temporary = QSize(gestureStart.width() + 44, gestureStart.height());
+    bool ok = true;
+    postMessage(handle, WM_ENTERSIZEMOVE);
+    cancelled.resize(temporary);
+    QCoreApplication::processEvents();
+    {
+        QEventLoop loop;
+        QTimer::singleShot(400, &loop, &QEventLoop::quit);
+        loop.exec();
+    }
+    if (savedSize() != bigSize) {
+        qCritical() << "A temporary resize during a gesture was persisted after the debounce:" << savedSize()
+                    << bigSize << temporary;
+        ok = false;
+    }
+    // Esc 取消后系统回到手势开始时的几何，再发 WM_EXITSIZEMOVE。
+    cancelled.resize(gestureStart);
+    QCoreApplication::processEvents();
+    postMessage(handle, WM_EXITSIZEMOVE);
+    const auto afterCancel = savedSize();
+    if (afterCancel != bigSize) {
+        qCritical() << "Cancelling a resize gesture overwrote the saved size:" << afterCancel << bigSize;
+        ok = false;
+    }
+    cancelled.hide();
+    return ok;
+}
+
+bool checkFreshCancelledResizeKeepsNoSize(QWindow &prototype) {
+    QTemporaryDir freshDirectory;
+    if (!freshDirectory.isValid() || !AppStorage::initializePortable(freshDirectory.path()).isEmpty()) {
+        qCritical() << "Could not isolate the fresh cancelled-resize settings";
+        return false;
+    }
+    QScreen *screen = prototype.screen();
+    if (!screen) {
+        qCritical() << "Fresh cancelled resize check has no screen";
+        return false;
+    }
+    const auto workArea = screen->availableGeometry();
+    const auto startSize = QSize(520, 600).boundedTo(workArea.size()).expandedTo(QSize(320, 540));
+    QWindow cancelled;
+    cancelled.setFlags(prototype.flags());
+    cancelled.setMinimumSize(QSize(320, 540));
+    cancelled.setGeometry(QRect(workArea.topLeft() + QPoint(20, 20), startSize));
+    cancelled.show();
+    QCoreApplication::processEvents();
+    applyTaskbarWindowStyle(cancelled);
+    QCoreApplication::processEvents();
+    WindowsWindowSize::track(&cancelled);
+    const auto handle = reinterpret_cast<HWND>(cancelled.winId());
+    const auto gestureStart = WindowsWindowSize::logicalClientSize(cancelled);
+    if (gestureStart != startSize) {
+        qCritical() << "Fresh styled window did not start at the requested logical size:" << gestureStart
+                    << startSize << cancelled.devicePixelRatio();
+        cancelled.hide();
+        return false;
+    }
+    const auto temporary = QSize(gestureStart.width() + 44, gestureStart.height());
+    bool ok = true;
+    postMessage(handle, WM_ENTERSIZEMOVE);
+    cancelled.resize(temporary);
+    QCoreApplication::processEvents();
+    {
+        QEventLoop loop;
+        QTimer::singleShot(400, &loop, &QEventLoop::quit);
+        loop.exec();
+    }
+    if (AppStorage::settings().contains(QStringLiteral("window/normal-size")) || !savedSize().isEmpty()) {
+        qCritical() << "A temporary resize on a fresh profile created a saved size before cancel:"
+                    << savedSize();
+        ok = false;
+    }
+    cancelled.resize(gestureStart);
+    QCoreApplication::processEvents();
+    postMessage(handle, WM_EXITSIZEMOVE);
+    if (AppStorage::settings().contains(QStringLiteral("window/normal-size")) || !savedSize().isEmpty()) {
+        qCritical() << "Cancelling the first resize gesture invented a saved size:" << savedSize();
+        ok = false;
+    }
+    cancelled.hide();
+    return ok;
 }
 
 } // namespace
@@ -311,6 +482,13 @@ int main(int argc, char **argv) {
                         << expectedFreshOffset;
             return 1;
         }
+        const auto savedScreen =
+            AppStorage::settings().value(QStringLiteral("window/normal-screen")).toString();
+        if (savedScreen != fresh.screen()->name()) {
+            qCritical() << "A move-only gesture on a fresh profile saved no screen:" << savedScreen
+                        << fresh.screen()->name();
+            return 1;
+        }
         fresh.hide();
     }
 
@@ -381,5 +559,16 @@ int main(int argc, char **argv) {
         }
         styled.hide();
     }
-    return 0;
+
+    bool reviewOk = true;
+    if (!checkImmediateExitSavesNativeSize(window)) {
+        reviewOk = false;
+    }
+    if (!checkCancelledResizeKeepsStoredSize(window)) {
+        reviewOk = false;
+    }
+    if (!checkFreshCancelledResizeKeepsNoSize(window)) {
+        reviewOk = false;
+    }
+    return reviewOk ? 0 : 1;
 }

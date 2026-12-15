@@ -59,14 +59,23 @@ class WindowSizeTracker final : public QObject, public QAbstractNativeEventFilte
         // 只有用户手势（拖边缩放、拖标题栏移动）能进入 Win32 的模态尺寸循环，
         // 程序自己调的 resize()/setGeometry() 不会触发这对消息。
         if (event->message == WM_ENTERSIZEMOVE) {
-            m_userGesture = true;
-            m_gestureSize = m_window->size();
-            m_sizeChanged = false;
+            m_gestureSize = WindowsWindowSize::logicalClientSize(*m_window);
+            if (m_gestureSize.isEmpty()) {
+                m_gestureSize = m_window->size();
+            }
         } else {
-            m_userGesture = false;
-            // 循环结束时取最终几何：拖动过程中的 Resize 可能还落后于原生客户区。
-            // 手势已定稿，直接落盘，不必等 300ms 防抖。
-            remember(m_sizeChanged);
+            // 循环结束时从原生客户区读取最终逻辑尺寸：Qt 可能尚未派发 Resize，
+            // 且手势期间的临时几何不得写进持久层。
+            QSize finalSize = WindowsWindowSize::logicalClientSize(*m_window);
+            if (finalSize.isEmpty()) {
+                finalSize = m_window->size();
+            }
+            const auto *screen = m_window->screen();
+            if (screen && m_window->isVisible() && isNormalWindow() && !finalSize.isEmpty()) {
+                QRect geometry = m_window->geometry();
+                geometry.setSize(finalSize);
+                rememberPlacement(*screen, geometry, finalSize != m_gestureSize);
+            }
             save();
         }
         return false;
@@ -91,18 +100,11 @@ class WindowSizeTracker final : public QObject, public QAbstractNativeEventFilte
         case QEvent::Resize:
             // 只有进入 Win32 模态循环的拖动/缩放才算用户选择：Aero Snap（Win+方向键）、
             // Win+Shift+移屏这类系统放置不发 ENTER/EXITSIZEMOVE，因此不会被持久化，是有意为之。
-            if (m_userGesture) {
-                if (event->type() == QEvent::Resize && m_window->size() != m_gestureSize) {
-                    m_sizeChanged = true;
-                }
-                remember(m_sizeChanged);
-            }
+            // 手势期间的临时几何不落盘，由 WM_EXITSIZEMOVE 统一提交。
             break;
         case QEvent::Hide:
         case QEvent::Close:
-            // 手势中窗口被销毁时收不到配对的 WM_EXITSIZEMOVE，复位避免状态残留。
-            m_userGesture = false;
-            m_sizeChanged = false;
+            // 手势中窗口被销毁时收不到配对的 WM_EXITSIZEMOVE；未提交的临时几何直接丢弃。
             save();
             break;
         default:
@@ -124,14 +126,6 @@ class WindowSizeTracker final : public QObject, public QAbstractNativeEventFilte
         }
         // Minimize and fullscreen preserve the last windowed state.
         save();
-    }
-
-    void remember(bool sizeChanged = false) {
-        const auto *screen = m_window->screen();
-        if (!screen || !m_window->isVisible() || !isNormalWindow() || m_window->size().isEmpty()) {
-            return;
-        }
-        rememberPlacement(*screen, m_window->geometry(), sizeChanged);
     }
 
     bool isNormalWindow() const {
@@ -171,9 +165,7 @@ class WindowSizeTracker final : public QObject, public QAbstractNativeEventFilte
     QTimer m_saveTimer;
     bool m_maximized = false;
     bool m_dirty = false;
-    bool m_userGesture = false;
     QSize m_gestureSize;
-    bool m_sizeChanged = false;
     bool m_hasPlacement = false;
 };
 } // namespace
