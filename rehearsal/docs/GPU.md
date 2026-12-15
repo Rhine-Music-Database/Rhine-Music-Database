@@ -18,7 +18,7 @@
 - 2026-12-14，Windows x64，Intel Core Ultra 7 356H，32 GiB 内存，NVIDIA RTX PRO 1000 Blackwell Generation Laptop GPU，8151 MiB 显存，驱动 597.13。通过 DXGI 确认 DirectML 的 0 号设备是 NVIDIA 独显。模型为 [BS-RoFormer-SW 六轨 ONNX](https://huggingface.co/elicwhite/bs-roformer-sw-6stem-onnx)，FP16 权重文件 352,778,874 字节。原始预训练权重的再分发许可尚未明确。
 - 使用 RHINE 排练室为塞壬曲目 953957 保存的整曲混音 `original.wav`，44.1 kHz、双声道、24 位、8,437,542 帧。旧版分析组件写入时可能整体衰减以避免削波。所有 GPU 测试使用同一文件、4 秒窗口、25% 重叠，共 64 块。每个配置各跑一次，未同时跑两个整曲任务。
 - 分轨时间包括建立 ONNX 会话、时频变换和拼接。完整拆谱从调用排练室分析函数到生成清单，包含读取 WAV、分轨、和声与乐器转写、生成 MIDI 和试听音频。禁用缓存，不提供歌词，沿用 4 声部、0.5 灵敏度。Basic Pitch 和其余后处理保持 CPU 路径。计时不含下载、进程启动、依赖导入、模型哈希检查与播放器载入。
-- 另外取第 63 秒开始的 4 秒做 ONNX Runtime 性能剖析，并对照同版运行库的 CPU 六轨。DirectML 和 CUDA 分别记录到 6,531 和 6,412 次 GPU 节点执行。对齐后逐轨 SI-SDR 最低约 78 dB，两种配置整曲各轨的均方根之差均小于 0.000001。这只检验后端一致性，不代表和真实录音分轨之间的误差。完整数值见[测量记录](reports/desktop/heavenly-me-gpu.json)。
+- 另外取第 63 秒开始的 4 秒做 ONNX Runtime 性能剖析，并对照同版运行库的 CPU 六轨。DirectML 和 CUDA 分别记录到 6,531 和 6,412 次 GPU 节点执行。对齐后逐轨 SI-SDR 最低约 78 dB，两种配置整曲各轨的均方根之差均小于 0.000001。这只检验后端一致性，不代表和真实录音分轨之间的误差。
 - [DirectML](https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html) 使用顺序执行、关闭内存模式。默认图融合时，片段六轨相对 CPU 的 SI-SDR 均为负值，整曲也只得到两条人声线。关闭普通 ONNX 图优化仍有偏差。单独设 `ep.dml.disable_graph_fusion=1` 后通过校验，整曲得出三条人声线。这个结论限于所测模型、驱动与运行库组合。
 - [CUDA](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html) 默认配置的一次进程采样显示约 5.86 GB 专用显存和 3.03 GB 共享显存。关闭内存模式、设 `arena_extend_strategy=kSameAsRequested`、`use_tf32=0`、`cudnn_conv_use_max_workspace=0` 和 `cudnn_conv_algo_search=HEURISTIC` 后，采样约 3.76 GB 专用和 0.08 GB 共享。采样值不代表峰值，未分别隔离各参数的影响。
 
@@ -34,7 +34,7 @@
 
 ## 复测
 
-分别使用独立的排练室分析环境，每个环境只安装一种 ONNX Runtime。DirectML 环境使用 `onnxruntime-directml==1.24.4`，CUDA 环境使用 `onnxruntime-gpu[cuda,cudnn]==1.32.0`。依赖版本见测量记录。将有权使用的原始混音和已校验的模型保留在本地。
+分别使用独立的排练室分析环境，每个环境只安装一种 ONNX Runtime。DirectML 环境使用 `onnxruntime-directml==1.24.4`，CUDA 环境使用 `onnxruntime-gpu[cuda,cudnn]==1.32.0`。将有权使用的原始混音和已校验的模型保留在本地。
 
 ```sh
 python -m rehearsal.tools.benchmark_gpu original.wav bs_roformer_sw_6stem_fp16.onnx --backend dml

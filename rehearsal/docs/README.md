@@ -101,14 +101,13 @@ python -m rehearsal.polytrack stems/ --stems --bpm 188 --beat 0.27 -o outputs/ba
 
 首次推理按需下载基础模型并校验 SHA-256，缓存目录默认为 `~/.cache/polytrack`，可设置 `POLYTRACK_MODELS`。缓存就绪后设置 `POLYTRACK_OFFLINE=1` 可禁止下载。试听默认支持内置合成器，能加载 `tinysoundfont` 与 `pretty_midi` 中的 TimGM6mb 时会使用该音色库。
 
-**生成的 listen.html 内含原曲录音**，分享时请留意授权。分析模块未随附测试歌曲、数据集或模型权重。
+排练室只在本地文件完整导出时生成试听页。**生成的 listen.html 内含原曲录音**，分享时请留意授权。分析模块未随附测试歌曲、数据集或模型权重。
 
 ## 验证
 
 ```sh
 POLYTRACK_OFFLINE=1 python -m unittest discover -s rehearsal/tests -v
 POLYTRACK_TEST_MODEL=1 python -m unittest discover -s rehearsal/tests -v
-python -m rehearsal.tools.summarize rehearsal/docs/reports/desktop/vocals.jsonl
 ```
 
 第一条跳过需模型的集成测试，第二条会运行合成一至四声部的真实推理。更多命令见[复现步骤](VALIDATION.md#复现步骤)。
