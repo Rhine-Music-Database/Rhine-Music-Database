@@ -287,6 +287,38 @@ void main() {
     await port.dispose();
   });
 
+  test('stale pause and seek requests complete after a newer prepare', () async {
+    final Completer<void> pauseStarted = Completer<void>();
+    final Completer<void> releasePause = Completer<void>();
+    final Completer<void> seekStarted = Completer<void>();
+    final Completer<void> releaseSeek = Completer<void>();
+    final _FakeBackend backend = _FakeBackend()
+      ..pauseStarted = pauseStarted
+      ..pauseGate = releasePause
+      ..seekStarted = seekStarted
+      ..seekGate = releaseSeek;
+    final LiteFlickAudioPort port = LiteFlickAudioPort(backend: backend);
+    await port.prepare('/tmp/first.flac', generation: 1);
+    await port.play(generation: 1);
+
+    final Future<void> pause = port.pause(generation: 1);
+    await pauseStarted.future;
+    await port.prepare('/tmp/second.flac', generation: 2);
+    releasePause.complete();
+    await pause.timeout(const Duration(milliseconds: 100));
+
+    await port.play(generation: 2);
+    final Future<void> seek = port.seekTo(42000, generation: 2);
+    await seekStarted.future;
+    await port.prepare('/tmp/third.flac', generation: 3);
+    releaseSeek.complete();
+    await seek.timeout(const Duration(milliseconds: 100));
+
+    expect(port.state.generation, 3);
+    expect(port.state.buffering, isTrue);
+    await port.dispose();
+  });
+
   test(
     'pause queued during output reload cannot resume a closed engine',
     () async {
@@ -467,6 +499,10 @@ class _FakeBackend implements LiteFlickAudioBackend {
   bool failReload = false;
   Completer<void>? reloadStarted;
   Completer<void>? reloadGate;
+  Completer<void>? pauseStarted;
+  Completer<void>? pauseGate;
+  Completer<void>? seekStarted;
+  Completer<void>? seekGate;
   Completer<void>? playStarted;
   Completer<void>? playGate;
   Completer<void>? stopStarted;
@@ -523,6 +559,11 @@ class _FakeBackend implements LiteFlickAudioBackend {
   @override
   Future<void> pause() async {
     pauseCalls += 1;
+    pauseStarted?.complete();
+    pauseStarted = null;
+    final Completer<void>? gate = pauseGate;
+    pauseGate = null;
+    if (gate != null) await gate.future;
     state = 'paused';
   }
 
@@ -533,6 +574,11 @@ class _FakeBackend implements LiteFlickAudioBackend {
 
   @override
   Future<void> seek(double positionSecs) async {
+    seekStarted?.complete();
+    seekStarted = null;
+    final Completer<void>? gate = seekGate;
+    seekGate = null;
+    if (gate != null) await gate.future;
     lastSeekSecs = positionSecs;
   }
 

@@ -252,7 +252,10 @@ class LiteFlickAudioPort
       _transportEpoch += 1;
       try {
         await _backend.pause();
-        if (!_isCurrentGeneration(generation)) return;
+        if (!_isCurrentGeneration(generation)) {
+          completer.complete();
+          return;
+        }
         _publish(_state.copyWith(playing: false, buffering: false));
         _startPolling();
         completer.complete();
@@ -286,7 +289,10 @@ class LiteFlickAudioPort
       }
       try {
         await _backend.seek(target / 1000.0);
-        if (!_isCurrentGeneration(generation)) return;
+        if (!_isCurrentGeneration(generation)) {
+          completer.complete();
+          return;
+        }
         _publish(_state.copyWith(positionMs: target));
         completer.complete();
       } on Object catch (error) {
