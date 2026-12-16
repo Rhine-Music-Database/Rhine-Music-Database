@@ -1006,6 +1006,25 @@ class BasicController extends ChangeNotifier
     _publish();
   }
 
+  /// 标记整组远端账号集合进入读取状态。
+  ///
+  /// 红心、歌单、收藏专辑由宿主串行刷新；只有当前请求自己的列级标志时，
+  /// 尚未轮到且仍为空的列会先显示「暂无…」。该计数支持并发/嵌套调用，
+  /// 最后一次 [endRemoteLibraryRefresh] 才解除。
+  int _remoteLibraryRefreshDepth = 0;
+
+  void beginRemoteLibraryRefresh() {
+    if (_disposed) return;
+    _remoteLibraryRefreshDepth += 1;
+    _publish();
+  }
+
+  void endRemoteLibraryRefresh() {
+    if (_remoteLibraryRefreshDepth <= 0) return;
+    _remoteLibraryRefreshDepth -= 1;
+    if (!_disposed) _publish();
+  }
+
   /// Lite 设置写回共享音质后更新后续远端播放请求，当前曲目不断流。
   void setRemoteQuality(String value) {
     _remoteQuality = value;
@@ -1145,6 +1164,7 @@ class BasicController extends ChangeNotifier
       _serverCollectedPlaylists;
   List<BasicLocalPlaylist> _serverCollectedPlaylists =
       const <BasicLocalPlaylist>[];
+  bool _serverPlaylistsRefreshing = false;
 
   /// 服务端「收藏专辑」（Qt lane 4 的 lists[4]，`likedAlbums(albumCursor)`）。
   List<SirenAlbum> get serverAlbums => _serverAlbums;
@@ -1984,6 +2004,8 @@ class BasicController extends ChangeNotifier
       _serverUid = uid;
     }
     final int seq = ++_serverPlaylistSeq;
+    _serverPlaylistsRefreshing = true;
+    _publish();
     try {
       final List<Map<String, Object?>> rows = await gateway.userPlaylists(
         uid: accountId,
@@ -2028,6 +2050,11 @@ class BasicController extends ChangeNotifier
       }
       _status = remoteErrorMessage(error);
       _publish();
+    } finally {
+      if (seq == _serverPlaylistSeq) {
+        _serverPlaylistsRefreshing = false;
+        if (!_disposed) _publish();
+      }
     }
   }
 
@@ -2060,6 +2087,7 @@ class BasicController extends ChangeNotifier
     final int seq = ++_serverAlbumSeq;
     _serverAlbumsLoading = false;
     _serverAlbumsRefreshing = true;
+    _publish();
     try {
       final List<Map<String, Object?>> rows = await gateway.likedAlbums(
         uid: uid,
@@ -2151,6 +2179,7 @@ class BasicController extends ChangeNotifier
     final int seq = ++_serverLikedSeq;
     _serverLikedLoading = false;
     _serverLikedRefreshing = true;
+    _publish();
     try {
       final List<String> ids = await gateway.likedTrackIds(uid: uid);
       if (_disposed || seq != _serverLikedSeq) {
@@ -3319,6 +3348,7 @@ class BasicController extends ChangeNotifier
     _serverAlbumsHasMore = false;
     _serverAlbumsLoading = false;
     _serverAlbumsRefreshing = false;
+    _serverPlaylistsRefreshing = false;
     _remoteStatusOverride = '';
     // 账号身份也要忘掉：换平台后新账号的 uid 与旧的不同，留着重拆会把
     // 新账号自己建的歌单判成「收藏」。
@@ -4971,6 +5001,10 @@ class BasicController extends ChangeNotifier
       // 只填 `_probeState` 同样会变成「有计数没行」。
       serverCollectedPlaylists: _serverCollectedPlaylists,
       serverAlbums: _serverAlbums,
+      remoteCollectionsLoading: _remoteLibraryRefreshDepth > 0,
+      remoteLikedSongsLoading: _serverLikedRefreshing || _serverLikedLoading,
+      remotePlaylistsLoading: _serverPlaylistsRefreshing,
+      remoteAlbumsLoading: _serverAlbumsRefreshing || _serverAlbumsLoading,
       laneColumns: _laneColumns,
       // 插件平台：`basicLibraryItems` 的 lane 1/2 与空态文案都按这一位选数据源。
       searchRemote: _remoteSearch != null,

@@ -352,7 +352,16 @@ class _LiteAppState extends State<LiteApp> {
       final LoginController login = LoginController(preferences: _preferences);
       _login = login;
       login.addListener(_loginChanged);
-      unawaited(login.open(descriptor!, service.gateway, variant: _variantFor(service)));
+      _controller.beginRemoteLibraryRefresh();
+      unawaited(
+        login
+            .open(
+              descriptor!,
+              service.gateway,
+              variant: _variantFor(service),
+            )
+            .whenComplete(_controller.endRemoteLibraryRefresh),
+      );
     }
     if (mounted) setState(() {});
   }
@@ -410,6 +419,7 @@ class _LiteAppState extends State<LiteApp> {
         login == null) {
       return;
     }
+    _controller.beginRemoteLibraryRefresh();
     _deferLoginPersonalRefresh = true;
     try {
       await login.open(
@@ -417,38 +427,45 @@ class _LiteAppState extends State<LiteApp> {
         service.gateway,
         variant: _variantFor(service),
       );
+      _deferLoginPersonalRefresh = false;
+      if (!mounted || _closing || _descriptor?.id != 'cli') return;
+      final String id = _login?.state.accountId ?? '';
+      if (id.isEmpty) {
+        final String status = _login?.state.status.trim() ?? '';
+        if (_accountId.isNotEmpty) {
+          _accountId = '';
+          _controller.logoutAccount();
+        }
+        if (status.isNotEmpty) {
+          _controller.setRemoteStatus(status);
+        }
+        setState(() {});
+        return;
+      }
+      _accountId = id;
+      _controller.setRemoteStatus('');
+      await _refreshPersonal(login, id);
+      setState(() {});
     } finally {
       _deferLoginPersonalRefresh = false;
+      _controller.endRemoteLibraryRefresh();
     }
-    if (!mounted || _closing || _descriptor?.id != 'cli') return;
-    final String id = _login?.state.accountId ?? '';
-    if (id.isEmpty) {
-      final String status = _login?.state.status.trim() ?? '';
-      if (_accountId.isNotEmpty) {
-        _accountId = '';
-        _controller.logoutAccount();
-      }
-      if (status.isNotEmpty) {
-        _controller.setRemoteStatus(status);
-      }
-      setState(() {});
-      return;
-    }
-    _accountId = id;
-    _controller.setRemoteStatus('');
-    await _refreshPersonal(login, id);
-    if (mounted) setState(() {});
   }
 
   Future<void> _refreshPersonal(LoginController login, String id) async {
     bool active() =>
         mounted && identical(login, _login) && login.state.accountId == id;
     if (!active()) return;
-    await _controller.refreshServerLiked(uid: id);
-    if (!active()) return;
-    await _controller.refreshServerPlaylists(uid: id);
-    if (!active()) return;
-    await _controller.refreshServerAlbums(uid: id);
+    _controller.beginRemoteLibraryRefresh();
+    try {
+      await _controller.refreshServerLiked(uid: id);
+      if (!active()) return;
+      await _controller.refreshServerPlaylists(uid: id);
+      if (!active()) return;
+      await _controller.refreshServerAlbums(uid: id);
+    } finally {
+      _controller.endRemoteLibraryRefresh();
+    }
   }
 
   Future<void> _refreshLibrary() async {

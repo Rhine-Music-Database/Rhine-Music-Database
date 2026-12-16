@@ -214,6 +214,10 @@ class _LiteLibraryPageState extends State<LiteLibraryPage> {
     serverPlaylists: state.serverPlaylists,
     serverCollectedPlaylists: state.serverCollectedPlaylists,
     serverAlbums: state.serverAlbums,
+    remoteCollectionsLoading: state.remoteCollectionsLoading,
+    remoteLikedSongsLoading: state.remoteLikedSongsLoading,
+    remotePlaylistsLoading: state.remotePlaylistsLoading,
+    remoteAlbumsLoading: state.remoteAlbumsLoading,
     catalogLoaded: state.catalogLoaded,
     localCollectionsAvailable: state.localCollectionsAvailable,
     localUnresolvedLikedIds: state.localUnresolvedLikedIds,
@@ -596,7 +600,9 @@ class _LibraryListState extends State<_LibraryList> {
   }
 
   String _emptyText(BasicViewState state) {
-    if (state.loading) return '正在读取${widget.title}…';
+    if (state.libraryLaneLoading(widget.lane)) {
+      return '正在读取${widget.title}…';
+    }
     if (widget.lane == 1 &&
         !state.searchRemote &&
         !state.localCollectionsAvailable) {
