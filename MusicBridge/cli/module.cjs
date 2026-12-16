@@ -941,6 +941,79 @@ function sanitizeBackendText(value) {
         .slice(0, 240);
 }
 
+function safeBackendDisplayText(value) {
+    return sanitizeBackendText(value)
+        .replace(/ncm-cli/gi, 'CLI')
+        .replace(/netease(?:\s+cloud\s+music)?/gi, 'CLI')
+        .replace(/网易云音乐?/g, 'CLI');
+}
+
+function backendPlaybackAddressError(detail) {
+    const safe = safeBackendDisplayText(detail);
+    return new Error(
+        `CLI 播放未返回有效地址${safe ? `：${safe}` : '：后端未提供具体原因'}`,
+    );
+}
+
+function backendPlaybackDiagnosticHint(values) {
+    const lines = values
+        .filter(Boolean)
+        .join('\n')
+        .split(/\r?\n/)
+        .map(safeBackendDisplayText)
+        .filter(Boolean)
+        .filter((line) => !/^(?:ok|success|true)$/i.test(line));
+    const relevant = lines.filter((line) => /error|fail|failed|失败|错误|不可|未登录|未找到|不存在|超时|连接|network|socket|denied|disabled|unsupported|invalid|过期|失效/i.test(line));
+    return safeBackendDisplayText((relevant.length ? relevant : lines).slice(-3).join(' / '));
+}
+
+function backendPlaybackErrorText(error, diagnosticValues = []) {
+    const own = safeBackendDisplayText(
+        error instanceof Error ? error.message : error,
+    );
+    const hint = backendPlaybackDiagnosticHint(diagnosticValues);
+    const evidence = hint && !own.includes(hint) ? `；后端输出：${hint}` : '';
+    const combined = `${own}\n${hint}`;
+    const withEvidence = (message) => `${message}${evidence}`;
+
+    if (/api key|appid|privatekey|凭证/i.test(combined)) {
+        return withEvidence('CLI 播放失败：尚未完成 CLI 凭证配置，请在终端配置后重试');
+    }
+    if (/未登录|token|unauthorized|401|过期|失效|expired/i.test(combined)) {
+        return /过期|失效|expired/i.test(combined)
+            ? withEvidence('CLI 播放失败：登录已失效，请在终端重新登录')
+            : withEvidence('CLI 播放失败：尚未登录，请在终端完成登录');
+    }
+    if (/unknown command/i.test(combined)) {
+        return withEvidence('CLI 播放失败：CLI 命令清单尚未同步，请稍后重试');
+    }
+    if (/版权|copyright|无可用|暂无可用|无可播放|没有可用|no (?:available )?(?:audio|track|source)|unavailable|not available/i.test(combined)) {
+        return withEvidence('CLI 播放失败：当前曲目在 CLI 侧没有可用音源');
+    }
+    if (/vip|会员|付费|试听片段/i.test(combined)) {
+        return withEvidence('CLI 播放失败：当前曲目需要 CLI 账号具备相应会员权限');
+    }
+    if (/not found|未找到|不存在|已下架|下架/i.test(combined)) {
+        return withEvidence('CLI 播放失败：曲目不存在或资源已下架');
+    }
+    if (/econn|enotfound|econnreset|network|socket|connect|连接失败|网络|超时|timed?\s*out/i.test(combined)) {
+        return withEvidence('CLI 播放失败：播放服务连接失败或请求超时');
+    }
+    if (own.startsWith('CLI 播放未返回有效地址')) {
+        return withEvidence(own);
+    }
+    if (/协议|protocol|scheme|http\(s\)|http\/https|无法识别播放地址/i.test(combined)) {
+        return withEvidence('CLI 播放未返回有效地址：播放器收到的地址不是 HTTP(S)');
+    }
+    if (own) {
+        return withEvidence(`CLI 播放未返回有效地址：${own}`);
+    }
+    if (hint) {
+        return `CLI 播放未返回有效地址：${hint}`;
+    }
+    return 'CLI 播放未返回有效地址：后端未提供具体原因';
+}
+
 function parseBackendOutput(output) {
     const text = backendText(output)
         .replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '')
@@ -1229,10 +1302,7 @@ function createCliModule({
                 ? 'CLI 登录已失效，请在终端重新登录'
                 : 'CLI 未登录，请在终端完成登录';
         }
-        const safe = detail
-            .replace(/ncm-cli/gi, 'CLI')
-            .replace(/netease(?:\s+cloud\s+music)?/gi, 'CLI')
-            .replace(/网易云音乐?/g, 'CLI');
+        const safe = safeBackendDisplayText(detail);
         return `CLI 后端调用失败${safe ? `：${safe}` : ''}`;
     }
 
@@ -1860,23 +1930,42 @@ function createCliModule({
             else resolvePromise(url);
         };
         const onMessage = (message) => {
-            if (!message || message.type !== 'cli-playback-url') return;
+            if (!message) return;
+            if (message.type === 'cli-playback-error') {
+                finish(
+                    '',
+                    backendPlaybackAddressError(
+                        message.message || '播放器没有提交媒体地址',
+                    ),
+                );
+                return;
+            }
+            if (message.type !== 'cli-playback-url') return;
             const url = backendText(message.url);
             if (url) finish(url, null);
         };
-        const add = (child) => {
+        const add = (child, { terminal = false } = {}) => {
             if (!child || tracked.has(child) || settled) return;
             tracked.add(child);
             const onClose = () => {
                 tracked.delete(child);
-                if (!tracked.size) finish('', new Error('CLI 未返回可播放地址'));
+                if (terminal || !tracked.size) {
+                    finish(
+                        '',
+                        backendPlaybackAddressError(
+                            '播放后端已退出，但播放器没有收到媒体地址',
+                        ),
+                    );
+                }
             };
             const onError = (error) => {
                 tracked.delete(child);
-                if (!tracked.size) {
+                if (terminal || !tracked.size) {
                     finish(
                         '',
-                        error instanceof Error ? error : new Error(String(error)),
+                        backendPlaybackAddressError(
+                            `播放子进程异常：${error instanceof Error ? error.message : error}`,
+                        ),
                     );
                 }
             };
@@ -1891,7 +1980,12 @@ function createCliModule({
         };
         for (const child of initialChildren) add(child);
         timer = setTimeout(
-            () => finish('', new Error('CLI 未返回可播放地址')),
+            () => finish(
+                '',
+                backendPlaybackAddressError(
+                    `等待 ${Math.max(1, Math.round(timeoutMs / 1000))} 秒后，播放器仍未收到媒体地址`,
+                ),
+            ),
             timeoutMs,
         );
         return { add, promise };
@@ -1955,13 +2049,22 @@ function createCliModule({
                 cwd: home,
                 playbackBridge: true,
             });
+            let daemonStdout = '';
             let daemonStderr = '';
-            daemon.stdout.on('data', () => {});
+            const appendLog = (current, chunk) => current.length >= 4096
+                ? current
+                : current + String(chunk).slice(0, 4096 - current.length);
+            daemon.stdout.on('data', (chunk) => {
+                daemonStdout = appendLog(daemonStdout, chunk);
+            });
             daemon.stderr.on('data', (chunk) => {
-                if (daemonStderr.length < 4096) daemonStderr += String(chunk);
+                daemonStderr = appendLog(daemonStderr, chunk);
             });
             let launcher = null;
             let background = null;
+            let launcherStdout = '';
+            let launcherStderr = '';
+            let backgroundStdout = '';
             let backgroundStderr = '';
             try {
                 await waitForChildMessage(
@@ -1989,8 +2092,12 @@ function createCliModule({
                     cwd: home,
                     playbackBridge: true,
                 });
-                launcher.stdout.on('data', () => {});
-                launcher.stderr.on('data', () => {});
+                launcher.stdout.on('data', (chunk) => {
+                    launcherStdout = appendLog(launcherStdout, chunk);
+                });
+                launcher.stderr.on('data', (chunk) => {
+                    launcherStderr = appendLog(launcherStderr, chunk);
+                });
                 const launchMessage = await waitForChildMessage(
                     launcher,
                     (message) => message.type === 'cli-playback-spawn',
@@ -2026,27 +2133,29 @@ function createCliModule({
                     cwd: backendText(launchMessage.cwd) || home,
                     playbackBridge: true,
                 });
-                background.stdout.on('data', () => {});
-                background.stderr.on('data', (chunk) => {
-                    if (backgroundStderr.length < 4096) {
-                        backgroundStderr += String(chunk);
-                    }
+                background.stdout.on('data', (chunk) => {
+                    backgroundStdout = appendLog(backgroundStdout, chunk);
                 });
-                collector.add(background);
+                background.stderr.on('data', (chunk) => {
+                    backgroundStderr = appendLog(backgroundStderr, chunk);
+                });
+                collector.add(background, { terminal: true });
                 const url = backendText(await collector.promise);
                 if (!/^https?:\/\//i.test(url)) {
-                    throw new Error('CLI 未返回可播放地址');
+                    throw backendPlaybackAddressError(
+                        '播放器返回的媒体地址不是 HTTP(S)',
+                    );
                 }
                 return { url };
             } catch (error) {
-                const combinedStderr = `${daemonStderr}\n${backgroundStderr}`;
-                const detail = sanitizeBackendText(combinedStderr);
-                if (detail && /未登录|api key|appid/i.test(detail)) {
-                    throw new Error(
-                        backendErrorText({ stdout: '', stderr: combinedStderr }),
-                    );
-                }
-                throw error;
+                throw new Error(backendPlaybackErrorText(error, [
+                    daemonStdout,
+                    daemonStderr,
+                    launcherStdout,
+                    launcherStderr,
+                    backgroundStdout,
+                    backgroundStderr,
+                ]));
             } finally {
                 if (background) {
                     try {

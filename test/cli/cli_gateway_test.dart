@@ -2,11 +2,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rhine_music_database/basic/basic_models.dart';
+import 'package:rhine_music_database/basic/siren_controller.dart';
 import 'package:rhine_music_database/cli/cli_gateway.dart';
 import 'package:rhine_music_database/provider/provider_descriptor.dart';
 import 'package:rhine_music_database/provider/provider_gateway.dart';
 
 import 'fake_cli_port.dart';
+import '../lite/lite_test_audio.dart';
 
 ProviderDescriptor _descriptor() => ProviderDescriptor.parse(
       jsonDecode(File('MusicBridge/lite/descriptors/cli.json').readAsStringSync())
@@ -174,5 +177,97 @@ void main() {
       'mutate',
       'playback',
     ]));
+  });
+
+  test('playback failures retain the backend reason and reject invalid urls', () async {
+    final FakeCliPort port = FakeCliPort();
+    final CliCompatGateway gateway = CliCompatGateway(
+      descriptor: _descriptor(),
+      port: port,
+    );
+
+    port.backendResponses['playback'] = <String, Object?>{
+      'message': '当前曲目暂无可用音源',
+    };
+    await expectLater(
+      gateway.playback(trackId: 'song-1'),
+      throwsA(
+        isA<ProviderUnavailableError>().having(
+          (ProviderUnavailableError error) => error.message,
+          'message',
+          'CLI 播放未返回有效地址：当前曲目暂无可用音源',
+        ),
+      ),
+    );
+
+    port.backendResponses['playback'] = 'file:///restricted/audio.mp3';
+    await expectLater(
+      gateway.playback(trackId: 'song-1'),
+      throwsA(
+        isA<ProviderUnavailableError>().having(
+          (ProviderUnavailableError error) => error.message,
+          'message',
+          'CLI 播放未返回有效地址：后端返回的内容不是 HTTP(S) 媒体链接',
+        ),
+      ),
+    );
+
+    port.backendResponses['playback'] = const <String, Object?>{};
+    await expectLater(
+      gateway.playback(trackId: 'song-1'),
+      throwsA(
+        isA<ProviderUnavailableError>().having(
+          (ProviderUnavailableError error) => error.message,
+          'message',
+          'CLI 播放未返回有效地址：后端响应缺少 url/src/source 字段',
+        ),
+      ),
+    );
+  });
+
+  test('controller surfaces the detailed playback failure without a wrapper', () async {
+    final FakeCliPort port = FakeCliPort();
+    final BasicController controller = BasicController(
+      audio: SilentLiteTestAudio(),
+    );
+    addTearDown(controller.dispose);
+    final CliCompatGateway gateway = CliCompatGateway(
+      descriptor: _descriptor(),
+      port: port,
+    );
+    controller.attachRemoteSearch(
+      gateway,
+      providerId: 'cli',
+      providerName: 'CLI',
+    );
+    port.backendResponses['playback'] = <String, Object?>{
+      'message': '当前曲目暂无可用音源',
+    };
+
+    await controller.openSong(
+      const SirenSong(
+        id: 'song-1',
+        title: 'Test Song',
+        artist: 'A',
+        album: '',
+        albumId: '',
+        cover: '',
+        sourceUrl: '',
+        lyricUrl: '',
+        durationMs: 0,
+      ),
+    );
+    for (int i = 0; i < 16; i += 1) {
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    expect(
+      controller.state.playerStatus,
+      'CLI 播放未返回有效地址：当前曲目暂无可用音源',
+    );
+    expect(
+      controller.state.playerStatus,
+      isNot(contains('ProviderUnavailableError')),
+    );
   });
 }

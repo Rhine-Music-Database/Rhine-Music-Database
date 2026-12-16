@@ -91,13 +91,30 @@ class CliCompatGateway implements ProviderGateway {
       'playback',
       <Object?>[trackId, quality, alternative],
     );
+    final Map<String, Object?> payload = _map(value);
     final String url = _text(
       value is Map
           ? (value['url'] ?? value['src'] ?? value['source'])
           : value,
-    );
+    ).trim();
     if (url.isEmpty) {
-      throw const ProviderUnavailableError('当前曲目没有可用音源');
+      final String reason = _text(
+        payload['message'] ??
+            payload['reason'] ??
+            payload['detail'] ??
+            payload['error'],
+      ).trim();
+      throw ProviderUnavailableError(
+        'CLI 播放未返回有效地址：${reason.isNotEmpty ? reason : '后端响应缺少 url/src/source 字段'}',
+      );
+    }
+    final Uri? parsed = Uri.tryParse(url);
+    if (parsed == null ||
+        (parsed.scheme != 'http' && parsed.scheme != 'https') ||
+        parsed.host.isEmpty) {
+      throw const ProviderUnavailableError(
+        'CLI 播放未返回有效地址：后端返回的内容不是 HTTP(S) 媒体链接',
+      );
     }
     return url;
   }

@@ -508,8 +508,14 @@ function createVirtualMpv(args) {
                         postWorkerMessage('cli-playback-url', { url });
                     } else {
                         reply.error = '无法识别播放地址';
+                        const protocol = (() => {
+                            const match = url.match(/^([A-Za-z][A-Za-z0-9+.-]*):/);
+                            return match ? match[1].toLowerCase() : '';
+                        })();
                         postWorkerMessage('cli-playback-error', {
-                            message: 'CLI 未返回有效的音频地址',
+                            message: protocol
+                                ? `播放器收到的地址协议不受支持（${protocol}）`
+                                : '播放器启动后没有收到媒体地址',
                         });
                     }
                 } else if (command[0] === 'get_property') {

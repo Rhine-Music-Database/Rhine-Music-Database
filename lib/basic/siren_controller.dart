@@ -4139,6 +4139,9 @@ class BasicController extends ChangeNotifier
   /// 上游没有可播放音源时的文案（MusicBridge/client/siren.mjs:485 的模板）。
   String get _noSourceMessage => '$providerName未提供可播放音源';
 
+  String get _remotePlaybackUrlMissingMessage =>
+      '$providerName 播放未返回有效地址：播放接口返回了空地址';
+
   /// 当前远端平台的显示名（保留旧调用点；等同于 [providerName]）。
   String _providerDisplayName() => providerName;
 
@@ -5081,7 +5084,12 @@ class BasicController extends ChangeNotifier
         }
       }
       if (sourceUrl.isEmpty) {
-        _player.fail(_noSourceMessage, generation: generation);
+        _player.fail(
+          gateway == null
+              ? _noSourceMessage
+              : _remotePlaybackUrlMissingMessage,
+          generation: generation,
+        );
         return;
       }
       await _audio.prepare(sourceUrl, generation: generation);
@@ -5524,6 +5532,12 @@ class BasicController extends ChangeNotifier
 
   String _messageOf(Object error) {
     if (error is SirenException) {
+      return error.message;
+    }
+    if (error is ProviderUnavailableError) {
+      return error.message;
+    }
+    if (error is ProviderRequestError) {
       return error.message;
     }
     return error.toString();

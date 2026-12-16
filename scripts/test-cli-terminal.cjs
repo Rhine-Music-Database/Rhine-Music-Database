@@ -462,7 +462,10 @@ function installFakeBackend(env) {
             '          });',
             '          client.once("connect", () => {',
             '            client.write(JSON.stringify({ command: ["observe_property", 1, "time-pos"] }) + "\\n");',
-            '            client.write(JSON.stringify({ command: ["loadfile", "https://audio.test/" + request.songId + ".mp3", "replace"] }) + "\\n");',
+            '            const mediaUrl = fs.existsSync(path.join(os.homedir(), ".invalid-playback-url"))',
+            '              ? "file:///restricted/audio.mp3"',
+            '              : "https://audio.test/" + request.songId + ".mp3";',
+            '            client.write(JSON.stringify({ command: ["loadfile", mediaUrl, "replace"] }) + "\\n");',
             '            client.end();',
             '            setTimeout(() => { try { mpv.kill(); } catch {} }, 100);',
             '          });',
@@ -489,6 +492,10 @@ function installFakeBackend(env) {
             '    child.unref();',
             '    process.stdout.write(JSON.stringify({ success: true, message: "歌曲已发送到播放服务" }));',
             '    process.exit(0);',
+            '  }',
+            '  if (fs.existsSync(path.join(os.homedir(), ".playback-upstream-error"))) {',
+            '    process.stderr.write("ERROR: 当前歌曲暂无可用音源\\n");',
+            '    process.exit(1);',
             '  }',
             '  const client = net.createConnection({ path: daemonSocket });',
             '  client.once("connect", () => {',
@@ -635,6 +642,20 @@ test('swco enables the CLI compatibility backend for account and library data', 
             fs.existsSync(path.join(env.home, '.config', 'ncm-cli', 'player-daemon.sock')),
             false,
         );
+
+        fs.writeFileSync(path.join(env.home, '.invalid-playback-url'), '');
+        await assert.rejects(
+            () => invoke('playback', ['song-1']),
+            /CLI 播放未返回有效地址：播放器收到的地址协议不受支持（file）/,
+        );
+        fs.rmSync(path.join(env.home, '.invalid-playback-url'), { force: true });
+
+        fs.writeFileSync(path.join(env.home, '.playback-upstream-error'), '');
+        await assert.rejects(
+            () => invoke('playback', ['song-1']),
+            /CLI 播放失败：当前曲目在 CLI 侧没有可用音源/,
+        );
+        fs.rmSync(path.join(env.home, '.playback-upstream-error'), { force: true });
 
         fs.rmSync(
             path.join(env.home, '.config', 'ncm-cli', 'cache', 'manifest.json'),
