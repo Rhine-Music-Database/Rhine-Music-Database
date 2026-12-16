@@ -63,6 +63,7 @@ class ResponsiveHudCanvas {
                   QString weight = "regular", QJsonArray color = {}, double radius = 1.6);
     void rightText(QString value, double right, double y, double size, QString weight, QJsonArray color);
     QStringList wrap(QString value, double width, double size, QString weight = "regular");
+    QRectF textBounds(QString value, double size, double width, const QString &weight);
     double measure(QString value, double size, QString weight = "regular");
     double paragraph(QString value, double x, double y, double size, double width, QJsonArray color = {},
                      QString weight = "regular", int maximumLines = 0, double lineSpacing = 1.5);
@@ -73,6 +74,7 @@ class ResponsiveHudCanvas {
     void roundedImage(QString key, QRectF rect, double radius);
     void hit(QRectF rect, QString action, QString label, QJsonObject details = {});
     void field(QString name, QRectF rect);
+    void fieldUnclipped(QString name, QRectF rect);
     void button(QRectF rect, QString title, QString action, bool primary = false, bool selected = false);
     void actionButton(QRectF rect, QString iconName, QString title, QString action, bool primary = false,
                       bool selected = false, bool enabled = true);
@@ -90,6 +92,7 @@ class ResponsiveHudCanvas {
     void finish();
 
   private:
+    void storeField(QString name, QRectF rect);
     QString fitText(QString value, double size, double width, const QString &weight);
     Glyphs &m_glyphs;
     const bool m_dark;

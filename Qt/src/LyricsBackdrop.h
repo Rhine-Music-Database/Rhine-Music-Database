@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Engine.h"
 #include <QElapsedTimer>
 #include <QImage>
 #include <QMetaObject>
@@ -10,7 +11,6 @@
 #include <algorithm>
 #include <array>
 
-class Engine;
 class QQuickWindow;
 
 /** 竖屏歌词页的低功耗封面色彩背景；只在 QML 可见且实际播放时推进。 */
@@ -91,7 +91,6 @@ class LyricsBackdrop : public QQuickRhiItem {
 
   protected:
     QQuickRhiItemRenderer *createRenderer() override;
-    void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
 
   private:
     void observeWindow(QQuickWindow *window);
@@ -101,7 +100,6 @@ class LyricsBackdrop : public QQuickRhiItem {
     bool shouldAdvancePalette() const;
     void tick();
     void requestWindowFrame();
-    void updateColorBufferSize();
 
     static constexpr int PaletteTransitionMs = 340;
     Engine *m_engine = nullptr;

@@ -1,5 +1,6 @@
 #pragma once
 #include "fg/FgConfig.h"
+#include <QPair>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -23,7 +24,17 @@ enum class SectionId {
     Project
 };
 enum class SettingKind { Switch, Choice, Stepper, Slider, Action, Link, Custom };
-enum class BindingKind { Preference, HudState, Player, External, Capability, Updater, Action, CustomSection };
+enum class BindingKind {
+    Preference,
+    HudState,
+    Player,
+    External,
+    Capability,
+    Updater,
+    Action,
+    CustomSection,
+    PlaybackPreset
+};
 enum class StorageType {
     None,
     OnOff,
@@ -112,6 +123,14 @@ struct SettingDescriptor {
     QString customRenderer;
     double customHeight = 0;
     QString help;
+
+    // 紧凑布局共用一处说明栏，同时保留效果说明和生效时间。
+    QString compactNote() const {
+        if (!showDescription || description.isEmpty()) {
+            return restartHint;
+        }
+        return restartHint.isEmpty() ? description : description + QStringLiteral(" ") + restartHint;
+    }
 };
 
 struct SettingsSection {
@@ -132,6 +151,8 @@ const SettingDescriptor *find(const QString &id);
 SettingsValue read(const SettingDescriptor &descriptor, const SettingsContext &context);
 QString displayTitle(const SettingDescriptor &descriptor, const SettingsContext &context);
 QString displayLabel(const SettingDescriptor &descriptor, const SettingsContext &context);
+QString displayLabel(const SettingDescriptor &descriptor, const SettingsContext &context, SettingsValue value);
+QVector<QPair<QString, QString>> playbackPresetValues(const QString &preset, const SettingsContext &context);
 QVector<SettingChoice> choices(const SettingDescriptor &descriptor, const SettingsContext &context);
 QString resolvedDefault(const SettingDescriptor &descriptor, const SettingsContext &context);
 bool visible(const SettingDescriptor &descriptor, const SettingsContext &context);

@@ -67,7 +67,9 @@ function patchNames(root) {
 }
 
 function assertFlickBaseline(submodule, expectedBaseline) {
-    if (!expectedBaseline) return;
+    if (!expectedBaseline) {
+        return;
+    }
     const head = git(submodule, ['rev-parse', 'HEAD']).stdout?.trim();
     if (head !== expectedBaseline) {
         throw new Error(
@@ -89,7 +91,9 @@ function worktreeIsOwnedPatchState(root, submodule, files, patches) {
     if (current.status !== 0) {
         throw new Error(`读取 Flick 工作树 diff 失败：${current.stderr}`);
     }
-    if ((current.stdout || '').length === 0) return true;
+    if ((current.stdout || '').length === 0) {
+        return true;
+    }
 
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'rhine-flick-index-'));
     const indexFile = path.join(tempDir, 'index');
@@ -113,7 +117,9 @@ function worktreeIsOwnedPatchState(root, submodule, files, patches) {
             if (expected.status !== 0) {
                 throw new Error(`读取 Flick 补丁前缀 diff 失败：${expected.stderr}`);
             }
-            if ((expected.stdout || '') === (current.stdout || '')) return true;
+            if ((expected.stdout || '') === (current.stdout || '')) {
+                return true;
+            }
         }
         return false;
     } finally {

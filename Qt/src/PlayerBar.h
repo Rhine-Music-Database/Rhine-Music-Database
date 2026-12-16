@@ -33,18 +33,25 @@ struct State {
     bool likeKnown = false;
     bool canLike = false;
     bool musicVideo = false;
+    bool musicVideoActive = false;
+    bool lyricsActive = false;
     bool sleepTimerActive = false;
     bool sleepTimerWaitingTrack = false;
     double sleepTimerAnimTime = -1.;
     QString sleepTimerLabel;
+    std::optional<QPointF> overflowPointer;
+    bool overflowWasOpen = false;
 };
 
 enum class Surface { Embedded, Floating };
 
 struct Drawing {
     QJsonArray commands;
+    QJsonArray overflowCommands;
     QJsonArray hits;
     QRectF inputBounds;
+    std::optional<QRectF> overflowBounds;
+    std::optional<QRectF> overflowTrigger;
     bool albumScrolling = false;
     std::optional<QRectF> seek;
     std::optional<QRectF> volume;
@@ -54,8 +61,10 @@ struct Drawing {
 constexpr double RowHeight = 96;
 constexpr double HeaderHeight = 44;
 constexpr double FooterHeight = 28;
+double sleepTimerAnchorOffset(bool musicVideo);
 void appendPlayButton(QJsonArray &commands, const State &state, QPointF center, double size,
                       const QJsonArray &ink, const QJsonArray &paper);
+void appendFavoriteIcon(QJsonArray &commands, QPointF center, bool liked, const QJsonArray &color);
 Drawing renderGlassControls(const State &state, const QRectF &row, bool dark, Glyphs &glyphs,
                             double cornerRadius, const QJsonArray &muted, const QJsonArray &line,
                             const QJsonArray &accent);

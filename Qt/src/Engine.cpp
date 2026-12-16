@@ -12,14 +12,17 @@
 #include "DiscGeometry.h"
 #include "MusicData.h"
 #include "MusicDiscover.h"
+#include "PluginControl.h"
 #include "RhiScene.h"
 #ifdef Q_OS_WIN
 #include "WindowsRoundedCorners.h"
+#include "WindowsWindowSize.h"
 #include <QScopedValueRollback>
 #include <QShortcut>
 #endif
 #include "fg/FgCapability.h"
 #include "fg/FgStats.h"
+#include "render/DiscRotation.h"
 #include "render/MemoryProbe.h"
 #include "render/RenderModePolicy.h"
 #ifdef Q_OS_DARWIN
@@ -41,7 +44,9 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QGuiApplication>
+#include <QStyleHints>
 #include <QJsonDocument>
+#include <QKeyEvent>
 #include <QMimeData>
 #include <QPainter>
 #include <QQuickWindow>
@@ -59,6 +64,9 @@ constexpr qint64 ArchiveHoldHintDelayMs = 95;
 constexpr qint64 ArchiveColumnKeyIntervalMs = 240;
 constexpr int ArchiveSwipePlaybackDelayMs = 160;
 constexpr double ArchiveTrackDragPitch = 52.;
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+constexpr qint64 SearchShiftIntervalMs = 450;
+#endif
 
 #ifdef Q_OS_WIN
 bool waitingForBootGeometry(const QJsonObject &frame) {
@@ -122,11 +130,15 @@ Engine::Engine(QString path, bool offline, QObject *parent, PlaybackConnection *
     connect(&host, &Host::coverCacheCleared, this, resetSpineCovers);
     connect(&host, &Host::pluginsReloaded, this, resetSpineCovers);
     connect(&app->hud, &NativeHud::localImportRequested, this, &Engine::localImportRequested);
+    connect(&app->hud, &NativeHud::archiveScrolled, this, [this](double travel) {
+        scene.recordArchiveScroll(travel, clock.elapsed());
+    });
     connect(&app->hud, &NativeHud::archiveOverviewPreviewRequested, this, [this](int position) {
         if (m_archiveOverview && compactLayout() && archiveInputAvailable(true)) {
             selectArchiveOverviewPosition(position);
         }
     });
+    connect(&app->hud, &NativeHud::impulseRequested, this, &Engine::impulseRequested);
     connect(&app->hud, &NativeHud::pluginPackageRequested, this, &Engine::pluginPackageRequested);
 #if QT_CONFIG(accessibility)
     connect(&app->hud, &NativeHud::queueFeedbackShown, this, [this](const QString &message) {
@@ -139,7 +151,22 @@ Engine::Engine(QString path, bool offline, QObject *parent, PlaybackConnection *
     connect(&host, &Host::pluginInstallFinished, this, [this] {
         QTimer::singleShot(0, this, &Engine::startNextPluginImport);
     });
+    m_disconnectBlockingCleared = PluginControl::onSynchronousBlockingCleared([owner = QPointer(this)] {
+        if (!owner) {
+            return;
+        }
+        QTimer::singleShot(0, owner, [owner] {
+            if (!owner || PluginControl::synchronousBlockingDepth() > 0) {
+                return;
+            }
+            if (owner->m_hitsGate.flush()) {
+                owner->m_hits = owner->m_hitsGate.value();
+                emit owner->hitsChanged();
+            }
+        });
+    });
     connect(&app->hud, &NativeHud::mvRequested, this, &Engine::mvRequested);
+    connect(&app->hud, &NativeHud::songMvRequested, this, &Engine::songMvRequested);
 #ifdef Q_OS_DARWIN
     renderConfiguration.initialize([this](const QString &key) { return host.preference(key); });
     connect(&host, &Host::preferenceChanged, this, [this](const QString &key, const QString &value) {
@@ -163,6 +190,7 @@ Engine::Engine(QString path, bool offline, QObject *parent, PlaybackConnection *
     const QString initialCase =
         caseOverride.isEmpty() ? host.preference("case-appearance") : caseOverride;
     scene.setGlassCase(initialCase == "glass");
+    scene.setDynamicResolution(host.preference("dynamic-resolution") != "off");
     connect(&host, &Host::preferenceChanged, this, [this](const QString &key, const QString &value) {
         if (key == "case-appearance") {
             scene.setGlassCase(value == "glass");
@@ -172,6 +200,9 @@ Engine::Engine(QString path, bool offline, QObject *parent, PlaybackConnection *
             m_hasFrozenScene = false;
             m_hiddenSceneDirty = true;
             resetTemporalState();
+        } else if (key == "dynamic-resolution") {
+            scene.setDynamicResolution(value != "off");
+            wake();
         }
     });
     app->initialize();
@@ -300,6 +331,10 @@ Engine::Engine(QString path, bool offline, QObject *parent, PlaybackConnection *
     }
 }
 Engine::~Engine() {
+    if (m_disconnectBlockingCleared) {
+        m_disconnectBlockingCleared();
+        m_disconnectBlockingCleared = {};
+    }
     timer.stop();
     mediaTimer.stop();
     m_archiveSpineTimer.stop();
@@ -374,7 +409,60 @@ bool equivalent(const QByteArray &a, const QByteArray &b) {
     return true;
 }
 }
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+bool Engine::handleSearchShortcut(QEvent &event) {
+    const auto type = event.type();
+    if (type == QEvent::WindowDeactivate || type == QEvent::FocusOut || type == QEvent::MouseButtonPress) {
+        m_searchShift = {};
+    }
+    if (type != QEvent::KeyPress && type != QEvent::KeyRelease && type != QEvent::ShortcutOverride) {
+        return false;
+    }
+    const auto &key = static_cast<const QKeyEvent &>(event);
+    if (key.key() != Qt::Key_Shift || (key.modifiers() & ~Qt::ShiftModifier)) {
+        m_searchShift = {};
+        return false;
+    }
+    if (type == QEvent::ShortcutOverride || key.isAutoRepeat()) {
+        return false;
+    }
+    const auto now = clock.elapsed();
+    if (type == QEvent::KeyPress) {
+        if (m_searchShift.pressedAt) {
+            m_searchShift = {};
+        } else {
+            m_searchShift.pressedAt = now;
+        }
+        return false;
+    }
+    // 等 Shift 完全点按结束，组合键和长按都不会打开搜索。
+    const auto pressedAt = std::exchange(m_searchShift.pressedAt, std::nullopt);
+    if (!pressedAt || now - *pressedAt > SearchShiftIntervalMs) {
+        m_searchShift = {};
+        return false;
+    }
+    if (!m_searchShift.lastTapAt || now - *m_searchShift.lastTapAt > SearchShiftIntervalMs) {
+        m_searchShift.lastTapAt = now;
+        return false;
+    }
+    m_searchShift = {};
+    if (scene.mode() == "boot" || scene.viewerOpen()) {
+        return false;
+    }
+    if (!app->hud.aggregateSearchOpen() || app->hud.closing) {
+        action(QStringLiteral("search"));
+    }
+    event.accept();
+    return true;
+}
+#endif
+
 bool Engine::eventFilter(QObject *watched, QEvent *event) {
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    if (watched == m_window && handleSearchShortcut(*event)) {
+        return true;
+    }
+#endif
 #if !RHINE_MOBILE
     if (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove ||
         event->type() == QEvent::Drop) {
@@ -409,6 +497,7 @@ bool Engine::eventFilter(QObject *watched, QEvent *event) {
     if (watched == m_window && event->type() == QEvent::WindowDeactivate) {
         m_pointerPending = false;
         m_pressed = false;
+        m_archiveDoubleClick.clear();
         releaseArchiveGesture();
     }
     // 原生文本框和滑块也属于用户输入，不能只依赖资料库 MouseArea 的事件。
@@ -689,6 +778,9 @@ void Engine::wake(WakeSource source) {
     const auto now = clock.elapsed();
     if (source == WakeSource::Input || source == WakeSource::HudInput || source == WakeSource::ArchiveMotion) {
         m_lastInput = now;
+        if (timer.isActive() && m_archiveOverview && timer.interval() == 33 && frameIntervalMs() <= 0) {
+            timer.start(0);
+        }
     }
     if (source == WakeSource::Input) {
         // 竖屏详情的输入只操作 HUD，不能反复重置镜头收束计数。
@@ -883,7 +975,7 @@ void Engine::refreshPlayback() {
         return;
     }
     step(m_animationTime);
-    if (m_discRotating || app->hud.animating(m_animationTime)) {
+    if (m_discRotating || m_discResetting || app->hud.animating(m_animationTime)) {
         wake(false);
     }
 }
@@ -892,12 +984,16 @@ bool Engine::compactLayout() const {
     // 与 ResponsiveHudLayout 的 1080 舞台宽阈值一致。
     return m_width > 0 && m_height > 0 && m_width < m_height;
 }
+bool Engine::compactSearchBackdrop() const {
+    return compactLayout() && scene.mode() == "archive" && !scene.viewerOpen() && scene.glassCase() &&
+           app->hud.dark && app->hud.aggregateSearchOpen();
+}
 bool Engine::compactSceneObscured() const {
     if (scene.mode() == "boot" || scene.viewerOpen()) {
         return false;
     }
     const auto &hud = app->hud;
-    return !hud.modal.isEmpty() || hud.lyricsMode || hud.commentsMode ||
+    return (!hud.modal.isEmpty() && !compactSearchBackdrop()) || hud.lyricsMode || hud.commentsMode ||
            (scene.mode() == "detail" && app->music.current.value("kind") != "song");
 }
 /** 隐藏与已停稳页面继续推进 HUD，场景只在路由、选中曲目或可见视口变化时恢复。 */
@@ -910,7 +1006,9 @@ bool Engine::compactScenePaused() const {
     return canReuseFrozenScene() || (layer == SceneLayer::Hidden && compactSceneObscured());
 }
 bool Engine::canReuseFrozenScene() const {
-    return m_hasFrozenScene && scene.mode() == "detail" && !scene.viewerOpen() &&
+    const bool search = compactSearchBackdrop() && m_frame.value("mode") == "archive" &&
+                        m_frame.value("glassCase").toBool();
+    return m_hasFrozenScene && (search || scene.mode() == "detail") && !scene.viewerOpen() &&
            scene.selection() == m_frame.value("selected").toInt() && !m_sceneViewportDirty &&
            scene.themeSettled() && app->hud.dark == m_sceneDark &&
            app->music.current.value("key") == m_current.value("key");
@@ -1038,7 +1136,7 @@ void Engine::tick() {
     const bool sceneWork =
         !scenePaused && (scene.changed() || !m_sceneSleeping || m_frame.value("pendingAnimations").toBool());
     const bool workPending = inputPending || m_pressed || m_archivePress || m_archiveOverview ||
-                             m_archiveWheelEnd >= 0 || sceneWork || m_discRotating ||
+                             m_archiveWheelEnd >= 0 || sceneWork || m_discRotating || m_discResetting ||
                              app->hud.animating(m_animationTime) || hudTransition ||
                              m_temporalFramesRemaining > 0 || m_frame.value("mode") == "boot";
     if (!inputPending && !hudTransition && !scenePaused && !bootPlaying) {
@@ -1117,8 +1215,8 @@ void Engine::tick() {
 #endif
     // RHINE_TICK_MS 仍可作为排障时人为压帧的覆盖值（>0 时生效）。
     const int fixedMs = frameIntervalMs();
-    const bool rotationOnly = m_discRotating && m_sceneSleeping && !app->hud.animating(m_animationTime) &&
-                              now - m_lastInput >= 750 && !m_pressed;
+    const bool rotationOnly = (m_discRotating || m_discResetting) && m_sceneSleeping &&
+                              !app->hud.animating(m_animationTime) && now - m_lastInput >= 750 && !m_pressed;
     // C04：节奏只由"上一份快照有没有被消费"决定。tick() 内部量到的 frameNs-stepNs
     // 测不到呈现阻塞（呈现工作在别的回调里），原来用它推断节流只会恒定落到 1ms。
     int intervalMs = m_pacing.awaitingConsumption() ? 1 : 0;
@@ -1128,6 +1226,12 @@ void Engine::tick() {
         intervalMs = int(qMax<qint64>(1, remainingNs / 1000000));
     }
     if (rotationOnly) {
+        intervalMs = 33;
+    }
+    if (compact && m_archiveOverview && now - m_lastInput >= 750 && !m_pressed &&
+        !inputPending && !hudTransition && !app->hud.animating(m_animationTime) &&
+        scene.archiveOverviewBreathingOnly()) {
+        // 只剩资料库呼吸时降低出图节奏，输入和惯性阶段仍用原有帧调度。
         intervalMs = 33;
     }
     timer.setInterval(fixedMs > 0 ? fixedMs : intervalMs);
@@ -1140,7 +1244,8 @@ void Engine::tick() {
     // 用实时成员而非 tick 开头的局部快照：step() 里可能刚把 m_detailGrace 置真。
     const bool settled = nowPaused || (m_sceneSleeping && !scene.changed() && !m_detailGrace);
     if (!forceAnimate && canStopTimer && !m_pressed && settled &&
-        !app->hud.animating(m_animationTime) && !m_discRotating && (!hudTransition || nowPaused) &&
+        !app->hud.animating(m_animationTime) && !m_discRotating && !m_discResetting &&
+        (!hudTransition || nowPaused) &&
         m_frame["mode"] != "boot" && m_temporalFramesRemaining == 0) {
         timer.stop();
         m_sleeping = true;
@@ -1215,6 +1320,36 @@ void Engine::action(QString value) {
         toggleFullscreen();
         return;
     }
+#ifdef Q_OS_WIN
+    if (value == "window:next-screen") {
+        const auto screens = QGuiApplication::screens();
+        if (m_window && screens.size() > 1) {
+            auto *next = screens.at((screens.indexOf(m_window->screen()) + 1) % screens.size());
+            // 复用全屏切换，保留进入全屏前的最大化状态及原生窗口边框。
+            const bool fullscreen = nativeFullscreenRequested();
+            if (fullscreen) {
+                toggleFullscreen();
+            }
+            WindowsWindowSize::moveToScreen(*m_window, *next);
+            if (fullscreen) {
+                toggleFullscreen();
+            }
+        }
+        return;
+    }
+    if (value == "window:drag-fullscreen") {
+        if (m_window && nativeFullscreenRequested()) {
+            // 拖动交给系统后，主窗口可能收不到鼠标释放事件。
+            m_pressed = false;
+            const QScopedValueRollback target(m_fullscreenTarget, std::optional<bool>{false});
+            WindowsWindowSize::dragFromFullscreen(*m_window);
+        }
+        return;
+    }
+#endif
+    if (value == "mobile:archive-begin") {
+        scene.beginArchiveScroll(clock.elapsed());
+    }
     app->hud.action(value);
     // 连续拖动只更新页面位置，不反复同步查询后台播放服务。
     const bool scrollGesture =
@@ -1250,9 +1385,14 @@ void Engine::submitForm(QString account, QString captcha) {
     wake();
 }
 void Engine::setWindow(QWindow *window, QQuickWindow *renderWindow) {
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    if (m_window != window) {
+        m_searchShift = {};
+    }
+#endif
 #ifdef Q_OS_WIN
     if (m_window && m_window != window) {
-        disconnect(m_window, &QWindow::windowStateChanged, this, &Engine::syncWindowCorners);
+        disconnect(m_window, &QWindow::windowStateChanged, this, &Engine::syncWindowState);
     }
     delete m_fullscreenShortcut.data();
 #endif
@@ -1271,13 +1411,13 @@ void Engine::setWindow(QWindow *window, QQuickWindow *renderWindow) {
     if (window) {
         // The MV window has its own F11 shortcut.
         m_fullscreenShortcut = new QShortcut(QKeySequence(Qt::Key_F11), window);
+        m_fullscreenShortcut->setAutoRepeat(false);
         connect(m_fullscreenShortcut, &QShortcut::activated, this, &Engine::toggleFullscreen);
-        connect(window, &QWindow::windowStateChanged, this, &Engine::syncWindowCorners,
+        connect(window, &QWindow::windowStateChanged, this, &Engine::syncWindowState,
                 Qt::UniqueConnection);
-        syncWindowCorners();
     }
+    syncWindowState();
 #endif
-#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     disconnect(m_playerScreenChanged);
     disconnect(m_playerScreenGeometryChanged);
     if (window) {
@@ -1292,7 +1432,6 @@ void Engine::setWindow(QWindow *window, QQuickWindow *renderWindow) {
         m_playerScreenChanged = connect(window, &QWindow::screenChanged, this, watchScreen);
         watchScreen(window->screen());
     }
-#endif
 }
 int Engine::frameIntervalMs() const {
     // 返回 >0 表示「人为覆盖帧间隔」；返回 -1 表示交给 tick() 里的动态自适应。
@@ -1333,10 +1472,15 @@ bool Engine::nativeFullscreenRequested() const {
     return m_fullscreenTarget.value_or(m_window && m_window->windowStates().testFlag(Qt::WindowFullScreen));
 }
 
-void Engine::syncWindowCorners() {
+void Engine::syncWindowState() {
+    const bool fullscreen = nativeFullscreenRequested();
+    if (app->hud.escapeExitsFullscreen != fullscreen) {
+        app->hud.escapeExitsFullscreen = fullscreen;
+        wake(WakeSource::HudInput);
+    }
     if (m_window) {
         const bool maximized = m_window->windowStates().testFlag(Qt::WindowMaximized);
-        setWindowsRoundedCorners(m_window, !nativeFullscreenRequested() && !maximized);
+        setWindowsRoundedCorners(m_window, !fullscreen && !maximized);
     }
 }
 #endif
@@ -1446,6 +1590,18 @@ bool Engine::keyEventImpl(int keyCode, int modifiers, QString text, bool autoRep
         text = "Enter";
         break;
     case Qt::Key_Escape:
+#ifdef Q_OS_WIN
+        // 首次按下可能已经退出全屏，后续连发不能再触发页面返回。
+        if (modifiers == Qt::NoModifier && autoRepeat) {
+            return true;
+        }
+        // 输入框自行处理 Esc，浮层、查看器和资料库概览也保留原来的返回行为。
+        if (modifiers == Qt::NoModifier && nativeFullscreenRequested() && app->hud.modal.isEmpty() &&
+            !scene.viewerOpen() && !m_archiveOverview) {
+            toggleFullscreen();
+            return true;
+        }
+#endif
         text = "Escape";
         break;
 #ifdef Q_OS_ANDROID
@@ -1513,12 +1669,12 @@ void Engine::searchAccepted(QString text, int modifiers) {
     if (modifiers & Qt::ControlModifier) {
         key("Enter", true);
     } else {
-        app->hud.setQuery(text, true);
+        app->hud.submitSearchAndPlay(text);
         wake();
     }
 }
 void Engine::wheelInput(double x, double y, double pixelDelta, double angleDelta) {
-    if (!routeArchiveWheel({x, y}, {0, qRound(pixelDelta)}, {0, qRound(angleDelta)}, Qt::NoScrollPhase)) {
+    if (!routeArchiveWheel({x, y}, {0., pixelDelta}, {0, qRound(angleDelta)}, Qt::NoScrollPhase)) {
         wheel(x, y, pixelDelta != 0 ? pixelDelta : angleDelta / 8, pixelDelta != 0);
     }
 }
@@ -1532,6 +1688,18 @@ void Engine::setGlassSeekExpanded(bool expanded) {
     if (app->hud.setGlassSeekExpanded(expanded)) {
         wake(false);
     }
+}
+void Engine::setPerformancePanelBounds(QRectF bounds) {
+#ifdef Q_OS_DARWIN
+    if (bounds != m_performancePanelBounds) {
+        m_performancePanelBounds = bounds;
+        if (app->hud.glassBackend == NativeHud::GlassBackend::Apple) {
+            wake(false);
+        }
+    }
+#else
+    Q_UNUSED(bounds);
+#endif
 }
 void Engine::query(QString value) {
     app->hud.setQuery(value);
@@ -1564,7 +1732,10 @@ void Engine::handleNavigationKey(const QString &value, bool command, bool fromGa
             } else if (collectionStep != 0 || trackStep != 0) {
                 releaseArchiveGesture();
                 const int direction = collectionStep != 0 ? collectionStep : trackStep;
-                previewArchiveOverview(m_archiveOverview->selected + direction);
+                if (m_archiveOverview->columns.size() > 1) {
+                    scene.recordArchiveScroll(direction, clock.elapsed());
+                    previewArchiveOverview(m_archiveOverview->selected + direction);
+                }
             }
         }
         wake();
@@ -1591,7 +1762,18 @@ void Engine::handleNavigationKey(const QString &value, bool command, bool fromGa
             }
         }
     }
+    auto &music = app->music;
+    const int previousTrack = music.archiveTrackIndex();
+    const int previousColumn = music.archiveColumnPosition();
     app->hud.key(value, command, fromGamepad);
+    if (archiveInput && !command) {
+        if (trackStep != 0 && music.archiveColumnPosition() == previousColumn &&
+            music.archiveTrackIndex() != previousTrack) {
+            scene.recordArchiveScroll(trackStep, clock.elapsed());
+        } else if (collectionStep != 0 && music.archiveColumnPosition() != previousColumn) {
+            scene.recordArchiveScroll(collectionStep, clock.elapsed());
+        }
+    }
     wake();
 }
 void Engine::settingsSearch(QString text) {
@@ -1668,6 +1850,17 @@ void Engine::pointer(QString type, double x, double y) {
     }
     wake();
 }
+void Engine::hoverPlayerOverflow(bool inside, double x, double y) {
+    auto &hud = app->hud;
+    const auto &bounds = hud.playerOverflowBounds ? hud.playerOverflowBounds : hud.playerOverflowTrigger;
+    const bool open = inside && bounds && bounds->contains(x, y);
+    if (open != hud.playerOverflowPointer.has_value()) {
+        hud.playerOverflowPointer = open ? std::optional{QPointF(x, y)} : std::nullopt;
+        wake();
+    } else if (open) {
+        hud.playerOverflowPointer = QPointF(x, y);
+    }
+}
 bool Engine::coalescingTrackDrag() const {
 #ifdef Q_OS_WIN
     return m_archivePress && m_archivePress->moving && !m_archiveOverview;
@@ -1688,7 +1881,8 @@ bool Engine::archiveInputHit(QPointF point) const {
             return true;
         }
     }
-    if (app->hud.playerBounds && app->hud.playerBounds->contains(point)) {
+    if ((app->hud.playerBounds && app->hud.playerBounds->contains(point)) ||
+        (app->hud.playerOverflowBounds && app->hud.playerOverflowBounds->contains(point))) {
         return true;
     }
     const bool list = app->hud.trackListMode;
@@ -1748,6 +1942,7 @@ void Engine::syncArchiveScene() {
     QJsonArray columns;
     for (const auto &column : archiveColumns) {
         columns.append(QJsonObject{{"key", column.key},
+                                   {"collection", column.collection},
                                    {"title", column.title},
                                    {"kind", column.kind},
                                    {"position", column.position},
@@ -1810,6 +2005,7 @@ void Engine::releaseArchiveGesture() {
 
 void Engine::cancelArchiveInput() {
     cancelArchiveSwipePlayback();
+    m_archiveDoubleClick.clear();
     if (m_archiveOverview) {
         m_archiveColumnKeyAt = -1;
         scene.setArchiveOverviewPositions(std::nullopt);
@@ -2054,6 +2250,7 @@ void Engine::advanceArchiveInput(qint64 now) {
         return;
     }
     if (!compactLayout() && m_archivePress && !m_archivePress->moving && now - m_archivePress->started >= ArchiveHoldMs) {
+        m_archiveDoubleClick.clear();
         openArchiveOverview();
         return;
     }
@@ -2063,7 +2260,8 @@ void Engine::advanceArchiveInput(qint64 now) {
         cancelArchiveInput();
         const int count = int(music.libraryItems().size());
         if (count > 0 && offset != 0) {
-            if (!music.archiveTrackHasMore() || track + offset < count) {
+            const bool clamped = app->hud.trackListMode && std::clamp(track + offset, 0, count - 1) == track;
+            if (!clamped && (!music.archiveTrackHasMore() || track + offset < count)) {
                 scene.setArchiveCommitOffset(0, offset);
                 m_archiveDirty = true;
             }
@@ -2080,7 +2278,12 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
     }
     if (type == "pointercancel" || type == "lostpointercapture") {
         const bool handled = m_archivePointerSequence;
-        releaseArchiveGesture();
+        m_archiveDoubleClick.clear();
+        if (app->hud.trackListMode && !m_archivePress && !m_archiveOverview) {
+            m_archivePointerSequence = false;
+        } else {
+            releaseArchiveGesture();
+        }
         return handled;
     }
     if (!archiveInputAvailable(true)) {
@@ -2088,8 +2291,14 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
         return false;
     }
     const bool compact = compactLayout();
-    if ((!scene.hasArchiveTracks() && !(compact && m_archiveOverview)) || app->hud.trackListMode) {
+    if (!scene.hasArchiveTracks() && !(compact && m_archiveOverview)) {
         cancelArchiveInput();
+        return true;
+    }
+    if (app->hud.trackListMode) {
+        if (m_archivePress || m_archiveOverview) {
+            cancelArchiveInput();
+        }
         return true;
     }
     if (type == "pointerdown") {
@@ -2098,7 +2307,9 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
         if (!archiveInputHit(point)) {
             const auto &music = app->music;
             const int track = music.archiveTrackIndex();
-            m_archivePress = ArchivePress{point, clock.elapsed(), music.archiveColumnPosition(), track, track};
+            const qint64 now = clock.elapsed();
+            m_archivePress = ArchivePress{point, now, music.archiveColumnPosition(), track, track};
+            scene.beginArchiveScroll(now);
             m_archiveSwipeTimer.stop();
             if (m_archiveOverview) {
                 const auto &overview = *m_archiveOverview;
@@ -2106,6 +2317,8 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
                 m_archivePress->overviewLane = -overview.basePosition + scene.archiveLaneCameraOffset();
                 scene.setArchiveIndexHover(std::nullopt);
             }
+        } else {
+            m_archiveDoubleClick.clear();
         }
         return true;
     }
@@ -2132,14 +2345,17 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
     if (type != "pointermove" && type != "pointerup") {
         return true;
     }
-    advanceArchiveInput(clock.elapsed());
+    const qint64 now = clock.elapsed();
+    advanceArchiveInput(now);
     if (!m_archivePress) {
         return true;
     }
     auto &press = *m_archivePress;
     const auto displacement = point - press.origin;
+    const bool compactColumnForward = displacement.x() > 0;
     const bool moved = std::hypot(displacement.x(), displacement.y()) * (m_height / 1080.) > 8.;
     if (moved || press.moving) {
+        double scrollTravel = 0.;
         auto &music = app->music;
         if (!press.moving) {
             press.moving = true;
@@ -2149,10 +2365,14 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
             if (!m_archiveOverview->columns.isEmpty()) {
                 const auto motion = point - press.lastDragPoint;
                 const auto delta = compact
-                                       ? (press.horizontal ? motion.x() : motion.y())
+                                       ? (press.horizontal ? motion.x() : -motion.y())
                                        : QPointF::dotProduct(motion, scene.archiveColumnAxis());
                 auto &overview = *m_archiveOverview;
-                press.overviewLane -= delta / scene.archiveColumnPitch();
+                const double laneTravel = delta / scene.archiveColumnPitch();
+                press.overviewLane -= laneTravel;
+                if (overview.columns.size() > 1) {
+                    scrollTravel = laneTravel;
+                }
                 press.lastDragPoint = point;
                 const double index = overview.columns.size() == 1
                     ? overview.selected + overview.lane(overview.selected) - press.overviewLane
@@ -2160,17 +2380,24 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
                 previewArchiveOverview(index, true);
             }
         } else if (compact && press.horizontal) {
-            const int offset = music.archiveColumnStepOffset(displacement.x() < 0);
+            const int offset = music.archiveColumnStepOffset(compactColumnForward);
             const double progress = std::clamp(std::abs(displacement.x()) / ArchiveTrackDragPitch, 0., 1.);
-            scene.setArchiveGesture(false, std::clamp(offset, -1, 1) * progress);
+            const double preview = std::clamp(offset, -1, 1) * progress;
+            scrollTravel = preview - press.scrollPosition;
+            press.scrollPosition = preview;
+            scene.setArchiveGesture(false, preview);
         } else if (const auto trackCount = music.libraryItems().size(); trackCount > 0) {
             const double distance = press.horizontal ? displacement.x() : displacement.y();
             const double position = press.track - distance / ArchiveTrackDragPitch;
             press.target = qRound(position);
             const auto last = double(trackCount - 1);
             const auto preview = music.archiveTrackHasMore() ? std::min(position, last) : position;
-            scene.setArchiveGesture(false, 0, preview - press.track);
+            const double rowOffset = preview - press.track;
+            scrollTravel = rowOffset - press.scrollPosition;
+            press.scrollPosition = rowOffset;
+            scene.setArchiveGesture(false, 0, rowOffset);
         }
+        scene.recordArchiveScroll(scrollTravel, now);
     }
     if (type == "pointerup") {
         const auto done = press;
@@ -2191,12 +2418,12 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
         }
         auto &music = app->music;
         if (done.moving) {
+            m_archiveDoubleClick.clear();
             if (compact && done.horizontal) {
                 if (std::abs(displacement.x()) >= ArchiveTrackDragPitch / 2.) {
-                    const bool forward = displacement.x() < 0;
-                    const int offset = music.archiveColumnStepOffset(forward);
+                    const int offset = music.archiveColumnStepOffset(compactColumnForward);
                     cancelArchiveSwipePlayback();
-                    if (offset != 0 && music.archiveMoveColumn(forward ? 1 : -1)) {
+                    if (offset != 0 && music.archiveMoveColumn(compactColumnForward ? 1 : -1)) {
                         scene.setArchiveCommitOffset(offset, 0);
                         m_archiveDirty = true;
                     }
@@ -2235,14 +2462,28 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
                         }
                     }
                 }
-                app->hud.clickArchiveDisc(target);
+                const auto *hints = QGuiApplication::styleHints();
+                const int intervalMs = hints->mouseDoubleClickInterval();
+                const int distance = hints->mouseDoubleClickDistance();
+                const double stageScale = m_height > 0. ? m_height / 1080. : 1.;
+                if (m_archiveDoubleClick.tap(done.position, target, clock.elapsed(), point * stageScale,
+                                             intervalMs, distance, app->hud.hasArchiveDiscDoubleClickAction())) {
+                    app->hud.doubleClickArchiveDisc(target);
+                } else {
+                    app->hud.clickArchiveDisc(target);
+                }
+            } else {
+                // 未命中当前列唱片（如点击空白区域），清除双击候选避免隔空连点误判。
+                m_archiveDoubleClick.clear();
             }
+        } else {
+            m_archiveDoubleClick.clear();
         }
     }
     return true;
 }
 
-bool Engine::routeArchiveWheel(QPointF point, QPoint pixel, QPoint angle, Qt::ScrollPhase phase) {
+bool Engine::routeArchiveWheel(QPointF point, QPointF pixel, QPoint angle, Qt::ScrollPhase phase) {
     const bool compact = compactLayout();
     if (m_archiveOverview && archiveInputAvailable(compact)) {
         return !compact || point.y() < app->hud.state()["archiveListY"].toDouble();
@@ -2255,6 +2496,7 @@ bool Engine::routeArchiveWheel(QPointF point, QPoint pixel, QPoint angle, Qt::Sc
         return true;
     }
     cancelArchiveSwipePlayback();
+    m_archiveDoubleClick.clear();
     auto &music = app->music;
     const int count = int(music.libraryItems().size());
     if (!count) {
@@ -2262,29 +2504,58 @@ bool Engine::routeArchiveWheel(QPointF point, QPoint pixel, QPoint angle, Qt::Sc
     }
     if (pixel.isNull() && phase == Qt::NoScrollPhase) {
         if (angle.y() != 0) {
-            app->hud.scrollArchiveTracks(angle.y() < 0 ? 1 : -1);
+            const int step = angle.y() < 0 ? 1 : -1;
+            const int before = music.archiveTrackIndex();
+            app->hud.scrollArchiveTracks(step);
+            if (before != music.archiveTrackIndex()) {
+                scene.recordArchiveScroll(step, clock.elapsed());
+            }
             wake();
         }
         return true;
     }
+    const qint64 now = clock.elapsed();
     const bool starting = phase == Qt::ScrollBegin || m_archiveWheelEnd < 0;
     if (starting) {
+        scene.beginArchiveScroll(now);
         m_archiveWheelTrack = music.archiveTrackIndex();
         m_archiveWheelColumn = music.archiveColumnPosition();
         m_archiveWheelDistance = 0;
     }
+    const double previousDistance = m_archiveWheelDistance;
     if (std::abs(pixel.y()) >= std::abs(pixel.x())) {
         const auto delta = pixel.isNull() ? angle.y() / 2.4 : pixel.y();
         m_archiveWheelDistance -= delta;
     }
-    const auto now = clock.elapsed();
     m_archiveWheelEnd = phase == Qt::ScrollEnd ? now : now + 150;
-    if (!app->hud.trackListMode) {
+    if (app->hud.trackListMode) {
+        const int step = int(std::trunc(m_archiveWheelDistance / ArchiveTrackDragPitch));
+        if (step != 0) {
+            m_archiveWheelDistance -= step * ArchiveTrackDragPitch;
+            const int before = music.archiveTrackIndex();
+            app->hud.scrollArchiveTracks(step);
+            if (before != music.archiveTrackIndex()) {
+                scene.recordArchiveScroll(step, now);
+            } else {
+                // 到达列表边界未发生翻页时清零余量，避免反向回拉还要先抵消越界死区。
+                m_archiveWheelDistance = 0;
+            }
+            m_archiveWheelTrack = music.archiveTrackIndex();
+            m_archiveWheelColumn = music.archiveColumnPosition();
+        }
+    } else {
         const double offset = m_archiveWheelDistance / ArchiveTrackDragPitch;
         const auto preview = music.archiveTrackHasMore()
                                  ? std::min(offset, double(count - 1 - m_archiveWheelTrack))
                                  : offset;
         scene.setArchiveGesture(false, 0, preview);
+        const double previousOffset = previousDistance / ArchiveTrackDragPitch;
+        const double previousPreview = music.archiveTrackHasMore()
+                                            ? std::min(previousOffset, double(count - 1 - m_archiveWheelTrack))
+                                            : previousOffset;
+        if (!starting) {
+            scene.recordArchiveScroll(preview - previousPreview, now);
+        }
     }
     advanceArchiveInput(now);
 #ifdef Q_OS_WIN
@@ -2458,7 +2729,7 @@ void Engine::acceptArchiveSpineColor(const QString &url, QColor color) {
     }
 }
 
-void Engine::step(double time) {
+void Engine::step(double seconds) {
     if (!ready()) {
         return;
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
@@ -2499,6 +2770,8 @@ void Engine::step(double time) {
         app->music.restoreArchiveView();
     }
     syncArchiveScene();
+    scene.setArchiveScrolling((m_archivePress && m_archivePress->moving) || m_archiveWheelEnd >= 0 ||
+                              app->hud.compactArchiveScrolling());
     if (applicationTimer.isValid()) {
         scene.timings.archiveSyncMs = applicationTimer.nsecsElapsed() / 1e6;
     }
@@ -2511,9 +2784,14 @@ void Engine::step(double time) {
     }
     updateArchiveGestureHint(clock.elapsed());
     auto glassBackend = NativeHud::GlassBackend::None;
-    if (scene.glassCase() && m_renderWindow) {
+#ifdef Q_OS_DARWIN
+    const bool spotlightGlass = app->hud.spotlightSearchOpen();
+#else
+    constexpr bool spotlightGlass = false;
+#endif
+    if ((scene.glassCase() || spotlightGlass) && m_renderWindow) {
         const auto api = m_renderWindow->rendererInterface()->graphicsApi();
-        if (m_width > m_height && api != QSGRendererInterface::Metal &&
+        if (scene.glassCase() && m_width > m_height && api != QSGRendererInterface::Metal &&
             api != QSGRendererInterface::Unknown && api != QSGRendererInterface::Null) {
             glassBackend = NativeHud::GlassBackend::Frosted;
         }
@@ -2539,11 +2817,9 @@ void Engine::step(double time) {
     if (applicationTimer.isValid()) {
         applicationTimer.restart();
     }
-#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     const auto *screen = m_window ? m_window->screen() : nullptr;
     app->hud.setDesktopPlayerViewport(m_height, screen ? screen->geometry().height() : 0.);
-#endif
-    const auto object = app->step(time, m_width / (m_height / 1080), reuse && !archiveChanged, m_width);
+    const auto object = app->step(seconds, m_width / (m_height / 1080), reuse && !archiveChanged, m_width);
     if (applicationTimer.isValid()) {
         scene.timings.applicationMs = applicationTimer.nsecsElapsed() / 1e6;
     }
@@ -2557,7 +2833,7 @@ void Engine::step(double time) {
     if (app->hud.glassBackend == NativeHud::GlassBackend::Apple) {
         m_appleHudGlass->update(app->hud.glassPageSurface, app->hud.glassPlayerSurface,
                                 app->hud.glassQueueFeedbackSurface, app->hud.glassSurfaces,
-                                object["state"].toObject(), m_glyphs, host);
+                                object["state"].toObject(), m_performancePanelBounds, m_glyphs, host);
         if (app->hud.nativeBottomBarInset != m_appleHudGlass->bottomBarInset()) {
             wake(false);
         }
@@ -2682,6 +2958,7 @@ void Engine::step(double time) {
     }
     const bool compactSong = compact && hudState.value("songPanelTop").isDouble();
     const bool dedicatedScene = m_frame.value("viewer").toBool() || m_frame.value("mode") == "boot";
+    const bool lyricsCoverScene = hudState.value("playerModeProgress").toDouble() >= .999;
     const bool compactHome = compact && m_frame.value("mode") == "archive" && !compactSceneObscured();
     const auto cover = object["cover"].toString();
     const auto coverRevision = host.image(cover).cacheKey();
@@ -2691,25 +2968,40 @@ void Engine::step(double time) {
         m_discIdentity = identity;
         m_discAngle = 0;
     }
-    const bool wasRotating = m_discRotating;
     const bool playing = !player.loading && !player.failed && player.state["playing"].toBool();
-    m_discRotating = m_visible && app->hud.discRotation && PlatformFeatures::discRotationAvailable() &&
-                     !app->hud.reduced && app->hud.modal.isEmpty() &&
+    // 设置关掉（平台不支持、减弱动态同属设置语义）之后没有任何旋转来源，已经转开的
+    // 唱片必须回正，否则封面标签会停在随机角度上（issue #150）。这里把「设置要求旋转」
+    // 与「这一帧真的在转」分开：暂停、弹窗、翻页只冻结角度，设置关闭才回正。
+    const bool rotationRequested = DiscRotation::requested(
+        app->hud.discRotation, PlatformFeatures::discRotationAvailable(), app->hud.reduced);
+    m_discRotating = m_visible && rotationRequested && app->hud.modal.isEmpty() &&
                      (!compact || (compactSong && !app->hud.lyricsMode)) &&
                      m_frame.value("mode") == "detail" && !m_frame.value("viewer").toBool() &&
                      current["kind"] == "song" && PlaybackQueue::identity(current) == identity && playing;
+    m_discAngle = DiscRotation::step(m_discAngle, seconds - m_discTime, m_discRotating, rotationRequested,
+                                     app->hud.reduced);
+    m_discTime = seconds;
+    // 回正同样是动画：引擎必须按旋转那套判据保持调度（workPending / 定时器 / 休眠），
+    // 否则会在回正途中判「没有工作」直接休眠，角度就冻在半路。
+    m_discResetting = !rotationRequested && !DiscRotation::settled(m_discAngle);
     SceneLayer layer = SceneLayer::Live;
     if (compact && !dedicatedScene) {
-        if (compactSong) {
+        const bool searchBackdrop = compactSearchBackdrop();
+        if (lyricsCoverScene || (!searchBackdrop && !compactSong && !compactHome)) {
+            layer = SceneLayer::Hidden;
+        } else if (searchBackdrop) {
+            // 检索期间保留最后一帧唱片柜，让列表更新无需持续渲染 3D。
+            if (scene.themeSettled()) {
+                layer = SceneLayer::Frozen;
+            }
+        } else if (compactSong) {
             // 等原有镜头、唱片解密与归位收束，停稳后把最后一张场景纹理留在详情顶部。
             const bool settled = (keepFrozen && scene.themeSettled()) || scene.detailSettled();
-            if (settled && !m_discRotating) {
+            if (settled && !m_discRotating && !m_discResetting) {
                 layer = SceneLayer::Frozen;
             } else if (!settled) {
                 m_sceneSleeping = false;
             }
-        } else if (!compactHome) {
-            layer = SceneLayer::Hidden;
         }
     }
     const bool layerNeedsDraw = m_hiddenSceneDirty ||
@@ -2720,16 +3012,10 @@ void Engine::step(double time) {
     if (sceneLayerVisible()) {
         m_hiddenSceneDirty = false;
     }
-    if (wasRotating && m_discRotating) {
-        // 20 秒一圈；接续可见视觉时钟，暂停或隐藏期间不补转。
-        m_discAngle = std::fmod(m_discAngle + std::clamp(time - m_discTime, 0., .05) *
-                                                  (2 * 3.14159265358979323846 / 20),
-                                2 * 3.14159265358979323846);
-    }
-    m_discTime = time;
     const bool showDiscAngle = current["kind"] == "song" && PlaybackQueue::identity(current) == identity;
     m_frame["discAngle"] = showDiscAngle ? m_discAngle : 0;
-    const bool discChanged = m_discRotating || previousDiscAngle != m_frame.value("discAngle").toDouble();
+    const bool discChanged = m_discRotating || m_discResetting ||
+                             previousDiscAngle != m_frame.value("discAngle").toDouble();
     // 封面解码完成时命令流是逐字相同的（image 命令只带 key），单靠命令流比对
     // 会以为"什么都没变"，HUD 上那张图就永远不刷新。这里单独记一笔。
     [[maybe_unused]] const bool coverArrived = coverRevision != m_coverRevision;
@@ -2800,7 +3086,8 @@ void Engine::step(double time) {
     const double stageWidth = m_height > 0 ? m_width / (m_height / 1080) : 1920;
     const QSizeF stageSize(stageWidth, 1080);
 #ifdef Q_OS_IOS
-    const bool forceFullDuringTransition = clock.elapsed() < m_hudTransitionUntilMs || m_detailGrace;
+    // 脏区计算已跟踪淡入的透明度和裁剪。仅场景路由切换的首帧强制整层刷新。
+    const bool forceFullDuringTransition = pageSwitch;
 #else
     // 桌面按命令的作用域计算淡入的脏区。
     constexpr bool forceFullDuringTransition = false;
@@ -2931,8 +3218,8 @@ void Engine::step(double time) {
         emit stateChanged();
     }
     auto hits = object["hits"].toArray().toVariantList();
-    if (hits != m_hits) {
-        m_hits = hits;
+    if (m_hitsGate.submit(hits, PluginControl::synchronousBlockingDepth() > 0)) {
+        m_hits = m_hitsGate.value();
         emit hitsChanged();
     }
     if (scene.isProfiling()) {
@@ -3165,11 +3452,25 @@ int Engine::selfTest() {
             return false;
         }
         sawRhineFade = false;
-        const bool returned = hidesRhineSpines(810) && sawRhineFade;
-        if (!returned) {
+        if (!hidesRhineSpines(810) || !sawRhineFade) {
             qCritical() << "Portrait Rhine did not fade back into the rack appearance";
+            return false;
         }
-        return returned;
+        if (!music.openArchiveSnapshot("Portrait glass", QJsonArray{first, second}, first, false, true)) {
+            return false;
+        }
+        advance(tick + 1);
+        if (probe.frame().value("motionRenderLow").toBool() != PlatformFeatures::isIPhone()) {
+            qCritical() << "Collection switch did not select the platform motion resolution";
+            return false;
+        }
+        advance(tick + 360);
+        if (probe.frame().value("motionRenderLow").toBool()) {
+            qCritical() << "Collection switch did not restore the cap when the scene settled";
+            return false;
+        }
+        qInfo() << "Collection switch used the platform motion resolution and settled at the cap";
+        return true;
     };
     const bool portraitSpines = portraitSpineThemes();
     qInfo() << "Portrait glass spine artwork and hidden Rhine spines during extraction:"
@@ -3323,15 +3624,33 @@ int Engine::selfTest() {
         if (!hasAction("archive:overview:open") || !capture("tracks")) {
             return false;
         }
+        // 清除静态预览，移动和抬手都发生在下一次渲染前。
+        probe.scene.setMode("archive");
         drag({0., -ArchiveTrackDragPitch});
         if (music.archiveColumnPosition() != search || music.archiveTrackIndex() != 1) {
             return false;
         }
-        drag({ArchiveTrackDragPitch, 0.});
+        probe.step(2.05);
+        if (!probe.frame().value("motionRenderLow").toBool()) {
+            qCritical() << "Fast compact swipe released before sampling did not request 60%";
+            return false;
+        }
+        emit probe.host.preferenceChanged("dynamic-resolution", "off");
+        probe.step(2.06);
+        if (probe.frame().value("motionRenderLow").toBool()) {
+            qCritical() << "Turning off dynamic resolution did not restore the cap";
+            return false;
+        }
+        drag({-ArchiveTrackDragPitch, 0.});
         if (music.archiveColumnPosition() != discovery) {
             return false;
         }
         probe.step(2.2);
+        if (probe.frame().value("motionRenderLow").toBool()) {
+            qCritical() << "An archive swipe lowered resolution while the setting was off";
+            return false;
+        }
+        emit probe.host.preferenceChanged("dynamic-resolution", "on");
         probe.action("archive:overview:open");
         probe.advanceArchiveInput(probe.clock.elapsed());
         for (int frame = 0; frame < 45; ++frame) {
@@ -3340,6 +3659,21 @@ int Engine::selfTest() {
         const QString chooseSearch = QStringLiteral("archive:overview:choose:%1").arg(search);
         if (!probe.m_archiveOverview || !hasAction(chooseSearch) || hasAction("mobile:playlist-search") ||
             probe.app->hud.state()["archiveListY"].toDouble() != listY || !capture("collections")) {
+            return false;
+        }
+        const int initialOverviewIndex = probe.m_archiveOverview->selected;
+        const double pitch = probe.scene.archiveColumnPitch();
+        probe.pointer("pointerdown", start.x(), start.y());
+        probe.pointer("pointermove", start.x(), start.y() - pitch);
+        if (probe.m_archiveOverview->selected != initialOverviewIndex + 1) {
+            qCritical() << "Swiping up in the portrait archive overview did not preview the next collection";
+            return false;
+        }
+        probe.pointer("pointermove", start.x(), start.y());
+        probe.pointer("pointerup", start.x(), start.y());
+        if (probe.m_archiveOverview->selected != initialOverviewIndex ||
+            music.archiveColumnPosition() != discovery) {
+            qCritical() << "Swiping down in the portrait archive overview did not restore the preview";
             return false;
         }
         probe.action(chooseSearch);
@@ -3363,11 +3697,11 @@ int Engine::selfTest() {
         if (music.archiveColumnPosition() != search || music.archiveTrackIndex() != 0) {
             return false;
         }
-        drag({ArchiveTrackDragPitch, 0.});
+        drag({-ArchiveTrackDragPitch, 0.});
         if (music.archiveColumnPosition() != discovery) {
             return false;
         }
-        drag({-ArchiveTrackDragPitch, 0.});
+        drag({ArchiveTrackDragPitch, 0.});
         if (music.archiveColumnPosition() != search) {
             return false;
         }
@@ -3438,7 +3772,7 @@ int Engine::selfTest() {
             music.skipDetailOnSwitch = skip;
             music.player.current = nextSong;
             music.player.changed();
-            music.player.trackSelected(nextSong);
+            music.player.trackSelected(nextSong, PlaybackQueue::identity(previousTrack));
             held = held && scene.mode() == "archive" && m_archiveOverview &&
                    m_archiveOverview->position() == keySelection;
         }
@@ -3542,6 +3876,28 @@ int Engine::selfTest() {
         held = held && music.archiveTrackIndex() == track && music.current["id"] == song["id"] &&
                music.player.current["id"] == nextSong["id"] && !m_archiveSwipePlayback &&
                !m_archiveSwipeTimer.isActive() && scene.mode() == "archive";
+        // 孤星模式：触控接管取消指针序列、以及亚像素纵向拖动，仍应实时滚动列表。
+        app->hud.trackListMode = true;
+        step(2.16);
+        host.preferenceChanged("archive-wheel-action", "preview");
+        pointer("pointerdown", 1200., 500.);
+        pointer("pointercancel", 0., 0.);
+        for (int step = 0; step < 30; ++step) {
+            wheelInput(1200., 500., -0.4, 0.);
+        }
+        wheelInput(1200., 500., -42., 0.);
+        pointer("pointermove", 1200., 520.);
+        held = held && music.archiveTrackIndex() == track + 1;
+        // 滑到列表末尾后继续向下滑不再跳回列表头。
+        wheelInput(1200., 500., -(ArchiveTrackDragPitch + 4.), 0.);
+        held = held && music.archiveTrackIndex() == track + 1;
+        wheelInput(1200., 500., ArchiveTrackDragPitch + 4., 0.);
+        held = held && music.archiveTrackIndex() == track;
+        // 滑到列表顶部后继续向上滑不再跳回列表尾。
+        wheelInput(1200., 500., ArchiveTrackDragPitch + 4., 0.);
+        held = held && music.archiveTrackIndex() == track;
+        app->hud.trackListMode = false;
+        cancelArchiveInput();
 #ifdef Q_OS_WIN
         host.preferenceChanged("archive-wheel-action", "preview");
         m_inputPending = false;
@@ -3618,6 +3974,70 @@ int Engine::selfTest() {
         qCritical() << "Desktop archive Enter shortcuts or custom binding failed";
     }
     ok &= archiveShortcuts;
+
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+    const auto checkSearchShortcut = [&] {
+        QWindow window;
+        Engine probe(root(), true);
+        probe.setWindow(&window);
+        probe.scene.setMode("archive");
+        window.installEventFilter(&probe);
+        auto &hud = probe.app->hud;
+        const auto key = [&](QEvent::Type type, Qt::Key code = Qt::Key_Shift,
+                             Qt::KeyboardModifiers modifiers = Qt::ShiftModifier, bool repeat = false) {
+            QKeyEvent event(type, code, modifiers, {}, repeat);
+            QCoreApplication::sendEvent(&window, &event);
+        };
+        const auto tap = [&] {
+            key(QEvent::KeyPress);
+            key(QEvent::KeyRelease);
+        };
+
+        tap();
+        key(QEvent::KeyPress);
+        key(QEvent::ShortcutOverride, Qt::Key_Tab);
+        key(QEvent::KeyRelease);
+        if (!hud.modal.isEmpty()) {
+            return false;
+        }
+        key(QEvent::KeyPress);
+        key(QEvent::KeyPress, Qt::Key_Shift, Qt::ShiftModifier, true);
+        probe.m_searchShift.pressedAt = probe.clock.elapsed() - SearchShiftIntervalMs - 1;
+        key(QEvent::KeyRelease);
+        if (!hud.modal.isEmpty() || probe.m_searchShift.lastTapAt) {
+            return false;
+        }
+        tap();
+        probe.m_searchShift.lastTapAt = probe.clock.elapsed() - SearchShiftIntervalMs - 1;
+        tap();
+        if (!hud.modal.isEmpty()) {
+            return false;
+        }
+        QEvent deactivate(QEvent::WindowDeactivate);
+        QCoreApplication::sendEvent(&window, &deactivate);
+        tap();
+        if (!hud.modal.isEmpty()) {
+            return false;
+        }
+        key(QEvent::KeyPress);
+        if (!hud.modal.isEmpty()) {
+            return false;
+        }
+        key(QEvent::KeyRelease);
+        if (!hud.spotlightSearchOpen() || hud.closing) {
+            return false;
+        }
+        hud.query = "Already editing";
+        tap();
+        tap();
+        return hud.spotlightSearchOpen() && hud.query == "Already editing" && !hud.closing;
+    };
+    const bool searchShortcut = checkSearchShortcut();
+    if (!searchShortcut) {
+        qCritical() << "Double Shift did not open Spotlight or interrupted normal keyboard input";
+    }
+    ok &= searchShortcut;
+#endif
 
     const auto hotSpineCache = [&] {
         if (!spineCacheStorage.isValid() || !AppStorage::initializePortable(spineCacheStorage.path()).isEmpty()) {
@@ -3876,6 +4296,93 @@ int Engine::selfTest() {
             return false;
         }
 
+        QJsonArray archiveSongs{searchSong};
+        for (int i = 1; i < 20; ++i) {
+            if (i == 7) {
+                archiveSongs.append(nextSong);
+                continue;
+            }
+            if (i == 8) {
+                archiveSongs.append(playingSong);
+                continue;
+            }
+            auto song = searchSong;
+            const auto id = QStringLiteral("scroll-fixture-%1").arg(i);
+            song["id"] = id;
+            song["key"] = id;
+            archiveSongs.append(song);
+        }
+        if (!switchMusic.openArchiveSnapshot("Playback scroll", archiveSongs, searchSong, false)) {
+            return false;
+        }
+        double scrollTime = 2.2;
+        const auto settlePlaybackScroll = [&] {
+            for (int i = 0; i < 150; ++i) {
+                switchProbe.step(scrollTime += 1. / 30.);
+            }
+        };
+        const auto playbackScrollLow = [&] {
+            return switchProbe.frame().value("motionRenderLow").toBool();
+        };
+        switchProbe.action("setting:skip-detail-on-switch:on");
+        settlePlaybackScroll();
+        switchMusic.player.queue.syncSnapshot({searchSong, nextSong}, 0);
+        switchMusic.player.current = searchSong;
+        switchProbe.action("player:next");
+        switchProbe.step(scrollTime += 1. / 30.);
+        if (switchMusic.archiveTrackIndex() != 7 || playbackScrollLow()) {
+            qCritical() << "A seven-track playback jump must use the cap";
+            return false;
+        }
+        switchProbe.action("player:prev");
+        settlePlaybackScroll();
+        switchMusic.player.queue.syncSnapshot({searchSong, playingSong}, 0);
+        switchMusic.player.current = searchSong;
+        switchProbe.action("player:next");
+        switchProbe.step(scrollTime += 1. / 30.);
+        if (switchMusic.archiveTrackIndex() != 8 || !playbackScrollLow()) {
+            qCritical() << "An eight-track playback jump must use the low tier from its first frame";
+            return false;
+        }
+        switchProbe.step(scrollTime += 1. / 30.);
+        if (!playbackScrollLow()) {
+            qCritical() << "The low tier must persist while the playback camera moves";
+            return false;
+        }
+        settlePlaybackScroll();
+        if (playbackScrollLow()) {
+            qCritical() << "Playback scroll did not restore the cap after settling";
+            return false;
+        }
+        switchProbe.scene.setDynamicResolution(false);
+        switchProbe.action("player:prev");
+        switchProbe.step(scrollTime += 1. / 30.);
+        if (switchMusic.archiveTrackIndex() != 0 || playbackScrollLow()) {
+            qCritical() << "Playback scroll must respect the dynamic resolution setting";
+            return false;
+        }
+        switchProbe.scene.setDynamicResolution(true);
+
+        if (!switchMusic.openArchiveSnapshot("Other collection", {discoveredSong}, discoveredSong, false, true)) {
+            return false;
+        }
+        const int otherPosition = switchMusic.archiveColumnPosition();
+        settlePlaybackScroll();
+        switchProbe.app->hud.skipDetailOnSwitch = false;
+        switchMusic.skipDetailOnSwitch = false;
+        switchProbe.action("player:next");
+        switchProbe.step(scrollTime += 1. / 30.);
+        if (switchMusic.current["key"] != playingSong["key"] ||
+            switchMusic.archiveColumnPosition() == otherPosition || !playbackScrollLow()) {
+            qCritical() << "Cross-collection playback must use the low tier from its first frame";
+            return false;
+        }
+        settlePlaybackScroll();
+        if (playbackScrollLow()) {
+            qCritical() << "Cross-collection playback did not restore the cap after settling";
+            return false;
+        }
+
         NativeScene wrappedScene(root());
         wrappedScene.setMode("archive");
         QJsonArray columns{QJsonObject{{"key", "archive:source:1"}, {"position", 0},
@@ -3895,6 +4402,84 @@ int Engine::selfTest() {
         const auto wrappedFrame = wrappedScene.sample(5.05, true, true);
         if (!wrappedFrame["returningMusicKeys"].toArray().contains(searchSong["key"])) {
             qCritical() << "Adding a queue rack lost the old disc from a wrapped archive rack";
+            return false;
+        }
+        wrappedScene.setMode("archive");
+        for (int i = 1; i <= 360; ++i) {
+            const auto returning = wrappedScene.sample(5.05 + i / 60.);
+            if (returning.contains("motionRenderLow")) {
+                qCritical() << "Returning a disc from the upper resolution changed the locked tier";
+                return false;
+            }
+        }
+        QJsonObject moving;
+        wrappedScene.setArchiveScrolling(true);
+        wrappedScene.beginArchiveScroll(11050);
+        wrappedScene.recordArchiveScroll(.8, 11070);
+        for (int i = 1; i <= 12; ++i) {
+            wrappedScene.setArchiveGesture(false, 0., i % 2 == 0 ? -0.8 : 0.8);
+            moving = wrappedScene.sample(11.05 + i / 120.);
+        }
+        const auto motionCapture = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
+        if (!motionCapture.isEmpty()) {
+            QDir().mkpath(motionCapture);
+            auto fullSizeFrame = moving;
+            fullSizeFrame.remove("motionRenderLow");
+            const auto render = [&](const QJsonObject &frame) {
+                return renderReference(root(), frame, nextSong, {}, {960, 540}, wrappedScene.drawBuffers);
+            };
+            if (!render(moving).save(motionCapture + "/archive-motion-60.png") ||
+                !render(fullSizeFrame).save(motionCapture + "/archive-motion-100.png")) {
+                return false;
+            }
+        }
+        wrappedScene.setArchiveGesture(false);
+        wrappedScene.setArchiveScrolling(false);
+        QJsonObject idle;
+        for (int i = 1; i <= 360; ++i) {
+            idle = wrappedScene.sample(11.15 + i / 60.);
+        }
+        if (!moving.value("motionRenderLow").toBool() || idle.contains("motionRenderLow")) {
+            qCritical() << "Archive motion resolution did not reach 60% or restore the cap"
+                        << moving.value("motionRenderLow") << idle.value("motionRenderLow");
+            return false;
+        }
+
+        wrappedScene.beginArchiveScroll(17150);
+        wrappedScene.recordArchiveScroll(.8, 17170);
+        wrappedScene.sample(17.17);
+        wrappedScene.setMode("detail");
+        if (!wrappedScene.sample(17.19).value("motionRenderLow").toBool() ||
+            !wrappedScene.sample(17.22).value("motionRenderLow").toBool()) {
+            qCritical() << "Extracting the disc changed the sampled 60% tier";
+            return false;
+        }
+        for (int i = 1; i <= 360; ++i) {
+            idle = wrappedScene.sample(17.22 + i / 60.);
+        }
+        if (idle.contains("motionRenderLow")) {
+            qCritical() << "Extraction did not restore the cap when the disc settled";
+            return false;
+        }
+
+        wrappedScene.setMode("archive");
+        if (wrappedScene.sample(23.24).value("motionRenderLow").toBool()) {
+            qCritical() << "The disc must begin returning at the sampled cap";
+            return false;
+        }
+        wrappedScene.beginArchiveScroll(23240);
+        wrappedScene.recordArchiveScroll(.8, 23260);
+        wrappedScene.setArchiveGesture(false, 0., .8);
+        if (!wrappedScene.sample(23.26).value("motionRenderLow").toBool()) {
+            qCritical() << "Fast scrolling before the disc returned did not request 60%";
+            return false;
+        }
+        wrappedScene.setArchiveGesture(false);
+        for (int i = 1; i <= 360; ++i) {
+            idle = wrappedScene.sample(23.26 + i / 60.);
+        }
+        if (idle.contains("motionRenderLow")) {
+            qCritical() << "Scrolling during the return did not restore the cap at rest";
             return false;
         }
         return true;
@@ -3918,6 +4503,10 @@ void Engine::importLocal(QList<QUrl> urls) {
     }
     app->music.importLocal(paths);
     wake();
+}
+
+void Engine::importImpulse(QUrl url) {
+    app->hud.loadImpulse(url);
 }
 
 void Engine::importPluginPackage(QUrl url) {
