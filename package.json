@@ -17,7 +17,8 @@
         "check:provider-literals": "node scripts/check-provider-literals.cjs",
         "format": "node scripts/format.cjs",
         "format:check": "node scripts/format.cjs --check",
-        "lint": "eslint ."
+        "lint": "eslint .",
+        "test:cli": "node --test scripts/test-cli-terminal.cjs"
     },
     "devDependencies": {
         "esbuild": "0.28.2",

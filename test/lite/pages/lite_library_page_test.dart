@@ -242,6 +242,44 @@ void main() {
     await tester.pumpAndSettle();
     expect(refreshes, 1);
   });
+
+  testWidgets('remote library shows loading before its empty state', (
+    tester,
+  ) async {
+    final _LoadingRemoteController controller = _LoadingRemoteController();
+    final LiteNavigation navigation = LiteNavigation('archive');
+    addTearDown(controller.dispose);
+    addTearDown(navigation.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        scrollBehavior: const LiteScrollBehavior(),
+        home: LiteShell(
+          navigation: navigation,
+          pages: <LitePage>[
+            LitePage(
+              'archive',
+              LiteTab.archive,
+              (_) => LiteLibraryPage(
+                controller: controller,
+                tabs: const <LiteLibraryTab>[LiteLibraryTab(1, '喜欢的歌曲')],
+                onOpenItem: (_) {},
+                searchResults: const Center(child: Text('搜索数据')),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('正在读取喜欢的歌曲…'), findsOneWidget);
+    expect(find.text('暂无喜欢的歌曲'), findsNothing);
+
+    controller.finishLoading();
+    await tester.pump();
+    expect(find.text('正在读取喜欢的歌曲…'), findsNothing);
+    expect(find.text('暂无喜欢的歌曲'), findsOneWidget);
+  });
 }
 
 class _Controller extends BasicController {
@@ -312,4 +350,22 @@ class _EmptyController extends BasicController {
 
   @override
   List<SirenSong> get likedSongs => const <SirenSong>[];
+}
+
+class _LoadingRemoteController extends BasicController {
+  _LoadingRemoteController() : super(audio: SilentLiteTestAudio());
+
+  BasicViewState _state = const BasicViewState(
+    searchRemote: true,
+    remoteCollectionsLoading: true,
+    selectedLane: 1,
+  );
+
+  @override
+  BasicViewState get state => _state;
+
+  void finishLoading() {
+    _state = _state.copyWith(remoteCollectionsLoading: false);
+    notifyListeners();
+  }
 }
