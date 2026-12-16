@@ -32,7 +32,7 @@ const opensslSource = path.resolve(`output/dependencies/openssl-src/openssl-${op
 const hostQt = process.env.RHINE_HOST_QT || '/usr';
 
 /** Android 包的 Qt 版本必须与 host 侧一致：moc/rcc/qmlcachegen 的产线在这里对齐。 */
-const qtVersion = '6.12.0';
+const qtVersion = '6.12.1';
 
 // Qt 6.12 的 Android 音频后端只有 AAudio（没有 OpenSL ES 了），而
 // AAudioStreamBuilder_setUsage / setContentType / setInputPreset 都是 API 28 才引入的

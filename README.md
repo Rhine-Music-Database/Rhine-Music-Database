@@ -159,7 +159,7 @@ Android 包只包含 `arm64-v8a`。安装和升级需要使用相同签名；默
 Android 构建需要：
 
 - Flutter 与 Dart，版本以 `pubspec.yaml` 锁定为准
-- Qt 6.12.0 Android kit，或仓库 `third_party/qt` 中的固定提交源码
+- Qt 6.12.1 Android kit，或仓库 `third_party/qt` 中的固定提交源码
 - Android SDK，以及 NDK r27 或更高版本
 - JDK 21 用于 Qt 交叉编译与 Gradle；`javapatch` 另需 `javac 27.0.x`
 - Node.js 与 Python 3，用于桥接和资源打包

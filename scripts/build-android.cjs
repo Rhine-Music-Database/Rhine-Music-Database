@@ -73,7 +73,7 @@ const kit =
     process.env.RHINE_ANDROID_QT ||
     (fs.existsSync(path.resolve('output/dependencies/qt-android/bin/qt-cmake'))
         ? path.resolve('output/dependencies/qt-android')
-        : path.join(os.homedir(), 'Qt', '6.12.0', 'android_arm64_v8a'));
+        : path.join(os.homedir(), 'Qt', '6.12.1', 'android_arm64_v8a'));
 const androidUserHome = path.join(work, 'android-user');
 const keystore = path.join(work, 'debug.keystore');
 // 发布密钥：两个文件同时存在才启用（缺密码文件时安静回退到调试密钥）。

@@ -8,7 +8,7 @@ Android 版本只支持一个 ABI：`arm64-v8a`。目标设备是 Android 9（AP
 
 | 依赖                  | 要求                                                                                                                                                    |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Qt 6.12.0 Android kit | 两选一：Qt 在线安装器的 `Android` 组件（`android_arm64_v8a`，默认找 `~/Qt/6.12.0/android_arm64_v8a`），或用仓库里的 `third_party/qt` 自行构建（见 1.2） |
+| Qt 6.12.1 Android kit | 两选一：Qt 在线安装器的 `Android` 组件（`android_arm64_v8a`，默认找 `~/Qt/6.12.1/android_arm64_v8a`），或用仓库里的 `third_party/qt` 自行构建（见 1.2） |
 | Android SDK           | 至少一套 `platforms/android-*`（Qt 的 Java 库按最高版本编）和一套 `build-tools`；默认找 `~/Android/Sdk`                                                 |
 | Android NDK           | r27 及以上；默认用 `$ANDROID_SDK_ROOT/ndk` 下版本号最大的那一套                                                                                         |
 | Flick 子模块          | 必须初始化：`git submodule update --init third_party/Flick`。`pubspec.yaml` 以 `path: third_party/Flick/rust_builder` 引用它，缺失时 `flutter pub get` 直接失败 |
@@ -31,7 +31,7 @@ tar xzf output/android-work/jdk/temurin21.tar.gz -C output/android-work/jdk/
 
 ### 1.2 从固定提交构建 Qt kit
 
-Qt 6.12 的 Android 预编译包没有公开下载，Qt 在线仓库的 Android 组件只到 6.6.3。仓库把用到的五个模块按 `v6.12.0` 标签记成 submodule，并用 pinned-commit 固定版本：
+Qt 6.12 的 Android 预编译包没有公开下载，Qt 在线仓库的 Android 组件只到 6.6.3。仓库把用到的五个模块按 `v6.12.1` 标签记成 submodule，并用 pinned-commit 固定版本：
 
 ```sh
 git submodule update --init --depth 1 third_party/qt
@@ -40,9 +40,9 @@ npm run build:qt:android          # 只体检：npm run build:qt:android -- --ch
 
 脚本按 `OpenSSL（静态）→ qtbase → qtshadertools → qtdeclarative → qtsvg → qtmultimedia` 的顺序交叉编译，产物装到 `output/dependencies/qt-android`，中间构建树在 `output/qt-android-build`。换 Qt 版本时改 `.gitmodules` 里的 `branch` / `pinned-commit` 和脚本里的 `qtVersion`，再带 `--force` 重跑。
 
-submodule 的源码补丁（Vulkan surface 竞态修复等，见 `scripts/qt-android-patches.cjs`）按内容锚点在构建期应用到 `third_party/qt/qtbase` 工作树，构建结束（成功或失败）在 `finally` 里 `git checkout` 还原——**submodule 始终保持干净**，`git status` 不会挂 `-dirty`；构建中断遗留的 dirty 也会被下次运行的 finally 收拾。补丁只存在于编译期，装出来的 kit 已包含补丁产物。
+Qt 6.12.1 已经重构 Android Surface 生命周期，并在销毁 GPU surface 前同步发送 `SurfaceAboutToBeDestroyed`，因此 6.12.0 时期的 Vulkan surface 竞态补丁已移除，当前补丁列表为空。`scripts/qt-android-patches.cjs` 仍保留按内容锚点应用、构建后自动还原的机制，供后续确有源码修复时使用。
 
-host 侧工具（moc、rcc、qsb、qmlcachegen）用系统 Qt 6.12（`RHINE_HOST_QT`，默认 `/usr`）。版本必须与目标一致，否则 Qt 的 configure 会直接报错。
+host 侧工具（moc、rcc、qsb、qmlcachegen）用系统 Qt 6.12.1（`RHINE_HOST_QT`，默认 `/usr`）。补丁版本必须与目标 kit 一致；configure 可能通过，但版本错配的 `qmlcachegen` 会在 QML AOT 编译阶段报 `QTypeRevision` / `IsComposite` 签名错误。
 
 Qt 的 jar 规则是 `cmake -E env ANDROID_SDK_ROOT=… gradlew …`，`JAVA_HOME` 只能靠继承调用方的环境。脚本给 configure、build、install 每一步都注入 `JAVA_HOME`（指向 JDK 21），并在生成的 `build.ninja` 里给这些 Gradle 规则补上同一个 `JAVA_HOME`。构建被打断后直接重跑 `ninja`，也不会退回系统默认的 Java 27。
 
@@ -109,7 +109,7 @@ Android 构建由独立的 `.github/workflows/flutter.yaml` 承载，不再与�
 
 - 与本机走同一套脚本：CI 只准备环境与缓存 Qt kit，出包调用 `npm run build:flutter:android`（`scripts/build-flutter-android.cjs`），没有第二套流程。
 - Qt kit 从五个 `third_party/qt` 子模块现场交叉编译。产物（`output/dependencies/qt-android` 与 `output/dependencies/openssl-android`）按「子模块提交 + 构建/补丁脚本内容 + NDK 与宿主 Qt 版本」做缓存键。缓存命中后几分钟出包，冷启动约两小时。
-- 构建期补丁（`scripts/qt-android-patches.cjs`）在 CI 里同样按内容锚点生效，子模块保持干净。
+- `scripts/qt-android-patches.cjs` 当前没有补丁；保留的锚点机制仍会在 CI 中检查并保持子模块干净。
 - 产物默认用 `keytool` 现场生成的调试密钥签名，密钥不入库，所以每次运行的 APK 签名不同。要出可覆盖升级的发布包，在项目根放发布密钥即可，这两个文件不入库，CI 里不存在。
 - 上传的 artifact 名为 `RMD-<versionCode>-android-arm64-v8a-unsigned`。发布列表 `scripts/release-version.cjs` 的 `distributionPlatforms` 当前为空。
 
@@ -297,7 +297,7 @@ SDK 启动集中在 `ConsentStore.startSdks(context, region)`，Clarity 与 Bugl
 3. 若只剩 `No response to onStartJob`，尤其是冷启动 30 秒内，说明冷启动本身仍会堵住主线程超过 8 秒。这时再考虑 Android-only 的启动宽限：把 `ConsentStore.startSdks()` 里的 Clarity 初始化推迟到 Qt 首帧之后，让 `UploadSessionJob` 不与约 500 MB 的资源加载抢主线程。这是候选方案，本轮未实现。
 4. A/B 复现旧行为用 `RHINE_ANDROID_ACCESSIBILITY=1`。
 
-这件事与 11-04 的 Vulkan surface 崩溃是两个独立问题。那一批是 `SIGABRT` 加 `FORTIFY: pthread_mutex_lock called on a destroyed mutex`，栈为 `QRhi::endFrame` → `QueuePresentKHR` → `android::Surface::hook_queueBuffer`，由前台 Surface 换面（BLAST relayout）触发，`applicationStateChanged` 根本不跑。`scripts/qt-android-patches.cjs` 里的 qtbase 竞态补丁仍在，且按设计只改构建期源码、submodule 工作树保持干净。但 `output/dependencies/qt-android/plugins/platforms/libplugins_platforms_qtforandroid_arm64-v8a.so` 的 mtime 停在 2026-11-03 20:54，BuildId 与当前 APK 里那份完全一致，补丁新增的 `destroySurfaceResources` 也不在其中，说明它从未编译进 kit。要让那条修复生效，需重跑 `npm run build:qt:android` 再重建 APK。在此之前前台换面仍可能复发旧的 SIGABRT。
+这件事与 11-04 的 Vulkan surface 崩溃是两个独立问题。那一批是 `SIGABRT` 加 `FORTIFY: pthread_mutex_lock called on a destroyed mutex`，栈为 `QRhi::endFrame` → `QueuePresentKHR` → `android::Surface::hook_queueBuffer`，由前台 Surface 换面（BLAST relayout）触发，`applicationStateChanged` 根本不跑。Qt 6.12.1 已重构 `QAndroidPlatformWindow` 的 Surface 生命周期，旧的 `destroySurfaceResources` 补丁不再适用并已移除；升级后必须重跑 `npm run build:qt:android -- --force` 再重建 APK。
 
 ## 3. 架构
 
@@ -817,7 +817,7 @@ CMake 缓存漂移是这次真正修掉的不一致。`Qt/Android.cmake` 用 `se
 
 | 现象                                                                                                                           | 原因                                                                                                                                                                                                                                             |
 | ------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Qt for Android kit not found`                                                                                                 | 没装 Qt 的 Android 组件，或路径不是 `~/Qt/6.12.0/android_arm64_v8a`；用 `RHINE_ANDROID_QT` 指定                                                                                                                                                  |
+| `Qt for Android kit not found`                                                                                                 | 没装 Qt 的 Android 组件，或路径不是 `~/Qt/6.12.1/android_arm64_v8a`；用 `RHINE_ANDROID_QT` 指定                                                                                                                                                  |
 | `libnode.so not found`                                                                                                         | nodejs-mobile 的包没解出来；删掉 `output/dependencies/node-mobile` 重新构建                                                                                                                                                                      |
 | Gradle 报 `Unsupported class file major version`                                                                               | Gradle 跑在了 JDK 22 以上的 JVM 上。用 `npm run build:qt:android` 重跑，它会钉住 JDK 21；或先 `export JAVA_HOME=<JDK 21>` 再直接跑 `ninja`                                                                                                       |
 | 首次启动白屏十几秒                                                                                                             | 正在解包资源（约 45 MB）到应用私有目录，只在版本号或提交变化后的第一次发生                                                                                                                                                                       |
@@ -837,7 +837,7 @@ CMake 缓存漂移是这次真正修掉的不一致。`Qt/Android.cmake` 用 `se
 | Android 想关掉合成 9→4 折叠做对照                                                                                              | 用 `-DRHINE_ANDROID_QUAD_FOLD=OFF` 重新配置 Android 构建树。这是 CMake 配置期开关，桌面与 iOS 本来就没有这个宏                                                                                                                                   |
 | 前台滑动时界面突然消失（无响应后退出）                                                                                         | ANR：`Input dispatching timed out`，系统按 `user request after error` 杀进程。根因是系统无障碍服务激活了 Qt 的可访问树遍历，见 2.7；默认已关闭该桥，`RHINE_ANDROID_ACCESSIBILITY=1` 可恢复                                                       |
 | logcat 出现 `No response to onStartJob` / `com.microsoft.clarity.jobs.UploadSessionJob`                                        | 不是 Clarity 崩溃，也不是本应用 native crash。`onStartJob` 跑在主线程，主线程被卡住时它的 8 秒 deadline 到期，系统据此判 ANR 并杀进程。该 job 每约 10 秒调度一次、跨进程存活，冷启动重试时最容易撞上。先按上一行修无障碍桥，再看冷启动是否仍超时 |
-| logcat 又出现 `destroyed mutex` 的 SIGABRT                                                                                     | 与前台 ANR 不同的老问题：Vulkan surface 换面竞态。`scripts/qt-android-patches.cjs` 的补丁还在，但 kit 没重编过；重跑 `npm run build:qt:android` 再重建 APK 才会生效                                                                              |
+| logcat 又出现 `destroyed mutex` 的 SIGABRT                                                                                     | 与前台 ANR 不同的旧问题：Vulkan surface 换面竞态。Qt 6.12.1 已由上游重构修复；用 `npm run build:qt:android -- --force` 重编 kit，再重建 APK，确认旧的 6.12.0 库没有残留                                                                          |
 | 启动到主界面立刻闪退，`crash` 缓冲区是 `SIGABRT`，`QtThread`，`Abort message: archive-baked-normal.bin is ... expected 262144` | 宏挂错目标：`RHINE_NORMAL_RGBA8` 只加到 `RhineCore`，而 `RhiScene.cpp` 被 `RHINE_CORE_SOURCES` 的 `FILTER EXCLUDE` 排除，只编进 `RhineMusicDatabase`。现已改为按文件字节数选格式，不再 `qFatal`，并把宏同时挂到应用目标，见 T2                   |
 | 启动后 3D 画面颜色明显偏亮或偏暗，logcat 有「法线图集位宽与着色器宏不一致」                                                    | 烘焙的 `RHINE_BAKE_NORMAL_RGBA8` 与 CMake 的 `RHINE_ANDROID_NORMAL_RGBA8` 不同步：两者必须同为开或同为关，改一个就要重跑 `npm run build:android`                                                                                                 |
 | 进详情后 HUD 停在上一页，新增卡片空白，点一下才刷新                                                                            | 脏区归因把 alpha 变化漏成空矩形，见 4.5。第七轮已修，若复现先抓 `HUDFLOW` 实时日志                                                                                                                                                               |
