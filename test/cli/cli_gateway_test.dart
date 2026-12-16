@@ -23,7 +23,7 @@ void main() {
     expect(account.loggedIn, isFalse);
   });
 
-  test('all music and graphical login paths fail honestly', () {
+  test('missing terminal and graphical login paths fail honestly', () {
     final CliCompatGateway gateway = CliCompatGateway(descriptor: _descriptor());
     expect(
       () => gateway.beginLogin('qr'),
@@ -39,7 +39,13 @@ void main() {
     );
     expect(
       () => gateway.playback(trackId: 'x'),
-      throwsA(isA<ProviderUnavailableError>()),
+      throwsA(
+        isA<ProviderUnavailableError>().having(
+          (ProviderUnavailableError error) => error.message,
+          'message',
+          'CLI 终端环境不可用',
+        ),
+      ),
     );
     expect(
       () => gateway.search(query: 'x', kind: ProviderSearchKind.song, start: 0),
@@ -92,6 +98,15 @@ void main() {
           <String, Object?>{'kind': 'song', 'id': 'song-2'},
         ],
       },
+      'lyrics': <String, Object?>{
+        'version': 1,
+        'timing': 'line',
+        'lines': <Object?>[
+          <String, Object?>{'startMs': 0, 'text': 'Hello'},
+        ],
+      },
+      'mutate': <String, Object?>{'state': 'subscribed'},
+      'playback': <String, Object?>{'url': 'https://audio.test/song-1.mp3'},
     });
     final CliCompatGateway gateway = CliCompatGateway(
       descriptor: _descriptor(),
@@ -126,6 +141,26 @@ void main() {
       })).single['id'],
       'song-2',
     );
+    expect(
+      (await gateway.lyricsByTrack(<String, Object?>{
+        'id': 'song-1',
+      }))['timing'],
+      'line',
+    );
+    expect(
+      await gateway.setTrackLiked(trackId: 'song-1', liked: true),
+      isTrue,
+    );
+    expect(
+      (await gateway.mutate('/playlist/create', <String, Object?>{
+        'name': 'Mine',
+      }))['state'],
+      'subscribed',
+    );
+    expect(
+      await gateway.playback(trackId: 'song-1', quality: 'standard'),
+      'https://audio.test/song-1.mp3',
+    );
     expect(port.backendCalls, containsAllInOrder(<String>[
       'account',
       'search',
@@ -134,6 +169,10 @@ void main() {
       'userPlaylists',
       'likedAlbums',
       'detail',
+      'lyrics',
+      'mutate',
+      'mutate',
+      'playback',
     ]));
   });
 }

@@ -155,6 +155,7 @@ class _LiteAccountPageState extends State<LiteAccountPage> {
           LiteCliAccountPanel(
             descriptor: provider!,
             port: widget.cliPort!,
+            login: widget.login,
             onTerminalClosed: widget.onCliTerminalClosed,
             onOpenUrl: widget.onOpenUrl,
           )

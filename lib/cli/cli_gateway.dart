@@ -3,7 +3,8 @@
 ///
 /// CLI 平台为 Android 本地 OpenClaw 或类似程序提供 MCP 能力桥与终端环境；
 /// 终端内锁文件存在时，通过兼容后端向现有资料库入口提供账号与集合数据。
-/// 图形化登录、音频播放等尚未接通的路径继续诚实抛错，不伪造数据。
+/// 音频地址由兼容后端拦截现有 CLI 播放器的请求取得，再交给 Lite 现有音频后端；
+/// 图形化登录等不适配路径继续诚实抛错，不伪造数据。
 library;
 
 import 'cli_port.dart';
@@ -85,8 +86,20 @@ class CliCompatGateway implements ProviderGateway {
     required String trackId,
     String quality = '',
     bool alternative = false,
-  }) {
-    throw const ProviderUnavailableError('CLI 平台不提供音频播放后端');
+  }) async {
+    final Object? value = await _invoke(
+      'playback',
+      <Object?>[trackId, quality, alternative],
+    );
+    final String url = _text(
+      value is Map
+          ? (value['url'] ?? value['src'] ?? value['source'])
+          : value,
+    );
+    if (url.isEmpty) {
+      throw const ProviderUnavailableError('当前曲目没有可用音源');
+    }
+    return url;
   }
 
   @override
@@ -130,8 +143,10 @@ class CliCompatGateway implements ProviderGateway {
   }
 
   @override
-  Future<Map<String, Object?>> lyricsByTrack(Map<String, Object?> track) {
-    throw const ProviderUnavailableError(kCliTerminalOnlyMessage);
+  Future<Map<String, Object?>> lyricsByTrack(
+    Map<String, Object?> track,
+  ) async {
+    return _map(await _invoke('lyrics', <Object?>[track]));
   }
 
   @override
@@ -178,8 +193,20 @@ class CliCompatGateway implements ProviderGateway {
   }
 
   @override
-  Future<bool> setTrackLiked({required String trackId, required bool liked}) {
-    throw const ProviderUnavailableError(kCliTerminalOnlyMessage);
+  Future<bool> setTrackLiked({
+    required String trackId,
+    required bool liked,
+  }) async {
+    final Map<String, Object?> value = _map(
+      await _invoke(
+        'mutate',
+        <Object?>[
+          '/like',
+          <String, Object?>{'id': trackId, 'like': liked},
+        ],
+      ),
+    );
+    return value['state'] == 'subscribed' || value['liked'] == true;
   }
 
   @override
@@ -188,8 +215,11 @@ class CliCompatGateway implements ProviderGateway {
   }
 
   @override
-  Future<Map<String, Object?>> mutate(String route, Map<String, Object?> values) {
-    throw const ProviderUnavailableError(kCliTerminalOnlyMessage);
+  Future<Map<String, Object?>> mutate(
+    String route,
+    Map<String, Object?> values,
+  ) async {
+    return _map(await _invoke('mutate', <Object?>[route, values]));
   }
 
   @override

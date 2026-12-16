@@ -15,9 +15,9 @@
         "suggest": false,
         "resolveLink": false,
         "detail": true,
-        "playback": false,
+        "playback": true,
         "preview": false,
-        "lyrics": false,
+        "lyrics": true,
         "account": true,
         "login": false,
         "vip": false,
@@ -29,8 +29,15 @@
         "mv": false,
         "officialPlayback": false,
         "alternativeSource": false,
-        "mutations": {},
-        "playlistManagement": {}
+        "mutations": {
+            "likeSong": true
+        },
+        "playlistManagement": {
+            "createPlaylist": true,
+            "renamePlaylist": true,
+            "deletePlaylist": false,
+            "updatePlaylistTracks": true
+        }
     },
     "library": {
         "columns": [
@@ -73,8 +80,8 @@
         "hosts": [],
         "alternativeHosts": [],
         "coverHosts": [],
-        "allowHttp": false,
-        "schemePolicy": "https",
+        "allowHttp": true,
+        "schemePolicy": "http-or-https",
         "userAgent": "RhineMusicDatabase/1.0"
     },
     "cache": {
@@ -103,8 +110,8 @@
         "likedIDs": true,
         "likedSongs": true,
         "likedAlbums": true,
-        "playback": false,
-        "lyrics": false,
+        "playback": true,
+        "lyrics": true,
         "capabilities": true
     },
     "strings": {

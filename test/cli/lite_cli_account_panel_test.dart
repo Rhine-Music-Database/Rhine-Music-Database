@@ -3,7 +3,12 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rhine_music_database/cli/cli_gateway.dart';
+import 'package:rhine_music_database/cli/cli_port.dart';
 import 'package:rhine_music_database/cli/lite_cli_account_panel.dart';
+import 'package:rhine_music_database/domain/account/login_controller.dart';
+import 'package:rhine_music_database/domain/player/music_player.dart'
+    show PreferencePort;
 import 'package:rhine_music_database/provider/provider_descriptor.dart';
 
 import 'fake_cli_port.dart';
@@ -18,6 +23,7 @@ Future<void> _mount(
   FakeCliPort port, {
   Future<bool> Function(String url)? onOpenUrl,
   Future<void> Function()? onTerminalClosed,
+  LoginController? login,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -26,6 +32,7 @@ Future<void> _mount(
           child: LiteCliAccountPanel(
             descriptor: _descriptor(),
             port: port,
+            login: login,
             onOpenUrl: onOpenUrl,
             onTerminalClosed: onTerminalClosed,
           ),
@@ -105,4 +112,41 @@ void main() {
     await tester.pumpAndSettle();
     expect(refreshes, 1);
   });
+
+  testWidgets('shows backend login failures instead of hiding them', (
+    tester,
+  ) async {
+    final ProviderDescriptor descriptor = _descriptor();
+    final FakeCliPort port = FakeCliPort()
+      ..backendError = const CliException(
+        'CLI 未登录，请在终端完成登录',
+      );
+    final LoginController login = LoginController(
+      preferences: _MemoryPreferences(),
+    );
+    await login.open(
+      descriptor,
+      CliCompatGateway(descriptor: descriptor, port: port),
+    );
+    await _mount(tester, port, login: login);
+
+    final Finder status = find.byKey(
+      const ValueKey<String>('cli-backend-status'),
+    );
+    expect(status, findsOneWidget);
+    expect(
+      find.text('CLI 未登录，请在终端完成登录'),
+      findsOneWidget,
+    );
+  });
+}
+
+final class _MemoryPreferences implements PreferencePort {
+  final Map<String, String> values = <String, String>{};
+
+  @override
+  String read(String key) => values[key] ?? '';
+
+  @override
+  void write(String key, String value) => values[key] = value;
 }

@@ -7,6 +7,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../domain/account/login_controller.dart';
 import '../lite/app/lite_theme.dart';
 import '../lite/widgets/lite_controls.dart';
 import '../provider/provider_descriptor.dart';
@@ -24,12 +25,14 @@ class LiteCliAccountPanel extends StatefulWidget {
     super.key,
     required this.descriptor,
     required this.port,
+    this.login,
     this.onTerminalClosed,
     this.onOpenUrl,
   });
 
   final ProviderDescriptor descriptor;
   final CliPort port;
+  final LoginController? login;
   final Future<void> Function()? onTerminalClosed;
   final Future<bool> Function(String url)? onOpenUrl;
 
@@ -49,6 +52,10 @@ class _LiteCliAccountPanelState extends State<LiteCliAccountPanel> {
     final String description = widget.descriptor.text('runtimeShell').isNotEmpty
         ? widget.descriptor.text('runtimeShell')
         : 'CLI 是通用终端型平台入口，为 Android 本地 OpenClaw 或类似程序提供 MCP 能力桥。';
+    final LoginState? account = widget.login?.state.provider == widget.descriptor.id
+        ? widget.login!.state
+        : null;
+    final String status = account?.status.trim() ?? '';
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
       child: Column(
@@ -72,6 +79,23 @@ class _LiteCliAccountPanelState extends State<LiteCliAccountPanel> {
                   description,
                   style: TextStyle(color: palette.muted, fontSize: 11, height: 1.45),
                 ),
+                if (account != null && status.isNotEmpty) ...<Widget>[
+                  const SizedBox(height: 8),
+                  Text(
+                    status,
+                    key: const ValueKey<String>('cli-backend-status'),
+                    style: TextStyle(
+                      color: account.phase == LoginPhase.failed
+                          ? palette.ink
+                          : palette.muted,
+                      fontSize: 11,
+                      fontWeight: account.phase == LoginPhase.failed
+                          ? FontWeight.w600
+                          : FontWeight.w400,
+                      height: 1.4,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 Text(
                   '终端环境',

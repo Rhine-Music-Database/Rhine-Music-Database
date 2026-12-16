@@ -14,6 +14,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { extractTarGz } = require('./tar.cjs');
+const { normalizeLyrics } = require('../lyrics-format.cjs');
 
 const NPM_RUNTIME_VERSION = '10.9.4';
 const NPM_RUNTIME_INTEGRITY =
@@ -501,7 +502,75 @@ function createWorkerRunner({
 } = {}) {
     const { Worker } = require('node:worker_threads');
     const workerScript = path.join(__dirname, 'cli-worker.cjs');
+    const virtualServers = new Map();
+    const virtualPeers = new Map();
+
+    // 播放兼容层的虚拟 Unix socket 代理：Worker 报出监听路径，连接与数据在父线程中转。
+    function sendVirtualMessage(target, message) {
+        if (!target || typeof target.postMessage !== 'function') return;
+        try {
+            target.postMessage(message);
+        } catch {
+            // Worker 已退出时丢弃消息。
+        }
+    }
+
+    function handleVirtualNetMessage(child, message) {
+        const type = String(message.type || '');
+        const id = String(message.id || '');
+        if (type === 'cli-net-listen') {
+            const socketPath = String(message.path || '');
+            if (socketPath) virtualServers.set(socketPath, child);
+            return;
+        }
+        if (type === 'cli-net-unlisten') {
+            const socketPath = String(message.path || '');
+            if (socketPath && virtualServers.get(socketPath) === child) {
+                virtualServers.delete(socketPath);
+            }
+            return;
+        }
+        if (type === 'cli-net-connect') {
+            const socketPath = String(message.path || '');
+            const owner = virtualServers.get(socketPath);
+            if (!id || !owner) {
+                sendVirtualMessage(child, {
+                    type: 'cli-net-error',
+                    id,
+                    code: 'ENOENT',
+                    message: `connect ENOENT ${socketPath}`,
+                });
+                return;
+            }
+            virtualPeers.set(id, { client: child, server: owner });
+            sendVirtualMessage(owner, { type: 'cli-net-open', id, path: socketPath });
+            return;
+        }
+        if (type === 'cli-net-opened') {
+            const peer = virtualPeers.get(id);
+            if (peer) {
+                sendVirtualMessage(peer.client, { type: 'cli-net-connected', id });
+            }
+            return;
+        }
+        if (type === 'cli-net-data' || type === 'cli-net-end') {
+            const peer = virtualPeers.get(id);
+            if (!peer) return;
+            const target = peer.client === child ? peer.server : peer.client;
+            sendVirtualMessage(target, message);
+            return;
+        }
+        if (type === 'cli-net-close') {
+            const peer = virtualPeers.get(id);
+            if (!peer) return;
+            const target = peer.client === child ? peer.server : peer.client;
+            sendVirtualMessage(target, { type: 'cli-net-close', id });
+            virtualPeers.delete(id);
+        }
+    }
+
     function spawn(config = {}) {
+        const instanceId = crypto.randomUUID();
         const worker = new Worker(workerScript, {
             stdout: true,
             stderr: true,
@@ -514,6 +583,15 @@ function createWorkerRunner({
             if (message && message.type === 'env-output') {
                 const stream = message.stream === 'stderr' ? child.stderr : child.stdout;
                 stream.emit('data', String(message.data || ''));
+                return;
+            }
+            if (message && typeof message.type === 'string'
+                && message.type.startsWith('cli-net-')) {
+                handleVirtualNetMessage(child, message);
+                return;
+            }
+            if (message && typeof message === 'object') {
+                child.emit('message', message);
             }
         });
         if (worker.stdout) {
@@ -522,10 +600,26 @@ function createWorkerRunner({
         if (worker.stderr) {
             worker.stderr.on('data', (chunk) => child.stderr.emit('data', chunk));
         }
-        worker.on('exit', (code) => child.emit('close', code ?? -1));
+        worker.on('exit', (code) => {
+            for (const [socketPath, owner] of virtualServers) {
+                if (owner === child) virtualServers.delete(socketPath);
+            }
+            for (const [id, peer] of virtualPeers) {
+                if (peer.client !== child && peer.server !== child) continue;
+                const other = peer.client === child ? peer.server : peer.client;
+                sendVirtualMessage(other, { type: 'cli-net-close', id });
+                virtualPeers.delete(id);
+            }
+            child.emit('close', code ?? -1);
+        });
         worker.on('error', (error) => child.emit('error', error));
-        child.kill = () => {
-            worker.terminate().catch(() => {});
+        child.kill = () => worker.terminate().catch(() => {});
+        child.postMessage = (message) => {
+            try {
+                worker.postMessage(message);
+            } catch {
+                // worker 已退出时丢弃消息。
+            }
         };
         child.write = (data) => {
             try {
@@ -552,6 +646,8 @@ function createWorkerRunner({
             home,
             tmpdir,
             cwd: config.cwd || home,
+            playbackBridge: config.playbackBridge === true,
+            instanceId,
         });
         return child;
     }
@@ -948,6 +1044,18 @@ function mapBackendAlbum(row) {
     };
 }
 
+function mapBackendArtist(row) {
+    const count = Number(row?.musicSize ?? row?.subCount);
+    return {
+        kind: 'artist',
+        id: backendText(row?.id),
+        title: backendText(row?.name),
+        artist: backendText(row?.name),
+        cover: backendText(row?.coverImgUrl),
+        trackCount: Number.isFinite(count) && count > 0 ? count : 0,
+    };
+}
+
 function formatMode(mode) {
     const type = (mode & 0o170000) === 0o120000
         ? 'l'
@@ -1050,6 +1158,18 @@ function createCliModule({
     const swcoStatePath = path.join(home, '.rhine', 'swco-locks.json');
     let npmRuntimePromise = null;
     let backendLikedSongs = new Map();
+    let backendSongIndex = new Map();
+    let backendSession = { known: false, loggedIn: false, message: '' };
+    let backendCommandTail = Promise.resolve();
+    let backendPlaybackTail = Promise.resolve();
+    const backendConfigDir = path.join(home, '.config', 'ncm-cli');
+    const backendManifestPath = path.join(backendConfigDir, 'cache', 'manifest.json');
+    const backendManifestBackupPath = path.join(home, '.rhine', 'cli-manifest-cache.json');
+    const staticBackendCommands = new Set([
+        'login', 'logout', 'configure', 'config', 'upgrade', 'play', 'pause',
+        'resume', 'stop', 'next', 'prev', 'seek', 'volume', 'queue', 'state',
+        'tui', 'commands', 'diag', 'help',
+    ]);
 
     function readSwcoLocks() {
         try {
@@ -1076,6 +1196,8 @@ function createCliModule({
 
     function resetBackendState() {
         backendLikedSongs = new Map();
+        backendSongIndex = new Map();
+        backendSession = { known: false, loggedIn: false, message: '' };
     }
 
     function backendReady() {
@@ -1096,13 +1218,25 @@ function createCliModule({
             ? sanitizeBackendText(parsed.message)
             : '';
         const detail = message || sanitizeBackendText(result.stderr || result.stdout);
-        return `CLI 后端调用失败${detail ? `：${detail}` : ''}`;
+        if (/unknown command/i.test(detail)) {
+            return 'CLI 命令清单尚未同步，请稍后重试';
+        }
+        if (/api key|appid|privatekey/i.test(detail)) {
+            return 'CLI 尚未完成凭证配置，请在终端完成配置后重试';
+        }
+        if (/未登录|token|unauthorized|401/i.test(detail)) {
+            return /过期|失效|expired/i.test(detail)
+                ? 'CLI 登录已失效，请在终端重新登录'
+                : 'CLI 未登录，请在终端完成登录';
+        }
+        const safe = detail
+            .replace(/ncm-cli/gi, 'CLI')
+            .replace(/netease(?:\s+cloud\s+music)?/gi, 'CLI')
+            .replace(/网易云音乐?/g, 'CLI');
+        return `CLI 后端调用失败${safe ? `：${safe}` : ''}`;
     }
 
-    async function runBackendCommand(args, { timeoutMs = BACKEND_TIMEOUT_MS } = {}) {
-        if (!backendReady()) {
-            throw new Error('CLI 后端尚未配置');
-        }
+    function backendEnv(extra = {}) {
         const env = {
             ...shell.env,
             HOME: home,
@@ -1112,6 +1246,13 @@ function createCliModule({
             XDG_DATA_HOME: path.join(home, '.local', 'share'),
         };
         delete env.NCM_DAEMON;
+        for (const [key, value] of Object.entries(extra || {})) {
+            if (value !== undefined && value !== null) env[key] = String(value);
+        }
+        return env;
+    }
+
+    function resolveBackendExecutable(env) {
         const executable = findExecutable({ ...shell, cwd: home, env }, 'ncm-cli');
         if (!executable) {
             throw new Error('CLI 后端尚未安装');
@@ -1119,6 +1260,105 @@ function createCliModule({
         if (!isJavaScriptEntry(executable.path)) {
             throw new Error('CLI 后端无法在当前运行时启动');
         }
+        return executable;
+    }
+
+    function readManifestText(filePath) {
+        try {
+            return fs.readFileSync(filePath, 'utf8');
+        } catch {
+            return '';
+        }
+    }
+
+    function readManifestMethodCount(filePath) {
+        const raw = readManifestText(filePath);
+        if (!raw) return 0;
+        try {
+            const parsed = JSON.parse(raw);
+            const manifests = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+                ? parsed.manifests
+                : null;
+            if (!manifests || typeof manifests !== 'object' || Array.isArray(manifests)) {
+                return 0;
+            }
+            let count = 0;
+            for (const item of Object.values(manifests)) {
+                if (item && typeof item === 'object' && Array.isArray(item.methods)) {
+                    count += item.methods.length;
+                }
+            }
+            return count;
+        } catch {
+            return 0;
+        }
+    }
+
+    function writeFileAtomic(filePath, content) {
+        ensureDirectory(path.dirname(filePath));
+        const temporary = `${filePath}.${process.pid}.${crypto.randomUUID()}.tmp`;
+        fs.writeFileSync(temporary, content);
+        try {
+            fs.renameSync(temporary, filePath);
+        } catch (error) {
+            try {
+                fs.rmSync(temporary, { force: true });
+            } catch {
+                // 临时文件清理失败时保留原始错误。
+            }
+            throw error;
+        }
+    }
+
+    function restoreBackendManifest() {
+        if (readManifestMethodCount(backendManifestPath) > 0) return true;
+        const backup = readManifestText(backendManifestBackupPath);
+        if (!backup || readManifestMethodCount(backendManifestBackupPath) <= 0) {
+            return false;
+        }
+        try {
+            writeFileAtomic(backendManifestPath, backup);
+            return true;
+        } catch {
+            return false;
+        }
+    }
+
+    function preserveBackendManifest() {
+        if (readManifestMethodCount(backendManifestPath) <= 0) return false;
+        const live = readManifestText(backendManifestPath);
+        if (!live) return false;
+        if (live !== readManifestText(backendManifestBackupPath)) {
+            try {
+                writeFileAtomic(backendManifestBackupPath, live);
+            } catch {
+                // 备份失败不阻塞当前命令。
+            }
+        }
+        return true;
+    }
+
+    function enqueueBackendCommand(task) {
+        const pending = backendCommandTail.then(task, task);
+        backendCommandTail = pending.then(() => undefined, () => undefined);
+        return pending;
+    }
+
+    function enqueueBackendPlayback(task) {
+        const pending = backendPlaybackTail.then(task, task);
+        backendPlaybackTail = pending.then(() => undefined, () => undefined);
+        return pending;
+    }
+
+    async function executeBackendCommand(
+        args,
+        { timeoutMs = BACKEND_TIMEOUT_MS, playbackBridge = false } = {},
+    ) {
+        if (!backendReady()) {
+            throw new Error('CLI 后端尚未配置');
+        }
+        const env = backendEnv();
+        const executable = resolveBackendExecutable(env);
         const child = runner.spawn({
             cliPath: executable.path,
             args: [...args, '--output', 'json'],
@@ -1126,6 +1366,7 @@ function createCliModule({
             commandName: 'ncm-cli',
             env,
             cwd: home,
+            playbackBridge,
         });
         try {
             child.endInput?.();
@@ -1174,11 +1415,101 @@ function createCliModule({
         return unwrapBackendData(parsed);
     }
 
+    async function runBackendCommand(
+        args,
+        { timeoutMs = BACKEND_TIMEOUT_MS, playbackBridge = false } = {},
+    ) {
+        const group = String(args[0] || '').toLowerCase();
+        const needsManifest = !staticBackendCommands.has(group);
+        return enqueueBackendCommand(async () => {
+            if (needsManifest) {
+                if (!restoreBackendManifest()) {
+                    try {
+                        fs.rmSync(backendManifestPath, { force: true });
+                    } catch {
+                        // 缓存无法删除时由 ncm-cli 自行重建。
+                    }
+                    await executeBackendCommand(
+                        ['commands'],
+                        { timeoutMs: BACKEND_TIMEOUT_MS },
+                    );
+                    if (!preserveBackendManifest()) {
+                        throw new Error('CLI 命令清单尚未同步，请检查网络后重试');
+                    }
+                }
+            } else {
+                restoreBackendManifest();
+            }
+            try {
+                return await executeBackendCommand(args, { timeoutMs, playbackBridge });
+            } finally {
+                preserveBackendManifest();
+            }
+        });
+    }
+
+    async function refreshBackendSession() {
+        if (!backendReady()) {
+            backendSession = {
+                known: true,
+                loggedIn: false,
+                message: 'CLI 后端尚未配置',
+            };
+            return backendSession;
+        }
+        const check = await runBackendCommand(['login', '--check']);
+        const loggedIn = Boolean(check && check.success === true);
+        const detail = sanitizeBackendText(check && check.message);
+        const message = loggedIn
+            ? ''
+            : (/过期|失效|expired/i.test(detail)
+                ? 'CLI 登录已失效，请在终端重新登录'
+                : 'CLI 未登录，请在终端完成登录');
+        backendSession = { known: true, loggedIn, message };
+        return backendSession;
+    }
+
+    async function requireBackendSession() {
+        if (!backendReady()) {
+            throw new Error('CLI 后端尚未配置');
+        }
+        if (!backendSession.known) {
+            await refreshBackendSession();
+        }
+        if (!backendSession.loggedIn) {
+            throw new Error(
+                backendSession.message || 'CLI 未登录，请在终端完成登录',
+            );
+        }
+        return backendSession;
+    }
+
+    async function runAuthenticatedCommand(args, { retry = true } = {}) {
+        await requireBackendSession();
+        try {
+            return await runBackendCommand(args);
+        } catch (error) {
+            if (retry && /unknown command|命令清单尚未同步/i.test(String(error?.message || ''))) {
+                backendSession = { known: false, loggedIn: false, message: '' };
+                await requireBackendSession();
+                await new Promise((resolve) => setTimeout(resolve, 300));
+                return runAuthenticatedCommand(args, { retry: false });
+            }
+            throw error;
+        }
+    }
+
     async function backendAccount() {
         if (!backendReady()) {
             return { id: '', nickname: '', vipLevel: 'unknown', configured: false };
         }
-        const data = await runBackendCommand(['user', 'info']);
+        const session = await refreshBackendSession();
+        if (!session.loggedIn) {
+            throw new Error(
+                session.message || 'CLI 未登录，请在终端完成登录',
+            );
+        }
+        const data = await runAuthenticatedCommand(['user', 'info']);
         const row = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
         const vip = Array.isArray(row.vipDetail) && row.vipDetail.length > 0;
         return {
@@ -1194,7 +1525,7 @@ function createCliModule({
         const limit = 500;
         let offset = 0;
         for (let page = 0; page < 20; page += 1) {
-            const data = await runBackendCommand([
+            const data = await runAuthenticatedCommand([
                 'playlist',
                 'tracks',
                 '--playlistId',
@@ -1214,7 +1545,7 @@ function createCliModule({
     }
 
     async function loadFavoriteRows() {
-        const payload = await runBackendCommand(['user', 'favorite']);
+        const payload = await runAuthenticatedCommand(['user', 'favorite']);
         const favorite = Array.isArray(payload) ? payload[0] : payload;
         const playlistId = backendText(favorite?.id);
         if (!playlistId) return [];
@@ -1225,11 +1556,17 @@ function createCliModule({
     function cacheBackendSongs(rawRows) {
         const cache = new Map();
         for (const raw of rawRows) {
-            const song = mapBackendSong(raw);
+            const song = rememberBackendSong(raw);
             if (song.id) cache.set(song.id, song);
         }
         backendLikedSongs = cache;
         return cache;
+    }
+
+    function rememberBackendSong(raw) {
+        const song = mapBackendSong(raw);
+        if (song.id) backendSongIndex.set(song.id, song);
+        return song;
     }
 
     async function backendLikedIDs() {
@@ -1256,7 +1593,7 @@ function createCliModule({
         let offset = 0;
         let total = 0;
         for (let page = 0; page < 20; page += 1) {
-            const data = await runBackendCommand([
+            const data = await runAuthenticatedCommand([
                 'playlist',
                 scope,
                 '--limit',
@@ -1292,7 +1629,7 @@ function createCliModule({
 
     async function backendLikedAlbums(offset, limit) {
         const pageSize = Math.min(500, Math.max(1, Number(limit) || 100));
-        const data = await runBackendCommand([
+        const data = await runAuthenticatedCommand([
             'album',
             'collected',
             '--limit',
@@ -1306,9 +1643,17 @@ function createCliModule({
     async function backendSearch(query, kind, start) {
         const text = backendText(query);
         if (!text) return { items: [] };
+        if (kind === 'artist') {
+            const data = await runAuthenticatedCommand(['search', 'all', '--keyword', text]);
+            const artists = Array.isArray(data?.artists) ? data.artists : [];
+            const offset = Math.max(0, Number(start) || 0);
+            return {
+                items: artists.slice(offset, offset + 30).map(mapBackendArtist),
+            };
+        }
         const category = ['song', 'playlist', 'album'].includes(kind) ? kind : '';
         if (!category) return { items: [] };
-        const data = await runBackendCommand([
+        const data = await runAuthenticatedCommand([
             'search',
             category,
             '--keyword',
@@ -1323,7 +1668,7 @@ function createCliModule({
             items: rows.map((row) => {
                 if (category === 'playlist') return mapBackendPlaylist(row);
                 if (category === 'album') return mapBackendAlbum(row);
-                return mapBackendSong(row);
+                return rememberBackendSong(row);
             }),
         };
     }
@@ -1336,9 +1681,26 @@ function createCliModule({
         if (kind === 'playlist') {
             rows = await loadPlaylistSongRows(id);
         } else if (kind === 'album') {
-            rows = backendRows(await runBackendCommand(['album', 'tracks', '--albumId', id]));
+            rows = backendRows(
+                await runAuthenticatedCommand(['album', 'tracks', '--albumId', id]),
+            );
+        } else if (kind === 'artist') {
+            rows = backendRows(await runAuthenticatedCommand([
+                'artist',
+                'songs',
+                '--artistId',
+                id,
+                '--limit',
+                '100',
+                '--offset',
+                '0',
+                '--startTime',
+                '631123200000',
+                '--endTime',
+                String(Date.now()),
+            ]));
         }
-        return { items: rows.map(mapBackendSong) };
+        return { items: rows.map(rememberBackendSong) };
     }
 
     async function backendLikedState(ids) {
@@ -1348,6 +1710,366 @@ function createCliModule({
             ? wanted.filter((id) => cache.has(id))
             : [...cache.keys()];
         return { items: matches };
+    }
+
+    async function backendLyrics(track) {
+        const id = backendText(track?.id);
+        if (!id) return {};
+        const data = await runAuthenticatedCommand(['song', 'lyric', '--songId', id]);
+        if (!data || data.noLyric === true || !backendText(data.lyric)) {
+            return {};
+        }
+        const normalized = normalizeLyrics(
+            'cli',
+            {
+                lrc: { lyric: backendText(data.lyric) },
+                translation: backendText(data.transLyric || data.txtLyric),
+            },
+            {
+                title: backendText(track?.title),
+                artist: backendText(track?.artist),
+            },
+        );
+        return normalized && normalized.document ? normalized.document : {};
+    }
+
+    async function backendMutate(route, values) {
+        const name = backendText(route);
+        const payload = values && typeof values === 'object' ? values : {};
+        if (name === '/like') {
+            const id = backendText(payload.id ?? payload.trackId);
+            if (!id) throw new Error('缺少曲目 id');
+            const liked = payload.like === true;
+            await runAuthenticatedCommand([
+                'song',
+                liked ? 'like' : 'dislike',
+                '--songId',
+                id,
+            ]);
+            if (liked) {
+                backendLikedSongs.set(
+                    id,
+                    backendSongIndex.get(id) || { kind: 'song', id, liked: true },
+                );
+            } else {
+                backendLikedSongs.delete(id);
+            }
+            const known = backendSongIndex.get(id);
+            if (known) known.liked = liked;
+            return { state: liked ? 'subscribed' : 'not-subscribed' };
+        }
+        if (name === '/playlist/create') {
+            const title = backendText(payload.name);
+            if (!title) throw new Error('歌单名称不能为空');
+            await runAuthenticatedCommand([
+                'playlist',
+                'create',
+                '--playlistName',
+                title,
+            ]);
+            return { ok: true };
+        }
+        if (name === '/playlist/name/update') {
+            const id = backendText(payload.id);
+            const title = backendText(payload.name);
+            if (!id || !title) throw new Error('歌单 id 与名称不能为空');
+            await runAuthenticatedCommand([
+                'playlist',
+                'updateName',
+                '--playlistId',
+                id,
+                '--name',
+                title,
+            ]);
+            return { ok: true };
+        }
+        if (name === '/playlist/tracks') {
+            const id = backendText(payload.pid);
+            const rawTracks = Array.isArray(payload.tracks)
+                ? payload.tracks
+                : String(payload.tracks || '').split(',');
+            const ids = rawTracks.map(backendText).filter(Boolean);
+            if (!id || !ids.length) throw new Error('歌单 id 与曲目不能为空');
+            await runAuthenticatedCommand([
+                'playlist',
+                backendText(payload.op) === 'remove' ? 'remove' : 'add',
+                '--playlistId',
+                id,
+                '--songIdList',
+                JSON.stringify(ids),
+            ]);
+            return { ok: true };
+        }
+        throw new Error('CLI 暂不支持该写操作');
+    }
+
+    function waitForChildMessage(child, predicate, timeoutMs, fallbackMessage) {
+        return new Promise((resolve, reject) => {
+            let settled = false;
+            let timer = null;
+            const finish = (callback, value) => {
+                if (settled) return;
+                settled = true;
+                if (timer) clearTimeout(timer);
+                child.removeListener('message', onMessage);
+                child.removeListener('close', onClose);
+                child.removeListener('error', onError);
+                callback(value);
+            };
+            const onMessage = (message) => {
+                if (message && predicate(message)) {
+                    finish(resolve, message);
+                }
+            };
+            const onClose = () => {
+                finish(reject, new Error(fallbackMessage || 'CLI 后端已结束'));
+            };
+            const onError = (error) => {
+                finish(
+                    reject,
+                    error instanceof Error ? error : new Error(String(error)),
+                );
+            };
+            timer = setTimeout(() => {
+                finish(reject, new Error(fallbackMessage || 'CLI 后端请求超时'));
+            }, timeoutMs);
+            child.on('message', onMessage);
+            child.on('close', onClose);
+            child.on('error', onError);
+        });
+    }
+
+    function createBackendUrlCollector(initialChildren, timeoutMs) {
+        let settled = false;
+        let timer = null;
+        const tracked = new Set();
+        const cleanups = [];
+        let resolvePromise;
+        let rejectPromise;
+        const promise = new Promise((resolve, reject) => {
+            resolvePromise = resolve;
+            rejectPromise = reject;
+        });
+        const finish = (url, error) => {
+            if (settled) return;
+            settled = true;
+            if (timer) clearTimeout(timer);
+            for (const cleanup of cleanups) cleanup();
+            cleanups.length = 0;
+            if (error) rejectPromise(error);
+            else resolvePromise(url);
+        };
+        const onMessage = (message) => {
+            if (!message || message.type !== 'cli-playback-url') return;
+            const url = backendText(message.url);
+            if (url) finish(url, null);
+        };
+        const add = (child) => {
+            if (!child || tracked.has(child) || settled) return;
+            tracked.add(child);
+            const onClose = () => {
+                tracked.delete(child);
+                if (!tracked.size) finish('', new Error('CLI 未返回可播放地址'));
+            };
+            const onError = (error) => {
+                tracked.delete(child);
+                if (!tracked.size) {
+                    finish(
+                        '',
+                        error instanceof Error ? error : new Error(String(error)),
+                    );
+                }
+            };
+            child.on('message', onMessage);
+            child.on('close', onClose);
+            child.on('error', onError);
+            cleanups.push(() => {
+                child.removeListener('message', onMessage);
+                child.removeListener('close', onClose);
+                child.removeListener('error', onError);
+            });
+        };
+        for (const child of initialChildren) add(child);
+        timer = setTimeout(
+            () => finish('', new Error('CLI 未返回可播放地址')),
+            timeoutMs,
+        );
+        return { add, promise };
+    }
+
+    function cleanupBackendPlaybackSockets() {
+        for (const name of [
+            'player-daemon.sock',
+            'playerdaemon.sock',
+            'mpv.sock',
+            'daemon.pid',
+        ]) {
+            try {
+                fs.rmSync(path.join(backendConfigDir, name), { force: true });
+            } catch {
+                // socket 已不存在时忽略。
+            }
+        }
+    }
+
+    function resolveBackendPlaybackIds(id) {
+        const direct = backendSongIndex.get(id);
+        if (direct && direct.id) {
+            return {
+                encryptedId: direct.id,
+                originalId: backendText(direct.originalID) || '0',
+            };
+        }
+        for (const song of backendSongIndex.values()) {
+            if (song && song.id && backendText(song.originalID) === id) {
+                return {
+                    encryptedId: song.id,
+                    originalId: id,
+                };
+            }
+        }
+        if (/^\d+$/.test(id)) {
+            throw new Error('缺少曲目映射，请刷新资料库后重试');
+        }
+        return { encryptedId: id, originalId: '0' };
+    }
+
+    async function backendPlayback(trackId) {
+        const id = backendText(trackId);
+        if (!id) throw new Error('缺少曲目 id');
+        return enqueueBackendPlayback(async () => {
+            const session = await refreshBackendSession();
+            if (!session.loggedIn) {
+                throw new Error(session.message || 'CLI 未登录，请在终端完成登录');
+            }
+            const playbackIds = resolveBackendPlaybackIds(id);
+            cleanupBackendPlaybackSockets();
+            const env = backendEnv();
+            const executable = resolveBackendExecutable(env);
+            const daemon = runner.spawn({
+                cliPath: executable.path,
+                args: [],
+                argv0: executable.path,
+                commandName: 'ncm-cli',
+                env: { ...env, NCM_DAEMON: '1' },
+                cwd: home,
+                playbackBridge: true,
+            });
+            let daemonStderr = '';
+            daemon.stdout.on('data', () => {});
+            daemon.stderr.on('data', (chunk) => {
+                if (daemonStderr.length < 4096) daemonStderr += String(chunk);
+            });
+            let launcher = null;
+            let background = null;
+            let backgroundStderr = '';
+            try {
+                await waitForChildMessage(
+                    daemon,
+                    (message) => message.type === 'cli-playback-listening',
+                    10000,
+                    'CLI 播放服务启动失败',
+                );
+                const collector = createBackendUrlCollector([daemon], 30000);
+                launcher = runner.spawn({
+                    cliPath: executable.path,
+                    args: [
+                        'play',
+                        '--song',
+                        '--encrypted-id',
+                        playbackIds.encryptedId,
+                        '--original-id',
+                        playbackIds.originalId,
+                        '--player',
+                        'mpv',
+                    ],
+                    argv0: executable.path,
+                    commandName: 'ncm-cli',
+                    env,
+                    cwd: home,
+                    playbackBridge: true,
+                });
+                launcher.stdout.on('data', () => {});
+                launcher.stderr.on('data', () => {});
+                const launchMessage = await waitForChildMessage(
+                    launcher,
+                    (message) => message.type === 'cli-playback-spawn',
+                    20000,
+                    'CLI 播放请求启动失败',
+                );
+                const backgroundEnv = {
+                    ...env,
+                    ...(launchMessage.env && typeof launchMessage.env === 'object'
+                        ? launchMessage.env
+                        : {}),
+                };
+                delete backgroundEnv.NCM_DAEMON;
+                const backgroundArgs = Array.isArray(launchMessage.args)
+                    && launchMessage.args.length
+                    ? launchMessage.args
+                    : [
+                        'play',
+                        '--song',
+                        '--encrypted-id',
+                        playbackIds.encryptedId,
+                        '--original-id',
+                        playbackIds.originalId,
+                        '--player',
+                        'mpv',
+                    ];
+                background = runner.spawn({
+                    cliPath: executable.path,
+                    args: backgroundArgs,
+                    argv0: executable.path,
+                    commandName: 'ncm-cli',
+                    env: backgroundEnv,
+                    cwd: backendText(launchMessage.cwd) || home,
+                    playbackBridge: true,
+                });
+                background.stdout.on('data', () => {});
+                background.stderr.on('data', (chunk) => {
+                    if (backgroundStderr.length < 4096) {
+                        backgroundStderr += String(chunk);
+                    }
+                });
+                collector.add(background);
+                const url = backendText(await collector.promise);
+                if (!/^https?:\/\//i.test(url)) {
+                    throw new Error('CLI 未返回可播放地址');
+                }
+                return { url };
+            } catch (error) {
+                const combinedStderr = `${daemonStderr}\n${backgroundStderr}`;
+                const detail = sanitizeBackendText(combinedStderr);
+                if (detail && /未登录|api key|appid/i.test(detail)) {
+                    throw new Error(
+                        backendErrorText({ stdout: '', stderr: combinedStderr }),
+                    );
+                }
+                throw error;
+            } finally {
+                if (background) {
+                    try {
+                        await background.kill();
+                    } catch {
+                        // 后台播放 worker 可能已经退出。
+                    }
+                }
+                if (launcher) {
+                    try {
+                        await launcher.kill();
+                    } catch {
+                        // 启动器可能已经退出。
+                    }
+                }
+                try {
+                    await daemon.kill();
+                } catch {
+                    // daemon 可能已经退出。
+                }
+                cleanupBackendPlaybackSockets();
+            }
+        });
     }
 
     async function backendInvoke(action, params = []) {
@@ -1370,6 +2092,14 @@ function createCliModule({
                 return backendDetail(params[0] && typeof params[0] === 'object' ? params[0] : {});
             case 'likedstate':
                 return backendLikedState(params[0]);
+            case 'lyrics':
+                return backendLyrics(
+                    params[0] && typeof params[0] === 'object' ? params[0] : {},
+                );
+            case 'mutate':
+                return backendMutate(params[0], params[1]);
+            case 'playback':
+                return backendPlayback(params[0]);
             default:
                 throw new Error(`CLI 后端未实现操作：${action}`);
         }

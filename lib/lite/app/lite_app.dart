@@ -374,6 +374,18 @@ class _LiteAppState extends State<LiteApp> {
         _controller.logoutAccount();
       }
     }
+    if (_descriptor?.id == 'cli') {
+      final String status = login.state.status.trim();
+      if (login.state.phase == LoginPhase.failed && id.isEmpty) {
+        _controller.setRemoteStatus(
+          status.isNotEmpty
+              ? status
+              : 'CLI 未登录，请在终端完成登录',
+        );
+      } else if (login.state.loggedIn) {
+        _controller.setRemoteStatus('');
+      }
+    }
     setState(() {});
   }
 
@@ -411,14 +423,19 @@ class _LiteAppState extends State<LiteApp> {
     if (!mounted || _closing || _descriptor?.id != 'cli') return;
     final String id = _login?.state.accountId ?? '';
     if (id.isEmpty) {
+      final String status = _login?.state.status.trim() ?? '';
       if (_accountId.isNotEmpty) {
         _accountId = '';
         _controller.logoutAccount();
+      }
+      if (status.isNotEmpty) {
+        _controller.setRemoteStatus(status);
       }
       setState(() {});
       return;
     }
     _accountId = id;
+    _controller.setRemoteStatus('');
     await _refreshPersonal(login, id);
     if (mounted) setState(() {});
   }

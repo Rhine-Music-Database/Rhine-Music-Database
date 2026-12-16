@@ -397,25 +397,128 @@ function installFakeBackend(env) {
         path.join(packageDir, 'dist', 'index.js'),
         [
             '#!/usr/bin/env node',
+            'const fs = require("node:fs");',
+            'const net = require("node:net");',
+            'const os = require("node:os");',
+            'const path = require("node:path");',
+            'const { spawn } = require("node:child_process");',
             'const args = process.argv.slice(2);',
             'const group = args[0] || "";',
             'const action = args[1] || "";',
             'const option = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] || "" : ""; };',
+            'const configDir = path.join(os.homedir(), ".config", "ncm-cli");',
+            'const cacheDir = path.join(configDir, "cache");',
+            'const daemonSocket = path.join(configDir, "player-daemon.sock");',
             'const songs = [',
             '  { id: "song-1", originalId: 11, name: "First", duration: 123000, artists: [{ id: "artist-1", name: "A" }], album: { id: "album-1", name: "Album" }, coverImgUrl: "https://cover.test/1.jpg", liked: true },',
             '  { id: "song-2", originalId: 12, name: "Second", duration: 456000, artists: [{ id: "artist-2", name: "B" }], album: { id: "album-1", name: "Album" }, coverImgUrl: "https://cover.test/2.jpg", liked: true },',
             '];',
-            'let data;',
-            'if (group === "user" && action === "info") data = { id: "user-1", nickname: "Tester", vipDetail: [] };',
-            'else if (group === "user" && action === "favorite") data = { id: "fav-1", trackCount: 2 };',
-            'else if (group === "playlist" && action === "tracks") data = Number(option("--offset") || 0) === 0 ? songs : [];',
-            'else if (group === "playlist" && action === "created") data = { recordCount: 1, records: [{ id: "pl-own", name: "Owned", coverImgUrl: "https://cover.test/own.jpg", trackCount: 3 }] };',
-            'else if (group === "playlist" && action === "collected") data = { recordCount: 1, records: [{ id: "pl-saved", name: "Saved", coverImgUrl: "https://cover.test/saved.jpg", trackCount: 2 }] };',
-            'else if (group === "album" && action === "collected") data = { recordCount: 1, records: [{ id: "album-1", name: "Album", coverImgUrl: "https://cover.test/album.jpg", artists: [{ id: "artist-1", name: "A" }] }] };',
-            'else if (group === "search") data = { recordCount: 2, records: songs };',
-            'else if (group === "album" && action === "tracks") data = songs;',
-            'else { process.stderr.write("unsupported mock command\\n"); process.exit(1); }',
-            'process.stdout.write(JSON.stringify({ code: 200, message: null, data }));',
+            'const hasManifest = () => {',
+            '  try {',
+            '    const parsed = JSON.parse(fs.readFileSync(path.join(cacheDir, "manifest.json"), "utf8"));',
+            '    const manifests = parsed && parsed.manifests ? parsed.manifests : {};',
+            '    return Object.values(manifests).some((item) => item && Array.isArray(item.methods) && item.methods.length > 0);',
+            '  } catch { return false; }',
+            '};',
+            'const writeManifest = () => {',
+            '  fs.mkdirSync(cacheDir, { recursive: true });',
+            '  fs.writeFileSync(path.join(cacheDir, "manifest.json"), JSON.stringify({',
+            '    cachedAt: Date.now(),',
+            '    manifests: {',
+            '      user: { version: "1.0.0", methods: [{ name: "info" }, { name: "favorite" }] },',
+            '      playlist: { version: "1.0.9", methods: [{ name: "tracks" }, { name: "created" }, { name: "collected" }, { name: "create" }, { name: "updateName" }, { name: "add" }, { name: "remove" }] },',
+            '      album: { version: "1.0.0", methods: [{ name: "collected" }, { name: "tracks" }] },',
+            '      search: { version: "1.0.5", methods: [{ name: "all" }, { name: "song" }] },',
+            '      artist: { version: "1.0.0", methods: [{ name: "songs" }] },',
+            '      song: { version: "1.0.4", methods: [{ name: "lyric" }, { name: "like" }, { name: "dislike" }] },',
+            '    },',
+            '  }));',
+            '};',
+            'if (process.env.NCM_DAEMON === "1") {',
+            '  fs.mkdirSync(configDir, { recursive: true });',
+            '  try { fs.rmSync(daemonSocket, { force: true }); } catch {}',
+            '  const server = net.createServer((socket) => {',
+            '    let buffer = "";',
+            '    socket.on("data", (chunk) => {',
+            '      buffer += chunk.toString("utf8");',
+            '      while (buffer.includes("\\n")) {',
+            '        const index = buffer.indexOf("\\n");',
+            '        const line = buffer.slice(0, index).trim();',
+            '        buffer = buffer.slice(index + 1);',
+            '        if (!line) continue;',
+            '        let request = {};',
+            '        try { request = JSON.parse(line); } catch {}',
+            '        socket.write(JSON.stringify({ ok: true }) + "\\n");',
+            '        if (request.action !== "play") continue;',
+            '        const ipcPath = path.join(configDir, "mpv.sock");',
+            '        try { fs.rmSync(ipcPath, { force: true }); } catch {}',
+            '        const mpv = spawn("mpv", ["--no-video", "--input-ipc-server=" + ipcPath, "--idle"], { stdio: "ignore" });',
+            '        let attempts = 0;',
+            '        const connect = () => {',
+            '          const client = net.createConnection({ path: ipcPath });',
+            '          client.once("error", () => {',
+            '            client.destroy();',
+            '            if (++attempts < 40) setTimeout(connect, 25);',
+            '          });',
+            '          client.once("connect", () => {',
+            '            client.write(JSON.stringify({ command: ["observe_property", 1, "time-pos"] }) + "\\n");',
+            '            client.write(JSON.stringify({ command: ["loadfile", "https://audio.test/" + request.songId + ".mp3", "replace"] }) + "\\n");',
+            '            client.end();',
+            '            setTimeout(() => { try { mpv.kill(); } catch {} }, 100);',
+            '          });',
+            '        };',
+            '        connect();',
+            '      }',
+            '    });',
+            '  });',
+            '  server.listen(daemonSocket);',
+            '  setTimeout(() => {}, 1 << 30);',
+            '} else if (group === "commands") {',
+            '  writeManifest();',
+            '  process.stdout.write(JSON.stringify({ code: 200, message: null, data: { commands: [] } }));',
+            '  process.exit(0);',
+            '} else if (group === "login" && action === "--check") {',
+            '  const loggedOut = fs.existsSync(path.join(os.homedir(), ".logged-out"));',
+            '  process.stdout.write(JSON.stringify(loggedOut ? { success: false, message: "未登录，请执行 ncm-cli login 完成登录" } : { success: true, message: "登录状态有效" }));',
+            '  process.exit(0);',
+            '} else if (group === "play" && action === "--song") {',
+            '  const encryptedId = option("--encrypted-id");',
+            '  if (process.env.NETEASE_BG_WORKER !== "1") {',
+            '    const args = [process.argv[1], "play", "--song", "--encrypted-id", encryptedId, "--original-id", option("--original-id"), "--player", "mpv"];',
+            '    const child = spawn(process.execPath, args, { detached: true, env: { ...process.env, NETEASE_BG_WORKER: "1" }, stdio: "ignore" });',
+            '    child.unref();',
+            '    process.stdout.write(JSON.stringify({ success: true, message: "歌曲已发送到播放服务" }));',
+            '    process.exit(0);',
+            '  }',
+            '  const client = net.createConnection({ path: daemonSocket });',
+            '  client.once("connect", () => {',
+            '    client.write(JSON.stringify({ action: "play", songId: encryptedId }) + "\\n");',
+            '    process.stdout.write(JSON.stringify({ success: true, message: "歌曲已发送到播放服务" }));',
+            '    client.end();',
+            '    setTimeout(() => process.exit(0), 50);',
+            '  });',
+            '  client.once("error", (error) => { process.stderr.write(String(error && error.message || error)); process.exit(1); });',
+            '  setTimeout(() => process.exit(1), 3000);',
+            '} else {',
+            '  if (!hasManifest()) { process.stderr.write("error: unknown command \'" + group + "\'\\n"); process.exit(1); }',
+            '  let data;',
+            '  if (group === "user" && action === "info") data = { id: "user-1", nickname: "Tester", vipDetail: [] };',
+            '  else if (group === "user" && action === "favorite") data = { id: "fav-1", trackCount: 2 };',
+            '  else if (group === "playlist" && action === "tracks") data = Number(option("--offset") || 0) === 0 ? songs : [];',
+            '  else if (group === "playlist" && action === "created") data = { recordCount: 1, records: [{ id: "pl-own", name: "Owned", coverImgUrl: "https://cover.test/own.jpg", trackCount: 3 }] };',
+            '  else if (group === "playlist" && action === "collected") data = { recordCount: 1, records: [{ id: "pl-saved", name: "Saved", coverImgUrl: "https://cover.test/saved.jpg", trackCount: 2 }] };',
+            '  else if (group === "playlist" && ["create", "updateName", "add", "remove"].includes(action)) data = true;',
+            '  else if (group === "album" && action === "collected") data = { recordCount: 1, records: [{ id: "album-1", name: "Album", coverImgUrl: "https://cover.test/album.jpg", artists: [{ id: "artist-1", name: "A" }] }] };',
+            '  else if (group === "album" && action === "tracks") data = songs;',
+            '  else if (group === "artist" && action === "songs" && option("--startTime") !== "0") data = songs;',
+            '  else if (group === "artist" && action === "songs") { process.stderr.write("发布开始时间格式错误\\n"); process.exit(1); }',
+            '  else if (group === "search" && action === "all") data = { artists: [{ id: "artist-1", name: "A", coverImgUrl: "https://cover.test/artist.jpg", musicSize: 2 }] };',
+            '  else if (group === "search") data = { recordCount: 2, records: songs };',
+            '  else if (group === "song" && action === "lyric") data = { songId: "song-1", lyric: "[00:00.00]Hello\\n[00:03.50]World", transLyric: "[00:00.00]你好\\n[00:03.50]世界", noLyric: false };',
+            '  else if (group === "song" && (action === "like" || action === "dislike")) data = true;',
+            '  else { process.stderr.write("unsupported mock command\\n"); process.exit(1); }',
+            '  process.stdout.write(JSON.stringify({ code: 200, message: null, data }));',
+            '}',
         ].join('\n'),
     );
 }
@@ -439,6 +542,14 @@ test('swco enables the CLI compatibility backend for account and library data', 
         const ready = await runCommand(env.module, 'swco 1');
         assert.equal(ready.exitCode, 0);
         assert.deepEqual(await invoke('status'), { ready: true });
+
+        const loggedOutFile = path.join(env.home, '.logged-out');
+        fs.writeFileSync(loggedOutFile, '');
+        await assert.rejects(
+            () => invoke('account'),
+            /CLI 未登录，请在终端完成登录/,
+        );
+        fs.rmSync(loggedOutFile, { force: true });
 
         const account = await invoke('account');
         assert.equal(account.id, 'user-1');
@@ -499,8 +610,56 @@ test('swco enables the CLI compatibility backend for account and library data', 
         assert.equal(searched.items[0].id, 'song-1');
         assert.equal(searched.items[0].artist, 'A');
 
+        const artistSearch = await invoke('search', ['A', 'artist', 0]);
+        assert.equal(artistSearch.items[0].kind, 'artist');
+        assert.equal(artistSearch.items[0].title, 'A');
+
+        const artistDetail = await invoke('detail', [{ kind: 'artist', id: 'artist-1' }]);
+        assert.deepEqual(artistDetail.items.map((item) => item.id), ['song-1', 'song-2']);
+
         const detail = await invoke('detail', [{ kind: 'playlist', id: 'pl-own' }]);
         assert.deepEqual(detail.items.map((item) => item.id), ['song-1', 'song-2']);
+
+        const lyrics = await invoke('lyrics', [{
+            id: 'song-1',
+            title: 'First',
+            artist: 'A',
+        }]);
+        assert.equal(lyrics.timing, 'line');
+        assert.deepEqual(lyrics.lines.map((line) => line.text), ['Hello', 'World']);
+        assert.equal(lyrics.lines[1].translation, '世界');
+
+        const playback = await invoke('playback', ['song-1']);
+        assert.equal(playback.url, 'https://audio.test/song-1.mp3');
+        assert.equal(
+            fs.existsSync(path.join(env.home, '.config', 'ncm-cli', 'player-daemon.sock')),
+            false,
+        );
+
+        fs.rmSync(
+            path.join(env.home, '.config', 'ncm-cli', 'cache', 'manifest.json'),
+            { force: true },
+        );
+        assert.deepEqual((await invoke('likedIDs', ['user-1'])).items, [
+            'song-1',
+            'song-2',
+        ]);
+
+        assert.deepEqual(
+            await invoke('mutate', ['/like', { id: 'song-1', like: true }]),
+            { state: 'subscribed' },
+        );
+        assert.equal(
+            (await invoke('mutate', ['/playlist/create', { name: 'Mine' }])).ok,
+            true,
+        );
+        assert.equal(
+            (await invoke('mutate', [
+                '/playlist/tracks',
+                { pid: 'pl-own', tracks: 'song-1,song-2', op: 'add' },
+            ])).ok,
+            true,
+        );
 
         const disabled = await runCommand(env.module, 'swco none');
         assert.equal(disabled.exitCode, 0);

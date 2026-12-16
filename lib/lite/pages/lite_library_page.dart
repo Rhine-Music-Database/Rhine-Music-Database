@@ -396,10 +396,28 @@ class _LibraryListState extends State<_LibraryList> {
     rows: _items.length,
   );
 
-  bool get _editable =>
+  bool _remotePlaylistAction(String key) {
+    final Object? management = descriptor?.capabilities['playlistManagement'];
+    return management is Map && management[key] == true;
+  }
+
+  bool get _canCreatePlaylist =>
       widget.lane == 2 &&
       (widget.controller.collectionsWritable ||
-          (widget.state.searchRemote && descriptor?.playlistEditable == true));
+          (widget.state.searchRemote &&
+              _remotePlaylistAction('createPlaylist')));
+
+  bool get _canRenamePlaylist =>
+      widget.lane == 2 &&
+      (widget.controller.collectionsWritable ||
+          (widget.state.searchRemote &&
+              _remotePlaylistAction('renamePlaylist')));
+
+  bool get _canDeletePlaylist =>
+      widget.lane == 2 &&
+      (widget.controller.collectionsWritable ||
+          (widget.state.searchRemote &&
+              _remotePlaylistAction('deletePlaylist')));
 
   ProviderDescriptor? get descriptor => widget.descriptor;
 
@@ -520,7 +538,7 @@ class _LibraryListState extends State<_LibraryList> {
             color: palette.ink,
           ),
         ),
-        if (_editable)
+        if (_canCreatePlaylist)
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
@@ -614,9 +632,9 @@ class _LibraryListState extends State<_LibraryList> {
                   : widget.controller.state.localPlaylists)
               .isNotEmpty)
         const LiteDialogAction<String>('加入歌单', 'playlist'),
-      if (_editable && item.kind == 'playlist')
+      if (_canRenamePlaylist && item.kind == 'playlist')
         const LiteDialogAction<String>('重命名歌单', 'rename'),
-      if (_editable && item.kind == 'playlist')
+      if (_canDeletePlaylist && item.kind == 'playlist')
         const LiteDialogAction<String>('删除歌单', 'delete', primary: true),
       const LiteDialogAction<String>('取消', 'cancel'),
     ];

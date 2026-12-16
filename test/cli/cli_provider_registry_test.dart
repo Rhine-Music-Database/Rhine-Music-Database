@@ -22,11 +22,12 @@ void main() {
     expect(registry.name('cli'), 'CLI');
     expect(registry.capability('cli', 'login', fallback: false), isFalse);
     expect(registry.capability('cli', 'account', fallback: false), isTrue);
-    expect(registry.capability('cli', 'playback', fallback: false), isFalse);
+    expect(registry.capability('cli', 'playback', fallback: false), isTrue);
     expect(registry.capability('cli', 'search', fallback: false), isTrue);
     expect(registry.capability('cli', 'likedSongs', fallback: false), isTrue);
     expect(registry.capability('cli', 'userPlaylists', fallback: false), isTrue);
     expect(registry.capability('cli', 'likedAlbums', fallback: false), isTrue);
+    expect(registry.capability('cli', 'lyrics', fallback: false), isTrue);
   });
 
   test('cli is a reserved id and user plugins cannot override it', () {
@@ -64,7 +65,18 @@ void main() {
     expect(descriptor.operation('likedIDs'), isTrue);
     expect(descriptor.operation('userPlaylists'), isTrue);
     expect(descriptor.operation('likedAlbums'), isTrue);
-    expect(descriptor.operation('playback'), isFalse);
+    expect(descriptor.operation('lyrics'), isTrue);
+    expect(descriptor.operation('playback'), isTrue);
+    expect(
+      (descriptor.capabilities['mutations'] as Map)['likeSong'],
+      isTrue,
+    );
+    final Map<Object?, Object?> management =
+        descriptor.capabilities['playlistManagement'] as Map;
+    expect(management['createPlaylist'], isTrue);
+    expect(management['renamePlaylist'], isTrue);
+    expect(management['deletePlaylist'], isFalse);
+    expect(management['updatePlaylistTracks'], isTrue);
     expect(descriptor.text('connectorTitle'), contains('Agent 连接器'));
     expect(descriptor.text('runtimeShell'), contains('OpenClaw'));
     expect(descriptor.text('runtimeShell'), contains('MCP 能力桥'));

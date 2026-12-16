@@ -356,6 +356,7 @@ class BasicController extends ChangeNotifier
 
   /// 远端平台的默认音质 id（descriptor 的 `quality.default`；空 = 让插件用默认）。
   String _remoteQuality = '';
+  String _remoteStatusOverride = '';
   SearchOutcome? _searchOutcomeCache;
   Map<String, List<int>>? _searchGroupsCache;
   String _searchGroupsCacheKind = '';
@@ -993,6 +994,16 @@ class BasicController extends ChangeNotifier
     } else if (!_disposed) {
       _publish();
     }
+  }
+
+  /// 更新远端平台的可见状态（例如未登录、后端准备中或错误）。
+  ///
+  /// 只改状态串并通知 UI，不触碰列表/账号身份；账号恢复成功后由调用方清空。
+  void setRemoteStatus(String status) {
+    if (_disposed) return;
+    _remoteStatusOverride = status;
+    _status = status;
+    _publish();
   }
 
   /// Lite 设置写回共享音质后更新后续远端播放请求，当前曲目不断流。
@@ -2303,17 +2314,7 @@ class BasicController extends ChangeNotifier
       return '该条目已不在列表里';
     }
     final Map<String, Object?> row = rows[index];
-    final SirenSong song = SirenSong(
-      id: _text(row['id']),
-      title: _text(row['title']),
-      artist: _text(row['artist']),
-      album: _text(row['album']),
-      albumId: _text(row['albumID']),
-      cover: _text(row['cover']),
-      sourceUrl: '',
-      lyricUrl: '',
-      durationMs: (row['durationMs'] as num?)?.toDouble() ?? 0,
-    );
+    final SirenSong song = _songFromRemoteRow(row);
     final ProviderGateway? gateway = _remoteSearch;
     if (gateway == null) {
       return '当前平台不支持播放';
@@ -3318,6 +3319,7 @@ class BasicController extends ChangeNotifier
     _serverAlbumsHasMore = false;
     _serverAlbumsLoading = false;
     _serverAlbumsRefreshing = false;
+    _remoteStatusOverride = '';
     // 账号身份也要忘掉：换平台后新账号的 uid 与旧的不同，留着重拆会把
     // 新账号自己建的歌单判成「收藏」。
     _serverUid = '';
@@ -4090,8 +4092,7 @@ class BasicController extends ChangeNotifier
     // 再显示「已加载塞壬唱片曲库」是错的（用户报的「塞壬唱片：用搜索…」就是这一条）。
     final String name = providerName;
     if (_remoteSearch != null) {
-      // 插件平台没有整库：说「已加载 936 首」会把塞壬的曲库数按到别的平台上。
-      return '$name：少女祈祷中……';
+      return _remoteStatusOverride;
     }
     return '已加载$name曲库：${_catalogSongs.length} 首 / ${_catalogAlbums.length} 张专辑';
   }
@@ -5024,16 +5025,17 @@ class BasicController extends ChangeNotifier
       String lyricUrl = '';
       // 插件平台的歌词走 `lyrics` operation（Qt/src/LyricsController.cpp:368-380 的
       // `api(provider).call("lyrics", {track})`），不是塞壬的 lyricUrl。
-      Map<String, Object?>? remoteLyrics;
+      final ProviderGateway? gateway = _remoteSearch;
       if (sourceUrl.isEmpty) {
-        final ProviderGateway? gateway = _remoteSearch;
         if (gateway != null) {
           // 插件曲目不带 sourceUrl，播放地址只能现向插件要；同样不能落到 `songDetail`。
           sourceUrl = await gateway.playback(
             trackId: id,
             quality: _remoteQuality,
           );
-          remoteLyrics = await _fetchRemoteLyrics(gateway, track);
+          if (_activeGeneration != generation) {
+            return;
+          }
         } else {
           final SirenSongDetail detail = await _repository.songDetail(id);
           if (_activeGeneration != generation) {
@@ -5054,8 +5056,10 @@ class BasicController extends ChangeNotifier
       // 接受请求，通知是否可见取决于 POST_NOTIFICATIONS，失败不影响播放。
       unawaited(_mediaSession?.ensureStarted() ?? Future<bool>.value(false));
       _player.playbackStarted(generation: generation);
-      if (remoteLyrics != null) {
-        _applyRemoteLyrics(track, remoteLyrics);
+      if (gateway != null) {
+        unawaited(
+          _loadPlaybackRemoteLyrics(gateway, track, generation),
+        );
       } else {
         unawaited(
           _loadLyrics(track, LyricsController.trackKey(track), lyricUrl),
@@ -5109,6 +5113,30 @@ class BasicController extends ChangeNotifier
         return null;
       }
       return null;
+    }
+  }
+
+  /// 播放起播后再取插件歌词，避免歌词接口阻塞音频出流；迟到回执按代际丢弃。
+  Future<void> _loadPlaybackRemoteLyrics(
+    ProviderGateway gateway,
+    Map<String, Object?> track,
+    int generation,
+  ) async {
+    final Map<String, Object?>? document =
+        await _fetchRemoteLyrics(gateway, track);
+    if (_disposed ||
+        _activeGeneration != generation ||
+        LyricsController.trackKey(_player.current) !=
+            LyricsController.trackKey(track)) {
+      return;
+    }
+    if (document != null) {
+      _applyRemoteLyrics(track, document);
+      return;
+    }
+    final LyricsController? lyrics = _lyrics;
+    if (lyrics != null) {
+      _applyEmptyLyrics(lyrics);
     }
   }
 
