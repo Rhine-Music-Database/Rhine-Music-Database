@@ -230,6 +230,7 @@ function jdkCandidates() {
             candidates.push(path.join(managed, name));
         }
     }
+    candidates.push(...toolchain.systemJdkHomes());
     return candidates.filter(Boolean);
 }
 

@@ -13,12 +13,12 @@ Android 版本只支持一个 ABI：`arm64-v8a`。目标设备是 Android 9（AP
 | Android NDK           | r27 及以上；默认用 `$ANDROID_SDK_ROOT/ndk` 下版本号最大的那一套                                                                                         |
 | Flick 子模块          | 必须初始化：`git submodule update --init third_party/Flick`。`pubspec.yaml` 以 `path: third_party/Flick/rust_builder` 引用它，缺失时 `flutter pub get` 直接失败 |
 | Rust 工具链           | `rustup target add aarch64-linux-android`；`third_party/Flick/rust_builder` 由 cargokit 在 Gradle 内编译，产出 `librust_lib_flick_player.so`                 |
-| JDK                   | **三个用途三个区间**：① `build:qt:android` 的 Qt 交叉编译要求 **17–21**（Qt 的 `find_package(Java Development)` 不认 22+，系统 JDK 27 与 Android Studio jbr 25 都不行）；② Gradle 9 出包要求 17–25；③ javapatch 的 sha256 门禁要求 **javac 27.0.x**。默认找 `output/android-work/jdk/`——**放一份 JDK 21 即同时满足 ①②**，③ 用系统 javac 或把上游 JDK 27 也解压进去。JDK 缺失时脚本会 fail-fast 并给出放置命令（此前是静默拿不存在的路径，错误要等到 qtbase configure 才炸且不含 JDK 字样） |
+| JDK                   | **三个用途三个区间**：① `build:qt:android` 的 Qt 交叉编译要求 **17–21**（Qt 的 `find_package(Java Development)` 不认 22+，系统 JDK 27 与 Android Studio jbr 25 都不行）；② Gradle 9 出包要求 17–25；③ javapatch 的 sha256 门禁要求 **javac 27.0.x**。查找顺序为 `JAVA_HOME` → `output/android-work/jdk/` → 常见系统 JDK 目录，并按用途过滤版本；**放一份 JDK 21 即同时满足 ①②**，③ 用系统 javac 或把上游 JDK 27 也解压进去。JDK 缺失时脚本会 fail-fast 并给出放置命令（此前是静默拿不存在的路径，错误要等到 qtbase configure 才炸且不含 JDK 字样） |
 | Node.js               | 构建脚本与桥接打包使用，版本要求与桌面构建相同                                                                                                          |
 
 路径可以用环境变量覆盖：`RHINE_ANDROID_QT`、`JAVA_HOME`、`ANDROID_SDK_ROOT`、`ANDROID_NDK_ROOT`。Gradle 缓存默认用标准的 `~/.gradle`；搬进工作区会让 wrapper 与 AGP 依赖重新下载几百 MB。要让构建完全落在工作区里，把 `RHINE_GRADLE_HOME` 指到任意目录即可。
 
-JDK 21 就位的标准操作（2026-11-20 在本机踩过：`JAVA_HOME` 未设且 `output/android-work/jdk/` 为空，`toolchain.jdkHome` 静默返回不存在路径，qtbase configure 阶段才炸且报错不含 JDK 字样；已加 fail-fast）：
+系统已经通过包管理器装了 JDK 21 时，只要 `JAVA_HOME` 指向它即可；脚本也会扫描 `/usr/lib/jvm/`、`/usr/java/`、`/opt/java/` 等常见目录，并按调用方的 17–21 / 17–25 区间过滤。没有可用系统 JDK 时才需要下载：
 
 ```sh
 mkdir -p output/android-work/jdk

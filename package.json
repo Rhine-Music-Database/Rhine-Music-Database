@@ -18,6 +18,7 @@
         "format": "node scripts/format.cjs",
         "format:check": "node scripts/format.cjs --check",
         "lint": "eslint .",
+        "test:android-toolchain": "node --test scripts/test-android-toolchain.cjs",
         "test:cli": "node --test scripts/test-cli-terminal.cjs"
     },
     "devDependencies": {
