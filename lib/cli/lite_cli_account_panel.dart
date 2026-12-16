@@ -119,10 +119,10 @@ class _LiteCliAccountPanelState extends State<LiteCliAccountPanel> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                Text(
-                  'CLI 不随 APK 分发；首次执行 npm 会自动准备隔离的 Node/npm 运行时，安装与运行均在终端内完成。',
-                  style: TextStyle(color: palette.muted, fontSize: 10, height: 1.4),
-                ),
+                // Text(
+                //   'CLI 不随 APK 分发；首次执行 npm 会自动准备隔离的 Node/npm 运行时，安装与运行均在终端内完成。',
+                //   style: TextStyle(color: palette.muted, fontSize: 10, height: 1.4),
+                // ),
                 const SizedBox(height: 12),
                 Wrap(
                   spacing: 8,
@@ -133,10 +133,10 @@ class _LiteCliAccountPanelState extends State<LiteCliAccountPanel> {
                       primary: true,
                       onPressed: _openTerminal,
                     ),
-                    LiteTerminalButton(
-                      label: '开放平台文档',
-                      onPressed: _openDocs,
-                    ),
+                    // LiteTerminalButton(
+                    //   label: '开放平台文档',
+                    //   onPressed: _openDocs,
+                    // ),
                   ],
                 ),
               ],
