@@ -1,0 +1,329 @@
+diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
+--- a/rust/src/audio/engine.rs
++++ b/rust/src/audio/engine.rs
+@@ -1118,29 +1118,7 @@
+     #[inline]
+     pub fn is_passthrough(&self) -> bool {
+         let allowed = self.passthrough_allowed.load(Ordering::Relaxed);
+-        let mode = self.pipeline_mode.load(Ordering::Relaxed);
+-        let tuning = self.tuning_432hz_enabled.load(Ordering::Relaxed);
+-        let crossfade = self.crossfade_forces_dsp.load(Ordering::Relaxed);
+-        let pitch = self.pitch_shift_forces_dsp.load(Ordering::Relaxed);
+-        let eq = self.eq_forces_dsp.load(Ordering::Relaxed);
+-        let crossfeed = self.crossfeed_forces_dsp.load(Ordering::Relaxed);
+-        let replaygain = self.replaygain_forces_dsp.load(Ordering::Relaxed);
+-        let compressor = self.compressor_enabled.load(Ordering::Relaxed);
+-        let limiter = self.limiter_enabled.load(Ordering::Relaxed);
+-        let fx = self.fx_enabled.load(Ordering::Relaxed);
+-        let convolver = self.convolver_enabled.load(Ordering::Relaxed);
+-        allowed
+-            && mode == PipelineMode::Passthrough as u8
+-            && !tuning
+-            && !crossfade
+-            && !pitch
+-            && !eq
+-            && !crossfeed
+-            && !replaygain
+-            && !compressor
+-            && !limiter
+-            && !fx
+-            && !convolver
++        allowed && self.passthrough_requested()
+     }
+ 
+     /// Whether crossfade may run. Crossfade requires the DSP path (not
+@@ -1167,6 +1145,25 @@
+             .store(allowed, Ordering::Relaxed);
+     }
+ 
++    /// Whether the configured pipeline still requests passthrough, independent
++    /// of the currently latched verification permission. This prevents the
++    /// verifier from mistaking a runtime revocation for "DSP was requested".
++    #[inline]
++    pub(crate) fn passthrough_requested(&self) -> bool {
++        let mode = self.pipeline_mode.load(Ordering::Relaxed);
++        !self.tuning_432hz_enabled.load(Ordering::Relaxed)
++            && !self.crossfade_forces_dsp.load(Ordering::Relaxed)
++            && !self.pitch_shift_forces_dsp.load(Ordering::Relaxed)
++            && !self.eq_forces_dsp.load(Ordering::Relaxed)
++            && !self.crossfeed_forces_dsp.load(Ordering::Relaxed)
++            && !self.replaygain_forces_dsp.load(Ordering::Relaxed)
++            && !self.compressor_enabled.load(Ordering::Relaxed)
++            && !self.limiter_enabled.load(Ordering::Relaxed)
++            && !self.fx_enabled.load(Ordering::Relaxed)
++            && !self.convolver_enabled.load(Ordering::Relaxed)
++            && mode == PipelineMode::Passthrough as u8
++    }
++
+     pub fn reconfigure_sample_rate(&self, sample_rate: u32) {
+         // Floor keeps a bogus rate from collapsing the scratch buffers below
+         // a usable callback size (see the buffer guard in the callback).
+@@ -2085,7 +2082,11 @@
+         requested_sample_rate: verification.requested_rate,
+         actual_sample_rate: verification.actual_rate,
+         resampler_active: verification.resampler_active,
+-        passthrough_allowed: verification.bit_perfect,
++        // Direct USB may only enter passthrough from an exact startup
++        // verification. A live verifier can grant it later once the wire
++        // clock and payload are proven, but an active route by itself is not
++        // evidence that no resampling is happening.
++        passthrough_allowed: verification.bit_perfect,
+         verification_reason: verification.reason,
+         direct_usb_active,
+         direct_usb_verified,
+@@ -6243,10 +6250,12 @@
+     fn build_passthrough_callback_data(sample_rate: u32, channels: usize) -> AudioCallbackData {
+         let (finished_tx, _finished_rx) = bounded(8);
+-        AudioCallbackData::new(
++        let data = AudioCallbackData::new(
+             sample_rate,
+             channels,
+             finished_tx,
+             PipelineMode::Passthrough,
+             EngineDsdMode::Pcm,
+-        )
++        );
++        data.set_passthrough_allowed(true);
++        data
+     }
+diff --git a/rust/src/uac2/android_direct.rs b/rust/src/uac2/android_direct.rs
+diff --git a/rust/src/uac2/android_direct.rs b/rust/src/uac2/android_direct.rs
+--- a/rust/src/uac2/android_direct.rs
++++ b/rust/src/uac2/android_direct.rs
+@@ -13,8 +13,10 @@
+ use crate::uac2::iso_transport_loss::{
+     lost_frame_budget, LossLimits, LossLogGate, LossTracker, UrbLoss,
+ };
++pub(crate) use crate::uac2::direct_verification::direct_passthrough_allowed_cache;
+ use crate::uac2::direct_verification::{
+-    passthrough_transition, DirectFormatFacts, DirectUsbFacts, VerificationReport,
++    passthrough_transition, set_direct_passthrough_allowed_cache, DirectFormatFacts,
++    DirectUsbFacts, VerificationReport,
+ };
+ use crate::uac2::payload_audit_latch::PayloadAuditLatch;
+ use crate::uac2::pcm_wire::{
+@@ -2153,6 +2155,7 @@
+     if DIRECT_USB_LIFECYCLE_STATE.lock().engine_state != AndroidDirectUsbEngineState::Fallback {
+         set_android_usb_engine_state(AndroidDirectUsbEngineState::Idle, None);
+     }
++    set_direct_passthrough_allowed_cache(false);
+     *DIRECT_USB_STATE.lock() = None;
+     USB_SESSION_CLEAR_PENDING.store(false, Ordering::SeqCst);
+     true
+@@ -2199,6 +2202,7 @@
+     };
+ 
+     release_idle_lock();
++    set_direct_passthrough_allowed_cache(false);
+     set_android_usb_engine_state(AndroidDirectUsbEngineState::Idle, None);
+     *guard = Some(AndroidDirectUsbState {
+         device,
+@@ -2591,7 +2595,7 @@
+         pcm_payload_verified,
+         dsd_payload_verified,
+     ));
+-    let bit_perfect_verified = !transport_unverified && report.healthy;
++    let bit_perfect_verified = direct_passthrough_allowed_cache();
+     let bit_perfect_reason = (!bit_perfect_verified).then(|| {
+         report
+             .primary_reason
+@@ -3567,7 +3571,19 @@
+     direct_usb_facts_for_active_payload(state, transport_unverified).is_healthy()
+ }
+ 
+-fn sync_direct_passthrough_allowed() -> Option<bool> {
++fn direct_path_is_healthy_for_passthrough(
++    state: &AndroidDirectUsbState,
++    requested: bool,
++) -> bool {
++    let transport_unverified = state
++        .runtime_stats
++        .as_ref()
++        .is_some_and(|stats| stats.transport_unverified());
++    direct_usb_facts_for_active_payload(state, transport_unverified)
++        .is_healthy_for_requested_passthrough(requested)
++}
++
++fn sync_direct_passthrough_allowed(requested: bool) -> Option<bool> {
+     let lifecycle = DIRECT_USB_LIFECYCLE_STATE.lock().clone();
+     let lifecycle_failure = matches!(
+         lifecycle.engine_state,
+@@ -3575,7 +3591,7 @@
+     );
+     let state_guard = DIRECT_USB_STATE.lock();
+     let Some(state) = state_guard.as_ref() else {
+-        return passthrough_transition(false, lifecycle_failure);
++        return passthrough_transition(false, lifecycle_failure, requested);
+     };
+     let transport_unverified = state
+         .runtime_stats
+@@ -3589,8 +3605,9 @@
+         || transport_unverified
+         || payload_constant_for_ms >= ANDROID_USB_PAYLOAD_FLICKER_GRACE_MS;
+     passthrough_transition(
+-        direct_path_is_bit_perfect(state),
++        direct_path_is_healthy_for_passthrough(state, requested),
+         failure_evidence,
++        requested,
+     )
+ }
+ 
+@@ -3631,6 +3648,9 @@
+ }
+ 
+ fn set_stream_active(active: bool) {
++    if !active {
++        set_direct_passthrough_allowed_cache(false);
++    }
+     if let Some(state) = DIRECT_USB_STATE.lock().as_mut() {
+         state.stream_active = active;
+         if !active {
+@@ -6049,6 +6069,13 @@
+                     playback_format.sample_rate,
+                 );
+                 if !valid {
++                    clock_verification_passed = false;
++                    set_clock_verification(
++                        clock_control_attempted,
++                        clock_control_succeeded,
++                        false,
++                        reported_sample_rate,
++                    );
+                     dev_eprintln!(
+                         "[clock-diag] DAC reports Clock Valid=false at {}Hz on clock {} — PLL has not locked to the DoP carrier; periodic dropouts are expected until it locks or accepts another rate",
+                         playback_format.sample_rate,
+@@ -6418,7 +6445,9 @@
+ 
+     fn sync_bit_perfect_allowed(&self) {
+         if let Self::Local(callback_data) = self {
+-            if let Some(allowed) = sync_direct_passthrough_allowed() {
++            let requested = callback_data.passthrough_requested();
++            if let Some(allowed) = sync_direct_passthrough_allowed(requested) {
++                set_direct_passthrough_allowed_cache(allowed);
+                 callback_data.set_passthrough_allowed(allowed);
+             }
+         }
+diff --git a/rust/src/uac2/direct_verification.rs b/rust/src/uac2/direct_verification.rs
+--- a/rust/src/uac2/direct_verification.rs
++++ b/rust/src/uac2/direct_verification.rs
+@@ -6,6 +6,17 @@
+ //! unmeasured axis.
+ 
+ use crate::uac2::pcm_wire::DsdTransportMode;
++use std::sync::atomic::{AtomicBool, Ordering};
++
++static DIRECT_PASSTHROUGH_ALLOWED_CACHE: AtomicBool = AtomicBool::new(false);
++
++pub(crate) fn set_direct_passthrough_allowed_cache(allowed: bool) {
++    DIRECT_PASSTHROUGH_ALLOWED_CACHE.store(allowed, Ordering::Release);
++}
++
++pub(crate) fn direct_passthrough_allowed_cache() -> bool {
++    DIRECT_PASSTHROUGH_ALLOWED_CACHE.load(Ordering::Acquire)
++}
+ 
+ /// The format facts that matter to direct USB verification.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+@@ -38,6 +49,27 @@
+ }
+ 
+ impl DirectUsbFacts {
++    /// Evaluate whether this payload could become healthy if passthrough were
++    /// requested now. The live path flag is itself derived from the permission
++    /// being repaired, so using it here would make a revocation permanent.
++    pub(crate) fn is_healthy_for_requested_passthrough(self, requested: bool) -> bool {
++        let mut candidate = self;
++        if !candidate.is_dsd() {
++            candidate.path_passthrough = requested;
++            let source_depth_fits = candidate.effective.is_some_and(|effective| {
++                candidate
++                    .source_bit_depth
++                    .map_or(true, |depth| depth <= u32::from(effective.bit_depth))
++            });
++            candidate.pcm_carrier_exact = requested
++                && candidate.unity_gain
++                && !candidate.source_resampled
++                && !candidate.source_remixed
++                && source_depth_fits;
++        }
++        candidate.is_healthy()
++    }
++
+     pub fn is_dsd(self) -> bool {
+         matches!(
+             self.dsd_transport,
+@@ -198,10 +230,11 @@
+ pub(crate) fn passthrough_transition(
+     healthy: bool,
+     failure_evidence: bool,
++    requested: bool,
+ ) -> Option<bool> {
+     if healthy {
+         Some(true)
+-    } else if failure_evidence {
++    } else if failure_evidence || !requested {
+         Some(false)
+     } else {
+         None
+@@ -582,9 +615,23 @@
+ 
+     #[test]
+     fn passthrough_transition_requires_health_or_sustained_failure() {
+-        assert_eq!(passthrough_transition(true, false), Some(true));
+-        assert_eq!(passthrough_transition(true, true), Some(true));
+-        assert_eq!(passthrough_transition(false, true), Some(false));
+-        assert_eq!(passthrough_transition(false, false), None);
++        assert_eq!(passthrough_transition(true, false, true), Some(true));
++        assert_eq!(passthrough_transition(true, true, true), Some(true));
++        assert_eq!(passthrough_transition(false, true, true), Some(false));
++        assert_eq!(passthrough_transition(false, true, false), Some(false));
++        assert_eq!(passthrough_transition(false, false, true), None);
++        assert_eq!(passthrough_transition(false, false, false), Some(false));
++    }
++
++    #[test]
++    fn passthrough_can_recover_after_the_live_path_flag_was_revoked() {
++        let facts = DirectUsbFacts {
++            path_passthrough: false,
++            pcm_carrier_exact: false,
++            ..pcm_facts()
++        };
++        assert!(!facts.is_healthy());
++        assert!(facts.is_healthy_for_requested_passthrough(true));
++        assert!(!facts.is_healthy_for_requested_passthrough(false));
+     }
+ }
+diff --git a/rust/src/uac2/mod.rs b/rust/src/uac2/mod.rs
+--- a/rust/src/uac2/mod.rs
++++ b/rust/src/uac2/mod.rs
+@@ -89,8 +89,9 @@
+ 
+ #[cfg(all(feature = "uac2", target_os = "android"))]
+ pub(crate) use android_direct::{
+-    capture_usb_idle_resume, forget_usb_idle_resume, has_usb_idle_resume, owns_usb_idle_resume,
+-    with_live_usb_idle_resume, with_live_usb_reconnect,
++    capture_usb_idle_resume, direct_passthrough_allowed_cache, forget_usb_idle_resume,
++    has_usb_idle_resume, owns_usb_idle_resume, with_live_usb_idle_resume,
++    with_live_usb_reconnect,
+ };
+ #[cfg(all(feature = "uac2", target_os = "android"))]
+ pub use android_direct::{
+diff --git a/rust/src/api/audio_api.rs b/rust/src/api/audio_api.rs
+--- a/rust/src/api/audio_api.rs
++++ b/rust/src/api/audio_api.rs
+@@ -1273,7 +1273,14 @@
+ 
+ pub fn audio_get_runtime_debug_json_state() -> AudioRuntimeDebugJsonState {
+     let base = audio_get_runtime_debug_state();
+-    let output_runtime = read_audio_engine(|handle| handle.output_runtime().clone());
++    let mut output_runtime = read_audio_engine(|handle| handle.output_runtime().clone());
++    #[cfg(all(feature = "uac2", target_os = "android"))]
++    if let Some(runtime) = output_runtime.as_mut() {
++        if runtime.direct_usb_active && runtime.direct_usb_verified {
++            runtime.passthrough_allowed =
++                crate::uac2::direct_passthrough_allowed_cache();
++        }
++    }
+ 
+     AudioRuntimeDebugJsonState {
+         manager_engine: base.manager_engine,

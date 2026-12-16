@@ -1,14 +1,13 @@
 #pragma once
 
 #include "SceneTypes.h"
+#include "Engine.h"
 #include "render/RenderConfiguration.h"
 #include <QColor>
 #include <QHash>
 #include <QImage>
 #include <QJsonObject>
 #include <QQuickRhiItem>
-
-class Engine;
 
 /** 唯一的场景渲染入口：烘焙材质、唱片、时域输入及最终合成。 */
 class RhiScene : public QQuickRhiItem {

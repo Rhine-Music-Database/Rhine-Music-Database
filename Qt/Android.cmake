@@ -78,7 +78,7 @@ target_sources(RhineCore PRIVATE "${CMAKE_SOURCE_DIR}/Qt/src/PlatformAndroid.cpp
     "${CMAKE_SOURCE_DIR}/Qt/src/AndroidAssets.h")
 target_link_libraries(RhineCore PRIVATE RhineNodeMobile)
 # AndroidMediaSession 用 QtCore 的私有 Android 扩展（POST_NOTIFICATIONS 权限申请）；
-# 私有头在 include/QtCore/6.12.0 下，CorePrivate 目标带来这条包含路径。
+# 私有头在 include/QtCore/6.12.1 下，CorePrivate 目标带来这条包含路径。
 target_link_libraries(RhineCore PRIVATE Qt6::CorePrivate)
 # 法线响应的位宽由烘焙脚本（RHINE_BAKE_NORMAL_RGBA8=1）决定；运行时纹理格式与
 # 着色器解码都按文件字节数走（Globals.normalParams），不再依赖这个宏。

@@ -66,6 +66,7 @@ class _LiteUac2PageState extends State<LiteUac2Page> {
           listenable: widget.link,
           builder: (BuildContext context, Widget? child) {
             final LiteUac2Settings settings = widget.link.config.uac2;
+            final String configError = widget.link.configError;
             return ListView(
               key: const PageStorageKey<String>('lite-uac2'),
               physics: const AlwaysScrollableScrollPhysics(
@@ -96,6 +97,9 @@ class _LiteUac2PageState extends State<LiteUac2Page> {
                 //   ),
                 // ),
                 const SizedBox(height: 12),
+                if (configError.isNotEmpty &&
+                    configError != widget.link.uac2Status.error)
+                  LiteAudioStatusLine(text: configError, warning: true),
                 // LiteAudioGuide(
                 //   title: 'Flick UAC2 直接接管 USB 音频接口',
                 //   body:
@@ -512,8 +516,6 @@ class _FormatTab extends StatelessWidget {
     final TextEditingController channels = TextEditingController(
       text: settings.customChannels.toString(),
     );
-    bool dsd = settings.customIsDop || settings.customIsNativeDsd;
-    bool native = settings.customIsNativeDsd;
     final bool? save = await showDialog<bool>(
       context: context,
       builder: (BuildContext dialogContext) => StatefulBuilder(
@@ -549,23 +551,6 @@ class _FormatTab extends StatelessWidget {
                     hintText: '1 / 2 / 4 / 6 / 8',
                   ),
                 ),
-                const SizedBox(height: 14),
-                LiteAudioToggleRow(
-                  title: 'DSD 格式',
-                  subtitle: 'DSD / DOP',
-                  value: dsd,
-                  onChanged: (bool value) => setLocal(() {
-                    dsd = value;
-                    if (!value) native = false;
-                  }),
-                ),
-                if (dsd)
-                  LiteAudioToggleRow(
-                    title: '原生 DSD',
-                    subtitle: 'NATIVE DSD',
-                    value: native,
-                    onChanged: (bool value) => setLocal(() => native = value),
-                  ),
               ],
             ),
           ),
@@ -589,8 +574,8 @@ class _FormatTab extends StatelessWidget {
           customSampleRate: int.tryParse(rate.text),
           customBitDepth: int.tryParse(depth.text),
           customChannels: int.tryParse(channels.text),
-          customIsDop: dsd && !native,
-          customIsNativeDsd: dsd && native,
+          customIsDop: false,
+          customIsNativeDsd: false,
         ),
       );
     }
@@ -601,7 +586,6 @@ class _FormatTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool enabled = settings.audioFormatEnabled;
     final LiteUac2Device? active = link.uac2Devices
         .cast<LiteUac2Device?>()
         .firstWhere(
@@ -628,18 +612,6 @@ class _FormatTab extends StatelessWidget {
           child: LiteSurfaceCard(
             child: Column(
               children: <Widget>[
-                LiteAudioToggleRow(
-                  key: const ValueKey<String>('lite-uac2-format-enabled'),
-                  title: '启用格式控制',
-                  subtitle: 'AUDIO FORMAT',
-                  // description: '关闭后保留策略和自定义格式，但播放端不主动请求格式切换。',
-                  value: enabled,
-                  onChanged: (bool value) => unawaited(
-                    link.updateUac2(
-                      settings.copyWith(audioFormatEnabled: value),
-                    ),
-                  ),
-                ),
                 for (final (
                       LiteUac2FormatPreference preference,
                       String title,
@@ -659,14 +631,14 @@ class _FormatTab extends StatelessWidget {
                       (
                         LiteUac2FormatPreference.custom,
                         '自定义',
-                        '使用下方明确填写的采样率、位深、声道和 DSD 类型。',
+                        '使用下方明确填写的 PCM 采样率、位深和声道。',
                       ),
                     ])
                   _ChoiceRow<LiteUac2FormatPreference>(
                     title: title,
                     description: description,
                     selected: settings.formatPreference == preference,
-                    enabled: enabled,
+                    enabled: true,
                     onTap: () => unawaited(
                       link.updateUac2(
                         settings.copyWith(formatPreference: preference),
@@ -678,13 +650,12 @@ class _FormatTab extends StatelessWidget {
                   title: '当前自定义格式',
                   value: settings.customFormat.label,
                   enabled:
-                      enabled &&
                       settings.formatPreference ==
-                          LiteUac2FormatPreference.custom,
+                      LiteUac2FormatPreference.custom,
                   subtitle:
                       settings.formatPreference ==
                           LiteUac2FormatPreference.custom
-                      ? (enabled ? '点击编辑' : '格式控制已关闭')
+                      ? '点击编辑'
                       : '选择“自定义”策略后可编辑',
                   last: true,
                   onTap: () => unawaited(_editCustom(context)),
@@ -771,6 +742,7 @@ class _ExperimentalTab extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool master = settings.experimental;
+    final LiteUac2Settings effective = settings.effectiveDspSettings;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -806,13 +778,13 @@ class _ExperimentalTab extends StatelessWidget {
                 _NavigationRow(
                   key: const ValueKey<String>('lite-uac2-dsd-mode'),
                   title: 'DSD 输出模式',
-                  value: switch (settings.dsdOutputMode) {
+                  value: switch (effective.dsdOutputMode) {
                     LiteDsdOutputMode.auto => '自动',
                     LiteDsdOutputMode.forcePcm => '强制 PCM',
                     LiteDsdOutputMode.forceDop => '强制 DoP',
                     LiteDsdOutputMode.native => '原生 DSD',
                   },
-                  enabled: master,
+                  enabled: master && !settings.tuning432Hz,
                   onTap: () =>
                       unawaited(_chooseDsd(context, settings.dsdOutputMode)),
                 ),
@@ -826,7 +798,14 @@ class _ExperimentalTab extends StatelessWidget {
                   onChanged: master
                       ? (bool value) => unawaited(
                           link.updateUac2(
-                            settings.copyWith(tuning432Hz: value),
+                            settings.copyWith(
+                              tuning432Hz: value,
+                              bitPerfect: value ? false : settings.bitPerfect,
+                              rawStream: value ? false : settings.rawStream,
+                              dsdOutputMode: value
+                                  ? LiteDsdOutputMode.forcePcm
+                                  : settings.dsdOutputMode,
+                            ),
                           ),
                         )
                       : (_) {},
@@ -840,7 +819,7 @@ class _ExperimentalTab extends StatelessWidget {
           text:
               '直通注册：${link.uac2Status.directUsbRegistered ? '已注册' : '未注册'} · '
               '独占接口：${link.uac2Status.usbInterfaceClaimed ? '已申请' : '无'} · '
-              'DSD：${_dsdLabel(settings.dsdOutputMode)}',
+              'DSD：${_dsdLabel(effective.dsdOutputMode)}',
           warning: settings.tuning432Hz && settings.bitPerfect,
         ),
       ],
@@ -901,18 +880,30 @@ class _AdvancedTab extends StatelessWidget {
                   description: '要求 UAC2 直传逐位输出；生效时 EQ、动态、FX 和卷积会自动旁路。',
                   value: settings.bitPerfect,
                   onChanged: (bool value) => unawaited(
-                    link.updateUac2(settings.copyWith(bitPerfect: value)),
+                    link.updateUac2(
+                      settings.copyWith(
+                        bitPerfect: value,
+                        rawStream: value ? false : settings.rawStream,
+                        tuning432Hz: value ? false : settings.tuning432Hz,
+                      ),
+                    ),
                   ),
                 ),
                 LiteAudioToggleRow(
                   key: const ValueKey<String>('lite-uac2-raw-stream'),
-                  title: '原始流',
-                  subtitle: 'RAW STREAM',
-                  description: '请求不做软件重采样；Rust 引擎仍会验证设备实际采样率并报告结果。',
+                  title: '旁路软件 DSP',
+                  subtitle: 'DSP BYPASS',
+                  description: '不申请独占，但会旁路 EQ、动态、FX 和卷积；设备不支持源采样率时仍由引擎协商。',
                   value: settings.rawStream,
                   last: true,
                   onChanged: (bool value) => unawaited(
-                    link.updateUac2(settings.copyWith(rawStream: value)),
+                    link.updateUac2(
+                      settings.copyWith(
+                        rawStream: value,
+                        bitPerfect: value ? false : settings.bitPerfect,
+                        tuning432Hz: value ? false : settings.tuning432Hz,
+                      ),
+                    ),
                   ),
                 ),
               ],
@@ -1082,19 +1073,6 @@ class _AdvancedTab extends StatelessWidget {
                       ],
                       apply: (value) =>
                           settings.copyWith(dsdSubslotOverride: value),
-                    ),
-                  ),
-                ),
-                LiteAudioToggleRow(
-                  title: '播放时切换 DSD',
-                  subtitle: 'AUTO SWITCH DSD',
-                  description: '同类音量调整时允许临时切换 PCM',
-                  value: settings.autoSwitchDsdForVolume,
-                  enabled: deep,
-                  last: true,
-                  onChanged: (bool value) => unawaited(
-                    link.updateUac2(
-                      settings.copyWith(autoSwitchDsdForVolume: value),
                     ),
                   ),
                 ),

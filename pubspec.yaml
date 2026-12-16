@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 0.1231.1271+12311271
+version: 0.1271.1271+12711271
 
 environment:
   sdk: ^3.13.7
@@ -89,6 +89,8 @@ flutter:
     # 平台 descriptor（schemaVersion 2，Qt ProviderRegistry 的真值文件）。
     # Flutter 侧只读这两份 JSON 来建平台表；插件 manifest 走插件目录，不进包。
     - MusicBridge/plugins/descriptors/
+    # 行动模式专属 descriptor（通用 CLI 终端平台不进 Qt 全量导出）。
+    - MusicBridge/lite/descriptors/
 
   fonts:
     - family: RhineMiSansLite

@@ -1,0 +1,90 @@
+diff --git a/rust/src/api/audio_api.rs b/rust/src/api/audio_api.rs
+index d15019b7..db69c41d 100644
+--- a/rust/src/api/audio_api.rs
++++ b/rust/src/api/audio_api.rs
+@@ -296,6 +296,19 @@ pub(crate) fn effective_dsd_output_mode_for_rate_and_channels(
+     DsdOutputMode::Dop
+ }
+ 
++fn explicit_native_dsd_error(
++    requested: DsdOutputMode,
++    effective: DsdOutputMode,
++) -> Option<String> {
++    if requested == DsdOutputMode::Native && effective != DsdOutputMode::Native {
++        return Some(format!(
++            "Native DSD requested but the current route resolved to {:?}; choose Auto for fallback",
++            effective
++        ));
++    }
++    None
++}
++
+ pub fn set_dsd_track_rate(rate: u32) {
+     let _guard = lock_dsd_context();
+     CURRENT_DSD_TRACK_RATE.store(rate, Ordering::Relaxed);
+@@ -1571,6 +1584,9 @@ pub fn audio_play(
+                 dsd_rate_enum,
+                 Some(dsd_source_channels),
+             );
++            if let Some(error) = explicit_native_dsd_error(requested_mode, effective_mode) {
++                return Err(error);
++            }
+             log_info!(
+                 "[AUDIO] DSD play: requested={:?} dsd_rate={} channels={} effective={:?}",
+                 requested_mode,
+@@ -1586,6 +1602,9 @@ pub fn audio_play(
+             {
+                 if e.starts_with("DSD_NATIVE_FALLBACK:") {
+                     record_dsd_native_failure(&e);
++                    if requested_mode == DsdOutputMode::Native {
++                        return Err(format!("Native DSD requested but unavailable: {}", e));
++                    }
+                     log::info!(
+                         "[AUDIO] DSD Native unavailable ({}), falling back to DoP",
+                         e
+@@ -1741,6 +1760,9 @@ pub fn audio_queue_next(
+                     dsd_rate_enum,
+                     Some(dsd_source_channels),
+                 );
++                if let Some(error) = explicit_native_dsd_error(requested_mode, effective_mode) {
++                    return Err(error);
++                }
+                 log_info!(
+                     "[AUDIO] DSD queue_next: requested={:?} dsd_rate={} channels={} effective={:?}",
+                     requested_mode,
+@@ -1756,6 +1778,9 @@ pub fn audio_queue_next(
+                 {
+                     if e.starts_with("DSD_NATIVE_FALLBACK:") {
+                         record_dsd_native_failure(&e);
++                        if requested_mode == DsdOutputMode::Native {
++                            return Err(format!("Native DSD requested but unavailable: {}", e));
++                        }
+                         log::info!(
+                             "[AUDIO] DSD Native unavailable ({}), falling back to DoP",
+                             e
+@@ -2390,6 +2415,25 @@ mod tests {
+     static CROSSFADE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+     static DSD_CONTEXT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+ 
++    #[test]
++    fn explicit_native_dsd_does_not_silently_downgrade() {
++        assert_eq!(
++            explicit_native_dsd_error(DsdOutputMode::Native, DsdOutputMode::Dop)
++                .as_deref(),
++            Some(
++                "Native DSD requested but the current route resolved to Dop; choose Auto for fallback"
++            )
++        );
++        assert_eq!(
++            explicit_native_dsd_error(DsdOutputMode::Auto, DsdOutputMode::Dop),
++            None
++        );
++        assert_eq!(
++            explicit_native_dsd_error(DsdOutputMode::Native, DsdOutputMode::Native),
++            None
++        );
++    }
++
+     #[test]
+     fn stop_does_not_retire_a_newer_dsd_context() {
+         let _guard = DSD_CONTEXT_TEST_LOCK.lock().unwrap();

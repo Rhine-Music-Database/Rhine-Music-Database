@@ -12,10 +12,10 @@ void main() {
     expect(payload.audioSessionId, 42);
     expect(payload.extendedVolumeMb, 0);
     expect(payload.eq['enabled'], isFalse);
-    expect(payload.graphicEq, hasLength(13));
+    expect(payload.graphicEq, hasLength(10));
   });
 
-  test('tone controls merge with all ten graphic bands', () {
+  test('tone controls stay separate from all ten graphic bands', () {
     final LiteAudioPayload payload = buildLiteAudioPayload(
       const LiteAudioConfig(
         eq: LiteEqualizerConfig(
@@ -31,7 +31,7 @@ void main() {
     expect(payload.eq['preampDb'], -2);
     expect(
       payload.graphicEq,
-      <double>[3, 0, 4, -4, 1, 2, 3, 4, 5, 6, 7, -2, 1],
+      <double>[0, 4, -4, 1, 2, 3, 4, 5, 6, 7],
     );
   });
 
@@ -44,6 +44,18 @@ void main() {
     );
     expect(payload.enabled, isTrue);
     expect(payload.eq['enabled'], isTrue);
+  });
+
+  test('narrow stereo width activates dry-only FX', () {
+    final LiteAudioPayload payload = buildLiteAudioPayload(
+      const LiteAudioConfig(
+        fx: LiteFxConfig(enabled: true, width: .5, mix: 0),
+      ),
+      audioSessionId: 3,
+    );
+    expect(payload.enabled, isTrue);
+    expect(payload.fx['enabled'], isTrue);
+    expect(payload.fx['width'], .5);
   });
 
   test('all compressor, limiter and FX values reach the backend payload', () {
@@ -118,6 +130,7 @@ void main() {
       ),
       audioSessionId: null,
     );
+    expect(payload.enabled, isTrue);
     expect(payload.requiresSession, isTrue);
     expect(payload.convolver['path'], '/tmp/room.wav');
     expect(payload.convolver['enabled'], isTrue);

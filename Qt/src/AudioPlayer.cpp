@@ -1,4 +1,5 @@
 #include "AudioPlayer.h"
+#include "PlaybackCapabilities.h"
 #if RHINE_SENTRY
 #include "SentryTelemetry.h"
 #endif
@@ -23,6 +24,24 @@
 #include <thread>
 #include <utility>
 #include <QNetworkReply>
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+#include "AppleAudioPlayer.h"
+#elif defined(Q_OS_WIN)
+#include "WindowsTransitionPlayer.h"
+#include <qt_windows.h>
+#include <audioclient.h>
+#endif
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#include "DspSettings.h"
+#include "AppleTransitionPlan.h"
+#include "AppleTransitionMedia.h"
+#include "AppleTransitionAudio.h"
+#include <QNetworkAccessManager>
+#include <QThreadPool>
+#endif
+#if defined(Q_OS_WIN) && QT_VERSION < QT_VERSION_CHECK(6, 9, 0)
+#include <QtMultimedia/private/qaudiodevice_p.h>
+#endif
 
 namespace {
 // 系统采样率变化不会触发 Qt 的设备通知，播放中仍需低频兜底重读。
@@ -246,13 +265,30 @@ AudioPlayer::AudioPlayer(std::function<void()> changed, bool allowSmartPlayback)
         }
     };
     // 非 FFmpeg 后端没有 QAudioBufferOutput，保留原生 QAudioOutput 路径用于兼容性对照。
-    const auto mediaBackend = qEnvironmentVariable("QT_MEDIA_BACKEND");
-    pcmEnabled = mediaBackend.isEmpty() || mediaBackend == "ffmpeg";
+    pcmEnabled = PlaybackCapabilities::qtBackend(qEnvironmentVariable("QT_MEDIA_BACKEND")).qtPcmOutput;
     decodeClock.start();
     outputFormatClock.start();
     // 平台格式探测走独立线程，播放器与 PCM 泵所在线程不做任何设备枚举。
     outputFormatProbe = std::make_unique<OutputFormatProbe>();
     createPlayer();
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    manualFade.setTimerType(Qt::PreciseTimer);
+    QObject::connect(&manualFade, &QTimer::timeout, &manualFade, [this] {
+        if (!fadingOut && applePlayer && !applePlayer->isPlaying() && playbackRequested && !sourceEnded) {
+            fadeClock.restart();
+            return;
+        }
+        const float t = std::min(1.f, float(fadeClock.elapsed()) / fadeMs);
+        setManualGain(fadeFrom + ((fadingOut ? 0.f : 1.f) - fadeFrom) * t);
+        if (t >= 1) {
+            manualFade.stop();
+            if (fadingOut) {
+                control("fade-complete");
+            }
+            setManualGain(1);
+        }
+    });
+#endif
     playbackWatchdog.setInterval(250);
     QObject::connect(&playbackWatchdog, &QTimer::timeout, &devices, [this] {
         checkPlaybackHealth();
@@ -705,6 +741,9 @@ bool AudioPlayer::load(QString input, bool offline, bool alternative, QString pr
     if (!std::isfinite(position) || position < 0 || position > 1e12) {
         return false;
     }
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    stopManualFade();
+#endif
     QUrl url(input);
     const bool cachedBlob =
         (cacheOptions.pin.valid() && url.isLocalFile() && url.toLocalFile() == cacheOptions.pin.filePath()) ||
@@ -713,6 +752,17 @@ bool AudioPlayer::load(QString input, bool offline, bool alternative, QString pr
         diagnose("load-rejected");
         return false;
     }
+    mediaProvider = provider;
+#ifdef Q_OS_WIN
+    useApplePlayback = allowWindowsTransitions && automaticTransitionsEnabled();
+#if RHINE_DSP
+    if (!useApplePlayback) {
+        pcm.setDsp(DspSettings::read(AppStorage::settings()));
+    }
+#endif
+    windowsProvider = provider;
+    windowsAlternative = alternative;
+#endif
     ++sourceSerial;
     errorCode = 0;
     backendFailureCategory = 0;
@@ -772,10 +822,100 @@ bool AudioPlayer::load(QString input, bool offline, bool alternative, QString pr
     followDefaultOutput();
     return true;
 }
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if RHINE_DSP
+void AudioPlayer::refreshDsp() {
+    const auto settings = DspSettings::read(AppStorage::settings());
+    const auto *config = settings ? &*settings : nullptr;
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+    if (config && config->hasEffects() && appleTransition && appleTransition->incoming &&
+        appleTransition->analysis->preparedAudio && !appleTransition->rejectedPreparedAudio &&
+        appleTransition->phase != AppleTransition::Phase::Armed &&
+        appleTransition->phase != AppleTransition::Phase::Recovering) {
+        appleTransition->rejectedPreparedAudio = true;
+        resetAppleTransitionSchedule();
+    }
+#endif
+    if (applePlayer) {
+        applePlayer->updateDsp(config);
+    }
+#ifdef Q_OS_WIN
+    else {
+        pcm.updateDsp(config);
+    }
+#endif
+    if (appleTransition && appleTransition->incoming) {
+        appleTransition->incoming->updateDsp(config);
+    }
+}
+#endif
+void AudioPlayer::setManualGain(float gain) {
+    manualGain = gain;
+    const auto level = output.volume() * gain;
+    if (applePlayer) {
+        applePlayer->setVolume(level * (appleTransition ? appleTransition->outgoingGain : 1.f));
+        if (appleTransition && appleTransition->incoming) {
+            appleTransition->incoming->setVolume(level * appleTransition->incomingGain);
+        }
+    } else {
+        pcm.setVolume(level);
+    }
+}
+void AudioPlayer::stopManualFade() {
+    manualFade.stop();
+    if (manualGain != 1) {
+        setManualGain(1);
+    }
+}
+#endif
+
 void AudioPlayer::control(QString action, double value) {
     if (!std::isfinite(value)) {
         return;
     }
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    if (RHINE_DSP && (action == "manual-pause" || action == "manual-resume")) {
+        const bool pause = manualFade.isActive() && value == 1 ? !fadingOut : action == "manual-pause";
+        if (manualFade.isActive() && pause == fadingOut) {
+            return;
+        }
+        const auto duration =
+            std::clamp(AppStorage::settings().value("panel/dsp-fade", 240).toInt(), 0, 1000);
+        if (duration > 0 && (applePlayer || pcm.active()) && !sourceEnded) {
+            if (!pause && !playbackRequested) {
+                setManualGain(0);
+                control("fade-start");
+            }
+            fadingOut = pause;
+            fadeFrom = manualGain;
+            fadeMs = duration;
+            fadeClock.restart();
+            manualFade.start(std::min(16, duration));
+            return;
+        }
+        action = pause ? "pause" : "resume";
+    }
+    if (action == "pause" || action == "resume" || action == "stop" || action == "seek") {
+        stopManualFade();
+    }
+    if (action == "fade-complete") {
+        action = "pause";
+    }
+    if (action == "fade-start") {
+        action = "resume";
+    }
+    if (action == "volume" && manualFade.isActive()) {
+        output.setVolume(float(std::clamp(value, 0., 1.)));
+        setManualGain(manualGain);
+        return;
+    }
+#endif
+#ifdef Q_OS_WIN
+    if (applePlayer && applePlayer->isBorrowed() &&
+        (action == "pause" || action == "seek" || action == "stop")) {
+        resetAppleTransitionSchedule();
+    }
+#endif
     if (diagnosticsEnabled && diagnosticEvent) {
         auto values = diagnosticState();
         values["action"] = int(std::max<qsizetype>(
@@ -923,6 +1063,11 @@ QJsonObject AudioPlayer::diagnosticState() const {
     for (auto it = outputValues.begin(); it != outputValues.end(); ++it) {
         values[it.key()] = it.value();
     }
+#ifdef Q_OS_WIN
+    if (!pcmEnabled) {
+        values["outputBackend"] = 1;
+    }
+#endif
     const QJsonObject playback{
         {"sourceSerial", sourceSerial},
         {"sourceKind", sourceKind},
@@ -965,6 +1110,76 @@ QJsonObject AudioPlayer::diagnosticState() const {
     for (auto it = playback.begin(); it != playback.end(); ++it) {
         values[it.key()] = it.value();
     }
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    if (applePlayer) {
+        const auto spatialState = state();
+        const auto nativeValues = applePlayer->diagnosticState();
+        for (auto it = nativeValues.begin(); it != nativeValues.end(); ++it) {
+            values[it.key()] = it.value();
+        }
+#ifndef Q_OS_WIN
+        values["outputBackend"] = 2;
+#ifdef Q_OS_MACOS
+        values["outputSystemIntegerBits"] = appleSystemFormat.integerBits;
+#endif
+        values["outputSystemFormatStatus"] = appleSystemFormat.status;
+        values["outputSystemSampleRateHz"] = appleSystemFormat.format.sampleRate();
+        values["outputSystemChannels"] = appleSystemFormat.format.channelCount();
+        values["outputSystemSampleFormat"] = int(appleSystemFormat.format.sampleFormat());
+#endif
+        values["sourceSerial"] = sourceSerial;
+        values["sourceKind"] = sourceKind;
+        values["provider"] = sourceProvider;
+        values["hasActiveSource"] = true;
+        values["durationMs"] = double(applePlayer->duration());
+        values["seekable"] = spatialState["seekable"].toBool();
+        auto mediaStatus =
+            spatialState["buffering"].toBool() ? QMediaPlayer::LoadingMedia : QMediaPlayer::LoadedMedia;
+        if (!error.isEmpty()) {
+            mediaStatus = QMediaPlayer::InvalidMedia;
+        } else if (sourceEnded) {
+            mediaStatus = QMediaPlayer::EndOfMedia;
+        }
+        values["mediaStatus"] = int(mediaStatus);
+        values["playbackState"] =
+            int(spatialState["playing"].toBool() ? QMediaPlayer::PlayingState : QMediaPlayer::PausedState);
+        if (appleTransition) {
+            const auto &transition = *appleTransition;
+            values["transitionPhase"] = int(transition.phase);
+            if (transition.phase != AppleTransition::Phase::Analyzing) {
+                const auto &plan = transition.plan;
+                const auto &incoming = plan.incomingAnalysis;
+                values["transitionKind"] = int(plan.kind);
+                values["transitionAtMs"] = plan.outgoingMs;
+                values["transitionIncomingMs"] = plan.incomingMs;
+                values["transitionOverlapMs"] = plan.overlapMs;
+                values["transitionRate"] = plan.incomingRate;
+                values["transitionAlignment"] = int(plan.alignment);
+                values["transitionOutgoingBpm"] = plan.outgoingBpm;
+                values["transitionSpectralScore"] = plan.spectralScore;
+                values["transitionIncomingTonic"] = incoming.tonic;
+                values["transitionIncomingMinor"] = incoming.minor;
+                values["transitionIncomingBpm"] = incoming.bpm;
+                values["transitionIncomingBarMs"] = incoming.firstBarMs;
+                values["transitionIncomingBeatsPerBar"] = incoming.beatsPerBar;
+            }
+            if (transition.phase == AppleTransition::Phase::Armed) {
+                values["transitionIncomingPlaying"] =
+                    transition.fadeProgress > 0 && transition.incoming->isPlaying();
+            }
+            if (transition.phase == AppleTransition::Phase::Armed ||
+                transition.phase == AppleTransition::Phase::Recovering) {
+                values["transitionOutgoingGain"] = transition.outgoingGain;
+                values["transitionIncomingGain"] = transition.incomingGain;
+            }
+            if (transition.incoming) {
+                // 下一首有独立播放器和输出，失败时需并入其状态。
+                const auto incoming = transition.incoming->diagnosticState();
+                values["transitionIncomingOutputError"] = incoming["outputError"];
+            }
+        }
+    }
+#endif
     return values;
 }
 
@@ -1125,3 +1340,941 @@ void AudioPlayer::setOutputPolicy(AudioOutputFormat::Policy policy) {
     }
     diagnose("output");
 }
+
+#ifdef Q_OS_WIN
+void AudioPlayer::stopWindowsDecoder() {
+    ++decoderObservation;
+    QObject::disconnect(decoderConnection);
+    pcm.pause(true);
+    pcm.reset(output.device(), outputPolicy);
+    if (stream) {
+        stream->cancel();
+    }
+    if (cacheSession) {
+        cacheSession->cancel();
+    }
+    if (player) {
+        player->blockSignals(true);
+        player->stop();
+        player->setSource({});
+        player->blockSignals(false);
+    }
+    // FFmpeg can still be reading the QIODevice until the source is cleared.
+    stream.reset();
+    releaseAudioCacheSession();
+    decoderEnded = decoderThrottled = false;
+}
+#endif
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+bool AudioPlayer::hasNativePlayback() const {
+#ifdef Q_OS_WIN
+    return applePlayer && !applePlayer->isBorrowed();
+#else
+    return bool(applePlayer);
+#endif
+}
+#endif
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+void AudioPlayer::closeApplePlayback() {
+    cancelAppleTransition();
+    if (applePlayer) {
+        playbackWatchdog.stop();
+        applePlayer.reset();
+    }
+#ifndef Q_OS_WIN
+    releaseAudioCacheSession();
+#endif
+    appleAnalysisFile.reset();
+    appleSource.clear();
+    appleSystemFormat = {};
+    playbackWatchdog.setInterval(250);
+}
+
+#ifndef Q_OS_WIN
+QUrl AudioPlayer::startAppleCachedSession(const QUrl &source, const CacheOptions &cacheOptions,
+                                          const QString &provider, bool forTransition,
+                                          std::shared_ptr<AudioCacheSession> &outSession,
+                                          QString &outProxyToken) {
+    if (source.isLocalFile() || !cacheOptions.allowCache || !audioCacheStore ||
+        !audioCacheStore->isEnabled() || !audioCacheProxy || isHlsPlaylistUrl(source)) {
+        return source;
+    }
+    AudioCacheSession::Options options;
+    options.sourceUrl = source;
+    options.meta = cacheOptions.meta;
+    options.store = audioCacheStore;
+    options.persistToCache = true;
+    options.userAgent = ProviderRegistry::instance().mediaUserAgent(provider);
+    const auto providerName = cacheOptions.meta.provider;
+    const auto allowAlternative = cacheOptions.meta.alternative;
+    options.allowsUrl = [providerName, allowAlternative](const QUrl &candidate) {
+        return allowsMediaEndpoint(candidate, allowAlternative,
+                                   ProviderRegistry::instance().mediaPolicy(providerName));
+    };
+    auto session = std::make_shared<AudioCacheSession>(std::move(options));
+    std::weak_ptr<AudioCacheSession> sessionWeak(session);
+    const auto sessionToken = sourceSerial;
+    QObject::connect(session.get(), &AudioCacheSession::committed, &playbackWatchdog,
+                     [this, sessionWeak, sessionToken, forTransition](AudioCacheEntry entry) {
+                         auto s = sessionWeak.lock();
+                         if (!s || !audioCacheStore) {
+                             return;
+                         }
+                         const bool isCurrent =
+                             forTransition ? (s == cacheSession) : (sessionToken == sourceSerial);
+                         if (isCurrent) {
+                             activeCachePin = audioCacheStore->pin(entry.cacheKey, entry.blobPath);
+                             appleAnalysisFile = std::make_shared<const QString>(entry.blobPath);
+                         }
+                     });
+    QObject::connect(session.get(), &AudioCacheSession::cacheBypassRequested, &playbackWatchdog,
+                     [this, sessionWeak, sessionToken, forTransition] {
+                         auto s = sessionWeak.lock();
+                         if (!s) {
+                             return;
+                         }
+                         if (forTransition && appleTransition && appleTransition->incomingCacheSession == s) {
+                             cancelAppleTransition();
+                             return;
+                         }
+                         const bool isCurrent =
+                             forTransition ? (s == cacheSession) : (sessionToken == sourceSerial);
+                         if (!isCurrent || appleSource.isLocalFile()) {
+                             return;
+                         }
+                         const auto pos = applePlayer ? applePlayer->position() : 0;
+                         if (pos > 0) {
+                             recoveryPosition = pos;
+                             lastPosition = pos;
+                         }
+                         const bool pausedNow = !playbackRequested;
+                         const auto fallbackSource = appleSource;
+                         if (applePlayer) {
+                             applePlayer.reset();
+                         }
+                         releaseAudioCacheSession();
+                         startApplePlayback(fallbackSource, pausedNow, {});
+                     });
+    if (!session->start()) {
+        return source;
+    }
+    const auto ext =
+        cacheOptions.meta.format.isEmpty() ? session->detectedExtension() : cacheOptions.meta.format;
+    QString token;
+    const auto proxyUrl = audioCacheProxy->registerSession(session, ext, &token);
+    if (proxyUrl.isEmpty()) {
+        session->cancel();
+        return source;
+    }
+    outSession = std::move(session);
+    outProxyToken = token;
+    return proxyUrl;
+}
+#endif
+
+bool AudioPlayer::startApplePlayback(const QUrl &source, bool paused, CacheOptions cacheOptions) {
+    const bool hasPinnedLocalCache = source.isLocalFile() && activeCachePin.valid();
+#ifdef Q_OS_WIN
+    applePlayer =
+        NativeTransitionPlayer::open(source, {}, windowsProvider, windowsAlternative, audioCacheStore,
+                                     cacheOptions.allowCache, cacheOptions.meta, std::move(activeCachePin));
+#else
+    const auto effectiveSource =
+        startAppleCachedSession(source, cacheOptions, mediaProvider, false, cacheSession, cacheProxyToken);
+    const auto dsp = RHINE_DSP ? DspSettings::read(AppStorage::settings()) : std::nullopt;
+    applePlayer = NativeTransitionPlayer::open(effectiveSource, {},
+                                               ProviderRegistry::instance().mediaUserAgent(mediaProvider),
+                                               dsp ? &*dsp : nullptr);
+#endif
+    if (!applePlayer) {
+        return false;
+    }
+#if RHINE_SENTRY && !defined(Q_OS_WIN)
+    RhineSentry::audioBackend(RhineSentry::AudioBackend::Apple);
+#endif
+#ifdef Q_OS_WIN
+    applePlayer->setOutputPolicy(outputPolicy);
+    applePlayer->enableDiagnostics(diagnosticsEnabled);
+    applePlayer->spectrumChanged = [this](QJsonArray levels) {
+        if (spectrumChanged) {
+            spectrumChanged(levels);
+        }
+    };
+    applePlayer->diagnosticEvent = [this](const QString &event, const QJsonObject &values) {
+        if (diagnosticEvent) {
+            diagnosticEvent(event, values);
+        }
+    };
+    applePlayer->enableSpectrum(spectrumEnabled);
+#endif
+    appleSource = source;
+    if (hasPinnedLocalCache) {
+        appleAnalysisFile = std::make_shared<const QString>(source.toLocalFile());
+    }
+    playbackRequested = !paused;
+    applePlayer->setVolume(output.volume() * manualGain);
+#ifdef Q_OS_MACOS
+    if (diagnosticsEnabled) {
+        outputFormatClock.restart();
+        requestOutputFormatProbe();
+    }
+#endif
+    progressClock.restart();
+    playbackWatchdog.setTimerType(Qt::PreciseTimer);
+    playbackWatchdog.start(100);
+    return true;
+}
+
+/** 播放开始后立即准备两首曲目的分析输入，并在输入齐备时计算过渡。 */
+bool AudioPlayer::prepareAppleTransition(const QUrl &next, bool offline, bool alternative,
+                                         const QString &provider, CacheOptions nextCacheOptions) {
+    const bool allowedNext = isAuthorizedCachedBlob(next, audioCacheStore) ||
+                             allowsPlaybackSource(next, offline, alternative, provider);
+#ifdef Q_OS_WIN
+    if (!applePlayer && allowWindowsTransitions && !sourceEnded && !player->source().isEmpty() &&
+        automaticTransitionsEnabled() &&
+        NativeTransitionPlayer::transitionOutput() != NativeTransitionPlayer::TransitionOutput::Unsupported &&
+        allowedNext) {
+        applePlayer = NativeTransitionPlayer::borrow(*this);
+        appleSource = player->source();
+    }
+#endif
+    if (appleTransition || !applePlayer || sourceEnded || appleSource == next || !allowedNext) {
+        return false;
+    }
+    const auto route = NativeTransitionPlayer::transitionOutput();
+    if (route == NativeTransitionPlayer::TransitionOutput::Unsupported) {
+        return false;
+    }
+    appleTransition = std::make_unique<AppleTransition>();
+    appleTransition->source = next;
+    appleTransition->route = route;
+    appleTransition->cacheOptions = std::move(nextCacheOptions);
+    auto &transition = *appleTransition;
+    const bool streaming = !appleSource.isLocalFile() || !next.isLocalFile();
+    transition.streaming = streaming;
+    transition.provider = provider;
+#ifdef Q_OS_WIN
+    transition.alternative = alternative;
+#endif
+    transition.routeClock.start();
+    const auto durationMs = applePlayer->duration();
+    const auto remainingMs = durationMs - applePlayer->position();
+    const auto policy = ProviderRegistry::instance().mediaPolicy(provider);
+    const auto downloadBudgetMs = int(std::clamp<qint64>(remainingMs - 4900, 500, 14000));
+    const auto result = transition.analysis;
+    const auto analyze = [outgoing = appleSource, next, result, streaming, durationMs] {
+        if (--result->pendingSources != 0 || result->cancelled.load()) {
+            return;
+        }
+        const auto outgoingAnalysis =
+            result->outgoingFile ? QUrl::fromLocalFile(*result->outgoingFile) : outgoing;
+        const auto incomingAnalysis =
+            result->incomingFile ? QUrl::fromLocalFile(*result->incomingFile) : next;
+        result->plan = AppleTransitionPlan::analyze(outgoingAnalysis, incomingAnalysis, result->cancelled);
+        result->outgoingFile.reset();
+        if (std::abs(result->plan.incomingRate - 1.0) > 0.001) {
+            result->preparedAudio =
+                AppleTransitionAudio::render(incomingAnalysis, result->plan, result->cancelled);
+            if (!result->preparedAudio) {
+                useUnstretchedFade(result->plan);
+                result->tempoFallback = true;
+            }
+        }
+        if (streaming && result->plan.kind == AppleTransitionPlan::Kind::Original) {
+            result->incomingFile.reset();
+            const auto overlapMs = std::clamp<qint64>(durationMs / 65, 900, 2300);
+            result->plan.kind = AppleTransitionPlan::Kind::Fade;
+            result->plan.outgoingMs = durationMs - overlapMs;
+            result->plan.overlapMs = overlapMs;
+        }
+        result->ready.store(true);
+    };
+    // 过渡预读分别使用下一首与当前音源所属平台声明的 User-Agent。
+    const auto nextUserAgent = ProviderRegistry::instance().mediaUserAgent(provider);
+    const auto currentUserAgent = ProviderRegistry::instance().mediaUserAgent(mediaProvider);
+    const auto copy = [policy, alternative, downloadBudgetMs, result](const QUrl &source,
+                                                                     const QString &userAgent) {
+        if (source.isLocalFile() || result->cancelled.load()) {
+            return std::shared_ptr<const QString>{};
+        }
+        QNetworkAccessManager network;
+        const auto allowsUrl = [&policy, alternative](const QUrl &url) {
+            return allowsMediaEndpoint(url, alternative, policy);
+        };
+        return AppleTransitionMedia::copy(network, source, allowsUrl, downloadBudgetMs, result->cancelled,
+                                          userAgent);
+    };
+    QThreadPool::globalInstance()->start([next, result, copy, analyze, nextUserAgent] {
+        result->incomingFile = copy(next, nextUserAgent);
+        analyze();
+    });
+    QThreadPool::globalInstance()->start(
+        [outgoing = appleSource, cached = appleAnalysisFile, result, copy, analyze, currentUserAgent] {
+            result->outgoingFile = cached ? cached : copy(outgoing, currentUserAgent);
+            analyze();
+        });
+    playbackWatchdog.setInterval(100);
+    return true;
+}
+
+void AudioPlayer::cancelAppleTransition() {
+    if (!appleTransition) {
+        return;
+    }
+    appleTransition->analysis->cancelled.store(true);
+    if (appleTransition->outgoingGain < 1.0f) {
+        applePlayer->setVolume(output.volume() * manualGain);
+    }
+    appleTransition->incoming.reset();
+    if (audioCacheProxy && !appleTransition->incomingCacheProxyToken.isEmpty()) {
+        audioCacheProxy->unregisterSession(appleTransition->incomingCacheProxyToken);
+        appleTransition->incomingCacheProxyToken.clear();
+    }
+    if (appleTransition->incomingCacheSession) {
+        appleTransition->incomingCacheSession->cancel();
+        appleTransition->incomingCacheSession.reset();
+    }
+    appleTransition->incomingCachePin.release();
+    appleTransition.reset();
+#ifdef Q_OS_WIN
+    if (applePlayer && applePlayer->isBorrowed()) {
+        applePlayer.reset();
+    }
+#endif
+    playbackWatchdog.setInterval(100);
+}
+
+/** 清除播放器上的预卷和定时起播，保留同一歌对的取址、分析和缓存。 */
+void AudioPlayer::resetAppleTransitionSchedule() {
+    if (!appleTransition || appleTransition->phase == AppleTransition::Phase::Analyzing) {
+        return;
+    }
+    auto &transition = *appleTransition;
+    transition.incoming.reset();
+    if (audioCacheProxy && !transition.incomingCacheProxyToken.isEmpty()) {
+        audioCacheProxy->unregisterSession(transition.incomingCacheProxyToken);
+        transition.incomingCacheProxyToken.clear();
+    }
+    if (transition.incomingCacheSession) {
+        transition.incomingCacheSession->cancel();
+        transition.incomingCacheSession.reset();
+    }
+    transition.fadeProgress = 0;
+    transition.fadeTailClock.invalidate();
+    transition.syncProblemSinceMs = -1;
+    if (transition.outgoingGain < 1.0f) {
+        applePlayer->setVolume(output.volume() * manualGain);
+    }
+    transition.outgoingGain = 1.0f;
+    transition.incomingGain = 0.0f;
+    transition.plan = transition.analysis->plan;
+    if (transition.rejectedPreparedAudio) {
+        useUnstretchedFade(transition.plan);
+    }
+    transition.phase = AppleTransition::Phase::Waiting;
+}
+
+/** 两个播放器均由同一播放线程控制。B 未确认起播前，A 的会话仍有自然结束权。 */
+void AudioPlayer::advanceAppleTransition() {
+    using Phase = AppleTransition::Phase;
+    using Status = NativeTransitionPlayer::Status;
+    using Kind = AppleTransitionPlan::Kind;
+    if (!appleTransition) {
+        return;
+    }
+    auto &transition = *appleTransition;
+    if (applePlayer->status() == Status::Failed) {
+        cancelAppleTransition();
+        return;
+    }
+    if (!transition.analysis->ready.load()) {
+        return;
+    }
+    if (transition.phase == Phase::Analyzing) {
+        transition.plan = transition.analysis->plan;
+        transition.phase = Phase::Waiting;
+        diagnose("transition-planned");
+        if (transition.analysis->tempoFallback) {
+            diagnose("transition-tempo-fallback");
+        }
+    }
+    if (!playbackRequested || applePlayer->isSeeking() || transition.phase == Phase::Unavailable) {
+        return;
+    }
+    if (transition.routeClock.elapsed() >= 250) {
+        transition.routeClock.restart();
+        const auto route = NativeTransitionPlayer::transitionOutput();
+        if (route != transition.route) {
+            resetAppleTransitionSchedule();
+            transition.route = route;
+        }
+    }
+    if (outputUnavailable || transition.route == NativeTransitionPlayer::TransitionOutput::Unsupported) {
+        return;
+    }
+    auto &plan = transition.plan;
+    const auto position = applePlayer->position();
+    if (plan.kind == Kind::Original) {
+        return;
+    }
+    auto leadMs = qRound64(-applePlayer->playbackOffsetFrom(plan.outgoingMs));
+    const bool mixing = transition.phase == Phase::Armed || transition.phase == Phase::Recovering;
+    if (transition.streaming && plan.kind == Kind::Fade && !mixing && leadMs < 100) {
+        // 在线预卷耗时波动时，若仍有足够曲尾就缩短叠播。
+        constexpr qint64 scheduleLeadMs = 210;
+        constexpr qint64 minimumOverlapMs = 360;
+        const auto remainingMs = applePlayer->duration() - position;
+        if (remainingMs >= scheduleLeadMs + minimumOverlapMs) {
+            plan.outgoingMs = position + scheduleLeadMs;
+            plan.overlapMs = remainingMs - scheduleLeadMs;
+            leadMs = scheduleLeadMs;
+        }
+    }
+    if (!mixing && (leadMs < 70 || plan.outgoingMs > applePlayer->duration() + 40)) {
+        resetAppleTransitionSchedule();
+        transition.phase = Phase::Unavailable;
+        diagnose("transition-fallback");
+        return;
+    }
+    if (transition.incoming && transition.incoming->status() == Status::Failed &&
+        transition.phase != Phase::Recovering) {
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+        if (audioCacheProxy && !transition.incomingCacheProxyToken.isEmpty() &&
+            transition.incoming->diagnosticState()["nativeErrorCode"].toInt() == -1004) {
+            // iOS 挂起可能静默回收本地回环监听 socket，重建监听避免后续所有在线曲目都连接失败。
+            audioCacheProxy->restartListener();
+        }
+#endif
+        diagnose("transition-incoming-failed");
+        if (!mixing && transition.analysis->preparedAudio && !transition.rejectedPreparedAudio) {
+            transition.rejectedPreparedAudio = true;
+            resetAppleTransitionSchedule();
+            diagnose("transition-tempo-fallback");
+            return;
+        }
+        abandonAppleTransitionMix(applePlayer->status() == Status::Ended);
+        return;
+    }
+    const qint64 preloadLeadMs = transition.streaming ? 14500 : 6500;
+    switch (transition.phase) {
+    case Phase::Analyzing:
+    case Phase::Unavailable:
+        return;
+    case Phase::Waiting:
+        // 解码分析可以尽早完成，第二个 AVPlayer 只在换曲前一小段时间占用资源。
+        if (leadMs <= preloadLeadMs) {
+            const auto &file = transition.analysis->incomingFile;
+            QUrl url = file ? QUrl::fromLocalFile(*file) : transition.source;
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+            const auto dsp = RHINE_DSP ? DspSettings::read(AppStorage::settings()) : std::nullopt;
+            if (dsp && dsp->hasEffects() && transition.analysis->preparedAudio &&
+                !transition.rejectedPreparedAudio) {
+                transition.rejectedPreparedAudio = true;
+                resetAppleTransitionSchedule();
+                diagnose("transition-tempo-fallback");
+                return;
+            }
+#endif
+            const auto prepared =
+                transition.rejectedPreparedAudio ? nullptr : transition.analysis->preparedAudio;
+#ifdef Q_OS_WIN
+            if (file) {
+                if (transition.cacheOptions.pin.valid()) {
+                    transition.incomingCachePin = std::move(transition.cacheOptions.pin);
+                }
+                transition.incoming =
+                    NativeTransitionPlayer::open(url, prepared, transition.provider, transition.alternative,
+                                                 {}, false, {}, AudioCachePin{});
+            } else {
+                const bool shouldStreamCache =
+                    transition.cacheOptions.allowCache && audioCacheStore && audioCacheStore->isEnabled() &&
+                    !transition.source.isLocalFile() && !isHlsPlaylistUrl(transition.source);
+                transition.incoming = NativeTransitionPlayer::open(
+                    url, prepared, transition.provider, transition.alternative,
+                    shouldStreamCache ? audioCacheStore : nullptr, shouldStreamCache,
+                    transition.cacheOptions.meta, std::move(transition.cacheOptions.pin));
+            }
+            if (transition.incoming) {
+                transition.incoming->setOutputPolicy(outputPolicy);
+                transition.incoming->enableDiagnostics(diagnosticsEnabled);
+                transition.incoming->spectrumChanged = [this](QJsonArray levels) {
+                    if (spectrumChanged) {
+                        spectrumChanged(levels);
+                    }
+                };
+                transition.incoming->diagnosticEvent = [this](const QString &event,
+                                                              const QJsonObject &values) {
+                    if (diagnosticEvent) {
+                        diagnosticEvent(event, values);
+                    }
+                };
+                transition.incoming->enableSpectrum(false);
+            }
+#else
+            if (!file) {
+                url = startAppleCachedSession(transition.source, transition.cacheOptions, transition.provider, true,
+                                              transition.incomingCacheSession,
+                                              transition.incomingCacheProxyToken);
+            }
+            if (!transition.incomingCacheSession && transition.cacheOptions.pin.valid()) {
+                transition.incomingCachePin = std::move(transition.cacheOptions.pin);
+            }
+            transition.incoming = NativeTransitionPlayer::open(
+                url, prepared, ProviderRegistry::instance().mediaUserAgent(transition.provider),
+                dsp ? &*dsp : nullptr);
+#endif
+            if (!transition.incoming) {
+                cancelAppleTransition();
+                return;
+            }
+            transition.incoming->setVolume(0);
+            transition.phase = Phase::Loading;
+        }
+        return;
+    case Phase::Loading:
+        if (transition.incoming->status() == Status::Ready) {
+            const auto incomingDurationMs = transition.incoming->duration();
+            if (plan.kind == Kind::Fade && incomingDurationMs > 0 &&
+                incomingDurationMs < 4 * plan.overlapMs) {
+                plan.overlapMs = std::max<qint64>(250, incomingDurationMs / 4);
+                plan.outgoingMs = applePlayer->duration() - plan.overlapMs;
+            }
+            // 新 AVPlayer 已在开头，避免对 HLS 发出多余跳转。
+            if (plan.incomingMs > 0) {
+                transition.incoming->seek(plan.incomingMs);
+            }
+            transition.phase = Phase::Seeking;
+        }
+        return;
+    case Phase::Seeking:
+        if (transition.incoming->preroll()) {
+            transition.phase = Phase::Prerolling;
+        }
+        return;
+    case Phase::Prerolling:
+        if (transition.incoming->isPrerolled()) {
+            transition.phase = Phase::Ready;
+        }
+        return;
+    case Phase::Ready:
+        if (leadMs > 450 || !applePlayer->isPlaying()) {
+            return;
+        }
+        if (!transition.incoming->synchronizeWith(*applePlayer, plan.outgoingMs, plan.incomingMs)) {
+            abandonAppleTransitionMix(false);
+            return;
+        }
+        transition.phase = Phase::Armed;
+        transition.armedLeadMs = leadMs;
+        transition.armedClock.start();
+        diagnose("transition-armed");
+        return;
+    case Phase::Armed:
+    case Phase::Recovering:
+        updateAppleTransitionMix();
+        return;
+    }
+}
+
+/** S 曲线在首尾以零斜率衔接，两个音轨共用进度，混合增益之和始终为一。 */
+void AudioPlayer::setAppleTransitionMix(double progress) {
+    auto &transition = *appleTransition;
+    if (transition.fadeProgress == progress) {
+        return;
+    }
+    transition.fadeProgress = progress;
+    transition.incomingGain = float(progress * progress * (3 - 2 * progress));
+    transition.outgoingGain = 1.0f - transition.incomingGain;
+    applePlayer->setVolume(output.volume() * manualGain * transition.outgoingGain);
+    transition.incoming->setVolume(output.volume() * manualGain * transition.incomingGain);
+}
+
+void AudioPlayer::abandonAppleTransitionMix(bool outgoingEnded) {
+    auto &transition = *appleTransition;
+    diagnose("transition-fallback");
+    if (transition.fadeProgress > 0 && !outgoingEnded) {
+        transition.fadeTailStart = transition.fadeProgress;
+        transition.fadeTailClock.start();
+        transition.phase = AppleTransition::Phase::Recovering;
+        return;
+    }
+    resetAppleTransitionSchedule();
+    transition.phase = AppleTransition::Phase::Unavailable;
+}
+
+/** 以两路实际推进的进度淡化。到达淡化终点后才交接，掉拍时平滑退回当前曲目。 */
+void AudioPlayer::updateAppleTransitionMix() {
+    using Phase = AppleTransition::Phase;
+    constexpr double tailFadeMs = 150;
+    auto &transition = *appleTransition;
+    const auto &plan = transition.plan;
+    if (transition.phase == Phase::Recovering) {
+        const double remaining = std::max(0.0, 1.0 - transition.fadeTailClock.elapsed() / tailFadeMs);
+        setAppleTransitionMix(transition.fadeTailStart * remaining);
+        if (remaining == 0) {
+            resetAppleTransitionSchedule();
+            transition.phase = Phase::Unavailable;
+        }
+        return;
+    }
+
+    const auto outgoingPosition = applePlayer->position();
+    const auto outgoingElapsed = applePlayer->playbackOffsetFrom(plan.outgoingMs);
+    const auto incomingElapsed = transition.incoming->playbackOffsetFrom(plan.incomingMs);
+    const bool incomingPlaying = transition.incoming->isPlaying() && incomingElapsed >= 12;
+    const auto elapsedSinceCue = transition.armedClock.elapsed() - transition.armedLeadMs;
+    const bool outgoingEnded =
+        applePlayer->status() == NativeTransitionPlayer::Status::Ended || isApplePlaybackStoppedAtEnd();
+    if (incomingPlaying) {
+        const auto elapsedMs = std::min(outgoingElapsed, incomingElapsed);
+        auto progress = std::clamp(elapsedMs / std::max<qint64>(1, plan.overlapMs), 0.0, 1.0);
+        const auto remainingMs = applePlayer->duration() - outgoingPosition;
+        const bool atEnd = outgoingEnded || (remainingMs > 0 && remainingMs <= tailFadeMs);
+        if (atEnd && progress < 1 && !transition.fadeTailClock.isValid()) {
+            // 旧曲即将到达文件末尾时，用短尾段收完淡化，避免 B 稍迟时 A 带音量被截断。
+            transition.fadeTailStart = std::max(progress, transition.fadeProgress);
+            transition.fadeTailDurationMs = outgoingEnded ? tailFadeMs : std::max(100.0, double(remainingMs));
+            transition.fadeTailClock.start();
+        }
+        if (transition.fadeTailClock.isValid()) {
+            const auto tail =
+                std::min(1.0, transition.fadeTailClock.elapsed() / transition.fadeTailDurationMs);
+            progress = std::max(progress, std::lerp(transition.fadeTailStart, 1.0, tail));
+        }
+        setAppleTransitionMix(std::max(progress, transition.fadeProgress));
+        if (transition.fadeProgress == 1) {
+            diagnose("transition-fade-completed");
+            commitAppleTransition();
+            return;
+        }
+        if (outgoingEnded || transition.fadeTailClock.isValid()) {
+            return;
+        }
+    }
+
+    const bool drifting = elapsedSinceCue > 130 && plan.kind == AppleTransitionPlan::Kind::BeatMatch &&
+                          incomingPlaying && std::abs(incomingElapsed - outgoingElapsed) > 110;
+    const bool syncProblem = drifting || (!incomingPlaying && transition.fadeProgress > 0);
+    if (!syncProblem) {
+        transition.syncProblemSinceMs = -1;
+    } else if (transition.syncProblemSinceMs < 0) {
+        transition.syncProblemSinceMs = elapsedSinceCue;
+    }
+    const bool lostSync = syncProblem && elapsedSinceCue - transition.syncProblemSinceMs >= 150;
+    const qint64 startupAllowanceMs = transition.streaming ? 650 : 250;
+    const bool missedStart =
+        !incomingPlaying && transition.fadeProgress == 0 && elapsedSinceCue > startupAllowanceMs;
+    if (missedStart || lostSync || elapsedSinceCue > plan.overlapMs + startupAllowanceMs) {
+        abandonAppleTransitionMix(outgoingEnded);
+    }
+}
+
+void AudioPlayer::commitAppleTransition() {
+    auto &transition = *appleTransition;
+    auto incomingPlayer = std::move(transition.incoming);
+    auto incomingFile = transition.analysis->incomingFile;
+    auto incomingSource = transition.source;
+    auto incomingProvider = transition.provider;
+    auto incomingCacheSession = std::move(transition.incomingCacheSession);
+    auto incomingProxyToken = std::move(transition.incomingCacheProxyToken);
+    auto incomingCachePin = std::move(transition.incomingCachePin);
+    const bool shouldPersistIncomingFile = !incomingCacheSession && incomingFile &&
+                                           transition.cacheOptions.allowCache && audioCacheStore &&
+                                           audioCacheStore->isEnabled();
+    auto incomingMeta = transition.cacheOptions.meta;
+
+    // 交接后先关闭旧播放器并释放旧缓存会话，再接管 B 的播放器与缓存会话。
+#ifdef Q_OS_WIN
+    if (applePlayer->isBorrowed()) {
+        stopWindowsDecoder();
+    }
+    applePlayer.reset();
+    useApplePlayback = true;
+#if RHINE_SENTRY
+    RhineSentry::audioBackend(RhineSentry::AudioBackend::WindowsTransition);
+#endif
+#else
+    applePlayer.reset();
+#endif
+    releaseAudioCacheSession();
+
+    applePlayer = std::move(incomingPlayer);
+#ifdef Q_OS_WIN
+    if (applePlayer) {
+        applePlayer->setOutputPolicy(outputPolicy);
+        applePlayer->enableDiagnostics(diagnosticsEnabled);
+        applePlayer->spectrumChanged = [this](QJsonArray levels) {
+            if (spectrumChanged) {
+                spectrumChanged(levels);
+            }
+        };
+        applePlayer->diagnosticEvent = [this](const QString &event, const QJsonObject &values) {
+            if (diagnosticEvent) {
+                diagnosticEvent(event, values);
+            }
+        };
+        applePlayer->enableSpectrum(spectrumEnabled);
+    }
+#endif
+    cacheSession = std::move(incomingCacheSession);
+    cacheProxyToken = std::move(incomingProxyToken);
+    activeCachePin = std::move(incomingCachePin);
+    if (cacheSession) {
+        const auto committedPath = cacheSession->committedBlobPath();
+        if (!committedPath.isEmpty()) {
+            incomingFile = std::make_shared<const QString>(committedPath);
+            if (audioCacheStore) {
+                const auto key = AudioCacheStore::makeKey(incomingMeta.provider, incomingMeta.trackId,
+                                                          incomingMeta.quality, incomingMeta.alternative);
+                activeCachePin = audioCacheStore->pin(key, committedPath);
+            }
+        }
+    }
+    appleAnalysisFile = incomingFile;
+    appleSource = incomingSource;
+    mediaProvider = incomingProvider;
+#ifdef Q_OS_WIN
+    windowsProvider = incomingProvider;
+    windowsAlternative = transition.alternative;
+#endif
+    sourceKind = appleSource.isLocalFile() ? 3 : (appleSource.scheme() == "https" ? 1 : 2);
+    applePlayer->completeTransition();
+    applePlayer->setVolume(output.volume() * manualGain);
+    appleTransition.reset();
+    ++sourceSerial;
+    sourceEnded = false;
+    lastPosition = applePlayer->position();
+    progressClock.restart();
+    diagnose("transition-committed");
+
+    // 过渡预下载到的临时完整文件异步提交到本地持久化缓存，避免多曲目连播丢缓存。
+    if (shouldPersistIncomingFile) {
+        const auto store = audioCacheStore;
+        const auto expectedSource = incomingSource;
+        const auto commitSerial = sourceSerial;
+        const auto guard = persistGuard;
+        QThreadPool::globalInstance()->start([guard, store, incomingFile, incomingMeta, expectedSource,
+                                              commitSerial]() {
+            auto isCancelled = [&guard] {
+                std::lock_guard<std::mutex> lock(guard->mutex);
+                return guard->cancelled;
+            };
+            if (isCancelled()) {
+                return;
+            }
+            QFile src(*incomingFile);
+            if (!src.open(QIODevice::ReadOnly)) {
+                return;
+            }
+            const auto header = src.read(64);
+            const auto ext = AudioCacheStore::sniffExtension(
+                header, AudioCacheStore::mimeTypeForExtension(incomingMeta.format), *incomingFile);
+            const auto stagingPath = store->allocateStagingPath(QStringLiteral("transition-") +
+                                                                QUuid::createUuid().toString(QUuid::Id128));
+            src.seek(0);
+            QFile dst(stagingPath);
+            if (!dst.open(QIODevice::WriteOnly)) {
+                return;
+            }
+            QByteArray buf(256 * 1024, Qt::Uninitialized);
+            bool copyOk = true;
+            while (!src.atEnd()) {
+                if (isCancelled()) {
+                    copyOk = false;
+                    break;
+                }
+                const qint64 n = src.read(buf.data(), buf.size());
+                if (n < 0 || (n > 0 && dst.write(buf.constData(), n) != n)) {
+                    copyOk = false;
+                    break;
+                }
+            }
+            dst.close();
+            src.close();
+            if (!copyOk || isCancelled()) {
+                QFile::remove(stagingPath);
+                return;
+            }
+            AudioCachePin pin;
+            auto committed = store->commitStaging(stagingPath, ext, incomingMeta, &pin);
+            if (!committed) {
+                QFile::remove(stagingPath);
+                return;
+            }
+            std::lock_guard<std::mutex> lock(guard->mutex);
+            if (guard->cancelled || !guard->receiver) {
+                return;
+            }
+            auto sharedPin = std::make_shared<AudioCachePin>(std::move(pin));
+            QMetaObject::invokeMethod(
+                guard->receiver,
+                [guard, entry = std::move(*committed), sharedPin, expectedSource, commitSerial]() mutable {
+                    AudioPlayer *self = nullptr;
+                    {
+                        std::lock_guard<std::mutex> innerLock(guard->mutex);
+                        if (guard->cancelled || !guard->player) {
+                            return;
+                        }
+                        self = guard->player;
+                    }
+                    if (self->sourceSerial == commitSerial && self->appleSource == expectedSource) {
+                        self->activeCachePin = std::move(*sharedPin);
+                        self->appleAnalysisFile = std::make_shared<const QString>(entry.blobPath);
+                    }
+                },
+                Qt::QueuedConnection);
+        });
+    }
+
+    if (appleTransitionCommitted) {
+        appleTransitionCommitted();
+    }
+    if (playbackChanged) {
+        playbackChanged();
+    }
+}
+
+bool AudioPlayer::isApplePlaybackStoppedAtEnd() const {
+    constexpr qint64 endPauseMs = 350;
+    return playbackRequested && !outputUnavailable && recoveryPosition < 0 &&
+           progressClock.elapsed() >= endPauseMs && applePlayer->position() == lastPosition &&
+           applePlayer->isPausedAtEnd();
+}
+
+/** 由服务心跳推进 AVPlayer 的加载、跳转、播放和自然结束。 */
+void AudioPlayer::checkApplePlayback() {
+    using Status = NativeTransitionPlayer::Status;
+    advanceAppleTransition();
+    if (!applePlayer) {
+        return;
+    }
+    if (applePlayer->takeTempoRestored()) {
+        diagnose("transition-rate-restored");
+    }
+    const bool mixing = appleTransition && (appleTransition->phase == AppleTransition::Phase::Armed ||
+                                            appleTransition->phase == AppleTransition::Phase::Recovering);
+    const auto status = applePlayer->status();
+    const bool stablePlayback = !appleTransition && status == Status::Ready &&
+                                !applePlayer->isSeeking() && recoveryPosition < 0 && !outputUnavailable;
+    const int intervalMs = mixing ? 12 : 100;
+    // 普通播放允许系统合并唤醒。准备、恢复和过渡保留原精确节奏。
+    const auto timerType = stablePlayback ? Qt::CoarseTimer : Qt::PreciseTimer;
+    if (playbackWatchdog.timerType() != timerType || playbackWatchdog.interval() != intervalMs) {
+        playbackWatchdog.setTimerType(timerType);
+        playbackWatchdog.setInterval(intervalMs);
+    }
+    if (status == Status::Failed) {
+        failApplePlayback();
+        return;
+    }
+    const bool stoppedAtEnd = isApplePlaybackStoppedAtEnd();
+    if (playbackRequested && recoveryPosition < 0 && (status == Status::Ended || stoppedAtEnd)) {
+        if (mixing) {
+            // A 正好在接拍处到达 EOF 时，给已调度的 B 留出有限的起播确认时间。
+            return;
+        }
+        cancelAppleTransition();
+        applePlayer->setPaused(true);
+        completePlayback();
+        diagnose(status == Status::Ended ? "end-native" : "end-clock");
+        return;
+    }
+    if (outputUnavailable) {
+        return;
+    }
+    if (status == Status::Loading || applePlayer->isSeeking()) {
+        if (progressClock.elapsed() >= 10000) {
+            failApplePlayback();
+        }
+        return;
+    }
+    if (recoveryPosition >= 0) {
+        const auto position = std::min(recoveryPosition, applePlayer->duration());
+        recoveryPosition = -1;
+        if (applePlayer->isSeekable() && position > 0) {
+            applePlayer->seek(position);
+            lastPosition = position;
+            progressClock.restart();
+            return;
+        }
+    }
+    const auto position = applePlayer->position();
+    if (position != lastPosition) {
+        lastPosition = position;
+        progressClock.restart();
+    }
+    if (playbackRequested && progressClock.elapsed() >= 15000) {
+        failApplePlayback();
+        return;
+    }
+    applePlayer->setPaused(!playbackRequested);
+}
+
+/** 锁存原生播放失败；远端音源交给现有有界恢复流程重新取地址。 */
+void AudioPlayer::failApplePlayback() {
+    applePlayer->setPaused(true);
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
+    if (audioCacheProxy && !cacheProxyToken.isEmpty() &&
+        applePlayer->diagnosticState()["nativeErrorCode"].toInt() == -1004) {
+        // iOS 挂起可能静默回收本地回环监听 socket，重建监听以便下一次恢复连到有效端口。
+        audioCacheProxy->restartListener();
+    }
+#endif
+    const auto transport = streamTransportState();
+    const bool allowExpiredUrlRecovery =
+        lastPosition > 0 || transport["mediaTransferBytes"].toDouble() > 0;
+    failureRecoverable =
+        !appleSource.isLocalFile() && retryableStreamFailure(transport, true, allowExpiredUrlRecovery);
+#ifdef Q_OS_WIN
+    error = windowsOutputDeviceBusyMessage(applePlayer->diagnosticState());
+    if (error.isEmpty()) {
+        error = QStringLiteral("Windows 音频播放失败，请检查输出设备、文件格式或重试");
+    } else {
+        failureRecoverable = false;
+    }
+#else
+    error = QStringLiteral("AVPlayer 无法播放此音源，请检查文件格式或重试");
+#endif
+    playbackWatchdog.stop();
+    diagnose("error");
+    if (playbackChanged) {
+        playbackChanged();
+    }
+}
+
+void AudioPlayer::controlApplePlayback(const QString &action, double value) {
+    if (action == "volume") {
+        output.setVolume(float(std::clamp(value, 0., 1.)));
+        const auto outgoingGain = appleTransition ? appleTransition->outgoingGain : 1.0f;
+        applePlayer->setVolume(output.volume() * outgoingGain);
+        if (appleTransition && appleTransition->incoming) {
+            appleTransition->incoming->setVolume(output.volume() * appleTransition->incomingGain);
+        }
+    } else if (action == "pause") {
+        playbackRequested = false;
+        applePlayer->setPaused(true);
+        if (appleTransition && (appleTransition->phase == AppleTransition::Phase::Armed ||
+                                appleTransition->phase == AppleTransition::Phase::Recovering)) {
+            resetAppleTransitionSchedule();
+        }
+    } else if (action == "resume") {
+        playbackRequested = true;
+        progressClock.restart();
+        if (sourceEnded) {
+            sourceEnded = false;
+            applePlayer->seek(0);
+            lastPosition = 0;
+        }
+        playbackWatchdog.start();
+    } else if (action == "seek" && state()["seekable"].toBool()) {
+        resetAppleTransitionSchedule();
+        recoveryPosition = -1;
+        sourceEnded = false;
+        lastPosition = qint64(std::clamp(value, 0., double(applePlayer->duration())));
+        applePlayer->seek(lastPosition);
+        progressClock.restart();
+        playbackWatchdog.start();
+    }
+}
+#endif

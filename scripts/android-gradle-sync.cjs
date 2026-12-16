@@ -183,7 +183,7 @@ function findKit() {
     if (fs.existsSync(path.join(built, 'bin/qt-cmake'))) {
         return built;
     }
-    return path.join(os.homedir(), 'Qt/6.12.0/android_arm64_v8a');
+    return path.join(os.homedir(), 'Qt/6.12.1/android_arm64_v8a');
 }
 
 const kit = findKit();

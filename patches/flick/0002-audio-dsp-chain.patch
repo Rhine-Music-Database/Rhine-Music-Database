@@ -1,0 +1,91 @@
+diff --git a/rust/src/audio/dynamics.rs b/rust/src/audio/dynamics.rs
+index 55666a05..530d1e5e 100644
+--- a/rust/src/audio/dynamics.rs
++++ b/rust/src/audio/dynamics.rs
+@@ -130,13 +130,25 @@ impl DynamicsChain {
+             return;
+         }
+ 
++        self.process_compressor(buf, channels);
++        self.process_limiter(buf, channels);
++    }
++
++    pub fn process_compressor(&mut self, buf: &mut [f32], channels: usize) {
++        if channels == 0 || !self.compressor.enabled {
++            return;
++        }
+         for frame in buf.chunks_exact_mut(channels) {
+-            if self.compressor.enabled {
+-                self.process_compressor_frame(frame);
+-            }
+-            if self.limiter.enabled {
+-                self.process_limiter_frame(frame);
+-            }
++            self.process_compressor_frame(frame);
++        }
++    }
++
++    pub fn process_limiter(&mut self, buf: &mut [f32], channels: usize) {
++        if channels == 0 || !self.limiter.enabled {
++            return;
++        }
++        for frame in buf.chunks_exact_mut(channels) {
++            self.process_limiter_frame(frame);
+         }
+     }
+ 
+diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
+index 04b81338..0d095c1e 100644
+--- a/rust/src/audio/engine.rs
++++ b/rust/src/audio/engine.rs
+@@ -1115,6 +1115,10 @@ impl AudioCallbackData {
+         let eq = self.eq_forces_dsp.load(Ordering::Relaxed);
+         let crossfeed = self.crossfeed_forces_dsp.load(Ordering::Relaxed);
+         let replaygain = self.replaygain_forces_dsp.load(Ordering::Relaxed);
++        let compressor = self.compressor_enabled.load(Ordering::Relaxed);
++        let limiter = self.limiter_enabled.load(Ordering::Relaxed);
++        let fx = self.fx_enabled.load(Ordering::Relaxed);
++        let convolver = self.convolver_enabled.load(Ordering::Relaxed);
+         mode == PipelineMode::Passthrough as u8
+             && !tuning
+             && !crossfade
+@@ -1122,6 +1126,10 @@ impl AudioCallbackData {
+             && !eq
+             && !crossfeed
+             && !replaygain
++            && !compressor
++            && !limiter
++            && !fx
++            && !convolver
+     }
+ 
+     /// Whether crossfade may run. Crossfade requires the DSP path (not
+@@ -4332,6 +4340,14 @@ fn process_dsp_effects(data: &AudioCallbackData, output: &mut [f32], channels: u
+             }
+         }
+     }
++    if data.compressor_enabled.load(Ordering::Relaxed) {
++        match data.dynamics.try_lock() {
++            Some(mut dynamics) => dynamics.process_compressor(output, channels),
++            None => {
++                data.dsp_skipped_dynamics.fetch_add(1, Ordering::Relaxed);
++            }
++        }
++    }
+     if data.fx_enabled.load(Ordering::Relaxed) {
+         match data.fx.try_lock() {
+             Some(mut fx) => fx.process(output, channels),
+@@ -4348,11 +4364,9 @@ fn process_dsp_effects(data: &AudioCallbackData, output: &mut [f32], channels: u
+             }
+         }
+     }
+-    if data.compressor_enabled.load(Ordering::Relaxed)
+-        || data.limiter_enabled.load(Ordering::Relaxed)
+-    {
++    if data.limiter_enabled.load(Ordering::Relaxed) {
+         match data.dynamics.try_lock() {
+-            Some(mut dynamics) => dynamics.process(output, channels),
++            Some(mut dynamics) => dynamics.process_limiter(output, channels),
+             None => {
+                 data.dsp_skipped_dynamics.fetch_add(1, Ordering::Relaxed);
+             }

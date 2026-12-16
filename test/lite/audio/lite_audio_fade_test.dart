@@ -61,4 +61,32 @@ void main() {
     expect(played, isTrue);
     expect(set, 1);
   });
+
+  test('failed pause restores the base volume', () async {
+    final _Volume volume = _Volume();
+    await expectLater(
+      LiteAudioFade.pause(
+        durationMs: 20,
+        baseVolume: .8,
+        setVolume: (double fraction) async => volume.value = fraction,
+        pause: () async => throw StateError('pause failed'),
+      ),
+      throwsA(isA<StateError>()),
+    );
+    expect(volume.value, .8);
+  });
+
+  test('failed resume restores the base volume', () async {
+    final _Volume volume = _Volume();
+    await expectLater(
+      LiteAudioFade.resume(
+        durationMs: 20,
+        baseVolume: .7,
+        play: () async => throw StateError('play failed'),
+        setVolume: (double fraction) async => volume.value = fraction,
+      ),
+      throwsA(isA<StateError>()),
+    );
+    expect(volume.value, .7);
+  });
 }

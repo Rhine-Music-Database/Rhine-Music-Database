@@ -43,6 +43,8 @@ abstract interface class LiteFlickAudioBackend {
     double? positionSecs,
   });
 
+  Future<void> reloadOutput({int? preferredSampleRate});
+
   Future<void> pause();
 
   Future<void> resume();
@@ -127,6 +129,17 @@ class FlickNativeAudioBackend implements LiteFlickAudioBackend {
   }
 
   @override
+  Future<void> reloadOutput({int? preferredSampleRate}) async {
+    await ensureInitialized();
+    // Force the non-real-time output geometry to refresh. The caller replays
+    // the same source and position immediately without changing user state.
+    await rust_audio.audioShutdown();
+    await rust_audio.audioPrepareEngine(
+      preferredSampleRate: preferredSampleRate,
+    );
+  }
+
+  @override
   Future<void> pause() async {
     await ensureInitialized();
     await rust_audio.audioPause();
@@ -164,7 +177,7 @@ class FlickNativeAudioBackend implements LiteFlickAudioBackend {
 
   @override
   Future<void> shutdown() async {
-    if (!LiteFlickRuntime.instance.initialized) return;
+    await ensureInitialized();
     await rust_audio.audioShutdown();
   }
 
