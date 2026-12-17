@@ -27,6 +27,7 @@
 #include "MusicDiscover.h"
 #include "PlayerBar.h"
 #include "PlayerIcons.h"
+#include "ToolbarIcons.h"
 #include "SettingsCard.h"
 #include "SettingsSchema.h"
 #include "DiscoverArtwork.h"
@@ -3083,7 +3084,7 @@ bool checkPortraitLiquidGlass(Host &host, Glyphs &glyphs, const QJsonObject &con
         nativeTabs["modal"] = route;
         layout.arrange(commands, hits, nativeTabs, route, glyphs, &surfaces);
         if (surfaces.size() != 1 || !surfaces.front().tabBar ||
-            surfaces.front().tabBar->selectedIndex != (route == "tuning" ? 3 : 4)) {
+            surfaces.front().tabBar->selectedIndex != 3 || hasAction(hits, "tuning")) {
             return false;
         }
     }
@@ -3246,12 +3247,73 @@ bool checkPortraitLiquidGlass(Host &host, Glyphs &glyphs, const QJsonObject &con
 
     // 5. macOS（无 nativeBottomBarInset）使用与横屏一致的轻量双胶囊液态玻璃与 Qt 热区。
     hud.nativeBottomBarInset.reset();
+    hud.reduced = true;
+    music.current["cover"] = QString();
+    music.player.current["cover"] = QString();
     hud.draw(archive, 500, 15.5);
     if (hud.glassSurfaces.size() != 2 || hud.glassSurfaces.front().tabBar.has_value() ||
         hud.glassSurfaces.back().tabBar.has_value() || !hasAction(hud.hits, "home") ||
         !hasAction(hud.hits, "player:toggle")) {
         qCritical() << "macOS portrait 2-capsule check failed" << hud.glassSurfaces.size()
                     << hasAction(hud.hits, "home") << hasAction(hud.hits, "player:toggle");
+        return false;
+    }
+    const auto hasGlassSymbol = [](const QJsonArray &cmds, const QString &name) {
+        return std::any_of(cmds.cbegin(), cmds.cend(), [&](const QJsonValue &value) {
+            const auto cmd = value.toArray();
+            return cmd.at(0) == "symbol" && cmd.at(1).toString() == name;
+        });
+    };
+    const auto hasGlassPathCommand = [](const QJsonArray &cmds) {
+        return std::any_of(cmds.cbegin(), cmds.cend(), [](const QJsonValue &value) {
+            return value.toArray().at(0) == "path";
+        });
+    };
+    const auto miniCmds = hud.glassSurfaces.front().commands;
+    const auto tabCmds = hud.glassSurfaces.back().commands;
+    if (!hasGlassSymbol(miniCmds, "music.note") || !hasGlassSymbol(miniCmds, "pause.fill") ||
+        !hasGlassSymbol(miniCmds, "forward.end.fill") || hasGlassPathCommand(miniCmds)) {
+        qCritical() << "macOS portrait mini-player did not emit expected SF Symbols";
+        return false;
+    }
+    for (const auto &tab : hudGlassTabs) {
+        if (!hasGlassSymbol(tabCmds, QString::fromLatin1(tab.symbol))) {
+            qCritical() << "macOS portrait tab bar missing SF Symbol" << tab.symbol;
+            return false;
+        }
+    }
+    if (hasGlassPathCommand(tabCmds)) {
+        qCritical() << "macOS portrait tab bar should not emit hand-drawn path icons";
+        return false;
+    }
+#ifdef Q_OS_DARWIN
+    const auto hasVisiblePixels = [&](const HudGlassSurface &surface) {
+        const QSize size(qCeil(surface.bounds.width()), qCeil(surface.bounds.height()));
+        QImage canvas(size, QImage::Format_ARGB32_Premultiplied);
+        canvas.fill(Qt::transparent);
+        QPainter painter(&canvas);
+        painter.translate(-surface.bounds.topLeft());
+        glyphs.commands(painter, surface.commands, [&host](QString key) { return host.image(key); }, true);
+        painter.end();
+        for (int y = 0; y < canvas.height(); ++y) {
+            const auto *row = reinterpret_cast<const QRgb *>(canvas.constScanLine(y));
+            for (int x = 0; x < canvas.width(); ++x) {
+                if (qAlpha(row[x]) > 0) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    if (!hasVisiblePixels(hud.glassSurfaces.front()) || !hasVisiblePixels(hud.glassSurfaces.back())) {
+        qCritical() << "macOS portrait SF Symbol rasterization produced empty output";
+        return false;
+    }
+#endif
+    music.player.state["playing"] = false;
+    hud.draw(archive, 500, 15.55);
+    if (hud.glassSurfaces.size() != 2 || !hasGlassSymbol(hud.glassSurfaces.front().commands, "play.fill")) {
+        qCritical() << "macOS portrait mini-player did not switch back to play.fill";
         return false;
     }
     hud.openModal("search");
@@ -5821,6 +5883,143 @@ bool checkArchiveTrackListPlayback(Host &host, Glyphs &glyphs, const QJsonObject
     host.preferenceChanged("archive-disc-double-click-action", "off");
     hud.clickArchiveDisc(targetIndex);
     return music.archiveTrackIndex() == targetIndex && playbackStarts == 3 && music.frame["mode"] == "detail";
+}
+
+bool checkArchiveTrackListUnification(Host &host, Glyphs &glyphs, const QJsonObject &content) {
+    MusicLibrary music(&host, content);
+    music.refreshArchive();
+    QJsonArray tracks;
+    for (int index = 0; index < 4; ++index) {
+        auto track = song(71 + index);
+        track["provider"] = music.provider;
+        tracks.append(track);
+    }
+    if (!music.openArchiveSnapshot("LoneTrail", tracks, tracks.first().toObject(), false)) {
+        qCritical() << "Failed to open archive snapshot for track list unification check";
+        return false;
+    }
+
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
+    int playbackStarts = 0;
+    QObject::connect(&music.player, &MusicPlayer::playbackStarting, &hud, [&] { ++playbackStarts; });
+    const QJsonObject archive{{"mode", "archive"}, {"detail", 1}, {"viewer", false}};
+
+    // 构造后未手动发射偏好变更前，默认动作应已按当前平台默认预设绑定。
+    hud.clickArchiveDisc(1);
+    if (RHINE_MOBILE) {
+        if (music.archiveTrackIndex() != 1 || playbackStarts != 0) {
+            qCritical() << "Mobile NativeHud did not bind browse-first disc click default";
+            return false;
+        }
+        hud.doubleClickArchiveDisc(1);
+        if (playbackStarts != 1) {
+            qCritical() << "Mobile NativeHud did not bind browse-first disc double-click default";
+            return false;
+        }
+    } else if (music.archiveTrackIndex() != 1 || playbackStarts != 1) {
+        qCritical() << "Desktop NativeHud did not bind playback-first disc click default";
+        return false;
+    }
+    music.selectArchiveTrack(0, MusicLibrary::TrackAction::Preview, false);
+    playbackStarts = 0;
+
+    // 横屏开启孤星模式后应记录列表遮挡边界，关闭后清空。
+    hud.draw(archive, 1920., 10.);
+    if (hud.archiveTrackListActive() || hud.archiveTrackListBounds.has_value()) {
+        qCritical() << "Landscape archive started in track list mode unexpectedly";
+        return false;
+    }
+    hud.action("archive:tab-mode");
+    hud.draw(archive, 1920., 11.);
+    if (!hud.archiveTrackListActive() || !hud.archiveTrackListBounds ||
+        hud.archiveTrackListBounds->isEmpty()) {
+        qCritical() << "Landscape Lone Trail mode did not record archiveTrackListBounds";
+        return false;
+    }
+
+    // 横屏孤星模式下滚轮与键盘方向键均为非循环边界。
+    host.preferenceChanged("archive-wheel-action", "preview");
+    hud.scrollArchiveTracks(-1);
+    if (music.archiveTrackIndex() != 0) {
+        qCritical() << "Lone Trail wheel wrapped around at top";
+        return false;
+    }
+    hud.key("ArrowLeft", false);
+    if (music.archiveTrackIndex() != 0) {
+        qCritical() << "Lone Trail keyboard ArrowLeft wrapped around at top";
+        return false;
+    }
+    for (int step = 0; step < 5; ++step) {
+        hud.key("ArrowRight", false);
+    }
+    if (music.archiveTrackIndex() != tracks.size() - 1) {
+        qCritical() << "Lone Trail keyboard ArrowRight did not clamp at bottom";
+        return false;
+    }
+    hud.scrollArchiveTracks(1);
+    if (music.archiveTrackIndex() != tracks.size() - 1) {
+        qCritical() << "Lone Trail wheel wrapped around at bottom";
+        return false;
+    }
+
+    // 关闭孤星模式后，切换到竖屏应保持 archiveTrackListActive() 为 true，且按 Tab 不篡改横屏开关。
+    hud.action("archive:tab-mode");
+    hud.draw(archive, 1920., 12.);
+    if (hud.trackListMode || hud.archiveTrackListBounds.has_value()) {
+        qCritical() << "Disabling Lone Trail mode did not clear trackListMode or bounds";
+        return false;
+    }
+    constexpr double portraitWidth = 393. * 1080. / 852.;
+    hud.draw(archive, portraitWidth, 13., 393.);
+    if (!hud.compactLayout() || !hud.archiveTrackListActive() ||
+        !hud.state()["archiveTrackList"].toBool()) {
+        qCritical() << "Portrait mode did not activate unified Lone Trail state";
+        return false;
+    }
+    hud.key("Tab", false);
+    if (hud.trackListMode) {
+        qCritical() << "Portrait Tab key mutated desktop trackListMode preference";
+        return false;
+    }
+
+    // 竖屏下滚轮与键盘同样不循环，滚轮遵循设置项。
+    hud.scrollArchiveTracks(1);
+    if (music.archiveTrackIndex() != tracks.size() - 1 || playbackStarts != 0) {
+        qCritical() << "Portrait scroll wrapped around at bottom or played in preview mode";
+        return false;
+    }
+    host.preferenceChanged("archive-wheel-action", "play");
+    hud.scrollArchiveTracks(-1);
+    if (music.archiveTrackIndex() != tracks.size() - 2 || playbackStarts != 1) {
+        qCritical() << "Portrait wheel scroll ignored archive-wheel-action=play";
+        return false;
+    }
+    host.preferenceChanged("archive-wheel-action", "preview");
+    hud.scrollArchiveTracks(1);
+    if (music.archiveTrackIndex() != tracks.size() - 1 || playbackStarts != 1) {
+        qCritical() << "Portrait scroll ignored archive-wheel-action=preview";
+        return false;
+    }
+    playbackStarts = 0;
+    hud.key("ArrowRight", false);
+    if (music.archiveTrackIndex() != tracks.size() - 1) {
+        qCritical() << "Portrait keyboard ArrowRight wrapped around at bottom";
+        return false;
+    }
+    host.preferenceChanged("archive-disc-action", "preview");
+    host.preferenceChanged("archive-disc-double-click-action", "play");
+    hud.clickArchiveDisc(0);
+    if (music.archiveTrackIndex() != 0 || playbackStarts != 0) {
+        qCritical() << "Portrait disc click ignored browse-first preview preference";
+        return false;
+    }
+    hud.doubleClickArchiveDisc(0);
+    if (music.archiveTrackIndex() != 0 || playbackStarts != 1) {
+        qCritical() << "Portrait disc double-click did not play";
+        return false;
+    }
+    return true;
 }
 
 bool checkPortraitSettings(Host &host, Glyphs &glyphs, const QJsonObject &content) {
@@ -10284,11 +10483,47 @@ static bool checkAcousticTuning(Host &host, Glyphs &glyphs, const QJsonObject &c
                 hasAction(hud.hits, "settings:toggle:audio-exclusive")) {
                 return false;
             }
+            const auto path = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
+            const auto capture = [&](QString tab) {
+                if (path.isEmpty()) {
+                    return;
+                }
+                QDir().mkpath(path);
+                QImage image(qRound(width * 2), 2160, QImage::Format_ARGB32_Premultiplied);
+                image.fill(QColor("#131c29"));
+                QPainter painter(&image);
+                painter.scale(2, 2);
+                glyphs.commands(painter, hud.commands, [&host](QString key) { return host.image(key); });
+                painter.end();
+                image.save(path + (portrait ? "/portrait-" : "/desktop-") + theme + "-" + tab + ".png");
+            };
+            if (portrait) {
+                capture("settings-index");
+            }
 #if RHINE_DSP
-            if (entry.isEmpty() || preferences.isEmpty() ||
-                entry["x"].toDouble() >= preferences["x"].toDouble()) {
-                qCritical() << "Missing tuning HUD entry" << portrait << theme << entry << preferences;
-                return false;
+            if (portrait) {
+                // 竖屏主界面与顶部栏不再放置独立调音入口，改为设置首页「播放与音频」下方等大卡片。
+                if (!entry.isEmpty()) {
+                    qCritical() << "Unexpected portrait main-HUD tuning entry" << theme << entry;
+                    return false;
+                }
+                const auto playbackCard = getHit(hud.hits, "settings:category:playback");
+                const auto tuningCard = getHit(hud.hits, "tuning");
+                if (playbackCard.isEmpty() || tuningCard.isEmpty() ||
+                    std::abs(tuningCard["width"].toDouble() - playbackCard["width"].toDouble()) > .01 ||
+                    std::abs(tuningCard["height"].toDouble() - playbackCard["height"].toDouble()) > .01 ||
+                    std::abs(tuningCard["x"].toDouble() - playbackCard["x"].toDouble()) > .01 ||
+                    tuningCard["y"].toDouble() <= playbackCard["y"].toDouble()) {
+                    qCritical() << "Portrait settings tuning card mismatch" << theme << playbackCard
+                                << tuningCard;
+                    return false;
+                }
+            } else {
+                if (entry.isEmpty() || preferences.isEmpty() ||
+                    entry["x"].toDouble() >= preferences["x"].toDouble()) {
+                    qCritical() << "Missing tuning HUD entry" << portrait << theme << entry << preferences;
+                    return false;
+                }
             }
             // main 已把设置隔离到临时目录，离线 Host 默认忽略偏好读写。
             QScopedValueRollback<bool> online(host.offline, false);
@@ -10312,23 +10547,13 @@ static bool checkAcousticTuning(Host &host, Glyphs &glyphs, const QJsonObject &c
                     settings.setValue(it.key(), it.value());
                 }
             });
-            const auto path = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
-            const auto capture = [&](QString tab) {
-                if (path.isEmpty()) {
-                    return;
-                }
-                QDir().mkpath(path);
-                QImage image(qRound(width * 2), 2160, QImage::Format_ARGB32_Premultiplied);
-                image.fill(QColor("#131c29"));
-                QPainter painter(&image);
-                painter.scale(2, 2);
-                glyphs.commands(painter, hud.commands, [&host](QString key) { return host.image(key); });
-                painter.end();
-                image.save(path + (portrait ? "/portrait-" : "/desktop-") + theme + "-" + tab + ".png");
-            };
             hud.action("tuning");
             draw();
             capture("choose");
+            if (portrait && !hasAction(hud.hits, "settings")) {
+                qCritical() << "Portrait tuning back button did not return to settings" << theme;
+                return false;
+            }
             if (hud.modal != "tuning" || !hasAction(hud.hits, "tuning:basic") ||
                 !hasAction(hud.hits, "tuning:advanced") || hasAction(hud.hits, "settings:tuning:eq") ||
                 hud.state()["settingsSearchRect"].isObject()) {
@@ -10641,7 +10866,7 @@ static bool checkAcousticTuning(Host &host, Glyphs &glyphs, const QJsonObject &c
                 }
             }
 #else
-            if (!entry.isEmpty()) {
+            if (!entry.isEmpty() || hasAction(hud.hits, "tuning")) {
                 return false;
             }
 #endif
@@ -10833,8 +11058,22 @@ static bool checkSettingsCategoryHighlight(Host &host, Glyphs &glyphs, const QJs
     hud.action("setting:theme:" + initial);
     width = 1160.;
     draw();
-    return select("settings:index") && highlighted("interface") && select("settings:category:interface") &&
-           hasAction(hud.hits, "expand:theme");
+    if (!select("settings:index") || !highlighted("interface") || !select("settings:category:interface") ||
+        !hasAction(hud.hits, "expand:theme")) {
+        return false;
+    }
+    width = 500.;
+    if (!select("settings:index")) {
+        return false;
+    }
+    const auto hasFillPath = [&](const QString &svgPath) {
+        return std::any_of(hud.commands.cbegin(), hud.commands.cend(), [&](const QJsonValue &entry) {
+            const auto op = entry.toArray();
+            return op.at(0) == "fill-path" && op.at(1).toString() == svgPath;
+        });
+    };
+    return hasFillPath(ToolbarIcons::switchTwo) && hasFillPath(ToolbarIcons::musicNoteList) &&
+           hasFillPath(ToolbarIcons::diagnosticsClipboard) && hasFillPath(ToolbarIcons::externalDrive);
 }
 
 static bool checkSettingsDropdown(Host &host, Glyphs &glyphs, const QJsonObject &content) {
@@ -10904,7 +11143,31 @@ static bool checkPlaybackPresets(Host &host, Glyphs &glyphs, const QJsonObject &
     // 复用测试进程的临时配置目录，验证真实偏好读写，无需启动播放服务。
     const QScopedValueRollback offline(host.offline, false);
     const auto hasPreset = [&](const QString &label) { return displayLabel(*preset, context) == label; };
-    if (!hasPreset(QStringLiteral("播放优先"))) {
+    for (const bool mobile : {false, true}) {
+        const auto presetId = SettingsSchema::defaultPlaybackPreset(mobile);
+        if (presetId != (mobile ? QStringLiteral("browse-first") : QStringLiteral("playback-first"))) {
+            return false;
+        }
+        const auto presetValues = SettingsSchema::playbackPresetValues(presetId, {});
+        if (presetValues.size() != 8) {
+            return false;
+        }
+        for (const auto &[id, expected] : presetValues) {
+            if (SettingsSchema::defaultPlaybackPresetValue(id, mobile) != expected) {
+                return false;
+            }
+        }
+        if (SettingsSchema::defaultPlaybackPresetValue("archive-disc-double-click-action", mobile) !=
+                (mobile ? QStringLiteral("play") : QStringLiteral("details")) ||
+            SettingsSchema::defaultPlaybackPresetValue("archive-disc-action", mobile) !=
+                (mobile ? QStringLiteral("preview") : QStringLiteral("play"))) {
+            return false;
+        }
+    }
+    const auto defaultPresetId = SettingsSchema::defaultPlaybackPreset(RHINE_MOBILE != 0);
+    const auto defaultPresetLabel =
+        RHINE_MOBILE ? QStringLiteral("浏览优先") : QStringLiteral("播放优先");
+    if (resolvedDefault(*preset, context) != defaultPresetId || !hasPreset(defaultPresetLabel)) {
         return false;
     }
 
@@ -10968,10 +11231,20 @@ static bool checkPlaybackPresets(Host &host, Glyphs &glyphs, const QJsonObject &
         return false;
     }
     hud.action("setting:playback-preset:playback-first");
-    for (const auto &entry : browseValues) {
-        const auto &setting = *find(QLatin1String(entry.first));
-        if (read(setting, context).canonical != resolvedDefault(setting, context)) {
-            qCritical() << "播放优先未恢复平台默认值" << entry.first;
+    const QPair<const char *, const char *> playbackValues[]{
+        {"archive-disc-action", "play"},
+        {"archive-disc-double-click-action", "details"},
+        {"archive-enter-action", "play"},
+        {"archive-arrow-keys", "vertical-collections"},
+        {"archive-track-key-action", "preview"},
+        {"archive-column-key-action", "preview"},
+        {"archive-wheel-action", "play"},
+        {"archive-drag-action", "play"},
+    };
+    for (const auto &[id, value] : playbackValues) {
+        const auto &setting = *find(QLatin1String(id));
+        if (read(setting, context).canonical != QLatin1String(value)) {
+            qCritical() << "播放优先未应用统一预设" << id;
             return false;
         }
     }
@@ -11337,23 +11610,50 @@ static bool checkLibraryCovers(const QString &root, Glyphs &glyphs, const QJsonO
 static bool checkDesktopHudRouting(Host &host, Glyphs &glyphs, const QString &root,
                                    const QJsonObject &content) {
     const bool desktopHud = PlatformFeatures::desktopHudAvailable();
-    const bool iPad = PlatformFeatures::isIPad();
-    const QPair<const char *, const char *> defaults[]{
-        {"archive-disc-action", iPad ? "preview" : "play"},
-        {"archive-disc-double-click-action", "details"},
-        {"archive-enter-action", iPad ? "details" : "play"},
-        {"archive-track-key-action", "preview"},
-        {"archive-column-key-action", "preview"},
-        {"archive-wheel-action", iPad ? "preview" : "play"},
-        {"archive-drag-action", iPad ? "preview" : "play"},
-    };
-    for (const auto &[id, expected] : defaults) {
-        const auto *setting = SettingsSchema::find(id);
-        if (!setting || SettingsSchema::resolvedDefault(*setting, {}) != expected ||
-            SettingsSchema::normalize(*setting, {}, {}) != expected ||
-            SettingsSchema::normalize(*setting, {}, "play") != "play") {
+    for (const bool mobile : {false, true}) {
+        const auto presetId = SettingsSchema::defaultPlaybackPreset(mobile);
+        if (presetId != (mobile ? QStringLiteral("browse-first") : QStringLiteral("playback-first"))) {
             return false;
         }
+        const auto presetValues = SettingsSchema::playbackPresetValues(presetId, {});
+        if (presetValues.size() != 8) {
+            return false;
+        }
+        for (const auto &[id, expected] : presetValues) {
+            if (SettingsSchema::defaultPlaybackPresetValue(id, mobile) != expected) {
+                return false;
+            }
+        }
+        if (SettingsSchema::defaultPlaybackPresetValue("archive-disc-double-click-action", mobile) !=
+                (mobile ? QStringLiteral("play") : QStringLiteral("details")) ||
+            SettingsSchema::defaultPlaybackPresetValue("archive-disc-action", mobile) !=
+                (mobile ? QStringLiteral("preview") : QStringLiteral("play"))) {
+            return false;
+        }
+    }
+    const auto defaultPresetId = SettingsSchema::defaultPlaybackPreset(RHINE_MOBILE != 0);
+    const auto *presetSetting = SettingsSchema::find("playback-preset");
+    if (!presetSetting || SettingsSchema::resolvedDefault(*presetSetting, {}) != defaultPresetId) {
+        return false;
+    }
+    const auto defaults = SettingsSchema::playbackPresetValues(defaultPresetId, {});
+    if (defaults.size() != 8) {
+        return false;
+    }
+    for (const auto &[id, expected] : defaults) {
+        const auto *setting = SettingsSchema::find(id);
+        const QString alt = id == QLatin1String("archive-arrow-keys")
+                                ? QStringLiteral("vertical-tracks")
+                                : QStringLiteral("play");
+        if (!setting || SettingsSchema::resolvedDefault(*setting, {}) != expected ||
+            SettingsSchema::normalize(*setting, {}, {}) != expected ||
+            SettingsSchema::normalize(*setting, {}, alt) != alt) {
+            return false;
+        }
+    }
+    const auto *discClickSetting = SettingsSchema::find("archive-disc-action");
+    if (!discClickSetting || SettingsSchema::enabled(*discClickSetting, {}) != (!RHINE_MOBILE)) {
+        return false;
     }
     for (const auto *id : {"archive-disc-action", "archive-disc-double-click-action", "archive-drag-action",
                            "archive-shortcuts-settings", "archive-tutorial", "lyrics-font-scale", "lyrics-blur"}) {
@@ -13355,6 +13655,11 @@ int main(int argc, char **argv) {
             return 1;
         }
         return checkArchiveTrackListPlayback(host, glyphs, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--archive-track-list")) {
+        Host host(root, true);
+        const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
+        return checkArchiveTrackListUnification(host, glyphs, content) ? 0 : 1;
     }
     if (application.arguments().contains("--glass")) {
         Host host(root, true);

@@ -138,6 +138,9 @@ class NativeHud : public QObject {
     bool flickCompactScroll(double stageVelocity, const QString &discoverRail);
     bool animating(double time) const;
     bool supportsTrackList() const;
+    bool archiveTrackListActive() const {
+        return m_responsive.compact() || trackListMode;
+    }
     bool marqueeActive() const {
         return m_archiveMarqueeActive || m_playerAlbumMarqueeActive;
     }
@@ -191,6 +194,9 @@ class NativeHud : public QObject {
         m_archiveGestureHint = std::move(hint);
         m_archiveGestureProgress = progress;
     }
+    const QString &archiveGestureHintText() const {
+        return m_archiveGestureHint;
+    }
     void setArchiveOverviewSelection(std::optional<int> position, bool playlists = true, bool albums = true,
                                      const QJsonArray &rows = {}) {
         m_filterPlaylists = playlists;
@@ -206,6 +212,7 @@ class NativeHud : public QObject {
     }
     void doubleClickArchiveDisc(int index);
     void scrollArchiveTracks(int step);
+    void commitArchiveWheelTrack(int target);
     MusicLibrary::TrackAction archiveDragAction() const {
         return m_dragAction;
     }
@@ -389,6 +396,7 @@ class NativeHud : public QObject {
     bool m_playerModeTarget = false;
     std::optional<QRectF> playerBounds;
     std::optional<QRectF> playerOverflowBounds;
+    std::optional<QRectF> archiveTrackListBounds;
     std::optional<QRectF> playerOverflowTrigger;
     std::optional<QPointF> playerOverflowPointer;
     std::optional<QRectF> playerSeekRect;
