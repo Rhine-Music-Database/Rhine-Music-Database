@@ -973,9 +973,32 @@ int main(int argc, char **argv) {
                "automatic activity is available immediately after temporary files are cleaned")) {
         return 1;
     }
+    // A periodic sync sent before a state change can still be in flight.
+    // Wait for the requested transport state before checking its active parts.
+    const auto waitForBandSync = [&] {
+        QJsonObject sync;
+        const bool playing = player.state["playing"].toBool();
+        const bool muted = player.state["volume"].toDouble(1.) <= 0;
+        const auto position = player.state.value("position");
+        const bool found = waitUntil([&] {
+            while (!notifications.isEmpty()) {
+                sync = notifications.takeFirst();
+                if (sync["type"] == "playback.sync" && sync["job"] == roster["job"] &&
+                    sync["playing"] == playing && sync["muted"] == muted && sync["positionMs"] == position) {
+                    return true;
+                }
+            }
+            return false;
+        });
+        if (!found) {
+            qWarning() << "Missing band sync" << playing << muted << position << "last message" << sync;
+            return QJsonObject{};
+        }
+        return sync;
+    };
     player.state["volume"] = 0.;
     emit player.changed();
-    const auto muted = request("playback.sync", true);
+    const auto muted = waitForBandSync();
     if (!check(muted["playing"].toBool() && muted["muted"].toBool() && muted["active"].toArray().isEmpty(),
                "a muted player still advances with no active band members")) {
         return 1;
@@ -983,15 +1006,17 @@ int main(int argc, char **argv) {
     player.state["volume"] = .5;
     player.state["position"] = 1200.;
     emit player.changed();
-    const auto seek = request("playback.sync", true);
+    const auto seek = waitForBandSync();
     if (!check(!seek["muted"].toBool(true) && seek["positionMs"] == 1200 &&
                    seek["active"].toArray() == QJsonArray{"piano", "vocals"},
                "seek uses half-open activity spans without analysing the next shuffled song")) {
         return 1;
     }
+    // Reproduce a periodic update queued just before pause, even on fast runners.
+    notifications.append(seek);
     player.state["playing"] = false;
     emit player.changed();
-    const auto paused = request("playback.sync", true);
+    const auto paused = waitForBandSync();
     if (!check(!paused["playing"].toBool(true) && paused["active"].toArray().isEmpty() &&
                    !waitUntil([&] { return !notifications.isEmpty() || !analyses.isEmpty(); }, 200),
                "pause stops the automatic clock despite playback intent")) {
