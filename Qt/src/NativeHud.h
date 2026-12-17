@@ -44,6 +44,18 @@ class NativeHud : public QObject {
     Q_OBJECT
   public:
     void loadImpulse(const QUrl &url);
+#if RHINE_REHEARSAL
+    struct RehearsalSettings {
+        bool locked = false;
+        bool busy = false;
+        bool failed = false;
+        bool approvalRequired = false;
+        int percent = 0;
+        QString status;
+        bool operator==(const RehearsalSettings &) const = default;
+    };
+    void setRehearsalSettings(RehearsalSettings settings);
+#endif
     enum class GlassBackend { None, Apple, Frosted };
 
     struct Row {
@@ -83,6 +95,7 @@ class NativeHud : public QObject {
     void draw(QJsonObject frame, double width, double time, double windowWidth = 393.);
     void setDesktopPlayerViewport(double windowHeight, double screenHeight);
     bool setGlassSeekExpanded(bool expanded);
+    void setRehearsalTransition(double sheet, double workspace);
     GlassBackend glassBackend = GlassBackend::None;
     std::optional<double> nativeBottomBarInset;
     HudGlassSurface glassPlayerSurface;
@@ -227,6 +240,7 @@ class NativeHud : public QObject {
         return desktopSettingsOpen() ? 0. : motion.offset;
     }
     QRectF detailBounds(double width) const;
+    static QRectF songDetailBounds(double width);
     Layout containerLayout(double width) const;
     QJsonArray commands;
 #if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
@@ -408,6 +422,11 @@ class NativeHud : public QObject {
     void pluginPackageRequested();
     void mvRequested();
     void rehearsalRequested();
+#if RHINE_REHEARSAL
+    void rehearsalMixRequested(const QString &mix);
+    void rehearsalRetryRequested();
+    void rehearsalInstallRequested();
+#endif
     void songMvRequested(QJsonObject track, QString videoID);
     void queueFeedbackShown(const QString &message);
     void archiveOverviewPreviewRequested(int position);
@@ -447,6 +466,7 @@ class NativeHud : public QObject {
     bool m_frostedPagePainted = false;
     bool m_glassPlayerActive = false;
     bool m_glassSeekExpanded = false;
+    double m_rehearsalSheet = 0., m_rehearsalWorkspace = 0.;
     UiMotion::SurfaceMotion m_glassSeekMotion;
     Glyphs *m_glyphs;
     MusicLibrary *m_music;
@@ -853,6 +873,9 @@ class NativeHud : public QObject {
         return modal != "tuning" || m_tuningMode == "advanced" || !m_settingsSearch.isEmpty();
     }
     QString m_settingsCategory = "playback";
+#if RHINE_REHEARSAL
+    RehearsalSettings m_rehearsalSettings;
+#endif
     QString m_settingsSearch;
     QString m_settingsFocus;
     QHash<QString, double> m_settingsOffsets;

@@ -1107,6 +1107,10 @@ Item {
         id: rehearsalLoader
         readonly property var session: typeof rhineRehearsal !== "undefined" ? rhineRehearsal : null
         readonly property bool requested: session !== null && session.opened
+        readonly property real sheet: item ? item.sheetReveal : 0
+        readonly property real workspace: item ? item.workReveal : 0
+        onSheetChanged: rhine.setRehearsalTransition(sheet, workspace)
+        onWorkspaceChanged: rhine.setRehearsalTransition(sheet, workspace)
         anchors.fill: parent
         z: 900
         focus: requested
@@ -1123,6 +1127,13 @@ Item {
                 return;
             setSource("Rehearsal.qml", {
                 session: rehearsalLoader.session,
+                motionEnabled: Qt.binding(() => rhine.state.reduced !== true),
+                sheetBounds: Qt.binding(() => {
+                    const rect = rhine.state.songDetailBounds;
+                    const scale = overlay.stageScale;
+                    return rect ? Qt.rect(rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale)
+                                : Qt.rect(0, 0, overlay.width, overlay.height);
+                }),
                 fontName: Qt.binding(() => rhineFontFamily),
                 host: Qt.binding(() => overlay.controlledHost ? rhineHostWindow : overlay.hostWindow),
                 compact: Qt.binding(() => overlay.compactLayout || overlay.width < overlay.height),

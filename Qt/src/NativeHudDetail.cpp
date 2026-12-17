@@ -652,11 +652,7 @@ void NativeHud::detail(double width, double opacity) {
         text(detailIdLabel(item["id"].toString()), 60, 845 + footerShift, 37);
         text("MUSIC DATABASE", 60, 893 + footerShift, 10);
         text("DRAG TO INSPECT", 60, 917 + footerShift, 10);
-        const bool rehearsal = canRehearse();
-        button("查看封面 ↗", 60, 944 + footerShift, rehearsal ? 143 : 260, 35, "viewer", 14);
-        if (rehearsal) {
-            button("排练室 ↗", 214, 944 + footerShift, 154, 35, "player:rehearsal", 14, "demibold");
-        }
+        button("查看封面 ↗", 60, 944 + footerShift, 260, 35, "viewer", 14);
         if (lyricsMode) {
             lyricsPanel(x, usable);
             restore();
@@ -724,11 +720,20 @@ void NativeHud::detail(double width, double opacity) {
     card.title = paged ? displayTrackTitle(item) : item["title"].toString();
     card.textScale = textScale();
     const auto titleSize = paged ? std::min(32., 40. / card.textScale) : 32.;
-    const auto titleLines =
-        m_responsive.compact() ? QStringList{} : m_glyphs->wrap(card.title, usable, titleSize, "bold");
+    const auto rehearsalWidth = paged && canRehearse() ? std::max(70., 40. * card.textScale + 24.) : 0.;
+    const auto titleWidth = rehearsalWidth > 0 ? usable - rehearsalWidth - 16 : usable;
+    const auto titleLines = m_responsive.compact()
+                                ? QStringList{}
+                                : m_glyphs->wrap(card.title, titleWidth, titleSize, "bold");
     card.titleLines = titleLines.mid(0, 2);
     if (titleLines.size() > 2) {
         card.titleLines[1] += "…";
+    }
+    if (rehearsalWidth > 0) {
+        for (auto &line : card.titleLines) {
+            line = fit(line, titleSize, titleWidth, "bold");
+        }
+        pluginButton("排练", x + usable - rehearsalWidth, 329, rehearsalWidth, 40, "player:rehearsal", 18, true);
     }
     card.artist = item["artist"].toString();
     card.album = item["album"].toString();
@@ -1053,7 +1058,12 @@ void NativeHud::lyricsPanel(double x, double width) {
     auto &lyrics = player.lyrics;
     auto muted = ink();
     muted[3] = 0.45;
-    limited(player.current.value("title").toString(), x, 278, 20, width - 85, "demibold");
+    const auto rehearsalWidth = canRehearse() ? std::max(70., 40. * textScale() + 24.) : 0.;
+    limited(player.current.value("title").toString(), x, 278, 20, width - 85 - rehearsalWidth, "demibold");
+    if (rehearsalWidth > 0) {
+        pluginButton("排练", x + width - 72 - rehearsalWidth, 278, rehearsalWidth, 40, "player:rehearsal",
+                     18, true);
+    }
     limited(player.current.value("artist").toString(), x, 310, 13, width - 85);
     button("关闭", x + width - 60, 278, 60, 40, "player:lyrics-close", 14);
     const auto currentProvider = player.current.value("provider").toString();

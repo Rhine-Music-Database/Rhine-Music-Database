@@ -151,6 +151,9 @@ bool checkSettingsSchema() {
         {SettingsSchema::SectionId::Update, 10, "SOFTWARE UPDATE", "软件更新"},
 #endif
         {SettingsSchema::SectionId::Project, 11, "PROJECT", "项目与开源参考"},
+#if RHINE_REHEARSAL
+        {SettingsSchema::SectionId::Rehearsal, 12, "REHEARSAL", "排练模式 · 全部歌曲"},
+#endif
     };
     const auto &sections = SettingsSchema::sections();
     if (sections.size() != expectedSections.size()) {
@@ -6499,11 +6502,12 @@ bool checkRehearsalEntry(const QString &root, Glyphs &glyphs, const QJsonObject 
             qCritical() << "Rehearsal visibility or stale input mismatch" << width << hud.lyricsMode << hit;
             return false;
         }
+        const auto bounds = hud.state()["songDetailBounds"].toObject();
         if (expected &&
-            (viewer.isEmpty() || hit["y"] != viewer["y"] ||
-             hit["x"].toDouble() < viewer["x"].toDouble() + viewer["width"].toDouble() ||
-             hit["x"].toDouble() + hit["width"].toDouble() > width)) {
-            qCritical() << "Rehearsal entry misaligned with cover viewer or outside window" << viewer << hit;
+            (viewer.isEmpty() || hit["y"].toDouble() != (hud.lyricsMode ? 278. : 329.) ||
+             hit["x"].toDouble() < bounds["x"].toDouble() + bounds["width"].toDouble() * .5 ||
+             hit["x"].toDouble() + hit["width"].toDouble() > width - 35)) {
+            qCritical() << "Rehearsal entry must sit to the right of the song title" << bounds << hit;
             return false;
         }
         return true;
@@ -6517,6 +6521,19 @@ bool checkRehearsalEntry(const QString &root, Glyphs &glyphs, const QJsonObject 
         }
     }
     hud.lyricsMode = false;
+    if (PlatformFeatures::Rehearsal) {
+        const auto checkSurfaces = [&](double sheet, double workspace, bool showDetail, bool showBar) {
+            hud.setRehearsalTransition(sheet, workspace);
+            hud.draw(frame, 1920., 105.);
+            return hasAction(hud.hits, route) == showDetail &&
+                   hud.state()["playerBounds"].isObject() == showBar;
+        };
+        if (!checkSurfaces(1., 0., false, true) || !checkSurfaces(0., 1., false, false) ||
+            !checkSurfaces(0., 0., true, true)) {
+            qCritical() << "Rehearsal sheet and workspace must hand off the player bar";
+            return false;
+        }
+    }
     music->player.current = song(2);
     if (!check(1920, false)) {
         return false;
@@ -10991,6 +11008,80 @@ static bool checkDistributionSettings(Host &host, Glyphs &glyphs, const QJsonObj
 #endif
 }
 
+static bool checkRehearsalSettings(Host &host, Glyphs &glyphs, const QJsonObject &content) {
+    MusicLibrary music(&host, content);
+    music.player.current = song(1);
+    music.player.current["title"] = QString(48, 'A');
+    music.player.mode = "all";
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
+    hud.openModal("settings");
+    const auto draw = [&] { hud.draw({{"mode", "archive"}}, 1920., 1.); };
+    draw();
+#if !RHINE_REHEARSAL
+    return !hasAction(hud.hits, "settings:category:rehearsal");
+#else
+    const auto badge = [&](const QString &label) {
+        const auto info = hudHitRect(getHit(hud.hits, "player:lyrics"));
+        QRectF title, mode;
+        for (const auto &value : hud.commands) {
+            const auto cmd = value.toArray();
+            if (cmd[0] != "text" || !info.contains(QPointF(cmd[2].toDouble(), cmd[3].toDouble()))) {
+                continue;
+            }
+            if (cmd[1].toString().startsWith("AA")) {
+                title = playerBarTextRect(glyphs, cmd);
+            } else if (cmd[1] == label) {
+                mode = playerBarTextRect(glyphs, cmd);
+            }
+        }
+        return !title.isEmpty() && !mode.isEmpty() && title.right() < mode.left() && info.contains(mode);
+    };
+    QObject::connect(&hud, &NativeHud::rehearsalMixRequested, &hud,
+                     [&](const QString &mix) { music.player.continuousMix = mix; });
+    int retries = 0, installs = 0;
+    QObject::connect(&hud, &NativeHud::rehearsalRetryRequested, &hud, [&] { ++retries; });
+    QObject::connect(&hud, &NativeHud::rehearsalInstallRequested, &hud, [&] { ++installs; });
+    const auto select = [&](const QString &action) {
+        const bool selected = activateSetting(hud, action);
+        draw();
+        return selected;
+    };
+    if (!badge("原声") || !select("settings:category:rehearsal") || !select("settings:rehearsal:vocals") ||
+        !badge("清唱") || !select("settings:rehearsal:noDrums") || !badge("去鼓点")) {
+        qCritical() << "Rehearsal settings or player badge missing";
+        return false;
+    }
+    hud.setRehearsalSettings({.busy = true, .approvalRequired = true});
+    draw();
+    if (!select("settings:rehearsal:install") || installs != 1) {
+        return false;
+    }
+    hud.setRehearsalSettings({.busy = true, .percent = 43, .status = "分轨"});
+    draw();
+    if (!hasHudText(hud, "43%  分轨") || hasAction(hud.hits, "settings:rehearsal:retry")) {
+        return false;
+    }
+    hud.setRehearsalSettings({.failed = true, .status = "分轨失败"});
+    draw();
+    if (!select("settings:rehearsal:retry") || retries != 1 || !select("settings:rehearsal:off") ||
+        !badge("原声") || hasAction(hud.hits, "settings:rehearsal:retry")) {
+        return false;
+    }
+    for (bool shuffle : {true, false}) {
+        music.player.mode = shuffle ? "shuffle" : "all";
+        hud.setRehearsalSettings({.locked = !shuffle});
+        draw();
+        hud.action("settings:rehearsal:vocals");
+        if (music.player.continuousMix != "off" || hasAction(hud.hits, "settings:rehearsal:vocals") ||
+            hasAction(hud.hits, "settings:rehearsal:noDrums")) {
+            return false;
+        }
+    }
+    return true;
+#endif
+}
+
 static bool checkSettingsCategoryHighlight(Host &host, Glyphs &glyphs, const QJsonObject &content) {
     MusicLibrary music(&host, content);
     NativeHud hud(&host, &glyphs, &music, {});
@@ -11924,6 +12015,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
     ok &= record("acoustic tuning", checkAcousticTuning(host, glyphs, content));
     ok &= record("settings category highlight", checkSettingsCategoryHighlight(host, glyphs, content));
+    ok &= record("rehearsal settings and player badge", checkRehearsalSettings(host, glyphs, content));
     ok &= record("settings floating dropdown", checkSettingsDropdown(host, glyphs, content));
     ok &= record("desktop settings fade", checkDesktopSettingsFade(host, glyphs, content));
 #endif
@@ -13612,7 +13704,10 @@ int main(int argc, char **argv) {
     if (application.arguments().contains("--settings-category-highlight")) {
         Host host(root, true);
         const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
-        return checkSettingsCategoryHighlight(host, glyphs, content) && checkAcousticTuning(host, glyphs, content) ? 0 : 1;
+        return checkSettingsCategoryHighlight(host, glyphs, content) && checkRehearsalSettings(host, glyphs, content) &&
+                       checkAcousticTuning(host, glyphs, content)
+                   ? 0
+                   : 1;
     }
 #endif
     if (application.arguments().contains("--legacy-music-search")) {

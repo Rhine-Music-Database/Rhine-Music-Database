@@ -27,6 +27,22 @@ Item {
     function timeAt(x) {
         return start + Math.max(0, Math.min(1, x / Math.max(1, width))) * span;
     }
+    // Zoom the shared time axis about the pointer. Seeking and A/B editing
+    // remain independent, including when the audio starts after t = 0.
+    function zoomAt(x, steps) {
+        const total = workspace.audio.durationMs;
+        if (total <= 0 || width <= 0 || !steps)
+            return;
+        const next = Math.max(Math.min(500, total), span * Math.pow(1.25, -steps));
+        if (next >= total - .001) {
+            workspace.zoomEnd = 0;
+            return;
+        }
+        const ratio = Math.max(0, Math.min(1, x / width));
+        const left = Math.max(origin, Math.min(workspace.endMs - next, timeAt(x) - ratio * next));
+        workspace.zoomStart = left;
+        workspace.zoomEnd = left + next;
+    }
     function chordAt(ms) {
         // Intervals are sorted, half-open and may contain gaps.
         let lo = 0, hi = chords.length;
@@ -201,6 +217,12 @@ Item {
         anchors.fill: parent
         cursorShape: Qt.CrossCursor
         preventStealing: true
+        onWheel: wheel => {
+            const delta = wheel.pixelDelta.y ? wheel.pixelDelta.y / 60 : wheel.angleDelta.y / 120;
+            if (delta)
+                graph.zoomAt(wheel.x, delta);
+            wheel.accepted = true;
+        }
         onPressed: mouse => initialX = mouse.x
         onReleased: mouse => {
             const a = graph.timeAt(initialX);

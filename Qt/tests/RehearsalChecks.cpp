@@ -1,5 +1,6 @@
 #include "AppStorage.h"
 #include "MusicPlayer.h"
+#include "PlaybackSourcePolicy.h"
 #include "ProviderRegistry.h"
 #include "MvController.h"
 #include "RehearsalController.h"
@@ -364,9 +365,14 @@ int main(int argc, char **argv) {
             return 1;
         }
         const auto base = temp.filePath(".rhine-rehearsal/sessions/test");
-        if (!QDir().mkpath(base) || !QFile::copy(wave, base + "/original.wav")) {
+        QFile part(base + "/parts/piano_high.mid");
+        if (!QDir().mkpath(base + "/audio") || !QDir().mkpath(base + "/parts") ||
+            !QFile::copy(wave, base + "/original.wav") || !QFile::copy(wave, base + "/audio/voice_1.wav") ||
+            !part.open(QIODevice::WriteOnly)) {
             return 1;
         }
+        part.write(QByteArray::fromHex("4d546864000000060000000101e04d54726b0000000400ff2f00"));
+        part.close();
         QFile manifest(base + "/manifest.json");
         if (!manifest.open(QIODevice::WriteOnly)) {
             return 1;
@@ -377,7 +383,7 @@ int main(int argc, char **argv) {
                       {"startMs":400,"endMs":2200,"bar":1,"label":"overlap"},
                       {"startMs":2120,"endMs":4000,"bar":2,"label":"past-end"}],
             "original":"original.wav","leadId":"voice_1","vocalState":"vocals","tracks":[
-                {"id":"voice_1","audio":"original.wav","label":"V1"},
+                {"id":"voice_1","audio":"audio/voice_1.wav","label":"V1"},
                 {"id":"voice_2","audio":"original.wav","label":"V2"},
                 {"id":"piano","group":true,"audio":"original.wav","label":"P"},
                 {"id":"piano_high","parentId":"piano","midi":"original.wav","notes":[[65,0,1,88]]}]})");
@@ -460,6 +466,68 @@ int main(int argc, char **argv) {
         return 1;
     }
     fprintf(stderr, "Rehearsal ready, tracks %d\n", int(room.tracks().size()));
+    if (!live) {
+        QTemporaryDir destination;
+        const auto folder = QUrl::fromLocalFile(destination.path());
+        const QDir output(destination.path());
+        const auto files = [&] {
+            return output.entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot);
+        };
+        const auto save = [&](const QString &id, bool midi) {
+            room.exportTrack(folder, id, midi);
+            return RehearsalTestSource::exporting(room) && !room.canExport() &&
+                   waitUntil([&] { return room.canExport(); });
+        };
+        if (!check(destination.isValid() && room.canExport(), "local sessions allow track export")) {
+            return 1;
+        }
+        room.exportTrack(folder, "../original", false);
+        room.exportTrack(folder, "piano", true);
+        room.exportTrack(folder, "piano_high", false);
+        if (!check(!RehearsalTestSource::exporting(room) && files().isEmpty(),
+                   "reject traversal, group MIDI and absent audio")) {
+            return 1;
+        }
+        if (!check(save("piano_high", true) && files().size() == 1 && files().first().endsWith(".mid"),
+                   "one MIDI file is exported without a project folder")) {
+            return 1;
+        }
+        QFile exported(output.filePath(files().first()));
+        if (!check(exported.open(QIODevice::ReadOnly) && exported.read(4) == "MThd",
+                   "export uses the MIDI part, never the rendered WAV preview")) {
+            return 1;
+        }
+        exported.close();
+        if (!check(exported.open(QIODevice::WriteOnly) && exported.write("keep") == 4,
+                   "set up a previous export")) {
+            return 1;
+        }
+        exported.close();
+        if (!check(save("piano_high", true) && files().size() == 2 && exported.size() == 4,
+                   "repeated exports preserve earlier files") ||
+            !check(save("voice_1", false) && files().size() == 3 &&
+                       QFileInfo(output.filePath("Rehearsal-voice_1.wav")).size() == QFileInfo(wave).size(),
+                   "one WAV file is exported for a recording")) {
+            return 1;
+        }
+    }
+    if (live) {
+        QTemporaryDir output;
+        bool saved = false;
+        for (const auto &lane : room.tracks()) {
+            const auto row = lane.toMap();
+            if (!row["audio"].toBool()) {
+                continue;
+            }
+            room.exportTrack(QUrl::fromLocalFile(output.path()), row["id"].toString(), false);
+            saved = waitUntil([&] { return room.canExport(); }) &&
+                    QDir(output.path()).entryList({"*.wav"}, QDir::Files).size() == 1;
+            break;
+        }
+        if (!check(saved, "export one actual separated recording")) {
+            return 1;
+        }
+    }
     const auto exportSession = [&](bool midiOnly) {
         QDir output(temp.filePath(midiOnly ? "midi-export" : "full-export"));
         if (!QDir().mkpath(output.path())) {
@@ -557,7 +625,10 @@ int main(int argc, char **argv) {
             return 1;
         }
         room.open();
-        if (!check(room.ready() && room.property("leadId").toString().isEmpty() &&
+        room.exportTrack(QUrl::fromLocalFile(temp.path()), "piano", false);
+        if (!check(!room.canExport() && !RehearsalTestSource::exporting(room),
+                   "uncached sessions cannot export") ||
+            !check(room.ready() && room.property("leadId").toString().isEmpty() &&
                        room.property("vocalState") == "instrumental",
                    "instrumental background result")) {
             return 1;
@@ -759,8 +830,14 @@ int main(int argc, char **argv) {
                         "changing songs releases both temporary results")) {
         return 1;
     }
-    room.open();
+    room.resize(true);
     room.setQueueMix("vocals");
+    if (!check(!room.property("opened").toBool() && room.queueMix() == "vocals" && player.mixTicket,
+               "queue settings work independently of the rehearsal window and its layout")) {
+        return 1;
+    }
+    room.resize(false);
+    room.open();
     if (!live) {
         room.selectModel("demucs");
     }
@@ -1233,8 +1310,35 @@ int main(int argc, char **argv) {
                "an offline lookup failure restores the prior mode even after closing the room")) {
         return 1;
     }
+    // A verified plugin must opt in. NetEase forwards freeTrialInfo from the playback response.
+    const QJsonObject netease{{"id", "netease"},
+                              {"display", QJsonObject{{"name", "网易云音乐"}}},
+                              {"capabilities", QJsonObject{{"playback", true}, {"rehearsalAnalysis", true}}},
+                              {"operations", QJsonObject{{"playback", true}}},
+                              {"media", QJsonObject{{"hosts", QJsonArray{"*.music.126.net"}}}}};
+    auto &registry = ProviderRegistry::instance();
+    registry.load({}, QJsonArray{QJsonObject{{"manifest", netease}}});
+    host.setProvider("netease");
+    api.provider = "netease";
+    player.current = {{"kind", "song"}, {"provider", "netease"}, {"id", "123"}, {"title", "Online"}};
     room.open();
+    QJsonObject audio{{"url", "https://m1.music.126.net/track.mp3"},
+                      {"freeTrialInfo", QJsonObject{{"start", 0}, {"end", 30}}}};
+    player.trial = PlaybackSourcePolicy::isTrialPlayback(audio);
     room.analyze({{"mode", "mix"}});
+    if (!check(player.trial && !room.property("busy").toBool() && analyses.isEmpty(),
+               "NetEase preview cannot be analyzed even with plugin permission")) {
+        return 1;
+    }
+    audio["freeTrialInfo"] = QJsonValue::Null;
+    player.trial = PlaybackSourcePolicy::isTrialPlayback(audio);
+    room.analyze({{"mode", "mix"}});
+    if (!check(!player.trial && room.property("busy").toBool() &&
+                   PlaybackSourcePolicy::allowsMediaEndpoint(QUrl(audio["url"].toString()), false,
+                                                             registry.mediaPolicy("netease")),
+               "full NetEase playback from an authorized plugin can start preparation")) {
+        return 1;
+    }
     player.setMode("all");
     RehearsalTestSource::complete(room, wave);
     const auto downloaded = request("analysis.start");

@@ -18,9 +18,11 @@ Item {
             property string status: ""
             function install() { approvalRequired = false; installing = true; }
             function decline() { approvalRequired = false; }
+            function openModelPage(mirror) { model.action = ["download", mirror]; }
             function showModels() { model.action = ["models"]; }
             function showCache() { model.action = ["cache"]; }
         }
+        property bool canExport: true
         property bool busy: false
         property bool ready: false
         property string modelId: "demucs"
@@ -180,7 +182,9 @@ Item {
             model.engine.installing = false;
             model.engine.approvalRequired = false;
             pane.devices = false;
-            pane.setup = false;
+            pane.motionEnabled = false;
+            pane.closing = false;
+            model.canExport = true;
             pane.advanced = false;
             model.action = [];
             model.busy = false;
@@ -260,13 +264,11 @@ Item {
             model.backendLabel = "DirectML";
             verify(button("resultDemucs").selected);
             compare(button("resultBackend").text, "DirectML");
-            pane.path = "file:///unsaved.wav";
             mouseClick(button("resultRoformer"));
             compare(model.modelId, "roformer");
             verify(model.action[2] === undefined);
             verify(!model.ready);
             verify(model.options === null);
-            compare(pane.path, "");
             verify(button("analysisRoformer").selected);
             model.busy = true;
             verify(!button("analysisDemucs").enabled);
@@ -287,9 +289,10 @@ Item {
         }
         function test_incompleteNumbers() {
             model.ready = false;
-            button("rehearsalRange").currentIndex = 1;
+            verify(!findChild(pane, "rehearsalRange"));
+            verify(!findChild(pane, "rehearsalSourceMode"));
             pane.advanced = true;
-            for (const field of ["Start", "Duration", "Bpm", "BeatAt"])
+            for (const field of ["Bpm", "BeatAt"])
                 button("rehearsal" + field).text = ".";
             mouseClick(button("startAnalysis"));
             compare(model.options.start, 0);
@@ -298,29 +301,29 @@ Item {
             compare(model.options.beat, -1);
             button("rehearsalBeatAt").text = "0";
             compare(pane.analysisOptions().beat, 0);
-            button("rehearsalStart").text = "1.75";
-            compare(pane.analysisOptions().start, 1.75);
+            compare(pane.analysisOptions().path, "");
         }
         function test_resetFormOnSongAndOptionsChange() {
             model.ready = false;
-            pane.path = "file:///edited.wav";
+            pane.advanced = true;
+            button("rehearsalBpm").text = "113";
             model.progress = 0.5;
             model.analysisOptions = {mode: "mix"};
-            compare(pane.path, "file:///edited.wav");
+            compare(pane.analysisOptions().bpm, 113);
             model.queueMix = "vocals";
             model.songIdentity = "another-track-with-the-same-title";
             model.queueMix = "off";
-            compare(pane.path, "");
             model.analysisOptions = {mode: "stems", path: "file:///folder", voices: 2};
-            compare(pane.path, "file:///folder");
+            compare(pane.analysisOptions().path, "");
+            compare(pane.analysisOptions().mode, "mix");
+            compare(pane.analysisOptions().bpm, 0);
             compare(pane.analysisOptions().voices, 2);
             model.analysisOptions = {};
             compare(pane.analysisOptions().mode, "mix");
             compare(pane.analysisOptions().voices, 4);
-            compare(pane.path, "");
         }
         function test_compactEscapeClosesDespiteHiddenPanels() {
-            pane.setup = true;
+            model.ready = false;
             model.engine.approvalRequired = true;
             pane.width = pane.height - 1;
             pane.forceActiveFocus();
@@ -356,7 +359,8 @@ Item {
                 verify(quality.text.includes("BS-RoFormer-SW") && quality.text.includes("质量优先"));
                 for (const control of [quick, quality]) {
                     const left = control.mapToItem(pane, 0, 0).x;
-                    verify(left >= 0 && left + control.width <= pane.width);
+                    const right = control.mapToItem(pane, control.width, 0).x;
+                    verify(left >= 0 && right <= pane.width);
                     verify(!control.contentItem.truncated);
                     verify(control.contentItem.contentHeight <= control.height);
                 }
@@ -428,19 +432,19 @@ Item {
         }
         function test_modelSelectionKeepsOptions() {
             model.analysisOptions = {
-                mode: "mix", path: "file:///song.wav", strings: true, start: 22.5, duration: 15,
+                mode: "mix", path: "", strings: true, start: 0, duration: 0,
                 voices: 3, sensitivity: 0, bpm: 125, beat: 0, device: "cpu"
             };
             pane.restoreAnalysisOptions();
-            pane.setup = true;
+            model.ready = false;
             mouseClick(button("analysisRoformer"));
             compare(model.action[2], model.analysisOptions);
             mouseClick(button("startAnalysis"));
             compare(model.options, model.analysisOptions);
             model.cachedModel = "demucs";
-            pane.setup = true;
+            model.ready = false;
             mouseClick(button("analysisDemucs"));
-            verify(!pane.setup);
+            verify(!pane.editing);
             verify(button("resultDemucs").selected);
         }
         function test_experimentalStrings() {
@@ -456,56 +460,25 @@ Item {
             compare(model.action[2].strings, true);
             mouseClick(button("startAnalysis"));
             compare(model.options.strings, true);
-            const source = button("rehearsalSourceMode");
-            for (const index of [1, 2]) {
-                source.currentIndex = index;
-                verify(!option.visible && !hint.visible);
-                compare(pane.analysisOptions().strings, false);
-            }
-            source.currentIndex = 0;
-            compare(pane.analysisOptions().strings, true);
             pane.restoreAnalysisOptions();
             verify(!option.checked && !hint.visible);
         }
-        function test_importSkipsModel() {
-            model.analysisOptions = {mode: "stems"};
-            pane.restoreAnalysisOptions();
-            verify(!findChild(pane, "resultRoformer").visible);
-            pane.setup = true;
-            verify(!findChild(pane, "analysisRoformer").visible);
-            button("rehearsalSourceMode").currentIndex = 1;
-            verify(!findChild(pane, "analysisDemucs").visible);
-            button("rehearsalSourceMode").currentIndex = 0;
-            verify(button("analysisDemucs").visible);
-        }
-        function test_queueModes() {
+        function test_singleSongAndDownloads() {
             model.ready = false;
-            waitForRendering(pane);
-            verify(button("queueOriginal").selected);
-            verify(button("queueHint").text.includes("自动预拆下一首"));
-            mouseClick(button("queueVocals"));
-            compare(model.queueMix, "vocals");
-            verify(button("queueVocals").selected);
-            verify(button("queueHint").text.includes("关闭排练室后仍然生效"));
-            verify(button("queueHint").text.includes("HTDemucs"));
-            verify(button("queueHint").text.includes("切回「原声」可换模型"));
-            model.modelId = "roformer";
-            verify(button("queueHint").text.includes("BS-RoFormer-SW"));
-            verify(!findChild(pane, "singleSongOptions").visible);
-            verify(!findChild(pane, "analysisDemucs").visible);
+            for (const name of ["queueOriginal", "queueVocals", "queueNoDrums", "rehearsalRange", "rehearsalSourceMode"])
+                verify(!findChild(pane, name));
+            verify(!findChild(pane, "rehearsalMirror").visible);
+            mouseClick(button("analysisRoformer"));
+            button("rehearsalHuggingFace").click();
+            compare(model.action, ["download", false]);
+            button("rehearsalMirror").click();
+            compare(model.action, ["download", true]);
+            model.queueMix = "noDrums";
+            verify(button("queueHint").text.includes("设置 → 排练模式"));
             verify(!findChild(pane, "startAnalysis").visible);
-            verify(!findChild(pane, "startAnalysis").enabled);
-            mouseClick(button("queueNoDrums"));
-            compare(model.queueMix, "noDrums");
-            verify(button("queueNoDrums").selected);
             mouseClick(button("rehearsalClose"));
             compare(model.action, ["close"]);
             compare(model.queueMix, "noDrums");
-            mouseClick(button("queueOriginal"));
-            compare(model.queueMix, "off");
-            verify(button("startAnalysis").enabled);
-            verify(button("singleSongOptions").visible);
-            verify(!findChild(pane, "queuePlay").visible);
         }
         function test_queueProgressAndPlayback() {
             model.ready = false;
@@ -544,41 +517,62 @@ Item {
             mouseClick(button("queueRetry"));
             compare(model.action, ["retry"]);
         }
-        function test_queueBlocked() {
+        function test_workspaceTransition() {
+            pane.motionEnabled = true;
             model.ready = false;
-            model.shuffle = true;
-            waitForRendering(pane);
-            verify(button("queueHint").text.includes("随机播放"));
-            verify(!button("queueVocals").enabled);
-            verify(!button("queueNoDrums").enabled);
-            verify(button("startAnalysis").enabled);
-            model.shuffle = false;
-            model.busy = true;
-            verify(!button("queueVocals").enabled);
-            verify(!button("queueNoDrums").enabled);
-            compare(button("startAnalysis").text, "取消分析");
-            model.busy = false;
-            verify(button("queueVocals").enabled);
-            verify(button("queueNoDrums").enabled);
+            const panel = button("rehearsalAnalysisPanel");
+            tryVerify(() => pane.sheetReveal === 1);
+            tryVerify(() => pane.workReveal === 0);
+            const box = panel.mapToItem(pane, 0, 0, panel.width, panel.height);
+            fuzzyCompare(box.width, pane.sheetBounds.width, 1);
+            fuzzyCompare(box.height, pane.sheetBounds.height, 1);
+            model.ready = true;
+            const work = button("rehearsalWorkspace");
+            tryVerify(() => pane.workReveal === 1);
+            compare(work.y, 0);
+            compare(work.height, pane.height);
+            mouseClick(button("rehearsalDevices"));
+            const device = button("rehearsalDevicePanel");
+            tryVerify(() => pane.deviceReveal === 1);
+            fuzzyCompare(device.x, box.x, 1);
+            fuzzyCompare(device.y, box.y, 1);
+            pane.back();
+            tryVerify(() => pane.deviceReveal === 0);
+            mouseClick(button("rehearsalWorkClose"));
+            verify(pane.closing);
+            compare(model.action, []);
+            tryVerify(() => pane.workReveal === 0);
+            tryVerify(() => model.action[0] === "close");
         }
-        function test_queueFromReadySession() {
-            mouseClick(button("rehearsalQueueSettings"));
-            waitForRendering(pane);
-            verify(pane.setup);
-            mouseClick(button("queueNoDrums"));
-            compare(model.queueMix, "noDrums");
-            verify(!pane.setup);
-            verify(!findChild(pane, "rehearsalKaraoke").visible);
-            verify(!findChild(pane, "rehearsalPlay").enabled);
-            compare(button("rehearsalClose").text, "关闭");
-            pane.width = pane.height - 1;
-            waitForRendering(pane);
-            verify(!findChild(pane, "queuePlay").visible);
-            pane.width = pane.height;
-            waitForRendering(pane);
-            compare(button("queueNoDrums").selected, true);
-            mouseClick(button("queueOriginal"));
-            verify(button("rehearsalKaraoke").enabled);
+        function test_pointerZoomAndTransport() {
+            const lane = button("rehearsalTimeline_voice_1");
+            const ruler = button("rehearsalRuler");
+            const x = Math.round(lane.width * 0.25);
+            const time = lane.timeAt(x);
+            mouseWheel(lane, x, 15, 0, 120);
+            verify(pane.zoomed);
+            fuzzyCompare(lane.timeAt(x), time, 1);
+            compare(ruler.span, lane.span);
+            compare(sound.positionMs, 11000);
+            mouseWheel(lane, x, 15, 0, -120);
+            verify(!pane.zoomed);
+            compare(button("rehearsalPlayState").text, "已暂停");
+            mouseClick(button("rehearsalPlay"));
+            compare(button("rehearsalPlayState").text, "播放中");
+            model.looping = true;
+            verify(button("rehearsalPlayState").text.includes("循环"));
+        }
+        function test_trackExportMenu() {
+            const name = button("rehearsalLane_voice_1");
+            mouseClick(name, 8, 8, Qt.RightButton);
+            const menu = button("rehearsalExportMenu");
+            compare(menu.lane.id, "voice_1");
+            verify(button("rehearsalExportAudio").enabled);
+            verify(button("rehearsalExportMidi").enabled);
+            model.canExport = false;
+            verify(!button("rehearsalExportAudio").enabled);
+            verify(!button("rehearsalExportMidi").enabled);
+            menu.close();
         }
         function test_excerpt() {
             mouseClick(button("rehearsalSolo_voice_1"));
@@ -654,7 +648,6 @@ Item {
             model.leadId = "";
             model.vocalState = "accompaniment";
             model.tracks = model.voiceTracks;
-            verify(pane.songHint.includes("伴奏版"));
             mouseClick(button("rehearsalKaraoke"));
             verify(button("rehearsalLegend").text.includes("伴奏版"));
             verify(!button("rehearsalStage").comparing);

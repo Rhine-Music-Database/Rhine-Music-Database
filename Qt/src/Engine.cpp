@@ -1672,6 +1672,10 @@ void Engine::adjustPlayer(QString control, double x, double width) {
     }
     action("player:" + control + "-fraction:" + QString::number(std::clamp(x / width, 0., 1.), 'g', 16));
 }
+void Engine::setRehearsalTransition(double sheet, double workspace) {
+    app->hud.setRehearsalTransition(sheet, workspace);
+    wake(false);
+}
 void Engine::setGlassSeekExpanded(bool expanded) {
     if (app->hud.setGlassSeekExpanded(expanded)) {
         wake(false);

@@ -19,7 +19,7 @@ class RoFormerTests(unittest.TestCase):
             os.environ, POLYTRACK_MODELS=root, DESKPET_ROFORMER_MODEL=""
         ):
             os.environ.pop("RHINE_ROFORMER_MODEL", None)
-            with self.assertRaises(FileNotFoundError):
+            with self.assertRaisesRegex(FileNotFoundError, r"Hugging Face .*hf-mirror.*bs_roformer_sw_6stem_fp16"):
                 model.model_path()
             path = Path(root) / model.ROFORMER_FILE
             path.write_bytes(b"test")
@@ -31,8 +31,10 @@ class RoFormerTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "绝对路径"):
                     model.model_path()
                 custom = Path(root) / "custom.onnx"
-                path.rename(custom)
                 os.environ["DESKPET_ROFORMER_MODEL"] = str(custom)
+                with self.assertRaisesRegex(FileNotFoundError, "DESKPET_ROFORMER_MODEL"):
+                    model.model_path()
+                path.rename(custom)
                 self.assertEqual(model.model_path(), custom)
                 os.environ["RHINE_ROFORMER_MODEL"] = "relative.onnx"
                 with self.assertRaisesRegex(ValueError, "RHINE_ROFORMER_MODEL"):

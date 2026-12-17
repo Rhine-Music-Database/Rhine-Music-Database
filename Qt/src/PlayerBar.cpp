@@ -208,8 +208,24 @@ void song(Painter &paint, const State &state, double x, const QRectF &row, doubl
     const auto extra = scale - 1;
     paint.label(caption, infoX, yAt(13) - 12 * extra, 11, infoWidth, "regular", true);
     const auto titleSize = std::min(23., 33. / scale);
-    paint.label(state.title.isEmpty() ? "尚未播放" : state.title, infoX, yAt(32) - 5 * extra, titleSize,
-                infoWidth, "demibold");
+    const double titleTop = yAt(32) - 5 * extra;
+    double titleWidth = infoWidth;
+    if (!state.mixLabel.isEmpty()) {
+        const double size = std::min(12., 14. / scale);
+        const auto badgeWidth = paint.glyphs.width(state.mixLabel, size, "demibold") + 12.;
+        const auto height = size * scale + 8.;
+        const auto badgeX = infoX + infoWidth - badgeWidth;
+        const auto title = paint.glyphs.bounds("音轨", titleSize, "demibold");
+        const auto cy = titleTop + title["y"].toDouble() + title["height"].toDouble() / 2.;
+        paint.fill({badgeX, cy - height / 2., badgeWidth, 1.}, paint.muted);
+        paint.fill({badgeX, cy + height / 2. - 1., badgeWidth, 1.}, paint.muted);
+        paint.fill({badgeX, cy - height / 2., 1., height}, paint.muted);
+        paint.fill({badgeX + badgeWidth - 1., cy - height / 2., 1., height}, paint.muted);
+        paint.centeredLabel(state.mixLabel, {badgeX + badgeWidth / 2., cy}, size, "demibold");
+        titleWidth -= badgeWidth + 8.;
+    }
+    paint.label(state.title.isEmpty() ? "尚未播放" : state.title, infoX, titleTop, titleSize, titleWidth,
+                "demibold");
     auto detail = state.artist;
     if (!state.album.isEmpty()) {
         detail += " / " + state.album;

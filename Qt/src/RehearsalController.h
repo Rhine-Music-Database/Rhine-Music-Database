@@ -10,6 +10,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <QVariantList>
+#include <functional>
 
 class Host;
 class MusicPlayer;
@@ -27,6 +28,7 @@ class RehearsalController : public QObject {
     Q_PROPERTY(bool connected READ connected NOTIFY changed)
     Q_PROPERTY(bool busy MEMBER m_busy NOTIFY changed FINAL)
     Q_PROPERTY(bool ready READ ready NOTIFY changed)
+    Q_PROPERTY(bool canExport READ canExport NOTIFY changed)
     Q_PROPERTY(QString modelId READ modelId NOTIFY changed)
     Q_PROPERTY(QString songIdentity READ songIdentity NOTIFY changed)
     Q_PROPERTY(QString backendLabel READ backendLabel NOTIFY changed)
@@ -72,6 +74,9 @@ class RehearsalController : public QObject {
     Q_INVOKABLE void close();
     QString queueMix() const;
     void setQueueMix(const QString &mix);
+    bool queueMixLocked() const {
+        return m_busy || m_exporting;
+    }
     bool shuffle() const;
     QString queueStatus() const {
         return m_queue.status();
@@ -110,6 +115,7 @@ class RehearsalController : public QObject {
     Q_INVOKABLE void analyze(const QVariantMap &options);
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void exportTo(const QUrl &folder, bool midiOnly);
+    Q_INVOKABLE void exportTrack(const QUrl &folder, const QString &id, bool midi);
     Q_INVOKABLE void source(const QString &mode);
     Q_INVOKABLE void track(const QString &id, const QString &action, double value = 0);
     Q_INVOKABLE void selection(double start, double end, bool loop);
@@ -123,6 +129,9 @@ class RehearsalController : public QObject {
     }
     bool ready() const {
         return m_audio.loaded();
+    }
+    bool canExport() const {
+        return ready() && m_exportable && !m_busy && !m_exporting;
     }
     bool connected() const {
         return m_hello;
@@ -170,6 +179,7 @@ class RehearsalController : public QObject {
     void receive(const QJsonObject &event);
     void notifyBand(QJsonObject message);
     void submit(const QString &path, QJsonObject options);
+    void runExport(const QString &target, std::function<bool()> save);
     void finishAnalysisRepeat();
     void fail(const QString &message);
     void release(bool restore);
@@ -203,7 +213,7 @@ class RehearsalController : public QObject {
     bool m_opened = false, m_compact = false, m_hello = false, m_busy = false, m_original = false;
     bool m_looping = false, m_karaoke = false, m_band = true, m_guide = false, m_harmony = true;
     bool m_stage = false, m_wasMv = false, m_wasWallpaper = false, m_passive = false;
-    bool m_pausedService = false, m_exporting = false;
+    bool m_pausedService = false, m_exportable = false, m_exporting = false;
     double m_progress = 0, m_bpm = 120, m_beat = 0, m_a = 0, m_b = 0, m_offset = 0;
     int m_lineIndex = -1;
     QPointer<QWindow> m_playerWindow;

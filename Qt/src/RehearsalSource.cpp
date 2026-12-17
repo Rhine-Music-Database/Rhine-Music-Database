@@ -62,12 +62,12 @@ void RehearsalSource::start(const QJsonObject &track, bool continuous, Reply cal
     const auto provider = track["provider"].toString();
     const auto &registry = ProviderRegistry::instance();
     if (m_player->trial || m_player->previewRequested) {
-        callback({}, QStringLiteral("试听片段无法拆谱，请选择完整的本地文件"));
+        callback({}, QStringLiteral("试听片段无法拆谱，请切换到可完整播放的歌曲"));
         return;
     }
     if (provider.isEmpty() || provider == "local" || track["id"].toString().isEmpty() ||
         !registry.capability(provider, "rehearsalAnalysis", false)) {
-        callback({}, QStringLiteral("该音源未开放本地分析，请选择对应的本地文件"));
+        callback({}, QStringLiteral("该音源尚未开放分析，请更新音源插件或播放本地歌曲"));
         return;
     }
     const auto cancelled = std::make_shared<std::atomic_bool>(false);
@@ -97,7 +97,7 @@ void RehearsalSource::start(const QJsonObject &track, bool continuous, Reply cal
             const auto permission = audio.value("rehearsalAnalysis");
             if (!result.ok() || !allows(url) || PlaybackSourcePolicy::isTrialPlayback(audio) ||
                 (!permission.isUndefined() && !permission.toBool())) {
-                complete({}, QStringLiteral("无法获取允许分析的完整音频，请选择对应的本地文件"));
+                complete({}, QStringLiteral("无法获取允许分析的完整音频，请检查登录状态或播放本地歌曲"));
                 return;
             }
             auto *watcher = new QFutureWatcher<File>(this);
@@ -109,7 +109,7 @@ void RehearsalSource::start(const QJsonObject &track, bool continuous, Reply cal
                 checkCurrent();
                 if (!cancelled->load()) {
                     const auto file = watcher->result();
-                    complete(file, file ? QString() : QStringLiteral("音频准备失败，请重试或选择本地文件"));
+                    complete(file, file ? QString() : QStringLiteral("音频准备失败，请重试或播放本地歌曲"));
                 }
             });
             watcher->setFuture(QtConcurrent::run([url, allows, userAgent, cancelled] {

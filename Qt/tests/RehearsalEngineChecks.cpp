@@ -1,11 +1,23 @@
 #include "RehearsalEngine.h"
 #include "RehearsalFiles.h"
 #include <QCoreApplication>
+#include <QDesktopServices>
 #include <QTimer>
+#include <QUrl>
 #include <cstdio>
 
 namespace {
 const auto session = QStringLiteral("session-123456789abcdef0123456789abcdef0");
+
+class ModelPage : public QObject {
+    Q_OBJECT
+  public:
+    QList<QUrl> urls;
+  public slots:
+    void openUrl(const QUrl &url) {
+        urls.append(url);
+    }
+};
 
 // Act as the worker so the regression covers real QProcess delivery and cancellation
 // without a Python installation, a model download or timing-dependent sleeps.
@@ -52,6 +64,15 @@ int main(int argc, char **argv) {
     }
     const auto folder = RehearsalFiles::root() + "/sessions/" + session;
     RehearsalEngine engine;
+    ModelPage page;
+    QDesktopServices::setUrlHandler("https", &page, "openUrl");
+    const bool opened = engine.openModelPage(false) && engine.openModelPage(true);
+    QDesktopServices::unsetUrlHandler("https");
+    if (!opened ||
+        page.urls != QList<QUrl>{QUrl("https://huggingface.co/elicwhite/bs-roformer-sw-6stem-onnx"),
+                                 QUrl("https://hf-mirror.com/elicwhite/bs-roformer-sw-6stem-onnx")}) {
+        return 8;
+    }
     bool cancelled = false;
     QObject::connect(&engine, &RehearsalEngine::event, &app, [&](const QJsonObject &event) {
         if (event["stage"] == "published") {
@@ -74,3 +95,5 @@ int main(int argc, char **argv) {
     QTimer::singleShot(15000, &app, [] { QCoreApplication::exit(7); });
     return app.exec();
 }
+
+#include "RehearsalEngineChecks.moc"

@@ -1041,6 +1041,21 @@ int main(int argc, char **argv) {
     engine.rootContext()->setContextProperty("rhineRehearsal", &rehearsal);
     QObject::connect(&backend->app->hud, &NativeHud::rehearsalRequested, &rehearsal,
                      &RehearsalController::open);
+    auto &hud = backend->app->hud;
+    QObject::connect(&hud, &NativeHud::rehearsalMixRequested, &rehearsal, &RehearsalController::setQueueMix);
+    QObject::connect(&hud, &NativeHud::rehearsalRetryRequested, &rehearsal, &RehearsalController::retryQueue);
+    QObject::connect(&hud, &NativeHud::rehearsalInstallRequested, rehearsal.engine(), &RehearsalEngine::install);
+    const auto updateRehearsalSettings = [&hud, &rehearsal] {
+        hud.setRehearsalSettings({.locked = rehearsal.queueMixLocked(),
+                                  .busy = rehearsal.queueBusy(),
+                                  .failed = rehearsal.queueFailed(),
+                                  .approvalRequired = rehearsal.engine()->approvalRequired(),
+                                  .percent = qRound(100 * rehearsal.queueProgress()),
+                                  .status = rehearsal.queueStatus()});
+    };
+    QObject::connect(&rehearsal, &RehearsalController::changed, &hud, updateRehearsalSettings);
+    QObject::connect(rehearsal.engine(), &RehearsalEngine::changed, &hud, updateRehearsalSettings);
+    updateRehearsalSettings();
     QObject::connect(backend.get(), &Engine::compactChanged, &rehearsal, &RehearsalController::resize);
 #endif
     engine.rootContext()->setContextProperty("rhineMv", &mv);

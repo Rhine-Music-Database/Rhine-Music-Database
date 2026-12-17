@@ -210,6 +210,13 @@ bool RehearsalEngine::installed() const {
     return !interpreter().isEmpty();
 }
 
+bool RehearsalEngine::openModelPage(bool mirror) const {
+    // The optional weights are user-supplied. Open the model card, including its usage terms.
+    const auto site =
+        mirror ? QStringLiteral("https://hf-mirror.com") : QStringLiteral("https://huggingface.co");
+    return QDesktopServices::openUrl(QUrl(site + QStringLiteral("/elicwhite/bs-roformer-sw-6stem-onnx")));
+}
+
 void RehearsalEngine::showModels() {
     showFolder(qEnvironmentVariable("POLYTRACK_MODELS", home() + "/.cache/polytrack"));
 }

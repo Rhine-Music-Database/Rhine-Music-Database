@@ -31,7 +31,11 @@ def model_path():
     else:
         path = Path(os.environ.get("POLYTRACK_MODELS", "~/.cache/polytrack")).expanduser() / ROFORMER_FILE
     if not path.is_file():
-        raise FileNotFoundError(f"缺少 BS-RoFormer-SW 模型，请将 {ROFORMER_FILE} 放入 {path.parent}")
+        if override:
+            raise FileNotFoundError(f"未找到 {name} 指定的 BS-RoFormer-SW 模型文件，请检查 {path}")
+        raise FileNotFoundError(
+            f"请从 Hugging Face 或 hf-mirror 下载 {ROFORMER_FILE}，放入 {path.parent}"
+        )
     sha = hashlib.sha256()
     with path.open("rb") as source:
         for block in iter(lambda: source.read(1 << 20), b""):

@@ -15,6 +15,7 @@ struct State {
     QString cover;
     QString status;
     QString mode;
+    QString mixLabel;
     double albumScrollTime = -1;
     double positionMs = 0;
     double durationMs = 0;

@@ -226,6 +226,7 @@ void categoryIndex(ResponsiveHudCanvas &c, const QVector<ResponsiveHudLayout::Se
     draw("sources", {Left, listTop, Width, rowHeight});
     draw("graphics", {Left, listTop + rowHeight, Width, rowHeight});
     draw("storage", {Left, listTop + 2 * rowHeight, Width, rowHeight});
+    draw("rehearsal", {Left, listTop + 3 * rowHeight, Width, rowHeight});
 }
 
 void settingsLink(ResponsiveHudCanvas &c, const QRectF &rect, const QString &title, const QString &route,
@@ -455,7 +456,10 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
 #endif
     const bool showTuning = PlaybackCapabilities::tuningAvailable();
     const double featuredHeight = showTuning ? 2. * AudioFaceHeight + 12. : AudioFaceHeight + 6.;
-    const double indexHeight = featuredHeight + CategoryPairHeight + IndexGap + 3 * categoryHeight;
+    const bool showRehearsal = std::any_of(page.categories.cbegin(), page.categories.cend(),
+                                           [](const auto &item) { return item.id == "rehearsal"; });
+    const double indexHeight =
+        featuredHeight + CategoryPairHeight + IndexGap + (showRehearsal ? 4 : 3) * categoryHeight;
     const double indexInset = std::clamp((viewportHeight - indexHeight) * .16, 0., 34.);
     QVector<SettingsSectionLayout> sections;
     double end = contentTop;

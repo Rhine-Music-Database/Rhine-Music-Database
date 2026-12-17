@@ -77,6 +77,11 @@ QString resultKey(const QString &song, const QString &model) {
     // The former cache/<song> keys have neither model nor device information.
     return "comparison/" + song + "/" + model;
 }
+QString exportName(const QString &title) {
+    auto name = title.left(65).trimmed();
+    name.replace(QRegularExpression(QStringLiteral("[^\\p{L}\\p{N} _.-]")), "_");
+    return name.isEmpty() || name.startsWith('.') ? "Polytrack" : name;
+}
 bool matchesModel(const QJsonObject &data, const QString &model, const QJsonObject &options) {
     if (options["mode"] != "mix") {
         return true;
@@ -324,6 +329,12 @@ bool RehearsalController::restoreResult(const QJsonObject &expected) {
         return false;
     }
     auto options = result["options"].toObject();
+    // Older releases also cached excerpts and alternate recordings under the
+    // playing song. An initial open must only resume the song itself.
+    if (expected.isEmpty() && (options["mode"] != "mix" || !options["path"].toString().isEmpty() ||
+                               options["start"].toDouble() != 0. || options["duration"].toDouble() != 0.)) {
+        return false;
+    }
     // The user can pin DirectML after an automatic run that already used it.
     // Only treat the two controls as equivalent for a verified DirectML result.
     if (!expected.isEmpty() && expected != options &&
@@ -444,7 +455,7 @@ double RehearsalController::queueDurationMs() const {
 
 void RehearsalController::setQueueMix(const QString &mix) {
     if (mix == queueMix() || (mix != "off" && mix != "vocals" && mix != "noDrums") ||
-        (mix != "off" && (!m_opened || m_compact || m_busy || m_exporting || shuffle()))) {
+        (mix != "off" && (queueMixLocked() || shuffle()))) {
         return;
     }
     // Set the service gate first so leaving a playing solo never restarts the original.
@@ -496,6 +507,7 @@ void RehearsalController::release(bool restore) {
     stopBand();
     m_mv->setRehearsalClock({});
     m_audio.clear();
+    m_exportable = false;
     m_karaoke = false;
     m_backendLabel.clear();
     m_vocalState.clear();
@@ -646,7 +658,7 @@ void RehearsalController::receive(const QJsonObject &event) {
                 m_results.remove(m_modelId);
                 clearTemporary(path);
                 settings().remove(resultKey(m_jobKey, m_modelId));
-                fail(QStringLiteral("无法载入分轨文件，请重新分析"));
+                fail(QStringLiteral("无法载入分轨文件，请重新开始拆谱"));
                 return;
             }
         }
@@ -848,6 +860,8 @@ bool RehearsalController::load(const QJsonObject &result, bool compare) {
         m_vocalState = "vocals";
     }
     m_manifest = path;
+    m_exportable = data["cache"].toBool() && (m_player->current["provider"] == "local" ||
+                                              QUrl(options["path"].toString()).isLocalFile());
     m_sessionJob = QUuid::createUuid().toString(QUuid::WithoutBraces);
     m_bpm = data["bpm"].toDouble(120.);
     m_a = m_audio.startMs();
@@ -1179,33 +1193,77 @@ void RehearsalController::sync() {
     }
 }
 
-void RehearsalController::exportTo(const QUrl &folder, bool midiOnly) {
-    if (!ready() || !folder.isLocalFile() || m_exporting) {
+void RehearsalController::runExport(const QString &target, std::function<bool()> save) {
+    if (!ready() || m_busy || m_exporting) {
         return;
     }
-    if (!readObject(m_manifest)["cache"].toBool()) {
+    if (!m_exportable) {
         m_status = QStringLiteral("在线音频仅供临时排练。导出请使用本地文件。");
         emit changed();
         return;
     }
-    const auto base = QFileInfo(m_manifest).dir().absolutePath();
-    auto name = m_title.left(65);
-    name.replace(QRegularExpression(QStringLiteral("[^\\p{L}\\p{N} _.-]")), "_");
-    const auto target =
-        QDir(folder.toLocalFile())
-            .filePath(name + "-Polytrack-" + QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss-zzz"));
     m_exporting = true;
     m_status = QStringLiteral("正在导出…");
     emit changed();
     auto *watcher = new QFutureWatcher<bool>(this);
-    connect(watcher, &QFutureWatcher<bool>::finished, this, [this, watcher, target] {
+    connect(watcher, &QFutureWatcher<bool>::finished, this, [this, watcher, target, session = m_sessionJob] {
         m_exporting = false;
-        m_status = watcher->result() ? QStringLiteral("已导出至 ") + target
-                                     : QStringLiteral("导出失败，请检查目标目录");
+        if (session == m_sessionJob) {
+            m_status = watcher->result() ? QStringLiteral("已导出至 ") + target
+                                         : QStringLiteral("导出失败，请检查分轨文件和目标目录");
+        }
         watcher->deleteLater();
         emit changed();
     });
-    watcher->setFuture(QtConcurrent::run([base, target, midiOnly, manifest = m_manifest, title = m_title] {
+    watcher->setFuture(QtConcurrent::run([manifest = m_manifest, save = std::move(save)] {
+        return manifestPath(manifest) == manifest && readObject(manifest)["cache"].toBool() &&
+               !QFileInfo(manifest).dir().exists(".rhine-temporary") && save();
+    }));
+}
+
+void RehearsalController::exportTrack(const QUrl &folder, const QString &id, bool midi) {
+    static const QRegularExpression part(QStringLiteral("^[a-zA-Z0-9_]{1,64}\\z"));
+    if (!folder.isLocalFile() || !part.match(id).hasMatch()) {
+        return;
+    }
+    const auto track = std::find_if(m_tracks.cbegin(), m_tracks.cend(),
+                                    [&id](const QJsonValue &row) { return row["id"] == id; });
+    const auto row = track == m_tracks.cend() ? QJsonObject{} : (*track).toObject();
+    // Group MIDI is played by its children. Only a transcribed part has its own .mid file.
+    if (!row[midi ? "midi" : "audio"].toBool() || (midi && row["group"].toBool())) {
+        return;
+    }
+    const auto suffix = midi ? QStringLiteral(".mid") : QStringLiteral(".wav");
+    const auto base = QFileInfo(m_manifest).absolutePath();
+    // The manifest's "midi" field is a rendered WAV preview, never the MIDI file.
+    const auto source = base + (midi ? "/parts/" : "/audio/") + id + suffix;
+    const auto name = exportName(m_title) + "-" + id;
+    const QDir output(folder.toLocalFile());
+    auto target = output.filePath(name + suffix);
+    if (QFileInfo::exists(target)) {
+        target = output.filePath(name + "-" + QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss-zzz") +
+                                 suffix);
+    }
+    runExport(target, [source, target] {
+        const QFileInfo file(source);
+        if (!file.isFile() || file.isSymLink() || file.canonicalFilePath() != source || file.size() <= 0) {
+            return false;
+        }
+        QTemporaryDir staging(target + ".XXXXXX");
+        const auto copy = staging.filePath("track");
+        return staging.isValid() && QFile::copy(source, copy) && QFile::rename(copy, target);
+    });
+}
+
+void RehearsalController::exportTo(const QUrl &folder, bool midiOnly) {
+    if (!folder.isLocalFile()) {
+        return;
+    }
+    const auto base = QFileInfo(m_manifest).absolutePath();
+    const auto target = QDir(folder.toLocalFile())
+                            .filePath(exportName(m_title) + "-Polytrack-" +
+                                      QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss-zzz"));
+    runExport(target, [base, target, midiOnly, manifest = m_manifest, title = m_title] {
         if (!midiOnly && !RehearsalEngine::ensurePreview(manifest, title)) {
             return false;
         }
@@ -1245,5 +1303,5 @@ void RehearsalController::exportTo(const QUrl &folder, bool midiOnly) {
         }
         staging.setAutoRemove(false);
         return true;
-    }));
+    });
 }

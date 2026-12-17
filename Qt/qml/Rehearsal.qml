@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import QtQuick.Effects
 import QtQuick.Dialogs
 import QtQuick.Window
 
@@ -21,9 +22,7 @@ FocusScope {
     readonly property var engine: session.engine
     readonly property bool narrow: width < 850
     readonly property bool queueActive: session.queueMix !== "off"
-    readonly property bool editing: queueActive || !session.ready || session.busy || setup
-    readonly property var sourceModes: ["mix", "vocals", "stems"]
-    readonly property bool hasModelResult: !["vocals", "stems"].includes(session.analysisOptions?.mode)
+    readonly property bool editing: queueActive || !session.ready || session.busy
     readonly property string modelName: session.modelId === "roformer" ? "BS-RoFormer-SW" : "HTDemucs"
     readonly property bool windows: Qt.platform.os === "windows"
     readonly property real inset: narrow ? 15 : 28
@@ -42,24 +41,67 @@ FocusScope {
     readonly property var vocals: tracks.filter(t => t.vocal)
     readonly property int leadIndex: vocals.findIndex(t => t.id === session.leadId)
     readonly property bool hasLyrics: session.lines.length > 0
-    readonly property string songHint: {
-        if (session.vocalState === "instrumental")
-            return vocals.length ? "纯音乐 · 可自由哼唱，或点「唱」指定参考轨" : "纯音乐 · 可在卡拉 OK 中自由哼唱";
-        if (session.vocalState === "accompaniment")
-            return "伴奏版 · 可能保留和声，点「唱」可手动选择参考轨";
-        if (session.vocalState === "uncertain")
-            return vocals.length ? "人声不明确 · 试听后点击「唱」选择参考轨" : "人声不明确 · 可自由哼唱";
-        return hasLyrics ? "" : "暂无同步歌词 · 可设置 A/B 循环";
+    readonly property string playbackStatus: {
+        if (deviceError)
+            return deviceError;
+        const state = audio.playing ? (session.looping ? "循环播放中" : "播放中")
+                                   : (audio.positionMs >= endMs ? "播放结束" : "已暂停");
+        const selection = selected ? "  " + clock(session.aMs, true) + " – " + clock(session.bMs, true) : "";
+        return state + selection;
     }
     readonly property string deviceError: audio.error || ""
-    property bool setup: false
+    // With render control, the ordinary player is drawn by NativeHud below Quick.
+    // Drive it from the same clock as the opaque workspace and keep the session
+    // alive until the last frame has slid out.
+    property bool motionEnabled: false
+    property rect sheetBounds: Qt.rect(width * 0.56 - height * 24 / 1080, height * 0.2,
+                                       width * 0.44 - height * 11 / 1080, height * 740 / 1080)
+    property bool closing: false
+    readonly property bool shown: formReady && !closing && !compact
+    property real sheetReveal: shown && editing ? 1 : 0
+    property real workReveal: shown && !editing ? 1 : 0
+    property real deviceReveal: shown && devices && !editing ? 1 : 0
+    Behavior on sheetReveal {
+        enabled: desk.motionEnabled
+        NumberAnimation { duration: 310; easing.type: Easing.InOutCubic }
+    }
+    Behavior on workReveal {
+        enabled: desk.motionEnabled
+        NumberAnimation { duration: 410; easing.type: Easing.InOutCubic }
+    }
+    Behavior on deviceReveal {
+        enabled: desk.motionEnabled
+        NumberAnimation { duration: 290; easing.type: Easing.InOutCubic }
+    }
+    function dismiss() {
+        if (closing)
+            return;
+        if (compact || !motionEnabled) {
+            session.close();
+            return;
+        }
+        closing = true;
+        finishClose();
+    }
+    function finishClose() {
+        if (closing && !sheetReveal && !workReveal && !deviceReveal)
+            Qt.callLater(() => desk.session.close());
+    }
+    onSheetRevealChanged: finishClose()
+    onWorkRevealChanged: finishClose()
+    onDeviceRevealChanged: finishClose()
     property bool devices: false
     property bool pianoOpen: false
     property bool drumsOpen: false
     property real zoomStart: 0
     property real zoomEnd: 0
-    property bool midiOnly: false
-    property string path: ""
+    property string exportId: ""
+    property bool exportMidi: false
+    function exportLane(id, midi) {
+        exportId = id;
+        exportMidi = midi;
+        showDialog(exportDialog);
+    }
     property bool advanced: false
     // Session.changed also reports progress. Ignore those notifications while
     // the user is editing, but reset even when two songs have the same title.
@@ -69,26 +111,21 @@ FocusScope {
 
     function analysisOptions() {
         return {
-            path: desk.path,
-            mode: sourceModes[mode.currentIndex],
-            strings: mode.currentIndex === 0 && bowedStrings.checked,
-            start: range.currentIndex === 1 ? start.numberOr(0) : 0,
-            duration: range.currentIndex === 1 ? duration.numberOr(0) : 0,
+            path: "",
+            mode: "mix",
+            strings: bowedStrings.checked,
+            start: 0,
+            duration: 0,
             voices: voices.currentIndex + 1,
             sensitivity: sensitivity.value,
             bpm: bpm.numberOr(0),
             beat: beatAt.numberOr(-1),
-            device: mode.currentIndex === 0 ? ["auto", "cpu", "dml"][device.currentIndex] : "auto"
+            device: ["auto", "cpu", "dml"][device.currentIndex]
         };
     }
     function restoreAnalysisOptions() {
         const saved = session.analysisOptions || {};
         bowedStrings.checked = saved.mode === "mix" && saved.strings === true;
-        mode.currentIndex = Math.max(0, sourceModes.indexOf(saved.mode));
-        desk.path = saved.path || "";
-        range.currentIndex = saved.start > 0 || saved.duration > 0 ? 1 : 0;
-        start.text = saved.start > 0 ? String(saved.start) : "";
-        duration.text = saved.duration > 0 ? String(saved.duration) : "";
         voices.currentIndex = (saved.voices || 4) - 1;
         sensitivity.value = saved.sensitivity ?? 0.5;
         bpm.text = saved.bpm > 0 ? String(saved.bpm) : "";
@@ -110,9 +147,6 @@ FocusScope {
             // Ignore tentative edits made before returning to the mix.
             restoreAnalysisOptions();
         }
-        // A cached result is ready to audition immediately. A cache miss
-        // leaves the analysis controls visible without starting a job.
-        setup = false;
     }
 
     function clock(ms, decimal = false) {
@@ -123,16 +157,12 @@ FocusScope {
         audio.seek(Math.max(audio.startMs, Math.min(endMs, audio.positionMs + delta * 60000 / (session.bpm || 120))));
     }
     function back() {
-        if (compact)
-            session.close();
-        else if (engine.approvalRequired)
-            engine.decline();
-        else if (devices)
+        if (!compact && devices)
             devices = false;
-        else if (setup)
-            setup = false;
+        else if (!compact && engine.approvalRequired)
+            engine.decline();
         else
-            session.close();
+            dismiss();
     }
     function showDialog(dialog) {
         dialog.parentWindow = host;
@@ -171,10 +201,6 @@ FocusScope {
             zoomEnd = 0;
         }
     }
-    onQueueActiveChanged: {
-        if (queueActive)
-            setup = false;
-    }
     onCompactChanged: {
         if (compact)
             devices = false;
@@ -192,33 +218,32 @@ FocusScope {
         onClosing: if (activeDialog)
             activeDialog.close()
     }
-    FileDialog {
-        id: recordingDialog
-        title: "选择可分析的本地歌曲或 MV"
-        nameFilters: ["音频和视频 (*.wav *.flac *.mp3 *.ogg *.opus *.m4a *.aac *.mp4 *.mkv *.webm *.mov)", "所有文件 (*)"]
-        onAccepted: {
-            desk.path = selectedFile.toString();
-            desk.hideDialog();
-        }
-        onRejected: desk.hideDialog()
-    }
-    FolderDialog {
-        id: stemsDialog
-        title: "选择含对齐 WAV 或 FLAC 的分轨文件夹"
-        onAccepted: {
-            desk.path = selectedFolder.toString();
-            desk.hideDialog();
-        }
-        onRejected: desk.hideDialog()
-    }
     FolderDialog {
         id: exportDialog
-        title: desk.midiOnly ? "导出 MIDI 总谱和分谱" : "导出分轨、乐谱与离线试听页"
+        title: desk.exportMidi ? "导出此音轨的 MIDI" : "导出此音轨的 WAV"
         onAccepted: {
-            desk.session.exportTo(selectedFolder, desk.midiOnly);
+            desk.session.exportTrack(selectedFolder, desk.exportId, desk.exportMidi);
             desk.hideDialog();
         }
         onRejected: desk.hideDialog()
+    }
+
+    Menu {
+        id: exportMenu
+        objectName: "rehearsalExportMenu"
+        property var lane: ({})
+        MenuItem {
+            objectName: "rehearsalExportAudio"
+            text: "导出此轨 WAV…"
+            enabled: desk.session.canExport && !!exportMenu.lane.audio
+            onTriggered: desk.exportLane(exportMenu.lane.id, false)
+        }
+        MenuItem {
+            objectName: "rehearsalExportMidi"
+            text: "导出此轨 MIDI…"
+            enabled: desk.session.canExport && !!exportMenu.lane.midi && !exportMenu.lane.group
+            onTriggered: desk.exportLane(exportMenu.lane.id, true)
+        }
     }
 
     component Copy: Text {
@@ -254,6 +279,7 @@ FocusScope {
         ToolTip.delay: 500
         opacity: enabled ? 1 : 0.5
         background: Rectangle {
+            radius: 7
             color: key.down || key.primary || (key.selected && !key.tab) ? desk.ink : key.hovered ? desk.line : "transparent"
             border.width: key.visualFocus || !key.tab ? 1 : 0
             border.color: key.visualFocus ? desk.gold : desk.line
@@ -347,6 +373,7 @@ FocusScope {
             }
         }
         background: Rectangle {
+            radius: 7
             color: choice.hovered ? desk.bar : "transparent"
             border.color: choice.visualFocus ? desk.gold : desk.line
         }
@@ -436,42 +463,91 @@ FocusScope {
         }
     }
 
+    component GlassSheet: Item {
+        required property real reveal
+        x: desk.width - (desk.width - desk.sheetBounds.x) * reveal
+        y: desk.sheetBounds.y
+        transformOrigin: Item.TopLeft
+        scale: Math.min(1, desk.sheetBounds.width / 430, desk.sheetBounds.height / 410)
+        width: desk.sheetBounds.width / Math.max(0.01, scale)
+        height: desk.sheetBounds.height / Math.max(0.01, scale)
+        visible: reveal > 0
+        enabled: reveal === 1 && !desk.closing
+        readonly property real radius: 22
+        RectangularShadow {
+            anchors.fill: parent
+            radius: parent.radius
+            blur: 26
+            offset.y: 7
+            color: desk.dark ? "#42000000" : "#251f342b"
+        }
+        Rectangle {
+            anchors.fill: parent
+            radius: parent.radius
+            border.width: 1
+            border.color: desk.dark ? "#66ffffff" : "#e5ffffff"
+            gradient: Gradient {
+                GradientStop { position: 0; color: desk.dark ? "#ed35403f" : "#f5ffffff" }
+                GradientStop { position: 0.32; color: desk.dark ? "#dc202a2a" : "#e4f7f8f4" }
+                GradientStop { position: 1; color: desk.dark ? "#ee192122" : "#efe5e9e6" }
+            }
+        }
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 2
+            radius: parent.radius - 2
+            color: "transparent"
+            border.color: desk.dark ? "#30000000" : "#190f211a"
+        }
+        Rectangle {
+            width: parent.width * .58
+            height: 1
+            anchors.top: parent.top
+            anchors.left: parent.left
+            anchors.leftMargin: parent.radius
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: "#22ffffff" }
+                GradientStop { position: 0.35; color: "#fcffffff" }
+                GradientStop { position: 1; color: "transparent" }
+            }
+        }
+    }
+
     MouseArea {
         anchors.fill: parent
-        anchors.bottomMargin: (!desk.session.ready || desk.queueActive) && !desk.compact ? desk.barHeight : 0
+        anchors.bottomMargin: desk.editing && !desk.workReveal && !desk.compact ? desk.barHeight : 0
         hoverEnabled: true
         acceptedButtons: Qt.AllButtons
         onPressed: desk.forceActiveFocus()
         onWheel: wheel => wheel.accepted = true
         onClicked: mouse => {
-            if (desk.editing && !desk.compact && mouse.x < analysisPanel.x)
+            if (desk.editing && !desk.compact && !analysisPanel.contains(analysisPanel.mapFromItem(this, mouse.x, mouse.y)))
                 desk.back();
         }
     }
-    Rectangle {
+    GlassSheet {
         id: analysisPanel
-        visible: desk.editing && !desk.compact
-        color: desk.paper
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.bottom: parent.bottom
-        anchors.bottomMargin: !desk.session.ready || desk.queueActive ? desk.barHeight : 0
-        width: Math.min(parent.width, Math.max(480, parent.width * 0.48))
+        objectName: "rehearsalAnalysisPanel"
+        reveal: desk.sheetReveal
         ColumnLayout {
             anchors.fill: parent
-            anchors.margins: desk.inset
-            anchors.topMargin: desk.chromeHeight + desk.inset
-            spacing: 14
+            anchors.margins: Math.min(desk.inset, 20)
+            spacing: 10
             RowLayout {
                 Caption {
                     Layout.fillWidth: true
-                    text: "RHINE LAB   /   REHEARSAL"
+                    text: "排练   /   REHEARSAL"
                     font.letterSpacing: 1
                 }
                 Key {
                     objectName: "rehearsalClose"
-                    text: desk.setup ? "← 返回分轨" : "关闭"
-                    onClicked: desk.back()
+                    text: "关闭"
+                    onClicked: {
+                        if (desk.engine.approvalRequired)
+                            desk.engine.decline();
+                        desk.dismiss();
+                    }
                 }
             }
             Rule {
@@ -495,50 +571,15 @@ FocusScope {
                 ColumnLayout {
                     id: options
                     width: parent.width - 14
-                    spacing: 12
-                    RowLayout {
-                        spacing: 6
-                        Copy {
-                            Layout.fillWidth: true
-                            text: "全部歌曲"
-                        }
-                        Key {
-                            objectName: "queueOriginal"
-                            text: "原声"
-                            selected: !desk.queueActive
-                            hint: "关闭自动预拆，恢复原声播放"
-                            onClicked: desk.session.queueMix = "off"
-                        }
-                        Key {
-                            objectName: "queueVocals"
-                            text: "清唱（含和声）"
-                            selected: desk.session.queueMix === "vocals"
-                            enabled: !desk.session.shuffle && !desk.session.busy
-                            onClicked: desk.session.queueMix = "vocals"
-                        }
-                        Key {
-                            objectName: "queueNoDrums"
-                            text: "去鼓点"
-                            selected: desk.session.queueMix === "noDrums"
-                            enabled: !desk.session.shuffle && !desk.session.busy
-                            onClicked: desk.session.queueMix = "noDrums"
-                        }
-                    }
+                    spacing: 10
                     Caption {
                         objectName: "queueHint"
+                        visible: desk.queueActive
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
-                        text: {
-                            if (desk.session.shuffle)
-                                return "随机播放时已停用自动预拆。退出随机播放后可重新开启。";
-                            if (desk.queueActive)
-                                return desk.modelName + " 自动预拆下一首，关闭排练室后仍然生效。切回「原声」可换模型。";
-                            if (desk.session.busy)
-                                return "请先完成或取消本次拆谱，再切换全部歌曲的播放模式。";
-                            return "选择「清唱」或「去鼓点」后，将自动预拆下一首。";
-                        }
+                        text: "全部歌曲正在使用「" + (desk.session.queueMix === "vocals" ? "清唱" : "去鼓点")
+                              + "」。如需单曲拆谱，请在「设置 → 排练模式」中切回原声。"
                     }
-                    Rule {}
                     ColumnLayout {
                         Layout.fillWidth: true
                         visible: !desk.engine.installed && !desk.engine.approvalRequired && !desk.engine.installing
@@ -554,7 +595,7 @@ FocusScope {
                         }
                     }
                     RowLayout {
-                        visible: !desk.queueActive && mode.currentIndex === 0
+                        visible: !desk.queueActive
                         Layout.fillWidth: true
                         Copy {
                             Layout.fillWidth: true
@@ -622,66 +663,22 @@ FocusScope {
                         objectName: "singleSongOptions"
                         visible: !desk.queueActive && !desk.session.busy
                         Layout.fillWidth: true
-                        spacing: 12
+                        spacing: analysisPanel.height < 540 ? 8 : 12
                         RowLayout {
+                            visible: desk.session.modelId === "roformer"
                             Copy {
-                                text: "音源"
                                 Layout.fillWidth: true
-                            }
-                            MenuSelect {
-                                id: mode
-                                objectName: "rehearsalSourceMode"
-                                model: ["完整混音", "独立人声", "已有分轨"]
-                                onActivated: desk.path = ""
+                                text: "下载模型"
                             }
                             Key {
-                                text: mode.currentIndex === 2 ? "选择文件夹" : "匹配本地文件"
-                                onClicked: desk.showDialog(mode.currentIndex === 2 ? stemsDialog : recordingDialog)
-                            }
-                        }
-                        RowLayout {
-                            visible: desk.path !== ""
-                            Caption {
-                                Layout.fillWidth: true
-                                text: desk.path
-                                elide: Text.ElideMiddle
+                                objectName: "rehearsalHuggingFace"
+                                text: "Hugging Face ↗"
+                                onClicked: desk.engine.openModelPage(false)
                             }
                             Key {
-                                text: "移除"
-                                onClicked: desk.path = ""
-                            }
-                        }
-                        RowLayout {
-                            Copy {
-                                text: "分析范围"
-                                Layout.fillWidth: true
-                            }
-                            MenuSelect {
-                                id: range
-                                objectName: "rehearsalRange"
-                                model: ["完整歌曲", "指定片段"]
-                            }
-                        }
-                        RowLayout {
-                            visible: range.currentIndex === 1
-                            Copy {
-                                text: "起点（秒）"
-                                Layout.fillWidth: true
-                            }
-                            Seconds {
-                                id: start
-                                objectName: "rehearsalStart"
-                                placeholderText: "0"
-                                Accessible.name: "起点（秒）"
-                            }
-                            Copy {
-                                text: "长度（秒）"
-                            }
-                            Seconds {
-                                id: duration
-                                objectName: "rehearsalDuration"
-                                placeholderText: "至结尾"
-                                Accessible.name: "长度（秒）"
+                                objectName: "rehearsalMirror"
+                                text: "hf-mirror ↗"
+                                onClicked: desk.engine.openModelPage(true)
                             }
                         }
                         RowLayout {
@@ -713,7 +710,7 @@ FocusScope {
                         }
                         Rule {}
                         Key {
-                            text: desk.advanced ? "−  高级选项" : mode.currentIndex === 0 && bowedStrings.checked ? "+  高级选项 · 弓弦乐组已开启" : "+  高级选项"
+                            text: desk.advanced ? "−  高级选项" : bowedStrings.checked ? "+  高级选项 · 弓弦乐组已开启" : "+  高级选项"
                             tab: true
                             onClicked: desk.advanced = !desk.advanced
                         }
@@ -721,7 +718,7 @@ FocusScope {
                             id: bowedStrings
                             objectName: "rehearsalStrings"
                             Layout.fillWidth: true
-                            visible: desk.advanced && mode.currentIndex === 0
+                            visible: desk.advanced
                             text: "弓弦乐组（实验）"
                             padding: 2
                             leftPadding: 0
@@ -739,11 +736,11 @@ FocusScope {
                             objectName: "rehearsalStringsHint"
                             Layout.fillWidth: true
                             visible: bowedStrings.visible && bowedStrings.checked
-                            text: "从「其他伴奏」中分出弓弦乐组，需额外约 84 MB 的本地模型。分析耗时会增加，建议先试指定片段。"
+                            text: "从「其他伴奏」中分出弓弦乐组，需额外约 84 MB 的本地模型。分析耗时会增加。"
                             wrapMode: Text.Wrap
                         }
                         RowLayout {
-                            visible: desk.advanced && mode.currentIndex === 0
+                            visible: desk.advanced
                             Copy {
                                 text: "计算设备"
                                 Layout.fillWidth: true
@@ -773,15 +770,15 @@ FocusScope {
                                 id: beatAt
                                 objectName: "rehearsalBeatAt"
                                 placeholderText: "自动"
-                                Accessible.name: "片段内拍点（秒）"
+                                Accessible.name: "拍点（秒）"
                             }
                         }
                         Caption {
                             Layout.fillWidth: true
-                            text: (desk.windows && mode.currentIndex === 0 && device.currentIndex === 0
+                            text: (desk.windows && device.currentIndex === 0
                                    ? "自动模式优先使用 DirectML。" : "播放器在本机分析。")
-                                   + (desk.modelName === "BS-RoFormer-SW" && mode.currentIndex === 0
-                                      ? "请将 353 MB 的 BS-RoFormer-SW 模型放入模型文件夹。"
+                                   + (desk.modelName === "BS-RoFormer-SW"
+                                      ? "请下载 bs_roformer_sw_6stem_fp16.onnx（约 353 MB），放入模型文件夹。"
                                       : "首次分析按需下载基础模型。")
                             wrapMode: Text.Wrap
                         }
@@ -876,14 +873,13 @@ FocusScope {
                     implicitHeight: 40
                     primary: !desk.session.busy
                     text: desk.session.busy ? "取消分析" : "开始拆谱 ↗"
-                    enabled: !desk.queueActive && (desk.session.busy || mode.currentIndex !== 2 || desk.path.length > 0)
+                    enabled: !desk.queueActive
                     onClicked: {
                         if (desk.session.busy) {
                             desk.session.cancel();
                             return;
                         }
                         desk.session.analyze(desk.analysisOptions());
-                        desk.setup = false;
                     }
                 }
             }
@@ -892,10 +888,13 @@ FocusScope {
 
     Rectangle {
         id: work
-        anchors.fill: parent
-        visible: !desk.compact && !desk.editing
+        objectName: "rehearsalWorkspace"
+        width: parent.width
+        height: parent.height
+        y: height * (1 - Math.max(0, (desk.workReveal - .25) / .75))
+        visible: desk.workReveal > 0
         color: desk.paper
-        enabled: visible && !desk.devices
+        enabled: desk.workReveal === 1 && !desk.devices && !desk.closing
         ColumnLayout {
             anchors.fill: parent
             anchors.topMargin: desk.chromeHeight + 10
@@ -905,9 +904,9 @@ FocusScope {
                 Layout.rightMargin: desk.inset
                 spacing: desk.narrow ? 6 : 12
                 Key {
-                    text: "← 返回"
-                    tab: true
-                    onClicked: desk.session.close()
+                    objectName: "rehearsalWorkClose"
+                    text: "关闭"
+                    onClicked: desk.dismiss()
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -939,18 +938,13 @@ FocusScope {
                     onClicked: desk.session.karaoke = true
                 }
                 Key {
-                    objectName: "rehearsalQueueSettings"
-                    text: desk.narrow ? "队列" : "队列播放"
-                    hint: "设置全部歌曲的播放模式和自动预拆"
-                    onClicked: desk.setup = true
-                }
-                Key {
                     text: desk.narrow ? "乐队" : "桌面乐队"
                     selected: desk.session.band
                     hint: !desk.session.connected ? "请在明日方舟桌宠中开启桌面乐队" : "联动桌面乐队"
                     onClicked: desk.session.band = !desk.session.band
                 }
                 Key {
+                    objectName: "rehearsalDevices"
                     text: "设备"
                     selected: desk.audio.mic
                     onClicked: desk.devices = true
@@ -973,7 +967,6 @@ FocusScope {
                     spacing: 6
                     ModelSwitch {
                         prefix: "result"
-                        visible: desk.hasModelResult
                     }
                     Key {
                         text: "原曲"
@@ -1105,9 +1098,16 @@ FocusScope {
                                             Layout.fillWidth: true
                                             Layout.minimumWidth: 32
                                             tab: true
-                                            hint: strip.lane.label || ""
-                                            enabled: !!strip.lane.group || !!strip.lane.vocal
-                                            opacity: 1
+                                            objectName: "rehearsalLane_" + strip.lane.id
+                                            hint: (strip.lane.label || "") + (desk.session.canExport ? " · 右键导出此轨" : "")
+                                            MouseArea {
+                                                anchors.fill: parent
+                                                acceptedButtons: Qt.RightButton
+                                                onClicked: mouse => {
+                                                    exportMenu.lane = strip.lane;
+                                                    exportMenu.popup(laneName, mouse.x, mouse.y);
+                                                }
+                                            }
                                             text: (strip.lane.group ? (strip.expanded ? "− " : "+ ") : strip.lane.parentId ? "    " : "") + (strip.lane.label || "")
                                             contentItem: Copy {
                                                 text: laneName.text
@@ -1120,7 +1120,7 @@ FocusScope {
                                                     desk.session.track(strip.lane.id, "lead", 0);
                                                 else if (strip.lane.id === "piano")
                                                     desk.pianoOpen = !desk.pianoOpen;
-                                                else
+                                                else if (strip.lane.id === "drums")
                                                     desk.drumsOpen = !desk.drumsOpen;
                                             }
                                         }
@@ -1161,38 +1161,12 @@ FocusScope {
                                         Layout.fillWidth: true
                                         Layout.fillHeight: true
                                         workspace: desk
+                                        objectName: "rehearsalTimeline_" + strip.lane.id
                                         lane: strip.lane
                                         opacity: strip.lane.mute ? 0.4 : 1
                                     }
                                 }
                             }
-                        }
-                    }
-                }
-                Rule {}
-                RowLayout {
-                    spacing: 6
-                    Caption {
-                        Layout.fillWidth: true
-                        text: desk.selected ? "选区 " + desk.clock(desk.session.aMs, true) + " – " + desk.clock(desk.session.bMs, true) : "点击音符定位，拖选循环。方向键逐拍跳转。"
-                    }
-                    Key {
-                        text: "重新分析"
-                        onClicked: desk.setup = true
-                    }
-                    Key {
-                        text: "导出 MIDI"
-                        onClicked: {
-                            desk.midiOnly = true;
-                            desk.showDialog(exportDialog);
-                        }
-                    }
-                    Key {
-                        text: "导出全部 ↗"
-                        hint: "包括分轨、MIDI、音符表、分析摘要和含原曲的离线试听页"
-                        onClicked: {
-                            desk.midiOnly = false;
-                            desk.showDialog(exportDialog);
                         }
                     }
                 }
@@ -1207,7 +1181,6 @@ FocusScope {
                 spacing: 6
                 ModelSwitch {
                     prefix: "karaoke"
-                    visible: desk.hasModelResult
                 }
                 Copy {
                     text: "我唱"
@@ -1325,15 +1298,8 @@ FocusScope {
                     Layout.fillWidth: true
                 }
             }
-            Caption {
-                visible: text.length > 0
-                Layout.leftMargin: desk.inset
-                Layout.rightMargin: desk.inset
-                Layout.fillWidth: true
-                color: desk.accent
-                text: desk.deviceError || [desk.session.status, desk.session.karaoke ? "" : desk.songHint].filter(Boolean).join("    /    ")
-            }
             Rectangle {
+                objectName: "rehearsalTransport"
                 color: desk.bar
                 Layout.fillWidth: true
                 implicitHeight: 77
@@ -1355,10 +1321,30 @@ FocusScope {
                     anchors.rightMargin: desk.inset
                     anchors.topMargin: 8
                     spacing: desk.narrow ? 6 : 12
-                    Caption {
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        visible: !desk.narrow
-                        text: (desk.session.original ? "原曲" : desk.session.karaoke ? "卡拉 OK" : "分轨试听") + (desk.session.bpm > 0 ? "    /    " + Math.round(desk.session.bpm) + " BPM" : "")
+                        Layout.minimumWidth: 58
+                        spacing: 3
+                        Copy {
+                            objectName: "rehearsalPlayState"
+                            Layout.fillWidth: true
+                            color: desk.accent
+                            font.weight: Font.DemiBold
+                            text: desk.playbackStatus
+                        }
+                        Caption {
+                            Layout.fillWidth: true
+                            text: {
+                                const status = desk.session.status;
+                                if (status && status !== "拆谱完成")
+                                    return status;
+                                const mode = desk.session.original ? "原曲" : desk.session.karaoke ? "卡拉 OK" : "分轨试听";
+                                return mode + (desk.session.bpm > 0 ? "  /  " + Math.round(desk.session.bpm) + " BPM" : "");
+                            }
+                            ToolTip.visible: statusHover.hovered && truncated
+                            ToolTip.text: text
+                            HoverHandler { id: statusHover }
+                        }
                     }
                     Key {
                         text: "−1 拍"
@@ -1380,6 +1366,7 @@ FocusScope {
                     }
                     Item {
                         Layout.fillWidth: true
+                        visible: !desk.narrow
                     }
                     MenuSelect {
                         Layout.preferredWidth: 83
@@ -1405,28 +1392,33 @@ FocusScope {
 
     Rectangle {
         id: devicesLayer
-        visible: desk.devices && !desk.compact && work.visible
+        visible: desk.deviceReveal > 0 && work.visible
         anchors.fill: parent
-        color: "#660d1410"
+        color: "transparent"
+        MultiEffect {
+            anchors.fill: parent
+            source: visible ? work : null
+            autoPaddingEnabled: false
+            blurEnabled: true
+            blur: .5
+            brightness: -.12
+            opacity: desk.deviceReveal
+        }
         MouseArea {
             anchors.fill: parent
             onClicked: mouse => {
-                if (mouse.x < devicePanel.x)
+                if (!devicePanel.contains(devicePanel.mapFromItem(this, mouse.x, mouse.y)))
                     desk.devices = false;
             }
             onWheel: wheel => wheel.accepted = true
         }
-        Rectangle {
+        GlassSheet {
             id: devicePanel
-            anchors.top: parent.top
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            color: desk.paper
-            width: Math.min(480, parent.width)
+            objectName: "rehearsalDevicePanel"
+            reveal: desk.deviceReveal
             ColumnLayout {
                 anchors.fill: parent
-                anchors.margins: desk.inset
-                anchors.topMargin: desk.chromeHeight + desk.inset
+                anchors.margins: Math.min(desk.inset, 20)
                 RowLayout {
                     Copy {
                         Layout.fillWidth: true
@@ -1597,7 +1589,7 @@ FocusScope {
             }
             RowLayout {
                 Key {
-                    text: "退出排练室"
+                    text: "关闭"
                     onClicked: desk.session.close()
                 }
                 Key {
