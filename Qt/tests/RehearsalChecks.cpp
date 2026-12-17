@@ -18,6 +18,9 @@
 #include <QWindow>
 #include <cmath>
 #include <cstdio>
+#ifdef Q_OS_MACOS
+#include <CoreFoundation/CFRunLoop.h>
+#endif
 
 // Let the real source validate the request and start its offline lookup, then
 // stand in for a completed download without contacting a provider.
@@ -42,7 +45,13 @@ bool waitUntil(std::function<bool()> done, int timeout = 5000) {
             return true;
         }
         QCoreApplication::processEvents();
+#ifdef Q_OS_MACOS
+        // Keep the offscreen geometry checks while also servicing AVPlayer's
+        // load and seek callbacks on the native main run loop.
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, false);
+#else
         QThread::msleep(5);
+#endif
     }
     return done();
 }
@@ -1096,6 +1105,7 @@ int main(int argc, char **argv) {
                           std::abs(state["position"].toDouble() - 1500.) < 50.;
                }),
                "unknown-duration seek is applied on original source readiness before the next poll")) {
+        qWarning() << "Original source after seek" << host.mediaState();
         return 1;
     }
     player.setMode("one");
