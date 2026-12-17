@@ -100,12 +100,18 @@ function prepareResources() {
         recursive: true,
     });
     run(python, ['scripts/check-qt-project.py']);
-    run(python, ['scripts/export-assets.py']);
-    run(python, ['scripts/bake-archive-lighting.py']);
+    const store = process.argv[2] === '--resources-only' && process.argv.includes('--appstore');
+    const args = store ? ['--appstore'] : [];
+    const resources = store ? 'output/appstore/resources' : 'output/resources';
+    run(python, ['scripts/export-assets.py', ...args]);
+    run(python, ['scripts/bake-archive-lighting.py', ...args]);
     for (const file of fs.readdirSync('Assets/fonts')) {
-        fs.copyFileSync(path.join('Assets/fonts', file), path.join('output/resources', file));
+        fs.copyFileSync(path.join('Assets/fonts', file), path.join(resources, file));
     }
 
+    if (store) {
+        return;
+    }
     run(process.execPath, ['scripts/check-music-upstream.cjs']);
     const bridge = 'output/resources/MusicBridge';
     fs.mkdirSync(bridge, {

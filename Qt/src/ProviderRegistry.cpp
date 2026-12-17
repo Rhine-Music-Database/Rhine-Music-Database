@@ -38,6 +38,11 @@ void ProviderRegistry::load(const QString &root, const QJsonArray &verified) {
     m_manifests.clear();
     m_legacy.clear();
     m_prefixes.clear();
+#ifdef RHINE_APP_STORE
+    // 禁止从历史安装、预装描述文件或内置兜底项恢复旧来源。
+    m_loaded = true;
+    return;
+#endif
     m_loaded = false;
     loadDirectory(m_root + "/MusicBridge/plugins/descriptors", false);
     for (const auto &entry : verified) {

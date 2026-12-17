@@ -14,9 +14,11 @@ const kit =
     process.env.RHINE_IOS_QT ||
     path.join(os.homedir(), 'Qt', qtVersion, simulator ? 'ios_simulator_arm64' : 'ios_device');
 const dependencies = path.resolve('output/dependencies/node-mobile');
-const resources = path.resolve('output/ios-resources');
+const store = process.env.RHINE_DISTRIBUTION === 'appstore';
 const bundle = path.resolve('output/ios-bridge-build');
-const build = path.resolve(simulator ? 'output/ios-simulator-build' : 'output/ios-device-build');
+const output = path.resolve(store ? 'output/appstore' : 'output');
+const resources = path.join(output, 'ios-resources');
+const build = path.join(output, simulator ? 'ios-simulator-build' : 'ios-device-build');
 const config = 'Release';
 const version = buildVersion();
 const release = require('../vendor/nodejs-mobile/source.json');
@@ -47,8 +49,28 @@ function prepareNodeMobile() {
 
 function prepareResources() {
     const env = { ...process.env, RHINE_IOS_BUILD: '1' };
-    run(process.execPath, ['scripts/build.cjs', '--resources-only'], { env });
-    run(process.execPath, ['scripts/bundle-bridge.cjs', 'output/resources/MusicBridge', bundle], { env });
+    const args = store ? ['--appstore'] : [];
+    run(process.execPath, ['scripts/build.cjs', '--resources-only', ...args], { env });
+    // 沿用桌面资源白名单和许可证闭包，再用 iOS 专用 bundle 替换协议层。
+    fs.rmSync(resources, { recursive: true, force: true });
+    run(process.execPath, ['scripts/package-resources.cjs', resources, ...args]);
+    if (!store) {
+        prepareBridge();
+    }
+    fs.cpSync('licenses/Qt', path.join(resources, 'Qt-Licenses'), { recursive: true });
+    fs.copyFileSync('LICENSE', path.join(resources, 'LICENSE'));
+    fs.cpSync('licenses/FFmpeg', path.join(resources, 'third-party/FFmpeg'), { recursive: true });
+    fs.copyFileSync('vendor/ffmpeg/source.json', path.join(resources, 'third-party/FFmpeg/source.json'));
+    fs.copyFileSync('vendor/qrcodegen/qrcodegen.hpp', path.join(resources, 'qrcodegen-LICENSE.hpp'));
+    for (const name of ['taglib', 'utfcpp']) {
+        fs.cpSync(path.join('vendor', name), path.join(resources, 'third-party', name), {
+            recursive: true,
+            filter: (source) => !source.endsWith('.tar.gz'),
+        });
+    }
+}
+
+function prepareBridge() {
     const icons = path.resolve('output/ios-icons');
     fs.mkdirSync(icons, { recursive: true });
     for (const size of [76, 120, 152, 167, 180]) {
@@ -61,9 +83,8 @@ function prepareResources() {
             path.join(icons, `app-icon-${size}.png`),
         ]);
     }
-    // 沿用桌面资源白名单和许可证闭包，再用 iOS 专用 bundle 替换协议层。
-    fs.rmSync(resources, { recursive: true, force: true });
-    run(process.execPath, ['scripts/package-resources.cjs', resources]);
+    const env = { ...process.env, RHINE_IOS_BUILD: '1' };
+    run(process.execPath, ['scripts/bundle-bridge.cjs', 'output/resources/MusicBridge', bundle], { env });
     const bridge = path.join(resources, 'MusicBridge');
     fs.rmSync(path.join(bridge, 'node'), { force: true });
     for (const name of ['worker.cjs', 'plugin-control-cli.cjs']) {
@@ -78,10 +99,6 @@ function prepareResources() {
         path.join(resources, 'third-party/nodejs-mobile/source.json'),
     );
     fs.copyFileSync('licenses/nodejs-mobile/LICENSE', path.join(bridge, 'NODE-LICENSE'));
-    fs.cpSync('licenses/Qt', path.join(resources, 'Qt-Licenses'), { recursive: true });
-    fs.copyFileSync('LICENSE', path.join(resources, 'LICENSE'));
-    fs.cpSync('licenses/FFmpeg', path.join(resources, 'third-party/FFmpeg'), { recursive: true });
-    fs.copyFileSync('vendor/ffmpeg/source.json', path.join(resources, 'third-party/FFmpeg/source.json'));
     // iOS 专用 fetch 及其新增依赖保留版本、来源和原始许可证。
     const fetchPackages = [
         'node-fetch',
@@ -104,16 +121,11 @@ function prepareResources() {
             }
         }
     }
-    fs.copyFileSync('vendor/qrcodegen/qrcodegen.hpp', path.join(resources, 'qrcodegen-LICENSE.hpp'));
-    for (const name of ['taglib', 'utfcpp']) {
-        fs.cpSync(path.join('vendor', name), path.join(resources, 'third-party', name), {
-            recursive: true,
-            filter: (source) => !source.endsWith('.tar.gz'),
-        });
-    }
 }
 
-prepareNodeMobile();
+if (!store) {
+    prepareNodeMobile();
+}
 prepareResources();
 const ffmpeg = simulator ? path.resolve('output/dependencies/ffmpeg-simulator/frameworks') : '';
 if (simulator && !prepareOnly) {
@@ -144,16 +156,21 @@ run(path.join(kit, 'bin/qt-cmake'), [
     '-DCMAKE_OSX_ARCHITECTURES=arm64',
     '-DCMAKE_OSX_DEPLOYMENT_TARGET=18.0',
     '-DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO',
-    `-DRHINE_NODE_MOBILE_ROOT=${dependencies}`,
+    ...(store ? [] : [`-DRHINE_NODE_MOBILE_ROOT=${dependencies}`]),
     `-DRHINE_IOS_RESOURCES=${resources}`,
     `-DRHINE_IOS_FFMPEG_ROOT=${ffmpeg}`,
     '-DRHINE_PACKAGE_APP=OFF',
     ...distributionArgs(),
+    ...(store ? [`-DRHINE_PRIVACY_URL=${process.env.RHINE_PRIVACY_URL || ''}`] : []),
     `-DRHINE_SENTRY_ENVIRONMENT=${sentryEnvironment(version)}`,
     `-DRHINE_VERSION=${version.version}`,
     `-DRHINE_RELEASE_BUILD=${version.release ? 'ON' : 'OFF'}`,
 ]);
-if (!readDistribution(build).sentry) {
+const distribution = readDistribution(build);
+if (distribution.profile !== (store ? 'appstore' : 'community')) {
+    throw new Error('Unexpected iOS distribution profile');
+}
+if (!distribution.sentry) {
     fs.rmSync(path.join(build, 'Release/RhineMusicDatabase.app/PrivacyInfo.xcprivacy'), { force: true });
     fs.rmSync(path.join(build, 'Release/RhineMusicDatabase.app/SentryCocoa-LICENSE.md'), { force: true });
     fs.rmSync(path.join(build, 'Release/RhineMusicDatabase.app/Frameworks/SentryObjC.framework'), {
@@ -190,18 +207,18 @@ if (simulator) {
     run('codesign', ['--force', '--deep', '--sign', '-', app]);
     console.log(`Simulator app: ${app}`);
 } else {
-    const staging = path.resolve('output/ios-unsigned');
+    const staging = path.join(output, 'ios-unsigned');
     fs.rmSync(staging, { recursive: true, force: true });
     fs.mkdirSync(path.join(staging, 'Payload'), { recursive: true });
     fs.cpSync(app, path.join(staging, 'Payload/RhineMusicDatabase.app'), { recursive: true });
-    const ipa = path.resolve('output/RhineMusicDatabase-ios-unsigned.ipa');
+    const ipa = path.join(output, 'RhineMusicDatabase-ios-unsigned.ipa');
     fs.rmSync(ipa, { force: true });
     run('ditto', ['-c', '-k', '--norsrc', '--noextattr', '--noqtn', '--keepParent', 'Payload', ipa], {
         cwd: staging,
     });
     fs.copyFileSync(
         ipa,
-        path.resolve(`output/RhineMusicDatabase-${packageIdentity(version)}-ios-unsigned.ipa`),
+        path.join(output, `RhineMusicDatabase-${packageIdentity(version)}-ios-unsigned.ipa`),
     );
     console.log(`Unsigned IPA (requires signing before installation): ${ipa}`);
 }

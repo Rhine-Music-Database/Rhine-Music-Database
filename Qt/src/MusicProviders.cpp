@@ -43,9 +43,11 @@ QString MusicProviders::defaultProvider() const {
     if (provider.isEmpty()) {
         provider = ProviderRegistry::instance().fallbackId();
     }
+#ifndef RHINE_APP_STORE
     if (provider.isEmpty()) {
         provider = "siren";
     }
+#endif
     return provider;
 }
 
@@ -124,6 +126,10 @@ void MusicProviders::bind(QObject *owner, Callbacks callbacks) {
 }
 
 MusicProviders::RequestState MusicProviders::begin(const QString &id, const QString &key) {
+#ifdef RHINE_APP_STORE
+    // 无音源时不创建临时目录，不让失效请求进入启动队列。
+    return RequestState::Failed;
+#endif
     const auto state = plugins.runtime.state();
     if (state == BridgeProcess::NotRunning && !plugins.prepareRuntime()) {
         return RequestState::Failed;

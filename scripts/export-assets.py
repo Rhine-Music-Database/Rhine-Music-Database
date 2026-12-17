@@ -3,11 +3,12 @@
 import json
 import struct
 import pathlib
+import sys
 import hashlib
 
 root = pathlib.Path(__file__).resolve().parents[1]
 source_directory = root / "Assets/models"
-output_directory = root / "output/resources"
+output_directory = root / ("output/appstore/resources" if "--appstore" in sys.argv else "output/resources")
 config_directory = root / "Resources"
 output_directory.mkdir(parents=True, exist_ok=True)
 # 原始模型与材质一同导出，不改变几何、变换或光学参数。

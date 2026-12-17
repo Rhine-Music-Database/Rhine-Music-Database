@@ -359,7 +359,7 @@ void NativeHud::paintModal(double width, bool glass) {
             button(label, bounds.x() + 10, bounds.y() + 11 + index * 42, bounds.width() - 20, 42,
                    "player:lyrics-source:" + sources[index], 15);
         }
-        if (isSirenTrack && !lyricsSourceNotice.isEmpty()) {
+        if (PlatformFeatures::ExternalPlugins && isSirenTrack && !lyricsSourceNotice.isEmpty()) {
             limited(lyricsSourceNotice, bounds.x() + 14, bounds.y() + 110, 13, bounds.width() - 28);
             button(QStringLiteral("打开插件市场"), bounds.x() + 10, bounds.y() + 150, bounds.width() - 20,
                    40, "plugins", 14);

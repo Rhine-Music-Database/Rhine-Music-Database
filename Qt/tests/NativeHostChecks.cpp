@@ -551,7 +551,7 @@ bool runNativeHostChecks(const QString &root) {
     QDir(AppStorage::dataDirectory() + "/plugins/fixture").removeRecursively();
     marketplaceHost.reloadPlugins();
     ok &= checkLocalPluginPackage(marketplaceHost);
-#ifdef Q_OS_IOS
+#if defined(Q_OS_IOS) && !defined(RHINE_APP_STORE)
     ok &= runIOSBridgeChecks(root);
 #endif
     const auto receive = [&](QJsonObject response, QString error) {

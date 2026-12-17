@@ -97,6 +97,9 @@ QString PluginCatalog::pluginDirectory(const QString &id) const {
 }
 
 QJsonArray PluginCatalog::installedPluginManifests() const {
+#ifdef RHINE_APP_STORE
+    return {};
+#endif
     QMap<QString, QJsonObject> byId;
     const QStringList roots{pluginRoot(), QDir(root).absoluteFilePath("MusicBridge/local-plugins")};
     for (const auto &directory : roots) {

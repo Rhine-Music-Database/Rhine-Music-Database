@@ -1,3 +1,4 @@
+#include <QDesktopServices>
 #include <QtGlobal>
 #include "PlaybackCapabilities.h"
 #include "fg/FgConfig.h"
@@ -293,6 +294,9 @@ void NativeHud::confirmPluginInitialization(const QString &providerName, std::fu
 }
 
 void NativeHud::openModal(QString kind, bool returning) {
+    if (!PlatformFeatures::ExternalPlugins && (kind == "plugins" || kind.startsWith("plugin-"))) {
+        return;
+    }
     if (modal == "plugin-install" && kind != modal && !pluginInstall.isEmpty()) {
         pluginInstall = {};
         m_host->cancelPluginInstall();
@@ -1586,6 +1590,12 @@ void NativeHud::action(QString value) {
             const bool enabled = m_host->preference("auto-update") != "off";
             m_host->setPreference("auto-update", enabled ? "off" : "on");
         }
+        return;
+    }
+#endif
+#ifdef RHINE_PRIVACY_URL
+    if (value == "privacy:open") {
+        QDesktopServices::openUrl(QUrl(QStringLiteral(RHINE_PRIVACY_URL)));
         return;
     }
 #endif

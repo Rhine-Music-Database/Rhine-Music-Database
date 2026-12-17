@@ -16,18 +16,34 @@ expected_platform = "IOSSIMULATOR" if simulator else "IOS"
 info = plistlib.loads((app / "Info.plist").read_bytes())
 audit_render((app / "RhineMusicDatabase").read_bytes(), "iOS")
 assert info["CFBundleIdentifier"] == "rhine.music.database"
-plugin_type = "rhine.music.database.plugin-package"
-assert info.get("UISupportsDocumentBrowser") and info.get("LSSupportsOpeningDocumentsInPlace")
-assert any(
-    plugin_type in value.get("LSItemContentTypes", [])
-    for value in info.get("CFBundleDocumentTypes", [])
-), "Missing iOS plugin package document handler"
-assert any(
-    value.get("UTTypeIdentifier") == plugin_type
-    and "rhineplugin" in value.get("UTTypeTagSpecification", {}).get("public.filename-extension", [])
-    for value in info.get("UTExportedTypeDeclarations", [])
-), "Missing iOS plugin package type declaration"
-assert "audio" in info["UIBackgroundModes"]
+distribution = {}
+if "--distribution" in sys.argv:
+    manifest = pathlib.Path(sys.argv[sys.argv.index("--distribution") + 1])
+    distribution = json.loads(manifest.read_text(encoding="utf-8"))
+store = distribution.get("profile") == "appstore"
+if store:
+    assert distribution["updater"] is False and distribution["sentry"] is False
+    assert "CFBundleDocumentTypes" not in info and "UTExportedTypeDeclarations" not in info
+    assert info["CFBundleIcons"]["CFBundlePrimaryIcon"]["CFBundleIconName"] == "AppIcon"
+    assert (app / "Assets.car").is_file()
+    privacy = plistlib.loads((app / "PrivacyInfo.xcprivacy").read_bytes())
+    assert not privacy["NSPrivacyTracking"] and privacy["NSPrivacyAccessedAPITypes"]
+    assert not (app / "RhineAssets/MusicBridge").exists()
+    assert not (app / "Frameworks/NodeMobile.framework").exists()
+    assert not any(app.rglob("*.cjs"))
+else:
+    plugin_type = "rhine.music.database.plugin-package"
+    assert info.get("UISupportsDocumentBrowser") and info.get("LSSupportsOpeningDocumentsInPlace")
+    assert any(
+        plugin_type in value.get("LSItemContentTypes", [])
+        for value in info.get("CFBundleDocumentTypes", [])
+    ), "Missing iOS plugin package document handler"
+    assert any(
+        value.get("UTTypeIdentifier") == plugin_type
+        and "rhineplugin" in value.get("UTTypeTagSpecification", {}).get("public.filename-extension", [])
+        for value in info.get("UTExportedTypeDeclarations", [])
+    ), "Missing iOS plugin package type declaration"
+assert ("audio" in info.get("UIBackgroundModes", [])) == (not store)
 landscape_orientations = {"UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"}
 phone_orientations = info["UISupportedInterfaceOrientations"]
 assert set(phone_orientations) == {"UIInterfaceOrientationPortrait"} | landscape_orientations, (
@@ -95,19 +111,17 @@ assert not any(child.name.lower() == "resources" for child in app.iterdir()), (
     "Legacy bundle layout"
 )
 resources = app / "RhineAssets"
-for name in [
-    "slots.json",
-    "RhineMiSans-regular.otf",
+bridge_files = [
     "MusicBridge/worker.cjs",
     "MusicBridge/ios-runtime.cjs",
     "MusicBridge/NODE-LICENSE",
     "third-party/nodejs-mobile/source.json",
-]:
+]
+for name in ["slots.json", "RhineMiSans-regular.otf"] + ([] if store else bridge_files):
     assert (resources / name).is_file(), f"Missing iOS resource: {name}"
 assert not (resources / "MusicBridge/node").exists()
 frameworks = app / "Frameworks"
-for name in [
-    "NodeMobile",
+for name in ([] if store else ["NodeMobile"]) + [
     "libavcodec",
     "libavformat",
     "libavutil",
@@ -118,13 +132,12 @@ for name in [
         f"Missing framework: {name}"
     )
 sentry = frameworks / "SentryObjC.framework"
-if "--distribution" in sys.argv:
-    manifest = pathlib.Path(sys.argv[sys.argv.index("--distribution") + 1])
-    distribution = json.loads(manifest.read_text(encoding="utf-8"))
+if distribution:
     binary = (app / "RhineMusicDatabase").read_bytes()
     for marker in (b"AppUpdater", b"update:check", b"/releases/latest/download/update.json"):
         assert (marker in binary) == distribution["updater"], marker
-    for resource in (sentry, app / "PrivacyInfo.xcprivacy", app / "SentryCocoa-LICENSE.md"):
+    assert (app / "PrivacyInfo.xcprivacy").exists() == (store or distribution["sentry"])
+    for resource in (sentry, app / "SentryCocoa-LICENSE.md"):
         assert resource.exists() == distribution["sentry"], resource
     assert (b"SentryObjC.framework" in binary) == distribution["sentry"]
 if sentry.exists():

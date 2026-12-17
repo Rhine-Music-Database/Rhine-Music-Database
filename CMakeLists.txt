@@ -122,6 +122,12 @@ set(RHINE_PLUGIN_CORE_SOURCES
     Qt/src/PluginMarketSource.cpp
     Qt/src/PluginMarketSource.h)
 # 桌面播放服务与 iOS 进程内播放共用。此层不依赖 HUD、Qt Quick 或渲染资源。
+if(RHINE_DISTRIBUTION STREQUAL "appstore")
+    set(RHINE_INSTALL_SESSION_SOURCE Qt/src/HostPluginsDisabled.cpp)
+else()
+    set(RHINE_INSTALL_SESSION_SOURCE Qt/src/HostPlugins.cpp)
+endif()
+
 set(RHINE_PLAYBACK_SOURCES
     ${RHINE_PLUGIN_CORE_SOURCES}
     Qt/src/AppIdentity.cpp
@@ -157,7 +163,7 @@ set(RHINE_PLAYBACK_SOURCES
     Qt/src/MusicProviders.h
     Qt/src/PluginService.cpp
     Qt/src/PluginService.h
-    Qt/src/HostPlugins.cpp
+    ${RHINE_INSTALL_SESSION_SOURCE}
     Qt/src/PluginControl.cpp
     Qt/src/PluginControl.h
     Qt/src/LyricsController.cpp
@@ -395,6 +401,9 @@ else()
     set(RHINE_SYSTEM_CORE RhinePlaybackCore)
 endif()
 add_library(RhineCore STATIC ${RHINE_CORE_SOURCES})
+if(RHINE_DISTRIBUTION STREQUAL "appstore")
+    target_compile_definitions(RhineCore PUBLIC RHINE_APP_STORE=1)
+endif()
 if(RHINE_ENABLE_DSP)
     target_sources(RhineCore PRIVATE Qt/src/AcousticTuning.cpp Qt/src/AcousticTuning.h
                                     Qt/src/AutoEq.cpp Qt/src/AutoEq.h)
@@ -815,7 +824,7 @@ if(APPLE)
 endif()
 if(IOS)
     target_sources(RhineCore PRIVATE Qt/src/IOSDisplayLink.mm Qt/src/IOSDisplayLink.h Qt/src/PlatformIOS.mm
-                                     Qt/src/BridgeProcessIOS.cpp Qt/src/BridgeProcess.h)
+                                     Qt/src/BridgeProcess.h)
     target_link_libraries(RhineCore PRIVATE "-framework Security" "-framework UIKit" "-framework QuartzCore"
                                             "-framework MediaPlayer")
     # Xcode 不会把混合目标的 OBJCXX 专用编译选项传给 .mm 文件。
