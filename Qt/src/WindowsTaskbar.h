@@ -25,7 +25,7 @@ class WindowsTaskbar : public QObject, public QAbstractNativeEventFilter {
     void bindWindow(QWindow *window);
     bool nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result) override;
     HWND previewWindow() const { return m_iconHandle; }
-    /// 缩略图请求的 lParam 低字是宽、高字是高（`WM_DWMSENDICONICTHUMBNAIL` 约定）。
+    /// `WM_DWMSENDICONICTHUMBNAIL` 的 lParam 高 16 位是最大宽度，低 16 位是最大高度。
     static QSize thumbnailSizeFromLParam(LPARAM lParam);
 
   protected:
@@ -95,6 +95,12 @@ class WindowsTaskbar : public QObject, public QAbstractNativeEventFilter {
     /// 实际提交给 Explorer 的按钮文案，供自检核对缓存比较有没有漏掉文案变化。
     std::array<QString, 4> m_submittedTips{};
     quint64 m_thumbnailRequests = 0;
+    /// DwmSetIconicThumbnail 返回 SUCCEEDED 的提交次数，供自检区分调用与成功提交。
+    quint64 m_thumbnailSubmissions = 0;
+    /// 最近一次缩略图请求与提交结果，供自检和真机采集核对。
+    QSize m_lastThumbnailRequestSize;
+    QSize m_lastThumbnailBitmapSize;
+    HRESULT m_lastThumbnailHr = E_NOTIMPL;
     /// 实际生效的标签属性，供自检核对 Peek 没有回退到静态位图。
     DWORD m_tabProperties = 0;
     std::function<void(ThumbnailButton)> m_buttonActivation;

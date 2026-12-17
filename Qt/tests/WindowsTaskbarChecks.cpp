@@ -90,8 +90,8 @@ bool runWindowsTaskbarChecks(Engine &engine) {
               !taskbar.buttonFromId(taskbar.buttonId(WindowsTaskbar::ThumbnailButton::Like) + 1),
           "thumbnail button id mapping covers every valid boundary");
 
-    // #163：DWM 只向参与合成的窗口投递 WM_DWMSENDICONICTHUMBNAIL。标签窗口必须真实显示
-    // （全透明 + 不激活），否则悬停预览只剩白色占位。
+    // #163：DWM 通常只向可见窗口投递 WM_DWMSENDICONICTHUMBNAIL；标签窗口需真实显示（全透明 + 不激活）。
+    // 这里只验证预览窗口具有 WS_VISIBLE 样式，不声称验证 DWM 合成结果或真实 Explorer 悬停画面。
     {
         const auto inspect = [&](const char *name, bool ok, const QString &actual) {
             qInfo().noquote() << (ok ? "PASS:" : "FAIL:") << name << "[" << actual << "]";
@@ -102,8 +102,8 @@ bool runWindowsTaskbarChecks(Engine &engine) {
         const bool visible = preview && IsWindowVisible(preview);
         inspect("taskbar creates a preview window for hover thumbnails", preview != nullptr,
                 QStringLiteral("preview=0x%1").arg(quintptr(preview), 0, 16));
-        inspect("the preview window joins DWM composition", visible,
-                QStringLiteral("visible=%1").arg(visible ? 1 : 0));
+        inspect("the preview window has the WS_VISIBLE style", visible,
+                QStringLiteral("IsWindowVisible=%1").arg(visible ? 1 : 0));
         inspect("the preview window is layered, non-activating and not a taskbar app window",
                 (exStyle & WS_EX_LAYERED) && (exStyle & WS_EX_NOACTIVATE) && !(exStyle & WS_EX_APPWINDOW),
                 QStringLiteral("exStyle=0x%1").arg(quint64(exStyle), 0, 16));
@@ -117,8 +117,9 @@ bool runWindowsTaskbarChecks(Engine &engine) {
         inspect("thumbnailWindow prefers the preview window over the main window",
                 preview != nullptr && taskbar.thumbnailWindow() == preview,
                 QStringLiteral("thumbnail=0x%1").arg(quintptr(taskbar.thumbnailWindow()), 0, 16));
-    }    // #163 附：DWM 用 lParam 的高/低位传请求宽高，而 previewImage 取 min(cx,cy) 再 clamp 512，
-    // 宽高互换在产出上必然相同——该断言固定「入口可达 + 取 min + clamp」这条不变量。
+    }
+    // #163 附：WM_DWMSENDICONICTHUMBNAIL 的 lParam 高 16 位是最大宽度、低 16 位是最大高度；
+    // previewImage 按较短边取方形并限制在 512px 内。下面分别验证消息解析与渲染不变量。
     {
         const auto report = [&](const char *name, bool ok, const QString &actual) {
             qInfo().noquote() << (ok ? "PASS:" : "FAIL:") << name << "[" << actual << "]";
@@ -127,17 +128,27 @@ bool runWindowsTaskbarChecks(Engine &engine) {
         MSG request{};
         request.hwnd = tab;
         request.message = WM_DWMSENDICONICTHUMBNAIL;
-        request.lParam = MAKELPARAM(512, 128);
+        request.lParam = MAKELPARAM(128, 512);
         const auto before = taskbar.m_thumbnailRequests;
+        const auto beforeSubmissions = taskbar.m_thumbnailSubmissions;
         qintptr result = -1;
         const bool handled = taskbar.handleWindowEvent(request, &result);
-        report("the DWM thumbnail request reaches the size parser", handled && result == 0 &&
-                                                                       taskbar.m_thumbnailRequests == before + 1,
-               QStringLiteral("handled=%1 result=%2 requests=%3->%4")
+        const auto hr = taskbar.m_lastThumbnailHr;
+        report("the direct taskbar thumbnail handler parses the request and records the submission HRESULT",
+               handled && result == 0 && taskbar.m_thumbnailRequests == before + 1 &&
+                   taskbar.m_thumbnailSubmissions == beforeSubmissions + (SUCCEEDED(hr) ? 1 : 0) &&
+                   taskbar.m_lastThumbnailRequestSize == QSize(512, 128) &&
+                   taskbar.m_lastThumbnailBitmapSize == QSize(128, 128) && hr != E_NOTIMPL,
+               QStringLiteral("handled=%1 result=%2 requests=%3->%4 submissions=%5->%6 hr=0x%7 bitmap=%8x%9")
                    .arg(handled ? 1 : 0)
                    .arg(result)
                    .arg(before)
-                   .arg(taskbar.m_thumbnailRequests));
+                   .arg(taskbar.m_thumbnailRequests)
+                   .arg(beforeSubmissions)
+                   .arg(taskbar.m_thumbnailSubmissions)
+                   .arg(quint32(hr), 8, 16, QLatin1Char('0'))
+                   .arg(taskbar.m_lastThumbnailBitmapSize.width())
+                   .arg(taskbar.m_lastThumbnailBitmapSize.height()));
         const auto wide = taskbar.previewImage(QSize(512, 128));
         const auto tall = taskbar.previewImage(QSize(128, 512));
         report("the thumbnail bitmap honours min(width, height) and the 512 clamp",
@@ -151,20 +162,18 @@ bool runWindowsTaskbarChecks(Engine &engine) {
         const auto showSize = [](const QSize &size) {
             return QStringLiteral("%1x%2").arg(size.width()).arg(size.height());
         };
-        report("the lParam low word is the thumbnail width",
-               parsed(MAKELPARAM(512, 128)) == QSize(512, 128) &&
-                   parsed(MAKELPARAM(128, 512)) == QSize(128, 512),
-               QStringLiteral("512x128->%1 128x512->%2")
-                   .arg(showSize(parsed(MAKELPARAM(512, 128))), showSize(parsed(MAKELPARAM(128, 512)))));
+        report("the lParam high word is the thumbnail max width and the low word is the max height",
+               parsed(MAKELPARAM(128, 512)) == QSize(512, 128) &&
+                   parsed(MAKELPARAM(512, 128)) == QSize(128, 512),
+               QStringLiteral("MAKELPARAM(128,512)->%1 MAKELPARAM(512,128)->%2")
+                   .arg(showSize(parsed(MAKELPARAM(128, 512))), showSize(parsed(MAKELPARAM(512, 128)))));
         report("the lParam parser keeps the two 16-bit halves apart",
                parsed(MAKELPARAM(0, 0)) == QSize(0, 0) &&
                    parsed(MAKELPARAM(0xFFFF, 0xFFFF)) == QSize(65535, 65535) &&
-                   parsed(MAKELPARAM(1, 0xFFFF)) == QSize(1, 65535),
-               QStringLiteral("0x0->%1 FFFFxFFF->%2 1xFFF->%3")
+                   parsed(MAKELPARAM(1, 0xFFFF)) == QSize(65535, 1),
+               QStringLiteral("0x0->%1 FFFF,FFFF->%2 1,FFFF->%3")
                    .arg(showSize(parsed(MAKELPARAM(0, 0))), showSize(parsed(MAKELPARAM(0xFFFF, 0xFFFF))),
                         showSize(parsed(MAKELPARAM(1, 0xFFFF)))));
-        report("swapping width and height cannot change the thumbnail bitmap", wide == tall,
-               QStringLiteral("identical=%1").arg(wide == tall ? 1 : 0));
     }    // 隐藏标签在任务栏上代表主窗口：点击缩略图的还原、系统菜单的最小化/还原、关闭
     // 都要交回主窗口。留在标签上只会操作这颗 1×1 窗口（主窗口仍最小化，关闭只销毁标签）。
     SendMessageW(hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0);
@@ -456,25 +465,34 @@ bool runWindowsTaskbarChecks(Engine &engine) {
     preview.message = WM_DWMSENDICONICTHUMBNAIL;
     preview.lParam = MAKELPARAM(160, 240);
     check(taskbar.nativeEventFilter({}, &preview, &result) && result == 0,
-          "the taskbar window supplies its iconic thumbnail");
+          "the taskbar window's Qt event filter accepts an iconic thumbnail message");
     qintptr liveResult = -1;
     preview.message = WM_DWMSENDICONICLIVEPREVIEWBITMAP;
     check(!taskbar.nativeEventFilter({}, &preview, &liveResult) && liveResult == -1,
           "Peek keeps the main window live instead of a static bitmap");
     {
-        // DWM 的缩略图请求是同步投递到标签 HWND 的，不经过 Qt 的事件过滤器。
-        // 这里用 SendMessageW 复现真实投递：隐藏窗口必须有自己的窗口过程。
+        // 真实环境中 DWM 会同步投递缩略图消息到标签 HWND，不经过 Qt 事件过滤器；
+        // 这里用 SendMessageW 验证标签窗口过程能处理同步消息，不代表 Explorer 真实悬停请求。
         // 最小化等生命周期会让 Qt 重新注册标签，所以每次都取当前句柄。
         const auto liveTab = taskbar.m_iconHandle;
         check(liveTab && IsWindow(liveTab), "the hidden tab is registered for synchronous messages");
         const auto before = taskbar.m_thumbnailRequests;
+        const auto beforeSubmissions = taskbar.m_thumbnailSubmissions;
         check(SendMessageW(liveTab, WM_DWMSENDICONICTHUMBNAIL, 0, MAKELPARAM(160, 240)) == 0 &&
-                  taskbar.m_thumbnailRequests == before + 1,
-              "the hidden tab answers synchronous thumbnail requests");
+                  taskbar.m_thumbnailRequests == before + 1 &&
+                  taskbar.m_thumbnailSubmissions ==
+                      beforeSubmissions + (SUCCEEDED(taskbar.m_lastThumbnailHr) ? 1 : 0) &&
+                  taskbar.m_lastThumbnailHr != E_NOTIMPL &&
+                  taskbar.m_lastThumbnailBitmapSize == QSize(160, 160),
+              "the hidden tab window procedure answers synchronous thumbnail messages and records the submission HRESULT");
         const auto smallBefore = taskbar.m_thumbnailRequests;
+        const auto smallSubmissionsBefore = taskbar.m_thumbnailSubmissions;
         check(SendMessageW(liveTab, WM_DWMSENDICONICTHUMBNAIL, 0, MAKELPARAM(96, 48)) == 0 &&
-                  taskbar.m_thumbnailRequests == smallBefore + 1,
-              "small thumbnails still reach the hidden tab");
+                  taskbar.m_thumbnailRequests == smallBefore + 1 &&
+                  taskbar.m_thumbnailSubmissions == smallSubmissionsBefore + 1 &&
+                  SUCCEEDED(taskbar.m_lastThumbnailHr) &&
+                  taskbar.m_lastThumbnailBitmapSize == QSize(48, 48),
+              "small thumbnail messages reach the hidden tab window procedure and submit successfully");
         MSG filtered{};
         filtered.hwnd = liveTab;
         filtered.message = WM_DWMSENDICONICTHUMBNAIL;

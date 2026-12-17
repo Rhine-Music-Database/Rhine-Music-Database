@@ -251,8 +251,8 @@ void WindowsTaskbar::ensureIconWindow() {
         SetWindowLongPtrW(m_iconHandle, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
         const auto caption = QString::fromLatin1(AppIdentity::DisplayName);
         SetWindowTextW(m_iconHandle, reinterpret_cast<LPCWSTR>(caption.utf16()));
-        // DWM 只给参与合成的窗口投递缩略图请求；不显示的窗口拿不到请求，只能画成白色占位。
-        // 全透明 + 不激活让它在合成里存在，但对用户不可见、也不抢焦点。
+        // DWM 只向可见窗口投递缩略图请求；不可见窗口收不到请求。
+        // 全透明 + 不激活让窗口可见但不打扰用户，也不抢焦点。
         SetLayeredWindowAttributes(m_iconHandle, 0, 0, LWA_ALPHA);
         ShowWindow(m_iconHandle, SW_SHOWNOACTIVATE);
     }
@@ -367,6 +367,9 @@ void WindowsTaskbar::initializePreview() {
     if (FAILED(result)) {
         qWarning() << "Taskbar custom preview setup failed:" << result;
     }
+    m_lastThumbnailRequestSize = {};
+    m_lastThumbnailBitmapSize = {};
+    m_lastThumbnailHr = E_NOTIMPL;
     m_previewConfigured = SUCCEEDED(result);
     // 属性生效后强制提交一次当前状态，避免属性设置前的变更被缓存挡住。
     m_previewStateKey.clear();
@@ -395,6 +398,9 @@ void WindowsTaskbar::resetPreview() {
     m_previewPositionMs = 0;
     m_previewDurationMs = 0;
     m_taskbarTooltipTarget = nullptr;
+    m_lastThumbnailRequestSize = {};
+    m_lastThumbnailBitmapSize = {};
+    m_lastThumbnailHr = E_NOTIMPL;
 }
 
 void WindowsTaskbar::updateTitle() {
@@ -653,17 +659,27 @@ bool WindowsTaskbar::toggleWantsPause() const {
 }
 
 QSize WindowsTaskbar::thumbnailSizeFromLParam(LPARAM lParam) {
-    return QSize(LOWORD(lParam), HIWORD(lParam));
+    return QSize(HIWORD(lParam), LOWORD(lParam));
 }
 
 bool WindowsTaskbar::handleWindowEvent(const MSG &event, qintptr *result) {
     if (event.message == WM_DWMSENDICONICTHUMBNAIL) {
         ++m_thumbnailRequests;
-        const auto picture = previewImage(thumbnailSizeFromLParam(event.lParam));
+        m_lastThumbnailRequestSize = thumbnailSizeFromLParam(event.lParam);
+        m_lastThumbnailBitmapSize = {};
+        m_lastThumbnailHr = E_FAIL;
+        const auto picture = previewImage(m_lastThumbnailRequestSize);
         if (!picture.isNull()) {
+            m_lastThumbnailBitmapSize = picture.size();
             if (const auto bitmap = createBitmap(picture)) {
-                DwmSetIconicThumbnail(event.hwnd, bitmap, 0);
+                m_lastThumbnailHr = DwmSetIconicThumbnail(event.hwnd, bitmap, 0);
                 DeleteObject(bitmap);
+                if (SUCCEEDED(m_lastThumbnailHr)) {
+                    ++m_thumbnailSubmissions;
+                } else {
+                    qWarning("DwmSetIconicThumbnail failed: 0x%08lX",
+                             static_cast<unsigned long>(m_lastThumbnailHr));
+                }
             }
         }
         if (result) {
