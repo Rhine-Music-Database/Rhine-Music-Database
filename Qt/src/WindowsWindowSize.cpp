@@ -199,18 +199,31 @@ void WindowsWindowSize::track(QWindow *window, bool startMaximized) {
 }
 
 namespace {
-// 启动早期 QWindow::devicePixelRatio() 可能还没跟上显示器缩放（150% 机器上仍是 1.0），
-// 直接拿它除物理像素会把客户区放大 1.5 倍。按窗口真实 DPI 折算是可信来源。
-qreal windowScaleFactor(const QWindow &window) {
-    const auto handle = reinterpret_cast<HWND>(window.winId());
-    const UINT dpi = handle ? GetDpiForWindow(handle) : 0;
-    const qreal factor = dpi ? qreal(dpi) / 96. : window.devicePixelRatio();
-    // QT_SCALE_FACTOR 会合法地高于系统 DPI；只有 Qt 的比例落后于窗口真实 DPI 时才采用后者。
-    return std::max(factor > 0. ? factor : 1., window.devicePixelRatio());
-}
-
 bool sameAxis(int a, int b) {
     return std::abs(a - b) <= 2;
+}
+
+bool matchesScale(const QSize &qtSize, const QSize &nativeSize, qreal scale) {
+    return scale > 0. && !qtSize.isEmpty() &&
+           sameAxis(nativeSize.width(), qRound(qtSize.width() * scale)) &&
+           sameAxis(nativeSize.height(), qRound(qtSize.height() * scale));
+}
+
+// 启动早期 QWindow::devicePixelRatio() 可能还没跟上显示器缩放（150% 机器上仍是 1.0）；
+// QT_SCALE_FACTOR 也可让有效 DPR 低于系统 DPI。先信任与原生客户区自洽的 Qt 有效缩放，
+// 只有不一致时才用窗口真实 DPI 与 Qt 比例中较大的一个兜底。
+qreal windowScaleFactor(const QWindow &window, const QSize &nativeSize) {
+    const qreal qtScale = window.devicePixelRatio();
+    if (matchesScale(window.size(), nativeSize, qtScale)) {
+        return qtScale;
+    }
+    const auto handle = reinterpret_cast<HWND>(window.winId());
+    const UINT dpi = handle ? GetDpiForWindow(handle) : 0;
+    const qreal systemScale = dpi ? qreal(dpi) / 96. : 0.;
+    if (systemScale > 0.) {
+        return std::max(systemScale, qtScale > 0. ? qtScale : 1.);
+    }
+    return qtScale > 0. ? qtScale : 1.;
 }
 
 int conservativeAxis(int qtSize, int nativeSize) {
@@ -223,8 +236,9 @@ QSize WindowsWindowSize::logicalClientSize(const QWindow &window) {
     if (!window.handle() || !GetClientRect(reinterpret_cast<HWND>(window.winId()), &client)) {
         return {};
     }
-    const qreal scale = windowScaleFactor(window);
-    return QSize(qRound((client.right - client.left) / scale), qRound((client.bottom - client.top) / scale));
+    const QSize nativeSize(client.right - client.left, client.bottom - client.top);
+    const qreal scale = windowScaleFactor(window, nativeSize);
+    return QSize(qRound(nativeSize.width() / scale), qRound(nativeSize.height() / scale));
 }
 
 QSize WindowsWindowSize::resolvedWindowSize(QSize qtSize, QSize nativeLogicalClient, qreal devicePixelRatio) {
