@@ -1,9 +1,13 @@
 #include "Host.h"
 #include "AppStorage.h"
+#include "AccountService.h"
+#include "PluginControl.h"
 #include "PluginInstaller.h"
 #include "PluginMarketRelease.h"
+#include "PluginMarketSource.h"
 #include "PluginTestPackage.h"
 #include "ProviderRegistry.h"
+#include "NativeScene.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
@@ -24,10 +28,10 @@ bool runIOSBridgeChecks(const QString &root);
 #endif
 
 namespace {
-bool waitFor(const std::function<bool()> &ready) {
+bool waitFor(const std::function<bool()> &ready, int timeoutMs = 2000) {
     QElapsedTimer elapsed;
     elapsed.start();
-    while (!ready() && elapsed.elapsed() < 2000) {
+    while (!ready() && elapsed.elapsed() < timeoutMs) {
         QCoreApplication::processEvents();
         QThread::msleep(1);
     }
@@ -85,7 +89,8 @@ bool checkStartupWindowSizing() {
 
 bool checkMarketReleaseCompatibility() {
     using namespace PluginMarketRelease;
-    const QJsonArray assets{QJsonObject{{"name", "fixture-1.0.0.rhineplugin"}}};
+    const PluginMarketSource source{QUrl(PluginMarketSource::defaultUrl())};
+    const QJsonArray assets{marketAsset("fixture-1.0.0.rhineplugin", "fixture")};
     const QJsonObject latest{{"tag_name", "v2.0.0"}, {"assets", assets},
                              {"body", "Minimum client version: v2.0.0\r\n\r\nSDK commit: fixture"}};
     const QJsonObject proxyLatest{{"tag", "v2.0.0"}, {"files", assets}, {"body", latest["body"]}};
@@ -94,9 +99,6 @@ bool checkMarketReleaseCompatibility() {
     };
     auto withoutPackage = historical("v1.15.0", "Minimum client version: v1.3.25");
     withoutPackage["assets"] = QJsonArray{QJsonObject{{"name", "index.json"}}};
-    const auto hasPackage = [&assets](const QJsonObject &release) {
-        return release["assets"].toArray() == assets;
-    };
     auto draft = historical("v1.12.0", "Minimum client version: v1.3.25");
     draft["draft"] = true;
     auto prerelease = historical("v1.11.0", "Minimum client version: v1.3.25");
@@ -121,8 +123,8 @@ bool checkMarketReleaseCompatibility() {
                     !canUseLatest(latest, v140, true) &&
                     canUseLatest(latest, version("1.4.0-dev"), true) &&
                     canUseLatest(latest, version({}), true) &&
-                    newestCompatible(history, v140, latestRelease, true, hasPackage)["tag_name"] == "v1.10.0" &&
-                    newestCompatible(history, version("1.3.24"), latestRelease, true, hasPackage).isEmpty() &&
+                    source.newestCompatible(history, v140, latestRelease)["tag_name"] == "v1.10.0" &&
+                    source.newestCompatible(history, version("1.3.24"), latestRelease).isEmpty() &&
                     canUseLatest(firstRelease, version("1.3.25"), true) &&
                     !canUseLatest(firstRelease, version("1.3.24"), true) &&
                     !canUseLatest(firstRelease, version("1.3.25"), false);
@@ -144,6 +146,7 @@ bool checkLocalPluginPackage(Host &host) {
     QJsonObject manifest{{"schemaVersion", 2},
                          {"apiVersion", "2.0"},
                          {"id", id},
+                         {"publisher", "Rhine Lab"},
                          {"version", "1.0.0"},
                          {"requiresHost", ">=9999.0.0"},
                          {"requiresClient", "=9999.0.0"},
@@ -176,13 +179,13 @@ bool checkLocalPluginPackage(Host &host) {
         qCritical() << "Incompatible ZIP was not rejected before confirmation" << failure;
         return false;
     }
-    const auto client = PluginInstaller::clientVersion();
+    const auto client = PluginControl::clientVersion();
     manifest.remove("requiresHost");
     manifest["requiresClient"] = client.isEmpty() ? QStringLiteral("=9999.0.0") : "=" + client;
     failure.clear();
     if (!write() || !host.importPluginPackage(url).isEmpty() ||
         !waitFor([&] { return !preview.isEmpty(); }) || preview["format"] != "zip" ||
-        QFileInfo::exists(directory)) {
+        preview["official"] != false || QFileInfo::exists(directory)) {
         qCritical() << "Offline ZIP did not reach confirmation" << failure;
         return false;
     }
@@ -196,7 +199,8 @@ bool checkLocalPluginPackage(Host &host) {
     }
     host.confirmPluginInstall();
     bool ok = waitFor([&] { return !host.pluginInstallPending(); }) && failure.isEmpty() &&
-              host.pluginEnabled(id) && QFileInfo::exists(directory + "/plugin.cjs");
+              host.pluginEnabled(id) && host.pluginDetail(id)["official"] == false &&
+              QFileInfo::exists(directory + "/plugin.cjs");
     const auto localManifest = directory + "/manifest.json";
     const auto read = [](const QString &path) {
         QFile file(path);
@@ -245,6 +249,133 @@ bool checkLocalPluginPackage(Host &host) {
     return ok;
 }
 
+/** 相机目标失效/阈值/缩小动画与详情收敛判据：防止旋转后相机因 m_changed 提前休眠而停在半途。 */
+bool checkIssue154CameraSettlement(const QString &root) {
+    bool ok = true;
+    NativeScene fresh(root);
+    if (!fresh.ready()) {
+        qCritical() << "Issue 154 scene assets unavailable" << root;
+        return false;
+    }
+    if (fresh.cameraSettled()) {
+        qCritical() << "Issue 154 cameraSettled accepted a scene without a camera target";
+        ok = false;
+    }
+
+    NativeScene scene(root);
+    if (!scene.ready()) {
+        qCritical() << "Issue 154 scene assets unavailable" << root;
+        return false;
+    }
+    scene.resize(1920, 1080);
+    if (!scene.review("detail")) {
+        qCritical() << "Issue 154 detail review failed to initialize";
+        return false;
+    }
+    scene.setMode("detail");
+    double time = 2.101;
+    QJsonObject settled;
+    bool settledState = false;
+    int steps = 0;
+    while (steps < 600 && !settledState) {
+        time += 1.0 / 60.0;
+        settled = scene.sample(time);
+        settledState = scene.cameraSettled() && scene.detailSettled() && !scene.changed();
+        ++steps;
+    }
+    if (!settledState) {
+        qCritical() << "Issue 154 detail scene never settled"
+                    << "cameraSettled" << scene.cameraSettled() << "detailSettled"
+                    << scene.detailSettled() << "changed" << scene.changed() << "steps" << steps
+                    << "time" << time;
+        return false;
+    }
+    const auto settledStats = settled["stats"].toObject();
+    if (settled["mode"].toString() != "detail" || settled["detail"].toDouble() < 0.99 ||
+        settledStats["cameraPosition"].toArray().size() != 3 ||
+        settled["eye"].toArray().size() != 3) {
+        qCritical() << "Issue 154 settled detail frame is incomplete" << settled["mode"]
+                    << settled["detail"] << settledStats;
+        ok = false;
+    }
+    const auto repeat = scene.sample(time);
+    const auto repeatStats = repeat["stats"].toObject();
+    if (scene.changed() || repeat["eye"] != settled["eye"] ||
+        repeatStats["cameraPosition"] != settledStats["cameraPosition"] ||
+        repeatStats["fieldOfView"] != settledStats["fieldOfView"]) {
+        qCritical() << "Issue 154 settled frame did not remain stable" << scene.changed()
+                    << repeat["eye"] << repeatStats["cameraPosition"]
+                    << repeatStats["fieldOfView"];
+        ok = false;
+    }
+
+    // resize 清掉目标后，下一次 sample 设置的新目标相对当前相机有 5px/15px 构图差：
+    // 位置差 0.0054 < 0.01 判稳定，0.0163 > 0.01 仍未收敛，且 sample 必须继续报 changed。
+    scene.resize(1920, 1080);
+    if (scene.cameraSettled() || scene.detailSettled()) {
+        qCritical() << "Issue 154 resize kept a stale camera target valid"
+                    << scene.cameraSettled() << scene.detailSettled();
+        ok = false;
+    }
+    scene.sample(time);
+    if (!scene.cameraSettled() || !scene.detailSettled() || scene.changed()) {
+        qCritical() << "Issue 154 resize without a geometry change failed to recover"
+                    << scene.cameraSettled() << scene.detailSettled() << scene.changed();
+        ok = false;
+    }
+    scene.resize(1925, 1080);
+    scene.sample(time);
+    if (!scene.cameraSettled() || !scene.detailSettled() || scene.changed()) {
+        qCritical() << "Issue 154 5px resize exceeded the camera position tolerance"
+                    << scene.cameraSettled() << scene.detailSettled() << scene.changed();
+        ok = false;
+    }
+    scene.resize(1935, 1080);
+    scene.sample(time);
+    if (scene.cameraSettled() || scene.detailSettled() || !scene.changed()) {
+        qCritical() << "Issue 154 15px resize was accepted as settled"
+                    << scene.cameraSettled() << scene.detailSettled() << scene.changed();
+        ok = false;
+    }
+    time += 1.0 / 60.0;
+    scene.sample(time);
+    if (scene.cameraSettled() || scene.detailSettled() || !scene.changed()) {
+        qCritical() << "Issue 154 camera interrupted early while still outside tolerance"
+                    << scene.cameraSettled() << scene.detailSettled() << scene.changed();
+        ok = false;
+    }
+    settledState = false;
+    for (steps = 0; steps < 600 && !settledState; ++steps) {
+        time += 1.0 / 60.0;
+        settled = scene.sample(time);
+        settledState = scene.cameraSettled() && scene.detailSettled() && !scene.changed();
+    }
+    if (!settledState) {
+        qCritical() << "Issue 154 camera never returned to a sleepable state"
+                    << scene.cameraSettled() << scene.detailSettled() << scene.changed();
+        ok = false;
+    }
+    scene.resize(1955, 1080);
+    scene.sample(time);
+    if (scene.cameraSettled()) {
+        qCritical() << "Issue 154 reduced-motion target was unexpectedly settled";
+        ok = false;
+    }
+    scene.reduced(true);
+    if (!scene.cameraSettled()) {
+        qCritical() << "Issue 154 reduced-motion scene was not treated as camera-settled";
+        ok = false;
+    }
+    scene.reduced(false);
+    scene.review("detail");
+    if (scene.detailSettled()) {
+        qCritical() << "Issue 154 review() left detailSettled true";
+        ok = false;
+    }
+    qInfo() << "Issue 154 camera settlement checks:" << (ok ? "passed" : "FAILED");
+    return ok;
+}
+
 }
 
 /** 不创建脚本引擎，验证原生业务可直接使用缓存、账号代数、封面和官方播放边界。 */
@@ -260,6 +391,7 @@ bool runNativeHostChecks(const QString &root) {
 #ifdef Q_OS_WIN
     ok &= checkStartupWindowSizing();
 #endif
+    ok &= checkIssue154CameraSettlement(root);
     // descriptor 在桥启动前加载；core-only 时仍保留 siren/local。
     const auto &registry = ProviderRegistry::instance();
     ok &= registry.contains("siren") && registry.contains("local");
@@ -297,7 +429,7 @@ bool runNativeHostChecks(const QString &root) {
     };
     const QByteArray javascript = "module.exports = { create() { return { dispatchNative() {} }; } };\n";
     const auto indexPath = market.filePath("files.json");
-    enum class IndexFixture { Missing, Valid, WrongDigest, Empty };
+    enum class IndexFixture { Missing, Valid, WrongDigest, MalformedDigest, Empty };
     const auto writeMarket = [&](const QString &version, const QByteArray &script, bool badDigest = false,
                                  IndexFixture indexFixture = IndexFixture::Missing) {
         auto manifest = fixtureManifest;
@@ -332,6 +464,9 @@ bool runNativeHostChecks(const QString &root) {
             auto indexAsset = marketAsset("index.json", indexBytes);
             if (indexFixture == IndexFixture::WrongDigest) {
                 indexAsset["digest"] = "sha256:" + QString(64, '0');
+            }
+            if (indexFixture == IndexFixture::MalformedDigest) {
+                indexAsset["digest"] = "sha256:truncated";
             }
             files.append(indexAsset);
         } else {
@@ -373,6 +508,7 @@ bool runNativeHostChecks(const QString &root) {
         return true;
     };
     ok &= checkIndexFallback(IndexFixture::WrongDigest, "1.0.1", "valid index with a mismatched digest");
+    ok &= checkIndexFallback(IndexFixture::MalformedDigest, "1.0.3", "malformed index digest");
     ok &= checkIndexFallback(IndexFixture::Empty, "1.0.2", "verified index with no packages");
     ok &= writeMarket("1.0.0", javascript, false, IndexFixture::Valid);
     marketplaceHost.refreshPluginMarketplace();
@@ -496,9 +632,13 @@ bool runNativeHostChecks(const QString &root) {
 
     // Cookie 按 provider 写入不同切片；旧代数的响应不能覆盖新登录。
     const auto available = ProviderRegistry::instance().ids();
-    if (available.size() >= 2) {
-        const auto first = available.at(0);
-        const auto second = available.at(1);
+    if (!available.contains("local") || !available.contains("siren")) {
+        qCritical() << "Core providers missing after plugin reload" << available;
+        return false;
+    }
+    {
+        const auto first = QStringLiteral("local");
+        const auto second = QStringLiteral("siren");
         Host scoped(root, true);
         scoped.setProvider(first);
         scoped.acceptCookies(R"(["alpha=one; Path=/"])", scoped.epoch, {}, first);
@@ -517,10 +657,33 @@ bool runNativeHostChecks(const QString &root) {
         scoped.acceptCookies(R"(["alpha=leak; Path=/"])", scoped.epoch, {}, second);
         ok &= Host::credentialCookies(scoped.credentials, first)["alpha"].toString() == "one";
         scoped.logout();
+        ok &= AccountService::hasStoredCredentials(scoped.credentials);
         ok &= Host::credentialCookies(scoped.credentials, first)["alpha"].toString() == "one";
         scoped.setProvider(first);
         scoped.logout();
         ok &= Host::credentialCookies(scoped.credentials, first).isEmpty();
+        ok &= !AccountService::hasStoredCredentials(scoped.credentials);
+#ifndef Q_OS_IOS
+        // 使用实际打包的 Worker，覆盖冷启动排队和运行中的第二次发送。只解析内存歌词。
+        scoped.offline = false;
+        for (const auto &marker : {QStringLiteral("cold"), QStringLiteral("warm")}) {
+            int replies = 0;
+            bool parsed = false;
+            scoped.requestJson("/local/lyrics", {{"content", "[00:01.00]" + marker}},
+                               [&](QJsonObject response, QString error) {
+                                   ++replies;
+                                   const auto doc = response["body"].toObject()["document"].toObject();
+                                   parsed = error.isEmpty() && doc["source"] == "local" &&
+                                            QJsonDocument(doc).toJson().contains(marker.toUtf8());
+                               });
+            if (!waitFor([&] { return replies > 0; }, 10000) || replies != 1 || !parsed) {
+                qCritical() << "Local lyrics round trip failed" << marker;
+                scoped.offline = true;
+                return false;
+            }
+        }
+        scoped.offline = true;
+#endif
     }
     qInfo() << "host check scoped" << ok;
 

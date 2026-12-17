@@ -25,7 +25,7 @@ Item {
     DragHandler {
         target: null
         acceptedDevices: PointerDevice.TouchScreen
-        enabled: !root.stage.compactLayout && !root.backend.state.viewer &&
+        enabled: !tuningInput.track && !root.stage.compactLayout && !root.backend.state.viewer &&
             (!root.stage.ios || root.backend.state.archiveTrackList ||
              !!root.backend.state.modal || root.backend.state.mode === "detail")
         xAxis.enabled: false
@@ -120,28 +120,79 @@ Item {
         }
     }
 
-    // 场景和列表各自接收从本区域开始的拖动，跨区后不切换手势所有者。
-    Item {
-        visible: root.stage.compactLayout && root.backend.state.mode === "archive" && !root.backend.state.modal &&
-            !root.backend.state.viewer && !root.backend.state.lyricsMode && !root.backend.state.commentsMode &&
-            !root.backend.state.archiveColumnsActive
-        width: root.stage.width
-        height: (root.backend.state.archiveListY || 0) * root.stage.stageScale
+    // 设置重绘会替换 Repeater 子项。整次手势由稳定的输入面持有，越界也不切换滑轨。
+    MouseArea {
+        id: tuningInput
+        anchors.fill: parent
+        visible: root.backend.state.modal === "tuning" && !root.backend.state.closing &&
+            !root.backend.state.viewer && root.backend.hits.some(hit => hit.tuningTrack === true)
+        onWidthChanged: track = null
+        onHeightChanged: track = null
+        onVisibleChanged: track = null
+        preventStealing: true
+        property var track: null
+        property point origin
+        property real lastY
+        property string axis: ""
+        property string lastAction: ""
 
-        DragHandler {
-            target: null
-            acceptedDevices: PointerDevice.TouchScreen
-            xAxis.enabled: false
-            property real previousY: 0
-            onActiveChanged: previousY = 0
-            onTranslationChanged: {
-                if (active) {
-                    const delta = translation.y - previousY;
-                    previousY = translation.y;
-                    root.backend.wheelInput(centroid.scenePressPosition.x / root.stage.stageScale, centroid.scenePressPosition.y / root.stage.stageScale, root.stage.compactLayout ? delta : delta / root.stage.stageScale, 0);
-                }
+        function adjust(px) {
+            const fraction = Math.max(0, Math.min(1, (px / root.stage.stageScale - track.x) / track.width));
+            const steps = (track.maximum - track.minimum) / track.step;
+            const value = track.minimum + Math.round(fraction * steps) * track.step;
+            const action = track.action.slice(0, track.action.lastIndexOf(":") + 1) + value;
+            if (action !== lastAction) {
+                lastAction = action;
+                root.backend.action(action);
             }
         }
+
+        onPressed: function(mouse) {
+            const x = mouse.x / root.stage.stageScale;
+            const y = mouse.y / root.stage.stageScale;
+            const hits = root.backend.hits;
+            for (let i = hits.length - 1; i >= 0; --i) {
+                const hit = hits[i];
+                if (x < hit.x || x > hit.x + hit.width || y < hit.y || y > hit.y + hit.height)
+                    continue;
+                if (!hit.tuningTrack)
+                    break;
+                root.stage.focusInputLayer();
+                root.backend.stopSettingsFlick();
+                track = hit;
+                origin = Qt.point(mouse.x, mouse.y);
+                lastY = mouse.y;
+                lastAction = "";
+                axis = "";
+                return;
+            }
+            mouse.accepted = false;
+        }
+        onPositionChanged: function(mouse) {
+            if (!track)
+                return;
+            if (!axis) {
+                const dx = Math.abs(mouse.x - origin.x);
+                const dy = Math.abs(mouse.y - origin.y);
+                if (Math.max(dx, dy) < 5)
+                    return;
+                axis = dx > dy ? "x" : "y";
+            }
+            if (axis === "x")
+                adjust(mouse.x);
+            else if (root.stage.compactLayout)
+                root.backend.dragSettings((lastY - mouse.y) / root.stage.stageScale);
+            else
+                root.backend.wheelInput(origin.x / root.stage.stageScale, origin.y / root.stage.stageScale,
+                    (mouse.y - lastY) / root.stage.stageScale, 0);
+            lastY = mouse.y;
+        }
+        onReleased: function(mouse) {
+            if (track && axis !== "y")
+                adjust(mouse.x);
+            track = null;
+        }
+        onCanceled: track = null
     }
 
     // 在稳定的输入面上区分点击与拖动，内容重绘时仍保留原来的手势目标。
@@ -180,6 +231,7 @@ Item {
         property string scrollGroup: ""
         property string pressedAction: ""
         property string hoverAction: ""
+        property bool outsideTolerance: false
 
         function actionAt(mouseX, mouseY) {
             const stageX = (x + mouseX) / root.stage.stageScale;
@@ -195,7 +247,7 @@ Item {
             return "";
         }
 
-        function finishGesture(released) {
+        function finishGesture(released, mouseX, mouseY) {
             if (!gestureActive) {
                 return;
             }
@@ -210,6 +262,10 @@ Item {
             }
             if (axisLock === "" && action !== "") {
                 root.backend.action(action);
+            } else if (axisLock === "" && action === "" && !outsideTolerance &&
+                       Math.hypot(mouseX - originX, mouseY - originY) <= 6 &&
+                       root.backend.state.lyricsMode && !root.backend.state.modal) {
+                root.backend.action("mobile:lyrics-reveal");
             } else if (axisLock !== "" && Date.now() - lastMoveMs <= 90) {
                 root.backend.flickCompactScroll(velocity, axisLock === "x" ? scrollGroup : "");
             }
@@ -227,6 +283,7 @@ Item {
             velocity = 0;
             lastMoveMs = Date.now();
             axisLock = "";
+            outsideTolerance = false;
             scrollGroup = discover ? root.discoverGroupAt((x + mouse.x) / root.stage.stageScale,
                 (y + mouse.y) / root.stage.stageScale) : "";
             pressedAction = stoppedFlick ? "" : actionAt(mouse.x, mouse.y);
@@ -244,6 +301,9 @@ Item {
             if (axisLock === "") {
                 const dx = Math.abs(mouse.x - originX);
                 const dy = Math.abs(mouse.y - originY);
+                if (dx > 6 || dy > 6) {
+                    outsideTolerance = true;
+                }
                 if (dx > 6) {
                     pressedAction = "";
                 }
@@ -269,7 +329,7 @@ Item {
             root.backend.dragCompactScroll(distance, horizontal ? scrollGroup : "");
         }
 
-        onReleased: finishGesture(visible)
+        onReleased: function (mouse) { finishGesture(visible, mouse.x, mouse.y); }
         onCanceled: finishGesture(false)
         onExited: hoverAction = ""
         onGestureScopeChanged: finishGesture(false)
@@ -332,6 +392,8 @@ Item {
                 root.backend.action(root.backend.state.commentsMode ? "mobile:comments-release" : "mobile:lyrics-release");
             } else if (tapAction) {
                 root.backend.action(tapAction);
+            } else if (root.backend.state.lyricsMode) {
+                root.backend.action("mobile:lyrics-reveal");
             }
         }
         onCanceled: {

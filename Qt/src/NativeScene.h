@@ -20,6 +20,9 @@
 
 class NativeViewer;
 
+/// 相同单元格且列内容未变化时不重建曲库场景，避免无关状态更新触发全场景重绘。
+bool archiveSceneNeedsRebuild(bool sameCell, bool sameColumns);
+
 class NativeScene {
   public:
     explicit NativeScene(QString root);
@@ -40,6 +43,7 @@ class NativeScene {
     bool viewerOpen() const;
     bool viewerTargetVisible() const;
     bool detailSettled() const;
+    bool cameraSettled() const;
     bool archiveOverviewBreathingOnly() const;
     bool themeSettled() const {
         return m_theme.settled(m_clock);
@@ -286,6 +290,10 @@ class NativeScene {
     Cell m_origin;
     Vector m_eye{-62.26, 35.98, 43.28};
     Vector m_aim{-0.5, 1.1, 0.4};
+    Vector m_eyeTarget;
+    Vector m_aimTarget;
+    double m_fovTarget = 6.15;
+    bool m_cameraTargetValid = false;
     Matrix m_view;
     Matrix m_projection;
     Matrix m_aoProjection;

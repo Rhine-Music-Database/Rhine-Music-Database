@@ -1,4 +1,5 @@
 #include <QtGlobal>
+#include "PlaybackCapabilities.h"
 #include "fg/FgConfig.h"
 #include "GraphicsBackend.h"
 #include "NativeHud.h"
@@ -12,9 +13,11 @@
 #include "MusicData.h"
 #include "MusicDiscover.h"
 #include "ProviderRegistry.h"
+#include "PluginSettings.h"
 #include "render/RenderModePolicy.h"
 #include <QGuiApplication>
 #include <QJsonDocument>
+#include <QMap>
 #include <QPointer>
 #include <QStyleHints>
 #include <QUrl>
@@ -126,69 +129,71 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
 #endif
     discRotation = PlatformFeatures::discRotationAvailable() && host->preference("disc-rotation") == "on";
     m_boxedPlayButton = host->preference("play-button-style") == "boxed";
+    m_musicVideoActive = PlatformFeatures::MusicVideo && host->preference("mv-auto") == "on";
     const auto *textScaleSetting = SettingsSchema::find("text-scale");
     m_interfaceScale =
         PlatformFeatures::textScaleAvailable()
             ? SettingsSchema::read(*textScaleSetting, settingsContext()).canonical.toInt() / 100.
             : 1.;
-    if (PlatformFeatures::desktopHudAvailable()) {
-        const auto bindTrackAction = [this, host](const QString &key, MusicLibrary::TrackAction &target) {
-            const auto *setting = SettingsSchema::find(key);
-            const auto apply = [this, setting, &target](const QString &value) {
-                const auto mode = SettingsSchema::normalize(*setting, settingsContext(), value);
-                target = mode == "details" ? MusicLibrary::TrackAction::Details
-                       : mode == "play"    ? MusicLibrary::TrackAction::Play
-                                           : MusicLibrary::TrackAction::Preview;
-            };
-            apply(host->preference(key));
-            connect(host, &Host::preferenceChanged, this, [key, apply](const QString &changed, const QString &value) {
-                if (changed == key) {
-                    apply(value);
-                }
-            });
+    const auto bindTrackAction = [this, host](const QString &key, MusicLibrary::TrackAction &target) {
+        const auto *setting = SettingsSchema::find(key);
+        const auto apply = [this, setting, &target](const QString &value) {
+            const auto mode = SettingsSchema::normalize(*setting, settingsContext(), value);
+            target = mode == "details" ? MusicLibrary::TrackAction::Details
+                   : mode == "play"    ? MusicLibrary::TrackAction::Play
+                                       : MusicLibrary::TrackAction::Preview;
         };
-        bindTrackAction("archive-disc-action", m_discClickAction);
-        const auto *doubleClickSetting = SettingsSchema::find("archive-disc-double-click-action");
-        const auto applyDoubleClick = [this, doubleClickSetting](const QString &value) {
-            const auto mode = SettingsSchema::normalize(*doubleClickSetting, settingsContext(), value);
-            if (mode == "details") {
-                m_discDoubleClickAction = MusicLibrary::TrackAction::Details;
-            } else if (mode == "play") {
-                m_discDoubleClickAction = MusicLibrary::TrackAction::Play;
-            } else {
-                m_discDoubleClickAction.reset();
-            }
-        };
-        applyDoubleClick(host->preference("archive-disc-double-click-action"));
-        connect(host, &Host::preferenceChanged, this, [applyDoubleClick](const QString &changed, const QString &value) {
-            if (changed == "archive-disc-double-click-action") {
-                applyDoubleClick(value);
+        apply(host->preference(key));
+        connect(host, &Host::preferenceChanged, this, [key, apply](const QString &changed, const QString &value) {
+            if (changed == key) {
+                apply(value);
             }
         });
-        bindTrackAction("archive-enter-action", m_enterAction);
-        bindTrackAction("archive-track-key-action", m_trackKeyAction);
-        bindTrackAction("archive-wheel-action", m_wheelAction);
-        bindTrackAction("archive-drag-action", m_dragAction);
-        m_columnKeyPlays = host->preference("archive-column-key-action") == "play";
-        m_verticalCollections =
-            ArchiveKeyboard::verticalCollections(host->preference(ArchiveKeyboard::PreferenceKey));
-        m_showArchiveTutorial = host->preference("archive-tutorial") != "off";
-        connect(host, &Host::preferenceChanged, this, [this](const QString &key, const QString &value) {
-            if (key == "archive-column-key-action") {
-                m_columnKeyPlays = value == "play";
-            } else if (key == ArchiveKeyboard::PreferenceKey) {
-                m_verticalCollections = ArchiveKeyboard::verticalCollections(value);
-                m_host->invalidate();
-            } else if (key == "archive-tutorial") {
-                m_showArchiveTutorial = value != "off";
-                m_host->invalidate();
-            }
-        });
-    }
+    };
+    bindTrackAction("archive-disc-action", m_discClickAction);
+    const auto *doubleClickSetting = SettingsSchema::find("archive-disc-double-click-action");
+    const auto applyDoubleClick = [this, doubleClickSetting](const QString &value) {
+        const auto mode = SettingsSchema::normalize(*doubleClickSetting, settingsContext(), value);
+        if (mode == "details") {
+            m_discDoubleClickAction = MusicLibrary::TrackAction::Details;
+        } else if (mode == "play") {
+            m_discDoubleClickAction = MusicLibrary::TrackAction::Play;
+        } else {
+            m_discDoubleClickAction.reset();
+        }
+    };
+    applyDoubleClick(host->preference("archive-disc-double-click-action"));
+    connect(host, &Host::preferenceChanged, this, [applyDoubleClick](const QString &changed, const QString &value) {
+        if (changed == "archive-disc-double-click-action") {
+            applyDoubleClick(value);
+        }
+    });
+    bindTrackAction("archive-enter-action", m_enterAction);
+    bindTrackAction("archive-track-key-action", m_trackKeyAction);
+    bindTrackAction("archive-wheel-action", m_wheelAction);
+    bindTrackAction("archive-drag-action", m_dragAction);
+    m_columnKeyPlays = host->preference("archive-column-key-action") == "play";
+    m_verticalCollections =
+        ArchiveKeyboard::verticalCollections(host->preference(ArchiveKeyboard::PreferenceKey));
+    m_showArchiveTutorial = host->preference("archive-tutorial") != "off";
+    connect(host, &Host::preferenceChanged, this, [this](const QString &key, const QString &value) {
+        if (key == "archive-column-key-action") {
+            m_columnKeyPlays = value == "play";
+        } else if (key == ArchiveKeyboard::PreferenceKey) {
+            m_verticalCollections = ArchiveKeyboard::verticalCollections(value);
+            m_host->invalidate();
+        } else if (key == "archive-tutorial") {
+            m_showArchiveTutorial = value != "off";
+            m_host->invalidate();
+        }
+    });
     connect(host, &Host::preferenceChanged, this,
             [this, textScaleSetting](const QString &key, const QString &value) {
                 if (key == "play-button-style") {
                     m_boxedPlayButton = value == "boxed";
+                } else if (PlatformFeatures::MusicVideo && key == "mv-auto") {
+                    m_musicVideoActive = value == "on";
+                    m_host->invalidate();
                 } else if (key == textScaleSetting->binding.preferenceKey &&
                            PlatformFeatures::textScaleAvailable()) {
                     const auto percent =
@@ -208,9 +213,12 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
     if (hasMaskStrength) {
         archiveMaskStrength = std::clamp(savedMaskStrength, 0, 100);
     }
-    connect(&host->updater, &AppUpdater::updateAvailable, this, [this] {
-        m_music->status = "发现新版本 " + m_host->updater.latestVersion() + "，可在设置中前往发布页面更新";
+#if RHINE_UPDATER
+    connect(&m_updater, &AppUpdater::changed, host, &Host::invalidate);
+    connect(&m_updater, &AppUpdater::updateAvailable, this, [this] {
+        m_music->status = "发现新版本 " + m_updater.latestVersion() + "，可在设置中前往发布页面更新";
     });
+#endif
     connect(music, &MusicLibrary::invalidated, this, &NativeHud::finishPage);
     connect(music, &MusicLibrary::invalidated, this, &NativeHud::ensureSearchFilled);
     connect(music, &MusicLibrary::invalidated, this, [this] {
@@ -344,9 +352,11 @@ void NativeHud::openModal(QString kind, bool returning) {
     // 换页时收起所有下拉块，避免展开状态跨页面残留。
     expandedPreference.clear();
     cacheMessage.clear();
+#if RHINE_SENTRY
     if (!sentryDiagnosticBusy) {
         sentryDiagnosticMessage.clear();
     }
+#endif
     motion.set(true, lastTime, reduced);
     if (opening) {
         playSurfaceSound(!returning);
@@ -397,7 +407,16 @@ void NativeHud::openModal(QString kind, bool returning) {
             m_music->resumePendingSearch();
         }
     }
+    if (kind == "tuning") {
+        m_tuningMode = m_host->preference("tuning-mode");
+        m_settingsSearch.clear();
+        m_settingsMatches.clear();
+        m_settingsTarget.clear();
+        m_settingsFocus.clear();
+        m_confirmTuningReset = false;
+    }
     if (kind == "settings") {
+        m_confirmTuningReset = false;
         if (categorizedSettingsOpen()) {
             m_settingsSearch.clear();
             m_settingsMatches.clear();
@@ -447,7 +466,7 @@ void NativeHud::closeModal() {
     }
     const bool directNavigation =
         m_responsive.compact() && !desktopSettingsOpen() &&
-        QStringList{"search", "discover", "settings", "saved", "quality"}.contains(modal);
+        QStringList{"search", "discover", "settings", "tuning", "saved", "quality"}.contains(modal);
     motion.set(false, lastTime, reduced || directNavigation);
     if (wasOpen) {
         playSurfaceSound(false);
@@ -791,18 +810,32 @@ void NativeHud::form(QJsonObject fields) {
     }
 }
 
+QString NativeHud::playlistVisibilityAction(const Row &row, int lane) {
+    const auto &item = row.value;
+    const auto id = item["id"].toString();
+    if ((lane != 2 && lane != 3) || item["kind"] != "playlist" || id.isEmpty() ||
+        item["virtual"].toBool() || item["special"].toBool()) {
+        return {};
+    }
+    const auto encoded = QString::fromLatin1(QUrl::toPercentEncoding(id));
+    return row.index < 0 ? "music:restore-hidden-playlist:" + encoded
+                         : "music:hide-playlist:" + QString::number(lane) + ":" + encoded;
+}
+
 /** 查询分组只缓存当前修订；原始索引保留给资料库选择，合唱曲目可进入多个组。 */
 QVector<NativeHud::Row> NativeHud::rows(int lane) {
     if (lane < 0 || lane >= 5) {
         return {};
     }
+    const bool personal = modal == "saved" && (lane == 2 || lane == 3);
     const auto filter = modal == "saved" ? query.toLower() : QString();
     const bool search = lane == 0 && aggregateSearchOpen();
     const auto tag = search ? m_searchTag : QString();
     const auto grouping = search ? QStringLiteral("none") : groupBy;
     const auto key = QString::fromUtf8(
         QJsonDocument(QJsonArray{lane, m_music->provider, double(m_music->accountGeneration()),
-                                 m_music->lists[lane].size(), filter, grouping, activeGroup, search, tag,
+                                 modal == "saved", m_music->uid, m_music->providerVariant, filter,
+                                 grouping, activeGroup, search, tag,
                                  search ? double(m_music->searchPlaylistRevision()) : 0.,
                                  search ? searchResultRowHeight(false) : 0., search ? searchResultRowHeight(true) : 0.,
                                  search ? query.trimmed() : QString(), search ? m_music->keyword : QString()})
@@ -817,11 +850,10 @@ QVector<NativeHud::Row> NativeHud::rows(int lane) {
     double top = 0.;
     for (int index = 0; index < m_music->lists[lane].size(); ++index) {
         const auto value = m_music->lists[lane].at(index).toObject();
-        const auto title = value["title"].toString() + value["artist"].toString() + value["id"].toString();
         const bool tagged = tag.isEmpty() || value["kind"] == tag ||
                             (tag == "library" && value["searchLibrary"].toBool()) ||
                             (tag == "online" && value["searchOnline"].toBool());
-        if (tagged && (filter.isEmpty() || title.toLower().contains(filter))) {
+        if (tagged) {
             const auto identity = search ? value["kind"].toString() + ':' + PlaybackQueue::identity(value) : QString();
             values.append({index, value, {}, identity, top});
             top += searchResultRowHeight(false);
@@ -832,6 +864,35 @@ QVector<NativeHud::Row> NativeHud::rows(int lane) {
                     top += searchResultRowHeight(true);
                 }
             }
+        }
+    }
+    // 仅在个人库补回隐藏行，保留其他行在原始列表中的索引供“查看”使用。
+    if (personal) {
+        QMultiMap<int, QJsonObject> hidden;
+        for (const auto &record : m_music->hiddenPlaylists()) {
+            const auto object = record.toObject();
+            for (const auto &entry : object["entries"].toArray()) {
+                const auto saved = entry.toObject();
+                const auto item = saved["item"].toObject();
+                if (saved["lane"].toInt() == lane && item["kind"] == "playlist" &&
+                    item["id"] == object["id"] && !item["id"].toString().isEmpty()) {
+                    hidden.insert(saved["fullPos"].toInt(saved["position"].toInt()), item);
+                    break;
+                }
+            }
+        }
+        for (auto it = hidden.cbegin(); it != hidden.cend(); ++it) {
+            values.insert(std::clamp(it.key(), 0, int(values.size())), Row{-1, it.value(), {}});
+        }
+    }
+    if (modal == "saved") {
+        m_savedLoadedCount = int(values.size());
+        if (!filter.isEmpty()) {
+            values.removeIf([&filter](const Row &row) {
+                const auto &item = row.value;
+                const auto title = item["title"].toString() + item["artist"].toString() + item["id"].toString();
+                return !title.contains(filter, Qt::CaseInsensitive);
+            });
         }
     }
     const bool songs = std::any_of(values.cbegin(), values.cend(),
@@ -1094,7 +1155,7 @@ void NativeHud::playerAction(const QStringList &parts) {
         // 任务栏那颗按钮按图标显示的播放意图发命令：缓冲时 requested=true、playing=false，
         // 交给 toggle() 会被判成「恢复」，点了没反应。
         if (!player.current.isEmpty()) {
-            player.setPaused(name == "pause");
+            player.setPaused(name == "pause", true);
         }
     } else if (name == "prev" || name == "next") {
         player.next(name == "prev" ? -1 : 1);
@@ -1144,7 +1205,15 @@ void NativeHud::action(QString value) {
     }
     stopSettingsFlick();
     stopCompactFlick();
-    if (value == "settings" && compactSettingsOpen() && !closing &&
+#if RHINE_DSP
+    if (value == "tuning" && PlaybackCapabilities::tuningAvailable()) {
+        if (modal != "tuning" || closing) {
+            openModal("tuning");
+        }
+        return;
+    }
+#endif
+    if (value == "settings" && modal == "settings" && compactSettingsOpen() && !closing &&
         (!m_settingsShowCategories || !m_settingsSearch.isEmpty())) {
         value = "settings:index";
     }
@@ -1201,6 +1270,12 @@ void NativeHud::action(QString value) {
         !PlatformFeatures::discRotationAvailable()) {
         return;
     }
+    if (m_responsive.compact() && value == "mobile:lyrics-reveal") {
+        if (lyricsMode && modal.isEmpty()) {
+            revealLyricsControls();
+        }
+        return;
+    }
     if (m_responsive.compact() && lyricsMode && modal.isEmpty() &&
         (value.startsWith("player:") || value.startsWith("mobile:lyrics"))) {
         revealLyricsControls();
@@ -1231,15 +1306,17 @@ void NativeHud::action(QString value) {
         }
         return;
     }
-    if (m_responsive.compact() && isPlaylistSearchScoped() && value.startsWith("music:result:")) {
+    if (isPlaylistSearchScoped() && (value.startsWith("music:result:") || value.startsWith("music:search-play:"))) {
+        if (!m_playlistSearchComplete) {
+            return;
+        }
         const auto parts = value.split(':');
         bool indexValid = false;
-        bool laneValid = false;
-        const auto lane = parts.value(2).toInt(&laneValid);
         const auto index = parts.value(3).toInt(&indexValid);
-        const bool played = laneValid && indexValid &&
-                            (lane == 0 ? m_music->playDirectoryIndex(index)
-                                       : lane == 1 && m_music->playSourceIndex(1, index));
+        const bool likedSearch = m_playlistSearchScope && m_playlistSearchScope->lane == 1;
+        const bool played = indexValid &&
+                            (likedSearch ? m_music->playSourceIndex(1, index)
+                                         : m_music->playDirectoryIndex(index));
         if (played) {
             closeModal();
         }
@@ -1426,6 +1503,25 @@ void NativeHud::action(QString value) {
         applyAudioCacheAction(value);
         return;
     }
+    if (value.startsWith("plugin-setting:")) {
+        const auto rest = value.mid(15);
+        const auto first = rest.indexOf(':');
+        const auto second = rest.indexOf(':', first + 1);
+        if (first > 0 && second > first) {
+            const auto provider = rest.left(first);
+            const auto id = rest.mid(first + 1, second - first - 1);
+            const auto rawValue = rest.mid(second + 1);
+            for (const auto &entry : ProviderRegistry::instance().pluginSettings(provider)) {
+                const auto definition = entry.toObject();
+                if (definition.value("id").toString() == id) {
+                    m_host->setPreference(PluginSettings::preferenceKey(provider, id),
+                                          PluginSettings::effectiveValue(definition, rawValue));
+                    break;
+                }
+            }
+        }
+        return;
+    }
     if (value.startsWith("setting:")) {
         // Schema 控件使用 setting:<id>:<value> 写入；旧版动作字符串仍由各自分支处理。
         const auto rest = value.mid(8);
@@ -1436,20 +1532,21 @@ void NativeHud::action(QString value) {
         return;
     }
 
+#if RHINE_UPDATER
     if (value.startsWith("update:")) {
-        auto &updater = m_host->updater;
         if (value == "update:check") {
-            updater.check();
+            m_updater.check();
         } else if (value == "update:cancel") {
-            updater.cancel();
+            m_updater.cancel();
         } else if (value == "update:release") {
-            updater.openRelease();
+            m_updater.openRelease();
         } else if (value == "update:auto") {
             const bool enabled = m_host->preference("auto-update") != "off";
             m_host->setPreference("auto-update", enabled ? "off" : "on");
         }
         return;
     }
+#endif
     if (value == "history:clear") {
         m_music->clearHistory([owner = QPointer(this)](QJsonArray items) {
             if (!owner) {
@@ -1550,7 +1647,7 @@ void NativeHud::action(QString value) {
         return;
     }
     if (value == "archive:tab-mode") {
-        if (modal.isEmpty() && supportsTrackList()) {
+        if (modal.isEmpty() && !m_responsive.compact() && supportsTrackList()) {
             trackListMode = !trackListMode;
         }
         return;
@@ -1654,48 +1751,62 @@ void NativeHud::action(QString value) {
         return;
     }
     if (value == "plugins") {
-        pluginManagerMessage.clear();
-        openModal("plugins", modal == "plugin-detail");
-        // 市场索引可能在应用运行期间更新，进入面板时总是重新读取，避免显示过期版本。
-        m_host->refreshPluginMarketplace();
+        // 市场扫描会跑同步校验器（嵌套事件循环），必须等本次输入处理完全退出后再进入。
+        QTimer::singleShot(0, this, [this] {
+            pluginManagerMessage.clear();
+            openModal("plugins", modal == "plugin-detail");
+            // 市场索引可能在应用运行期间更新，进入面板时总是重新读取，避免显示过期版本。
+            m_host->refreshPluginMarketplace();
+        });
         return;
     }
     if (value == "plugin:refresh") {
-        m_host->refreshPluginMarketplace();
+        QTimer::singleShot(0, this, [this] { m_host->refreshPluginMarketplace(); });
         return;
     }
     if (value == "plugin:import-package") {
-        emit pluginPackageRequested();
+        // FileDialog.open() 在 Windows 上会进原生模态循环，同样要等输入栈退出。
+        QTimer::singleShot(0, this, [this] { emit pluginPackageRequested(); });
         return;
     }
     if (value == "plugin:confirm-install" && modal == "plugin-install") {
-        pluginInstall = {};
-        openModal("plugins");
-        m_host->confirmPluginInstall();
+        QTimer::singleShot(0, this, [this] {
+            if (modal != "plugin-install") {
+                return;
+            }
+            pluginInstall = {};
+            openModal("plugins");
+            m_host->confirmPluginInstall();
+        });
         return;
     }
     if (value.startsWith("plugin:market:")) {
-        const auto error = m_host->installMarketplacePlugin(value.mid(QString("plugin:market:").size()));
-        pluginManagerMessage = error;
-        if (error.isEmpty()) {
-            openModal("plugins");
-        }
-        m_host->invalidate();
+        const auto id = value.mid(QString("plugin:market:").size());
+        QTimer::singleShot(0, this, [this, id] {
+            const auto error = m_host->installMarketplacePlugin(id);
+            pluginManagerMessage = error;
+            if (error.isEmpty()) {
+                openModal("plugins");
+            }
+            m_host->invalidate();
+        });
         return;
     }
     if (value.startsWith("plugin:toggle:")) {
         const auto id = value.mid(QString("plugin:toggle:").size());
-        const auto enabled = m_host->pluginEnabled(id);
-        if (enabled && m_music && id == m_music->provider) {
-            pluginManagerMessage = QStringLiteral("请先切换到其他来源后再禁用插件");
+        QTimer::singleShot(0, this, [this, id] {
+            const auto enabled = m_host->pluginEnabled(id);
+            if (enabled && m_music && id == m_music->provider) {
+                pluginManagerMessage = QStringLiteral("请先切换到其他来源后再禁用插件");
+                m_host->invalidate();
+                return;
+            }
+            const auto error = m_host->setPluginEnabled(id, !enabled);
+            pluginManagerMessage = !error.isEmpty() ? error
+                                   : enabled        ? QStringLiteral("已禁用插件")
+                                                    : QStringLiteral("已启用插件");
             m_host->invalidate();
-            return;
-        }
-        const auto error = m_host->setPluginEnabled(id, !enabled);
-        pluginManagerMessage = !error.isEmpty() ? error
-                               : enabled        ? QStringLiteral("已禁用插件")
-                                                : QStringLiteral("已启用插件");
-        m_host->invalidate();
+        });
         return;
     }
     if (value.startsWith("plugin:detail:")) {
@@ -1705,9 +1816,12 @@ void NativeHud::action(QString value) {
         return;
     }
     if (value.startsWith("plugin:rollback:")) {
-        const auto error = m_host->rollbackPlugin(value.mid(QString("plugin:rollback:").size()));
-        pluginManagerMessage = error;
-        m_host->invalidate();
+        const auto id = value.mid(QString("plugin:rollback:").size());
+        QTimer::singleShot(0, this, [this, id] {
+            const auto error = m_host->rollbackPlugin(id);
+            pluginManagerMessage = error;
+            m_host->invalidate();
+        });
         return;
     }
     if (value.startsWith("plugin:uninstall:")) {
@@ -1729,13 +1843,15 @@ void NativeHud::action(QString value) {
         const QPointer<Host> host(m_host);
         const QPointer<NativeHud> owner(this);
         m_confirm = [host, owner, id] {
-            if (!host || !owner) {
-                return;
-            }
-            const auto error = host->uninstallPlugin(id);
-            owner->pluginManagerMessage = error.isEmpty() ? QStringLiteral("插件已卸载") : error;
-            host->invalidate();
-            owner->openModal("plugins");
+            QTimer::singleShot(0, owner.data(), [host, owner, id] {
+                if (!host || !owner) {
+                    return;
+                }
+                const auto error = host->uninstallPlugin(id);
+                owner->pluginManagerMessage = error.isEmpty() ? QStringLiteral("插件已卸载") : error;
+                host->invalidate();
+                owner->openModal("plugins");
+            });
         };
         openModal("confirm");
         return;
@@ -1771,7 +1887,12 @@ void NativeHud::action(QString value) {
         const auto name = parts.value(1);
         const auto roots = music.local->roots();
         if ((name == "folder" || name == "files") && !music.local->busy) {
-            emit localImportRequested(name == "folder");
+            // 原生目录/文件选择器会起嵌套事件循环，必须等输入处理栈退出。
+            QTimer::singleShot(0, this, [this, folder = (name == "folder")] {
+                if (m_music && m_music->isLocal() && !m_music->local->busy) {
+                    emit localImportRequested(folder);
+                }
+            });
         } else if (name == "rescan") {
             music.local->rescan();
         } else if (name == "cancel") {
@@ -1814,6 +1935,16 @@ void NativeHud::action(QString value) {
     }
     if (value.startsWith("discover:")) {
         auto &discover = *music.discover;
+        auto leaveLyrics = [&] {
+            if (!lyricsMode) {
+                return false;
+            }
+            lyricsMode = false;
+            music.followPlaybackForLyrics = false;
+            suspendLyricsControls();
+            m_lyricsBrowse.reset();
+            return true;
+        };
         const auto name = parts.value(1);
         if (name == "tab") {
             discoverScroll = 0;
@@ -1824,32 +1955,54 @@ void NativeHud::action(QString value) {
                 discover.loadCategories();
             }
         } else if (name == "item") {
+            bool indexValid = false;
             if (parts.size() >= 4) {
                 const auto displaySection = parts.value(2);
                 const auto source = displaySection == "featured" || displaySection == "recommended"
                                         ? QStringLiteral("playlists")
                                         : displaySection;
-                discover.openSection(source, parts.value(3).toInt());
+                const auto index = parts.value(3).toInt(&indexValid);
+                const auto section = discover.sections.constFind(source);
+                if (!indexValid || section == discover.sections.cend() || index < 0 ||
+                    index >= section->items.size()) {
+                    return;
+                }
+                leaveLyrics();
+                discover.openSection(source, index);
             } else {
-                discover.open(parts.value(2).toInt());
+                const auto index = parts.value(2).toInt(&indexValid);
+                if (!indexValid || index < 0 || index >= discover.items.size()) {
+                    return;
+                }
+                leaveLyrics();
+                discover.open(index);
             }
             closeModal();
         } else if (name == "section-retry") {
             discover.ensureSection(parts.value(2));
         } else if (name == "open") {
+            const bool hadLyrics = leaveLyrics();
             if (music.openDaily()) {
                 closeModal();
+            } else if (hadLyrics) {
+                lyricsMode = true;
+                music.followPlaybackForLyrics = true;
             }
         } else if (name == "play-daily") {
+            const bool hadLyrics = leaveLyrics();
             if (music.openDaily()) {
                 music.playDirectory();
                 closeModal();
+            } else if (hadLyrics) {
+                lyricsMode = true;
+                music.followPlaybackForLyrics = true;
             }
         } else if (name == "play") {
             bool indexValid = false;
             const auto index = parts.value(2).toInt(&indexValid);
             if (indexValid && index >= 0 && index < discover.items.size()) {
                 const auto item = discover.items.at(index).toObject();
+                leaveLyrics();
                 if (music.openArchiveCollection(item, true, true)) {
                     closeModal();
                 } else {
@@ -2374,7 +2527,7 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
     if (frame.isEmpty()) {
         return;
     }
-    if (modal == "settings" && !closing && (value == "ArrowDown" || value == "ArrowUp")) {
+    if (categorizedSettingsOpen() && !closing && (value == "ArrowDown" || value == "ArrowUp")) {
         const auto movement = value == "ArrowDown" ? 66. : -66.;
         settingsScroll = std::clamp(settingsScroll + movement, 0., settingsScrollMaximum());
         return;
@@ -2450,7 +2603,9 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
                 m_lyricsBrowse.reset();
                 commentsMode = false;
             } else {
-                m_music->selectArchiveTrack(qint64(m_music->archiveTrackIndex()) + step, action, true);
+                const bool cyclic = !archiveTrackListActive();
+                const qint64 next = qint64(m_music->archiveTrackIndex()) + step;
+                m_music->selectArchiveTrack(cyclic ? next : std::max<qint64>(0, next), action, cyclic);
             }
             return;
         }
@@ -2474,12 +2629,12 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
         m_music->player.toggle();
         return;
     }
-    // “切歌不打开详情”开启后，资料库回车直接播放当前曲目。
     if (frame["mode"] == "archive" && m_music->archiveViewing() &&
         (value == "PageUp" || value == "PageDown")) {
-        m_music->archiveMoveTrack(value == "PageUp" ? -8 : 8, skipDetailOnSwitch);
+        m_music->archiveMoveTrack(value == "PageUp" ? -8 : 8, false);
         return;
     }
+    // “切歌不打开详情”开启后，资料库回车直接播放当前曲目。
     if (value == "Enter" && enterPlaysSelection()) {
         action("music:play");
         return;
@@ -2501,7 +2656,7 @@ bool NativeHud::supportsTrackList() const {
 }
 
 void NativeHud::clickArchiveDisc(int index) {
-    auto action = m_responsive.compact() ? MusicLibrary::TrackAction::Play : m_discClickAction;
+    auto action = m_discClickAction;
     if (m_discDoubleClickAction == MusicLibrary::TrackAction::Play) {
         action = MusicLibrary::TrackAction::Preview;
     }
@@ -2516,9 +2671,15 @@ void NativeHud::doubleClickArchiveDisc(int index) {
 
 void NativeHud::scrollArchiveTracks(int step) {
     if (step != 0) {
-        const auto action = m_responsive.compact() ? MusicLibrary::TrackAction::Preview : m_wheelAction;
-        m_music->selectArchiveTrack(qint64(m_music->archiveTrackIndex()) + step, action, true);
+        const auto action = m_wheelAction;
+        const qint64 next = qint64(m_music->archiveTrackIndex()) + step;
+        const bool cyclic = !archiveTrackListActive();
+        m_music->selectArchiveTrack(cyclic ? next : std::max<qint64>(0, next), action, cyclic);
     }
+}
+
+void NativeHud::commitArchiveWheelTrack(int target) {
+    m_music->selectArchiveTrack(target, m_wheelAction, false);
 }
 
 bool NativeHud::archiveEnterOpensDetails() const {

@@ -30,6 +30,10 @@ QJsonObject NativeScene::read(QString path) {
 }
 
 /** 原生场景只读取模型元数据与测量关键帧；几何由 QRhi 和拾取器按需加载。 */
+bool archiveSceneNeedsRebuild(bool sameCell, bool sameColumns) {
+    return !sameCell || !sameColumns;
+}
+
 NativeScene::NativeScene(QString root)
     : m_root(root), m_appearance(read(root + "/archive-cassette.json")),
       m_boot(read(":/animation/boot-tracks.json")), m_picking(root) {
@@ -295,6 +299,7 @@ void NativeScene::reduced(bool value) {
 }
 void NativeScene::resize(double width, double height) {
     m_changed = true;
+    m_cameraTargetValid = false;
     m_width = std::max(1.0, width);
     m_height = std::max(1.0, height);
     m_aoProjection = m_projection;
@@ -433,7 +438,8 @@ void NativeScene::setArchiveColumns(QJsonArray columns, int position, int track)
             }
         }
     }
-    if (m_archiveEnabled && m_archiveCell == Cell{lane, row} && m_archiveColumns == next) {
+    const bool sameCell = m_archiveEnabled && m_archiveCell == Cell{lane, row};
+    if (!archiveSceneNeedsRebuild(sameCell, m_archiveColumns == next)) {
         return;
     }
     const auto priorKey = archiveSong(m_archiveCell, true)["key"].toString();
@@ -886,6 +892,7 @@ bool NativeScene::review(QString mode) {
     m_eye = {-62.26, 35.98, 43.28};
     m_aim = {-0.5, 1.1, 0.4};
     m_fov = 6.15;
+    m_cameraTargetValid = false;
     m_aoProjection = Matrix::perspective(34, m_width / m_height, 5, 300);
     m_decryption = {};
     m_theme = {};
