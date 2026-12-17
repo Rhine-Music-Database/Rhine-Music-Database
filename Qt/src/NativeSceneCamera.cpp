@@ -114,7 +114,13 @@ void NativeScene::updateCamera(double seconds, std::optional<Cinema> cinema, con
     m_eye = m_eye.lerp(position, blend);
     m_aim = m_aim.lerp(cameraAim, blend);
     const auto desiredSpan = cinema ? lerp(baseSpan, viewSpan, detailHandoff) : viewSpan;
-    m_fov = lerp(m_fov, 2 * std::atan(desiredSpan / (2 * distance)) / rad, blend);
+    const auto desiredFov = 2 * std::atan(desiredSpan / (2 * distance)) / rad;
+    m_fov = lerp(m_fov, desiredFov, blend);
+    // 指数平滑的残差进入肉眼不可见的量级才算镜头适配了新视口；架体恢复与画面冻结都等它。
+    constexpr double cameraSettleTolerance = 0.05;
+    m_cameraSettled = (m_eye - position).length() <= cameraSettleTolerance &&
+                      (m_aim - cameraAim).length() <= cameraSettleTolerance &&
+                      std::abs(m_fov - desiredFov) <= cameraSettleTolerance;
     const auto renderedDistance = (m_eye - m_aim).length();
     const auto theme = m_theme.background(m_clock);
     m_fogNear = renderedDistance + lerp(5 - 4 * theme, -1, m_detail);
