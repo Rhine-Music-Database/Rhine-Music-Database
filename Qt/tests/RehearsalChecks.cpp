@@ -259,6 +259,35 @@ int main(int argc, char **argv) {
         });
         return command;
     };
+    // A periodic update can outlive a transport change or even its analysis job.
+    // Match the session before checking which parts are active in its snapshot.
+    const auto waitForBandSync = [&](const QJsonObject &session, bool waitForActivity = false) {
+        const auto job = session["job"].toString();
+        if (job.isEmpty()) {
+            qWarning() << "Missing automatic band job ID";
+            return QJsonObject{};
+        }
+        const bool playing = player.state["playing"].toBool();
+        const bool muted = player.state["volume"].toDouble(1.) <= 0;
+        const auto position = player.state.value("position");
+        QJsonObject sync;
+        const bool found = waitUntil([&] {
+            while (!notifications.isEmpty()) {
+                sync = notifications.takeFirst();
+                if (sync["type"] == "playback.sync" && sync["job"] == job &&
+                    sync["playing"] == playing && sync["muted"] == muted && sync["positionMs"] == position &&
+                    sync["active"].isArray() && (!waitForActivity || !sync["active"].toArray().isEmpty())) {
+                    return true;
+                }
+            }
+            return false;
+        });
+        if (!found) {
+            qWarning() << "Missing band sync" << job << playing << muted << position << "last message" << sync;
+            return QJsonObject{};
+        }
+        return sync;
+    };
     auto check = [&](bool ok, const char *message) {
         if (!ok) {
             qCritical() << message << room.property("status") << room.queueStatus() << room.audio()->error();
@@ -701,7 +730,7 @@ int main(int argc, char **argv) {
         emit player.changed();
         reply({{"type", "band.settings"}, {"autoBand", true}});
         const auto cached = request("mix.changed", true);
-        const auto cachedSync = request("playback.sync", true);
+        const auto cachedSync = waitForBandSync(cached);
         const auto parts = cachedSync["active"].toArray();
         if (!check(cached["enabled"].toBool() && cached["tracks"].toArray().size() == 7 &&
                        cachedSync["job"] == cached["job"] && parts.size() == 2 && parts.contains("strings") &&
@@ -810,7 +839,7 @@ int main(int argc, char **argv) {
         emit player.changed();
         reply({{"type", "band.settings"}, {"autoBand", true}});
         const auto roster = request("mix.changed", true);
-        const auto activity = request("playback.sync", true);
+        const auto activity = waitForBandSync(roster);
         reply({{"type", "band.settings"}, {"autoBand", false}});
         const auto stopped = request("mix.changed", true);
         player.state = saved;
@@ -950,7 +979,7 @@ int main(int argc, char **argv) {
     emit player.changed();
     const auto roster = request("mix.changed", true);
     const auto band = request("analysis.start");
-    const auto idle = request("playback.sync", true);
+    const auto idle = waitForBandSync(roster);
     const auto opts = band["options"].toObject();
     if (!check(roster["enabled"].toBool() && roster["tracks"].toArray().size() == 6 &&
                    roster["leadId"] == "vocals" && idle["active"].isArray() &&
@@ -975,39 +1004,16 @@ int main(int argc, char **argv) {
     }
     const auto bandDir = complete(band);
     const auto readyRoster = request("mix.changed", true);
-    const auto active = request("playback.sync", true);
+    const auto active = waitForBandSync(readyRoster);
     if (!check(!QDir(bandDir).exists() && readyRoster["job"] == roster["job"] &&
                    active["active"].toArray() == QJsonArray{"drums", "piano", "vocals"} &&
                    !active.contains("playerRect") && player.playIntent(),
                "automatic activity is available immediately after temporary files are cleaned")) {
         return 1;
     }
-    // A periodic sync sent before a state change can still be in flight.
-    // Wait for the requested transport state before checking its active parts.
-    const auto waitForBandSync = [&] {
-        QJsonObject sync;
-        const bool playing = player.state["playing"].toBool();
-        const bool muted = player.state["volume"].toDouble(1.) <= 0;
-        const auto position = player.state.value("position");
-        const bool found = waitUntil([&] {
-            while (!notifications.isEmpty()) {
-                sync = notifications.takeFirst();
-                if (sync["type"] == "playback.sync" && sync["job"] == roster["job"] &&
-                    sync["playing"] == playing && sync["muted"] == muted && sync["positionMs"] == position) {
-                    return true;
-                }
-            }
-            return false;
-        });
-        if (!found) {
-            qWarning() << "Missing band sync" << playing << muted << position << "last message" << sync;
-            return QJsonObject{};
-        }
-        return sync;
-    };
     player.state["volume"] = 0.;
     emit player.changed();
-    const auto muted = waitForBandSync();
+    const auto muted = waitForBandSync(roster);
     if (!check(muted["playing"].toBool() && muted["muted"].toBool() && muted["active"].toArray().isEmpty(),
                "a muted player still advances with no active band members")) {
         return 1;
@@ -1015,7 +1021,7 @@ int main(int argc, char **argv) {
     player.state["volume"] = .5;
     player.state["position"] = 1200.;
     emit player.changed();
-    const auto seek = waitForBandSync();
+    const auto seek = waitForBandSync(roster);
     if (!check(!seek["muted"].toBool(true) && seek["positionMs"] == 1200 &&
                    seek["active"].toArray() == QJsonArray{"piano", "vocals"},
                "seek uses half-open activity spans without analysing the next shuffled song")) {
@@ -1025,7 +1031,7 @@ int main(int argc, char **argv) {
     notifications.append(seek);
     player.state["playing"] = false;
     emit player.changed();
-    const auto paused = waitForBandSync();
+    const auto paused = waitForBandSync(roster);
     if (!check(!paused["playing"].toBool(true) && paused["active"].toArray().isEmpty() &&
                    !waitUntil([&] { return !notifications.isEmpty() || !analyses.isEmpty(); }, 200),
                "pause stops the automatic clock despite playback intent")) {
@@ -1034,14 +1040,14 @@ int main(int argc, char **argv) {
     if (QGuiApplication::platformName() == "offscreen") {
         playerWindow.setGeometry(45, 60, 800, 600);
         playerWindow.show();
-        const auto moved = request("playback.sync", true);
+        const auto moved = waitForBandSync(roster);
         if (!check(!moved["playing"].toBool(true) &&
                        moved["playerRect"].toObject()["width"] == playerWindow.frameGeometry().width(),
                    "paused automatic session still updates player bounds")) {
             return 1;
         }
         playerWindow.hide();
-        const auto hidden = request("playback.sync", true);
+        const auto hidden = waitForBandSync(roster);
         if (!check(!hidden.isEmpty() && !hidden.contains("playerRect"),
                    "hidden player releases its bounds")) {
             return 1;
@@ -1051,11 +1057,17 @@ int main(int argc, char **argv) {
     player.state["playing"] = true;
     emit player.changed();
     const auto interrupted = request("analysis.start");
-    request("playback.sync", true);
+    const auto beforeProgress = waitForBandSync(interrupted);
+    if (!check(!beforeProgress.isEmpty() && beforeProgress["active"].toArray().isEmpty(),
+               "a new song starts without the previous activity")) {
+        return 1;
+    }
+    notifications.append(beforeProgress);
     reply({{"type", "analysis.progress"},
            {"job", interrupted["job"]},
            {"activity", QJsonObject{{"bass", QJsonArray{QJsonValue(QJsonArray{0, 1500})}}}}});
-    if (!check(request("playback.sync", true)["active"].toArray() == QJsonArray{"bass"},
+    const auto progressSync = waitForBandSync(interrupted, true);
+    if (!check(progressSync["active"].toArray() == QJsonArray{"bass"},
                "automatic progress snapshots animate the decoded portion immediately")) {
         return 1;
     }
@@ -1074,9 +1086,12 @@ int main(int argc, char **argv) {
     room.cancel();
     room.close();
     const auto restarted = request("analysis.start");
+    // Same song and position, but the last progress from the cancelled job is stale.
+    notifications.prepend(progressSync);
+    const auto restartedSync = waitForBandSync(restarted);
     if (!check(restarted["title"] == "beta" && restarted["job"] != interrupted["job"] &&
                    restarted["options"].toObject()["purpose"] == "band" &&
-                   request("playback.sync", true)["active"].toArray().isEmpty(),
+                   !restartedSync.isEmpty() && restartedSync["active"].toArray().isEmpty(),
                "cancelled progress never replaces a complete song result")) {
         return 1;
     }
