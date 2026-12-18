@@ -434,7 +434,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         } else if (modal == "saved") {
             activeTab = QStringLiteral("saved");
         } else if (modal == "settings" || modal == "tuning") {
-            activeTab = modal;
+            activeTab = QStringLiteral("settings");
         }
         player(c, lyric, activeTab, source["glassSeekFocus"].toDouble(), nativeTabs,
                source["discoverAvailable"].toBool(true));
@@ -522,8 +522,7 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
     QStringList routesNav, titles;
     for (const auto &tab : hudGlassTabs) {
         const auto route = QLatin1String(tab.route);
-        if ((route == "tuning" && !PlaybackCapabilities::tuningAvailable()) ||
-            (route == "discover" && !discoverAvailable)) {
+        if (route == "discover" && !discoverAvailable) {
             continue;
         }
         routesNav.append(QString::fromLatin1(tab.route));
@@ -594,10 +593,7 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         constexpr double innerLeft = marginX + 4.;
         const double slotWidth = (barWidth - 8.) / routesNav.size();
 
-        QStringList iconsNav{"database", "compass", "search", "settings"};
-        if (routesNav.contains("tuning")) {
-            iconsNav.insert(3, "equalizer");
-        }
+        const QStringList iconsNav{"database", "compass", "search", "settings"};
         const int activeIndex = routesNav.indexOf(active);
         if (activeIndex >= 0) {
             const double pillX = tabIndicator("navigation", innerLeft + activeIndex * slotWidth);
@@ -684,7 +680,6 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
             captions.append(route == "home"      ? "ARCHIVE"
                             : route == "discover" ? "DISCOVER"
                             : route == "search"   ? "SEARCH"
-                            : route == "tuning"   ? "TUNING"
                                                   : "SETTINGS");
         }
         const int activeIndex = routesNav.indexOf(active);
