@@ -2863,6 +2863,7 @@ class _BasicShellState extends State<_BasicShell>
                       portrait: false,
                       // 横屏设置末尾补「插件管理」入口（竖屏设置页末尾那张同义卡）。
                       pluginsEntry: true,
+                      modeStore: widget.modeStore,
                       model: _settingsPanelModel(),
                       // 横屏没有输入框，但查询由宿主持有：带查询进来时只排命中项。
                       searchQuery: _settingsQuery,

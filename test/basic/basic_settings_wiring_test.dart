@@ -15,6 +15,7 @@ import 'package:rhine_music_database/basic/basic_settings_window.dart';
 import 'package:rhine_music_database/basic/basic_startup_view.dart';
 import 'package:rhine_music_database/basic/platform_playback.dart';
 import 'package:rhine_music_database/basic/siren_controller.dart';
+import 'package:rhine_music_database/core/mode/mode_store.dart';
 import 'package:rhine_music_database/hud/modals/disc_warning_modal.dart';
 import 'package:rhine_music_database/hud/modals/modal_shell.dart';
 import 'package:rhine_music_database/hud/modals/settings_modal.dart';
@@ -103,6 +104,20 @@ class _FakeWindowPort implements LinuxWindowPort {
   }
 }
 
+class _FakeModeStore implements ModeStore {
+  ModeSelection selection = ModeSelection.full;
+
+  @override
+  Future<ModeSelection> read() async => selection;
+
+  @override
+  Future<void> write(RhineMode mode) async {
+    selection = mode == RhineMode.full
+        ? ModeSelection.full
+        : ModeSelection.lite;
+  }
+}
+
 class _StubGlyphBundle extends AssetBundle {
   static const String _glyphTable =
       '{"light":{"units":1000,"ascent":1044,"descent":-282,"glyphs":{}}}';
@@ -132,6 +147,7 @@ Future<({_ShellController controller, MemoryBasicSettingsPort port})> pumpShell(
   BasicSettingsPackageInfo package = BasicSettingsPackageInfo.unknown,
   bool failWrites = false,
   LinuxWindowPort? windowPort,
+  ModeStore? modeStore,
 }) async {
   tester.view.physicalSize = const Size(1920, 1080);
   tester.view.devicePixelRatio = 1;
@@ -153,6 +169,7 @@ Future<({_ShellController controller, MemoryBasicSettingsPort port})> pumpShell(
     bundle: _StubGlyphBundle(),
     settingsPort: port,
     windowPort: windowPort,
+    modeStore: modeStore,
   ));
   await tester.pump();
   await tester.pump();
@@ -344,6 +361,30 @@ void main() {
       );
       expect(windowPort.toggles, 1);
       expect(find.byType(BasicSettingsWindow), findsOneWidget);
+    } finally {
+      await tester.pumpWidget(const SizedBox());
+      debugDefaultTargetPlatformOverride = null;
+    }
+  });
+
+  testWidgets('landscape settings can choose the next launch mode',
+      (WidgetTester tester) async {
+    final _FakeModeStore modeStore = _FakeModeStore();
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    try {
+      await pumpShell(tester, modeStore: modeStore);
+      await openSettings(tester);
+
+      await tapVisible(
+        tester,
+        find.text('模式切换'),
+        what: 'Linux 模式切换行',
+      );
+      expect(find.byType(SimpleDialog), findsOneWidget);
+      await tester.tap(find.text('行动模式').last);
+      await settle(tester);
+
+      expect(modeStore.selection, ModeSelection.lite);
     } finally {
       await tester.pumpWidget(const SizedBox());
       debugDefaultTargetPlatformOverride = null;
