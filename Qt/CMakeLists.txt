@@ -5,6 +5,7 @@ target_sources(RhineMusicDatabase PRIVATE src/Gamepad.cpp src/Gamepad.h)
 set_target_properties(RhineMusicDatabase PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 set_source_files_properties(qml/Main.qml PROPERTIES QT_RESOURCE_ALIAS Main.qml)
 set_source_files_properties(qml/Overlay.qml PROPERTIES QT_RESOURCE_ALIAS Overlay.qml)
+set_source_files_properties(qml/ResultListInput.qml PROPERTIES QT_RESOURCE_ALIAS ResultListInput.qml)
 set_source_files_properties(qml/TouchInput.qml PROPERTIES QT_RESOURCE_ALIAS TouchInput.qml)
 set_source_files_properties(qml/LocalMusicDialogs.qml PROPERTIES QT_RESOURCE_ALIAS LocalMusicDialogs.qml)
 set_source_files_properties(qml/PerformancePanel.qml PROPERTIES QT_RESOURCE_ALIAS PerformancePanel.qml)
@@ -28,6 +29,7 @@ qt_add_qml_module(
     qml/MvDesktopControls.qml
     qml/Overlay.qml
     qml/TouchInput.qml
+    qml/ResultListInput.qml
     qml/LocalMusicDialogs.qml
     qml/PerformancePanel.qml
     qml/WindowChrome.qml
