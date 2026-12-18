@@ -2320,7 +2320,8 @@ bool Host::isPreferenceKey(const QString &key) {
     if (preferenceKeys().contains(key)) {
         return true;
     }
-    for (const auto *prefix : {"welcome-name-", "account-id-", "provider-variant-", "provider-option-"}) {
+    for (const auto *prefix : {"welcome-name-", "account-id-", "provider-variant-", "provider-option-",
+                               "plugin-setting-"}) {
         const QString head = QString::fromLatin1(prefix);
         if (!key.startsWith(head)) {
             continue;
