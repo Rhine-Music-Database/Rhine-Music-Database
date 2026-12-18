@@ -6,6 +6,7 @@
 
 - Flutter 3.47.x / Dart 3.13.x（CI 固定 Flutter 3.47.8）
 - Flutter Linux 桌面工具链：`clang`、CMake、Ninja、`pkg-config`、GTK 3 开发包
+- GStreamer 1.x 开发包：`gstreamer-1.0`、`gstreamer-app-1.0`、`gstreamer-video-1.0`；运行时还需安装基础、HTTP 与 H.264 解码插件（如 `gst-plugins-base`、`gst-plugins-good`、`gst-libav`）
 - Rust stable 工具链（Flick 通过 cargokit 现场编译）
 - Node.js 与 npm（插件桥运行时；若设置 `RHINE_NODE_BINARY` 则改用随包独立 Node）
 - 已初始化 Flick 子模块：
@@ -36,7 +37,8 @@ Release 包默认在运行时使用 `PATH` 中的 `node`。需要自包含分发
 
 - 首次启动选择驻派模式或行动模式，选择写入 `SharedPreferences`；桌面数据、配置和缓存遵循 XDG 目录。
 - 行动模式使用 Flick Rust / CPAL 音频链路，支持 EQ、动态、FX、卷积 IR 文件选择、流信息轮询和重启恢复。
-- 驻派模式使用 Flutter HUD 与主题化二维唱片背景；Android 的 Qt 3D 场景是 PlatformView，Linux 不复用该视图。播放、队列、设置、插件与桌面窗口动作仍由同一 Flutter 控制面驱动。
+- 行动模式的 `video_player` 使用 GStreamer `playbin` 解码到 RGBA 像素缓冲并注册为 Flutter 纹理；支持网络地址和本地文件、播放、暂停、定位、倍速、循环、缓冲/结束状态和错误事件。MV 音频由主播放器负责，视频播放链路保持静音。
+- 驻派模式启动 bundle 内的原生 Qt 宿主，保留 Qt 桌面界面、3D 场景、独立播放服务与托盘；Flutter 入口只负责模式选择。
 - 系统媒体控制通过 MPRIS（`org.mpris.MediaPlayer2.rhine`）提供，支持播放、暂停、切歌、`Seek`、`Stop`、`Raise`、`Quit` 和状态同步。
 - 插件桥沿用 `MusicBridge/ios-runtime.cjs` 协议，由 Linux 进程宿主启动 Node。
 - 歌曲封面保存到 `xdg-user-dir PICTURES` 下的 `RHINE Music` 目录。
@@ -44,7 +46,7 @@ Release 包默认在运行时使用 `PATH` 中的 `node`。需要自包含分发
 
 ### 已知边界
 
-- `video_player` 当前没有 Linux 实现；若第三方插件声明 `mv` 能力，MV 播放仍不可用（内置塞壬唱片不声明该能力）。
+- GStreamer 编解码插件由系统提供，发布包需要自行声明运行时依赖；缺少 H.264 等解码器时会在视频播放阶段返回错误。
 - 当前 Linux 构建产出可重定位 bundle，不包含 Qt AppImage 打包流程。
 
 ## 验证
@@ -55,9 +57,11 @@ flutter test --no-pub \
   test/platform/linux_mpris_test.dart \
   test/platform/linux_platform_services_test.dart \
   test/platform/linux_plugin_bridge_test.dart \
+  test/platform/linux_video_player_test.dart \
   test/platform/linux_window_test.dart \
   test/lite/audio/lite_audio_ports_test.dart \
   test/lite/audio/lite_flick_audio_port_test.dart \
   -r expanded
+flutter test --no-pub integration_test/linux_video_player_test.dart -d linux -r expanded
 node --test scripts/test-flick-patches.cjs
 ```

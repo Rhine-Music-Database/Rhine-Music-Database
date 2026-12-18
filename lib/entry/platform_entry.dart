@@ -13,6 +13,7 @@ import '../platform/linux_full_mode.dart';
 import '../platform/linux_mode_store.dart';
 import '../platform/linux_platform_services.dart';
 import '../platform/linux_plugin_bridge.dart';
+import '../platform/linux_video_player.dart';
 import '../platform/linux_window.dart';
 import '../provider/plugin_bridge.dart';
 import 'entry_app.dart';
@@ -97,6 +98,12 @@ class _LinuxModeHostState extends State<LinuxModeHost> {
     onRaise: _windowPort.raiseWindow,
   );
   PluginBridgeClient? _pluginBridge;
+
+  @override
+  void initState() {
+    super.initState();
+    LinuxVideoPlayerPlatform.registerWith();
+  }
 
   PluginBridgeClient _ensurePluginBridge() =>
       _pluginBridge ??= PluginBridgeClient(backend: LinuxPluginBridgeBackend());

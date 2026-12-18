@@ -6,6 +6,7 @@
 #endif
 
 #include "flutter/generated_plugin_registrant.h"
+#include "linux_video_player.h"
 
 struct _IrPick;
 typedef struct _IrPick IrPick;
@@ -17,6 +18,7 @@ struct _MyApplication {
   FlMethodChannel* window_channel;
   FlMethodChannel* lite_audio_channel;
   FlMethodChannel* launch_channel;
+  LinuxVideoHost* video_host;
   struct _IrPick* pending_ir_pick;
   gboolean fullscreen;
 };
@@ -438,8 +440,11 @@ static void my_application_activate(GApplication* application) {
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
 
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
-  FlBinaryMessenger* messenger =
-      fl_engine_get_binary_messenger(fl_view_get_engine(view));
+  FlEngine* engine = fl_view_get_engine(view);
+  FlBinaryMessenger* messenger = fl_engine_get_binary_messenger(engine);
+  linux_video_host_free(self->video_host);
+  self->video_host = linux_video_host_new(
+      messenger, fl_engine_get_texture_registrar(engine));
   g_clear_object(&self->window_channel);
   self->window_channel = fl_method_channel_new(
       messenger, "rhine.music/window", FL_METHOD_CODEC(codec));
@@ -491,9 +496,9 @@ static void my_application_startup(GApplication* application) {
 
 // Implements GApplication::shutdown.
 static void my_application_shutdown(GApplication* application) {
-  // MyApplication* self = MY_APPLICATION(object);
-
-  // Perform any actions required at application shutdown.
+  MyApplication* self = MY_APPLICATION(application);
+  linux_video_host_free(self->video_host);
+  self->video_host = nullptr;
 
   G_APPLICATION_CLASS(my_application_parent_class)->shutdown(application);
 }
@@ -504,6 +509,8 @@ static void my_application_dispose(GObject* object) {
   if (self->pending_ir_pick != nullptr) {
     gtk_widget_destroy(self->pending_ir_pick->dialog);
   }
+  linux_video_host_free(self->video_host);
+  self->video_host = nullptr;
   g_clear_object(&self->window_channel);
   g_clear_object(&self->lite_audio_channel);
   g_clear_object(&self->launch_channel);
