@@ -37,6 +37,9 @@ DEMUCS_URL = "https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/" + DEMUC
 def download_reporter(report, stage, fraction, label="下载分轨模型"):
     """Keep the analysis position independent of the active network transfer."""
     def update(download):
+        if download.get("probing"):
+            report("正在测速并选择下载源", fraction)
+            return
         report(label, fraction, download=download)
         if download["received"] == download["total"]:
             report(stage, fraction)

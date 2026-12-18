@@ -7,7 +7,9 @@ from pathlib import Path
 import shutil
 import ssl
 import tempfile
+import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, wait
 
 import certifi
 import numpy as np
@@ -20,6 +22,8 @@ ROFORMER_FILE = "bs_roformer_sw_6stem_fp16.onnx"
 ROFORMER_SHA = "d3d2bac77a7023282cb5f35a5807179e34076b60589867b572275f1a8ec36444"
 ROFORMER_SIZE = 352_778_874
 MODEL_HOSTS = ("huggingface.co", "hf-mirror.com")
+PROBE_BYTES = 512 * 1024
+PROBE_TIMEOUT = 6.
 SOURCES = ("bass", "drums", "other", "vocals", "guitar", "piano")
 SEGMENT = 176400  # Fixed four-second graph at 44.1 kHz
 STRIDE = SEGMENT * 3 // 4
@@ -27,6 +31,44 @@ NFFT = 2048
 HOP = NFFT // 4
 FRAMES = SEGMENT // HOP + 1
 WINDOW = np.hanning(NFFT + 1)[:-1].astype("f")
+
+
+def _probe_speed(url, context, deadline):
+    """Sample the actual model payload, excluding connection and redirect latency."""
+    request = urllib.request.Request(url, headers={"Range": f"bytes=0-{PROBE_BYTES - 1}"})
+    try:
+        with urllib.request.urlopen(request, timeout=4, context=context) as response:
+            if response.status == 206:
+                if response.headers.get("Content-Range") != f"bytes 0-{PROBE_BYTES - 1}/{ROFORMER_SIZE}":
+                    return 0.
+            elif response.status != 200 or response.headers.get("Content-Length") != str(ROFORMER_SIZE):
+                return 0.
+            # A server may ignore Range. Bound both the sample and the time spent on trickle feeds.
+            start = time.monotonic()
+            end = min(deadline, start + 2.)
+            received = 0
+            while received < PROBE_BYTES and time.monotonic() < end:
+                block = response.read1(min(65536, PROBE_BYTES - received))
+                if not block:
+                    return 0.
+                received += len(block)
+            return received / max(time.monotonic() - start, .001)
+    except (OSError, http.client.HTTPException, ValueError):
+        return 0.
+
+
+def _rank_sources(urls, context):
+    deadline = time.monotonic() + PROBE_TIMEOUT
+    pool = ThreadPoolExecutor(max_workers=len(urls))
+    try:
+        probes = {url: pool.submit(_probe_speed, url, context, deadline) for url in urls}
+        done, _ = wait(probes.values(), timeout=max(0., deadline - time.monotonic()))
+        speeds = {url: job.result() if job in done else 0. for url, job in probes.items()}
+        # Retain both candidates, even when a proxy blocks range requests.
+        return sorted(urls, key=speeds.get, reverse=True)
+    finally:
+        # A stalled DNS lookup or redirect must not hold up a healthy source.
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def _download(path, report):
@@ -42,8 +84,11 @@ def _download(path, report):
     staging = work if work and os.stat(work).st_dev == path.parent.stat().st_dev else path.parent
     with tempfile.TemporaryDirectory(dir=staging) as tmp:
         pending = Path(tmp) / ROFORMER_FILE
-        for host in MODEL_HOSTS:
-            url = f"https://{host}/elicwhite/bs-roformer-sw-6stem-onnx/resolve/main/{ROFORMER_FILE}"
+        urls = [f"https://{host}/elicwhite/bs-roformer-sw-6stem-onnx/resolve/main/{ROFORMER_FILE}"
+                for host in MODEL_HOSTS]
+        if report:
+            report(dict(probing=True, received=0, total=ROFORMER_SIZE))
+        for url in _rank_sources(urls, context):
             if report:
                 report(dict(received=0, total=ROFORMER_SIZE))
             with pending.open("wb") as output:
