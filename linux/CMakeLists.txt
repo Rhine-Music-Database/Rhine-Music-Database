@@ -138,6 +138,18 @@ install(DIRECTORY "${RHINE_MUSIC_BRIDGE_STAGE}/"
   DESTINATION "${INSTALL_BUNDLE_DATA_DIR}/music_bridge"
   COMPONENT Runtime)
 
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../Assets/icons/icon-256.png"
+  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}/icons"
+  RENAME "icon-256.png"
+  COMPONENT Runtime)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../Assets/icons/icon-256.png"
+  DESTINATION "${CMAKE_INSTALL_PREFIX}/share/icons/hicolor/256x256/apps"
+  RENAME "rhine-music-database.png"
+  COMPONENT Runtime)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/packaging/rhine-music-database.desktop"
+  DESTINATION "${CMAKE_INSTALL_PREFIX}/share/applications"
+  COMPONENT Runtime)
+
 # Install the AOT library on non-Debug builds only.
 if(NOT CMAKE_BUILD_TYPE MATCHES "Debug")
   install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
