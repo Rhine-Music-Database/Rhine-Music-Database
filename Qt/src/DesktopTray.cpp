@@ -1,7 +1,7 @@
 #include "DesktopTray.h"
 #include "AppStorage.h"
 #include "TrayIcon.h"
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
 #include "DesktopLyricsSettings.h"
 #endif
 #ifdef Q_OS_MACOS
@@ -102,7 +102,7 @@ bool DesktopTray::eventFilter(QObject *watched, QEvent *event) {
     return QObject::eventFilter(watched, event);
 }
 
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
 void DesktopTray::attachDesktopLyrics(DesktopLyricsSettings *settings) {
     if (!settings || m_desktopLyrics) {
         return;

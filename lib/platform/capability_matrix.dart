@@ -43,7 +43,7 @@ enum CapabilityEntry {
 ///
 /// 构造器私有，能力集合由 [forTarget] 固定为五个 const 实例；不存在部分初始化或
 /// 运行时可变的矩阵。构造器断言把表格本身写死：前四项严格等于 RHINE_MOBILE 的取反，
-/// [desktopLyrics] 在三个桌面目标上为 true。
+/// [desktopLyrics] 只在 macOS/Windows 为 true。
 class CapabilityMatrix {
   const CapabilityMatrix._({
     required this.target,
@@ -67,9 +67,8 @@ class CapabilityMatrix {
         assert(
           desktopLyrics ==
               (target == RhineTarget.windows ||
-                  target == RhineTarget.macOS ||
-                  target == RhineTarget.linux),
-          'DesktopLyrics 在 macOS/Windows/Linux 为 true（PlatformFeatures.h）。',
+                  target == RhineTarget.macOS),
+          'DesktopLyrics 仅在 macOS/Windows 为 true（PlatformFeatures.h:20-24）。',
         );
 
   /// 该矩阵对应的构建目标。
@@ -92,7 +91,7 @@ class CapabilityMatrix {
   final bool desktopWindowControls;
 
   /// `PlatformFeatures::DesktopLyrics`。
-  /// 仅桌面三平台 true；Android/iOS false。
+  /// 仅 macOS/Windows true；Android/iOS/Linux false。
   final bool desktopLyrics;
 
   /// RHINE_MOBILE 分支（Qt/src/MobileTarget.h:12）：四项 false，DesktopLyrics 亦 false。
@@ -135,15 +134,15 @@ class CapabilityMatrix {
     desktopLyrics: true,
   );
 
-  /// 桌面分支五项均为 true；Linux 与 Windows/macOS 同样提供悬浮歌词。
-  /// 隐藏条件只剩移动端，因为 Linux 的窗口层用 QWindow::setMask 裁剪输入区域。
+  /// 桌面分支四项 true；DesktopLyrics 在 Linux 恒 false
+  /// （PlatformFeatures.h:20-24 只认 Q_OS_MACOS/Q_OS_WIN）。
   static const CapabilityMatrix _linux = CapabilityMatrix._(
     target: RhineTarget.linux,
     officialPlayback: true,
     localMusic: true,
     applicationVolume: true,
     desktopWindowControls: true,
-    desktopLyrics: true,
+    desktopLyrics: false,
   );
 
   /// 当前 Flutter 移动壳的 const 默认矩阵（Android）。
@@ -178,7 +177,8 @@ class CapabilityMatrix {
   /// - [CapabilityEntry.desktopLyrics] ← [desktopLyrics]
   ///   （Qt/src/SettingsSchema.cpp:64-66、:483-491）
   ///
-  /// 因此 Android/iOS 上五项入口全部隐藏；桌面三平台全部可见。返回 false 只表示隐藏入口，
+  /// 因此 Android/iOS 上五项入口全部隐藏；Linux 仅 desktopLyrics 隐藏；Windows/macOS
+  /// 全部可见。desktopLyrics 入口只在 macOS/Windows 可见。返回 false 只表示隐藏入口，
   /// 不表示删除能力：对应 bool 字段仍然存在，非 UI 调用方仍可读取。
   bool isEntryVisible(CapabilityEntry entry) => switch (entry) {
         CapabilityEntry.localProvider => localMusic,

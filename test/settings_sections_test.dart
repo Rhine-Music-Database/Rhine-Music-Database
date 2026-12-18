@@ -252,7 +252,7 @@ void main() {
       }
     });
 
-    test('桌面歌词在三个桌面平台可用', () {
+    test('桌面歌词仅 Windows 与 macOS 可用', () {
       final Map<String, dynamic> lyrics =
           (fixture['capabilities'] as Map<String, dynamic>)['DesktopLyrics']
               as Map<String, dynamic>;
@@ -260,9 +260,9 @@ void main() {
       expect(lyrics['macos'], isTrue);
       expect(lyrics['android'], isFalse);
       expect(lyrics['ios'], isFalse);
-      expect(lyrics['linux'], isTrue);
+      expect(lyrics['linux'], isFalse);
       expect(fixture['guarantees']['desktopLyricsPlatforms'],
-          <String>['windows', 'macos', 'linux']);
+          <String>['windows', 'macos']);
     });
   });
 

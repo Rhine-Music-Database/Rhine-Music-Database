@@ -209,7 +209,7 @@ Owner: PLATFORM-CONTRACT (T06)
 
 设置页外但对齐须一致的键：`search-history`, `play-history`, `local-cover-cache`, `lyrics-cache`, `lyrics-global-offset-ms`, `welcome-name-*`, `account-id-*`, `kugou-edition`。
 
-桌面歌词键（mac/win/linux）：`desktop-lyrics` + 11 个外观键，见第 12 节。
+桌面歌词键（mac/win）：`desktop-lyrics` + 11 个外观键，见第 12 节。
 
 注意：descriptor 中的 `preferenceKey`（如 `close-behavior`、`detail-autoplay`、`single-play-mode`、`graphics-backend`、`gpu-index`、`render-scale`、`aa-mode`、`aa-scale`、`msaa`, `fsr-quality`, `fsr-sharpness`, `fg`）直接作为 QSettings 键的 `<key>` 部分；`StorageType` 只描述取值域，不改变键名。
 
@@ -225,11 +225,11 @@ Owner: PLATFORM-CONTRACT (T06)
 | `LocalMusic` | false | false | true | true | true |
 | `ApplicationVolume` | false | false | true | true | true |
 | `DesktopWindowControls` | false | false | true | true | true |
-| `DesktopLyrics` | false | false | true | true | true |
+| `DesktopLyrics` | false | false | true | true | **false** |
 
 派生后果（必须一致）：
 
-- `DesktopLyrics` 为 false 时：Preferences 的 `desktop-lyrics` 行不可见；`restoreSettingsDefaults` 不触碰桌面歌词键。Linux 已按原 Qt 悬浮歌词实现接上窗口层（`QWindow::setMask` 裁剪输入区域），因此提升为 true。
+- `DesktopLyrics` 为 false 时：Preferences 的 `desktop-lyrics` 行不可见；`restoreSettingsDefaults` 不触碰桌面歌词键。
 - `OfficialPlayback` 为 false 时：`official-player` 行不可见（且还需非本地）。
 - `LocalMusic` 为 false 时：平台选择器为 4 项（无 `local`），且不得出现“文件夹管理/导入索引”入口。
 - `ApplicationVolume` 为 false 时：不得暴露应用音量控制（本轮 Flutter 侧尚未接线，见第 14 节）。
@@ -287,7 +287,7 @@ Flutter 迁移不得移除或弱化该同意门；本轮不实施（见第 14 �
 
 ---
 
-## 12. 桌面歌词（`DesktopLyrics`，桌面三平台）
+## 12. 桌面歌词（`DesktopLyrics`，mac/win only）
 
 入口：Preferences 行 `desktop-lyrics`（action `desktop-lyrics:open`，label `样式与同步`）→ 模态 `desktop-lyrics`（标题 `DESKTOP LYRICS` / `桌面歌词 / 样式与同步`，返回按钮命中 `desktop-lyrics:back`，滚动按钮 `desktop-lyrics:scroll-up|scroll-down`，动作前缀 `desktop-lyrics:`）。
 

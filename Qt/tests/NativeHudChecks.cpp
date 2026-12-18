@@ -6,7 +6,6 @@
 #include "NativeHud.h"
 #include "PlaybackCapabilities.h"
 #include "DesktopLyricsLayout.h"
-#include "DesktopLyricsInputRegion.h"
 #include "AppStorage.h"
 #include "ProviderRegistry.h"
 #include "PlatformFeatures.h"
@@ -13985,15 +13984,6 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
             emptyLock.isEmpty() && !normalLock.isEmpty() &&
             qAbs(normalLock.right() - (singleLine.width() - DesktopLyrics::LockButtonMargin)) < 0.01 &&
             qAbs(normalLock.center().y() - singleLine.height() / 2.0) < 0.01;
-        // 输入区域三态：解锁整窗、锁定只开锁按钮、锁定但还没有锁按钮时整窗穿透。
-        // 空 QRegion 在 X11/Wayland 上代表“整窗可点”，用它表达穿透会反过来吞掉整个桌面。
-        const auto unlockedRegion = DesktopLyrics::inputRegionFor(false, normalLock);
-        const auto lockedRegion = DesktopLyrics::inputRegionFor(true, normalLock);
-        const auto lockedEmptyRegion = DesktopLyrics::inputRegionFor(true, emptyLock);
-        const bool inputRegionOk = unlockedRegion.full && !unlockedRegion.passthrough &&
-                                   lockedRegion.region == QRegion(normalLock.toRect()) &&
-                                   !lockedRegion.full && lockedEmptyRegion.passthrough &&
-                                   !lockedEmptyRegion.full;
 
         const QVector<QRect> lShapedScreens{QRect(0, 0, 1920, 1080), QRect(1920, 0, 1440, 900)};
         const QVector<QRect> lShapedAvailable{QRect(0, 25, 1920, 1055), QRect(1920, 0, 1440, 900)};
@@ -14048,8 +14038,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
         }
 
         ok &= record("desktop lyrics lock button, anchor placement and settings actions",
-                     lockRectOk && inputRegionOk && bottomAnchorScreenOk && dragBoundsOk && parseOk &&
-                         anchorOk && settingsActionsOk);
+                     lockRectOk && bottomAnchorScreenOk && dragBoundsOk && parseOk && anchorOk && settingsActionsOk);
     }
 
     qInfo() << "Native HUD core functionality tests:" << testCount << (ok ? "passed" : "FAILED");
