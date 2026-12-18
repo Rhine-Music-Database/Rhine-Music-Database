@@ -1259,10 +1259,16 @@ bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonOb
             }
             return QJsonArray{};
         };
-        const auto tabsMatch = [&hud](double start, double width) {
+        // Without a comments provider, overview and album share the rail equally.
+        const bool hasComments = music.commentsAvailable();
+        const double overviewWidth = hasComments ? 3. / 7. : .5;
+        const double albumStart = hasComments ? 5. / 7. : .5;
+        const double albumWidth = hasComments ? 2. / 7. : .5;
+        const auto tabsMatch = [&](double start, double width) {
             const auto bounds = hud.detailBounds(1920);
             const auto overview = getHit(hud.hits, "tab:overview");
             const auto comments = getHit(hud.hits, "tab:comments");
+            const auto album = getHit(hud.hits, "tab:history");
             bool railMatches = false;
             bool highlightMatches = false;
             bool overviewTextMatches = false;
@@ -1283,8 +1289,12 @@ bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonOb
             }
             return railFills == 2 && railMatches && highlightMatches && overviewTextMatches &&
                    overview["x"] == bounds.x() &&
-                   qFuzzyCompare(overview["width"].toDouble(), bounds.width() * 3. / 7.) &&
-                   (comments.isEmpty() ||
+                   qFuzzyCompare(overview["width"].toDouble(), bounds.width() * overviewWidth) &&
+                   qFuzzyCompare(album["x"].toDouble(), bounds.x() + bounds.width() * albumStart) &&
+                   qFuzzyCompare(album["width"].toDouble(), bounds.width() * albumWidth) &&
+                   album["label"].toString().startsWith(hasComments ? "03 " : "02 ") &&
+                   (hasComments == !comments.isEmpty()) &&
+                   (!hasComments ||
                     (qFuzzyCompare(comments["x"].toDouble(), bounds.x() + bounds.width() * 3. / 7.) &&
                      qFuzzyCompare(comments["width"].toDouble(), bounds.width() * 2. / 7.)));
         };
@@ -1292,7 +1302,7 @@ bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonOb
         hud.themeMode = "dark";
         hud.dark = true;
         hud.draw(frame, 1920, 50);
-        if (!tabsMatch(0., 3. / 7.)) {
+        if (!tabsMatch(0., overviewWidth)) {
             qCritical() << "Song detail overview tab lost its rail, highlight or text alignment";
             return false;
         }
@@ -1341,8 +1351,8 @@ bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonOb
         capture("song-detail-03-transition");
         music.current["albumCover"] = albumCover;
         hud.draw(glassFrame, 1920, 52);
-        if (!tabsMatch(5. / 7., 2. / 7.)) {
-            qCritical() << "Song detail album tab must highlight the last two sevenths of the rail";
+        if (!tabsMatch(albumStart, albumWidth)) {
+            qCritical() << "Song detail album highlight must cover the last visible tab";
             return false;
         }
         const auto stableRow = getHit(hud.hits, "music:album-track:2");
