@@ -335,6 +335,13 @@ set(RHINE_APP_SOURCES
     Qt/src/Glyphs.cpp
     Qt/src/Glyphs.h
     vendor/qrcodegen/qrcodegen.cpp)
+if(NOT APPLE)
+    list(APPEND RHINE_APP_SOURCES
+         Qt/src/render/ScenePostProcess.cpp
+         Qt/src/render/ScenePostProcess.h
+         Qt/src/fsr/Fsr3Backend.cpp
+         Qt/src/fsr/Fsr3Backend.h)
+endif()
 list(TRANSFORM RHINE_APP_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 # PCM output is shared by the playback service and hardware-independent regressions.
 add_library(
@@ -347,15 +354,8 @@ target_link_libraries(RhineAudioOutput PUBLIC Qt6::Core Qt6::Multimedia)
 # RhineCore 只链 Core/Gui/Network/Concurrent/Multimedia，因此这些目标留在主程序。
 set(RHINE_APP_COMPILED_SOURCES ${RHINE_APP_SOURCES})
 list(FILTER RHINE_APP_COMPILED_SOURCES EXCLUDE REGEX
-     "/(main|Engine|Icon|Hud|LyricsBackdrop|FrameProfiler|NativeScene[^/]*)\\.(cpp|h)$|/tests/|/fsr/|/fg/|/render/")
+     "/(main|Engine|Icon|Hud|LyricsBackdrop|FrameProfiler|NativeScene[^/]*|RhiScene)\\.(cpp|h)$|/tests/|/fsr/|/fg/|/render/")
 list(APPEND RHINE_CORE_SOURCES ${RHINE_APP_COMPILED_SOURCES})
-if(NOT APPLE)
-    list(APPEND RHINE_CORE_SOURCES
-         Qt/src/render/ScenePostProcess.cpp
-         Qt/src/render/ScenePostProcess.h
-         Qt/src/fsr/Fsr3Backend.cpp
-         Qt/src/fsr/Fsr3Backend.h)
-endif()
 list(REMOVE_ITEM RHINE_APP_SOURCES ${RHINE_APP_COMPILED_SOURCES})
 # 场景、字形、资料库与 HUD 由主应用目标直接链接。
 set(RHINE_SYSTEM_CORE RhineCore)

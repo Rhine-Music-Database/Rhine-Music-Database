@@ -12608,6 +12608,26 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
                     if (!hasAction(hud.hits, "music:login-method:" + method)) {
                         qCritical() << "Descriptor SMS login method is missing" << provider;
                         ok = false;
+                    }
+                    hud.action("music:login-method:" + method);
+                    if (music->loginMethod != method) {
+                        qCritical() << "SMS login action was not accepted" << provider;
+                        ok = false;
+                    }
+                }
+                if (hud.commands.isEmpty()) {
+                    qCritical() << "Panel commands empty:" << panel << provider << (dark ? "dark" : "light");
+                    ok = false;
+                }
+                if (!hasAction(hud.hits, "close-modal") && panel != "player") {
+                    qCritical() << "Panel missing close button:" << panel << provider
+                                << (dark ? "dark" : "light");
+                    ok = false;
+                }
+            }
+
+            // === 测试 7: 每日推荐资料库入口 ===
+            // 固定外框内连续滚动：首屏两个特殊卡加五列方形档案，底部可访问最后一项。
             music->discover->tab = "playlists";
             const auto originalMore = music->discover->more;
             music->discover->more = false;
