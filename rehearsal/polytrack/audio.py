@@ -74,13 +74,14 @@ def load_stems(folder, start=0.0, duration=None):
     return result
 
 
-def separate(x, device="auto", report=None, *, model="demucs", on_stems=None):
+def separate(x, device="auto", report=None, *, model="demucs", on_stems=None, on_download=None):
     """Run the selected six-source model in the runtime used by Basic Pitch."""
     callbacks = {"on_stems": on_stems} if on_stems is not None else {}
     if model == "roformer":
         from . import roformer_onnx
 
-        return roformer_onnx.separate(x, device, roformer_onnx.model_path(), report, **callbacks)
+        path = roformer_onnx.model_path(on_download)
+        return roformer_onnx.separate(x, device, path, report, **callbacks)
     if model != "demucs":
         raise ValueError("未知分轨模型")
     from .demucs_onnx import separate as infer

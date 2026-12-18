@@ -55,16 +55,20 @@ def demucs_graph():
     return _check(output.getvalue(), meta["sha256"])
 
 
-def _verify_stream(source, sha, output=None):
+def verify_stream(source, sha, output=None, *, max_bytes=80 << 20, progress=None):
     digest = hashlib.sha256()
     total = 0
+    percent = 0
     for block in iter(lambda: source.read(1 << 20), b""):
         total += len(block)
-        if total > 80 << 20:
+        if total > max_bytes:
             raise ValueError("Model file exceeds the expected download size")
         digest.update(block)
         if output is not None:
             output.write(block)
+        if progress and total * 100 // max_bytes > percent:
+            percent = total * 100 // max_bytes
+            progress(percent)
     if digest.hexdigest() != sha:
         raise ValueError("Model checksum mismatch. Check the file in POLYTRACK_MODELS.")
 
@@ -78,7 +82,7 @@ def model_file(demucs=False):
     if target.is_file():
         try:
             with target.open("rb") as source:
-                _verify_stream(source, sha)
+                verify_stream(source, sha)
             return target
         except ValueError:
             if offline:
@@ -95,11 +99,11 @@ def model_file(demucs=False):
         with urllib.request.urlopen(
             DEMUCS_URL if demucs else WHEEL, timeout=90, context=context
         ) as response, download.open("wb") as output:
-            _verify_stream(response, sha if demucs else WHEEL_SHA, output)
+            verify_stream(response, sha if demucs else WHEEL_SHA, output)
         if not demucs:
             with zipfile.ZipFile(download) as archive:
                 with archive.open("basic_pitch/saved_models/icassp_2022/nmp.onnx") as source, pending.open("wb") as output:
-                    _verify_stream(source, sha, output)
+                    verify_stream(source, sha, output)
         pending.replace(target)
     return target
 

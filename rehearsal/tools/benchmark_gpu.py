@@ -87,7 +87,7 @@ def measure(args, tmp):
         result["sessionSeconds"] = round(perf_counter() - before, 3)
         return engine
 
-    def separate(mix, device, report, *, model):
+    def separate(mix, device, report, *, model, on_download=None):
         if model != "roformer" or device != args.backend:
             raise RuntimeError("Worker selected a different separator or device")
         start = perf_counter()

@@ -17,7 +17,8 @@
 选择 HTDemucs 或 BS-RoFormer-SW，点「开始拆谱」分析整首歌。进入试听后选择另一模型，沿用相同的设置再拆一次。两份结果就绪后，直接点模型名就可以对比。切换时保留播放位置、循环、速度和共有声部的音量、静音与独奏设置。建议圈定副歌，独奏同一声部，选择分离录音来听。
 
 - 默认使用 HTDemucs。首次分析按需下载基础权重。两种模型都通过 ONNX Runtime 运行，输出人声、鼓、贝斯、吉他、钢琴和其他伴奏。
-- BS-RoFormer-SW 需要另备约 353 MB 的六轨 FP16 模型。选择该模型后，点 [Hugging Face](https://huggingface.co/elicwhite/bs-roformer-sw-6stem-onnx) 或 [hf-mirror](https://hf-mirror.com/elicwhite/bs-roformer-sw-6stem-onnx) 打开模型页。确认使用条件后，从文件列表下载 `bs_roformer_sw_6stem_fp16.onnx`，放入「模型文件夹」（默认 `~/.cache/polytrack/`），或用环境变量 `RHINE_ROFORMER_MODEL` 指定文件的绝对路径。播放器会校验 SHA-256，不会自动下载或改用另一模型。
+- 使用 BS-RoFormer-SW 前，请先查看[模型使用条件](../THIRD_PARTY.md)。分析时优先使用本地六轨 FP16 模型（约 353 MB）。缺少文件时，播放器会自动选源下载，失败后换源重试。文件通过 SHA-256 校验后才会保存。
+- 离线使用时，可提前把 `bs_roformer_sw_6stem_fp16.onnx` 放入「模型文件夹」（默认 `~/.cache/polytrack/`），或用 `RHINE_ROFORMER_MODEL` 指定文件的绝对路径。指定路径后只读取该文件。设置 `POLYTRACK_OFFLINE=1` 可禁止下载模型。
 - Windows x64 的排练室默认优先用 DirectML 加速分轨，进度中显示模型和设备。也可在排练室的分析选项中指定设备。多显卡机器可用环境变量 `RHINE_DML_ADAPTER` 指定非负整数索引，默认 0。音符识别、和声拆分和文件导出仍在 CPU 上完成。
 
 ## 按小节看和弦
@@ -79,7 +80,7 @@ python -m rehearsal.polytrack stems/ --stems --bpm 188 --beat 0.27 -o outputs/ba
 | `--sensitivity 0.5` | 和声灵敏度，范围 0 到 1。弱和声可另跑 0.8 对照，若出现多余音符则调低。 |
 | `--start`、`--duration` | 截取起点和长度，均以秒计。 |
 | `--bpm`、`--beat` | 指定恒定速度与截取片段内任一拍的秒数。手填 BPM 时拍点默认在 0 秒。 |
-| `--model demucs` | 默认 HTDemucs。用 `--model roformer` 选择本地 BS-RoFormer-SW。 |
+| `--model demucs` | 默认 HTDemucs。用 `--model roformer` 选择 BS-RoFormer-SW。 |
 | `--strings` | 混音分轨时额外分出弓弦乐组候选，需要本地模型。 |
 | `--device dml` | 在 Windows x64 的命令行中指定 DirectML。也可按环境选择 cpu、cuda 或 mps。 |
 | `--player`、`--midi-only` | 前者额外生成试听页，后者省略 WAV 和试听页。 |

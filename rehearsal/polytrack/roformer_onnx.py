@@ -1,16 +1,25 @@
-"""Six-source BS-RoFormer-SW. Only the pinned local ONNX export is supported."""
+"""Six-source BS-RoFormer-SW using the pinned FP16 ONNX export."""
 
-import hashlib
+import errno
+import http.client
 import os
 from pathlib import Path
+import shutil
+import ssl
+import tempfile
+import urllib.request
 
+import certifi
 import numpy as np
 
 from .audio import publish_prefix
 from .demucs_onnx import _session, run_model
+from .pitch import verify_stream
 
 ROFORMER_FILE = "bs_roformer_sw_6stem_fp16.onnx"
 ROFORMER_SHA = "d3d2bac77a7023282cb5f35a5807179e34076b60589867b572275f1a8ec36444"
+ROFORMER_SIZE = 352_778_874
+MODEL_HOSTS = ("huggingface.co", "hf-mirror.com")
 SOURCES = ("bass", "drums", "other", "vocals", "guitar", "piano")
 SEGMENT = 176400  # Fixed four-second graph at 44.1 kHz
 STRIDE = SEGMENT * 3 // 4
@@ -20,8 +29,40 @@ FRAMES = SEGMENT // HOP + 1
 WINDOW = np.hanning(NFFT + 1)[:-1].astype("f")
 
 
-def model_path():
-    """Check the local file before passing it to ORT. Never download weights."""
+def _download(path, report):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    space_error = f"模型文件夹所在磁盘空间不足，请为 {ROFORMER_FILE} 留出约 353 MB。"
+    if shutil.disk_usage(path.parent).free < ROFORMER_SIZE:
+        raise OSError(errno.ENOSPC, space_error)
+    context = ssl.create_default_context()
+    context.load_verify_locations(cafile=certifi.where())
+    # Prefer the player's cancellable job directory. Atomic publication requires
+    # a temporary file on the same volume as the model cache.
+    work = os.environ.get("RHINE_ANALYSIS_WORK")
+    staging = work if work and os.stat(work).st_dev == path.parent.stat().st_dev else path.parent
+    with tempfile.TemporaryDirectory(dir=staging) as tmp:
+        pending = Path(tmp) / ROFORMER_FILE
+        for host in MODEL_HOSTS:
+            url = f"https://{host}/elicwhite/bs-roformer-sw-6stem-onnx/resolve/main/{ROFORMER_FILE}"
+            if report:
+                report(0)
+            with pending.open("wb") as output:
+                try:
+                    with urllib.request.urlopen(url, timeout=15, context=context) as response:
+                        verify_stream(response, ROFORMER_SHA, output, max_bytes=ROFORMER_SIZE, progress=report)
+                except OSError as exc:
+                    if exc.errno == errno.ENOSPC:
+                        raise OSError(errno.ENOSPC, space_error) from exc
+                    continue
+                except (http.client.HTTPException, ValueError):
+                    continue
+            pending.replace(path)
+            return path
+    raise RuntimeError("BS-RoFormer-SW 模型下载或校验失败，请检查网络后重试。")
+
+
+def model_path(report=None):
+    """Resolve explicit local weights first. Fetch only a missing default model."""
     name = "RHINE_ROFORMER_MODEL" if "RHINE_ROFORMER_MODEL" in os.environ else "DESKPET_ROFORMER_MODEL"
     override = os.environ.get(name)
     if override:
@@ -33,15 +74,14 @@ def model_path():
     if not path.is_file():
         if override:
             raise FileNotFoundError(f"未找到 {name} 指定的 BS-RoFormer-SW 模型文件，请检查 {path}")
-        raise FileNotFoundError(
-            f"请从 Hugging Face 或 hf-mirror 下载 {ROFORMER_FILE}，放入 {path.parent}"
-        )
-    sha = hashlib.sha256()
+        if os.environ.get("POLYTRACK_OFFLINE") == "1":
+            raise FileNotFoundError(f"离线模式下未找到 {ROFORMER_FILE}，请放入 {path.parent}")
+        return _download(path, report)
     with path.open("rb") as source:
-        for block in iter(lambda: source.read(1 << 20), b""):
-            sha.update(block)
-    if sha.hexdigest() != ROFORMER_SHA:
-        raise ValueError(f"BS-RoFormer-SW 模型校验失败，请检查 {path.name}")
+        try:
+            verify_stream(source, ROFORMER_SHA, max_bytes=ROFORMER_SIZE)
+        except ValueError as exc:
+            raise ValueError(f"BS-RoFormer-SW 模型校验失败，请检查 {path.name}") from exc
     return path
 
 

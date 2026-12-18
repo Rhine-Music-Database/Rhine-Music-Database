@@ -33,7 +33,7 @@ class RehearsalEngine final : public QObject {
     }
     Q_INVOKABLE void install();
     Q_INVOKABLE void decline();
-    Q_INVOKABLE bool openModelPage(bool mirror) const;
+    Q_INVOKABLE bool openModelTerms() const;
     Q_INVOKABLE void showModels();
     Q_INVOKABLE void showCache();
 #ifdef RHINE_REHEARSAL_TEST

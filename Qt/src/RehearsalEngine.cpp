@@ -210,11 +210,9 @@ bool RehearsalEngine::installed() const {
     return !interpreter().isEmpty();
 }
 
-bool RehearsalEngine::openModelPage(bool mirror) const {
-    // The optional weights are user-supplied. Open the model card, including its usage terms.
-    const auto site =
-        mirror ? QStringLiteral("https://hf-mirror.com") : QStringLiteral("https://huggingface.co");
-    return QDesktopServices::openUrl(QUrl(site + QStringLiteral("/elicwhite/bs-roformer-sw-6stem-onnx")));
+bool RehearsalEngine::openModelTerms() const {
+    return QDesktopServices::openUrl(
+        QUrl(QStringLiteral("https://huggingface.co/elicwhite/bs-roformer-sw-6stem-onnx#license")));
 }
 
 void RehearsalEngine::showModels() {
@@ -418,6 +416,10 @@ void RehearsalEngine::launch(const QString &program, const QStringList &argument
                 p->kill();
             }
         });
+    }
+    if (m_work) {
+        // The job directory is removed even when cancellation kills the worker mid-download.
+        env.insert("RHINE_ANALYSIS_WORK", m_work->path());
     }
     if (m_request.value("options").toObject()["purpose"] == "band") {
         env.insert("POLYTRACK_OFFLINE", "1");

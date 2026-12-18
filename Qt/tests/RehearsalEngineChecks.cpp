@@ -66,11 +66,10 @@ int main(int argc, char **argv) {
     RehearsalEngine engine;
     ModelPage page;
     QDesktopServices::setUrlHandler("https", &page, "openUrl");
-    const bool opened = engine.openModelPage(false) && engine.openModelPage(true);
+    const bool opened = engine.openModelTerms();
     QDesktopServices::unsetUrlHandler("https");
     if (!opened ||
-        page.urls != QList<QUrl>{QUrl("https://huggingface.co/elicwhite/bs-roformer-sw-6stem-onnx"),
-                                 QUrl("https://hf-mirror.com/elicwhite/bs-roformer-sw-6stem-onnx")}) {
+        page.urls != QList<QUrl>{QUrl("https://huggingface.co/elicwhite/bs-roformer-sw-6stem-onnx#license")}) {
         return 8;
     }
     bool cancelled = false;

@@ -23,7 +23,6 @@ FocusScope {
     readonly property bool narrow: width < 850
     readonly property bool queueActive: session.queueMix !== "off"
     readonly property bool editing: queueActive || !session.ready || session.busy
-    readonly property string modelName: session.modelId === "roformer" ? "BS-RoFormer-SW" : "HTDemucs"
     readonly property bool windows: Qt.platform.os === "windows"
     readonly property real inset: narrow ? 15 : 28
     readonly property int size: Math.round((narrow ? 13 : 14) * Math.max(0.9, Math.min(1.25, textScale)))
@@ -605,6 +604,23 @@ FocusScope {
                             prefix: "analysis"
                         }
                     }
+                    RowLayout {
+                        visible: desk.session.modelId === "roformer" && !desk.session.busy
+                        Layout.fillWidth: true
+                        Caption {
+                            objectName: "rehearsalModelHint"
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            text: desk.queueActive
+                                  ? "队列使用 BS-RoFormer-SW，首次分析按需下载约 353 MB。"
+                                  : "首次分析按需下载并校验约 353 MB 的模型，请先确认使用条件。"
+                        }
+                        Key {
+                            objectName: "rehearsalModelTerms"
+                            text: "使用条件 ↗"
+                            onClicked: desk.engine.openModelTerms()
+                        }
+                    }
                     ColumnLayout {
                         visible: desk.queueActive || desk.session.busy
                         Layout.fillWidth: true
@@ -664,23 +680,6 @@ FocusScope {
                         visible: !desk.queueActive && !desk.session.busy
                         Layout.fillWidth: true
                         spacing: analysisPanel.height < 540 ? 8 : 12
-                        RowLayout {
-                            visible: desk.session.modelId === "roformer"
-                            Copy {
-                                Layout.fillWidth: true
-                                text: "下载模型"
-                            }
-                            Key {
-                                objectName: "rehearsalHuggingFace"
-                                text: "Hugging Face ↗"
-                                onClicked: desk.engine.openModelPage(false)
-                            }
-                            Key {
-                                objectName: "rehearsalMirror"
-                                text: "hf-mirror ↗"
-                                onClicked: desk.engine.openModelPage(true)
-                            }
-                        }
                         RowLayout {
                             Copy {
                                 text: "人声轨数上限"
@@ -777,9 +776,7 @@ FocusScope {
                             Layout.fillWidth: true
                             text: (desk.windows && device.currentIndex === 0
                                    ? "自动模式优先使用 DirectML。" : "播放器在本机分析。")
-                                   + (desk.modelName === "BS-RoFormer-SW"
-                                      ? "请下载 bs_roformer_sw_6stem_fp16.onnx（约 353 MB），放入模型文件夹。"
-                                      : "首次分析按需下载基础模型。")
+                                   + (desk.session.modelId === "demucs" ? "首次分析按需下载基础模型。" : "")
                             wrapMode: Text.Wrap
                         }
                         RowLayout {

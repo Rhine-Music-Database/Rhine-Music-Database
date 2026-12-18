@@ -18,7 +18,7 @@ Item {
             property string status: ""
             function install() { approvalRequired = false; installing = true; }
             function decline() { approvalRequired = false; }
-            function openModelPage(mirror) { model.action = ["download", mirror]; }
+            function openModelTerms() { model.action = ["terms"]; }
             function showModels() { model.action = ["models"]; }
             function showCache() { model.action = ["cache"]; }
         }
@@ -467,14 +467,20 @@ Item {
             model.ready = false;
             for (const name of ["queueOriginal", "queueVocals", "queueNoDrums", "rehearsalRange", "rehearsalSourceMode"])
                 verify(!findChild(pane, name));
-            verify(!findChild(pane, "rehearsalMirror").visible);
+            verify(!findChild(pane, "rehearsalModelTerms").visible);
             mouseClick(button("analysisRoformer"));
-            button("rehearsalHuggingFace").click();
-            compare(model.action, ["download", false]);
-            button("rehearsalMirror").click();
-            compare(model.action, ["download", true]);
+            verify(!findChild(pane, "rehearsalHuggingFace"));
+            verify(!findChild(pane, "rehearsalMirror"));
+            const hint = button("rehearsalModelHint");
+            verify(hint.text.includes("按需下载") && hint.text.includes("353 MB"));
+            button("rehearsalModelTerms").click();
+            compare(model.action, ["terms"]);
+            verify(model.options === null);
+            mouseClick(button("startAnalysis"));
+            compare(model.options.mode, "mix");
             model.queueMix = "noDrums";
             verify(button("queueHint").text.includes("设置 → 排练模式"));
+            verify(hint.visible && hint.text.includes("BS-RoFormer-SW"));
             verify(!findChild(pane, "startAnalysis").visible);
             mouseClick(button("rehearsalClose"));
             compare(model.action, ["close"]);

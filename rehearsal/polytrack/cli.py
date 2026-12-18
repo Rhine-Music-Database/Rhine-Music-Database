@@ -40,6 +40,8 @@ def run(args, work, *, report=lambda *_: None, render=None, select_lead=None):
             report("分离乐器与人声", .12)
             model = getattr(args, "model", "demucs")
             options = {} if model == "demucs" else {"model": model}
+            if model == "roformer":
+                options["on_download"] = lambda percent: report(f"下载分轨模型 {percent}%", .12)
             span = .19 if include_strings else .32
             stems = separate(mix, args.device, lambda f: report("分离乐器与人声", .12 + span * f), **options)
             if include_strings:

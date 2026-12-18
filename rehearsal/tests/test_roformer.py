@@ -1,11 +1,13 @@
 """Exercise model choice, DirectML setup and the four-second ONNX interface offline."""
 
 import hashlib
+import io
 import os
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 import numpy as np
 import onnxruntime as ort
@@ -13,33 +15,83 @@ import onnxruntime as ort
 from rehearsal.polytrack import audio, cli, demucs_onnx, roformer_onnx as model
 
 
-class RoFormerTests(unittest.TestCase):
-    def test_weights_local_override_and_checksum(self):
-        with tempfile.TemporaryDirectory() as root, patch.dict(
-            os.environ, POLYTRACK_MODELS=root, DESKPET_ROFORMER_MODEL=""
-        ):
-            os.environ.pop("RHINE_ROFORMER_MODEL", None)
-            with self.assertRaisesRegex(FileNotFoundError, r"Hugging Face .*hf-mirror.*bs_roformer_sw_6stem_fp16"):
-                model.model_path()
-            path = Path(root) / model.ROFORMER_FILE
-            path.write_bytes(b"test")
-            with self.assertRaisesRegex(ValueError, "校验"):
-                model.model_path()
-            with patch.object(model, "ROFORMER_SHA", hashlib.sha256(b"test").hexdigest()):
-                self.assertEqual(model.model_path(), path)
-                os.environ["DESKPET_ROFORMER_MODEL"] = "relative.onnx"
-                with self.assertRaisesRegex(ValueError, "绝对路径"):
-                    model.model_path()
-                custom = Path(root) / "custom.onnx"
-                os.environ["DESKPET_ROFORMER_MODEL"] = str(custom)
-                with self.assertRaisesRegex(FileNotFoundError, "DESKPET_ROFORMER_MODEL"):
-                    model.model_path()
-                path.rename(custom)
-                self.assertEqual(model.model_path(), custom)
-                os.environ["RHINE_ROFORMER_MODEL"] = "relative.onnx"
-                with self.assertRaisesRegex(ValueError, "RHINE_ROFORMER_MODEL"):
-                    model.model_path()
+class ModelDownloadTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.path = self.root / model.ROFORMER_FILE
+        self.enterContext(patch.dict(os.environ, POLYTRACK_MODELS=str(self.root),
+                                     POLYTRACK_OFFLINE="0", DESKPET_ROFORMER_MODEL=""))
+        os.environ.pop("RHINE_ROFORMER_MODEL", None)
+        self.data = b"test"
+        self.enterContext(patch.object(model, "ROFORMER_SIZE", len(self.data)))
+        self.enterContext(patch.object(model, "ROFORMER_SHA", hashlib.sha256(self.data).hexdigest()))
+        self.download = self.enterContext(patch("urllib.request.urlopen", side_effect=AssertionError))
 
+    def test_weights_local_override_and_checksum(self):
+        with patch.dict(os.environ, POLYTRACK_OFFLINE="1"):
+            with self.assertRaises(FileNotFoundError):
+                model.model_path()
+        self.path.write_bytes(b"fake")
+        with self.assertRaisesRegex(ValueError, "校验"):
+            model.model_path()
+        self.path.write_bytes(self.data)
+        self.assertEqual(model.model_path(), self.path)
+        os.environ["DESKPET_ROFORMER_MODEL"] = "relative.onnx"
+        with self.assertRaisesRegex(ValueError, "绝对路径"):
+            model.model_path()
+        custom = self.root / "custom.onnx"
+        os.environ["DESKPET_ROFORMER_MODEL"] = str(custom)
+        with self.assertRaisesRegex(FileNotFoundError, "DESKPET_ROFORMER_MODEL"):
+            model.model_path()
+        self.path.rename(custom)
+        self.assertEqual(model.model_path(), custom)
+        os.environ["RHINE_ROFORMER_MODEL"] = "relative.onnx"
+        with self.assertRaisesRegex(ValueError, "RHINE_ROFORMER_MODEL"):
+            model.model_path()
+        self.download.assert_not_called()
+
+    def test_download_once_and_reuse_verified_file(self):
+        self.download.side_effect = [io.BytesIO(self.data)]
+        progress = []
+        self.assertEqual(model.model_path(progress.append), self.path)
+        self.assertEqual(progress, [0, 100])
+        self.assertEqual(self.path.read_bytes(), self.data)
+        self.assertEqual(model.model_path(), self.path)
+        self.download.assert_called_once()
+        url = urlsplit(self.download.call_args.args[0])
+        self.assertEqual((url.scheme, url.hostname), ("https", "huggingface.co"))
+        self.assertTrue(url.path.endswith("/resolve/main/" + model.ROFORMER_FILE))
+
+    def test_insufficient_space_does_not_start_download(self):
+        with patch.object(model.shutil, "disk_usage") as usage:
+            usage.return_value.free = model.ROFORMER_SIZE - 1
+            with self.assertRaisesRegex(OSError, "空间不足"):
+                model.model_path()
+        self.download.assert_not_called()
+        self.assertFalse(self.path.exists())
+
+    def test_automatic_fallback_on_timeout_or_invalid_data(self):
+        for first in (TimeoutError(), io.BytesIO(b"fake"), io.BytesIO(self.data + b"!")):
+            with self.subTest(first=first):
+                self.download.reset_mock()
+                self.download.side_effect = [first, io.BytesIO(self.data)]
+                self.assertEqual(model.model_path().read_bytes(), self.data)
+                urls = [urlsplit(call.args[0]) for call in self.download.call_args_list]
+                self.assertEqual([url.hostname for url in urls], ["huggingface.co", "hf-mirror.com"])
+                self.assertEqual(urls[0].path, urls[1].path)
+                self.assertEqual(list(self.root.iterdir()), [self.path])
+                self.path.unlink()
+
+    def test_all_sources_failed_without_publishing_partial_weights(self):
+        self.download.side_effect = [io.BytesIO(b"bad"), OSError("hf-mirror.com unreachable")]
+        with self.assertRaisesRegex(RuntimeError, "下载") as error:
+            model.model_path()
+        self.assertNotRegex(str(error.exception), r"(?i)hugging|hf-mirror")
+        self.assertEqual(self.download.call_count, 2)
+        self.assertEqual(list(self.root.iterdir()), [])
+
+
+class RoFormerTests(unittest.TestCase):
     def test_mixed_input_dispatch(self):
         wave = np.ones((12000, 2), "f")
         with patch.object(model, "model_path", return_value="bs.onnx"), \
@@ -58,7 +110,8 @@ class RoFormerTests(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 cli.main(["input.wav", "-o", str(Path(root) / "out"), "--model", "roformer", "--device", "dml"])
             self.assertEqual(separate.call_args.args[:2], ("mix", "dml"))
-            self.assertEqual(separate.call_args.kwargs, {"model": "roformer"})
+            self.assertEqual(separate.call_args.kwargs["model"], "roformer")
+            self.assertTrue(callable(separate.call_args.kwargs["on_download"]))
 
     def test_identity_across_short_and_partial_chunks(self):
         class Identity:

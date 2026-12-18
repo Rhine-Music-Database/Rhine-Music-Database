@@ -162,8 +162,10 @@ class BandWorkerTests(unittest.TestCase):
             staging.mkdir()
             (staging / ".rhine-temporary").touch()
 
-            def fake_separate(mix, device, report, *, model):
+            def fake_separate(mix, device, report, *, model, on_download=None):
                 self.assertEqual((device, model), ("dml", "roformer"))
+                if on_download:
+                    on_download(45)
                 report(1.)
                 return {"vocals": mix * .4, "drums": mix * .6, "other": mix * 0}
 
@@ -186,7 +188,9 @@ class BandWorkerTests(unittest.TestCase):
                 self.assertEqual(data["activity"]["vocals"], [[0, 1000]])
                 self.assertFalse(data["activity"]["bass"])
                 options["purpose"] = "continuous"
-                path = worker.analyze(request, lambda *_: None)
+                stages = []
+                path = worker.analyze(request, lambda stage, _: stages.append(stage))
+                self.assertTrue(any("下载分轨模型 45%" in stage for stage in stages))
                 continuous = json.loads(path.read_text(encoding="utf8"))
                 self.assertEqual(continuous["activity"], data["activity"])
                 self.assertEqual(split.call_count, 2)
