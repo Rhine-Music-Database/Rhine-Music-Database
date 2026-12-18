@@ -416,6 +416,7 @@ bool checkSettingsSchema() {
     canvas.hit = [](double, double, double, double, QString, QString) {};
     canvas.centered = [](QString, double, double, double, QString, bool) {};
     canvas.buttonSurface = [](const QRectF &, const QJsonArray &, const QJsonArray &) {};
+    canvas.sliderHandle = [](const QPointF &, double, const QJsonArray &) {};
     canvas.custom = [](QString, const QRectF &, double) {};
     SettingsCard::paint(model, layout, colors, canvas);
     if (titleSize <= 0 || titleSize != noteSize || noteColor != colors.muted) {
@@ -1134,7 +1135,10 @@ bool checkRenderScaleStepper(Glyphs &glyphs) {
             return glyphs.width(value, size, weight) <= width ? value : QStringLiteral("…");
         },
         [&](double, double, double, double, QString action, QString) { actions.append(action); },
-        noop, noop, noop};
+        noop,
+        noop,
+        noop,
+        noop};
     const SettingsSchema::SettingsContext context;
     for (const double textScale : {1., 1.3}) {
         model.textScale = textScale;
@@ -11305,6 +11309,24 @@ static bool checkSettingsCategoryHighlight(Host &host, Glyphs &glyphs, const QJs
     }
     hud.key("Escape", false);
     draw();
+    // 图形设置里的渲染倍率滑杆随主题更换手柄，数值中心不变。
+    const auto sliderCenter = [&](bool glass) {
+        auto themed = frame;
+        themed["glassCase"] = glass;
+        hud.draw(themed, width, 1.);
+        for (const auto &entry : hud.commands) {
+            const auto cmd = entry.toArray();
+            if (cmd[0] == (glass ? "ellipse" : "fill") && cmd[4] == (glass ? 14. : 8.) && cmd[5] == 14.) {
+                return QPointF(cmd[2].toDouble() + cmd[4].toDouble() / 2., cmd[3].toDouble() + 7.);
+            }
+        }
+        return QPointF();
+    };
+    const auto center = sliderCenter(false);
+    if (center.isNull() || center != sliderCenter(true) || center != sliderCenter(false)) {
+        qCritical() << "Settings slider handle did not follow the theme";
+        return false;
+    }
     if (!select("settings:category:interface") || hasAction(hud.hits, "expand:dynamic-resolution") ||
         !hasAction(hud.hits, "expand:theme")) {
         return false;

@@ -625,6 +625,38 @@ Item {
                 compare(button("rehearsalPlay").background.radius > 0, glass);
             }
         }
+        function test_sliderHandle() {
+            model.ready = false;
+            pane.dark = true;
+            const slider = button("studioSensitivity");
+            const thumb = slider.handle;
+            compare(thumb.radius, 0);
+            verify(thumb.width < thumb.height);
+            pane.glass = true;
+            compare(thumb.width, thumb.height);
+            compare(thumb.radius, thumb.width / 2);
+            const diameter = thumb.width;
+            const y = slider.height / 2;
+            for (const value of [0, 0.5, 1]) {
+                slider.value = value;
+                const x = thumb.x + thumb.width / 2;
+                mousePress(slider, x, y);
+                verify(slider.pressed);
+                compare(thumb.width, diameter);
+                fuzzyCompare(thumb.x + thumb.width / 2, x, 1);
+                compare(thumb.radius, thumb.width / 2);
+                mouseRelease(slider, x, y);
+                compare(slider.value, value);
+            }
+            mousePress(slider, thumb.x + thumb.width / 2, y);
+            mouseMove(slider, 0, y);
+            compare(slider.value, 0);
+            mouseMove(slider, slider.width, y);
+            mouseRelease(slider, slider.width, y);
+            pane.glass = false;
+            compare(thumb.radius, 0);
+            compare(slider.value, 1);
+        }
         function test_workspaceTransition() {
             pane.motionEnabled = true;
             model.ready = false;

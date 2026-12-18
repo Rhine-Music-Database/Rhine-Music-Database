@@ -86,6 +86,7 @@ struct Canvas {
     void stroke(const QRectF &rect, const QJsonArray &color) const;
     std::function<void(QString, double, double, double, QString, bool)> centered;
     std::function<void(QString, const QRectF &, double)> custom;
+    std::function<void(const QPointF &, double, const QJsonArray &)> sliderHandle;
 };
 
 struct OptionCell {

@@ -36,6 +36,7 @@ ApplicationWindow {
     }
     property bool controlsReady: false
     readonly property bool dark: rhine.state.dark === true
+    readonly property bool glass: rhine.state.glassCase === true
     readonly property var rehearsal: typeof rhineRehearsal !== "undefined" ? rhineRehearsal : null
     readonly property bool rehearsalOpen: rehearsal !== null && rehearsal.opened && rehearsal.ready && rhineMv.rehearsalActive
     readonly property bool stageRequested: rehearsalOpen && rehearsal.stage && !rhineMv.wallpaperActive
@@ -162,8 +163,10 @@ ApplicationWindow {
         handle: Rectangle {
             x: control.leftPadding + control.visualPosition * (control.availableWidth - width)
             y: control.topPadding + (control.availableHeight - height) / 2
-            width: 8
-            height: 18
+            width: root.glass ? 16 : 8
+            height: root.glass ? width : 18
+            radius: root.glass ? width / 2 : 0
+            scale: root.glass && control.pressed ? 1.125 : 1
             color: control.enabled ? root.ink : root.muted
             border.color: control.visualFocus ? root.gold : color
         }

@@ -141,9 +141,7 @@ void drawStepper(const RowLayout &layout, const RowModel &row, const Colors &col
         }
         const double fraction = selected / (count - 1);
         canvas.fill(track.left(), track.top(), track.width() * fraction, track.height(), colors.gold);
-        const auto knobSize = scaled(8, scale);
-        const auto knobX = track.left() + track.width() * fraction - knobSize / 2;
-        canvas.fill(knobX, track.top() - scaled(5, scale), knobSize, scaled(14, scale), colors.ink);
+        canvas.sliderHandle({track.left() + track.width() * fraction, track.center().y()}, scale, colors.ink);
         if (row.enabled) {
             const auto segment = track.width() / std::max(1, count);
             for (int index = 0; index < count; ++index) {

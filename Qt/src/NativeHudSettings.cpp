@@ -311,6 +311,14 @@ void NativeHud::paintSettingsCards(const SettingsCard::Model &model, const Setti
                              bool horizontal) { centeredText(value, x, cy, size, weight, horizontal); };
     canvas.buttonSurface = [this](const QRectF &rect, const QJsonArray &background,
                                   const QJsonArray &border) { buttonSurface(rect, background, border); };
+    canvas.sliderHandle = [this](const QPointF &center, double scale, const QJsonArray &color) {
+        const double radius = 7. * scale;
+        if (frame["glassCase"].toBool()) {
+            op({"ellipse", color, center.x() - radius, center.y() - radius, 2. * radius, 2. * radius});
+        } else {
+            fill(center.x() - 4. * scale, center.y() - radius, 8. * scale, 2. * radius, color);
+        }
+    };
     canvas.custom = [this, desktop = model.desktop](QString renderer, const QRectF &body, double scroll) {
         if (desktop && body.width() < 650. && renderer != "provider-card") {
             paintNarrowSettingsCustomSection(renderer, body);

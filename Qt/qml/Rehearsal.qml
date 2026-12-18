@@ -442,8 +442,11 @@ FocusScope {
         handle: Rectangle {
             x: level.leftPadding + level.visualPosition * (level.availableWidth - width)
             y: (level.height - height) / 2
-            width: 7
-            height: level.pressed ? 21 : 16
+            width: desk.glass ? 16 : 7
+            height: desk.glass ? width : level.pressed ? 21 : 16
+            radius: desk.glass ? width / 2 : 0
+            // 按下时只放大外观，拖动换算仍使用原来的宽度。
+            scale: desk.glass && level.pressed ? 1.125 : 1
             color: desk.ink
             border.color: level.visualFocus ? desk.highlight : desk.ink
         }
@@ -769,6 +772,7 @@ FocusScope {
                             }
                             Level {
                                 id: sensitivity
+                                objectName: "studioSensitivity"
                                 value: 0.5
                                 stepSize: 0.01
                                 implicitWidth: 145
