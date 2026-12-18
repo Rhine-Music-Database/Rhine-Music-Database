@@ -378,6 +378,7 @@ class _MprisObject extends DBusObject {
           DBusIntrospectMethod('Pause'),
           DBusIntrospectMethod('PlayPause'),
           DBusIntrospectMethod('Play'),
+          DBusIntrospectMethod('Stop'),
           DBusIntrospectMethod(
             'Seek',
             args: <DBusIntrospectArgument>[
@@ -606,7 +607,12 @@ class _MprisObject extends DBusObject {
         if (mode.isEmpty) {
           return DBusMethodErrorResponse.invalidArgs();
         }
-        _service._loopStatus = value.value;
+        // Playback is the single authority. Wait for its next update instead
+        // of advertising an impossible LoopStatus/Shuffle combination.
+        if (value.value == _service._loopStatus ||
+            (value.value == 'Playlist' && _service._shuffle)) {
+          return DBusMethodSuccessResponse();
+        }
         _service._sendAction('mode:$mode');
         return DBusMethodSuccessResponse();
       case 'Shuffle':
@@ -614,9 +620,10 @@ class _MprisObject extends DBusObject {
           return DBusMethodErrorResponse.invalidArgs();
         }
         if (value.value != _service._shuffle) {
-          _service._sendAction(value.value ? 'mode:shuffle' : 'mode:all');
+          _service._sendAction(
+            value.value ? 'mode:shuffle' : 'mode:shuffle:off',
+          );
         }
-        _service._shuffle = value.value;
         return DBusMethodSuccessResponse();
       default:
         return _property(mprisPlayerInterface, name) == null
@@ -655,6 +662,8 @@ class _MprisObject extends DBusObject {
         _service._sendAction('next');
       case 'Previous':
         _service._sendAction('prev');
+      case 'Stop':
+        _service._sendAction('stop');
       case 'Seek':
         if (methodCall.values.length != 1 ||
             methodCall.values[0] is! DBusInt64) {

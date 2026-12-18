@@ -82,6 +82,10 @@ abstract interface class BasicMediaSessionQueueCommands {
   bool setQueueMode(String mode);
 }
 
+abstract interface class BasicMediaSessionStopCommands {
+  void stop();
+}
+
 /// 真实读数 + 系统动作的最小桥；拥有传入的 [MediaSessionPort]。
 ///
 /// 典型接法（141 在 BasicController 内）：
@@ -137,12 +141,17 @@ class BasicMediaSessionAdapter {
   Object? _lastError;
   bool _started = false;
   bool _disposed = false;
+  String _lastNonShuffleMode = 'all';
 
   String get _queueMode {
-    return switch (_commands) {
+    final String mode = switch (_commands) {
       final BasicMediaSessionQueueCommands commands => commands.queueMode,
       _ => 'all',
     };
+    if (mode != 'shuffle') {
+      _lastNonShuffleMode = mode;
+    }
+    return mode;
   }
 
   String get _loopStatus => switch (_queueMode) {
@@ -402,10 +411,34 @@ class BasicMediaSessionAdapter {
           _commands is BasicMediaSessionQueueCommands
               ? _commands as BasicMediaSessionQueueCommands
               : null;
-      if (const <String>{'off', 'all', 'one', 'shuffle'}.contains(mode) &&
-          commands != null) {
+      if (commands != null) {
+        if (mode == 'shuffle:off') {
+          if (commands.queueMode == 'shuffle') {
+            _run(() async {
+              commands.setQueueMode(_lastNonShuffleMode);
+            });
+          }
+        } else if (const <String>{
+          'off',
+          'all',
+          'one',
+          'shuffle',
+        }.contains(mode)) {
+          _run(() async {
+            commands.setQueueMode(mode);
+          });
+        }
+      }
+      return;
+    }
+    if (action == 'stop') {
+      final BasicMediaSessionStopCommands? commands =
+          _commands is BasicMediaSessionStopCommands
+              ? _commands as BasicMediaSessionStopCommands
+              : null;
+      if (commands != null) {
         _run(() async {
-          commands.setQueueMode(mode);
+          commands.stop();
         });
       }
       return;

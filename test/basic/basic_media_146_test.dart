@@ -456,6 +456,17 @@ void main() {
       await adapter.dispose();
     });
 
+    test('desktop stop clears through the existing playback authority', () async {
+      final BasicMediaSessionAdapter adapter = buildAdapter();
+
+      port.emit('stop');
+      await pumpEventQueue();
+
+      expect(commands.calls, <String>['stop']);
+
+      await adapter.dispose();
+    });
+
     test('handling an action never writes the session back', () async {
       final BasicMediaSessionAdapter adapter = buildAdapter();
       await adapter.sync(
@@ -525,6 +536,25 @@ void main() {
       await pumpEventQueue();
       expect(commands.volume, 0.4);
       expect(commands.queueMode, 'off');
+
+      await adapter.dispose();
+    });
+
+    test('desktop shuffle-off restores the previous non-shuffle mode', () async {
+      commands.queueMode = 'one';
+      final BasicMediaSessionAdapter adapter = buildAdapter();
+      await adapter.sync(
+        identity: track,
+        audio: audio(playing: true, durationMs: 10000),
+      );
+
+      port.emit('mode:shuffle');
+      await pumpEventQueue();
+      expect(commands.queueMode, 'shuffle');
+
+      port.emit('mode:shuffle:off');
+      await pumpEventQueue();
+      expect(commands.queueMode, 'one');
 
       await adapter.dispose();
     });
@@ -870,7 +900,8 @@ class _FakeCommands
     implements
         BasicMediaSessionCommands,
         BasicMediaSessionVolumeCommands,
-        BasicMediaSessionQueueCommands {
+        BasicMediaSessionQueueCommands,
+        BasicMediaSessionStopCommands {
   final List<String> calls = <String>[];
   final List<double> seeks = <double>[];
   Object? failure;
@@ -915,5 +946,10 @@ class _FakeCommands
     queueMode = mode;
     calls.add('mode');
     return true;
+  }
+
+  @override
+  void stop() {
+    calls.add('stop');
   }
 }

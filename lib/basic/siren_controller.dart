@@ -114,7 +114,8 @@ class BasicController extends ChangeNotifier
     implements
         BasicMediaSessionCommands,
         BasicMediaSessionVolumeCommands,
-        BasicMediaSessionQueueCommands {
+        BasicMediaSessionQueueCommands,
+        BasicMediaSessionStopCommands {
   BasicController({
     required this._audio,
     SirenRepository? repository,
@@ -2751,6 +2752,9 @@ class BasicController extends ChangeNotifier
     }
     _player.stop();
   }
+
+  @override
+  void stop() => clearQueue();
 
   /// 偏好异步加载完成后的再次回填（play-history / play-mode）。
   ///

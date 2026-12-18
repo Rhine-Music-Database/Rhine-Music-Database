@@ -216,6 +216,15 @@ void main() {
       const DBusMethodCall(
         sender: null,
         interface: mprisPlayerInterface,
+        name: 'Stop',
+      ),
+    );
+    expect(actions.last, 'stop');
+
+    await object.handleMethodCall(
+      const DBusMethodCall(
+        sender: null,
+        interface: mprisPlayerInterface,
         name: 'Seek',
         values: <DBusValue>[DBusInt64(1000000)],
       ),
@@ -234,18 +243,78 @@ void main() {
     );
     expect(actions.last, 'volume:0.25');
 
+    await service.update(
+      const MediaSessionState(
+        playing: false,
+        positionMs: 7000,
+        durationMs: 10000,
+        title: 'Song',
+        loopStatus: 'Track',
+        shuffle: false,
+      ),
+    );
+    final int actionsBeforeNoop = actions.length;
     await object.setProperty(
       mprisPlayerInterface,
       'LoopStatus',
       const DBusString('Track'),
     );
-    expect(actions.last, 'mode:one');
+    expect(actions.length, actionsBeforeNoop);
+
+    await object.setProperty(
+      mprisPlayerInterface,
+      'LoopStatus',
+      const DBusString('Playlist'),
+    );
+    expect(actions.last, 'mode:all');
+
     await object.setProperty(
       mprisPlayerInterface,
       'Shuffle',
       const DBusBoolean(true),
     );
     expect(actions.last, 'mode:shuffle');
+    // The command waits for the playback authority to report the real state.
+    expect(
+      (await _property(
+        object,
+        mprisPlayerInterface,
+        'LoopStatus',
+      ))!.asString(),
+      'Track',
+    );
+
+    await service.update(
+      const MediaSessionState(
+        playing: false,
+        positionMs: 7000,
+        durationMs: 10000,
+        title: 'Song',
+        loopStatus: 'Playlist',
+        shuffle: true,
+      ),
+    );
+    final int duplicateShuffleActions = actions.length;
+    await object.setProperty(
+      mprisPlayerInterface,
+      'Shuffle',
+      const DBusBoolean(true),
+    );
+    expect(actions.length, duplicateShuffleActions);
+
+    final int shuffleActions = actions.length;
+    await object.setProperty(
+      mprisPlayerInterface,
+      'LoopStatus',
+      const DBusString('Playlist'),
+    );
+    expect(actions.length, shuffleActions);
+    await object.setProperty(
+      mprisPlayerInterface,
+      'Shuffle',
+      const DBusBoolean(false),
+    );
+    expect(actions.last, 'mode:shuffle:off');
 
     await object.handleMethodCall(
       const DBusMethodCall(
