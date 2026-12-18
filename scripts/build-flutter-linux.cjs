@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { applyFlickPatches, restoreFlickPatches } = require('./flick-patches.cjs');
 
 const root = path.resolve(__dirname, '..');
 process.chdir(root);
@@ -91,34 +92,45 @@ function requireFile(file, label) {
     }
 }
 
-run(resolveFlutter(), [
-    'build',
-    'linux',
-    debug ? '--debug' : '--release',
-    ...(noPub ? ['--no-pub'] : []),
-    ...(verbose ? ['--verbose'] : []),
-]);
+// cargokit 在 Flutter 构建期间编译 rust_builder，补丁只存在于构建期；
+// 结束（成功或失败）都要还原，避免 Flick 子模块保持 dirty。
+try {
+    applyFlickPatches(root);
 
-const bundle = findBundle();
-if (!bundle) {
-    throw new Error(`Flutter 构建结束但没有找到 Linux ${mode} bundle。`);
-}
-requireFile(path.join(bundle, 'rhine_music_database'), '应用可执行文件');
-requireFile(path.join(bundle, 'lib/libflutter_linux_gtk.so'), 'Flutter Linux 引擎');
-requireFile(path.join(bundle, 'lib/librust_lib_flick_player.so'), 'Flick Rust 音频库');
-requireFile(
-    path.join(bundle, 'data/music_bridge/MusicBridge/ios-runtime.cjs'),
-    'MusicBridge ios-runtime.cjs',
-);
-requireFile(
-    path.join(bundle, 'data/music_bridge/MusicBridge/worker.cjs'),
-    'MusicBridge worker.cjs',
-);
-if (process.env.RHINE_NODE_BINARY) {
+    run(resolveFlutter(), [
+        'build',
+        'linux',
+        debug ? '--debug' : '--release',
+        ...(noPub ? ['--no-pub'] : []),
+        ...(verbose ? ['--verbose'] : []),
+    ]);
+
+    const bundle = findBundle();
+    if (!bundle) {
+        throw new Error(`Flutter 构建结束但没有找到 Linux ${mode} bundle。`);
+    }
+    requireFile(path.join(bundle, 'rhine_music_database'), '应用可执行文件');
+    requireFile(path.join(bundle, 'lib/libflutter_linux_gtk.so'), 'Flutter Linux 引擎');
+    requireFile(path.join(bundle, 'lib/librust_lib_flick_player.so'), 'Flick Rust 音频库');
     requireFile(
-        path.join(bundle, 'data/music_bridge/MusicBridge/node'),
-        '随包的独立 Node 可执行文件',
+        path.join(bundle, 'data/music_bridge/MusicBridge/ios-runtime.cjs'),
+        'MusicBridge ios-runtime.cjs',
     );
-}
+    requireFile(
+        path.join(bundle, 'data/music_bridge/MusicBridge/worker.cjs'),
+        'MusicBridge worker.cjs',
+    );
+    if (process.env.RHINE_NODE_BINARY) {
+        requireFile(
+            path.join(bundle, 'data/music_bridge/MusicBridge/node'),
+            '随包的独立 Node 可执行文件',
+        );
+    }
 
-console.log(`\nLinux bundle: ${bundle}`);
+    console.log(`\nLinux bundle: ${bundle}`);
+} finally {
+    const reverted = restoreFlickPatches(root);
+    if (reverted.length > 0) {
+        console.log(`Flick patches reverted: ${reverted.join(', ')}`);
+    }
+}
