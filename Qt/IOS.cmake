@@ -18,6 +18,27 @@ set(RHINE_IOS_RESOURCES
 if(RHINE_DISTRIBUTION STREQUAL "appstore")
     target_sources(RhineCore PRIVATE Qt/src/BridgeProcessDisabled.cpp)
     set(RHINE_COMMUNITY_PLIST "")
+    if(NOT RHINE_ECHO_SIREN_TEST)
+        target_compile_definitions(RhineCore PUBLIC RHINE_MUSICKIT=1)
+        enable_language(Swift)
+        target_sources(RhineCore PRIVATE Qt/appstore/MusicKit/AppleMusic.cpp)
+        target_include_directories(RhineCore PRIVATE Qt/appstore/MusicKit)
+        # Keep Qt's C++ include flags and definitions away from the Swift driver.
+        add_library(RhineMusicKit STATIC
+            Qt/appstore/MusicKit/Resources.swift
+            Qt/appstore/MusicKit/Catalog.swift
+            Qt/appstore/MusicKit/LibraryWrites.swift
+            Qt/appstore/MusicKit/PlaybackState.swift
+            Qt/appstore/MusicKit/Playback.swift
+            Qt/appstore/MusicKit/Bridge.swift)
+        set_target_properties(RhineMusicKit PROPERTIES XCODE_ATTRIBUTE_SWIFT_VERSION 5.0 AUTOMOC OFF AUTORCC OFF AUTOUIC OFF)
+        target_link_libraries(RhineCore PRIVATE RhineMusicKit "-framework MusicKit")
+        target_link_options(RhineMusicDatabase PRIVATE "-L$(SDKROOT)/usr/lib/swift" "-L$(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME)")
+        set(RHINE_MUSICKIT_PLIST [=[
+            <key>NSAppleMusicUsageDescription</key>
+            <string>连接 Apple Music，以便搜索、播放音乐、读取资料库并按你的操作管理歌单和收藏。</string>
+            <key>UIBackgroundModes</key><array><string>audio</string></array>]=])
+    endif()
     set(RHINE_PRIVACY_URL "" CACHE STRING "App Store privacy policy HTTPS URL")
     if(RHINE_PRIVACY_URL MATCHES "^https://[A-Za-z0-9.-]+/[A-Za-z0-9_/%.~-]*$")
         target_compile_definitions(RhineCore PRIVATE RHINE_PRIVACY_URL="${RHINE_PRIVACY_URL}")

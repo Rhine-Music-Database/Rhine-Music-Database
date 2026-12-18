@@ -1,5 +1,8 @@
 #include "fg/FgConfig.h"
 #include "Host.h"
+#ifdef RHINE_MUSICKIT
+#include "AppleMusic.h"
+#endif
 #if RHINE_DSP
 #include "DspSettings.h"
 #endif
@@ -518,7 +521,7 @@ Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConne
 #endif
         }
     }
-    if (persistPlatformCredentials) {
+    if (PlatformFeatures::ExternalPlugins && persistPlatformCredentials) {
         credentials = migrateCredential(QJsonDocument::fromJson(platformCredential()).object());
     }
     if (offline || remote) {
@@ -658,6 +661,29 @@ void Host::requestJson(QString route, QJsonObject values, JsonReply callback) {
                               callback({{"body", QJsonObject{{"code", 200}, {"value", value}}}}, error);
                           }
                       });
+#elif defined(RHINE_MUSICKIT)
+    // MusicKit manages authorization and caching of personalized responses. Never
+    // enqueue these operations on the disabled plugin runtime or store their tokens.
+    const auto nativeOperation = route.section('/', 3, 3);
+    if (offline || route != "/native/apple/" + nativeOperation || provider != "apple" ||
+        !ProviderRegistry::instance().descriptor("apple")["operations"].toObject()[nativeOperation].toBool()) {
+        callback({}, QStringLiteral("此版本仅支持 Apple Music"));
+        return;
+    }
+    if (!authenticated() && nativeOperation != "loginBegin" && nativeOperation != "account") {
+        callback({}, QStringLiteral("请先连接 Apple Music"));
+        return;
+    }
+    AppleMusic::request(nativeOperation, values["args"].toArray(),
+                        [owner = QPointer(this), callback = std::move(callback)](QJsonObject body) {
+        if (owner && !owner->stopped) {
+            if (body.isEmpty()) {
+                callback({}, QStringLiteral("Apple Music 响应无效"));
+            } else {
+                callback({{"body", body}}, {});
+            }
+        }
+    });
     return;
 #endif
     // 跳过缓存标记只作用于宿主层，不在缓存键和下游插件参数中透传。
@@ -1045,6 +1071,9 @@ bool Host::authenticated() const {
     return hasCredential(provider);
 }
 bool Host::hasCredential(QString value) const {
+#ifdef RHINE_MUSICKIT
+    return !offline && value == "apple" && preference("apple-connected") == "on" && AppleMusic::authorized();
+#endif
     if (remote) {
         return remote->snapshot()["credentials"].toObject()[value].toBool();
     }
@@ -1191,6 +1220,9 @@ bool Host::pluginEnabled(QString id) const {
 }
 
 bool Host::pluginSupportsLogin(const QString &id) const {
+#ifdef RHINE_MUSICKIT
+    return id == "apple";
+#endif
     return m_musicProviders->catalog().pluginSupportsLogin(id);
 }
 
@@ -1285,6 +1317,13 @@ void Host::reloadPlugins() {
     emit invalidated();
 }
 QString Host::saveCredential() {
+#ifdef RHINE_MUSICKIT
+    if (!AppleMusic::authorized()) {
+        return QStringLiteral("Apple Music 尚未授权");
+    }
+    setPreference("apple-connected", "on");
+    return {};
+#endif
     if (remote) {
         return remote->call("host.saveCredential")["value"].toString();
     }
@@ -1307,6 +1346,10 @@ void Host::logout() {
         return;
     }
     mediaControl("stop");
+#ifdef RHINE_MUSICKIT
+    AppleMusic::reset();
+    setPreference("apple-connected", "");
+#endif
     AccountService::logout(credentials, provider, providerVariant);
     ++epoch;
     // 结束进程同时关闭插件的长连接；其他来源的持久凭据仍保留。
@@ -1315,7 +1358,7 @@ void Host::logout() {
     images.clear();
     thumbnailImages.clear();
     coverFlights.clear();
-    if (!offline && persistPlatformCredentials) {
+    if (PlatformFeatures::ExternalPlugins && !offline && persistPlatformCredentials) {
         if (AccountService::hasStoredCredentials(credentials)) {
             saveCredential();
         } else {
@@ -1733,6 +1776,9 @@ bool Host::mediaLoad(QString url, bool alternative, double position, bool paused
 
 bool Host::mediaLoadWithCache(QString url, bool alternative, double position, bool paused,
                               AudioPlayer::CacheOptions cacheOptions) {
+#ifdef RHINE_MUSICKIT
+    return false;
+#endif
     if (remote) {
         return remote
             ->call("host.mediaLoad", {{"url", url},
@@ -1788,6 +1834,13 @@ void Host::cancelAppleTransition() {
 #endif
 
 void Host::mediaControl(QString action, double value) {
+#ifdef RHINE_MUSICKIT
+    if (!offline) {
+        AppleMusic::control(action, value);
+        emit mediaChanged();
+    }
+    return;
+#endif
     if (remote) {
         remote->call("host.mediaControl", {{"action", action}, {"value", value}});
         return;
@@ -1856,7 +1909,11 @@ bool Host::isMusicPlaybackRequested() const {
         const bool preparing = snapshot.value("preparingPlayback").toBool(snapshot.value("loading").toBool());
         return preparing || state.value("playing").toBool() || state.value("requested").toBool();
     }
+#ifdef RHINE_MUSICKIT
+    return !offline && AppleMusic::state().value("requested").toBool();
+#else
     return audio && audio->isPlaybackRequested();
+#endif
 }
 
 void Host::setMediaMode(const QString &value) {
@@ -1869,7 +1926,11 @@ void Host::setMediaStatus(const QString &value) {
 
 /** 平台媒体快照：音频状态 + 播放服务维护的模式/状态，界面与播放器拿到的是原始状态。 */
 QVariantMap Host::platformMediaReport() const {
+#ifdef RHINE_MUSICKIT
+    auto report = offline ? QVariantMap() : AppleMusic::state();
+#else
     auto report = audio ? audio->state() : QVariantMap();
+#endif
     if (!mediaMode.isEmpty()) {
         report.insert(QStringLiteral("mode"), mediaMode);
     }
@@ -1891,7 +1952,11 @@ QVariantMap Host::mediaState() const {
     if (remote) {
         return remote->snapshot()["state"].toObject().toVariantMap();
     }
+#ifdef RHINE_MUSICKIT
+    auto state = offline ? QVariantMap() : AppleMusic::state();
+#else
     auto state = audio ? audio->state() : QVariantMap();
+#endif
     auto now = QDateTime::currentMSecsSinceEpoch();
     if (!offline && now - lastMediaUpdate >= 1000) {
         lastMediaUpdate = now;
@@ -2407,6 +2472,11 @@ void Host::shutdown() {
         return;
     }
     stopped = true;
+#ifdef RHINE_MUSICKIT
+    if (!offline) {
+        AppleMusic::reset();
+    }
+#endif
     coverFlights.clear();
     if (!offline) {
         platformMediaCommands({});

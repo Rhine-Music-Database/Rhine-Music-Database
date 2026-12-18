@@ -123,7 +123,7 @@ void MusicLibrary::loadSubscriptionStatus(const QJsonObject &value) {
     const auto kind = value["kind"].toString();
     const auto operations = ProviderRegistry::instance().descriptor(provider)["operations"].toObject();
     if (!operations["subscriptionStatus"].toBool() || uid.isEmpty() || value["virtual"].toBool() ||
-        !QStringList{"song", "album", "playlist"}.contains(kind)) {
+        !(QStringList{"song", "album", "playlist"}.contains(kind) || (isAppleMusic() && kind == "artist"))) {
         return;
     }
     const auto key = value["key"].toString();
@@ -185,6 +185,10 @@ std::optional<bool> MusicLibrary::songLiked(const QJsonObject &value) const {
     const auto state = subscriptionStates.value(value["key"].toString());
     if (state == "subscribed" || state == "not-subscribed") {
         return remember(state == "subscribed");
+    }
+    if (isAppleMusic()) {
+        // Membership in the library is independent of Apple's favorite flag.
+        return remember(std::nullopt);
     }
     if (likedIDs) {
         return remember(hasLikedID(value["id"].toString()));
@@ -365,6 +369,9 @@ void MusicLibrary::like(QJsonObject value) {
     }
     const auto update = [this, value](bool enabled) {
         subscriptionStates[value["key"].toString()] = enabled ? "subscribed" : "not-subscribed";
+        if (isAppleMusic()) {
+            return;
+        }
         if (!enabled) {
             lists[1] = without(lists[1], "id", value["id"]);
             if (likedIDs) {
@@ -395,8 +402,8 @@ void MusicLibrary::like(QJsonObject value) {
             valid(m_accountGeneration, &m_accountGeneration));
         return;
     }
-    const auto liked =
-        hasLikedID(value["id"].toString()) || MusicData::indexOfId(lists[1], value["id"].toString()) >= 0;
+    const auto liked = isAppleMusic() ? songLiked(value).value_or(false)
+        : hasLikedID(value["id"].toString()) || MusicData::indexOfId(lists[1], value["id"].toString()) >= 0;
     const bool enabled = !liked;
     mutate("/like", {{"id", value["id"]}, {"like", enabled}},
            [update, enabled](QJsonObject body) {
@@ -412,6 +419,9 @@ bool MusicLibrary::isSubscribed(const QJsonObject &value) const {
     const auto key = value["key"].toString();
     if (key.isEmpty()) {
         return false;
+    }
+    if (isAppleMusic()) {
+        return subscriptionStates.value(key) == "subscribed";
     }
     if (subscriptions.contains(key)) {
         return true;
@@ -453,6 +463,9 @@ void MusicLibrary::subscribe(QJsonObject value) {
                                         ? true
                                         : (state == "not-subscribed" ? false : !isSubscribed(value));
                subscriptionStates[key] = enabled ? "subscribed" : "not-subscribed";
+               if (isAppleMusic()) {
+                   return;
+               }
                if (!enabled) {
                    subscriptions.remove(key);
                    if (kind != "artist") {

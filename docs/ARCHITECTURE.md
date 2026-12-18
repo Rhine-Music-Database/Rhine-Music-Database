@@ -13,7 +13,7 @@ flowchart TB
     PROVIDER --> LOCAL["本地音乐"]
     PROVIDER --> BUILTIN["内置音乐来源"]
     PROVIDER -.可选.-> PLUGIN["第三方插件"]
-    PROVIDER -.未来.-> MUSIC["MusicKit 等原生来源"]
+    PROVIDER -->|appstore| MUSIC["MusicKit"]
     PLUGIN --> RUNTIME["Node Runtime"]
     PLUGIN --> INSTALL["插件安装器"]
     INSTALL --> MARKET["插件市场"]
@@ -31,7 +31,7 @@ flowchart TB
 - 重构前，Host 直接持有进程、回包缓冲、插件目录、市场下载进度和安装暂存目录，还负责凭据规则。现在每个 Host 持有一个 [MusicProviders](../Qt/src/MusicProviders.h)，保留请求合并、缓存、账号代数和现有 UI / IPC 入口。排队时仅传递请求标识，启动后重新获取凭据。关闭时先断开进程回调，再结束运行时。
 - MusicProviders 用 ProviderRegistry 组合 local、siren 及验证通过的来源，持有 [ThirdPartyPlugins](../Qt/src/PluginService.h)。插件对象持有目录、BridgeProcess 和安装会话。安装会话借用 Host 的网络和图像缓存，先于它们析构。安装完成通过信号请求 Host 协调重载。
 - [AccountService](../Qt/src/AccountService.h) 处理凭据迁移、认证、分来源读写和退出。Host 保留会话和平台持久化。播放、存储和平台沿用 PlaybackConnection / AudioPlayer、AppStorage / CacheManager 和 Platform 系列接口。
-- 虚线是发行目标。可以没有已安装的插件，但当前应用仍编译插件支持。内置 Siren 与本地歌词解析、注音仍通过同一个 [Worker](../MusicBridge/worker.cjs) 执行。本地文件索引仍由本地资料库负责。尚不能关闭整个插件系统或 Node。MusicKit 未注册。
+- 社区版可以没有已安装的插件，但仍编译插件支持。内置 Siren 与本地歌词解析、注音仍通过同一个 [Worker](../MusicBridge/worker.cjs) 执行。本地文件索引仍由本地资料库负责。商店渠道单独注册原生 Apple Music 来源。
 
 ## 实际构建目标与所有权
 
@@ -77,7 +77,7 @@ flowchart TD
 
 [Distribution.cmake](../cmake/Distribution.cmake) 在查找依赖前按目标系统加载配置。默认使用 `community`。下表列出社区版能力。
 
-iOS 和 iPadOS 可用 `RHINE_DISTRIBUTION=appstore npm run build:ios` 在 `output/appstore/` 生成独立的未签名测试包。此渠道只允许 DSP 与 SQL 缓存，禁用更新器和 Sentry，不加载任何音源，不打包 MusicBridge、NodeMobile 或插件。设置页显示暂无音源，等待 MusicKit 接入。直接使用 CMake 时请分开构建目录，避免 Xcode 增量构建残留旧文件。
+iOS 和 iPadOS 可用 `RHINE_DISTRIBUTION=appstore npm run build:ios` 在 `output/appstore/` 生成独立的未签名测试包。此渠道只允许 DSP 与 SQL 缓存，禁用更新器和 Sentry，默认只注册 Apple Music，显式指定 `--siren-test` 时仅注册塞壬测试源，不打包 MusicBridge、NodeMobile 或插件。账号配置与验收见 [MusicKit 接入](MUSICKIT-IOS.md)。直接使用 CMake 时请分开构建目录，避免 Xcode 增量构建残留旧文件。
 
 设置 `RHINE_VERSION` 生成正式版本时还需传入 `RHINE_PRIVACY_URL`（HTTPS 隐私政策页面），应用在设置的存储页提供入口。提交前需完成音乐功能，按实际数据处理和第三方 SDK 复核隐私清单与 App Store Connect 信息，完成分发签名、真机验收和上传验证。
 
@@ -107,7 +107,7 @@ iOS 和 iPadOS 可用 `RHINE_DISTRIBUTION=appstore npm run build:ios` 在 `outpu
 
 [PlaybackCapabilities](../Qt/src/PlaybackCapabilities.h) 描述启动时选择的输出路径。Qt 默认及 FFmpeg 路径支持受控 PCM 输出，其他 Qt 路径保守关闭相关选项。Apple 原生路径支持自动过渡，Windows FFmpeg 路径具备自动过渡和独占输出选项，两者能否同时工作仍受输出路由约束。设置表初始化和播放端使用相同选择规则，不在每帧调用设备探测。桌面两端按各自启动环境判断，尚无跨进程动态能力协商。
 
-输出控制不能证明任意曲目可访问 PCM。缓存还取决于存储、来源授权和试听状态。频谱、均衡器和未来受限音源需分别声明并验证，不能由平台名或一种能力推导。当前没有 MusicKit 后端。
+输出控制不能证明任意曲目可访问 PCM。缓存还取决于存储、来源授权和试听状态。频谱、均衡器和未来受限音源需分别声明并验证，不能由平台名或一种能力推导。商店渠道用 ApplicationMusicPlayer 播放，受保护歌曲不经过 PCM 或音频缓存。
 
 ## 变更与验收
 
@@ -121,6 +121,6 @@ iOS 和 iPadOS 可用 `RHINE_DISTRIBUTION=appstore npm run build:ios` 在 `outpu
 
 ## 后续阶段
 
-1. **提供者与安装边界**。先分离 Worker 的内置路由与插件装载，给本地歌词和 Siren 建立独立执行路径。保留现有安装锁、回滚和账号隔离，验证没有安装器时文件打开、设置、命令和 Worker 控制通道全部不可达。随后才能成组选择 Node、NodeMobile、预装插件、plist 类型声明及权限。目前这些模块仍为必需。
+1. **提供者与安装边界**。先分离 Worker 的内置路由与插件装载，给本地歌词和 Siren 建立独立执行路径。保留现有安装锁、回滚和账号隔离，验证没有安装器时文件打开、设置、命令和 Worker 控制通道全部不可达。随后才能成组选择 Node、NodeMobile、预装插件、plist 类型声明及权限。目前社区版仍需要这些模块。
 2. **播放能力协商**。桌面先从服务发布带版本的能力快照，覆盖重连、旧服务和切曲。iOS 复用同一值类型。WindowsTransitionPlayer 持有或借用 AudioPlayer，AudioPlayer 又驱动过渡，存在双向实现依赖。拆分前需验证生命周期、回压、设备切换、缓存 pin 和无缝交接。未来仅提供播放控制的后端应显式拒绝需要原始音频的操作。
 3. **呈现与品牌**。将资源集合、图标和权限模板按真实发行差异组合。继续隔离 Engine、场景快照和呈现时，先建立同机帧时间、内存、图像差异和真实 GPU 基线。保留单一渲染实现，避免只为目录分层复制资源或增加帧内调用。

@@ -587,7 +587,9 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             m_host->open(links[name]);
         }
     } else if (name == "login") {
+#ifndef RHINE_MUSICKIT
         openModal("login");
+#endif
         const auto methods = ProviderRegistry::instance().loginMethods(music.provider);
         music.loginMethod = methods.isEmpty() ? QStringLiteral("qr")
                                               : methods.first().toObject()["id"].toString("qr");

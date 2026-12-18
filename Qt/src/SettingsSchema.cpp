@@ -783,9 +783,15 @@ const QVector<SettingDescriptor> &descriptors() {
                              .actionPrefix = "setting:apple-smart-transition:"},
                  .storage = StorageType::OnOff,
                  .order = 110,
+#ifdef RHINE_MUSICKIT
+                 .titleEn = "CROSSFADE",
+                 .titleZh = "歌曲交叉淡化",
+                 .description = "由 Apple Music 自动衔接相邻歌曲。同一专辑的连续曲目可能跳过淡化。更改后从下次加载歌曲起生效。",
+#else
                  .titleEn = "AUTO TRANSITION",
                  .titleZh = "自动过渡",
                  .description = "根据音乐调性和拍速，在合适的时间点衔接相邻歌曲",
+#endif
                  .showDescription = true,
                  .defaultValue = On,
                  .choices = onOffChoices()});
@@ -877,6 +883,7 @@ const QVector<SettingDescriptor> &descriptors() {
             dspChoice("dsp-432", "REFERENCE PITCH", "432 Hz 调音",
                       "将速度降至 432/440，音高随之降低，退出比特完美直通。");
             dspChoice("dsp-bypass", "BYPASS", "旁路处理", "保留设置，暂停全部软件音效。");
+#ifndef RHINE_APP_STORE
             add({.id = "dsp-fade",
                  .section = SectionId::Audio,
                  .kind = SettingKind::Stepper,
@@ -894,6 +901,7 @@ const QVector<SettingDescriptor> &descriptors() {
                  .minimum = 0,
                  .maximum = 1000,
                  .step = 25});
+#endif
             dspChoice("dsp-convolver", "CONVOLVER", "启用卷积", "用导入的脉冲响应模拟空间声学特性。");
             add({.id = "dsp-ir-mix",
                  .section = SectionId::Audio,

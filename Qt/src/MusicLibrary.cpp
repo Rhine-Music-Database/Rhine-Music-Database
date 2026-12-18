@@ -125,7 +125,7 @@ MusicLibrary::MusicLibrary(Host *host, const QJsonObject &content, QObject *pare
             }
         }
     }
-#ifndef RHINE_APP_STORE
+#ifndef RHINE_ECHO_SIREN_TEST
     restoreCachedAccount();
 #endif
     local = std::make_unique<LocalMusicLibrary>(QString(), host->offline || !PlatformFeatures::LocalMusic);
@@ -2362,6 +2362,10 @@ QString MusicLibrary::sourceURL(QJsonObject value) const {
         return {};
     }
     const auto source = value["provider"].toString(provider);
+#ifdef RHINE_MUSICKIT
+    const auto link = value["sourceUrl"].toString();
+    return QUrl(link).host() == "music.apple.com" ? link : QString();
+#endif
     const auto links = ProviderRegistry::instance().descriptor(source)["links"].toObject();
     const auto templates = links["webTemplates"].toObject();
     auto kind = value["kind"].toString();

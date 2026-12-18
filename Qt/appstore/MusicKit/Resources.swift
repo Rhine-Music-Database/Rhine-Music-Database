@@ -1,0 +1,86 @@
+import Foundation
+
+typealias Object = [String: Any]
+
+enum MusicFailure: LocalizedError {
+    case message(String)
+    case authorization
+    case invalid
+
+    var errorDescription: String? {
+        switch self {
+        case .message(let text): return text
+        case .authorization: return "请在系统设置中允许访问媒体与 Apple Music，然后重新连接。"
+        case .invalid: return "Apple Music 返回的数据不完整，或该资源在当前地区不可用。"
+        }
+    }
+}
+
+extension Dictionary where Key == String, Value == Any {
+    func text(_ key: String) -> String { self[key] as? String ?? "" }
+    func object(_ key: String) -> Object { self[key] as? Object ?? [:] }
+    var rows: [Object] { self["data"] as? [Object] ?? [] }
+}
+
+// A library ID is private to the current account. Keep both identities when Apple
+// supplies a catalog counterpart, including on tracks nested in library playlists.
+enum Resources {
+    static let types = ["song": "songs", "artist": "artists", "album": "albums", "playlist": "playlists"]
+
+    static func identifier(_ value: String) throws -> String {
+        guard !value.isEmpty, value != ".", value != "..", value.utf8.count <= 256,
+            value.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) })
+        else { throw MusicFailure.invalid }
+        return value
+    }
+
+    static func item(_ row: Object) -> Object? {
+        let type = row.text("type")
+        let library = type.hasPrefix("library-")
+        let base = library ? String(type.dropFirst(8)) : type
+        guard let kind = types.first(where: { $0.value == base })?.key,
+            let raw = try? identifier(row.text("id"))
+        else { return nil }
+        let a = row.object("attributes")
+        let edges = row.object("relationships")
+        let params = a.object("playParams")
+        let catalog = library ? (edges.object("catalog").rows.first?.text("id") ?? params.text("catalogId")) : raw
+        let id = library && (catalog.isEmpty || kind == "playlist") ? "library-" + raw : catalog
+        let artwork = a.object("artwork").text("url")
+            .replacingOccurrences(of: "{w}", with: "1024").replacingOccurrences(of: "{h}", with: "1024")
+        let owned = library && a["canEdit"] as? Bool == true
+        let artists = edges.object("artists").rows.map {
+            ["id": $0.text("id"), "name": $0.object("attributes").text("name")]
+        }
+        return [
+            "id": id, "key": "apple:\(kind):\(id)", "kind": kind, "provider": "apple",
+            "catalogId": catalog, "libraryId": library ? raw : "", "title": a.text("name"),
+            "album": a.text("albumName"), "albumID": edges.object("albums").rows.first?.text("id") ?? "",
+            "artist": a["artistName"] as? String ?? a.text("curatorName"), "artists": artists,
+            "creatorID": owned ? "apple" : "", "owned": owned, "date": a.text("releaseDate"),
+            "cover": artwork, "duration": a["durationInMillis"] as? Int ?? 0,
+            "trackCount": a["trackCount"] as? Int ?? 0, "isrc": a.text("isrc"),
+            "description": a.object("description")["standard"] as? String
+                ?? a.object("editorialNotes").text("standard"),
+            "sourceUrl": a.text("url"), "audioVariants": a["audioVariants"] as? [String] ?? [],
+        ]
+    }
+
+    static func page(_ response: Object, offset: Int = 0) throws -> Object {
+        guard response["data"] is [Object] else { throw MusicFailure.invalid }
+        let rows = response.rows
+        return [
+            "items": rows.compactMap(item), "rawCount": rows.count,
+            "total": response.object("meta")["total"] as? Int ?? offset + rows.count,
+            "more": !rows.isEmpty && !response.text("next").isEmpty,
+        ]
+    }
+
+    static func location(_ kind: String, _ id: String, catalog: String) throws -> String {
+        guard let type = types[kind] else { throw MusicFailure.invalid }
+        if id.hasPrefix("library-") {
+            return "/v1/me/library/\(type)/" + (try identifier(String(id.dropFirst(8))))
+        }
+        return "\(catalog)/\(type)/" + (try identifier(id))
+    }
+}

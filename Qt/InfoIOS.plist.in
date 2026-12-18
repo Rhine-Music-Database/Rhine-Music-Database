@@ -11,6 +11,7 @@
         <key>CFBundleShortVersionString</key><string>@PROJECT_VERSION@</string>
         <key>LSRequiresIPhoneOS</key><true/>
 @RHINE_COMMUNITY_PLIST@
+@RHINE_MUSICKIT_PLIST@
         <key>UIRequiresFullScreen</key><true/>
         <key>CADisableMinimumFrameDurationOnPhone</key><true/>
         <key>MinimumOSVersion</key><string>18.0</string>

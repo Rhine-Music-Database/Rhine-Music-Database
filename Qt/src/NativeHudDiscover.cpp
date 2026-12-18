@@ -61,13 +61,22 @@ void NativeHud::discoverPanel(double x, double y, double width, bool glass) {
         };
 
         makeSection("featured", "playlists", "精选推荐", "FEATURED / INDEX", true, 0, 4);
-        makeSection("daily", "daily", "每日推荐", "DAILY SELECTION", false, 0, 8);
+        if (music.isAppleMusic()) {
+            makeSection("daily", "daily", "为你推荐", "FOR YOU", false, 0, 8);
+            makeSection("recent", "recent", "最近播放", "RECENTLY PLAYED", false, 0, 8);
+        } else {
+            makeSection("daily", "daily", "每日推荐", "DAILY SELECTION", false, 0, 8);
+        }
         makeSection("recommended", "playlists", "推荐歌单", "RECOMMENDED / INDEX", false, 4, 8);
         makeSection("artists", "artists", "收藏歌手", "SAVED ARTISTS", false, 0, 8);
         makeSection("charts", "charts", "排行榜", "CHART INDEX", false, 0, 8);
-        makeSection("albums", "albums", "新专辑", "NEW RELEASES", false, 0, 8);
+        if (music.isAppleMusic()) {
+            makeSection("albums", "albums", "专辑榜", "TOP ALBUMS", false, 0, 8);
+        } else {
+            makeSection("albums", "albums", "新专辑", "NEW RELEASES", false, 0, 8);
+        }
         makeSection("categories", "categories", "分类歌单", "PLAYLIST CATEGORIES", false, 0, 8);
-        makeSection("history", "history", "最近播放", "LISTENING HISTORY", false, 0, 8);
+        makeSection("history", "history", music.isAppleMusic() ? "本机历史" : "最近播放", "LISTENING HISTORY", false, 0, 8);
 
         QStringList urls;
         const auto visibleEntries = m_responsive.discoverVisibleEntries(model);
@@ -170,7 +179,7 @@ void NativeHud::discoverPanel(double x, double y, double width, bool glass) {
         }
     } else if (discover.tab == "guess") {
         model.tools.append(DiscoverMusicCard::Choice{"换一批推荐 ↻", "discover:tab:guess"});
-    } else if (discover.tab == "daily") {
+    } else if (discover.tab == "daily" && !music.isAppleMusic()) {
         model.tools.append(DiscoverMusicCard::Choice{"在资料库打开 ↗", "discover:open"});
         model.tools.append(DiscoverMusicCard::Choice{"▶ 播放全部", "discover:play-daily"});
     } else if (discover.tab == "new-songs") {
@@ -181,7 +190,7 @@ void NativeHud::discoverPanel(double x, double y, double width, bool glass) {
                                                          id == discover.newSongArea});
         }
     } else if (discover.tab == "playlists") {
-        model.tools.append(DiscoverMusicCard::Choice{"每日推荐 ↗", "discover:tab:daily"});
+        model.tools.append(DiscoverMusicCard::Choice{music.isAppleMusic() ? "为你推荐 ↗" : "每日推荐 ↗", "discover:tab:daily"});
     }
     const auto scrollScope =
         music.provider + ":" + QString::number(music.accountGeneration()) + ":" + discover.tab;

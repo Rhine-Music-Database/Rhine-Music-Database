@@ -288,6 +288,15 @@ void NativeApplication::initialize() {
         &music.player, &MusicPlayer::trackSelected, this, [this](QJsonObject) { saveSession(); },
         Qt::UniqueConnection);
     connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+#ifdef RHINE_MUSICKIT
+        if (state == Qt::ApplicationActive && !music.uid.isEmpty()) {
+            if (!m_host->authenticated()) {
+                music.logout();
+            } else {
+                music.refreshAccountFeatures();
+            }
+        }
+#endif
         if (state == Qt::ApplicationInactive || state == Qt::ApplicationSuspended) {
             saveSession();
             if (state == Qt::ApplicationSuspended && !music.player.state["playing"].toBool()) {

@@ -121,6 +121,13 @@ class MusicLibrary : public QObject {
     bool isLocal() const {
         return provider == "local";
     }
+    static constexpr bool isAppleMusic() {
+#ifdef RHINE_MUSICKIT
+        return true;
+#else
+        return false;
+#endif
+    }
     bool isSiren() const {
         return provider == "siren";
     }

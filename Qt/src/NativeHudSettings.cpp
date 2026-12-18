@@ -1249,7 +1249,9 @@ double NativeHud::paintProviderCards(double x, double y, double width) {
         const bool selected = m_music->provider == id;
         auto note = m_host->hasCredential(id) ? QStringLiteral("本机已保存登录")
                                                         : QStringLiteral("未登录 / 可选择后扫码");
-        if (id == "local") {
+        if (m_music->isAppleMusic()) {
+            note = m_host->authenticated() ? QStringLiteral("已获系统授权") : QStringLiteral("需要系统授权");
+        } else if (id == "local") {
             note = QStringLiteral("独立本地库 / 无需登录");
         } else if (id == "siren") {
             note = QStringLiteral("官网曲库 / 无需登录");
@@ -1389,18 +1391,25 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
         }
         const auto cardsBottom = paintProviderCards(body.left(), body.top() + vertical(4.), body.width());
         rule(body.left(), cardsBottom + vertical(20.), body.width(), .2);
-        const auto warning = QStringLiteral("切换平台会停止当前播放，各平台账号与个人音乐独立保存。");
+        const auto warning = m_music->isAppleMusic()
+            ? QStringLiteral("播放品质由系统管理，音乐不会下载至应用缓存。")
+            : QStringLiteral("切换平台会停止当前播放，各平台账号与个人音乐独立保存。");
         text(fit(warning, 15, body.width(), "regular"),
              body.left(), cardsBottom + vertical(34.), 15);
         const auto editors = providerPlaylistEditors();
-        const auto editing = editors.isEmpty() ? QStringLiteral("平台能力由插件声明。")
+        const auto editing = m_music->isAppleMusic() ? QStringLiteral("仅本应用创建的歌单支持改名和移除歌曲。")
+                             : editors.isEmpty() ? QStringLiteral("平台能力由插件声明。")
                                                : QStringLiteral("支持歌单编辑：") + editors.join("、");
         text(fit(editing, 15, body.width(), "regular"),
              body.left(), cardsBottom + vertical(60.), 15);
 
         QString accountLabel;
         QString accountAction;
-        if (m_music->isLocal()) {
+        if (m_music->isAppleMusic()) {
+            const bool connected = !m_music->uid.isEmpty();
+            accountLabel = connected ? QStringLiteral("断开 Apple Music") : QStringLiteral("连接 Apple Music");
+            accountAction = connected ? "music:logout" : "music:login";
+        } else if (m_music->isLocal()) {
             accountLabel = QStringLiteral("文件夹管理 / 导入与索引");
             accountAction = "discover";
         } else if (m_music->isSiren()) {
@@ -1426,8 +1435,11 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
         const auto &registry = ProviderRegistry::instance();
         static const QHash<QString, QString> vipKeys{
             {"free", "vipFree"}, {"green", "vipGreen"}, {"super", "vipSuper"}, {"unknown", "vipUnknown"}};
-        const auto vipLabel = registry.text(m_music->provider, vipKeys.value(m_music->vipLevel));
-        const auto accountNote = registry.text(m_music->provider, "accountNote");
+        const auto vipLabel = m_music->isAppleMusic()
+            ? registry.text(m_music->provider, m_music->vipLevel)
+            : registry.text(m_music->provider, vipKeys.value(m_music->vipLevel));
+        const auto accountNote = m_music->isAppleMusic() && m_music->loginPhase == "failed"
+            ? m_music->loginStatus : registry.text(m_music->provider, "accountNote");
         const auto note =
             m_music->isSiren()
                 ? (accountNote.isEmpty() ? registry.text("siren", "loginHint") : accountNote)

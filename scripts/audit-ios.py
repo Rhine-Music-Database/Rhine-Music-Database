@@ -19,6 +19,7 @@ if "--distribution" in sys.argv:
     manifest = pathlib.Path(sys.argv[sys.argv.index("--distribution") + 1])
     distribution = json.loads(manifest.read_text(encoding="utf-8"))
 store = distribution.get("profile") == "appstore"
+musickit = store and "--siren-test" not in sys.argv
 product = "EchoMusicDatabase" if store else "RhineMusicDatabase"
 assert info["CFBundleIdentifier"] == ("echo.music.database" if store else "rhine.music.database")
 assert info["CFBundleExecutable"] == product
@@ -48,7 +49,8 @@ else:
         and "rhineplugin" in value.get("UTTypeTagSpecification", {}).get("public.filename-extension", [])
         for value in info.get("UTExportedTypeDeclarations", [])
     ), "Missing iOS plugin package type declaration"
-assert ("audio" in info.get("UIBackgroundModes", [])) == (not store)
+assert ("audio" in info.get("UIBackgroundModes", [])) == (not store or musickit)
+assert bool(info.get("NSAppleMusicUsageDescription")) == musickit
 landscape_orientations = {"UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"}
 phone_orientations = info["UISupportedInterfaceOrientations"]
 assert set(phone_orientations) == {"UIInterfaceOrientationPortrait"} | landscape_orientations, (
@@ -196,10 +198,12 @@ for executable in executables:
     dependencies = subprocess.check_output(
         ["otool", "-arch", "arm64", "-L", executable], text=True
     ).splitlines()[1:]
+    if executable == app / product:
+        assert any("/MusicKit.framework/MusicKit " in line for line in dependencies) == musickit
     for dependency in dependencies:
         library = dependency.strip().split(" (", 1)[0]
         if "swift" in library.lower():
-            assert executable == sentry / "SentryObjC" and (
+            assert (executable == sentry / "SentryObjC" or (musickit and executable == app / product)) and (
                 library.startswith("/usr/lib/swift/libswift")
                 or library == "/System/Library/Frameworks/SwiftUI.framework/SwiftUI"
             ), f"Unexpected Swift runtime: {executable}: {library}"

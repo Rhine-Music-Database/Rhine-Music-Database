@@ -27,7 +27,11 @@ struct PlaybackCapabilities {
 
     static PlaybackCapabilities configured() {
         if constexpr (PlatformFeatures::NativeAppleAudio) {
+#if defined(RHINE_APP_STORE) && !defined(RHINE_MUSICKIT)
+            return {.dsp = bool(RHINE_DSP)};
+#else
             return {.automaticTransition = true, .dsp = bool(RHINE_DSP)};
+#endif
         }
         return qtBackend(qEnvironmentVariable("QT_MEDIA_BACKEND"));
     }

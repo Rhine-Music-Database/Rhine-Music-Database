@@ -1093,6 +1093,11 @@ void AudioPlayer::control(QString action, double value) {
         return;
     }
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#ifdef RHINE_APP_STORE
+    if (action == "manual-pause" || action == "manual-resume") {
+        action = action == "manual-pause" ? "pause" : "resume";
+    }
+#else
     if (RHINE_DSP && (action == "manual-pause" || action == "manual-resume")) {
         const bool pause = manualFade.isActive() && value == 1 ? !fadingOut : action == "manual-pause";
         if (manualFade.isActive() && pause == fadingOut) {
@@ -1114,6 +1119,7 @@ void AudioPlayer::control(QString action, double value) {
         }
         action = pause ? "pause" : "resume";
     }
+#endif
     if (action == "pause" || action == "resume" || action == "stop" || action == "seek") {
         stopManualFade();
     }
@@ -1833,6 +1839,9 @@ bool AudioPlayer::startApplePlayback(const QUrl &source, bool paused, CacheOptio
 /** 播放开始后立即准备两首曲目的分析输入，并在输入齐备时计算过渡。 */
 bool AudioPlayer::prepareAppleTransition(const QUrl &next, bool offline, bool alternative,
                                          const QString &provider, CacheOptions nextCacheOptions) {
+#ifdef RHINE_APP_STORE
+    return false;
+#else
     const bool allowedNext = isAuthorizedCachedBlob(next, audioCacheStore) ||
                              allowsPlaybackSource(next, offline, alternative, provider);
 #ifdef Q_OS_WIN
@@ -1952,6 +1961,7 @@ bool AudioPlayer::prepareAppleTransition(const QUrl &next, bool offline, bool al
         });
     playbackWatchdog.setInterval(100);
     return true;
+#endif
 }
 
 void AudioPlayer::cancelAppleTransition() {

@@ -113,6 +113,12 @@ void MusicLibrary::restoreCachedAccount() {
         return;
     }
     const auto authenticated = host->authenticated();
+#ifdef RHINE_MUSICKIT
+    // A saved preference alone must never restore a revoked media permission.
+    uid = authenticated ? QStringLiteral("apple") : QString();
+    nickname = authenticated ? QStringLiteral("Apple Music") : QStringLiteral("未连接");
+    return;
+#endif
     if (authenticated) {
         accountExpired = false;
         uid = host->preference("account-id-" + accountKey());
@@ -645,6 +651,21 @@ void MusicLibrary::startLogin() {
     }
     loginPhase = "preparing";
     loginDiagnostics = {};
+#ifdef RHINE_MUSICKIT
+    accountLoading = true;
+    loginStatus = status = QStringLiteral("正在请求 Apple Music 授权…");
+    changed();
+    const auto generation = ++m_loginGeneration;
+    api.call("loginBegin", {}, [this, generation](MusicReply result) {
+        if (!result.ok()) {
+            status = result.error;
+            failLogin({{}, result.error, {}});
+            return;
+        }
+        confirmLogin(generation);
+    }, valid(generation, &m_loginGeneration));
+    return;
+#endif
     loginStatus = QStringLiteral("准备二维码…");
     qr.clear();
     accountLoading = true;

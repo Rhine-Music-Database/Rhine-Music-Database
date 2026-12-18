@@ -769,6 +769,9 @@ void NativeHud::detail(double width, double opacity) {
                 music.provider, quality,
                 quality == "standard" ? QStringLiteral("标准") : QStringLiteral("高品质"));
         }
+        if (music.isAppleMusic() && !player.state["audioVariant"].toString().isEmpty()) {
+            title = player.state["audioVariant"].toString();
+        }
         card.quality = title;
         card.qualityTextWidth = m_glyphs->widthAtSize(title, 15 * textScale(), QStringLiteral("regular"));
     }
@@ -781,6 +784,9 @@ void NativeHud::detail(double width, double opacity) {
     if (canLike) {
         liked = (music.likedIDs && MusicData::indexOf(*music.likedIDs, item["id"]) >= 0) ||
                 MusicData::indexOfId(music.lists[1], item["id"].toString()) >= 0;
+        if (music.isAppleMusic()) {
+            liked = music.songLiked(item).value_or(false);
+        }
         QString label = liked ? "♥ 已喜欢" : "♡ 喜欢";
         if (!music.uid.isEmpty() && music.supportsOperation("subscriptionStatus")) {
             const auto state = music.subscriptionStates.value(item["key"].toString(), "unknown");
@@ -1376,7 +1382,9 @@ void NativeHud::container(double width, double opacity) {
     }
     if (music.canEditPlaylist(item)) {
         card.rename = {"修改名称", "music:rename-playlist"};
-        card.remove = {"删除歌单", "music:delete-playlist"};
+        if (music.canMutate("/playlist/delete")) {
+            card.remove = {"删除歌单", "music:delete-playlist"};
+        }
     }
     const auto subscribeRoute =
         item["kind"] == "playlist" ? "/playlist/subscribe" : "/" + item["kind"].toString() + "/sub";
