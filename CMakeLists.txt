@@ -404,6 +404,9 @@ target_link_libraries(
     PUBLIC RhineAudioOutput Qt6::Core Qt6::Gui Qt6::Network Qt6::Concurrent Qt6::Multimedia
            $<$<PLATFORM_ID:Linux>:Qt6::DBus>
     PRIVATE Qt6::MultimediaPrivate tag)
+if(NOT RHINE_MOBILE_PLATFORM)
+    target_link_libraries(RhineCore PUBLIC RhinePlaybackCore)
+endif()
 target_compile_definitions(${RHINE_SYSTEM_CORE} PUBLIC RHINE_SQL_CACHE=$<BOOL:${RHINE_SQL_CACHE}>)
 if(RHINE_SQL_CACHE)
     target_link_libraries(${RHINE_SYSTEM_CORE} PRIVATE Qt6::Sql)
@@ -519,6 +522,9 @@ if(RHINE_WARP_PROBE)
          Qt/shaders/enhancement/opticalWarpDebug.frag)
 endif()
 set(RHINE_OPTICAL_SHADER_DEFINES)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    list(APPEND RHINE_OPTICAL_SHADER_DEFINES RHINE_SINGLE_PASS_MOTION=1)
+endif()
 # Android 合成层轻量化：最终合成的 3x3 二项柔化在采样半径 k==1 时折叠成四次半纹素 双线性采样（9 -> 4 次纹理读取）。DEFINES 是 CMake 配置期参数，Android 与桌面/iOS
 # 是 各自独立的构建树，因此这个宏只会进入 Android 的 qsb 烘焙，其它平台的着色器产物 与改动前逐字节相同，无需另起 /opticalMobile 变体、也不用在运行期切换 qrc 路径。 关掉只需
 # -DRHINE_ANDROID_QUAD_FOLD=OFF 重新配置（不改源码、不动其它平台）。
@@ -596,7 +602,17 @@ if(ANDROID)
 elseif(APPLE)
     message(FATAL_ERROR "macOS desktop Qt builds are no longer supported")
 elseif(UNIX)
-    message(FATAL_ERROR "Linux desktop Qt builds are no longer supported")
+    # Linux 复用同一份原生场景实现；凭据、协议交付和媒体集成由本平台文件补齐。
+    target_sources(${RHINE_SYSTEM_CORE} PRIVATE Qt/src/PlatformLinux.cpp)
+    # 显卡选择：Linux 把序号翻译成驱动认识的环境变量，且必须在 QGuiApplication
+    # 之前完成，所以单独成文件、只挂主程序。
+    target_sources(RhineMusicDatabase PRIVATE Qt/src/LinuxGraphics.cpp)
+    # Vulkan 呈现能力探测（DRI3）：只挂主程序，X11 相关逻辑不进入播放服务。
+    target_sources(RhineMusicDatabase PRIVATE Qt/src/LinuxX11.cpp Qt/src/LinuxX11.h)
+    # 安装后的程序按 AppImage 前缀查找同级 Qt 运行时；构建树仍用 CMake 生成的 kit 路径，
+    # 否则 CI 中装在独立目录的 Qt 会在运行测试时找不到。
+    set_target_properties(RhineMusicDatabase PROPERTIES INSTALL_RPATH "\$ORIGIN/../lib")
+    install(TARGETS RhineMusicDatabase RUNTIME DESTINATION bin)
 else()
     message(FATAL_ERROR "Only Android Qt builds are supported")
 endif()
@@ -618,6 +634,10 @@ if(ANDROID AND RHINE_FLUTTER_HOST_ONLY)
             _qt_internal_expose_source_file_to_ide(${target} "${android_package_source}")
         endforeach()
     endfunction()
+endif()
+if(NOT RHINE_MOBILE_PLATFORM)
+    target_sources(RhineMusicDatabase PRIVATE Qt/src/MvController.cpp Qt/src/MvController.h
+                                              Qt/src/DesktopWallpaper.cpp Qt/src/DesktopWallpaper.h)
 endif()
 qt_finalize_executable(RhineMusicDatabase)
 # Android（FLUTTER-ONLY-ANDROID-20261117）：Android 包只由 Flutter 工程产出，Qt 侧只编 native。
@@ -1220,3 +1240,14 @@ endif()
 # 所有桌面 CTest 及其子进程都禁止 Host 访问平台凭据，包括走正式启动路径的用例。
 get_property(rhine_regression_tests DIRECTORY PROPERTY TESTS)
 set_property(TEST ${rhine_regression_tests} APPEND PROPERTY ENVIRONMENT "RHINE_DISABLE_PLATFORM_CREDENTIALS=1")
+
+# 回归可执行文件不随包发布，也依赖系统 Qt 的 QML 插件，跳过根目录级隐式扫描。
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
+    get_property(rhine_build_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(rhine_target IN LISTS rhine_build_targets)
+        get_target_property(rhine_target_type ${rhine_target} TYPE)
+        if(rhine_target_type STREQUAL "EXECUTABLE")
+            set_target_properties(${rhine_target} PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+        endif()
+    endforeach()
+endif()
