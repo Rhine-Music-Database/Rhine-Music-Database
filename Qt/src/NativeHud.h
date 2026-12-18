@@ -213,6 +213,7 @@ class NativeHud : public QObject {
     }
     void doubleClickArchiveDisc(int index);
     void scrollArchiveTracks(int step);
+    void commitArchiveWheelTrack(int target);
     MusicLibrary::TrackAction archiveDragAction() const {
         return m_dragAction;
     }

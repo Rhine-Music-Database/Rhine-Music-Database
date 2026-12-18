@@ -14,6 +14,7 @@
 #include "MusicDiscover.h"
 #include "PluginControl.h"
 #include "RhiScene.h"
+#include "SettingsSchema.h"
 #ifdef Q_OS_WIN
 #include "WindowsRoundedCorners.h"
 #include "WindowsWindowSize.h"
@@ -2015,6 +2016,7 @@ void Engine::releaseArchiveGesture() {
     m_archivePress.reset();
     m_archivePointerSequence = false;
     m_archiveWheelEnd = -1;
+    m_archiveWheelOriginTrack = -1;
     m_archiveWheelDistance = 0;
 }
 
@@ -2047,14 +2049,14 @@ void Engine::queueArchiveSwipePlayback(int origin, qint64 target) {
     if (!count) {
         return;
     }
+    const bool listMode = app->hud.archiveTrackListActive();
     const bool waitForPage = target >= count && music.archiveTrackHasMore();
     if (!waitForPage) {
-        target = app->hud.archiveTrackListActive() ? std::clamp<qint64>(target, 0, count - 1)
-                                                  : (target % count + count) % count;
+        target = listMode ? std::clamp<qint64>(target, 0, count - 1) : (target % count + count) % count;
     }
     const bool sameFolder = m_archiveSwipePlayback && m_archiveSwipePlayback->folder.lock() == music.directory;
     const auto previousOrigin = sameFolder ? m_archiveSwipePlayback->origin : origin;
-    if (!music.archiveCommitTrackTarget(target, false)) {
+    if (!music.selectArchiveTrack(target, MusicLibrary::TrackAction::Preview, !listMode)) {
         return;
     }
     if (target == previousOrigin) {
@@ -2275,12 +2277,21 @@ void Engine::advanceArchiveInput(qint64 now) {
     if (m_archiveWheelEnd >= 0 && now >= m_archiveWheelEnd) {
         const auto offset = qRound(m_archiveWheelDistance / ArchiveTrackDragPitch);
         const auto track = m_archiveWheelTrack;
+        const auto originTrack = m_archiveWheelOriginTrack;
+        const bool listMode = app->hud.archiveTrackListActive();
         cancelArchiveInput();
         const int count = int(music.libraryItems().size());
-        if (count > 0 && offset != 0) {
-            const bool clamped = app->hud.archiveTrackListActive() &&
-                                 std::clamp(track + offset, 0, count - 1) == track;
-            if (!clamped && (!music.archiveTrackHasMore() || track + offset < count)) {
+        if (listMode && count > 0) {
+            const int target = std::clamp(track + offset, 0, count - 1);
+            if (offset != 0 && target != track) {
+                scene.setArchiveCommitOffset(0, target - track);
+                m_archiveDirty = true;
+            }
+            if (target != originTrack) {
+                app->hud.commitArchiveWheelTrack(target);
+            }
+        } else if (count > 0 && offset != 0) {
+            if (!music.archiveTrackHasMore() || track + offset < count) {
                 scene.setArchiveCommitOffset(0, offset);
                 m_archiveDirty = true;
             }
@@ -2410,13 +2421,15 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
             if (step != 0) {
                 press.scrollPosition -= step * ArchiveTrackDragPitch;
                 const int before = music.archiveTrackIndex();
-                app->hud.scrollArchiveTracks(step);
+                music.selectArchiveTrack(std::max<qint64>(0, qint64(before) + step),
+                                         MusicLibrary::TrackAction::Preview, false);
                 if (before != music.archiveTrackIndex()) {
                     scrollTravel = step;
                 } else {
                     press.scrollPosition = 0.;
                 }
                 press.track = music.archiveTrackIndex();
+                press.target = music.archiveTrackIndex();
                 press.position = music.archiveColumnPosition();
             }
         } else if (const auto trackCount = music.libraryItems().size(); trackCount > 0) {
@@ -2459,6 +2472,14 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
                     if (offset != 0 && music.archiveMoveColumn(columnForward ? 1 : -1)) {
                         scene.setArchiveCommitOffset(offset, 0);
                         m_archiveDirty = true;
+                    }
+                } else if (!done.horizontal && !music.libraryItems().isEmpty() && done.target != done.originTrack) {
+                    const auto dragAction = app->hud.archiveDragAction();
+                    if (dragAction == MusicLibrary::TrackAction::Play) {
+                        queueArchiveSwipePlayback(done.originTrack, done.target);
+                    } else {
+                        cancelArchiveSwipePlayback();
+                        music.selectArchiveTrack(done.target, dragAction, false);
                     }
                 }
             } else if (!music.libraryItems().isEmpty()) {
@@ -2554,6 +2575,7 @@ bool Engine::routeArchiveWheel(QPointF point, QPointF pixel, QPoint angle, Qt::S
     if (starting) {
         scene.beginArchiveScroll(now);
         m_archiveWheelTrack = music.archiveTrackIndex();
+        m_archiveWheelOriginTrack = m_archiveWheelTrack;
         m_archiveWheelColumn = music.archiveColumnPosition();
         m_archiveWheelDistance = 0;
     }
@@ -2568,7 +2590,8 @@ bool Engine::routeArchiveWheel(QPointF point, QPointF pixel, QPoint angle, Qt::S
         if (step != 0) {
             m_archiveWheelDistance -= step * ArchiveTrackDragPitch;
             const int before = music.archiveTrackIndex();
-            app->hud.scrollArchiveTracks(step);
+            music.selectArchiveTrack(std::max<qint64>(0, qint64(before) + step),
+                                     MusicLibrary::TrackAction::Preview, false);
             if (before != music.archiveTrackIndex()) {
                 scene.recordArchiveScroll(step, now);
             } else {
@@ -3659,20 +3682,44 @@ int Engine::selfTest() {
         if (!hasAction("archive:overview:open") || !capture("tracks")) {
             return false;
         }
-        // 清除静态预览，移动和抬手都发生在下一次渲染前。
+        // 清除静态预览，移动和抬手都发生在下一次渲染前；拖动中仅预览，松手遵循 archive-drag-action。
         probe.scene.setMode("archive");
+        int portraitDragPlays = 0;
+        const auto portraitPlayConn = QObject::connect(&music.player, &MusicPlayer::playbackStarting,
+                                                       [&] { ++portraitDragPlays; });
+        const auto moveTo = [&](double x, double y) {
+            probe.pointer("pointermove", x, y);
+            if (probe.m_pointerPending) {
+                probe.m_pointerPending = false;
+                probe.routeArchivePointer("pointermove", {probe.m_pointerX, probe.m_pointerY});
+            }
+        };
+        probe.host.preferenceChanged("archive-drag-action", "play");
         probe.pointer("pointerdown", start.x(), start.y());
-        probe.pointer("pointermove", start.x(), start.y() - ArchiveTrackDragPitch);
-        if (music.archiveColumnPosition() != search || music.archiveTrackIndex() != 1) {
-            qCritical() << "Portrait archive drag did not sync track index during pointermove";
+        moveTo(start.x(), start.y() - ArchiveTrackDragPitch);
+        moveTo(start.x(), start.y());
+        if (!probe.m_archivePress || music.archiveColumnPosition() != search ||
+            music.archiveTrackIndex() != 0 || portraitDragPlays != 0) {
+            qCritical() << "Portrait archive drag did not keep dragging across tracks";
             return false;
         }
+        moveTo(start.x(), start.y() - ArchiveTrackDragPitch);
         probe.pointer("pointerup", start.x(), start.y() - ArchiveTrackDragPitch);
-        if (probe.m_archiveSwipePlayback || probe.m_archiveSwipeTimer.isActive() ||
-            music.archiveTrackIndex() != 1) {
-            qCritical() << "Portrait archive drag triggered auto playback on release";
+        if (!probe.m_archiveSwipePlayback || !probe.m_archiveSwipeTimer.isActive() ||
+            music.archiveTrackIndex() != 1 || portraitDragPlays != 0) {
+            qCritical() << "Portrait archive drag did not queue swipe playback on release";
             return false;
         }
+        probe.cancelArchiveSwipePlayback();
+        probe.host.preferenceChanged("archive-drag-action", "preview");
+        drag({0., ArchiveTrackDragPitch});
+        if (probe.m_archiveSwipePlayback || probe.m_archiveSwipeTimer.isActive() ||
+            music.archiveTrackIndex() != 0 || portraitDragPlays != 0) {
+            qCritical() << "Portrait preview drag queued playback on release";
+            return false;
+        }
+        drag({0., -ArchiveTrackDragPitch});
+        QObject::disconnect(portraitPlayConn);
         probe.step(2.05);
         if (!probe.frame().value("motionRenderLow").toBool()) {
             qCritical() << "Fast compact swipe released before sampling did not request 60%";
@@ -4015,19 +4062,65 @@ int Engine::selfTest() {
                         << columnBeforeSwipe;
             held = false;
         }
-        // 横屏孤星模式纵向拖动实时同步索引，松手不触发自动播放；长按不弹假提示且不进俯瞰。
+        // 横屏孤星模式纵向拖动实时同步索引，拖动中即使滚轮设为直接播放也不触发播放，松手遵循 archive-drag-action。
+        int loneTrailDragPlays = 0;
+        const auto loneTrailPlayConn = QObject::connect(&music.player, &MusicPlayer::playbackStarting,
+                                                        [&] { ++loneTrailDragPlays; });
+        const auto moveTo = [&](double x, double y) {
+            pointer("pointermove", x, y);
+            if (m_pointerPending) {
+                m_pointerPending = false;
+                routeArchivePointer("pointermove", {m_pointerX, m_pointerY});
+            }
+        };
+        host.preferenceChanged("archive-wheel-action", "play");
         host.preferenceChanged("archive-drag-action", "play");
         pointer("pointerdown", swipeStart.x(), swipeStart.y());
-        pointer("pointermove", swipeStart.x(), swipeStart.y() - ArchiveTrackDragPitch);
-        if (music.archiveTrackIndex() != track + 1) {
-            qCritical() << "Lone Trail vertical drag did not sync track index during pointermove";
+        moveTo(swipeStart.x(), swipeStart.y() - ArchiveTrackDragPitch);
+        moveTo(swipeStart.x(), swipeStart.y());
+        if (!m_archivePress || music.archiveTrackIndex() != track || loneTrailDragPlays != 0) {
+            qCritical() << "Lone Trail continuous drag was interrupted or played during move";
+            held = false;
+        }
+        moveTo(swipeStart.x(), swipeStart.y() - ArchiveTrackDragPitch);
+        if (music.archiveTrackIndex() != track + 1 || loneTrailDragPlays != 0) {
+            qCritical() << "Lone Trail vertical drag did not sync preview or triggered playback during move";
             held = false;
         }
         pointer("pointerup", swipeStart.x(), swipeStart.y() - ArchiveTrackDragPitch);
-        if (m_archiveSwipePlayback || m_archiveSwipeTimer.isActive() || music.archiveTrackIndex() != track + 1) {
-            qCritical() << "Lone Trail vertical drag triggered auto playback on release";
+        if (!m_archiveSwipePlayback || !m_archiveSwipeTimer.isActive() ||
+            music.archiveTrackIndex() != track + 1 || loneTrailDragPlays != 0) {
+            qCritical() << "Lone Trail vertical drag did not queue swipe playback on release";
             held = false;
         }
+        cancelArchiveSwipePlayback();
+        const auto dragPreference = SettingsSchema::resolvedDefault(
+            *SettingsSchema::find(QStringLiteral("archive-drag-action")), {});
+        const bool dragPlays = dragPreference == QLatin1String("play");
+        host.preferenceChanged("archive-drag-action", dragPreference);
+        pointer("pointerdown", swipeStart.x(), swipeStart.y());
+        moveTo(swipeStart.x(), swipeStart.y() + ArchiveTrackDragPitch);
+        pointer("pointerup", swipeStart.x(), swipeStart.y() + ArchiveTrackDragPitch);
+        if ((m_archiveSwipePlayback || m_archiveSwipeTimer.isActive()) != dragPlays ||
+            music.archiveTrackIndex() != track || loneTrailDragPlays != 0) {
+            qCritical() << "Lone Trail vertical drag did not honor desktop drag preset"
+                        << dragPreference << m_archiveSwipePlayback.has_value() << loneTrailDragPlays;
+            held = false;
+        }
+        cancelArchiveSwipePlayback();
+        // 连续触控板/触摸滚动期间仅预览，滚动结束后再按 archive-wheel-action=play 提交一次。
+        wheelInput(1200., 500., -ArchiveTrackDragPitch, 0.);
+        if (music.archiveTrackIndex() != track + 1 || loneTrailDragPlays != 0) {
+            qCritical() << "Lone Trail continuous wheel played before scroll end";
+            held = false;
+        }
+        advanceArchiveInput(clock.elapsed() + 200);
+        if (loneTrailDragPlays != 1) {
+            qCritical() << "Lone Trail continuous wheel did not commit playback on scroll end";
+            held = false;
+        }
+        QObject::disconnect(loneTrailPlayConn);
+        host.preferenceChanged("archive-wheel-action", "preview");
         wheelInput(1200., 500., ArchiveTrackDragPitch + 4., 0.);
         const qint64 holdStart = clock.elapsed();
         m_archivePress = ArchivePress{swipeStart, holdStart, keySelection, track, track};
