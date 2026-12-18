@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { applyFlickPatches, restoreFlickPatches } = require('./flick-patches.cjs');
+const { buildQtDesktop, stageQtDesktop } = require('./linux-qt-runtime.cjs');
 
 const root = path.resolve(__dirname, '..');
 process.chdir(root);
@@ -17,17 +18,13 @@ const verbose =
     process.argv.includes('--verbose') ||
     process.env.RHINE_FLUTTER_VERBOSE === '1' ||
     !process.argv.includes('--silent');
+const skipQt = process.argv.includes('--skip-qt');
 const mode = debug ? 'debug' : 'release';
 
 function executable(name) {
     const finder = process.platform === 'win32' ? 'where' : 'which';
     const result = spawnSync(finder, [name], { encoding: 'utf8' });
-    return result.status === 0
-        ? (result.stdout || '')
-              .split(/\r?\n/)
-              .find(Boolean)
-              ?.trim() || ''
-        : '';
+    return result.status === 0 ? (result.stdout || '').split(/\r?\n/).find(Boolean)?.trim() || '' : '';
 }
 
 function resolveFlutter() {
@@ -65,12 +62,7 @@ function run(command, args) {
 
 function findBundle() {
     const linuxBuild = path.resolve('build/linux');
-    const preferred = path.join(
-        linuxBuild,
-        process.arch === 'arm64' ? 'arm64' : 'x64',
-        mode,
-        'bundle',
-    );
+    const preferred = path.join(linuxBuild, process.arch === 'arm64' ? 'arm64' : 'x64', mode, 'bundle');
     if (fs.existsSync(path.join(preferred, 'rhine_music_database'))) {
         return preferred;
     }
@@ -116,15 +108,24 @@ try {
         path.join(bundle, 'data/music_bridge/MusicBridge/ios-runtime.cjs'),
         'MusicBridge ios-runtime.cjs',
     );
-    requireFile(
-        path.join(bundle, 'data/music_bridge/MusicBridge/worker.cjs'),
-        'MusicBridge worker.cjs',
-    );
+    requireFile(path.join(bundle, 'data/music_bridge/MusicBridge/worker.cjs'), 'MusicBridge worker.cjs');
     if (process.env.RHINE_NODE_BINARY) {
-        requireFile(
-            path.join(bundle, 'data/music_bridge/MusicBridge/node'),
-            '随包的独立 Node 可执行文件',
-        );
+        requireFile(path.join(bundle, 'data/music_bridge/MusicBridge/node'), '随包的独立 Node 可执行文件');
+    }
+    if (!skipQt) {
+        const qt = buildQtDesktop({
+            root,
+            mode,
+            qtRoot: process.env.RHINE_QT_ROOT || process.env.QT_ROOT || '',
+        });
+        stageQtDesktop({ root, bundle, ...qt });
+        requireFile(path.join(bundle, 'bin/RhineMusicDatabase'), 'Qt FullMode 可执行文件');
+        requireFile(path.join(bundle, 'bin/rhine-fullmode'), 'Qt FullMode 启动入口');
+        requireFile(path.join(bundle, 'bin/RhinePlaybackService'), 'Qt 播放服务可执行文件');
+        requireFile(path.join(bundle, 'resources/slots.json'), 'Qt 场景资源');
+        requireFile(path.join(bundle, 'resources/MusicBridge/worker.cjs'), 'Qt MusicBridge worker.cjs');
+        requireFile(path.join(bundle, 'plugins/platforms/libqxcb.so'), 'Qt X11 平台插件');
+        requireFile(path.join(bundle, 'bin/qt.conf'), 'Qt 运行路径配置');
     }
 
     console.log(`\nLinux bundle: ${bundle}`);

@@ -112,8 +112,7 @@ static gchar* full_host_executable() {
     return nullptr;
   }
   g_autofree gchar* executable_dir = g_path_get_dirname(executable);
-  return g_build_filename(executable_dir, "bin", "RhineMusicDatabase",
-                          nullptr);
+  return g_build_filename(executable_dir, "bin", "rhine-fullmode", nullptr);
 }
 
 static void launch_mode_method_call_cb(FlMethodChannel* channel,
@@ -148,7 +147,7 @@ static void launch_mode_method_call_cb(FlMethodChannel* channel,
       !g_file_test(executable, G_FILE_TEST_IS_EXECUTABLE)) {
     respond_method_error(
         method_call, "FULL_HOST_MISSING",
-        "Bundled Qt FullMode executable is missing: bin/RhineMusicDatabase");
+        "Bundled Qt FullMode executable is missing: bin/rhine-fullmode");
     return;
   }
 
