@@ -57,6 +57,8 @@ void main() {
       liteKeyBindings[LogicalKeyboardKey.pageDown],
       LiteKeyAction.nextPage,
     );
+    expect(liteKeyBindings[LogicalKeyboardKey.numpad1], LiteKeyAction.archiveTab);
+    expect(liteKeyBindings[LogicalKeyboardKey.numpad2], LiteKeyAction.searchTab);
   });
 
   test('keyup and modified combinations are not stolen', () {

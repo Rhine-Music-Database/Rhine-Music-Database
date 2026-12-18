@@ -45,6 +45,12 @@ final Map<LogicalKeyboardKey, LiteKeyAction> liteKeyBindings =
       LogicalKeyboardKey.digit2: LiteKeyAction.searchTab,
       LogicalKeyboardKey.digit3: LiteKeyAction.discoverTab,
       LogicalKeyboardKey.digit4: LiteKeyAction.settingsTab,
+      // 小键盘的 Tab 快捷同样落到 1–4；NumLock 关闭时部分键盘会报
+      // End/Down/PageDown等布局键，那些仍按原有含义处理，不混进底栏切换。
+      LogicalKeyboardKey.numpad1: LiteKeyAction.archiveTab,
+      LogicalKeyboardKey.numpad2: LiteKeyAction.searchTab,
+      LogicalKeyboardKey.numpad3: LiteKeyAction.discoverTab,
+      LogicalKeyboardKey.numpad4: LiteKeyAction.settingsTab,
       LogicalKeyboardKey.pageUp: LiteKeyAction.previousPage,
       LogicalKeyboardKey.pageDown: LiteKeyAction.nextPage,
     };

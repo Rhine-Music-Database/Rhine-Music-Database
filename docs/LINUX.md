@@ -52,8 +52,8 @@ Release 包默认在运行时使用 `PATH` 中的 `node`。需要自包含分发
 - 行动模式的键盘绑定与平台无关（桌面、Android 外接键盘、电视遥控器同一套）：
   `Space` 播放/暂停，`←`/`→` 上/下一首，`↑`/`↓` 调应用内音量，`J`/`L`
   前后跳 2% 进度，`Q` 打开队列，`Esc` 返回，`1`–`4` 切换资料库/搜索/发现/
-  设置，`PageUp`/`PageDown` 前后翻页。输入框里的按键优先交给输入框，
-  只有 `Esc` 例外。
+  设置（小键盘同样有效），`PageUp`/`PageDown` 前后翻页。输入框里的按键
+  优先交给输入框，只有 `Esc` 例外。
 - 驻派模式启动 bundle 内的原生 Qt 宿主，保留 Qt 桌面界面、3D 场景、独立播放服务与托盘；Flutter 入口只负责模式选择。
 - 系统媒体控制通过 MPRIS（`org.mpris.MediaPlayer2.rhine`）提供，支持播放、暂停、切歌、`Seek`、`Stop`、`Raise`、`Quit` 和状态同步。
 - 插件桥沿用 `MusicBridge/ios-runtime.cjs` 协议，由 Linux 进程宿主启动 Node。
