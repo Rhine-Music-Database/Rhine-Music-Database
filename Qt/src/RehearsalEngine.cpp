@@ -6,6 +6,7 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDesktopServices>
+#include <QLocale>
 #include <QLockFile>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -144,6 +145,63 @@ QProcessEnvironment workerEnvironment() {
 } // namespace
 
 RehearsalEngine::RehearsalEngine(QObject *parent) : QObject(parent) {
+    // Sample independently of network callbacks so a stalled connection falls back to 0 B/s.
+    m_downloadTimer.setInterval(500);
+    connect(&m_downloadTimer, &QTimer::timeout, this, [this] {
+        const auto now = m_downloadClock.elapsed();
+        m_samples.append({now, m_received});
+        while (m_samples.size() > 2 && m_samples[1].ms <= now - 4000) {
+            m_samples.removeFirst();
+        }
+        emit downloadChanged();
+    });
+}
+
+QVariantMap RehearsalEngine::download() const {
+    if (m_samples.isEmpty()) {
+        return {};
+    }
+    const auto &first = m_samples.first();
+    const auto &last = m_samples.last();
+    const double rate = last.ms > first.ms ? 1000. * (last.bytes - first.bytes) / (last.ms - first.ms) : -1.;
+    const auto speed =
+        rate < 0 ? QStringLiteral("测速中…")
+                 : QLocale::c().formattedDataSize(qRound64(rate), 1, QLocale::DataSizeSIFormat) + "/s";
+    auto eta = QStringLiteral("预计剩余 --:--");
+    if (m_total > 0 && rate > 0) {
+        const auto seconds = qCeil(qMax<qint64>(0, m_total - m_received) / rate);
+        eta = QStringLiteral("预计剩余 %1:%2")
+                  .arg(seconds / 60, 2, 10, QChar('0'))
+                  .arg(seconds % 60, 2, 10, QChar('0'));
+    }
+    return {{"received", m_received},
+            {"total", m_total},
+            {"bytesPerSecond", rate},
+            {"speed", speed},
+            {"eta", eta}};
+}
+
+void RehearsalEngine::updateDownload(qint64 received, qint64 total) {
+    // A retry on another mirror must not inherit the previous transfer's speed.
+    const bool reset = m_samples.isEmpty() || received == 0 || received < m_received;
+    m_received = received;
+    m_total = total;
+    if (reset) {
+        m_samples = {{0, received}};
+        m_downloadClock.start();
+        m_downloadTimer.start();
+    }
+    if (reset || (total > 0 && received == total)) {
+        emit downloadChanged();
+    }
+}
+
+void RehearsalEngine::clearDownload() {
+    if (!m_samples.isEmpty()) {
+        m_downloadTimer.stop();
+        m_samples.clear();
+        emit downloadChanged();
+    }
 }
 
 RehearsalEngine::~RehearsalEngine() {
@@ -213,9 +271,12 @@ bool RehearsalEngine::installed() const {
     return !interpreter().isEmpty();
 }
 
-bool RehearsalEngine::openModelTerms() const {
-    return QDesktopServices::openUrl(
-        QUrl(QStringLiteral("https://huggingface.co/elicwhite/bs-roformer-sw-6stem-onnx#license")));
+bool RehearsalEngine::openModelTerms(const QString &model) const {
+    const auto url =
+        model == "roformer"
+            ? QStringLiteral("https://huggingface.co/elicwhite/bs-roformer-sw-6stem-onnx#license")
+            : QStringLiteral("https://github.com/facebookresearch/demucs/blob/main/LICENSE");
+    return QDesktopServices::openUrl(QUrl(url));
 }
 
 void RehearsalEngine::showModels() {
@@ -308,7 +369,7 @@ void RehearsalEngine::begin() {
     const auto purpose = options["purpose"].toString();
     const auto python = interpreter();
     if (m_installing) {
-        report(QStringLiteral("正在安装本机分析组件"));
+        report(m_status);
         return;
     }
     if (python.isEmpty()) {
@@ -381,6 +442,9 @@ void RehearsalEngine::fail(const QString &message, bool cancelled) {
 
 void RehearsalEngine::finish(const QJsonObject &message) {
     const auto result = message;
+    if (!m_installing) {
+        clearDownload();
+    }
     if (result["type"] != "analysis.ready") {
         discardPublication();
     }
@@ -389,7 +453,9 @@ void RehearsalEngine::finish(const QJsonObject &message) {
     m_request = {};
     m_approval = false;
     m_cancelled = false;
-    m_status = result["message"].toString();
+    if (!m_installing) {
+        m_status = result["message"].toString();
+    }
     emit changed();
     emit event(result);
     if (!m_pending.isEmpty()) {
@@ -410,6 +476,12 @@ void RehearsalEngine::readOutput() {
             continue;
         }
         if (message["type"] == "analysis.progress" && !m_cancelled) {
+            const auto transfer = message["download"].toObject();
+            if (transfer.isEmpty()) {
+                clearDownload();
+            } else {
+                updateDownload(transfer["received"].toInteger(), transfer["total"].toInteger(-1));
+            }
             emit event(message);
         } else if (message["type"] == "analysis.ready" || message["type"] == "analysis.error") {
             m_result = message;
@@ -495,7 +567,8 @@ void RehearsalEngine::install() {
         return;
     }
     m_installing = true;
-    report(QStringLiteral("下载并校验分析组件"));
+    report(QStringLiteral("正在下载分析组件"));
+    updateDownload(0, -1);
     if (!m_network) {
         m_network = new QNetworkAccessManager(this);
     }
@@ -503,17 +576,21 @@ void RehearsalEngine::install() {
     request.setTransferTimeout(120000);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     auto *reply = m_network->get(request);
-    connect(reply, &QNetworkReply::downloadProgress, this, [reply](qint64 received, qint64) {
+    connect(reply, &QNetworkReply::downloadProgress, this, [this, reply](qint64 received, qint64 total) {
         if (received > 64 * 1024 * 1024) {
             reply->abort();
+            return;
         }
+        updateDownload(received, total);
     });
     connect(reply, &QNetworkReply::finished, this, [this, reply, package] {
         reply->deleteLater();
+        clearDownload();
         if (reply->error() != QNetworkReply::NoError) {
             installedResult(QStringLiteral("组件下载失败 · ") + reply->errorString());
             return;
         }
+        report(QStringLiteral("正在校验分析组件"));
         const auto data = reply->readAll();
         if (QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex() !=
             package["sha256"].toString().toLatin1()) {
@@ -549,18 +626,46 @@ void RehearsalEngine::extract(const QByteArray &archive, const QJsonObject &pack
             installedResult(QStringLiteral("无法解压分析组件，请检查系统 tar 工具"));
             return;
         }
-        report(QStringLiteral("正在安装本机分析组件"));
-        launch(uv,
-               {"--no-config", "--no-cache", "run", "--no-project", "--managed-python", "--python", python,
-                "python", "-I", "-X", "utf8", "-u", m_bundle->filePath("runtime.py"), "--uv", uv},
-               [this](int result) {
-                   if (result == 0 && installed()) {
-                       installedResult({});
-                   } else {
-                       installedResult(QStringLiteral("安装失败 · ") +
-                                       QString::fromUtf8(m_stderr).trimmed().right(220));
-                   }
-               });
+        installRuntime(uv, python);
+    });
+}
+
+void RehearsalEngine::installRuntime(const QString &uv, const QString &python, bool reuseOnly) {
+    report(reuseOnly ? QStringLiteral("正在使用已下载的 Python 继续安装")
+                     : QStringLiteral("正在安装本机分析组件"));
+    QStringList args{"--no-config",
+                     "--no-cache",
+                     "run",
+                     "--no-project",
+                     "--managed-python",
+                     "--python",
+                     python,
+                     "python",
+                     "-I",
+                     "-X",
+                     "utf8",
+                     "-u",
+                     m_bundle->filePath("runtime.py"),
+                     "--uv",
+                     uv};
+    if (reuseOnly) {
+        args.prepend("--no-python-downloads");
+    }
+    launch(uv, args, [this, uv, python, reuseOnly](int result) {
+        if (result == 0 && installed()) {
+            installedResult({});
+            return;
+        }
+        // uv may have installed the full Python version before its Windows junction step failed.
+        // Retry discovery once, without fetching another interpreter or using system Python.
+        const auto error = QString::fromUtf8(m_stderr).trimmed();
+        if (!reuseOnly && result && error.contains("Failed to create Python minor version link directory")) {
+            installRuntime(uv, python, true);
+            return;
+        }
+        const auto start = error.lastIndexOf("error: ");
+        const auto detail = start < 0 ? error : error.mid(start + 7);
+        installedResult(QStringLiteral("安装失败 · ") + detail.simplified().right(220));
     });
 }
 

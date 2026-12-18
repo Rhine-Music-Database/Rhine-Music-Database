@@ -291,6 +291,7 @@ def background_mix(args, root, report, staging, purpose, backend, *, live_activi
     """Separate once, without transcription. Only continuous playback needs recordings."""
     from rehearsal.polytrack.activity import ActivityProgress, stem_activity
     from rehearsal.polytrack.audio import RATE, decode, separate
+    from rehearsal.polytrack.pitch import download_reporter
 
     report("读取歌曲", .03)
     mix = decode(args.input)
@@ -302,8 +303,8 @@ def background_mix(args, root, report, staging, purpose, backend, *, live_activi
         report("分离乐器与人声", .06 + .82 * fraction, **extra)
 
     callbacks = {"on_stems": tracker.update} if tracker else {}
-    if args.model == "roformer" and purpose == "continuous":
-        callbacks["on_download"] = lambda percent: report(f"下载分轨模型 {percent}%", .06)
+    if purpose == "continuous":
+        callbacks["on_download"] = download_reporter(report, "分离乐器与人声", .06)
     stems = separate(mix, args.device, progress, model=args.model, **callbacks)
     report("检测声部演奏时段", .90)
     # Measure before residual projection mutates the original stems and input.

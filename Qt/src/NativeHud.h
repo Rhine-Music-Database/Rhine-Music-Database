@@ -50,8 +50,10 @@ class NativeHud : public QObject {
         bool busy = false;
         bool failed = false;
         bool approvalRequired = false;
+        bool termsAccepted = false;
         int percent = 0;
         QString status;
+        QVariantMap download;
         bool operator==(const RehearsalSettings &) const = default;
     };
     void setRehearsalSettings(RehearsalSettings settings);
@@ -424,6 +426,8 @@ class NativeHud : public QObject {
     void rehearsalRequested();
 #if RHINE_REHEARSAL
     void rehearsalMixRequested(const QString &mix);
+    void rehearsalTermsAccepted();
+    void rehearsalTermsRequested();
     void rehearsalRetryRequested();
     void rehearsalInstallRequested();
 #endif
@@ -875,6 +879,7 @@ class NativeHud : public QObject {
     QString m_settingsCategory = "playback";
 #if RHINE_REHEARSAL
     RehearsalSettings m_rehearsalSettings;
+    QString m_pendingRehearsalMix;
 #endif
     QString m_settingsSearch;
     QString m_settingsFocus;

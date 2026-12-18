@@ -1430,6 +1430,26 @@ void NativeHud::action(QString value) {
         (!PlatformFeatures::ApplicationVolume && value.startsWith("player:volume"))) {
         return;
     }
+#if RHINE_REHEARSAL
+    if (modal == "rehearsal-terms" && !closing) {
+        if (value == "rehearsal-terms:view") {
+            emit rehearsalTermsRequested();
+            return;
+        }
+        const bool accept = value == "rehearsal-terms:accept";
+        if (accept || value == "rehearsal-terms:cancel" || value == "close-modal") {
+            const auto mix = std::exchange(m_pendingRehearsalMix, {});
+            openModal("settings", true);
+            // Playback may have switched to shuffle while the user was reading the terms.
+            if (accept && !mix.isEmpty() && !m_rehearsalSettings.locked &&
+                m_music->player.preferredMode() != "shuffle") {
+                emit rehearsalTermsAccepted();
+                emit rehearsalMixRequested(mix);
+            }
+            return;
+        }
+    }
+#endif
     if (categorizedSettingsOpen() && !closing && categorizedSettingsAction(value)) {
         return;
     }

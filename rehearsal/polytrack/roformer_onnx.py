@@ -45,7 +45,7 @@ def _download(path, report):
         for host in MODEL_HOSTS:
             url = f"https://{host}/elicwhite/bs-roformer-sw-6stem-onnx/resolve/main/{ROFORMER_FILE}"
             if report:
-                report(0)
+                report(dict(received=0, total=ROFORMER_SIZE))
             with pending.open("wb") as output:
                 try:
                     with urllib.request.urlopen(url, timeout=15, context=context) as response:

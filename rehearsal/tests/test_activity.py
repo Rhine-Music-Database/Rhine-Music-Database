@@ -165,7 +165,8 @@ class BandWorkerTests(unittest.TestCase):
             def fake_separate(mix, device, report, *, model, on_download=None):
                 self.assertEqual((device, model), ("dml", "roformer"))
                 if on_download:
-                    on_download(45)
+                    on_download(dict(received=45, total=100))
+                    on_download(dict(received=100, total=100))
                 report(1.)
                 return {"vocals": mix * .4, "drums": mix * .6, "other": mix * 0}
 
@@ -189,8 +190,11 @@ class BandWorkerTests(unittest.TestCase):
                 self.assertFalse(data["activity"]["bass"])
                 options["purpose"] = "continuous"
                 stages = []
-                path = worker.analyze(request, lambda stage, _: stages.append(stage))
-                self.assertTrue(any("下载分轨模型 45%" in stage for stage in stages))
+                path = worker.analyze(request, lambda stage, p, **extra: stages.append((stage, p, extra)))
+                first = next(i for i, (_, _, extra) in enumerate(stages) if "download" in extra)
+                self.assertIn("下载分轨模型", stages[first][0])
+                self.assertEqual(stages[first][1:], (.06, {"download": {"received": 45, "total": 100}}))
+                self.assertEqual(stages[first + 2], stages[first - 1])
                 continuous = json.loads(path.read_text(encoding="utf8"))
                 self.assertEqual(continuous["activity"], data["activity"])
                 self.assertEqual(split.call_count, 2)

@@ -54,9 +54,11 @@ class ModelDownloadTests(unittest.TestCase):
         self.download.side_effect = [io.BytesIO(self.data)]
         progress = []
         self.assertEqual(model.model_path(progress.append), self.path)
-        self.assertEqual(progress, [0, 100])
+        self.assertEqual(progress, [{"received": 0, "total": 4}, {"received": 4, "total": 4}])
         self.assertEqual(self.path.read_bytes(), self.data)
-        self.assertEqual(model.model_path(), self.path)
+        progress.clear()
+        self.assertEqual(model.model_path(progress.append), self.path)
+        self.assertFalse(progress)
         self.download.assert_called_once()
         url = urlsplit(self.download.call_args.args[0])
         self.assertEqual((url.scheme, url.hostname), ("https", "huggingface.co"))
@@ -70,12 +72,21 @@ class ModelDownloadTests(unittest.TestCase):
         self.download.assert_not_called()
         self.assertFalse(self.path.exists())
 
+    def test_partial_transfer_resets_on_retry(self):
+        self.download.side_effect = [io.BytesIO(self.data[:2]), io.BytesIO(self.data)]
+        progress = []
+        self.assertEqual(model.model_path(progress.append), self.path)
+        self.assertEqual(progress, [dict(received=n, total=4) for n in (0, 2, 0, 4)])
+
     def test_automatic_fallback_on_timeout_or_invalid_data(self):
         for first in (TimeoutError(), io.BytesIO(b"fake"), io.BytesIO(self.data + b"!")):
             with self.subTest(first=first):
                 self.download.reset_mock()
                 self.download.side_effect = [first, io.BytesIO(self.data)]
-                self.assertEqual(model.model_path().read_bytes(), self.data)
+                progress = []
+                self.assertEqual(model.model_path(progress.append).read_bytes(), self.data)
+                self.assertEqual([e["received"] for e in progress], [0, 0, 4])
+                self.assertTrue(all(e["total"] == 4 for e in progress))
                 urls = [urlsplit(call.args[0]) for call in self.download.call_args_list]
                 self.assertEqual([url.hostname for url in urls], ["huggingface.co", "hf-mirror.com"])
                 self.assertEqual(urls[0].path, urls[1].path)

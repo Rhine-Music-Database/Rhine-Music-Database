@@ -24,6 +24,9 @@ class ModelPage : public QObject {
 int worker(const QString &path) {
     const auto job = RehearsalFiles::readObject(path)["job"].toString();
     if (job == "manual") {
+        puts(R"({"v":1,"type":"analysis.progress","job":"manual","download":{"received":25,"total":100}})");
+        puts(R"({"v":1,"type":"analysis.progress","job":"manual","download":{"received":0,"total":100}})");
+        puts(R"({"v":1,"type":"analysis.progress","job":"manual","stage":"separating","progress":0.12})");
         puts(R"({"v":1,"type":"analysis.ready","job":"manual"})");
         return 0;
     }
@@ -41,7 +44,8 @@ int worker(const QString &path) {
     published.close();
     marker.close();
     manifest.close();
-    puts(R"({"v":1,"type":"analysis.progress","job":"prefetch","stage":"published"})");
+    puts(R"({"v":1,"type":"analysis.progress","job":"prefetch","download":{"received":0,"total":-1}})");
+    puts(R"({"v":1,"type":"analysis.progress","job":"prefetch","download":{"received":2000,"total":-1}})");
     fflush(stdout);
     return QCoreApplication::exec();
 }
@@ -66,27 +70,41 @@ int main(int argc, char **argv) {
     RehearsalEngine engine;
     ModelPage page;
     QDesktopServices::setUrlHandler("https", &page, "openUrl");
-    const bool opened = engine.openModelTerms();
+    const bool opened = engine.openModelTerms("roformer") && engine.openModelTerms("demucs");
     QDesktopServices::unsetUrlHandler("https");
     if (!opened ||
-        page.urls != QList<QUrl>{QUrl("https://huggingface.co/elicwhite/bs-roformer-sw-6stem-onnx#license")}) {
+        page.urls != QList<QUrl>{QUrl("https://huggingface.co/elicwhite/bs-roformer-sw-6stem-onnx#license"),
+                                 QUrl("https://github.com/facebookresearch/demucs/blob/main/LICENSE")}) {
         return 8;
     }
-    bool cancelled = false;
-    QObject::connect(&engine, &RehearsalEngine::event, &app, [&](const QJsonObject &event) {
-        if (event["stage"] == "published") {
-            if (!QDir(folder).exists()) {
+    bool cancelled = false, separating = false;
+    QObject::connect(&engine, &RehearsalEngine::downloadChanged, &app, [&] {
+        const auto transfer = engine.download();
+        if (transfer["received"].toLongLong() == 2000 && transfer["bytesPerSecond"].toDouble() > 0) {
+            if (!QDir(folder).exists() || transfer["total"].toLongLong() != -1) {
                 app.exit(4);
                 return;
             }
             engine.submit({{"type", "analysis.start"}, {"job", "manual"}});
+        }
+    });
+    QObject::connect(&engine, &RehearsalEngine::event, &app, [&](const QJsonObject &event) {
+        if (event.contains("download")) {
+            const auto received = event["download"].toObject()["received"].toInteger();
+            const auto transfer = engine.download();
+            if (transfer.isEmpty() || transfer["received"].toLongLong() != received ||
+                (!received && transfer["bytesPerSecond"].toDouble() != -1)) {
+                app.exit(9);
+            }
+        } else if (event["stage"] == "separating") {
+            separating = engine.download().isEmpty() && event["progress"].toDouble() == 0.12;
         } else if (event["type"] == "analysis.error") {
             cancelled = event["job"] == "prefetch" && event["cancelled"].toBool();
-            if (!cancelled || QDir(folder).exists()) {
+            if (!cancelled || QDir(folder).exists() || !engine.download().isEmpty()) {
                 app.exit(5);
             }
         } else if (event["type"] == "analysis.ready") {
-            app.exit(cancelled && event["job"] == "manual" ? 0 : 6);
+            app.exit(cancelled && separating && event["job"] == "manual" ? 0 : 6);
         }
     });
     engine.submit({{"type", "analysis.start"}, {"job", "prefetch"},

@@ -152,6 +152,13 @@ FocusScope {
         const t = Math.max(0, Math.round((ms || 0) / 100));
         return String(Math.floor(t / 600)).padStart(2, "0") + ":" + String(Math.floor(t / 10) % 60).padStart(2, "0") + (decimal ? "." + (t % 10) : "");
     }
+    function bytes(value) {
+        if (value >= 1000000)
+            return (value / 1000000).toFixed(1) + " MB";
+        if (value >= 1000)
+            return (value / 1000).toFixed(1) + " KB";
+        return Math.round(value) + " B";
+    }
     function beat(delta) {
         audio.seek(Math.max(audio.startMs, Math.min(endMs, audio.positionMs + delta * 60000 / (session.bpm || 120))));
     }
@@ -604,53 +611,102 @@ FocusScope {
                             prefix: "analysis"
                         }
                     }
-                    RowLayout {
+                    Caption {
+                        objectName: "rehearsalModelHint"
                         visible: desk.session.modelId === "roformer" && !desk.session.busy
                         Layout.fillWidth: true
-                        Caption {
-                            objectName: "rehearsalModelHint"
-                            Layout.fillWidth: true
-                            wrapMode: Text.Wrap
-                            text: desk.queueActive
-                                  ? "队列使用 BS-RoFormer-SW，首次分析按需下载约 353 MB。"
-                                  : "首次分析按需下载并校验约 353 MB 的模型，请先确认使用条件。"
-                        }
-                        Key {
-                            objectName: "rehearsalModelTerms"
-                            text: "使用条件 ↗"
-                            onClicked: desk.engine.openModelTerms()
-                        }
+                        wrapMode: Text.Wrap
+                        text: desk.queueActive
+                              ? "队列使用 BS-RoFormer-SW，首次分析按需下载约 353 MB。"
+                              : "首次分析按需下载并校验约 353 MB 的模型。"
                     }
                     ColumnLayout {
-                        visible: desk.queueActive || desk.session.busy
+                        id: progressPanel
+                        readonly property var transfer: desk.engine.download
+                        readonly property bool downloading: transfer.received !== undefined
+                        readonly property bool installing: desk.engine.installing
+                        readonly property bool indeterminate: downloading ? !(transfer.total > 0) : installing
+                        visible: downloading || installing || desk.queueActive || desk.session.busy
                         Layout.fillWidth: true
-                        spacing: 12
+                        spacing: 10
                         RowLayout {
+                            Layout.fillWidth: true
                             Caption {
                                 Layout.fillWidth: true
-                                text: desk.queueActive ? "QUEUE  /  队列播放" : "ANALYSIS  /  正在拆谱"
+                                text: progressPanel.downloading ? "DOWNLOAD  /  下载进度"
+                                      : progressPanel.installing ? "INSTALL  /  安装分析组件"
+                                      : desk.queueActive ? "QUEUE  /  队列播放" : "ANALYSIS  /  正在拆谱"
                             }
                             Caption {
-                                visible: !desk.queueActive && text.length > 0
+                                visible: !desk.queueActive && !progressPanel.downloading && !progressPanel.installing && text.length > 0
                                 text: desk.session.backendLabel || ""
                             }
                             Copy {
                                 objectName: "queuePercent"
-                                visible: desk.queueActive && desk.session.queueBusy
-                                text: Math.round(progressBar.fraction * 100) + "%"
+                                visible: !progressPanel.indeterminate && (progressPanel.downloading || (desk.queueActive && desk.session.queueBusy))
+                                text: (progressPanel.downloading ? Math.floor(progressBar.fraction * 100)
+                                                               : Math.round(progressBar.fraction * 100)) + "%"
                             }
                         }
                         Rectangle {
                             id: progressBar
-                            readonly property real fraction: Math.max(0, Math.min(1, desk.queueActive ? desk.session.queueProgress : desk.session.progress))
-                            visible: !desk.queueActive || desk.session.queueBusy
+                            objectName: "rehearsalProgress"
+                            readonly property real fraction: {
+                                if (progressPanel.indeterminate)
+                                    return 0;
+                                const data = progressPanel.transfer;
+                                const value = progressPanel.downloading ? data.received / data.total
+                                              : desk.queueActive ? desk.session.queueProgress : desk.session.progress;
+                                return Math.max(0, Math.min(1, value));
+                            }
+                            visible: progressPanel.downloading || progressPanel.installing || !desk.queueActive || desk.session.queueBusy
                             color: desk.line
-                            implicitHeight: 4
+                            implicitHeight: progressPanel.downloading ? 6 : 4
                             Layout.fillWidth: true
+                            clip: true
                             Rectangle {
                                 color: desk.gold
                                 height: parent.height
                                 width: parent.width * progressBar.fraction
+                            }
+                            Rectangle {
+                                visible: progressPanel.indeterminate
+                                color: desk.gold
+                                height: parent.height
+                                width: parent.width * 0.28
+                                NumberAnimation on x {
+                                    running: progressBar.visible && progressPanel.indeterminate
+                                    from: -progressBar.width * 0.28
+                                    to: progressBar.width
+                                    duration: 1450
+                                    loops: Animation.Infinite
+                                }
+                            }
+                        }
+                        GridLayout {
+                            id: stats
+                            visible: progressPanel.downloading
+                            Layout.fillWidth: true
+                            columns: options.width < desk.size * 32 ? 2 : 3
+                            columnSpacing: 16
+                            readonly property var dataModel: progressPanel.transfer
+                            Caption {
+                                objectName: "downloadBytes"
+                                Layout.columnSpan: stats.columns === 2 ? 2 : 1
+                                Layout.fillWidth: true
+                                text: !stats.visible ? "" : desk.bytes(stats.dataModel.received)
+                                      + (stats.dataModel.total > 0 ? " / " + desk.bytes(stats.dataModel.total) : " 已下载")
+                            }
+                            Caption {
+                                objectName: "downloadSpeed"
+                                Layout.fillWidth: stats.columns === 2
+                                color: desk.ink
+                                text: stats.dataModel.speed || ""
+                            }
+                            Caption {
+                                objectName: "downloadEta"
+                                color: desk.ink
+                                text: stats.dataModel.eta || ""
                             }
                         }
                         Copy {
@@ -672,7 +728,8 @@ FocusScope {
                             visible: !desk.queueActive
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
-                            text: "可以关闭排练室，歌曲播放和分析都会继续。"
+                            text: desk.engine.installing && !desk.session.busy ? "可以关闭排练室，安装会在后台继续。"
+                                  : "可以关闭排练室，歌曲播放和分析都会继续。"
                         }
                     }
                     ColumnLayout {
@@ -832,6 +889,7 @@ FocusScope {
             }
             RowLayout {
                 visible: !desk.engine.approvalRequired
+                Layout.fillWidth: true
                 Caption {
                     objectName: "queueClock"
                     visible: desk.queueActive
@@ -842,8 +900,51 @@ FocusScope {
                         return state + "    " + desk.clock(s.queuePositionMs) + " / " + (s.queueDurationMs > 0 ? desk.clock(s.queueDurationMs) : "--:--");
                     }
                 }
+                CheckBox {
+                    id: consent
+                    objectName: "rehearsalTerms"
+                    visible: !desk.queueActive && !desk.session.busy
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    padding: 0
+                    spacing: 8
+                    checked: desk.session.termsAccepted
+                    onToggled: desk.session.termsAccepted = checked
+                    Accessible.name: "我已阅读模型使用协议，并理解乐曲版权归属"
+                    indicator: Rectangle {
+                        width: Math.max(18, desk.size + 4)
+                        height: width
+                        y: (consent.height - height) / 2
+                        radius: width / 2
+                        color: consent.checked ? desk.ink : "transparent"
+                        border.color: consent.visualFocus ? desk.gold : consent.hovered || consent.checked ? desk.ink : desk.muted
+                        border.width: consent.visualFocus ? 2 : 1
+                        Item {
+                            visible: consent.checked
+                            anchors.centerIn: parent
+                            anchors.verticalCenterOffset: -1
+                            width: 6
+                            height: 10
+                            rotation: 45
+                            Rectangle { width: 2; height: parent.height; anchors.right: parent.right; color: desk.paper }
+                            Rectangle { height: 2; width: parent.width; anchors.bottom: parent.bottom; color: desk.paper }
+                        }
+                    }
+                    contentItem: Copy {
+                        objectName: "rehearsalModelTerms"
+                        leftPadding: consent.indicator.width + consent.spacing
+                        font.pixelSize: desk.size - 1
+                        textFormat: Text.StyledText
+                        wrapMode: Text.Wrap
+                        elide: Text.ElideNone
+                        linkColor: desk.accent
+                        text: "我已阅读<a href='terms'><u>模型使用协议</u></a>，并理解乐曲版权归属。"
+                        onLinkActivated: desk.engine.openModelTerms(desk.session.modelId)
+                    }
+                    HoverHandler { cursorShape: Qt.PointingHandCursor }
+                }
                 Item {
-                    visible: !desk.queueActive
+                    visible: !desk.queueActive && desk.session.busy
                     Layout.fillWidth: true
                 }
                 Key {
@@ -870,7 +971,7 @@ FocusScope {
                     implicitHeight: 40
                     primary: !desk.session.busy
                     text: desk.session.busy ? "取消分析" : "开始拆谱 ↗"
-                    enabled: !desk.queueActive
+                    enabled: !desk.queueActive && (desk.session.busy || desk.session.termsAccepted)
                     onClicked: {
                         if (desk.session.busy) {
                             desk.session.cancel();

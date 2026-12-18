@@ -11,6 +11,7 @@ import soundfile as sf
 
 from .audio import RATE, decode, load_stems, match_mix, separate
 from .export import make_tracks, write_midis
+from .pitch import download_reporter, pitch_stage
 from .vocals import backing_version, guide_state, split_audio, trace_voices, vocal_state
 
 
@@ -21,7 +22,7 @@ def _save(path, x, pad=0):
         f.write(x)
 
 
-def run(args, work, *, report=lambda *_: None, render=None, select_lead=None):
+def run(args, work, *, report=lambda *_, **extra: None, render=None, select_lead=None):
     src = args.input
     report("读取音频与歌词", .05)
     if args.stems:
@@ -39,11 +40,9 @@ def run(args, work, *, report=lambda *_: None, render=None, select_lead=None):
                 strings_path = strings_onnx.model_path()
             report("分离乐器与人声", .12)
             model = getattr(args, "model", "demucs")
-            options = {} if model == "demucs" else {"model": model}
-            if model == "roformer":
-                options["on_download"] = lambda percent: report(f"下载分轨模型 {percent}%", .12)
             span = .19 if include_strings else .32
-            stems = separate(mix, args.device, lambda f: report("分离乐器与人声", .12 + span * f), **options)
+            stems = separate(mix, args.device, lambda f: report("分离乐器与人声", .12 + span * f),
+                             model=model, on_download=download_reporter(report, "分离乐器与人声", .12))
             if include_strings:
                 report("从其他伴奏中分离弓弦乐组", .31)
                 strings = strings_onnx.extract(
@@ -79,9 +78,9 @@ def run(args, work, *, report=lambda *_: None, render=None, select_lead=None):
         pad = 0.0
     voices, primary = [], []
     isolated = args.vocals_only or args.stems
-    report("分析多声部和声", .45)
-    if v is not None and v.std() > max(1.0e-6, level * 0.008):
-        voices = trace_voices(v, RATE, args.voices, args.sensitivity, primary=primary)
+    with pitch_stage(report, "分析多声部和声", .45):
+        if v is not None and v.std() > max(1.0e-6, level * 0.008):
+            voices = trace_voices(v, RATE, args.voices, args.sensitivity, primary=primary)
     acoustic = vocal_state(mix, v, voices, RATE, isolated=isolated)
     state = guide_state(acoustic, mix, v, voices, RATE,
                         backing=not isolated and backing_version(args.title))
@@ -97,11 +96,11 @@ def run(args, work, *, report=lambda *_: None, render=None, select_lead=None):
         lead_index = sum(bool(events) for events in voices[:lead_index])
         voices = [events for events in voices if events]
     parts = {}
-    report("转写乐器与旋律", .60)
-    if others:
-        from .instruments import transcribe_parts
+    with pitch_stage(report, "转写乐器与旋律", .60):
+        if others:
+            from .instruments import transcribe_parts
 
-        parts = transcribe_parts(others, RATE, bpm, beat0, mix=None if isolated else mix)
+            parts = transcribe_parts(others, RATE, bpm, beat0, mix=None if isolated else mix)
     tracks = make_tracks(voices, parts, duration, lead_index=lead_index or 0)
     if not tracks and not render:
         raise ValueError("No pitched or percussive notes passed the thresholds.")

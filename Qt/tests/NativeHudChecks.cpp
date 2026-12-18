@@ -11127,9 +11127,17 @@ static bool checkRehearsalSettings(Host &host, Glyphs &glyphs, const QJsonObject
         }
         return !title.isEmpty() && !mode.isEmpty() && title.right() < mode.left() && info.contains(mode);
     };
-    QObject::connect(&hud, &NativeHud::rehearsalMixRequested, &hud,
-                     [&](const QString &mix) { music.player.continuousMix = mix; });
-    int retries = 0, installs = 0;
+    QStringList changes;
+    QObject::connect(&hud, &NativeHud::rehearsalMixRequested, &hud, [&](const QString &mix) {
+        changes.append(mix);
+        music.player.continuousMix = mix;
+    });
+    QObject::connect(&hud, &NativeHud::rehearsalTermsAccepted, &hud, [&] {
+        changes.append("accepted");
+        hud.setRehearsalSettings({.termsAccepted = true});
+    });
+    int retries = 0, installs = 0, links = 0;
+    QObject::connect(&hud, &NativeHud::rehearsalTermsRequested, &hud, [&] { ++links; });
     QObject::connect(&hud, &NativeHud::rehearsalRetryRequested, &hud, [&] { ++retries; });
     QObject::connect(&hud, &NativeHud::rehearsalInstallRequested, &hud, [&] { ++installs; });
     const auto select = [&](const QString &action) {
@@ -11137,8 +11145,24 @@ static bool checkRehearsalSettings(Host &host, Glyphs &glyphs, const QJsonObject
         draw();
         return selected;
     };
-    if (!badge("原声") || !select("settings:category:rehearsal") || !select("settings:rehearsal:vocals") ||
-        !badge("清唱") || !select("settings:rehearsal:noDrums") || !badge("去鼓点")) {
+    if (!badge("原声") || !select("settings:category:rehearsal") || !select("settings:rehearsal:off") ||
+        hud.modal != "settings" || !select("settings:rehearsal:noDrums") ||
+        !hasHudText(hud, "为全部歌曲开启「去鼓点」？") || !select("rehearsal-terms:view") || links != 1 ||
+        !select("rehearsal-terms:cancel") || !select("settings:rehearsal:vocals")) {
+        qCritical() << "Rehearsal first-use disclosure or terms link missing";
+        return false;
+    }
+    hud.draw({{"mode", "archive"}}, 393. * 1080 / 852, 1., 393.);
+    if (!hasAction(hud.hits, "rehearsal-terms:accept") || !hasAction(hud.hits, "rehearsal-terms:view")) {
+        return false;
+    }
+    hud.key("Escape", false);
+    hud.action("rehearsal-terms:accept");
+    draw();
+    if (hud.modal != "settings" || !badge("原声") || changes != QStringList{"off"} ||
+        !select("settings:rehearsal:vocals") || !select("rehearsal-terms:accept") || !badge("清唱") ||
+        !select("settings:rehearsal:noDrums") || !badge("去鼓点") ||
+        changes != QStringList{"off", "accepted", "vocals", "noDrums"}) {
         qCritical() << "Rehearsal settings or player badge missing";
         return false;
     }
@@ -11152,6 +11176,15 @@ static bool checkRehearsalSettings(Host &host, Glyphs &glyphs, const QJsonObject
     if (!hasHudText(hud, "43%  分轨") || hasAction(hud.hits, "settings:rehearsal:retry")) {
         return false;
     }
+    hud.setRehearsalSettings(
+        {.busy = true,
+         .percent = 6,
+         .status = "下载分轨模型",
+         .download = {{"received", 20}, {"total", 80}, {"speed", "2 MB/s"}, {"eta", "预计剩余 00:30"}}});
+    draw();
+    if (!hasHudText(hud, "25%  下载分轨模型") || !hasHudText(hud, "2 MB/s    预计剩余 00:30")) {
+        return false;
+    }
     hud.setRehearsalSettings({.failed = true, .status = "分轨失败"});
     draw();
     if (!select("settings:rehearsal:retry") || retries != 1 || !select("settings:rehearsal:off") ||
@@ -11163,7 +11196,8 @@ static bool checkRehearsalSettings(Host &host, Glyphs &glyphs, const QJsonObject
         hud.setRehearsalSettings({.locked = !shuffle});
         draw();
         hud.action("settings:rehearsal:vocals");
-        if (music.player.continuousMix != "off" || hasAction(hud.hits, "settings:rehearsal:vocals") ||
+        if (music.player.continuousMix != "off" || hud.modal != "settings" ||
+            hasAction(hud.hits, "settings:rehearsal:vocals") ||
             hasAction(hud.hits, "settings:rehearsal:noDrums")) {
             return false;
         }

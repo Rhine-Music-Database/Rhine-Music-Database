@@ -27,6 +27,14 @@
 #endif
 
 struct RehearsalTestSource {
+    static bool startInstaller(RehearsalEngine &engine) {
+        if (!engine.prepare()) {
+            return false;
+        }
+        engine.m_installing = true;
+        engine.installRuntime(QCoreApplication::applicationFilePath(), "3.12");
+        return true;
+    }
     static bool exporting(const RehearsalController &room) {
         return room.m_exporting;
     }
@@ -132,6 +140,15 @@ bool checkLocalInstaller(const QString &file, bool install) {
 } // namespace
 
 int main(int argc, char **argv) {
+    // Stand in for uv. A failed junction must be retried using only the managed installation.
+    if (argc > 2 && QString::fromLocal8Bit(argv[1]) == "--no-config") {
+        fprintf(stderr, "error: Failed to create Python minor version link directory\n");
+        return 1;
+    }
+    if (argc > 2 && QString::fromLocal8Bit(argv[1]) == "--no-python-downloads") {
+        QCoreApplication child(argc, argv);
+        return child.arguments().contains("--managed-python") ? 0 : 2;
+    }
     QTemporaryDir temp;
     const bool live = argc > 2 && QString::fromLocal8Bit(argv[2]) == "--live-engine";
     if (!temp.isValid()) {
@@ -157,6 +174,15 @@ int main(int argc, char **argv) {
     // Network access is explicitly opt-in. Both variants use a disposable home.
     if (argc > 2 && QString::fromLocal8Bit(argv[2]) == "--fresh-engine") {
         return checkLocalInstaller(wave, true) ? 0 : 1;
+    }
+    if (!live) {
+        RehearsalEngine engine;
+        qputenv("RHINE_ANALYSIS_PYTHON", QCoreApplication::applicationFilePath().toUtf8());
+        if (!RehearsalTestSource::startInstaller(engine) ||
+            !waitUntil([&] { return !engine.installing(); }) || !engine.status().isEmpty()) {
+            qWarning() << "Managed Python retry failed" << engine.status();
+            return 1;
+        }
     }
     if (!live && !checkLocalInstaller(wave, false)) {
         qWarning() << "Unexpected installer state";
@@ -186,7 +212,17 @@ int main(int argc, char **argv) {
     QList<QJsonObject> analyses, notifications;
     bool privateDataSent = false;
     QLocalSocket *socket = nullptr;
+    {
+        RehearsalController firstVisit(&host, &player, &mv);
+        if (firstVisit.termsAccepted()) {
+            return 1;
+        }
+        firstVisit.setTermsAccepted(true);
+    }
     RehearsalController room(&host, &player, &mv);
+    if (!room.termsAccepted()) {
+        return 1;
+    }
     if (!live) {
         room.engine()->setTestHandler([&](QJsonObject request) { analyses.append(request); });
     } else {
@@ -339,6 +375,15 @@ int main(int argc, char **argv) {
     }
     room.setBand(false);
     room.open();
+    room.setTermsAccepted(false);
+    room.analyze({{"mode", "mix"}});
+    room.setQueueMix("vocals");
+    if (!check(analyses.isEmpty() && !room.property("busy").toBool() && room.queueMix() == "off" &&
+                   !AppStorage::settings().value("rehearsal/termsAccepted").toBool(),
+               "unchecking terms prevents single and continuous analysis")) {
+        return 1;
+    }
+    room.setTermsAccepted(true);
     if (!live && !check(room.property("status").toString().isEmpty(), "no cache is a clean first open")) {
         return 1;
     }

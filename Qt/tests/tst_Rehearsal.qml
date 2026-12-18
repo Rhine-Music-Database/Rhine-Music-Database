@@ -16,13 +16,15 @@ Item {
             property bool approvalRequired: false
             property bool installing: false
             property string status: ""
+            property var download: ({})
             function install() { approvalRequired = false; installing = true; }
             function decline() { approvalRequired = false; }
-            function openModelTerms() { model.action = ["terms"]; }
+            function openModelTerms(id) { model.action = ["terms", id]; }
             function showModels() { model.action = ["models"]; }
             function showCache() { model.action = ["cache"]; }
         }
         property bool canExport: true
+        property bool termsAccepted: true
         property bool busy: false
         property bool ready: false
         property string modelId: "demucs"
@@ -178,6 +180,7 @@ Item {
             return target;
         }
         function init() {
+            model.engine.download = {};
             model.engine.installed = true;
             model.engine.installing = false;
             model.engine.approvalRequired = false;
@@ -185,6 +188,7 @@ Item {
             pane.motionEnabled = false;
             pane.closing = false;
             model.canExport = true;
+            model.termsAccepted = true;
             pane.advanced = false;
             model.action = [];
             model.busy = false;
@@ -238,6 +242,44 @@ Item {
             mouseClick(button("confirmLocalAnalysis"));
             verify(model.engine.installing);
             verify(!model.engine.approvalRequired);
+        }
+        function test_downloadProgress() {
+            model.ready = false;
+            model.engine.installed = false;
+            // Standalone installation can begin without an analysis job.
+            model.engine.installing = true;
+            model.engine.download = {received: 47000, total: -1, speed: "12.5 KB/s", eta: "预计剩余 --:--"};
+            const bar = button("rehearsalProgress");
+            compare(button("downloadBytes").text, "47.0 KB 已下载");
+            compare(button("downloadSpeed").text, "12.5 KB/s");
+            compare(button("downloadEta").text, "预计剩余 --:--");
+            verify(!findChild(pane, "queuePercent").visible);
+            model.engine.download = {};
+            verify(!findChild(pane, "downloadSpeed").visible);
+            verify(bar.visible);
+            model.engine.installed = true;
+            model.engine.installing = false;
+            model.busy = true;
+            model.progress = 0.12;
+            model.engine.download = {received: 88000000, total: 352000000, speed: "2.0 MB/s", eta: "预计剩余 02:12"};
+            compare(bar.fraction, 0.25);
+            compare(button("queuePercent").text, "25%");
+            compare(button("downloadBytes").text, "88.0 MB / 352.0 MB");
+            compare(button("downloadSpeed").text, "2.0 MB/s");
+            compare(button("downloadEta").text, "预计剩余 02:12");
+            pane.textScale = 1.25;
+            waitForRendering(pane);
+            for (const name of ["downloadSpeed", "downloadBytes", "downloadEta"])
+                verify(!button(name).truncated, name);
+            model.engine.download = {received: 88000000, total: 352000000, speed: "0 B/s", eta: "预计剩余 --:--"};
+            compare(button("downloadSpeed").text, "0 B/s");
+            compare(button("downloadEta").text, "预计剩余 --:--");
+            model.engine.download = {received: 0, total: 352000000, speed: "测速中…", eta: "预计剩余 --:--"};
+            compare(bar.fraction, 0);
+            compare(button("downloadSpeed").text, "测速中…");
+            model.engine.download = {};
+            compare(bar.fraction, model.progress);
+            verify(!findChild(pane, "downloadEta").visible);
         }
         function test_analysis() {
             model.ready = false;
@@ -463,18 +505,44 @@ Item {
             pane.restoreAnalysisOptions();
             verify(!option.checked && !hint.visible);
         }
+        function test_modelTerms() {
+            model.ready = false;
+            model.termsAccepted = false;
+            const consent = button("rehearsalTerms");
+            const start = button("startAnalysis");
+            verify(!consent.checked && !start.enabled);
+            const label = button("rehearsalModelTerms");
+            for (const id of ["demucs", "roformer"]) {
+                model.modelId = id;
+                waitForRendering(pane);
+                let x = 0;
+                while (x < label.width && label.linkAt(x, label.height / 2) !== "terms")
+                    ++x;
+                verify(x < label.width);
+                mouseClick(label, x + 3, label.height / 2);
+                compare(model.action, ["terms", id]);
+                verify(!consent.checked && !model.termsAccepted && !start.enabled);
+            }
+            mouseClick(consent, 8, consent.height / 2);
+            verify(consent.checked && model.termsAccepted && start.enabled);
+            model.busy = true;
+            verify(!consent.visible && start.enabled);
+            model.busy = false;
+            verify(consent.checked);
+            mouseClick(consent, 8, consent.height / 2);
+            verify(!model.termsAccepted && !start.enabled);
+            model.termsAccepted = true;
+            verify(consent.checked && start.enabled);
+        }
         function test_singleSongAndDownloads() {
             model.ready = false;
             for (const name of ["queueOriginal", "queueVocals", "queueNoDrums", "rehearsalRange", "rehearsalSourceMode"])
                 verify(!findChild(pane, name));
-            verify(!findChild(pane, "rehearsalModelTerms").visible);
             mouseClick(button("analysisRoformer"));
             verify(!findChild(pane, "rehearsalHuggingFace"));
             verify(!findChild(pane, "rehearsalMirror"));
             const hint = button("rehearsalModelHint");
             verify(hint.text.includes("按需下载") && hint.text.includes("353 MB"));
-            button("rehearsalModelTerms").click();
-            compare(model.action, ["terms"]);
             verify(model.options === null);
             mouseClick(button("startAnalysis"));
             compare(model.options.mode, "mix");
@@ -494,6 +562,11 @@ Item {
             model.queueWaiting = true;
             model.queueStatus = "当前曲 · 本地测试歌曲";
             waitForRendering(pane);
+            compare(button("queuePercent").text, "42%");
+            model.engine.download = {received: 5000, total: 10000, speed: "1.5 KB/s", eta: "预计剩余 00:04"};
+            compare(button("queuePercent").text, "50%");
+            compare(button("downloadEta").text, "预计剩余 00:04");
+            model.engine.download = {};
             compare(button("queuePercent").text, "42%");
             compare(button("queueStatus").text, model.queueStatus);
             compare(button("queuePlay").text, "播放");

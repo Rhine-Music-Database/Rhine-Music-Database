@@ -569,7 +569,12 @@ bool NativeHud::categorizedSettingsAction(const QString &value) {
             emit rehearsalMixRequested(target);
         } else if (!settings.locked && player.preferredMode() != "shuffle") {
             if (target == "vocals" || target == "noDrums") {
-                emit rehearsalMixRequested(target);
+                if (settings.termsAccepted) {
+                    emit rehearsalMixRequested(target);
+                } else {
+                    m_pendingRehearsalMix = target;
+                    openModal("rehearsal-terms");
+                }
             } else if (player.continuousMix != "off") {
                 if (target == "retry" && settings.failed && !settings.busy) {
                     emit rehearsalRetryRequested();
@@ -1357,12 +1362,28 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
         text(fit(note, 15, body.width(), "regular"), body.left(), body.top() + vertical(78.), 15.,
              "regular", 0, muted);
         if (active) {
-            const auto percent = settings.busy && !settings.approvalRequired
-                                     ? QString::number(settings.percent) + "%  "
-                                     : QString();
+            const auto &download = settings.download;
+            const auto total = download.value("total").toDouble();
+            const auto fraction =
+                total > 0 ? std::clamp(download.value("received").toDouble() / total, 0., 1.) : 0.;
+            QString percent;
+            if (total > 0) {
+                percent = QString::number(int(fraction * 100)) + "%  ";
+            } else if (settings.busy && !settings.approvalRequired && download.isEmpty()) {
+                percent = QString::number(settings.percent) + "%  ";
+            }
             limited(percent + settings.status, body.left(), body.top() + vertical(114.), 16., body.width(),
                     "demibold");
-            if (settings.approvalRequired) {
+            if (!download.isEmpty()) {
+                if (total > 0 && !m_contentSink) {
+                    const auto accent = glassAccent({0.835, 0.639, 0.282, 1});
+                    fill(body.left(), body.top() + vertical(148.), body.width(), vertical(4.), line);
+                    fill(body.left(), body.top() + vertical(148.), body.width() * fraction, vertical(4.),
+                         accent);
+                }
+                limited(download.value("speed").toString() + "    " + download.value("eta").toString(),
+                        body.left(), body.top() + vertical(164.), 15., body.width(), "regular");
+            } else if (settings.approvalRequired) {
                 button(QStringLiteral("安装分析组件"), body.left(), body.top() + vertical(152.), 180.,
                        vertical(44.), "settings:rehearsal:install", 15);
             } else if (settings.failed && !settings.busy) {

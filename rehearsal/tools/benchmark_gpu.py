@@ -101,7 +101,7 @@ def measure(args, tmp):
                          for k, v in stems.items()}
         return stems
 
-    def progress(stage, fraction):
+    def progress(stage, fraction, **extra):
         print(f"{perf_counter() - start:.3f} {fraction:.3f} {stage}", file=sys.stderr, flush=True)
 
     request = dict(title=args.title, path=str(args.input),

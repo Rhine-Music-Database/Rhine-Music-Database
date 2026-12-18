@@ -87,7 +87,7 @@ def separate(x, device="auto", report=None, *, model="demucs", on_stems=None, on
     from .demucs_onnx import separate as infer
     from .pitch import demucs_graph
 
-    return infer(x, device, demucs_graph(), report, **callbacks)
+    return infer(x, device, demucs_graph(on_download), report, **callbacks)
 
 
 def publish_prefix(on_stems, names, total, weights, start, end, scale=1.):

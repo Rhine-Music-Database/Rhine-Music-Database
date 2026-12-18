@@ -1043,6 +1043,10 @@ int main(int argc, char **argv) {
                      &RehearsalController::open);
     auto &hud = backend->app->hud;
     QObject::connect(&hud, &NativeHud::rehearsalMixRequested, &rehearsal, &RehearsalController::setQueueMix);
+    QObject::connect(&hud, &NativeHud::rehearsalTermsAccepted, &rehearsal,
+                     [&rehearsal] { rehearsal.setTermsAccepted(true); });
+    QObject::connect(&hud, &NativeHud::rehearsalTermsRequested, &rehearsal,
+                     [&rehearsal] { rehearsal.engine()->openModelTerms(rehearsal.modelId()); });
     QObject::connect(&hud, &NativeHud::rehearsalRetryRequested, &rehearsal, &RehearsalController::retryQueue);
     QObject::connect(&hud, &NativeHud::rehearsalInstallRequested, rehearsal.engine(), &RehearsalEngine::install);
     const auto updateRehearsalSettings = [&hud, &rehearsal] {
@@ -1050,11 +1054,14 @@ int main(int argc, char **argv) {
                                   .busy = rehearsal.queueBusy(),
                                   .failed = rehearsal.queueFailed(),
                                   .approvalRequired = rehearsal.engine()->approvalRequired(),
+                                  .termsAccepted = rehearsal.termsAccepted(),
                                   .percent = qRound(100 * rehearsal.queueProgress()),
-                                  .status = rehearsal.queueStatus()});
+                                  .status = rehearsal.queueStatus(),
+                                  .download = rehearsal.engine()->download()});
     };
     QObject::connect(&rehearsal, &RehearsalController::changed, &hud, updateRehearsalSettings);
     QObject::connect(rehearsal.engine(), &RehearsalEngine::changed, &hud, updateRehearsalSettings);
+    QObject::connect(rehearsal.engine(), &RehearsalEngine::downloadChanged, &hud, updateRehearsalSettings);
     updateRehearsalSettings();
     QObject::connect(backend.get(), &Engine::compactChanged, &rehearsal, &RehearsalController::resize);
 #endif

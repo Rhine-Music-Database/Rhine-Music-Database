@@ -30,6 +30,7 @@ class RehearsalController : public QObject {
     Q_PROPERTY(bool ready READ ready NOTIFY changed)
     Q_PROPERTY(bool canExport READ canExport NOTIFY changed)
     Q_PROPERTY(QString modelId READ modelId NOTIFY changed)
+    Q_PROPERTY(bool termsAccepted READ termsAccepted WRITE setTermsAccepted NOTIFY changed)
     Q_PROPERTY(QString songIdentity READ songIdentity NOTIFY changed)
     Q_PROPERTY(QString backendLabel READ backendLabel NOTIFY changed)
     Q_PROPERTY(QVariantMap analysisOptions READ analysisOptions NOTIFY changed)
@@ -102,6 +103,10 @@ class RehearsalController : public QObject {
     QString modelId() const {
         return m_modelId;
     }
+    bool termsAccepted() const {
+        return m_termsAccepted;
+    }
+    void setTermsAccepted(bool accepted);
     QString songIdentity() const {
         return m_key;
     }
@@ -207,6 +212,7 @@ class RehearsalController : public QObject {
     QString m_title, m_cover, m_key, m_job, m_jobKey, m_manifest, m_status, m_lead;
     QString m_sessionJob, m_resultKey, m_repeatJob;
     QString m_modelId, m_backendLabel;
+    bool m_termsAccepted = false;
     QHash<QString, QJsonObject> m_results;
     QJsonObject m_analysisOptions, m_jobOptions;
     QString m_vocalState;

@@ -149,6 +149,7 @@ RehearsalController::RehearsalController(Host *host, MusicPlayer *player, MvCont
     });
     connect(&m_queue, &RehearsalQueue::changed, this, &RehearsalController::changed);
     m_band = AppStorage::settings().value("rehearsal/band", settings().value("band", true)).toBool();
+    m_termsAccepted = AppStorage::settings().value("rehearsal/termsAccepted", false).toBool();
     m_modelId = AppStorage::settings().value("rehearsal/model").toString() == "roformer"
                     ? QStringLiteral("roformer")
                     : QStringLiteral("demucs");
@@ -365,6 +366,14 @@ bool RehearsalController::restoreResult(const QJsonObject &expected) {
     return true;
 }
 
+void RehearsalController::setTermsAccepted(bool accepted) {
+    if (m_termsAccepted != accepted) {
+        m_termsAccepted = accepted;
+        AppStorage::settings().setValue("rehearsal/termsAccepted", accepted);
+        emit changed();
+    }
+}
+
 void RehearsalController::selectModel(const QString &model, const QVariantMap &values) {
     if (!m_opened || m_compact || m_busy || m_exporting || queueMix() != "off" ||
         (model != "demucs" && model != "roformer") || model == m_modelId) {
@@ -455,7 +464,7 @@ double RehearsalController::queueDurationMs() const {
 
 void RehearsalController::setQueueMix(const QString &mix) {
     if (mix == queueMix() || (mix != "off" && mix != "vocals" && mix != "noDrums") ||
-        (mix != "off" && (queueMixLocked() || shuffle()))) {
+        (mix != "off" && (!m_termsAccepted || queueMixLocked() || shuffle()))) {
         return;
     }
     // Set the service gate first so leaving a playing solo never restarts the original.
@@ -679,7 +688,7 @@ void RehearsalController::fail(const QString &message) {
 }
 
 void RehearsalController::analyze(const QVariantMap &values) {
-    if (!m_opened || m_compact || m_busy || m_exporting || queueMix() != "off") {
+    if (!m_termsAccepted || !m_opened || m_compact || m_busy || m_exporting || queueMix() != "off") {
         return;
     }
     // A service-side mode change can precede the coalesced queue refresh.

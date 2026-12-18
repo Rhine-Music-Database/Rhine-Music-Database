@@ -66,6 +66,23 @@ class PipelineTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 model_file()
 
+    def test_demucs_reports_throttled_bytes_even_before_a_full_block(self):
+        class SlowResponse(io.BytesIO):
+            def read1(self, size):
+                clock.monotonic.return_value = self.tell() * .125
+                return self.read(1)
+
+        events = []
+        data = b"test"
+        with patch.dict(os.environ, POLYTRACK_MODELS=str(self.root), POLYTRACK_OFFLINE="0"), \
+                patch.object(pitch, "DEMUCS_SHA", hashlib.sha256(data).hexdigest()), \
+                patch.object(pitch, "DEMUCS_SIZE", len(data)), patch.object(pitch, "time") as clock, \
+                patch("urllib.request.urlopen", return_value=SlowResponse(data)) as download:
+            path = model_file(True, on_download=events.append)
+            self.assertEqual(model_file(True, on_download=events.append), path)
+            download.assert_called_once()
+        self.assertEqual(events, [dict(received=n, total=4) for n in (0, 1, 3, 4)])
+
     def test_damaged_model_replaced_only_after_complete_verified_download(self):
         data = b"model"
         wheel = io.BytesIO()
@@ -74,9 +91,11 @@ class PipelineTests(unittest.TestCase):
         target = self.root / "nmp.onnx"
         target.write_bytes(b"damaged")
         responses = [io.BytesIO(b"bad wheel"), io.BytesIO(wheel.getvalue()), io.BytesIO(wheel.getvalue())]
+        size = len(wheel.getvalue())
         with patch.dict(os.environ, POLYTRACK_MODELS=str(self.root), POLYTRACK_OFFLINE="0"), \
                 patch.object(pitch, "MODEL_SHA", hashlib.sha256(data).hexdigest()), \
                 patch.object(pitch, "WHEEL_SHA", hashlib.sha256(wheel.getvalue()).hexdigest()), \
+                patch.object(pitch, "WHEEL_SIZE", size), \
                 patch("urllib.request.urlopen", side_effect=responses) as download:
             with self.assertRaisesRegex(ValueError, "checksum"):
                 model_file()
@@ -84,7 +103,17 @@ class PipelineTests(unittest.TestCase):
                 model_file()
             self.assertEqual(list(self.root.iterdir()), [target])
             self.assertEqual(target.read_bytes(), b"damaged")
-            self.assertEqual(model_file().read_bytes(), data)
+            events = []
+            with patch("onnxruntime.InferenceSession"), \
+                    pitch.pitch_stage(lambda s, p, **kw: events.append((s, p, kw)), "转写乐器与旋律", .60):
+                pitch._net.__wrapped__()  # Do not cache the mocked ONNX session.
+            self.assertEqual(events, [
+                ("转写乐器与旋律", .60, {}),
+                ("下载音高模型", .60, {"download": dict(received=0, total=size)}),
+                ("下载音高模型", .60, {"download": dict(received=size, total=size)}),
+                ("转写乐器与旋律", .60, {}),
+            ])
+            self.assertEqual(target.read_bytes(), data)
             self.assertEqual(model_file(), target)
             self.assertEqual(download.call_count, 3)
 

@@ -15,6 +15,7 @@ QString modalTitle(const QString &modal, const MusicLibrary &music) {
                                                 {"menu-bar-lyrics", "MENU BAR LYRICS"},
                                                 {"quality", "AUDIO QUALITY"},
                                                 {"disc-rotation-warning", "DISC ROTATION"},
+                                                {"rehearsal-terms", "REHEARSAL"},
                                                 {"saved", "MY MUSIC"},
                                                 {"player", "NOW PLAYING"},
                                                 {"discover", "DISCOVER MUSIC"},
@@ -39,6 +40,7 @@ QString modalSubtitle(const QString &modal, const MusicLibrary &music) {
                                                    {"menu-bar-lyrics", "菜单栏歌词 / 显示与布局"},
                                                    {"quality", "声音档案 / 播放音质"},
                                                    {"disc-rotation-warning", "开启前请确认资源与功耗风险"},
+                                                   {"rehearsal-terms", "排练模式 / 全部歌曲"},
                                                    {"player", "播放队列 / QUEUE"},
                                                    {"discover", "推荐 / 排行榜 / 新专辑"},
                                                    {"playlist-form", "编辑我的歌单"},
@@ -402,7 +404,7 @@ void NativeHud::paintModal(double width, bool glass) {
         return;
     }
     QString category = "MUSIC DIRECTORY";
-    if (modal == "settings") {
+    if (modal == "settings" || modal == "rehearsal-terms") {
         category = "SYSTEM PREFERENCES";
     } else if (modal == "desktop-lyrics") {
         category = "DESKTOP LYRICS";
@@ -445,6 +447,19 @@ void NativeHud::paintModal(double width, bool glass) {
 /** 主副布局复用相同业务文案和动作，移动端通过语义端口接收，不依赖桌面坐标。 */
 void NativeHud::modalBody(double x, double y, double usable) {
     auto &music = *m_music;
+#if RHINE_REHEARSAL
+    if (modal == "rehearsal-terms") {
+        const auto mode =
+            m_pendingRehearsalMix == "vocals" ? QStringLiteral("清唱") : QStringLiteral("去鼓点");
+        text(QStringLiteral("为全部歌曲开启「%1」？").arg(mode), x + 53, y + 250, 22, "demibold");
+        text("播放器会在本机自动分轨，切回原声即可停止。", x + 53, y + 310, 16);
+        button("模型使用协议 ↗", x + 53, y + 366, 208, 44, "rehearsal-terms:view", 16);
+        text("我已阅读模型使用协议并理解乐曲版权归属。", x + 53, y + 446, 16);
+        pluginButton("确认并开启", x + 53, y + 506, 180, 48, "rehearsal-terms:accept", 16, true);
+        pluginButton("取消", x + 249, y + 506, 132, 48, "rehearsal-terms:cancel", 16);
+        return;
+    }
+#endif
     if (modal == "disc-rotation-warning") {
         text("唱片旋转需要持续刷新画面。", x + 53, y + 250, 22, "demibold");
         text("开启后会增加 CPU / GPU 占用、耗电和发热，可能缩短电池续航。", x + 53, y + 310, 16);
