@@ -49,6 +49,51 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 }
 
 void main() {
+  test('bridge paths prefer the staged bundle and follow XDG roots', () async {
+    final Directory temp =
+        await Directory.systemTemp.createTemp('rhine-linux-paths-');
+    addTearDown(() async {
+      if (await temp.exists()) {
+        await temp.delete(recursive: true);
+      }
+    });
+    final Directory bundle = Directory('${temp.path}/bundle')..createSync();
+    final File executable = File('${bundle.path}/rhine_music_database')
+      ..writeAsStringSync('');
+    final Directory bridge =
+        Directory('${bundle.path}/data/music_bridge/MusicBridge')
+          ..createSync(recursive: true);
+    File('${bridge.path}/ios-runtime.cjs').writeAsStringSync('');
+    File('${bridge.path}/worker.cjs').writeAsStringSync('');
+    File('${bridge.path}/node').writeAsStringSync('');
+
+    final String? root = findLinuxMusicBridgeRoot(
+      executablePath: executable.path,
+      environment: const <String, String>{},
+      workingDirectory: temp.path,
+    );
+    expect(root, '${bundle.path}/data/music_bridge');
+    expect(
+      resolveLinuxNodeExecutable(resourcesRoot: root),
+      '${bridge.path}/node',
+    );
+    expect(
+      resolveLinuxDataRoot(
+        environment: const <String, String>{
+          'XDG_DATA_HOME': '/var/lib/rhine-test',
+          'HOME': '/home/ignored',
+        },
+      ),
+      '/var/lib/rhine-test/$linuxApplicationId',
+    );
+    expect(
+      resolveLinuxCacheRoot(
+        environment: const <String, String>{'HOME': '/home/rhine'},
+      ),
+      '/home/rhine/.cache/$linuxApplicationId',
+    );
+  });
+
   test('Linux plugin bridge spawns Node and proxies the worker protocol',
       () async {
     final Directory temp =

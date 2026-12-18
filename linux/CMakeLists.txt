@@ -60,6 +60,19 @@ add_subdirectory("runner")
 # Run the Flutter tool portions of the build. This must not be removed.
 add_dependencies(${BINARY_NAME} flutter_assemble)
 
+# Stage the bundled MusicBridge runtime alongside the Flutter assets. The Dart
+# bridge resolves <bundle>/data/music_bridge/MusicBridge at runtime.
+find_program(NODE_EXECUTABLE NAMES node REQUIRED)
+set(RHINE_MUSIC_BRIDGE_STAGE "${CMAKE_BINARY_DIR}/music_bridge")
+add_custom_target(rhine_music_bridge
+  COMMAND "${NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/prepare-linux-bridge.cjs"
+          "${RHINE_MUSIC_BRIDGE_STAGE}"
+  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/.."
+  COMMENT "Staging MusicBridge runtime"
+  VERBATIM
+)
+add_dependencies(${BINARY_NAME} rhine_music_bridge)
+
 # Only the install-generated bundle's copy of the executable will launch
 # correctly, since the resources must in the right relative locations. To avoid
 # people trying to run the unbundled copy, put it in a subdirectory instead of
@@ -120,6 +133,10 @@ install(CODE "
   " COMPONENT Runtime)
 install(DIRECTORY "${PROJECT_BUILD_DIR}/${FLUTTER_ASSET_DIR_NAME}"
   DESTINATION "${INSTALL_BUNDLE_DATA_DIR}" COMPONENT Runtime)
+
+install(DIRECTORY "${RHINE_MUSIC_BRIDGE_STAGE}/"
+  DESTINATION "${INSTALL_BUNDLE_DATA_DIR}/music_bridge"
+  COMPONENT Runtime)
 
 # Install the AOT library on non-Debug builds only.
 if(NOT CMAKE_BUILD_TYPE MATCHES "Debug")
