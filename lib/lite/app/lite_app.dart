@@ -57,6 +57,7 @@ import '../widgets/lite_frosted.dart';
 import '../widgets/lite_media_row.dart';
 import '../widgets/lite_mode_setting.dart';
 import '../widgets/lite_player_bar.dart';
+import 'lite_keyboard.dart';
 import 'lite_shell.dart';
 import 'lite_theme.dart';
 
@@ -662,6 +663,57 @@ class _LiteAppState extends State<LiteApp> {
     unawaited(_audioLink.manualResume());
   }
 
+  /// 行动模式的键盘动作分发。键位表在 [liteKeyBindings]，所有平台共用：
+  /// 播放/切歌/音量/定位/队列/返回与底栏切换都落到与鼠标入口相同的回调上，
+  /// 不单独复制一套播放语义。输入框内的按键由 [LiteKeyboard] 先判定并放行。
+  void _onKeyAction(LiteKeyAction action) {
+    if (kDebugMode) {
+      LitePerfMonitor.event('key_action', <String, Object?>{
+        'action': action.name,
+      });
+    }
+    switch (action) {
+      case LiteKeyAction.togglePlay:
+        _togglePlayWithFade();
+      case LiteKeyAction.nextTrack:
+        unawaited(_controller.next());
+      case LiteKeyAction.previousTrack:
+        unawaited(_controller.previous());
+      case LiteKeyAction.volumeUp:
+        unawaited(_audioLink.adjustVolume(.05));
+      case LiteKeyAction.volumeDown:
+        unawaited(_audioLink.adjustVolume(-.05));
+      case LiteKeyAction.seekBack:
+        _seekRelative(-.02);
+      case LiteKeyAction.seekForward:
+        _seekRelative(.02);
+      case LiteKeyAction.openQueue:
+        _openQueue();
+      case LiteKeyAction.back:
+        _navigation.back();
+      case LiteKeyAction.archiveTab:
+        _navigation.selectTab(LiteTab.archive);
+      case LiteKeyAction.searchTab:
+        _navigation.selectTab(LiteTab.search);
+      case LiteKeyAction.discoverTab:
+        _navigation.selectTab(LiteTab.discover);
+      case LiteKeyAction.settingsTab:
+        _navigation.selectTab(LiteTab.settings);
+      case LiteKeyAction.previousPage:
+        _navigation.step(-1);
+      case LiteKeyAction.nextPage:
+        _navigation.step(1);
+    }
+  }
+
+  void _seekRelative(double fraction) {
+    final BasicViewState state = _controller.state;
+    if (state.durationMs <= 0) return;
+    final double current =
+        (state.positionMs / state.durationMs).clamp(0.0, 1.0);
+    unawaited(_controller.seekToFraction(current + fraction));
+  }
+
   void _openSong(SirenSong song) {
     if (kDebugMode) {
       LitePerfMonitor.event('open_song', <String, Object?>{'id': song.id});
@@ -934,9 +986,12 @@ class _LiteAppState extends State<LiteApp> {
     darkTheme: LitePalette.dark.theme(Brightness.dark),
     themeMode: _dark ? ThemeMode.dark : ThemeMode.light,
     scrollBehavior: const LiteScrollBehavior(),
-    builder: (BuildContext context, Widget? child) => LiteDisplayScaleViewport(
-      scale: _settings.uiScale,
-      child: child ?? const SizedBox.shrink(),
+    builder: (BuildContext context, Widget? child) => LiteKeyboard(
+      onAction: _onKeyAction,
+      child: LiteDisplayScaleViewport(
+        scale: _settings.uiScale,
+        child: child ?? const SizedBox.shrink(),
+      ),
     ),
     home: Builder(builder: _buildShell),
   );

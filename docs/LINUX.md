@@ -49,6 +49,11 @@ Release 包默认在运行时使用 `PATH` 中的 `node`。需要自包含分发
 - 首次启动选择驻派模式或行动模式，选择写入 `SharedPreferences`；桌面数据、配置和缓存遵循 XDG 目录。
 - 行动模式使用 Flick Rust / CPAL 音频链路，支持 EQ、动态、FX、卷积 IR 文件选择、流信息轮询和重启恢复。
 - 行动模式的 `video_player` 使用 GStreamer `playbin` 解码到 RGBA 像素缓冲并注册为 Flutter 纹理；支持网络地址和本地文件、播放、暂停、定位、倍速、循环、缓冲/结束状态和错误事件。MV 音频由主播放器负责，视频播放链路保持静音。
+- 行动模式的键盘绑定与平台无关（桌面、Android 外接键盘、电视遥控器同一套）：
+  `Space` 播放/暂停，`←`/`→` 上/下一首，`↑`/`↓` 调应用内音量，`J`/`L`
+  前后跳 2% 进度，`Q` 打开队列，`Esc` 返回，`1`–`4` 切换资料库/搜索/发现/
+  设置，`PageUp`/`PageDown` 前后翻页。输入框里的按键优先交给输入框，
+  只有 `Esc` 例外。
 - 驻派模式启动 bundle 内的原生 Qt 宿主，保留 Qt 桌面界面、3D 场景、独立播放服务与托盘；Flutter 入口只负责模式选择。
 - 系统媒体控制通过 MPRIS（`org.mpris.MediaPlayer2.rhine`）提供，支持播放、暂停、切歌、`Seek`、`Stop`、`Raise`、`Quit` 和状态同步。
 - 插件桥沿用 `MusicBridge/ios-runtime.cjs` 协议，由 Linux 进程宿主启动 Node。
