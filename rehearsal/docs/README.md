@@ -45,7 +45,8 @@
 播放器附带分析脚本和不含权重的 HTDemucs 计算图。启动分析时优先复用已安装的引擎。首次确认后，播放器按 [bootstrap.json](../bootstrap.json) 下载 [uv 独立程序](https://github.com/astral-sh/uv/releases/tag/0.13.6) 并校验 SHA-256，使用 uv 单独安装 Python 和[分析依赖](../requirements.txt)。无需系统 Python 和 Torch，桌宠仅负责乐队展示与互动。Windows x64 实测分析环境和基础模型合计约 375 MiB，包含约 53 MiB 模型文件，不含可选的 BS-RoFormer-SW。软件包版本和系统会影响实际占用。
 
 - 分析引擎和分轨在 `~/.rhine-rehearsal/`，模型在 `~/.cache/polytrack/`。24 位双声道 WAV 每分钟每轨约 15.9 MB，另有原曲和合成试听。停止排练后，可从 `~/.rhine-rehearsal/sessions/` 删除不再使用的曲目结果。
-- 本地结果以音频内容、参数和模型版本等生成缓存键。整曲混音还会考虑歌词时间区间和版本标记。仅改歌词文字不会影响分轨，修改对齐时间后可重新分析。在线音源限允许本机分析的完整播放版本，只保留临时排练，不开放导出。麦克风音频留在播放器内，不发给桌宠。
+- 本地结果以音频内容、参数和模型版本等生成缓存键。整曲混音还会考虑歌词时间区间和版本标记。仅改歌词文字不会影响分轨，修改对齐时间后可重新分析。
+- 在线歌曲优先读取完整播放缓存，没有可用缓存时才临时下载。音源插件无需额外声明支持排练。试听片段和明确禁止分析的单曲不能拆谱。在线歌曲的分轨结果只供临时排练，不开放导出。麦克风音频留在播放器内，不发给桌宠。
 - Windows x64 安装 `onnxruntime-directml`，其他平台默认安装 CPU 版。自管环境可设置 `RHINE_ANALYSIS_PYTHON` 指向绝对解释器路径。在命令行使用 CUDA 或 Core ML 时，需另备支持相应设备的 ONNX Runtime。兼容旧环境变量 `DESKPET_ANALYSIS_PYTHON`、`DESKPET_ROFORMER_MODEL` 和 `DESKPET_DML_ADAPTER`。
 
 模型来源与许可见[第三方说明](../THIRD_PARTY.md)。

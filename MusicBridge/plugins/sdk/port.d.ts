@@ -204,7 +204,7 @@ export interface ProviderCapabilities {
     resolveLink?: boolean;
     detail?: boolean;
     playback?: boolean;
-    /** 允许桌面排练室对完整音源进行临时本地分析。缺省时禁止。 */
+    /** @deprecated 桌面排练室忽略此能力标记。插件可在单曲播放响应中禁止分析。 */
     rehearsalAnalysis?: boolean;
     preview?: boolean;
     lyrics?: boolean;
@@ -418,7 +418,7 @@ export interface PlaybackSource {
     providerTier?: string;
     qualityId?: string;
     trial?: boolean;
-    /** 设为 false 可禁止分析此曲。不能覆盖来源限制或开放试听片段。 */
+    /** 设为 false 可禁止分析此曲。缺省时可分析完整歌曲，试听片段始终禁止分析。 */
     rehearsalAnalysis?: boolean;
     restriction?: string;
     qualityFallback?: string;

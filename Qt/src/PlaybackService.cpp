@@ -1,7 +1,9 @@
 #include <QtGlobal>
 #include "PlaybackService.h"
 #if RHINE_REHEARSAL
+#include "PlaybackSourcePolicy.h"
 #include "RehearsalFiles.h"
+#include <QUuid>
 #endif
 #if RHINE_SENTRY
 #include "SentryTelemetry.h"
@@ -572,6 +574,50 @@ void PlaybackService::publish() {
     }
 }
 
+#if RHINE_REHEARSAL
+/** 只向当前界面借出正在排练的歌曲或即将预载的下一首。文件路径由缓存索引决定。 */
+QJsonObject PlaybackService::acquireRehearsal(Client &client, const QJsonObject &arguments) {
+    const auto provider = arguments["provider"].toString();
+    const auto trackId = arguments["trackId"].toString();
+    // 单曲和连续分轨各允许一次读取，并为取消与新请求的交错保留余量。
+    if (client.rehearsalPins.size() >= 4 || arguments["epoch"].toInteger(-1) != m_host.epoch ||
+        arguments["alternative"] != m_player.alternative || provider.isEmpty() || provider == "local" ||
+        provider != m_api.provider || trackId.isEmpty() || m_player.previewRequested || m_player.trial) {
+        return {};
+    }
+    const auto matches = [&](const QJsonObject &track) {
+        return track["provider"] == provider && track["id"] == trackId;
+    };
+    auto track = m_player.current;
+    if (!matches(track)) {
+        if (m_player.continuousMix == "off" || m_player.mode == "shuffle") {
+            return {};
+        }
+        track = m_player.queue.at(m_player.queue.nextIndex(m_player.mode));
+        if (!matches(track)) {
+            return {};
+        }
+    } else if (m_player.analysisBlocked) {
+        return {};
+    }
+    if (PlaybackSourcePolicy::isTrialPlayback(track) || PlaybackSourcePolicy::analysisBlocked(track)) {
+        return {};
+    }
+    const auto cache = m_host.audioCacheStore();
+    if (!cache) {
+        return {};
+    }
+    const auto pin = cache->pinForAnalysis(provider, trackId, arguments["quality"].toString(),
+                                           m_player.alternative);
+    if (!pin) {
+        return {};
+    }
+    const auto lease = QUuid::createUuid().toString(QUuid::Id128);
+    client.rehearsalPins.insert(lease, pin);
+    return {{"path", pin->filePath()}, {"lease", lease}};
+}
+#endif
+
 /**
  * 分发本地命令；网络响应只交付仍连接的客户端，
  * 后台播放不依赖客户端回调。
@@ -693,6 +739,12 @@ void PlaybackService::dispatch(QLocalSocket *socket, const QJsonObject &request)
         result = m_host.audioCacheClear();
     } else if (method == "audioCache.setLimit") {
         result = m_host.audioCacheSetLimit(arguments["limitMiB"].toInteger(AudioCacheStore::DefaultLimitMiB));
+#if RHINE_REHEARSAL
+    } else if (method == "audioCache.acquireRehearsal" && m_gui == socket) {
+        result = acquireRehearsal(m_clients[socket], arguments);
+    } else if (method == "audioCache.releaseRehearsal" && m_gui == socket) {
+        m_clients[socket].rehearsalPins.remove(arguments["lease"].toString());
+#endif
     } else if (method == "host.request") {
         QPointer<QLocalSocket> target(socket);
         m_host.requestJson(arguments["route"].toString(), arguments["values"].toObject(),
@@ -914,6 +966,9 @@ void PlaybackService::shutdown() {
     m_sessionWriter->flush();
     m_player.flushPlaybackReport(true, 1500, true);
     for (auto socket : m_clients.keys()) {
+#if RHINE_REHEARSAL
+        m_clients[socket].rehearsalPins.clear();
+#endif
         send(socket, {{"event", "quit"}});
         if (socket->state() == QLocalSocket::ConnectedState && socket->bytesToWrite() > 0) {
             socket->waitForBytesWritten(100);

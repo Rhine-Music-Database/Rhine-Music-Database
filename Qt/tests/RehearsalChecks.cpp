@@ -4,6 +4,7 @@
 #include "ProviderRegistry.h"
 #include "MvController.h"
 #include "RehearsalController.h"
+#include "storage/AudioCacheStore.h"
 #include <QCryptographicHash>
 #include <QDataStream>
 #include <QDir>
@@ -13,6 +14,8 @@
 #include <QJsonDocument>
 #include <QLocalServer>
 #include <QMediaDevices>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QUuid>
@@ -23,12 +26,7 @@
 #include <CoreFoundation/CFRunLoop.h>
 #endif
 
-// Let the real source validate the request and start its offline lookup, then
-// stand in for a completed download without contacting a provider.
 struct RehearsalTestSource {
-    static void complete(RehearsalController &room, const QString &path) {
-        room.m_source.complete(std::make_shared<const QString>(path), {});
-    }
     static bool exporting(const RehearsalController &room) {
         return room.m_exporting;
     }
@@ -298,12 +296,6 @@ int main(int argc, char **argv) {
         }
         return ok;
     };
-    if (!live && (!check(ProviderRegistry::instance().capability("siren", "rehearsalAnalysis", false),
-                         "Siren descriptor authorizes analysis") ||
-                  !check(!ProviderRegistry::instance().capability("missing", "rehearsalAnalysis", false),
-                         "unknown sources cannot authorize analysis"))) {
-        return 1;
-    }
     room.resize(true);
     room.open();
     if (!check(!room.property("opened").toBool(), "portrait guard")) {
@@ -1310,48 +1302,182 @@ int main(int argc, char **argv) {
                "an offline lookup failure restores the prior mode even after closing the room")) {
         return 1;
     }
-    // A verified plugin must opt in. NetEase forwards freeTrialInfo from the playback response.
+    // Existing plugins only need their original playback operation.
     const QJsonObject netease{{"id", "netease"},
                               {"display", QJsonObject{{"name", "网易云音乐"}}},
-                              {"capabilities", QJsonObject{{"playback", true}, {"rehearsalAnalysis", true}}},
+                              {"capabilities", QJsonObject{{"playback", true}}},
                               {"operations", QJsonObject{{"playback", true}}},
+                              {"quality", QJsonObject{{"default", "standard"}}},
                               {"media", QJsonObject{{"hosts", QJsonArray{"*.music.126.net"}}}}};
+    auto other = netease;
+    other["id"] = "fixture";
+    other["media"] = QJsonObject{{"hosts", QJsonArray{"127.0.0.1"}}, {"allowHttp", true}};
     auto &registry = ProviderRegistry::instance();
-    registry.load({}, QJsonArray{QJsonObject{{"manifest", netease}}});
+    registry.load({}, QJsonArray{QJsonObject{{"manifest", netease}}, QJsonObject{{"manifest", other}}});
+    const auto cache = host.audioCacheStore();
+    if (!check(cache && cache->isEnabled(), "isolated playback cache available")) {
+        return 1;
+    }
+    const auto put = [&](const QString &provider, const QString &id, const QString &quality, int bitrate,
+                         bool alternative = false) -> QString {
+        AudioCacheMeta meta;
+        meta.provider = provider;
+        meta.trackId = id;
+        meta.quality = quality;
+        meta.bitrate = bitrate;
+        meta.alternative = alternative;
+        const auto path = cache->allocateStagingPath(QUuid::createUuid().toString(QUuid::Id128));
+        if (!QFile::copy(wave, path)) {
+            return {};
+        }
+        const auto entry = cache->commitStaging(path, "wav", meta);
+        return entry ? entry->blobPath : QString();
+    };
+    int lookups = 0;
+    QJsonObject playback;
+    host.fixture = [&](QString route, QJsonObject) {
+        if (route.endsWith("/playback")) {
+            ++lookups;
+        }
+        return QJsonObject{{"body", QJsonObject{{"value", playback}}}};
+    };
     host.setProvider("netease");
     api.provider = "netease";
     player.current = {{"kind", "song"}, {"provider", "netease"}, {"id", "123"}, {"title", "Online"}};
+    player.quality = "standard";
+    player.actualQuality = "high";
+    const auto original = put("netease", "123", "high", 256000);
+    const auto standard = put("netease", "123", "standard", 128000);
+    const auto best = put("netease", "123", "lossless", 900000);
+    if (!check(!original.isEmpty() && !standard.isEmpty() && !best.isEmpty(), "cache complete recordings")) {
+        return 1;
+    }
     room.open();
     QJsonObject audio{{"url", "https://m1.music.126.net/track.mp3"},
                       {"freeTrialInfo", QJsonObject{{"start", 0}, {"end", 30}}}};
     player.trial = PlaybackSourcePolicy::isTrialPlayback(audio);
     room.analyze({{"mode", "mix"}});
-    if (!check(player.trial && !room.property("busy").toBool() && analyses.isEmpty(),
-               "NetEase preview cannot be analyzed even with plugin permission")) {
+    if (!check(player.trial && !room.property("busy").toBool() && analyses.isEmpty() && !lookups,
+               "NetEase preview cannot be analyzed even with a full cached recording")) {
         return 1;
     }
     audio["freeTrialInfo"] = QJsonValue::Null;
     player.trial = PlaybackSourcePolicy::isTrialPlayback(audio);
-    room.analyze({{"mode", "mix"}});
-    if (!check(!player.trial && room.property("busy").toBool() &&
+    const auto cachedAnalysis = [&](const QString &expected, bool clear = false) {
+        room.analyze({{"mode", "mix"}});
+        const auto start = request("analysis.start");
+        if (start["path"] != expected || start["options"].toObject()["cache"].toBool(true) ||
+            player.mode != "one" || room.canExport() || lookups) {
+            return false;
+        }
+        if (clear && (cache->clearAll().deferredCount != 1 || !QFile::exists(expected))) {
+            return false;
+        }
+        room.cancel();
+        return request("analysis.cancel")["job"] == start["job"] && player.mode == "off" && !lookups &&
+               QFile::exists(expected) != clear;
+    };
+    if (!check(!player.trial &&
                    PlaybackSourcePolicy::allowsMediaEndpoint(QUrl(audio["url"].toString()), false,
-                                                             registry.mediaPolicy("netease")),
-               "full NetEase playback from an authorized plugin can start preparation")) {
+                                                             registry.mediaPolicy("netease")) &&
+                   cachedAnalysis(original),
+               "use actual NetEase quality without a lookup")) {
         return 1;
     }
-    player.setMode("all");
-    RehearsalTestSource::complete(room, wave);
-    const auto downloaded = request("analysis.start");
-    if (!check(downloaded["path"] == wave && !downloaded["options"].toObject()["cache"].toBool(true) &&
-                   player.mode == "all",
-               "submitting downloaded audio respects a mode chosen during preparation")) {
+    player.actualQuality.clear();
+    if (!check(cachedAnalysis(standard), "use selected quality if actual quality is unknown")) {
         return 1;
     }
-    room.cancel();
-    if (!check(player.mode == "all" && !player.playIntent(), "a user mode survives the entire online job")) {
+    cache->removeKeys({AudioCacheStore::makeKey("netease", "123", "standard", false)});
+    if (!check(cachedAnalysis(best, true),
+               "pin best available recording until cancelled during cache clear")) {
         return 1;
     }
     room.close();
+    // A different provider with the same track ID must not reuse a foreign or alternative recording.
+    host.setProvider("fixture");
+    api.provider = "fixture";
+    player.current["provider"] = "fixture";
+    room.open();
+    const auto nextRecording = put("fixture", "456", "standard", 512000);
+    if (!check(!nextRecording.isEmpty() && !put("netease", "123", "standard", 512000).isEmpty() &&
+                   !put("fixture", "123", "standard", 512000, true).isEmpty(),
+               "seed nonmatching cache entries")) {
+        return 1;
+    }
+    QTcpServer media;
+    QFile audioFile(wave);
+    if (!check(media.listen(QHostAddress::LocalHost) && audioFile.open(QIODevice::ReadOnly),
+               "start loopback media fixture")) {
+        return 1;
+    }
+    const auto bytes = audioFile.readAll();
+    int downloads = 0;
+    QObject::connect(&media, &QTcpServer::newConnection, &media, [&] {
+        while (auto *peer = media.nextPendingConnection()) {
+            QObject::connect(peer, &QTcpSocket::disconnected, peer, &QObject::deleteLater);
+            QObject::connect(peer, &QTcpSocket::readyRead, peer, [&, peer] {
+                peer->readAll();
+                ++downloads;
+                peer->write("HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: " +
+                            QByteArray::number(bytes.size()) + "\r\nConnection: close\r\n\r\n" + bytes);
+                peer->disconnectFromHost();
+            });
+        }
+    });
+    playback = {{"url", QStringLiteral("http://127.0.0.1:%1/track.wav").arg(media.serverPort())}};
+    const auto denied = [&](const QString &field, bool value) {
+        playback[field] = value;
+        room.analyze({{"mode", "mix"}});
+        const bool failed = waitUntil([&] { return !room.property("busy").toBool(); });
+        playback.remove(field);
+        return failed && analyses.isEmpty() && !downloads && player.mode == "off";
+    };
+    if (!check(denied("preview", true) && denied("rehearsalAnalysis", false),
+               "preview or track-level denial blocks download")) {
+        return 1;
+    }
+    room.analyze({{"mode", "mix"}});
+    if (!check(room.property("busy").toBool(), "cache miss starts playback resolution without opt-in")) {
+        return 1;
+    }
+    player.setMode("all");
+    const auto downloaded = request("analysis.start");
+    const auto temporary = downloaded["path"].toString();
+    if (!check(lookups == 3 && downloads == 1 && !temporary.isEmpty() && temporary != wave &&
+                   QFileInfo(temporary).size() == bytes.size() &&
+                   !downloaded["options"].toObject()["cache"].toBool(true) && player.mode == "all",
+               "a cache miss downloads once and respects the mode chosen during preparation")) {
+        return 1;
+    }
+    room.cancel();
+    if (!check(player.mode == "all" && !player.playIntent() &&
+                   waitUntil([&] { return !QFile::exists(temporary); }),
+               "online job releases the temporary recording without undoing a user mode")) {
+        return 1;
+    }
+    // Continuous mode must release the service's playback gate and prefetch the next cached song.
+    const auto queueRecording = put("fixture", "123", "standard", 128000);
+    auto nextTrack = player.current;
+    nextTrack["id"] = "456";
+    player.queue.replace({player.current, nextTrack}, player.current);
+    room.setQueueMix("vocals");
+    player.setPaused(true);
+    const auto queueJob = request("analysis.start");
+    if (!check(!queueRecording.isEmpty() && queueJob["path"] == queueRecording &&
+                   queueJob["options"].toObject()["purpose"] == "continuous" && !complete(queueJob).isEmpty(),
+               "continuous mix accepts cached audio from a plugin without an analysis capability")) {
+        return 1;
+    }
+    const auto prefetch = request("analysis.start");
+    if (!check(!player.mixTicket && prefetch["path"] == nextRecording &&
+                   prefetch["options"].toObject()["background"].toBool() && lookups == 3 && downloads == 1,
+               "continuous playback starts and prefetches from cache without new provider requests")) {
+        return 1;
+    }
+    host.fixture = {};
+    room.close();
     player.stop();
+    room.setQueueMix("off");
     return check(!privateDataSent, "only playback and band notifications cross the socket") ? 0 : 1;
 }

@@ -16,7 +16,6 @@
         "resolveLink": false,
         "detail": true,
         "playback": true,
-        "rehearsalAnalysis": true,
         "preview": false,
         "lyrics": true,
         "account": false,

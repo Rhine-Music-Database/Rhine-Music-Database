@@ -6,7 +6,7 @@
 
 class MusicPlayer;
 
-// 仅在播放器进程内解析授权在线音源；临时副本由接收方持有至分析任务读完。
+// 在线音频只供本次排练使用。接收方持有 File 期间保留播放缓存或下载的临时文件。
 class RehearsalSource : public QObject {
   public:
     using File = std::shared_ptr<const QString>;
@@ -18,15 +18,13 @@ class RehearsalSource : public QObject {
     void cancel();
 
   private:
-#ifdef RHINE_REHEARSAL_TEST
-    friend struct RehearsalTestSource;
-#endif
     Host *m_host;
     MusicPlayer *m_player;
     MusicApi m_api;
     std::shared_ptr<std::atomic_bool> m_cancelled;
     Reply m_reply;
     void start(const QJsonObject &track, bool continuous, Reply callback);
+    void download(const QJsonObject &track, const QString &quality, bool alternative);
     QString m_track;
     bool m_continuous = false;
     int m_epoch = 0;

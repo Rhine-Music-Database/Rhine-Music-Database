@@ -106,11 +106,7 @@ test('resolves default and capability only when unambiguous', (t) => {
     assert.equal(registry.can('missing', 'search'), false);
 });
 
-test('rehearsal analysis needs provider opt-in and accepts only boolean overrides', (t) => {
-    const siren = require('../MusicBridge/plugins/descriptors/siren.json');
-    const local = require('../MusicBridge/plugins/descriptors/local.json');
-    assert.equal(siren.capabilities.rehearsalAnalysis, true);
-    assert.notEqual(local.capabilities.rehearsalAnalysis, true);
+test('legacy rehearsal flags are optional and single-track overrides must be boolean', (t) => {
     const registry = createRegistry(t, {
         alpha: {
             manifest: manifest('alpha', {}, { capabilities: { playback: true, rehearsalAnalysis: true } }),

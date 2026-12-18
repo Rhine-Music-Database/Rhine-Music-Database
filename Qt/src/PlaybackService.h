@@ -28,6 +28,10 @@ class PlaybackService : public QObject {
     struct Client {
         QByteArray buffer;
         QJsonObject previous;
+#if RHINE_REHEARSAL
+        // 连接断开时连同客户端状态释放所有尚未交还的引用。
+        QHash<QString, std::shared_ptr<AudioCachePin>> rehearsalPins;
+#endif
     };
     Host m_host;
     MusicApi m_api;
@@ -76,6 +80,9 @@ class PlaybackService : public QObject {
     bool m_stopping = false;
     void read(QLocalSocket *socket);
     void dispatch(QLocalSocket *socket, const QJsonObject &request);
+#if RHINE_REHEARSAL
+    QJsonObject acquireRehearsal(Client &client, const QJsonObject &arguments);
+#endif
     bool queuePluginPackages(const QJsonValue &value, QString &error);
     void deliverPluginPackages();
     QJsonObject hostCommand(const QString &method, const QJsonObject &arguments, bool &known);

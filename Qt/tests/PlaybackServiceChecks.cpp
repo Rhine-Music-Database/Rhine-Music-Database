@@ -1,4 +1,7 @@
 #include "PlaybackConnection.h"
+#if RHINE_REHEARSAL
+#include "storage/AudioCacheStore.h"
+#endif
 #include <QAudioDevice>
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -396,6 +399,29 @@ bool runPlaybackServiceChecks(const QString &sourceResources, const QString &exe
     check(waitFor([&] { return !recovered.isConnected(); }), "replacement helper exits after quit");
 #endif
 
+#if RHINE_REHEARSAL
+    // 独立服务启动前写入离线缓存，测试进程随即交还索引的单写入锁。
+    QString cachedPath;
+    {
+        auto cache = std::make_shared<AudioCacheStore>(directory.filePath("data/cache/audio"));
+        if (!cache->open()) {
+            return false;
+        }
+        const auto staging = cache->allocateStagingPath("rehearsal");
+        AudioCacheMeta meta;
+        meta.provider = "siren";
+        meta.trackId = "cached";
+        meta.quality = "standard";
+        if (!writeWave(staging)) {
+            return false;
+        }
+        const auto entry = cache->commitStaging(staging, "wav", meta);
+        if (!entry) {
+            return false;
+        }
+        cachedPath = entry->blobPath;
+    }
+#endif
     // 文件关联只请求主窗口显示安装确认。服务应保留尚未就绪的窗口请求并过滤无效路径。
     service.start(executable, {"--resources", resources, "--gui", gui, "--offline-test", directory.path()});
     check(service.waitForStarted(), "playback service starts for file association");
@@ -449,6 +475,35 @@ bool runPlaybackServiceChecks(const QString &sourceResources, const QString &exe
     packageReceiver.call("hello");
     check(openedPackages == QStringList{coldPackage, beforeReady, warmPackage},
           "warm package launch forwards one path to the ready window");
+#if RHINE_REHEARSAL
+    const QJsonObject cached{{"kind", "song"}, {"provider", "siren"}, {"id", "cached"}, {"title", "Cached"}};
+    auto first = cached;
+    first["id"] = "current";
+    packageReceiver.call("host.setProvider", {{"provider", "siren"}});
+    packageReceiver.call("player.alternative", {{"enabled", false}});
+    packageReceiver.call("player.mode", {{"value", "off"}});
+    packageReceiver.call("player.continuousMix", {{"value", "vocals"}});
+    packageReceiver.call("player.play", {{"track", first}, {"source", QJsonArray{first, cached}}});
+    const auto acquire = QStringLiteral("audioCache.acquireRehearsal");
+    const auto release = QStringLiteral("audioCache.releaseRehearsal");
+    QJsonObject query{{"provider", "siren"}, {"trackId", "cached"}, {"quality", "auto"},
+                      {"alternative", false}, {"epoch", -1}};
+    check(packageReceiver.call(acquire, query).isEmpty(), "the service rejects a stale account epoch");
+    query["epoch"] = packageReceiver.snapshot()["accountEpoch"];
+    check(secondLaunch.call(acquire, query).isEmpty(), "only the attached GUI can borrow a cache entry");
+    const auto ahead = packageReceiver.call(acquire, query);
+    packageReceiver.call("player.play", {{"track", cached}, {"index", 1}});
+    const auto current = packageReceiver.call(acquire, query);
+    check(ahead["path"] == cachedPath && current["path"] == cachedPath &&
+              !ahead["lease"].toString().isEmpty() && ahead["lease"] != current["lease"],
+          "prefetch and current song use independent references to the complete cached audio");
+    packageReceiver.call("audioCache.clear");
+    packageReceiver.call(release, {{"lease", ahead["lease"]}});
+    check(QFileInfo::exists(cachedPath) && packageReceiver.call(acquire, query).isEmpty(),
+          "cache clear drops the index while keeping borrowed audio readable");
+    packageReceiver.call(release, {{"lease", current["lease"]}});
+    check(!QFileInfo::exists(cachedPath), "releasing the last analysis reference completes cache deletion");
+#endif
     packageReceiver.call("quit");
     check(service.waitForFinished(10000) && service.exitCode() == 0,
           "file association test releases the playback service");

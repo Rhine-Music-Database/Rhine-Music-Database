@@ -32,6 +32,12 @@ inline bool isTrialPlayback(const QJsonObject &audio) {
            (freeTrial.isBool() && freeTrial.toBool()) || (freeTrial.isDouble() && freeTrial.toDouble() != 0);
 }
 
+// 旧插件不返回此字段。仅按单曲播放结果判断，不要求插件声明排练能力。
+inline bool analysisBlocked(const QJsonObject &audio) {
+    const auto permission = audio.value("rehearsalAnalysis");
+    return !permission.isUndefined() && !permission.toBool();
+}
+
 inline QString quality(const QString &provider, QString requested) {
     const auto options = ProviderRegistry::instance().qualityOptions(provider);
     const auto supported = std::any_of(options.begin(), options.end(), [&requested](const auto &option) {

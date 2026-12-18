@@ -97,6 +97,7 @@ class MusicPlayer : public QObject {
     bool loading = false;
     bool failed = false;
     bool trial = false;
+    bool analysisBlocked = false;
     bool cachedPlayback = false;
     /// 服务快照里的加载意图（服务持有暂停意图时与 loading 不同，只有服务知道）。
     bool preparingPlayback = false;
