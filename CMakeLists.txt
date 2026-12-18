@@ -208,6 +208,7 @@ set(RHINE_CORE_SOURCES
     Qt/src/MusicSearch.cpp
     Qt/src/MusicArchive.cpp
     Qt/src/MusicLibrary.h
+    Qt/src/MusicGrouping.h
     Qt/src/NativeHud.h
     Qt/src/ResponsiveHudCanvas.cpp
     Qt/src/ResponsiveHudCanvas.h
@@ -947,17 +948,18 @@ if(WIN32)
     target_include_directories(RhineWindowsWindowSizeRegression PRIVATE Qt/src)
     target_compile_options(RhineWindowsWindowSizeRegression PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
     target_link_libraries(RhineWindowsWindowSizeRegression PRIVATE Qt6::Gui user32)
-    add_test(NAME qt_windows_window_size_regression COMMAND RhineWindowsWindowSizeRegression)
-    set_tests_properties(qt_windows_window_size_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows")
-    add_test(NAME qt_windows_window_size_scaled_regression COMMAND RhineWindowsWindowSizeRegression)
-    set_tests_properties(qt_windows_window_size_scaled_regression
-                         PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows;QT_SCALE_FACTOR=1.25")
-    add_test(NAME qt_windows_window_size_scaled_down_08_regression COMMAND RhineWindowsWindowSizeRegression)
-    set_tests_properties(qt_windows_window_size_scaled_down_08_regression
-                         PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows;QT_SCALE_FACTOR=0.8")
-    add_test(NAME qt_windows_window_size_scaled_down_075_regression COMMAND RhineWindowsWindowSizeRegression)
-    set_tests_properties(qt_windows_window_size_scaled_down_075_regression
-                         PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows;QT_SCALE_FACTOR=0.75")
+    # QTemporaryDir 在 initializePortable() 之前读取 TEMP。
+    function(rhine_window_size_test name scale)
+        set(test_temp "${CMAKE_CURRENT_BINARY_DIR}/test-temp/${name}")
+        file(MAKE_DIRECTORY "${test_temp}")
+        add_test(NAME ${name} COMMAND RhineWindowsWindowSizeRegression)
+        set_tests_properties(${name} PROPERTIES ENVIRONMENT
+            "QT_QPA_PLATFORM=windows;QT_SCALE_FACTOR=${scale};TEMP=${test_temp};TMP=${test_temp}")
+    endfunction()
+    rhine_window_size_test(qt_windows_window_size_regression 1)
+    rhine_window_size_test(qt_windows_window_size_scaled_regression 1.25)
+    rhine_window_size_test(qt_windows_window_size_scaled_down_08_regression 0.8)
+    rhine_window_size_test(qt_windows_window_size_scaled_down_075_regression 0.75)
     add_test(NAME qt_windows_screen_switch_regression COMMAND RhineWindowsWindowSizeRegression --screen-switch)
     set_tests_properties(qt_windows_screen_switch_regression
                          PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/Qt/tests/fixtures"
@@ -1209,6 +1211,12 @@ if(APPLE)
 endif()
 
 add_test(NAME qt_offline COMMAND RhineMusicDatabase --self-test)
+if(NOT IOS)
+    target_sources(RhineMusicDatabase PRIVATE Qt/tests/LoginInputChecks.cpp)
+    add_test(NAME qt_login_input_regression COMMAND RhineMusicDatabase --self-test --login-input)
+    set_tests_properties(qt_login_input_regression PROPERTIES ENVIRONMENT
+        "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;RHINE_RESOURCES=${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
+endif()
 set(RHINE_OFFLINE_QPA offscreen)
 if(APPLE)
     # AVFoundation 的状态和跳转回调依赖 Cocoa 主事件循环。

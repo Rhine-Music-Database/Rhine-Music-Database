@@ -24,6 +24,7 @@
 #include <cstring>
 #include "LocalCollections.h"
 #include "MusicData.h"
+#include "MusicGrouping.h"
 #include "MusicDiscover.h"
 #include "PlayerBar.h"
 #include "PlayerIcons.h"
@@ -5351,6 +5352,15 @@ bool checkArchiveShortcutGuide(Host &host, Glyphs &glyphs, const QJsonObject &co
         }
         return std::nullopt;
     };
+    const auto textX = [&](const QString &label) -> std::optional<double> {
+        for (const auto &value : hud.commands) {
+            const auto command = value.toArray();
+            if (command.at(0) == "text" && command.at(1) == label) {
+                return command.at(2).toDouble();
+            }
+        }
+        return std::nullopt;
+    };
     if (PlatformFeatures::isIPad()) {
         const auto select = textY("选择歌曲");
         const auto tap = textY("点选唱片");
@@ -5385,6 +5395,20 @@ bool checkArchiveShortcutGuide(Host &host, Glyphs &glyphs, const QJsonObject &co
     }
     hud.draw(archive, 1920, 10.);
 
+    const auto pagingY = textY("前后跳 8 首");
+    const auto jumpY = textY("跳转到歌单首尾");
+    const auto homeKeyY = textY("Home");
+    const auto endKeyY = textY("End");
+    const auto pickY = textY("点选唱片");
+    const auto homeKeyX = textX("Home");
+    const auto endKeyX = textX("End");
+    if (!pagingY || !jumpY || !homeKeyY || !endKeyY || !pickY || !homeKeyX || !endKeyX ||
+        !(*pagingY < *jumpY && *jumpY < *pickY) ||
+        !(*pagingY < *homeKeyY && *homeKeyY < *pickY) ||
+        !(*pagingY < *endKeyY && *endKeyY < *pickY) || !(*homeKeyX < *endKeyX)) {
+        qCritical() << "Archive tutorial did not list Home / End together on the first-last row";
+        return false;
+    }
     const auto play = textY("立刻播放该乐曲");
     const auto append = textY("添加到播放队列");
     const auto next = textY("下一首立刻播放");
@@ -8681,6 +8705,23 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
         qCritical() << "Landscape playlist-scoped search row action did not play selected track (#143)";
         return false;
     }
+
+    // 搜索界面（以及其他弹窗）在输入框失去焦点后，空格键仍应触发播放/暂停（#151）。
+    music.player.loading = false;
+    music.player.failed = false;
+    music.player.state["playing"] = false;
+    music.player.state["requested"] = false;
+    int spaceResumeCount = 0;
+    const auto resumeConnection =
+        QObject::connect(&music.player, &MusicPlayer::playbackStarting, [&] { ++spaceResumeCount; });
+    hud.openModal("search");
+    hud.draw(frame, 1920., 17.);
+    hud.key(" ", false);
+    QObject::disconnect(resumeConnection);
+    if (spaceResumeCount != 1) {
+        qCritical() << "Space key did not toggle playback while search modal was open (#151)";
+        return false;
+    }
     return checkPlayerBarDragPreservesFocus(root, glyphs, content);
 }
 
@@ -9338,9 +9379,15 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
         return value;
     };
     const QJsonArray tracks{makeTrack(1), makeTrack(2), makeTrack(3)};
+    QJsonArray pagedTracks;
+    for (int i = 1; i <= 13; ++i) {
+        pagedTracks.append(makeTrack(i));
+    }
     const auto saved = MusicData::item("playlist", "10", "常驻歌单", "", music.provider);
     const auto discovered = MusicData::item("playlist", "11", "发现歌单", "", music.provider);
     const auto nextDiscovery = MusicData::item("playlist", "12", "另一个发现歌单", "", music.provider);
+    const auto emptyPlaylist = MusicData::item("playlist", "18", "空歌单", "", music.provider);
+    const auto pagedPlaylist = MusicData::item("playlist", "19", "分页歌单", "", music.provider);
     music.lists[0] = tracks;
     music.lists[1] = tracks;
     music.lists[2] = {saved};
@@ -9358,6 +9405,18 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
             if (item["kind"] == "playlist" && id >= 13 && id <= 17) {
                 overviewRequests.append(item["id"].toString());
             }
+            if (item["kind"] == "playlist" && item["id"] == "18") {
+                const QJsonValue value = QJsonArray{item, QJsonArray{}, QJsonArray{}};
+                return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", value}}}};
+            }
+            if (item["kind"] == "playlist" && item["id"] == "19") {
+                QJsonArray ids;
+                for (int i = 1; i <= 16; ++i) {
+                    ids.append(QString::number(i));
+                }
+                const QJsonValue value = QJsonArray{item, pagedTracks, ids};
+                return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", value}}}};
+            }
             QJsonArray ids{"1", "2", "3"};
             if (item["id"] == "12") {
                 ids.append("unavailable");
@@ -9367,7 +9426,14 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
         }
         if (route.endsWith("/songs")) {
             ++pageRequests;
-            return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", QJsonArray{}}}}};
+            QJsonArray values;
+            for (const auto &id : parameters["args"].toArray().at(0).toArray()) {
+                const int index = id.toString().toInt();
+                if (index >= 1 && index <= 16) {
+                    values.append(makeTrack(index));
+                }
+            }
+            return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", values}}}};
         }
         return QJsonObject{{"body", QJsonObject{{"code", 404}, {"message", "fixture"}}}};
     };
@@ -9583,6 +9649,68 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
         return false;
     }
     hud.skipDetailOnSwitch = false;
+    const int beforeHomePreview = playRequests;
+    hud.key("PageDown", false);
+    const bool homePreviewMoved =
+        music.archiveTrackIndex() == 2 && playRequests == beforeHomePreview;
+    hud.key("Home", false);
+    const bool homePreview = homePreviewMoved && music.archiveTrackIndex() == 0 &&
+                             playRequests == beforeHomePreview;
+    hud.skipDetailOnSwitch = true;
+    hud.key("PageDown", false);
+    const int beforeHomePlay = playRequests;
+    const bool homePlayFromSecond = music.archiveTrackIndex() == 2;
+    hud.key("Home", false);
+    const bool homePlaysFirst = homePlayFromSecond && music.archiveTrackIndex() == 0 &&
+                                playRequests == beforeHomePlay + 1;
+    hud.skipDetailOnSwitch = false;
+    if (!homePreview || !homePlaysFirst) {
+        qCritical() << "Home did not return to the first archive track";
+        return false;
+    }
+    const auto items = music.libraryItems();
+    if (items.isEmpty()) {
+        qCritical() << "Archive fixture unexpectedly has no tracks";
+        return false;
+    }
+    const int lastTrack = int(items.size()) - 1;
+    const auto firstId = items.at(0).toObject()["id"].toString();
+    const auto lastId = items.at(lastTrack).toObject()["id"].toString();
+    const auto atTrack = [&](int index, const QString &id) {
+        return music.archiveTrackIndex() == index && music.current["id"] == id;
+    };
+    // 每次按键前后分别记录播放请求数：预览不变、播放恰好 +1，确认单次按键只触发一次。
+    const int afterHomePlay = playRequests;
+    hud.key("Home", false);
+    const bool homeAtFirst = atTrack(0, firstId) && playRequests == afterHomePlay;
+    hud.key("End", false);
+    const bool endPreview = atTrack(lastTrack, lastId) && playRequests == afterHomePlay;
+    hud.key("End", false);
+    const bool endAtLast = atTrack(lastTrack, lastId) && playRequests == afterHomePlay;
+    hud.key("Home", false);
+    const bool homeAgain = atTrack(0, firstId) && playRequests == afterHomePlay;
+    hud.skipDetailOnSwitch = true;
+    const int beforeEndPlay = playRequests;
+    hud.key("End", false);
+    const bool endPlaysLast = atTrack(lastTrack, lastId) && playRequests == beforeEndPlay + 1;
+    const int beforeEndReplay = playRequests;
+    hud.key("End", false);
+    const bool endReplaysLast = atTrack(lastTrack, lastId) && playRequests == beforeEndReplay + 1;
+    const int beforeHomePlayAgain = playRequests;
+    hud.key("Home", false);
+    const bool homePlaysFirstAgain = atTrack(0, firstId) && playRequests == beforeHomePlayAgain + 1;
+    hud.skipDetailOnSwitch = false;
+    if (!homeAtFirst || !endPreview || !endAtLast || !homeAgain || !endPlaysLast || !endReplaysLast ||
+        !homePlaysFirstAgain) {
+        qCritical() << "Home / End did not reach or stay at the archive boundaries";
+        return false;
+    }
+    const int beforeRestoreHome = playRequests;
+    hud.key("Home", false);
+    if (!atTrack(0, firstId) || playRequests != beforeRestoreHome) {
+        qCritical() << "Home did not restore the first archive track after End";
+        return false;
+    }
     auto zoom = archive;
     zoom["archiveOverview"] = .4;
     hud.draw(zoom, 1920, 55.1);
@@ -9817,6 +9945,111 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
     }
     music.returnToDirectory();
     if (!music.archiveBack() || music.archiveColumnPosition() != originColumn || music.current["id"] != "3") {
+        return false;
+    }
+    const int beforeEmpty = playRequests;
+    if (!music.openArchiveCollection(emptyPlaylist, false, true) ||
+        !waitFor([&] {
+            return !music.directoryLoading && music.directory && music.directory->item["id"] == "18" &&
+                   music.libraryItems().isEmpty() && music.current.isEmpty();
+        }) ||
+        !music.archiveViewing() || music.archiveTrackIndex() != 0 ||
+        music.archiveJumpTarget(false) != 0 || music.archiveJumpTarget(true) != 0) {
+        qCritical() << "Empty archive playlist did not load at a stable first position";
+        return false;
+    }
+    hud.draw(archive, 1920, 60.);
+    hud.key("Home", false);
+    hud.key("End", false);
+    if (music.archiveTrackIndex() != 0 || playRequests != beforeEmpty || !music.current.isEmpty()) {
+        qCritical() << "Home / End moved or played in an empty archive playlist";
+        return false;
+    }
+    hud.skipDetailOnSwitch = true;
+    hud.key("Home", false);
+    hud.key("End", false);
+    hud.skipDetailOnSwitch = false;
+    if (music.archiveTrackIndex() != 0 || playRequests != beforeEmpty || !music.current.isEmpty()) {
+        qCritical() << "Home / End started playback in an empty archive playlist";
+        return false;
+    }
+    const int pagesBeforePaged = pageRequests;
+    const bool pagedOpened = music.openArchiveCollection(pagedPlaylist, false, true);
+    const bool pagedLoaded = waitFor([&] {
+            return !music.directoryLoading && music.directory && music.directory->item["id"] == "19" &&
+                   music.libraryItems().size() == 13 && music.archiveTrackHasMore() &&
+                   music.archiveTrackIndex() == 0;
+        });
+    if (!pagedOpened || !pagedLoaded || music.archiveJumpTarget(false) != 0 ||
+        music.archiveJumpTarget(true) != 15) {
+        qCritical() << "Paged archive playlist did not start on its first loaded track"
+                    << "opened" << pagedOpened << "loaded" << pagedLoaded
+                    << "items" << music.libraryItems().size() << "more" << music.archiveTrackHasMore()
+                    << "index" << music.archiveTrackIndex() << "target" << music.archiveJumpTarget(true)
+                    << "loading" << music.directoryLoading
+                    << "dir" << (music.directory ? music.directory->item["id"].toString() : QString{});
+        return false;
+    }
+    hud.draw(archive, 1920, 60.1);
+    const int beforePagedEnd = playRequests;
+    hud.key("End", false);
+    if (!waitFor([&] {
+            return music.libraryItems().size() == 16 && !music.archiveTrackHasMore() &&
+                   music.archiveTrackIndex() == 15 && music.current["id"] == "16" &&
+                   !music.directoryLoading;
+        }) ||
+        pageRequests != pagesBeforePaged + 1 || playRequests != beforePagedEnd) {
+        qCritical() << "End did not page to the declared last archive track";
+        return false;
+    }
+    const int beforeRepeatedEnd = playRequests;
+    hud.key("End", false);
+    const bool endAtPagedLast = music.archiveTrackIndex() == 15 && music.current["id"] == "16" &&
+                                playRequests == beforeRepeatedEnd &&
+                                pageRequests == pagesBeforePaged + 1;
+    hud.skipDetailOnSwitch = true;
+    const int beforeEndPlays = playRequests;
+    hud.key("End", false);
+    const bool endPlaysPagedLast = music.archiveTrackIndex() == 15 && music.current["id"] == "16" &&
+                                   playRequests == beforeEndPlays + 1;
+    const int beforeHomePlays = playRequests;
+    hud.key("Home", false);
+    const bool homePlaysPagedFirst = music.archiveTrackIndex() == 0 && music.current["id"] == "1" &&
+                                     playRequests == beforeHomePlays + 1;
+    hud.skipDetailOnSwitch = false;
+    const int beforePagedHomePreview = playRequests;
+    hud.key("Home", false);
+    const bool homePreviewPagedFirst = music.archiveTrackIndex() == 0 && music.current["id"] == "1" &&
+                                       playRequests == beforePagedHomePreview;
+    if (!endAtPagedLast || !endPlaysPagedLast || !homePlaysPagedFirst || !homePreviewPagedFirst) {
+        qCritical() << "Home / End did not handle the paged archive boundaries";
+        return false;
+    }
+    // 离开档案视图后 Home / End 目标与当前位置一致，不移动曲目也不播放。
+    music.archiveMoveTrack(5, false);
+    const int parkedIndex = music.archiveTrackIndex();
+    const int beforeParked = playRequests;
+    music.enterDirectory(elsewhere);
+    const bool leftArchive = !music.archiveViewing() && music.current["id"] == "999";
+    const bool parkedSymmetric = music.archiveJumpTarget(false) == parkedIndex &&
+                                 music.archiveJumpTarget(true) == parkedIndex;
+    hud.key("Home", false);
+    hud.key("End", false);
+    hud.skipDetailOnSwitch = true;
+    hud.key("Home", false);
+    hud.key("End", false);
+    hud.skipDetailOnSwitch = false;
+    const bool parkedStable = music.archiveTrackIndex() == parkedIndex &&
+                              music.current["id"] == "999" && playRequests == beforeParked;
+    music.returnToDirectory();
+    if (!leftArchive || parkedIndex <= 0 || !parkedSymmetric || !parkedStable ||
+        !music.archiveViewing() || music.archiveTrackIndex() != parkedIndex ||
+        music.current["id"] != "6" || playRequests != beforeParked) {
+        qCritical() << "Home / End did not stay put outside archive viewing"
+                    << "left" << leftArchive << "index" << parkedIndex << "symmetric" << parkedSymmetric
+                    << "stable" << parkedStable << "viewing" << music.archiveViewing()
+                    << "now" << music.archiveTrackIndex() << "current" << music.current["id"].toString()
+                    << "plays" << playRequests - beforeParked;
         return false;
     }
 
@@ -12165,6 +12398,358 @@ static bool checkArchivePlaybackSourceAfterRestore(const QString &root, const QJ
     return true;
 }
 
+bool checkMusicGroupingSchema() {
+    const auto local = MusicGrouping::modes(true);
+    const auto remote = MusicGrouping::modes(false);
+    const QStringList keys{"none", "artist", "album", "year", "genre", "track", "disc"};
+    if (local.size() != keys.size() || remote.size() != 3) {
+        qCritical() << "Music grouping mode counts differ" << local.size() << remote.size();
+        return false;
+    }
+    for (int index = 0; index < keys.size(); ++index) {
+        if (local.at(index).key != keys.at(index) || MusicGrouping::keyAt(index, true) != keys.at(index)) {
+            qCritical() << "Local music grouping mode differs at" << index;
+            return false;
+        }
+    }
+    for (int index = 0; index < remote.size(); ++index) {
+        if (remote.at(index).key != keys.at(index) || MusicGrouping::keyAt(index, false) != keys.at(index)) {
+            qCritical() << "Remote music grouping mode differs at" << index;
+            return false;
+        }
+    }
+    if (MusicGrouping::normalize("year", false) != "none" || MusicGrouping::normalize("genre", false) != "none" ||
+        MusicGrouping::normalize("track", false) != "none" || MusicGrouping::normalize("disc", false) != "none" ||
+        MusicGrouping::normalize("none", true) != "none" || MusicGrouping::normalize("none", false) != "none" ||
+        MusicGrouping::normalize("album", false) != "album" || MusicGrouping::normalize("album", true) != "album" ||
+        MusicGrouping::normalize("year", true) != "year" ||
+        MusicGrouping::normalize("artist", false) != "artist" ||
+        MusicGrouping::normalize("unknown", true) != "none" || MusicGrouping::normalize("", false) != "none" ||
+        MusicGrouping::keyAt(9, true) != "none" || MusicGrouping::keyAt(-1, false) != "none") {
+        qCritical() << "Music grouping normalization or key lookup differs";
+        return false;
+    }
+    return true;
+}
+
+bool checkLocalMusicGrouping(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    MusicLibrary music(&host, content);
+    music.provider = "local";
+    music.api.provider = "local";
+    music.columns = {"搜索结果", "喜欢的歌曲", "本地歌曲", "歌单", "专辑"};
+    auto first = song(1);
+    first["title"] = "Alpha";
+    first["artist"] = "歌手甲";
+    first["artists"] = QJsonArray{QJsonObject{{"id", "artist-a"}, {"name", "歌手甲"}}};
+    first["album"] = "Album A";
+    first["albumID"] = "a1";
+    first["date"] = "2019-05-01";
+    first["genre"] = "Rock";
+    first["trackNumber"] = "1/12";
+    first["discNumber"] = "1/2";
+    auto second = song(2);
+    second["title"] = "Beta";
+    second["artist"] = "歌手乙";
+    second["artists"] = QJsonArray{QJsonObject{{"id", "artist-b"}, {"name", "歌手乙"}}};
+    second["album"] = "Album B";
+    second["albumID"] = "b1";
+    second["date"] = "2020";
+    second["genre"] = "Jazz";
+    second["trackNumber"] = 10;
+    second["discNumber"] = 2;
+    auto third = song(3);
+    third["title"] = "Gamma";
+    third["artist"] = "歌手甲";
+    third["artists"] =
+        QJsonArray{QJsonObject{{"id", "artist-a"}, {"name", "歌手甲"}},
+                   QJsonObject{{"id", "artist-a"}, {"name", "歌手甲"}}};
+    third["album"] = "Album A";
+    third["albumID"] = "a1";
+    third["date"] = "abcd";
+    third["genre"] = "";
+    third["trackNumber"] = "0";
+    third["discNumber"] = "-3";
+    auto fourth = song(4);
+    fourth["title"] = "Delta";
+    fourth["artist"] = "歌手丙";
+    fourth["artists"] = QJsonArray{};
+    fourth["album"] = "Album C";
+    fourth["albumID"] = "";
+    fourth["date"] = "";
+    fourth["genre"] = " JAZZ ";
+    fourth["trackNumber"] = "3";
+    fourth["discNumber"] = "";
+    const QJsonArray songs{first, second, third, fourth};
+    music.lists[2] = songs;
+    music.totals[2] = songs.size();
+    music.hasMore.fill(false);
+    music.selectedLane = 2;
+    music.refreshArchive();
+    const QJsonObject frame{{"mode", "archive"}, {"selected", 0}, {"detail", 1}, {"viewer", false}};
+    music.frame = frame;
+    constexpr double width = 393. * 1080 / 852;
+    double time = 1.;
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
+    hud.openModal("saved");
+    // 紧凑模式由首次 draw 的宽度决定；先绘制再切换栏目，才能走紧凑页的 collection action。
+    hud.draw(frame, width, time);
+    hud.action("music:collection:2");
+    const auto hasGroupAction = [](const QJsonArray &hits) {
+        for (const auto &value : hits) {
+            if (value.toObject()["action"].toString().startsWith("music:group:")) {
+                return true;
+            }
+        }
+        return false;
+    };
+    hud.draw(frame, width, ++time);
+    for (int index = 0; index < 7; ++index) {
+        if (!hasAction(hud.hits, "music:group:" + QString::number(index))) {
+            qCritical() << "Missing local grouping hit" << index;
+            return false;
+        }
+    }
+    music.lists[3] = QJsonArray{MusicData::item("playlist", "hidden-playlist", "隐藏歌单")};
+    hud.action("music:collection:3");
+    hud.draw(frame, width, ++time);
+    if (hasGroupAction(hud.hits)) {
+        qCritical() << "Non-song saved collection still showed grouping";
+        return false;
+    }
+    music.lists[4] = QJsonArray{};
+    hud.action("music:collection:4");
+    hud.draw(frame, width, ++time);
+    if (hasGroupAction(hud.hits)) {
+        qCritical() << "Empty saved collection still showed grouping";
+        return false;
+    }
+    hud.action("music:collection:2");
+    hud.draw(frame, width, ++time);
+    const auto groupsMatch = [&](const QString &mode, int index, const QJsonObject &counts,
+                                 const QJsonObject &titles) {
+        hud.action("music:group:" + QString::number(index));
+        hud.draw(frame, width, ++time);
+        if (hud.groupBy != mode || !hud.activeGroup.isEmpty()) {
+            qCritical() << "Grouping action changed the wrong mode" << mode << hud.groupBy << hud.activeGroup;
+            return false;
+        }
+        QSet<QString> seen;
+        for (const auto &row : hud.rows(2)) {
+            const auto value = row.value;
+            if (value["kind"].toString() != "group") {
+                qCritical() << "Grouped rows contain a non-group entry" << mode << value;
+                return false;
+            }
+            const auto key = value["key"].toString();
+            const auto title = value["title"].toString();
+            const int count = value["id"].toString().toInt();
+            if (!counts.contains(key) || counts.value(key).toInt() != count ||
+                !value["artist"].toString().contains(QString::number(count)) ||
+                (titles.contains(key) && titles.value(key).toString() != title)) {
+                qCritical() << "Grouped row metadata differs" << mode << key << title << count << value;
+                return false;
+            }
+            if (seen.contains(key)) {
+                qCritical() << "Grouped rows contain a duplicate key" << mode << key;
+                return false;
+            }
+            seen.insert(key);
+        }
+        if (seen.size() != counts.size()) {
+            qCritical() << "Grouped row set differs" << mode << seen.size() << counts.size();
+            return false;
+        }
+        return true;
+    };
+    if (!groupsMatch("artist", 1,
+                     QJsonObject{{"artist:artist-a", 2}, {"artist:artist-b", 1}, {"name:歌手丙", 1}},
+                     QJsonObject{{"artist:artist-a", "歌手甲"}, {"artist:artist-b", "歌手乙"},
+                                 {"name:歌手丙", "歌手丙"}}) ||
+        !groupsMatch("album", 2,
+                     QJsonObject{{"album:a1", 2}, {"album:b1", 1}, {"album-name:Album C", 1}},
+                     QJsonObject{{"album-name:Album C", "Album C"}}) ||
+        !groupsMatch("year", 3, QJsonObject{{"year:2019", 1}, {"year:2020", 1}, {"year:unknown", 2}},
+                     QJsonObject{{"year:2019", "2019"}, {"year:unknown", "未知年份"}}) ||
+        !groupsMatch("genre", 4,
+                     QJsonObject{{"genre:Rock", 1}, {"genre:Jazz", 1}, {"genre:JAZZ", 1},
+                                 {"genre:unknown", 1}},
+                     QJsonObject{{"genre:Jazz", "Jazz"}, {"genre:JAZZ", "JAZZ"},
+                                 {"genre:unknown", "未知流派"}}) ||
+        !groupsMatch("track", 5,
+                     QJsonObject{{"track:01", 1}, {"track:10", 1}, {"track:03", 1}, {"track:unknown", 1}},
+                     QJsonObject{{"track:unknown", "未知音轨"}}) ||
+        !groupsMatch("disc", 6, QJsonObject{{"disc:01", 1}, {"disc:02", 1}, {"disc:unknown", 2}},
+                     QJsonObject{{"disc:unknown", "未知碟号"}})) {
+        return false;
+    }
+    hud.action("music:group:3");
+    hud.draw(frame, width, ++time);
+    const QString yearKey = "year:2019";
+    hud.action("music:expand:" + QString::fromUtf8(QUrl::toPercentEncoding(yearKey)));
+    hud.draw(frame, width, ++time);
+    if (hud.activeGroup != yearKey || hud.groupBy != "year" ||
+        !hasAction(hud.hits, "music:group-back") || hud.rows(2).size() != 1 ||
+        hud.rows(2).first().value["title"].toString() != "Alpha") {
+        qCritical() << "Expanded year group did not narrow rows or expose back control" << hud.activeGroup
+                    << hud.groupBy << hud.rows(2).size();
+        return false;
+    }
+    int resultHits = 0;
+    for (const auto &value : hud.hits) {
+        if (value.toObject()["action"].toString().startsWith("music:result:2:")) {
+            ++resultHits;
+        }
+    }
+    if (resultHits != 1) {
+        qCritical() << "Expanded group result hit count differs" << resultHits;
+        return false;
+    }
+    hud.action("music:group-back");
+    hud.draw(frame, width, ++time);
+    if (!hud.activeGroup.isEmpty() || hud.rows(2).size() != 3) {
+        qCritical() << "Returning from group expansion did not restore group rows";
+        return false;
+    }
+    hud.action("music:group:3");
+    hud.draw(frame, width, ++time);
+    hud.action("music:expand:" + QString::fromUtf8(QUrl::toPercentEncoding(yearKey)));
+    hud.draw(frame, width, ++time);
+    hud.action("music:collection:2");
+    hud.draw(frame, width, ++time);
+    if (!hud.activeGroup.isEmpty()) {
+        qCritical() << "Switching collected lane retained an active group";
+        return false;
+    }
+    hud.action("music:group:3");
+    hud.draw(frame, width, ++time);
+    hud.action("music:expand:" + QString::fromUtf8(QUrl::toPercentEncoding(yearKey)));
+    hud.draw(frame, width, ++time);
+    hud.action("music:kind:0");
+    hud.draw(frame, width, ++time);
+    if (!hud.activeGroup.isEmpty()) {
+        qCritical() << "Switching result kind retained an active group";
+        return false;
+    }
+    hud.closeModal();
+    hud.openModal("search");
+    hud.draw(frame, width, ++time);
+    if (hasGroupAction(hud.hits)) {
+        qCritical() << "Aggregate compact search still showed grouping";
+        return false;
+    }
+    auto directory = std::make_shared<MusicDirectory>();
+    directory->item = MusicData::item("playlist", "local-playlist", "本地歌单");
+    directory->item["trackCount"] = songs.size();
+    directory->songs = songs;
+    QJsonArray ids;
+    for (const auto &value : songs) {
+        ids.append(value.toObject()["id"]);
+    }
+    directory->ids = ids;
+    directory->cursor = ids.size();
+    directory->parentLane = 2;
+    music.directory = directory;
+    music.current = directory->item;
+    music.selectedLane = 2;
+    music.tracks = songs;
+    music.trackIDs = ids;
+    music.trackCursor = ids.size();
+    music.frame = frame;
+    hud.closeModal();
+    hud.draw(frame, width, ++time);
+    hud.action("mobile:playlist-search");
+    hud.draw(frame, width, ++time);
+    if (!hud.state()["playlistSearchScoped"].toBool() || !hud.state()["playlistSearchComplete"].toBool() ||
+        hasGroupAction(hud.hits)) {
+        qCritical() << "Scoped compact search still showed grouping controls"
+                    << hud.state()["playlistSearchScoped"] << hud.state()["playlistSearchComplete"]
+                    << hasGroupAction(hud.hits);
+        return false;
+    }
+    hud.action("provider:" + hudTestProvider());
+    hud.draw(frame, width, ++time);
+    if (!hud.activeGroup.isEmpty() || hud.groupBy != "none") {
+        qCritical() << "Provider switch did not clear active group and normalize to remote modes"
+                    << hud.activeGroup << hud.groupBy;
+        return false;
+    }
+    {
+        music.provider = "local";
+        music.api.provider = "local";
+        music.lists[2] = songs;
+        music.selectedLane = 2;
+        NativeHud desktop(&host, &glyphs, &music, {});
+        desktop.reduced = true;
+        desktop.openModal("saved");
+        desktop.draw(frame, 1920, ++time);
+        desktop.action("music:collection:2");
+        desktop.draw(frame, 1920, ++time);
+        for (int index = 0; index < 7; ++index) {
+            if (!hasAction(desktop.hits, "music:group:" + QString::number(index))) {
+                qCritical() << "Desktop local library missing grouping hit" << index;
+                return false;
+            }
+        }
+        music.provider = "siren";
+        music.api.provider = "siren";
+        NativeHud online(&host, &glyphs, &music, {});
+        online.reduced = true;
+        online.openModal("saved");
+        online.draw(frame, 1920, ++time);
+        online.action("music:collection:2");
+        online.draw(frame, 1920, ++time);
+        for (int index = 0; index < 3; ++index) {
+            if (!hasAction(online.hits, "music:group:" + QString::number(index))) {
+                qCritical() << "Desktop online library missing grouping hit" << index;
+                return false;
+            }
+        }
+        for (int index = 3; index < 7; ++index) {
+            if (hasAction(online.hits, "music:group:" + QString::number(index))) {
+                qCritical() << "Desktop online library exposed local grouping hit" << index;
+                return false;
+            }
+        }
+    }
+    {
+        NativeScene scene(root);
+        scene.resize(width, 1080);
+        NativeApplication app(&host, &glyphs, &scene, content);
+        app.music.provider = "local";
+        app.music.api.provider = "local";
+        const auto saved = app.sessionState();
+        auto localSaved = saved;
+        auto localView = localSaved["view"].toObject();
+        localView["groupBy"] = "genre";
+        localView["activeGroup"] = "genre:Rock";
+        localSaved["view"] = localView;
+        if (!app.restoreSessionState(localSaved) || app.hud.groupBy != "genre" ||
+            app.hud.activeGroup != "genre:Rock") {
+            qCritical() << "Session restore dropped a valid local grouping" << app.hud.groupBy
+                        << app.hud.activeGroup;
+            return false;
+        }
+        auto remoteSaved = saved;
+        auto remoteLibrary = remoteSaved["library"].toObject();
+        remoteLibrary["provider"] = "siren";
+        remoteSaved["library"] = remoteLibrary;
+        auto remoteView = remoteSaved["view"].toObject();
+        remoteView["groupBy"] = "year";
+        remoteView["activeGroup"] = "year:2019";
+        remoteSaved["view"] = remoteView;
+        app.music.provider = "siren";
+        app.music.api.provider = "siren";
+        if (!app.restoreSessionState(remoteSaved) || app.hud.groupBy != "none" || !app.hud.activeGroup.isEmpty()) {
+            qCritical() << "Session restore kept an invalid remote grouping" << app.hud.groupBy
+                        << app.hud.activeGroup;
+            return false;
+        }
+    }
+    return true;
+}
+
 bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     Host host(root, true);
     const bool settingsSchemaOk = checkSettingsSchema();
@@ -12177,6 +12762,8 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
         return passed;
     };
     bool ok = settingsSchemaOk;
+    ok &= record("music grouping schema", checkMusicGroupingSchema());
+    ok &= record("local music tag grouping", checkLocalMusicGrouping(root, glyphs, content));
     ok &= record("desktop HUD routing", checkDesktopHudRouting(host, glyphs, root, content));
     ok &= record("desktop archive label atlas", checkArchiveHudAtlas());
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
