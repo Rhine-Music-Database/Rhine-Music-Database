@@ -3473,25 +3473,32 @@ bool checkGlassArchiveCounter(Host &host, Glyphs &glyphs, const QJsonObject &con
     music.current = song(802);
     NativeHud hud(&host, &glyphs, &music, {});
     hud.reduced = true;
-    // 复现应用窗口略低于屏幕时，玻璃播放条上方空间缩小的布局。
+    // 复现应用窗口略低于屏幕时，玻璃与标准播放条上方空间缩小的布局。
     hud.setDesktopPlayerViewport(820., 1000.);
-    hud.draw(QJsonObject{{"mode", "archive"}, {"glassCase", true}}, 1640, 20.);
-
-    double counterBottom = 0.;
-    double sessionTop = 0.;
     const auto number = MusicData::pad(music.libraryIndex() + 1);
-    for (const auto &value : hud.commands) {
-        const auto command = value.toArray();
-        if (command.at(0) != "text") {
-            continue;
+    for (const bool glassCase : {true, false}) {
+        hud.draw(QJsonObject{{"mode", "archive"}, {"glassCase", glassCase}}, 1640, glassCase ? 20. : 21.);
+        double counterBottom = 0.;
+        double sessionTop = 0.;
+        for (const auto &value : hud.commands) {
+            const auto command = value.toArray();
+            if (command.at(0) != "text") {
+                continue;
+            }
+            if (command.at(1) == number && command.at(2).toDouble() == 60.) {
+                counterBottom = command.at(3).toDouble() + command.at(4).toDouble();
+            } else if (command.at(2).toDouble() == 75.) {
+                sessionTop = command.at(3).toDouble();
+            }
         }
-        if (command.at(1) == number && command.at(2).toDouble() == 60.) {
-            counterBottom = command.at(3).toDouble() + command.at(4).toDouble();
-        } else if (command.at(2).toDouble() == 75.) {
-            sessionTop = command.at(3).toDouble();
+        if (!(counterBottom > 0. && counterBottom < sessionTop)) {
+            qCritical() << "Archive counter overlapped footer session label" << glassCase << counterBottom
+                        << sessionTop;
+            return false;
         }
     }
-    return counterBottom > 0. && counterBottom < sessionTop;
+
+    return true;
 }
 
 bool checkHudGlassMaterials(Host &host, Glyphs &glyphs, const QJsonObject &content) {
@@ -8697,6 +8704,22 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
     if (!hud.state()["playlistSearchScoped"].toBool() || !hud.state()["resultListHasRows"].toBool() ||
         hud.searchRowCount <= 0 || !hasAction(hud.hits, "music:result:0:0")) {
         qCritical() << "Landscape playlist-scoped search lost result rows after rotating from portrait (#143)";
+        return false;
+    }
+    double queryLabelBottom = 0.;
+    for (const auto &value : hud.commands) {
+        const auto command = value.toArray();
+        if (command.at(0) == "text" && command.at(1) == QStringLiteral("QUERY / 检索词")) {
+            queryLabelBottom = command.at(3).toDouble() + command.at(4).toDouble();
+            break;
+        }
+    }
+    const auto scopedState = hud.state();
+    const double scopedInputY = scopedState["inputY"].toDouble();
+    const double scopedInputHeight = scopedState["inputHeight"].toDouble();
+    if (!(queryLabelBottom > 0. && queryLabelBottom < scopedInputY && scopedInputHeight > 0.)) {
+        qCritical() << "Search QUERY label overlapped search input (#239)" << queryLabelBottom
+                    << scopedInputY << scopedInputHeight;
         return false;
     }
     hud.action("music:result:0:0");
