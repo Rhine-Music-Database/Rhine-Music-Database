@@ -7,18 +7,33 @@
 
 #include "flutter/generated_plugin_registrant.h"
 
+struct _IrPick;
+typedef struct _IrPick IrPick;
+
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
   GtkWindow* window;
   FlMethodChannel* window_channel;
+  FlMethodChannel* lite_audio_channel;
+  struct _IrPick* pending_ir_pick;
   gboolean fullscreen;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
+struct _IrPick {
+  MyApplication* self;
+  GtkWidget* dialog;
+  FlMethodCall* call;
+  gboolean responded;
+};
+
 static void window_destroyed_cb(GtkWidget* widget, gpointer user_data) {
   MyApplication* self = MY_APPLICATION(user_data);
+  if (self->pending_ir_pick != nullptr) {
+    gtk_widget_destroy(self->pending_ir_pick->dialog);
+  }
   if (self->window == GTK_WINDOW(widget)) {
     self->window = nullptr;
   }
@@ -55,25 +70,34 @@ static void fullscreen_action_cb(GSimpleAction* action,
   toggle_fullscreen(MY_APPLICATION(user_data));
 }
 
-static void respond_window_error(FlMethodCall* method_call,
+static void respond_method_error(FlMethodCall* method_call,
                                  const gchar* code,
                                  const gchar* message) {
   g_autoptr(FlMethodResponse) response = FL_METHOD_RESPONSE(
       fl_method_error_response_new(code, message, nullptr));
   g_autoptr(GError) error = nullptr;
   if (!fl_method_call_respond(method_call, response, &error)) {
-    g_warning("Linux window channel failed to respond: %s", error->message);
+    g_warning("Linux method channel failed to respond: %s", error->message);
   }
 }
 
-static void respond_window_bool(FlMethodCall* method_call, gboolean value) {
-  g_autoptr(FlValue) result = fl_value_new_bool(value);
+static void respond_method_value(FlMethodCall* method_call, FlValue* result) {
   g_autoptr(FlMethodResponse) response =
       FL_METHOD_RESPONSE(fl_method_success_response_new(result));
   g_autoptr(GError) error = nullptr;
   if (!fl_method_call_respond(method_call, response, &error)) {
-    g_warning("Linux window channel failed to respond: %s", error->message);
+    g_warning("Linux method channel failed to respond: %s", error->message);
   }
+}
+
+static void respond_method_bool(FlMethodCall* method_call, gboolean value) {
+  g_autoptr(FlValue) result = fl_value_new_bool(value);
+  respond_method_value(method_call, result);
+}
+
+static void respond_method_empty_list(FlMethodCall* method_call) {
+  g_autoptr(FlValue) result = fl_value_new_list();
+  respond_method_value(method_call, result);
 }
 
 static void window_method_call_cb(FlMethodChannel* channel,
@@ -84,30 +108,170 @@ static void window_method_call_cb(FlMethodChannel* channel,
   GtkWindow* window = self->window;
   const gchar* method = fl_method_call_get_name(method_call);
   if (g_strcmp0(method, "isFullscreen") == 0) {
-    respond_window_bool(method_call, window != nullptr && self->fullscreen);
+    respond_method_bool(method_call, window != nullptr && self->fullscreen);
     return;
   }
   if (g_strcmp0(method, "toggleFullscreen") == 0) {
     if (window == nullptr) {
-      respond_window_error(method_call, "NO_WINDOW", "Window is unavailable");
+      respond_method_error(method_call, "NO_WINDOW", "Window is unavailable");
       return;
     }
     toggle_fullscreen(self);
-    respond_window_bool(method_call, TRUE);
+    respond_method_bool(method_call, TRUE);
     return;
   }
   if (g_strcmp0(method, "raise") == 0) {
     if (window != nullptr) {
       gtk_window_present(window);
-      respond_window_bool(method_call, TRUE);
+      respond_method_bool(method_call, TRUE);
     } else {
-      respond_window_bool(method_call, FALSE);
+      respond_method_bool(method_call, FALSE);
     }
     return;
   }
   g_autoptr(GError) error = nullptr;
   if (!fl_method_call_respond_not_implemented(method_call, &error)) {
-    g_warning("Linux window channel failed to reject method: %s",
+    g_warning("Linux method channel failed to reject method: %s",
+              error->message);
+  }
+}
+
+static void ir_picker_response_cb(GtkDialog* dialog,
+                                  gint response_id,
+                                  gpointer user_data) {
+  IrPick* pick = static_cast<IrPick*>(user_data);
+  if (pick->responded) {
+    return;
+  }
+  pick->responded = TRUE;
+  if (pick->self->pending_ir_pick == pick) {
+    pick->self->pending_ir_pick = nullptr;
+  }
+  if (response_id == GTK_RESPONSE_ACCEPT) {
+    g_autofree gchar* filename =
+        gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
+    if (filename != nullptr) {
+      g_autofree gchar* name = g_path_get_basename(filename);
+      g_autoptr(FlValue) result = fl_value_new_map();
+      fl_value_set_string_take(result, "path",
+                               fl_value_new_string(filename));
+      fl_value_set_string_take(result, "name", fl_value_new_string(name));
+      respond_method_value(pick->call, result);
+      gtk_widget_destroy(GTK_WIDGET(dialog));
+      return;
+    }
+  }
+  respond_method_value(pick->call, nullptr);
+  gtk_widget_destroy(GTK_WIDGET(dialog));
+}
+
+static void ir_picker_destroy_cb(GtkWidget* widget, gpointer user_data) {
+  (void)widget;
+  IrPick* pick = static_cast<IrPick*>(user_data);
+  if (!pick->responded) {
+    pick->responded = TRUE;
+    if (pick->self->pending_ir_pick == pick) {
+      pick->self->pending_ir_pick = nullptr;
+    }
+    respond_method_value(pick->call, nullptr);
+  }
+  g_clear_object(&pick->call);
+  g_free(pick);
+}
+
+static void pick_ir_file(MyApplication* self, FlMethodCall* method_call) {
+  if (self->pending_ir_pick != nullptr) {
+    respond_method_error(method_call, "PICKER_BUSY",
+                         "Another impulse response picker is open");
+    return;
+  }
+  if (self->window == nullptr) {
+    respond_method_error(method_call, "NO_WINDOW", "Window is unavailable");
+    return;
+  }
+  GtkWidget* dialog = gtk_file_chooser_dialog_new(
+      "Select impulse response", self->window, GTK_FILE_CHOOSER_ACTION_OPEN,
+      "_Cancel", GTK_RESPONSE_CANCEL, "_Open", GTK_RESPONSE_ACCEPT, nullptr);
+  gtk_window_set_modal(GTK_WINDOW(dialog), TRUE);
+  gtk_window_set_destroy_with_parent(GTK_WINDOW(dialog), TRUE);
+  GtkFileFilter* audio = gtk_file_filter_new();
+  gtk_file_filter_set_name(audio, "WAV / FLAC / AIFF");
+  static const gchar* const mime_types[] = {
+      "audio/wav", "audio/x-wav", "audio/flac", "audio/x-flac",
+      "audio/aiff", "audio/x-aiff"};
+  for (const gchar* mime_type : mime_types) {
+    gtk_file_filter_add_mime_type(audio, mime_type);
+  }
+  static const gchar* const patterns[] = {
+      "*.wav", "*.flac", "*.aiff", "*.aif"};
+  for (const gchar* pattern : patterns) {
+    gtk_file_filter_add_pattern(audio, pattern);
+  }
+  gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dialog), audio);
+  GtkFileFilter* all = gtk_file_filter_new();
+  gtk_file_filter_set_name(all, "All files");
+  gtk_file_filter_add_pattern(all, "*");
+  gtk_file_chooser_add_filter(GTK_FILE_CHOOSER(dialog), all);
+
+  IrPick* pick = g_new0(IrPick, 1);
+  pick->self = self;
+  pick->dialog = dialog;
+  pick->call = FL_METHOD_CALL(g_object_ref(method_call));
+  self->pending_ir_pick = pick;
+  g_signal_connect(dialog, "response", G_CALLBACK(ir_picker_response_cb), pick);
+  g_signal_connect(dialog, "destroy", G_CALLBACK(ir_picker_destroy_cb), pick);
+  gtk_window_present(GTK_WINDOW(dialog));
+}
+
+static void lite_audio_method_call_cb(FlMethodChannel* channel,
+                                      FlMethodCall* method_call,
+                                      gpointer user_data) {
+  (void)channel;
+  MyApplication* self = MY_APPLICATION(user_data);
+  const gchar* method = fl_method_call_get_name(method_call);
+  if (g_strcmp0(method, "pickIrFile") == 0) {
+    pick_ir_file(self, method_call);
+    return;
+  }
+  // Linux uses the Flick Rust DSP path and has no Android USB routing bridge.
+  // Settings still need to commit so they can be persisted and applied.
+  if (g_strcmp0(method, "uac2Devices") == 0) {
+    respond_method_empty_list(method_call);
+    return;
+  }
+  if (g_strcmp0(method, "uac2Settings") == 0) {
+    respond_method_value(method_call, nullptr);
+    return;
+  }
+  static const gchar* const control_methods[] = {
+      "uac2Permission",
+      "uac2SetVolume",
+      "uac2SetMuted",
+      "uac2SetPlaybackActive",
+      "uac2SetExclusiveMode",
+  };
+  for (const gchar* name : control_methods) {
+    if (g_strcmp0(method, name) == 0) {
+      respond_method_bool(method_call, FALSE);
+      return;
+    }
+  }
+  static const gchar* const route_methods[] = {
+      "uac2Route",
+      "uac2ClearRoute",
+      "uac2GetVolume",
+      "uac2GetMuted",
+      "uac2Status",
+  };
+  for (const gchar* name : route_methods) {
+    if (g_strcmp0(method, name) == 0) {
+      respond_method_value(method_call, nullptr);
+      return;
+    }
+  }
+  g_autoptr(GError) error = nullptr;
+  if (!fl_method_call_respond_not_implemented(method_call, &error)) {
+    g_warning("Linux lite audio channel failed to reject method: %s",
               error->message);
   }
 }
@@ -205,6 +369,11 @@ static void my_application_activate(GApplication* application) {
       messenger, "rhine.music/window", FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(
       self->window_channel, window_method_call_cb, self, nullptr);
+  g_clear_object(&self->lite_audio_channel);
+  self->lite_audio_channel = fl_method_channel_new(
+      messenger, "rhine.music.database/lite_audio", FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(
+      self->lite_audio_channel, lite_audio_method_call_cb, self, nullptr);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
@@ -251,7 +420,11 @@ static void my_application_shutdown(GApplication* application) {
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  if (self->pending_ir_pick != nullptr) {
+    gtk_widget_destroy(self->pending_ir_pick->dialog);
+  }
   g_clear_object(&self->window_channel);
+  g_clear_object(&self->lite_audio_channel);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
