@@ -13,6 +13,7 @@ import '../lite/app/lite_app.dart';
 import '../lite/audio/flick/lite_flick_audio_port.dart';
 import '../platform/linux_platform_services.dart';
 import '../platform/linux_plugin_bridge.dart';
+import '../platform/gallery.dart';
 import '../provider/plugin_bridge.dart';
 import 'entry_app.dart';
 
@@ -130,6 +131,7 @@ class _LinuxModeHostState extends State<LinuxModeHost> {
               settingsPort: _settingsPort,
               mediaSessionPort: _mediaSessionPort,
               pluginBridge: _ensurePluginBridge(),
+              gallery: const GalleryPort(saver: saveLinuxGalleryImage),
             ),
     };
   }

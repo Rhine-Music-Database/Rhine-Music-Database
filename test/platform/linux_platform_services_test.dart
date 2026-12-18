@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -116,5 +117,49 @@ void main() {
     await port.stop();
     await expectLater(port.actions, emitsDone);
     await port.dispose();
+  });
+
+  test('Linux gallery saves sanitized images and avoids overwriting files',
+      () async {
+    final Directory pictures =
+        await Directory.systemTemp.createTemp('rhine-pictures-');
+    addTearDown(() async {
+      if (await pictures.exists()) {
+        await pictures.delete(recursive: true);
+      }
+    });
+    final Uint8List bytes = Uint8List.fromList(<int>[1, 2, 3, 4]);
+
+    expect(
+      await saveLinuxGalleryImage(
+        bytes: bytes,
+        name: '../../cover.png',
+        mime: 'image/png',
+        picturesDirectory: () async => pictures.path,
+      ),
+      isNull,
+    );
+    expect(
+      await saveLinuxGalleryImage(
+        bytes: bytes,
+        name: 'cover.png',
+        mime: 'image/png',
+        picturesDirectory: () async => pictures.path,
+      ),
+      isNull,
+    );
+
+    final Directory saved = Directory('${pictures.path}/RHINE Music');
+    expect(await File('${saved.path}/cover.png').readAsBytes(), bytes);
+    expect(await File('${saved.path}/cover (2).png').readAsBytes(), bytes);
+    expect(
+      await saveLinuxGalleryImage(
+        bytes: Uint8List(0),
+        name: 'empty.png',
+        mime: 'image/png',
+        picturesDirectory: () async => pictures.path,
+      ),
+      isNotEmpty,
+    );
   });
 }

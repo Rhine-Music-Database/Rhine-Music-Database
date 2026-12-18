@@ -18,6 +18,7 @@ import '../../domain/collection/local_collection_store.dart';
 import '../../domain/mv/mv_controller.dart';
 import '../../domain/search/catalog_search.dart';
 import '../../platform/media_session.dart';
+import '../../platform/gallery.dart';
 import '../../cli/cli_bridge.dart';
 import '../../cli/cli_gateway.dart';
 import '../../cli/cli_port.dart';
@@ -68,6 +69,7 @@ class LiteApp extends StatefulWidget {
     this.settingsPort,
     this.mediaSessionPort,
     this.pluginBridge,
+    this.gallery,
   });
 
   final PluginManager? pluginManager;
@@ -75,6 +77,7 @@ class LiteApp extends StatefulWidget {
   final BasicSettingsPort? settingsPort;
   final MediaSessionPort? mediaSessionPort;
   final PluginBridgeClient? pluginBridge;
+  final GalleryPort? gallery;
 
   @override
   State<LiteApp> createState() => _LiteAppState();
@@ -673,6 +676,7 @@ class _LiteAppState extends State<LiteApp> {
         child: LiteSongPage(
           controller: _controller,
           song: song,
+          gallery: widget.gallery ?? const GalleryPort(),
           audioLink: _audioLink,
           onOpenQueue: _openQueue,
           onOpenComments: _openComments,
@@ -706,6 +710,7 @@ class _LiteAppState extends State<LiteApp> {
     final Widget page = LiteSongPage(
       controller: _controller,
       song: initial,
+      gallery: widget.gallery ?? const GalleryPort(),
       followPlaying: true,
       audioLink: _audioLink,
       flightKeys: keys,
