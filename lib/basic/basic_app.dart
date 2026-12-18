@@ -280,6 +280,7 @@ class BasicApp extends StatefulWidget {
     super.key,
     this.controller,
     this.audio,
+    this.audioFactory,
     this.gate,
     this.bundle,
     this.mediaSessionPort,
@@ -290,6 +291,10 @@ class BasicApp extends StatefulWidget {
          indexPool == null || controller == null,
          'BasicApp.indexPool 只在自建 controller 时可用：'
          '注入 controller 时那份池属于注入方，本 widget 不新建、不使用、不关闭。',
+       ),
+       assert(
+         audio == null || audioFactory == null,
+         'audio 与 audioFactory 只能提供其中一个。',
        );
 
   /// 外部注入的 controller；注入方持有所有权（本 widget 不 dispose）。
@@ -297,6 +302,9 @@ class BasicApp extends StatefulWidget {
 
   /// 外部注入的音频端口；注入方持有所有权（本 widget 不 dispose）。
   final BasicAudioPort? audio;
+
+  /// 由本 widget 创建并持有的音频端口工厂；Linux 用它装配 Flick/CPAL。
+  final BasicAudioPort Function()? audioFactory;
 
   /// 仅为源码兼容保留的参数：[BasicApp] 的预览**不再**用 [ConsentGate] 拦截首屏，
   /// 也不会调用 [ConsentGate.start]/[ConsentGate.approve]。传进来的 gate
@@ -381,7 +389,10 @@ class _BasicAppState extends State<BasicApp> {
     );
     _ownsAudio = widget.audio == null;
     _ownsController = widget.controller == null;
-    _audio = widget.audio ?? MethodChannelBasicAudio();
+    _audio =
+        widget.audio ??
+        widget.audioFactory?.call() ??
+        MethodChannelBasicAudio();
     // 默认只在完整生产装配（controller 与 audio 都自建）里建真池：测试/桌面预览
     // 注入任一端就退回同步兼容路径，不在 widget 测试里起 worker isolate。
     final BasicLibraryIndexPool? indexPool =

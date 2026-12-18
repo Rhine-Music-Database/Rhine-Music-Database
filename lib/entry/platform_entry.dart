@@ -6,13 +6,18 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../basic/basic_app.dart';
+import '../basic/platform_playback.dart';
 import '../core/mode/mode_store.dart';
 import '../lite/app/lite_app.dart';
+import '../lite/audio/flick/lite_flick_audio_port.dart';
 import 'entry_app.dart';
 
 typedef RhineModeAppBuilder = Widget Function(ModeStore store);
 
-Widget _fullModeApp(ModeStore store) => BasicApp(modeStore: store);
+BasicAudioPort _linuxFullAudio() => LiteFlickAudioPort();
+
+Widget _fullModeApp(ModeStore store) =>
+    BasicApp(modeStore: store, audioFactory: _linuxFullAudio);
 
 Widget _liteModeApp(ModeStore store) => LiteApp(modeStore: store);
 
