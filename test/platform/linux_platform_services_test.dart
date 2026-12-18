@@ -102,6 +102,7 @@ void main() {
     });
     final LinuxMediaSessionPort port = LinuxMediaSessionPort(
       cacheDirectory: () async => directory.path,
+      startMpris: (_, _) async => null,
     );
 
     expect(await port.cacheDirectory(), directory.path);
@@ -115,7 +116,6 @@ void main() {
       ),
     );
     await port.stop();
-    await expectLater(port.actions, emitsDone);
     await port.dispose();
   });
 

@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/settings/basic_settings_port.dart';
+import 'linux_mpris.dart';
 import 'media_session.dart';
 
 typedef LinuxPackageInfoLoader = Future<PackageInfo> Function();
@@ -103,27 +104,113 @@ class LinuxBasicSettingsPort implements BasicSettingsPort {
   Future<bool> openUrl(String url) => _delegate.openUrl(url);
 }
 
+typedef LinuxMprisStarter =
+    Future<LinuxMprisSession?> Function(
+      void Function(String action) onAction,
+      Future<void> Function()? onQuit,
+    );
+
 // [linux-media-session] LinuxMediaSessionPort
-/// Linux currently has no system media-control integration in this Flutter
-/// host. This port keeps media DTO calls harmless while supplying the real
-/// application cache directory that artwork caching depends on.
+/// MPRIS-backed media controls plus the real application cache directory that
+/// artwork caching depends on. A missing session bus degrades to no controls.
 class LinuxMediaSessionPort implements MediaSessionPort {
-  LinuxMediaSessionPort({Future<String?> Function()? cacheDirectory})
-    : _cacheDirectory = cacheDirectory ?? _defaultLinuxCacheDirectory;
+  LinuxMediaSessionPort({
+    Future<String?> Function()? cacheDirectory,
+    this.onQuit,
+    this.startMpris,
+  }) : _cacheDirectory = cacheDirectory ?? _defaultLinuxCacheDirectory;
 
   final Future<String?> Function() _cacheDirectory;
+  final Future<void> Function()? onQuit;
+  final LinuxMprisStarter? startMpris;
+  final StreamController<String> _actions =
+      StreamController<String>.broadcast(sync: true);
+  LinuxMprisSession? _mpris;
+  MediaSessionState? _lastState;
+  Future<bool>? _starting;
+  bool _disposed = false;
 
   @override
-  Stream<String> get actions => Stream<String>.empty();
+  Stream<String> get actions => _actions.stream;
 
   @override
-  Future<bool> ensureStarted() async => false;
+  Future<bool> ensureStarted() {
+    if (_disposed) {
+      return Future<bool>.value(false);
+    }
+    if (_mpris != null) {
+      return Future<bool>.value(true);
+    }
+    final Future<bool>? pending = _starting;
+    if (pending != null) {
+      return pending;
+    }
+    late final Future<bool> operation;
+    operation = _startMprisInternal().whenComplete(() {
+      if (identical(_starting, operation)) {
+        _starting = null;
+      }
+    });
+    _starting = operation;
+    return operation;
+  }
+
+  Future<bool> _startMprisInternal() async {
+    try {
+      final LinuxMprisSession? session = await (startMpris ??
+          _defaultStartMpris)(_actions.add, onQuit);
+      if (session == null || _disposed) {
+        await session?.dispose();
+        return false;
+      }
+      _mpris = session;
+      final MediaSessionState? state = _lastState;
+      if (state != null) {
+        await session.update(state);
+      }
+      return true;
+    } on Object {
+      return false;
+    }
+  }
+
+  static Future<LinuxMprisSession?> _defaultStartMpris(
+    void Function(String action) onAction,
+    Future<void> Function()? onQuit,
+  ) async {
+    final LinuxMprisService service = LinuxMprisService(
+      onAction: onAction,
+      onQuit: onQuit,
+    );
+    return await service.start() ? service : null;
+  }
 
   @override
-  Future<void> update(MediaSessionState state) async {}
+  Future<void> update(MediaSessionState state) async {
+    if (_disposed) {
+      return;
+    }
+    _lastState = state;
+    try {
+      await _mpris?.update(state);
+    } on Object {
+      // Keep the playback authority alive if the desktop shell disappears.
+    }
+  }
 
   @override
-  Future<void> stop() async {}
+  Future<void> stop() async {
+    _lastState = const MediaSessionState(
+      playing: false,
+      positionMs: 0,
+      durationMs: 0,
+    );
+    try {
+      await _mpris?.stop();
+    } on Object {
+      // No session bus means there is no desktop metadata to clear.
+    }
+  }
 
   @override
   Future<String?> cacheDirectory() async {
@@ -135,7 +222,22 @@ class LinuxMediaSessionPort implements MediaSessionPort {
   }
 
   @override
-  Future<void> dispose() async {}
+  Future<void> dispose() async {
+    if (_disposed) {
+      return;
+    }
+    _disposed = true;
+    final LinuxMprisSession? mpris = _mpris;
+    _mpris = null;
+    try {
+      await mpris?.dispose();
+    } on Object {
+      // Best-effort cleanup during process shutdown.
+    }
+    if (!_actions.isClosed) {
+      await _actions.close();
+    }
+  }
 }
 
 Future<String?> _defaultLinuxCacheDirectory() async {

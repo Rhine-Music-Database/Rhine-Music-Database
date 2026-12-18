@@ -72,6 +72,16 @@ abstract interface class BasicMediaSessionCommands {
   Future<void> seekToFraction(double fraction);
 }
 
+abstract interface class BasicMediaSessionVolumeCommands {
+  Future<void> setVolumeFraction(double fraction);
+}
+
+abstract interface class BasicMediaSessionQueueCommands {
+  String get queueMode;
+
+  bool setQueueMode(String mode);
+}
+
 /// 真实读数 + 系统动作的最小桥；拥有传入的 [MediaSessionPort]。
 ///
 /// 典型接法（141 在 BasicController 内）：
@@ -127,6 +137,21 @@ class BasicMediaSessionAdapter {
   Object? _lastError;
   bool _started = false;
   bool _disposed = false;
+
+  String get _queueMode {
+    return switch (_commands) {
+      final BasicMediaSessionQueueCommands commands => commands.queueMode,
+      _ => 'all',
+    };
+  }
+
+  String get _loopStatus => switch (_queueMode) {
+    'one' => 'Track',
+    'off' => 'None',
+    _ => 'Playlist',
+  };
+
+  bool get _shuffle => _queueMode == 'shuffle';
 
   bool get disposed => _disposed;
 
@@ -225,6 +250,11 @@ class BasicMediaSessionAdapter {
       artist: identity.artist,
       album: identity.album,
       coverPath: identity.coverFilePath,
+      volume: audio.volume.isFinite
+          ? audio.volume.clamp(0.0, 1.0).toDouble()
+          : 1.0,
+      loopStatus: _loopStatus,
+      shuffle: _shuffle,
     );
     _desiredId = identity.id;
     await _pump();
@@ -347,6 +377,39 @@ class BasicMediaSessionAdapter {
     if (_disposed) {
       return;
     }
+    if (action.startsWith('volume:')) {
+      final double? volume = double.tryParse(
+        action.substring('volume:'.length),
+      );
+      final BasicMediaSessionVolumeCommands? commands =
+          _commands is BasicMediaSessionVolumeCommands
+              ? _commands as BasicMediaSessionVolumeCommands
+              : null;
+      if (volume != null &&
+          volume.isFinite &&
+          commands != null) {
+        _run(
+          () => commands.setVolumeFraction(
+            volume.clamp(0.0, 1.0).toDouble(),
+          ),
+        );
+      }
+      return;
+    }
+    if (action.startsWith('mode:')) {
+      final String mode = action.substring('mode:'.length);
+      final BasicMediaSessionQueueCommands? commands =
+          _commands is BasicMediaSessionQueueCommands
+              ? _commands as BasicMediaSessionQueueCommands
+              : null;
+      if (const <String>{'off', 'all', 'one', 'shuffle'}.contains(mode) &&
+          commands != null) {
+        _run(() async {
+          commands.setQueueMode(mode);
+        });
+      }
+      return;
+    }
     if (action == 'pause') {
       _run(_commands.pause);
     } else if (action == 'resume') {
@@ -405,7 +468,10 @@ class BasicMediaSessionAdapter {
         prev.artist == next.artist &&
         prev.album == next.album &&
         prev.coverPath == next.coverPath &&
-        prev.durationMs == next.durationMs;
+        prev.durationMs == next.durationMs &&
+        prev.volume == next.volume &&
+        prev.loopStatus == next.loopStatus &&
+        prev.shuffle == next.shuffle;
     if (!sameContent) {
       return true;
     }

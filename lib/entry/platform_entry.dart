@@ -86,7 +86,9 @@ class _LinuxModeHostState extends State<LinuxModeHost> {
     onExit: widget.exitApplication ?? _exitApplication,
   );
   late final LinuxBasicSettingsPort _settingsPort = LinuxBasicSettingsPort();
-  late final LinuxMediaSessionPort _mediaSessionPort = LinuxMediaSessionPort();
+  late final LinuxMediaSessionPort _mediaSessionPort = LinuxMediaSessionPort(
+    onQuit: _exitApplication,
+  );
   PluginBridgeClient? _pluginBridge;
 
   PluginBridgeClient _ensurePluginBridge() =>

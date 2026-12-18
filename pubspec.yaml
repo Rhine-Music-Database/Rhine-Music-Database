@@ -28,6 +28,7 @@ environment:
 # the latest version available on pub.dev. To see which dependencies have newer
 # versions available, run `flutter pub outdated`.
 dependencies:
+  dbus: ^0.7.15
   sentry_flutter: ^10.7.0
   clarity_flutter: ^1.10.1
   flutter:
