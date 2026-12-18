@@ -350,16 +350,6 @@ Item {
         onCanceled: track = null
     }
 
-    // 场景和列表各自接收从本区域开始的拖动，跨区后不切换手势所有者。
-    Item {
-        visible: root.stage.compactLayout && root.backend.state.mode === "archive" && !root.backend.state.modal &&
-            !root.backend.state.viewer && !root.backend.state.lyricsMode && !root.backend.state.commentsMode &&
-            !root.backend.state.archiveColumnsActive
-        width: root.stage.width
-        height: (root.backend.state.archiveListY || 0) * root.stage.stageScale
-
-    }
-
     // 在稳定的输入面上区分点击与拖动，内容重绘时仍保留原来的手势目标。
     MouseArea {
         id: compactScrollInput

@@ -1709,7 +1709,7 @@ void NativeHud::action(QString value) {
         return;
     }
     if (value == "archive:tab-mode") {
-        if (modal.isEmpty() && supportsTrackList()) {
+        if (modal.isEmpty() && !m_responsive.compact() && supportsTrackList()) {
             trackListMode = !trackListMode;
         }
         return;
@@ -2671,7 +2671,9 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
                 m_lyricsBrowse.reset();
                 commentsMode = false;
             } else {
-                m_music->selectArchiveTrack(qint64(m_music->archiveTrackIndex()) + step, action, true);
+                const bool cyclic = !archiveTrackListActive();
+                const qint64 next = qint64(m_music->archiveTrackIndex()) + step;
+                m_music->selectArchiveTrack(cyclic ? next : std::max<qint64>(0, next), action, cyclic);
             }
             return;
         }
@@ -2725,7 +2727,7 @@ bool NativeHud::supportsTrackList() const {
 
 void NativeHud::clickArchiveDisc(int index) {
     auto action = m_responsive.compact() ? MusicLibrary::TrackAction::Play : m_discClickAction;
-    if (m_discDoubleClickAction == MusicLibrary::TrackAction::Play) {
+    if (!m_responsive.compact() && m_discDoubleClickAction == MusicLibrary::TrackAction::Play) {
         action = MusicLibrary::TrackAction::Preview;
     }
     m_music->selectArchiveTrack(index, action, false);
@@ -2741,7 +2743,7 @@ void NativeHud::scrollArchiveTracks(int step) {
     if (step != 0) {
         const auto action = m_responsive.compact() ? MusicLibrary::TrackAction::Preview : m_wheelAction;
         const qint64 next = qint64(m_music->archiveTrackIndex()) + step;
-        const bool cyclic = !trackListMode;
+        const bool cyclic = !archiveTrackListActive();
         m_music->selectArchiveTrack(cyclic ? next : std::max<qint64>(0, next), action, cyclic);
     }
 }
