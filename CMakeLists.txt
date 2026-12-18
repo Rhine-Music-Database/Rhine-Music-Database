@@ -1064,8 +1064,18 @@ if(WIN32 OR (APPLE AND NOT IOS) OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set_tests_properties(qt_spotlight_search_regression qt_siren_spotlight_search_regression
                          PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
+# qmltestrunner 按 Qt 自己的安装路径解析：源码构建时它随 Qt 装进 libexec，
+# 不是 /usr/bin。旧路径在发行版布局里会落到残留的 Qt5 版本，用例能编译却
+# 跑不起来。旧配置缓存下来的那条推测路径先清掉，显式指定的路径保持不动。
 if(WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    find_program(RHINE_QMLTESTRUNNER qmltestrunner HINTS "${Qt6_DIR}/../../../bin" NO_DEFAULT_PATH)
+    get_filename_component(rhine_legacy_qmltestrunner "${Qt6_DIR}/../../../bin/qmltestrunner" ABSOLUTE)
+    if(RHINE_QMLTESTRUNNER STREQUAL rhine_legacy_qmltestrunner)
+        unset(RHINE_QMLTESTRUNNER CACHE)
+    endif()
+    find_program(RHINE_QMLTESTRUNNER qmltestrunner
+                 PATHS "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_LIBEXECS}"
+                       "${QT6_INSTALL_PREFIX}/${QT6_INSTALL_BINS}"
+                 NO_DEFAULT_PATH)
     if(RHINE_QMLTESTRUNNER)
         add_test(NAME qt_result_list_input_regression COMMAND "${RHINE_QMLTESTRUNNER}"
                  -input "${CMAKE_CURRENT_SOURCE_DIR}/Qt/tests/qml/tst_ResultListInput.qml")
