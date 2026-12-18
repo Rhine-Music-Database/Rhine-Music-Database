@@ -9,10 +9,6 @@
 #include <QRandomGenerator>
 #include <QScopeGuard>
 #include <QTimer>
-#ifdef Q_OS_LINUX
-#include <QSoundEffect>
-#include <QUrl>
-#endif
 #include <array>
 #include <atomic>
 
@@ -51,22 +47,10 @@ static_assert(2 * OriginalStartupVoiceProbabilityPercent + 6 * NewStartupVoicePr
 class UiSoundFeedback::Output : public QObject {
   public:
     ~Output() override {
-        stopAll();
+        stop();
     }
 
     void preload() {
-#ifdef Q_OS_LINUX
-        // QSoundEffect 的 sound() 在首次播放时才真正打开后端；Linux 先在这里
-        // 建好 effect 并交给音效线程持有，避免把首帧页面开合声拖到主线程。
-        if (!m_effects.front()) {
-            for (size_t index = 0; index < CueFiles.size(); ++index) {
-                auto *effect = new QSoundEffect(this);
-                effect->setSource(QUrl(QStringLiteral("qrc:/ui-audio/") + QLatin1String(CueFiles[index])));
-                effect->setVolume(1.0);
-                m_effects[index] = effect;
-            }
-        }
-#endif
         for (size_t index = 0; index < CueFiles.size(); ++index) {
             QFile wave(QStringLiteral(":/ui-audio/") + QLatin1String(CueFiles[index]));
             if (!wave.open(QIODevice::ReadOnly)) {
@@ -76,36 +60,14 @@ class UiSoundFeedback::Output : public QObject {
     }
 
     void play(Clip clip) {
-#ifdef Q_OS_LINUX
-        const auto index = size_t(clip);
-        QSoundEffect *effect = index < m_effects.size() ? m_effects[index] : nullptr;
-        if (effect) {
-            // 页面开合与选中声互斥：先停掉上一条再播，避免两条声音叠在一起。
-            effect->stop();
-            effect->play();
-        }
-#else
         Q_UNUSED(clip);
-#endif
     }
 
-    void stopAll() {
-#ifdef Q_OS_LINUX
-        for (QSoundEffect *effect : m_effects) {
-            if (effect) {
-                effect->stop();
-            }
-        }
-#endif
-    }
+    void stop() {}
 
     // GUI 用代数作废待播事件；同时最多保留一个待处理的音效请求。
     std::atomic<quint64> generation{0};
     std::atomic<bool> pending{false};
-#ifdef Q_OS_LINUX
-  private:
-    std::array<QSoundEffect *, CueFiles.size()> m_effects{};
-#endif
 };
 
 UiSoundFeedback::UiSoundFeedback(Host *host, MusicPlayer *player, QObject *parent)
@@ -175,7 +137,7 @@ void UiSoundFeedback::stopOutput() {
     m_startupQuietUntil = {};
     if (m_output) {
         ++m_output->generation;
-        QMetaObject::invokeMethod(m_output, &Output::stopAll, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(m_output, &Output::stop, Qt::QueuedConnection);
     }
 }
 

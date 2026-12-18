@@ -702,28 +702,6 @@ if(NOT RHINE_MOBILE_PLATFORM AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
     endif()
     target_link_libraries(RhineMusicDatabase PRIVATE Qt6::GuiPrivate)
 endif()
-if(NOT RHINE_MOBILE_PLATFORM)
-    # 界面音效资源由 Qt 进程直接播报；接入桌面歌词时一并补上，Linux 的
-    # QSoundEffect 与 Windows/macOS 的原生输出共用同一份 qrc 路径。
-    qt_add_resources(
-        RhineMusicDatabase
-        "rhine_ui_audio"
-        PREFIX
-        "/ui-audio"
-        BASE
-        "Assets/audio/ui"
-        FILES
-        Assets/audio/ui/archive-select.wav
-        Assets/audio/ui/startup-voice-1.wav
-        Assets/audio/ui/startup-voice-2.wav
-        Assets/audio/ui/startup-voice-3.wav
-        Assets/audio/ui/startup-voice-4.wav
-        Assets/audio/ui/startup-voice-5.wav
-        Assets/audio/ui/startup-voice-6.wav
-        Assets/audio/ui/startup-voice-7.wav
-        Assets/audio/ui/startup-voice-8.wav
-        Assets/audio/ui/window-transition.wav)
-endif()
 qt_finalize_executable(RhineMusicDatabase)
 # Android（FLUTTER-ONLY-ANDROID-20261117）：Android 包只由 Flutter 工程产出，Qt 侧只编 native。
 # RHINE_FLUTTER_HOST_ONLY=ON 时终结器仍会建出 ${target}_make_apk / _make_aab 等打包 target，
