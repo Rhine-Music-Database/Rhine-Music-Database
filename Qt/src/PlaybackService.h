@@ -4,6 +4,7 @@
 #include "InterfaceSession.h"
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QElapsedTimer>
 #include <QTimer>
 #include <QPointer>
 #include <QStringList>
@@ -16,6 +17,9 @@ class PlaybackService : public QObject {
     PlaybackService(QString root, QString guiExecutable, bool offline, QObject *parent = nullptr);
     ~PlaybackService() override;
     bool listen(const QString &endpoint);
+#ifdef Q_OS_WIN
+    void expectInterface();
+#endif
     void showInterface();
     void shutdown();
 
@@ -37,16 +41,36 @@ class PlaybackService : public QObject {
     /// 当前界面进程启动时解析出的图形后端；与本次启动的解析结果不同即需要重建界面。
     QString m_guiBackend;
     bool m_restartingInterface = false;
+    QTimer m_interfaceReadyDeadline;
+    void restartInterface();
 #endif
     InterfaceSession m_interfaceSession;
     QTimer m_poll;
-    QTimer m_save;
+#ifdef Q_OS_WIN
+    QTimer m_interfaceDeadline;
+#endif
     // 会话落盘可能被慢盘或病毒扫描拖到数百毫秒，不能占用音频泵所在线程。
     std::unique_ptr<SessionWriter> m_sessionWriter;
     QElapsedTimer m_clock;
     int m_selectionSerial = 0;
     QJsonObject m_selectedTrack;
+    /// 进入随机前的循环模式，供系统媒体控件关闭 Shuffle 时恢复。
+    QString m_lastNonShuffleMode = QStringLiteral("all");
+    /// 最近一次推给系统媒体控件的模式与状态；变化时绕过 1 秒节流立即推送。
+    QString m_lastPushedMode;
+    QString m_lastPushedStatus;
+    /// MPRIS 的 Stopped 是播放核心没有的状态：本地闩锁表达，直到真正重新播放。
+    bool m_mediaStopped = false;
+    qint64 m_lastEndSerial = 0;
+    /// 不可 seek 的源停止后只能重新加载曲目，从 0 开始播放。
+    bool m_restartOnPlay = false;
+    QElapsedTimer m_stopClock;
+    QString m_previousTrackIdentity;
     bool m_stopping = false;
+    void resumeMedia();
+    void stopMedia();
+    void pushMediaStatus();
+    QString mediaStatus() const;
     void read(QLocalSocket *socket);
     void dispatch(QLocalSocket *socket, const QJsonObject &request);
     bool queuePluginPackages(const QJsonValue &value, QString &error);
