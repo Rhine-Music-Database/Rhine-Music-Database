@@ -47,7 +47,7 @@ inline constexpr bool NativeAppleAudio = true;
 inline constexpr bool NativeAppleAudio = false;
 #endif
 inline constexpr bool SpatialAudio = NativeAppleAudio;
-#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX)
 inline constexpr bool InterfaceSounds = true;
 #else
 inline constexpr bool InterfaceSounds = false;
