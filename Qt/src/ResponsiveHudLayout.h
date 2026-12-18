@@ -260,7 +260,7 @@ class ResponsiveHudLayout {
     SongLayout songLayout(Glyphs &glyphs) const;
     SongLayout m_songLayout;
     void player(ResponsiveHudCanvas &c, Glyphs &glyphs, bool immersive, const QString &active, double seekFocus,
-                bool nativeTabs);
+                bool nativeTabs, bool discoverAvailable = true);
     void optionsSheet(ResponsiveHudCanvas &c, const QJsonObject &source);
     double archive(ResponsiveHudCanvas &c, const QJsonObject &source);
     double archiveListTop(bool appleGlass = false) const;

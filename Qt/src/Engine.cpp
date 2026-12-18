@@ -1447,7 +1447,7 @@ int Engine::frameIntervalMs() const {
 }
 
 void Engine::sendLoginCode(QString phone) {
-    if (app->hud.modal == "login" && app->music.loginMethod == "phone") {
+    if (app->hud.modal == "login" && app->music.isSmsLogin()) {
         app->music.sendLoginCode(phone);
         wake();
     }
@@ -1580,6 +1580,13 @@ bool Engine::keyEventImpl(int keyCode, int modifiers, QString text, bool autoRep
             return false;
         }
         text = keyCode == Qt::Key_PageUp ? "PageUp" : "PageDown";
+        break;
+    case Qt::Key_Home:
+    case Qt::Key_End:
+        if (!archiveInputAvailable()) {
+            return false;
+        }
+        text = keyCode == Qt::Key_Home ? "Home" : "End";
         break;
     case Qt::Key_Return:
     case Qt::Key_Enter:
@@ -1739,6 +1746,11 @@ void Engine::handleNavigationKey(const QString &value, bool command, bool fromGa
         int step = trackStep;
         if (value == "PageUp" || value == "PageDown") {
             step = value == "PageUp" ? -8 : 8;
+        } else if (value == "Home" || value == "End") {
+            // 这里只计算 3D 资料库的滚动步长；实际选曲、补页与播放/预览语义由 HUD 的
+            // archiveSelectTrack 统一处理，目标同样取自 archiveJumpTarget。
+            const int target = music.archiveJumpTarget(value == "End");
+            step = target - std::max(0, music.archiveTrackIndex());
         }
         if (step != 0) {
             const auto count = music.libraryItems().size();
@@ -4714,7 +4726,7 @@ void Engine::importImpulse(QUrl url) {
 }
 
 void Engine::importPluginPackage(QUrl url) {
-    if (!m_pluginImports.contains(url) && m_pluginImports.size() < 16) {
+    if (PlatformFeatures::ExternalPlugins && !m_pluginImports.contains(url) && m_pluginImports.size() < 16) {
         m_pluginImports.enqueue(std::move(url));
         startNextPluginImport();
     }

@@ -1,5 +1,8 @@
 #pragma once
 #include "AudioPlayer.h"
+#ifdef RHINE_ECHO_SIREN_TEST
+#include "EchoSiren.h"
+#endif
 #include "PlatformFeatures.h"
 #include "PlaybackDiagnostics.h"
 #include <QCache>
@@ -226,6 +229,9 @@ class Host : public QObject {
     quint64 imageCacheGeneration = 0;
     mutable qint64 lastMediaUpdate = 0;
     QNetworkAccessManager network;
+#ifdef RHINE_ECHO_SIREN_TEST
+    EchoSiren sirenTest;
+#endif
     void markPluginRuntimeFailure(const QString &id, const QString &reason);
     mutable QCache<QString, QImage> images{32 * 1024};
     mutable QCache<QString, QImage> thumbnailImages{8 * 1024};

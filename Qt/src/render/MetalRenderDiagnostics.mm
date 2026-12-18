@@ -1,4 +1,5 @@
 #include "MetalRenderDiagnostics.h"
+#include "../AppBrand.h"
 
 #include <QList>
 #include <QQuickWindow>
@@ -99,11 +100,11 @@ void setMetalDiagnosticsEnabled(bool enabled) {
 }
 
 void markMetalDiagnosticsRecording(bool recording) {
-    static const os_log_t log = os_log_create("com.rhine.music", OS_LOG_CATEGORY_POINTS_OF_INTEREST);
+    static const os_log_t log = os_log_create(RHINE_LOG_SUBSYSTEM, OS_LOG_CATEGORY_POINTS_OF_INTEREST);
     if (recording) {
-        os_signpost_interval_begin(log, OS_SIGNPOST_ID_EXCLUSIVE, "Rhine Performance Recording");
+        os_signpost_interval_begin(log, OS_SIGNPOST_ID_EXCLUSIVE, RHINE_SHORT_NAME " Performance Recording");
     } else {
-        os_signpost_interval_end(log, OS_SIGNPOST_ID_EXCLUSIVE, "Rhine Performance Recording");
+        os_signpost_interval_end(log, OS_SIGNPOST_ID_EXCLUSIVE, RHINE_SHORT_NAME " Performance Recording");
     }
 }
 

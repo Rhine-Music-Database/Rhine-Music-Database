@@ -1,3 +1,4 @@
+#include "AppBrand.h"
 #include "ResponsiveHudCanvas.h"
 #include "PlaybackCapabilities.h"
 #include "ToolbarIcons.h"
@@ -463,9 +464,9 @@ void ResponsiveHudCanvas::endContent() {
 void ResponsiveHudCanvas::terminalHeader(const QString &title, const QString &code, const QString &identifier,
                                          double titleLeft) {
     // 品牌信息分列两端，为灵动岛保留中央留白。
-    text("RHINE LAB", 23, 22, 17, 115, "bold");
+    text(RHINE_HUD_BRAND, 23, 22, 17, 115, "bold");
     text("AUDIO TERMINAL", 23, 43, 7, 115, "regular", muted);
-    rightText("RL–004", 370, 29, 7, "regular", muted);
+    rightText(RHINE_TERMINAL_CODE, 370, 29, 7, "regular", muted);
     text(title, titleLeft, 66, 23, titleLeft == 20. ? 290. : 356. - titleLeft, "demibold");
     fill({20, 101, 25, 14}, amber);
     centered(code, 32.5, 108, 8, "demibold", m_glass ? paper : ink);
@@ -490,7 +491,7 @@ void ResponsiveHudCanvas::header(QString title, bool back, bool libraryBack, boo
         hit({16, 76, 44, 44}, "close-modal", "返回");
     }
     const double x = back ? 74 : 20;
-    text("RHINE LAB / AUDIO ARCHIVE", x, 69, 8, libraryBack ? 175 : 240, "regular", muted);
+    text(RHINE_HUD_BRAND " / AUDIO ARCHIVE", x, 69, 8, libraryBack ? 175 : 240, "regular", muted);
     text(title, x, 87, 25, libraryBack ? 185 : back ? 246 : 300, "demibold");
     if (libraryBack) {
         // 独立资料库里左右切换没有意义，右上角改成显眼返回按钮。

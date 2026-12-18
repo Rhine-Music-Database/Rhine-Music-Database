@@ -1,3 +1,4 @@
+#include "AppBrand.h"
 #include "ResponsiveHudLayout.h"
 #include "PlaybackCapabilities.h"
 #include "GlassPlayerBar.h"
@@ -296,7 +297,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     } else if (quality) {
         c.icon("back", 22, 78, 22);
         c.hit({10, 64, 46, 50}, "close-modal", "返回");
-        c.text("RHINE LAB / AUDIO QUALITY", 57, 64, 9, 310, "demibold", c.muted);
+        c.text(RHINE_HUD_BRAND " / AUDIO QUALITY", 57, 64, 9, 310, "demibold", c.muted);
         c.text("播放音质", 57, 81, 26, 310, "demibold");
     } else if (terminalPage) {
         if (scopedPlaylistSearch) {
@@ -439,7 +440,8 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         } else if (modal == "settings" || modal == "tuning") {
             activeTab = QStringLiteral("settings");
         }
-        player(c, glyphs, lyric, activeTab, source["glassSeekFocus"].toDouble(), nativeTabs);
+        player(c, glyphs, lyric, activeTab, source["glassSeekFocus"].toDouble(), nativeTabs,
+               source["discoverAvailable"].toBool(true));
     }
     if (m_songOptionsExpanded && (m_song || m_lyricsPage)) {
         optionsSheet(c, source);
@@ -453,7 +455,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     }
 }
 void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, Glyphs &glyphs, bool immersive, const QString &active,
-                                 double seekFocus, bool nativeTabs) {
+                                 double seekFocus, bool nativeTabs, bool discoverAvailable) {
     if (c.appleGlass() && immersive) {
         constexpr double marginX = 20.;
         constexpr double barWidth = 393. - 2. * marginX;
@@ -521,10 +523,24 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, Glyphs &glyphs, bool im
         return;
     }
 
-    QStringList routesNav, titles;
+    QStringList routesNav, titles, symbolsNav, captions;
     for (const auto &tab : hudGlassTabs) {
+        const auto route = QLatin1String(tab.route);
+        if (route == "discover" && !discoverAvailable) {
+            continue;
+        }
         routesNav.append(QString::fromLatin1(tab.route));
         titles.append(QString::fromUtf8(tab.title));
+        symbolsNav.append(QString::fromLatin1(tab.symbol));
+        if (route == "home") {
+            captions.append("ARCHIVE");
+        } else if (route == "discover") {
+            captions.append("DISCOVER");
+        } else if (route == "search") {
+            captions.append("SEARCH");
+        } else {
+            captions.append("SETTINGS");
+        }
     }
     if (nativeTabs && !immersive) {
         int activeIndex = -1;
@@ -644,8 +660,7 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, Glyphs &glyphs, bool im
             const QRectF slot(innerLeft + index * slotWidth, tabTop, slotWidth, GlassTabHeight);
             const bool selected = active == routesNav[index];
             const QJsonArray fg = selected ? c.amber : QJsonArray{.91, .94, .99, .86};
-            c.symbol(QString::fromLatin1(hudGlassTabs[index].symbol), slot.center().x(), tabTop + 21., 19.,
-                     "medium", fg);
+            c.symbol(symbolsNav[index], slot.center().x(), tabTop + 21., 19., "medium", fg);
             c.centered(titles[index], slot.center().x(), tabTop + 44., 10.5,
                        selected ? "demibold" : "regular", fg);
             c.hit(slot, routesNav[index], titles[index]);
@@ -716,7 +731,6 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, Glyphs &glyphs, bool im
         const double navHeight = std::max(0., m_height - BottomGestureInset - nav);
         c.fill({0, nav, 393, .7}, c.line);
 
-        const QStringList captions{"ARCHIVE", "DISCOVER", "SEARCH", "SETTINGS"};
         const int activeIndex = routesNav.indexOf(active);
         if (activeIndex >= 0) {
             c.fill({tabIndicator("navigation", activeIndex * cellWidth + 12), nav, cellWidth - 24, 2},

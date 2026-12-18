@@ -4,6 +4,11 @@
 
 // 平台特性宏
 namespace PlatformFeatures {
+#ifdef RHINE_APP_STORE
+inline constexpr bool ExternalPlugins = false;
+#else
+inline constexpr bool ExternalPlugins = true;
+#endif
 #ifdef Q_OS_IOS
 bool isIPad();
 bool isIPhone();

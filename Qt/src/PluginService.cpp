@@ -1,4 +1,5 @@
 #include "PluginService.h"
+#include "PluginSettings.h"
 #include "AppStorage.h"
 #include "PluginControl.h"
 #include "PluginPackage.h"
@@ -96,6 +97,9 @@ QString PluginCatalog::pluginDirectory(const QString &id) const {
 }
 
 QJsonArray PluginCatalog::installedPluginManifests() const {
+#ifdef RHINE_APP_STORE
+    return {};
+#endif
     QMap<QString, QJsonObject> byId;
     const QStringList roots{pluginRoot(), QDir(root).absoluteFilePath("MusicBridge/local-plugins")};
     for (const auto &directory : roots) {
@@ -260,6 +264,13 @@ QJsonObject ThirdPartyPlugins::environment(const QString &service, const QString
         value.replace("$variant", serviceVariant);
         value.replace("$dataDir", dataDir);
         env.insert(it.key(), value);
+    }
+    const auto stored = AppStorage::settings();
+    for (const auto &value : ProviderRegistry::instance().pluginSettings(service)) {
+        const auto definition = value.toObject();
+        const auto id = definition.value("id").toString();
+        const auto saved = stored.value("panel/" + PluginSettings::preferenceKey(service, id)).toString();
+        env.insert(PluginSettings::envName(definition), PluginSettings::effectiveValue(definition, saved));
     }
     return env;
 }

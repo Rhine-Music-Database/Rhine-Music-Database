@@ -1,3 +1,4 @@
+#include "AppBrand.h"
 #include "PluginPackage.h"
 #include "MusicData.h"
 #include <QScopedValueRollback>
@@ -361,7 +362,7 @@ void NativeHud::paintModal(double width, bool glass) {
             button(label, bounds.x() + 10, bounds.y() + 11 + index * 42, bounds.width() - 20, 42,
                    "player:lyrics-source:" + sources[index], 15);
         }
-        if (isSirenTrack && !lyricsSourceNotice.isEmpty()) {
+        if (PlatformFeatures::ExternalPlugins && isSirenTrack && !lyricsSourceNotice.isEmpty()) {
             limited(lyricsSourceNotice, bounds.x() + 14, bounds.y() + 110, 13, bounds.width() - 28);
             button(QStringLiteral("打开插件市场"), bounds.x() + 10, bounds.y() + 150, bounds.width() - 20,
                    40, "plugins", 14);
@@ -378,7 +379,7 @@ void NativeHud::paintModal(double width, bool glass) {
     const auto x = bounds.x();
     const auto y = bounds.y();
     const auto usable = bounds.width();
-    if (!glass) {
+    if (!glass && modal != "saved") {
         fill(x, y, usable, 836,
              dark ? QJsonArray{0.15, 0.15, 0.15, 1, "calibratedWhite"} : QJsonArray{0.929, 0.922, 0.894, 1});
     }
@@ -392,6 +393,12 @@ void NativeHud::paintModal(double width, bool glass) {
     }
     if (modal == "audio-cache") {
         audioCachePanel(x, y, usable);
+        m_modalControls = false;
+        restore();
+        return;
+    }
+    if (modal == "saved") {
+        savedPanel(x, y, usable);
         m_modalControls = false;
         restore();
         return;
@@ -418,7 +425,7 @@ void NativeHud::paintModal(double width, bool glass) {
         category = "PLUGIN MANAGEMENT";
     }
     const bool pluginPage = modal == "plugins" || modal == "plugin-detail";
-    text("RHINE LAB / MUSIC DATABASE / " + category, x + 53, y + 37,
+    text(RHINE_HUD_BRAND " / MUSIC DATABASE / " + category, x + 53, y + 37,
          pluginPage ? 12 : (modal == "settings" ? 14 : 11));
     button("← 返回", x + usable - 220, y + 18, 167, 54,
            modal == "desktop-lyrics"    ? "desktop-lyrics:back"

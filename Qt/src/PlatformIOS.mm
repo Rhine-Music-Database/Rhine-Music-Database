@@ -1,4 +1,5 @@
 #include "AppIdentity.h"
+#include "AppBrand.h"
 #include "Host.h"
 #include "PlatformFeatures.h"
 #include <QFileInfo>
@@ -82,7 +83,7 @@ class PlaybackBackgroundTask final : public QObject {
     PlaybackBackgroundTask() {
         const QPointer guard(this);
         auto *application = [UIApplication sharedApplication];
-        m_task = [application beginBackgroundTaskWithName:@"Rhine playback preparation"
+        m_task = [application beginBackgroundTaskWithName:@RHINE_SHORT_NAME " playback preparation"
                                         expirationHandler:^{
                                           if (guard) {
                                               guard->finish();

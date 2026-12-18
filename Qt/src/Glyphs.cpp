@@ -18,6 +18,7 @@
 #include <QRegularExpression>
 #include <cmath>
 #include "render/HudPaintStats.h"
+#include "PoolTaskGuard.h"
 #ifdef Q_OS_DARWIN
 #include "AppleHudGlass.h"
 #include <QDataStream>
@@ -118,6 +119,16 @@ Glyphs::RegisteredFonts Glyphs::registeredFonts() const {
     return {resourceRoot, layoutFamilies};
 }
 
+static QString hudFontFile(const QString &root, const QString &weight) {
+#ifdef RHINE_APP_STORE
+    QString style = weight == "demibold" ? QStringLiteral("Medium") : weight;
+    style[0] = style.at(0).toUpper();
+    return root + "/fonts/HarmonyOS_Sans_SC_" + style + ".ttf";
+#else
+    return root + "/RhineMiSans-" + weight + ".otf";
+#endif
+}
+
 Glyphs::Glyphs(const QString &root) : Glyphs(root, nullptr) {
 }
 
@@ -130,7 +141,7 @@ Glyphs::Glyphs(const QString &root, const QHash<QString, QString> *registeredFam
         layoutFamilies = *registeredFamilies;
     }
     for (auto weight : {"light", "regular", "demibold", "bold"}) {
-        const auto file = root + "/RhineMiSans-" + weight + ".otf";
+        const auto file = hudFontFile(root, weight);
         fonts[weight] = QRawFont(file, 1000, QFont::PreferNoHinting);
         if (!registeredFamilies) {
             const int id = QFontDatabase::addApplicationFont(file);
@@ -139,6 +150,7 @@ Glyphs::Glyphs(const QString &root, const QHash<QString, QString> *registeredFam
         }
     }
     fonts["symbols"] = loadFont(root + "/NotoSansSymbols2-Regular.ttf");
+#ifndef RHINE_APP_STORE
     const auto data = load(root + "/misans-glyphs.json");
     for (auto font = data.begin(); font != data.end(); ++font) {
         auto entries = font.value().toObject()["glyphs"].toObject();
@@ -154,6 +166,7 @@ Glyphs::Glyphs(const QString &root, const QHash<QString, QString> *registeredFam
             lettering[it.key()].append({o["width"].toDouble(), path(o["path"].toString())});
         }
     }
+#endif
 }
 Glyphs::~Glyphs() {
     // 先丢弃排队任务，并等运行中的任务归还缓存。此时不持有 mutex。
@@ -433,26 +446,30 @@ void Glyphs::prefetch(const QVector<QPair<QString, QString>> &items) {
     m_prefetchPool.start([this, pending = std::move(pending)] {
         // QRawFont 只能在创建它的线程中使用，后台仅与绘制线程共享缓存的轮廓。
         thread_local QHash<QString, QRawFont> workerFonts;
-        if (workerFonts.isEmpty() && !m_stoppingPrefetch.load()) {
-            for (auto weight : {"light", "regular", "demibold", "bold"}) {
-                const auto file = resourceRoot + "/RhineMiSans-" + weight + ".otf";
-                workerFonts.insert(weight, QRawFont(file, 1000, QFont::PreferNoHinting));
-            }
-            const auto symbols = resourceRoot + "/NotoSansSymbols2-Regular.ttf";
-            workerFonts.insert("symbols", QRawFont(symbols, 1000, QFont::PreferNoHinting));
-        }
-        for (const auto &item : pending) {
-            if (m_stoppingPrefetch.load()) {
-                return;
-            }
-            QMutexLocker lock(&mutex);
-            if (item.needsLayout) {
-                layoutText(item.text, item.weight, 0, workerFonts);
-            } else {
-                for (const auto ch : item.text) {
-                    glyph(QString(ch), item.weight, workerFonts);
+        if (!Rhine::runPoolTask("glyph-prefetch", [&] {
+                if (workerFonts.isEmpty() && !m_stoppingPrefetch.load()) {
+                    for (auto weight : {"light", "regular", "demibold", "bold"}) {
+                        const auto file = hudFontFile(resourceRoot, weight);
+                        workerFonts.insert(weight, QRawFont(file, 1000, QFont::PreferNoHinting));
+                    }
+                    const auto symbols = resourceRoot + "/NotoSansSymbols2-Regular.ttf";
+                    workerFonts.insert("symbols", QRawFont(symbols, 1000, QFont::PreferNoHinting));
                 }
-            }
+                for (const auto &item : pending) {
+                    if (m_stoppingPrefetch.load()) {
+                        return;
+                    }
+                    QMutexLocker lock(&mutex);
+                    if (item.needsLayout) {
+                        layoutText(item.text, item.weight, 0, workerFonts);
+                    } else {
+                        for (const auto ch : item.text) {
+                            glyph(QString(ch), item.weight, workerFonts);
+                        }
+                    }
+                }
+            })) {
+            workerFonts.clear();
         }
     });
 }
