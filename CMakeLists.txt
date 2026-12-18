@@ -1251,6 +1251,10 @@ set_tests_properties(
         ENVIRONMENT
         "QT_QPA_PLATFORM=${RHINE_OFFLINE_QPA};RHINE_RESOURCES=${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
 
+# 键入焦点回归：真实 Overlay.qml 在离屏窗口里走「搜索页 → 丢失键入 → 关闭搜索 → Space 到 Engine」。
+add_test(NAME qt_input_focus_regression COMMAND RhineMusicDatabase --check-input-focus)
+set_tests_properties(qt_input_focus_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 qt_add_executable(RhineGlyphsRegression Qt/tests/GlyphsChecks.cpp)
 qt_add_executable(RhineDiscLabelCacheRegression Qt/tests/DiscLabelCacheChecks.cpp)
 target_link_libraries(RhineDiscLabelCacheRegression PRIVATE RhineCore)

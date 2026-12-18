@@ -114,6 +114,8 @@ class NativeHud : public QObject {
     void revealLyricsControls();
     void form(QJsonObject fields);
     void openModal(QString kind, bool returning = false);
+    /// 仅离屏回归测试使用：绕过 local/siren 对表单类弹窗的限制。
+    void openModalForTest(const QString &kind);
     void closeModal();
     void confirmPluginInitialization(const QString &providerName, std::function<void()> confirmed);
     void setStartupProgress(double progress, QString status);
@@ -416,6 +418,8 @@ class NativeHud : public QObject {
 
   private:
     void reportArchiveScroll();
+
+    bool m_testModalBypass = false;
 
     struct TrackRulerRow {
         double centerY = 0;

@@ -304,11 +304,11 @@ void NativeHud::openModal(QString kind, bool returning) {
     m_sortRequest.reset();
     lyricsSourceNotice.clear();
     playlistSearchActive = false;
-    if (m_music->isLocal() &&
+    if (!m_testModalBypass && m_music->isLocal() &&
         QStringList{"login", "quality", "playlist-picker", "playlist-form"}.contains(kind)) {
         return;
     }
-    if (m_music->isSiren() && kind == "login") {
+    if (!m_testModalBypass && m_music->isSiren() && kind == "login") {
         return;
     }
     if (kind == "discover" && m_music->isLocal()) {
@@ -441,6 +441,12 @@ void NativeHud::openModal(QString kind, bool returning) {
         desktopLyricsScroll = 0;
         refreshDesktopLyricsLayout();
     }
+}
+
+void NativeHud::openModalForTest(const QString &kind) {
+    m_testModalBypass = true;
+    openModal(kind);
+    m_testModalBypass = false;
 }
 
 void NativeHud::closeModal() {

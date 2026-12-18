@@ -133,6 +133,10 @@ class Engine : public QObject {
     Q_INVOKABLE bool keyEvent(int key, int modifiers, QString text, bool autoRepeat = false);
     /// 真正的按键处理；keyEvent 负责探针记录后转发。
     bool keyEventImpl(int key, int modifiers, QString text, bool autoRepeat = false);
+    /// 到达 Engine 的按键次数；键入焦点回归测试用它判断 Space 有没有被输入框吃掉。
+    int keyEventCount() const { return m_keyEventCount; }
+    /// 仅 --check-input-focus 使用：打开测试动作（test:*），正常启动不注册。
+    void enableTestActions() { m_testActions = true; }
     Q_INVOKABLE void searchAccepted(QString text, int modifiers);
     Q_INVOKABLE void wheelInput(double x, double y, double pixelDelta, double angleDelta);
     Q_INVOKABLE void adjustPlayer(QString control, double x, double width);
@@ -505,6 +509,8 @@ class Engine : public QObject {
     };
     // 环形窗口只由渲染线程写（recordRender 的调用方），其他线程只读原子峰值。
     std::array<LedgerSlot, kLedgerWindow> m_ledgerWindow{};
+    int m_keyEventCount = 0;
+    bool m_testActions = false;
     int m_ledgerCursor = 0;
     int m_ledgerFilled = 0;
     std::atomic<quint64> m_resourcesPeak{0};

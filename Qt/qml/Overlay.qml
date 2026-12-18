@@ -23,6 +23,8 @@ Item {
     // 也能得到同一套舞台坐标。height 为 0 时避免除零（离屏窗口创建到设尺寸之间会短暂为 0）。
     property real stageScale: height > 0 ? height / 1080 : 1
     property real stageWidth: width / stageScale
+    // 搜索页关闭时把键入焦点交回快捷键层；输入框可能比 modal 晚一步隐藏。
+    property string focusLastModal: ""
     HoverHandler {
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         onPointChanged: {
@@ -96,6 +98,14 @@ Item {
         target: rhine
         function onClearCredentials() {
             overlay.clearCredentials();
+        }
+        function onStateChanged() {
+            const modal = rhine.state.modal || "";
+            const previous = overlay.focusLastModal;
+            overlay.focusLastModal = modal;
+            if (previous !== "" && modal === "") {
+                overlay.focusInputLayer();
+            }
         }
     }
     Loader {
@@ -198,6 +208,7 @@ Item {
     // 透明 QML 输入层使用原舞台坐标；可见画面由同一份字形和材质绘制。
     MouseArea {
         id: inputLayer
+        objectName: "inputLayer"
         anchors.fill: parent
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton
@@ -229,7 +240,8 @@ Item {
             wheel.accepted = true;
         }
         Keys.onPressed: function (event) {
-            event.accepted = rhine.keyEvent(event.key, event.modifiers, event.text, event.isAutoRepeat);
+            const accepted = rhine.keyEvent(event.key, event.modifiers, event.text, event.isAutoRepeat);
+            event.accepted = accepted;
         }
     }
     // 阻止事件进入资料库
