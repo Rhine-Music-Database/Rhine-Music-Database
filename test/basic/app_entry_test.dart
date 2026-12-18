@@ -2,7 +2,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:rhine_music_database/entry/entry_app.dart';
+import 'package:rhine_music_database/entry/platform_entry.dart';
 
 String _code(String path) => File(path)
     .readAsStringSync()
@@ -10,18 +10,18 @@ String _code(String path) => File(path)
     .replaceAll(RegExp(r'^\s*//[^\n]*', multiLine: true), '');
 
 void main() {
-  test('Flutter 入口只承载模式引导，不再以 BasicApp 为根', () {
+  test('Flutter 入口按平台选择宿主，Android 保持原生交接', () {
     final String entry = _code('lib/main.dart');
-    expect(entry, contains("import 'entry/entry_app.dart';"));
-    expect(entry, contains('runRhineApp(const EntryApp())'));
+    expect(entry, contains("import 'entry/platform_entry.dart';"));
+    expect(entry, contains('runRhineApp(const PlatformEntryApp())'));
     expect(entry, isNot(contains('BasicApp')));
     expect(entry, isNot(contains('MaterialApp')));
     expect(entry, isNot(contains('ConsentGate')));
     expect(entry, isNot(contains('runApp(')));
 
-    const EntryApp app = EntryApp();
-    expect(app.store, isNotNull);
-    expect(app.launcher, isNotNull);
+    const PlatformEntryApp app = PlatformEntryApp();
+    expect(app.linuxStore, isNull);
+    expect(app.fullBuilder, isNull);
   });
 
   test('共享启动先准备 binding 与系统栏，再挂载诊断包裹的 root', () {

@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 
 import '../domain/collection/local_collection_store.dart';
 import '../domain/mv/mv_controller.dart';
+import '../core/mode/mode_store.dart';
 import '../app/consent_gate.dart';
 import '../app/orientation_state.dart';
 import '../hud/input/hit_layer.dart';
@@ -284,6 +285,7 @@ class BasicApp extends StatefulWidget {
     this.mediaSessionPort,
     this.settingsPort,
     this.indexPool,
+    this.modeStore,
   }) : assert(
          indexPool == null || controller == null,
          'BasicApp.indexPool 只在自建 controller 时可用：'
@@ -326,6 +328,9 @@ class BasicApp extends StatefulWidget {
   /// （同 [mediaSessionPort] 的取向：测试/桌面预览注入任一端就退回同步兼容路径，
   /// 不在 widget 测试里起 worker isolate）。测试要验装配就显式注入确定性池。
   final BasicLibraryIndexPool? indexPool;
+
+  /// Linux 模式切换偏好；Android 保持原生模式存储。
+  final ModeStore? modeStore;
 
   @override
   State<BasicApp> createState() => _BasicAppState();
@@ -602,6 +607,7 @@ class _BasicAppState extends State<BasicApp> {
       collections: _collections,
       onLibrarySceneScroll: _onSceneScroll,
       bundle: widget.bundle,
+      modeStore: widget.modeStore,
     );
   }
 }
@@ -620,6 +626,7 @@ class _BasicShell extends StatefulWidget {
     required this.collections,
     this.onLibrarySceneScroll,
     this.bundle,
+    this.modeStore,
   });
 
   final BasicController controller;
@@ -641,6 +648,9 @@ class _BasicShell extends StatefulWidget {
 
   /// 平台 descriptor 的 asset 源（测试注入；生产 null = rootBundle）。
   final AssetBundle? bundle;
+
+  /// Linux 模式切换偏好；Android 保持原生模式存储。
+  final ModeStore? modeStore;
 
   @override
   State<_BasicShell> createState() => _BasicShellState();
@@ -2781,6 +2791,7 @@ class _BasicShellState extends State<_BasicShell>
                       alignment: Alignment.topLeft,
                       child: BasicPortraitSettingsPage(
                         stage: resolved,
+                        modeStore: widget.modeStore,
                         // 与竖屏画布同一口径：PortraitBands 的 stageScale = 逻辑宽/1080。
                         stageScale:
                             MediaQuery.sizeOf(inner).width /

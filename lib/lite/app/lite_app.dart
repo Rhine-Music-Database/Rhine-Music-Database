@@ -10,6 +10,7 @@ import '../../basic/basic_index_worker.dart';
 import '../../basic/basic_models.dart';
 import '../../basic/basic_player_preferences.dart';
 import '../../basic/siren_controller.dart';
+import '../../core/mode/mode_store.dart';
 import '../../data/settings/basic_settings_port.dart';
 import '../../data/storage/preference_store.dart';
 import '../../domain/account/login_controller.dart';
@@ -53,15 +54,17 @@ import '../widgets/lite_detail_flight.dart';
 import '../widgets/lite_display_scale.dart';
 import '../widgets/lite_frosted.dart';
 import '../widgets/lite_media_row.dart';
+import '../widgets/lite_mode_setting.dart';
 import '../widgets/lite_player_bar.dart';
 import 'lite_shell.dart';
 import 'lite_theme.dart';
 
 // [app] Lite 独立装配；仅共享业务类型与持久化端口。
 class LiteApp extends StatefulWidget {
-  const LiteApp({super.key, this.pluginManager});
+  const LiteApp({super.key, this.pluginManager, this.modeStore});
 
   final PluginManager? pluginManager;
+  final ModeStore? modeStore;
 
   @override
   State<LiteApp> createState() => _LiteAppState();
@@ -1058,6 +1061,9 @@ class _LiteAppState extends State<LiteApp> {
               ),
             ),
             onAudioSettings: _openAudioSettings,
+            modeControl: widget.modeStore == null
+                ? const LiteModeSetting()
+                : LiteModeSetting(store: widget.modeStore!),
           ),
           onRefresh: _refreshSettings,
           revision: (descriptor, _login, _login?.state, _restoring),
