@@ -670,7 +670,7 @@
       "ios": false,
       "windows": true,
       "macos": true,
-      "linux": false
+      "linux": true
     }
   },
   "guarantees": {
@@ -692,12 +692,12 @@
     "consentNotASettingsSection": true,
     "desktopLyricsPlatforms": [
       "windows",
-      "macos"
+      "macos",
+      "linux"
     ],
     "desktopLyricsHiddenOn": [
       "android",
-      "ios",
-      "linux"
+      "ios"
     ],
     "platformChooserRemovesLocalWhen": "!PlatformFeatures::LocalMusic",
     "androidPlatformChooserEntries": [

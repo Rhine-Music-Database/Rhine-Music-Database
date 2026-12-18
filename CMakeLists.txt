@@ -674,6 +674,34 @@ if(NOT RHINE_MOBILE_PLATFORM)
                                               Qt/src/TrayIcon.h)
     target_link_libraries(RhineMusicDatabase PRIVATE Qt6::Widgets)
 endif()
+if(NOT RHINE_MOBILE_PLATFORM AND (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+    # 桌面悬浮歌词：Windows 走原生分层窗口，Linux 用 QWindow::setMask 裁剪输入区域，
+    # 其余排版与设置页两者共用。
+    target_sources(RhineMusicDatabase
+                   PRIVATE Qt/src/DesktopLyricsView.cpp Qt/src/DesktopLyricsView.h
+                           Qt/src/DesktopLyricsWindow.cpp Qt/src/DesktopLyricsWindow.h
+                           Qt/src/DesktopLyricsInputRegion.h
+                           Qt/src/DesktopLyricsSettings.cpp Qt/src/DesktopLyricsSettings.h
+                           Qt/src/DesktopLyricsController.cpp Qt/src/DesktopLyricsController.h)
+endif()
+if(NOT RHINE_MOBILE_PLATFORM AND WIN32)
+    target_sources(RhineMusicDatabase PRIVATE Qt/src/DesktopLyricsWindowWindows.cpp)
+    target_link_libraries(RhineMusicDatabase PRIVATE user32)
+endif()
+if(NOT RHINE_MOBILE_PLATFORM AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_sources(RhineMusicDatabase PRIVATE Qt/src/DesktopLyricsWindowLinux.cpp)
+    # 桌面歌词在 X11 上只裁剪 ShapeInput，保留绘制；缺 xcb-shape 时回退到
+    # QWindow::setMask（会连绘制一起裁掉），因此有能力时优先用前者。
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(RHINE_XCB_SHAPE QUIET IMPORTED_TARGET GLOBAL xcb-shape xcb)
+    endif()
+    if(RHINE_XCB_SHAPE_FOUND)
+        target_compile_definitions(RhineMusicDatabase PRIVATE RHINE_HAVE_XCB_SHAPE=1)
+        target_link_libraries(RhineMusicDatabase PRIVATE PkgConfig::RHINE_XCB_SHAPE)
+    endif()
+    target_link_libraries(RhineMusicDatabase PRIVATE Qt6::GuiPrivate)
+endif()
 qt_finalize_executable(RhineMusicDatabase)
 # Android（FLUTTER-ONLY-ANDROID-20261117）：Android 包只由 Flutter 工程产出，Qt 侧只编 native。
 # RHINE_FLUTTER_HOST_ONLY=ON 时终结器仍会建出 ${target}_make_apk / _make_aab 等打包 target，

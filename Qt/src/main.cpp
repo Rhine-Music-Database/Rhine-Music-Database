@@ -40,7 +40,7 @@
 #include "PluginOpenRequest.h"
 #include <QPointer>
 #include <utility>
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX)
 #include "DesktopLyricsController.h"
 #include "DesktopLyricsSettings.h"
 #endif
@@ -1120,7 +1120,7 @@ int main(int argc, char **argv) {
     const bool hasNativeWindowSystem =
         platformName != QStringLiteral("offscreen") && platformName != QStringLiteral("minimal");
 #endif
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     // 悬浮歌词只在有原生窗口系统的桌面路径创建；窗口本身延迟到首次开启。
     std::unique_ptr<DesktopLyricsSettings> desktopLyricsSettings;
     std::unique_ptr<DesktopLyricsController> desktopLyricsController;
@@ -1251,7 +1251,7 @@ int main(int argc, char **argv) {
     (defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX))
             std::unique_ptr<DesktopTray> tray;
             tray = std::make_unique<DesktopTray>(shell->window(), backend.get(), &application);
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX)
             if (tray && desktopLyricsSettings) {
                 tray->attachDesktopLyrics(desktopLyricsSettings.get());
             }
@@ -1320,7 +1320,7 @@ int main(int argc, char **argv) {
     (defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX))
     std::unique_ptr<DesktopTray> tray;
     tray = std::make_unique<DesktopTray>(window, backend.get(), &application);
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     if (tray && desktopLyricsSettings) {
         tray->attachDesktopLyrics(desktopLyricsSettings.get());
     }
