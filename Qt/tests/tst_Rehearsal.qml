@@ -508,6 +508,22 @@ Item {
             pane.restoreAnalysisOptions();
             verify(!option.checked && !hint.visible);
         }
+        // 协议可能只占第一行，整个文本框的中线可能正好落在两行之间。
+        function termsLinkPoint(label) {
+            for (let line = 0; line < label.lineCount; ++line) {
+                const y = (line + 0.5) * label.height / label.lineCount;
+                let x = 0;
+                while (x < label.width && label.linkAt(x, y) !== "terms")
+                    ++x;
+                if (x >= label.width)
+                    continue;
+                const start = x;
+                while (x < label.width && label.linkAt(x, y) === "terms")
+                    ++x;
+                return Qt.point((start + x) / 2, y);
+            }
+            return null;
+        }
         function test_modelTerms() {
             model.ready = false;
             model.termsAccepted = false;
@@ -517,12 +533,11 @@ Item {
             const label = button("rehearsalModelTerms");
             for (const id of ["demucs", "roformer"]) {
                 model.modelId = id;
+                pane.textScale = id === "demucs" ? 1 : 1.25;
                 waitForRendering(pane);
-                let x = 0;
-                while (x < label.width && label.linkAt(x, label.height / 2) !== "terms")
-                    ++x;
-                verify(x < label.width);
-                mouseClick(label, x + 3, label.height / 2);
+                const link = termsLinkPoint(label);
+                verify(link !== null, id + " 协议链接不可点击，文字行数 " + label.lineCount);
+                mouseClick(label, link.x, link.y);
                 compare(model.action, ["terms", id]);
                 verify(!consent.checked && !model.termsAccepted && !start.enabled);
             }

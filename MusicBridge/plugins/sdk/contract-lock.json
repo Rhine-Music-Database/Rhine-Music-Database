@@ -4,7 +4,7 @@
     "frozenAt": "2026-11-20",
     "note": "Any contract change must update this file and follow the version policy in docs/插件系统.md.",
     "files": {
-        "MusicBridge/plugins/sdk/port.d.ts": "be76cfd20419b5bfddfa8bb1a00d36502d6da6d966d732e41b7698192160526e",
+        "MusicBridge/plugins/sdk/port.d.ts": "2c2c8412ffc9612299d9f2bafd704c99cd3d2daa9e1065af7c3465f27d38a2de",
         "MusicBridge/plugins/sdk/registry.d.ts": "831ae08a56631a0279c0479f2163668fe33d80a494d8587cceee69edcb398f71",
         "MusicBridge/plugins/sdk/manifest.schema.json": "2bd0a43ab00db7353157c5e4b5869fbd1697d39f3ca7c06f84e52793ba8bcfa3",
         "MusicBridge/plugins/sdk/compatibility.cjs": "e833d069319366c87e421765a557c82f52d0044b09ae0330c9d4a504efcc9eb1",
