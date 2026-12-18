@@ -154,7 +154,7 @@ bool desktopLyricsVisible(const SettingsContext &) {
 }
 
 bool closeVisible(const SettingsContext &) {
-#if defined(Q_OS_MACOS)
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     return true;
 #else
     return false;
@@ -1178,6 +1178,28 @@ const QVector<SettingDescriptor> &descriptors() {
              .titleZh = "桌面歌词",
              .actionLabel = "样式与同步",
              .visible = desktopLyricsVisible});
+        add({.id = "global-shortcuts-settings",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Action,
+             .binding = {.kind = BindingKind::Action, .action = "shortcuts:open"},
+             .order = 110,
+             .titleEn = "GLOBAL SHORTCUTS",
+             .titleZh = "全局快捷键",
+             .description = "自定义后台播放、音量、桌面歌词与主窗口快捷键",
+             .showDescription = true,
+             .actionLabel = "设置快捷键",
+             .visible = [](const SettingsContext &) { return PlatformFeatures::GlobalShortcuts; }});
+        add({.id = "archive-shortcuts-settings",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Action,
+             .binding = {.kind = BindingKind::Action, .action = "shortcuts:archive"},
+             .order = 111,
+             .titleEn = "ARCHIVE SHORTCUTS",
+             .titleZh = "资料库快捷键",
+             .description = "在资料库中播放选中歌曲、追加到播放队列或设为下一首。",
+             .showDescription = true,
+             .actionLabel = "设置快捷键",
+             .visible = desktopHudVisible});
         add({.id = "debug-mode",
              .section = SectionId::Performance,
              .kind = SettingKind::Choice,

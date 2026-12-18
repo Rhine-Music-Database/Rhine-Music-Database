@@ -219,7 +219,8 @@ bool checkSettingsSchema() {
         }
     }
 #endif
-    QStringList preferences{"theme", "case-appearance", "text-scale", "archive-mask", "play-button-style"};
+    QStringList preferences{"theme", "case-appearance", "app-mode", "text-scale", "archive-mask",
+                            "play-button-style"};
 #ifdef Q_OS_WIN
     preferences.append("taskbar-title");
 #endif
@@ -5921,6 +5922,10 @@ bool checkPortraitSettings(Host &host, Glyphs &glyphs, const QJsonObject &conten
     }
     hud.action("settings:category:graphics");
     draw();
+    if (PlatformFeatures::discRotationAvailable() && !hasAction(hud.hits, "disc-rotation")) {
+        hud.dragSettings(300.);
+        draw();
+    }
     const int discRotations = actionCount(hud.hits, "disc-rotation");
     if (PlatformFeatures::discRotationAvailable() && discRotations != 1) {
         qCritical() << "Graphics settings lost the disc rotation row";
