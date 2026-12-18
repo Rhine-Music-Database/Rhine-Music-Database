@@ -348,10 +348,12 @@ set(RHINE_APP_COMPILED_SOURCES ${RHINE_APP_SOURCES})
 list(FILTER RHINE_APP_COMPILED_SOURCES EXCLUDE REGEX
      "/(main|Engine|Icon|Hud|LyricsBackdrop|FrameProfiler|NativeScene[^/]*)\\.(cpp|h)$|/tests/|/fsr/|/fg/|/render/")
 list(APPEND RHINE_CORE_SOURCES ${RHINE_APP_COMPILED_SOURCES})
-if(ANDROID)
+if(NOT APPLE)
     list(APPEND RHINE_CORE_SOURCES
          Qt/src/render/ScenePostProcess.cpp
-         Qt/src/fsr/Fsr3Backend.cpp)
+         Qt/src/render/ScenePostProcess.h
+         Qt/src/fsr/Fsr3Backend.cpp
+         Qt/src/fsr/Fsr3Backend.h)
 endif()
 list(REMOVE_ITEM RHINE_APP_SOURCES ${RHINE_APP_COMPILED_SOURCES})
 # 场景、字形、资料库与 HUD 由主应用目标直接链接。
@@ -593,6 +595,34 @@ target_link_libraries(
             Qt6::Network
             Qt6::Concurrent
             Qt6::Multimedia)
+if(NOT RHINE_MOBILE_PLATFORM)
+    target_sources(RhineMusicDatabase PRIVATE Qt/tests/PlaybackServiceChecks.cpp
+                                              Qt/tests/WindowTransitionChecks.cpp)
+    # 后台可执行文件不链接 Qt Quick、QML 或任何渲染资源。
+    qt_add_executable(
+        RhinePlaybackService
+        Qt/src/playback_main.cpp
+        Qt/src/PlaybackService.cpp
+        Qt/src/PlaybackService.h
+        Qt/src/InterfaceSession.cpp
+        Qt/src/InterfaceSession.h)
+    target_link_libraries(RhinePlaybackService PRIVATE RhinePlaybackCore)
+    target_include_directories(RhinePlaybackService PRIVATE Qt/src)
+    qt_add_resources(
+        RhinePlaybackService
+        "service_icons"
+        PREFIX
+        "/icons"
+        BASE
+        "Assets/icons"
+        FILES
+        Assets/icons/icon-256.png)
+    if(UNIX)
+        set_target_properties(RhinePlaybackService PROPERTIES INSTALL_RPATH "\$ORIGIN/../lib")
+        install(TARGETS RhinePlaybackService RUNTIME DESTINATION bin)
+    endif()
+    add_dependencies(RhineMusicDatabase RhinePlaybackService)
+endif()
 if(ANDROID)
     # 平台源码、Node 运行时、包元数据与内嵌资源都在 Qt/Android.cmake 里装配。 放在 APPLE/UNIX 之前：Android 同时满足 UNIX，走错分支会把
     # PlatformLinux.cpp 编进来（它按桌面目录查找 orpheus:// 处理器）。
@@ -637,7 +667,10 @@ if(ANDROID AND RHINE_FLUTTER_HOST_ONLY)
 endif()
 if(NOT RHINE_MOBILE_PLATFORM)
     target_sources(RhineMusicDatabase PRIVATE Qt/src/MvController.cpp Qt/src/MvController.h
-                                              Qt/src/DesktopWallpaper.cpp Qt/src/DesktopWallpaper.h)
+                                              Qt/src/DesktopWallpaper.cpp Qt/src/DesktopWallpaper.h
+                                              Qt/src/DesktopTray.cpp Qt/src/DesktopTray.h
+                                              Qt/src/TrayIcon.h)
+    target_link_libraries(RhineMusicDatabase PRIVATE Qt6::Widgets)
 endif()
 qt_finalize_executable(RhineMusicDatabase)
 # Android（FLUTTER-ONLY-ANDROID-20261117）：Android 包只由 Flutter 工程产出，Qt 侧只编 native。
