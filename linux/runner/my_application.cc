@@ -1,6 +1,7 @@
 #include "my_application.h"
 
 #include <flutter_linux/flutter_linux.h>
+#include <unistd.h>
 #ifdef GDK_WINDOWING_X11
 #include <gdk/gdkx.h>
 #endif
@@ -117,6 +118,12 @@ static gchar* full_host_executable() {
   return g_build_filename(executable_dir, "bin", "rhine-fullmode", nullptr);
 }
 
+// FullMode must outlive the Flutter launcher and any controlling terminal.
+static void detach_child_session(gpointer user_data) {
+  (void)user_data;
+  (void)setsid();
+}
+
 static void launch_mode_method_call_cb(FlMethodChannel* channel,
                                        FlMethodCall* method_call,
                                        gpointer user_data) {
@@ -167,8 +174,10 @@ static void launch_mode_method_call_cb(FlMethodChannel* channel,
   g_autofree gchar* working_directory = g_path_get_dirname(executable_dir);
   g_autoptr(GError) spawn_error = nullptr;
   if (!g_spawn_async(working_directory, reinterpret_cast<gchar**>(argv->pdata),
-                     nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr,
-                     &spawn_error)) {
+                     nullptr,
+                     static_cast<GSpawnFlags>(G_SPAWN_DEFAULT |
+                                              G_SPAWN_STDIN_FROM_DEV_NULL),
+                     detach_child_session, nullptr, nullptr, &spawn_error)) {
     respond_method_error(
         method_call, "LAUNCH_FAILED",
         spawn_error != nullptr ? spawn_error->message
