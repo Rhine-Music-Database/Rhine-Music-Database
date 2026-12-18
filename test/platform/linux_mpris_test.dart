@@ -320,6 +320,23 @@ void main() {
       const DBusMethodCall(
         sender: null,
         interface: mprisRootInterface,
+        name: 'Raise',
+      ),
+    );
+    expect(actions.last, 'raise');
+    expect(
+      (await _property(
+        object,
+        mprisRootInterface,
+        'CanRaise',
+      ))!.asBoolean(),
+      isTrue,
+    );
+
+    await object.handleMethodCall(
+      const DBusMethodCall(
+        sender: null,
+        interface: mprisRootInterface,
         name: 'Quit',
       ),
     );
@@ -351,8 +368,12 @@ void main() {
   test('Linux media session port wires MPRIS actions and state', () async {
     final _FakeMprisSession session = _FakeMprisSession();
     late void Function(String) emitAction;
+    int raises = 0;
     final LinuxMediaSessionPort port = LinuxMediaSessionPort(
       cacheDirectory: () async => null,
+      onRaise: () async {
+        raises += 1;
+      },
       startMpris: (void Function(String) onAction, _) async {
         emitAction = onAction;
         return session;
@@ -362,10 +383,13 @@ void main() {
     expect(await port.ensureStarted(), isTrue);
     final Future<String> action = port.actions.first;
     emitAction('pause');
+    emitAction('raise');
+    await pumpEventQueue();
     expect(
       await action.timeout(const Duration(milliseconds: 100)),
       'pause',
     );
+    expect(raises, 1);
     const MediaSessionState state = MediaSessionState(
       playing: true,
       positionMs: 100,

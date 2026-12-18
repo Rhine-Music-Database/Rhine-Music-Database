@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,6 +20,7 @@ import 'package:rhine_music_database/hud/modals/modal_shell.dart';
 import 'package:rhine_music_database/hud/modals/settings_modal.dart';
 import 'package:rhine_music_database/hud/protocol/hud_hit.dart';
 import 'package:rhine_music_database/hud/widgets/settings_row.dart';
+import 'package:rhine_music_database/platform/linux_window.dart';
 
 /// 播放端口替身：只记录 dispose，播放方法全部是空操作。
 class _FakeAudio implements BasicAudioPort {
@@ -80,6 +82,27 @@ class _ShellController extends BasicController {
   }
 }
 
+class _FakeWindowPort implements LinuxWindowPort {
+  int toggles = 0;
+  int raises = 0;
+  bool fullscreen = false;
+
+  @override
+  Future<bool> isFullscreen() async => fullscreen;
+
+  @override
+  Future<bool> toggleFullscreen() async {
+    toggles += 1;
+    fullscreen = !fullscreen;
+    return fullscreen;
+  }
+
+  @override
+  Future<void> raiseWindow() async {
+    raises += 1;
+  }
+}
+
 class _StubGlyphBundle extends AssetBundle {
   static const String _glyphTable =
       '{"light":{"units":1000,"ascent":1044,"descent":-282,"glyphs":{}}}';
@@ -108,6 +131,7 @@ Future<({_ShellController controller, MemoryBasicSettingsPort port})> pumpShell(
   Map<String, String> values = const <String, String>{},
   BasicSettingsPackageInfo package = BasicSettingsPackageInfo.unknown,
   bool failWrites = false,
+  LinuxWindowPort? windowPort,
 }) async {
   tester.view.physicalSize = const Size(1920, 1080);
   tester.view.devicePixelRatio = 1;
@@ -128,6 +152,7 @@ Future<({_ShellController controller, MemoryBasicSettingsPort port})> pumpShell(
     audio: audio,
     bundle: _StubGlyphBundle(),
     settingsPort: port,
+    windowPort: windowPort,
   ));
   await tester.pump();
   await tester.pump();
@@ -301,6 +326,28 @@ void main() {
     }
 
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Linux settings exposes fullscreen and invokes the window port',
+      (WidgetTester tester) async {
+    final _FakeWindowPort windowPort = _FakeWindowPort();
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    try {
+      await pumpShell(tester, windowPort: windowPort);
+      final BasicSettingsWindow window = await openSettings(tester);
+      expect(window.model.rowIds, contains('window'));
+
+      await tapVisible(
+        tester,
+        rowControl('window'),
+        what: 'Linux 窗口显示动作行',
+      );
+      expect(windowPort.toggles, 1);
+      expect(find.byType(BasicSettingsWindow), findsOneWidget);
+    } finally {
+      await tester.pumpWidget(const SizedBox());
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 
   testWidgets('appearance write persists and flips the real HUD dark state',

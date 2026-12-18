@@ -10,9 +10,107 @@
 struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
+  GtkWindow* window;
+  FlMethodChannel* window_channel;
+  gboolean fullscreen;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
+
+static void window_destroyed_cb(GtkWidget* widget, gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  if (self->window == GTK_WINDOW(widget)) {
+    self->window = nullptr;
+  }
+}
+
+static gboolean window_state_event_cb(GtkWidget* widget,
+                                      GdkEventWindowState* event,
+                                      gpointer user_data) {
+  (void)widget;
+  MyApplication* self = MY_APPLICATION(user_data);
+  self->fullscreen =
+      (event->new_window_state & GDK_WINDOW_STATE_FULLSCREEN) != 0;
+  return FALSE;
+}
+
+static void toggle_fullscreen(MyApplication* self) {
+  GtkWindow* window = self->window;
+  if (window == nullptr) {
+    return;
+  }
+  self->fullscreen = !self->fullscreen;
+  if (self->fullscreen) {
+    gtk_window_fullscreen(window);
+  } else {
+    gtk_window_unfullscreen(window);
+  }
+}
+
+static void fullscreen_action_cb(GSimpleAction* action,
+                                 GVariant* parameter,
+                                 gpointer user_data) {
+  (void)action;
+  (void)parameter;
+  toggle_fullscreen(MY_APPLICATION(user_data));
+}
+
+static void respond_window_error(FlMethodCall* method_call,
+                                 const gchar* code,
+                                 const gchar* message) {
+  g_autoptr(FlMethodResponse) response = FL_METHOD_RESPONSE(
+      fl_method_error_response_new(code, message, nullptr));
+  g_autoptr(GError) error = nullptr;
+  if (!fl_method_call_respond(method_call, response, &error)) {
+    g_warning("Linux window channel failed to respond: %s", error->message);
+  }
+}
+
+static void respond_window_bool(FlMethodCall* method_call, gboolean value) {
+  g_autoptr(FlValue) result = fl_value_new_bool(value);
+  g_autoptr(FlMethodResponse) response =
+      FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+  g_autoptr(GError) error = nullptr;
+  if (!fl_method_call_respond(method_call, response, &error)) {
+    g_warning("Linux window channel failed to respond: %s", error->message);
+  }
+}
+
+static void window_method_call_cb(FlMethodChannel* channel,
+                                  FlMethodCall* method_call,
+                                  gpointer user_data) {
+  (void)channel;
+  MyApplication* self = MY_APPLICATION(user_data);
+  GtkWindow* window = self->window;
+  const gchar* method = fl_method_call_get_name(method_call);
+  if (g_strcmp0(method, "isFullscreen") == 0) {
+    respond_window_bool(method_call, window != nullptr && self->fullscreen);
+    return;
+  }
+  if (g_strcmp0(method, "toggleFullscreen") == 0) {
+    if (window == nullptr) {
+      respond_window_error(method_call, "NO_WINDOW", "Window is unavailable");
+      return;
+    }
+    toggle_fullscreen(self);
+    respond_window_bool(method_call, TRUE);
+    return;
+  }
+  if (g_strcmp0(method, "raise") == 0) {
+    if (window != nullptr) {
+      gtk_window_present(window);
+      respond_window_bool(method_call, TRUE);
+    } else {
+      respond_window_bool(method_call, FALSE);
+    }
+    return;
+  }
+  g_autoptr(GError) error = nullptr;
+  if (!fl_method_call_respond_not_implemented(method_call, &error)) {
+    g_warning("Linux window channel failed to reject method: %s",
+              error->message);
+  }
+}
 
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication* self, FlView* view) {
@@ -24,6 +122,22 @@ static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
   GtkWindow* window =
       GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(application)));
+  self->window = window;
+  g_signal_connect(window, "destroy", G_CALLBACK(window_destroyed_cb), self);
+  g_signal_connect(window, "window-state-event", G_CALLBACK(window_state_event_cb),
+                   self);
+
+  if (g_action_map_lookup_action(G_ACTION_MAP(application), "fullscreen") ==
+      nullptr) {
+    GSimpleAction* action = g_simple_action_new("fullscreen", nullptr);
+    g_signal_connect(action, "activate", G_CALLBACK(fullscreen_action_cb),
+                     self);
+    g_action_map_add_action(G_ACTION_MAP(application), G_ACTION(action));
+    g_object_unref(action);
+    const gchar* accels[] = {"F11", nullptr};
+    gtk_application_set_accels_for_action(GTK_APPLICATION(application),
+                                          "app.fullscreen", accels);
+  }
 
   // Use a header bar when running in GNOME as this is the common style used
   // by applications and is the setup most users will be using (e.g. Ubuntu
@@ -83,6 +197,15 @@ static void my_application_activate(GApplication* application) {
 
   fl_register_plugins(FL_PLUGIN_REGISTRY(view));
 
+  g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
+  FlBinaryMessenger* messenger =
+      fl_engine_get_binary_messenger(fl_view_get_engine(view));
+  g_clear_object(&self->window_channel);
+  self->window_channel = fl_method_channel_new(
+      messenger, "rhine.music/window", FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(
+      self->window_channel, window_method_call_cb, self, nullptr);
+
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
@@ -128,6 +251,7 @@ static void my_application_shutdown(GApplication* application) {
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  g_clear_object(&self->window_channel);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }

@@ -637,6 +637,7 @@ class _MprisObject extends DBusObject {
     final String? interface = methodCall.interface;
     if (interface == mprisRootInterface) {
       if (methodCall.name == 'Raise') {
+        _service._sendAction('raise');
         return DBusMethodSuccessResponse();
       }
       if (methodCall.name == 'Quit') {
@@ -713,7 +714,7 @@ class _MprisObject extends DBusObject {
         'Identity' => DBusString('RHINE Music Database'),
         'DesktopEntry' => DBusString('rhine-music-database'),
         'CanQuit' => DBusBoolean(_service.onQuit != null),
-        'CanRaise' => DBusBoolean(false),
+        'CanRaise' => DBusBoolean(_service.onAction != null),
         'HasTrackList' => DBusBoolean(false),
         'SupportedUriSchemes' => DBusArray(
           DBusSignature('s'),

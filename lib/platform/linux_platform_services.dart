@@ -117,11 +117,13 @@ class LinuxMediaSessionPort implements MediaSessionPort {
   LinuxMediaSessionPort({
     Future<String?> Function()? cacheDirectory,
     this.onQuit,
+    this.onRaise,
     this.startMpris,
   }) : _cacheDirectory = cacheDirectory ?? _defaultLinuxCacheDirectory;
 
   final Future<String?> Function() _cacheDirectory;
   final Future<void> Function()? onQuit;
+  final Future<void> Function()? onRaise;
   final LinuxMprisStarter? startMpris;
   final StreamController<String> _actions =
       StreamController<String>.broadcast(sync: true);
@@ -157,8 +159,18 @@ class LinuxMediaSessionPort implements MediaSessionPort {
 
   Future<bool> _startMprisInternal() async {
     try {
+      void dispatchAction(String action) {
+        if (action == 'raise') {
+          final Future<void> Function()? raise = onRaise;
+          if (raise != null) {
+            unawaited(raise());
+          }
+          return;
+        }
+        _actions.add(action);
+      }
       final LinuxMprisSession? session = await (startMpris ??
-          _defaultStartMpris)(_actions.add, onQuit);
+          _defaultStartMpris)(dispatchAction, onQuit);
       if (session == null || _disposed) {
         await session?.dispose();
         return false;

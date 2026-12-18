@@ -13,6 +13,7 @@ import '../lite/app/lite_app.dart';
 import '../lite/audio/flick/lite_flick_audio_port.dart';
 import '../platform/linux_platform_services.dart';
 import '../platform/linux_plugin_bridge.dart';
+import '../platform/linux_window.dart';
 import '../platform/gallery.dart';
 import '../provider/plugin_bridge.dart';
 import 'entry_app.dart';
@@ -37,12 +38,14 @@ class PlatformEntryApp extends StatelessWidget {
     this.linuxStore,
     this.fullBuilder,
     this.liteBuilder,
+    this.windowPort,
     this.exitApplication,
   });
 
   final ModeStore? linuxStore;
   final RhineModeAppBuilder? fullBuilder;
   final RhineModeAppBuilder? liteBuilder;
+  final LinuxWindowPort? windowPort;
   final Future<void> Function()? exitApplication;
 
   @override
@@ -54,6 +57,7 @@ class PlatformEntryApp extends StatelessWidget {
       store: linuxStore ?? const SharedPreferencesModeStore(),
       fullBuilder: fullBuilder,
       liteBuilder: liteBuilder,
+      windowPort: windowPort,
       exitApplication: exitApplication,
     );
   }
@@ -67,12 +71,14 @@ class LinuxModeHost extends StatefulWidget {
     required this.store,
     this.fullBuilder,
     this.liteBuilder,
+    this.windowPort,
     this.exitApplication,
   });
 
   final ModeStore store;
   final RhineModeAppBuilder? fullBuilder;
   final RhineModeAppBuilder? liteBuilder;
+  final LinuxWindowPort? windowPort;
   final Future<void> Function()? exitApplication;
 
   @override
@@ -86,8 +92,11 @@ class _LinuxModeHostState extends State<LinuxModeHost> {
     onExit: widget.exitApplication ?? _exitApplication,
   );
   late final LinuxBasicSettingsPort _settingsPort = LinuxBasicSettingsPort();
+  late final LinuxWindowPort _windowPort =
+      widget.windowPort ?? MethodChannelLinuxWindow();
   late final LinuxMediaSessionPort _mediaSessionPort = LinuxMediaSessionPort(
     onQuit: _exitApplication,
+    onRaise: _windowPort.raiseWindow,
   );
   PluginBridgeClient? _pluginBridge;
 
@@ -125,6 +134,7 @@ class _LinuxModeHostState extends State<LinuxModeHost> {
               settingsPort: _settingsPort,
               mediaSessionPort: _mediaSessionPort,
               pluginBridge: _ensurePluginBridge(),
+              windowPort: _windowPort,
             ),
       RhineMode.lite =>
         widget.liteBuilder?.call(widget.store) ??

@@ -70,6 +70,7 @@ import '../hud/protocol/hud_frame.dart';
 import '../scene/viewer_state.dart';
 import '../ui/layout/portrait_stage.dart';
 import '../platform/media_session.dart';
+import '../platform/linux_window.dart';
 import 'basic_art_cache.dart';
 import 'basic_cover_images.dart';
 import 'basic_cover_viewer.dart';
@@ -288,6 +289,7 @@ class BasicApp extends StatefulWidget {
     this.indexPool,
     this.modeStore,
     this.pluginBridge,
+    this.windowPort,
   }) : assert(
          indexPool == null || controller == null,
          'BasicApp.indexPool 只在自建 controller 时可用：'
@@ -343,6 +345,9 @@ class BasicApp extends StatefulWidget {
 
   /// Platform plugin transport. Linux injects its Node process bridge.
   final PluginBridgeClient? pluginBridge;
+
+  /// Linux 桌面窗口控制；其他平台为 null。
+  final LinuxWindowPort? windowPort;
 
   @override
   State<BasicApp> createState() => _BasicAppState();
@@ -624,6 +629,7 @@ class _BasicAppState extends State<BasicApp> {
       bundle: widget.bundle,
       modeStore: widget.modeStore,
       pluginBridge: widget.pluginBridge,
+      windowPort: widget.windowPort,
     );
   }
 }
@@ -644,6 +650,7 @@ class _BasicShell extends StatefulWidget {
     this.bundle,
     this.modeStore,
     this.pluginBridge,
+    this.windowPort,
   });
 
   final BasicController controller;
@@ -671,6 +678,9 @@ class _BasicShell extends StatefulWidget {
 
   /// Optional plugin bridge supplied by the platform entrypoint.
   final PluginBridgeClient? pluginBridge;
+
+  /// Linux 桌面窗口控制；其他平台为 null。
+  final LinuxWindowPort? windowPort;
 
   @override
   State<_BasicShell> createState() => _BasicShellState();
@@ -3562,6 +3572,12 @@ class _BasicShellState extends State<_BasicShell>
       _replayStartup();
       return;
     }
+    if (result.command is BasicSettingsActionRowCommand &&
+        (result.command as BasicSettingsActionRowCommand).dispatchAction ==
+            'window:fullscreen') {
+      await _toggleFullscreen();
+      return;
+    }
     // 抗锯齿 / 图形后端换成了非默认值 ⇒ 给下一次启动记一条标记：这一轮如果没跑到
     // 首帧（TAA / 新后端在建场景时起不来），下轮启动由 [_renderGuard] 静默改回默认。
     // 标记只在本地持久化，不产生任何可见反馈。
@@ -3637,6 +3653,10 @@ class _BasicShellState extends State<_BasicShell>
     // Qt 侧同一条：NativeHudController.cpp:688 value=="viewer" → scene.openViewer()。
     if (action == 'viewer') {
       _openCoverViewer();
+      return;
+    }
+    if (action == 'window:fullscreen') {
+      unawaited(_toggleFullscreen());
       return;
     }
     // Tab Mode：surface 自己消费命中后回写 `_trackListMode`；键盘路径（Tab 键）
@@ -5145,6 +5165,10 @@ class _BasicShellState extends State<_BasicShell>
   /// 可见的“尚未接入”反馈（不静默 no-op、不伪造功能、不复制 controller）。
   String? _route(String action) {
     final BasicViewState state = controller.state;
+    if (action == 'window:fullscreen') {
+      unawaited(_toggleFullscreen());
+      return null;
+    }
     // 'player:lyrics-retry' 是歌词面板的重试热区（94 已上线），与 retry 同一条重读路径。
     if (action == 'retry' || action == 'player:lyrics-retry') {
       unawaited(controller.retry());
@@ -5566,6 +5590,15 @@ class _BasicShellState extends State<_BasicShell>
       return null;
     }
     return basicUnimplementedPrefix + action;
+  }
+
+  Future<void> _toggleFullscreen() async {
+    final LinuxWindowPort? port = widget.windowPort;
+    if (port == null) {
+      _notice('当前平台不支持窗口全屏');
+      return;
+    }
+    await port.toggleFullscreen();
   }
 
   /// `music:result:<lane>:<index>` 的落地（Qt `NativeHudMusic.cpp:157-163` 的 `result`）。
