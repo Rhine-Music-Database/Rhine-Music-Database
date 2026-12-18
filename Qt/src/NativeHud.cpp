@@ -1,3 +1,4 @@
+#include "AppBrand.h"
 #include "NativeHud.h"
 #include "PlaybackCapabilities.h"
 #if RHINE_SENTRY
@@ -1568,7 +1569,7 @@ void NativeHud::brand() {
         roll("music-brand", name, 59, top, 44, available, "bold");
     }
     constexpr double subtitleTop = 173;
-    aligned("RHINE LAB / MUSIC DATABASE", 59, subtitleTop, 14, "demibold", 1);
+    aligned(RHINE_HUD_BRAND " / MUSIC DATABASE", 59, subtitleTop, 14, "demibold", 1);
     if (frame["mode"] == "archive" && modal.isEmpty() && !lyricsMode && !commentsMode &&
         m_music->directory && measured > 0 &&
         m_music->archivePlaylistState() == ArchivePlaylistState::None) {
@@ -1586,7 +1587,7 @@ void NativeHud::brand() {
 }
 void NativeHud::brandLine(int index) {
     if (index == 0) {
-        text("RHINE LAB", 59, 115.425, 50.75, "bold", 1);
+        text(RHINE_HUD_BRAND, 59, 115.425, 50.75, "bold", 1);
     } else if (index == 1) {
         text("MUSIC DATABASE", 59, 169, 22, "demibold", 1.7);
     } else {
@@ -1679,7 +1680,7 @@ void NativeHud::footer(double width) {
     }
     const auto captionY = footerCaptionTop();
     text(session, 75, captionY, 10, "regular", 0.9);
-    const auto credit = QStringLiteral("POWERED BY RHINE LAB");
+    const auto credit = QStringLiteral("POWERED BY " RHINE_HUD_BRAND);
     text(credit, width - 59 - m_glyphs->width(credit, 10, "demibold"), captionY, 10, "demibold");
 }
 void NativeHud::empty(double width) {
@@ -2067,7 +2068,7 @@ void NativeHud::archiveOverviewHeader(double width) {
     save();
     alpha(opacity);
     aligned(QStringLiteral("选择专辑"), 59, top, 44, "bold");
-    aligned(QStringLiteral("RHINE LAB / MUSIC DATABASE"), 59, 173, 14, "demibold", 1);
+    aligned(QStringLiteral(RHINE_HUD_BRAND " / MUSIC DATABASE"), 59, 173, 14, "demibold", 1);
     control(QStringLiteral("← 返回"), 59, 211, 200, "archive:overview:cancel");
     cornerChoice(right - 228., top, QStringLiteral("歌单"), "archive:overview:playlists", m_filterPlaylists);
     cornerChoice(right - 108., top, QStringLiteral("专辑"), "archive:overview:albums", m_filterAlbums);

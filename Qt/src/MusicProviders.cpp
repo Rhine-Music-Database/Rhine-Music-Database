@@ -1,4 +1,5 @@
 #include "MusicProviders.h"
+#include "PlatformFeatures.h"
 #include <QJsonDocument>
 #include <utility>
 #ifdef Q_OS_WIN
@@ -16,13 +17,17 @@ MusicProviders::MusicProviders(const QString &root, PlaybackConnection *remote, 
                                const QString &provider, QNetworkAccessManager &network,
                                QCache<QString, QImage> &images)
     : plugins(root, remote, offline, provider, network, images) {
-    if (!remote) {
+    if (PlatformFeatures::ExternalPlugins && !remote) {
         plugins.installer.recover();
     }
     loadSources(false);
 }
 
 void MusicProviders::loadSources(bool reloadService) {
+    if (!PlatformFeatures::ExternalPlugins) {
+        ProviderRegistry::instance().load({}, {});
+        return;
+    }
     const auto verified = plugins.catalog.refreshPluginCatalog(reloadService);
     ProviderRegistry::instance().load(plugins.catalog.root, verified);
 #if RHINE_SENTRY
@@ -31,6 +36,9 @@ void MusicProviders::loadSources(bool reloadService) {
 }
 
 void MusicProviders::reload() {
+    if (!PlatformFeatures::ExternalPlugins) {
+        return;
+    }
     loadSources(true);
     plugins.installer.updateMarketplaceComparisons();
 }

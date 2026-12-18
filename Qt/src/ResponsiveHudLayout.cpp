@@ -1,3 +1,4 @@
+#include "AppBrand.h"
 #include "ResponsiveHudLayout.h"
 #include "PlaybackCapabilities.h"
 #include "GlassPlayerBar.h"
@@ -293,7 +294,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     } else if (quality) {
         c.icon("back", 22, 78, 22);
         c.hit({10, 64, 46, 50}, "close-modal", "返回");
-        c.text("RHINE LAB / AUDIO QUALITY", 57, 64, 9, 310, "demibold", c.muted);
+        c.text(RHINE_HUD_BRAND " / AUDIO QUALITY", 57, 64, 9, 310, "demibold", c.muted);
         c.text("播放音质", 57, 81, 26, 310, "demibold");
     } else if (terminalPage) {
         if (scopedPlaylistSearch) {

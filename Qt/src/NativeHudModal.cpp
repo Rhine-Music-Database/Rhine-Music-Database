@@ -1,3 +1,4 @@
+#include "AppBrand.h"
 #include "PluginPackage.h"
 #include "MusicData.h"
 #include <QScopedValueRollback>
@@ -422,7 +423,7 @@ void NativeHud::paintModal(double width, bool glass) {
         category = "PLUGIN MANAGEMENT";
     }
     const bool pluginPage = modal == "plugins" || modal == "plugin-detail";
-    text("RHINE LAB / MUSIC DATABASE / " + category, x + 53, y + 37,
+    text(RHINE_HUD_BRAND " / MUSIC DATABASE / " + category, x + 53, y + 37,
          pluginPage ? 12 : (modal == "settings" ? 14 : 11));
     button("← 返回", x + usable - 220, y + 18, 167, 54,
            modal == "desktop-lyrics"    ? "desktop-lyrics:back"

@@ -646,6 +646,20 @@ void Host::requestJson(QString route, QJsonObject values, JsonReply callback) {
     if (stopped) {
         return;
     }
+#ifdef RHINE_ECHO_SIREN_TEST
+    // 测试只放行固定源，完全绕过插件运行时和其请求队列。
+    if (offline || !route.startsWith("/native/siren/")) {
+        callback({}, QStringLiteral("当前测试仅支持塞壬唱片在线请求"));
+        return;
+    }
+    sirenTest.request(route.mid(QStringLiteral("/native/siren/").size()), values["args"].toArray(),
+                      [this, callback = std::move(callback)](QJsonValue value, QString error) {
+                          if (!stopped) {
+                              callback({{"body", QJsonObject{{"code", 200}, {"value", value}}}}, error);
+                          }
+                      });
+    return;
+#endif
     // 跳过缓存标记只作用于宿主层，不在缓存键和下游插件参数中透传。
     const bool bypassCache = values.take(QStringLiteral("_bypassCache")).toBool();
     const auto operation = route.section('/', 3, 3);

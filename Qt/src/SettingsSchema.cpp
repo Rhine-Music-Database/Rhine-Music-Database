@@ -613,7 +613,11 @@ const QVector<SettingDescriptor> &descriptors() {
              .titleEn = "THEME",
              .titleZh = "主题",
              .defaultValue = "classic",
+#ifdef RHINE_APP_STORE
+             .choices = {{"classic", "默认外观"}, {"glass", "透明"}}});
+#else
              .choices = {{"classic", "莱茵"}, {"glass", "透明"}}});
+#endif
         add({.id = "text-scale",
              .section = SectionId::Preferences,
              .kind = SettingKind::Choice,
@@ -684,6 +688,7 @@ const QVector<SettingDescriptor> &descriptors() {
              .titleZh = "动态效果",
              .defaultValue = "full",
              .choices = motionChoices()});
+#ifndef RHINE_APP_STORE
         add({.id = "startup-animation",
              .section = SectionId::Preferences,
              .kind = SettingKind::Choice,
@@ -705,6 +710,7 @@ const QVector<SettingDescriptor> &descriptors() {
              .titleEn = "INITIALIZATION",
              .titleZh = "手动显示初始化页面",
              .actionLabel = "Reinitialize"});
+#endif
         add({.id = "mv-auto",
              .section = SectionId::Audio,
              .kind = SettingKind::Choice,
@@ -1396,7 +1402,11 @@ const QVector<SettingDescriptor> &descriptors() {
             const char *id;
             const char *action;
             const char *label;
-        } projects[] = {{"project-home", "music:project-home", "本项目 / Rhine Music Database"},
+        } projects[] = {
+                        {"project-home", "music:project-home", "本项目 / Rhine Music Database"},
+#ifdef RHINE_APP_STORE
+                        {"project-font", "music:project-font", "本应用使用 HarmonyOS Sans 字体"},
+#endif
                         {"project-rhine", "music:project-rhine", "界面原项目 / RhineLabUI"},
                         {"project-lyricsx", "music:project-lyricsx", "歌词参考 / LyricsX"},
                         {"project-lyricskit", "music:project-lyricskit", "格式移植 / LyricsKit"},

@@ -14,21 +14,26 @@ app = pathlib.Path(sys.argv[1]).resolve()
 simulator = "--simulator" in sys.argv
 expected_platform = "IOSSIMULATOR" if simulator else "IOS"
 info = plistlib.loads((app / "Info.plist").read_bytes())
-audit_render((app / "RhineMusicDatabase").read_bytes(), "iOS")
-assert info["CFBundleIdentifier"] == "rhine.music.database"
 distribution = {}
 if "--distribution" in sys.argv:
     manifest = pathlib.Path(sys.argv[sys.argv.index("--distribution") + 1])
     distribution = json.loads(manifest.read_text(encoding="utf-8"))
 store = distribution.get("profile") == "appstore"
+product = "EchoMusicDatabase" if store else "RhineMusicDatabase"
+assert info["CFBundleIdentifier"] == ("echo.music.database" if store else "rhine.music.database")
+assert info["CFBundleExecutable"] == product
+binary = (app / product).read_bytes()
+audit_render(binary, "iOS")
 if store:
+    assert info["CFBundleName"] == info["CFBundleDisplayName"] == "Echo Music Database"
+    assert not (app / "RhineAssets").exists()
     assert distribution["updater"] is False and distribution["sentry"] is False
     assert "CFBundleDocumentTypes" not in info and "UTExportedTypeDeclarations" not in info
     assert info["CFBundleIcons"]["CFBundlePrimaryIcon"]["CFBundleIconName"] == "AppIcon"
     assert (app / "Assets.car").is_file()
     privacy = plistlib.loads((app / "PrivacyInfo.xcprivacy").read_bytes())
     assert not privacy["NSPrivacyTracking"] and privacy["NSPrivacyAccessedAPITypes"]
-    assert not (app / "RhineAssets/MusicBridge").exists()
+    assert not (app / "EchoAssets/MusicBridge").exists()
     assert not (app / "Frameworks/NodeMobile.framework").exists()
     assert not any(app.rglob("*.cjs"))
 else:
@@ -110,14 +115,36 @@ assert recognized_identifier == info["CFBundleIdentifier"], (
 assert not any(child.name.lower() == "resources" for child in app.iterdir()), (
     "Legacy bundle layout"
 )
-resources = app / "RhineAssets"
+resources = app / ("EchoAssets" if store else "RhineAssets")
 bridge_files = [
     "MusicBridge/worker.cjs",
     "MusicBridge/ios-runtime.cjs",
     "MusicBridge/NODE-LICENSE",
     "third-party/nodejs-mobile/source.json",
 ]
-for name in ["slots.json", "RhineMiSans-regular.otf"] + ([] if store else bridge_files):
+if store:
+    for name in ("boot-lettering-art.json", "misans-glyphs.json", "MiSans-license.pdf"):
+        assert not (resources / name).exists(), name
+    assert not list(resources.rglob("*MiSans*"))
+    fonts = {"HarmonyOS_Sans_SC_" + weight + ".ttf" for weight in ("Light", "Regular", "Medium", "Bold")}
+    fonts.add("LICENSE.txt")
+    assert {file.name for file in (resources / "fonts").iterdir()} == fonts
+    for font in fonts:
+        original = pathlib.Path(__file__).resolve().parents[1] / "Assets/appstore/fonts" / font
+        assert (resources / "fonts" / font).read_bytes() == original.read_bytes(), font
+    for model in ("archive-assembly", "archive-cassette"):
+        meshes = json.loads((resources / (model + ".json")).read_text())["meshes"]
+        assert all(mesh["name"] != "Moulded_Lettering" for mesh in meshes), model
+    for label in (
+        "startup-voice-", "boot-tracks.json", "明日方舟", "莱茵生命", "RHINE LAB", "RHINE MUSIC DATABASE",
+        "Rhine MiSans", "rhine-performance-", "Rhine Performance Recording", "Rhine HUD partial upload",
+        "Rhine playback preparation",
+    ):
+        for encoding in ("utf-8", "utf-16-le", "utf-16-be"):
+            assert label.encode(encoding) not in binary, label
+else:
+    bridge_files.append("RhineMiSans-regular.otf")
+for name in ["slots.json"] + ([] if store else bridge_files):
     assert (resources / name).is_file(), f"Missing iOS resource: {name}"
 assert not (resources / "MusicBridge/node").exists()
 frameworks = app / "Frameworks"
@@ -133,7 +160,6 @@ for name in ([] if store else ["NodeMobile"]) + [
     )
 sentry = frameworks / "SentryObjC.framework"
 if distribution:
-    binary = (app / "RhineMusicDatabase").read_bytes()
     for marker in (b"AppUpdater", b"update:check", b"/releases/latest/download/update.json"):
         assert (marker in binary) == distribution["updater"], marker
     assert (app / "PrivacyInfo.xcprivacy").exists() == (store or distribution["sentry"])
@@ -144,14 +170,14 @@ if sentry.exists():
     assert (app / "PrivacyInfo.xcprivacy").is_file(), "Missing iOS privacy manifest"
     plistlib.loads((app / "PrivacyInfo.xcprivacy").read_bytes())
     load_commands = subprocess.check_output(
-        ["otool", "-l", str(app / "RhineMusicDatabase")], text=True
+        ["otool", "-l", str(app / product)], text=True
     )
     assert any(
         line.split()[:2] == ["path", "@executable_path/Frameworks"]
         for line in load_commands.splitlines()
     ), "Missing application framework runpath"
 swift_runtime_required = False
-executables = [app / "RhineMusicDatabase"] + [
+executables = [app / product] + [
     folder / folder.stem for folder in frameworks.glob("*.framework")
 ]
 for executable in executables:

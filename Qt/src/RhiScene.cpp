@@ -1,3 +1,4 @@
+#include "AppBrand.h"
 #include <QtGlobal>
 #include <QLibraryInfo>
 #ifdef Q_OS_MACOS
@@ -913,7 +914,7 @@ class Renderer {
         placeholderPainter.setRenderHint(QPainter::Antialiasing);
         placeholderPainter.setPen(QPen(QColor(185, 196, 178), 2));
         placeholderPainter.drawEllipse(QRectF(52, 52, 408, 408));
-        glyphs->text(placeholderPainter, "RHINE LAB", 130, 340, 34, "demibold", 1, QColor(215, 220, 204));
+        glyphs->text(placeholderPainter, RHINE_HUD_BRAND, 130, 340, 34, "demibold", 1, QColor(215, 220, 204));
         placeholderPainter.end();
         placeholderCover = texture(placeholder.size(), QRhiTexture::RGBA8, QRhiTexture::MipMapped);
         uploadMipped(placeholderCover, placeholder);
@@ -984,7 +985,7 @@ class Renderer {
         letteringTextureSpine = lettering(QRect(62, 348, 46, 128), [&](QPainter &text) {
             text.translate(75, 465);
             text.rotate(-90);
-            glyphs->text(text, "RHINE LAB", 0, 0, 21, "demibold", 2, ink);
+            glyphs->text(text, RHINE_HUD_BRAND, 0, 0, 21, "demibold", 2, ink);
         });
         // 几何按原画布像素换算：200 px = 1 单位，x 从 -2.5 起、y 从 3.7 向下。
         caseLetteringFront = plane(-1.9, 0.15, -0.8, 0.38, .2225, -1.9, 0.15, 1.1, 0.23);
@@ -2442,7 +2443,7 @@ class Renderer {
         } else {
             painter.setPen(QPen(QColor::fromRgbF(.7, .72, .64), 2));
             painter.drawEllipse(QRectF(52, 52, 408, 408));
-            glyphs->text(painter, "RHINE LAB", 156, 370, 28, "demibold", 1, QColor(215, 220, 204));
+            glyphs->text(painter, RHINE_HUD_BRAND, 156, 370, 28, "demibold", 1, QColor(215, 220, 204));
         }
         painter.end();
         const auto cover = texture(pixels.size(), QRhiTexture::RGBA8, QRhiTexture::MipMapped);

@@ -39,7 +39,10 @@ void ProviderRegistry::load(const QString &root, const QJsonArray &verified) {
     m_legacy.clear();
     m_prefixes.clear();
 #ifdef RHINE_APP_STORE
-    // 禁止从历史安装、预装描述文件或内置兜底项恢复旧来源。
+    // 不读取插件描述文件，测试包只注册内置的塞壬。
+#ifdef RHINE_ECHO_SIREN_TEST
+    addBuiltin("siren", "塞壬唱片", "MONSTER SIREN", "官网曲库", "MONSTER SIREN", 0);
+#endif
     m_loaded = true;
     return;
 #endif

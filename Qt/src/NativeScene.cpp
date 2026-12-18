@@ -36,7 +36,12 @@ bool archiveSceneNeedsRebuild(bool sameCell, bool sameColumns) {
 
 NativeScene::NativeScene(QString root)
     : m_root(root), m_appearance(read(root + "/archive-cassette.json")),
-      m_boot(read(":/animation/boot-tracks.json")), m_picking(root) {
+#ifdef RHINE_APP_STORE
+      m_boot(QJsonObject{}),
+#else
+      m_boot(read(":/animation/boot-tracks.json")),
+#endif
+      m_picking(root) {
     const auto content = read(root + "/slots.json");
     const auto columns = content["columns"].toArray();
     const auto records = content["records"].toArray();
@@ -60,7 +65,11 @@ NativeScene::NativeScene(QString root)
     m_projection = Matrix::perspective(m_fov, m_width / m_height, 5, 300);
     m_aoProjection = Matrix::perspective(34, m_width / m_height, 5, 300);
     select(0);
+#ifdef RHINE_APP_STORE
+    setMode("archive");
+#else
     setMode("boot");
+#endif
 }
 NativeScene::~NativeScene() = default;
 bool NativeScene::ready() const {
@@ -191,6 +200,11 @@ void NativeScene::navigate(QString axis, int direction) {
     }
 }
 void NativeScene::setMode(QString mode) {
+#ifdef RHINE_APP_STORE
+    if (mode == "boot") {
+        mode = "archive";
+    }
+#endif
     m_changed = true;
     m_sceneFreeze.reset();
     const bool fromBoot = m_mode == "boot";

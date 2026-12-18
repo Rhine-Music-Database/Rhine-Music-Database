@@ -105,13 +105,15 @@ function prepareResources() {
     const resources = store ? 'output/appstore/resources' : 'output/resources';
     run(python, ['scripts/export-assets.py', ...args]);
     run(python, ['scripts/bake-archive-lighting.py', ...args]);
+    if (store) {
+        fs.cpSync('Assets/appstore/fonts', path.join(resources, 'fonts'), { recursive: true });
+        fs.copyFileSync('Assets/fonts/NotoSansSymbols2-Regular.ttf', path.join(resources, 'NotoSansSymbols2-Regular.ttf'));
+        return;
+    }
     for (const file of fs.readdirSync('Assets/fonts')) {
         fs.copyFileSync(path.join('Assets/fonts', file), path.join(resources, file));
     }
 
-    if (store) {
-        return;
-    }
     run(process.execPath, ['scripts/check-music-upstream.cjs']);
     const bridge = 'output/resources/MusicBridge';
     fs.mkdirSync(bridge, {

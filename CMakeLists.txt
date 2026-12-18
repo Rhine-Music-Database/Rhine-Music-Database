@@ -17,8 +17,16 @@ project(
     # build time.
     LANGUAGES CXX C)
 include(cmake/Distribution.cmake)
+option(RHINE_ECHO_SIREN_TEST "Enable the native Siren source in local Echo test builds" OFF)
+if(RHINE_ECHO_SIREN_TEST AND (NOT RHINE_DISTRIBUTION STREQUAL "appstore" OR RHINE_RELEASE_BUILD))
+    message(FATAL_ERROR "Siren test mode requires a non-release Echo build")
+endif()
 add_compile_definitions(RHINE_ENABLE_D3D12_BACKEND=$<BOOL:${RHINE_ENABLE_D3D12_BACKEND}>)
-set(RHINE_APPLICATION_ID "rhine.music.database")
+if(RHINE_DISTRIBUTION STREQUAL "appstore")
+    set(RHINE_APPLICATION_ID "echo.music.database")
+else()
+    set(RHINE_APPLICATION_ID "rhine.music.database")
+endif()
 # 移动端（iOS / iPadOS）没有独立的播放服务进程、也不构建桌面回归。
 if(IOS)
     set(RHINE_MOBILE_PLATFORM TRUE)
@@ -305,6 +313,10 @@ set(RHINE_CORE_SOURCES
     Qt/src/DiscLabelCache.h
     Qt/src/Glyphs.cpp
     Qt/src/Glyphs.h)
+if(RHINE_DISTRIBUTION STREQUAL "appstore")
+    list(REMOVE_ITEM RHINE_CORE_SOURCES Qt/src/NativeHudBoot.cpp Qt/src/BootTimeline.cpp)
+    list(APPEND RHINE_CORE_SOURCES Qt/src/BootDisabled.cpp)
+endif()
 # 只有窗口应用持有呈现后端、帧生成及应用自测入口。
 set(RHINE_APP_SOURCES
     Qt/src/FrameProfiler.cpp
@@ -403,6 +415,10 @@ endif()
 add_library(RhineCore STATIC ${RHINE_CORE_SOURCES})
 if(RHINE_DISTRIBUTION STREQUAL "appstore")
     target_compile_definitions(RhineCore PUBLIC RHINE_APP_STORE=1)
+    if(RHINE_ECHO_SIREN_TEST)
+        target_sources(RhineCore PRIVATE Qt/src/EchoSiren.cpp)
+        target_compile_definitions(RhineCore PUBLIC RHINE_ECHO_SIREN_TEST=1)
+    endif()
 endif()
 if(RHINE_ENABLE_DSP)
     target_sources(RhineCore PRIVATE Qt/src/AcousticTuning.cpp Qt/src/AcousticTuning.h
@@ -512,7 +528,10 @@ set_source_files_properties(Qt/qml/Main.qml TARGET_DIRECTORY RhineMusicDatabase 
 target_include_directories(RhineMusicDatabase PRIVATE vendor/qrcodegen Qt/src)
 target_sources(RhineMusicDatabase PRIVATE Qt/src/MvController.cpp Qt/src/MvController.h
                                           Qt/src/DesktopWallpaper.cpp Qt/src/DesktopWallpaper.h)
-if(WIN32 OR IOS OR (APPLE AND NOT RHINE_MOBILE_PLATFORM))
+if(RHINE_DISTRIBUTION STREQUAL "appstore")
+    qt_add_resources(RhineMusicDatabase "echo_ui_audio" PREFIX "/ui-audio" BASE "Assets/audio/ui"
+                     FILES Assets/audio/ui/archive-select.wav Assets/audio/ui/window-transition.wav)
+elseif(WIN32 OR IOS OR (APPLE AND NOT RHINE_MOBILE_PLATFORM))
     qt_add_resources(
         RhineMusicDatabase
         "rhine_ui_audio"
@@ -532,15 +551,10 @@ if(WIN32 OR IOS OR (APPLE AND NOT RHINE_MOBILE_PLATFORM))
         Assets/audio/ui/startup-voice-8.wav
         Assets/audio/ui/window-transition.wav)
 endif()
-qt_add_resources(
-    RhineMusicDatabase
-    "rhine_animation"
-    PREFIX
-    "/animation"
-    BASE
-    "Assets/animation"
-    FILES
-    Assets/animation/boot-tracks.json)
+if(NOT RHINE_DISTRIBUTION STREQUAL "appstore")
+    qt_add_resources(RhineMusicDatabase "rhine_animation" PREFIX "/animation" BASE "Assets/animation"
+                     FILES Assets/animation/boot-tracks.json)
+endif()
 qt_add_resources(RhineMusicDatabase "rhine_case" PREFIX "/models" BASE "Assets/models"
                  FILES Assets/models/glass-surface.png)
 set(RHINE_PLATFORM_ICONS)

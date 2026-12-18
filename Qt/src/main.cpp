@@ -843,7 +843,11 @@ int main(int argc, char **argv) {
 #ifdef Q_OS_MACOS
         const QStringList candidates{base + "/../Resources"};
 #elif defined(Q_OS_IOS)
+#ifdef RHINE_APP_STORE
+        const QStringList candidates{base + "/EchoAssets"};
+#else
         const QStringList candidates{base + "/RhineAssets"};
+#endif
 #else
         const QStringList candidates{base + "/resources", base + "/../resources"};
 #endif
@@ -1041,7 +1045,11 @@ int main(int argc, char **argv) {
     // 创建窗口时先保持隐藏，配置管线缓存后再显示，避免首次渲染写到系统缓存。
     engine.setInitialProperties({{"visible", false}, {"windowsFrameless", true}});
 #endif
+#ifdef RHINE_APP_STORE
+    const auto fontId = QFontDatabase::addApplicationFont(root + "/fonts/HarmonyOS_Sans_SC_Regular.ttf");
+#else
     const auto fontId = QFontDatabase::addApplicationFont(root + "/RhineMiSans-regular.otf");
+#endif
     const auto families = QFontDatabase::applicationFontFamilies(fontId);
     engine.rootContext()->setContextProperty("rhineFontFamily",
                                              families.isEmpty() ? QString("sans-serif") : families.first());

@@ -22,10 +22,15 @@ const files = [
     'NotoSansSymbols2-Regular.ttf',
     'slots.json',
     'scene-fixture.json',
-    'boot-lettering-art.json',
-    'misans-glyphs.json',
-    ...['light', 'regular', 'demibold', 'bold'].map((w) => `RhineMiSans-${w}.otf`),
 ];
+if (store) {
+    files.push('fonts/LICENSE.txt', ...['Light', 'Regular', 'Medium', 'Bold'].map(
+        (weight) => `fonts/HarmonyOS_Sans_SC_${weight}.ttf`,
+    ));
+} else {
+    files.push('boot-lettering-art.json', 'misans-glyphs.json',
+        ...['light', 'regular', 'demibold', 'bold'].map((w) => `RhineMiSans-${w}.otf`));
+}
 fs.mkdirSync(out, {
     recursive: true,
 });
@@ -66,6 +71,8 @@ function packageBridge() {
 fs.copyFileSync('NOTICE', path.join(out, 'NOTICE'));
 // 许可证原样复制，不转换字体或替换资源。
 fs.copyFileSync('licenses/NotoSansSymbols2-OFL.txt', path.join(out, 'NotoSansSymbols2-OFL.txt'));
-fs.copyFileSync('licenses/MiSans-license.pdf', path.join(out, 'MiSans-license.pdf'));
+if (!store) {
+    fs.copyFileSync('licenses/MiSans-license.pdf', path.join(out, 'MiSans-license.pdf'));
+}
 fs.writeFileSync(path.join(out, 'runtime-packages.json'), JSON.stringify({ core: true }, null, 2) + '\n');
 console.log(`Clean resources: ${files.length} files`);

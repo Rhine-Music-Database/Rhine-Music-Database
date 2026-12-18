@@ -2,8 +2,15 @@
 target_sources(RhineMusicDatabase PRIVATE "${CMAKE_SOURCE_DIR}/Qt/src/IOSWindow.mm")
 if(RHINE_DISTRIBUTION STREQUAL "appstore")
     set(iosOutput "${CMAKE_SOURCE_DIR}/output/appstore")
+    set(iosProduct EchoMusicDatabase)
+    set(iosName "Echo Music Database")
+    set(iosAssets EchoAssets)
+    set_target_properties(RhineMusicDatabase PROPERTIES OUTPUT_NAME "${iosProduct}")
 else()
     set(iosOutput "${CMAKE_SOURCE_DIR}/output")
+    set(iosProduct RhineMusicDatabase)
+    set(iosName "RHINE MUSIC DATABASE")
+    set(iosAssets RhineAssets)
 endif()
 set(RHINE_IOS_RESOURCES
     "${iosOutput}/ios-resources"
@@ -85,7 +92,7 @@ foreach(resource IN LISTS iosResources)
     file(RELATIVE_PATH resourcePath "${RHINE_IOS_RESOURCES}" "${resource}")
     get_filename_component(resourceDirectory "${resourcePath}" DIRECTORY)
     set_source_files_properties("${resource}" TARGET_DIRECTORY RhineMusicDatabase
-                                PROPERTIES MACOSX_PACKAGE_LOCATION "RhineAssets/${resourceDirectory}")
+                                PROPERTIES MACOSX_PACKAGE_LOCATION "${iosAssets}/${resourceDirectory}")
 endforeach()
 
 if(RHINE_DISTRIBUTION STREQUAL "appstore")
@@ -94,9 +101,8 @@ if(RHINE_DISTRIBUTION STREQUAL "appstore")
     set(catalog "${CMAKE_CURRENT_BINARY_DIR}/Assets.xcassets")
     set(icons "${catalog}/AppIcon.appiconset")
     file(MAKE_DIRECTORY "${icons}")
-    set(icon "${CMAKE_SOURCE_DIR}/Assets/icons/icon-1024.png")
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${icon}")
-    execute_process(COMMAND xcrun pngcrush -q -c 2 "${icon}" "${icons}/AppIcon.png" COMMAND_ERROR_IS_FATAL ANY)
+    # 独立的不透明原图，避免直接剥离 Community 透明通道后露出黑边。
+    configure_file("${CMAKE_SOURCE_DIR}/Assets/appstore/AppIcon.png" "${icons}/AppIcon.png" COPYONLY)
     file(WRITE "${icons}/Contents.json" [=[
 {
   "images": [{"filename":"AppIcon.png","idiom":"universal","platform":"ios","size":"1024x1024"}],
