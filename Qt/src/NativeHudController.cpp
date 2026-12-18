@@ -2649,6 +2649,10 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
         }
         return;
     }
+    if (value == " " && !command && frame["mode"] != "boot") {
+        m_music->player.toggle();
+        return;
+    }
     if (!modal.isEmpty()) {
         return;
     }
@@ -2685,10 +2689,6 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
     }
     if (value == "Tab" && !command) {
         action("archive:tab-mode");
-        return;
-    }
-    if (value == " ") {
-        m_music->player.toggle();
         return;
     }
     if (frame["mode"] == "archive" && m_music->archiveViewing() &&
