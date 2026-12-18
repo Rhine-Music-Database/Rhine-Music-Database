@@ -16,6 +16,7 @@ struct _MyApplication {
   GtkWindow* window;
   FlMethodChannel* window_channel;
   FlMethodChannel* lite_audio_channel;
+  FlMethodChannel* launch_channel;
   struct _IrPick* pending_ir_pick;
   gboolean fullscreen;
 };
@@ -98,6 +99,82 @@ static void respond_method_bool(FlMethodCall* method_call, gboolean value) {
 static void respond_method_empty_list(FlMethodCall* method_call) {
   g_autoptr(FlValue) result = fl_value_new_list();
   respond_method_value(method_call, result);
+}
+
+static gchar* full_host_executable() {
+  const gchar* override_path = g_getenv("RHINE_FULL_EXECUTABLE");
+  if (override_path != nullptr && override_path[0] != '\0') {
+    return g_strdup(override_path);
+  }
+  g_autofree gchar* executable =
+      g_file_read_link("/proc/self/exe", nullptr);
+  if (executable == nullptr) {
+    return nullptr;
+  }
+  g_autofree gchar* executable_dir = g_path_get_dirname(executable);
+  return g_build_filename(executable_dir, "bin", "RhineMusicDatabase",
+                          nullptr);
+}
+
+static void launch_mode_method_call_cb(FlMethodChannel* channel,
+                                       FlMethodCall* method_call,
+                                       gpointer user_data) {
+  (void)channel;
+  MyApplication* self = MY_APPLICATION(user_data);
+  const gchar* method = fl_method_call_get_name(method_call);
+  if (g_strcmp0(method, "start") != 0) {
+    g_autoptr(GError) error = nullptr;
+    if (!fl_method_call_respond_not_implemented(method_call, &error)) {
+      g_warning("Linux launch channel failed to reject method: %s",
+                error->message);
+    }
+    return;
+  }
+
+  FlValue* arguments = fl_method_call_get_args(method_call);
+  const gchar* mode =
+      arguments != nullptr &&
+              fl_value_get_type(arguments) == FL_VALUE_TYPE_STRING
+          ? fl_value_get_string(arguments)
+          : nullptr;
+  if (g_strcmp0(mode, "full") != 0) {
+    respond_method_error(method_call, "INVALID_MODE",
+                         "Only FullMode hands off to the Qt host");
+    return;
+  }
+
+  g_autofree gchar* executable = full_host_executable();
+  if (executable == nullptr ||
+      !g_file_test(executable, G_FILE_TEST_IS_EXECUTABLE)) {
+    respond_method_error(
+        method_call, "FULL_HOST_MISSING",
+        "Bundled Qt FullMode executable is missing: bin/RhineMusicDatabase");
+    return;
+  }
+
+  g_autoptr(GPtrArray) argv = g_ptr_array_new_with_free_func(g_free);
+  g_ptr_array_add(argv, g_strdup(executable));
+  if (self->dart_entrypoint_arguments != nullptr) {
+    for (gchar** argument = self->dart_entrypoint_arguments; *argument != nullptr;
+         ++argument) {
+      g_ptr_array_add(argv, g_strdup(*argument));
+    }
+  }
+  g_ptr_array_add(argv, nullptr);
+
+  g_autofree gchar* executable_dir = g_path_get_dirname(executable);
+  g_autofree gchar* working_directory = g_path_get_dirname(executable_dir);
+  g_autoptr(GError) spawn_error = nullptr;
+  if (!g_spawn_async(working_directory, reinterpret_cast<gchar**>(argv->pdata),
+                     nullptr, G_SPAWN_DEFAULT, nullptr, nullptr, nullptr,
+                     &spawn_error)) {
+    respond_method_error(
+        method_call, "LAUNCH_FAILED",
+        spawn_error != nullptr ? spawn_error->message
+                               : "Could not launch the Qt FullMode host");
+    return;
+  }
+  respond_method_bool(method_call, TRUE);
 }
 
 static void window_method_call_cb(FlMethodChannel* channel,
@@ -374,6 +451,11 @@ static void my_application_activate(GApplication* application) {
       messenger, "rhine.music.database/lite_audio", FL_METHOD_CODEC(codec));
   fl_method_channel_set_method_call_handler(
       self->lite_audio_channel, lite_audio_method_call_cb, self, nullptr);
+  g_clear_object(&self->launch_channel);
+  self->launch_channel = fl_method_channel_new(
+      messenger, "rhine.music/launch", FL_METHOD_CODEC(codec));
+  fl_method_channel_set_method_call_handler(
+      self->launch_channel, launch_mode_method_call_cb, self, nullptr);
 
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
@@ -425,6 +507,7 @@ static void my_application_dispose(GObject* object) {
   }
   g_clear_object(&self->window_channel);
   g_clear_object(&self->lite_audio_channel);
+  g_clear_object(&self->launch_channel);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
