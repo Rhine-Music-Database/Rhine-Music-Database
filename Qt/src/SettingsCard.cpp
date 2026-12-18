@@ -5,6 +5,13 @@
 #include <cmath>
 
 namespace SettingsCard {
+void Canvas::stroke(const QRectF &rect, const QJsonArray &color) const {
+    fill(rect.left(), rect.top(), rect.width(), 1, color);
+    fill(rect.left(), rect.bottom() - 1, rect.width(), 1, color);
+    fill(rect.left(), rect.top(), 1, rect.height(), color);
+    fill(rect.right() - 1, rect.top(), 1, rect.height(), color);
+}
+
 namespace {
 constexpr double HeaderHeight = 46.;
 constexpr double SectionGap = 24.;
@@ -65,8 +72,7 @@ void drawSectionHeader(const SectionLayout &section, const Colors &colors, const
 void drawChoice(const RowLayout &layout, const RowModel &row, const Colors &colors, const Canvas &canvas) {
     const auto control = layout.control;
     const auto scale = layout.textScale;
-    canvas.fill(control.left(), control.top(), control.width(), control.height(), colors.soft);
-    canvas.stroke(control, colors.line);
+    canvas.buttonSurface(control, colors.soft, colors.line);
     canvas.text(canvas.fit(row.label, 15, control.width() - 48, "regular"), control.left() + 14,
                 control.center().y() - scaled(7, scale), 15, "regular", 0,
                 row.enabled ? colors.ink : fade(colors.ink, 0.35));
@@ -92,8 +98,7 @@ void drawChoice(const RowLayout &layout, const RowModel &row, const Colors &colo
 void drawStepper(const RowLayout &layout, const RowModel &row, const Colors &colors, const Canvas &canvas) {
     const auto control = layout.control;
     const auto scale = layout.textScale;
-    canvas.fill(control.left(), control.top(), control.width(), control.height(), colors.soft);
-    canvas.stroke(control, colors.line);
+    canvas.buttonSurface(control, colors.soft, colors.line);
 
     // 倍率和采样说明分行，给减号和滑轨保留原来的空间。
     const auto labelColor = row.enabled ? colors.ink : fade(colors.ink, 0.35);
@@ -113,8 +118,8 @@ void drawStepper(const RowLayout &layout, const RowModel &row, const Colors &col
                               buttonSize, buttonSize);
     const auto plus = QRectF(control.right() - 8 - buttonSize, control.center().y() - buttonSize / 2,
                              buttonSize, buttonSize);
-    canvas.stroke(minus, colors.line);
-    canvas.stroke(plus, colors.line);
+    canvas.buttonSurface(minus, {}, colors.line);
+    canvas.buttonSurface(plus, {}, colors.line);
     canvas.centered("−", minus.center().x(), minus.center().y(), 19, "regular", true);
     canvas.centered("＋", plus.center().x(), plus.center().y(), 16, "regular", true);
 
@@ -164,8 +169,7 @@ void drawStepper(const RowLayout &layout, const RowModel &row, const Colors &col
 void drawAction(const RowLayout &layout, const RowModel &row, const Colors &colors, const Canvas &canvas) {
     const auto control = layout.control;
     const auto scale = layout.textScale;
-    canvas.fill(control.left(), control.top(), control.width(), control.height(), colors.soft);
-    canvas.stroke(control, colors.line);
+    canvas.buttonSurface(control, colors.soft, colors.line);
     canvas.text(canvas.fit(row.descriptor->actionLabel, 15, control.width() - 48, "regular"),
                 control.left() + 14, control.center().y() - scaled(7, scale), 15, "regular", 0,
                 row.enabled ? colors.ink : fade(colors.ink, 0.35));
@@ -180,8 +184,7 @@ void drawAction(const RowLayout &layout, const RowModel &row, const Colors &colo
 void drawLink(const RowLayout &layout, const RowModel &row, const Colors &colors, const Canvas &canvas) {
     const auto rect = layout.bounds;
     const auto scale = layout.textScale;
-    canvas.fill(rect.left(), rect.top(), rect.width(), rect.height(), colors.soft);
-    canvas.stroke(rect, colors.line);
+    canvas.buttonSurface(rect, colors.soft, colors.line);
     canvas.text(canvas.fit(row.descriptor->actionLabel, 14, rect.width() - 40, "regular"), rect.left() + 12,
                 rect.center().y() - scaled(7, scale), 14, "regular", 0, colors.ink);
     canvas.text("↗", rect.right() - 22, rect.center().y() - scaled(6, scale), 13, "regular", 0, colors.muted);

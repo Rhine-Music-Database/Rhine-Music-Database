@@ -1207,7 +1207,7 @@ void RehearsalController::runExport(const QString &target, std::function<bool()>
         return;
     }
     if (!m_exportable) {
-        m_status = QStringLiteral("在线音频仅供临时排练。导出请使用本地文件。");
+        m_status = QStringLiteral("在线音频仅供音乐工作室临时使用。导出请使用本地文件。");
         emit changed();
         return;
     }

@@ -487,7 +487,7 @@ void MusicPlayer::waitForContinuousMix(bool reload) {
              {"volume", state["volume"].toDouble(.7)}};
     m_host->mediaMetadata(current["title"].toString(), current["artist"].toString(),
                           current["album"].toString(), current["cover"].toString());
-    status = QStringLiteral("等待分轨 · 可在设置的「排练模式」查看进度或切回原声");
+    status = QStringLiteral("等待分轨 · 可在设置的「音乐工作室」查看进度或切回原声");
     lyrics.sync(*m_resumePosition);
     emit changed();
 }
@@ -505,7 +505,7 @@ void MusicPlayer::provideContinuousMix(quint64 ticket, const QString &path) {
         provider != m_api->provider ||
         !m_host->loadContinuousMix(path, continuousMix, m_resumePosition.value_or(0.), m_resumePaused,
                                    m_pendingMixFraction)) {
-        status = QStringLiteral("分轨不可用 · 请在设置的「排练模式」重试或切回原声");
+        status = QStringLiteral("分轨不可用 · 请在设置的「音乐工作室」重试或切回原声");
         emit changed();
         return;
     }

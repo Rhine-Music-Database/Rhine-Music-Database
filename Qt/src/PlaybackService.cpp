@@ -575,7 +575,7 @@ void PlaybackService::publish() {
 }
 
 #if RHINE_REHEARSAL
-/** 只向当前界面借出正在排练的歌曲或即将预载的下一首。文件路径由缓存索引决定。 */
+/** 只向当前界面借出音乐工作室处理的歌曲或即将预载的下一首。文件路径由缓存索引决定。 */
 QJsonObject PlaybackService::acquireRehearsal(Client &client, const QJsonObject &arguments) {
     const auto provider = arguments["provider"].toString();
     const auto trackId = arguments["trackId"].toString();

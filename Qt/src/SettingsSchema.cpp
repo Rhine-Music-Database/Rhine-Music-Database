@@ -1443,7 +1443,8 @@ const QVector<SettingsSection> &sections() {
 #endif
         {SectionId::Project, 11, 110, "PROJECT", "项目与开源参考", {}, 0, alwaysVisible},
 #if RHINE_REHEARSAL
-        {SectionId::Rehearsal, 12, 120, "REHEARSAL", "排练模式 · 全部歌曲", "rehearsal", 208, alwaysVisible},
+        {SectionId::Rehearsal, 12, 120, "MUSIC STUDIO", "音乐工作室 · 全部歌曲", "rehearsal", 208,
+         alwaysVisible},
 #endif
     };
     return values;

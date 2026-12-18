@@ -675,6 +675,8 @@ class NativeHud : public QObject {
     void scale(double x, double y);
     void clip(double x, double y, double width, double height);
     void fill(double x, double y, double width, double height, QJsonArray color = {});
+    void buttonSurface(const QRectF &rect, const QJsonArray &background, const QJsonArray &border = {},
+                       double glassRadius = 9.);
     void text(QString value, double x, double y, double size, QString weight = "regular", double tracking = 0,
               QJsonArray color = {});
     void blurText(QString value, double x, double y, double size, QString weight = "regular",

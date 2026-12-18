@@ -103,7 +103,7 @@ def recording_activity(folder, tracks, lead_in_ms):
     def levels(path, skip=0):
         with sf.SoundFile(path) as recording:
             if recording.samplerate != RATE or recording.frames <= skip:
-                raise ValueError("无效的排练室音频")
+                raise ValueError("无效的音乐工作室音频")
             recording.seek(skip)
             blocks = recording.blocks(blocksize=hop * 80, always_2d=True, dtype="float32")
             return np.concatenate([_power(block, hop) for block in blocks]), recording.frames - skip
@@ -117,9 +117,9 @@ def recording_activity(folder, tracks, lead_in_ms):
             continue
         name = row["id"]
         if not name.isidentifier() or row["audio"] != f"audio/{name}.wav":
-            raise ValueError("无效的排练室分轨路径")
+            raise ValueError("无效的音乐工作室分轨路径")
         power, length = levels(folder / row["audio"], skip)
         if length != frames:
-            raise ValueError("排练室分轨与原曲未对齐")
+            raise ValueError("音乐工作室分轨与原曲未对齐")
         result[name] = _intervals(source, power, RATE, frames, drums=name == "drums")
     return result

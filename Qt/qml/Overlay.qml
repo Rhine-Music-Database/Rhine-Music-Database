@@ -373,7 +373,7 @@ Item {
                     anchors.fill: parent
                     active: hitItem.modelData.toolbar === true
                     sourceComponent: Rectangle {
-                        radius: 9
+                        radius: rhine.state.glassCase === true ? 9 : 0
                         color: rhine.state.dark ? "#ffffff" : "#131c18"
                         opacity: hitMouse.pressed ? 0.16 : hitMouse.containsMouse ? 0.09 : 0
                         Behavior on opacity {
@@ -1102,7 +1102,7 @@ Item {
         }
     }
 
-    // 未包含排练室的发行包没有对应的 QML 类型，仅在桌面会话打开后按 URL 加载。
+    // 未包含音乐工作室的发行包没有对应的 QML 类型，仅在桌面会话打开后按 URL 加载。
     Loader {
         id: rehearsalLoader
         readonly property var session: typeof rhineRehearsal !== "undefined" ? rhineRehearsal : null
@@ -1138,6 +1138,7 @@ Item {
                 host: Qt.binding(() => overlay.controlledHost ? rhineHostWindow : overlay.hostWindow),
                 compact: Qt.binding(() => overlay.compactLayout || overlay.width < overlay.height),
                 dark: Qt.binding(() => rhine.state.dark === true),
+                glass: Qt.binding(() => rhine.state.glassCase === true),
                 textScale: Qt.binding(() => overlay.textScale),
                 chromeHeight: Qt.binding(() => macTitleBarDragArea.visible ? macTitleBarDragArea.height
                     : overlay.frameless && overlay.chromeHostWindow && overlay.chromeHostWindow.visibility !== Window.FullScreen ? 32 : 0),

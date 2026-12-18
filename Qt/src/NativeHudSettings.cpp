@@ -67,7 +67,7 @@ struct SettingsCategory {
 const SettingsCategory SettingsCategories[]{
     {"playback", QStringLiteral("播放与音频"), "waveform"},
 #if RHINE_REHEARSAL
-    {"rehearsal", QStringLiteral("排练模式"), "music-note-list"},
+    {"rehearsal", QStringLiteral("音乐工作室"), "music-note-list"},
 #endif
     {"lyrics", QStringLiteral("歌词"), "waveform"},
     {"interface", QStringLiteral("外观与操作"), "switch-2"},
@@ -292,7 +292,7 @@ void NativeHud::paintSettingsCards(const SettingsCard::Model &model, const Setti
     colors.faint = fade(colors.ink, 0.12);
     colors.line = fade(colors.ink, 0.25);
     colors.soft = dark ? QJsonArray{1, 1, 1, 0.05} : QJsonArray{0, 0, 0, 0.04};
-    colors.gold = {0.835, 0.639, 0.282, 1};
+    colors.gold = glassAccent({0.835, 0.639, 0.282, 1});
     colors.panel = dark ? QJsonArray{0.15, 0.15, 0.15, 1} : QJsonArray{0.929, 0.922, 0.894, 1};
 
     SettingsCard::Canvas canvas;
@@ -309,12 +309,8 @@ void NativeHud::paintSettingsCards(const SettingsCard::Model &model, const Setti
     };
     canvas.centered = [this](QString value, double x, double cy, double size, QString weight,
                              bool horizontal) { centeredText(value, x, cy, size, weight, horizontal); };
-    canvas.stroke = [this](const QRectF &rect, QJsonArray color) {
-        fill(rect.left(), rect.top(), rect.width(), 1, color);
-        fill(rect.left(), rect.bottom() - 1, rect.width(), 1, color);
-        fill(rect.left(), rect.top(), 1, rect.height(), color);
-        fill(rect.right() - 1, rect.top(), 1, rect.height(), color);
-    };
+    canvas.buttonSurface = [this](const QRectF &rect, const QJsonArray &background,
+                                  const QJsonArray &border) { buttonSurface(rect, background, border); };
     canvas.custom = [this, desktop = model.desktop](QString renderer, const QRectF &body, double scroll) {
         if (desktop && body.width() < 650. && renderer != "provider-card") {
             paintNarrowSettingsCustomSection(renderer, body);
@@ -1294,13 +1290,7 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
     const auto soft = dark ? QJsonArray{1, 1, 1, 0.05} : QJsonArray{0, 0, 0, 0.04};
     const bool compactContent = m_contentSink && compactSettingsOpen();
 
-    auto stroke = [this](const QRectF &rect, QJsonArray color) {
-        fill(rect.left(), rect.top(), rect.width(), 1, color);
-        fill(rect.left(), rect.bottom() - 1, rect.width(), 1, color);
-        fill(rect.left(), rect.top(), 1, rect.height(), color);
-        fill(rect.right() - 1, rect.top(), 1, rect.height(), color);
-    };
-    auto actionBlock = [this, &stroke, &soft, &line, &baseInk, &muted, compactContent,
+    auto actionBlock = [this, &soft, &line, &baseInk, &muted, compactContent,
                         &vertical](const QRectF &rect, const QString &label, const QString &action,
                                    const QString &hitLabel, bool centeredLabel = false, bool enabled = true) {
         if (m_contentSink) {
@@ -1308,8 +1298,7 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
             m_contentSink->action(title, enabled ? action : QString());
             return;
         }
-        fill(rect.left(), rect.top(), rect.width(), rect.height(), soft);
-        stroke(rect, line);
+        buttonSurface(rect, soft, line);
         const auto shown = fit(label, 14, rect.width() - 26, "regular");
         if (centeredLabel) {
             centeredText(shown, rect.center().x(), rect.center().y(), 14, "regular", true);
@@ -1341,7 +1330,7 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
             } else if (enabled) {
                 pluginButton(label, x, y, width, vertical(48.), action, 16., selected);
             } else {
-                stroke({x, y, width, vertical(48.)}, line);
+                buttonSurface({x, y, width, vertical(48.)}, {}, line);
                 text(label, x + 8., y + vertical(12.), 16., "demibold", 0, muted);
             }
         };
@@ -1353,7 +1342,7 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
         if (shuffle) {
             note = QStringLiteral("退出随机播放后，可开启清唱或去鼓点。");
         } else if (settings.locked) {
-            note = QStringLiteral("单曲处理完成后可切换排练模式。");
+            note = QStringLiteral("单曲处理完成后可在音乐工作室切换播放模式。");
         } else if (active && settings.approvalRequired) {
             note = QStringLiteral("首次分轨需下载分析组件和基础模型，约 375 MiB。音频在本机处理。");
         } else {

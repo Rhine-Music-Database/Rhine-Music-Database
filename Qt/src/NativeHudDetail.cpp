@@ -610,8 +610,9 @@ void NativeHud::detail(double width, double opacity) {
         if (!canRehearse()) {
             return 0.;
         }
-        const auto label = QStringLiteral("排练");
-        const auto entryWidth = std::max(70., 40. * textScale() + 24.);
+        const auto label = QStringLiteral("逆向分析");
+        const auto size = std::min(18., 30. / textScale());
+        const auto entryWidth = std::max(96., m_glyphs->width(label, size, "demibold") + 24.);
         const QRectF rect(right - entryWidth, top, entryWidth, 40.);
         hit(rect.x(), rect.y(), rect.width(), rect.height(), "player:rehearsal", label);
         if (!m_contentSink) {
@@ -619,12 +620,8 @@ void NativeHud::detail(double width, double opacity) {
                                  rect.translated(pageOffset, 0).contains(*m_archiveHover);
             auto line = ink();
             line[3] = hovered ? 1. : .6;
-            fill(rect.left(), rect.top(), rect.width(), 1, line);
-            fill(rect.left(), rect.bottom() - 1, rect.width(), 1, line);
-            fill(rect.left(), rect.top() + 1, 1, rect.height() - 2, line);
-            fill(rect.right() - 1, rect.top() + 1, 1, rect.height() - 2, line);
-            centeredText(label, rect.center().x(), rect.center().y(), std::min(18., 30. / textScale()),
-                         "demibold", true);
+            buttonSurface(rect, {}, line);
+            centeredText(label, rect.center().x(), rect.center().y(), size, "demibold", true);
         }
         return entryWidth;
     };
@@ -678,8 +675,9 @@ void NativeHud::detail(double width, double opacity) {
         if (lyricsMode) {
             const auto rehearsalWidth = drawRehearsalButton(x + usable - 72, 278);
             const auto &playing = music.player.current;
-            limited(playing.value("title").toString(), x, 278, 20, usable - 85 - rehearsalWidth, "demibold");
-            limited(playing.value("artist").toString(), x, 310, 13, usable - 85);
+            const auto textWidth = usable - 85 - rehearsalWidth;
+            limited(playing.value("title").toString(), x, 278, 20, textWidth, "demibold");
+            limited(playing.value("artist").toString(), x, 310, 13, textWidth);
             button("关闭", x + usable - 60, 278, 60, 40, "player:lyrics-close", 14);
             lyricsPanel(x, usable);
             restore();
@@ -874,6 +872,9 @@ void NativeHud::detail(double width, double opacity) {
         },
         [this](const SongDetailCard::Action &action, double x, double y, double size, double width) {
             songDetailLink(action, x, y, size, width);
+        },
+        [this](const QRectF &rect, const QJsonArray &background, const QJsonArray &border) {
+            buttonSurface(rect, background, border);
         }};
     if (m_responsive.compact()) {
         m_responsive.setSong(card);
@@ -1537,6 +1538,9 @@ void NativeHud::container(double width, double opacity) {
         },
         [this](QString key, double x, double y, double width, double height) {
             image(key, x, y, width, height);
+        },
+        [this](const QRectF &rect, const QJsonArray &background, const QJsonArray &border) {
+            buttonSurface(rect, background, border);
         }};
     if (m_responsive.compact()) {
         m_responsive.setCollection(card);

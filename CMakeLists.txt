@@ -342,7 +342,7 @@ if(RHINE_SCENE_POST_PROCESS)
 endif()
 if(RHINE_ENABLE_REHEARSAL)
     if(RHINE_MOBILE_PLATFORM OR NOT CMAKE_SYSTEM_NAME MATCHES "^(Windows|Linux|Darwin)$")
-        message(FATAL_ERROR "The local rehearsal engine is desktop-only")
+        message(FATAL_ERROR "Music Studio is desktop-only")
     endif()
     # Only the desktop GUI and its regression tests carry the worker. No Python
     # interpreter, numerical libraries or models are required at build time.
@@ -865,7 +865,7 @@ elseif(APPLE)
     target_compile_options(${RHINE_SYSTEM_CORE} PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
     if(RHINE_ENABLE_REHEARSAL)
         set(RHINE_REHEARSAL_PERMISSION "<key>NSMicrophoneUsageDescription</key>
-        <string>在排练室显示实时音高并提供可选耳返。麦克风音频仅在本机处理。</string>")
+        <string>在音乐工作室显示实时音高并提供可选耳返。麦克风音频仅在本机处理。</string>")
     endif()
     set_target_properties(
         RhineMusicDatabase
@@ -1351,7 +1351,7 @@ if(WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_test(NAME qt_playback_settings_${backend} COMMAND RhineNativeHudRegression --playback-settings ${backend})
         set_tests_properties(qt_playback_settings_${backend} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endforeach()
-    # 关闭排练室时也要验证横屏和竖屏均不显示入口。
+    # 关闭音乐工作室时也要验证横屏和竖屏均不显示入口。
     add_test(NAME qt_rehearsal_entry COMMAND RhineNativeHudRegression
              "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --rehearsal-entry)
     set_tests_properties(qt_rehearsal_entry PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

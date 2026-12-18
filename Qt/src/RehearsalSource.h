@@ -6,7 +6,7 @@
 
 class MusicPlayer;
 
-// 在线音频只供本次排练使用。接收方持有 File 期间保留播放缓存或下载的临时文件。
+// 在线音频只供本次分析使用。接收方持有 File 期间保留播放缓存或下载的临时文件。
 class RehearsalSource : public QObject {
   public:
     using File = std::shared_ptr<const QString>;

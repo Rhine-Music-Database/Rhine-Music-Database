@@ -102,14 +102,8 @@ class Painter {
         if (choice.action.isEmpty()) {
             return;
         }
-        if (choice.selected) {
-            canvas.fill(x, y, width, height, soft);
-        }
         const auto border = choice.selected ? ink : withAlpha(line, 0.9);
-        canvas.fill(x, y, width, 1, border);
-        canvas.fill(x, y + height - 1, width, 1, border);
-        canvas.fill(x, y, 1, height, border);
-        canvas.fill(x + width - 1, y, 1, height, border);
+        canvas.buttonSurface({x, y, width, height}, choice.selected ? soft : QJsonArray{}, border);
         canvas.hit(x, y, width, height, choice.action,
                    choice.selected ? choice.label + "，已开启" : choice.label);
         canvas.text(canvas.fit(choice.label, size, width - 24, "regular"), x + 12,
@@ -120,7 +114,7 @@ class Painter {
         if (choice.action.isEmpty()) {
             return;
         }
-        canvas.fill(x, y, width, height, choice.enabled ? ink : soft);
+        canvas.buttonSurface({x, y, width, height}, choice.enabled ? ink : soft, {});
         if (choice.enabled) {
             canvas.hit(x, y, width, height, choice.action, choice.label);
         }

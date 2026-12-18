@@ -803,7 +803,7 @@ void RehearsalAudio::Stream::startOutput() {
     }
     if (!d->writer || d->sink->error() != QtAudio::NoError) {
         stopOutput();
-        d->error = QStringLiteral("无法打开排练室音频输出，请检查设备");
+        d->error = QStringLiteral("音乐工作室无法打开音频输出，请检查设备");
     } else {
         d->error.clear();
         d->timer.start();

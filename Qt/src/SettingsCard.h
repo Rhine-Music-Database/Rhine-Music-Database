@@ -82,7 +82,8 @@ struct Canvas {
     std::function<void(QString, double, double, double, QString, double, QJsonArray)> text;
     std::function<QString(QString, double, double, QString)> fit;
     std::function<void(double, double, double, double, QString, QString)> hit;
-    std::function<void(const QRectF &, QJsonArray)> stroke;
+    std::function<void(const QRectF &, const QJsonArray &, const QJsonArray &)> buttonSurface;
+    void stroke(const QRectF &rect, const QJsonArray &color) const;
     std::function<void(QString, double, double, double, QString, bool)> centered;
     std::function<void(QString, const QRectF &, double)> custom;
 };

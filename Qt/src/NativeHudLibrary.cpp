@@ -76,11 +76,7 @@ double NativeHud::libraryToolbarActionWidth() const {
 void NativeHud::libraryOutlineButton(const QRectF &rect, const QString &label, const QString &action,
                                      double size, bool plus) {
     const auto line = faintInk(ink(), 0.25);
-    fill(rect.left(), rect.top(), rect.width(), rect.height(), libraryPanelFill(dark));
-    fill(rect.left(), rect.top(), rect.width(), 1, line);
-    fill(rect.left(), rect.bottom() - 1, rect.width(), 1, line);
-    fill(rect.left(), rect.top(), 1, rect.height(), line);
-    fill(rect.right() - 1, rect.top(), 1, rect.height(), line);
+    buttonSurface(rect, libraryPanelFill(dark), line);
     if (plus) {
         // 原型按钮的小加号图标；与文字作为一个整体居中。
         const auto textWidth = m_glyphs->width(label, size, "regular");

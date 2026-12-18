@@ -88,7 +88,7 @@ void RehearsalSource::start(const QJsonObject &track, bool continuous, Reply cal
     const bool current = PlaybackQueue::identity(track) == PlaybackQueue::identity(m_player->current);
     if (provider.isEmpty() || provider == "local" || id.isEmpty() || (current && m_player->analysisBlocked) ||
         PlaybackSourcePolicy::analysisBlocked(track)) {
-        callback({}, QStringLiteral("此歌曲无法用于排练，请切换到可完整播放的歌曲"));
+        callback({}, QStringLiteral("无法分析此歌曲，请切换到可完整播放的歌曲"));
         return;
     }
     const auto cancelled = std::make_shared<std::atomic_bool>(false);

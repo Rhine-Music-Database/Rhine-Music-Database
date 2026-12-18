@@ -2821,14 +2821,9 @@ void Engine::step(double seconds) {
     }
     updateArchiveGestureHint(clock.elapsed());
     auto glassBackend = NativeHud::GlassBackend::None;
-#ifdef Q_OS_DARWIN
-    const bool spotlightGlass = app->hud.spotlightSearchOpen();
-#else
-    constexpr bool spotlightGlass = false;
-#endif
-    if ((scene.glassCase() || spotlightGlass) && m_renderWindow) {
+    if (scene.glassCase() && m_renderWindow) {
         const auto api = m_renderWindow->rendererInterface()->graphicsApi();
-        if (scene.glassCase() && m_width > m_height && api != QSGRendererInterface::Metal &&
+        if (m_width > m_height && api != QSGRendererInterface::Metal &&
             api != QSGRendererInterface::Unknown && api != QSGRendererInterface::Null) {
             glassBackend = NativeHud::GlassBackend::Frosted;
         }

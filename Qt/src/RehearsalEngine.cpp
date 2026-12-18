@@ -374,7 +374,7 @@ void RehearsalEngine::begin() {
     }
     if (python.isEmpty()) {
         if (purpose == "band" || options["background"].toBool()) {
-            fail(QStringLiteral("请先在播放器排练室安装分析组件"));
+            fail(QStringLiteral("请先在音乐工作室安装分析组件"));
             return;
         }
         m_approval = true;

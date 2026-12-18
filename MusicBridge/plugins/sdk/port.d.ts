@@ -204,7 +204,7 @@ export interface ProviderCapabilities {
     resolveLink?: boolean;
     detail?: boolean;
     playback?: boolean;
-    /** @deprecated 桌面排练室忽略此能力标记。插件可在单曲播放响应中禁止分析。 */
+    /** @deprecated 音乐工作室忽略此能力标记。插件可在单曲播放响应中禁止分析。 */
     rehearsalAnalysis?: boolean;
     preview?: boolean;
     lyrics?: boolean;

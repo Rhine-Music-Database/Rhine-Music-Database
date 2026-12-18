@@ -160,6 +160,7 @@ Item {
         width: parent.width
         height: parent.height
         dark: false
+        glass: false
         textScale: 1
         chromeHeight: 32
         barHeight: 60
@@ -180,6 +181,8 @@ Item {
             return target;
         }
         function init() {
+            pane.glass = false;
+            pane.dark = false;
             model.engine.download = {};
             model.engine.installed = true;
             model.engine.installing = false;
@@ -547,7 +550,7 @@ Item {
             mouseClick(button("startAnalysis"));
             compare(model.options.mode, "mix");
             model.queueMix = "noDrums";
-            verify(button("queueHint").text.includes("设置 → 排练模式"));
+            verify(button("queueHint").text.includes("设置 → 音乐工作室"));
             verify(hint.visible && hint.text.includes("BS-RoFormer-SW"));
             verify(!findChild(pane, "startAnalysis").visible);
             mouseClick(button("rehearsalClose"));
@@ -595,6 +598,32 @@ Item {
             compare(button("queueStatus").text, model.queueStatus);
             mouseClick(button("queueRetry"));
             compare(model.action, ["retry"]);
+        }
+        function test_studioThemes() {
+            model.ready = false;
+            verify(button("studioHeading").text.includes("音乐工作室"));
+            const panel = button("rehearsalAnalysisPanel");
+            const start = button("startAnalysis");
+            const terms = button("rehearsalTerms").indicator;
+            for (const theme of ["light", "dark", "glass", "dark"]) {
+                pane.dark = theme !== "light";
+                pane.glass = theme === "glass";
+                compare(panel.color.a, pane.glass ? 0 : 1);
+                compare(start.background.radius > 0, pane.glass);
+                compare(button("analysisDemucs").background.radius, start.background.radius);
+                compare(terms.radius, terms.width / 2);
+            }
+            model.ready = true;
+            const work = button("rehearsalWorkspace");
+            mouseClick(button("rehearsalDevices"));
+            const device = button("rehearsalDevicePanel");
+            for (const glass of [true, false]) {
+                pane.glass = glass;
+                compare(work.color.a, 1);
+                compare(device.color.a, glass ? 0 : 1);
+                compare(button("rehearsalOutput").background.radius > 0, glass);
+                compare(button("rehearsalPlay").background.radius > 0, glass);
+            }
         }
         function test_workspaceTransition() {
             pane.motionEnabled = true;

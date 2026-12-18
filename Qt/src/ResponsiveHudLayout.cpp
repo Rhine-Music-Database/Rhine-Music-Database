@@ -258,7 +258,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     if (modal == "saved" && !m_savedOverview) {
         title = source["collectionTitle"].toString("我的音乐");
     } else if (modal == "rehearsal-terms") {
-        title = QStringLiteral("排练模式");
+        title = QStringLiteral("音乐工作室");
     }
     const bool scopedPlaylistSearch = modal == "search" && source["playlistSearchScoped"].toBool();
     if (scopedPlaylistSearch) {

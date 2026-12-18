@@ -350,6 +350,28 @@ void NativeHud::hit(double x, double y, double width, double height, QString act
                             {"action", action},
                             {"label", label.isNull() ? action : label}});
 }
+void NativeHud::buttonSurface(const QRectF &rect, const QJsonArray &background, const QJsonArray &border,
+                              double glassRadius) {
+    if (m_contentSink || rect.isEmpty()) {
+        return;
+    }
+    if (frame["glassCase"].toBool()) {
+        ResponsiveHudCanvas::roundedButton(commands, rect, glassRadius, background, border);
+        return;
+    }
+    if (!background.isEmpty()) {
+        fill(rect.x(), rect.y(), rect.width(), rect.height(), background);
+    }
+    if (!border.isEmpty()) {
+        fill(rect.left(), rect.top(), rect.width(), 1, border);
+        fill(rect.left(), rect.bottom() - 1, rect.width(), 1, border);
+        // 四角只画一次，半透明描边在转角处也保持相同的亮度。
+        if (rect.height() > 2.) {
+            fill(rect.left(), rect.top() + 1, 1, rect.height() - 2, border);
+            fill(rect.right() - 1, rect.top() + 1, 1, rect.height() - 2, border);
+        }
+    }
+}
 void NativeHud::button(QString label, double x, double y, double width, double height, QString action,
                        double size, QString weight) {
     if (m_contentSink) {
@@ -359,8 +381,8 @@ void NativeHud::button(QString label, double x, double y, double width, double h
     hit(x, y, width, height, action, label);
     const auto inset = m_modalControls ? std::min(10.0, width / 8) : 0;
     if (m_modalControls) {
-        fill(x, y, width, height,
-             dark ? QJsonArray{0.55, 0.59, 0.46, 0.13} : QJsonArray{0.44, 0.49, 0.36, 0.1});
+        buttonSurface({x, y, width, height},
+                      dark ? QJsonArray{0.55, 0.59, 0.46, 0.13} : QJsonArray{0.44, 0.49, 0.36, 0.1});
     }
     const auto scale = textScale();
     if (scale > 1) {
@@ -381,17 +403,13 @@ void NativeHud::pluginButton(const QString &label, double x, double y, double wi
     }
     hit(x, y, width, height, action, label);
     if (primary) {
-        fill(x, y, width, height, dark ? QJsonArray{0.88, 0.89, 0.84, 1} : ink());
+        buttonSurface({x, y, width, height}, dark ? QJsonArray{0.88, 0.89, 0.84, 1} : ink());
     } else {
         auto tint = ink();
         tint[3] = dark ? 0.1 : 0.05;
-        fill(x, y, width, height, tint);
         auto line = ink();
         line[3] = dark ? 0.45 : 0.3;
-        fill(x, y, width, 1, line);
-        fill(x, y + height - 1, width, 1, line);
-        fill(x, y, 1, height, line);
-        fill(x + width - 1, y, 1, height, line);
+        buttonSurface({x, y, width, height}, tint, line);
     }
     if (color.isEmpty()) {
         color =
@@ -414,10 +432,7 @@ void NativeHud::control(QString label, double x, double y, double width, QString
     if (outlined) {
         auto border = ink();
         border[3] = 0.55;
-        fill(bounds.left(), bounds.top(), bounds.width(), 1, border);
-        fill(bounds.left(), bounds.bottom() - 1, bounds.width(), 1, border);
-        fill(bounds.left(), bounds.top() + 1, 1, bounds.height() - 2, border);
-        fill(bounds.right() - 1, bounds.top() + 1, 1, bounds.height() - 2, border);
+        buttonSurface(bounds, {}, border);
     }
     constexpr double baseSize = 20.;
     const auto scale = textScale();
@@ -2228,7 +2243,7 @@ void NativeHud::actionButton(QString label, double x, double y, double width, QS
     } else {
         color[3] = 0.075;
     }
-    fill(x, y, width, 44, color);
+    buttonSurface({x, y, width, 44}, color);
     hit(x, y, width, 44, action, label);
     text(label, x + 14, y + 12, 15, "demibold", 0, primary ? QJsonArray{0.96, 0.95, 0.91, 1} : ink());
 }

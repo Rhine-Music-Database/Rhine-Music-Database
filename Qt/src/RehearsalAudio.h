@@ -7,7 +7,7 @@
 #include <functional>
 #include <memory>
 
-// 仅供排练室使用。时间坐标为原曲毫秒，轨道文件可以是原曲的一个选区。
+// 仅供音乐工作室使用。时间坐标为原曲毫秒，轨道文件可以是原曲的一个选区。
 class RehearsalAudio : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool loaded READ loaded NOTIFY changed)

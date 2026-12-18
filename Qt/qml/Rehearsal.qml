@@ -13,6 +13,7 @@ FocusScope {
     required property var host
     required property bool compact
     required property bool dark
+    required property bool glass
     required property real textScale
     required property real chromeHeight
     required property real barHeight
@@ -26,13 +27,16 @@ FocusScope {
     readonly property bool windows: Qt.platform.os === "windows"
     readonly property real inset: narrow ? 15 : 28
     readonly property int size: Math.round((narrow ? 13 : 14) * Math.max(0.9, Math.min(1.25, textScale)))
-    readonly property color paper: dark ? "#202622" : "#f6f5ed"
-    readonly property color bar: dark ? "#272f29" : "#e5e8da"
-    readonly property color ink: dark ? "#edf0df" : "#222a25"
-    readonly property color muted: dark ? "#b2bbab" : "#626b60"
-    readonly property color line: dark ? "#455043" : "#cccec0"
-    readonly property color gold: "#d5a348"
-    readonly property color accent: dark ? "#edbd70" : "#805600"
+    // 与 ResponsiveHudCanvas 共用透明主题的深蓝色板。莱茵的深浅色都使用直角和实底。
+    readonly property real controlRadius: glass ? 7 : 0
+    readonly property color paper: glass ? "#0e1420" : dark ? "#202622" : "#f6f5ed"
+    readonly property color bar: glass ? "#182132" : dark ? "#272f29" : "#e5e8da"
+    readonly property color ink: glass ? "#ecf1f8" : dark ? "#edf0df" : "#222a25"
+    readonly property color muted: glass ? "#9aa8be" : dark ? "#b2bbab" : "#626b60"
+    readonly property color line: glass ? "#32425e" : dark ? "#455043" : "#cccec0"
+    readonly property color controlLine: glass ? "#50d3e6ff" : line
+    readonly property color highlight: glass ? "#6eb4ff" : "#d5a348"
+    readonly property color accent: glass ? highlight : dark ? "#edbd70" : "#805600"
     readonly property real endMs: audio.startMs + audio.durationMs
     readonly property bool selected: session.bMs > session.aMs && (session.aMs > audio.startMs || session.bMs < endMs)
     readonly property bool zoomed: zoomEnd > zoomStart
@@ -215,7 +219,7 @@ FocusScope {
     Window {
         id: fallback
         property var activeDialog: null
-        title: "排练室"
+        title: "音乐工作室"
         width: 720
         height: 520
         transientParent: desk.host
@@ -285,16 +289,16 @@ FocusScope {
         ToolTip.delay: 500
         opacity: enabled ? 1 : 0.5
         background: Rectangle {
-            radius: 7
+            radius: desk.controlRadius
             color: key.down || key.primary || (key.selected && !key.tab) ? desk.ink : key.hovered ? desk.line : "transparent"
             border.width: key.visualFocus || !key.tab ? 1 : 0
-            border.color: key.visualFocus ? desk.gold : desk.line
+            border.color: key.visualFocus ? desk.highlight : desk.controlLine
             Rectangle {
                 visible: key.selected && key.tab
                 height: 3
                 width: parent.width
                 anchors.bottom: parent.bottom
-                color: desk.gold
+                color: desk.highlight
             }
         }
         contentItem: Copy {
@@ -379,9 +383,9 @@ FocusScope {
             }
         }
         background: Rectangle {
-            radius: 7
+            radius: desk.controlRadius
             color: choice.hovered ? desk.bar : "transparent"
-            border.color: choice.visualFocus ? desk.gold : desk.line
+            border.color: choice.visualFocus ? desk.highlight : desk.controlLine
         }
         delegate: ItemDelegate {
             id: option
@@ -432,7 +436,7 @@ FocusScope {
             Rectangle {
                 width: level.visualPosition * parent.width
                 height: parent.height
-                color: desk.gold
+                color: desk.highlight
             }
         }
         handle: Rectangle {
@@ -441,7 +445,7 @@ FocusScope {
             width: 7
             height: level.pressed ? 21 : 16
             color: desk.ink
-            border.color: level.visualFocus ? desk.gold : desk.ink
+            border.color: level.visualFocus ? desk.highlight : desk.ink
         }
     }
     component Seconds: TextField {
@@ -464,12 +468,13 @@ FocusScope {
         color: desk.ink
         placeholderTextColor: desk.muted
         background: Rectangle {
+            radius: desk.controlRadius
             color: desk.bar
-            border.color: field.activeFocus ? desk.gold : desk.line
+            border.color: field.activeFocus ? desk.highlight : desk.controlLine
         }
     }
 
-    component GlassSheet: Item {
+    component StudioSheet: Rectangle {
         required property real reveal
         x: desk.width - (desk.width - desk.sheetBounds.x) * reveal
         y: desk.sheetBounds.y
@@ -479,23 +484,31 @@ FocusScope {
         height: desk.sheetBounds.height / Math.max(0.01, scale)
         visible: reveal > 0
         enabled: reveal === 1 && !desk.closing
+        color: desk.glass ? "transparent" : desk.paper
+        Loader {
+            anchors.fill: parent
+            active: desk.glass
+            sourceComponent: GlassFinish {}
+        }
+    }
+    component GlassFinish: Item {
         readonly property real radius: 22
         RectangularShadow {
             anchors.fill: parent
             radius: parent.radius
             blur: 26
             offset.y: 7
-            color: desk.dark ? "#42000000" : "#251f342b"
+            color: "#42000000"
         }
         Rectangle {
             anchors.fill: parent
             radius: parent.radius
             border.width: 1
-            border.color: desk.dark ? "#66ffffff" : "#e5ffffff"
+            border.color: "#66ffffff"
             gradient: Gradient {
-                GradientStop { position: 0; color: desk.dark ? "#ed35403f" : "#f5ffffff" }
-                GradientStop { position: 0.32; color: desk.dark ? "#dc202a2a" : "#e4f7f8f4" }
-                GradientStop { position: 1; color: desk.dark ? "#ee192122" : "#efe5e9e6" }
+                GradientStop { position: 0; color: "#ed26354c" }
+                GradientStop { position: 0.32; color: "#dc182132" }
+                GradientStop { position: 1; color: "#ee0e1420" }
             }
         }
         Rectangle {
@@ -503,7 +516,7 @@ FocusScope {
             anchors.margins: 2
             radius: parent.radius - 2
             color: "transparent"
-            border.color: desk.dark ? "#30000000" : "#190f211a"
+            border.color: "#30000000"
         }
         Rectangle {
             width: parent.width * .58
@@ -532,7 +545,7 @@ FocusScope {
                 desk.back();
         }
     }
-    GlassSheet {
+    StudioSheet {
         id: analysisPanel
         objectName: "rehearsalAnalysisPanel"
         reveal: desk.sheetReveal
@@ -543,7 +556,8 @@ FocusScope {
             RowLayout {
                 Caption {
                     Layout.fillWidth: true
-                    text: "排练   /   REHEARSAL"
+                    objectName: "studioHeading"
+                    text: "音乐工作室   /   MUSIC STUDIO"
                     font.letterSpacing: 1
                 }
                 Key {
@@ -562,7 +576,7 @@ FocusScope {
             }
             Copy {
                 Layout.fillWidth: true
-                text: desk.session.title || "排练室"
+                text: desk.session.title || "音乐工作室"
                 font.pixelSize: Math.round(desk.size * 1.85)
                 font.weight: Font.DemiBold
             }
@@ -584,7 +598,7 @@ FocusScope {
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         text: "全部歌曲正在使用「" + (desk.session.queueMix === "vocals" ? "清唱" : "去鼓点")
-                              + "」。如需单曲拆谱，请在「设置 → 排练模式」中切回原声。"
+                              + "」。如需单曲拆谱，请在「设置 → 音乐工作室」中切回原声。"
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -665,13 +679,13 @@ FocusScope {
                             Layout.fillWidth: true
                             clip: true
                             Rectangle {
-                                color: desk.gold
+                                color: desk.highlight
                                 height: parent.height
                                 width: parent.width * progressBar.fraction
                             }
                             Rectangle {
                                 visible: progressPanel.indeterminate
-                                color: desk.gold
+                                color: desk.highlight
                                 height: parent.height
                                 width: parent.width * 0.28
                                 NumberAnimation on x {
@@ -728,8 +742,8 @@ FocusScope {
                             visible: !desk.queueActive
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
-                            text: desk.engine.installing && !desk.session.busy ? "可以关闭排练室，安装会在后台继续。"
-                                  : "可以关闭排练室，歌曲播放和分析都会继续。"
+                            text: desk.engine.installing && !desk.session.busy ? "可以关闭音乐工作室，安装会在后台继续。"
+                                  : "可以关闭音乐工作室，歌曲播放和分析都会继续。"
                         }
                     }
                     ColumnLayout {
@@ -786,7 +800,7 @@ FocusScope {
                             palette.text: checked ? desk.paper : desk.ink
                             palette.mid: checked ? desk.ink : desk.line
                             palette.light: desk.bar
-                            palette.highlight: desk.gold
+                            palette.highlight: desk.highlight
                         }
                         Caption {
                             objectName: "rehearsalStringsHint"
@@ -917,7 +931,7 @@ FocusScope {
                         y: (consent.height - height) / 2
                         radius: width / 2
                         color: consent.checked ? desk.ink : "transparent"
-                        border.color: consent.visualFocus ? desk.gold : consent.hovered || consent.checked ? desk.ink : desk.muted
+                        border.color: consent.visualFocus ? desk.highlight : consent.hovered || consent.checked ? desk.ink : desk.muted
                         border.width: consent.visualFocus ? 2 : 1
                         Item {
                             visible: consent.checked
@@ -1012,7 +1026,7 @@ FocusScope {
                     Caption {
                         objectName: "resultBackend"
                         Layout.fillWidth: true
-                        text: desk.session.backendLabel || "REHEARSAL  /  排练室"
+                        text: desk.session.backendLabel || "MUSIC STUDIO  /  音乐工作室"
                         visible: desk.width > 750 || !!desk.session.backendLabel
                     }
                     Copy {
@@ -1410,7 +1424,7 @@ FocusScope {
                     from: desk.audio.startMs
                     to: desk.endMs
                     value: desk.audio.positionMs
-                    Accessible.name: "排练播放进度"
+                    Accessible.name: "音乐工作室播放进度"
                     onMoved: desk.audio.seek(value)
                 }
                 RowLayout {
@@ -1492,8 +1506,9 @@ FocusScope {
         id: devicesLayer
         visible: desk.deviceReveal > 0 && work.visible
         anchors.fill: parent
-        color: "transparent"
+        color: desk.glass ? "transparent" : Qt.rgba(0, 0, 0, .32 * desk.deviceReveal)
         MultiEffect {
+            visible: desk.glass
             anchors.fill: parent
             source: visible ? work : null
             autoPaddingEnabled: false
@@ -1510,7 +1525,7 @@ FocusScope {
             }
             onWheel: wheel => wheel.accepted = true
         }
-        GlassSheet {
+        StudioSheet {
             id: devicePanel
             objectName: "rehearsalDevicePanel"
             reveal: desk.deviceReveal
@@ -1581,7 +1596,7 @@ FocusScope {
                             Rectangle {
                                 height: parent.height
                                 width: desk.audio.mic ? parent.width * Math.min(1, Math.max(0, desk.audio.micLevel)) : 0
-                                color: desk.gold
+                                color: desk.highlight
                             }
                         }
                         RowLayout {
@@ -1667,7 +1682,7 @@ FocusScope {
             width: Math.min(parent.width - 40, 420)
             spacing: 18
             Caption {
-                text: "REHEARSAL  /  排练室"
+                text: "MUSIC STUDIO  /  音乐工作室"
             }
             Rule {
                 color: desk.ink
@@ -1678,7 +1693,7 @@ FocusScope {
                 font.pixelSize: desk.size + 7
                 font.weight: Font.DemiBold
                 wrapMode: Text.Wrap
-                text: "排练室暂不支持竖屏\n请将播放器窗口拉宽"
+                text: "音乐工作室暂不支持竖屏\n请将播放器窗口拉宽"
             }
             Caption {
                 Layout.fillWidth: true

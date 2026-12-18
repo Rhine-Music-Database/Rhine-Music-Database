@@ -3,7 +3,7 @@
 #include <QUrl>
 #include <algorithm>
 
-// 播放、自动过渡及排练室的原始请求和重定向均使用同一音源策略。
+// 播放、自动过渡及音乐工作室的原始请求和重定向均使用同一音源策略。
 namespace PlaybackSourcePolicy {
 inline bool allowsMediaEndpoint(const QUrl &url, bool alternative, const QJsonObject &media) {
     const auto host = url.host();
@@ -32,7 +32,7 @@ inline bool isTrialPlayback(const QJsonObject &audio) {
            (freeTrial.isBool() && freeTrial.toBool()) || (freeTrial.isDouble() && freeTrial.toDouble() != 0);
 }
 
-// 旧插件不返回此字段。仅按单曲播放结果判断，不要求插件声明排练能力。
+// 旧插件不返回此字段。仅按单曲播放结果判断，不要求插件声明分析能力。
 inline bool analysisBlocked(const QJsonObject &audio) {
     const auto permission = audio.value("rehearsalAnalysis");
     return !permission.isUndefined() && !permission.toBool();

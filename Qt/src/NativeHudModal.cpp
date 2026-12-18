@@ -15,7 +15,7 @@ QString modalTitle(const QString &modal, const MusicLibrary &music) {
                                                 {"menu-bar-lyrics", "MENU BAR LYRICS"},
                                                 {"quality", "AUDIO QUALITY"},
                                                 {"disc-rotation-warning", "DISC ROTATION"},
-                                                {"rehearsal-terms", "REHEARSAL"},
+                                                {"rehearsal-terms", "MUSIC STUDIO"},
                                                 {"saved", "MY MUSIC"},
                                                 {"player", "NOW PLAYING"},
                                                 {"discover", "DISCOVER MUSIC"},
@@ -40,7 +40,7 @@ QString modalSubtitle(const QString &modal, const MusicLibrary &music) {
                                                    {"menu-bar-lyrics", "菜单栏歌词 / 显示与布局"},
                                                    {"quality", "声音档案 / 播放音质"},
                                                    {"disc-rotation-warning", "开启前请确认资源与功耗风险"},
-                                                   {"rehearsal-terms", "排练模式 / 全部歌曲"},
+                                                   {"rehearsal-terms", "音乐工作室 / 全部歌曲"},
                                                    {"player", "播放队列 / QUEUE"},
                                                    {"discover", "推荐 / 排行榜 / 新专辑"},
                                                    {"playlist-form", "编辑我的歌单"},
@@ -196,7 +196,7 @@ void NativeHud::paintModal(double width, bool glass) {
         const double valueW = innerWidth - 200;
         auto boxFill = ink();
         boxFill[3] = dark ? 0.1 : 0.06;
-        fill(valueX, stepY, valueW, 38, boxFill);
+        buttonSurface({valueX, stepY, valueW, 38}, boxFill);
         text(QString::number(displayMinutes) + QStringLiteral(" 分钟"), valueX + 12, stepY + 11, 13,
              "demibold");
         button("+1", valueX + valueW + 6, stepY, 42, 38, "player:sleep-custom:+1", 13);
@@ -227,7 +227,7 @@ void NativeHud::paintModal(double width, bool glass) {
         const double halfW = (innerWidth - 12.) / 2.;
         auto cancelFill = ink();
         cancelFill[3] = dark ? 0.14 : 0.1;
-        fill(x, confirmY, halfW, 42, cancelFill);
+        buttonSurface({x, confirmY, halfW, 42}, cancelFill);
         const QString cancelText = QStringLiteral("取消");
         const auto cancelBounds = m_glyphs->bounds(cancelText, 14, "regular");
         text(cancelText, x + (halfW - cancelBounds["width"].toDouble()) / 2. - cancelBounds["x"].toDouble(),
@@ -235,7 +235,7 @@ void NativeHud::paintModal(double width, bool glass) {
              "regular");
         hit(x, confirmY, halfW, 42, "close-modal", cancelText);
         const double confirmX = x + halfW + 12.;
-        fill(confirmX, confirmY, halfW, 42, amber);
+        buttonSurface({confirmX, confirmY, halfW, 42}, amber);
         const QJsonArray confirmInk{0.141, 0.161, 0.145, 1};
         const QString confirmText = QStringLiteral("确定");
         const auto confirmBounds = m_glyphs->bounds(confirmText, 14, "demibold");

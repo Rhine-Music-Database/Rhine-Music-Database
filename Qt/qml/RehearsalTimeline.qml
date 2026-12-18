@@ -100,14 +100,14 @@ Item {
         x: graph.currentChord ? graph.xAt(graph.origin + graph.currentChord.startMs) : 0
         width: graph.currentChord ? Math.max(1, graph.xAt(graph.origin + graph.currentChord.endMs) - x) : 0
         height: parent.height
-        color: graph.workspace.gold
+        color: graph.workspace.highlight
         opacity: 0.32
     }
     Rectangle {
         x: graph.xAt(graph.workspace.session.aMs)
         width: Math.max(0, graph.xAt(graph.workspace.session.bMs) - x)
         height: parent.height
-        color: graph.workspace.gold
+        color: graph.workspace.highlight
         opacity: graph.workspace.session.looping ? 0.20 : 0.10
         visible: graph.workspace.selected
     }
@@ -201,14 +201,14 @@ Item {
         x: Math.round(graph.xAt(graph.workspace.audio.positionMs))
         width: 2
         height: parent.height
-        color: graph.workspace.gold
+        color: graph.workspace.highlight
     }
     Rectangle {
         visible: selectArea.pressed
         x: Math.min(selectArea.initialX, selectArea.mouseX)
         width: Math.abs(selectArea.initialX - selectArea.mouseX)
         height: parent.height
-        color: graph.workspace.gold
+        color: graph.workspace.highlight
         opacity: 0.35
     }
     MouseArea {
