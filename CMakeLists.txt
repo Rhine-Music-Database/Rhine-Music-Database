@@ -675,6 +675,10 @@ if(NOT RHINE_MOBILE_PLATFORM)
     target_link_libraries(RhineMusicDatabase PRIVATE Qt6::Widgets)
 endif()
 if(NOT RHINE_MOBILE_PLATFORM AND (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
+    # 主窗口尺寸/位置/最大化记忆不是 Windows 专属；Linux 复用同一份状态机。
+    target_sources(RhineMusicDatabase PRIVATE Qt/src/WindowsWindowSize.cpp Qt/src/WindowsWindowSize.h)
+endif()
+if(NOT RHINE_MOBILE_PLATFORM AND (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     # 桌面悬浮歌词：Windows 走原生分层窗口，Linux 用 QWindow::setMask 裁剪输入区域，
     # 其余排版与设置页两者共用。
     target_sources(RhineMusicDatabase
@@ -723,6 +727,15 @@ if(NOT RHINE_MOBILE_PLATFORM)
         Assets/audio/ui/startup-voice-7.wav
         Assets/audio/ui/startup-voice-8.wav
         Assets/audio/ui/window-transition.wav)
+endif()
+if(NOT RHINE_MOBILE_PLATFORM AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    qt_add_executable(RhineLinuxWindowSizeRegression Qt/tests/LinuxWindowSizeChecks.cpp
+                      Qt/src/WindowsWindowSize.cpp Qt/src/AppStorage.cpp)
+    target_include_directories(RhineLinuxWindowSizeRegression PRIVATE Qt/src)
+    target_link_libraries(RhineLinuxWindowSizeRegression PRIVATE Qt6::Gui)
+    add_test(NAME qt_linux_window_size_regression COMMAND RhineLinuxWindowSizeRegression)
+    set_tests_properties(qt_linux_window_size_regression PROPERTIES
+                         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=none")
 endif()
 qt_finalize_executable(RhineMusicDatabase)
 # Android（FLUTTER-ONLY-ANDROID-20261117）：Android 包只由 Flutter 工程产出，Qt 侧只编 native。

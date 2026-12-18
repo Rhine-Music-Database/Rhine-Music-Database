@@ -13,7 +13,9 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#ifdef Q_OS_WIN
 #include <windows.h>
+#endif
 
 namespace {
 constexpr auto settingsKey = "window/normal-size";
@@ -89,11 +91,17 @@ class WindowSizeTracker final : public QObject {
         if (m_window->windowStates() & (Qt::WindowMinimized | Qt::WindowMaximized | Qt::WindowFullScreen)) {
             return false;
         }
+#ifdef Q_OS_WIN
         // Qt may deliver the resize before publishing its new state. The main window
         // has WS_THICKFRAME in windowed mode, which Qt removes before resizing to fullscreen.
         const auto handle = reinterpret_cast<HWND>(m_window->winId());
         const auto style = GetWindowLongPtrW(handle, GWL_STYLE);
         return (style & WS_THICKFRAME) && !(style & (WS_MINIMIZE | WS_MAXIMIZE));
+#else
+        // Linux 的窗口状态由窗口管理器汇报，Qt 的 windowStates 已经够用；
+        // 按可见窗口尺寸记位置即可。
+        return m_window->isVisible();
+#endif
     }
 
     void save() {
@@ -193,15 +201,26 @@ void WindowsWindowSize::dragFromFullscreen(QWindow &window) {
 
 void WindowsWindowSize::track(QWindow *window, bool startMaximized) {
     new WindowSizeTracker(window);
+#ifdef Q_OS_WIN
     if (startMaximized) {
         window->showMaximized();
     }
+#else
+    // Linux 在 main() 里按记忆后的状态打开窗口；这里额外调 showMaximized()
+    // 会在冷启动时把用户上次的普通尺寸顶成最大化。
+    Q_UNUSED(startMaximized)
+#endif
 }
 
 QSize WindowsWindowSize::logicalClientSize(const QWindow &window) {
+#ifdef Q_OS_WIN
     RECT client{};
     if (!window.handle() || !GetClientRect(reinterpret_cast<HWND>(window.winId()), &client)) {
         return {};
     }
     return QSize(client.right - client.left, client.bottom - client.top) / window.devicePixelRatio();
+#else
+    // 非 Windows 没有“原生客户区落后于 Qt 几何”的问题，直接回报 Qt 的尺寸。
+    return window.size();
+#endif
 }

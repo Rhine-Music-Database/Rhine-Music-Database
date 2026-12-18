@@ -67,6 +67,9 @@
 #include "DesktopTray.h"
 #include <QApplication>
 #endif
+#ifdef Q_OS_LINUX
+#include "WindowsWindowSize.h"
+#endif
 #include <QIcon>
 #include <QLoggingCategory>
 #include <QQmlApplicationEngine>
@@ -1155,10 +1158,14 @@ int main(int argc, char **argv) {
     WindowsTaskbar taskbar(backend.get());
     const bool rememberWindowSize = !test && !playbackGuiTest && !args.contains("--capture") &&
                                     hasNativeWindowSystem;
+#elif defined(Q_OS_LINUX)
+    // Linux 与 Windows 共用同一份窗口尺寸记忆；窗口管理器负责实际摆放。
+    const bool rememberWindowSize = !test && !playbackGuiTest && !args.contains("--capture") &&
+                                    hasNativeWindowSystem;
 #endif
     QSize startupWindowSize(1280, 720);
     std::optional<QPoint> startupPosition;
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     bool startupMaximized = false;
     if (rememberWindowSize) {
         const auto placement = WindowsWindowSize::restore(startupWindowSize);
@@ -1246,6 +1253,10 @@ int main(int argc, char **argv) {
             if (rememberWindowSize) {
                 WindowsWindowSize::track(shell->window(), startupMaximized);
             }
+#elif defined(Q_OS_LINUX)
+            if (rememberWindowSize) {
+                WindowsWindowSize::track(shell->window(), startupMaximized);
+            }
 #endif
 #if !defined(Q_OS_ANDROID) && \
     (defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX))
@@ -1314,6 +1325,17 @@ int main(int argc, char **argv) {
     }
     // 无边框主窗口创建后补一次 DWM 圆角请求
     applyWindowsRoundedCorners(window);
+#elif defined(Q_OS_LINUX)
+    if (rememberWindowSize) {
+        if (startupPosition) {
+            window->setPosition(*startupPosition);
+        }
+        window->resize(startupWindowSize);
+    }
+    window->show();
+    if (rememberWindowSize) {
+        WindowsWindowSize::track(window, startupMaximized);
+    }
 #endif
     backend->setWindow(window);
 #if !defined(Q_OS_ANDROID) && \
