@@ -24,6 +24,17 @@ npm run build:flutter:linux -- --debug --no-pub
 npm run build:flutter:linux -- --no-pub
 ```
 
+脚本与 `build:flutter:android` 同结构：
+
+- release 是默认档；`--debug` 出调试包，`--no-pub` 跳过 `pub get`。
+- 本地默认附 `--verbose`（`--silent` 可关），CI 下默认关。
+- `--flutter-only` 只重打 Dart 层并复用上次的 Qt staging（含
+  `bin/RhineMusicDatabase`、`bin/RhinePlaybackService` 与 `resources/`），
+  Qt 改动过时不要用它。
+- `--skip-qt` 只出 Flutter 层，驻派模式没有 `bin/rhine-fullmode`，仅供诊断。
+- 脚本会先检查 Flutter SDK、`clang`/CMake/Ninja/pkg-config、GTK 3 与
+  GStreamer 开发包、Rust 工具链、Node 与 Qt 6 桌面 kit；缺项时直接给出安装提示。
+
 产物：
 
 - Debug：`build/linux/x64/debug/bundle/rhine_music_database`
