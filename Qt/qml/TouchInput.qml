@@ -398,6 +398,7 @@ Item {
         property string scrollGroup: ""
         property string pressedAction: ""
         property string hoverAction: ""
+        property bool outsideTolerance: false
 
         function actionAt(mouseX, mouseY) {
             const stageX = (x + mouseX) / root.stage.stageScale;
@@ -413,7 +414,7 @@ Item {
             return "";
         }
 
-        function finishGesture(released) {
+        function finishGesture(released, mouseX, mouseY) {
             if (!gestureActive) {
                 return;
             }
@@ -428,6 +429,10 @@ Item {
             }
             if (axisLock === "" && action !== "") {
                 root.backend.action(action);
+            } else if (axisLock === "" && action === "" && !outsideTolerance &&
+                       Math.hypot(mouseX - originX, mouseY - originY) <= 6 &&
+                       root.backend.state.lyricsMode && !root.backend.state.modal) {
+                root.backend.action("mobile:lyrics-reveal");
             } else if (axisLock !== "" && Date.now() - lastMoveMs <= 90) {
                 root.backend.flickCompactScroll(velocity, axisLock === "x" ? scrollGroup : "");
             }
@@ -451,6 +456,7 @@ Item {
             velocity = 0;
             lastMoveMs = Date.now();
             axisLock = "";
+            outsideTolerance = false;
             scrollGroup = discover ? root.discoverGroupAt((x + mouse.x) / root.stage.stageScale,
                 (y + mouse.y) / root.stage.stageScale) : "";
             pressedAction = stoppedFlick ? "" : actionAt(mouse.x, mouse.y);
@@ -468,6 +474,9 @@ Item {
             if (axisLock === "") {
                 const dx = Math.abs(mouse.x - originX);
                 const dy = Math.abs(mouse.y - originY);
+                if (dx > 6 || dy > 6) {
+                    outsideTolerance = true;
+                }
                 if (dx > 6) {
                     pressedAction = "";
                 }
@@ -493,7 +502,7 @@ Item {
             root.backend.dragCompactScroll(distance, horizontal ? scrollGroup : "");
         }
 
-        onReleased: finishGesture(visible)
+        onReleased: function (mouse) { finishGesture(visible, mouse.x, mouse.y); }
         onCanceled: finishGesture(false)
         onExited: hoverAction = ""
         onGestureScopeChanged: finishGesture(false)
@@ -556,6 +565,8 @@ Item {
                 root.backend.action(root.backend.state.commentsMode ? "mobile:comments-release" : "mobile:lyrics-release");
             } else if (tapAction) {
                 root.backend.action(tapAction);
+            } else if (root.backend.state.lyricsMode) {
+                root.backend.action("mobile:lyrics-reveal");
             }
         }
         onCanceled: {

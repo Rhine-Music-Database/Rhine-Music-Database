@@ -1332,6 +1332,12 @@ void NativeHud::action(QString value) {
         !PlatformFeatures::discRotationAvailable()) {
         return;
     }
+    if (m_responsive.compact() && value == "mobile:lyrics-reveal") {
+        if (lyricsMode && modal.isEmpty()) {
+            revealLyricsControls();
+        }
+        return;
+    }
     if (m_responsive.compact() && lyricsMode && modal.isEmpty() &&
         (value.startsWith("player:") || value.startsWith("mobile:lyrics"))) {
         revealLyricsControls();
