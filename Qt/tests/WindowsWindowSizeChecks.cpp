@@ -104,9 +104,18 @@ bool checkImmediateExitSavesNativeSize(QWindow &prototype) {
                  SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     SendMessageW(handle, WM_EXITSIZEMOVE, 0, 0);
     const auto finalSize = WindowsWindowSize::logicalClientSize(styled);
-    if (finalSize.width() <= gestureStart.width() || finalSize.height() != gestureStart.height()) {
+    RECT client{};
+    if (!GetClientRect(handle, &client)) {
+        qCritical() << "Could not read the client rect after the native resize";
+        return false;
+    }
+    const qreal dpr = styled.devicePixelRatio();
+    const QSize expectedSize(qRound((client.right - client.left) / dpr),
+                             qRound((client.bottom - client.top) / dpr));
+    if (finalSize != expectedSize || finalSize.width() <= gestureStart.width() ||
+        finalSize.height() != gestureStart.height()) {
         qCritical() << "Native SetWindowPos did not grow the client width without processing events:"
-                    << finalSize << gestureStart << styled.devicePixelRatio();
+                    << finalSize << "expected" << expectedSize << "before" << gestureStart << "DPR" << dpr;
         styled.hide();
         return false;
     }
@@ -120,7 +129,7 @@ bool checkImmediateExitSavesNativeSize(QWindow &prototype) {
     const auto saved = savedSize();
     if (saved != finalSize) {
         qCritical() << "WM_EXITSIZEMOVE without an intervening Qt resize saved the stale size:" << saved
-                    << finalSize << gestureStart << styled.devicePixelRatio();
+                    << finalSize << "expected" << expectedSize << "before" << gestureStart << "DPR" << dpr;
         return false;
     }
     return true;
@@ -306,6 +315,48 @@ int main(int argc, char **argv) {
     QTemporaryDir freshDirectory;
     if (!directory.isValid() || !AppStorage::initializePortable(directory.path()).isEmpty()) {
         qCritical() << "Could not isolate window placement settings";
+        return 1;
+    }
+    // 启动尺寸保险：舞台永不超出客户区，不可信的 Qt 几何取保守一侧。
+    using namespace WindowsWindowSize;
+    bool sizing = true;
+    const auto expect = [&sizing](const char *name, const QSize &actual, const QSize &expected) {
+        if (actual != expected) {
+            qCritical().noquote() << "FAIL: startup sizing" << name << "expected" << expected << "actual"
+                                  << actual;
+            sizing = false;
+        } else {
+            qInfo().noquote() << "PASS: startup sizing" << name << expected;
+        }
+    };
+    const auto clamp = [&expect](const char *name, QSize stage, QSize client, QSize expected) {
+        expect(name, clampStageToClient(stage, client), expected);
+    };
+    const auto resolve = [&expect](const char *name, QSize qt, QSize client, qreal dpr, QSize expected) {
+        expect(name, resolvedWindowSize(qt, client, dpr), expected);
+    };
+    clamp("clamp: width overflow", {1920, 1080}, {1600, 900}, {1600, 900});
+    clamp("clamp: height overflow", {1600, 1300}, {1600, 900}, {1600, 900});
+    clamp("clamp: both overflow", {2000, 1200}, {1600, 900}, {1600, 900});
+    clamp("clamp: already fits", {1600, 900}, {1600, 900}, {1600, 900});
+    clamp("clamp: client width zero", {1920, 1080}, {0, 900}, {1920, 1080});
+    clamp("clamp: client height negative", {1920, 1080}, {1600, -5}, {1920, 1080});
+    clamp("clamp: stage zero", {0, 0}, {1600, 900}, {0, 0});
+    clamp("clamp: stage negative", {-1, 1080}, {1600, 900}, {-1, 1080});
+    clamp("clamp: 3d stage 2880x1620", {2880, 1620}, {1920, 1080}, {1920, 1080});
+    resolve("resolve: stale dpr=1.0", {860, 507}, {1290, 760}, 1.0, {860, 507});
+    resolve("resolve: consistent dpr=1.5", {860, 507}, {1290, 760}, 1.5, {860, 507});
+    resolve("resolve: client lags 3px", {1293, 763}, {1290, 760}, 1.0, {1290, 760});
+    resolve("resolve: client empty", {860, 507}, {}, 1.0, {860, 507});
+    resolve("resolve: one axis consistent", {1293, 763}, {1293, 760}, 1.0, {1293, 760});
+    const auto grownClient = logicalClientSizeFromPixels({1080, 840}, {800, 600}, 1.2, 1.5, 0.8);
+    expect("native client: Qt geometry lags at effective DPR 1.2", grownClient, {900, 700});
+    resolve("resolve: growing native client must not shrink the stage", {800, 600}, grownClient, 1.2, {800, 600});
+    expect("native client: startup Qt DPR has not caught up",
+           logicalClientSizeFromPixels({1080, 840}, {800, 600}, 1., 1.5, 0.8), {900, 700});
+    expect("native client: startup without scale override",
+           logicalClientSizeFromPixels({1350, 1050}, {800, 600}, 1., 1.5, 0.), {900, 700});
+    if (!sizing) {
         return 1;
     }
     if (app.arguments().contains("--screen-switch")) {

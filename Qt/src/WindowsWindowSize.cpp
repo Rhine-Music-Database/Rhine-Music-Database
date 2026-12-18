@@ -10,6 +10,7 @@
 #include <QTimer>
 #include <QWindow>
 #include <algorithm>
+#include <cmath>
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -246,10 +247,70 @@ void WindowsWindowSize::track(QWindow *window, bool startMaximized) {
     }
 }
 
+namespace {
+bool sameAxis(int a, int b) {
+    return std::abs(a - b) <= 2;
+}
+
+bool matchesScale(const QSize &qtSize, const QSize &nativeSize, qreal scale) {
+    return scale > 0. && !qtSize.isEmpty() &&
+           sameAxis(nativeSize.width(), qRound(qtSize.width() * scale)) &&
+           sameAxis(nativeSize.height(), qRound(qtSize.height() * scale));
+}
+
+int conservativeAxis(int qtSize, int nativeSize) {
+    return sameAxis(qtSize, nativeSize) ? nativeSize : std::min(qtSize, nativeSize);
+}
+} // namespace
+
 QSize WindowsWindowSize::logicalClientSize(const QWindow &window) {
-    RECT client{};
-    if (!window.handle() || !GetClientRect(reinterpret_cast<HWND>(window.winId()), &client)) {
+    if (!window.handle()) {
         return {};
     }
-    return QSize(client.right - client.left, client.bottom - client.top) / window.devicePixelRatio();
+    const auto handle = reinterpret_cast<HWND>(window.winId());
+    RECT client{};
+    if (!GetClientRect(handle, &client)) {
+        return {};
+    }
+    static const qreal globalScale = qEnvironmentVariable("QT_SCALE_FACTOR").toDouble();
+    return logicalClientSizeFromPixels(QSize(client.right - client.left, client.bottom - client.top),
+                                       window.size(), window.devicePixelRatio(),
+                                       qreal(GetDpiForWindow(handle)) / 96., globalScale);
+}
+
+QSize WindowsWindowSize::logicalClientSizeFromPixels(QSize nativeSize, QSize qtSize, qreal qtScale,
+                                                     qreal systemScale, qreal globalScale) {
+    qreal scale = qtScale > 0. ? qtScale : 1.;
+    if (systemScale > 0. && !matchesScale(qtSize, nativeSize, qtScale)) {
+        // Qt 几何可能落后一帧。原生 DPI 的兜底也必须应用 Qt 的全局缩放。
+        if (std::isfinite(globalScale) && globalScale > 0.) {
+            systemScale *= globalScale;
+        }
+        scale = std::max(systemScale, scale);
+    }
+    return {qRound(nativeSize.width() / scale), qRound(nativeSize.height() / scale)};
+}
+
+QSize WindowsWindowSize::resolvedWindowSize(QSize qtSize, QSize nativeLogicalClient, qreal devicePixelRatio) {
+    if (nativeLogicalClient.width() <= 0 || nativeLogicalClient.height() <= 0) {
+        return qtSize;
+    }
+    if (qtSize.width() <= 0 || qtSize.height() <= 0) {
+        return nativeLogicalClient;
+    }
+    // 原生客户区恰好是 Qt 尺寸乘 DPR，说明它是物理像素漏进了逻辑尺寸，一律回到 Qt 值。
+    if (devicePixelRatio > 1. &&
+        sameAxis(nativeLogicalClient.width(), qRound(qtSize.width() * devicePixelRatio)) &&
+        sameAxis(nativeLogicalClient.height(), qRound(qtSize.height() * devicePixelRatio))) {
+        return qtSize;
+    }
+    return QSize(conservativeAxis(qtSize.width(), nativeLogicalClient.width()),
+                 conservativeAxis(qtSize.height(), nativeLogicalClient.height()));
+}
+
+QSize WindowsWindowSize::clampStageToClient(QSize stage, QSize logicalClient) {
+    if (logicalClient.width() <= 0 || logicalClient.height() <= 0 || stage.width() <= 0 || stage.height() <= 0) {
+        return stage;
+    }
+    return QSize(std::min(stage.width(), logicalClient.width()), std::min(stage.height(), logicalClient.height()));
 }
