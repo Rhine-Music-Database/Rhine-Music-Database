@@ -61,10 +61,18 @@ import 'lite_theme.dart';
 
 // [app] Lite 独立装配；仅共享业务类型与持久化端口。
 class LiteApp extends StatefulWidget {
-  const LiteApp({super.key, this.pluginManager, this.modeStore});
+  const LiteApp({
+    super.key,
+    this.pluginManager,
+    this.modeStore,
+    this.settingsPort,
+    this.mediaSessionPort,
+  });
 
   final PluginManager? pluginManager;
   final ModeStore? modeStore;
+  final BasicSettingsPort? settingsPort;
+  final MediaSessionPort? mediaSessionPort;
 
   @override
   State<LiteApp> createState() => _LiteAppState();
@@ -77,7 +85,8 @@ class _LiteAppState extends State<LiteApp> {
   /// 条子现状，切歌后退场副本改飞当前这首（见 LiteDetailFlight.liveSource）。
   LiteFlightSource? Function(SirenSong)? _captureFlightFromBar;
 
-  final BasicSettingsPort _port = SharedPreferencesBasicSettingsPort();
+  late final BasicSettingsPort _port =
+      widget.settingsPort ?? SharedPreferencesBasicSettingsPort();
   late final PluginManager _plugins =
       widget.pluginManager ?? PluginManager(reloadRuntime: _bridge.restart);
   final PluginBridgeClient _bridge = PluginBridgeClient();
@@ -106,7 +115,7 @@ class _LiteAppState extends State<LiteApp> {
     collectionStore: _collections,
     collections: _collections,
     preferences: _preferences,
-    mediaSessionPort: MethodChannelMediaSession(),
+    mediaSessionPort: widget.mediaSessionPort ?? MethodChannelMediaSession(),
     indexPool: BasicLibraryIndexPool(),
     // [perf] 播放 tick 的 10Hz 进度只走窄通道（playbackPosition/lyricLineIndex），
     // 不再 notifyListeners 全树重建；列表滚动不再被播放进度拍打断。

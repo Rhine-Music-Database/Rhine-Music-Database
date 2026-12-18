@@ -10,16 +10,12 @@ import '../basic/platform_playback.dart';
 import '../core/mode/mode_store.dart';
 import '../lite/app/lite_app.dart';
 import '../lite/audio/flick/lite_flick_audio_port.dart';
+import '../platform/linux_platform_services.dart';
 import 'entry_app.dart';
 
 typedef RhineModeAppBuilder = Widget Function(ModeStore store);
 
 BasicAudioPort _linuxFullAudio() => LiteFlickAudioPort();
-
-Widget _fullModeApp(ModeStore store) =>
-    BasicApp(modeStore: store, audioFactory: _linuxFullAudio);
-
-Widget _liteModeApp(ModeStore store) => LiteApp(modeStore: store);
 
 const String linuxModeDescription =
     '驻派模式提供完整 HUD 与桌面包入口。\n'
@@ -52,8 +48,8 @@ class PlatformEntryApp extends StatelessWidget {
     }
     return LinuxModeHost(
       store: linuxStore ?? const SharedPreferencesModeStore(),
-      fullBuilder: fullBuilder ?? _fullModeApp,
-      liteBuilder: liteBuilder ?? _liteModeApp,
+      fullBuilder: fullBuilder,
+      liteBuilder: liteBuilder,
       exitApplication: exitApplication,
     );
   }
@@ -65,14 +61,14 @@ class LinuxModeHost extends StatefulWidget {
   const LinuxModeHost({
     super.key,
     required this.store,
-    required this.fullBuilder,
-    required this.liteBuilder,
+    this.fullBuilder,
+    this.liteBuilder,
     this.exitApplication,
   });
 
   final ModeStore store;
-  final RhineModeAppBuilder fullBuilder;
-  final RhineModeAppBuilder liteBuilder;
+  final RhineModeAppBuilder? fullBuilder;
+  final RhineModeAppBuilder? liteBuilder;
   final Future<void> Function()? exitApplication;
 
   @override
@@ -85,6 +81,8 @@ class _LinuxModeHostState extends State<LinuxModeHost> {
     onStart: _start,
     onExit: widget.exitApplication ?? _exitApplication,
   );
+  late final LinuxBasicSettingsPort _settingsPort = LinuxBasicSettingsPort();
+  late final LinuxMediaSessionPort _mediaSessionPort = LinuxMediaSessionPort();
 
   Future<void> _start(RhineMode mode) async {
     await widget.store.write(mode);
@@ -107,8 +105,21 @@ class _LinuxModeHostState extends State<LinuxModeHost> {
       );
     }
     return switch (mode) {
-      RhineMode.full => widget.fullBuilder(widget.store),
-      RhineMode.lite => widget.liteBuilder(widget.store),
+      RhineMode.full =>
+        widget.fullBuilder?.call(widget.store) ??
+            BasicApp(
+              modeStore: widget.store,
+              audioFactory: _linuxFullAudio,
+              settingsPort: _settingsPort,
+              mediaSessionPort: _mediaSessionPort,
+            ),
+      RhineMode.lite =>
+        widget.liteBuilder?.call(widget.store) ??
+            LiteApp(
+              modeStore: widget.store,
+              settingsPort: _settingsPort,
+              mediaSessionPort: _mediaSessionPort,
+            ),
     };
   }
 }
