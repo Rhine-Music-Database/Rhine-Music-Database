@@ -1,4 +1,5 @@
 // [file] platform_entry.dart - 区块索引: [platform-entry-app] [linux-mode-host]
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -11,6 +12,8 @@ import '../core/mode/mode_store.dart';
 import '../lite/app/lite_app.dart';
 import '../lite/audio/flick/lite_flick_audio_port.dart';
 import '../platform/linux_platform_services.dart';
+import '../platform/linux_plugin_bridge.dart';
+import '../provider/plugin_bridge.dart';
 import 'entry_app.dart';
 
 typedef RhineModeAppBuilder = Widget Function(ModeStore store);
@@ -83,6 +86,12 @@ class _LinuxModeHostState extends State<LinuxModeHost> {
   );
   late final LinuxBasicSettingsPort _settingsPort = LinuxBasicSettingsPort();
   late final LinuxMediaSessionPort _mediaSessionPort = LinuxMediaSessionPort();
+  PluginBridgeClient? _pluginBridge;
+
+  PluginBridgeClient _ensurePluginBridge() =>
+      _pluginBridge ??= PluginBridgeClient(
+        backend: LinuxPluginBridgeBackend(),
+      );
 
   Future<void> _start(RhineMode mode) async {
     await widget.store.write(mode);
@@ -112,6 +121,7 @@ class _LinuxModeHostState extends State<LinuxModeHost> {
               audioFactory: _linuxFullAudio,
               settingsPort: _settingsPort,
               mediaSessionPort: _mediaSessionPort,
+              pluginBridge: _ensurePluginBridge(),
             ),
       RhineMode.lite =>
         widget.liteBuilder?.call(widget.store) ??
@@ -119,8 +129,18 @@ class _LinuxModeHostState extends State<LinuxModeHost> {
               modeStore: widget.store,
               settingsPort: _settingsPort,
               mediaSessionPort: _mediaSessionPort,
+              pluginBridge: _ensurePluginBridge(),
             ),
     };
+  }
+
+  @override
+  void dispose() {
+    final PluginBridgeClient? bridge = _pluginBridge;
+    if (bridge != null) {
+      unawaited(bridge.dispose());
+    }
+    super.dispose();
   }
 }
 

@@ -67,12 +67,14 @@ class LiteApp extends StatefulWidget {
     this.modeStore,
     this.settingsPort,
     this.mediaSessionPort,
+    this.pluginBridge,
   });
 
   final PluginManager? pluginManager;
   final ModeStore? modeStore;
   final BasicSettingsPort? settingsPort;
   final MediaSessionPort? mediaSessionPort;
+  final PluginBridgeClient? pluginBridge;
 
   @override
   State<LiteApp> createState() => _LiteAppState();
@@ -89,7 +91,8 @@ class _LiteAppState extends State<LiteApp> {
       widget.settingsPort ?? SharedPreferencesBasicSettingsPort();
   late final PluginManager _plugins =
       widget.pluginManager ?? PluginManager(reloadRuntime: _bridge.restart);
-  final PluginBridgeClient _bridge = PluginBridgeClient();
+  late final PluginBridgeClient _bridge =
+      widget.pluginBridge ?? PluginBridgeClient();
   late final LiteFlickDspPort _flickDsp = LiteFlickDspPort();
   late final LiteFlickAudioPort _audio = LiteFlickAudioPort(
     beforePlay: _flickDsp.applyStaged,

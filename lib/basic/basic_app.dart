@@ -287,6 +287,7 @@ class BasicApp extends StatefulWidget {
     this.settingsPort,
     this.indexPool,
     this.modeStore,
+    this.pluginBridge,
   }) : assert(
          indexPool == null || controller == null,
          'BasicApp.indexPool 只在自建 controller 时可用：'
@@ -339,6 +340,9 @@ class BasicApp extends StatefulWidget {
 
   /// Linux 模式切换偏好；Android 保持原生模式存储。
   final ModeStore? modeStore;
+
+  /// Platform plugin transport. Linux injects its Node process bridge.
+  final PluginBridgeClient? pluginBridge;
 
   @override
   State<BasicApp> createState() => _BasicAppState();
@@ -619,6 +623,7 @@ class _BasicAppState extends State<BasicApp> {
       onLibrarySceneScroll: _onSceneScroll,
       bundle: widget.bundle,
       modeStore: widget.modeStore,
+      pluginBridge: widget.pluginBridge,
     );
   }
 }
@@ -638,6 +643,7 @@ class _BasicShell extends StatefulWidget {
     this.onLibrarySceneScroll,
     this.bundle,
     this.modeStore,
+    this.pluginBridge,
   });
 
   final BasicController controller;
@@ -662,6 +668,9 @@ class _BasicShell extends StatefulWidget {
 
   /// Linux 模式切换偏好；Android 保持原生模式存储。
   final ModeStore? modeStore;
+
+  /// Optional plugin bridge supplied by the platform entrypoint.
+  final PluginBridgeClient? pluginBridge;
 
   @override
   State<_BasicShell> createState() => _BasicShellState();
@@ -763,7 +772,8 @@ class _BasicShellState extends State<_BasicShell>
   ProviderService? _providerService;
 
   /// 插件通道客户端（首次请求时才把内嵌 Node 拉起来）。
-  final PluginBridgeClient _pluginBridge = PluginBridgeClient();
+  late final PluginBridgeClient _pluginBridge =
+      widget.pluginBridge ?? PluginBridgeClient();
 
   /// 评论控制器（Qt `CommentsController`）；网关不支持评论时它只给状态串。
   CommentController? _commentController;
