@@ -8,12 +8,14 @@
 #include <QCryptographicHash>
 #include <QDataStream>
 #include <QDir>
+#include <QDrag>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QLocalServer>
 #include <QMediaDevices>
+#include <QMimeData>
 #include <QTcpServer>
 #include <QTcpSocket>
 #include <QTemporaryDir>
@@ -37,6 +39,18 @@ struct RehearsalTestSource {
     }
     static bool exporting(const RehearsalController &room) {
         return room.m_exporting;
+    }
+    // Exercise the real source and MIME data without entering the native drag loop.
+    static bool drag(RehearsalController &room, const QString &id,
+                     std::function<Qt::DropAction(QDrag *)> drop = {}) {
+        bool started = false;
+        room.startTrackDrag(id, [&](QDrag *drag) {
+            started = true;
+            const auto action = drop ? drop(drag) : Qt::IgnoreAction;
+            delete drag;
+            return action;
+        });
+        return started;
     }
     static QString preview(const RehearsalController &room) {
         return QFileInfo(room.m_manifest).dir().filePath("listen.html");
@@ -518,6 +532,49 @@ int main(int argc, char **argv) {
         if (!check(destination.isValid() && room.canExport(), "local sessions allow track export")) {
             return 1;
         }
+        QWindow window;
+        room.setPlayerWindow(&window);
+        if (!check(!RehearsalTestSource::drag(room, "../original") &&
+                       !RehearsalTestSource::drag(room, "piano_high") &&
+                       !RehearsalTestSource::drag(room, "voice_2"),
+                   "reject traversal, MIDI-only lanes and missing WAV files before dragging")) {
+            return 1;
+        }
+        const auto dragPath = [&](Qt::DropAction action) {
+            QString path;
+            RehearsalTestSource::drag(room, "voice_1", [&](QDrag *drag) {
+                const auto urls = drag->mimeData()->urls();
+                if (drag->source() == &window && urls.size() == 1 && urls.first().isLocalFile() &&
+                    !RehearsalTestSource::drag(room, "voice_1")) {
+                    path = urls.first().toLocalFile();
+                }
+                return action;
+            });
+            return path;
+        };
+        const auto cancelled = dragPath(Qt::IgnoreAction);
+        if (!check(!cancelled.isEmpty() && waitUntil([&] { return !QFileInfo::exists(cancelled); }),
+                   "cancelled drags remove their private copy")) {
+            return 1;
+        }
+        QFile dropped(dragPath(Qt::CopyAction));
+        QFile cached(temp.filePath(".rhine-rehearsal/sessions/test/audio/voice_1.wav"));
+        if (!check(QFileInfo(dropped).fileName() == "Rehearsal-voice_1.wav" &&
+                       QFileInfo(dropped).canonicalFilePath() != QFileInfo(cached).canonicalFilePath() &&
+                       dropped.open(QIODevice::ReadOnly) && cached.open(QIODevice::ReadOnly) &&
+                       dropped.readAll() == cached.readAll(),
+                   "a drop exposes one complete, independently named local WAV after the drag returns")) {
+            return 1;
+        }
+        dropped.close();
+        cached.close();
+        if (!check(dropped.open(QIODevice::WriteOnly) && dropped.write("edit") == 4 &&
+                       cached.size() == QFileInfo(wave).size(),
+                   "editing the dropped file cannot modify cached audio")) {
+            return 1;
+        }
+        dropped.close();
+        room.setPlayerWindow(nullptr);
         room.exportTrack(folder, "../original", false);
         room.exportTrack(folder, "piano", true);
         room.exportTrack(folder, "piano_high", false);
@@ -1433,6 +1490,21 @@ int main(int argc, char **argv) {
     if (!check(cachedAnalysis(standard), "use selected quality if actual quality is unknown")) {
         return 1;
     }
+    // Even a manifest claiming persistent local output cannot make an online song exportable.
+    room.setPlayerWindow(&playerWindow);
+    const auto previousModel = room.modelId();
+    room.selectModel("demucs");
+    room.analyze({{"mode", "mix"}});
+    const auto online = request("analysis.start");
+    reply({{"type", "analysis.ready"},
+           {"job", online["job"]},
+           {"manifest", temp.filePath(".rhine-rehearsal/sessions/test/manifest.json")}});
+    if (!check(online["path"] == standard && waitUntil([&] { return room.ready(); }) && !room.canExport() &&
+                   !RehearsalTestSource::drag(room, "voice_1"),
+               "NetEase playback cache cannot be dragged out as a WAV")) {
+        return 1;
+    }
+    room.selectModel(previousModel);
     cache->removeKeys({AudioCacheStore::makeKey("netease", "123", "standard", false)});
     if (!check(cachedAnalysis(best, true),
                "pin best available recording until cancelled during cache clear")) {

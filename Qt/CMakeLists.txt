@@ -18,7 +18,7 @@ set_source_files_properties(qml/LocalMusicDialogs.qml PROPERTIES QT_RESOURCE_ALI
 set_source_files_properties(qml/MvWindow.qml PROPERTIES QT_RESOURCE_ALIAS MvWindow.qml)
 set(RHINE_REHEARSAL_QML)
 if(RHINE_ENABLE_REHEARSAL)
-    foreach(component IN ITEMS Rehearsal RehearsalStage RehearsalTimeline)
+    foreach(component IN ITEMS Rehearsal RehearsalStage RehearsalTimeline RehearsalTrackList)
         set_source_files_properties(qml/${component}.qml PROPERTIES QT_RESOURCE_ALIAS ${component}.qml)
         list(APPEND RHINE_REHEARSAL_QML qml/${component}.qml)
     endforeach()

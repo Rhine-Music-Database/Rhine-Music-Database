@@ -3,14 +3,19 @@
 #include "AppStorage.h"
 #include "MusicPlayer.h"
 #include "MvController.h"
+#include <QAbstractFileIconProvider>
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
+#include <QDrag>
 #include <QFileInfo>
 #include <QFutureWatcher>
+#include <QGuiApplication>
+#include <QIcon>
 #include <QJsonDocument>
+#include <QMimeData>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -82,6 +87,28 @@ QString exportName(const QString &title) {
     name.replace(QRegularExpression(QStringLiteral("[^\\p{L}\\p{N} _.-]")), "_");
     return name.isEmpty() || name.startsWith('.') ? "Polytrack" : name;
 }
+bool exportableSession(const QString &manifest) {
+    return manifestPath(manifest) == manifest && readObject(manifest)["cache"].toBool() &&
+           !QFileInfo(manifest).dir().exists(".rhine-temporary");
+}
+
+// Start the native drag while the button is still down. Only wait for the
+// background copy when the platform requests the actual file URL.
+class TrackMimeData final : public QMimeData {
+  public:
+    TrackMimeData(const QUrl &url, QFuture<bool> copied) : m_copied(std::move(copied)) {
+        setUrls({url});
+    }
+
+  protected:
+    QVariant retrieveData(const QString &type, QMetaType preferred) const override {
+        return m_copied.result() ? QMimeData::retrieveData(type, preferred) : QVariant{};
+    }
+
+  private:
+    QFuture<bool> m_copied;
+};
+
 bool matchesModel(const QJsonObject &data, const QString &model, const QJsonObject &options) {
     if (options["mode"] != "mix") {
         return true;
@@ -1224,44 +1251,96 @@ void RehearsalController::runExport(const QString &target, std::function<bool()>
         watcher->deleteLater();
         emit changed();
     });
-    watcher->setFuture(QtConcurrent::run([manifest = m_manifest, save = std::move(save)] {
-        return manifestPath(manifest) == manifest && readObject(manifest)["cache"].toBool() &&
-               !QFileInfo(manifest).dir().exists(".rhine-temporary") && save();
-    }));
+    watcher->setFuture(QtConcurrent::run(
+        [manifest = m_manifest, save = std::move(save)] { return exportableSession(manifest) && save(); }));
 }
 
-void RehearsalController::exportTrack(const QUrl &folder, const QString &id, bool midi) {
+bool RehearsalController::ExportFile::copyTo(const QString &target) const {
+    const QFileInfo file(source);
+    return file.isFile() && !file.isSymLink() && file.canonicalFilePath() == source && file.size() > 0 &&
+           QFile::copy(source, target);
+}
+
+RehearsalController::ExportFile RehearsalController::trackFile(const QString &id, bool midi) const {
     static const QRegularExpression part(QStringLiteral("^[a-zA-Z0-9_]{1,64}\\z"));
-    if (!folder.isLocalFile() || !part.match(id).hasMatch()) {
-        return;
+    if (!part.match(id).hasMatch()) {
+        return {};
     }
     const auto track = std::find_if(m_tracks.cbegin(), m_tracks.cend(),
                                     [&id](const QJsonValue &row) { return row["id"] == id; });
     const auto row = track == m_tracks.cend() ? QJsonObject{} : (*track).toObject();
     // Group MIDI is played by its children. Only a transcribed part has its own .mid file.
     if (!row[midi ? "midi" : "audio"].toBool() || (midi && row["group"].toBool())) {
-        return;
+        return {};
     }
     const auto suffix = midi ? QStringLiteral(".mid") : QStringLiteral(".wav");
     const auto base = QFileInfo(m_manifest).absolutePath();
     // The manifest's "midi" field is a rendered WAV preview, never the MIDI file.
     const auto source = base + (midi ? "/parts/" : "/audio/") + id + suffix;
-    const auto name = exportName(m_title) + "-" + id;
-    const QDir output(folder.toLocalFile());
-    auto target = output.filePath(name + suffix);
-    if (QFileInfo::exists(target)) {
-        target = output.filePath(name + "-" + QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss-zzz") +
-                                 suffix);
+    return {source, exportName(m_title) + "-" + id, suffix};
+}
+
+void RehearsalController::exportTrack(const QUrl &folder, const QString &id, bool midi) {
+    const auto file = trackFile(id, midi);
+    if (!folder.isLocalFile() || file.source.isEmpty()) {
+        return;
     }
-    runExport(target, [source, target] {
-        const QFileInfo file(source);
-        if (!file.isFile() || file.isSymLink() || file.canonicalFilePath() != source || file.size() <= 0) {
-            return false;
-        }
+    const QDir output(folder.toLocalFile());
+    auto target = output.filePath(file.name + file.suffix);
+    if (QFileInfo::exists(target)) {
+        const auto stamp = QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss-zzz");
+        target = output.filePath(file.name + "-" + stamp + file.suffix);
+    }
+    runExport(target, [file, target] {
         QTemporaryDir staging(target + ".XXXXXX");
         const auto copy = staging.filePath("track");
-        return staging.isValid() && QFile::copy(source, copy) && QFile::rename(copy, target);
+        return staging.isValid() && file.copyTo(copy) && QFile::rename(copy, target);
     });
+}
+
+void RehearsalController::dragTrack(const QString &id) {
+    startTrackDrag(id, [](QDrag *drag) { return drag->exec(Qt::CopyAction); });
+}
+
+void RehearsalController::startTrackDrag(const QString &id, std::function<Qt::DropAction(QDrag *)> execute) {
+    auto *window = m_playerWindow ? m_playerWindow.data() : QGuiApplication::focusWindow();
+    if (!window || !m_opened || m_dragging || !canExport()) {
+        return;
+    }
+    const auto file = trackFile(id, false);
+    if (file.source.isEmpty() || !QFileInfo::exists(file.source)) {
+        return;
+    }
+    auto staging = std::make_shared<QTemporaryDir>();
+    if (!staging->isValid()) {
+        m_status = QStringLiteral("无法创建临时导出目录");
+        emit changed();
+        return;
+    }
+    const auto name = file.name + file.suffix;
+    const auto copied = QtConcurrent::run([manifest = m_manifest, staging, file, name] {
+        return exportableSession(manifest) && file.copyTo(staging->filePath(name));
+    });
+    auto *drag = new QDrag(window);
+    // Give the native drag an icon without asking the clipboard for the file before it is ready.
+    drag->setPixmap(QAbstractFileIconProvider().icon(QAbstractFileIconProvider::File).pixmap(32));
+    drag->setMimeData(new TrackMimeData(QUrl::fromLocalFile(staging->filePath(name)), copied));
+    // The drag runs a nested event loop which may close the studio or the player.
+    const auto session = m_sessionJob;
+    QPointer<RehearsalController> guard(this);
+    m_dragging = true;
+    if (execute(drag) == Qt::CopyAction) {
+        // File managers may read the URL asynchronously after the drop.
+        QTimer::singleShot(120000, QCoreApplication::instance(), [staging] {});
+    }
+    if (!guard) {
+        return;
+    }
+    m_dragging = false;
+    if (session == m_sessionJob && copied.isFinished() && !copied.result()) {
+        m_status = QStringLiteral("导出失败，请检查分轨文件和临时目录");
+        emit changed();
+    }
 }
 
 void RehearsalController::exportTo(const QUrl &folder, bool midiOnly) {

@@ -118,6 +118,9 @@ Item {
         function analyze(request) {
             options = request;
         }
+        function dragTrack(id) {
+            action = ["drag", id];
+        }
         function selectModel(id, request) {
             action = ["select", id, request];
             modelId = id;
@@ -221,6 +224,11 @@ Item {
             model.lines = model.timedLines;
             model.lineIndex = 0;
             model.tracks = model.voiceTracks;
+            pane.pianoOpen = false;
+            pane.drumsOpen = false;
+            const rows = findChild(pane, "studioTrackList");
+            rows.order = {};
+            rows.contentY = 0;
             model.guide = false;
             model.selection(5000, 25000, false);
             sound.mic = false;
@@ -716,6 +724,74 @@ Item {
             compare(button("rehearsalPlayState").text, "播放中");
             model.looping = true;
             verify(button("rehearsalPlayState").text.includes("循环"));
+        }
+        function dragLane(id, target, x, y) {
+            const lane = button("rehearsalLane_" + id);
+            const to = lane.mapFromItem(target, x, y);
+            mousePress(lane, 8, 8);
+            mouseMove(lane, to.x, to.y, 5, Qt.LeftButton);
+            mouseRelease(lane, to.x, to.y);
+        }
+        function test_trackOrder() {
+            model.tracks = [model.voiceTracks[0],
+                {id: "piano", label: "钢琴", group: true, audio: true},
+                {id: "right", parentId: "piano", label: "右手", midi: true},
+                {id: "left", parentId: "piano", label: "左手", midi: true},
+                {id: "bass", label: "贝斯", audio: true}];
+            const rows = button("studioTrackList");
+            const ids = () => rows.lanes.map(t => t.id);
+            const h = rows.rowHeight;
+            waitForRendering(rows);
+            compare(ids(), ["voice_1", "piano", "bass"]);
+            dragLane("voice_1", rows, 20, 1.75 * h);
+            compare(ids(), ["piano", "voice_1", "bass"]);
+            compare(model.action, []);
+            compare(model.tracks[0].id, "voice_1");
+            mouseClick(button("rehearsalSolo_voice_1"));
+            compare(model.action, ["voice_1", "solo", 0]);
+            mouseClick(button("rehearsalLane_piano"));
+            compare(ids(), ["piano", "right", "left", "voice_1", "bass"]);
+            waitForRendering(rows);
+            dragLane("left", rows, 20, 8);
+            compare(ids(), ["piano", "left", "right", "voice_1", "bass"]);
+            dragLane("piano", rows, 20, 3.75 * h);
+            compare(ids(), ["voice_1", "piano", "left", "right", "bass"]);
+            verify(pane.pianoOpen);
+            model.tracks = model.tracks.slice();
+            compare(ids(), ["voice_1", "piano", "left", "right", "bass"]);
+            model.songIdentity = "different";
+            compare(ids(), ["voice_1", "piano", "right", "left", "bass"]);
+        }
+        function test_trackDragOut() {
+            model.tracks = [model.voiceTracks[0], {id: "notes", label: "旋律", midi: true}];
+            const rows = button("studioTrackList");
+            waitForRendering(rows);
+            dragLane("voice_1", pane, -5, 200);
+            compare(model.action, ["drag", "voice_1"]);
+            verify(!rows.dragging && !rows.pressedId);
+            model.action = [];
+            dragLane("notes", pane, 1, 200);
+            compare(model.action, []);
+            model.canExport = false;
+            dragLane("voice_1", pane, 1, 200);
+            compare(model.action, []);
+            dragLane("voice_1", rows, 20, 1.8 * rows.rowHeight);
+            compare(rows.lanes[0].id, "notes");
+        }
+        function test_trackAutoScrollAndCancel() {
+            model.tracks = Array.from({length: 20}, (_, i) => ({id: "lane" + i, label: "音轨" + i, audio: true}));
+            const rows = button("studioTrackList");
+            waitForRendering(rows);
+            const lane = button("rehearsalLane_lane0");
+            const to = lane.mapFromItem(rows, 24, rows.height - 6);
+            mousePress(lane, 8, 8);
+            mouseMove(lane, to.x, to.y, 5, Qt.LeftButton);
+            tryVerify(() => rows.contentY > 0);
+            keyClick(Qt.Key_Escape);
+            verify(!rows.dragging && !rows.pressedId);
+            mouseRelease(rows, 24, rows.height - 6);
+            compare(rows.lanes[0].id, "lane0");
+            compare(model.action, []);
         }
         function test_trackExportMenu() {
             const name = button("rehearsalLane_voice_1");

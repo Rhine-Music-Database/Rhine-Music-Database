@@ -1056,7 +1056,10 @@ Item {
         anchors.fill: parent
         z: 900
         focus: requested
-        onLoaded: item.forceActiveFocus()
+        onLoaded: {
+            item.nativeDragStarted.connect(() => rhine.pointer("pointercancel", 0, 0));
+            item.forceActiveFocus();
+        }
         Component.onCompleted: if (requested) syncSource()
         onRequestedChanged: syncSource()
         function syncSource() {

@@ -15,6 +15,7 @@
 class Host;
 class MusicPlayer;
 class MvController;
+class QDrag;
 class QWindow;
 
 // Analysis and playback stay in the player. The optional desktop band only
@@ -121,6 +122,7 @@ class RehearsalController : public QObject {
     Q_INVOKABLE void cancel();
     Q_INVOKABLE void exportTo(const QUrl &folder, bool midiOnly);
     Q_INVOKABLE void exportTrack(const QUrl &folder, const QString &id, bool midi);
+    Q_INVOKABLE void dragTrack(const QString &id);
     Q_INVOKABLE void source(const QString &mode);
     Q_INVOKABLE void track(const QString &id, const QString &action, double value = 0);
     Q_INVOKABLE void selection(double start, double end, bool loop);
@@ -184,6 +186,12 @@ class RehearsalController : public QObject {
     void receive(const QJsonObject &event);
     void notifyBand(QJsonObject message);
     void submit(const QString &path, QJsonObject options);
+    struct ExportFile {
+        QString source, name, suffix;
+        bool copyTo(const QString &target) const;
+    };
+    ExportFile trackFile(const QString &id, bool midi) const;
+    void startTrackDrag(const QString &id, std::function<Qt::DropAction(QDrag *)> execute);
     void runExport(const QString &target, std::function<bool()> save);
     void finishAnalysisRepeat();
     void fail(const QString &message);
@@ -219,7 +227,7 @@ class RehearsalController : public QObject {
     bool m_opened = false, m_compact = false, m_hello = false, m_busy = false, m_original = false;
     bool m_looping = false, m_karaoke = false, m_band = true, m_guide = false, m_harmony = true;
     bool m_stage = false, m_wasMv = false, m_wasWallpaper = false, m_passive = false;
-    bool m_pausedService = false, m_exportable = false, m_exporting = false;
+    bool m_pausedService = false, m_exportable = false, m_exporting = false, m_dragging = false;
     double m_progress = 0, m_bpm = 120, m_beat = 0, m_a = 0, m_b = 0, m_offset = 0;
     int m_lineIndex = -1;
     QPointer<QWindow> m_playerWindow;

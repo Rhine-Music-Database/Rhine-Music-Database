@@ -9,6 +9,7 @@ import QtQuick.Window
 FocusScope {
     id: desk
     objectName: "rehearsal"
+    signal nativeDragStarted()
     required property var session
     required property var host
     required property bool compact
@@ -193,7 +194,9 @@ FocusScope {
     }
 
     Keys.onPressed: event => {
-        if (event.key === Qt.Key_Escape)
+        if (event.key === Qt.Key_Escape && rows.pressedId)
+            rows.cancelDrag();
+        else if (event.key === Qt.Key_Escape)
             back();
         else if (!compact && queueActive && event.key === Qt.Key_Space)
             session.toggleQueuePlayback();
@@ -1171,31 +1174,27 @@ FocusScope {
                         chordLane: true
                     }
                 }
-                Flickable {
+                RehearsalTrackList {
                     id: rows
+                    workspace: desk
                     readonly property int rail: Math.round(Math.max(278, Math.min(410, width * 0.36)))
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    contentWidth: width
-                    contentHeight: rowColumn.implicitHeight
-                    clip: true
-                    boundsBehavior: Flickable.StopAtBounds
-                    ScrollBar.vertical: ScrollBar {}
                     Column {
                         id: rowColumn
                         width: rows.width
                         Repeater {
-                            model: desk.tracks.length
+                            model: rows.lanes.length
                             delegate: Rectangle {
                                 id: strip
                                 required property int index
-                                readonly property var lane: desk.tracks[index] || ({})
+                                readonly property var lane: rows.lanes[index] || ({})
                                 readonly property bool chosen: lane.id === desk.session.leadId
                                 readonly property bool expanded: lane.id === "piano" ? desk.pianoOpen : desk.drumsOpen
-                                visible: !!lane.id && (!lane.parentId || (lane.parentId === "piano" ? desk.pianoOpen : desk.drumsOpen))
+                                readonly property bool moving: rows.dragging && rows.pressedId === lane.id
                                 width: rowColumn.width
-                                height: desk.narrow ? 49 : 56
-                                color: lane.solo ? desk.bar : "transparent"
+                                height: rows.rowHeight
+                                color: moving ? Qt.alpha(desk.highlight, 0.16) : lane.solo ? desk.bar : "transparent"
                                 Rectangle {
                                     width: parent.width
                                     height: 1
@@ -1215,18 +1214,54 @@ FocusScope {
                                             Layout.minimumWidth: 32
                                             tab: true
                                             objectName: "rehearsalLane_" + strip.lane.id
-                                            hint: (strip.lane.label || "") + (desk.session.canExport ? " · 右键导出此轨" : "")
+                                            hint: (strip.lane.label || "") + " · 拖动排序"
+                                                  + (desk.session.canExport && strip.lane.audio ? " · 拖出窗口保存 WAV" : "")
+                                                  + (desk.session.canExport ? " · 右键导出此轨" : "")
+                                            Grid {
+                                                anchors.left: parent.left
+                                                anchors.verticalCenter: parent.verticalCenter
+                                                columns: 2
+                                                spacing: 2
+                                                Repeater {
+                                                    model: 6
+                                                    delegate: Rectangle {
+                                                        width: 2
+                                                        height: 2
+                                                        radius: desk.glass ? 1 : 0
+                                                        color: strip.moving ? desk.highlight : desk.muted
+                                                    }
+                                                }
+                                            }
                                             MouseArea {
                                                 anchors.fill: parent
-                                                acceptedButtons: Qt.RightButton
-                                                onClicked: mouse => {
-                                                    exportMenu.lane = strip.lane;
-                                                    exportMenu.popup(laneName, mouse.x, mouse.y);
+                                                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                                                preventStealing: true
+                                                cursorShape: strip.moving ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                                                onPressed: mouse => {
+                                                    if (mouse.button === Qt.LeftButton) {
+                                                        desk.forceActiveFocus();
+                                                        rows.beginDrag(strip.lane.id, mapToItem(rows, mouse.x, mouse.y));
+                                                    }
                                                 }
+                                                onPositionChanged: mouse => {
+                                                    if (mouse.buttons & Qt.LeftButton)
+                                                        rows.moveDrag(mapToItem(rows, mouse.x, mouse.y));
+                                                }
+                                                onReleased: mouse => {
+                                                    if (mouse.button === Qt.LeftButton) {
+                                                        if (rows.releaseDrag() && containsMouse)
+                                                            laneName.click();
+                                                    } else if (mouse.button === Qt.RightButton && containsMouse) {
+                                                        exportMenu.lane = strip.lane;
+                                                        exportMenu.popup(laneName, mouse.x, mouse.y);
+                                                    }
+                                                }
+                                                onCanceled: rows.cancelDrag()
                                             }
                                             text: (strip.lane.group ? (strip.expanded ? "− " : "+ ") : strip.lane.parentId ? "    " : "") + (strip.lane.label || "")
                                             contentItem: Copy {
                                                 text: laneName.text
+                                                leftPadding: 12
                                                 color: strip.chosen ? desk.accent : desk.ink
                                                 font.weight: strip.chosen ? Font.DemiBold : Font.Normal
                                                 font.pixelSize: desk.size - (strip.lane.parentId ? 1 : 0)
