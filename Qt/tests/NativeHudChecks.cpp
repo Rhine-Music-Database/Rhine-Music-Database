@@ -8508,6 +8508,7 @@ bool checkSirenSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonO
         qCritical() << "Spotlight did not jump into the local Siren playlist";
         return false;
     }
+
     return true;
 }
 

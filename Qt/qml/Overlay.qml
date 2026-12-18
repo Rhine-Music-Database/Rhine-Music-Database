@@ -48,7 +48,7 @@ Item {
     readonly property bool compactGlass: compactLayout && rhine.state.dark === true && rhine.state.glassCase === true
     readonly property bool glassPage: (width > height || rhine.state.spotlightSearch === true) && rhine.state.glassPage === true
     readonly property real textScale: rhine.state.textScale || 1
-    readonly property bool phoneLogin: rhine.state.modal === "login" && rhine.state.loginMethod === "phone"
+    readonly property bool phoneLogin: rhine.state.phoneLogin === true
     // 背景和原生按钮共用快捷键层。手机号表单可输入时，离屏宿主可以从该层补回焦点。
     readonly property bool phoneLoginNeedsFocus: phoneLogin && accountField.visible && !accountField.readOnly &&
         !accountField.activeFocus && !captchaField.activeFocus
@@ -245,14 +245,6 @@ Item {
             event.accepted = rhine.keyEvent(event.key, event.modifiers, event.text, event.isAutoRepeat);
         }
     }
-    TouchInput {
-        anchors.fill: parent
-        stage: overlay
-        backend: rhine
-        // 页面按钮由后面的 controls hit 层绘制；仲裁层必须位于它们之上，
-        // 才能在按住文字后越过阈值时接管为滚动，并在纯点击释放时分发原 action。
-        z: 1
-    }
     // 阻止事件进入资料库
     MouseArea {
         objectName: "playerBarInputShield"
@@ -432,7 +424,7 @@ Item {
                             rhine.pointer("pointerleave", 0, 0);
                         }
                     }
-                    onPressed: {
+                    onPressed: function (mouse) {
                         if (!overlay.compactLayout && (modelData.action.startsWith("music:search-tag:") ||
                             modelData.action === "music:search-retry")) {
                             searchInput.forceActiveFocus();
@@ -462,6 +454,11 @@ Item {
             inputSurface: inputLayer
             backend: rhine
         }
+    }
+    // 页面按钮由 controls 绘制；仲裁层位于其上方，但输入框和弹层仍在其上层。
+    TouchInput {
+        stage: overlay
+        backend: rhine
     }
     // 封面查看页的触控：单指拖动交给 inputLayer → NativeViewer 做球面旋转；
     // 双指捏合走与桌面滚轮同一条通路做缩放；双指拖动（质心位移）做平移。
