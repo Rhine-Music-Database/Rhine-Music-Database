@@ -589,7 +589,7 @@ Item {
                 return rhine.state.dark ? "#eeeeeb" : "#161914";
             }
             font.pixelSize: 19 * overlay.stageScale * overlay.textScale
-            cursorVisible: activeFocus && !rhine.performance.idle
+            cursorVisible: activeFocus
             maximumLength: rhine.state.modal === "login" ? 11 : 100
             readOnly: rhine.state.modal === "login" && rhine.state.loginBusy
             inputMethodHints: rhine.state.modal === "login" ? Qt.ImhDigitsOnly : Qt.ImhNone
@@ -670,7 +670,7 @@ Item {
                 return rhine.state.dark ? "#eeeeeb" : "#161914";
             }
             font.pixelSize: 19 * overlay.stageScale * overlay.textScale
-            cursorVisible: activeFocus && !rhine.performance.idle
+            cursorVisible: activeFocus
             maximumLength: 8
             readOnly: rhine.state.loginBusy
             inputMethodHints: Qt.ImhDigitsOnly | Qt.ImhSensitiveData
@@ -835,7 +835,7 @@ Item {
             color: searchTextColor
             opacity: overlay.compactLayout || playlistSearch ? 1 : (rhine.state.modalOpacity || 0)
             clip: true
-            cursorVisible: activeFocus && !rhine.performance.idle
+            cursorVisible: activeFocus
             selectByMouse: true
             Accessible.name: searchPlaceholder
             function syncTextFromState() {
