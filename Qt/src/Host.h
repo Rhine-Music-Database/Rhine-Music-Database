@@ -262,6 +262,7 @@ void platformSetActivates(bool value);
 void platformMediaCommands(std::function<void(QString)> callback);
 void platformMediaInfo(QString title, QString artist, QString album, QVariantMap state,
                        const QString &coverPath = {});
+bool platformSaveAppMode(const QString &mode);
 #ifdef Q_OS_MACOS
 void platformInterfaceMediaCommands(std::function<void(QString)> callback);
 void platformInterfaceMediaInfo(bool hasTrack);

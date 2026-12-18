@@ -8,6 +8,7 @@
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QUrl>
 
@@ -46,6 +47,15 @@ bool schemeRegistered(const QString &scheme) {
     }
     return false;
 }
+
+QString appModePath() {
+    const auto configured = qEnvironmentVariable("XDG_CONFIG_HOME").trimmed();
+    const auto home = qEnvironmentVariable("HOME").trimmed();
+    const auto base = !configured.isEmpty()       ? configured
+                      : !home.isEmpty()           ? home + "/.config"
+                                                  : QDir::tempPath() + "/rhine-music-config";
+    return QDir(base).filePath("rhine-music-database/mode");
+}
 }
 
 QByteArray platformCredential() {
@@ -78,6 +88,28 @@ QString platformSaveCredential(const QByteArray &bytes, const QString &provider)
 void platformDeleteCredential(const QString &provider) {
     Q_UNUSED(provider)
     QFile::remove(credentialPath());
+}
+
+bool platformSaveAppMode(const QString &mode) {
+    if (mode != QLatin1String("full") && mode != QLatin1String("lite")) {
+        return false;
+    }
+    const auto path = appModePath();
+    if (!QDir().mkpath(QFileInfo(path).absolutePath())) {
+        return false;
+    }
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) {
+        return false;
+    }
+    file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner);
+    const auto bytes = mode.toUtf8() + '\n';
+    if (file.write(bytes) != bytes.size() || !file.commit()) {
+        return false;
+    }
+    QFile stored(path);
+    return stored.open(QIODevice::ReadOnly) &&
+           stored.readAll().trimmed() == mode.toUtf8();
 }
 
 void platformPlay(const QString &id, const QJsonObject &config, bool activate,

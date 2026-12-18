@@ -10,6 +10,7 @@ import '../core/mode/mode_store.dart';
 import '../lite/app/lite_app.dart';
 import '../platform/gallery.dart';
 import '../platform/linux_full_mode.dart';
+import '../platform/linux_mode_store.dart';
 import '../platform/linux_platform_services.dart';
 import '../platform/linux_plugin_bridge.dart';
 import '../platform/linux_window.dart';
@@ -49,7 +50,7 @@ class PlatformEntryApp extends StatelessWidget {
       return const EntryApp();
     }
     return LinuxModeHost(
-      store: linuxStore ?? const SharedPreferencesModeStore(),
+      store: linuxStore ?? LinuxModeStore(),
       liteBuilder: liteBuilder,
       fullModePort: fullModePort,
       windowPort: windowPort,

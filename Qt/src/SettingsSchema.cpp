@@ -576,7 +576,7 @@ const QVector<SettingDescriptor> &descriptors() {
              .defaultValue = On,
              .choices = {{On, "显示"}, {Off, "隐藏"}},
              .visible = desktopHudVisible});
-#if defined(Q_OS_ANDROID)
+#if defined(Q_OS_ANDROID) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
         add({.id = "app-mode",
              .section = SectionId::Preferences,
              .kind = SettingKind::Action,

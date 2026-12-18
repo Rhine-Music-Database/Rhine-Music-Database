@@ -1166,10 +1166,15 @@ void NativeHud::action(QString value) {
     }
     stopSettingsFlick();
     stopCompactFlick();
-#ifdef Q_OS_ANDROID
+#if defined(Q_OS_ANDROID) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
     if (value == QLatin1String("app-mode:lite")) {
+#ifdef Q_OS_ANDROID
+        const bool saved = saveAndroidAppMode(QStringLiteral("lite"));
+#else
+        const bool saved = platformSaveAppMode(QStringLiteral("lite"));
+#endif
         m_music->status =
-            saveAndroidAppMode(QStringLiteral("lite"))
+            saved
                 ? QStringLiteral("已保存行动模式，完全退出并重新启动应用后生效")
                 : QStringLiteral("无法保存行动模式，请重试");
         m_host->invalidate();
