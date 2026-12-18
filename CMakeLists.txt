@@ -155,6 +155,7 @@ set(RHINE_PLAYBACK_SOURCES
     Qt/src/HostPlugins.cpp
     Qt/src/PluginControl.cpp
     Qt/src/PluginControl.h
+    Qt/src/NodeExecutable.h
     Qt/src/LyricsController.cpp
     Qt/src/LyricsController.h
     Qt/src/MusicPlayer.cpp

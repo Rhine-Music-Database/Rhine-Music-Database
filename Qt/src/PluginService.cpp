@@ -4,6 +4,7 @@
 #include "PluginPackage.h"
 #include "PlaybackConnection.h"
 #include "ProviderRegistry.h"
+#include "NodeExecutable.h"
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -242,13 +243,7 @@ void ThirdPartyPlugins::startRuntime() {
     // 子进程的工作目录改到应用自己的系统临时目录
     runtime.setWorkingDirectory(temporary->path());
     runtime.setStandardErrorFile(BridgeProcess::nullDevice());
-    // 平台选择放在宏调用外，避免 MSVC 将条件编译指令当作宏参数。
-#ifdef Q_OS_WIN
-    const auto nodeName = QStringLiteral("node.exe");
-#else
-    const auto nodeName = QStringLiteral("node");
-#endif
-    runtime.start(root + "/MusicBridge/" + nodeName, {root + "/MusicBridge/worker.cjs"});
+    runtime.start(rhineNodeExecutable(root), {root + "/MusicBridge/worker.cjs"});
 #endif
 }
 
