@@ -82,6 +82,7 @@ void ResponsiveHudLayout::revealSearchRow(double top, double bottom, double view
 void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const QJsonObject &source,
                                   const QString &scope, Glyphs &glyphs,
                                   QVector<HudGlassSurface> *glassSurfaces) {
+    m_titleScrolling = false;
     if (glassSurfaces) {
         glassSurfaces->clear();
     }
@@ -257,6 +258,8 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
                                                 : "音乐档案";
     if (modal == "saved" && !m_savedOverview) {
         title = source["collectionTitle"].toString("我的音乐");
+    } else if (modal == "rehearsal-terms") {
+        title = QStringLiteral("音乐工作室");
     }
     const bool scopedPlaylistSearch = modal == "search" && source["playlistSearchScoped"].toBool();
     if (scopedPlaylistSearch) {
@@ -437,7 +440,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         } else if (modal == "settings" || modal == "tuning") {
             activeTab = QStringLiteral("settings");
         }
-        player(c, lyric, activeTab, source["glassSeekFocus"].toDouble(), nativeTabs,
+        player(c, glyphs, lyric, activeTab, source["glassSeekFocus"].toDouble(), nativeTabs,
                source["discoverAvailable"].toBool(true));
     }
     if (m_songOptionsExpanded && (m_song || m_lyricsPage)) {
@@ -451,7 +454,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         *glassSurfaces = std::move(c.glassSurfaces);
     }
 }
-void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const QString &active,
+void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, Glyphs &glyphs, bool immersive, const QString &active,
                                  double seekFocus, bool nativeTabs, bool discoverAvailable) {
     if (c.appleGlass() && immersive) {
         constexpr double marginX = 20.;
@@ -565,6 +568,29 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         return;
     }
 
+    const auto miniTitle = [&](double x, double y, double size, double width, const QJsonArray &color) {
+        constexpr double gap = 6.;
+        const double badgeWidth =
+            m_player.mixLabel.isEmpty() ? 0. : c.measure(m_player.mixLabel, 10., "demibold") + 8.;
+        const auto title =
+            PlayerBar::layoutTitle(glyphs, m_player.title.isEmpty() ? "等待音轨" : m_player.title, size,
+                                   width - (badgeWidth > 0. ? badgeWidth + gap : 0.), m_player.marqueeTime);
+        m_titleScrolling = title.offset.has_value();
+        if (m_titleScrolling) {
+            c.save();
+            c.clip({x, y - 2., width, 22.});
+            x -= *title.offset;
+        }
+        c.text(title.text, x, y, size, title.width, "demibold", color);
+        if (badgeWidth > 0.) {
+            const QRectF badge{x + title.width + gap, y, badgeWidth, 16.};
+            c.border(badge, color);
+            c.centered(m_player.mixLabel, badge.center().x(), badge.center().y(), 10., "demibold", color);
+        }
+        if (m_titleScrolling) {
+            c.restore();
+        }
+    };
     if (c.appleGlass() && !immersive) {
         // macOS 竖屏复用与横屏一致的轻量 NSGlassEffectView + CALayer 管线，零布局错位且不随滚动折叠。
         constexpr double marginX = 20.;
@@ -587,9 +613,9 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         if (m_player.title.isEmpty()) {
             c.text("未在播放", 75., miniTop + 18., 13.5, 198., "demibold", {.94, .96, .99, .86});
         } else if (subtitle.isEmpty()) {
-            c.text(m_player.title, 75., miniTop + 18., 13.5, 198., "demibold", {.97, .98, 1., 1.});
+            miniTitle(75., miniTop + 18., 13.5, 198., {.97, .98, 1., 1.});
         } else {
-            c.text(m_player.title, 75., miniTop + 10., 13.5, 198., "demibold", {.97, .98, 1., 1.});
+            miniTitle(75., miniTop + 10., 13.5, 198., {.97, .98, 1., 1.});
             c.text(subtitle, 75., miniTop + 29., 10.5, 198., "regular", {.84, .89, .96, .68});
         }
         const bool controlsEnabled = m_player.hasTrack || !m_player.title.isEmpty();
@@ -693,7 +719,7 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         } else {
             c.border({20, top + 15, 34, 34}, c.line);
         }
-        c.text(m_player.title.isEmpty() ? "等待音轨" : m_player.title, 65, top + 13, 13, 202, "demibold");
+        miniTitle(65., top + 13., 13., 202., c.ink);
         c.text(m_player.loading || m_player.failed ? m_player.status : m_player.artist, 65, top + 35, 10, 202,
                "regular", c.muted);
         c.hit({60, top + 8, 207, 48}, "player:detail", "打开当前歌曲播放页面");
@@ -1091,7 +1117,7 @@ bool ResponsiveHudLayout::animating(double time) const {
     if (m_reduced || !m_compact) {
         return false;
     }
-    if (m_scrollFlick) {
+    if (m_scrollFlick || m_titleScrolling) {
         return true;
     }
     for (const auto &indicator : m_indicators) {

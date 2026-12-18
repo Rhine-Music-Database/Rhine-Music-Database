@@ -25,16 +25,6 @@ double spotlightPanelWidth(double stageWidth) {
     return std::max(0., std::min(890., stageWidth - 44.));
 }
 
-QString spotlightRoundedPath(const QRectF &rect, double radius) {
-    const auto l = rect.left();
-    const auto r = rect.right();
-    const auto t = rect.top();
-    const auto b = rect.bottom();
-    return QStringLiteral("M %1 %2 H %3 Q %4 %2 %4 %5 V %6 Q %4 %7 %3 %7 "
-                          "H %1 Q %8 %7 %8 %6 V %5 Q %8 %2 %1 %2 Z")
-        .arg(l + radius).arg(t).arg(r - radius).arg(r)
-        .arg(t + radius).arg(b - radius).arg(b).arg(l);
-}
 constexpr double SearchBarTop = 172;
 constexpr double SearchBarHeight = 66;
 constexpr double SearchTabTop = 252;
@@ -458,14 +448,10 @@ QRectF NativeHud::searchViewport(const QRectF &bounds) const {
 }
 
 NativeHud::GlassBackend NativeHud::spotlightGlassBackend() const {
-    if (glassBackend == GlassBackend::Apple) {
-        return GlassBackend::Apple;
+    if (!frame["glassCase"].toBool()) {
+        return GlassBackend::None;
     }
-#ifdef Q_OS_WIN
-    return GlassBackend::Frosted;
-#else
-    return frame["glassCase"].toBool() ? GlassBackend::Frosted : GlassBackend::None;
-#endif
+    return glassBackend == GlassBackend::Apple ? GlassBackend::Apple : GlassBackend::Frosted;
 }
 
 void NativeHud::updateSpotlightLayout(double stageWidth, double time) {
@@ -527,7 +513,7 @@ void NativeHud::drawCompactSearch() {
     const auto highlight = glassAccent(accent());
     const bool glass = frame["glassCase"].toBool();
     const QRectF field(area.x(), input.y(), area.width(), input.height());
-    op({"fill-path", spotlightRoundedPath(field, (glass ? 12. : 3.) * unit), searchTagFill(dark)});
+    buttonSurface(field, searchTagFill(dark), {}, 12. * unit);
     if (!glass) {
         fill(field.x(), field.bottom() - unit, field.width(), unit, faintInk(highlight, .56));
     }
@@ -566,8 +552,8 @@ void NativeHud::drawCompactSearch() {
         const bool active = m_searchTag.isEmpty() ? id == "all" : id == m_searchTag;
         const auto hitArea = layout.tagAreas.at(index);
         const QRectF chip(hitArea.x(), hitArea.center().y() - 14. * unit, hitArea.width(), 28. * unit);
-        op({"fill-path", spotlightRoundedPath(chip, (glass ? 7. : 3.) * unit),
-            active ? faintInk(highlight, glass ? .24 : .16) : searchTagFill(dark)});
+        buttonSurface(chip, active ? faintInk(highlight, glass ? .24 : .16) : searchTagFill(dark), {},
+                      7. * unit);
         if (active && !glass) {
             fill(chip.x(), chip.bottom() - unit, chip.width(), unit, highlight);
         }
@@ -599,7 +585,7 @@ void NativeHud::drawSpotlight(double width) {
         m_frostedPagePainted = true;
     } else if (!native) {
         const auto color = dark ? QJsonArray{.126, .143, .134, 1.} : QJsonArray{.946, .948, .919, 1.};
-        op({"fill-path", spotlightRoundedPath(surface, SpotlightRadius), color});
+        fill(surface.x(), surface.y(), surface.width(), surface.height(), color);
     }
     restore();
 
@@ -633,7 +619,7 @@ void NativeHud::spotlightToolbar(const QRectF &bounds) {
     const auto muted = mutedInk(ink());
     const auto inset = glassInsetFill();
     const QRectF bar(bounds.x() + 13., input.y(), bounds.width() - 26., input.height());
-    op({"fill-path", spotlightRoundedPath(bar, 16.), searchTagFill(dark)});
+    buttonSurface(bar, searchTagFill(dark), {}, 16.);
     if (spotlightGlassBackend() == GlassBackend::Apple && !inset.isEmpty()) {
         fill(input.x(), input.y(), input.width(), input.height(), inset);
     }
@@ -689,7 +675,7 @@ void NativeHud::spotlightToolbar(const QRectF &bounds) {
         const bool active = m_searchTag.isEmpty() ? id == "all" : m_searchTag == id;
         const auto area = m_spotlightLayout.tagAreas.at(index).translated(bounds.topLeft());
         const auto color = active ? faintInk(glassAccent(accent()), .24) : searchTagFill(dark);
-        op({"fill-path", spotlightRoundedPath(area, 9.), color});
+        buttonSurface(area, color);
         text(fit(label, 13, area.width() - 22., "demibold"), area.x() + 11.,
              area.y() + (area.height() - 13 * textScale()) / 2. - 1., 13, "demibold", 0,
              active ? ink() : muted);
@@ -773,7 +759,8 @@ bool NativeHud::activateSpotlightSelection() {
 void NativeHud::spotlightResultList(const QRectF &viewport) {
     const auto values = rows(0);
     const bool compact = compactSearchOpen();
-    const bool terminal = compact && !frame["glassCase"].toBool();
+    const bool glass = frame["glassCase"].toBool();
+    const bool terminal = compact && !glass;
     const auto unit = compact ? m_responsive.unit() : 1.;
     const auto muted = compact ? faintInk(ink(), .72) : mutedInk(ink());
     searchRowCount = int(values.size());
@@ -814,12 +801,12 @@ void NativeHud::spotlightResultList(const QRectF &viewport) {
         if (selected) {
             const QRectF highlighted(rowLeft, rowY + 2. * unit, left + usable - rowLeft, rowHeight - 5. * unit);
             const auto highlight = compact ? glassAccent(accent()) : ink();
-            op({"fill-path", spotlightRoundedPath(highlighted, (terminal ? 4. : 14.) * unit), faintInk(highlight, .16)});
+            buttonSurface(highlighted, faintInk(highlight, .16), {}, 14. * unit);
             if (terminal) {
                 fill(highlighted.x(), highlighted.y() + 2. * unit, 2. * unit, highlighted.height() - 4. * unit, highlight);
             }
             if (!compact) {
-                op({"fill-path", spotlightRoundedPath(keycap, 6.), faintInk(ink(), .18)});
+                buttonSurface(keycap, faintInk(ink(), .18), {}, 6.);
                 text(QStringLiteral("↵"), keycap.x() + 6., keycap.y() + 3., 12., "demibold");
             }
         }
@@ -849,14 +836,14 @@ void NativeHud::spotlightResultList(const QRectF &viewport) {
         const auto coverX = left + (compact ? 4. : 12.) * unit;
         const auto coverY = rowY + (rowHeight - coverSize) / 2.;
         const auto cover = artwork.image(item["cover"].toString());
-        const auto radius = (terminal ? 3. : 8.) * unit;
         if (cover.isEmpty()) {
-            op({"fill-path", spotlightRoundedPath({coverX, coverY, coverSize, coverSize}, radius),
-                searchTagFill(dark)});
+            buttonSurface({coverX, coverY, coverSize, coverSize}, searchTagFill(dark), {}, 8. * unit);
             text(QStringLiteral("♪"), coverX + (compact ? 14. : 17.) * unit, coverY + 11. * unit, 17. * unit,
                  "demibold", 0, muted);
+        } else if (glass) {
+            op({"rounded-image", cover, coverX, coverY, coverSize, coverSize, 8. * unit});
         } else {
-            op({"rounded-image", cover, coverX, coverY, coverSize, coverSize, radius});
+            image(cover, coverX, coverY, coverSize, coverSize);
         }
         if (terminal && index > 0) {
             rule(left, rowY, usable, .19);

@@ -351,6 +351,28 @@ void NativeHud::hit(double x, double y, double width, double height, QString act
                             {"action", action},
                             {"label", label.isNull() ? action : label}});
 }
+void NativeHud::buttonSurface(const QRectF &rect, const QJsonArray &background, const QJsonArray &border,
+                              double glassRadius) {
+    if (m_contentSink || rect.isEmpty()) {
+        return;
+    }
+    if (frame["glassCase"].toBool()) {
+        ResponsiveHudCanvas::roundedButton(commands, rect, glassRadius, background, border);
+        return;
+    }
+    if (!background.isEmpty()) {
+        fill(rect.x(), rect.y(), rect.width(), rect.height(), background);
+    }
+    if (!border.isEmpty()) {
+        fill(rect.left(), rect.top(), rect.width(), 1, border);
+        fill(rect.left(), rect.bottom() - 1, rect.width(), 1, border);
+        // 四角只画一次，半透明描边在转角处也保持相同的亮度。
+        if (rect.height() > 2.) {
+            fill(rect.left(), rect.top() + 1, 1, rect.height() - 2, border);
+            fill(rect.right() - 1, rect.top() + 1, 1, rect.height() - 2, border);
+        }
+    }
+}
 void NativeHud::button(QString label, double x, double y, double width, double height, QString action,
                        double size, QString weight) {
     if (m_contentSink) {
@@ -360,8 +382,8 @@ void NativeHud::button(QString label, double x, double y, double width, double h
     hit(x, y, width, height, action, label);
     const auto inset = m_modalControls ? std::min(10.0, width / 8) : 0;
     if (m_modalControls) {
-        fill(x, y, width, height,
-             dark ? QJsonArray{0.55, 0.59, 0.46, 0.13} : QJsonArray{0.44, 0.49, 0.36, 0.1});
+        buttonSurface({x, y, width, height},
+                      dark ? QJsonArray{0.55, 0.59, 0.46, 0.13} : QJsonArray{0.44, 0.49, 0.36, 0.1});
     }
     const auto scale = textScale();
     if (scale > 1) {
@@ -382,17 +404,13 @@ void NativeHud::pluginButton(const QString &label, double x, double y, double wi
     }
     hit(x, y, width, height, action, label);
     if (primary) {
-        fill(x, y, width, height, dark ? QJsonArray{0.88, 0.89, 0.84, 1} : ink());
+        buttonSurface({x, y, width, height}, dark ? QJsonArray{0.88, 0.89, 0.84, 1} : ink());
     } else {
         auto tint = ink();
         tint[3] = dark ? 0.1 : 0.05;
-        fill(x, y, width, height, tint);
         auto line = ink();
         line[3] = dark ? 0.45 : 0.3;
-        fill(x, y, width, 1, line);
-        fill(x, y + height - 1, width, 1, line);
-        fill(x, y, 1, height, line);
-        fill(x + width - 1, y, 1, height, line);
+        buttonSurface({x, y, width, height}, tint, line);
     }
     if (color.isEmpty()) {
         color =
@@ -415,10 +433,7 @@ void NativeHud::control(QString label, double x, double y, double width, QString
     if (outlined) {
         auto border = ink();
         border[3] = 0.55;
-        fill(bounds.left(), bounds.top(), bounds.width(), 1, border);
-        fill(bounds.left(), bounds.bottom() - 1, bounds.width(), 1, border);
-        fill(bounds.left(), bounds.top() + 1, 1, bounds.height() - 2, border);
-        fill(bounds.right() - 1, bounds.top() + 1, 1, bounds.height() - 2, border);
+        buttonSurface(bounds, {}, border);
     }
     constexpr double baseSize = 20.;
     const auto scale = textScale();
@@ -505,11 +520,20 @@ NativeHud::Layout NativeHud::containerLayout(double width) const {
     layout.width = width - layout.x - 40;
     return layout;
 }
+QRectF NativeHud::songDetailBounds(double width) {
+    const auto left = width * 0.56 - 24;
+    const double top = PlatformFeatures::PagedSongDetail ? 216 : 260;
+    return {left, top, width - left - 35, 956 - top};
+}
+
+void NativeHud::setRehearsalTransition(double sheet, double workspace) {
+    m_rehearsalSheet = std::clamp(sheet, 0., 1.);
+    m_rehearsalWorkspace = std::clamp(workspace, 0., 1.);
+}
+
 QRectF NativeHud::detailBounds(double width) const {
     if (m_music->current.value("kind") == "song") {
-        const auto left = width * 0.56 - 24;
-        const double top = PlatformFeatures::PagedSongDetail ? 216 : 260;
-        return {left, top, width - left - 35, 956 - top};
+        return songDetailBounds(width);
     }
     const auto layout = containerLayout(width);
     return {layout.left, layout.top, width - layout.left * 2, layout.bottom - layout.top};
@@ -609,6 +633,7 @@ QJsonObject NativeHud::sourceState() const {
         {"compactAggregateSearch", compactSearchOpen()},
         {"compactLayout", false},
         {"playerBounds", rect(playerBounds)},
+        {"songDetailBounds", rect(songDetailBounds(width))},
         {"glassCase", frame["glassCase"].toBool()},
         {"glassPlayer", m_glassPlayerActive},
         {"glassPage", m_frostedPagePainted || !glassPageSurface.bounds.isEmpty()},
@@ -799,7 +824,8 @@ void NativeHud::drawLandscapePage(double width) {
     }
 
     auto &page = m_landscapePage;
-    page.opacity *= progress;
+    // The Quick sheet replaces the details in exactly the same rectangle.
+    page.opacity *= progress * (1. - m_rehearsalSheet);
     const bool fading = page.opacity != 1.;
     if (fading) {
         save();
@@ -985,7 +1011,7 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     m_detailIdDrawn = false;
     commands = {};
     hits = {};
-    m_archiveMarqueeActive = m_playerAlbumMarqueeActive = false;
+    m_archiveMarqueeActive = m_playerMarqueeActive = false;
 #if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
     m_staticCommands = 0;
 #endif
@@ -1108,8 +1134,17 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         // 都属于「静态背景」，把它们留在动态层等于每帧照画一遍静态大头。
         m_staticCommands = int(commands.size());
 #endif
-        if (modal != "search") {
+        if (modal != "search" && m_rehearsalSheet < 1. && m_rehearsalWorkspace < 1.) {
             drawLandscapePage(width);
+        }
+        if (m_rehearsalSheet > 0. && m_glassBackend == GlassBackend::Frosted) {
+            auto sheet = songDetailBounds(width);
+            sheet.translate((width - sheet.left()) * (1. - m_rehearsalSheet), 0.);
+            paintFrostedPanel(sheet, 32., .52);
+        }
+        // Apple's overlay surfaces sit above Quick, including its opaque workstation.
+        if (m_rehearsalWorkspace > 0.) {
+            glassPageSurface = {};
         }
     }
     if (!modal.isEmpty()) {
@@ -2222,7 +2257,7 @@ void NativeHud::actionButton(QString label, double x, double y, double width, QS
     } else {
         color[3] = 0.075;
     }
-    fill(x, y, width, 44, color);
+    buttonSurface({x, y, width, 44}, color);
     hit(x, y, width, 44, action, label);
     text(label, x + 14, y + 12, 15, "demibold", 0, primary ? QJsonArray{0.96, 0.95, 0.91, 1} : ink());
 }

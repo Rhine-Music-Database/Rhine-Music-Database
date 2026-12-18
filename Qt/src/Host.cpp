@@ -3,6 +3,9 @@
 #if RHINE_DSP
 #include "DspSettings.h"
 #endif
+#if RHINE_REHEARSAL
+#include "RehearsalFiles.h"
+#endif
 #if RHINE_SENTRY
 #include "SentryTelemetry.h"
 #endif
@@ -1731,8 +1734,34 @@ bool Host::mediaLoad(QString url, bool alternative, double position, bool paused
     return mediaLoadWithCache(std::move(url), alternative, position, paused, {});
 }
 
+#if RHINE_REHEARSAL
+// 仅已验证的临时混音可按本地文件打开。原来源、账号和音频缓存保持不变。
+bool Host::loadContinuousMix(const QString &path, const QString &preset, double position, bool paused,
+                             double pendingFraction) {
+    const auto file = RehearsalFiles::continuousFile(path, preset);
+    if (remote || file.isEmpty()) {
+        return false;
+    }
+    if (pendingFraction >= 0.) {
+        // 原曲未提供时长时，先从已完成的整曲清单换算时间，再启动解码器。
+        const auto manifest = RehearsalFiles::manifestPath(QFileInfo(file).dir().filePath("manifest.json"));
+        // The manifest includes activity for the entire song. Use the same bounded reader as the queue.
+        if (manifest.isEmpty()) {
+            return false;
+        }
+        const auto duration = RehearsalFiles::readObject(manifest)["durationMs"].toDouble();
+        if (duration <= 0.) {
+            return false;
+        }
+        position = duration * pendingFraction;
+    }
+    ensureAudioPlayer();
+    return audio->load(QUrl::fromLocalFile(file).toString(), offline, false, "local", position, paused);
+}
+#endif
+
 bool Host::mediaLoadWithCache(QString url, bool alternative, double position, bool paused,
-                              AudioPlayer::CacheOptions cacheOptions) {
+                              AudioPlayer::CacheOptions cacheOptions, double initialFraction) {
     if (remote) {
         return remote
             ->call("host.mediaLoad", {{"url", url},
@@ -1744,12 +1773,13 @@ bool Host::mediaLoadWithCache(QString url, bool alternative, double position, bo
     ensureAudioPlayer();
 #if RHINE_SENTRY
     auto *trace = RhineSentry::beginPlaybackPreparation();
-    const bool prepared =
-        audio->load(url, offline, alternative, provider, position, paused, std::move(cacheOptions));
+    const bool prepared = audio->load(url, offline, alternative, provider, position, paused,
+                                      std::move(cacheOptions), initialFraction);
     RhineSentry::finishPlaybackPreparation(trace, prepared);
     return prepared;
 #else
-    return audio->load(url, offline, alternative, provider, position, paused, std::move(cacheOptions));
+    return audio->load(url, offline, alternative, provider, position, paused, std::move(cacheOptions),
+                       initialFraction);
 #endif
 }
 bool Host::isStreamingAudioCacheActive() const {

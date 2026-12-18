@@ -226,6 +226,7 @@ void categoryIndex(ResponsiveHudCanvas &c, const QVector<ResponsiveHudLayout::Se
     draw("sources", {Left, listTop, Width, rowHeight});
     draw("graphics", {Left, listTop + rowHeight, Width, rowHeight});
     draw("storage", {Left, listTop + 2 * rowHeight, Width, rowHeight});
+    draw("rehearsal", {Left, listTop + 3 * rowHeight, Width, rowHeight});
 }
 
 void settingsLink(ResponsiveHudCanvas &c, const QRectF &rect, const QString &title, const QString &route,
@@ -293,15 +294,24 @@ void settingsControl(ResponsiveHudCanvas &c, const SettingsCard::RowModel &row, 
         const auto route = "settings:toggle:" + descriptor.id;
         const bool on = row.value.boolean;
         const QRectF track{control.right() - 36., cy - 9., 36., 18.};
-        c.fill(track, on && row.enabled ? c.amber : c.raised);
-        if (!on || !row.enabled) {
-            c.border(track, c.muted);
-        }
+        const bool active = on && row.enabled;
+        const auto background = active ? c.amber : c.raised;
         QJsonArray knobColor = c.muted;
-        if (on && row.enabled) {
+        if (active) {
             knobColor = c.glass() ? c.paper : QJsonArray{.074, .075, .078, 1.};
         }
-        c.fill({on ? track.right() - 14. : track.left() + 4., cy - 5., 10., 10.}, knobColor);
+        const QRectF knob{on ? track.right() - 14. : track.left() + 4., cy - 5., 10., 10.};
+        if (c.glass()) {
+            ResponsiveHudCanvas::roundedButton(c.commands, track, track.height() / 2., background,
+                                               active ? QJsonArray{} : c.muted);
+            c.roundedFill(knob, knob.height() / 2., knobColor);
+        } else {
+            c.fill(track, background);
+            if (!active) {
+                c.border(track, c.muted);
+            }
+            c.fill(knob, knobColor);
+        }
         c.text(row.label, track.left() - 38., cy - 8., 12., 32., "regular", color);
         if (row.enabled) {
             if (focus == route) {
@@ -455,7 +465,10 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
 #endif
     const bool showTuning = PlaybackCapabilities::tuningAvailable();
     const double featuredHeight = showTuning ? 2. * AudioFaceHeight + 12. : AudioFaceHeight + 6.;
-    const double indexHeight = featuredHeight + CategoryPairHeight + IndexGap + 3 * categoryHeight;
+    const bool showRehearsal = std::any_of(page.categories.cbegin(), page.categories.cend(),
+                                           [](const auto &item) { return item.id == "rehearsal"; });
+    const double indexHeight =
+        featuredHeight + CategoryPairHeight + IndexGap + (showRehearsal ? 4 : 3) * categoryHeight;
     const double indexInset = std::clamp((viewportHeight - indexHeight) * .16, 0., 34.);
     QVector<SettingsSectionLayout> sections;
     double end = contentTop;

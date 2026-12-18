@@ -84,6 +84,7 @@ struct Canvas {
     std::function<double(QString, double, QString)> measure;
     std::function<void(double, double, double, double, QString, QString)> hit;
     std::function<void(QString, double, double, double, double)> image;
+    std::function<void(const QRectF &, const QJsonArray &, const QJsonArray &)> buttonSurface;
 };
 QRectF searchBounds(double trackLeft, double trackWidth);
 void paint(const Model &model, const Canvas &canvas);

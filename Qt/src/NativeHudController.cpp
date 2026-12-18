@@ -1049,6 +1049,13 @@ void NativeHud::finishPage() {
     listOffset = std::min(page.desired, std::max(0, int(rows(page.lane).size()) - 5));
 }
 
+bool NativeHud::canRehearse() const {
+    const auto &playing = m_music->player.current;
+    // Resize and track changes can invalidate a hit from the previous frame.
+    return PlatformFeatures::Rehearsal && !m_responsive.compact() && !playing.isEmpty() &&
+           (lyricsMode || PlaybackQueue::identity(m_music->current) == PlaybackQueue::identity(playing));
+}
+
 void NativeHud::playerAction(const QStringList &parts) {
     auto &music = *m_music;
     auto &player = music.player;
@@ -1057,6 +1064,8 @@ void NativeHud::playerAction(const QStringList &parts) {
     const auto index = int(value);
     if (name == "mv" && PlatformFeatures::MusicVideo) {
         emit mvRequested();
+    } else if (name == "rehearsal" && canRehearse()) {
+        emit rehearsalRequested();
     } else if (name == "sleep-timer") {
         if (modal == "sleep-timer" && !closing) {
             closeModal();
@@ -1186,7 +1195,10 @@ void NativeHud::playerAction(const QStringList &parts) {
         if (index >= 0 && index < lines.size() && player.state["seekable"].toBool()) {
             const auto position = lines.at(index).toObject()["startMs"].toDouble() -
                                   document["offsetMs"].toDouble() - player.lyrics.offsetMs;
-            m_host->mediaControl("seek", std::clamp(position, 0.0, player.state["duration"].toDouble()));
+            const auto duration = player.state["duration"].toDouble();
+            if (duration > 0) {
+                player.seek(position / duration);
+            }
             m_lyricsBrowse.reset();
         }
     } else if (name == "open") {
@@ -1514,6 +1526,26 @@ void NativeHud::action(QString value) {
         (!PlatformFeatures::ApplicationVolume && value.startsWith("player:volume"))) {
         return;
     }
+#if RHINE_REHEARSAL
+    if (modal == "rehearsal-terms" && !closing) {
+        if (value == "rehearsal-terms:view") {
+            emit rehearsalTermsRequested();
+            return;
+        }
+        const bool accept = value == "rehearsal-terms:accept";
+        if (accept || value == "rehearsal-terms:cancel" || value == "close-modal") {
+            const auto mix = std::exchange(m_pendingRehearsalMix, {});
+            openModal("settings", true);
+            // Playback may have switched to shuffle while the user was reading the terms.
+            if (accept && !mix.isEmpty() && !m_rehearsalSettings.locked &&
+                m_music->player.preferredMode() != "shuffle") {
+                emit rehearsalTermsAccepted();
+                emit rehearsalMixRequested(mix);
+            }
+            return;
+        }
+    }
+#endif
     if (categorizedSettingsOpen() && !closing && categorizedSettingsAction(value)) {
         return;
     }

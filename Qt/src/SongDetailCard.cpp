@@ -74,15 +74,13 @@ void actions(const Model &model, const Canvas &canvas, const QVector<Action> &it
         const auto x = model.x + std::min(index, 2) * (width + gap) +
                        (splitSlot && index == 3 ? buttonWidth + splitGap : 0);
         const bool primary = primaryRow && index == 0;
+        const QRectF rect(x, y, buttonWidth, height);
         if (primary) {
-            canvas.fill(x, y, buttonWidth, height, foreground);
+            canvas.buttonSurface(rect, foreground, {});
         } else {
             auto border = foreground;
             border[3] = 0.2;
-            canvas.fill(x, y, buttonWidth, 1, border);
-            canvas.fill(x, y + height - 1, buttonWidth, 1, border);
-            canvas.fill(x, y, 1, height, border);
-            canvas.fill(x + buttonWidth - 1, y, 1, height, border);
+            canvas.buttonSurface(rect, {}, border);
         }
         canvas.hit(x, y, buttonWidth, height, item.route, item.label);
         const auto color = primary ? inverse : foreground;

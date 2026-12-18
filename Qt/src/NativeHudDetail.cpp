@@ -612,6 +612,25 @@ void NativeHud::detail(double width, double opacity) {
     const bool frosted = useGlass && m_glassBackend == GlassBackend::Frosted;
     QJsonArray underlay;
     double pageOffset = 0;
+    const auto drawRehearsalButton = [&](double right, double top) {
+        if (!canRehearse()) {
+            return 0.;
+        }
+        const auto label = QStringLiteral("逆向分析");
+        const auto size = std::min(18., 30. / textScale());
+        const auto entryWidth = std::max(96., m_glyphs->width(label, size, "demibold") + 24.);
+        const QRectF rect(right - entryWidth, top, entryWidth, 40.);
+        hit(rect.x(), rect.y(), rect.width(), rect.height(), "player:rehearsal", label);
+        if (!m_contentSink) {
+            const bool hovered = modal.isEmpty() && m_archiveHover &&
+                                 rect.translated(pageOffset, 0).contains(*m_archiveHover);
+            auto line = ink();
+            line[3] = hovered ? 1. : .6;
+            buttonSurface(rect, {}, line);
+            centeredText(label, rect.center().x(), rect.center().y(), size, "demibold", true);
+        }
+        return entryWidth;
+    };
     qsizetype pageFirstHit = 0;
     QRectF pageViewport;
     const auto finishPage = [&] {
@@ -660,6 +679,12 @@ void NativeHud::detail(double width, double opacity) {
         text("DRAG TO INSPECT", 60, 917 + footerShift, 10);
         button("查看封面 ↗", 60, 944 + footerShift, 260, 35, "viewer", 14);
         if (lyricsMode) {
+            const auto rehearsalWidth = drawRehearsalButton(x + usable - 72, 278);
+            const auto &playing = music.player.current;
+            const auto textWidth = usable - 85 - rehearsalWidth;
+            limited(playing.value("title").toString(), x, 278, 20, textWidth, "demibold");
+            limited(playing.value("artist").toString(), x, 310, 13, textWidth);
+            button("关闭", x + usable - 60, 278, 60, 40, "player:lyrics-close", 14);
             lyricsPanel(x, usable);
             restore();
             return;
@@ -726,11 +751,19 @@ void NativeHud::detail(double width, double opacity) {
     card.title = paged ? displayTrackTitle(item) : item["title"].toString();
     card.textScale = textScale();
     const auto titleSize = paged ? std::min(32., 40. / card.textScale) : 32.;
-    const auto titleLines =
-        m_responsive.compact() ? QStringList{} : m_glyphs->wrap(card.title, usable, titleSize, "bold");
+    const auto rehearsalWidth = paged ? drawRehearsalButton(x + usable, 329) : 0.;
+    const auto titleWidth = rehearsalWidth > 0 ? usable - rehearsalWidth - 16 : usable;
+    const auto titleLines = m_responsive.compact()
+                                ? QStringList{}
+                                : m_glyphs->wrap(card.title, titleWidth, titleSize, "bold");
     card.titleLines = titleLines.mid(0, 2);
     if (titleLines.size() > 2) {
         card.titleLines[1] += "…";
+    }
+    if (rehearsalWidth > 0) {
+        for (auto &line : card.titleLines) {
+            line = fit(line, titleSize, titleWidth, "bold");
+        }
     }
     card.artist = item["artist"].toString();
     card.album = item["album"].toString();
@@ -845,6 +878,9 @@ void NativeHud::detail(double width, double opacity) {
         },
         [this](const SongDetailCard::Action &action, double x, double y, double size, double width) {
             songDetailLink(action, x, y, size, width);
+        },
+        [this](const QRectF &rect, const QJsonArray &background, const QJsonArray &border) {
+            buttonSurface(rect, background, border);
         }};
     if (m_responsive.compact()) {
         m_responsive.setSong(card);
@@ -1055,9 +1091,6 @@ void NativeHud::lyricsPanel(double x, double width) {
     auto &lyrics = player.lyrics;
     auto muted = ink();
     muted[3] = 0.45;
-    limited(player.current.value("title").toString(), x, 278, 20, width - 85, "demibold");
-    limited(player.current.value("artist").toString(), x, 310, 13, width - 85);
-    button("关闭", x + width - 60, 278, 60, 40, "player:lyrics-close", 14);
     const auto currentProvider = player.current.value("provider").toString();
     if (currentProvider == "local" || currentProvider == "siren") {
         button("歌词来源 ⌃", x + 156, 914, 120, 32, "player:lyrics-sources", 13);
@@ -1511,6 +1544,9 @@ void NativeHud::container(double width, double opacity) {
         },
         [this](QString key, double x, double y, double width, double height) {
             image(key, x, y, width, height);
+        },
+        [this](const QRectF &rect, const QJsonArray &background, const QJsonArray &border) {
+            buttonSurface(rect, background, border);
         }};
     if (m_responsive.compact()) {
         m_responsive.setCollection(card);

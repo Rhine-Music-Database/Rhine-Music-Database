@@ -105,6 +105,16 @@ void ResponsiveHudCanvas::roundedFill(QRectF r, double radius, QJsonArray c) {
     }
     commands.append(QJsonArray{"fill-path", roundedRectPath(r, radius), c});
 }
+void ResponsiveHudCanvas::roundedButton(QJsonArray &commands, const QRectF &rect, double radius,
+                                        const QJsonArray &background, const QJsonArray &border) {
+    if (!background.isEmpty()) {
+        commands.append(QJsonArray{"fill-path", roundedRectPath(rect, radius), background});
+    }
+    if (!border.isEmpty() && rect.width() > 1. && rect.height() > 1.) {
+        const auto stroke = rect.adjusted(.5, .5, -.5, -.5);
+        commands.append(QJsonArray{"path", roundedRectPath(stroke, radius - .5), 1., border});
+    }
+}
 void ResponsiveHudCanvas::beginGlassSurface(QRectF rect, double radius) {
     if (m_inGlassSurface || rect.isEmpty()) {
         return;
@@ -326,11 +336,24 @@ void ResponsiveHudCanvas::field(QString name, QRectF r) {
 void ResponsiveHudCanvas::fieldUnclipped(QString name, QRectF r) {
     storeField(name, r);
 }
-void ResponsiveHudCanvas::button(QRectF r, QString title, QString action, bool primary, bool selected) {
-    fill(r, primary ? amber : selected ? raised : surface);
-    if (!primary) {
-        border(r, line);
+void ResponsiveHudCanvas::buttonSurface(const QRectF &r, const QJsonArray &background,
+                                        const QJsonArray &outline) {
+    if (r.isEmpty() || (m_content && (r.bottom() <= m_clipTop || r.top() >= contentBottom))) {
+        return;
     }
+    if (m_glass) {
+        roundedButton(commands, r, 7., background, outline);
+        return;
+    }
+    if (!background.isEmpty()) {
+        fill(r, background);
+    }
+    if (!outline.isEmpty()) {
+        border(r, outline);
+    }
+}
+void ResponsiveHudCanvas::button(QRectF r, QString title, QString action, bool primary, bool selected) {
+    buttonSurface(r, primary ? amber : selected ? raised : surface, primary ? QJsonArray{} : line);
     const QJsonArray primaryInk = m_glass ? QJsonArray{14. / 255., 20. / 255., 32. / 255., 1}
                                           : QJsonArray{.09, .125, .08, 1};
     text(title, r.x() + 12, r.y() + (r.height() - 13) / 2 - 1, 13, r.width() - 24,
@@ -339,11 +362,8 @@ void ResponsiveHudCanvas::button(QRectF r, QString title, QString action, bool p
 }
 void ResponsiveHudCanvas::actionButton(QRectF r, QString iconName, QString title, QString action,
                                        bool primary, bool selected, bool enabled) {
-    if (primary && enabled) {
-        fill(r, terminal);
-    } else {
-        border(r, line);
-    }
+    const bool solid = primary && enabled;
+    buttonSurface(r, solid ? terminal : QJsonArray{}, solid ? QJsonArray{} : line);
     if (selected && enabled) {
         fill({r.x() + 8, r.bottom() - 2, r.width() - 16, 2}, amber);
     }
@@ -359,10 +379,7 @@ void ResponsiveHudCanvas::actionButton(QRectF r, QString iconName, QString title
     }
 }
 void ResponsiveHudCanvas::chip(QRectF r, QString title, QString action, bool selected) {
-    if (selected) {
-        fill(r, raised);
-    }
-    border(r, selected ? muted : line);
+    buttonSurface(r, selected ? raised : QJsonArray{}, selected ? muted : line);
     text(title, r.x() + 9, r.y() + 12, 11, r.width() - 18, "regular", selected ? ink : muted);
     hit(r, action, title);
 }

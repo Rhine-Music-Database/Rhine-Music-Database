@@ -21,7 +21,8 @@ enum class SectionId {
     Performance,
     Footer,
     Update,
-    Project
+    Project,
+    Rehearsal
 };
 enum class SettingKind { Switch, Choice, Stepper, Slider, Action, Link, Custom };
 enum class BindingKind {

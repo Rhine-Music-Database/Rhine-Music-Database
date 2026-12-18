@@ -149,6 +149,46 @@ QByteArray httpExchange(quint16 port, const QByteArray &rawRequest) {
     return response;
 }
 
+void testAnalysisCache() {
+    QTemporaryDir temp;
+    if (!temp.isValid()) {
+        expect(false, "temporary analysis cache directory");
+        return;
+    }
+    auto store = std::make_shared<AudioCacheStore>(temp.path());
+    expect(store->open(), "open isolated analysis cache");
+    const auto save = [&](const QString &id, bool blocked) {
+        AudioCacheMeta meta;
+        meta.provider = "fixture";
+        meta.trackId = id;
+        meta.quality = "standard";
+        meta.analysisBlocked = blocked;
+        const auto staging = store->allocateStagingPath(id);
+        QFile file(staging);
+        expect(file.open(QIODevice::WriteOnly) && file.write(makeFakeFlacPayload(4096)) == 4096,
+               "write complete test recording");
+        file.close();
+        expect(store->commitStaging(staging, "flac", meta).has_value(), "commit test recording");
+    };
+    save("allowed", false);
+    save("blocked", true);
+    store.reset();
+    store = std::make_shared<AudioCacheStore>(temp.path());
+    expect(store->open(), "reopen analysis cache");
+    expect(store->lookup("fixture", "blocked", "standard", false).has_value() &&
+               !store->pinForAnalysis("fixture", "blocked", "auto", false),
+           "single-track restriction survives reopening without disabling playback");
+    if (auto pin = store->pinForAnalysis("fixture", "allowed", "auto", false)) {
+        const auto path = pin->filePath();
+        pin.reset();
+        expect(QFile::resize(path, 1024), "truncate test recording");
+        expect(!store->pinForAnalysis("fixture", "allowed", "standard", false),
+               "partial content is not a complete recording");
+    } else {
+        expect(false, "allowed recording survives reopening");
+    }
+}
+
 void testStoreLruAndPin() {
     QTemporaryDir temp;
     expect(temp.isValid(), "temp dir valid for store test");
@@ -461,6 +501,7 @@ void testUserAgentHeader() {
 
 int main(int argc, char **argv) {
     QCoreApplication app(argc, argv);
+    testAnalysisCache();
     testStoreLruAndPin();
     testFailedReplacementPreservesOldAudio();
     testCacheBypass();

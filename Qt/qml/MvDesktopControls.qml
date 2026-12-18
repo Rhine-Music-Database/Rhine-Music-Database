@@ -235,7 +235,8 @@ Item {
                     Rectangle {
                         anchors.fill: parent
                         color: "#fff3d3"
-                        rotation: 45
+                        radius: rhine.state.glassCase === true ? width / 2 : 0
+                        rotation: radius > 0 ? 0 : 45
                     }
                 }
                 HoverHandler {

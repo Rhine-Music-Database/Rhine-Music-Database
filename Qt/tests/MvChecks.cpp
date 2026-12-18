@@ -110,6 +110,15 @@ int main(int argc, char **argv) {
                   requested.last()["videoID"] == "first-match" && music.current["id"] == "playing" &&
                   music.state == audioState && !choice.playing() && !choice.seekable(),
               "opening a browsed MV selects its exact version and leaves unrelated audio alone");
+        double rehearsalPosition = 2500.;
+        choice.setRehearsalClock({[&] { return rehearsalPosition; }, [] { return 5000.; }, [] { return 1.; },
+                                  [] { return true; }, [] {}, [&](double value) { rehearsalPosition = value; },
+                                  [] { return 0.; }});
+        choice.seekMusic(.9);
+        check(!choice.rehearsalActive() && !choice.playing() && !choice.seekable() &&
+                  rehearsalPosition == 2500.,
+              "an unrelated browsed MV does not follow or seek a rehearsal");
+        choice.setRehearsalClock({});
         music.current = song("next");
         emit music.changed();
         check(!requested.isEmpty() && requested.last()["id"] == "next" && choice.playing(),
@@ -119,6 +128,25 @@ int main(int argc, char **argv) {
         music.state = {};
     }
     MvController mv(&host, &music, nullptr, resolve);
+    {
+        double position = 90000.;
+        bool playing = false;
+        mv.setRehearsalClock({[&] { return position; }, [] { return 120000.; }, [] { return .75; },
+                              [&] { return playing; }, [&] { playing = !playing; },
+                              [&](double target) { position = target; }, [] { return 90000.; }});
+        check(mv.rehearsalActive() && mv.position() == 90000. && mv.duration() == 30000. && mv.progress() == 0.,
+              "an excerpt starts at zero progress while video time remains absolute");
+        mv.seekMusic(.25);
+        check(position == 97500. && mv.progress() == .25,
+              "MV seek maps fractions to the selected excerpt");
+        mv.seekMusic(2.);
+        check(position == 120000. && mv.progress() == 1., "excerpt seek is clamped at the end");
+        mv.toggleMusic();
+        check(playing && mv.playing(), "MV controls target rehearsal playback");
+        mv.setRehearsalClock({});
+        check(!mv.rehearsalActive() && mv.playing() == music.state["playing"].toBool(),
+              "MV releases the rehearsal clock");
+    }
     music.current = song("1");
     emit music.changed();
     check(!mv.enabled() && requests == 0, "disabled by default, with no video requests");

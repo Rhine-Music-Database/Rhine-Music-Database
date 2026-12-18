@@ -44,6 +44,20 @@ class NativeHud : public QObject {
     Q_OBJECT
   public:
     void loadImpulse(const QUrl &url);
+#if RHINE_REHEARSAL
+    struct RehearsalSettings {
+        bool locked = false;
+        bool busy = false;
+        bool failed = false;
+        bool approvalRequired = false;
+        bool termsAccepted = false;
+        int percent = 0;
+        QString status;
+        QVariantMap download;
+        bool operator==(const RehearsalSettings &) const = default;
+    };
+    void setRehearsalSettings(RehearsalSettings settings);
+#endif
     enum class GlassBackend { None, Apple, Frosted };
 
     struct Row {
@@ -83,6 +97,7 @@ class NativeHud : public QObject {
     void draw(QJsonObject frame, double width, double time, double windowWidth = 393.);
     void setDesktopPlayerViewport(double windowHeight, double screenHeight);
     bool setGlassSeekExpanded(bool expanded);
+    void setRehearsalTransition(double sheet, double workspace);
     GlassBackend glassBackend = GlassBackend::None;
     std::optional<double> nativeBottomBarInset;
     HudGlassSurface glassPlayerSurface;
@@ -143,7 +158,7 @@ class NativeHud : public QObject {
         return m_responsive.compact() || trackListMode;
     }
     bool marqueeActive() const {
-        return m_archiveMarqueeActive || m_playerAlbumMarqueeActive;
+        return m_archiveMarqueeActive || m_playerMarqueeActive;
     }
     /// 播放队列 / 评论列表的滚动条轨道，命中与拖动在 NativeApplication::pointer 里处理。
     QRectF queueScrollRail() const {
@@ -229,6 +244,7 @@ class NativeHud : public QObject {
         return desktopSettingsOpen() ? 0. : motion.offset;
     }
     QRectF detailBounds(double width) const;
+    static QRectF songDetailBounds(double width);
     Layout containerLayout(double width) const;
     QJsonArray commands;
 #if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
@@ -409,6 +425,14 @@ class NativeHud : public QObject {
     void impulseRequested();
     void pluginPackageRequested();
     void mvRequested();
+    void rehearsalRequested();
+#if RHINE_REHEARSAL
+    void rehearsalMixRequested(const QString &mix);
+    void rehearsalTermsAccepted();
+    void rehearsalTermsRequested();
+    void rehearsalRetryRequested();
+    void rehearsalInstallRequested();
+#endif
     void songMvRequested(QJsonObject track, QString videoID);
     void queueFeedbackShown(const QString &message);
     void archiveOverviewPreviewRequested(int position);
@@ -448,6 +472,7 @@ class NativeHud : public QObject {
     bool m_frostedPagePainted = false;
     bool m_glassPlayerActive = false;
     bool m_glassSeekExpanded = false;
+    double m_rehearsalSheet = 0., m_rehearsalWorkspace = 0.;
     UiMotion::SurfaceMotion m_glassSeekMotion;
     Glyphs *m_glyphs;
     MusicLibrary *m_music;
@@ -478,9 +503,9 @@ class NativeHud : public QObject {
     double m_startupProgress = 0.;
     QCache<QString, QString> m_fitCache{512};
     std::map<QString, UiMotion::RollingLabel> m_rolling;
-    QString m_archiveAlbumTitle, m_playerAlbumTitle;
-    double m_archiveAlbumChanged = 0, m_playerAlbumChanged = 0;
-    bool m_archiveMarqueeActive = false, m_playerAlbumMarqueeActive = false;
+    QString m_archiveAlbumTitle, m_playerMarqueeKey;
+    double m_archiveAlbumChanged = 0, m_playerMarqueeStart = 0;
+    bool m_archiveMarqueeActive = false, m_playerMarqueeActive = false;
     std::optional<QPointF> m_archiveHover;
     QRectF m_queueScrollRail;
     QRectF m_commentsScrollRail;
@@ -642,6 +667,7 @@ class NativeHud : public QObject {
     void suspendLyricsControls();
     void musicAction(const QStringList &parts, const QString &action);
     void playerAction(const QStringList &parts);
+    bool canRehearse() const;
     QJsonArray ink() const;
     void op(QJsonArray command);
     void save();
@@ -651,6 +677,8 @@ class NativeHud : public QObject {
     void scale(double x, double y);
     void clip(double x, double y, double width, double height);
     void fill(double x, double y, double width, double height, QJsonArray color = {});
+    void buttonSurface(const QRectF &rect, const QJsonArray &background, const QJsonArray &border = {},
+                       double glassRadius = 9.);
     void text(QString value, double x, double y, double size, QString weight = "regular", double tracking = 0,
               QJsonArray color = {});
     void blurText(QString value, double x, double y, double size, QString weight = "regular",
@@ -852,6 +880,10 @@ class NativeHud : public QObject {
         return modal != "tuning" || m_tuningMode == "advanced" || !m_settingsSearch.isEmpty();
     }
     QString m_settingsCategory = "playback";
+#if RHINE_REHEARSAL
+    RehearsalSettings m_rehearsalSettings;
+    QString m_pendingRehearsalMix;
+#endif
     QString m_settingsSearch;
     QString m_settingsFocus;
     QHash<QString, double> m_settingsOffsets;

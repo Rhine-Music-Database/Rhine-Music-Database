@@ -1253,11 +1253,15 @@ void Engine::resize(double width, double height) {
     if (height <= 0 || (m_width == width && m_height == height)) {
         return;
     }
-    if (m_archiveOverview && compactLayout() != (width < height)) {
+    const bool previousCompact = compactLayout();
+    if (m_archiveOverview && previousCompact != (width < height)) {
         cancelArchiveInput();
     }
     m_width = width;
     m_height = height;
+    if (previousCompact != compactLayout()) {
+        emit compactChanged(compactLayout());
+    }
 #ifdef Q_OS_DARWIN
     // 横竖屏切换时先移除上一布局的玻璃面板，避免首帧停留在旧坐标。
     const bool nextCompact = (width / (height / 1080.)) < 1080.;
@@ -1674,6 +1678,10 @@ void Engine::adjustPlayer(QString control, double x, double width) {
         return;
     }
     action("player:" + control + "-fraction:" + QString::number(std::clamp(x / width, 0., 1.), 'g', 16));
+}
+void Engine::setRehearsalTransition(double sheet, double workspace) {
+    app->hud.setRehearsalTransition(sheet, workspace);
+    wake(false);
 }
 void Engine::setGlassSeekExpanded(bool expanded) {
     if (app->hud.setGlassSeekExpanded(expanded)) {
@@ -2825,14 +2833,9 @@ void Engine::step(double seconds) {
     }
     updateArchiveGestureHint(clock.elapsed());
     auto glassBackend = NativeHud::GlassBackend::None;
-#ifdef Q_OS_DARWIN
-    const bool spotlightGlass = app->hud.spotlightSearchOpen();
-#else
-    constexpr bool spotlightGlass = false;
-#endif
-    if ((scene.glassCase() || spotlightGlass) && m_renderWindow) {
+    if (scene.glassCase() && m_renderWindow) {
         const auto api = m_renderWindow->rendererInterface()->graphicsApi();
-        if (scene.glassCase() && m_width > m_height && api != QSGRendererInterface::Metal &&
+        if (m_width > m_height && api != QSGRendererInterface::Metal &&
             api != QSGRendererInterface::Unknown && api != QSGRendererInterface::Null) {
             glassBackend = NativeHud::GlassBackend::Frosted;
         }

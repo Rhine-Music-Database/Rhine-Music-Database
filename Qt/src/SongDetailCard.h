@@ -1,5 +1,6 @@
 #pragma once
 #include <QJsonArray>
+#include <QRectF>
 #include <QString>
 #include <QStringList>
 #include <QVector>
@@ -47,6 +48,7 @@ struct Canvas {
     std::function<void(double, double, double, double, QString, QString)> hit;
     std::function<void(QString, double, double, double, double)> image;
     std::function<void(const Action &, double, double, double, double)> link;
+    std::function<void(const QRectF &, const QJsonArray &, const QJsonArray &)> buttonSurface;
 };
 void paint(const Model &model, const Canvas &canvas);
 double paintOverview(const Model &model, const Canvas &canvas);
