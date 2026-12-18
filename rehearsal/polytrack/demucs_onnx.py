@@ -2,7 +2,8 @@
 
 import os
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 
 import numpy as np
 
@@ -48,7 +49,23 @@ def _inverse(spectrum):
     return result[:, PAD : PAD + SEGMENT]
 
 
+_selected_adapter = ContextVar("selected_dml_adapter", default=None)
+
+
+@contextmanager
+def use_dml_adapter(index):
+    """Use the same DXGI device for all ONNX sessions in one analysis attempt."""
+    token = _selected_adapter.set(str(index))
+    try:
+        yield
+    finally:
+        _selected_adapter.reset(token)
+
+
 def dml_adapter():
+    selected = _selected_adapter.get()
+    if selected is not None:
+        return selected
     name = "RHINE_DML_ADAPTER" if "RHINE_DML_ADAPTER" in os.environ else "DESKPET_DML_ADAPTER"
     adapter = os.environ.get(name, "0")
     if not adapter.isascii() or not adapter.isdigit() or len(adapter) > 10 or int(adapter) > 2**31 - 1:
@@ -57,7 +74,7 @@ def dml_adapter():
 
 
 class AcceleratorError(RuntimeError):
-    """Only accelerator failures qualify for automatic CPU retry."""
+    """Only accelerator failures qualify for retry on another device."""
 
 
 def automatic_device():

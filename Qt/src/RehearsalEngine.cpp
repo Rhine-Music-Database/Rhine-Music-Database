@@ -1,5 +1,8 @@
 #include "RehearsalEngine.h"
 #include "RehearsalFiles.h"
+#ifdef Q_OS_WIN
+#include "RehearsalAdapters.h"
+#endif
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDesktopServices>
@@ -324,7 +327,16 @@ void RehearsalEngine::begin() {
     m_work = std::make_unique<QTemporaryDir>(root() + "/sessions/.working-XXXXXX");
     QFile marker(m_work->filePath(".rhine-temporary"));
     QFile request(m_work->filePath("request.json"));
-    const auto data = QJsonDocument(m_request).toJson(QJsonDocument::Compact);
+    auto job = m_request;
+#ifdef Q_OS_WIN
+    if (options["device"].toString("auto") == "auto" && options["mode"].toString("mix") == "mix") {
+        // The worker ranks hardware independently of the adapter used to render the player.
+        if (const auto adapters = RehearsalAdapters::enumerate()) {
+            job["dmlAdapters"] = *adapters;
+        }
+    }
+#endif
+    const auto data = QJsonDocument(job).toJson(QJsonDocument::Compact);
     if (!m_work->isValid() || !marker.open(QIODevice::WriteOnly) || !request.open(QIODevice::WriteOnly) ||
         request.write(data) != data.size() || !request.flush()) {
         fail(QStringLiteral("无法写入本机分析请求"));

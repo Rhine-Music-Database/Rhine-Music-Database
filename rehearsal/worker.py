@@ -287,7 +287,7 @@ def _publish_temporary(work, root, staging):
     return destination
 
 
-def background_mix(args, root, report, staging, purpose, *, live_activity=False):
+def background_mix(args, root, report, staging, purpose, backend, *, live_activity=False):
     """Separate once, without transcription. Only continuous playback needs recordings."""
     from rehearsal.polytrack.activity import ActivityProgress, stem_activity
     from rehearsal.polytrack.audio import RATE, decode, separate
@@ -309,7 +309,7 @@ def background_mix(args, root, report, staging, purpose, *, live_activity=False)
     # Measure before residual projection mutates the original stems and input.
     activity = tracker.activity if tracker and tracker.processed == len(mix) else stem_activity(mix, stems)
     data = dict(version=FORMAT, purpose=purpose, cache=False, leadId="",
-                model=args.model, backendLabel=BACKENDS[args.device],
+                model=args.model, **backend,
                 startMs=0, durationMs=len(mix)*1000/RATE, leadInMs=0,
                 activity=activity)
     with _workspace(root, staging) as work:
@@ -388,26 +388,50 @@ def export_player(manifest, title):
                  data["beat0Ms"] / 1000, rows, folder / data["original"], chords=data.get("chords", []))
 
 
+def _devices(request, device):
+    """Rank DirectML hardware without changing its DXGI IDs or explicit device choices."""
+    if device == "cpu" or request.get("options", {}).get("device", "auto") != "auto":
+        return [(device, None)]
+    if device != "dml" or "dmlAdapters" not in request:
+        return [(device, None), ("cpu", None)]
+
+    preferred = None
+    if "RHINE_DML_ADAPTER" in os.environ or "DESKPET_DML_ADAPTER" in os.environ:
+        from rehearsal.polytrack.demucs_onnx import dml_adapter
+
+        preferred = int(dml_adapter())
+    adapters = sorted(request["dmlAdapters"], key=lambda gpu: (gpu["index"] != preferred, gpu["integrated"]))
+    return [("dml", gpu) for gpu in adapters] + [("cpu", None)]
+
+
 def analyze(request, report, *, staging=None, live_activity=False):
+    from rehearsal.polytrack.demucs_onnx import AcceleratorError, use_dml_adapter
+
     args = parameters(request)
-    from rehearsal.polytrack.demucs_onnx import AcceleratorError
+    devices = _devices(request, args.device)
+    for attempt, (device, gpu) in enumerate(devices):
+        args.device = device
+        backend = dict(backendLabel=BACKENDS[device])
+        if gpu is not None:
+            kind = "核显" if gpu["integrated"] else "独显"
+            backend.update(backendLabel=f"DirectML · {kind}", adapterIndex=gpu["index"], adapterName=gpu["name"])
+        if attempt:
+            report(f"加速设备不可用，切换到 {backend['backendLabel']}", .01)
+        # Unwind the failed model/session before retrying from the cache lookup.
+        # Fingerprinting, separation and the optional strings pass share the adapter.
+        selection = use_dml_adapter(gpu["index"]) if gpu is not None else contextlib.nullcontext()
+        with selection:
+            try:
+                return _analyze(args, request, report, staging, live_activity, backend)
+            except AcceleratorError:
+                if attempt + 1 == len(devices):
+                    raise
 
-    try:
-        return _analyze(args, request, report, staging, live_activity)
-    except AcceleratorError:
-        if request.get("options", {}).get("device", "auto") != "auto" or args.device == "cpu":
-            raise
-    # Drop the failing session and its traceback before allocating CPU buffers.
-    # Retrying from the cache lookup also keeps the true provider in the fingerprint.
-    report("加速设备不可用，切换到 CPU", .01)
-    args.device = "cpu"
-    return _analyze(args, request, report, staging, live_activity)
 
-
-def _analyze(args, request, report, staging, live_activity):
+def _analyze(args, request, report, staging, live_activity, backend):
     if args.model:
         send = report
-        prefix = f"{MODELS[args.model]} · {BACKENDS[args.device]} · "
+        prefix = f"{MODELS[args.model]} · {backend['backendLabel']} · "
         def report(stage, progress, **extra):
             send(prefix + stage, progress, **extra)
     root = cache_dir()
@@ -417,7 +441,7 @@ def _analyze(args, request, report, staging, live_activity):
         if (args.stems or args.vocals_only or request["options"].get("cache") is not False
                 or args.start or args.duration):
             raise ValueError("后台分析只接受整曲混音，且必须关闭结果缓存")
-        return background_mix(args, root, report, staging, purpose, live_activity=live_activity)
+        return background_mix(args, root, report, staging, purpose, backend, live_activity=live_activity)
     if purpose is not None:
         raise ValueError("未知拆谱用途")
     from rehearsal.polytrack.activity import recording_activity
@@ -471,7 +495,7 @@ def _analyze(args, request, report, staging, live_activity):
                     leadInMs=meta["audio_lead_in_s"]*1000, bpm=meta["bpm"], leadId=lead_id,
                     beat0Ms=meta["beat0_s"]*1000, cache=args.cache)
         if args.model:
-            data.update(model=args.model, backendLabel=BACKENDS[args.device])
+            data.update(model=args.model, **backend)
         report("检测声部演奏时段", .96)
         data["activity"] = recording_activity(work, rows, data["leadInMs"])
         report("校验分轨文件", .98)

@@ -17,13 +17,14 @@ from rehearsal.polytrack.vocals import backing_version, guide_state, vocal_state
 from rehearsal import worker
 
 
+def _separate_with_session(mix, device, *args, **kwargs):
+    session = demucs_onnx._session(b"model", device)
+    demucs_onnx.run_model(session, [], {})
+    return dict(vocals=mix.copy(), drums=mix*0, other=mix*0)
+
+
 class SessionTest(unittest.TestCase):
     def test_auto_fallback_rekeys_sessions_and_explicit_device_remains_strict(self):
-        def separate(mix, device, *args, **kwargs):
-            session = demucs_onnx._session(b"model", device)
-            demucs_onnx.run_model(session, [], {})
-            return dict(vocals=mix.copy(), drums=mix*0, other=mix*0)
-
         cpu = "CPUExecutionProvider"
         scenarios = [("dml", None, "init"), ("cuda", "band", "provider"), ("dml", "continuous", "run")]
         for device, purpose, failure in scenarios:
@@ -45,8 +46,8 @@ class SessionTest(unittest.TestCase):
                 with patch.object(worker, "cache_dir", return_value=root), \
                         patch("onnxruntime.get_available_providers", return_value=[gpu, cpu]), \
                         patch("onnxruntime.InferenceSession", side_effect=[broken, Mock(), broken]), \
-                        patch("rehearsal.polytrack.cli.separate", separate), \
-                        patch("rehearsal.polytrack.audio.separate", separate), \
+                        patch("rehearsal.polytrack.cli.separate", _separate_with_session), \
+                        patch("rehearsal.polytrack.audio.separate", _separate_with_session), \
                         patch("rehearsal.polytrack.cli.trace_voices", return_value=[]):
                     manifest = worker.analyze(request, lambda step, _: steps.append(step))
                     data = json.loads(manifest.read_text(encoding="utf8"))
@@ -60,6 +61,60 @@ class SessionTest(unittest.TestCase):
                     options.update(device=device)
                     with self.assertRaises(demucs_onnx.AcceleratorError):
                         worker.analyze(request, lambda *_: None)
+
+    def test_automatic_dml_adapter_order_fallback_and_cache(self):
+        adapters = [dict(index=0, name="Integrated GPU", integrated=True),
+                    dict(index=1, name="Discrete GPU", integrated=False)]
+        dml, cpu = "DmlExecutionProvider", "CPUExecutionProvider"
+        integrated, discrete = [(dml, {"device_id": str(a["index"])}) for a in adapters]
+        working, broken = Mock(), Mock()
+        working.get_providers.return_value = broken.get_providers.return_value = [dml, cpu]
+        broken.run.side_effect = RuntimeError("out of GPU memory")
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        src = root / "song.wav"
+        sf.write(src, .15 * np.sin(np.arange(22050) * .1), 44100)
+        self.enterContext(patch.dict(os.environ))
+        for name in ("RHINE_DML_ADAPTER", "DESKPET_DML_ADAPTER"):
+            os.environ.pop(name, None)
+        self.enterContext(patch.object(worker, "cache_dir", return_value=root))
+        self.enterContext(patch("onnxruntime.get_available_providers", return_value=[dml, cpu]))
+        create = self.enterContext(patch("onnxruntime.InferenceSession"))
+        self.enterContext(patch("rehearsal.polytrack.cli.separate", _separate_with_session))
+        self.enterContext(patch("rehearsal.polytrack.cli.trace_voices", return_value=[]))
+
+        def analyze(sessions, expected=None, devices=adapters, **options):
+            create.reset_mock()
+            create.side_effect = sessions
+            request = dict(path=str(src), options=dict(bpm=120, **options), dmlAdapters=devices)
+            manifest = worker.analyze(request, lambda *_: None)
+            self.assertEqual([c.kwargs["providers"][0] for c in create.call_args_list], expected)
+            return json.loads(manifest.read_text(encoding="utf8"))
+
+        # The first inference fails on GPU 1. Publish only under GPU 0's key.
+        fallback = analyze([broken, working], [discrete, integrated])
+        self.assertTrue(fallback["backendLabel"].startswith("DirectML"))
+        self.assertEqual((fallback["adapterIndex"], fallback["adapterName"]), (0, "Integrated GPU"))
+        preferred = analyze([working], [discrete])
+        self.assertEqual((preferred["adapterIndex"], preferred["adapterName"]), (1, "Discrete GPU"))
+        self.assertNotEqual(preferred["fingerprint"], fallback["fingerprint"])
+        self.assertEqual(demucs_onnx.dml_adapter(), "0")  # Auto selection is local to a job.
+        only_integrated = analyze([working], [integrated], devices=adapters[:1], cache=False)
+        self.assertEqual(only_integrated["adapterIndex"], 0)
+        with patch.dict(os.environ, RHINE_DML_ADAPTER="0"):
+            self.assertEqual(analyze([], [])["fingerprint"], fallback["fingerprint"])
+
+        unavailable = RuntimeError("initialization failed")
+        result = analyze([unavailable, broken, Mock()], [discrete, integrated, cpu], cache=False)
+        self.assertEqual(result["backendLabel"], "CPU")
+        self.assertNotIn("adapterIndex", result)
+        self.assertEqual(analyze([Mock()], [cpu], devices=[], cache=False)["backendLabel"], "CPU")
+        with self.assertRaises(demucs_onnx.AcceleratorError):
+            analyze([unavailable], device="dml", cache=False)
+        create.assert_called_once()
+        with patch("rehearsal.polytrack.cli.separate", side_effect=ValueError("bad model")) as split:
+            with self.assertRaisesRegex(ValueError, "bad model"):
+                analyze([], cache=False)
+            split.assert_called_once()
 
     def test_cache_rebuilds_malformed_or_escaping_manifest_and_exports_on_demand(self):
         with tempfile.TemporaryDirectory() as temp:

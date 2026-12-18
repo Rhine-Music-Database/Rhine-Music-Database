@@ -348,6 +348,10 @@ if(RHINE_ENABLE_REHEARSAL)
     # interpreter, numerical libraries or models are required at build time.
     function(rhine_rehearsal_resources target)
         set(base "${CMAKE_CURRENT_SOURCE_DIR}/rehearsal")
+        if(WIN32)
+            target_sources(${target} PRIVATE Qt/src/RehearsalAdapters.h)
+            target_link_libraries(${target} PRIVATE dxgi)
+        endif()
         file(GLOB worker_files CONFIGURE_DEPENDS
             "${base}/polytrack/*.py" "${base}/requirements*.txt" "${base}/licenses/*.txt")
         qt_add_resources(${target} "${target}_worker"

@@ -775,7 +775,7 @@ FocusScope {
                         Caption {
                             Layout.fillWidth: true
                             text: (desk.windows && device.currentIndex === 0
-                                   ? "自动模式优先使用 DirectML。" : "播放器在本机分析。")
+                                   ? "自动模式依次尝试独显、核显和 CPU。" : "播放器在本机分析。")
                                    + (desk.session.modelId === "demucs" ? "首次分析按需下载基础模型。" : "")
                             wrapMode: Text.Wrap
                         }

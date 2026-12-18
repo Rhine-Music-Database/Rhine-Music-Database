@@ -19,7 +19,8 @@
 - 默认使用 HTDemucs。首次分析按需下载基础权重。两种模型都通过 ONNX Runtime 运行，输出人声、鼓、贝斯、吉他、钢琴和其他伴奏。
 - 使用 BS-RoFormer-SW 前，请先查看[模型使用条件](../THIRD_PARTY.md)。分析时优先使用本地六轨 FP16 模型（约 353 MB）。缺少文件时，播放器会自动选源下载，失败后换源重试。文件通过 SHA-256 校验后才会保存。
 - 离线使用时，可提前把 `bs_roformer_sw_6stem_fp16.onnx` 放入「模型文件夹」（默认 `~/.cache/polytrack/`），或用 `RHINE_ROFORMER_MODEL` 指定文件的绝对路径。指定路径后只读取该文件。设置 `POLYTRACK_OFFLINE=1` 可禁止下载模型。
-- Windows x64 的排练室默认优先用 DirectML 加速分轨，进度中显示模型和设备。也可在排练室的分析选项中指定设备。多显卡机器可用环境变量 `RHINE_DML_ADAPTER` 指定非负整数索引，默认 0。音符识别、和声拆分和文件导出仍在 CPU 上完成。
+- Windows x64 的排练室在自动模式下先通过 DirectML 尝试独显，再尝试核显，最后使用 CPU。显卡不可用、初始化或推理失败时会自动尝试下一个设备。进度中显示模型和设备。音符识别、和声拆分和文件导出仍在 CPU 上完成。
+- 在「高级选项 → 计算设备」中可手动选择 DirectML 或 CPU。多显卡机器可用环境变量 `RHINE_DML_ADAPTER` 指定优先使用的 DirectML 适配器索引（从 0 开始）。
 
 ## 按小节看和弦
 
