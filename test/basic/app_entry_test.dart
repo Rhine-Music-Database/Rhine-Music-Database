@@ -1,7 +1,9 @@
 // 生产组合根保持独立，共用放行后的系统栏和诊断初始化。
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:rhine_music_database/core/diagnostics/flutter_bootstrap.dart';
 import 'package:rhine_music_database/entry/platform_entry.dart';
 
 String _code(String path) => File(path)
@@ -43,6 +45,15 @@ void main() {
     }
     expect(bootstrap, contains('ClarityConfig('));
     expect(bootstrap, isNot(contains('ConsentGate')));
+    expect(bootstrap, contains('options.nativeDatabasePath'));
+  });
+
+  test('Clarity only mounts on supported mobile targets', () {
+    expect(claritySupportedOn(TargetPlatform.android), isTrue);
+    expect(claritySupportedOn(TargetPlatform.iOS), isTrue);
+    expect(claritySupportedOn(TargetPlatform.linux), isFalse);
+    expect(claritySupportedOn(TargetPlatform.windows), isFalse);
+    expect(claritySupportedOn(TargetPlatform.macOS), isFalse);
   });
 
   test('进程内先后进入入口与 Lite 时诊断 SDK 只初始化一次', () {
