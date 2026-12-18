@@ -155,7 +155,7 @@ class NativeHud : public QObject {
         return m_responsive.compact() || trackListMode;
     }
     bool marqueeActive() const {
-        return m_archiveMarqueeActive || m_playerAlbumMarqueeActive;
+        return m_archiveMarqueeActive || m_playerMarqueeActive;
     }
     /// 播放队列 / 评论列表的滚动条轨道，命中与拖动在 NativeApplication::pointer 里处理。
     QRectF queueScrollRail() const {
@@ -496,9 +496,9 @@ class NativeHud : public QObject {
     double m_startupProgress = 0.;
     QCache<QString, QString> m_fitCache{512};
     std::map<QString, UiMotion::RollingLabel> m_rolling;
-    QString m_archiveAlbumTitle, m_playerAlbumTitle;
-    double m_archiveAlbumChanged = 0, m_playerAlbumChanged = 0;
-    bool m_archiveMarqueeActive = false, m_playerAlbumMarqueeActive = false;
+    QString m_archiveAlbumTitle, m_playerMarqueeKey;
+    double m_archiveAlbumChanged = 0, m_playerMarqueeStart = 0;
+    bool m_archiveMarqueeActive = false, m_playerMarqueeActive = false;
     std::optional<QPointF> m_archiveHover;
     QRectF m_queueScrollRail;
     QRectF m_commentsScrollRail;

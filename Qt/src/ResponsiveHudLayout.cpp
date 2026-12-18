@@ -81,6 +81,7 @@ void ResponsiveHudLayout::revealSearchRow(double top, double bottom, double view
 void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const QJsonObject &source,
                                   const QString &scope, Glyphs &glyphs,
                                   QVector<HudGlassSurface> *glassSurfaces) {
+    m_titleScrolling = false;
     if (glassSurfaces) {
         glassSurfaces->clear();
     }
@@ -436,7 +437,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         } else if (modal == "settings" || modal == "tuning") {
             activeTab = QStringLiteral("settings");
         }
-        player(c, lyric, activeTab, source["glassSeekFocus"].toDouble(), nativeTabs);
+        player(c, glyphs, lyric, activeTab, source["glassSeekFocus"].toDouble(), nativeTabs);
     }
     if (m_songOptionsExpanded && (m_song || m_lyricsPage)) {
         optionsSheet(c, source);
@@ -449,7 +450,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         *glassSurfaces = std::move(c.glassSurfaces);
     }
 }
-void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const QString &active,
+void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, Glyphs &glyphs, bool immersive, const QString &active,
                                  double seekFocus, bool nativeTabs) {
     if (c.appleGlass() && immersive) {
         constexpr double marginX = 20.;
@@ -550,14 +551,27 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
     }
 
     const auto miniTitle = [&](double x, double y, double size, double width, const QJsonArray &color) {
-        if (!m_player.mixLabel.isEmpty()) {
-            const double badgeWidth = c.measure(m_player.mixLabel, 10., "demibold") + 8.;
-            const QRectF badge{x + width - badgeWidth, y, badgeWidth, 16.};
+        constexpr double gap = 6.;
+        const double badgeWidth =
+            m_player.mixLabel.isEmpty() ? 0. : c.measure(m_player.mixLabel, 10., "demibold") + 8.;
+        const auto title =
+            PlayerBar::layoutTitle(glyphs, m_player.title.isEmpty() ? "等待音轨" : m_player.title, size,
+                                   width - (badgeWidth > 0. ? badgeWidth + gap : 0.), m_player.marqueeTime);
+        m_titleScrolling = title.offset.has_value();
+        if (m_titleScrolling) {
+            c.save();
+            c.clip({x, y - 2., width, 22.});
+            x -= *title.offset;
+        }
+        c.text(title.text, x, y, size, title.width, "demibold", color);
+        if (badgeWidth > 0.) {
+            const QRectF badge{x + title.width + gap, y, badgeWidth, 16.};
             c.border(badge, color);
             c.centered(m_player.mixLabel, badge.center().x(), badge.center().y(), 10., "demibold", color);
-            width -= badgeWidth + 6.;
         }
-        c.text(m_player.title.isEmpty() ? "等待音轨" : m_player.title, x, y, size, width, "demibold", color);
+        if (m_titleScrolling) {
+            c.restore();
+        }
     };
     if (c.appleGlass() && !immersive) {
         // macOS 竖屏复用与横屏一致的轻量 NSGlassEffectView + CALayer 管线，零布局错位且不随滚动折叠。
@@ -1087,7 +1101,7 @@ bool ResponsiveHudLayout::animating(double time) const {
     if (m_reduced || !m_compact) {
         return false;
     }
-    if (m_scrollFlick) {
+    if (m_scrollFlick || m_titleScrolling) {
         return true;
     }
     for (const auto &indicator : m_indicators) {

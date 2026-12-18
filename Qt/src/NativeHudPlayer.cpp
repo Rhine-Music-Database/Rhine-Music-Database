@@ -85,17 +85,18 @@ void NativeHud::playerBar(double width) {
     playerOverflowBounds.reset();
     playerOverflowTrigger.reset();
     state.overflowPointer = playerOverflowPointer;
+    const auto marqueeKey = state.title + QChar(0x1f) + state.mixLabel + QChar(0x1f) + state.album;
+    if (m_playerMarqueeKey != marqueeKey) {
+        m_playerMarqueeKey = marqueeKey;
+        m_playerMarqueeStart = lastTime;
+    }
+    if (!reduced && modal.isEmpty()) {
+        state.marqueeTime = std::max(0., lastTime - m_playerMarqueeStart);
+    }
     if (m_responsive.compact()) {
         playerOverflowPointer.reset();
         m_responsive.setPlayer(state);
         return;
-    }
-    if (m_playerAlbumTitle != state.album) {
-        m_playerAlbumTitle = state.album;
-        m_playerAlbumChanged = lastTime;
-    }
-    if (!reduced && modal.isEmpty()) {
-        state.albumScrollTime = std::max(0., lastTime - m_playerAlbumChanged);
     }
     m_glassPlayerActive = frame["glassCase"].toBool();
     const double inset = m_glassPlayerActive ? GlassPlayerBar::EdgeInset : 0.;
@@ -116,7 +117,7 @@ void NativeHud::playerBar(double width) {
                                                       appleGlass ? &glassPlayerSurface : nullptr,
                                                       m_glassSeekMotion.opacity, frosted)
                              : PlayerBar::render(state, bounds, dark, *m_glyphs);
-    m_playerAlbumMarqueeActive = drawing.albumScrolling;
+    m_playerMarqueeActive = drawing.marqueeActive;
     if (frosted) {
         paintFrostedPanel(bounds, GlassPlayerBar::CornerRadius, GlassPlayerBar::FrostedOpacity);
     }

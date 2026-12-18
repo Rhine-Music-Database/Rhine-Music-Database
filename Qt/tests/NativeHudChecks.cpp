@@ -3580,18 +3580,71 @@ bool checkTitleMarquees(Host &host, Glyphs &glyphs, const QJsonObject &content) 
     PlayerBar::State state;
     state.album = longTitle;
     const QRectF row(0, 984, 1920, PlayerBar::RowHeight);
-    state.albumScrollTime = .5;
+    state.marqueeTime = .5;
     const auto waiting = PlayerBar::render(state, row, false, glyphs);
-    state.albumScrollTime = 1.5;
+    state.marqueeTime = 1.5;
     const auto moving = PlayerBar::render(state, row, false, glyphs);
-    state.albumScrollTime = 1000.;
+    state.marqueeTime = 1000.;
     const auto settled = PlayerBar::render(state, row, false, glyphs);
-    state.albumScrollTime += 1.;
+    state.marqueeTime += 1.;
     const auto later = PlayerBar::render(state, row, false, glyphs);
-    if (!waiting.albumScrolling || !moving.albumScrolling || waiting.commands == moving.commands ||
-        settled.albumScrolling || later.albumScrolling || settled.commands != later.commands) {
+    if (!waiting.marqueeActive || !moving.marqueeActive || waiting.commands == moving.commands ||
+        settled.marqueeActive || later.marqueeActive || settled.commands != later.commands) {
         qCritical() << "Player album title did not stop marqueeing after one pass";
         return false;
+    }
+
+    // 模式框和标题应在同一裁剪区移动，停下后仍紧挨省略号。
+    state.album.clear();
+    state.hasTrack = true;
+    state.mixLabel = "原声";
+    for (const bool compact : {false, true}) {
+        ResponsiveHudLayout layout;
+        layout.resize(393. * 1080. / 852.);
+        const auto positions = [&](const QString &name, double elapsed) {
+            state.title = name;
+            state.marqueeTime = elapsed;
+            QJsonArray commands, hits;
+            if (compact) {
+                layout.setPlayer(state);
+                layout.arrange(commands, hits, {{"mode", "archive"}}, "archive", glyphs);
+            } else {
+                commands = PlayerBar::render(state, row, false, glyphs).commands;
+            }
+            QRectF title, badge;
+            for (const auto &value : commands) {
+                const auto command = value.toArray();
+                if (command[0] != "text") {
+                    continue;
+                }
+                if (command[1].toString().startsWith("春")) {
+                    title = playerBarTextRect(glyphs, command);
+                } else if (command[1] == state.mixLabel) {
+                    badge = playerBarTextRect(glyphs, command);
+                }
+            }
+            return std::pair{title, badge};
+        };
+        const auto name = QStringLiteral("春日序曲 (Instrumental) ").repeated(3);
+        const auto brief = positions("春日", .5);
+        const auto start = positions(name, .5);
+        const auto mid = positions(name, 1.5);
+        const auto end = positions(name, 1000.);
+        for (const auto &[title, badge] : {brief, start, mid, end}) {
+            const double gap = badge.left() - title.right();
+            if (title.isEmpty() || badge.isEmpty() || gap < 5. || gap > 17.) {
+                qCritical() << "Playback mode must follow the visible song title" << compact << title
+                            << badge;
+                return false;
+            }
+        }
+        const auto shift = start.first.x() - mid.first.x();
+        if (shift <= 0. || std::abs(shift - (start.second.x() - mid.second.x())) > .01 ||
+            end != positions(name, -1.) || end.first.width() >= start.first.width() ||
+            end.second.right() > (compact ? 267. : 1920. * .23 - 34.)) {
+            qCritical() << "Song title and playback mode lost sync or failed to settle" << compact;
+            return false;
+        }
     }
 
     MusicLibrary music(&host, content);
@@ -6483,6 +6536,8 @@ bool checkPortraitGlassContrast(Host &host, Glyphs &glyphs, const QJsonObject &c
 bool checkRehearsalEntry(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
     Host host(root, true);
     std::unique_ptr<MusicLibrary> music(createTestMusicLibrary(&host, hudTestProvider(), content));
+    music->current["title"] = "春日序曲 (Instrumental)";
+    music->player.current = music->current;
     HudSceneActions scene;
     scene.mode = [](QString) {};
     scene.pointer = [](QString, double, double, double) {};
@@ -6503,12 +6558,47 @@ bool checkRehearsalEntry(const QString &root, Glyphs &glyphs, const QJsonObject 
             return false;
         }
         const auto bounds = hud.state()["songDetailBounds"].toObject();
-        if (expected &&
-            (viewer.isEmpty() || hit["y"].toDouble() != (hud.lyricsMode ? 278. : 329.) ||
-             hit["x"].toDouble() < bounds["x"].toDouble() + bounds["width"].toDouble() * .5 ||
-             hit["x"].toDouble() + hit["width"].toDouble() > width - 35)) {
+        if (expected && (viewer.isEmpty() || hit["y"].toDouble() != (hud.lyricsMode ? 278. : 329.) ||
+                         hit["x"].toDouble() < bounds["x"].toDouble() + bounds["width"].toDouble() * .5 ||
+                         hit["x"].toDouble() + hit["width"].toDouble() > width - 35)) {
             qCritical() << "Rehearsal entry must sit to the right of the song title" << bounds << hit;
             return false;
+        }
+        if (expected) {
+            const auto button = hudHitRect(hit);
+            bool centered = false;
+            for (const auto &value : hud.commands) {
+                const auto cmd = value.toArray();
+                if (cmd[0] == "text" && cmd[1] == "排练") {
+                    const auto path = glyphs.textPath(cmd[1].toString(), cmd[2].toDouble(), cmd[3].toDouble(),
+                                                      cmd[4].toDouble(), cmd[5].toString());
+                    centered = (path.boundingRect().center() - button.center()).manhattanLength() < .01;
+                } else if (cmd[0] == "fill" && QRectF(cmd[2].toDouble(), cmd[3].toDouble(), cmd[4].toDouble(),
+                                                      cmd[5].toDouble()) == button) {
+                    qCritical() << "Rehearsal button should be outlined";
+                    return false;
+                }
+            }
+            if (!centered) {
+                qCritical() << "Rehearsal text is not centered" << button << hud.lyricsMode;
+                return false;
+            }
+            const auto folder = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
+            if (!folder.isEmpty() && width == 1920. && !hud.lyricsMode) {
+                QDir().mkpath(folder);
+                QImage preview(880, 224, QImage::Format_ARGB32_Premultiplied);
+                preview.fill(QColor("#eeece4"));
+                QPainter painter(&preview);
+                for (const auto &offset : {QPointF(-1020, -300), QPointF(0, -856)}) {
+                    painter.save();
+                    painter.setClipRect(offset.x() < 0 ? QRect(0, 0, 880, 128) : QRect(0, 128, 880, 96));
+                    painter.translate(offset);
+                    glyphs.commands(painter, hud.commands, [&host](QString key) { return host.image(key); });
+                    painter.restore();
+                }
+                painter.end();
+                preview.save(folder + "/rehearsal-entry.png");
+            }
         }
         return true;
     };

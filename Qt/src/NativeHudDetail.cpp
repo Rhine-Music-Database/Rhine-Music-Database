@@ -606,6 +606,28 @@ void NativeHud::detail(double width, double opacity) {
     const bool frosted = useGlass && m_glassBackend == GlassBackend::Frosted;
     QJsonArray underlay;
     double pageOffset = 0;
+    const auto drawRehearsalButton = [&](double right, double top) {
+        if (!canRehearse()) {
+            return 0.;
+        }
+        const auto label = QStringLiteral("排练");
+        const auto entryWidth = std::max(70., 40. * textScale() + 24.);
+        const QRectF rect(right - entryWidth, top, entryWidth, 40.);
+        hit(rect.x(), rect.y(), rect.width(), rect.height(), "player:rehearsal", label);
+        if (!m_contentSink) {
+            const bool hovered = modal.isEmpty() && m_archiveHover &&
+                                 rect.translated(pageOffset, 0).contains(*m_archiveHover);
+            auto line = ink();
+            line[3] = hovered ? 1. : .6;
+            fill(rect.left(), rect.top(), rect.width(), 1, line);
+            fill(rect.left(), rect.bottom() - 1, rect.width(), 1, line);
+            fill(rect.left(), rect.top() + 1, 1, rect.height() - 2, line);
+            fill(rect.right() - 1, rect.top() + 1, 1, rect.height() - 2, line);
+            centeredText(label, rect.center().x(), rect.center().y(), std::min(18., 30. / textScale()),
+                         "demibold", true);
+        }
+        return entryWidth;
+    };
     qsizetype pageFirstHit = 0;
     QRectF pageViewport;
     const auto finishPage = [&] {
@@ -654,6 +676,11 @@ void NativeHud::detail(double width, double opacity) {
         text("DRAG TO INSPECT", 60, 917 + footerShift, 10);
         button("查看封面 ↗", 60, 944 + footerShift, 260, 35, "viewer", 14);
         if (lyricsMode) {
+            const auto rehearsalWidth = drawRehearsalButton(x + usable - 72, 278);
+            const auto &playing = music.player.current;
+            limited(playing.value("title").toString(), x, 278, 20, usable - 85 - rehearsalWidth, "demibold");
+            limited(playing.value("artist").toString(), x, 310, 13, usable - 85);
+            button("关闭", x + usable - 60, 278, 60, 40, "player:lyrics-close", 14);
             lyricsPanel(x, usable);
             restore();
             return;
@@ -720,7 +747,7 @@ void NativeHud::detail(double width, double opacity) {
     card.title = paged ? displayTrackTitle(item) : item["title"].toString();
     card.textScale = textScale();
     const auto titleSize = paged ? std::min(32., 40. / card.textScale) : 32.;
-    const auto rehearsalWidth = paged && canRehearse() ? std::max(70., 40. * card.textScale + 24.) : 0.;
+    const auto rehearsalWidth = paged ? drawRehearsalButton(x + usable, 329) : 0.;
     const auto titleWidth = rehearsalWidth > 0 ? usable - rehearsalWidth - 16 : usable;
     const auto titleLines = m_responsive.compact()
                                 ? QStringList{}
@@ -733,7 +760,6 @@ void NativeHud::detail(double width, double opacity) {
         for (auto &line : card.titleLines) {
             line = fit(line, titleSize, titleWidth, "bold");
         }
-        pluginButton("排练", x + usable - rehearsalWidth, 329, rehearsalWidth, 40, "player:rehearsal", 18, true);
     }
     card.artist = item["artist"].toString();
     card.album = item["album"].toString();
@@ -1058,14 +1084,6 @@ void NativeHud::lyricsPanel(double x, double width) {
     auto &lyrics = player.lyrics;
     auto muted = ink();
     muted[3] = 0.45;
-    const auto rehearsalWidth = canRehearse() ? std::max(70., 40. * textScale() + 24.) : 0.;
-    limited(player.current.value("title").toString(), x, 278, 20, width - 85 - rehearsalWidth, "demibold");
-    if (rehearsalWidth > 0) {
-        pluginButton("排练", x + width - 72 - rehearsalWidth, 278, rehearsalWidth, 40, "player:rehearsal",
-                     18, true);
-    }
-    limited(player.current.value("artist").toString(), x, 310, 13, width - 85);
-    button("关闭", x + width - 60, 278, 60, 40, "player:lyrics-close", 14);
     const auto currentProvider = player.current.value("provider").toString();
     if (currentProvider == "local" || currentProvider == "siren") {
         button("歌词来源 ⌃", x + 156, 914, 120, 32, "player:lyrics-sources", 13);

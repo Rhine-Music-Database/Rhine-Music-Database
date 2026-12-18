@@ -16,7 +16,7 @@ struct State {
     QString status;
     QString mode;
     QString mixLabel;
-    double albumScrollTime = -1;
+    double marqueeTime = -1;
     double positionMs = 0;
     double durationMs = 0;
     double volume = 1;
@@ -53,10 +53,17 @@ struct Drawing {
     QRectF inputBounds;
     std::optional<QRectF> overflowBounds;
     std::optional<QRectF> overflowTrigger;
-    bool albumScrolling = false;
+    bool marqueeActive = false;
     std::optional<QRectF> seek;
     std::optional<QRectF> volume;
 };
+
+struct TitleLayout {
+    QString text;
+    double width;
+    std::optional<double> offset;
+};
+TitleLayout layoutTitle(Glyphs &glyphs, QString title, double size, double available, double elapsed);
 
 // 高度以 HUD 舞台坐标为单位；浮窗额外组合独立的品牌头与状态尾。
 constexpr double RowHeight = 96;

@@ -993,7 +993,7 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     m_detailIdDrawn = false;
     commands = {};
     hits = {};
-    m_archiveMarqueeActive = m_playerAlbumMarqueeActive = false;
+    m_archiveMarqueeActive = m_playerMarqueeActive = false;
 #if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
     m_staticCommands = 0;
 #endif
