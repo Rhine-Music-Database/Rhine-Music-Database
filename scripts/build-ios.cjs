@@ -14,14 +14,14 @@ const kit =
     process.env.RHINE_IOS_QT ||
     path.join(os.homedir(), 'Qt', qtVersion, simulator ? 'ios_simulator_arm64' : 'ios_device');
 const dependencies = path.resolve('output/dependencies/node-mobile');
-const store = process.env.RHINE_DISTRIBUTION === 'appstore';
-if (store && fs.existsSync('.appstore.local')) process.loadEnvFile('.appstore.local');
+const store = process.env.RHINE_DISTRIBUTION === 'appstore' || process.argv.includes('--appstore');
+if (fs.existsSync('.appstore.local')) process.loadEnvFile('.appstore.local');
 const mock = process.env.USE_MUSICKIT_MOCK === '1';
 const local = process.env.USE_MUSICKIT_LOCAL === '1';
-const team = store && !simulator ? process.env.DEVELOPMENT_TEAM || '' : '';
-const bundleID = process.env.PRODUCT_BUNDLE_IDENTIFIER || 'echo.music.database';
-const buildNumber = process.env.CURRENT_PROJECT_VERSION || '1';
-const signed = store && !!team && process.argv.includes('--signed');
+const team = !simulator ? process.env.DEVELOPMENT_TEAM || '' : '';
+const bundleID = store ? process.env.PRODUCT_BUNDLE_IDENTIFIER || 'echo.music.database' : 'rhine.music.database';
+const buildNumber = store ? process.env.CURRENT_PROJECT_VERSION || '1' : '1';
+const signed = !simulator && !!team && process.argv.includes('--signed');
 const sirenTest = process.argv.includes('--siren-test');
 const bundle = path.resolve('output/ios-bridge-build');
 const output = path.resolve(store ? 'output/appstore' : 'output');
@@ -198,13 +198,13 @@ run(path.join(kit, 'bin/qt-cmake'), [
     store ? '-URHINE_IOS_FFMPEG_ROOT' : `-DRHINE_IOS_FFMPEG_ROOT=${ffmpeg}`,
     '-DRHINE_PACKAGE_APP=OFF',
     ...distributionArgs(),
+    `-DRHINE_IOS_TEAM=${team}`,
+    `-DRHINE_IOS_PROFILE=${process.env.PROVISIONING_PROFILE_SPECIFIER || ''}`,
     ...(store ? [
         '-DCMAKE_XCODE_ATTRIBUTE_SKIP_INSTALL=YES',
         `-DRHINE_NON_EXEMPT_ENCRYPTION=${process.env.ITS_APP_USES_NON_EXEMPT_ENCRYPTION || ''}`,
         `-DUSE_MUSICKIT_MOCK=${mock ? 'ON' : 'OFF'}`,
         `-DUSE_MUSICKIT_LOCAL=${local ? 'ON' : 'OFF'}`,
-        `-DRHINE_IOS_TEAM=${team}`,
-        `-DRHINE_IOS_PROFILE=${process.env.PROVISIONING_PROFILE_SPECIFIER || ''}`,
         `-DRHINE_IOS_BUNDLE_ID=${bundleID}`,
         `-DRHINE_IOS_BUILD_NUMBER=${buildNumber}`,
     ] : []),
@@ -256,7 +256,17 @@ run(process.env.PYTHON || 'python3', [
 ]);
 if (signed) {
     run('codesign', ['--verify', '--deep', '--strict', app]);
+    const staging = path.join(artifactRoot, 'ios-signed');
+    fs.rmSync(staging, { recursive: true, force: true });
+    fs.mkdirSync(path.join(staging, 'Payload'), { recursive: true });
+    fs.cpSync(app, path.join(staging, 'Payload', product + '.app'), { recursive: true });
+    const ipa = path.join(artifactRoot, product + '-ios-signed.ipa');
+    fs.rmSync(ipa, { force: true });
+    run('ditto', ['-c', '-k', '--norsrc', '--noextattr', '--noqtn', '--keepParent', 'Payload', ipa], {
+        cwd: staging,
+    });
     console.log(`Signed device app: ${app}`);
+    console.log(`Signed IPA: ${ipa}`);
 } else if (simulator) {
     run('codesign', ['--force', '--deep', '--sign', '-', app]);
     console.log(`Simulator app: ${app}`);
