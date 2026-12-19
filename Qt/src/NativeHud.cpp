@@ -515,7 +515,11 @@ QRectF NativeHud::detailBounds(double width) const {
     return {layout.left, layout.top, width - layout.left * 2, layout.bottom - layout.top};
 }
 QJsonObject NativeHud::state() const {
-    return desktopSettingsOpen() || spotlightSearchOpen() ? sourceState() : m_responsive.state(sourceState());
+    auto result = desktopSettingsOpen() || spotlightSearchOpen() ? sourceState() : m_responsive.state(sourceState());
+    if (!m_onboardingPage.isEmpty()) {
+        result["onboarding"] = onboardingState();
+    }
+    return result;
 }
 
 QJsonObject NativeHud::sourceState() const {

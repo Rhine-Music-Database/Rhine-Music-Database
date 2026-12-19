@@ -355,7 +355,7 @@ jobs:
   ios:
     name: iOS arm64 (unsigned)
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       RHINE_VERSION: ${{ inputs.release_version || '' }}
     steps:
@@ -407,6 +407,16 @@ jobs:
                   github.ref == format('refs/heads/{0}', github.event.repository.default_branch))) &&
                 secrets.RHINE_SENTRY_DSN || '' }}
           RHINE_SENTRY_ENVIRONMENT: ${{ inputs.release_version != '' && (vars.RHINE_SENTRY_ENVIRONMENT || 'production') || 'development' }}
+      - name: Build and audit unsigned App Store IPA
+        if: inputs.release_version == ''
+        shell: bash
+        run: |
+          # 验证商店版（RHINE_APP_STORE）iOS 编译、资源与授权配置。
+          RHINE_DISTRIBUTION=appstore RHINE_NODE_BINARY="$(node -p 'process.execPath')" npm run build:ios
+        env:
+          RHINE_IOS_QT: ${{ env.QT_ROOT_DIR }}
+          RHINE_SENTRY_DSN: ''
+          RHINE_SENTRY_ENVIRONMENT: development
       - name: Upload Sentry iOS debug symbols
         if: inputs.release_version != ''
         shell: bash

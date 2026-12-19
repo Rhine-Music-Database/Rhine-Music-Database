@@ -83,11 +83,36 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
         }
     }
     connect(host, &Host::pluginInstallConfirmation, this, [this](QJsonObject details) {
+        // 仅自动确认用户刚选中的官方新安装。覆盖、第三方和本地包仍展示完整权限确认。
+        if (!m_onboardingInstall.isEmpty() && details["manifest"].toObject()["id"] == m_onboardingInstall &&
+            details["official"].toBool() && details["installedVersion"].toString().isEmpty() &&
+            details["willEnable"].toBool()) {
+            m_onboardingConfirmed = true;
+            QTimer::singleShot(0, m_host, &Host::confirmPluginInstall);
+            return;
+        }
         pluginInstall = std::move(details);
         openModal("plugin-install");
     });
     connect(host, &Host::pluginInstallFinished, this, [this](const QString &error) {
         pluginInstall = {};
+        if (!m_onboardingInstall.isEmpty()) {
+            const auto id = std::exchange(m_onboardingInstall, QString());
+            const bool confirmed = std::exchange(m_onboardingConfirmed, false);
+            m_onboardingError = error;
+            if (modal == "plugin-install") {
+                modal.clear();
+            }
+            if (confirmed && error.isEmpty() && m_onboardingPage == "platform") {
+                if (m_host->pluginSupportsLogin(id)) {
+                    action("music:login:" + id);
+                } else {
+                    m_onboardingError = QStringLiteral("已安装。请在插件管理中检查启用状态和登录支持。");
+                }
+            }
+            m_host->invalidate();
+            return;
+        }
         pluginManagerMessage = error;
         if (modal == "plugin-install" || !error.isEmpty()) {
             openModal("plugins", modal == "plugin-install");
@@ -805,7 +830,7 @@ void NativeHud::openHiddenVideo() {
 }
 
 void NativeHud::form(QJsonObject fields) {
-    if (modal == "login" && m_music->isSmsLogin() && fields["account"].isString() &&
+    if (loginSessionOpen() && m_music->isSmsLogin() && fields["account"].isString() &&
         fields["captcha"].isString() && fields["account"].toString().size() <= 100 &&
         fields["captcha"].toString().size() <= 8) {
         m_music->captchaLogin(fields["account"].toString(), fields["captcha"].toString());
@@ -1232,7 +1257,18 @@ void NativeHud::playerAction(const QStringList &parts) {
 
 /** 动作字符串保持原有输入协议，控制器直接更新原生音乐状态和场景。 */
 void NativeHud::action(QString value) {
+    if (value.startsWith("onboarding:")) {
+        onboardingAction(value.mid(11));
+        m_host->invalidate();
+        return;
+    }
     if (value == "noop") {
+        return;
+    }
+    // 引导页内嵌登录没有弹窗，登录面板里的“跳过”只结束这次登录。
+    if (m_onboardingLogin && value == "close-modal") {
+        endOnboardingLogin(true);
+        m_host->invalidate();
         return;
     }
     if (shortcutSettingsVisible()) {
@@ -1298,6 +1334,28 @@ void NativeHud::action(QString value) {
     }
     if (value == QLatin1String(RhineSentry::ConsentKey)) {
         if (RhineSentry::preferenceEnabled(m_host->preference(value))) {
+            if (m_host->preference("onboarding") == "pending") {
+                const QPointer<NativeHud> owner(this);
+                RhineSentry::flushStartup([owner, value] {
+                    if (!owner) {
+                        return;
+                    }
+                    QMetaObject::invokeMethod(
+                        owner,
+                        [owner, value] {
+                            if (!owner) {
+                                return;
+                            }
+                            if (RhineSentry::preferenceEnabled(owner->m_host->preference(value))) {
+                                owner->m_host->setPreference(
+                                    value, QString::fromLatin1(RhineSentry::DisabledPreference));
+                                owner->m_host->invalidate();
+                            }
+                        },
+                        Qt::QueuedConnection);
+                });
+                return;
+            }
             m_host->setPreference(value, QString::fromLatin1(RhineSentry::DisabledPreference));
         } else {
             const auto consent = RhineSentry::newConsent();
@@ -1827,7 +1885,12 @@ void NativeHud::action(QString value) {
                 return;
             }
             pluginInstall = {};
-            openModal("plugins");
+            if (!m_onboardingInstall.isEmpty()) {
+                m_onboardingConfirmed = true;
+                modal.clear();
+            } else {
+                openModal("plugins");
+            }
             m_host->confirmPluginInstall();
         });
         return;

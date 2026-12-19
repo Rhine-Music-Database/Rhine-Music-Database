@@ -587,16 +587,49 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             m_host->open(links[name]);
         }
     } else if (name == "login") {
-        openModal("login");
-        const auto methods = ProviderRegistry::instance().loginMethods(music.provider);
-        music.loginMethod = methods.isEmpty() ? QStringLiteral("qr")
-                                              : methods.first().toObject()["id"].toString("qr");
-        music.startLogin();
+        const auto target = parts.value(2);
+        const bool inlineOnboarding = !m_onboardingPage.isEmpty();
+        if (!target.isEmpty() && target != music.provider) {
+            const QPointer<NativeHud> owner(this);
+            const auto token = m_searchGeneration;
+            // 引导页内嵌登录不打开弹窗，其余入口沿用原来的登录弹窗。
+            if (inlineOnboarding) {
+                m_onboardingLogin = true;
+            } else {
+                openModal("login");
+            }
+            music.switchProvider(target, QString(), [owner, token, inlineOnboarding](bool ok) {
+                if (!owner || owner->m_searchGeneration != token) {
+                    return;
+                }
+                if (inlineOnboarding && !owner->m_onboardingLogin) {
+                    return;
+                }
+                if (!inlineOnboarding && owner->modal != "login") {
+                    return;
+                }
+                if (ok) {
+                    owner->startAccountLogin();
+                } else if (inlineOnboarding) {
+                    owner->m_onboardingLogin = false;
+                    owner->m_onboardingError = QStringLiteral("无法切换到所选平台，请稍后重试。");
+                    owner->m_host->invalidate();
+                }
+            });
+            return;
+        }
+        // 引导页内嵌登录不打开弹窗，其余入口沿用原来的登录弹窗。
+        if (inlineOnboarding) {
+            m_onboardingLogin = true;
+        } else {
+            openModal("login");
+        }
+        startAccountLogin();
     } else if (name == "variant") {
         const QPointer<NativeHud> owner(this);
         const auto token = m_searchGeneration;
         music.switchProvider(music.provider, parts.value(2), [owner, token](bool ok) {
-            if (ok && owner && owner->modal == "login" && owner->m_searchGeneration == token) {
+            if (ok && owner && owner->loginSessionOpen() && owner->m_searchGeneration == token) {
                 owner->m_music->startLogin();
             }
         });
@@ -722,4 +755,13 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
     } else if (name == "activate") {
         m_host->setActivates(!m_host->activates());
     }
+}
+
+/** 选择当前来源的首个登录方式并开始登录；登录弹窗与引导页共用。 */
+void NativeHud::startAccountLogin() {
+    auto &music = *m_music;
+    const auto methods = ProviderRegistry::instance().loginMethods(music.provider);
+    music.loginMethod = methods.isEmpty() ? QStringLiteral("qr")
+                                          : methods.first().toObject()["id"].toString("qr");
+    music.startLogin();
 }

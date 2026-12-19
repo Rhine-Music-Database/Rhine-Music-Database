@@ -17,7 +17,7 @@ set(RHINE_IOS_RESOURCES
     CACHE PATH "Prepared iOS resources")
 if(RHINE_DISTRIBUTION STREQUAL "appstore")
     target_sources(RhineCore PRIVATE Qt/src/BridgeProcessDisabled.cpp)
-    set(RHINE_COMMUNITY_PLIST "")
+    set(RHINE_COMMUNITY_PLIST "<key>NSAppleMusicUsageDescription</key><string>允许 Echo 访问 Apple Music 和你的媒体资料库，用于连接音乐资料库。</string>")
     set(RHINE_PRIVACY_URL "" CACHE STRING "App Store privacy policy HTTPS URL")
     if(RHINE_PRIVACY_URL MATCHES "^https://[A-Za-z0-9.-]+/[A-Za-z0-9_/%.~-]*$")
         target_compile_definitions(RhineCore PRIVATE RHINE_PRIVACY_URL="${RHINE_PRIVACY_URL}")

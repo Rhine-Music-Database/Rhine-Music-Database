@@ -90,6 +90,13 @@ class NativeHud : public QObject {
     HudGlassSurface glassQueueFeedbackSurface;
     QVector<HudGlassSurface> glassSurfaces;
     QJsonObject state() const;
+    bool onboardingVisible() const;
+    /** 账号登录会话是否打开：独立弹窗或引导页内嵌登录，二者共用同一套登录逻辑。 */
+    bool loginSessionOpen() const {
+        return modal == "login" || m_onboardingLogin;
+    }
+    /** 引导进行中时，把登录后的资料库初始化推迟到引导完成。返回 false 表示引导未进行。 */
+    bool deferForOnboarding(std::function<void()> work);
     /** 竖屏选择专辑页的列表顶部占舞台高度的比例；其他页面返回 0。 */
     double archiveTextClip() const {
         if (!m_responsive.compact() || !m_archiveOverviewSelection.has_value()) {
@@ -869,6 +876,19 @@ class NativeHud : public QObject {
     QString m_settingsTargetAction;
     std::optional<HudScroll::Flick> m_settingsFlick;
     void paintSettingsCustomSection(const QString &renderer, const QRectF &body, double scroll);
+    QString m_onboardingPage;
+    QString m_onboardingInstall;
+    QString m_onboardingError;
+    bool m_onboardingConfirmed = false;
+    bool m_onboardingLogin = false;
+    mutable QString m_onboardingImageKey;
+    mutable QString m_onboardingImageUrl;
+    std::function<void()> m_onboardingDeferred;
+    QJsonObject onboardingState() const;
+    QJsonObject onboardingLoginState() const;
+    void onboardingAction(const QString &command);
+    void endOnboardingLogin(bool cancel);
+    void startAccountLogin();
     SettingsSchema::SettingsContext settingsContext() const;
     void applySettingValue(const QString &id, const QString &value);
     void restoreSettingsDefaults();

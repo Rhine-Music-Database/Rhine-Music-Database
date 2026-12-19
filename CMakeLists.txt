@@ -238,6 +238,7 @@ set(RHINE_CORE_SOURCES
     Qt/src/ResponsiveHudLayout.h
     Qt/src/NativeHud.cpp
     Qt/src/NativeHudController.cpp
+    Qt/src/NativeHudOnboarding.cpp
     Qt/src/UiSoundFeedback.cpp
     Qt/src/UiSoundFeedback.h
     Qt/src/NativeHudMusic.cpp
@@ -577,6 +578,22 @@ qt_add_resources(
     Assets/icons/icon-512.png
     Assets/icons/icon-1024.png
     ${RHINE_PLATFORM_ICONS})
+# 首次引导的外壳预览是引擎离线渲染的画面。商店版经典外壳不含铭文，使用单独的两张。
+set(RHINE_ONBOARDING_IMAGES Assets/onboarding/case-glass.png)
+if(RHINE_DISTRIBUTION STREQUAL "appstore")
+    list(APPEND RHINE_ONBOARDING_IMAGES Assets/onboarding/echo-light.png Assets/onboarding/echo-dark.png)
+else()
+    list(APPEND RHINE_ONBOARDING_IMAGES Assets/onboarding/case-light.png Assets/onboarding/case-dark.png)
+endif()
+qt_add_resources(
+    RhineMusicDatabase
+    "rhine_onboarding"
+    PREFIX
+    "/onboarding"
+    BASE
+    "Assets/onboarding"
+    FILES
+    ${RHINE_ONBOARDING_IMAGES})
 # Darwin 独立使用 MetalFX 和 MetalTemporalResolve。保留共享运动、合成与光学资源。
 set(RHINE_POST_SHADERS)
 if(RHINE_SCENE_POST_PROCESS)
@@ -1302,6 +1319,10 @@ endif()
 if(WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
     find_program(RHINE_QMLTESTRUNNER qmltestrunner HINTS "${Qt6_DIR}/../../../bin" NO_DEFAULT_PATH)
     if(RHINE_QMLTESTRUNNER)
+        add_test(NAME qt_onboarding_regression COMMAND "${RHINE_QMLTESTRUNNER}"
+                 -input "${CMAKE_CURRENT_SOURCE_DIR}/Qt/tests/qml/tst_Onboarding.qml")
+        set_tests_properties(qt_onboarding_regression PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
         add_test(NAME qt_result_list_input_regression COMMAND "${RHINE_QMLTESTRUNNER}"
                  -input "${CMAKE_CURRENT_SOURCE_DIR}/Qt/tests/qml/tst_ResultListInput.qml")
         set_tests_properties(qt_result_list_input_regression PROPERTIES
@@ -1312,6 +1333,8 @@ if(WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
             set_tests_properties(qt_tuning_input_regression PROPERTIES
                 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
         endif()
+    else()
+        message(WARNING "qmltestrunner not found under ${Qt6_DIR}/../../../bin; QML regressions skipped")
     endif()
     # 设置表按进程缓存，各后端使用独立进程，无需打开音频设备。
     foreach(backend ffmpeg fallback)
