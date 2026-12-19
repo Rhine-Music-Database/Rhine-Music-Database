@@ -74,9 +74,11 @@ MusicLibrary::MusicLibrary(Host *host, const QJsonObject &content, QObject *pare
         if (provider.isEmpty() || (provider == "local" && !PlatformFeatures::LocalMusic)) {
             provider = registry.fallbackId("local");
         }
+#ifndef RHINE_APP_STORE
         if (provider.isEmpty()) {
             provider = "siren";
         }
+#endif
     }
     const auto descriptorColumns = registry.columns(provider);
     if (!descriptorColumns.isEmpty()) {
@@ -123,7 +125,9 @@ MusicLibrary::MusicLibrary(Host *host, const QJsonObject &content, QObject *pare
             }
         }
     }
+#ifndef RHINE_APP_STORE
     restoreCachedAccount();
+#endif
     local = std::make_unique<LocalMusicLibrary>(QString(), host->offline || !PlatformFeatures::LocalMusic);
     connect(local.get(), &LocalMusicLibrary::changed, this, [this] {
         if (isLocal()) {
@@ -251,6 +255,9 @@ void MusicLibrary::reloadPluginState() {
         }
         if (fallback.isEmpty()) {
             fallback = registry.fallbackId();
+        }
+        if (fallback.isEmpty() && !PlatformFeatures::ExternalPlugins) {
+            return;
         }
         switchProvider(fallback.isEmpty() ? QStringLiteral("siren") : fallback);
         return;

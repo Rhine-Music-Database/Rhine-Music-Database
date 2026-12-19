@@ -4745,7 +4745,7 @@ void Engine::importImpulse(QUrl url) {
 }
 
 void Engine::importPluginPackage(QUrl url) {
-    if (!m_pluginImports.contains(url) && m_pluginImports.size() < 16) {
+    if (PlatformFeatures::ExternalPlugins && !m_pluginImports.contains(url) && m_pluginImports.size() < 16) {
         m_pluginImports.enqueue(std::move(url));
         startNextPluginImport();
     }

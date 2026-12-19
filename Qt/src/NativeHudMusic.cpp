@@ -575,6 +575,9 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         }
     } else if (name.startsWith("project-")) {
         static const QHash<QString, QString> links{
+#ifdef RHINE_APP_STORE
+            {"project-font", "https://developer.huawei.com/consumer/cn/design/resource-V1"},
+#endif
             {"project-home", "https://github.com/Rhine-Music-Database/Rhine-Music-Database"},
             {"project-rhine", "https://github.com/LBEILC/RhineLabUI"},
             {"project-lyricsx", "https://github.com/MxIris-LyricsX-Project/LyricsX"},

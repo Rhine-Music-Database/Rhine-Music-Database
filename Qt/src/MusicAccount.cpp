@@ -248,7 +248,8 @@ void MusicLibrary::restoreAccount(Completion done, bool bypassCache) {
 
 /** 换来源先隔离旧请求并停止播放，再恢复目标来源的独立凭据和显示状态。 */
 void MusicLibrary::switchProvider(QString source, QString variant, Completion done) {
-    if (source == "local" && !PlatformFeatures::LocalMusic) {
+    if ((!PlatformFeatures::ExternalPlugins && !ProviderRegistry::instance().contains(source)) ||
+        (source == "local" && !PlatformFeatures::LocalMusic)) {
         if (done) {
             done(false);
         }

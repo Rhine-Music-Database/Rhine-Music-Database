@@ -1,3 +1,4 @@
+#include "AppBrand.h"
 #include "NativeHud.h"
 #include "CollectionDetailCard.h"
 #include "DiscoverArtwork.h"
@@ -1548,7 +1549,7 @@ void NativeHud::viewer(double width) {
         return;
     }
     button("← 返回音乐   ESC", 59, 69, 300, 54, "viewer:close", 20, "demibold");
-    text("RHINE LAB / MUSIC DATABASE / COVER", width / 2 - 145, 70, 11, "regular", 1.5);
+    text(RHINE_HUD_BRAND " / MUSIC DATABASE / COVER", width / 2 - 145, 70, 11, "regular", 1.5);
     limited(item["title"].toString() + " / 封面", width / 2 - 145, 95, 28, width / 2 - 250, "demibold");
     text("360°", width - 185, 72, 55, "light");
     const bool frosted = frame["viewerState"].toObject()["surface"] == "frosted";

@@ -1,3 +1,4 @@
+#include "AppBrand.h"
 #include "NativeHud.h"
 #include "MusicGrouping.h"
 #include "DiscoverArtwork.h"
@@ -62,7 +63,7 @@ void NativeHud::savedPanel(double x, double y, double width) {
     const auto paper = dark ? QJsonArray{0.075, 0.110, 0.094, 1} : QJsonArray{0.945, 0.941, 0.906, 1};
     fill(x, y, width, 836, glass ? QJsonArray{0.044, 0.081, 0.116, 0.56} : paper);
     fill(left, y + 34, 36, 3, accent);
-    text("RHINE LAB   /   PERSONAL ARCHIVE", left + CoverOffset, y + 26, 12, "demibold", 0.65, muted);
+    text(RHINE_HUD_BRAND "   /   PERSONAL ARCHIVE", left + CoverOffset, y + 26, 12, "demibold", 0.65, muted);
     rule(left, y + 65, right - left, 0.26);
     hit(right - 116, y + 9, 116, 54, "close-modal", "返回");
     centeredText("←  返回", right - 53, y + 35, 16, "demibold", true);
