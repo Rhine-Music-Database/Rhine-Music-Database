@@ -1312,8 +1312,9 @@ void NativeHud::container(double width, double opacity) {
     card.artist = item["artist"].toString();
     card.coverKey = music.coverImage;
     if (card.coverKey.isEmpty() && item["cover"].toString().isEmpty() &&
-        (card.kind == "album" || card.kind == "playlist" || card.kind == "folder")) {
-        // 虚拟歌单通常没有独立封面。按来源顺序选图，搜索、排序和翻页不会改变已有头图。
+        (card.kind == "album" || card.kind == "playlist" || card.kind == "folder" ||
+         card.kind == "artist")) {
+        // 歌手和虚拟歌单通常没有独立封面；优先沿用已有头图，缺失时回退到首条带封面的曲目。
         const auto &sourceTracks = music.directory ? music.directory->songs : music.tracks;
         if (m_collectionCoverTracks != sourceTracks) {
             m_collectionCoverTracks = sourceTracks;
