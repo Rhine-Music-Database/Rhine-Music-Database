@@ -40,6 +40,11 @@ npm run build:flutter:linux -- --no-pub
 - Debug：`build/linux/x64/debug/bundle/rhine_music_database`
 - Release：`build/linux/x64/release/bundle/rhine_music_database`
 
+GitHub Actions 的 `Flutter Linux Build`（`.github/workflows/flutter-linux.yaml`）
+与本地共用上面的构建入口，准备系统工具链、Qt 6.12.1 桌面 kit 和子模块后执行
+`npm run build:flutter:linux`，并上传压缩后的 `build/linux/x64/release/bundle/`
+作为 `RMD-linux-x64-bundle` artifact。
+
 必须通过 `npm run build:flutter:linux` 构建。Flick 的定制改动以 `patches/flick/*.patch` 保存在主仓库，构建脚本会在编译 `rust_builder` 前应用整套补丁，并在结束（成功或失败）后还原子模块。直接运行裸 `flutter build linux` / `flutter run -d linux` 会编译未打补丁的 Flick，导致 Dart 与 Rust 的 FFI 函数号不匹配并在播放时崩溃。
 
 Release 包默认在运行时使用 `PATH` 中的 `node`。需要自包含分发时，在构建前设置 `RHINE_NODE_BINARY` 指向官方独立 Node 可执行文件；脚本会把 `node` 放入 `MusicBridge`，打包方还需随附对应的 Node LICENSE。
