@@ -672,7 +672,8 @@ bool MusicLibrary::hidePlaylist(const QJsonObject &item) {
     syncHiddenPlaylists();
     const auto id = item.value("id").toString();
     if (item.value("kind").toString() != "playlist" || item.value("virtual").toBool() ||
-        item.value("special").toBool() || id.isEmpty() || m_hiddenIds.contains(id)) {
+        item.value("special").toBool() || isLocalLikedItem(item) || id == localLikedPlaylistId() || id.isEmpty() ||
+        m_hiddenIds.contains(id)) {
         return false;
     }
     QJsonArray entries;
@@ -2112,7 +2113,11 @@ void MusicLibrary::playCollection(QJsonObject value) {
     const auto selected = valid(m_selectionGeneration, &m_selectionGeneration);
     const auto alive = [latest, selected] { return latest() && selected(); };
     if (isLocal()) {
-        start(local->tracks(value), {});
+        const bool liked = isLocalLikedItem(value);
+        if (liked) {
+            ensureLocalCollections();
+        }
+        start(liked ? localLikedSongs() : local->tracks(value), {});
         return;
     }
     if (isSiren() && value["localCollection"].toBool() && collections) {

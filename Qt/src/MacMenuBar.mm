@@ -653,8 +653,9 @@ void MacMenuBarController::refresh() {
     const bool previousLiked = m_impl->liked;
     if (m_impl->favoriteDirty || !m_impl->favoriteInitialized) {
         m_impl->liked = music.songLiked(track).value_or(false);
-        m_impl->canLike = hasTrack && track["kind"] == "song" && (music.isSiren() || !music.uid.isEmpty()) &&
-                          !music.writeLoading && music.canMutate("/like") &&
+        m_impl->canLike = hasTrack && track["kind"] == "song" &&
+                          (music.isSiren() || music.isLocal() || !music.uid.isEmpty()) && !music.writeLoading &&
+                          music.canMutate("/like") &&
                           track.value("provider").toString(music.provider) == music.provider;
         m_impl->favoriteDirty = false;
         m_impl->favoriteInitialized = true;

@@ -139,7 +139,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         return;
     }
     if (music.isLocal() &&
-        QStringList{"login", "logout", "qr", "login-method", "variant", "like", "like-current",
+        QStringList{"login", "logout", "qr", "login-method", "variant",
                     "subscribe", "create-playlist", "delete-playlist", "rename-playlist", "add-to-playlist",
                     "playlist-pick", "refresh-personal", "activate", "remove-track"}
             .contains(name)) {
