@@ -112,12 +112,15 @@ jobs:
           sudo apt-get install --yes --no-install-recommends \
             clang cmake ninja-build pkg-config file \
             build-essential binutils libgl1-mesa-dev \
+            libasound2-dev \
             libgtk-3-dev \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 \
             libvulkan-dev \
             fontconfig fonts-noto-cjk
           fc-cache -f
+          pkg-config --exists alsa
+          pkg-config --exists gtk+-3.0 gstreamer-1.0 gstreamer-app-1.0 gstreamer-video-1.0
 
       - name: Install Qt 6.12.1 desktop kit
         uses: jurplel/install-qt-action@v4
