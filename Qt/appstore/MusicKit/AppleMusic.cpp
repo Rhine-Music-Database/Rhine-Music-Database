@@ -22,14 +22,14 @@ QJsonObject descriptor() {
         "capabilities":{
             "search":true,"suggest":true,"resolveLink":true,"detail":true,"playback":true,
             "account":true,"login":true,"vip":true,"discover":true,"userPlaylists":true,
-            "likedSongs":true,"likedAlbums":true,"lyrics":false,"preview":false,
+            "likedSongs":true,"likedAlbums":true,"lyrics":true,"preview":false,
             "alternativeSource":false,"mv":false,"officialPlayback":false,
             "mutations":{"likeSong":true,"subscribeAlbum":true,"subscribePlaylist":true,
                          "subscribeArtist":true,"updatePlaylistTracks":true},
             "playlistManagement":{"createPlaylist":true,"renamePlaylist":true,
                                   "updatePlaylistTracks":true,"deletePlaylist":false}
         },
-        "operations":{"search":true,"suggest":true,"resolveLink":true,"detail":true,"songs":true,
+        "operations":{"lyrics":true,"translateLyrics":true,"search":true,"suggest":true,"resolveLink":true,"detail":true,"songs":true,
                       "artistAlbums":true,"trackPage":true,"playback":true,"account":true,"vip":true,
                       "loginBegin":true,"discover":true,"userPlaylists":true,"likedSongs":true,
                       "likedAlbums":true,"likedState":true,"subscriptionStatus":true,"mutate":true},

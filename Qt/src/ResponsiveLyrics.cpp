@@ -116,6 +116,9 @@ double ResponsiveHudLayout::lyrics(ResponsiveHudCanvas &c, Glyphs &glyphs, const
         auto color = c.ink;
         color[3] = (isActive ? 1. : inactiveOpacity) * edge;
         const bool blur = blurFollowing && follow && hasActive && index > active;
+#ifdef RHINE_MUSICKIT
+        qsizetype cursor = 0;
+#endif
         for (const auto &run : row.runs) {
             using LyricPronunciation::Role;
             const bool original = run.role == Role::Original;
@@ -124,6 +127,24 @@ double ResponsiveHudLayout::lyrics(ResponsiveHudCanvas &c, Glyphs &glyphs, const
             if (!original) {
                 runColor[3] = color.at(3).toDouble() * (run.role == Role::Translation ? 0.65 : 0.82);
             }
+#ifdef RHINE_MUSICKIT
+            if (isActive && original) {
+                const auto time = m_player.positionMs + source["lyricOffsetMs"].toDouble() + document["offsetMs"].toDouble();
+                const auto fill = LyricPronunciation::sungWidth(glyphs, lines.at(index).toObject(), run, time, cursor);
+                if (fill >= 0) {
+                    auto dim = runColor;
+                    dim[3] = edge * .4;
+                    c.text(run.text, 20 + run.x, y + run.y, run.size, width - run.x, weight, dim);
+                    if (fill > 0) {
+                        c.save();
+                        c.clip({20 + run.x, y + run.y - run.size, fill, run.size * 3});
+                        c.text(run.text, 20 + run.x, y + run.y, run.size, width - run.x, weight, runColor);
+                        c.restore();
+                    }
+                    continue;
+                }
+            }
+#endif
             if (blur) {
                 c.blurText(run.text, 20 + run.x, y + run.y, run.size, width - run.x, weight, runColor,
                            original ? 1.8 : 1.2);

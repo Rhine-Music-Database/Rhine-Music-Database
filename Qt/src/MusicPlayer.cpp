@@ -446,9 +446,7 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
         if (!m_restoringSession) {
             emit trackSelected(current, previousTrackIdentity);
         }
-#ifndef RHINE_MUSICKIT
         lyrics.load(current);
-#endif
     }
 #ifdef RHINE_MUSICKIT
     // The official player accepts an item, never a stream URL or audio cache key.

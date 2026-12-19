@@ -2,7 +2,110 @@ import Foundation
 
 @main
 struct MusicKitChecks {
-    static func main() throws {
+    static func checkLyrics() async throws {
+        let track: Object = ["provider": "apple", "kind": "song", "id": "library-i.private",
+                             "catalogId": "123", "title": "Example + Song", "artist": "Example Band",
+                             "duration": 180000, "album": "Album"]
+        let xml = Data("""
+            <tt xmlns:amll="urn:a" xmlns:ttm="urn:t" xmlns:itunes="urn:i"><head><metadata>
+            <amll:meta key="appleMusicId" value="123"/>
+            <translations><translation xml:lang="zh-Hans"><text for="L2">示例</text></translation></translations>
+            </metadata></head><body><div><p begin="0:01.250" end="3.2" itunes:key="L1"><span begin="1.25" end="2">Test</span> <span begin="2" end="3">line</span><span ttm:role="x-bg">Background</span><span ttm:role="x-translation" xml:lang="zh-CN">测试</span></p>
+            <p begin="0:00:04.123" itunes:key="L2">Sample</p></div></body></tt>
+            """.utf8)
+        let appID = "tbscLXHBp1yhs6r_OBTKFeu1dsk8mHD9Hr4fHjv6tO4"
+        let endpoints = [
+            "https://amlldb.bikonoo.com/am-lyrics/123.ttml",
+            "https://amll.mirror.dimeta.top/api/db/am-lyrics/123.ttml",
+            "https://amll-ttml-db.gbclstudio.cn/am-lyrics/123.ttml",
+            "https://raw.githubusercontent.com/amll-dev/amll-ttml-db/main/am-lyrics/123.ttml",
+        ]
+        var calls = [URLRequest]()
+        let exact = try await LyricSources.load(track) { request in
+            calls.append(request)
+            return xml
+        }
+        precondition(calls.compactMap { $0.url?.absoluteString } == [endpoints[0]])
+        precondition(calls[0].value(forHTTPHeaderField: "Lrclib-App-Id") == nil)
+        let lines = exact["lines"] as! [Object]
+        precondition(exact.text("source") == "amll" && exact.text("timing") == "word")
+        precondition(lines.count == 2 && lines[0].text("text") == "Test line")
+        precondition(lines[0].text("translation") == "测试" && lines[1].text("translation") == "示例")
+        precondition(lines[1]["startMs"] as? Int == 4123)
+        let words = lines[0]["words"] as! [Object]
+        precondition(words.count == 2 && words[0]["startMs"] as? Int == 1250)
+        precondition(LyricFormats.ttml(xml, catalogID: "999") == nil)
+        precondition(LyricFormats.ttml(Data("<!DOCTYPE tt><tt/>".utf8), catalogID: "123") == nil)
+        let hit: Object = ["trackName": "Example Song", "artistName": "Example Band", "duration": 181,
+                           "syncedLyrics": "[offset:-80]\n[00:10.20][00:02.03]Demo", "albumName": "Album"]
+        for (key, wrong) in [("duration", 192 as Any), ("artistName", "Other Band"),
+                             ("trackName", "Example Song (Live)"), ("instrumental", true)] {
+            var invalid = hit
+            invalid[key] = wrong
+            precondition(LyricSources.best([invalid], for: track) == nil)
+        }
+        var fuzzy = hit
+        fuzzy["trackName"] = "Example Songs"
+        precondition(LyricSources.best([fuzzy], for: track) != nil)
+        for hitIndex in 1..<endpoints.count {
+            calls = []
+            let doc = try await LyricSources.load(track) { request in
+                calls.append(request)
+                let index = calls.count - 1
+                await Task.yield()
+                precondition(calls.count == index + 1)
+                if index == hitIndex { return xml }
+                if index == 0 { throw URLError(.timedOut) }
+                if index == 1 { return nil }
+                return Data("<html>Unavailable</html>".utf8)
+            }
+            precondition(doc.text("source") == "amll")
+            precondition(calls.compactMap { $0.url?.absoluteString } == Array(endpoints.prefix(hitIndex + 1)))
+        }
+        calls = []
+        do {
+            _ = try await LyricSources.load(track) { request in
+                calls.append(request)
+                throw CancellationError()
+            }
+            preconditionFailure("Cancellation must end the lookup")
+        } catch is CancellationError { precondition(calls.count == 1) }
+
+        calls = []
+        let fallback = try await LyricSources.load(track) { request in
+            calls.append(request)
+            if calls.count == 1 { throw URLError(.timedOut) }
+            if calls.count == 2 { return nil }
+            if calls.count == 3 { return Data("<html/>".utf8) }
+            if calls.count == 4 {
+                return Data(String(decoding: xml, as: UTF8.self).replacingOccurrences(of: "123", with: "999").utf8)
+            }
+            return try JSONSerialization.data(withJSONObject: [hit])
+        }
+        precondition(calls.count == 5 && calls.last?.url?.host == "lrclib.net")
+        precondition(calls.dropLast().compactMap { $0.url?.absoluteString } == endpoints)
+        precondition(calls.dropLast().allSatisfy { $0.value(forHTTPHeaderField: "Lrclib-App-Id") == nil })
+        precondition(calls.last?.value(forHTTPHeaderField: "Lrclib-App-Id") == appID)
+        let query = calls.last!.url!.absoluteString
+        precondition(query.contains("%2B") && !query.contains("private") && !query.contains(appID))
+        let synced = fallback["lines"] as! [Object]
+        precondition(synced.count == 2 && synced[0]["startMs"] as? Int == 2030)
+        precondition(fallback["offsetMs"] as? Int == -80)
+        var privateTrack = track
+        privateTrack["catalogId"] = ""
+        calls = []
+        let empty = try await LyricSources.load(privateTrack) { request in
+            calls.append(request)
+            return Data("[]".utf8)
+        }
+        precondition(empty.isEmpty && calls.count == 1 && calls[0].url?.host == "lrclib.net")
+        precondition(calls[0].value(forHTTPHeaderField: "Lrclib-App-Id") == appID)
+        precondition(LyricFormats.lrc("", plain: "Sample")?.text("timing") == "none")
+        print("MusicKit lyric source isolation, TTML, fallback and version checks passed")
+    }
+
+    static func main() async throws {
+        try await checkLyrics()
         let track: Object = [
             "id": "i.pr1", "type": "library-songs",
             "attributes": [

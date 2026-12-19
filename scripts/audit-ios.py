@@ -200,12 +200,16 @@ for executable in executables:
     ).splitlines()[1:]
     if executable == app / product:
         assert any("/MusicKit.framework/MusicKit " in line for line in dependencies) == musickit
+        if musickit:
+            assert any("/Translation.framework/Translation " in line for line in dependencies)
     for dependency in dependencies:
         library = dependency.strip().split(" (", 1)[0]
         if "swift" in library.lower():
             assert (executable == sentry / "SentryObjC" or (musickit and executable == app / product)) and (
                 library.startswith("/usr/lib/swift/libswift")
                 or library == "/System/Library/Frameworks/SwiftUI.framework/SwiftUI"
+                or (musickit and executable == app / product and
+                    library == "/System/Library/Frameworks/_Translation_SwiftUI.framework/_Translation_SwiftUI")
             ), f"Unexpected Swift runtime: {executable}: {library}"
             swift_runtime_required = True
         assert library.startswith(("@rpath/", "/usr/lib/", "/System/Library/")), library

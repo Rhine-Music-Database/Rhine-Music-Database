@@ -11,6 +11,7 @@ private func deliver(_ value: Object, _ context: UnsafeMutableRawPointer, _ call
     json.withCString { callback(context, $0) }
 }
 
+@MainActor private var lyricRequest: UUID?
 @MainActor private var playbackRequest: UUID?
 @MainActor private var requests = [UUID: Task<Void, Never>]()
 
@@ -24,9 +25,14 @@ func request(_ input: UnsafePointer<CChar>, _ context: UnsafeMutableRawPointer, 
         if let previous = playbackRequest { requests[previous]?.cancel() }
         playbackRequest = id
     }
+    if op == "lyrics" || op == "translateLyrics" {
+        if let previous = lyricRequest { requests[previous]?.cancel() }
+        lyricRequest = id
+    }
     requests[id] = Task {
         defer {
             requests[id] = nil
+            if lyricRequest == id { lyricRequest = nil }
             if playbackRequest == id { playbackRequest = nil }
         }
         do {
@@ -41,6 +47,10 @@ func request(_ input: UnsafePointer<CChar>, _ context: UnsafeMutableRawPointer, 
                     track, position: args[1] as? Double ?? 0,
                     paused: args[2] as? Bool ?? false, crossfade: args[3] as? Bool ?? false)
                 value = ["qualityId": "system"]
+            } else if op == "lyrics", let track = args.first as? Object {
+                value = try await LyricSources.load(track)
+            } else if op == "translateLyrics", let lines = args.first as? [Object] {
+                value = await LyricTranslation.translate(lines)
             } else {
                 value = try await Catalog.perform(op, args)
             }
@@ -71,7 +81,10 @@ func upcoming(_ id: UnsafePointer<CChar>) {
 @MainActor @_cdecl("rhineMusicControl")
 func control(_ action: UnsafePointer<CChar>, _ value: Double) {
     let command = String(cString: action)
-    if command == "stop", let id = playbackRequest { requests[id]?.cancel() }
+    if command == "stop" {
+        if let id = playbackRequest { requests[id]?.cancel() }
+        if let id = lyricRequest { requests[id]?.cancel() }
+    }
     Playback.shared.control(command, value)
 }
 

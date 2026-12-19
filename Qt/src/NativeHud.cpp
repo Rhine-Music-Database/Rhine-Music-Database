@@ -1258,6 +1258,9 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
         mobile["lyricControls"] = m_lyricDisplay.controls();
         mobile["lyricTranslationVisible"] = m_lyricDisplay.showTranslation();
     }
+#ifdef RHINE_MUSICKIT
+    mobile["lyricOffsetMs"] = m_music->player.lyrics.offsetMs;
+#endif
     mobile["lyricIndex"] = m_music->player.lyrics.index;
     mobile["lyricMessage"] = m_music->player.lyrics.message;
     mobile["playerQuality"] = m_music->player.actualQuality;

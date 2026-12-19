@@ -392,6 +392,63 @@ void LyricsController::load(const QJsonObject &track, bool retry) {
     offsetMs = offset;
     currentKey = key;
     positionMs = position;
+#ifdef RHINE_MUSICKIT
+    // No plugin search, legacy selection cache or other provider fallback for Apple Music.
+    if (track["provider"] != "apple" || track["kind"] != "song") {
+        return;
+    }
+    const auto request = newLoad(track, "apple");
+    status = "loading";
+    message = QStringLiteral("正在读取歌词…");
+    emit changed();
+    api("apple").call("lyrics", {track}, [this, request](MusicReply reply) {
+        auto doc = reply.value.toObject();
+        if (!reply.ok() || !validDocument(doc) || (doc["source"] != "amll" && doc["source"] != "lrclib")) {
+            request->networkFailed = !reply.ok();
+            finish(request);
+            return;
+        }
+        auto rows = doc["lines"].toArray();
+        const auto rowKey = rows.isEmpty() ? "plainLines" : "lines";
+        if (rows.isEmpty()) {
+            const auto text = doc["plainText"].toString().split(u'\n');
+            if (text.size() <= 5000) {
+                for (const auto &line : text) {
+                    rows.append(QJsonObject{{"text", line.trimmed()}});
+                }
+            }
+        }
+        doc[rowKey] = rows;
+        accept(doc, request, false);
+        const auto alive = valid(request);
+        if (!alive() || rows.isEmpty()) {
+            return;
+        }
+        QJsonArray input;
+        for (const auto &value : rows) {
+            const auto line = value.toObject();
+            input.append(QJsonObject{{"text", line["text"]}, {"translation", line["translation"]}});
+        }
+        api("apple").call("translateLyrics", {QJsonValue(input)},
+                          [this, request, doc, rowKey, rows](MusicReply result) mutable {
+            const auto translations = result.value.toObject();
+            if (!result.ok() || translations.isEmpty()) {
+                return;
+            }
+            for (int i = 0; i < rows.size(); ++i) {
+                auto line = rows.at(i).toObject();
+                const auto translated = translations.value(QString::number(i)).toString();
+                if (!translated.isEmpty() && line["translation"].toString().isEmpty()) {
+                    line["translation"] = translated;
+                    rows[i] = line;
+                }
+            }
+            doc[rowKey] = rows;
+            accept(doc, request, false);
+        }, alive);
+    }, valid(request));
+    return;
+#endif
     if (track["provider"] == "local") {
         localSource = m_localSources.value(track["id"].toString()).toString("auto");
         auto pending = newLoad(track, localSource);

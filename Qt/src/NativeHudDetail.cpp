@@ -1176,6 +1176,9 @@ void NativeHud::lyricsPanel(double x, double width) {
         const auto edge = std::clamp(std::min((y + height - top) / 55, (bottom - y) / 55), 0.0, 1.0);
         const double inactiveOpacity = !timed || browsing ? 0.78 : 0.28;
         color[3] = (isActive ? 1 : inactiveOpacity) * edge;
+#ifdef RHINE_MUSICKIT
+        qsizetype cursor = 0;
+#endif
         for (const auto &run : row.runs) {
             using LyricPronunciation::Role;
             const bool original = run.role == Role::Original;
@@ -1184,6 +1187,24 @@ void NativeHud::lyricsPanel(double x, double width) {
             if (!original) {
                 runColor[3] = color.at(3).toDouble() * (run.role == Role::Translation ? 0.65 : 0.82);
             }
+#ifdef RHINE_MUSICKIT
+            if (isActive && original) {
+                const auto time = lyrics.positionMs + lyrics.offsetMs + document["offsetMs"].toDouble();
+                const auto fill = LyricPronunciation::sungWidth(*m_glyphs, line, run, time, cursor);
+                if (fill >= 0) {
+                    auto dim = runColor;
+                    dim[3] = edge * .4;
+                    text(run.text, x + run.x, y + run.y, run.size, weight, 0, dim);
+                    if (fill > 0) {
+                        save();
+                        clip(x + run.x, y + run.y - run.size, fill, run.size * 3);
+                        text(run.text, x + run.x, y + run.y, run.size, weight, 0, runColor);
+                        restore();
+                    }
+                    continue;
+                }
+            }
+#endif
             if (blurred) {
                 blurText(run.text, x + run.x, y + run.y, run.size, weight, 0, runColor, original ? 2.0 : 1.4);
             } else {
