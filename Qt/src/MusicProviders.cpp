@@ -1,4 +1,5 @@
 #include "MusicProviders.h"
+#include "PlatformFeatures.h"
 #include <QJsonDocument>
 #include <utility>
 #ifdef Q_OS_WIN
@@ -16,13 +17,17 @@ MusicProviders::MusicProviders(const QString &root, PlaybackConnection *remote, 
                                const QString &provider, QNetworkAccessManager &network,
                                QCache<QString, QImage> &images)
     : plugins(root, remote, offline, provider, network, images) {
-    if (!remote) {
+    if (PlatformFeatures::ExternalPlugins && !remote) {
         plugins.installer.recover();
     }
     loadSources(false);
 }
 
 void MusicProviders::loadSources(bool reloadService) {
+    if (!PlatformFeatures::ExternalPlugins) {
+        ProviderRegistry::instance().load({}, {});
+        return;
+    }
     const auto verified = plugins.catalog.refreshPluginCatalog(reloadService);
     ProviderRegistry::instance().load(plugins.catalog.root, verified);
 #if RHINE_SENTRY
@@ -31,6 +36,9 @@ void MusicProviders::loadSources(bool reloadService) {
 }
 
 void MusicProviders::reload() {
+    if (!PlatformFeatures::ExternalPlugins) {
+        return;
+    }
     loadSources(true);
     plugins.installer.updateMarketplaceComparisons();
 }
@@ -44,9 +52,11 @@ QString MusicProviders::defaultProvider() const {
     if (provider.isEmpty()) {
         provider = ProviderRegistry::instance().fallbackId();
     }
+#ifndef RHINE_APP_STORE
     if (provider.isEmpty()) {
         provider = "siren";
     }
+#endif
     return provider;
 }
 
@@ -125,6 +135,10 @@ void MusicProviders::bind(QObject *owner, Callbacks callbacks) {
 }
 
 MusicProviders::RequestState MusicProviders::begin(const QString &id, const QString &key) {
+#ifdef RHINE_APP_STORE
+    // 无音源时不创建临时目录，不让失效请求进入启动队列。
+    return RequestState::Failed;
+#endif
     const auto state = plugins.runtime.state();
     if (state == BridgeProcess::NotRunning && !plugins.prepareRuntime()) {
         return RequestState::Failed;

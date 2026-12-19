@@ -16,6 +16,9 @@
 #include "DesktopLyricsAppearance.h"
 #include "Host.h"
 #include "PoolTaskGuard.h"
+#ifdef Q_OS_MACOS
+#include "MacMenuBarSettings.h"
+#endif
 #include "MusicLibrary.h"
 #include "ProviderRegistry.h"
 #include "PluginSettings.h"
@@ -227,7 +230,12 @@ SettingsCard::Model buildSettingsModel(const SettingsSchema::SettingsContext &co
         sectionModel.meta = &section;
         if (section.customRenderer == "provider-card") {
             const auto scale = std::max(1., model.textScale);
-            const int count = int(availableProviderIds().size()) + 1;
+            const int count = int(availableProviderIds().size()) + int(PlatformFeatures::ExternalPlugins);
+            if (!count) {
+                sectionModel.customHeight = 100.;
+                model.sections.append(sectionModel);
+                continue;
+            }
             const int columns = providerColumns(count, (viewport.width() - 28.) / scale);
             const int rows = (count + columns - 1) / columns;
             sectionModel.customHeight = rows * (ProviderCardHeight + ProviderCardGap) - ProviderCardGap + 154.;
@@ -1228,7 +1236,7 @@ double NativeHud::paintProviderCards(double x, double y, double width) {
     const double height = ProviderCardHeight * scale;
     const auto ids = availableProviderIds();
     const auto &registry = ProviderRegistry::instance();
-    const int cardCount = int(ids.size()) + 1;
+    const int cardCount = int(ids.size()) + int(PlatformFeatures::ExternalPlugins);
     const int columns = providerColumns(cardCount, width / scale);
     const auto top = [=](int index) { return y + (index / columns) * (height + gap); };
     const auto cardWidth = (width - gap * (columns - 1)) / columns;
@@ -1273,6 +1281,9 @@ double NativeHud::paintProviderCards(double x, double y, double width) {
             limited(lines.at(row), left + 16, cardTop + (75 + row * 21) * scale, 14, cardWidth - 32);
         }
         limited(note, left + 16, cardTop + 150 * scale, 12, cardWidth - 32);
+    }
+    if (!PlatformFeatures::ExternalPlugins) {
+        return top(cardCount - 1) + height;
     }
     const int pluginIndex = cardCount - 1;
     const auto cardTop = top(pluginIndex);
@@ -1367,6 +1378,15 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
     }
 
     if (renderer == "provider-card") {
+        if (!PlatformFeatures::ExternalPlugins && availableProviderIds().isEmpty()) {
+            const auto notice = QStringLiteral("当前版本暂无可用音源");
+            if (m_contentSink) {
+                m_contentSink->items.append({.title = notice});
+            } else {
+                text(notice, body.left(), body.top() + vertical(12), SettingTitleSize, "demibold");
+            }
+            return;
+        }
         const auto cardsBottom = paintProviderCards(body.left(), body.top() + vertical(4.), body.width());
         rule(body.left(), cardsBottom + vertical(20.), body.width(), .2);
         const auto warning = QStringLiteral("切换平台会停止当前播放，各平台账号与个人音乐独立保存。");
@@ -1671,9 +1691,14 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
             }
             fill(body.left(), body.top() + vertical(top + 92), body.width(), 1, line);
         };
+#ifdef RHINE_PRIVACY_URL
+        storageRow(8, "PRIVACY", QStringLiteral("隐私政策"), QStringLiteral("查看隐私政策 ↗"),
+                   "privacy:open", QStringLiteral("隐私政策"), {});
+#else
         storageRow(8, "LOCAL AUDIO CACHE", QStringLiteral("本地缓存"), QStringLiteral("管理本地缓存 ↗"),
                    "audio-cache:open", QStringLiteral("本地缓存"),
                    audioCacheUsage.isEmpty() ? QStringLiteral("远程音频边下边播自动缓存到本地") : audioCacheUsage);
+#endif
         storageRow(110, "STORAGE", QStringLiteral("结构化与图片缓存"), QStringLiteral("清除缓存"), "cache:clear",
                    QStringLiteral("清除缓存"), cacheMessage.isEmpty() ? storageUsage : cacheMessage);
         storageRow(212, {}, QStringLiteral("搜索与播放历史"), QStringLiteral("清除历史"), "history:clear",

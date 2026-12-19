@@ -1,3 +1,4 @@
+#include "AppBrand.h"
 #include "PluginPackage.h"
 #include "ResponsiveHudLayout.h"
 #include "GlassPlayerBar.h"
@@ -118,9 +119,9 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         paper[3] = 1.;
         c.commands.append(QJsonArray{"vertical-mask", paper, 0, 0, 393, topEnd, -topFade});
     }
-    c.text("RHINE LAB", 23, 22, 17, 235, "bold");
+    c.text(RHINE_HUD_BRAND, 23, 22, 17, 235, "bold");
     c.text("MUSIC ARCHIVE / 音乐资料库", 23, 43, 7, 270, "regular", c.muted);
-    c.rightText("AUDIO TERMINAL / RL–004", 370, 29, 7, "regular", c.muted);
+    c.rightText("AUDIO TERMINAL / " RHINE_TERMINAL_CODE, 370, 29, 7, "regular", c.muted);
     c.fill({23, 58, 347, .6}, c.line);
     const auto drawTitle = [&](double width) {
         const auto title = overview ? QStringLiteral("选择专辑") : s["archiveName"].toString("音乐档案");

@@ -14,6 +14,9 @@ set_source_files_properties(qml/Scene3D.qml PROPERTIES QT_RESOURCE_ALIAS Scene3D
 set_source_files_properties(qml/MvWindow.qml PROPERTIES QT_RESOURCE_ALIAS MvWindow.qml)
 set_source_files_properties(qml/MvWallpaper.qml PROPERTIES QT_RESOURCE_ALIAS MvWallpaper.qml)
 set_source_files_properties(qml/MvDesktopControls.qml PROPERTIES QT_RESOURCE_ALIAS MvDesktopControls.qml)
+if(NOT RHINE_DISTRIBUTION STREQUAL "appstore")
+    set(desktopVideoQml qml/MvWindow.qml qml/MvWallpaper.qml qml/MvDesktopControls.qml)
+endif()
 qt_add_qml_module(
     RhineMusicDatabase
     URI
@@ -24,9 +27,7 @@ qt_add_qml_module(
     "${CMAKE_BINARY_DIR}/RhineMusic"
     QML_FILES
     qml/Main.qml
-    qml/MvWindow.qml
-    qml/MvWallpaper.qml
-    qml/MvDesktopControls.qml
+    ${desktopVideoQml}
     qml/Overlay.qml
     qml/TouchInput.qml
     qml/ResultListInput.qml

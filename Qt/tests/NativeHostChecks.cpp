@@ -10,6 +10,7 @@
 #include "PoolTaskGuard.h"
 #include "render/CoverPrepBudget.h"
 #include "render/SceneTaskRecovery.h"
+#include "NativeScene.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
@@ -25,6 +26,10 @@
 #include <QtConcurrent/QtConcurrentRun>
 #include <atomic>
 #include <stdexcept>
+
+#ifdef Q_OS_WIN
+#include "WindowsWindowSize.h"
+#endif
 
 #ifdef Q_OS_IOS
 bool runIOSBridgeChecks(const QString &root);
@@ -49,6 +54,46 @@ QJsonObject marketAsset(const QString &name, const QByteArray &bytes) {
             {"digest", "sha256:" + QString::fromLatin1(digest)},
             {"download_url", download.toString(QUrl::FullyEncoded)}};
 }
+
+#ifdef Q_OS_WIN
+/** 启动尺寸保险：舞台永不超出客户区；不可信的 Qt 几何一律取保守一侧。 */
+bool checkStartupWindowSizing() {
+    using namespace WindowsWindowSize;
+    bool ok = true;
+    const auto expect = [&ok](const char *name, const QSize &actual, const QSize &expected) {
+        if (actual != expected) {
+            qCritical().noquote() << "FAIL: startup sizing" << name << "expected" << expected << "actual"
+                                  << actual;
+            ok = false;
+        } else {
+            qInfo().noquote() << "PASS: startup sizing" << name << expected;
+        }
+    };
+    const auto clamp = [&expect](const char *name, QSize stage, QSize client, QSize expected) {
+        expect(name, clampStageToClient(stage, client), expected);
+    };
+    const auto resolve = [&expect](const char *name, QSize qt, QSize client, qreal dpr, QSize expected) {
+        expect(name, resolvedWindowSize(qt, client, dpr), expected);
+    };
+    clamp("clamp: width overflow", {1920, 1080}, {1600, 900}, {1600, 900});
+    clamp("clamp: height overflow", {1600, 1300}, {1600, 900}, {1600, 900});
+    clamp("clamp: both overflow", {2000, 1200}, {1600, 900}, {1600, 900});
+    clamp("clamp: already fits", {1600, 900}, {1600, 900}, {1600, 900});
+    clamp("clamp: client width zero", {1920, 1080}, {0, 900}, {1920, 1080});
+    clamp("clamp: client height negative", {1920, 1080}, {1600, -5}, {1920, 1080});
+    clamp("clamp: stage zero", {0, 0}, {1600, 900}, {0, 0});
+    clamp("clamp: stage negative", {-1, 1080}, {1600, 900}, {-1, 1080});
+    clamp("clamp: 3d stage 2880x1620", {2880, 1620}, {1920, 1080}, {1920, 1080});
+
+    // native == qt * dpr 时 client 只是物理像素漏入，必须保留 Qt 逻辑尺寸。
+    resolve("resolve: stale dpr=1.0", {860, 507}, {1290, 760}, 1.0, {860, 507});
+    resolve("resolve: consistent dpr=1.5", {860, 507}, {1290, 760}, 1.5, {860, 507});
+    resolve("resolve: client lags 3px", {1293, 763}, {1290, 760}, 1.0, {1290, 760});
+    resolve("resolve: client empty", {860, 507}, {}, 1.0, {860, 507});
+    resolve("resolve: one axis consistent", {1293, 763}, {1293, 760}, 1.0, {1293, 760});
+    return ok;
+}
+#endif
 
 bool checkMarketReleaseCompatibility() {
     using namespace PluginMarketRelease;
@@ -109,6 +154,7 @@ bool checkLocalPluginPackage(Host &host) {
     QJsonObject manifest{{"schemaVersion", 2},
                          {"apiVersion", "2.0"},
                          {"id", id},
+                         {"publisher", "Rhine Lab"},
                          {"version", "1.0.0"},
                          {"requiresHost", ">=9999.0.0"},
                          {"requiresClient", "=9999.0.0"},
@@ -147,7 +193,7 @@ bool checkLocalPluginPackage(Host &host) {
     failure.clear();
     if (!write() || !host.importPluginPackage(url).isEmpty() ||
         !waitFor([&] { return !preview.isEmpty(); }) || preview["format"] != "zip" ||
-        QFileInfo::exists(directory)) {
+        preview["official"] != false || QFileInfo::exists(directory)) {
         qCritical() << "Offline ZIP did not reach confirmation" << failure;
         return false;
     }
@@ -161,7 +207,8 @@ bool checkLocalPluginPackage(Host &host) {
     }
     host.confirmPluginInstall();
     bool ok = waitFor([&] { return !host.pluginInstallPending(); }) && failure.isEmpty() &&
-              host.pluginEnabled(id) && QFileInfo::exists(directory + "/plugin.cjs");
+              host.pluginEnabled(id) && host.pluginDetail(id)["official"] == false &&
+              QFileInfo::exists(directory + "/plugin.cjs");
     const auto localManifest = directory + "/manifest.json";
     const auto read = [](const QString &path) {
         QFile file(path);
@@ -207,6 +254,133 @@ bool checkLocalPluginPackage(Host &host) {
     if (!ok) {
         qCritical() << "Offline ZIP install or revalidation failed" << failure;
     }
+    return ok;
+}
+
+/** 相机目标失效/阈值/缩小动画与详情收敛判据：防止旋转后相机因 m_changed 提前休眠而停在半途。 */
+bool checkIssue154CameraSettlement(const QString &root) {
+    bool ok = true;
+    NativeScene fresh(root);
+    if (!fresh.ready()) {
+        qCritical() << "Issue 154 scene assets unavailable" << root;
+        return false;
+    }
+    if (fresh.cameraSettled()) {
+        qCritical() << "Issue 154 cameraSettled accepted a scene without a camera target";
+        ok = false;
+    }
+
+    NativeScene scene(root);
+    if (!scene.ready()) {
+        qCritical() << "Issue 154 scene assets unavailable" << root;
+        return false;
+    }
+    scene.resize(1920, 1080);
+    if (!scene.review("detail")) {
+        qCritical() << "Issue 154 detail review failed to initialize";
+        return false;
+    }
+    scene.setMode("detail");
+    double time = 2.101;
+    QJsonObject settled;
+    bool settledState = false;
+    int steps = 0;
+    while (steps < 600 && !settledState) {
+        time += 1.0 / 60.0;
+        settled = scene.sample(time);
+        settledState = scene.cameraSettled() && scene.detailSettled() && !scene.changed();
+        ++steps;
+    }
+    if (!settledState) {
+        qCritical() << "Issue 154 detail scene never settled"
+                    << "cameraSettled" << scene.cameraSettled() << "detailSettled"
+                    << scene.detailSettled() << "changed" << scene.changed() << "steps" << steps
+                    << "time" << time;
+        return false;
+    }
+    const auto settledStats = settled["stats"].toObject();
+    if (settled["mode"].toString() != "detail" || settled["detail"].toDouble() < 0.99 ||
+        settledStats["cameraPosition"].toArray().size() != 3 ||
+        settled["eye"].toArray().size() != 3) {
+        qCritical() << "Issue 154 settled detail frame is incomplete" << settled["mode"]
+                    << settled["detail"] << settledStats;
+        ok = false;
+    }
+    const auto repeat = scene.sample(time);
+    const auto repeatStats = repeat["stats"].toObject();
+    if (scene.changed() || repeat["eye"] != settled["eye"] ||
+        repeatStats["cameraPosition"] != settledStats["cameraPosition"] ||
+        repeatStats["fieldOfView"] != settledStats["fieldOfView"]) {
+        qCritical() << "Issue 154 settled frame did not remain stable" << scene.changed()
+                    << repeat["eye"] << repeatStats["cameraPosition"]
+                    << repeatStats["fieldOfView"];
+        ok = false;
+    }
+
+    // resize 清掉目标后，下一次 sample 设置的新目标相对当前相机有 5px/15px 构图差：
+    // 位置差 0.0054 < 0.01 判稳定，0.0163 > 0.01 仍未收敛，且 sample 必须继续报 changed。
+    scene.resize(1920, 1080);
+    if (scene.cameraSettled() || scene.detailSettled()) {
+        qCritical() << "Issue 154 resize kept a stale camera target valid"
+                    << scene.cameraSettled() << scene.detailSettled();
+        ok = false;
+    }
+    scene.sample(time);
+    if (!scene.cameraSettled() || !scene.detailSettled() || scene.changed()) {
+        qCritical() << "Issue 154 resize without a geometry change failed to recover"
+                    << scene.cameraSettled() << scene.detailSettled() << scene.changed();
+        ok = false;
+    }
+    scene.resize(1925, 1080);
+    scene.sample(time);
+    if (!scene.cameraSettled() || !scene.detailSettled() || scene.changed()) {
+        qCritical() << "Issue 154 5px resize exceeded the camera position tolerance"
+                    << scene.cameraSettled() << scene.detailSettled() << scene.changed();
+        ok = false;
+    }
+    scene.resize(1935, 1080);
+    scene.sample(time);
+    if (scene.cameraSettled() || scene.detailSettled() || !scene.changed()) {
+        qCritical() << "Issue 154 15px resize was accepted as settled"
+                    << scene.cameraSettled() << scene.detailSettled() << scene.changed();
+        ok = false;
+    }
+    time += 1.0 / 60.0;
+    scene.sample(time);
+    if (scene.cameraSettled() || scene.detailSettled() || !scene.changed()) {
+        qCritical() << "Issue 154 camera interrupted early while still outside tolerance"
+                    << scene.cameraSettled() << scene.detailSettled() << scene.changed();
+        ok = false;
+    }
+    settledState = false;
+    for (steps = 0; steps < 600 && !settledState; ++steps) {
+        time += 1.0 / 60.0;
+        settled = scene.sample(time);
+        settledState = scene.cameraSettled() && scene.detailSettled() && !scene.changed();
+    }
+    if (!settledState) {
+        qCritical() << "Issue 154 camera never returned to a sleepable state"
+                    << scene.cameraSettled() << scene.detailSettled() << scene.changed();
+        ok = false;
+    }
+    scene.resize(1955, 1080);
+    scene.sample(time);
+    if (scene.cameraSettled()) {
+        qCritical() << "Issue 154 reduced-motion target was unexpectedly settled";
+        ok = false;
+    }
+    scene.reduced(true);
+    if (!scene.cameraSettled()) {
+        qCritical() << "Issue 154 reduced-motion scene was not treated as camera-settled";
+        ok = false;
+    }
+    scene.reduced(false);
+    scene.review("detail");
+    if (scene.detailSettled()) {
+        qCritical() << "Issue 154 review() left detailSettled true";
+        ok = false;
+    }
+    qInfo() << "Issue 154 camera settlement checks:" << (ok ? "passed" : "FAILED");
     return ok;
 }
 
@@ -423,6 +597,10 @@ bool runNativeHostChecks(const QString &root) {
     };
     int replies = 0;
     bool ok = checkMarketReleaseCompatibility();
+#ifdef Q_OS_WIN
+    ok &= checkStartupWindowSizing();
+#endif
+    ok &= checkIssue154CameraSettlement(root);
     ok &= checkPoolTaskGuard();
     ok &= checkSceneTaskRecovery();
     // descriptor 在桥启动前加载；core-only 时仍保留 siren/local。
@@ -626,7 +804,7 @@ bool runNativeHostChecks(const QString &root) {
     QDir(AppStorage::dataDirectory() + "/plugins/fixture").removeRecursively();
     marketplaceHost.reloadPlugins();
     ok &= checkLocalPluginPackage(marketplaceHost);
-#ifdef Q_OS_IOS
+#if defined(Q_OS_IOS) && !defined(RHINE_APP_STORE)
     ok &= runIOSBridgeChecks(root);
 #endif
     const auto receive = [&](QJsonObject response, QString error) {
