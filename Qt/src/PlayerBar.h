@@ -12,6 +12,7 @@ struct State {
     QString title;
     QString artist;
     QString album;
+    QString quality;
     QString cover;
     QString status;
     QString mode;

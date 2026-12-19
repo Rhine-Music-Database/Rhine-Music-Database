@@ -2218,6 +2218,7 @@ bool checkPlayerBarControlLayout(Glyphs &glyphs) {
     state.title = "Control's Wishes / 很长的歌曲标题用于验证文本裁切边界";
     state.artist = "塞壬唱片-MSR";
     state.album = "孤星";
+    state.quality = QStringLiteral("无损");
     state.hasTrack = true;
     state.canLike = true;
     state.likeKnown = true;
@@ -2440,6 +2441,7 @@ bool checkPlayerBar(Glyphs &glyphs) {
     state.title = "Control's Wishes / 很长的歌曲标题用于验证文本裁切边界";
     state.artist = "塞壬唱片-MSR";
     state.album = "孤星";
+    state.quality = QStringLiteral("无损");
     state.hasTrack = true;
     state.canLike = true;
     state.musicVideo = true;
@@ -2516,12 +2518,32 @@ bool checkPlayerBar(Glyphs &glyphs) {
             painter.end();
             image.save(folder + "/player-icons-" + mode + ".png");
         }
-        for (const auto &action : {QString("music:like-current"), QString("player:mode")}) {
+        for (const auto &action : {QString("music:like-current"), QString("player:mode"), QString("player:open")}) {
             const auto hit = getHit(drawing.hits, action);
             if (hit.isEmpty() || hit["y"].toDouble() + hit["height"].toDouble() / 2 != 1032) {
-                qCritical() << "Player accessory lost its centered action";
+                qCritical() << "Player accessory lost its centered action" << action << hit;
                 return false;
             }
+        }
+        bool hasQuality = false;
+        for (const auto &value : drawing.commands) {
+            const auto cmd = value.toArray();
+            if (cmd.at(0) != "text") {
+                continue;
+            }
+            const auto text = cmd.at(1).toString();
+            if (text == QStringLiteral("无损")) {
+                hasQuality = true;
+            }
+            if (text == QStringLiteral("NOW PLAYING / 当前音轨") ||
+                text == QStringLiteral("OUTPUT / 输出") || text == QStringLiteral("队列")) {
+                qCritical() << "Removed player bar caption is still rendered:" << text;
+                return false;
+            }
+        }
+        if (!hasQuality) {
+            qCritical() << "Player bar quality badge was not rendered";
+            return false;
         }
         int lyricsTargets = 0;
         for (const auto &value : drawing.hits) {

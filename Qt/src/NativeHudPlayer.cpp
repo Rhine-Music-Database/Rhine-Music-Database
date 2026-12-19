@@ -4,6 +4,7 @@
 #include "MusicData.h"
 #include "PlayerBar.h"
 #include "PlaybackQueueCard.h"
+#include "ProviderRegistry.h"
 #include <algorithm>
 
 void NativeHud::setDesktopPlayerViewport(double windowHeight, double screenHeight) {
@@ -30,6 +31,27 @@ void NativeHud::playerBar(double width) {
     state.title = player.current.value("title").toString();
     state.artist = player.current.value("artist").toString();
     state.album = player.current.value("album").toString();
+    if (!player.current.isEmpty()) {
+        const auto trackProvider = player.current.value("provider").toString(m_music->provider);
+        QString qualityKey = player.actualQuality;
+        if (qualityKey.isEmpty() && trackProvider == QLatin1String("local")) {
+            qualityKey = MusicPlayer::localQuality(player.current);
+        }
+        if (qualityKey.isEmpty()) {
+            qualityKey = player.quality;
+        }
+        if (player.trial) {
+            state.quality = QStringLiteral("试听");
+        } else if (!qualityKey.isEmpty()) {
+            static const QHash<QString, QString> fallback{
+                {"auto", "自动"},        {"standard", "标准"}, {"hq", "HQ"},
+                {"lossless", "无损"},    {"hires", "Hi-Res"},  {"master", "母带"},
+                {"original", "原始"},
+            };
+            state.quality = ProviderRegistry::instance().qualityLabel(
+                trackProvider, qualityKey, fallback.value(qualityKey, qualityKey));
+        }
+    }
     state.cover = player.coverImage;
     state.status = player.status;
     state.mode = player.mode;

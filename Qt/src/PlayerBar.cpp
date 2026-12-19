@@ -197,41 +197,53 @@ void song(Painter &paint, const State &state, double x, const QRectF &row, doubl
         disc(37, 6, 5, paint.amber);
     }
     const auto infoX = x + 74;
-    const auto infoWidth = width - 74;
-    auto caption = QStringLiteral("NOW PLAYING / 当前音轨");
-    if (state.failed) {
-        caption = state.status.isEmpty() ? QStringLiteral("音频连接中断") : state.status;
-    } else if (state.loading) {
-        caption = "BUFFERING / 正在缓冲";
-    }
+    const auto infoWidth = std::max(0., width - 74);
     const auto scale = paint.glyphs.textScale();
     const auto extra = scale - 1;
-    paint.label(caption, infoX, yAt(13) - 12 * extra, 11, infoWidth, "regular", true);
-    const auto titleSize = std::min(23., 33. / scale);
-    paint.label(state.title.isEmpty() ? "尚未播放" : state.title, infoX, yAt(32) - 5 * extra, titleSize,
+    const auto titleSize = std::min(22., 30. / scale);
+    paint.label(state.title.isEmpty() ? "尚未播放" : state.title, infoX, yAt(20) - 4 * extra, titleSize,
                 infoWidth, "demibold");
     auto detail = state.artist;
-    if (!state.album.isEmpty()) {
-        detail += " / " + state.album;
+    if (state.failed) {
+        detail = state.status.isEmpty() ? QStringLiteral("音频连接中断") : state.status;
+    } else if (state.loading) {
+        detail = QStringLiteral("正在缓冲…");
+    } else if (detail.isEmpty()) {
+        detail = state.album.isEmpty() ? QStringLiteral("RHINE LAB / MUSIC DATABASE") : state.album;
     }
-    if (detail.isEmpty()) {
-        detail = "RHINE LAB / MUSIC DATABASE";
+    double detailX = infoX;
+    double detailWidth = infoWidth;
+    const double detailY = yAt(54);
+    if (!state.quality.isEmpty() && !state.failed && !state.loading && infoWidth > 40.) {
+        constexpr double badgeFontSize = 9.5;
+        const double textWidth = paint.glyphs.width(state.quality, badgeFontSize, "demibold");
+        const double badgeWidth = std::min(textWidth + 10., std::max(0., infoWidth * 0.45));
+        const double badgeHeight = 18. * heightScale;
+        const double detailMidY = detailY + 13. * scale / 2.;
+        const QRectF badgeRect(infoX, detailMidY - badgeHeight / 2., badgeWidth, badgeHeight);
+        paint.fill({badgeRect.left(), badgeRect.top(), badgeRect.width(), 1.}, paint.line);
+        paint.fill({badgeRect.left(), badgeRect.bottom() - 1., badgeRect.width(), 1.}, paint.line);
+        paint.fill({badgeRect.left(), badgeRect.top(), 1., badgeRect.height()}, paint.line);
+        paint.fill({badgeRect.right() - 1., badgeRect.top(), 1., badgeRect.height()}, paint.line);
+        paint.centeredLabel(state.quality, badgeRect.center(), badgeFontSize, "demibold", paint.muted);
+        detailX = badgeRect.right() + 8.;
+        detailWidth = std::max(0., infoX + infoWidth - detailX);
     }
     constexpr double albumScrollSpeed = 43.;
-    const double excess = paint.glyphs.width(detail, 13) - infoWidth;
+    const double excess = paint.glyphs.width(detail, 13) - detailWidth;
     const double duration = excess / albumScrollSpeed;
     const double elapsed = state.albumScrollTime;
-    if (elapsed >= 0 && !state.album.isEmpty() && infoWidth > 0 && excess > 0 && elapsed < duration + 2.) {
+    if (elapsed >= 0 && detailWidth > 0 && excess > 0 && elapsed < duration + 2.) {
         const double offset = std::clamp(elapsed - 1., 0., duration) * albumScrollSpeed;
         auto &commands = paint.drawing.commands;
         commands.append(QJsonArray{"save"});
-        commands.append(QJsonArray{"clip", infoX, yAt(62), infoWidth, 33 * heightScale});
+        commands.append(QJsonArray{"clip", detailX, detailY - 3. * heightScale, detailWidth, 33 * heightScale});
         commands.append(
-            QJsonArray{"text", detail, infoX - offset, yAt(65), 13 * scale, "regular", 0, paint.muted});
+            QJsonArray{"text", detail, detailX - offset, detailY, 13 * scale, "regular", 0, paint.muted});
         commands.append(QJsonArray{"restore"});
         paint.drawing.albumScrolling = true;
-    } else {
-        paint.label(detail, infoX, yAt(65), 13, infoWidth, "regular", true);
+    } else if (detailWidth > 0) {
+        paint.label(detail, detailX, detailY, 13, detailWidth, "regular", true);
     }
     if (state.hasTrack) {
         paint.hit({x, yAt(14), width, 74 * heightScale}, "player:lyrics", "当前歌曲歌词");
@@ -251,9 +263,15 @@ void timeline(Painter &paint, const State &state, QRectF row) {
         paint.hit(*paint.drawing.seek, "player:seek-fraction:0", "播放进度");
     }
     const auto center = row.center().x();
+    const auto centerY = row.center().y();
     const auto clockWidth = 50 + 22 * (paint.glyphs.textScale() - 1);
-    paint.label(clock(state.positionMs), center - 157, row.y() + 42, 11, clockWidth, "regular", true);
-    paint.label(clock(state.durationMs), center + 110, row.y() + 42, 11, clockWidth, "regular", true);
+    const auto drawClock = [&](const QString &value, double x) {
+        const auto bounds = paint.glyphs.bounds(value, 11, "regular");
+        const double y = centerY - bounds["y"].toDouble() - bounds["height"].toDouble() / 2.;
+        paint.label(value, x, y, 11, clockWidth, "regular", true);
+    };
+    drawClock(clock(state.positionMs), center - 157);
+    drawClock(clock(state.durationMs), center + 110);
 }
 
 // 附加操作与播放键共用行中心，图标采用相同的细线、直角和倒角语言。
@@ -339,33 +357,33 @@ void output(Painter &paint, const State &state, const QRectF &row) {
     const auto x = row.right() - 300;
     const auto heightScale = row.height() / RowHeight;
     const auto yAt = [top = row.top(), heightScale](double offset) { return top + offset * heightScale; };
+    const auto centerY = row.center().y();
     const auto scale = paint.glyphs.textScale();
+    const auto drawCenteredText = [&](const QString &value, double left, double size, double maxWidth,
+                                      bool secondary = false) {
+        const auto bounds = paint.glyphs.bounds(value, size, "regular");
+        const double y = centerY - bounds["y"].toDouble() - bounds["height"].toDouble() / 2.;
+        paint.label(value, left, y, size, maxWidth, "regular", secondary);
+    };
+    paint.fill({x - 22, yAt(23), 1, 50 * heightScale}, paint.line);
     if (!state.applicationVolume) {
-        paint.fill({x - 22, yAt(23), 1, 50 * heightScale}, paint.line);
-        paint.label("OUTPUT / 输出", x, yAt(29), 11, 180, "regular", true);
-        paint.label("系统音量", x, yAt(53), 14, 78);
-    }
-    if (state.applicationVolume) {
-        paint.fill({x - 22, yAt(23), 1, 50 * heightScale}, paint.line);
-        paint.label("OUTPUT / 输出", x, yAt(29), 11, 180, "regular", true);
+        drawCenteredText(QStringLiteral("系统音量"), x, 14, 78);
+    } else {
         const double volumeLabelWidth = scale > 1 ? 54 : 78;
-        paint.label("音量", x, yAt(53), 14, volumeLabelWidth);
+        drawCenteredText(QStringLiteral("音量"), x, 14, volumeLabelWidth);
         const auto volumeX = x + 58;
-        paint.drawing.volume = QRectF(volumeX, yAt(47), 100, 28 * heightScale);
-        paint.fill({volumeX, yAt(60), 100, 3}, paint.line);
-        paint.fill({volumeX, yAt(60), 100 * std::clamp(state.volume, 0.0, 1.0), 3}, paint.ink);
+        paint.drawing.volume = QRectF(volumeX, centerY - 14. * heightScale, 100, 28 * heightScale);
+        paint.fill({volumeX, centerY - 1.5, 100, 3}, paint.line);
+        paint.fill({volumeX, centerY - 1.5, 100 * std::clamp(state.volume, 0.0, 1.0), 3}, paint.ink);
         paint.hit(*paint.drawing.volume, "player:volume-fraction:0", "音量");
         const auto volume = int(std::lround(std::clamp(state.volume, 0.0, 1.0) * 100));
-        paint.label(QString::number(volume) + "%", volumeX + 108, yAt(53), 11, 42 + 30 * (scale - 1),
-                    "regular", true);
+        drawCenteredText(QString::number(volume) + "%", volumeX + 108, 11, 42 + 30 * (scale - 1), true);
     }
     const auto queueX = row.right() - 65;
-    const auto queueY = yAt(34);
-    paint.fill({queueX, queueY - 6, 19, 1.5}, paint.ink);
-    paint.fill({queueX, queueY, 19, 1.5}, paint.ink);
-    paint.fill({queueX, queueY + 6, 13, 1.5}, paint.ink);
-    paint.label("队列", queueX - 3, yAt(57), 11, 50);
-    paint.hit({queueX - 14, yAt(16), 54, 65 * heightScale}, "player:open", "播放队列");
+    paint.fill({queueX, centerY - 6., 19, 1.5}, paint.ink);
+    paint.fill({queueX, centerY, 19, 1.5}, paint.ink);
+    paint.fill({queueX, centerY + 6., 13, 1.5}, paint.ink);
+    paint.hit({queueX - 14, centerY - 24., 48., 48.}, "player:open", "播放队列");
 }
 
 void paintControls(Painter &paint, const State &state, const QRectF &row, double cornerRadius = 0.) {
