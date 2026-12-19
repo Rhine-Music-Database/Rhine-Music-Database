@@ -16,6 +16,7 @@
         "check:contract-freeze": "node scripts/check-contract-freeze.cjs",
         "check:plugin-contracts": "node scripts/check-plugin-contracts.cjs",
         "check:provider-literals": "node scripts/check-provider-literals.cjs",
+        "check:ffx-shaders": "node scripts/update-ffx-shader-manifest.cjs --check",
         "format": "node scripts/format.cjs",
         "format:check": "node scripts/format.cjs --check",
         "lint": "eslint .",
