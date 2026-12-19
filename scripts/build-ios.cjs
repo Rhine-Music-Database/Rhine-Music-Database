@@ -82,8 +82,10 @@ function prepareResources() {
     }
     fs.cpSync('licenses/Qt', path.join(resources, 'Qt-Licenses'), { recursive: true });
     fs.copyFileSync('LICENSE', path.join(resources, 'LICENSE'));
-    fs.cpSync('licenses/FFmpeg', path.join(resources, 'third-party/FFmpeg'), { recursive: true });
-    fs.copyFileSync('vendor/ffmpeg/source.json', path.join(resources, 'third-party/FFmpeg/source.json'));
+    if (!store) {
+        fs.cpSync('licenses/FFmpeg', path.join(resources, 'third-party/FFmpeg'), { recursive: true });
+        fs.copyFileSync('vendor/ffmpeg/source.json', path.join(resources, 'third-party/FFmpeg/source.json'));
+    }
     fs.copyFileSync('vendor/qrcodegen/qrcodegen.hpp', path.join(resources, 'qrcodegen-LICENSE.hpp'));
     for (const name of ['taglib', 'utfcpp']) {
         fs.cpSync(path.join('vendor', name), path.join(resources, 'third-party', name), {
@@ -150,13 +152,9 @@ if (!store) {
     prepareNodeMobile();
 }
 prepareResources();
-const ffmpeg = simulator ? path.resolve('output/dependencies/ffmpeg-simulator/frameworks') : '';
-if (simulator && !prepareOnly) {
+const ffmpeg = !store && simulator ? path.resolve('output/dependencies/ffmpeg-simulator/frameworks') : '';
+if (ffmpeg && !prepareOnly) {
     run(process.execPath, ['scripts/prepare-ios-ffmpeg.cjs']);
-    // 旧 XCFramework 的展开结果会抢先进入 Xcode 的搜索路径，切换库后必须移除。
-    for (const name of ['avcodec', 'avformat', 'avutil', 'swresample', 'swscale']) {
-        fs.rmSync(path.join(build, 'Release', `lib${name}.framework`), { recursive: true, force: true });
-    }
 }
 if (prepareOnly) {
     process.exit(0);
@@ -165,6 +163,17 @@ if (prepareOnly) {
 // Unlink only those generated aliases before touching the ordinary build products.
 if (store && !simulator && fs.existsSync(build)) {
     run('find', [build, '-type', 'l', '-lname', '*/ArchiveIntermediates/RhineMusicDatabase/*', '-delete']);
+}
+// Xcode retains removed frameworks and resources across incremental builds.
+if (store || simulator) {
+    for (const name of ['avcodec', 'avformat', 'avutil', 'swresample', 'swscale']) {
+        const framework = `lib${name}.framework`;
+        fs.rmSync(path.join(build, 'Release', framework), { recursive: true, force: true });
+        if (store) fs.rmSync(path.join(app, 'Frameworks', framework), { recursive: true, force: true });
+    }
+}
+if (store) {
+    fs.rmSync(path.join(app, 'EchoAssets/third-party/FFmpeg'), { recursive: true, force: true });
 }
 // 旧资源目录会让系统把 iOS 应用误识别为旧式 Bundle，增量构建也必须清理。
 fs.rmSync(path.join(app, 'resources'), { recursive: true, force: true });
@@ -186,7 +195,7 @@ run(path.join(kit, 'bin/qt-cmake'), [
     '-DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO',
     ...(store ? [] : [`-DRHINE_NODE_MOBILE_ROOT=${dependencies}`]),
     `-DRHINE_IOS_RESOURCES=${resources}`,
-    `-DRHINE_IOS_FFMPEG_ROOT=${ffmpeg}`,
+    store ? '-URHINE_IOS_FFMPEG_ROOT' : `-DRHINE_IOS_FFMPEG_ROOT=${ffmpeg}`,
     '-DRHINE_PACKAGE_APP=OFF',
     ...distributionArgs(),
     ...(store ? [

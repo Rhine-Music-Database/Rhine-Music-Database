@@ -108,7 +108,7 @@ def binaries(pbx):
                     f'高风险链接或符号 `{label}`，见 ' + locate('Qt/IOS.cmake', 'target_link_libraries'))
             paths = re.findall(r'cmd LC_RPATH\s+cmdsize \d+\s+path (\S+)', command('otool', '-l', str(file)))
             require(all(p.startswith(('@executable_path/', '@loader_path/', '/usr/lib/swift')) for p in paths)
-                    and (file != main or '@executable_path/Frameworks' in paths), f'运行路径异常 `{label}` {paths}')
+                    and (file != main or '@rpath/' not in linked or '@executable_path/Frameworks' in paths), f'运行路径异常 `{label}` {paths}')
         if file == main or file.name in ('libRhineCore.a', 'libRhineMusicKit.a'):
             require(not re.search(r'PluginInstaller|PluginMarketSource|AppUpdater|MockMusicKitService|NodeMobile|EchoSiren', symbols),
                     f'发现禁用模块符号 `{label}`，检查 ' + locate('CMakeLists.txt', 'REMOVE_ITEM RHINE_PLAYBACK_SOURCES'))
@@ -123,6 +123,11 @@ def binaries(pbx):
 def device():
     pbx = project.read_text()
     cache = (build / 'CMakeCache.txt').read_text()
+    media = locate('Qt/IOS.cmake', 'Qt6::QDarwinMediaPlugin')
+    require('libdarwinmediaplugin' in pbx and not re.search(
+        r'ffmpegmediaplugin|lib(?:avcodec|avformat|avutil|swresample|swscale)\.(?:xc)?framework', pbx, re.I),
+        '商店工程必须只使用原生 Darwin 多媒体插件，检查 ' + media)
+    checks.append('核查 Darwin 媒体插件，并禁止 FFmpeg 插件、框架、动态链接和许可资源。' + media + '、' + locate('scripts/audit-ios.py', 'Unexpected FFmpeg marker'))
     for flag in ('DSP', 'SQL_CACHE'):
         require('RHINE_ENABLE_' + flag + ':BOOL=ON' in cache, '缺少 ' + flag + '，见 ' + locate('cmake/distributions/appstore.cmake', 'DSP'))
     for name in ('MockMusicKitService.swift', 'EchoSiren.cpp', 'BridgeProcessIOS.cpp', 'PluginService.cpp',
@@ -176,7 +181,7 @@ def report():
         '确认显式 App ID、MusicKit 服务、签名和真机订阅。未签名包不能提审。' + locate('Qt/IOS.cmake', 'XCODE_ATTRIBUTE_DEVELOPMENT_TEAM'),
         '核实 MusicKit 内容同步许可、歌词展示和翻译权，未解决前暂缓提交。' + locate('Qt/src/LyricsController.cpp', 'api("apple").call("lyrics"'),
         '发布隐私政策并核对镜像、GitHub Raw 和 LRCLIB 的数据处理与商店隐私问卷。' + locate('Qt/IOS.cmake', 'set(RHINE_PRIVACY_URL') + '、' + locate('Qt/appstore/MusicKit/LyricSources.swift', 'bikonoo'),
-        'FFmpeg 含独立加密实现，需确认出口分类与对应声明。' + locate('Qt/IOS.cmake', 'set(RHINE_NON_EXEMPT_ENCRYPTION'),
+        '根据最终依赖和实际加密用途确认出口分类与对应声明。' + locate('Qt/IOS.cmake', 'set(RHINE_NON_EXEMPT_ENCRYPTION'),
     ]
     if any('AppleTransitionAudio.mm' in line for line in hits['弃用接口候选']):
         warnings.append('共享音频库使用 iOS 18 弃用的 tracksWithMediaType，后续改为异步加载。MusicKit 播放经系统播放器。' + locate('Qt/src/AppleTransitionAudio.mm', 'tracksWithMediaType') + '、' + locate('Qt/appstore/MusicKit/Playback.swift', 'ApplicationMusicPlayer.shared'))
@@ -185,7 +190,7 @@ def report():
             warnings.append(f'请核实{group}候选是否进入 Live 调用路径。' + '、'.join(hits[group][:5]))
     warnings.extend([
         '逐项复核下方动态符号和弃用候选。Qt 的窗口访问、框架内部加载及静态库未使用对象均可能命中。' + locate('Qt/IOS.cmake', 'Qt6Core_DIR'),
-        '人工确认 Echo 名称、包名、Apple Music 字样、图标、字体、HUD 素材与 FFmpeg、Qt 授权。' + locate('CMakeLists.txt', 'set(RHINE_IOS_BUNDLE_ID') + '、' + locate('Qt/IOS.cmake', 'Assets/appstore/AppIcon.png') + '、' + locate('Qt/IOS.cmake', 'set(iosName') + '、' + locate('scripts/build-ios.cjs', 'licenses/FFmpeg') + '。测试音与封面仅限 Mock。' + locate('scripts/echo-tone.py', 'frequency') + '、' + locate('Qt/appstore/MusicKit/MockLibrary.json', 'mock://cover'),
+        '人工确认 Echo 名称、包名、Apple Music 字样、图标、字体、HUD 素材与 Qt 授权。' + locate('CMakeLists.txt', 'set(RHINE_IOS_BUNDLE_ID') + '、' + locate('Qt/IOS.cmake', 'Assets/appstore/AppIcon.png') + '、' + locate('Qt/IOS.cmake', 'set(iosName') + '、' + locate('scripts/build-ios.cjs', 'licenses/Qt') + '。测试音与封面仅限 Mock。' + locate('scripts/echo-tone.py', 'frequency') + '、' + locate('Qt/appstore/MusicKit/MockLibrary.json', 'mock://cover'),
         '用 Xcode Privacy Report 对照真实数据使用。SDK 专用理由保留在各自资源包中。' + locate('Qt/appstore/PrivacyInfo.xcprivacy', 'NSPrivacyAccessedAPITypes') + '、' + locate('Qt/IOS.cmake', 'foreach(module Core Gui)'),
     ])
     checks.extend([

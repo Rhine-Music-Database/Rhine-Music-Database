@@ -128,7 +128,6 @@ set_target_properties(
 set(RHINE_IOS_TEAM "" CACHE STRING "Apple development team")
 set(RHINE_IOS_PROFILE "" CACHE STRING "Manual provisioning profile name")
 set(signEmbedded OFF)
-set(QT_NO_FFMPEG_XCODE_EMBED_FRAMEWORKS_CODE_SIGN_ON_COPY ON)
 if(RHINE_DISTRIBUTION STREQUAL "appstore")
     set_target_properties(RhineMusicDatabase PROPERTIES
         XCODE_GENERATE_SCHEME ON XCODE_ATTRIBUTE_SKIP_INSTALL NO
@@ -136,7 +135,6 @@ if(RHINE_DISTRIBUTION STREQUAL "appstore")
         XCODE_ATTRIBUTE_CURRENT_PROJECT_VERSION "${iosBuildNumber}")
     if(RHINE_IOS_TEAM AND NOT CMAKE_OSX_SYSROOT MATCHES "simulator")
         set(signEmbedded ON)
-        set(QT_NO_FFMPEG_XCODE_EMBED_FRAMEWORKS_CODE_SIGN_ON_COPY OFF)
         set_target_properties(RhineMusicDatabase PROPERTIES XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED YES
             XCODE_ATTRIBUTE_CODE_SIGN_STYLE Automatic XCODE_ATTRIBUTE_DEVELOPMENT_TEAM "${RHINE_IOS_TEAM}")
         if(RHINE_IOS_PROFILE)
@@ -146,27 +144,33 @@ if(RHINE_DISTRIBUTION STREQUAL "appstore")
     endif()
 endif()
 set_property(TARGET RhineMusicDatabase PROPERTY XCODE_EMBED_FRAMEWORKS_CODE_SIGN_ON_COPY ${signEmbedded})
-set(RHINE_IOS_FFMPEG_ROOT
-    ""
-    CACHE PATH "Matching FFmpeg frameworks for arm64 simulator")
-if(CMAKE_OSX_SYSROOT MATCHES "simulator" AND RHINE_IOS_FFMPEG_ROOT)
-    foreach(component avcodec avformat avutil swresample swscale)
-        set(framework "${RHINE_IOS_FFMPEG_ROOT}/lib${component}.framework")
-        if(NOT EXISTS "${framework}/lib${component}")
-            message(FATAL_ERROR "Missing arm64 simulator FFmpeg framework: ${framework}")
-        endif()
-        target_link_libraries(RhineMusicDatabase PRIVATE "${framework}")
+if(RHINE_DISTRIBUTION STREQUAL "appstore")
+    # MusicKit owns playback. Shared Qt multimedia objects use the native Apple backend.
+    qt_import_plugins(RhineMusicDatabase INCLUDE_BY_TYPE multimedia Qt6::QDarwinMediaPlugin)
+else()
+    set(QT_NO_FFMPEG_XCODE_EMBED_FRAMEWORKS_CODE_SIGN_ON_COPY ON)
+    set(RHINE_IOS_FFMPEG_ROOT
+        ""
+        CACHE PATH "Matching FFmpeg frameworks for arm64 simulator")
+    if(CMAKE_OSX_SYSROOT MATCHES "simulator" AND RHINE_IOS_FFMPEG_ROOT)
+        foreach(component avcodec avformat avutil swresample swscale)
+            set(framework "${RHINE_IOS_FFMPEG_ROOT}/lib${component}.framework")
+            if(NOT EXISTS "${framework}/lib${component}")
+                message(FATAL_ERROR "Missing arm64 simulator FFmpeg framework: ${framework}")
+            endif()
+            target_link_libraries(RhineMusicDatabase PRIVATE "${framework}")
+            set_property(
+                TARGET RhineMusicDatabase
+                APPEND
+                PROPERTY XCODE_EMBED_FRAMEWORKS "${framework}")
+        endforeach()
         set_property(
             TARGET RhineMusicDatabase
             APPEND
-            PROPERTY XCODE_EMBED_FRAMEWORKS "${framework}")
-    endforeach()
-    set_property(
-        TARGET RhineMusicDatabase
-        APPEND
-        PROPERTY XCODE_ATTRIBUTE_LD_RUNPATH_SEARCH_PATHS "@executable_path/Frameworks")
-else()
-    qt_add_ios_ffmpeg_libraries(RhineMusicDatabase)
+            PROPERTY XCODE_ATTRIBUTE_LD_RUNPATH_SEARCH_PATHS "@executable_path/Frameworks")
+    else()
+        qt_add_ios_ffmpeg_libraries(RhineMusicDatabase)
+    endif()
 endif()
 if(NOT EXISTS "${RHINE_IOS_RESOURCES}/slots.json")
     message(FATAL_ERROR "iOS resources missing; run npm run build:ios")
@@ -183,7 +187,7 @@ endforeach()
 
 if(RHINE_DISTRIBUTION STREQUAL "appstore")
     # 同时防止从旧版暂存区引入协议代码和插件。
-    list(FILTER iosResources EXCLUDE REGEX "/(MusicBridge|third-party/(nodejs-mobile|ios-fetch))/")
+    list(FILTER iosResources EXCLUDE REGEX "/(MusicBridge|third-party/(nodejs-mobile|ios-fetch|FFmpeg))/")
     set(catalog "${CMAKE_CURRENT_BINARY_DIR}/Assets.xcassets")
     set(icons "${catalog}/AppIcon.appiconset")
     file(MAKE_DIRECTORY "${icons}")

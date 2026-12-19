@@ -168,13 +168,18 @@ for name in ["slots.json"] + ([] if store else bridge_files):
     assert (resources / name).is_file(), f"Missing iOS resource: {name}"
 assert not (resources / "MusicBridge/node").exists()
 frameworks = app / "Frameworks"
-for name in ([] if store else ["NodeMobile"]) + [
+ffmpeg = (
     "libavcodec",
     "libavformat",
     "libavutil",
     "libswresample",
     "libswscale",
-]:
+)
+if store:
+    assert b"QDarwinMediaPlugin" in binary, "Missing native Apple media plugin"
+    for file in app.rglob("*"):
+        assert not file.name.lower().startswith(("ffmpeg", "libffmpeg", *ffmpeg)), file
+for name in (() if store else ("NodeMobile", *ffmpeg)):
     assert (frameworks / f"{name}.framework" / name).is_file(), (
         f"Missing framework: {name}"
     )
@@ -201,6 +206,10 @@ executables = [app / product] + [
     folder / folder.stem for folder in frameworks.glob("*.framework")
 ]
 for executable in executables:
+    if store:
+        data = binary if executable == app / product else executable.read_bytes()
+        for marker in (b"QFFmpeg", b"ffmpegmediaplugin", b"_avcodec_", b"_avformat_", b"_av_aes_crypt"):
+            assert marker not in data, f"Unexpected FFmpeg marker {marker} in {executable}"
     platform = subprocess.check_output(
         ["xcrun", "vtool", "-show-build", executable], text=True
     )
@@ -222,6 +231,8 @@ for executable in executables:
             assert any("/Translation.framework/Translation " in line for line in dependencies)
     for dependency in dependencies:
         library = dependency.strip().split(" (", 1)[0]
+        if store:
+            assert not any(name in library.lower() for name in (*ffmpeg, "ffmpeg")), library
         if "swift" in library.lower():
             assert (executable == sentry / "SentryObjC" or (musickit and executable == app / product)) and (
                 library.startswith("/usr/lib/swift/libswift")

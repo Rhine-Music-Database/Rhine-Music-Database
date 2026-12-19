@@ -353,7 +353,11 @@ AudioPlayer::AudioPlayer(std::function<void()> changed, bool allowSmartPlayback)
         }
     };
     // 非 FFmpeg 后端没有 QAudioBufferOutput，保留原生 QAudioOutput 路径用于兼容性对照。
+#ifdef RHINE_APP_STORE
+    pcmEnabled = false;
+#else
     pcmEnabled = PlaybackCapabilities::qtBackend(qEnvironmentVariable("QT_MEDIA_BACKEND")).qtPcmOutput;
+#endif
     decodeClock.start();
     outputFormatClock.start();
     // 平台格式探测走独立线程，播放器与 PCM 泵所在线程不做任何设备枚举。
