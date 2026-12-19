@@ -28,8 +28,7 @@ void MusicPlayer::reportFailure(FailureReason reason, const QJsonObject &details
         failure.code = QStringLiteral("local_media_load_failed");
         break;
     case FailureReason::OnlineLoad:
-        failure.stage = Stage::MediaLoad;
-        failure.code = QStringLiteral("online_media_load_failed");
+        failure = RhineSentry::onlineMediaLoadFailure(details);
         break;
     case FailureReason::MissingSource:
         failure.stage = Stage::MissingSource;
