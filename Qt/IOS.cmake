@@ -12,6 +12,20 @@ else()
     set(iosName "RHINE MUSIC DATABASE")
     set(iosAssets RhineAssets)
 endif()
+set(iosBuildNumber "${PROJECT_VERSION}")
+set(RHINE_STORE_PLIST "")
+if(RHINE_DISTRIBUTION STREQUAL "appstore")
+    set(RHINE_IOS_BUILD_NUMBER "1" CACHE STRING "App Store build number")
+    set(iosBuildNumber "${RHINE_IOS_BUILD_NUMBER}")
+    set(RHINE_NON_EXEMPT_ENCRYPTION "" CACHE STRING "Reviewed export compliance answer")
+    if(RHINE_NON_EXEMPT_ENCRYPTION STREQUAL "NO")
+        set(RHINE_STORE_PLIST "<key>ITSAppUsesNonExemptEncryption</key><false/>")
+    elseif(RHINE_NON_EXEMPT_ENCRYPTION STREQUAL "YES")
+        set(RHINE_STORE_PLIST "<key>ITSAppUsesNonExemptEncryption</key><true/>")
+    elseif(NOT RHINE_NON_EXEMPT_ENCRYPTION STREQUAL "")
+        message(FATAL_ERROR "Encryption declaration must be YES, NO or empty")
+    endif()
+endif()
 set(RHINE_IOS_RESOURCES
     "${iosOutput}/ios-resources"
     CACHE PATH "Prepared iOS resources")
@@ -24,19 +38,37 @@ if(RHINE_DISTRIBUTION STREQUAL "appstore")
         target_sources(RhineCore PRIVATE Qt/appstore/MusicKit/AppleMusic.cpp)
         target_include_directories(RhineCore PRIVATE Qt/appstore/MusicKit)
         # Keep Qt's C++ include flags and definitions away from the Swift driver.
-        add_library(RhineMusicKit STATIC
-            Qt/appstore/MusicKit/LyricFormats.swift
-            Qt/appstore/MusicKit/LyricSources.swift
-            Qt/appstore/MusicKit/LyricTranslation.swift
-            Qt/appstore/MusicKit/Resources.swift
-            Qt/appstore/MusicKit/Catalog.swift
-            Qt/appstore/MusicKit/LibraryWrites.swift
-            Qt/appstore/MusicKit/PlaybackState.swift
-            Qt/appstore/MusicKit/Playback.swift
-            Qt/appstore/MusicKit/Bridge.swift)
-        set_target_properties(RhineMusicKit PROPERTIES XCODE_ATTRIBUTE_SWIFT_VERSION 5.0 AUTOMOC OFF AUTORCC OFF AUTOUIC OFF)
-        target_link_libraries(RhineCore PRIVATE RhineMusicKit "-framework MusicKit" "-framework Translation"
-            "-framework SwiftUI" "-framework NaturalLanguage")
+        option(USE_MUSICKIT_MOCK "Offline fixture player" OFF)
+        option(USE_MUSICKIT_LOCAL "Device library smoke test" OFF)
+        if((USE_MUSICKIT_MOCK AND USE_MUSICKIT_LOCAL) OR
+           (RHINE_RELEASE_BUILD AND (USE_MUSICKIT_MOCK OR USE_MUSICKIT_LOCAL)))
+            message(FATAL_ERROR "MusicKit test modes are exclusive and forbidden in releases")
+        endif()
+        set(mk "${CMAKE_SOURCE_DIR}/Qt/appstore/MusicKit")
+        add_library(RhineMusicKit STATIC "${mk}/Resources.swift" "${mk}/MusicService.swift" "${mk}/Bridge.swift")
+        set_target_properties(RhineMusicKit PROPERTIES XCODE_ATTRIBUTE_SWIFT_VERSION 5.0 AUTOMOC OFF AUTORCC OFF AUTOUIC OFF XCODE_ATTRIBUTE_SKIP_INSTALL YES)
+        target_link_libraries(RhineCore PRIVATE RhineMusicKit "-framework AVFAudio")
+        if(USE_MUSICKIT_MOCK)
+            target_sources(RhineMusicKit PRIVATE "${mk}/MockMusicKitService.swift" "${mk}/LyricFormats.swift")
+            set(tone "${CMAKE_CURRENT_BINARY_DIR}/EchoTone.wav")
+            execute_process(COMMAND python3 "${CMAKE_SOURCE_DIR}/scripts/echo-tone.py" "${tone}" COMMAND_ERROR_IS_FATAL ANY)
+            set_source_files_properties("${mk}/MockLibrary.json" "${tone}" TARGET_DIRECTORY RhineMusicDatabase PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+            target_sources(RhineMusicDatabase PRIVATE "${mk}/MockLibrary.json" "${tone}")
+            target_compile_definitions(RhineCore PUBLIC USE_MUSICKIT_MOCK=1)
+            target_compile_options(RhineMusicKit PRIVATE -DUSE_MUSICKIT_MOCK)
+        else()
+            target_sources(RhineMusicKit PRIVATE "${mk}/LiveMusicKitService.swift" "${mk}/LocalLibrary.swift"
+                "${mk}/PlaybackState.swift" "${mk}/Playback.swift")
+            target_link_libraries(RhineCore PRIVATE "-framework MusicKit" "-framework SwiftUI")
+            if(USE_MUSICKIT_LOCAL)
+                target_compile_definitions(RhineCore PUBLIC USE_MUSICKIT_LOCAL=1)
+                target_compile_options(RhineMusicKit PRIVATE -DUSE_MUSICKIT_LOCAL)
+            else()
+                target_sources(RhineMusicKit PRIVATE "${mk}/LyricFormats.swift" "${mk}/LyricSources.swift"
+                    "${mk}/LyricTranslation.swift" "${mk}/Catalog.swift" "${mk}/LibraryWrites.swift")
+                target_link_libraries(RhineCore PRIVATE "-framework Translation" "-framework NaturalLanguage")
+            endif()
+        endif()
         target_link_options(RhineMusicDatabase PRIVATE "-L$(SDKROOT)/usr/lib/swift" "-L$(TOOLCHAIN_DIR)/usr/lib/swift/$(PLATFORM_NAME)")
         set(RHINE_MUSICKIT_PLIST [=[
             <key>NSAppleMusicUsageDescription</key>
@@ -52,6 +84,16 @@ if(RHINE_DISTRIBUTION STREQUAL "appstore")
     set(privacy "${CMAKE_SOURCE_DIR}/Qt/appstore/PrivacyInfo.xcprivacy")
     set_source_files_properties("${privacy}" TARGET_DIRECTORY RhineMusicDatabase PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     target_sources(RhineMusicDatabase PRIVATE "${privacy}")
+    # Static Qt has no embedded framework bundle. Preserve its SDK-only reasons separately.
+    foreach(module Core Gui)
+        get_filename_component(qtLib "${Qt6Core_DIR}/../.." ABSOLUTE)
+        set(manifest "${qtLib}/Qt${module}.framework/PrivacyInfo.xcprivacy")
+        if(EXISTS "${manifest}")
+            set_source_files_properties("${manifest}" TARGET_DIRECTORY RhineMusicDatabase
+                PROPERTIES MACOSX_PACKAGE_LOCATION "Qt${module}Privacy.bundle")
+            target_sources(RhineMusicDatabase PRIVATE "${manifest}")
+        endif()
+    endforeach()
 else()
     target_sources(RhineCore PRIVATE Qt/src/IOSServerTrust.mm Qt/src/BridgeProcessIOS.cpp)
     target_sources(RhineMusicDatabase PRIVATE Qt/tests/IOSBridgeChecks.cpp)
@@ -83,8 +125,27 @@ set_target_properties(
                XCODE_ATTRIBUTE_ENABLE_BITCODE "NO"
                XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED "NO"
                XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER "${RHINE_APPLICATION_ID}")
-set_property(TARGET RhineMusicDatabase PROPERTY XCODE_EMBED_FRAMEWORKS_CODE_SIGN_ON_COPY OFF)
+set(RHINE_IOS_TEAM "" CACHE STRING "Apple development team")
+set(RHINE_IOS_PROFILE "" CACHE STRING "Manual provisioning profile name")
+set(signEmbedded OFF)
 set(QT_NO_FFMPEG_XCODE_EMBED_FRAMEWORKS_CODE_SIGN_ON_COPY ON)
+if(RHINE_DISTRIBUTION STREQUAL "appstore")
+    set_target_properties(RhineMusicDatabase PROPERTIES
+        XCODE_GENERATE_SCHEME ON XCODE_ATTRIBUTE_SKIP_INSTALL NO
+        XCODE_ATTRIBUTE_MARKETING_VERSION "${PROJECT_VERSION}"
+        XCODE_ATTRIBUTE_CURRENT_PROJECT_VERSION "${iosBuildNumber}")
+    if(RHINE_IOS_TEAM AND NOT CMAKE_OSX_SYSROOT MATCHES "simulator")
+        set(signEmbedded ON)
+        set(QT_NO_FFMPEG_XCODE_EMBED_FRAMEWORKS_CODE_SIGN_ON_COPY OFF)
+        set_target_properties(RhineMusicDatabase PROPERTIES XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED YES
+            XCODE_ATTRIBUTE_CODE_SIGN_STYLE Automatic XCODE_ATTRIBUTE_DEVELOPMENT_TEAM "${RHINE_IOS_TEAM}")
+        if(RHINE_IOS_PROFILE)
+            set_target_properties(RhineMusicDatabase PROPERTIES XCODE_ATTRIBUTE_CODE_SIGN_STYLE Manual
+                XCODE_ATTRIBUTE_PROVISIONING_PROFILE_SPECIFIER "${RHINE_IOS_PROFILE}")
+        endif()
+    endif()
+endif()
+set_property(TARGET RhineMusicDatabase PROPERTY XCODE_EMBED_FRAMEWORKS_CODE_SIGN_ON_COPY ${signEmbedded})
 set(RHINE_IOS_FFMPEG_ROOT
     ""
     CACHE PATH "Matching FFmpeg frameworks for arm64 simulator")

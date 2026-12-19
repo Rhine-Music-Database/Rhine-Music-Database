@@ -10,6 +10,9 @@ import sys
 
 from audit_render import audit_render
 
+if not __debug__:
+    raise RuntimeError("iOS audits require Python assertions")
+
 app = pathlib.Path(sys.argv[1]).resolve()
 simulator = "--simulator" in sys.argv
 expected_platform = "IOSSIMULATOR" if simulator else "IOS"
@@ -20,12 +23,25 @@ if "--distribution" in sys.argv:
     distribution = json.loads(manifest.read_text(encoding="utf-8"))
 store = distribution.get("profile") == "appstore"
 musickit = store and "--siren-test" not in sys.argv
+mock = "--mock" in sys.argv
+local = "--local" in sys.argv
+bundle_id = sys.argv[sys.argv.index("--bundle-id") + 1] if "--bundle-id" in sys.argv else "echo.music.database"
 product = "EchoMusicDatabase" if store else "RhineMusicDatabase"
-assert info["CFBundleIdentifier"] == ("echo.music.database" if store else "rhine.music.database")
+assert info["CFBundleIdentifier"] == (bundle_id if store else "rhine.music.database")
 assert info["CFBundleExecutable"] == product
 binary = (app / product).read_bytes()
 audit_render(binary, "iOS")
 if store:
+    encryption = os.environ.get("ITS_APP_USES_NON_EXEMPT_ENCRYPTION", "")
+    assert info.get("ITSAppUsesNonExemptEncryption") is {"YES": True, "NO": False, "": None}[encryption]
+    assert "UILaunchScreen" in info and info["MinimumOSVersion"] == "18.0"
+    assert set(info["UIDeviceFamily"]) == {1, 2}
+    assert info["CFBundleIcons~ipad"]["CFBundlePrimaryIcon"]["CFBundleIconName"] == "AppIcon"
+    for module in ("Core", "Gui"):
+        sdk_manifest = app / f"Qt{module}Privacy.bundle/PrivacyInfo.xcprivacy"
+        assert plistlib.loads(sdk_manifest.read_bytes())["NSPrivacyAccessedAPITypes"]
+    for fixture in ("MockLibrary.json", "EchoTone.wav"):
+        assert (app / fixture).is_file() == mock, fixture
     assert info["CFBundleName"] == info["CFBundleDisplayName"] == "Echo Music Database"
     assert not (app / "RhineAssets").exists()
     assert distribution["updater"] is False and distribution["sentry"] is False
@@ -37,6 +53,8 @@ if store:
     assert not (app / "EchoAssets/MusicBridge").exists()
     assert not (app / "Frameworks/NodeMobile.framework").exists()
     assert not any(app.rglob("*.cjs"))
+    if musickit and not mock:
+        assert b"Echo MusicKit bridge smoke passed" not in binary
 else:
     plugin_type = "rhine.music.database.plugin-package"
     assert info.get("UISupportsDocumentBrowser") and info.get("LSSupportsOpeningDocumentsInPlace")
@@ -199,8 +217,8 @@ for executable in executables:
         ["otool", "-arch", "arm64", "-L", executable], text=True
     ).splitlines()[1:]
     if executable == app / product:
-        assert any("/MusicKit.framework/MusicKit " in line for line in dependencies) == musickit
-        if musickit:
+        assert any("/MusicKit.framework/MusicKit " in line for line in dependencies) == (musickit and not mock)
+        if musickit and not (mock or local):
             assert any("/Translation.framework/Translation " in line for line in dependencies)
     for dependency in dependencies:
         library = dependency.strip().split(" (", 1)[0]
@@ -209,7 +227,9 @@ for executable in executables:
                 library.startswith("/usr/lib/swift/libswift")
                 or library == "/System/Library/Frameworks/SwiftUI.framework/SwiftUI"
                 or (musickit and executable == app / product and
-                    library == "/System/Library/Frameworks/_Translation_SwiftUI.framework/_Translation_SwiftUI")
+                    library in {"/System/Library/Frameworks/_Translation_SwiftUI.framework/_Translation_SwiftUI",
+                                "/System/Library/Frameworks/_MusicKit_SwiftUI.framework/_MusicKit_SwiftUI",
+                                "/System/Library/Frameworks/SwiftUICore.framework/SwiftUICore"})
             ), f"Unexpected Swift runtime: {executable}: {library}"
             swift_runtime_required = True
         assert library.startswith(("@rpath/", "/usr/lib/", "/System/Library/")), library

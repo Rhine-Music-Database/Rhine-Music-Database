@@ -1,5 +1,6 @@
 import Foundation
 import MusicKit
+import AVFAudio
 
 // Echo chooses the successor. MusicKit owns the overlap and advances the native
 // queue. Keep only the current entry and one cancellable successor.
@@ -18,6 +19,26 @@ final class Playback {
     private var lookup: Task<Void, Never>?
     private var trackID = ""
 
+    private func resolve(_ id: String) async throws -> Song {
+#if USE_MUSICKIT_LOCAL
+        return try await LocalLibrary.song(id)
+#else
+        if !id.hasPrefix("library-") {
+            guard try await MusicSubscription.current.canPlayCatalogContent else {
+                throw MusicFailure.message("完整播放需要有效的 Apple Music 订阅。")
+            }
+        }
+        try Task.checkCancellation()
+        return try await LibraryWrites.song(id)
+#endif
+    }
+
+    private func activateAudio() throws {
+        let audio = AVAudioSession.sharedInstance()
+        try audio.setCategory(.playback, mode: .default)
+        try audio.setActive(true)
+    }
+
     func load(_ track: Object, position: Double, paused: Bool, crossfade: Bool) async throws {
         stop()
         active = true
@@ -26,12 +47,7 @@ final class Playback {
         preparing = true
         let job = Task {
             guard MusicAuthorization.currentStatus == .authorized else { throw MusicFailure.authorization }
-            if !track.text("id").hasPrefix("library-") {
-                guard try await MusicSubscription.current.canPlayCatalogContent else {
-                    throw MusicFailure.message("完整播放需要有效的 Apple Music 订阅。")
-                }
-            }
-            let song = try await LibraryWrites.song(track.text("id"))
+            let song = try await resolve(track.text("id"))
             try Task.checkCancellation()
             guard song.playParameters != nil else { throw MusicFailure.invalid }
             duration = song.duration ?? (track["duration"] as? Double ?? 0) / 1000
@@ -45,6 +61,7 @@ final class Playback {
             try Task.checkCancellation()
             if position > 0 { player.playbackTime = position / 1000 }
             if requested {
+                try activateAudio()
                 try await player.play()
                 try Task.checkCancellation()
                 if !requested { player.pause() }
@@ -92,11 +109,7 @@ final class Playback {
         let generation = progress.generation
         lookup = Task {
             do {
-                if !id.hasPrefix("library-") {
-                    guard try await MusicSubscription.current.canPlayCatalogContent else { return }
-                }
-                try Task.checkCancellation()
-                let song = try await LibraryWrites.song(id)
+                let song = try await resolve(id)
                 try Task.checkCancellation()
                 guard generation == progress.generation, player.queue.currentEntry?.id == source,
                     song.playParameters != nil, MusicAuthorization.currentStatus == .authorized,
@@ -150,6 +163,7 @@ final class Playback {
                     }
                 }
                 do {
+                    try activateAudio()
                     try await player.play()
                     guard progress.generation == token else { return }
                     if !requested { player.pause() }

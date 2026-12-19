@@ -2,6 +2,9 @@
 #include <QJsonDocument>
 #include <QThread>
 #include <memory>
+#ifdef USE_MUSICKIT_MOCK
+#include <QTimer>
+#endif
 
 extern "C" {
 using Callback = void (*)(void *, const char *);
@@ -11,11 +14,12 @@ void rhineMusicUpcoming(const char *);
 void rhineMusicControl(const char *, double);
 bool rhineMusicAuthorized();
 void rhineMusicReset();
+void rhineMusicObserve(void (*)());
 }
 
 namespace AppleMusic {
 QJsonObject descriptor() {
-    const auto descriptor = QJsonDocument::fromJson(R"json({
+    auto descriptor = QJsonDocument::fromJson(R"json({
         "schemaVersion":2, "id":"apple",
         "display":{"name":"Apple Music","label":"Apple Music","detail":"Apple Music 曲库与资料库",
                    "sessionLabel":"Apple Music","default":true,"order":0},
@@ -46,6 +50,20 @@ QJsonObject descriptor() {
     })json")
                                 .object();
     Q_ASSERT(!descriptor.isEmpty());
+#if defined(USE_MUSICKIT_MOCK) || defined(USE_MUSICKIT_LOCAL)
+    auto capabilities = descriptor["capabilities"].toObject();
+    capabilities.remove("mutations");
+    capabilities.remove("playlistManagement");
+    capabilities["resolveLink"] = false;
+    descriptor["capabilities"] = capabilities;
+    auto display = descriptor["display"].toObject();
+#ifdef USE_MUSICKIT_MOCK
+    display["label"] = "Echo Mock";
+#else
+    display["label"] = "本机资料库";
+#endif
+    descriptor["display"] = display;
+#endif
     return descriptor;
 }
 
@@ -59,6 +77,44 @@ void request(const QString &operation, const QJsonArray &arguments, std::functio
                           std::unique_ptr<Completion> done(static_cast<Completion *>(context));
                           (*done)(QJsonDocument::fromJson(json).object());
                       });
+}
+
+#ifdef USE_MUSICKIT_MOCK
+// Exercise the actual JSON ABI and bundled audio on the iOS simulator.
+static void smokeTest() {
+    request("loginBegin", {}, [](QJsonObject login) {
+        if (login["code"] != 200 || !authorized()) qFatal("Mock authorization failed");
+        request("search", {"回声", "song", 0}, [](QJsonObject page) {
+            const auto rows = page["value"].toObject()["items"].toArray();
+            if (rows.size() != 1) qFatal("Mock catalog failed");
+            request("playback", {rows.first(), 0, false, false}, [](QJsonObject result) {
+                if (result["code"] != 200 || !state()["playing"].toBool()) qFatal("Mock audio failed");
+                control("pause", 0);
+                control("seek", 11950);
+                if (state()["position"].toInt() != 11950) qFatal("Mock seek failed");
+                setUpcoming("102");
+                control("resume", 0);
+                QTimer::singleShot(300, [] {
+                    const auto report = state();
+                    if (report["musicKitTrack"] != "102" || !report["playing"].toBool())
+                        qFatal("Mock queue failed");
+                    reset();
+                    fprintf(stderr, "Echo MusicKit bridge smoke passed\n");
+                    fflush(stderr);
+                });
+            });
+        });
+    });
+}
+#endif
+
+static std::function<void()> listener;
+void observe(std::function<void()> notify) {
+    listener = std::move(notify);
+#ifdef USE_MUSICKIT_MOCK
+    if (listener && qEnvironmentVariableIntValue("ECHO_MOCK_SMOKE")) QTimer::singleShot(1000, smokeTest);
+#endif
+    rhineMusicObserve(listener ? +[] { if (listener) listener(); } : nullptr);
 }
 
 QVariantMap state() {

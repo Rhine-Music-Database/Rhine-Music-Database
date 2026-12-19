@@ -123,6 +123,12 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
     auto &music = *m_music;
     const auto name = parts.value(1);
     const auto last = parts.constLast().toInt();
+#ifdef RHINE_MUSICKIT
+    if (music.isAppleMusic() && (name == "apple-settings" || name == "apple-offer")) {
+        m_host->mediaControl(name == "apple-settings" ? "settings" : "offer");
+        return;
+    }
+#endif
     if (name == "login" && parts.size() > 2) {
         const auto target = parts.value(2);
         if (!m_host->pluginSupportsLogin(target)) {

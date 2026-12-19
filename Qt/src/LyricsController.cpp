@@ -403,7 +403,12 @@ void LyricsController::load(const QJsonObject &track, bool retry) {
     emit changed();
     api("apple").call("lyrics", {track}, [this, request](MusicReply reply) {
         auto doc = reply.value.toObject();
-        if (!reply.ok() || !validDocument(doc) || (doc["source"] != "amll" && doc["source"] != "lrclib")) {
+#ifdef USE_MUSICKIT_MOCK
+        const bool allowed = doc["source"] == "mock";
+#else
+        const bool allowed = doc["source"] == "amll" || doc["source"] == "lrclib";
+#endif
+        if (!reply.ok() || !validDocument(doc) || !allowed) {
             request->networkFailed = !reply.ok();
             finish(request);
             return;

@@ -442,6 +442,13 @@ Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConne
     connect(&installer, &PluginInstallSession::pluginInstallConfirmation, this, &Host::pluginInstallConfirmation);
     connect(&installer, &PluginInstallSession::pluginInstallFinished, this, &Host::pluginInstallFinished);
     provider = m_musicProviders->defaultProvider();
+#ifdef RHINE_MUSICKIT
+    if (!offline && !remote) {
+        AppleMusic::observe([owner = QPointer(this)] {
+            if (owner) emit owner->mediaChanged();
+        });
+    }
+#endif
     if (remote) {
         connect(remote, &PlaybackConnection::pluginRuntimeFailed, this, &Host::markPluginRuntimeFailure);
         connect(remote, &PlaybackConnection::storageInvalidated, this, [this] { clearNetworkImages(); });
@@ -1424,6 +1431,15 @@ void Host::lookupArchiveSpineColor(const QString &url, std::function<void(QColor
 }
 
 void Host::loadCover(QString input, TextReply callback, int maximumDimension, bool allowPlaybackOnly) {
+#ifdef USE_MUSICKIT_MOCK
+    if (input == "mock://cover/blue" || input == "mock://cover/orange") {
+        QImage cover(256, 256, QImage::Format_RGB32);
+        cover.fill(input.endsWith("blue") ? 0xff295ca6 : 0xffed7738);
+        images.insert(input, new QImage(cover), int(cover.sizeInBytes()));
+        callback(input);
+        return;
+    }
+#endif
     const bool thumbnail = maximumDimension <= CoverThumbnailDimension;
     const auto dimension = std::clamp(maximumDimension, CoverThumbnailDimension, 1024);
     // 后台默认只保留封面地址；系统媒体控件需要封面文件时显式放行解码。
@@ -2474,6 +2490,7 @@ void Host::shutdown() {
     stopped = true;
 #ifdef RHINE_MUSICKIT
     if (!offline) {
+        AppleMusic::observe({});
         AppleMusic::reset();
     }
 #endif

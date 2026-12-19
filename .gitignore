@@ -72,3 +72,5 @@ Thumbs.db
 
 # 本地设备截图与临时控制面（不入库）
 /.agents/
+
+.appstore.local

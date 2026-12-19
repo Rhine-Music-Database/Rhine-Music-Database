@@ -3517,8 +3517,10 @@ int Engine::selfTest() {
     qInfo() << "Portrait glass spine artwork and hidden Rhine spines during extraction:"
             << (portraitSpines ? "passed" : "FAILED");
 
-    bool ok =
-        ready() && DiscGeometry::validate() && runNativeHostChecks(root()) && runNativeMusicChecks(root());
+    bool ok = ready() && DiscGeometry::validate();
+#ifndef RHINE_APP_STORE
+    ok = ok && runNativeHostChecks(root()) && runNativeMusicChecks(root());
+#endif
     ok &= portraitSpines;
     // 首帧尚未生成时，渲染通知不能通过非 const JSON 读取插入空字段。
     const auto savedFrame = m_frame;

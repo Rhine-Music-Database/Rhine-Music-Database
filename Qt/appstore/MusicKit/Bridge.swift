@@ -1,5 +1,16 @@
 import Foundation
-import MusicKit
+@MainActor private let service: any MusicServiceProtocol = {
+#if USE_MUSICKIT_MOCK
+    return MockMusicKitService()
+#else
+    return LiveMusicKitService()
+#endif
+}()
+
+@MainActor @_cdecl("rhineMusicObserve")
+func observe(_ callback: (@convention(c) () -> Void)?) {
+    service.changed = callback.map { notify in { notify() } }
+}
 
 // All entry points originate on the Qt iOS GUI thread. Copy the input before
 // returning to C++. The callback consumes its JSON buffer synchronously.
@@ -38,26 +49,11 @@ func request(_ input: UnsafePointer<CChar>, _ context: UnsafeMutableRawPointer, 
         do {
             try Task.checkCancellation()
             guard let args = message["args"] as? [Any] else { throw MusicFailure.invalid }
-            let value: Any
-            if op == "playback" {
-                guard args.count == 4, let track = args.first as? Object, track.text("provider") == "apple",
-                    track.text("kind") == "song"
-                else { throw MusicFailure.invalid }
-                try await Playback.shared.load(
-                    track, position: args[1] as? Double ?? 0,
-                    paused: args[2] as? Bool ?? false, crossfade: args[3] as? Bool ?? false)
-                value = ["qualityId": "system"]
-            } else if op == "lyrics", let track = args.first as? Object {
-                value = try await LyricSources.load(track)
-            } else if op == "translateLyrics", let lines = args.first as? [Object] {
-                value = await LyricTranslation.translate(lines)
-            } else {
-                value = try await Catalog.perform(op, args)
-            }
+            let value = try await service.perform(op, args)
             try Task.checkCancellation()
             deliver(["code": 200, "value": value], context, callback)
         } catch {
-            let expired = MusicAuthorization.currentStatus != .authorized
+            let expired = !service.authorized
             deliver(
                 ["code": 400, "message": error.localizedDescription, "authExpired": expired], context, callback)
         }
@@ -67,15 +63,15 @@ func request(_ input: UnsafePointer<CChar>, _ context: UnsafeMutableRawPointer, 
 @MainActor @_cdecl("rhineMusicReset")
 func reset() {
     for task in requests.values { task.cancel() }
-    Playback.shared.control("stop", 0)
+    service.control("stop", 0)
 }
 
 @MainActor @_cdecl("rhineMusicAuthorized")
-func authorized() -> Bool { MusicAuthorization.currentStatus == .authorized }
+func authorized() -> Bool { service.authorized }
 
 @MainActor @_cdecl("rhineMusicUpcoming")
 func upcoming(_ id: UnsafePointer<CChar>) {
-    Playback.shared.setUpcoming(String(cString: id))
+    service.setUpcoming(String(cString: id))
 }
 
 @MainActor @_cdecl("rhineMusicControl")
@@ -85,10 +81,10 @@ func control(_ action: UnsafePointer<CChar>, _ value: Double) {
         if let id = playbackRequest { requests[id]?.cancel() }
         if let id = lyricRequest { requests[id]?.cancel() }
     }
-    Playback.shared.control(command, value)
+    service.control(command, value)
 }
 
 @MainActor @_cdecl("rhineMusicState")
 func state(_ context: UnsafeMutableRawPointer, _ callback: Reply) {
-    deliver(Playback.shared.state(), context, callback)
+    deliver(service.state(), context, callback)
 }

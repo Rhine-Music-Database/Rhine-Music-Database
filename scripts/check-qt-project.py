@@ -12,7 +12,7 @@ musickit = root / "Qt/appstore/MusicKit"
 music_sources = set(musickit.glob("*.swift"))
 ios_build = (root / "Qt/IOS.cmake").read_text(encoding="utf-8")
 for source in music_sources:
-    assert source.relative_to(root).as_posix() in ios_build, source
+    assert source.relative_to(root).as_posix() in ios_build or f"${{mk}}/{source.name}" in ios_build, source
 SKIPPED_DIRECTORIES = {
     ".git",
     ".workbuddy",

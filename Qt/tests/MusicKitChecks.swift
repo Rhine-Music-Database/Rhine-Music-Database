@@ -104,7 +104,69 @@ struct MusicKitChecks {
         print("MusicKit lyric source isolation, TTML, fallback and version checks passed")
     }
 
+#if USE_MUSICKIT_MOCK
+    @MainActor static func checkMock() async throws {
+        var now = 0.0
+        let url = URL(fileURLWithPath: "Qt/appstore/MusicKit/MockLibrary.json")
+        let ref = ["id": "101", "kind": "song", "provider": "apple"]
+        for scenario in [MockMusicKitService.Scenario.normal, .denied, .restricted, .timeout,
+                         .empty, .playbackError, .unsubscribed] {
+            let service = MockMusicKitService(fixture: url, scenario: scenario, clock: { now })
+            var events = 0
+            service.changed = { events += 1 }
+            do {
+                _ = try await service.perform("loginBegin", [])
+                precondition(scenario != .denied && scenario != .restricted && service.authorized)
+            } catch {
+                precondition((scenario == .denied || scenario == .restricted) && !service.authorized)
+                continue
+            }
+            do {
+                let page = try await service.perform("search", ["回声", "song"]) as! Object
+                precondition(scenario != .timeout && (page["items"] as! [Object]).count == (scenario == .empty ? 0 : 1))
+            } catch URLError.timedOut {
+                precondition(scenario == .timeout)
+                continue
+            }
+            for id in ["201", "301"] {
+                let detail = try await service.perform("detail", [["id": id]]) as! [Any]
+                precondition(!(detail[1] as! [Object]).isEmpty)
+            }
+            let lyrics = try await service.perform("lyrics", [ref]) as! Object
+            let missing = try await service.perform("lyrics", [["id": "102"]]) as! Object
+            precondition(!lyrics.isEmpty && missing.isEmpty)
+            let vip = try await service.perform("vip", []) as! Object
+            precondition((vip.text("vipLevel") == "none") == (scenario == .unsubscribed))
+            do {
+                _ = try await service.perform("playback", [ref, 0.0, false, false])
+                precondition(scenario != .unsubscribed && scenario != .playbackError)
+            } catch {
+                precondition(scenario == .unsubscribed || scenario == .playbackError)
+                continue
+            }
+            now += 1000
+            service.control("pause", 0)
+            now += 500
+            precondition(service.state()["position"] as? Double == 1000)
+            service.control("seek", 11900)
+            service.setUpcoming("102")
+            service.control("resume", 0)
+            now += 101
+            precondition(service.state().text("musicKitTrack") == "102")
+            now += 8100
+            precondition(service.state()["ended"] as? Int == 1)
+            precondition(service.state()["ended"] as? Int == 1 && events >= 4)
+            service.control("stop", 0)
+            precondition(service.state().text("musicKitTrack").isEmpty)
+        }
+        print("MusicKit Mock scenarios passed")
+    }
+#endif
+
     static func main() async throws {
+#if USE_MUSICKIT_MOCK
+        try await checkMock()
+#endif
         try await checkLyrics()
         let track: Object = [
             "id": "i.pr1", "type": "library-songs",

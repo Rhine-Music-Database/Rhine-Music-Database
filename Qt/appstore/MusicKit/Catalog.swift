@@ -82,9 +82,6 @@ enum Catalog {
         let offset = max(0, (op == "search" ? args.last : second) as? Int ?? 0)
         let paging = ["limit": "25", "offset": String(offset)]
         switch op {
-        case "loginBegin":
-            guard await MusicAuthorization.request() == .authorized else { throw MusicFailure.authorization }
-            return true
         case "account":
             guard MusicAuthorization.currentStatus == .authorized else { throw MusicFailure.authorization }
             return ["uid": "apple", "nickname": "Apple Music"]
@@ -113,19 +110,32 @@ enum Catalog {
             return ["kind": song == nil ? kind : "song", "id": try Resources.identifier(song ?? parts.last ?? "")]
         default: break
         }
-        let catalog = "/v1/catalog/" + (try await MusicDataRequest.currentCountryCode)
+        let catalog = op == "search" ? "" : "/v1/catalog/" + (try await MusicDataRequest.currentCountryCode)
         try Task.checkCancellation()
         switch op {
         case "search":
-            guard let type = Resources.types[second as? String ?? ""] else { throw MusicFailure.invalid }
-            let result = try await fetch(
-                catalog + "/search",
-                [
-                    "term": first, "types": type,
-                    "limit": "25", "offset": String(offset),
-                ])
-            let group = result.object("results").object(type)
-            return try Resources.page(group.isEmpty ? ["data": [Object]()] : group, offset: offset)
+            let kind = second as? String ?? ""
+            let types: [String: MusicCatalogSearchable.Type] = [
+                "song": Song.self, "artist": Artist.self, "album": Album.self, "playlist": Playlist.self]
+            guard let type = types[kind] else { throw MusicFailure.invalid }
+            var request = MusicCatalogSearchRequest(term: first, types: [type])
+            request.limit = 25
+            request.offset = offset
+            let response = try await request.response()
+            func page<T: MusicItem>(_ items: MusicItemCollection<T>, _ transform: (T) -> Object) throws -> Object {
+                try Resources.page(["data": items.map(transform), "next": items.hasNextBatch ? "more" : ""], offset: offset)
+            }
+            func row(_ id: MusicItemID, _ title: String, _ artist: String, _ artwork: Artwork?) -> Object {
+                let attributes: Object = ["name": title, "artistName": artist,
+                    "artwork": ["url": artwork?.url(width: 1024, height: 1024)?.absoluteString ?? ""]]
+                return ["id": id.rawValue, "type": Resources.types[kind] ?? "", "attributes": attributes]
+            }
+            switch kind {
+            case "song": return try page(response.songs) { LocalLibrary.item($0, local: false) }
+            case "album": return try page(response.albums) { row($0.id, $0.title, $0.artistName, $0.artwork) }
+            case "artist": return try page(response.artists) { row($0.id, $0.name, "", $0.artwork) }
+            default: return try page(response.playlists) { row($0.id, $0.name, $0.curatorName ?? "", $0.artwork) }
+            }
         case "suggest":
             let result = try await fetch(catalog + "/search/hints", ["term": first])
             return result.object("results")["terms"] as? [String] ?? []

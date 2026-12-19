@@ -1432,6 +1432,22 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
         } else {
             actionBlock(account, accountLabel, accountAction, accountLabel);
         }
+#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK)
+        if (m_music->isAppleMusic()) {
+            const bool settings = m_music->uid.isEmpty() && m_music->loginPhase == "failed";
+            const bool offer = !m_music->uid.isEmpty() && m_music->vipLevel == "none";
+            if (settings || offer) {
+                const auto label = settings ? QStringLiteral("打开系统设置") : QStringLiteral("查看订阅方案");
+                const auto route = settings ? QStringLiteral("music:apple-settings") : QStringLiteral("music:apple-offer");
+                if (m_contentSink) {
+                    m_contentSink->action(label, route);
+                } else {
+                    actionBlock({body.left(), cardsBottom + vertical(154.), account.width(), vertical(46.)},
+                                label, route, label);
+                }
+            }
+        }
+#endif
         const auto &registry = ProviderRegistry::instance();
         static const QHash<QString, QString> vipKeys{
             {"free", "vipFree"}, {"green", "vipGreen"}, {"super", "vipSuper"}, {"unknown", "vipUnknown"}};
@@ -1508,6 +1524,9 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
         const auto settings = registry.pluginSettings(provider);
         const auto hidden = m_music->hiddenPlaylists();
         double settingsY = cardsBottom + vertical(154.);
+#ifdef RHINE_MUSICKIT
+        if (m_music->loginPhase == "failed" || m_music->vipLevel == "none") settingsY += vertical(58.);
+#endif
         if (!settings.isEmpty()) {
             text(QStringLiteral("插件设置"), body.left(), settingsY, 15, "demibold");
             settingsY += vertical(30.);
