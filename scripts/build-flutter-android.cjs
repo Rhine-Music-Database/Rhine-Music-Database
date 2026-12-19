@@ -69,8 +69,8 @@ function qtVersion(prefix) {
 }
 
 // 宿主侧的 qmlcachegen 必须与 Android kit 同版本：它生成 AOT lookup 表时会把 kit
-// 版本的 ABI 结构写死进 .cpp。发行版滚动更新到 6.12.1 后，生成的
-// Type{...QTypeRevision()...} 与 6.12.0 头文件里的 Type{...IsComposite...} 字段顺序
+// 版本的 ABI 结构写死进 .cpp。发行版滚到比 kit 新的补丁版本后，生成的
+// Type{...QTypeRevision()...} 与 kit 头文件里的 Type{...IsComposite...} 字段顺序
 // 不一致，编译期直接报 "no viable conversion from 'QTypeRevision' to 'IsComposite'"。
 // 所以 kit 与宿主版本不同时，优先用 output/dependencies/qt-host-<kit 版本> 里钉住的
 // 同版本工具。那个前缀按发行包布局放，root 下有 usr/ 一层。
@@ -96,21 +96,21 @@ function ensurePinnedHostTools(base, root, version) {
             'qt6-declarative',
             'usr/lib/qt6',
             'usr/lib/cmake',
-            'usr/lib/libQt6Qml.so.6.12.0',
-            'usr/lib/libQt6QmlCompiler.so.6.12.0',
-            'usr/lib/libQt6QmlModels.so.6.12.0',
-            'usr/lib/libQt6QmlWorkerScript.so.6.12.0',
-            'usr/lib/libQt6QmlMeta.so.6.12.0',
-            'usr/lib/libQt6QmlLocalStorage.so.6.12.0',
+            'usr/lib/libQt6Qml.so.6.12.1',
+            'usr/lib/libQt6QmlCompiler.so.6.12.1',
+            'usr/lib/libQt6QmlModels.so.6.12.1',
+            'usr/lib/libQt6QmlWorkerScript.so.6.12.1',
+            'usr/lib/libQt6QmlMeta.so.6.12.1',
+            'usr/lib/libQt6QmlLocalStorage.so.6.12.1',
         ],
         [
             'qt6-base',
             'usr/lib/cmake/Qt6CoreTools',
             'usr/lib/cmake/Qt6GuiTools',
             'usr/lib/cmake/Qt6WidgetsTools',
-            'usr/lib/libQt6Core.so.6.12.0',
-            'usr/lib/libQt6Gui.so.6.12.0',
-            'usr/lib/libQt6Network.so.6.12.0',
+            'usr/lib/libQt6Core.so.6.12.1',
+            'usr/lib/libQt6Gui.so.6.12.1',
+            'usr/lib/libQt6Network.so.6.12.1',
         ],
     ];
     const archives = [];
@@ -137,7 +137,7 @@ function ensurePinnedHostTools(base, root, version) {
         }
     }
     // qmlcachegen 的 RUNPATH 是 $ORIGIN/../（即 <root>/lib），发行包只装
-    // libQt6X.so.6.12.0 这样的实体名，补上 .so.6 / .so 两条软链它才找得到。
+    // libQt6X.so.6.12.1 这样的实体名，补上 .so.6 / .so 两条软链它才找得到。
     const libs = path.join(root, 'lib');
     for (const file of fs.readdirSync(libs)) {
         const match = /^(libQt6[^.]+\.so)\.(\d+\.\d+\.\d+)$/.exec(file);
@@ -230,6 +230,7 @@ function jdkCandidates() {
             candidates.push(path.join(managed, name));
         }
     }
+    candidates.push(...toolchain.systemJdkHomes());
     return candidates.filter(Boolean);
 }
 

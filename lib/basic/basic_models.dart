@@ -772,6 +772,10 @@ class BasicViewState {
     this.serverPlaylists = const <BasicLocalPlaylist>[],
     this.serverCollectedPlaylists = const <BasicLocalPlaylist>[],
     this.serverAlbums = const <SirenAlbum>[],
+    this.remoteCollectionsLoading = false,
+    this.remoteLikedSongsLoading = false,
+    this.remotePlaylistsLoading = false,
+    this.remoteAlbumsLoading = false,
     this.laneColumns = basicSirenColumns,
     this.laneItems = const <List<BasicListItem>>[],
     this.laneOffsets = const <int>[],
@@ -957,6 +961,40 @@ class BasicViewState {
   /// 恒为空，所以 lane 4 必须按 [searchRemote] 分岔到这份列表。
   final List<SirenAlbum> serverAlbums;
 
+  /// 整个远端资料库的账号集合正在刷新。
+  ///
+  /// 宿主按「红心 → 歌单 → 专辑」串行刷新时，尚未轮到的那一列也该显示读取中，
+  /// 不能先落到「暂无…」。单独刷新某一列时使用下面三个列级标志。
+  final bool remoteCollectionsLoading;
+
+  /// 远端红心歌曲首屏/续页读取中。
+  final bool remoteLikedSongsLoading;
+
+  /// 远端「我的歌单 / 收藏歌单」读取中。
+  final bool remotePlaylistsLoading;
+
+  /// 远端收藏专辑首屏/续页读取中。
+  final bool remoteAlbumsLoading;
+
+  /// 指定资料库列是否仍在等待远端数据。
+  bool libraryLaneLoading(int lane) {
+    if (loading) {
+      return true;
+    }
+    if (!searchRemote) {
+      return false;
+    }
+    if (remoteCollectionsLoading && lane >= 1 && lane <= 4) {
+      return true;
+    }
+    return switch (lane) {
+      1 => remoteLikedSongsLoading,
+      2 || 3 => remotePlaylistsLoading,
+      4 => remoteAlbumsLoading,
+      _ => false,
+    };
+  }
+
   /// 当前平台的列名（Qt `ProviderRegistry::columns(provider)`；塞壬/本地是
   /// [basicSirenColumns]，插件平台来自 manifest 的 `library.columns`）。
   ///
@@ -1098,6 +1136,10 @@ class BasicViewState {
         identical(serverPlaylists, other.serverPlaylists) &&
         identical(serverCollectedPlaylists, other.serverCollectedPlaylists) &&
         identical(serverAlbums, other.serverAlbums) &&
+        remoteCollectionsLoading == other.remoteCollectionsLoading &&
+        remoteLikedSongsLoading == other.remoteLikedSongsLoading &&
+        remotePlaylistsLoading == other.remotePlaylistsLoading &&
+        remoteAlbumsLoading == other.remoteAlbumsLoading &&
         identical(laneColumns, other.laneColumns) &&
         identical(laneItems, other.laneItems) &&
         listEqual(laneOffsets, other.laneOffsets) &&
@@ -1155,6 +1197,10 @@ class BasicViewState {
     List<BasicLocalPlaylist>? serverPlaylists,
     List<BasicLocalPlaylist>? serverCollectedPlaylists,
     List<SirenAlbum>? serverAlbums,
+    bool? remoteCollectionsLoading,
+    bool? remoteLikedSongsLoading,
+    bool? remotePlaylistsLoading,
+    bool? remoteAlbumsLoading,
     List<String>? laneColumns,
     List<List<BasicListItem>>? laneItems,
     List<int>? laneOffsets,
@@ -1221,6 +1267,13 @@ class BasicViewState {
       serverCollectedPlaylists:
           serverCollectedPlaylists ?? this.serverCollectedPlaylists,
       serverAlbums: serverAlbums ?? this.serverAlbums,
+      remoteCollectionsLoading:
+          remoteCollectionsLoading ?? this.remoteCollectionsLoading,
+      remoteLikedSongsLoading:
+          remoteLikedSongsLoading ?? this.remoteLikedSongsLoading,
+      remotePlaylistsLoading:
+          remotePlaylistsLoading ?? this.remotePlaylistsLoading,
+      remoteAlbumsLoading: remoteAlbumsLoading ?? this.remoteAlbumsLoading,
       laneColumns: laneColumns ?? this.laneColumns,
       laneItems: laneItems ?? this.laneItems,
       laneOffsets: laneOffsets ?? this.laneOffsets,

@@ -264,7 +264,10 @@ class FlickNativeDspBackend implements LiteFlickDspBackend {
           enabled: output.pipelinePassthrough,
         );
       } on Object {
-        // The setting is also replayed after the next engine start.
+        // The setting is replayed after the next engine start. The engine may
+        // reject a runtime switch while the new output is still unverified;
+        // do not turn a deferred bit-perfect/raw request into a settings
+        // failure before that rebuild happens.
       }
     }
   }

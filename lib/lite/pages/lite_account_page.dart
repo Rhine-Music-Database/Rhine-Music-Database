@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:qr/qr.dart';
 
 import '../../domain/account/login_controller.dart';
+import '../../cli/cli_port.dart';
+import '../../cli/lite_cli_account_panel.dart';
 import '../../provider/provider_descriptor.dart';
 import '../../provider/provider_gateway.dart';
 import '../app/lite_theme.dart';
@@ -20,12 +22,24 @@ class LiteAccountPage extends StatefulWidget {
     required this.login,
     this.variant = '',
     this.onLogout,
+    this.cliPort,
+    this.onCliTerminalClosed,
+    this.onOpenUrl,
   });
 
   final ProviderDescriptor? descriptor;
   final LoginController? login;
   final String variant;
   final Future<void> Function()? onLogout;
+
+  /// 通用 CLI 终端端口；null 时退回通用账号页。
+  final CliPort? cliPort;
+
+  /// 从内置终端返回后刷新后端状态与资料库。
+  final Future<void> Function()? onCliTerminalClosed;
+
+  /// 打开外部文档（BasicSettingsPort.openUrl）。
+  final Future<bool> Function(String url)? onOpenUrl;
 
   @override
   State<LiteAccountPage> createState() => _LiteAccountPageState();
@@ -92,6 +106,7 @@ class _LiteAccountPageState extends State<LiteAccountPage> {
     final ProviderDescriptor? provider = widget.descriptor;
     final LoginController? login = widget.login;
     final LoginState? state = login?.state;
+    final bool cliTerminal = provider?.id == 'cli';
     final bool supportsAccount =
         provider != null &&
         (provider.capability('account', fallback: false) ||
@@ -103,10 +118,10 @@ class _LiteAccountPageState extends State<LiteAccountPage> {
       // [detail] 全屏详情无底部浮层，只留滚动收尾余量。
       padding: const EdgeInsets.only(bottom: liteDetailBottomInset),
       children: <Widget>[
-        const LitePageHeading(
-          title: '我的',
-          index: 'AC',
-          caption: 'ACCOUNT / 账号',
+        LitePageHeading(
+          title: cliTerminal ? 'CLI' : '我的',
+          index: cliTerminal ? 'CL' : 'AC',
+          caption: cliTerminal ? 'CLI / AGENT 终端' : 'ACCOUNT / 账号',
         ),
         if (provider != null)
           Padding(
@@ -136,7 +151,15 @@ class _LiteAccountPageState extends State<LiteAccountPage> {
               ),
             ),
           ),
-        if (provider == null)
+        if (provider?.id == 'cli' && widget.cliPort != null)
+          LiteCliAccountPanel(
+            descriptor: provider!,
+            port: widget.cliPort!,
+            login: widget.login,
+            onTerminalClosed: widget.onCliTerminalClosed,
+            onOpenUrl: widget.onOpenUrl,
+          )
+        else if (provider == null)
           const _AccountNotice('平台尚未就绪')
         else if (!supportsAccount)
           const _AccountNotice('此平台无需账号')

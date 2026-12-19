@@ -9,9 +9,17 @@ import 'package:rhine_music_database/lite/audio/lite_audio_models.dart';
 import 'package:rhine_music_database/lite/audio/lite_audio_ports.dart';
 
 class _Audio
-    implements BasicAudioPort, BasicAudioVolumePort, LiteDspStatusPort {
+    implements
+        BasicAudioPort,
+        BasicAudioVolumePort,
+        LiteDspStatusPort,
+        LiteAudioOutputReloadPort {
   BasicAudioState _state = const BasicAudioState(playing: true, generation: 1);
   final List<String> calls = <String>[];
+  int reloadCalls = 0;
+  int? lastReloadPreferredSampleRate;
+  bool? lastReloadResumePlayback;
+  bool failReload = false;
   final List<void Function(BasicAudioState)> _listeners =
       <void Function(BasicAudioState)>[];
   void Function(LiteDspStatus)? dspStatusListener;
@@ -90,6 +98,26 @@ class _Audio
   Future<void> setVolume(double fraction) async {
     calls.add('volume:${fraction.toStringAsFixed(3)}');
     _state = _state.copyWith(volume: fraction);
+  }
+
+  @override
+  Future<void> reloadForOutputChange({
+    int? preferredSampleRate,
+    bool resumePlayback = true,
+  }) async {
+    reloadCalls += 1;
+    lastReloadPreferredSampleRate = preferredSampleRate;
+    lastReloadResumePlayback = resumePlayback;
+    calls.add('reload-output');
+    if (failReload) throw StateError('reload failed');
+    emit(
+      BasicAudioState(
+        playing: resumePlayback && _state.playing,
+        generation: _state.generation,
+        volume: _state.volume,
+        positionMs: _state.positionMs,
+      ),
+    );
   }
 }
 
@@ -176,6 +204,7 @@ class _Uac2 implements LiteUac2Port {
   final List<String>? events;
   LiteUac2Settings? settings;
   int routeCalls = 0;
+  final List<String> routedDeviceIds = <String>[];
   int clearCalls = 0;
   bool rejectSettings = false;
   LiteUac2Status routeStatus = const LiteUac2Status(
@@ -244,6 +273,7 @@ class _RichUac2 extends _Uac2
     LiteUac2Settings settings,
   ) async {
     routeCalls += 1;
+    routedDeviceIds.add(deviceId);
     this.settings = settings;
     if (rejectRoutes) {
       return LiteUac2Status(
@@ -252,7 +282,7 @@ class _RichUac2 extends _Uac2
         state: LiteUac2State.error,
       );
     }
-    return routeStatus;
+    return routeStatus.copyWith(deviceId: deviceId);
   }
 
   @override
@@ -493,6 +523,19 @@ class _RetainedUac2 extends _RichUac2 implements LiteUac2StatusPort {
     usbInterfaceClaimed: true,
     externalRoute: true,
   );
+}
+
+class _BlockingClearUac2 extends _UnhealthyStatusUac2 {
+  final Completer<void> clearStarted = Completer<void>();
+  final Completer<void> releaseClear = Completer<void>();
+
+  @override
+  Future<LiteUac2Status> clearRoute() async {
+    clearCalls += 1;
+    clearStarted.complete();
+    await releaseClear.future;
+    return LiteUac2Status.disconnected;
+  }
 }
 
 class _SequencedStatusUac2 extends _RichUac2 implements LiteUac2StatusPort {
@@ -1125,6 +1168,269 @@ void main() {
     expect(uac2.settings?.bitPerfect, isTrue);
   });
 
+  test('engine DAC selection finds and routes an authorized device', () async {
+    final _Audio audio = _Audio();
+    final MemoryBasicSettingsPort storage = MemoryBasicSettingsPort(
+      values: <String, String>{
+        'lite-audio-config':
+            '{"schemaVersion":4,"uac2":{"autoEngageUsbDac":false}}',
+      },
+    );
+    final _RichUac2 uac2 = _RichUac2()
+      ..available = const <LiteUac2Device>[
+        LiteUac2Device(
+          id: 'usb-dac',
+          productName: 'Portable DAC',
+          hasPermission: true,
+        ),
+      ];
+    final LiteAudioLink link = LiteAudioLink(
+      audio: audio,
+      storage: storage,
+      dsp: _Dsp(),
+      uac2: uac2,
+      storageKey: 'lite-audio-config',
+      streamInfoPollingEnabled: false,
+    );
+    addTearDown(link.dispose);
+    await link.load();
+    uac2.routeCalls = 0;
+    audio.reloadCalls = 0;
+
+    expect(await link.selectEngine(LiteAudioEngine.usbDac), isTrue);
+
+    expect(uac2.routeCalls, 1);
+    expect(link.uac2Status.active, isTrue);
+    expect(link.config.engine, LiteAudioEngine.usbDac);
+    expect(audio.reloadCalls, 1);
+  });
+
+  test(
+    'engine DAC selection can retry after USB permission is granted',
+    () async {
+      final MemoryBasicSettingsPort storage = MemoryBasicSettingsPort(
+        values: <String, String>{
+          'lite-audio-config':
+              '{"schemaVersion":4,"uac2":{"autoEngageUsbDac":false}}',
+        },
+      );
+      final _RichUac2 uac2 = _RichUac2()
+        ..available = const <LiteUac2Device>[
+          LiteUac2Device(id: 'usb-dac', productName: 'Portable DAC'),
+        ]
+        ..rejectPermission = true;
+      final LiteAudioLink link = LiteAudioLink(
+        audio: _Audio(),
+        storage: storage,
+        dsp: _Dsp(),
+        uac2: uac2,
+        storageKey: 'lite-audio-config',
+        streamInfoPollingEnabled: false,
+      );
+      addTearDown(link.dispose);
+      await link.load();
+
+      expect(await link.selectEngine(LiteAudioEngine.usbDac), isFalse);
+      expect(link.uac2Status.error, contains('权限'));
+
+      uac2.rejectPermission = false;
+      expect(await link.selectEngine(LiteAudioEngine.usbDac), isTrue);
+
+      expect(link.uac2Status.active, isTrue);
+      expect(link.config.engine, LiteAudioEngine.usbDac);
+      expect(uac2.routeCalls, 1);
+    },
+  );
+
+  test(
+    'managed engine selection cancels a DAC request waiting for permission',
+    () async {
+      final Completer<void> permissionStarted = Completer<void>();
+      final Completer<void> permissionGate = Completer<void>();
+      final _BlockingPermissionUac2 uac2 = _BlockingPermissionUac2()
+        ..permissionStarted = permissionStarted
+        ..permissionGate = permissionGate
+        ..available = const <LiteUac2Device>[
+          LiteUac2Device(id: 'usb-dac', productName: 'Portable DAC'),
+        ];
+      final LiteAudioLink link = LiteAudioLink(
+        audio: _Audio(),
+        storage: MemoryBasicSettingsPort(
+          values: <String, String>{
+            'lite-audio-config':
+                '{"schemaVersion":4,"uac2":{"autoEngageUsbDac":false}}',
+          },
+        ),
+        dsp: _Dsp(),
+        uac2: uac2,
+        storageKey: 'lite-audio-config',
+        streamInfoPollingEnabled: false,
+      );
+      addTearDown(link.dispose);
+      await link.load();
+
+      final Future<bool> dacSelection = link.selectEngine(
+        LiteAudioEngine.usbDac,
+      );
+      await permissionStarted.future;
+      final Future<bool> managedSelection = link.selectEngine(
+        LiteAudioEngine.lowLatency,
+      );
+      permissionGate.complete();
+
+      expect(await dacSelection, isFalse);
+      expect(await managedSelection, isTrue);
+      expect(uac2.routeCalls, 0);
+      expect(link.config.engine, LiteAudioEngine.lowLatency);
+    },
+  );
+
+  test('real-time DSP changes do not reload the output engine', () async {
+    final _Audio audio = _Audio();
+    final _Dsp dsp = _Dsp();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: audio,
+      storage: MemoryBasicSettingsPort(),
+      dsp: dsp,
+      uac2: _Uac2(),
+      storageKey: 'lite-audio-config',
+      streamInfoPollingEnabled: false,
+    );
+    addTearDown(link.dispose);
+    await link.load();
+    final int applies = dsp.applyCount;
+
+    expect(
+      await link.update(
+        link.config.copyWith(
+          eq: link.config.eq.copyWith(
+            enabled: true,
+            preampDb: 2,
+            tone: const LiteToneControl(lowDb: 1),
+          ),
+        ),
+      ),
+      isTrue,
+    );
+
+    expect(dsp.applyCount, greaterThan(applies));
+    expect(audio.reloadCalls, 0);
+    expect(audio.calls, isNot(contains('reload-output')));
+  });
+
+  test('switching the output engine reloads the active transport', () async {
+    final _Audio audio = _Audio();
+    final _Dsp dsp = _Dsp();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: audio,
+      storage: MemoryBasicSettingsPort(),
+      dsp: dsp,
+      uac2: _Uac2(),
+      storageKey: 'lite-audio-config',
+      streamInfoPollingEnabled: false,
+    );
+    addTearDown(link.dispose);
+    await link.load();
+
+    expect(await link.selectEngine(LiteAudioEngine.lowLatency), isTrue);
+
+    expect(dsp.configuredEngine, LiteAudioEngine.lowLatency);
+    expect(audio.reloadCalls, 1);
+    expect(audio.calls, contains('reload-output'));
+    expect(audio.calls, isNot(contains('stop')));
+    expect(audio.state.playing, isTrue);
+  });
+
+  test(
+    'DAC stream geometry changes reload without stopping playback',
+    () async {
+      final _Audio audio = _Audio();
+      final _RichUac2 uac2 = _RichUac2();
+      uac2.routeStatus = const LiteUac2Status(
+        deviceId: 'dac-a',
+        connected: true,
+        active: true,
+        state: LiteUac2State.streaming,
+      );
+      final LiteAudioLink link = LiteAudioLink(
+        audio: audio,
+        storage: MemoryBasicSettingsPort(),
+        dsp: _Dsp(),
+        uac2: uac2,
+        storageKey: 'lite-audio-config',
+        streamInfoPollingEnabled: false,
+      );
+      addTearDown(link.dispose);
+      await link.load();
+      expect(await link.routeUac2('dac-a'), isTrue);
+      expect(audio.state.playing, isTrue);
+      audio.reloadCalls = 0;
+
+      expect(
+        await link.updateUac2(
+          link.config.uac2.copyWith(
+            formatPreference: LiteUac2FormatPreference.custom,
+            customSampleRate: 96000,
+            customBitDepth: 24,
+            customChannels: 2,
+          ),
+        ),
+        isTrue,
+      );
+
+      expect(audio.reloadCalls, 1);
+      expect(audio.calls, contains('reload-output'));
+      expect(audio.calls, isNot(contains('stop')));
+      expect(audio.lastReloadPreferredSampleRate, 96000);
+      expect(audio.state.playing, isTrue);
+    },
+  );
+
+  test(
+    'a failed output reload does not persist the rejected geometry',
+    () async {
+      final _Audio audio = _Audio();
+      final MemoryBasicSettingsPort storage = MemoryBasicSettingsPort();
+      final _RichUac2 uac2 = _RichUac2();
+      uac2.routeStatus = const LiteUac2Status(
+        deviceId: 'dac-a',
+        connected: true,
+        active: true,
+        state: LiteUac2State.streaming,
+      );
+      final LiteAudioLink link = LiteAudioLink(
+        audio: audio,
+        storage: storage,
+        dsp: _Dsp(),
+        uac2: uac2,
+        storageKey: 'lite-audio-config',
+        streamInfoPollingEnabled: false,
+      );
+      addTearDown(link.dispose);
+      await link.load();
+      expect(await link.routeUac2('dac-a'), isTrue);
+      audio.failReload = true;
+      final String persisted = storage.values['lite-audio-config'] ?? '';
+
+      expect(
+        await link.updateUac2(
+          link.config.uac2.copyWith(
+            formatPreference: LiteUac2FormatPreference.custom,
+            customSampleRate: 96000,
+          ),
+        ),
+        isFalse,
+      );
+
+      expect(
+        link.config.uac2.formatPreference,
+        isNot(LiteUac2FormatPreference.custom),
+      );
+      expect(storage.values['lite-audio-config'] ?? '', persisted);
+      expect(link.configError, contains('重载失败'));
+    },
+  );
+
   test('failed USB exclusive request rolls back bit-perfect', () async {
     final _RichUac2 uac2 = _RichUac2()..exclusiveResult = false;
     final _DspWithOptions dsp = _DspWithOptions();
@@ -1150,6 +1456,7 @@ void main() {
     expect(link.config.uac2.bitPerfect, isFalse);
     expect(link.uac2Status.warning, contains('独占'));
     expect(dsp.options?.bitPerfect, isFalse);
+    expect(uac2.exclusive, isFalse);
     expect(
       storage.values['lite-audio-config'] ?? '',
       isNot(contains('"bitPerfect":true')),
@@ -1192,6 +1499,33 @@ void main() {
     expect(committed, isFalse);
     expect(link.config.uac2, stable);
     expect(link.configError, contains('UAC2'));
+  });
+
+  test('rejected native DSP settings do not persist as successful', () async {
+    final _Dsp dsp = _Dsp();
+    final MemoryBasicSettingsPort storage = MemoryBasicSettingsPort();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: storage,
+      dsp: dsp,
+      uac2: _Uac2(),
+      storageKey: 'lite-audio-config',
+      streamInfoPollingEnabled: false,
+    );
+    addTearDown(link.dispose);
+    await link.load();
+    final LiteAudioConfig stable = link.config;
+    final String? persisted = storage.values['lite-audio-config'];
+
+    dsp.status = const LiteDspStatus(message: 'Flick DSP 应用失败');
+    final bool changed = await link.update(
+      stable.copyWith(eq: stable.eq.copyWith(preampDb: 3)),
+    );
+
+    expect(changed, isFalse);
+    expect(link.config, stable);
+    expect(link.configError, contains('Flick DSP 应用失败'));
+    expect(storage.values['lite-audio-config'], persisted);
   });
 
   test('denied DAC switch preserves the existing direct route', () async {
@@ -1375,9 +1709,10 @@ void main() {
 
   test('selecting a managed engine releases an active UAC2 route', () async {
     final _Uac2 uac2 = _Uac2();
+    final _Audio audio = _Audio();
     final _Dsp dsp = _Dsp();
     final LiteAudioLink link = LiteAudioLink(
-      audio: _Audio(),
+      audio: audio,
       storage: MemoryBasicSettingsPort(),
       dsp: dsp,
       uac2: uac2,
@@ -1395,7 +1730,39 @@ void main() {
     expect(link.config.uac2.autoEngageUsbDac, isFalse);
     expect(dsp.configuredEngine, LiteAudioEngine.lowLatency);
     expect(uac2.clearCalls, greaterThanOrEqualTo(1));
+    expect(audio.reloadCalls, 2);
+    expect(audio.lastReloadResumePlayback, isFalse);
+    expect(audio.state.playing, isFalse);
   });
+
+  test(
+    'selecting the default engine releases DAC and rebuilds output',
+    () async {
+      final _Uac2 uac2 = _Uac2();
+      final _Audio audio = _Audio();
+      final LiteAudioLink link = LiteAudioLink(
+        audio: audio,
+        storage: MemoryBasicSettingsPort(),
+        dsp: _Dsp(),
+        uac2: uac2,
+        storageKey: 'lite-audio-config',
+        streamInfoPollingEnabled: false,
+      );
+      addTearDown(link.dispose);
+      await link.load();
+      await link.routeUac2('dac');
+      expect(link.uac2Status.active, isTrue);
+      audio.reloadCalls = 0;
+
+      expect(await link.selectEngine(LiteAudioEngine.androidManaged), isTrue);
+
+      expect(link.uac2Status.routeHeld, isFalse);
+      expect(link.config.engine, LiteAudioEngine.androidManaged);
+      expect(audio.reloadCalls, 1);
+      expect(audio.lastReloadResumePlayback, isFalse);
+      expect(audio.state.playing, isFalse);
+    },
+  );
 
   test('failed route clear does not select a managed engine', () async {
     final _ClearFailureUac2 uac2 = _ClearFailureUac2();
@@ -1442,6 +1809,37 @@ void main() {
       expect(uac2.clearCalls, 1);
       expect(link.config.engine, LiteAudioEngine.lowLatency);
       expect(link.uac2Status.routeHeld, isFalse);
+    },
+  );
+
+  test(
+    'managed engine selection during UAC2 recovery keeps the requested engine',
+    () async {
+      final _BlockingClearUac2 uac2 = _BlockingClearUac2();
+      final _Dsp dsp = _Dsp();
+      final LiteAudioLink link = LiteAudioLink(
+        audio: _Audio(),
+        storage: MemoryBasicSettingsPort(),
+        dsp: dsp,
+        uac2: uac2,
+        storageKey: 'lite-audio-config',
+        streamInfoPollingEnabled: false,
+      );
+      addTearDown(link.dispose);
+      await link.load();
+      expect(await link.routeUac2('dac'), isTrue);
+
+      uac2.unhealthy = true;
+      await link.refreshUac2RouteStatus();
+      await uac2.clearStarted.future;
+      final Future<bool> selection = link.selectEngine(
+        LiteAudioEngine.lowLatency,
+      );
+      uac2.releaseClear.complete();
+
+      expect(await selection, isTrue);
+      expect(link.config.engine, LiteAudioEngine.lowLatency);
+      expect(dsp.configuredEngine, LiteAudioEngine.lowLatency);
     },
   );
 
@@ -1705,6 +2103,30 @@ void main() {
     addTearDown(link.dispose);
   });
 
+  test('UAC2 hot-plug prefers an already authorized DAC', () async {
+    final _RichUac2 uac2 = _RichUac2();
+    final LiteAudioLink link = LiteAudioLink(
+      audio: _Audio(),
+      storage: MemoryBasicSettingsPort(),
+      dsp: _Dsp(),
+      uac2: uac2,
+      storageKey: 'lite-audio-config',
+      streamInfoPollingEnabled: false,
+    );
+    addTearDown(link.dispose);
+    await link.load();
+
+    uac2.emitDevices(const <LiteUac2Device>[
+      LiteUac2Device(id: 'unauthorized-dac'),
+      LiteUac2Device(id: 'authorized-dac', hasPermission: true),
+    ]);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    expect(uac2.routedDeviceIds, <String>['authorized-dac']);
+    expect(link.uac2Status.deviceId, 'authorized-dac');
+    expect(link.config.engine, LiteAudioEngine.usbDac);
+  });
+
   test(
     'permission notification does not duplicate an explicit route',
     () async {
@@ -1771,9 +2193,10 @@ void main() {
       },
     );
     final _RetainedUac2 uac2 = _RetainedUac2();
+    final _Audio audio = _Audio();
     final _Dsp dsp = _Dsp();
     final LiteAudioLink link = LiteAudioLink(
-      audio: _Audio(),
+      audio: audio,
       storage: storage,
       dsp: dsp,
       uac2: uac2,
@@ -1789,6 +2212,7 @@ void main() {
     expect(link.config.engine, LiteAudioEngine.usbDac);
     expect(dsp.configuredEngine, LiteAudioEngine.usbDac);
     expect(storage.values['lite-audio-config'], contains('"engine":"usbDac"'));
+    expect(audio.reloadCalls, 1);
   });
 
   test(
@@ -1847,8 +2271,9 @@ void main() {
 
   test('UAC2 auto-reconnect restores the same direct route', () async {
     final _RichUac2 uac2 = _RichUac2();
+    final _Audio audio = _Audio();
     final LiteAudioLink link = LiteAudioLink(
-      audio: _Audio(),
+      audio: audio,
       storage: MemoryBasicSettingsPort(),
       dsp: _Dsp(),
       uac2: uac2,
@@ -1872,6 +2297,8 @@ void main() {
     expect(link.uac2Status.warning, contains('等待重新枚举'));
     expect(link.config.engine, LiteAudioEngine.androidManaged);
     expect(link.engineStatus.active, isTrue);
+    expect(audio.reloadCalls, 2);
+    expect(audio.state.playing, isTrue);
 
     uac2.emitDevices(const <LiteUac2Device>[device]);
     await Future<void>.delayed(const Duration(milliseconds: 20));

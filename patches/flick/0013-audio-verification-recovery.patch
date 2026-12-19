@@ -58,15 +58,16 @@ diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
      pub fn reconfigure_sample_rate(&self, sample_rate: u32) {
          // Floor keeps a bogus rate from collapsing the scratch buffers below
          // a usable callback size (see the buffer guard in the callback).
-@@ -2085,7 +2082,10 @@
+@@ -2085,7 +2082,11 @@
          requested_sample_rate: verification.requested_rate,
          actual_sample_rate: verification.actual_rate,
          resampler_active: verification.resampler_active,
 -        passthrough_allowed: verification.bit_perfect,
-+        // Direct USB is admitted provisionally because the live verifier owns
-+        // runtime revocation/recovery. Managed outputs still require exact
-+        // startup verification before runtime passthrough is accepted.
-+        passthrough_allowed: verification.bit_perfect || direct_usb_active,
++        // Direct USB may only enter passthrough from an exact startup
++        // verification. A live verifier can grant it later once the wire
++        // clock and payload are proven, but an active route by itself is not
++        // evidence that no resampling is happening.
++        passthrough_allowed: verification.bit_perfect,
          verification_reason: verification.reason,
          direct_usb_active,
          direct_usb_verified,
@@ -295,7 +296,7 @@ diff --git a/rust/src/uac2/direct_verification.rs b/rust/src/uac2/direct_verific
 diff --git a/rust/src/uac2/mod.rs b/rust/src/uac2/mod.rs
 --- a/rust/src/uac2/mod.rs
 +++ b/rust/src/uac2/mod.rs
-@@ -89,8 +89,9 @@ mod tests;
+@@ -89,8 +89,9 @@
  
  #[cfg(all(feature = "uac2", target_os = "android"))]
  pub(crate) use android_direct::{

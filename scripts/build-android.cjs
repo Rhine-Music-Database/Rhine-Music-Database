@@ -73,7 +73,7 @@ const kit =
     process.env.RHINE_ANDROID_QT ||
     (fs.existsSync(path.resolve('output/dependencies/qt-android/bin/qt-cmake'))
         ? path.resolve('output/dependencies/qt-android')
-        : path.join(os.homedir(), 'Qt', '6.12.0', 'android_arm64_v8a'));
+        : path.join(os.homedir(), 'Qt', '6.12.1', 'android_arm64_v8a'));
 const androidUserHome = path.join(work, 'android-user');
 const keystore = path.join(work, 'debug.keystore');
 // 发布密钥：两个文件同时存在才启用（缺密码文件时安静回退到调试密钥）。
@@ -191,6 +191,15 @@ function prepareResources() {
     const python = process.env.PYTHON || 'python3';
     run(python, ['scripts/export-assets.py'], { env: android3dEnv });
     run(python, ['scripts/bake-archive-lighting.py'], { env: android3dEnv });
+    // 通用终端环境是 worker.cjs 的相对依赖，bundle 前先把源码镜像到 staging。
+    const cliSource = path.resolve('MusicBridge/cli');
+    const cliStaging = path.resolve('output/resources/MusicBridge/cli');
+    fs.mkdirSync(cliStaging, { recursive: true });
+    for (const name of fs.readdirSync(cliSource)) {
+        if (name.endsWith('.cjs')) {
+            fs.copyFileSync(path.join(cliSource, name), path.join(cliStaging, name));
+        }
+    }
     // 与 iOS 同一套 Node 18 运行时，所以用同一份 bundle（fetch 补丁 + isUtf8 兼容）。
     run(process.execPath, ['scripts/bundle-bridge.cjs', 'output/resources/MusicBridge', bridgeBundle], {
         env: { ...process.env, RHINE_ANDROID_BUILD: '1' },
@@ -213,6 +222,9 @@ function prepareResources() {
     for (const name of bridgeFiles) {
         fs.copyFileSync(path.join(bridgeBundle, 'MusicBridge', name), path.join(bridge, name));
     }
+    // module.cjs 会被 esbuild 内联进 worker.cjs；运行期 __dirname 指向 MusicBridge，
+    // 因此运行时 worker 脚本必须与 worker.cjs 同目录，不能只留在打包前的 staging。
+    fs.copyFileSync('MusicBridge/cli/cli-worker.cjs', path.join(bridge, 'cli-worker.cjs'));
     // 进程内运行时的 IPC 与 iOS 完全一致，直接复用同一份脚本（见 BridgeProcessAndroid.cpp）。
     // 注意：android-web-apis.cjs 不需要复制——它在 bundle 阶段就被 esbuild 内联进 worker.cjs。
     fs.copyFileSync('MusicBridge/ios-runtime.cjs', path.join(bridge, 'ios-runtime.cjs'));

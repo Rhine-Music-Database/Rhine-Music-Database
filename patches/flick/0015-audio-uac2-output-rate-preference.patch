@@ -1,0 +1,27 @@
+diff --git a/rust/src/uac2/android_direct.rs b/rust/src/uac2/android_direct.rs
+--- a/rust/src/uac2/android_direct.rs
++++ b/rust/src/uac2/android_direct.rs
+@@ -2768,3 +2768,5 @@
+         .as_ref()
+-        .and_then(|state| state.playback_format.map(|format| format.sample_rate))
++        .and_then(|state| state.playback_format)
++        .filter(|format| !format.is_dop && format.dsd_transport == DsdTransportMode::None)
++        .map(|format| format.sample_rate)
+         .or(preferred_sample_rate)
+diff --git a/rust/src/api/audio_api.rs b/rust/src/api/audio_api.rs
+--- a/rust/src/api/audio_api.rs
++++ b/rust/src/api/audio_api.rs
+@@ -497,6 +497,13 @@ fn resolve_track_playback_output_sample_rate(
+         let route_type = ENGINE_MANAGER.capability_route_type();
+         #[cfg(feature = "uac2")]
+         let usb_direct_active = crate::uac2::android_direct_usb_enabled();
+         #[cfg(not(feature = "uac2"))]
+         let usb_direct_active = false;
++        #[cfg(feature = "uac2")]
++        if usb_direct_active {
++            let direct_rate = crate::uac2::android_direct_preferred_sample_rate(None)
++                .filter(|rate| crate::audio::decoder::plausible_sample_rate(*rate))
++                .or(preferred_sample_rate);
++            return resolve_requested_output_sample_rate(direct_rate);
++        }
+         let should_preserve_existing_rate = !ENGINE_MANAGER.is_high_res_mode_enabled()

@@ -20,6 +20,9 @@ class MainActivity : ModeFlutterActivity() {
     override fun getDartEntrypointFunctionName(): String = "liteMain"
 
     private var landscapeDialog: AlertDialog? = null
+    private var usbChangeDialog: AlertDialog? = null
+    private var usbChangeNoticePending = false
+    private var resumed = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -34,10 +37,44 @@ class MainActivity : ModeFlutterActivity() {
         syncLandscapeNotice(newConfig)
     }
 
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        if (usbChangeNoticePending) showUsbChangeNotice()
+    }
+
+    override fun onPause() {
+        resumed = false
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        usbChangeNoticePending = false
         landscapeDialog?.dismiss()
         landscapeDialog = null
+        usbChangeDialog?.dismiss()
+        usbChangeDialog = null
         super.onDestroy()
+    }
+
+    internal fun showUsbChangeNotice() {
+        if (isFinishing || isDestroyed) return
+        usbChangeNoticePending = true
+        if (!resumed) return
+        usbChangeNoticePending = false
+        // 连续插拔时让提醒对应最新一次状态变化，避免旧弹窗留在窗口栈里。
+        usbChangeDialog?.dismiss()
+        usbChangeDialog = AlertDialog.Builder(this)
+            .setTitle(USB_CHANGE_NOTICE_TITLE)
+            .setMessage(USB_CHANGE_NOTICE_MESSAGE)
+            .setPositiveButton(android.R.string.ok, null)
+            .create()
+            .also { dialog ->
+                dialog.setOnDismissListener {
+                    if (usbChangeDialog === dialog) usbChangeDialog = null
+                }
+                dialog.show()
+            }
     }
 
     private fun syncLandscapeNotice(config: Configuration) {
