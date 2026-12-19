@@ -26,7 +26,7 @@ FocusScope {
     readonly property bool sliding: slideAnimation.running
     readonly property real scaleText: Math.min(1.4, backend.state.textScale || 1)
     readonly property var titles: ({
-        welcome: "欢迎使用" + (guide.community ? "莱茵音乐数据库" : " Echo"),
+        welcome: "欢迎使用" + (guide.community ? "莱茵音乐数据库" : " Echo Music Database"),
         platform: guide.community ? "选择音乐平台" : "连接 Apple Music",
         appearance: "选择你的外观",
         preset: "如何操作唱片？",
@@ -304,7 +304,9 @@ FocusScope {
                     Keys.onReturnPressed: accept()
                     Keys.onEnterPressed: accept()
                     Component.onCompleted: {
-                        if (field.account && root.visible) {
+                        // 仅在真正处于短信登录页时自动聚焦，避免切换其他引导页时误唤起系统输入法。
+                        if (field.account && root.visible && root.page === "platform" &&
+                            !!root.guide.login && root.guide.login.qr !== true) {
                             forceActiveFocus()
                         }
                     }
@@ -805,10 +807,18 @@ FocusScope {
 
     Item {
         id: sheet
-        anchors.centerIn: parent
-        width: Math.min(1130, root.width - 2 * Math.max(root.margin, SafeArea.margins.left, SafeArea.margins.right))
-        height: Math.min(820, root.height - 2 * Math.max(root.shortView ? 10 : 32,
-                                                        SafeArea.margins.top, SafeArea.margins.bottom))
+        readonly property real safeTop: Math.max(SafeArea.margins.top, root.guide.safeTop || 0)
+        readonly property real safeBottom: Math.max(SafeArea.margins.bottom, root.guide.safeBottom || 0)
+        readonly property real safeLeft: Math.max(SafeArea.margins.left, root.guide.safeLeft || 0)
+        readonly property real safeRight: Math.max(SafeArea.margins.right, root.guide.safeRight || 0)
+        readonly property real topInset: safeTop > 0 ? safeTop + 10 : (root.shortView ? 10 : 32)
+        readonly property real bottomInset: safeBottom > 0 ? safeBottom + 8 : (root.shortView ? 10 : 32)
+        readonly property real leftInset: Math.max(root.margin, safeLeft)
+        readonly property real rightInset: Math.max(root.margin, safeRight)
+        width: Math.min(1130, root.width - leftInset - rightInset)
+        height: Math.min(820, root.height - topInset - bottomInset)
+        x: leftInset + (root.width - leftInset - rightInset - width) / 2
+        y: topInset + (root.height - topInset - bottomInset - height) / 2
         Row {
             id: progress
             width: parent.width

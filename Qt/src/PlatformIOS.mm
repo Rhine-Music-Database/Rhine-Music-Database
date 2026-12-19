@@ -52,6 +52,33 @@ bool PlatformFeatures::textScaleAvailable() {
     return available;
 }
 
+QMarginsF PlatformFeatures::safeAreaInsets() {
+    UIWindow *window = nil;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:[UIWindowScene class]]) {
+            continue;
+        }
+        auto *windowScene = static_cast<UIWindowScene *>(scene);
+        for (UIWindow *candidate in windowScene.windows) {
+            if (candidate.isKeyWindow) {
+                window = candidate;
+                break;
+            }
+            if (!window && !candidate.hidden) {
+                window = candidate;
+            }
+        }
+        if (window && window.isKeyWindow) {
+            break;
+        }
+    }
+    if (!window) {
+        return {};
+    }
+    const UIEdgeInsets insets = window.safeAreaInsets;
+    return QMarginsF(insets.left, insets.top, insets.right, insets.bottom);
+}
+
 namespace {
 static NSString *const credentialAccount = @"credentials";
 NSDictionary *credentialQuery() {

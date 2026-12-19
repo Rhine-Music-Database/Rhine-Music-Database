@@ -19,6 +19,13 @@ QJsonObject NativeHud::onboardingState() const {
                       {"community", PlatformFeatures::ExternalPlugins},
                       {"glass", m_host->preference("case-appearance") == "glass"},
                       {"theme", themeMode}};
+#ifdef Q_OS_IOS
+    const auto safe = PlatformFeatures::safeAreaInsets();
+    guide["safeTop"] = safe.top();
+    guide["safeBottom"] = safe.bottom();
+    guide["safeLeft"] = safe.left();
+    guide["safeRight"] = safe.right();
+#endif
     if (m_onboardingPage == "platform") {
 #if defined(RHINE_APP_STORE) && defined(Q_OS_IOS)
         guide["appleMusic"] = true;
