@@ -3,6 +3,7 @@
 #include "SentryTelemetry.h"
 #endif
 #include "ProviderRegistry.h"
+#include "MediaLoadDiagnostics.h"
 #include <QFileInfo>
 #include <QUrl>
 #include <QJsonDocument>
@@ -575,7 +576,10 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
             }
             if (!m_host->mediaLoadWithCache(url, alternative, m_resumePosition.value_or(0),
                                             m_resumePosition && m_resumePaused, std::move(options))) {
-                fail(QStringLiteral("音频地址不可用"), FailureReason::OnlineLoad);
+                const auto mediaFailure = m_host->lastMediaLoadFailure();
+                fail(mediaLoadFailureMessage(mediaFailure), FailureReason::OnlineLoad,
+                     QJsonObject{{"failureReason", mediaLoadFailureCode(mediaFailure)},
+                                 {"recoverable", mediaLoadFailureRecoverable(mediaFailure)}});
                 return;
             }
             finishOnlinePlayback(track, audio, reload);
