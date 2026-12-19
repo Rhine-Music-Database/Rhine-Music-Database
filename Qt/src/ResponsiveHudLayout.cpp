@@ -434,9 +434,10 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         } else if (modal == "saved") {
             activeTab = QStringLiteral("saved");
         } else if (modal == "settings" || modal == "tuning") {
-            activeTab = modal;
+            activeTab = QStringLiteral("settings");
         }
-        player(c, lyric, activeTab, source["glassSeekFocus"].toDouble(), nativeTabs);
+        player(c, lyric, activeTab, source["glassSeekFocus"].toDouble(), nativeTabs,
+               source["discoverAvailable"].toBool(true));
     }
     if (m_songOptionsExpanded && (m_song || m_lyricsPage)) {
         optionsSheet(c, source);
@@ -450,7 +451,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     }
 }
 void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const QString &active,
-                                 double seekFocus, bool nativeTabs) {
+                                 double seekFocus, bool nativeTabs, bool discoverAvailable) {
     if (c.appleGlass() && immersive) {
         constexpr double marginX = 20.;
         constexpr double barWidth = 393. - 2. * marginX;
@@ -520,7 +521,8 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
 
     QStringList routesNav, titles;
     for (const auto &tab : hudGlassTabs) {
-        if (QLatin1String(tab.route) == "tuning" && !PlaybackCapabilities::tuningAvailable()) {
+        const auto route = QLatin1String(tab.route);
+        if (route == "discover" && !discoverAvailable) {
             continue;
         }
         routesNav.append(QString::fromLatin1(tab.route));
@@ -591,10 +593,7 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         constexpr double innerLeft = marginX + 4.;
         const double slotWidth = (barWidth - 8.) / routesNav.size();
 
-        QStringList iconsNav{"database", "compass", "search", "settings"};
-        if (routesNav.contains("tuning")) {
-            iconsNav.insert(3, "equalizer");
-        }
+        const QStringList iconsNav{"database", "compass", "search", "settings"};
         const int activeIndex = routesNav.indexOf(active);
         if (activeIndex >= 0) {
             const double pillX = tabIndicator("navigation", innerLeft + activeIndex * slotWidth);
@@ -676,9 +675,12 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         const double navHeight = std::max(0., m_height - BottomGestureInset - nav);
         c.fill({0, nav, 393, .7}, c.line);
 
-        QStringList captions{"ARCHIVE", "DISCOVER", "SEARCH", "SETTINGS"};
-        if (routesNav.contains("tuning")) {
-            captions.insert(3, "TUNING");
+        QStringList captions;
+        for (const auto &route : routesNav) {
+            captions.append(route == "home"      ? "ARCHIVE"
+                            : route == "discover" ? "DISCOVER"
+                            : route == "search"   ? "SEARCH"
+                                                  : "SETTINGS");
         }
         const int activeIndex = routesNav.indexOf(active);
         if (activeIndex >= 0) {

@@ -155,6 +155,7 @@ set(RHINE_PLAYBACK_SOURCES
     Qt/src/HostPlugins.cpp
     Qt/src/PluginControl.cpp
     Qt/src/PluginControl.h
+    Qt/src/NodeExecutable.h
     Qt/src/LyricsController.cpp
     Qt/src/LyricsController.h
     Qt/src/MusicPlayer.cpp
@@ -205,6 +206,7 @@ set(RHINE_CORE_SOURCES
     Qt/src/MusicSearch.cpp
     Qt/src/MusicArchive.cpp
     Qt/src/MusicLibrary.h
+    Qt/src/MusicGrouping.h
     Qt/src/NativeHud.h
     Qt/src/NativeHudShortcuts.cpp
     Qt/src/GlobalShortcuts.cpp
@@ -334,6 +336,13 @@ set(RHINE_APP_SOURCES
     Qt/src/Glyphs.cpp
     Qt/src/Glyphs.h
     vendor/qrcodegen/qrcodegen.cpp)
+if(NOT APPLE)
+    list(APPEND RHINE_APP_SOURCES
+         Qt/src/render/ScenePostProcess.cpp
+         Qt/src/render/ScenePostProcess.h
+         Qt/src/fsr/Fsr3Backend.cpp
+         Qt/src/fsr/Fsr3Backend.h)
+endif()
 list(TRANSFORM RHINE_APP_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 # PCM output is shared by the playback service and hardware-independent regressions.
 add_library(
@@ -346,13 +355,8 @@ target_link_libraries(RhineAudioOutput PUBLIC Qt6::Core Qt6::Multimedia)
 # RhineCore 只链 Core/Gui/Network/Concurrent/Multimedia，因此这些目标留在主程序。
 set(RHINE_APP_COMPILED_SOURCES ${RHINE_APP_SOURCES})
 list(FILTER RHINE_APP_COMPILED_SOURCES EXCLUDE REGEX
-     "/(main|Engine|Icon|Hud|LyricsBackdrop|FrameProfiler|NativeScene[^/]*)\\.(cpp|h)$|/tests/|/fsr/|/fg/|/render/")
+     "/(main|Engine|Icon|Hud|LyricsBackdrop|FrameProfiler|NativeScene[^/]*|RhiScene)\\.(cpp|h)$|/tests/|/fsr/|/fg/|/render/")
 list(APPEND RHINE_CORE_SOURCES ${RHINE_APP_COMPILED_SOURCES})
-if(ANDROID)
-    list(APPEND RHINE_CORE_SOURCES
-         Qt/src/render/ScenePostProcess.cpp
-         Qt/src/fsr/Fsr3Backend.cpp)
-endif()
 list(REMOVE_ITEM RHINE_APP_SOURCES ${RHINE_APP_COMPILED_SOURCES})
 # 场景、字形、资料库与 HUD 由主应用目标直接链接。
 set(RHINE_SYSTEM_CORE RhineCore)
@@ -404,6 +408,9 @@ target_link_libraries(
     PUBLIC RhineAudioOutput Qt6::Core Qt6::Gui Qt6::Network Qt6::Concurrent Qt6::Multimedia
            $<$<PLATFORM_ID:Linux>:Qt6::DBus>
     PRIVATE Qt6::MultimediaPrivate tag)
+if(NOT RHINE_MOBILE_PLATFORM)
+    target_link_libraries(RhineCore PUBLIC RhinePlaybackCore)
+endif()
 target_compile_definitions(${RHINE_SYSTEM_CORE} PUBLIC RHINE_SQL_CACHE=$<BOOL:${RHINE_SQL_CACHE}>)
 if(RHINE_SQL_CACHE)
     target_link_libraries(${RHINE_SYSTEM_CORE} PRIVATE Qt6::Sql)
@@ -519,6 +526,9 @@ if(RHINE_WARP_PROBE)
          Qt/shaders/enhancement/opticalWarpDebug.frag)
 endif()
 set(RHINE_OPTICAL_SHADER_DEFINES)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    list(APPEND RHINE_OPTICAL_SHADER_DEFINES RHINE_SINGLE_PASS_MOTION=1)
+endif()
 # Android 合成层轻量化：最终合成的 3x3 二项柔化在采样半径 k==1 时折叠成四次半纹素 双线性采样（9 -> 4 次纹理读取）。DEFINES 是 CMake 配置期参数，Android 与桌面/iOS
 # 是 各自独立的构建树，因此这个宏只会进入 Android 的 qsb 烘焙，其它平台的着色器产物 与改动前逐字节相同，无需另起 /opticalMobile 变体、也不用在运行期切换 qrc 路径。 关掉只需
 # -DRHINE_ANDROID_QUAD_FOLD=OFF 重新配置（不改源码、不动其它平台）。
@@ -587,6 +597,34 @@ target_link_libraries(
             Qt6::Network
             Qt6::Concurrent
             Qt6::Multimedia)
+if(NOT RHINE_MOBILE_PLATFORM)
+    target_sources(RhineMusicDatabase PRIVATE Qt/tests/PlaybackServiceChecks.cpp
+                                              Qt/tests/WindowTransitionChecks.cpp)
+    # 后台可执行文件不链接 Qt Quick、QML 或任何渲染资源。
+    qt_add_executable(
+        RhinePlaybackService
+        Qt/src/playback_main.cpp
+        Qt/src/PlaybackService.cpp
+        Qt/src/PlaybackService.h
+        Qt/src/InterfaceSession.cpp
+        Qt/src/InterfaceSession.h)
+    target_link_libraries(RhinePlaybackService PRIVATE RhinePlaybackCore)
+    target_include_directories(RhinePlaybackService PRIVATE Qt/src)
+    qt_add_resources(
+        RhinePlaybackService
+        "service_icons"
+        PREFIX
+        "/icons"
+        BASE
+        "Assets/icons"
+        FILES
+        Assets/icons/icon-256.png)
+    if(UNIX)
+        set_target_properties(RhinePlaybackService PROPERTIES INSTALL_RPATH "\$ORIGIN/../lib")
+        install(TARGETS RhinePlaybackService RUNTIME DESTINATION bin)
+    endif()
+    add_dependencies(RhineMusicDatabase RhinePlaybackService)
+endif()
 if(ANDROID)
     # 平台源码、Node 运行时、包元数据与内嵌资源都在 Qt/Android.cmake 里装配。 放在 APPLE/UNIX 之前：Android 同时满足 UNIX，走错分支会把
     # PlatformLinux.cpp 编进来（它按桌面目录查找 orpheus:// 处理器）。
@@ -596,7 +634,17 @@ if(ANDROID)
 elseif(APPLE)
     message(FATAL_ERROR "macOS desktop Qt builds are no longer supported")
 elseif(UNIX)
-    message(FATAL_ERROR "Linux desktop Qt builds are no longer supported")
+    # Linux 复用同一份原生场景实现；凭据、协议交付和媒体集成由本平台文件补齐。
+    target_sources(${RHINE_SYSTEM_CORE} PRIVATE Qt/src/PlatformLinux.cpp)
+    # 显卡选择：Linux 把序号翻译成驱动认识的环境变量，且必须在 QGuiApplication
+    # 之前完成，所以单独成文件、只挂主程序。
+    target_sources(RhineMusicDatabase PRIVATE Qt/src/LinuxGraphics.cpp)
+    # Vulkan 呈现能力探测（DRI3）：只挂主程序，X11 相关逻辑不进入播放服务。
+    target_sources(RhineMusicDatabase PRIVATE Qt/src/LinuxX11.cpp Qt/src/LinuxX11.h)
+    # 安装后的程序按 AppImage 前缀查找同级 Qt 运行时；构建树仍用 CMake 生成的 kit 路径，
+    # 否则 CI 中装在独立目录的 Qt 会在运行测试时找不到。
+    set_target_properties(RhineMusicDatabase PROPERTIES INSTALL_RPATH "\$ORIGIN/../lib")
+    install(TARGETS RhineMusicDatabase RUNTIME DESTINATION bin)
 else()
     message(FATAL_ERROR "Only Android Qt builds are supported")
 endif()
@@ -618,6 +666,13 @@ if(ANDROID AND RHINE_FLUTTER_HOST_ONLY)
             _qt_internal_expose_source_file_to_ide(${target} "${android_package_source}")
         endforeach()
     endfunction()
+endif()
+if(NOT RHINE_MOBILE_PLATFORM)
+    target_sources(RhineMusicDatabase PRIVATE Qt/src/MvController.cpp Qt/src/MvController.h
+                                              Qt/src/DesktopWallpaper.cpp Qt/src/DesktopWallpaper.h
+                                              Qt/src/DesktopTray.cpp Qt/src/DesktopTray.h
+                                              Qt/src/TrayIcon.h)
+    target_link_libraries(RhineMusicDatabase PRIVATE Qt6::Widgets)
 endif()
 qt_finalize_executable(RhineMusicDatabase)
 # Android（FLUTTER-ONLY-ANDROID-20261117）：Android 包只由 Flutter 工程产出，Qt 侧只编 native。
@@ -730,6 +785,16 @@ if(MSVC)
 endif()
 add_test(NAME qt_input_method_regression COMMAND RhineInputMethodRegression)
 set_tests_properties(qt_input_method_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+qt_add_executable(RhineSearchCaretChecks Qt/tests/SearchCaretChecks.cpp)
+set_target_properties(RhineSearchCaretChecks PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+target_include_directories(RhineSearchCaretChecks PRIVATE Qt/src)
+target_link_libraries(RhineSearchCaretChecks PRIVATE Qt6::Quick)
+if(MSVC)
+    target_compile_options(RhineSearchCaretChecks PRIVATE /utf-8)
+endif()
+add_test(NAME qt_search_caret_regression COMMAND RhineSearchCaretChecks
+                                             "${CMAKE_CURRENT_SOURCE_DIR}/Qt/qml/Overlay.qml")
+set_tests_properties(qt_search_caret_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 qt_add_executable(RhineAudioPlaybackRegression Qt/tests/AudioPlaybackChecks.cpp)
 target_link_libraries(RhineAudioPlaybackRegression PRIVATE Qt6::Core Qt6::Multimedia)
 if(MSVC)
@@ -934,6 +999,12 @@ if(APPLE)
 endif()
 
 add_test(NAME qt_offline COMMAND RhineMusicDatabase --self-test)
+if(NOT IOS)
+    target_sources(RhineMusicDatabase PRIVATE Qt/tests/LoginInputChecks.cpp)
+    add_test(NAME qt_login_input_regression COMMAND RhineMusicDatabase --self-test --login-input)
+    set_tests_properties(qt_login_input_regression PROPERTIES ENVIRONMENT
+        "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;RHINE_RESOURCES=${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
+endif()
 set(RHINE_OFFLINE_QPA offscreen)
 if(APPLE)
     # AVFoundation 的状态和跳转回调依赖 Cocoa 主事件循环。
@@ -964,6 +1035,16 @@ else()
     set_tests_properties(qt_glyphs_regression qt_disc_label_cache_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 
+qt_add_executable(RhineIssue231Regression Qt/tests/Issue231Checks.cpp)
+target_link_libraries(RhineIssue231Regression PRIVATE RhineCore)
+target_include_directories(RhineIssue231Regression PRIVATE Qt/src)
+if(MSVC)
+    target_compile_options(RhineIssue231Regression PRIVATE /utf-8)
+endif()
+add_test(NAME qt_issue231_regression COMMAND RhineIssue231Regression
+                                           "${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
+set_tests_properties(qt_issue231_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 qt_add_executable(RhineNativeHudRegression Qt/tests/NativeHudChecks.cpp)
 target_compile_definitions(RhineNativeHudRegression PRIVATE RHINE_HUD_REGRESSION_TEST_MAIN)
 target_link_libraries(RhineNativeHudRegression PRIVATE RhineCore)
@@ -984,9 +1065,13 @@ if(WIN32 OR (APPLE AND NOT IOS) OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
                          PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 if(WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    if(RHINE_ENABLE_DSP)
-        find_program(RHINE_QMLTESTRUNNER qmltestrunner HINTS "${Qt6_DIR}/../../../bin" NO_DEFAULT_PATH)
-        if(RHINE_QMLTESTRUNNER)
+    find_program(RHINE_QMLTESTRUNNER qmltestrunner HINTS "${Qt6_DIR}/../../../bin" NO_DEFAULT_PATH)
+    if(RHINE_QMLTESTRUNNER)
+        add_test(NAME qt_result_list_input_regression COMMAND "${RHINE_QMLTESTRUNNER}"
+                 -input "${CMAKE_CURRENT_SOURCE_DIR}/Qt/tests/qml/tst_ResultListInput.qml")
+        set_tests_properties(qt_result_list_input_regression PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+        if(RHINE_ENABLE_DSP)
             add_test(NAME qt_tuning_input_regression COMMAND "${RHINE_QMLTESTRUNNER}"
                      -input "${CMAKE_CURRENT_SOURCE_DIR}/Qt/tests/qml/tst_TuningInput.qml")
             set_tests_properties(qt_tuning_input_regression PROPERTIES
@@ -1016,6 +1101,9 @@ set_tests_properties(qt_playback_follow_guard_regression PROPERTIES ENVIRONMENT 
 add_test(NAME qt_archive_disc_actions_regression COMMAND RhineNativeHudRegression
          "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --archive-disc-actions)
 set_tests_properties(qt_archive_disc_actions_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_archive_track_list_regression COMMAND RhineNativeHudRegression
+         "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --archive-track-list)
+set_tests_properties(qt_archive_track_list_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_test(NAME qt_portrait_cover_viewer_regression COMMAND RhineNativeHudRegression
                                                              "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
                                                              --portrait-cover-viewer)
@@ -1220,3 +1308,14 @@ endif()
 # 所有桌面 CTest 及其子进程都禁止 Host 访问平台凭据，包括走正式启动路径的用例。
 get_property(rhine_regression_tests DIRECTORY PROPERTY TESTS)
 set_property(TEST ${rhine_regression_tests} APPEND PROPERTY ENVIRONMENT "RHINE_DISABLE_PLATFORM_CREDENTIALS=1")
+
+# 回归可执行文件不随包发布，也依赖系统 Qt 的 QML 插件，跳过根目录级隐式扫描。
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
+    get_property(rhine_build_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(rhine_target IN LISTS rhine_build_targets)
+        get_target_property(rhine_target_type ${rhine_target} TYPE)
+        if(rhine_target_type STREQUAL "EXECUTABLE")
+            set_target_properties(${rhine_target} PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+        endif()
+    endforeach()
+endif()
