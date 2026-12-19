@@ -10,6 +10,28 @@
 #import <Security/Security.h>
 #import <UIKit/UIKit.h>
 
+#ifdef RHINE_APP_STORE
+int PlatformFeatures::musicAuthorization() {
+    return int([MPMediaLibrary authorizationStatus]);
+}
+
+void PlatformFeatures::requestMusicAuthorization(QObject *owner) {
+    if ([MPMediaLibrary authorizationStatus] == MPMediaLibraryAuthorizationStatusDenied) {
+        [UIApplication.sharedApplication openURL:[NSURL URLWithString:UIApplicationOpenSettingsURLString]
+                                         options:@{} completionHandler:nil];
+        return;
+    }
+    const QPointer<QObject> target(owner);
+    [MPMediaLibrary requestAuthorization:^(MPMediaLibraryAuthorizationStatus) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (target) {
+                QMetaObject::invokeMethod(target, "invalidate");
+            }
+        });
+    }];
+}
+#endif
+
 bool PlatformFeatures::isIPad() {
     static const bool isPad = [UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad;
     return isPad;

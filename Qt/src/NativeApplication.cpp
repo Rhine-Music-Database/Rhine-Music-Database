@@ -181,14 +181,19 @@ NativeApplication::NativeApplication(Host *host, Glyphs *glyphs, NativeScene *sc
             return;
         }
         const auto account = music.accountGeneration();
-        hud.confirmPluginInitialization(music.providerName(), [this, account] {
+        const auto initialize = [this, account] {
             if (music.accountGeneration() != account || music.accountExpired || music.uid.isEmpty() ||
                 m_protectedStartup != ProtectedStartup::None) {
                 return;
             }
             beginProtectedStartup(ProtectedStartup::PluginLogin);
             music.preloadPluginArchive();
-        });
+        };
+        // 首次引导中登录成功后留在引导页，完成引导时再初始化资料库。
+        if (hud.deferForOnboarding(initialize)) {
+            return;
+        }
+        hud.confirmPluginInitialization(music.providerName(), initialize);
     });
     connect(&music, &MusicLibrary::selectionRequested, this,
             [this, scene](int index, QJsonObject navigation) {
@@ -220,14 +225,21 @@ void NativeApplication::initialize() {
             Qt::UniqueConnection);
     m_scene->theme(hud.dark);
     m_scene->reduced(hud.reduced);
+    // 播放服务先于界面写入默认音量。沿用启动动画的首次判断，单独保存引导完成状态。
+    const auto onboarding = m_host->preference("onboarding");
+    const auto startupPreference = m_host->preference("startup-animation");
+    const bool firstLaunch = startupPreference.isEmpty() && m_host->preference("theme").isEmpty() &&
+                             m_host->preference("provider").isEmpty();
+    if (!m_host->offline &&
+        (onboarding == "pending" ||
+         (onboarding.isEmpty() && (firstLaunch || startupPreference == "first-run-pending")))) {
+        m_host->setPreference("onboarding", "pending");
+        hud.action("onboarding:open");
+    }
 #ifdef RHINE_APP_STORE
     constexpr bool protectedFirstLaunch = false;
     constexpr bool playStartup = false;
 #else
-    const auto startupPreference = m_host->preference("startup-animation");
-    // 播放服务先于界面启动，并会写入默认音量，不能用音量判断是否首次启动。
-    const bool firstLaunch = startupPreference.isEmpty() && m_host->preference("theme").isEmpty() &&
-                             m_host->preference("provider").isEmpty();
     // 持久化未完成状态，异常退出后仍须重新播放首次启动动画。
     const bool protectedFirstLaunch = !RHINE_MOBILE && !m_host->offline &&
                                       (firstLaunch || startupPreference == "first-run-pending");

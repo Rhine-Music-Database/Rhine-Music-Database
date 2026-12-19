@@ -49,6 +49,7 @@ Item {
     readonly property bool glassPage: (width > height || rhine.state.spotlightSearch === true) && rhine.state.glassPage === true
     readonly property real textScale: rhine.state.textScale || 1
     readonly property bool phoneLogin: rhine.state.phoneLogin === true
+    readonly property bool guideVisible: rhine.state.onboarding?.visible === true
     // 背景和原生按钮共用快捷键层。手机号表单可输入时，离屏宿主可以从该层补回焦点。
     readonly property bool phoneLoginNeedsFocus: phoneLogin && accountField.visible && !accountField.readOnly &&
         !accountField.activeFocus && !captchaField.activeFocus
@@ -59,10 +60,18 @@ Item {
 
     // 原 Main.qml 直接引用组件内部的 id，拆层后改为函数调用，效果等价。
     function focusInputLayer() {
+        if (guideLoader.item && overlay.guideVisible) {
+            guideLoader.item.forceActiveFocus();
+            return;
+        }
         inputLayer.forceActiveFocus();
     }
     // 离屏窗口失去焦点后按当前面板恢复，不能把输入框焦点一律交回快捷键层。
     function restoreInputFocus() {
+        if (guideLoader.item && overlay.guideVisible) {
+            guideLoader.item.forceActiveFocus();
+            return;
+        }
         if (settingsSearchInput.visible && rhine.state.settingsSearchFocus) {
             settingsSearchInput.forceActiveFocus();
             return;
@@ -198,6 +207,7 @@ Item {
     // 透明 QML 输入层使用原舞台坐标；可见画面由同一份字形和材质绘制。
     MouseArea {
         id: inputLayer
+        enabled: !overlay.guideVisible
         anchors.fill: parent
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton
@@ -292,6 +302,7 @@ Item {
     }
     Item {
         id: controls
+        visible: !overlay.guideVisible
         width: overlay.stageWidth
         height: 1080
         scale: overlay.stageScale
@@ -429,6 +440,7 @@ Item {
         }
     }
     TouchInput {
+        enabled: !overlay.guideVisible
         stage: overlay
         backend: rhine
     }
@@ -1040,6 +1052,54 @@ Item {
         }
     }
 
+    Loader {
+        id: guideLoader
+        anchors.fill: parent
+        z: 998
+        active: false
+        visible: active
+        enabled: overlay.guideVisible
+        opacity: 1
+        sourceComponent: Onboarding {
+            backend: rhine
+        }
+        NumberAnimation {
+            id: guideFade
+            target: guideLoader
+            property: "opacity"
+            to: 0
+            duration: rhine.state.reduced === true ? 0 : 240
+            easing.type: Easing.OutCubic
+            onStopped: {
+                if (!overlay.guideVisible) {
+                    guideLoader.active = false;
+                    Qt.callLater(overlay.focusInputLayer);
+                }
+            }
+        }
+        function syncVisible() {
+            if (overlay.guideVisible) {
+                guideFade.stop();
+                guideLoader.active = true;
+                guideLoader.opacity = 1;
+                Qt.callLater(overlay.focusInputLayer);
+            } else if (guideLoader.item) {
+                if (rhine.state.reduced === true) {
+                    guideLoader.active = false;
+                    Qt.callLater(overlay.focusInputLayer);
+                } else {
+                    guideFade.restart();
+                }
+            }
+        }
+        Component.onCompleted: syncVisible()
+        Connections {
+            target: overlay
+            function onGuideVisibleChanged() {
+                guideLoader.syncVisible();
+            }
+        }
+    }
     // macOS 沉浸式透明顶栏
     Item {
         id: macTitleBarDragArea

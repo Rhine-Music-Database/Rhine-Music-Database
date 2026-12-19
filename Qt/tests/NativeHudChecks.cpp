@@ -209,7 +209,7 @@ bool checkSettingsSchema() {
     if constexpr (PlatformFeatures::InterfaceSounds) {
         preferences.append("ui-sounds");
     }
-    preferences.append({"archive-tutorial", "window", "close-behavior", "startup-animation", "replay",
+    preferences.append({"archive-tutorial", "onboarding", "window", "close-behavior", "startup-animation", "replay",
                         "official-player"});
     const QVector<QPair<SettingsSchema::SectionId, QStringList>> expectedRows{
         {SettingsSchema::SectionId::Audio, audio},
