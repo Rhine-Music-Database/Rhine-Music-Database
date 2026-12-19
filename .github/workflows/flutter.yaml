@@ -363,6 +363,7 @@ jobs:
             clang cmake ninja-build pkg-config file \
             build-essential binutils libgl1-mesa-dev \
             libasound2-dev \
+            libcurl4-openssl-dev \
             libgtk-3-dev \
             libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 \
