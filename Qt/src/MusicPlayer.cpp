@@ -3,6 +3,7 @@
 #include "SentryTelemetry.h"
 #endif
 #include "ProviderRegistry.h"
+#include "LocalPlaybackAccess.h"
 #include <QFileInfo>
 #include <QUrl>
 #include <QJsonDocument>
@@ -314,8 +315,10 @@ void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std:
     m_playAttemptId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     m_playAttemptClock.restart();
 #endif
-    if (track["kind"] != "song" || (m_api->provider == "local" && track["provider"] != "local") ||
-        (m_api->provider != "local" && track["provider"] == "local")) {
+    if (track["kind"] != "song") {
+        return;
+    }
+    if (m_api->provider == "local" && track["provider"] != "local") {
         return;
     }
     m_reporter.onTrackFinished(QStringLiteral("switched"), state["position"].toDouble());
@@ -384,10 +387,10 @@ void MusicPlayer::loadQueue(const QJsonArray &ids, const QJsonArray &known) {
 void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bool alreadyPlaying,
                           const QJsonObject &adoptedAudio, const QString &previousTrackIdentity) {
     if (track["provider"] == "local" && !alreadyPlaying) {
-        const QUrl source(track["url"].toString());
-        if (m_api->provider != "local" || !source.isLocalFile() ||
-            !QFileInfo(source.toLocalFile()).isReadable()) {
-            fail(QStringLiteral("本地文件无法访问，请检查文件位置或重新扫描"), FailureReason::LocalAccess);
+        const auto issue = LocalPlaybackAccess::inspect(track, m_api->provider);
+        if (issue != LocalPlaybackAccess::Issue::None) {
+            fail(LocalPlaybackAccess::message(issue), FailureReason::LocalAccess,
+                 LocalPlaybackAccess::failureDetails(issue));
             return;
         }
     }
@@ -429,10 +432,13 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
     }
     if (track["provider"] == "local") {
         const auto url = QUrl(track["url"].toString());
-        if (!alreadyPlaying && (m_api->provider != "local" || !url.isLocalFile() ||
-                                !QFileInfo(url.toLocalFile()).isReadable())) {
-            fail(QStringLiteral("本地文件无法访问，请检查文件位置或重新扫描"), FailureReason::LocalAccess);
-            return;
+        if (!alreadyPlaying) {
+            const auto issue = LocalPlaybackAccess::inspect(track, m_api->provider);
+            if (issue != LocalPlaybackAccess::Issue::None) {
+                fail(LocalPlaybackAccess::message(issue), FailureReason::LocalAccess,
+                     LocalPlaybackAccess::failureDetails(issue));
+                return;
+            }
         }
         m_host->mediaMetadata(track["title"].toString(), track["artist"].toString(),
                               track["album"].toString(), track["cover"].toString());
