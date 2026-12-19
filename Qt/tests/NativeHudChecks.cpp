@@ -12835,7 +12835,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
                 return cmd[0] == "image" && cmd[1] == key && cmd[4].toDouble() > 100;
             });
         };
-        for (const auto &kind : {"playlist", "album"}) {
+        for (const auto &kind : {"playlist", "album", "artist"}) {
             library.current = library.directory->item = MusicData::item(kind, "cover-test", "封面测试");
             library.coverImage.clear();
             QElapsedTimer wait;
