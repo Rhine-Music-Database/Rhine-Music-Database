@@ -248,25 +248,31 @@ void song(Painter &paint, const State &state, double x, const QRectF &row, doubl
             paint.fill(badge, background);
             paint.vlabel(quality, badge.x() + 6., centerY, 10.5, badgeWidth - 12., "demibold");
         }
-        auto detail = state.artist;
-        if (detail.isEmpty()) {
-            detail = state.hasTrack ? QStringLiteral("未知歌手") : RHINE_HUD_BRAND " / MUSIC DATABASE";
-        }
-        constexpr double artistScrollSpeed = 43.;
-        const double excess = paint.glyphs.width(detail, 13) - infoWidth;
-        const double duration = excess / artistScrollSpeed;
-        const double elapsed = state.albumScrollTime;
-        if (elapsed >= 0 && !state.artist.isEmpty() && infoWidth > 0 && excess > 0 && elapsed < duration + 2.) {
-            const double offset = std::clamp(elapsed - 1., 0., duration) * artistScrollSpeed;
-            auto &commands = paint.drawing.commands;
-            commands.append(QJsonArray{"save"});
-            commands.append(QJsonArray{"clip", infoX, yAt(58), infoWidth, 25 * heightScale});
-            commands.append(
-                QJsonArray{"text", detail, infoX - offset, yAt(58), 13 * scale, "regular", 0, paint.muted});
-            commands.append(QJsonArray{"restore"});
-            paint.drawing.albumScrolling = true;
+        if (state.failed) {
+            const auto status = state.status.isEmpty() ? QStringLiteral("音频连接中断") : state.status;
+            paint.label(status, infoX, yAt(58) - 1 * extra, 13, infoWidth, "demibold");
         } else {
-            paint.label(detail, infoX, yAt(58) - 1 * extra, 13, infoWidth, "regular", true);
+            auto detail = state.artist;
+            if (detail.isEmpty()) {
+                detail = state.hasTrack ? QStringLiteral("未知歌手") : RHINE_HUD_BRAND " / MUSIC DATABASE";
+            }
+            constexpr double artistScrollSpeed = 43.;
+            const double excess = paint.glyphs.width(detail, 13) - infoWidth;
+            const double duration = excess / artistScrollSpeed;
+            const double elapsed = state.albumScrollTime;
+            if (elapsed >= 0 && !state.artist.isEmpty() && infoWidth > 0 && excess > 0 &&
+                elapsed < duration + 2.) {
+                const double offset = std::clamp(elapsed - 1., 0., duration) * artistScrollSpeed;
+                auto &commands = paint.drawing.commands;
+                commands.append(QJsonArray{"save"});
+                commands.append(QJsonArray{"clip", infoX, yAt(58), infoWidth, 25 * heightScale});
+                commands.append(
+                    QJsonArray{"text", detail, infoX - offset, yAt(58), 13 * scale, "regular", 0, paint.muted});
+                commands.append(QJsonArray{"restore"});
+                paint.drawing.albumScrolling = true;
+            } else {
+                paint.label(detail, infoX, yAt(58) - 1 * extra, 13, infoWidth, "regular", true);
+            }
         }
         if (state.hasTrack) {
             paint.hit({x, yAt(14), width, 74 * heightScale}, "player:lyrics", "当前歌曲歌词");

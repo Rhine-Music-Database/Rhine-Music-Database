@@ -2652,6 +2652,12 @@ bool checkModernPlayerBar(Glyphs &glyphs) {
             return command.size() == 8 && command.at(0) == "text" && command.at(1).toString().contains(part);
         });
     };
+    const auto hasEmptyText = [](const PlayerBar::Drawing &drawing) {
+        return std::any_of(drawing.commands.cbegin(), drawing.commands.cend(), [](const QJsonValue &entry) {
+            const auto command = entry.toArray();
+            return command.size() == 8 && command.at(0) == "text" && command.at(1).toString().isEmpty();
+        });
+    };
     const auto verticallyCentered = [&](const QJsonArray &command, double baseSize, double centerY) {
         if (command.isEmpty()) {
             return false;
@@ -2789,6 +2795,85 @@ bool checkModernPlayerBar(Glyphs &glyphs) {
         hasTextContaining(scrollDrawing, "示例专辑")) {
         qCritical() << "现代底栏第二行歌手滚动轨道回归";
         return false;
+    }
+
+    const QString failureStatus = QStringLiteral("后台播放服务已断开，请重新打开应用");
+    auto failed = modern;
+    failed.failed = true;
+    failed.quality.clear();
+    failed.status = failureStatus;
+    for (const bool glass : {false, true}) {
+        const auto drawing = render(glass, failed, rowFor(glass));
+        if (!hasText(drawing, failureStatus) || !hasText(drawing, state.title) ||
+            hasTextContaining(drawing, state.artist) || hasTextContaining(drawing, "示例专辑")) {
+            qCritical() << "现代底栏播放失败时未显示完整错误文案，或仍显示歌手信息" << glass;
+            return false;
+        }
+    }
+
+    auto failedWithoutStatus = failed;
+    failedWithoutStatus.status.clear();
+    for (const bool glass : {false, true}) {
+        const auto drawing = render(glass, failedWithoutStatus, rowFor(glass));
+        if (!hasText(drawing, QStringLiteral("音频连接中断")) || !hasText(drawing, state.title) ||
+            hasTextContaining(drawing, state.artist) || hasEmptyText(drawing)) {
+            qCritical() << "现代底栏播放失败且状态为空时未显示音频连接中断回退，或仍显示歌手/空文案" << glass;
+            return false;
+        }
+    }
+
+    auto failedScrolling = failed;
+    failedScrolling.artist = QStringLiteral("这是一个用于验证播放失败时不会被滚动显示的特别长歌手名称");
+    failedScrolling.albumScrollTime = 2.;
+    for (const bool glass : {false, true}) {
+        const auto drawing = render(glass, failedScrolling, rowFor(glass));
+        if (drawing.albumScrolling || hasTextContaining(drawing, QStringLiteral("这是一个用于验证播放失败时")) ||
+            !hasText(drawing, failureStatus) || !hasText(drawing, state.title)) {
+            qCritical() << "现代底栏播放失败时仍滚动或显示歌手文本" << glass;
+            return false;
+        }
+    }
+
+    auto recovered = modern;
+    recovered.failed = false;
+    recovered.quality = state.quality;
+    recovered.status = failureStatus;
+    for (const bool glass : {false, true}) {
+        const auto row = rowFor(glass);
+        const auto drawing = render(glass, recovered, row);
+        const auto normalDrawing = render(glass, modern, row);
+        if (drawing.commands != normalDrawing.commands || drawing.hits != normalDrawing.hits ||
+            !hasText(drawing, state.title) || !hasText(drawing, state.artist) || !hasText(drawing, state.quality) ||
+            hasTextContaining(drawing, failureStatus)) {
+            qCritical() << "现代底栏解除失败后未恢复标题、歌手与音质，或仍把残留状态当副标题" << glass;
+            return false;
+        }
+    }
+    auto recoveredScrolling = scrolling;
+    recoveredScrolling.failed = false;
+    recoveredScrolling.status = failureStatus;
+    const auto recoveredScrollDrawing = render(false, recoveredScrolling, rowFor(false));
+    if (!recoveredScrollDrawing.albumScrolling || !hasText(recoveredScrollDrawing, recoveredScrolling.artist) ||
+        hasTextContaining(recoveredScrollDrawing, failureStatus)) {
+        qCritical() << "现代底栏解除失败后未恢复正常歌手滚动行为";
+        return false;
+    }
+
+    for (const bool glass : {false, true}) {
+        auto classicFailed = failed;
+        classicFailed.modernBar = false;
+        const auto drawing = render(glass, classicFailed, rowFor(glass));
+        if (!hasText(drawing, failureStatus) || !hasText(drawing, state.title)) {
+            qCritical() << "经典底栏播放失败时丢失错误状态或歌名" << glass;
+            return false;
+        }
+        auto classicWithoutStatus = classicFailed;
+        classicWithoutStatus.status.clear();
+        const auto fallbackDrawing = render(glass, classicWithoutStatus, rowFor(glass));
+        if (!hasText(fallbackDrawing, QStringLiteral("音频连接中断")) || !hasText(fallbackDrawing, state.title)) {
+            qCritical() << "经典底栏播放失败且状态为空时丢失音频连接中断回退或歌名" << glass;
+            return false;
+        }
     }
     return true;
 }
