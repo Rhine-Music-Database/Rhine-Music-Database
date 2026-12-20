@@ -98,6 +98,25 @@ bool sentryPlaybackFailureRegression() {
     normalized.code = QStringLiteral("Provider.Timeout");
     ok &= check(RhineSentry::playbackFailureContext(normalized)["code"].toString() == "provider.timeout",
                 "Playback failure codes are normalized without changing their semantic value");
+    for (const auto &reason :
+         {QStringLiteral("provider_mismatch"), QStringLiteral("local_source_invalid_url"),
+          QStringLiteral("local_file_missing"), QStringLiteral("local_file_unreadable")}) {
+        RhineSentry::PlaybackFailure local;
+        local.stage = RhineSentry::PlaybackFailureStage::LocalFileAccess;
+        local.code = reason;
+        local.localSource = true;
+        local.details = QJsonObject{{"failureReason", reason},
+                                    {"localSource", true},
+                                    {"path", "C:/private/user/private.flac"},
+                                    {"title", "private title"}};
+        const auto localContext = RhineSentry::playbackFailureContext(local);
+        ok &= check(localContext["stage"].toString() == "local_file_access" &&
+                        localContext["code"].toString() == reason &&
+                        localContext["failureReason"].toString() == reason &&
+                        localContext["localSource"].toBool() && !localContext.contains("path") &&
+                        !localContext.contains("title"),
+                    "local access telemetry preserves its controlled reason without private track data");
+    }
     ok &= check(RhineSentry::playbackFailureStageForBackendCategory(6) ==
                     RhineSentry::PlaybackFailureStage::Output &&
                     RhineSentry::playbackFailureCodeForBackendCategory(6) == "output_failure" &&
