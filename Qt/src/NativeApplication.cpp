@@ -8,6 +8,9 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonDocument>
+#ifdef USE_MUSICKIT_MOCK
+#include <QTimer>
+#endif
 #include <algorithm>
 #include <cmath>
 
@@ -236,6 +239,27 @@ void NativeApplication::initialize() {
         m_host->setPreference("onboarding", "pending");
         hud.action("onboarding:open");
     }
+#ifdef USE_MUSICKIT_MOCK
+    if (qEnvironmentVariableIntValue("ECHO_ONBOARDING_SMOKE")) {
+        connect(&music, &MusicLibrary::pluginLoginSucceeded, this, [this] {
+            if (!m_host->authenticated() || music.uid != "apple") {
+                qFatal("MusicKit onboarding did not persist the connection");
+            }
+            music.api.call("search", {"回声", "song", 0}, [](MusicReply reply) {
+                if (!reply.ok() || reply.value.toObject()["items"].toArray().size() != 1) {
+                    qFatal("MusicKit onboarding search failed");
+                }
+                fprintf(stderr, "Echo MusicKit onboarding search passed\n");
+                fflush(stderr);
+            });
+        }, Qt::SingleShotConnection);
+        QTimer::singleShot(500, this, [this] {
+            hud.action("onboarding:open");
+            hud.action("onboarding:platform");
+            hud.action("onboarding:authorize");
+        });
+    }
+#endif
 #ifdef RHINE_APP_STORE
     constexpr bool protectedFirstLaunch = false;
     constexpr bool playStartup = false;
