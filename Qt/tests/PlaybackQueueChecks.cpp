@@ -1,7 +1,9 @@
 #include "PlaybackQueue.h"
 #include "MusicPlayer.h"
 #include "AppStorage.h"
+#include "MediaLoadDiagnostics.h"
 #include "MusicApi.h"
+#include "ProviderRegistry.h"
 #include "LocalPlaybackAccess.h"
 #include "TransitionTestTrack.h"
 #ifdef Q_OS_WIN
@@ -90,6 +92,12 @@ class AudioPlayerRegression {
 
     static void pollWindowsFixture(Host &host) {
         host.audio->checkApplePlayback();
+    }
+#endif
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    static void failNativePlaybackOpens(Host &host) {
+        host.ensureAudioPlayer();
+        host.audio->nativePlaybackOpenGate = [](const QUrl &, bool) { return false; };
     }
 #endif
 };
@@ -322,6 +330,110 @@ void checkPlaybackRecovery(const QString &path, const auto &check) {
               waitFor(hasError, 5500) && !host.mediaState()["recoverable"].toBool(),
           "a mid-playback 404 remains non-recoverable");
     player.stop();
+}
+
+void checkOnlineLoadDiagnostics(const QString &path, const auto &check) {
+    const QJsonObject descriptor{
+        {"schemaVersion", 2},
+        {"apiVersion", "2.1"},
+        {"id", "alpha"},
+        {"display", QJsonObject{{"name", "Alpha"}, {"label", "ALPHA"}}},
+        {"capabilities", QJsonObject{{"playback", true}}},
+        {"operations", QJsonObject{{"playback", true}}},
+        {"media", QJsonObject{{"hosts", QJsonArray{"media.alpha.example"}},
+                               {"allowHttp", false},
+                               {"schemePolicy", "https"}}},
+    };
+    Host host(path, true);
+    ProviderRegistry::instance().load(path, QJsonArray{QJsonObject{{"manifest", descriptor}}});
+    host.offline = false;
+    host.setProvider(QStringLiteral("alpha"));
+    MusicApi api(&host);
+    api.provider = QStringLiteral("alpha");
+    MusicPlayer player(&host, &api);
+
+    QString resolvedUrl;
+    int playbackRequests = 0;
+    host.fixture = [&](const QString &route, const QJsonObject &) {
+        if (!route.endsWith(QStringLiteral("/playback"))) {
+            return QJsonObject{{"body", QJsonObject{{"code", 500}}}};
+        }
+        ++playbackRequests;
+        return QJsonObject{{"body",
+                            QJsonObject{{"code", 200},
+                                        {"value", QJsonObject{{"url", resolvedUrl},
+                                                                    {"format", "mp3"},
+                                                                    {"br", 320}}}}}};
+    };
+
+    auto settings = AppStorage::settings();
+    const QVariant previousTransition = settings.value("panel/apple-smart-transition");
+    settings.setValue("panel/apple-smart-transition", QStringLiteral("off"));
+    settings.sync();
+
+    const QString expectedSourceMessage = QStringLiteral("音频地址不受支持，请检查音源设置后重试");
+    const auto rejected = [&](const QString &url, const QString &label, const char *reasonName) {
+        resolvedUrl = url;
+        const int before = playbackRequests;
+        player.play(song(label));
+        check(waitFor([&] { return player.failed; }, 3000) && playbackRequests == before + 1 &&
+                  host.lastMediaLoadFailure() == MediaLoadFailure::SourceRejected &&
+                  player.status == expectedSourceMessage && !player.status.contains("secret-249") &&
+                  !player.status.contains("secret-250"),
+              reasonName);
+        player.tick(0, true);
+        waitFor([&] { return playbackRequests != before + 1; }, 120);
+        check(player.failed && playbackRequests == before + 1,
+              "a rejected online source stays failed without an automatic retry");
+        player.stop();
+    };
+    rejected(QStringLiteral("http://media.alpha.example/private/track.mp3?token=secret-249"),
+             QStringLiteral("online-scheme-reject"),
+             "an HTTP online source is rejected by its registered scheme policy");
+    rejected(QStringLiteral("https://untrusted.alpha.example/private/track.mp3?token=secret-250"),
+             QStringLiteral("online-host-reject"),
+             "an untrusted online host is rejected without exposing its query parameters");
+
+    resolvedUrl = QStringLiteral("https://media.alpha.example/private/track.mp3?token=secret-251");
+    int before = playbackRequests;
+    player.play(song("online-trusted-normal"));
+    check(waitFor([&] { return !player.loading && playbackRequests == before + 1; }, 3000) &&
+              !player.failed && player.status.startsWith(QStringLiteral("正在播放：")) &&
+              host.lastMediaLoadFailure() == MediaLoadFailure::None,
+          "a trusted HTTPS online source keeps the normal load path");
+    player.stop();
+
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    AudioPlayerRegression::failNativePlaybackOpens(host);
+    settings.setValue("panel/apple-smart-transition", QStringLiteral("on"));
+    settings.sync();
+    resolvedUrl = QStringLiteral("https://media.alpha.example/track.mp3?token=secret-native-249");
+    before = playbackRequests;
+    player.play(song("online-native-open-failure"));
+    const QString nativeMessage = QStringLiteral("播放组件启动失败，请重试");
+    check(waitFor([&] { return player.failed; }, 3000) && playbackRequests == before + 1 &&
+              host.lastMediaLoadFailure() == MediaLoadFailure::NativeBackendOpenFailed &&
+              mediaLoadFailureRecoverable(MediaLoadFailure::NativeBackendOpenFailed) &&
+              player.status == nativeMessage && !player.status.contains("secret-native-249"),
+          "a synchronous native playback open failure reports a recoverable diagnostic");
+    player.tick(0, true);
+    waitFor([&] { return playbackRequests != before + 1; }, 120);
+    check(player.failed && playbackRequests == before + 1,
+          "a native open failure does not retry before the user asks");
+    player.toggle();
+    check(waitFor([&] { return playbackRequests == before + 2 && player.failed; }, 3000) &&
+              host.lastMediaLoadFailure() == MediaLoadFailure::NativeBackendOpenFailed &&
+              player.status == nativeMessage,
+          "the user can retry an online track after a native playback open failure");
+    player.stop();
+#endif
+
+    if (previousTransition.isValid()) {
+        settings.setValue("panel/apple-smart-transition", previousTransition);
+    } else {
+        settings.remove("panel/apple-smart-transition");
+    }
+    settings.sync();
 }
 
 void checkLocalPlaybackDiagnostics(const QString &path, const auto &check) {
@@ -815,6 +927,7 @@ int main(int argc, char **argv) {
 
     checkPlaybackRecovery(directory.path(), check);
     checkLocalPlaybackDiagnostics(directory.path(), check);
+    checkOnlineLoadDiagnostics(directory.path(), check);
 
     qInfo() << "Playback queue core tests:" << testCount << (passed ? "passed" : "FAILED");
     return passed ? 0 : 1;
