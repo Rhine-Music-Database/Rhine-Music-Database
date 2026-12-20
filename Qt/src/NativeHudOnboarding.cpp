@@ -90,6 +90,7 @@ QJsonObject NativeHud::onboardingState() const {
         guide["preset"] = SettingsSchema::read(*SettingsSchema::find("playback-preset"), settingsContext()).canonical;
     } else if (m_onboardingPage == "privacy") {
 #if RHINE_SENTRY
+        guide["consentAction"] = QLatin1String(RhineSentry::ConsentKey);
         guide["configured"] = !m_host->offline && RhineSentry::configured();
         guide["enabled"] = !m_host->offline && RhineSentry::enabled();
         guide["active"] = RhineSentry::active();

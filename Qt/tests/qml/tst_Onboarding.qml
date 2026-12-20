@@ -92,7 +92,7 @@ Item {
             verify(!findButton(guide, "亮色").visible)
             click("莱茵", "setting:case-appearance:classic")
             click("继续  →", "onboarding:privacy")
-            showPage("privacy", {configured: true, enabled: true, active: true})
+            showPage("privacy", {configured: true, enabled: true, active: true, consentAction: "sentry-consent"})
             click("发送使用与诊断数据 · 开启", "sentry-consent")
             click("完成设置", "onboarding:finish")
         }

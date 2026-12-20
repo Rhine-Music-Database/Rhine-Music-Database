@@ -717,7 +717,7 @@ FocusScope {
                 text: selected ? "发送使用与诊断数据 · 开启" : "发送使用与诊断数据 · 关闭"
                 selected: root.guide.enabled === true
                 detail: selected && !root.guide.active ? "下次启动生效" : "点击切换"
-                onClicked: root.backend.action("sentry-consent")
+                onClicked: root.backend.action(root.guide.consentAction)
             }
         }
     }
