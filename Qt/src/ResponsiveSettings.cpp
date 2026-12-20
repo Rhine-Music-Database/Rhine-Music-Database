@@ -1,5 +1,8 @@
 #include "ResponsiveHudLayout.h"
+#include "AcousticTuning.h"
+#include "PlaybackCapabilities.h"
 #include <algorithm>
+#include <array>
 
 namespace {
 constexpr double Left = 20.;
@@ -37,10 +40,6 @@ bool isNumeric(SettingKind kind) {
     return kind == SettingKind::Slider || kind == SettingKind::Stepper;
 }
 
-QString settingNote(const SettingsSchema::SettingDescriptor &descriptor) {
-    return descriptor.showDescription ? descriptor.description : descriptor.restartHint;
-}
-
 // 声学孔径的投影、外缘和凹槽共用同一中心轴；曲面只占主入口右侧。
 void acousticAperture(ResponsiveHudCanvas &c, const QRectF &face) {
     const double x = face.right() - 80.;
@@ -68,8 +67,114 @@ void acousticAperture(ResponsiveHudCanvas &c, const QRectF &face) {
     c.restore();
 }
 
+// 声学调音卡片右侧的谐波频响矩阵：以正交频段轨道与双层频响曲线呼应上方声学孔径。
+void acousticHarmonicMatrix(ResponsiveHudCanvas &c, const QRectF &face) {
+    const bool glass = c.glass();
+    const double cy = face.center().y() + 2.;
+    const double left = face.left() + 190.;
+    const double right = face.right() - 28.;
+    const double x0 = right - 104.;
+    constexpr double Step = 24.;
+    const QJsonArray axisColor = glass ? QJsonArray{.58, .67, .82, .36} : QJsonArray{.67, .73, .69, .36};
+    const QJsonArray railColor = glass ? QJsonArray{.58, .67, .82, .16} : QJsonArray{.67, .73, .69, .16};
+    const QJsonArray tickColor = glass ? QJsonArray{.68, .77, .90, .42} : QJsonArray{.74, .79, .73, .42};
+    const QJsonArray primaryCurve = glass ? c.ink : QJsonArray{.94, .95, .91, .94};
+    const QJsonArray phaseCurve = glass ? QJsonArray{.70, .78, .90, .38} : QJsonArray{.74, .79, .73, .38};
+    const QJsonArray accent = glass ? c.amber : QJsonArray{.949, .675, .161, 1.};
+    QJsonArray envelopeFill = accent;
+    envelopeFill[3] = glass ? .16 : .14;
+    QJsonArray accentStem = accent;
+    accentStem[3] = .65;
+    const QJsonArray nodeCore = glass ? c.paper : QJsonArray{.105, .135, .123, 1.};
+    const QJsonArray nodeEdge = glass ? c.ink : QJsonArray{.84, .88, .82, .85};
+
+    c.save();
+    c.clip(face);
+
+    // 1. 水平 0 dB 主基准线与上下辅助线。
+    c.fill({left, cy, right - left, .8}, axisColor);
+    c.fill({left + 8., cy - 22., right - left - 12., .6}, railColor);
+    c.fill({left + 8., cy + 22., right - left - 12., .6}, railColor);
+
+    // 2. 五条等距垂直频段轨道与精密刻度端帽。
+    constexpr std::array<double, 5> Offsets{7., -10., 4., -16., -3.};
+    QString primaryPath;
+    QString secondaryPath;
+    double lastY = cy + Offsets[0];
+    double lastPhaseY = cy + Offsets[0] * .55 + 4.;
+    for (int i = 0; i < 5; ++i) {
+        const double x = x0 + i * Step;
+        const double y = cy + Offsets[i];
+        const double phaseY = cy + Offsets[i] * .55 + 4.;
+        c.fill({x - .4, cy - 28., .8, 56.}, railColor);
+        c.fill({x - 2., cy - 28., 4., .8}, tickColor);
+        c.fill({x - 2., cy + 27.2, 4., .8}, tickColor);
+        if (i == 0) {
+            primaryPath = QStringLiteral("M %1 %2").arg(x).arg(y);
+            secondaryPath = QStringLiteral("M %1 %2").arg(x).arg(phaseY);
+        } else {
+            const double cx = x - Step * .5;
+            primaryPath += QStringLiteral(" C %1 %2 %1 %3 %4 %3").arg(cx).arg(lastY).arg(y).arg(x);
+            secondaryPath +=
+                QStringLiteral(" C %1 %2 %1 %3 %4 %3").arg(cx).arg(lastPhaseY).arg(phaseY).arg(x);
+        }
+        lastY = y;
+        lastPhaseY = phaseY;
+    }
+
+    // 4. 半透明频响包络与双层谐波曲线。
+    const QString envelopePath = primaryPath +
+        QStringLiteral(" L %1 %2 L %3 %2 Z").arg(x0 + 4. * Step).arg(cy).arg(x0);
+    c.commands.append(QJsonArray{"fill-path", envelopePath, envelopeFill});
+    c.commands.append(QJsonArray{"path", secondaryPath, .9, phaseCurve});
+    c.commands.append(QJsonArray{"path", primaryPath, 1.8, primaryCurve});
+
+    // 5. 峰值频段（第 4 轨）金琥珀信号茎与焦点方点，其余频段绘制精密校准节点。
+    for (int i = 0; i < 5; ++i) {
+        const double x = x0 + i * Step;
+        const double y = cy + Offsets[i];
+        if (i == 3) {
+            c.fill({x - .6, y, 1.2, cy - y}, accentStem);
+            c.border({x - 6., y - 6., 12., 12.}, accent);
+            c.fill({x - 3., y - 3., 6., 6.}, accent);
+        } else {
+            c.fill({x - 2.25, y - 2.25, 4.5, 4.5}, nodeCore);
+            c.border({x - 2.25, y - 2.25, 4.5, 4.5}, nodeEdge);
+        }
+    }
+
+    c.restore();
+}
+
 void categoryIndex(ResponsiveHudCanvas &c, const QVector<ResponsiveHudLayout::SettingsCategory> &categories,
-                   double top, double rowHeight, const QString &provider, const QString &focus) {
+                   double top, double rowHeight, const QString &provider, const QString &focus,
+                   bool showTuning) {
+    const auto drawFeatured = [&](const QRectF &rect, const QString &title, const QString &subtitleText,
+                                  const QString &route, bool tuningCard) {
+        if (!rect.intersects({Left, 0., Width, c.contentBottom})) {
+            return;
+        }
+        const bool glass = c.glass();
+        const QJsonArray face = glass ? c.surface : QJsonArray{.105, .135, .123, 1.};
+        const QJsonArray label = glass ? c.ink : QJsonArray{.965, .96, .935, 1.};
+        const QJsonArray subtitle = glass ? c.muted : QJsonArray{.76, .80, .74, 1.};
+        c.fill(rect, face);
+        if (tuningCard) {
+            acousticHarmonicMatrix(c, rect);
+        } else {
+            acousticAperture(c, rect);
+        }
+        c.fill({rect.left() + 14., rect.top() + 15., 16., 2.},
+               glass ? c.amber : QJsonArray{.949, .675, .161, 1.});
+        c.text(title, rect.left() + 15., rect.top() + 25., 22., 170., "demibold", label);
+        c.text(subtitleText, rect.left() + 15., rect.top() + 58., 12., 164., "regular", subtitle);
+        c.icon("right", rect.right() - 20., rect.center().y() - 6., 12., label);
+        if (focus == route) {
+            c.fill({rect.left(), rect.top() + 9., 2., rect.height() - 18.}, c.amber);
+        }
+        c.hit(rect, route, title);
+    };
+
     const auto draw = [&](const char *id, const QRectF &rect, bool featured = false, bool paired = false) {
         const auto category = std::find_if(categories.cbegin(), categories.cend(),
                                            [id](const auto &item) { return item.id == QLatin1String(id); });
@@ -78,32 +183,22 @@ void categoryIndex(ResponsiveHudCanvas &c, const QVector<ResponsiveHudLayout::Se
         }
         const auto route = "settings:category:" + category->id;
         if (featured) {
-            const bool glass = c.glass();
-            const QJsonArray face = glass ? c.surface : QJsonArray{.105, .135, .123, 1.};
-            const QJsonArray label = glass ? c.ink : QJsonArray{.965, .96, .935, 1.};
-            const QJsonArray subtitle = glass ? c.muted : QJsonArray{.76, .80, .74, 1.};
-            c.fill(rect, face);
-            acousticAperture(c, rect);
-            c.fill({rect.left() + 14., rect.top() + 15., 16., 2.},
-                   glass ? c.amber : QJsonArray{.949, .675, .161, 1.});
-            c.text(category->name, rect.left() + 15., rect.top() + 25., 22., 170., "demibold", label);
-            c.text("音质 · 输出设备", rect.left() + 15., rect.top() + 58., 12., 164., "regular", subtitle);
-            c.icon("right", rect.right() - 20., rect.center().y() - 6., 12., label);
-        } else {
-            const double y = rect.center().y();
-            if (paired) {
-                c.fill(rect, c.surface);
-            }
-            c.fill({rect.left(), rect.bottom() - .8, rect.width(), .8}, c.line);
-            c.icon(category->icon, rect.left() + 12., y - 9., 18., c.ink);
-            c.text(category->name, rect.left() + 41., y - 9., 15., rect.width() - 64., "demibold");
-            if (category->id == "sources") {
-                constexpr double ProviderWidth = 146.;
-                const double left = rect.right() - 38. - std::min(ProviderWidth, c.measure(provider, 12.));
-                c.text(provider, left, y - 8., 12., ProviderWidth, "regular", c.muted);
-            }
-            c.icon("right", rect.right() - 23., y - 6., 12., c.muted);
+            drawFeatured(rect, category->name, QStringLiteral("音质 · 输出设备"), route, false);
+            return;
         }
+        const double y = rect.center().y();
+        if (paired) {
+            c.fill(rect, c.surface);
+        }
+        c.fill({rect.left(), rect.bottom() - .8, rect.width(), .8}, c.line);
+        c.icon(category->icon, rect.left() + 12., y - 9., 18., c.ink);
+        c.text(category->name, rect.left() + 41., y - 9., 15., rect.width() - 64., "demibold");
+        if (category->id == "sources") {
+            constexpr double ProviderWidth = 146.;
+            const double left = rect.right() - 38. - std::min(ProviderWidth, c.measure(provider, 12.));
+            c.text(provider, left, y - 8., 12., ProviderWidth, "regular", c.muted);
+        }
+        c.icon("right", rect.right() - 23., y - 6., 12., c.muted);
         if (focus == route) {
             c.fill({rect.left(), rect.top() + 9., 2., rect.height() - 18.}, c.amber);
         }
@@ -111,9 +206,14 @@ void categoryIndex(ResponsiveHudCanvas &c, const QVector<ResponsiveHudLayout::Se
     };
 
     const double split = Width * .41;
-    const double pairTop = top + AudioFaceHeight + 6.;
-    const double listTop = pairTop + CategoryPairHeight + IndexGap;
+    double pairTop = top + AudioFaceHeight + 6.;
     draw("playback", {Left, top, Width, AudioFaceHeight}, true);
+    if (showTuning) {
+        drawFeatured({Left, pairTop, Width, AudioFaceHeight}, QStringLiteral("声学调音"),
+                     QStringLiteral("均衡 · 空间 · 动态"), QStringLiteral("tuning"), true);
+        pairTop += AudioFaceHeight + 6.;
+    }
+    const double listTop = pairTop + CategoryPairHeight + IndexGap;
     const bool hasLyrics = std::any_of(categories.cbegin(), categories.cend(), [](const auto &category) {
         return category.id == "lyrics";
     });
@@ -272,6 +372,9 @@ void settingsOptions(ResponsiveHudCanvas &c, const SettingsCard::RowModel &row, 
 }
 
 double ResponsiveHudLayout::settingsContentTop() const {
+    if (m_settings && (m_settings->tuningTab == "choose" || m_settings->tuningTab == "basic")) {
+        return SearchTop;
+    }
     return SearchTop + std::max(SearchHeight, m_settingsTouchSize) + SearchGap;
 }
 
@@ -288,7 +391,9 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
     const double categoryHeight = std::max(52., touchSize);
     const double resultHeight = std::max(54., touchSize);
     const double contentTop = settingsContentTop();
-    if (!source["dark"].toBool()) {
+    if (!page.tuningTab.isEmpty() && !c.glass() && !source["dark"].toBool()) {
+        c.muted = {.32, .35, .31, 1.};
+    } else if (page.tuningTab.isEmpty() && !source["dark"].toBool()) {
         c.paper = {239 / 255., 237 / 255., 233 / 255., 1};
         c.ink = {18 / 255., 19 / 255., 20 / 255., 1};
         c.muted = {82 / 255., 86 / 255., 84 / 255., 1};
@@ -304,9 +409,12 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
     double titleLeft = Left;
     if (!page.showCategories) {
         const QRectF back{10., 55., touchSize, touchSize};
-        const auto route = page.searching ? QStringLiteral("settings:clear-search")
-                                         : QStringLiteral("settings:index");
-        const auto label = page.searching ? QStringLiteral("退出搜索") : QStringLiteral("返回设置");
+        const auto route = page.searching                ? QStringLiteral("settings:clear-search")
+                           : source["modal"] == "tuning" ? QStringLiteral("settings")
+                                                         : QStringLiteral("settings:index");
+        const auto label = page.searching                ? QStringLiteral("退出搜索")
+                           : source["modal"] == "tuning" ? QStringLiteral("返回设置")
+                                                         : QStringLiteral("返回设置");
         if (page.focus == route) {
             c.border({14., 60., 32., 32.}, c.amber);
         }
@@ -314,25 +422,40 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
         c.hit(back, route, label);
         titleLeft = back.right() + 2.;
     }
-    c.terminalHeader(title, "03", "SETTINGS / 终端配置", titleLeft);
-
-    const QRectF search{Left, SearchTop, Width, std::max(SearchHeight, touchSize)};
-    const bool canSubmit = page.searching && !page.matches.isEmpty();
-    c.terminalSearchField(search, page.focus == "settings:search", canSubmit);
-    c.field("settingsSearch", search.adjusted(0., 0., -touchSize, 0.));
-    if (canSubmit) {
-        const QRectF submit{Right - touchSize, search.top(), touchSize, search.height()};
-        if (page.focus == "settings:search-submit") {
-            c.border(submit, c.amber);
-        }
-        c.hit(submit, "settings:search-submit", "打开第一项设置");
+    if (page.tuningTab.isEmpty()) {
+        c.terminalHeader(title, "03", "SETTINGS / 终端配置", titleLeft);
+    } else {
+        c.terminalHeader(title, "AU", "AUDIO / 音频链路", titleLeft);
     }
 
+    if (contentTop > SearchTop) {
+        const QRectF search{Left, SearchTop, Width, std::max(SearchHeight, touchSize)};
+        const bool canSubmit = page.searching && !page.matches.isEmpty();
+        c.terminalSearchField(search, page.focus == "settings:search", canSubmit);
+        c.field("settingsSearch", search.adjusted(0., 0., -touchSize, 0.));
+        if (canSubmit) {
+            const QRectF submit{Right - touchSize, search.top(), touchSize, search.height()};
+            if (page.focus == "settings:search-submit") {
+                c.border(submit, c.amber);
+            }
+            c.hit(submit, "settings:search-submit", "打开第一项设置");
+        }
+    }
     const double viewportHeight = std::max(0., c.interactionBottom() - contentTop);
     const QRectF viewport{Left, contentTop, Width, viewportHeight};
     const QRectF visualViewport{Left, contentTop, Width, std::max(0., c.contentBottom - contentTop)};
     c.field("settingsScroll", {0., contentTop, 393., viewportHeight});
-    const double indexHeight = AudioFaceHeight + 6. + CategoryPairHeight + IndexGap + 3 * categoryHeight;
+#if RHINE_DSP
+    if (!page.tuningTab.isEmpty()) {
+        c.beginContent(contentTop);
+        m_settingsMaximum = AcousticTuning::paint(c, page.model, viewport, page.tuningTab, page.focus, page.target, touchSize);
+        c.endContent();
+        return;
+    }
+#endif
+    const bool showTuning = PlaybackCapabilities::tuningAvailable();
+    const double featuredHeight = showTuning ? 2. * AudioFaceHeight + 12. : AudioFaceHeight + 6.;
+    const double indexHeight = featuredHeight + CategoryPairHeight + IndexGap + 3 * categoryHeight;
     const double indexInset = std::clamp((viewportHeight - indexHeight) * .16, 0., 34.);
     QVector<SettingsSectionLayout> sections;
     double end = contentTop;
@@ -380,7 +503,7 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
             }
             layout.rowsTop = end;
             for (const auto &row : section.rows) {
-                const auto note = settingNote(*row.descriptor);
+                const auto note = row.descriptor->compactNote();
                 const double noteHeight = note.isEmpty()
                                               ? 0.
                                               : c.wrap(note, Width - 12., 12.).size() * NotePitch + 3.;
@@ -411,7 +534,7 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
     c.beginContent(contentTop);
     if (page.showCategories) {
         categoryIndex(c, page.categories, contentTop + indexInset - offset, categoryHeight,
-                      source["providerName"].toString(), page.focus);
+                      source["providerName"].toString(), page.focus, showTuning);
     } else if (page.searching) {
         if (page.matches.isEmpty()) {
             c.text("没有符合的设置项", Left, contentTop + 16., 16., Width, "regular", c.muted);
@@ -471,7 +594,7 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
                 const double labelTop = y + (touchSize - lineCount * 17.) / 2.;
                 c.paragraph(rowTitle, Left + 6., labelTop, 14., titleWidth,
                             row.enabled ? c.ink : c.muted, "demibold", 2, 17. / 14.);
-                c.paragraph(settingNote(descriptor), Left + 6., y + touchSize, 12., Width - 12., c.muted,
+                c.paragraph(descriptor.compactNote(), Left + 6., y + touchSize, 12., Width - 12., c.muted,
                             "regular", 0, NotePitch / 12.);
                 c.fill({Left + 6., y + height - .7, Width - 6., .7}, c.line);
                 settingsControl(c, row, control, page.focus);

@@ -5,8 +5,13 @@
 #include "MusicData.h"
 #include "MusicDiscover.h"
 #include "PlaybackQueue.h"
+#include "AppStorage.h"
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <QPointer>
+#include <QSaveFile>
 #include <QTimer>
 #include <QUrl>
 #include <algorithm>
@@ -21,6 +26,31 @@ void keepTrackTranslation(QJsonObject &track, const QJsonObject &previous) {
         !previous["translatedTitle"].toString().isEmpty()) {
         track["translatedTitle"] = previous["translatedTitle"];
     }
+}
+
+int hiddenEntryOrder(const QJsonObject &entry) {
+    return entry.contains("fullPos") ? entry.value("fullPos").toInt() : entry.value("position").toInt();
+}
+
+int fullPlaylistPosition(const QJsonArray &records, int lane, int visibleIndex) {
+    QVector<int> hiddenPositions;
+    for (const auto &record : records) {
+        for (const auto &value : record.toObject().value("entries").toArray()) {
+            const auto entry = value.toObject();
+            if (entry.value("lane").toInt() == lane) {
+                hiddenPositions.append(hiddenEntryOrder(entry));
+            }
+        }
+    }
+    std::sort(hiddenPositions.begin(), hiddenPositions.end());
+    int fullPos = visibleIndex;
+    for (const int hiddenPosition : hiddenPositions) {
+        if (hiddenPosition > fullPos) {
+            break;
+        }
+        ++fullPos;
+    }
+    return fullPos;
 }
 }
 
@@ -44,9 +74,11 @@ MusicLibrary::MusicLibrary(Host *host, const QJsonObject &content, QObject *pare
         if (provider.isEmpty() || (provider == "local" && !PlatformFeatures::LocalMusic)) {
             provider = registry.fallbackId("local");
         }
+#ifndef RHINE_APP_STORE
         if (provider.isEmpty()) {
             provider = "siren";
         }
+#endif
     }
     const auto descriptorColumns = registry.columns(provider);
     if (!descriptorColumns.isEmpty()) {
@@ -93,7 +125,9 @@ MusicLibrary::MusicLibrary(Host *host, const QJsonObject &content, QObject *pare
             }
         }
     }
+#ifndef RHINE_APP_STORE
     restoreCachedAccount();
+#endif
     local = std::make_unique<LocalMusicLibrary>(QString(), host->offline || !PlatformFeatures::LocalMusic);
     connect(local.get(), &LocalMusicLibrary::changed, this, [this] {
         if (isLocal()) {
@@ -178,6 +212,12 @@ MusicApi::Valid MusicLibrary::valid(quint64 token, const quint64 *counter) {
     return [owner = QPointer(this), token, counter] { return owner && *counter == token; };
 }
 
+MusicApi::Valid MusicLibrary::validAccountSource(quint64 accountToken) {
+    return [owner = QPointer(this), accountToken, sourceToken = m_sourceGeneration] {
+        return owner && owner->m_accountGeneration == accountToken && owner->m_sourceGeneration == sourceToken;
+    };
+}
+
 void MusicLibrary::changed() {
     changed(Change::General);
 }
@@ -216,6 +256,9 @@ void MusicLibrary::reloadPluginState() {
         if (fallback.isEmpty()) {
             fallback = registry.fallbackId();
         }
+        if (fallback.isEmpty() && !PlatformFeatures::ExternalPlugins) {
+            return;
+        }
         switchProvider(fallback.isEmpty() ? QStringLiteral("siren") : fallback);
         return;
     }
@@ -234,7 +277,15 @@ void MusicLibrary::reloadPluginState() {
     cancelPersonalRefresh();
     cancelLogin();
     ++m_generation;
-    ++m_accountGeneration;
+    ++m_sourceGeneration;
+    m_archiveDetailRequest = 0;
+    for (auto &entry : m_archiveEntries) {
+        if (entry.loading || entry.refreshing || entry.request != 0) {
+            entry.loading = false;
+            entry.refreshing = false;
+            entry.request = 0;
+        }
+    }
     ++m_selectionGeneration;
     ++m_directoryGeneration;
     ++m_wikiGeneration;
@@ -281,8 +332,23 @@ void MusicLibrary::reloadPluginState() {
     restoreCachedAccount();
     player.refreshQualityPreference();
     refreshAccountFeatures();
+    const auto active = m_archiveEntries.find(m_archiveKey);
+    if (archiveViewing() && active != m_archiveEntries.end()) {
+        active->needsRevalidation = true;
+        m_archiveRevalidationKey.clear();
+    }
+    // 重载前就为空的插件列不会再进补拉分支；放开一次请求名额，交给归档刷新补一轮。
+    // 名额只放一次：补拉发出后重新记入，失败的列不会每拍重试。
+    if (!isLocal() && !isSiren() && !uid.isEmpty()) {
+        for (const auto lane : {1, 2, 4}) {
+            if (lists[lane].isEmpty()) {
+                m_archiveRequestedLanes.remove(lane);
+            }
+        }
+    }
     status = QStringLiteral("插件已重新载入");
     changed();
+    scheduleArchiveRevalidation();
 }
 
 /** 清除可重建的缓存；历史、登录状态、账号设置和本地音乐库保持不变。 */
@@ -507,6 +573,187 @@ QString MusicLibrary::sourceMessage(int lane) const {
 
 QString MusicLibrary::accountKey() const {
     return providerVariant.isEmpty() ? provider : provider + "-" + providerVariant;
+}
+
+void MusicLibrary::syncHiddenPlaylists() const {
+    const QString path = AppStorage::dataDirectory() + QStringLiteral("/hidden-playlists.json");
+    if (!m_hiddenLoaded || m_hiddenPath != path) {
+        m_hiddenDocument = {};
+        QFile file(path);
+        if (file.exists() && file.size() > 0 && file.size() < 4 * 1024 * 1024 && file.open(QIODevice::ReadOnly)) {
+            QJsonParseError error;
+            const auto document = QJsonDocument::fromJson(file.readAll(), &error);
+            if (error.error == QJsonParseError::NoError && document.isObject()) {
+                m_hiddenDocument = document.object();
+            }
+        }
+        m_hiddenPath = path;
+        m_hiddenLoaded = true;
+        m_hiddenScope.clear();
+    }
+    const QString scope = accountKey() + '\n' + uid;
+    if (scope == m_hiddenScope) {
+        return;
+    }
+    m_hiddenScope = scope;
+    m_hiddenRecords = m_hiddenDocument.value("scopes").toObject().value(scope).toArray();
+    m_hiddenIds.clear();
+    for (const auto &value : m_hiddenRecords) {
+        const auto id = value.toObject().value("id").toString();
+        if (!id.isEmpty()) {
+            m_hiddenIds.insert(id);
+        }
+    }
+}
+
+bool MusicLibrary::writeHiddenPlaylists() const {
+    syncHiddenPlaylists();
+    auto scopes = m_hiddenDocument.value("scopes").toObject();
+    scopes[m_hiddenScope] = m_hiddenRecords;
+    m_hiddenDocument["version"] = 1;
+    m_hiddenDocument["scopes"] = scopes;
+    const auto directory = QFileInfo(m_hiddenPath).absolutePath();
+    if (!QDir().mkpath(directory)) {
+        return false;
+    }
+    QSaveFile file(m_hiddenPath);
+    if (!file.open(QIODevice::WriteOnly)) {
+        return false;
+    }
+    file.write(QJsonDocument(m_hiddenDocument).toJson(QJsonDocument::Indented));
+    return file.commit();
+}
+
+QJsonArray MusicLibrary::visiblePlaylistItems(const QJsonArray &items) const {
+    syncHiddenPlaylists();
+    if (m_hiddenIds.isEmpty()) {
+        return items;
+    }
+    QJsonArray visible;
+    for (const auto &value : items) {
+        const auto item = value.toObject();
+        if (item.value("kind").toString() == "playlist" && m_hiddenIds.contains(item.value("id").toString())) {
+            continue;
+        }
+        visible.append(value);
+    }
+    return visible;
+}
+
+bool MusicLibrary::isHiddenPlaylist(const QJsonObject &item) const {
+    if (item.value("kind").toString() != "playlist") {
+        return false;
+    }
+    syncHiddenPlaylists();
+    return m_hiddenIds.contains(item.value("id").toString());
+}
+
+QJsonArray MusicLibrary::hiddenPlaylists() const {
+    syncHiddenPlaylists();
+    QJsonArray result;
+    for (const auto &value : m_hiddenRecords) {
+        const auto record = value.toObject();
+        QJsonObject visible{{"id", record.value("id").toString()}, {"title", record.value("title").toString()}};
+        QJsonArray entries;
+        for (const auto &entry : record.value("entries").toArray()) {
+            const auto object = entry.toObject();
+            const auto lane = object.value("lane").toInt();
+            if (lane == 2 || lane == 3) {
+                entries.append(object);
+            }
+        }
+        visible["entries"] = entries;
+        result.append(visible);
+    }
+    return result;
+}
+
+bool MusicLibrary::hidePlaylist(const QJsonObject &item) {
+    syncHiddenPlaylists();
+    const auto id = item.value("id").toString();
+    if (item.value("kind").toString() != "playlist" || item.value("virtual").toBool() ||
+        item.value("special").toBool() || id.isEmpty() || m_hiddenIds.contains(id)) {
+        return false;
+    }
+    QJsonArray entries;
+    bool changedLanes[5] = {};
+    for (int lane = 0; lane < 5; ++lane) {
+        for (int index = 0; index < lists[lane].size(); ++index) {
+            const auto value = lists[lane].at(index).toObject();
+            if (value.value("kind").toString() == "playlist" && value.value("id").toString() == id) {
+                changedLanes[lane] = true;
+                const int fullPos = fullPlaylistPosition(m_hiddenRecords, lane, index);
+                entries.append(QJsonObject{{"lane", lane}, {"fullPos", fullPos}, {"item", value}});
+            }
+        }
+    }
+    const auto previousRecords = m_hiddenRecords;
+    auto record = QJsonObject{{"id", id}, {"title", item.value("title").toString()}, {"entries", entries}};
+    m_hiddenRecords.append(record);
+    m_hiddenIds.insert(id);
+    if (!writeHiddenPlaylists()) {
+        m_hiddenIds.remove(id);
+        m_hiddenRecords = previousRecords;
+        return false;
+    }
+    for (int lane = 0; lane < 5; ++lane) {
+        if (changedLanes[lane]) {
+            replaceSourceList(lane, lists[lane]);
+        }
+    }
+    return true;
+}
+
+bool MusicLibrary::restoreHiddenPlaylist(const QString &id) {
+    syncHiddenPlaylists();
+    int recordIndex = -1;
+    for (int index = 0; index < m_hiddenRecords.size(); ++index) {
+        if (m_hiddenRecords.at(index).toObject().value("id").toString() == id) {
+            recordIndex = index;
+            break;
+        }
+    }
+    if (recordIndex < 0) {
+        return false;
+    }
+    const auto previousRecords = m_hiddenRecords;
+    const auto record = m_hiddenRecords.at(recordIndex).toObject();
+    m_hiddenRecords.removeAt(recordIndex);
+    m_hiddenIds.remove(id);
+    if (!writeHiddenPlaylists()) {
+        m_hiddenIds.insert(id);
+        m_hiddenRecords = previousRecords;
+        return false;
+    }
+    for (const auto lane : {2, 3}) {
+        auto items = lists[lane];
+        auto entries = record.value("entries").toArray();
+        for (const auto &entry : entries) {
+            const auto object = entry.toObject();
+            if (object.value("lane").toInt() != lane || object.value("item").toObject().value("id").toString() != id) {
+                continue;
+            }
+            if (MusicData::indexOfId(items, id) >= 0) {
+                continue;
+            }
+            const int savedPosition = hiddenEntryOrder(object);
+            int hiddenBefore = 0;
+            for (const auto &hidden : m_hiddenRecords) {
+                for (const auto &remaining : hidden.toObject().value("entries").toArray()) {
+                    const auto entry = remaining.toObject();
+                    if (entry.value("lane").toInt() == lane && hiddenEntryOrder(entry) < savedPosition) {
+                        ++hiddenBefore;
+                    }
+                }
+            }
+            const int position = std::clamp(savedPosition - hiddenBefore, 0, int(items.size()));
+            items.insert(position, object.value("item"));
+        }
+        if (MusicData::indexOfId(items, id) >= 0) {
+            replaceSourceList(lane, items);
+        }
+    }
+    return true;
 }
 
 QString MusicLibrary::identityName() const {
@@ -1136,6 +1383,7 @@ void MusicLibrary::replaceSourceList(int lane, QJsonArray nextItems) {
     if (lane < 0 || lane >= 5) {
         return;
     }
+    nextItems = visiblePlaylistItems(nextItems);
 
     // 先记录刷新前的分组键与选中项键，避免替换 lists 后丢失稳定映射依据。
     QSet<QString> oldGroupKeys;
@@ -1278,8 +1526,11 @@ void MusicLibrary::refreshPersonalInPlace(int lane) {
     personalLoading = true;
     m_sourceErrors[lane].clear();
     const auto token = m_accountGeneration;
+    const auto source = m_sourceGeneration;
     const auto user = uid;
-    const auto alive = valid(token, &m_accountGeneration);
+    const auto alive = [account = valid(token, &m_accountGeneration), source, this] {
+        return account() && source == m_sourceGeneration;
+    };
     changed();
     if (lane == 1 &&
         ProviderRegistry::instance().descriptor(provider)["library"].toObject()["likedModel"].toString() ==
@@ -1432,6 +1683,9 @@ void MusicLibrary::selectResult(int index, int lane, bool open) {
     if (open && openArchiveCollection(lists[lane].at(index).toObject())) {
         return;
     }
+    if (openArchiveSourceTrack(lane, lists[lane].at(index).toObject(), open)) {
+        return;
+    }
     if (directory) {
         leaveDirectory(false);
     }
@@ -1530,7 +1784,10 @@ void MusicLibrary::completePersonal(int lane, QString error) {
 }
 
 void MusicLibrary::loadLikedIDs(int lane, quint64 token, QString user) {
-    const auto alive = valid(token, &m_accountGeneration);
+    const auto source = m_sourceGeneration;
+    const auto alive = [account = valid(token, &m_accountGeneration), source, this] {
+        return account() && source == m_sourceGeneration;
+    };
     const auto fetch = [this, lane, user, alive](QJsonArray ids) {
         const auto chunk = MusicData::slice(ids, likedCursor, 100);
         api.call(
@@ -1614,6 +1871,7 @@ void MusicLibrary::loadMoreSource(int lane) {
     personalLoading = true;
     m_sourceErrors[lane].clear();
     const auto token = m_accountGeneration;
+    const auto source = m_sourceGeneration;
     const auto user = uid;
     changed();
     if (lane == 1 &&
@@ -1672,8 +1930,8 @@ void MusicLibrary::loadMoreSource(int lane) {
                         collected.append(value);
                     }
                 }
-                lists[2] = MusicData::unique(lists[2], owned);
-                lists[3] = MusicData::unique(lists[3], collected);
+                lists[2] = visiblePlaylistItems(MusicData::unique(lists[2], owned));
+                lists[3] = visiblePlaylistItems(MusicData::unique(lists[3], collected));
                 for (const auto index : {2, 3}) {
                     totals[index] = int(lists[index].size());
                     hasMore[index] = page["more"].toBool();
@@ -1685,7 +1943,9 @@ void MusicLibrary::loadMoreSource(int lane) {
                 changed();
             }
         },
-        valid(token, &m_accountGeneration));
+        [account = valid(token, &m_accountGeneration), source, this] {
+            return account() && source == m_sourceGeneration;
+        });
 }
 
 void MusicLibrary::loadTrackPage(int start) {
@@ -1828,7 +2088,7 @@ void MusicLibrary::play(bool byUser) {
 /** 从歌单标题直接播放；异步响应受选择代数隔离，队列仍按来源 ID 完整补齐。 */
 void MusicLibrary::playCollection(QJsonObject value) {
     m_sourcePlayback.reset();
-    if (value["kind"] != "playlist" && value["kind"] != "album") {
+    if ((value["kind"] != "playlist" && value["kind"] != "album") || isHiddenPlaylist(value)) {
         return;
     }
     const auto start = [this, value](QJsonArray songs, QJsonArray ids) {

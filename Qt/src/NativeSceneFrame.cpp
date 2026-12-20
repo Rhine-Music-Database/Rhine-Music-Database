@@ -9,11 +9,24 @@
 #include <cstring>
 #include <numeric>
 
+// 竖屏详情 viewSpan≈10.3 世界单位跨 1080px，0.01 单位≈1px；fov≈6°，0.005°≈0.08% 缩放。
+constexpr double CameraPositionTolerance = 0.01;
+constexpr double CameraFovTolerance = 0.005;
+
+bool NativeScene::cameraSettled() const {
+    if (!m_cameraTargetValid) {
+        return false;
+    }
+    return m_reduced || ((m_eye - m_eyeTarget).length() < CameraPositionTolerance &&
+                         (m_aim - m_aimTarget).length() < CameraPositionTolerance &&
+                         std::abs(m_fov - m_fovTarget) < CameraFovTolerance);
+}
+
 bool NativeScene::detailSettled() const {
     // 镜头还在适配视口时不能算停稳：否则暂停中缩放窗口会把插值中的画面冻结下来。
     return m_mode == "detail" && m_detail >= .999 && std::abs(m_actor.lift.value - DetailLift) < .01 &&
-           !m_motionResolution.low() && (m_reduced || m_decryption.settled()) && themeSettled() &&
-           m_cameraSettled;
+           !m_motionResolution.low() &&
+           (m_reduced || m_decryption.settled()) && themeSettled() && cameraSettled();
 }
 
 QJsonObject NativeScene::settleState() const {
@@ -22,7 +35,7 @@ QJsonObject NativeScene::settleState() const {
             {"liftVelocity", m_actor.lift.velocity},
             {"decryption", m_decryption.settled()},
             {"theme", themeSettled()},
-            {"camera", m_cameraSettled}};
+            {"camera", cameraSettled()}};
 }
 
 bool NativeScene::archiveOverviewBreathingOnly() const {
@@ -120,7 +133,7 @@ QJsonObject NativeScene::sample(double time, bool advance, bool songDetail) {
          std::abs(m_actor.lift.velocity) > 0.002 || time - m_lastInteraction < 1.0);
     const bool landscapeDiscReturning = m_mode == "archive" && !m_sceneFreeze &&
                                         frame.value("songDetailOpacity").toDouble() > 0.;
-    m_changed = detailFading || archiveMoving || landscapeDiscReturning ||
+    m_changed = detailFading || archiveMoving || landscapeDiscReturning || !cameraSettled() ||
                 (m_motionResolution.active() && !m_sceneFreeze && !m_captureOnly && !m_viewer->isOpen());
     return frame;
 }
@@ -190,7 +203,7 @@ void NativeScene::emitFrame(double time, bool songDetail) {
                               : m_detail;
     const double rackAspect = m_height > 0. ? m_width / m_height : 1.;
     m_rackHidden = songPageRackHidden(m_width < m_height, m_viewer->isOpen(), rackAspect, detail,
-                                      m_cameraSettled, m_rackHidden);
+                                      cameraSettled(), m_rackHidden);
     // 总览只降低盒脊文字细节，架上的唱片始终使用主题自身的实例网格和材质。
     if (!m_rackHidden) {
         for (const auto &entry : m_appearance.instances) {

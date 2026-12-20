@@ -20,6 +20,9 @@
 
 class NativeViewer;
 
+/// 相同单元格且列内容未变化时不重建曲库场景，避免无关状态更新触发全场景重绘。
+bool archiveSceneNeedsRebuild(bool sameCell, bool sameColumns);
+
 class NativeScene {
   public:
     explicit NativeScene(QString root);
@@ -40,10 +43,7 @@ class NativeScene {
     bool viewerOpen() const;
     bool viewerTargetVisible() const;
     bool detailSettled() const;
-    /** 镜头是否已收敛到当前视口的目标构图（含 resize 后的插值）。 */
-    bool cameraSettled() const {
-        return m_cameraSettled;
-    }
+    bool cameraSettled() const;
     /** 停稳判据的分项状态：回归测试用它报「哪一项拖到最后」。 */
     QJsonObject settleState() const;
     bool archiveOverviewBreathingOnly() const;
@@ -292,6 +292,10 @@ class NativeScene {
     Cell m_origin;
     Vector m_eye{-62.26, 35.98, 43.28};
     Vector m_aim{-0.5, 1.1, 0.4};
+    Vector m_eyeTarget;
+    Vector m_aimTarget;
+    double m_fovTarget = 6.15;
+    bool m_cameraTargetValid = false;
     Matrix m_view;
     Matrix m_projection;
     Matrix m_aoProjection;
@@ -321,7 +325,6 @@ class NativeScene {
     double m_idleGain = 0;
     double m_pulseGain = 1;
     double m_clearance = 0;
-    bool m_cameraSettled = false;
     bool m_rackHidden = false;
     bool m_canInspect = false;
     bool m_looping = false;

@@ -220,6 +220,10 @@ void NativeApplication::initialize() {
             Qt::UniqueConnection);
     m_scene->theme(hud.dark);
     m_scene->reduced(hud.reduced);
+#ifdef RHINE_APP_STORE
+    constexpr bool protectedFirstLaunch = false;
+    constexpr bool playStartup = false;
+#else
     const auto startupPreference = m_host->preference("startup-animation");
     // 播放服务先于界面启动，并会写入默认音量，不能用音量判断是否首次启动。
     const bool firstLaunch = startupPreference.isEmpty() && m_host->preference("theme").isEmpty() &&
@@ -231,6 +235,7 @@ void NativeApplication::initialize() {
         m_host->setPreference("startup-animation", protectedFirstLaunch ? "first-run-pending" : "off");
     }
     const bool playStartup = protectedFirstLaunch || firstLaunch || hud.startupAnimation;
+#endif
     if (!playStartup) {
         m_scene->setMode("archive");
     }
@@ -505,8 +510,30 @@ void NativeApplication::pointer(QString type, double x, double y) {
         const auto region = hud.state()["playerBounds"].toObject();
         if (!hud.modal.isEmpty() || hud.lyricsMode || hud.commentsMode || hud.frame["mode"] == "detail" ||
             (!region.isEmpty() && y >= region["y"].toDouble())) {
-            m_dragging = false;
-            m_moved = false;
+            if (hud.modal.isEmpty() && hud.lyricsMode) {
+                if (type == "pointerdown") {
+                    m_dragging = true;
+                    m_moved = false;
+                    m_down = {x, y};
+                } else if (type == "pointermove" && m_dragging &&
+                           std::hypot(x - m_down.x(), y - m_down.y()) > 6) {
+                    m_moved = true;
+                } else if (type == "pointerup") {
+                    const bool isClick =
+                        m_dragging && !m_moved && std::hypot(x - m_down.x(), y - m_down.y()) <= 6;
+                    m_dragging = false;
+                    m_moved = false;
+                    if (isClick) {
+                        hud.revealLyricsControls();
+                    }
+                } else if (type == "pointercancel" || type == "pointerleave") {
+                    m_dragging = false;
+                    m_moved = false;
+                }
+            } else {
+                m_dragging = false;
+                m_moved = false;
+            }
             m_scene->pointer("pointercancel", 0, 0);
             return;
         }
@@ -515,9 +542,12 @@ void NativeApplication::pointer(QString type, double x, double y) {
     // 的命中判定——增量值恰好落进播放栏矩形时平移会被误判吞掉。viewer 打开时
     // NativeScene::pointer 会把它直接转发给 NativeViewer。
     const bool positional = type != "pan";
-    // 播放栏覆盖场景；在原生分发边界也隔离留白，防止后端调用穿透或残留拖动。
-    if (positional && ((hud.playerBounds && hud.playerBounds->contains(x, y)) ||
-                       (hud.playerOverflowBounds && hud.playerOverflowBounds->contains(x, y)))) {
+    const bool activeDrag = (m_dragging || m_railDrag != 0) && (type == "pointermove" || type == "pointerup");
+    // 播放栏覆盖场景；在原生分发边界隔离留白，防止后端调用穿透，
+    // 但已从场景或滚动条开始的拖动经过播放栏时不能被中途打断（#136）。
+    if (positional && !activeDrag &&
+        ((hud.playerBounds && hud.playerBounds->contains(x, y)) ||
+         (hud.playerOverflowBounds && hud.playerOverflowBounds->contains(x, y)))) {
         m_dragging = false;
         m_moved = false;
         m_scene->pointer("pointercancel", 0, 0);
@@ -627,6 +657,10 @@ void NativeApplication::pointer(QString type, double x, double y) {
             }
         }
         return;
+    }
+    if (type == "pointercancel") {
+        m_dragging = false;
+        m_moved = false;
     }
     m_scene->pointer(type, x, y);
 }
