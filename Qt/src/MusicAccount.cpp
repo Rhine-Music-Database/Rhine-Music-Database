@@ -367,6 +367,7 @@ void MusicLibrary::switchProvider(QString source, QString variant, Completion do
     if (!methods.isEmpty()) {
         loginMethod = methods.first().toObject()["id"].toString("qr");
     }
+    collections.reset();
     if (isLocal()) {
         refreshLocal();
     } else if (isSiren()) {
