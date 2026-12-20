@@ -79,7 +79,7 @@ enum Catalog {
         let first = args.first as? String ?? ""
         let ref = args.first as? Object ?? [:]
         let second = args.dropFirst().first
-        let offset = max(0, (op == "search" ? args.last : second) as? Int ?? 0)
+        let offset = Resources.offset(op, args)
         let paging = ["limit": "25", "offset": String(offset)]
         switch op {
         case "account":
@@ -95,7 +95,7 @@ enum Catalog {
             let rows = try await all("/v1/me/library/playlists", ["limit": "100"])
             return try Resources.page(["data": rows])
         case "likedSongs", "likedAlbums":
-            let start = max(0, args.first as? Int ?? 0)
+            let start = offset
             let type = op == "likedSongs" ? "songs" : "albums"
             let response = try await fetch(
                 "/v1/me/library/" + type,

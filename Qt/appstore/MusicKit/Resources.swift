@@ -85,6 +85,16 @@ enum Resources {
         return index
     }
 
+    static func offset(_ operation: String, _ args: [Any]) -> Int {
+        let value: Any?
+        switch operation {
+        case "search": value = args.last
+        case "likedSongs", "likedAlbums": value = args.first
+        default: value = args.dropFirst().first
+        }
+        return max(0, value as? Int ?? 0)
+    }
+
     static func page(_ response: Object, offset: Int = 0) throws -> Object {
         guard response["data"] is [Object] else { throw MusicFailure.invalid }
         let rows = response.rows

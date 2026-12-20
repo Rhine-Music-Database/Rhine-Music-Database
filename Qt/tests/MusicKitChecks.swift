@@ -204,6 +204,11 @@ struct MusicKitChecks {
         precondition((try? Resources.removalIndex(["A", "B", "A"], song: "A")) == nil)
         precondition((try? Resources.removalIndex(["A", nil], song: "A")) == nil)
         precondition((try? Resources.removalIndex(["A", "B", "A"], song: "B")) == 1)
+        for start in [0, 50, 100] {
+            precondition(Resources.offset("discover", ["charts", start, "pop"]) == start)
+            precondition(Resources.offset("search", ["song", "song", start]) == start)
+            precondition(Resources.offset("likedSongs", [start]) == start)
+        }
         var state = PlaybackState()
         state.request(true)
         state.sample(playing: false, stopped: true, paused: false, position: 0, duration: 100)

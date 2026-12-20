@@ -45,7 +45,7 @@ enum LocalLibrary {
                 }
                 request.filter(text: args.first as? String ?? "")
             }
-            request.offset = max(0, args.last as? Int ?? 0)
+            request.offset = Resources.offset(op, args)
             let items = try await request.response().items
             return try Resources.page(["data": items.map { item($0, local: true) },
                                        "next": items.hasNextBatch ? "more" : ""], offset: request.offset)
