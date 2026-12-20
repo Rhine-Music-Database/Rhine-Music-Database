@@ -26,7 +26,7 @@ FocusScope {
     readonly property bool sliding: slideAnimation.running
     readonly property real scaleText: Math.min(1.4, backend.state.textScale || 1)
     readonly property var titles: ({
-        welcome: "欢迎使用" + (guide.community ? "莱茵音乐数据库" : " Echo"),
+        welcome: "欢迎使用 Rhine Music Database",
         platform: guide.community ? "选择音乐平台" : "连接 Apple Music",
         appearance: "选择你的外观",
         preset: "如何操作唱片？",

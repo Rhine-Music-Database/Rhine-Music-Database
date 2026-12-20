@@ -21,12 +21,12 @@ const output = path.resolve(store ? 'output/appstore' : 'output');
 const resources = path.join(output, 'ios-resources');
 const artifactRoot = sirenTest ? path.join(output, 'siren-test') : output;
 const build = path.join(artifactRoot, simulator ? 'ios-simulator-build' : 'ios-device-build');
-const product = store ? 'EchoMusicDatabase' : 'RhineMusicDatabase';
+const product = 'RhineMusicDatabase';
 const app = path.join(build, 'Release', product + '.app');
 const config = 'Release';
 const version = buildVersion();
 if (sirenTest && (!store || version.release)) {
-    throw new Error('--siren-test requires a non-release Echo build');
+    throw new Error('--siren-test requires a non-release appstore build');
 }
 const release = require('../vendor/nodejs-mobile/source.json');
 
