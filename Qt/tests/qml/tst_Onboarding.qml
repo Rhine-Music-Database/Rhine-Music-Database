@@ -92,8 +92,8 @@ Item {
             verify(!findButton(guide, "亮色").visible)
             click("莱茵", "setting:case-appearance:classic")
             click("继续  →", "onboarding:privacy")
-            showPage("privacy", {configured: true, enabled: true, active: true})
-            click("发送使用与诊断数据 · 开启", "sentry-consent")
+            showPage("privacy", {consentAction: "fixture:consent", enabled: true, active: true})
+            click("发送使用与诊断数据 · 开启", "fixture:consent")
             click("完成设置", "onboarding:finish")
         }
 
@@ -108,6 +108,7 @@ Item {
             click("浏览优先", "setting:playback-preset:browse-first")
             click("继续  →", "onboarding:privacy")
             showPage("privacy", options)
+            verify(!findButton(guide, "发送使用与诊断数据 · 关闭").visible)
             click("上一步", "onboarding:preset")
         }
 

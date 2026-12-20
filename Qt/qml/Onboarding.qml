@@ -686,24 +686,26 @@ FocusScope {
             }
         }
         Column {
+            id: privacy
+            readonly property string consentAction: root.guide.consentAction || ""
             visible: body.page === "privacy"
             width: parent.width
             spacing: 14
             Copy {
-                text: root.guide.configured
+                text: privacy.consentAction.length > 0
                       ? "默认开启。Sentry 通过随机安装标识统计使用量，并收集应用与系统版本、启动耗时、部分操作、播放和插件错误及崩溃堆栈。"
                       : "此版本未启用遥测服务，不会向 Sentry 发送使用与诊断数据。"
             }
             Copy {
-                visible: root.guide.configured === true
+                visible: privacy.consentAction.length > 0
                 text: "首次启动会发送一次启动统计。关闭后停止后续发送，已发送的统计会保留。"
             }
             Choice {
-                visible: root.guide.configured === true
+                visible: privacy.consentAction.length > 0
                 text: selected ? "发送使用与诊断数据 · 开启" : "发送使用与诊断数据 · 关闭"
                 selected: root.guide.enabled === true
                 detail: selected && !root.guide.active ? "下次启动生效" : "点击切换"
-                onClicked: root.backend.action("sentry-consent")
+                onClicked: root.backend.action(privacy.consentAction)
             }
         }
     }
