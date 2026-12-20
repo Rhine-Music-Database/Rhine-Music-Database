@@ -156,8 +156,7 @@ enum Catalog {
             return try await Resources.page(fetch(catalog + "/artists/" + id + suffix, paging), offset: offset)
         case "discover":
             if first == "daily" {
-                let groups = try await fetch("/v1/me/recommendations")
-                let rows = groups.rows.flatMap { $0.object("relationships").object("contents").rows }
+                let rows = try await Resources.recommendations { try await fetch($0) }
                 return try Resources.page(["data": rows])
             }
             if first == "recent" {

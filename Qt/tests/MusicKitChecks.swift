@@ -192,6 +192,17 @@ struct MusicKitChecks {
         try await checkMock()
 #endif
         try await checkLyrics()
+        let recommendations = try await Resources.recommendations { path in
+            switch path {
+            case "/v1/me/recommendations":
+                let contents: Object = ["data": [["id": "first"]], "next": "/v1/nested"]
+                return ["data": [["relationships": ["contents": contents]]], "next": "/v1/outer"]
+            case "/v1/nested": return ["data": [["id": "second"]]]
+            case "/v1/outer": return ["data": [["relationships": ["contents": ["data": [["id": "third"]]]]]]]
+            default: throw MusicFailure.invalid
+            }
+        }
+        precondition(recommendations.map { $0.text("id") } == ["first", "second", "third"])
         let track: Object = [
             "id": "i.pr1", "type": "library-songs",
             "attributes": [

@@ -109,6 +109,29 @@ enum Resources {
         ]
     }
 
+    static func recommendations(_ load: (String) async throws -> Object) async throws -> [Object] {
+        var result = [Object]()
+        var next = "/v1/me/recommendations"
+        var seen = Set<String>()
+        while !next.isEmpty {
+            guard seen.insert(next).inserted else { throw MusicFailure.invalid }
+            let groups = try await load(next)
+            for group in groups.rows {
+                var contents = group.object("relationships").object("contents")
+                result += contents.rows
+                var pages = Set<String>()
+                while !contents.text("next").isEmpty {
+                    let path = contents.text("next")
+                    guard pages.insert(path).inserted else { throw MusicFailure.invalid }
+                    contents = try await load(path)
+                    result += contents.rows
+                }
+            }
+            next = groups.text("next")
+        }
+        return result
+    }
+
     static func resolveLink(_ first: String) throws -> Object {
         guard let url = URLComponents(string: first), url.scheme == "https", url.host == "music.apple.com"
         else { throw MusicFailure.invalid }
