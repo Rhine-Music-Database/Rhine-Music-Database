@@ -2124,6 +2124,9 @@ const QStringList &preferenceKeys() {
         "motion",
         "startup-animation",
         "onboarding",
+#ifdef RHINE_MUSICKIT
+        "apple-connected",
+#endif
         "archive-tutorial",
         "detail-autoplay",
         "skip-detail-on-switch",
