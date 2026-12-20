@@ -392,6 +392,11 @@ jobs:
           cache: true
       - name: Install build dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Check MusicKit mock, lyrics and playback
+        shell: bash
+        run: |
+          swiftc -D USE_MUSICKIT_MOCK Qt/appstore/MusicKit/{Resources,MusicService,MockMusicKitService,LyricFormats,LyricSources,PlaybackState}.swift Qt/tests/MusicKitChecks.swift -o "$RUNNER_TEMP/MusicKitChecks"
+          "$RUNNER_TEMP/MusicKitChecks"
       - name: Prepare iOS DSP compiler
         run: rustup target add aarch64-apple-ios
       - name: Build and audit unsigned IPA
@@ -412,7 +417,7 @@ jobs:
         shell: bash
         run: |
           # 验证商店版（RHINE_APP_STORE）iOS 编译、资源与授权配置。
-          RHINE_DISTRIBUTION=appstore RHINE_NODE_BINARY="$(node -p 'process.execPath')" npm run build:ios
+          RHINE_NODE_BINARY="$(node -p 'process.execPath')" npm run build:ios -- --appstore
         env:
           RHINE_IOS_QT: ${{ env.QT_ROOT_DIR }}
           RHINE_SENTRY_DSN: ''
