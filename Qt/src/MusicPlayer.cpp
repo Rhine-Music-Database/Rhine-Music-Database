@@ -311,16 +311,36 @@ void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std:
     if (remoteCommand("play", arguments)) {
         return;
     }
-#if RHINE_SENTRY
-    m_playAttemptId = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    m_playAttemptClock.restart();
-#endif
     if (track["kind"] != "song") {
         return;
     }
     if (m_api->provider == "local" && track["provider"] != "local") {
         return;
     }
+    if (track["provider"] == "local" && m_api->provider != "local") {
+        // 拒绝本次请求，不结束当前播放，也不把失败归到当前曲目的播放尝试。
+        constexpr auto issue = LocalPlaybackAccess::Issue::ProviderMismatch;
+#if RHINE_SENTRY
+        if (!m_host->playbackConnection()) {
+            RhineSentry::PlaybackFailure failure;
+            failure.stage = RhineSentry::PlaybackFailureStage::LocalFileAccess;
+            failure.code = LocalPlaybackAccess::failureReason(issue);
+            failure.localSource = true;
+            failure.details = LocalPlaybackAccess::failureDetails(issue);
+            RhineSentry::playbackFailure(failure);
+        }
+#endif
+        if (current.isEmpty()) {
+            failed = true;
+        }
+        status = LocalPlaybackAccess::message(issue);
+        emit changed();
+        return;
+    }
+#if RHINE_SENTRY
+    m_playAttemptId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    m_playAttemptClock.restart();
+#endif
     m_reporter.onTrackFinished(QStringLiteral("switched"), state["position"].toDouble());
     // loadPaused 是“以暂停姿态装载”的独立语义，不能借 resume 对象表达：
     // resume 会置 m_restoringSession，跳过 trackSelected，界面无法跟随暂停态切歌。

@@ -288,8 +288,20 @@ void checkPlaybackRecovery(const QString &path, const auto &check) {
 
     // 已起播后中途遇到 403（临时签名 URL 过期）必须允许上层重新取址恢复。
     player.current = song("expired-url-recovery");
-    check(AudioPlayerRegression::startMidPlaybackExpiredFixture(host, url, 12000) &&
-              waitFor([&] { return AudioPlayerRegression::streamHttpStatus(host) == 403; }) &&
+    player.queue.replace(QJsonArray{player.current, song("next-online")});
+    player.queue.select(0);
+    check(AudioPlayerRegression::startMidPlaybackExpiredFixture(host, url, 12000),
+          "online playback starts before a mismatched local request");
+    const auto onlineSession = player.sessionState();
+    auto local = song("wrong-provider");
+    local["provider"] = "local";
+    player.play(local, QJsonArray{local});
+    check(!player.failed && host.mediaState()["requested"].toBool() &&
+              player.status == LocalPlaybackAccess::message(LocalPlaybackAccess::Issue::ProviderMismatch),
+          "a mismatched local request reports the issue without stopping online playback");
+    check(player.sessionState() == onlineSession,
+          "a rejected local queue leaves the online track and saved queue intact");
+    check(waitFor([&] { return AudioPlayerRegression::streamHttpStatus(host) == 403; }) &&
               waitFor(hasError, 5500),
           "a mid-playback 403 surfaces a stalled media failure");
     const auto expiredError = host.mediaState();
