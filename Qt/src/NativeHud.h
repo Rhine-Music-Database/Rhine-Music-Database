@@ -710,6 +710,7 @@ class NativeHud : public QObject {
     void songDetailLink(const SongDetailCard::Action &action, double x, double y, double size, double width);
     void songDetailText(const QString &value, const QRectF &viewport, bool copy, bool muted = false);
     void songOverviewBody(const QJsonObject &track, const QRectF &viewport);
+    void localFileInfoBody(const QJsonObject &track, const QRectF &viewport);
     QString songOverviewScope(const QJsonObject &track) const;
     void prepareSongOverview(const QJsonObject &track);
     void loadSongOverviewVideo(const QJsonObject &track, const QJsonObject &candidate,

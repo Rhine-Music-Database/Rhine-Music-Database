@@ -85,9 +85,16 @@ void MusicLibrary::refreshLocal() {
         }
         if (current.value("kind") == "song" && indexed.contains(current.value("path").toString())) {
             const auto replacement = indexed.value(current.value("path").toString());
-            if (current.value("fingerprint") != replacement["fingerprint"]) {
-                ++m_selectionGeneration;
+            const bool changedFile = current.value("fingerprint") != replacement["fingerprint"];
+            if (albumLoaded || changedFile) {
+                albumLoaded = false;
+                trackCursor = 0;
+                tracks = {};
+                trackIDs = {};
                 current = replacement;
+            }
+            if (changedFile) {
+                ++m_selectionGeneration;
                 coverImage.clear();
                 coverKey.clear();
                 loadCover(current);

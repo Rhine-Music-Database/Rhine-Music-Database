@@ -1980,15 +1980,47 @@ void MusicLibrary::sameAlbum() {
         return;
     }
     if (isLocal()) {
-        tracks = local->tracks({{"kind", "album"}, {"id", song.value("albumID")}});
-        auto cover = song["cover"].toString();
-        for (const auto &track : tracks) {
-            if (!cover.isEmpty()) {
-                break;
-            }
-            cover = track.toObject()["cover"].toString();
+        tracks = {};
+        trackIDs = {};
+        if (!song["album"].toString().trimmed().isEmpty()) {
+            tracks = local->tracks({{"kind", "album"}, {"id", song.value("albumID")}});
         }
+        QString cover = song["cover"].toString();
+        QString description;
+        QString comment;
+        QString copyright;
+        QString date;
+        qint64 totalDuration = 0;
+        for (const auto &entry : tracks) {
+            const auto track = entry.toObject();
+            trackIDs.append(track["id"]);
+            if (cover.isEmpty()) {
+                cover = track["cover"].toString();
+            }
+            if (description.isEmpty()) {
+                description = track["description"].toString().trimmed();
+            }
+            if (comment.isEmpty()) {
+                comment = track["comment"].toString().trimmed();
+            }
+            if (copyright.isEmpty()) {
+                copyright = track["copyright"].toString().trimmed();
+            }
+            if (date.isEmpty()) {
+                date = track["date"].toString().trimmed();
+            }
+            totalDuration += std::max<qint64>(0, qRound64(track["duration"].toDouble()));
+        }
+        trackCursor = trackIDs.size();
         current["albumCover"] = cover;
+        current["albumTrackCount"] = tracks.size();
+        current["albumDuration"] = totalDuration;
+        current["albumDate"] = date;
+        current["albumDescription"] = description.isEmpty() ? comment : description;
+        current["albumDescriptionSource"] = description.isEmpty() && !comment.isEmpty()
+                                                ? QStringLiteral("comment") : QStringLiteral("description");
+        current["albumCopyright"] = copyright;
+        current["description"] = current["albumDescription"];
         albumLoaded = true;
         changed();
         return;

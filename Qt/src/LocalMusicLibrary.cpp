@@ -21,8 +21,17 @@
 #include <tpropertymap.h>
 #include <tvariant.h>
 #include <algorithm>
+#include <flac/flacproperties.h>
+#include <mp4/mp4properties.h>
+#include <riff/wav/wavproperties.h>
+#include <riff/aiff/aiffproperties.h>
+#include <ape/apeproperties.h>
+#include <wavpack/wavpackproperties.h>
+#include <dsf/dsfproperties.h>
+#include <dsdiff/dsdiffproperties.h>
 
 namespace {
+constexpr int LocalMetadataVersion = 1;
 QString digest(const QByteArray &bytes) {
     return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
 }
@@ -46,6 +55,76 @@ QString normalizedNumber(const QString &raw) {
         return {};
     }
     return QString::number(number).rightJustified(2, QLatin1Char('0'));
+}
+QString readableText(const QString &raw, qsizetype limit = 256 * 1024) {
+    QString value;
+    value.reserve(std::min(raw.size(), limit));
+    for (const auto character : raw) {
+        if (value.size() >= limit) {
+            break;
+        }
+        const auto category = character.category();
+        const bool unsafe = category == QChar::Other_Control || category == QChar::Other_Format ||
+                            category == QChar::LineSeparator || category == QChar::ParagraphSeparator;
+        value.append(unsafe || character.isSpace() ? QLatin1Char(' ') : character);
+    }
+    return value.simplified();
+}
+QString tagText(const TagLib::PropertyMap &tags, std::initializer_list<const char *> names,
+                qsizetype limit = 16 * 1024) {
+    for (const auto name : names) {
+        const auto found = tags.value(TagLib::String(name, TagLib::String::UTF8));
+        QStringList values;
+        for (auto index = 0u; index < found.size(); ++index) {
+            const auto value = readableText(string(found[index]), limit);
+            if (!value.isEmpty()) {
+                values.append(value);
+            }
+        }
+        if (!values.isEmpty()) {
+            return values.join(QStringLiteral(" / ")).left(limit);
+        }
+    }
+    return {};
+}
+int positiveCount(QString value, qsizetype limit = 1000000) {
+    value = value.trimmed();
+    if (value.isEmpty()) {
+        return 0;
+    }
+    for (const auto character : value) {
+        if (character < u'0' || character > u'9') {
+            return 0;
+        }
+    }
+    bool ok = false;
+    const auto number = value.toLongLong(&ok);
+    return ok && number > 0 && number <= limit ? int(number) : 0;
+}
+int totalAfterSlash(const QString &raw) {
+    const auto parts = raw.trimmed().split('/');
+    return parts.size() == 2 ? positiveCount(parts.at(1)) : 0;
+}
+int bitDepthOf(const TagLib::AudioProperties *properties) {
+    int depth = 0;
+    if (const auto *value = dynamic_cast<const TagLib::FLAC::Properties *>(properties)) {
+        depth = value->bitsPerSample();
+    } else if (const auto *value = dynamic_cast<const TagLib::MP4::Properties *>(properties)) {
+        depth = value->bitsPerSample();
+    } else if (const auto *value = dynamic_cast<const TagLib::RIFF::WAV::Properties *>(properties)) {
+        depth = value->bitsPerSample();
+    } else if (const auto *value = dynamic_cast<const TagLib::RIFF::AIFF::Properties *>(properties)) {
+        depth = value->bitsPerSample();
+    } else if (const auto *value = dynamic_cast<const TagLib::APE::Properties *>(properties)) {
+        depth = value->bitsPerSample();
+    } else if (const auto *value = dynamic_cast<const TagLib::WavPack::Properties *>(properties)) {
+        depth = value->bitsPerSample();
+    } else if (const auto *value = dynamic_cast<const TagLib::DSF::Properties *>(properties)) {
+        depth = value->bitsPerSample();
+    } else if (const auto *value = dynamic_cast<const TagLib::DSDIFF::Properties *>(properties)) {
+        depth = value->bitsPerSample();
+    }
+    return depth > 0 && depth <= 64 ? depth : 0;
 }
 struct IgnoreRule {
     QString base;
@@ -190,6 +269,21 @@ QJsonObject readTrack(const QFileInfo &file, const QString &cover, const QString
         }
     }
     const auto album = tag ? string(tag->album()) : QString();
+    const auto tags = reference.properties();
+    const auto trackNumberRaw = tags.contains("TRACKNUMBER") ? string(tags.value("TRACKNUMBER").toString()) : QString();
+    const auto discNumberRaw = tags.contains("DISCNUMBER") ? string(tags.value("DISCNUMBER").toString()) : QString();
+    int trackTotal = totalAfterSlash(trackNumberRaw);
+    if (trackTotal <= 0) {
+        trackTotal = positiveCount(tagText(tags, {"TRACKTOTAL", "TOTALTRACKS", "TOTALTRACK", "TRACKS"}));
+    }
+    int discTotal = totalAfterSlash(discNumberRaw);
+    if (discTotal <= 0) {
+        discTotal = positiveCount(tagText(tags, {"DISCTOTAL", "TOTALDISCS", "TOTALDISCS", "DISCS"}));
+    }
+    auto date = tagText(tags, {"DATE", "RECORDINGDATE", "RECORDING DATE", "RELEASEDATE", "RELEASE DATE", "YEAR", "ORIGINALDATE"}, 4096);
+    if (date.isEmpty() && tag && tag->year() > 0) {
+        date = QString::number(tag->year());
+    }
     QJsonObject track{{"provider", "local"},
                       {"kind", "song"},
                       {"key", "local:song:" + id},
@@ -204,19 +298,26 @@ QJsonObject readTrack(const QFileInfo &file, const QString &cover, const QString
                       {"bitrate", properties->bitrate()},
                       {"format", file.suffix().toUpper()},
                       {"fingerprint", fingerprint(file, cover)},
-                      {"date", tag && tag->year() ? QString::number(tag->year()) : QString()}};
-    const auto tags = reference.properties();
+                      {"date", date},
+                      {"bitDepth", bitDepthOf(properties)},
+                      {"channels", properties->channels() > 0 && properties->channels() <= 64 ? properties->channels() : 0},
+                      {"fileSize", static_cast<qint64>(std::max<qint64>(0, file.size()))},
+                      {"trackTotal", trackTotal},
+                      {"discTotal", discTotal},
+                      {"copyright", tagText(tags, {"COPYRIGHT", "RIGHTS", "COPYRIGHT NOTICE"})},
+                      {"publisher", tagText(tags, {"PUBLISHER", "ORGANIZATION", "LABEL", "RECORDLABEL", "RECORD LABEL"})},
+                      {"description", tagText(tags, {"DESCRIPTION", "SUMMARY"})},
+                      {"comment", tagText(tags, {"COMMENT", "COMMENTS", "NOTES"})},
+                      {"metadataVersion", LocalMetadataVersion}};
     auto genre = tags.contains("GENRE") ? string(tags.value("GENRE").toString()).trimmed() : QString();
     if (genre.isEmpty() && tag) {
         genre = string(tag->genre()).trimmed();
     }
-    auto trackNumber =
-        normalizedNumber(tags.contains("TRACKNUMBER") ? string(tags.value("TRACKNUMBER").toString()) : QString());
+    auto trackNumber = normalizedNumber(trackNumberRaw);
     if (trackNumber.isEmpty() && tag && tag->track() > 0) {
         trackNumber = normalizedNumber(QString::number(tag->track()));
     }
-    const auto discNumber =
-        normalizedNumber(tags.contains("DISCNUMBER") ? string(tags.value("DISCNUMBER").toString()) : QString());
+    const auto discNumber = normalizedNumber(discNumberRaw);
     track["genre"] = genre;
     track["trackNumber"] = trackNumber;
     track["discNumber"] = discNumber;
@@ -315,7 +416,8 @@ ScanResult scanRoots(const QJsonArray &roots, const QJsonArray &previous, const 
         // 旧版索引缺少分组字段，已解析但没有标签的曲目则保留空字符串。
         const bool hasGroupTags = cached["genre"].isString() && cached["trackNumber"].isString() &&
                                   cached["discNumber"].isString();
-        if (hasGroupTags && cached["fingerprint"] == fingerprint(file, cover) &&
+        const bool hasArchiveMetadata = cached["metadataVersion"].toInt() == LocalMetadataVersion;
+        if (hasGroupTags && hasArchiveMetadata && cached["fingerprint"] == fingerprint(file, cover) &&
             (cached["cover"].toString().isEmpty() ||
              QFileInfo::exists(QUrl(cached["cover"].toString()).toLocalFile()))) {
             songs.append(cached);
@@ -443,12 +545,16 @@ void LocalMusicLibrary::scan(QJsonArray entries) {
             return;
         }
         busy = false;
+        auto persisted = m_index;
+        persisted["version"] = result.index["version"];
+        persisted["roots"] = result.index["roots"];
+        persisted["songs"] = result.index["songs"];
         if (result.failed) {
             status = QStringLiteral("本地索引扫描失败，保留原索引，请检查磁盘空间与权限");
-        } else if (!save(result.index)) {
+        } else if (!save(persisted)) {
             status = QStringLiteral("本地索引保存失败，保留原索引，请检查磁盘空间与权限");
         } else {
-            m_index = result.index;
+            m_index = persisted;
             status = QStringLiteral("索引完成：%1 首，读取 %2，复用 %3，跳过 %4")
                          .arg(songs().size())
                          .arg(result.added)
@@ -488,7 +594,10 @@ void LocalMusicLibrary::removeRoot(int index) {
             retained.append(track);
         }
     }
-    const QJsonObject next{{"version", 1}, {"roots", entries}, {"songs", retained}};
+    auto next = m_index;
+    next["version"] = 1;
+    next["roots"] = entries;
+    next["songs"] = retained;
     if (save(next)) {
         m_index = next;
         status = QStringLiteral("已移除索引，磁盘文件保持原样");
