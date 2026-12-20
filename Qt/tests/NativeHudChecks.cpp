@@ -209,8 +209,8 @@ bool checkSettingsSchema() {
     if constexpr (PlatformFeatures::InterfaceSounds) {
         preferences.append("ui-sounds");
     }
-    preferences.append({"archive-tutorial", "onboarding", "window", "close-behavior", "startup-animation", "replay",
-                        "official-player"});
+    preferences.append({"archive-tutorial", "onboarding", "window", "song-id", "close-behavior", "startup-animation",
+                        "replay", "official-player"});
     const QVector<QPair<SettingsSchema::SectionId, QStringList>> expectedRows{
         {SettingsSchema::SectionId::Audio, audio},
         {SettingsSchema::SectionId::Playback,
@@ -4063,17 +4063,36 @@ bool checkDetailIdReveal(Host &host, Glyphs &glyphs, const QJsonObject &content)
         }
         return {};
     };
+    const auto previousPreference = host.preference("song-id");
+    const auto hiddenCaption = labelAt(10.);
+    const bool hiddenByDefault = hiddenCaption.isEmpty();
+    const bool wasOffline = host.offline;
+    host.offline = false;
+    const auto restoreOffline = qScopeGuard([&host, wasOffline] { host.offline = wasOffline; });
+    host.setPreference("song-id", QStringLiteral("on"));
     music.current["id"] = "0xabcdef012345";
     const auto first = labelAt(10.);
     const auto partial = labelAt(10.15);
-    if (first.size() != 10 || first == partial || !partial.startsWith("0X") ||
-        partial == "0XABCDEF01" || labelAt(12.) != "0XABCDEF01" || hud.animating(12.)) {
-        return false;
-    }
+    const auto settled = labelAt(12.);
+    const auto reduced = labelAt(13.);
+    const bool firstAnimated = first.size() == 10 && first != partial && partial.startsWith("0X") &&
+                               partial != "0XABCDEF01";
+    const bool revealed = firstAnimated && settled == "0XABCDEF01" && !hud.animating(12.);
     hud.reduced = true;
     music.current["id"] = QStringLiteral("abcde0123🎵-song");
-    return labelAt(13.) == QStringLiteral("abcde0123🎵") &&
-           music.current["id"] == QStringLiteral("abcde0123🎵-song");
+    const auto reducedLabel = labelAt(13.);
+    const bool reducedReveal = reducedLabel == QStringLiteral("abcde0123🎵") &&
+                               music.current["id"] == QStringLiteral("abcde0123🎵-song");
+    host.setPreference("song-id", previousPreference.isEmpty() ? QStringLiteral("off") : previousPreference);
+    if (!hiddenByDefault) {
+        qCritical() << "Detail song ID was visible before explicitly enabling song-id" << hiddenCaption;
+    }
+    if (!revealed || !reducedReveal) {
+        qCritical() << "Detail ID reveal diagnostics" << "preference" << host.preference("song-id") << "first"
+                    << first << "partial" << partial << "settled" << settled << "animating" << hud.animating(12.)
+                    << "reducedFlag" << hud.reduced << "reducedLabel" << reducedLabel << "earlierReduced" << reduced;
+    }
+    return hiddenByDefault && revealed && reducedReveal;
 }
 
 bool checkCoverControls(Host &host, Glyphs &glyphs, const QJsonObject &content) {

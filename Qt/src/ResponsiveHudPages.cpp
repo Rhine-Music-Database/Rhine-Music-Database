@@ -371,16 +371,18 @@ ResponsiveHudLayout::SongLayout ResponsiveHudLayout::songLayout(Glyphs &glyphs) 
     const int titleLines = std::clamp(int(glyphs.wrap(m_song->title, 310, 30, "demibold").size()), 1, 2);
     // 两行标题预留固定空间，避免切歌时把共享控制区整体上推。
     constexpr double titleReserve = 36.;
+    constexpr double songIdLift = 32.;
+    const double idLift = m_song->showSongId && !m_song->id.isEmpty() ? songIdLift : 0.;
     layout.bodyOffset = titleLines > 1 ? titleReserve : 0.;
     layout.infoTop = TopSafeInset + NavigationHitHeight + SongInfoGap;
     layout.lyricsTop = layout.infoTop + SongInfoHeight + SongInfoGap;
-    // 保持现有歌曲页比例，只在当前面板内部优化信息、进度与控制区。
-    layout.panelTop = std::max(260., m_height - BottomGestureInset - 354. - titleReserve);
+    // 开启歌曲 ID 时把信息区上移一行，固定控制区留在原位。
+    layout.panelTop = std::max(260., m_height - BottomGestureInset - 354. - titleReserve) - idLift;
     // 播放控制区整体上移，同时把进度行比播放键多上移 10pt，
     // 让播放键上下两侧都获得更充足的呼吸空间。
-    layout.progressTop = layout.panelTop + titleReserve + 110.;
-    layout.transportTop = layout.panelTop + titleReserve + 183.;
-    layout.utilityTop = layout.panelTop + titleReserve + 309.;
+    layout.progressTop = layout.panelTop + idLift + titleReserve + 110.;
+    layout.transportTop = layout.panelTop + idLift + titleReserve + 183.;
+    layout.utilityTop = layout.panelTop + idLift + titleReserve + 309.;
     layout.panelTransition = std::clamp(m_height * .052, 40., 56.);
     return layout;
 }
@@ -435,6 +437,8 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         cachedHit && !quality.isEmpty() ? quality + QStringLiteral(" · 本地缓存") : quality;
     const bool canOpenQuality = !model.local && !qualityDisplay.isEmpty();
     const auto liked = s["selectedSongLiked"];
+    const bool showSongId = model.showSongId && !model.id.isEmpty();
+    const QString songIdLabel = showSongId ? QStringLiteral("SONG ID: ") + model.id : QString();
     const double body = top + layout.bodyOffset;
     c.save();
     c.alpha(infoOut);
@@ -458,6 +462,9 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
             artistColor[3] = .22;
         }
         c.text(model.artist, artistX, artistY, artistSize, artistWidth, "regular", artistColor);
+        if (showSongId) {
+            c.text(songIdLabel, artistX, artistY + artistSize + 7., 10., artistWidth, "demibold", c.muted);
+        }
 
         const double likeSize = 20. + 2. * infoEase;
         const double likeX = 373. - likeSize;
@@ -516,6 +523,9 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         if (canOpenQuality && infoOut > .05) {
             const double hitWidth = std::max(44., c.measure(qualityDisplay, 8, "regular") + 16.);
             c.hit({328. - hitWidth, statusTop - 8., hitWidth, 24.}, "quality:open", "音质说明与切换");
+        }
+        if (showSongId) {
+            c.text(songIdLabel, 24., statusTop + 20., 10., 310., "demibold", c.muted);
         }
     }
     c.restore();

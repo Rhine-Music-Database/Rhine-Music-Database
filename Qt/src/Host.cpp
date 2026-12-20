@@ -2065,6 +2065,7 @@ const QStringList &preferenceKeys() {
         "scene-enhancement",
         "play-button-style",
         "taskbar-title",
+        "song-id",
         "ui-sounds",
         "text-scale",
         "archive-mask-strength",

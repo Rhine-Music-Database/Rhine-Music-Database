@@ -203,6 +203,7 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
     m_verticalCollections =
         ArchiveKeyboard::verticalCollections(host->preference(ArchiveKeyboard::PreferenceKey));
     m_showArchiveTutorial = host->preference("archive-tutorial") != "off";
+    m_showSongId = host->preference("song-id") == "on";
     connect(host, &Host::preferenceChanged, this, [this](const QString &key, const QString &value) {
         if (key == "archive-column-key-action") {
             m_columnKeyPlays = value == "play";
@@ -211,6 +212,18 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
             m_host->invalidate();
         } else if (key == "archive-tutorial") {
             m_showArchiveTutorial = value != "off";
+            m_host->invalidate();
+        } else if (key == "song-id") {
+            const bool visible = value == "on";
+            if (visible != m_showSongId) {
+                m_showSongId = visible;
+                m_detailIdRaw.clear();
+                m_detailIdCharacters.clear();
+                m_detailIdStart = 0.;
+                m_detailIdDrawn = false;
+                // 滚动标签保留旧字轮；直接移除可避免关闭后旧标识继续淡出。
+                m_rolling.erase("music-id");
+            }
             m_host->invalidate();
         }
     });
@@ -2849,7 +2862,8 @@ bool NativeHud::animating(double time) const {
     // 播放键变形期间保持出帧，否则引擎休眠会让图标停在半变形状态。
     const bool playMorphing = (m_playMorphStart >= 0 && time - m_playMorphStart < PlayMorphDuration) ||
                               m_glassPlayMotion.active(time);
-    const bool revealingId = m_detailIdDrawn && time < m_detailIdStart + DetailIdStep * m_detailIdCharacters.size();
+    const bool revealingId =
+        m_showSongId && m_detailIdDrawn && time < m_detailIdStart + DetailIdStep * m_detailIdCharacters.size();
     const bool songPageMoving = m_songPageStart >= 0 && time - m_songPageStart < SongPageDuration;
     if (songPageMoving || revealingId || marqueeActive() || m_sleepTimer.waitingForTrackEnd() || !motion.finished() ||
         !m_playerModeMotion.finished() ||
