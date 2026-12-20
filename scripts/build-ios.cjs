@@ -14,8 +14,9 @@ const kit =
     process.env.RHINE_IOS_QT ||
     path.join(os.homedir(), 'Qt', qtVersion, simulator ? 'ios_simulator_arm64' : 'ios_device');
 const dependencies = path.resolve('output/dependencies/node-mobile');
-const store = process.env.RHINE_DISTRIBUTION === 'appstore' || process.argv.includes('--appstore');
 if (fs.existsSync('.appstore.local')) process.loadEnvFile('.appstore.local');
+if (process.argv.includes('--appstore')) process.env.RHINE_DISTRIBUTION = 'appstore';
+const store = process.env.RHINE_DISTRIBUTION === 'appstore';
 const mock = process.env.USE_MUSICKIT_MOCK === '1';
 const local = process.env.USE_MUSICKIT_LOCAL === '1';
 const team = !simulator ? process.env.DEVELOPMENT_TEAM || '' : '';
