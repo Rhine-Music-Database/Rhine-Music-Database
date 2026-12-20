@@ -99,6 +99,9 @@ bool MusicLibrary::canEditPlaylist(const QJsonObject &value) const {
     if (value["special"].toBool()) {
         return false;
     }
+    if (isAppleMusic() && !value["owned"].toBool()) {
+        return false;
+    }
     if (!editable() || uid.isEmpty() || value["kind"] != "playlist" || value["creatorID"] != uid) {
         return false;
     }

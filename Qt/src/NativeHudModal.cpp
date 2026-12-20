@@ -482,13 +482,16 @@ void NativeHud::modalBody(double x, double y, double usable) {
         button("取消", x + 270, y + 450, 150, 45, "close-modal", 16);
     } else if (modal == "playlist-picker") {
         text("选择我的歌单", x + 53, y + 240, 18);
-        if (std::none_of(music.lists[2].begin(), music.lists[2].end(),
-                         [&music](QJsonValue value) { return music.canEditPlaylist(value.toObject()); })) {
+        const auto canAdd = [&music](QJsonValue entry) {
+            const auto value = entry.toObject();
+            return music.isAppleMusic() ? value["canAddTracks"].toBool() : music.canEditPlaylist(value);
+        };
+        if (std::none_of(music.lists[2].begin(), music.lists[2].end(), canAdd)) {
             text("暂无可编辑的自建普通歌单，请先创建歌单。", x + 53, y + 320, 16);
         }
         for (int index = 0; index < 7 && listOffset + index < music.lists[2].size(); ++index) {
             const auto value = music.lists[2].at(listOffset + index).toObject();
-            if (!music.canEditPlaylist(value)) {
+            if (!canAdd(value)) {
                 continue;
             }
             button(fit(value["title"].toString(), 18, usable - 106), x + 53, y + 290 + index * 60,

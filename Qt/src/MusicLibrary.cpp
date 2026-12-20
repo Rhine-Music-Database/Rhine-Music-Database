@@ -1625,7 +1625,8 @@ void MusicLibrary::refreshPersonalInPlace(int lane) {
                 QJsonArray owned;
                 QJsonArray collected;
                 for (const auto &value : items) {
-                    if (value.toObject()["creatorID"] == user) {
+                    if (value.toObject()["creatorID"] == user ||
+                        (isAppleMusic() && value.toObject()["canAddTracks"].toBool())) {
                         owned.append(value);
                     } else {
                         collected.append(value);
@@ -1924,7 +1925,8 @@ void MusicLibrary::loadMoreSource(int lane) {
                 QJsonArray owned;
                 QJsonArray collected;
                 for (const auto &value : items) {
-                    if (value.toObject()["creatorID"] == user) {
+                    if (value.toObject()["creatorID"] == user ||
+                        (isAppleMusic() && value.toObject()["canAddTracks"].toBool())) {
                         owned.append(value);
                     } else {
                         collected.append(value);

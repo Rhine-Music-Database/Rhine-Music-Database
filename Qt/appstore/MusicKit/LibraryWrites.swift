@@ -17,7 +17,7 @@ enum LibraryWrites {
         return song
     }
 
-    private static func playlist(_ id: String) async throws -> Playlist {
+    private static func playlist(_ id: String, appendOnly: Bool = false) async throws -> Playlist {
         guard id.hasPrefix("library-") else { throw MusicFailure.invalid }
         let path = try Resources.location("playlist", id, catalog: "")
         let row = try await Catalog.fetch(path)
@@ -27,6 +27,9 @@ enum LibraryWrites {
                 from: JSONSerialization.data(withJSONObject: row)
             ).first
         else { throw MusicFailure.message("此歌单不可编辑。") }
+        guard appendOnly || Resources.createdHere(playlist.id.rawValue) else {
+            throw MusicFailure.message("只能修改此应用创建的歌单。")
+        }
         return playlist
     }
 
@@ -37,6 +40,7 @@ enum LibraryWrites {
         switch route {
         case "/playlist/create":
             let result = try await library.createPlaylist(name: values.text("name"))
+            Resources.recordCreation(result.id.rawValue)
             let item: Object = [
                 "type": "library-playlists", "id": result.id.rawValue,
                 "attributes": ["name": result.name, "canEdit": true] as Object,
@@ -49,7 +53,7 @@ enum LibraryWrites {
             try await library.edit(list, name: values.text("name"))
             return [:]
         case "/playlist/tracks":
-            let list = try await playlist(values.text("pid"))
+            let list = try await playlist(values.text("pid"), appendOnly: values.text("op") == "add")
             let track = try await song(values.text("tracks"))
             try Task.checkCancellation()
             if values.text("op") == "add" {

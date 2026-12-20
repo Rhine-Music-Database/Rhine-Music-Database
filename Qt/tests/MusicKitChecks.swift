@@ -188,7 +188,8 @@ struct MusicKitChecks {
             "type": "library-playlists", "id": "p.first",
             "attributes": ["canEdit": true, "playParams": ["catalogId": "pl.123"]] as Object,
         ])!
-        precondition(playlist.text("id") == "library-p.first" && playlist.text("creatorID") == "apple")
+        precondition(playlist.text("id") == "library-p.first" && playlist.text("creatorID").isEmpty)
+        precondition(playlist["canAddTracks"] as? Bool == true && playlist["owned"] as? Bool == false)
         let page = try Resources.page(
             [
                 "data": [track, ["type": "music-videos", "id": "7"]],

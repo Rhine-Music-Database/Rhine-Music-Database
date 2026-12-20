@@ -34,6 +34,15 @@ enum Resources {
         return value
     }
 
+    // canEdit permits appending. MusicLibrary.edit requires a playlist created by this app.
+    static func createdHere(_ rawID: String) -> Bool {
+        UserDefaults.standard.bool(forKey: "echo.createdPlaylist." + rawID)
+    }
+
+    static func recordCreation(_ rawID: String) {
+        UserDefaults.standard.set(true, forKey: "echo.createdPlaylist." + rawID)
+    }
+
     static func item(_ row: Object) -> Object? {
         let type = row.text("type")
         let library = type.hasPrefix("library-")
@@ -48,7 +57,8 @@ enum Resources {
         let id = library && (catalog.isEmpty || kind == "playlist") ? "library-" + raw : catalog
         let artwork = a.object("artwork").text("url")
             .replacingOccurrences(of: "{w}", with: "1024").replacingOccurrences(of: "{h}", with: "1024")
-        let owned = library && a["canEdit"] as? Bool == true
+        let canAdd = library && kind == "playlist" && a["canEdit"] as? Bool == true
+        let owned = canAdd && createdHere(raw)
         let artists = edges.object("artists").rows.map {
             ["id": $0.text("id"), "name": $0.object("attributes").text("name")]
         }
@@ -57,7 +67,7 @@ enum Resources {
             "catalogId": catalog, "libraryId": library ? raw : "", "title": a.text("name"),
             "album": a.text("albumName"), "albumID": edges.object("albums").rows.first?.text("id") ?? "",
             "artist": a["artistName"] as? String ?? a.text("curatorName"), "artists": artists,
-            "creatorID": owned ? "apple" : "", "owned": owned, "date": a.text("releaseDate"),
+            "creatorID": owned ? "apple" : "", "owned": owned, "canAddTracks": canAdd, "date": a.text("releaseDate"),
             "cover": artwork, "duration": a["durationInMillis"] as? Int ?? 0,
             "trackCount": a["trackCount"] as? Int ?? 0, "isrc": a.text("isrc"),
             "description": a.object("description")["standard"] as? String
