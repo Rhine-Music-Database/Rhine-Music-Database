@@ -173,7 +173,11 @@ Item {
             panel.state = {loginMethod: "qr", onboarding: {
                 page: "platform", community: true, desktop: true,
                 login: Object.assign({}, login, {qr: true, canRegenerate: true})}}
-            wait(40)
+            // Wait for the SMS column to collapse and the QR button to be laid out.
+            const regenerate = findButton(guide, "重新生成二维码")
+            tryVerify(() => regenerate && regenerate.visible && regenerate.enabled)
+            waitForPolish(regenerate.parent)
+            waitForPolish(regenerate.parent.parent)
             click("重新生成二维码", "music:qr")
         }
 
