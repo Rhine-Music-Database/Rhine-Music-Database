@@ -1257,6 +1257,12 @@ void NativeHud::playerAction(const QStringList &parts) {
 
 /** 动作字符串保持原有输入协议，控制器直接更新原生音乐状态和场景。 */
 void NativeHud::action(QString value) {
+    if (value == "detail:more") {
+        m_songActionsExpanded = !m_songActionsExpanded;
+        m_host->invalidate();
+        return;
+    }
+    m_songActionsExpanded = false;
     if (value.startsWith("onboarding:")) {
         onboardingAction(value.mid(11));
         m_host->invalidate();
@@ -2571,6 +2577,11 @@ void NativeHud::runSentryDiagnostic() {
 #endif
 
 void NativeHud::key(QString value, bool command, bool fromGamepad) {
+    if (value == "Escape" && m_songActionsExpanded && modal.isEmpty()) {
+        m_songActionsExpanded = false;
+        m_host->invalidate();
+        return;
+    }
     stopSettingsFlick();
     stopCompactFlick();
     if (shortcutSettingsVisible()) {

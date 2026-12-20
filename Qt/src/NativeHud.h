@@ -9,6 +9,7 @@
 #include "GlobalShortcuts.h"
 #include "Glyphs.h"
 #include "HudScroll.h"
+#include "hud/HudTheme.h"
 #include "HudGlassSurface.h"
 #include "ResponsiveHudLayout.h"
 #include "MusicLibrary.h"
@@ -44,7 +45,7 @@ class NativeHud : public QObject {
     Q_OBJECT
   public:
     void loadImpulse(const QUrl &url);
-    enum class GlassBackend { None, Apple, Frosted };
+    using GlassBackend = HudUi::Material;
 
     struct Row {
         int index = -1;
@@ -298,6 +299,8 @@ class NativeHud : public QObject {
     int bodyOffset = 0;
     QString m_songDetailKey;
     int m_songDetailPage = 0;
+    int m_previousSongPage = 0;
+    bool m_songActionsExpanded = false;
     int m_songPageDirection = 1;
     double m_songPageStart = -1;
     static constexpr double SongPageDuration = 0.22;
@@ -708,12 +711,23 @@ class NativeHud : public QObject {
     void detail(double width, double opacity);
     void movePageToGlass(const QRectF &bounds, QJsonArray underlay);
     void paintFrostedPanel(const QRectF &bounds, double radius, double opacity);
-    void paintFrostedPage(const QRectF &bounds);
+    void paintFrostedPage(const QRectF &bounds, double radius = HudUi::Glass.panelRadius);
     QColor glassInsetColor() const;
     QJsonArray glassInsetFill() const;
     QJsonArray glassAccent(const QJsonArray &fallback) const;
-    void albumTrackList(double x, double width);
-    void songDetailTabs(const QRectF &bounds, double overviewTextX, bool comments, bool album);
+    bool glassDesign() const {
+        return frame["glassCase"].toBool();
+    }
+    void fillSurface(QRectF bounds, QJsonArray color, HudUi::Shape shape = HudUi::Shape::Group);
+    void fillCapsule(QRectF bounds, QJsonArray color) {
+        fillSurface(bounds, color, HudUi::Shape::Capsule);
+    }
+    void artworkImage(QString key, QRectF bounds, double radius = HudUi::Glass.corners.artwork);
+    void tabSelection(QRectF bounds, double thickness, QJsonArray accent);
+    void controlLabel(QRectF bounds, QString label, double size, QString weight, QJsonArray color);
+    HudUi::Canvas componentCanvas();
+    // 适配器只捕获 this，主题、色彩与缩放仍逐帧从 Context 读取。
+    const HudUi::Canvas m_components = componentCanvas();
     void songDetailLink(const SongDetailCard::Action &action, double x, double y, double size, double width);
     void songDetailText(const QString &value, const QRectF &viewport, bool copy, bool muted = false);
     void songOverviewBody(const QJsonObject &track, const QRectF &viewport);
@@ -722,7 +736,7 @@ class NativeHud : public QObject {
     void loadSongOverviewVideo(const QJsonObject &track, const QJsonObject &candidate,
                                const MusicApi::Valid &valid);
     void loadSongCommentPreview(const QJsonObject &track);
-    void songAlbumPanel(double x, double width);
+    void songAlbumPanel(double x, double width, const HudUi::Context &ui);
     void lyricsPanel(double x, double width);
     void commentsPanel(double x, double width);
     double commentsListTop() const;

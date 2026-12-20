@@ -44,8 +44,8 @@ cmake = (root / "CMakeLists.txt").read_text(encoding="utf-8")
 assert re.search(r"LANGUAGES\s+CXX", cmake) and not re.search(
     r"\bSwift\b|\.swift\b", cmake
 )
-for path in (root / "Qt/src").glob("*"):
-    if path.suffix in {".h", ".cpp"}:
+for path in (root / "Qt/src").rglob("*"):
+    if path.is_file() and path.suffix in {".h", ".cpp"}:
         source = path.read_text(encoding="utf-8")
         assert not re.search(
             r"JavaScriptCore|CoreGraphics|CoreText|<Metal/|<simd/", source
@@ -59,8 +59,8 @@ assert "<key>CFBundleIdentifier</key><string>@RHINE_APPLICATION_ID@</string>" in
 assert "<key>CFBundleExecutable</key><string>RhineMusicDatabase</string>" in plist
 runtime_sources = "\n".join(
     path.read_text(encoding="utf-8")
-    for path in (root / "Qt/src").glob("*")
-    if path.suffix in {".cpp", ".h", ".mm"}
+    for path in (root / "Qt/src").rglob("*")
+    if path.is_file() and path.suffix in {".cpp", ".h", ".mm"}
 )
 assert not re.search(r"QJSEngine|QJSValue|QWebEngine|QWebView", runtime_sources), (
     "Script runtime in native business"

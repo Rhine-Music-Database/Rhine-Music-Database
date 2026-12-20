@@ -380,7 +380,7 @@ Item {
                     anchors.fill: parent
                     active: hitItem.modelData.toolbar === true
                     sourceComponent: Rectangle {
-                        radius: 9
+                        radius: rhine.state.glassCase === true ? height / 2 : 9
                         color: rhine.state.dark ? "#ffffff" : "#131c18"
                         opacity: hitMouse.pressed ? 0.16 : hitMouse.containsMouse ? 0.09 : 0
                         Behavior on opacity {
@@ -734,6 +734,11 @@ Item {
             width: searchInput.width
             height: searchInput.height
             readonly property bool nativeGlass: overlay.glassPage && rhine.state.nativeGlassPage === true
+            readonly property bool glassCapsule: overlay.glassPage && !searchInput.spotlightSearch
+            topLeftRadius: glassCapsule ? height / 2 : 0
+            bottomLeftRadius: glassCapsule ? height / 2 : 0
+            topRightRadius: glassCapsule && !searchInput.playlistSearch ? height / 2 : 0
+            bottomRightRadius: glassCapsule && !searchInput.playlistSearch ? height / 2 : 0
             color: nativeGlass && rhine.state.glassInsetColor
                 ? rhine.state.glassInsetColor : (rhine.state.dark ? "#ffffff" : "#141613")
             // 玻璃遮罩下由 Qt 补齐输入区域的底色，保留文字、光标及输入法绘制。
@@ -748,6 +753,7 @@ Item {
             readonly property bool modalSearch: rhine.state.modal === "search" || rhine.state.modal === "saved"
             readonly property bool searchSessionActive: modalSearch || playlistSearch
             readonly property bool aggregateSearch: rhine.state.aggregateSearch === true
+            readonly property bool spotlightSearch: rhine.state.spotlightSearch === true
             property bool wasSessionActive: false
             readonly property real inputOffset: playlistSearch ? 0 : (rhine.state.modalOffset || 0)
             readonly property real searchFontSize: {
@@ -778,7 +784,7 @@ Item {
                 return "搜索歌曲、歌手、专辑或歌单";
             }
             readonly property color searchTextColor: {
-                if (overlay.compactGlass) {
+                if (rhine.state.glassCase === true) {
                     return "#ecf1f8";
                 }
                 if (modalSearch || playlistSearch) {
@@ -927,7 +933,7 @@ Item {
                 leftPadding: searchInput.leftPadding
                 verticalAlignment: Text.AlignVCenter
                 color: {
-                    if (overlay.compactGlass) {
+                    if (rhine.state.glassCase === true) {
                         return "#9aa8be";
                     }
                     if (rhine.state.modal === "search" || rhine.state.modal === "saved") {
@@ -951,6 +957,7 @@ Item {
         y: region ? region.y * overlay.stageScale : 0
         width: region ? region.width * overlay.stageScale : 0
         height: region ? region.height * overlay.stageScale : 0
+        radius: (overlay.glassPage || overlay.compactGlass) ? height / 2 : 0
         color: overlay.compactLayout ? "transparent"
             : overlay.glassPage && rhine.state.glassInsetColor ? rhine.state.glassInsetColor
             : (rhine.state.dark ? "#222924" : "#f0efe5")
@@ -958,6 +965,9 @@ Item {
         border.color: {
             if (settingsSearchInput.activeFocus) {
                 return (overlay.compactGlass || overlay.glassPage) ? "#6eb4ff" : "#d5a348";
+            }
+            if (overlay.glassPage) {
+                return rhine.state.dark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0.09, 0.13, 0.20, 0.16);
             }
             return rhine.state.dark ? "#596052" : "#a4aa9a";
         }
@@ -968,7 +978,7 @@ Item {
             visible: settingsSearchInput.text.length === 0 && !settingsSearchInput.preeditText
             font: settingsSearchInput.font
             color: {
-                if (overlay.compactGlass) {
+                if (rhine.state.glassCase === true) {
                     return "#9aa8be";
                 }
                 if (overlay.compactLayout) {
@@ -998,7 +1008,7 @@ Item {
             font.pixelSize: (overlay.compactLayout ? 14 : 16) * settingsSearchBackground.designUnit *
                 overlay.textScale
             color: {
-                if (overlay.compactGlass) {
+                if (rhine.state.glassCase === true) {
                     return "#ecf1f8";
                 }
                 if (overlay.compactLayout) {

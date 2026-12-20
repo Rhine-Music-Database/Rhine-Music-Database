@@ -42,11 +42,11 @@ double ResponsiveHudLayout::commentsPage(ResponsiveHudCanvas &c, const QJsonObje
     y += 26;
 
     c.chip({20, y, 84, 36}, "热门", "comments:sort:hot", sort == "hot");
-    if (sort == "hot") {
+    if (!c.glass() && sort == "hot") {
         c.fill({20, y + 36, 84, 3}, c.amber);
     }
     c.chip({110, y, 84, 36}, "最新", "comments:sort:new", sort == "new");
-    if (sort == "new") {
+    if (!c.glass() && sort == "new") {
         c.fill({110, y + 36, 84, 3}, c.amber);
     }
     c.text("刷新 ↻", 313, y + 12, 12, 60, "regular", c.muted);
@@ -74,9 +74,13 @@ double ResponsiveHudLayout::commentsPage(ResponsiveHudCanvas &c, const QJsonObje
         const QRectF avatar{20, y, 30, 30};
         const auto avatarKey = item["avatarKey"].toString();
         if (!avatarKey.isEmpty()) {
-            c.image(avatarKey, avatar);
+            if (c.glass()) {
+                c.roundedImage(avatarKey, avatar, avatar.width() / 2);
+            } else {
+                c.image(avatarKey, avatar);
+            }
         } else {
-            c.fill(avatar, c.raised);
+            c.fillSurface(avatar, c.raised, HudUi::Shape::Capsule);
             c.border(avatar, c.line);
             c.centered(item["nickname"].toString().left(1), 35, y + 16, 12, "demibold", c.ink);
         }
@@ -142,7 +146,7 @@ double ResponsiveHudLayout::commentsPage(ResponsiveHudCanvas &c, const QJsonObje
             if (!statusText.isEmpty()) {
                 blockHeight += 24;
             }
-            c.fill({58, blockTop, 315, blockHeight}, c.surface);
+            c.fillSurface({58, blockTop, 315, blockHeight}, c.surface);
             double replyY = blockTop + 8;
             for (const auto &replyLines : wrapped) {
                 for (const auto &line : replyLines) {

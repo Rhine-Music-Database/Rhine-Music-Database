@@ -246,6 +246,9 @@ set(RHINE_CORE_SOURCES
     Qt/src/NativeHudDetail.cpp
     Qt/src/NativeHudComments.cpp
     Qt/src/SongDetailCard.cpp
+    Qt/src/hud/HudTheme.cpp
+    Qt/src/hud/themes/rhine/RhineTheme.cpp
+    Qt/src/hud/themes/glass/GlassTheme.cpp
     Qt/src/CollectionDetailCard.cpp
     Qt/src/NativeHudPlayer.cpp
     Qt/src/SleepTimerController.h
@@ -1385,6 +1388,9 @@ set_tests_properties(qt_detail_autoplay_queue_regression PROPERTIES ENVIRONMENT 
 add_test(NAME qt_portrait_quality_regression COMMAND RhineNativeHudRegression
          "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --portrait-quality)
 set_tests_properties(qt_portrait_quality_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_song_detail_themes_regression COMMAND RhineNativeHudRegression
+         "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --song-detail-themes)
+set_tests_properties(qt_song_detail_themes_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_test(NAME qt_hud_glass_regression COMMAND RhineNativeHudRegression
                                              "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --glass)
 set_tests_properties(qt_hud_glass_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
