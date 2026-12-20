@@ -27,7 +27,19 @@ QJsonObject NativeHud::onboardingState() const {
     guide["safeRight"] = safe.right();
 #endif
     if (m_onboardingPage == "platform") {
-#if defined(RHINE_APP_STORE) && defined(Q_OS_IOS)
+#ifdef RHINE_MUSICKIT
+        guide["appleMusic"] = true;
+        int permission = 0;
+#ifndef USE_MUSICKIT_MOCK
+        permission = PlatformFeatures::musicAuthorization();
+#endif
+        // 系统已授权时仍需完成账号确认和本地连接状态写入。
+        guide["authorization"] = m_host->authenticated() ? 3 : (permission == 3 ? 0 : permission);
+        guide["busy"] = m_music->accountLoading;
+        if (m_music->loginPhase == "failed" || m_music->accountLoading) {
+            guide["status"] = m_music->loginStatus;
+        }
+#elif defined(RHINE_APP_STORE) && defined(Q_OS_IOS)
         guide["appleMusic"] = true;
         guide["authorization"] = PlatformFeatures::musicAuthorization();
 #elif defined(RHINE_APP_STORE)
@@ -214,7 +226,17 @@ void NativeHud::onboardingAction(const QString &command) {
     if (m_onboardingPage != "platform") {
         return;
     }
-#if defined(RHINE_APP_STORE) && defined(Q_OS_IOS)
+#ifdef RHINE_MUSICKIT
+    if (command == "authorize" && !m_music->accountLoading && !m_host->authenticated()) {
+#ifndef USE_MUSICKIT_MOCK
+        if (PlatformFeatures::musicAuthorization() == 2) {
+            PlatformFeatures::requestMusicAuthorization(m_host);
+            return;
+        }
+#endif
+        m_music->startLogin();
+    }
+#elif defined(RHINE_APP_STORE) && defined(Q_OS_IOS)
     if (command == "authorize") {
         PlatformFeatures::requestMusicAuthorization(m_host);
     }

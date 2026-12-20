@@ -458,7 +458,7 @@ FocusScope {
             Choice {
                 visible: !root.guide.community && root.guide.appleMusic === true
                 selected: root.guide.authorization === 3
-                enabled: !selected && root.guide.authorization !== 1
+                enabled: !root.guide.busy && !selected && root.guide.authorization !== 1
                 text: ["授权访问", "系统限制了访问", "前往系统设置授权", "已允许访问"][root.guide.authorization || 0]
                 onClicked: root.send("authorize")
             }
@@ -485,7 +485,7 @@ FocusScope {
                 }
             }
             Copy {
-                visible: root.guide.community === true
+                visible: root.guide.community === true || !!root.guide.status
                 color: root.secondary
                 text: (root.guide.status || "") + (root.guide.installing
                       ? "  " + Math.round(100 * (root.guide.progress || 0)) + "%" : "")
@@ -994,6 +994,7 @@ FocusScope {
                 width: root.step ? (navigation.width - 12) * 0.64 : navigation.width
                 centered: true
                 primary: true
+                enabled: !(root.page === "platform" && root.guide.appleMusic && root.guide.busy)
                 text: {
                     if (root.page === "welcome") {
                         return "开始设置  →"

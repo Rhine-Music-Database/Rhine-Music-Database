@@ -239,6 +239,9 @@ Item {
             guide.height = 680
             showPage("platform", {community: false, appleMusic: true, authorization: 0})
             click("授权访问", "onboarding:authorize")
+            showPage("platform", {community: false, appleMusic: true, authorization: 0, busy: true})
+            verify(!findButton(guide, "授权访问").enabled)
+            verify(!findButton(guide, "稍后连接  →").enabled)
             showPage("platform", {community: false, appleMusic: true, authorization: 3})
             verify(!findButton(guide, "已允许访问").enabled)
             click("继续  →", "onboarding:appearance")
