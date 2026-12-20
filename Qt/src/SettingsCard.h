@@ -1,5 +1,6 @@
 #pragma once
 #include "SettingsSchema.h"
+#include "hud/HudTheme.h"
 #include <QJsonArray>
 #include <QRectF>
 #include <QString>
@@ -82,11 +83,13 @@ struct Canvas {
     std::function<void(QString, double, double, double, QString, double, QJsonArray)> text;
     std::function<QString(QString, double, double, QString)> fit;
     std::function<void(double, double, double, double, QString, QString)> hit;
-    std::function<void(const QRectF &, const QJsonArray &, const QJsonArray &)> buttonSurface;
-    void stroke(const QRectF &rect, const QJsonArray &color) const;
+    std::function<void(const QRectF &, QJsonArray)> stroke;
     std::function<void(QString, double, double, double, QString, bool)> centered;
     std::function<void(QString, const QRectF &, double)> custom;
-    std::function<void(const QPointF &, double, const QJsonArray &)> sliderHandle;
+    std::function<void(QRectF, QJsonArray)> control;
+    std::function<void(QRectF, double, QJsonArray, QJsonArray)> roundedBox;
+    std::function<void(double, QRectF, QString, double, QString, QJsonArray)> vCenteredText;
+    HudUi::Design design = HudUi::Design::Rhine;
 };
 
 struct OptionCell {
@@ -95,8 +98,17 @@ struct OptionCell {
     QString action;
     bool selected;
 };
+struct ExpandedMenu {
+    QRectF trigger;
+    QString triggerAction;
+    QString triggerLabel;
+    QString triggerValue;
+    QVector<OptionCell> cells;
+};
 QVector<OptionCell> choiceMenu(const RowModel &row, const QRectF &control, const QRectF &viewport,
                                double rowHeight, int offset);
 Layout layout(const Model &model);
-void paint(const Model &model, const Layout &layout, const Colors &colors, const Canvas &canvas);
+double revealExpandedControl(const Layout &layout, double scroll);
+ExpandedMenu paint(const Model &model, const Layout &layout, const Colors &colors, const Canvas &canvas);
+void paintMenu(const ExpandedMenu &menu, double textScale, const Colors &colors, const Canvas &canvas);
 }

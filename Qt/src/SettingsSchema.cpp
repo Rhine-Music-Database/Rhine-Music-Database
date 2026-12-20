@@ -559,6 +559,15 @@ const QVector<SettingDescriptor> &descriptors() {
              .titleZh = "窗口显示",
              .actionLabel = "切换全屏 / F11",
              .visible = desktopWindowVisible});
+        add({.id = "onboarding",
+             .section = SectionId::Preferences,
+             .kind = SettingKind::Action,
+             .binding = {.kind = BindingKind::Action, .action = "onboarding:open"},
+             .storage = StorageType::None,
+             .order = 119,
+             .titleEn = "GET STARTED",
+             .titleZh = "初次启动引导",
+             .actionLabel = "重新打开引导"});
         add({.id = "archive-tutorial",
              .section = SectionId::Preferences,
              .kind = SettingKind::Choice,

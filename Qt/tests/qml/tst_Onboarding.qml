@@ -1,0 +1,191 @@
+import QtQuick
+import QtTest
+import "../../qml"
+
+Item {
+    width: 1100
+    height: 880
+    QtObject {
+        id: panel
+        property string lastAction
+        property string submitted
+        property string codeRequest
+        property var state: ({})
+        function action(route) {
+            lastAction = route
+        }
+        function submitForm(account, captcha) {
+            submitted = account + "/" + captcha
+        }
+        function sendLoginCode(phone) {
+            codeRequest = phone
+        }
+    }
+    Onboarding {
+        id: guide
+        width: 390
+        height: 844
+        backend: panel
+    }
+    TestCase {
+        name: "Onboarding"
+        when: windowShown
+
+        function showPage(page, options) {
+            panel.lastAction = ""
+            panel.state = {
+                dark: !!options.glass || options.theme === "dark",
+                onboarding: Object.assign({page, community: true, theme: "system"}, options)
+            }
+            wait(20)
+            // 切页是左右滑动，等动画结束后再点击，避开中途的位置偏移与离场旧页。
+            tryCompare(guide, "sliding", false, 2000)
+        }
+
+        function findButton(item, label) {
+            if (item.text === label && item.click) {
+                return item
+            }
+            for (const child of item.children) {
+                const found = findButton(child, label)
+                if (found) {
+                    return found
+                }
+            }
+            return null
+        }
+
+        function findInputs(item, result) {
+            if (item instanceof TextInput && item.visible) {
+                result.push(item)
+            }
+            for (const child of item.children) {
+                findInputs(child, result)
+            }
+            return result
+        }
+
+        function click(label, route) {
+            const button = findButton(guide, label)
+            verify(button && button.visible && button.enabled, label)
+            verify(button.height >= 44)
+            mouseClick(button)
+            compare(panel.lastAction, route)
+        }
+
+        function test_portrait() {
+            guide.width = 390
+            guide.height = 844
+            showPage("welcome", {})
+            click("开始设置  →", "onboarding:platform")
+            showPage("platform", {platforms: [{id: "fixture", name: "测试平台", official: true}]})
+            const platform = findButton(guide, "测试平台")
+            mousePress(platform)
+            panel.state = JSON.parse(JSON.stringify(panel.state))
+            mouseRelease(platform)
+            compare(panel.lastAction, "onboarding:select:fixture")
+            click("稍后连接  →", "onboarding:appearance")
+            showPage("appearance", {})
+            click("暗色", "setting:theme:dark")
+            click("透明", "setting:case-appearance:glass")
+            showPage("appearance", {glass: true})
+            verify(!findButton(guide, "亮色").visible)
+            click("莱茵", "setting:case-appearance:classic")
+            click("继续  →", "onboarding:privacy")
+            showPage("privacy", {configured: true, enabled: true, active: true})
+            click("发送使用与诊断数据 · 开启", "sentry-consent")
+            click("完成设置", "onboarding:finish")
+        }
+
+        function test_landscape() {
+            guide.width = 1050
+            guide.height = 670
+            const options = {desktop: true, theme: "dark"}
+            showPage("appearance", options)
+            click("继续  →", "onboarding:preset")
+            showPage("preset", options)
+            click("播放优先", "setting:playback-preset:playback-first")
+            click("浏览优先", "setting:playback-preset:browse-first")
+            click("继续  →", "onboarding:privacy")
+            showPage("privacy", options)
+            click("上一步", "onboarding:preset")
+        }
+
+        function test_slide() {
+            guide.width = 390
+            guide.height = 844
+            showPage("welcome", {})
+            panel.state = {dark: false, onboarding: {page: "platform", community: true, platforms: []}}
+            wait(40)
+            verify(guide.sliding)
+            tryCompare(guide, "sliding", false, 2000)
+            const button = findButton(guide, "刷新平台列表")
+            verify(button && button.visible)
+            compare(button.mapToItem(guide, 0, 0).x >= 0, true)
+            // 减少动态效果时直接切换，不播放滑动。
+            panel.state = {dark: false, reduced: true, onboarding: {page: "platform", community: true}}
+            wait(20)
+            panel.state = {dark: false, reduced: true, onboarding: {page: "appearance", community: true}}
+            wait(40)
+            verify(!guide.sliding)
+        }
+
+        function test_inline_login() {
+            guide.width = 1050
+            guide.height = 760
+            panel.submitted = ""
+            panel.codeRequest = ""
+            const login = {
+                name: "测试平台",
+                variants: [{id: "main", label: "主站", selected: true}],
+                methods: [
+                    {id: "qr", label: "二维码登录", selected: false},
+                    {id: "sms", label: "手机验证码", selected: true}
+                ],
+                qr: false,
+                status: ""
+            }
+            panel.state = {loginMethod: "sms", smsRetrySeconds: 0, loginBusy: false, onboarding: {
+                page: "platform", community: true, desktop: true, login: login}}
+            wait(40)
+            tryCompare(guide, "sliding", false, 2000)
+            verify(findButton(guide, "手机验证码"))
+            verify(findButton(guide, "主站"))
+            const send = findButton(guide, "发送验证码")
+            verify(send && !send.enabled)
+            const inputs = findInputs(guide, [])
+            compare(inputs.length, 2)
+            mouseClick(inputs[0])
+            keyClick("1"); keyClick("3"); keyClick("8"); keyClick("0"); keyClick("0")
+            keyClick("1"); keyClick("3"); keyClick("8"); keyClick("0"); keyClick("0"); keyClick("0")
+            verify(send.enabled)
+            mouseClick(send)
+            compare(panel.codeRequest, "13800138000")
+            mouseClick(inputs[1])
+            keyClick("1"); keyClick("2"); keyClick("3"); keyClick("4"); keyClick("5"); keyClick("6")
+            click("登录", "")
+            compare(panel.submitted, "13800138000/123456")
+            click("本轮跳过账号验证", "close-modal")
+            click("上一步", "onboarding:login-cancel")
+            click("手机验证码", "music:login-method:sms")
+            click("二维码登录", "music:login-method:qr")
+            panel.state = {loginMethod: "qr", onboarding: {
+                page: "platform", community: true, desktop: true,
+                login: Object.assign({}, login, {qr: true, canRegenerate: true})}}
+            wait(40)
+            click("重新生成二维码", "music:qr")
+        }
+
+        function test_apple() {
+            guide.width = 375
+            guide.height = 680
+            showPage("platform", {community: false, appleMusic: true, authorization: 0})
+            click("授权访问", "onboarding:authorize")
+            showPage("platform", {community: false, appleMusic: true, authorization: 3})
+            verify(!findButton(guide, "已允许访问").enabled)
+            click("继续  →", "onboarding:appearance")
+            showPage("platform", {community: false, appleMusic: false})
+            verify(!findButton(guide, "授权访问").visible)
+        }
+    }
+}

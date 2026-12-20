@@ -1444,6 +1444,10 @@ int main(int argc, char **argv) {
             delete reviewed;
 #endif
             backend->snapshot(path);
+            // 附加 --model-only 时另存只含外壳模型、背景透明的图片。
+            if (args.contains("--model-only")) {
+                backend->snapshotModel(path);
+            }
             auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
             if (window) {
                 window->grabWindow().save(path + "/qt-window.png");

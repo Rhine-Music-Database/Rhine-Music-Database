@@ -233,7 +233,6 @@ class ResponsiveHudLayout {
     // 复用的歌词滚动：与桌面歌词面板相同的曲线，不逐帧重排。
     double m_time = 0;
     bool m_reduced = false;
-    bool m_titleScrolling = false;
     double m_lyricScroll = 0;
     std::optional<double> m_lyricTarget;
     std::optional<UiMotion::ReelCurve> m_lyricCurve;
@@ -259,7 +258,7 @@ class ResponsiveHudLayout {
     };
     SongLayout songLayout(Glyphs &glyphs) const;
     SongLayout m_songLayout;
-    void player(ResponsiveHudCanvas &c, Glyphs &glyphs, bool immersive, const QString &active, double seekFocus,
+    void player(ResponsiveHudCanvas &c, bool immersive, const QString &active, double seekFocus,
                 bool nativeTabs, bool discoverAvailable = true);
     void optionsSheet(ResponsiveHudCanvas &c, const QJsonObject &source);
     double archive(ResponsiveHudCanvas &c, const QJsonObject &source);

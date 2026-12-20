@@ -330,7 +330,8 @@ void NativeHud::settingsPanel(double x, double y, double width) {
     model.optionOffset = settingsOptionOffset;
     const auto layout = SettingsCard::layout(model);
     settingsContentBottom = SettingsViewportTop + layout.contentHeight;
-    settingsScroll = HudScroll::clampOffset(settingsScroll, layout.contentHeight, viewport.height());
+    settingsScroll = HudScroll::clampOffset(SettingsCard::revealExpandedControl(layout, settingsScroll),
+                                            layout.contentHeight, viewport.height());
     model.scroll = settingsScroll;
 
     paintSettingsCards(model, layout);
@@ -349,6 +350,26 @@ void NativeHud::paintSettingsCards(const SettingsCard::Model &model, const Setti
     colors.panel = dark ? QJsonArray{0.15, 0.15, 0.15, 1} : QJsonArray{0.929, 0.922, 0.894, 1};
 
     SettingsCard::Canvas canvas;
+    if (glassDesign()) {
+        canvas.design = HudUi::Design::Glass;
+        colors.panel = HudUi::Glass.palette(dark).surface;
+        colors.soft = fade(ink(), .10);
+        canvas.control = [this](QRectF bounds, QJsonArray color) { fillCapsule(bounds, color); };
+        canvas.roundedBox = [this](QRectF rect, double radius, QJsonArray fillColor, QJsonArray strokeColor) {
+            if (!fillColor.isEmpty()) {
+                op({"fill-path", HudUi::roundedRectPath(rect, radius), fillColor});
+            }
+            if (!strokeColor.isEmpty()) {
+                op({"path", HudUi::roundedRectPath(rect, radius), 1., strokeColor});
+            }
+        };
+        canvas.vCenteredText = [this](double x, QRectF box, QString value, double size, QString weight,
+                                      QJsonArray color) {
+            const auto glyph = m_glyphs->bounds(value, size, weight);
+            const auto y = box.center().y() - glyph["y"].toDouble() - glyph["height"].toDouble() / 2.;
+            text(value, x, y, size, weight, 0, color);
+        };
+    }
     canvas.fill = [this](double left, double top, double width, double height, QJsonArray color) {
         fill(left, top, width, height, color);
     };
@@ -362,15 +383,15 @@ void NativeHud::paintSettingsCards(const SettingsCard::Model &model, const Setti
     };
     canvas.centered = [this](QString value, double x, double cy, double size, QString weight,
                              bool horizontal) { centeredText(value, x, cy, size, weight, horizontal); };
-    canvas.buttonSurface = [this](const QRectF &rect, const QJsonArray &background,
-                                  const QJsonArray &border) { buttonSurface(rect, background, border); };
-    canvas.sliderHandle = [this](const QPointF &center, double scale, const QJsonArray &color) {
-        const double radius = 7. * scale;
-        if (frame["glassCase"].toBool()) {
-            op({"ellipse", color, center.x() - radius, center.y() - radius, 2. * radius, 2. * radius});
-        } else {
-            fill(center.x() - 4. * scale, center.y() - radius, 8. * scale, 2. * radius, color);
+    canvas.stroke = [this](const QRectF &rect, QJsonArray color) {
+        if (glassDesign()) {
+            op({"path", HudUi::roundedRectPath(rect, rect.height() / 2), 1., color});
+            return;
         }
+        fill(rect.left(), rect.top(), rect.width(), 1, color);
+        fill(rect.left(), rect.bottom() - 1, rect.width(), 1, color);
+        fill(rect.left(), rect.top(), 1, rect.height(), color);
+        fill(rect.right() - 1, rect.top(), 1, rect.height(), color);
     };
     canvas.custom = [this, desktop = model.desktop](QString renderer, const QRectF &body, double scroll) {
         if (desktop && body.width() < 650. && renderer != "provider-card") {
@@ -381,12 +402,9 @@ void NativeHud::paintSettingsCards(const SettingsCard::Model &model, const Setti
     };
 
     const auto firstHit = hits.size();
-    if (!model.desktop && !expandedPreference.isEmpty()) {
-        hit(viewport.x(), viewport.y(), viewport.width(), viewport.height(), "settings:dismiss-options", "收起选项");
-    }
     save();
     clip(viewport.x(), viewport.y(), viewport.width(), viewport.height());
-    SettingsCard::paint(model, layout, colors, canvas);
+    const auto expanded = SettingsCard::paint(model, layout, colors, canvas);
     restore();
     HudScroll::clipHits(hits, int(firstHit), viewport);
 
@@ -404,6 +422,19 @@ void NativeHud::paintSettingsCards(const SettingsCard::Model &model, const Setti
     if (rail.visible || !model.desktop) {
         button("↑", railX - 10, viewport.top(), 23, 25, "settings:scroll-up", 14);
         button("↓", railX - 10, viewport.bottom() - 25, 23, 25, "settings:scroll-down", 14);
+    }
+    if (!expanded.cells.isEmpty()) {
+        // 遮罩放在全部设置行、侧边栏、返回按钮与滚动条之后，确保点击周围只会收起菜单而不会误改设置。
+        hit(0, 0, m_settingsStageWidth, desktopPlayerTop(), "settings:dismiss-options", "收起选项");
+        // 遮罩覆盖面板外侧，但菜单与触发器不能侵入页头和底栏。
+        const auto menuHit = hits.size();
+        save();
+        clip(viewport.x(), viewport.y(), viewport.width(), viewport.height());
+        hit(expanded.trigger.x(), expanded.trigger.y(), expanded.trigger.width(), expanded.trigger.height(),
+            expanded.triggerAction, expanded.triggerLabel);
+        SettingsCard::paintMenu(expanded, model.textScale, colors, canvas);
+        restore();
+        HudScroll::clipHits(hits, int(menuHit), viewport);
     }
 }
 
@@ -1110,11 +1141,10 @@ void NativeHud::desktopSettingsPanel(bool glass) {
         fill(bounds.x(), bounds.y(), bounds.width(), bounds.height(),
              dark ? QJsonArray{.12, .14, .13, 1} : QJsonArray{.96, .95, .92, 1});
     }
-    fill(bounds.left(), bounds.top(), bounds.width(), 2, accent);
-    QScopedValueRollback<bool> controls(m_modalControls, true);
-    if (!expandedPreference.isEmpty()) {
-        hit(0, 0, m_settingsStageWidth, desktopPlayerTop(), "settings:dismiss-options", "收起选项");
+    if (!glassDesign()) {
+        fill(bounds.left(), bounds.top(), bounds.width(), 2, accent);
     }
+    QScopedValueRollback<bool> controls(m_modalControls, true);
     const auto wide = desktopSettingsWide();
     if (wide) {
         m_settingsShowCategories = false;
@@ -1145,8 +1175,10 @@ void NativeHud::desktopSettingsPanel(bool glass) {
             // 于是靠另一层画的焦点描边来区分，看起来就和「播放与音频」不一致（#124）。
             const bool active = item.id == m_settingsCategory;
             if (active) {
-                fill(left, y, width, 56, fade(color, .16));
-                fill(left, y, 3, 56, accent);
+                fillSurface({left, y, width, 56}, fade(color, .16), HudUi::Shape::Selection);
+                if (!glassDesign()) {
+                    fill(left, y, 3, 56, accent);
+                }
             }
             const auto route = "settings:category:" + QString::fromLatin1(item.id);
             hit(left, y, width, 56, route, item.name);
@@ -1188,7 +1220,7 @@ void NativeHud::desktopSettingsPanel(bool glass) {
         HudScroll::clipHits(hits, int(first), viewport);
 #if RHINE_DSP
     } else if (modal == "tuning") {
-        ResponsiveHudCanvas canvas(*m_glyphs, 1., 1080., dark, glass);
+        ResponsiveHudCanvas canvas(*m_glyphs, 1., 1080., dark, glassDesign());
         const auto maximum = AcousticTuning::paint(canvas, model, viewport, tuningPage(), m_settingsFocus,
                                                    std::exchange(m_settingsTarget, {}));
         m_settingsTargetAction.clear();
@@ -1226,7 +1258,8 @@ void NativeHud::desktopSettingsPanel(bool glass) {
             m_settingsTargetAction.clear();
         }
         model.scroll = settingsScroll =
-            HudScroll::clampOffset(settingsScroll, layout.contentHeight, viewport.height());
+            HudScroll::clampOffset(SettingsCard::revealExpandedControl(layout, settingsScroll),
+                                   layout.contentHeight, viewport.height());
         paintSettingsCards(model, layout);
         // 数值步进器的焦点动作落在“+”按钮上；直接按命中区画描边会只圈住右侧按钮，
         // 看起来像强调圈整体偏移。这里记录整块控件，焦点圈统一贴住滑块外框。
@@ -1311,17 +1344,39 @@ double NativeHud::paintProviderCards(double x, double y, double width) {
                                          .card = ResponsiveHudContent::Card{label, detail, status, selected}});
             continue;
         }
-        const auto tint = dark ? QJsonArray{0.55, 0.59, 0.46, selected ? 0.3 : 0.12}
-                               : QJsonArray{0.44, 0.49, 0.36, selected ? 0.23 : 0.09};
-        fill(left, cardTop, cardWidth, height, tint);
+        const auto glass = glassDesign();
+        const auto accent =
+            glassAccent(dark ? QJsonArray{0.7, 0.75, 0.53, 1} : QJsonArray{0.44, 0.49, 0.36, 1});
+        if (glass) {
+            const auto radius = HudUi::Glass.radius(HudUi::Shape::Group, {left, cardTop, cardWidth, height});
+            auto cardFill = selected ? accent : ink();
+            cardFill[3] = selected ? 0.22 : 0.075;
+            op({"fill-path", HudUi::roundedRectPath({left, cardTop, cardWidth, height}, radius), cardFill});
+            auto border = selected ? accent : ink();
+            border[3] = selected ? 0.85 : 0.14;
+            op({"path", HudUi::roundedRectPath({left, cardTop, cardWidth, height}, radius),
+                selected ? 1.5 : 1., border});
+        } else {
+            const auto tint = dark ? QJsonArray{0.55, 0.59, 0.46, selected ? 0.3 : 0.12}
+                                   : QJsonArray{0.44, 0.49, 0.36, selected ? 0.23 : 0.09};
+            fillSurface({left, cardTop, cardWidth, height}, tint, HudUi::Shape::Group);
+        }
         hit(left, cardTop, cardWidth, height, "provider:" + id, name);
-        if (selected) {
-            const auto accent =
-                glassAccent(dark ? QJsonArray{0.7, 0.75, 0.53, 1} : QJsonArray{0.44, 0.49, 0.36, 1});
+        if (selected && !glass) {
             fill(left, cardTop, 3, height, accent);
         }
-        limited(label + (selected ? " / ACTIVE" : ""),
-                left + 16, cardTop + 10 * scale, 10, cardWidth - 32);
+        if (glass && selected) {
+            const QString badge = QStringLiteral("✓ 当前平台");
+            const double badgeWidth = m_glyphs->width(badge, 10, "demibold") + 18.;
+            const QRectF badgeRect(left + cardWidth - badgeWidth - 12., cardTop + 10. * scale, badgeWidth,
+                                   22. * scale);
+            fillCapsule(badgeRect, accent);
+            controlLabel(badgeRect, badge, 10, "demibold", HudUi::Glass.palette(dark).surface);
+            limited(label, left + 16, cardTop + 12 * scale, 10, cardWidth - badgeWidth - 36, "demibold");
+        } else {
+            limited(label + (selected ? " / ACTIVE" : ""), left + 16, cardTop + 10 * scale, 10,
+                    cardWidth - 32);
+        }
         limited(name, left + 16, cardTop + 29 * scale, 22, cardWidth - 32, "demibold");
         const auto lines = m_glyphs->wrap(detail, cardWidth - 32, 14);
         for (int row = 0; row < std::min(3, int(lines.size())); ++row) {
@@ -1341,8 +1396,16 @@ double NativeHud::paintProviderCards(double x, double y, double width) {
                                          .detail = "插件市场 / 安装与管理", .fullWidth = true}});
     } else {
         const auto left = x + (pluginIndex % columns) * (cardWidth + gap);
-        const auto tint = dark ? QJsonArray{0.55, 0.59, 0.46, 0.12} : QJsonArray{0.44, 0.49, 0.36, 0.09};
-        fill(left, cardTop, cardWidth, height, tint);
+        if (glassDesign()) {
+            const auto radius = HudUi::Glass.radius(HudUi::Shape::Group, {left, cardTop, cardWidth, height});
+            op({"fill-path", HudUi::roundedRectPath({left, cardTop, cardWidth, height}, radius),
+                fade(ink(), 0.075)});
+            op({"path", HudUi::roundedRectPath({left, cardTop, cardWidth, height}, radius), 1.,
+                fade(ink(), 0.14)});
+        } else {
+            const auto tint = dark ? QJsonArray{0.55, 0.59, 0.46, 0.12} : QJsonArray{0.44, 0.49, 0.36, 0.09};
+            fillSurface({left, cardTop, cardWidth, height}, tint, HudUi::Shape::Group);
+        }
         hit(left, cardTop, cardWidth, height, "plugins", "第三方平台插件");
         limited("THIRD-PARTY / PLUGINS", left + 16, cardTop + 10 * scale, 10, cardWidth - 32);
         centeredText("+", left + cardWidth / 2, cardTop + 84 * scale, 54, "light", true);
@@ -1361,7 +1424,17 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
     const auto soft = dark ? QJsonArray{1, 1, 1, 0.05} : QJsonArray{0, 0, 0, 0.04};
     const bool compactContent = m_contentSink && compactSettingsOpen();
 
-    auto actionBlock = [this, &soft, &line, &baseInk, &muted, compactContent,
+    auto stroke = [this](const QRectF &rect, QJsonArray color) {
+        if (glassDesign()) {
+            op({"path", HudUi::roundedRectPath(rect, rect.height() / 2), 1., color});
+            return;
+        }
+        fill(rect.left(), rect.top(), rect.width(), 1, color);
+        fill(rect.left(), rect.bottom() - 1, rect.width(), 1, color);
+        fill(rect.left(), rect.top(), 1, rect.height(), color);
+        fill(rect.right() - 1, rect.top(), 1, rect.height(), color);
+    };
+    auto actionBlock = [this, &stroke, &soft, &line, &baseInk, &muted, compactContent,
                         &vertical](const QRectF &rect, const QString &label, const QString &action,
                                    const QString &hitLabel, bool centeredLabel = false, bool enabled = true) {
         if (m_contentSink) {
@@ -1369,7 +1442,8 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
             m_contentSink->action(title, enabled ? action : QString());
             return;
         }
-        buttonSurface(rect, soft, line);
+        fillCapsule(rect, soft);
+        stroke(rect, line);
         const auto shown = fit(label, 14, rect.width() - 26, "regular");
         if (centeredLabel) {
             centeredText(shown, rect.center().x(), rect.center().y(), 14, "regular", true);
@@ -1401,7 +1475,7 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
             } else if (enabled) {
                 pluginButton(label, x, y, width, vertical(48.), action, 16., selected);
             } else {
-                buttonSurface({x, y, width, vertical(48.)}, {}, line);
+                stroke({x, y, width, vertical(48.)}, line);
                 text(label, x + 8., y + vertical(12.), 16., "demibold", 0, muted);
             }
         };

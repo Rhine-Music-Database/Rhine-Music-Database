@@ -1,5 +1,6 @@
 #pragma once
 #include "Glyphs.h"
+#include "hud/HudTheme.h"
 #include "HudGlassSurface.h"
 #include <QJsonObject>
 #include <QRectF>
@@ -45,11 +46,11 @@ class ResponsiveHudCanvas {
     QJsonArray terminalText;
     QPair<int, int> visibleRows(double top, double stride, int count) const;
     void fill(QRectF rect, QJsonArray color);
+    void fillSurface(QRectF rect, QJsonArray color, HudUi::Shape shape = HudUi::Shape::Group);
+    void selection(QRectF rect, QJsonArray color, QJsonArray stripe, double stripeWidth = 2.);
     void roundedFill(QRectF rect, double radius, QJsonArray color);
-    static void roundedButton(QJsonArray &commands, const QRectF &rect, double radius,
-                              const QJsonArray &background, const QJsonArray &border);
     void ellipseOutline(QRectF rect, QJsonArray color, double width = 1.);
-    void border(QRectF rect, QJsonArray color);
+    void border(QRectF rect, QJsonArray color, HudUi::Shape shape = HudUi::Shape::Group);
     void beginGlassSurface(QRectF rect, double radius);
     void endGlassSurface();
     static void checkedCorner(QJsonArray &commands, double right, double top,
@@ -96,7 +97,6 @@ class ResponsiveHudCanvas {
     void finish();
 
   private:
-    void buttonSurface(const QRectF &rect, const QJsonArray &background, const QJsonArray &outline);
     void storeField(QString name, QRectF rect);
     QString fitText(QString value, double size, double width, const QString &weight);
     Glyphs &m_glyphs;

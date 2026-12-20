@@ -7,6 +7,8 @@
 #endif
 #include "ProviderRegistry.h"
 #include "PlaybackSourcePolicy.h"
+#include "MediaLoadDiagnostics.h"
+#include "LocalPlaybackAccess.h"
 #include <QFileInfo>
 #include <QUrl>
 #include <QJsonDocument>
@@ -310,14 +312,36 @@ void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std:
     if (remoteCommand("play", arguments)) {
         return;
     }
+    if (track["kind"] != "song") {
+        return;
+    }
+    if (m_api->provider == "local" && track["provider"] != "local") {
+        return;
+    }
+    if (track["provider"] == "local" && m_api->provider != "local") {
+        // 拒绝本次请求，不结束当前播放，也不把失败归到当前曲目的播放尝试。
+        constexpr auto issue = LocalPlaybackAccess::Issue::ProviderMismatch;
+#if RHINE_SENTRY
+        if (!m_host->playbackConnection()) {
+            RhineSentry::PlaybackFailure failure;
+            failure.stage = RhineSentry::PlaybackFailureStage::LocalFileAccess;
+            failure.code = LocalPlaybackAccess::failureReason(issue);
+            failure.localSource = true;
+            failure.details = LocalPlaybackAccess::failureDetails(issue);
+            RhineSentry::playbackFailure(failure);
+        }
+#endif
+        if (current.isEmpty()) {
+            failed = true;
+        }
+        status = LocalPlaybackAccess::message(issue);
+        emit changed();
+        return;
+    }
 #if RHINE_SENTRY
     m_playAttemptId = QUuid::createUuid().toString(QUuid::WithoutBraces);
     m_playAttemptClock.restart();
 #endif
-    if (track["kind"] != "song" || (m_api->provider == "local" && track["provider"] != "local") ||
-        (m_api->provider != "local" && track["provider"] == "local")) {
-        return;
-    }
 #if RHINE_REHEARSAL
     if (!m_analysisRepeatJob.isEmpty() && PlaybackQueue::identity(track) != PlaybackQueue::identity(current)) {
         clearAnalysisRepeat();
@@ -524,10 +548,10 @@ void MusicPlayer::provideContinuousMix(quint64 ticket, const QString &path) {
 void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bool alreadyPlaying,
                           const QJsonObject &adoptedAudio, const QString &previousTrackIdentity) {
     if (track["provider"] == "local" && !alreadyPlaying) {
-        const QUrl source(track["url"].toString());
-        if (m_api->provider != "local" || !source.isLocalFile() ||
-            !QFileInfo(source.toLocalFile()).isReadable()) {
-            fail(QStringLiteral("本地文件无法访问，请检查文件位置或重新扫描"), FailureReason::LocalAccess);
+        const auto issue = LocalPlaybackAccess::inspect(track, m_api->provider);
+        if (issue != LocalPlaybackAccess::Issue::None) {
+            fail(LocalPlaybackAccess::message(issue), FailureReason::LocalAccess,
+                 LocalPlaybackAccess::failureDetails(issue));
             return;
         }
     }
@@ -576,10 +600,13 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
 #endif
     if (track["provider"] == "local") {
         const auto url = QUrl(track["url"].toString());
-        if (!alreadyPlaying && (m_api->provider != "local" || !url.isLocalFile() ||
-                                !QFileInfo(url.toLocalFile()).isReadable())) {
-            fail(QStringLiteral("本地文件无法访问，请检查文件位置或重新扫描"), FailureReason::LocalAccess);
-            return;
+        if (!alreadyPlaying) {
+            const auto issue = LocalPlaybackAccess::inspect(track, m_api->provider);
+            if (issue != LocalPlaybackAccess::Issue::None) {
+                fail(LocalPlaybackAccess::message(issue), FailureReason::LocalAccess,
+                     LocalPlaybackAccess::failureDetails(issue));
+                return;
+            }
         }
         m_host->mediaMetadata(track["title"].toString(), track["artist"].toString(),
                               track["album"].toString(), track["cover"].toString());
@@ -727,9 +754,11 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
                 options.meta = buildCacheMeta(audio, cacheQuality);
             }
             if (!m_host->mediaLoadWithCache(url, alternative, m_resumePosition.value_or(0),
-                                            m_resumePosition && m_resumePaused, std::move(options),
-                                            m_pendingMixFraction)) {
-                fail(QStringLiteral("音频地址不可用"), FailureReason::OnlineLoad);
+                                            m_resumePosition && m_resumePaused, std::move(options), m_pendingMixFraction)) {
+                const auto mediaFailure = m_host->lastMediaLoadFailure();
+                fail(mediaLoadFailureMessage(mediaFailure), FailureReason::OnlineLoad,
+                     QJsonObject{{"failureReason", mediaLoadFailureCode(mediaFailure)},
+                                 {"recoverable", mediaLoadFailureRecoverable(mediaFailure)}});
                 return;
             }
             finishOnlinePlayback(track, audio, reload);

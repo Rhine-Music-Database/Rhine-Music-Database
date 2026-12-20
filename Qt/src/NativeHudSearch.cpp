@@ -76,14 +76,19 @@ void NativeHud::searchToolbar(double x, double y, double width) {
 
     // 检索条背景
     const auto inset = glassInsetFill();
-    fill(left, y + SearchBarTop, usable, SearchBarHeight, inset.isEmpty() ? searchBarFill(dark) : inset);
-    fill(left, y + SearchBarTop, 3, SearchBarHeight, glassAccent(gold));
-    text("QUERY / 检索词", left + 18, y + SearchBarTop + 10, 9, "regular", 0.08, muted);
+    fillCapsule({left, y + SearchBarTop, usable, SearchBarHeight},
+                inset.isEmpty() ? searchBarFill(dark) : inset);
+    if (!glassDesign()) {
+        fill(left, y + SearchBarTop, 3, SearchBarHeight, glassAccent(gold));
+        text(QStringLiteral("QUERY / 检索词"), left + 18, y + SearchBarTop + 6, 9, "regular", 0.08, muted);
+    }
 
     if (isPlaylistSearchScoped()) {
         const auto scopeTitle = m_playlistSearchScope ? m_playlistSearchScope->title : QString();
-        const auto label = scopeTitle.isEmpty() ? QStringLiteral("PLAYLIST SCOPE / 歌单内搜索")
-                                                : QStringLiteral("歌单内搜索 / ") + scopeTitle;
+        const auto label = scopeTitle.isEmpty()
+                               ? (glassDesign() ? QStringLiteral("歌单内搜索")
+                                                : QStringLiteral("PLAYLIST SCOPE / 歌单内搜索"))
+                               : QStringLiteral("歌单内搜索 / ") + scopeTitle;
         text(fit(label, 13, usable - 160, "demibold"), left, y + SearchTabTop + 10, 13, "demibold", 0, ink());
         const auto badge = m_playlistSearchLoading ? QStringLiteral("读取中…") : QStringLiteral("完整歌单");
         const auto badgeWidth = m_glyphs->width(badge, 11, "regular");
@@ -103,10 +108,15 @@ void NativeHud::searchToolbar(double x, double y, double width) {
             const bool active = index == activeKind;
             hit(cursor - 4, y + SearchTabTop, labelWidth + 8, SearchTabHeight,
                 "music:kind:" + QString::number(index), label);
-            text(label, cursor, y + SearchTabTop + 10, 13, active ? "demibold" : "regular", 0,
-                 active ? ink() : muted);
             if (active) {
-                fill(cursor, y + SearchTabTop + SearchTabHeight - 3, labelWidth, 3, gold);
+                tabSelection({cursor, y + SearchTabTop, labelWidth, SearchTabHeight}, 3, gold);
+            }
+            if (glassDesign()) {
+                controlLabel({cursor - 6, y + SearchTabTop + 3, labelWidth + 12, SearchTabHeight - 6}, label,
+                             13, active ? "demibold" : "regular", active ? ink() : muted);
+            } else {
+                text(label, cursor, y + SearchTabTop + 10, 13, active ? "demibold" : "regular", 0,
+                     active ? ink() : muted);
             }
             cursor += labelWidth + SearchKindGap;
         }
@@ -129,27 +139,37 @@ void NativeHud::searchToolbar(double x, double y, double width) {
                                       : SearchSortGap;
             const double gap = std::clamp(fitGap, 8., SearchSortGap);
             double sortX = sortRight - labelTotal - gap * (modes.size() - 1);
-            fill(sortX - 16, y + SearchTabTop + 6, 1, SearchTabHeight - 12, faintInk(ink(), 0.18));
+            fill(sortX - 16, y + SearchTabTop + 6, 1, SearchTabHeight - 12,
+                 faintInk(ink(), glassDesign() ? 0.12 : 0.18));
             for (int index = 0; index < modes.size(); ++index) {
                 const auto &mode = modes.at(index);
                 const bool active = groupBy == mode.key;
                 hit(sortX - 4, y + SearchTabTop, widths.at(index) + 8, SearchTabHeight,
                     "music:group:" + QString::number(index), mode.label);
-                text(mode.label, sortX, y + SearchTabTop + 11, 11, active ? "demibold" : "regular", 0,
-                     active ? ink() : muted);
                 if (active) {
-                    fill(sortX, y + SearchTabTop + SearchTabHeight - 2, widths.at(index), 2, gold);
+                    tabSelection({sortX, y + SearchTabTop, widths.at(index), SearchTabHeight}, 2, gold);
+                }
+                if (glassDesign()) {
+                    controlLabel(
+                        {sortX - 6, y + SearchTabTop + 3, widths.at(index) + 12, SearchTabHeight - 6},
+                        mode.label, 11, active ? "demibold" : "regular", active ? ink() : muted);
+                } else {
+                    text(mode.label, sortX, y + SearchTabTop + 11, 11, active ? "demibold" : "regular", 0,
+                         active ? ink() : muted);
                 }
                 sortX += widths.at(index) + gap;
             }
         }
     }
 
-    rule(left, y + SearchTabTop + SearchTabHeight, usable, 0.18);
-    text("ID / 编号", left, y + SearchTableY, 9, "regular", 0.07, muted);
-    text("TITLE / 音乐", left + SearchTitleX, y + SearchTableY, 9, "regular", 0.07, muted);
-    text("OPEN", x + width - SearchActionWidth, y + SearchTableY, 9, "regular", 0.07, muted);
-    rule(left, y + SearchTableY + 16, usable, 0.24);
+    rule(left, y + SearchTabTop + SearchTabHeight, usable, glassDesign() ? 0.10 : 0.18);
+    text(glassDesign() ? QStringLiteral("编号") : QStringLiteral("ID / 编号"), left, y + SearchTableY, 9,
+         "regular", 0.07, muted);
+    text(glassDesign() ? QStringLiteral("音乐") : QStringLiteral("TITLE / 音乐"), left + SearchTitleX,
+         y + SearchTableY, 9, "regular", 0.07, muted);
+    text(glassDesign() ? QStringLiteral("打开") : QStringLiteral("OPEN"), x + width - SearchActionWidth,
+         y + SearchTableY, 9, "regular", 0.07, muted);
+    rule(left, y + SearchTableY + 16, usable, glassDesign() ? 0.14 : 0.24);
 
     if (!activeGroup.isEmpty()) {
         // 分组内的返回入口
@@ -448,10 +468,14 @@ QRectF NativeHud::searchViewport(const QRectF &bounds) const {
 }
 
 NativeHud::GlassBackend NativeHud::spotlightGlassBackend() const {
-    if (!frame["glassCase"].toBool()) {
-        return GlassBackend::None;
+    if (glassBackend == GlassBackend::Apple) {
+        return GlassBackend::Apple;
     }
-    return glassBackend == GlassBackend::Apple ? GlassBackend::Apple : GlassBackend::Frosted;
+#ifdef Q_OS_WIN
+    return GlassBackend::Frosted;
+#else
+    return frame["glassCase"].toBool() ? GlassBackend::Frosted : GlassBackend::None;
+#endif
 }
 
 void NativeHud::updateSpotlightLayout(double stageWidth, double time) {
@@ -513,7 +537,7 @@ void NativeHud::drawCompactSearch() {
     const auto highlight = glassAccent(accent());
     const bool glass = frame["glassCase"].toBool();
     const QRectF field(area.x(), input.y(), area.width(), input.height());
-    buttonSurface(field, searchTagFill(dark), {}, 12. * unit);
+    op({"fill-path", HudUi::roundedRectPath(field, (glass ? 12. : 3.) * unit), searchTagFill(dark)});
     if (!glass) {
         fill(field.x(), field.bottom() - unit, field.width(), unit, faintInk(highlight, .56));
     }
@@ -552,8 +576,8 @@ void NativeHud::drawCompactSearch() {
         const bool active = m_searchTag.isEmpty() ? id == "all" : id == m_searchTag;
         const auto hitArea = layout.tagAreas.at(index);
         const QRectF chip(hitArea.x(), hitArea.center().y() - 14. * unit, hitArea.width(), 28. * unit);
-        buttonSurface(chip, active ? faintInk(highlight, glass ? .24 : .16) : searchTagFill(dark), {},
-                      7. * unit);
+        op({"fill-path", HudUi::roundedRectPath(chip, (glass ? 7. : 3.) * unit),
+            active ? faintInk(highlight, glass ? .24 : .16) : searchTagFill(dark)});
         if (active && !glass) {
             fill(chip.x(), chip.bottom() - unit, chip.width(), unit, highlight);
         }
@@ -585,7 +609,7 @@ void NativeHud::drawSpotlight(double width) {
         m_frostedPagePainted = true;
     } else if (!native) {
         const auto color = dark ? QJsonArray{.126, .143, .134, 1.} : QJsonArray{.946, .948, .919, 1.};
-        fill(surface.x(), surface.y(), surface.width(), surface.height(), color);
+        op({"fill-path", HudUi::roundedRectPath(surface, SpotlightRadius), color});
     }
     restore();
 
@@ -619,10 +643,9 @@ void NativeHud::spotlightToolbar(const QRectF &bounds) {
     const auto muted = mutedInk(ink());
     const auto inset = glassInsetFill();
     const QRectF bar(bounds.x() + 13., input.y(), bounds.width() - 26., input.height());
-    buttonSurface(bar, searchTagFill(dark), {}, 16.);
-    if (spotlightGlassBackend() == GlassBackend::Apple && !inset.isEmpty()) {
-        fill(input.x(), input.y(), input.width(), input.height(), inset);
-    }
+    const bool nativeInset = spotlightGlassBackend() == GlassBackend::Apple && !inset.isEmpty();
+    const double barRadius = glassDesign() ? bar.height() * 0.5 : 16.;
+    op({"fill-path", HudUi::roundedRectPath(bar, barRadius), nativeInset ? inset : searchTagFill(dark)});
     save();
     translate(bounds.x() + 25., input.y() + 17.);
     op({"path", "M 21 21 L 15 15 M 17 10 Q 17 17 10 17 Q 3 17 3 10 Q 3 3 10 3 Q 17 3 17 10 Z", 2.4, muted});
@@ -675,7 +698,7 @@ void NativeHud::spotlightToolbar(const QRectF &bounds) {
         const bool active = m_searchTag.isEmpty() ? id == "all" : m_searchTag == id;
         const auto area = m_spotlightLayout.tagAreas.at(index).translated(bounds.topLeft());
         const auto color = active ? faintInk(glassAccent(accent()), .24) : searchTagFill(dark);
-        buttonSurface(area, color);
+        op({"fill-path", HudUi::roundedRectPath(area, 9.), color});
         text(fit(label, 13, area.width() - 22., "demibold"), area.x() + 11.,
              area.y() + (area.height() - 13 * textScale()) / 2. - 1., 13, "demibold", 0,
              active ? ink() : muted);
@@ -759,8 +782,7 @@ bool NativeHud::activateSpotlightSelection() {
 void NativeHud::spotlightResultList(const QRectF &viewport) {
     const auto values = rows(0);
     const bool compact = compactSearchOpen();
-    const bool glass = frame["glassCase"].toBool();
-    const bool terminal = compact && !glass;
+    const bool terminal = compact && !frame["glassCase"].toBool();
     const auto unit = compact ? m_responsive.unit() : 1.;
     const auto muted = compact ? faintInk(ink(), .72) : mutedInk(ink());
     searchRowCount = int(values.size());
@@ -801,12 +823,13 @@ void NativeHud::spotlightResultList(const QRectF &viewport) {
         if (selected) {
             const QRectF highlighted(rowLeft, rowY + 2. * unit, left + usable - rowLeft, rowHeight - 5. * unit);
             const auto highlight = compact ? glassAccent(accent()) : ink();
-            buttonSurface(highlighted, faintInk(highlight, .16), {}, 14. * unit);
+            op({"fill-path", HudUi::roundedRectPath(highlighted, (terminal ? 4. : 14.) * unit),
+                faintInk(highlight, .16)});
             if (terminal) {
                 fill(highlighted.x(), highlighted.y() + 2. * unit, 2. * unit, highlighted.height() - 4. * unit, highlight);
             }
             if (!compact) {
-                buttonSurface(keycap, faintInk(ink(), .18), {}, 6.);
+                op({"fill-path", HudUi::roundedRectPath(keycap, 6.), faintInk(ink(), .18)});
                 text(QStringLiteral("↵"), keycap.x() + 6., keycap.y() + 3., 12., "demibold");
             }
         }
@@ -836,14 +859,14 @@ void NativeHud::spotlightResultList(const QRectF &viewport) {
         const auto coverX = left + (compact ? 4. : 12.) * unit;
         const auto coverY = rowY + (rowHeight - coverSize) / 2.;
         const auto cover = artwork.image(item["cover"].toString());
+        const auto radius = (terminal ? 3. : 8.) * unit;
         if (cover.isEmpty()) {
-            buttonSurface({coverX, coverY, coverSize, coverSize}, searchTagFill(dark), {}, 8. * unit);
+            op({"fill-path", HudUi::roundedRectPath({coverX, coverY, coverSize, coverSize}, radius),
+                searchTagFill(dark)});
             text(QStringLiteral("♪"), coverX + (compact ? 14. : 17.) * unit, coverY + 11. * unit, 17. * unit,
                  "demibold", 0, muted);
-        } else if (glass) {
-            op({"rounded-image", cover, coverX, coverY, coverSize, coverSize, 8. * unit});
         } else {
-            image(cover, coverX, coverY, coverSize, coverSize);
+            op({"rounded-image", cover, coverX, coverY, coverSize, coverSize, radius});
         }
         if (terminal && index > 0) {
             rule(left, rowY, usable, .19);

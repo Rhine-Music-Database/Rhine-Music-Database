@@ -1,9 +1,14 @@
 #pragma once
 #include <QtGlobal>
+#include <QObject>
 #include "MobileTarget.h"
 
 // 平台特性宏
 namespace PlatformFeatures {
+#if defined(RHINE_APP_STORE) && defined(Q_OS_IOS)
+int musicAuthorization();
+void requestMusicAuthorization(QObject *owner);
+#endif
 #ifdef RHINE_APP_STORE
 inline constexpr bool ExternalPlugins = false;
 #else

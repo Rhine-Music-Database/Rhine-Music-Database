@@ -59,10 +59,12 @@ void NativeHud::savedPanel(double x, double y, double width) {
     const double right = x + width - LibraryInset;
     const auto accent = glassAccent(libraryAccent(dark));
     const auto muted = mutedInk(ink());
-    const bool glass = m_glassBackend != GlassBackend::None;
+    const bool glass = glassDesign();
     const auto paper = dark ? QJsonArray{0.075, 0.110, 0.094, 1} : QJsonArray{0.945, 0.941, 0.906, 1};
-    fill(x, y, width, 836, glass ? QJsonArray{0.044, 0.081, 0.116, 0.56} : paper);
-    fill(left, y + 34, 36, 3, accent);
+    if (!glass) {
+        fill(x, y, width, 836, paper);
+        fill(left, y + 34, 36, 3, accent);
+    }
     text(RHINE_HUD_BRAND "   /   PERSONAL ARCHIVE", left + CoverOffset, y + 26, 12, "demibold", 0.65, muted);
     rule(left, y + 65, right - left, 0.26);
     hit(right - 116, y + 9, 116, 54, "close-modal", "返回");
@@ -106,9 +108,17 @@ double NativeHud::libraryToolbarActionWidth() const {
 
 void NativeHud::libraryOutlineButton(const QRectF &rect, const QString &label, const QString &action,
                                      double size, bool plus) {
-    const auto background = faintInk(plus ? glassAccent(libraryAccent(dark)) : ink(), plus ? 0.14 : 0.035);
     const auto line = faintInk(ink(), 0.46);
-    buttonSurface(rect, background, line);
+    if (!glassDesign()) {
+        fill(rect.left(), rect.top(), rect.width(), rect.height(),
+             faintInk(plus ? glassAccent(libraryAccent(dark)) : ink(), plus ? 0.14 : 0.035));
+        fill(rect.left(), rect.top(), rect.width(), 1, line);
+        fill(rect.left(), rect.bottom() - 1, rect.width(), 1, line);
+        fill(rect.left(), rect.top(), 1, rect.height(), line);
+        fill(rect.right() - 1, rect.top(), 1, rect.height(), line);
+    } else {
+        fillCapsule(rect, faintInk(plus ? glassAccent(libraryAccent(dark)) : ink(), plus ? .22 : .10));
+    }
     if (plus) {
         // 原型按钮的小加号图标；与文字作为一个整体居中。
         const auto textWidth = m_glyphs->width(label, size, "regular");
@@ -130,8 +140,11 @@ void NativeHud::libraryToolbar(double x, double y, double width) {
     const auto barWidth = usable - libraryToolbarActionWidth();
 
     const auto inset = glassInsetFill();
-    fill(left, y + LibraryBarTop, barWidth, LibraryBarHeight, inset.isEmpty() ? libraryBarFill(dark) : inset);
-    fill(left, y + LibraryBarTop, 3, LibraryBarHeight, gold);
+    fillCapsule({left, y + LibraryBarTop, barWidth, LibraryBarHeight},
+                inset.isEmpty() ? libraryBarFill(dark) : inset);
+    if (!glassDesign()) {
+        fill(left, y + LibraryBarTop, 3, LibraryBarHeight, gold);
+    }
 
     const double right = x + width - LibraryInset;
     double buttonRight = right;
@@ -157,10 +170,15 @@ void NativeHud::libraryToolbar(double x, double y, double width) {
         const bool active = lane == musicCollection;
         hit(cursor - 4, y + LibraryTabTop, labelWidth + 8, LibraryTabHeight,
             "music:collection:" + QString::number(lane), label);
-        text(label, cursor, y + LibraryTabTop + 13, 16, active ? "demibold" : "regular", 0,
-             active ? ink() : muted);
         if (active) {
-            fill(cursor, y + LibraryTabTop + LibraryTabHeight - 3, labelWidth, 3, gold);
+            tabSelection({cursor, y + LibraryTabTop, labelWidth, LibraryTabHeight}, 3, gold);
+        }
+        if (glassDesign()) {
+            controlLabel({cursor - 6, y + LibraryTabTop + 3, labelWidth + 12, LibraryTabHeight - 6}, label,
+                         16, active ? "demibold" : "regular", active ? ink() : muted);
+        } else {
+            text(label, cursor, y + LibraryTabTop + 13, 16, active ? "demibold" : "regular", 0,
+                 active ? ink() : muted);
         }
         cursor += labelWidth + 36;
     }
@@ -190,10 +208,15 @@ void NativeHud::libraryToolbar(double x, double y, double width) {
             const bool active = groupBy == mode.key;
             hit(sortX - 4, y + LibraryTabTop, widths.at(index) + 8, LibraryTabHeight,
                 "music:group:" + QString::number(index), mode.label);
-            text(mode.label, sortX, y + LibraryTabTop + 15, 13, active ? "demibold" : "regular", 0,
-                 active ? ink() : muted);
             if (active) {
-                fill(sortX, y + LibraryTabTop + LibraryTabHeight - 2, widths.at(index), 2, gold);
+                tabSelection({sortX, y + LibraryTabTop, widths.at(index), LibraryTabHeight}, 2, gold);
+            }
+            if (glassDesign()) {
+                controlLabel({sortX - 6, y + LibraryTabTop + 3, widths.at(index) + 12, LibraryTabHeight - 6},
+                             mode.label, 13, active ? "demibold" : "regular", active ? ink() : muted);
+            } else {
+                text(mode.label, sortX, y + LibraryTabTop + 15, 13, active ? "demibold" : "regular", 0,
+                     active ? ink() : muted);
             }
             sortX += widths.at(index) + gap;
         }
@@ -263,15 +286,21 @@ void NativeHud::libraryResultList(double x, double y, double width) {
         const auto titleX = left + CoverOffset + LibraryCoverColumn;
         const auto titleWidth = right - IdOffset - titleX - 24;
         if (hidden) {
-            fill(left, rowY, usable, ResultRowHeight - 1, faintInk(accent, 0.07));
-            fill(left, rowY + 12, 3, LibraryCoverSize, accent);
+            fillSurface({left, rowY, usable, ResultRowHeight - 1},
+                        faintInk(accent, glassDesign() ? .18 : .07), HudUi::Shape::Selection);
+            if (!glassDesign()) {
+                fill(left, rowY + 12, 3, LibraryCoverSize, accent);
+            }
         }
-        rule(left, rowY + ResultRowHeight - 1, usable, 0.18);
+        if (!glassDesign() || !hidden) {
+            rule(left, rowY + ResultRowHeight - 1, usable, 0.18);
+        }
         text(QString::number(index + 1).rightJustified(2, '0'), left + 10, rowY + 26, 13, "regular", 0, muted);
         const double coverX = left + CoverOffset;
-        fill(coverX, rowY + 12, LibraryCoverSize, LibraryCoverSize, faintInk(ink(), 0.09));
+        fillSurface({coverX, rowY + 12, LibraryCoverSize, LibraryCoverSize}, faintInk(ink(), .09),
+                    HudUi::Shape::Artwork);
         if (!cover.isEmpty() && !group) {
-            image(cover, coverX, rowY + 12, LibraryCoverSize, LibraryCoverSize);
+            artworkImage(cover, {coverX, rowY + 12, LibraryCoverSize, LibraryCoverSize});
         } else {
             centeredText(group ? "≡" : "♪", coverX + 24, rowY + 36, 19, "regular", true);
         }
@@ -295,8 +324,7 @@ void NativeHud::libraryResultList(double x, double y, double width) {
         if (!toggle.isEmpty()) {
             const auto label = hidden ? QStringLiteral("恢复") : QStringLiteral("隐藏");
             const QRectF button(actionX, rowY + 10, ActionWidth - 8, 52);
-            fill(button.x(), button.y(), button.width(), button.height(),
-                 hidden ? faintInk(accent, 0.19) : faintInk(ink(), 0.07));
+            fillCapsule(button, hidden ? faintInk(accent, 0.19) : faintInk(ink(), 0.07));
             centeredText(label, button.center().x(), button.center().y(), 15, "demibold", true);
             hit(button.x(), button.y(), button.width(), button.height(), toggle, label + " " + title);
         }

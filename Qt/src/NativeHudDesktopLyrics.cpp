@@ -74,7 +74,7 @@ void NativeHud::desktopLyricsPanel(double x, double y, double width) {
     colors.faint = fade(colors.ink, 0.12);
     colors.line = fade(colors.ink, 0.25);
     colors.soft = dark ? QJsonArray{1, 1, 1, 0.05} : QJsonArray{0, 0, 0, 0.04};
-    colors.gold = glassAccent({0.835, 0.639, 0.282, 1});
+    colors.gold = {0.835, 0.639, 0.282, 1};
     colors.panel = dark ? QJsonArray{0.15, 0.15, 0.15, 1} : QJsonArray{0.929, 0.922, 0.894, 1};
 
     SettingsCard::Canvas canvas;
@@ -91,8 +91,12 @@ void NativeHud::desktopLyricsPanel(double x, double y, double width) {
     };
     canvas.centered = [this](QString value, double x, double cy, double size, QString weight,
                              bool horizontal) { centeredText(value, x, cy, size, weight, horizontal); };
-    canvas.buttonSurface = [this](const QRectF &rect, const QJsonArray &background,
-                                  const QJsonArray &border) { buttonSurface(rect, background, border); };
+    canvas.stroke = [this](const QRectF &rect, QJsonArray color) {
+        fill(rect.left(), rect.top(), rect.width(), 1, color);
+        fill(rect.left(), rect.bottom() - 1, rect.width(), 1, color);
+        fill(rect.left(), rect.top(), 1, rect.height(), color);
+        fill(rect.right() - 1, rect.top(), 1, rect.height(), color);
+    };
 
     const auto firstHit = hits.size();
     save();

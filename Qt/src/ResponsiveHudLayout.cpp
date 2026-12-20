@@ -82,7 +82,6 @@ void ResponsiveHudLayout::revealSearchRow(double top, double bottom, double view
 void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const QJsonObject &source,
                                   const QString &scope, Glyphs &glyphs,
                                   QVector<HudGlassSurface> *glassSurfaces) {
-    m_titleScrolling = false;
     if (glassSurfaces) {
         glassSurfaces->clear();
     }
@@ -281,13 +280,14 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
                         QString::number(source["archiveTotal"].toInt()),
                     376, TopSafeInset + 16, 10, "regular", navigationMeta);
     } else if (lyric) {
-        c.fill({176, 64, 41, 4}, c.line);
-        c.hit({160, 60, 73, 20}, "player:lyrics-close", "关闭歌词");
+        c.fillSurface({176, 64, 41, 4}, c.line);
+        c.hit(c.glass() ? QRectF(160, 44, 73, 44) : QRectF(160, 60, 73, 20), "player:lyrics-close",
+              "关闭歌词");
         const QRectF cover{20, infoTop, 56, 56};
         if (!m_player.cover.isEmpty()) {
             c.roundedImage(m_player.cover, cover, 10);
         } else {
-            c.fill(cover, c.raised);
+            c.fillSurface(cover, c.raised);
             c.border(cover, c.line);
         }
         c.text(m_player.title, 88, infoTop + 4., 17, 260, "demibold");
@@ -390,7 +390,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             double y = 158 - m_scroll;
             for (const auto &entry : m_auxiliary) {
                 if (!entry.field.isEmpty()) {
-                    c.fill({20, y, 353, 50}, c.surface);
+                    c.fillSurface({20, y, 353, 50}, c.surface);
                     c.border({20, y, 353, 50}, c.line);
                     c.field(entry.field, {20, y, 353, 50});
                     y += 62;
@@ -440,7 +440,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         } else if (modal == "settings" || modal == "tuning") {
             activeTab = QStringLiteral("settings");
         }
-        player(c, glyphs, lyric, activeTab, source["glassSeekFocus"].toDouble(), nativeTabs,
+        player(c, lyric, activeTab, source["glassSeekFocus"].toDouble(), nativeTabs,
                source["discoverAvailable"].toBool(true));
     }
     if (m_songOptionsExpanded && (m_song || m_lyricsPage)) {
@@ -454,7 +454,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         *glassSurfaces = std::move(c.glassSurfaces);
     }
 }
-void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, Glyphs &glyphs, bool immersive, const QString &active,
+void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const QString &active,
                                  double seekFocus, bool nativeTabs, bool discoverAvailable) {
     if (c.appleGlass() && immersive) {
         constexpr double marginX = 20.;
@@ -568,29 +568,6 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, Glyphs &glyphs, bool im
         return;
     }
 
-    const auto miniTitle = [&](double x, double y, double size, double width, const QJsonArray &color) {
-        constexpr double gap = 6.;
-        const double badgeWidth =
-            m_player.mixLabel.isEmpty() ? 0. : c.measure(m_player.mixLabel, 10., "demibold") + 8.;
-        const auto title =
-            PlayerBar::layoutTitle(glyphs, m_player.title.isEmpty() ? "等待音轨" : m_player.title, size,
-                                   width - (badgeWidth > 0. ? badgeWidth + gap : 0.), m_player.marqueeTime);
-        m_titleScrolling = title.offset.has_value();
-        if (m_titleScrolling) {
-            c.save();
-            c.clip({x, y - 2., width, 22.});
-            x -= *title.offset;
-        }
-        c.text(title.text, x, y, size, title.width, "demibold", color);
-        if (badgeWidth > 0.) {
-            const QRectF badge{x + title.width + gap, y, badgeWidth, 16.};
-            c.border(badge, color);
-            c.centered(m_player.mixLabel, badge.center().x(), badge.center().y(), 10., "demibold", color);
-        }
-        if (m_titleScrolling) {
-            c.restore();
-        }
-    };
     if (c.appleGlass() && !immersive) {
         // macOS 竖屏复用与横屏一致的轻量 NSGlassEffectView + CALayer 管线，零布局错位且不随滚动折叠。
         constexpr double marginX = 20.;
@@ -613,9 +590,9 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, Glyphs &glyphs, bool im
         if (m_player.title.isEmpty()) {
             c.text("未在播放", 75., miniTop + 18., 13.5, 198., "demibold", {.94, .96, .99, .86});
         } else if (subtitle.isEmpty()) {
-            miniTitle(75., miniTop + 18., 13.5, 198., {.97, .98, 1., 1.});
+            c.text(m_player.title, 75., miniTop + 18., 13.5, 198., "demibold", {.97, .98, 1., 1.});
         } else {
-            miniTitle(75., miniTop + 10., 13.5, 198., {.97, .98, 1., 1.});
+            c.text(m_player.title, 75., miniTop + 10., 13.5, 198., "demibold", {.97, .98, 1., 1.});
             c.text(subtitle, 75., miniTop + 29., 10.5, 198., "regular", {.84, .89, .96, .68});
         }
         const bool controlsEnabled = m_player.hasTrack || !m_player.title.isEmpty();
@@ -671,8 +648,12 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, Glyphs &glyphs, bool im
     }
 
     const double top = c.contentBottom;
-    c.fill({0, top, 393, m_height - top}, c.paper);
-    c.fill({0, top, 393, .6}, c.line);
+    if (!c.glass()) {
+        c.fill({0, top, 393, m_height - top}, c.paper);
+        c.fill({0, top, 393, .6}, c.line);
+    } else {
+        c.fillSurface({8, top, 377, immersive ? m_height - top + 30 : 62.}, c.raised, HudUi::Shape::Panel);
+    }
     const double fraction =
         m_player.durationMs > 0 ? std::clamp(m_player.positionMs / m_player.durationMs, 0., 1.) : 0;
     if (immersive) {
@@ -713,13 +694,21 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, Glyphs &glyphs, bool im
         }
     } else {
         // 普通页只保留当前歌曲摘要、播放/暂停和下一首；完整控制集中到歌曲页。
-        c.fill({0, top, 393 * fraction, 2}, c.amber);
+        if (!c.glass()) {
+            c.fill({0, top, 393 * fraction, 2}, c.amber);
+        } else {
+            c.fill({38, top + 60, 317 * fraction, 2}, c.amber);
+        }
         if (!m_player.cover.isEmpty()) {
-            c.image(m_player.cover, {20, top + 15, 34, 34});
+            if (!c.glass()) {
+                c.image(m_player.cover, {20, top + 15, 34, 34});
+            } else {
+                c.roundedImage(m_player.cover, {20, top + 15, 34, 34}, HudUi::Glass.corners.artwork);
+            }
         } else {
             c.border({20, top + 15, 34, 34}, c.line);
         }
-        miniTitle(65., top + 13., 13., 202., c.ink);
+        c.text(m_player.title.isEmpty() ? "等待音轨" : m_player.title, 65, top + 13, 13, 202, "demibold");
         c.text(m_player.loading || m_player.failed ? m_player.status : m_player.artist, 65, top + 35, 10, 202,
                "regular", c.muted);
         c.hit({60, top + 8, 207, 48}, "player:detail", "打开当前歌曲播放页面");
@@ -729,17 +718,27 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, Glyphs &glyphs, bool im
         c.hit({329, top + 12, 44, 44}, "player:next", "下一首");
         const double nav = top + 67, cellWidth = 393. / routesNav.size();
         const double navHeight = std::max(0., m_height - BottomGestureInset - nav);
-        c.fill({0, nav, 393, .7}, c.line);
+        if (!c.glass()) {
+            c.fill({0, nav, 393, .7}, c.line);
+        } else {
+            c.fillSurface({8, nav, 377, navHeight}, c.raised, HudUi::Shape::Capsule);
+        }
 
         const int activeIndex = routesNav.indexOf(active);
         if (activeIndex >= 0) {
-            c.fill({tabIndicator("navigation", activeIndex * cellWidth + 12), nav, cellWidth - 24, 2},
-                   c.amber);
+            if (!c.glass()) {
+                c.fill({tabIndicator("navigation", activeIndex * cellWidth + 12), nav, cellWidth - 24, 2},
+                       c.amber);
+            } else {
+                c.fillSurface({tabIndicator("navigation", activeIndex * cellWidth + 12), nav + 3,
+                               cellWidth - 24, navHeight - 6},
+                              c.line, HudUi::Shape::Capsule);
+            }
         }
         for (int index = 0; index < routesNav.size(); ++index) {
             const QRectF cell(index * cellWidth, nav, cellWidth, navHeight);
             const bool selected = active == routesNav[index];
-            if (index > 0) {
+            if (index > 0 && !c.glass()) {
                 c.fill({cell.x(), nav + 10, .6, 23}, c.line);
             }
             c.centered(titles[index], cell.center().x(), nav + 15, 13, selected ? "demibold" : "regular",
@@ -1117,7 +1116,7 @@ bool ResponsiveHudLayout::animating(double time) const {
     if (m_reduced || !m_compact) {
         return false;
     }
-    if (m_scrollFlick || m_titleScrolling) {
+    if (m_scrollFlick) {
         return true;
     }
     for (const auto &indicator : m_indicators) {

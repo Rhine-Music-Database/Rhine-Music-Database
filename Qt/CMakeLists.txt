@@ -11,6 +11,7 @@ set_source_files_properties(qml/PerformancePanel.qml PROPERTIES QT_RESOURCE_ALIA
 set_source_files_properties(qml/WindowChrome.qml PROPERTIES QT_RESOURCE_ALIAS WindowChrome.qml)
 # FG 路径把 3D 与 UI 拆成两个可独立渲染的场景；Main.qml 的默认路径用同样两个组件组合， 所以两条路径共用同一份界面定义，不会各自漂移。
 set_source_files_properties(qml/Scene3D.qml PROPERTIES QT_RESOURCE_ALIAS Scene3D.qml)
+set_source_files_properties(qml/Onboarding.qml PROPERTIES QT_RESOURCE_ALIAS Onboarding.qml)
 set_source_files_properties(qml/Overlay.qml PROPERTIES QT_RESOURCE_ALIAS Overlay.qml)
 set_source_files_properties(qml/ResultListInput.qml PROPERTIES QT_RESOURCE_ALIAS ResultListInput.qml)
 set_source_files_properties(qml/TouchInput.qml PROPERTIES QT_RESOURCE_ALIAS TouchInput.qml)
@@ -46,6 +47,7 @@ qt_add_qml_module(
     qml/PerformancePanel.qml
     qml/WindowChrome.qml
     qml/Scene3D.qml
+    qml/Onboarding.qml
     qml/Overlay.qml)
 
 # Qt Creator 的普通构建也交付完整应用，不能依赖运行目录里的 output/resources。

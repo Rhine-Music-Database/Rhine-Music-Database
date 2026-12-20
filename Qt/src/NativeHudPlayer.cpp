@@ -59,19 +59,13 @@ void NativeHud::playerBar(double width) {
     state.boxedPlayButton = m_boxedPlayButton;
     state.failed = player.failed;
     state.hasTrack = !player.current.isEmpty();
-#if RHINE_REHEARSAL
-    if (state.hasTrack) {
-        state.mixLabel = player.continuousMix == "vocals"    ? QStringLiteral("清唱")
-                         : player.continuousMix == "noDrums" ? QStringLiteral("去鼓点")
-                                                              : QStringLiteral("原声");
-    }
-#endif
     const auto liked = m_music->songLiked(player.current);
     state.liked = liked.value_or(false);
     state.likeKnown = liked.has_value();
-    state.canLike = state.hasTrack && (m_music->isSiren() || !m_music->uid.isEmpty()) &&
-                    !m_music->writeLoading && m_music->canMutate("/like") &&
-                    player.current.value("provider").toString(m_music->provider) == m_music->provider;
+    state.canLike = state.hasTrack && !m_music->writeLoading && m_music->canMutate("/like") &&
+                    player.current.value("provider").toString(m_music->provider) == m_music->provider &&
+                    (m_music->isSiren() || !m_music->uid.isEmpty() ||
+                     (m_music->isLocal() && player.current["kind"] == "song"));
     state.seekable = player.state["seekable"].toBool();
     state.applicationVolume = PlatformFeatures::ApplicationVolume;
     state.musicVideo = PlatformFeatures::MusicVideo;
@@ -85,18 +79,17 @@ void NativeHud::playerBar(double width) {
     playerOverflowBounds.reset();
     playerOverflowTrigger.reset();
     state.overflowPointer = playerOverflowPointer;
-    const auto marqueeKey = state.title + QChar(0x1f) + state.mixLabel + QChar(0x1f) + state.album;
-    if (m_playerMarqueeKey != marqueeKey) {
-        m_playerMarqueeKey = marqueeKey;
-        m_playerMarqueeStart = lastTime;
-    }
-    if (!reduced && modal.isEmpty()) {
-        state.marqueeTime = std::max(0., lastTime - m_playerMarqueeStart);
-    }
     if (m_responsive.compact()) {
         playerOverflowPointer.reset();
         m_responsive.setPlayer(state);
         return;
+    }
+    if (m_playerAlbumTitle != state.album) {
+        m_playerAlbumTitle = state.album;
+        m_playerAlbumChanged = lastTime;
+    }
+    if (!reduced && modal.isEmpty()) {
+        state.albumScrollTime = std::max(0., lastTime - m_playerAlbumChanged);
     }
     m_glassPlayerActive = frame["glassCase"].toBool();
     const double inset = m_glassPlayerActive ? GlassPlayerBar::EdgeInset : 0.;
@@ -117,7 +110,7 @@ void NativeHud::playerBar(double width) {
                                                       appleGlass ? &glassPlayerSurface : nullptr,
                                                       m_glassSeekMotion.opacity, frosted)
                              : PlayerBar::render(state, bounds, dark, *m_glyphs);
-    m_playerMarqueeActive = drawing.marqueeActive;
+    m_playerAlbumMarqueeActive = drawing.albumScrolling;
     if (frosted) {
         paintFrostedPanel(bounds, GlassPlayerBar::CornerRadius, GlassPlayerBar::FrostedOpacity);
     }
@@ -204,7 +197,13 @@ void NativeHud::playerPanel(double x, double y, double width) {
     };
     canvas.image = [this](QString key, double left, double top, double w, double h) {
         // 队列卡片已把歌曲 URL 解析为 Host 缓存键，这里直接提交给 Canvas 取样。
-        image(key, left, top, w, h);
+        artworkImage(key, {left, top, w, h});
+    };
+    canvas.surface = [this](QRectF rect, QJsonArray color, HudUi::Shape shape) {
+        fillSurface(rect, color, shape);
+    };
+    canvas.centered = [this](QRectF rect, QString value, double size, QString weight, QJsonArray color) {
+        controlLabel(rect, value, size, weight, color);
     };
     m_queueScrollRail = player.queue.size() > PlaybackQueueCard::VisibleRows
                             ? PlaybackQueueCard::scrollRail(model)

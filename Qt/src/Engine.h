@@ -161,6 +161,8 @@ class Engine : public QObject {
     Q_INVOKABLE void hoverPlayerOverflow(bool inside, double x, double y);
     Q_INVOKABLE void wheel(double x, double y, double delta, bool pixels = false);
     Q_INVOKABLE void snapshot(QString path);
+    /** 只渲染外壳模型，输出透明背景的 qt-model.png（离线取图用）。 */
+    void snapshotModel(QString path);
     void step(double seconds);
     QVariantMap performance() const;
     bool profilingFrames() const { return scene.isProfiling(); }

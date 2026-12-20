@@ -101,12 +101,13 @@ void paint(const Model &model, const SettingsCard::Colors &colors, const Setting
 
     const auto stepper = [&](const QRectF &control, const QString &value, const QString &minus,
                              const QString &plus, const QString &label) {
-        canvas.buttonSurface(control, colors.soft, colors.line);
+        canvas.fill(control.left(), control.top(), control.width(), control.height(), colors.soft);
+        canvas.stroke(control, colors.line);
         canvas.text(value, control.left() + 16, control.top() + 15, 15, "demibold", 0, colors.ink);
         const QRectF minusRect(control.right() - 84, control.top() + 8, 32, 32);
         const QRectF plusRect(control.right() - 40, control.top() + 8, 32, 32);
-        canvas.buttonSurface(minusRect, {}, colors.line);
-        canvas.buttonSurface(plusRect, {}, colors.line);
+        canvas.stroke(minusRect, colors.line);
+        canvas.stroke(plusRect, colors.line);
         canvas.centered("−", minusRect.center().x(), minusRect.center().y(), 19, "regular", true);
         canvas.centered("＋", plusRect.center().x(), plusRect.center().y(), 16, "regular", true);
         canvas.hit(minusRect.left(), minusRect.top(), minusRect.width(), minusRect.height(), minus, label);
@@ -121,7 +122,8 @@ void paint(const Model &model, const SettingsCard::Colors &colors, const Setting
         for (int index = 0; index < options.size(); ++index) {
             const QRectF rect(control.left() + index * (segmentWidth + gap), control.top() + 4, segmentWidth,
                               control.height() - 8);
-            canvas.buttonSurface(rect, colors.soft, colors.line);
+            canvas.fill(rect.left(), rect.top(), rect.width(), rect.height(), colors.soft);
+            canvas.stroke(rect, colors.line);
             const bool active = options.at(index).first == current;
             if (active) {
                 canvas.fill(rect.left(), rect.top(), 3, rect.height(), colors.gold);
@@ -136,7 +138,8 @@ void paint(const Model &model, const SettingsCard::Colors &colors, const Setting
 
     const auto palette = [&](const QRectF &control, const auto &entries, const QString &current,
                              const char *prefix) {
-        canvas.buttonSurface(control, colors.soft, colors.line);
+        canvas.fill(control.left(), control.top(), control.width(), control.height(), colors.soft);
+        canvas.stroke(control, colors.line);
         double x = control.left() + 6;
         for (const auto &entry : entries) {
             const QColor color(QString::fromLatin1(entry.value));
@@ -283,7 +286,8 @@ void paint(const Model &model, const SettingsCard::Colors &colors, const Setting
         QStringLiteral("desktop-lyrics:offset-reset"), QStringLiteral("desktop-lyrics:offset-global")};
     for (int index = 0; index < offsetLabels.size(); ++index) {
         const QRectF rect(control.left() + 4 + index * 88, control.top() + 4, 84, 40);
-        canvas.buttonSurface(rect, colors.soft, colors.line);
+        canvas.fill(rect.left(), rect.top(), rect.width(), rect.height(), colors.soft);
+        canvas.stroke(rect, colors.line);
         const auto shown = canvas.fit(offsetLabels.at(index), 12, rect.width() - 8, "regular");
         canvas.centered(shown, rect.center().x(), rect.center().y(), 12, "regular", true);
         canvas.hit(rect.left(), rect.top(), rect.width(), rect.height(), offsetActions.at(index),
@@ -294,14 +298,17 @@ void paint(const Model &model, const SettingsCard::Colors &colors, const Setting
 
     section(QStringLiteral("RESET"), QStringLiteral("重置"));
     const QRectF resetStyle(left, y + 8, 176, 48);
-    canvas.buttonSurface(resetStyle, colors.soft, colors.line);
+    canvas.fill(resetStyle.left(), resetStyle.top(), resetStyle.width(), resetStyle.height(), colors.soft);
+    canvas.stroke(resetStyle, colors.line);
     canvas.text(QStringLiteral("恢复默认样式"), resetStyle.left() + 14, resetStyle.top() + 15, 15, "regular",
                 0, colors.ink);
     canvas.hit(resetStyle.left(), resetStyle.top(), resetStyle.width(), resetStyle.height(),
                QStringLiteral("desktop-lyrics:reset-style"), QStringLiteral("恢复默认样式"));
 
     const QRectF resetPosition(resetStyle.right() + 12, y + 8, 140, 48);
-    canvas.buttonSurface(resetPosition, colors.soft, colors.line);
+    canvas.fill(resetPosition.left(), resetPosition.top(), resetPosition.width(), resetPosition.height(),
+                colors.soft);
+    canvas.stroke(resetPosition, colors.line);
     canvas.text(QStringLiteral("重置位置"), resetPosition.left() + 14, resetPosition.top() + 15, 15,
                 "regular", 0, colors.ink);
     canvas.hit(resetPosition.left(), resetPosition.top(), resetPosition.width(), resetPosition.height(),

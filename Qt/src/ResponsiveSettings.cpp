@@ -158,7 +158,7 @@ void categoryIndex(ResponsiveHudCanvas &c, const QVector<ResponsiveHudLayout::Se
         const QJsonArray face = glass ? c.surface : QJsonArray{.105, .135, .123, 1.};
         const QJsonArray label = glass ? c.ink : QJsonArray{.965, .96, .935, 1.};
         const QJsonArray subtitle = glass ? c.muted : QJsonArray{.76, .80, .74, 1.};
-        c.fill(rect, face);
+        c.fillSurface(rect, face);
         if (tuningCard) {
             acousticHarmonicMatrix(c, rect);
         } else {
@@ -188,9 +188,11 @@ void categoryIndex(ResponsiveHudCanvas &c, const QVector<ResponsiveHudLayout::Se
         }
         const double y = rect.center().y();
         if (paired) {
-            c.fill(rect, c.surface);
+            c.fillSurface(rect, c.surface);
         }
-        c.fill({rect.left(), rect.bottom() - .8, rect.width(), .8}, c.line);
+        if (!paired || !c.glass()) {
+            c.fill({rect.left(), rect.bottom() - .8, rect.width(), .8}, c.line);
+        }
         c.icon(category->icon, rect.left() + 12., y - 9., 18., c.ink);
         c.text(category->name, rect.left() + 41., y - 9., 15., rect.width() - 64., "demibold");
         if (category->id == "sources") {
@@ -249,15 +251,17 @@ void sourceCard(ResponsiveHudCanvas &c, const QRectF &rect, const ResponsiveHudC
     const auto &card = *item.card;
     const double left = rect.left() + 13.;
     const double top = rect.top();
-    c.fill(rect, card.selected ? c.raised : c.surface);
-    c.fill({rect.left(), rect.bottom() - 1., rect.width(), 1.}, c.line);
+    c.fillSurface(rect, card.selected ? c.raised : c.surface);
+    if (!c.glass()) {
+        c.fill({rect.left(), rect.bottom() - 1., rect.width(), 1.}, c.line);
+    }
     if (focused) {
         c.border(rect, c.amber);
     }
 
     if (card.fullWidth) {
         const QRectF mark{left, rect.center().y() - 19., 38., 38.};
-        c.fill(mark, c.raised);
+        c.fillSurface(mark, c.raised);
         const auto center = mark.center();
         c.fill({center.x() - 7., center.y() - 1., 14., 2.}, c.ink);
         c.fill({center.x() - 1., center.y() - 7., 2., 14.}, c.ink);
@@ -267,7 +271,11 @@ void sourceCard(ResponsiveHudCanvas &c, const QRectF &rect, const ResponsiveHudC
     } else {
         const double innerWidth = rect.width() - 26.;
         if (card.selected) {
-            c.fill({rect.left(), top, 2., rect.height()}, c.amber);
+            if (c.glass()) {
+                c.border(rect, c.amber);
+            } else {
+                c.fill({rect.left(), top, 2., rect.height()}, c.amber);
+            }
             c.rightText("当前平台", rect.right() - 13., top + 12., 10., "demibold", c.ink);
         }
         c.text(card.eyebrow, left, top + 13., 10., innerWidth - (card.selected ? 46. : 0.),
@@ -294,24 +302,15 @@ void settingsControl(ResponsiveHudCanvas &c, const SettingsCard::RowModel &row, 
         const auto route = "settings:toggle:" + descriptor.id;
         const bool on = row.value.boolean;
         const QRectF track{control.right() - 36., cy - 9., 36., 18.};
-        const bool active = on && row.enabled;
-        const auto background = active ? c.amber : c.raised;
+        c.fillSurface(track, on && row.enabled ? c.amber : c.raised);
+        if (!on || !row.enabled) {
+            c.border(track, c.muted);
+        }
         QJsonArray knobColor = c.muted;
-        if (active) {
+        if (on && row.enabled) {
             knobColor = c.glass() ? c.paper : QJsonArray{.074, .075, .078, 1.};
         }
-        const QRectF knob{on ? track.right() - 14. : track.left() + 4., cy - 5., 10., 10.};
-        if (c.glass()) {
-            ResponsiveHudCanvas::roundedButton(c.commands, track, track.height() / 2., background,
-                                               active ? QJsonArray{} : c.muted);
-            c.roundedFill(knob, knob.height() / 2., knobColor);
-        } else {
-            c.fill(track, background);
-            if (!active) {
-                c.border(track, c.muted);
-            }
-            c.fill(knob, knobColor);
-        }
+        c.fillSurface({on ? track.right() - 14. : track.left() + 4., cy - 5., 10., 10.}, knobColor);
         c.text(row.label, track.left() - 38., cy - 8., 12., 32., "regular", color);
         if (row.enabled) {
             if (focus == route) {
@@ -328,7 +327,11 @@ void settingsControl(ResponsiveHudCanvas &c, const SettingsCard::RowModel &row, 
             const QRectF target{x, control.top(), touchSize, touchSize};
             const QRectF button{x + (touchSize - 28.) / 2., cy - 14., 28., 28.};
             const auto action = descriptor.binding.actionPrefix + value;
-            c.border(button, c.line);
+            if (c.glass()) {
+                c.fillSurface(button, c.raised, HudUi::Shape::Capsule);
+            } else {
+                c.border(button, c.line);
+            }
             c.centered(sign, target.center().x(), cy, 17., "regular",
                        row.enabled && !value.isEmpty() ? c.ink : c.muted);
             if (row.enabled && !value.isEmpty()) {
@@ -349,8 +352,10 @@ void settingsControl(ResponsiveHudCanvas &c, const SettingsCard::RowModel &row, 
     const auto title = descriptor.actionLabel.isEmpty() ? row.label : descriptor.actionLabel;
     if (row.enabled && !route.isEmpty()) {
         if (row.expanded || focus == route) {
-            c.fill(chip, c.raised);
-            c.fill({chip.left() + 5., chip.bottom() - 1., chip.width() - 10., 1.}, c.amber);
+            c.fillSurface(chip, c.raised);
+            if (!c.glass()) {
+                c.fill({chip.left() + 5., chip.bottom() - 1., chip.width() - 10., 1.}, c.amber);
+            }
         }
         c.text(choice ? (row.expanded ? "▴" : "▾") : "›", chip.right() - 17., cy - 8., 13., 14.,
                "regular", color);
@@ -572,7 +577,7 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
         const auto &section = *layout.section;
         const double top = layout.top - offset;
         double y = layout.rowsTop - offset;
-        c.fill({Left, top + 2., Width, SectionHeaderHeight - 5.}, c.raised);
+        c.fillSurface({Left, top + 2., Width, SectionHeaderHeight - 5.}, c.raised);
         c.fill({Left + 9., top + 14., 4., 4.}, c.amber);
         c.text(section.meta->titleZh, Left + 21., top + 7., 15., Width - 29., "demibold");
         qsizetype customIndex = 0;

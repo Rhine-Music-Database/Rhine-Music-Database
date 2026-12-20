@@ -3,7 +3,6 @@
 #include "PlayerIcons.h"
 #include "GlassPlayerBar.h"
 #include <QJsonObject>
-#include <QTextBoundaryFinder>
 #include <algorithm>
 #include <cmath>
 
@@ -64,15 +63,6 @@ void appendFavoriteIcon(QJsonArray &commands, QPointF center, bool liked, const 
 namespace {
 constexpr double ModeOffset = 380.;
 constexpr double AccessorySpacing = 55.;
-
-// 首尾各停一秒，滚完一次后恢复静态排版，避免空闲时持续刷新。
-std::optional<double> marqueeOffset(double excess, double elapsed, double speed) {
-    const double duration = excess / speed;
-    if (excess <= 0. || elapsed < 0. || elapsed >= duration + 2.) {
-        return std::nullopt;
-    }
-    return std::clamp(elapsed - 1., 0., duration) * speed;
-}
 
 QString clock(double milliseconds) {
     const auto seconds = int(std::max(0.0, milliseconds) / 1000);
@@ -219,36 +209,8 @@ void song(Painter &paint, const State &state, double x, const QRectF &row, doubl
     const auto extra = scale - 1;
     paint.label(caption, infoX, yAt(13) - 12 * extra, 11, infoWidth, "regular", true);
     const auto titleSize = std::min(23., 33. / scale);
-    const double titleTop = yAt(32) - 5 * extra;
-    const double badgeSize = std::min(12., 14. / scale);
-    const double badgeWidth =
-        state.mixLabel.isEmpty() ? 0. : paint.glyphs.width(state.mixLabel, badgeSize, "demibold") + 12.;
-    constexpr double gap = 8.;
-    const auto title = layoutTitle(paint.glyphs, state.title.isEmpty() ? "尚未播放" : state.title, titleSize,
-                                   infoWidth - (badgeWidth > 0. ? badgeWidth + gap : 0.), state.marqueeTime);
-    auto &commands = paint.drawing.commands;
-    if (title.offset) {
-        commands.append(QJsonArray{"save"});
-        commands.append(QJsonArray{"clip", infoX, row.top(), infoWidth, row.height()});
-        paint.drawing.marqueeActive = true;
-    }
-    const double titleX = infoX - title.offset.value_or(0.);
-    commands.append(
-        QJsonArray{"text", title.text, titleX, titleTop, titleSize * scale, "demibold", 0, paint.ink});
-    if (badgeWidth > 0.) {
-        const auto height = badgeSize * scale + 8.;
-        const auto badgeX = titleX + title.width + gap;
-        const auto bounds = paint.glyphs.bounds("音轨", titleSize, "demibold");
-        const auto cy = titleTop + bounds["y"].toDouble() + bounds["height"].toDouble() / 2.;
-        paint.fill({badgeX, cy - height / 2., badgeWidth, 1.}, paint.muted);
-        paint.fill({badgeX, cy + height / 2. - 1., badgeWidth, 1.}, paint.muted);
-        paint.fill({badgeX, cy - height / 2., 1., height}, paint.muted);
-        paint.fill({badgeX + badgeWidth - 1., cy - height / 2., 1., height}, paint.muted);
-        paint.centeredLabel(state.mixLabel, {badgeX + badgeWidth / 2., cy}, badgeSize, "demibold");
-    }
-    if (title.offset) {
-        commands.append(QJsonArray{"restore"});
-    }
+    paint.label(state.title.isEmpty() ? "尚未播放" : state.title, infoX, yAt(32) - 5 * extra, titleSize,
+                infoWidth, "demibold");
     auto detail = state.artist;
     if (!state.album.isEmpty()) {
         detail += " / " + state.album;
@@ -256,15 +218,19 @@ void song(Painter &paint, const State &state, double x, const QRectF &row, doubl
     if (detail.isEmpty()) {
         detail = RHINE_HUD_BRAND " / MUSIC DATABASE";
     }
+    constexpr double albumScrollSpeed = 43.;
     const double excess = paint.glyphs.width(detail, 13) - infoWidth;
-    const auto offset = marqueeOffset(excess, state.marqueeTime, 43.);
-    if (offset && !state.album.isEmpty() && infoWidth > 0) {
+    const double duration = excess / albumScrollSpeed;
+    const double elapsed = state.albumScrollTime;
+    if (elapsed >= 0 && !state.album.isEmpty() && infoWidth > 0 && excess > 0 && elapsed < duration + 2.) {
+        const double offset = std::clamp(elapsed - 1., 0., duration) * albumScrollSpeed;
+        auto &commands = paint.drawing.commands;
         commands.append(QJsonArray{"save"});
         commands.append(QJsonArray{"clip", infoX, yAt(62), infoWidth, 33 * heightScale});
         commands.append(
-            QJsonArray{"text", detail, infoX - *offset, yAt(65), 13 * scale, "regular", 0, paint.muted});
+            QJsonArray{"text", detail, infoX - offset, yAt(65), 13 * scale, "regular", 0, paint.muted});
         commands.append(QJsonArray{"restore"});
-        paint.drawing.marqueeActive = true;
+        paint.drawing.albumScrolling = true;
     } else {
         paint.label(detail, infoX, yAt(65), 13, infoWidth, "regular", true);
     }
@@ -479,27 +445,6 @@ void paintControls(Painter &paint, const State &state, const QRectF &row, double
     paint.drawing.overflowCommands.swap(paint.drawing.commands);
     paint.drawing.commands.swap(barCommands);
 }
-}
-
-TitleLayout layoutTitle(Glyphs &glyphs, QString title, double size, double available, double elapsed) {
-    title = title.trimmed();
-    const auto measure = [&](const QString &text) { return glyphs.width(text, size, "demibold"); };
-    const double width = measure(title);
-    const auto offset = marqueeOffset(width - available, elapsed, size * 1.9);
-    if (width <= available || offset) {
-        return {title, width, offset};
-    }
-    // 静态省略时也让模式框紧随最后一个字形，避免切断组合字符。
-    QTextBoundaryFinder graphemes(QTextBoundaryFinder::Grapheme, title);
-    qsizetype end = 0;
-    while (graphemes.toNextBoundary() > 0) {
-        if (measure(title.left(graphemes.position()) + "…") > available) {
-            break;
-        }
-        end = graphemes.position();
-    }
-    const auto shown = title.left(end).trimmed() + "…";
-    return {shown, measure(shown), std::nullopt};
 }
 
 /** 右侧定时停止按钮中心距播放栏右边缘的水平偏移；缺少可选图标时自动向左补位后的位置。 */

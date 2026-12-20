@@ -1763,6 +1763,7 @@ bool Host::loadContinuousMix(const QString &path, const QString &preset, double 
 bool Host::mediaLoadWithCache(QString url, bool alternative, double position, bool paused,
                               AudioPlayer::CacheOptions cacheOptions, double initialFraction) {
     if (remote) {
+        lastMediaLoad = MediaLoadFailure::None;
         return remote
             ->call("host.mediaLoad", {{"url", url},
                                       {"alternative", alternative},
@@ -1773,13 +1774,16 @@ bool Host::mediaLoadWithCache(QString url, bool alternative, double position, bo
     ensureAudioPlayer();
 #if RHINE_SENTRY
     auto *trace = RhineSentry::beginPlaybackPreparation();
-    const bool prepared = audio->load(url, offline, alternative, provider, position, paused,
-                                      std::move(cacheOptions), initialFraction);
+    const bool prepared =
+        audio->load(url, offline, alternative, provider, position, paused, std::move(cacheOptions), initialFraction);
+    lastMediaLoad = prepared ? MediaLoadFailure::None : audio->lastLoadFailure();
     RhineSentry::finishPlaybackPreparation(trace, prepared);
     return prepared;
 #else
-    return audio->load(url, offline, alternative, provider, position, paused, std::move(cacheOptions),
-                       initialFraction);
+    const bool prepared =
+        audio->load(url, offline, alternative, provider, position, paused, std::move(cacheOptions), initialFraction);
+    lastMediaLoad = prepared ? MediaLoadFailure::None : audio->lastLoadFailure();
+    return prepared;
 #endif
 }
 bool Host::isStreamingAudioCacheActive() const {
@@ -2072,6 +2076,7 @@ const QStringList &preferenceKeys() {
         "theme",
         "motion",
         "startup-animation",
+        "onboarding",
         "archive-tutorial",
         "detail-autoplay",
         "skip-detail-on-switch",
