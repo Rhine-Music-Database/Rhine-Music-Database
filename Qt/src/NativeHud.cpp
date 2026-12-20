@@ -532,9 +532,10 @@ QJsonObject NativeHud::sourceState() const {
             {"x", value->x()}, {"y", value->y()}, {"width", value->width()}, {"height", value->height()}};
     };
     auto inputX = bounds.x() + 53;
-    auto inputY = bounds.y() + (modal == "saved" ? 178 : 180);
+    const bool savedModal = modal == "saved";
+    auto inputY = bounds.y() + (savedModal ? 178 : 194);
     auto inputWidth = bounds.width() - 106 - libraryToolbarActionWidth();
-    auto inputHeight = 54.0;
+    auto inputHeight = savedModal ? 54.0 : 40.0;
     const bool spotlight = spotlightSearchOpen();
     if (spotlight || compactSearchOpen()) {
         const auto input = spotlight ? spotlightInput(bounds) : compactSearchInput();
@@ -1824,13 +1825,10 @@ void NativeHud::archive(double width) {
             const auto number = MusicData::pad(music.libraryIndex() + 1);
             const auto numberSize =
                 std::min({58., 64. / textScale(), 58. * 77 / std::max(1., m_glyphs->width(number, 58))});
-            double lift = 0.;
-            if (frame["glassCase"].toBool()) {
-                // 为滚动数字的完整裁剪区和放大后的分隔符、总数预留空间。
-                const double counterBottom =
-                    std::max({901.2 + 64. * 1.1, 925. + 32. * textScale(), 932. + 22. * textScale()});
-                lift = std::max(0., counterBottom + 8. - footerCaptionTop());
-            }
+            // 为滚动数字的完整裁剪区和放大后的分隔符、总数预留空间，避免与底部来源标签重叠。
+            const double counterBottom =
+                std::max({901.2 + 64. * 1.1, 925. + 32. * textScale(), 932. + 22. * textScale()});
+            const double lift = std::max(0., counterBottom + 8. - footerCaptionTop());
             const double counterTop = 865. - lift;
             if (m_showArchiveTutorial && music.archiveViewing() && item["kind"] == "song" &&
                 !trackListMode && modal.isEmpty()) {

@@ -1734,6 +1734,7 @@ bool Host::mediaLoad(QString url, bool alternative, double position, bool paused
 bool Host::mediaLoadWithCache(QString url, bool alternative, double position, bool paused,
                               AudioPlayer::CacheOptions cacheOptions) {
     if (remote) {
+        lastMediaLoad = MediaLoadFailure::None;
         return remote
             ->call("host.mediaLoad", {{"url", url},
                                       {"alternative", alternative},
@@ -1746,10 +1747,14 @@ bool Host::mediaLoadWithCache(QString url, bool alternative, double position, bo
     auto *trace = RhineSentry::beginPlaybackPreparation();
     const bool prepared =
         audio->load(url, offline, alternative, provider, position, paused, std::move(cacheOptions));
+    lastMediaLoad = prepared ? MediaLoadFailure::None : audio->lastLoadFailure();
     RhineSentry::finishPlaybackPreparation(trace, prepared);
     return prepared;
 #else
-    return audio->load(url, offline, alternative, provider, position, paused, std::move(cacheOptions));
+    const bool prepared =
+        audio->load(url, offline, alternative, provider, position, paused, std::move(cacheOptions));
+    lastMediaLoad = prepared ? MediaLoadFailure::None : audio->lastLoadFailure();
+    return prepared;
 #endif
 }
 bool Host::isStreamingAudioCacheActive() const {

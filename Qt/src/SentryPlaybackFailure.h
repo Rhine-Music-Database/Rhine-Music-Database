@@ -89,6 +89,26 @@ inline PlaybackFailureStage playbackFailureStageForBackendCategory(int category)
     }
 }
 
+// 同步在线加载失败只接受播放器生成的固定原因和可恢复标记；不复制原始 URL 或任意详情。
+inline PlaybackFailure onlineMediaLoadFailure(const QJsonObject &details) {
+    PlaybackFailure failure;
+    failure.stage = PlaybackFailureStage::MediaLoad;
+    failure.code = QStringLiteral("online_media_load_failed");
+    const auto reportedCode =
+        sanitizedPlaybackFailureCode(details.value(QStringLiteral("failureReason")).toString());
+    if (reportedCode != QLatin1String("unknown")) {
+        failure.code = reportedCode;
+    }
+    failure.recoverable = details.value(QStringLiteral("recoverable")).toBool(false);
+    if (details.contains(QStringLiteral("failureReason"))) {
+        failure.details.insert(QStringLiteral("failureReason"), failure.code);
+    }
+    if (details.contains(QStringLiteral("recoverable"))) {
+        failure.details.insert(QStringLiteral("recoverable"), failure.recoverable);
+    }
+    return failure;
+}
+
 inline QString playbackFailureCodeForBackendCategory(int category) {
     static const std::array<const char *, 12> codes{
         "playback_state_error", "timeout",         "dns_failure",      "connection_reset",

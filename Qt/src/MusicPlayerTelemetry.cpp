@@ -1,4 +1,5 @@
 #include "MusicPlayer.h"
+#include "LocalPlaybackAccess.h"
 #include "SentryTelemetry.h"
 
 namespace {
@@ -21,15 +22,15 @@ void MusicPlayer::reportFailure(FailureReason reason, const QJsonObject &details
     switch (reason) {
     case FailureReason::LocalAccess:
         failure.stage = Stage::LocalFileAccess;
-        failure.code = QStringLiteral("local_file_unreadable");
+        failure.details = details;
+        failure.code = LocalPlaybackAccess::telemetryCode(details);
         break;
     case FailureReason::LocalLoad:
         failure.stage = Stage::MediaLoad;
         failure.code = QStringLiteral("local_media_load_failed");
         break;
     case FailureReason::OnlineLoad:
-        failure.stage = Stage::MediaLoad;
-        failure.code = QStringLiteral("online_media_load_failed");
+        failure = RhineSentry::onlineMediaLoadFailure(details);
         break;
     case FailureReason::MissingSource:
         failure.stage = Stage::MissingSource;
@@ -58,7 +59,8 @@ void MusicPlayer::reportFailure(FailureReason reason, const QJsonObject &details
         break;
     }
     }
-    failure.localSource = current.value(QStringLiteral("provider")) == "local";
+    failure.localSource = current.value(QStringLiteral("provider")) == "local" ||
+                          details.value(QStringLiteral("localSource")).toBool();
     failure.trial = trial || previewRequested;
     failure.recoveryAttempt = m_recoveryAttempts;
     if (m_playAttemptClock.isValid()) {

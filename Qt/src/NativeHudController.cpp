@@ -850,7 +850,7 @@ QString NativeHud::playlistVisibilityAction(const Row &row, int lane) {
     const auto &item = row.value;
     const auto id = item["id"].toString();
     if ((lane != 2 && lane != 3) || item["kind"] != "playlist" || id.isEmpty() ||
-        item["virtual"].toBool() || item["special"].toBool()) {
+        item["virtual"].toBool() || item["special"].toBool() || MusicLibrary::isLocalLikedItem(item)) {
         return {};
     }
     const auto encoded = QString::fromLatin1(QUrl::toPercentEncoding(id));

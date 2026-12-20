@@ -779,10 +779,9 @@ void NativeHud::detail(double width, double opacity) {
     const auto playlist = openedPlaylistContext();
     const bool hasPlaylistFeedback = m_playlistFeedbackKey == music.uid + ":" + PlaybackQueue::identity(item);
     if (canLike) {
-        liked = (music.likedIDs && MusicData::indexOf(*music.likedIDs, item["id"]) >= 0) ||
-                MusicData::indexOfId(music.lists[1], item["id"].toString()) >= 0;
+        liked = music.songLiked(item).value_or(false);
         QString label = liked ? "♥ 已喜欢" : "♡ 喜欢";
-        if (!music.uid.isEmpty() && music.supportsOperation("subscriptionStatus")) {
+        if (!music.isLocal() && !music.uid.isEmpty() && music.supportsOperation("subscriptionStatus")) {
             const auto state = music.subscriptionStates.value(item["key"].toString(), "unknown");
             if (state == "subscribed") {
                 liked = true;
@@ -793,11 +792,13 @@ void NativeHud::detail(double width, double opacity) {
             }
         }
         card.primaryActions[1] = {label, "music:like"};
-        QString addLabel = playlist && playlist->contained ? "＋ 加入其他歌单" : "＋ 加入歌单";
-        if (hasPlaylistFeedback) {
-            addLabel = m_playlistFeedback.value("add", addLabel);
+        if (!music.isLocal()) {
+            QString addLabel = playlist && playlist->contained ? "＋ 加入其他歌单" : "＋ 加入歌单";
+            if (hasPlaylistFeedback) {
+                addLabel = m_playlistFeedback.value("add", addLabel);
+            }
+            card.primaryActions[2] = {addLabel, "music:add-to-playlist"};
         }
-        card.primaryActions[2] = {addLabel, "music:add-to-playlist"};
     }
     card.secondaryActions = {{}, {}, {}, {}};
     card.secondaryActions[0] = {"＋ 加入队列", "music:enqueue"};
@@ -1312,8 +1313,9 @@ void NativeHud::container(double width, double opacity) {
     card.artist = item["artist"].toString();
     card.coverKey = music.coverImage;
     if (card.coverKey.isEmpty() && item["cover"].toString().isEmpty() &&
-        (card.kind == "album" || card.kind == "playlist" || card.kind == "folder")) {
-        // 虚拟歌单通常没有独立封面。按来源顺序选图，搜索、排序和翻页不会改变已有头图。
+        (card.kind == "album" || card.kind == "playlist" || card.kind == "folder" ||
+         card.kind == "artist")) {
+        // 歌手和虚拟歌单通常没有独立封面；优先沿用已有头图，缺失时回退到首条带封面的曲目。
         const auto &sourceTracks = music.directory ? music.directory->songs : music.tracks;
         if (m_collectionCoverTracks != sourceTracks) {
             m_collectionCoverTracks = sourceTracks;
