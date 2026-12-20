@@ -65,11 +65,19 @@ Item {
             return result
         }
 
-        function click(label, route) {
+        function readyButton(label) {
+            // The same page can replace all repeater delegates without a slide.
             const button = findButton(guide, label)
             verify(button && button.visible && button.enabled, label)
+            for (let item = button.parent; item && item !== guide; item = item.parent) {
+                if (item.forceLayout) item.forceLayout()
+            }
             verify(button.height >= 44)
-            mouseClick(button)
+            return button
+        }
+
+        function click(label, route) {
+            mouseClick(readyButton(label))
             compare(panel.lastAction, route)
         }
 
@@ -79,7 +87,7 @@ Item {
             showPage("welcome", {})
             click("开始设置  →", "onboarding:platform")
             showPage("platform", {platforms: [{id: "fixture", name: "测试平台", official: true}]})
-            const platform = findButton(guide, "测试平台")
+            const platform = readyButton("测试平台")
             mousePress(platform)
             panel.state = JSON.parse(JSON.stringify(panel.state))
             mouseRelease(platform)
@@ -176,8 +184,6 @@ Item {
             // Wait for the SMS column to collapse and the QR button to be laid out.
             const regenerate = findButton(guide, "重新生成二维码")
             tryVerify(() => regenerate && regenerate.visible && regenerate.enabled)
-            waitForPolish(regenerate.parent)
-            waitForPolish(regenerate.parent.parent)
             click("重新生成二维码", "music:qr")
         }
 
@@ -228,8 +234,8 @@ Item {
 
             const viewport = findChild(guide, "onboardingViewport")
             verify(viewport)
-            tryCompare(viewport, "contentHeight", viewport.contentHeight, 500)
-            verify(viewport.contentHeight > viewport.height)
+            readyButton("哔哩哔哩音乐")
+            tryVerify(() => viewport.contentHeight > viewport.height)
             mouseWheel(viewport, viewport.width / 2, viewport.height / 2, 0, -240)
             tryVerify(() => viewport.contentY > 0, 1000)
 
