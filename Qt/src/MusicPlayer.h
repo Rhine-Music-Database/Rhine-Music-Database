@@ -110,6 +110,15 @@ class MusicPlayer : public QObject {
     bool m_resumePaused = false;
     bool m_restoringSession = false;
     int m_recoveryAttempts = 0;
+    QString m_progressIdentity;
+    qint64 m_progressPositionMs = 0;
+    qint64 m_progressDurationMs = 0;
+    bool m_progressPositionValid = false;
+    int m_progressSourceSerial = -1;
+    bool m_progressSourceAccepted = false;
+    void resetPlaybackPosition(const QJsonObject &track, double positionMs = 0);
+    void observePlaybackPosition();
+    qint64 resumablePositionMs(const QJsonObject &track, const QJsonObject &saved) const;
     // 60 秒窗口内已花掉的重连时间戳（毫秒）：整张歌单都失败时不让客户端狂刷服务端。
     QVector<qint64> m_recoveryStamps;
     int m_selectionSerial = 0;

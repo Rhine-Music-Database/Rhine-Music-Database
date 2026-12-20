@@ -2050,6 +2050,8 @@ const QStringList &preferenceKeys() {
         "onboarding",
         "archive-tutorial",
         "detail-autoplay",
+        "resume-playback",
+        "autoplay-on-launch",
         "skip-detail-on-switch",
         "archive-disc-action",
         "archive-disc-double-click-action",

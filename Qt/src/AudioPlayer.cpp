@@ -1263,6 +1263,7 @@ QVariantMap AudioPlayer::state() const {
                 {"backendFailureCategory", backendFailureCategory},
                 {"reportedHttpStatus", reportedHttpStatus},
                 {"mediaStatus", int(mediaStatus)},
+                {"sourceSerial", sourceSerial},
                 {"sourceKind", sourceKind},
                 {"requested", playbackRequested},
                 {"buffering", buffering}};
@@ -1282,6 +1283,7 @@ QVariantMap AudioPlayer::state() const {
             {"backendFailureCategory", backendFailureCategory},
             {"reportedHttpStatus", reportedHttpStatus},
             {"mediaStatus", int(player->mediaStatus())},
+            {"sourceSerial", sourceSerial},
             {"sourceKind", sourceKind},
             {"requested", playbackRequested},
             {"buffering", player->mediaStatus() == QMediaPlayer::LoadingMedia ||

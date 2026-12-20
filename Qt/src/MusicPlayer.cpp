@@ -25,6 +25,7 @@ constexpr int MaxRecoveryDelayMs = 4000;
 // 风控预算：60 秒窗口内最多 8 次重连（连续失败一整张歌单也只会花掉这个上限）。
 constexpr qint64 RecoveryWindowMs = 60000;
 constexpr int MaxRecoveryPerWindow = 8;
+constexpr qint64 MaxRestorablePositionMs = 7LL * 24 * 60 * 60 * 1000;
 
 /** 试听信息判断 */
 bool isTrialPlayback(const QJsonObject &audio) {
@@ -176,6 +177,17 @@ void MusicPlayer::refreshQualityPreference() {
 MusicPlayer::MusicPlayer(Host *host, MusicApi *api, QObject *parent)
     : QObject(parent), lyrics(host), queue(api), m_reporter(host, api, this), m_host(host), m_api(api) {
     state = {{"playing", false}, {"position", 0}, {"duration", 0}, {"volume", 0.7}, {"seekable", false}};
+    connect(m_host, &Host::preferenceChanged, this, [this](const QString &key, const QString &value) {
+        if (key == "resume-playback" && value != "on" && m_restoringSession && m_resumePosition) {
+            // 已经交给恢复流程但尚未加载的旧位置，在关闭记录后不再生效。
+            m_resumePosition = 0.;
+            m_progressPositionMs = 0;
+        }
+        if (key == "autoplay-on-launch" && value != "on" && m_restoringSession && m_resumePosition) {
+            // 冷启动音源尚未就绪时撤销自动起播，只装载曲目并保持暂停；已经起播则不改动。
+            m_resumePaused = true;
+        }
+    });
     connect(&queue, &PlaybackQueue::changed, this, &MusicPlayer::changed);
     if (auto connection = m_host->playbackConnection()) {
         connect(connection, &PlaybackConnection::snapshotChanged, this, &MusicPlayer::applyPlaybackSnapshot,
@@ -379,6 +391,7 @@ void MusicPlayer::play(QJsonObject track, std::optional<QJsonArray> source, std:
     m_restoringSession = resume.has_value();
     m_recoveryAttempts = 0;
     previewRequested = preview && ProviderRegistry::instance().capability(m_api->provider, "preview", false);
+    resetPlaybackPosition(track, m_resumePosition.value_or(0.));
 #ifdef Q_OS_IOS
     // 先申请后台执行时间，再停掉旧音频，覆盖锁屏换曲以及取址中途锁屏。
     m_playbackBackgroundTask = beginIOSPlaybackBackgroundTask();
@@ -407,6 +420,11 @@ void MusicPlayer::loadQueue(const QJsonArray &ids, const QJsonArray &known) {
 
 void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bool alreadyPlaying,
                           const QJsonObject &adoptedAudio, const QString &previousTrackIdentity) {
+    if (!alreadyPlaying) {
+        // 新音源装载前，缓存里的上一路时钟不能记账；等轮询带来新 sourceSerial。
+        m_progressSourceSerial = state.value("sourceSerial").toInt(-1);
+        m_progressSourceAccepted = false;
+    }
     if (track["provider"] == "local" && !alreadyPlaying) {
         const auto issue = LocalPlaybackAccess::inspect(track, m_api->provider);
         if (issue != LocalPlaybackAccess::Issue::None) {
@@ -469,10 +487,12 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
             return;
         }
         m_resumePosition.reset();
+        m_restoringSession = false;
         m_endSerial = m_host->mediaState().value("ended").toLongLong();
         actualQuality = localQuality(track);
         status = QStringLiteral("正在播放本地文件：") + track["format"].toString();
         setLoading(false);
+        observePlaybackPosition();
         emit changed();
         return;
     }
@@ -657,6 +677,8 @@ void MusicPlayer::finishOnlinePlayback(const QJsonObject &track, const QJsonObje
             QStringLiteral("（已切换为") + audio["qualityFallback"].toString() + QStringLiteral("音质）");
     }
     setLoading(false);
+    m_restoringSession = false;
+    observePlaybackPosition();
     m_reporter.beginTrack(track, audio, queue.collectionKey(), queue.collectionTemporary(), mode,
                           trial || previewRequested, cachedPlayback, alternative, reload);
     emit changed();
@@ -911,6 +933,7 @@ void MusicPlayer::commitAppleTransition() {
         return;
     }
     m_reporter.onTrackFinished(QStringLiteral("ended"), state["duration"].toDouble());
+    resetPlaybackPosition({});
     const auto generation = ++m_generation;
     m_resumePosition.reset();
     m_restoringSession = false;
@@ -948,7 +971,11 @@ void MusicPlayer::tick(double time, bool force) {
 #endif
     if (m_resumePosition && !loading && state["seekable"].toBool()) {
         const auto position = std::clamp(*m_resumePosition, 0., state["duration"].toDouble());
+        if (m_progressPositionValid && m_progressIdentity == PlaybackQueue::identity(current)) {
+            m_progressPositionMs = qRound64(position);
+        }
         m_resumePosition.reset();
+        m_restoringSession = false;
         m_host->mediaControl("seek", position);
         if (m_resumePaused) {
             m_host->mediaControl("pause");
@@ -966,6 +993,7 @@ void MusicPlayer::tick(double time, bool force) {
     m_reporter.onTick(state, loading, failed, mode, trackEnded);
     // 播放结束或错误状态只在播放中或加载完成后触发
     if (trackEnded) {
+        resetPlaybackPosition({});
         m_endSerial = state["ended"].toInteger();
         m_reporter.onTrackFinished(QStringLiteral("ended"), state["duration"].toDouble());
         if (pauseAfterCurrentTrack) {
@@ -996,6 +1024,7 @@ void MusicPlayer::tick(double time, bool force) {
     } else if (state != previous) {
         emit changed();
     }
+    observePlaybackPosition();
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     prepareAppleTransition();
 #endif
@@ -1146,6 +1175,8 @@ void MusicPlayer::stop() {
     }
     m_reporter.onTrackFinished(QStringLiteral("stopped"), state["position"].toDouble());
     m_reporter.resetSession();
+    resetPlaybackPosition({});
+    m_restoringSession = false;
     ++m_generation;
     m_resumePosition.reset();
     m_recoveryAttempts = 0;
@@ -1396,6 +1427,84 @@ void MusicPlayer::applyPlaybackSnapshot() {
     }
 }
 
+void MusicPlayer::resetPlaybackPosition(const QJsonObject &track, double positionMs) {
+    m_progressIdentity.clear();
+    m_progressPositionMs = 0;
+    m_progressDurationMs = 0;
+    m_progressPositionValid = false;
+    m_progressSourceSerial = state.value("sourceSerial").toInt(-1);
+    m_progressSourceAccepted = false;
+    if (track.isEmpty()) {
+        return;
+    }
+    m_progressIdentity = PlaybackQueue::identity(track);
+    if (std::isfinite(positionMs) && positionMs >= 0.) {
+        m_progressPositionMs = std::clamp<qint64>(qRound64(positionMs), 0, MaxRestorablePositionMs);
+    }
+    m_progressPositionValid = true;
+}
+
+void MusicPlayer::observePlaybackPosition() {
+    if (!m_progressPositionValid || current.isEmpty() || m_resumePosition || loading || failed ||
+        m_progressIdentity != PlaybackQueue::identity(current)) {
+        return;
+    }
+    const auto serialValue = state.value("sourceSerial");
+    if (!serialValue.isDouble()) {
+        return;
+    }
+    const auto sourceSerial = serialValue.toInt(-1);
+    if (sourceSerial < 0 || sourceSerial < m_progressSourceSerial ||
+        (sourceSerial == m_progressSourceSerial && !m_progressSourceAccepted)) {
+        return;
+    }
+    m_progressSourceSerial = sourceSerial;
+    m_progressSourceAccepted = true;
+    const auto position = state["position"].toDouble();
+    if (!std::isfinite(position) || position < 0.) {
+        return;
+    }
+    const auto rounded = qRound64(position);
+    if (rounded <= MaxRestorablePositionMs) {
+        m_progressPositionMs = rounded;
+    }
+    const auto duration = state["duration"].toDouble();
+    if (std::isfinite(duration) && duration > 0.) {
+        m_progressDurationMs = std::clamp<qint64>(qRound64(duration), 0, MaxRestorablePositionMs);
+    }
+}
+
+qint64 MusicPlayer::resumablePositionMs(const QJsonObject &track, const QJsonObject &saved) const {
+    if (m_host->preference("resume-playback") != "on" ||
+        saved["playbackTrack"].toString() != PlaybackQueue::identity(track)) {
+        return 0;
+    }
+    const auto value = saved["playbackPositionMs"];
+    if (!value.isDouble()) {
+        return 0;
+    }
+    const auto position = value.toDouble();
+    if (!std::isfinite(position) || position <= 0. || position > MaxRestorablePositionMs) {
+        return 0;
+    }
+    const auto rounded = qRound64(position);
+    const auto duration = track["duration"].toDouble();
+    if (rounded > MaxRestorablePositionMs || (std::isfinite(duration) && duration > 0. && rounded >= duration)) {
+        return 0;
+    }
+    if (saved.contains("playbackDurationMs")) {
+        const auto savedDuration = saved["playbackDurationMs"];
+        if (!savedDuration.isDouble()) {
+            return 0;
+        }
+        const auto limit = savedDuration.toDouble();
+        if (!std::isfinite(limit) || limit <= 0. || limit > MaxRestorablePositionMs || rounded >= limit) {
+            return 0;
+        }
+    }
+    return rounded;
+}
+
 /** 会话存档属于播放核心；后台服务不链接 MusicSession.cpp，入口必须留在本文件。 */
 QJsonObject MusicPlayer::sessionState() const {
     QJsonObject saved{{"current", current},
@@ -1409,10 +1518,21 @@ QJsonObject MusicPlayer::sessionState() const {
     if (!orderBeforeShuffle.isEmpty()) {
         saved["queueOrderBeforeShuffle"] = orderBeforeShuffle;
     }
+    if (m_host->preference("resume-playback") == "on" && !current.isEmpty() && m_progressPositionValid &&
+        m_progressIdentity == PlaybackQueue::identity(current)) {
+        saved["playbackTrack"] = m_progressIdentity;
+        saved["playbackPositionMs"] = m_progressPositionMs;
+        if (m_progressDurationMs > 0) {
+            saved["playbackDurationMs"] = m_progressDurationMs;
+        }
+    }
     return saved;
 }
 
 void MusicPlayer::restoreSessionState(const QJsonObject &saved) {
+    resetPlaybackPosition({});
+    m_resumePosition.reset();
+    m_restoringSession = false;
     if (saved.isEmpty()) {
         return;
     }
@@ -1436,7 +1556,8 @@ void MusicPlayer::restoreSessionState(const QJsonObject &saved) {
     // 先恢复队列再按身份选曲，损坏的旧索引不能使下一首跳到无关位置。
     queue.restore(savedQueue, saved["index"].toInt(-1), !m_host->playbackConnection(), collectionKey,
                   collectionTemporary, orderBeforeShuffle);
-    // 会话不再恢复播放进度与播放状态，统一从曲目开头以暂停态载入。
-    const QJsonObject resume{{"position", 0.0}, {"requested", false}};
+    // 进度与自动起播分别受两个偏好控制；默认关闭时仍从曲首暂停载入。
+    const QJsonObject resume{{"position", static_cast<double>(resumablePositionMs(track, saved))},
+                             {"requested", m_host->preference("autoplay-on-launch") == "on"}};
     play(track, std::nullopt, std::nullopt, saved["preview"].toBool(), resume);
 }

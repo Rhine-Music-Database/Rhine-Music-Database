@@ -58,6 +58,9 @@ class PlaybackService : public QObject {
     QElapsedTimer m_clock;
     int m_selectionSerial = 0;
     QJsonObject m_selectedTrack;
+    QString m_lastSubmittedSession;
+    QElapsedTimer m_sessionSubmitClock;
+    bool m_sessionSubmitted = false;
     /// 进入随机前的循环模式，供系统媒体控件关闭 Shuffle 时恢复。
     QString m_lastNonShuffleMode = QStringLiteral("all");
     /// 最近一次推给系统媒体控件的模式与状态；变化时绕过 1 秒节流立即推送。
@@ -81,5 +84,5 @@ class PlaybackService : public QObject {
     void send(QLocalSocket *socket, const QJsonObject &message);
     void publish();
     void restoreSession();
-    void saveSession();
+    void saveSession(bool immediate = false);
 };

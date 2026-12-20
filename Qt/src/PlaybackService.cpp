@@ -192,8 +192,14 @@ PlaybackService::PlaybackService(QString root, QString guiExecutable, bool offli
         ++m_selectionSerial;
         m_selectedTrack = track;
         m_previousTrackIdentity = previousTrackIdentity;
-        // 仅在切歌与退出时落盘，避免播放期间频繁重写队列快照。
-        saveSession();
+        saveSession(true);
+    });
+    connect(&m_host, &Host::preferenceChanged, this, [this](const QString &key, const QString &value) {
+        if (key == "resume-playback") {
+            // 关闭时立即用不含恢复点的快照覆盖旧位置；开启后从当前实时进度续存。
+            m_player.tick(m_clock.elapsed() / 1000.0, true);
+            saveSession(true);
+        }
     });
     connect(&m_host, &Host::pluginRuntimeFailed, this, [this](QString provider, QString reason) {
         if (m_gui) {
@@ -243,6 +249,10 @@ PlaybackService::PlaybackService(QString root, QString guiExecutable, bool offli
                 }
                 m_player.setMode(mode);
             }
+        }
+        if (!m_stopping) {
+            m_player.tick(m_clock.elapsed() / 1000.0, true);
+            saveSession(true);
         }
         publish();
     });
@@ -295,6 +305,7 @@ PlaybackService::PlaybackService(QString root, QString guiExecutable, bool offli
     m_poll.setInterval(250);
     connect(&m_poll, &QTimer::timeout, this, [this] {
         m_player.tick(m_clock.elapsed() / 1000.0, true);
+        saveSession();
 #ifdef Q_OS_LINUX
         // MPRIS 的曲目、进度、播放状态与循环模式由服务持有；Host 内部按 1 秒节流后上报。
         if (m_player.mode != QLatin1String("shuffle")) {
@@ -809,6 +820,8 @@ bool PlaybackService::playerCommand(const QString &method, const QJsonObject &ar
     } else {
         return false;
     }
+    m_player.tick(m_clock.elapsed() / 1000.0, true);
+    saveSession(true);
     return true;
 }
 
@@ -858,12 +871,35 @@ void PlaybackService::restoreSession() {
     }
 }
 
-void PlaybackService::saveSession() {
+void PlaybackService::saveSession(bool immediate) {
     if (m_host.offline) {
         return;
     }
-    // 主线程只读取播放状态并交出快照；序列化与写盘由 SessionWriter 完成。
-    m_sessionWriter->submit(m_player.sessionState());
+    const auto snapshot = m_player.sessionState();
+    const auto serialized = QString::fromUtf8(QJsonDocument(snapshot).toJson(QJsonDocument::Compact));
+    if (m_sessionSubmitted && serialized == m_lastSubmittedSession) {
+        return;
+    }
+    bool urgent = immediate || !m_sessionSubmitted;
+    if (!urgent) {
+        const auto previous = QJsonDocument::fromJson(m_lastSubmittedSession.toUtf8()).object();
+        const auto oldPosition = previous.value("playbackPositionMs");
+        const auto newPosition = snapshot.value("playbackPositionMs");
+        // 曲目/归属变化、恢复点消失、回跳或大幅前跳立即可见；普通播放每秒合并一次。
+        urgent = oldPosition.isDouble() != newPosition.isDouble() ||
+                 previous.value("playbackTrack") != snapshot.value("playbackTrack") ||
+                 (newPosition.isDouble() &&
+                  (!oldPosition.isDouble() || newPosition.toDouble() < oldPosition.toDouble() ||
+                   newPosition.toDouble() - oldPosition.toDouble() > 1500.));
+    }
+    if (!urgent && m_sessionSubmitClock.isValid() && m_sessionSubmitClock.elapsed() < 1000) {
+        return;
+    }
+    // 主线程只读取播放状态并交出最新快照；序列化与写盘由 SessionWriter 完成。
+    m_sessionWriter->submit(snapshot);
+    m_lastSubmittedSession = serialized;
+    m_sessionSubmitted = true;
+    m_sessionSubmitClock.restart();
 }
 
 /** 显式退出才停止播放；普通窗口关闭或 IPC 断开不会进入此路径。 */
@@ -875,7 +911,8 @@ void PlaybackService::shutdown() {
     m_poll.stop();
     m_interfaceSession.stop();
     // 先提交最终状态再等后台写完，退出时不会丢掉最后一次进度。
-    saveSession();
+    m_player.tick(m_clock.elapsed() / 1000.0, true);
+    saveSession(true);
     m_sessionWriter->flush();
     m_player.flushPlaybackReport(true, 1500, true);
     for (auto socket : m_clients.keys()) {
