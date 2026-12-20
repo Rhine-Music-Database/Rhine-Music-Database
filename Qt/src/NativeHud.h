@@ -9,6 +9,7 @@
 #include "GlobalShortcuts.h"
 #include "Glyphs.h"
 #include "HudScroll.h"
+#include "hud/HudTheme.h"
 #include "HudGlassSurface.h"
 #include "ResponsiveHudLayout.h"
 #include "MusicLibrary.h"
@@ -44,7 +45,7 @@ class NativeHud : public QObject {
     Q_OBJECT
   public:
     void loadImpulse(const QUrl &url);
-    enum class GlassBackend { None, Apple, Frosted };
+    using GlassBackend = HudUi::Material;
 
     struct Row {
         int index = -1;
@@ -90,6 +91,13 @@ class NativeHud : public QObject {
     HudGlassSurface glassQueueFeedbackSurface;
     QVector<HudGlassSurface> glassSurfaces;
     QJsonObject state() const;
+    bool onboardingVisible() const;
+    /** 账号登录会话是否打开：独立弹窗或引导页内嵌登录，二者共用同一套登录逻辑。 */
+    bool loginSessionOpen() const {
+        return modal == "login" || m_onboardingLogin;
+    }
+    /** 引导进行中时，把登录后的资料库初始化推迟到引导完成。返回 false 表示引导未进行。 */
+    bool deferForOnboarding(std::function<void()> work);
     /** 竖屏选择专辑页的列表顶部占舞台高度的比例；其他页面返回 0。 */
     double archiveTextClip() const {
         if (!m_responsive.compact() || !m_archiveOverviewSelection.has_value()) {
@@ -291,6 +299,8 @@ class NativeHud : public QObject {
     int bodyOffset = 0;
     QString m_songDetailKey;
     int m_songDetailPage = 0;
+    int m_previousSongPage = 0;
+    bool m_songActionsExpanded = false;
     int m_songPageDirection = 1;
     double m_songPageStart = -1;
     static constexpr double SongPageDuration = 0.22;
@@ -701,12 +711,23 @@ class NativeHud : public QObject {
     void detail(double width, double opacity);
     void movePageToGlass(const QRectF &bounds, QJsonArray underlay);
     void paintFrostedPanel(const QRectF &bounds, double radius, double opacity);
-    void paintFrostedPage(const QRectF &bounds);
+    void paintFrostedPage(const QRectF &bounds, double radius = HudUi::Glass.panelRadius);
     QColor glassInsetColor() const;
     QJsonArray glassInsetFill() const;
     QJsonArray glassAccent(const QJsonArray &fallback) const;
-    void albumTrackList(double x, double width);
-    void songDetailTabs(const QRectF &bounds, double overviewTextX, bool comments, bool album);
+    bool glassDesign() const {
+        return frame["glassCase"].toBool();
+    }
+    void fillSurface(QRectF bounds, QJsonArray color, HudUi::Shape shape = HudUi::Shape::Group);
+    void fillCapsule(QRectF bounds, QJsonArray color) {
+        fillSurface(bounds, color, HudUi::Shape::Capsule);
+    }
+    void artworkImage(QString key, QRectF bounds, double radius = HudUi::Glass.corners.artwork);
+    void tabSelection(QRectF bounds, double thickness, QJsonArray accent);
+    void controlLabel(QRectF bounds, QString label, double size, QString weight, QJsonArray color);
+    HudUi::Canvas componentCanvas();
+    // 适配器只捕获 this，主题、色彩与缩放仍逐帧从 Context 读取。
+    const HudUi::Canvas m_components = componentCanvas();
     void songDetailLink(const SongDetailCard::Action &action, double x, double y, double size, double width);
     void songDetailText(const QString &value, const QRectF &viewport, bool copy, bool muted = false);
     void songOverviewBody(const QJsonObject &track, const QRectF &viewport);
@@ -715,7 +736,7 @@ class NativeHud : public QObject {
     void loadSongOverviewVideo(const QJsonObject &track, const QJsonObject &candidate,
                                const MusicApi::Valid &valid);
     void loadSongCommentPreview(const QJsonObject &track);
-    void songAlbumPanel(double x, double width);
+    void songAlbumPanel(double x, double width, const HudUi::Context &ui);
     void lyricsPanel(double x, double width);
     void commentsPanel(double x, double width);
     double commentsListTop() const;
@@ -869,6 +890,19 @@ class NativeHud : public QObject {
     QString m_settingsTargetAction;
     std::optional<HudScroll::Flick> m_settingsFlick;
     void paintSettingsCustomSection(const QString &renderer, const QRectF &body, double scroll);
+    QString m_onboardingPage;
+    QString m_onboardingInstall;
+    QString m_onboardingError;
+    bool m_onboardingConfirmed = false;
+    bool m_onboardingLogin = false;
+    mutable QString m_onboardingImageKey;
+    mutable QString m_onboardingImageUrl;
+    std::function<void()> m_onboardingDeferred;
+    QJsonObject onboardingState() const;
+    QJsonObject onboardingLoginState() const;
+    void onboardingAction(const QString &command);
+    void endOnboardingLogin(bool cancel);
+    void startAccountLogin();
     SettingsSchema::SettingsContext settingsContext() const;
     void applySettingValue(const QString &id, const QString &value);
     void restoreSettingsDefaults();

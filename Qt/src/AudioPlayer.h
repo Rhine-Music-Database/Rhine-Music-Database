@@ -19,6 +19,7 @@
 #include "AudioSpectrum.h"
 #include "AudioPcmOutput.h"
 #include "LocalAudioCacheProxy.h"
+#include "MediaLoadDiagnostics.h"
 #include "storage/AudioCacheStore.h"
 
 struct AudioPlayerCacheOptions {
@@ -37,6 +38,9 @@ class AudioPlayer {
     void setAudioCache(std::shared_ptr<AudioCacheStore> store, LocalAudioCacheProxy *proxy);
     bool load(QString input, bool offline, bool alternative = false, QString provider = {},
               double position = 0, bool paused = false, CacheOptions cacheOptions = {});
+    MediaLoadFailure lastLoadFailure() const {
+        return lastFailure;
+    }
     void control(QString action, double value = 0);
     QVariantMap state() const;
     bool isPlaybackRequested() const {
@@ -125,6 +129,7 @@ class AudioPlayer {
         };
     bool playbackRequested = false;
     bool outputUnavailable = false;
+    MediaLoadFailure lastFailure = MediaLoadFailure::None;
     qint64 lastPosition = 0;
     qint64 recoveryPosition = -1;
     QUrl pendingSource;
@@ -147,6 +152,8 @@ class AudioPlayer {
     void checkPlaybackHealth();
     QJsonObject streamTransportState() const;
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    // 本机原生播放器的同步打开注入点；返回 false 等价于原生后端打开失败。
+    std::function<bool(const QUrl &, bool)> nativePlaybackOpenGate;
     QTimer manualFade;
     QElapsedTimer fadeClock;
     float manualGain = 1, fadeFrom = 1;
