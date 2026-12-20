@@ -1,4 +1,6 @@
+#include "AppBrand.h"
 #include "ResponsiveHudLayout.h"
+#include "PlaybackCapabilities.h"
 #include "GlassPlayerBar.h"
 #include "MusicData.h"
 #include <algorithm>
@@ -292,7 +294,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     } else if (quality) {
         c.icon("back", 22, 78, 22);
         c.hit({10, 64, 46, 50}, "close-modal", "返回");
-        c.text("RHINE LAB / AUDIO QUALITY", 57, 64, 9, 310, "demibold", c.muted);
+        c.text(RHINE_HUD_BRAND " / AUDIO QUALITY", 57, 64, 9, 310, "demibold", c.muted);
         c.text("播放音质", 57, 81, 26, 310, "demibold");
     } else if (terminalPage) {
         if (scopedPlaylistSearch) {
@@ -432,10 +434,11 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             activeTab = QStringLiteral("search");
         } else if (modal == "saved") {
             activeTab = QStringLiteral("saved");
-        } else if (modal == "settings") {
+        } else if (modal == "settings" || modal == "tuning") {
             activeTab = QStringLiteral("settings");
         }
-        player(c, lyric, activeTab, source["glassSeekFocus"].toDouble(), nativeTabs);
+        player(c, lyric, activeTab, source["glassSeekFocus"].toDouble(), nativeTabs,
+               source["discoverAvailable"].toBool(true));
     }
     if (m_songOptionsExpanded && (m_song || m_lyricsPage)) {
         optionsSheet(c, source);
@@ -449,7 +452,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     }
 }
 void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const QString &active,
-                                 double seekFocus, bool nativeTabs) {
+                                 double seekFocus, bool nativeTabs, bool discoverAvailable) {
     if (c.appleGlass() && immersive) {
         constexpr double marginX = 20.;
         constexpr double barWidth = 393. - 2. * marginX;
@@ -517,6 +520,25 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         return;
     }
 
+    QStringList routesNav, titles, symbolsNav, captions;
+    for (const auto &tab : hudGlassTabs) {
+        const auto route = QLatin1String(tab.route);
+        if (route == "discover" && !discoverAvailable) {
+            continue;
+        }
+        routesNav.append(QString::fromLatin1(tab.route));
+        titles.append(QString::fromUtf8(tab.title));
+        symbolsNav.append(QString::fromLatin1(tab.symbol));
+        if (route == "home") {
+            captions.append("ARCHIVE");
+        } else if (route == "discover") {
+            captions.append("DISCOVER");
+        } else if (route == "search") {
+            captions.append("SEARCH");
+        } else {
+            captions.append("SETTINGS");
+        }
+    }
     if (nativeTabs && !immersive) {
         int activeIndex = -1;
         for (int index = 0; index < int(std::size(hudGlassTabs)); ++index) {
@@ -558,7 +580,8 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
             c.roundedImage(m_player.cover, coverRect, 7.5);
         } else {
             c.roundedFill(coverRect, 7.5, {1., 1., 1., .10});
-            c.icon("queue-note", coverRect.x() + 8., coverRect.y() + 8., 18., {1., 1., 1., .55});
+            c.symbol("music.note", coverRect.center().x(), coverRect.center().y(), 16., "medium",
+                     {1., 1., 1., .55});
         }
         const QString subtitle = m_player.loading || m_player.failed ? m_player.status : m_player.artist;
         if (m_player.title.isEmpty()) {
@@ -569,9 +592,28 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
             c.text(m_player.title, 75., miniTop + 10., 13.5, 198., "demibold", {.97, .98, 1., 1.});
             c.text(subtitle, 75., miniTop + 29., 10.5, 198., "regular", {.84, .89, .96, .68});
         }
-        GlassPlayerBar::appendPlayIcon(c.commands, {303., miniTop + 26.}, 19., m_player, {.97, .98, 1., 1.});
-        const double nextAlpha = m_player.title.isEmpty() ? .42 : .94;
-        GlassPlayerBar::appendSkipIcon(c.commands, {345., miniTop + 26.}, 14., 1., {.97, .98, 1., nextAlpha});
+        const bool controlsEnabled = m_player.hasTrack || !m_player.title.isEmpty();
+        const HudGlassTabBar tabBarState{
+            .title = m_player.title,
+            .hasTrack = m_player.hasTrack,
+            .playing = m_player.playing,
+            .loading = m_player.loading,
+            .playPose = m_player.glassPlayPose,
+        };
+        const auto pose =
+            m_player.loading ? GlassPlayPose{} : m_player.glassPlayPose.value_or(GlassPlayPose{});
+        const double playAlpha =
+            (controlsEnabled ? .96 : .42) * pose.opacity * std::max(pose.pauseMix, 1. - pose.pauseMix);
+        c.save();
+        c.translate(303., miniTop + 26.);
+        if (pose.scale != 1.) {
+            c.commands.append(QJsonArray{"scale", pose.scale, pose.scale});
+        }
+        c.symbol(QString::fromLatin1(tabBarState.playSymbol()), 0., 0., 17., "medium",
+                 {.97, .98, 1., playAlpha});
+        c.restore();
+        const double nextAlpha = controlsEnabled ? .94 : .42;
+        c.symbol("forward.end.fill", 345., miniTop + 26., 17., "medium", {.97, .98, 1., nextAlpha});
         c.endGlassSurface();
 
         c.hit({marginX, miniTop, 262., GlassMiniHeight}, "player:detail", "打开当前歌曲播放页面");
@@ -580,23 +622,21 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
 
         c.beginGlassSurface(tabRect, GlassTabHeight / 2.);
         constexpr double innerLeft = marginX + 4.;
-        constexpr double slotWidth = (barWidth - 8.) / 4.;
-        const QStringList routesNav{"home", "discover", "search", "settings"};
-        const QStringList titles{"资料库", "发现", "搜索", "设置"};
-        const QStringList iconsNav{"database", "compass", "search", "settings"};
+        const double slotWidth = (barWidth - 8.) / routesNav.size();
+
         const int activeIndex = routesNav.indexOf(active);
         if (activeIndex >= 0) {
             const double pillX = tabIndicator("navigation", innerLeft + activeIndex * slotWidth);
             const QRectF pillRect(pillX, tabTop + 4., slotWidth, GlassTabHeight - 8.);
             c.roundedFill(pillRect, pillRect.height() / 2., {1., 1., 1., .12});
         }
-        for (int index = 0; index < 4; ++index) {
+        for (int index = 0; index < routesNav.size(); ++index) {
             const QRectF slot(innerLeft + index * slotWidth, tabTop, slotWidth, GlassTabHeight);
             const bool selected = active == routesNav[index];
-            const QJsonArray fg = selected ? c.amber : QJsonArray{.91, .94, .99, .78};
-            c.icon(iconsNav[index], slot.center().x() - 10., tabTop + 10., 20., fg);
-            c.centered(titles[index], slot.center().x(), tabTop + 43., 10.5, selected ? "demibold" : "regular",
-                       fg);
+            const QJsonArray fg = selected ? c.amber : QJsonArray{.91, .94, .99, .86};
+            c.symbol(symbolsNav[index], slot.center().x(), tabTop + 21., 19., "medium", fg);
+            c.centered(titles[index], slot.center().x(), tabTop + 44., 10.5,
+                       selected ? "demibold" : "regular", fg);
             c.hit(slot, routesNav[index], titles[index]);
         }
         c.endGlassSurface();
@@ -661,18 +701,16 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         c.hit({273, top + 12, 44, 44}, "player:toggle", m_player.playing ? "暂停" : "播放");
         c.icon("next", 341, top + 24, 20);
         c.hit({329, top + 12, 44, 44}, "player:next", "下一首");
-        const double nav = top + 67, cellWidth = 393. / 4;
+        const double nav = top + 67, cellWidth = 393. / routesNav.size();
         const double navHeight = std::max(0., m_height - BottomGestureInset - nav);
         c.fill({0, nav, 393, .7}, c.line);
-        const QStringList routesNav{"home", "discover", "search", "settings"};
-        const QStringList titles{"资料库", "发现", "搜索", "设置"};
-        const QStringList captions{"ARCHIVE", "DISCOVER", "SEARCH", "SETTINGS"};
+
         const int activeIndex = routesNav.indexOf(active);
         if (activeIndex >= 0) {
             c.fill({tabIndicator("navigation", activeIndex * cellWidth + 12), nav, cellWidth - 24, 2},
                    c.amber);
         }
-        for (int index = 0; index < 4; ++index) {
+        for (int index = 0; index < routesNav.size(); ++index) {
             const QRectF cell(index * cellWidth, nav, cellWidth, navHeight);
             const bool selected = active == routesNav[index];
             if (index > 0) {
@@ -709,12 +747,14 @@ QJsonObject ResponsiveHudLayout::state(QJsonObject s) const {
     for (const auto &name : {"playerBounds", "seek", "volume"}) {
         s[name] = m_fields.contains(name) ? m_fields.value(name) : QJsonValue(QJsonValue::Null);
     }
-    s["settingsSearchRect"] = s["modal"] == "settings" && m_fields.contains("settingsSearch")
-                                  ? m_fields.value("settingsSearch")
-                                  : QJsonValue(QJsonValue::Null);
-    s["settingsScrollRect"] = s["modal"] == "settings" && m_fields.contains("settingsScroll")
-                                   ? m_fields.value("settingsScroll")
-                                   : QJsonValue(QJsonValue::Null);
+    s["settingsSearchRect"] =
+        (s["modal"] == "settings" || s["modal"] == "tuning") && m_fields.contains("settingsSearch")
+            ? m_fields.value("settingsSearch")
+            : QJsonValue(QJsonValue::Null);
+    s["settingsScrollRect"] =
+        (s["modal"] == "settings" || s["modal"] == "tuning") && m_fields.contains("settingsScroll")
+            ? m_fields.value("settingsScroll")
+            : QJsonValue(QJsonValue::Null);
     if (s["compactAggregateSearch"].toBool()) {
         s["compactInputVisible"] = true;
         return s;
@@ -734,7 +774,16 @@ QJsonObject ResponsiveHudLayout::state(QJsonObject s) const {
     s["inputY"] = input["y"];
     s["inputWidth"] = input["width"];
     s["inputHeight"] = input["height"];
-    s["compactInputVisible"] = !input.isEmpty();
+    const auto clip = m_fields.value("compactScrollRect").toObject();
+    const QJsonObject window =
+        clip.isEmpty() ? QJsonObject{{"x", 0.}, {"y", 0.}, {"width", 393. * m_unit}, {"height", 1080.}}
+                       : clip;
+    s["inputClip"] = window;
+    const QRectF windowRect(window["x"].toDouble(), window["y"].toDouble(), window["width"].toDouble(),
+                            window["height"].toDouble());
+    const QRectF inputRect(input["x"].toDouble(), input["y"].toDouble(), input["width"].toDouble(),
+                           input["height"].toDouble());
+    s["compactInputVisible"] = !input.isEmpty() && !inputRect.intersected(windowRect).isEmpty();
     for (const auto &name : {QString("account"), QString("captcha"), QString("submit")}) {
         s["compact" + name] = m_fields.value(name);
     }

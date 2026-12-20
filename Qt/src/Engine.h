@@ -2,6 +2,7 @@
 #include "Gamepad.h"
 #include "Glyphs.h"
 #include "Host.h"
+#include "HitsGate.h"
 #include "ArchiveDoubleClick.h"
 #include "NativeApplication.h"
 #include "render/FramePacingPolicy.h"
@@ -122,6 +123,7 @@ class Engine : public QObject {
         return host.root;
     }
     Q_INVOKABLE void importLocal(QList<QUrl> urls);
+    Q_INVOKABLE void importImpulse(QUrl url);
     Q_INVOKABLE void importPluginPackage(QUrl url);
     Q_INVOKABLE void resize(double width, double height);
     Q_INVOKABLE void action(QString action);
@@ -310,6 +312,7 @@ class Engine : public QObject {
     void clearCredentials();
     void performanceRequested();
     void localImportRequested(bool folder);
+    void impulseRequested();
     void pluginPackageRequested();
     void mvRequested();
     void songMvRequested(QJsonObject track, QString videoID);
@@ -326,7 +329,7 @@ class Engine : public QObject {
 #endif
     void handleNavigationKey(const QString &key, bool command, bool fromGamepad);
     bool archiveInputAvailable(bool allowCompact = false) const;
-    bool archiveInputHit(QPointF point) const;
+    bool archiveInputHit(QPointF point, bool allowTrackList = false) const;
     bool coalescingTrackDrag() const;
     bool routeArchivePointer(const QString &type, QPointF point);
     bool routeArchiveWheel(QPointF point, QPointF pixel, QPoint angle, Qt::ScrollPhase phase);
@@ -359,6 +362,7 @@ class Engine : public QObject {
         bool moving = false;
         bool horizontal = false;
         bool enteredInOverview = false;
+        int originTrack = track;
     };
     struct ArchiveOverview {
         struct Column {
@@ -417,6 +421,7 @@ class Engine : public QObject {
     QString m_archivePlayingKey;
     qint64 m_archiveWheelEnd = -1;
     int m_archiveWheelTrack = -1;
+    int m_archiveWheelOriginTrack = -1;
     int m_archiveWheelColumn = -1;
     double m_archiveWheelDistance = 0;
     bool compactLayout() const;
@@ -577,6 +582,8 @@ class Engine : public QObject {
     double m_height = 720;
     QVariantMap m_state;
     QVariantList m_hits;
+    HitsGate m_hitsGate;
+    std::function<void()> m_disconnectBlockingCleared;
     QJsonObject m_frame, m_current;
     QJsonArray m_commands;
     /// 见 render/HudDirtyRect.h：Hud 只重画这块，纹理也只上传这块。

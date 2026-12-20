@@ -30,9 +30,18 @@ QJsonObject NativeScene::read(QString path) {
 }
 
 /** 原生场景只读取模型元数据与测量关键帧；几何由 QRhi 和拾取器按需加载。 */
+bool archiveSceneNeedsRebuild(bool sameCell, bool sameColumns) {
+    return !sameCell || !sameColumns;
+}
+
 NativeScene::NativeScene(QString root)
     : m_root(root), m_appearance(read(root + "/archive-cassette.json")),
-      m_boot(read(":/animation/boot-tracks.json")), m_picking(root) {
+#ifdef RHINE_APP_STORE
+      m_boot(QJsonObject{}),
+#else
+      m_boot(read(":/animation/boot-tracks.json")),
+#endif
+      m_picking(root) {
     const auto content = read(root + "/slots.json");
     const auto columns = content["columns"].toArray();
     const auto records = content["records"].toArray();
@@ -56,7 +65,11 @@ NativeScene::NativeScene(QString root)
     m_projection = Matrix::perspective(m_fov, m_width / m_height, 5, 300);
     m_aoProjection = Matrix::perspective(34, m_width / m_height, 5, 300);
     select(0);
+#ifdef RHINE_APP_STORE
+    setMode("archive");
+#else
     setMode("boot");
+#endif
 }
 NativeScene::~NativeScene() = default;
 bool NativeScene::ready() const {
@@ -187,6 +200,11 @@ void NativeScene::navigate(QString axis, int direction) {
     }
 }
 void NativeScene::setMode(QString mode) {
+#ifdef RHINE_APP_STORE
+    if (mode == "boot") {
+        mode = "archive";
+    }
+#endif
     m_changed = true;
     m_sceneFreeze.reset();
     const bool fromBoot = m_mode == "boot";
@@ -295,6 +313,7 @@ void NativeScene::reduced(bool value) {
 }
 void NativeScene::resize(double width, double height) {
     m_changed = true;
+    m_cameraTargetValid = false;
     m_width = std::max(1.0, width);
     m_height = std::max(1.0, height);
     m_aoProjection = m_projection;
@@ -433,7 +452,8 @@ void NativeScene::setArchiveColumns(QJsonArray columns, int position, int track)
             }
         }
     }
-    if (m_archiveEnabled && m_archiveCell == Cell{lane, row} && m_archiveColumns == next) {
+    const bool sameCell = m_archiveEnabled && m_archiveCell == Cell{lane, row};
+    if (!archiveSceneNeedsRebuild(sameCell, m_archiveColumns == next)) {
         return;
     }
     const auto priorKey = archiveSong(m_archiveCell, true)["key"].toString();
@@ -886,6 +906,7 @@ bool NativeScene::review(QString mode) {
     m_eye = {-62.26, 35.98, 43.28};
     m_aim = {-0.5, 1.1, 0.4};
     m_fov = 6.15;
+    m_cameraTargetValid = false;
     m_aoProjection = Matrix::perspective(34, m_width / m_height, 5, 300);
     m_decryption = {};
     m_theme = {};
