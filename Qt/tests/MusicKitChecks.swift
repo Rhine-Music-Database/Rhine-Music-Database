@@ -159,6 +159,30 @@ struct MusicKitChecks {
             service.control("stop", 0)
             precondition(service.state().text("musicKitTrack").isEmpty)
         }
+        let service = MockMusicKitService(fixture: url)
+        _ = try await service.perform("loginBegin", [])
+        let link = try await service.perform("resolveLink", ["https://music.apple.com/us/album/example/201?i=101"]) as! Object
+        precondition(link.text("id") == "101" && link.text("kind") == "song")
+        precondition((try? Resources.resolveLink("https://example.org/us/song/101")) == nil)
+        let result = try await service.perform("mutate", ["/playlist/create", ["name": "Test"]]) as! Object
+        let list = result.object("item")
+        precondition(list["owned"] as? Bool == true)
+        let id = list.text("id")
+        _ = try await service.perform("mutate", ["/playlist/name/update", ["id": id, "name": "Updated"]])
+        for track in ["101", "102", "101"] {
+            _ = try await service.perform("mutate", ["/playlist/tracks", ["pid": id, "op": "add", "tracks": track]])
+        }
+        do {
+            _ = try await service.perform("mutate", ["/playlist/tracks", ["pid": id, "op": "del", "tracks": "101"]])
+            preconditionFailure("ambiguous deletion")
+        } catch MusicFailure.message { }
+        _ = try await service.perform("mutate", ["/playlist/tracks", ["pid": id, "op": "del", "tracks": "102"]])
+        let detail = try await service.perform("detail", [list]) as! [Any]
+        precondition((detail[0] as! Object).text("title") == "Updated")
+        precondition(detail[2] as! [String] == ["101", "101"])
+        _ = try await service.perform("mutate", ["/like", ["id": "101", "like": true] as Object])
+        let states = try await service.perform("likedState", [["101"]]) as! Object
+        precondition(states.text("101") == "subscribed")
         print("MusicKit Mock scenarios passed")
     }
 #endif

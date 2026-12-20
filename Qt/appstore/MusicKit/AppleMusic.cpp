@@ -51,11 +51,13 @@ QJsonObject descriptor() {
                                 .object();
     Q_ASSERT(!descriptor.isEmpty());
 #if defined(USE_MUSICKIT_MOCK) || defined(USE_MUSICKIT_LOCAL)
+    #ifdef USE_MUSICKIT_LOCAL
     auto capabilities = descriptor["capabilities"].toObject();
     capabilities.remove("mutations");
     capabilities.remove("playlistManagement");
     capabilities["resolveLink"] = false;
     descriptor["capabilities"] = capabilities;
+    #endif
     auto display = descriptor["display"].toObject();
 #ifdef USE_MUSICKIT_MOCK
     display["label"] = "Echo Mock";

@@ -102,12 +102,7 @@ enum Catalog {
                 ["limit": "50", "offset": String(start), "include": "catalog"])
             return try Resources.page(response, offset: start)
         case "resolveLink":
-            guard let url = URLComponents(string: first), url.scheme == "https", url.host == "music.apple.com"
-            else { throw MusicFailure.invalid }
-            let parts = url.path.split(separator: "/").map(String.init)
-            let song = url.queryItems?.first { $0.name == "i" }?.value
-            guard let kind = parts.first(where: { Resources.types[$0] != nil }) else { throw MusicFailure.invalid }
-            return ["kind": song == nil ? kind : "song", "id": try Resources.identifier(song ?? parts.last ?? "")]
+            return try Resources.resolveLink(first)
         default: break
         }
         let catalog = op == "search" ? "" : "/v1/catalog/" + (try await MusicDataRequest.currentCountryCode)

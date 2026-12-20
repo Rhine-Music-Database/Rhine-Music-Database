@@ -8,7 +8,9 @@ import AVFAudio
 final class MockMusicKitService: MusicServiceProtocol {
     enum Scenario: String { case normal, denied, restricted, unsubscribed, timeout, empty, playbackError }
     let scenario: Scenario
-    private let rows: [Object]
+    private var rows: [Object]
+    private var favorites = Set<String>()
+    private var created = Set<String>()
     private let clock: () -> Double
     private var current = ""
     private var position = 0.0
@@ -35,6 +37,49 @@ final class MockMusicKitService: MusicServiceProtocol {
     private func items(_ type: String) -> [Object] { rows.filter { $0.text("type") == type } }
     private func song(_ id: String) -> Object? { items("songs").first { $0.text("id") == id }.flatMap(Resources.item) }
 
+    private func mutate(_ route: String, _ values: Object) throws -> Object {
+        let id = values.text("id")
+        switch route {
+        case "/playlist/create":
+            let raw = "mock-" + UUID().uuidString
+            let row: Object = ["id": raw, "type": "library-playlists",
+                               "attributes": ["name": values.text("name"), "canEdit": true] as Object]
+            created.insert(raw)
+            rows.append(row)
+            return ["item": Resources.item(row)!]
+        case "/playlist/name/update", "/playlist/tracks":
+            let target = route == "/playlist/tracks" ? values.text("pid") : id
+            guard let index = rows.firstIndex(where: { Resources.item($0)?.text("id") == target }),
+                  created.contains(rows[index].text("id")) else { throw MusicFailure.invalid }
+            var attributes = rows[index].object("attributes")
+            if route == "/playlist/name/update" {
+                attributes["name"] = values.text("name")
+            } else {
+                var tracks = rows[index].object("relationships").object("tracks").rows
+                let songID = values.text("tracks")
+                guard song(songID) != nil else { throw MusicFailure.invalid }
+                switch values.text("op") {
+                case "add": tracks.append(["type": "songs", "id": songID])
+                case "del":
+                    let position = try Resources.removalIndex(tracks.map { $0.text("id") }, song: songID)
+                    tracks.remove(at: position)
+                default: throw MusicFailure.invalid
+                }
+                attributes["trackCount"] = tracks.count
+                rows[index]["relationships"] = ["tracks": ["data": tracks]]
+            }
+            rows[index]["attributes"] = attributes
+            return [:]
+        default:
+            let kinds = ["/like": "song", "/playlist/subscribe": "playlist", "/artist/sub": "artist", "/album/sub": "album"]
+            guard let kind = kinds[route], !id.isEmpty,
+                  route == "/like" ? values["like"] as? Bool == true : values["t"] as? Int == 1
+            else { throw MusicFailure.invalid }
+            favorites.insert(kind + ":" + id)
+            return ["state": "subscribed"]
+        }
+    }
+
     func perform(_ op: String, _ args: [Any]) async throws -> Any {
         guard !rows.isEmpty else { throw MusicFailure.message("缺少离线测试数据") }
         if op == "loginBegin" {
@@ -48,14 +93,17 @@ final class MockMusicKitService: MusicServiceProtocol {
         let ref = args.first as? Object ?? [:]
         func page(_ data: [Object]) throws -> Object { try Resources.page(["data": data]) }
         switch op {
+        case "resolveLink": return try Resources.resolveLink(first)
+        case "mutate": return try mutate(first, args.dropFirst().first as? Object ?? [:])
+        case "userPlaylists": return try page(items("library-playlists") + items("playlists"))
         case "account": return ["uid": "apple", "nickname": "Echo Mock"]
         case "vip": return ["vipLevel": scenario == .unsubscribed ? "none" : "vip", "cloudLibrary": false] as Object
-        case "search", "discover", "userPlaylists", "likedSongs", "likedAlbums", "artistAlbums", "trackPage":
+        case "search", "discover", "likedSongs", "likedAlbums", "artistAlbums", "trackPage":
             if scenario == .timeout { throw URLError(.timedOut) }
             var type = "songs"
             if op == "search" {
                 type = Resources.types[args.dropFirst().first as? String ?? ""] ?? ""
-            } else if op == "userPlaylists" || (op == "discover" && ["daily", "playlists"].contains(first)) {
+            } else if (op == "discover" && ["daily", "playlists"].contains(first)) {
                 type = "playlists"
             } else if op == "likedAlbums" || op == "artistAlbums" || (op == "discover" && first == "albums") {
                 type = "albums"
@@ -67,14 +115,22 @@ final class MockMusicKitService: MusicServiceProtocol {
                     .contains { $0.localizedCaseInsensitiveContains(first) }
             })
         case "detail":
-            guard let row = rows.first(where: { $0.text("id") == ref.text("id") }),
+            guard let row = rows.first(where: { Resources.item($0)?.text("id") == ref.text("id") }),
                 let item = Resources.item(row) else { throw MusicFailure.invalid }
             let tracks = row.object("relationships").object("tracks").rows.compactMap { song($0.text("id")) }
             return [item, tracks, tracks.map { $0.text("id") }] as [Any]
         case "songs": return (args.first as? [String] ?? []).compactMap(song)
         case "suggest": return ["Echo Lab", "回声"]
-        case "likedState", "translateLyrics": return Object()
-        case "subscriptionStatus": return "not-subscribed"
+        case "translateLyrics": return Object()
+        case "likedState":
+            var states = Object()
+            for id in args.first as? [String] ?? [] {
+                states[id] = favorites.contains("song:" + id) ? "subscribed" : "not-subscribed"
+            }
+            return states
+        case "subscriptionStatus":
+            let id = args.dropFirst().first as? String ?? ""
+            return favorites.contains(first + ":" + id) ? "subscribed" : "not-subscribed"
         case "lyrics":
             guard ref.text("id") == "101" else { return Object() }
             var lyrics = LyricFormats.lrc("[00:00.00]离线试听\n[00:04.00]节拍继续\n[00:08.00]即将切歌", plain: "") ?? [:]

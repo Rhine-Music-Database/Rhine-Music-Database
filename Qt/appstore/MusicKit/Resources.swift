@@ -36,7 +36,11 @@ enum Resources {
 
     // canEdit permits appending. MusicLibrary.edit requires a playlist created by this app.
     static func createdHere(_ rawID: String) -> Bool {
+#if USE_MUSICKIT_MOCK
+        rawID.hasPrefix("mock-")
+#else
         UserDefaults.standard.bool(forKey: "echo.createdPlaylist." + rawID)
+#endif
     }
 
     static func recordCreation(_ rawID: String) {
@@ -103,6 +107,15 @@ enum Resources {
             "total": response.object("meta")["total"] as? Int ?? offset + rows.count,
             "more": !rows.isEmpty && !response.text("next").isEmpty,
         ]
+    }
+
+    static func resolveLink(_ first: String) throws -> Object {
+        guard let url = URLComponents(string: first), url.scheme == "https", url.host == "music.apple.com"
+        else { throw MusicFailure.invalid }
+        let parts = url.path.split(separator: "/").map(String.init)
+        guard let kind = parts.dropLast().first(where: { types[$0] != nil }) else { throw MusicFailure.invalid }
+        let song = kind == "album" ? url.queryItems?.first { $0.name == "i" }?.value : nil
+        return ["kind": song == nil ? kind : "song", "id": try identifier(song ?? parts.last ?? "")]
     }
 
     static func location(_ kind: String, _ id: String, catalog: String) throws -> String {
