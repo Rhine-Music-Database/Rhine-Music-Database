@@ -76,6 +76,15 @@ enum Resources {
         ]
     }
 
+    // The Qt bridge carries a song ID, not a playlist entry ID. Fail closed on duplicates.
+    static func removalIndex(_ ids: [String?], song: String) throws -> Int {
+        guard !ids.contains(nil), let index = ids.firstIndex(of: song),
+              ids.lastIndex(of: song) == index else {
+            throw MusicFailure.message("无法唯一定位歌曲，请在 Apple Music 中编辑。")
+        }
+        return index
+    }
+
     static func page(_ response: Object, offset: Int = 0) throws -> Object {
         guard response["data"] is [Object] else { throw MusicFailure.invalid }
         let rows = response.rows

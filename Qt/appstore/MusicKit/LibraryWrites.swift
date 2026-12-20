@@ -69,9 +69,8 @@ enum LibraryWrites {
                     entries += next
                     batch = next
                 }
-                guard entries.allSatisfy({ $0.item != nil }),
-                    let index = entries.firstIndex(where: { $0.item?.id == track.id })
-                else { throw MusicFailure.message("无法核对歌单中的录音，请在 Apple Music 中编辑。") }
+                let index = try Resources.removalIndex(entries.map { $0.item?.id.rawValue },
+                                                        song: track.id.rawValue)
                 entries.remove(at: index)
                 try Task.checkCancellation()
                 try await library.edit(list, items: entries)

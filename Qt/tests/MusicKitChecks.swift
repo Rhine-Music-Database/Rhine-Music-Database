@@ -201,6 +201,9 @@ struct MusicKitChecks {
         for invalid in ["", ".", "..", "a/b", "1?ids=2", "%2F", "https://example.org"] {
             precondition((try? Resources.location("song", invalid, catalog: "/v1/catalog/cn")) == nil)
         }
+        precondition((try? Resources.removalIndex(["A", "B", "A"], song: "A")) == nil)
+        precondition((try? Resources.removalIndex(["A", nil], song: "A")) == nil)
+        precondition((try? Resources.removalIndex(["A", "B", "A"], song: "B")) == 1)
         var state = PlaybackState()
         state.request(true)
         state.sample(playing: false, stopped: true, paused: false, position: 0, duration: 100)
