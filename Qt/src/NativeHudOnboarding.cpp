@@ -35,9 +35,27 @@ QJsonObject NativeHud::onboardingState() const {
 #else
         const auto market = m_host->pluginMarketplaceState();
         QJsonArray platforms;
+        auto appendBuiltin = [&](const QString &id, const QString &name) {
+            platforms.append(QJsonObject{{"id", id},
+                                         {"name", name},
+                                         {"builtin", true},
+                                         {"official", true},
+                                         {"installed", true},
+                                         {"login", false},
+                                         {"connected", m_music->provider == id}});
+        };
+        // 内置曲库放在列表最前，选中即可直接进入下一步。
+        appendBuiltin(QStringLiteral("siren"), QStringLiteral("塞壬唱片"));
+        if (PlatformFeatures::LocalMusic) {
+            appendBuiltin(QStringLiteral("local"), QStringLiteral("本地音乐"));
+        }
         for (const auto &entry : market["plugins"].toArray()) {
             const auto plugin = entry.toObject();
             const auto id = plugin["id"].toString();
+            // 引导页仅展示官方插件，第三方插件统一在完整插件市场管理。
+            if (id == "siren" || id == "local" || !plugin["official"].toBool()) {
+                continue;
+            }
             platforms.append(QJsonObject{{"id", id},
                                          {"name", plugin["name"]},
                                          {"official", plugin["official"]},
@@ -210,6 +228,10 @@ void NativeHud::onboardingAction(const QString &command) {
             const auto platform = entry.toObject();
             if (platform["id"] != id || platform["connected"].toBool()) {
                 continue;
+            }
+            if (platform["builtin"].toBool()) {
+                m_music->switchProvider(id);
+                return;
             }
             if (platform["login"].toBool()) {
                 action("music:login:" + id);

@@ -1867,7 +1867,8 @@ bool Engine::coalescingTrackDrag() const {
 
 bool Engine::archiveInputAvailable(bool allowCompact) const {
     return app && app->music.archiveViewing() && (allowCompact || !compactLayout()) && scene.mode() == "archive" &&
-           !scene.viewerOpen() && app->hud.modal.isEmpty() && !app->hud.lyricsMode && !app->hud.commentsMode;
+           !scene.viewerOpen() && app->hud.modal.isEmpty() && !app->hud.onboardingVisible() &&
+           !app->hud.lyricsMode && !app->hud.commentsMode;
 }
 
 bool Engine::archiveInputHit(QPointF point, bool allowTrackList) const {

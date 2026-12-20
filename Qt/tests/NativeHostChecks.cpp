@@ -729,18 +729,30 @@ bool runNativeHostChecks(const QString &root) {
         return !state["loading"].toBool() && state["plugins"].toArray().size() == 1;
     });
     ok &= marketplaceHost.pluginMarketplaceState()["plugins"].toArray().first().toObject()["name"] == "测试插件";
-    // 本地市场只能走第三方确认，取消后返回引导，且不得留下待安装状态。
+    // 引导页仅显示官方插件，非官方测试插件不得出现在引导列表中。
     {
         Glyphs glyphs(root);
         MusicLibrary music(&marketplaceHost, QJsonDocument::fromJson(marketplaceHost.read("slots.json").toUtf8()).object());
         NativeHud guide(&marketplaceHost, &glyphs, &music, {});
         guide.action("onboarding:open");
         guide.action("onboarding:platform");
+        const auto platforms = guide.state()["onboarding"].toObject()["platforms"].toArray();
+        ok &= platforms.size() >= 1 && platforms.first().toObject()["id"] == "siren" &&
+              platforms.first().toObject()["builtin"].toBool();
+        if (PlatformFeatures::LocalMusic) {
+            ok &= platforms.size() == 2 && platforms[1].toObject()["id"] == "local" &&
+                  platforms[1].toObject()["builtin"].toBool();
+            guide.action("onboarding:select:local");
+            const auto afterLocal = guide.state()["onboarding"].toObject()["platforms"].toArray();
+            ok &= music.provider == "local" && afterLocal[1].toObject()["connected"].toBool();
+        } else {
+            ok &= platforms.size() == 1;
+        }
+        guide.action("onboarding:select:siren");
+        const auto afterSiren = guide.state()["onboarding"].toObject()["platforms"].toArray();
+        ok &= music.provider == "siren" && afterSiren.first().toObject()["connected"].toBool();
         guide.action("onboarding:select:fixture");
-        ok &= waitFor([&] { return guide.modal == "plugin-install"; });
-        ok &= !guide.onboardingVisible() && !installPreview["official"].toBool();
-        guide.action("close-modal");
-        ok &= guide.onboardingVisible() && !marketplaceHost.pluginInstallPending();
+        ok &= guide.onboardingVisible() && guide.modal.isEmpty() && !marketplaceHost.pluginInstallPending();
         ok &= !guide.state()["onboarding"].toObject()["installing"].toBool();
         ok &= !QFile::exists(AppStorage::dataDirectory() + "/plugins/fixture/plugin.cjs");
         installPreview = {};

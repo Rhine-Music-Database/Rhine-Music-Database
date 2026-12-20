@@ -25,6 +25,15 @@ FocusScope {
     readonly property bool reduced: backend.state.reduced === true
     readonly property bool sliding: slideAnimation.running
     readonly property real scaleText: Math.min(1.4, backend.state.textScale || 1)
+    readonly property string selectedPlatformId: {
+        if (guide.login && guide.login.provider) {
+            return guide.login.provider
+        }
+        const hit = (guide.platforms || []).find(item => item.connected === true)
+        return hit ? (hit.id || "") : ""
+    }
+    readonly property bool showPlatformIcon: guide.community === true && page === "platform" &&
+        ["siren", "local", "netease", "qq", "kugou", "bodian", "bilibili"].indexOf(selectedPlatformId) >= 0
     readonly property var titles: ({
         welcome: "欢迎使用" + (guide.community ? "莱茵音乐数据库" : " Echo Music Database"),
         platform: guide.community ? "选择音乐平台" : "连接 Apple Music",
@@ -443,7 +452,7 @@ FocusScope {
             spacing: 8
             Copy {
                 text: root.guide.community
-                      ? "选择平台后将下载对应插件。官方新插件会自动安装并打开登录页。切换平台会停止当前播放。"
+                      ? "选择内置曲库可直接使用，或选择官方音乐平台下载对应插件。安装完成后将自动打开登录页。切换平台会停止当前播放。"
                       : "允许访问 Apple Music 与媒体资料库。授权由系统管理，可随时在系统设置中更改。"
             }
             Choice {
@@ -461,6 +470,9 @@ FocusScope {
                     selected: modelData.connected === true
                     enabled: !root.guide.busy && !selected
                     detail: {
+                        if (modelData.builtin) {
+                            return selected ? "已选择 · 无需登录" : "内置 · 无需登录，点击使用"
+                        }
                         if (selected) {
                             return "已登录"
                         }
@@ -710,6 +722,51 @@ FocusScope {
         }
     }
 
+    // 音乐平台单色图标：随选中平台与明暗配色切换并淡入淡出。
+    component PlatformIcon: Item {
+        id: iconFrame
+        readonly property string source: root.showPlatformIcon
+            ? "qrc:/onboarding/platforms/" + root.selectedPlatformId +
+              ((root.dark || root.glass) ? "-dark" : "-light") + ".png"
+            : ""
+        Image {
+            id: prevIcon
+            anchors.fill: parent
+            fillMode: Image.PreserveAspectFit
+            smooth: true
+            mipmap: true
+            opacity: 1 - curIcon.opacity
+        }
+        Image {
+            id: curIcon
+            anchors.fill: parent
+            fillMode: Image.PreserveAspectFit
+            smooth: true
+            mipmap: true
+        }
+        NumberAnimation {
+            id: iconFade
+            target: curIcon
+            property: "opacity"
+            from: 0
+            to: 1
+            duration: root.reduced ? 0 : 220
+        }
+        onSourceChanged: {
+            if (!source) {
+                prevIcon.source = ""
+                curIcon.source = ""
+                return
+            }
+            prevIcon.source = curIcon.source
+            curIcon.source = source
+            iconFade.restart()
+        }
+        Component.onCompleted: {
+            curIcon.source = source
+        }
+    }
+
     // 引擎单独渲染的外壳模型（背景透明），随所选外壳与配色切换，新旧图淡入淡出。
     component ModelImage: Item {
         id: render
@@ -850,8 +907,22 @@ FocusScope {
         }
         AppIcon {
             visible: root.wide && opacity > 0
-            opacity: root.page === "appearance" ? 0 : 1
+            opacity: (root.page === "appearance" || root.showPlatformIcon) ? 0 : 1
             width: Math.min(sheet.width * 0.46, sheet.height - 82, 440)
+            height: width
+            x: (sheet.width * 0.46 - width) / 2
+            anchors.verticalCenter: parent.verticalCenter
+            Behavior on opacity {
+                NumberAnimation {
+                    duration: root.reduced ? 0 : 240
+                }
+            }
+        }
+        // 平台选择页左侧显示当前选中音乐源的单色图标。
+        PlatformIcon {
+            visible: root.wide && opacity > 0
+            opacity: root.showPlatformIcon ? 1 : 0
+            width: Math.min(sheet.width * 0.28, sheet.height - 160, 260)
             height: width
             x: (sheet.width * 0.46 - width) / 2
             anchors.verticalCenter: parent.verticalCenter
@@ -876,6 +947,7 @@ FocusScope {
         }
         Flickable {
             id: viewport
+            objectName: "onboardingViewport"
             anchors.top: parent.top
             anchors.topMargin: root.shortView ? 38 : 46
             anchors.bottom: navigation.top
@@ -884,8 +956,10 @@ FocusScope {
             width: root.wide ? sheet.width * 0.48 : sheet.width
             contentWidth: width
             contentHeight: stage.height
+            flickableDirection: Flickable.VerticalFlick
             boundsBehavior: Flickable.StopAtBounds
             clip: true
+            interactive: true
             Controls.ScrollBar.vertical: Controls.ScrollBar {}
             Item {
                 id: stage

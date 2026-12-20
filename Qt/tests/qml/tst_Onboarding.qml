@@ -133,6 +133,7 @@ Item {
         function test_inline_login() {
             guide.width = 1050
             guide.height = 760
+            panel.lastAction = ""
             panel.submitted = ""
             panel.codeRequest = ""
             const login = {
@@ -174,6 +175,63 @@ Item {
                 login: Object.assign({}, login, {qr: true, canRegenerate: true})}}
             wait(40)
             click("重新生成二维码", "music:qr")
+        }
+
+        function test_builtin_platforms() {
+            guide.width = 1050
+            guide.height = 760
+            const base = [
+                {id: "siren", name: "塞壬唱片", builtin: true, official: true, installed: true, login: false},
+                {id: "local", name: "本地音乐", builtin: true, official: true, installed: true, login: false},
+                {id: "fixture", name: "测试平台", official: true}
+            ]
+            showPage("platform", {platforms: base})
+            const siren = findButton(guide, "塞壬唱片")
+            const local = findButton(guide, "本地音乐")
+            verify(siren && local && siren.visible && local.visible)
+            compare(siren.detail, "内置 · 无需登录，点击使用")
+            compare(local.detail, "内置 · 无需登录，点击使用")
+            verify(findButton(guide, "稍后连接  →"))
+            click("塞壬唱片", "onboarding:select:siren")
+            click("本地音乐", "onboarding:select:local")
+
+            const withSiren = base.map(item => Object.assign({}, item, {connected: item.id === "siren"}))
+            showPage("platform", {platforms: withSiren})
+            compare(findButton(guide, "塞壬唱片").detail, "已选择 · 无需登录")
+            click("继续  →", "onboarding:appearance")
+
+            const withLocal = base.map(item => Object.assign({}, item, {connected: item.id === "local"}))
+            showPage("platform", {platforms: withLocal})
+            compare(findButton(guide, "本地音乐").detail, "已选择 · 无需登录")
+            click("继续  →", "onboarding:appearance")
+        }
+
+        function test_platform_icon_and_scroll() {
+            guide.width = 1050
+            guide.height = 620
+            const all = [
+                {id: "siren", name: "塞壬唱片", builtin: true, official: true, installed: true, login: false, connected: true},
+                {id: "local", name: "本地音乐", builtin: true, official: true, installed: true, login: false},
+                {id: "netease", name: "网易云音乐", official: true, installed: true, login: true},
+                {id: "qq", name: "QQ 音乐", official: true, installed: true, login: false},
+                {id: "kugou", name: "酷狗音乐", official: true, installed: false, login: false},
+                {id: "bodian", name: "波点音乐", official: true, installed: false, login: false},
+                {id: "bilibili", name: "哔哩哔哩音乐", official: false, installed: false, login: false}
+            ]
+            showPage("platform", {platforms: all})
+            compare(guide.selectedPlatformId, "siren")
+            verify(guide.showPlatformIcon)
+
+            const viewport = findChild(guide, "onboardingViewport")
+            verify(viewport)
+            tryCompare(viewport, "contentHeight", viewport.contentHeight, 500)
+            verify(viewport.contentHeight > viewport.height)
+            mouseWheel(viewport, viewport.width / 2, viewport.height / 2, 0, -240)
+            tryVerify(() => viewport.contentY > 0, 1000)
+
+            showPage("platform", {platforms: all.map(item => Object.assign({}, item, {connected: item.id === "netease"}))})
+            compare(guide.selectedPlatformId, "netease")
+            verify(guide.showPlatformIcon)
         }
 
         function test_apple() {

@@ -589,6 +589,11 @@ if(RHINE_DISTRIBUTION STREQUAL "appstore")
     list(APPEND RHINE_ONBOARDING_IMAGES Assets/onboarding/echo-light.png Assets/onboarding/echo-dark.png)
 else()
     list(APPEND RHINE_ONBOARDING_IMAGES Assets/onboarding/case-light.png Assets/onboarding/case-dark.png)
+    foreach(platform siren local netease qq kugou bodian bilibili)
+        list(APPEND RHINE_ONBOARDING_IMAGES
+             "Assets/onboarding/platforms/${platform}-light.png"
+             "Assets/onboarding/platforms/${platform}-dark.png")
+    endforeach()
 endif()
 qt_add_resources(
     RhineMusicDatabase
