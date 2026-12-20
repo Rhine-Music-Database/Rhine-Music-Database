@@ -63,7 +63,7 @@ if (win) {
     run(process.execPath, ['scripts/check-dxc-cache.cjs']);
 }
 // 验证最终应用包
-const bridgeTests = ['Qt/tests/local-lyrics.cjs', 'Qt/tests/ios-bridge.cjs'];
+const bridgeTests = ['Qt/tests/local-lyrics.cjs', 'Qt/tests/local-lyrics-enhanced.cjs', 'Qt/tests/ios-bridge.cjs'];
 if (fullPlugins) {
     run(process.execPath, ['scripts/check-packaged-bridge.cjs', bridgeRoot]);
 } else if (installedPlugins.length) {
