@@ -35,7 +35,7 @@ FocusScope {
     readonly property bool showPlatformIcon: guide.community === true && page === "platform" &&
         ["siren", "local", "netease", "qq", "kugou", "bodian", "bilibili"].indexOf(selectedPlatformId) >= 0
     readonly property var titles: ({
-        welcome: "欢迎使用" + (guide.community ? "莱茵音乐数据库" : " Echo Music Database"),
+        welcome: "欢迎使用 Rhine Music Database",
         platform: guide.community ? "选择音乐平台" : "连接 Apple Music",
         appearance: "选择你的外观",
         preset: "如何操作唱片？",

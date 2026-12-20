@@ -13,7 +13,7 @@ root = Path(__file__).resolve().parents[1]
 os.chdir(root)
 build = Path('output/appstore/ios-device-build')
 parser = argparse.ArgumentParser()
-parser.add_argument('--app', type=Path, default=build / 'Release/EchoMusicDatabase.app')
+parser.add_argument('--app', type=Path, default=build / 'Release/RhineMusicDatabase.app')
 app = parser.parse_args().app
 project = build / 'RhineMusicDatabase.xcodeproj/project.pbxproj'
 errors, checks, warnings = [], [], []
@@ -91,7 +91,7 @@ def binaries(pbx):
             lib /= lib.stem
         if lib.is_file():
             static.add(lib)
-    main = app / 'EchoMusicDatabase'
+    main = app / 'RhineMusicDatabase'
     dynamic = [main] + [f / f.stem for f in sorted((app / 'Frameworks').glob('*.framework'))]
     require(any(f.name == 'QtCore' for f in static), '未找到 Qt 静态框架，检查 ' + locate('Qt/IOS.cmake', 'Qt6Core_DIR'))
     pattern = re.compile(r'\b_(?:dlopen|dlsym|NSSelectorFromString|UIWebView|OBJC_CLASS_\$_(?:UIWebView|UIAlertView|LSApplicationWorkspace)|statfs|fstatfs|stat|fstat|mach_absolute_time|CCCrypt|av_aes_crypt)\b')
@@ -190,18 +190,18 @@ def report():
             warnings.append(f'请核实{group}候选是否进入 Live 调用路径。' + '、'.join(hits[group][:5]))
     warnings.extend([
         '逐项复核下方动态符号和弃用候选。Qt 的窗口访问、框架内部加载及静态库未使用对象均可能命中。' + locate('Qt/IOS.cmake', 'Qt6Core_DIR'),
-        '人工确认 Echo 名称、包名、Apple Music 字样、图标、字体、HUD 素材与 Qt 授权。' + locate('CMakeLists.txt', 'set(RHINE_IOS_BUNDLE_ID') + '、' + locate('Qt/IOS.cmake', 'Assets/appstore/AppIcon.png') + '、' + locate('Qt/IOS.cmake', 'set(iosName') + '、' + locate('scripts/build-ios.cjs', 'licenses/Qt') + '。测试音与封面仅限 Mock。' + locate('scripts/echo-tone.py', 'frequency') + '、' + locate('Qt/appstore/MusicKit/MockLibrary.json', 'mock://cover'),
+        '人工确认 Rhine 名称、包名、Apple Music 字样、图标、字体、HUD 素材与 Qt 授权。' + locate('CMakeLists.txt', 'set(RHINE_IOS_BUNDLE_ID') + '、' + locate('Qt/IOS.cmake', 'Assets/appstore/AppIcon.png') + '、' + locate('Qt/IOS.cmake', 'set(iosName') + '、' + locate('scripts/build-ios.cjs', 'licenses/Qt') + '。测试音与封面仅限 Mock。' + locate('scripts/echo-tone.py', 'frequency') + '、' + locate('Qt/appstore/MusicKit/MockLibrary.json', 'mock://cover'),
         '用 Xcode Privacy Report 对照真实数据使用。SDK 专用理由保留在各自资源包中。' + locate('Qt/appstore/PrivacyInfo.xcprivacy', 'NSPrivacyAccessedAPITypes') + '、' + locate('Qt/IOS.cmake', 'foreach(module Core Gui)'),
     ])
     checks.extend([
         '插件入口 ' + locate('MusicBridge/core/registry.cjs', 'await loadPluginModule') + '，更新入口 ' + locate('Qt/src/AppUpdater.cpp', 'releases/latest') + '。对照生成工程、渠道清单和二进制检查。' + locate('CMakeLists.txt', 'REMOVE_ITEM RHINE_PLAYBACK_SOURCES'),
         '核查媒体权限、后台音频、启动画面、图标目录、最低版本、架构、运行路径和动态依赖。' + locate('Qt/IOS.cmake', 'NSAppleMusicUsageDescription') + '、' + locate('Qt/InfoIOS.plist.in', 'UILaunchScreen') + '、' + locate('scripts/audit-ios.py', 'vtool'),
     ])
-    lines = ['# Echo Music Database 上架预检', '', '运行 `python3 scripts/appstore_preflight.py`。目标为 Live 设备构建。自动项' +
+    lines = ['# RHINE MUSIC DATABASE 上架预检', '', '运行 `python3 scripts/appstore_preflight.py`。目标为 Live 设备构建。自动项' +
              ('有阻断' if errors else '通过') + '，人工 P0 仍需确认。静态规则不能代替签名、真机、版权核查或 Apple 验证。', '']
     for title, items in [('P0 阻断审核项', errors + p0), ('P1 建议优化项', warnings), ('工程与包检查范围', checks)]:
         lines.extend(['## ' + title, ''] + ['- ' + item for item in items] + [''])
-    lines.extend(['## 构建证据', '', f'本次检查 `{str(app).replace(str(root) + "/", "")}`。如刚执行过归档，可通过 `--app` 指定 xcarchive 内的 Products/Applications/EchoMusicDatabase.app。', ''])
+    lines.extend(['## 构建证据', '', f'本次检查 `{str(app).replace(str(root) + "/", "")}`。如刚执行过归档，可通过 `--app` 指定 xcarchive 内的 Products/Applications/RhineMusicDatabase.app。', ''])
     lines.extend(['## 付费账号激活后 5 分钟上线步骤', '',
         '以下是启动流程的操作时间，预先准备好 [提审材料](APPSTORE_METADATA_CHECKLIST.md)。构建、服务生效、测试和审核另计。', '',
         '1. 在开发者后台为显式 App ID 开启 MusicKit，在 Xcode 登录团队并确认协议有效。',

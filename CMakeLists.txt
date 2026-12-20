@@ -23,7 +23,7 @@ if(RHINE_ECHO_SIREN_TEST AND (NOT RHINE_DISTRIBUTION STREQUAL "appstore" OR RHIN
 endif()
 add_compile_definitions(RHINE_ENABLE_D3D12_BACKEND=$<BOOL:${RHINE_ENABLE_D3D12_BACKEND}>)
 if(RHINE_DISTRIBUTION STREQUAL "appstore")
-    set(RHINE_IOS_BUNDLE_ID "echo.music.database" CACHE STRING "App Store bundle identifier")
+    set(RHINE_IOS_BUNDLE_ID "top.mikequ.rhinemusic" CACHE STRING "App Store bundle identifier")
     set(RHINE_APPLICATION_ID "${RHINE_IOS_BUNDLE_ID}")
 else()
     set(RHINE_APPLICATION_ID "rhine.music.database")

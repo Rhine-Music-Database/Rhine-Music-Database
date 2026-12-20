@@ -25,8 +25,8 @@ store = distribution.get("profile") == "appstore"
 musickit = store and "--siren-test" not in sys.argv
 mock = "--mock" in sys.argv
 local = "--local" in sys.argv
-bundle_id = sys.argv[sys.argv.index("--bundle-id") + 1] if "--bundle-id" in sys.argv else "echo.music.database"
-product = "EchoMusicDatabase" if store else "RhineMusicDatabase"
+bundle_id = sys.argv[sys.argv.index("--bundle-id") + 1] if "--bundle-id" in sys.argv else "top.mikequ.rhinemusic"
+product = "RhineMusicDatabase"
 assert info["CFBundleIdentifier"] == (bundle_id if store else "rhine.music.database")
 assert info["CFBundleExecutable"] == product
 binary = (app / product).read_bytes()
@@ -42,15 +42,15 @@ if store:
         assert plistlib.loads(sdk_manifest.read_bytes())["NSPrivacyAccessedAPITypes"]
     for fixture in ("MockLibrary.json", "EchoTone.wav"):
         assert (app / fixture).is_file() == mock, fixture
-    assert info["CFBundleName"] == info["CFBundleDisplayName"] == "Echo Music Database"
-    assert not (app / "RhineAssets").exists()
+    assert info["CFBundleName"] == info["CFBundleDisplayName"] == "RHINE MUSIC DATABASE"
+    assert not (app / "EchoAssets").exists()
     assert distribution["updater"] is False and distribution["sentry"] is False
     assert "CFBundleDocumentTypes" not in info and "UTExportedTypeDeclarations" not in info
     assert info["CFBundleIcons"]["CFBundlePrimaryIcon"]["CFBundleIconName"] == "AppIcon"
     assert (app / "Assets.car").is_file()
     privacy = plistlib.loads((app / "PrivacyInfo.xcprivacy").read_bytes())
     assert not privacy["NSPrivacyTracking"] and privacy["NSPrivacyAccessedAPITypes"]
-    assert not (app / "EchoAssets/MusicBridge").exists()
+    assert not (app / "RhineAssets/MusicBridge").exists()
     assert not (app / "Frameworks/NodeMobile.framework").exists()
     assert not any(app.rglob("*.cjs"))
     if musickit and not mock:
@@ -135,7 +135,7 @@ assert recognized_identifier == info["CFBundleIdentifier"], (
 assert not any(child.name.lower() == "resources" for child in app.iterdir()), (
     "Legacy bundle layout"
 )
-resources = app / ("EchoAssets" if store else "RhineAssets")
+resources = app / "RhineAssets"
 bridge_files = [
     "MusicBridge/worker.cjs",
     "MusicBridge/ios-runtime.cjs",
@@ -155,11 +155,7 @@ if store:
     for model in ("archive-assembly", "archive-cassette"):
         meshes = json.loads((resources / (model + ".json")).read_text())["meshes"]
         assert all(mesh["name"] != "Moulded_Lettering" for mesh in meshes), model
-    for label in (
-        "startup-voice-", "boot-tracks.json", "明日方舟", "莱茵生命", "RHINE LAB", "RHINE MUSIC DATABASE",
-        "Rhine MiSans", "rhine-performance-", "Rhine Performance Recording", "Rhine HUD partial upload",
-        "Rhine playback preparation",
-    ):
+    for label in ("startup-voice-", "boot-tracks.json", "明日方舟", "Rhine MiSans"):
         for encoding in ("utf-8", "utf-16-le", "utf-16-be"):
             assert label.encode(encoding) not in binary, label
 else:

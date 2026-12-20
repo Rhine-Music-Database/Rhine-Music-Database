@@ -622,11 +622,7 @@ const QVector<SettingDescriptor> &descriptors() {
              .titleEn = "THEME",
              .titleZh = "主题",
              .defaultValue = "classic",
-#ifdef RHINE_APP_STORE
-             .choices = {{"classic", "默认外观"}, {"glass", "透明"}}});
-#else
              .choices = {{"classic", "莱茵"}, {"glass", "透明"}}});
-#endif
         add({.id = "text-scale",
              .section = SectionId::Preferences,
              .kind = SettingKind::Choice,

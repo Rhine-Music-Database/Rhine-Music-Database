@@ -20,7 +20,7 @@ const store = process.env.RHINE_DISTRIBUTION === 'appstore';
 const mock = process.env.USE_MUSICKIT_MOCK === '1';
 const local = process.env.USE_MUSICKIT_LOCAL === '1';
 const team = !simulator ? process.env.DEVELOPMENT_TEAM || '' : '';
-const bundleID = store ? process.env.PRODUCT_BUNDLE_IDENTIFIER || 'echo.music.database' : 'rhine.music.database';
+const bundleID = store ? process.env.PRODUCT_BUNDLE_IDENTIFIER || 'top.mikequ.rhinemusic' : 'rhine.music.database';
 const buildNumber = store ? process.env.CURRENT_PROJECT_VERSION || '1' : '1';
 const signed = !simulator && !!team && process.argv.includes('--signed');
 const sirenTest = process.argv.includes('--siren-test');
@@ -30,7 +30,7 @@ const variant = mock ? 'mock' : local ? 'local' : sirenTest ? 'siren-test' : '';
 const artifactRoot = path.join(output, variant);
 const resources = path.join(artifactRoot, 'ios-resources');
 const build = path.join(artifactRoot, simulator ? 'ios-simulator-build' : 'ios-device-build');
-const product = store ? 'EchoMusicDatabase' : 'RhineMusicDatabase';
+const product = 'RhineMusicDatabase';
 const app = path.join(build, 'Release', product + '.app');
 const config = 'Release';
 const version = buildVersion();
@@ -43,7 +43,7 @@ if (store && (!/^[a-zA-Z0-9-]+(?:[.][a-zA-Z0-9-]+)+$/.test(bundleID) ||
 }
 if (process.argv.includes('--signed') && !signed) throw new Error('Set DEVELOPMENT_TEAM for device signing');
 if (sirenTest && (!store || version.release)) {
-    throw new Error('--siren-test requires a non-release Echo build');
+    throw new Error('--siren-test requires a non-release appstore build');
 }
 const release = require('../vendor/nodejs-mobile/source.json');
 
@@ -174,7 +174,7 @@ if (store || simulator) {
     }
 }
 if (store) {
-    fs.rmSync(path.join(app, 'EchoAssets/third-party/FFmpeg'), { recursive: true, force: true });
+    fs.rmSync(path.join(app, 'RhineAssets/third-party/FFmpeg'), { recursive: true, force: true });
 }
 // 旧资源目录会让系统把 iOS 应用误识别为旧式 Bundle，增量构建也必须清理。
 fs.rmSync(path.join(app, 'resources'), { recursive: true, force: true });

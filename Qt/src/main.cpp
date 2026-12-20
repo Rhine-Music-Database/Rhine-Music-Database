@@ -847,11 +847,7 @@ int main(int argc, char **argv) {
 #ifdef Q_OS_MACOS
         const QStringList candidates{base + "/../Resources"};
 #elif defined(Q_OS_IOS)
-#ifdef RHINE_APP_STORE
-        const QStringList candidates{base + "/EchoAssets"};
-#else
         const QStringList candidates{base + "/RhineAssets"};
-#endif
 #else
         const QStringList candidates{base + "/resources", base + "/../resources"};
 #endif

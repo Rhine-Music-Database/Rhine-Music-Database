@@ -37,7 +37,7 @@ const provisioning = profile ? [] : ['-allowProvisioningUpdates'];
 run('xcodebuild', ['-project', build + '/RhineMusicDatabase.xcodeproj', '-scheme', 'RhineMusicDatabase',
     '-configuration', 'Release', '-destination', 'generic/platform=iOS', '-archivePath', archive,
     ...provisioning, 'archive']);
-const app = path.join(archive, 'Products/Applications/EchoMusicDatabase.app');
+const app = path.join(archive, 'Products/Applications/RhineMusicDatabase.app');
 run('codesign', ['--verify', '--deep', '--strict', app]);
 run('python3', ['scripts/appstore_preflight.py', '--app', app]);
 run('xcodebuild', ['-exportArchive', '-archivePath', archive, '-exportOptionsPlist', options,
