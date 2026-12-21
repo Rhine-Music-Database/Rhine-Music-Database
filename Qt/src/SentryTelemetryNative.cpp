@@ -173,6 +173,10 @@ bool start(const Config &config) {
     return true;
 }
 
+void flushStartup() {
+    sentry_flush(500);
+}
+
 void stop(bool revoked) {
     std::lock_guard<std::mutex> lock(eventMutex);
     if (revoked) {
