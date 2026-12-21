@@ -147,8 +147,7 @@ void acousticHarmonicMatrix(ResponsiveHudCanvas &c, const QRectF &face) {
 }
 
 void categoryIndex(ResponsiveHudCanvas &c, const QVector<ResponsiveHudLayout::SettingsCategory> &categories,
-                   double top, double rowHeight, const QString &provider, const QString &focus,
-                   bool showTuning) {
+                   double top, double rowHeight, const QString &provider, bool showTuning) {
     const auto drawFeatured = [&](const QRectF &rect, const QString &title, const QString &subtitleText,
                                   const QString &route, bool tuningCard) {
         if (!rect.intersects({Left, 0., Width, c.contentBottom})) {
@@ -169,9 +168,6 @@ void categoryIndex(ResponsiveHudCanvas &c, const QVector<ResponsiveHudLayout::Se
         c.text(title, rect.left() + 15., rect.top() + 25., 22., 170., "demibold", label);
         c.text(subtitleText, rect.left() + 15., rect.top() + 58., 12., 164., "regular", subtitle);
         c.icon("right", rect.right() - 20., rect.center().y() - 6., 12., label);
-        if (focus == route) {
-            c.fill({rect.left(), rect.top() + 9., 2., rect.height() - 18.}, c.amber);
-        }
         c.hit(rect, route, title);
     };
 
@@ -201,9 +197,6 @@ void categoryIndex(ResponsiveHudCanvas &c, const QVector<ResponsiveHudLayout::Se
             c.text(provider, left, y - 8., 12., ProviderWidth, "regular", c.muted);
         }
         c.icon("right", rect.right() - 23., y - 6., 12., c.muted);
-        if (focus == route) {
-            c.fill({rect.left(), rect.top() + 9., 2., rect.height() - 18.}, c.amber);
-        }
         c.hit(rect, route, category->name);
     };
 
@@ -418,11 +411,37 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
         c.amber = {196 / 255., 91 / 255., 0, 1};
     }
     c.fill({0., 0., 393., c.height}, c.paper);
+    // 搜索词和滚动位置变化不改变导航层级。搜索框和底栏始终固定。
+    const int depth = page.searching ? 2 : int(!page.showCategories);
+    if (m_reduced || m_settingsDepth < 0) {
+        m_settingsTransitionStart = -1.;
+    } else if (depth != m_settingsDepth) {
+        m_settingsDirection = depth > m_settingsDepth ? 1. : -1.;
+        m_settingsTransitionStart = m_time;
+    }
+    m_settingsDepth = depth;
+    const double progress = std::clamp((m_time - m_settingsTransitionStart) / SettingsTransitionDuration, 0., 1.);
+    const double remaining = std::pow(1. - progress, 3);
+    const auto animate = [&] {
+        if (remaining > 0.) {
+            c.alpha(1. - remaining);
+            c.translate(m_settingsDirection * 32. * remaining, 0.);
+        }
+    };
+
     const auto title = page.searching ? QStringLiteral("搜索结果") :
                        page.showCategories ? QStringLiteral("设置") : page.title;
+    if (remaining > 0.) {
+        c.save();
+        animate();
+    }
     double titleLeft = Left;
     if (!page.showCategories) {
-        const QRectF back{10., 55., touchSize, touchSize};
+        titleLeft = 10. + touchSize + 2.;
+        const auto bounds = c.textBounds(title, c.glass() ? 27. : 23., 356. - titleLeft,
+                                         c.glass() ? "bold" : "demibold");
+        const double centerY = 66. + bounds.center().y();
+        const QRectF back{10., centerY - touchSize / 2., touchSize, touchSize};
         const auto route = page.searching                ? QStringLiteral("settings:clear-search")
                            : source["modal"] == "tuning" ? QStringLiteral("settings")
                                                          : QStringLiteral("settings:index");
@@ -430,11 +449,12 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
                            : source["modal"] == "tuning" ? QStringLiteral("返回设置")
                                                          : QStringLiteral("返回设置");
         if (page.focus == route) {
-            c.border({14., 60., 32., 32.}, c.amber);
+            c.border({14., centerY - 16., 32., 32.}, c.amber);
         }
-        c.icon("back", 20., 66., 20., c.ink);
-        c.hit(back, route, label);
-        titleLeft = back.right() + 2.;
+        c.icon("back", 20., centerY - 10., 20., c.ink);
+        if (remaining == 0.) {
+            c.hit(back, route, label);
+        }
     }
     if (page.tuningTab.isEmpty()) {
         c.terminalHeader(title, "03", "SETTINGS / 终端配置", titleLeft);
@@ -442,6 +462,9 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
         c.terminalHeader(title, "AU", "AUDIO / 音频链路", titleLeft);
     }
 
+    if (remaining > 0.) {
+        c.restore();
+    }
     if (contentTop > SearchTop) {
         const QRectF search{Left, SearchTop, Width, std::max(SearchHeight, touchSize)};
         const bool canSubmit = page.searching && !page.matches.isEmpty();
@@ -458,12 +481,25 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
     const double viewportHeight = std::max(0., c.interactionBottom() - contentTop);
     const QRectF viewport{Left, contentTop, Width, viewportHeight};
     const QRectF visualViewport{Left, contentTop, Width, std::max(0., c.contentBottom - contentTop)};
-    c.field("settingsScroll", {0., contentTop, 393., viewportHeight});
+    const auto fixedHits = c.hits.size();
+    const auto finishContent = [&] {
+        c.endContent();
+        // 位移期间不让用户误触尚未到位的设置项。
+        if (remaining > 0.) {
+            while (c.hits.size() > fixedHits) {
+                c.hits.removeLast();
+            }
+        }
+    };
+    if (remaining == 0.) {
+        c.field("settingsScroll", {0., contentTop, 393., viewportHeight});
+    }
 #if RHINE_DSP
     if (!page.tuningTab.isEmpty()) {
         c.beginContent(contentTop);
+        animate();
         m_settingsMaximum = AcousticTuning::paint(c, page.model, viewport, page.tuningTab, page.focus, page.target, touchSize);
-        c.endContent();
+        finishContent();
         return;
     }
 #endif
@@ -546,9 +582,10 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
     page.model.scroll = offset;
 
     c.beginContent(contentTop);
+    animate();
     if (page.showCategories) {
         categoryIndex(c, page.categories, contentTop + indexInset - offset, categoryHeight,
-                      source["providerName"].toString(), page.focus, showTuning);
+                      source["providerName"].toString(), showTuning);
     } else if (page.searching) {
         if (page.matches.isEmpty()) {
             c.text("没有符合的设置项", Left, contentTop + 16., 16., Width, "regular", c.muted);
@@ -620,5 +657,5 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
             }
         }
     }
-    c.endContent();
+    finishContent();
 }

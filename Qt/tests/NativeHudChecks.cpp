@@ -6626,10 +6626,49 @@ bool checkPortraitSettings(Host &host, Glyphs &glyphs, const QJsonObject &conten
     constexpr double unit = width / 393.;
     const QJsonObject frame{{"mode", "archive"}, {"detail", 1}, {"selected", 0}};
     const auto draw = [&](double time = 50.) { hud.draw(frame, width, time, 375.); };
-    draw();
+    draw(49.);
     hud.openModal("settings");
-    draw();
-
+    draw(49.);
+    hud.reduced = false;
+    const auto moving = [&](double direction) {
+        for (const auto &entry : hud.commands) {
+            const auto command = entry.toArray();
+            if (command.at(0) == "translate" && command.at(2).toDouble() == 0. &&
+                command.at(1).toDouble() * direction > 0. && std::abs(command.at(1).toDouble()) < 32.) {
+                return true;
+            }
+        }
+        return false;
+    };
+    hud.action("settings:category:interface");
+    draw(49.1);
+    draw(49.2);
+    if (!moving(1.) || hasAction(hud.hits, "settings:index")) {
+        qCritical() << "Portrait settings did not slide in with input suspended";
+        return false;
+    }
+    draw(49.4);
+    if (!hasAction(hud.hits, "settings:index")) {
+        qCritical() << "Portrait settings did not resume input after entry";
+        return false;
+    }
+    hud.action("settings:index");
+    draw(49.5);
+    draw(49.6);
+    if (!moving(-1.) || hasAction(hud.hits, "settings:category:interface")) {
+        qCritical() << "Portrait settings did not reverse the slide on return";
+        return false;
+    }
+    draw(49.8);
+    for (const auto &entry : hud.commands) {
+        const auto command = entry.toArray();
+        if (command.at(0) == "fill" && command.at(2) == 20. && command.at(4) == 2. &&
+            command.at(5).toDouble() > 20.) {
+            qCritical() << "Portrait settings retained a category focus stripe";
+            return false;
+        }
+    }
+    hud.reduced = true;
     if (!hasAction(hud.hits, "settings:category:sources")) {
         qCritical() << "Portrait settings did not open on the category index";
         return false;
@@ -6639,6 +6678,23 @@ bool checkPortraitSettings(Host &host, Glyphs &glyphs, const QJsonObject &conten
     if (hud.modal != "settings" || !hasAction(hud.hits, "provider:siren") ||
         !hasAction(hud.hits, "settings:index") || hasAction(hud.hits, "settings:category:sources")) {
         qCritical() << "Portrait music sources did not open the combined platform page";
+        return false;
+    }
+    const auto back = hudHitRect(getHit(hud.hits, "settings:index"));
+    bool aligned = false;
+    for (const auto &entry : hud.commands) {
+        const auto command = entry.toArray();
+        if (command.at(0) == "text" && command.at(1) == "音乐来源") {
+            const auto bounds = glyphs.bounds(command.at(1).toString(), command.at(4).toDouble(),
+                                               command.at(5).toString());
+            const double center = command.at(3).toDouble() + bounds["y"].toDouble() +
+                                  bounds["height"].toDouble() / 2.;
+            aligned = std::abs(back.center().y() / unit - center) < .01;
+            break;
+        }
+    }
+    if (!aligned) {
+        qCritical() << "Portrait settings back control is off the title centerline";
         return false;
     }
     const auto siren = getHit(hud.hits, "provider:siren");

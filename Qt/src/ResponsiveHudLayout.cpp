@@ -18,6 +18,8 @@ void ResponsiveHudLayout::resize(double stageWidth, double windowWidth) {
     }
     const bool next = stageWidth < 1080;
     if (next != m_compact) {
+        m_settingsDepth = -1;
+        m_settingsTransitionStart = -1.;
         stopFlick();
         m_scroll = 0;
         m_scope.clear();
@@ -82,6 +84,10 @@ void ResponsiveHudLayout::revealSearchRow(double top, double bottom, double view
 void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const QJsonObject &source,
                                   const QString &scope, Glyphs &glyphs,
                                   QVector<HudGlassSurface> *glassSurfaces) {
+    if (!m_settings) {
+        m_settingsDepth = -1;
+        m_settingsTransitionStart = -1.;
+    }
     if (glassSurfaces) {
         glassSurfaces->clear();
     }
@@ -1115,7 +1121,7 @@ bool ResponsiveHudLayout::animating(double time) const {
     if (m_reduced || !m_compact) {
         return false;
     }
-    if (m_scrollFlick) {
+    if (m_scrollFlick || time < m_settingsTransitionStart + SettingsTransitionDuration) {
         return true;
     }
     for (const auto &indicator : m_indicators) {

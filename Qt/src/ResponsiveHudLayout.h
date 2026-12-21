@@ -246,6 +246,10 @@ class ResponsiveHudLayout {
     std::optional<DiscoverMusicCard::Model> m_discover;
     std::optional<SettingsPage> m_settings;
     double m_settingsMaximum = 0.;
+    static constexpr double SettingsTransitionDuration = .24;
+    int m_settingsDepth = -1;
+    double m_settingsTransitionStart = -1.;
+    double m_settingsDirection = 1.;
     QVector<ResponsiveHudContent::Item> m_auxiliary;
     struct SongLayout {
         double panelTop = 260;
