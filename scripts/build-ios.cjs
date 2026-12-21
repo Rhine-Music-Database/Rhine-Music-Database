@@ -14,15 +14,21 @@ const kit =
     process.env.RHINE_IOS_QT ||
     path.join(os.homedir(), 'Qt', qtVersion, simulator ? 'ios_simulator_arm64' : 'ios_device');
 const dependencies = path.resolve('output/dependencies/node-mobile');
-if (fs.existsSync('.appstore.local')) process.loadEnvFile('.appstore.local');
-if (process.argv.includes('--appstore')) process.env.RHINE_DISTRIBUTION = 'appstore';
+if (process.argv.includes('--appstore')) {
+    process.env.RHINE_DISTRIBUTION = 'appstore';
+}
 const store = process.env.RHINE_DISTRIBUTION === 'appstore';
+if (store && fs.existsSync('.appstore.local')) {
+    process.loadEnvFile('.appstore.local');
+}
 const mock = process.env.USE_MUSICKIT_MOCK === '1';
 const local = process.env.USE_MUSICKIT_LOCAL === '1';
 const team = !simulator ? process.env.DEVELOPMENT_TEAM || '' : '';
 const bundleID = store ? process.env.PRODUCT_BUNDLE_IDENTIFIER || 'top.mikequ.rhinemusic' : 'rhine.music.database';
 const buildNumber = store ? process.env.CURRENT_PROJECT_VERSION || '1' : '1';
 const signed = !simulator && !!team && process.argv.includes('--signed');
+const cmakeTeam = store || signed ? team : '';
+const cmakeProfile = store || signed ? process.env.PROVISIONING_PROFILE_SPECIFIER || '' : '';
 const sirenTest = process.argv.includes('--siren-test');
 const bundle = path.resolve('output/ios-bridge-build');
 const output = path.resolve(store ? 'output/appstore' : 'output');
@@ -204,8 +210,8 @@ run(path.join(kit, 'bin/qt-cmake'), [
     store ? '-URHINE_IOS_FFMPEG_ROOT' : `-DRHINE_IOS_FFMPEG_ROOT=${ffmpeg}`,
     '-DRHINE_PACKAGE_APP=OFF',
     ...distributionArgs(),
-    `-DRHINE_IOS_TEAM=${team}`,
-    `-DRHINE_IOS_PROFILE=${process.env.PROVISIONING_PROFILE_SPECIFIER || ''}`,
+    `-DRHINE_IOS_TEAM=${cmakeTeam}`,
+    `-DRHINE_IOS_PROFILE=${cmakeProfile}`,
     ...(store ? [
         '-DCMAKE_XCODE_ATTRIBUTE_SKIP_INSTALL=YES',
         `-DRHINE_NON_EXEMPT_ENCRYPTION=${process.env.ITS_APP_USES_NON_EXEMPT_ENCRYPTION || ''}`,
