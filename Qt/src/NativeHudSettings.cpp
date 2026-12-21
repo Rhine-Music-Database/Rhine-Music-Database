@@ -1540,7 +1540,7 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
             const auto settings = registry.pluginSettings(m_music->provider);
             const auto hidden = m_music->hiddenPlaylists();
             if (!settings.isEmpty()) {
-                m_contentSink->text(QStringLiteral("插件设置"));
+                m_contentSink->items.append({.title = QStringLiteral("插件设置"), .heading = true});
                 for (const auto &entry : settings) {
                     const auto definition = entry.toObject();
                     const auto id = definition.value("id").toString();
@@ -1571,7 +1571,7 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
                     }
                 }
             }
-            m_contentSink->text(QStringLiteral("管理已隐藏歌单"));
+            m_contentSink->items.append({.title = QStringLiteral("管理已隐藏歌单"), .heading = true});
             if (hidden.isEmpty()) {
                 m_contentSink->text(QStringLiteral("暂无已隐藏歌单"));
             } else {

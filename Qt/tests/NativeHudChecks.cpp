@@ -4237,6 +4237,63 @@ bool checkSettingsThemeBounds(Host &host, Glyphs &glyphs, const QJsonObject &con
     return true;
 }
 
+bool checkGlassSettingsGroups(Host &host, Glyphs &glyphs, const QJsonObject &content) {
+    MusicLibrary music(&host, content);
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
+    hud.dark = true;
+    const QJsonObject frame{{"mode", "archive"}, {"glassCase", true}, {"detail", 1}, {"selected", 0}};
+    const auto draw = [&](const QString &name) {
+        hud.draw(frame, 393. * 1080. / 852., 1., 393.);
+        const auto folder = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
+        if (!folder.isEmpty() && !name.isEmpty()) {
+            QDir().mkpath(folder);
+            QImage image(393, 852, QImage::Format_ARGB32_Premultiplied);
+            image.fill(Qt::transparent);
+            QPainter painter(&image);
+            painter.scale(852. / 1080., 852. / 1080.);
+            glyphs.commands(painter, hud.commands, [&](QString key) { return host.image(key); });
+            painter.end();
+            image.save(folder + "/settings-" + name + ".png");
+        }
+    };
+    hud.openModal("settings");
+    draw("index");
+    const auto sources = hudHitRect(getHit(hud.hits, "settings:category:sources"));
+    const auto appearance = hudHitRect(getHit(hud.hits, "settings:category:interface"));
+    if (sources.isEmpty() || appearance.size() != sources.size() ||
+        std::abs(appearance.bottom() - sources.top()) > .01) {
+        qCritical() << "Glass settings category alignment mismatch" << appearance << sources;
+        return false;
+    }
+    hud.action("settings:category:interface");
+    draw("interface");
+    const auto theme = hudHitRect(getHit(hud.hits, "expand:theme"));
+    const double cy = theme.center().y() * 852. / 1080.;
+    const bool outlined = std::any_of(hud.commands.cbegin(), hud.commands.cend(), [&](const auto &entry) {
+        const auto cmd = entry.toArray();
+        if (cmd.at(0) != "path") {
+            return false;
+        }
+        const auto chip = glyphs.path(cmd.at(1).toString()).boundingRect();
+        return std::abs(chip.center().y() - cy) < 1. && chip.right() > 340. &&
+               chip.width() > 44. && chip.width() < 160. && chip.height() >= 28. && chip.height() < 44.;
+    });
+    if (theme.isEmpty() || !outlined) {
+        qCritical() << "Collapsed theme choice is missing its visible button" << theme << cy;
+        return false;
+    }
+    hud.action("settings:index");
+    draw({});
+    hud.action("settings:category:playback");
+    draw("playback");
+    hud.action("settings:index");
+    draw({});
+    hud.action("settings:category:sources");
+    draw("sources");
+    return hasAction(hud.hits, "settings:index");
+}
+
 bool checkHudGlassMaterials(Host &host, Glyphs &glyphs, const QJsonObject &content) {
     const auto record = [](const char *name, bool passed) {
         if (!passed) {
@@ -4248,6 +4305,7 @@ bool checkHudGlassMaterials(Host &host, Glyphs &glyphs, const QJsonObject &conte
     ok &= record("desktop player height and hit regions", checkDesktopPlayerHeight(host, glyphs, content));
     ok &= record("settings fallback, dropdown bounds", checkSettingsThemeBounds(host, glyphs, content));
     ok &= record("settings stepper padding", checkRenderScaleStepper(glyphs));
+    ok &= record("glass settings groups", checkGlassSettingsGroups(host, glyphs, content));
     ok &= record("glass discovery artwork", checkGlassDiscovery(glyphs));
     ok &= record("archive toolbar theme and hit regions", checkArchiveThemeSwitch(glyphs));
     ok &= record("dual-theme contract parity and material matrix",
