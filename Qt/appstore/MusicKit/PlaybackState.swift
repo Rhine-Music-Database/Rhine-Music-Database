@@ -30,6 +30,10 @@ struct PlaybackState {
         currentEntry = current
     }
 
+    mutating func append(_ tail: [Upcoming]) {
+        for entry in tail { entries[entry.entryID] = entry }
+    }
+
     mutating func advance(to entryID: String?) -> Upcoming? {
         guard let entryID, entryID != currentEntry, let next = entries[entryID] else { return nil }
         currentEntry = entryID

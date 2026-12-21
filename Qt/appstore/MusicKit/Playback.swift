@@ -78,7 +78,7 @@ final class Playback {
             }
             let first = Entry(song)
             let mode = track.text("queueMode")
-            let initial = tracks.count <= 50 ? tracks : [QueueTrack(id: trackID, libraryId: nil)]
+            let initial = QueueTrack.initial(tracks, current: trackID)
             let items = await makeEntries(initial, current: first, id: trackID, length: duration)
             try Task.checkCancellation()
             install(items, current: first)
@@ -87,7 +87,30 @@ final class Playback {
             applyRepeat(mode, complete: items.count == tracks.count)
             player.state.shuffleMode = MusicPlayer.ShuffleMode.off
             do { try await player.prepareToPlay() }
-            catch { throw PlaybackFailure(stage: .prepare, cause: error) }
+            catch {
+                try Task.checkCancellation()
+#if !USE_MUSICKIT_LOCAL
+                // Retry once with the same song's catalog resource. Keep the
+                // library identity in Qt and never retry a superseded load.
+                guard PlaybackFailure.canRetryCatalog(error, track: track),
+                    let index = items.firstIndex(where: { $0.track.trackID == trackID })
+                else { throw PlaybackFailure(stage: .prepare, cause: error) }
+                do {
+                    let catalogSong = try await Catalog.fetchSong(trackID)
+                    try Task.checkCancellation()
+                    let replacement = Entry(catalogSong)
+                    duration = catalogSong.duration ?? duration
+                    var retry = items
+                    retry[index] = (replacement, .init(entryID: replacement.id, trackID: trackID, duration: duration))
+                    install(retry, current: replacement)
+                    try await player.prepareToPlay()
+                } catch {
+                    throw PlaybackFailure(stage: .prepare, cause: error)
+                }
+#else
+                throw PlaybackFailure(stage: .prepare, cause: error)
+#endif
+            }
             try Task.checkCancellation()
             if position > 0 { player.playbackTime = position / 1000 }
             if requested {
@@ -201,7 +224,26 @@ final class Playback {
             syncEntry()
             guard let selected = items.first(where: { $0.track.trackID == trackID }) else { return }
             let previous = player.queue.entries
-            if items.map({ $0.entry.id }) == previous.map({ $0.id }) { return }
+            // Never replace a running queue to extend the same ordered prefix.
+            if previous.count == installed.count,
+                items.map({ $0.track.trackID }).starts(with: installed.map({ $0.trackID })) {
+                let tail = items.dropFirst(installed.count)
+                if !tail.isEmpty {
+                    do {
+                        try await player.queue.insert(tail.map { $0.entry }, position: .tail)
+                    } catch {
+                        if !Task.isCancelled { NSLog("MusicKit queue append failed (%ld)", (error as NSError).code) }
+                        return
+                    }
+                    guard !Task.isCancelled, generation == progress.generation else { return }
+                    let appended = tail.map { $0.track }
+                    installed.append(contentsOf: appended)
+                    progress.append(appended)
+                    syncEntry()
+                }
+                applyRepeat(queueMode, complete: installed.count == tracks.count)
+                return
+            }
             // Range replacement before the current item can clear iOS playback.
             // Select the active occurrence explicitly and preserve its position.
             let time = player.playbackTime

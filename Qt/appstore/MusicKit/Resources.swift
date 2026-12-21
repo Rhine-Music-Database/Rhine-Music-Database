@@ -6,6 +6,13 @@ struct QueueTrack: Codable, Equatable {
     let id: String
     let libraryId: String?
 
+    // Include the selected occurrence and its predecessors at installation.
+    // Inserting before the current entry can interrupt ApplicationMusicPlayer.
+    static func initial(_ tracks: [Self], current: String) -> [Self] {
+        guard let index = tracks.firstIndex(where: { $0.id == current }) else { return [] }
+        return Array(tracks.prefix(max(50, index + 1)))
+    }
+
     var resourceID: String {
         guard let libraryId, !libraryId.isEmpty else { return id }
         return "library-" + libraryId
@@ -29,6 +36,13 @@ struct PlaybackFailure: LocalizedError {
             }
         }
     }
+    static func canRetryCatalog(_ error: Error, track: Object) -> Bool {
+        let cause = error as NSError
+        let id = track.text("id")
+        return cause.domain == "MPMusicPlayerControllerErrorDomain" && cause.code == 6
+            && !track.text("libraryId").isEmpty && !id.isEmpty && !id.hasPrefix("library-")
+    }
+
     let stage: Stage
     let cause: Error
     var code: Int { (cause as NSError).code }
