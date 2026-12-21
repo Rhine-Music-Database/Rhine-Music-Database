@@ -14,7 +14,7 @@ void rhineMusicQueue(const char *, const char *);
 void rhineMusicControl(const char *, double);
 bool rhineMusicAuthorized();
 void rhineMusicReset();
-void rhineMusicObserve(void (*)());
+void rhineMusicObserve(void (*)(), void (*)());
 }
 
 namespace AppleMusic {
@@ -42,7 +42,7 @@ QJsonObject descriptor() {
                    "sourceOrder":[1,2,3,4,0],"lanes":5,"likedModel":"likedSongs",
                    "playlistEditableRule":"owned","playlistNameMaxLength":100},
         "strings":{"accountNote":"使用系统媒体账号授权，无需输入账号或密码。",
-                   "vip":"Apple Music 订阅可用","none":"当前订阅无法播放完整曲库","unknown":"订阅状态暂不可用"},
+                   "checking":"正在检查 Apple Music 订阅…","vip":"Apple Music 订阅可用","none":"完整播放 Apple Music 曲库需要订阅","unknown":"订阅状态暂不可用"},
         "login":{"methods":[{"id":"apple","type":"system","label":"授权 Apple Music"}]},
         "discover":{"tabs":[{"id":"playlists","label":"热门歌单"},{"id":"daily","label":"为你推荐"},
                             {"id":"charts","label":"歌曲榜"},{"id":"albums","label":"专辑榜"},
@@ -112,12 +112,15 @@ static void smokeTest() {
 #endif
 
 static std::function<void()> listener;
-void observe(std::function<void()> notify) {
+static std::function<void()> subscriptionListener;
+void observe(std::function<void()> notify, std::function<void()> subscription) {
+    subscriptionListener = std::move(subscription);
     listener = std::move(notify);
 #ifdef USE_MUSICKIT_MOCK
     if (listener && qEnvironmentVariableIntValue("ECHO_MOCK_SMOKE")) QTimer::singleShot(1000, smokeTest);
 #endif
-    rhineMusicObserve(listener ? +[] { if (listener) listener(); } : nullptr);
+    rhineMusicObserve(listener ? +[] { if (listener) listener(); } : nullptr,
+                      subscriptionListener ? +[] { if (subscriptionListener) subscriptionListener(); } : nullptr);
 }
 
 QVariantMap state() {

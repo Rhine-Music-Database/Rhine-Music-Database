@@ -3,6 +3,7 @@
 #include "ProviderRegistry.h"
 #include <QDateTime>
 #include <QPointer>
+#include <QTimer>
 #include <QRegularExpression>
 #include <algorithm>
 
@@ -164,6 +165,25 @@ void MusicLibrary::refreshAccountFeatures() {
             alive);
     }
     if (host->authenticated() && operations["vip"].toBool()) {
+#ifdef RHINE_MUSICKIT
+        const auto request = ++m_vipRequest;
+        vipLevel = "checking";
+        m_canBecomeSubscriber = false;
+        changed();
+        QTimer::singleShot(10000, this, [this, request] {
+            if (request == m_vipRequest && vipLevel == "checking") {
+                vipLevel = "unknown";
+                changed();
+            }
+        });
+        api.call("vip", {}, [this, request](MusicReply result) {
+            if (request != m_vipRequest) return;
+            const auto data = result.value.toObject();
+            vipLevel = result.ok() ? data["vipLevel"].toString("unknown") : "unknown";
+            m_canBecomeSubscriber = result.ok() && data["canBecomeSubscriber"].toBool();
+            changed();
+        }, alive);
+#else
         api.call(
             "vip", {},
             [this](MusicReply result) {
@@ -171,6 +191,7 @@ void MusicLibrary::refreshAccountFeatures() {
                 changed();
             },
             alive);
+#endif
     }
 }
 
@@ -213,13 +234,17 @@ void MusicLibrary::restoreAccount(Completion done, bool bypassCache) {
             }
             if (result.ok()) {
                 accountExpired = false;
-                if (uid != accountID) {
+                const bool accountChanged = uid != accountID;
+                if (accountChanged) {
                     cancelPersonalRefresh();
                     ++m_accountGeneration;
                     resetLikeState();
                 }
                 uid = accountID;
                 nickname = values["nickname"].toString();
+#ifdef RHINE_MUSICKIT
+                if (accountChanged) refreshAccountFeatures();
+#endif
                 rememberIdentityName(provider, nickname);
             } else if (expired) {
                 if (discardArchive) {

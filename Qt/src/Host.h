@@ -173,6 +173,9 @@ class Host : public QObject {
     void preferenceChanged(QString key, QString value);
     void mediaAction(QString action);
     void mediaChanged();
+#ifdef RHINE_MUSICKIT
+    void appleSubscriptionChanged();
+#endif
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     void appleTransitionCommitted();
 #endif

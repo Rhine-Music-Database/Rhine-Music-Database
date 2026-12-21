@@ -179,6 +179,9 @@ NativeApplication::NativeApplication(Host *host, Glyphs *glyphs, NativeScene *sc
         m_host->invalidate();
     });
     connect(&music, &MusicLibrary::invalidated, host, &Host::invalidate);
+#ifdef RHINE_MUSICKIT
+    connect(host, &Host::appleSubscriptionChanged, &music, &MusicLibrary::refreshAccountFeatures);
+#endif
     connect(&music, &MusicLibrary::pluginLoginSucceeded, this, [this] {
         if (m_protectedStartup != ProtectedStartup::None) {
             return;

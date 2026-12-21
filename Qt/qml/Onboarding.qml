@@ -5,6 +5,7 @@ import QtQuick.Controls.Basic as Controls
 FocusScope {
     id: root
     required property var backend
+
     readonly property var guide: backend.state.onboarding || ({})
     readonly property string page: guide.page || "welcome"
     // 播放进度等 HUD 刷新不应重建平台按钮，否则按下与抬起之间会丢失点击。
@@ -14,17 +15,21 @@ FocusScope {
     readonly property bool wide: width >= 690 && width > height
     readonly property bool shortView: height < 510
     readonly property bool presets: guide.desktop === true && (Qt.platform.os !== "ios" || width > height)
-    readonly property var pages: presets ? ["welcome", "platform", "appearance", "preset", "privacy"]
-                                         : ["welcome", "platform", "appearance", "privacy"]
+    readonly property var pages: presets
+        ? ["welcome", "platform", "appearance", "preset", "privacy"]
+        : ["welcome", "platform", "appearance", "privacy"]
     readonly property int step: Math.max(0, pages.indexOf(page))
-    readonly property color paper: glass ? "#0E1420" : (dark ? "#131C18" : "#F1F0E7")
-    readonly property color ink: glass ? "#ECF1F8" : (dark ? "#F1F0E7" : "#222A25")
-    readonly property color secondary: glass ? "#9AA8BE" : (dark ? "#BAC7C2" : "#535E56")
-    readonly property color amber: glass ? "#6EB4FF" : (dark ? "#E6B964" : "#805600")
     readonly property real margin: Math.max(18, Math.min(56, width * 0.052))
     readonly property bool reduced: backend.state.reduced === true
     readonly property bool sliding: slideAnimation.running
     readonly property real scaleText: Math.min(1.4, backend.state.textScale || 1)
+
+    // Apple Music 已授权但无有效订阅时切入红色警示主题。
+    readonly property bool isSubscriptionWarning: page === "platform" &&
+        guide.appleMusic === true &&
+        guide.authorization === 3 &&
+        guide.subscription === "none"
+
     readonly property string selectedPlatformId: {
         if (guide.login && guide.login.provider) {
             return guide.login.provider
@@ -34,6 +39,43 @@ FocusScope {
     }
     readonly property bool showPlatformIcon: guide.community === true && page === "platform" &&
         ["siren", "local", "netease", "qq", "kugou", "bodian", "bilibili"].indexOf(selectedPlatformId) >= 0
+
+    // 主视觉图标与外壳渲染资源
+    readonly property string heroMode: {
+        if (page === "appearance") {
+            return "model"
+        }
+        if (showPlatformIcon) {
+            return "platform"
+        }
+        return "app"
+    }
+    readonly property string heroModelSource: {
+        if (glass) {
+            return "qrc:/onboarding/case-glass.png"
+        }
+        const prefix = guide.community ? "case-" : "echo-"
+        const suffix = dark ? "dark" : "light"
+        return "qrc:/onboarding/" + prefix + suffix + ".png"
+    }
+    readonly property string heroPlatformSource: showPlatformIcon
+        ? "qrc:/onboarding/platforms/" + selectedPlatformId + "-dark.png"
+        : ""
+    readonly property string heroStatusBadge: {
+        if (isSubscriptionWarning) {
+            return "warning"
+        }
+        if (page === "platform" && guide.appleMusic === true && guide.authorization === 3) {
+            if (!guide.subscription || guide.subscription === "vip") {
+                return "success"
+            }
+        }
+        if (page === "platform" && guide.community === true && selectedPlatformId !== "") {
+            return "success"
+        }
+        return "none"
+    }
+
     readonly property var titles: ({
         welcome: "欢迎使用 Rhine Music Database",
         platform: guide.community ? "选择音乐平台" : "连接 Apple Music",
@@ -41,14 +83,57 @@ FocusScope {
         preset: "如何操作唱片？",
         privacy: "使用与诊断数据"
     })
-    readonly property var labels: ({
-        welcome: "WELCOME", platform: "MUSIC", appearance: "APPEARANCE",
-        preset: "PLAYBACK", privacy: "PRIVACY"
+    readonly property var badgeTexts: ({
+        welcome: "欢迎使用",
+        platform: guide.community ? "音乐来源" : "媒体库连接",
+        appearance: "外观风格",
+        preset: "操控方式",
+        privacy: "隐私与诊断"
     })
+    readonly property var badgeIcons: ({
+        welcome: "sparkle",
+        platform: "music",
+        appearance: "palette",
+        preset: "sliders",
+        privacy: "shield"
+    })
+
+    OnboardingTokens {
+        id: tokens
+        warning: root.isSubscriptionWarning
+        reduced: root.reduced
+    }
 
     function send(command) {
         backend.action("onboarding:" + command)
     }
+
+    function badgeTextFor(pageId) {
+        if (pageId === "platform" && root.isSubscriptionWarning) {
+            return "未检测到有效订阅"
+        }
+        if (pageId === "platform" && root.guide.appleMusic === true && root.guide.authorization === 3) {
+            if (root.guide.subscription === "vip") {
+                return "订阅已激活"
+            }
+            if (root.guide.subscription === "checking") {
+                return "正在检查订阅"
+            }
+            if (root.guide.subscription === "unknown") {
+                return "订阅状态待确认"
+            }
+            return "已授权访问"
+        }
+        return root.badgeTexts[pageId] || ""
+    }
+
+    function titleFor(pageId) {
+        if (pageId === "platform" && root.isSubscriptionWarning) {
+            return "需要 Apple Music 订阅"
+        }
+        return root.titles[pageId] || ""
+    }
+
     /**
      * 切换显示的页面。前进时新页从右侧滑入、旧页向左滑出，后退方向相反。
      * 动画进行中再次切换会先收束上一次，保证槽位状态一致。
@@ -70,6 +155,7 @@ FocusScope {
         front.page = next
         slideAnimation.start()
     }
+
     function settleSlide() {
         back.visible = false
         back.active = false
@@ -78,8 +164,9 @@ FocusScope {
         front.x = 0
         front.opacity = 1
     }
+
     function move(delta) {
-        if (guide.installing || !visible) {
+        if (guide.installing || !visible || (delta > 0 && page === "platform" && guide.appleMusic && guide.busy)) {
             return
         }
         // 内嵌登录中返回只退出登录，回到平台列表。
@@ -148,10 +235,106 @@ FocusScope {
         onFinished: root.settleSlide()
     }
 
+    // 氛围渐变背景：通过 GradientStop 颜色动画平滑切换常规深海蓝与 Apple Music 红主题。
     Rectangle {
         anchors.fill: parent
-        color: root.paper
+        gradient: Gradient {
+            GradientStop {
+                position: 0.0
+                color: tokens.bgTop
+            }
+            GradientStop {
+                position: 0.52
+                color: tokens.bgMid
+            }
+            GradientStop {
+                position: 1.0
+                color: tokens.bgBottom
+            }
+        }
     }
+
+    // 静态径向柔光层：交叉淡入淡出，避免主题切换动画期间逐帧重绘 Canvas。
+    Canvas {
+        id: deepSeaGlow
+        anchors.fill: parent
+        opacity: root.isSubscriptionWarning ? 0 : 1
+        visible: opacity > 0
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
+        onPaint: {
+            const ctx = getContext("2d")
+            ctx.reset()
+            if (width <= 0 || height <= 0) {
+                return
+            }
+            const g1 = ctx.createRadialGradient(
+                width * 0.24, height * 0.42, 0,
+                width * 0.24, height * 0.42, Math.max(width, height) * 0.56
+            )
+            g1.addColorStop(0.0, "rgba(62, 112, 198, 0.24)")
+            g1.addColorStop(0.55, "rgba(28, 52, 102, 0.08)")
+            g1.addColorStop(1.0, "rgba(9, 13, 24, 0)")
+            ctx.fillStyle = g1
+            ctx.fillRect(0, 0, width, height)
+
+            const g2 = ctx.createRadialGradient(
+                width * 0.85, height * 0.14, 0,
+                width * 0.85, height * 0.14, Math.max(width, height) * 0.44
+            )
+            g2.addColorStop(0.0, "rgba(94, 148, 224, 0.12)")
+            g2.addColorStop(1.0, "rgba(9, 13, 24, 0)")
+            ctx.fillStyle = g2
+            ctx.fillRect(0, 0, width, height)
+        }
+        Behavior on opacity {
+            NumberAnimation {
+                duration: tokens.themeDuration
+                easing.type: Easing.InOutQuad
+            }
+        }
+    }
+
+    Canvas {
+        id: warningGlow
+        anchors.fill: parent
+        opacity: root.isSubscriptionWarning ? 1 : 0
+        visible: opacity > 0
+        onWidthChanged: requestPaint()
+        onHeightChanged: requestPaint()
+        onPaint: {
+            const ctx = getContext("2d")
+            ctx.reset()
+            if (width <= 0 || height <= 0) {
+                return
+            }
+            const g1 = ctx.createRadialGradient(
+                width * 0.26, height * 0.44, 0,
+                width * 0.26, height * 0.44, Math.max(width, height) * 0.58
+            )
+            g1.addColorStop(0.0, "rgba(255, 116, 132, 0.24)")
+            g1.addColorStop(0.55, "rgba(250, 36, 60, 0.08)")
+            g1.addColorStop(1.0, "rgba(181, 14, 34, 0)")
+            ctx.fillStyle = g1
+            ctx.fillRect(0, 0, width, height)
+
+            const g2 = ctx.createRadialGradient(
+                width * 0.86, height * 0.86, 0,
+                width * 0.86, height * 0.86, Math.max(width, height) * 0.50
+            )
+            g2.addColorStop(0.0, "rgba(110, 6, 18, 0.30)")
+            g2.addColorStop(1.0, "rgba(181, 14, 34, 0)")
+            ctx.fillStyle = g2
+            ctx.fillRect(0, 0, width, height)
+        }
+        Behavior on opacity {
+            NumberAnimation {
+                duration: tokens.themeDuration
+                easing.type: Easing.InOutQuad
+            }
+        }
+    }
+
     MouseArea {
         anchors.fill: parent
         acceptedButtons: Qt.AllButtons
@@ -160,86 +343,31 @@ FocusScope {
     }
 
     component Copy: Text {
-        width: parent.width
-        color: root.ink
+        width: parent ? parent.width : 0
+        color: tokens.textPrimary
         font.pixelSize: 15 * root.scaleText
-        lineHeight: 1.26
+        lineHeight: 1.32
         wrapMode: Text.Wrap
         textFormat: Text.PlainText
     }
 
-    component Choice: Controls.AbstractButton {
-        id: choice
-        property bool selected: false
-        property bool primary: false
-        property string detail
-        property bool centered: false
-        width: parent.width
-        padding: 12
-        implicitHeight: Math.max(48, contentItem.implicitHeight + 22)
-        hoverEnabled: true
-        Accessible.name: text + (selected ? "，已选择" : "") + " " + detail
-        background: Rectangle {
-            color: choice.primary ? (root.glass ? "#6EB4FF" : "#D5A348") : "transparent"
-            border.width: choice.visualFocus ? 2 : 0
-            border.color: root.ink
-            Rectangle {
-                anchors.fill: parent
-                color: root.ink
-                opacity: choice.down ? 0.15 : (choice.hovered || choice.selected ? 0.075 : 0)
-            }
-            Rectangle {
-                visible: choice.selected
-                width: 3
-                height: parent.height
-                color: root.amber
-            }
-            Rectangle {
-                visible: !choice.primary
-                anchors.bottom: parent.bottom
-                width: parent.width
-                height: 1
-                color: root.ink
-                opacity: 0.2
-            }
-        }
-        contentItem: Column {
-            spacing: 4
-            Copy {
-                text: (choice.selected ? "✓  " : "") + choice.text
-                color: choice.primary ? (root.glass ? "#0E1420" : "#222A25") : root.ink
-                font.weight: Font.DemiBold
-                horizontalAlignment: choice.centered ? Text.AlignHCenter : Text.AlignLeft
-            }
-            Copy {
-                visible: !!choice.detail
-                text: choice.detail
-                color: root.secondary
-                font.pixelSize: 13 * root.scaleText
-            }
-        }
-    }
-
-    // 应用图标：直接使用随包的原始 1024 像素图。
-    component AppIcon: Image {
-        source: "qrc:/icons/icon-1024.png"
-        fillMode: Image.PreserveAspectFit
-        smooth: true
-        mipmap: true
-    }
-
-    // 外观选项上方的装饰：配色底块加应用图标。
-    component Swatch: Item {
+    // 外观选项上方的配色预览块，带圆角与细边框。
+    component Swatch: Rectangle {
         id: swatch
         property bool glass: false
         property bool night: false
-        Rectangle {
-            anchors.fill: parent
-            color: swatch.glass ? "#182132" : (swatch.night ? "#23312C" : "#E1DDD3")
-        }
-        AppIcon {
+        radius: 10
+        color: swatch.glass ? "#182132" : (swatch.night ? "#23312C" : "#E6E2D8")
+        border.width: 1
+        border.color: swatch.glass ? Qt.rgba(1, 1, 1, 0.20) : Qt.rgba(1, 1, 1, 0.14)
+
+        Image {
             anchors.centerIn: parent
-            height: parent.height * 0.78
+            source: "qrc:/icons/icon-1024.png"
+            fillMode: Image.PreserveAspectFit
+            smooth: true
+            mipmap: true
+            height: parent.height * 0.72
             width: height
         }
     }
@@ -250,10 +378,11 @@ FocusScope {
         required property var host
         required property string name
         required property string label
-        width: parent.width
+        width: parent ? parent.width : 0
         spacing: 6
         readonly property bool account: name === "account"
         readonly property bool busy: root.backend.state.loginBusy === true
+
         function submit() {
             if (busy) {
                 return
@@ -264,36 +393,43 @@ FocusScope {
         function focusInput() {
             input.forceActiveFocus()
         }
+
         Copy {
             visible: field.name !== "submit"
             text: field.label
-            color: root.secondary
+            color: tokens.textSecondary
             font.pixelSize: 13 * root.scaleText
+            font.weight: Font.Medium
         }
         Row {
             visible: field.name !== "submit"
             width: parent.width
             spacing: 8
+
             Rectangle {
                 width: field.account ? parent.width - sendCode.width - 8 : parent.width
-                height: 48
-                color: "transparent"
+                height: 46
+                radius: tokens.buttonRadius
+                color: tokens.cardFill
                 border.width: 1
-                border.color: input.activeFocus ? root.amber : Qt.alpha(root.ink, 0.35)
+                border.color: input.activeFocus ? tokens.focusRing : tokens.cardBorder
+
                 TextInput {
                     id: input
                     anchors.fill: parent
-                    leftPadding: 12
-                    rightPadding: 12
+                    leftPadding: 14
+                    rightPadding: 14
                     verticalAlignment: TextInput.AlignVCenter
-                    color: root.ink
-                    font.pixelSize: 17 * root.scaleText
+                    color: tokens.textPrimary
+                    font.pixelSize: 16 * root.scaleText
                     selectByMouse: true
                     clip: true
                     cursorVisible: activeFocus
                     maximumLength: field.account ? 11 : 8
                     readOnly: field.busy
-                    inputMethodHints: field.account ? Qt.ImhDigitsOnly : (Qt.ImhDigitsOnly | Qt.ImhSensitiveData)
+                    inputMethodHints: field.account
+                        ? Qt.ImhDigitsOnly
+                        : (Qt.ImhDigitsOnly | Qt.ImhSensitiveData)
                     text: field.account ? field.host.accountText : field.host.captchaText
                     onTextEdited: {
                         if (field.account) {
@@ -303,6 +439,7 @@ FocusScope {
                         }
                     }
                     Accessible.name: field.label
+
                     function accept() {
                         if (field.account) {
                             field.host.focusCaptcha()
@@ -321,23 +458,30 @@ FocusScope {
                     }
                 }
             }
-            Choice {
+
+            OnboardingButton {
                 id: sendCode
+                tokens: tokens
                 visible: field.account
-                width: 150
-                centered: true
+                width: 144
+                variant: "secondary"
+                scaleText: root.scaleText
                 enabled: !field.busy && root.backend.state.smsRetrySeconds === 0 &&
                          field.host.accountText.length === 11
-                text: root.backend.state.smsRetrySeconds > 0 ? root.backend.state.smsRetrySeconds + " 秒后重发"
-                                                             : "发送验证码"
+                text: root.backend.state.smsRetrySeconds > 0
+                    ? root.backend.state.smsRetrySeconds + " 秒后重发"
+                    : "发送验证码"
                 onClicked: root.backend.sendLoginCode(field.host.accountText)
             }
         }
-        Choice {
+        OnboardingButton {
+            tokens: tokens
             visible: field.name === "submit"
-            centered: true
-            primary: true
+            width: parent.width
+            variant: "primary"
+            scaleText: root.scaleText
             enabled: !field.busy
+            loading: field.busy
             text: field.label
             onClicked: field.submit()
         }
@@ -353,9 +497,11 @@ FocusScope {
         readonly property var loginData: root.guide.login || ({})
         readonly property string variantList: JSON.stringify(loginData.variants || [])
         readonly property string methodList: JSON.stringify(loginData.methods || [])
+
         function focusCaptcha() {
             captchaFocus.restart()
         }
+
         Timer {
             id: captchaFocus
             interval: 0
@@ -371,101 +517,198 @@ FocusScope {
                 body.captchaText = ""
             }
         }
-        spacing: root.shortView ? 9 : 16
-        AppIcon {
-            visible: !root.wide && body.page === "welcome"
+
+        spacing: root.shortView ? 8 : (root.height < 720 ? 11 : 14)
+
+        // 窄屏顶部紧凑主视觉：welcome / appearance / 无订阅警示态均展示，保持移动端一致性。
+        OnboardingHeroVisual {
+            tokens: tokens
+            visible: !root.wide && (
+                body.page === "welcome" ||
+                body.page === "appearance" ||
+                (body.page === "platform" && root.isSubscriptionWarning)
+            )
             width: parent.width
-            height: Math.min(220, viewport.height * 0.36)
+            height: body.page === "platform" && root.isSubscriptionWarning
+                ? Math.min(92, Math.max(76, viewport.height * 0.16))
+                : Math.min(176, Math.max(112, viewport.height * 0.26))
+            compact: true
+            mode: body.page === "appearance" ? "model" : "app"
+            modelSource: root.heroModelSource
+            glassModel: root.glass
+            statusBadge: body.page === "platform" && root.isSubscriptionWarning ? "warning" : "none"
         }
-        ModelImage {
-            visible: !root.wide && body.page === "appearance"
-            width: parent.width
-            height: Math.min(220, viewport.height * 0.34)
+
+        // 顶部状态胶囊
+        OnboardingBadge {
+            tokens: tokens
+            scaleText: root.scaleText
+            iconName: root.badgeIcons[body.page] || "disc"
+            text: root.badgeTextFor(body.page)
         }
-        Row {
-            spacing: 10
-            Canvas {
-                id: icon
-                width: 26
-                height: 26
-                property string symbol: body.page
-                property color tint: root.amber
-                onSymbolChanged: requestPaint()
-                onTintChanged: requestPaint()
-                onPaint: {
-                    const ctx = getContext("2d")
-                    ctx.reset()
-                    ctx.strokeStyle = tint
-                    ctx.fillStyle = tint
-                    ctx.lineWidth = 1.7
-                    ctx.beginPath()
-                    ctx.arc(13, 13, 11.5, 0, 2 * Math.PI)
-                    ctx.stroke()
-                    ctx.beginPath()
-                    if (symbol === "privacy") {
-                        ctx.moveTo(3, 14)
-                        ctx.lineTo(9, 14)
-                        ctx.lineTo(12, 7)
-                        ctx.lineTo(15, 19)
-                        ctx.lineTo(18, 12)
-                        ctx.lineTo(23, 12)
-                        ctx.stroke()
-                        return
-                    } else if (symbol === "appearance") {
-                        ctx.arc(13, 13, 9, -Math.PI / 2, Math.PI / 2)
-                    } else if (symbol === "preset") {
-                        ctx.moveTo(10, 7)
-                        ctx.lineTo(19, 13)
-                        ctx.lineTo(10, 19)
-                    } else if (symbol === "platform") {
-                        ctx.fillRect(13, 7, 2, 10)
-                        ctx.fillRect(13, 7, 6, 3)
-                        ctx.arc(11, 17, 3.5, 0, Math.PI * 2)
-                    } else {
-                        ctx.arc(13, 13, 4, 0, Math.PI * 2)
-                    }
-                    ctx.fill()
-                }
-            }
-            Copy {
-                width: implicitWidth
-                anchors.verticalCenter: parent.verticalCenter
-                text: root.labels[body.page]
-                color: root.amber
-                font.pixelSize: 12
-                font.letterSpacing: 2
-                font.weight: Font.DemiBold
-            }
-        }
+
+        // 页面主标题
         Copy {
-            text: root.titles[body.page]
-            font.pixelSize: (root.width < 410 || root.shortView ? 26 : 34) * root.scaleText
-            font.weight: Font.DemiBold
+            text: root.titleFor(body.page)
+            font.pixelSize: (root.width < 410 || root.shortView ? 25 : 32) * root.scaleText
+            font.weight: Font.Bold
+            lineHeight: 1.16
         }
-        Copy {
+
+        // 01 / 欢迎页
+        Column {
             visible: body.page === "welcome"
-            text: "在三维唱片架上翻阅专辑，打开歌单，跟着歌词听歌。\n\n用几步设置你的音乐面板。之后可以在「设置 · 终端偏好」中重新打开引导。"
+            width: parent.width
+            spacing: tokens.cardSpacing
+
+            OnboardingInfoCard {
+                tokens: tokens
+                scaleText: root.scaleText
+                iconName: "disc"
+                title: "沉浸式三维唱片架"
+                description: "在桌面与移动端自由翻阅专辑封面，打开歌单，跟随逐行歌词聆听。"
+            }
+            OnboardingInfoCard {
+                tokens: tokens
+                scaleText: root.scaleText
+                iconName: "sliders"
+                title: "几步完成个性化设置"
+                description: "连接音乐源、挑选外观材质与操控偏好。之后可在「设置 · 终端偏好」中随时重开引导。"
+            }
         }
+
+        // 02 / 平台连接与 Apple Music 授权 / 订阅状态
         Column {
             visible: body.page === "platform" && !root.guide.login
             width: parent.width
-            spacing: 8
-            Copy {
-                text: root.guide.community
-                      ? "选择内置曲库可直接使用，或选择官方音乐平台下载对应插件。安装完成后将自动打开登录页。切换平台会停止当前播放。"
-                      : "允许访问 Apple Music 与媒体资料库。授权由系统管理，可随时在系统设置中更改。"
+            spacing: tokens.cardSpacing
+
+            // Apple Music 无订阅警示态（对应红色视觉基准）
+            Column {
+                visible: root.isSubscriptionWarning
+                width: parent.width
+                spacing: tokens.cardSpacing
+
+                OnboardingInfoCard {
+                    tokens: tokens
+                    scaleText: root.scaleText
+                    iconName: "warning"
+                    title: "所有功能均不可用"
+                    description: "必须拥有有效的 Apple Music 订阅，否则本播放器的全部功能都无法使用。"
+                }
+                OnboardingInfoCard {
+                    tokens: tokens
+                    scaleText: root.scaleText
+                    iconName: "shield-info"
+                    title: "由 Apple 官方提供与收费"
+                    description: "此订阅完全归属 Apple 官方服务，并非本播放器提供或向您收费。"
+                }
+                OnboardingButton {
+                    tokens: tokens
+                    width: parent.width
+                    visible: root.guide.canSubscribe === true
+                    variant: "primary"
+                    scaleText: root.scaleText
+                    text: "查看 Apple 官方订阅方案"
+                    onClicked: root.send("subscribe")
+                }
+                OnboardingButton {
+                    tokens: tokens
+                    width: parent.width
+                    variant: root.guide.canSubscribe === true ? "secondary" : "primary"
+                    scaleText: root.scaleText
+                    enabled: !root.guide.busy
+                    loading: root.guide.busy === true
+                    text: "重新检查订阅"
+                    onClicked: root.send("check-subscription")
+                }
             }
-            Choice {
-                visible: !root.guide.community && root.guide.appleMusic === true
+
+            // 常规态引导说明（非无订阅警示态）
+            Copy {
+                visible: !root.isSubscriptionWarning
+                color: tokens.textSecondary
+                font.pixelSize: 14 * root.scaleText
+                text: root.guide.community
+                    ? "选择内置曲库可直接使用，或选择官方音乐平台下载对应插件。安装完成后将自动打开登录页，切换平台会停止当前播放。"
+                    : root.guide.subscription
+                        ? "允许访问媒体资料库后，我们会检查订阅状态。完整播放 Apple Music 曲库需要有效订阅。"
+                        : "允许访问 Apple Music 与媒体资料库。授权由系统管理，可随时在系统设置中更改。"
+            }
+
+            // Apple Music 授权卡片（常规态）
+            OnboardingOptionCard {
+                tokens: tokens
+                visible: !root.guide.community && root.guide.appleMusic === true && !root.isSubscriptionWarning
+                iconName: "music"
                 selected: root.guide.authorization === 3
                 enabled: !root.guide.busy && !selected && root.guide.authorization !== 1
+                scaleText: root.scaleText
                 text: ["授权访问", "系统限制了访问", "前往系统设置授权", "已允许访问"][root.guide.authorization || 0]
+                detail: selected
+                    ? "媒体资料库访问权限已就绪"
+                    : (root.guide.authorization === 1
+                        ? "请检查设备屏幕使用时间或系统限制设置"
+                        : "点击允许本播放器访问您的 Apple Music 资料库")
                 onClicked: root.send("authorize")
             }
+
+            // Apple Music 订阅状态卡片（checking / vip / unknown）
+            Column {
+                width: parent.width
+                spacing: tokens.cardSpacing
+                visible: root.guide.appleMusic === true &&
+                    root.guide.authorization === 3 &&
+                    !!root.guide.subscription &&
+                    !root.isSubscriptionWarning
+
+                OnboardingInfoCard {
+                    tokens: tokens
+                    scaleText: root.scaleText
+                    iconName: root.guide.subscription === "vip"
+                        ? "shield"
+                        : (root.guide.subscription === "unknown" ? "warning" : "music")
+                    title: {
+                        if (root.guide.subscription === "checking") {
+                            return "正在检查订阅状态…"
+                        }
+                        if (root.guide.subscription === "vip") {
+                            return "Apple Music 订阅有效"
+                        }
+                        return "暂时无法确认订阅状态"
+                    }
+                    description: {
+                        if (root.guide.subscription === "checking") {
+                            return "正在向系统确认当前账号的完整播放权限，请稍候。"
+                        }
+                        if (root.guide.subscription === "vip") {
+                            return "订阅有效，可以完整播放 Apple Music 曲库。"
+                        }
+                        return "请检查网络连接后重试，或点击「稍后检查」继续完成引导。"
+                    }
+                }
+
+                OnboardingButton {
+                    tokens: tokens
+                    width: parent.width
+                    visible: root.guide.subscription === "unknown"
+                    variant: "secondary"
+                    scaleText: root.scaleText
+                    enabled: !root.guide.busy
+                    loading: root.guide.busy === true
+                    text: "重新检查订阅"
+                    onClicked: root.send("check-subscription")
+                }
+            }
+
+            // 社区版平台选择列表
             Repeater {
                 model: JSON.parse(root.platformList)
-                Choice {
+                OnboardingOptionCard {
                     required property var modelData
+                    tokens: tokens
+                    scaleText: root.scaleText
+                    iconName: modelData.builtin ? "disc" : "music"
                     text: modelData.name
                     selected: modelData.connected === true
                     enabled: !root.guide.busy && !selected
@@ -484,79 +727,111 @@ FocusScope {
                     onClicked: root.send("select:" + modelData.id)
                 }
             }
-            Copy {
-                visible: root.guide.community === true || !!root.guide.status
-                color: root.secondary
-                text: (root.guide.status || "") + (root.guide.installing
-                      ? "  " + Math.round(100 * (root.guide.progress || 0)) + "%" : "")
-                font.pixelSize: 13 * root.scaleText
+
+            // 社区版状态与安装进度提示
+            Rectangle {
+                visible: (root.guide.community === true || !!root.guide.status) && !root.isSubscriptionWarning &&
+                    !!(root.guide.status || "")
+                width: parent.width
+                radius: tokens.cardRadius
+                color: tokens.cardFill
+                border.width: 1
+                border.color: tokens.cardBorder
+                implicitHeight: statusText.implicitHeight + 22
+
+                Copy {
+                    id: statusText
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    color: tokens.textSecondary
+                    font.pixelSize: 13 * root.scaleText
+                    text: (root.guide.status || "") + (root.guide.installing
+                        ? "  " + Math.round(100 * (root.guide.progress || 0)) + "%"
+                        : "")
+                }
             }
-            Choice {
+
+            OnboardingButton {
+                tokens: tokens
+                width: parent.width
                 visible: root.guide.community === true && !root.guide.busy
+                variant: "secondary"
+                scaleText: root.scaleText
                 text: "刷新平台列表"
-                centered: true
                 onClicked: root.send("refresh")
             }
         }
+
+        // 02 / 社区版内嵌登录
         Column {
             visible: body.page === "platform" && !!root.guide.login
             width: parent.width
-            spacing: 10
-            Copy {
-                text: ((root.guide.login || ({})).name || "") + " 登录"
-                font.weight: Font.DemiBold
+            spacing: tokens.cardSpacing
+
+            OnboardingInfoCard {
+                tokens: tokens
+                scaleText: root.scaleText
+                iconName: "shield"
+                title: ((root.guide.login || ({})).name || "") + " 登录"
+                description: (root.guide.login || ({})).hint || "凭据仅保存至本机钥匙串，不读取官方 App 的登录信息。"
             }
-            Copy {
-                visible: !!(root.guide.login || ({})).hint
-                text: (root.guide.login || ({})).hint || ""
-                color: root.secondary
-                font.pixelSize: 13 * root.scaleText
-            }
+
             Flow {
                 visible: (body.loginData.variants || []).length > 0
                 width: parent.width
                 spacing: 8
                 Repeater {
                     model: JSON.parse(body.variantList)
-                    Choice {
+                    OnboardingButton {
                         required property var modelData
+                        tokens: tokens
                         width: Math.floor((body.width - 8) / 2)
-                        centered: true
+                        variant: "secondary"
+                        scaleText: root.scaleText
                         selected: modelData.selected === true
                         text: modelData.label || ""
                         onClicked: root.backend.action("music:variant:" + modelData.id)
                     }
                 }
             }
+
             Flow {
                 visible: (body.loginData.methods || []).length > 0
                 width: parent.width
                 spacing: 8
                 Repeater {
                     model: JSON.parse(body.methodList)
-                    Choice {
+                    OnboardingButton {
                         required property var modelData
+                        tokens: tokens
                         width: Math.floor((body.width - 8) / 2)
-                        centered: true
+                        variant: "secondary"
+                        scaleText: root.scaleText
                         selected: modelData.selected === true
                         text: modelData.label || ""
                         onClicked: root.backend.action("music:login-method:" + modelData.id)
                     }
                 }
             }
+
             Column {
                 visible: body.loginData.qr === true
                 width: parent.width
-                spacing: 10
+                spacing: tokens.cardSpacing
+
                 Rectangle {
                     visible: !!(body.loginData.image || "")
                     anchors.horizontalCenter: parent.horizontalCenter
                     width: Math.min(236, body.width)
                     height: width
-                    color: "white"
+                    radius: 14
+                    color: "#FFFFFF"
                     Image {
                         anchors.fill: parent
-                        anchors.margins: 8
+                        anchors.margins: 10
                         source: body.loginData.image || ""
                         fillMode: Image.PreserveAspectFit
                         smooth: false
@@ -565,28 +840,35 @@ FocusScope {
                 Copy {
                     visible: !!(body.loginData.deviceNotice || "")
                     text: body.loginData.deviceNotice || ""
-                    color: root.secondary
+                    color: tokens.textSecondary
                     font.pixelSize: 13 * root.scaleText
+                    horizontalAlignment: Text.AlignHCenter
                 }
-                Choice {
+                OnboardingButton {
+                    tokens: tokens
+                    width: parent.width
                     visible: body.loginData.canRegenerate === true
-                    centered: true
+                    variant: "secondary"
+                    scaleText: root.scaleText
                     text: "重新生成二维码"
                     onClicked: root.backend.action("music:qr")
                 }
                 Copy {
                     visible: body.loginData.canRegenerate !== true
-                    color: root.secondary
+                    color: tokens.textSecondary
                     font.pixelSize: 13 * root.scaleText
+                    horizontalAlignment: Text.AlignHCenter
                     text: (body.loginData.retrySeconds || 0) > 0
-                          ? "请等待 " + body.loginData.retrySeconds + " 秒后重新生成"
-                          : "正在处理扫码登录…"
+                        ? "请等待 " + body.loginData.retrySeconds + " 秒后重新生成"
+                        : "正在处理扫码登录…"
                 }
             }
+
             Column {
                 visible: !!root.guide.login && body.loginData.qr !== true
                 width: parent.width
                 spacing: 10
+
                 LoginField {
                     host: body
                     name: "account"
@@ -604,42 +886,59 @@ FocusScope {
                     label: "登录"
                 }
             }
+
             Copy {
                 visible: !!(body.loginData.status || "")
                 text: body.loginData.status || ""
-                color: root.secondary
+                color: tokens.textSecondary
                 font.pixelSize: 13 * root.scaleText
             }
-            Choice {
-                centered: true
+            OnboardingButton {
+                tokens: tokens
+                width: parent.width
+                variant: "subtle"
+                scaleText: root.scaleText
                 text: "本轮跳过账号验证"
                 onClicked: root.backend.action("close-modal")
             }
             Copy {
                 text: "凭据仅保存至本机钥匙串，不读取官方 App 的登录信息。"
-                color: root.secondary
+                color: tokens.textMuted
                 font.pixelSize: 12 * root.scaleText
             }
         }
+
+        // 03 / 外观选择
         Column {
             visible: body.page === "appearance"
             width: parent.width
-            spacing: 12
+            spacing: tokens.cardSpacing
+
             Row {
                 width: parent.width
-                spacing: 10
+                spacing: tokens.cardSpacing
                 Repeater {
                     model: 2
                     Column {
                         id: sample
                         required property int index
-                        width: (body.width - 10) / 2
+                        width: (body.width - tokens.cardSpacing) / 2
+                        spacing: 8
+
                         Rectangle {
                             visible: root.wide
                             width: parent.width
-                            height: Math.min(root.shortView ? 78 : 140, width * 0.67)
+                            height: Math.min(root.shortView ? 76 : 132, width * 0.64)
+                            radius: tokens.cardRadius
+                            color: tokens.cardFill
+                            border.width: 1
+                            border.color: root.glass === (sample.index === 1)
+                                ? tokens.cardBorderSelected
+                                : tokens.cardBorder
+
                             Swatch {
                                 anchors.fill: parent
+                                anchors.margins: 8
                                 glass: sample.index === 1
                                 night: root.dark
                             }
@@ -648,197 +947,122 @@ FocusScope {
                                 onClicked: themeChoice.click()
                             }
                         }
-                        Choice {
+
+                        OnboardingOptionCard {
                             id: themeChoice
+                            tokens: tokens
+                            scaleText: root.scaleText
+                            centered: true
+                            indicatorType: "none"
                             text: sample.index ? "透明" : (root.guide.community ? "莱茵" : "默认")
                             selected: root.glass === (sample.index === 1)
-                            centered: true
                             onClicked: root.backend.action("setting:case-appearance:" + (sample.index ? "glass" : "classic"))
                         }
                     }
                 }
             }
-            Copy {
-                text: root.glass ? "透明主题仅支持暗色配色。" : "界面配色"
+
+            OnboardingInfoCard {
+                tokens: tokens
+                visible: root.glass
+                scaleText: root.scaleText
+                iconName: "palette"
+                title: "透明玻璃材质"
+                description: "透明主题仅支持暗色配色，以确保文字与封面对比清晰。"
             }
-            Row {
+
+            Column {
                 width: parent.width
+                spacing: 8
                 visible: !root.glass
-                Repeater {
-                    model: ["light", "dark", "system"]
-                    Choice {
-                        required property int index
-                        required property string modelData
-                        width: body.width / 3
-                        centered: true
-                        selected: root.guide.theme === modelData
-                        text: ["亮色", "暗色", "跟随系统"][index]
-                        onClicked: root.backend.action("setting:theme:" + modelData)
+
+                Copy {
+                    text: "界面配色"
+                    color: tokens.textSecondary
+                    font.pixelSize: 13 * root.scaleText
+                    font.weight: Font.Medium
+                }
+                Row {
+                    width: parent.width
+                    spacing: 8
+                    Repeater {
+                        model: ["light", "dark", "system"]
+                        OnboardingButton {
+                            required property int index
+                            required property string modelData
+                            tokens: tokens
+                            width: (body.width - 16) / 3
+                            variant: "secondary"
+                            scaleText: root.scaleText
+                            selected: root.guide.theme === modelData
+                            text: ["亮色", "暗色", "跟随系统"][index]
+                            onClicked: root.backend.action("setting:theme:" + modelData)
+                        }
                     }
                 }
             }
         }
+
+        // 04 / 操控方式预设
         Column {
             visible: body.page === "preset"
             width: parent.width
-            spacing: 8
-            Choice {
+            spacing: tokens.cardSpacing
+
+            OnboardingOptionCard {
+                tokens: tokens
+                scaleText: root.scaleText
+                iconName: "play"
                 text: "播放优先"
                 detail: "单击、回车、滚轮或拖动直接播放。双击查看详情。上下切换歌单，左右切换歌曲。"
                 selected: root.guide.preset === "playback-first"
                 onClicked: root.backend.action("setting:playback-preset:playback-first")
             }
-            Choice {
+            OnboardingOptionCard {
+                tokens: tokens
+                scaleText: root.scaleText
+                iconName: "compass"
                 text: "浏览优先"
                 detail: "单击、滚轮或拖动先预览歌名。双击播放，回车查看详情。上下切换歌曲，左右切换歌单。"
                 selected: root.guide.preset === "browse-first"
                 onClicked: root.backend.action("setting:playback-preset:browse-first")
             }
             Copy {
-                text: root.guide.preset === "custom" ? "当前为自定义操作。直接继续会保留原设置。" : "两种预设下，方向键都只预览。"
-                color: root.secondary
+                text: root.guide.preset === "custom"
+                    ? "当前为自定义操作。直接继续会保留原设置。"
+                    : "两种预设下，方向键都只用于预览。"
+                color: tokens.textMuted
+                font.pixelSize: 13 * root.scaleText
             }
         }
+
+        // 05 / 隐私与诊断数据
         Column {
             visible: body.page === "privacy"
             width: parent.width
-            spacing: 14
-            Copy {
-                text: root.guide.configured
-                      ? "默认开启。Sentry 通过随机安装标识统计使用量，并收集应用与系统版本、启动耗时、部分操作、播放和插件错误及崩溃堆栈。"
-                      : "此版本未启用遥测服务，不会向 Sentry 发送使用与诊断数据。"
+            spacing: tokens.cardSpacing
+
+            OnboardingInfoCard {
+                tokens: tokens
+                scaleText: root.scaleText
+                iconName: "shield-info"
+                title: root.guide.configured ? "诊断与使用统计说明" : "遥测服务未启用"
+                description: root.guide.configured
+                    ? "默认开启。Sentry 通过随机安装标识统计使用量，并收集应用与系统版本、启动耗时、部分操作、播放和插件错误及崩溃堆栈。首次启动会发送一次启动统计，关闭后停止后续发送，已发送的统计会保留。"
+                    : "此版本未启用遥测服务，不会向 Sentry 发送使用与诊断数据。"
             }
-            Copy {
+
+            OnboardingOptionCard {
+                tokens: tokens
+                scaleText: root.scaleText
                 visible: root.guide.configured === true
-                text: "首次启动会发送一次启动统计。关闭后停止后续发送，已发送的统计会保留。"
-            }
-            Choice {
-                visible: root.guide.configured === true
+                iconName: "shield"
+                indicatorType: "toggle"
                 text: selected ? "发送使用与诊断数据 · 开启" : "发送使用与诊断数据 · 关闭"
                 selected: root.guide.enabled === true
                 detail: selected && !root.guide.active ? "下次启动生效" : "点击切换"
                 onClicked: root.backend.action(root.guide.consentAction)
             }
-        }
-    }
-
-    // 音乐平台单色图标：随选中平台与明暗配色切换并淡入淡出。
-    component PlatformIcon: Item {
-        id: iconFrame
-        readonly property string source: root.showPlatformIcon
-            ? "qrc:/onboarding/platforms/" + root.selectedPlatformId +
-              ((root.dark || root.glass) ? "-dark" : "-light") + ".png"
-            : ""
-        Image {
-            id: prevIcon
-            anchors.fill: parent
-            fillMode: Image.PreserveAspectFit
-            smooth: true
-            mipmap: true
-            opacity: 1 - curIcon.opacity
-        }
-        Image {
-            id: curIcon
-            anchors.fill: parent
-            fillMode: Image.PreserveAspectFit
-            smooth: true
-            mipmap: true
-        }
-        NumberAnimation {
-            id: iconFade
-            target: curIcon
-            property: "opacity"
-            from: 0
-            to: 1
-            duration: root.reduced ? 0 : 220
-        }
-        onSourceChanged: {
-            if (!source) {
-                prevIcon.source = ""
-                curIcon.source = ""
-                return
-            }
-            prevIcon.source = curIcon.source
-            curIcon.source = source
-            iconFade.restart()
-        }
-        Component.onCompleted: {
-            curIcon.source = source
-        }
-    }
-
-    // 引擎单独渲染的外壳模型（背景透明），随所选外壳与配色切换，新旧图淡入淡出。
-    component ModelImage: Item {
-        id: render
-        readonly property string source: {
-            if (root.glass) {
-                return "qrc:/onboarding/case-glass.png"
-            }
-            return "qrc:/onboarding/" + (root.guide.community ? "case-" : "echo-") +
-                   (root.dark ? "dark" : "light") + ".png"
-        }
-        // 透明外壳在深色底上用椭圆柔光衬托半透明边缘，保证渐变在画布边界前归零、无裁切边。
-        Canvas {
-            id: glassBackdrop
-            anchors.fill: parent
-            visible: opacity > 0
-            opacity: root.glass ? 1 : 0
-            onWidthChanged: requestPaint()
-            onHeightChanged: requestPaint()
-            onPaint: {
-                const ctx = getContext("2d")
-                ctx.reset()
-                if (width <= 0 || height <= 0) {
-                    return
-                }
-                const rx = width * 0.5
-                const ry = height * 0.5
-                ctx.save()
-                ctx.translate(rx, ry)
-                ctx.scale(rx, ry)
-                const glow = ctx.createRadialGradient(0, 0, 0.05, 0, 0, 0.98)
-                glow.addColorStop(0.0, "rgba(186, 214, 248, 0.34)")
-                glow.addColorStop(0.45, "rgba(110, 152, 202, 0.14)")
-                glow.addColorStop(0.82, "rgba(14, 20, 32, 0.03)")
-                glow.addColorStop(1.0, "rgba(14, 20, 32, 0)")
-                ctx.fillStyle = glow
-                ctx.fillRect(-1, -1, 2, 2)
-                ctx.restore()
-            }
-            Behavior on opacity {
-                NumberAnimation {
-                    duration: root.reduced ? 0 : 220
-                }
-            }
-        }
-        Image {
-            id: previous
-            anchors.fill: parent
-            fillMode: Image.PreserveAspectFit
-            smooth: true
-            opacity: 1 - current.opacity
-        }
-        Image {
-            id: current
-            anchors.fill: parent
-            fillMode: Image.PreserveAspectFit
-            smooth: true
-        }
-        NumberAnimation {
-            id: fade
-            target: current
-            property: "opacity"
-            from: 0
-            to: 1
-            duration: root.reduced ? 0 : 220
-        }
-        onSourceChanged: {
-            previous.source = current.source
-            current.source = source
-            fade.restart()
-        }
-        Component.onCompleted: {
-            current.source = source
         }
     }
 
@@ -850,6 +1074,7 @@ FocusScope {
         readonly property real contentHeight: loader.item ? loader.item.height : 0
         width: parent.width
         height: parent.height
+
         Loader {
             id: loader
             active: slot.active
@@ -868,90 +1093,47 @@ FocusScope {
         readonly property real safeBottom: Math.max(SafeArea.margins.bottom, root.guide.safeBottom || 0)
         readonly property real safeLeft: Math.max(SafeArea.margins.left, root.guide.safeLeft || 0)
         readonly property real safeRight: Math.max(SafeArea.margins.right, root.guide.safeRight || 0)
-        readonly property real topInset: safeTop > 0 ? safeTop + 10 : (root.shortView ? 10 : 32)
-        readonly property real bottomInset: safeBottom > 0 ? safeBottom + 8 : (root.shortView ? 10 : 32)
+        readonly property real topInset: safeTop > 0 ? safeTop + 10 : (root.shortView ? 12 : (root.height < 720 ? 18 : 30))
+        readonly property real bottomInset: safeBottom > 0 ? safeBottom + 8 : (root.shortView ? 12 : (root.height < 720 ? 18 : 30))
         readonly property real leftInset: Math.max(root.margin, safeLeft)
         readonly property real rightInset: Math.max(root.margin, safeRight)
         width: Math.min(1130, root.width - leftInset - rightInset)
         height: Math.min(820, root.height - topInset - bottomInset)
         x: leftInset + (root.width - leftInset - rightInset - width) / 2
         y: topInset + (root.height - topInset - bottomInset - height) / 2
-        Row {
-            id: progress
+
+        OnboardingHeader {
+            id: header
+            tokens: tokens
             width: parent.width
-            spacing: 5
-            Repeater {
-                model: root.pages
-                Rectangle {
-                    required property int index
-                    width: (progress.width + 5) / root.pages.length - 5
-                    height: 3
-                    color: index <= root.step ? root.amber : root.ink
-                    opacity: index <= root.step ? 1 : 0.18
-                }
-            }
+            brand: root.guide.brand || ""
+            step: root.step
+            totalSteps: root.pages.length
         }
-        Copy {
-            y: 12
-            text: root.guide.brand || ""
-            font.pixelSize: 12
-            font.letterSpacing: 1.4
-            font.weight: Font.DemiBold
-        }
-        Copy {
-            y: 12
-            text: "0" + (root.step + 1) + "  /  0" + root.pages.length
-            color: root.secondary
-            horizontalAlignment: Text.AlignRight
-            font.pixelSize: 12
-        }
-        AppIcon {
-            visible: root.wide && opacity > 0
-            opacity: (root.page === "appearance" || root.showPlatformIcon) ? 0 : 1
-            width: Math.min(sheet.width * 0.46, sheet.height - 82, 440)
-            height: width
-            x: (sheet.width * 0.46 - width) / 2
+
+        // 宽屏左侧主视觉区（带柔和底座投影与状态角标）
+        OnboardingHeroVisual {
+            tokens: tokens
+            visible: root.wide
+            width: sheet.width * 0.45
+            height: Math.min(sheet.height - 96, 440)
+            x: 0
             anchors.verticalCenter: parent.verticalCenter
-            Behavior on opacity {
-                NumberAnimation {
-                    duration: root.reduced ? 0 : 240
-                }
-            }
+            anchors.verticalCenterOffset: 10
+            mode: root.heroMode
+            modelSource: root.heroModelSource
+            platformSource: root.heroPlatformSource
+            glassModel: root.glass
+            statusBadge: root.heroStatusBadge
         }
-        // 平台选择页左侧显示当前选中音乐源的单色图标。
-        PlatformIcon {
-            visible: root.wide && opacity > 0
-            opacity: root.showPlatformIcon ? 1 : 0
-            width: Math.min(sheet.width * 0.28, sheet.height - 160, 260)
-            height: width
-            x: (sheet.width * 0.46 - width) / 2
-            anchors.verticalCenter: parent.verticalCenter
-            Behavior on opacity {
-                NumberAnimation {
-                    duration: root.reduced ? 0 : 240
-                }
-            }
-        }
-        // 外观页左侧显示引擎单独渲染的外壳模型。
-        ModelImage {
-            visible: root.wide && opacity > 0
-            opacity: root.page === "appearance" ? 1 : 0
-            width: sheet.width * 0.46
-            height: sheet.height - 82
-            anchors.verticalCenter: parent.verticalCenter
-            Behavior on opacity {
-                NumberAnimation {
-                    duration: root.reduced ? 0 : 240
-                }
-            }
-        }
+
         Flickable {
             id: viewport
             objectName: "onboardingViewport"
-            anchors.top: parent.top
-            anchors.topMargin: root.shortView ? 38 : 46
+            anchors.top: header.bottom
+            anchors.topMargin: root.shortView ? 12 : 20
             anchors.bottom: navigation.top
-            anchors.bottomMargin: 12
+            anchors.bottomMargin: 16
             anchors.right: parent.right
             width: root.wide ? sheet.width * 0.48 : sheet.width
             contentWidth: width
@@ -961,6 +1143,7 @@ FocusScope {
             clip: true
             interactive: true
             Controls.ScrollBar.vertical: Controls.ScrollBar {}
+
             Item {
                 id: stage
                 width: viewport.width
@@ -975,6 +1158,7 @@ FocusScope {
                 }
             }
         }
+
         Row {
             id: navigation
             anchors.bottom: parent.bottom
@@ -983,17 +1167,23 @@ FocusScope {
             spacing: 12
             enabled: !root.guide.installing
             opacity: enabled ? 1 : 0.55
-            Choice {
+
+            OnboardingButton {
+                tokens: tokens
                 visible: root.step > 0
                 width: (navigation.width - 12) * 0.36
-                centered: true
+                variant: "subtle"
+                scaleText: root.scaleText
                 text: "上一步"
                 onClicked: root.move(-1)
             }
-            Choice {
-                width: root.step ? (navigation.width - 12) * 0.64 : navigation.width
-                centered: true
-                primary: true
+
+            OnboardingButton {
+                tokens: tokens
+                width: root.step > 0 ? (navigation.width - 12) * 0.64 : navigation.width
+                // 无订阅警示态将底部「稍后订阅 →」降权为次级按钮，引导视线聚焦主操作按钮。
+                variant: root.isSubscriptionWarning ? "subtle" : "primary"
+                scaleText: root.scaleText
                 enabled: !(root.page === "platform" && root.guide.appleMusic && root.guide.busy)
                 text: {
                     if (root.page === "welcome") {
@@ -1002,6 +1192,14 @@ FocusScope {
                     if (root.page === "platform" && root.guide.authorization !== 3 &&
                         !(root.guide.platforms || []).some(item => item.connected)) {
                         return "稍后连接  →"
+                    }
+                    if (root.page === "platform" && root.guide.appleMusic && root.guide.authorization === 3) {
+                        if (root.guide.subscription === "none") {
+                            return "稍后订阅  →"
+                        }
+                        if (root.guide.subscription === "unknown") {
+                            return "稍后检查  →"
+                        }
                     }
                     return root.page === "privacy" ? "完成设置" : "继续  →"
                 }

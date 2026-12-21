@@ -8,6 +8,9 @@ import UIKit
 final class LiveMusicKitService: MusicServiceProtocol {
     var authorized: Bool { MusicAuthorization.currentStatus == .authorized }
     var changed: (() -> Void)?
+#if !USE_MUSICKIT_LOCAL
+    var subscriptionChanged: (() -> Void)?
+#endif
     private var observers = Set<AnyCancellable>()
     private var queueObserver: AnyCancellable?
 
@@ -120,11 +123,15 @@ final class LiveMusicKitService: MusicServiceProtocol {
         case "offer":
             Task {
                 guard authorized, let status = try? await MusicSubscription.current,
-                    !status.canPlayCatalogContent, status.canBecomeSubscriber,
-                    let root = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
+                    !status.canPlayCatalogContent, status.canBecomeSubscriber else {
+                    subscriptionChanged?()
+                    return
+                }
+                guard let root = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
                         .first(where: { $0.activationState == .foregroundActive })?.keyWindow?.rootViewController,
                     root.presentedViewController == nil else { return }
-                root.present(UIHostingController(rootView: SubscriptionView()), animated: true)
+                let view = SubscriptionView(refresh: subscriptionChanged ?? {})
+                root.present(UIHostingController(rootView: view), animated: true)
             }
 #endif
         case "stop":
@@ -141,16 +148,35 @@ final class LiveMusicKitService: MusicServiceProtocol {
 #if !USE_MUSICKIT_LOCAL
 private struct SubscriptionView: View {
     @Environment(\.dismiss) private var dismiss
+    let refresh: () -> Void
+    @State private var started = false
     @State private var show = false
-    @State private var error = ""
+    @State private var failed = false
     var body: some View {
         VStack(spacing: 24) {
-            Button("查看 Apple Music 订阅方案") { show = true }
-            if !error.isEmpty { Text(error) }
+            if failed {
+                Text("暂时无法载入 Apple Music 订阅方案。")
+                Button("重试") { failed = false; show = true }
+            } else {
+                ProgressView("正在载入 Apple Music 订阅方案…")
+            }
             Button("关闭") { dismiss() }
-        }.musicSubscriptionOffer(isPresented: $show) { failure in
-            if let failure { error = failure.localizedDescription }
         }
+        .onAppear {
+            guard !started else { return }
+            started = true
+            show = true
+        }
+        .musicSubscriptionOffer(isPresented: $show) { failure in
+            if failure != nil {
+                failed = true
+                show = false
+            }
+        }
+        .onChange(of: show) { _, presented in
+            if !presented && !failed { dismiss() }
+        }
+        .onDisappear { refresh() }
     }
 }
 #endif

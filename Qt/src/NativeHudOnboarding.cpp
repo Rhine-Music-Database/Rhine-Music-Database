@@ -36,6 +36,15 @@ QJsonObject NativeHud::onboardingState() const {
         // 系统已授权时仍需完成账号确认和本地连接状态写入。
         guide["authorization"] = m_host->authenticated() ? 3 : (permission == 3 ? 0 : permission);
         guide["busy"] = m_music->accountLoading;
+#ifndef USE_MUSICKIT_LOCAL
+        guide["subscription"] = m_music->vipLevel;
+        if (guide["authorization"] == 3) {
+            guide["busy"] = m_music->accountLoading || m_music->vipLevel == "checking";
+#ifndef USE_MUSICKIT_MOCK
+            guide["canSubscribe"] = m_music->canOfferAppleSubscription();
+#endif
+        }
+#endif
         if (m_music->loginPhase == "failed" || m_music->accountLoading) {
             guide["status"] = m_music->loginStatus;
         }
@@ -216,6 +225,15 @@ void NativeHud::onboardingAction(const QString &command) {
     }
     if (QStringList{"welcome", "platform", "appearance", "preset", "privacy"}.contains(command)) {
         endOnboardingLogin(true);
+#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_LOCAL)
+        if (m_onboardingPage == "platform" && command == "appearance" &&
+            (m_music->accountLoading || (m_host->authenticated() && m_music->vipLevel == "checking"))) {
+            return;
+        }
+        if (command == "platform" && m_host->authenticated()) {
+            m_music->refreshAccountFeatures();
+        }
+#endif
         m_onboardingPage = command;
         m_onboardingError.clear();
         if (command == "platform" && PlatformFeatures::ExternalPlugins &&
@@ -228,7 +246,11 @@ void NativeHud::onboardingAction(const QString &command) {
         return;
     }
 #ifdef RHINE_MUSICKIT
-    if (command == "authorize" && !m_music->accountLoading && !m_host->authenticated()) {
+    if (command == "check-subscription" && m_host->authenticated() && m_music->vipLevel != "checking") {
+        m_music->refreshAccountFeatures();
+    } else if (command == "subscribe" && m_host->authenticated() && m_music->canOfferAppleSubscription()) {
+        m_host->mediaControl("offer");
+    } else if (command == "authorize" && !m_music->accountLoading && !m_host->authenticated()) {
 #ifndef USE_MUSICKIT_MOCK
         if (PlatformFeatures::musicAuthorization() == 2) {
             PlatformFeatures::requestMusicAuthorization(m_host);

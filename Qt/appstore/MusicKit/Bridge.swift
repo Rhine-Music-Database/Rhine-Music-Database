@@ -8,7 +8,10 @@ import Foundation
 }()
 
 @MainActor @_cdecl("rhineMusicObserve")
-func observe(_ callback: (@convention(c) () -> Void)?) {
+func observe(_ callback: (@convention(c) () -> Void)?, _ subscription: (@convention(c) () -> Void)?) {
+#if !USE_MUSICKIT_MOCK && !USE_MUSICKIT_LOCAL
+    (service as? LiveMusicKitService)?.subscriptionChanged = subscription.map { notify in { notify() } }
+#endif
     service.changed = callback.map { notify in { notify() } }
 }
 

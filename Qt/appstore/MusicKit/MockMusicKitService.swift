@@ -101,7 +101,8 @@ final class MockMusicKitService: MusicServiceProtocol {
                     "hasCatalog": true, "playParams": ["globalId": "pl.mock"]] as Object]
             return try page([favorite] + items("library-playlists") + items("playlists"))
         case "account": return ["uid": "apple", "nickname": "Echo Mock"]
-        case "vip": return ["vipLevel": scenario == .unsubscribed ? "none" : "vip", "cloudLibrary": false] as Object
+        case "vip": return ["vipLevel": scenario == .unsubscribed ? "none" : "vip",
+                            "canBecomeSubscriber": scenario == .unsubscribed, "cloudLibrary": false] as Object
         case "search", "discover", "likedSongs", "likedAlbums", "artistAlbums", "trackPage":
             if scenario == .timeout { throw URLError(.timedOut) }
             if op == "likedSongs" {

@@ -137,6 +137,7 @@ struct MusicKitChecks {
             precondition(!lyrics.isEmpty && missing.isEmpty)
             let vip = try await service.perform("vip", []) as! Object
             precondition((vip.text("vipLevel") == "none") == (scenario == .unsubscribed))
+            precondition(vip["canBecomeSubscriber"] as? Bool == (scenario == .unsubscribed))
             do {
                 _ = try await service.perform("playback", [ref, 0.0, false, false])
                 precondition(scenario != .unsubscribed && scenario != .playbackError)

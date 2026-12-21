@@ -346,6 +346,11 @@ class MusicLibrary : public QObject {
     std::optional<bool> songLiked(const QJsonObject &value) const;
     QJsonObject capabilities;
     QString vipLevel = "unknown";
+#ifdef RHINE_MUSICKIT
+    bool canOfferAppleSubscription() const {
+        return !uid.isEmpty() && vipLevel == "none" && m_canBecomeSubscriber;
+    }
+#endif
     void refreshAccountFeatures();
     bool canEditPlaylist(const QJsonObject &value) const;
     bool canMutate(const QString &route) const;
@@ -565,6 +570,10 @@ class MusicLibrary : public QObject {
     quint64 m_selectionGeneration = 0;
     quint64 m_collectionPlayGeneration = 0;
     quint64 m_accountGeneration = 0;
+#ifdef RHINE_MUSICKIT
+    quint64 m_vipRequest = 0;
+    bool m_canBecomeSubscriber = false;
+#endif
     /// 插件重载时递增：只作废旧来源的在途请求，不代表账号发生变化。
     quint64 m_sourceGeneration = 0;
     quint64 m_directoryGeneration = 0;

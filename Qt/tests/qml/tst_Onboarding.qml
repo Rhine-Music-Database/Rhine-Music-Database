@@ -244,6 +244,60 @@ Item {
             verify(guide.showPlatformIcon)
         }
 
+        function findText(item, label) {
+            if (item instanceof Text && item.visible && item.text === label) {
+                return item
+            }
+            for (const child of item.children) {
+                const found = findText(child, label)
+                if (found) {
+                    return found
+                }
+            }
+            return null
+        }
+
+        function test_appleSubscription() {
+            guide.width = 375
+            guide.height = 680
+            const connected = {community: false, appleMusic: true, authorization: 3}
+            const offer = "查看 Apple 官方订阅方案"
+            const retry = "重新检查订阅"
+            showPage("platform", Object.assign({}, connected, {subscription: "checking", busy: true}))
+            verify(!guide.isSubscriptionWarning)
+            verify(!findButton(guide, "继续  →").enabled)
+            guide.move(1)
+            compare(panel.lastAction, "")
+            showPage("platform", Object.assign({}, connected, {subscription: "none", canSubscribe: true}))
+            verify(guide.isSubscriptionWarning)
+            compare(guide.heroStatusBadge, "warning")
+            verify(findText(guide, "未检测到有效订阅"))
+            verify(findText(guide, "所有功能均不可用"))
+            verify(findText(guide, "由 Apple 官方提供与收费"))
+            compare(findButton(guide, "稍后订阅  →").variant, "subtle")
+            compare(panel.lastAction, "")
+            click(offer, "onboarding:subscribe")
+            click(retry, "onboarding:check-subscription")
+            click("稍后订阅  →", "onboarding:appearance")
+            showPage("platform", Object.assign({}, connected, {subscription: "none", canSubscribe: false}))
+            verify(guide.isSubscriptionWarning)
+            verify(!findButton(guide, offer).visible)
+            compare(findButton(guide, retry).variant, "primary")
+            click(retry, "onboarding:check-subscription")
+            showPage("platform", Object.assign({}, connected, {subscription: "unknown"}))
+            verify(!guide.isSubscriptionWarning)
+            verify(!findButton(guide, offer).visible)
+            click("稍后检查  →", "onboarding:appearance")
+            showPage("platform", Object.assign({}, connected, {subscription: "vip"}))
+            verify(!guide.isSubscriptionWarning)
+            compare(guide.heroStatusBadge, "success")
+            verify(!findButton(guide, offer).visible)
+            verify(!findButton(guide, retry).visible)
+            verify(!findText(guide, "所有功能均不可用"))
+            compare(findButton(guide, "继续  →").variant, "primary")
+            click("继续  →", "onboarding:appearance")
+        }
+
         function test_apple() {
             guide.width = 375
             guide.height = 680

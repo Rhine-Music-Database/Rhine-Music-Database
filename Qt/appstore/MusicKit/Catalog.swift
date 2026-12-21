@@ -184,6 +184,7 @@ enum Catalog {
             let status = try await MusicSubscription.current
             return [
                 "vipLevel": status.canPlayCatalogContent ? "vip" : "none",
+                "canBecomeSubscriber": status.canBecomeSubscriber,
                 "cloudLibrary": status.hasCloudLibraryEnabled,
             ] as Object
         case "userPlaylists":

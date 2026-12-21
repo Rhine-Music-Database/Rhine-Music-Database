@@ -446,6 +446,8 @@ Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConne
     if (!offline && !remote) {
         AppleMusic::observe([owner = QPointer(this)] {
             if (owner) emit owner->mediaChanged();
+        }, [owner = QPointer(this)] {
+            if (owner) emit owner->appleSubscriptionChanged();
         });
     }
 #endif

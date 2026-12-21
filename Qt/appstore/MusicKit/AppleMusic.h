@@ -8,7 +8,7 @@
 namespace AppleMusic {
 QJsonObject descriptor();
 void request(const QString &operation, const QJsonArray &arguments, std::function<void(QJsonObject)> reply);
-void observe(std::function<void()> notify);
+void observe(std::function<void()> notify, std::function<void()> subscription = {});
 QVariantMap state();
 void setQueue(const QJsonArray &tracks, const QString &mode);
 void control(const QString &action, double value);
