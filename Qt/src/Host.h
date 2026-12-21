@@ -1,5 +1,8 @@
 #pragma once
 #include "AudioPlayer.h"
+#ifdef RHINE_MUSICKIT
+#include "AppleResponseCache.h"
+#endif
 #ifdef RHINE_ECHO_SIREN_TEST
 #include "EchoSiren.h"
 #endif
@@ -144,6 +147,9 @@ class Host : public QObject {
     QImage image(const QString &key) const;
     void fixtureImage(const QString &key, const QImage &image);
     PlaybackDiagnostics playbackDiagnostics;
+#ifdef RHINE_MUSICKIT
+    AppleResponseCache appleResponses;
+#endif
     void enablePlaybackDiagnostics(bool enabled);
     QJsonObject playbackSnapshot() const;
     QString root;

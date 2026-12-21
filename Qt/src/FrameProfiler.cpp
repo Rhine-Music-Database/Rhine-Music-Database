@@ -1113,6 +1113,9 @@ bool FrameProfiler::startRecording() {
         m_omittedTraceFrames = 0;
         m_capture.store(true, std::memory_order_relaxed);
     }
+#ifdef RHINE_MUSICKIT
+    m_engine->host.appleResponses.startRecording();
+#endif
     m_engine->host.playbackDiagnostics.start();
     m_audioReport = {};
     m_recording = true;
@@ -1149,6 +1152,9 @@ bool FrameProfiler::saveRecording() {
         m_engine->host.playbackDiagnostics.record("snapshot", m_engine->host.playbackSnapshot());
         m_engine->host.playbackDiagnostics.stop();
         m_audioReport = m_engine->host.playbackDiagnostics.report();
+#ifdef RHINE_MUSICKIT
+        m_audioReport["appleResponseCache"] = m_engine->host.appleResponses.report();
+#endif
     }
     m_recording = false;
     QJsonArray trace;

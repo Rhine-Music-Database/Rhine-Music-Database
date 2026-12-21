@@ -258,6 +258,9 @@ void LyricsController::clear() {
 
 /** 清除歌词缓存；当前文档由调用方决定是否按同一首歌重新读取。 */
 void LyricsController::clearCache(StorageCoordinator::Completion done) {
+#ifdef RHINE_MUSICKIT
+    m_host->appleResponses.clear();
+#endif
     ++m_cacheGeneration;
     const auto entries = m_cache.size();
     m_cache = {};
@@ -401,7 +404,7 @@ void LyricsController::load(const QJsonObject &track, bool retry) {
     status = "loading";
     message = QStringLiteral("正在读取歌词…");
     emit changed();
-    api("apple").call("lyrics", {track}, [this, request](MusicReply reply) {
+    api("apple").call("lyrics", {track}, [this, request, retry](MusicReply reply) {
         auto doc = reply.value.toObject();
 #ifdef USE_MUSICKIT_MOCK
         const bool allowed = doc["source"] == "mock";
@@ -450,8 +453,8 @@ void LyricsController::load(const QJsonObject &track, bool retry) {
             }
             doc[rowKey] = rows;
             accept(doc, request, false);
-        }, alive);
-    }, valid(request));
+        }, alive, retry);
+    }, valid(request), retry);
     return;
 #endif
     if (track["provider"] == "local") {

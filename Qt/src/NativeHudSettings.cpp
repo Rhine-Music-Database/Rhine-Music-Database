@@ -1798,6 +1798,12 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
 #endif
         storageRow(110, "STORAGE", QStringLiteral("结构化与图片缓存"), QStringLiteral("清除缓存"), "cache:clear",
                    QStringLiteral("清除缓存"), cacheMessage.isEmpty() ? storageUsage : cacheMessage);
+#ifdef RHINE_MUSICKIT
+        if (m_contentSink) {
+            m_contentSink->text(QStringLiteral("歌词、曲目信息与歌单详情会暂存在本机，方便再次打开。"));
+        }
+        text(m_host->appleResponses.summary(), body.left(), body.top() + vertical(276), 14, "regular", 0, muted);
+#endif
         storageRow(212, {}, QStringLiteral("搜索与播放历史"), QStringLiteral("清除历史"), "history:clear",
                    QStringLiteral("清除历史"), {});
         return;

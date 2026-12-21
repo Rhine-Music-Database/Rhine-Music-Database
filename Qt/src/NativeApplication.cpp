@@ -328,6 +328,7 @@ void NativeApplication::initialize() {
             if (!m_host->authenticated()) {
                 music.logout();
             } else {
+                m_host->appleResponses.invalidateCatalog();
                 music.refreshAccountFeatures();
                 music.refreshApplePlaylists();
             }

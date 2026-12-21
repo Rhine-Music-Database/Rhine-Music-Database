@@ -681,27 +681,47 @@ void Host::requestJson(QString route, QJsonObject values, JsonReply callback) {
         callback({}, QStringLiteral("请先连接 Apple Music"));
         return;
     }
-    const bool trace = audioDiagnosticsEnabled && nativeOperation == "playback";
-    const int session = playbackDiagnostics.session();
-    const int serial = trace ? ++diagnosticRequestSerial : 0;
-    if (trace) {
-        recordPlaybackDiagnostic("request-start", {{"operation", 1}, {"requestSerial", serial}});
-    }
-    AppleMusic::request(nativeOperation, values["args"].toArray(),
-                        [owner = QPointer(this), callback = std::move(callback), trace, session, serial](QJsonObject body) {
-        if (owner && !owner->stopped) {
-            if (trace && session == owner->playbackDiagnostics.session()) {
-                owner->recordPlaybackDiagnostic("request-finish", {{"operation", 1}, {"requestSerial", serial},
-                    {"serviceCode", body["code"]}, {"musicKitStage", body["musicKitStage"]},
-                    {"musicKitError", body["musicKitError"]}});
+    const auto args = values["args"].toArray();
+    const bool forceRead = values["_bypassCache"].toBool();
+    const auto ticket = appleResponses.lookup(cacheManager(), epoch, nativeOperation, args, forceRead);
+    appleResponses.resolve(
+        cacheManager(), ticket, forceRead,
+        [this, nativeOperation, args, callback = std::move(callback),
+         requestEpoch = epoch](const AppleResponseCache::Read &read) {
+            if (stopped || epoch != requestEpoch) {
+                return;
             }
-            if (body.isEmpty()) {
-                callback({}, QStringLiteral("Apple Music 响应无效"));
-            } else {
-                callback({{"body", body}}, {});
+            if (!read.hit.isEmpty()) {
+                callback({{"body", read.hit}, {"_metadataCacheHit", true}}, {});
+                return;
             }
-        }
-    });
+            const bool trace = audioDiagnosticsEnabled && nativeOperation == "playback";
+            const int session = playbackDiagnostics.session();
+            const int serial = trace ? ++diagnosticRequestSerial : 0;
+            if (trace) {
+                recordPlaybackDiagnostic("request-start", {{"operation", 1}, {"requestSerial", serial}});
+            }
+            AppleMusic::request(nativeOperation, args,
+                                [owner = QPointer(this), callback = std::move(callback), trace, session,
+                                 serial, read](QJsonObject body) {
+                                    if (owner && !owner->stopped) {
+                                        owner->appleResponses.finish(owner->cacheManager(), read, body);
+                                        if (trace && session == owner->playbackDiagnostics.session()) {
+                                            owner->recordPlaybackDiagnostic(
+                                                "request-finish", {{"operation", 1},
+                                                                   {"requestSerial", serial},
+                                                                   {"serviceCode", body["code"]},
+                                                                   {"musicKitStage", body["musicKitStage"]},
+                                                                   {"musicKitError", body["musicKitError"]}});
+                                        }
+                                        if (body.isEmpty()) {
+                                            callback({}, QStringLiteral("Apple Music 响应无效"));
+                                        } else {
+                                            callback({{"body", body}}, {});
+                                        }
+                                    }
+                                });
+        });
     return;
 #endif
     // 跳过缓存标记只作用于宿主层，不在缓存键和下游插件参数中透传。
@@ -1365,6 +1385,11 @@ void Host::logout() {
     }
     mediaControl("stop");
 #ifdef RHINE_MUSICKIT
+    appleResponses.clear();
+    if (m_cacheManager) {
+        m_cacheManager->clear("metadata", [](QJsonObject) {});
+        m_cacheManager->clear("lyrics", [](QJsonObject) {});
+    }
     AppleMusic::reset();
     setPreference("apple-connected", "");
 #endif
@@ -1710,6 +1735,9 @@ void Host::trimMemory(const QStringList &retainedImages) {
         }
     }
     // 请求结果仍可从磁盘按需读取；保留当前 HUD 图片，避免恢复后二维码或封面空白。
+#ifdef RHINE_MUSICKIT
+    appleResponses.trimMemory();
+#endif
     cache.clear();
     images.clear();
     thumbnailImages.clear();
@@ -2017,6 +2045,9 @@ void Host::invalidateMetadata() {
 
 /** 先作废内存请求，再在后台清理旧版磁盘缓存。清理期间暂停磁盘读写。 */
 void Host::clearMetadata(StorageCoordinator::Completion done) {
+#ifdef RHINE_MUSICKIT
+    appleResponses.invalidateCatalog();
+#endif
     ++metadataRevision;
     cache.clear();
     if (offline) {
@@ -2117,6 +2148,10 @@ QJsonObject Host::clearNetworkImages() {
 }
 /** 清除可重建的缓存；登录凭据、账号设置与本地音乐库保持不变。 */
 void Host::clearCache() {
+#ifdef RHINE_MUSICKIT
+    appleResponses.clear();
+    if (m_cacheManager) m_cacheManager->clear("lyrics", [](QJsonObject) {});
+#endif
     clearNetworkImages();
     if (remote) {
         remote->request("host.clearCache", {}, [](QJsonObject, QString) {});
