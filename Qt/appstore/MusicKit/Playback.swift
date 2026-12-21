@@ -119,8 +119,17 @@ final class Playback {
     private var queueMode = ""
     private typealias Entry = MusicPlayer.Queue.Entry
 
+    private var installed: [PlaybackState.Upcoming] = []
+    private var lastEntryID: String?
+
     private func syncEntry() {
-        guard let next = progress.advance(to: player.queue.currentEntry?.id) else { return }
+        guard let id = player.queue.currentEntry?.id, id != lastEntryID else { return }
+        // MusicKit may assign fresh entry IDs when it prepares the queue.
+        let entries = player.queue.entries
+        guard entries.count == installed.count,
+            let index = entries.firstIndex(where: { $0.id == id }) else { return }
+        lastEntryID = id
+        guard let next = progress.advance(to: installed[index].entryID) else { return }
         trackID = next.trackID
         duration = next.duration
     }
@@ -156,7 +165,9 @@ final class Playback {
     }
 
     private func install(_ items: [MappedEntry], current: Entry) {
-        progress.install(items.map { $0.track }, current: current.id)
+        installed = items.map { $0.track }
+        lastEntryID = nil
+        progress.install(installed, current: current.id)
         player.queue = ApplicationMusicPlayer.Queue(items.map { $0.entry }, startingAt: current)
     }
 
@@ -221,6 +232,8 @@ final class Playback {
         queueMode = ""
         trackID = ""
         lastStatus = nil
+        installed = []
+        lastEntryID = nil
         progress.reset()
         pending?.cancel()
         pending = nil
