@@ -329,6 +329,7 @@ void NativeApplication::initialize() {
                 music.logout();
             } else {
                 music.refreshAccountFeatures();
+                music.refreshApplePlaylists();
             }
         }
 #endif

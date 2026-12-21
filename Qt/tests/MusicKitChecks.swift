@@ -180,12 +180,19 @@ struct MusicKitChecks {
         let detail = try await service.perform("detail", [list]) as! [Any]
         precondition((detail[0] as! Object).text("title") == "Updated")
         precondition(detail[2] as! [String] == ["101", "101"])
+        let playlists = try await service.perform("userPlaylists", []) as! Object
+        let favorites = (playlists["items"] as! [Object]).first { $0["appleFavorites"] as? Bool == true }!
+        precondition(favorites.text("title") == "喜爱歌曲")
+        let empty = try await service.perform("detail", [favorites]) as! [Any]
+        precondition((empty[2] as! [String]).isEmpty)
         _ = try await service.perform("mutate", ["/like", ["id": "101", "like": true] as Object])
         let states = try await service.perform("likedState", [["101"]]) as! Object
         precondition(states.text("101") == "subscribed")
         let library = try await service.perform("likedSongs", [0]) as! Object
         let flags = library.object("favoriteStates")
         precondition(flags.text("101") == "subscribed" && flags.text("102") == "not-subscribed")
+        let updated = try await service.perform("detail", [favorites]) as! [Any]
+        precondition(updated[2] as! [String] == ["101"])
         print("MusicKit Mock scenarios passed")
     }
 #endif
@@ -231,6 +238,11 @@ struct MusicKitChecks {
             "relationships": ["catalog": ["data": [counterpart]]]])!
         precondition(linked.text("cover") == "https://is1-ssl.mzstatic.com/sample/1024x1024bb.jpg")
         let local = Resources.item(["type": "library-songs", "id": "i.private", "attributes": ["name": "导入"]])!
+        for (editable, visible, expected) in [(false, false, true), (true, false, false), (false, true, false)] {
+            let attrs: Object = ["name": "喜爱歌曲", "canEdit": editable, "isPublic": visible,
+                "hasCatalog": true, "playParams": ["globalId": "pl.test"]]
+            precondition(Resources.isFavoritePlaylist(["type": "library-playlists", "attributes": attrs]) == expected)
+        }
         let marker: Object = ["type": "library-songs", "id": "i.marker",
             "attributes": ["name": "标题", "durationInMillis": 1086] as Object]
         precondition(Resources.item(marker) == nil)

@@ -129,6 +129,26 @@ static QString hudFontFile(const QString &root, const QString &weight) {
 #endif
 }
 
+// QRawFont 必须在创建它的线程使用。场景图和预取线程只共享字形轮廓与度量。
+static QHash<QString, QRawFont> &threadFonts(const QString &root) {
+    thread_local QString cachedRoot;
+    thread_local QHash<QString, QRawFont> cache;
+    if (cache.isEmpty() || cachedRoot != root) {
+        QHash<QString, QRawFont> loaded;
+        for (auto weight : {"light", "regular", "demibold", "bold"}) {
+            loaded.insert(weight, QRawFont(hudFontFile(root, weight), 1000, QFont::PreferNoHinting));
+        }
+        loaded.insert("symbols", QRawFont(root + "/NotoSansSymbols2-Regular.ttf", 1000, QFont::PreferNoHinting));
+        cache.swap(loaded);
+        cachedRoot = root;
+    }
+    return cache;
+}
+
+const QHash<QString, QRawFont> &Glyphs::fontsForCurrentThread() const {
+    return QThread::currentThread() == thread() ? ownerFonts : threadFonts(resourceRoot);
+}
+
 Glyphs::Glyphs(const QString &root) : Glyphs(root, nullptr) {
 }
 
@@ -142,14 +162,14 @@ Glyphs::Glyphs(const QString &root, const QHash<QString, QString> *registeredFam
     }
     for (auto weight : {"light", "regular", "demibold", "bold"}) {
         const auto file = hudFontFile(root, weight);
-        fonts[weight] = QRawFont(file, 1000, QFont::PreferNoHinting);
+        ownerFonts[weight] = QRawFont(file, 1000, QFont::PreferNoHinting);
         if (!registeredFamilies) {
             const int id = QFontDatabase::addApplicationFont(file);
             applicationFonts.append(id);
             layoutFamilies[weight] = QFontDatabase::applicationFontFamilies(id).value(0);
         }
     }
-    fonts["symbols"] = loadFont(root + "/NotoSansSymbols2-Regular.ttf");
+    ownerFonts["symbols"] = loadFont(root + "/NotoSansSymbols2-Regular.ttf");
 #ifndef RHINE_APP_STORE
     const auto data = load(root + "/misans-glyphs.json");
     for (auto font = data.begin(); font != data.end(); ++font) {
@@ -198,6 +218,7 @@ bool Glyphs::needsLayout(const QString &text, const QString &weight) {
     if (const auto cached = layoutRequired.object(key)) {
         return *cached;
     }
+    const auto &fonts = fontsForCurrentThread();
     const auto font = fonts.value(weight, fonts["regular"]);
     const auto symbols = fonts["symbols"];
     bool required = false;
@@ -394,6 +415,7 @@ double Glyphs::widthAtSize(const QString &text, double size, const QString &weig
     if (const auto cached = widths.object(key)) {
         return *cached;
     }
+    const auto &fonts = fontsForCurrentThread();
     if (needsLayout(text, weight)) {
         const auto result = layoutText(text, weight, size > 0 ? tracking * 1000 / size : 0, fonts).advance * size;
         widths.insert(key, new double(result));
@@ -444,17 +466,13 @@ void Glyphs::prefetch(const QVector<QPair<QString, QString>> &items) {
     // 跳词或切歌时只保留最新的待处理批次，避免预取落在播放进度之后。
     m_prefetchPool.clear();
     m_prefetchPool.start([this, pending = std::move(pending)] {
-        // QRawFont 只能在创建它的线程中使用，后台仅与绘制线程共享缓存的轮廓。
-        thread_local QHash<QString, QRawFont> workerFonts;
+        QHash<QString, QRawFont> *loaded = nullptr;
         if (!Rhine::runPoolTask("glyph-prefetch", [&] {
-                if (workerFonts.isEmpty() && !m_stoppingPrefetch.load()) {
-                    for (auto weight : {"light", "regular", "demibold", "bold"}) {
-                        const auto file = hudFontFile(resourceRoot, weight);
-                        workerFonts.insert(weight, QRawFont(file, 1000, QFont::PreferNoHinting));
-                    }
-                    const auto symbols = resourceRoot + "/NotoSansSymbols2-Regular.ttf";
-                    workerFonts.insert("symbols", QRawFont(symbols, 1000, QFont::PreferNoHinting));
+                if (m_stoppingPrefetch.load()) {
+                    return;
                 }
+                auto &workerFonts = threadFonts(resourceRoot);
+                loaded = &workerFonts;
                 for (const auto &item : pending) {
                     if (m_stoppingPrefetch.load()) {
                         return;
@@ -468,8 +486,8 @@ void Glyphs::prefetch(const QVector<QPair<QString, QString>> &items) {
                         }
                     }
                 }
-            })) {
-            workerFonts.clear();
+            }) && loaded) {
+            loaded->clear();
         }
     });
 }
@@ -480,6 +498,7 @@ QVariantMap Glyphs::bounds(QString value, double size, QString weight) {
 
 QVariantMap Glyphs::boundsAtSize(const QString &value, double size, const QString &weight) {
     QMutexLocker lock(&mutex);
+    const auto &fonts = fontsForCurrentThread();
     if (needsLayout(value, weight)) {
         QTransform transform;
         transform.translate(0, size * 1.044);
@@ -511,6 +530,7 @@ double Glyphs::inset(QString text, double size, QString weight) {
     if (text.isEmpty()) {
         return 0;
     }
+    const auto &fonts = fontsForCurrentThread();
     if (needsLayout(text, weight)) {
         return layoutText(text, weight, 0, fonts).path.boundingRect().x() * size / 1000;
     }
@@ -591,6 +611,7 @@ QPainterPath Glyphs::textPath(const QString &value, double x, double y, double s
     QTransform transform;
     transform.translate(x, y + size * 1.044);
     transform.scale(size / 1000, -size / 1000);
+    const auto &fonts = fontsForCurrentThread();
     if (needsLayout(value, weight)) {
         return transform.map(layoutText(value, weight, 0, fonts).path);
     }
@@ -612,6 +633,7 @@ QPainterPath Glyphs::textPath(const QString &value, double x, double y, double s
 void Glyphs::text(QPainter &c, QString value, double x, double y, double size, QString weight,
                   double tracking, QColor ink) {
     QMutexLocker lock(&mutex);
+    const auto &fonts = fontsForCurrentThread();
     if (needsLayout(value, weight)) {
         const auto shaped = layoutText(value, weight, size > 0 ? tracking * 1000 / size : 0, fonts);
         c.save();
@@ -1213,6 +1235,7 @@ QRect Glyphs::rasterCommandBounds(const QJsonArray &command, const QTransform &t
         glyphTransform.scale(size / 1000, -size / 1000);
         bounds = bounds.united(glyphTransform.mapRect(glyph.path.controlPointRect()));
     };
+    const auto &fonts = fontsForCurrentThread();
     if (needsLayout(value, weight)) {
         addBounds(layoutText(value, weight, size > 0 ? tracking * 1000 / size : 0, fonts), x);
     } else {

@@ -132,6 +132,7 @@ class MusicLibrary : public QObject {
         return provider == "siren";
     }
     void refreshLocal();
+    void refreshApplePlaylists();
     void ensureLocalCollections();
     static QString localLikedPlaylistId();
     static bool isLocalLikedItem(const QJsonObject &value);
@@ -452,6 +453,10 @@ class MusicLibrary : public QObject {
     void scheduleArchiveRevalidation();
     void advanceArchiveLoads();
     void archivePlaylistEdited(const QString &id, bool tracksChanged);
+    void appleFavoriteAdded(const QJsonObject &song);
+    void scheduleAppleFavorites(int attempt = 0);
+    QJsonArray m_pendingAppleFavorites;
+    quint64 m_appleFavoriteRefresh = 0;
     void activateArchiveColumn(const QString &key, bool play = false, bool preserveDetail = false,
                                Change change = Change::General, const QJsonObject &playbackSong = {},
                                bool followingPlayback = false,

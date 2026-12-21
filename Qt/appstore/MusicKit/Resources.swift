@@ -105,6 +105,17 @@ enum Resources {
         return library.isEmpty ? [id] : ["library-" + (try identifier(library)), id]
     }
 
+    // Library playlists do not expose a dedicated favorites type. Exclude
+    // editable and public namesakes before matching the localized system name.
+    static func isFavoritePlaylist(_ row: Object) -> Bool {
+        let a = row.object("attributes")
+        guard row.text("type") == "library-playlists", a["canEdit"] as? Bool == false,
+            a["isPublic"] as? Bool == false, a["hasCatalog"] as? Bool == true,
+            !a.object("playParams").text("globalId").isEmpty else { return false }
+        return ["喜爱歌曲", "喜爱的歌曲", "喜愛歌曲", "喜愛的歌曲", "最愛歌曲", "最愛的歌曲",
+            "Favorite Songs", "Favourite Songs"].contains(a.text("name"))
+    }
+
     static func item(_ row: Object) -> Object? {
         let type = row.text("type")
         let library = type.hasPrefix("library-")
@@ -129,12 +140,15 @@ enum Resources {
             .replacingOccurrences(of: "{w}", with: "1024").replacingOccurrences(of: "{h}", with: "1024")
         let canAdd = library && kind == "playlist" && a["canEdit"] as? Bool == true
         let owned = canAdd && createdHere(raw)
+        let favoritePlaylist = isFavoritePlaylist(row)
         let artists = edges.object("artists").rows.map {
             ["id": $0.text("id"), "name": $0.object("attributes").text("name")]
         }
         return [
             "id": id, "key": "apple:\(kind):\(id)", "kind": kind, "provider": "apple",
-            "catalogId": catalog, "libraryId": library ? raw : "", "title": a.text("name"),
+            "catalogId": catalog, "libraryId": library ? raw : "",
+            "title": favoritePlaylist ? "喜爱歌曲" : a.text("name"),
+            "appleFavorites": favoritePlaylist, "lastModifiedDate": a.text("lastModifiedDate"),
             "album": a.text("albumName"), "albumID": edges.object("albums").rows.first?.text("id") ?? "",
             "artist": a["artistName"] as? String ?? a.text("curatorName"), "artists": artists,
             "creatorID": owned ? "apple" : "", "owned": owned, "canAddTracks": canAdd, "date": a.text("releaseDate"),

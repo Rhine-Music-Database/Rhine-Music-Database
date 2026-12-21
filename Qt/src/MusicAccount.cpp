@@ -241,6 +241,9 @@ void MusicLibrary::restoreAccount(Completion done, bool bypassCache) {
             if (result.ok() && pending > 0) {
                 loadMoreSource(pending);
             }
+            if (result.ok() && isAppleMusic() && (!lists[2].isEmpty() || !lists[3].isEmpty())) {
+                refreshApplePlaylists();
+            }
             if (discardArchive) {
                 emit archiveCollectionCacheCleared();
             }

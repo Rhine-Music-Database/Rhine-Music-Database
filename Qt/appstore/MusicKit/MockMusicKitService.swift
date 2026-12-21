@@ -95,7 +95,11 @@ final class MockMusicKitService: MusicServiceProtocol {
         switch op {
         case "resolveLink": return try Resources.resolveLink(first)
         case "mutate": return try mutate(first, args.dropFirst().first as? Object ?? [:])
-        case "userPlaylists": return try page(items("library-playlists") + items("playlists"))
+        case "userPlaylists":
+            let favorite: Object = ["type": "library-playlists", "id": "p.favorites",
+                "attributes": ["name": "Favorite Songs", "canEdit": false, "isPublic": false,
+                    "hasCatalog": true, "playParams": ["globalId": "pl.mock"]] as Object]
+            return try page([favorite] + items("library-playlists") + items("playlists"))
         case "account": return ["uid": "apple", "nickname": "Echo Mock"]
         case "vip": return ["vipLevel": scenario == .unsubscribed ? "none" : "vip", "cloudLibrary": false] as Object
         case "search", "discover", "likedSongs", "likedAlbums", "artistAlbums", "trackPage":
@@ -122,6 +126,10 @@ final class MockMusicKitService: MusicServiceProtocol {
                     .contains { $0.localizedCaseInsensitiveContains(first) }
             })
         case "detail":
+            if ref.text("id") == "library-p.favorites" {
+                let songs = items("songs").compactMap(Resources.item).filter { favorites.contains("song:" + $0.text("id")) }
+                return [ref, songs, songs.map { $0.text("id") }] as [Any]
+            }
             guard let row = rows.first(where: { Resources.item($0)?.text("id") == ref.text("id") }),
                 let item = Resources.item(row) else { throw MusicFailure.invalid }
             let tracks = row.object("relationships").object("tracks").rows.compactMap { song($0.text("id")) }

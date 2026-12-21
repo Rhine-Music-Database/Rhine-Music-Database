@@ -77,7 +77,8 @@ class Glyphs : public QObject {
     QRecursiveMutex mutex;
     QHash<QString, Glyph> glyphs;
     QHash<QString, QList<Glyph>> lettering;
-    QHash<QString, QRawFont> fonts;
+    QHash<QString, QRawFont> ownerFonts;
+    const QHash<QString, QRawFont> &fontsForCurrentThread() const;
     QCache<QString, QPainterPath> paths{1024};
     QCache<QString, double> widths{1024};
     QCache<QString, QStringList> wrapped{128 * 1024};

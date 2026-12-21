@@ -144,7 +144,12 @@ enum Catalog {
         guard let row = response.rows.first, var item = Resources.item(row) else { throw MusicFailure.invalid }
         var songs: [Object] = []
         if kind == "playlist" || kind == "album" {
-            let rows = try await all(path + "/tracks")
+            let favorites = ref["appleFavorites"] as? Bool == true || item["appleFavorites"] as? Bool == true
+            if favorites {
+                item["appleFavorites"] = true
+                item["title"] = "喜爱歌曲"
+            }
+            let rows = try await all(path + "/tracks", favorites ? ["include": "catalog"] : [:])
             songs = rows.filter { $0.text("type").hasSuffix("songs") }.compactMap(Resources.item)
             item["trackCount"] = songs.count
         }
