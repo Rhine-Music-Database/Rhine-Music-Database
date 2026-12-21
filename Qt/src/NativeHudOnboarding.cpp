@@ -3,6 +3,9 @@
 #include "ProviderRegistry.h"
 #include <QBuffer>
 #include <QImage>
+#ifdef RHINE_MUSICKIT
+#include <QTimer>
+#endif
 #if RHINE_SENTRY
 #include "SentryTelemetry.h"
 #endif
@@ -105,6 +108,15 @@ QJsonObject NativeHud::onboardingState() const {
         guide["active"] = RhineSentry::active();
 #endif
     }
+#ifdef RHINE_MUSICKIT
+    if (m_onboardingFinishing) {
+        guide["finishing"] = true;
+        const auto stage = m_music->pluginArchivePreloadStage();
+        guide["finishStatus"] = stage == MusicLibrary::PluginArchivePreload::Catalog
+                                    ? QStringLiteral("正在读取歌单目录…")
+                                    : QStringLiteral("正在预载资料库曲目…");
+    }
+#endif
     return guide;
 }
 
@@ -193,6 +205,75 @@ bool NativeHud::deferForOnboarding(std::function<void()> work) {
     return true;
 }
 
+void NativeHud::completeOnboarding() {
+    endOnboardingLogin(true);
+#ifdef RHINE_MUSICKIT
+    m_onboardingPreloadActive = false;
+    m_onboardingFinishing = false;
+    if (m_onboardingPreloadTimer) {
+        m_onboardingPreloadTimer->stop();
+    }
+    m_music->finishPluginArchivePreload();
+#endif
+    m_host->setPreference("onboarding", "done");
+    m_onboardingPage.clear();
+    // 引导期间完成登录时，此时才初始化资料库。
+    if (auto work = std::exchange(m_onboardingDeferred, {})) {
+        work();
+    }
+    m_host->invalidate();
+}
+
+#ifdef RHINE_MUSICKIT
+void NativeHud::beginOnboardingPreload() {
+    if (m_onboardingPreloadActive || !m_host->authenticated() || m_music->uid.isEmpty() ||
+        m_music->vipLevel == "none") {
+        return;
+    }
+    m_onboardingPreloadActive = true;
+    if (!m_onboardingPreloadTimer) {
+        m_onboardingPreloadTimer = new QTimer(this);
+        m_onboardingPreloadTimer->setSingleShot(true);
+        connect(m_onboardingPreloadTimer, &QTimer::timeout, this, [this] {
+            if (!m_onboardingPreloadActive) {
+                return;
+            }
+            m_onboardingPreloadActive = false;
+            m_music->finishPluginArchivePreload();
+            if (m_onboardingFinishing) {
+                completeOnboarding();
+            }
+        });
+    }
+    // 最多等待 12 秒，避免网络异常时将用户永久阻塞在引导完成页。
+    m_onboardingPreloadTimer->start(12000);
+    m_music->preloadPluginArchive();
+    updateOnboardingPreload();
+}
+
+void NativeHud::updateOnboardingPreload() {
+    if (!m_onboardingPreloadActive) {
+        return;
+    }
+    const auto stage = m_music->pluginArchivePreloadStage();
+    if (stage == MusicLibrary::PluginArchivePreload::Ready ||
+        stage == MusicLibrary::PluginArchivePreload::Deferred) {
+        m_onboardingPreloadActive = false;
+        if (m_onboardingPreloadTimer) {
+            m_onboardingPreloadTimer->stop();
+        }
+        m_music->finishPluginArchivePreload();
+        if (m_onboardingFinishing) {
+            completeOnboarding();
+        }
+        return;
+    }
+    if (m_onboardingFinishing) {
+        m_host->invalidate();
+    }
+}
+#endif
+
 void NativeHud::onboardingAction(const QString &command) {
     if (!m_onboardingInstall.isEmpty()) {
         return;
@@ -202,6 +283,13 @@ void NativeHud::onboardingAction(const QString &command) {
             closeModal();
         }
         endOnboardingLogin(true);
+#ifdef RHINE_MUSICKIT
+        m_onboardingPreloadActive = false;
+        m_onboardingFinishing = false;
+        if (m_onboardingPreloadTimer) {
+            m_onboardingPreloadTimer->stop();
+        }
+#endif
         m_onboardingDeferred = {};
         m_onboardingPage = "welcome";
         return;
@@ -214,24 +302,36 @@ void NativeHud::onboardingAction(const QString &command) {
         return;
     }
     if (command == "finish") {
-        endOnboardingLogin(true);
-        m_host->setPreference("onboarding", "done");
-        m_onboardingPage.clear();
-        // 引导期间完成登录时，此时才初始化资料库。
-        if (auto work = std::exchange(m_onboardingDeferred, {})) {
-            work();
+#ifdef RHINE_MUSICKIT
+        if (m_onboardingPreloadActive) {
+            updateOnboardingPreload();
         }
+        if (m_onboardingPreloadActive) {
+            m_onboardingFinishing = true;
+            m_host->invalidate();
+            return;
+        }
+#endif
+        completeOnboarding();
         return;
     }
     if (QStringList{"welcome", "platform", "appearance", "preset", "privacy"}.contains(command)) {
         endOnboardingLogin(true);
-#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_LOCAL)
+#ifdef RHINE_MUSICKIT
+        if (m_onboardingFinishing) {
+            return;
+        }
+#ifndef USE_MUSICKIT_LOCAL
         if (m_onboardingPage == "platform" && command == "appearance" &&
             (m_music->accountLoading || (m_host->authenticated() && m_music->vipLevel == "checking"))) {
             return;
         }
         if (command == "platform" && m_host->authenticated()) {
             m_music->refreshAccountFeatures();
+        }
+#endif
+        if (m_onboardingPage == "platform" && command == "appearance") {
+            beginOnboardingPreload();
         }
 #endif
         m_onboardingPage = command;

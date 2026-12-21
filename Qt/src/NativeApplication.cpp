@@ -183,6 +183,14 @@ NativeApplication::NativeApplication(Host *host, Glyphs *glyphs, NativeScene *sc
     connect(host, &Host::appleSubscriptionChanged, &music, &MusicLibrary::refreshAccountFeatures);
 #endif
     connect(&music, &MusicLibrary::pluginLoginSucceeded, this, [this] {
+#ifdef RHINE_MUSICKIT
+        // 商店版无初始化动画：引导页内改由第二页点击继续后预载，设置页重连直接后台预载。
+        if (hud.onboardingVisible()) {
+            return;
+        }
+        music.preloadPluginArchive();
+        return;
+#endif
         if (m_protectedStartup != ProtectedStartup::None) {
             return;
         }

@@ -166,7 +166,8 @@ FocusScope {
     }
 
     function move(delta) {
-        if (guide.installing || !visible || (delta > 0 && page === "platform" && guide.appleMusic && guide.busy)) {
+        if (guide.installing || guide.finishing === true || !visible ||
+            (delta > 0 && page === "platform" && guide.appleMusic && guide.busy)) {
             return
         }
         // 内嵌登录中返回只退出登录，回到平台列表。
@@ -1165,7 +1166,7 @@ FocusScope {
             anchors.right: parent.right
             width: viewport.width
             spacing: 12
-            enabled: !root.guide.installing
+            enabled: !root.guide.installing && root.guide.finishing !== true
             opacity: enabled ? 1 : 0.55
 
             OnboardingButton {
@@ -1184,8 +1185,13 @@ FocusScope {
                 // 无订阅警示态将底部「稍后订阅 →」降权为次级按钮，引导视线聚焦主操作按钮。
                 variant: root.isSubscriptionWarning ? "subtle" : "primary"
                 scaleText: root.scaleText
-                enabled: !(root.page === "platform" && root.guide.appleMusic && root.guide.busy)
+                loading: root.page === "privacy" && root.guide.finishing === true
+                enabled: !(root.page === "platform" && root.guide.appleMusic && root.guide.busy) &&
+                         root.guide.finishing !== true
                 text: {
+                    if (root.page === "privacy" && root.guide.finishing === true) {
+                        return root.guide.finishStatus || "正在加载资料库…"
+                    }
                     if (root.page === "welcome") {
                         return "开始设置  →"
                     }

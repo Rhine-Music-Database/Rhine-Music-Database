@@ -280,6 +280,9 @@ void MusicLibrary::preloadPluginArchive() {
     m_startupArchiveAccount = m_accountGeneration;
     m_startupArchiveTracksReady.reset();
     m_startupArchiveKey.clear();
+    if (!m_loginPlaylistCatalogReady.has_value() && (!lists[2].isEmpty() || !lists[3].isEmpty())) {
+        m_loginPlaylistCatalogReady = true;
+    }
     scheduleArchiveRefresh();
 }
 
@@ -389,6 +392,10 @@ void MusicLibrary::advanceArchiveLoads() {
         loadArchiveColumn(m_archiveKey, active->needsRevalidation);
         return;
     }
+    if (pluginArchivePreloadStage() == PluginArchivePreload::Tracks && m_startupArchiveKey.isEmpty() &&
+        active->loading && isOnlineArchivePlaylist(active->item)) {
+        m_startupArchiveKey = m_archiveKey;
+    }
     if (directoryLoading || m_archivePendingTrack ||
         (m_archiveOverviewTimer && m_archiveOverviewTimer->isActive())) {
         return;
@@ -414,7 +421,7 @@ void MusicLibrary::advanceArchiveLoads() {
                 m_archiveOrder.cbegin(), m_archiveOrder.cend(), [&](const auto &key) {
                     const auto &entry = m_archiveEntries.constFind(key).value();
                     return canLoad(key) && isOnlineArchivePlaylist(entry.item) &&
-                           entry.item["trackCount"].toInt(-1) != 0;
+                           (isAppleMusic() || entry.item["trackCount"].toInt(-1) != 0);
                 });
             if (available != m_archiveOrder.cend()) {
                 m_startupArchiveKey = *available;
@@ -422,6 +429,7 @@ void MusicLibrary::advanceArchiveLoads() {
                 return;
             }
             m_startupArchiveTracksReady = true;
+            changed();
         }
         if (directory && !directory->songs.isEmpty()) {
             return;
@@ -723,6 +731,7 @@ void MusicLibrary::refreshArchive() {
     advanceArchiveLoads();
     if (m_archiveKey.isEmpty() && pluginArchivePreloadStage() == PluginArchivePreload::Tracks) {
         m_startupArchiveTracksReady = true;
+        changed();
     }
 }
 

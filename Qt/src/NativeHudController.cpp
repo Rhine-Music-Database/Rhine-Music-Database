@@ -268,6 +268,9 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
     });
     connect(music, &MusicLibrary::invalidated, this,
             [this] { QTimer::singleShot(0, this, &NativeHud::continueSort); });
+#ifdef RHINE_MUSICKIT
+    connect(music, &MusicLibrary::invalidated, this, &NativeHud::updateOnboardingPreload);
+#endif
     m_lyricsControlsTimer.setSingleShot(true);
     m_lyricsControlsTimer.setTimerType(Qt::CoarseTimer);
     connect(&m_lyricsControlsTimer, &QTimer::timeout, this, [this] {

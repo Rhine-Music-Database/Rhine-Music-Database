@@ -312,5 +312,23 @@ Item {
             showPage("platform", {community: false, appleMusic: false})
             verify(!findButton(guide, "授权访问").visible)
         }
+
+        function test_finish_loading() {
+            guide.width = 375
+            guide.height = 680
+            panel.lastAction = ""
+            showPage("privacy", {
+                community: false,
+                appleMusic: true,
+                finishing: true,
+                finishStatus: "正在读取歌单目录…"
+            })
+            const finishButton = findButton(guide, "正在读取歌单目录…")
+            verify(finishButton && finishButton.visible && finishButton.loading && !finishButton.enabled)
+            verify(!findButton(guide, "上一步").enabled)
+            guide.move(1)
+            guide.move(-1)
+            compare(panel.lastAction, "")
+        }
     }
 }
