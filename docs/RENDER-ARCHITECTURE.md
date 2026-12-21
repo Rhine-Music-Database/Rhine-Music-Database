@@ -104,7 +104,7 @@ Windows 的 `RHINE_ENABLE_D3D12_BACKEND` 默认 ON；关闭该选项后默认链
 | 帧生成        | `fg`                            | `RHINE_FG`                                  | Apple 由设置页/偏好驱动，显式环境变量优先；Windows/Linux 仍以环境变量为排障入口 |
 
 非 Apple 的抗锯齿档位为 `off`、`fxaa`、`ssaa`、`msaa`、`taa`、`fsr`；旧的 `fsr1`/`fsr3` 配置会归一化为
-`fsr`。Android 未单独设置 `render-scale` 时默认 75%，桌面和 iOS 默认 100%；另外 Android 的离屏目标在设定值之上恒乘 0.9（`RenderModePolicy.h::AndroidRenderTargetDiscount`，`renderTargetFactor()` 先按 2× 封顶再乘），竖屏再叠 0.8（`AndroidPortraitRenderTargetDiscount`，合计 0.72×；朝向由 Flutter 每个快照下发 `portrait`，`EmbeddedSceneHost` 翻成 `RHINE_RENDER_PORTRAIT`，旋转下一帧生效），桌面与 iOS 为 1.0。设定值、性能面板「渲染 N%」与 CSV 的 `render_scale_requested` 都仍是设定值本身，折扣只落在像素数上。
+`fsr`。Android 未单独设置 `render-scale` 时默认 75%，桌面和 iOS 默认 100%；另外 Android 的离屏目标在设定值之上恒乘 0.9（`RenderModePolicy.h::AndroidRenderTargetDiscount`，`renderTargetFactor()` 先按 2× 封顶再乘），竖屏再叠 0.8（`AndroidPortraitRenderTargetDiscount`，合计 0.72×；纯 Qt FullMode 由 `Qt/src/AndroidWindow.cpp` 按实时窗口宽高写入 `RHINE_RENDER_PORTRAIT`，旋转下一帧生效），桌面与 iOS 为 1.0。设定值、性能面板「渲染 N%」与 CSV 的 `render_scale_requested` 都仍是设定值本身，折扣只落在像素数上。
 
 只有 Apple 的设置页显示帧生成项。Windows/Linux 不显示该项，旧的 `panel/fg` 偏好不会生效，只能通过
 启动时 `RHINE_FG` 排障；Apple 的 `panel/fg` 可以在运行期切换。
@@ -487,20 +487,20 @@ Engine::frame()/drawBuffers()
   `surfaceNoMrt` 兼容管线，时域/运动相关模式受后端能力限制。
 - 没有 FG；内容帧率通常高于呈现层接管模式。
 
-### 6.3 Android / GLES 策略
+### 6.3 Android（Vulkan / GLES）策略
 
-Android 与桌面 Linux 共享 `main.cpp` 的后端选择顺序，但实际图形后端通常是 `QRhi::OpenGLES2`
-（GLES 3.0），且没有桌面受控呈现层：
+Android 与桌面 Linux 共享 `main.cpp` 的后端选择顺序，没有桌面受控呈现层：
 
-- 默认优先 Vulkan，探测失败或用户显式选择时使用 GLES/OpenGL；`RHINE_GRAPHICS`、`QSG_RHI_BACKEND`
-  与设置页偏好的优先级同桌面 Linux。Android 的 `render-scale` 默认值为 75%，且实际离屏目标还要乘 0.9，可用
-  `RHINE_ANDROID_RENDER_SCALE=50..100` 或设置页覆盖。
+- 默认优先 Vulkan，探测失败或用户显式选择时回退到 QRhi OpenGL ES（GLES 3.0）；`RHINE_GRAPHICS`、
+  `QSG_RHI_BACKEND` 与设置页偏好的优先级同桌面 Linux。Android 的 `render-scale` 默认值为 75%，
+  实际渲染目标还要乘 0.9，竖屏再乘 0.8（合计 0.72），可用 `RHINE_ANDROID_RENDER_SCALE=50..100`
+  或设置页覆盖。
 - `AndroidRenderPolicy.h` 把移动端默认值集中管理：GLES 实例池、紧凑实例、跳过空闲运动、
   Globals 差分上传和深度不保留默认开启；`RHINE_ANDROID_RENDER_TUNING=0` 可整体回退旧默认。
   显式设置的 `RHINE_VK_INSTANCE_ARENA`、`RHINE_VK_COMPACT_INSTANCES`、`RHINE_VK_SKIP_IDLE_MOTION`、
   `RHINE_VK_DIFF_GLOBALS` 和 `RHINE_VK_DISCARD_UNUSED_DEPTH` 仍优先。
-- 冷纹理准入延迟在 Android 为 500ms，其它平台为 100ms；手指停稳后按标签/封面各最多 2 张/帧补齐，
-  避免 fling 期间为路过条目创建资源和产生 GUI 尖峰。
+- 冷纹理准入延迟默认 100ms，可用 `RHINE_TEXTURE_ADMISSION_MS` 覆盖或设为 0 关闭；手指停稳后按
+  标签/封面各最多 2 张/帧补齐，避免 fling 期间为路过条目创建资源和产生 GUI 尖峰。
 - GLES 表面图集保留 ETC2 RGB8 代码路径，但当前手写 ETC2 编码器已知输出错误，默认不启用；
   实际走 RGBA8。只有同时设置 `RHINE_BAKE_ETC2=1` 与 `RHINE_SURFACE_ETC2=1` 才进入该实验路径。
 - HUD 的脏区重绘、子矩形上传与命令相交预筛见第 2.9 节；Android 不创建 `PresentationShell`，也没有

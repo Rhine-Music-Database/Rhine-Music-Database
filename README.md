@@ -6,28 +6,126 @@
 
 本项目是对《明日方舟》特别映像「莱茵生命：访问」终端界面的非官方复刻。
 
-当前发布目标为 **Android Flutter 入口 + Flutter LiteMode + 纯 Qt FullMode**。Flutter 负责任务入口、模式选择和行动模式；选择驻派模式后由独立 Qt Activity 承担全部界面、3D、播放和插件运行时，不再通过 Flutter PlatformView 混挂业务页面。支持 Android 9（API 28）及以上、`arm64-v8a`。
+当前主发布目标为 **Android Flutter 入口 + Flutter LiteMode + 原生 Qt FullMode**，支持 Android 9（API 28）及以上，仅 `arm64-v8a`。Flutter `EntryActivity` 负责模式选择；选择驻派模式后由独立的 `QtActivityBase` Activity 接管窗口、3D、播放与插件运行时，选择行动模式后由 Flutter LiteMode 接管。两种模式处于同一应用进程，共用插件目录、凭据与缓存契约。
 
-Rhine Music Database 提供插件化多来源检索、账号登录、播放、同步歌词、关联 MV 与 Android 系统媒体控制。
-Android 仓库地址：[Flutter repo](https://github.com/Rhine-Music-Database/Rhine-Music-Database-Flutter)
+同一工作树还包含 **Linux x86_64 Flutter bundle** 构建目标：行动模式在 Flutter 进程内运行，驻派模式交接给 bundle 内的 Qt 桌面宿主与独立播放服务。Qt 原生桌面/iOS 源码与平台配置仍被共享原生层使用，但不属于当前 Android 发布链路；请勿把上游 `npm run build`、`npm run build:ios` 等旧命令套用到本仓库。
 
-Rhine Music Database 提供插件化多来源检索、账号登录、播放、同步歌词、本地音乐与关联 MV。
+Rhine Music Database 提供插件化多来源检索、账号登录、播放、同步歌词、评论、本地音乐、关联 MV 与系统媒体控制。
 
-默认支持**塞壬唱片**（官网音源）和**本地来源**，第三方音乐来源可在插件市场安装、启用或卸载。
+默认支持**塞壬唱片**（官网音源）和**本地来源**（本地音乐在桌面/Linux 目标启用，Android 能力表关闭），第三方音乐来源可在插件市场安装、启用、卸载或回滚。
 
 **音质和播放取决于账号权限；本项目不提供音乐下载。**
 
-[快速开始](#快速开始) · [功能列表](#功能列表) · [从源码构建](#从源码构建) · [Android 文档](docs/ANDROID.md)
+[快速开始](#快速开始) · [功能列表](#功能列表) · [架构](#架构) · [从源码构建](#从源码构建) · [Android 文档](docs/ANDROID.md) · [Linux 文档](docs/LINUX.md)
+
+## 快速开始
+
+Android 安装包请从 [GitHub Releases](https://github.com/Rhine-Music-Database/Rhine-Music-Database/releases) 获取。源码构建产物位于：
+
+```text
+build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk
+```
+
+Android 包只包含 `arm64-v8a`。debug 构建使用 Gradle 调试签名；release 只有在提供完整签名材料时才签名，否则保持未签名，不会回退到调试密钥。安装和升级需要使用同一签名。
+
+Linux Flutter bundle 产物位于：
+
+```text
+build/linux/x64/release/bundle/
+build/linux/x64/debug/bundle/
+```
+
+完整构建与运行说明见 [Android 构建与平台说明](docs/ANDROID.md) 和 [Linux 桌面（Flutter）](docs/LINUX.md)。
+
+## 功能列表
+
+勾选表示当前源码已实现；未勾选表示尚未实现，不代表承诺开发。不同模式与平台的能力边界以对应文档为准。
+
+### 第三方音乐平台与插件
+
+- [x] 歌曲、专辑、歌单、歌手搜索与分页
+- [x] 歌手歌曲分页与发行专辑
+- [x] 扫码、手机短信验证码及插件声明登录方式
+- [x] 喜欢歌曲与收藏歌单、专辑、歌手
+- [x] 创建、重命名、删除自己的歌单
+- [x] 歌曲加入或移出歌单
+- [x] 每日推荐、推荐歌单、排行榜、新专辑、分类歌单
+- [x] 面板内播放与插件声明的官方客户端入口
+- [x] 登录平台的播放生命周期与听歌时长上报
+- [x] 同步歌词、逐句滚动、评论与关联 MV
+- [x] 插件安装、启用、禁用、更新、回滚与即时重载
+- [x] 官方/第三方来源区分，安装与回滚保留来源收据
+- [x] Node 受控模块加载，限制高危内置模块、原生扩展与目录越界
+- [ ] 云盘、电台
+
+插件协议与维护说明见 [插件系统](docs/插件系统.md)，SDK 契约见 [MusicBridge 插件 SDK](MusicBridge/plugins/sdk/README.md)。
+
+### 行动模式（Flutter LiteMode）
+
+- [x] Android 使用 Flick Rust/Oboe；Linux 使用 Flick Rust/CPAL 音频链路
+- [x] EQ、AutoEQ、动态、FX、卷积 IR、扩展音量与防削波
+- [x] Android USB DAC（UAC2）直传、格式策略、原生 DSD、bit-perfect 与热插拔恢复
+- [x] 播放页实时显示输出采样率、位深、声道与码率
+- [x] 歌曲详情、歌词、评论、队列拖动重排与关联 MV
+- [x] 插件登录与平台设置直连，与完全模式共用账号和插件目录
+- [x] 按真实播放状态同步网易云听歌时长，上报失败不影响播放
+- [x] 播放、暂停、切歌、进度、音量、循环与随机播放
+- [x] 播放栏歌词入口、当前歌曲歌词页、点击跳词、单曲校准与离线缓存
+- [x] 搜索历史、播放历史、浅色/深色/跟随系统与减少动效
+- [x] 按歌手或专辑分组浏览已载入结果
+- [x] 多来源插件选择及账号、请求、缓存隔离
+- [x] 统一键盘绑定：桌面、Android 外接键盘与遥控器共用一套快捷键
+- [x] Linux GStreamer MV 播放与 MPRIS 系统媒体控制
+- [x] 内置 CLI Agent 终端平台与 MCP 能力桥，见 [CLI 终端平台](docs/CLI.md)
+
+### 驻派模式（原生 Qt FullMode）
+
+- [x] 首次启动引导、平台安装与登录引导、隐私说明
+- [x] 原生 3D 资料库、唱片盒、唱片与动画场景
+- [x] 响应式 HUD，支持横竖屏与桌面窗口尺寸切换
+- [x] 播放队列、歌词、评论、发现、搜索、资料库、歌单管理与设置
+- [x] 多来源插件直接选择与隔离账号、缓存及凭据
+- [x] 插件市场安装确认、官方/第三方来源提示与可恢复安装事务
+- [x] Android 使用 Qt Multimedia 的系统 MediaPlayer，并接入 `RhineMediaService` 的 MediaSession、通知与音频焦点
+- [x] Linux 使用 Qt 播放服务、桌面托盘、MPRIS、窗口与全屏控制
+- [x] Qt 桌面目标保留本地音乐索引、标签分组、红心收藏与喜欢列表、歌词/封面回退及忽略规则
+- [ ] Android 本地音乐与官方客户端交付（移动端能力表关闭）
+
+### 平台集成
+
+- [x] Android 9（API 28）及以上、`arm64-v8a`
+- [x] Android 文件导入插件包与沙箱内安装事务
+- [x] Android 前台媒体通知、锁屏与耳机/蓝牙按键
+- [x] Linux x86_64 Flutter bundle，含 Qt FullMode staging、Qt 播放服务与可重定位运行时
+- [x] Linux XDG 数据/缓存路径、`xdg-open` 与封面保存到图片目录
+- [x] Windows/macOS/iOS Qt 原生源码与平台配置保留在共享构建树中（非当前 Android 发布路径，见 [架构](docs/ARCHITECTURE.md)）
+
+Qt 原生层还保留 Windows/macOS/iOS 的上游能力，例如 Apple 平台的播放页 DSP（均衡器、前级增益、耳机串馈、立体声音效、动态压缩和限幅，默认关闭并在下次载入音轨时生效）、Windows 的桌面壁纸/任务栏/全屏与 WASAPI DSP、macOS/iOS Metal 渲染与 AVPlayer 音频后端。它们与移动端 capability matrix 分开维护，不能据此推断 Android 发布包拥有相同能力。
 
 ## 架构
+
 ![面板总览](Assets/previews/panel.webp)
 
-- **Flutter 入口：** `lib/entry/` 只负责模式选择和启动交接；`lib/lite/` 是独立的 Flutter 行动模式。
-- **Android 宿主：** Flutter `EntryActivity` 负责入口，Lite 与 Full 使用独立 Activity；媒体会话由各模式自己的 Android 实现承接。
-- **Qt FullMode：** `android/.../MainActivity.kt` 直接继承 `QtActivityBase`，Qt/C++ 独占窗口、HUD、3D 资料库、播放、插件和设置页面。
-- **Node 桥：** Android 不允许从应用私有目录启动独立可执行文件，Node.js 运行时以 `libnode.so` 编入进程，Worker 通过带随机令牌的本地连接与控制通道通信。
+```text
+Flutter 入口（lib/main.dart / lib/android_entrypoints.dart）
+  ├─ 驻派模式（FullMode）
+  │    ├─ Android: EntryActivity → 独立 QtActivityBase，Qt 独占窗口、3D、播放、HUD 与插件
+  │    └─ Linux:   PlatformEntryApp → LinuxModeHost → bundle/bin/rhine-fullmode
+  │                   → RhineMusicDatabase + RhinePlaybackService
+  └─ 行动模式（LiteMode）
+       └─ 独立 Flutter Activity / 进程内 LiteApp
+            → Flick Rust 音频 + Flutter UI + 内嵌 Node 插件桥
+```
 
-Flutter 入口只做模式交接；FullMode 与 LiteMode 的 UI 所有权互斥。插件目录、凭据和缓存路径属于两种模式的共享运行契约，必须保持一致。
+- **Flutter 入口：** `lib/entry/` 负责模式选择、持久化保存与启动交接；`lib/lite/` 是行动模式。
+- **Qt FullMode：** Android 由 `MainActivity : QtActivityBase` 承载；Linux 由 bundle 内 Qt 桌面宿主承载。两者都不由 Flutter 业务页面或生产 PlatformView 承载。
+- **保留的内嵌契约：** `lib/basic/`、`lib/platform/qt_platform_view.dart`、`QtPlatformViewHost.kt` 与相关 MethodChannel/测试继续保留，用于既有宿主契约与嵌入式路径；当前生产入口不把驻派模式挂到 Flutter PlatformView 中。
+- **Node 桥：** Android 以 `libnode.so` 在进程内启动 Node 运行时；Linux 行动模式使用随包 Node 或 `node`，由本地回环与随机令牌握手；插件业务 Worker 与控制 Worker 分离。
+- **共享数据契约：** 插件目录、凭据、缓存与会话路径在 FullMode 与 LiteMode 间保持一致。Android 位于应用沙箱，Linux 遵循 XDG 目录。
+
+### 界面预览
+
 <table>
   <tr>
     <td width="50%"><img src="Assets/previews/detail.webp" alt="歌曲详情" /></td>
@@ -71,211 +169,72 @@ Flutter 入口只做模式交接；FullMode 与 LiteMode 的 UI 所有权互斥�
   </tr>
 </table>
 
-
-
-## 快速开始
-
-### 获取应用
-
-请从 [GitHub Releases](https://github.com/Rhine-Music-Database/Rhine-Music-Database/releases) 下载对应平台的安装包。源码构建产物位于：
-
-```text
-build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
-```
-
-debug 构建对应：
-
-Apple 平台可在设置的播放页调整均衡器、前级增益、耳机串馈、立体声音效、动态压缩和限幅。音效默认关闭，修改在下次载入音轨时生效。启用音效后，需要变速对拍的过渡改用原速淡入淡出。仅处理单声道或双声道 Float32 音频，无法取得可处理音轨时保持原声。
-
-```text
-build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk
-```
-
-Android 包只包含 `arm64-v8a`。安装和升级需要使用相同签名；默认调试签名可在本机侧载，发布密钥存在时会生成可覆盖升级的签名包。
-
-## 功能列表
-
-勾选表示已实现；未勾选表示当前未实现，不代表承诺开发。
-
-### 第三方音乐平台
-
-- [x] 歌曲、专辑、歌单、歌手搜索与分页
-- [x] 歌手歌曲分页与发行专辑
-- [x] 扫码、手机短信验证码登录
-- [x] 喜欢歌曲与收藏歌单、专辑、歌手
-- [x] 创建、重命名、删除自己的歌单
-- [x] 歌曲加入或移出歌单
-- [x] 每日推荐、推荐歌单、排行榜、新专辑、分类歌单
-- [x] 面板内播放与插件声明的官方客户端入口
-- [x] 登录平台的播放生命周期与听歌时长上报
-- [x] 同步歌词与逐句滚动
-- [x] 歌曲评论浏览：由支持评论 operation 的插件读取；塞壬唱片可匹配可用评论来源
-- [x] 关联 MV 视频播放、视频版本选择与独立播放页
-- [x] 插件安装、启用、禁用、更新与回滚
-- [ ] 云盘、电台
-
-### Android 播放与系统集成
-
-- [x] 系统 `MediaPlayer` 播放、暂停、跳转与音质选择
-- [x] 播放队列、后台播放状态、通知栏和锁屏媒体控制
-- [x] 耳机、蓝牙按键与音频焦点变化处理
-- [x] 播放历史、搜索历史与偏好持久化
-- [x] 亮色、暗色与减少动效
-- [x] 原生 3D 资料库、唱片与封面场景
-- [x] Android 文件导入插件包与沙箱内安装事务
-- [x] 插件启用、禁用、更新、回滚后即时重载，无需重启
-
-### 行动模式
-
-- [x] Flick Rust/Oboe 播放、USB DAC（UAC2）直传与高级音频（DSP、AutoEQ、动态频段）
-- [x] 歌曲详情与歌词、评论、队列长按重排、MV
-- [x] 插件登录与平台设置直连，与完全模式共用账号与插件目录
-- [x] 播放页实时显示输出采样率、位深、声道与码率
-- [x] 按真实播放状态同步网易云听歌时长，上报失败不影响播放
-- [x] 三维光盘盒、唱片与资料库动画
-- [x] 原生全屏与窗口模式切换
-- [x] Windows 主窗口按 `F11` 切换全屏。竖屏全屏时右上角常驻「退出全屏」，横屏时将鼠标移到顶部即可显示。
-- [x] Windows 全屏时按 `Esc` 可退出全屏，按住不放也不会继续返回上一页。输入框、弹窗、查看器和资料库概览优先处理 `Esc`。
-- [x] Windows 多屏时点击「换屏」可保留窗口模式并记住目标显示器。也可拖动全屏顶部空白处还原并移动窗口。
-- [x] 按歌手或专辑分组浏览已载入结果
-- [x] 多来源插件直接选择与账号、请求、缓存隔离
-- [x] 播放、暂停、切歌、进度与音量控制
-- [x] 播放栏歌词入口、当前歌曲歌词页面、点击歌词跳转、单曲时间校准与离线歌词缓存
-- [x] 播放队列、删除待播曲目、循环与随机播放
-- [x] 搜索历史、播放历史与本机偏好保存
-- [x] 亮色、暗色、跟随系统与减少动效
-- [x] 音质选择、试听提示与可选替代音源
-- [x] Windows 任务栏歌曲信息、专辑封面与缩略图播放控制
-- [x] macOS 系统媒体按钮
-- [x] macOS Apple Silicon、Linux x86_64 与 Windows x64 构建和打包
-- [x] 歌曲关联 MV 自动播放（桌面端）
-
-插件协议与维护说明见 [插件系统](docs/插件系统.md)，SDK 契约见 [MusicBridge 插件 SDK](MusicBridge/plugins/sdk/README.md)。
-
 ## 从源码构建
 
-Flutter Linux 桌面构建与兼容说明见 [Linux（Flutter）](docs/LINUX.md)。
+### 通用前置条件
 
-### 前置条件
+- Flutter 3.47.x / Dart 3.13.x；CI 固定 Flutter `3.47.8`
+- Node.js 与 npm，先执行 `npm ci`
+- Python 3、CMake 3.24+ 与 Ninja
+- Android/Linux 分别使用各自的 Qt 6.12.1 kit
 
-Android 构建需要：
+Android 还需要 Android SDK、NDK r27+、Rust `aarch64-linux-android` 目标和 Flick/Qt/media-kit 子模块。Linux 还需要 GTK 3、GStreamer 1.x、Rust stable 与 Qt 桌面依赖；完整清单见 [docs/LINUX.md](docs/LINUX.md)。
 
-- Flutter 与 Dart，版本以 `pubspec.yaml` 锁定为准
-- Qt 6.12.1 Android kit，或仓库 `third_party/qt` 中的固定提交源码
-- Android SDK，以及 NDK r27 或更高版本
-- JDK 21 用于 Qt 交叉编译与 Gradle；`javapatch` 另需 `javac 27.0.x`
-- Node.js 与 Python 3，用于桥接和资源打包
-- CMake 3.24+ 与 Ninja
-
-先同步 Qt 子模块：
+### Android
 
 ```sh
-git submodule update --init --depth 1 third_party/qt
-```
-
-Qt kit 的环境检查：
-
-```sh
+git submodule update --init --depth 1 third_party/qt third_party/Flick third_party/media-kit
+npm ci
 npm run build:qt:android -- --check
-```
-
-如果本机尚无可用 Qt Android kit，可由固定提交构建：
-
-```sh
-npm run build:qt:android
-```
-
-### 构建 APK
-**平台产物：**
-
-- **Windows x64：** Inno Setup 安装程序（`.exe`），支持 D3D12 / FidelityFX FSR3。WASAPI 音频处理依赖稳定版 Rust（rustup），构建前运行 `rustup target add x86_64-pc-windows-msvc`。
-- **macOS：** 使用 Xcode 工具链构建与打包。Apple 音频处理依赖稳定版 Rust（rustup），macOS 需要宿主目标，iOS 真机运行 `rustup target add aarch64-apple-ios`，Apple Silicon 模拟器运行 `rustup target add aarch64-apple-ios-sim`。
-- **Linux x86_64：** AppImage，默认采用 DwarFS 压缩；另支持 NixOS 原生构建（`nix-build`）。
-- **iOS / iPadOS：** `npm run build:ios`，生成待签名的 IPA。
-
-Android（Flutter）版本已拆分至独立仓库维护，本仓库仅维护基于 Qt / C++ 的 Windows、macOS、Linux 与 iOS / iPadOS 版本。
-
-iOS / iPadOS 构建需要对应的 Qt kit、Xcode 及平台工具链。Windows 和 Linux 上的 FSR3 依赖相应子模块。macOS 与 iOS 使用 Metal 路径，无需构建 FidelityFX SDK。
-
-
-**Nix-build命令:**
-
-```
-git clone --recurse-submodules https://github.com/Rhine-Music-Database/Rhine-Music-Database
-cd Rhine-Music-Database/
-nix-build --cores 6
-```
-
-### 发行配置
-
-默认渠道为 `community`。沿用上面的依赖准备步骤，`npm run build` 和 `npm run build:ios` 默认保留各平台原有功能。以下为 POSIX shell 示例，直接运行 CMake 时使用同名 `-D` 参数。
-
-```sh
-RHINE_DISTRIBUTION=community RHINE_ENABLE_UPDATER=OFF RHINE_ENABLE_SENTRY=OFF npm run build
-npm test
-```
-
-[平台配置](cmake/platforms/) 和 [community 渠道](cmake/distributions/community.cmake) 共同决定可用功能。[公共开关](cmake/Features.cmake) 支持 `RHINE_ENABLE_UPDATER`、`RHINE_ENABLE_SENTRY`、`RHINE_ENABLE_DSP`、`RHINE_ENABLE_SQL_CACHE`、`RHINE_ENABLE_D3D12_BACKEND` 和 `RHINE_ENABLE_FIDELITYFX`。npm 每次重置未显式传入的选项。使用 `node --test scripts/test-distribution.cjs` 可快速验证配置规则。
-
-要并存两套桌面构建，先用默认构建准备资源，再在独立目录验证裁剪。以下以 macOS 为例。
-
-```sh
-cmake -S . -B output/trim -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_PREFIX_PATH="$HOME/Qt/6.12.0/macos" -DRHINE_PACKAGE_APP=OFF \
-    -DRHINE_ENABLE_UPDATER=OFF -DRHINE_ENABLE_SENTRY=OFF
-cmake --build output/trim
-ctest --test-dir output/trim --output-on-failure -R '^qt_(distribution_settings_regression|offline)$'
-node scripts/check-distribution.cjs output/trim output/trim/RhineMusicDatabase.app
-```
-
-`--plugins=core` 只选择预装内容，仍包含插件系统和 Node。商店渠道尚未启用。完整选择规则、模块依赖图与新增模块验收见[架构与发行配置](docs/ARCHITECTURE.md)。
-
-### 调试
-
-正式 Android 产物统一走 Flutter 编排脚本，准备 Qt kit、资源、原生库和 staging 后调用 `flutter build apk`：
-
-```sh
+# 本机没有 Qt Android kit 时先运行：npm run build:qt:android
 npm run build:flutter:android
+# 调试包：npm run build:flutter:android -- --debug
 ```
 
-debug 构建：
+正式 Android 产物只走 `npm run build:flutter:android`。裸 `flutter build apk` 会跳过资源、Qt staging、Flick 补丁、APK 分片与版本码校验；Gradle 也硬性要求 Qt staging 与 `lib/android_entrypoints.dart` 双入口完整。环境变量、JDK 版本区间、签名和排障见 [docs/ANDROID.md](docs/ANDROID.md)。
+
+#### Android release 签名
+
+release 签名材料按以下优先级读取：
+
+1. Gradle 属性 `-PrhineSigningProperties=<文件>`
+2. 环境变量 `RHINE_ANDROID_SIGNING_PROPERTIES=<文件>`
+3. `android/keystore.properties`
+
+属性文件提供 `storeFile`、`storePassword`、`keyAlias`、`keyPassword`。相对 `storeFile` 按属性文件所在目录解析。材料缺失或不完整时构建产物保持未签名；不要把密钥或口令提交到仓库。
+
+### Linux x86_64
 
 ```sh
-npm run build:flutter:android -- --debug
-```
-桌面构建后可单独运行 `ctest --test-dir output/qt-build --output-on-failure --no-tests=error -R "^qt_(provider_|plugin_)"`，检查来源注册与移除、账号隔离、市场解析、安装事务及登录后的初始化交互。完整的本地导入和升级回归见[插件系统](docs/插件系统.md)。
-
-项目使用 Qt RHI 私有接口，升级 Qt 后需重新编译并验证兼容性。
-
-不要直接调用裸 `flutter build apk` 作为正式构建入口：它会跳过资源准备、native 编译、ABI 分片参数、版本码校正和末尾 APK 审计。若 staging 与 native 均未变化，裸命令只适合快速重打 Dart 层，且必须显式带 `--target lib/android_entrypoints.dart`：Gradle 会在打包前硬校验 Qt staging 是否完整（缺 .so / rcc / jar 直接失败）以及 Dart 入口是不是那个同时含 `main` 与 `liteMain` 的文件，不满足就报错——否则打出来的包会一启动就黑屏。
-
-完整命令、签名、缓存与故障排查见 [Android 构建与平台说明](docs/ANDROID.md)。
-
-### 签名
-
-默认调试签名由 `output/android-work/debug.keystore` 生成，适合本机侧载。仓库根同时存在以下文件时自动改用发布密钥：
-
-```text
-Rhine-Music-Database.key
-Rhine-Music-Database.key.password.key
+git submodule update --init --depth 1 third_party/Flick
+npm ci
+flutter pub get
+npm run build:flutter:linux -- --no-pub
+# 调试包：npm run build:flutter:linux -- --debug --no-pub
 ```
 
-### CI
+必须用 `npm run build:flutter:linux`：脚本会准备资源、在编译 Flick 前应用并还原 `patches/flick/*.patch`、暂存 Qt FullMode、Qt 播放服务与 MusicBridge。裸 `flutter build linux` 会得到缺少 Qt FullMode 或 Flick 补丁不匹配的 bundle。`RHINE_QT_ROOT` / `QT_ROOT` 指定 Qt kit；`RHINE_NODE_BINARY` 控制构建时随包的独立 Node，`RHINE_NODE_EXECUTABLE` 可在运行时覆盖 Node 可执行文件。
 
-Android 构建使用独立 CI job，本机与 CI 共用 `npm run build:flutter:android`。CI 仅准备 SDK、NDK、宿主 Qt 与缓存的 Qt Android kit；产物名为 `RMD-<versionCode>-android-arm64-v8a-unsigned`。
+### 检查与回归
 
-## Android 运行与诊断
+```sh
+npm run lint
+npm run format:check
+npm run check:contract-freeze
+npm run check:provider-literals
+python3 scripts/check-qt-project.py
+node --test scripts/test-plugin-registry.cjs scripts/test-plugin-package.cjs scripts/test-ios-bridge-plugin.cjs
+node --test scripts/test-cli-terminal.cjs scripts/test-flick-patches.cjs
+flutter test test/entry/platform_entry_test.dart -r expanded
+```
 
-- 图形后端在启动时选择，Android 原生场景优先 Vulkan，不可用时回退 OpenGL ES。
-- Flutter 入口负责模式选择；FullMode 的输入、生命周期和返回键由独立 Qt Activity 协调，LiteMode 由 Flutter Activity 协调。
-- 插件桥运行在应用进程内，不依赖独立 Node 可执行文件或后台播放服务。
-- Android 诊断入口、缓存清理和同意门属于现有平台隔离逻辑，不应删除。
+`git diff --check` 用于检查空白错误。涉及 HUD、布局、音频或平台能力时，先核对 [docs/flutter-migration/contracts/](docs/flutter-migration/contracts/) 中对应冻结契约。
 
 ## 数据与隐私
 
-搜索、歌曲资料、扫码与个人音乐库请求发送至已安装音乐来源插件声明的 API 与图片域名。原始认证记录仅由 Flutter 与 Node 桥处理，保存在 Android 应用沙箱内的平台凭据接口。
+搜索、歌曲资料、扫码与个人音乐库请求发送至已安装音乐来源插件声明的 API 与图片域名。原始认证记录由宿主与 Node 桥处理，不进入普通日志；Android 落在应用沙箱的平台凭据接口，Linux 遵循 XDG 数据目录。
 
-会话、插件、搜索历史和播放历史保存在应用私有目录。清除缓存不会删除主题、账号、插件安装记录或用户显式保存的数据。Clarity、Bugly 等 Android SDK 的初始化受启动同意门与发行地区规则约束；登录凭据、完整搜索词、私人音乐库内容、截图与原始日志不进入普通诊断采集范围。
+会话、插件、搜索历史和播放历史保存在应用私有目录或 XDG 数据根。清除缓存不会删除主题、账号、插件安装记录、`plugin-data` 或用户显式保存的数据。Flutter 启动层的诊断初始化位于 `lib/core/diagnostics/flutter_bootstrap.dart`；启动同意门与页面模块保留在 `lib/app/consent_gate.dart`、`lib/ui/pages/consent_page.dart`，Android 诊断/缓存路径属于平台隔离契约。
 
 登录为可选功能。应用不读取浏览器或官方客户端的登录信息。
 
@@ -283,12 +242,9 @@ Android 构建使用独立 CI job，本机与 CI 共用 `npm run build:flutter:a
 
 <a href="https://www.star-history.com/?repos=rhine-music-database%2Frhine-music-database%2Crhine-music-database%2Frhine-music-database-flutter&type=date&legend=top-left">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=rhine-music-database/rhine-music-database%2Crhine-music-database/rhine-music-database-flutter&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=rhine-music-database/rhine-music-database%2Crhine-music-database/rhine-music-database-flutter&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=rhine-music-database/rhine-music-database%2Crhine-music-database/rhine-music-database-flutter&type=date&legend=top-left" />
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=Rhine-Music-Database/Rhine-Music-Database&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=Rhine-Music-Database/Rhine-Music-Database&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=Rhine-Music-Database/Rhine-Music-Database&type=date&legend=top-left" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=rhine-music-database/rhine-music-database,rhine-music-database/rhine-music-database-flutter&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=rhine-music-database/rhine-music-database,rhine-music-database/rhine-music-database-flutter&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=rhine-music-database/rhine-music-database,rhine-music-database/rhine-music-database-flutter&type=date&legend=top-left" />
  </picture>
 </a>
 
@@ -303,6 +259,6 @@ Android 构建使用独立 CI job，本机与 CI 共用 `npm run build:flutter:a
 
 本项目在开发过程中广泛使用了 AI 辅助，仍可能存在细微或不易察觉的问题。如遇到问题，欢迎通过 Issue 反馈。
 
-本项目保留 [MIT License](LICENSE) 与原作者版权声明。第三方字体、Qt、Flutter、Node.js 和其他依赖分别遵循各自许可证；相关许可随 Android 分发包保留，详见 [NOTICE](NOTICE)。
+本项目自有源码采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)（source-available，非 OSI 开源许可）与原作者版权声明。第三方字体、Qt、Flutter、Node.js 和其他依赖分别遵循各自许可证；相关许可随分发包保留，详见 [NOTICE](NOTICE)。
 
-《明日方舟》、莱茵生命及其名称、标志与原作视觉设计的相关权利归各自权利人所有。本项目为非官方衍生作品，项目的 MIT 许可不代替第三方内容的授权。
+《明日方舟》、莱茵生命及其名称、标志与原作视觉设计的相关权利归各自权利人所有。本项目为非官方衍生作品，项目的 MITNC-1.0 许可不代替第三方内容的授权。
