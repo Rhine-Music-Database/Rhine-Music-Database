@@ -1,3 +1,4 @@
+#include "AppleResponseCache.h"
 #include "AppStorage.h"
 #include "MusicLibrary.h"
 #include "storage/RenderCacheStorage.h"
@@ -112,6 +113,87 @@ bool generationChecks(const QString &root) {
 #endif
 }
 
+bool appleCacheChecks(const QString &root) {
+#if RHINE_SQL_CACHE
+    AppleResponseCache cache;
+    CacheManager db(root + "/apple.sqlite");
+    db.registerNamespace("metadata", 65536);
+    db.registerNamespace("lyrics", 65536);
+    bool ok = true;
+    const QJsonObject song{{"kind", "song"}, {"id", "123"}, {"title", "private song"}};
+    const QJsonObject list{{"kind", "playlist"}, {"id", "library-123"}, {"lastModifiedDate", "v1"}};
+    const auto read = [&](QString op, QJsonArray args, bool bypass = false) {
+        auto ticket = cache.lookup(&db, 1, op, args, bypass);
+        auto result = std::make_shared<std::optional<AppleResponseCache::Read>>();
+        cache.resolve(&db, ticket, bypass, [result](auto value) { *result = value; });
+        QElapsedTimer timer;
+        timer.start();
+        while (!*result && timer.elapsed() < 5000) {
+            QCoreApplication::processEvents();
+            QThread::msleep(1);
+        }
+        ok &= check(result->has_value(), "cache read completed");
+        return result->value_or(AppleResponseCache::Read{});
+    };
+    const auto listing = [&] {
+        cache.finish(&db, read("userPlaylists", {}, true),
+                     {{"code", 200}, {"value", QJsonObject{{"items", QJsonArray{list}}}}});
+    };
+    const QJsonObject lyrics{{"code", 200},
+                             {"value", QJsonObject{{"source", "amll"}, {"plainText", "private lyric"}}}};
+    const QJsonObject detail{{"code", 200}, {"value", QJsonArray{song, QJsonArray(), QJsonArray()}}};
+    const QJsonObject playlist{{"code", 200},
+                               {"value", QJsonArray{list, QJsonArray{song}, QJsonArray{"123"}}}};
+    listing();
+    cache.finish(&db, read("lyrics", {song}), lyrics);
+    cache.finish(&db, read("detail", {song}), detail);
+    cache.finish(&db, read("detail", {list}), playlist);
+    cache.clear();
+    ok &= check(read("detail", {list}).hit.isEmpty(), "unconfirmed library playlist cannot use disk");
+    listing();
+    cache.startRecording();
+    ok &= check(read("lyrics", {song}).hit == lyrics && read("detail", {song}).hit == detail &&
+                    read("detail", {list}).hit == playlist,
+                "cold disk hits in all three groups");
+    ok &= check(read("lyrics", {song}).hit == lyrics, "disk promotion");
+    const auto refresh = read("detail", {list}, true);
+    ok &= check(refresh.hit.isEmpty(), "refresh bypasses both levels");
+    const auto report = cache.report();
+    ok &= check(report["lyrics"].toObject()["memoryHits"] == 1 &&
+                    report["lyrics"].toObject()["diskHits"] == 1 &&
+                    report["playlists"].toObject()["bypasses"] == 1 &&
+                    report["playlists"].toObject()["hitRate"] == 1 &&
+                    !QJsonDocument(report).toJson().contains("private"),
+                "recording counters and privacy");
+    auto changedList = list;
+    changedList["lastModifiedDate"] = "v2";
+    ok &= check(read("detail", {changedList}).hit.isEmpty(), "changed playlist bypasses earlier revision");
+    bool stale = false;
+    const auto oldSong = cache.lookup(&db, 1, "lyrics", {QJsonObject{{"id", "old"}}}, false);
+    cache.resolve(&db, oldSong, false, [&](auto) { stale = true; });
+    ok &= check(read("lyrics", {song}).hit == lyrics, "quick switch to cached song");
+    cache.trimMemory();
+    ok &= check(read("lyrics", {song}).hit == lyrics && !stale, "late disk miss cannot cancel newer lyrics");
+    auto expired = read("lyrics", {song}, true);
+    expired.ttl = 1;
+    cache.finish(&db, expired, lyrics);
+    QThread::msleep(5);
+    ok &= check(read("lyrics", {song}).hit.isEmpty(), "expired lyrics are not promoted from disk");
+    cache.invalidateCatalog();
+    cache.finish(&db, refresh, playlist);
+    ok &= check(read("detail", {list}).hit.isEmpty(), "late refresh cannot repopulate");
+    ok &= check(read("playback", {song}).key.isEmpty() && read("mutate", {list}).key.isEmpty(),
+                "no playback or writes");
+    const auto failed = read("search", {"private search"});
+    cache.finish(&db, failed, {{"code", 401}});
+    ok &= check(read("search", {"private search"}).hit.isEmpty(), "errors never cached");
+    return ok;
+#else
+    Q_UNUSED(root)
+    return true;
+#endif
+}
+
 bool migrationChecks(const QString &resources) {
 #if RHINE_SQL_CACHE
     const QString track = "local:1:fingerprint";
@@ -193,6 +275,7 @@ int main(int argc, char **argv) {
                                 data + "/account.dpapi",
                                 data + "/account.credential"};
     bool ok = databaseChecks(root.path());
+    ok &= appleCacheChecks(root.path());
     ok &= generationChecks(root.path());
 
     ok &= check(writeFixture(metadata), "metadata fixture");

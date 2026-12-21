@@ -56,6 +56,7 @@ class ResponsiveHudLayout {
         QString caption;
         QString selected;
         QVector<QualityOption> options;
+        bool systemManaged = false;
     };
     void setQuality(QualityModel model) {
         m_quality = std::move(model);
@@ -211,10 +212,22 @@ class ResponsiveHudLayout {
     bool m_scopeChanged = false;
     QJsonObject m_fields;
     // 竖屏发现页的横向轨道状态只存在于移动布局；桌面共享卡片不读取这些字段。
-    static constexpr double DiscoverFeatureWidth = 236.;
-    static constexpr double DiscoverFeatureGap = 12.;
-    static constexpr double DiscoverCardWidth = 146.;
-    static constexpr double DiscoverCardGap = 12.;
+    struct DiscoverRail {
+        enum Style { Standard, Spotlight, Personal, Tracks };
+        Style style = Standard;
+        double width = 0.;
+        double height = 0.;
+        int rows = 1;
+        double heading = 38.;
+        double gap = 18.;
+        double stride() const { return width + 12.; }
+        double sectionHeight() const { return heading + height + gap; }
+        double maximum(int count) const {
+            const int columns = (count + rows - 1) / rows;
+            return std::max(0., columns * stride() - 12. - 353.);
+        }
+    };
+    static DiscoverRail discoverRail(const DiscoverMusicCard::Section &section, bool glass);
     QHash<QString, double> m_discoverHorizontal;
     QHash<QString, double> m_discoverHorizontalMaximum;
     QJsonArray m_discoverSwipeZones;
@@ -245,6 +258,10 @@ class ResponsiveHudLayout {
     std::optional<DiscoverMusicCard::Model> m_discover;
     std::optional<SettingsPage> m_settings;
     double m_settingsMaximum = 0.;
+    static constexpr double SettingsTransitionDuration = .24;
+    int m_settingsDepth = -1;
+    double m_settingsTransitionStart = -1.;
+    double m_settingsDirection = 1.;
     QVector<ResponsiveHudContent::Item> m_auxiliary;
     struct SongLayout {
         double panelTop = 260;

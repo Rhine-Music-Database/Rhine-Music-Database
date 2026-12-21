@@ -1286,7 +1286,9 @@ double NativeHud::paintProviderCards(double x, double y, double width) {
         const bool selected = m_music->provider == id;
         auto note = m_host->hasCredential(id) ? QStringLiteral("本机已保存登录")
                                                         : QStringLiteral("未登录 / 可选择后扫码");
-        if (id == "local") {
+        if (m_music->isAppleMusic()) {
+            note = m_host->authenticated() ? QStringLiteral("已获系统授权") : QStringLiteral("需要系统授权");
+        } else if (id == "local") {
             note = QStringLiteral("独立本地库 / 无需登录");
         } else if (id == "siren") {
             note = QStringLiteral("官网曲库 / 无需登录");
@@ -1460,18 +1462,25 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
         }
         const auto cardsBottom = paintProviderCards(body.left(), body.top() + vertical(4.), body.width());
         rule(body.left(), cardsBottom + vertical(20.), body.width(), .2);
-        const auto warning = QStringLiteral("切换平台会停止当前播放，各平台账号与个人音乐独立保存。");
+        const auto warning = m_music->isAppleMusic()
+            ? QStringLiteral("可在设置 → App → 音乐 → 音频质量中调整，音乐不会下载至应用缓存。")
+            : QStringLiteral("切换平台会停止当前播放，各平台账号与个人音乐独立保存。");
         text(fit(warning, 15, body.width(), "regular"),
              body.left(), cardsBottom + vertical(34.), 15);
         const auto editors = providerPlaylistEditors();
-        const auto editing = editors.isEmpty() ? QStringLiteral("平台能力由插件声明。")
+        const auto editing = m_music->isAppleMusic() ? QStringLiteral("仅本应用创建的歌单支持改名和移除歌曲。")
+                             : editors.isEmpty() ? QStringLiteral("平台能力由插件声明。")
                                                : QStringLiteral("支持歌单编辑：") + editors.join("、");
         text(fit(editing, 15, body.width(), "regular"),
              body.left(), cardsBottom + vertical(60.), 15);
 
         QString accountLabel;
         QString accountAction;
-        if (m_music->isLocal()) {
+        if (m_music->isAppleMusic()) {
+            const bool connected = !m_music->uid.isEmpty();
+            accountLabel = connected ? QStringLiteral("断开 Apple Music") : QStringLiteral("连接 Apple Music");
+            accountAction = connected ? "music:logout" : "music:login";
+        } else if (m_music->isLocal()) {
             accountLabel = QStringLiteral("文件夹管理 / 导入与索引");
             accountAction = "discover";
         } else if (m_music->isSiren()) {
@@ -1494,11 +1503,30 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
         } else {
             actionBlock(account, accountLabel, accountAction, accountLabel);
         }
+#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK)
+        if (m_music->isAppleMusic()) {
+            const bool settings = m_music->uid.isEmpty() && m_music->loginPhase == "failed";
+            const bool offer = m_music->canOfferAppleSubscription();
+            if (settings || offer) {
+                const auto label = settings ? QStringLiteral("打开系统设置") : QStringLiteral("查看订阅方案");
+                const auto route = settings ? QStringLiteral("music:apple-settings") : QStringLiteral("music:apple-offer");
+                if (m_contentSink) {
+                    m_contentSink->action(label, route);
+                } else {
+                    actionBlock({body.left(), cardsBottom + vertical(154.), account.width(), vertical(46.)},
+                                label, route, label);
+                }
+            }
+        }
+#endif
         const auto &registry = ProviderRegistry::instance();
         static const QHash<QString, QString> vipKeys{
             {"free", "vipFree"}, {"green", "vipGreen"}, {"super", "vipSuper"}, {"unknown", "vipUnknown"}};
-        const auto vipLabel = registry.text(m_music->provider, vipKeys.value(m_music->vipLevel));
-        const auto accountNote = registry.text(m_music->provider, "accountNote");
+        const auto vipLabel = m_music->isAppleMusic()
+            ? registry.text(m_music->provider, m_music->vipLevel)
+            : registry.text(m_music->provider, vipKeys.value(m_music->vipLevel));
+        const auto accountNote = m_music->isAppleMusic() && m_music->loginPhase == "failed"
+            ? m_music->loginStatus : registry.text(m_music->provider, "accountNote");
         const auto note =
             m_music->isSiren()
                 ? (accountNote.isEmpty() ? registry.text("siren", "loginHint") : accountNote)
@@ -1512,7 +1540,7 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
             const auto settings = registry.pluginSettings(m_music->provider);
             const auto hidden = m_music->hiddenPlaylists();
             if (!settings.isEmpty()) {
-                m_contentSink->text(QStringLiteral("插件设置"));
+                m_contentSink->items.append({.title = QStringLiteral("插件设置"), .heading = true});
                 for (const auto &entry : settings) {
                     const auto definition = entry.toObject();
                     const auto id = definition.value("id").toString();
@@ -1543,7 +1571,7 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
                     }
                 }
             }
-            m_contentSink->text(QStringLiteral("管理已隐藏歌单"));
+            m_contentSink->items.append({.title = QStringLiteral("管理已隐藏歌单"), .heading = true});
             if (hidden.isEmpty()) {
                 m_contentSink->text(QStringLiteral("暂无已隐藏歌单"));
             } else {
@@ -1567,6 +1595,9 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
         const auto settings = registry.pluginSettings(provider);
         const auto hidden = m_music->hiddenPlaylists();
         double settingsY = cardsBottom + vertical(154.);
+#ifdef RHINE_MUSICKIT
+        if (m_music->loginPhase == "failed" || m_music->canOfferAppleSubscription()) settingsY += vertical(58.);
+#endif
         if (!settings.isEmpty()) {
             text(QStringLiteral("插件设置"), body.left(), settingsY, 15, "demibold");
             settingsY += vertical(30.);
@@ -1767,6 +1798,12 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
 #endif
         storageRow(110, "STORAGE", QStringLiteral("结构化与图片缓存"), QStringLiteral("清除缓存"), "cache:clear",
                    QStringLiteral("清除缓存"), cacheMessage.isEmpty() ? storageUsage : cacheMessage);
+#ifdef RHINE_MUSICKIT
+        if (m_contentSink) {
+            m_contentSink->text(QStringLiteral("歌词、曲目信息与歌单详情会暂存在本机，方便再次打开。"));
+        }
+        text(m_host->appleResponses.summary(), body.left(), body.top() + vertical(276), 14, "regular", 0, muted);
+#endif
         storageRow(212, {}, QStringLiteral("搜索与播放历史"), QStringLiteral("清除历史"), "history:clear",
                    QStringLiteral("清除历史"), {});
         return;
@@ -2009,8 +2046,9 @@ void NativeHud::restoreSettingsDefaults() {
     m_host->setPreference("dsp-ir", {});
 #endif
     expandedPreference.clear();
-    // 透明主题会锁死界面配色，恢复默认前先切回莱茵主题以解锁界面配色恢复。
-    if (m_host->preference("case-appearance") == "glass") {
+    // 透明主题会锁死界面配色，恢复默认前仅在默认不是透明主题时先切回莱茵主题解锁。
+    if (!SettingsSchema::isGlassCaseAppearance(QString()) &&
+        SettingsSchema::isGlassCaseAppearance(m_host->preference("case-appearance"))) {
         applySettingValue(QStringLiteral("case-appearance"), QStringLiteral("classic"));
     }
     const auto context = settingsContext();

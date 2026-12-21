@@ -1,0 +1,246 @@
+import Foundation
+
+typealias Object = [String: Any]
+
+struct QueueTrack: Codable, Equatable {
+    let id: String
+    let libraryId: String?
+
+    // 每次换曲只补足接下来的三首，避免连续向还未落定的系统队尾追加。
+    static let lookahead = 3
+
+    // Order the desired queue starting at the anchor track. When wrap is enabled,
+    // tracks preceding the anchor follow the tail so loop-all avoids a full rebuild.
+    static func upcoming(_ tracks: [Self], from anchor: String, wrap: Bool) -> [Self] {
+        guard let index = tracks.firstIndex(where: { $0.id == anchor }) else { return [] }
+        let after = Array(tracks[index...])
+        return wrap ? after + Array(tracks[..<index]) : after
+    }
+
+    // Return only the new suffix when desired preserves the installed prefix.
+    // Returns nil when the prefix changed (e.g. shuffle or reorder).
+    static func appendableTail(_ desired: [Self], installed: [String], currentIndex: Int) -> [Self]? {
+        guard !installed.isEmpty, desired.count >= installed.count else { return nil }
+        for (index, id) in installed.enumerated() where desired[index].id != id {
+            return nil
+        }
+        let available = max(0, currentIndex + 1 + lookahead - installed.count)
+        return Array(desired.dropFirst(installed.count).prefix(available))
+    }
+
+    var resourceID: String {
+        guard let libraryId, !libraryId.isEmpty else { return id }
+        return "library-" + libraryId
+    }
+}
+
+// Only numeric stage/error codes are exported to the performance recording.
+struct PlaybackFailure: LocalizedError {
+    enum Stage: Int {
+        case library = 1, subscription, catalog, parameters, prepare, audio, play
+
+        var label: String {
+            switch self {
+            case .library: return "读取资料库歌曲"
+            case .subscription: return "检查订阅"
+            case .catalog: return "读取目录歌曲"
+            case .parameters: return "检查播放权限"
+            case .prepare: return "准备播放"
+            case .audio: return "启动音频会话"
+            case .play: return "开始播放"
+            }
+        }
+    }
+    static func canRetryCatalog(_ error: Error, track: Object) -> Bool {
+        let cause = error as NSError
+        let id = track.text("id")
+        return cause.domain == "MPMusicPlayerControllerErrorDomain" && cause.code == 6
+            && !track.text("libraryId").isEmpty && !id.isEmpty && !id.hasPrefix("library-")
+    }
+
+    let stage: Stage
+    let cause: Error
+    var code: Int { (cause as NSError).code }
+    var errorDescription: String? {
+        let detail = cause is DecodingError ? "无法解析系统返回的音乐数据" : cause.localizedDescription
+        return "Apple Music " + stage.label + "失败（" + String(code) + "）：" + detail
+    }
+}
+
+enum MusicFailure: LocalizedError {
+    case message(String)
+    case authorization
+    case invalid
+
+    var errorDescription: String? {
+        switch self {
+        case .message(let text): return text
+        case .authorization: return "请在系统设置中允许访问媒体与 Apple Music，然后重新连接。"
+        case .invalid: return "Apple Music 返回的数据不完整，或该资源在当前地区不可用。"
+        }
+    }
+}
+
+extension Dictionary where Key == String, Value == Any {
+    func text(_ key: String) -> String { self[key] as? String ?? "" }
+    func object(_ key: String) -> Object { self[key] as? Object ?? [:] }
+    var rows: [Object] { self["data"] as? [Object] ?? [] }
+}
+
+// A library ID is private to the current account. Keep both identities when Apple
+// supplies a catalog counterpart, including on tracks nested in library playlists.
+enum Resources {
+    static let types = ["song": "songs", "artist": "artists", "album": "albums", "playlist": "playlists"]
+
+    static func identifier(_ value: String) throws -> String {
+        guard !value.isEmpty, value != ".", value != "..", value.utf8.count <= 256,
+            value.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || "._-".contains($0)) })
+        else { throw MusicFailure.invalid }
+        return value
+    }
+
+    // canEdit permits appending. MusicLibrary.edit requires a playlist created by this app.
+    static func createdHere(_ rawID: String) -> Bool {
+#if USE_MUSICKIT_MOCK
+        rawID.hasPrefix("mock-")
+#else
+        UserDefaults.standard.bool(forKey: "echo.createdPlaylist." + rawID)
+#endif
+    }
+
+    static func recordCreation(_ rawID: String) {
+        UserDefaults.standard.set(true, forKey: "echo.createdPlaylist." + rawID)
+    }
+
+    // Keep queue identity stable even when the library also supplies a catalog ID.
+    static func playbackIDs(_ track: Object) throws -> [String] {
+        let id = try identifier(track.text("id"))
+        if id.hasPrefix("library-") { return [id] }
+        let library = track.text("libraryId")
+        return library.isEmpty ? [id] : ["library-" + (try identifier(library)), id]
+    }
+
+    // Library playlists do not expose a dedicated favorites type. Exclude
+    // editable and public namesakes before matching the localized system name.
+    static func isFavoritePlaylist(_ row: Object) -> Bool {
+        let a = row.object("attributes")
+        guard row.text("type") == "library-playlists", a["canEdit"] as? Bool == false,
+            a["isPublic"] as? Bool == false, a["hasCatalog"] as? Bool == true,
+            !a.object("playParams").text("globalId").isEmpty else { return false }
+        return ["喜爱歌曲", "喜爱的歌曲", "喜愛歌曲", "喜愛的歌曲", "最愛歌曲", "最愛的歌曲",
+            "Favorite Songs", "Favourite Songs"].contains(a.text("name"))
+    }
+
+    static func item(_ row: Object) -> Object? {
+        let type = row.text("type")
+        let library = type.hasPrefix("library-")
+        let base = library ? String(type.dropFirst(8)) : type
+        guard let kind = types.first(where: { $0.value == base })?.key,
+            let raw = try? identifier(row.text("id"))
+        else { return nil }
+        let a = row.object("attributes")
+        let edges = row.object("relationships")
+        let params = a.object("playParams")
+        let counterpart = edges.object("catalog").rows.first ?? [:]
+        let catalog = library ? (counterpart.text("id").isEmpty ? params.text("catalogId") : counterpart.text("id")) : raw
+        // Ignore the short, empty title marker returned by some imported libraries.
+        // Never drop a playable song or a normal import solely by its title.
+        if type == "library-songs", a.text("name") == "标题", params.isEmpty, catalog.isEmpty,
+            a.text("artistName").isEmpty, a.text("albumName").isEmpty, a.object("artwork").text("url").isEmpty,
+            let duration = a["durationInMillis"] as? Int, (0...1500).contains(duration) { return nil }
+        let id = library && (catalog.isEmpty || kind == "playlist") ? "library-" + raw : catalog
+        let primary = a.object("artwork").text("url")
+        let fallback = counterpart.object("attributes").object("artwork").text("url")
+        let artwork = (primary.isEmpty ? fallback : primary)
+            .replacingOccurrences(of: "{w}", with: "1024").replacingOccurrences(of: "{h}", with: "1024")
+        let canAdd = library && kind == "playlist" && a["canEdit"] as? Bool == true
+        let owned = canAdd && createdHere(raw)
+        let favoritePlaylist = isFavoritePlaylist(row)
+        let artists = edges.object("artists").rows.map {
+            ["id": $0.text("id"), "name": $0.object("attributes").text("name")]
+        }
+        return [
+            "id": id, "key": "apple:\(kind):\(id)", "kind": kind, "provider": "apple",
+            "catalogId": catalog, "libraryId": library ? raw : "",
+            "title": favoritePlaylist ? "喜爱歌曲" : a.text("name"),
+            "appleFavorites": favoritePlaylist, "lastModifiedDate": a.text("lastModifiedDate"),
+            "album": a.text("albumName"), "albumID": edges.object("albums").rows.first?.text("id") ?? "",
+            "artist": a["artistName"] as? String ?? a.text("curatorName"), "artists": artists,
+            "creatorID": owned ? "apple" : "", "owned": owned, "canAddTracks": canAdd, "date": a.text("releaseDate"),
+            "cover": artwork, "duration": a["durationInMillis"] as? Int ?? 0,
+            "trackCount": a["trackCount"] as? Int ?? 0, "isrc": a.text("isrc"),
+            "description": a.object("description")["standard"] as? String
+                ?? a.object("editorialNotes").text("standard"),
+            "sourceUrl": a.text("url"), "audioVariants": a["audioVariants"] as? [String] ?? [],
+        ]
+    }
+
+    // The Qt bridge carries a song ID, not a playlist entry ID. Fail closed on duplicates.
+    static func removalIndex(_ ids: [String?], song: String) throws -> Int {
+        guard !ids.contains(nil), let index = ids.firstIndex(of: song),
+              ids.lastIndex(of: song) == index else {
+            throw MusicFailure.message("无法唯一定位歌曲，请在 Apple Music 中编辑。")
+        }
+        return index
+    }
+
+    static func offset(_ operation: String, _ args: [Any]) -> Int {
+        let value: Any?
+        switch operation {
+        case "search": value = args.last
+        case "likedSongs", "likedAlbums": value = args.first
+        default: value = args.dropFirst().first
+        }
+        return max(0, value as? Int ?? 0)
+    }
+
+    static func page(_ response: Object, offset: Int = 0) throws -> Object {
+        guard response["data"] is [Object] else { throw MusicFailure.invalid }
+        let rows = response.rows
+        return [
+            "items": rows.compactMap(item), "rawCount": rows.count,
+            "total": response.object("meta")["total"] as? Int ?? offset + rows.count,
+            "more": !rows.isEmpty && !response.text("next").isEmpty,
+        ]
+    }
+
+    static func recommendations(_ load: (String) async throws -> Object) async throws -> [Object] {
+        var result = [Object]()
+        var next = "/v1/me/recommendations"
+        var seen = Set<String>()
+        while !next.isEmpty {
+            guard seen.insert(next).inserted else { throw MusicFailure.invalid }
+            let groups = try await load(next)
+            for group in groups.rows {
+                var contents = group.object("relationships").object("contents")
+                result += contents.rows
+                var pages = Set<String>()
+                while !contents.text("next").isEmpty {
+                    let path = contents.text("next")
+                    guard pages.insert(path).inserted else { throw MusicFailure.invalid }
+                    contents = try await load(path)
+                    result += contents.rows
+                }
+            }
+            next = groups.text("next")
+        }
+        return result
+    }
+
+    static func resolveLink(_ first: String) throws -> Object {
+        guard let url = URLComponents(string: first), url.scheme == "https", url.host == "music.apple.com"
+        else { throw MusicFailure.invalid }
+        let parts = url.path.split(separator: "/").map(String.init)
+        guard let kind = parts.dropLast().first(where: { types[$0] != nil }) else { throw MusicFailure.invalid }
+        let song = kind == "album" ? url.queryItems?.first { $0.name == "i" }?.value : nil
+        return ["kind": song == nil ? kind : "song", "id": try identifier(song ?? parts.last ?? "")]
+    }
+
+    static func location(_ kind: String, _ id: String, catalog: String) throws -> String {
+        guard let type = types[kind] else { throw MusicFailure.invalid }
+        if id.hasPrefix("library-") {
+            return "/v1/me/library/\(type)/" + (try identifier(String(id.dropFirst(8))))
+        }
+        return "\(catalog)/\(type)/" + (try identifier(id))
+    }
+}

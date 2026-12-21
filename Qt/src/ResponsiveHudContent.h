@@ -20,6 +20,7 @@ struct Item {
     QString field;
     bool primary = false;
     std::optional<Card> card;
+    bool heading = false;
 };
 class Model {
   public:

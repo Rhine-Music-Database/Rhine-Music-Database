@@ -537,7 +537,7 @@ void NativeHud::drawCompactSearch() {
     const auto highlight = glassAccent(accent());
     const bool glass = frame["glassCase"].toBool();
     const QRectF field(area.x(), input.y(), area.width(), input.height());
-    op({"fill-path", HudUi::roundedRectPath(field, (glass ? 12. : 3.) * unit), searchTagFill(dark)});
+    op({"fill-path", HudUi::roundedRectPath(field, glass ? field.height() / 2. : 3. * unit), searchTagFill(dark)});
     if (!glass) {
         fill(field.x(), field.bottom() - unit, field.width(), unit, faintInk(highlight, .56));
     }
@@ -576,8 +576,12 @@ void NativeHud::drawCompactSearch() {
         const bool active = m_searchTag.isEmpty() ? id == "all" : id == m_searchTag;
         const auto hitArea = layout.tagAreas.at(index);
         const QRectF chip(hitArea.x(), hitArea.center().y() - 14. * unit, hitArea.width(), 28. * unit);
-        op({"fill-path", HudUi::roundedRectPath(chip, (glass ? 7. : 3.) * unit),
-            active ? faintInk(highlight, glass ? .24 : .16) : searchTagFill(dark)});
+        if (glass && active) {
+            op({"fill-path", HudUi::roundedRectPath(chip, chip.height() / 2.), faintInk(ink(), .13)});
+        } else if (!glass) {
+            op({"fill-path", HudUi::roundedRectPath(chip, 3. * unit),
+                active ? faintInk(highlight, .16) : searchTagFill(dark)});
+        }
         if (active && !glass) {
             fill(chip.x(), chip.bottom() - unit, chip.width(), unit, highlight);
         }
@@ -824,7 +828,7 @@ void NativeHud::spotlightResultList(const QRectF &viewport) {
             const QRectF highlighted(rowLeft, rowY + 2. * unit, left + usable - rowLeft, rowHeight - 5. * unit);
             const auto highlight = compact ? glassAccent(accent()) : ink();
             op({"fill-path", HudUi::roundedRectPath(highlighted, (terminal ? 4. : 14.) * unit),
-                faintInk(highlight, .16)});
+                faintInk(highlight, compact && !terminal ? .09 : .16)});
             if (terminal) {
                 fill(highlighted.x(), highlighted.y() + 2. * unit, 2. * unit, highlighted.height() - 4. * unit, highlight);
             }

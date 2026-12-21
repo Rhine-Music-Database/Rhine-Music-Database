@@ -1172,6 +1172,13 @@ Item {
             dark: rhine.state.dark === true
             // 紧凑 iOS 的系统导航及播放条另有原生触摸层。
             bottomInset: overlay.ios && overlay.compactLayout ? 120 : inset
+            topInset: {
+                if (!overlay.ios || overlay.width >= overlay.height)
+                    return inset;
+                const button = rhine.state.archiveHeaderButton;
+                return button ? (button.y + button.height) * overlay.stageScale + 8
+                              : 120 * overlay.width / 393;
+            }
             onCardBoundsChanged: {
                 if (overlay.macos || overlay.ios) {
                     rhine.setPerformancePanelBounds(cardBounds);
