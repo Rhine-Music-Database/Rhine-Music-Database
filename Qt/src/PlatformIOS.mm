@@ -123,8 +123,6 @@ NSData *migrateLegacyCredential() {
     }
     return nil;
 }
-NSMutableArray *mediaTargets;
-NSMutableArray *audioObservers;
 
 /** 为换曲期间没有音频输出的间隔申请有限执行时间。 */
 class PlaybackBackgroundTask final : public QObject {
@@ -155,6 +153,10 @@ class PlaybackBackgroundTask final : public QObject {
     UIBackgroundTaskIdentifier m_task = UIBackgroundTaskInvalid;
 };
 
+#if !defined(RHINE_MUSICKIT) || defined(USE_MUSICKIT_MOCK)
+NSMutableArray *mediaTargets;
+NSMutableArray *audioObservers;
+
 // 系统媒体控件封面
 MPMediaItemArtwork *mediaArtwork(const QString &coverPath) {
     static QString cachedPath;
@@ -184,6 +186,7 @@ MPMediaItemArtwork *mediaArtwork(const QString &coverPath) {
     cachedModified = info.lastModified();
     return cachedArtwork;
 }
+#endif
 }
 
 QByteArray platformCredential() {
@@ -223,6 +226,13 @@ std::unique_ptr<QObject> beginIOSPlaybackBackgroundTask() {
     return std::make_unique<PlaybackBackgroundTask>();
 }
 
+#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK)
+// ApplicationMusicPlayer publishes Now Playing and owns remote commands.
+// Activating playback can interrupt the app's own AVAudioSession. Forwarding
+// that interruption as a pause immediately stops the MusicKit player.
+void platformMediaCommands(std::function<void(QString)>) {}
+void platformMediaInfo(QString, QString, QString, QVariantMap, const QString &) {}
+#else
 /** 注册锁屏媒体操作和音频中断；销毁 Host 时移除全部目标，避免悬空回调。 */
 void platformMediaCommands(std::function<void(QString)> callback) {
     auto center = [MPRemoteCommandCenter sharedCommandCenter];
@@ -307,3 +317,4 @@ void platformMediaInfo(QString title, QString artist, QString album, QVariantMap
     }
     center.nowPlayingInfo = info;
 }
+#endif

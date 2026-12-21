@@ -2,6 +2,32 @@ import Foundation
 
 typealias Object = [String: Any]
 
+// Only numeric stage/error codes are exported to the performance recording.
+struct PlaybackFailure: LocalizedError {
+    enum Stage: Int {
+        case library = 1, subscription, catalog, parameters, prepare, audio, play
+
+        var label: String {
+            switch self {
+            case .library: return "读取资料库歌曲"
+            case .subscription: return "检查订阅"
+            case .catalog: return "读取目录歌曲"
+            case .parameters: return "检查播放权限"
+            case .prepare: return "准备播放"
+            case .audio: return "启动音频会话"
+            case .play: return "开始播放"
+            }
+        }
+    }
+    let stage: Stage
+    let cause: Error
+    var code: Int { (cause as NSError).code }
+    var errorDescription: String? {
+        let detail = cause is DecodingError ? "无法解析系统返回的音乐数据" : cause.localizedDescription
+        return "Apple Music " + stage.label + "失败（" + String(code) + "）：" + detail
+    }
+}
+
 enum MusicFailure: LocalizedError {
     case message(String)
     case authorization
@@ -47,6 +73,14 @@ enum Resources {
         UserDefaults.standard.set(true, forKey: "echo.createdPlaylist." + rawID)
     }
 
+    // Keep queue identity stable even when the library also supplies a catalog ID.
+    static func playbackIDs(_ track: Object) throws -> [String] {
+        let id = try identifier(track.text("id"))
+        if id.hasPrefix("library-") { return [id] }
+        let library = track.text("libraryId")
+        return library.isEmpty ? [id] : ["library-" + (try identifier(library)), id]
+    }
+
     static func item(_ row: Object) -> Object? {
         let type = row.text("type")
         let library = type.hasPrefix("library-")
@@ -57,9 +91,12 @@ enum Resources {
         let a = row.object("attributes")
         let edges = row.object("relationships")
         let params = a.object("playParams")
-        let catalog = library ? (edges.object("catalog").rows.first?.text("id") ?? params.text("catalogId")) : raw
+        let counterpart = edges.object("catalog").rows.first ?? [:]
+        let catalog = library ? (counterpart.text("id").isEmpty ? params.text("catalogId") : counterpart.text("id")) : raw
         let id = library && (catalog.isEmpty || kind == "playlist") ? "library-" + raw : catalog
-        let artwork = a.object("artwork").text("url")
+        let primary = a.object("artwork").text("url")
+        let fallback = counterpart.object("attributes").object("artwork").text("url")
+        let artwork = (primary.isEmpty ? fallback : primary)
             .replacingOccurrences(of: "{w}", with: "1024").replacingOccurrences(of: "{h}", with: "1024")
         let canAdd = library && kind == "playlist" && a["canEdit"] as? Bool == true
         let owned = canAdd && createdHere(raw)

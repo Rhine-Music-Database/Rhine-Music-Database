@@ -781,7 +781,7 @@ void MusicPlayer::prepareAppleTransition() {
     m_appleNextIndex = index;
     m_appleOutgoingKey = PlaybackQueue::identity(current);
     m_appleIncomingKey = PlaybackQueue::identity(next);
-    AppleMusic::setUpcoming(next["id"].toString());
+    AppleMusic::setUpcoming(next["id"].toString(), next["libraryId"].toString());
 #elif !defined(RHINE_APP_STORE)
     if (m_appleTransitionEpoch != m_host->epoch) {
         invalidateAppleTransition();

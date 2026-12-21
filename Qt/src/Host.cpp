@@ -681,9 +681,20 @@ void Host::requestJson(QString route, QJsonObject values, JsonReply callback) {
         callback({}, QStringLiteral("请先连接 Apple Music"));
         return;
     }
+    const bool trace = audioDiagnosticsEnabled && nativeOperation == "playback";
+    const int session = playbackDiagnostics.session();
+    const int serial = trace ? ++diagnosticRequestSerial : 0;
+    if (trace) {
+        recordPlaybackDiagnostic("request-start", {{"operation", 1}, {"requestSerial", serial}});
+    }
     AppleMusic::request(nativeOperation, values["args"].toArray(),
-                        [owner = QPointer(this), callback = std::move(callback)](QJsonObject body) {
+                        [owner = QPointer(this), callback = std::move(callback), trace, session, serial](QJsonObject body) {
         if (owner && !owner->stopped) {
+            if (trace && session == owner->playbackDiagnostics.session()) {
+                owner->recordPlaybackDiagnostic("request-finish", {{"operation", 1}, {"requestSerial", serial},
+                    {"serviceCode", body["code"]}, {"musicKitStage", body["musicKitStage"]},
+                    {"musicKitError", body["musicKitError"]}});
+            }
             if (body.isEmpty()) {
                 callback({}, QStringLiteral("Apple Music 响应无效"));
             } else {

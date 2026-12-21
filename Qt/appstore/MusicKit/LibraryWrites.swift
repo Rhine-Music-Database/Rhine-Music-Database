@@ -4,12 +4,7 @@ import MusicKit
 enum LibraryWrites {
     static func song(_ id: String) async throws -> Song {
         if id.hasPrefix("library-") {
-            let path = try Resources.location("song", id, catalog: "")
-            let row = try await Catalog.fetch(path)
-            let data = try JSONSerialization.data(withJSONObject: row)
-            guard let song = try JSONDecoder().decode(MusicItemCollection<Song>.self, from: data).first
-            else { throw MusicFailure.invalid }
-            return song
+            return try await LocalLibrary.song(id)
         }
         let request = MusicCatalogResourceRequest<Song>(
             matching: \.id, equalTo: MusicItemID(try Resources.identifier(id)))

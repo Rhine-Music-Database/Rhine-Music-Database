@@ -6,7 +6,8 @@ enum LocalLibrary {
     static func song(_ id: String) async throws -> Song {
         guard id.hasPrefix("library-") else { throw MusicFailure.invalid }
         var request = MusicLibraryRequest<Song>()
-        request.filter(matching: \.id, equalTo: MusicItemID(String(id.dropFirst(8))))
+        let raw = try Resources.identifier(String(id.dropFirst(8)))
+        request.filter(matching: \.id, equalTo: MusicItemID(raw))
         request.limit = 1
         guard let result = try await request.response().items.first else { throw MusicFailure.invalid }
         return result

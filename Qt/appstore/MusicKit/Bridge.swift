@@ -54,8 +54,12 @@ func request(_ input: UnsafePointer<CChar>, _ context: UnsafeMutableRawPointer, 
             deliver(["code": 200, "value": value], context, callback)
         } catch {
             let expired = !service.authorized
-            deliver(
-                ["code": 400, "message": error.localizedDescription, "authExpired": expired], context, callback)
+            var failure: Object = ["code": 400, "message": error.localizedDescription, "authExpired": expired]
+            if let playback = error as? PlaybackFailure {
+                failure["musicKitStage"] = playback.stage.rawValue
+                failure["musicKitError"] = playback.code
+            }
+            deliver(failure, context, callback)
         }
     }
 }
@@ -63,6 +67,9 @@ func request(_ input: UnsafePointer<CChar>, _ context: UnsafeMutableRawPointer, 
 @MainActor @_cdecl("rhineMusicReset")
 func reset() {
     for task in requests.values { task.cancel() }
+#if !USE_MUSICKIT_LOCAL && !USE_MUSICKIT_MOCK
+    Catalog.clearSongs()
+#endif
     service.control("stop", 0)
 }
 
@@ -70,8 +77,8 @@ func reset() {
 func authorized() -> Bool { service.authorized }
 
 @MainActor @_cdecl("rhineMusicUpcoming")
-func upcoming(_ id: UnsafePointer<CChar>) {
-    service.setUpcoming(String(cString: id))
+func upcoming(_ id: UnsafePointer<CChar>, _ libraryID: UnsafePointer<CChar>) {
+    service.setUpcoming(String(cString: id), libraryID: String(cString: libraryID))
 }
 
 @MainActor @_cdecl("rhineMusicControl")

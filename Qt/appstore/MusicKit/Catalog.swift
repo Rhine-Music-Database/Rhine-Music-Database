@@ -4,6 +4,41 @@ import MusicKit
 // MusicDataRequest owns both tokens. Only send requests to Apple's API, including
 // when following pagination links from a previous response.
 enum Catalog {
+    // Keep a bounded set of native songs for playback and preloading. Library
+    // IDs from the web API need not exist in the device's local media database.
+    private final class Entry {
+        let song: Song
+        init(_ song: Song) { self.song = song }
+    }
+    private static let songs: NSCache<NSString, Entry> = {
+        let cache = NSCache<NSString, Entry>()
+        cache.countLimit = 150
+        return cache
+    }()
+
+    static func clearSongs() { songs.removeAllObjects() }
+
+    private static func remember(_ song: Song, id: String) {
+        guard song.playParameters != nil else { return }
+        songs.setObject(Entry(song), forKey: id as NSString)
+    }
+
+    static func cachedSong(_ id: String) -> Song? {
+        songs.object(forKey: id as NSString)?.song
+    }
+
+    static func fetchSong(_ id: String) async throws -> Song {
+        let prefix = id.hasPrefix("library-") ? "" : "/v1/catalog/" + (try await MusicDataRequest.currentCountryCode)
+        let path = try Resources.location("song", id, catalog: prefix)
+        let response = try await fetch(path)
+        let data = try JSONSerialization.data(withJSONObject: response)
+        let collection = try JSONDecoder().decode(MusicItemCollection<Song>.self, from: data)
+        guard let song = collection.first, song.playParameters != nil else {
+            throw MusicFailure.message("Apple Music 未提供此歌曲的播放参数，请检查原曲是否仍可播放。")
+        }
+        return song
+    }
+
     static func fetch(_ path: String, _ params: [String: String] = [:], post: Bool = false) async throws -> Object {
         try Task.checkCancellation()
         guard var url = URLComponents(string: path), url.scheme == nil, url.host == nil,
@@ -18,7 +53,14 @@ enum Catalog {
         guard let address = url.url else { throw MusicFailure.invalid }
         var request = URLRequest(url: address, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
         request.httpMethod = post ? "POST" : "GET"
-        let response = try await MusicDataRequest(urlRequest: request).response()
+        var response = try await MusicDataRequest(urlRequest: request).response()
+        if !post && response.urlResponse.statusCode == 401 {
+            // Only retry a rejected read once. MusicKit still owns both headers.
+            try Task.checkCancellation()
+            _ = try await MusicDataRequest.tokenProvider.developerToken(options: .ignoreCache)
+            try Task.checkCancellation()
+            response = try await MusicDataRequest(urlRequest: request).response()
+        }
         try Task.checkCancellation()
         switch response.urlResponse.statusCode {
         case 200...299: break
@@ -30,7 +72,20 @@ enum Catalog {
         guard let result = try JSONSerialization.jsonObject(with: response.data) as? Object else {
             throw MusicFailure.invalid
         }
+        if result.rows.count > 1 { rememberLibrarySongs(result.rows) }
         return result
+    }
+
+    private static func rememberLibrarySongs(_ rows: [Object]) {
+        for row in rows where row.text("type") == "library-songs" {
+            guard !Task.isCancelled else { return }
+            // One unavailable import must not invalidate the rest of the page.
+            guard !row.object("attributes").object("playParams").isEmpty,
+                let data = try? JSONSerialization.data(withJSONObject: ["data": [row]]),
+                let song = try? JSONDecoder().decode(MusicItemCollection<Song>.self, from: data).first
+            else { continue }
+            remember(song, id: "library-" + row.text("id"))
+        }
     }
 
     static func all(_ path: String, _ params: [String: String] = [:]) async throws -> [Object] {
@@ -126,7 +181,9 @@ enum Catalog {
                 return ["id": id.rawValue, "type": Resources.types[kind] ?? "", "attributes": attributes]
             }
             switch kind {
-            case "song": return try page(response.songs) { LocalLibrary.item($0, local: false) }
+            case "song":
+                for song in response.songs { remember(song, id: song.id.rawValue) }
+                return try page(response.songs) { LocalLibrary.item($0, local: false) }
             case "album": return try page(response.albums) { row($0.id, $0.title, $0.artistName, $0.artwork) }
             case "artist": return try page(response.artists) { row($0.id, $0.name, "", $0.artwork) }
             default: return try page(response.playlists) { row($0.id, $0.name, $0.curatorName ?? "", $0.artwork) }
@@ -145,7 +202,8 @@ enum Catalog {
                     let query = group.dropFirst(start).prefix(100).map { library ? String($0.dropFirst(8)) : $0 }
                     let result = try await fetch(
                         (library ? "/v1/me/library" : catalog) + "/songs",
-                        ["ids": query.joined(separator: ",")])
+                        library ? ["ids": query.joined(separator: ","), "include": "catalog"]
+                                : ["ids": query.joined(separator: ",")])
                     songs += result.rows.compactMap(Resources.item)
                 }
             }

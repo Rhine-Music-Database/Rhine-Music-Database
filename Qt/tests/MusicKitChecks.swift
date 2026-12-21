@@ -149,7 +149,7 @@ struct MusicKitChecks {
             now += 500
             precondition(service.state()["position"] as? Double == 1000)
             service.control("seek", 11900)
-            service.setUpcoming("102")
+            service.setUpcoming("102", libraryID: "")
             service.control("resume", 0)
             now += 101
             precondition(service.state().text("musicKitTrack") == "102")
@@ -216,7 +216,20 @@ struct MusicKitChecks {
         precondition(song.text("libraryId") == "i.pr1")
         precondition(song.text("cover") == "https://example.org/1024x1024.jpg")
         precondition(song["duration"] as? Int == 120000)
+        let dualIDs = try Resources.playbackIDs(song)
+        precondition(dualIDs == ["library-i.pr1", "123"])
+        let stagedIDs = try Resources.playbackIDs(["id": "123", "libraryId": "i.pr1"])
+        precondition(stagedIDs == dualIDs)
+        let directoryIDs = try Resources.playbackIDs(["id": "123"])
+        precondition(directoryIDs == ["123"])
+        let catalogArt: Object = ["url": "https://is1-ssl.mzstatic.com/sample/{w}x{h}bb.jpg"]
+        let counterpart: Object = ["id": "456", "attributes": ["artwork": catalogArt]]
+        let linked = Resources.item(["type": "library-songs", "id": "i.linked",
+            "relationships": ["catalog": ["data": [counterpart]]]])!
+        precondition(linked.text("cover") == "https://is1-ssl.mzstatic.com/sample/1024x1024bb.jpg")
         let local = Resources.item(["type": "library-songs", "id": "i.private", "attributes": ["name": "导入"]])!
+        let localIDs = try Resources.playbackIDs(local)
+        precondition(localIDs == ["library-i.private"])
         let path = try Resources.location("song", local.text("id"), catalog: "/v1/catalog/cn")
         precondition(path == "/v1/me/library/songs/i.private")
         let playlist = Resources.item([
@@ -244,10 +257,21 @@ struct MusicKitChecks {
             precondition(Resources.offset("search", ["song", "song", start]) == start)
             precondition(Resources.offset("likedSongs", [start]) == start)
         }
+        var resumed = PlaybackState()
+        resumed.request(true)
+        resumed.sample(playing: true, stopped: false, paused: false, position: 10, duration: 207)
+        resumed.request(false)
+        resumed.sample(playing: false, stopped: false, paused: true, position: 10, duration: 207)
+        precondition(!resumed.requested && resumed.ended == 0)
+        resumed.request(true)
+        resumed.sample(playing: true, stopped: false, paused: false, position: 12, duration: 207)
+        precondition(resumed.requested && resumed.ended == 0)
         var state = PlaybackState()
         state.request(true)
         state.sample(playing: false, stopped: true, paused: false, position: 0, duration: 100)
-        precondition(state.ended == 0)
+        // Once preparation has finished, a stopped player must allow a retry.
+        precondition(state.ended == 0 && !state.requested)
+        state.request(true)
         state.sample(playing: true, stopped: false, paused: false, position: 10, duration: 100)
         let old = state.generation
         state.reset()

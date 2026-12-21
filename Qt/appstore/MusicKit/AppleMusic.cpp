@@ -10,7 +10,7 @@ extern "C" {
 using Callback = void (*)(void *, const char *);
 void rhineMusicRequest(const char *, void *, Callback);
 void rhineMusicState(void *, Callback);
-void rhineMusicUpcoming(const char *);
+void rhineMusicUpcoming(const char *, const char *);
 void rhineMusicControl(const char *, double);
 bool rhineMusicAuthorized();
 void rhineMusicReset();
@@ -23,6 +23,7 @@ QJsonObject descriptor() {
         "schemaVersion":2, "id":"apple",
         "display":{"name":"Apple Music","label":"Apple Music","detail":"Apple Music 曲库与资料库",
                    "sessionLabel":"Apple Music","default":true,"order":0},
+        "media":{"coverHosts":["*.mzstatic.com"]},
         "capabilities":{
             "search":true,"suggest":true,"resolveLink":true,"detail":true,"playback":true,
             "account":true,"login":true,"vip":true,"discover":true,"userPlaylists":true,
@@ -127,8 +128,8 @@ QVariantMap state() {
     return result;
 }
 
-void setUpcoming(const QString &id) {
-    rhineMusicUpcoming(id.toUtf8().constData());
+void setUpcoming(const QString &id, const QString &libraryId) {
+    rhineMusicUpcoming(id.toUtf8().constData(), libraryId.toUtf8().constData());
 }
 
 void control(const QString &action, double value) {

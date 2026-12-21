@@ -164,7 +164,7 @@ final class MockMusicKitService: MusicServiceProtocol {
         if !failure.isEmpty { throw MusicFailure.message(failure) }
     }
 
-    func setUpcoming(_ id: String) { upcoming = id }
+    func setUpcoming(_ id: String, libraryID: String) { upcoming = id }
     private var time: Double { position + (started.map { clock() - $0 } ?? 0) }
 
     func control(_ action: String, _ value: Double) {

@@ -11,6 +11,59 @@ final class LiveMusicKitService: MusicServiceProtocol {
     private var observers = Set<AnyCancellable>()
     private var queueObserver: AnyCancellable?
 
+    init() {
+#if !USE_MUSICKIT_LOCAL
+        if ProcessInfo.processInfo.environment["RHINE_MUSIC_DIAG"] == "1" {
+            Task { await Self.diagnose() }
+        }
+#endif
+    }
+
+#if !USE_MUSICKIT_LOCAL
+    private static func diagnose() async {
+        func report(_ step: String, _ error: Error) {
+            var cause: NSError? = error as NSError
+            for _ in 0..<4 {
+                guard let e = cause else { break }
+                print("[MusicDiag] \(step) ERROR \(e.domain) code=\(e.code) type=\(type(of: error))")
+                cause = e.userInfo[NSUnderlyingErrorKey] as? NSError
+            }
+        }
+        print("[MusicDiag] auth", MusicAuthorization.currentStatus)
+        do {
+            let sub = try await MusicSubscription.current
+            print("[MusicDiag] sub canPlay=\(sub.canPlayCatalogContent) cloud=\(sub.hasCloudLibraryEnabled)")
+        } catch { report("sub", error) }
+        let provider = MusicDataRequest.tokenProvider
+        do {
+            let dev = try await provider.developerToken(options: .ignoreCache)
+            print("[MusicDiag] devToken OK len", dev.count)
+            do {
+                let user = try await provider.userToken(for: dev, options: .ignoreCache)
+                print("[MusicDiag] userToken OK len", user.count)
+            } catch { report("userToken", error) }
+        } catch { report("devToken", error) }
+        do {
+            var request = MusicCatalogSearchRequest(term: "Taylor Swift", types: [Song.self])
+            request.limit = 1
+            let response = try await request.response()
+            print("[MusicDiag] native search OK songs", response.songs.count)
+        } catch { report("native search", error) }
+        do {
+            let country = try await MusicDataRequest.currentCountryCode
+            print("[MusicDiag] storefront OK")
+            let data = try await Catalog.fetch("/v1/catalog/\(country)/search",
+                ["term": "Taylor Swift", "types": "songs", "limit": "1"])
+            print("[MusicDiag] Catalog.fetch OK results", data["results"] != nil)
+        } catch { report("storefront/catalog", error) }
+        do {
+            _ = try await Catalog.fetch("/v1/me/library/songs", ["limit": "1"])
+            print("[MusicDiag] library OK")
+        } catch { report("library", error) }
+        print("[MusicDiag] done")
+    }
+#endif
+
     private func observePlayer() {
         let player = ApplicationMusicPlayer.shared
         if observers.isEmpty {
@@ -77,7 +130,7 @@ final class LiveMusicKitService: MusicServiceProtocol {
         default: Playback.shared.control(action, value)
         }
     }
-    func setUpcoming(_ id: String) { Playback.shared.setUpcoming(id) }
+    func setUpcoming(_ id: String, libraryID: String) { Playback.shared.setUpcoming(id, libraryID: libraryID) }
     func state() -> Object { Playback.shared.state() }
 }
 

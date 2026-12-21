@@ -1,6 +1,5 @@
 import Foundation
 import MusicKit
-import AVFAudio
 
 // Echo chooses the successor. MusicKit owns the overlap and advances the native
 // queue. Keep only the current entry and one cancellable successor.
@@ -15,28 +14,47 @@ final class Playback {
     private var preparing = false
     private var duration = 0.0
     private var failure = ""
+    private var lastStatus: MusicKit.MusicPlayer.PlaybackStatus?
 
     private var lookup: Task<Void, Never>?
     private var trackID = ""
 
-    private func resolve(_ id: String) async throws -> Song {
-#if USE_MUSICKIT_LOCAL
-        return try await LocalLibrary.song(id)
-#else
-        if !id.hasPrefix("library-") {
-            guard try await MusicSubscription.current.canPlayCatalogContent else {
-                throw MusicFailure.message("完整播放需要有效的 Apple Music 订阅。")
-            }
-        }
-        try Task.checkCancellation()
-        return try await LibraryWrites.song(id)
+    private func resolve(_ track: Object) async throws -> Song {
+        for id in try Resources.playbackIDs(track) {
+            try Task.checkCancellation()
+            if id.hasPrefix("library-") {
+#if !USE_MUSICKIT_LOCAL
+                if let song = Catalog.cachedSong(id) { return song }
 #endif
-    }
-
-    private func activateAudio() throws {
-        let audio = AVAudioSession.sharedInstance()
-        try audio.setCategory(.playback, mode: .default)
-        try audio.setActive(true)
+                do {
+                    if let song = try? await LocalLibrary.song(id), song.playParameters != nil { return song }
+                    try Task.checkCancellation()
+#if USE_MUSICKIT_LOCAL
+                    throw MusicFailure.message("本机资料库没有可用的播放参数。")
+#else
+                    return try await Catalog.fetchSong(id)
+#endif
+                } catch {
+                    try Task.checkCancellation()
+                    if track.text("id").hasPrefix("library-") {
+                        throw PlaybackFailure(stage: .library, cause: error)
+                    }
+                    continue
+                }
+            }
+#if !USE_MUSICKIT_LOCAL
+            do {
+                guard try await MusicSubscription.current.canPlayCatalogContent else {
+                    throw MusicFailure.message("完整播放需要有效的 Apple Music 订阅。")
+                }
+            } catch { throw PlaybackFailure(stage: .subscription, cause: error) }
+            try Task.checkCancellation()
+            if let song = Catalog.cachedSong(id) { return song }
+            do { return try await Catalog.fetchSong(id) }
+            catch { throw PlaybackFailure(stage: .catalog, cause: error) }
+#endif
+        }
+        throw MusicFailure.invalid
     }
 
     func load(_ track: Object, position: Double, paused: Bool, crossfade: Bool) async throws {
@@ -47,9 +65,11 @@ final class Playback {
         preparing = true
         let job = Task {
             guard MusicAuthorization.currentStatus == .authorized else { throw MusicFailure.authorization }
-            let song = try await resolve(track.text("id"))
+            let song = try await resolve(track)
             try Task.checkCancellation()
-            guard song.playParameters != nil else { throw MusicFailure.invalid }
+            guard song.playParameters != nil else {
+                throw PlaybackFailure(stage: .parameters, cause: MusicFailure.message("此歌曲没有可用的播放参数。"))
+            }
             duration = song.duration ?? (track["duration"] as? Double ?? 0) / 1000
             trackID = track.text("id")
             // Apple requires the transition to be set before assigning the queue.
@@ -57,12 +77,13 @@ final class Playback {
             player.queue = [song]
             player.state.repeatMode = MusicPlayer.RepeatMode.none
             player.state.shuffleMode = MusicPlayer.ShuffleMode.off
-            try await player.prepareToPlay()
+            do { try await player.prepareToPlay() }
+            catch { throw PlaybackFailure(stage: .prepare, cause: error) }
             try Task.checkCancellation()
             if position > 0 { player.playbackTime = position / 1000 }
             if requested {
-                try activateAudio()
-                try await player.play()
+                do { try await player.play() }
+                catch { throw PlaybackFailure(stage: .play, cause: error) }
                 try Task.checkCancellation()
                 if !requested { player.pause() }
             }
@@ -95,7 +116,7 @@ final class Playback {
         }
     }
 
-    func setUpcoming(_ id: String) {
+    func setUpcoming(_ id: String, libraryID: String) {
         lookup?.cancel()
         lookup = nil
         guard active else { return }
@@ -109,7 +130,7 @@ final class Playback {
         let generation = progress.generation
         lookup = Task {
             do {
-                let song = try await resolve(id)
+                let song = try await resolve(["id": id, "libraryId": libraryID])
                 try Task.checkCancellation()
                 guard generation == progress.generation, player.queue.currentEntry?.id == source,
                     song.playParameters != nil, MusicAuthorization.currentStatus == .authorized,
@@ -129,6 +150,7 @@ final class Playback {
         lookup?.cancel()
         lookup = nil
         trackID = ""
+        lastStatus = nil
         progress.reset()
         pending?.cancel()
         pending = nil
@@ -147,9 +169,11 @@ final class Playback {
         switch action {
         case "stop": stop()
         case "pause", "manual-pause":
+            NSLog("MusicKit pause preparing=%d", preparing)
             progress.request(false)
             player.pause()
         case "resume", "manual-resume":
+            NSLog("MusicKit resume requested=%d preparing=%d duration=%.2f", requested, preparing, duration)
             guard !requested, preparing || duration > 0 else { return }
             progress.request(true)
             if preparing { return }
@@ -163,7 +187,6 @@ final class Playback {
                     }
                 }
                 do {
-                    try activateAudio()
                     try await player.play()
                     guard progress.generation == token else { return }
                     if !requested { player.pause() }
@@ -191,6 +214,11 @@ final class Playback {
         let time = player.playbackTime
         let position = time.isFinite ? max(0, time) : 0
         if !preparing {
+            if status != lastStatus {
+                NSLog("MusicKit status=%@ requested=%d position=%.2f hasEntry=%d",
+                      String(describing: status), requested, position, player.queue.currentEntry != nil)
+                lastStatus = status
+            }
             progress.sample(
                 playing: status == .playing, stopped: status == .stopped, paused: status == .paused,
                 position: position, duration: duration)

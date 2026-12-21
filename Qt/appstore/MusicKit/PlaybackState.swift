@@ -50,7 +50,9 @@ struct PlaybackState {
         {
             ended += 1
             request(false)
-        } else if paused {
+        } else if paused || stopped {
+            // Only sampled after preparation. A completed play() can leave the
+            // player stopped without ever reaching playing. Allow another play.
             request(false)
         }
     }
