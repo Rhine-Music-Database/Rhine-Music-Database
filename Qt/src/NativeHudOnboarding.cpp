@@ -275,11 +275,15 @@ void NativeHud::onboardingAction(const QString &command) {
                 continue;
             }
             if (platform["builtin"].toBool()) {
-                m_music->switchProvider(id);
+                action("provider:" + id);
                 return;
             }
             if (platform["login"].toBool()) {
-                action("music:login:" + id);
+                if (m_host->hasCredential(id) && !(m_music->provider == id && m_music->accountExpired)) {
+                    action("provider:" + id);
+                } else {
+                    action("music:login:" + id);
+                }
             } else if (platform["installed"].toBool()) {
                 m_onboardingError = QStringLiteral("此插件未启用或不支持登录，请在插件管理中查看。");
             } else if (!m_host->pluginInstallPending()) {

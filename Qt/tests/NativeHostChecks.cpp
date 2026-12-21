@@ -742,9 +742,12 @@ bool runNativeHostChecks(const QString &root) {
         if (PlatformFeatures::LocalMusic) {
             ok &= platforms.size() == 2 && platforms[1].toObject()["id"] == "local" &&
                   platforms[1].toObject()["builtin"].toBool();
+            guide.commentsMode = true;
+            guide.query = QStringLiteral("stale");
             guide.action("onboarding:select:local");
             const auto afterLocal = guide.state()["onboarding"].toObject()["platforms"].toArray();
-            ok &= music.provider == "local" && afterLocal[1].toObject()["connected"].toBool();
+            ok &= music.provider == "local" && afterLocal[1].toObject()["connected"].toBool() &&
+                  !guide.commentsMode && guide.query.isEmpty();
         } else {
             ok &= platforms.size() == 1;
         }
