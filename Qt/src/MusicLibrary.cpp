@@ -1612,7 +1612,9 @@ void MusicLibrary::refreshPersonalInPlace(int lane) {
                 }
                 replaceLikedIDs(ids);
                 applyFavoriteStates(page);
-                totals[1] = page["total"].toInt();
+                // Apple paginates raw resources, including skipped imports.
+                const int hidden = isAppleMusic() ? std::max(0, int(likedCursor - nextList.size())) : 0;
+                totals[1] = std::max(0, page["total"].toInt() - hidden);
                 hasMore[1] = page["more"].toBool();
                 replaceSourceList(1, nextList);
             } else if (lane == 4) {
@@ -1915,7 +1917,9 @@ void MusicLibrary::loadMoreSource(int lane) {
                 }
                 replaceLikedIDs(ids);
                 applyFavoriteStates(page);
-                totals[1] = page["total"].toInt();
+                // Apple paginates raw resources, including skipped imports.
+                const int hidden = isAppleMusic() ? std::max(0, int(likedCursor - lists[1].size())) : 0;
+                totals[1] = std::max(0, page["total"].toInt() - hidden);
                 hasMore[1] = page["more"].toBool();
             } else if (lane == 4) {
                 albumCursor += page["rawCount"].toInt();

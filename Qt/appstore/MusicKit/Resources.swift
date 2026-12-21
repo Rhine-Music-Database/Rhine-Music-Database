@@ -103,6 +103,11 @@ enum Resources {
         let params = a.object("playParams")
         let counterpart = edges.object("catalog").rows.first ?? [:]
         let catalog = library ? (counterpart.text("id").isEmpty ? params.text("catalogId") : counterpart.text("id")) : raw
+        // Ignore the short, empty title marker returned by some imported libraries.
+        // Never drop a playable song or a normal import solely by its title.
+        if type == "library-songs", a.text("name") == "标题", params.isEmpty, catalog.isEmpty,
+            a.text("artistName").isEmpty, a.text("albumName").isEmpty, a.object("artwork").text("url").isEmpty,
+            let duration = a["durationInMillis"] as? Int, (0...1500).contains(duration) { return nil }
         let id = library && (catalog.isEmpty || kind == "playlist") ? "library-" + raw : catalog
         let primary = a.object("artwork").text("url")
         let fallback = counterpart.object("attributes").object("artwork").text("url")

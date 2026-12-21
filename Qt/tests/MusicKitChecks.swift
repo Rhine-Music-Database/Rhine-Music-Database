@@ -231,6 +231,21 @@ struct MusicKitChecks {
             "relationships": ["catalog": ["data": [counterpart]]]])!
         precondition(linked.text("cover") == "https://is1-ssl.mzstatic.com/sample/1024x1024bb.jpg")
         let local = Resources.item(["type": "library-songs", "id": "i.private", "attributes": ["name": "导入"]])!
+        let marker: Object = ["type": "library-songs", "id": "i.marker",
+            "attributes": ["name": "标题", "durationInMillis": 1086] as Object]
+        precondition(Resources.item(marker) == nil)
+        let playable: Object = ["type": "library-songs", "id": "i.real",
+            "attributes": ["name": "标题", "durationInMillis": 1086, "playParams": ["id": "i.real"]] as Object]
+        precondition(Resources.item(playable) != nil)
+        var emptyArtwork = marker
+        emptyArtwork["attributes"] = ["name": "标题", "durationInMillis": 1086, "artwork": ["url": ""]] as Object
+        precondition(Resources.item(emptyArtwork) == nil)
+        var imported = marker
+        imported["attributes"] = ["name": "标题", "durationInMillis": 180000] as Object
+        precondition(Resources.item(imported) != nil)
+        let filtered = try Resources.page(["data": [marker, playable], "next": "more"])
+        precondition(filtered["more"] as? Bool == true)
+        precondition(filtered["rawCount"] as? Int == 2 && (filtered["items"] as? [Object])?.count == 1)
         let localIDs = try Resources.playbackIDs(local)
         precondition(localIDs == ["library-i.private"])
         let path = try Resources.location("song", local.text("id"), catalog: "/v1/catalog/cn")
