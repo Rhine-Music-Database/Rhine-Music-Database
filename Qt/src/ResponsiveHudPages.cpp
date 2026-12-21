@@ -95,7 +95,8 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
     }
     const bool appleGlass = c.appleGlass();
     const bool overview = s["archiveOverviewActive"].toBool();
-    const double listTop = archiveListTop(appleGlass);
+    double listTop = archiveListTop(appleGlass);
+    const double footerTop = m_height - BottomGestureInset - 110.;
     const bool playlistDirectory = s["archivePlaylist"].toBool();
     const bool albumDirectory = s["archiveKind"] == "album";
     const bool hasCollectionTools = playlistDirectory || albumDirectory;
@@ -104,6 +105,11 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
     const bool canReturnToPlaying = s["archiveCanReturnToPlaybackSource"].toBool();
     const bool canPlayArchive = s["canPlayArchive"].toBool();
     const bool showToolbar = !overview && (hasCollectionTools || (canSwitch && (canPlayArchive || canReturnToPlaying)));
+    // 底栏独占自己的高度。带工具栏的短画布保留工具栏位置，只显示当前槽；其余短画布上移列表起点以容纳两个槽位。
+    const bool singleArchiveRow = !c.glass() && showToolbar && listTop + ArchiveRowHeight * 2. > footerTop;
+    if (!c.glass() && !singleArchiveRow) {
+        listTop = std::min(listTop, footerTop - ArchiveRowHeight * 2.);
+    }
     m_archiveListY = listTop * c.unit;
     const int index = s["archiveIndex"].toInt(0);
     const int total = s["archiveTotal"].toInt(int(rows.size()));
@@ -117,11 +123,11 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
     }
     constexpr double titleY = 76.;
     // 矮画布下四行列表会压到播放条上，改为只保留两行槽位（选中槽仍是第二行）。
-    const bool shortArchive = listTop + ArchiveRowHeight * 4. > m_height - BottomGestureInset - 110.;
-    const int archiveSlots = shortArchive ? 2 : 4;
+    const bool shortArchive = listTop + ArchiveRowHeight * 4. > footerTop;
+    const int archiveSlots = singleArchiveRow ? 1 : (shortArchive ? 2 : 4);
     const double listBottom = listTop + ArchiveRowHeight * archiveSlots;
     const double maskStart = listTop - maskOffset;
-    double maskEnd = appleGlass ? m_height : m_height - BottomGestureInset - 110.;
+    double maskEnd = appleGlass ? m_height : footerTop;
     if (shortArchive) {
         maskEnd = std::min(maskEnd, listBottom);
     }
@@ -329,13 +335,13 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
     const double offsetRows = m_archiveOffset / ArchiveRowHeight;
     const int slot = rows.isEmpty() ? -1 : std::clamp(int(std::lround(offsetRows)), 0, int(rows.size()) - 1);
     const double firstRow = c.glass() ? std::clamp(offsetRows - 1., 0., std::max(0., rows.size() - 4.))
-                                      : offsetRows - 1.;
+                                      : singleArchiveRow ? offsetRows : offsetRows - 1.;
     const double rowsTop = listTop - firstRow * ArchiveRowHeight;
     const auto artwork = s["archiveArtwork"].toObject();
     c.beginContent(listTop);
     if (!rows.isEmpty()) {
         if (!c.glass()) {
-            const double slotY = listTop + ArchiveRowHeight;
+            const double slotY = listTop + (singleArchiveRow ? 0. : ArchiveRowHeight);
             auto highlight = c.amber;
             highlight[3] = .14;
             c.selection({20, slotY + 2, 353, ArchiveRowHeight - 4}, highlight, c.amber);
@@ -346,9 +352,14 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
     } else if (overview) {
         c.text(QStringLiteral("暂无专辑或歌单"), 23, listTop + 18, 13, 347, "demibold", c.muted);
     } else if (!playlistMessage.isEmpty()) {
-        c.text(playlistMessage, 23, listTop + 18, 13, 347, "demibold", c.muted);
-        if (playlistRetry) {
-            c.button({23, listTop + 48, 120, 42}, QStringLiteral("重试"), "archive:retry-playlist", true);
+        if (singleArchiveRow && playlistRetry) {
+            c.text(playlistMessage, 23, listTop + 18, 13, 217, "demibold", c.muted);
+            c.button({250, listTop + 2, 120, 44}, QStringLiteral("重试"), "archive:retry-playlist", true);
+        } else {
+            c.text(playlistMessage, 23, listTop + 18, 13, 347, "demibold", c.muted);
+            if (playlistRetry) {
+                c.button({23, listTop + 48, 120, 42}, QStringLiteral("重试"), "archive:retry-playlist", true);
+            }
         }
     }
     const auto [first, last] =
@@ -450,6 +461,29 @@ ResponsiveHudLayout::SongLayout ResponsiveHudLayout::songLayout(Glyphs &glyphs) 
     layout.transportTop = layout.panelTop + (titleReserve + 183.) * sheetScale;
     layout.utilityTop = layout.panelTop + (titleReserve + 309.) * sheetScale;
     layout.panelTransition = std::clamp(m_height * .052, 40., 56.);
+    layout.titleLines = titleLines;
+    // 短竖屏保留三组控件的独立触控区，把信息行与播放键重排到安全区以内；正常高度与透明主题沿用原布局。
+    layout.compact = m_height < 524.;
+    if (layout.compact) {
+        const double t = std::clamp((m_height - 393.) / 131., 0., 1.);
+        const auto mix = [t](double low, double high) { return low + (high - low) * t; };
+        layout.compactTitleTop = layout.panelTop + mix(5., 27.);
+        layout.compactTitleSize = mix(21., 30.);
+        layout.compactTitleSpacing = mix(1.08, 1.2);
+        layout.compactLikeSize = mix(21., 22.);
+        const double titleStep = layout.compactTitleSize * layout.compactTitleSpacing;
+        const double titleBottom = layout.compactTitleTop + titleStep * titleLines;
+        layout.compactLikeTop =
+            std::max(navReserve + 17., layout.compactTitleTop + titleStep * .5 - layout.compactLikeSize * .5);
+        // 音质命中区放在标题与爱心命中区之后，避免较大的按下区域覆盖上方文字或按钮。
+        layout.compactMetaTop = std::max(titleBottom + 1., layout.compactLikeTop + 35.25);
+        layout.compactArtistSize = mix(11., 12.);
+        layout.compactUtilityTop = std::min(layout.utilityTop, m_height - BottomGestureInset - 44.);
+        layout.compactTransportCenter =
+            std::min(layout.transportTop + 47., layout.compactUtilityTop - 39.);
+        // 下移双环为进度刻度留出净空；进度文字随之上移，拖动区与刻度字形仍保持分离。
+        layout.compactProgressTop = std::min(layout.progressTop, layout.compactTransportCenter - 93.5);
+    }
     return layout;
 }
 
@@ -463,6 +497,7 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
     playbackFailed = current && m_player.failed && !m_player.status.isEmpty();
 #endif
     const auto &layout = m_songLayout;
+    const bool compactSong = layout.compact && !c.glass();
     const double top = layout.panelTop;
     const double lyricProgress = std::clamp(s["playerModeProgress"].toDouble(0.), 0., 1.);
     const bool lyricTarget = s["lyricsMode"].toBool();
@@ -544,14 +579,23 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
             }
         }
     } else {
-        const double titleTop = top + 27.;
+        double titleTop = top + 27.;
+        double titleSize = 30. + (17. - 30.) * infoEase;
+        double titleSpacing = 1.2;
+        if (compactSong) {
+            titleTop = layout.compactTitleTop;
+            titleSize = layout.compactTitleSize + (17. - layout.compactTitleSize) * infoEase;
+            titleSpacing = layout.compactTitleSpacing + (1.2 - layout.compactTitleSpacing) * infoEase;
+        }
         const double titleX = 15. + 65. * infoEase;
         const double titleY = titleTop + (layout.infoTop + 4. - titleTop) * infoEase;
-        const double titleSize = 30. + (17. - 30.) * infoEase;
         const double titleWidth = 310. + (252. - 310.) * infoEase;
-        c.paragraph(model.title, titleX, titleY, titleSize, titleWidth, {}, "demibold", 2, 1.2);
-        const double likeSize = 20. + 2. * infoEase;
-        const double likeTop = titleY + (titleSize - likeSize) * .5;
+        c.paragraph(model.title, titleX, titleY, titleSize, titleWidth, {}, "demibold", 2, titleSpacing);
+        const double likeSize = compactSong ? layout.compactLikeSize + (22. - layout.compactLikeSize) * infoEase
+                                            : 20. + 2. * infoEase;
+        const double likeTop = compactSong
+                                   ? layout.compactLikeTop + (titleY + (titleSize - likeSize) * .5 - layout.compactLikeTop) * infoEase
+                                   : titleY + (titleSize - likeSize) * .5;
         c.icon(liked.toBool() ? "heart-filled" : "heart", 345, likeTop, likeSize,
                liked.toBool() ? c.amber : c.ink);
         if (infoOut > .05) {
@@ -562,15 +606,12 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         }
         const double metaTop = body + 69.;
         const double artistX = 15. + 65. * infoEase;
-        const double artistY = metaTop + (layout.infoTop + 28. - metaTop) * infoEase;
-        const double artistSize = 12. + (11. - 12.) * infoEase;
-        const double artistWidth = 310. + (252. - 310.) * infoEase;
-        c.text(model.artist, artistX, artistY, artistSize, artistWidth, "regular", c.ink);
-        if (!model.album.isEmpty()) {
-            c.text(model.album, 15, metaTop + 16, 9, 310, "regular", c.muted);
-        }
-        const double statusTop = body + 97.;
-        c.commands.append(QJsonArray{"ellipse", c.amber, 15, statusTop + 4, 4, 4});
+        const double artistY =
+            compactSong
+                ? layout.compactMetaTop + (layout.infoTop + 28. - layout.compactMetaTop) * infoEase
+                : metaTop + (layout.infoTop + 28. - metaTop) * infoEase;
+        const double artistSize = compactSong ? layout.compactArtistSize + (11. - layout.compactArtistSize) * infoEase
+                                              : 12. + (11. - 12.) * infoEase;
         QString playbackState = "尚未播放";
         if (current) {
             playbackState = "已暂停";
@@ -582,12 +623,37 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
                 playbackState = "正在播放";
             }
         }
-        c.text(playbackState, 24, statusTop, 8, 180, "regular", c.muted);
-        c.rightText("STEREO", 376, statusTop, 8, "regular", c.muted);
-        c.rightText(qualityDisplay, 320, statusTop, 8, "regular", c.amber);
-        if (canOpenQuality && infoOut > .05) {
-            const double hitWidth = std::max(44., c.measure(qualityDisplay, 8, "regular") + 16.);
-            c.hit({328. - hitWidth, statusTop - 8., hitWidth, 24.}, "quality:open", "音质说明与切换");
+        if (compactSong) {
+            constexpr double metaSize = 8.;
+            constexpr double qualityRight = 376.;
+            const double qualityWidth = c.measure(qualityDisplay, metaSize, "regular");
+            const double hitWidth = std::max(44., qualityWidth + 16.);
+            const double statusRight = qualityRight - qualityWidth - 12.;
+            const double statusWidth = c.measure(playbackState, metaSize, "regular");
+            const double artistWidth = std::max(0., statusRight - statusWidth - artistX - 10.);
+            const double statusTop = layout.compactMetaTop + 8.;
+            c.text(model.artist, artistX, artistY, artistSize, artistWidth, "regular", c.ink);
+            c.rightText(playbackState, statusRight, statusTop, metaSize, "regular", c.muted);
+            c.rightText(qualityDisplay, qualityRight, statusTop, metaSize, "regular", c.amber);
+            c.commands.append(QJsonArray{"ellipse", c.amber, statusRight - statusWidth - 9., statusTop + 4., 4, 4});
+            if (canOpenQuality && infoOut > .05) {
+                c.hit({384. - hitWidth, layout.compactMetaTop, hitWidth, 24.}, "quality:open", "音质说明与切换");
+            }
+        } else {
+            const double artistWidth = 310. + (252. - 310.) * infoEase;
+            c.text(model.artist, artistX, artistY, artistSize, artistWidth, "regular", c.ink);
+            if (!model.album.isEmpty()) {
+                c.text(model.album, 15, metaTop + 16, 9, 310, "regular", c.muted);
+            }
+            const double statusTop = body + 97.;
+            c.commands.append(QJsonArray{"ellipse", c.amber, 15, statusTop + 4, 4, 4});
+            c.text(playbackState, 24, statusTop, 8, 180, "regular", c.muted);
+            c.rightText("STEREO", 376, statusTop, 8, "regular", c.muted);
+            c.rightText(qualityDisplay, 320, statusTop, 8, "regular", c.amber);
+            if (canOpenQuality && infoOut > .05) {
+                const double hitWidth = std::max(44., c.measure(qualityDisplay, 8, "regular") + 16.);
+                c.hit({328. - hitWidth, statusTop - 8., hitWidth, 24.}, "quality:open", "音质说明与切换");
+            }
         }
     }
     c.restore();
@@ -617,7 +683,8 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         c.restore();
     }
     const double lyricsIn = smooth((lyricProgress - .28) / .72);
-    const double controlsTop = layout.progressTop - 14.;
+    const double effectiveProgressTop = compactSong ? layout.compactProgressTop : layout.progressTop;
+    const double controlsTop = effectiveProgressTop - 14.;
     const double lyricsBottom = controlsTop + (m_height - controlsTop) * (1. - controlsOpacity);
     useGroup("lyrics");
     if (lyricsIn > .001) {
@@ -645,7 +712,7 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
             const int seconds = int(std::max(0., ms) / 1000);
             return MusicData::pad(seconds / 60) + ":" + MusicData::pad(seconds % 60);
         };
-        const double progressTop = layout.progressTop;
+        const double progressTop = effectiveProgressTop;
         const auto utilityInk = c.ink;
         const double fraction = current && m_player.durationMs > 0
                                     ? std::clamp(m_player.positionMs / m_player.durationMs, 0., 1.)
@@ -745,35 +812,42 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
                 }
             }
             if (current && m_player.seekable) {
-                c.field("seek", {15, trackY - 18, 361, 44});
+                // 紧凑页的拖动区避开上方时值/说明与下方刻度文字，仍完整覆盖轨道与滑块。
+                c.field("seek", compactSong ? QRectF{15, trackY - 10, 361, 28} : QRectF{15, trackY - 18, 361, 44});
             }
             // 进度刻度与底部分割线之间的净空间重新取中，避免播放键偏下。
-            const double centerY = layout.transportTop + 47.;
+            const double centerY = compactSong ? layout.compactTransportCenter : layout.transportTop + 47.;
             auto ringLine = c.ink;
             ringLine[3] = .72;
             auto ringInner = ringLine;
             ringInner[3] = .56;
-            for (const auto &ring :
-                 {QRectF(152.5, centerY - 44, 88, 88), QRectF(157.5, centerY - 39, 78, 78)}) {
-                const auto color = ring.width() > 80 ? ringLine : ringInner;
-                c.ellipseOutline(ring, color, ring.width() > 80 ? 1. : .8);
+            if (compactSong) {
+                c.ellipseOutline({159, centerY - 37.5, 75, 75}, ringLine, 1.);
+                c.ellipseOutline({163, centerY - 33.5, 67, 67}, ringInner, .8);
+            } else {
+                for (const auto &ring :
+                     {QRectF(152.5, centerY - 44, 88, 88), QRectF(157.5, centerY - 39, 78, 78)}) {
+                    const auto color = ring.width() > 80 ? ringLine : ringInner;
+                    c.ellipseOutline(ring, color, ring.width() > 80 ? 1. : .8);
+                }
             }
             auto button = current ? m_player : PlayerBar::State{.boxedPlayButton = m_player.boxedPlayButton};
             // 统一播放页始终使用透明双环，方框播放键偏好只影响桌面播放栏。
             button.boxedPlayButton = false;
             PlayerBar::appendPlayButton(c.commands, button, {196.5, centerY}, 52, c.ink, c.paper);
-            c.commands.append(QJsonArray{"ellipse", c.amber, 210.5, centerY - 39, 5, 5});
+            c.commands.append(QJsonArray{"ellipse", c.amber, compactSong ? 208. : 210.5, centerY - (compactSong ? 37. : 39.), 5,
+                                         5});
             c.icon("transport-prev", 101, centerY - 12, 24, c.ink);
             c.icon("transport-next", 268, centerY - 12, 24, c.ink);
             c.hit({92, centerY - 24, 48, 48}, "player:prev", "上一首");
-            c.hit({160, centerY - 32, 73, 68}, current ? "player:toggle" : "music:play",
-                  playing ? "暂停" : "播放");
+            c.hit({160, centerY - (compactSong ? 24. : 32.), 73, compactSong ? 48. : 68.},
+                  current ? "player:toggle" : "music:play", playing ? "暂停" : "播放");
             c.hit({256, centerY - 24, 48, 48}, "player:next", "下一首");
         }
-        const double utilityTop = layout.utilityTop;
+        const double utilityTop = compactSong ? layout.compactUtilityTop : layout.utilityTop;
         auto divider = c.ink;
         divider[3] = .25;
-        c.fill({20, utilityTop - 10, 353, .6}, divider);
+        c.fill({20, utilityTop - (compactSong ? 1. : 10.), 353, .6}, divider);
         struct UtilityAction {
             QString title;
             QString label;

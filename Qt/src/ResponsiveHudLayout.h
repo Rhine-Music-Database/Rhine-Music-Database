@@ -272,6 +272,18 @@ class ResponsiveHudLayout {
         double transportTop = 458;
         double utilityTop = 570;
         double bodyOffset = 0;
+        int titleLines = 1;
+        bool compact = false;
+        double compactTitleTop = 0;
+        double compactTitleSize = 0;
+        double compactTitleSpacing = 1.2;
+        double compactLikeSize = 20;
+        double compactLikeTop = 0;
+        double compactMetaTop = 0;
+        double compactArtistSize = 12;
+        double compactProgressTop = 0;
+        double compactTransportCenter = 0;
+        double compactUtilityTop = 0;
     };
     SongLayout songLayout(Glyphs &glyphs) const;
     SongLayout m_songLayout;

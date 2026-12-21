@@ -2220,10 +2220,12 @@ class Renderer {
         for (auto v : f["draws"].toArray()) {
             auto d = v.toObject();
             const auto name = d["name"].toString();
-            // #148：近正方形歌曲页顶部已无唱片区，隐藏唱片与架体，避免它们压到面板与表头上。
-            if (hideRecordForShortSongPage(f) &&
-                (name.startsWith("Glass_") || name == "CD_Spine" || name == "Frosted_Polymer")) {
-                continue;
+            // #148：近正方形歌曲页顶部已无唱片区，按装配归属隐藏整个实体组，而不是只挑部分材质名。
+            if (hideRecordForShortSongPage(f)) {
+                const auto scope = d.value("rhineSceneScope").toString();
+                if (scope == "record" || scope == "rack") {
+                    continue;
+                }
             }
             if (name.startsWith("Glass_")) {
                 const bool selected = d["musicSelected"].toBool();
