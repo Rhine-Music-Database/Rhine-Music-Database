@@ -1128,7 +1128,13 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
             if (img.isNull()) {
                 continue;
             }
-            const auto drawImg = scaledImageForDraw(img, rect, c.deviceTransform());
+            // 先按原图比例居中铺满，再用最终可见区域裁圆角，避免宽图两侧变直角。
+            QRectF destination = rect;
+            if (a.size() > 7 && a.at(7).toBool()) {
+                destination.setSize(QSizeF(img.size()).scaled(rect.size(), Qt::KeepAspectRatioByExpanding));
+                destination.moveCenter(rect.center());
+            }
+            const auto drawImg = scaledImageForDraw(img, destination, c.deviceTransform());
             QPainterPath shape;
             shape.addRoundedRect(rect, radius, radius);
             c.save();
@@ -1140,7 +1146,7 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
             c.restore();
             c.save();
             c.setClipPath(shape, Qt::IntersectClip);
-            c.drawImage(rect, drawImg);
+            c.drawImage(destination, drawImg);
             c.restore();
         }
         if (opTiming) {

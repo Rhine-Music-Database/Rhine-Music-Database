@@ -1419,6 +1419,26 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
             }
         }
     }
+    // 只请求竖屏列表附近的缩略图，不复制或修改整个资料库。
+    if (mobile["glassCase"].toBool() && !archiveItems.isEmpty() && !commentsMode &&
+        !frame["viewer"].toBool()) {
+        const int count = int(archiveItems.size());
+        const int index = std::clamp(mobile["archiveIndex"].toInt(), 0, count - 1);
+        const int first = std::clamp(index - 2, 0, std::max(0, count - 6));
+        QVector<Row> visible;
+        for (int i = first; i < std::min(first + 6, count); ++i) {
+            visible.append(Row{i, archiveItems.at(i).toObject()});
+        }
+        auto &artwork = prepareLibraryArtwork(visible, sourceLane, 0, int(visible.size()));
+        QJsonObject images;
+        for (const auto &row : visible) {
+            const auto url = row.value["cover"].toString();
+            if (!url.isEmpty()) {
+                images.insert(url, artwork.image(url));
+            }
+        }
+        mobile["archiveArtwork"] = images;
+    }
     mobile["archiveRows"] = archiveItems;
     mobile["archiveRawIndices"] = archiveRawIndices;
     mobile["canPlayArchive"] = !archiveItems.isEmpty() && archiveItems.first().toObject()["kind"] == "song";

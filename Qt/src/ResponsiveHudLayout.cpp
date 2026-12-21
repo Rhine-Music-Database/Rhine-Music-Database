@@ -279,7 +279,8 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         c.icon("down", 18, TopSafeInset + 6, 26, c.ink);
         c.hit({10, TopSafeInset, NavigationHitHeight, NavigationHitHeight},
               lyric ? "player:lyrics-close" : "back", lyric ? "返回播放页面" : "收起播放页面");
-        c.centered("TRACK RECORD / 唱片档案", 196.5, TopSafeInset + 20, 10, "demibold", navigationMeta);
+        c.centered(c.glass() ? "唱片档案" : "TRACK RECORD / 唱片档案", 196.5, TopSafeInset + 20,
+                   c.glass() ? 14 : 10, "demibold", navigationMeta);
         c.rightText(MusicData::pad(source["archiveIndex"].toInt() + 1) + " / " +
                         QString::number(source["archiveTotal"].toInt()),
                     376, TopSafeInset + 16, 10, "regular", navigationMeta);
@@ -298,6 +299,8 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         c.text(m_player.artist, 88, infoTop + 28., 11, 260, "regular", c.muted);
         c.icon("more", 352, infoTop + 12., 20);
         c.hit({340, infoTop, 44, 44}, "mobile:song-options", "歌曲更多操作");
+    } else if (quality && c.glass()) {
+        c.header("播放音质", true, false, false);
     } else if (quality) {
         c.icon("back", 22, 78, 22);
         c.hit({10, 64, 46, 50}, "close-modal", "返回");
@@ -305,8 +308,9 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         c.text("播放音质", 57, 81, 26, 310, "demibold");
     } else if (terminalPage) {
         if (scopedPlaylistSearch) {
-            c.icon("back", 20, 66, 20);
-            c.hit({10, 55, 44, 44}, "close-modal", "返回歌单");
+            const double center = c.glass() ? 66. + c.textBounds(title, 27., 300., "bold").center().y() : 76.;
+            c.icon("back", 20, center - 10., 20);
+            c.hit({10, c.glass() ? center - 22. : 55., 44, 44}, "close-modal", "返回歌单");
         }
         if (modal == "discover") {
             c.terminalHeader(title, "01", "DISCOVER / 音乐观察");
@@ -318,7 +322,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         }
     } else if (!home && !m_settings) {
         c.header(title, modal != "saved" || !m_savedOverview, m_collection.has_value(), !comments);
-        if (comments) {
+        if (comments && !c.glass()) {
             c.text("COMMENT ARCHIVE / 评论档案", 20, 126, 8, 353, "regular", c.muted);
         }
     }
@@ -1074,10 +1078,11 @@ ResponsiveHudLayout::discoverVisibleEntries(const DiscoverMusicCard::Model &mode
             const int first = std::max(0, int(std::floor(offset / stride)) - 1);
             for (int position = first; position < section.entries.size(); ++position) {
                 const double left = position * stride - offset;
-                if (left >= 353.) {
+                const double bleed = model.glass ? 20. : 0.;
+                if (left >= 353. + bleed) {
                     break;
                 }
-                if (left + cardWidth > 0.) {
+                if (left + cardWidth > -bleed) {
                     result.append({index, position});
                 }
             }

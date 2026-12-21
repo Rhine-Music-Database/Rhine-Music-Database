@@ -3306,7 +3306,7 @@ bool checkPortraitLiquidGlass(Host &host, Glyphs &glyphs, const QJsonObject &con
     hud.draw(songOpening, 500, 13.6);
     const double archiveOpacity = hudTextOpacity(hud.commands, music.libraryName());
     if (hud.glassSurfaces.size() != 1 || archiveOpacity <= 0. || archiveOpacity >= 1. ||
-        hudTextOpacity(hud.commands, "TRACK RECORD / 唱片档案") != 0.) {
+        hudTextOpacity(hud.commands, "唱片档案") != 0.) {
         return false;
     }
     const auto &tabs = hud.glassSurfaces.front();
@@ -3633,6 +3633,80 @@ bool checkGlassArchiveCounter(Host &host, Glyphs &glyphs, const QJsonObject &con
     return true;
 }
 
+bool checkGlassDiscovery(Glyphs &glyphs) {
+    ResponsiveHudLayout onePagePolicy;
+    onePagePolicy.resize(393. * 1080. / 852.);
+    DiscoverMusicCard::Model onePageModel;
+    onePageModel.glass = true;
+    onePageModel.onePage = true;
+    auto &featured = onePageModel.sections.emplaceBack();
+    featured.featured = true;
+    featured.id = "featured";
+    featured.title = "精选推荐";
+    featured.english = "FEATURED / INDEX";
+    auto &wide = featured.entries.emplaceBack();
+    wide.section = featured.id;
+    wide.image = "wide-cover";
+    wide.imageAspect = 2.;
+    wide.kind = "playlist";
+    wide.title = "晨间播放列表";
+    auto next = wide;
+    next.index = 1;
+    next.title = "轻松时光";
+    featured.entries.append(next);
+    auto &daily = onePageModel.sections.emplaceBack();
+    daily.id = "daily";
+    daily.title = "为你推荐";
+    for (int i = 0; i < 3; ++i) {
+        auto entry = next;
+        entry.section = daily.id;
+        entry.index = i;
+        entry.kind = i == 1 ? "artist" : "album";
+        daily.entries.append(entry);
+    }
+    onePagePolicy.setDiscover(onePageModel);
+    QJsonArray discoveryCommands;
+    QJsonArray discoveryHits;
+    onePagePolicy.arrange(discoveryCommands, discoveryHits,
+                          {{"modal", "discover"}, {"glassCase", true}}, "discover", glyphs);
+    if (!hasHudText(discoveryCommands, "精选推荐") || hasHudText(discoveryCommands, "FEATURED / INDEX") ||
+        hasHudText(discoveryCommands, "PLAYLIST / 歌单") ||
+        !hasAction(discoveryHits, "discover:item:featured:0") ||
+        hasAction(discoveryHits, "mobile:play-discover:featured:0") ||
+        hasAction(discoveryHits, "mobile:play-discover:daily:0")) {
+        qCritical() << "Glass discovery lost navigation or repeated its metadata";
+        return false;
+    }
+    // 宽图两端红色，居中裁方后只应看见绿色，角落应露出页面底色。
+    QImage wideCover(400, 200, QImage::Format_RGB32);
+    wideCover.fill(Qt::red);
+    QPainter stripes(&wideCover);
+    stripes.fillRect(100, 0, 200, 200, Qt::green);
+    stripes.end();
+    QImage discoveryImage(393, 852, QImage::Format_ARGB32_Premultiplied);
+    discoveryImage.fill(Qt::transparent);
+    QPainter discoveryPainter(&discoveryImage);
+    discoveryPainter.scale(852. / 1080., 852. / 1080.);
+    glyphs.commands(discoveryPainter, discoveryCommands, [&](QString key) {
+        return key == next.image ? wideCover : QImage();
+    });
+    discoveryPainter.end();
+    const auto captureRoot = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
+    if (!captureRoot.isEmpty()) {
+        QDir().mkpath(captureRoot);
+        discoveryImage.save(captureRoot + "/discover-glass-crop.png");
+    }
+    const auto paper = discoveryImage.pixelColor(10, 170);
+    if (discoveryImage.pixelColor(22, 170) != paper || discoveryImage.pixelColor(22, 401) != paper ||
+        discoveryImage.pixelColor(253, 170) != paper || discoveryImage.pixelColor(253, 401) != paper ||
+        discoveryImage.pixelColor(30, 280) != QColor(Qt::green) ||
+        discoveryImage.pixelColor(245, 280) != QColor(Qt::green)) {
+        qCritical() << "Glass discovery did not crop the image inside the visible rounded frame";
+        return false;
+    }
+    return true;
+}
+
 bool checkArchiveThemeSwitch(Glyphs &glyphs) {
     QJsonObject source{{"mode", "archive"},
                        {"dark", true},
@@ -3689,12 +3763,35 @@ bool checkArchiveThemeSwitch(Glyphs &glyphs) {
     source["glassCase"] = true;
     source["appleGlass"] = true;
     source["nativeBottomBarInset"] = 190.;
+    source["archiveRows"] = QJsonArray{song(1), song(2), song(3), song(4), song(5), song(6)};
+    for (const int index : {0, 2, 5}) {
+        source["archiveIndex"] = index;
+        QVector<HudGlassSurface> layers;
+        layout.arrange(commands, hits, source, "archive", glyphs, &layers);
+        const double unit = 780. / 393.;
+        const double top = layout.state({})["archiveListY"].toDouble();
+        const int first = std::clamp(index - 1, 0, 2);
+        for (int row = first; row < first + 4; ++row) {
+            const auto action = row == index ? QStringLiteral("open") : "mobile:archive:" + QString::number(row);
+            const auto rect = hudHitRect(getHit(hits, action));
+            if (std::abs(rect.top() - top - (row - first) * 48. * unit) > .01 ||
+                std::abs(rect.height() - 48. * unit) > .01 || !hasHudText(commands, "测试歌手") ||
+                !hasHudText(commands, "03:00")) {
+                qCritical() << "Glass archive row or metadata mismatch" << index << row << rect;
+                return false;
+            }
+        }
+    }
     QVector<HudGlassSurface> surfaces;
     layout.arrange(commands, hits, source, "archive", glyphs, &surfaces);
     const auto tools = hudHitRect(getHit(hits, "mobile:playlist-search"))
                            .united(hudHitRect(getHit(hits, "mobile:playlist-sort")));
-    if (surfaces.size() != 2 || !surfaces.back().tabBar || surfaces.front().bounds != tools ||
-        surfaces.front().commands.isEmpty() || surfaces.front().cornerRadius != tools.height() / 2 ||
+    const auto play = hudHitRect(getHit(hits, "mobile:play-archive"));
+    const auto header = hudHitRect(getHit(hits, "archive:overview:open"));
+    if (surfaces.size() != 4 || !surfaces.back().tabBar || !header.contains(surfaces[0].bounds) ||
+        surfaces[1].bounds != play || surfaces[2].bounds != tools || play.intersects(tools) ||
+        !hasHudText(surfaces[0].commands, "切换") || !hasHudText(surfaces[1].commands, "播放全部") ||
+        surfaces[2].commands.isEmpty() || surfaces[2].cornerRadius != tools.height() / 2 ||
         tools.intersects(surfaces.back().bounds)) {
         qCritical() << "Archive accessory placement mismatch" << surfaces.size() << tools;
         return false;
@@ -4070,6 +4167,7 @@ bool checkHudGlassMaterials(Host &host, Glyphs &glyphs, const QJsonObject &conte
     ok &= record("desktop player height and hit regions", checkDesktopPlayerHeight(host, glyphs, content));
     ok &= record("settings fallback, dropdown bounds", checkSettingsThemeBounds(host, glyphs, content));
     ok &= record("settings stepper padding", checkRenderScaleStepper(glyphs));
+    ok &= record("glass discovery artwork", checkGlassDiscovery(glyphs));
     ok &= record("archive toolbar theme and hit regions", checkArchiveThemeSwitch(glyphs));
     ok &= record("dual-theme contract parity and material matrix",
                  checkThemeContractParity(host, glyphs, content));
@@ -7340,7 +7438,6 @@ bool checkResponsiveHud(const QString &root, Glyphs &glyphs, const QJsonObject &
         }
         onePageModel.sections.append(section);
     }
-    onePagePolicy.setDiscover(onePageModel);
     const auto initialCoverEntries = onePagePolicy.discoverVisibleEntries(onePageModel);
     if (initialCoverEntries.isEmpty() || std::any_of(initialCoverEntries.cbegin(), initialCoverEntries.cend(),
                                                      [](const auto &entry) { return entry.first >= 3; })) {
@@ -7697,28 +7794,13 @@ bool checkResponsiveHud(const QString &root, Glyphs &glyphs, const QJsonObject &
             const QString firstTitle = music->discover->items[0].toObject()["title"].toString();
             const QString secondTitle = music->discover->items[1].toObject()["title"].toString();
             const QString secondArtist = music->discover->items[1].toObject()["artist"].toString();
-            if (firstCard.isEmpty() || nextCard.isEmpty() || firstPlay.isEmpty() || featuredTitleY < 0. ||
+            if (firstCard.isEmpty() || nextCard.isEmpty() || !firstPlay.isEmpty() || featuredTitleY < 0. ||
                 dailyTitleY <= featuredTitleY || tabOrCategoryControls || previewWidth <= 0. ||
                 previewWidth >= featuredWidth - .5 || firstCard["label"].toString() != "打开 " + firstTitle ||
                 hasText("暂无创建者", -1.) || hasText(secondArtist, previewLeft + 10.) ||
                 hasText("打开 ↗", -1.) || !hasText("PLAYLIST / 歌单", previewLeft + 10.) ||
                 !hasText(secondTitle, previewLeft + 10.)) {
                 qCritical() << "Discovery one-page layout lost its section order or card behavior";
-                return false;
-            }
-
-            constexpr double metadataHeight = 70.;
-            const double cardTop = firstCard["y"].toDouble();
-            const double cardHeight = firstCard["height"].toDouble();
-            const double metadataTop = cardTop + cardHeight - metadataHeight * unit;
-            const double metadataBottom = cardTop + cardHeight;
-            const double playCenter = firstPlay["y"].toDouble() + firstPlay["height"].toDouble() / 2.;
-            if (std::abs(firstPlay["width"].toDouble() - 44. * unit) >= .01 ||
-                std::abs(firstPlay["height"].toDouble() - 44. * unit) >= .01 ||
-                firstPlay["y"].toDouble() < metadataTop ||
-                firstPlay["y"].toDouble() + firstPlay["height"].toDouble() > metadataBottom ||
-                std::abs(playCenter - (metadataTop + metadataBottom) / 2.) > .5 * unit) {
-                qCritical() << "Discovery play button left the centered metadata area";
                 return false;
             }
 

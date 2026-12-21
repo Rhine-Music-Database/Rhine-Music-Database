@@ -183,11 +183,12 @@ void categoryIndex(ResponsiveHudCanvas &c, const QVector<ResponsiveHudLayout::Se
             return;
         }
         const double y = rect.center().y();
-        if (paired) {
+        if (paired && !c.glass()) {
             c.fillSurface(rect, c.surface);
         }
         if (!paired || !c.glass()) {
-            c.fill({rect.left(), rect.bottom() - .8, rect.width(), .8}, c.line);
+            const double inset = c.glass() ? 41. : 0.;
+            c.fill({rect.left() + inset, rect.bottom() - .8, rect.width() - inset, .8}, c.line);
         }
         c.icon(category->icon, rect.left() + 12., y - 9., 18., c.ink);
         c.text(category->name, rect.left() + 41., y - 9., 15., rect.width() - 64., "demibold");
@@ -293,17 +294,20 @@ void settingsControl(ResponsiveHudCanvas &c, const SettingsCard::RowModel &row, 
     if (descriptor.storage == SettingsSchema::StorageType::OnOff) {
         const auto route = "settings:toggle:" + descriptor.id;
         const bool on = row.value.boolean;
-        const QRectF track{control.right() - 36., cy - 9., 36., 18.};
-        c.fillSurface(track, on && row.enabled ? c.amber : c.raised);
-        if (!on || !row.enabled) {
+        const QRectF track = c.glass() ? QRectF(control.right() - 46., cy - 14., 46., 28.)
+                                       : QRectF(control.right() - 36., cy - 9., 36., 18.);
+        c.fillSurface(track, on && row.enabled ? c.amber : c.raised, HudUi::Shape::Capsule);
+        if (!c.glass() && (!on || !row.enabled)) {
             c.border(track, c.muted);
         }
-        QJsonArray knobColor = c.muted;
-        if (on && row.enabled) {
-            knobColor = c.glass() ? c.paper : QJsonArray{.074, .075, .078, 1.};
+        if (c.glass()) {
+            c.roundedFill({on ? track.right() - 25. : track.left() + 3., cy - 11., 22., 22.},
+                          11., row.enabled ? c.ink : c.muted);
+        } else {
+            const auto knobColor = on && row.enabled ? QJsonArray{.074, .075, .078, 1.} : c.muted;
+            c.fillSurface({on ? track.right() - 14. : track.left() + 4., cy - 5., 10., 10.}, knobColor);
+            c.text(row.label, track.left() - 38., cy - 8., 12., 32., "regular", color);
         }
-        c.fillSurface({on ? track.right() - 14. : track.left() + 4., cy - 5., 10., 10.}, knobColor);
-        c.text(row.label, track.left() - 38., cy - 8., 12., 32., "regular", color);
         if (row.enabled) {
             if (focus == route) {
                 c.fill({track.left(), track.bottom() + 4., track.width(), 1.}, c.amber);
@@ -610,9 +614,13 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
         const auto &section = *layout.section;
         const double top = layout.top - offset;
         double y = layout.rowsTop - offset;
-        c.fillSurface({Left, top + 2., Width, SectionHeaderHeight - 5.}, c.raised);
-        c.fill({Left + 9., top + 14., 4., 4.}, c.amber);
-        c.text(section.meta->titleZh, Left + 21., top + 7., 15., Width - 29., "demibold");
+        if (c.glass()) {
+            c.text(section.meta->titleZh, Left + 6., top + 7., 17., Width - 12., "bold");
+        } else {
+            c.fillSurface({Left, top + 2., Width, SectionHeaderHeight - 5.}, c.raised);
+            c.fill({Left + 9., top + 14., 4., 4.}, c.amber);
+            c.text(section.meta->titleZh, Left + 21., top + 7., 15., Width - 29., "demibold");
+        }
         qsizetype customIndex = 0;
         for (const auto &item : page.custom.value(section.meta->customRenderer)) {
             const auto bounds = layout.customBounds.at(customIndex++).translated(0., -offset);
