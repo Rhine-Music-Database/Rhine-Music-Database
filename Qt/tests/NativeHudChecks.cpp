@@ -2203,6 +2203,9 @@ bool checkSupersamplingSettings(Host &host, Glyphs &glyphs, const QJsonObject &c
     const bool wasOffline = host.offline;
     host.offline = false;
     const auto restoreOffline = qScopeGuard([&host, wasOffline] { host.offline = wasOffline; });
+#if defined(Q_OS_IOS)
+    hud.action("setting:case-appearance:classic");
+#endif
     hud.action("setting:theme:light");
     hud.action("setting:case-appearance:glass");
     const auto *themeSetting = SettingsSchema::find("theme");
