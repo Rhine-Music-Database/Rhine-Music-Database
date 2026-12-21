@@ -146,6 +146,8 @@ npm run build:flutter:android
 
 Always use `npm run build:flutter:android` for official Android artifacts. A bare `flutter build apk` skips resource preparation, Qt staging, Flick patches, ABI splitting, and version-code verification. Gradle also enforces complete Qt staging and the dual entry points in `lib/android_entrypoints.dart`.
 
+For physical-device verification, data-preserving installs, mode switching, UI driving, and diagnostics, see the updatable project skill [Android Device Debug](.agents/skills/rhine-device-debug/SKILL.md) and [docs/ANDROID.md](docs/ANDROID.md).
+
 #### Release Signing
 
 Gradle reads release signing material in this order:
