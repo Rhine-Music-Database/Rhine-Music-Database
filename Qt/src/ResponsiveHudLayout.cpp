@@ -226,7 +226,8 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
 
     // 歌词页由独立的 LyricsBackdrop 提供纸色底和色彩流动，HUD 不再整页盖住它。
     if (!home && !songPage && !lyric && !m_settings) {
-        if ((modal == "discover" || modal == "audio-cache" || quality) && !source["dark"].toBool() && !glassCase) {
+        if ((modal == "discover" || modal == "audio-cache" || aggregateSearch || quality) &&
+            !source["dark"].toBool() && !glassCase) {
             // 发现页浅色主题使用规范中的精确语义色，深色主题保留现有可读性配色。
             c.paper = {241. / 255., 240. / 255., 231. / 255., 1.};
             c.surface = {248. / 255., 247. / 255., 238. / 255., 1.};
@@ -238,10 +239,6 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         }
         if (quality && c.glass()) {
             c.fill({0, 0, 393, m_height}, {.06, .12, .18, .87});
-        } else if (aggregateSearch && source["searchSceneBackdrop"].toBool()) {
-            auto tint = c.paper;
-            tint[3] = .84;
-            c.fill({0, 0, 393, m_height}, tint);
         } else {
             c.fill({0, 0, 393, m_height}, c.paper);
         }

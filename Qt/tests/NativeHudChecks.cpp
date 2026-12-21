@@ -3454,6 +3454,14 @@ bool checkPortraitLiquidGlass(Host &host, Glyphs &glyphs, const QJsonObject &con
     hud.openModal("search");
     hud.draw(archive, 500, 15.6);
     const auto macScroll = hud.state()["compactScrollRect"].toObject();
+    if (std::none_of(hud.commands.cbegin(), hud.commands.cend(), [](const QJsonValue &value) {
+            const auto cmd = value.toArray();
+            return cmd.at(0) == "fill" && cmd.at(2) == 0 && cmd.at(3) == 0 && cmd.at(4) == 393 &&
+                   cmd.at(5).toDouble() > 840. && cmd.at(1).toArray().at(3) == 1;
+        })) {
+        qCritical() << "Portrait search requires an opaque page behind its floating controls";
+        return false;
+    }
     if (hud.glassSurfaces.size() != 2 || macScroll["height"].toDouble() > 0. ||
         !hud.state()["compactAggregateSearch"].toBool() || !hasAction(hud.hits, "home") ||
         !hasAction(hud.hits, "search") || hasAction(hud.hits, "close-modal")) {

@@ -1297,7 +1297,6 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
         mobile["compactSearchViewport"] = QJsonObject{{"x", viewport.x()}, {"y", viewport.y()},
                                                        {"width", viewport.width()}, {"height", viewport.height()}};
         mobile["searchContentHeight"] = m_spotlightLayout.contentHeight;
-        mobile["searchSceneBackdrop"] = frame["mode"] == "archive" && dark && frame["glassCase"].toBool();
     }
     mobile["appleGlass"] = m_glassBackend == GlassBackend::Apple;
     if (m_glassBackend == GlassBackend::Apple && nativeBottomBarInset) {

@@ -988,16 +988,12 @@ bool Engine::compactLayout() const {
     // 与 ResponsiveHudLayout 的 1080 舞台宽阈值一致。
     return m_width > 0 && m_height > 0 && m_width < m_height;
 }
-bool Engine::compactSearchBackdrop() const {
-    return compactLayout() && scene.mode() == "archive" && !scene.viewerOpen() && scene.glassCase() &&
-           app->hud.dark && app->hud.aggregateSearchOpen();
-}
 bool Engine::compactSceneObscured() const {
     if (scene.mode() == "boot" || scene.viewerOpen()) {
         return false;
     }
     const auto &hud = app->hud;
-    return (!hud.modal.isEmpty() && !compactSearchBackdrop()) || hud.lyricsMode || hud.commentsMode ||
+    return !hud.modal.isEmpty() || hud.lyricsMode || hud.commentsMode ||
            (scene.mode() == "detail" && app->music.current.value("kind") != "song");
 }
 /** 隐藏与已停稳页面继续推进 HUD，场景只在路由、选中曲目或可见视口变化时恢复。 */
@@ -1010,9 +1006,7 @@ bool Engine::compactScenePaused() const {
     return canReuseFrozenScene() || (layer == SceneLayer::Hidden && compactSceneObscured());
 }
 bool Engine::canReuseFrozenScene() const {
-    const bool search = compactSearchBackdrop() && m_frame.value("mode") == "archive" &&
-                        m_frame.value("glassCase").toBool();
-    return m_hasFrozenScene && (search || scene.mode() == "detail") && !scene.viewerOpen() &&
+    return m_hasFrozenScene && scene.mode() == "detail" && !scene.viewerOpen() &&
            scene.selection() == m_frame.value("selected").toInt() && !m_sceneViewportDirty &&
            scene.themeSettled() && app->hud.dark == m_sceneDark &&
            app->music.current.value("key") == m_current.value("key");
@@ -3077,14 +3071,8 @@ void Engine::step(double seconds) {
     m_discResetting = !rotationRequested && !DiscRotation::settled(m_discAngle);
     SceneLayer layer = SceneLayer::Live;
     if (compact && !dedicatedScene) {
-        const bool searchBackdrop = compactSearchBackdrop();
-        if (lyricsCoverScene || (!searchBackdrop && !compactSong && !compactHome)) {
+        if (lyricsCoverScene || (!compactSong && !compactHome)) {
             layer = SceneLayer::Hidden;
-        } else if (searchBackdrop) {
-            // 检索期间保留最后一帧唱片柜，让列表更新无需持续渲染 3D。
-            if (scene.themeSettled()) {
-                layer = SceneLayer::Frozen;
-            }
         } else if (compactSong) {
             // 等原有镜头、唱片解密与归位收束，停稳后把最后一张场景纹理留在详情顶部。
             const bool settled = (keepFrozen && scene.themeSettled()) || scene.detailSettled();
