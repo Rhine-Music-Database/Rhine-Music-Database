@@ -125,8 +125,18 @@ set(RHINE_IOS_TEAM "" CACHE STRING "Apple development team")
 set(RHINE_IOS_PROFILE "" CACHE STRING "Manual provisioning profile name")
 set(signEmbedded OFF)
 if(RHINE_DISTRIBUTION STREQUAL "appstore")
+    # CMake puts the app in a custom product directory. Organizer collects dSYMs
+    # from the archive's BuildProductsPath, outside that directory.
+    foreach(target RhineMusicDatabase RhineCore RhineAudioOutput RhineApplePlayback RhineMusicKit)
+        if(TARGET ${target})
+            set_property(TARGET ${target} PROPERTY XCODE_ATTRIBUTE_GCC_GENERATE_DEBUGGING_SYMBOLS YES)
+        endif()
+    endforeach()
     set_target_properties(RhineMusicDatabase PROPERTIES
         XCODE_GENERATE_SCHEME ON XCODE_ATTRIBUTE_SKIP_INSTALL NO
+        XCODE_SCHEME_LAUNCH_CONFIGURATION Release
+        XCODE_ATTRIBUTE_DEBUG_INFORMATION_FORMAT "$<IF:$<CONFIG:Debug>,dwarf,dwarf-with-dsym>"
+        XCODE_ATTRIBUTE_DWARF_DSYM_FOLDER_PATH "$(BUILD_DIR)/$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)"
         XCODE_ATTRIBUTE_MARKETING_VERSION "${PROJECT_VERSION}"
         XCODE_ATTRIBUTE_CURRENT_PROJECT_VERSION "${iosBuildNumber}")
 endif()

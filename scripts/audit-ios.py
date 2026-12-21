@@ -5,6 +5,7 @@ import ctypes
 import os
 import pathlib
 import plistlib
+import re
 import subprocess
 import sys
 
@@ -31,6 +32,18 @@ assert info["CFBundleIdentifier"] == (bundle_id if store else "rhine.music.datab
 assert info["CFBundleExecutable"] == product
 binary = (app / product).read_bytes()
 audit_render(binary, "iOS")
+if store and app.parents[2].suffix == ".xcarchive":
+    def uuids(file):
+        assert file.is_file(), f"Missing archive file: {file}"
+        output = subprocess.check_output(["xcrun", "dwarfdump", "--uuid", file], text=True)
+        entries = set(re.findall(r"^UUID: ([0-9A-Fa-f-]{36}) \(([^)]+)\)", output, re.MULTILINE))
+        assert entries, f"No Mach-O UUID in {file}"
+        return entries
+
+    dwarf = app.parents[2] / "dSYMs" / (app.name + ".dSYM") / "Contents/Resources/DWARF" / product
+    expected, actual = uuids(app / product), uuids(dwarf)
+    assert expected == actual, f"Archive dSYM mismatch: app {expected}, dSYM {actual}"
+
 if store:
     encryption = os.environ.get("ITS_APP_USES_NON_EXEMPT_ENCRYPTION", "")
     assert info.get("ITSAppUsesNonExemptEncryption") is {"YES": True, "NO": False, "": None}[encryption]

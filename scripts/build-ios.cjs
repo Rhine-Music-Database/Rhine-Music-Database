@@ -33,7 +33,12 @@ const build = path.join(artifactRoot, simulator ? 'ios-simulator-build' : 'ios-d
 const product = 'RhineMusicDatabase';
 const app = path.join(build, 'Release', product + '.app');
 const config = 'Release';
-const version = buildVersion();
+// Signed App Store builds use the same version source as archive-appstore.cjs.
+const storeRelease = store && signed && !variant;
+if (storeRelease && !process.env.MARKETING_VERSION) {
+    throw new Error('Set MARKETING_VERSION in .appstore.local for a signed App Store build');
+}
+const version = buildVersion(storeRelease ? process.env.MARKETING_VERSION : process.env.RHINE_VERSION);
 if ((mock || local) && (!store || version.release || sirenTest || (mock && local))) {
     throw new Error('Choose one local MusicKit mode for a non-release appstore build');
 }
@@ -212,7 +217,7 @@ run(path.join(kit, 'bin/qt-cmake'), [
     `-DRHINE_ECHO_SIREN_TEST=${sirenTest ? 'ON' : 'OFF'}`,
     ...(store ? [`-DRHINE_PRIVACY_URL=${process.env.RHINE_PRIVACY_URL || ''}`] : []),
     `-DRHINE_SENTRY_ENVIRONMENT=${sentryEnvironment(version)}`,
-    `-DRHINE_VERSION=${store ? process.env.MARKETING_VERSION || version.version : version.version}`,
+    `-DRHINE_VERSION=${store && !version.release ? process.env.MARKETING_VERSION || version.version : version.version}`,
     `-DRHINE_RELEASE_BUILD=${version.release ? 'ON' : 'OFF'}`,
 ]);
 const distribution = readDistribution(build);
