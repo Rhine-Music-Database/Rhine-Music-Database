@@ -259,6 +259,6 @@ flutter test test/entry/platform_entry_test.dart -r expanded
 
 本项目在开发过程中广泛使用了 AI 辅助，仍可能存在细微或不易察觉的问题。如遇到问题，欢迎通过 Issue 反馈。
 
-本项目保留 [MIT License](LICENSE) 与原作者版权声明。第三方字体、Qt、Flutter、Node.js 和其他依赖分别遵循各自许可证；相关许可随分发包保留，详见 [NOTICE](NOTICE)。
+本项目自有源码采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)（source-available，非 OSI 开源许可）与原作者版权声明。第三方字体、Qt、Flutter、Node.js 和其他依赖分别遵循各自许可证；相关许可随分发包保留，详见 [NOTICE](NOTICE)。
 
-《明日方舟》、莱茵生命及其名称、标志与原作视觉设计的相关权利归各自权利人所有。本项目为非官方衍生作品，项目的 MIT 许可不代替第三方内容的授权。
+《明日方舟》、莱茵生命及其名称、标志与原作视觉设计的相关权利归各自权利人所有。本项目为非官方衍生作品，项目的 MITNC-1.0 许可不代替第三方内容的授权。

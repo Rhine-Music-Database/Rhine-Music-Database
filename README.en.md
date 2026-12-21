@@ -212,6 +212,6 @@ Signing in is optional. The app does not read login data from browsers or offici
 
 AI assistance was used extensively during development, and subtle issues may remain. Please report problems through GitHub Issues.
 
-This project retains the [MIT License](LICENSE) and the original authors' copyright notices. Third-party fonts, Qt, Flutter, Node.js, and other dependencies remain under their respective licenses; bundled license information is recorded in [NOTICE](NOTICE).
+This project's own source is licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE), a source-available license that is not an OSI open-source license. Original authors' copyright notices are retained. Third-party fonts, Qt, Flutter, Node.js, and other dependencies remain under their respective licenses; bundled license information is recorded in [NOTICE](NOTICE).
 
-*Arknights*, Rhine Lab, and their names, logos, and original visual designs belong to their respective rights holders. This is an unofficial derivative project; the MIT License does not replace third-party content authorization.
+*Arknights*, Rhine Lab, and their names, logos, and original visual designs belong to their respective rights holders. This is an unofficial derivative project; the MITNC-1.0 License does not replace third-party content authorization.
