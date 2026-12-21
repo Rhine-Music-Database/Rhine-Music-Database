@@ -51,6 +51,15 @@ struct PlaybackState {
         for entry in tail { entries[entry.entryID] = entry }
     }
 
+    mutating func replaceUpcoming(current: Upcoming, entryID: String, tail: [Upcoming]) -> [Upcoming] {
+        let selected = Upcoming(entryID: entryID, trackID: current.trackID, duration: current.duration,
+                                songID: current.songID)
+        let queue = [selected] + tail
+        // 重设队列索引时保留当前歌曲已播出的记录，供自然结束判断使用。
+        install(queue, current: entryID)
+        return queue
+    }
+
     func resolve(currentEntryID: String?, entryIDs: [String], currentSongID: String?) -> Upcoming? {
         guard let currentEntryID else { return nil }
         // Tier 1: direct entry ID match works even if MusicKit trimmed the queue array.

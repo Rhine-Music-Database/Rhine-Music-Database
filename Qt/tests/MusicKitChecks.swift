@@ -232,6 +232,27 @@ struct MusicKitChecks {
         precondition(QueueTrack.upcoming(small, from: "missing", wrap: true).isEmpty)
         precondition(QueueTrack.appendableTail(small, installed: ["1", "0"], currentIndex: 0) == nil)
         precondition(QueueTrack.appendableTail(small, installed: [], currentIndex: 0) == nil)
+
+        var reordered = PlaybackState()
+        let old = ["a", "b", "c"].map { PlaybackState.Upcoming(entryID: $0, trackID: $0, duration: 180) }
+        reordered.install(old, current: "b")
+        reordered.sample(playing: true, stopped: false, paused: false, position: 179, duration: 180)
+        let next = PlaybackState.Upcoming(entryID: "d", trackID: "d", duration: 180)
+        let replaced = reordered.replaceUpcoming(current: old[1], entryID: "live-b", tail: [next])
+        precondition(replaced.map(\.trackID) == ["b", "d"] && reordered.currentIndex == 0)
+        precondition(reordered.requested && reordered.advance(to: "live-b") == nil)
+        precondition(reordered.advance(to: "c") == nil)
+        reordered.sample(playing: false, stopped: true, paused: false, position: 0, duration: 180, hasEntry: false)
+        precondition(reordered.ended == 1 && !reordered.lostQueue)
+        precondition(reordered.advance(to: "d")?.trackID == "d")
+        reordered.request(false)
+        for tail in [[old[2]], [old[0]], [old[2]], []] {
+            let updated = reordered.replaceUpcoming(current: next, entryID: "d", tail: tail)
+            precondition(updated.map(\.trackID) == ["d"] + tail.map(\.trackID))
+            precondition(!reordered.requested && reordered.ended == 1 && reordered.currentIndex == 0)
+            precondition(reordered.advance(to: "d") == nil)
+        }
+        precondition(reordered.advance(to: "c") == nil)
     }
 
     static func main() async throws {

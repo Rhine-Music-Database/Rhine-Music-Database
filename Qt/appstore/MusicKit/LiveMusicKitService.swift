@@ -97,10 +97,6 @@ final class LiveMusicKitService: MusicServiceProtocol {
                 track.text("kind") == "song" else { throw MusicFailure.invalid }
             try await Playback.shared.load(track, position: args[1] as? Double ?? 0,
                 paused: args[2] as? Bool ?? false, crossfade: args[3] as? Bool ?? false)
-            Playback.shared.queueChanged = { [weak self] in
-                self?.observePlayer()
-                self?.changed?()
-            }
             observePlayer()
             return ["qualityId": "system"]
         }

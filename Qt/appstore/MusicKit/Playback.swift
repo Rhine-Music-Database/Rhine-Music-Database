@@ -137,6 +137,7 @@ final class Playback {
 
     private var installed: [PlaybackState.Upcoming] = []
     private var lastEntryID: String?
+    private var hasRetainedHistory = false
 
     private func syncEntry() {
         guard let currentEntry = player.queue.currentEntry, currentEntry.id != lastEntryID else { return }
@@ -182,6 +183,7 @@ final class Playback {
 
     private func install(_ items: [MappedEntry], current: Entry) {
         installed = items.map { $0.track }
+        hasRetainedHistory = false
         lastEntryID = nil
         progress.install(installed, current: current.id)
         player.queue = ApplicationMusicPlayer.Queue(items.map { $0.entry }, startingAt: current)
@@ -189,10 +191,8 @@ final class Playback {
 
     private func applyRepeat(_ mode: String, complete: Bool) {
         player.state.repeatMode = mode == "one" ? .one :
-            (mode == "off" || !complete ? MusicPlayer.RepeatMode.none : .all)
+            (mode == "off" || !complete || hasRetainedHistory ? MusicPlayer.RepeatMode.none : .all)
     }
-
-    var queueChanged: (() -> Void)?
 
     func setQueue(_ tracks: [QueueTrack], mode: String) {
         guard active else { return }
@@ -256,36 +256,28 @@ final class Playback {
                 applyRepeat(mode, complete: installed.count == target.count)
                 return
             }
-            await replaceQueue(current: activeEntry, entries: entries, songID: installed[index].songID,
-                               mode: mode, count: target.count)
+            if !replaceUpcoming(after: activeEntry, entries: entries, current: installed[index]) {
+                queuedUpdate = update
+                return
+            }
+            applyRepeat(mode, complete: installed.count == target.count)
         }
     }
 
-    private func replaceQueue(current activeEntry: Entry, entries: [MappedEntry], songID: String,
-                              mode: String, count: Int) async {
-        let generation = progress.generation
-        // 只有实际重排或删除已安装曲目时才替换，重建同样只解析有限的待播项。
-        let selected = PlaybackState.Upcoming(entryID: activeEntry.id, trackID: trackID,
-                                              duration: duration, songID: songID)
-        let items: [MappedEntry] = [(activeEntry, selected)] + entries
-        let time = player.playbackTime
-        let playing = requested || player.state.playbackStatus == .playing
-        progress.request(playing)
-        preparing = true
-        defer { if generation == progress.generation { preparing = false; queueChanged?() } }
-        install(items, current: activeEntry)
-        queueChanged?()
-        applyRepeat(mode, complete: items.count == count)
-        do {
-            try await player.prepareToPlay()
-            try Task.checkCancellation()
-            if time.isFinite && time > 0 { player.playbackTime = time }
-            if requested { try await player.play() }
-            try Task.checkCancellation()
-            if !requested { player.pause() }
-        } catch {
-            if !Task.isCancelled { failure = error.localizedDescription; progress.request(false) }
+    private func replaceUpcoming(after activeEntry: Entry, entries: [MappedEntry],
+                                 current: PlaybackState.Upcoming) -> Bool {
+        let queue = player.queue
+        let nativeEntries = queue.entries
+        guard let index = nativeEntries.firstIndex(where: { $0.id == activeEntry.id }) else { return false }
+        let upcoming = nativeEntries.index(after: index)..<nativeEntries.endIndex
+        // 保留已播放和正在播放的系统条目，仅修改待播部分。系统循环不能回到保留的旧顺序。
+        hasRetainedHistory = index != nativeEntries.startIndex
+        installed = progress.replaceUpcoming(current: current, entryID: activeEntry.id, tail: entries.map { $0.track })
+        lastEntryID = activeEntry.id
+        if !upcoming.isEmpty || !entries.isEmpty {
+            queue.entries.replaceSubrange(upcoming, with: entries.map { $0.entry })
         }
+        return true
     }
 
     private func stop() {
