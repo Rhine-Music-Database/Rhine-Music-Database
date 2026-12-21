@@ -3,7 +3,7 @@
     "version": "0.4.0",
     "private": true,
     "type": "module",
-    "license": "MIT",
+    "license": "SEE LICENSE IN LICENSE",
     "scripts": {
         "build:android": "node scripts/build-android.cjs",
         "build:qt:android": "node scripts/build-qt-android.cjs",

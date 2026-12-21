@@ -125,12 +125,13 @@ Apple MRT 运动附件清零通道只在移动布局运行，保护主颜色写�
 
 ## 9. 修改与验收
 
-先检查当前工作区差异，避免覆盖其他任务的改动。串行运行：
+先检查当前工作区差异，避免覆盖其他任务的改动。当前仓库没有上游的 `npm run build` / `npm run build:ios` 别名；Android 与 Linux Flutter bundle 分别使用编排入口。Qt HUD 回归可在 Linux Qt native 构建树中单独复跑：
 
 ```sh
-npm run build
-CI=true npm test
-npm run build:ios
+npm run build:flutter:android -- --debug
+npm run build:flutter:linux -- --no-pub
+cmake --build build/qt-linux/release --target RhineNativeHudRegression
+ctest --test-dir build/qt-linux/release --output-on-failure -R '^qt_native_hud_regression$'
 ```
 
 格式和静态检查入口为 `npm run format:check`、`npm run lint`、`git diff --check`。工具版本见 `requirements-format.txt`；缺失工具必须说明，不能扩大忽略范围。不要对第三方或生成目录做自主格式化。
