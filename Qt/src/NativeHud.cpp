@@ -1267,6 +1267,9 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
 #endif
     mobile["lyricIndex"] = m_music->player.lyrics.index;
     mobile["lyricMessage"] = m_music->player.lyrics.message;
+    if (m_music->isAppleMusic()) {
+        mobile["playerAudioVariant"] = m_music->player.state["audioVariant"];
+    }
     mobile["playerQuality"] = m_music->player.actualQuality;
     mobile["playerCachedPlayback"] = m_music->player.cachedPlayback;
     mobile["playerQueueCount"] = m_music->player.queue.size();

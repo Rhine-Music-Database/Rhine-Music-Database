@@ -978,12 +978,44 @@ void NativeHud::qualityPanel(double x, double y, double width) {
     const auto usable = width - 106;
     QString actual = player.actualQuality.isEmpty() ? QStringLiteral("尚未确认")
                                                     : qualityLabelFor(music.provider, player.actualQuality);
+    if (music.isAppleMusic()) {
+        actual = player.state["audioVariant"].toString();
+        if (actual.isEmpty()) {
+            actual = "尚未确认";
+        }
+    }
     if (player.failed) {
         actual = "音源不可用";
     } else if (player.loading) {
         actual = "正在获取音源…";
     } else if (player.trial) {
         actual = "试听片段";
+    }
+    if (music.isAppleMusic()) {
+        ResponsiveHudLayout::QualityModel model;
+        model.actual = actual;
+        model.systemManaged = true;
+        model.caption = "由 MusicKit 报告";
+        model.options = {
+            {"", "高质量", "AAC", "256 kbps"},
+            {"", "无损", "ALAC", "最高 24 位 / 48 kHz"},
+            {"", "高解析度无损", "ALAC", "最高 24 位 / 192 kHz"},
+        };
+        if (m_responsive.compact()) {
+            m_responsive.setQuality(std::move(model));
+            return;
+        }
+        text("当前播放 · " + actual, left, y + 195, 18, "demibold");
+        text("设置 → App → 音乐 → 音频质量", left, y + 239, 15, "demibold");
+        double top = y + 280;
+        for (const auto &option : model.options) {
+            rule(left, top, usable, 0.25);
+            text(option.title + " · " + option.caption, left, top + 18, 16, "demibold");
+            text(option.detail, left, top + 46, 13);
+            top += 86;
+        }
+        text("超过 48 kHz 需外接数模转换器（DAC）。", left, top + 12, 13);
+        return;
     }
     const auto options = MusicPlayer::qualityOptions(music.provider);
     if (m_responsive.compact()) {

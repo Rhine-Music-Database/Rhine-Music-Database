@@ -1392,7 +1392,7 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
         const auto cardsBottom = paintProviderCards(body.left(), body.top() + vertical(4.), body.width());
         rule(body.left(), cardsBottom + vertical(20.), body.width(), .2);
         const auto warning = m_music->isAppleMusic()
-            ? QStringLiteral("播放品质由系统管理，音乐不会下载至应用缓存。")
+            ? QStringLiteral("可在设置 → App → 音乐 → 音频质量中调整，音乐不会下载至应用缓存。")
             : QStringLiteral("切换平台会停止当前播放，各平台账号与个人音乐独立保存。");
         text(fit(warning, 15, body.width(), "regular"),
              body.left(), cardsBottom + vertical(34.), 15);

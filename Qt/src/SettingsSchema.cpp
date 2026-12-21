@@ -749,6 +749,20 @@ const QVector<SettingDescriptor> &descriptors() {
                  .defaultValue = Off,
                  .choices = onOffChoices()});
         }
+#ifdef RHINE_MUSICKIT
+        add({.id = "quality",
+             .section = SectionId::Audio,
+             .kind = SettingKind::Action,
+             .binding = {.kind = BindingKind::Action, .action = "quality:open"},
+             .storage = StorageType::None,
+             .order = 100,
+             .titleEn = "AUDIO QUALITY",
+             .titleZh = "音质",
+             .description = "设置 → App → 音乐 → 音频质量",
+             .showDescription = true,
+             .actionLabel = "查看音质",
+             .visible = qualityVisible});
+#else
         add({.id = "quality",
              .section = SectionId::Audio,
              .kind = SettingKind::Choice,
@@ -760,6 +774,7 @@ const QVector<SettingDescriptor> &descriptors() {
              .defaultTarget = qualityDefault,
              .choicesFor = qualityChoices,
              .visible = qualityVisible});
+#endif
         if (playback.qtPcmOutput) {
             add({.id = "audio-output-policy",
                  .section = SectionId::Audio,

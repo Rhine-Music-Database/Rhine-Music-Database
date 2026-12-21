@@ -56,6 +56,7 @@ class ResponsiveHudLayout {
         QString caption;
         QString selected;
         QVector<QualityOption> options;
+        bool systemManaged = false;
     };
     void setQuality(QualityModel model) {
         m_quality = std::move(model);

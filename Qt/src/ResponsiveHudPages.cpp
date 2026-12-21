@@ -380,6 +380,10 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         if (!current) {
             return model.quality;
         }
+        const auto variant = s["playerAudioVariant"].toString();
+        if (!variant.isEmpty()) {
+            return variant;
+        }
         const auto id = s["playerQuality"].toString();
         const auto provider = s["provider"].toString();
         auto label = ProviderRegistry::instance().qualityDescription(provider, id)["title"].toString();
@@ -1080,7 +1084,7 @@ double ResponsiveHudLayout::qualityPage(ResponsiveHudCanvas &c, const QJsonObjec
         c.fill({0, panel, 393, m_height - panel}, {.06, .10, .14, .57});
     }
     c.fill({22, panel, 349, 1}, c.ink);
-    c.text("音质偏好", 22, panel + 20, 14, 140, "demibold");
+    c.text(m_quality.systemManaged ? "设置 → App → 音乐 → 音频质量" : "音质偏好", 22, panel + 20, 14, 240, "demibold");
     const auto provider = source["providerName"].toString();
     const double providerWidth = std::min(200., c.measure(provider, 10, "demibold"));
     c.text(provider, 371 - providerWidth, panel + 22, 10, 200, "demibold", muted);
@@ -1089,7 +1093,7 @@ double ResponsiveHudLayout::qualityPage(ResponsiveHudCanvas &c, const QJsonObjec
     for (int index = first; index < last; ++index) {
         const auto &option = m_quality.options.at(index);
         const double y = firstTop + rowHeight * index;
-        const bool selected = option.id == m_quality.selected;
+        const bool selected = !m_quality.systemManaged && option.id == m_quality.selected;
         const auto color = selected ? accent : c.ink;
         const auto secondary = selected ? accent : muted;
         c.fill({22, y, 349, .6}, c.line);
@@ -1102,7 +1106,7 @@ double ResponsiveHudLayout::qualityPage(ResponsiveHudCanvas &c, const QJsonObjec
             c.translate(358, y + 35);
             c.commands.append(QJsonArray{"path", "M -5 0 L -1 4 L 6 -4", 2., QJsonArray{.13, .16, .14, 1.}});
             c.restore();
-        } else {
+        } else if (!m_quality.systemManaged) {
             c.ellipseOutline({350, y + 27, 16, 16}, muted);
         }
         const double titleTop = y + (option.detail.isEmpty() ? 24. : 13.);
@@ -1113,11 +1117,14 @@ double ResponsiveHudLayout::qualityPage(ResponsiveHudCanvas &c, const QJsonObjec
             c.text(option.caption, captionX, titleTop + 7, 9, 336. - captionX, "demibold", secondary);
         }
         c.text(option.detail, 56, y + 40, 12, 280, "regular", muted);
-        c.hit({12, y, 369, rowHeight}, "quality:set:" + option.id, option.title + (selected ? "，已选择" : ""));
+        if (!m_quality.systemManaged) {
+            c.hit({12, y, 369, rowHeight}, "quality:set:" + option.id, option.title + (selected ? "，已选择" : ""));
+        }
     }
     const double y = end - m_scroll - 48.;
     c.fill({22, y, 349, .6}, c.line);
-    c.text("可用音质取决于歌曲和平台权益，以实际播放为准。", 22, y + 17, 12, 349, "regular", muted);
+    c.text(m_quality.systemManaged ? "超过 48 kHz 需外接数模转换器（DAC）。"
+                                   : "可用音质取决于歌曲和平台权益，以实际播放为准。", 22, y + 17, 12, 349, "regular", muted);
     return end;
 }
 

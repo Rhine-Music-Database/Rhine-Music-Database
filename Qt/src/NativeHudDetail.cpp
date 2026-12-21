@@ -769,7 +769,7 @@ void NativeHud::detail(double width, double opacity) {
                 music.provider, quality,
                 quality == "standard" ? QStringLiteral("标准") : QStringLiteral("高品质"));
         }
-        if (music.isAppleMusic() && !player.state["audioVariant"].toString().isEmpty()) {
+        if (isCurrent && music.isAppleMusic() && !player.state["audioVariant"].toString().isEmpty()) {
             title = player.state["audioVariant"].toString();
         }
         card.quality = title;

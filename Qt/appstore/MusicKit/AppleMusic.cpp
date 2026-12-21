@@ -47,7 +47,7 @@ QJsonObject descriptor() {
         "discover":{"tabs":[{"id":"playlists","label":"热门歌单"},{"id":"daily","label":"为你推荐"},
                             {"id":"charts","label":"歌曲榜"},{"id":"albums","label":"专辑榜"},
                             {"id":"recent","label":"最近播放"},{"id":"history","label":"本机历史"}]},
-        "quality":{"default":"system","options":[{"id":"system","label":"系统管理"}]}
+        "quality":{"default":"system","options":[{"id":"system","label":"跟随 Apple Music"}]}
     })json")
                                 .object();
     Q_ASSERT(!descriptor.isEmpty());
