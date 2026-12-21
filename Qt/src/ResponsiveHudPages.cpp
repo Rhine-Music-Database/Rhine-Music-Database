@@ -959,12 +959,14 @@ double ResponsiveHudLayout::discover(ResponsiveHudCanvas &c) {
         }
         return QStringLiteral("PLAYLIST / 歌单");
     };
-    const auto drawCover = [&](const DiscoverMusicCard::Entry &entry, const QRectF &frame) {
+    const auto drawCover = [&](const DiscoverMusicCard::Entry &entry, const QRectF &frame,
+                               double radius = 0.) {
         if (c.glass()) {
-            const double radius = entry.kind == "artist" ? frame.width() / 2. : frame.width() * .075;
             c.roundedFill(frame, radius, secondary);
             if (entry.image.isEmpty()) {
-                c.icon("music-note-list", frame.center().x() - 16., frame.center().y() - 16., 32., muted);
+                const double size = std::min(32., frame.width() * .45);
+                c.icon("music-note-list", frame.center().x() - size / 2., frame.center().y() - size / 2.,
+                       size, muted);
             } else {
                 c.roundedImage(entry.image, frame, radius, true);
             }
@@ -1015,8 +1017,11 @@ double ResponsiveHudLayout::discover(ResponsiveHudCanvas &c) {
 
     double y = 130 - m_scroll;
     for (const auto &section : m.sections) {
-        sectionTitle(y, section.title, section.english);
-        y += 38;
+        const auto rail = discoverRail(section, c.glass());
+        if (rail.heading > 0.) {
+            sectionTitle(y, section.title, section.english);
+        }
+        y += rail.heading;
         if (section.entries.isEmpty()) {
             const auto status = section.loading            ? QStringLiteral("正在读取…")
                                 : section.status.isEmpty() ? QStringLiteral("暂无内容")
@@ -1032,41 +1037,70 @@ double ResponsiveHudLayout::discover(ResponsiveHudCanvas &c) {
                 c.hit({301, y + 4, 72, 44}, "discover:section-retry:" + section.source,
                       QStringLiteral("重新读取") + section.title);
             }
-            y += 70;
+            setMaximum(section.id, 0.);
+            y += rail.height + rail.gap;
             continue;
         }
 
-        const double cardWidth = section.featured ? DiscoverFeatureWidth : DiscoverCardWidth;
-        const double coverHeight = cardWidth;
-        const double metadataHeight = section.featured ? 70. : 64.;
-        const double cardHeight = coverHeight + metadataHeight;
-        const double gap = section.featured ? DiscoverFeatureGap : DiscoverCardGap;
-        const double stride = cardWidth + gap;
-        const double contentWidth = section.entries.size() * stride - gap;
-        setMaximum(section.id, std::max(0., contentWidth - 353.));
+        const int count = int(section.entries.size());
+        setMaximum(section.id, rail.maximum(count));
         const double offset = horizontal(section.id);
-        const QRectF clip{railViewport.left(), y, railViewport.width(), cardHeight};
+        const double rowHeight = rail.height / rail.rows;
+        const QRectF clip{railViewport.left(), y, railViewport.width(), rail.height};
         c.save();
         c.clip(railViewport);
-        for (int position = 0; position < section.entries.size(); ++position) {
+        for (int position = 0; position < count; ++position) {
             const auto &entry = section.entries.at(position);
-            const QRectF card{20 + position * stride - offset, y, cardWidth, cardHeight};
-            if (card.right() < railViewport.left() || card.left() > railViewport.right()) {
+            const double x = 20. + (position / rail.rows) * rail.stride() - offset;
+            const double top = y + (position % rail.rows) * rowHeight;
+            const QRectF card{x, top, rail.width, rowHeight};
+            if (!card.intersects(railViewport)) {
                 continue;
             }
-            if (c.glass()) {
-                drawCover(entry, {card.x(), card.y(), coverHeight, coverHeight});
-                const double left = card.x() + 1.;
-                const double width = card.width() - 2.;
-                const double top = card.top() + coverHeight + 8.;
-                const double size = section.featured ? 16. : 14.;
-                if (entry.artist.isEmpty() || entry.kind == "playlist") {
-                    wrapTitle(entry, left, top, width, size, 2);
+            const auto artist = entry.artist == "暂无创建者" ? QString() : entry.artist.trimmed();
+            if (rail.style == DiscoverRail::Personal) {
+                constexpr double radius = 14.;
+                drawCover(entry, card, radius);
+                // 渐变只覆盖封面下部，标题和推荐来源始终落在深色区。
+                c.commands.append(QJsonArray{"vertical-mask", QJsonArray{0., 0., 0., .82},
+                                             x, card.bottom() - 146., rail.width, 146., 86., radius});
+                const double width = rail.width - 28.;
+                const auto lines = c.wrap(entry.title, width, 18., "bold");
+                const double bottom = card.bottom() - (artist.isEmpty() ? 15. : 36.);
+                const double titleTop = bottom - std::min(2, int(lines.size())) * 23.;
+                c.paragraph(entry.title, x + 14., titleTop, 18., width, {1., 1., 1., 1.},
+                            "bold", 2, 23. / 18.);
+                c.text(artist, x + 14., card.bottom() - 30., 13., width, "regular", ink);
+            } else if (rail.style == DiscoverRail::Spotlight) {
+                c.text(section.title, x, top, 12., rail.width, "demibold", muted);
+                c.text(entry.title, x, top + 16., 18., rail.width, "demibold", ink);
+                c.text(artist, x, top + 38., 15., rail.width, "regular", muted);
+                const double inset = artist.isEmpty() ? 45. : 63.;
+                drawCover(entry, {x, top + inset, rail.width, rail.height - inset}, 14.);
+            } else if (rail.style == DiscoverRail::Tracks) {
+                drawCover(entry, {x, top + 4., 48., 48.}, 6.);
+                const double width = rail.width - 64.;
+                c.text(entry.title, x + 60., top + (artist.isEmpty() ? 17. : 7.), 16., width, "regular", ink);
+                c.text(artist, x + 60., top + 29., 13., width, "regular", muted);
+                if (position % rail.rows != rail.rows - 1 && position + 1 < count) {
+                    c.fill({x + 60., card.bottom() - .5, width, .5}, line);
+                }
+            } else if (c.glass()) {
+                const bool portrait = entry.kind == "artist";
+                drawCover(entry, {x, top, rail.width, rail.width}, portrait ? rail.width / 2. : 8.);
+                const double caption = top + rail.width + 6.;
+                if (portrait) {
+                    const auto bounds = c.textBounds(entry.title, 14., rail.width, "demibold");
+                    c.text(entry.title, card.center().x() - bounds.center().x(), caption, 14., rail.width,
+                           "demibold", ink);
+                } else if (artist.isEmpty()) {
+                    wrapTitle(entry, x, caption, rail.width, 14., 2);
                 } else {
-                    c.text(entry.title, left, top, size, width, "demibold", ink);
-                    c.text(entry.artist, left, top + size + 6., 12., width, "regular", muted);
+                    c.text(entry.title, x, caption, 14., rail.width, "demibold", ink);
+                    c.text(artist, x, caption + 19., 13., rail.width, "regular", muted);
                 }
             } else {
+                const double coverHeight = rail.width;
                 c.fillSurface(card, panel);
                 c.border(card, line);
                 drawCover(entry, {card.x(), card.y(), coverHeight, coverHeight});
@@ -1086,7 +1120,7 @@ double ResponsiveHudLayout::discover(ResponsiveHudCanvas &c) {
         }
         c.restore();
         zone(section.id, clip);
-        y += cardHeight + 18;
+        y += rail.height + rail.gap;
     }
     return y + m_scroll + 20;
 }

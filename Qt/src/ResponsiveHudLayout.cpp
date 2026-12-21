@@ -1055,39 +1055,61 @@ double ResponsiveHudLayout::tabIndicator(const QString &group, double target) {
     return m_reduced ? target : sample();
 }
 
-/** 单页发现只预取纵向可见栏目中横向接近视口的封面，避免整页封面同时加载造成缓存抖动。 */
+// 绘制、命中、封面预取和栏目跳转共用同一份几何，避免多行栏目滚动后错位。
+ResponsiveHudLayout::DiscoverRail
+ResponsiveHudLayout::discoverRail(const DiscoverMusicCard::Section &section, bool glass) {
+    if (section.entries.isEmpty()) {
+        return {DiscoverRail::Standard, 0., 52.};
+    }
+    if (!glass) {
+        return {DiscoverRail::Standard, section.featured ? 236. : 146., section.featured ? 306. : 210.};
+    }
+    const bool songs = std::all_of(section.entries.cbegin(), section.entries.cend(),
+                                   [](const auto &entry) { return entry.kind == "song"; });
+    if (songs && section.id != "recent") {
+        const int rows = std::min(4, int(section.entries.size()));
+        return {DiscoverRail::Tracks, 321., 56. * rows, rows, 34., 28.};
+    }
+    if (section.featured) {
+        return {DiscoverRail::Spotlight, 324., 279., 1, 0., 30.};
+    }
+    if (section.id == "daily") {
+        return {DiscoverRail::Personal, 244., 318., 1, 34., 30.};
+    }
+    return {DiscoverRail::Standard, 158., 205., 1, 34., 26.};
+}
+
 QVector<QPair<int, int>>
 ResponsiveHudLayout::discoverVisibleEntries(const DiscoverMusicCard::Model &model) const {
     QVector<QPair<int, int>> result;
     if (!m_compact || !model.onePage) {
         return result;
     }
-    constexpr double contentTop = 130.;
-    const double discoverBottomInset = m_appleGlass ? 0. : 34. + 110.;
-    const double viewportTop = m_scroll;
-    const double viewportBottom = m_scroll + std::max(0., m_height - discoverBottomInset - contentTop);
-    double cursor = 0;
+    const double bottomInset = m_appleGlass ? 0. : BottomGestureInset + MiniPlayerNavigationHeight;
+    const double bottom = m_height - bottomInset;
+    const double bleed = model.glass ? 20. : 0.;
+    double y = 130. - m_scroll;
     for (int index = 0; index < model.sections.size(); ++index) {
         const auto &section = model.sections.at(index);
-        const double cardHeight = section.entries.isEmpty() ? 70. : (section.featured ? 306. : 210.) + 18.;
-        const double sectionHeight = 38. + cardHeight;
-        if (cursor + sectionHeight >= viewportTop && cursor <= viewportBottom) {
-            const double cardWidth = section.featured ? DiscoverFeatureWidth : DiscoverCardWidth;
-            const double stride = cardWidth + (section.featured ? DiscoverFeatureGap : DiscoverCardGap);
-            const double offset = m_discoverHorizontal.value(section.id);
-            const int first = std::max(0, int(std::floor(offset / stride)) - 1);
-            for (int position = first; position < section.entries.size(); ++position) {
-                const double left = position * stride - offset;
-                const double bleed = model.glass ? 20. : 0.;
-                if (left >= 353. + bleed) {
-                    break;
-                }
-                if (left + cardWidth > -bleed) {
-                    result.append({index, position});
-                }
+        const auto rail = discoverRail(section, model.glass);
+        const double top = y + rail.heading;
+        y += rail.sectionHeight();
+        if (top >= bottom || top + rail.height <= 130. || section.entries.isEmpty()) {
+            continue;
+        }
+        const auto offset = std::clamp(m_discoverHorizontal.value(section.id), 0.,
+                                       rail.maximum(int(section.entries.size())));
+        for (int i = 0; i < section.entries.size(); ++i) {
+            const double left = (i / rail.rows) * rail.stride() - offset;
+            if (left >= 353. + bleed) {
+                break;
+            }
+            const double rowHeight = rail.height / rail.rows;
+            const double rowTop = top + (i % rail.rows) * rowHeight;
+            if (left + rail.width > -bleed && rowTop < bottom && rowTop + rowHeight > 130.) {
+                result.append({index, i});
             }
         }
-        cursor += sectionHeight;
     }
     return result;
 }
@@ -1096,14 +1118,19 @@ void ResponsiveHudLayout::focusDiscoverSection(const QString &id) {
     if (!m_discover) {
         return;
     }
-    double cursor = 0;
+    double cursor = 0.;
+    std::optional<double> target;
     for (const auto &section : m_discover->sections) {
         if (section.id == id) {
-            m_scroll = std::max(0., cursor - 8.);
-            return;
+            target = cursor - 8.;
         }
-        const double cardHeight = section.entries.isEmpty() ? 70. : (section.featured ? 306. : 210.) + 18.;
-        cursor += 38. + cardHeight;
+        cursor += discoverRail(section, m_discover->glass).sectionHeight();
+    }
+    if (target) {
+        // 末栏不足一屏时，在请求封面前就对齐滚动终点，首帧无需再次归位。
+        const double inset = m_appleGlass ? glassFooterHeight() : BottomGestureInset + MiniPlayerNavigationHeight;
+        const double maximum = std::max(0., 130. + cursor + 20. - (m_height - inset));
+        m_scroll = std::clamp(*target, 0., maximum);
     }
 }
 

@@ -576,6 +576,8 @@ class Engine : public QObject {
     QJsonObject m_sceneSignature;
     SceneDrawBuffers m_previousBuffers;
     void tick();
+    void wakeCompactScroll();
+    bool requestDiscoverFrame();
     void flushPointer();
     void pollMedia();
     void refreshPlayback();
@@ -619,6 +621,8 @@ class Engine : public QObject {
     bool m_detailGrace = false;
     QPointer<QWindow> m_window;
     QPointer<QQuickWindow> m_renderWindow;
+    QMetaObject::Connection m_discoverFrameConnection;
+    bool m_discoverFramePending = false;
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     struct {
         std::optional<qint64> pressedAt;

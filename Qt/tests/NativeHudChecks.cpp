@@ -3639,39 +3639,44 @@ bool checkGlassDiscovery(Glyphs &glyphs) {
     DiscoverMusicCard::Model onePageModel;
     onePageModel.glass = true;
     onePageModel.onePage = true;
-    auto &featured = onePageModel.sections.emplaceBack();
-    featured.featured = true;
-    featured.id = "featured";
-    featured.title = "精选推荐";
-    featured.english = "FEATURED / INDEX";
-    auto &wide = featured.entries.emplaceBack();
-    wide.section = featured.id;
-    wide.image = "wide-cover";
-    wide.imageAspect = 2.;
-    wide.kind = "playlist";
-    wide.title = "晨间播放列表";
-    auto next = wide;
-    next.index = 1;
-    next.title = "轻松时光";
-    featured.entries.append(next);
-    auto &daily = onePageModel.sections.emplaceBack();
-    daily.id = "daily";
-    daily.title = "为你推荐";
-    for (int i = 0; i < 3; ++i) {
-        auto entry = next;
-        entry.section = daily.id;
-        entry.index = i;
-        entry.kind = i == 1 ? "artist" : "album";
-        daily.entries.append(entry);
-    }
+    const auto addRail = [&](QString id, QString title, QString kind, int count) {
+        auto &section = onePageModel.sections.emplaceBack();
+        section.id = id;
+        section.title = title;
+        section.featured = id == "featured";
+        section.english = "FEATURED / INDEX";
+        for (int i = 0; i < count; ++i) {
+            auto &entry = section.entries.emplaceBack();
+            entry.index = i;
+            entry.section = id;
+            entry.image = "wide-cover";
+            entry.imageAspect = 2.;
+            entry.kind = kind;
+            entry.title = i == 0 ? "晨间播放列表" : "轻松时光";
+            entry.artist = "测试音乐人";
+        }
+    };
+    addRail("daily", "为你推荐", "playlist", 3);
+    addRail("recent", "最近播放", "song", 4);
+    addRail("featured", "精选推荐", "playlist", 4);
+    addRail("charts", "歌曲榜", "song", 8);
+    addRail("albums", "专辑榜", "album", 4);
+    addRail("history", "本机历史", "song", 6);
     onePagePolicy.setDiscover(onePageModel);
     QJsonArray discoveryCommands;
     QJsonArray discoveryHits;
     onePagePolicy.arrange(discoveryCommands, discoveryHits,
                           {{"modal", "discover"}, {"glassCase", true}}, "discover", glyphs);
-    if (!hasHudText(discoveryCommands, "精选推荐") || hasHudText(discoveryCommands, "FEATURED / INDEX") ||
-        hasHudText(discoveryCommands, "PLAYLIST / 歌单") ||
-        !hasAction(discoveryHits, "discover:item:featured:0") ||
+    const double unit = onePagePolicy.unit();
+    const auto item = [&](const QString &id) {
+        const auto rect = hudHitRect(getHit(discoveryHits, "discover:item:" + id));
+        return QRectF(rect.topLeft() / unit, rect.size() / unit);
+    };
+    const auto personal = item("daily:0");
+    const auto recent = item("recent:0");
+    if (!hasHudText(discoveryCommands, "为你推荐") || hasHudText(discoveryCommands, "FEATURED / INDEX") ||
+        hasHudText(discoveryCommands, "PLAYLIST / 歌单") || personal.height() <= personal.width() ||
+        std::abs(recent.width() - 158.) > .01 || recent.top() <= personal.bottom() ||
         hasAction(discoveryHits, "mobile:play-discover:featured:0") ||
         hasAction(discoveryHits, "mobile:play-discover:daily:0")) {
         qCritical() << "Glass discovery lost navigation or repeated its metadata";
@@ -3688,7 +3693,7 @@ bool checkGlassDiscovery(Glyphs &glyphs) {
     QPainter discoveryPainter(&discoveryImage);
     discoveryPainter.scale(852. / 1080., 852. / 1080.);
     glyphs.commands(discoveryPainter, discoveryCommands, [&](QString key) {
-        return key == next.image ? wideCover : QImage();
+        return key == "wide-cover" ? wideCover : QImage();
     });
     discoveryPainter.end();
     const auto captureRoot = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
@@ -3697,11 +3702,79 @@ bool checkGlassDiscovery(Glyphs &glyphs) {
         discoveryImage.save(captureRoot + "/discover-glass-crop.png");
     }
     const auto paper = discoveryImage.pixelColor(10, 170);
-    if (discoveryImage.pixelColor(22, 170) != paper || discoveryImage.pixelColor(22, 401) != paper ||
-        discoveryImage.pixelColor(253, 170) != paper || discoveryImage.pixelColor(253, 401) != paper ||
-        discoveryImage.pixelColor(30, 280) != QColor(Qt::green) ||
-        discoveryImage.pixelColor(245, 280) != QColor(Qt::green)) {
+    const int x = qRound(recent.left());
+    const int y = qRound(recent.top());
+    const int edge = qRound(recent.width()) - 1;
+    for (int dx : {0, edge}) {
+        for (int dy : {0, edge}) {
+            if (discoveryImage.pixelColor(x + dx, y + dy) != paper) {
+                qCritical() << "Discovery artwork lost a rounded corner" << dx << dy;
+                return false;
+            }
+        }
+    }
+    if (discoveryImage.pixelColor(x + 8, y + 70) != QColor(Qt::green) ||
+        discoveryImage.pixelColor(x + edge - 8, y + 70) != QColor(Qt::green)) {
         qCritical() << "Glass discovery did not crop the image inside the visible rounded frame";
+        return false;
+    }
+    const auto draw = [&] {
+        onePagePolicy.arrange(discoveryCommands, discoveryHits,
+                              {{"modal", "discover"}, {"glassCase", true}}, "discover", glyphs);
+    };
+    // 高频惯性帧应持续前进，平移不应让圆角封面缓存失效。
+    onePagePolicy.setMotion(1., false);
+    if (!onePagePolicy.startFlick(600. * unit, {})) {
+        qCritical() << "Discovery did not start vertical momentum";
+        return false;
+    }
+    double lastTop = recent.top();
+    for (int frame = 1; frame <= 8; ++frame) {
+        onePagePolicy.setMotion(1. + frame / 120., false);
+        onePagePolicy.advanceFlick();
+        draw();
+        const double top = item("recent:0").top();
+        if (top >= lastTop || !onePagePolicy.animating(1. + frame / 120.)) {
+            qCritical() << "Discovery momentum stalled at frame" << frame;
+            return false;
+        }
+        lastTop = top;
+    }
+    onePagePolicy.stopFlick();
+    const auto priorHits = glyphs.scaledImageCacheHits();
+    QPainter scrolled(&discoveryImage);
+    scrolled.scale(852. / 1080., 852. / 1080.);
+    glyphs.commands(scrolled, discoveryCommands, [&](QString) { return wideCover; });
+    scrolled.end();
+    if (glyphs.scaledImageCacheHits() == priorHits) {
+        qCritical() << "Scrolling invalidated all discovery cover crops";
+        return false;
+    }
+    onePagePolicy.focusDiscoverSection("featured");
+    draw();
+    const auto banner = item("featured:0");
+    const auto first = item("charts:0");
+    const auto fourth = item("charts:3");
+    if (!hasHudText(discoveryCommands, "精选推荐") || banner.width() <= banner.height() ||
+        first.top() <= banner.bottom() || std::abs(fourth.top() - first.top() - 168.) > .01 ||
+        first.left() != fourth.left() || item("charts:4").left() <= first.right()) {
+        qCritical() << "Discovery spotlight or grouped track geometry mismatch";
+        return false;
+    }
+    onePagePolicy.scroll(500. * unit, "charts");
+    draw();
+    const auto visible = onePagePolicy.discoverVisibleEntries(onePageModel);
+    if (std::abs(item("charts:7").right() - 373.) > .01 || !visible.contains({3, 7}) ||
+        item("charts:4").top() != first.top() || item("featured:0") != banner) {
+        qCritical() << "Discovery scrolling broke track hit testing or artwork prefetch";
+        return false;
+    }
+    onePagePolicy.focusDiscoverSection("history");
+    const auto beforeDraw = onePagePolicy.discoverVisibleEntries(onePageModel);
+    draw();
+    if (beforeDraw != onePagePolicy.discoverVisibleEntries(onePageModel) || item("history:5").isEmpty() ||
+        !item("history:6").isEmpty() || item("history:3").bottom() > 708.) {
+        qCritical() << "Discovery last-section jump did not respect the footer or partial column";
         return false;
     }
     return true;

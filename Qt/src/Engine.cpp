@@ -57,6 +57,7 @@
 #include <cstring>
 #include <numbers>
 namespace {
+constexpr int DiscoverFrameTimeoutMs = 50;
 constexpr qint64 ArchiveHoldMs = 800;
 constexpr qint64 ArchiveHoldHintDelayMs = 95;
 constexpr qint64 ArchiveColumnKeyIntervalMs = 240;
@@ -776,7 +777,9 @@ void Engine::wake(WakeSource source) {
     const auto now = clock.elapsed();
     if (source == WakeSource::Input || source == WakeSource::HudInput || source == WakeSource::ArchiveMotion) {
         m_lastInput = now;
-        if (timer.isActive() && m_archiveOverview && timer.interval() == 33 && frameIntervalMs() <= 0) {
+        if (timer.isActive() && frameIntervalMs() <= 0 &&
+            ((m_archiveOverview && timer.interval() == 33) ||
+             (!m_discoverFramePending && timer.interval() == DiscoverFrameTimeoutMs))) {
             timer.start(0);
         }
     }
@@ -902,6 +905,7 @@ void Engine::setVisible(bool value) {
         m_wheelDistance = 0;
         m_wheelRemainingDistance = 0;
         timer.stop();
+        m_discoverFramePending = false;
         m_waitingForScene = false;
         m_sleeping = true;
         // 隐藏期间不创建 GPU 资源：作废"等到一半"的等待，恢复后重新计时。
@@ -1086,6 +1090,7 @@ void Engine::publishHudFrame() {
     emit hudUpdated();
 }
 void Engine::tick() {
+    const bool discoverFrame = std::exchange(m_discoverFramePending, false);
     const qint64 enterNs = clock.nsecsElapsed();
     if (m_paceEnterNs != 0) {
         const qint64 gap = enterNs - m_paceEnterNs;
@@ -1234,6 +1239,9 @@ void Engine::tick() {
         // 只剩资料库呼吸时降低出图节奏，输入和惯性阶段仍用原有帧调度。
         intervalMs = 33;
     }
+    if (discoverFrame && app->hud.animating(m_animationTime) && requestDiscoverFrame()) {
+        return;
+    }
     timer.setInterval(fixedMs > 0 ? fixedMs : intervalMs);
     // 排障专用：RHINE_DIAG_ANIMATE=1 时永不休眠。静止场景下引擎会主动休眠、
     // presented 不再增长，那时测出来的"帧率"是没有负载的数字，A/B 对比没有意义。
@@ -1247,6 +1255,11 @@ void Engine::tick() {
         !app->hud.animating(m_animationTime) && !m_discRotating && !m_discResetting &&
         (!hudTransition || nowPaused) &&
         m_frame["mode"] != "boot" && m_temporalFramesRemaining == 0) {
+        if (discoverFrame && inputPending && nowPaused && app->hud.modal == "discover") {
+            // 拖动的两个采样之间只等待输入，避免反复切换休眠状态并刷新 QML 绑定。
+            timer.start(DiscoverFrameTimeoutMs);
+            return;
+        }
         timer.stop();
         m_sleeping = true;
         emit stateChanged();
@@ -1407,6 +1420,16 @@ void Engine::setWindow(QWindow *window, QQuickWindow *renderWindow) {
 #endif
     m_window = window;
     m_renderWindow = renderWindow ? renderWindow : qobject_cast<QQuickWindow *>(window);
+    disconnect(m_discoverFrameConnection);
+    m_discoverFramePending = false;
+    if (m_renderWindow && m_renderWindow.data() == window) {
+        // 在 GUI 线程同步场景图之前取最新手势位置，同一显示帧只提交一次 HUD。
+        m_discoverFrameConnection = connect(m_renderWindow, &QQuickWindow::afterAnimating, this, [this] {
+            if (m_discoverFramePending) {
+                tick();
+            }
+        });
+    }
 #ifdef Q_OS_WIN
     if (window) {
         // The MV window has its own F11 shortcut.
@@ -1799,14 +1822,37 @@ bool Engine::stopCompactFlick() {
     return app->hud.stopCompactFlick();
 }
 
+bool Engine::requestDiscoverFrame() {
+    if (!m_started || !m_visible || !m_renderWindow || m_renderWindow.data() != m_window.data() ||
+        !m_renderWindow->isExposed() || frameIntervalMs() > 0 || app->hud.modal != "discover" ||
+        !compactScenePaused()) {
+        return false;
+    }
+    if (!std::exchange(m_discoverFramePending, true)) {
+        // 显示回调负责推进惯性。窗口暂时停止出帧时，定时器兜底，连续输入不能推迟它。
+        timer.start(DiscoverFrameTimeoutMs);
+        m_renderWindow->update();
+    }
+    return true;
+}
+
+void Engine::wakeCompactScroll() {
+    if (app->hud.modal == "discover" && compactLayout()) {
+        wake(WakeSource::HudInput);
+        requestDiscoverFrame();
+    } else {
+        wake();
+    }
+}
+
 void Engine::dragCompactScroll(double stageDistance, QString discoverRail) {
     app->hud.dragCompactScroll(stageDistance, discoverRail);
-    wake();
+    wakeCompactScroll();
 }
 
 void Engine::flickCompactScroll(double stageVelocity, QString discoverRail) {
     if (app->hud.flickCompactScroll(stageVelocity, discoverRail)) {
-        wake();
+        wakeCompactScroll();
     }
 }
 

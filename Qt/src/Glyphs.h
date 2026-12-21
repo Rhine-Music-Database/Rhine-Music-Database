@@ -88,7 +88,9 @@ class Glyphs : public QObject {
     };
     QCache<QString, BlurredText> blurredTexts{8 * 1024 * 1024};
     /// HUD 缩略封面预缩放缓存：避免在绘制热路径里每帧把 1024×1024 封面 CPU 双线性缩到 34pt。
-    QCache<QString, QImage> scaledImages{8 * 1024 * 1024};
+    // 两张 3x 推荐大图和下方三张方形封面合计约 8 MiB，留出滚动时新进入的封面空间。
+    QCache<QString, QImage> scaledImages{16 * 1024 * 1024};
+    QImage roundedCover(const QImage &source, QSize size, double radius);
     quint64 scaledImageHits = 0;
     QList<int> applicationFonts;
     QHash<QString, QString> layoutFamilies;

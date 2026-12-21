@@ -1074,7 +1074,13 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
             QLinearGradient gradient(origin, origin + QPointF(0, fade));
             gradient.setColorAt(0., transparentColor);
             gradient.setColorAt(1., baseColor);
-            c.fillRect(rect, gradient);
+            if (a.size() > 7 && n(7) > 0.) {
+                QPainterPath mask;
+                mask.addRoundedRect(rect, n(7), n(7));
+                c.fillPath(mask, gradient);
+            } else {
+                c.fillRect(rect, gradient);
+            }
         } else if (op == "right-mask") {
             if (outside(QRectF(n(2), 0, n(4) - n(2), n(5)))) {
                 ++culled;
@@ -1128,15 +1134,14 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
             if (img.isNull()) {
                 continue;
             }
-            // 先按原图比例居中铺满，再用最终可见区域裁圆角，避免宽图两侧变直角。
-            QRectF destination = rect;
-            if (a.size() > 7 && a.at(7).toBool()) {
-                destination.setSize(QSizeF(img.size()).scaled(rect.size(), Qt::KeepAspectRatioByExpanding));
-                destination.moveCenter(rect.center());
+            const bool aspectFill = a.size() > 7 && a.at(7).toBool();
+            const auto transform = c.deviceTransform();
+            const auto pixels = transform.mapRect(rect);
+            QImage cover;
+            if (aspectFill && transform.type() <= QTransform::TxScale && transform.m11() > 0 &&
+                qFuzzyCompare(transform.m11(), transform.m22())) {
+                cover = roundedCover(img, pixels.size().toSize(), radius * transform.m11());
             }
-            const auto drawImg = scaledImageForDraw(img, destination, c.deviceTransform());
-            QPainterPath shape;
-            shape.addRoundedRect(rect, radius, radius);
             c.save();
             c.setPen(Qt::NoPen);
             auto shadow = rect.translated(0, 2);
@@ -1144,10 +1149,25 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
             shadowPath.addRoundedRect(shadow, radius, radius);
             c.fillPath(shadowPath, QColor(0, 0, 0, 28));
             c.restore();
-            c.save();
-            c.setClipPath(shape, Qt::IntersectClip);
-            c.drawImage(destination, drawImg);
-            c.restore();
+            if (!cover.isNull()) {
+                // 在物理像素边界直接合成，滑动时避免重复双线性采样。
+                c.save();
+                c.setRenderHint(QPainter::SmoothPixmapTransform, false);
+                c.drawImage(transform.inverted().mapRect(QRectF(pixels.topLeft().toPoint(), cover.size())), cover);
+                c.restore();
+            } else {
+                QRectF destination = rect;
+                if (aspectFill) {
+                    destination.setSize(QSizeF(img.size()).scaled(rect.size(), Qt::KeepAspectRatioByExpanding));
+                    destination.moveCenter(rect.center());
+                }
+                QPainterPath shape;
+                shape.addRoundedRect(rect, radius, radius);
+                c.save();
+                c.setClipPath(shape, Qt::IntersectClip);
+                c.drawImage(destination, scaledImageForDraw(img, destination, transform));
+                c.restore();
+            }
         }
         if (opTiming) {
             opMs[op] += double(opClock.nsecsElapsed()) / 1e6;
@@ -1437,6 +1457,36 @@ void Glyphs::commands(QPainter &c, const QJsonArray &commands, std::function<QIm
     renderCommands(c, commands, std::move(image), cacheText);
 }
 #endif
+
+QImage Glyphs::roundedCover(const QImage &source, QSize size, double radius) {
+    if (size.isEmpty() || size.width() > 1200 || size.height() > 1200) {
+        return {};
+    }
+    // 缓存键只依赖原图和裁剪几何，滚动位置与外层透明度不参与。
+    const auto key = QStringLiteral("rounded:%1:%2x%3:%4")
+                         .arg(source.cacheKey()).arg(size.width()).arg(size.height()).arg(radius);
+    if (const auto *cached = scaledImages.object(key)) {
+        ++scaledImageHits;
+        return *cached;
+    }
+    QImage cover(size, QImage::Format_ARGB32_Premultiplied);
+    if (cover.isNull()) {
+        return {};
+    }
+    cover.fill(Qt::transparent);
+    QPainter painter(&cover);
+    painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+    const QRectF frame(QPointF(), QSizeF{size});
+    QPainterPath clip;
+    clip.addRoundedRect(frame, radius, radius);
+    painter.setClipPath(clip);
+    QRectF target(QPointF(), QSizeF(source.size()).scaled(frame.size(), Qt::KeepAspectRatioByExpanding));
+    target.moveCenter(frame.center());
+    painter.drawImage(target, source);
+    painter.end();
+    scaledImages.insert(key, new QImage(cover), int(cover.sizeInBytes()));
+    return cover;
+}
 
 QImage Glyphs::scaledImageForDraw(const QImage &source, const QRectF &targetRect,
                                   const QTransform &deviceTransform) {

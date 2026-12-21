@@ -60,12 +60,21 @@ void NativeHud::discoverPanel(double x, double y, double width, bool glass) {
             model.sections.append(section);
         };
 
-        makeSection("featured", "playlists", "精选推荐", "FEATURED / INDEX", true, 0, 4);
+        const bool personalFirst = model.glass && music.isAppleMusic();
+        const auto addFeatured = [&] {
+            makeSection("featured", "playlists", "精选推荐", "FEATURED / INDEX", true, 0, 4);
+        };
+        if (!personalFirst) {
+            addFeatured();
+        }
         if (music.isAppleMusic()) {
             makeSection("daily", "daily", "为你推荐", "FOR YOU", false, 0, 8);
             makeSection("recent", "recent", "最近播放", "RECENTLY PLAYED", false, 0, 8);
         } else {
             makeSection("daily", "daily", "每日推荐", "DAILY SELECTION", false, 0, 8);
+        }
+        if (personalFirst) {
+            addFeatured();
         }
         makeSection("recommended", "playlists", "推荐歌单", "RECOMMENDED / INDEX", false, 4, 8);
         makeSection("artists", "artists", "收藏歌手", "SAVED ARTISTS", false, 0, 8);
@@ -78,6 +87,19 @@ void NativeHud::discoverPanel(double x, double y, double width, bool glass) {
         makeSection("categories", "categories", "分类歌单", "PLAYLIST CATEGORIES", false, 0, 8);
         makeSection("history", "history", music.isAppleMusic() ? "本机历史" : "最近播放", "LISTENING HISTORY", false, 0, 8);
 
+        if (!m_pendingDiscoverSection.isEmpty()) {
+            for (const auto &section : model.sections) {
+                if (section.id != m_pendingDiscoverSection) {
+                    continue;
+                }
+                if (!section.loading || !section.entries.isEmpty()) {
+                    m_responsive.setDiscover(model);
+                    m_responsive.focusDiscoverSection(section.id);
+                    m_pendingDiscoverSection.clear();
+                }
+                break;
+            }
+        }
         QStringList urls;
         const auto visibleEntries = m_responsive.discoverVisibleEntries(model);
         for (const auto &[sectionIndex, entryIndex] : visibleEntries) {
@@ -111,18 +133,6 @@ void NativeHud::discoverPanel(double x, double y, double width, bool glass) {
             }
         }
         m_responsive.setDiscover(model);
-        if (!m_pendingDiscoverSection.isEmpty()) {
-            for (const auto &section : model.sections) {
-                if (section.id != m_pendingDiscoverSection) {
-                    continue;
-                }
-                if (!section.loading || !section.entries.isEmpty()) {
-                    m_responsive.focusDiscoverSection(section.id);
-                    m_pendingDiscoverSection.clear();
-                }
-                break;
-            }
-        }
         return;
     }
     QVector<QPair<QString, QString>> tabs;
