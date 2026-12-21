@@ -2176,6 +2176,7 @@ const QStringList &preferenceKeys() {
         "theme",
         "motion",
         "startup-animation",
+        "initialized",
         "onboarding",
 #ifdef RHINE_MUSICKIT
         "apple-connected",

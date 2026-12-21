@@ -239,11 +239,16 @@ void NativeApplication::initialize() {
             Qt::UniqueConnection);
     m_scene->theme(hud.dark);
     m_scene->reduced(hud.reduced);
-    // 播放服务先于界面写入默认音量。沿用启动动画的首次判断，单独保存引导完成状态。
+    // 播放服务与透明主题默认逻辑可能先写入 volume / theme；使用独立的永久 initialized 标记判定首次启动。
     const auto onboarding = m_host->preference("onboarding");
     const auto startupPreference = m_host->preference("startup-animation");
-    const bool firstLaunch = startupPreference.isEmpty() && m_host->preference("theme").isEmpty() &&
-                             m_host->preference("provider").isEmpty();
+    const bool hasLegacyState =
+        onboarding == "done" || !startupPreference.isEmpty() || !m_host->preference("provider").isEmpty();
+    const bool firstLaunch =
+        m_host->preference("initialized").isEmpty() && onboarding.isEmpty() && !hasLegacyState;
+    if (!m_host->offline && m_host->preference("initialized").isEmpty()) {
+        m_host->setPreference("initialized", "1");
+    }
     if (!m_host->offline &&
         (onboarding == "pending" ||
          (onboarding.isEmpty() && (firstLaunch || startupPreference == "first-run-pending")))) {
