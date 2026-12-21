@@ -450,6 +450,7 @@ class MusicLibrary : public QObject {
     QString collectionPlaybackKey(const QJsonObject &item) const;
     void playDirectoryTrack(const QJsonObject &song, const QueueSource &source, bool restart = false);
     QString archiveKeyAtPosition(int position) const;
+    int archiveTemporaryStart() const;
     QStringList archiveColumnOrder() const;
     bool isOnlineArchivePlaylist(const QJsonObject &item) const;
     bool isNeteaseArchivePlaylist(const QJsonObject &item) const;

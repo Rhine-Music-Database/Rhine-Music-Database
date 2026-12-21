@@ -5066,7 +5066,7 @@ bool checkDesktopArchiveScene(const QString &root) {
     const auto spinesBySlot = compact.drawBuffers.value(ArchiveSpineDrawId);
     double lastHeight = 0.;
     for (int i = -1; i <= 1; ++i) {
-        const int slot = (2 - 4) + i;
+        const int slot = (2 - 1) + i;
         const int tag = tags.ids.indexOf(quint32(slot));
         const int spine = spinesBySlot.ids.indexOf((quint32(quint16(slot)) << 16) | 13u);
         const int expectedSource = i == -1 ? 12 : (i == 0 ? 8 : 0);
@@ -5095,7 +5095,7 @@ bool checkDesktopArchiveScene(const QString &root) {
     scene.setArchiveColumns(columns, 4, 9);
     frame = scene.sample(1.1);
     if (!frame["archiveHudLabels"].toArray().isEmpty() ||
-        frame["stats"].toObject()["selectedCell"].toObject()["lane"].toInt() != -2) {
+        frame["stats"].toObject()["selectedCell"].toObject()["lane"].toInt() != 0) {
         return false;
     }
     // One more column continues to the next copy of rack-a instead of rewinding across the gap.
@@ -5103,7 +5103,7 @@ bool checkDesktopArchiveScene(const QString &root) {
     scene.setArchiveColumns(columns, 0, 9);
     frame = scene.sample(1.15);
     const auto wrapped = frame["stats"].toObject()["selectedCell"].toObject();
-    if (wrapped["lane"].toInt() != -3) {
+    if (wrapped["lane"].toInt() != -1) {
         return false;
     }
     // Multiple vertical turns retain the logical song, and the local scene origin is recentred.
@@ -5213,7 +5213,10 @@ bool checkDesktopArchiveScene(const QString &root) {
         if (item["selected"].toBool()) {
             pos0ScreenY = badgeScreenY;
         } else if (item["position"].toInt(-1) == 1 && badgeScreenY >= 0. && badgeScreenY <= 1080.) {
-            pos1ScreenY = badgeScreenY;
+            // 密集循环下同一序号可能在上下两份副本中同时出现；仅取位于选中项下方的邻近副本验证顺序。
+            if (pos0ScreenY < 0. || badgeScreenY > pos0ScreenY) {
+                pos1ScreenY = badgeScreenY;
+            }
         }
         if (item["selected"].toBool()) {
             const auto badgeRightClip = screenMatrix.point(badge.point({0.5, 0., 0.}));
@@ -10343,7 +10346,7 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
     }
     if (!music.openArchiveCollection(discovered, false, true) ||
         !music.openArchiveCollection(nextDiscovery, false, true) ||
-        music.archiveColumns().size() != 3 || music.archiveColumnPosition() != 4 ||
+        music.archiveColumns().size() != 3 || music.archiveColumnPosition() != 2 ||
         music.libraryName() != nextDiscovery["title"].toString() || !music.archiveHasReturn() ||
         playRequests != 0) {
         qCritical() << "Discovery did not replace its remote column without playing";
@@ -10351,9 +10354,9 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
     }
     const QJsonArray result{tracks.at(2), tracks.at(0), tracks.at(1)};
     if (!music.openArchiveSnapshot("检索 · 曲目", result, result.at(1).toObject(), true) ||
-        music.archiveColumns().size() != 4 || music.archiveColumnPosition() != 5 ||
+        music.archiveColumns().size() != 4 || music.archiveColumnPosition() != 3 ||
         music.libraryItems() != result || music.archiveTrackIndex() != 1 || playRequests != 1 ||
-        music.player.current["id"] != "1" || !music.archiveBack() || music.archiveColumnPosition() != 4 ||
+        music.player.current["id"] != "1" || !music.archiveBack() || music.archiveColumnPosition() != 2 ||
         !music.archiveSelectColumnAtPosition(0) || music.current["id"] != "2" || playRequests != 1 ||
         !music.sessionState()["directories"].toArray().isEmpty()) {
         qCritical() << "Search did not jump and play its ordered snapshot or restore the origin";
@@ -10383,7 +10386,7 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
     }
     hud.action("music:search-play:0:0");
     if (hud.lyricsMode || music.followPlaybackForLyrics || !hud.closing ||
-        music.archiveColumns().size() != 4 || music.archiveColumnPosition() != 5 ||
+        music.archiveColumns().size() != 4 || music.archiveColumnPosition() != 3 ||
         music.current["id"] != "3" || playRequests != 2) {
         qCritical() << "Direct search playback did not exit lyrics and replace the search snapshot";
         return false;
@@ -10398,7 +10401,7 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
     hud.action("music:result:0:2");
     music.player.changed();
     if (hud.lyricsMode || music.followPlaybackForLyrics || !hud.closing ||
-        !music.archiveViewing() || music.archiveColumnPosition() != 5 ||
+        !music.archiveViewing() || music.archiveColumnPosition() != 3 ||
         music.libraryItems() != result || music.archiveTrackIndex() != 2 || music.current["id"] != "2" ||
         music.directory->item["title"] != QStringLiteral("检索 · 第二次检索") || playRequests != 2) {
         qCritical() << "Selecting a search result did not exit lyrics and keep the selected archive track";
@@ -10418,13 +10421,13 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
         return false;
     }
     music.returnToDirectory();
-    if (!music.archiveViewing() || music.archiveColumnPosition() != 5 ||
+    if (!music.archiveViewing() || music.archiveColumnPosition() != 3 ||
         music.current["id"] != "2" || playRequests != 3) {
         qCritical() << "Returning from an unfavorited album lost the active search column";
         return false;
     }
     if (!music.archiveMoveColumn(1) || music.archiveColumnPosition() != 0 ||
-        !music.archiveMoveColumn(-1) || music.archiveColumnPosition() != 5 || playRequests != 3) {
+        !music.archiveMoveColumn(-1) || music.archiveColumnPosition() != 3 || playRequests != 3) {
         qCritical() << "Archive columns did not wrap across the temporary column gap";
         return false;
     }
@@ -10434,7 +10437,7 @@ bool checkDesktopArchiveColumns(const QString &root, Glyphs &glyphs, const QJson
         qCritical() << "Archive tracks did not wrap silently to the selected track";
         return false;
     }
-    if (!music.archiveMoveColumn(-1) || music.archiveColumnPosition() != 4 ||
+    if (!music.archiveMoveColumn(-1) || music.archiveColumnPosition() != 2 ||
         !waitFor([&] { return music.libraryItems().size() == 3; }) || !music.archiveTrackHasMore() ||
         !music.archiveMoveTrack(-1, false) || music.archiveTrackIndex() != 2 || pageRequests != 0 ||
         !music.archiveMoveTrack(1, true) ||
@@ -13623,6 +13626,258 @@ bool checkLocalMusicGrouping(const QString &root, Glyphs &glyphs, const QJsonObj
     return true;
 }
 
+bool checkArchiveGapAndTemporaryNumbering(const QString &root, const QJsonObject &content) {
+    Host host(root, true);
+    const SearchProviderFixture providers(
+        root,
+        {{"id", "netease"},
+         {"display", QJsonObject{{"name", "网易云音乐"}}},
+         {"capabilities", QJsonObject{{"search", true}, {"likedAlbums", true}}},
+         {"operations",
+          QJsonObject{{"search", true}, {"userPlaylists", true}, {"likedAlbums", true}}}});
+    MusicLibrary music(&host, content);
+    music.provider = "netease";
+    music.api.provider = "netease";
+    music.uid = "u-gap";
+    music.lists[1] = QJsonArray{song(1)};
+    music.totals[1] = 1;
+    music.hasMore[1] = false;
+    QJsonArray playlists;
+    playlists.append(MusicData::item("playlist", "pl-1", "能量充电", "", music.provider));
+    music.lists[2] = playlists;
+    music.totals[2] = 1;
+    music.hasMore[2] = false;
+    QJsonArray albums;
+    for (int i = 0; i < 198; ++i) {
+        albums.append(MusicData::item("album", QStringLiteral("al-%1").arg(i),
+                                      QStringLiteral("Album %1").arg(i), "", music.provider));
+    }
+    music.lists[4] = albums;
+    music.totals[4] = 226;
+    music.hasMore[4] = true;
+    int albumPageRequests = 0;
+    host.fixture = [&](QString route, QJsonObject parameters) -> QJsonObject {
+        if (route.startsWith("/native/siren/")) {
+            return QJsonObject{{"body", QJsonObject{{"code", 500}, {"message", "ignored"}}}};
+        }
+        const auto operation = route.section('/', 3, 3);
+        if (operation == "likedAlbums" || route.endsWith("/likedAlbums")) {
+            ++albumPageRequests;
+            QJsonArray items;
+            for (int i = 198; i < 226; ++i) {
+                items.append(MusicData::item("album", QStringLiteral("al-%1").arg(i),
+                                             QStringLiteral("Album %1").arg(i), "", music.provider));
+            }
+            return QJsonObject{
+                {"body", QJsonObject{{"code", 200}, {"items", items}, {"total", 226}, {"more", false},
+                                     {"rawCount", 28}}}};
+        }
+        if (operation == "detail" || route.endsWith("/detail")) {
+            const auto item = parameters["args"].toArray().at(0).toObject();
+            const QJsonArray songs{song(1)};
+            const QJsonArray ids{song(1)["id"]};
+            const QJsonValue value = QJsonArray{item, songs, ids};
+            return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", value}}}};
+        }
+        return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", QJsonArray{}}}}};
+    };
+    const auto waitFor = [](const auto &predicate) {
+        QElapsedTimer timer;
+        timer.start();
+        while (!predicate() && timer.elapsed() < 1500) {
+            QCoreApplication::processEvents();
+            QThread::msleep(1);
+        }
+        return predicate();
+    };
+    music.refreshArchive();
+    const auto discovered = MusicData::item("playlist", "stranger-229", "陌生歌单", "", music.provider);
+    if (!music.openArchiveCollection(discovered, false, true)) {
+        qCritical() << "Gap check failed to open temporary discovery collection";
+        return false;
+    }
+    const int discoverPosBeforeLoad = music.archiveColumnPosition();
+    if (discoverPosBeforeLoad != 228) {
+        qCritical() << "Temporary discovery column stole unloaded permanent positions:"
+                    << discoverPosBeforeLoad << "expected 228 (display 229)";
+        return false;
+    }
+    if (music.archiveColumnStepOffset(true) != -1 || music.archiveColumnStepOffset(false) != 1) {
+        qCritical() << "Archive column step offset did not stay contiguous across unloaded gap:"
+                    << music.archiveColumnStepOffset(true) << music.archiveColumnStepOffset(false);
+        return false;
+    }
+    // 补齐剩余 28 张专辑后，常驻列占 0..227，临时列仍为 228（展示 229），全程无断号。
+    QJsonArray fullAlbums = albums;
+    for (int i = 198; i < 226; ++i) {
+        fullAlbums.append(MusicData::item("album", QStringLiteral("al-%1").arg(i),
+                                          QStringLiteral("Album %1").arg(i), "", music.provider));
+    }
+    music.lists[4] = fullAlbums;
+    music.totals[4] = 226;
+    music.hasMore[4] = false;
+    music.refreshArchive();
+    if (music.archiveColumnPosition() != 228) {
+        qCritical() << "Temporary discovery column shifted after remaining albums loaded:"
+                    << music.archiveColumnPosition();
+        return false;
+    }
+    const auto searchPlaylist = MusicData::item("playlist", "search-only", "检索歌单", "", music.provider);
+    if (!music.openSearchCollection(searchPlaylist) || music.archiveColumnPosition() != 229) {
+        qCritical() << "Second active temporary column was not packed immediately after discovery:"
+                    << music.archiveColumnPosition();
+        return false;
+    }
+    // 验证仅有 SearchKey 时也紧跟常驻列末尾，无空槽。
+    MusicLibrary searchOnly(&host, content);
+    searchOnly.provider = "netease";
+    searchOnly.api.provider = "netease";
+    searchOnly.uid = "u-gap-2";
+    searchOnly.lists[1] = QJsonArray{song(1)};
+    searchOnly.totals[1] = 1;
+    searchOnly.hasMore[1] = false;
+    searchOnly.lists[2] = playlists;
+    searchOnly.totals[2] = 1;
+    searchOnly.hasMore[2] = false;
+    searchOnly.lists[4] = fullAlbums;
+    searchOnly.totals[4] = 226;
+    searchOnly.hasMore[4] = false;
+    searchOnly.refreshArchive();
+    if (!searchOnly.openSearchCollection(searchPlaylist) || searchOnly.archiveColumnPosition() != 228) {
+        qCritical() << "Search-only temporary column left a gap after permanent columns:"
+                    << searchOnly.archiveColumnPosition();
+        return false;
+    }
+    // 验证俯瞰模式停留到已加载末尾（position 199）时触发 loadMoreSource(4)。
+    MusicLibrary paging(&host, content);
+    paging.provider = "netease";
+    paging.api.provider = "netease";
+    paging.uid = "u-gap-3";
+    // 先排空构造期异步事件，避免默认来源的初始化回调覆盖后续测试数据。
+    QCoreApplication::processEvents();
+    paging.lists[1] = QJsonArray{song(1)};
+    paging.totals[1] = 1;
+    paging.hasMore[1] = false;
+    paging.lists[2] = playlists;
+    paging.totals[2] = 1;
+    paging.hasMore[2] = false;
+    paging.lists[4] = albums;
+    paging.totals[4] = 226;
+    paging.hasMore[4] = true;
+    paging.refreshArchive();
+    if (paging.archiveColumns().size() != 200 || !paging.hasMore[4]) {
+        qCritical() << "Paging fixture did not initialize expected 200 columns with more albums"
+                    << paging.archiveColumns().size() << paging.hasMore[4];
+        return false;
+    }
+    paging.prefetchArchiveOverview(199);
+    if (!waitFor([&] { return albumPageRequests > 0; })) {
+        qCritical() << "Overview dwell near loaded tail did not trigger loadMoreSource for albums";
+        return false;
+    }
+
+    // 验证 3D 普通浏览模式下非连续 position 仍映射为连续物理架位，无空缺断层。
+    NativeScene scene(root);
+    if (!scene.ready()) {
+        qCritical() << "NativeScene failed to initialize for gap check";
+        return false;
+    }
+    scene.resize(1920, 1080);
+    scene.reduced(true);
+    scene.setMode("archive");
+    QJsonArray tracks;
+    for (int i = 0; i < 6; ++i) {
+        tracks.append(song(i + 1));
+    }
+    QJsonArray sparseColumns;
+    for (int pos = 0; pos < 200; ++pos) {
+        sparseColumns.append(QJsonObject{{"position", pos},
+                                         {"key", QStringLiteral("perm-%1").arg(pos)},
+                                         {"title", QStringLiteral("Col %1").arg(pos)},
+                                         {"songs", tracks},
+                                         {"selected", 0}});
+    }
+    sparseColumns.append(QJsonObject{{"position", 228},
+                                     {"key", "archive:discover"},
+                                     {"title", "陌生歌单"},
+                                     {"songs", tracks},
+                                     {"selected", 0}});
+    const auto checkNoDrawnLaneGap = [&](int focusPos) {
+        scene.setArchiveColumns(sparseColumns, focusPos, 0);
+        scene.sample(1.0);
+        const auto ids = scene.drawBuffers.value(10).ids;
+        QSet<int> drawnLanes;
+        for (const auto id : ids) {
+            const int lane = qint16(id >> 16);
+            drawnLanes.insert(lane);
+        }
+        if (drawnLanes.size() < 2) {
+            qCritical() << "Expected multiple visible lanes at focus" << focusPos << "got" << drawnLanes;
+            return false;
+        }
+        const auto [minIt, maxIt] = std::minmax_element(drawnLanes.cbegin(), drawnLanes.cend());
+        for (int lane = *minIt; lane <= *maxIt; ++lane) {
+            if (!drawnLanes.contains(lane)) {
+                qCritical() << "3D archive rack gap detected at focus" << focusPos
+                            << "missing lane" << lane << "in range" << *minIt << ".." << *maxIt;
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!checkNoDrawnLaneGap(0) || !checkNoDrawnLaneGap(199) || !checkNoDrawnLaneGap(228)) {
+        return false;
+    }
+    // 俯瞰模式下临时列仍显示逻辑序号 228（code 229）。
+    scene.setArchiveGesture(true);
+    const auto overviewFrame = scene.sample(1.2);
+    bool foundTempLabel = false;
+    bool foundTempIndex = false;
+    for (const auto &v : overviewFrame["archiveHudLabels"].toArray()) {
+        const auto obj = v.toObject();
+        if (obj["key"] == "archive:discover") {
+            foundTempLabel = obj["position"].toInt(-1) == 228;
+        }
+    }
+    for (const auto &v : overviewFrame["archiveIndexItems"].toArray()) {
+        const auto obj = v.toObject();
+        if (obj["position"].toInt(-1) == 228 && qRound(obj["code"].toDouble()) == 229) {
+            foundTempIndex = true;
+        }
+    }
+    if (!foundTempLabel || !foundTempIndex) {
+        qCritical() << "Overview lost logical numbering 229 for sparse temporary column"
+                    << foundTempLabel << foundTempIndex;
+        return false;
+    }
+    // 在聚焦 228 时补齐 200..227，验证镜头水平偏移无跳变、当前列仍为 archive:discover。
+    scene.setArchiveGesture(false);
+    scene.sample(1.3);
+    const double cameraOffsetBeforeFill = scene.archiveLaneCameraOffset();
+    QJsonArray denseColumns;
+    for (int pos = 0; pos < 228; ++pos) {
+        denseColumns.append(QJsonObject{{"position", pos},
+                                        {"key", QStringLiteral("perm-%1").arg(pos)},
+                                        {"title", QStringLiteral("Col %1").arg(pos)},
+                                        {"songs", tracks},
+                                        {"selected", 0}});
+    }
+    denseColumns.append(QJsonObject{{"position", 228},
+                                    {"key", "archive:discover"},
+                                    {"title", "陌生歌单"},
+                                    {"songs", tracks},
+                                    {"selected", 0}});
+    scene.setArchiveColumns(denseColumns, 228, 0);
+    scene.sample(1.35);
+    const double cameraOffsetAfterFill = scene.archiveLaneCameraOffset();
+    if (std::abs(cameraOffsetAfterFill - cameraOffsetBeforeFill) > 0.05) {
+        qCritical() << "Camera jumped horizontally when filling positions 200..227:"
+                    << cameraOffsetBeforeFill << "->" << cameraOffsetAfterFill;
+        return false;
+    }
+    return true;
+}
+
 bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     Host host(root, true);
     const bool settingsSchemaOk = checkSettingsSchema();
@@ -13639,6 +13894,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("local music tag grouping", checkLocalMusicGrouping(root, glyphs, content));
     ok &= record("desktop HUD routing", checkDesktopHudRouting(host, glyphs, root, content));
     ok &= record("desktop archive label atlas", checkArchiveHudAtlas());
+    ok &= record("archive gap and temporary numbering", checkArchiveGapAndTemporaryNumbering(root, content));
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
     ok &= record("acoustic tuning", checkAcousticTuning(host, glyphs, content));
     ok &= record("settings category highlight", checkSettingsCategoryHighlight(host, glyphs, content));

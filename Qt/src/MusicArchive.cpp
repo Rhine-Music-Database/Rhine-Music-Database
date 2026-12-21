@@ -18,7 +18,6 @@ const QString LikedArchiveKey = QStringLiteral("archive:source:1");
 const QString AppleFavoritesKey = QStringLiteral("archive:apple:favorites");
 const QString AlbumKey = QStringLiteral("archive:album");
 const QStringList TemporaryColumns{DiscoverKey, SearchKey, PlaybackQueueKey, AlbumKey};
-constexpr int TemporaryColumnGap = 2;
 constexpr int ArchiveOverviewDwellMs = 300;
 constexpr int ArchiveFirstPlaylistPage = 48;
 constexpr int ArchivePlaylistPageLookahead = 12;
@@ -167,6 +166,18 @@ bool MusicLibrary::archiveViewing() const {
     return entry == m_archiveEntries.cend() ? !directory : directory == entry->folder;
 }
 
+int MusicLibrary::archiveTemporaryStart() const {
+    int total = int(m_archiveOrder.size());
+    for (const int lane : {2, 3, 4}) {
+        if (!laneVisible(lane) || !hasMore[lane]) {
+            continue;
+        }
+        // 预留尚未分页加载的常驻收藏数量，防止临时列占掉真实收藏的序号。
+        total += std::max(0, totals[lane] - int(lists[lane].size()));
+    }
+    return total;
+}
+
 QVector<MusicLibrary::ArchiveColumn> MusicLibrary::archiveColumns() const {
     QVector<ArchiveColumn> result;
     result.reserve(m_archiveOrder.size() + TemporaryColumns.size());
@@ -197,17 +208,31 @@ QVector<MusicLibrary::ArchiveColumn> MusicLibrary::archiveColumns() const {
     for (int i = 0; i < m_archiveOrder.size(); ++i) {
         append(m_archiveOrder[i], i);
     }
-    const int temporaryStart = int(m_archiveOrder.size()) + TemporaryColumnGap;
-    for (int i = 0; i < TemporaryColumns.size(); ++i) {
-        append(TemporaryColumns.at(i), temporaryStart + i);
+    const int temporaryStart = archiveTemporaryStart();
+    int temporaryOffset = 0;
+    for (const auto &key : TemporaryColumns) {
+        if (m_archiveEntries.contains(key)) {
+            append(key, temporaryStart + temporaryOffset);
+            ++temporaryOffset;
+        }
     }
     return result;
 }
 
 int MusicLibrary::archiveColumnPosition() const {
-    const auto temporaryIndex = TemporaryColumns.indexOf(m_archiveKey);
-    if (temporaryIndex >= 0) {
-        return int(m_archiveOrder.size() + TemporaryColumnGap + temporaryIndex);
+    if (TemporaryColumns.contains(m_archiveKey)) {
+        const int temporaryStart = archiveTemporaryStart();
+        int temporaryOffset = 0;
+        for (const auto &key : TemporaryColumns) {
+            if (!m_archiveEntries.contains(key)) {
+                continue;
+            }
+            if (key == m_archiveKey) {
+                return temporaryStart + temporaryOffset;
+            }
+            ++temporaryOffset;
+        }
+        return temporaryStart;
     }
     return std::max(0, int(m_archiveOrder.indexOf(m_archiveKey)));
 }
@@ -219,16 +244,8 @@ int MusicLibrary::archiveColumnStepOffset(bool forward) const {
     if (count < 2 || current < 0) {
         return 0;
     }
-    const int regularCount = int(m_archiveOrder.size());
-    const auto position = [&](int index) {
-        return index < regularCount
-                   ? index
-                   : regularCount + TemporaryColumnGap + int(TemporaryColumns.indexOf(order.at(index)));
-    };
-    const int target = current + (forward ? 1 : -1);
-    const int wrapped = cyclicIndex(target, count);
-    const int period = position(count - 1) - position(0) + 1;
-    return position(current) - position(wrapped) - ((target - wrapped) / count) * period;
+    // 3D 场景按密集物理架位连续排列有效列，相邻切换固定步长为 ±1。
+    return forward ? -1 : 1;
 }
 
 int MusicLibrary::archiveTrackIndex() const {
@@ -245,8 +262,21 @@ QString MusicLibrary::archiveKeyAtPosition(int position) const {
     if (position >= 0 && position < m_archiveOrder.size()) {
         return m_archiveOrder.at(position);
     }
-    const auto key = TemporaryColumns.value(position - m_archiveOrder.size() - TemporaryColumnGap);
-    return m_archiveEntries.contains(key) ? key : QString{};
+    const int temporaryStart = archiveTemporaryStart();
+    if (position < temporaryStart) {
+        return {};
+    }
+    int temporaryOffset = 0;
+    for (const auto &key : TemporaryColumns) {
+        if (!m_archiveEntries.contains(key)) {
+            continue;
+        }
+        if (temporaryStart + temporaryOffset == position) {
+            return key;
+        }
+        ++temporaryOffset;
+    }
+    return {};
 }
 
 QStringList MusicLibrary::archiveColumnOrder() const {
@@ -709,7 +739,11 @@ void MusicLibrary::refreshArchive() {
     }
     if (!isLocal() && (isSiren() || !uid.isEmpty()) && !accountLoading && !restoringAccount && !personalLoading) {
         const auto currentColumn = m_archiveOrder.indexOf(m_archiveKey);
-        const bool atEnd = currentColumn >= 0 && currentColumn + 2 >= m_archiveOrder.size();
+        const auto overviewColumn = m_archiveOverviewKey.isEmpty()
+                                        ? -1
+                                        : m_archiveOrder.indexOf(m_archiveOverviewKey);
+        const bool atEnd = (currentColumn >= 0 && currentColumn + 2 >= m_archiveOrder.size()) ||
+                           (overviewColumn >= 0 && overviewColumn + 2 >= m_archiveOrder.size());
         for (const auto lane : {1, 2, 4}) {
             if (isSiren() && lane != 1) {
                 continue;

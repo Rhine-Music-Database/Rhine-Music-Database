@@ -182,11 +182,13 @@ class NativeScene {
     struct ArchiveColumn {
         QJsonObject metadata;
         QJsonArray songs;
+        int position = 0;
         int selected = 0;
         int firstRow = 12;
         bool operator==(const ArchiveColumn &other) const = default;
     };
     QHash<int, ArchiveColumn> m_archiveColumns;
+    QHash<int, int> m_archivePositionToLane;
     QHash<int, QJsonObject> m_archiveSlotSpines;
     struct RackSpineMetadata {
         QVector<Cell> cells;
