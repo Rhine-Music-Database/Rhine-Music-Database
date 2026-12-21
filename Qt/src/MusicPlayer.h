@@ -29,6 +29,10 @@ class MusicPlayer : public QObject {
     QJsonObject sessionState() const;
     void restoreSessionState(const QJsonObject &saved);
     void tick(double time, bool force = false);
+#ifdef RHINE_MUSICKIT
+    bool animatingWords() const;
+    double lyricFramePosition() const;
+#endif
     /// 播放意图：已请求播放或正在播放。缓冲时 requested=true、playing=false，
     /// 按钮图标与点击动作必须按同一意图判断，否则缓冲期间点「暂停」会发出恢复命令。
     bool playIntent() const;
@@ -106,6 +110,9 @@ class MusicPlayer : public QObject {
     quint64 m_generation = 0;
     qint64 m_endSerial = 0;
     double m_lastPoll = -1;
+#ifdef RHINE_MUSICKIT
+    QElapsedTimer m_lyricSampleAge;
+#endif
     std::optional<double> m_resumePosition;
     bool m_resumePaused = false;
     bool m_restoringSession = false;
@@ -146,6 +153,9 @@ class MusicPlayer : public QObject {
     QJsonObject m_appleNextAudio;
     QString m_appleOutgoingKey;
     QString m_appleIncomingKey;
+#ifdef RHINE_MUSICKIT
+    QJsonArray appleQueue() const;
+#endif
     void prepareAppleTransition();
     void invalidateAppleTransition(bool keepSelection = false);
     void commitAppleTransition();

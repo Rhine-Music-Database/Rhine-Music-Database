@@ -172,17 +172,19 @@ bool runNativeSessionChecks(const QString &root, const QString &audioURL) {
             return QJsonObject{{"body", QJsonObject{{"code", 200}}}};
         };
         {
-            // 桌面播放服务会在首个界面建立之前保存默认音量。
+            // 桌面播放服务与 iOS 默认透明主题会在首次引导判断前写入 volume / theme。
             startupHost.setPreference("volume", "0.7");
+            startupHost.setPreference("theme", "dark");
             NativeScene firstScene(root);
             NativeApplication first(&startupHost, &glyphs, &firstScene, content);
             first.initialize();
             ok &= check(firstScene.mode() == "boot" &&
                             startupHost.preference("startup-animation") == "first-run-pending",
                         "first launch shows initialization once by default");
-            ok &= check(startupHost.preference("onboarding") == "pending" &&
+            ok &= check(startupHost.preference("initialized") == "1" &&
+                            startupHost.preference("onboarding") == "pending" &&
                             first.hud.state()["onboarding"].toObject()["page"] == "welcome",
-                        "first run schedules onboarding independently of boot animation");
+                        "first run schedules onboarding independently of boot animation and theme");
             first.hud.action("skip");
             first.music.keyword = "startup-session";
             first.hud.openModal("settings");

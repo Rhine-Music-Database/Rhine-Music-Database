@@ -11,6 +11,7 @@
 #include <QTextBoundaryFinder>
 #include <QDebug>
 #include <cmath>
+#include <thread>
 
 /** 直接验证实际绘制、度量和换行，不以业务状态存在代替字符可见。 */
 int main(int argc, char **argv) {
@@ -24,6 +25,21 @@ int main(int argc, char **argv) {
         qInfo() << "Glyph check:" << name << valid;
         passed &= valid;
     };
+    // 首次遇到的文本必须在绘制线程完成缺字检查，不能依赖主线程已预热的缓存。
+    bool rendered = false;
+    std::thread renderThread([&] {
+        QImage image(360, 80, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        const QImage blank = image;
+        QPainter painter(&image);
+        glyphs.text(painter, QStringLiteral("喜爱歌曲 001"), 0, 0, 26, "regular", 0, Qt::white);
+        painter.end();
+        rendered = image != blank &&
+                   glyphs.widthAtSize(QStringLiteral("资料库 002"), 24, "bold") > 0 &&
+                   !glyphs.textPath(QStringLiteral("发现"), 0, 0, 24, "demibold").isEmpty();
+    });
+    renderThread.join();
+    check(rendered, "shared HUD glyphs render on worker thread");
     QFile source(root + "/misans-glyphs.json");
     check(source.open(QIODevice::ReadOnly), "load baseline glyph metrics");
     const auto regular =

@@ -76,7 +76,7 @@ class ResponsiveHudCanvas {
     void symbol(QString name, double cx, double cy, double pointSize, QString weight = "regular",
                 QJsonArray color = {});
     void image(QString key, QRectF rect);
-    void roundedImage(QString key, QRectF rect, double radius);
+    void roundedImage(QString key, QRectF rect, double radius, bool aspectFill = false);
     void hit(QRectF rect, QString action, QString label, QJsonObject details = {});
     void field(QString name, QRectF rect);
     void fieldUnclipped(QString name, QRectF rect);

@@ -79,3 +79,20 @@ include("${config}")
     });
     assert.deepEqual(configure({}), community);
 });
+
+test('MusicKit test modes cannot be mixed or shipped', () => {
+    for (const [script, flags, message] of [
+        ['build-ios.cjs', { USE_MUSICKIT_MOCK: '1', USE_MUSICKIT_LOCAL: '1' }, /Choose one local/],
+        ['build-ios.cjs', { USE_MUSICKIT_LOCAL: '1', RHINE_VERSION: '1.0.0' }, /Choose one local/],
+        ['build-ios.cjs', { USE_MUSICKIT_MOCK: '1', RHINE_VERSION: '1.0.0' }, /Choose one local/],
+        ['archive-appstore.cjs', { USE_MUSICKIT_MOCK: '1' }, /Live MusicKit only/],
+        ['archive-appstore.cjs', { USE_MUSICKIT_LOCAL: '1' }, /Live MusicKit only/],
+    ]) {
+        const result = spawnSync(process.execPath, [path.join(__dirname, script)], {
+            encoding: 'utf8',
+            env: { ...process.env, RHINE_DISTRIBUTION: 'appstore', ...flags },
+        });
+        assert.notEqual(result.status, 0);
+        assert.match(result.stderr, message);
+    }
+});

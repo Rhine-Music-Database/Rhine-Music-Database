@@ -435,11 +435,13 @@ double paint(ResponsiveHudCanvas &c, SettingsCard::Model &model, QRectF view, co
             if (!basic) {
                 column();
             }
+#ifndef RHINE_APP_STORE
             section("FA", "手动暂停与恢复", "FADE", pitch + 12);
             const auto *fade = rows["dsp-fade"];
             meter("淡入淡出时长", QString::number(fade->value.integer) + " ms", fade->value.integer / 1000.,
                   fade);
             y += 28;
+#endif
         };
         if (basic) {
             section("AU", "音频处理", "Flick DSP  /  Rust", 66);
