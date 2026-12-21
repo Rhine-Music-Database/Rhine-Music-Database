@@ -132,6 +132,7 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         paper[3] = 1.;
         c.commands.append(QJsonArray{"vertical-mask", paper, 0, 0, 393, topEnd, -topFade});
     }
+#ifndef Q_OS_IOS
     if (c.glass()) {
         c.text(RHINE_HUD_BRAND, 23, 39, 11, 115, "demibold", c.muted);
     } else {
@@ -140,6 +141,7 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         c.rightText("AUDIO TERMINAL / " RHINE_TERMINAL_CODE, 370, 29, 7, "regular", c.muted);
         c.fill({23, 58, 347, .6}, c.line);
     }
+#endif
     const auto drawTitle = [&](double width) {
         const auto title = overview ? QStringLiteral("选择专辑") : s["archiveName"].toString("音乐档案");
         const double size = c.glass() ? 27 : 23;

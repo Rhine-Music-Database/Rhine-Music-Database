@@ -468,14 +468,18 @@ void ResponsiveHudCanvas::endContent() {
 void ResponsiveHudCanvas::terminalHeader(const QString &title, const QString &code, const QString &identifier,
                                          double titleLeft) {
     if (m_glass) {
+#ifndef Q_OS_IOS
         text(RHINE_HUD_BRAND, 23, 39, 11, 115, "demibold", muted);
+#endif
         text(title, titleLeft, 66, 27, titleLeft == 20. ? 290. : 356. - titleLeft, "bold");
         return;
     }
+#ifndef Q_OS_IOS
     // 品牌信息分列两端，为灵动岛保留中央留白。
     text(RHINE_HUD_BRAND, 23, 22, 17, 115, "bold");
     text("AUDIO TERMINAL", 23, 43, 7, 115, "regular", muted);
     rightText(RHINE_TERMINAL_CODE, 370, 29, 7, "regular", muted);
+#endif
     text(title, titleLeft, 66, 23, titleLeft == 20. ? 290. : 356. - titleLeft, "demibold");
     fill({20, 101, 25, 14}, amber);
     centered(code, 32.5, 108, 8, "demibold", m_glass ? paper : ink);

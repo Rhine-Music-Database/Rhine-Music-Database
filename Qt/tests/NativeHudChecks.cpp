@@ -9016,7 +9016,12 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
         const auto footer = state["playerBounds"].toObject();
         const auto scroll = state["compactScrollRect"].toObject();
         return state["compactAggregateSearch"].toBool() && !state["spotlightSearch"].toBool() &&
-               hasHudText(hud, QStringLiteral("RHINE LAB")) && hasHudText(hud, QStringLiteral("音乐检索")) &&
+#ifdef Q_OS_IOS
+               !hasHudText(hud, QStringLiteral("RHINE LAB")) &&
+#else
+               hasHudText(hud, QStringLiteral("RHINE LAB")) &&
+#endif
+               hasHudText(hud, QStringLiteral("音乐检索")) &&
                (hasHudText(hud, QStringLiteral("SEARCH / 档案检索")) == !glass) &&
                hasAction(hud.hits, "home") && hasAction(hud.hits, "discover") &&
                hasAction(hud.hits, "search") && hasAction(hud.hits, "settings") &&
