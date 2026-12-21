@@ -545,10 +545,49 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
             }
         }
     }
+    const auto tryFallbackPreview = [this, track, provider, requestedQuality, generation, reload](
+                                        QString originalError, FailureReason originalReason,
+                                        QJsonObject originalDetails) {
+        if (previewRequested || !ProviderRegistry::instance().capability(provider, "preview", false)) {
+            return false;
+        }
+        m_api->call(
+            "preview", {track, requestedQuality, alternative},
+            [this, track, reload, originalError = std::move(originalError), originalReason,
+             originalDetails = std::move(originalDetails)](MusicReply previewResult) {
+                if (!previewResult.ok()) {
+                    fail(originalError, originalReason, originalDetails);
+                    return;
+                }
+                const auto previewAudio = previewResult.value.toObject();
+                const auto previewUrl = previewAudio["url"].toString();
+                if (previewUrl.isEmpty()) {
+                    fail(originalError, originalReason, originalDetails);
+                    return;
+                }
+                previewRequested = true;
+                cachedPlayback = false;
+                m_host->mediaMetadata(track["title"].toString(), track["artist"].toString(),
+                                      track["album"].toString(), track["cover"].toString());
+                AudioPlayer::CacheOptions options;
+                options.allowCache = false;
+                if (!m_host->mediaLoadWithCache(previewUrl, alternative, m_resumePosition.value_or(0),
+                                                m_resumePosition && m_resumePaused, std::move(options))) {
+                    const auto mediaFailure = m_host->lastMediaLoadFailure();
+                    fail(mediaLoadFailureMessage(mediaFailure), FailureReason::OnlineLoad,
+                         QJsonObject{{"failureReason", mediaLoadFailureCode(mediaFailure)},
+                                     {"recoverable", mediaLoadFailureRecoverable(mediaFailure)}});
+                    return;
+                }
+                finishOnlinePlayback(track, previewAudio, reload);
+            },
+            valid(generation));
+        return true;
+    };
     m_api->call(
         previewRequested ? "preview" : "playback", {track, requestedQuality, alternative},
         [this, track, provider, trackId, requestedQuality, cacheStore, loadFromLocalCache,
-         buildCacheMeta, reload](MusicReply result) {
+         buildCacheMeta, tryFallbackPreview, reload](MusicReply result) {
             if (!result.ok()) {
                 // 上游取址失败或离线时，自动回退播放本地已缓存的最高音质版本。
                 if (!previewRequested && cacheStore && cacheStore->isEnabled()) {
@@ -565,6 +604,10 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
                                        result.failure.value(QStringLiteral("retryAfterMs")).toInt())) {
                     return;
                 }
+                if (!result.failure["authExpired"].toBool() &&
+                    tryFallbackPreview(result.error, FailureReason::Provider, result.failure)) {
+                    return;
+                }
                 fail(result.error, FailureReason::Provider, result.failure);
                 return;
             }
@@ -577,6 +620,10 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
                             return;
                         }
                     }
+                }
+                if (tryFallbackPreview(QStringLiteral("此歌曲暂无可用音源，请检查登录和歌曲权限"),
+                                       FailureReason::MissingSource, {})) {
+                    return;
                 }
                 fail(QStringLiteral("此歌曲暂无可用音源，请检查登录和歌曲权限"), FailureReason::MissingSource);
                 return;
@@ -648,7 +695,7 @@ void MusicPlayer::finishOnlinePlayback(const QJsonObject &track, const QJsonObje
     history = recent;
     m_host->setPreference("play-history",
                           QString::fromUtf8(QJsonDocument(history).toJson(QJsonDocument::Compact)));
-    trial = isTrialPlayback(audio);
+    trial = previewRequested || isTrialPlayback(audio);
     actualQuality = sourceQuality(m_api->provider, audio, trial);
     status = trial ? QStringLiteral("当前音源为试听片段")
                    : QStringLiteral("正在播放：") + track["title"].toString();

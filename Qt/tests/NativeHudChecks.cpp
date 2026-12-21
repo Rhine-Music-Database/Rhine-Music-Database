@@ -8584,6 +8584,137 @@ struct SearchProviderFixture {
     }
 };
 
+bool checkAutoTrialPreviewFallback(const QString &root, const QJsonObject &content) {
+    QTemporaryDir tempDir;
+    const QString wavPath = tempDir.filePath(QStringLiteral("trial-preview.wav"));
+    {
+        QFile wav(wavPath);
+        if (!wav.open(QIODevice::WriteOnly)) {
+            return false;
+        }
+        QDataStream stream(&wav);
+        stream.setByteOrder(QDataStream::LittleEndian);
+        constexpr quint32 bytes = 8000 * 2 * 2;
+        stream.writeRawData("RIFF", 4);
+        stream << quint32(36 + bytes);
+        stream.writeRawData("WAVEfmt ", 8);
+        stream << quint32(16) << quint16(1) << quint16(1) << quint32(8000) << quint32(16000) << quint16(2)
+               << quint16(16);
+        stream.writeRawData("data", 4);
+        stream << bytes;
+        stream.writeRawData(QByteArray(int(bytes), '\0').constData(), int(bytes));
+    }
+    Host host(root, true);
+    host.mediaControl("volume", 0);
+    const SearchProviderFixture providers(
+        root, {{"id", "trial-fallback-test"},
+               {"display", QJsonObject{{"name", "试听回退测试源"}}},
+               {"capabilities", QJsonObject{{"preview", true}}},
+               {"quality", QJsonObject{{"options", QJsonArray{QJsonObject{{"id", "standard"}, {"label", "标准"}}}}}}});
+    std::unique_ptr<MusicLibrary> music(createTestMusicLibrary(&host, "trial-fallback-test", content));
+    const auto waitFor = [](const auto &predicate) {
+        QElapsedTimer timer;
+        timer.start();
+        while (!predicate() && timer.elapsed() < 3000) {
+            QCoreApplication::processEvents();
+            QThread::msleep(1);
+        }
+        return predicate();
+    };
+
+    enum class Mode { EmptyPlaybackUrl, VipError, BothUnavailable, AuthExpired };
+    Mode mode = Mode::EmptyPlaybackUrl;
+    int playbackCalls = 0;
+    int previewCalls = 0;
+    const QString previewUrl = QUrl::fromLocalFile(wavPath).toString();
+
+    host.fixture = [&](QString route, QJsonObject) -> QJsonObject {
+        if (route.endsWith("/playback")) {
+            ++playbackCalls;
+            if (mode == Mode::EmptyPlaybackUrl || mode == Mode::BothUnavailable) {
+                return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", QJsonObject{{"url", ""}}}}}};
+            }
+            if (mode == Mode::VipError) {
+                return QJsonObject{
+                    {"body", QJsonObject{{"code", 403}, {"message", "VIP required"}}}};
+            }
+            return QJsonObject{
+                {"body", QJsonObject{{"code", 401},
+                                     {"message", "auth expired"},
+                                     {"authExpired", true}}}};
+        }
+        if (route.endsWith("/preview")) {
+            ++previewCalls;
+            if (mode == Mode::BothUnavailable) {
+                return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", QJsonObject{{"url", ""}}}}}};
+            }
+            return QJsonObject{{"body", QJsonObject{{"code", 200},
+                                                    {"value", QJsonObject{{"url", previewUrl}}}}}};
+        }
+        return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", QJsonObject{}}}}};
+    };
+
+    auto track = song(83);
+    track["provider"] = QStringLiteral("trial-fallback-test");
+
+    // 1. 无 VIP 导致完整音源 URL 为空时，自动回退到 preview 试听片段。
+    mode = Mode::EmptyPlaybackUrl;
+    playbackCalls = 0;
+    previewCalls = 0;
+    music->player.play(track);
+    if (!waitFor([&] { return !music->player.loading; }) || playbackCalls != 1 || previewCalls != 1 ||
+        music->player.failed || !music->player.trial ||
+        music->player.status != QStringLiteral("当前音源为试听片段")) {
+        qCritical() << "Empty playback URL did not fall back to trial preview" << playbackCalls << previewCalls
+                    << music->player.failed << music->player.trial << music->player.status;
+        return false;
+    }
+    music->player.stop();
+
+    // 2. 非重试权限错误时，自动回退到 preview 试听片段。
+    mode = Mode::VipError;
+    playbackCalls = 0;
+    previewCalls = 0;
+    music->player.play(track);
+    if (!waitFor([&] { return !music->player.loading; }) || playbackCalls != 1 || previewCalls != 1 ||
+        music->player.failed || !music->player.trial) {
+        qCritical() << "VIP playback error did not fall back to trial preview" << playbackCalls << previewCalls
+                    << music->player.failed << music->player.trial << music->player.status;
+        return false;
+    }
+    music->player.stop();
+
+    // 3. 试听也不可用时保留原始失败原因。
+    mode = Mode::BothUnavailable;
+    playbackCalls = 0;
+    previewCalls = 0;
+    music->player.play(track);
+    if (!waitFor([&] { return !music->player.loading; }) || playbackCalls != 1 || previewCalls != 1 ||
+        !music->player.failed || music->player.trial ||
+        music->player.status != QStringLiteral("此歌曲暂无可用音源，请检查登录和歌曲权限")) {
+        qCritical() << "Unavailable preview did not preserve original playback failure" << playbackCalls
+                    << previewCalls << music->player.failed << music->player.status;
+        return false;
+    }
+    music->player.stop();
+
+    // 4. 登录过期（authExpired）不得静默吞掉错误去走试听。
+    mode = Mode::AuthExpired;
+    playbackCalls = 0;
+    previewCalls = 0;
+    music->player.play(track);
+    if (!waitFor([&] { return !music->player.loading; }) || playbackCalls != 1 || previewCalls != 0 ||
+        !music->player.failed) {
+        qCritical() << "authExpired error unexpectedly triggered preview fallback" << playbackCalls
+                    << previewCalls << music->player.failed;
+        return false;
+    }
+    music->player.stop();
+    QCoreApplication::processEvents();
+    host.fixture = nullptr;
+    return true;
+}
+
 bool checkPortraitQuality(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
     Host host(root, true);
     QJsonArray options;
@@ -13477,6 +13608,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("player bar", checkPlayerBar(glyphs));
     ok &= record("player bar control layout", checkPlayerBarControlLayout(glyphs));
     ok &= record("lyrics pointer reveal", checkLyricsPointerReveal(root, glyphs, content));
+    ok &= record("auto trial preview fallback", checkAutoTrialPreviewFallback(root, content));
 
     QStringList providers;
     for (const auto &id : ProviderRegistry::instance().ids()) {
@@ -15120,6 +15252,10 @@ int main(int argc, char **argv) {
     if (application.arguments().contains("--search-scroll-follow")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
         return checkSearchScrollFollow(root, glyphs, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--auto-trial-fallback")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkAutoTrialPreviewFallback(root, content) ? 0 : 1;
     }
     return runNativeHudChecks(root, glyphs) ? 0 : 1;
 }
