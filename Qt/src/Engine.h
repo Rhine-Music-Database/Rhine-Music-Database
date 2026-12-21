@@ -371,6 +371,8 @@ class Engine : public QObject {
             QString key;
             QString title;
             int position;
+            QString subtitle;
+            QString cover;
             bool operator==(const Column &) const = default;
         };
         QVector<Column> columns;

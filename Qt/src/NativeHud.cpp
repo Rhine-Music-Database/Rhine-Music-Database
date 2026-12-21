@@ -1438,6 +1438,7 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
         }
         mobile["archiveArtwork"] = images;
     }
+    mobile["archiveOverviewProgress"] = frame["archiveOverview"].toDouble();
     mobile["archiveRows"] = archiveItems;
     mobile["archiveRawIndices"] = archiveRawIndices;
     mobile["canPlayArchive"] = !archiveItems.isEmpty() && archiveItems.first().toObject()["kind"] == "song";

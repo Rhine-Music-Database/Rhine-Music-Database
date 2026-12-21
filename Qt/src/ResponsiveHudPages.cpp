@@ -111,11 +111,11 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
     // 底部控制层悬浮时，遮罩贯通至窗口底边并略降浓度，既消除胶囊上方的断层接缝，又保留 3D 光影透射。
     double maskOffset = 32.;
     double fadeHeight = 88.;
-    if (showToolbar) {
+    if (showToolbar || (overview && c.glass())) {
         maskOffset = appleGlass ? 104. : 112.;
         fadeHeight = appleGlass ? 112. : 118.;
     }
-    const double titleY = overview ? 95. : 76.;
+    constexpr double titleY = 76.;
     const double maskStart = listTop - maskOffset;
     const double maskEnd = appleGlass ? m_height : m_height - BottomGestureInset - 110.;
     if (maskEnd > maskStart) {
@@ -124,12 +124,14 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         c.commands.append(
             QJsonArray{"vertical-mask", paper, 0, maskStart, 393, maskEnd - maskStart, fadeHeight});
     }
-    if (overview) {
-        // 顶部遮罩自上向下淡出，终点对齐标题行底部。
-        constexpr double topFade = 36.;
-        const double topEnd = titleY + 26.;
+    // 返回时选择状态会先复位。3D 刻度在俯瞰进度降到 .06 后才完全透明，
+    // 保持遮罩直到这一刻，再用相机剩余的收束过程淡出。
+    const double progress = s["archiveOverviewProgress"].toDouble();
+    if (overview || progress > 0.) {
+        constexpr double topFade = 38.;
+        constexpr double topEnd = titleY + 64.;
         auto paper = c.paper;
-        paper[3] = 1.;
+        paper[3] = overview ? 1. : std::min(1., progress / .06);
         c.commands.append(QJsonArray{"vertical-mask", paper, 0, 0, 393, topEnd, -topFade});
     }
 #ifndef Q_OS_IOS
@@ -145,8 +147,11 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
     const auto drawTitle = [&](double width) {
         const auto title = overview ? QStringLiteral("选择专辑") : s["archiveName"].toString("音乐档案");
         const double size = c.glass() ? 27 : 23;
-        c.text(title, 23, titleY, size, width, "bold");
-        const auto bounds = c.textBounds(title, size, width, "bold").translated(23, titleY);
+        auto bounds = c.textBounds(title, size, width, "bold");
+        // 用固定中线对齐中英文标题，避免切换时按钮跟着字形上下跳动。
+        const double y = bounds.isEmpty() ? titleY : titleY + (c.glass() ? 15. : 13.) - bounds.center().y();
+        c.text(title, 23, y, size, width, "bold");
+        bounds.translate(23, y);
         if (!overview && hasCollectionTools && s["archiveCanOpenInfo"].toBool()) {
             c.hit({23, bounds.center().y() - 22, width, 44}, "music:directory-info",
                   albumDirectory ? "查看专辑详情" : "查看歌单详情");
@@ -157,7 +162,7 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         const bool showReturn = !overview && canReturnToPlaying;
         const auto titleBounds = drawTitle(showReturn && canSwitch ? 233. : 276.);
         const auto headerButton = [&](double x, const QString &label, const QString &action) {
-            const bool alignTitle = (c.glass() || !overview) && !titleBounds.isEmpty();
+            const bool alignTitle = !titleBounds.isEmpty();
             const double center = alignTitle ? titleBounds.center().y() : titleY + 10;
             const double height = alignTitle ? titleBounds.height() : 24.;
             if (c.glass()) {
@@ -348,7 +353,7 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         }
         const bool current = row == slot;
         const auto item = rows[row].toObject();
-        const bool playlist = item["kind"] == "playlist";
+        const bool playlist = !overview && item["kind"] == "playlist";
         const auto title = item["title"].toString();
         const auto artist = item["artist"].toString().trimmed();
         if (c.glass()) {
@@ -395,7 +400,10 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
             if (overview) {
                 action = "archive:overview:choose:" + QString::number(item["position"].toInt());
             }
-            const auto label = c.glass() && !artist.isEmpty() ? title + "，" + artist : title;
+            auto label = c.glass() && !artist.isEmpty() ? title + "，" + artist : title;
+            if (overview && current) {
+                label += QStringLiteral("，已选中");
+            }
             c.hit({0, hitTop, 393, hitBottom - hitTop}, action, label);
             if (playlist && hitBottom - hitTop >= 32) {
                 c.text("▶ 全部", 309, y + 18, 10, 64, "regular", c.ink);

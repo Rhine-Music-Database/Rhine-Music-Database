@@ -2133,7 +2133,7 @@ void Engine::syncArchiveOverview(const QVector<MusicLibrary::ArchiveColumn> &col
     QSet<int> allowed;
     for (const auto &column : columns) {
         if (column.kind == "album" ? overview.albums : overview.playlists) {
-            positions.append({column.key, column.title, column.position});
+            positions.append({column.key, column.title, column.position, column.subtitle, column.cover});
             allowed.insert(column.position);
         }
     }
@@ -2156,7 +2156,8 @@ void Engine::syncArchiveOverview(const QVector<MusicLibrary::ArchiveColumn> &col
     overview.rows = {};
     if (compactLayout()) {
         for (const auto &column : overview.columns) {
-            overview.rows.append(QJsonObject{{"title", column.title}, {"position", column.position}});
+            overview.rows.append(QJsonObject{{"title", column.title}, {"position", column.position},
+                                             {"artist", column.subtitle}, {"cover", column.cover}});
         }
     }
     overview.basePosition = base;

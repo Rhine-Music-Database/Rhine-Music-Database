@@ -3788,6 +3788,57 @@ bool checkGlassDiscovery(Glyphs &glyphs) {
     return true;
 }
 
+bool checkPortraitCollectionPicker(Host &host, Glyphs &glyphs, const QJsonObject &content) {
+    MusicLibrary music(&host, content);
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.dark = true;
+    hud.reduced = true;
+    const QJsonArray rows{
+        QJsonObject{{"position", 0}, {"title", "喜爱歌曲"}, {"artist", "232 首"}},
+        QJsonObject{{"position", 2}, {"title", "资料库歌曲"}, {"artist", "359 首"}},
+        QJsonObject{{"position", 5}, {"title", "星穹铁道 · 洞穴寓言（中篇）"}, {"artist", "HOYO-MiX"}},
+        QJsonObject{{"position", 8}, {"title", "衝撃 - Single"}, {"artist", "1 首"}}};
+    QJsonObject frame{{"mode", "archive"}, {"glassCase", true}, {"selected", 0}};
+    const auto draw = [&](double progress) {
+        frame["archiveOverview"] = progress;
+        hud.draw(frame, 393. * 1080. / 852., 2. - progress, 393.);
+        for (const auto &entry : hud.commands) {
+            const auto op = entry.toArray();
+            if (op.at(0) == "vertical-mask" && op.at(6).toDouble() < 0.) {
+                return op.at(1).toArray().at(3).toDouble();
+            }
+        }
+        return 0.;
+    };
+    hud.setArchiveOverviewSelection(0, true, true, rows);
+    if (draw(1.) != 1. || !hasHudText(hud, "232 首") || !hasHudText(hud, "HOYO-MiX") ||
+        !hasAction(hud.hits, "archive:overview:choose:5") || hasHudText(hud, "▶ 全部") ||
+        !getHit(hud.hits, "archive:overview:choose:0")["label"].toString().contains("已选中")) {
+        qCritical() << "Portrait collection metadata, selection or routing mismatch";
+        return false;
+    }
+    const auto folder = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
+    if (!folder.isEmpty()) {
+        QDir().mkpath(folder);
+        QImage image(393, 852, QImage::Format_ARGB32_Premultiplied);
+        image.fill(QColor("#0b1627"));
+        QPainter painter(&image);
+        painter.scale(852. / 1080., 852. / 1080.);
+        glyphs.commands(painter, hud.commands, [&](QString key) { return host.image(key); });
+        painter.end();
+        image.save(folder + "/archive-picker-hud.png");
+    }
+    hud.setArchiveOverviewSelection(std::nullopt);
+    const double start = draw(.85);
+    const double middle = draw(.3);
+    const double tail = draw(.03);
+    if (start != 1. || middle != 1. || tail <= 0. || tail >= 1. || draw(0.) != 0.) {
+        qCritical() << "Portrait ruler mask disappeared before the scene settled";
+        return false;
+    }
+    return true;
+}
+
 bool checkArchiveThemeSwitch(Glyphs &glyphs) {
     QJsonObject source{{"mode", "archive"},
                        {"dark", true},
@@ -3875,6 +3926,34 @@ bool checkArchiveThemeSwitch(Glyphs &glyphs) {
         surfaces[2].commands.isEmpty() || surfaces[2].cornerRadius != tools.height() / 2 ||
         tools.intersects(surfaces.back().bounds)) {
         qCritical() << "Archive accessory placement mismatch" << surfaces.size() << tools;
+        return false;
+    }
+    // 相同数据和选中位置下，两页列表应产生完全相同的绘制命令。
+    const auto listCommands = [](const QJsonArray &ops) {
+        QJsonArray result;
+        bool list = false;
+        for (const auto &entry : ops) {
+            const auto op = entry.toArray();
+            if (op.at(0) == "clip" && op.at(3) == 393 && std::abs(op.at(4).toDouble() - 192.) < .01) {
+                list = true;
+            }
+            if (list || (op.at(0) == "vertical-mask" && op.at(6).toDouble() > 0.)) {
+                result.append(op);
+            }
+        }
+        return result;
+    };
+    const auto homeRows = listCommands(commands);
+    auto picker = source;
+    picker["archiveOverviewActive"] = true;
+    layout.arrange(commands, hits, picker, "archive", glyphs, &surfaces);
+    const auto cancel = hudHitRect(getHit(hits, "archive:overview:cancel"));
+    if (homeRows.size() < 2 || listCommands(commands) != homeRows) {
+        qCritical() << "Collection picker diverged from the archive list";
+        return false;
+    }
+    if (cancel != header || !hasHudText(commands, "选择专辑")) {
+        qCritical() << "Switch and return controls changed position" << header << cancel;
         return false;
     }
     source["appleGlass"] = false;
@@ -4307,6 +4386,7 @@ bool checkHudGlassMaterials(Host &host, Glyphs &glyphs, const QJsonObject &conte
     ok &= record("settings stepper padding", checkRenderScaleStepper(glyphs));
     ok &= record("glass settings groups", checkGlassSettingsGroups(host, glyphs, content));
     ok &= record("glass discovery artwork", checkGlassDiscovery(glyphs));
+    ok &= record("portrait collection picker", checkPortraitCollectionPicker(host, glyphs, content));
     ok &= record("archive toolbar theme and hit regions", checkArchiveThemeSwitch(glyphs));
     ok &= record("dual-theme contract parity and material matrix",
                  checkThemeContractParity(host, glyphs, content));

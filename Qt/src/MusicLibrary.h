@@ -61,6 +61,7 @@ class MusicLibrary : public QObject {
         bool loading = false;
         int total = -1;
         QString collection;
+        QString cover;
     };
     void restoreArchivePlaybackSelection();
     void refreshArchive();

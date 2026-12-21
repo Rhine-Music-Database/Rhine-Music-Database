@@ -202,7 +202,7 @@ QVector<MusicLibrary::ArchiveColumn> MusicLibrary::archiveColumns() const {
                                         folder ? folder->orderedSongs() : QJsonArray{},
                                         (!entry->loaded && entry->loading) ||
                                             (directoryLoading && key == m_archiveKey),
-                                        total, archiveItemKey(item)});
+                                        total, archiveItemKey(item), item["cover"].toString()});
         }
     };
     for (int i = 0; i < m_archiveOrder.size(); ++i) {
