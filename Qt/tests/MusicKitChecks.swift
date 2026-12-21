@@ -340,6 +340,34 @@ struct MusicKitChecks {
         let adopted = state.advance(to: second.entryID)
         precondition(adopted?.trackID == "456" && adopted?.duration == 60)
         precondition(state.advance(to: second.entryID) == nil && state.requested)
+        // Resolve tier 1: direct entry ID match even when MusicKit trims queue entries.
+        let trimmed = state.resolve(currentEntryID: third.entryID, entryIDs: [third.entryID], currentSongID: nil)
+        precondition(trimmed?.trackID == "789")
+        // Resolve tier 2: positional match when MusicKit regenerates entry IDs and counts match.
+        let regenerated = state.resolve(
+            currentEntryID: "regen-2",
+            entryIDs: ["regen-0", "regen-1", "regen-2"],
+            currentSongID: nil)
+        precondition(regenerated?.entryID == third.entryID && regenerated?.trackID == "789")
+        // Resolve tier 3: song ID fallback when counts differ (including library-prefixed IDs and duplicates).
+        let libFirst = PlaybackState.Upcoming(entryID: "lib-a", trackID: "library-i.a", duration: 90, songID: "i.a")
+        let dup1 = PlaybackState.Upcoming(entryID: "dup-1", trackID: "cat-b", duration: 100, songID: "cat-b")
+        let mid = PlaybackState.Upcoming(entryID: "mid", trackID: "cat-c", duration: 110, songID: "cat-c")
+        let dup2 = PlaybackState.Upcoming(entryID: "dup-2", trackID: "cat-b", duration: 120, songID: "cat-b")
+        state.install([libFirst, dup1, mid, dup2], current: libFirst.entryID)
+        // Direct match for library-prefixed trackID via songID fallback without prefix.
+        let matchedLib = state.resolve(currentEntryID: "other", entryIDs: ["other"], currentSongID: "i.a")
+        precondition(matchedLib?.entryID == libFirst.entryID)
+        // Duplicate song prefers the occurrence after currentIndex.
+        _ = state.advance(to: dup1.entryID)
+        let matchedDupAfter = state.resolve(currentEntryID: "new-x", entryIDs: ["new-x"], currentSongID: "cat-b")
+        precondition(matchedDupAfter?.entryID == dup2.entryID && matchedDupAfter?.duration == 120)
+        // Unresolvable entry returns nil without advancing state.
+        let unresolved = state.resolve(currentEntryID: "unknown", entryIDs: ["unknown"], currentSongID: "missing")
+        precondition(unresolved == nil)
+        state.install([first, second], current: first.entryID)
+        state.append([third])
+        _ = state.advance(to: second.entryID)
         state.sample(playing: false, stopped: false, paused: true, position: 0, duration: 60)
         precondition(state.ended == 1)
         state.sample(playing: true, stopped: false, paused: false, position: 59.9, duration: 60)

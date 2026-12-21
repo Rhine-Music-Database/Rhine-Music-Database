@@ -79,7 +79,8 @@ final class Playback {
             let first = Entry(song)
             let mode = track.text("queueMode")
             let initial = QueueTrack.initial(tracks, current: trackID)
-            let items = await makeEntries(initial, current: first, id: trackID, length: duration)
+            let items = await makeEntries(initial, current: first, id: trackID,
+                                          songID: song.id.rawValue, length: duration)
             try Task.checkCancellation()
             install(items, current: first)
             desired = initial
@@ -101,7 +102,8 @@ final class Playback {
                     let replacement = Entry(catalogSong)
                     duration = catalogSong.duration ?? duration
                     var retry = items
-                    retry[index] = (replacement, .init(entryID: replacement.id, trackID: trackID, duration: duration))
+                    retry[index] = (replacement, .init(entryID: replacement.id, trackID: trackID,
+                                                       duration: duration, songID: catalogSong.id.rawValue))
                     install(retry, current: replacement)
                     try await player.prepareToPlay()
                 } catch {
@@ -146,21 +148,29 @@ final class Playback {
     private var lastEntryID: String?
 
     private func syncEntry() {
-        guard let id = player.queue.currentEntry?.id, id != lastEntryID else { return }
-        // MusicKit may assign fresh entry IDs when it prepares the queue.
-        let entries = player.queue.entries
-        guard entries.count == installed.count,
-            let index = entries.firstIndex(where: { $0.id == id }) else { return }
-        lastEntryID = id
-        guard let next = progress.advance(to: installed[index].entryID) else { return }
+        guard let currentEntry = player.queue.currentEntry, currentEntry.id != lastEntryID else { return }
+        // MusicKit may trim entries or assign fresh entry IDs when it prepares the queue.
+        let song: Song?
+        if case .song(let item) = currentEntry.item {
+            song = item
+        } else {
+            song = nil
+        }
+        guard let matched = progress.resolve(currentEntryID: currentEntry.id,
+                                             entryIDs: player.queue.entries.map { $0.id },
+                                             currentSongID: song?.id.rawValue) else { return }
+        lastEntryID = currentEntry.id
+        guard let next = progress.advance(to: matched.entryID) else { return }
         trackID = next.trackID
-        duration = next.duration
+        duration = next.duration > 0 ? next.duration : (song?.duration ?? 0)
     }
 
     private typealias MappedEntry = (entry: Entry, track: PlaybackState.Upcoming)
 
-    private func makeEntries(_ tracks: [QueueTrack], current: Entry, id: String, length: Double) async -> [MappedEntry] {
-        let selected = (current, PlaybackState.Upcoming(entryID: current.id, trackID: id, duration: length))
+    private func makeEntries(_ tracks: [QueueTrack], current: Entry, id: String, songID: String,
+                             length: Double) async -> [MappedEntry] {
+        let selected = (current, PlaybackState.Upcoming(entryID: current.id, trackID: id,
+                                                        duration: length, songID: songID))
         guard tracks.contains(where: { $0.id == id }) else { return [selected] }
         var result = [MappedEntry]()
         for offset in stride(from: 0, to: tracks.count, by: 50) {
@@ -181,7 +191,8 @@ final class Playback {
                 guard let song = songs[track.id] else { continue }
 #endif
                 let entry = Entry(song)
-                result.append((entry, .init(entryID: entry.id, trackID: track.id, duration: song.duration ?? 0)))
+                result.append((entry, .init(entryID: entry.id, trackID: track.id,
+                                            duration: song.duration ?? 0, songID: song.id.rawValue)))
             }
         }
         return result
@@ -217,8 +228,15 @@ final class Playback {
         let generation = progress.generation
         let originalID = trackID
         let length = duration
+        let currentSongID: String
+        if case .song(let item) = current.item {
+            currentSongID = item.id.rawValue
+        } else {
+            currentSongID = originalID
+        }
         lookup = Task {
-            let items = await makeEntries(tracks, current: current, id: originalID, length: length)
+            let items = await makeEntries(tracks, current: current, id: originalID,
+                                          songID: currentSongID, length: length)
             guard !Task.isCancelled, generation == progress.generation,
                 player.queue.currentEntry != nil else { return }
             syncEntry()

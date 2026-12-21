@@ -968,12 +968,14 @@ void Engine::refreshPlayback() {
     if (!m_visible) {
         return;
     }
-    if (!m_sleeping || (!compactScenePaused() && (!m_sceneSleeping || scene.changed()))) {
+    if (!m_sleeping || (!compactScenePaused() && (!m_sceneSleeping || scene.changed() || m_archiveDirty))) {
         wake(false);
         return;
     }
     step(m_animationTime);
-    if (m_discRotating || m_discResetting || app->hud.animating(m_animationTime)) {
+    if (m_discRotating || m_discResetting || app->hud.animating(m_animationTime) ||
+        (!compactScenePaused() &&
+         (!m_sceneSleeping || scene.changed() || m_detailGrace || clock.elapsed() < m_hudTransitionUntilMs))) {
         wake(false);
     }
 }
@@ -4602,6 +4604,27 @@ int Engine::selfTest() {
                         << switchMusic.current["key"] << nextCell << switchCell();
             return false;
         }
+        // 横屏休眠时收到后台切歌刷新，须唤醒引擎以驱动 3D 资料库和 HUD 更新。
+        switchProbe.m_visible = true;
+        switchProbe.m_sleeping = true;
+        switchProbe.m_sceneSleeping = true;
+        switchProbe.m_archiveDirty = true;
+        switchProbe.refreshPlayback();
+        if (switchProbe.m_sleeping) {
+            qCritical() << "Landscape refreshPlayback stayed asleep with dirty archive";
+            return false;
+        }
+        switchProbe.m_sleeping = true;
+        switchProbe.m_sceneSleeping = true;
+        switchProbe.m_archiveDirty = false;
+        switchProbe.m_detailGrace = true;
+        switchProbe.refreshPlayback();
+        if (switchProbe.m_sleeping) {
+            qCritical() << "Landscape refreshPlayback stayed asleep during detail transition";
+            return false;
+        }
+        switchProbe.m_detailGrace = false;
+        switchProbe.m_visible = false;
 
         QJsonArray archiveSongs{searchSong};
         for (int i = 1; i < 20; ++i) {

@@ -10,7 +10,9 @@ struct PlaybackState {
     mutating func reset() {
         generation += 1
         entries.removeAll()
+        order.removeAll()
         currentEntry = nil
+        currentIndex = nil
         observedPlayback = false
         requested = false
         lastPosition = 0
@@ -21,22 +23,66 @@ struct PlaybackState {
         let entryID: String
         let trackID: String
         let duration: Double
+        let songID: String
+
+        init(entryID: String, trackID: String, duration: Double, songID: String = "") {
+            self.entryID = entryID
+            self.trackID = trackID
+            self.duration = duration
+            self.songID = songID
+        }
     }
     private var entries: [String: Upcoming] = [:]
+    private var order: [Upcoming] = []
     private var currentEntry: String?
+    private var currentIndex: Int?
 
     mutating func install(_ queue: [Upcoming], current: String) {
+        order = queue
         entries = Dictionary(queue.map { ($0.entryID, $0) }, uniquingKeysWith: { first, _ in first })
         currentEntry = current
+        currentIndex = queue.firstIndex(where: { $0.entryID == current })
     }
 
     mutating func append(_ tail: [Upcoming]) {
+        order.append(contentsOf: tail)
         for entry in tail { entries[entry.entryID] = entry }
+    }
+
+    func resolve(currentEntryID: String?, entryIDs: [String], currentSongID: String?) -> Upcoming? {
+        guard let currentEntryID else { return nil }
+        // Tier 1: direct entry ID match works even if MusicKit trimmed the queue array.
+        if let direct = entries[currentEntryID] {
+            return direct
+        }
+        // Tier 2: positional match preserves exact occurrence when entry IDs are regenerated.
+        if entryIDs.count == order.count, let index = entryIDs.firstIndex(of: currentEntryID) {
+            return order[index]
+        }
+        // Tier 3: song ID fallback when counts differ and entry IDs changed.
+        if let currentSongID, !currentSongID.isEmpty {
+            let matches = { (upcoming: Upcoming) -> Bool in
+                upcoming.songID == currentSongID || upcoming.trackID == currentSongID ||
+                    upcoming.trackID == "library-" + currentSongID
+            }
+            if let currentIndex, currentIndex >= 0, currentIndex < order.count {
+                if let after = order[(currentIndex + 1)...].first(where: matches) {
+                    return after
+                }
+                if let wrapped = order[...currentIndex].first(where: matches) {
+                    return wrapped
+                }
+            } else if let first = order.first(where: matches) {
+                return first
+            }
+        }
+        return nil
     }
 
     mutating func advance(to entryID: String?) -> Upcoming? {
         guard let entryID, entryID != currentEntry, let next = entries[entryID] else { return nil }
         currentEntry = entryID
+        currentIndex = order.firstIndex(where: { $0.entryID == entryID })
         observedPlayback = false
         lastPosition = 0
         return next
