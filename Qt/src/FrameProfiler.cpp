@@ -781,9 +781,11 @@ void FrameProfiler::sample() {
         audio["controllerPlaying"] = player.state["playing"].toBool();
     }
     m_metrics.insert("audio", audio.toVariantMap());
+#ifndef RHINE_APP_STORE
     if (m_visible && m_detailsEnabled) {
         updateTransitionDetails(audio);
     }
+#endif
     // 详情按自己的节奏重建：面板收起时完全不建，展开时默认 1 s 一次。
     // headline 仍然每次采样都刷——它只有一行，重排成本可以忽略。
     const bool detailsDue = m_detailsBuiltMs == 0 || m_detailsIntervalMs <= 0 ||
@@ -913,6 +915,8 @@ void FrameProfiler::formatMetrics(bool withDetails) {
         emit renderDetailsChanged();
     }
 
+    // 商店版只展示渲染指标，录制报告仍保留原始音频快照。
+#ifndef RHINE_APP_STORE
     const auto previousDetails = m_details;
     m_details.clear();
     const auto audio = m_metrics.value("audio").toMap();
@@ -1058,6 +1062,7 @@ void FrameProfiler::formatMetrics(bool withDetails) {
     if (m_details != previousDetails) {
         emit detailsChanged();
     }
+#endif
 }
 
 QJsonObject FrameProfiler::environment() const {

@@ -757,6 +757,7 @@ QJsonObject ResponsiveHudLayout::state(QJsonObject s) const {
         (m_song ? m_songLayout.progressTop : m_height - BottomGestureInset - 250.) * m_unit;
     s["lyricsContentTop"] = (m_song ? m_songLayout.lyricsTop : TopSafeInset + 112.) * m_unit;
     s["archiveListY"] = m_archiveListY;
+    s["archiveHeaderButton"] = m_fields.value("archiveHeaderButton");
     s["compactScrollRect"] = m_fields.value("compactScrollRect");
     s["discoverSwipeZones"] = m_discoverSwipeZones;
     QJsonObject discoverOffsets;

@@ -167,7 +167,9 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
                 c.fill({x, center - height / 2, 46, height}, c.ink);
                 c.centered(label, x + 23, center, 10, "demibold", c.paper);
             }
-            c.hit({x - 7, center - 22, 60, 44}, action, label);
+            const QRectF target(x - 7, center - 22, 60, 44);
+            c.hit(target, action, label);
+            c.field("archiveHeaderButton", target);
         };
         if (showReturn) {
             headerButton(canSwitch ? 264 : 324, "返回", "archive:return-playing");
