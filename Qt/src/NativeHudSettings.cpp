@@ -2046,8 +2046,9 @@ void NativeHud::restoreSettingsDefaults() {
     m_host->setPreference("dsp-ir", {});
 #endif
     expandedPreference.clear();
-    // 透明主题会锁死界面配色，恢复默认前先切回莱茵主题以解锁界面配色恢复。
-    if (m_host->preference("case-appearance") == "glass") {
+    // 透明主题会锁死界面配色，恢复默认前仅在默认不是透明主题时先切回莱茵主题解锁。
+    if (!SettingsSchema::isGlassCaseAppearance(QString()) &&
+        SettingsSchema::isGlassCaseAppearance(m_host->preference("case-appearance"))) {
         applySettingValue(QStringLiteral("case-appearance"), QStringLiteral("classic"));
     }
     const auto context = settingsContext();

@@ -129,7 +129,7 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
         themeMode = "system";
     }
     // 透明主题强制锁定深色界面，启动时同步修正残留的浅色或跟随系统偏好。
-    if (host->preference("case-appearance") == "glass") {
+    if (SettingsSchema::isGlassCaseAppearance(host->preference("case-appearance"))) {
         themeMode = "dark";
         if (host->preference("theme") != "dark") {
             host->setPreference("theme", "dark");
@@ -2191,7 +2191,7 @@ void NativeHud::action(QString value) {
                 }
                 m_scene.mode("detail");
                 music.loadSongWiki();
-                if (m_host->preference("detail-autoplay") == "on") {
+                if (SettingsSchema::isDetailAutoplayEnabled(m_host->preference("detail-autoplay"))) {
                     music.play();
                 }
             }
@@ -2330,7 +2330,7 @@ void NativeHud::action(QString value) {
             m_host->setPreference("archive-mask-strength", QString::number(archiveMaskStrength));
         }
     } else if (value == "detail-autoplay") {
-        const bool enabled = m_host->preference("detail-autoplay") == "on";
+        const bool enabled = SettingsSchema::isDetailAutoplayEnabled(m_host->preference("detail-autoplay"));
         m_host->setPreference("detail-autoplay", enabled ? "off" : "on");
     } else if (value == "skip-detail-on-switch") {
         const bool enabled = m_host->preference("skip-detail-on-switch") == "on";

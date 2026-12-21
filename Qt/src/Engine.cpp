@@ -11,6 +11,7 @@
 #include "MusicDiscover.h"
 #include "PluginControl.h"
 #include "RhiScene.h"
+#include "SettingsSchema.h"
 #ifdef Q_OS_WIN
 #include "WindowsRoundedCorners.h"
 #include "WindowsWindowSize.h"
@@ -186,11 +187,11 @@ Engine::Engine(QString path, bool offline, QObject *parent, PlaybackConnection *
     const auto caseOverride = qEnvironmentVariable("RHINE_CASE_APPEARANCE").trimmed();
     const QString initialCase =
         caseOverride.isEmpty() ? host.preference("case-appearance") : caseOverride;
-    scene.setGlassCase(initialCase == "glass");
+    scene.setGlassCase(SettingsSchema::isGlassCaseAppearance(initialCase));
     scene.setDynamicResolution(host.preference("dynamic-resolution") != "off");
     connect(&host, &Host::preferenceChanged, this, [this](const QString &key, const QString &value) {
         if (key == "case-appearance") {
-            scene.setGlassCase(value == "glass");
+            scene.setGlassCase(SettingsSchema::isGlassCaseAppearance(value));
             m_archiveDirty = true;
             ++m_geometryRevision;
             // 竖屏详情的冻结画面包含旧盒体，外观切换后须重新采样。

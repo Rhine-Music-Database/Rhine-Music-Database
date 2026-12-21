@@ -17,7 +17,7 @@ QJsonObject NativeHud::onboardingState() const {
                       {"brand", RHINE_PRODUCT_NAME},
                       {"desktop", PlatformFeatures::desktopHudAvailable()},
                       {"community", PlatformFeatures::ExternalPlugins},
-                      {"glass", m_host->preference("case-appearance") == "glass"},
+                      {"glass", SettingsSchema::isGlassCaseAppearance(m_host->preference("case-appearance"))},
                       {"theme", themeMode}};
 #ifdef Q_OS_IOS
     const auto safe = PlatformFeatures::safeAreaInsets();

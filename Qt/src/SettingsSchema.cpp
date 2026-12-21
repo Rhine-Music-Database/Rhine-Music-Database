@@ -52,6 +52,16 @@ constexpr PlaybackPresetEntry PlaybackPresetEntries[]{
 // 桌面端默认播放优先，iOS / iPadOS 默认浏览优先。
 constexpr bool DefaultBrowseFirst = RHINE_MOBILE != 0;
 constexpr const char *DefaultPlaybackPreset = DefaultBrowseFirst ? BrowseFirst : PlaybackFirst;
+// iOS / iPadOS 默认使用透明主题，桌面端保持莱茵主题。
+#if defined(Q_OS_IOS)
+constexpr bool DefaultGlassCase = true;
+#else
+constexpr bool DefaultGlassCase = false;
+#endif
+
+QString detailAutoplayDefault(const SettingsContext &) {
+    return defaultDetailAutoplay(PlatformFeatures::isIPhone());
+}
 
 QString defaultPresetSettingValue(QLatin1String settingId) {
     return defaultPlaybackPresetValue(settingId, DefaultBrowseFirst);
@@ -396,7 +406,8 @@ QVector<SettingChoice> aaChoices(const SettingsContext &) {
 }
 
 bool colorThemeEnabled(const SettingsContext &context) {
-    return !context.host || context.host->preference("case-appearance") != "glass";
+    const auto raw = context.host ? context.host->preference("case-appearance") : QString();
+    return !isGlassCaseAppearance(raw);
 }
 
 QString themeLabel(const SettingsContext &, const SettingsValue &value) {
@@ -621,7 +632,7 @@ const QVector<SettingDescriptor> &descriptors() {
              .order = 103,
              .titleEn = "THEME",
              .titleZh = "主题",
-             .defaultValue = "classic",
+             .defaultValue = defaultCaseAppearance(DefaultGlassCase),
              .choices = {{"classic", "莱茵"}, {"glass", "透明"}}});
         add({.id = "text-scale",
              .section = SectionId::Preferences,
@@ -988,6 +999,7 @@ const QVector<SettingDescriptor> &descriptors() {
              .titleEn = "ENTER AUTOPLAY",
              .titleZh = "进入详情自动播放",
              .defaultValue = Off,
+             .defaultTarget = detailAutoplayDefault,
              .choices = onOffChoices()});
         add({.id = "skip-detail-on-switch",
              .section = SectionId::Playback,
@@ -1502,6 +1514,34 @@ QString resolvedDefault(const SettingDescriptor &descriptor, const SettingsConte
 
 QString defaultPlaybackPreset(bool mobile) {
     return QString::fromLatin1(mobile ? BrowseFirst : PlaybackFirst);
+}
+
+QString defaultCaseAppearance(bool ios) {
+    return ios ? QStringLiteral("glass") : QStringLiteral("classic");
+}
+
+bool isGlassCaseAppearance(const QString &raw) {
+    if (raw == QLatin1String("glass")) {
+        return true;
+    }
+    if (raw == QLatin1String("classic")) {
+        return false;
+    }
+    return DefaultGlassCase;
+}
+
+QString defaultDetailAutoplay(bool phone) {
+    return QString::fromLatin1(phone ? On : Off);
+}
+
+bool isDetailAutoplayEnabled(const QString &raw) {
+    if (raw == QLatin1String(On)) {
+        return true;
+    }
+    if (raw == QLatin1String(Off)) {
+        return false;
+    }
+    return PlatformFeatures::isIPhone();
 }
 
 QString defaultPlaybackPresetValue(const QString &settingId, bool mobile) {

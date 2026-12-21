@@ -275,16 +275,44 @@ bool checkSettingsSchema() {
     const auto *caseAppearance = SettingsSchema::find("case-appearance");
     const auto caseChoices = caseAppearance ? SettingsSchema::choices(*caseAppearance, context)
                                             : QVector<SettingsSchema::SettingChoice>{};
+#if defined(Q_OS_IOS)
+    const QString expectedCaseDefault = QStringLiteral("glass");
+    const bool expectedGlassDefault = true;
+#else
+    const QString expectedCaseDefault = QStringLiteral("classic");
+    const bool expectedGlassDefault = false;
+#endif
     if (!caseAppearance || caseAppearance->binding.preferenceKey != "case-appearance" ||
         caseAppearance->titleZh != QStringLiteral("主题") ||
-        SettingsSchema::resolvedDefault(*caseAppearance, context) != "classic" ||
+        SettingsSchema::defaultCaseAppearance(true) != "glass" ||
+        SettingsSchema::defaultCaseAppearance(false) != "classic" ||
+        !SettingsSchema::isGlassCaseAppearance("glass") ||
+        SettingsSchema::isGlassCaseAppearance("classic") ||
+        SettingsSchema::isGlassCaseAppearance(QString()) != expectedGlassDefault ||
+        SettingsSchema::resolvedDefault(*caseAppearance, context) != expectedCaseDefault ||
         caseChoices.size() != 2 || caseChoices[0].value != "classic" ||
         caseChoices[0].label != QStringLiteral("莱茵") || caseChoices[1].value != "glass" ||
         caseChoices[1].label != QStringLiteral("透明") ||
         SettingsSchema::normalize(*caseAppearance, context, "glass") != "glass" ||
-        SettingsSchema::normalize(*caseAppearance, context, "invalid") != "classic" ||
+        SettingsSchema::normalize(*caseAppearance, context, "invalid") != expectedCaseDefault ||
         !Host::isPreferenceKey("case-appearance")) {
         qCritical() << "主题设置缺少默认值、莱茵/透明候选项、归一化或偏好键";
+        return false;
+    }
+    const auto *detailAutoplay = SettingsSchema::find("detail-autoplay");
+    const QString expectedAutoplayDefault = PlatformFeatures::isIPhone() ? QStringLiteral("on")
+                                                                         : QStringLiteral("off");
+    if (!detailAutoplay || detailAutoplay->binding.preferenceKey != "detail-autoplay" ||
+        SettingsSchema::defaultDetailAutoplay(true) != "on" ||
+        SettingsSchema::defaultDetailAutoplay(false) != "off" ||
+        !SettingsSchema::isDetailAutoplayEnabled("on") ||
+        SettingsSchema::isDetailAutoplayEnabled("off") ||
+        SettingsSchema::isDetailAutoplayEnabled(QString()) != PlatformFeatures::isIPhone() ||
+        SettingsSchema::resolvedDefault(*detailAutoplay, context) != expectedAutoplayDefault ||
+        SettingsSchema::normalize(*detailAutoplay, context, "on") != "on" ||
+        SettingsSchema::normalize(*detailAutoplay, context, "invalid") != expectedAutoplayDefault ||
+        !Host::isPreferenceKey("detail-autoplay")) {
+        qCritical() << "进入详情自动播放设置缺少默认值、平台解析或归一化";
         return false;
     }
     const auto *arrowKeys = SettingsSchema::find("archive-arrow-keys");
@@ -2211,11 +2239,19 @@ bool checkSupersamplingSettings(Host &host, Glyphs &glyphs, const QJsonObject &c
         return false;
     }
 #endif
+#if defined(Q_OS_IOS)
+    if (host.preference("case-appearance") != "glass" ||
+        SettingsSchema::enabled(*themeSetting, transparentThemeContext) || hud.themeMode != "dark") {
+        qCritical() << "iOS 恢复默认设置后必须保持透明主题并锁定深色界面配色";
+        return false;
+    }
+#else
     if (host.preference("case-appearance") != "classic" ||
         !SettingsSchema::enabled(*themeSetting, transparentThemeContext) || hud.themeMode != "system") {
         qCritical() << "恢复默认设置后必须切回莱茵主题并解锁界面配色";
         return false;
     }
+#endif
     const bool debugModeDisabled = host.preference("debug-mode") == "off";
     if (hud.archiveMaskStrength != 0) {
         qCritical() << "Restoring defaults must disable the right mask";

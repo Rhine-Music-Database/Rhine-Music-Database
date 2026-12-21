@@ -2,6 +2,7 @@
 #include "MusicData.h"
 #include "PlaybackQueue.h"
 #include "ProviderRegistry.h"
+#include "SettingsSchema.h"
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QTimer>
@@ -1484,7 +1485,8 @@ bool MusicLibrary::archiveMoveDetailTrack(int step, TrackAction action) {
             if (action == TrackAction::Play) {
                 return playDirectoryIndex(target);
             }
-            if (action == TrackAction::Details && host->preference("detail-autoplay") == "on") {
+            if (action == TrackAction::Details &&
+                SettingsSchema::isDetailAutoplayEnabled(host->preference("detail-autoplay"))) {
                 playDirectoryIndex(target);
             }
             return true;
@@ -1627,7 +1629,7 @@ bool MusicLibrary::selectArchiveTrack(qint64 index, TrackAction action, bool cyc
         if (!wantsSongDetails) {
             loadSongWiki();
         }
-        if (host->preference("detail-autoplay") == "on") {
+        if (SettingsSchema::isDetailAutoplayEnabled(host->preference("detail-autoplay"))) {
             playDirectoryIndex(target);
         }
     } else if (action == TrackAction::Play) {
