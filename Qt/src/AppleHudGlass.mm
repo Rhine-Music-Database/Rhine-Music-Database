@@ -232,6 +232,13 @@ using NativeView = NSView;
 using NativeView = UIView;
 #endif
 
+struct InputMaskRegion {
+    QRectF rect;
+    double leftRadius = 0.;
+    double rightRadius = 0.;
+    bool operator==(const InputMaskRegion &) const = default;
+};
+
 struct Panel {
     NativeView *container = nil;
     NativeView *glass = nil;
@@ -241,7 +248,7 @@ struct Panel {
     QJsonArray progressCommands;
     QJsonArray commands;
     QList<qint64> images;
-    QList<QRectF> inputRegions;
+    QList<InputMaskRegion> inputRegions;
     QRectF bounds;
     double radius = 0;
     double pixelScale = 0;
@@ -336,29 +343,40 @@ void layoutPanel(Panel &panel, const QRectF &bounds, double radius, bool dark, N
 }
 
 // QML 保留文本输入、系统输入法和焦点。遮罩只为这些前景控件让出显示区域。
-QList<QRectF> pageInputRegions(const QJsonObject &state, const QRectF &bounds) {
-    QList<QRectF> regions;
-    const auto add = [&](QRectF area) {
+QList<InputMaskRegion> pageInputRegions(const QJsonObject &state, const QRectF &bounds) {
+    QList<InputMaskRegion> regions;
+    const auto add = [&](QRectF area, double leftRadius = 0., double rightRadius = 0.) {
         area = area.intersected(bounds);
         if (!area.isEmpty()) {
-            regions.append(area.translated(-bounds.topLeft()));
+            regions.append({area.translated(-bounds.topLeft()), leftRadius, rightRadius});
         }
     };
+    const bool glassCase = state["glassCase"].toBool();
     const auto modal = state["modal"].toString();
     const auto settings = state["settingsSearchRect"].toObject();
+    const double settingsRadius = glassCase ? settings["height"].toDouble() * 0.5 : 0.;
     add({settings["x"].toDouble(), settings["y"].toDouble(), settings["width"].toDouble(),
-         settings["height"].toDouble()});
+         settings["height"].toDouble()},
+        settingsRadius, settingsRadius);
     const bool playlistSearch = state["playlistSearchActive"].toBool();
     const double x = state["inputX"].toDouble();
     const double width = state["inputWidth"].toDouble();
     const double offset = state["modalOffset"].toDouble();
     if (modal == "search" || modal == "saved" || playlistSearch) {
+        const bool spotlight = state["spotlightSearch"].toBool();
         // 旧式工具栏的顶部说明和左侧刻度由面板绘制。
-        const bool inset = !playlistSearch && !state["spotlightSearch"].toBool();
+        const bool inset = !playlistSearch && !spotlight && !glassCase;
         const double left = inset ? 3. : 0.;
         const double top = inset ? 12. : 0.;
-        add({x + left, state["inputY"].toDouble(302.) + (playlistSearch ? 0. : offset) + top, width - left,
-             state["inputHeight"].toDouble(54.) - top});
+        const QRectF rect(x + left, state["inputY"].toDouble(302.) + (playlistSearch ? 0. : offset) + top,
+                          width - left, state["inputHeight"].toDouble(54.) - top);
+        double leftRadius = 0.;
+        double rightRadius = 0.;
+        if (glassCase && !spotlight) {
+            leftRadius = rect.height() * 0.5;
+            rightRadius = playlistSearch ? 0. : rect.height() * 0.5;
+        }
+        add(rect, leftRadius, rightRadius);
     }
     const bool phoneLogin = state["phoneLogin"].toBool();
     if (phoneLogin || modal == "playlist-form") {
@@ -375,7 +393,43 @@ QList<QRectF> pageInputRegions(const QJsonObject &state, const QRectF &bounds) {
     return regions;
 }
 
-void layoutInputMask(Panel &panel, const QSizeF &size, double scale, const QList<QRectF> &regions) {
+void addMaskHolePath(CGMutablePathRef path, CGRect rect, CGFloat leftRadius, CGFloat rightRadius) {
+    const CGFloat maxRadius = std::min(rect.size.width, rect.size.height) * 0.5;
+    const CGFloat lr = std::min(std::max<CGFloat>(0., leftRadius), maxRadius);
+    const CGFloat rr = std::min(std::max<CGFloat>(0., rightRadius), maxRadius);
+    if (lr <= 0. && rr <= 0.) {
+        CGPathAddRect(path, nullptr, rect);
+        return;
+    }
+    if (std::abs(lr - rr) < 0.01) {
+        CGPathAddRoundedRect(path, nullptr, rect, lr, lr);
+        return;
+    }
+    const CGFloat minX = CGRectGetMinX(rect);
+    const CGFloat maxX = CGRectGetMaxX(rect);
+    const CGFloat minY = CGRectGetMinY(rect);
+    const CGFloat maxY = CGRectGetMaxY(rect);
+    CGPathMoveToPoint(path, nullptr, minX + lr, minY);
+    CGPathAddLineToPoint(path, nullptr, maxX - rr, minY);
+    if (rr > 0.) {
+        CGPathAddArcToPoint(path, nullptr, maxX, minY, maxX, minY + rr, rr);
+        CGPathAddLineToPoint(path, nullptr, maxX, maxY - rr);
+        CGPathAddArcToPoint(path, nullptr, maxX, maxY, maxX - rr, maxY, rr);
+    } else {
+        CGPathAddLineToPoint(path, nullptr, maxX, maxY);
+    }
+    CGPathAddLineToPoint(path, nullptr, minX + lr, maxY);
+    if (lr > 0.) {
+        CGPathAddArcToPoint(path, nullptr, minX, maxY, minX, maxY - lr, lr);
+        CGPathAddLineToPoint(path, nullptr, minX, minY + lr);
+        CGPathAddArcToPoint(path, nullptr, minX, minY, minX + lr, minY, lr);
+    } else {
+        CGPathAddLineToPoint(path, nullptr, minX, minY);
+    }
+    CGPathCloseSubpath(path);
+}
+
+void layoutInputMask(Panel &panel, const QSizeF &size, double scale, const QList<InputMaskRegion> &regions) {
 #ifdef Q_OS_MACOS
     if (regions.isEmpty()) {
         panel.container.layer.mask = nil;
@@ -386,9 +440,11 @@ void layoutInputMask(Panel &panel, const QSizeF &size, double scale, const QList
     const auto path = CGPathCreateMutable();
     CGPathAddRect(path, nullptr, frame);
     const auto holes = CGPathCreateMutable();
-    for (const auto &r : regions) {
+    for (const auto &region : regions) {
+        const auto &r = region.rect;
         const double y = panel.container.isFlipped ? r.y() * scale : size.height() - r.bottom() * scale;
-        CGPathAddRect(holes, nullptr, CGRectMake(r.x() * scale, y, r.width() * scale, r.height() * scale));
+        const CGRect rect = CGRectMake(r.x() * scale, y, r.width() * scale, r.height() * scale);
+        addMaskHolePath(holes, rect, region.leftRadius * scale, region.rightRadius * scale);
     }
     auto *mask = [CAShapeLayer layer];
     mask.frame = frame;
@@ -411,10 +467,19 @@ void layoutInputMask(Panel &panel, const QSizeF &size, double scale, const QList
     UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
         [UIColor.whiteColor setFill];
         [context fillRect:frame];
+        CGContextSaveGState(context.CGContext);
+        CGContextSetBlendMode(context.CGContext, kCGBlendModeClear);
+        const auto holes = CGPathCreateMutable();
         for (const auto &region : regions) {
-            CGContextClearRect(context.CGContext, CGRectMake(region.x() * scale, region.y() * scale,
-                                                            region.width() * scale, region.height() * scale));
+            const auto &r = region.rect;
+            const CGRect rect = CGRectMake(r.x() * scale, r.y() * scale, r.width() * scale,
+                                           r.height() * scale);
+            addMaskHolePath(holes, rect, region.leftRadius * scale, region.rightRadius * scale);
         }
+        CGContextAddPath(context.CGContext, holes);
+        CGContextFillPath(context.CGContext);
+        CGPathRelease(holes);
+        CGContextRestoreGState(context.CGContext);
     }];
     panel.glass.maskView = [[UIImageView alloc] initWithImage:image];
 #endif
@@ -482,7 +547,7 @@ void updateGlassEffect(Panel &panel, const HudGlassSurface &surface, bool reduce
 
 void updatePanel(Panel &panel, const HudGlassSurface &surface, bool dark, bool reduced, bool interactive,
                  NativeView *target, double scale, double dpr, Glyphs &glyphs, Host &host,
-                 const QList<QRectF> &inputRegions = {}) {
+                 const QList<InputMaskRegion> &inputRegions = {}) {
     if (!target || surface.bounds.isEmpty() || surface.commands.isEmpty()) {
         removePanel(panel);
         return;
@@ -825,19 +890,19 @@ void AppleHudGlass::update(const HudGlassSurface &page, const HudGlassSurface &p
                                           performancePanelBounds.size() / scale)
                                  : QRectF{};
     const auto updateSurface = [&](Panel &panel, const HudGlassSurface &surface, bool interactive,
-                                   QList<QRectF> regions = {}) {
+                                   QList<InputMaskRegion> regions = {}) {
         if (!panelArea.isEmpty()) {
             const auto placedSurface = surface.bounds.translated(0., surface.offsetY);
             const auto overlap = panelArea.intersected(placedSurface);
             if (!overlap.isEmpty()) {
-                regions.append(overlap.translated(-placedSurface.topLeft()));
+                regions.append({overlap.translated(-placedSurface.topLeft())});
             }
         }
         updatePanel(panel, surface, dark, reduced, interactive, target, scale, m_state->dpr, glyphs, host,
                     regions);
     };
     updateSurface(m_state->page, page, false,
-                  page.bounds.isEmpty() ? QList<QRectF>{} : pageInputRegions(state, page.bounds));
+                  page.bounds.isEmpty() ? QList<InputMaskRegion>{} : pageInputRegions(state, page.bounds));
     updateSurface(m_state->player, player, true);
     updateSurface(m_state->feedback, feedback, false);
     size_t count = 0;

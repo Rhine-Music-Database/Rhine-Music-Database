@@ -321,8 +321,12 @@ int main(int argc, char **argv) {
     music.restoreAccount();
     music.restoreIdentityName();
     music.playOfficial();
-    check(requests.isEmpty() && !music.editable() && !music.canMutate("/like") && music.provider == "local",
-          "local mode disables login, account, writes and official delivery");
+    check(requests.isEmpty() && !music.editable() && music.canMutate("/like") &&
+              !music.canMutate("/playlist/create") && !music.canMutate("/playlist/name/update") &&
+              !music.canMutate("/playlist/delete") && !music.canMutate("/playlist/tracks") &&
+              !music.canMutate("/album/sub") && !music.canMutate("/playlist/subscribe") &&
+              !music.canMutate("/artist/sub") && music.provider == "local",
+          "local mode allows only favorite writes and disables login, account, other writes and official delivery");
     bool rejected = false;
     host.requestJson("/native/" + remoteProvider + "/playback", {},
                      [&](QJsonObject, QString error) { rejected = !error.isEmpty(); });

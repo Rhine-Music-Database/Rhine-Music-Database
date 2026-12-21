@@ -90,7 +90,7 @@ void installIOSHingeObserver(QWindow *window) {
           if (!target || !target->handle()) {
               return;
           }
-          target->reportContentOrientationChange(iosContentOrientation());
+          showIOSWindow(target);
           applyIOSHingeOrientation(target);
         }];
         [nativeView addInteraction:interaction];
@@ -135,18 +135,21 @@ void installIOSHingeObserver(QWindow *window) {
 
 @end
 
-/** 普通 iPhone 固定竖屏，Duo 半展开及完全展开时横屏，iPad 固定横屏。 */
-Qt::ScreenOrientation iosContentOrientation() {
-    if (isIOSPad() || isIOSHingeExpanded()) {
-        return Qt::LandscapeOrientation;
+/** 普通 iPhone 竖屏显示系统状态栏，展开的 Duo 和 iPad 保持横屏全屏。 */
+void showIOSWindow(QWindow *window) {
+    const auto orientation = isIOSPad() || isIOSHingeExpanded() ? Qt::LandscapeOrientation : Qt::PortraitOrientation;
+    window->reportContentOrientationChange(orientation);
+    if (orientation == Qt::PortraitOrientation) {
+        // 最大化保留系统状态栏，内容仍延伸至屏幕边缘，避免重复扣除顶部安全区。
+        window->setFlag(Qt::ExpandedClientAreaHint);
+        window->showMaximized();
+    } else {
+        window->showFullScreen();
     }
-    return Qt::PortraitOrientation;
 }
 
-/** 按设备类型设定内容方向。Qt Quick 与独立呈现层分别管理自己的窗口生命周期。 */
 void configureIOSWindow(QWindow *window, Engine *backend) {
-    window->reportContentOrientationChange(iosContentOrientation());
-    window->showFullScreen();
+    showIOSWindow(window);
     installIOSHingeObserver(window);
     if (auto *quick = qobject_cast<QQuickWindow *>(window)) {
         QObject::connect(qGuiApp, &QGuiApplication::applicationStateChanged, quick,

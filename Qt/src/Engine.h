@@ -160,6 +160,8 @@ class Engine : public QObject {
     Q_INVOKABLE void hoverPlayerOverflow(bool inside, double x, double y);
     Q_INVOKABLE void wheel(double x, double y, double delta, bool pixels = false);
     Q_INVOKABLE void snapshot(QString path);
+    /** 只渲染外壳模型，输出透明背景的 qt-model.png（离线取图用）。 */
+    void snapshotModel(QString path);
     void step(double seconds);
     QVariantMap performance() const;
     bool profilingFrames() const { return scene.isProfiling(); }
@@ -369,6 +371,8 @@ class Engine : public QObject {
             QString key;
             QString title;
             int position;
+            QString subtitle;
+            QString cover;
             bool operator==(const Column &) const = default;
         };
         QVector<Column> columns;
@@ -426,7 +430,6 @@ class Engine : public QObject {
     double m_archiveWheelDistance = 0;
     bool compactLayout() const;
     bool compactSceneObscured() const;
-    bool compactSearchBackdrop() const;
     bool compactScenePaused() const;
     bool canReuseFrozenScene() const;
     void setSceneLayer(SceneLayer layer);
@@ -574,6 +577,8 @@ class Engine : public QObject {
     QJsonObject m_sceneSignature;
     SceneDrawBuffers m_previousBuffers;
     void tick();
+    void wakeCompactScroll();
+    bool requestDiscoverFrame();
     void flushPointer();
     void pollMedia();
     void refreshPlayback();
@@ -617,6 +622,8 @@ class Engine : public QObject {
     bool m_detailGrace = false;
     QPointer<QWindow> m_window;
     QPointer<QQuickWindow> m_renderWindow;
+    QMetaObject::Connection m_discoverFrameConnection;
+    bool m_discoverFramePending = false;
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     struct {
         std::optional<qint64> pressedAt;

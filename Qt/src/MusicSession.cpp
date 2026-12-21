@@ -128,6 +128,7 @@ QJsonObject MusicLibrary::sessionState() const {
             {"playlistCursor", playlistCursor},
             {"albumCursor", albumCursor},
             {"likedCursor", likedCursor},
+            {"appleSongsFiltered", isAppleMusic()},
             {"likedIDs", likedIDs ? QJsonValue(*likedIDs) : QJsonValue()},
             {"groupName", groupName},
             {"groupIndices", indices},
@@ -182,6 +183,22 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
         rowMemory[i] = std::clamp(source["row"].toInt(), 0, 7);
         hasMore[i] = source["more"].toBool();
     }
+    // Old session rows predate the MusicKit import filter. Re-fetch ambiguous
+    // rows because the serialized track does not retain Apple's playParams.
+    const bool reloadAppleSongs = isAppleMusic() && !saved["appleSongsFiltered"].toBool() &&
+        std::any_of(lists[1].cbegin(), lists[1].cend(),
+        [](const QJsonValue &value) {
+            const auto song = value.toObject();
+            return song["title"] == QStringLiteral("标题") && song["id"].toString().startsWith("library-") &&
+                   song["artist"].toString().isEmpty() && song["album"].toString().isEmpty() &&
+                   song["cover"].toString().isEmpty() && song["duration"].toInt() <= 1500;
+        });
+    if (reloadAppleSongs) {
+        lists[1] = {};
+        offsets[1] = rowMemory[1] = totals[1] = 0;
+        hasMore[1] = true;
+        m_pendingLane = 1;
+    }
     directory.reset();
     for (const auto &entry : folders) {
         const auto value = entry.toObject();
@@ -223,7 +240,10 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
     playlistCursor = nonnegative(saved["playlistCursor"]);
     albumCursor = nonnegative(saved["albumCursor"]);
     likedCursor = nonnegative(saved["likedCursor"]);
-    if (saved["likedIDs"].isArray()) {
+    if (reloadAppleSongs) {
+        likedCursor = 0;
+        clearLikedIDs();
+    } else if (!isLocal() && saved["likedIDs"].isArray()) {
         replaceLikedIDs(saved["likedIDs"].toArray());
     } else {
         clearLikedIDs();
@@ -233,6 +253,11 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
     groupIndices.clear();
     for (const auto &value : saved["groupIndices"].toArray()) {
         groupIndices.append(nonnegative(value));
+    }
+    if (reloadAppleSongs && groupLane == 1) {
+        groupIndices.clear();
+        groupLane = -1;
+        groupName.clear();
     }
     current = saved["current"].toObject();
     if (isHiddenPlaylist(current)) {
@@ -258,7 +283,16 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
     coverKey.clear();
     emit musicIdentityRequested(current["key"].toString());
     loadCover(current);
-    changed();
+    if (isLocal()) {
+        ensureLocalCollections();
+        if (!local->songs().isEmpty()) {
+            refreshLocal();
+        } else {
+            changed();
+        }
+    } else {
+        changed();
+    }
     if (saved["searchLoading"].toBool() && !keyword.isEmpty()) {
         if (searchKind == "all") {
             searchAll(keyword);

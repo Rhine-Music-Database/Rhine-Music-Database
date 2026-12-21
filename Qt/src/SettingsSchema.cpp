@@ -52,6 +52,16 @@ constexpr PlaybackPresetEntry PlaybackPresetEntries[]{
 // 桌面端默认播放优先，iOS / iPadOS 默认浏览优先。
 constexpr bool DefaultBrowseFirst = RHINE_MOBILE != 0;
 constexpr const char *DefaultPlaybackPreset = DefaultBrowseFirst ? BrowseFirst : PlaybackFirst;
+// iOS / iPadOS 默认使用透明主题，桌面端保持莱茵主题。
+#if defined(Q_OS_IOS)
+constexpr bool DefaultGlassCase = true;
+#else
+constexpr bool DefaultGlassCase = false;
+#endif
+
+QString detailAutoplayDefault(const SettingsContext &) {
+    return defaultDetailAutoplay(PlatformFeatures::isIPhone());
+}
 
 QString defaultPresetSettingValue(QLatin1String settingId) {
     return defaultPlaybackPresetValue(settingId, DefaultBrowseFirst);
@@ -396,7 +406,8 @@ QVector<SettingChoice> aaChoices(const SettingsContext &) {
 }
 
 bool colorThemeEnabled(const SettingsContext &context) {
-    return !context.host || context.host->preference("case-appearance") != "glass";
+    const auto raw = context.host ? context.host->preference("case-appearance") : QString();
+    return !isGlassCaseAppearance(raw);
 }
 
 QString themeLabel(const SettingsContext &, const SettingsValue &value) {
@@ -559,6 +570,15 @@ const QVector<SettingDescriptor> &descriptors() {
              .titleZh = "窗口显示",
              .actionLabel = "切换全屏 / F11",
              .visible = desktopWindowVisible});
+        add({.id = "onboarding",
+             .section = SectionId::Preferences,
+             .kind = SettingKind::Action,
+             .binding = {.kind = BindingKind::Action, .action = "onboarding:open"},
+             .storage = StorageType::None,
+             .order = 119,
+             .titleEn = "GET STARTED",
+             .titleZh = "初次启动引导",
+             .actionLabel = "重新打开引导"});
         add({.id = "archive-tutorial",
              .section = SectionId::Preferences,
              .kind = SettingKind::Choice,
@@ -612,12 +632,8 @@ const QVector<SettingDescriptor> &descriptors() {
              .order = 103,
              .titleEn = "THEME",
              .titleZh = "主题",
-             .defaultValue = "classic",
-#ifdef RHINE_APP_STORE
-             .choices = {{"classic", "默认外观"}, {"glass", "透明"}}});
-#else
+             .defaultValue = defaultCaseAppearance(DefaultGlassCase),
              .choices = {{"classic", "莱茵"}, {"glass", "透明"}}});
-#endif
         add({.id = "text-scale",
              .section = SectionId::Preferences,
              .kind = SettingKind::Choice,
@@ -744,6 +760,20 @@ const QVector<SettingDescriptor> &descriptors() {
                  .defaultValue = Off,
                  .choices = onOffChoices()});
         }
+#ifdef RHINE_MUSICKIT
+        add({.id = "quality",
+             .section = SectionId::Audio,
+             .kind = SettingKind::Action,
+             .binding = {.kind = BindingKind::Action, .action = "quality:open"},
+             .storage = StorageType::None,
+             .order = 100,
+             .titleEn = "AUDIO QUALITY",
+             .titleZh = "音质",
+             .description = "设置 → App → 音乐 → 音频质量",
+             .showDescription = true,
+             .actionLabel = "查看音质",
+             .visible = qualityVisible});
+#else
         add({.id = "quality",
              .section = SectionId::Audio,
              .kind = SettingKind::Choice,
@@ -755,6 +785,7 @@ const QVector<SettingDescriptor> &descriptors() {
              .defaultTarget = qualityDefault,
              .choicesFor = qualityChoices,
              .visible = qualityVisible});
+#endif
         if (playback.qtPcmOutput) {
             add({.id = "audio-output-policy",
                  .section = SectionId::Audio,
@@ -783,9 +814,15 @@ const QVector<SettingDescriptor> &descriptors() {
                              .actionPrefix = "setting:apple-smart-transition:"},
                  .storage = StorageType::OnOff,
                  .order = 110,
+#ifdef RHINE_MUSICKIT
+                 .titleEn = "CROSSFADE",
+                 .titleZh = "歌曲交叉淡化",
+                 .description = "由 Apple Music 自动衔接相邻歌曲。同一专辑的连续曲目可能跳过淡化。更改后从下次加载歌曲起生效。",
+#else
                  .titleEn = "AUTO TRANSITION",
                  .titleZh = "自动过渡",
                  .description = "根据音乐调性和拍速，在合适的时间点衔接相邻歌曲",
+#endif
                  .showDescription = true,
                  .defaultValue = On,
                  .choices = onOffChoices()});
@@ -877,6 +914,7 @@ const QVector<SettingDescriptor> &descriptors() {
             dspChoice("dsp-432", "REFERENCE PITCH", "432 Hz 调音",
                       "将速度降至 432/440，音高随之降低，退出比特完美直通。");
             dspChoice("dsp-bypass", "BYPASS", "旁路处理", "保留设置，暂停全部软件音效。");
+#ifndef RHINE_APP_STORE
             add({.id = "dsp-fade",
                  .section = SectionId::Audio,
                  .kind = SettingKind::Stepper,
@@ -894,6 +932,7 @@ const QVector<SettingDescriptor> &descriptors() {
                  .minimum = 0,
                  .maximum = 1000,
                  .step = 25});
+#endif
             dspChoice("dsp-convolver", "CONVOLVER", "启用卷积", "用导入的脉冲响应模拟空间声学特性。");
             add({.id = "dsp-ir-mix",
                  .section = SectionId::Audio,
@@ -960,6 +999,7 @@ const QVector<SettingDescriptor> &descriptors() {
              .titleEn = "ENTER AUTOPLAY",
              .titleZh = "进入详情自动播放",
              .defaultValue = Off,
+             .defaultTarget = detailAutoplayDefault,
              .choices = onOffChoices()});
         add({.id = "skip-detail-on-switch",
              .section = SectionId::Playback,
@@ -1474,6 +1514,34 @@ QString resolvedDefault(const SettingDescriptor &descriptor, const SettingsConte
 
 QString defaultPlaybackPreset(bool mobile) {
     return QString::fromLatin1(mobile ? BrowseFirst : PlaybackFirst);
+}
+
+QString defaultCaseAppearance(bool ios) {
+    return ios ? QStringLiteral("glass") : QStringLiteral("classic");
+}
+
+bool isGlassCaseAppearance(const QString &raw) {
+    if (raw == QLatin1String("glass")) {
+        return true;
+    }
+    if (raw == QLatin1String("classic")) {
+        return false;
+    }
+    return DefaultGlassCase;
+}
+
+QString defaultDetailAutoplay(bool phone) {
+    return QString::fromLatin1(phone ? On : Off);
+}
+
+bool isDetailAutoplayEnabled(const QString &raw) {
+    if (raw == QLatin1String(On)) {
+        return true;
+    }
+    if (raw == QLatin1String(Off)) {
+        return false;
+    }
+    return PlatformFeatures::isIPhone();
 }
 
 QString defaultPlaybackPresetValue(const QString &settingId, bool mobile) {

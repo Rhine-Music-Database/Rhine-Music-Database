@@ -61,8 +61,7 @@ class RhiPresentationBackend final : public PresentationBackend {
         }
         m_window->resize(logicalSize);
 #ifdef Q_OS_IOS
-        m_window->reportContentOrientationChange(iosContentOrientation());
-        m_window->showFullScreen();
+        showIOSWindow(m_window.get());
 #else
         m_window->show();
 #ifdef Q_OS_WIN

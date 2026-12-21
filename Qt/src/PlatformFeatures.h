@@ -1,9 +1,15 @@
 #pragma once
 #include <QtGlobal>
+#include <QMarginsF>
+#include <QObject>
 #include "MobileTarget.h"
 
 // 平台特性宏
 namespace PlatformFeatures {
+#if defined(RHINE_APP_STORE) && defined(Q_OS_IOS)
+int musicAuthorization();
+void requestMusicAuthorization(QObject *owner);
+#endif
 #ifdef RHINE_APP_STORE
 inline constexpr bool ExternalPlugins = false;
 #else
@@ -17,6 +23,7 @@ inline bool desktopHudAvailable() {
 }
 bool discRotationAvailable();
 bool textScaleAvailable();
+QMarginsF safeAreaInsets();
 #else
 inline constexpr bool isIPad() {
     return false;
@@ -32,6 +39,9 @@ inline constexpr bool discRotationAvailable() {
 }
 inline constexpr bool textScaleAvailable() {
     return true;
+}
+inline QMarginsF safeAreaInsets() {
+    return {};
 }
 #endif
 

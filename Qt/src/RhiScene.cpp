@@ -608,6 +608,7 @@ class Renderer {
     // B03：在途名额由独立账本管，逻辑取消（撤意图、切歌、淘汰）不归还名额——
     // 工作线程还在跑，名额就还被占着，否则反复取消就能把实际并发顶到上限之上。
     RhineRender::CoverPrepBudget coverBudget{COVER_PREP_MAX_INFLIGHT};
+    QThreadPool coverPool;
     bool coverAsyncDisabled = false;  // 线程池拒绝过任务：此后一律同步
     // 离屏参考图只渲染一帧，没有后续帧能补齐封面和唱片脊。
     bool referenceRender = false;
@@ -761,6 +762,7 @@ class Renderer {
         updates->uploadTexture(target, description);
     }
     Renderer(QString path, QRhi *device, bool glassCase) : rhi(device), root(path) {
+        coverPool.setMaxThreadCount(qBound(1, QThread::idealThreadCount(), COVER_PREP_MAX_INFLIGHT));
         archiveTextClock.start();
 #if RHINE_SENTRY
         if (RhineSentry::active()) {
@@ -1610,6 +1612,8 @@ class Renderer {
 
     ~Renderer() {
         setCoverCompletionReceiver(nullptr);
+        coverPool.clear();
+        coverPool.waitForDone();
         if (updates) {
             updates->release();
         }
@@ -2482,15 +2486,8 @@ class Renderer {
         const CoverPrepRequest request{ticket.serial, key, frameIndex};
         auto task = new CoverPrepareTask(mailbox, image, coverSize, revision, request.serial, key,
                                          request.frame);
-        // 用 tryStart 而不是 start：线程池正在析构时必须能看出来，否则封面会静默消失。
-        if (!QThreadPool::globalInstance()->tryStart(task)) {
-            // 失败时 Qt 对 runnable 的所有权在不同版本里不一致（有的版本会替调用方删），
-            // 这里不 delete：最坏是关停瞬间漏一个 QRunnable，换的是绝不重复释放。
-            coverBudget.release(ticket.serial);
-            coverAsyncDisabled = true;
-            qWarning("封面预处理线程池不可用，封面回退同步路径");
-            return PrepStart::Unavailable;
-        }
+        // 使用独立线程池提交封面预处理任务，避免共享全局线程池瞬时忙时被 tryStart 永久降级。
+        coverPool.start(task);
         coverSerial = ticket.serial;
         coverPrep.insert(revision, request);
         return PrepStart::Started;

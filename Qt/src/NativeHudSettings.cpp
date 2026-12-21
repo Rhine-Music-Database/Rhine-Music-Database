@@ -325,7 +325,8 @@ void NativeHud::settingsPanel(double x, double y, double width) {
     model.optionOffset = settingsOptionOffset;
     const auto layout = SettingsCard::layout(model);
     settingsContentBottom = SettingsViewportTop + layout.contentHeight;
-    settingsScroll = HudScroll::clampOffset(settingsScroll, layout.contentHeight, viewport.height());
+    settingsScroll = HudScroll::clampOffset(SettingsCard::revealExpandedControl(layout, settingsScroll),
+                                            layout.contentHeight, viewport.height());
     model.scroll = settingsScroll;
 
     paintSettingsCards(model, layout);
@@ -340,10 +341,30 @@ void NativeHud::paintSettingsCards(const SettingsCard::Model &model, const Setti
     colors.faint = fade(colors.ink, 0.12);
     colors.line = fade(colors.ink, 0.25);
     colors.soft = dark ? QJsonArray{1, 1, 1, 0.05} : QJsonArray{0, 0, 0, 0.04};
-    colors.gold = {0.835, 0.639, 0.282, 1};
+    colors.gold = glassAccent({0.835, 0.639, 0.282, 1});
     colors.panel = dark ? QJsonArray{0.15, 0.15, 0.15, 1} : QJsonArray{0.929, 0.922, 0.894, 1};
 
     SettingsCard::Canvas canvas;
+    if (glassDesign()) {
+        canvas.design = HudUi::Design::Glass;
+        colors.panel = HudUi::Glass.palette(dark).surface;
+        colors.soft = fade(ink(), .10);
+        canvas.control = [this](QRectF bounds, QJsonArray color) { fillCapsule(bounds, color); };
+        canvas.roundedBox = [this](QRectF rect, double radius, QJsonArray fillColor, QJsonArray strokeColor) {
+            if (!fillColor.isEmpty()) {
+                op({"fill-path", HudUi::roundedRectPath(rect, radius), fillColor});
+            }
+            if (!strokeColor.isEmpty()) {
+                op({"path", HudUi::roundedRectPath(rect, radius), 1., strokeColor});
+            }
+        };
+        canvas.vCenteredText = [this](double x, QRectF box, QString value, double size, QString weight,
+                                      QJsonArray color) {
+            const auto glyph = m_glyphs->bounds(value, size, weight);
+            const auto y = box.center().y() - glyph["y"].toDouble() - glyph["height"].toDouble() / 2.;
+            text(value, x, y, size, weight, 0, color);
+        };
+    }
     canvas.fill = [this](double left, double top, double width, double height, QJsonArray color) {
         fill(left, top, width, height, color);
     };
@@ -358,6 +379,10 @@ void NativeHud::paintSettingsCards(const SettingsCard::Model &model, const Setti
     canvas.centered = [this](QString value, double x, double cy, double size, QString weight,
                              bool horizontal) { centeredText(value, x, cy, size, weight, horizontal); };
     canvas.stroke = [this](const QRectF &rect, QJsonArray color) {
+        if (glassDesign()) {
+            op({"path", HudUi::roundedRectPath(rect, rect.height() / 2), 1., color});
+            return;
+        }
         fill(rect.left(), rect.top(), rect.width(), 1, color);
         fill(rect.left(), rect.bottom() - 1, rect.width(), 1, color);
         fill(rect.left(), rect.top(), 1, rect.height(), color);
@@ -372,12 +397,9 @@ void NativeHud::paintSettingsCards(const SettingsCard::Model &model, const Setti
     };
 
     const auto firstHit = hits.size();
-    if (!model.desktop && !expandedPreference.isEmpty()) {
-        hit(viewport.x(), viewport.y(), viewport.width(), viewport.height(), "settings:dismiss-options", "收起选项");
-    }
     save();
     clip(viewport.x(), viewport.y(), viewport.width(), viewport.height());
-    SettingsCard::paint(model, layout, colors, canvas);
+    const auto expanded = SettingsCard::paint(model, layout, colors, canvas);
     restore();
     HudScroll::clipHits(hits, int(firstHit), viewport);
 
@@ -395,6 +417,19 @@ void NativeHud::paintSettingsCards(const SettingsCard::Model &model, const Setti
     if (rail.visible || !model.desktop) {
         button("↑", railX - 10, viewport.top(), 23, 25, "settings:scroll-up", 14);
         button("↓", railX - 10, viewport.bottom() - 25, 23, 25, "settings:scroll-down", 14);
+    }
+    if (!expanded.cells.isEmpty()) {
+        // 遮罩放在全部设置行、侧边栏、返回按钮与滚动条之后，确保点击周围只会收起菜单而不会误改设置。
+        hit(0, 0, m_settingsStageWidth, desktopPlayerTop(), "settings:dismiss-options", "收起选项");
+        // 遮罩覆盖面板外侧，但菜单与触发器不能侵入页头和底栏。
+        const auto menuHit = hits.size();
+        save();
+        clip(viewport.x(), viewport.y(), viewport.width(), viewport.height());
+        hit(expanded.trigger.x(), expanded.trigger.y(), expanded.trigger.width(), expanded.trigger.height(),
+            expanded.triggerAction, expanded.triggerLabel);
+        SettingsCard::paintMenu(expanded, model.textScale, colors, canvas);
+        restore();
+        HudScroll::clipHits(hits, int(menuHit), viewport);
     }
 }
 
@@ -1063,11 +1098,10 @@ void NativeHud::desktopSettingsPanel(bool glass) {
         fill(bounds.x(), bounds.y(), bounds.width(), bounds.height(),
              dark ? QJsonArray{.12, .14, .13, 1} : QJsonArray{.96, .95, .92, 1});
     }
-    fill(bounds.left(), bounds.top(), bounds.width(), 2, accent);
-    QScopedValueRollback<bool> controls(m_modalControls, true);
-    if (!expandedPreference.isEmpty()) {
-        hit(0, 0, m_settingsStageWidth, desktopPlayerTop(), "settings:dismiss-options", "收起选项");
+    if (!glassDesign()) {
+        fill(bounds.left(), bounds.top(), bounds.width(), 2, accent);
     }
+    QScopedValueRollback<bool> controls(m_modalControls, true);
     const auto wide = desktopSettingsWide();
     if (wide) {
         m_settingsShowCategories = false;
@@ -1098,8 +1132,10 @@ void NativeHud::desktopSettingsPanel(bool glass) {
             // 于是靠另一层画的焦点描边来区分，看起来就和「播放与音频」不一致（#124）。
             const bool active = item.id == m_settingsCategory;
             if (active) {
-                fill(left, y, width, 56, fade(color, .16));
-                fill(left, y, 3, 56, accent);
+                fillSurface({left, y, width, 56}, fade(color, .16), HudUi::Shape::Selection);
+                if (!glassDesign()) {
+                    fill(left, y, 3, 56, accent);
+                }
             }
             const auto route = "settings:category:" + QString::fromLatin1(item.id);
             hit(left, y, width, 56, route, item.name);
@@ -1141,7 +1177,7 @@ void NativeHud::desktopSettingsPanel(bool glass) {
         HudScroll::clipHits(hits, int(first), viewport);
 #if RHINE_DSP
     } else if (modal == "tuning") {
-        ResponsiveHudCanvas canvas(*m_glyphs, 1., 1080., dark, glass);
+        ResponsiveHudCanvas canvas(*m_glyphs, 1., 1080., dark, glassDesign());
         const auto maximum = AcousticTuning::paint(canvas, model, viewport, tuningPage(), m_settingsFocus,
                                                    std::exchange(m_settingsTarget, {}));
         m_settingsTargetAction.clear();
@@ -1179,7 +1215,8 @@ void NativeHud::desktopSettingsPanel(bool glass) {
             m_settingsTargetAction.clear();
         }
         model.scroll = settingsScroll =
-            HudScroll::clampOffset(settingsScroll, layout.contentHeight, viewport.height());
+            HudScroll::clampOffset(SettingsCard::revealExpandedControl(layout, settingsScroll),
+                                   layout.contentHeight, viewport.height());
         paintSettingsCards(model, layout);
         // 数值步进器的焦点动作落在“+”按钮上；直接按命中区画描边会只圈住右侧按钮，
         // 看起来像强调圈整体偏移。这里记录整块控件，焦点圈统一贴住滑块外框。
@@ -1249,7 +1286,9 @@ double NativeHud::paintProviderCards(double x, double y, double width) {
         const bool selected = m_music->provider == id;
         auto note = m_host->hasCredential(id) ? QStringLiteral("本机已保存登录")
                                                         : QStringLiteral("未登录 / 可选择后扫码");
-        if (id == "local") {
+        if (m_music->isAppleMusic()) {
+            note = m_host->authenticated() ? QStringLiteral("已获系统授权") : QStringLiteral("需要系统授权");
+        } else if (id == "local") {
             note = QStringLiteral("独立本地库 / 无需登录");
         } else if (id == "siren") {
             note = QStringLiteral("官网曲库 / 无需登录");
@@ -1264,17 +1303,39 @@ double NativeHud::paintProviderCards(double x, double y, double width) {
                                          .card = ResponsiveHudContent::Card{label, detail, status, selected}});
             continue;
         }
-        const auto tint = dark ? QJsonArray{0.55, 0.59, 0.46, selected ? 0.3 : 0.12}
-                               : QJsonArray{0.44, 0.49, 0.36, selected ? 0.23 : 0.09};
-        fill(left, cardTop, cardWidth, height, tint);
+        const auto glass = glassDesign();
+        const auto accent =
+            glassAccent(dark ? QJsonArray{0.7, 0.75, 0.53, 1} : QJsonArray{0.44, 0.49, 0.36, 1});
+        if (glass) {
+            const auto radius = HudUi::Glass.radius(HudUi::Shape::Group, {left, cardTop, cardWidth, height});
+            auto cardFill = selected ? accent : ink();
+            cardFill[3] = selected ? 0.22 : 0.075;
+            op({"fill-path", HudUi::roundedRectPath({left, cardTop, cardWidth, height}, radius), cardFill});
+            auto border = selected ? accent : ink();
+            border[3] = selected ? 0.85 : 0.14;
+            op({"path", HudUi::roundedRectPath({left, cardTop, cardWidth, height}, radius),
+                selected ? 1.5 : 1., border});
+        } else {
+            const auto tint = dark ? QJsonArray{0.55, 0.59, 0.46, selected ? 0.3 : 0.12}
+                                   : QJsonArray{0.44, 0.49, 0.36, selected ? 0.23 : 0.09};
+            fillSurface({left, cardTop, cardWidth, height}, tint, HudUi::Shape::Group);
+        }
         hit(left, cardTop, cardWidth, height, "provider:" + id, name);
-        if (selected) {
-            const auto accent =
-                glassAccent(dark ? QJsonArray{0.7, 0.75, 0.53, 1} : QJsonArray{0.44, 0.49, 0.36, 1});
+        if (selected && !glass) {
             fill(left, cardTop, 3, height, accent);
         }
-        limited(label + (selected ? " / ACTIVE" : ""),
-                left + 16, cardTop + 10 * scale, 10, cardWidth - 32);
+        if (glass && selected) {
+            const QString badge = QStringLiteral("✓ 当前平台");
+            const double badgeWidth = m_glyphs->width(badge, 10, "demibold") + 18.;
+            const QRectF badgeRect(left + cardWidth - badgeWidth - 12., cardTop + 10. * scale, badgeWidth,
+                                   22. * scale);
+            fillCapsule(badgeRect, accent);
+            controlLabel(badgeRect, badge, 10, "demibold", HudUi::Glass.palette(dark).surface);
+            limited(label, left + 16, cardTop + 12 * scale, 10, cardWidth - badgeWidth - 36, "demibold");
+        } else {
+            limited(label + (selected ? " / ACTIVE" : ""), left + 16, cardTop + 10 * scale, 10,
+                    cardWidth - 32);
+        }
         limited(name, left + 16, cardTop + 29 * scale, 22, cardWidth - 32, "demibold");
         const auto lines = m_glyphs->wrap(detail, cardWidth - 32, 14);
         for (int row = 0; row < std::min(3, int(lines.size())); ++row) {
@@ -1294,8 +1355,16 @@ double NativeHud::paintProviderCards(double x, double y, double width) {
                                          .detail = "插件市场 / 安装与管理", .fullWidth = true}});
     } else {
         const auto left = x + (pluginIndex % columns) * (cardWidth + gap);
-        const auto tint = dark ? QJsonArray{0.55, 0.59, 0.46, 0.12} : QJsonArray{0.44, 0.49, 0.36, 0.09};
-        fill(left, cardTop, cardWidth, height, tint);
+        if (glassDesign()) {
+            const auto radius = HudUi::Glass.radius(HudUi::Shape::Group, {left, cardTop, cardWidth, height});
+            op({"fill-path", HudUi::roundedRectPath({left, cardTop, cardWidth, height}, radius),
+                fade(ink(), 0.075)});
+            op({"path", HudUi::roundedRectPath({left, cardTop, cardWidth, height}, radius), 1.,
+                fade(ink(), 0.14)});
+        } else {
+            const auto tint = dark ? QJsonArray{0.55, 0.59, 0.46, 0.12} : QJsonArray{0.44, 0.49, 0.36, 0.09};
+            fillSurface({left, cardTop, cardWidth, height}, tint, HudUi::Shape::Group);
+        }
         hit(left, cardTop, cardWidth, height, "plugins", "第三方平台插件");
         limited("THIRD-PARTY / PLUGINS", left + 16, cardTop + 10 * scale, 10, cardWidth - 32);
         centeredText("+", left + cardWidth / 2, cardTop + 84 * scale, 54, "light", true);
@@ -1315,6 +1384,10 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
     const bool compactContent = m_contentSink && compactSettingsOpen();
 
     auto stroke = [this](const QRectF &rect, QJsonArray color) {
+        if (glassDesign()) {
+            op({"path", HudUi::roundedRectPath(rect, rect.height() / 2), 1., color});
+            return;
+        }
         fill(rect.left(), rect.top(), rect.width(), 1, color);
         fill(rect.left(), rect.bottom() - 1, rect.width(), 1, color);
         fill(rect.left(), rect.top(), 1, rect.height(), color);
@@ -1328,7 +1401,7 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
             m_contentSink->action(title, enabled ? action : QString());
             return;
         }
-        fill(rect.left(), rect.top(), rect.width(), rect.height(), soft);
+        fillCapsule(rect, soft);
         stroke(rect, line);
         const auto shown = fit(label, 14, rect.width() - 26, "regular");
         if (centeredLabel) {
@@ -1389,18 +1462,25 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
         }
         const auto cardsBottom = paintProviderCards(body.left(), body.top() + vertical(4.), body.width());
         rule(body.left(), cardsBottom + vertical(20.), body.width(), .2);
-        const auto warning = QStringLiteral("切换平台会停止当前播放，各平台账号与个人音乐独立保存。");
+        const auto warning = m_music->isAppleMusic()
+            ? QStringLiteral("可在设置 → App → 音乐 → 音频质量中调整，音乐不会下载至应用缓存。")
+            : QStringLiteral("切换平台会停止当前播放，各平台账号与个人音乐独立保存。");
         text(fit(warning, 15, body.width(), "regular"),
              body.left(), cardsBottom + vertical(34.), 15);
         const auto editors = providerPlaylistEditors();
-        const auto editing = editors.isEmpty() ? QStringLiteral("平台能力由插件声明。")
+        const auto editing = m_music->isAppleMusic() ? QStringLiteral("仅本应用创建的歌单支持改名和移除歌曲。")
+                             : editors.isEmpty() ? QStringLiteral("平台能力由插件声明。")
                                                : QStringLiteral("支持歌单编辑：") + editors.join("、");
         text(fit(editing, 15, body.width(), "regular"),
              body.left(), cardsBottom + vertical(60.), 15);
 
         QString accountLabel;
         QString accountAction;
-        if (m_music->isLocal()) {
+        if (m_music->isAppleMusic()) {
+            const bool connected = !m_music->uid.isEmpty();
+            accountLabel = connected ? QStringLiteral("断开 Apple Music") : QStringLiteral("连接 Apple Music");
+            accountAction = connected ? "music:logout" : "music:login";
+        } else if (m_music->isLocal()) {
             accountLabel = QStringLiteral("文件夹管理 / 导入与索引");
             accountAction = "discover";
         } else if (m_music->isSiren()) {
@@ -1423,11 +1503,30 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
         } else {
             actionBlock(account, accountLabel, accountAction, accountLabel);
         }
+#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK)
+        if (m_music->isAppleMusic()) {
+            const bool settings = m_music->uid.isEmpty() && m_music->loginPhase == "failed";
+            const bool offer = m_music->canOfferAppleSubscription();
+            if (settings || offer) {
+                const auto label = settings ? QStringLiteral("打开系统设置") : QStringLiteral("查看订阅方案");
+                const auto route = settings ? QStringLiteral("music:apple-settings") : QStringLiteral("music:apple-offer");
+                if (m_contentSink) {
+                    m_contentSink->action(label, route);
+                } else {
+                    actionBlock({body.left(), cardsBottom + vertical(154.), account.width(), vertical(46.)},
+                                label, route, label);
+                }
+            }
+        }
+#endif
         const auto &registry = ProviderRegistry::instance();
         static const QHash<QString, QString> vipKeys{
             {"free", "vipFree"}, {"green", "vipGreen"}, {"super", "vipSuper"}, {"unknown", "vipUnknown"}};
-        const auto vipLabel = registry.text(m_music->provider, vipKeys.value(m_music->vipLevel));
-        const auto accountNote = registry.text(m_music->provider, "accountNote");
+        const auto vipLabel = m_music->isAppleMusic()
+            ? registry.text(m_music->provider, m_music->vipLevel)
+            : registry.text(m_music->provider, vipKeys.value(m_music->vipLevel));
+        const auto accountNote = m_music->isAppleMusic() && m_music->loginPhase == "failed"
+            ? m_music->loginStatus : registry.text(m_music->provider, "accountNote");
         const auto note =
             m_music->isSiren()
                 ? (accountNote.isEmpty() ? registry.text("siren", "loginHint") : accountNote)
@@ -1441,7 +1540,7 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
             const auto settings = registry.pluginSettings(m_music->provider);
             const auto hidden = m_music->hiddenPlaylists();
             if (!settings.isEmpty()) {
-                m_contentSink->text(QStringLiteral("插件设置"));
+                m_contentSink->items.append({.title = QStringLiteral("插件设置"), .heading = true});
                 for (const auto &entry : settings) {
                     const auto definition = entry.toObject();
                     const auto id = definition.value("id").toString();
@@ -1472,7 +1571,7 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
                     }
                 }
             }
-            m_contentSink->text(QStringLiteral("管理已隐藏歌单"));
+            m_contentSink->items.append({.title = QStringLiteral("管理已隐藏歌单"), .heading = true});
             if (hidden.isEmpty()) {
                 m_contentSink->text(QStringLiteral("暂无已隐藏歌单"));
             } else {
@@ -1496,6 +1595,9 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
         const auto settings = registry.pluginSettings(provider);
         const auto hidden = m_music->hiddenPlaylists();
         double settingsY = cardsBottom + vertical(154.);
+#ifdef RHINE_MUSICKIT
+        if (m_music->loginPhase == "failed" || m_music->canOfferAppleSubscription()) settingsY += vertical(58.);
+#endif
         if (!settings.isEmpty()) {
             text(QStringLiteral("插件设置"), body.left(), settingsY, 15, "demibold");
             settingsY += vertical(30.);
@@ -1696,6 +1798,12 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
 #endif
         storageRow(110, "STORAGE", QStringLiteral("结构化与图片缓存"), QStringLiteral("清除缓存"), "cache:clear",
                    QStringLiteral("清除缓存"), cacheMessage.isEmpty() ? storageUsage : cacheMessage);
+#ifdef RHINE_MUSICKIT
+        if (m_contentSink) {
+            m_contentSink->text(QStringLiteral("歌词、曲目信息与歌单详情会暂存在本机，方便再次打开。"));
+        }
+        text(m_host->appleResponses.summary(), body.left(), body.top() + vertical(276), 14, "regular", 0, muted);
+#endif
         storageRow(212, {}, QStringLiteral("搜索与播放历史"), QStringLiteral("清除历史"), "history:clear",
                    QStringLiteral("清除历史"), {});
         return;
@@ -1938,8 +2046,9 @@ void NativeHud::restoreSettingsDefaults() {
     m_host->setPreference("dsp-ir", {});
 #endif
     expandedPreference.clear();
-    // 透明主题会锁死界面配色，恢复默认前先切回莱茵主题以解锁界面配色恢复。
-    if (m_host->preference("case-appearance") == "glass") {
+    // 透明主题会锁死界面配色，恢复默认前仅在默认不是透明主题时先切回莱茵主题解锁。
+    if (!SettingsSchema::isGlassCaseAppearance(QString()) &&
+        SettingsSchema::isGlassCaseAppearance(m_host->preference("case-appearance"))) {
         applySettingValue(QStringLiteral("case-appearance"), QStringLiteral("classic"));
     }
     const auto context = settingsContext();
