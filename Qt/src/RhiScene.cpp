@@ -1,3 +1,4 @@
+#include "AppBrand.h"
 #include <QtGlobal>
 #include <QLibraryInfo>
 #ifdef Q_OS_MACOS
@@ -14,19 +15,21 @@
 #include "render/MetalFramePresentation.h"
 #include "render/FrameGenerationHistory.h"
 #include "render/MetalTemporalResolve.h"
+#else
+#include "render/ScenePostProcess.h"
 #endif
 #include "render/ArchiveHudLabel.h"
 #include "render/ArchiveTextReveal.h"
 #include "render/ArchiveIndexDigits.h"
 #include "render/AndroidRenderPolicy.h"
 #include "render/CoverPrepBudget.h"
+#include "render/SceneTaskRecovery.h"
 #include "render/HotPathProbe.h"
 #include "render/MaterialSlotKey.h"
 #include "render/SceneSyncCache.h"
 #include "render/MotionPass.h"
 #include "render/RenderModePolicy.h"
 #include "render/RenderPolicy.h"
-#include "render/ScenePostProcess.h"
 #include "render/VulkanResourceProbe.h"
 #include "render/VulkanResourcePolicy.h"
 #include "render/MemoryProbe.h"
@@ -86,8 +89,7 @@ struct Globals {
     PackedMatrix emitterInverse;
     QVector4D opticalLight;
     QVector4D emissionColor;
-    // 法线图集的实际位宽（x=1 表示 RGBA8）。着色器据此决定是否乘回 4.0/0.25，
-    // 与 C++ 的纹理格式共用同一个运行时判定，不再依赖编译宏。
+    // x 表示法线图集位宽（1 为 RGBA8），y 表示俯瞰过渡，zw 为合成采样的有效纹理比例。
     QVector4D normalParams;
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
     PackedMatrix previousViewProjection;
@@ -123,7 +125,7 @@ static constexpr qint64 MUSIC_TEXTURE_BUDGET_BYTES = 64 * 1024 * 1024;
 //    5 MiB 的中间图；超过上限就让这一帧先不算，下一帧再发（不降级成同步）。
 //  · COVER_UPLOAD_QUEUE_LIMIT：已经算完、等上传预算的成品条数上限，超出丢最旧的。
 //  · COVER_LATENCY_SAMPLES：首次可见延迟只保留最近 N 次，探针报均值/最大值。
-static constexpr int COVER_PREP_MAX_INFLIGHT = 4;
+static constexpr int COVER_PREP_MAX_INFLIGHT = CoverMailbox::Capacity;
 static constexpr int COVER_UPLOAD_QUEUE_LIMIT = 16;
 static constexpr int COVER_LATENCY_SAMPLES = 8;
 
@@ -189,29 +191,6 @@ struct Target {
     QRhiRenderPassDescriptor *rp = nullptr;
 };
 /**
- * 一张封面的预处理成品：整条 mip 链的像素首尾相接。
- * 交付契约是"要么整条链都在，要么判失败"——分层上传必须一次成型，缺层会被后端判成
- * 纹理不完整并采样为黑，所以渲染线程只认 valid()，不做"先传基层、后面补层"。
- */
-struct CoverPrepareResult {
-    qint64 revision = 0;      // QImage::cacheKey()，与 coverTextures 同一键空间
-    quint64 serial = 0;       // 请求代号：过期判定看它，不看 revision 还在不在
-    QString key;              // 发起请求的曲目，仅排障与统计
-    int baseSize = 0;         // 基层边长；0 表示预处理失败
-    int requestFrame = 0;     // 发起时的帧号，首次可见延迟由它算
-    QVector<int> levelBytes;  // 每层字节数，顺序与 mip 层一致
-    QByteArray pixels;        // 层内 RGBA8 行优先、不留行尾填充
-    qint64 bytes = 0;         // == pixels.size()，上传预算按它计
-    bool valid() const { return baseSize > 0 && bytes > 0 && !levelBytes.isEmpty(); }
-};
-/** 工作线程 → 渲染线程的唯一共享物：互斥保护的成品队列。 */
-struct CoverMailbox {
-    QMutex mutex;
-    QQueue<CoverPrepareResult> queue;
-    // Engine 晚于场景销毁；渲染器解绑与工作线程通知共用此锁。
-    Engine *completionReceiver = nullptr;
-};
-/**
  * 单个封面的合成 + mip 链生成。
  * 只碰 QImage / QByteArray：不碰 QRhi、不碰 Renderer 成员、不碰 Glyphs（字形图集是
  * 渲染线程的 GPU 资源），因此可以安全地跑在任意线程上。
@@ -223,29 +202,26 @@ class CoverPrepareTask : public QRunnable {
         : m_box(std::move(box)), m_source(std::move(source)), m_size(coverSize), m_revision(revision),
           m_serial(serial), m_key(std::move(key)), m_requestFrame(requestFrame) {}
     void run() override {
-        auto result = prepare();
-        // 无论成败都入队一条：失败也要让渲染线程知道该改走同步路径，不能静默丢封面。
-        QMutexLocker lock(&m_box->mutex);
-        m_box->queue.enqueue(std::move(result));
-        if (m_box->completionReceiver) {
-            QMetaObject::invokeMethod(m_box->completionReceiver, "requestSceneContent", Qt::QueuedConnection);
-        }
-    }
-
-  private:
-    CoverPrepareResult prepare() {
         CoverPrepareResult result;
         result.revision = m_revision;
         result.serial = m_serial;
         result.key = m_key;
         result.requestFrame = m_requestFrame;
+        m_box->complete(std::move(result), [this](CoverPrepareResult &output) { prepare(output); },
+                        [](QObject *receiver) {
+                            QMetaObject::invokeMethod(receiver, "requestSceneContent", Qt::QueuedConnection);
+                        });
+    }
+
+  private:
+    void prepare(CoverPrepareResult &result) {
         if (m_source.isNull() || m_size <= 0) {
-            return result;  // 无封面占位图要用 Glyphs，留给渲染线程同步画
+            return;  // 无封面占位图要用 Glyphs，留给渲染线程同步画
         }
         // 合成口径必须与同步路径逐像素一致，否则异步/同步两条路会画出不同的封面。
         QImage pixels(m_size, m_size, QImage::Format_RGBA8888_Premultiplied);
         if (pixels.isNull()) {
-            return result;
+            return;
         }
         pixels.fill(QColor::fromRgbF(.36, .45, .45));
         {
@@ -293,7 +269,6 @@ class CoverPrepareTask : public QRunnable {
         }
         result.baseSize = m_size;
         result.bytes = result.pixels.size();
-        return result;
     }
     std::shared_ptr<CoverMailbox> m_box;
     QImage m_source;
@@ -363,12 +338,8 @@ class Renderer {
     QRhiTexture *decorationTextureHigh = nullptr, *decorationTextureLow = nullptr,
                 *placeholderCover = nullptr, *letteringTextureFront = nullptr,
                 *letteringTextureSpine = nullptr;
-    // Keep the tile size in sync with the atlas lookup in the optical fragment shaders.
-    static constexpr int SpineWidth = ArchiveTextureWorker::SpineWidth;
-    static constexpr int SpineHeight = ArchiveTextureWorker::SpineHeight;
-    static constexpr int SpineColumns = 64;
-    static constexpr int SpineRows = 8;
-    static constexpr qint64 SpineTileBytes = SpineWidth * SpineHeight * 4;
+    static constexpr int SpineColumns = ArchiveTextureWorker::SpineColumns;
+    static constexpr int SpineRows = ArchiveTextureWorker::SpineRows;
     static constexpr int SpinePaintLimit = 4;
     static constexpr qint64 SpineUploadLimit = 96 * 1024;
     static constexpr qint64 SpinePaintTimeLimitNs = 1'000'000;
@@ -407,6 +378,8 @@ class Renderer {
     bool archiveIndexPending = false;
     float selectedEmission = 1.f;
     QRhiTexture *archiveSpineAtlas = nullptr;
+    int archiveSpineScale = 0;
+    int archiveSpineRequestedScale = 0;
     QHash<QString, int> archiveSpineIndices;
     QColor defaultSpineColor{0x71, 0x60, 0x4f};
     int defaultSpineRgb = packSealRgb(defaultSpineColor);
@@ -665,6 +638,8 @@ class Renderer {
     bool coverProbe = qEnvironmentVariableIntValue("RHINE_TEXTURE_PROBE") == 1;
     QSize size;
     QSize viewSize;
+    QRect sceneViewport;
+    bool croppedViewport = false;
     std::unique_ptr<Glyphs> glyphs;
     std::unique_ptr<ArchiveTextureWorker> archiveTextureWorker;
     const bool archiveTextureWorkerEnabled = qEnvironmentVariable("RHINE_ARCHIVE_TEXTURE_ASYNC") != "0";
@@ -946,7 +921,7 @@ class Renderer {
         placeholderPainter.setRenderHint(QPainter::Antialiasing);
         placeholderPainter.setPen(QPen(QColor(185, 196, 178), 2));
         placeholderPainter.drawEllipse(QRectF(52, 52, 408, 408));
-        glyphs->text(placeholderPainter, "RHINE LAB", 130, 340, 34, "demibold", 1, QColor(215, 220, 204));
+        glyphs->text(placeholderPainter, RHINE_HUD_BRAND, 130, 340, 34, "demibold", 1, QColor(215, 220, 204));
         placeholderPainter.end();
         placeholderCover = texture(placeholder.size(), QRhiTexture::RGBA8, QRhiTexture::MipMapped);
         uploadMipped(placeholderCover, placeholder);
@@ -1017,7 +992,7 @@ class Renderer {
         letteringTextureSpine = lettering(QRect(62, 348, 46, 128), [&](QPainter &text) {
             text.translate(75, 465);
             text.rotate(-90);
-            glyphs->text(text, "RHINE LAB", 0, 0, 21, "demibold", 2, ink);
+            glyphs->text(text, RHINE_HUD_BRAND, 0, 0, 21, "demibold", 2, ink);
         });
         // 几何按原画布像素换算：200 px = 1 单位，x 从 -2.5 起、y 从 3.7 向下。
         caseLetteringFront = plane(-1.9, 0.15, -0.8, 0.38, .2225, -1.9, 0.15, 1.1, 0.23);
@@ -1097,7 +1072,6 @@ class Renderer {
             tint = paper(focusedSpine);
         }
         g.emissionColor = {tint.redF(), tint.greenF(), tint.blueF(), 1.f};
-        g.normalParams.setZ(1.f);
         glassNeighbors.resize(rack.ids.size());
         for (qsizetype i = 0; i < rack.ids.size(); ++i) {
             const int neighbor = glassNeighborSpines.at(i);
@@ -1180,15 +1154,18 @@ class Renderer {
                 return;
             }
             // 普通资料库即可预先栅格化数字。共享像素可跨 RHI 重建复用，渲染线程无需等待字形首次加载。
-            static const auto digits = QtConcurrent::run(ArchiveIndexDigits::rasterize);
-            archiveIndexPending = !items.isEmpty() && !referenceRender && !digits.isFinished();
-            if (!digits.isFinished() && (items.isEmpty() || archiveIndexPending)) {
+            static ArchiveDigitsCache digits;
+            bool pending = false;
+            const auto digitsImage = digits.get(ArchiveIndexDigits::rasterize,
+                                                referenceRender && !items.isEmpty(), pending);
+            archiveIndexPending = pending && !items.isEmpty();
+            if (digitsImage.isNull()) {
                 return;
             }
             ensureArchiveHudPlane();
             archiveIndexAtlas = texture({ArchiveIndexDigits::Width, ArchiveIndexDigits::Height},
                                         QRhiTexture::RGBA8, QRhiTexture::MipMapped);
-            uploadMipped(archiveIndexAtlas, digits.result());
+            uploadMipped(archiveIndexAtlas, digitsImage);
         }
         archiveIndexCodes.reserve(items.size());
         archiveIndexDistances.reserve(items.size());
@@ -1349,16 +1326,57 @@ class Renderer {
         archiveSpineReveal.finishFrame(generation);
     }
 
-    void initializeArchiveSpines() {
-        if (archiveSpineAtlas) {
+    void initializeArchiveSpines(bool lowDetail) {
+        const int requested = ArchiveTextureWorker::spineScaleQuarter(
+            size, viewSize, rhi->resourceLimit(QRhi::TextureSizeMax), lowDetail);
+        // Retry after a change of tier, rather than requesting the failed allocation every frame.
+        if (std::exchange(archiveSpineRequestedScale, requested) == requested) {
             return;
         }
-        archiveSpineAtlas = texture({SpineWidth * SpineColumns, SpineHeight * SpineRows}, QRhiTexture::RGBA8);
+        std::unique_ptr<QRhiTexture> replacement;
+        const int scale = RhineRender::allocateSpineAtlasScale(
+            requested, archiveSpineScale, [&](int tier) {
+                const auto tile = ArchiveTextureWorker::spineTileSize(tier);
+                const QSize extent(tile.width() * SpineColumns, tile.height() * SpineRows);
+                auto candidate = std::unique_ptr<QRhiTexture>(rhi->newTexture(QRhiTexture::RGBA8, extent));
+                if (!candidate->create()) {
+                    return false;
+                }
+                replacement = std::move(candidate);
+                return true;
+            });
+        if (scale != requested && requested > 0) {
+            qWarning("Could not allocate the %d%% spine atlas; using tier %d%% (0 = disabled)",
+                     requested * 25, scale * 25);
+        }
+        if (!replacement) {
+            return;
+        }
+        if (archiveSpineAtlas) {
+            invalidateBindings(archiveSpineAtlas);
+            const auto bindings = materialBindings.take(archiveSpineAtlas);
+            for (const auto &entry : bindings) {
+                retire(entry.bindings);
+            }
+            retire(archiveSpineAtlas);
+            archiveSpineAtlas = nullptr;
+        }
+        archiveSpineScale = scale;
+        archiveSpineTiles.clear();
+        archiveSpineIndices.clear();
+        archiveSpineSlots.clear();
+        archiveSpineReveal.clear();
+        archiveSpineOpacity.clear();
+        revealingSpineText.clear();
+        archiveSpineRevealing = false;
+        archiveSpinePending = true;
+        archiveSpineAtlas = own(replacement.release());
         archiveSpineTiles.resize(SpineColumns * SpineRows);
-        const auto paper = ArchiveTextureWorker::paintSpine(*glyphs, glassSpineMesh >= 0, {{}, defaultSpineColor});
+        const auto paper =
+            ArchiveTextureWorker::paintSpine(*glyphs, glassSpineMesh >= 0, {{}, defaultSpineColor, scale});
         const QRhiTextureSubresourceUploadDescription paperUpload(paper);
         updates->uploadTexture(archiveSpineAtlas, QRhiTextureUploadDescription({0, 0, paperUpload}));
-        if (glassSpineMesh >= 0) {
+        if (glassSpineMesh >= 0 || archiveSpinePlane) {
             return;
         }
         const auto y0 = 0.20f;
@@ -1406,7 +1424,7 @@ class Renderer {
     void updateArchiveSpines(const QJsonArray &tracks, bool reducedMotion) {
         const bool wasImmediate = archiveSpineImmediate;
         archiveSpineImmediate = referenceRender || reducedMotion;
-        if (tracks.isEmpty()) {
+        if (tracks.isEmpty() || !archiveSpineAtlas) {
             archiveSpineSlots.clear();
             archiveSpineInstanceIds.clear();
             archiveSpineReveal.clear();
@@ -1424,7 +1442,6 @@ class Renderer {
             }
             return;
         }
-        initializeArchiveSpines();
         const auto ids = nativeBuffers.value(ArchiveSpineDrawId).ids;
         const bool tracksChanged = tracks != archiveSpineContents;
         const bool paletteChanged = tracksChanged || archiveSpineColors != archiveSpinePaletteContents;
@@ -1477,9 +1494,12 @@ class Renderer {
         }
         auto available = std::count_if(std::next(archiveSpineTiles.cbegin()), archiveSpineTiles.cend(),
                                        [this](const SpineTile &tile) { return tile.frame != generation; });
+        const auto tileSize = ArchiveTextureWorker::spineTileSize(archiveSpineScale);
+        const qint64 tileBytes = qint64(tileSize.width()) * tileSize.height() * 4;
+        const qint64 spineUploadLimit = std::max(SpineUploadLimit, 2 * tileBytes);
         const qint64 uploadBytes = uploadBudget > 0
-                                       ? std::min(SpineUploadLimit, uploadBudget - uploadedThisFrame)
-                                       : SpineUploadLimit;
+                                       ? std::min(spineUploadLimit, uploadBudget - uploadedThisFrame)
+                                       : spineUploadLimit;
         archiveSpineSlots.fill(0, archiveSpineEntries.size());
         QList<QRhiTextureUploadEntry> uploads;
         auto *worker = startArchiveTextureWorker();
@@ -1515,9 +1535,9 @@ class Renderer {
                 archiveSpinePending |= hasHeldTiles;
                 continue;
             }
-            const ArchiveTextureWorker::SpineRequest request{entry.title, color};
+            const ArchiveTextureWorker::SpineRequest request{entry.title, color, archiveSpineScale};
             if (!referenceRender &&
-                (uploads.size() >= SpinePaintLimit || (uploads.size() + 1) * SpineTileBytes > uploadBytes ||
+                (uploads.size() >= SpinePaintLimit || (uploads.size() + 1) * tileBytes > uploadBytes ||
                  (!uploads.isEmpty() && preparation.nsecsElapsed() >= SpinePaintTimeLimitNs))) {
                 // Rendering can prepare the next batch even when this frame cannot upload it.
                 queueSpine(request);
@@ -1562,7 +1582,7 @@ class Renderer {
             }
             QRhiTextureSubresourceUploadDescription upload(pixels);
             upload.setDestinationTopLeft(
-                {(index % SpineColumns) * SpineWidth, (index / SpineColumns) * SpineHeight});
+                {(index % SpineColumns) * tileSize.width(), (index / SpineColumns) * tileSize.height()});
             uploads.append(QRhiTextureUploadEntry(0, 0, upload));
             const auto fadeStart = fadeFrom > 0 ? archiveTextTime : -SpineFadeDurationMs;
             if (fadeFrom > 0) {
@@ -2106,7 +2126,8 @@ class Renderer {
                 // 查看封面页不再叠加原版像素，光照强度无需再压低，否则整页偏暗发平。
                 {lightPower, 1.f, 0.62f, lightPower * selectedGlow},
                 {1.f, 0.72f, 0.38f, 1.f},
-                {normalAtlasRgba8 ? 1.f : 0.f, n(f, "archiveOverview"), 0.f, 0.f}};
+                {normalAtlasRgba8 ? 1.f : 0.f, n(f, "archiveOverview"),
+                 float(sceneViewport.width()) / size.width(), float(sceneViewport.height()) / size.height()}};
     }
     QVector3D dark(QString name) {
         static const QHash<QString, uint32_t> colors = {
@@ -2132,21 +2153,20 @@ class Renderer {
         }
         bool optical = name.startsWith("Optical_Glass") || name == "Optical_Bridge_Glass";
         const int mesh = d["mesh"].toInt();
-        float type = d["discArtwork"].toBool()                           ? 16
-                     : name == "Glass_Disc"                                ? 14
-                     : name == "Glass_Glass" || name == "Glass_Back" ||
-                               name == "Glass_RackGlass"                     ? 15
-                     : name.startsWith("Glass_")                           ? 13
-                     : isCoverMesh(mesh)                                     ? 6
-                     : mesh == -3 || mesh == -4                            ? 8
-                     : mesh == -6 || mesh == -7                            ? 7
-                     : mesh == ArchiveIndexMesh                            ? 12
-                     : mesh == ArchiveHudMesh                              ? 11
-                     : mesh == ArchiveSpineMesh                            ? 10
-                     : d["label"].toBool()                                 ? 1
-                     : name == "Frosted_Polymer" || name == "Optical_Film" ? 3
-                     : name == "Ivory_Edges"                               ? 4
-                     : name == "Optical_Diffuser"                          ? 5
+        float type = d["discArtwork"].toBool()                                                  ? 16
+                     : name == "Glass_Disc"                                                       ? 14
+                     : name == "Glass_Glass" || name == "Glass_Back" || name == "Glass_RackGlass" ? 15
+                     : name.startsWith("Glass_")                                                  ? 13
+                     : isCoverMesh(mesh)                                                          ? 6
+                     : mesh == -3 || mesh == -4                                                   ? 8
+                     : mesh == -6 || mesh == -7                                                   ? 7
+                     : mesh == ArchiveIndexMesh                                                   ? 12
+                     : mesh == ArchiveHudMesh                                                     ? 11
+                     : mesh == ArchiveSpineMesh                                                   ? 10
+                     : d["label"].toBool()                                                        ? 1
+                     : name == "Frosted_Polymer" || name == "Optical_Film"                        ? 3
+                     : name == "Ivory_Edges"                                                      ? 4
+                     : name == "Optical_Diffuser"                                                 ? 5
                      : (name.startsWith("Optical_Film") || name.startsWith("Optical_Glass") ||
                         name == "Optical_Bridge_Glass")
                          ? 9
@@ -2433,7 +2453,7 @@ class Renderer {
         } else {
             painter.setPen(QPen(QColor::fromRgbF(.7, .72, .64), 2));
             painter.drawEllipse(QRectF(52, 52, 408, 408));
-            glyphs->text(painter, "RHINE LAB", 156, 370, 28, "demibold", 1, QColor(215, 220, 204));
+            glyphs->text(painter, RHINE_HUD_BRAND, 156, 370, 28, "demibold", 1, QColor(215, 220, 204));
         }
         painter.end();
         const auto cover = texture(pixels.size(), QRhiTexture::RGBA8, QRhiTexture::MipMapped);
@@ -2543,12 +2563,10 @@ class Renderer {
         // 预算按帧重置：这是"每帧最多传多少"的上限，不是全局总量。
         uploadedThisFrame = 0;
         coverRetryPending = false;
-        QQueue<CoverPrepareResult> incoming;
-        {
-            QMutexLocker lock(&mailbox->mutex);
-            incoming.swap(mailbox->queue);
-        }
-        for (auto &result : incoming) {
+        CoverMailbox::Batch incoming;
+        const int completed = mailbox->take(incoming);
+        for (int i = 0; i < completed; ++i) {
+            auto &result = incoming[i];
             // 账本先结清：每个在途请求恰好收一条结果，取消过的也要结清，否则名额
             // 会因为"逻辑取消"永久泄漏（或反过来被反复归还，把上限顶高）。
             coverBudget.release(result.serial);
@@ -2558,7 +2576,7 @@ class Renderer {
             const bool current = request.serial != 0 && request.serial == result.serial;
             if (current) {
                 // 每个在途请求恰好收一条结果，收到就注销。放在判活之前：既不注销会被
-                // coverWorkPending() 当成"还在路上"而永久请求新帧，也不给重发留机会。
+                // 后续请求仍会把已交付的任务当成在途，无法重新派发。
                 coverPrep.remove(result.revision);
             }
             if (!RhineRender::shouldAcceptPreparedCover(current, coverTextures.contains(result.revision),
@@ -2594,8 +2612,7 @@ class Renderer {
         uploadPendingCovers();
         reportCoverProbe();
     }
-    /** 还有预处理在路上、或成品没传完：需要再要一帧，否则结果会一直躺在队列里。 */
-    bool coverWorkPending() const { return !uploadQueue.isEmpty() || coverBudget.inflight() > 0; }
+    /** 在途任务由工作线程完成后唤醒，只有待上传或待重试的成品需要立即再出一帧。 */
     bool coverUploadPending() const {
         return !uploadQueue.isEmpty() || coverRetryPending;
     }
@@ -3486,6 +3503,9 @@ class Renderer {
             } else if (mesh == -7) {
                 vertices = caseLetteringSpine;
             } else if (mesh == ArchiveSpineMesh) {
+                if (!archiveSpineAtlas) {
+                    continue;
+                }
                 if (glassSpineMesh >= 0) {
                     const auto &asset = meshes["cassette"];
                     const auto face = asset.parts[glassSpineMesh].toObject();
@@ -3897,7 +3917,8 @@ class Renderer {
 #endif
         });
         const double orderingMs = mark();
-        const QRhiViewport viewport{0, 0, float(size.width()), float(size.height())};
+        const QRhiViewport viewport{float(sceneViewport.x()), float(sceneViewport.y()),
+                                    float(sceneViewport.width()), float(sceneViewport.height())};
         bool viewportSet = false;
         QRhiGraphicsPipeline *boundPass = nullptr;
         QRhiShaderResourceBindings *boundBindings = nullptr;
@@ -4037,14 +4058,16 @@ class Renderer {
     void composite(QRhiCommandBuffer *cb, QRhiRenderTarget *destination) {
 #ifndef Q_OS_DARWIN
         auto finalDestination = destination;
-        if (postProcess->active()) {
+        const bool usePostProcess = postProcess->active() &&
+                                    (!croppedViewport || !RhineRender::modeNeedsMotion(sizedAaMode));
+        if (usePostProcess) {
             destination = postProcess->inputTarget();
         }
 #endif
 #ifdef Q_OS_DARWIN
         QRhiTexture *sceneColor = color.texture;
         implementation = QStringLiteral("off");
-        if (settings.temporal()) {
+        if (settings.temporal() && !croppedViewport) {
             const auto offset = temporalFrame["jitter"].toArray();
             const QPointF jitter =
                 offset.size() == 2 ? QPointF(offset[0].toDouble(), offset[1].toDouble()) : QPointF();
@@ -4070,12 +4093,12 @@ class Renderer {
                 implementation = metalFx->active() ? QStringLiteral("metalfx-temporal")
                                                    : QStringLiteral("metalfx-unavailable");
             }
-        } else if (metalFx || lightTemporal) {
+        } else if (!settings.temporal() && (metalFx || lightTemporal)) {
             clearPostBindings();
             metalFx.reset();
             lightTemporal.reset();
         }
-        if (postColor != sceneColor && !lightTemporal) {
+        if (!croppedViewport && postColor != sceneColor && !lightTemporal) {
             clearPostBindings();
             postColor = sceneColor;
         }
@@ -4085,8 +4108,8 @@ class Renderer {
         auto &binding = postBindings["final/" + QString::number(quintptr(sceneColor))];
 #else
         // RHINE_WARP_SHOW=1 时最终合成改读重投影结果，用于肉眼判断拉丝。
-        const bool showWarp = qEnvironmentVariableIsSet("RHINE_WARP_SHOW") && warp.texture &&
-                              qEnvironmentVariableIsSet("RHINE_WARP_PROBE");
+        const bool showWarp = !croppedViewport && qEnvironmentVariableIsSet("RHINE_WARP_SHOW") &&
+                              warp.texture && qEnvironmentVariableIsSet("RHINE_WARP_PROBE");
         auto &binding = postBindings[showWarp
                                          ? "final/warp/" + QString::number(quintptr(warp.texture))
                                          : QStringLiteral("final")];
@@ -4122,7 +4145,9 @@ class Renderer {
 #ifdef Q_OS_LINUX
 #ifndef Q_OS_DARWIN
         // 探针：最终合成前先产出一张重投影中间帧（默认关闭，RHINE_WARP_PROBE=1 才走）。
-        warpFrame(cb, color.texture);
+        if (!croppedViewport) {
+            warpFrame(cb, color.texture);
+        }
 #endif
 #endif
         cb->beginPass(destination, Qt::black, {1, 0});
@@ -4134,7 +4159,7 @@ class Renderer {
         ++drawCalls;
         cb->endPass();
 #ifndef Q_OS_DARWIN
-        if (postProcess->active()) {
+        if (usePostProcess) {
             postProcess->resolve(cb, finalDestination, motionInputs);
         }
 #endif
@@ -4235,9 +4260,6 @@ class Renderer {
         const auto initialPipelines = pipelinesLive;
         const auto initialPool = instancePool.buffer;
         transient.clear();
-#ifdef Q_OS_DARWIN
-        temporalFrame = frame;
-#endif
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
         motionSelectedCell = frame["stats"].toObject()["selectedCell"].toObject();
 #endif
@@ -4249,18 +4271,32 @@ class Renderer {
             updates = rhi->nextResourceUpdateBatch();
         }
         resize(dimensions, !finalTarget);
+        // 两个档位共用场景纹理。低档由最终合成放大有效区域，整纹理时域消费者在恢复后重建历史。
+        const bool lowResolution = frame.value("motionRenderLow").toBool();
+        sceneViewport = RhineRender::motionRenderViewport(size, viewSize, lowResolution,
+                                                         rhi->isYUpInFramebuffer());
+        const bool wasCropped = croppedViewport;
+        croppedViewport = sceneViewport.size() != size;
+        if (wasCropped && !croppedViewport) {
+            frame["temporalReset"] = true;
+        }
+#ifdef Q_OS_DARWIN
+        temporalFrame = frame;
+#endif
 #ifdef Q_OS_LINUX
         QElapsedTimer dbgPre;
         dbgPre.start();
 #endif
 #ifndef Q_OS_DARWIN
-        postProcess->prepare(size, viewSize, frame);
+        if (!croppedViewport || !RhineRender::modeNeedsMotion(sizedAaMode)) {
+            postProcess->prepare(size, viewSize, frame);
+        }
 #endif
 #ifdef Q_OS_LINUX
         const double dbgPostMs = double(dbgPre.nsecsElapsed()) / 1e6;
         dbgPre.restart();
 #endif
-        const auto jitter = rasterJitter(frame);
+        const auto jitter = croppedViewport ? QPointF() : rasterJitter(frame);
         auto g = globals(frame, jitter);
 #if defined(Q_OS_ANDROID)
         const bool idleMotionWork = !RhineRender::androidSkipIdleMotionWork() ||
@@ -4368,10 +4404,11 @@ class Renderer {
         updateArchiveHud(frame["archiveHudLabels"].toArray());
         updateArchiveHudReveal(referenceRender || reducedMotion);
         const double archiveLabelsMs = markCpu();
-        if (archiveScene) {
-            initializeArchiveSpines();
+        const auto spineTracks = frame["archiveSpines"].toArray();
+        if (archiveScene || !spineTracks.isEmpty()) {
+            initializeArchiveSpines(frame["archiveSpineLowDetail"].toBool());
         }
-        updateArchiveSpines(frame["archiveSpines"].toArray(), reducedMotion);
+        updateArchiveSpines(spineTracks, reducedMotion);
         const double archiveSpinesMs = markCpu();
         if (glassAtlas) {
             updateGlassLighting(g, frame);
@@ -4596,8 +4633,10 @@ class Renderer {
             }
         }
 #ifdef Q_OS_DARWIN
-        publishMotionInputs(frame);
-        if (motionTarget) {
+        if (!croppedViewport) {
+            publishMotionInputs(frame);
+        }
+        if (motionTarget && !croppedViewport) {
             SceneDrawBuffers currentTransforms;
             currentTransforms.reserve(data.size());
             for (const auto &draw : data) {
@@ -4616,16 +4655,18 @@ class Renderer {
         }
 #elif defined(Q_OS_LINUX)
         // 运动矢量已随主渲染输出（MRT），这里只发布输入并保存上一帧状态。
-        if (!idleMotionWork) {
+        if (croppedViewport) {
+            RhineFg::publish({});
+        } else if (!idleMotionWork) {
             publishMotionInputs(frame);
-            previousViewProjection = unjitteredVp;
         }
+        previousViewProjection = unjitteredVp;
         previousInstanceMatrices.clear();
         previousInstanceBlocks.clear();
         // 没有运动矢量附件时（AA 模式让路或 FG 关闭）previousModel 根本没人读，
         // 每帧上千条记录纯属开销，直接跳过。重新分配目标一定会走 resize()，
         // 那里已经清空历史，所以不会跨目标重建复用旧矩阵。
-        if (motionTarget) {
+        if (motionTarget && !croppedViewport) {
             for (const auto &draw : data) {
                 const int drawId = draw.data["id"].toInt();
                 // 整块字节始终按 draw 记一份：旧路径要按上一帧的下标取矩阵，只有它保得住顺序。
@@ -4648,7 +4689,7 @@ class Renderer {
                 }
             }
         }
-        motionHistoryValid = true;
+        motionHistoryValid = !croppedViewport;
         // 配对探针：每 120 帧一行，说明这一帧到底有多少实例是按 id 配上的、
         // 退回平移列配上的、以及完全没配上（速度按 0 处理）的。
         // 静止画面下应当全部是"按 id"；滚动时允许回退计数短暂占多数。
@@ -4661,7 +4702,11 @@ class Renderer {
             motionByIdHits = motionFallbackHits = motionMisses = 0;
         }
 #else
-        velocityPass(cb, data, frame, jitter);
+        if (croppedViewport) {
+            RhineFg::publish({});
+        } else {
+            velocityPass(cb, data, frame, jitter);
+        }
 #endif
         composite(cb, finalTarget ? finalTarget : target.rt);
         const double compositeMs = markCpu();
@@ -4682,7 +4727,6 @@ class ItemRenderer : public QQuickRhiItemRenderer {
     Engine *backend = nullptr;
     QQuickWindow *sceneWindow = nullptr;
     bool startupSceneReported = false;
-    bool synchronizedFrozen = false;
     RhineRender::SceneSyncSignature renderedSync;
     QRhiRenderTarget *renderedTarget = nullptr;
 #ifdef Q_OS_WIN
@@ -4752,28 +4796,17 @@ class ItemRenderer : public QQuickRhiItemRenderer {
             sceneWindow = scene->window();
             startupSceneReported = false;
         }
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_IOS)
         if (engineChanged) {
             renderedTarget = nullptr;
             cachedSync = {};
-            if (renderer) {
-                renderer->setCoverCompletionReceiver(engine);
-            }
-        }
-#else
-        const bool wasFrozen = synchronizedFrozen;
-        if (renderer && engineChanged && wasFrozen) {
-            renderer->setCoverCompletionReceiver(nullptr);
         }
 #endif
+        if (renderer && engineChanged) {
+            renderer->setCoverCompletionReceiver(engine);
+        }
         backend = engine;
         if (engine) {
-#ifndef Q_OS_WIN
-            synchronizedFrozen = engine->sceneLayerFrozen();
-            if (renderer && (engineChanged || synchronizedFrozen != wasFrozen)) {
-                renderer->setCoverCompletionReceiver(synchronizedFrozen ? engine : nullptr);
-            }
-#endif
 #ifdef Q_OS_MACOS
             const auto *screen = value->window() ? value->window()->screen() : nullptr;
             refreshHz = screen ? screen->refreshRate() : 0.;
@@ -4860,12 +4893,14 @@ class ItemRenderer : public QQuickRhiItemRenderer {
 #endif
             return;
         }
-#ifdef Q_OS_WIN
+#ifndef Q_OS_WIN
+        const bool sceneFrozen = layer == Engine::SceneLayer::Frozen;
+#endif
+#if defined(Q_OS_WIN) || defined(Q_OS_IOS)
         // Qt Quick can composite this item's texture while repainting only the HUD.
         // Resource completions and temporal convergence each publish their own scene revision.
         const bool mayReuse = true;
 #else
-        const bool sceneFrozen = layer == Engine::SceneLayer::Frozen;
         const bool mayReuse = sceneFrozen;
 #endif
         if (mayReuse && renderedTarget == renderTarget() && renderedSize == renderTarget()->pixelSize() &&
@@ -4929,13 +4964,7 @@ class ItemRenderer : public QQuickRhiItemRenderer {
         if (creatingRenderer) {
             CrashRenderScope resourceScope("scene.resources.create");
             renderer = std::make_unique<Renderer>(root, rhi(), glassCase);
-#ifdef Q_OS_WIN
             renderer->setCoverCompletionReceiver(backend);
-#else
-            if (sceneFrozen) {
-                renderer->setCoverCompletionReceiver(backend);
-            }
-#endif
         }
 #ifdef Q_OS_WIN
         if (waitingForBootGeometry) {
@@ -4991,13 +5020,19 @@ class ItemRenderer : public QQuickRhiItemRenderer {
             hasOrigin = true;
         }
         const bool contextReset = generationHistory.update(frame, item, cover.cacheKey());
-        const bool reset = frame.value("temporalReset").toBool() || originReset || contextReset;
+        const bool lowResolution = frame.value("motionRenderLow").toBool() &&
+                                   renderer->settings.renderPercent * renderer->settings.supersample >
+                                       RhineRender::MotionRenderPercent;
+        const bool restoredResolution = renderer->croppedViewport && !lowResolution;
+        const bool reset = frame.value("temporalReset").toBool() || originReset || contextReset ||
+                           restoredResolution;
         QJsonObject submitted = frame;
         if (reset) {
             submitted["temporalReset"] = true;
         }
         const bool useGeneration =
-            !sceneFrozen && renderer->settings.frameGeneration() && presentation && presentation->supported();
+            !sceneFrozen && !lowResolution && renderer->settings.frameGeneration() && presentation &&
+            presentation->supported();
         bool renderedReal = true;
         if (useGeneration && presentation->asynchronous()) {
             if (reset) {
@@ -5045,7 +5080,11 @@ class ItemRenderer : public QQuickRhiItemRenderer {
             }
         } else {
             if (presentation) {
-                presentation->suspend();
+                if (lowResolution) {
+                    presentation->invalidate();
+                } else {
+                    presentation->suspend();
+                }
             }
             renderer->render(cb, submitted, renderTarget()->pixelSize(), item, cover, renderTarget(),
                              musicTextures);
@@ -5065,22 +5104,12 @@ class ItemRenderer : public QQuickRhiItemRenderer {
         // 待上传的数字图集和唱片脊需要重新标记 3D 层，确保引擎休眠时也能显示成品。
         const bool spineFading = !renderer->archiveSpineImmediate &&
                                  renderer->archiveTextTime < renderer->archiveSpineFadeUntil;
-#ifdef Q_OS_WIN
-        // Workers wake the scene upon completion. Only ready uploads need another render now.
         const bool coverPending = renderer->coverUploadPending();
-#else
-        const bool coverPending = sceneFrozen && renderer->coverUploadPending();
-#endif
         if (renderer->archiveIndexPending || renderer->archiveHudPending ||
             renderer->archiveSpinePending || renderer->archiveSpineRevealing ||
             renderer->archiveHudRevealing || !renderer->labelDemands.isEmpty() || spineFading || coverPending) {
             QMetaObject::invokeMethod(backend, "requestSceneContent", Qt::QueuedConnection);
         }
-#ifndef Q_OS_WIN
-        else if (!sceneFrozen && renderer->coverWorkPending()) {
-            update();
-        }
-#endif
         renderedSync = cachedSync;
         renderedTarget = renderTarget();
         renderedSize = renderedTarget->pixelSize();
@@ -5099,7 +5128,8 @@ class ItemRenderer : public QQuickRhiItemRenderer {
         presentationDetails.insert("supersampling",
                                    RhineRender::supersamplingEnabled(renderer->settings.renderPercent,
                                                                      renderer->settings.supersample));
-        backend->renderTelemetry.publish(renderer->size, renderer->viewSize, 1, renderer->implementation,
+        backend->renderTelemetry.publish(renderer->sceneViewport.size(), renderer->viewSize,
+                                         1, renderer->implementation,
                                          true,
                                          {{"motionSource", renderer->motionTarget ? "main-mrt" : "none"},
                                           {"instancePool", renderer->instancePoolEnabled},
@@ -5114,9 +5144,13 @@ class ItemRenderer : public QQuickRhiItemRenderer {
                                           {"presentation", presentationDetails}});
 #else
         if (backend) {
-            backend->renderTelemetry.publish(renderer->size, renderer->viewSize, renderer->sampleCount,
-                                             renderer->postProcess->implementation(),
-                                             renderer->postProcess->active());
+            const bool temporalBypassed = renderer->croppedViewport &&
+                                          RhineRender::modeNeedsMotion(renderer->sizedAaMode);
+            backend->renderTelemetry.publish(renderer->sceneViewport.size(), renderer->viewSize,
+                                             renderer->sampleCount,
+                                             temporalBypassed ? QStringLiteral("off")
+                                                              : renderer->postProcess->implementation(),
+                                             !temporalBypassed && renderer->postProcess->active());
         }
 #endif
         if (backend) {

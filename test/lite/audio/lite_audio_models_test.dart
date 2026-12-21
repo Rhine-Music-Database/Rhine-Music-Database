@@ -25,13 +25,11 @@ void main() {
       expect(config.fx.width, 1);
       expect(config.convolver.mix, 1);
       expect(config.fade.durationMs, 240);
-      expect(config.uac2.audioFormatEnabled, isTrue);
       expect(config.uac2.customSampleRate, 48000);
       expect(config.uac2.customBitDepth, 24);
       expect(config.uac2.customChannels, 2);
       expect(config.uac2.dsdOutputMode, LiteDsdOutputMode.auto);
       expect(config.uac2.autoEngageUsbDac, isTrue);
-      expect(config.uac2.bufferCount, 4);
     });
 
     test('clamps every editable range', () {
@@ -70,9 +68,6 @@ void main() {
           customSampleRate: 999999,
           customBitDepth: 99,
           customChannels: 0,
-          bufferSize: 1,
-          bufferCount: 99,
-          timeoutMs: 999999,
           dsdSubslotOverride: 99,
         ),
       );
@@ -84,7 +79,7 @@ void main() {
       expect(config.compressor.ratio, 12);
       expect(config.compressor.attackMs, 1);
       expect(config.compressor.releaseMs, 500);
-      expect(config.compressor.makeupGainDb, 20);
+      expect(config.compressor.makeupGainDb, 12);
       expect(config.limiter.inputGainDb, 12);
       expect(config.limiter.ceilingDb, -0.1);
       expect(config.limiter.releaseMs, 20);
@@ -97,11 +92,8 @@ void main() {
       expect(config.extendedVolume, 2);
       expect(config.fade.durationMs, 1000);
       expect(config.uac2.customSampleRate, 768000);
-      expect(config.uac2.customBitDepth, 64);
+      expect(config.uac2.customBitDepth, 32);
       expect(config.uac2.customChannels, 1);
-      expect(config.uac2.bufferSize, 64);
-      expect(config.uac2.bufferCount, 16);
-      expect(config.uac2.timeoutMs, 30000);
       expect(config.uac2.dsdSubslotOverride, 4);
     });
 
@@ -173,7 +165,6 @@ void main() {
         antlClip: true,
         fade: LiteFadeConfig(durationMs: 320),
         uac2: LiteUac2Settings(
-          audioFormatEnabled: false,
           formatPreference: LiteUac2FormatPreference.custom,
           customSampleRate: 96000,
           customBitDepth: 32,
@@ -181,21 +172,16 @@ void main() {
           customIsDop: true,
           bitPerfect: true,
           rawStream: true,
-          dsdHint: true,
           dsdOutputMode: LiteDsdOutputMode.native,
           dsdByteOrder: LiteDsdByteOrder.bigEndian,
           dsdWireVariant: LiteDsdWireVariant.beMsb,
           dsdWireGrouping: LiteDsdWireGrouping.u32,
           dsdSubslotOverride: 4,
-          autoSwitchDsdForVolume: true,
           tuning432Hz: true,
           experimental: true,
           autoEngageUsbDac: false,
           autoReconnect: false,
           killUsbOnQuit: false,
-          bufferSize: 4096,
-          bufferCount: 8,
-          timeoutMs: 8000,
           developerDiagnostics: true,
         ),
       );
@@ -235,16 +221,70 @@ void main() {
       expect(effective.dsdWireVariant, LiteDsdWireVariant.auto);
       expect(effective.dsdWireGrouping, LiteDsdWireGrouping.auto);
       expect(effective.dsdSubslotOverride, 0);
+      expect(effective.bitPerfect, isFalse);
+      expect(effective.rawStream, isFalse);
       expect(effective.tuning432Hz, isFalse);
+      expect(
+        gated
+            .copyWith(bitPerfect: true, rawStream: true)
+            .effectiveDspSettings
+            .bitPerfect,
+        isTrue,
+      );
 
+      final LiteUac2Settings experimental = gated
+          .copyWith(experimental: true)
+          .effectiveDspSettings;
+      expect(experimental.dsdByteOrder, LiteDsdByteOrder.bigEndian);
+      expect(experimental.dsdWireVariant, LiteDsdWireVariant.leLsb);
+      expect(experimental.dsdWireGrouping, LiteDsdWireGrouping.u32);
+      expect(experimental.dsdSubslotOverride, 4);
+      expect(experimental.tuning432Hz, isTrue);
+      expect(experimental.dsdOutputMode, LiteDsdOutputMode.forcePcm);
+
+      final LiteUac2Settings diagnosticsOnly = gated
+          .copyWith(developerDiagnostics: true)
+          .effectiveDspSettings;
+      expect(diagnosticsOnly.dsdByteOrder, LiteDsdByteOrder.bigEndian);
+      expect(diagnosticsOnly.dsdWireVariant, LiteDsdWireVariant.leLsb);
+      expect(diagnosticsOnly.dsdWireGrouping, LiteDsdWireGrouping.u32);
+      expect(diagnosticsOnly.dsdSubslotOverride, 4);
       expect(
-        gated.copyWith(experimental: true).effectiveDspSettings,
-        gated.copyWith(experimental: true),
+        diagnosticsOnly.tuning432Hz,
+        isFalse,
+        reason: 'developer diagnostics must not bypass the experimental master',
       );
       expect(
-        gated.copyWith(developerDiagnostics: true).effectiveDspSettings,
-        gated.copyWith(developerDiagnostics: true),
+        diagnosticsOnly.dsdOutputMode,
+        LiteDsdOutputMode.auto,
+        reason:
+            'developer diagnostics is not the experimental output-mode gate',
       );
+    });
+
+    test('432 Hz tuning takes precedence over passthrough requests', () {
+      const LiteUac2Settings settings = LiteUac2Settings(
+        experimental: true,
+        tuning432Hz: true,
+        bitPerfect: true,
+        rawStream: true,
+        dsdOutputMode: LiteDsdOutputMode.native,
+      );
+      final LiteUac2Settings effective = settings.effectiveDspSettings;
+      expect(effective.tuning432Hz, isTrue);
+      expect(effective.bitPerfect, isFalse);
+      expect(effective.rawStream, isFalse);
+      expect(effective.dsdOutputMode, LiteDsdOutputMode.forcePcm);
+    });
+
+    test('bit-perfect takes precedence over raw DSP bypass', () {
+      const LiteUac2Settings settings = LiteUac2Settings(
+        bitPerfect: true,
+        rawStream: true,
+      );
+      final LiteUac2Settings effective = settings.effectiveDspSettings;
+      expect(effective.bitPerfect, isTrue);
+      expect(effective.rawStream, isFalse);
     });
 
     test('legacy partial JSON falls back to safe defaults', () {
@@ -253,6 +293,7 @@ void main() {
       });
       expect(parsed.engine, LiteAudioEngine.lowLatency);
       expect(parsed.graphicEq, List<double>.filled(10, 0));
+      expect(parsed.limiter.ceilingDb, -.8);
       expect(parsed.fx.tempo, 1);
       expect(parsed.uac2.customSampleRate, 48000);
       expect(parsed.uac2.autoEngageUsbDac, isTrue);
@@ -376,6 +417,52 @@ void main() {
       expect(dop.rateLabel, contains('DSD128'));
     });
 
+    test('legacy custom DSD flags do not affect the PCM format display', () {
+      const LiteUac2Settings legacy = LiteUac2Settings(
+        formatPreference: LiteUac2FormatPreference.custom,
+        customSampleRate: 96000,
+        customBitDepth: 24,
+        customChannels: 2,
+        customIsDop: true,
+      );
+      expect(legacy.customFormat.isDop, isFalse);
+      expect(legacy.customFormat.isNativeDsd, isFalse);
+      expect(legacy.customFormat.sampleRate, 96000);
+      expect(legacy.customFormat.bitDepth, 24);
+    });
+
+    test('DSD carrier rates are not clamped to the PCM ceiling', () {
+      final LiteUac2AudioFormat nativeDsd = LiteUac2AudioFormat.fromMap(
+        const <String, Object?>{
+          'sampleRate': 1411200,
+          'bitDepth': 1,
+          'channels': 2,
+          'isNativeDsd': true,
+        },
+      );
+      final LiteUac2AudioFormat dopDsd = LiteUac2AudioFormat.fromMap(
+        const <String, Object?>{
+          'sampleRate': 5644800,
+          'bitDepth': 24,
+          'channels': 2,
+          'isDop': true,
+        },
+      );
+      final LiteUac2AudioFormat pcm = LiteUac2AudioFormat.fromMap(
+        const <String, Object?>{
+          'sampleRate': 1536000,
+          'bitDepth': 24,
+          'channels': 2,
+        },
+      );
+
+      expect(nativeDsd.sampleRate, 1411200);
+      expect(nativeDsd.dsdRateLabel, 'DSD256');
+      expect(dopDsd.sampleRate, 5644800);
+      expect(dopDsd.dsdRateLabel, 'DSD2048');
+      expect(pcm.sampleRate, 768000);
+    });
+
     test('status keeps route, volume and direct-pass state', () {
       final LiteUac2Status status = LiteUac2Status.fromMap(<String, Object?>{
         'deviceId': 'dac',
@@ -429,6 +516,11 @@ void main() {
       expect(dsp.active, isTrue);
       expect(dsp.applied, hasLength(2));
       expect(dsp.skipped, contains('卷积'));
+
+      final LiteDspStatus retained = LiteDspStatus.fromMap(<String, Object?>{
+        'retained': true,
+      });
+      expect(retained.active, isTrue);
     });
   });
 }

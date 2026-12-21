@@ -1,5 +1,9 @@
 #include <QtGlobal>
 
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
+
 #include "AppIdentity.h"
 #include "MobileTarget.h"
 #include "AppStorage.h"
@@ -385,6 +389,17 @@ static void activateWindow(QWindow *window) {
     if (!window) {
         return;
     }
+#ifdef Q_OS_WIN
+    // Qt 的 windowStates 未必反映原生状态（窗口可能被系统最小化或被隐藏），
+    // 只走 Qt 接口会出现「点任务栏图标唤不起来」。这里先把原生状态恢复掉。
+    if (const HWND hwnd = reinterpret_cast<HWND>(window->winId())) {
+        if (IsIconic(hwnd)) {
+            ShowWindow(hwnd, SW_RESTORE);
+        }
+        ShowWindow(hwnd, SW_SHOW);
+        SetForegroundWindow(hwnd);
+    }
+#endif
     const auto states = window->windowStates() & ~Qt::WindowMinimized;
     window->setWindowStates(states);
     window->setVisible(true);
@@ -469,6 +484,17 @@ static void triggerSentryRenderCrashTest(RhineSentry::RenderTelemetryState state
 }
 #endif
 #endif
+
+#if !RHINE_MOBILE
+bool runLoginInputChecks(const QString &root);
+#endif
+
+static void registerNativeTypes() {
+    qmlRegisterType<RhiScene>("Rhine.Native", 1, 0, "RhiScene");
+    qmlRegisterType<Hud>("Rhine.Native", 1, 0, "Hud");
+    qmlRegisterType<LyricsBackdrop>("Rhine.Native", 1, 0, "LyricsBackdrop");
+    qmlRegisterUncreatableType<Engine>("Rhine.Native", 1, 0, "Engine", "Provided by application");
+}
 
 /**
  * 建立应用身份、Qt 引擎和原生窗口。
@@ -570,7 +596,7 @@ int main(int argc, char **argv) {
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
     application.installEventFilter(&pluginFileOpenRequests);
 #endif
-    QCoreApplication::setApplicationVersion(AppUpdater::currentVersion());
+    QCoreApplication::setApplicationVersion(AppIdentity::currentVersion());
     application.setWindowIcon(QIcon(":/icons/icon-256.png"));
     QGuiApplication::setApplicationDisplayName(AppIdentity::DisplayName);
     const auto args = application.arguments();
@@ -593,6 +619,7 @@ int main(int argc, char **argv) {
         }
 #endif
     }
+#if RHINE_SENTRY
     const bool sentryCrashTest = args.contains("--sentry-crash-test");
     const bool sentryPlaybackFailureTest = args.contains("--sentry-playback-failure-test");
     const bool sentryRenderCrashTest = args.contains("--sentry-render-crash-test");
@@ -625,6 +652,7 @@ int main(int argc, char **argv) {
         }
 #endif
     }
+#endif
 #endif
     // 调试模式默认关闭；关闭时不注册 Crashpad，也不保留上次会话的诊断数据。
 #if RHINE_SENTRY
@@ -832,7 +860,11 @@ int main(int argc, char **argv) {
 #ifdef Q_OS_MACOS
         const QStringList candidates{base + "/../Resources"};
 #elif defined(Q_OS_IOS)
+#ifdef RHINE_APP_STORE
+        const QStringList candidates{base + "/EchoAssets"};
+#else
         const QStringList candidates{base + "/RhineAssets"};
+#endif
 #else
         const QStringList candidates{base + "/resources", base + "/../resources"};
 #endif
@@ -858,6 +890,14 @@ int main(int argc, char **argv) {
 #endif
     if (test) {
 #if !RHINE_MOBILE
+        if (args.contains("--login-input")) {
+            QTemporaryDir storage;
+            if (!storage.isValid() || !AppStorage::initializePortable(storage.path()).isEmpty()) {
+                return 1;
+            }
+            registerNativeTypes();
+            return runLoginInputChecks(root) ? 0 : 1;
+        }
 #ifdef Q_OS_MACOS
         if (QGuiApplication::platformName() == "cocoa") {
             // 无窗口的测试控制器不能占据第二个 Dock 身份或参与被测的调度组。
@@ -890,12 +930,8 @@ int main(int argc, char **argv) {
     if (!offline) {
         playback = std::make_unique<PlaybackConnection>();
         QString error;
-        if (!connectPlaybackService(*playback, root, error)) {
+        if (!connectPlaybackService(*playback, root, error, playbackGuiTest)) {
             qCritical().noquote() << error;
-            return 1;
-        }
-        if (playbackGuiTest && !playback->call("hello")["offlineTest"].toBool()) {
-            qCritical("GUI 回归只允许连接隔离的离线服务");
             return 1;
         }
         QJsonObject attachArguments{{"pid", double(application.applicationPid())}};
@@ -1017,10 +1053,7 @@ int main(int argc, char **argv) {
         });
     // 声明顺序决定析构顺序：QML 引擎必须晚于业务引擎，才能先销毁 QML 对象。
     QQmlApplicationEngine engine;
-    qmlRegisterType<RhiScene>("Rhine.Native", 1, 0, "RhiScene");
-    qmlRegisterType<Hud>("Rhine.Native", 1, 0, "Hud");
-    qmlRegisterType<LyricsBackdrop>("Rhine.Native", 1, 0, "LyricsBackdrop");
-    qmlRegisterUncreatableType<Engine>("Rhine.Native", 1, 0, "Engine", "Provided by application");
+    registerNativeTypes();
     // 无边框
     if (qEnvironmentVariableIntValue("RHINE_FRAMELESS_PREVIEW") == 1) {
         engine.setInitialProperties({{"windowsFrameless", true}});
@@ -1029,7 +1062,11 @@ int main(int argc, char **argv) {
     // 创建窗口时先保持隐藏，配置管线缓存后再显示，避免首次渲染写到系统缓存。
     engine.setInitialProperties({{"visible", false}, {"windowsFrameless", true}});
 #endif
+#ifdef RHINE_APP_STORE
+    const auto fontId = QFontDatabase::addApplicationFont(root + "/fonts/HarmonyOS_Sans_SC_Regular.ttf");
+#else
     const auto fontId = QFontDatabase::addApplicationFont(root + "/RhineMiSans-regular.otf");
+#endif
     const auto families = QFontDatabase::applicationFontFamilies(fontId);
     engine.rootContext()->setContextProperty("rhineFontFamily",
                                              families.isEmpty() ? QString("sans-serif") : families.first());
@@ -1039,6 +1076,7 @@ int main(int argc, char **argv) {
     MvController mv(&backend->host, &backend->app->music.player);
     engine.rootContext()->setContextProperty("rhineMv", &mv);
     QObject::connect(backend.get(), &Engine::mvRequested, &mv, &MvController::openWindow);
+    QObject::connect(backend.get(), &Engine::songMvRequested, &mv, &MvController::openTrackVersion);
     std::unique_ptr<QObject> mvWindow;
     std::unique_ptr<QObject> mvWallpaper;
     const auto initializeMvWindows = [&] {
@@ -1068,13 +1106,11 @@ int main(int argc, char **argv) {
         }
     };
 #endif
+#if RHINE_UPDATER
     if (!offline && RHINE_RELEASE_BUILD) {
-        QTimer::singleShot(8000, backend.get(), [raw = backend.get()] {
-            if (raw->host.preference("auto-update") != "off") {
-                raw->host.updater.check();
-            }
-        });
+        QTimer::singleShot(8000, &backend->app->hud, &NativeHud::checkForUpdatesAtStartup);
     }
+#endif
 
     QObject::connect(
         &engine, &QQmlApplicationEngine::objectCreationFailed, &application,
@@ -1216,10 +1252,7 @@ int main(int argc, char **argv) {
 #ifdef Q_OS_WIN
             taskbar.bindWindow(shell->window());
             if (rememberWindowSize) {
-                WindowsWindowSize::track(shell->window());
-                if (startupMaximized) {
-                    shell->window()->showMaximized();
-                }
+                WindowsWindowSize::track(shell->window(), startupMaximized);
             }
 #endif
 #if !defined(Q_OS_ANDROID) && \
@@ -1285,10 +1318,7 @@ int main(int argc, char **argv) {
     }
     window->show();
     if (rememberWindowSize) {
-        WindowsWindowSize::track(window);
-        if (startupMaximized) {
-            window->showMaximized();
-        }
+        WindowsWindowSize::track(window, startupMaximized);
     }
     // 无边框主窗口创建后补一次 DWM 圆角请求
     applyWindowsRoundedCorners(window);
@@ -1392,6 +1422,10 @@ int main(int argc, char **argv) {
             delete reviewed;
 #endif
             backend->snapshot(path);
+            // 附加 --model-only 时另存只含外壳模型、背景透明的图片。
+            if (args.contains("--model-only")) {
+                backend->snapshotModel(path);
+            }
             auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
             if (window) {
                 window->grabWindow().save(path + "/qt-window.png");

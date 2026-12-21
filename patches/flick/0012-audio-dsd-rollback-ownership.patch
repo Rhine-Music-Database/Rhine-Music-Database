@@ -1,0 +1,173 @@
+diff --git a/rust/src/api/audio_api.rs b/rust/src/api/audio_api.rs
+index 17634fb..cae259c 100644
+--- a/rust/src/api/audio_api.rs
++++ b/rust/src/api/audio_api.rs
+@@ -25,3 +25,3 @@ use std::collections::HashMap;
+ use std::path::PathBuf;
+-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
++use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
+ use std::sync::Mutex;
+@@ -42,2 +42,3 @@ static CURRENT_DSD_SOURCE_CHANNELS: AtomicU32 = AtomicU32::new(0);
+ static DSD_CONTEXT_GENERATION: AtomicU32 = AtomicU32::new(0);
++static DSD_STOP_GENERATION: AtomicU64 = AtomicU64::new(0);
+ /// Serializes DSD context updates with the stop-side generation check, so a
+@@ -313,2 +314,4 @@ struct DsdContextRollback {
+     generation: u32,
++    engine_id: Option<u64>,
++    stop_generation: u64,
+     track_rate: u32,
+@@ -319,8 +322,20 @@ struct DsdContextRollback {
+ impl DsdContextRollback {
+-    fn new() -> Self {
++    fn install(track_rate: u32, source_channels: u16) -> Self {
++        let engine_id = read_audio_engine(|handle| handle.instance_id());
++        let stop_generation = DSD_STOP_GENERATION.load(Ordering::Acquire);
+         let _guard = lock_dsd_context();
++        let previous_track_rate = CURRENT_DSD_TRACK_RATE.load(Ordering::Relaxed);
++        let previous_source_channels =
++            CURRENT_DSD_SOURCE_CHANNELS.load(Ordering::Relaxed);
++        CURRENT_DSD_TRACK_RATE.store(track_rate, Ordering::Relaxed);
++        CURRENT_DSD_SOURCE_CHANNELS.store(u32::from(source_channels), Ordering::Relaxed);
++        DSD_CONTEXT_GENERATION.fetch_add(1, Ordering::AcqRel);
++        let generation = DSD_CONTEXT_GENERATION.load(Ordering::Acquire);
++        drop(_guard);
+         Self {
+-            generation: 0,
+-            track_rate: CURRENT_DSD_TRACK_RATE.load(Ordering::Relaxed),
+-            source_channels: CURRENT_DSD_SOURCE_CHANNELS.load(Ordering::Relaxed),
++            generation,
++            engine_id,
++            stop_generation,
++            track_rate: previous_track_rate,
++            source_channels: previous_source_channels,
+             armed: true,
+@@ -329,6 +344,2 @@ impl DsdContextRollback {
+ 
+-    fn arm_current(&mut self) {
+-        self.generation = DSD_CONTEXT_GENERATION.load(Ordering::Acquire);
+-    }
+-
+     fn disarm(mut self) {
+@@ -341,7 +352,19 @@ impl Drop for DsdContextRollback {
+         if self.armed {
++            let engine_still_current = match self.engine_id {
++                Some(engine_id) => {
++                    read_audio_engine(|handle| handle.instance_id()) == Some(engine_id)
++                }
++                None => read_audio_engine(|handle| handle.instance_id()).is_none(),
++            };
++            let stop_unchanged =
++                DSD_STOP_GENERATION.load(Ordering::Acquire) == self.stop_generation;
+             let _guard = lock_dsd_context();
+             if DSD_CONTEXT_GENERATION.load(Ordering::Acquire) == self.generation {
+-                CURRENT_DSD_TRACK_RATE.store(self.track_rate, Ordering::Relaxed);
+-                CURRENT_DSD_SOURCE_CHANNELS.store(self.source_channels, Ordering::Relaxed);
+-                DSD_CONTEXT_GENERATION.fetch_add(1, Ordering::AcqRel);
++                if engine_still_current && stop_unchanged {
++                    CURRENT_DSD_TRACK_RATE.store(self.track_rate, Ordering::Relaxed);
++                    CURRENT_DSD_SOURCE_CHANNELS.store(self.source_channels, Ordering::Relaxed);
++                    DSD_CONTEXT_GENERATION.fetch_add(1, Ordering::AcqRel);
++                } else {
++                    clear_dsd_context_locked();
++                }
+             }
+@@ -1622,6 +1645,4 @@ pub fn audio_play(
+             let dsd_rate_enum = DsdRate::from_sample_rate(dsd_sample_rate);
+-            let mut context_rollback = DsdContextRollback::new();
+-            set_dsd_track_rate(dsd_sample_rate);
+-            set_dsd_source_channels(dsd_source_channels);
+-            context_rollback.arm_current();
++            let context_rollback =
++                DsdContextRollback::install(dsd_sample_rate, dsd_source_channels);
+             clear_dsd_native_failure();
+@@ -1804,6 +1825,4 @@ pub fn audio_queue_next(
+                 let dsd_rate_enum = DsdRate::from_sample_rate(dsd_sample_rate);
+-                let mut context_rollback = DsdContextRollback::new();
+-                set_dsd_track_rate(dsd_sample_rate);
+-                set_dsd_source_channels(dsd_source_channels);
+-                context_rollback.arm_current();
++                let context_rollback =
++                    DsdContextRollback::install(dsd_sample_rate, dsd_source_channels);
+                 clear_dsd_native_failure();
+@@ -2157,2 +2176,3 @@ pub fn audio_resume() -> Result<(), String> {
+ pub fn audio_stop() -> Result<(), String> {
++    DSD_STOP_GENERATION.fetch_add(1, Ordering::AcqRel);
+     let context_generation = DSD_CONTEXT_GENERATION.load(Ordering::Acquire);
+@@ -2513,5 +2533,3 @@ mod tests {
+         set_dsd_source_channels(2);
+-        let mut rollback = DsdContextRollback::new();
+-        set_dsd_track_rate(352_800);
+-        rollback.arm_current();
++        let rollback = DsdContextRollback::install(352_800, 2);
+         drop(rollback);
+@@ -2527,6 +2545,3 @@ mod tests {
+         set_dsd_source_channels(2);
+-        let mut rollback = DsdContextRollback::new();
+-        set_dsd_track_rate(5_644_800);
+-        set_dsd_source_channels(6);
+-        rollback.arm_current();
++        let rollback = DsdContextRollback::install(5_644_800, 6);
+         set_dsd_track_rate(11_289_600);
+@@ -2539,2 +2554,16 @@ mod tests {
+ 
++    #[test]
++    fn dsd_context_rollback_never_revives_after_stop_started() {
++        let _guard = DSD_CONTEXT_TEST_LOCK.lock().unwrap();
++        clear_dsd_track_rate();
++        set_dsd_track_rate(176_400);
++        set_dsd_source_channels(2);
++        let rollback = DsdContextRollback::install(352_800, 2);
++        DSD_STOP_GENERATION.fetch_add(1, Ordering::AcqRel);
++        drop(rollback);
++        assert_eq!(current_dsd_track_rate(), None);
++        assert_eq!(current_dsd_source_channels(), None);
++        clear_dsd_track_rate();
++    }
++
+     #[test]
+diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
+index 2a5eea6..010d6e4 100644
+--- a/rust/src/audio/engine.rs
++++ b/rust/src/audio/engine.rs
+@@ -58,2 +58,7 @@ use std::thread;
+ pub static XRUN_COUNT: AtomicU64 = AtomicU64::new(0);
++static NEXT_ENGINE_INSTANCE_ID: AtomicU64 = AtomicU64::new(1);
++
++fn next_engine_instance_id() -> u64 {
++    NEXT_ENGINE_INSTANCE_ID.fetch_add(1, Ordering::Relaxed)
++}
+ 
+@@ -1228,2 +1233,4 @@ fn report_thread_panic(
+ pub struct AudioEngineHandle {
++    /// Process-unique identity used to distinguish a live handle from a later replacement.
++    instance_id: u64,
+     /// Shared callback data
+@@ -1262,2 +1269,6 @@ unsafe impl Sync for AudioEngineHandle {}
+ impl AudioEngineHandle {
++    pub(crate) fn instance_id(&self) -> u64 {
++        self.instance_id
++    }
++
+     #[cfg(test)]
+@@ -1268,2 +1279,3 @@ impl AudioEngineHandle {
+         let handle = Self {
++            instance_id: next_engine_instance_id(),
+             callback_data: Arc::new(AudioCallbackData::new(
+@@ -1867,2 +1879,3 @@ pub fn create_audio_engine(
+     Ok(AudioEngineHandle {
++        instance_id: next_engine_instance_id(),
+         callback_data,
+@@ -3282,2 +3295,3 @@ pub fn create_audio_engine(
+     Ok(AudioEngineHandle {
++        instance_id: next_engine_instance_id(),
+         callback_data,
+@@ -8393,2 +8407,9 @@ mod tests {
+     }
++
++    #[test]
++    fn engine_test_handles_have_unique_instance_ids() {
++        let (first, _) = AudioEngineHandle::without_output_for_test(48_000);
++        let (second, _) = AudioEngineHandle::without_output_for_test(48_000);
++        assert_ne!(first.instance_id(), second.instance_id());
++    }
+ }

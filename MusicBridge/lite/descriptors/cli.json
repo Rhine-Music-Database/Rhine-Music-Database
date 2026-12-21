@@ -1,0 +1,122 @@
+{
+    "schemaVersion": 2,
+    "id": "cli",
+    "display": {
+        "name": "CLI",
+        "label": "CLI",
+        "detail": "Agent 终端 · 为 Android 本地 OpenClaw 或类似程序提供 MCP 能力桥",
+        "sessionLabel": "CLI AGENT",
+        "archiveIdPrefix": "CLI ID / ",
+        "order": 1,
+        "default": false
+    },
+    "capabilities": {
+        "search": true,
+        "suggest": false,
+        "resolveLink": false,
+        "detail": true,
+        "playback": true,
+        "preview": false,
+        "lyrics": true,
+        "account": true,
+        "login": false,
+        "vip": false,
+        "discover": false,
+        "categories": false,
+        "userPlaylists": true,
+        "likedSongs": true,
+        "likedAlbums": true,
+        "mv": false,
+        "officialPlayback": false,
+        "alternativeSource": false,
+        "mutations": {
+            "likeSong": true
+        },
+        "playlistManagement": {
+            "createPlaylist": true,
+            "renamePlaylist": true,
+            "deletePlaylist": false,
+            "updatePlaylistTracks": true
+        }
+    },
+    "library": {
+        "columns": [
+            "搜索结果",
+            "红心歌曲",
+            "我的歌单",
+            "收藏歌单",
+            "收藏专辑"
+        ],
+        "sourceOrder": [
+            1,
+            2,
+            3,
+            4,
+            0
+        ],
+        "lanes": 5,
+        "likedModel": "likedIDs",
+        "playlistNameMaxLength": 100,
+        "playlistEditableRule": "owned"
+    },
+    "quality": {
+        "default": "standard",
+        "options": [],
+        "labels": {}
+    },
+    "discover": {
+        "enabled": false,
+        "tabs": []
+    },
+    "lyrics": {
+        "sources": [],
+        "fallback": [],
+        "matchMode": "exact",
+        "rateLimitMs": 1500,
+        "retryDelaysMs": [],
+        "fallbackRateLimitMs": 1500
+    },
+    "media": {
+        "hosts": [],
+        "alternativeHosts": [],
+        "coverHosts": [],
+        "allowHttp": true,
+        "schemePolicy": "http-or-https",
+        "userAgent": "RhineMusicDatabase/1.0"
+    },
+    "cache": {
+        "version": "cli-1",
+        "ttlByOperation": {},
+        "ttlByRoute": {}
+    },
+    "login": {
+        "required": false,
+        "methods": [],
+        "pollIntervalMs": 2000,
+        "pollTimeoutMs": 300000
+    },
+    "search": {
+        "enabled": true,
+        "maxQueryLength": 100,
+        "suggest": false,
+        "parseLinks": false,
+        "linkPatterns": []
+    },
+    "operations": {
+        "search": true,
+        "songs": true,
+        "detail": true,
+        "userPlaylists": true,
+        "likedIDs": true,
+        "likedSongs": true,
+        "likedAlbums": true,
+        "playback": true,
+        "lyrics": true,
+        "capabilities": true
+    },
+    "strings": {
+        "connectorTitle": "Agent 连接器 · MCP 能力桥",
+        "runtimeShell": "CLI 是通用终端型平台入口，为 Android 本地 OpenClaw 或类似程序提供 MCP 能力桥。终端提供隔离的 Node/npm 环境，可自行安装并运行命令行工具。",
+        "terminalTitle": "CLI Agent 终端"
+    }
+}

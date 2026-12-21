@@ -1,3 +1,4 @@
+#include "AppBrand.h"
 #include "CollectionDetailCard.h"
 #include <algorithm>
 
@@ -27,14 +28,20 @@ class Painter {
             soft = {0.16, 0.20, 0.16, 1};
             inverse = {0.12, 0.15, 0.13, 1};
             if (model.glass) {
-                amber = {110. / 255., 180. / 255., 255. / 255., 1.};
+                const auto palette = HudUi::Glass.palette(true);
+                amber = palette.accent;
+                ink = palette.ink;
+                paper = inverse = palette.surface;
+                muted = withAlpha(ink, .73);
+                line = withAlpha(ink, .22);
+                soft = withAlpha(ink, .095);
             }
         }
     }
 
     void paint() {
         if (model.drawBackground) {
-            canvas.fill(model.bounds.x(), model.bounds.y(), model.bounds.width(), model.bounds.height(), paper);
+            canvas.surface(model.bounds, paper, HudUi::Shape::Panel);
         }
         sheet();
         header();
@@ -102,14 +109,19 @@ class Painter {
         if (choice.action.isEmpty()) {
             return;
         }
-        if (choice.selected) {
-            canvas.fill(x, y, width, height, soft);
+        if (!model.glass) {
+            if (choice.selected) {
+                canvas.fill(x, y, width, height, soft);
+            }
+            const auto border = choice.selected ? ink : withAlpha(line, 0.9);
+            canvas.fill(x, y, width, 1, border);
+            canvas.fill(x, y + height - 1, width, 1, border);
+            canvas.fill(x, y, 1, height, border);
+            canvas.fill(x + width - 1, y, 1, height, border);
+        } else {
+            canvas.surface({x, y, width, height}, choice.selected ? withAlpha(amber, .26) : soft,
+                           HudUi::Shape::Capsule);
         }
-        const auto border = choice.selected ? ink : withAlpha(line, 0.9);
-        canvas.fill(x, y, width, 1, border);
-        canvas.fill(x, y + height - 1, width, 1, border);
-        canvas.fill(x, y, 1, height, border);
-        canvas.fill(x + width - 1, y, 1, height, border);
         canvas.hit(x, y, width, height, choice.action,
                    choice.selected ? choice.label + "，已开启" : choice.label);
         canvas.text(canvas.fit(choice.label, size, width - 24, "regular"), x + 12,
@@ -120,7 +132,8 @@ class Painter {
         if (choice.action.isEmpty()) {
             return;
         }
-        canvas.fill(x, y, width, height, choice.enabled ? ink : soft);
+        canvas.surface({x, y, width, height}, choice.enabled ? (model.glass ? amber : ink) : soft,
+                       HudUi::Shape::Capsule);
         if (choice.enabled) {
             canvas.hit(x, y, width, height, choice.action, choice.label);
         }
@@ -129,6 +142,9 @@ class Painter {
     }
 
     void sheet() {
+        if (model.glass) {
+            return;
+        }
         if (model.drawBackground) {
             canvas.fill(model.x - 18, model.bounds.y(), model.width + 18, model.bounds.height(), panel);
         }
@@ -149,9 +165,9 @@ class Painter {
 
     void header() {
         const auto kicker =
-            (model.provider.isEmpty() ? QString("RHINE LAB") : model.provider) + " / " + record();
+            (model.provider.isEmpty() ? QString(RHINE_HUD_BRAND) : model.provider) + " / " + record();
         const auto contentRight = right - 22;
-        label(kicker, model.x, 268, 11, muted, "regular", 0.8);
+        label(model.glass ? model.provider : kicker, model.x, 268, 11, muted, "regular", 0.8);
         const auto title = canvas.fit(model.title, 32, contentRight - model.x - 190, "bold");
         canvas.text(title, model.x, 284, 32, "bold", -0.6, ink);
         rightLabel(QString::number(model.totalCount), contentRight, 270, 38, ink, "light", -1);
@@ -185,12 +201,17 @@ class Painter {
     }
 
     void searchField(double x, double y, double width, double height) {
-        const auto border = withAlpha(line, 0.9);
-        canvas.fill(x, y, width, height, model.searchFill.isEmpty() ? soft : model.searchFill);
-        canvas.fill(x, y, width, 1, border);
-        canvas.fill(x, y + height - 1, width, 1, border);
-        canvas.fill(x, y, 1, height, border);
-        canvas.fill(x + width - 1, y, 1, height, border);
+        if (!model.glass) {
+            const auto border = withAlpha(line, 0.9);
+            canvas.fill(x, y, width, height, model.searchFill.isEmpty() ? soft : model.searchFill);
+            canvas.fill(x, y, width, 1, border);
+            canvas.fill(x, y + height - 1, width, 1, border);
+            canvas.fill(x, y, 1, height, border);
+            canvas.fill(x + width - 1, y, 1, height, border);
+        } else {
+            canvas.surface({x, y, width, height}, model.searchFill.isEmpty() ? soft : model.searchFill,
+                           HudUi::Shape::Capsule);
+        }
         canvas.hit(x, y, width - 40, height, model.search.action, model.search.label);
         if (!model.searchEditing) {
             canvas.text(canvas.fit(model.search.label, 14, width - 62, "regular"), x + 14, y + 12, 14,
@@ -217,18 +238,23 @@ class Painter {
             const auto &row = model.rows.at(index);
             const auto yy = model.rowsY + index * model.rowHeight;
             if (row.current) {
-                canvas.fill(model.x - 8, yy, contentRight - model.x + 16, model.rowHeight - 2, soft);
-                canvas.fill(model.x - 8, yy, 3, model.rowHeight - 2, amber);
+                canvas.surface({model.x - 8, yy, contentRight - model.x + 16, model.rowHeight - 2},
+                               model.glass ? withAlpha(amber, .18) : soft, HudUi::Shape::Selection);
+                if (!model.glass) {
+                    canvas.fill(model.x - 8, yy, 3, model.rowHeight - 2, amber);
+                }
             }
             const QRectF artwork(model.x, yy + 8, 38, 38);
-            canvas.fill(artwork.x(), artwork.y(), artwork.width(), artwork.height(), withAlpha(line, 0.16));
+            canvas.surface(artwork, withAlpha(line, 0.16), HudUi::Shape::Artwork);
             if (!row.image.isEmpty()) {
                 canvas.image(row.image, artwork.x(), artwork.y(), artwork.width(), artwork.height());
-                const auto border = withAlpha(line, 0.7);
-                canvas.fill(artwork.x(), artwork.y(), artwork.width(), 1, border);
-                canvas.fill(artwork.x(), artwork.bottom() - 1, artwork.width(), 1, border);
-                canvas.fill(artwork.x(), artwork.y(), 1, artwork.height(), border);
-                canvas.fill(artwork.right() - 1, artwork.y(), 1, artwork.height(), border);
+                if (!model.glass) {
+                    const auto border = withAlpha(line, 0.7);
+                    canvas.fill(artwork.x(), artwork.y(), artwork.width(), 1, border);
+                    canvas.fill(artwork.x(), artwork.bottom() - 1, artwork.width(), 1, border);
+                    canvas.fill(artwork.x(), artwork.y(), 1, artwork.height(), border);
+                    canvas.fill(artwork.right() - 1, artwork.y(), 1, artwork.height(), border);
+                }
             } else {
                 label(row.number, model.x + 13, yy + 18, 11, row.current ? ink : muted);
             }
@@ -266,19 +292,21 @@ class Painter {
     }
 
     void sidebar() {
-        label("03 / " + record(), sx, 322, 11, muted, "regular", 0.8);
+        label(model.glass ? model.artist : "03 / " + record(), sx, 322, 11, muted, "regular", 0.8);
         // 画框式封面：画布尺寸保持传入值，外侧留出统一卡纸与编号行。
         const auto artSize = std::min(model.coverSize, sideWidth - 16);
         const auto artX = sx + (sideWidth - artSize) / 2;
         constexpr double artTop = 352;
         const auto matTop = artTop - 8;
         const auto matHeight = artSize + 30;
-        canvas.fill(artX - 8, matTop, artSize + 16, matHeight, soft);
-        const auto frame = withAlpha(line, 0.9);
-        canvas.fill(artX - 8, matTop, artSize + 16, 1, frame);
-        canvas.fill(artX - 8, matTop + matHeight - 1, artSize + 16, 1, frame);
-        canvas.fill(artX - 8, matTop, 1, matHeight, frame);
-        canvas.fill(artX + artSize + 7, matTop, 1, matHeight, frame);
+        if (!model.glass) {
+            canvas.fill(artX - 8, matTop, artSize + 16, matHeight, soft);
+            const auto frame = withAlpha(line, 0.9);
+            canvas.fill(artX - 8, matTop, artSize + 16, 1, frame);
+            canvas.fill(artX - 8, matTop + matHeight - 1, artSize + 16, 1, frame);
+            canvas.fill(artX - 8, matTop, 1, matHeight, frame);
+            canvas.fill(artX + artSize + 7, matTop, 1, matHeight, frame);
+        }
         canvas.image(model.coverKey, artX, artTop, artSize, artSize);
         fitted(model.archiveId, artX, artTop + artSize + 5, 10, artSize, muted);
         const auto titleY = matTop + matHeight + 18;

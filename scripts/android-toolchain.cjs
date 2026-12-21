@@ -8,6 +8,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 
 function sdkRoot() {
     return process.env.ANDROID_SDK_ROOT || process.env.ANDROID_HOME || path.join(os.homedir(), 'Android/Sdk');
@@ -42,11 +43,66 @@ function buildToolsRoot(sdk) {
     return versions.length === 0 ? '' : path.join(base, versions[versions.length - 1]);
 }
 
+/** 读 `java -version` 的 major，拿不到或无法执行时返回 0。 */
+function javaMajor(home) {
+    const binary = path.join(home, 'bin', process.platform === 'win32' ? 'java.exe' : 'java');
+    if (!fs.existsSync(binary)) {
+        return 0;
+    }
+    const result = spawnSync(binary, ['-version'], { encoding: 'utf8', timeout: 5000 });
+    const match = /version "(\d+)/.exec(`${result.stderr || ''}${result.stdout || ''}`);
+    return match ? Number(match[1]) : 0;
+}
+
+/** 常见系统 JDK 安装根目录；只扫描这些目录的直接子项，不递归用户主目录。 */
+function systemJdkRoots() {
+    const home = os.homedir();
+    if (process.platform === 'win32') {
+        const programFiles = process.env.ProgramFiles || process.env['ProgramFiles(x86)'];
+        const localAppData = process.env.LOCALAPPDATA;
+        return [
+            programFiles && path.join(programFiles, 'Java'),
+            programFiles && path.join(programFiles, 'Eclipse Adoptium'),
+            programFiles && path.join(programFiles, 'Microsoft'),
+            localAppData && path.join(localAppData, 'Programs', 'Eclipse Adoptium'),
+        ].filter(Boolean);
+    }
+    if (process.platform === 'darwin') {
+        return ['/Library/Java/JavaVirtualMachines', path.join(home, 'Library/Java/JavaVirtualMachines')];
+    }
+    return ['/usr/lib/jvm', '/usr/java', '/opt/java', '/opt/jdk', '/opt/android-studio/jbr'];
+}
+
+/** 返回按 Java major 从高到低排序的系统 JDK 候选。 */
+function systemJdkHomes() {
+    const homes = [];
+    for (const root of systemJdkRoots()) {
+        if (!fs.existsSync(root)) {
+            continue;
+        }
+        homes.push(root);
+        if (!fs.statSync(root).isDirectory()) {
+            continue;
+        }
+        for (const entry of fs.readdirSync(root).sort()) {
+            const directory = path.join(root, entry);
+            homes.push(directory);
+            const macBundleHome = path.join(directory, 'Contents', 'Home');
+            if (fs.existsSync(macBundleHome)) {
+                homes.push(macBundleHome);
+            }
+        }
+    }
+    return [...new Set(homes)]
+        .filter((home) => javaMajor(home) > 0)
+        .sort((a, b) => javaMajor(b) - javaMajor(a));
+}
+
 /**
- * Gradle 需要 JDK 17–21（AGP 不接受更高的运行时）。JAVA_HOME 优先；否则在工作区里找
- * 解压好的 jdk-* 目录——脚本会把 Temurin 解到 output/android-work/jdk/jdk-<版本>/。
+ * Java 构建需要 JDK 17–25；Qt kit 交叉编译进一步限制到 17–21。
+ * JAVA_HOME 优先，其次是工作区里解压好的 jdk-*，最后扫描常见系统 JDK 目录。
  */
-function jdkHome(workDirectory) {
+function jdkHome(workDirectory, { minMajor = 17, maxMajor = 25, systemHomes } = {}) {
     const candidates = [];
     if (process.env.JAVA_HOME) {
         candidates.push(process.env.JAVA_HOME);
@@ -58,10 +114,13 @@ function jdkHome(workDirectory) {
         }
         candidates.push(base);
     }
+    candidates.push(...(systemHomes || systemJdkHomes()));
     return (
-        candidates.find((item) => fs.existsSync(path.join(item, 'bin', 'java'))) ||
-        path.join(workDirectory, 'jdk')
+        candidates.find((item) => {
+            const major = javaMajor(item);
+            return major >= minMajor && major <= maxMajor;
+        }) || path.join(workDirectory, 'jdk')
     );
 }
 
-module.exports = { sdkRoot, ndkRoot, buildToolsRoot, jdkHome };
+module.exports = { sdkRoot, ndkRoot, buildToolsRoot, javaMajor, systemJdkHomes, jdkHome };

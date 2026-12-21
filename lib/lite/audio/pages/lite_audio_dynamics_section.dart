@@ -139,9 +139,9 @@ class LiteDynamicsSection extends StatelessWidget {
                   title: '补偿增益',
                   valueLabel: formatDb(compressor.makeupGainDb),
                   value: compressor.makeupGainDb,
-                  min: -20,
-                  max: 20,
-                  divisions: 40,
+                  min: -12,
+                  max: 12,
+                  divisions: 24,
                   enabled: compressor.enabled,
                   onValue: (double value) => unawaited(
                     link.update(

@@ -1,6 +1,7 @@
 #include "NativeScene.h"
 #include "SceneLifetimePolicy.h"
 #include "NativeViewer.h"
+#include "PlatformFeatures.h"
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -29,9 +30,18 @@ QJsonObject NativeScene::read(QString path) {
 }
 
 /** 原生场景只读取模型元数据与测量关键帧；几何由 QRhi 和拾取器按需加载。 */
+bool archiveSceneNeedsRebuild(bool sameCell, bool sameColumns) {
+    return !sameCell || !sameColumns;
+}
+
 NativeScene::NativeScene(QString root)
     : m_root(root), m_appearance(read(root + "/archive-cassette.json")),
-      m_boot(read(":/animation/boot-tracks.json")), m_picking(root) {
+#ifdef RHINE_APP_STORE
+      m_boot(QJsonObject{}),
+#else
+      m_boot(read(":/animation/boot-tracks.json")),
+#endif
+      m_picking(root) {
     const auto content = read(root + "/slots.json");
     const auto columns = content["columns"].toArray();
     const auto records = content["records"].toArray();
@@ -55,7 +65,11 @@ NativeScene::NativeScene(QString root)
     m_projection = Matrix::perspective(m_fov, m_width / m_height, 5, 300);
     m_aoProjection = Matrix::perspective(34, m_width / m_height, 5, 300);
     select(0);
+#ifdef RHINE_APP_STORE
+    setMode("archive");
+#else
     setMode("boot");
+#endif
 }
 NativeScene::~NativeScene() = default;
 bool NativeScene::ready() const {
@@ -186,9 +200,20 @@ void NativeScene::navigate(QString axis, int direction) {
     }
 }
 void NativeScene::setMode(QString mode) {
+#ifdef RHINE_APP_STORE
+    if (mode == "boot") {
+        mode = "archive";
+    }
+#endif
     m_changed = true;
     m_sceneFreeze.reset();
     const bool fromBoot = m_mode == "boot";
+    const bool discTransition = (m_mode == "archive" && mode == "detail") ||
+                                (m_mode == "detail" && mode == "archive");
+    if (m_dynamicResolution && discTransition) {
+        // 输入可能先于下一帧到达，唱片转场锁定最近一次提交给场景的档位。
+        m_motionResolution.beginDiscTransition(frame.value("motionRenderLow").toBool(), mode == "archive");
+    }
     m_mode = mode;
     resetPointer();
     if (mode != "archive") {
@@ -288,6 +313,7 @@ void NativeScene::reduced(bool value) {
 }
 void NativeScene::resize(double width, double height) {
     m_changed = true;
+    m_cameraTargetValid = false;
     m_width = std::max(1.0, width);
     m_height = std::max(1.0, height);
     m_aoProjection = m_projection;
@@ -347,6 +373,15 @@ void NativeScene::setArchiveColumns(QJsonArray columns, int position, int track)
     // 常驻收藏与临时架之间的留白计入循环周期。
     const int period = lastLane - firstLane + 1;
     const auto activeColumn = next.constFind(active);
+    const auto previousColumn = m_archiveColumns.constFind(oldCanonical);
+    const bool switchingCollection = previousColumn != m_archiveColumns.cend() && activeColumn != next.cend() &&
+                                     (activeColumn->metadata["kind"] == "album" ||
+                                      activeColumn->metadata["kind"] == "playlist") &&
+                                     (activeColumn->metadata["key"] != previousColumn->metadata["key"] ||
+                                      activeColumn->metadata["collection"] != previousColumn->metadata["collection"]);
+    if (m_dynamicResolution && m_mode == "archive" && switchingCollection) {
+        m_motionResolution.beginCollectionTransition(PlatformFeatures::isIPhone());
+    }
     const bool remote = activeColumn != next.cend() &&
                         (activeColumn->metadata["key"] == "archive:discover" ||
                          activeColumn->metadata["key"] == "archive:search" ||
@@ -417,7 +452,8 @@ void NativeScene::setArchiveColumns(QJsonArray columns, int position, int track)
             }
         }
     }
-    if (m_archiveEnabled && m_archiveCell == Cell{lane, row} && m_archiveColumns == next) {
+    const bool sameCell = m_archiveEnabled && m_archiveCell == Cell{lane, row};
+    if (!archiveSceneNeedsRebuild(sameCell, m_archiveColumns == next)) {
         return;
     }
     const auto priorKey = archiveSong(m_archiveCell, true)["key"].toString();
@@ -492,6 +528,10 @@ bool NativeScene::trySelectArchiveCell(int position, int track) {
     const auto priorKey = archiveSong(m_archiveCell, true)["key"].toString();
     Cell next = m_archiveCell;
     if (switchingRack) {
+        if (m_dynamicResolution &&
+            (current->metadata["kind"] == "album" || current->metadata["kind"] == "playlist")) {
+            m_motionResolution.beginCollectionTransition(PlatformFeatures::isIPhone());
+        }
         next.lane = nearestCopy(active - m_origin.lane, m_archiveCell.lane + offset.x(), m_archiveLanePeriod);
         current->firstRow = next.row - track;
     } else {
@@ -538,6 +578,8 @@ void NativeScene::clearArchiveColumns() {
         return;
     }
     m_archiveEnabled = m_archiveInitialized = m_archiveHasTracks = false;
+    m_motionResolution = {};
+    m_archivePlaybackScrollRequested = false;
     m_archiveColumns.clear();
     invalidateArchiveSelectionMetadata();
     m_archiveLaneOrder.clear();
@@ -582,6 +624,35 @@ void NativeScene::setArchiveGesture(bool overview, double laneOffset, double row
 
 void NativeScene::setArchiveCommitOffset(double laneOffset, double rowOffset) {
     m_archiveCommitOffset = QPointF(laneOffset, rowOffset);
+}
+
+void NativeScene::setDynamicResolution(bool enabled) {
+    if (m_dynamicResolution != enabled) {
+        m_dynamicResolution = enabled;
+        m_motionResolution = {};
+        m_archivePlaybackScrollRequested = false;
+        m_changed = true;
+    }
+}
+
+void NativeScene::beginArchiveScroll(qint64 nowMs) {
+    if (m_dynamicResolution) {
+        m_motionResolution.beginScroll(nowMs);
+    }
+}
+
+void NativeScene::requestArchivePlaybackScroll() {
+    if (m_dynamicResolution && archiveLayout()) {
+        m_archivePlaybackScrollRequested = true;
+        m_changed = true;
+    }
+}
+
+void NativeScene::recordArchiveScroll(double travel, qint64 nowMs) {
+    if (m_dynamicResolution && m_mode == "archive" && !m_motionResolution.active()) {
+        m_motionResolution.scroll(travel, nowMs);
+        m_changed |= m_motionResolution.low();
+    }
 }
 
 double NativeScene::archiveLaneCameraOffset() const {
@@ -818,6 +889,12 @@ void NativeScene::trimMemory() {
     m_picking.trimMemory();
 }
 bool NativeScene::review(QString mode) {
+    // 离线验收可在场景模式后附加 -dark 或 -glass，直接取得对应配色与外壳的画面。
+    const bool glassReview = mode.endsWith("-glass");
+    const bool darkReview = glassReview || mode.endsWith("-dark");
+    if (darkReview) {
+        mode.chop(glassReview ? 6 : 5);
+    }
     m_last = -1.;
     m_clock = 0;
     m_archiveOverviewCamera = 0;
@@ -835,11 +912,15 @@ bool NativeScene::review(QString mode) {
     m_eye = {-62.26, 35.98, 43.28};
     m_aim = {-0.5, 1.1, 0.4};
     m_fov = 6.15;
+    m_cameraTargetValid = false;
     m_aoProjection = Matrix::perspective(34, m_width / m_height, 5, 300);
     m_decryption = {};
     m_theme = {};
-    if (m_glassCase) {
+    if (darkReview || m_glassCase) {
         m_theme.set(true, m_clock, archiveStableCell(m_actor.cell), true);
+    }
+    if (glassReview) {
+        setGlassCase(true);
     }
     m_scanTime = 29.1;
     m_scanBlend = 0;

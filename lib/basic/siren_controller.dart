@@ -46,6 +46,7 @@ import 'basic_art_cache.dart';
 import 'basic_index_worker.dart';
 import 'basic_media_session.dart';
 import 'basic_models.dart';
+import 'playback_reporter.dart';
 import '../platform/media_session.dart';
 import 'platform_playback.dart';
 import 'siren_repository.dart';
@@ -110,7 +111,11 @@ const String sirenProviderLabel = '塞壬唱片';
 /// 构造注入 [BasicAudioPort]；[repository] 可注入，[dark] 只影响 [state].dark。
 /// 出厂默认亮色（偏好里显式写了 dark 才会变暗）。
 class BasicController extends ChangeNotifier
-    implements BasicMediaSessionCommands {
+    implements
+        BasicMediaSessionCommands,
+        BasicMediaSessionVolumeCommands,
+        BasicMediaSessionQueueCommands,
+        BasicMediaSessionStopCommands {
   BasicController({
     required this._audio,
     SirenRepository? repository,
@@ -300,6 +305,7 @@ class BasicController extends ChangeNotifier
   /// 切到插件平台（`netease`/`qq`/…）后资料库仍是塞壬曲库，检索是唯一真正
   /// 走插件数据面的入口（Qt 里 `MusicLibrary::search` 直接调 `api.call("search")`）。
   ProviderGateway? _remoteSearch;
+  final BasicPlaybackReporter _playbackReporter = BasicPlaybackReporter();
 
   /// 当前详情曲目的百科正文（Qt `NativeHudDetail.cpp:19-28` 的 `body()`：
   /// song + overview 页优先显示 `item["wiki"]`，空则给「暂无歌曲百科」）。
@@ -354,6 +360,7 @@ class BasicController extends ChangeNotifier
 
   /// 远端平台的默认音质 id（descriptor 的 `quality.default`；空 = 让插件用默认）。
   String _remoteQuality = '';
+  String _remoteStatusOverride = '';
   SearchOutcome? _searchOutcomeCache;
   Map<String, List<int>>? _searchGroupsCache;
   String _searchGroupsCacheKind = '';
@@ -981,6 +988,7 @@ class BasicController extends ChangeNotifier
     }
     _remoteSearch = gateway;
     _remoteProviderId = providerId;
+    _playbackReporter.attach(gateway, providerId);
     _remoteProviderName = providerName;
     _remoteQuality = quality;
     _resetRemoteSearch();
@@ -990,6 +998,35 @@ class BasicController extends ChangeNotifier
     } else if (!_disposed) {
       _publish();
     }
+  }
+
+  /// 更新远端平台的可见状态（例如未登录、后端准备中或错误）。
+  ///
+  /// 只改状态串并通知 UI，不触碰列表/账号身份；账号恢复成功后由调用方清空。
+  void setRemoteStatus(String status) {
+    if (_disposed) return;
+    _remoteStatusOverride = status;
+    _status = status;
+    _publish();
+  }
+
+  /// 标记整组远端账号集合进入读取状态。
+  ///
+  /// 红心、歌单、收藏专辑由宿主串行刷新；只有当前请求自己的列级标志时，
+  /// 尚未轮到且仍为空的列会先显示「暂无…」。该计数支持并发/嵌套调用，
+  /// 最后一次 [endRemoteLibraryRefresh] 才解除。
+  int _remoteLibraryRefreshDepth = 0;
+
+  void beginRemoteLibraryRefresh() {
+    if (_disposed) return;
+    _remoteLibraryRefreshDepth += 1;
+    _publish();
+  }
+
+  void endRemoteLibraryRefresh() {
+    if (_remoteLibraryRefreshDepth <= 0) return;
+    _remoteLibraryRefreshDepth -= 1;
+    if (!_disposed) _publish();
   }
 
   /// Lite 设置写回共享音质后更新后续远端播放请求，当前曲目不断流。
@@ -1131,6 +1168,7 @@ class BasicController extends ChangeNotifier
       _serverCollectedPlaylists;
   List<BasicLocalPlaylist> _serverCollectedPlaylists =
       const <BasicLocalPlaylist>[];
+  bool _serverPlaylistsRefreshing = false;
 
   /// 服务端「收藏专辑」（Qt lane 4 的 lists[4]，`likedAlbums(albumCursor)`）。
   List<SirenAlbum> get serverAlbums => _serverAlbums;
@@ -1970,6 +2008,8 @@ class BasicController extends ChangeNotifier
       _serverUid = uid;
     }
     final int seq = ++_serverPlaylistSeq;
+    _serverPlaylistsRefreshing = true;
+    _publish();
     try {
       final List<Map<String, Object?>> rows = await gateway.userPlaylists(
         uid: accountId,
@@ -2014,6 +2054,11 @@ class BasicController extends ChangeNotifier
       }
       _status = remoteErrorMessage(error);
       _publish();
+    } finally {
+      if (seq == _serverPlaylistSeq) {
+        _serverPlaylistsRefreshing = false;
+        if (!_disposed) _publish();
+      }
     }
   }
 
@@ -2046,6 +2091,7 @@ class BasicController extends ChangeNotifier
     final int seq = ++_serverAlbumSeq;
     _serverAlbumsLoading = false;
     _serverAlbumsRefreshing = true;
+    _publish();
     try {
       final List<Map<String, Object?>> rows = await gateway.likedAlbums(
         uid: uid,
@@ -2137,6 +2183,7 @@ class BasicController extends ChangeNotifier
     final int seq = ++_serverLikedSeq;
     _serverLikedLoading = false;
     _serverLikedRefreshing = true;
+    _publish();
     try {
       final List<String> ids = await gateway.likedTrackIds(uid: uid);
       if (_disposed || seq != _serverLikedSeq) {
@@ -2300,17 +2347,7 @@ class BasicController extends ChangeNotifier
       return '该条目已不在列表里';
     }
     final Map<String, Object?> row = rows[index];
-    final SirenSong song = SirenSong(
-      id: _text(row['id']),
-      title: _text(row['title']),
-      artist: _text(row['artist']),
-      album: _text(row['album']),
-      albumId: _text(row['albumID']),
-      cover: _text(row['cover']),
-      sourceUrl: '',
-      lyricUrl: '',
-      durationMs: (row['durationMs'] as num?)?.toDouble() ?? 0,
-    );
+    final SirenSong song = _songFromRemoteRow(row);
     final ProviderGateway? gateway = _remoteSearch;
     if (gateway == null) {
       return '当前平台不支持播放';
@@ -2654,8 +2691,10 @@ class BasicController extends ChangeNotifier
   ///
   /// 真值在 [MusicPlayer.mode]（白名单校验 + 落 play-mode 偏好），这里只把结果
   /// 同步进 [state] 供 HUD 选中态使用；非法取值由播放器拒绝并保持原样。
+  @override
   String get queueMode => _player.mode;
 
+  @override
   bool setQueueMode(String value) {
     if (_disposed) {
       return false;
@@ -2713,6 +2752,9 @@ class BasicController extends ChangeNotifier
     }
     _player.stop();
   }
+
+  @override
+  void stop() => clearQueue();
 
   /// 偏好异步加载完成后的再次回填（play-history / play-mode）。
   ///
@@ -3315,6 +3357,8 @@ class BasicController extends ChangeNotifier
     _serverAlbumsHasMore = false;
     _serverAlbumsLoading = false;
     _serverAlbumsRefreshing = false;
+    _serverPlaylistsRefreshing = false;
+    _remoteStatusOverride = '';
     // 账号身份也要忘掉：换平台后新账号的 uid 与旧的不同，留着重拆会把
     // 新账号自己建的歌单判成「收藏」。
     _serverUid = '';
@@ -3815,6 +3859,7 @@ class BasicController extends ChangeNotifier
   /// 歌词全局偏移的薄封装（Qt 的 `player:lyrics-earlier/later/reset`），偏移值直接写进
   /// 状态行；底层夹取在 `LyricsController` 里。
   /// 应用内音量（0..1）：只改本应用音量，不动系统音量。
+  @override
   Future<void> setVolumeFraction(double fraction) async {
     final BasicAudioPort audio = _audio;
     if (_disposed || audio is! BasicAudioVolumePort) {
@@ -3959,6 +4004,7 @@ class BasicController extends ChangeNotifier
     _catalogRetryTimer?.cancel();
     _catalogRetryTimer = null;
     _clock.stop();
+    _playbackReporter.finish(reason: 'stopped');
     _player.removeListener(_onPlayerChanged);
     _lyrics?.removeListener(_onLyricsChanged);
     _audio.removeListener(_onAudioStateChanged);
@@ -4086,8 +4132,7 @@ class BasicController extends ChangeNotifier
     // 再显示「已加载塞壬唱片曲库」是错的（用户报的「塞壬唱片：用搜索…」就是这一条）。
     final String name = providerName;
     if (_remoteSearch != null) {
-      // 插件平台没有整库：说「已加载 936 首」会把塞壬的曲库数按到别的平台上。
-      return '$name：少女祈祷中……';
+      return _remoteStatusOverride;
     }
     return '已加载$name曲库：${_catalogSongs.length} 首 / ${_catalogAlbums.length} 张专辑';
   }
@@ -4103,6 +4148,9 @@ class BasicController extends ChangeNotifier
 
   /// 上游没有可播放音源时的文案（MusicBridge/client/siren.mjs:485 的模板）。
   String get _noSourceMessage => '$providerName未提供可播放音源';
+
+  String get _remotePlaybackUrlMissingMessage =>
+      '$providerName 播放未返回有效地址：播放接口返回了空地址';
 
   /// 当前远端平台的显示名（保留旧调用点；等同于 [providerName]）。
   String _providerDisplayName() => providerName;
@@ -4966,6 +5014,10 @@ class BasicController extends ChangeNotifier
       // 只填 `_probeState` 同样会变成「有计数没行」。
       serverCollectedPlaylists: _serverCollectedPlaylists,
       serverAlbums: _serverAlbums,
+      remoteCollectionsLoading: _remoteLibraryRefreshDepth > 0,
+      remoteLikedSongsLoading: _serverLikedRefreshing || _serverLikedLoading,
+      remotePlaylistsLoading: _serverPlaylistsRefreshing,
+      remoteAlbumsLoading: _serverAlbumsRefreshing || _serverAlbumsLoading,
       laneColumns: _laneColumns,
       // 插件平台：`basicLibraryItems` 的 lane 1/2 与空态文案都按这一位选数据源。
       searchRemote: _remoteSearch != null,
@@ -5020,16 +5072,17 @@ class BasicController extends ChangeNotifier
       String lyricUrl = '';
       // 插件平台的歌词走 `lyrics` operation（Qt/src/LyricsController.cpp:368-380 的
       // `api(provider).call("lyrics", {track})`），不是塞壬的 lyricUrl。
-      Map<String, Object?>? remoteLyrics;
+      final ProviderGateway? gateway = _remoteSearch;
       if (sourceUrl.isEmpty) {
-        final ProviderGateway? gateway = _remoteSearch;
         if (gateway != null) {
           // 插件曲目不带 sourceUrl，播放地址只能现向插件要；同样不能落到 `songDetail`。
           sourceUrl = await gateway.playback(
             trackId: id,
             quality: _remoteQuality,
           );
-          remoteLyrics = await _fetchRemoteLyrics(gateway, track);
+          if (_activeGeneration != generation) {
+            return;
+          }
         } else {
           final SirenSongDetail detail = await _repository.songDetail(id);
           if (_activeGeneration != generation) {
@@ -5041,7 +5094,12 @@ class BasicController extends ChangeNotifier
         }
       }
       if (sourceUrl.isEmpty) {
-        _player.fail(_noSourceMessage, generation: generation);
+        _player.fail(
+          gateway == null
+              ? _noSourceMessage
+              : _remotePlaybackUrlMissingMessage,
+          generation: generation,
+        );
         return;
       }
       await _audio.prepare(sourceUrl, generation: generation);
@@ -5050,8 +5108,10 @@ class BasicController extends ChangeNotifier
       // 接受请求，通知是否可见取决于 POST_NOTIFICATIONS，失败不影响播放。
       unawaited(_mediaSession?.ensureStarted() ?? Future<bool>.value(false));
       _player.playbackStarted(generation: generation);
-      if (remoteLyrics != null) {
-        _applyRemoteLyrics(track, remoteLyrics);
+      if (gateway != null) {
+        unawaited(
+          _loadPlaybackRemoteLyrics(gateway, track, generation),
+        );
       } else {
         unawaited(
           _loadLyrics(track, LyricsController.trackKey(track), lyricUrl),
@@ -5105,6 +5165,30 @@ class BasicController extends ChangeNotifier
         return null;
       }
       return null;
+    }
+  }
+
+  /// 播放起播后再取插件歌词，避免歌词接口阻塞音频出流；迟到回执按代际丢弃。
+  Future<void> _loadPlaybackRemoteLyrics(
+    ProviderGateway gateway,
+    Map<String, Object?> track,
+    int generation,
+  ) async {
+    final Map<String, Object?>? document =
+        await _fetchRemoteLyrics(gateway, track);
+    if (_disposed ||
+        _activeGeneration != generation ||
+        LyricsController.trackKey(_player.current) !=
+            LyricsController.trackKey(track)) {
+      return;
+    }
+    if (document != null) {
+      _applyRemoteLyrics(track, document);
+      return;
+    }
+    final LyricsController? lyrics = _lyrics;
+    if (lyrics != null) {
+      _applyEmptyLyrics(lyrics);
     }
   }
 
@@ -5226,6 +5310,13 @@ class BasicController extends ChangeNotifier
       return;
     }
     _player.tick(seconds);
+    _playbackReporter.tick(
+      track: _player.current,
+      audio: _audio.state,
+      nowSeconds: seconds,
+      mode: _player.mode,
+      trial: _player.trial || _player.previewRequested,
+    );
     final LyricsController? lyrics = _lyrics;
     if (lyrics != null) {
       lyrics.tick(seconds, positionMs: _number(_player.state['position']));
@@ -5451,6 +5542,12 @@ class BasicController extends ChangeNotifier
 
   String _messageOf(Object error) {
     if (error is SirenException) {
+      return error.message;
+    }
+    if (error is ProviderUnavailableError) {
+      return error.message;
+    }
+    if (error is ProviderRequestError) {
       return error.message;
     }
     return error.toString();

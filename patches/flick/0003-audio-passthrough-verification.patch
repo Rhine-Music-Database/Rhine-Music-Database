@@ -1,0 +1,76 @@
+diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
+--- a/rust/src/audio/engine.rs
++++ b/rust/src/audio/engine.rs
+@@ -214,6 +214,9 @@
+     /// Pipeline mode (Passthrough or Dsp) — immutable after creation.
+     /// Stored as AtomicU8 for lock-free reads from the audio callback.
+     pipeline_mode: AtomicU8,
++    /// Whether this output path passed its rate/clock/transport verification.
++    /// Runtime switches may leave passthrough, but may not enter it when false.
++    passthrough_allowed: AtomicBool,
+     /// Base pipeline mode saved before Dop override. Restored when DoP track ends.
+     base_pipeline_mode: AtomicU8,
+     /// Output channel count
+@@ -448,6 +451,7 @@
+             output_flush_generation: AtomicU64::new(0),
+             usb_render_gate: Mutex::new(()),
+             pipeline_mode: AtomicU8::new(pipeline_mode as u8),
++            passthrough_allowed: AtomicBool::new(false),
+             base_pipeline_mode: AtomicU8::new(pipeline_mode as u8),
+             channels,
+             crossfader: Mutex::new(Crossfader::disabled(sample_rate)),
+@@ -1108,6 +1112,7 @@
+ 
+     #[inline]
+     pub fn is_passthrough(&self) -> bool {
++        let allowed = self.passthrough_allowed.load(Ordering::Relaxed);
+         let mode = self.pipeline_mode.load(Ordering::Relaxed);
+         let tuning = self.tuning_432hz_enabled.load(Ordering::Relaxed);
+         let crossfade = self.crossfade_forces_dsp.load(Ordering::Relaxed);
+@@ -1119,7 +1124,8 @@
+         let limiter = self.limiter_enabled.load(Ordering::Relaxed);
+         let fx = self.fx_enabled.load(Ordering::Relaxed);
+         let convolver = self.convolver_enabled.load(Ordering::Relaxed);
+-        mode == PipelineMode::Passthrough as u8
++        allowed
++            && mode == PipelineMode::Passthrough as u8
+             && !tuning
+             && !crossfade
+             && !pitch
+@@ -1151,6 +1157,11 @@
+         self.pipeline_mode.store(mode as u8, Ordering::Relaxed);
+     }
+ 
++    pub(crate) fn set_passthrough_allowed(&self, allowed: bool) {
++        self.passthrough_allowed
++            .store(allowed, Ordering::Relaxed);
++    }
++
+     pub fn reconfigure_sample_rate(&self, sample_rate: u32) {
+         // Floor keeps a bogus rate from collapsing the scratch buffers below
+         // a usable callback size (see the buffer guard in the callback).
+@@ -3113,6 +3124,7 @@
+         managed_stream = Some(managed);
+     }
+ 
++    callback_data.set_passthrough_allowed(output_runtime.passthrough_allowed);
+     log::info!(
+         "[ENGINE] requested_rate_hz={} actual_rate_hz={} strategy={} resampler_active={} passthrough_allowed={} channels={} dap_profile={:?} audio_api_pref={} active_audio_api={:?} sharing={}",
+         requested_sample_rate,
+@@ -5137,6 +5149,16 @@
+                             .store(enabled, Ordering::Relaxed);
+                     }
+                     AudioCommand::SetPipelineMode { passthrough } => {
++                        if passthrough
++                            && !callback_data
++                                .passthrough_allowed
++                                .load(Ordering::Relaxed)
++                        {
++                            log::warn!(
++                                "[ENGINE] refusing runtime passthrough: output verification did not allow it"
++                            );
++                            continue;
++                        }
+                         let mode = if passthrough {
+                             PipelineMode::Passthrough
+                         } else {

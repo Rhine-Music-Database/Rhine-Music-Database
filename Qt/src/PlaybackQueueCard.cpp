@@ -1,3 +1,4 @@
+#include "AppBrand.h"
 #include "PlaybackQueueCard.h"
 #include "MusicData.h"
 #include <algorithm>
@@ -12,11 +13,18 @@ void paint(const Model &model, const Canvas &canvas) {
     const auto x = model.bounds.x() + 53;
     const auto y = model.bounds.y();
     const auto width = model.bounds.width() - 106;
-    const QJsonArray ink = model.dark ? QJsonArray{0.93, 0.94, 0.88, 1} : QJsonArray{0.145, 0.176, 0.153, 1};
-    const QJsonArray muted = model.dark ? QJsonArray{0.68, 0.71, 0.64, 1} : QJsonArray{0.41, 0.44, 0.39, 1};
-    const QJsonArray line = model.dark ? QJsonArray{0.31, 0.35, 0.29, 1} : QJsonArray{0.79, 0.80, 0.74, 1};
-    const QJsonArray selected =
-        model.dark ? QJsonArray{0.24, 0.28, 0.22, 1} : QJsonArray{0.90, 0.90, 0.83, 1};
+    const QJsonArray ink = model.glass  ? HudUi::Glass.palette(true).ink
+                           : model.dark ? QJsonArray{0.93, 0.94, 0.88, 1}
+                                        : QJsonArray{0.145, 0.176, 0.153, 1};
+    const QJsonArray muted = model.glass  ? QJsonArray{.7, .76, .84, 1}
+                             : model.dark ? QJsonArray{0.68, 0.71, 0.64, 1}
+                                          : QJsonArray{0.41, 0.44, 0.39, 1};
+    const QJsonArray line = model.glass  ? QJsonArray{1, 1, 1, .12}
+                            : model.dark ? QJsonArray{0.31, 0.35, 0.29, 1}
+                                         : QJsonArray{0.79, 0.80, 0.74, 1};
+    const QJsonArray selected = model.glass  ? QJsonArray{.12, .23, .37, 1}
+                                : model.dark ? QJsonArray{0.24, 0.28, 0.22, 1}
+                                             : QJsonArray{0.90, 0.90, 0.83, 1};
     const QJsonArray amber = model.glass && model.dark
                                  ? QJsonArray{110. / 255., 180. / 255., 255. / 255., 1.}
                                  : QJsonArray{0.83, 0.64, 0.27, 1};
@@ -25,18 +33,26 @@ void paint(const Model &model, const Canvas &canvas) {
         canvas.text(canvas.fit(value, size, limit, weight), left, top, size, weight, secondary ? muted : ink);
     };
     const auto action = [&](const QRectF &rect, QString title, QString id, bool active = false) {
-        if (active) {
+        if (model.glass) {
+            canvas.surface(rect, active ? amber : QJsonArray{1, 1, 1, .09}, HudUi::Shape::Capsule);
+        } else if (active) {
             canvas.fill(rect.x(), rect.y(), rect.width(), rect.height(), ink);
         }
-        canvas.text(canvas.fit(title, 14, rect.width() - 24, "regular"), rect.x() + 12, rect.y() + 12, 14,
-                    "regular", active ? selected : ink);
+        if (model.glass && canvas.centered) {
+            canvas.centered(rect, canvas.fit(title, 14, rect.width() - 16, "regular"), title == "×" ? 16 : 14,
+                            active ? "demibold" : "regular", active ? selected : ink);
+        } else {
+            canvas.text(canvas.fit(title, 14, rect.width() - 24, "regular"), rect.x() + 12, rect.y() + 12, 14,
+                        "regular", active ? selected : ink);
+        }
         canvas.hit(rect.x(), rect.y(), rect.width(), rect.height(), id, title);
     };
 
-    label("RHINE LAB / MUSIC DATABASE / AUDIO TERMINAL", x, y + 37, 11, width - 220, true);
+    label(model.glass ? RHINE_HUD_BRAND : RHINE_HUD_BRAND " / MUSIC DATABASE / AUDIO TERMINAL", x, y + 37, 11,
+          width - 220, true);
     action({x + width - 167, y + 18, 167, 54}, "← 返回", "close-modal");
     label("Now Playing", x, y + 91, 38, width * 0.5, false, "demibold");
-    label("播放队列 / SESSION TRACKS", x, y + 147, 13, width * 0.5, true);
+    label(model.glass ? "播放队列" : "播放队列 / SESSION TRACKS", x, y + 147, 13, width * 0.5, true);
 
     // 当前音轨缩为标题右侧摘要，不占用队列横向空间。
     const auto summaryX = x + width * 0.58;
@@ -60,7 +76,7 @@ void paint(const Model &model, const Canvas &canvas) {
     if (!model.tracks.isEmpty()) {
         action({x + width - 130, y + 185, 130, 40}, "清空队列", "player:clear");
     }
-    canvas.fill(x, y + 233, width, 2, ink);
+    canvas.fill(x, y + 233, width, 2, model.glass ? line : ink);
     label("PLAYBACK MODE / 播放模式", x, y + 247, 10, width, true);
     const QStringList modes{"off", "all", "one", "shuffle"};
     const QStringList names{"顺序播放", "列表循环", "单曲循环", "随机播放"};
@@ -81,8 +97,10 @@ void paint(const Model &model, const Canvas &canvas) {
         const auto top = y + 358 + row * 56;
         const bool current = index == model.currentIndex;
         if (current) {
-            canvas.fill(x, top, width, 56, selected);
-            canvas.fill(x, top, 3, 56, amber);
+            canvas.surface({x, top, width, 56}, selected, HudUi::Shape::Selection);
+            if (!model.glass) {
+                canvas.fill(x, top, 3, 56, amber);
+            }
         }
         label(current ? "●" : MusicData::pad(index + 1), x + 10, top + 18, 12, 28, !current);
         const auto cover = song.value("cover").toString();
@@ -90,16 +108,18 @@ void paint(const Model &model, const Canvas &canvas) {
         const QRectF artwork(x + 34, top + 8, 40, 40);
         const QJsonArray artworkFill =
             model.dark ? QJsonArray{0.18, 0.21, 0.18, 1} : QJsonArray{0.88, 0.88, 0.82, 1};
-        canvas.fill(artwork.x(), artwork.y(), artwork.width(), artwork.height(), artworkFill);
+        canvas.surface(artwork, model.glass ? line : artworkFill, HudUi::Shape::Artwork);
         if (!image.isEmpty()) {
             canvas.image(image, artwork.x(), artwork.y(), artwork.width(), artwork.height());
         }
-        const auto artworkLine =
-            model.dark ? QJsonArray{0.42, 0.46, 0.39, 1} : QJsonArray{0.68, 0.70, 0.63, 1};
-        canvas.fill(artwork.x(), artwork.y(), artwork.width(), 1, artworkLine);
-        canvas.fill(artwork.x(), artwork.bottom() - 1, artwork.width(), 1, artworkLine);
-        canvas.fill(artwork.x(), artwork.y(), 1, artwork.height(), artworkLine);
-        canvas.fill(artwork.right() - 1, artwork.y(), 1, artwork.height(), artworkLine);
+        if (!model.glass) {
+            const auto artworkLine =
+                model.dark ? QJsonArray{0.42, 0.46, 0.39, 1} : QJsonArray{0.68, 0.70, 0.63, 1};
+            canvas.fill(artwork.x(), artwork.y(), artwork.width(), 1, artworkLine);
+            canvas.fill(artwork.x(), artwork.bottom() - 1, artwork.width(), 1, artworkLine);
+            canvas.fill(artwork.x(), artwork.y(), 1, artwork.height(), artworkLine);
+            canvas.fill(artwork.right() - 1, artwork.y(), 1, artwork.height(), artworkLine);
+        }
         label(song.value("title").toString(), x + 82, top + 7, 17, width - 213, false,
               current ? "demibold" : "regular");
         label(song.value("artist").toString(), x + 82, top + 32, 11, width - 213, true);
@@ -108,13 +128,29 @@ void paint(const Model &model, const Canvas &canvas) {
         canvas.hit(x + 5, top, width - 50, 55, "player:queue:" + QString::number(index),
                    "播放 " + song.value("title").toString());
         if (!current) {
-            action({x + width - 38, top + 6, 38, 42}, "×", "player:remove:" + QString::number(index));
+            action({x + width - 38, top + 10, 36, 36}, "×", "player:remove:" + QString::number(index));
         }
-        canvas.fill(x, top + 55, width, 1, line);
+        const bool nextCurrent = (index + 1) == model.currentIndex;
+        if (!model.glass || (!current && !nextCurrent)) {
+            canvas.fill(x, top + 55, width, 1, line);
+        }
     }
     if (model.tracks.isEmpty()) {
         label("播放队列为空", x + 30, y + 476, 24, width - 60, false, "demibold");
         label("从音乐资料库添加歌曲，开启下一段音乐。", x + 30, y + 523, 15, width - 60, true);
+    }
+    // 队列可滚，但原来没有任何位置指示（#120 反馈）：右侧给一条轨道 + 滑块。
+    if (int count = int(model.tracks.size()); count > VisibleRows) {
+        const auto rail = scrollRail(model);
+        const double thumb = std::clamp(rail.height() * VisibleRows / double(count), 28., 40.);
+        const double reach = maximumOffset(count);
+        const double travel = reach > 0 ? offset / double(reach) : 0.;
+        auto railTrack = line;
+        railTrack[3] = 0.14;
+        auto railThumb = ink;
+        railThumb[3] = 0.45;
+        canvas.fill(rail.x(), rail.y(), rail.width(), rail.height(), railTrack);
+        canvas.fill(rail.x(), rail.y() + travel * (rail.height() - thumb), rail.width(), thumb, railThumb);
     }
     label("清空仅移除待播歌曲，当前歌曲继续播放。", x, y + 768, 11, width * 0.65, true);
     label(QString::number(offset + (model.tracks.isEmpty() ? 0 : 1)) + "–" +
@@ -122,5 +158,10 @@ void paint(const Model &model, const Canvas &canvas) {
               QString::number(model.tracks.size()) + "  · 滚轮浏览",
           x + width * 0.68, y + 768, 11, width * 0.32, true);
     label(model.status, x, y + 800, 11, width, true);
+}
+
+QRectF scrollRail(const Model &model) {
+    const auto &bounds = model.bounds;
+    return QRectF(bounds.x() + bounds.width() - 24, bounds.y() + 358, 2, VisibleRows * 56.);
 }
 }

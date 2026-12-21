@@ -10,7 +10,11 @@ const readline = require('node:readline');
 const { PluginRegistry } = require('./core/registry.cjs');
 const { createHost } = require('./core/host.cjs');
 const { createSystemProxyResolver } = require('./core/system-proxy.cjs');
-const { assertValid, normalizeLyricsRomanization } = require('./plugins/sdk/models.cjs');
+const {
+    assertValid,
+    normalizeLyricsRomanization,
+    normalizePluginResult,
+} = require('./plugins/sdk/models.cjs');
 const { createHostContext } = require('./plugins/sdk/compatibility.cjs');
 const {
     errorBody,
@@ -28,6 +32,7 @@ function buildRegistry({ clientVersion, platform, userRoot, disabled }) {
 }
 
 let pluginRegistry;
+let cliModule;
 const systemProxy =
     process.platform === 'win32' && process.env.RHINE_WINDOWS_SYSTEM_PROXY === '1'
         ? createSystemProxyResolver(send)
@@ -83,7 +88,9 @@ function pluginDispatchFailure(provider, error, host) {
 }
 
 function validatePluginResult(operation, value) {
-    return assertValid(operation, operation === 'lyrics' ? normalizeLyricsRomanization(value) : value);
+    const normalized =
+        operation === 'lyrics' ? normalizeLyricsRomanization(value) : normalizePluginResult(operation, value);
+    return assertValid(operation, normalized);
 }
 
 function createPluginHost(message, events) {
@@ -263,6 +270,11 @@ async function dispatchRequest(message) {
         }
         if (pluginRegistry.has(provider)) {
             return dispatchPluginNative(message, provider, operation, message.params?.args || []);
+        }
+        if (provider === 'cli') {
+            cliModule ||= require('./cli/module.cjs').createCliModule();
+            const value = await cliModule.dispatch(operation, message.params?.args || []);
+            return { body: { code: 200, value }, cookies: [] };
         }
         if (provider === 'siren') {
             const client = await import('./client/dispatch.mjs');

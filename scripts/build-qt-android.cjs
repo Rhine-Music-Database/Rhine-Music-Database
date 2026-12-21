@@ -20,9 +20,11 @@ const force = process.argv.includes('--force');
 const jobs = process.env.RHINE_BUILD_JOBS || String(Math.max(4, Math.min(8, os.cpus().length)));
 
 const toolchain = require('./android-toolchain.cjs');
-const { applyQtAndroidPatches, pendingQtAndroidPatches, restoreQtAndroidPatches } = require(
-    './qt-android-patches.cjs',
-);
+const {
+    applyQtAndroidPatches,
+    pendingQtAndroidPatches,
+    restoreQtAndroidPatches,
+} = require('./qt-android-patches.cjs');
 const sdk = toolchain.sdkRoot();
 const kit = process.env.RHINE_ANDROID_QT || path.resolve('output/dependencies/qt-android');
 const buildRoot = path.resolve('output/qt-android-build');
@@ -32,7 +34,7 @@ const opensslSource = path.resolve(`output/dependencies/openssl-src/openssl-${op
 const hostQt = process.env.RHINE_HOST_QT || '/usr';
 
 /** Android 包的 Qt 版本必须与 host 侧一致：moc/rcc/qmlcachegen 的产线在这里对齐。 */
-const qtVersion = '6.12.0';
+const qtVersion = '6.12.1';
 
 // Qt 6.12 的 Android 音频后端只有 AAudio（没有 OpenSL ES 了），而
 // AAudioStreamBuilder_setUsage / setContentType / setInputPreset 都是 API 28 才引入的
@@ -46,20 +48,20 @@ const modules = ['qtbase', 'qtshadertools', 'qtdeclarative', 'qtsvg', 'qtmultime
 
 const ndk = toolchain.ndkRoot(sdk);
 // Qt 的 Android 平台分支会 find_package(Java Development)，必须给出 JDK 17–21；
-// 系统那套是 27，AGP 和 Qt 的 Java 步骤都不认。
-const jdk = toolchain.jdkHome(path.resolve('output/android-work'));
+// 共享定位器会跳过系统里超出区间的 JDK 27 和 Android Studio jbr 25。
+const jdk = toolchain.jdkHome(path.resolve('output/android-work'), { maxMajor: 21 });
 // fail-fast 校验（PERF-APK-SLIM 期间踩坑后补）：toolchain.jdkHome 找不到候选时
 // **静默**返回 workDirectory/jdk 这个不存在的路径，错误要等到 qtbase configure 的
 // find_package(Java Development) 才炸，报错里没有任何 JDK 字样，无从排查。
-// 区间是 17–21（Qt 的 Java 探测不认 22+）：系统 JDK 27 与 Android Studio jbr 25
-// 都不合格，所以本机必须往 output/android-work/jdk/ 里放一份 JDK 21。
+// 区间是 17–21（Qt 的 Java 探测不认 22+）；JAVA_HOME、工作区托管目录和系统 JDK
+// 都会按这个区间过滤。
 {
     const javaBin = path.join(jdk, 'bin', 'java');
     if (!fs.existsSync(javaBin)) {
         console.error(
-            'JDK 缺失：Qt kit 交叉编译需要 JDK 17–21，但既没有 JAVA_HOME，\n' +
-                `  也没有在 output/android-work/jdk/ 下找到可用的 JDK（当前解析到 ${jdk}）。\n` +
-                '  系统的 JDK 27 与 Android Studio jbr 25 都超出 Qt 的探测区间，不能直接用。\n' +
+            'JDK 缺失：Qt kit 交叉编译需要 JDK 17–21，但在 JAVA_HOME、\n' +
+                `  output/android-work/jdk 和常见系统 JDK 目录中都没有找到可用版本（当前解析到 ${jdk}）。\n` +
+                '  如果系统只装了 JDK 27 或 Android Studio jbr 25，它们都超出 Qt 的探测区间。\n' +
                 '  放一份 JDK 21 即可（Gradle 出包也用它）：\n' +
                 '    mkdir -p output/android-work/jdk\n' +
                 '    curl -L --fail -o output/android-work/jdk/temurin21.tar.gz \\\n' +
@@ -78,7 +80,7 @@ const jdk = toolchain.jdkHome(path.resolve('output/android-work'));
         console.error(
             `JDK 版本不合适：${jdk} 是 Java ${major}，Qt kit 交叉编译要求 17–21\n` +
                 '（find_package(Java Development) 不认 22+；系统 JDK 27 与 jbr 25 都不行）。\n' +
-                '  按 docs/ANDROID.md §1.1 往 output/android-work/jdk/ 放一份 JDK 21。',
+                '  按 docs/ANDROID.md §1.1 设置 JAVA_HOME 或往 output/android-work/jdk/ 放一份 JDK 21。',
         );
         process.exit(1);
     }
@@ -114,9 +116,33 @@ function moduleReady(name) {
     return fs.existsSync(path.join(kit, 'lib', 'cmake', modulePackageName(name)));
 }
 
+/** 读取宿主 Qt 前缀的实际版本；cmake 包缺失或格式变化时返回空串。 */
+function hostQtVersion(prefix) {
+    const candidates = [
+        path.join(prefix, 'lib', 'cmake', 'Qt6', 'Qt6ConfigVersionImpl.cmake'),
+        path.join(prefix, 'lib', 'cmake', 'Qt6HostInfo', 'Qt6HostInfoConfigVersion.cmake'),
+    ];
+    for (const file of candidates) {
+        if (!fs.existsSync(file)) {
+            continue;
+        }
+        const match = /set\(PACKAGE_VERSION\s+"([^"]+)"\)/.exec(fs.readFileSync(file, 'utf8'));
+        if (match) {
+            return match[1];
+        }
+    }
+    return '';
+}
+
 function report() {
+    const detectedHostQtVersion = hostQtVersion(hostQt);
     const rows = [
-        ['host Qt', hostQt, fs.existsSync(path.join(hostQt, 'lib', 'cmake', 'Qt6HostInfo'))],
+        [
+            'host Qt',
+            `${hostQt}${detectedHostQtVersion ? ` (Qt ${detectedHostQtVersion})` : ''}`,
+            detectedHostQtVersion === qtVersion &&
+                fs.existsSync(path.join(hostQt, 'lib', 'cmake', 'Qt6HostInfo')),
+        ],
         ['Android SDK', sdk, fs.existsSync(sdk)],
         ['NDK', ndk, ndk !== '' && fs.existsSync(path.join(ndk, 'source.properties'))],
         ['JDK', `${jdk} (java ${javaMajor(jdk) || '?'})`, gradleJdkOk(jdk)],
@@ -154,6 +180,23 @@ if (process.argv.includes('--openssl-only')) {
     fs.mkdirSync(buildRoot, { recursive: true });
     buildOpenSsl();
     process.exit(0);
+}
+
+{
+    const detectedHostQtVersion = hostQtVersion(hostQt);
+    if (!fs.existsSync(path.join(hostQt, 'lib', 'cmake', 'Qt6HostInfo'))) {
+        throw new Error(
+            `宿主 Qt 不可用（${hostQt}）：缺少 lib/cmake/Qt6HostInfo。\n` +
+                `  请安装 Qt ${qtVersion} 桌面 kit，并用 RHINE_HOST_QT 指向它。`,
+        );
+    }
+    if (detectedHostQtVersion !== qtVersion) {
+        throw new Error(
+            `宿主 Qt 版本不匹配（${hostQt}）：找到 ${detectedHostQtVersion || '未知'}，需要 ${qtVersion}。\n` +
+                '  qtbase configure 会按源码版本请求同版本的 Qt6CoreTools/Qt6::syncqt；\n' +
+                `  请安装 Qt ${qtVersion} 桌面 kit，并用 RHINE_HOST_QT 指向它。`,
+        );
+    }
 }
 
 for (const name of modules) {

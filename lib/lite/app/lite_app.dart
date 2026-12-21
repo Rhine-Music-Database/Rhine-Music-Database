@@ -10,6 +10,7 @@ import '../../basic/basic_index_worker.dart';
 import '../../basic/basic_models.dart';
 import '../../basic/basic_player_preferences.dart';
 import '../../basic/siren_controller.dart';
+import '../../core/mode/mode_store.dart';
 import '../../data/settings/basic_settings_port.dart';
 import '../../data/storage/preference_store.dart';
 import '../../domain/account/login_controller.dart';
@@ -17,6 +18,10 @@ import '../../domain/collection/local_collection_store.dart';
 import '../../domain/mv/mv_controller.dart';
 import '../../domain/search/catalog_search.dart';
 import '../../platform/media_session.dart';
+import '../../platform/gallery.dart';
+import '../../cli/cli_bridge.dart';
+import '../../cli/cli_gateway.dart';
+import '../../cli/cli_port.dart';
 import '../../plugin/plugin_manager.dart';
 import '../../domain/comments/comment_controller.dart';
 import '../../plugin/plugin_models.dart';
@@ -50,15 +55,30 @@ import '../widgets/lite_detail_flight.dart';
 import '../widgets/lite_display_scale.dart';
 import '../widgets/lite_frosted.dart';
 import '../widgets/lite_media_row.dart';
+import '../widgets/lite_mode_setting.dart';
 import '../widgets/lite_player_bar.dart';
+import 'lite_keyboard.dart';
 import 'lite_shell.dart';
 import 'lite_theme.dart';
 
 // [app] Lite 独立装配；仅共享业务类型与持久化端口。
 class LiteApp extends StatefulWidget {
-  const LiteApp({super.key, this.pluginManager});
+  const LiteApp({
+    super.key,
+    this.pluginManager,
+    this.modeStore,
+    this.settingsPort,
+    this.mediaSessionPort,
+    this.pluginBridge,
+    this.gallery,
+  });
 
   final PluginManager? pluginManager;
+  final ModeStore? modeStore;
+  final BasicSettingsPort? settingsPort;
+  final MediaSessionPort? mediaSessionPort;
+  final PluginBridgeClient? pluginBridge;
+  final GalleryPort? gallery;
 
   @override
   State<LiteApp> createState() => _LiteAppState();
@@ -71,13 +91,16 @@ class _LiteAppState extends State<LiteApp> {
   /// 条子现状，切歌后退场副本改飞当前这首（见 LiteDetailFlight.liveSource）。
   LiteFlightSource? Function(SirenSong)? _captureFlightFromBar;
 
-  final BasicSettingsPort _port = SharedPreferencesBasicSettingsPort();
+  late final BasicSettingsPort _port =
+      widget.settingsPort ?? SharedPreferencesBasicSettingsPort();
   late final PluginManager _plugins =
       widget.pluginManager ?? PluginManager(reloadRuntime: _bridge.restart);
-  final PluginBridgeClient _bridge = PluginBridgeClient();
+  late final PluginBridgeClient _bridge =
+      widget.pluginBridge ?? PluginBridgeClient();
   late final LiteFlickDspPort _flickDsp = LiteFlickDspPort();
   late final LiteFlickAudioPort _audio = LiteFlickAudioPort(
     beforePlay: _flickDsp.applyStaged,
+    afterPlay: _flickDsp.reapplyAfterEngineStart,
   );
   late final LiteAudioLink _audioLink = LiteAudioLink(
     audio: _audio,
@@ -99,7 +122,7 @@ class _LiteAppState extends State<LiteApp> {
     collectionStore: _collections,
     collections: _collections,
     preferences: _preferences,
-    mediaSessionPort: MethodChannelMediaSession(),
+    mediaSessionPort: widget.mediaSessionPort ?? MethodChannelMediaSession(),
     indexPool: BasicLibraryIndexPool(),
     // [perf] 播放 tick 的 10Hz 进度只走窄通道（playbackPosition/lyricLineIndex），
     // 不再 notifyListeners 全树重建；列表滚动不再被播放进度拍打断。
@@ -110,6 +133,9 @@ class _LiteAppState extends State<LiteApp> {
     controller: _controller,
     playerPreferences: _preferences,
   );
+
+  /// 通用 CLI 终端环境端口：挂在现有插件桥的 `/native/cli/<op>` 路由下。
+  late final CliPort _cliPort = PluginBridgeCliPort();
 
   ProviderService? _service;
   LoginController? _login;
@@ -123,6 +149,8 @@ class _LiteAppState extends State<LiteApp> {
     const MvState(),
   );
   String _accountId = '';
+  bool _deferLoginPersonalRefresh = false;
+  Future<void>? _cliRefreshInFlight;
   bool get _restoring => _login?.restoring ?? false;
   bool _dark = false;
   bool _ready = false;
@@ -261,6 +289,9 @@ class _LiteAppState extends State<LiteApp> {
   }
 
   ProviderGateway _createGateway(ProviderDescriptor descriptor, {String? variant}) {
+    if (descriptor.id == 'cli') {
+      return CliCompatGateway(descriptor: descriptor, port: _cliPort);
+    }
     if (!descriptor.userInstalled) {
       return UnavailableProviderGateway(descriptor, reason: '当前来源不支持该功能');
     }
@@ -298,8 +329,10 @@ class _LiteAppState extends State<LiteApp> {
       _navigation.selectTab(LiteTab.settings);
     }
     final String storedQuality = _settings.quality;
+    final bool remoteLibrary =
+        descriptor?.userInstalled == true || descriptor?.id == 'cli';
     _controller.attachRemoteSearch(
-      descriptor?.userInstalled == true ? service.gateway : null,
+      remoteLibrary ? service.gateway : null,
       providerId: descriptor?.id ?? '',
       providerName: descriptor?.nameForVariant(_variantFor(service)) ?? '',
       columns: descriptor?.columns ?? basicSirenColumns,
@@ -338,7 +371,16 @@ class _LiteAppState extends State<LiteApp> {
       final LoginController login = LoginController(preferences: _preferences);
       _login = login;
       login.addListener(_loginChanged);
-      unawaited(login.open(descriptor!, service.gateway, variant: _variantFor(service)));
+      _controller.beginRemoteLibraryRefresh();
+      unawaited(
+        login
+            .open(
+              descriptor!,
+              service.gateway,
+              variant: _variantFor(service),
+            )
+            .whenComplete(_controller.endRemoteLibraryRefresh),
+      );
     }
     if (mounted) setState(() {});
   }
@@ -348,21 +390,101 @@ class _LiteAppState extends State<LiteApp> {
     if (!mounted || _closing || login == null) return;
     final String id = login.state.accountId;
     if (id != _accountId) {
+      final bool hadAccount = _accountId.isNotEmpty;
       _accountId = id;
-      if (id.isNotEmpty) unawaited(_refreshPersonal(login, id));
+      if (!_deferLoginPersonalRefresh) {
+        if (id.isNotEmpty) {
+          unawaited(_refreshPersonal(login, id));
+        } else if (hadAccount) {
+          _controller.logoutAccount();
+        }
+      } else if (id.isEmpty && hadAccount) {
+        _controller.logoutAccount();
+      }
+    }
+    if (_descriptor?.id == 'cli') {
+      final String status = login.state.status.trim();
+      if (login.state.phase == LoginPhase.failed && id.isEmpty) {
+        _controller.setRemoteStatus(
+          status.isNotEmpty
+              ? status
+              : 'CLI 未登录，请在终端完成登录',
+        );
+      } else if (login.state.loggedIn) {
+        _controller.setRemoteStatus('');
+      }
     }
     setState(() {});
+  }
+
+  Future<void> _refreshCliBackend() {
+    final Future<void>? pending = _cliRefreshInFlight;
+    if (pending != null) return pending;
+    final Future<void> next = _refreshCliBackendNow().whenComplete(() {
+      _cliRefreshInFlight = null;
+    });
+    _cliRefreshInFlight = next;
+    return next;
+  }
+
+  Future<void> _refreshCliBackendNow() async {
+    final ProviderService? service = _service;
+    final ProviderDescriptor? descriptor = service?.current;
+    final LoginController? login = _login;
+    if (!mounted ||
+        _closing ||
+        descriptor?.id != 'cli' ||
+        service == null ||
+        login == null) {
+      return;
+    }
+    _controller.beginRemoteLibraryRefresh();
+    _deferLoginPersonalRefresh = true;
+    try {
+      await login.open(
+        descriptor!,
+        service.gateway,
+        variant: _variantFor(service),
+      );
+      _deferLoginPersonalRefresh = false;
+      if (!mounted || _closing || _descriptor?.id != 'cli') return;
+      final String id = _login?.state.accountId ?? '';
+      if (id.isEmpty) {
+        final String status = _login?.state.status.trim() ?? '';
+        if (_accountId.isNotEmpty) {
+          _accountId = '';
+          _controller.logoutAccount();
+        }
+        if (status.isNotEmpty) {
+          _controller.setRemoteStatus(status);
+        }
+        setState(() {});
+        return;
+      }
+      _accountId = id;
+      _controller.setRemoteStatus('');
+      await _refreshPersonal(login, id);
+      setState(() {});
+    } finally {
+      _deferLoginPersonalRefresh = false;
+      _controller.endRemoteLibraryRefresh();
+    }
   }
 
   Future<void> _refreshPersonal(LoginController login, String id) async {
     bool active() =>
         mounted && identical(login, _login) && login.state.accountId == id;
     if (!active()) return;
-    await _controller.refreshServerLiked(uid: id);
-    if (!active()) return;
-    await _controller.refreshServerPlaylists(uid: id);
-    if (!active()) return;
-    await _controller.refreshServerAlbums(uid: id);
+    _controller.beginRemoteLibraryRefresh();
+    try {
+      await _controller.refreshServerLiked(uid: id);
+      if (!active()) return;
+      await _controller.refreshServerPlaylists(uid: id);
+      if (!active()) return;
+      await _controller.refreshServerAlbums(uid: id);
+    } finally {
+      _controller.endRemoteLibraryRefresh();
+    }
   }
 
   Future<void> _refreshLibrary() async {
@@ -371,6 +493,10 @@ class _LiteAppState extends State<LiteApp> {
         'lane': _controller.state.selectedLane,
         'remote': _controller.remoteSearchActive,
       });
+    }
+    if (_descriptor?.id == 'cli') {
+      await _refreshCliBackend();
+      if (!mounted || _closing) return;
     }
     if (!_controller.remoteSearchActive) {
       await _controller.retry();
@@ -537,6 +663,57 @@ class _LiteAppState extends State<LiteApp> {
     unawaited(_audioLink.manualResume());
   }
 
+  /// 行动模式的键盘动作分发。键位表在 [liteKeyBindings]，所有平台共用：
+  /// 播放/切歌/音量/定位/队列/返回与底栏切换都落到与鼠标入口相同的回调上，
+  /// 不单独复制一套播放语义。输入框内的按键由 [LiteKeyboard] 先判定并放行。
+  void _onKeyAction(LiteKeyAction action) {
+    if (kDebugMode) {
+      LitePerfMonitor.event('key_action', <String, Object?>{
+        'action': action.name,
+      });
+    }
+    switch (action) {
+      case LiteKeyAction.togglePlay:
+        _togglePlayWithFade();
+      case LiteKeyAction.nextTrack:
+        unawaited(_controller.next());
+      case LiteKeyAction.previousTrack:
+        unawaited(_controller.previous());
+      case LiteKeyAction.volumeUp:
+        unawaited(_audioLink.adjustVolume(.05));
+      case LiteKeyAction.volumeDown:
+        unawaited(_audioLink.adjustVolume(-.05));
+      case LiteKeyAction.seekBack:
+        _seekRelative(-.02);
+      case LiteKeyAction.seekForward:
+        _seekRelative(.02);
+      case LiteKeyAction.openQueue:
+        _openQueue();
+      case LiteKeyAction.back:
+        _navigation.back();
+      case LiteKeyAction.archiveTab:
+        _navigation.selectTab(LiteTab.archive);
+      case LiteKeyAction.searchTab:
+        _navigation.selectTab(LiteTab.search);
+      case LiteKeyAction.discoverTab:
+        _navigation.selectTab(LiteTab.discover);
+      case LiteKeyAction.settingsTab:
+        _navigation.selectTab(LiteTab.settings);
+      case LiteKeyAction.previousPage:
+        _navigation.step(-1);
+      case LiteKeyAction.nextPage:
+        _navigation.step(1);
+    }
+  }
+
+  void _seekRelative(double fraction) {
+    final BasicViewState state = _controller.state;
+    if (state.durationMs <= 0) return;
+    final double current =
+        (state.positionMs / state.durationMs).clamp(0.0, 1.0);
+    unawaited(_controller.seekToFraction(current + fraction));
+  }
+
   void _openSong(SirenSong song) {
     if (kDebugMode) {
       LitePerfMonitor.event('open_song', <String, Object?>{'id': song.id});
@@ -551,6 +728,7 @@ class _LiteAppState extends State<LiteApp> {
         child: LiteSongPage(
           controller: _controller,
           song: song,
+          gallery: widget.gallery ?? const GalleryPort(),
           audioLink: _audioLink,
           onOpenQueue: _openQueue,
           onOpenComments: _openComments,
@@ -584,6 +762,7 @@ class _LiteAppState extends State<LiteApp> {
     final Widget page = LiteSongPage(
       controller: _controller,
       song: initial,
+      gallery: widget.gallery ?? const GalleryPort(),
       followPlaying: true,
       audioLink: _audioLink,
       flightKeys: keys,
@@ -796,7 +975,7 @@ class _LiteAppState extends State<LiteApp> {
     _settings.removeListener(_settingsChanged);
     _settings.dispose();
     _navigation.dispose();
-    unawaited(_audioLink.disposeAudio());
+    unawaited(_audioLink.shutdown());
     super.dispose();
   }
 
@@ -807,9 +986,12 @@ class _LiteAppState extends State<LiteApp> {
     darkTheme: LitePalette.dark.theme(Brightness.dark),
     themeMode: _dark ? ThemeMode.dark : ThemeMode.light,
     scrollBehavior: const LiteScrollBehavior(),
-    builder: (BuildContext context, Widget? child) => LiteDisplayScaleViewport(
-      scale: _settings.uiScale,
-      child: child ?? const SizedBox.shrink(),
+    builder: (BuildContext context, Widget? child) => LiteKeyboard(
+      onAction: _onKeyAction,
+      child: LiteDisplayScaleViewport(
+        scale: _settings.uiScale,
+        child: child ?? const SizedBox.shrink(),
+      ),
     ),
     home: Builder(builder: _buildShell),
   );
@@ -932,6 +1114,9 @@ class _LiteAppState extends State<LiteApp> {
                   login: _login,
                   variant: _variantFor(service),
                   onLogout: _logout,
+                  cliPort: _cliPort,
+                  onCliTerminalClosed: _refreshCliBackend,
+                  onOpenUrl: (String url) => _port.openUrl(url),
                 ),
               ),
             ),
@@ -948,6 +1133,9 @@ class _LiteAppState extends State<LiteApp> {
               ),
             ),
             onAudioSettings: _openAudioSettings,
+            modeControl: widget.modeStore == null
+                ? const LiteModeSetting()
+                : LiteModeSetting(store: widget.modeStore!),
           ),
           onRefresh: _refreshSettings,
           revision: (descriptor, _login, _login?.state, _restoring),

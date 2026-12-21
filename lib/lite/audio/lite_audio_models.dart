@@ -52,14 +52,16 @@ class LiteDspStatus {
     this.applied = const <String>[],
     this.skipped = const <String>[],
     this.message = '',
+    this.retained = false,
   });
 
   final int? sessionId;
   final List<String> applied;
   final List<String> skipped;
   final String message;
+  final bool retained;
 
-  bool get active => applied.isNotEmpty;
+  bool get active => applied.isNotEmpty || retained;
 
   factory LiteDspStatus.fromMap(Object? value) {
     final Map<String, Object?> map = _map(value);
@@ -70,6 +72,7 @@ class LiteDspStatus {
       applied: _strings(map['applied']),
       skipped: _strings(map['skipped']),
       message: _text(map['message']),
+      retained: map['retained'] == true,
     );
   }
 }
@@ -331,7 +334,7 @@ class LiteCompressorConfig {
     ratio: _clamp(ratio ?? this.ratio, 1, 12),
     attackMs: _clamp(attackMs ?? this.attackMs, 1, 100),
     releaseMs: _clamp(releaseMs ?? this.releaseMs, 20, 500),
-    makeupGainDb: _clamp(makeupGainDb ?? this.makeupGainDb, -20, 20),
+    makeupGainDb: _clamp(makeupGainDb ?? this.makeupGainDb, -12, 12),
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -363,7 +366,7 @@ class LiteCompressorConfig {
         20,
         500,
       ),
-      makeupGainDb: _clamp(_db(map['makeupGainDb']), -20, 20),
+      makeupGainDb: _clamp(_db(map['makeupGainDb']), -12, 12),
     );
   }
 
@@ -426,7 +429,11 @@ class LiteLimiterConfig {
     return LiteLimiterConfig(
       enabled: map['enabled'] == true,
       inputGainDb: _clamp(_db(map['inputGainDb']), 0, 12),
-      ceilingDb: _clamp(_db(map['ceilingDb']), -12, -0.1),
+      ceilingDb: _clamp(
+        map['ceilingDb'] is num ? _db(map['ceilingDb']) : -.8,
+        -12,
+        -0.1,
+      ),
       releaseMs: _clamp(
         map['releaseMs'] is num ? _db(map['releaseMs']) : 80,
         20,
@@ -682,6 +689,8 @@ class LiteUac2AudioFormat {
 
   String get dsdRateLabel {
     final int rate = dsdBitRateHz;
+    if (rate >= 90316800) return 'DSD2048';
+    if (rate >= 45158400) return 'DSD1024';
     if (rate >= 22579200) return 'DSD512';
     if (rate >= 11289600) return 'DSD256';
     if (rate >= 5644800) return 'DSD128';
@@ -701,12 +710,19 @@ class LiteUac2AudioFormat {
 
   factory LiteUac2AudioFormat.fromMap(Object? value) {
     final Map<String, Object?> map = _map(value);
+    final bool isDop = map['isDop'] == true;
+    final bool isNativeDsd = map['isNativeDsd'] == true;
+    final int sampleRate = _int(map['sampleRate'], 48000);
     return LiteUac2AudioFormat(
-      sampleRate: _int(map['sampleRate'], 48000).clamp(8000, 768000),
+      // DSD transports use their carrier/byte rate, which exceeds the PCM
+      // 768 kHz ceiling (DoP DSD2048 = 5.6448 MHz, native = 11.2896 MHz).
+      sampleRate: isDop || isNativeDsd
+          ? sampleRate.clamp(8000, 11289600)
+          : sampleRate.clamp(8000, 768000),
       bitDepth: _int(map['bitDepth'], 24).clamp(1, 64),
       channels: _int(map['channels'], 2).clamp(1, 32),
-      isDop: map['isDop'] == true,
-      isNativeDsd: map['isNativeDsd'] == true,
+      isDop: isDop,
+      isNativeDsd: isNativeDsd,
     );
   }
 
@@ -734,7 +750,6 @@ class LiteUac2AudioFormat {
 
 class LiteUac2Settings {
   const LiteUac2Settings({
-    this.audioFormatEnabled = true,
     this.formatPreference = LiteUac2FormatPreference.highestQuality,
     this.customSampleRate = 48000,
     this.customBitDepth = 24,
@@ -743,25 +758,19 @@ class LiteUac2Settings {
     this.customIsNativeDsd = false,
     this.bitPerfect = false,
     this.rawStream = false,
-    this.dsdHint = false,
     this.dsdOutputMode = LiteDsdOutputMode.auto,
     this.dsdByteOrder = LiteDsdByteOrder.auto,
     this.dsdWireVariant = LiteDsdWireVariant.auto,
     this.dsdWireGrouping = LiteDsdWireGrouping.auto,
     this.dsdSubslotOverride = 0,
-    this.autoSwitchDsdForVolume = false,
     this.tuning432Hz = false,
     this.experimental = false,
     this.autoEngageUsbDac = true,
     this.autoReconnect = true,
     this.killUsbOnQuit = true,
-    this.bufferSize = 2048,
-    this.bufferCount = 4,
-    this.timeoutMs = 5000,
     this.developerDiagnostics = false,
   });
 
-  final bool audioFormatEnabled;
   final LiteUac2FormatPreference formatPreference;
   final int customSampleRate;
   final int customBitDepth;
@@ -770,46 +779,86 @@ class LiteUac2Settings {
   final bool customIsNativeDsd;
   final bool bitPerfect;
   final bool rawStream;
-  final bool dsdHint;
   final LiteDsdOutputMode dsdOutputMode;
   final LiteDsdByteOrder dsdByteOrder;
   final LiteDsdWireVariant dsdWireVariant;
   final LiteDsdWireGrouping dsdWireGrouping;
   final int dsdSubslotOverride;
-  final bool autoSwitchDsdForVolume;
   final bool tuning432Hz;
   final bool experimental;
   final bool autoEngageUsbDac;
   final bool autoReconnect;
   final bool killUsbOnQuit;
-  final int bufferSize;
-  final int bufferCount;
-  final int timeoutMs;
   final bool developerDiagnostics;
 
   bool get advancedDspControlsEnabled => experimental || developerDiagnostics;
 
-  LiteUac2Settings get effectiveDspSettings => advancedDspControlsEnabled
-      ? this
-      : copyWith(
-          dsdOutputMode: LiteDsdOutputMode.auto,
-          dsdByteOrder: LiteDsdByteOrder.auto,
-          dsdWireVariant: LiteDsdWireVariant.auto,
-          dsdWireGrouping: LiteDsdWireGrouping.auto,
-          dsdSubslotOverride: 0,
-          tuning432Hz: false,
-        );
+  LiteUac2Settings get effectiveDspSettings {
+    final LiteUac2Settings normalized = bitPerfect && rawStream
+        ? copyWith(rawStream: false)
+        : this;
+    if (!advancedDspControlsEnabled) {
+      return normalized.copyWith(
+        dsdOutputMode: LiteDsdOutputMode.auto,
+        dsdByteOrder: LiteDsdByteOrder.auto,
+        dsdWireVariant: LiteDsdWireVariant.auto,
+        dsdWireGrouping: LiteDsdWireGrouping.auto,
+        dsdSubslotOverride: 0,
+        tuning432Hz: false,
+      );
+    }
+    // Developer diagnostics may unlock transport-level overrides, but it must
+    // not override the user-facing experimental master switch.
+    if (!experimental) {
+      return normalized.copyWith(
+        dsdOutputMode: LiteDsdOutputMode.auto,
+        tuning432Hz: false,
+      );
+    }
+    if (!tuning432Hz) return normalized;
+    // 432 Hz 必须走软件重采样；它和两种 passthrough 策略及 DSD 线传
+    // 不能同时成立，因此固定为 PCM decimation。
+    return normalized.copyWith(
+      bitPerfect: false,
+      rawStream: false,
+      dsdOutputMode: LiteDsdOutputMode.forcePcm,
+    );
+  }
 
   LiteUac2AudioFormat get customFormat => LiteUac2AudioFormat(
     sampleRate: customSampleRate,
-    bitDepth: customBitDepth,
+    bitDepth: _pcmBitDepth(customBitDepth),
     channels: customChannels,
-    isDop: customIsDop,
-    isNativeDsd: customIsNativeDsd,
+    // Legacy DSD flags remain readable for stored-schema compatibility, but
+    // custom PCM formatting and DSD transport now have separate owners.
+    isDop: false,
+    isNativeDsd: false,
   );
 
+  /// Settings that cannot change on an already-open native stream. DSP,
+  /// passthrough and 432 Hz are omitted because their runtime setters already
+  /// take effect without rebuilding the engine.
+  String get outputConfigKey {
+    final LiteUac2Settings effective = effectiveDspSettings;
+    return <String>[
+      formatPreference.name,
+      if (formatPreference == LiteUac2FormatPreference.custom) ...<String>[
+        customSampleRate.toString(),
+        customFormat.bitDepth.toString(),
+        customChannels.toString(),
+      ],
+      effective.dsdOutputMode.name,
+      effective.dsdByteOrder.name,
+      effective.dsdWireVariant.name,
+      effective.dsdWireGrouping.name,
+      effective.dsdSubslotOverride.toString(),
+    ].join('|');
+  }
+
+  bool requiresOutputReloadFrom(LiteUac2Settings previous) =>
+      outputConfigKey != previous.outputConfigKey;
+
   LiteUac2Settings copyWith({
-    bool? audioFormatEnabled,
     LiteUac2FormatPreference? formatPreference,
     int? customSampleRate,
     int? customBitDepth,
@@ -818,36 +867,29 @@ class LiteUac2Settings {
     bool? customIsNativeDsd,
     bool? bitPerfect,
     bool? rawStream,
-    bool? dsdHint,
     LiteDsdOutputMode? dsdOutputMode,
     LiteDsdByteOrder? dsdByteOrder,
     LiteDsdWireVariant? dsdWireVariant,
     LiteDsdWireGrouping? dsdWireGrouping,
     int? dsdSubslotOverride,
-    bool? autoSwitchDsdForVolume,
     bool? tuning432Hz,
     bool? experimental,
     bool? autoEngageUsbDac,
     bool? autoReconnect,
     bool? killUsbOnQuit,
-    int? bufferSize,
-    int? bufferCount,
-    int? timeoutMs,
     bool? developerDiagnostics,
   }) => LiteUac2Settings(
-    audioFormatEnabled: audioFormatEnabled ?? this.audioFormatEnabled,
     formatPreference: formatPreference ?? this.formatPreference,
     customSampleRate: (customSampleRate ?? this.customSampleRate).clamp(
       8000,
       768000,
     ),
-    customBitDepth: (customBitDepth ?? this.customBitDepth).clamp(1, 64),
+    customBitDepth: _pcmBitDepth(customBitDepth ?? this.customBitDepth),
     customChannels: (customChannels ?? this.customChannels).clamp(1, 32),
     customIsDop: customIsDop ?? this.customIsDop,
     customIsNativeDsd: customIsNativeDsd ?? this.customIsNativeDsd,
     bitPerfect: bitPerfect ?? this.bitPerfect,
     rawStream: rawStream ?? this.rawStream,
-    dsdHint: dsdHint ?? this.dsdHint,
     dsdOutputMode: dsdOutputMode ?? this.dsdOutputMode,
     dsdByteOrder: dsdByteOrder ?? this.dsdByteOrder,
     dsdWireVariant: dsdWireVariant ?? this.dsdWireVariant,
@@ -856,21 +898,15 @@ class LiteUac2Settings {
       0,
       4,
     ),
-    autoSwitchDsdForVolume:
-        autoSwitchDsdForVolume ?? this.autoSwitchDsdForVolume,
     tuning432Hz: tuning432Hz ?? this.tuning432Hz,
     experimental: experimental ?? this.experimental,
     autoEngageUsbDac: autoEngageUsbDac ?? this.autoEngageUsbDac,
     autoReconnect: autoReconnect ?? this.autoReconnect,
     killUsbOnQuit: killUsbOnQuit ?? this.killUsbOnQuit,
-    bufferSize: (bufferSize ?? this.bufferSize).clamp(64, 16384),
-    bufferCount: (bufferCount ?? this.bufferCount).clamp(2, 16),
-    timeoutMs: (timeoutMs ?? this.timeoutMs).clamp(500, 30000),
     developerDiagnostics: developerDiagnostics ?? this.developerDiagnostics,
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
-    'audioFormatEnabled': audioFormatEnabled,
     'formatPreference': formatPreference.name,
     'customSampleRate': customSampleRate,
     'customBitDepth': customBitDepth,
@@ -879,28 +915,22 @@ class LiteUac2Settings {
     'customIsNativeDsd': customIsNativeDsd,
     'bitPerfect': bitPerfect,
     'rawStream': rawStream,
-    'dsdHint': dsdHint,
     'dsdOutputMode': dsdOutputMode.name,
     'dsdByteOrder': dsdByteOrder.name,
     'dsdWireVariant': dsdWireVariant.name,
     'dsdWireGrouping': dsdWireGrouping.name,
     'dsdSubslotOverride': dsdSubslotOverride,
-    'autoSwitchDsdForVolume': autoSwitchDsdForVolume,
     'tuning432Hz': tuning432Hz,
     'experimental': experimental,
     'autoEngageUsbDac': autoEngageUsbDac,
     'autoReconnect': autoReconnect,
     'killUsbOnQuit': killUsbOnQuit,
-    'bufferSize': bufferSize,
-    'bufferCount': bufferCount,
-    'timeoutMs': timeoutMs,
     'developerDiagnostics': developerDiagnostics,
   };
 
   factory LiteUac2Settings.fromJson(Object? value) {
     final Map<String, Object?> map = _map(value);
     return LiteUac2Settings(
-      audioFormatEnabled: map['audioFormatEnabled'] != false,
       formatPreference: LiteUac2FormatPreference.values.firstWhere(
         (LiteUac2FormatPreference preference) =>
             preference.name == map['formatPreference'],
@@ -910,13 +940,12 @@ class LiteUac2Settings {
         map['customSampleRate'],
         48000,
       ).clamp(8000, 768000),
-      customBitDepth: _int(map['customBitDepth'], 24).clamp(1, 64),
+      customBitDepth: _pcmBitDepth(_int(map['customBitDepth'], 24)),
       customChannels: _int(map['customChannels'], 2).clamp(1, 32),
       customIsDop: map['customIsDop'] == true,
       customIsNativeDsd: map['customIsNativeDsd'] == true,
       bitPerfect: map['bitPerfect'] == true,
       rawStream: map['rawStream'] == true,
-      dsdHint: map['dsdHint'] == true,
       dsdOutputMode: _enum(
         LiteDsdOutputMode.values,
         map['dsdOutputMode'],
@@ -938,15 +967,11 @@ class LiteUac2Settings {
         LiteDsdWireGrouping.auto,
       ),
       dsdSubslotOverride: _int(map['dsdSubslotOverride'], 0).clamp(0, 4),
-      autoSwitchDsdForVolume: map['autoSwitchDsdForVolume'] == true,
       tuning432Hz: map['tuning432Hz'] == true,
       experimental: map['experimental'] == true,
       autoEngageUsbDac: map['autoEngageUsbDac'] != false,
       autoReconnect: map['autoReconnect'] != false,
       killUsbOnQuit: map['killUsbOnQuit'] != false,
-      bufferSize: _int(map['bufferSize'], 2048).clamp(64, 16384),
-      bufferCount: _int(map['bufferCount'], 4).clamp(2, 16),
-      timeoutMs: _int(map['timeoutMs'], 5000).clamp(500, 30000),
       developerDiagnostics: map['developerDiagnostics'] == true,
     );
   }
@@ -954,7 +979,6 @@ class LiteUac2Settings {
   @override
   bool operator ==(Object other) =>
       other is LiteUac2Settings &&
-      other.audioFormatEnabled == audioFormatEnabled &&
       other.formatPreference == formatPreference &&
       other.customSampleRate == customSampleRate &&
       other.customBitDepth == customBitDepth &&
@@ -963,26 +987,20 @@ class LiteUac2Settings {
       other.customIsNativeDsd == customIsNativeDsd &&
       other.bitPerfect == bitPerfect &&
       other.rawStream == rawStream &&
-      other.dsdHint == dsdHint &&
       other.dsdOutputMode == dsdOutputMode &&
       other.dsdByteOrder == dsdByteOrder &&
       other.dsdWireVariant == dsdWireVariant &&
       other.dsdWireGrouping == dsdWireGrouping &&
       other.dsdSubslotOverride == dsdSubslotOverride &&
-      other.autoSwitchDsdForVolume == autoSwitchDsdForVolume &&
       other.tuning432Hz == tuning432Hz &&
       other.experimental == experimental &&
       other.autoEngageUsbDac == autoEngageUsbDac &&
       other.autoReconnect == autoReconnect &&
       other.killUsbOnQuit == killUsbOnQuit &&
-      other.bufferSize == bufferSize &&
-      other.bufferCount == bufferCount &&
-      other.timeoutMs == timeoutMs &&
       other.developerDiagnostics == developerDiagnostics;
 
   @override
   int get hashCode => Object.hashAll(<Object?>[
-    audioFormatEnabled,
     formatPreference,
     customSampleRate,
     customBitDepth,
@@ -991,27 +1009,22 @@ class LiteUac2Settings {
     customIsNativeDsd,
     bitPerfect,
     rawStream,
-    dsdHint,
     dsdOutputMode,
     dsdByteOrder,
     dsdWireVariant,
     dsdWireGrouping,
     dsdSubslotOverride,
-    autoSwitchDsdForVolume,
     tuning432Hz,
     experimental,
     autoEngageUsbDac,
     autoReconnect,
     killUsbOnQuit,
-    bufferSize,
-    bufferCount,
-    timeoutMs,
     developerDiagnostics,
   ]);
 }
 
 class LiteAudioConfig {
-  static const int schemaVersion = 3;
+  static const int schemaVersion = 4;
   static const int _legacyDefaultsSchemaVersion = 2;
   static const int graphicBandCount = 10;
   static const List<double> defaultGraphicFrequenciesHz = <double>[
@@ -1053,6 +1066,12 @@ class LiteAudioConfig {
   final LiteFadeConfig fade;
   final LiteUac2Settings uac2;
 
+  /// Engine API choice and DAC stream geometry require a native output rebuild.
+  /// EQ, dynamics, FX, passthrough and tuning remain real-time setters.
+  bool requiresOutputReloadFrom(LiteAudioConfig previous) =>
+      engine != previous.engine ||
+      uac2.requiresOutputReloadFrom(previous.uac2);
+
   LiteAudioConfig copyWith({
     LiteAudioEngine? engine,
     LiteEqualizerConfig? eq,
@@ -1088,7 +1107,7 @@ class LiteAudioConfig {
             ratio: _clamp(compressor.ratio, 1, 12),
             attackMs: _clamp(compressor.attackMs, 1, 100),
             releaseMs: _clamp(compressor.releaseMs, 20, 500),
-            makeupGainDb: _clamp(compressor.makeupGainDb, -20, 20),
+            makeupGainDb: _clamp(compressor.makeupGainDb, -12, 12),
           ),
     limiter: limiter == null
         ? this.limiter
@@ -1390,6 +1409,44 @@ class LiteUac2Status {
 
   static const LiteUac2Status disconnected = LiteUac2Status();
 
+  LiteUac2Status copyWith({
+    String? deviceId,
+    bool? connected,
+    bool? active,
+    String? error,
+    LiteUac2State? state,
+    String? routeLabel,
+    String? warning,
+    String? compatibilityNotice,
+    LiteUac2AudioFormat? currentFormat,
+    LiteUac2VolumeMode? volumeMode,
+    bool? hasVolumeControl,
+    bool? volumeControlWritable,
+    double? volumeFraction,
+    bool? muted,
+    bool? directUsbRegistered,
+    bool? usbInterfaceClaimed,
+    bool? externalRoute,
+  }) => LiteUac2Status(
+    deviceId: deviceId ?? this.deviceId,
+    connected: connected ?? this.connected,
+    active: active ?? this.active,
+    error: error ?? this.error,
+    state: state ?? this.state,
+    routeLabel: routeLabel ?? this.routeLabel,
+    warning: warning ?? this.warning,
+    compatibilityNotice: compatibilityNotice ?? this.compatibilityNotice,
+    currentFormat: currentFormat ?? this.currentFormat,
+    volumeMode: volumeMode ?? this.volumeMode,
+    hasVolumeControl: hasVolumeControl ?? this.hasVolumeControl,
+    volumeControlWritable: volumeControlWritable ?? this.volumeControlWritable,
+    volumeFraction: volumeFraction ?? this.volumeFraction,
+    muted: muted ?? this.muted,
+    directUsbRegistered: directUsbRegistered ?? this.directUsbRegistered,
+    usbInterfaceClaimed: usbInterfaceClaimed ?? this.usbInterfaceClaimed,
+    externalRoute: externalRoute ?? this.externalRoute,
+  );
+
   final String deviceId;
   final bool connected;
   final bool active;
@@ -1407,6 +1464,10 @@ class LiteUac2Status {
   final bool directUsbRegistered;
   final bool usbInterfaceClaimed;
   final bool externalRoute;
+
+  /// The direct route still owns resources even when its health is error/fallback.
+  bool get routeHeld =>
+      active || directUsbRegistered || usbInterfaceClaimed || externalRoute;
 
   factory LiteUac2Status.fromMap(Object? value) {
     final Map<String, Object?> map = _map(value);
@@ -1499,6 +1560,21 @@ class LiteUac2Status {
 }
 
 double _db(Object? value) => value is num ? value.toDouble() : 0;
+
+/// PCM DAC formats accepted by the Android direct path. Keep the model's
+/// persisted value executable instead of accepting 1..64 and letting the
+/// native layer silently rewrite it to a different depth.
+int _pcmBitDepth(int value) {
+  const List<int> valid = <int>[16, 24, 32];
+  if (valid.contains(value)) return value;
+  return valid.reduce((int best, int candidate) {
+    final int bestDistance = (value - best).abs();
+    final int candidateDistance = (value - candidate).abs();
+    if (candidateDistance < bestDistance) return candidate;
+    if (candidateDistance == bestDistance && candidate < best) return candidate;
+    return best;
+  });
+}
 
 double _clamp(double value, double min, double max) =>
     value.clamp(min, max).toDouble();

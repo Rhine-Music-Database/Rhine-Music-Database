@@ -45,6 +45,7 @@ class Glyphs : public QObject {
     Q_INVOKABLE double artWidth(QString key, double size, double tracking = 0, int count = -1);
     void text(QPainter &ctx, QString text, double x, double y, double size, QString weight, double tracking,
               QColor color);
+    QPainterPath textPath(const QString &text, double x, double y, double size, const QString &weight);
     void blurredText(QPainter &ctx, QString text, double x, double y, double size, QString weight,
                      double tracking, QColor color, double radius);
     void art(QPainter &ctx, QString key, double x, double y, double size, int count, double tracking);
@@ -103,6 +104,7 @@ class Glyphs : public QObject {
     };
     QCache<QByteArray, RasterText> rasterText{32 * 1024 * 1024};
     QCache<QByteArray, bool> rasterCandidates{512 * 1024};
+    QCache<QString, QImage> symbolCache{2 * 1024 * 1024};
     QImage rasterScratch;
     quint64 rasterHits = 0;
     QRect rasterCommandBounds(const QJsonArray &command, const QTransform &transform);

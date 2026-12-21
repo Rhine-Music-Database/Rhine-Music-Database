@@ -19,6 +19,7 @@
 #include "AudioSpectrum.h"
 #include "AudioPcmOutput.h"
 #include "LocalAudioCacheProxy.h"
+#include "MediaLoadDiagnostics.h"
 #include "storage/AudioCacheStore.h"
 
 struct AudioPlayerCacheOptions {
@@ -37,6 +38,9 @@ class AudioPlayer {
     void setAudioCache(std::shared_ptr<AudioCacheStore> store, LocalAudioCacheProxy *proxy);
     bool load(QString input, bool offline, bool alternative = false, QString provider = {},
               double position = 0, bool paused = false, CacheOptions cacheOptions = {});
+    MediaLoadFailure lastLoadFailure() const {
+        return lastFailure;
+    }
     void control(QString action, double value = 0);
     QVariantMap state() const;
     bool isPlaybackRequested() const {
@@ -49,6 +53,16 @@ class AudioPlayer {
     void setOutputPolicy(AudioOutputFormat::Policy policy);
     std::function<void(QJsonArray)> spectrumChanged;
     std::function<void(const QString &, const QJsonObject &)> diagnosticEvent;
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+#if RHINE_DSP
+    void refreshDsp();
+#endif
+    bool prepareAppleTransition(const QUrl &next, bool offline, bool alternative, const QString &provider,
+                                CacheOptions nextCacheOptions = {});
+    void cancelAppleTransition();
+    std::function<void()> appleTransitionCommitted;
+#endif
+
   private:
     friend class AudioPlayerRegression;
     class OutputFormatProbe;
@@ -115,6 +129,7 @@ class AudioPlayer {
         };
     bool playbackRequested = false;
     bool outputUnavailable = false;
+    MediaLoadFailure lastFailure = MediaLoadFailure::None;
     qint64 lastPosition = 0;
     qint64 recoveryPosition = -1;
     QUrl pendingSource;
@@ -136,4 +151,40 @@ class AudioPlayer {
     void handleStreamFailure();
     void checkPlaybackHealth();
     QJsonObject streamTransportState() const;
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    // 本机原生播放器的同步打开注入点；返回 false 等价于原生后端打开失败。
+    std::function<bool(const QUrl &, bool)> nativePlaybackOpenGate;
+    QTimer manualFade;
+    QElapsedTimer fadeClock;
+    float manualGain = 1, fadeFrom = 1;
+    bool fadingOut = false;
+    int fadeMs = 0;
+    void setManualGain(float gain);
+    void stopManualFade();
+    bool useApplePlayback = true; // Qt 输出回归使用独立的测试路径。
+    bool hasNativePlayback() const;
+    QUrl appleSource;
+    std::unique_ptr<NativeTransitionPlayer> applePlayer;
+    std::shared_ptr<const QString> appleAnalysisFile;
+    struct AppleTransition;
+    std::unique_ptr<AppleTransition> appleTransition;
+    AudioOutputFormat::SystemFormat appleSystemFormat;
+    void closeApplePlayback();
+#ifndef Q_OS_WIN
+    QUrl startAppleCachedSession(const QUrl &source, const CacheOptions &cacheOptions, const QString &provider,
+                                 bool forTransition,
+                                 std::shared_ptr<AudioCacheSession> &outSession, QString &outProxyToken);
+#endif
+    bool startApplePlayback(const QUrl &source, bool paused, CacheOptions cacheOptions = {});
+    void checkApplePlayback();
+    bool isApplePlaybackStoppedAtEnd() const;
+    void resetAppleTransitionSchedule();
+    void advanceAppleTransition();
+    void updateAppleTransitionMix();
+    void setAppleTransitionMix(double progress);
+    void abandonAppleTransitionMix(bool outgoingEnded);
+    void commitAppleTransition();
+    void failApplePlayback();
+    void controlApplePlayback(const QString &action, double value);
+#endif
 };

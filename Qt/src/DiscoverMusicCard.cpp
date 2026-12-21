@@ -1,4 +1,6 @@
+#include "AppBrand.h"
 #include "DiscoverMusicCard.h"
+#include "hud/HudTheme.h"
 #include <algorithm>
 
 namespace DiscoverMusicCard {
@@ -71,7 +73,9 @@ class Painter {
         if (model.drawBackground) {
             canvas.fill(model.bounds.x(), y, model.bounds.width(), model.bounds.height(), paper);
         }
-        canvas.fill(model.bounds.x(), y, model.bounds.width(), 3, ink);
+        if (!model.glass) {
+            canvas.fill(model.bounds.x(), y, model.bounds.width(), 3, ink);
+        }
         header();
         tabs();
         tools();
@@ -117,13 +121,26 @@ class Painter {
         canvas.fill(x, y + top, width, 1, color);
     }
 
+    void surface(QRectF rect, QJsonArray color, HudUi::Shape shape) {
+        if (model.glass) {
+            canvas.command(
+                {"fill-path", HudUi::roundedRectPath(rect, HudUi::Glass.radius(shape, rect)), color});
+        } else {
+            canvas.fill(rect.x(), rect.y(), rect.width(), rect.height(), color);
+        }
+    }
+
     void button(const Choice &choice, double left, double top, double available, double height = 36) {
         auto border = ink;
         border[3] = 0.18;
-        canvas.fill(left, y + top, available, 1, border);
-        canvas.fill(left, y + top + height - 1, available, 1, border);
-        canvas.fill(left, y + top, 1, height, border);
-        canvas.fill(left + available - 1, y + top, 1, height, border);
+        if (!model.glass) {
+            canvas.fill(left, y + top, available, 1, border);
+            canvas.fill(left, y + top + height - 1, available, 1, border);
+            canvas.fill(left, y + top, 1, height, border);
+            canvas.fill(left + available - 1, y + top, 1, height, border);
+        } else {
+            surface({left, y + top, available, height}, border, HudUi::Shape::Capsule);
+        }
         label(choice.label, left + 12, top + (height - 12) / 2 - 3, 12, available - 24);
         canvas.hit(left, y + top, available, height, choice.action, choice.label);
     }
@@ -133,13 +150,15 @@ class Painter {
         button({"← 返回", "close-modal"}, x + width - 140, 20, 140, 38);
         label("发现音乐", x, 65, 36, 180, "bold");
         label("Discover music", x + 190, 76, 22, width - 200, "light", muted);
-        label("RHINE LAB / MUSIC DATABASE", x + width - 270, 97, 10, 270, "regular", muted);
+        label(RHINE_HUD_BRAND " / MUSIC DATABASE", x + width - 270, 97, 10, 270, "regular", muted);
     }
 
     void tabs() {
         const auto cell = width / std::max(1, int(model.tabs.size()));
-        rule(126);
-        rule(170);
+        if (!model.glass) {
+            rule(126);
+            rule(170);
+        }
         for (int index = 0; index < model.tabs.size(); ++index) {
             const auto &choice = model.tabs.at(index);
             const auto left = x + index * cell;
@@ -148,7 +167,11 @@ class Painter {
             label(value, left + (cell - textWidth) / 2, 141, 12, cell - 8, "regular",
                   choice.selected ? ink : muted);
             canvas.hit(left, y + 128, cell, 40, choice.action, choice.label);
-            if (choice.selected) {
+            if (choice.selected && model.glass) {
+                auto tint = amber;
+                tint[3] = .18;
+                surface({left + 2, y + 128, cell - 4, 40}, tint, HudUi::Shape::Capsule);
+            } else if (choice.selected) {
                 const auto underline = std::min(48.0, cell - 8);
                 canvas.fill(left + (cell - underline) / 2, y + 169, underline, 3, amber);
             }
@@ -198,7 +221,7 @@ class Painter {
 
     void artwork(const Entry &entry, double left, double top, double available, double height,
                  bool darkTile = false) {
-        canvas.fill(left, y + top, available, height, darkTile ? night : soft);
+        surface({left, y + top, available, height}, darkTile ? night : soft, HudUi::Shape::Artwork);
         if (!entry.image.isEmpty()) {
             const auto aspect = std::max(0.1, entry.imageAspect);
             const auto imageWidth = std::min(available, height * aspect);
@@ -238,7 +261,7 @@ class Painter {
         constexpr double textSize = 13;
         const auto background = darkSurface ? amber : ink;
         const auto foreground = darkSurface ? night : paper;
-        canvas.fill(left, y + top, available, height, background);
+        surface({left, y + top, available, height}, background, HudUi::Shape::Capsule);
         label("▶ 播放全部", left + 14, top + (height - textSize * model.textScale) / 2 - 3,
               textSize, available - 28,
               "demibold", foreground);
@@ -247,6 +270,10 @@ class Painter {
     }
 
     void framedArtwork(const Entry &entry, double left, double top, double size) {
+        if (model.glass) {
+            artwork(entry, left, top, size, size);
+            return;
+        }
         // 以装裱中心旋转，阴影与浅色卡纸一同倾斜；不改变原始封面的宽高比。
         canvas.command({"save"});
         canvas.command({"translate", left + size / 2, y + top + size / 2});
@@ -274,7 +301,7 @@ class Painter {
             number = ink;
             number[3] = .14;
         }
-        canvas.fill(rectangle.x(), rectangle.y(), rectangle.width(), rectangle.height(), fill);
+        surface(rectangle, fill, HudUi::Shape::Group);
         label("01", rectangle.right() - 120, 361, 94, 120, "light", number);
         label("FEATURED ARCHIVE / 精选推荐", x + 24, 250, 10, copyWidth, "regular", meta);
         title(entry, x + 24, 288 - 10 * (model.textScale - 1), 27, copyWidth);
@@ -297,7 +324,7 @@ class Painter {
         if (!model.inset.isEmpty()) {
             fill[3] = .80;
         }
-        canvas.fill(sideX, rectangle.y(), sideWidth, rectangle.height(), fill);
+        surface(rectangle, fill, HudUi::Shape::Group);
         label("NEXT DISCOVERY / 继续探索", sideX + 20, 250, 10, sideWidth - 40, "regular", white);
         const auto center = sideX + sideWidth - 70;
         if (model.inset.isEmpty()) {

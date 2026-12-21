@@ -2,7 +2,6 @@
 
 #include "AppIdentity.h"
 #include "AppStorage.h"
-#include "AppUpdater.h"
 #include "BuildIdentity.h"
 #include "ProviderRegistry.h"
 #include "SentryBuildConfig.h"
@@ -22,8 +21,10 @@
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStringList>
+#include <QThread>
 #include <QTimer>
 #include <QUrl>
+#include <atomic>
 #include <QUuid>
 #include <algorithm>
 #include <array>
@@ -124,6 +125,8 @@ constexpr Action hudActions[] = {
     {u"search", "open_search"},
     {u"music:play", "play_selection"},
     {u"player:toggle", "play_pause"},
+    {u"player:pause", "pause"},
+    {u"player:resume", "resume"},
     {u"player:prev", "previous"},
     {u"player:next", "next"},
     {u"player:lyrics", "open_lyrics"},
@@ -183,7 +186,7 @@ QByteArray diagnosticEnvelope(const QString &endpoint, QString *eventIdOut) {
     if (environment.isEmpty()) {
         environment = QStringLiteral("production");
     }
-    const auto version = AppUpdater::currentVersion();
+    const auto version = AppIdentity::currentVersion();
     const auto release = QString::fromLatin1(AppIdentity::Id) + u'@' + version + u'+' +
                          QStringLiteral(RHINE_COMMIT_SHA);
     const auto timestamp = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
@@ -413,7 +416,7 @@ void start(bool playbackService, bool verificationMode) {
         databaseDirectory.clear();
         return;
     }
-    const auto version = AppUpdater::currentVersion();
+    const auto version = AppIdentity::currentVersion();
     const auto release = QString::fromLatin1(AppIdentity::Id) + u'@' + version + u'+' + QStringLiteral(RHINE_COMMIT_SHA);
     const auto environment = qEnvironmentVariable("SENTRY_ENVIRONMENT", QStringLiteral(RHINE_SENTRY_ENVIRONMENT)).trimmed();
     bool validRate = false;
@@ -434,6 +437,25 @@ void start(bool playbackService, bool verificationMode) {
             startupTrace = Platform::beginTrace("Rhine startup", "app.start");
         }
     }
+}
+
+// 启动时已用安装标识记录 started 和会话。撤回前异步限时提交一次，避免阻塞界面线程。
+void flushStartup(std::function<void()> onDone) {
+    static std::atomic<bool> flushed{false};
+    if (!running || flushed.exchange(true)) {
+        if (onDone) {
+            onDone();
+        }
+        return;
+    }
+    auto *worker = QThread::create([callback = std::move(onDone)]() mutable {
+        Platform::flushStartup();
+        if (callback) {
+            callback();
+        }
+    });
+    QObject::connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start();
 }
 
 void stop() {
@@ -707,7 +729,7 @@ void diagnose(bool allowCaptureStart, DiagnosticCallback callback) {
     QNetworkRequest request(target);
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/x-sentry-envelope"));
     request.setHeader(QNetworkRequest::UserAgentHeader,
-                      QStringLiteral("RhineMusicDatabase/") + AppUpdater::currentVersion() +
+                      QStringLiteral("RhineMusicDatabase/") + AppIdentity::currentVersion() +
                           QStringLiteral(" telemetry-diagnostic"));
     request.setRawHeader("X-Sentry-Auth",
                          QByteArrayLiteral("Sentry sentry_version=7, "

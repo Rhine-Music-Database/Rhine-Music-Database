@@ -1,5 +1,6 @@
 #pragma once
 #include <QtGlobal>
+#include <QObject>
 #include "MobileTarget.h"
 
 // 平台特性宏
@@ -9,8 +10,18 @@ inline constexpr bool TouchInterface = true;
 #else
 inline constexpr bool TouchInterface = false;
 #endif
+#if defined(RHINE_APP_STORE) && defined(Q_OS_IOS)
+int musicAuthorization();
+void requestMusicAuthorization(QObject *owner);
+#endif
+#ifdef RHINE_APP_STORE
+inline constexpr bool ExternalPlugins = false;
+#else
+inline constexpr bool ExternalPlugins = true;
+#endif
 #ifdef Q_OS_IOS
 bool isIPad();
+bool isIPhone();
 inline bool desktopHudAvailable() {
     return isIPad();
 }
@@ -18,6 +29,9 @@ bool discRotationAvailable();
 bool textScaleAvailable();
 #else
 inline constexpr bool isIPad() {
+    return false;
+}
+inline constexpr bool isIPhone() {
     return false;
 }
 inline constexpr bool desktopHudAvailable() {
@@ -36,23 +50,32 @@ inline constexpr bool GlobalShortcuts = true;
 #else
 inline constexpr bool GlobalShortcuts = false;
 #endif
+inline constexpr bool PagedSongDetail = true;
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS)
 inline constexpr bool NativeAppleAudio = true;
 #else
 inline constexpr bool NativeAppleAudio = false;
 #endif
 inline constexpr bool SpatialAudio = NativeAppleAudio;
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+inline constexpr bool InterfaceSounds = true;
+#else
 inline constexpr bool InterfaceSounds = false;
-inline constexpr bool AutomaticTransition = false;
+#endif
+#if !defined(Q_OS_ANDROID) && (defined(Q_OS_WIN) || defined(Q_OS_LINUX) || defined(Q_OS_MACOS) || defined(Q_OS_IOS))
+inline constexpr bool DesktopMusicSearch = true;
+#else
+inline constexpr bool DesktopMusicSearch = false;
+#endif
+#if !RHINE_MOBILE && (defined(Q_OS_WIN) || defined(Q_OS_LINUX) || defined(Q_OS_MACOS))
+inline constexpr bool MusicVideo = true;
+#else
+inline constexpr bool MusicVideo = false;
+#endif
 #ifdef Q_OS_WIN
 inline constexpr bool DesktopWallpaper = true;
 #else
 inline constexpr bool DesktopWallpaper = false;
-#endif
-#if !RHINE_MOBILE && (defined(Q_OS_LINUX) || defined(Q_OS_MACOS))
-inline constexpr bool MusicVideo = true;
-#else
-inline constexpr bool MusicVideo = false;
 #endif
 #if RHINE_MOBILE
 // 移动端没有独立的官方客户端可交付，也没有可枚举的本地音乐目录与逐应用音量。

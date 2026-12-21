@@ -13,8 +13,18 @@ project(
     # C is required by the vendored glslang/SPIRV-Tools that compiles the FidelityFX shader permutations at
     # build time.
     LANGUAGES CXX C)
-set(RHINE_APPLICATION_ID "rhine.music.database")
-# 移动端（Android / iOS / iPadOS）没有独立的播放服务进程，也不构建桌面回归。
+include(cmake/Distribution.cmake)
+option(RHINE_ECHO_SIREN_TEST "Enable the native Siren source in local Echo test builds" OFF)
+if(RHINE_ECHO_SIREN_TEST AND (NOT RHINE_DISTRIBUTION STREQUAL "appstore" OR RHINE_RELEASE_BUILD))
+    message(FATAL_ERROR "Siren test mode requires a non-release Echo build")
+endif()
+add_compile_definitions(RHINE_ENABLE_D3D12_BACKEND=$<BOOL:${RHINE_ENABLE_D3D12_BACKEND}>)
+if(RHINE_DISTRIBUTION STREQUAL "appstore")
+    set(RHINE_APPLICATION_ID "echo.music.database")
+else()
+    set(RHINE_APPLICATION_ID "rhine.music.database")
+endif()
+# Android 与 iOS 都没有独立播放服务；Android 仍保留自己的共享测试与 native 目标。
 if(IOS OR ANDROID)
     set(RHINE_MOBILE_PLATFORM TRUE)
 else()
@@ -69,7 +79,6 @@ endif()
 if(NOT TARGET Qt6::MultimediaPrivate)
     find_package(Qt6MultimediaPrivate REQUIRED)
 endif()
-option(RHINE_ENABLE_SQL_CACHE "Enable the QSQLITE disk cache when available" ON)
 if(RHINE_ENABLE_SQL_CACHE)
     find_package(Qt6Sql 6.12 QUIET)
 endif()
@@ -105,11 +114,30 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(taglib)
 # AMD FidelityFX（FSR3 组件 + Vulkan 后端）。 SDK 目标由 RhineMusicDatabase 链接，见文件末尾的
 # FidelityFX::SDK 段。
-include(cmake/FidelityFX.cmake)
-# 自维护源码和锁定的二维码库构成独立应用目标。
-set(RHINE_APP_SOURCES
-    Qt/src/AppUpdater.cpp
-    Qt/src/AppUpdater.h
+if(RHINE_ENABLE_FIDELITYFX)
+    include(cmake/FidelityFX.cmake)
+endif()
+# 仅需 Qt Core 的插件包、市场元数据和事务逻辑。
+set(RHINE_PLUGIN_CORE_SOURCES
+    Qt/src/PluginInstaller.cpp
+    Qt/src/PluginInstaller.h
+    Qt/src/PluginPackage.cpp
+    Qt/src/PluginPackage.h
+    Qt/src/PluginMarketRelease.h
+    Qt/src/PluginMarketSource.cpp
+    Qt/src/PluginMarketSource.h)
+# 桌面播放服务与 iOS 进程内播放共用。此层不依赖 HUD、Qt Quick 或渲染资源。
+if(RHINE_DISTRIBUTION STREQUAL "appstore")
+    set(RHINE_INSTALL_SESSION_SOURCE Qt/src/HostPluginsDisabled.cpp)
+else()
+    set(RHINE_INSTALL_SESSION_SOURCE Qt/src/HostPlugins.cpp)
+endif()
+
+set(RHINE_PLAYBACK_SOURCES
+    ${RHINE_PLUGIN_CORE_SOURCES}
+    Qt/src/AppIdentity.cpp
+    Qt/src/AppIdentity.h
+    Qt/src/PlaybackCapabilities.h
     Qt/src/AudioPlayer.cpp
     Qt/src/AudioPlayer.h
     Qt/src/AudioSpectrum.cpp
@@ -126,23 +154,6 @@ set(RHINE_APP_SOURCES
     Qt/src/PlaybackDiagnostics.h
     Qt/src/AppStorage.cpp
     Qt/src/AppStorage.h
-    Qt/src/DiscGeometry.cpp
-    Qt/src/DiscGeometry.h
-    Qt/src/FrameProfiler.cpp
-    Qt/src/FrameProfiler.h
-    Qt/src/ProcessMetrics.cpp
-    Qt/src/ProcessMetrics.h
-    Qt/src/NativeCards.cpp
-    Qt/src/NativeCards.h
-    Qt/src/NativePicking.cpp
-    Qt/src/NativePicking.h
-    Qt/src/UiMotion.cpp
-    Qt/src/UiMotion.h
-    Qt/tests/NativeHostChecks.cpp
-    Qt/tests/NativeMusicChecks.cpp
-    Qt/tests/SessionChecks.cpp
-    Qt/src/Icon.cpp
-    Qt/src/main.cpp
     Qt/src/PlaybackConnection.cpp
     Qt/src/PlaybackConnection.h
     Qt/src/Host.cpp
@@ -151,18 +162,24 @@ set(RHINE_APP_SOURCES
     Qt/src/MusicApi.h
     Qt/src/ProviderRegistry.cpp
     Qt/src/ProviderRegistry.h
-    Qt/src/HostPlugins.cpp
-    Qt/src/PluginInstaller.cpp
-    Qt/src/PluginInstaller.h
-    Qt/src/CommentsController.cpp
-    Qt/src/CommentsController.h
+    Qt/src/AccountService.cpp
+    Qt/src/AccountService.h
+    Qt/src/MusicProviders.cpp
+    Qt/src/MusicProviders.h
+    Qt/src/PluginService.cpp
+    Qt/src/PluginService.h
+    ${RHINE_INSTALL_SESSION_SOURCE}
+    Qt/src/PluginControl.cpp
+    Qt/src/PluginControl.h
+    Qt/src/NodeExecutable.h
     Qt/src/LyricsController.cpp
     Qt/src/LyricsController.h
-    Qt/src/MusicSession.cpp
     Qt/src/MusicPlayer.cpp
     Qt/src/MusicPlayer.h
     Qt/src/PlaybackQueue.cpp
     Qt/src/PlaybackQueue.h
+    Qt/src/PlaybackReporter.cpp
+    Qt/src/PlaybackReporter.h
     Qt/src/storage/StorageCoordinator.cpp
     Qt/src/storage/StorageCoordinator.h
     Qt/src/storage/AudioCacheStore.cpp
@@ -171,8 +188,27 @@ set(RHINE_APP_SOURCES
     Qt/src/storage/CacheManager.h
     Qt/src/storage/CacheDatabase.cpp
     Qt/src/storage/CacheDatabase.h
+    Qt/src/Platform.cpp
+    vendor/qrcodegen/qrcodegen.cpp)
+# 资料库、场景状态和原生 HUD 由应用及回归共用。
+set(RHINE_CORE_SOURCES
+    Qt/src/DiscGeometry.cpp
+    Qt/src/DiscGeometry.h
+    Qt/src/ProcessMetrics.cpp
+    Qt/src/ProcessMetrics.h
+    Qt/src/NativeCards.cpp
+    Qt/src/NativeCards.h
+    Qt/src/NativePicking.cpp
+    Qt/src/NativePicking.h
+    Qt/src/UiMotion.cpp
+    Qt/src/UiMotion.h
+    Qt/src/CommentsController.cpp
+    Qt/src/CommentsController.h
+    Qt/src/MusicSession.cpp
     Qt/src/storage/RenderCacheStorage.cpp
     Qt/src/storage/RenderCacheStorage.h
+    Qt/src/TransitionPcm.cpp
+    Qt/src/TransitionPcm.h
     Qt/src/MusicData.cpp
     Qt/src/MusicData.h
     Qt/src/LocalMusicLibrary.cpp
@@ -183,8 +219,10 @@ set(RHINE_APP_SOURCES
     Qt/src/MusicSiren.cpp
     Qt/src/NativeHudLocal.cpp
     Qt/src/MusicLibrary.cpp
+    Qt/src/MusicSearch.cpp
     Qt/src/MusicArchive.cpp
     Qt/src/MusicLibrary.h
+    Qt/src/MusicGrouping.h
     Qt/src/NativeHud.h
     Qt/src/NativeHudShortcuts.cpp
     Qt/src/GlobalShortcuts.cpp
@@ -203,6 +241,7 @@ set(RHINE_APP_SOURCES
     Qt/src/ResponsiveHudLayout.h
     Qt/src/NativeHud.cpp
     Qt/src/NativeHudController.cpp
+    Qt/src/NativeHudOnboarding.cpp
     Qt/src/UiSoundFeedback.cpp
     Qt/src/UiSoundFeedback.h
     Qt/src/NativeHudMusic.cpp
@@ -210,6 +249,9 @@ set(RHINE_APP_SOURCES
     Qt/src/NativeHudDetail.cpp
     Qt/src/NativeHudComments.cpp
     Qt/src/SongDetailCard.cpp
+    Qt/src/hud/HudTheme.cpp
+    Qt/src/hud/themes/rhine/RhineTheme.cpp
+    Qt/src/hud/themes/glass/GlassTheme.cpp
     Qt/src/CollectionDetailCard.cpp
     Qt/src/NativeHudPlayer.cpp
     Qt/src/SleepTimerController.h
@@ -267,11 +309,29 @@ set(RHINE_APP_SOURCES
     Qt/src/MusicMutation.cpp
     Qt/src/MusicDiscover.cpp
     Qt/src/MusicDiscover.h
-    Qt/src/Platform.cpp
-    Qt/src/Engine.cpp
-    Qt/src/Engine.h
     Qt/src/DeferredWindowTransition.cpp
     Qt/src/DeferredWindowTransition.h
+    Qt/src/ArchiveTextureWorker.cpp
+    Qt/src/ArchiveTextureWorker.h
+    Qt/src/DiscLabelCache.cpp
+    Qt/src/DiscLabelCache.h
+    Qt/src/Glyphs.cpp
+    Qt/src/Glyphs.h)
+if(RHINE_DISTRIBUTION STREQUAL "appstore")
+    list(REMOVE_ITEM RHINE_CORE_SOURCES Qt/src/NativeHudBoot.cpp Qt/src/BootTimeline.cpp)
+    list(APPEND RHINE_CORE_SOURCES Qt/src/BootDisabled.cpp)
+endif()
+# 只有窗口应用持有呈现后端、帧生成及应用自测入口。
+set(RHINE_APP_SOURCES
+    Qt/src/FrameProfiler.cpp
+    Qt/src/FrameProfiler.h
+    Qt/tests/NativeHostChecks.cpp
+    Qt/tests/NativeMusicChecks.cpp
+    Qt/tests/SessionChecks.cpp
+    Qt/src/Icon.cpp
+    Qt/src/main.cpp
+    Qt/src/Engine.cpp
+    Qt/src/Engine.h
     Qt/src/Hud.cpp
     Qt/src/Hud.h
     Qt/src/LyricsBackdrop.cpp
@@ -281,10 +341,6 @@ set(RHINE_APP_SOURCES
     Qt/src/render/MotionPass.cpp
     Qt/src/render/MotionPass.h
     Qt/src/render/RenderModePolicy.h
-    Qt/src/render/ScenePostProcess.cpp
-    Qt/src/render/ScenePostProcess.h
-    Qt/src/fsr/Fsr3Backend.cpp
-    Qt/src/fsr/Fsr3Backend.h
     Qt/src/render/SceneLayerHost.cpp
     Qt/src/render/SceneLayerHost.h
     Qt/src/render/PresentationWindow.cpp
@@ -304,32 +360,38 @@ set(RHINE_APP_SOURCES
     Qt/src/Glyphs.cpp
     Qt/src/Glyphs.h
     vendor/qrcodegen/qrcodegen.cpp)
+if(NOT APPLE)
+    list(APPEND RHINE_APP_SOURCES
+         Qt/src/render/ScenePostProcess.cpp
+         Qt/src/render/ScenePostProcess.h
+         Qt/src/fsr/Fsr3Backend.cpp
+         Qt/src/fsr/Fsr3Backend.h)
+endif()
 list(TRANSFORM RHINE_APP_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 # PCM output is shared by the playback service and hardware-independent regressions.
 add_library(
     RhineAudioOutput STATIC Qt/src/AudioOutputFormat.cpp Qt/src/AudioOutputFormat.h Qt/src/AudioResampler.cpp
                             Qt/src/AudioResampler.h Qt/src/AudioPcmOutput.cpp Qt/src/AudioPcmOutput.h)
 target_include_directories(RhineAudioOutput PUBLIC Qt/src)
+target_compile_definitions(RhineAudioOutput PUBLIC RHINE_DSP=$<BOOL:${RHINE_ENABLE_DSP}>)
 target_link_libraries(RhineAudioOutput PUBLIC Qt6::Core Qt6::Multimedia)
-# 原生业务和场景由应用与独立回归共用，测试不需要复制整套源码目标。 FSR 与 FG 后端只被渲染器使用，跟 RhiScene 一起留在应用目标里，避免把 FidelityFX 与 Vulkan
-# 链接进每个回归测试。过滤条件必须同时覆盖 /fsr/ 与 /fg/：这两处的实现依赖 Qt6::Quick 与 GuiPrivate，而 RhineCore 只链
-# Core/Gui/Network/Concurrent/Multimedia。
-set(RHINE_CORE_SOURCES ${RHINE_APP_SOURCES})
-list(FILTER RHINE_CORE_SOURCES EXCLUDE REGEX
-     "/(main|Engine|Icon|RhiScene|Hud|LyricsBackdrop|FrameProfiler)\\.(cpp|h)$|/tests/|/fsr/|/fg/|/render/")
-list(REMOVE_ITEM RHINE_APP_SOURCES ${RHINE_CORE_SOURCES})
+# 原生业务和场景由应用与独立回归共用，测试不需要复制整套源码目标。 HUD、场景与渲染后端依赖 Qt6::Quick/GuiPrivate；
+# RhineCore 只链 Core/Gui/Network/Concurrent/Multimedia，因此这些目标留在主程序。
+set(RHINE_APP_COMPILED_SOURCES ${RHINE_APP_SOURCES})
+list(FILTER RHINE_APP_COMPILED_SOURCES EXCLUDE REGEX
+     "/(main|Engine|Icon|Hud|LyricsBackdrop|FrameProfiler|NativeScene[^/]*|RhiScene)\\.(cpp|h)$|/tests/|/fsr/|/fg/|/render/")
+list(APPEND RHINE_CORE_SOURCES ${RHINE_APP_COMPILED_SOURCES})
+list(REMOVE_ITEM RHINE_APP_SOURCES ${RHINE_APP_COMPILED_SOURCES})
 # 场景、字形、资料库与 HUD 由主应用目标直接链接。
 set(RHINE_SYSTEM_CORE RhineCore)
-if(NOT RHINE_MOBILE_PLATFORM)
-    set(RHINE_PLAYBACK_SOURCES ${RHINE_CORE_SOURCES})
-    list(
-        FILTER
-        RHINE_PLAYBACK_SOURCES
-        INCLUDE
-        REGEX
-        "/(AppUpdater|AppStorage|AudioPlayer|AudioSpectrum|HttpAudioStream|AudioCacheSession|AudioCacheDevice|LocalAudioCacheProxy|PlaybackDiagnostics|PlaybackConnection|Host|HostPlugins|MusicApi|MusicPlayer|PlaybackQueue|LyricsController|Platform|ProviderRegistry|PluginInstaller)\\.(cpp|h)$|/storage/(CacheDatabase|CacheManager|StorageCoordinator|AudioCacheStore)\\.(cpp|h)$|/qrcodegen\\.cpp$"
-    )
-    list(REMOVE_ITEM RHINE_CORE_SOURCES ${RHINE_PLAYBACK_SOURCES})
+# Android links every business symbol through the main shared module. Emit the
+# static archive as a single object so cycles between the app and RhineCore
+# cannot drop members before the shared-object link completes.
+if(ANDROID AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+endif()
+if(RHINE_MOBILE_PLATFORM)
+    list(APPEND RHINE_CORE_SOURCES ${RHINE_PLAYBACK_SOURCES})
+else()
     add_library(RhinePlaybackCore STATIC ${RHINE_PLAYBACK_SOURCES})
     target_include_directories(
         RhinePlaybackCore
@@ -350,6 +412,37 @@ if(NOT RHINE_MOBILE_PLATFORM)
     set(RHINE_SYSTEM_CORE RhinePlaybackCore)
 endif()
 add_library(RhineCore STATIC ${RHINE_CORE_SOURCES})
+if(RHINE_DISTRIBUTION STREQUAL "appstore")
+    target_compile_definitions(RhineCore PUBLIC RHINE_APP_STORE=1)
+    if(RHINE_ECHO_SIREN_TEST)
+        target_sources(RhineCore PRIVATE Qt/src/EchoSiren.cpp)
+        target_compile_definitions(RhineCore PUBLIC RHINE_ECHO_SIREN_TEST=1)
+    endif()
+endif()
+if(RHINE_ENABLE_DSP)
+    target_sources(RhineCore PRIVATE Qt/src/AcousticTuning.cpp Qt/src/AcousticTuning.h
+                                    Qt/src/AutoEq.cpp Qt/src/AutoEq.h)
+    qt_add_resources(RhineCore "rhine_autoeq" PREFIX "/autoeq" BASE "vendor/flick/autoeq"
+        FILES vendor/flick/autoeq/autoeq_catalog.json vendor/flick/autoeq/index.md vendor/flick/autoeq/LICENSE)
+endif()
+if(RHINE_ENABLE_SENTRY)
+    target_sources(${RHINE_SYSTEM_CORE} PRIVATE Qt/src/MusicPlayerTelemetry.cpp)
+endif()
+target_compile_definitions(${RHINE_SYSTEM_CORE} PUBLIC RHINE_UPDATER=$<BOOL:${RHINE_ENABLE_UPDATER}>)
+if(RHINE_ENABLE_UPDATER)
+    target_sources(RhineCore PRIVATE Qt/src/AppUpdater.cpp Qt/src/AppUpdater.h)
+endif()
+qt_add_resources(RhineCore "rhine_hud" PREFIX "/hud" BASE "Assets/hud" FILES Assets/hud/quality-disc.png)
+if(APPLE AND NOT IOS)
+    target_sources(RhineCore PRIVATE Qt/src/MacMenuBar.cpp Qt/src/MacMenuBar.h
+                                     Qt/src/MacMenuBarSettings.h Qt/src/NativeHudMenuBarLyrics.cpp)
+endif()
+if(ANDROID)
+    target_link_options(RhineCore INTERFACE "LINKER:--whole-archive" "LINKER:--no-whole-archive")
+endif()
+# QQuickRhiItem is a public Quick API used by the scene; headers-only targets
+# still need the Qt6::Quick usage requirements for AUTOMOC and compilation.
+target_link_libraries(RhineCore PUBLIC Qt6::Quick)
 target_include_directories(
     RhineCore
     PUBLIC Qt/src
@@ -357,12 +450,16 @@ target_include_directories(
             "${taglib_SOURCE_DIR}/taglib/toolkit" "${taglib_BINARY_DIR}")
 target_compile_definitions(
     RhineCore PUBLIC RHINE_APPLICATION_ID="${RHINE_APPLICATION_ID}" RHINE_VERSION="${PROJECT_VERSION}"
-                     RHINE_RELEASE_BUILD=$<BOOL:${RHINE_RELEASE_BUILD}>)
+                     RHINE_RELEASE_BUILD=$<BOOL:${RHINE_RELEASE_BUILD}>
+                     RHINE_UPDATER=$<BOOL:${RHINE_ENABLE_UPDATER}>)
 target_link_libraries(
     RhineCore
     PUBLIC RhineAudioOutput Qt6::Core Qt6::Gui Qt6::Network Qt6::Concurrent Qt6::Multimedia
            $<$<PLATFORM_ID:Linux>:Qt6::DBus>
     PRIVATE Qt6::MultimediaPrivate tag)
+if(NOT RHINE_MOBILE_PLATFORM)
+    target_link_libraries(RhineCore PUBLIC RhinePlaybackCore)
+endif()
 target_compile_definitions(${RHINE_SYSTEM_CORE} PUBLIC RHINE_SQL_CACHE=$<BOOL:${RHINE_SQL_CACHE}>)
 if(RHINE_SQL_CACHE)
     target_link_libraries(${RHINE_SYSTEM_CORE} PRIVATE Qt6::Sql)
@@ -418,18 +515,54 @@ if(RHINE_FFX_VK_AVAILABLE AND RHINE_FFX_SHADER_BLOBS_AVAILABLE)
     target_sources(RhineMusicDatabase PRIVATE Qt/src/fg/VulkanPresenter.cpp Qt/src/fg/VulkanPresenter.h
                                               Qt/src/render/VulkanPresentationBackend.cpp)
 endif()
+# 没有 Vulkan SDK 的开发机也要把 Vulkan 后端编进来，否则 main.cpp 的 __has_include
+# 判负、vulkanUsable() 恒假，程序会静默回退到平台默认后端。子模块只提供头文件；
+# 系统装了 SDK 时优先用系统版本，避免两套头文件混用。运行期是否有可用设备仍由
+# vulkanDeviceAvailable() 探测决定。
+if(NOT APPLE AND NOT Vulkan_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vulkan-headers/include/vulkan/vulkan.h")
+    target_include_directories(RhineMusicDatabase PRIVATE third_party/vulkan-headers/include)
+endif()
 target_include_directories(RhineMusicDatabase PRIVATE vendor/qrcodegen Qt/src)
-qt_add_resources(
-    RhineMusicDatabase
-    "rhine_animation"
-    PREFIX
-    "/animation"
-    BASE
-    "Assets/animation"
-    FILES
-    Assets/animation/boot-tracks.json)
+if(RHINE_DISTRIBUTION STREQUAL "appstore")
+    qt_add_resources(RhineMusicDatabase "echo_ui_audio" PREFIX "/ui-audio" BASE "Assets/audio/ui"
+                     FILES Assets/audio/ui/archive-select.wav Assets/audio/ui/window-transition.wav)
+elseif(WIN32 OR IOS OR (APPLE AND NOT RHINE_MOBILE_PLATFORM))
+    qt_add_resources(
+        RhineMusicDatabase
+        "rhine_ui_audio"
+        PREFIX
+        "/ui-audio"
+        BASE
+        "Assets/audio/ui"
+        FILES
+        Assets/audio/ui/archive-select.wav
+        Assets/audio/ui/startup-voice-1.wav
+        Assets/audio/ui/startup-voice-2.wav
+        Assets/audio/ui/startup-voice-3.wav
+        Assets/audio/ui/startup-voice-4.wav
+        Assets/audio/ui/startup-voice-5.wav
+        Assets/audio/ui/startup-voice-6.wav
+        Assets/audio/ui/startup-voice-7.wav
+        Assets/audio/ui/startup-voice-8.wav
+        Assets/audio/ui/window-transition.wav)
+endif()
+if(NOT RHINE_DISTRIBUTION STREQUAL "appstore")
+    qt_add_resources(
+        RhineMusicDatabase
+        "rhine_animation"
+        PREFIX
+        "/animation"
+        BASE
+        "Assets/animation"
+        FILES
+        Assets/animation/boot-tracks.json)
+endif()
 qt_add_resources(RhineMusicDatabase "rhine_case" PREFIX "/models" BASE "Assets/models"
                  FILES Assets/models/glass-surface.png)
+set(RHINE_PLATFORM_ICONS)
+if(RHINE_MAC_MENU_BAR)
+    list(APPEND RHINE_PLATFORM_ICONS Assets/icons/menubar-infinity.png Assets/icons/menubar-infinity.svg)
+endif()
 qt_add_resources(
     RhineMusicDatabase
     "rhine_icons"
@@ -438,7 +571,31 @@ qt_add_resources(
     BASE
     "Assets/icons"
     FILES
-    Assets/icons/icon-256.png)
+    Assets/icons/icon-256.png
+    Assets/icons/icon-1024.png)
+# 首次引导的外壳预览是引擎离线渲染的画面。商店版经典外壳不含铭文，使用单独的两张。
+set(RHINE_ONBOARDING_IMAGES Assets/onboarding/case-glass.png)
+if(RHINE_DISTRIBUTION STREQUAL "appstore")
+    list(APPEND RHINE_ONBOARDING_IMAGES Assets/onboarding/echo-light.png Assets/onboarding/echo-dark.png)
+else()
+    list(APPEND RHINE_ONBOARDING_IMAGES Assets/onboarding/case-light.png Assets/onboarding/case-dark.png)
+endif()
+qt_add_resources(
+    RhineMusicDatabase
+    "rhine_onboarding"
+    PREFIX
+    "/onboarding"
+    BASE
+    "Assets/onboarding"
+    FILES
+    ${RHINE_ONBOARDING_IMAGES})
+# Darwin 独立使用 MetalFX 和 MetalTemporalResolve。保留共享运动、合成与光学资源。
+set(RHINE_POST_SHADERS)
+if(RHINE_SCENE_POST_PROCESS)
+    list(APPEND RHINE_POST_SHADERS Qt/shaders/quad.vert Qt/shaders/copyColor.frag
+         Qt/shaders/aaFragment.frag Qt/shaders/taa.frag
+         Qt/shaders/fsr1_easu.frag Qt/shaders/fsr1_rcas.frag)
+endif()
 # 着色器按原通道顺序打包，所有后端使用同一份公式。 GLSL 130 兼容软件 OpenGL，其他后端仍保留原有版本。
 qt_add_shaders(
     RhineMusicDatabase
@@ -450,20 +607,26 @@ qt_add_shaders(
     GLSL
     "130,150,300es"
     FILES
-    Qt/shaders/quad.vert
-    Qt/shaders/copyColor.frag
+    ${RHINE_POST_SHADERS}
     Qt/shaders/lyricsBackdrop.vert
     Qt/shaders/lyricsBackdrop.frag
-    Qt/shaders/aaFragment.frag
-    Qt/shaders/taa.frag
     Qt/shaders/motion.vert
     Qt/shaders/velocity.frag
-    Qt/shaders/fsr1_easu.frag
-    Qt/shaders/fsr1_rcas.frag
     Qt/shaders/fgComposite.vert
     Qt/shaders/fgComposite.frag)
 # 唯一场景的烘焙材质与最终合成着色器
+set(RHINE_WARP_SHADERS)
+if(RHINE_WARP_PROBE)
+    list(APPEND RHINE_WARP_SHADERS
+         Qt/shaders/enhancement/opticalWarp.frag
+         Qt/shaders/enhancement/opticalWarpEarly.frag
+         Qt/shaders/enhancement/opticalWarpLate.frag
+         Qt/shaders/enhancement/opticalWarpDebug.frag)
+endif()
 set(RHINE_OPTICAL_SHADER_DEFINES)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    list(APPEND RHINE_OPTICAL_SHADER_DEFINES RHINE_SINGLE_PASS_MOTION=1)
+endif()
 # Android 合成层轻量化：最终合成的 3x3 二项柔化在采样半径 k==1 时折叠成四次半纹素 双线性采样（9 -> 4 次纹理读取）。DEFINES 是 CMake 配置期参数，Android 与桌面/iOS
 # 是 各自独立的构建树，因此这个宏只会进入 Android 的 qsb 烘焙，其它平台的着色器产物 与改动前逐字节相同，无需另起 /opticalMobile 变体、也不用在运行期切换 qrc 路径。 关掉只需
 # -DRHINE_ANDROID_QUAD_FOLD=OFF 重新配置（不改源码、不动其它平台）。
@@ -497,10 +660,7 @@ qt_add_shaders(
     Qt/shaders/enhancement/opticalQuad.vert
     Qt/shaders/enhancement/opticalSurface.frag
     Qt/shaders/enhancement/opticalFinalFragment.frag
-    Qt/shaders/enhancement/opticalWarp.frag
-    Qt/shaders/enhancement/opticalWarpEarly.frag
-    Qt/shaders/enhancement/opticalWarpLate.frag
-    Qt/shaders/enhancement/opticalWarpDebug.frag
+    ${RHINE_WARP_SHADERS}
     Qt/shaders/enhancement/opticalSurfaceNoMrt.frag)
 qt_add_shaders(
     RhineMusicDatabase
@@ -535,18 +695,124 @@ target_link_libraries(
             Qt6::Network
             Qt6::Concurrent
             Qt6::Multimedia)
+if(NOT RHINE_MOBILE_PLATFORM)
+    target_sources(RhineMusicDatabase PRIVATE Qt/tests/PlaybackServiceChecks.cpp
+                                              Qt/tests/WindowTransitionChecks.cpp)
+    # 后台可执行文件不链接 Qt Quick、QML 或任何渲染资源。
+    qt_add_executable(
+        RhinePlaybackService
+        Qt/src/playback_main.cpp
+        Qt/src/PlaybackService.cpp
+        Qt/src/PlaybackService.h
+        Qt/src/InterfaceSession.cpp
+        Qt/src/InterfaceSession.h)
+    target_link_libraries(RhinePlaybackService PRIVATE RhinePlaybackCore)
+    target_include_directories(RhinePlaybackService PRIVATE Qt/src)
+    qt_add_resources(
+        RhinePlaybackService
+        "service_icons"
+        PREFIX
+        "/icons"
+        BASE
+        "Assets/icons"
+        FILES
+        Assets/icons/icon-256.png)
+    if(UNIX)
+        set_target_properties(RhinePlaybackService PROPERTIES INSTALL_RPATH "\$ORIGIN/../lib")
+        install(TARGETS RhinePlaybackService RUNTIME DESTINATION bin)
+    endif()
+    add_dependencies(RhineMusicDatabase RhinePlaybackService)
+endif()
 if(ANDROID)
     # 平台源码、Node 运行时、包元数据与内嵌资源都在 Qt/Android.cmake 里装配。 放在 APPLE/UNIX 之前：Android 同时满足 UNIX，走错分支会把
     # PlatformLinux.cpp 编进来（它按桌面目录查找 orpheus:// 处理器）。
     include(Qt/Android.cmake)
     # 段错误诊断链的 logd 通道：liblog 的写路径无内存分配，崩溃处理器内可用。
     target_link_libraries(RhineMusicDatabase PRIVATE log)
+elseif(IOS)
+    message(FATAL_ERROR "iOS Qt builds are no longer supported")
 elseif(APPLE)
+    # The desktop Qt build is intentionally unsupported on this branch.
     message(FATAL_ERROR "macOS desktop Qt builds are no longer supported")
 elseif(UNIX)
-    message(FATAL_ERROR "Linux desktop Qt builds are no longer supported")
+    # Linux 复用同一份原生场景实现；凭据、协议交付和媒体集成由本平台文件补齐。
+    target_sources(${RHINE_SYSTEM_CORE} PRIVATE Qt/src/PlatformLinux.cpp)
+    # 显卡选择：Linux 把序号翻译成驱动认识的环境变量，且必须在 QGuiApplication
+    # 之前完成，所以单独成文件、只挂主程序。
+    target_sources(RhineMusicDatabase PRIVATE Qt/src/LinuxGraphics.cpp)
+    # Vulkan 呈现能力探测（DRI3）：只挂主程序，X11 相关逻辑不进入播放服务。
+    target_sources(RhineMusicDatabase PRIVATE Qt/src/LinuxX11.cpp Qt/src/LinuxX11.h)
+    # 安装后的程序按 AppImage 前缀查找同级 Qt 运行时；构建树仍用 CMake 生成的 kit 路径，
+    # 否则 CI 中装在独立目录的 Qt 会在运行测试时找不到。
+    set_target_properties(RhineMusicDatabase PROPERTIES INSTALL_RPATH "$ORIGIN/../lib")
+    install(TARGETS RhineMusicDatabase RUNTIME DESTINATION bin)
 else()
-    message(FATAL_ERROR "Only Android Qt builds are supported")
+    message(FATAL_ERROR "Only Android and Linux Qt builds are supported")
+endif()
+if(APPLE)
+    target_sources(
+        RhineMusicDatabase
+        PRIVATE Qt/src/render/MetalFxBackend.mm Qt/src/render/MetalFxBackend.h
+                Qt/src/render/MetalRenderDiagnostics.mm Qt/src/render/MetalRenderDiagnostics.h
+                Qt/src/render/MetalTemporalResolve.cpp Qt/src/render/MetalTemporalResolve.h
+                Qt/src/render/FrameGenerator.h Qt/src/render/SceneResources.h)
+    if(RHINE_MAC_MENU_BAR)
+        target_sources(RhineMusicDatabase PRIVATE Qt/src/MacMenuBar.mm)
+    endif()
+    target_link_libraries(RhineMusicDatabase PRIVATE "-framework Metal")
+    if(NOT IOS)
+        find_library(RHINE_METALFX_FRAMEWORK MetalFX)
+        if(RHINE_METALFX_FRAMEWORK)
+            target_link_libraries(RhineMusicDatabase PRIVATE "-weak_framework MetalFX")
+        endif()
+    endif()
+    target_compile_options(RhineMusicDatabase PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+endif()
+if(WIN32)
+    target_sources(RhineCore PRIVATE Qt/src/GlobalShortcutsWindows.cpp)
+    target_link_libraries(RhineCore PRIVATE user32 winmm)
+    add_library(
+        RhineWindowsTransition STATIC
+        Qt/src/TransitionPcm.cpp Qt/src/WindowsTransitionPlan.cpp Qt/src/WindowsTransitionAudio.cpp
+        Qt/src/WindowsTransitionPlayer.cpp Qt/src/AppleTransitionMedia.cpp)
+    target_include_directories(RhineWindowsTransition PUBLIC Qt/src)
+    target_link_libraries(RhineWindowsTransition PUBLIC Qt6::Core Qt6::Network Qt6::Multimedia
+                                                        RhineAudioOutput)
+    target_compile_options(RhineWindowsTransition PRIVATE /utf-8)
+    target_link_libraries(${RHINE_SYSTEM_CORE} PRIVATE RhineWindowsTransition)
+endif()
+if(APPLE)
+    target_sources(RhineCore PRIVATE Qt/src/UiSoundOutputApple.mm Qt/src/UiSoundOutputApple.h
+                                     Qt/src/AppleHudGlass.mm Qt/src/AppleHudGlass.h)
+    target_link_libraries(RhineCore PRIVATE "-framework AVFAudio" "-framework QuartzCore")
+    target_compile_options(RhineCore PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+    add_library(
+        RhineApplePlayback STATIC
+        Qt/src/AppleAudioPlayer.mm Qt/src/AppleTransitionPlan.mm Qt/src/TransitionPcm.cpp
+        Qt/src/AppleTransitionMedia.cpp Qt/src/AppleTransitionAudio.mm)
+    target_compile_definitions(RhineApplePlayback PUBLIC RHINE_DSP=$<BOOL:${RHINE_ENABLE_DSP}>)
+    if(RHINE_ENABLE_DSP)
+        target_sources(RhineApplePlayback PRIVATE Qt/src/AppleDsp.mm)
+        target_link_libraries(RhineApplePlayback PRIVATE RhineDsp "-framework MediaToolbox")
+    endif()
+    target_link_libraries(
+        RhineApplePlayback
+        PRIVATE
+                Qt6::Core
+                Qt6::Network
+                Qt6::Multimedia
+                "-framework AVFoundation"
+                "-framework CoreMedia"
+                "-framework Foundation"
+                "-framework AVFAudio")
+    target_compile_options(RhineApplePlayback PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+    set_target_properties(RhineApplePlayback PROPERTIES XCODE_ATTRIBUTE_CLANG_ENABLE_OBJC_ARC YES)
+    if(NOT IOS)
+        target_sources(RhineCore PRIVATE Qt/src/GlobalShortcutsMac.mm)
+        target_link_libraries(RhineCore PRIVATE "-framework Carbon")
+        target_link_libraries(RhineApplePlayback PRIVATE "-framework CoreAudio")
+    endif()
+    target_link_libraries(${RHINE_SYSTEM_CORE} PRIVATE RhineApplePlayback)
 endif()
 if(ANDROID AND RHINE_FLUTTER_HOST_ONLY)
     # Qt resolves the package source directory relative to the target source
@@ -567,6 +833,13 @@ if(ANDROID AND RHINE_FLUTTER_HOST_ONLY)
         endforeach()
     endfunction()
 endif()
+if(NOT RHINE_MOBILE_PLATFORM)
+    target_sources(RhineMusicDatabase PRIVATE Qt/src/MvController.cpp Qt/src/MvController.h
+                                              Qt/src/DesktopWallpaper.cpp Qt/src/DesktopWallpaper.h
+                                              Qt/src/DesktopTray.cpp Qt/src/DesktopTray.h
+                                              Qt/src/TrayIcon.h)
+    target_link_libraries(RhineMusicDatabase PRIVATE Qt6::Widgets)
+endif()
 qt_finalize_executable(RhineMusicDatabase)
 # Android（FLUTTER-ONLY-ANDROID-20261117）：Android 包只由 Flutter 工程产出，Qt 侧只编 native。
 # RHINE_FLUTTER_HOST_ONLY=ON 时终结器仍会建出 ${target}_make_apk / _make_aab 等打包 target，
@@ -579,6 +852,32 @@ if(RHINE_MOBILE_PLATFORM)
     return()
 endif()
 enable_testing()
+if(RHINE_ENABLE_DSP)
+    add_executable(RhineDspRegression Qt/tests/DspChecks.cpp)
+    target_link_libraries(RhineDspRegression PRIVATE RhineDsp)
+    add_test(NAME qt_dsp_regression COMMAND RhineDspRegression)
+endif()
+if(TARGET RhineAppleDspRegression)
+    add_test(NAME qt_apple_dsp_regression COMMAND RhineAppleDspRegression)
+endif()
+qt_add_executable(RhineProviderRegression Qt/tests/ProviderChecks.cpp
+                  Qt/src/ProviderRegistry.cpp Qt/src/AccountService.cpp)
+target_include_directories(RhineProviderRegression PRIVATE Qt/src)
+target_link_libraries(RhineProviderRegression PRIVATE Qt6::Core)
+if(MSVC)
+    target_compile_options(RhineProviderRegression PRIVATE /utf-8)
+endif()
+add_test(NAME qt_provider_regression COMMAND RhineProviderRegression)
+
+# 独立链接保证市场解析和安装事务不依赖 Host、网络或 Node。
+qt_add_executable(RhinePluginMarketRegression Qt/tests/PluginMarketChecks.cpp ${RHINE_PLUGIN_CORE_SOURCES})
+target_include_directories(RhinePluginMarketRegression PRIVATE Qt/src)
+target_link_libraries(RhinePluginMarketRegression PRIVATE Qt6::Core)
+if(MSVC)
+    target_compile_options(RhinePluginMarketRegression PRIVATE /utf-8)
+endif()
+add_test(NAME qt_plugin_market_regression COMMAND RhinePluginMarketRegression)
+
 qt_add_executable(
     RhinePlatformRegression
     Qt/tests/PlatformRegression.cpp
@@ -610,8 +909,22 @@ if(WIN32)
     target_include_directories(RhineWindowsWindowSizeRegression PRIVATE Qt/src)
     target_compile_options(RhineWindowsWindowSizeRegression PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
     target_link_libraries(RhineWindowsWindowSizeRegression PRIVATE Qt6::Gui user32)
-    add_test(NAME qt_windows_window_size_regression COMMAND RhineWindowsWindowSizeRegression)
-    set_tests_properties(qt_windows_window_size_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows")
+    # QTemporaryDir 在 initializePortable() 之前读取 TEMP。
+    function(rhine_window_size_test name scale)
+        set(test_temp "${CMAKE_CURRENT_BINARY_DIR}/test-temp/${name}")
+        file(MAKE_DIRECTORY "${test_temp}")
+        add_test(NAME ${name} COMMAND RhineWindowsWindowSizeRegression)
+        set_tests_properties(${name} PROPERTIES ENVIRONMENT
+            "QT_QPA_PLATFORM=windows;QT_SCALE_FACTOR=${scale};TEMP=${test_temp};TMP=${test_temp}")
+    endfunction()
+    rhine_window_size_test(qt_windows_window_size_regression 1)
+    rhine_window_size_test(qt_windows_window_size_scaled_regression 1.25)
+    rhine_window_size_test(qt_windows_window_size_scaled_down_08_regression 0.8)
+    rhine_window_size_test(qt_windows_window_size_scaled_down_075_regression 0.75)
+    add_test(NAME qt_windows_screen_switch_regression COMMAND RhineWindowsWindowSizeRegression --screen-switch)
+    set_tests_properties(qt_windows_screen_switch_regression
+                         PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/Qt/tests/fixtures"
+                                    ENVIRONMENT "QT_QPA_PLATFORM=offscreen:configfile=windows-screens.json")
     target_link_libraries(
         RhinePlatformRegression
         PRIVATE Qt6::Qml
@@ -645,6 +958,16 @@ if(MSVC)
 endif()
 add_test(NAME qt_input_method_regression COMMAND RhineInputMethodRegression)
 set_tests_properties(qt_input_method_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+qt_add_executable(RhineSearchCaretChecks Qt/tests/SearchCaretChecks.cpp)
+set_target_properties(RhineSearchCaretChecks PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+target_include_directories(RhineSearchCaretChecks PRIVATE Qt/src)
+target_link_libraries(RhineSearchCaretChecks PRIVATE Qt6::Quick)
+if(MSVC)
+    target_compile_options(RhineSearchCaretChecks PRIVATE /utf-8)
+endif()
+add_test(NAME qt_search_caret_regression COMMAND RhineSearchCaretChecks
+                                             "${CMAKE_CURRENT_SOURCE_DIR}/Qt/qml/Overlay.qml")
+set_tests_properties(qt_search_caret_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 qt_add_executable(RhineAudioPlaybackRegression Qt/tests/AudioPlaybackChecks.cpp)
 target_link_libraries(RhineAudioPlaybackRegression PRIVATE Qt6::Core Qt6::Multimedia)
 if(MSVC)
@@ -849,6 +1172,12 @@ if(APPLE)
 endif()
 
 add_test(NAME qt_offline COMMAND RhineMusicDatabase --self-test)
+if(NOT IOS)
+    target_sources(RhineMusicDatabase PRIVATE Qt/tests/LoginInputChecks.cpp)
+    add_test(NAME qt_login_input_regression COMMAND RhineMusicDatabase --self-test --login-input)
+    set_tests_properties(qt_login_input_regression PROPERTIES ENVIRONMENT
+        "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;RHINE_RESOURCES=${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
+endif()
 set(RHINE_OFFLINE_QPA offscreen)
 if(APPLE)
     # AVFoundation 的状态和跳转回调依赖 Cocoa 主事件循环。
@@ -879,6 +1208,26 @@ else()
     set_tests_properties(qt_glyphs_regression qt_disc_label_cache_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 
+qt_add_executable(RhineIssue244Regression Qt/tests/Issue244Checks.cpp)
+target_link_libraries(RhineIssue244Regression PRIVATE RhineCore)
+target_include_directories(RhineIssue244Regression PRIVATE Qt/src)
+if(MSVC)
+    target_compile_options(RhineIssue244Regression PRIVATE /utf-8)
+endif()
+add_test(NAME qt_issue244_regression COMMAND RhineIssue244Regression
+                                           "${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
+set_tests_properties(qt_issue244_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+qt_add_executable(RhineIssue231Regression Qt/tests/Issue231Checks.cpp)
+target_link_libraries(RhineIssue231Regression PRIVATE RhineCore)
+target_include_directories(RhineIssue231Regression PRIVATE Qt/src)
+if(MSVC)
+    target_compile_options(RhineIssue231Regression PRIVATE /utf-8)
+endif()
+add_test(NAME qt_issue231_regression COMMAND RhineIssue231Regression
+                                           "${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
+set_tests_properties(qt_issue231_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 qt_add_executable(RhineNativeHudRegression Qt/tests/NativeHudChecks.cpp)
 target_compile_definitions(RhineNativeHudRegression PRIVATE RHINE_HUD_REGRESSION_TEST_MAIN)
 target_link_libraries(RhineNativeHudRegression PRIVATE RhineCore)
@@ -890,13 +1239,90 @@ endif()
 add_test(NAME qt_native_hud_regression COMMAND RhineNativeHudRegression
                                                "${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
 set_tests_properties(qt_native_hud_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+if(WIN32 OR (APPLE AND NOT IOS) OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_test(NAME qt_spotlight_search_regression COMMAND RhineNativeHudRegression
+             "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --spotlight-search)
+    add_test(NAME qt_siren_spotlight_search_regression COMMAND RhineNativeHudRegression
+             "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --siren-spotlight-search)
+    set_tests_properties(qt_spotlight_search_regression qt_siren_spotlight_search_regression
+                         PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+if(WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_program(RHINE_QMLTESTRUNNER qmltestrunner HINTS "${Qt6_DIR}/../../../bin" NO_DEFAULT_PATH)
+    if(RHINE_QMLTESTRUNNER)
+        add_test(NAME qt_onboarding_regression COMMAND "${RHINE_QMLTESTRUNNER}"
+                 -input "${CMAKE_CURRENT_SOURCE_DIR}/Qt/tests/qml/tst_Onboarding.qml")
+        set_tests_properties(qt_onboarding_regression PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+        add_test(NAME qt_result_list_input_regression COMMAND "${RHINE_QMLTESTRUNNER}"
+                 -input "${CMAKE_CURRENT_SOURCE_DIR}/Qt/tests/qml/tst_ResultListInput.qml")
+        set_tests_properties(qt_result_list_input_regression PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+        if(RHINE_ENABLE_DSP)
+            add_test(NAME qt_tuning_input_regression COMMAND "${RHINE_QMLTESTRUNNER}"
+                     -input "${CMAKE_CURRENT_SOURCE_DIR}/Qt/tests/qml/tst_TuningInput.qml")
+            set_tests_properties(qt_tuning_input_regression PROPERTIES
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+        endif()
+    else()
+        message(WARNING "qmltestrunner not found under ${Qt6_DIR}/../../../bin; QML regressions skipped")
+    endif()
+    # 设置表按进程缓存，各后端使用独立进程，无需打开音频设备。
+    foreach(backend ffmpeg fallback)
+        add_test(NAME qt_playback_settings_${backend} COMMAND RhineNativeHudRegression --playback-settings ${backend})
+        set_tests_properties(qt_playback_settings_${backend} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endforeach()
+    add_test(NAME qt_distribution_settings_regression COMMAND RhineNativeHudRegression
+             "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --distribution-settings)
+    add_test(NAME qt_settings_category_highlight_regression COMMAND RhineNativeHudRegression
+             "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --settings-category-highlight)
+    set_tests_properties(qt_settings_category_highlight_regression qt_distribution_settings_regression
+                         PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endif()
+add_test(NAME qt_archive_playback_source_regression COMMAND RhineNativeHudRegression
+                                                              "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                              --archive-playback-source)
+set_tests_properties(qt_archive_playback_source_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_playback_follow_guard_regression COMMAND RhineNativeHudRegression
+                                                             "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                             --playback-follow-guard)
+set_tests_properties(qt_playback_follow_guard_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_archive_disc_actions_regression COMMAND RhineNativeHudRegression
+         "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --archive-disc-actions)
+set_tests_properties(qt_archive_disc_actions_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_archive_track_list_regression COMMAND RhineNativeHudRegression
+         "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --archive-track-list)
+set_tests_properties(qt_archive_track_list_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_portrait_cover_viewer_regression COMMAND RhineNativeHudRegression
+                                                             "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                             --portrait-cover-viewer)
+set_tests_properties(qt_portrait_cover_viewer_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_discovery_single_play_queue_regression COMMAND RhineNativeHudRegression
+         "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --discovery-single-play-queue)
+set_tests_properties(qt_discovery_single_play_queue_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_detail_autoplay_queue_regression COMMAND RhineNativeHudRegression
+         "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --detail-autoplay-queue)
+set_tests_properties(qt_detail_autoplay_queue_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_portrait_quality_regression COMMAND RhineNativeHudRegression
+         "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --portrait-quality)
+set_tests_properties(qt_portrait_quality_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_song_detail_themes_regression COMMAND RhineNativeHudRegression
+         "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --song-detail-themes)
+set_tests_properties(qt_song_detail_themes_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_test(NAME qt_hud_glass_regression COMMAND RhineNativeHudRegression
                                              "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --glass)
 set_tests_properties(qt_hud_glass_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_archive_overview_detail_regression COMMAND RhineNativeHudRegression
+         "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --archive-overview-detail)
+set_tests_properties(qt_archive_overview_detail_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_test(NAME qt_plugin_initialization_regression COMMAND RhineNativeHudRegression
                                                          "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
                                                          --plugin-initialization)
 set_tests_properties(qt_plugin_initialization_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_plugin_install_deferral_regression COMMAND RhineNativeHudRegression
+                                                        "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                        --plugin-install-deferral)
+set_tests_properties(qt_plugin_install_deferral_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_test(NAME qt_netease_playlist_state_regression COMMAND RhineNativeHudRegression
                                                           "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
                                                           --netease-playlist-state)
@@ -905,14 +1331,52 @@ add_test(NAME qt_personal_liked_collection_regression COMMAND RhineNativeHudRegr
                                                                "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
                                                                --personal-liked-collection)
 set_tests_properties(qt_personal_liked_collection_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_album_scroll_rail_regression COMMAND RhineNativeHudRegression
+                                                       "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                       --album-scroll-rail)
+set_tests_properties(qt_album_scroll_rail_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_archive_scene_rebuild_policy_regression COMMAND RhineNativeHudRegression
+                                                         "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                         --archive-scene-rebuild-policy)
+set_tests_properties(qt_archive_scene_rebuild_policy_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_account_cache_scope_regression COMMAND RhineNativeHudRegression
+                                                    "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                    --account-cache-scope)
+set_tests_properties(qt_account_cache_scope_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_plugin_reload_expired_account_regression COMMAND RhineNativeHudRegression
+                                                             "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                             --plugin-reload-expired-account)
+set_tests_properties(qt_plugin_reload_expired_account_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_plugin_reload_inflight_archive_regression COMMAND RhineNativeHudRegression
+                                                              "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                              --plugin-reload-inflight-archive)
+set_tests_properties(qt_plugin_reload_inflight_archive_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_archive_removed_while_open_regression COMMAND RhineNativeHudRegression
+                                                          "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                          --archive-removed-while-open)
+set_tests_properties(qt_archive_removed_while_open_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_plugin_reload_account_requests_regression COMMAND RhineNativeHudRegression
+                                                               "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                               --plugin-reload-account-requests)
+set_tests_properties(qt_plugin_reload_account_requests_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_plugin_reload_archive_preservation_regression COMMAND RhineNativeHudRegression
+                                                                  "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                                  --plugin-reload-archive-preservation)
+set_tests_properties(qt_plugin_reload_archive_preservation_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_search_scroll_follow_regression COMMAND RhineNativeHudRegression
+                                                        "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
+                                                        --search-scroll-follow)
+set_tests_properties(qt_search_scroll_follow_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-qt_add_executable(RhineUpdaterRegression Qt/tests/AppUpdaterChecks.cpp)
-target_link_libraries(RhineUpdaterRegression PRIVATE RhineCore)
-if(MSVC)
-    target_compile_options(RhineUpdaterRegression PRIVATE /utf-8)
+if(RHINE_ENABLE_UPDATER)
+    qt_add_executable(RhineUpdaterRegression Qt/tests/AppUpdaterChecks.cpp)
+    target_link_libraries(RhineUpdaterRegression PRIVATE RhineCore)
+    if(MSVC)
+        target_compile_options(RhineUpdaterRegression PRIVATE /utf-8)
+    endif()
+    add_test(NAME qt_updater_regression COMMAND RhineUpdaterRegression)
+    set_tests_properties(qt_updater_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
-add_test(NAME qt_updater_regression COMMAND RhineUpdaterRegression)
-set_tests_properties(qt_updater_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 qt_add_executable(RhineLocalMusicRegression Qt/tests/LocalMusicChecks.cpp)
 target_link_libraries(RhineLocalMusicRegression PRIVATE RhineCore)
@@ -939,6 +1403,13 @@ if(MSVC)
 endif()
 add_test(NAME qt_playback_queue_regression COMMAND RhinePlaybackQueueRegression)
 
+qt_add_executable(RhinePlaybackReportRegression Qt/tests/PlaybackReportChecks.cpp)
+target_link_libraries(RhinePlaybackReportRegression PRIVATE RhineCore)
+if(MSVC)
+    target_compile_options(RhinePlaybackReportRegression PRIVATE /utf-8)
+endif()
+add_test(NAME qt_playback_report_regression COMMAND RhinePlaybackReportRegression)
+
 qt_add_executable(RhineSleepTimerRegression Qt/tests/SleepTimerChecks.cpp)
 target_include_directories(RhineSleepTimerRegression PRIVATE Qt/src)
 target_link_libraries(RhineSleepTimerRegression PRIVATE RhineCore)
@@ -946,6 +1417,14 @@ if(MSVC)
     target_compile_options(RhineSleepTimerRegression PRIVATE /utf-8)
 endif()
 add_test(NAME qt_sleep_timer_regression COMMAND RhineSleepTimerRegression)
+
+qt_add_executable(RhineArchiveDoubleClickRegression Qt/tests/ArchiveDoubleClickChecks.cpp)
+target_include_directories(RhineArchiveDoubleClickRegression PRIVATE Qt/src)
+target_link_libraries(RhineArchiveDoubleClickRegression PRIVATE Qt6::Core)
+if(MSVC)
+    target_compile_options(RhineArchiveDoubleClickRegression PRIVATE /utf-8)
+endif()
+add_test(NAME qt_archive_double_click_regression COMMAND RhineArchiveDoubleClickRegression)
 
 qt_add_executable(RhineMvRegression Qt/tests/MvChecks.cpp Qt/src/MvController.cpp Qt/src/MvController.h
                   Qt/src/DesktopWallpaper.cpp Qt/src/DesktopWallpaper.h)
@@ -994,9 +1473,11 @@ if(RHINE_FFX_VK_AVAILABLE AND TARGET Qt6::GuiPrivate)
     endif()
 endif()
 
-if(WIN32)
+if(WIN32 OR APPLE)
     target_sources(RhineAudioStreamRegression PRIVATE Qt/src/AppStorage.cpp)
     target_sources(RhineAudioOutputRegression PRIVATE Qt/src/AppStorage.cpp)
+endif()
+if(WIN32)
     target_include_directories(RhineAudioPlaybackRegression PRIVATE Qt/src)
     target_link_libraries(RhineAudioPlaybackRegression PRIVATE RhineAudioOutput)
 endif()
@@ -1014,4 +1495,19 @@ if(WIN32 AND RHINE_ENABLE_D3D12_BACKEND)
     add_test(NAME qt_d3d12_presentation_regression COMMAND RhinePresentationBackendRegression)
     add_test(NAME qt_windows_vulkan_overlay_regression COMMAND RhinePresentationBackendRegression --vulkan)
     set_tests_properties(qt_windows_vulkan_overlay_regression PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+
+# 所有桌面 CTest 及其子进程都禁止 Host 访问平台凭据，包括走正式启动路径的用例。
+get_property(rhine_regression_tests DIRECTORY PROPERTY TESTS)
+set_property(TEST ${rhine_regression_tests} APPEND PROPERTY ENVIRONMENT "RHINE_DISABLE_PLATFORM_CREDENTIALS=1")
+
+# 回归可执行文件不随包发布，也依赖系统 Qt 的 QML 插件，跳过根目录级隐式扫描。
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT ANDROID)
+    get_property(rhine_build_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+    foreach(rhine_target IN LISTS rhine_build_targets)
+        get_target_property(rhine_target_type ${rhine_target} TYPE)
+        if(rhine_target_type STREQUAL "EXECUTABLE")
+            set_target_properties(${rhine_target} PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+        endif()
+    endforeach()
 endif()

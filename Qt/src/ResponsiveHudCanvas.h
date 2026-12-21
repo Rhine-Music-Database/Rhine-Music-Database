@@ -1,5 +1,6 @@
 #pragma once
 #include "Glyphs.h"
+#include "hud/HudTheme.h"
 #include "HudGlassSurface.h"
 #include <QJsonObject>
 #include <QRectF>
@@ -45,9 +46,11 @@ class ResponsiveHudCanvas {
     QJsonArray terminalText;
     QPair<int, int> visibleRows(double top, double stride, int count) const;
     void fill(QRectF rect, QJsonArray color);
+    void fillSurface(QRectF rect, QJsonArray color, HudUi::Shape shape = HudUi::Shape::Group);
+    void selection(QRectF rect, QJsonArray color, QJsonArray stripe, double stripeWidth = 2.);
     void roundedFill(QRectF rect, double radius, QJsonArray color);
     void ellipseOutline(QRectF rect, QJsonArray color, double width = 1.);
-    void border(QRectF rect, QJsonArray color);
+    void border(QRectF rect, QJsonArray color, HudUi::Shape shape = HudUi::Shape::Group);
     void beginGlassSurface(QRectF rect, double radius);
     void endGlassSurface();
     static void checkedCorner(QJsonArray &commands, double right, double top,
@@ -63,16 +66,20 @@ class ResponsiveHudCanvas {
                   QString weight = "regular", QJsonArray color = {}, double radius = 1.6);
     void rightText(QString value, double right, double y, double size, QString weight, QJsonArray color);
     QStringList wrap(QString value, double width, double size, QString weight = "regular");
+    QRectF textBounds(QString value, double size, double width, const QString &weight);
     double measure(QString value, double size, QString weight = "regular");
     double paragraph(QString value, double x, double y, double size, double width, QJsonArray color = {},
                      QString weight = "regular", int maximumLines = 0, double lineSpacing = 1.5);
     void centered(QString value, double cx, double cy, double size, QString weight = "regular",
                   QJsonArray color = {});
     void icon(QString name, double x, double y, double size = 20, QJsonArray color = {});
+    void symbol(QString name, double cx, double cy, double pointSize, QString weight = "regular",
+                QJsonArray color = {});
     void image(QString key, QRectF rect);
     void roundedImage(QString key, QRectF rect, double radius);
     void hit(QRectF rect, QString action, QString label, QJsonObject details = {});
     void field(QString name, QRectF rect);
+    void fieldUnclipped(QString name, QRectF rect);
     void button(QRectF rect, QString title, QString action, bool primary = false, bool selected = false);
     void actionButton(QRectF rect, QString iconName, QString title, QString action, bool primary = false,
                       bool selected = false, bool enabled = true);
@@ -90,6 +97,7 @@ class ResponsiveHudCanvas {
     void finish();
 
   private:
+    void storeField(QString name, QRectF rect);
     QString fitText(QString value, double size, double width, const QString &weight);
     Glyphs &m_glyphs;
     const bool m_dark;

@@ -65,6 +65,7 @@ class _LiteAudioSettingsPageState extends State<LiteAudioSettingsPage> {
           builder: (BuildContext context, Widget? child) {
             if (kDebugMode) LitePerfMonitor.count('audio_page_build');
             final LiteAudioConfig config = widget.link.config;
+            final String configError = widget.link.configError;
             return ListView(
               key: const PageStorageKey<String>('lite-audio-settings'),
               physics: const AlwaysScrollableScrollPhysics(
@@ -80,10 +81,15 @@ class _LiteAudioSettingsPageState extends State<LiteAudioSettingsPage> {
                 ),
                 LiteAudioGuide(
                   title: '只在当前模式生效',
-                  body: '其他模式使用默认音频链路和参数',
+                  body: widget.link.dspStatus.skipped.isEmpty
+                      ? '其他模式使用默认音频链路和参数'
+                      : widget.link.dspStatus.skipped.join('；'),
                   status: widget.link.dspStatus.active ? '处理中' : '等待',
-                  accent: true,
+                  accent: widget.link.dspStatus.skipped.isEmpty,
                 ),
+                if (configError.isNotEmpty &&
+                    configError != widget.link.engineStatus.error)
+                  LiteAudioStatusLine(text: configError, warning: true),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
                   child: LiteSegmentedTabs(

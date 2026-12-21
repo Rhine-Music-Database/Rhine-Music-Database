@@ -36,6 +36,10 @@
 #include <QWheelEvent>
 #include <QWindow>
 
+#ifdef Q_OS_WIN
+#include "../WindowsWindowSize.h"
+#endif
+
 #include <rhi/qrhi.h>
 #include <rhi/qrhi_platform.h>
 
@@ -442,7 +446,20 @@ void PresentationShell::syncSizes() {
                               << pixelSize();
         }
     }
-    const QSize windowSize = m_window->size();
+    QSize windowSize = m_window->size();
+    const QSize qtSize = windowSize;
+#ifdef Q_OS_WIN
+    // Qt geometry can lag behind the native client area during window state changes.
+    // 但启动早期 Qt 的 DPR 也可能还是 1.0，客户区会以物理像素出现；采用前先做自洽校验。
+    const QSize clientSize = WindowsWindowSize::logicalClientSize(*m_window);
+    const QSize resolved = WindowsWindowSize::resolvedWindowSize(windowSize, clientSize,
+                                                                 m_window->devicePixelRatio());
+    if (resolved != windowSize) {
+        qInfo().noquote() << "FG: 采用原生客户区" << clientSize << "替代 Qt 几何" << windowSize << "DPR"
+                          << m_window->devicePixelRatio() << "→" << resolved;
+        windowSize = resolved;
+    }
+#endif
     if (windowSize.isEmpty()) {
         return;
     }
@@ -462,7 +479,16 @@ void PresentationShell::syncSizes() {
     // 弹窗右列、播放条右半边这些按 width 相对定位的内容全被画到离屏层外面，看起来
     // 就是"UI 少了一整块"；同时 fit() 不再截断，文字也变长。
     // Engine::resize() 对相同尺寸会早退，所以这里每帧调用没有额外开销。
+#ifdef Q_OS_WIN
+    const QSize stage = WindowsWindowSize::clampStageToClient(m_size, clientSize);
+    if (stage != m_size) {
+        qWarning().noquote() << "Stage size clamped to client:" << m_size << "Qt geometry" << qtSize << "client"
+                             << clientSize << "DPR" << m_window->devicePixelRatio();
+    }
+    m_backend->resize(stage.width(), stage.height());
+#else
     m_backend->resize(m_size.width(), m_size.height());
+#endif
     // GPU 侧的尺寸确认（只确认、不重建）：有待重建时留给 recreateSwapchain()，
     // 抢在这里重建会拿到按旧尺寸插出来的帧。后端只做尺寸比较，不会 finish。
     if (m_presenter && !m_needRecreate && m_presenter->extent() == pixelSize()) {
@@ -1291,6 +1317,11 @@ bool PresentationShell::eventFilter(QObject *watched, QEvent *event) {
             ensureOverlayFocus(overlay);
             QCoreApplication::sendEvent(overlay, event);
             break;
+#ifdef Q_OS_WIN
+        // 跨屏时原生窗口收到 Enter/Leave，离屏窗口需据此更新全屏标题栏的悬停状态。
+        case QEvent::Enter:
+        case QEvent::Leave:
+#endif
         case QEvent::KeyRelease:
             QCoreApplication::sendEvent(overlay, event);
             break;

@@ -1,10 +1,12 @@
 #include "AppStorage.h"
 #include "AudioPlayer.h"
+#include "MediaLoadDiagnostics.h"
 #include <QAudioBuffer>
 #include <QDataStream>
 #include <QJsonDocument>
 #include <QJsonArray>
 #include "ProcessMetrics.h"
+#include "ProviderRegistry.h"
 #include "SentryPlaybackFailure.h"
 #include "SentryPluginTelemetry.h"
 #include "SentryRenderTelemetry.h"
@@ -19,6 +21,7 @@
 #include <atomic>
 #include <cstdio>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <thread>
 #include <type_traits>
@@ -98,11 +101,95 @@ bool sentryPlaybackFailureRegression() {
     normalized.code = QStringLiteral("Provider.Timeout");
     ok &= check(RhineSentry::playbackFailureContext(normalized)["code"].toString() == "provider.timeout",
                 "Playback failure codes are normalized without changing their semantic value");
+    for (const auto &reason :
+         {QStringLiteral("provider_mismatch"), QStringLiteral("local_source_invalid_url"),
+          QStringLiteral("local_file_missing"), QStringLiteral("local_file_unreadable")}) {
+        RhineSentry::PlaybackFailure local;
+        local.stage = RhineSentry::PlaybackFailureStage::LocalFileAccess;
+        local.code = reason;
+        local.localSource = true;
+        local.details = QJsonObject{{"failureReason", reason},
+                                    {"localSource", true},
+                                    {"path", "C:/private/user/private.flac"},
+                                    {"title", "private title"}};
+        const auto localContext = RhineSentry::playbackFailureContext(local);
+        ok &= check(localContext["stage"].toString() == "local_file_access" &&
+                        localContext["code"].toString() == reason &&
+                        localContext["failureReason"].toString() == reason &&
+                        localContext["localSource"].toBool() && !localContext.contains("path") &&
+                        !localContext.contains("title"),
+                    "local access telemetry preserves its controlled reason without private track data");
+    }
     ok &= check(RhineSentry::playbackFailureStageForBackendCategory(6) ==
                     RhineSentry::PlaybackFailureStage::Output &&
                     RhineSentry::playbackFailureCodeForBackendCategory(6) == "output_failure" &&
                     RhineSentry::playbackSourceKindName(3) == "local",
                 "Audio backend failure categories map to stable telemetry values");
+
+    ok &= check(mediaLoadFailureCode(MediaLoadFailure::SourceRejected) == "online_media_source_rejected" &&
+                    !mediaLoadFailureRecoverable(MediaLoadFailure::SourceRejected) &&
+                    mediaLoadFailureMessage(MediaLoadFailure::SourceRejected) ==
+                        QStringLiteral("音频地址不受支持，请检查音源设置后重试"),
+                "Rejected online sources have a distinct non-recoverable diagnostic and message");
+    ok &= check(mediaLoadFailureCode(MediaLoadFailure::InvalidPosition) == "online_media_invalid_position" &&
+                    !mediaLoadFailureRecoverable(MediaLoadFailure::InvalidPosition) &&
+                    mediaLoadFailureMessage(MediaLoadFailure::InvalidPosition) ==
+                        QStringLiteral("播放位置无效，请重新开始播放"),
+                "Invalid playback positions have a distinct non-recoverable diagnostic and message");
+    ok &= check(mediaLoadFailureCode(MediaLoadFailure::NativeBackendOpenFailed) ==
+                        "online_media_native_open_failed" &&
+                    mediaLoadFailureRecoverable(MediaLoadFailure::NativeBackendOpenFailed) &&
+                    mediaLoadFailureMessage(MediaLoadFailure::NativeBackendOpenFailed) ==
+                        QStringLiteral("播放组件启动失败，请重试"),
+                "Synchronous native open failures are distinguishable and recoverable for the user");
+    ok &= check(mediaLoadFailureCode(MediaLoadFailure::None) == "online_media_load_failed" &&
+                    !mediaLoadFailureRecoverable(MediaLoadFailure::None) &&
+                    mediaLoadFailureMessage(MediaLoadFailure::None) ==
+                        QStringLiteral("音频加载失败，请重试"),
+                "Unclassified online load failures retain a safe fallback diagnostic and message");
+
+    const auto secureOnlineFailure = [] {
+        return QJsonObject{
+            {"failureReason", "online_media_native_open_failed"},
+            {"recoverable", true},
+            {"url", "https://private.invalid/track.flac?token=secret-online-249"},
+            {"query", "token=secret-online-249"},
+            {"rawMessage", "https://private.invalid/track.flac?token=secret-online-249"},
+            {"headers", QJsonObject{{"Authorization", "Bearer secret-online-249"}}},
+        };
+    };
+    const auto onlineRaw = secureOnlineFailure();
+    const auto renderedOnline =
+        RhineSentry::playbackFailureContext(RhineSentry::onlineMediaLoadFailure(onlineRaw));
+    ok &= check(renderedOnline["stage"].toString() == "media_load" &&
+                    renderedOnline["code"].toString() == "online_media_native_open_failed" &&
+                    renderedOnline["recoverable"].toBool() &&
+                    renderedOnline["failureReason"].toString() == "online_media_native_open_failed",
+                "Online media telemetry keeps the controlled native-open failure reason");
+    const auto renderedOnlineJson = QJsonDocument(renderedOnline).toJson(QJsonDocument::Compact);
+    ok &= check(!renderedOnline.contains("url") && !renderedOnline.contains("query") &&
+                    !renderedOnline.contains("rawMessage") && !renderedOnline.contains("headers") &&
+                    !renderedOnlineJson.contains("secret-online-249") &&
+                    !renderedOnlineJson.contains("private.invalid"),
+                "Online media telemetry drops URLs, query parameters and arbitrary details");
+    const auto rejectedOnline = RhineSentry::playbackFailureContext(
+        RhineSentry::onlineMediaLoadFailure(QJsonObject{{"failureReason", "online_media_source_rejected"},
+                                                       {"recoverable", false},
+                                                       {"url", "http://private.invalid/?token=secret-rejected"}}));
+    ok &= check(rejectedOnline["stage"].toString() == "media_load" &&
+                    rejectedOnline["code"].toString() == "online_media_source_rejected" &&
+                    !rejectedOnline["recoverable"].toBool() &&
+                    !QJsonDocument(rejectedOnline).toJson(QJsonDocument::Compact).contains("private.invalid"),
+                "Policy-rejected online media remains non-recoverable without leaking its address");
+    const auto spoofedOnline = RhineSentry::playbackFailureContext(RhineSentry::onlineMediaLoadFailure(
+        QJsonObject{{"failureReason", "https://private.invalid/?token=spoofed"},
+                    {"recoverable", "true"},
+                    {"rawMessage", "https://private.invalid/?token=spoofed"}}));
+    ok &= check(spoofedOnline["code"].toString() == "online_media_load_failed" &&
+                    spoofedOnline["failureReason"].toString() == "online_media_load_failed" &&
+                    !spoofedOnline["recoverable"].toBool() &&
+                    !QJsonDocument(spoofedOnline).toJson(QJsonDocument::Compact).contains("private.invalid"),
+                "Malformed online media diagnostics fall back to fixed non-recoverable values");
     return ok;
 }
 
@@ -233,6 +320,21 @@ bool storageRegression(const QString &directory) {
     ok &= check(platformCredential() == credential, "Linux credential round trip");
     platformDeleteCredential("alpha");
     ok &= check(!QFile::exists(first + "/data/account.credential"), "Credential logout removes local file");
+
+    const QByteArray previousConfigHome = qgetenv("XDG_CONFIG_HOME");
+    const QByteArray configHome = directory.toUtf8() + "/config";
+    qputenv("XDG_CONFIG_HOME", configHome);
+    const auto modePath = QString::fromUtf8(configHome) + "/rhine-music-database/mode";
+    ok &= check(platformSaveAppMode(QStringLiteral("lite")), "Linux app mode saved for Flutter entry");
+    QFile modeFile(modePath);
+    ok &= check(modeFile.open(QIODevice::ReadOnly) && modeFile.readAll().trimmed() == "lite",
+                "Linux app mode uses the shared XDG file path");
+    ok &= check(!platformSaveAppMode(QStringLiteral("invalid")), "Invalid app mode is rejected");
+    if (previousConfigHome.isEmpty()) {
+        qunsetenv("XDG_CONFIG_HOME");
+    } else {
+        qputenv("XDG_CONFIG_HOME", previousConfigHome);
+    }
 #endif
     const auto second = directory + "/独立应用 B";
     ok &= check(AppStorage::initializePortable(second).isEmpty(), "Second portable application initialized");
@@ -302,7 +404,23 @@ class AudioPlayerRegression {
     }
 
     // 没有输出设备时不会访问网络，可验证真实 load 路径的本地文件与未知来源边界。
-    static bool sourceRegression() {
+    static bool sourceRegression(const QString &root) {
+        const QJsonObject descriptor{
+            {"schemaVersion", 2},
+            {"apiVersion", "2.1"},
+            {"id", "alpha"},
+            {"display", QJsonObject{{"name", "Alpha"}, {"label", "ALPHA"}}},
+            {"capabilities", QJsonObject{{"playback", true}}},
+            {"operations", QJsonObject{{"playback", true}}},
+            {"media", QJsonObject{{"hosts", QJsonArray{"media.alpha.example"}},
+                                   {"allowHttp", false},
+                                   {"schemePolicy", "https"}}},
+        };
+        ProviderRegistry::instance().load(root, QJsonArray{QJsonObject{{"manifest", descriptor}}});
+        const auto alphaPolicy = ProviderRegistry::instance().mediaPolicy("alpha");
+        bool ok = check(alphaPolicy["hosts"].toArray() == QJsonArray{"media.alpha.example"} &&
+                            !alphaPolicy["allowHttp"].toBool(),
+                        "Online media fixture registers its host and scheme policy");
         AudioPlayer audio(nullptr, false);
 #ifdef Q_OS_MACOS
         audio.useApplePlayback = false;
@@ -310,11 +428,54 @@ class AudioPlayerRegression {
         audio.defaultOutput = [] { return QAudioDevice(); };
         audio.followDefaultOutput();
         const QString local("file:///fixture.wav");
-        bool ok = check(audio.load(local, false, false, "local") && audio.pendingSource == QUrl(local),
-                        "Local files bypass the network scheme policy");
+        ok &= check(audio.load(local, false, false, "local") && audio.pendingSource == QUrl(local) &&
+                        audio.lastLoadFailure() == MediaLoadFailure::None,
+                    "Local files bypass the network scheme policy");
         audio.control("stop");
         ok &= check(!audio.load("http://example.test/fixture.mp3", false, false, "unknown"),
                     "Unknown providers cannot load remote media");
+        ok &= check(audio.lastLoadFailure() == MediaLoadFailure::SourceRejected,
+                    "Unknown provider rejection records its source classification");
+        audio.control("stop");
+
+        const QString rejectedHttp("http://media.alpha.example/private/track.mp3?token=secret-policy-249");
+        ok &= check(!audio.load(rejectedHttp, false, false, "alpha") &&
+                        audio.lastLoadFailure() == MediaLoadFailure::SourceRejected,
+                    "A trusted host with a disallowed HTTP scheme is classified as rejected");
+        ok &= check(!audio.load(QStringLiteral("https://untrusted.alpha.example/private/track.mp3?token=secret-host"),
+                                false, false, "alpha") &&
+                        audio.lastLoadFailure() == MediaLoadFailure::SourceRejected,
+                    "An untrusted HTTPS host is classified as rejected");
+        ok &= check(!audio.load(QStringLiteral("https://media.alpha.example/private/track.mp3?token=secret-offline"),
+                                true, false, "alpha") &&
+                        audio.lastLoadFailure() == MediaLoadFailure::SourceRejected,
+                    "Offline policy rejects a trusted remote URL as a source rejection");
+        ok &= check(!audio.load("http://media.alpha.example/local-provider.mp3", false, false, "local") &&
+                        audio.lastLoadFailure() == MediaLoadFailure::SourceRejected,
+                    "The local provider rejects a remote HTTP URL as a source rejection");
+        audio.control("stop");
+
+        const QString online("https://media.alpha.example/fixture.flac?token=normal-playback-249");
+        ok &= check(audio.load(online, false, false, "alpha") && audio.pendingSource == QUrl(online) &&
+                        audio.lastLoadFailure() == MediaLoadFailure::None,
+                    "A trusted HTTPS online URL still loads when output is deferred");
+        ok &= check(audio.load(local, false, false, "local") && audio.pendingSource == QUrl(local) &&
+                        audio.lastLoadFailure() == MediaLoadFailure::None,
+                    "A successful load clears the previous rejection classification");
+        audio.control("stop");
+
+        for (const double invalid : {std::numeric_limits<double>::quiet_NaN(), -0.01, 1e12 + 1.0}) {
+            ok &= check(!audio.load(online, false, false, "alpha", invalid) &&
+                            audio.lastLoadFailure() == MediaLoadFailure::InvalidPosition,
+                        "An invalid playback position is classified independently of source policy");
+        }
+        ok &= check(audio.load(online, false, false, "alpha", 0.0) &&
+                        audio.lastLoadFailure() == MediaLoadFailure::None && audio.pendingSource == QUrl(online),
+                    "Online loading at position zero keeps the normal path");
+        audio.control("stop");
+        ok &= check(audio.load(online, false, false, "alpha", 1e12) &&
+                        audio.lastLoadFailure() == MediaLoadFailure::None && audio.pendingSource == QUrl(online),
+                    "Online loading at the maximum valid position keeps the normal path");
         audio.control("stop");
         return ok;
     }
@@ -480,7 +641,8 @@ int main(int argc, char **argv) {
     const bool sentryPlugin = sentryPluginTelemetryRegression();
     const bool audio =
         AudioPlayerRegression::diagnosticRegression() && AudioPlayerRegression::run() &&
-        AudioPlayerRegression::outputFormatProbeRegression() && AudioPlayerRegression::sourceRegression();
+        AudioPlayerRegression::outputFormatProbeRegression() &&
+        AudioPlayerRegression::sourceRegression(fixture.path());
     const bool passed = storage && metrics && sentryFailure && sentryRender && sentryPlugin && audio;
     qInfo() << "Portable storage, process metrics, playback/render/plugin telemetry and default audio "
                "output regressions:"

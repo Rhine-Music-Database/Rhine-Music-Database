@@ -135,7 +135,7 @@ bool checkLargeLocalAlbum(const QString &root, const QJsonObject &content) {
         qCritical() << "Large local album fixture rejected its session state";
         return false;
     }
-    music.setDesktopArchiveEnabled(true);
+    music.refreshArchive();
     for (const auto &column : music.archiveColumns()) {
         if (column.key == "local:album:large-album") {
             music.archiveSelectColumnAtPosition(column.position);
@@ -177,14 +177,19 @@ bool runNativeSessionChecks(const QString &root, const QString &audioURL) {
             NativeScene firstScene(root);
             NativeApplication first(&startupHost, &glyphs, &firstScene, content);
             first.initialize();
-            ok &= check(firstScene.mode() == "boot" && startupHost.preference("startup-animation") == "off",
+            ok &= check(firstScene.mode() == "boot" &&
+                            startupHost.preference("startup-animation") == "first-run-pending",
                         "first launch shows initialization once by default");
+            ok &= check(startupHost.preference("onboarding") == "pending" &&
+                            first.hud.state()["onboarding"].toObject()["page"] == "welcome",
+                        "first run schedules onboarding independently of boot animation");
             first.hud.action("skip");
             first.music.keyword = "startup-session";
             first.hud.openModal("settings");
             first.hud.action("startup-animation");
             first.saveSession();
         }
+        bool resumeGuide = true;
         for (const bool enabled : {true, false, true}) {
             NativeScene restartedScene(root);
             NativeApplication restarted(&startupHost, &glyphs, &restartedScene, content);
@@ -195,9 +200,31 @@ bool runNativeSessionChecks(const QString &root, const QString &audioURL) {
                         "startup preference wins over restored view while preserving browsing state");
             ok &= check(enabled ? restarted.hud.modal.isEmpty() : restarted.hud.modal == "settings",
                         "restored settings never cover initialization");
+            ok &= check(restarted.hud.state().contains("onboarding") == resumeGuide,
+                        "resume interrupted onboarding only until completion");
             restarted.hud.action("skip");
+            if (resumeGuide) {
+                restarted.hud.action("onboarding:appearance");
+                restarted.hud.action("setting:case-appearance:glass");
+                const auto appearance = restarted.hud.state()["onboarding"].toObject();
+                ok &= check(appearance["glass"].toBool() && appearance["theme"] == "dark",
+                            "glass onboarding uses the existing dark theme policy");
+                restarted.hud.action("setting:case-appearance:classic");
+                restarted.hud.action("onboarding:preset");
+                restarted.hud.action("setting:playback-preset:browse-first");
+                ok &= check(restarted.hud.state()["onboarding"].toObject()["preset"] == "browse-first",
+                            "onboarding applies all browse preset settings");
+                restarted.hud.action("onboarding:finish");
+                ok &= check(startupHost.preference("onboarding") == "done", "persist guide completion");
+                resumeGuide = false;
+            }
             restarted.hud.openModal("settings");
             restarted.hud.action("startup-animation");
+            restarted.hud.action("onboarding:open");
+            ok &= check(restarted.hud.state()["onboarding"].toObject()["page"] == "welcome",
+                        "settings can reopen completed onboarding");
+            restarted.hud.action("onboarding:finish");
+            restarted.hud.openModal("settings");
             restarted.saveSession();
         }
         QFile::remove(AppStorage::dataDirectory() + "/session.json");
@@ -215,7 +242,7 @@ bool runNativeSessionChecks(const QString &root, const QString &audioURL) {
         const QJsonArray queue{first, playing};
         savedApp.music.current = first;
         savedApp.music.player.current = playing;
-        savedApp.music.player.queue.restore(queue, 1, false);
+        savedApp.music.player.queue.restore(queue, 1, false, "archive:source:1");
         for (const bool inLibrary : {true, false}) {
             // 同一首曲目先从已载入的歌单恢复，再覆盖仅在播放队列中的情况。
             savedApp.music.lists[1] = inLibrary ? queue : QJsonArray{first};
@@ -384,7 +411,7 @@ bool runNativeSessionChecks(const QString &root, const QString &audioURL) {
     libraryState["archivePlaylists"] = QJsonObject{{playlistKey, snapshot}, {albumKey, albumSnapshot},
                                                     {legacyKey, snapshot}};
     ok &= check(archived.music.restoreSessionState(libraryState), "same-account archive session restored");
-    archived.music.setDesktopArchiveEnabled(true);
+    archived.music.refreshArchive();
     const auto cachedCollections = archived.music.sessionState()["archiveCollections"].toObject();
     const auto cachedPlaylist = cachedCollections.value(playlistKey).toObject();
     ok &= check(cachedPlaylist["songs"].toArray() == QJsonArray{song} &&

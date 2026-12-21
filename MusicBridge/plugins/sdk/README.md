@@ -66,7 +66,7 @@ Qt 侧播放服务、媒体策略和音频链路见
 - `--plugins=full` 会把构建期的第三方插件打进便利产物。
 - 用户安装的插件放在应用数据目录 `<data>/plugins/<id>`；用户目录中的同 id 插件优先于构建期插件。
 - `<data>/plugins-state.json` 的 `{ "disabled": ["id"] }` 控制启用/禁用；禁用的插件不会出现在 Registry。
-- 安装前校验 manifest、兼容性、文件路径、体积和摘要。确认界面单独显示发布者身份未验证，摘要校验用于检验内容完整性。
+- 安装前校验 manifest、兼容性、文件路径、体积和摘要。官方索引的 `Rhine Lab` 插件显示【官方】标识，本地导入、回滚和无收据来源按【第三方】确认风险。
 - Qt 渲染读 descriptor（构建期从 manifest 提取，或用户插件直接读 manifest）；worker 运行读同一份 `manifest.json`。
   两边必须保持一致，否则会出现“UI 显示支持、实际 dispatch 不支持”的状态。
 
@@ -260,6 +260,7 @@ export interface PluginRuntime {
 | `mutate`        | `(route, values)`                                         | `MutationResult`                                |
 | `comments`      | `(track, id, sort, page, cursor?)`                        | `CommentsPage`                                  |
 | `commentReplies`| `(track, id, parentCommentId, cursor?, limit?)`           | `CommentReplies`                                |
+| `playbackReport`| `(payload: PlaybackReportPayload)`                        | `PlaybackReportResult`                          |
 | `vip`           | `()`                                                      | `VipStatus`                                     |
 | `request`       | `(route, params)`                                         | 原始上游 body（不做模型校验）                   |
 
@@ -313,8 +314,8 @@ host 包成 Promise，非允许 code 会 reject 并附带 `safeLoginDetails`。�
 
 ## 6. 统一模型与校验
 
-worker 在每个 native operation 返回后调用 `models.cjs` 的 `assertValid`，`request` 与原始路由除外。
-校验失败会变成结构化错误，所以返回值必须严格符合模型。
+worker 在每个 native operation 返回后先归一化可缺失的平台元数据，再调用 `models.cjs` 的
+`assertValid`；`request` 与原始路由除外。校验失败会变成结构化错误，所以其余字段必须严格符合模型。
 
 ### 6.1 Entity / Track / Album / Artist / Playlist
 
@@ -325,7 +326,7 @@ worker 在每个 native operation 返回后调用 `models.cjs` 的 `assertValid`
 - `id`、`key`：`key` 必须是 `<provider>:<kind>:<id>` 形式
 - `title`
 - `artist`：单一展示字符串
-- `artists[]`：`{id, name}` 数组，可为空
+- `artists[]`：`{id, name}` 数组，可为空；空或纯空白的 `name` 会被宿主移除，而不是拒绝整页数据
 
 常用可选字段：`creatorID`、`albumID`、`album`、`albumAudioID`、`mediaId`、`cover`、`description`、
 `wiki`、`date`、`duration`（毫秒）、`trackCount`、`mvID`、`special`、`owned`、`dirId`、`listid`、
@@ -441,6 +442,23 @@ commentReplies(track, id, parentCommentId, cursor, limit) -> {
 `CommentItem` 至少 `{id, content, nickname}`，可选 `userId`、`avatarUrl`、`time`、`likedCount`、
 `replyCount`、`replyTo`、`location`、`inlineReplies`。`sort` 为 `hot`/`new`；分页和 cursor 语义由插件
 自己解释，但必须返回 `hasMore` 和下一页 cursor。头像 URL 会经过 Host 的封面 allowlist 校验。
+
+### 6.7 PlaybackReport
+
+播放记录与听歌时长上报是可选写入 operation，由插件 manifest 的 `operations.playbackReport` 声明：
+
+```ts
+playbackReport(payload: PlaybackReportPayload) -> {
+  reported: boolean;
+  skipped?: boolean;
+  reason?: string;
+  sessionId?: string;
+  steps?: Record<string, boolean>;
+}
+```
+
+宿主只在已登录、在线来源、非本地曲目、非试听/预览且满足真实播放阈值后按生命周期调用
+`start`、`progress`、`state` 和 `finish`；上报失败或限流由插件/宿主静默隔离，不中断播放。
 
 ---
 
@@ -619,7 +637,7 @@ printf '%s\n' '{"id":"1","route":"/plugin/example/search","params":{"args":["hel
 
 ## 12. 当前已知边界
 
-- 插件以 module 形式运行在 worker 内，尚无 P9 的 supervisor/quarantine 隔离；卡死或 OOM 仍可能影响整个 worker。
+- 插件通过受控 `require` 加载器（`MusicBridge/core/plugin-loader.cjs`）在 worker 内运行：允许常规 Node 内置模块和插件目录内本地模块，拦截高危模块（`child_process`/`worker_threads` 调用桩、`cluster`/`inspector`/`puppeteer` 等）、`.node` 原生扩展及目录外路径；尚无操作系统进程级隔离，卡死或 OOM 仍可能影响所在 worker。
 - worker 的 stdout 是 JSON-line 协议；core 会禁用插件 `console.*`，插件也不得直接写 stdout/stderr，否则会破坏 IPC。
 - 安装确认分别展示内容校验与来源，当前没有可信发布者签名。用户可以明确确认安装较早的兼容版本。
 - `manifest.routes.rawRoutes` 尚未成为 worker 的放行表。

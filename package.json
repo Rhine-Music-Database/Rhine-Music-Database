@@ -8,6 +8,7 @@
         "build:android": "node scripts/build-android.cjs",
         "build:qt:android": "node scripts/build-qt-android.cjs",
         "build:flutter:android": "node scripts/build-flutter-android.cjs",
+        "build:flutter:linux": "node scripts/build-flutter-linux.cjs",
         "bundle:bridge": "node scripts/bundle-bridge.cjs",
         "bundle:plugins": "node scripts/bundle-plugins.cjs",
         "plugin:package": "node scripts/plugin-package.cjs",
@@ -15,9 +16,12 @@
         "check:contract-freeze": "node scripts/check-contract-freeze.cjs",
         "check:plugin-contracts": "node scripts/check-plugin-contracts.cjs",
         "check:provider-literals": "node scripts/check-provider-literals.cjs",
+        "check:ffx-shaders": "node scripts/update-ffx-shader-manifest.cjs --check",
         "format": "node scripts/format.cjs",
         "format:check": "node scripts/format.cjs --check",
-        "lint": "eslint ."
+        "lint": "eslint .",
+        "test:android-toolchain": "node --test scripts/test-android-toolchain.cjs",
+        "test:cli": "node --test scripts/test-cli-terminal.cjs"
     },
     "devDependencies": {
         "esbuild": "0.28.2",

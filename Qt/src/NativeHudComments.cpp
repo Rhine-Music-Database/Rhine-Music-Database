@@ -7,8 +7,6 @@
 
 namespace {
 const QJsonArray Amber{0.835, 0.639, 0.282, 1};
-constexpr double ListTop = 452;
-constexpr double ListBottom = 944;
 constexpr double AvatarSize = 46;
 constexpr double ContentX = 62;
 constexpr double ContentSize = 21;
@@ -32,22 +30,19 @@ QJsonArray soft(bool dark) {
 }
 }
 
+double NativeHud::commentsListTop() const {
+    return 394;
+}
+
 void NativeHud::commentsPanel(double x, double width) {
     auto &comments = m_music->comments;
     const auto scale = textScale();
     const auto foreground = inkColor(dark);
     const auto secondary = muted(foreground);
-    const auto maximum = std::max(0., commentsContentBottom - ListTop - (ListBottom - ListTop));
+    const double listTop = commentsListTop();
+    const QRectF viewport(x - 4, listTop, width + 8, CommentsListBottom - listTop);
+    const auto maximum = std::max(0., commentsContentBottom - CommentsListBottom);
     commentsScroll = std::clamp(commentsScroll, 0., maximum);
-
-    // 与歌曲档案共用同一条顶部结构线，评论页只替换卡片内容。
-    fill(x - 24, 260, width + 48, 3, foreground);
-    fill(x, 282, 8, 8, Amber);
-    text("COMMENT ARCHIVE / 评论档案", x + 18, 278, 15, "demibold", 0, secondary);
-    text("歌曲评论", x, 300, 40, "bold");
-    const auto titleWidth = m_glyphs->width("歌曲评论", 40, "bold");
-    text("Comments", x + titleWidth + 14, 314, 20, "regular", 0, secondary);
-    button("关闭", x + width - 80, 276, 80, 48, "comments:close", 18);
 
     const auto sourceHead = comments.sourceName.isEmpty() ? m_music->providerName() : comments.sourceName;
     QString sourceRest;
@@ -65,33 +60,48 @@ void NativeHud::commentsPanel(double x, double width) {
                       QStringLiteral(" 条评论");
     }
     const auto sourceHeadWidth = m_glyphs->width(sourceHead, 18, "demibold");
-    text(sourceHead, x, 358, 18, "demibold");
+    const double sourceY = 288;
+    text(sourceHead, x, sourceY, 18, "demibold");
     if (!sourceRest.isEmpty()) {
-        text(fit(sourceRest, 18, width - sourceHeadWidth - 12), x + sourceHeadWidth + 6, 358, 18,
+        text(fit(sourceRest, 18, width - sourceHeadWidth - 12), x + sourceHeadWidth + 6, sourceY, 18,
              "regular", 0, secondary);
     }
 
+    const double controlsY = listTop - 62;
     const auto chip = [&](const QString &label, const QString &action, bool active, double cx) {
         constexpr double chipWidth = 102;
         if (active) {
-            auto tint = Amber;
+            auto tint = glassAccent(Amber);
             tint[3] = 0.16;
-            fill(cx, 390, chipWidth, 40, tint);
-            fill(cx, 427, chipWidth, 3, Amber);
+            fillCapsule({cx, controlsY, chipWidth, 40}, tint);
+            if (!glassDesign()) {
+                fill(cx, controlsY + 37, chipWidth, 3, Amber);
+            }
         }
-        text(label, cx + 12, 400, 18, active ? "demibold" : "regular", 0,
-             active ? foreground : secondary);
-        hit(cx - 4, 386, chipWidth + 8, 48, action, label);
+        if (glassDesign()) {
+            controlLabel({cx, controlsY, chipWidth, 40}, label, 16, active ? "demibold" : "regular",
+                         active ? foreground : secondary);
+        } else {
+            text(label, cx + 12, controlsY + 10, 18, active ? "demibold" : "regular", 0,
+                 active ? foreground : secondary);
+        }
+        hit(cx - 4, controlsY - 4, chipWidth + 8, 48, action, label);
     };
     chip(QStringLiteral("热门"), QStringLiteral("comments:sort:hot"), comments.sort == "hot", x);
     chip(QStringLiteral("最新"), QStringLiteral("comments:sort:new"), comments.sort == "new", x + 110);
     const auto refreshWidth = m_glyphs->width("刷新 ↻", 17, "regular");
-    text("刷新 ↻", x + width - refreshWidth, 400, 17, "regular", 0, secondary);
-    hit(x + width - refreshWidth - 10, 386, refreshWidth + 20, 48, "comments:refresh", "刷新评论");
+    if (glassDesign()) {
+        controlLabel({x + width - refreshWidth, controlsY, refreshWidth, 40}, QStringLiteral("刷新 ↻"), 17,
+                     "regular", secondary);
+    } else {
+        text("刷新 ↻", x + width - refreshWidth, controlsY + 10, 17, "regular", 0, secondary);
+    }
+    hit(x + width - refreshWidth - 10, controlsY - 4, refreshWidth + 20, 48, "comments:refresh", "刷新评论");
 
+    const auto firstHit = hits.size();
     save();
-    clip(x - 4, ListTop, width + 8, ListBottom - ListTop);
-    double y = ListTop - commentsScroll;
+    clip(viewport.x(), viewport.y(), viewport.width(), viewport.height());
+    double y = listTop - commentsScroll;
     if (comments.status == "loading" || comments.status == "idle") {
         const auto message = comments.message.isEmpty() ? QStringLiteral("正在读取评论…") : comments.message;
         const auto lines = m_glyphs->wrap(message, width - 24, 18);
@@ -115,11 +125,11 @@ void NativeHud::commentsPanel(double x, double width) {
             comments.ensureAvatar(avatarUrl);
             const auto avatarKey = comments.avatar(avatarUrl);
             if (!avatarKey.isEmpty()) {
-                image(avatarKey, x, y, AvatarSize, AvatarSize);
+                artworkImage(avatarKey, {x, y, AvatarSize, AvatarSize}, AvatarSize / 2.);
             } else {
                 auto placeholder = secondary;
                 placeholder[3] = 0.12;
-                fill(x, y, AvatarSize, AvatarSize, placeholder);
+                fillCapsule({x, y, AvatarSize, AvatarSize}, placeholder);
                 const auto initial = item["nickname"].toString().trimmed().left(1);
                 centeredText(initial, x + AvatarSize / 2, y + AvatarSize / 2, 18, "demibold", true);
             }
@@ -204,7 +214,8 @@ void NativeHud::commentsPanel(double x, double width) {
                 if (!statusText.isEmpty()) {
                     blockHeight += 34 * scale;
                 }
-                fill(x + ContentX, blockTop, width - ContentX, blockHeight, soft(dark));
+                fillSurface({x + ContentX, blockTop, width - ContentX, blockHeight}, soft(dark),
+                            HudUi::Shape::Group);
                 double replyY = blockTop + 16 * scale;
                 for (const auto &block : blocks) {
                     const bool inlineName = block.prefixWidth < innerWidth - 48;
@@ -253,7 +264,40 @@ void NativeHud::commentsPanel(double x, double width) {
         }
     }
     restore();
+    HudScroll::clipHits(hits, firstHit, viewport);
     // y 是叠加了本次滚动偏移的绘制坐标；内容总高度必须去掉偏移，
     // 否则越往下滚可滚范围越小，滚轮会被反复夹回造成抽搐。
     commentsContentBottom = y + commentsScroll;
+    // 评论可滚，但原来没有任何位置指示（#120 反馈）：右侧给一条轨道 + 滑块。
+    // 评论档案与普通布局使用不同的列表起点，滚动条沿当前视口计算。
+    const double listHeight = viewport.height();
+    const double contentHeight = commentsContentBottom - listTop;
+    if (contentHeight > listHeight) {
+        const double thumb = std::clamp(listHeight * listHeight / contentHeight, 28., 40.);
+        const double travel = std::clamp(commentsScroll / (contentHeight - listHeight), 0., 1.);
+        auto railTrack = foreground;
+        railTrack[3] = 0.14;
+        auto railThumb = foreground;
+        railThumb[3] = 0.45;
+        fill(x + width + 8, listTop, 2, listHeight, railTrack);
+        fill(x + width + 8, listTop + travel * (listHeight - thumb), 2, thumb, railThumb);
+        m_commentsScrollRail = QRectF(x + width + 8, listTop, 2, listHeight);
+        m_commentsScrollThumb =
+            QRectF(x + width + 8, listTop + travel * (listHeight - thumb), 2, thumb);
+    } else {
+        m_commentsScrollRail = QRectF();
+        m_commentsScrollThumb = QRectF();
+    }
+}
+
+void NativeHud::scrollCommentsRailTo(double y) {
+    const double maximum = std::max(0., commentsContentBottom - CommentsListBottom);
+    if (m_commentsScrollRail.isEmpty() || maximum <= 0) {
+        return;
+    }
+    const double fraction =
+        std::clamp((y - m_commentsScrollRail.top()) /
+                       std::max(1., m_commentsScrollRail.height() - m_commentsScrollThumb.height()),
+                   0., 1.);
+    commentsScroll = fraction * maximum;
 }

@@ -3,6 +3,7 @@
 #include "Host.h"
 #include "HudGlassSurface.h"
 #include <QGuiApplication>
+#include <QImage>
 #include <QJsonObject>
 #include <QPainter>
 #include <QWindow>
@@ -10,6 +11,7 @@
 #include <algorithm>
 #include <utility>
 #include <vector>
+#import <CoreGraphics/CoreGraphics.h>
 #import <QuartzCore/QuartzCore.h>
 #if defined(Q_OS_MACOS)
 #import <AppKit/AppKit.h>
@@ -230,6 +232,13 @@ using NativeView = NSView;
 using NativeView = UIView;
 #endif
 
+struct InputMaskRegion {
+    QRectF rect;
+    double leftRadius = 0.;
+    double rightRadius = 0.;
+    bool operator==(const InputMaskRegion &) const = default;
+};
+
 struct Panel {
     NativeView *container = nil;
     NativeView *glass = nil;
@@ -239,7 +248,7 @@ struct Panel {
     QJsonArray progressCommands;
     QJsonArray commands;
     QList<qint64> images;
-    QList<QRectF> inputRegions;
+    QList<InputMaskRegion> inputRegions;
     QRectF bounds;
     double radius = 0;
     double pixelScale = 0;
@@ -334,30 +343,42 @@ void layoutPanel(Panel &panel, const QRectF &bounds, double radius, bool dark, N
 }
 
 // QML 保留文本输入、系统输入法和焦点。遮罩只为这些前景控件让出显示区域。
-QList<QRectF> pageInputRegions(const QJsonObject &state, const QRectF &bounds) {
-    QList<QRectF> regions;
-    const auto add = [&](QRectF area) {
+QList<InputMaskRegion> pageInputRegions(const QJsonObject &state, const QRectF &bounds) {
+    QList<InputMaskRegion> regions;
+    const auto add = [&](QRectF area, double leftRadius = 0., double rightRadius = 0.) {
         area = area.intersected(bounds);
         if (!area.isEmpty()) {
-            regions.append(area.translated(-bounds.topLeft()));
+            regions.append({area.translated(-bounds.topLeft()), leftRadius, rightRadius});
         }
     };
+    const bool glassCase = state["glassCase"].toBool();
     const auto modal = state["modal"].toString();
     const auto settings = state["settingsSearchRect"].toObject();
+    const double settingsRadius = glassCase ? settings["height"].toDouble() * 0.5 : 0.;
     add({settings["x"].toDouble(), settings["y"].toDouble(), settings["width"].toDouble(),
-         settings["height"].toDouble()});
+         settings["height"].toDouble()},
+        settingsRadius, settingsRadius);
     const bool playlistSearch = state["playlistSearchActive"].toBool();
     const double x = state["inputX"].toDouble();
     const double width = state["inputWidth"].toDouble();
     const double offset = state["modalOffset"].toDouble();
     if (modal == "search" || modal == "saved" || playlistSearch) {
-        // 横屏搜索条左侧刻度和顶部说明仍由面板绘制。
-        const double left = playlistSearch ? 0. : 3.;
-        const double top = playlistSearch ? 0. : 12.;
-        add({x + left, state["inputY"].toDouble(302.) + (playlistSearch ? 0. : offset) + top,
-             width - left, state["inputHeight"].toDouble(54.) - top});
+        const bool spotlight = state["spotlightSearch"].toBool();
+        // 旧式工具栏的顶部说明和左侧刻度由面板绘制。
+        const bool inset = !playlistSearch && !spotlight && !glassCase;
+        const double left = inset ? 3. : 0.;
+        const double top = inset ? 12. : 0.;
+        const QRectF rect(x + left, state["inputY"].toDouble(302.) + (playlistSearch ? 0. : offset) + top,
+                          width - left, state["inputHeight"].toDouble(54.) - top);
+        double leftRadius = 0.;
+        double rightRadius = 0.;
+        if (glassCase && !spotlight) {
+            leftRadius = rect.height() * 0.5;
+            rightRadius = playlistSearch ? 0. : rect.height() * 0.5;
+        }
+        add(rect, leftRadius, rightRadius);
     }
-    const bool phoneLogin = modal == "login" && state["loginMethod"] == "phone";
+    const bool phoneLogin = state["phoneLogin"].toBool();
     if (phoneLogin || modal == "playlist-form") {
         const double accountTop = 430. + offset;
         const double buttonWidth = 170.;
@@ -372,7 +393,43 @@ QList<QRectF> pageInputRegions(const QJsonObject &state, const QRectF &bounds) {
     return regions;
 }
 
-void layoutInputMask(Panel &panel, const QSizeF &size, double scale, const QList<QRectF> &regions) {
+void addMaskHolePath(CGMutablePathRef path, CGRect rect, CGFloat leftRadius, CGFloat rightRadius) {
+    const CGFloat maxRadius = std::min(rect.size.width, rect.size.height) * 0.5;
+    const CGFloat lr = std::min(std::max<CGFloat>(0., leftRadius), maxRadius);
+    const CGFloat rr = std::min(std::max<CGFloat>(0., rightRadius), maxRadius);
+    if (lr <= 0. && rr <= 0.) {
+        CGPathAddRect(path, nullptr, rect);
+        return;
+    }
+    if (std::abs(lr - rr) < 0.01) {
+        CGPathAddRoundedRect(path, nullptr, rect, lr, lr);
+        return;
+    }
+    const CGFloat minX = CGRectGetMinX(rect);
+    const CGFloat maxX = CGRectGetMaxX(rect);
+    const CGFloat minY = CGRectGetMinY(rect);
+    const CGFloat maxY = CGRectGetMaxY(rect);
+    CGPathMoveToPoint(path, nullptr, minX + lr, minY);
+    CGPathAddLineToPoint(path, nullptr, maxX - rr, minY);
+    if (rr > 0.) {
+        CGPathAddArcToPoint(path, nullptr, maxX, minY, maxX, minY + rr, rr);
+        CGPathAddLineToPoint(path, nullptr, maxX, maxY - rr);
+        CGPathAddArcToPoint(path, nullptr, maxX, maxY, maxX - rr, maxY, rr);
+    } else {
+        CGPathAddLineToPoint(path, nullptr, maxX, maxY);
+    }
+    CGPathAddLineToPoint(path, nullptr, minX + lr, maxY);
+    if (lr > 0.) {
+        CGPathAddArcToPoint(path, nullptr, minX, maxY, minX, maxY - lr, lr);
+        CGPathAddLineToPoint(path, nullptr, minX, minY + lr);
+        CGPathAddArcToPoint(path, nullptr, minX, minY, minX + lr, minY, lr);
+    } else {
+        CGPathAddLineToPoint(path, nullptr, minX, minY);
+    }
+    CGPathCloseSubpath(path);
+}
+
+void layoutInputMask(Panel &panel, const QSizeF &size, double scale, const QList<InputMaskRegion> &regions) {
 #ifdef Q_OS_MACOS
     if (regions.isEmpty()) {
         panel.container.layer.mask = nil;
@@ -382,14 +439,20 @@ void layoutInputMask(Panel &panel, const QSizeF &size, double scale, const QList
     const CGRect frame = CGRectMake(0, 0, size.width(), size.height());
     const auto path = CGPathCreateMutable();
     CGPathAddRect(path, nullptr, frame);
-    for (const auto &r : regions) {
+    const auto holes = CGPathCreateMutable();
+    for (const auto &region : regions) {
+        const auto &r = region.rect;
         const double y = panel.container.isFlipped ? r.y() * scale : size.height() - r.bottom() * scale;
-        CGPathAddRect(path, nullptr, CGRectMake(r.x() * scale, y, r.width() * scale, r.height() * scale));
+        const CGRect rect = CGRectMake(r.x() * scale, y, r.width() * scale, r.height() * scale);
+        addMaskHolePath(holes, rect, region.leftRadius * scale, region.rightRadius * scale);
     }
     auto *mask = [CAShapeLayer layer];
     mask.frame = frame;
-    mask.fillRule = kCAFillRuleEvenOdd;
-    mask.path = path;
+    // 性能面板可能与搜索输入重叠。以非零环绕规则合并所有孔，再从玻璃自身轮廓扣除。
+    const auto visiblePath = CGPathCreateCopyBySubtractingPath(path, holes, false);
+    mask.path = visiblePath;
+    CGPathRelease(visiblePath);
+    CGPathRelease(holes);
     CGPathRelease(path);
     panel.container.layer.mask = mask;
 #else
@@ -404,10 +467,19 @@ void layoutInputMask(Panel &panel, const QSizeF &size, double scale, const QList
     UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
         [UIColor.whiteColor setFill];
         [context fillRect:frame];
+        CGContextSaveGState(context.CGContext);
+        CGContextSetBlendMode(context.CGContext, kCGBlendModeClear);
+        const auto holes = CGPathCreateMutable();
         for (const auto &region : regions) {
-            CGContextClearRect(context.CGContext, CGRectMake(region.x() * scale, region.y() * scale,
-                                                            region.width() * scale, region.height() * scale));
+            const auto &r = region.rect;
+            const CGRect rect = CGRectMake(r.x() * scale, r.y() * scale, r.width() * scale,
+                                           r.height() * scale);
+            addMaskHolePath(holes, rect, region.leftRadius * scale, region.rightRadius * scale);
         }
+        CGContextAddPath(context.CGContext, holes);
+        CGContextFillPath(context.CGContext);
+        CGPathRelease(holes);
+        CGContextRestoreGState(context.CGContext);
     }];
     panel.glass.maskView = [[UIImageView alloc] initWithImage:image];
 #endif
@@ -475,7 +547,7 @@ void updateGlassEffect(Panel &panel, const HudGlassSurface &surface, bool reduce
 
 void updatePanel(Panel &panel, const HudGlassSurface &surface, bool dark, bool reduced, bool interactive,
                  NativeView *target, double scale, double dpr, Glyphs &glyphs, Host &host,
-                 const QList<QRectF> &inputRegions = {}) {
+                 const QList<InputMaskRegion> &inputRegions = {}) {
     if (!target || surface.bounds.isEmpty() || surface.commands.isEmpty()) {
         removePanel(panel);
         return;
@@ -805,16 +877,34 @@ std::optional<double> AppleHudGlass::bottomBarInset() const {
 
 void AppleHudGlass::update(const HudGlassSurface &page, const HudGlassSurface &player,
                            const HudGlassSurface &feedback, const QVector<HudGlassSurface> &surfaces,
-                           const QJsonObject &state, Glyphs &glyphs, Host &host) {
+                           const QJsonObject &state, const QRectF &performancePanelBounds,
+                           Glyphs &glyphs, Host &host) {
 #if RHINE_NATIVE_GLASS
     NativeView *target = m_state->target;
     const double scale = CGRectGetHeight(target.bounds) / 1080.;
     const bool dark = state["dark"].toBool();
     const bool reduced = state["reduced"].toBool();
-    updatePanel(m_state->page, page, dark, reduced, false, target, scale, m_state->dpr, glyphs, host,
-                page.bounds.isEmpty() ? QList<QRectF>{} : pageInputRegions(state, page.bounds));
-    updatePanel(m_state->player, player, dark, reduced, true, target, scale, m_state->dpr, glyphs, host);
-    updatePanel(m_state->feedback, feedback, dark, reduced, false, target, scale, m_state->dpr, glyphs, host);
+    // QML 上报窗口逻辑坐标，玻璃的轮廓和输入遮罩使用舞台坐标。
+    const QRectF panelArea = scale > 0.
+                                 ? QRectF(performancePanelBounds.topLeft() / scale,
+                                          performancePanelBounds.size() / scale)
+                                 : QRectF{};
+    const auto updateSurface = [&](Panel &panel, const HudGlassSurface &surface, bool interactive,
+                                   QList<InputMaskRegion> regions = {}) {
+        if (!panelArea.isEmpty()) {
+            const auto placedSurface = surface.bounds.translated(0., surface.offsetY);
+            const auto overlap = panelArea.intersected(placedSurface);
+            if (!overlap.isEmpty()) {
+                regions.append({overlap.translated(-placedSurface.topLeft())});
+            }
+        }
+        updatePanel(panel, surface, dark, reduced, interactive, target, scale, m_state->dpr, glyphs, host,
+                    regions);
+    };
+    updateSurface(m_state->page, page, false,
+                  page.bounds.isEmpty() ? QList<InputMaskRegion>{} : pageInputRegions(state, page.bounds));
+    updateSurface(m_state->player, player, true);
+    updateSurface(m_state->feedback, feedback, false);
     size_t count = 0;
     const HudGlassSurface *navigation = nullptr;
     for (const auto &surface : surfaces) {
@@ -825,8 +915,7 @@ void AppleHudGlass::update(const HudGlassSurface &page, const HudGlassSurface &p
         if (count == m_state->extras.size()) {
             m_state->extras.emplace_back();
         }
-        updatePanel(m_state->extras[count], surface, dark, reduced, true, target, scale, m_state->dpr, glyphs,
-                    host);
+        updateSurface(m_state->extras[count], surface, true);
         ++count;
     }
     for (size_t index = count; index < m_state->extras.size(); ++index) {
@@ -850,7 +939,120 @@ void AppleHudGlass::update(const HudGlassSurface &page, const HudGlassSurface &p
     Q_UNUSED(feedback);
     Q_UNUSED(surfaces);
     Q_UNUSED(state);
+    Q_UNUSED(performancePanelBounds);
     Q_UNUSED(glyphs);
     Q_UNUSED(host);
 #endif
 }
+
+#ifdef Q_OS_DARWIN
+QImage renderAppleSymbol(const QString &name, double pointSize, const QString &weight, double pixelScale) {
+    if (name.isEmpty() || pointSize <= 0.) {
+        return {};
+    }
+    const double scale = std::clamp(pixelScale, 1., 6.);
+    NSString *symbolName = name.toNSString();
+#ifdef Q_OS_MACOS
+    if (@available(macOS 11.0, *)) {
+        NSImage *symbol = [NSImage imageWithSystemSymbolName:symbolName accessibilityDescription:nil];
+        if (!symbol) {
+            return {};
+        }
+        NSFontWeight fontWeight = NSFontWeightRegular;
+        if (weight == QLatin1String("medium")) {
+            fontWeight = NSFontWeightMedium;
+        } else if (weight == QLatin1String("semibold") || weight == QLatin1String("demibold")) {
+            fontWeight = NSFontWeightSemibold;
+        } else if (weight == QLatin1String("bold")) {
+            fontWeight = NSFontWeightBold;
+        }
+        auto *config = [NSImageSymbolConfiguration configurationWithPointSize:pointSize weight:fontWeight];
+        NSImage *configured = [symbol imageWithSymbolConfiguration:config];
+        if (!configured) {
+            configured = symbol;
+        }
+        const NSSize logicalSize = configured.size;
+        if (logicalSize.width <= 0. || logicalSize.height <= 0.) {
+            return {};
+        }
+        const int width = std::max(1, qCeil(logicalSize.width * scale));
+        const int height = std::max(1, qCeil(logicalSize.height * scale));
+        QImage result(width, height, QImage::Format_ARGB32_Premultiplied);
+        result.fill(Qt::transparent);
+        CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+        CGContextRef cg =
+            CGBitmapContextCreate(result.bits(), width, height, 8, result.bytesPerLine(), colorSpace,
+                                  kCGBitmapByteOrder32Host | kCGImageAlphaPremultipliedFirst);
+        CGColorSpaceRelease(colorSpace);
+        if (!cg) {
+            return {};
+        }
+        CGContextScaleCTM(cg, double(width) / logicalSize.width, double(height) / logicalSize.height);
+        NSGraphicsContext *previous = [NSGraphicsContext currentContext];
+        NSGraphicsContext *nsCtx = [NSGraphicsContext graphicsContextWithCGContext:cg flipped:NO];
+        if (nsCtx) {
+            [NSGraphicsContext setCurrentContext:nsCtx];
+            [[NSColor blackColor] set];
+            [configured drawInRect:NSMakeRect(0., 0., logicalSize.width, logicalSize.height)
+                          fromRect:NSZeroRect
+                         operation:NSCompositingOperationSourceOver
+                          fraction:1.];
+            [NSGraphicsContext setCurrentContext:previous];
+        }
+        CGContextRelease(cg);
+        result.setDevicePixelRatio(scale);
+        return result;
+    }
+    return {};
+#elif defined(Q_OS_IOS)
+    UIImageSymbolWeight symbolWeight = UIImageSymbolWeightRegular;
+    if (weight == QLatin1String("medium")) {
+        symbolWeight = UIImageSymbolWeightMedium;
+    } else if (weight == QLatin1String("semibold") || weight == QLatin1String("demibold")) {
+        symbolWeight = UIImageSymbolWeightSemibold;
+    } else if (weight == QLatin1String("bold")) {
+        symbolWeight = UIImageSymbolWeightBold;
+    }
+    auto *config = [UIImageSymbolConfiguration configurationWithPointSize:pointSize weight:symbolWeight];
+    UIImage *configured = [UIImage systemImageNamed:symbolName withConfiguration:config];
+    if (!configured) {
+        return {};
+    }
+    const CGSize logicalSize = configured.size;
+    if (logicalSize.width <= 0. || logicalSize.height <= 0.) {
+        return {};
+    }
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = scale;
+    format.opaque = NO;
+    auto *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:logicalSize format:format];
+    UIImage *rendered = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        Q_UNUSED(context);
+        [[UIColor blackColor] set];
+        [configured drawInRect:CGRectMake(0., 0., logicalSize.width, logicalSize.height)];
+    }];
+    CGImageRef cgImage = rendered.CGImage;
+    if (!cgImage) {
+        return {};
+    }
+    const int width = std::max(1, int(CGImageGetWidth(cgImage)));
+    const int height = std::max(1, int(CGImageGetHeight(cgImage)));
+    QImage result(width, height, QImage::Format_ARGB32_Premultiplied);
+    result.fill(Qt::transparent);
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
+    CGContextRef cg =
+        CGBitmapContextCreate(result.bits(), width, height, 8, result.bytesPerLine(), colorSpace,
+                              kCGBitmapByteOrder32Host | kCGImageAlphaPremultipliedFirst);
+    CGColorSpaceRelease(colorSpace);
+    if (!cg) {
+        return {};
+    }
+    CGContextDrawImage(cg, CGRectMake(0., 0., width, height), cgImage);
+    CGContextRelease(cg);
+    result.setDevicePixelRatio(scale);
+    return result;
+#else
+    return {};
+#endif
+}
+#endif

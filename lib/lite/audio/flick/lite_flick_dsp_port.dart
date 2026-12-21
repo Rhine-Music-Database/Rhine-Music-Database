@@ -68,9 +68,50 @@ abstract interface class LiteFlickDspBackend {
 
   Future<void> applyOptions(LiteUac2Settings settings);
 
+  Future<bool?> passthroughAllowed();
+
   Future<void> reset();
 
   String get activeEngine;
+}
+
+typedef FlickEngineConfiguration = ({
+  rust_engine.AudioApiPreference audioApi,
+  bool highResMode,
+});
+
+typedef FlickOutputConfiguration = ({
+  bool dapBitPerfect,
+  bool pipelinePassthrough,
+  bool tuning432Hz,
+});
+
+@visibleForTesting
+FlickEngineConfiguration flickEngineConfigurationFor(LiteAudioEngine engine) =>
+    switch (engine) {
+      LiteAudioEngine.androidManaged => (
+        audioApi: rust_engine.AudioApiPreference.auto,
+        highResMode: false,
+      ),
+      LiteAudioEngine.lowLatency || LiteAudioEngine.usbDac => (
+        audioApi: rust_engine.AudioApiPreference.aAudio,
+        // Flick 的 high-res 模式会反向关闭 Android direct USB。UAC2 直传
+        // 已经通过 nativeRegisterRustDirectUsbDevice 单独注册，不能在这里
+        // 打开 high-res，否则即使路由显示活跃也会退回系统混音输出。
+        highResMode: false,
+      ),
+    };
+
+@visibleForTesting
+FlickOutputConfiguration flickOutputConfigurationFor(
+  LiteUac2Settings settings,
+) {
+  final LiteUac2Settings effective = settings.effectiveDspSettings;
+  return (
+    dapBitPerfect: effective.bitPerfect,
+    pipelinePassthrough: effective.bitPerfect || effective.rawStream,
+    tuning432Hz: effective.tuning432Hz,
+  );
 }
 
 // [flick-native-dsp-backend] FlickNativeDspBackend
@@ -87,23 +128,11 @@ class FlickNativeDspBackend implements LiteFlickDspBackend {
 
   @override
   void configureEngine(LiteAudioEngine engine) {
-    switch (engine) {
-      case LiteAudioEngine.androidManaged:
-        rust_audio.audioSetAudioApi(
-          preference: rust_engine.AudioApiPreference.auto,
-        );
-        rust_audio.audioSetHighResMode(enabled: false);
-      case LiteAudioEngine.lowLatency:
-        rust_audio.audioSetAudioApi(
-          preference: rust_engine.AudioApiPreference.aAudio,
-        );
-        rust_audio.audioSetHighResMode(enabled: false);
-      case LiteAudioEngine.usbDac:
-        rust_audio.audioSetAudioApi(
-          preference: rust_engine.AudioApiPreference.aAudio,
-        );
-        rust_audio.audioSetHighResMode(enabled: true);
-    }
+    final FlickEngineConfiguration configuration = flickEngineConfigurationFor(
+      engine,
+    );
+    rust_audio.audioSetAudioApi(preference: configuration.audioApi);
+    rust_audio.audioSetHighResMode(enabled: configuration.highResMode);
   }
 
   @override
@@ -189,6 +218,9 @@ class FlickNativeDspBackend implements LiteFlickDspBackend {
   @override
   Future<void> applyOptions(LiteUac2Settings settings) async {
     final LiteUac2Settings effective = settings.effectiveDspSettings;
+    final FlickOutputConfiguration output = flickOutputConfigurationFor(
+      effective,
+    );
     rust_audio.audioSetDsdOutputMode(
       mode: switch (effective.dsdOutputMode) {
         LiteDsdOutputMode.auto => 3,
@@ -224,15 +256,31 @@ class FlickNativeDspBackend implements LiteFlickDspBackend {
           ? null
           : effective.dsdSubslotOverride,
     );
-    rust_audio.audioSet432HzTuningEnabled(enabled: effective.tuning432Hz);
+    rust_audio.audioSetDapBitPerfectEnabled(enabled: output.dapBitPerfect);
+    rust_audio.audioSet432HzTuningEnabled(enabled: output.tuning432Hz);
     if (audioInitialized) {
       try {
         rust_audio.audioSetPipelineModePassthrough(
-          enabled: effective.bitPerfect || effective.rawStream,
+          enabled: output.pipelinePassthrough,
         );
       } on Object {
-        // The setting is also replayed after the next engine start.
+        // The setting is replayed after the next engine start. The engine may
+        // reject a runtime switch while the new output is still unverified;
+        // do not turn a deferred bit-perfect/raw request into a settings
+        // failure before that rebuild happens.
       }
+    }
+  }
+
+  @override
+  Future<bool?> passthroughAllowed() async {
+    if (!audioInitialized) return null;
+    try {
+      final rust_audio.AudioRuntimeDebugJsonState state = await rust_audio
+          .audioGetRuntimeDebugJsonState();
+      return state.passthroughAllowed;
+    } on Object {
+      return null;
     }
   }
 
@@ -294,8 +342,22 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
   LiteAudioPayload? _stagedPayload;
   LiteAudioEngine _engine = LiteAudioEngine.androidManaged;
   LiteUac2Settings _options = const LiteUac2Settings();
+  String? _loadedIrPath;
   String _activeEngine = 'uninitialized';
   bool _disposed = false;
+  Future<void> _operationTail = Future<void>.value();
+
+  Future<T> _runExclusive<T>(Future<T> Function() operation) {
+    final Completer<T> completer = Completer<T>();
+    _operationTail = _operationTail.then((_) async {
+      try {
+        completer.complete(await operation());
+      } on Object catch (error, stackTrace) {
+        completer.completeError(error, stackTrace);
+      }
+    });
+    return completer.future;
+  }
 
   @override
   Future<int?> audioSessionId() async => null;
@@ -304,13 +366,16 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
   Future<LiteEngineStatus> configureEngine(
     LiteAudioEngine engine, {
     String? deviceId,
-  }) async {
+  }) => _runExclusive(() async {
     if (_disposed) {
       return LiteEngineStatus(engine: engine, error: 'DSP 已释放');
     }
     final Stopwatch watch = Stopwatch()..start();
     try {
       await _backend.ensureInitialized();
+      if (_disposed) {
+        return LiteEngineStatus(engine: engine, error: 'DSP 已释放');
+      }
       _backend.configureEngine(engine);
       _engine = engine;
       _activeEngine = _backend.activeEngine;
@@ -329,7 +394,7 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
     } on Object catch (error) {
       return LiteEngineStatus(engine: engine, error: error.toString());
     }
-  }
+  });
 
   @override
   Future<LiteDspStatus> apply(LiteAudioPayload payload) async {
@@ -343,7 +408,9 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
         skipped: const <String>['等待 Flick 引擎启动后应用'],
       );
     }
-    return _applyPayload(payload);
+    return _runExclusive(
+      () => _applyPayload(payload, preserveUnverifiedDsp: true),
+    );
   }
 
   Future<LiteDspStatus> applyStaged() async {
@@ -351,68 +418,114 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
       return const LiteDspStatus(message: 'DSP 已释放');
     }
     final LiteAudioPayload? payload = _stagedPayload;
-    if (!_backend.audioInitialized) {
-      return const LiteDspStatus(message: '尚无待应用 DSP 配置');
-    }
-    await _backend.applyOptions(_options);
     if (payload == null) {
-      return const LiteDspStatus(message: '尚无待应用 DSP 配置');
+      return const LiteDspStatus(skipped: <String>['等待音频设置加载']);
     }
-    return _applyPayload(payload);
+    if (!_backend.audioInitialized) {
+      return const LiteDspStatus(skipped: <String>['等待 Flick 引擎启动后应用']);
+    }
+    final LiteUac2Settings options = _options;
+    return _runExclusive(() async {
+      await _backend.applyOptions(options);
+      return _applyPayload(payload, preserveUnverifiedDsp: true);
+    });
+  }
+
+  /// 新 Rust engine handle 不继承已加载 IR，普通缓存必须失效后完整重放。
+  Future<LiteDspStatus> reapplyAfterEngineStart() async {
+    if (_disposed) {
+      return const LiteDspStatus(message: 'DSP 已释放');
+    }
+    _loadedIrPath = null;
+    final LiteAudioPayload? payload = _stagedPayload;
+    if (!_backend.audioInitialized || payload == null) {
+      return applyStaged();
+    }
+    final LiteUac2Settings options = _options;
+    return _runExclusive(() async {
+      final bool passthroughVerified =
+          await _backend.passthroughAllowed() == true;
+      await _backend.applyOptions(
+        (options.bitPerfect || options.rawStream) && !passthroughVerified
+            ? options.copyWith(bitPerfect: false, rawStream: false)
+            : options,
+      );
+      // The new engine starts with no DSP runtime state. If passthrough was
+      // not verified, replay the configured chain instead of claiming that
+      // the previous handle's state was retained.
+      return _applyPayload(payload, preserveUnverifiedDsp: false);
+    });
   }
 
   @override
   Future<void> applyOptions(LiteUac2Settings settings) async {
     if (_disposed) return;
-    _options = settings;
+    _options = settings.effectiveDspSettings;
     if (!_backend.audioInitialized) return;
-    await _backend.applyOptions(settings);
+    final LiteUac2Settings options = _options;
+    await _runExclusive(() => _backend.applyOptions(options));
   }
 
-  Future<LiteDspStatus> _applyPayload(LiteAudioPayload payload) async {
+  Future<LiteDspStatus> _applyPayload(
+    LiteAudioPayload payload, {
+    required bool preserveUnverifiedDsp,
+  }) async {
     final Stopwatch watch = Stopwatch()..start();
     final List<String> applied = <String>[];
     final List<String> skipped = <String>[];
     try {
       final Map<String, Object?> eqMap = payload.eq;
       if (_options.bitPerfect || _options.rawStream) {
-        await _backend.setEqualizer(
-          enabled: false,
-          preampDb: 0,
-          specs: const <rust_eq.EqBandSpec>[],
-        );
-        await _backend.setCompressor(
-          enabled: false,
-          thresholdDb: -18,
-          ratio: 3,
-          attackMs: 12,
-          releaseMs: 140,
-          makeupGainDb: 0,
-        );
-        await _backend.setLimiter(
-          enabled: false,
-          inputGainDb: 0,
-          ceilingDb: -.8,
-          releaseMs: 80,
-        );
-        await _backend.setFx(
-          enabled: false,
-          balance: 0,
-          tempo: 1,
-          damp: .35,
-          filterHz: 6800,
-          delayMs: 240,
-          size: .55,
-          mix: .25,
-          feedback: .35,
-          width: 1,
-        );
-        await _backend.setConvolver(enabled: false, mix: 1);
-        await _backend.setExtendedGain(0);
-        return LiteDspStatus(
-          sessionId: payload.audioSessionId,
-          skipped: const <String>['Bit-perfect/原始流模式会旁路软件 DSP，以保证数据逐位输出'],
-        );
+        final bool passthroughVerified =
+            await _backend.passthroughAllowed() == true;
+        if (!passthroughVerified) {
+          if (preserveUnverifiedDsp) {
+            return LiteDspStatus(
+              sessionId: payload.audioSessionId,
+              skipped: const <String>['Bit-perfect/原始流模式未获验证或无法读取，已保留 DSP 配置'],
+              retained: true,
+            );
+          }
+          skipped.add('直通验证未通过，新引擎已回退到软件 DSP');
+        } else {
+          await _backend.setEqualizer(
+            enabled: false,
+            preampDb: 0,
+            specs: const <rust_eq.EqBandSpec>[],
+          );
+          await _backend.setCompressor(
+            enabled: false,
+            thresholdDb: -18,
+            ratio: 3,
+            attackMs: 12,
+            releaseMs: 140,
+            makeupGainDb: 0,
+          );
+          await _backend.setLimiter(
+            enabled: false,
+            inputGainDb: 0,
+            ceilingDb: -.8,
+            releaseMs: 80,
+          );
+          await _backend.setFx(
+            enabled: false,
+            balance: 0,
+            tempo: 1,
+            damp: .35,
+            filterHz: 6800,
+            delayMs: 240,
+            size: .55,
+            mix: .25,
+            feedback: .35,
+            width: 1,
+          );
+          await _backend.setConvolver(enabled: false, mix: 1);
+          await _backend.setExtendedGain(0);
+          return LiteDspStatus(
+            sessionId: payload.audioSessionId,
+            skipped: const <String>['Bit-perfect/原始流模式会旁路软件 DSP，以保证数据逐位输出'],
+          );
+        }
       }
       final LiteToneControl tone = _tone(eqMap['tone']);
       final bool eqEnabled = payload.enabled && eqMap['enabled'] == true;
@@ -477,7 +590,10 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
           payload.enabled && convolver['enabled'] == true;
       final String convolverPath = (convolver['path'] as String? ?? '').trim();
       if (convolverEnabled && convolverPath.isNotEmpty) {
-        await _backend.loadIr(convolverPath);
+        if (_loadedIrPath != convolverPath) {
+          await _backend.loadIr(convolverPath);
+          _loadedIrPath = convolverPath;
+        }
         await _backend.setConvolver(
           enabled: true,
           mix: _number(convolver['mix'], 1),
@@ -485,6 +601,10 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
         applied.add('卷积脉冲响应');
       } else {
         await _backend.setConvolver(enabled: false, mix: 1);
+        if (convolverPath.isEmpty && _loadedIrPath != null) {
+          await _backend.clearIr();
+          _loadedIrPath = null;
+        }
         if (convolverEnabled) skipped.add('卷积已开启但未选择 IR 文件');
       }
 
@@ -519,6 +639,7 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
     if (_disposed) return;
     _disposed = true;
     try {
+      await _operationTail;
       await _backend.reset();
     } on Object catch (error) {
       _perf('audio_dsp_release_error', Duration.zero, <String, Object?>{
@@ -526,6 +647,7 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
       });
     }
     _stagedPayload = null;
+    _loadedIrPath = null;
   }
 
   void _perf(String event, Duration elapsed, Map<String, Object?> fields) {

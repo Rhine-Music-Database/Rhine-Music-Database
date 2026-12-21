@@ -1,7 +1,11 @@
 #include "PlaybackQueue.h"
 #include "MusicPlayer.h"
 #include "AppStorage.h"
+#include "MediaLoadDiagnostics.h"
 #include "MusicApi.h"
+#include "ProviderRegistry.h"
+#include "LocalPlaybackAccess.h"
+#include "TransitionTestTrack.h"
 #ifdef Q_OS_WIN
 #include "WindowsTransitionPlayer.h"
 #endif
@@ -19,6 +23,11 @@
 
 class AudioPlayerRegression {
   public:
+    static void finishTrack(Host &host, MusicPlayer &player) {
+        host.audio->completePlayback();
+        player.tick(0, true);
+    }
+
     static bool startFixtureStream(Host &host, const QUrl &url, bool cached = false) {
         host.ensureAudioPlayer();
         auto &audio = *host.audio;
@@ -85,6 +94,12 @@ class AudioPlayerRegression {
         host.audio->checkApplePlayback();
     }
 #endif
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    static void failNativePlaybackOpens(Host &host) {
+        host.ensureAudioPlayer();
+        host.audio->nativePlaybackOpenGate = [](const QUrl &, bool) { return false; };
+    }
+#endif
 };
 
 /** 播放队列核心行为及离线异步补全回归。 */
@@ -101,6 +116,88 @@ bool waitFor(const auto &ready, int timeoutMs = 1500) {
         QThread::msleep(1);
     }
     return ready();
+}
+
+void checkNaturalPlaybackOrder(Host &host, const QString &path, const auto &check) {
+    const auto audioPath = path + "/queue-order.wav";
+    if (!check(TransitionTestTrack::writePulseTrack(audioPath, 120), "queue fixture can write local audio")) {
+        return;
+    }
+    MusicApi api(&host);
+    api.provider = "local";
+    MusicPlayer player(&host, &api);
+    const auto localSong = [&audioPath](const QString &id) {
+        auto track = song(id);
+        track["provider"] = "local";
+        track["url"] = QUrl::fromLocalFile(audioPath).toString();
+        return track;
+    };
+    const auto first = localSong("first");
+    const auto last = localSong("last");
+    const QJsonArray original{first, last};
+    const QJsonArray shuffled{last, first};
+
+    player.play(last, original);
+    if (!check(!player.loading && !player.failed, "queue fixture loads a playable local track")) {
+        return;
+    }
+    player.setMode("shuffle");
+    check(player.queue.items() == shuffled, "shuffle starts at the current track");
+    player.setMode("off");
+    AudioPlayerRegression::finishTrack(host, player);
+    check(player.queue.items() == original && player.current == last && player.queue.index() == 1 &&
+              player.status == QStringLiteral("队列已播放完"),
+          "natural sequential completion after shuffle stops at the original queue tail");
+    check(player.queue.orderBeforeShuffle().isEmpty(),
+          "natural completion after shuffle leaves no leftover original-order state");
+
+    player.setMode("shuffle");
+    player.play(last, original);
+    player.setMode("all");
+    AudioPlayerRegression::finishTrack(host, player);
+    check(player.mode == "all" && player.queue.items() == original && player.current == first &&
+              player.queue.index() == 0,
+          "natural list repeat after shuffle wraps to the original first song");
+    AudioPlayerRegression::finishTrack(host, player);
+    check(player.mode == "all" && player.current == last && player.queue.index() == 1,
+          "natural list repeat advances to the next song without changing modes");
+
+    player.play(last, original);
+    player.setMode("one");
+    AudioPlayerRegression::finishTrack(host, player);
+    check(player.mode == "one" && player.current == last && player.queue.index() == 1,
+          "natural single-track repeat keeps the current song");
+
+    player.setMode("shuffle");
+    AudioPlayerRegression::finishTrack(host, player);
+    check(player.mode == "shuffle" && player.queue.items() == shuffled && player.current == first &&
+              player.queue.index() == 1,
+          "natural shuffle completion advances through the visible shuffled queue");
+
+    const auto removed = localSong("removed");
+    const auto playNext = localSong("play-next");
+    player.play(last, QJsonArray{first, last, removed});
+    player.loadQueue({}, QJsonArray{first, last, removed});
+    check(player.enqueue(playNext, true) && player.queue.remove(player.queue.indexOf(removed)),
+          "queue fixture edits the shuffled queue");
+    const auto saved = player.sessionState();
+    const auto savedOrder = player.queue.items();
+    player.restoreSessionState(saved);
+    check(player.mode == "shuffle" && player.current == last && player.queue.items() == savedOrder,
+          "session restores the current track and the current shuffle order");
+    player.setMode("all");
+    check(player.queue.items() == QJsonArray{first, last, playNext} && player.queue.index() == 1,
+          "leaving shuffle after restore preserves play-next and removal in the original order");
+    AudioPlayerRegression::finishTrack(host, player);
+    check(player.current == playNext && player.mode == "all", "list repeat honors an explicit play-next");
+
+    auto legacy = saved;
+    legacy.remove("queueOrderBeforeShuffle");
+    player.restoreSessionState(legacy);
+    player.setMode("off");
+    check(player.queue.items() == savedOrder && player.current == last,
+          "legacy sessions without the original order retain their saved queue");
+    player.stop();
 }
 
 void checkPlaybackRecovery(const QString &path, const auto &check) {
@@ -199,8 +296,20 @@ void checkPlaybackRecovery(const QString &path, const auto &check) {
 
     // 已起播后中途遇到 403（临时签名 URL 过期）必须允许上层重新取址恢复。
     player.current = song("expired-url-recovery");
-    check(AudioPlayerRegression::startMidPlaybackExpiredFixture(host, url, 12000) &&
-              waitFor([&] { return AudioPlayerRegression::streamHttpStatus(host) == 403; }) &&
+    player.queue.replace(QJsonArray{player.current, song("next-online")});
+    player.queue.select(0);
+    check(AudioPlayerRegression::startMidPlaybackExpiredFixture(host, url, 12000),
+          "online playback starts before a mismatched local request");
+    const auto onlineSession = player.sessionState();
+    auto local = song("wrong-provider");
+    local["provider"] = "local";
+    player.play(local, QJsonArray{local});
+    check(!player.failed && host.mediaState()["requested"].toBool() &&
+              player.status == LocalPlaybackAccess::message(LocalPlaybackAccess::Issue::ProviderMismatch),
+          "a mismatched local request reports the issue without stopping online playback");
+    check(player.sessionState() == onlineSession,
+          "a rejected local queue leaves the online track and saved queue intact");
+    check(waitFor([&] { return AudioPlayerRegression::streamHttpStatus(host) == 403; }) &&
               waitFor(hasError, 5500),
           "a mid-playback 403 surfaces a stalled media failure");
     const auto expiredError = host.mediaState();
@@ -222,6 +331,199 @@ void checkPlaybackRecovery(const QString &path, const auto &check) {
           "a mid-playback 404 remains non-recoverable");
     player.stop();
 }
+
+void checkOnlineLoadDiagnostics(const QString &path, const auto &check) {
+    const QJsonObject descriptor{
+        {"schemaVersion", 2},
+        {"apiVersion", "2.1"},
+        {"id", "alpha"},
+        {"display", QJsonObject{{"name", "Alpha"}, {"label", "ALPHA"}}},
+        {"capabilities", QJsonObject{{"playback", true}}},
+        {"operations", QJsonObject{{"playback", true}}},
+        {"media", QJsonObject{{"hosts", QJsonArray{"media.alpha.example"}},
+                               {"allowHttp", false},
+                               {"schemePolicy", "https"}}},
+    };
+    Host host(path, true);
+    ProviderRegistry::instance().load(path, QJsonArray{QJsonObject{{"manifest", descriptor}}});
+    host.offline = false;
+    host.setProvider(QStringLiteral("alpha"));
+    MusicApi api(&host);
+    api.provider = QStringLiteral("alpha");
+    MusicPlayer player(&host, &api);
+
+    QString resolvedUrl;
+    int playbackRequests = 0;
+    host.fixture = [&](const QString &route, const QJsonObject &) {
+        if (!route.endsWith(QStringLiteral("/playback"))) {
+            return QJsonObject{{"body", QJsonObject{{"code", 500}}}};
+        }
+        ++playbackRequests;
+        return QJsonObject{{"body",
+                            QJsonObject{{"code", 200},
+                                        {"value", QJsonObject{{"url", resolvedUrl},
+                                                                    {"format", "mp3"},
+                                                                    {"br", 320}}}}}};
+    };
+
+    auto settings = AppStorage::settings();
+    const QVariant previousTransition = settings.value("panel/apple-smart-transition");
+    settings.setValue("panel/apple-smart-transition", QStringLiteral("off"));
+    settings.sync();
+
+    const QString expectedSourceMessage = QStringLiteral("音频地址不受支持，请检查音源设置后重试");
+    const auto rejected = [&](const QString &url, const QString &label, const char *reasonName) {
+        resolvedUrl = url;
+        const int before = playbackRequests;
+        player.play(song(label));
+        check(waitFor([&] { return player.failed; }, 3000) && playbackRequests == before + 1 &&
+                  host.lastMediaLoadFailure() == MediaLoadFailure::SourceRejected &&
+                  player.status == expectedSourceMessage && !player.status.contains("secret-249") &&
+                  !player.status.contains("secret-250"),
+              reasonName);
+        player.tick(0, true);
+        waitFor([&] { return playbackRequests != before + 1; }, 120);
+        check(player.failed && playbackRequests == before + 1,
+              "a rejected online source stays failed without an automatic retry");
+        player.stop();
+    };
+    rejected(QStringLiteral("http://media.alpha.example/private/track.mp3?token=secret-249"),
+             QStringLiteral("online-scheme-reject"),
+             "an HTTP online source is rejected by its registered scheme policy");
+    rejected(QStringLiteral("https://untrusted.alpha.example/private/track.mp3?token=secret-250"),
+             QStringLiteral("online-host-reject"),
+             "an untrusted online host is rejected without exposing its query parameters");
+
+    resolvedUrl = QStringLiteral("https://media.alpha.example/private/track.mp3?token=secret-251");
+    int before = playbackRequests;
+    player.play(song("online-trusted-normal"));
+    check(waitFor([&] { return !player.loading && playbackRequests == before + 1; }, 3000) &&
+              !player.failed && player.status.startsWith(QStringLiteral("正在播放：")) &&
+              host.lastMediaLoadFailure() == MediaLoadFailure::None,
+          "a trusted HTTPS online source keeps the normal load path");
+    player.stop();
+
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    AudioPlayerRegression::failNativePlaybackOpens(host);
+    settings.setValue("panel/apple-smart-transition", QStringLiteral("on"));
+    settings.sync();
+    resolvedUrl = QStringLiteral("https://media.alpha.example/track.mp3?token=secret-native-249");
+    before = playbackRequests;
+    player.play(song("online-native-open-failure"));
+    const QString nativeMessage = QStringLiteral("播放组件启动失败，请重试");
+    check(waitFor([&] { return player.failed; }, 3000) && playbackRequests == before + 1 &&
+              host.lastMediaLoadFailure() == MediaLoadFailure::NativeBackendOpenFailed &&
+              mediaLoadFailureRecoverable(MediaLoadFailure::NativeBackendOpenFailed) &&
+              player.status == nativeMessage && !player.status.contains("secret-native-249"),
+          "a synchronous native playback open failure reports a recoverable diagnostic");
+    player.tick(0, true);
+    waitFor([&] { return playbackRequests != before + 1; }, 120);
+    check(player.failed && playbackRequests == before + 1,
+          "a native open failure does not retry before the user asks");
+    player.toggle();
+    check(waitFor([&] { return playbackRequests == before + 2 && player.failed; }, 3000) &&
+              host.lastMediaLoadFailure() == MediaLoadFailure::NativeBackendOpenFailed &&
+              player.status == nativeMessage,
+          "the user can retry an online track after a native playback open failure");
+    player.stop();
+#endif
+
+    if (previousTransition.isValid()) {
+        settings.setValue("panel/apple-smart-transition", previousTransition);
+    } else {
+        settings.remove("panel/apple-smart-transition");
+    }
+    settings.sync();
+}
+
+void checkLocalPlaybackDiagnostics(const QString &path, const auto &check) {
+    const auto readablePath = path + "/local-diagnostics-readable.wav";
+    if (!check(TransitionTestTrack::writePulseTrack(readablePath, 120),
+               "local diagnostics fixture writes playable audio")) {
+        return;
+    }
+    const auto inaccessiblePath = path + "/local-diagnostics-directory.wav";
+    if (!check(QDir().mkdir(inaccessiblePath), "local diagnostics fixture creates a non-file source")) {
+        return;
+    }
+    Host host(path, true);
+    int providerRequests = 0;
+    host.fixture = [&](const QString &, const QJsonObject &) {
+        ++providerRequests;
+        return QJsonObject{{"body", QJsonObject{{"code", 500}}}};
+    };
+    MusicApi api(&host);
+    api.provider = "local";
+    MusicPlayer player(&host, &api);
+    const auto localTrack = [](const QString &url) {
+        auto track = song("private-local-file-name");
+        track["provider"] = "local";
+        track["title"] = QStringLiteral("不应进入遥测的本地歌名");
+        track["url"] = url;
+        return track;
+    };
+
+    QSet<QString> failureReasons;
+    for (const auto issue :
+         {LocalPlaybackAccess::Issue::ProviderMismatch, LocalPlaybackAccess::Issue::InvalidSourceUrl,
+          LocalPlaybackAccess::Issue::Missing, LocalPlaybackAccess::Issue::Unreadable}) {
+        const auto details = LocalPlaybackAccess::failureDetails(issue);
+        failureReasons.insert(details["failureReason"].toString());
+        check(!LocalPlaybackAccess::message(issue).isEmpty() &&
+                  LocalPlaybackAccess::telemetryCode(details) == details["failureReason"].toString() &&
+                  details["failureReason"].toString() != QStringLiteral("unknown") &&
+                  details["localSource"].toBool() && details.keys().size() == 2,
+              "every local access issue has a distinct safe telemetry reason and actionable message");
+    }
+    check(failureReasons.size() == 4, "local access issues never collapse into the same telemetry reason");
+    check(LocalPlaybackAccess::telemetryCode(QJsonObject{{"path", "C:/private/file.flac"}}) ==
+              QStringLiteral("local_file_unreadable"),
+          "local access telemetry falls back safely when diagnostic details are missing");
+
+    const auto readable = localTrack(QUrl::fromLocalFile(readablePath).toString());
+    player.play(readable);
+    check(!player.failed && !player.loading && player.status.startsWith(QStringLiteral("正在播放本地文件：")),
+          "a readable local source still plays normally");
+    player.stop();
+
+    player.play(localTrack(QUrl::fromLocalFile(path + "/local-missing-secret.flac").toString()));
+    check(player.failed && !player.loading &&
+              player.status == QStringLiteral("本地音频文件不存在，请检查文件位置或重新扫描"),
+          "a missing local source reports its own actionable failure");
+    check(!player.status.contains(QStringLiteral("local-missing-secret")) && providerRequests == 0,
+          "a missing local source exposes no private path and never requests online recovery");
+    player.stop();
+
+    player.play(localTrack(QStringLiteral("https://private.invalid/token-secret.flac")));
+    check(player.failed && !player.loading &&
+              player.status == QStringLiteral("本地曲目的音频地址无效，请重新扫描音乐库"),
+          "a non-local URL in a local track reports invalid source instead of an unreadable file");
+    check(!player.status.contains(QStringLiteral("private.invalid")) && providerRequests == 0,
+          "an invalid local source exposes no URL and never requests online recovery");
+    player.stop();
+
+    player.play(localTrack(QUrl::fromLocalFile(inaccessiblePath).toString()));
+    check(player.failed && !player.loading &&
+              player.status == QStringLiteral("本地音频文件无法读取，请检查访问权限或重新扫描"),
+          "an unreadable non-file local source reports an access failure");
+    check(!player.status.contains(QStringLiteral("local-diagnostics-directory")) && providerRequests == 0,
+          "an unreadable local source exposes no private path and never requests online recovery");
+    player.stop();
+
+    api.provider = "alpha";
+    player.play(readable);
+    check(player.failed && !player.loading &&
+              player.status == QStringLiteral("当前音源不是本地音乐，请先切换到本地音乐后重试"),
+          "a provider mismatch is reported instead of silently ignoring a local track");
+    check(!player.status.contains(QStringLiteral("local-diagnostics-readable")) && providerRequests == 0,
+          "a provider mismatch exposes no private path and never requests online recovery");
+    player.stop();
+    api.provider = "local";
+    player.play(readable);
+    check(!player.failed && !player.loading && player.status.startsWith(QStringLiteral("正在播放本地文件：")),
+          "returning to the local provider restores local playback after a mismatch");
+    player.stop();
+}
 } // namespace
 
 int main(int argc, char **argv) {
@@ -237,6 +539,7 @@ int main(int argc, char **argv) {
             qCritical() << "Playback queue test failed:" << name;
             passed = false;
         }
+        return value;
     };
 
     // 取址失败的可见重连策略（社区反馈：502/ETIMEDOUT 会直接停播）：
@@ -387,6 +690,62 @@ int main(int argc, char **argv) {
               queue.collectionKey().isEmpty(),
           "restore keeps complete tracks, and old sessions have no playback source");
 
+    // Issue #234：桌面重启的 hydrate 路径必须保留存档的随机顺序，并保留原顺序供关闭随机时复原。
+    const QJsonArray shuffleOriginal{song("1"), song("2"), song("3"), song("4"), song("5")};
+    const QJsonArray shuffleSaved{song("3"), song("5"), song("1"), song("4"), song("2")};
+    const QJsonArray shuffleOrder{"alpha:1", "alpha:2", "alpha:3", "alpha:4", "alpha:5"};
+    queue.replace(shuffleOriginal, song("1"));
+    queue.setShuffle(true, false);
+    queue.restore(shuffleSaved, 1, true, "collection-234", false, shuffleOrder);
+    check(queue.items() == shuffleSaved,
+          "hydrate restore keeps the saved shuffled order instead of the original playlist order");
+    check(queue.index() == 1 && queue.current() == song("5"),
+          "hydrate restore selects the saved shuffled track and index");
+    check(queue.orderBeforeShuffle() == shuffleOrder,
+          "hydrate restore keeps the original order for leaving shuffle");
+    const int shuffledNext = queue.nextIndex("shuffle");
+    const int shuffledAdvanced = queue.navigate(1, "shuffle");
+    check(shuffledNext == 2 && shuffledAdvanced == 2 && queue.current() == song("1"),
+          "hydrate restore advances next along the saved shuffled order");
+    queue.setShuffle(false);
+    check(queue.items() == shuffleOriginal && queue.index() == 0 && queue.current() == song("1") &&
+              queue.orderBeforeShuffle().isEmpty(),
+          "leaving shuffle after hydrate restore returns to the original order and track");
+
+    // 非 hydrate（有播放连接）路径保持原行为；旧存档没有原顺序时也不得凭空复原顺序。
+    queue.replace(shuffleOriginal, song("1"));
+    queue.setShuffle(true, false);
+    queue.restore(shuffleSaved, 1, false, "collection-234-connected", false, shuffleOrder);
+    check(queue.items() == shuffleSaved && queue.index() == 1 && queue.current() == song("5") &&
+              queue.collectionKey() == "collection-234-connected" && !queue.collectionTemporary(),
+          "connected non-hydrate restore keeps the saved shuffled queue, track and source");
+    check(queue.nextIndex("shuffle") == 2 && queue.navigate(1, "shuffle") == 2 && queue.current() == song("1"),
+          "connected non-hydrate restore advances along the saved shuffle order");
+    queue.setShuffle(false);
+    check(queue.items() == shuffleOriginal && queue.index() == 0 && queue.current() == song("1"),
+          "connected non-hydrate restore keeps original order when leaving shuffle");
+    queue.setShuffle(true, false);
+    queue.restore(shuffleSaved, 3, false, "collection-234-legacy");
+    check(queue.items() == shuffleSaved && queue.index() == 3 && queue.current() == song("4") &&
+              queue.orderBeforeShuffle().isEmpty(),
+          "connected legacy restore without an original order keeps the saved queue");
+    queue.setShuffle(false);
+    check(queue.items() == shuffleSaved && queue.index() == 3 && queue.current() == song("4"),
+          "leaving shuffle on a legacy restore without original order keeps the saved queue");
+
+    // 播完清空队列留下的随机顺序状态不得污染后续队列。
+    queue.replace(shuffleOriginal, song("1"));
+    queue.setShuffle(true);
+    queue.clearUpcoming(song("5"));
+    check(queue.items() == QJsonArray{song("5")} && queue.index() == 0 && queue.orderBeforeShuffle().isEmpty(),
+          "clearing upcoming after shuffle drops leftover original-order state");
+    queue.replace(shuffleOriginal, song("1"));
+    queue.setShuffle(true);
+    queue.clear();
+    check(queue.isEmpty() && queue.index() == -1 && queue.orderBeforeShuffle().isEmpty(),
+          "clearing the shuffle queue drops leftover shuffle-order state");
+    queue.setShuffle(false);
+
     QTemporaryDir directory;
     check(directory.isValid() && AppStorage::initializePortable(directory.path()).isEmpty(),
           "isolated queue fixture can create storage");
@@ -394,6 +753,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     Host host(directory.path(), true);
+    checkNaturalPlaybackOrder(host, directory.path(), check);
     {
         MusicApi localApi(&host);
         localApi.provider = "local";
@@ -488,7 +848,86 @@ int main(int argc, char **argv) {
     check(hydrated.isLoading(), "explicit play all can restart incomplete collection hydration");
     (void)waitFor([&] { return !hydrated.isLoading(); });
 
+    refuse = false;
+    hydrated.setShuffle(true);
+    hydrated.selectCollectionTrack("shuffle-loading", {"3", "2", "4", "1"}, known, song("2"));
+    check(hydrated.isLoading() && hydrated.enqueue(song("play-next"), true),
+          "shuffle fixture inserts play-next during hydration");
+    hydrated.setShuffle(false);
+    check(waitFor([&] { return !hydrated.isLoading(); }) && hydrated.size() == 5 && hydrated.index() == 1 &&
+              hydrated.at(0)["id"] == "3" && hydrated.current()["id"] == "2" &&
+              hydrated.at(2)["id"] == "play-next" && hydrated.at(3)["id"] == "4" &&
+              hydrated.at(4)["id"] == "1",
+          "late hydration preserves the original order, current song and play-next after leaving shuffle");
+
+    QJsonArray firstPage;
+    for (int index = 1; index <= 100; ++index) {
+        firstPage.append(song(QString::number(index)));
+    }
+    hydrated.setShuffle(true);
+    hydrated.selectCollectionTrack("deferred-full-shuffle", ids, firstPage, song("1"), true);
+    check(hydrated.isLoading() && hydrated.size() == 100 && hydrated.at(0)["id"] == "1" &&
+              hydrated.at(1)["id"] == "2" && hydrated.orderBeforeShuffle().isEmpty(),
+          "loading collection stays unshuffled until all tracks are hydrated");
+    check(waitFor([&] { return !hydrated.isLoading(); }) && hydrated.size() == 205 && hydrated.index() == 0 &&
+              hydrated.current()["id"] == "1" && hydrated.orderBeforeShuffle().size() == 205,
+          "completed collection triggers a single full-queue shuffle");
+    bool tailInHead = false;
+    for (int row = 1; row < 100; ++row) {
+        if (hydrated.at(row)["id"].toString().toInt() > 100) {
+            tailInHead = true;
+            break;
+        }
+    }
+    check(tailInHead, "full-queue shuffle mixes tracks beyond 100 into the front of the queue");
+    hydrated.setShuffle(false);
+    bool restoredOrder = hydrated.size() == 205;
+    for (int row = 0; row < 205 && restoredOrder; ++row) {
+        restoredOrder = hydrated.at(row)["id"].toString() == QString::number(row + 1);
+    }
+    check(restoredOrder, "leaving shuffle after deferred shuffle restores the original full order");
+
+    // Issue #234 回归：随机在整批加载完成后只打乱一次，之后切换曲目不重复打乱。
+    hydrated.setShuffle(true);
+    hydrated.selectCollectionTrack("issue234-load-once", ids, firstPage, song("1"), true);
+    check(hydrated.isLoading() && hydrated.size() == 100 && hydrated.orderBeforeShuffle().isEmpty(),
+          "hydrate regression: a shuffled collection stays unshuffled until all tracks are loaded");
+    check(waitFor([&] { return !hydrated.isLoading(); }) && hydrated.size() == 205 && hydrated.index() == 0 &&
+              hydrated.current()["id"] == "1" && hydrated.at(0)["id"] == "1" &&
+              hydrated.orderBeforeShuffle().size() == 205,
+          "hydrate regression: completed collection hydration performs one full-queue shuffle");
+    const QJsonArray loadOnceItems = hydrated.items();
+    const QJsonArray loadOnceOrder = hydrated.orderBeforeShuffle();
+    hydrated.selectCollectionTrack("issue234-load-once", ids, firstPage, song("2"));
+    check(!hydrated.isLoading() && hydrated.current()["id"] == "2" && hydrated.items() == loadOnceItems &&
+              hydrated.orderBeforeShuffle() == loadOnceOrder,
+          "hydrate regression: selecting another track after shuffle keeps the queue and original order");
+    hydrated.setShuffle(false);
+
+    hydrated.selectCollectionTrack("mid-load-shuffle", ids, firstPage, song("1"), true);
+    check(hydrated.isLoading(), "mid-load shuffle starts with loading collection");
+    hydrated.setShuffle(true);
+    check(hydrated.isLoading() && hydrated.at(1)["id"] == "2" && hydrated.orderBeforeShuffle().isEmpty(),
+          "enabling shuffle mid-load defers until hydration completes");
+    check(waitFor([&] { return !hydrated.isLoading(); }) && hydrated.size() == 205 &&
+              hydrated.orderBeforeShuffle().size() == 205 && hydrated.current()["id"] == "1",
+          "mid-load shuffle runs across the full queue once hydration finishes");
+    hydrated.setShuffle(false);
+
+    refuse = true;
+    hydrated.setShuffle(true);
+    hydrated.selectCollectionTrack("shuffle-failing", {"1", "2", "3", "207"},
+                                   {song("1"), song("2"), song("3")}, song("2"));
+    check(waitFor([&] { return !hydrated.isLoading(); }) && hydrated.size() == 3 &&
+              hydrated.at(0)["id"] == "1" && hydrated.at(1)["id"] == "2" && hydrated.at(2)["id"] == "3" &&
+              hydrated.orderBeforeShuffle().isEmpty(),
+          "failed hydration does not shuffle a partial queue");
+    refuse = false;
+    hydrated.setShuffle(false);
+
     checkPlaybackRecovery(directory.path(), check);
+    checkLocalPlaybackDiagnostics(directory.path(), check);
+    checkOnlineLoadDiagnostics(directory.path(), check);
 
     qInfo() << "Playback queue core tests:" << testCount << (passed ? "passed" : "FAILED");
     return passed ? 0 : 1;

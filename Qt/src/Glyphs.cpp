@@ -18,7 +18,11 @@
 #include <QRegularExpression>
 #include <cmath>
 #include "render/HudPaintStats.h"
-#if defined(Q_OS_DARWIN) || defined(Q_OS_ANDROID)
+#include "PoolTaskGuard.h"
+#if defined(Q_OS_DARWIN) || defined(Q_OS_ANDROID) || defined(Q_OS_WIN)
+#if defined(Q_OS_DARWIN) || defined(Q_OS_WIN)
+#include "AppleHudGlass.h"
+#endif
 #include <QDataStream>
 #include <QColorSpace>
 #include <QPaintEngine>
@@ -117,6 +121,16 @@ Glyphs::RegisteredFonts Glyphs::registeredFonts() const {
     return {resourceRoot, layoutFamilies};
 }
 
+static QString hudFontFile(const QString &root, const QString &weight) {
+#ifdef RHINE_APP_STORE
+    QString style = weight == "demibold" ? QStringLiteral("Medium") : weight;
+    style[0] = style.at(0).toUpper();
+    return root + "/fonts/HarmonyOS_Sans_SC_" + style + ".ttf";
+#else
+    return root + "/RhineMiSans-" + weight + ".otf";
+#endif
+}
+
 Glyphs::Glyphs(const QString &root) : Glyphs(root, nullptr) {
 }
 
@@ -129,7 +143,7 @@ Glyphs::Glyphs(const QString &root, const QHash<QString, QString> *registeredFam
         layoutFamilies = *registeredFamilies;
     }
     for (auto weight : {"light", "regular", "demibold", "bold"}) {
-        const auto file = root + "/RhineMiSans-" + weight + ".otf";
+        const auto file = hudFontFile(root, weight);
         fonts[weight] = QRawFont(file, 1000, QFont::PreferNoHinting);
         if (!registeredFamilies) {
             const int id = QFontDatabase::addApplicationFont(file);
@@ -138,6 +152,7 @@ Glyphs::Glyphs(const QString &root, const QHash<QString, QString> *registeredFam
         }
     }
     fonts["symbols"] = loadFont(root + "/NotoSansSymbols2-Regular.ttf");
+#ifndef RHINE_APP_STORE
     const auto data = load(root + "/misans-glyphs.json");
     for (auto font = data.begin(); font != data.end(); ++font) {
         auto entries = font.value().toObject()["glyphs"].toObject();
@@ -153,6 +168,7 @@ Glyphs::Glyphs(const QString &root, const QHash<QString, QString> *registeredFam
             lettering[it.key()].append({o["width"].toDouble(), path(o["path"].toString())});
         }
     }
+#endif
 }
 Glyphs::~Glyphs() {
     // 先丢弃排队任务，并等运行中的任务归还缓存。此时不持有 mutex。
@@ -432,26 +448,30 @@ void Glyphs::prefetch(const QVector<QPair<QString, QString>> &items) {
     m_prefetchPool.start([this, pending = std::move(pending)] {
         // QRawFont 只能在创建它的线程中使用，后台仅与绘制线程共享缓存的轮廓。
         thread_local QHash<QString, QRawFont> workerFonts;
-        if (workerFonts.isEmpty() && !m_stoppingPrefetch.load()) {
-            for (auto weight : {"light", "regular", "demibold", "bold"}) {
-                const auto file = resourceRoot + "/RhineMiSans-" + weight + ".otf";
-                workerFonts.insert(weight, QRawFont(file, 1000, QFont::PreferNoHinting));
-            }
-            const auto symbols = resourceRoot + "/NotoSansSymbols2-Regular.ttf";
-            workerFonts.insert("symbols", QRawFont(symbols, 1000, QFont::PreferNoHinting));
-        }
-        for (const auto &item : pending) {
-            if (m_stoppingPrefetch.load()) {
-                return;
-            }
-            QMutexLocker lock(&mutex);
-            if (item.needsLayout) {
-                layoutText(item.text, item.weight, 0, workerFonts);
-            } else {
-                for (const auto ch : item.text) {
-                    glyph(QString(ch), item.weight, workerFonts);
+        if (!Rhine::runPoolTask("glyph-prefetch", [&] {
+                if (workerFonts.isEmpty() && !m_stoppingPrefetch.load()) {
+                    for (auto weight : {"light", "regular", "demibold", "bold"}) {
+                        const auto file = hudFontFile(resourceRoot, weight);
+                        workerFonts.insert(weight, QRawFont(file, 1000, QFont::PreferNoHinting));
+                    }
+                    const auto symbols = resourceRoot + "/NotoSansSymbols2-Regular.ttf";
+                    workerFonts.insert("symbols", QRawFont(symbols, 1000, QFont::PreferNoHinting));
                 }
-            }
+                for (const auto &item : pending) {
+                    if (m_stoppingPrefetch.load()) {
+                        return;
+                    }
+                    QMutexLocker lock(&mutex);
+                    if (item.needsLayout) {
+                        layoutText(item.text, item.weight, 0, workerFonts);
+                    } else {
+                        for (const auto ch : item.text) {
+                            glyph(QString(ch), item.weight, workerFonts);
+                        }
+                    }
+                }
+            })) {
+            workerFonts.clear();
         }
     });
 }
@@ -568,6 +588,29 @@ double Glyphs::artWidth(QString key, double size, double tracking, int count) {
     }
     return visible.isEmpty() ? 0 : result - tracking;
 }
+QPainterPath Glyphs::textPath(const QString &value, double x, double y, double size, const QString &weight) {
+    QMutexLocker lock(&mutex);
+    QTransform transform;
+    transform.translate(x, y + size * 1.044);
+    transform.scale(size / 1000, -size / 1000);
+    if (needsLayout(value, weight)) {
+        return transform.map(layoutText(value, weight, 0, fonts).path);
+    }
+
+    QPainterPath run;
+    run.setFillRule(Qt::WindingFill);
+    double penX = 0;
+    for (const auto ch : value) {
+        auto outline = glyph(QString(ch), weight, fonts);
+        if (!outline.path.isEmpty()) {
+            outline.path.translate(penX, 0);
+            run.addPath(outline.path);
+        }
+        penX += outline.advance * 1000;
+    }
+    return transform.map(run);
+}
+
 void Glyphs::text(QPainter &c, QString value, double x, double y, double size, QString weight,
                   double tracking, QColor ink) {
     QMutexLocker lock(&mutex);
@@ -908,6 +951,62 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
             c.setPen(pen);
             c.setBrush(Qt::NoBrush);
             c.drawPath(shape);
+        } else if (op == "symbol") {
+            const QString name = a[1].toString();
+            const double cx = n(2);
+            const double cy = n(3);
+            const double pointSize = n(4);
+            if (outside(QRectF(cx - pointSize, cy - pointSize, pointSize * 2., pointSize * 2.))) {
+                ++culled;
+                continue;
+            }
+#ifdef Q_OS_DARWIN
+            const QString weight = a[5].toString();
+            const QColor tint = color(a[6]);
+            const auto dt = c.deviceTransform();
+            const double sx = std::hypot(dt.m11(), dt.m12());
+            const double sy = std::hypot(dt.m21(), dt.m22());
+            const double renderScale = std::clamp(std::max(sx, sy), 1., 6.);
+            const double quantizedScale = std::round(renderScale * 4.) / 4.;
+            const QString key = QStringLiteral("%1|%2|%3|%4|%5")
+                                    .arg(name)
+                                    .arg(pointSize, 0, 'f', 2)
+                                    .arg(weight)
+                                    .arg(quantizedScale, 0, 'f', 2)
+                                    .arg(tint.rgba(), 8, 16, QLatin1Char('0'));
+            QImage tinted;
+            {
+                QMutexLocker lock(&mutex);
+                if (const auto *cached = symbolCache.object(key)) {
+                    tinted = *cached;
+                }
+            }
+            if (tinted.isNull()) {
+                const QImage mask = renderAppleSymbol(name, pointSize, weight, quantizedScale);
+                if (!mask.isNull()) {
+                    tinted = QImage(mask.size(), QImage::Format_ARGB32_Premultiplied);
+                    tinted.fill(Qt::transparent);
+                    QPainter symbolPainter(&tinted);
+                    symbolPainter.drawImage(tinted.rect(), mask);
+                    symbolPainter.setCompositionMode(QPainter::CompositionMode_SourceIn);
+                    symbolPainter.fillRect(tinted.rect(), tint);
+                    symbolPainter.end();
+                    tinted.setDevicePixelRatio(quantizedScale);
+                    QMutexLocker lock(&mutex);
+                    symbolCache.insert(key, new QImage(tinted), qMax(1, int(tinted.sizeInBytes())));
+                }
+            }
+            if (!tinted.isNull()) {
+                const QSizeF logicalSize(tinted.width() / tinted.devicePixelRatio(),
+                                         tinted.height() / tinted.devicePixelRatio());
+                const QRectF target(cx - logicalSize.width() / 2., cy - logicalSize.height() / 2.,
+                                    logicalSize.width(), logicalSize.height());
+                c.save();
+                c.setRenderHint(QPainter::SmoothPixmapTransform, true);
+                c.drawImage(target, tinted);
+                c.restore();
+            }
+#endif
         } else if (op == "arc") {
             QPainterPath p;
             QRectF r(n(1) - n(3), n(2) - n(3), n(3) * 2, n(3) * 2);
@@ -949,7 +1048,10 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
             const auto baseColor = color(a[1]);
             auto transparentColor = baseColor;
             transparentColor.setAlpha(0);
-            QLinearGradient gradient(rect.topLeft(), rect.topLeft() + QPointF(0, n(6)));
+            // 渐变长度为负时改为自底边向上由透明过渡到实色，用于顶部遮罩。
+            const double fade = n(6);
+            const QPointF origin = fade < 0 ? rect.bottomLeft() : rect.topLeft();
+            QLinearGradient gradient(origin, origin + QPointF(0, fade));
             gradient.setColorAt(0., transparentColor);
             gradient.setColorAt(1., baseColor);
             c.fillRect(rect, gradient);
@@ -1017,7 +1119,7 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
             c.fillPath(shadowPath, QColor(0, 0, 0, 28));
             c.restore();
             c.save();
-            c.setClipPath(shape);
+            c.setClipPath(shape, Qt::IntersectClip);
             c.drawImage(rect, drawImg);
             c.restore();
         }
@@ -1288,6 +1390,7 @@ void Glyphs::clearRasterCache() {
     QMutexLocker lock(&mutex);
     rasterText.clear();
     rasterCandidates.clear();
+    symbolCache.clear();
     rasterScratch = QImage();
     rasterHits = 0;
 }

@@ -15,7 +15,7 @@ void NativeHud::discoverPanel(double x, double y, double width, bool glass) {
     model.inset = glassInsetFill();
     model.textScale = textScale();
     model.bounds = {x, y, width, 836};
-    model.dark = dark;
+    model.dark = dark || frame["glassCase"].toBool();
     model.glass = frame["glassCase"].toBool();
     model.tab = discover.tab;
     model.status = discover.status;
@@ -240,7 +240,7 @@ void NativeHud::discoverPanel(double x, double y, double width, bool glass) {
             hit(x, y, width, height, action, label);
         },
         [this](QString key, double x, double y, double width, double height) {
-            image(key, x, y, width, height);
+            artworkImage(key, {x, y, width, height});
         },
         [this](double x, double y, double radius, QJsonArray color) {
             op({"ellipse", color, x - radius, y - radius, radius * 2, radius * 2});

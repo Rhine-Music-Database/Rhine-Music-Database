@@ -124,8 +124,9 @@ class _Uac2 implements LiteUac2Port {
   Future<LiteUac2Status> clearRoute() async => LiteUac2Status.disconnected;
 
   @override
-  Future<void> updateSettings(LiteUac2Settings settings) async {
+  Future<bool> updateSettings(LiteUac2Settings settings) async {
     this.settings = settings;
+    return true;
   }
 }
 
@@ -135,6 +136,7 @@ LiteAudioLink _link({_Dsp? dsp, _Uac2? uac2}) {
     storage: MemoryBasicSettingsPort(),
     dsp: dsp ?? _Dsp(),
     uac2: uac2 ?? _Uac2(),
+    streamInfoPollingEnabled: false,
   );
 }
 
@@ -219,9 +221,7 @@ void main() {
     expect(warning, findsOneWidget);
     expect(
       find.descendant(
-        of: find.byKey(
-          const ValueKey<String>('lite-engine-usbDac'),
-        ),
+        of: find.byKey(const ValueKey<String>('lite-engine-usbDac')),
         matching: warning,
       ),
       findsOneWidget,
@@ -325,9 +325,7 @@ void main() {
       tester,
       find.byKey(const ValueKey<String>('lite-autoeq-entry')),
     );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('lite-autoeq-entry')),
-    );
+    await tester.tap(find.byKey(const ValueKey<String>('lite-autoeq-entry')));
     for (
       int attempt = 0;
       attempt < 20 &&
@@ -399,10 +397,7 @@ void main() {
     expect(apply.hitTestable(), findsOneWidget);
     await tester.tap(apply);
     await tester.pump();
-    expect(
-      tester.widget<LiteTerminalButton>(apply).onPressed,
-      isNull,
-    );
+    expect(tester.widget<LiteTerminalButton>(apply).onPressed, isNull);
     await tester.pumpAndSettle();
     expect(
       find.byKey(const ValueKey<String>('lite-autoeq-search')),
@@ -482,9 +477,7 @@ void main() {
       tester,
       find.byKey(const ValueKey<String>('lite-autoeq-entry')),
     );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('lite-autoeq-entry')),
-    );
+    await tester.tap(find.byKey(const ValueKey<String>('lite-autoeq-entry')));
     for (
       int attempt = 0;
       attempt < 20 &&
@@ -539,11 +532,22 @@ void main() {
 
     await _tapTab(tester, '格式');
     expect(find.text('音频格式'), findsOneWidget);
-    expect(find.text('启用格式控制'), findsOneWidget);
     expect(find.text('最高质量'), findsOneWidget);
     expect(find.text('兼容模式'), findsOneWidget);
     expect(find.text('自定义'), findsOneWidget);
     expect(find.text('选择“自定义”策略后可编辑'), findsOneWidget);
+
+    await tester.tap(find.text('自定义'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('lite-uac2-custom-format')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('自定义音频格式'), findsOneWidget);
+    expect(find.text('DSD 格式'), findsNothing);
+    expect(find.text('原生 DSD'), findsNothing);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
 
     await _tapTab(tester, '实验');
     expect(find.text('实验性'), findsOneWidget);
@@ -554,7 +558,7 @@ void main() {
     await _tapTab(tester, '高级');
     expect(find.text('USB 输出策略'), findsOneWidget);
     expect(find.text('Bit-perfect 策略'), findsOneWidget);
-    expect(find.text('原始流'), findsOneWidget);
+    expect(find.text('旁路软件 DSP'), findsOneWidget);
     expect(find.text('自动启用 USB DAC'), findsOneWidget);
     expect(find.text('缓冲帧数'), findsNothing);
     expect(find.text('缓冲队列'), findsNothing);
@@ -565,6 +569,4 @@ void main() {
     );
     expect(find.text('开发者诊断'), findsOneWidget);
   });
-
-
 }

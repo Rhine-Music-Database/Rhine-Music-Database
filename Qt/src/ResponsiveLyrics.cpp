@@ -170,8 +170,13 @@ void ResponsiveHudLayout::optionsSheet(ResponsiveHudCanvas &c, const QJsonObject
     c.fields.remove("volume");
     c.hit({0, 118, 393, m_height - 118}, "mobile:song-options", "收起操作");
     const double sheetTop = std::max(118., m_height - BottomGestureInset - 416);
-    c.fill({0, sheetTop, 393, m_height - sheetTop}, c.surface);
-    c.fill({20, sheetTop, 353, 1}, c.line);
+    if (c.glass()) {
+        c.roundedFill({0, sheetTop, 393, m_height - sheetTop + 24}, 24, c.surface);
+        c.roundedFill({178, sheetTop + 6, 37, 4}, 2, c.muted);
+    } else {
+        c.fill({0, sheetTop, 393, m_height - sheetTop}, c.surface);
+        c.fill({20, sheetTop, 353, 1}, c.line);
+    }
     c.text(m_lyricsPage ? "歌词操作" : "歌曲操作", 20, sheetTop + 18, 18, 300, "demibold");
     QVector<SongDetailCard::Action> actions;
     if (m_lyricsPage) {
@@ -191,16 +196,17 @@ void ResponsiveHudLayout::optionsSheet(ResponsiveHudCanvas &c, const QJsonObject
         }
     } else if (m_song) {
         const auto &m = *m_song;
-        for (const auto &action : m.primaryActions) {
-            if (!action.route.isEmpty() && action.route != "music:play" && action.route != "music:like") {
-                actions.append(action);
-            }
+        if (!m.actions.playlist.route.isEmpty()) {
+            actions.append(m.actions.playlist);
         }
-        for (const auto &action : m.secondaryActions) {
+        actions += m.actions.extra;
+        for (const auto &action : {m.actions.artist, m.actions.album}) {
             if (!action.route.isEmpty()) {
                 actions.append(action);
             }
         }
+        // 竖屏没有横屏详情页那个「查看封面」按钮，入口放进歌曲操作面板。
+        actions.append(SongDetailCard::Action{"查看封面 ↗", "viewer"});
         if (!m.local && source["officialPlayback"].toBool()) {
             actions.append(SongDetailCard::Action{"官方客户端 ↗", "music:official"});
         }

@@ -14,14 +14,17 @@ class LiteAudioFade {
     required Future<void> Function(double fraction) setVolume,
     required Future<void> Function() pause,
   }) async {
-    await _ramp(
-      durationMs: durationMs,
-      from: baseVolume,
-      to: 0,
-      setVolume: setVolume,
-    );
-    await pause();
-    await setVolume(baseVolume);
+    try {
+      await _ramp(
+        durationMs: durationMs,
+        from: baseVolume,
+        to: 0,
+        setVolume: setVolume,
+      );
+      await pause();
+    } finally {
+      await setVolume(baseVolume);
+    }
   }
 
   static Future<void> resume({
@@ -31,18 +34,25 @@ class LiteAudioFade {
     required Future<void> Function(double fraction) setVolume,
   }) async {
     if (durationMs <= 0) {
-      await play();
-      await setVolume(baseVolume);
+      try {
+        await play();
+      } finally {
+        await setVolume(baseVolume);
+      }
       return;
     }
     await setVolume(0);
-    await play();
-    await _ramp(
-      durationMs: durationMs,
-      from: 0,
-      to: baseVolume,
-      setVolume: setVolume,
-    );
+    try {
+      await play();
+      await _ramp(
+        durationMs: durationMs,
+        from: 0,
+        to: baseVolume,
+        setVolume: setVolume,
+      );
+    } finally {
+      await setVolume(baseVolume);
+    }
   }
 
   /// Reserved for track-tail/head overlap. Not used by current playback.

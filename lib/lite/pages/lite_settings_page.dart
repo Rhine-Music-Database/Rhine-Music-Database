@@ -150,6 +150,7 @@ class LiteSettingsPage extends StatelessWidget {
       if (kDebugMode) LitePerfMonitor.count('settings_page_build');
       final ProviderDescriptor? provider = descriptor;
       final LoginState? account = login?.state;
+      final bool cliTerminal = provider?.id == 'cli';
       final bool loginAvailable =
           provider?.capability('account', fallback: false) == true ||
           provider?.capability('login', fallback: false) == true;
@@ -178,17 +179,19 @@ class LiteSettingsPage extends StatelessWidget {
       final String version = info.versionName.isEmpty
           ? basicSettingsUnknownVersion
           : '${info.versionName}${info.debuggable ? ' · 开发版' : ''}';
-      final String accountValue = switch ((
-        loginAvailable,
-        accountRestoring,
-        matchingAccount && account?.loggedIn == true,
-      )) {
-        (false, _, _) => '无需登录',
-        (_, true, _) => '恢复中',
-        (_, _, true) =>
-          account!.nickname.isNotEmpty ? account.nickname : account.accountId,
-        _ => '未登录',
-      };
+      final String accountValue = cliTerminal
+          ? 'Agent 连接器 · MCP 能力桥'
+          : switch ((
+              loginAvailable,
+              accountRestoring,
+              matchingAccount && account?.loggedIn == true,
+            )) {
+              (false, _, _) => '无需登录',
+              (_, true, _) => '恢复中',
+              (_, _, true) =>
+                account!.nickname.isNotEmpty ? account.nickname : account.accountId,
+              _ => '未登录',
+            };
       return ListView(
         key: const PageStorageKey<String>('lite-settings'),
         physics: const AlwaysScrollableScrollPhysics(
@@ -202,9 +205,9 @@ class LiteSettingsPage extends StatelessWidget {
             index: '03',
             caption: 'SETTINGS / 终端配置',
           ),
-          const LiteSectionHeading(
+          LiteSectionHeading(
             index: 'AC',
-            title: 'ACCESS / 音乐平台',
+            title: cliTerminal ? 'ACCESS / CLI 终端' : 'ACCESS / 音乐平台',
             caption: 'PROVIDER',
           ),
           Padding(
@@ -286,7 +289,7 @@ class LiteSettingsPage extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: <Widget>[
                               Text(
-                                '我的',
+                                cliTerminal ? 'CLI 终端' : '我的',
                                 style: TextStyle(
                                   color: LitePalette.of(context).ink,
                                   fontSize: 13,
@@ -304,7 +307,9 @@ class LiteSettingsPage extends StatelessWidget {
                           ),
                         ),
                         Text(
-                          loginAvailable ? '账号' : '无需登录',
+                          cliTerminal
+                              ? '终端'
+                              : (loginAvailable ? '账号' : '无需登录'),
                           style: TextStyle(
                             color: LitePalette.of(context).muted,
                             fontSize: 10,

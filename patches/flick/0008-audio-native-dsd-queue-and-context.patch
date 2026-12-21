@@ -1,0 +1,125 @@
+diff --git a/rust/src/api/audio_api.rs b/rust/src/api/audio_api.rs
+--- a/rust/src/api/audio_api.rs
++++ b/rust/src/api/audio_api.rs
+@@ -309,6 +309,32 @@
+     None
+ }
+ 
++struct DsdContextRollback {
++    generation: u32,
++    armed: bool,
++}
++
++impl DsdContextRollback {
++    fn new() -> Self {
++        Self {
++            generation: DSD_CONTEXT_GENERATION.load(Ordering::Acquire),
++            armed: true,
++        }
++    }
++
++    fn disarm(mut self) {
++        self.armed = false;
++    }
++}
++
++impl Drop for DsdContextRollback {
++    fn drop(&mut self) {
++        if self.armed {
++            clear_dsd_context_if_generation(self.generation);
++        }
++    }
++}
++
+ pub fn set_dsd_track_rate(rate: u32) {
+     let _guard = lock_dsd_context();
+     CURRENT_DSD_TRACK_RATE.store(rate, Ordering::Relaxed);
+@@ -720,11 +746,15 @@
+                 .map_err(|e| format!("Failed to probe DSD rate for {}: {}", path.display(), e))?;
+             let dsd_rate = DsdRate::from_sample_rate(decoder.sample_rate())
+                 .ok_or_else(|| format!("Unsupported DSD sample rate: {}", decoder.sample_rate()))?;
++            let requested_mode = current_dsd_output_mode();
+             let mode = effective_dsd_output_mode_for_rate_and_channels(
+-                current_dsd_output_mode(),
++                requested_mode,
+                 Some(dsd_rate),
+                 Some(decoder.channels()),
+             );
++            if let Some(error) = explicit_native_dsd_error(requested_mode, mode) {
++                return Err(error);
++            }
+             let sample_rate = resolve_dsd_engine_sample_rate(path, mode, false)?
+                 .unwrap_or(DEFAULT_ENGINE_SAMPLE_RATE);
+             Ok(TrackEnginePlan {
+@@ -1578,6 +1608,7 @@
+             let dsd_rate_enum = DsdRate::from_sample_rate(dsd_sample_rate);
+             set_dsd_track_rate(dsd_sample_rate);
+             set_dsd_source_channels(dsd_source_channels);
++            let context_rollback = DsdContextRollback::new();
+             clear_dsd_native_failure();
+             let mut effective_mode = effective_dsd_output_mode_for_rate_and_channels(
+                 requested_mode,
+@@ -1667,7 +1698,11 @@
+                 handle.set_dop_override(is_raw)?;
+                 handle.play_prepared(source, DecoderHandle::Dsd(thread))
+             })?;
+-            wait_for_play_start(completion)
++            let started = wait_for_play_start(completion);
++            if started.is_ok() {
++                context_rollback.disarm();
++            }
++            started
+         }
+         crate::audio::decoder_handle::FileType::WavPack => {
+             clear_dsd_track_rate();
+@@ -1754,6 +1789,7 @@
+                 let dsd_rate_enum = DsdRate::from_sample_rate(dsd_sample_rate);
+                 set_dsd_track_rate(dsd_sample_rate);
+                 set_dsd_source_channels(dsd_source_channels);
++                let context_rollback = DsdContextRollback::new();
+                 clear_dsd_native_failure();
+                 let mut effective_mode = effective_dsd_output_mode_for_rate_and_channels(
+                     requested_mode,
+@@ -1838,10 +1874,14 @@
+                 )
+                 .map_err(|e| format!("Failed to decode DSD: {}", e))?;
+                 let is_raw = matches!(effective_mode, DsdOutputMode::Dop | DsdOutputMode::Native);
+-                return with_audio_engine(|handle| {
++                let queued = with_audio_engine(|handle| {
+                     handle.set_dop_override(is_raw)?;
+                     handle.queue_next_prepared(source, DecoderHandle::Dsd(thread))
+                 });
++                if queued.is_ok() {
++                    context_rollback.disarm();
++                }
++                return queued;
+             }
+             crate::audio::decoder_handle::FileType::WavPack => {
+                 clear_dsd_track_rate();
+@@ -2450,6 +2490,26 @@
+     }
+ 
+     #[test]
++    fn dsd_context_rollback_only_clears_the_observed_generation() {
++        let _guard = DSD_CONTEXT_TEST_LOCK.lock().unwrap();
++        clear_dsd_track_rate();
++        set_dsd_track_rate(176_400);
++        set_dsd_source_channels(2);
++        let rollback = DsdContextRollback::new();
++        set_dsd_track_rate(352_800);
++        drop(rollback);
++        assert_eq!(current_dsd_track_rate(), Some(352_800));
++
++        clear_dsd_track_rate();
++        set_dsd_track_rate(176_400);
++        set_dsd_source_channels(2);
++        let rollback = DsdContextRollback::new();
++        drop(rollback);
++        assert_eq!(current_dsd_track_rate(), None);
++        clear_dsd_track_rate();
++    }
++
++    #[test]
+     fn stop_does_not_retire_a_newer_dsd_context() {
+         let _guard = DSD_CONTEXT_TEST_LOCK.lock().unwrap();
+         clear_dsd_track_rate();

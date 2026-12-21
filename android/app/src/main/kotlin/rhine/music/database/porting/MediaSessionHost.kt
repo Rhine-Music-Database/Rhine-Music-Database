@@ -15,6 +15,19 @@ import android.media.session.MediaSession
 import android.os.Build
 import android.util.Log
 
+internal enum class AudioFocusUpdate { acquire, release, none }
+
+internal fun audioFocusUpdateFor(
+    playingNow: Boolean,
+    focusHeld: Boolean,
+): AudioFocusUpdate = when {
+    playingNow && !focusHeld -> AudioFocusUpdate.acquire
+    !playingNow && focusHeld -> AudioFocusUpdate.release
+    else -> AudioFocusUpdate.none
+}
+
+internal fun shouldDuckSystemAudio(playingNow: Boolean): Boolean = playingNow
+
 /**
  * 原生媒体会话后端的共享状态与静态入口（Qt Android → Flutter 的 1:1 移植）。
  *
@@ -72,6 +85,7 @@ object MediaSessionHost {
      * 用这个标志统一两条路径的"已持有"语义，避免重复申请或漏释放。
      */
     private var focusHeld = false
+    private var duckedSystemVolume: Int? = null
 
     /** 是否已尝试申请 POST_NOTIFICATIONS（镜像 AndroidMediaSession.cpp:35-39 的 static bool requested）。 */
     private var permissionRequested = false
@@ -97,8 +111,13 @@ object MediaSessionHost {
      * 只有仍在 pendingActions 里的动作会交给新 sink，因此换 sink 不会产生重复交付。
      */
     fun install(context: Context, dispatch: (String) -> Unit) {
-        if (appContext == null) {
-            appContext = context.applicationContext
+        val application = appContext ?: context.applicationContext
+        appContext = application
+        // Audio focus is not a foreground-service capability. Initializing it
+        // here keeps focus ownership available even if Android rejects the
+        // notification service start.
+        if (audioManager == null) {
+            audioManager = application.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         }
         commandSink = dispatch
         drainPending()
@@ -239,8 +258,10 @@ object MediaSessionHost {
             // recycle 之后就是 use-after-free。丢掉引用交给 GC。
             coverBitmap = decoded
         }
-        if (playing) {
-            acquireFocus()
+        when (audioFocusUpdateFor(playing, focusHeld)) {
+            AudioFocusUpdate.acquire -> acquireFocus()
+            AudioFocusUpdate.release -> releaseFocus()
+            AudioFocusUpdate.none -> Unit
         }
         instance?.publish()
     }
@@ -398,7 +419,7 @@ object MediaSessionHost {
         if (focusHeld) {
             return
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(
                     AudioAttributes.Builder()
@@ -409,25 +430,31 @@ object MediaSessionHost {
                 .setOnAudioFocusChangeListener(focusListener)
                 .build()
             focusRequest = request
-            manager.requestAudioFocus(request)
+            manager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         } else {
             requestLegacyFocus(manager)
+        }
+        if (!granted) {
+            focusRequest = null
+            focusHeld = false
+            return
         }
         focusHeld = true
     }
 
     /** 版本分支③（<26 分支；minSdk 28 下不可达）：AudioFocusRequest 不可用，回落到流类型版申请。 */
     @Suppress("DEPRECATION")
-    private fun requestLegacyFocus(manager: AudioManager) {
-        manager.requestAudioFocus(
+    private fun requestLegacyFocus(manager: AudioManager): Boolean {
+        return manager.requestAudioFocus(
             focusListener,
             AudioManager.STREAM_MUSIC,
             AudioManager.AUDIOFOCUS_GAIN,
-        )
+        ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
     }
 
     /** Java:241-246。 */
     internal fun releaseFocus() {
+        restoreDuckedVolume()
         if (!focusHeld) {
             return
         }
@@ -452,11 +479,48 @@ object MediaSessionHost {
 
     /** Java:248-254。 */
     private fun onFocusChange(change: Int) {
-        if (change == AudioManager.AUDIOFOCUS_LOSS
-            || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT
-        ) {
+        if (change == AudioManager.AUDIOFOCUS_GAIN) {
+            restoreDuckedVolume()
+        } else if (change == AudioManager.AUDIOFOCUS_LOSS) {
+            restoreDuckedVolume()
+            focusHeld = false
+            focusRequest = null
             enqueue("pause")
+        } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            restoreDuckedVolume()
+            enqueue("pause")
+        } else if (change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+            if (shouldDuckSystemAudio(playing)) {
+                duckSystemVolume()
+            } else {
+                restoreDuckedVolume()
+            }
         }
-        // AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK 不暂停：音乐应用被语音导航压低音量即可。
+    }
+
+    private fun duckSystemVolume() {
+        val manager = audioManager ?: return
+        if (duckedSystemVolume != null) return
+        val original = manager.getStreamVolume(AudioManager.STREAM_MUSIC)
+        val target = (original / 5).coerceAtLeast(1)
+        if (target >= original) return
+        duckedSystemVolume = original
+        runCatching {
+            manager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+        }.onFailure {
+            duckedSystemVolume = null
+            Log.w(TAG, "Unable to duck media volume", it)
+        }
+    }
+
+    private fun restoreDuckedVolume() {
+        val original = duckedSystemVolume ?: return
+        duckedSystemVolume = null
+        val manager = audioManager ?: return
+        runCatching {
+            manager.setStreamVolume(AudioManager.STREAM_MUSIC, original, 0)
+        }.onFailure {
+            Log.w(TAG, "Unable to restore ducked media volume", it)
+        }
     }
 }

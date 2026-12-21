@@ -1,7 +1,12 @@
 #include "SettingsSchema.h"
+#include "PlaybackCapabilities.h"
 #include "ArchiveKeyboard.h"
 #include "GraphicsBackend.h"
 #include "Host.h"
+#include "MobileTarget.h"
+#if RHINE_DSP
+#include "DspSettings.h"
+#endif
 #include "MusicLibrary.h"
 #include "MusicPlayer.h"
 #include "PlatformFeatures.h"
@@ -22,6 +27,50 @@ namespace SettingsSchema {
 namespace {
 constexpr const char *On = "on";
 constexpr const char *Off = "off";
+constexpr auto PlaybackFirst = "playback-first";
+constexpr auto BrowseFirst = "browse-first";
+
+struct PlaybackPresetEntry {
+    const char *id;
+    const char *playbackValue;
+    const char *browseValue;
+};
+
+// 两个预设全平台统一；各平台仅通过默认预设选择播放优先或浏览优先。
+constexpr PlaybackPresetEntry PlaybackPresetEntries[]{
+    {"archive-disc-double-click-action", "details", "play"},
+    {"archive-disc-action", "play", "preview"},
+    {"archive-enter-action", "play", "details"},
+    {ArchiveKeyboard::PreferenceKey, ArchiveKeyboard::VerticalCollectionsValue,
+     ArchiveKeyboard::VerticalTracksValue},
+    {"archive-track-key-action", "preview", "preview"},
+    {"archive-column-key-action", "preview", "preview"},
+    {"archive-wheel-action", "play", "preview"},
+    {"archive-drag-action", "play", "preview"},
+};
+
+// 桌面端默认播放优先，iOS / iPadOS 默认浏览优先。
+constexpr bool DefaultBrowseFirst = RHINE_MOBILE != 0;
+constexpr const char *DefaultPlaybackPreset = DefaultBrowseFirst ? BrowseFirst : PlaybackFirst;
+
+QString defaultPresetSettingValue(QLatin1String settingId) {
+    return defaultPlaybackPresetValue(settingId, DefaultBrowseFirst);
+}
+
+QString currentPlaybackPreset(const SettingsContext &context) {
+    bool matchesPlayback = true;
+    bool matchesBrowse = true;
+    for (const auto &entry : PlaybackPresetEntries) {
+        const auto &setting = *find(QLatin1String(entry.id));
+        const auto current = read(setting, context).canonical;
+        matchesPlayback &= current == QLatin1String(entry.playbackValue);
+        matchesBrowse &= current == QLatin1String(entry.browseValue);
+        if (!matchesPlayback && !matchesBrowse) {
+            return QStringLiteral("custom");
+        }
+    }
+    return QLatin1String(matchesPlayback ? PlaybackFirst : BrowseFirst);
+}
 
 QVector<SettingChoice> onOffChoices() {
     return {{Off, QStringLiteral("关闭")}, {On, QStringLiteral("开启")}};
@@ -42,8 +91,17 @@ QVector<SettingChoice> trayQuitChoices() {
 }
 
 QVector<SettingChoice> archiveTrackChoices() {
-    return {{"play", QStringLiteral("直接播放")}, {"preview", QStringLiteral("查看下首歌名")},
+    return {{"play", QStringLiteral("直接播放")},
+            {"preview", QStringLiteral("查看下首歌名")},
             {"details", QStringLiteral("展示详情")}};
+}
+
+bool archiveDiscClickEnabled(const SettingsContext &context) {
+    const auto *setting = find(QStringLiteral("archive-disc-double-click-action"));
+    if (!setting) {
+        return true;
+    }
+    return read(*setting, context).canonical != QLatin1String("play");
 }
 
 bool archiveVerticalCollections(const SettingsContext &context) {
@@ -59,14 +117,6 @@ QString archiveTrackKeyTitle(const SettingsContext &context) {
 QString archiveColumnKeyTitle(const SettingsContext &context) {
     return archiveVerticalCollections(context) ? QStringLiteral("上下方向键操作")
                                                : QStringLiteral("左右方向键操作");
-}
-
-QString archivePreviewDefault(const SettingsContext &) {
-    return PlatformFeatures::isIPad() ? QStringLiteral("preview") : QStringLiteral("play");
-}
-
-QString archiveEnterDefault(const SettingsContext &) {
-    return PlatformFeatures::isIPad() ? QStringLiteral("details") : QStringLiteral("play");
 }
 
 QVector<SettingChoice> appendReplaceChoices() {
@@ -111,7 +161,7 @@ bool desktopLyricsVisible(const SettingsContext &) {
 }
 
 bool closeVisible(const SettingsContext &) {
-#if defined(Q_OS_MACOS)
+#if defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     return true;
 #else
     return false;
@@ -190,7 +240,7 @@ int renderPercent(const SettingsContext &context) {
                          : QString::fromUtf8(environment);
     bool valid = false;
     const int value = raw.toInt(&valid);
-    return RhineRender::normalizedRenderPercent(valid ? value : 0, 100);
+    return RhineRender::normalizedRenderPercent(valid ? value : 0);
 }
 
 int supersample(const SettingsContext &context) {
@@ -469,6 +519,9 @@ QString choiceLabel(const SettingDescriptor &descriptor, const SettingsContext &
             return choice.label;
         }
     }
+    if (descriptor.binding.kind == BindingKind::PlaybackPreset) {
+        return QStringLiteral("自定义");
+    }
     return value.canonical;
 }
 
@@ -517,6 +570,15 @@ const QVector<SettingDescriptor> &descriptors() {
              .titleZh = "窗口显示",
              .actionLabel = "切换全屏 / F11",
              .visible = desktopWindowVisible});
+        add({.id = "onboarding",
+             .section = SectionId::Preferences,
+             .kind = SettingKind::Action,
+             .binding = {.kind = BindingKind::Action, .action = "onboarding:open"},
+             .storage = StorageType::None,
+             .order = 119,
+             .titleEn = "GET STARTED",
+             .titleZh = "初次启动引导",
+             .actionLabel = "重新打开引导"});
         add({.id = "archive-tutorial",
              .section = SectionId::Preferences,
              .kind = SettingKind::Choice,
@@ -530,7 +592,7 @@ const QVector<SettingDescriptor> &descriptors() {
              .defaultValue = On,
              .choices = {{On, "显示"}, {Off, "隐藏"}},
              .visible = desktopHudVisible});
-#if defined(Q_OS_ANDROID)
+#if defined(Q_OS_ANDROID) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
         add({.id = "app-mode",
              .section = SectionId::Preferences,
              .kind = SettingKind::Action,
@@ -585,7 +647,11 @@ const QVector<SettingDescriptor> &descriptors() {
              .titleEn = "THEME",
              .titleZh = "主题",
              .defaultValue = "classic",
+#ifdef RHINE_APP_STORE
+             .choices = {{"classic", "默认外观"}, {"glass", "透明"}}});
+#else
              .choices = {{"classic", "莱茵"}, {"glass", "透明"}}});
+#endif
         add({.id = "text-scale",
              .section = SectionId::Preferences,
              .kind = SettingKind::Choice,
@@ -622,8 +688,11 @@ const QVector<SettingDescriptor> &descriptors() {
              .order = 116,
              .titleEn = "TASKBAR TITLE",
              .titleZh = "任务栏标题",
+             .description = "标题显示当前歌曲；悬停任务栏缩略图可播放、暂停或切歌。",
+             .showDescription = true,
              .defaultValue = "track",
-             .choices = {{"track", QStringLiteral("歌名 - 歌手 - 软件名")}, {"app", QStringLiteral("软件名称")}}});
+             .choices = {{"track", QStringLiteral("歌名 - 歌手 - 软件名")},
+                         {"app", QStringLiteral("软件名称")}}});
 #endif
         if constexpr (PlatformFeatures::InterfaceSounds) {
             add({.id = "ui-sounds",
@@ -653,6 +722,7 @@ const QVector<SettingDescriptor> &descriptors() {
              .titleZh = "动态效果",
              .defaultValue = "full",
              .choices = motionChoices()});
+#ifndef RHINE_APP_STORE
         add({.id = "startup-animation",
              .section = SectionId::Preferences,
              .kind = SettingKind::Choice,
@@ -674,6 +744,7 @@ const QVector<SettingDescriptor> &descriptors() {
              .titleEn = "INITIALIZATION",
              .titleZh = "手动显示初始化页面",
              .actionLabel = "Reinitialize"});
+#endif
         add({.id = "mv-auto",
              .section = SectionId::Audio,
              .kind = SettingKind::Choice,
@@ -689,6 +760,24 @@ const QVector<SettingDescriptor> &descriptors() {
              .defaultValue = Off,
              .choices = onOffChoices(),
              .visible = desktopWindowVisible});
+        const auto playback = PlaybackCapabilities::configured();
+        if (playback.exclusiveOutput) {
+            add({.id = "audio-exclusive",
+                 .section = SectionId::Audio,
+                 .kind = SettingKind::Choice,
+                 .binding = {.kind = BindingKind::Preference,
+                             .preferenceKey = "audio-exclusive",
+                             .action = "audio-exclusive",
+                             .actionPrefix = "setting:audio-exclusive:"},
+                 .storage = StorageType::OnOff,
+                 .order = 140,
+                 .titleEn = "EXCLUSIVE AUDIO",
+                 .titleZh = "音频独占输出",
+                 .description = "独占系统默认音频设备，其他应用可能无法发声；设备不允许独占时请关闭此选项。",
+                 .restartHint = QStringLiteral("下一次播放生效"),
+                 .defaultValue = Off,
+                 .choices = onOffChoices()});
+        }
         add({.id = "quality",
              .section = SectionId::Audio,
              .kind = SettingKind::Choice,
@@ -700,25 +789,25 @@ const QVector<SettingDescriptor> &descriptors() {
              .defaultTarget = qualityDefault,
              .choicesFor = qualityChoices,
              .visible = qualityVisible});
-#if !defined(Q_OS_MACOS) && !defined(Q_OS_IOS)
-        add({.id = "audio-output-policy",
-             .section = SectionId::Audio,
-             .kind = SettingKind::Choice,
-             .binding = {.kind = BindingKind::Preference,
-                         .preferenceKey = "audio-output-policy",
-                         .action = "audio-output-policy",
-                         .actionPrefix = "setting:audio-output-policy:"},
-             .storage = StorageType::Enum,
-             .order = 120,
-             .titleEn = "AUDIO OUTPUT",
-             .titleZh = "输出格式",
-             .description = "跟随系统按当前输出设备的混音格式提交，通常转换最少、兼容性最好；保留源格式仅在设"
-                            "备直接支持时生效，否则自动回退。",
-             .defaultValue = "system",
-             .choices = {{"system", QStringLiteral("跟随系统（推荐）")},
-                         {"source", QStringLiteral("保留源格式")}}});
-#endif
-        if constexpr (PlatformFeatures::AutomaticTransition) {
+        if (playback.qtPcmOutput) {
+            add({.id = "audio-output-policy",
+                 .section = SectionId::Audio,
+                 .kind = SettingKind::Choice,
+                 .binding = {.kind = BindingKind::Preference,
+                             .preferenceKey = "audio-output-policy",
+                             .action = "audio-output-policy",
+                             .actionPrefix = "setting:audio-output-policy:"},
+                 .storage = StorageType::Enum,
+                 .order = 120,
+                 .titleEn = "AUDIO OUTPUT",
+                 .titleZh = "输出格式",
+                 .description = "跟随系统按当前输出设备的混音格式提交，通常转换最少、兼容性最好；保留源格式仅在设"
+                                "备直接支持时生效，否则自动回退。",
+                 .defaultValue = "system",
+                 .choices = {{"system", QStringLiteral("跟随系统（推荐）")},
+                             {"source", QStringLiteral("保留源格式")}}});
+        }
+        if (playback.automaticTransition) {
             add({.id = "apple-smart-transition",
                  .section = SectionId::Audio,
                  .kind = SettingKind::Choice,
@@ -748,6 +837,138 @@ const QVector<SettingDescriptor> &descriptors() {
              .defaultValue = Off,
              .choices = alternativeChoices(),
              .visible = alternativeVisible});
+#if RHINE_DSP
+        if (playback.dsp) {
+            int dspOrder = 160;
+            const auto dspChoice = [&](const QString &key, const QString &title, const QString &zh,
+                                       const QString &description, QVector<SettingChoice> choices = {}) {
+                const bool toggle = choices.isEmpty();
+                add({.id = key,
+                     .section = SectionId::Audio,
+                     .kind = SettingKind::Choice,
+                     .binding = {.kind = BindingKind::Preference,
+                                 .preferenceKey = key,
+                                 .action = key,
+                                 .actionPrefix = "setting:" + key + ":"},
+                     .storage = toggle ? StorageType::OnOff : StorageType::Enum,
+                     .order = dspOrder++,
+                     .titleEn = title,
+                     .titleZh = zh,
+                     .description = description,
+                     .showDescription = true,
+                     .restartHint = QStringLiteral("播放中自动应用"),
+                     .defaultValue = Off,
+                     .choices = toggle ? onOffChoices() : std::move(choices)});
+            };
+            QVector<SettingChoice> presets{{Off, "关闭"}, {"custom", "自定义"}};
+            for (const auto &p : DspSettings::presets)
+                presets.append(SettingChoice{p.key, p.name});
+            dspChoice("dsp-eq", "EQUALIZER", "均衡器", "突出低音或人声，也可逐段调整音色。",
+                      std::move(presets));
+            const auto dspGain = [&](const QString &key, const QString &title, const QString &zh,
+                                     const QString &description) {
+                add({.id = key,
+                     .section = SectionId::Audio,
+                     .kind = SettingKind::Stepper,
+                     .binding = {.kind = BindingKind::Preference,
+                                 .preferenceKey = key,
+                                 .actionPrefix = "setting:" + key + ":"},
+                     .storage = StorageType::Integer,
+                     .order = dspOrder++,
+                     .titleEn = title,
+                     .titleZh = zh,
+                     .description = description,
+                     .showDescription = true,
+                     .restartHint = QStringLiteral("播放中自动应用"),
+                     .defaultValue = "0",
+                     .minimum = key == "dsp-gain" ? -24 : -20,
+                     .maximum = key == "dsp-gain" ? 24 : 20,
+                     .step = 1,
+                     .label = [](const SettingsContext &, const SettingsValue &value) {
+                         return QString::number(value.integer) + " dB";
+                     }});
+            };
+            constexpr std::array bandDescriptions{"调整超低音的下潜感。",   "调整底鼓和贝斯的力度。",
+                                                  "调整低音的饱满度。",     "调整人声和乐器的厚度。",
+                                                  "调整中低频的温暖感。",   "调整人声的突出程度。",
+                                                  "调整人声咬字的清晰度。", "调整吉他拨弦的锐利感。",
+                                                  "调整齿音和镲片的亮度。", "调整高频的空气感。"};
+            static_assert(bandDescriptions.size() == DspSettings::frequencies.size());
+            for (size_t i = 0; i < bandDescriptions.size(); ++i) {
+                const int hz = DspSettings::frequencies[i];
+                dspGain(DspSettings::bandKey(hz), "EQ BAND", QString::number(hz) + " Hz",
+                        bandDescriptions[i]);
+            }
+            dspGain("dsp-gain", "PREAMP", "前级增益（正增益自动限幅）", "整体调高或调低音量。");
+            dspGain("dsp-low", "BASS", "低音", "调整低频的量感。");
+            dspGain("dsp-mid", "MID", "中音", "调整人声与乐器的厚度。");
+            dspGain("dsp-high", "TREBLE", "高音", "调整高频亮度。");
+            dspChoice("dsp-crossfeed", "CROSSFEED", "耳机串馈", "左右耳混入少量对侧声音，减轻左右分离感。");
+            dspChoice("dsp-space", "STEREO FX", "立体声音效", "拓宽左右声场，或加入房间混响。",
+                      {{Off, "关闭"}, {"wide", "加宽"}, {"room", "房间混响"}, {"fx", "自定义"}});
+            dspChoice("dsp-compressor", "COMPRESSOR", "动态压缩", "压低较响的片段，缩小强弱差距。");
+            dspChoice("dsp-limiter", "LIMITER", "限幅器", "抑制突发音量峰值，减少破音。");
+            dspChoice("dsp-432", "REFERENCE PITCH", "432 Hz 调音",
+                      "将速度降至 432/440，音高随之降低，退出比特完美直通。");
+            dspChoice("dsp-bypass", "BYPASS", "旁路处理", "保留设置，暂停全部软件音效。");
+            add({.id = "dsp-fade",
+                 .section = SectionId::Audio,
+                 .kind = SettingKind::Stepper,
+                 .binding = {.kind = BindingKind::Preference,
+                             .preferenceKey = "dsp-fade",
+                             .actionPrefix = "setting:dsp-fade:"},
+                 .storage = StorageType::Integer,
+                 .order = dspOrder++,
+                 .titleEn = "FADE",
+                 .titleZh = "淡入淡出时长",
+                 .description = "调整手动暂停和恢复播放的过渡时长。",
+                 .showDescription = true,
+                 .restartHint = "下次手动暂停或恢复时生效",
+                 .defaultValue = "240",
+                 .minimum = 0,
+                 .maximum = 1000,
+                 .step = 25});
+            dspChoice("dsp-convolver", "CONVOLVER", "启用卷积", "用导入的脉冲响应模拟空间声学特性。");
+            add({.id = "dsp-ir-mix",
+                 .section = SectionId::Audio,
+                 .kind = SettingKind::Stepper,
+                 .binding = {.kind = BindingKind::Preference,
+                             .preferenceKey = "dsp-ir-mix",
+                             .actionPrefix = "setting:dsp-ir-mix:"},
+                 .storage = StorageType::Integer,
+                 .order = dspOrder++,
+                 .titleEn = "IR MIX",
+                 .titleZh = "卷积混合",
+                 .description = "改变脉冲响应与原声的比例。",
+                 .showDescription = true,
+                 .restartHint = "播放中自动应用",
+                 .defaultValue = "1000",
+                 .minimum = 0,
+                 .maximum = 1000,
+                 .step = 25});
+            dspChoice("dsp-protect", "ANTI-CLIPPING", "防止削波", "强制开启限幅器，抑制输出峰值。");
+            for (const auto &p : DspSettings::parameters) {
+                const QString key = p.key;
+                add({.id = key,
+                     .section = SectionId::Audio,
+                     .kind = SettingKind::Stepper,
+                     .binding = {.kind = BindingKind::Preference,
+                                 .preferenceKey = key,
+                                 .actionPrefix = "setting:" + key + ":"},
+                     .storage = StorageType::Integer,
+                     .order = dspOrder++,
+                     .titleEn = key.mid(4).toUpper(),
+                     .titleZh = p.title,
+                     .description = p.description,
+                     .showDescription = true,
+                     .restartHint = QStringLiteral("播放中自动应用"),
+                     .defaultValue = QString::number(p.initial),
+                     .minimum = p.minimum,
+                     .maximum = p.maximum,
+                     .step = p.step});
+            }
+        }
+#endif
         add({.id = "official-player",
              .section = SectionId::Preferences,
              .kind = SettingKind::Choice,
@@ -788,6 +1009,16 @@ const QVector<SettingDescriptor> &descriptors() {
              .description = "播放器切歌时保持在当前列表。",
              .defaultValue = Off,
              .choices = onOffChoices()});
+        add({.id = "playback-preset",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::PlaybackPreset, .actionPrefix = "setting:playback-preset:"},
+             .order = 80,
+             .titleEn = "PRESET",
+             .titleZh = "预设",
+             .defaultValue = DefaultPlaybackPreset,
+             .choices = {{PlaybackFirst, QStringLiteral("播放优先")}, {BrowseFirst, QStringLiteral("浏览优先")}},
+             .visible = desktopHudVisible});
         add({.id = "single-play-mode",
              .section = SectionId::Playback,
              .kind = SettingKind::Choice,
@@ -811,9 +1042,24 @@ const QVector<SettingDescriptor> &descriptors() {
              .order = 121,
              .titleEn = "DISC CLICK",
              .titleZh = "点唱片的操作",
-             .defaultValue = "play",
-             .defaultTarget = archivePreviewDefault,
+             .defaultValue = defaultPresetSettingValue(QLatin1String("archive-disc-action")),
              .choices = archiveTrackChoices(),
+             .visible = desktopHudVisible,
+             .enabled = archiveDiscClickEnabled});
+        add({.id = "archive-disc-double-click-action",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "archive-disc-double-click-action",
+                         .actionPrefix = "setting:archive-disc-double-click-action:"},
+             .storage = StorageType::Enum,
+             .order = 122,
+             .titleEn = "DISC DOUBLE CLICK",
+             .titleZh = "双击唱片的操作",
+             .defaultValue = defaultPresetSettingValue(QLatin1String("archive-disc-double-click-action")),
+             .choices = {{Off, QStringLiteral("关闭")},
+                         {"play", QStringLiteral("播放歌曲")},
+                         {"details", QStringLiteral("打开歌曲详情")}},
              .visible = desktopHudVisible});
         add({.id = "archive-enter-action",
              .section = SectionId::Playback,
@@ -822,11 +1068,10 @@ const QVector<SettingDescriptor> &descriptors() {
                          .preferenceKey = "archive-enter-action",
                          .actionPrefix = "setting:archive-enter-action:"},
              .storage = StorageType::Enum,
-             .order = 122,
+             .order = 123,
              .titleEn = "ENTER KEY ACTION",
              .titleZh = "Enter 键操作",
-             .defaultValue = "play",
-             .defaultTarget = archiveEnterDefault,
+             .defaultValue = defaultPresetSettingValue(QLatin1String("archive-enter-action")),
              .choices = {{"details", "打开歌曲详情"}, {"play", "播放歌曲"}},
              .visible = desktopHudVisible});
         add({.id = "archive-arrow-keys",
@@ -836,12 +1081,10 @@ const QVector<SettingDescriptor> &descriptors() {
                          .preferenceKey = ArchiveKeyboard::PreferenceKey,
                          .actionPrefix = "setting:archive-arrow-keys:"},
              .storage = StorageType::Enum,
-             .order = 123,
+             .order = 124,
              .titleEn = "ARROW KEY LAYOUT",
              .titleZh = "方向键布局",
-             .defaultValue = ArchiveKeyboard::DefaultVerticalCollections
-                                 ? ArchiveKeyboard::VerticalCollectionsValue
-                                 : ArchiveKeyboard::VerticalTracksValue,
+             .defaultValue = defaultPresetSettingValue(QLatin1String(ArchiveKeyboard::PreferenceKey)),
              .choices = {{ArchiveKeyboard::VerticalCollectionsValue, QStringLiteral("左右选曲 / 上下换专辑")},
                          {ArchiveKeyboard::VerticalTracksValue, QStringLiteral("上下选曲 / 左右换专辑")}},
              .visible = desktopHudVisible});
@@ -852,10 +1095,10 @@ const QVector<SettingDescriptor> &descriptors() {
                          .preferenceKey = "archive-track-key-action",
                          .actionPrefix = "setting:archive-track-key-action:"},
              .storage = StorageType::Enum,
-             .order = 124,
+             .order = 125,
              .titleEn = "TRACK ARROW KEYS",
              .titleZh = ArchiveKeyboard::DefaultVerticalCollections ? "左右方向键操作" : "上下方向键操作",
-             .defaultValue = "preview",
+             .defaultValue = defaultPresetSettingValue(QLatin1String("archive-track-key-action")),
              .choices = archiveTrackChoices(),
              .visible = desktopHudVisible,
              .title = archiveTrackKeyTitle});
@@ -866,10 +1109,10 @@ const QVector<SettingDescriptor> &descriptors() {
                          .preferenceKey = "archive-column-key-action",
                          .actionPrefix = "setting:archive-column-key-action:"},
              .storage = StorageType::Enum,
-             .order = 125,
+             .order = 126,
              .titleEn = "ALBUM ARROW KEYS",
              .titleZh = ArchiveKeyboard::DefaultVerticalCollections ? "上下方向键操作" : "左右方向键操作",
-             .defaultValue = "preview",
+             .defaultValue = defaultPresetSettingValue(QLatin1String("archive-column-key-action")),
              .choices = {{"preview", QStringLiteral("预览专辑")}, {"play", QStringLiteral("直接切换播放")}},
              .visible = desktopHudVisible,
              .title = archiveColumnKeyTitle});
@@ -880,11 +1123,10 @@ const QVector<SettingDescriptor> &descriptors() {
                          .preferenceKey = "archive-wheel-action",
                          .actionPrefix = "setting:archive-wheel-action:"},
              .storage = StorageType::Enum,
-             .order = 126,
+             .order = 127,
              .titleEn = "MOUSE WHEEL",
              .titleZh = "鼠标滚轮操作",
-             .defaultValue = "play",
-             .defaultTarget = archivePreviewDefault,
+             .defaultValue = defaultPresetSettingValue(QLatin1String("archive-wheel-action")),
              .choices = archiveTrackChoices(),
              .visible = desktopHudVisible});
         add({.id = "archive-drag-action",
@@ -894,11 +1136,10 @@ const QVector<SettingDescriptor> &descriptors() {
                          .preferenceKey = "archive-drag-action",
                          .actionPrefix = "setting:archive-drag-action:"},
              .storage = StorageType::Enum,
-             .order = 127,
+             .order = 128,
              .titleEn = "DISC DRAG",
              .titleZh = "拖动唱片的操作",
-             .defaultValue = "play",
-             .defaultTarget = archivePreviewDefault,
+             .defaultValue = defaultPresetSettingValue(QLatin1String("archive-drag-action")),
              .choices = archiveTrackChoices(),
              .visible = desktopHudVisible});
         add({.id = "lyrics-font-scale",
@@ -953,6 +1194,28 @@ const QVector<SettingDescriptor> &descriptors() {
              .titleZh = "桌面歌词",
              .actionLabel = "样式与同步",
              .visible = desktopLyricsVisible});
+        add({.id = "global-shortcuts-settings",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Action,
+             .binding = {.kind = BindingKind::Action, .action = "shortcuts:open"},
+             .order = 110,
+             .titleEn = "GLOBAL SHORTCUTS",
+             .titleZh = "全局快捷键",
+             .description = "自定义后台播放、音量、桌面歌词与主窗口快捷键",
+             .showDescription = true,
+             .actionLabel = "设置快捷键",
+             .visible = [](const SettingsContext &) { return PlatformFeatures::GlobalShortcuts; }});
+        add({.id = "archive-shortcuts-settings",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Action,
+             .binding = {.kind = BindingKind::Action, .action = "shortcuts:archive"},
+             .order = 111,
+             .titleEn = "ARCHIVE SHORTCUTS",
+             .titleZh = "资料库快捷键",
+             .description = "在资料库中播放选中歌曲、追加到播放队列或设为下一首。",
+             .showDescription = true,
+             .actionLabel = "设置快捷键",
+             .visible = desktopHudVisible});
         add({.id = "debug-mode",
              .section = SectionId::Performance,
              .kind = SettingKind::Choice,
@@ -1044,11 +1307,27 @@ const QVector<SettingDescriptor> &descriptors() {
              .order = 130,
              .titleEn = "RENDER SCALE",
              .titleZh = "渲染分辨率",
+             .description = QStringLiteral("设定 3D 渲染比例的上限。"),
+             .showDescription = true,
              // 与 applyRenderScaleSetting() 共用同一个默认值：Android 75%，其它平台 100%。
              // Android 的实际像素在 ScenePostProcess 里再乘 0.9（见 renderScaleLabel）。
              .defaultValue = QString::number(RhineRender::androidDefaultRenderScale()),
              .steps = {50, 60, 75, 90, 100, 125, 150, 200},
              .label = renderScaleLabel});
+        add({.id = "dynamic-resolution",
+             .section = SectionId::Rendering,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "dynamic-resolution",
+                         .actionPrefix = "setting:dynamic-resolution:"},
+             .storage = StorageType::OnOff,
+             .order = 135,
+             .titleEn = "DYNAMIC RESOLUTION",
+             .titleZh = "可变分辨率",
+             .description = QStringLiteral("开启后可在运动中降低 3D 渲染分辨率，停稳后恢复上限。"),
+             .showDescription = true,
+             .defaultValue = On,
+             .choices = onOffChoices()});
         add({.id = "aa-mode",
              .section = SectionId::Rendering,
              .kind = SettingKind::Choice,
@@ -1149,7 +1428,11 @@ const QVector<SettingDescriptor> &descriptors() {
             const char *id;
             const char *action;
             const char *label;
-        } projects[] = {{"project-home", "music:project-home", "本项目 / Rhine Music Database"},
+        } projects[] = {
+                        {"project-home", "music:project-home", "本项目 / Rhine Music Database"},
+#ifdef RHINE_APP_STORE
+                        {"project-font", "music:project-font", "本应用使用 HarmonyOS Sans 字体"},
+#endif
                         {"project-rhine", "music:project-rhine", "界面原项目 / RhineLabUI"},
                         {"project-lyricsx", "music:project-lyricsx", "歌词参考 / LyricsX"},
                         {"project-lyricskit", "music:project-lyricskit", "格式移植 / LyricsKit"},
@@ -1180,18 +1463,20 @@ const QVector<SettingsSection> &sections() {
         {SectionId::Rendering, 5, 50, "RENDERING SETTINGS", "渲染设置", {}, 0, alwaysVisible},
         {SectionId::Experimental, 6, 60, "EXPERIMENTAL FEATURES", "实验性功能", "experimental", 120,
          discRotationVisible},
-        {SectionId::Storage, 7, 70, "STORAGE", "存储与缓存", "storage", 274, alwaysVisible},
-#if RHINE_SENTRY && defined(Q_OS_MACOS)
+        {SectionId::Storage, 7, 70, "STORAGE", "存储与缓存", "storage", 312, alwaysVisible},
+#if RHINE_SENTRY && (defined(Q_OS_MACOS) || defined(Q_OS_WIN))
         {SectionId::Performance, 8, 80, "PERFORMANCE", "性能与诊断", "performance", 436, alwaysVisible},
 #elif RHINE_SENTRY
         {SectionId::Performance, 8, 80, "PERFORMANCE", "性能与诊断", "performance", 328, alwaysVisible},
-#elif defined(Q_OS_MACOS)
+#elif defined(Q_OS_MACOS) || defined(Q_OS_WIN)
         {SectionId::Performance, 8, 80, "PERFORMANCE", "性能与诊断", "performance", 220, alwaysVisible},
 #else
         {SectionId::Performance, 8, 80, "PERFORMANCE", "性能与诊断", "performance", 120, alwaysVisible},
 #endif
         {SectionId::Footer, 9, 90, "CONFIG", "配置管理", "defaults", 84, alwaysVisible},
+#if RHINE_UPDATER
         {SectionId::Update, 10, 100, "SOFTWARE UPDATE", "软件更新", "update", 220, alwaysVisible},
+#endif
         {SectionId::Project, 11, 110, "PROJECT", "项目与开源参考", {}, 0, alwaysVisible}};
     return values;
 }
@@ -1211,6 +1496,34 @@ QVector<SettingChoice> choices(const SettingDescriptor &descriptor, const Settin
 
 QString resolvedDefault(const SettingDescriptor &descriptor, const SettingsContext &context) {
     return defaultFor(descriptor, context, {});
+}
+
+QString defaultPlaybackPreset(bool mobile) {
+    return QString::fromLatin1(mobile ? BrowseFirst : PlaybackFirst);
+}
+
+QString defaultPlaybackPresetValue(const QString &settingId, bool mobile) {
+    for (const auto &entry : PlaybackPresetEntries) {
+        if (settingId == QLatin1String(entry.id)) {
+            return QString::fromLatin1(mobile ? entry.browseValue : entry.playbackValue);
+        }
+    }
+    return {};
+}
+
+QVector<QPair<QString, QString>> playbackPresetValues(const QString &preset, const SettingsContext &) {
+    const bool browse = preset == QLatin1String(BrowseFirst);
+    if (!browse && preset != QLatin1String(PlaybackFirst)) {
+        return {};
+    }
+    QVector<QPair<QString, QString>> values;
+    values.reserve(std::size(PlaybackPresetEntries));
+    for (const auto &entry : PlaybackPresetEntries) {
+        const auto id = QLatin1String(entry.id);
+        const auto value = QString::fromLatin1(browse ? entry.browseValue : entry.playbackValue);
+        values.append({id, value});
+    }
+    return values;
 }
 
 QString normalize(const SettingDescriptor &descriptor, const SettingsContext &context, const QString &raw) {
@@ -1251,6 +1564,12 @@ QString normalize(const SettingDescriptor &descriptor, const SettingsContext &co
     case StorageType::HudCachedInt: {
         bool ok = false;
         auto value = raw.toInt(&ok);
+        if (!ok && descriptor.id.startsWith("dsp-band-")) {
+            const auto db = raw.toDouble(&ok);
+            if (ok && std::isfinite(db)) {
+                value = qRound(std::clamp(db, -20., 20.));
+            }
+        }
         if (descriptor.id == "render-scale") {
             return QString::number(RhineRender::normalizedRenderPercent(ok ? value : 0, 100));
         }
@@ -1351,10 +1670,24 @@ SettingsValue read(const SettingDescriptor &descriptor, const SettingsContext &c
             value.raw = context.host->preference(descriptor.binding.preferenceKey);
         }
         break;
+    case BindingKind::PlaybackPreset:
+        value.raw = currentPlaybackPreset(context);
+        break;
     case BindingKind::Action:
     case BindingKind::CustomSection:
         return value;
     }
+#if RHINE_DSP
+    if (context.host && descriptor.id.startsWith("dsp-band-")) {
+        if (const auto *preset = DspSettings::preset(context.host->preference("dsp-eq"))) {
+            for (size_t i = 0; i < DspSettings::frequencies.size(); ++i) {
+                if (descriptor.id == DspSettings::bandKey(DspSettings::frequencies[i])) {
+                    value.raw = QString::number(preset->db[i]);
+                }
+            }
+        }
+    }
+#endif
     value.isDefault = value.raw.isEmpty();
     value.canonical = normalize(descriptor, context, value.raw);
     if ((descriptor.id == "aa-mode" && !RhineRender::SupportsRenderUpscaling) ||
@@ -1378,10 +1711,17 @@ QString displayTitle(const SettingDescriptor &descriptor, const SettingsContext 
 }
 
 QString displayLabel(const SettingDescriptor &descriptor, const SettingsContext &context) {
+    return displayLabel(descriptor, context, read(descriptor, context));
+}
+
+QString displayLabel(const SettingDescriptor &descriptor, const SettingsContext &context, SettingsValue value) {
     if (descriptor.kind == SettingKind::Action || descriptor.kind == SettingKind::Link) {
         return descriptor.actionLabel;
     }
-    return choiceLabel(descriptor, context, read(descriptor, context));
+    if (descriptor.id == "archive-disc-action" && !archiveDiscClickEnabled(context)) {
+        value.canonical = QStringLiteral("preview");
+    }
+    return choiceLabel(descriptor, context, value);
 }
 
 bool visible(const SettingDescriptor &descriptor, const SettingsContext &context) {

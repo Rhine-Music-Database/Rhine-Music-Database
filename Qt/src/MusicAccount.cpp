@@ -42,7 +42,16 @@ QString loginFailureMessage(const QString &provider, const QJsonObject &details)
     return QStringLiteral("登录失败，请稍后重试");
 }
 
-QJsonObject smsLoginMethod(const QString &provider) {
+bool isSmsMethod(const QJsonObject &method, const QString &id) {
+    const auto type = method["type"].toString();
+    return type == "sms" || (type.isEmpty() && id == "phone");
+}
+
+QJsonObject smsLoginMethod(const QString &provider, const QString &selected) {
+    const auto current = ProviderRegistry::instance().loginMethod(provider, selected);
+    if (isSmsMethod(current, selected)) {
+        return current;
+    }
     for (const auto &value : ProviderRegistry::instance().loginMethods(provider)) {
         const auto method = value.toObject();
         if (method["type"].toString() == "sms") {
@@ -87,33 +96,56 @@ void MusicLibrary::restoreIdentityName() {
                 changed();
             }
         },
-        valid(m_accountGeneration, &m_accountGeneration));
+        validAccountSource(m_accountGeneration));
 }
 
 void MusicLibrary::restoreCachedAccount() {
-    accountExpired = false;
     if (isLocal()) {
+        accountExpired = false;
         uid.clear();
         nickname = QStringLiteral("本地音乐");
         return;
     }
     if (isSiren()) {
+        accountExpired = false;
         uid.clear();
         nickname = QStringLiteral("本地收藏");
         return;
     }
     const auto authenticated = host->authenticated();
-    uid = authenticated ? host->preference("account-id-" + accountKey()) : QString();
-    nickname = authenticated ? identityNames.value(provider) : QStringLiteral("未登录");
-    if (authenticated && nickname.isEmpty()) {
-        nickname = QStringLiteral("正在恢复登录…");
+    if (authenticated) {
+        accountExpired = false;
+        uid = host->preference("account-id-" + accountKey());
+        nickname = identityNames.value(provider);
+        if (nickname.isEmpty()) {
+            nickname = QStringLiteral("正在恢复登录…");
+        }
+        return;
+    }
+    // 未认证时只用同一来源缓存的账号兜底：插件重载后同一个 uid 仍可显示，
+    // 换源后新来源没有账号缓存，不能沿用上一个来源的 uid/nickname。
+    // 登录已失效时不从缓存恢复，否则重载会把刚清掉的 uid 补回来、顶着失效身份发个人列请求。
+    if (accountExpired) {
+        uid.clear();
+        nickname = QStringLiteral("登录已失效");
+        return;
+    }
+    const auto cachedUid = host->preference("account-id-" + accountKey());
+    if (cachedUid.isEmpty()) {
+        uid.clear();
+        nickname = QStringLiteral("未登录");
+        return;
+    }
+    if (uid != cachedUid) {
+        uid = cachedUid;
+        nickname = QStringLiteral("未登录");
     }
 }
 
 /** 查询当前来源声明的功能与会员信息 */
 void MusicLibrary::refreshAccountFeatures() {
     const auto operations = ProviderRegistry::instance().descriptor(provider)["operations"].toObject();
-    const auto alive = valid(m_accountGeneration, &m_accountGeneration);
+    const auto alive = validAccountSource(m_accountGeneration);
     if (operations["capabilities"].toBool()) {
         api.call(
             "capabilities", {},
@@ -160,8 +192,7 @@ void MusicLibrary::restoreAccount(Completion done, bool bypassCache) {
             const auto values = result.value.toObject();
             const auto accountID = values["uid"].toString();
             const bool expired = !result.ok() && result.failure["authExpired"].toBool();
-            const bool discardArchive = desktopArchiveEnabled() && !uid.isEmpty() &&
-                (expired || (result.ok() && uid != accountID));
+            const bool discardArchive = !uid.isEmpty() && (expired || (result.ok() && uid != accountID));
             if (discardArchive) {
                 m_restoredArchiveCollections = {};
                 details.clear();
@@ -212,12 +243,13 @@ void MusicLibrary::restoreAccount(Completion done, bool bypassCache) {
                 done(result.ok());
             }
         },
-        valid(m_accountGeneration, &m_accountGeneration), bypassCache);
+        validAccountSource(m_accountGeneration), bypassCache);
 }
 
 /** 换来源先隔离旧请求并停止播放，再恢复目标来源的独立凭据和显示状态。 */
 void MusicLibrary::switchProvider(QString source, QString variant, Completion done) {
-    if (source == "local" && !PlatformFeatures::LocalMusic) {
+    if ((!PlatformFeatures::ExternalPlugins && !ProviderRegistry::instance().contains(source)) ||
+        (source == "local" && !PlatformFeatures::LocalMusic)) {
         if (done) {
             done(false);
         }
@@ -278,6 +310,7 @@ void MusicLibrary::switchProvider(QString source, QString variant, Completion do
     host->setPreference("provider", source);
     api.provider = source;
     player.refreshQualityPreference();
+    accountExpired = false;
     restoreCachedAccount();
     restoringAccount = false;
     m_pendingLane = -1;
@@ -311,6 +344,7 @@ void MusicLibrary::switchProvider(QString source, QString variant, Completion do
     albumCursor = 0;
     playlistCursor = 0;
     searchCursor = 0;
+    m_searchAll = false;
     searchLoading = false;
     m_searchStatus.clear();
     personalLoading = false;
@@ -333,6 +367,7 @@ void MusicLibrary::switchProvider(QString source, QString variant, Completion do
     if (!methods.isEmpty()) {
         loginMethod = methods.first().toObject()["id"].toString("qr");
     }
+    collections.reset();
     if (isLocal()) {
         refreshLocal();
     } else if (isSiren()) {
@@ -430,6 +465,10 @@ void MusicLibrary::cancelLogin(Completion done) {
     });
 }
 
+bool MusicLibrary::isSmsLogin() const {
+    return isSmsMethod(ProviderRegistry::instance().loginMethod(provider, loginMethod), loginMethod);
+}
+
 int MusicLibrary::smsRetrySeconds() const {
     const auto remaining = m_smsRetryAtMs - QDateTime::currentMSecsSinceEpoch();
     return int(std::max(qint64(0), (remaining + 999) / 1000));
@@ -452,7 +491,7 @@ void MusicLibrary::updateSmsCooldown() {
  * 发送短信验证码
  */
 void MusicLibrary::sendLoginCode(QString phone) {
-    const auto method = smsLoginMethod(provider);
+    const auto method = smsLoginMethod(provider, loginMethod);
     if (method.isEmpty() || accountLoading || smsRetrySeconds() > 0) {
         return;
     }
@@ -486,7 +525,7 @@ void MusicLibrary::sendLoginCode(QString phone) {
 
 /** 手机号验证码登录 */
 void MusicLibrary::captchaLogin(QString phone, QString captcha) {
-    const auto method = smsLoginMethod(provider);
+    const auto method = smsLoginMethod(provider, loginMethod);
     if (method.isEmpty() || accountLoading) {
         return;
     }
@@ -592,7 +631,7 @@ void MusicLibrary::confirmLogin(quint64 token, bool captcha) {
 }
 
 void MusicLibrary::startLogin() {
-    if (isLocal() || isSiren()) {
+    if (isLocal() || isSiren() || isSmsLogin()) {
         return;
     }
     if (!canRegenerateLogin()) {
@@ -715,7 +754,6 @@ void MusicLibrary::logout() {
     if (isLocal() || isSiren()) {
         return;
     }
-    const auto clearSelection = desktopArchiveEnabled() || selectedLane > 0 || privateSelection;
     writeLoading = false;
     subscriptions.clear();
     subscriptionStates.clear();
@@ -724,7 +762,7 @@ void MusicLibrary::logout() {
     player.stop();
     player.clearHistory();
     host->setPreference("play-history", "[]");
-    if (desktopArchiveEnabled() && directory) {
+    if (directory) {
         leaveDirectory(false);
         emit modeRequested("archive");
     }
@@ -759,11 +797,9 @@ void MusicLibrary::logout() {
         hasMore[lane] = true;
     }
     emit musicClearRequested();
-    choose(clearSelection ? QJsonObject{} : current);
+    choose({});
     privateSelection = false;
     status = QStringLiteral("已退出登录");
-    if (desktopArchiveEnabled()) {
-        emit archiveCollectionCacheCleared();
-    }
+    emit archiveCollectionCacheCleared();
     changed();
 }

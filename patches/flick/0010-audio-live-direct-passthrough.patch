@@ -1,0 +1,109 @@
+diff --git a/rust/src/uac2/android_direct.rs b/rust/src/uac2/android_direct.rs
+index fa6698b..8d3cb2b 100644
+--- a/rust/src/uac2/android_direct.rs
++++ b/rust/src/uac2/android_direct.rs
+@@ -14,7 +14,7 @@ use crate::uac2::iso_transport_loss::{
+     lost_frame_budget, LossLimits, LossLogGate, LossTracker, UrbLoss,
+ };
+ use crate::uac2::direct_verification::{
+-    DirectFormatFacts, DirectUsbFacts, VerificationReport,
++    passthrough_transition, DirectFormatFacts, DirectUsbFacts, VerificationReport,
+ };
+ use crate::uac2::payload_audit_latch::PayloadAuditLatch;
+ use crate::uac2::pcm_wire::{
+@@ -3567,6 +3567,33 @@ fn direct_path_is_bit_perfect(state: &AndroidDirectUsbState) -> bool {
+     direct_usb_facts_for_active_payload(state, transport_unverified).is_healthy()
+ }
+ 
++fn sync_direct_passthrough_allowed() -> Option<bool> {
++    let lifecycle = DIRECT_USB_LIFECYCLE_STATE.lock().clone();
++    let lifecycle_failure = matches!(
++        lifecycle.engine_state,
++        AndroidDirectUsbEngineState::Error | AndroidDirectUsbEngineState::Fallback
++    );
++    let state_guard = DIRECT_USB_STATE.lock();
++    let Some(state) = state_guard.as_ref() else {
++        return passthrough_transition(false, lifecycle_failure);
++    };
++    let transport_unverified = state
++        .runtime_stats
++        .as_ref()
++        .is_some_and(|stats| stats.transport_unverified());
++    let payload_constant_for_ms =
++        payload_constant_ms(state.playback_format.map(|format| format.dsd_transport))
++            .unwrap_or(0);
++    let failure_evidence = lifecycle_failure
++        || !state.stream_active
++        || transport_unverified
++        || payload_constant_for_ms >= ANDROID_USB_PAYLOAD_FLICKER_GRACE_MS;
++    passthrough_transition(
++        direct_path_is_bit_perfect(state),
++        failure_evidence,
++    )
++}
++
+ fn set_effective_playback_format(mut playback_format: AndroidDirectUsbPlaybackFormat) {
+     // Never store 0 Hz — buggy DACs (Fosi DS2 / Savitech) report 0 via
+     // GET_CUR even after a successful SET_CUR. If the requested format has
+@@ -6388,6 +6415,14 @@ impl UsbPayloadControl {
+             control.stopped.store(true, Ordering::Release);
+         }
+     }
++
++    fn sync_bit_perfect_allowed(&self) {
++        if let Self::Local(callback_data) = self {
++            if let Some(allowed) = sync_direct_passthrough_allowed() {
++                callback_data.set_passthrough_allowed(allowed);
++            }
++        }
++    }
+ }
+ 
+ struct AppRouterControlState {
+@@ -6959,6 +6994,7 @@ fn prepare_iso_transfer_payload(
+             candidate.channels,
+         ));
+     }
++    control.sync_bit_perfect_allowed();
+ 
+     Ok(Some(IsoTransferPayload {
+         frame_count: packet_samples.len() / channels,
+diff --git a/rust/src/uac2/direct_verification.rs b/rust/src/uac2/direct_verification.rs
+index 8bc4057..34220ad 100644
+--- a/rust/src/uac2/direct_verification.rs
++++ b/rust/src/uac2/direct_verification.rs
+@@ -193,6 +193,21 @@ impl DirectUsbFacts {
+     }
+ }
+ 
++/// A verified healthy route enables passthrough. Sustained failure evidence
++/// disables it; the startup observation window leaves the prior state intact.
++pub(crate) fn passthrough_transition(
++    healthy: bool,
++    failure_evidence: bool,
++) -> Option<bool> {
++    if healthy {
++        Some(true)
++    } else if failure_evidence {
++        Some(false)
++    } else {
++        None
++    }
++}
++
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub enum VerificationStage {
+     Idle,
+@@ -564,4 +579,12 @@ mod tests {
+             SourceToWireIdentity::NotMeasured
+         );
+     }
++
++    #[test]
++    fn passthrough_transition_requires_health_or_sustained_failure() {
++        assert_eq!(passthrough_transition(true, false), Some(true));
++        assert_eq!(passthrough_transition(true, true), Some(true));
++        assert_eq!(passthrough_transition(false, true), Some(false));
++        assert_eq!(passthrough_transition(false, false), None);
++    }
+ }

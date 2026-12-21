@@ -23,6 +23,9 @@ class ResponsiveHudLayout {
     static constexpr double SongInfoHeight = 48;
     static constexpr double SourceWidth = 1920;
     void resize(double stageWidth, double windowWidth = 393.);
+    double archiveListY() const {
+        return m_archiveListY;
+    }
     bool compact() const {
         return m_compact;
     }
@@ -40,6 +43,22 @@ class ResponsiveHudLayout {
     }
     void setQueue(const PlaybackQueueCard::Model &v) {
         m_queue = v;
+    }
+    struct QualityOption {
+        QString id;
+        QString title;
+        QString caption;
+        QString detail;
+    };
+    struct QualityModel {
+        QString actual;
+        QString badge;
+        QString caption;
+        QString selected;
+        QVector<QualityOption> options;
+    };
+    void setQuality(QualityModel model) {
+        m_quality = std::move(model);
     }
     void setAudioCache(const AudioCacheCard::Model &v) {
         m_audioCache = v;
@@ -67,6 +86,7 @@ class ResponsiveHudLayout {
         QString icon;
     };
     struct SettingsPage {
+        QString tuningTab;
         SettingsCard::Model model;
         QVector<SettingsCategory> categories;
         QList<SettingsMatch> matches;
@@ -83,6 +103,12 @@ class ResponsiveHudLayout {
         m_settings = std::move(page);
     }
     QRectF settingsViewport() const;
+    QRectF searchArea() const;
+    double unit() const { return m_unit; }
+    double touchHeight() const { return m_settingsTouchSize * m_unit; }
+    double searchOffset() const { return m_scroll * m_unit; }
+    void resetSearchScroll();
+    void revealSearchRow(double top, double bottom, double viewportHeight);
     std::optional<double> settingsScroll() const {
         return m_settings ? std::optional{m_settings->model.scroll} : std::nullopt;
     }
@@ -112,6 +138,12 @@ class ResponsiveHudLayout {
         m_archiveSelection = -1;
         return value;
     }
+    double takeArchiveScrollTravel() {
+        const double travel = m_archiveScrollTravel;
+        m_archiveScrollTravel = 0.;
+        return travel;
+    }
+    bool archiveScrolling() const;
     void setMotion(double time, bool reduced) {
         m_time = time;
         m_reduced = reduced;
@@ -141,6 +173,7 @@ class ResponsiveHudLayout {
     bool m_followLyrics = true;
     // 主界面 tab 槽：选中项固定在第二行，滚动时整列带阻尼移动。
     static constexpr double ArchiveRowHeight = 48.;
+    bool archiveSnapPending() const;
     bool m_archiveActive = false;
     int m_archiveCount = 0;
     QVector<int> m_archiveSourceIndices;
@@ -158,6 +191,7 @@ class ResponsiveHudLayout {
     // 列表顶部在舞台坐标中的位置，供触摸手势判断从哪块区域开始滚动。
     double m_archiveListY = 0;
     int m_archiveSelection = -1;
+    double m_archiveScrollTravel = 0.;
     QString m_archiveKey;
     int m_archiveSelected = -1;
     double m_unit = 1;
@@ -204,6 +238,7 @@ class ResponsiveHudLayout {
     std::optional<UiMotion::ReelCurve> m_lyricCurve;
     PlayerBar::State m_player;
     PlaybackQueueCard::Model m_queue;
+    QualityModel m_quality;
     AudioCacheCard::Model m_audioCache;
     std::optional<SongDetailCard::Model> m_song;
     std::optional<CollectionDetailCard::Model> m_collection;
@@ -224,7 +259,7 @@ class ResponsiveHudLayout {
     SongLayout songLayout(Glyphs &glyphs) const;
     SongLayout m_songLayout;
     void player(ResponsiveHudCanvas &c, bool immersive, const QString &active, double seekFocus,
-                bool nativeTabs);
+                bool nativeTabs, bool discoverAvailable = true);
     void optionsSheet(ResponsiveHudCanvas &c, const QJsonObject &source);
     double archive(ResponsiveHudCanvas &c, const QJsonObject &source);
     double archiveListTop(bool appleGlass = false) const;
@@ -232,6 +267,7 @@ class ResponsiveHudLayout {
     double collection(ResponsiveHudCanvas &c);
     double discover(ResponsiveHudCanvas &c);
     double queue(ResponsiveHudCanvas &c, bool newScope, const QJsonObject &source);
+    double qualityPage(ResponsiveHudCanvas &c, const QJsonObject &source);
     double audioCachePage(ResponsiveHudCanvas &c);
     void settings(ResponsiveHudCanvas &c, const QJsonObject &source);
     double pluginsPage(ResponsiveHudCanvas &c, const QJsonObject &source);

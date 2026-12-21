@@ -41,7 +41,7 @@ class LiteEngineSection extends StatelessWidget {
           LiteAudioEngine.usbDac,
           'DAC',
           'USB DAC / UAC2 ISOCHRONOUS',
-          '授权独占后自动切换',
+          '选择后自动申请 USB 权限并切换',
         ),
       ];
 
@@ -55,7 +55,7 @@ class LiteEngineSection extends StatelessWidget {
       children: <Widget>[
         // const SizedBox(height: 20),
         // LiteAudioStatusLine(
-          // text:
+        // text:
         //       '${_engineName(status.engine)} · ${status.lowLatency ? 'AAudio 低延迟' : '自适应输出'}'
         //       '${link.uac2Status.active ? ' · ${link.uac2Status.routeLabel}' : ''}'
         //       '${link.uac2Status.currentFormat == null ? '' : ' · ${link.uac2Status.currentFormat!.label}'}',
@@ -89,8 +89,7 @@ class LiteEngineSection extends StatelessWidget {
                     status: config.engine == engine ? status : null,
                     error: errorEngine == engine ? status.error : '',
                     last: engine == _engines.last.$1,
-                    onSelect: () =>
-                        unawaited(link.update(config.copyWith(engine: engine))),
+                    onSelect: () => unawaited(link.selectEngine(engine)),
                   ),
               ],
             ),
@@ -98,8 +97,7 @@ class LiteEngineSection extends StatelessWidget {
         ),
         const LiteAudioGuide(
           title: 'NOTICE',
-          body:
-              '切换曲目后生效，启用或禁用 DAC 模式后切换曲目前可能没有音频输出',
+          body: '切换输出引擎会立即重建音频链路，并保留当前曲目、播放位置和暂停状态。',
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
@@ -266,9 +264,3 @@ class LiteEngineRow extends StatelessWidget {
     );
   }
 }
-
-String _engineName(LiteAudioEngine engine) => switch (engine) {
-  LiteAudioEngine.androidManaged => '系统托管',
-  LiteAudioEngine.lowLatency => '低延迟',
-  LiteAudioEngine.usbDac => 'USB DAC 优先',
-};

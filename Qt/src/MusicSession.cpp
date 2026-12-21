@@ -2,6 +2,8 @@
 #include "AppStorage.h"
 #include "MusicData.h"
 #include "MusicDiscover.h"
+#include "MusicGrouping.h"
+#include "PlatformFeatures.h"
 #include <QDateTime>
 #include <QDir>
 #include <QJsonDocument>
@@ -62,14 +64,15 @@ QJsonObject MusicLibrary::sessionState() const {
                                    {"more", hasMore[lane]},
                                    {"row", rowMemory[lane]}});
     }
+    const bool inArchive = archiveViewing();
     QJsonArray folders;
-    for (auto folder = desktopArchiveEnabled() ? nullptr : directory;
+    for (auto folder = inArchive ? nullptr : directory;
          folder && folders.size() < 64; folder = folder->parent) {
         folders.prepend(directoryState(*folder));
     }
     QJsonObject archiveCollections;
     const auto now = QDateTime::currentMSecsSinceEpoch();
-    if (desktopArchiveEnabled() && m_archiveAccount == accountKey() + ':' + uid &&
+    if (m_archiveAccount == accountKey() + ':' + uid &&
         m_archiveAccountGeneration == m_accountGeneration) {
         auto order = m_archiveOrder;
         order.removeAll(m_archiveKey);
@@ -127,15 +130,15 @@ QJsonObject MusicLibrary::sessionState() const {
             {"sources", sources},
             {"directories", folders},
             {"archiveCollections", archiveCollections},
-            {"current", desktopArchiveEnabled() ? QJsonObject{} : current},
+            {"current", inArchive ? QJsonObject{} : current},
             {"selectedPhysical", selectedPhysical},
             {"selectedLane", selectedLane},
             {"keyword", keyword},
             {"searchKind", searchKind},
             {"status", status},
             {"searchLoading", searchLoading},
-            {"directoryLoading", !desktopArchiveEnabled() && directoryLoading},
-            {"detailLoading", !desktopArchiveEnabled() && detailLoading},
+            {"directoryLoading", !inArchive && directoryLoading},
+            {"detailLoading", !inArchive && detailLoading},
             {"privateSelection", privateSelection},
             {"searchCursor", searchCursor},
             {"playlistCursor", playlistCursor},
@@ -145,11 +148,11 @@ QJsonObject MusicLibrary::sessionState() const {
             {"groupName", groupName},
             {"groupIndices", indices},
             {"groupLane", groupLane},
-            {"tracks", desktopArchiveEnabled() ? QJsonArray{} : tracks},
-            {"trackIDs", desktopArchiveEnabled() ? QJsonArray{} : trackIDs},
+            {"tracks", inArchive ? QJsonArray{} : tracks},
+            {"trackIDs", inArchive ? QJsonArray{} : trackIDs},
             {"trackCursor", trackCursor},
             {"albumLoaded", albumLoaded},
-            {"playContext", desktopArchiveEnabled() ? QJsonArray{} : playContext},
+            {"playContext", inArchive ? QJsonArray{} : playContext},
             {"directoryInfo", directoryInfo},
             {"wantsSongDetails", wantsSongDetails},
             {"discover", QJsonObject{{"tab", discover->tab},
@@ -187,8 +190,10 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
     }
     for (int i = 0; i < 5; ++i) {
         const auto source = sources[i].toObject();
-        lists[i] = source["items"].toArray();
-        totals[i] = std::max(int(lists[i].size()), nonnegative(source["total"]));
+        const auto raw = source["items"].toArray();
+        lists[i] = visiblePlaylistItems(raw);
+        totals[i] = lists[i].size() == raw.size() ? std::max(int(lists[i].size()), nonnegative(source["total"]))
+                                                   : int(lists[i].size());
         offsets[i] = std::clamp(source["offset"].toInt(), 0, std::max(0, int(lists[i].size()) - 1));
         rowMemory[i] = std::clamp(source["row"].toInt(), 0, 7);
         hasMore[i] = source["more"].toBool();
@@ -196,6 +201,9 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
     directory.reset();
     for (const auto &entry : folders) {
         const auto value = entry.toObject();
+        if (isHiddenPlaylist(value["item"].toObject())) {
+            continue;
+        }
         auto folder = std::make_shared<MusicDirectory>();
         folder->parent = directory;
         folder->item = value["item"].toObject();
@@ -231,7 +239,7 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
     playlistCursor = nonnegative(saved["playlistCursor"]);
     albumCursor = nonnegative(saved["albumCursor"]);
     likedCursor = nonnegative(saved["likedCursor"]);
-    if (saved["likedIDs"].isArray()) {
+    if (!isLocal() && saved["likedIDs"].isArray()) {
         replaceLikedIDs(saved["likedIDs"].toArray());
     } else {
         clearLikedIDs();
@@ -243,11 +251,14 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
         groupIndices.append(nonnegative(value));
     }
     current = saved["current"].toObject();
+    if (isHiddenPlaylist(current)) {
+        current = {};
+    }
     tracks = saved["tracks"].toArray();
     trackIDs = saved["trackIDs"].toArray();
     trackCursor = nonnegative(saved["trackCursor"]);
     albumLoaded = saved["albumLoaded"].toBool();
-    playContext = saved["playContext"].toArray();
+    playContext = visiblePlaylistItems(saved["playContext"].toArray());
     privateSelection = saved["privateSelection"].toBool();
     directoryInfo = saved["directoryInfo"].toBool();
     wantsSongDetails = saved["wantsSongDetails"].toBool();
@@ -263,9 +274,22 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
     coverKey.clear();
     emit musicIdentityRequested(current["key"].toString());
     loadCover(current);
-    changed();
+    if (isLocal()) {
+        ensureLocalCollections();
+        if (!local->songs().isEmpty()) {
+            refreshLocal();
+        } else {
+            changed();
+        }
+    } else {
+        changed();
+    }
     if (saved["searchLoading"].toBool() && !keyword.isEmpty()) {
-        search(keyword, searchKind, !lists[0].isEmpty());
+        if (searchKind == "all") {
+            searchAll(keyword);
+        } else {
+            search(keyword, searchKind, !lists[0].isEmpty());
+        }
     }
     if (saved["directoryLoading"].toBool() && directory && directory->songs.isEmpty()) {
         const auto item = directory->item;
@@ -338,8 +362,9 @@ bool NativeApplication::restoreSessionState(const QJsonObject &saved) {
     const auto tab = view["tab"].toString();
     hud.tab = QStringList{"overview", "notes", "history"}.contains(tab) ? tab : "overview";
     hud.query = view["query"].toString();
-    hud.groupBy = view["groupBy"].toString("none");
-    hud.activeGroup = view["activeGroup"].toString();
+    const auto savedGroupBy = view["groupBy"].toString("none");
+    hud.groupBy = MusicGrouping::normalize(savedGroupBy, music.isLocal());
+    hud.activeGroup = hud.groupBy == savedGroupBy ? view["activeGroup"].toString() : QString();
     hud.artistTab = view["artistTab"].toString("songs");
     hud.listOffset = nonnegative(view["listOffset"]);
     hud.trackOffset = nonnegative(view["trackOffset"]);

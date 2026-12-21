@@ -1,6 +1,9 @@
+#include "AppBrand.h"
+#include "PluginPackage.h"
 #include "ResponsiveHudLayout.h"
 #include "GlassPlayerBar.h"
 #include "MusicData.h"
+#include "MusicGrouping.h"
 #include "ProviderRegistry.h"
 #include <algorithm>
 #include <cmath>
@@ -10,6 +13,11 @@
 
 namespace {
 void cover(ResponsiveHudCanvas &c, QString key, QRectF rect) {
+    if (c.glass()) {
+        c.fillSurface(rect, c.raised, HudUi::Shape::Artwork);
+        c.roundedImage(key, rect, HudUi::Glass.corners.artwork);
+        return;
+    }
     c.fill(rect, c.raised);
     c.image(key, rect);
     c.border(rect, c.line);
@@ -17,6 +25,10 @@ void cover(ResponsiveHudCanvas &c, QString key, QRectF rect) {
 /** 档案索引页签共用细分隔线与琥珀色选中标记，命中高度独立于字形。 */
 void indexTab(ResponsiveHudCanvas &c, QRectF rect, const QString &label, const QString &action,
               bool selected) {
+    if (c.glass()) {
+        c.chip(rect, label, action, selected);
+        return;
+    }
     c.text(label, rect.x() + 7, rect.y() + 12, 11, rect.width() - 14, selected ? "demibold" : "regular",
            selected ? c.ink : c.muted);
     c.fill({rect.x(), rect.bottom() - 5, rect.width() - 7, .6}, c.line);
@@ -25,6 +37,10 @@ void indexTab(ResponsiveHudCanvas &c, QRectF rect, const QString &label, const Q
 /** 将内容分组标成研究档案模块，编号承担导航层级，不额外占用正文高度。 */
 void terminalSection(ResponsiveHudCanvas &c, double y, const QString &number, const QString &title,
                      const QString &caption) {
+    if (c.glass()) {
+        c.text(title, 20, y, 15, 340, "demibold");
+        return;
+    }
     c.fill({20, y, 23, 18}, c.ink);
     c.centered(number, 31.5, y + 9, 8, "regular", c.paper);
     c.text(title, 51, y + 2, 13, 180, "demibold");
@@ -33,6 +49,32 @@ void terminalSection(ResponsiveHudCanvas &c, double y, const QString &number, co
 QString collectionPlayRoute(const QJsonObject &item) {
     const auto json = QJsonDocument(item).toJson(QJsonDocument::Compact);
     return "mobile:play-collection:" + QString::fromUtf8(QUrl::toPercentEncoding(QString::fromUtf8(json)));
+}
+double groupingStrip(ResponsiveHudCanvas &c, const QJsonObject &s, double y) {
+    if (!s["showGrouping"].toBool()) {
+        return y;
+    }
+    const auto modes = MusicGrouping::modes(s["localMusic"].toBool());
+    const auto selected = s["groupBy"].toString();
+    double x = 20.;
+    double row = y;
+    const auto place = [&](const QString &label, const QString &action, bool active) {
+        const double width = std::min(353., c.measure(label, 11, "regular") + 18.);
+        if (x > 20. && x + width > 373.) {
+            x = 20.;
+            row += 44.;
+        }
+        c.chip({x, row, width, 36.}, label, action, active);
+        x += width + 6.;
+    };
+    for (int index = 0; index < modes.size(); ++index) {
+        place(modes.at(index).compactLabel, "music:group:" + QString::number(index),
+              selected == modes.at(index).key);
+    }
+    if (!s["activeGroup"].toString().isEmpty()) {
+        place(QStringLiteral("← 全部分组"), QStringLiteral("music:group-back"), false);
+    }
+    return row + 44.;
 }
 }
 /** 主界面列表顶部；上方留给页头与真实场景，下方到迷你栏。 */
@@ -52,8 +94,16 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         m_archiveSourceIndices.append(value.toInt());
     }
     const bool appleGlass = c.appleGlass();
+    const bool overview = s["archiveOverviewActive"].toBool();
     const double listTop = archiveListTop(appleGlass);
     const bool playlistDirectory = s["archivePlaylist"].toBool();
+    const bool albumDirectory = s["archiveKind"] == "album";
+    const bool hasCollectionTools = playlistDirectory || albumDirectory;
+    const bool canSwitch = s["archiveColumnsActive"].toBool();
+    const bool playingSource = s["archiveIsPlaybackSource"].toBool();
+    const bool canReturnToPlaying = s["archiveCanReturnToPlaybackSource"].toBool();
+    const bool canPlayArchive = s["canPlayArchive"].toBool();
+    const bool showToolbar = !overview && (hasCollectionTools || (canSwitch && (canPlayArchive || canReturnToPlaying)));
     m_archiveListY = listTop * c.unit;
     const int index = s["archiveIndex"].toInt(0);
     const int total = s["archiveTotal"].toInt(int(rows.size()));
@@ -61,10 +111,11 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
     // 底部控制层悬浮时，遮罩贯通至窗口底边并略降浓度，既消除胶囊上方的断层接缝，又保留 3D 光影透射。
     double maskOffset = 32.;
     double fadeHeight = 88.;
-    if (playlistDirectory) {
+    if (showToolbar) {
         maskOffset = appleGlass ? 104. : 112.;
         fadeHeight = appleGlass ? 112. : 118.;
     }
+    const double titleY = overview ? 95. : 76.;
     const double maskStart = listTop - maskOffset;
     const double maskEnd = appleGlass ? m_height : m_height - BottomGestureInset - 110.;
     if (maskEnd > maskStart) {
@@ -73,60 +124,95 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         c.commands.append(
             QJsonArray{"vertical-mask", paper, 0, maskStart, 393, maskEnd - maskStart, fadeHeight});
     }
-    c.text("RHINE LAB", 23, 22, 17, 235, "bold");
-    c.text("MUSIC ARCHIVE / 音乐资料库", 23, 43, 7, 270, "regular", c.muted);
-    c.rightText("AUDIO TERMINAL / RL–004", 370, 29, 7, "regular", c.muted);
-    c.fill({23, 58, 347, .6}, c.line);
-    const auto sources = s["archiveSources"].toArray();
-    const double tabWidth = 347. / std::max(1, int(sources.size()));
-    double selectedTabX = 23;
-    for (int tab = 0; tab < sources.size(); ++tab) {
-        const auto source = sources[tab].toObject();
-        const double x = 23 + tab * tabWidth;
-        const bool active = source["selected"].toBool();
-        c.text(source["label"].toString(), x + 2, 76, 10, tabWidth - 5, active ? "demibold" : "regular",
-               active ? c.ink : c.muted);
-        c.fill({x, 98, tabWidth - 8, .6}, c.line);
-        if (active) {
-            selectedTabX = x;
+    if (overview) {
+        // 顶部遮罩自上向下淡出，终点对齐标题行底部。
+        constexpr double topFade = 36.;
+        const double topEnd = titleY + 26.;
+        auto paper = c.paper;
+        paper[3] = 1.;
+        c.commands.append(QJsonArray{"vertical-mask", paper, 0, 0, 393, topEnd, -topFade});
+    }
+    if (c.glass()) {
+        c.text(RHINE_HUD_BRAND, 23, 39, 11, 115, "demibold", c.muted);
+    } else {
+        c.text(RHINE_HUD_BRAND, 23, 22, 17, 235, "bold");
+        c.text("MUSIC ARCHIVE / 音乐资料库", 23, 43, 7, 270, "regular", c.muted);
+        c.rightText("AUDIO TERMINAL / " RHINE_TERMINAL_CODE, 370, 29, 7, "regular", c.muted);
+        c.fill({23, 58, 347, .6}, c.line);
+    }
+    const auto drawTitle = [&](double width) {
+        const auto title = overview ? QStringLiteral("选择专辑") : s["archiveName"].toString("音乐档案");
+        const double size = c.glass() ? 27 : 23;
+        c.text(title, 23, titleY, size, width, "bold");
+        const auto bounds = c.textBounds(title, size, width, "bold").translated(23, titleY);
+        if (!overview && hasCollectionTools && s["archiveCanOpenInfo"].toBool()) {
+            c.hit({23, bounds.center().y() - 22, width, 44}, "music:directory-info",
+                  albumDirectory ? "查看专辑详情" : "查看歌单详情");
         }
-        c.hit({x, 59, tabWidth, 44}, "mobile:source:" + QString::number(source["lane"].toInt()),
-              source["label"].toString());
+        return bounds;
+    };
+    if (overview || canSwitch || canReturnToPlaying) {
+        const bool showReturn = !overview && canReturnToPlaying;
+        const auto titleBounds = drawTitle(showReturn && canSwitch ? 233. : 276.);
+        const auto headerButton = [&](double x, const QString &label, const QString &action) {
+            const bool alignTitle = !overview && !titleBounds.isEmpty();
+            const double center = alignTitle ? titleBounds.center().y() : titleY + 10;
+            const double height = alignTitle ? titleBounds.height() : 24.;
+            if (c.glass()) {
+                c.fillSurface({x - 4, center - 17, 54, 34}, c.raised, HudUi::Shape::Capsule);
+                c.centered(label, x + 23, center, 12, "demibold", c.ink);
+            } else {
+                c.fill({x, center - height / 2, 46, height}, c.ink);
+                c.centered(label, x + 23, center, 10, "demibold", c.paper);
+            }
+            c.hit({x - 7, center - 22, 60, 44}, action, label);
+        };
+        if (showReturn) {
+            headerButton(canSwitch ? 264 : 324, "返回", "archive:return-playing");
+        }
+        if (overview || canSwitch) {
+            headerButton(324, overview ? "返回" : "切换",
+                         overview ? "archive:overview:cancel" : "archive:overview:open");
+        }
+        if (!overview && playlistDirectory && !rows.isEmpty() && !playlistMessage.isEmpty()) {
+            if (playlistRetry) {
+                c.button({294, titleY + 26, 76, 44}, QStringLiteral("重试"), "archive:retry-playlist", true);
+            } else {
+                c.rightText(playlistMessage, 370, titleY + 36, 10, "regular", c.muted);
+            }
+        }
+    } else {
+        const bool showPlaylistStateInHeader = !rows.isEmpty() && !playlistMessage.isEmpty();
+        const auto countBadge = showPlaylistStateInHeader ? QStringLiteral("加载中") : QString::number(total);
+        const double countBadgeWidth =
+            showPlaylistStateInHeader && playlistRetry
+                ? 76.
+                : (playlistDirectory ? std::clamp(c.measure(countBadge, 10, "demibold") + 18., 34., 62.) : 0.);
+        const double countBadgeX = 370. - countBadgeWidth;
+        drawTitle(playlistDirectory ? countBadgeX - 35. : 244.);
+        if (showPlaylistStateInHeader && playlistRetry) {
+            c.button({countBadgeX, titleY - 10, countBadgeWidth, 40}, QStringLiteral("重试"), "archive:retry-playlist",
+                     true);
+        } else if (playlistDirectory) {
+            c.fillSurface({countBadgeX, titleY - 2, countBadgeWidth, 24}, c.ink);
+            c.centered(countBadge, countBadgeX + countBadgeWidth / 2., titleY + 10, 10, "demibold", c.paper);
+        }
     }
-    c.fill({tabIndicator("archive", selectedTabX), 98, tabWidth - 8, 2}, c.amber);
-    const bool showPlaylistStateInHeader = !rows.isEmpty() && !playlistMessage.isEmpty();
-    const auto countBadge = showPlaylistStateInHeader ? QStringLiteral("加载中") : QString::number(total);
-    const double countBadgeWidth =
-        showPlaylistStateInHeader && playlistRetry
-            ? 76.
-            : (playlistDirectory ? std::clamp(c.measure(countBadge, 10, "demibold") + 18., 34., 62.) : 0.);
-    const double countBadgeX = 370. - countBadgeWidth;
-    c.text(s["archiveName"].toString("音乐档案"), 23, 123, 23, playlistDirectory ? countBadgeX - 35. : 244,
-           "bold");
-    if (showPlaylistStateInHeader && playlistRetry) {
-        c.button({countBadgeX, 113, countBadgeWidth, 40}, QStringLiteral("重试"), "archive:retry-playlist",
-                 true);
-    } else if (playlistDirectory) {
-        c.fill({countBadgeX, 121, countBadgeWidth, 24}, c.ink);
-        c.centered(countBadge, countBadgeX + countBadgeWidth / 2., 133, 10, "demibold", c.paper);
+    if (!overview && !showToolbar && !playingSource && canPlayArchive) {
+        constexpr double playY = 98.;
+        c.icon("play", 288, playY, 15);
+        c.text("播放全部", 309, playY + 1, 11, 65);
+        c.hit({280, playY - 12, 94, 44}, "mobile:play-archive", "播放全部");
     }
-    const bool showPlayAll = s["archiveShowPlayAll"].toBool(true);
-    const bool canReturnToPlaying = s["archiveCanReturnToPlaybackSource"].toBool();
-    if (!playlistDirectory && showPlayAll && s["canPlayArchive"].toBool()) {
-        c.icon("play", 288, 126, 15);
-        c.text("播放全部", 309, 127, 11, 65);
-        c.hit({280, 114, 94, 44}, "mobile:play-archive", "播放全部");
-    }
-
-    if (playlistDirectory) {
+    if (showToolbar) {
         const double actionHeight = appleGlass ? 48. : 54.;
         constexpr double actionGap = 6.;
         const double actionTop = listTop - (appleGlass ? 60. : 68.);
-        const double playWidth = showPlayAll ? (canReturnToPlaying ? 105. : 161.) : 0.;
-        const double returnWidth = canReturnToPlaying ? 116. : 0.;
-        const double sideX = 20. + (showPlayAll ? playWidth + actionGap : 0.) +
-                             (canReturnToPlaying ? returnWidth + actionGap : 0.);
-        const double sideWidth = (373. - sideX - actionGap) / 2.;
+        constexpr double playWidth = 161.;
+        constexpr double actionX = 20. + playWidth + actionGap;
+        const bool playEnabled = !playingSource && s["archivePlayEnabled"].toBool();
+        c.actionButton({20, actionTop, playWidth, actionHeight}, "play", "播放全部",
+                       s["archivePlayAction"].toString(), playEnabled, false, playEnabled);
         const auto sortField = s["archiveSort"].toString();
         QString sortLabel = QStringLiteral("默认");
         if (sortField == "reverse") {
@@ -141,35 +227,34 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         if (sortField != "none" && sortField != "reverse" && s["archiveSortDescending"].toBool()) {
             sortLabel += QStringLiteral("↓");
         }
-        const bool playEnabled = s["archivePlayEnabled"].toBool();
-        const auto playAction = playEnabled ? s["archivePlayAction"].toString() : QString();
-        if (showPlayAll) {
-            c.actionButton({20, actionTop, playWidth, actionHeight}, "play", "播放全部", playAction,
-                           playEnabled, false, playEnabled);
-        }
-        const QRectF searchBounds(sideX, actionTop, sideWidth, actionHeight);
+        const double sideWidth = (373. - actionX - actionGap) / 2.;
+        const QRectF searchBounds(actionX, actionTop, sideWidth, actionHeight);
         const auto sortBounds = searchBounds.translated(sideWidth + actionGap, 0);
-        if (canReturnToPlaying) {
-            const double returnX = 20. + (showPlayAll ? playWidth + actionGap : 0.);
-            c.button({returnX, actionTop, returnWidth, actionHeight}, "返回播放列表",
-                     "archive:return-playing");
-            c.button(searchBounds, "搜索", "mobile:playlist-search");
-            c.button(sortBounds, sortLabel, "mobile:playlist-sort", false, sortField != "none");
-        } else {
-            c.actionButton(searchBounds, "search", "搜索", "mobile:playlist-search");
-            c.actionButton(sortBounds, "sort", sortLabel, "mobile:playlist-sort", false, sortField != "none");
+        // 搜索与排序共享一块悬浮材质。命中仍由同一组工具栏坐标生成。
+        const bool glassTools = appleGlass && hasCollectionTools;
+        if (glassTools) {
+            c.beginGlassSurface(searchBounds.united(sortBounds), actionHeight / 2);
+            auto separator = c.ink;
+            separator[3] = .20;
+            c.fill({searchBounds.right() + actionGap / 2, actionTop + 14, 1, actionHeight - 28}, separator);
         }
-    } else {
-        if (canReturnToPlaying) {
-            c.button({204, 148, 169, 30}, "返回正在播放的列表", "archive:return-playing");
+        c.actionButton(searchBounds, "search", "搜索", "mobile:playlist-search", false, false, hasCollectionTools);
+        c.actionButton(sortBounds, "sort", sortLabel, "mobile:playlist-sort", false, sortField != "none",
+                       hasCollectionTools);
+        if (glassTools) {
+            c.endGlassSurface();
         }
+    } else if (!overview) {
         const double trackLabelY = listTop - 18.;
-        c.text("上下滑动浏览 / TRACK INDEX", 23, trackLabelY, 8, 270, "regular", c.muted);
+        c.text(c.glass() ? "上下滑动浏览" : "上下滑动浏览 / TRACK INDEX", 23, trackLabelY, 8, 270, "regular",
+               c.muted);
         c.rightText(total > 0 ? MusicData::pad(std::max(0, index + 1)) + " / " + QString::number(total)
                               : QString("0 / 0"),
                     370, trackLabelY, 9, "regular", c.muted);
     }
-    c.fill({appleGlass ? 20. : 23., listTop - 4, appleGlass ? 353. : 347., .7}, c.ink);
+    if (!c.glass()) {
+        c.fill({23, listTop - 4, 347, .7}, c.ink);
+    }
     // 四条槽位之外不绘制或接收列表输入；背景继续展示真实资料库。
     c.contentBottom = listTop + ArchiveRowHeight * 4;
     // 选中槽固定在第二行；内容按行吸附滚动，槽位上的选项立即切换。
@@ -180,6 +265,7 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         stopFlick();
         m_archiveKey = key;
         m_archiveSelection = -1;
+        m_archiveScrollTravel = 0.;
         m_archiveCurve.reset();
         m_archiveDragging = false;
         m_archiveReleaseRequested = false;
@@ -216,8 +302,15 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
     if (!rows.isEmpty()) {
         auto highlight = c.amber;
         highlight[3] = .14;
-        c.fill({20, slotY + 2, 353, ArchiveRowHeight - 4}, highlight);
-        c.fill({20, slotY + 2, 2, ArchiveRowHeight - 4}, c.amber);
+        if (c.glass()) {
+            highlight[3] = .23;
+        }
+        c.selection({20, slotY + 2, 353, ArchiveRowHeight - 4}, highlight, c.amber);
+        if (rows.at(slot).toObject()["kind"] != "playlist") {
+            c.icon("right", 350, slotY + (ArchiveRowHeight - 16) / 2, 16, c.ink);
+        }
+    } else if (overview) {
+        c.text(QStringLiteral("暂无专辑或歌单"), 23, listTop + 18, 13, 347, "demibold", c.muted);
     } else if (!playlistMessage.isEmpty()) {
         c.text(playlistMessage, 23, listTop + 18, 13, 347, "demibold", c.muted);
         if (playlistRetry) {
@@ -239,21 +332,24 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         auto color = current ? c.ink : c.muted;
         auto numberColor = c.muted;
         if (!current) {
-            color[3] = std::clamp(.85 - distance * .13, .2, .85) * bottomFade;
+            if (c.glass()) {
+                color = c.ink;
+            }
+            color[3] = (c.glass() ? .84 : std::clamp(.85 - distance * .13, .2, .85)) * bottomFade;
             numberColor[3] = bottomFade;
         }
         const auto item = rows[row].toObject();
         c.text(MusicData::pad(row + 1), 27, y + 19, 8, 23, "regular", numberColor);
         c.text(item["title"].toString(), 56, y + 14, current ? 18 : 14,
                item["kind"] == "playlist" ? 224 : 290, current ? "demibold" : "regular", color);
-        if (current && item["kind"] != "playlist") {
-            c.icon("right", 359, y + 16, 16, c.ink);
-        }
         const double hitTop = std::max(y, listTop);
         const double hitBottom = std::min(y + ArchiveRowHeight, c.contentBottom);
         if (hitBottom - hitTop > 4) {
-            c.hit({0, hitTop, 393, hitBottom - hitTop},
-                  current ? "open" : "mobile:archive:" + QString::number(row), item["title"].toString());
+            QString action = current ? QStringLiteral("open") : "mobile:archive:" + QString::number(row);
+            if (overview) {
+                action = "archive:overview:choose:" + QString::number(item["position"].toInt());
+            }
+            c.hit({0, hitTop, 393, hitBottom - hitTop}, action, item["title"].toString());
             if (item["kind"] == "playlist" && hitBottom - hitTop >= 32) {
                 auto actionInk = c.ink;
                 actionInk[3] = bottomFade;
@@ -336,7 +432,8 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
     }();
     const bool cachedHit = current && !model.local && s["playerCachedPlayback"].toBool();
     const auto qualityDisplay =
-        cachedHit && !quality.isEmpty() ? quality + QStringLiteral(" · 本地") : quality;
+        cachedHit && !quality.isEmpty() ? quality + QStringLiteral(" · 本地缓存") : quality;
+    const bool canOpenQuality = !model.local && !qualityDisplay.isEmpty();
     const auto liked = s["selectedSongLiked"];
     const double body = top + layout.bodyOffset;
     c.save();
@@ -369,10 +466,9 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         c.icon(liked.toBool() ? "heart-filled" : "heart", likeX, likeTop, likeSize,
                liked.toBool() ? c.likedColor() : c.ink);
         if (infoOut > .05) {
-            for (const auto &action : model.primaryActions) {
-                if (action.route == "music:like") {
-                    c.hit({likeX - 16., likeTop - 16., 52., 52.}, action.route, action.label);
-                }
+            const auto &action = model.actions.favorite;
+            if (!action.route.isEmpty()) {
+                c.hit({likeX - 16., likeTop - 16., 52., 52.}, action.route, action.label);
             }
         }
     } else {
@@ -387,10 +483,9 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         c.icon(liked.toBool() ? "heart-filled" : "heart", 345, likeTop, likeSize,
                liked.toBool() ? c.amber : c.ink);
         if (infoOut > .05) {
-            for (const auto &action : model.primaryActions) {
-                if (action.route == "music:like") {
-                    c.hit({327, likeTop - 17., 52, 52}, action.route, action.label);
-                }
+            const auto &action = model.actions.favorite;
+            if (!action.route.isEmpty()) {
+                c.hit({327, likeTop - 17., 52, 52}, action.route, action.label);
             }
         }
         const double metaTop = body + 69.;
@@ -418,6 +513,10 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         c.text(playbackState, 24, statusTop, 8, 180, "regular", c.muted);
         c.rightText("STEREO", 376, statusTop, 8, "regular", c.muted);
         c.rightText(qualityDisplay, 320, statusTop, 8, "regular", c.amber);
+        if (canOpenQuality && infoOut > .05) {
+            const double hitWidth = std::max(44., c.measure(qualityDisplay, 8, "regular") + 16.);
+            c.hit({328. - hitWidth, statusTop - 8., hitWidth, 24.}, "quality:open", "音质说明与切换");
+        }
     }
     c.restore();
 
@@ -429,7 +528,7 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         if (!m_player.cover.isEmpty()) {
             c.roundedImage(m_player.cover, {20, layout.infoTop, 48, 48}, 8);
         } else {
-            c.fill({20, layout.infoTop, 48, 48}, c.raised);
+            c.fillSurface({20, layout.infoTop, 48, 48}, c.raised);
             c.border({20, layout.infoTop, 48, 48}, c.line);
         }
         c.text(model.title, 80, layout.infoTop + 4., 17, 252, "demibold", c.ink);
@@ -438,10 +537,9 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         c.icon(liked.toBool() ? "heart-filled" : "heart", 345, layout.infoTop + 1., 22,
                liked.toBool() ? c.likedColor() : c.ink);
         if (infoIn > .5) {
-            for (const auto &action : model.primaryActions) {
-                if (action.route == "music:like") {
-                    c.hit({329, layout.infoTop - 4., 52, 52}, action.route, action.label);
-                }
+            const auto &action = model.actions.favorite;
+            if (!action.route.isEmpty()) {
+                c.hit({329, layout.infoTop - 4., 52, 52}, action.route, action.label);
             }
         }
         c.restore();
@@ -504,7 +602,9 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
                 c.restore();
             }
             if (canSeek) {
-                c.field("seek", {20., trackCenterY - 18., 353., 36.});
+                // 音质徽标从轨道中心下方 10.5pt 开始，避免进度条截获徽标上沿的点击。
+                const double seekTop = trackCenterY - (canOpenQuality ? 26. : 18.);
+                c.field("seek", {20., seekTop, 353., 36.});
             }
             const double timeY = trackCenterY + expandedThickness / 2. + 7.;
             QJsonArray timeColor = playedColor;
@@ -521,7 +621,7 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
             c.rightText(remainingText, 373., timeY, 11., "demibold", timeColor);
             if (!qualityDisplay.isEmpty()) {
                 const double badgeW =
-                    std::clamp(c.measure(qualityDisplay, 9.5, "demibold") + 16., 40., 136.);
+                    std::clamp(c.measure(qualityDisplay, 9.5, "demibold") + 16., 40., 168.);
                 const QRectF badgeRect(196.5 - badgeW / 2., timeY - 2., badgeW, 18.);
                 QJsonArray badgeBg = playedColor;
                 badgeBg[3] = .15;
@@ -529,6 +629,9 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
                 badgeFg[3] = .88;
                 c.roundedFill(badgeRect, 5., badgeBg);
                 c.centered(qualityDisplay, 196.5, badgeRect.center().y(), 9.5, "demibold", badgeFg);
+                if (canOpenQuality) {
+                    c.hit(badgeRect.adjusted(-8., 0., 8., 14.), "quality:open", "音质说明与切换");
+                }
             }
             const double centerY = layout.transportTop + 38.;
             const PlayerBar::State idlePlayer;
@@ -599,19 +702,14 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         auto divider = c.ink;
         divider[3] = .25;
         c.fill({20, utilityTop - 10, 353, .6}, divider);
-        constexpr double columnWidth = 353. / 5.;
-        const auto utility = [&](int index, const QString &title, const QString &accessibilityLabel,
-                                 const QString &route, bool available, const QJsonArray &color) {
-            const double x = 20. + index * columnWidth;
-            const double centerX = x + columnWidth / 2.;
-            c.centered(title, centerX, utilityTop + 22., 14., "demibold", color);
-            if (available) {
-                c.hit({x, utilityTop, columnWidth, 44}, route, accessibilityLabel);
-            }
+        struct UtilityAction {
+            QString title;
+            QString label;
+            QString route;
+            bool available;
+            QJsonArray color;
         };
         const bool commentsAvailable = s["commentsAvailable"].toBool();
-        utility(0, "歌词", "歌词", "player:lyrics", current, lyricProgress > .01 ? c.amber : utilityInk);
-        utility(1, "评论", "评论", "music:comments", commentsAvailable, utilityInk);
         QString modeTitle = "顺序";
         QString modeLabel = "顺序播放";
         if (m_player.mode == "shuffle") {
@@ -624,9 +722,24 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
             modeTitle = "单曲";
             modeLabel = "单曲循环";
         }
-        utility(2, modeTitle, modeLabel, "player:mode", true, m_player.mode == "off" ? utilityInk : c.amber);
-        utility(3, "队列", "播放队列", "player:open", true, utilityInk);
-        utility(4, "更多", "更多操作", "mobile:song-options", true, utilityInk);
+        QVector<UtilityAction> utilities;
+        utilities.append({"歌词", "歌词", "player:lyrics", current, lyricProgress > .01 ? c.amber : utilityInk});
+        if (commentsAvailable) {
+            utilities.append({"评论", "评论", "music:comments", true, utilityInk});
+        }
+        utilities.append({modeTitle, modeLabel, "player:mode", true, m_player.mode == "off" ? utilityInk : c.amber});
+        utilities.append({"队列", "播放队列", "player:open", true, utilityInk});
+        utilities.append({"更多", "更多操作", "mobile:song-options", true, utilityInk});
+        const double columnWidth = 353. / double(utilities.size());
+        for (int index = 0; index < utilities.size(); ++index) {
+            const auto &item = utilities.at(index);
+            const double x = 20. + index * columnWidth;
+            const double centerX = x + columnWidth / 2.;
+            c.centered(item.title, centerX, utilityTop + 22., 14., "demibold", item.color);
+            if (item.available) {
+                c.hit({x, utilityTop, columnWidth, 44}, item.route, item.label);
+            }
+        }
         c.restore();
     }
     return resultBottom;
@@ -686,8 +799,8 @@ double ResponsiveHudLayout::collection(ResponsiveHudCanvas &c) {
     const bool searchEditing = !m.search.action.isEmpty() && m.searchEditing;
     const bool searchHasValue = !m.clearSearch.action.isEmpty();
     if (searchEditing) {
-        c.fill({20, y, 353, 44}, c.surface);
-        c.border({20, y, 353, 44}, c.line);
+        c.fillSurface({20, y, 353, 44}, c.surface, HudUi::Shape::Capsule);
+        c.border({20, y, 353, 44}, c.line, HudUi::Shape::Capsule);
         c.icon("search", 32, y + 13, 18, c.muted);
         c.field("input", {58, y, searchHasValue ? 248.0 : 282.0, 44});
         if (searchHasValue) {
@@ -791,7 +904,7 @@ double ResponsiveHudLayout::discover(ResponsiveHudCanvas &c) {
         return QStringLiteral("PLAYLIST / 歌单");
     };
     const auto drawCover = [&](const DiscoverMusicCard::Entry &entry, const QRectF &frame) {
-        c.fill(frame, secondary);
+        c.fillSurface(frame, secondary);
         if (!entry.image.isEmpty()) {
             c.save();
             c.clip(frame);
@@ -804,7 +917,11 @@ double ResponsiveHudLayout::discover(ResponsiveHudCanvas &c) {
                 image.setHeight(frame.width() / aspect);
             }
             image.moveCenter(frame.center());
-            c.image(entry.image, image);
+            if (c.glass()) {
+                c.roundedImage(entry.image, image, HudUi::Glass.corners.group);
+            } else {
+                c.image(entry.image, image);
+            }
             c.restore();
         } else {
             c.text(kindName(entry.kind), frame.x() + 12, frame.y() + 12, 8, frame.width() - 24, "regular",
@@ -839,8 +956,10 @@ double ResponsiveHudLayout::discover(ResponsiveHudCanvas &c) {
                                 : section.status.isEmpty() ? QStringLiteral("暂无内容")
                                                            : section.status;
             const bool failed = section.failed && !section.loading;
-            c.fill({20, y, 353, 52}, panel);
-            c.fill({20, y, 3, 52}, failed ? errorText : secondary);
+            c.fillSurface({20, y, 353, 52}, panel);
+            if (!c.glass()) {
+                c.fill({20, y, 3, 52}, failed ? errorText : secondary);
+            }
             c.text(status, 32, y + 18, 11, 325, "regular", muted);
             if (failed) {
                 c.rightText(QStringLiteral("重试 ↗"), 365, y + 17, 10, "demibold", errorText);
@@ -870,7 +989,7 @@ double ResponsiveHudLayout::discover(ResponsiveHudCanvas &c) {
             if (card.right() < railViewport.left() || card.left() > railViewport.right()) {
                 continue;
             }
-            c.fill(card, panel);
+            c.fillSurface(card, panel);
             c.border(card, line);
             drawCover(entry, {card.x(), card.y(), coverHeight, coverHeight});
             c.fill({card.x(), card.y() + coverHeight - .5, card.width(), 1.2}, separator);
@@ -889,7 +1008,7 @@ double ResponsiveHudLayout::discover(ResponsiveHudCanvas &c) {
                 const QRectF play{card.right() - playButtonSize - 12,
                                   card.y() + coverHeight + (metadataHeight - playButtonSize) / 2.,
                                   playButtonSize, playButtonSize};
-                c.fill({play.x() + 8, play.y() + 8, 28, 28}, secondary);
+                c.fillSurface({play.x() + 8, play.y() + 8, 28, 28}, secondary);
                 c.icon("play", play.x() + 14, play.y() + 14, 16, ink);
                 const auto playAction =
                     "mobile:play-discover:" + entry.section + ":" + QString::number(entry.index);
@@ -907,7 +1026,7 @@ double ResponsiveHudLayout::queue(ResponsiveHudCanvas &c, bool newScope, const Q
         m_scroll = 251 + m_queue.currentIndex * 68.;
     }
     double y = 158 - m_scroll;
-    c.fill({20, y, 353, 102}, c.surface);
+    c.fillSurface({20, y, 353, 102}, c.surface);
     c.border({20, y, 353, 102}, c.line);
     c.text("ON AIR / 当前歌曲", 37, y + 16, 9, 319, "regular", c.muted);
     c.text(m_queue.current["title"].toString("等待音轨"), 37, y + 38, 18, 319, "demibold");
@@ -962,13 +1081,114 @@ double ResponsiveHudLayout::queue(ResponsiveHudCanvas &c, bool newScope, const Q
                     409. + std::max(0, int(m_queue.tracks.size()) - 1) * 68. + c.interactionBottom() - 158);
 }
 
+namespace {
+void drawQualitySource(ResponsiveHudCanvas &c, const ResponsiveHudLayout::QualityModel &model, double top,
+                       const QJsonArray &accent, const QJsonArray &muted, const QJsonArray &gold) {
+    c.save();
+    c.clip({22, top, 371, 146});
+    c.fill({22, top, 371, 1}, c.glass() ? c.line : c.ink);
+    c.ellipseOutline({172, top - 4, 282, 282}, c.line, .8);
+    c.image(":/hud/quality-disc.png", {184, top + 11, 252, 252});
+    c.commands.append(QJsonArray{"ellipse", accent, 22, top + 35, 6, 6});
+    c.text("当前播放", 35, top + 30, 12, 115, "demibold");
+    const double available = model.badge.isEmpty() ? 132. : 100.;
+    const double natural = c.measure(model.actual, 36, "demibold");
+    const double size = std::clamp(36. * available / std::max(1., natural), 16., 36.);
+    c.text(model.actual, 22, top + 72 - size * .5, size, available, "demibold");
+    const double labelWidth = std::min(available, c.measure(model.actual, size, "demibold"));
+    c.text(model.badge, 32 + labelWidth, top + 72, 14, 25, "demibold", accent);
+    c.text(model.caption, 22, top + 107, 10, 143, "demibold", muted);
+    c.translate(0, top);
+    c.commands.append(QJsonArray{"path", "M 157 78 H 215 L 248 45 H 273 M 313 1 V 23 M 307 8 H 319",
+                                 .8, c.ink});
+    c.commands.append(QJsonArray{"ellipse", gold, 269, 41, 8, 8});
+    c.restore();
+}
+} // namespace
+
+/** 顶部展示实际音源，列表只标记用户偏好，避免降级或试听时混淆两者。 */
+double ResponsiveHudLayout::qualityPage(ResponsiveHudCanvas &c, const QJsonObject &source) {
+    const bool dark = source["dark"].toBool();
+    const bool glass = c.glass();
+    const QJsonArray gold = glass ? c.amber : QJsonArray{.835, .639, .282, 1.};
+    const auto accent = glass  ? c.amber
+                        : dark ? QJsonArray{.93, .74, .41, 1.}
+                               : QJsonArray{.50, .337, 0., 1.};
+    const auto muted = glass  ? c.muted
+                       : dark ? QJsonArray{.75, .79, .79, 1.}
+                              : QJsonArray{.325, .36, .325, 1.};
+    constexpr double rowHeight = 70.;
+    constexpr double listTop = 130. + 146. + 57.;
+    const double end = listTop + rowHeight * m_quality.options.size() + 48.;
+    // 窗口变高或来源档位减少时，首帧就要回到新的可滚动范围内。
+    m_scroll = std::min(m_scroll, std::max(0., end - c.interactionBottom()));
+    const double top = 130. - m_scroll;
+    drawQualitySource(c, m_quality, top, accent, muted, gold);
+
+    const double panel = top + 146.;
+    if (glass) {
+        c.fill({0, panel, 393, m_height - panel}, {.06, .10, .14, .57});
+    }
+    c.fill({22, panel, 349, 1}, glass ? c.line : c.ink);
+    c.text("音质偏好", 22, panel + 20, 14, 140, "demibold");
+    const auto provider = source["providerName"].toString();
+    const double providerWidth = std::min(200., c.measure(provider, 10, "demibold"));
+    c.text(provider, 371 - providerWidth, panel + 22, 10, 200, "demibold", muted);
+    const double firstTop = listTop - m_scroll;
+    const auto [first, last] = c.visibleRows(firstTop, rowHeight, m_quality.options.size());
+    for (int index = first; index < last; ++index) {
+        const auto &option = m_quality.options.at(index);
+        const double y = firstTop + rowHeight * index;
+        const bool selected = option.id == m_quality.selected;
+        const bool prevSelected = index > 0 && m_quality.options.at(index - 1).id == m_quality.selected;
+        const auto color = selected ? accent : c.ink;
+        const auto secondary = selected ? accent : muted;
+        if (!glass || (!selected && !prevSelected)) {
+            c.fill({22, y, 349, .6}, c.line);
+        }
+        if (selected) {
+            const auto tint =
+                glass ? QJsonArray{110. / 255., 180. / 255., 1., .16} : QJsonArray{.835, .639, .282, .12};
+            c.selection({12, y, 369, rowHeight}, tint, gold, 3);
+            c.commands.append(QJsonArray{"ellipse", gold, 348, y + 25, 20, 20});
+            c.save();
+            c.translate(358, y + 35);
+            const auto checkInk = glass ? QJsonArray{.098, .141, .204, 1.} : QJsonArray{.13, .16, .14, 1.};
+            c.commands.append(QJsonArray{"path", "M -5 0 L -1 4 L 6 -4", 2., checkInk});
+            c.restore();
+        } else {
+            c.ellipseOutline({350, y + 27, 16, 16}, muted);
+        }
+        const double titleTop = y + (option.detail.isEmpty() ? 24. : 13.);
+        c.text(MusicData::pad(index + 1), 22, titleTop + 4, 11, 31, "regular", secondary);
+        c.text(option.title, 56, titleTop, 17, 280, "demibold", color);
+        const double captionX = 66. + c.measure(option.title, 17, "demibold");
+        if (captionX + c.measure(option.caption, 9, "demibold") <= 336.) {
+            c.text(option.caption, captionX, titleTop + 7, 9, 336. - captionX, "demibold", secondary);
+        }
+        c.text(option.detail, 56, y + 40, 12, 280, "regular", muted);
+        c.hit({12, y, 369, rowHeight}, "quality:set:" + option.id, option.title + (selected ? "，已选择" : ""));
+    }
+    const double y = end - m_scroll - 48.;
+    const bool lastSelected =
+        !m_quality.options.isEmpty() && m_quality.options.last().id == m_quality.selected;
+    if (!glass || !lastSelected) {
+        c.fill({22, y, 349, .6}, c.line);
+    }
+    c.text("可用音质取决于歌曲和平台权益，以实际播放为准。", 22, y + 17, 12, 349, "regular", muted);
+    return end;
+}
+
 /** 移动端本地音频缓存管理页：延续播放队列布局，支持查看大小、音质、上限步进与多选删除。 */
 double ResponsiveHudLayout::audioCachePage(ResponsiveHudCanvas &c) {
     double y = 158 - m_scroll;
-    c.fill({20, y, 353, 102}, c.surface);
+    c.fillSurface({20, y, 353, 102}, c.surface);
     c.border({20, y, 353, 102}, c.line);
-    c.fill({20, y, 2, 102}, c.amber);
-    c.text("LOCAL AUDIO CACHE / 本地缓存", 37, y + 14, 9, 319, "regular", c.muted);
+    if (!c.glass()) {
+        c.fill({20, y, 2, 102}, c.amber);
+    }
+    c.text(c.glass() ? QStringLiteral("本地缓存") : QStringLiteral("LOCAL AUDIO CACHE / 本地缓存"), 37,
+           y + 14, 9, 319, "regular", c.muted);
     c.text(AudioCacheCard::formatBytes(m_audioCache.totalBytes) + "  /  " +
                AudioCacheCard::formatLimit(m_audioCache.limitMiB),
            37, y + 34, 18, 319, "demibold");
@@ -1048,8 +1268,7 @@ double ResponsiveHudLayout::audioCachePage(ResponsiveHudCanvas &c) {
         const bool selected = m_audioCache.selectedKeys.contains(cacheKey);
         const double top = y + index * 68.;
         if (selected) {
-            c.fill({20, top, 353, 68}, c.raised);
-            c.fill({20, top, 2, 68}, c.amber);
+            c.selection({20, top, 353, 68}, c.raised, c.amber);
         }
         const auto coverUrl = entry["cover"].toString();
         const auto cover = m_audioCache.image ? m_audioCache.image(coverUrl) : coverUrl;
@@ -1061,7 +1280,7 @@ double ResponsiveHudLayout::audioCachePage(ResponsiveHudCanvas &c) {
         c.border(art, c.line);
         if (selected) {
             const QRectF checkRect(48, top + 12, 16, 16);
-            c.fill(checkRect, c.ink);
+            c.fillSurface(checkRect, c.ink);
             c.centered("✓", checkRect.center().x(), checkRect.center().y(), 10, "demibold", c.paper);
         }
         const auto provider = entry["provider"].toString();
@@ -1143,7 +1362,7 @@ double ResponsiveHudLayout::pluginsPage(ResponsiveHudCanvas &c, const QJsonObjec
         y += 12;
     }
     if (market.isEmpty()) {
-        c.fill({20, y, 353, 92}, c.surface);
+        c.fillSurface({20, y, 353, 92}, c.surface);
         c.text("暂无可用插件", 33, y + 16, 14, 327, "demibold");
         c.paragraph(marketplace["url"].toString().isEmpty() ? "设置 RHINE_PLUGIN_MARKETPLACE_URL 后刷新。"
                                                             : "市场索引为空，或当前网络不可用。",
@@ -1158,9 +1377,9 @@ double ResponsiveHudLayout::pluginsPage(ResponsiveHudCanvas &c, const QJsonObjec
         const auto canUpdate = value["updateAvailable"].toBool();
         const bool busy = installing && marketplace["installId"].toString() == id;
         if (busy) {
-            c.fill({20, y, 353, 78}, c.raised);
+            c.fillSurface({20, y, 353, 78}, c.raised);
         }
-        c.text(value["name"].toString(id), 20, y + 10, 14, 225, "demibold");
+        c.text(PluginPackage::badge(value) + value["name"].toString(id), 20, y + 10, 14, 225, "demibold");
         auto meta = id;
         if (!version.isEmpty()) {
             meta += " / 市场版本 " + version;
@@ -1199,7 +1418,7 @@ double ResponsiveHudLayout::pluginsPage(ResponsiveHudCanvas &c, const QJsonObjec
         const auto id = entry["id"].toString();
         const bool enabled = entry["enabled"].toBool();
         const bool userInstalled = entry["userInstalled"].toBool();
-        c.text(entry["name"].toString(id), 20, y + 10, 14, 250, "demibold");
+        c.text(PluginPackage::badge(entry) + entry["name"].toString(id), 20, y + 10, 14, 250, "demibold");
         const auto state = enabled                                              ? QStringLiteral("已启用")
                            : entry["compatibilityProblem"].toString().isEmpty() ? QStringLiteral("已禁用")
                                                                                 : QStringLiteral("暂停加载");
@@ -1239,16 +1458,23 @@ double ResponsiveHudLayout::pluginInstallPage(ResponsiveHudCanvas &c, const QJso
     } else {
         c.roundedImage(preview["icon"].toString(), artwork, 8);
     }
-    c.text(name, 88, y + 6, 20, 285, "demibold");
+    c.text(PluginPackage::badge(preview) + name, 88, y + 6, 20, 285, "demibold");
     c.text(id, 88, y + 36, 10, 285, "regular", c.muted);
     y += 77;
     for (const auto &line : s["pluginInstallLines"].toArray()) {
         y = c.paragraph(line.toString(), 20, y, 13, 353, c.ink, "regular", 4) + 13;
     }
-    const auto label =
-        preview["willEnable"].toBool() ? QStringLiteral("确认安装并启用") : QStringLiteral("确认安装");
-    c.button({20, y + 6, 172, 44}, label, "plugin:confirm-install", true);
-    c.button({201, y + 6, 172, 44}, "取消", "close-modal");
+    const bool official = preview["official"].toBool();
+    const auto label = !official                          ? QStringLiteral("我了解风险，继续安装")
+                       : preview["willEnable"].toBool() ? QStringLiteral("确认安装并启用")
+                                                        : QStringLiteral("确认安装");
+    if (official) {
+        c.button({20, y + 6, 172, 44}, label, "plugin:confirm-install", true);
+        c.button({201, y + 6, 172, 44}, "取消", "close-modal");
+    } else {
+        c.button({20, y + 6, 208, 44}, label, "plugin:confirm-install", true);
+        c.button({237, y + 6, 136, 44}, "取消", "close-modal");
+    }
     return y + m_scroll + 70;
 }
 
@@ -1267,7 +1493,7 @@ double ResponsiveHudLayout::pluginDetailPage(ResponsiveHudCanvas &c, const QJson
     const bool enabled = detail["enabled"].toBool();
     const bool userInstalled = detail["userInstalled"].toBool();
     const auto name = detail["display"].toObject()["name"].toString(detail["name"].toString(id));
-    y = c.paragraph(name, 20, y, 22, 353, {}, "demibold", 2, 1.2) + 8;
+    y = c.paragraph(PluginPackage::badge(detail) + name, 20, y, 22, 353, {}, "demibold", 2, 1.2) + 8;
     c.text(id + " / " + detail["version"].toString(), 20, y, 10, 353, "regular", muted);
     y += 24;
     c.fill({20, y, 353, 1}, c.ink);
@@ -1332,7 +1558,7 @@ double ResponsiveHudLayout::library(ResponsiveHudCanvas &c, const QJsonObject &s
         }
     }
     if (!search && m_savedOverview) {
-        c.fill({20, y, 353, 102}, c.surface);
+        c.fillSurface({20, y, 353, 102}, c.surface);
         c.border({20, y, 353, 102}, c.line);
         c.text("PERSONAL MUSIC DATABASE", 37, y + 16, 9, 319, "regular", c.muted);
         c.text("我的音乐", 37, y + 38, 18, 319, "demibold");
@@ -1380,6 +1606,9 @@ double ResponsiveHudLayout::library(ResponsiveHudCanvas &c, const QJsonObject &s
         c.button({20, y, 172, 44}, "▶ 播放全部", "mobile:play-liked", true);
         c.button({201, y, 172, 44}, "查看队列", "player:open");
         y += 63;
+        if (s["showGrouping"].toBool()) {
+            y = groupingStrip(c, s, y);
+        }
         for (int index = 0; index < entries.size(); ++index) {
             auto entry = entries[index].toObject();
             const int row = entry["index"].toInt(index);
@@ -1412,7 +1641,21 @@ double ResponsiveHudLayout::library(ResponsiveHudCanvas &c, const QJsonObject &s
             cover(c, value["image"].toString(), {x, top, 169, 169});
             c.text(value["title"].toString(), x, top + 179, 13, 104, "demibold");
             c.text(value["artist"].toString(), x, top + 201, 10, 169, "regular", c.muted);
-            c.hit({x, top, 169, 217}, entry["action"].toString(), value["title"].toString());
+            const auto toggle = entry["visibilityAction"].toString();
+            const bool hidden = entry["hidden"].toBool();
+            if (!toggle.isEmpty()) {
+                c.button({x + 103, top + 5, 61, 40}, hidden ? "恢复" : "隐藏", toggle);
+            }
+            if (hidden) {
+                c.text("已隐藏", x + 114, top + 180, 10, 55, "demibold", c.amber);
+                continue;
+            }
+            if (toggle.isEmpty()) {
+                c.hit({x, top, 169, 217}, entry["action"].toString(), value["title"].toString());
+            } else {
+                c.hit({x, top + 45, 169, 172}, entry["action"].toString(), value["title"].toString());
+                c.hit({x, top, 103, 45}, entry["action"].toString(), value["title"].toString());
+            }
             if (value["kind"] == "playlist") {
                 c.text("▶ 全部", x + 114, top + 180, 9, 55);
                 c.hit({x + 110, top + 169, 59, 44}, collectionPlayRoute(value), "播放全部");
@@ -1421,14 +1664,16 @@ double ResponsiveHudLayout::library(ResponsiveHudCanvas &c, const QJsonObject &s
         return y + m_scroll + ((resultCount + 1) / 2) * 224 + 20;
     }
     c.terminalSearchField({20, y, 353, 47});
-    c.field("input", {58, y, 277, 47});
+    c.fieldUnclipped("input", {58, y, 277, 47});
     c.hit({329, y, 44, 47}, "mobile:search-submit", "检索");
     y += 54;
     const bool scopedPlaylistSearch = search && s["playlistSearchScoped"].toBool();
     if (scopedPlaylistSearch) {
-        c.fill({20, y, 353, 32}, c.surface);
+        c.fillSurface({20, y, 353, 32}, c.surface);
         c.border({20, y, 353, 32}, c.line);
-        c.fill({20, y, 3, 32}, c.amber);
+        if (!c.glass()) {
+            c.fill({20, y, 3, 32}, c.amber);
+        }
         c.text("PLAYLIST SCOPE / 歌单内搜索", 32, y + 6, 8, 226, "regular", c.muted);
         c.text(s["playlistSearchTitle"].toString(), 32, y + 17, 10, 226, "demibold");
         QString scopeState = QStringLiteral("部分载入");
@@ -1456,9 +1701,14 @@ double ResponsiveHudLayout::library(ResponsiveHudCanvas &c, const QJsonObject &s
             indexTab(c, {20 + i * 90., y, 83, 44}, search ? searchLabels.at(i) : columns[lane].toString(),
                      (search ? "music:kind:" : "music:collection:") + QString::number(lane), selected);
         }
-        c.fill({tabIndicator(search ? "search" : "collections", 20 + selectedType * 90.), y + 39, 76, 2},
-               c.amber);
+        if (!c.glass()) {
+            c.fill({tabIndicator(search ? "search" : "collections", 20 + selectedType * 90.), y + 39, 76, 2},
+                   c.amber);
+        }
         y += 53;
+    }
+    if (s["showGrouping"].toBool()) {
+        y = groupingStrip(c, s, y);
     }
     const bool searching =
         search && s[scopedPlaylistSearch ? "playlistSearchLoading" : "searchLoading"].toBool();

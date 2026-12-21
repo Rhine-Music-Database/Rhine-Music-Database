@@ -167,7 +167,7 @@ resource-only 实例的抛错点：
 
 Qt 侧还有一条本仓库可用的精确导出路径：`QPainterPath` 公开 `elementCount()` / `elementAt()`（以及 `toSubpathPolygons()`），可无损序列化曲线段。**这是“保留 Qt 渲染面”路线成立的原因，也是纯 Flutter 路线的对照物。**
 
-> 说明：`third_party/qt/qtbase` 是 gitlink 子模块（pinned `025bdad181de241e81bf853c8a2d7bf3d19261a9`，branch v6.12.0），本工作树未初始化、目录 0 个文件，因此本文件**不引 qtbase 的 `文件:行`**；`QTextLayout` / `QRawFont` / `QPainterPath` 只以公开 API 名称出现，行为以本项目 `Qt/src/Glyphs.cpp` 的实际调用为证。
+> 说明：`third_party/qt/qtbase` 是 gitlink 子模块（pinned `5af1a37e31a869cd6eb8a73d82e2c71a450e6634`，branch v6.12.1），本工作树未初始化、目录 0 个文件，因此本文件**不引 qtbase 的 `文件:行`**；`QTextLayout` / `QRawFont` / `QPainterPath` 只以公开 API 名称出现，行为以本项目 `Qt/src/Glyphs.cpp` 的实际调用为证。
 
 ### 3.2 Android shim：输入端有 API，输出端被 API level 卡死
 
@@ -282,7 +282,7 @@ abstract class ComplexTextPort {
 ## 8. 残余风险
 
 1. 本文件不改变任何运行行为；T31 接线前必须重读本文件，并按 §5 检查 fail-closed 是否仍在。
-2. `third_party/qt/qtbase` 未初始化（0 文件），本文件无法给出 qtbase 行号；若评审要求 qtbase 级证据，须先 `git submodule update --init --depth 1 third_party/qt/qtbase` 检出 pinned `025bdad181de241e81bf853c8a2d7bf3d19261a9`，再补证。本轮禁执行，故不补。
+2. `third_party/qt/qtbase` 未初始化（0 文件），本文件无法给出 qtbase 行号；若评审要求 qtbase 级证据，须先 `git submodule update --init --depth 1 third_party/qt/qtbase` 检出 pinned `5af1a37e31a869cd6eb8a73d82e2c71a450e6634`，再补证。本轮禁执行，故不补。
 3. 约 28400 码位的量化来自 `fallback_shaper.dart:77-101` 的离线测量（A1/T31-V4），本轮禁执行、不可复现；它只用于说明量级，不作为验收阈值。
 4. Android API level 事实未在本仓库内验证（未读 SDK）；若平台卡给出不同 API level，以平台卡为准并修订 §3.2。
 5. 未做任何设备取证；本文件所有结论均为 E1 源码证据。

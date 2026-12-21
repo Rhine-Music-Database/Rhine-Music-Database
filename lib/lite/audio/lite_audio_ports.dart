@@ -51,6 +51,22 @@ abstract interface class LiteStreamInfoPort {
   int? engineBitrate();
 }
 
+/// Receives DSP status produced while the transport is starting or rebuilding
+/// its native engine. The audio link uses this to avoid publishing a healthy
+/// playback state after a post-start DSP application failed.
+abstract interface class LiteDspStatusPort {
+  void setDspStatusListener(void Function(LiteDspStatus)? listener);
+}
+
+/// Rebuilds the native output while preserving the current source, position
+/// and paused/playing state. Used only for settings an open stream cannot adopt.
+abstract interface class LiteAudioOutputReloadPort {
+  Future<void> reloadForOutputChange({
+    int? preferredSampleRate,
+    bool resumePlayback = true,
+  });
+}
+
 class MethodChannelLiteAudio implements LiteAudioPort {
   MethodChannelLiteAudio({MethodChannel? channel})
     : _channel = channel ?? const MethodChannel(liteAudioChannelName);
@@ -79,10 +95,7 @@ class MethodChannelLiteAudio implements LiteAudioPort {
     try {
       final Object? value = await _channel.invokeMethod<Object?>(
         'configureEngine',
-        <String, Object?>{
-          'engine': engine.name,
-          'deviceId': deviceId,
-        },
+        <String, Object?>{'engine': engine.name, 'deviceId': deviceId},
       );
       return LiteEngineStatus.fromMap(value);
     } on MissingPluginException {
@@ -125,7 +138,9 @@ class MethodChannelLiteAudio implements LiteAudioPort {
     try {
       final Object? value = await _channel.invokeMethod<Object?>('pickIrFile');
       if (value is! Map) return null;
-      final String path = value['path'] is String ? value['path']! as String : '';
+      final String path = value['path'] is String
+          ? value['path']! as String
+          : '';
       if (path.isEmpty) return null;
       return LiteIrFileSelection(
         path: path,
@@ -149,7 +164,7 @@ abstract interface class LiteUac2Port {
 
   Future<LiteUac2Status> clearRoute();
 
-  Future<void> updateSettings(LiteUac2Settings settings);
+  Future<bool> updateSettings(LiteUac2Settings settings);
 }
 
 abstract interface class LiteUac2EventPort {
@@ -174,8 +189,16 @@ abstract interface class LiteUac2ControlPort {
   Future<bool> setExclusiveMode(bool enabled);
 }
 
+abstract interface class LiteUac2StatusPort {
+  Future<LiteUac2Status> status();
+}
+
 class MethodChannelLiteUac2
-    implements LiteUac2Port, LiteUac2EventPort, LiteUac2ControlPort {
+    implements
+        LiteUac2Port,
+        LiteUac2EventPort,
+        LiteUac2ControlPort,
+        LiteUac2StatusPort {
   MethodChannelLiteUac2({MethodChannel? channel})
     : _channel = channel ?? const MethodChannel(liteAudioChannelName) {
     _channel.setMethodCallHandler(_handlePlatformCall);
@@ -257,20 +280,19 @@ class MethodChannelLiteUac2
   }
 
   @override
-  Future<void> updateSettings(LiteUac2Settings settings) async {
+  Future<bool> updateSettings(LiteUac2Settings settings) async {
     try {
       await _channel.invokeMethod<void>('uac2Settings', settings.toJson());
+      return true;
     } on MissingPluginException {
-      return;
+      return false;
     } on PlatformException {
-      return;
+      return false;
     }
   }
 
   @override
-  void setDeviceChangeHandler(
-    void Function(List<LiteUac2Device>)? handler,
-  ) {
+  void setDeviceChangeHandler(void Function(List<LiteUac2Device>)? handler) {
     _deviceChangeHandler = handler;
   }
 
@@ -369,6 +391,18 @@ class MethodChannelLiteUac2
       return false;
     } on PlatformException {
       return false;
+    }
+  }
+
+  @override
+  Future<LiteUac2Status> status() async {
+    try {
+      final Object? value = await _channel.invokeMethod<Object?>('uac2Status');
+      return LiteUac2Status.fromMap(value);
+    } on MissingPluginException {
+      return LiteUac2Status.disconnected;
+    } on PlatformException catch (error) {
+      return LiteUac2Status(error: error.message ?? error.code);
     }
   }
 
