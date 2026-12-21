@@ -198,10 +198,47 @@ struct MusicKitChecks {
     }
 #endif
 
+    static func checkQueueUpdates() {
+        var interrupted = PlaybackState()
+        interrupted.request(true)
+        interrupted.sample(playing: true, stopped: false, paused: false, position: 0.08, duration: 180)
+        interrupted.sample(playing: false, stopped: true, paused: false, position: 0,
+                           duration: 180, hasEntry: false)
+        precondition(interrupted.ended == 0 && !interrupted.requested && interrupted.lostQueue)
+        interrupted.reset()
+        precondition(!interrupted.lostQueue)
+        interrupted.request(true)
+        interrupted.sample(playing: true, stopped: false, paused: false, position: 179, duration: 180)
+        interrupted.sample(playing: false, stopped: true, paused: false, position: 0,
+                           duration: 180, hasEntry: false)
+        precondition(interrupted.ended == 1)
+
+        // iPad 上复现的歌单共 231 首。首次只追加一批，同一首的重复通知不能继续灌入。
+        let queueTracks = (0..<231).map { QueueTrack(id: String($0), libraryId: nil) }
+        var installed = ["0"]
+        for index in queueTracks.indices {
+            let tail = QueueTrack.appendableTail(queueTracks, installed: installed, currentIndex: index)
+            precondition(tail?.count == (index == 0 ? 3 : min(1, queueTracks.count - installed.count)))
+            installed.append(contentsOf: tail!.map(\.id))
+            precondition(QueueTrack.appendableTail(queueTracks, installed: installed, currentIndex: index) == [])
+        }
+        precondition(installed == queueTracks.map(\.id))
+        let wrapped = QueueTrack.upcoming(queueTracks, from: "230", wrap: true)
+        precondition(QueueTrack.appendableTail(wrapped, installed: ["230"], currentIndex: 0) ==
+                     Array(queueTracks.prefix(3)))
+        let small = Array(queueTracks.prefix(4))
+        precondition(QueueTrack.upcoming(small, from: "2", wrap: false).map(\.id) == ["2", "3"])
+        precondition(QueueTrack.upcoming(small, from: "2", wrap: true).map(\.id) == ["2", "3", "0", "1"])
+        precondition(QueueTrack.upcoming(small, from: "missing", wrap: true).isEmpty)
+        precondition(QueueTrack.appendableTail(small, installed: ["1", "0"], currentIndex: 0) == nil)
+        precondition(QueueTrack.appendableTail(small, installed: [], currentIndex: 0) == nil)
+    }
+
     static func main() async throws {
 #if USE_MUSICKIT_MOCK
         try await checkMock()
 #endif
+        checkQueueUpdates()
         try await checkLyrics()
         let recommendations = try await Resources.recommendations { path in
             switch path {
@@ -319,10 +356,6 @@ struct MusicKitChecks {
         // inherit the outgoing song's near-end position on an interruption.
         state.reset()
         state.sample(playing: true, stopped: false, paused: false, position: 99.9, duration: 100)
-        let queueTracks = (0..<99).map { QueueTrack(id: String($0), libraryId: nil) }
-        precondition(QueueTrack.initial(queueTracks, current: "1") == Array(queueTracks.prefix(50)))
-        precondition(QueueTrack.initial(queueTracks, current: "70") == Array(queueTracks.prefix(71)))
-        precondition(QueueTrack.initial(queueTracks, current: "98") == queueTracks)
         let prepareError = NSError(domain: "MPMusicPlayerControllerErrorDomain", code: 6)
         precondition(PlaybackFailure.canRetryCatalog(prepareError, track: linked))
         precondition(!PlaybackFailure.canRetryCatalog(NSError(domain: "Other", code: 6), track: linked))

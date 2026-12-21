@@ -4,11 +4,13 @@ struct PlaybackState {
     private(set) var generation = 0
     private(set) var ended = 0
     private(set) var requested = false
+    private(set) var lostQueue = false
     private var observedPlayback = false
     private var lastPosition = 0.0
 
     mutating func reset() {
         generation += 1
+        lostQueue = false
         entries.removeAll()
         order.removeAll()
         currentEntry = nil
@@ -35,7 +37,7 @@ struct PlaybackState {
     private var entries: [String: Upcoming] = [:]
     private var order: [Upcoming] = []
     private var currentEntry: String?
-    private var currentIndex: Int?
+    private(set) var currentIndex: Int?
 
     mutating func install(_ queue: [Upcoming], current: String) {
         order = queue
@@ -93,11 +95,19 @@ struct PlaybackState {
         if !play { observedPlayback = false }
     }
 
-    mutating func sample(playing: Bool, stopped: Bool, paused: Bool, position: Double, duration: Double) {
+    // 系统播放服务中断时队列会消失且位置归零，不能把刚起播的歌曲当成自然播完。
+    mutating func sample(playing: Bool, stopped: Bool, paused: Bool, position: Double, duration: Double,
+                         hasEntry: Bool = true) {
+        // Qt 在后台每秒采样一次，曲尾要容许最后一个心跳与实际结束之间的偏差。
+        let nearEnd = duration > 0 && max(lastPosition, position) >= duration - 1.5
         if playing {
+            lostQueue = false
             observedPlayback = true
             requested = true
             lastPosition = position
+        } else if observedPlayback && requested && stopped && !hasEntry && !nearEnd {
+            lostQueue = true
+            request(false)
         } else if observedPlayback && requested
             && (stopped || (paused && duration > 0 && max(lastPosition, position) >= duration - 0.25))
         {

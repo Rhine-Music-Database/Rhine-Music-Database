@@ -12,11 +12,35 @@ enum Catalog {
     }
     private static let songs: NSCache<NSString, Entry> = {
         let cache = NSCache<NSString, Entry>()
-        cache.countLimit = 150
+        cache.countLimit = 400
         return cache
     }()
+    private static var cachedCountryCode: String?
+    private static var cachedSubscription: (canPlay: Bool, expires: Date)?
 
-    static func clearSongs() { songs.removeAllObjects() }
+    static func clearSongs() {
+        songs.removeAllObjects()
+        cachedCountryCode = nil
+        cachedSubscription = nil
+    }
+
+    static func countryCode() async throws -> String {
+        if let code = cachedCountryCode, !code.isEmpty {
+            return code
+        }
+        let code = try await MusicDataRequest.currentCountryCode
+        cachedCountryCode = code
+        return code
+    }
+
+    static func canPlayCatalog() async throws -> Bool {
+        if let cached = cachedSubscription, cached.expires > Date() {
+            return cached.canPlay
+        }
+        let canPlay = try await MusicSubscription.current.canPlayCatalogContent
+        cachedSubscription = (canPlay, Date().addingTimeInterval(60))
+        return canPlay
+    }
 
     private static func remember(_ song: Song, id: String) {
         guard song.playParameters != nil else { return }
@@ -44,10 +68,18 @@ enum Catalog {
             }
             guard !keys.isEmpty, !Task.isCancelled else { continue }
             do {
-                let base = library ? "/v1/me/library" : "/v1/catalog/" + (try await MusicDataRequest.currentCountryCode)
-                let response = try await fetch(base + "/songs", ["ids": keys.keys.sorted().joined(separator: ",")])
-                for row in response.rows {
-                    guard let id = keys[row.text("id")], let song = decodeSong(row) else { continue }
+                let base = library ? "/v1/me/library" : "/v1/catalog/" + (try await countryCode())
+                let response = try await fetch(
+                    base + "/songs",
+                    ["ids": keys.keys.sorted().joined(separator: ",")],
+                    cacheSongs: false)
+                let rows = response.rows
+                let decoded = await Task.detached(priority: .userInitiated) {
+                    decodeSongs(from: rows)
+                }.value
+                for (rawID, song) in decoded {
+                    guard let id = keys[rawID] else { continue }
+                    remember(song, id: library ? "library-" + rawID : rawID)
                     songs[id] = song
                 }
             } catch {
@@ -57,7 +89,7 @@ enum Catalog {
         return songs
     }
 
-    private static func decodeSong(_ row: Object) -> Song? {
+    private nonisolated static func decodeSong(_ row: Object) -> Song? {
         guard !row.object("attributes").object("playParams").isEmpty,
             let data = try? JSONSerialization.data(withJSONObject: ["data": [row]]),
             let song = try? JSONDecoder().decode(MusicItemCollection<Song>.self, from: data).first,
@@ -65,8 +97,24 @@ enum Catalog {
         return song
     }
 
+    private nonisolated static func decodeSongs(from rows: [Object]) -> [(String, Song)] {
+        let validRows = rows.filter { !$0.object("attributes").object("playParams").isEmpty }
+        guard !validRows.isEmpty else { return [] }
+        if let data = try? JSONSerialization.data(withJSONObject: ["data": validRows]),
+           let collection = try? JSONDecoder().decode(MusicItemCollection<Song>.self, from: data),
+           collection.count == validRows.count {
+            return zip(validRows, collection).compactMap { row, song in
+                song.playParameters != nil ? (row.text("id"), song) : nil
+            }
+        }
+        return validRows.compactMap { row in
+            guard let song = decodeSong(row) else { return nil }
+            return (row.text("id"), song)
+        }
+    }
+
     static func fetchSong(_ id: String) async throws -> Song {
-        let prefix = id.hasPrefix("library-") ? "" : "/v1/catalog/" + (try await MusicDataRequest.currentCountryCode)
+        let prefix = id.hasPrefix("library-") ? "" : "/v1/catalog/" + (try await countryCode())
         let path = try Resources.location("song", id, catalog: prefix)
         let response = try await fetch(path)
         let data = try JSONSerialization.data(withJSONObject: response)
@@ -74,10 +122,12 @@ enum Catalog {
         guard let song = collection.first, song.playParameters != nil else {
             throw MusicFailure.message("Apple Music 未提供此歌曲的播放参数，请检查原曲是否仍可播放。")
         }
+        remember(song, id: id)
         return song
     }
 
-    static func fetch(_ path: String, _ params: [String: String] = [:], post: Bool = false) async throws -> Object {
+    static func fetch(_ path: String, _ params: [String: String] = [:], post: Bool = false,
+                      cacheSongs: Bool = true) async throws -> Object {
         try Task.checkCancellation()
         guard var url = URLComponents(string: path), url.scheme == nil, url.host == nil,
             url.path.hasPrefix("/v1/")
@@ -110,16 +160,29 @@ enum Catalog {
         guard let result = try JSONSerialization.jsonObject(with: response.data) as? Object else {
             throw MusicFailure.invalid
         }
-        if result.rows.count > 1 { rememberLibrarySongs(result.rows) }
+        if cacheSongs && result.rows.count > 1 { rememberSongs(result.rows) }
         return result
     }
 
-    private static func rememberLibrarySongs(_ rows: [Object]) {
-        for row in rows where row.text("type") == "library-songs" {
-            guard !Task.isCancelled else { return }
-            // One unavailable import must not invalidate the rest of the page.
-            guard let song = decodeSong(row) else { continue }
-            remember(song, id: "library-" + row.text("id"))
+    private static func rememberSongs(_ rows: [Object]) {
+        let songRows = rows.filter {
+            let type = $0.text("type")
+            return type == "library-songs" || type == "songs"
+        }
+        guard !songRows.isEmpty else { return }
+        Task.detached(priority: .utility) {
+            let decoded = decodeSongs(from: songRows)
+            var types = [String: String]()
+            for row in songRows {
+                types[row.text("id")] = row.text("type")
+            }
+            let typeMap = types
+            await MainActor.run {
+                for (rawID, song) in decoded {
+                    let key = typeMap[rawID] == "library-songs" ? "library-" + rawID : rawID
+                    remember(song, id: key)
+                }
+            }
         }
     }
 
@@ -182,6 +245,7 @@ enum Catalog {
             return ["uid": "apple", "nickname": "Apple Music"]
         case "vip":
             let status = try await MusicSubscription.current
+            cachedSubscription = (status.canPlayCatalogContent, Date().addingTimeInterval(60))
             return [
                 "vipLevel": status.canPlayCatalogContent ? "vip" : "none",
                 "canBecomeSubscriber": status.canBecomeSubscriber,
@@ -200,7 +264,7 @@ enum Catalog {
             if type == "songs", let items = page["items"] as? [Object] {
                 let ids = items.map { $0.text("id") }
                 // Favorite membership is independent of library membership.
-                if let country = try? await MusicDataRequest.currentCountryCode,
+                if let country = try? await countryCode(),
                     let flags = try? await favorites("song", ids, "/v1/catalog/" + country) {
                     page["favoriteStates"] = flags
                 }
@@ -210,7 +274,7 @@ enum Catalog {
             return try Resources.resolveLink(first)
         default: break
         }
-        let catalog = op == "search" ? "" : "/v1/catalog/" + (try await MusicDataRequest.currentCountryCode)
+        let catalog = op == "search" ? "" : "/v1/catalog/" + (try await countryCode())
         try Task.checkCancellation()
         switch op {
         case "search":

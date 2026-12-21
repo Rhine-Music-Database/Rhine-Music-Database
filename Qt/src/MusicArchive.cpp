@@ -1006,6 +1006,12 @@ bool MusicLibrary::refreshArchivePlaylistForUse(bool play, const QJsonObject &pr
         !isOnlineArchivePlaylist(entry->item)) {
         return false;
     }
+    // Apple Music 的详情会读取全部分页。按当前可见顺序起播，刷新沿用独立的后台校验。
+    if (isAppleMusic() && play && entry->loaded && !directory->songs.isEmpty()) {
+        m_archivePendingTrack.reset();
+        scheduleArchiveRevalidation();
+        return false;
+    }
     if (play) {
         m_archivePendingTrack =
             ArchiveTrackRequest{.key = m_archiveKey, .playAll = true, .preferredTrack = preferredTrack};

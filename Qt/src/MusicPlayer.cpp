@@ -499,7 +499,8 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
         return;
     }
     auto request = track;
-    request["queue"] = appleQueue();
+    // 首曲请求只需要知道能否立即循环，队列由起播后的同步路径交付。
+    request["queueSize"] = pauseAfterCurrentTrack ? 1 : queue.size();
     request["queueMode"] = pauseAfterCurrentTrack ? QStringLiteral("off") : mode;
     m_api->call("playback", {request, m_resumePosition.value_or(0), m_resumePaused, m_appleTransitionsEnabled},
                 [this, track, reload](MusicReply result) {
@@ -818,10 +819,10 @@ bool MusicPlayer::tryRecoverPlayback(double position, bool requested, int retryA
 /** 当前曲目稳定起播后立即按队列顺序准备下一首，接管前保留当前曲目。 */
 void MusicPlayer::prepareAppleTransition() {
 #ifdef RHINE_MUSICKIT
-    // The system queue is independent of crossfade. Preserve the visible
-    // (already shuffled) order, including entries before the current song.
+    // play() 返回时系统可能仍在起播。等实际播放位置推进，再向系统追加待播曲目。
     if (m_appleTransitionAttempted || loading || failed || current.isEmpty() ||
-        state["buffering"].toBool() || PlaybackQueue::identity(queue.current()) != PlaybackQueue::identity(current)) {
+        !state["playing"].toBool() || state["buffering"].toBool() || state["position"].toDouble() <= 0 ||
+        PlaybackQueue::identity(queue.current()) != PlaybackQueue::identity(current)) {
         return;
     }
     m_appleTransitionAttempted = true;
@@ -1002,7 +1003,9 @@ void MusicPlayer::commitAppleTransition() {
     prepare(next, generation, false, true, audio, previousTrackIdentity);
     lyrics.sync(state["position"].toDouble());
 }
+#endif
 
+#ifdef RHINE_MUSICKIT
 bool MusicPlayer::animatingWords() const {
     return lyrics.document()["timing"] == "word" && !loading && !failed && state["playing"].toBool() &&
            !state["buffering"].toBool() && m_lyricSampleAge.isValid();

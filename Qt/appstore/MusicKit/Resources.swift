@@ -6,11 +6,26 @@ struct QueueTrack: Codable, Equatable {
     let id: String
     let libraryId: String?
 
-    // Include the selected occurrence and its predecessors at installation.
-    // Inserting before the current entry can interrupt ApplicationMusicPlayer.
-    static func initial(_ tracks: [Self], current: String) -> [Self] {
-        guard let index = tracks.firstIndex(where: { $0.id == current }) else { return [] }
-        return Array(tracks.prefix(max(50, index + 1)))
+    // 每次换曲只补足接下来的三首，避免连续向还未落定的系统队尾追加。
+    static let lookahead = 3
+
+    // Order the desired queue starting at the anchor track. When wrap is enabled,
+    // tracks preceding the anchor follow the tail so loop-all avoids a full rebuild.
+    static func upcoming(_ tracks: [Self], from anchor: String, wrap: Bool) -> [Self] {
+        guard let index = tracks.firstIndex(where: { $0.id == anchor }) else { return [] }
+        let after = Array(tracks[index...])
+        return wrap ? after + Array(tracks[..<index]) : after
+    }
+
+    // Return only the new suffix when desired preserves the installed prefix.
+    // Returns nil when the prefix changed (e.g. shuffle or reorder).
+    static func appendableTail(_ desired: [Self], installed: [String], currentIndex: Int) -> [Self]? {
+        guard !installed.isEmpty, desired.count >= installed.count else { return nil }
+        for (index, id) in installed.enumerated() where desired[index].id != id {
+            return nil
+        }
+        let available = max(0, currentIndex + 1 + lookahead - installed.count)
+        return Array(desired.dropFirst(installed.count).prefix(available))
     }
 
     var resourceID: String {
