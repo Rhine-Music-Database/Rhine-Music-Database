@@ -1002,6 +1002,21 @@ void MusicPlayer::commitAppleTransition() {
     prepare(next, generation, false, true, audio, previousTrackIdentity);
     lyrics.sync(state["position"].toDouble());
 }
+
+bool MusicPlayer::animatingWords() const {
+    return lyrics.document()["timing"] == "word" && !loading && !failed && state["playing"].toBool() &&
+           !state["buffering"].toBool() && m_lyricSampleAge.isValid();
+}
+
+double MusicPlayer::lyricFramePosition() const {
+    // 在两次媒体采样之间仅推进歌词画面，保留真实播放位置。超过一轮心跳后停止推算。
+    if (!animatingWords()) {
+        return lyrics.positionMs;
+    }
+    const double position = lyrics.positionMs + std::min(1250., m_lyricSampleAge.nsecsElapsed() / 1e6);
+    const double duration = state["duration"].toDouble();
+    return duration > 0 ? std::min(position, duration) : position;
+}
 #endif
 
 void MusicPlayer::tick(double time, bool force) {
@@ -1015,6 +1030,7 @@ void MusicPlayer::tick(double time, bool force) {
     const auto previous = state;
     const auto update = QJsonObject::fromVariantMap(m_host->mediaState());
 #ifdef RHINE_MUSICKIT
+    m_lyricSampleAge.start();
     // MusicKit already started this entry. Adopt it without issuing play() or
     // treating the outgoing song as a second end-of-track event.
     const auto nativeID = update["musicKitTrack"].toString();

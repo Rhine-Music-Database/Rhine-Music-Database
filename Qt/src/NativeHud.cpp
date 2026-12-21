@@ -1325,6 +1325,14 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     mobile["lyricOffsetMs"] = m_music->player.lyrics.offsetMs;
 #endif
     mobile["lyricIndex"] = m_music->player.lyrics.index;
+#ifdef RHINE_MUSICKIT
+    if (m_music->player.lyrics.document()["timing"] == "word") {
+        const auto &lyrics = m_music->player.lyrics;
+        const auto position = m_music->player.lyricFramePosition();
+        mobile["lyricPositionMs"] = position;
+        mobile["lyricIndex"] = LyricsController::activeLineIndex(lyrics.document(), position, lyrics.offsetMs);
+    }
+#endif
     mobile["lyricMessage"] = m_music->player.lyrics.message;
     if (m_music->isAppleMusic()) {
         mobile["playerAudioVariant"] = m_music->player.state["audioVariant"];

@@ -2831,6 +2831,11 @@ bool NativeHud::enterPlaysSelection() const {
 }
 
 bool NativeHud::animating(double time) const {
+#ifdef RHINE_MUSICKIT
+    if (lyricsMode && modal.isEmpty() && m_music->player.animatingWords()) {
+        return true;
+    }
+#endif
     if (!m_shortcutSettingsMotion.finished() ||
         (spotlightSearchOpen() && m_spotlightReveal && time < m_spotlightReveal->start + m_spotlightReveal->duration)) {
         return true;

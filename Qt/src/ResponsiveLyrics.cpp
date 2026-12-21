@@ -129,7 +129,8 @@ double ResponsiveHudLayout::lyrics(ResponsiveHudCanvas &c, Glyphs &glyphs, const
             }
 #ifdef RHINE_MUSICKIT
             if (isActive && original) {
-                const auto time = m_player.positionMs + source["lyricOffsetMs"].toDouble() + document["offsetMs"].toDouble();
+                const auto time = source["lyricPositionMs"].toDouble(m_player.positionMs) +
+                                  source["lyricOffsetMs"].toDouble() + document["offsetMs"].toDouble();
                 const auto fill = LyricPronunciation::sungWidth(glyphs, lines.at(index).toObject(), run, time, cursor);
                 if (fill >= 0) {
                     auto dim = runColor;

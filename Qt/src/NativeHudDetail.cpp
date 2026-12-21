@@ -926,6 +926,13 @@ void NativeHud::lyricsPanel(double x, double width) {
     constexpr double top = 360;
     constexpr double bottom = 889;
     const auto document = lyrics.document();
+    int lyricIndex = lyrics.index;
+#ifdef RHINE_MUSICKIT
+    const auto position = player.lyricFramePosition();
+    if (document["timing"] == "word") {
+        lyricIndex = LyricsController::activeLineIndex(document, position, lyrics.offsetMs);
+    }
+#endif
     const auto timedLines = document["lines"].toArray();
     const bool timed = !timedLines.isEmpty();
     const auto lines = timed ? timedLines : m_lyricDisplay.cantonesePlainLines();
@@ -974,7 +981,7 @@ void NativeHud::lyricsPanel(double x, double width) {
         const auto &last = m_lyricsLayout.constLast();
         m_lyricsBrowseMaximum = timed ? last.top : std::max(0., last.top + last.height + 64 - (bottom - top));
         m_lyricsBrowse.reset();
-        m_lyricsLastIndex = timed ? lyrics.index : -1;
+        m_lyricsLastIndex = timed ? lyricIndex : -1;
         m_lyricsPrefetchIndex = -1;
         m_lyricsLineUpdates = 0;
         m_lyricsPlainOffset = 0;
@@ -984,9 +991,9 @@ void NativeHud::lyricsPanel(double x, double width) {
             m_lyricsLayout.at(std::clamp(m_lyricsLastIndex, 0, int(m_lyricsLayout.size()) - 1)).top;
     }
     // 每更新两行歌词重置歌词位置
-    if (timed && lyrics.index != m_lyricsLastIndex) {
-        m_lyricsLastIndex = lyrics.index;
-        if (m_lyricsBrowse && lyrics.index >= 0 && ++m_lyricsLineUpdates >= 2) {
+    if (timed && lyricIndex != m_lyricsLastIndex) {
+        m_lyricsLastIndex = lyricIndex;
+        if (m_lyricsBrowse && lyricIndex >= 0 && ++m_lyricsLineUpdates >= 2) {
             m_lyricsLineUpdates = 0;
             m_lyricsBrowse.reset();
         }
@@ -1013,7 +1020,7 @@ void NativeHud::lyricsPanel(double x, double width) {
     }
     const double focusY = top + (timed ? 155 : 32);
     const auto activeTime =
-        timed && lyrics.index >= 0 ? lines.at(active).toObject()["startMs"] : QJsonValue();
+        timed && lyricIndex >= 0 ? lines.at(active).toObject()["startMs"] : QJsonValue();
     const bool blurFollowing = m_host->preference("lyrics-blur") != "off";
     save();
     clip(x - 4, top, contentWidth + 8, bottom - top);
@@ -1026,8 +1033,8 @@ void NativeHud::lyricsPanel(double x, double width) {
             continue;
         }
         auto color = ink();
-        const bool isActive = timed && lyrics.index >= 0 && line["startMs"] == activeTime;
-        const bool blurred = timed && blurFollowing && !browsing && lyrics.index >= 0 && index > lyrics.index;
+        const bool isActive = timed && lyricIndex >= 0 && line["startMs"] == activeTime;
+        const bool blurred = timed && blurFollowing && !browsing && lyricIndex >= 0 && index > lyricIndex;
         const auto edge = std::clamp(std::min((y + height - top) / 55, (bottom - y) / 55), 0.0, 1.0);
         const double inactiveOpacity = !timed || browsing ? 0.78 : 0.28;
         color[3] = (isActive ? 1 : inactiveOpacity) * edge;
@@ -1044,7 +1051,7 @@ void NativeHud::lyricsPanel(double x, double width) {
             }
 #ifdef RHINE_MUSICKIT
             if (isActive && original) {
-                const auto time = lyrics.positionMs + lyrics.offsetMs + document["offsetMs"].toDouble();
+                const auto time = position + lyrics.offsetMs + document["offsetMs"].toDouble();
                 const auto fill = LyricPronunciation::sungWidth(*m_glyphs, line, run, time, cursor);
                 if (fill >= 0) {
                     auto dim = runColor;
@@ -1099,7 +1106,7 @@ void NativeHud::lyricsPanel(double x, double width) {
         button(m_lyricDisplay.canSetCantonese() ? "歌词选项 ⌃" : "歌词偏移 ⌃", x, 914, 144, 32,
                "player:lyrics-offset", 13);
     }
-    if (timed && browsing && lyrics.index >= 0 && lyrics.index < lines.size()) {
+    if (timed && browsing && lyricIndex >= 0 && lyricIndex < lines.size()) {
         control("回到当前句", x + width - 140, 906, 130, "player:lyrics-follow", true);
     }
 }
