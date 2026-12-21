@@ -32,7 +32,7 @@
 #if !RHINE_MOBILE
 #include "../tests/TransitionTestTrack.h"
 #endif
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
 #include "render/HudDirtyRect.h"
 #include "render/HudLayers.h"
 #endif
@@ -923,7 +923,7 @@ void Engine::setVisible(bool value) {
         m_hudRevision.fetch_add(1, std::memory_order_relaxed);
         // 重新显示时纹理可能已经被丢弃，命令流没有差异也必须整块重画。
         m_hudDirtyFull = true;
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
         m_hudStaticChanged = true;
         m_hudDynamicChanged = true;
         m_hudStaticDirtyFull = true;
@@ -3138,7 +3138,7 @@ void Engine::step(double seconds) {
     }
     auto commands = object["commands"].toArray();
     bool hudChanged = true;
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
     // 只比对一次：hudDirtyRect 内部的「公共前缀 + 公共后缀」顺带就能判出「逐条相同」，
     // 不必再跑一遍 `commands != m_commands` 的深比较——那是同一条命令流的第二遍遍历。
     const double stageWidth = m_height > 0 ? m_width / (m_height / 1080) : 1920;
@@ -3220,7 +3220,7 @@ void Engine::step(double seconds) {
         // 整页换内容：局部重绘会留下上一页的残影，强制整窗且必须发一次更新。
         hudChanged = true;
         m_hudDirtyFull = true;
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
         // 换页时静态前缀也变了（主题色、导航选中态、footer 文案），两层都整块重画。
         m_hudStaticChanged = true;
         m_hudDynamicChanged = true;
@@ -3239,7 +3239,7 @@ void Engine::step(double seconds) {
 #endif
     if (hudArtworkChanged) {
         m_hudDirtyFull = true;
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
         // 封面像素可以在命令不变时到达。封面只出现在动态层。
         m_hudDynamicChanged = true;
 #endif

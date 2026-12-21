@@ -200,6 +200,7 @@ Android 与桌面共用同一条后端选择原则：`RHINE_GRAPHICS` → 设置
 
 - 默认渲染分辨率设为 75%；最终渲染目标再乘 0.9（横屏），竖屏（宽高比 < 1.05）再乘 0.8，合计 0.72。HUD/QML 独立绘制，不享受该像素折扣。
 - 启用 GLES 实例池、紧凑实例（80 B）、丢弃无人读取的深度、跳过无消费者的运动矢量收尾、Globals 差分上传。
+- HUD 启用静态/动态双层缓存、脏区局部重绘与局部纹理上传（`RHINE_HUD_LAYERED` / `RHINE_HUD_DIRTY_RECT` 默认开启）；滑动列表时只重画和上传变化条带，HUD 仍保持满分辨率。`RHINE_HUD_TEXTURE_SCALE` 仅在需要额外实验时降低 HUD 纹理分辨率。
 - `opticalFinalFragment.frag` 在 Android 构建时启用 9→4 合成折叠（`RHINE_ANDROID_QUAD_FOLD`），桌面与 iOS 不启用。
 - 显式环境变量优先于默认值；`RHINE_ANDROID_RENDER_TUNING=0` 可整体退回旧默认与折扣，`RHINE_RENDER_SCALE` / 设置页可单独改分辨率档位。
 - 冷纹理准入延迟默认 100 ms；`RHINE_TEXTURE_ADMISSION_MS=0` 可关闭延迟。非当前焦点卡片会在停稳后按预算补建标签与封面，避免灰白块。
