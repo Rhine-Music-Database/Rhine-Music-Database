@@ -13,11 +13,15 @@ set(RHINE_STORE_PLIST "")
 if(RHINE_DISTRIBUTION STREQUAL "appstore")
     set(RHINE_IOS_BUILD_NUMBER "1" CACHE STRING "App Store build number")
     set(iosBuildNumber "${RHINE_IOS_BUILD_NUMBER}")
+    # Qt's static Darwin media plugin links AVCapture camera APIs even for audio-only playback.
+    set(RHINE_STORE_PLIST [=[
+        <key>NSCameraUsageDescription</key>
+        <string>音乐播放组件包含相机接口，但本应用不拍照或录像。你可以拒绝相机访问，不影响音乐播放和资料库管理。</string>]=])
     set(RHINE_NON_EXEMPT_ENCRYPTION "" CACHE STRING "Reviewed export compliance answer")
     if(RHINE_NON_EXEMPT_ENCRYPTION STREQUAL "NO")
-        set(RHINE_STORE_PLIST "<key>ITSAppUsesNonExemptEncryption</key><false/>")
+        string(APPEND RHINE_STORE_PLIST "<key>ITSAppUsesNonExemptEncryption</key><false/>")
     elseif(RHINE_NON_EXEMPT_ENCRYPTION STREQUAL "YES")
-        set(RHINE_STORE_PLIST "<key>ITSAppUsesNonExemptEncryption</key><true/>")
+        string(APPEND RHINE_STORE_PLIST "<key>ITSAppUsesNonExemptEncryption</key><true/>")
     elseif(NOT RHINE_NON_EXEMPT_ENCRYPTION STREQUAL "")
         message(FATAL_ERROR "Encryption declaration must be YES, NO or empty")
     endif()

@@ -45,6 +45,8 @@ if store and app.parents[2].suffix == ".xcarchive":
     assert expected == actual, f"Archive dSYM mismatch: app {expected}, dSYM {actual}"
 
 if store:
+    camera = info.get("NSCameraUsageDescription")
+    assert isinstance(camera, str) and camera.strip(), "ITMS-90683: missing NSCameraUsageDescription"
     encryption = os.environ.get("ITS_APP_USES_NON_EXEMPT_ENCRYPTION", "")
     assert info.get("ITSAppUsesNonExemptEncryption") is {"YES": True, "NO": False, "": None}[encryption]
     assert "UILaunchScreen" in info and info["MinimumOSVersion"] == "18.0"
