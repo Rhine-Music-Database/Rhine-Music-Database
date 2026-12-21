@@ -247,6 +247,9 @@ set(RHINE_CORE_SOURCES
     Qt/src/NativeHudDetail.cpp
     Qt/src/NativeHudComments.cpp
     Qt/src/SongDetailCard.cpp
+    Qt/src/hud/HudTheme.cpp
+    Qt/src/hud/themes/rhine/RhineTheme.cpp
+    Qt/src/hud/themes/glass/GlassTheme.cpp
     Qt/src/CollectionDetailCard.cpp
     Qt/src/NativeHudPlayer.cpp
     Qt/src/SleepTimerController.h
@@ -1297,6 +1300,16 @@ else()
     set_tests_properties(qt_glyphs_regression qt_disc_label_cache_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()
 
+qt_add_executable(RhineIssue244Regression Qt/tests/Issue244Checks.cpp)
+target_link_libraries(RhineIssue244Regression PRIVATE RhineCore)
+target_include_directories(RhineIssue244Regression PRIVATE Qt/src)
+if(MSVC)
+    target_compile_options(RhineIssue244Regression PRIVATE /utf-8)
+endif()
+add_test(NAME qt_issue244_regression COMMAND RhineIssue244Regression
+                                           "${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
+set_tests_properties(qt_issue244_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 qt_add_executable(RhineIssue231Regression Qt/tests/Issue231Checks.cpp)
 target_link_libraries(RhineIssue231Regression PRIVATE RhineCore)
 target_include_directories(RhineIssue231Regression PRIVATE Qt/src)
@@ -1385,6 +1398,9 @@ set_tests_properties(qt_detail_autoplay_queue_regression PROPERTIES ENVIRONMENT 
 add_test(NAME qt_portrait_quality_regression COMMAND RhineNativeHudRegression
          "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --portrait-quality)
 set_tests_properties(qt_portrait_quality_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_song_detail_themes_regression COMMAND RhineNativeHudRegression
+         "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --song-detail-themes)
+set_tests_properties(qt_song_detail_themes_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_test(NAME qt_hud_glass_regression COMMAND RhineNativeHudRegression
                                              "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --glass)
 set_tests_properties(qt_hud_glass_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

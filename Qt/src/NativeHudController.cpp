@@ -856,7 +856,7 @@ QString NativeHud::playlistVisibilityAction(const Row &row, int lane) {
     const auto &item = row.value;
     const auto id = item["id"].toString();
     if ((lane != 2 && lane != 3) || item["kind"] != "playlist" || id.isEmpty() ||
-        item["virtual"].toBool() || item["special"].toBool()) {
+        item["virtual"].toBool() || item["special"].toBool() || MusicLibrary::isLocalLikedItem(item)) {
         return {};
     }
     const auto encoded = QString::fromLatin1(QUrl::toPercentEncoding(id));
@@ -1263,6 +1263,12 @@ void NativeHud::playerAction(const QStringList &parts) {
 
 /** 动作字符串保持原有输入协议，控制器直接更新原生音乐状态和场景。 */
 void NativeHud::action(QString value) {
+    if (value == "detail:more") {
+        m_songActionsExpanded = !m_songActionsExpanded;
+        m_host->invalidate();
+        return;
+    }
+    m_songActionsExpanded = false;
     if (value.startsWith("onboarding:")) {
         onboardingAction(value.mid(11));
         m_host->invalidate();
@@ -2577,6 +2583,11 @@ void NativeHud::runSentryDiagnostic() {
 #endif
 
 void NativeHud::key(QString value, bool command, bool fromGamepad) {
+    if (value == "Escape" && m_songActionsExpanded && modal.isEmpty()) {
+        m_songActionsExpanded = false;
+        m_host->invalidate();
+        return;
+    }
     stopSettingsFlick();
     stopCompactFlick();
     if (shortcutSettingsVisible()) {

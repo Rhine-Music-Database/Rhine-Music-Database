@@ -561,12 +561,31 @@ void MusicLibrary::refreshArchive() {
                                 entry.fetchedMs = 0;
                             }
                         }
+                        if (isLocalLikedItem(item)) {
+                            auto &folder = *entry.folder;
+                            const auto songs = localLikedSongs();
+                            const auto ids = songIds(songs);
+                            folder.item = item;
+                            folder.item["trackCount"] = int(songs.size());
+                            folder.prefetchedCursor = -1;
+                            folder.updateSongs(songs, folder.sortField);
+                            folder.ids = ids;
+                            folder.cursor = MusicData::cursor(songs, ids);
+                            folder.index = std::min(folder.index, std::max(0, int(songs.size()) - 1));
+                            entry.loaded = true;
+                            entry.loading = entry.refreshing = false;
+                            entry.request = 0;
+                            entry.retryState = ArchivePlaylistState::None;
+                            entry.needsRevalidation = false;
+                            entry.fetchedMs = 0;
+                        }
                     }
                     const auto saved = restoredCollections.value(key).toObject();
                     const auto fetchedMs = saved["fetchedMs"].toInteger();
                     const bool sameCount = saved["trackCount"].toInt(-1) == item["trackCount"].toInt(-1);
                     const bool fresh = fetchedMs > 0 && now - fetchedMs < ArchiveCollectionFreshnessMs;
-                    if (!entry.folder && (item["kind"] == "playlist" || item["kind"] == "album") &&
+                    if (!entry.folder && !isLocalLikedItem(item) &&
+                        (item["kind"] == "playlist" || item["kind"] == "album") &&
                         (fetchedMs > 0 || (onlinePlaylist && fetchedMs == ArchiveCollectionUnknownFetchMs)) &&
                         fetchedMs <= now && (onlinePlaylist || (fresh && sameCount)) &&
                         saved["songs"].isArray() && saved["ids"].isArray()) {
@@ -617,7 +636,9 @@ void MusicLibrary::refreshArchive() {
         const auto active = m_archiveEntries.constFind(m_archiveKey);
         if (active != m_archiveEntries.cend() && active->lane > 0 && archiveViewing() &&
             !directoryInfo && frame["mode"] != "detail") {
-            const auto song = active->folder->orderedSongs().at(active->folder->index).toObject();
+            const auto song = active->folder->songs.isEmpty()
+                                  ? QJsonObject{}
+                                  : active->folder->orderedSongs().at(active->folder->index).toObject();
             if (song.isEmpty() != current.isEmpty() ||
                 PlaybackQueue::identity(song) != PlaybackQueue::identity(current)) {
                 choose(song, false, false);
@@ -750,6 +771,15 @@ void MusicLibrary::activateArchiveColumn(const QString &key, bool play, bool pre
 
 QString MusicLibrary::archiveLikedColumn() const {
     if (!isLocal() && !isSiren() && (uid.isEmpty() || accountExpired)) {
+        return {};
+    }
+    if (isLocal()) {
+        for (const auto &key : m_archiveOrder) {
+            const auto entry = m_archiveEntries.constFind(key);
+            if (entry != m_archiveEntries.cend() && entry->sourceLane == 2 && isLocalLikedItem(entry->item)) {
+                return key;
+            }
+        }
         return {};
     }
     if (!isSiren()) {
@@ -953,7 +983,7 @@ void MusicLibrary::loadArchiveColumn(const QString &key, bool refresh) {
         entry->folder = std::make_shared<MusicDirectory>();
         entry->folder->item = entry->item;
     }
-    const auto item = entry->item;
+    auto item = entry->item;
     const auto request = ++m_archiveRequest;
     m_archiveDetailRequest = request;
     entry->request = request;
@@ -964,7 +994,15 @@ void MusicLibrary::loadArchiveColumn(const QString &key, bool refresh) {
         directoryLoading = true;
     }
     if (isLocal()) {
-        const auto songs = local->tracks(item);
+        const bool liked = isLocalLikedItem(item);
+        if (liked) {
+            ensureLocalCollections();
+        }
+        const auto songs = liked ? localLikedSongs() : local->tracks(item);
+        if (liked) {
+            item["trackCount"] = int(songs.size());
+            entry->item = item;
+        }
         finishArchiveLoad(key, request, MusicReply{QJsonArray{item, songs, songIds(songs)}, {}});
         return;
     }
@@ -1739,6 +1777,31 @@ bool MusicLibrary::openArchiveCollectionColumn(QJsonObject item, bool play, cons
             entry = ArchiveEntry{};
             entry.item = std::move(item);
         }
+    }
+    if (saved && isLocal() && isLocalLikedItem(item) && m_archiveEntries.contains(destination)) {
+        auto &entry = m_archiveEntries[destination];
+        if (!entry.folder) {
+            entry.folder = std::make_shared<MusicDirectory>();
+        }
+        ensureLocalCollections();
+        auto refreshed = item;
+        const auto songs = localLikedSongs();
+        const auto ids = songIds(songs);
+        refreshed["trackCount"] = int(songs.size());
+        auto &folder = *entry.folder;
+        folder.item = refreshed;
+        folder.prefetchedCursor = -1;
+        folder.updateSongs(songs, folder.sortField);
+        folder.ids = ids;
+        folder.cursor = MusicData::cursor(songs, ids);
+        folder.index = std::min(folder.index, std::max(0, int(songs.size()) - 1));
+        entry.item = refreshed;
+        entry.loaded = true;
+        entry.loading = entry.refreshing = false;
+        entry.request = 0;
+        entry.retryState = ArchivePlaylistState::None;
+        entry.needsRevalidation = false;
+        entry.fetchedMs = 0;
     }
     if (!previewSong.isEmpty()) {
         auto &entry = m_archiveEntries[destination];

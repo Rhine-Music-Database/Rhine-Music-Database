@@ -1123,7 +1123,7 @@ bool checkRenderScaleStepper(Glyphs &glyphs) {
     QHash<QString, QPointF> text;
     QStringList actions;
     const auto noop = [](auto &&...) {};
-    const SettingsCard::Canvas canvas{
+    SettingsCard::Canvas canvas{
         noop,
         [&](const QString &value, double x, double y, double, QString, double, QJsonArray) {
             text.insert(value, {x, y});
@@ -1132,29 +1132,42 @@ bool checkRenderScaleStepper(Glyphs &glyphs) {
             return glyphs.width(value, size, weight) <= width ? value : QStringLiteral("…");
         },
         [&](double, double, double, double, QString action, QString) { actions.append(action); },
-        noop, noop, noop};
+        noop,
+        noop,
+        noop};
     const SettingsSchema::SettingsContext context;
-    for (const double textScale : {1., 1.3}) {
-        model.textScale = textScale;
-        glyphs.setTextScale(textScale);
-        for (const int factor : {1, 2}) {
-            qputenv("RHINE_SUPERSAMPLE", QByteArray::number(factor));
-            for (const int percent : descriptor->steps) {
-                qputenv("RHINE_RENDER_SCALE", QByteArray::number(percent));
-                row.value = SettingsSchema::read(*descriptor, context);
-                row.label = SettingsSchema::displayLabel(*descriptor, context);
-                row.decrementValue = SettingsSchema::nextValue(*descriptor, context, -1);
-                row.incrementValue = SettingsSchema::nextValue(*descriptor, context, 1);
-                text.clear();
-                actions.clear();
-                SettingsCard::paint(model, SettingsCard::layout(model), {}, canvas);
-                const QString value = QString::number(percent) + "%";
-                const auto note = row.label.section(QStringLiteral(" · "), 1);
-                if (!text.contains(value) || (!note.isEmpty() &&
-                        (!text.contains(note) || text[note].y() <= text[value].y())) ||
-                    !actions.contains(QStringLiteral("render-scale:") + QString::number(percent))) {
-                    qCritical() << "Render scale stepper lost a value, note or hit target" << row.label << textScale;
-                    return false;
+    for (bool glass : {false, true}) {
+        canvas.design = glass ? HudUi::Design::Glass : HudUi::Design::Rhine;
+        canvas.control = {};
+        if (glass) {
+            canvas.control = noop;
+        }
+        for (const double textScale : {1., 1.3}) {
+            model.textScale = textScale;
+            glyphs.setTextScale(textScale);
+            for (const int factor : {1, 2}) {
+                qputenv("RHINE_SUPERSAMPLE", QByteArray::number(factor));
+                for (const int percent : descriptor->steps) {
+                    qputenv("RHINE_RENDER_SCALE", QByteArray::number(percent));
+                    row.value = SettingsSchema::read(*descriptor, context);
+                    row.label = SettingsSchema::displayLabel(*descriptor, context);
+                    row.decrementValue = SettingsSchema::nextValue(*descriptor, context, -1);
+                    row.incrementValue = SettingsSchema::nextValue(*descriptor, context, 1);
+                    text.clear();
+                    actions.clear();
+                    const auto layout = SettingsCard::layout(model);
+                    SettingsCard::paint(model, layout, {}, canvas);
+                    const auto control = layout.sections.first().rows.first().control;
+                    const QString value = QString::number(percent) + "%";
+                    const auto note = row.label.section(QStringLiteral(" · "), 1);
+                    if (!text.contains(value) ||
+                        (glass && text[value].x() < control.left() + 14 * textScale) ||
+                        (!note.isEmpty() && (!text.contains(note) || text[note].y() <= text[value].y())) ||
+                        !actions.contains(QStringLiteral("render-scale:") + QString::number(percent))) {
+                        qCritical() << "Render scale stepper lost a value, note or hit target" << row.label
+                                    << textScale;
+                        return false;
+                    }
                 }
             }
         }
@@ -1252,10 +1265,15 @@ bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonOb
             }
             return QJsonArray{};
         };
-        const auto tabsMatch = [&hud](double start, double width) {
+        const auto tabsMatch = [&hud, &music](bool album) {
             const auto bounds = hud.detailBounds(1920);
             const auto overview = getHit(hud.hits, "tab:overview");
             const auto comments = getHit(hud.hits, "tab:comments");
+            const bool threeTabs = music.commentsAvailable();
+            const auto overviewWidth = threeTabs ? 3. / 7. : .5;
+            const auto albumStart = threeTabs ? 5. / 7. : .5;
+            const auto start = album ? albumStart : 0.;
+            const auto width = album ? 1. - start : overviewWidth;
             bool railMatches = false;
             bool highlightMatches = false;
             bool overviewTextMatches = false;
@@ -1276,7 +1294,8 @@ bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonOb
             }
             return railFills == 2 && railMatches && highlightMatches && overviewTextMatches &&
                    overview["x"] == bounds.x() &&
-                   qFuzzyCompare(overview["width"].toDouble(), bounds.width() * 3. / 7.) &&
+                   qFuzzyCompare(overview["width"].toDouble(), bounds.width() * overviewWidth) &&
+                   !comments.isEmpty() == threeTabs &&
                    (comments.isEmpty() ||
                     (qFuzzyCompare(comments["x"].toDouble(), bounds.x() + bounds.width() * 3. / 7.) &&
                      qFuzzyCompare(comments["width"].toDouble(), bounds.width() * 2. / 7.)));
@@ -1285,8 +1304,13 @@ bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonOb
         hud.themeMode = "dark";
         hud.dark = true;
         hud.draw(frame, 1920, 50);
-        if (!tabsMatch(0., 3. / 7.)) {
+        if (!tabsMatch(false)) {
             qCritical() << "Song detail overview tab lost its rail, highlight or text alignment";
+            return false;
+        }
+        if (!hasAction(hud.hits, "music:enqueue") || !hasAction(hud.hits, "music:play-next") ||
+            hasAction(hud.hits, "detail:more")) {
+            qCritical() << "Rhine song actions must remain directly accessible";
             return false;
         }
         capture("song-detail-01");
@@ -1316,7 +1340,46 @@ bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonOb
         glassFrame["glassCase"] = true;
         hud.draw(glassFrame, 1920, 50);
         capture("song-detail-01-glass");
+        const auto shortTitle = music.current.value("title");
+        music.current["title"] = QStringLiteral("Whisper a Secret to Me (Instrumental) ").repeated(3);
+        hud.glassBackend = NativeHud::GlassBackend::None;
+        hud.draw(glassFrame, 1280, 50.01);
+        capture("song-detail-narrow-fallback");
+        const auto play = getHit(hud.hits, "music:play");
+        const auto moreButton = getHit(hud.hits, "detail:more");
+        const auto narrowBounds = hud.detailBounds(1280);
+        if (play.isEmpty() || moreButton.isEmpty() || hud.state()["nativeGlassPage"].toBool() ||
+            play["x"].toDouble() + play["width"].toDouble() > moreButton["x"].toDouble() ||
+            moreButton["x"].toDouble() + moreButton["width"].toDouble() > narrowBounds.right() ||
+            hasAction(hud.hits, "music:enqueue")) {
+            qCritical() << "Glass layout depends on native materials or exceeds narrow panel";
+            return false;
+        }
+        music.current["title"] = shortTitle;
+        hud.glassBackend = NativeHud::GlassBackend::Frosted;
+        hud.draw(glassFrame, 1920, 50.02);
         const auto topTab = getHit(hud.hits, "tab:overview");
+        const auto more = getHit(hud.hits, "detail:more");
+        const auto bodyTop = hud.m_songTextViewport.top();
+        if (more.isEmpty() || topTab["label"] != "歌曲档案" || hasAction(hud.hits, "music:enqueue") ||
+            hasAction(hud.hits, "music:play-next") || !hasAction(hud.hits, "music:play")) {
+            qCritical() << "Glass song actions did not start collapsed";
+            return false;
+        }
+        hud.action(more["action"].toString());
+        hud.draw(glassFrame, 1920, 50.1);
+        capture("song-detail-01-expanded");
+        if (!hasAction(hud.hits, "music:enqueue") || !hasAction(hud.hits, "music:play-next") ||
+            hud.m_songTextViewport.top() <= bodyTop) {
+            qCritical() << "Glass queue actions missing or overlapping the overview";
+            return false;
+        }
+        hud.key("Escape", false);
+        hud.draw(glassFrame, 1920, 50.2);
+        if (hasAction(hud.hits, "music:enqueue") || hud.m_songTextViewport.top() != bodyTop) {
+            qCritical() << "Escape failed to collapse glass song actions";
+            return false;
+        }
         hud.action("tab:history");
         hud.draw(glassFrame, 1920, 51);
         const auto movingRow = getHit(hud.hits, "music:album-track:2");
@@ -1334,8 +1397,10 @@ bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonOb
         capture("song-detail-03-transition");
         music.current["albumCover"] = albumCover;
         hud.draw(glassFrame, 1920, 52);
-        if (!tabsMatch(5. / 7., 2. / 7.)) {
-            qCritical() << "Song detail album tab must highlight the last two sevenths of the rail";
+        const auto albumTab = getHit(hud.hits, "tab:history");
+        if (albumTab["label"] != "专辑" || albumTab["width"] != topTab["width"] ||
+            albumTab["x"].toDouble() <= topTab["x"].toDouble()) {
+            qCritical() << "Glass album tab lost its equal-width segment";
             return false;
         }
         const auto stableRow = getHit(hud.hits, "music:album-track:2");
@@ -1412,6 +1477,11 @@ bool checkAlbumTrackSelection(const QString &root, Glyphs &glyphs, const QJsonOb
             return false;
         }
         hud.action("tab:history");
+        hud.draw(frame, 1920, 53.);
+        if (!tabsMatch(true)) {
+            qCritical() << "Rhine album tab lost its rail after a theme change";
+            return false;
+        }
     } else {
         hud.tab = "history";
         for (const double width : {1280., 1920., 2560.}) {
@@ -1847,6 +1917,28 @@ bool checkSongOverviewExtras(const QString &root, Glyphs &glyphs, const QJsonObj
         commentSort != "hot" || hasHudText(hud, "过长的评论") || hasHudText(hud, "先返回的评论") ||
         albumCalls != 1 || hud.m_songTextViewport.width() >= fullWidth) {
         qCritical() << "Song overview did not show album tracks and the hottest comment that fits";
+        return false;
+    }
+    // 独立的离线来源提供全部三个标签，切换设计系统不能重新请求歌曲资料。
+    const auto railWidth = hud.detailBounds(1920).width();
+    if (!qFuzzyCompare(getHit(hud.hits, "tab:overview")["width"].toDouble(), railWidth * 3. / 7.) ||
+        !qFuzzyCompare(getHit(hud.hits, "tab:comments")["width"].toDouble(), railWidth * 2. / 7.)) {
+        qCritical() << "Rhine three-tab proportions changed";
+        return false;
+    }
+    auto glass = frame;
+    glass["glassCase"] = true;
+    hud.draw(glass, 1920, 50);
+    const auto overview = getHit(hud.hits, "tab:overview");
+    const auto comments = getHit(hud.hits, "tab:comments");
+    const auto album = getHit(hud.hits, "tab:history");
+    if (overview.isEmpty() || comments.isEmpty() || album.isEmpty() ||
+        overview["width"] != comments["width"] || album["width"] != comments["width"] ||
+        !qFuzzyCompare(overview["x"].toDouble() + overview["width"].toDouble(), comments["x"].toDouble()) ||
+        !qFuzzyCompare(comments["x"].toDouble() + comments["width"].toDouble(), album["x"].toDouble()) ||
+        !hasAction(hud.hits, "music:like") || !hasAction(hud.hits, "music:add-to-playlist") ||
+        !hasHudText(hud, "点赞最多的评论") || albumCalls != 1 || versionsCalls != 2 || commentsCalls != 2) {
+        qCritical() << "Glass tabs, provider actions or shared overview state changed";
         return false;
     }
     music.current["id"] = "102";
@@ -2854,9 +2946,9 @@ bool checkGlassPageMotion(Host &host, Glyphs &glyphs, const QJsonObject &content
         for (const auto elapsed : {0., .05, .4}) {
             hud.draw(archive, 1920, start + elapsed);
             const auto bounds = hud.modalBounds(1920).translated(0, hud.modalOffset());
-            const bool rounded = PlatformFeatures::DesktopMusicSearch && page == "search";
-            if (hud.glassPageSurface.bounds != bounds || (hud.glassPageSurface.cornerRadius > 0.) != rounded ||
-                hud.glassPageSurface.commands.isEmpty() || hud.glassPageSurface.opacity != hud.motion.opacity) {
+            if (hud.glassPageSurface.bounds != bounds || hud.glassPageSurface.cornerRadius <= 0. ||
+                hud.glassPageSurface.commands.isEmpty() ||
+                hud.glassPageSurface.opacity != hud.motion.opacity) {
                 return false;
             }
             const auto hasLegacyBackground = [&](const QJsonValue &value) {
@@ -2886,8 +2978,8 @@ bool checkGlassPageMotion(Host &host, Glyphs &glyphs, const QJsonObject &content
     detail["songDetailOpacity"] = .25;
     hud.draw(detail, 1920, 15.);
     const QString discMarker = "DRAG TO INSPECT";
-    if (hud.glassPageSurface.bounds != hud.detailBounds(1920) || hud.glassPageSurface.opacity != .25 ||
-        hudTextOpacity(hud.commands, discMarker) != .25) {
+    if (hud.glassPageSurface.bounds != hud.detailBounds(1920) || hud.glassPageSurface.cornerRadius != 30. ||
+        hud.glassPageSurface.opacity != .25 || hudTextOpacity(hud.commands, discMarker) != .25) {
         return false;
     }
     detail["songDetailOpacity"] = 1.;
@@ -2924,8 +3016,8 @@ bool checkGlassPageMotion(Host &host, Glyphs &glyphs, const QJsonObject &content
     const auto detailBounds = hud.detailBounds(1920);
     if (!std::any_of(hud.commands.cbegin(), hud.commands.cend(), [&](const auto &value) {
             const auto cmd = value.toArray();
-            return cmd.at(0) == "fill" && cmd.at(2) == detailBounds.x() && cmd.at(3) == detailBounds.y() &&
-                   cmd.at(4) == detailBounds.width() && cmd.at(5) == detailBounds.height();
+            return cmd.at(0) == "fill-path" &&
+                   cmd.at(1) == HudUi::roundedRectPath(detailBounds, HudUi::Glass.panelRadius);
         })) {
         return false;
     }
@@ -3010,11 +3102,11 @@ bool checkGlassInsetColors(Host &host, Glyphs &glyphs, const QJsonObject &conten
         const auto bounds = DiscoverMusicCard::entryBounds(hud.modalBounds(1920), index);
         const auto paint = std::find_if(commands.cbegin(), commands.cend(), [&](const QJsonValue &value) {
             const auto cmd = value.toArray();
-            return cmd[0] == "fill" && cmd[2] == bounds.x() && cmd[3] == bounds.y() &&
-                   cmd[4] == bounds.width() && cmd[5] == bounds.height();
+            return cmd[0] == "fill-path" &&
+                   cmd[1] == HudUi::roundedRectPath(bounds, HudUi::Glass.corners.group);
         });
-        if (paint == commands.cend() || !sameColor((*paint).toArray()[1].toArray()) ||
-            (*paint).toArray()[1].toArray()[3].toDouble() >= 1.) {
+        if (paint == commands.cend() || !sameColor((*paint).toArray()[2].toArray()) ||
+            (*paint).toArray()[2].toArray()[3].toDouble() >= 1.) {
             return false;
         }
     }
@@ -3024,7 +3116,8 @@ bool checkGlassInsetColors(Host &host, Glyphs &glyphs, const QJsonObject &conten
     const auto glassSearch = hud.glassPageSurface.commands;
     const auto hasInset = [&](const QJsonValue &value) {
         const auto cmd = value.toArray();
-        return cmd[0] == "fill" && sameColor(cmd[1].toArray()) && cmd[1].toArray()[3] == 1.;
+        const auto color = cmd[0] == "fill-path" ? cmd[2].toArray() : cmd[1].toArray();
+        return (cmd[0] == "fill" || cmd[0] == "fill-path") && sameColor(color) && color[3] == 1.;
     };
     hud.draw(classic, 1920, 23.);
     return inset.isValid() && inset.blue() > inset.green() && inset.green() > inset.red() &&
@@ -3372,7 +3465,7 @@ bool checkFrostedHud(Host &host, Glyphs &glyphs, const QJsonObject &content) {
         const auto detailBounds = hud.detailBounds(1920);
         if (detail.at(2) != detailBounds.x() || detail.at(3) != detailBounds.y() ||
             detail.at(4) != detailBounds.width() || detail.at(5) != detailBounds.height() ||
-            detail.at(6) != 0. || player.at(6).toDouble() <= 0.) {
+            detail.at(6) != 30. || player.at(6).toDouble() <= 0.) {
             return false;
         }
         const QRectF bounds(player.at(2).toDouble(), player.at(3).toDouble(), player.at(4).toDouble(),
@@ -3473,25 +3566,458 @@ bool checkGlassArchiveCounter(Host &host, Glyphs &glyphs, const QJsonObject &con
     music.current = song(802);
     NativeHud hud(&host, &glyphs, &music, {});
     hud.reduced = true;
-    // 复现应用窗口略低于屏幕时，玻璃播放条上方空间缩小的布局。
+    // 复现应用窗口略低于屏幕时，玻璃与标准播放条上方空间缩小的布局。
     hud.setDesktopPlayerViewport(820., 1000.);
-    hud.draw(QJsonObject{{"mode", "archive"}, {"glassCase", true}}, 1640, 20.);
-
-    double counterBottom = 0.;
-    double sessionTop = 0.;
     const auto number = MusicData::pad(music.libraryIndex() + 1);
-    for (const auto &value : hud.commands) {
-        const auto command = value.toArray();
-        if (command.at(0) != "text") {
-            continue;
+    for (const bool glassCase : {true, false}) {
+        hud.draw(QJsonObject{{"mode", "archive"}, {"glassCase", glassCase}}, 1640, glassCase ? 20. : 21.);
+        double counterBottom = 0.;
+        double sessionTop = 0.;
+        for (const auto &value : hud.commands) {
+            const auto command = value.toArray();
+            if (command.at(0) != "text") {
+                continue;
+            }
+            if (command.at(1) == number && command.at(2).toDouble() == 60.) {
+                counterBottom = command.at(3).toDouble() + command.at(4).toDouble();
+            } else if (command.at(2).toDouble() == 75.) {
+                sessionTop = command.at(3).toDouble();
+            }
         }
-        if (command.at(1) == number && command.at(2).toDouble() == 60.) {
-            counterBottom = command.at(3).toDouble() + command.at(4).toDouble();
-        } else if (command.at(2).toDouble() == 75.) {
-            sessionTop = command.at(3).toDouble();
+        if (!(counterBottom > 0. && counterBottom < sessionTop)) {
+            qCritical() << "Archive counter overlapped footer session label" << glassCase << counterBottom
+                        << sessionTop;
+            return false;
         }
     }
-    return counterBottom > 0. && counterBottom < sessionTop;
+
+    return true;
+}
+
+bool checkArchiveThemeSwitch(Glyphs &glyphs) {
+    QJsonObject source{{"mode", "archive"},
+                       {"dark", true},
+                       {"archivePlaylist", true},
+                       {"archiveColumnsActive", true},
+                       {"archiveName", "全部歌曲"},
+                       {"archivePlayEnabled", true},
+                       {"archivePlayAction", "mobile:play-archive"},
+                       {"archiveSort", "none"},
+                       {"archiveRows", QJsonArray{song(1), song(2), song(3)}}};
+    ResponsiveHudLayout layout;
+    QJsonArray commands, hits;
+    const auto folder = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
+    for (double width : {500., 780.}) {
+        layout.resize(width, 393.);
+        const double unit = width / 393.;
+        for (const bool glass : {false, true, false}) {
+            source["glassCase"] = glass;
+            layout.arrange(commands, hits, source, "archive", glyphs);
+            double right = 0;
+            for (const QString route :
+                 {"mobile:play-archive", "mobile:playlist-search", "mobile:playlist-sort"}) {
+                const auto rect = hudHitRect(getHit(hits, route));
+                if (rect.left() < right || rect.right() > width || rect.height() < 44 * unit ||
+                    rect.top() < 110 * unit || rect.bottom() > layout.state({})["archiveListY"].toDouble()) {
+                    qCritical() << "Archive toolbar bounds" << route << rect << width;
+                    return false;
+                }
+                const QRectF local(rect.topLeft() / unit, rect.size() / unit);
+                const auto path = HudUi::roundedRectPath(local, local.height() / 2);
+                const auto capsule = [&](const QJsonValue &value) {
+                    const auto cmd = value.toArray();
+                    return cmd[0] == "fill-path" && cmd[1] == path;
+                };
+                if (std::any_of(commands.cbegin(), commands.cend(), capsule) != glass) {
+                    qCritical() << "Archive toolbar theme mismatch" << route << glass << local;
+                    return false;
+                }
+                right = rect.right();
+            }
+            if (!folder.isEmpty() && glass) {
+                QDir().mkpath(folder);
+                QImage image(int(width), 1080, QImage::Format_ARGB32_Premultiplied);
+                image.fill(QColor("#0b1627"));
+                QPainter painter(&image);
+                glyphs.commands(painter, commands, [](QString) { return QImage(); });
+                painter.end();
+                if (!image.save(folder + "/archive-glass-" + QString::number(width) + ".png")) {
+                    return false;
+                }
+            }
+        }
+    }
+    source["glassCase"] = true;
+    source["appleGlass"] = true;
+    source["nativeBottomBarInset"] = 190.;
+    QVector<HudGlassSurface> surfaces;
+    layout.arrange(commands, hits, source, "archive", glyphs, &surfaces);
+    const auto tools = hudHitRect(getHit(hits, "mobile:playlist-search"))
+                           .united(hudHitRect(getHit(hits, "mobile:playlist-sort")));
+    if (surfaces.size() != 2 || !surfaces.back().tabBar || surfaces.front().bounds != tools ||
+        surfaces.front().commands.isEmpty() || surfaces.front().cornerRadius != tools.height() / 2 ||
+        tools.intersects(surfaces.back().bounds)) {
+        qCritical() << "Archive accessory placement mismatch" << surfaces.size() << tools;
+        return false;
+    }
+    source["appleGlass"] = false;
+    source["archivePlayEnabled"] = false;
+    layout.arrange(commands, hits, source, "archive", glyphs);
+    return !hasAction(hits, "mobile:play-archive") && hasAction(hits, "mobile:playlist-search") &&
+           hasAction(hits, "mobile:playlist-sort");
+}
+
+bool checkThemeContractParity(Host &host, Glyphs &glyphs, const QJsonObject &content) {
+    MusicLibrary music(&host, content);
+    music.current = song(802);
+    music.current["albumID"] = QStringLiteral("album-802");
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
+    const auto hasCapsule = [](const QJsonArray &commands, const QRectF &rect) {
+        const auto path = HudUi::roundedRectPath(rect, rect.height() / 2);
+        return std::any_of(commands.cbegin(), commands.cend(), [&](const QJsonValue &value) {
+            const auto cmd = value.toArray();
+            return cmd[0] == "fill-path" && cmd[1] == path;
+        });
+    };
+    const auto checkHits = [&](const QStringList &actions) {
+        return std::all_of(actions.cbegin(), actions.cend(), [&](const QString &action) {
+            const auto rect = hudHitRect(getHit(hud.hits, action));
+            return rect.width() > 0 && rect.height() > 0;
+        });
+    };
+
+    QJsonObject frame{{"mode", "detail"}, {"detail", 1.}, {"glassCase", false}};
+    hud.dark = true;
+    hud.glassBackend = NativeHud::GlassBackend::None;
+    hud.draw(frame, 1920., 60.0);
+    if (!checkHits({"music:play", "tab:history", "viewer"})) {
+        qCritical() << "Rhine theme missing core detail actions";
+        return false;
+    }
+
+    frame["glassCase"] = true;
+    hud.glassBackend = NativeHud::GlassBackend::Frosted;
+    hud.draw(frame, 1920., 60.1);
+    const auto glassViewer = hudHitRect(getHit(hud.hits, "viewer"));
+    if (!checkHits({"music:play", "tab:history", "viewer", "detail:more"}) ||
+        !hasCapsule(hud.commands, glassViewer)) {
+        qCritical() << "Glass theme missing core actions or capsule viewer button" << glassViewer;
+        return false;
+    }
+    hud.action("detail:more");
+    hud.draw(frame, 1920., 60.2);
+    const auto panel = hud.detailBounds(1920.);
+    for (const QString action : {"music:enqueue", "music:play-next"}) {
+        const auto rect = hudHitRect(getHit(hud.hits, action));
+        if (rect.isEmpty() || !panel.contains(rect)) {
+            qCritical() << "Glass overflow action out of bounds" << action << rect << panel;
+            return false;
+        }
+    }
+    hud.key("Escape", false);
+
+    // 切回莱茵主题时，不应残留透明主题的胶囊查看封面路径。
+    frame["glassCase"] = false;
+    hud.glassBackend = NativeHud::GlassBackend::None;
+    hud.draw(frame, 1920., 60.3);
+    if (hasCapsule(hud.commands, glassViewer)) {
+        qCritical() << "Capsule viewer path leaked into Rhine theme";
+        return false;
+    }
+
+    // 覆盖深浅色 × 三种材质后端的透明主题组合。
+    frame["glassCase"] = true;
+    const auto panelPath = HudUi::roundedRectPath(panel, HudUi::Glass.panelRadius);
+    for (const bool dark : {true, false}) {
+        hud.dark = dark;
+        for (const auto backend : {NativeHud::GlassBackend::Apple, NativeHud::GlassBackend::Frosted,
+                                   NativeHud::GlassBackend::None}) {
+            hud.glassBackend = backend;
+            hud.draw(frame, 1920., 61.0 + (dark ? 1. : 0.) + int(backend) * 0.1);
+            if (!checkHits({"music:play", "tab:history", "viewer"})) {
+                qCritical() << "Glass combination missing core actions" << dark << int(backend);
+                return false;
+            }
+            if (backend == NativeHud::GlassBackend::Apple) {
+                if (hud.glassPageSurface.cornerRadius != HudUi::Glass.panelRadius) {
+                    qCritical() << "Apple glass panel radius mismatch" << dark
+                                << hud.glassPageSurface.cornerRadius;
+                    return false;
+                }
+            } else if (backend == NativeHud::GlassBackend::Frosted) {
+                const bool hasFrosted =
+                    std::any_of(hud.commands.cbegin(), hud.commands.cend(), [](const QJsonValue &value) {
+                        const auto cmd = value.toArray();
+                        return cmd[0] == "frosted-panel" && cmd[6].toDouble() == HudUi::Glass.panelRadius;
+                    });
+                if (!hasFrosted) {
+                    qCritical() << "Frosted glass panel radius mismatch" << dark;
+                    return false;
+                }
+            } else {
+                const bool hasSolidPanel =
+                    std::any_of(hud.commands.cbegin(), hud.commands.cend(), [&](const QJsonValue &value) {
+                        const auto cmd = value.toArray();
+                        return cmd[0] == "fill-path" && cmd[1] == panelPath;
+                    });
+                if (!hasSolidPanel) {
+                    qCritical() << "Solid glass fallback missing rounded panel" << dark;
+                    return false;
+                }
+            }
+        }
+    }
+
+    // 验证竖屏音质偏好页在透明主题下使用冷蓝色强调色，而非硬编码莱茵金色。
+    ResponsiveHudLayout portrait;
+    portrait.resize(500., 393.);
+    portrait.setQuality({QStringLiteral("无损"),
+                         QStringLiteral("SQ"),
+                         QStringLiteral("LOSSLESS"),
+                         QStringLiteral("hires"),
+                         {{QStringLiteral("lossless"), QStringLiteral("无损"), QStringLiteral("LOSSLESS"),
+                           QStringLiteral("无损编码")},
+                          {QStringLiteral("hires"), QStringLiteral("高解析无损"),
+                           QStringLiteral("HI-RES AUDIO"), QStringLiteral("高解析录音")}}});
+    QJsonObject qualitySource{{"mode", "detail"},
+                              {"modal", "quality"},
+                              {"dark", true},
+                              {"glassCase", true},
+                              {"providerName", "测试音乐源"}};
+    QJsonArray qCommands, qHits;
+    portrait.arrange(qCommands, qHits, qualitySource, "quality", glyphs);
+    const auto expectedAccent = HudUi::Glass.palette(true).accent;
+    const auto sameColor = [](const QJsonArray &lhs, const QJsonArray &rhs) {
+        if (lhs.size() < 3 || rhs.size() < 3) {
+            return false;
+        }
+        return std::abs(lhs[0].toDouble() - rhs[0].toDouble()) < 0.01 &&
+               std::abs(lhs[1].toDouble() - rhs[1].toDouble()) < 0.01 &&
+               std::abs(lhs[2].toDouble() - rhs[2].toDouble()) < 0.01;
+    };
+    const bool hasBlueCheck = std::any_of(qCommands.cbegin(), qCommands.cend(), [&](const QJsonValue &value) {
+        const auto cmd = value.toArray();
+        return cmd[0] == "ellipse" && sameColor(cmd[1].toArray(), expectedAccent);
+    });
+    if (!hasBlueCheck) {
+        qCritical() << "Portrait glass quality page did not use glass accent color";
+        return false;
+    }
+
+    // 验证页脚不再绘制 POWERED BY RHINE LAB。
+    hud.dark = true;
+    hud.glassBackend = NativeHud::GlassBackend::Frosted;
+    hud.draw(frame, 1920., 64.0);
+    const bool hasPoweredBy =
+        std::any_of(hud.commands.cbegin(), hud.commands.cend(), [](const QJsonValue &v) {
+            const auto cmd = v.toArray();
+            return cmd[0] == "text" && cmd[1].toString().contains(QStringLiteral("POWERED BY"));
+        });
+    if (hasPoweredBy) {
+        qCritical() << "Footer should no longer render POWERED BY RHINE LAB";
+        return false;
+    }
+
+    // 验证桌面音质弹窗在透明主题下不再在重点圆角卡片下方画出直线。
+    hud.modal = QStringLiteral("quality");
+    hud.draw(frame, 1920., 64.2);
+    const bool hasFeaturedUnderline =
+        std::any_of(hud.commands.cbegin(), hud.commands.cend(), [](const QJsonValue &v) {
+            const auto cmd = v.toArray();
+            if (cmd[0] != "fill" || cmd[5].toDouble() != 1.) {
+                return false;
+            }
+            const double y = cmd[3].toDouble();
+            return std::abs(y - (122. + 278. + 174.)) < 1.5;
+        });
+    if (hasFeaturedUnderline) {
+        qCritical() << "Featured quality card in glass theme should not have a straight underline";
+        return false;
+    }
+
+    // 验证透明主题下设置下拉菜单采用统一圆角浮层容器和 ✓ 选中标记。
+    hud.modal = QStringLiteral("settings");
+    hud.draw(frame, 1920., 64.3);
+    hud.action(QStringLiteral("settings:category:interface"));
+    hud.draw(frame, 1920., 64.4);
+    hud.action(QStringLiteral("expand:theme"));
+    hud.draw(frame, 1920., 64.5);
+    const bool hasCheckmark =
+        std::any_of(hud.commands.cbegin(), hud.commands.cend(), [](const QJsonValue &v) {
+            const auto cmd = v.toArray();
+            return cmd[0] == "text" && cmd[1].toString() == QStringLiteral("✓");
+        });
+    if (!hasCheckmark) {
+        qCritical() << "Glass settings dropdown missing selected checkmark";
+        return false;
+    }
+    // 验证下拉菜单展开后，点击其他设置行或空白区域只会命中收起遮罩，不会误改底层设置。
+    const auto topHitAt = [&](const QPointF &point) {
+        QString topAction;
+        for (const auto &entry : hud.hits) {
+            const auto hit = entry.toObject();
+            if (QRectF(hit["x"].toDouble(), hit["y"].toDouble(), hit["width"].toDouble(),
+                       hit["height"].toDouble())
+                    .contains(point)) {
+                topAction = hit["action"].toString();
+            }
+        }
+        return topAction;
+    };
+    const auto themeTrigger = hudHitRect(getHit(hud.hits, "expand:theme"));
+    const auto optionHit = hudHitRect(getHit(hud.hits, "setting:theme:light"));
+    const auto sidebarRow = hudHitRect(getHit(hud.hits, "settings:category:lyrics"));
+    if (themeTrigger.isEmpty() || optionHit.isEmpty() || optionHit.intersects(themeTrigger) ||
+        topHitAt(optionHit.center()) != QStringLiteral("setting:theme:light") ||
+        topHitAt(themeTrigger.center()) != QStringLiteral("expand:theme") ||
+        (!sidebarRow.isEmpty() &&
+         topHitAt(sidebarRow.center()) != QStringLiteral("settings:dismiss-options")) ||
+        topHitAt(QPointF(themeTrigger.left() - 120., themeTrigger.center().y())) !=
+            QStringLiteral("settings:dismiss-options") ||
+        topHitAt(QPointF(200., 200.)) != QStringLiteral("settings:dismiss-options")) {
+        qCritical() << "Settings dropdown dismiss mask failed to block surrounding controls" << themeTrigger
+                    << optionHit << sidebarRow;
+        return false;
+    }
+    hud.expandedPreference.clear();
+
+    // 验证透明主题下音乐来源选中卡片显示 ✓ 当前平台 徽章，不再绘制左侧竖条。
+    hud.action(QStringLiteral("settings:category:sources"));
+    hud.draw(frame, 1920., 64.6);
+    const bool hasActiveBadge =
+        std::any_of(hud.commands.cbegin(), hud.commands.cend(), [](const QJsonValue &v) {
+            const auto cmd = v.toArray();
+            return cmd[0] == "text" && cmd[1].toString() == QStringLiteral("✓ 当前平台");
+        });
+    if (!hasActiveBadge) {
+        qCritical() << "Glass provider card missing active badge";
+        return false;
+    }
+
+    // 验证队列移除按钮 × 在透明主题下为标准正圆（宽高相等）。
+    PlaybackQueueCard::Model queueModel;
+    queueModel.bounds = {200, 100, 1520, 840};
+    queueModel.tracks = QJsonArray{song(1), song(2)};
+    queueModel.current = song(1);
+    queueModel.currentIndex = 0;
+    queueModel.glass = true;
+    queueModel.dark = true;
+    QRectF removeRect;
+    PlaybackQueueCard::Canvas queueCanvas;
+    queueCanvas.fill = [](double, double, double, double, QJsonArray) {};
+    queueCanvas.text = [](QString, double, double, double, QString, QJsonArray) {};
+    queueCanvas.fit = [](QString s, double, double, QString) { return s; };
+    queueCanvas.hit = [&](double x, double y, double w, double h, QString action, QString) {
+        if (action == QStringLiteral("player:remove:1")) {
+            removeRect = QRectF(x, y, w, h);
+        }
+    };
+    queueCanvas.image = [](QString, double, double, double, double) {};
+    queueCanvas.surface = [](QRectF, QJsonArray, HudUi::Shape) {};
+    PlaybackQueueCard::paint(queueModel, queueCanvas);
+    if (removeRect.isEmpty() || removeRect.width() != removeRect.height()) {
+        qCritical() << "Queue remove button is not a circle" << removeRect;
+        return false;
+    }
+
+    // 验证透明主题下 Spotlight 搜索条为单一圆角填充，不再叠加矩形底块造成两段色差。
+    hud.glassBackend = NativeHud::GlassBackend::Apple;
+    hud.modal = QStringLiteral("search");
+    hud.draw(frame, 1920., 64.7);
+    const auto spotlightState = hud.state();
+    const double spotX = spotlightState["inputX"].toDouble();
+    const double spotY = spotlightState["inputY"].toDouble();
+    const double spotW = spotlightState["inputWidth"].toDouble();
+    const double spotH = spotlightState["inputHeight"].toDouble();
+    const auto &spotCommands =
+        hud.glassPageSurface.commands.isEmpty() ? hud.commands : hud.glassPageSurface.commands;
+    const auto panelBounds = hud.modalBounds(1920.);
+    const QRectF bar(panelBounds.left() + 13, spotY, panelBounds.width() - 26, spotH);
+    const auto barPath = HudUi::roundedRectPath(bar, bar.height() / 2);
+    const bool hasSpotlightBarPath =
+        std::count_if(spotCommands.cbegin(), spotCommands.cend(), [&](const QJsonValue &v) {
+            const auto cmd = v.toArray();
+            return cmd[0] == "fill-path" && cmd[1] == barPath;
+        }) == 1;
+    const bool hasSpotlightRawFill =
+        std::any_of(spotCommands.cbegin(), spotCommands.cend(), [&](const QJsonValue &v) {
+            const auto cmd = v.toArray();
+            const QRectF rect(cmd[2].toDouble(), cmd[3].toDouble(), cmd[4].toDouble(), cmd[5].toDouble());
+            return cmd[0] == "fill" && (rect == bar || rect == QRectF(spotX, spotY, spotW, spotH));
+        });
+    if (!hasSpotlightBarPath || hasSpotlightRawFill) {
+        qCritical() << "Glass spotlight search bar should use a single rounded fill-path"
+                    << hasSpotlightBarPath << hasSpotlightRawFill;
+        return false;
+    }
+
+    // 验证透明主题下非 Spotlight（歌单内）搜索不绘制「检索词」标签且居中对齐 54px 输入框。
+    QJsonObject playlistFrame{{"mode", "detail"}, {"detail", 1.}, {"glassCase", true}};
+    music.current = QJsonObject{
+        {"id", "pl-1"}, {"kind", "playlist"}, {"title", "Test Playlist"}, {"count", 1}};
+    music.lists[0] = QJsonArray{song(802)};
+    hud.modal.clear();
+    hud.draw(playlistFrame, 520., 64.8);
+    hud.action(QStringLiteral("mobile:playlist-search"));
+    hud.draw(playlistFrame, 1920., 64.9);
+    const auto scopedGlassState = hud.state();
+    const auto &scopedCommands =
+        hud.glassPageSurface.commands.isEmpty() ? hud.commands : hud.glassPageSurface.commands;
+    const bool hasGlassQueryLabel =
+        std::any_of(scopedCommands.cbegin(), scopedCommands.cend(), [](const QJsonValue &v) {
+            const auto cmd = v.toArray();
+            return cmd[0] == "text" && cmd[1].toString().contains(QStringLiteral("检索词"));
+        });
+    if (scopedGlassState["playlistSearchScoped"].toBool() &&
+        (hasGlassQueryLabel || scopedGlassState["inputHeight"].toDouble() != 54.)) {
+        qCritical() << "Glass scoped search toolbar mismatch" << hasGlassQueryLabel
+                    << scopedGlassState["inputHeight"];
+        return false;
+    }
+
+    hud.modal.clear();
+    return true;
+}
+
+bool checkSettingsThemeBounds(Host &host, Glyphs &glyphs, const QJsonObject &content) {
+    MusicLibrary music(&host, content);
+    const QJsonObject frame{{"mode", "archive"}, {"glassCase", true}};
+    for (const QString page : {"settings", "tuning"}) {
+        NativeHud hud(&host, &glyphs, &music, {});
+        hud.dark = true;
+        hud.glassBackend = NativeHud::GlassBackend::None;
+        hud.draw(frame, 1920., 1.);
+        hud.openModal(page);
+        hud.draw(frame, 1920., 1.05);
+        const bool entering = hasHudText(hud, QStringLiteral("RHINE LAB"));
+        hud.draw(frame, 1920., 2.);
+        if (!entering || !hud.motion.finished() || !hasHudText(hud, QStringLiteral("RHINE LAB"))) {
+            qCritical() << "Glass settings lost archive underlay" << page << entering;
+            return false;
+        }
+    }
+    SettingsCard::RowModel row;
+    row.descriptor = SettingsSchema::find("theme");
+    row.choices = {{"light", "浅色"}, {"dark", "深色"}};
+    row.expanded = true;
+    SettingsCard::Layout layout;
+    layout.viewport = {30, 200, 600, 380};
+    SettingsCard::SectionLayout section;
+    section.rows.append({&row, 1., {}, {310, 650, 300, 48}, true});
+    layout.sections.append(section);
+    for (double initial : {94., 240., 474.}) {
+        const auto scroll = SettingsCard::revealExpandedControl(layout, initial);
+        const auto trigger = section.rows.first().control.translated(0, -scroll);
+        const auto cells = SettingsCard::choiceMenu(row, trigger, layout.viewport, 48, 0);
+        if (!layout.viewport.contains(trigger) || cells.size() != 2 ||
+            !layout.viewport.contains(cells.front().bounds.united(cells.back().bounds)) ||
+            std::abs(scroll - initial) > 24. || (initial == 240. && scroll != initial)) {
+            qCritical() << "Dropdown exceeds viewport or jumps" << initial << scroll << trigger;
+            return false;
+        }
+    }
+    return true;
 }
 
 bool checkHudGlassMaterials(Host &host, Glyphs &glyphs, const QJsonObject &content) {
@@ -3503,6 +4029,11 @@ bool checkHudGlassMaterials(Host &host, Glyphs &glyphs, const QJsonObject &conte
     };
     bool ok = record("glass player theme, layout and input", checkGlassPlayerBar(host, glyphs, content));
     ok &= record("desktop player height and hit regions", checkDesktopPlayerHeight(host, glyphs, content));
+    ok &= record("settings fallback, dropdown bounds", checkSettingsThemeBounds(host, glyphs, content));
+    ok &= record("settings stepper padding", checkRenderScaleStepper(glyphs));
+    ok &= record("archive toolbar theme and hit regions", checkArchiveThemeSwitch(glyphs));
+    ok &= record("dual-theme contract parity and material matrix",
+                 checkThemeContractParity(host, glyphs, content));
     ok &= record("glass archive counter clears the session label",
                  checkGlassArchiveCounter(host, glyphs, content));
     ok &= record("glass play and pause keyframes and interruption", checkGlassPlayMotion(glyphs));
@@ -8480,14 +9011,15 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
     }
     hud.action("music:search-tag:song");
     hud.draw(frame, 520., 11.5);
-    const auto checkMobilePage = [&] {
+    const auto checkMobilePage = [&](bool glass) {
         const auto state = hud.state();
         const auto footer = state["playerBounds"].toObject();
         const auto scroll = state["compactScrollRect"].toObject();
         return state["compactAggregateSearch"].toBool() && !state["spotlightSearch"].toBool() &&
                hasHudText(hud, QStringLiteral("RHINE LAB")) && hasHudText(hud, QStringLiteral("音乐检索")) &&
-               hasHudText(hud, QStringLiteral("SEARCH / 档案检索")) && hasAction(hud.hits, "home") &&
-               hasAction(hud.hits, "discover") && hasAction(hud.hits, "search") && hasAction(hud.hits, "settings") &&
+               (hasHudText(hud, QStringLiteral("SEARCH / 档案检索")) == !glass) &&
+               hasAction(hud.hits, "home") && hasAction(hud.hits, "discover") &&
+               hasAction(hud.hits, "search") && hasAction(hud.hits, "settings") &&
                !hasAction(hud.hits, "close-modal") && state["inputY"].toDouble() > 0. &&
                scroll["height"].toDouble() > 0. && !footer.isEmpty() &&
                scroll["y"].toDouble() + scroll["height"].toDouble() <= footer["y"].toDouble() + .5;
@@ -8495,13 +9027,13 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
     auto glassFrame = frame;
     glassFrame["glassCase"] = true;
     hud.dark = true;
-    if (!checkMobilePage()) {
+    if (!checkMobilePage(false)) {
         qCritical() << "Rhine portrait search lost its terminal header or navigation";
         return false;
     }
     hud.draw(glassFrame, 520., 11.55);
-    if (!checkMobilePage()) {
-        qCritical() << "Transparent portrait search lost its terminal header or navigation";
+    if (!checkMobilePage(true)) {
+        qCritical() << "Transparent portrait search header or navigation mismatch";
         return false;
     }
     const auto secondTrack = getHit(hud.hits, "music:result:0:2");
@@ -8697,6 +9229,22 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
     if (!hud.state()["playlistSearchScoped"].toBool() || !hud.state()["resultListHasRows"].toBool() ||
         hud.searchRowCount <= 0 || !hasAction(hud.hits, "music:result:0:0")) {
         qCritical() << "Landscape playlist-scoped search lost result rows after rotating from portrait (#143)";
+        return false;
+    }
+    double queryLabelBottom = 0.;
+    for (const auto &value : hud.commands) {
+        const auto command = value.toArray();
+        if (command.at(0) == "text" && command.at(1) == QStringLiteral("QUERY / 检索词")) {
+            queryLabelBottom = command.at(3).toDouble() + command.at(4).toDouble();
+            break;
+        }
+    }
+    const auto scopedState = hud.state();
+    const double scopedInputY = scopedState["inputY"].toDouble();
+    const double scopedInputHeight = scopedState["inputHeight"].toDouble();
+    if (!(queryLabelBottom > 0. && queryLabelBottom < scopedInputY && scopedInputHeight > 0.)) {
+        qCritical() << "Search QUERY label overlapped search input (#239)" << queryLabelBottom
+                    << scopedInputY << scopedInputHeight;
         return false;
     }
     hud.action("music:result:0:0");
@@ -10956,8 +11504,12 @@ static bool checkAcousticTuning(Host &host, Glyphs &glyphs, const QJsonObject &c
                     if (op.first() == "text" && op.at(1) == saved["label"]) {
                         const double advance =
                             glyphs.widthAtSize(op.at(1).toString(), op.at(4).toDouble(), op.at(5).toString());
-                        const double icon = getHit(hud.hits, "search")["width"].toDouble();
-                        measured = std::abs(saved["width"].toDouble() - icon - 9. - advance) < .01;
+                        const auto searchHit = getHit(hud.hits, "search");
+                        const double icon = theme == "glass" ? 56. : searchHit["width"].toDouble();
+                        const bool circleOk = theme != "glass" || (searchHit["width"].toDouble() == 50. &&
+                                                                   searchHit["height"].toDouble() == 50.);
+                        measured =
+                            circleOk && std::abs(saved["width"].toDouble() - icon - 9. - advance) < .01;
                     }
                 }
                 host.preferenceChanged("text-scale", "100");
@@ -12835,7 +13387,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
                 return cmd[0] == "image" && cmd[1] == key && cmd[4].toDouble() > 100;
             });
         };
-        for (const auto &kind : {"playlist", "album"}) {
+        for (const auto &kind : {"playlist", "album", "artist"}) {
             library.current = library.directory->item = MusicData::item(kind, "cover-test", "封面测试");
             library.coverImage.clear();
             QElapsedTimer wait;
@@ -14501,6 +15053,13 @@ int main(int argc, char **argv) {
         Host host(root, true);
         const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
         return checkArchiveTrackListUnification(host, glyphs, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--song-detail-themes")) {
+        Host host(root, true);
+        const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
+        const bool album = checkAlbumTrackSelection(root, glyphs, content);
+        const bool overview = checkSongOverviewExtras(root, glyphs, content);
+        return album && overview ? 0 : 1;
     }
     if (application.arguments().contains("--glass")) {
         Host host(root, true);

@@ -243,7 +243,7 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
     if (reloadAppleSongs) {
         likedCursor = 0;
         clearLikedIDs();
-    } else if (saved["likedIDs"].isArray()) {
+    } else if (!isLocal() && saved["likedIDs"].isArray()) {
         replaceLikedIDs(saved["likedIDs"].toArray());
     } else {
         clearLikedIDs();
@@ -283,7 +283,16 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
     coverKey.clear();
     emit musicIdentityRequested(current["key"].toString());
     loadCover(current);
-    changed();
+    if (isLocal()) {
+        ensureLocalCollections();
+        if (!local->songs().isEmpty()) {
+            refreshLocal();
+        } else {
+            changed();
+        }
+    } else {
+        changed();
+    }
     if (saved["searchLoading"].toBool() && !keyword.isEmpty()) {
         if (searchKind == "all") {
             searchAll(keyword);

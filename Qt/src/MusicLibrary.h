@@ -132,6 +132,10 @@ class MusicLibrary : public QObject {
         return provider == "siren";
     }
     void refreshLocal();
+    void ensureLocalCollections();
+    static QString localLikedPlaylistId();
+    static bool isLocalLikedItem(const QJsonObject &value);
+    QJsonArray localLikedSongs() const;
     void loadSirenSource(int lane);
     void loadSirenCatalog();
     void refreshSirenPlaylists();
