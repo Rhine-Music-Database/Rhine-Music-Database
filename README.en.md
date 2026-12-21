@@ -6,310 +6,212 @@
 
 An unofficial recreation of the terminal interface from the *Arknights* special video *"Rhine Lab: Access"*.
 
-Built with **Qt 6 / QML / C++**, supporting macOS, Windows, Linux, and iOS / iPadOS.
+The current primary release target is **Android Flutter entry + Flutter LiteMode + native Qt FullMode**, supporting Android 9 (API 28) and newer on `arm64-v8a` only. Flutter `EntryActivity` handles mode selection: FullMode hands the window, 3D scene, playback, and plugin runtime to a separate `QtActivityBase` Activity, while LiteMode stays in Flutter. Both modes share the same application process, plugin directory, credentials, and cache contracts.
 
-Android repository: [Flutter repo](https://github.com/Rhine-Music-Database/Rhine-Music-Database-Flutter)
+This working tree also contains a **Linux x86_64 Flutter bundle** target: LiteMode runs inside Flutter, while FullMode hands off to the bundled Qt desktop host and its separate playback service. Qt desktop/iOS source and platform configuration are still kept for the shared native layer, but they are not part of the current Android release path. Upstream commands such as `npm run build` and `npm run build:ios` are not exposed by this repository.
 
-Rhine Music Database provides plugin-based multi-source search, account sign-in, playback, synchronized lyrics, local music, and associated music videos (MVs).
+Rhine Music Database provides plugin-based multi-source search, account sign-in, playback, synchronized lyrics, comments, local music, associated music videos, and system media controls.
 
-By default, it supports **Monster Siren Records** (official website audio source) and **Local Music**. Third-party music sources can be installed, enabled, or uninstalled via the Plugin Marketplace.
+By default it supports **Monster Siren Records** (official website source) and **Local Music** (enabled on desktop/Linux targets and disabled by the Android capability matrix). Third-party sources can be installed, enabled, disabled, updated, or rolled back through the Plugin Marketplace.
 
 **Audio quality and playback depend on your account permissions; this project does not provide music downloads.**
 
-[UI Previews](#ui-previews) · [Quick Start](#quick-start) · [Features](#features) · [Graphics Backends and Rendering](#graphics-backends-and-rendering) · [Building from Source](#building-from-source)
-
-![Panel Overview](Assets/previews/panel.webp)
-
-## UI Previews
-
-<table>
-  <tr>
-    <td width="50%"><img src="Assets/previews/detail.webp" alt="Song Details" /></td>
-    <td width="50%"><img src="Assets/previews/lyrics.webp" alt="Synced Lyrics" /></td>
-  </tr>
-  <tr>
-    <td align="center"><strong>Song Details</strong></td>
-    <td align="center"><strong>Lyrics View</strong></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="Assets/previews/discover.webp" alt="Discover" /></td>
-    <td width="50%"><img src="Assets/previews/list.webp" alt="Artist Page &amp; Tracklist" /></td>
-  </tr>
-  <tr>
-    <td align="center"><strong>Discover</strong></td>
-    <td align="center"><strong>Artist Page &amp; Tracklist</strong></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="Assets/previews/select.webp" alt="Selection View" /></td>
-    <td width="50%"><img src="Assets/previews/settings.webp" alt="Panel Settings" /></td>
-  </tr>
-  <tr>
-    <td align="center"><strong>Playlist Selection</strong></td>
-    <td align="center"><strong>Panel Settings</strong></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="Assets/previews/panel_glass.webp" alt="Control Panel (Transparent Theme)" /></td>
-    <td width="50%"><img src="Assets/previews/select_glass.webp" alt="Selection View (Transparent Theme)" /></td>
-  </tr>
-  <tr>
-    <td align="center"><strong>Library (Transparent Theme)</strong></td>
-    <td align="center"><strong>Playlist Selection (Transparent Theme)</strong></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="Assets/previews/detail_glass.webp" alt="Song Details (Transparent Theme)" /></td>
-    <td width="50%"><img src="Assets/previews/lyrics_glass.webp" alt="Lyrics View (Transparent Theme)" /></td>
-  </tr>
-  <tr>
-    <td align="center"><strong>Song Details (Transparent Theme)</strong></td>
-    <td align="center"><strong>Lyrics View (Transparent Theme)</strong></td>
-  </tr>
-</table>
-
-
+[Quick Start](#quick-start) · [Features](#features) · [Architecture](#architecture) · [Building from Source](#building-from-source) · [Android Guide](docs/ANDROID.md) · [Linux Guide](docs/LINUX.md)
 
 ## Quick Start
 
-### Getting the App
+Android packages are published through [GitHub Releases](https://github.com/Rhine-Music-Database/Rhine-Music-Database/releases). Source build artifacts:
 
-Download the installer for your platform from [GitHub Releases](https://github.com/Rhine-Music-Database/Rhine-Music-Database/releases). Source build artifacts are located at:
-
-| Platform     | Artifact                                                     |
-| ------------ | ------------------------------------------------------------ |
-| macOS        | `output/RHINE MUSIC DATABASE.app`                            |
-| Windows      | `output/RhineMusicDatabase-<version-or-commit>-Windows-x64-Setup.exe` |
-| Linux        | `output/RhineMusicDatabase-<version-or-commit>-Linux-x86_64.AppImage` |
-| iOS / iPadOS | `output/RhineMusicDatabase-<version-or-commit>-ios-unsigned.ipa` |
-
-> [!WARNING]
-> Only run the following command after verifying that the installer came from this project's Releases.
->
-> If macOS reports that the app is damaged, remove the quarantine attribute:
->
-> ```sh
-> xattr -r -d com.apple.quarantine '/Applications/RHINE MUSIC DATABASE.app'
-> ```
->
-> Then go to **System Settings → Privacy & Security** to allow opening it.
-
-On Windows, run the `RhineMusicDatabase-<version-or-commit>-Windows-x64-Setup.exe` installer.
-
-On Linux, grant execute permission and run the AppImage directly. The Qt runtime, QML modules, FFmpeg, and Node bridge are bundled:
-
-```sh
-chmod +x 'RhineMusicDatabase-<version-or-commit>-Linux-x86_64.AppImage'
-./'RhineMusicDatabase-<version-or-commit>-Linux-x86_64.AppImage'
+```text
+build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk
 ```
 
-In environments without FUSE (such as containers or certain rolling-release distros), append `--appimage-extract-and-run`.
+The APK contains `arm64-v8a` only. Debug builds use Android's debug signing key. Release builds are signed only when complete signing material is supplied; they never silently fall back to the debug key. Upgrades must use the same signing identity.
 
-iOS / iPadOS requires installation via a self-signing tool; [iloader](https://github.com/nab138/iloader) is recommended.
+Linux Flutter bundle artifacts:
 
-Linux and Windows use the FFmpeg audio backend by default. On Windows, set `QT_MEDIA_BACKEND=windows` to temporarily use the native backend. macOS and iOS / iPadOS use the AVPlayer audio backend.
+```text
+build/linux/x64/release/bundle/
+build/linux/x64/debug/bundle/
+```
 
-
+See [Android Build and Platform Guide](docs/ANDROID.md) and [Linux Desktop (Flutter)](docs/LINUX.md) for build and runtime details.
 
 ## Features
 
-Checked items are implemented; unchecked items are not currently implemented and do not represent a commitment to develop them.
+Checked items are implemented in the current source tree. Unchecked items are not implemented and do not imply a commitment.
 
-### Third-Party Music Platforms
+### Music Providers and Plugins
 
 - [x] Search and pagination for songs, albums, playlists, and artists
-- [x] Paginated artist songs and released albums
-- [x] Sign in via QR code or SMS verification code
+- [x] Paginated artist tracks and released albums
+- [x] QR code, SMS verification, and plugin-declared login methods
 - [x] Like songs and favorite playlists, albums, and artists
 - [x] Create, rename, and delete your own playlists
 - [x] Add songs to or remove songs from playlists
-- [x] Daily recommendations, recommended playlists, charts, new albums, and categorized playlists
-- [x] In-panel playback and official client entry points declared by plugins
-- [x] Synchronized lyrics with line-by-line scrolling
-- [x] Song comments browsing: loaded by plugins supporting the comments operation; Monster Siren Records can match available comment sources
-- [x] Associated MV auto-play (muted by default), standalone window, video version selection, fullscreen, and opacity adjustment
-- [x] Windows desktop wallpaper mode, monitor selection, desktop playback progress controls, and audio spectrum wave
-- [ ] Cloud drive, radio
+- [x] Recommendations, charts, new albums, and categorized playlists
+- [x] In-panel playback and official-client entry points declared by plugins
+- [x] Playback lifecycle and listening-duration reporting
+- [x] Synchronized lyrics, line scrolling, comments, and associated MVs
+- [x] Plugin install, enable/disable, update, rollback, and live reload
+- [x] Official/third-party source distinction with install receipts
+- [x] Guarded Node module loading for high-risk built-ins, native addons, and path escapes
+- [ ] Cloud drive and radio
 
-### Local Music
+See [Plugin System](docs/插件系统.md) and the [MusicBridge Plugin SDK](MusicBridge/plugins/sdk/README.md).
 
-- [x] Import files or recursively import folders to build an index; supports MP3, FLAC, M4A, MP4, AAC, OGG, Opus, APE, WAV, AIFF, WV, WMA, and MPC
-- [x] Reads title, artist, album, year, duration, sample rate, and bitrate; when tags are missing, infers search terms from `"Artist - Title"` filenames
-- [x] Prefers `cover`, `folder`, or `front` images in the same directory, falling back to embedded artwork; artwork is cached in the app data directory
-- [x] Prefers same-name `.lrc` lyrics, falling back to embedded lyrics; local lyrics source can be set to auto, local-only, or a specific platform
-- [x] Reuses cross-platform recording matching to fill in missing lyrics or artwork without modifying audio tags or music files
-- [x] Browse grouped by songs, artists, albums, and folders, with local search
-- [x] In-panel playback, playback queue, and synchronized lyrics
-- [x] Approximates plugin-provided audio quality tiers based on filename, codec, sample rate, and bitrate
-- [x] `.rhineignore` or `.foliaignore` exclusion rules supporting `*`, `?`, `**`, trailing `/` for directories, leading `/` for root paths, and `!` negation
-- [x] Rescan and cancel scan; removing an imported location only deletes index entries and never deletes files on disk
-- [x] Imported tracks, artwork, and local lyrics remain playable offline
+### Action Mode (Flutter LiteMode)
 
-### Panel
+- [x] Flick Rust/Oboe audio path on Android and Flick Rust/CPAL on Linux
+- [x] EQ, AutoEQ, dynamics, FX, convolution IR, extended gain, and anti-clipping
+- [x] Android USB DAC (UAC2) passthrough, format policies, native DSD, bit-perfect, and hot-plug recovery
+- [x] Live output sample rate, bit depth, channels, and bitrate display
+- [x] Song detail, lyrics, comments, queue drag reordering, and associated MVs
+- [x] Plugin login and platform settings share the same account/plugin directories as FullMode
+- [x] Listening-duration reporting follows real playback and never breaks playback on failure
+- [x] Play, pause, skip, seek, volume, repeat, and shuffle
+- [x] Lyrics shortcut, current-track lyrics page, click-to-seek, calibration, and offline cache
+- [x] Search/playback history, light/dark/system theme, and reduced motion
+- [x] Artist/album grouping of loaded results
+- [x] Multi-provider selection with isolated accounts, requests, and caches
+- [x] Shared keyboard bindings across desktop, external keyboards, and remotes
+- [x] Linux GStreamer MV playback and MPRIS media controls
+- [x] Built-in CLI Agent terminal platform and MCP bridge, see [CLI Platform](docs/CLI.md)
 
-- [x] 3D jewel case, disc, and library animations
-- [x] Native fullscreen and windowed mode switching
-- [x] On Windows, press `F11` in the main window to toggle fullscreen. In portrait fullscreen, **Exit Fullscreen** remains visible in the top-right corner; in landscape fullscreen, move the cursor to the top edge to reveal it.
-- [x] On Windows, press `Esc` in fullscreen to exit fullscreen; holding it down will not continue navigating back to the previous page. Input fields, dialogs, viewers, and the library overview handle `Esc` first.
-- [x] On multi-monitor Windows setups, clicking **Switch Display** preserves the window mode and remembers the target monitor. You can also drag the empty area at the top of fullscreen mode to restore and move the window.
-- [x] Group and browse loaded results by artist or album
-- [x] Direct multi-source plugin selection with isolated accounts, requests, and caches
-- [x] Play, pause, track skipping, seek bar, and volume controls
-- [x] Playback bar lyrics shortcut, current track lyrics view, click-to-seek on lyrics, per-track timing offset calibration, and offline lyrics cache
-- [x] Playback queue, removing upcoming tracks, repeat, and shuffle modes
-- [x] Search history, playback history, and local preference persistence
-- [x] Light mode, dark mode, follow system, and reduced motion
-- [x] Audio quality selection, preview indicators, and optional alternate sources
-- [x] Windows taskbar track info, album artwork, and thumbnail playback controls
-- [x] macOS system media keys
-- [x] Builds and packaging for macOS Apple Silicon, Linux x86_64, and Windows x64
-- [x] Auto-play for associated song MVs (desktop)
+### Stationed Mode (Native Qt FullMode)
 
-## Graphics Backends and Rendering
+- [x] First-run onboarding, platform install/login flow, and privacy page
+- [x] Native 3D library, jewel cases, discs, and animated scene
+- [x] Responsive HUD for portrait, landscape, and resizable desktop windows
+- [x] Queue, lyrics, comments, discover, search, library, playlist management, and settings
+- [x] Direct multi-provider selection with isolated accounts, caches, and credentials
+- [x] Marketplace confirmation, official/third-party origin labels, and recoverable install transactions
+- [x] Android Qt Multimedia system MediaPlayer plus `RhineMediaService` MediaSession, notifications, and audio focus
+- [x] Linux Qt playback service, desktop tray, MPRIS, window, and fullscreen controls
+- [x] Qt desktop target retains local-music indexing, tag grouping, heart favorites and liked lists, lyrics/cover fallback, and ignore rules
+- [ ] Local music and official-client delivery on Android (disabled by the mobile capability matrix)
 
-| Platform     | Vulkan | Direct3D 12 | OpenGL | Metal |
-| ------------ | ------ | ----------- | ------ | ----- |
-| Windows      | ✅ (Default) | ✅          | ✅     | -     |
-| macOS        | -      | -           | -      | ✅    |
-| iOS / iPadOS | -      | -           | -      | ✅    |
-| Linux        | ✅ (Default) | -           | ✅     | -     |
+### Platform Integration
 
-| API         | FXAA   | SSAA   | MSAA   | TAA     | Upscaling          | Frame Generation |
-| ----------- | ------ | ------ | ------ | ------- | ------------------ | ---------------- |
-| Vulkan      | ✅     | 2x MAX | 8x MAX | ✅      | EASU + RCAS        | ✅               |
-| Direct3D 12 | ✅     | 2x MAX | 8x MAX | ✅      | EASU + RCAS / FSR3 | ✅               |
-| OpenGL      | ✅     | 2x MAX | 8x MAX | ✅      | EASU + RCAS        | -                |
-| Metal       | -      | -      | -      | MetalFX | MetalFX Temporal   | MetalFX          |
+- [x] Android 9 (API 28) and newer, `arm64-v8a` only
+- [x] Android plugin package import and sandboxed install transaction
+- [x] Android foreground media notification, lock screen, headset, and Bluetooth controls
+- [x] Linux x86_64 Flutter bundle with Qt FullMode staging, Qt playback service, and relocatable runtime
+- [x] Linux XDG data/cache paths, `xdg-open`, and cover export to Pictures
+- [x] Windows/macOS/iOS Qt native source and platform configuration retained in the shared tree (not the current Android release path; see [Architecture](docs/ARCHITECTURE.md))
+
+The retained Qt native layer also carries upstream Windows/macOS/iOS capabilities, including Apple playback-page DSP (EQ, preamp, headphone crossfeed, spatial effects, dynamics, and limiter; off by default and applied on the next loaded track), Windows wallpaper/taskbar/fullscreen and WASAPI DSP, plus macOS/iOS Metal rendering and AVPlayer playback. These remain separate from the mobile capability matrix and do not imply that the Android release package exposes the same features.
+
+## Architecture
+
+```text
+Flutter entry (lib/main.dart / lib/android_entrypoints.dart)
+  ├─ Stationed Mode (FullMode)
+  │    ├─ Android: EntryActivity → separate QtActivityBase; Qt owns window, 3D, playback, HUD, plugins
+  │    └─ Linux:   PlatformEntryApp → LinuxModeHost → bundle/bin/rhine-fullmode
+  │                   → RhineMusicDatabase + RhinePlaybackService
+  └─ Action Mode (LiteMode)
+       └─ Separate Flutter Activity / in-process LiteApp
+            → Flick Rust audio + Flutter UI + embedded Node plugin bridge
+```
+
+- **Flutter entry:** `lib/entry/` handles mode selection, persistence, and launch handoff; `lib/lite/` is Action Mode.
+- **Qt FullMode:** Android uses `MainActivity : QtActivityBase`; Linux uses the bundled Qt desktop host. Neither is hosted by Flutter business pages or a production PlatformView.
+- **Retained embedding contracts:** `lib/basic/`, `lib/platform/qt_platform_view.dart`, `QtPlatformViewHost.kt`, MethodChannels, and their tests remain for the existing host contract and embedded path. The current production entry does not mount FullMode into a Flutter PlatformView.
+- **Node bridge:** Android starts Node in-process through `libnode.so`; Linux LiteMode uses a bundled Node or `node` on `PATH`, authenticated by a loopback token handshake. Business and control Workers are separate.
+- **Shared data contract:** Plugin directories, credentials, caches, and sessions stay aligned across FullMode and LiteMode. Android uses the app sandbox; Linux follows XDG directories.
 
 ## Building from Source
 
-### Build
+### Common Requirements
 
-**Desktop build requirements:** Qt 6.12+ (including Shader Tools and Multimedia), CMake 3.24+, Ninja, Python 3, Node.js / npm, and the platform's C++ compiler. Official CI standardizes on Qt 6.12.1 and Node.js 26.11.1. Linux additionally requires Qt private development headers.
+- Flutter 3.47.x / Dart 3.13.x; CI pins Flutter `3.47.8`
+- Node.js and npm; run `npm ci`
+- Python 3, CMake 3.24+, and Ninja
+- Qt 6.12.1 for the relevant Android or Linux target
 
-Clone with submodules (includes build dependencies such as FidelityFX SDK, DXC, and glslang):
+Android also needs Android SDK, NDK r27+, Rust with the `aarch64-linux-android` target, and the Flick, Qt, and media-kit submodules. Linux also needs GTK 3, GStreamer 1.x, stable Rust, and the Qt desktop dependencies listed in [docs/LINUX.md](docs/LINUX.md).
 
-```
-git clone --recurse-submodules https://github.com/Rhine-Music-Database/Rhine-Music-Database
-```
+### Android
 
-**Desktop build commands:**
-
-```
+```sh
+git submodule update --init --depth 1 third_party/qt third_party/Flick third_party/media-kit
 npm ci
-npm run build
-npm test
-npm run share
+npm run build:qt:android -- --check
+# If no Qt Android kit exists locally: npm run build:qt:android
+npm run build:flutter:android
+# Debug build: npm run build:flutter:android -- --debug
 ```
 
-`QT_ROOT` specifies the Qt kit path; `RHINE_NODE_BINARY` and `RHINE_NODE_LICENSE` specify the standalone Node.js runtime bundled with the app. The default build is **core-only**; use `npm run build -- --plugins=full` for a full development package.
+Always use `npm run build:flutter:android` for official Android artifacts. A bare `flutter build apk` skips resource preparation, Qt staging, Flick patches, ABI splitting, and version-code verification. Gradle also enforces complete Qt staging and the dual entry points in `lib/android_entrypoints.dart`.
 
-**Platform artifacts:**
+#### Release Signing
 
-- **Windows x64:** Inno Setup installer (`.exe`), with D3D12 / FidelityFX FSR3 support.
-- **macOS:** Built and packaged with the Xcode toolchain.
-- **Linux x86_64:** AppImage, compressed with DwarFS by default; native NixOS builds (`nix-build`) are also supported.
-- **iOS / iPadOS:** `npm run build:ios`, generating an unsigned IPA.
+Gradle reads release signing material in this order:
 
-The Android (Flutter) version has been split into a separate repository; this repository maintains only the Qt / C++ versions for Windows, macOS, Linux, and iOS / iPadOS.
+1. Gradle property `-PrhineSigningProperties=<file>`
+2. Environment variable `RHINE_ANDROID_SIGNING_PROPERTIES=<file>`
+3. `android/keystore.properties`
 
-Building for iOS / iPadOS requires the corresponding Qt kit, Xcode, and platform toolchain. FSR3 on Windows and Linux depends on the corresponding submodules. macOS and iOS use the Metal pipeline and do not require building FidelityFX SDK.
+The file must define `storeFile`, `storePassword`, `keyAlias`, and `keyPassword`. A relative `storeFile` is resolved from the properties file directory. Missing or incomplete material produces an unsigned release artifact; never commit keys or passwords.
 
-
-**Nix build command:**
-
-```
-git clone --recurse-submodules https://github.com/Rhine-Music-Database/Rhine-Music-Database
-cd Rhine-Music-Database/
-nix-build --cores 6
-```
-
-### Distribution Configuration
-
-The default distribution channel is `community`. Following the dependency setup above, `npm run build` and `npm run build:ios` preserve each platform's default feature set. Below is a POSIX shell example; when invoking CMake directly, pass `-D` flags with the same names.
+### Linux x86_64
 
 ```sh
-RHINE_DISTRIBUTION=community RHINE_ENABLE_UPDATER=OFF RHINE_ENABLE_SENTRY=OFF npm run build
-npm test
+git submodule update --init --depth 1 third_party/Flick
+npm ci
+flutter pub get
+npm run build:flutter:linux -- --no-pub
+# Debug build: npm run build:flutter:linux -- --debug --no-pub
 ```
 
-[Platform configurations](cmake/platforms/) and the [community distribution](cmake/distributions/community.cmake) jointly determine available features. [Shared feature flags](cmake/Features.cmake) supports `RHINE_ENABLE_UPDATER`, `RHINE_ENABLE_SENTRY`, `RHINE_ENABLE_DSP`, `RHINE_ENABLE_SQL_CACHE`, `RHINE_ENABLE_D3D12_BACKEND`, and `RHINE_ENABLE_FIDELITYFX`. npm resets any options not explicitly passed on each run. Run `node --test scripts/test-distribution.cjs` to quickly verify configuration rules.
+Use `npm run build:flutter:linux`: it prepares resources, applies and restores `patches/flick/*.patch`, and stages Qt FullMode, the Qt playback service, and MusicBridge. A bare `flutter build linux` can produce a bundle without Qt FullMode or with mismatched Flick FFI symbols. `RHINE_QT_ROOT` / `QT_ROOT` selects the Qt kit; `RHINE_NODE_BINARY` bundles a standalone Node at build time, while `RHINE_NODE_EXECUTABLE` overrides it at runtime.
 
-To maintain two desktop builds side by side, prepare resources with a default build first, then verify trimmed builds in a separate directory (macOS example below).
+### Checks and Regressions
 
 ```sh
-cmake -S . -B output/trim -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_PREFIX_PATH="$HOME/Qt/6.12.0/macos" -DRHINE_PACKAGE_APP=OFF \
-    -DRHINE_ENABLE_UPDATER=OFF -DRHINE_ENABLE_SENTRY=OFF
-cmake --build output/trim
-ctest --test-dir output/trim --output-on-failure -R '^qt_(distribution_settings_regression|offline)$'
-node scripts/check-distribution.cjs output/trim output/trim/RhineMusicDatabase.app
+npm run lint
+npm run format:check
+npm run check:contract-freeze
+npm run check:provider-literals
+python3 scripts/check-qt-project.py
+node --test scripts/test-plugin-registry.cjs scripts/test-plugin-package.cjs scripts/test-ios-bridge-plugin.cjs
+node --test scripts/test-cli-terminal.cjs scripts/test-flick-patches.cjs
+flutter test test/entry/platform_entry_test.dart -r expanded
 ```
 
-`--plugins=core` only selects preinstalled content; it still includes the plugin system and Node. Store distribution channels are not yet enabled. For complete selection rules, module dependency graphs, and acceptance criteria for new modules, see [Architecture and Distribution Configuration](docs/ARCHITECTURE.md).
-
-### Debugging
-
-Builds default to **Release**, with LTO automatically enabled on Linux (falling back with a warning if unavailable). CI sets `RHINE_REQUIRE_LTO=1` to enforce LTO.
-
-You can control the build via the following environment variables:
-
-- `RHINE_BUILD_TYPE=Debug`: Enable Debug build.
-- `RHINE_VERSION=vX.Y.Z`: Specify a release version; when unset, a development version containing the Git SHA and commit info is generated automatically.
-- `QT_ROOT` / `PYTHON`: Specify the Qt path and Python command.
-
-**Common debugging commands:**
-
-```
-npm run build     # Build
-npm test          # Run offline tests
-npm run preview   # Live QML preview (requires the corresponding Qt tools)
-```
-
-`npm test` covers core functionality including playback state, account isolation, IME interaction, window behavior, dependency locking, and packaged resources, but **cannot replace real-account, live audio source, and cross-platform on-device testing**.
-
-After a desktop build, you can run `ctest --test-dir output/qt-build --output-on-failure --no-tests=error -R "^qt_(provider_|plugin_)"` separately to verify source registration and removal, account isolation, marketplace resolution, installation transactions, and post-login initialization flows. For complete local import and upgrade regression details, see [Plugin System](docs/插件系统.md).
-
-This project uses Qt RHI private APIs; after upgrading Qt, you must rebuild and verify compatibility.
-
-### Configuring Sentry
-
-- For local packaging, you can place the client DSN in `.sentry-dsn` at the repository root (already git-ignored), then run `npm run build` or `npm run build:ios` directly. During packaging, the `RHINE_SENTRY_DSN` environment variable takes precedence over the CMake cache and local file; explicitly setting it to empty disables DSN injection during packaging. You can also set the packaging environment with `RHINE_SENTRY_ENVIRONMENT`. At local runtime, `SENTRY_DSN` and `SENTRY_ENVIRONMENT` can override these values (the environment defaults to `production`). The client only accepts valid HTTPS DSNs and supports self-hosted endpoints; after a DSN change, telemetry must be re-enabled in Settings.
-- Clients with telemetry enabled and a configured DSN record Sentry transactions for startup preparation and audio loading, with a default sample rate of 10%. For local verification, set `SENTRY_TRACES_SAMPLE_RATE=1`, or `0` to disable tracing. Transactions use fixed names, and trace headers are never forwarded to music services.
-- Windows and macOS use Sentry Native. iOS / iPadOS links the official prebuilt SentryObjC dynamic framework and the system Swift runtime. Use `-DRHINE_ENABLE_SENTRY=OFF` to build without Sentry.
-- GitHub Actions configures Windows, macOS, and iOS artifacts using the repository secret `RHINE_SENTRY_DSN`. Pushes to the default branch and manual builds use the `development` environment, while formal releases use the `RHINE_SENTRY_ENVIRONMENT` repository variable or default to `production`. PR artifacts do not have a DSN injected. Uploading debug symbols on formal releases additionally requires the `SENTRY_AUTH_TOKEN` secret and the `SENTRY_ORG` and `SENTRY_PROJECT` repository variables; self-hosted instances can also provide `SENTRY_URL`.
+Run `git diff --check` for whitespace errors. Before changing HUD, layout, audio, or platform behavior, check the relevant frozen contract under [docs/flutter-migration/contracts/](docs/flutter-migration/contracts/).
 
 ## Data and Privacy
 
-Requests for search, track metadata, QR code login, and personal libraries are sent to the API and image domains declared by installed music source plugins. Raw authentication records are handled solely by C++ and the Node bridge:
+Search, metadata, QR login, and personal-library requests go to APIs and image domains declared by installed music-source plugins. Raw authentication records are handled by the host and Node bridge and stay out of ordinary logs; Android stores them in the app sandbox platform credential interface, while Linux follows XDG data directories.
 
-- macOS: stored in Keychain.
-- Windows: encrypted via DPAPI.
-- Linux: stored at `~/.local/share/RhineMusicDatabase/rhine.music.database/account.credential` with `0600` permissions.
-
-Release builds for Windows, macOS, iOS, and iPadOS enable diagnostics and usage statistics by default when a Sentry DSN is configured. This can be turned off in **Settings → Performance & Diagnostics**. Disabling it immediately stops new collection and persists across restarts; re-enabling takes effect on the next launch. This feature sends crash stack traces, categorized exceptions, startup timing, session state, activity signals when effective playback begins, and predefined page and action names. Login credentials, search queries, private library contents, screenshots, screen recordings, raw Qt logs, and desktop memory dumps are excluded from collection. When desktop internal debugging preferences are enabled, the UI process prioritizes Crashpad with local-only crash reports; while telemetry is enabled, that option cannot be toggled and is forced off.
+Sessions, plugins, search history, and playback history live in the app-private directory or XDG data root. Clearing caches does not remove themes, accounts, plugin installation records, `plugin-data`, or user-saved data. Flutter diagnostic initialization is in `lib/core/diagnostics/flutter_bootstrap.dart`; the consent gate/page modules remain in `lib/app/consent_gate.dart` and `lib/ui/pages/consent_page.dart`. Android diagnostic and cache paths are part of the platform-isolation contract.
 
 Signing in is optional. The app does not read login data from browsers or official clients.
 
 ## Star History
 
-<a href="https://www.star-history.com/?repos=mikequ223%2Frhine-music-database&type=date&legend=top-left">
-
+<a href="https://www.star-history.com/?repos=rhine-music-database%2Frhine-music-database%2Crhine-music-database%2Frhine-music-database-flutter&type=date&legend=top-left">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=Rhine-Music-Database/Rhine-Music-Database&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=Rhine-Music-Database/Rhine-Music-Database&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=Rhine-Music-Database/Rhine-Music-Database&type=date&legend=top-left" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=rhine-music-database/rhine-music-database,rhine-music-database/rhine-music-database-flutter&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=rhine-music-database/rhine-music-database,rhine-music-database/rhine-music-database-flutter&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=rhine-music-database/rhine-music-database,rhine-music-database/rhine-music-database-flutter&type=date&legend=top-left" />
  </picture>
 </a>
 
 ## References
 
-- **[LBEILC / RhineLabUI](https://github.com/LBEILC/RhineLabUI)**: Special thanks to the original author of the UI, 3D models, and scene; copyright notices are preserved with this project.
+- **[LBEILC / RhineLabUI](https://github.com/LBEILC/RhineLabUI)**: Special thanks to the original authors of the UI, models, and scene; copyright notices are preserved with this project.
 - **[LyricsX](https://github.com/MxIris-LyricsX-Project/LyricsX)**: Reference for layered lyrics fetching, parsing, and display.
-- **[LyricsKit](https://github.com/MxIris-LyricsX-Project/LyricsKit)**: Ported LRC, YRC, and KRC format parsers; `MusicBridge/lyrics-format.cjs` is separately licensed under MPL-2.0, with pinned version and license bundled.
-- **[Lyrimuse](https://github.com/Yudaotor/lyrimuse)**: Reference for unified timeline, lyrics synchronization, and recording version matching.
+- **[LyricsKit](https://github.com/MxIris-LyricsX-Project/LyricsKit)**: Ported LRC, YRC, and KRC parsers; `MusicBridge/lyrics-format.cjs` is separately licensed under MPL-2.0, with its pinned version and license bundled.
+- **[Lyrimuse](https://github.com/Yudaotor/lyrimuse)**: Reference for unified timelines, lyric synchronization, and recording-version matching.
 
 ## Disclaimer and License
 
-AI assistance was used extensively during the development of this project, and subtle or hard-to-spot issues may still exist. If you encounter any problems, please report them via GitHub Issues.
+AI assistance was used extensively during development, and subtle issues may remain. Please report problems through GitHub Issues.
 
-This project retains the [MIT License](LICENSE) and the original author's copyright notices. Third-party fonts, Qt, and dependencies are governed by their respective licenses, which are included in deployment packages.
+This project retains the [MIT License](LICENSE) and the original authors' copyright notices. Third-party fonts, Qt, Flutter, Node.js, and other dependencies remain under their respective licenses; bundled license information is recorded in [NOTICE](NOTICE).
 
-*Arknights*, Rhine Lab, and their names, logos, and original visual designs are the property of their respective rights holders. This project is an unofficial derivative work, and its MIT License does not substitute for authorization of third-party content.
+*Arknights*, Rhine Lab, and their names, logos, and original visual designs belong to their respective rights holders. This is an unofficial derivative project; the MIT License does not replace third-party content authorization.
