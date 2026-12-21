@@ -2,6 +2,16 @@ import Foundation
 
 typealias Object = [String: Any]
 
+struct QueueTrack: Codable, Equatable {
+    let id: String
+    let libraryId: String?
+
+    var resourceID: String {
+        guard let libraryId, !libraryId.isEmpty else { return id }
+        return "library-" + libraryId
+    }
+}
+
 // Only numeric stage/error codes are exported to the performance recording.
 struct PlaybackFailure: LocalizedError {
     enum Stage: Int {

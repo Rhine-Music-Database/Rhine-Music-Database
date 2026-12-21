@@ -27,6 +27,44 @@ enum Catalog {
         songs.object(forKey: id as NSString)?.song
     }
 
+    // The queue caller batches at most 50 tracks. Avoid a request per track,
+    // and retry library misses by catalog identity when available.
+    static func queueSongs(_ tracks: [QueueTrack]) async -> [String: Song] {
+        var songs = [String: Song]()
+        for track in tracks {
+            songs[track.id] = cachedSong(track.resourceID) ?? cachedSong(track.id)
+        }
+        for library in [true, false] {
+            var keys = [String: String]()
+            for track in tracks where songs[track.id] == nil {
+                let id = library ? track.resourceID : track.id
+                guard id.hasPrefix("library-") == library,
+                    let raw = try? Resources.identifier(library ? String(id.dropFirst(8)) : id) else { continue }
+                keys[raw] = track.id
+            }
+            guard !keys.isEmpty, !Task.isCancelled else { continue }
+            do {
+                let base = library ? "/v1/me/library" : "/v1/catalog/" + (try await MusicDataRequest.currentCountryCode)
+                let response = try await fetch(base + "/songs", ["ids": keys.keys.sorted().joined(separator: ",")])
+                for row in response.rows {
+                    guard let id = keys[row.text("id")], let song = decodeSong(row) else { continue }
+                    songs[id] = song
+                }
+            } catch {
+                if !Task.isCancelled { NSLog("MusicKit queue batch failed (%ld)", (error as NSError).code) }
+            }
+        }
+        return songs
+    }
+
+    private static func decodeSong(_ row: Object) -> Song? {
+        guard !row.object("attributes").object("playParams").isEmpty,
+            let data = try? JSONSerialization.data(withJSONObject: ["data": [row]]),
+            let song = try? JSONDecoder().decode(MusicItemCollection<Song>.self, from: data).first,
+            song.playParameters != nil else { return nil }
+        return song
+    }
+
     static func fetchSong(_ id: String) async throws -> Song {
         let prefix = id.hasPrefix("library-") ? "" : "/v1/catalog/" + (try await MusicDataRequest.currentCountryCode)
         let path = try Resources.location("song", id, catalog: prefix)
@@ -80,10 +118,7 @@ enum Catalog {
         for row in rows where row.text("type") == "library-songs" {
             guard !Task.isCancelled else { return }
             // One unavailable import must not invalidate the rest of the page.
-            guard !row.object("attributes").object("playParams").isEmpty,
-                let data = try? JSONSerialization.data(withJSONObject: ["data": [row]]),
-                let song = try? JSONDecoder().decode(MusicItemCollection<Song>.self, from: data).first
-            else { continue }
+            guard let song = decodeSong(row) else { continue }
             remember(song, id: "library-" + row.text("id"))
         }
     }

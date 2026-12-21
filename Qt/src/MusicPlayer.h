@@ -146,6 +146,9 @@ class MusicPlayer : public QObject {
     QJsonObject m_appleNextAudio;
     QString m_appleOutgoingKey;
     QString m_appleIncomingKey;
+#ifdef RHINE_MUSICKIT
+    QJsonArray appleQueue() const;
+#endif
     void prepareAppleTransition();
     void invalidateAppleTransition(bool keepSelection = false);
     void commitAppleTransition();

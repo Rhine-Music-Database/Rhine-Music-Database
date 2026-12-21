@@ -1,8 +1,7 @@
 import Foundation
 import MusicKit
 
-// Echo chooses the successor. MusicKit owns the overlap and advances the native
-// queue. Keep only the current entry and one cancellable successor.
+// Qt owns playlist order. MusicKit owns the active entry and transport.
 @MainActor
 final class Playback {
     static let shared = Playback()
@@ -74,8 +73,18 @@ final class Playback {
             trackID = track.text("id")
             // Apple requires the transition to be set before assigning the queue.
             player.transition = crossfade ? .crossfade : .none
-            player.queue = [song]
-            player.state.repeatMode = MusicPlayer.RepeatMode.none
+            let tracks = (track["queue"] as? [Object] ?? []).map {
+                QueueTrack(id: $0.text("id"), libraryId: $0["libraryId"] as? String)
+            }
+            let first = Entry(song)
+            let mode = track.text("queueMode")
+            let initial = tracks.count <= 50 ? tracks : [QueueTrack(id: trackID, libraryId: nil)]
+            let items = await makeEntries(initial, current: first, id: trackID, length: duration)
+            try Task.checkCancellation()
+            install(items, current: first)
+            desired = initial
+            queueMode = mode
+            applyRepeat(mode, complete: items.count == tracks.count)
             player.state.shuffleMode = MusicPlayer.ShuffleMode.off
             do { try await player.prepareToPlay() }
             catch { throw PlaybackFailure(stage: .prepare, cause: error) }
@@ -106,42 +115,101 @@ final class Playback {
         guard token == progress.generation else { throw CancellationError() }
     }
 
+    private var desired: [QueueTrack] = []
+    private var queueMode = ""
+    private typealias Entry = MusicPlayer.Queue.Entry
+
     private func syncEntry() {
         guard let next = progress.advance(to: player.queue.currentEntry?.id) else { return }
         trackID = next.trackID
         duration = next.duration
-        // Preserve the playing entry and its playback time, including the overlap.
-        if player.queue.entries.count > 1, player.queue.entries.last?.id == next.entryID {
-            player.queue.entries.removeFirst()
-        }
     }
 
-    func setUpcoming(_ id: String, libraryID: String) {
-        lookup?.cancel()
-        lookup = nil
-        guard active else { return }
-        syncEntry()
-        if let staged = progress.upcoming {
-            progress.stage(nil)
-            player.queue.entries.removeAll { $0.id == staged.entryID }
+    private typealias MappedEntry = (entry: Entry, track: PlaybackState.Upcoming)
+
+    private func makeEntries(_ tracks: [QueueTrack], current: Entry, id: String, length: Double) async -> [MappedEntry] {
+        let selected = (current, PlaybackState.Upcoming(entryID: current.id, trackID: id, duration: length))
+        guard tracks.contains(where: { $0.id == id }) else { return [selected] }
+        var result = [MappedEntry]()
+        for offset in stride(from: 0, to: tracks.count, by: 50) {
+            guard !Task.isCancelled else { return [] }
+            let batch = tracks.dropFirst(offset).prefix(50)
+#if !USE_MUSICKIT_LOCAL
+            let songs = await Catalog.queueSongs(batch.filter { $0.id != id })
+#endif
+            for track in batch {
+                if track.id == id {
+                    result.append(selected)
+                    continue
+                }
+#if USE_MUSICKIT_LOCAL
+                guard !Task.isCancelled, let song = try? await LocalLibrary.song(track.resourceID),
+                    song.playParameters != nil else { continue }
+#else
+                guard let song = songs[track.id] else { continue }
+#endif
+                let entry = Entry(song)
+                result.append((entry, .init(entryID: entry.id, trackID: track.id, duration: song.duration ?? 0)))
+            }
         }
-        guard !id.isEmpty, !preparing, id != trackID, player.transition != .none,
-            let source = player.queue.currentEntry?.id else { return }
+        return result
+    }
+
+    private func install(_ items: [MappedEntry], current: Entry) {
+        progress.install(items.map { $0.track }, current: current.id)
+        player.queue = ApplicationMusicPlayer.Queue(items.map { $0.entry }, startingAt: current)
+    }
+
+    private func applyRepeat(_ mode: String, complete: Bool) {
+        player.state.repeatMode = mode == "one" ? .one :
+            (mode == "off" || !complete ? MusicPlayer.RepeatMode.none : .all)
+    }
+
+    var queueChanged: (() -> Void)?
+
+    func setQueue(_ tracks: [QueueTrack], mode: String) {
+        guard active, !preparing, tracks != desired || mode != queueMode,
+            let current = player.queue.currentEntry else { return }
+        syncEntry()
+        guard tracks.contains(where: { $0.id == trackID }) else { return }
+        if tracks == desired {
+            queueMode = mode
+            applyRepeat(mode, complete: player.queue.entries.count == tracks.count)
+            return
+        }
+        lookup?.cancel()
+        desired = tracks
+        queueMode = mode
         let generation = progress.generation
+        let originalID = trackID
+        let length = duration
         lookup = Task {
+            let items = await makeEntries(tracks, current: current, id: originalID, length: length)
+            guard !Task.isCancelled, generation == progress.generation,
+                player.queue.currentEntry != nil else { return }
+            syncEntry()
+            guard let selected = items.first(where: { $0.track.trackID == trackID }) else { return }
+            let previous = player.queue.entries
+            if items.map({ $0.entry.id }) == previous.map({ $0.id }) { return }
+            // Range replacement before the current item can clear iOS playback.
+            // Select the active occurrence explicitly and preserve its position.
+            let time = player.playbackTime
+            let playing = requested || player.state.playbackStatus == .playing
+            progress.request(playing)
+            preparing = true
+            defer { if generation == progress.generation { preparing = false; queueChanged?() } }
+            install(items, current: selected.entry)
+            queueChanged?()
+            applyRepeat(queueMode, complete: items.count == tracks.count)
             do {
-                let song = try await resolve(["id": id, "libraryId": libraryID])
+                try await player.prepareToPlay()
                 try Task.checkCancellation()
-                guard generation == progress.generation, player.queue.currentEntry?.id == source,
-                    song.playParameters != nil, MusicAuthorization.currentStatus == .authorized,
-                    player.state.playbackStatus != .stopped else { return }
-                let entry = MusicPlayer.Queue.Entry(song)
-                progress.stage(.init(entryID: entry.id, trackID: id, duration: song.duration ?? 0))
-                player.queue.entries.append(entry)
+                if time.isFinite && time > 0 { player.playbackTime = time }
+                if requested { try await player.play() }
+                try Task.checkCancellation()
+                if !requested { player.pause() }
             } catch {
-                // Leave the current song playing. Normal end handling retries the
-                // successor as a foreground load and reports any playback error.
-                if !Task.isCancelled { NSLog("MusicKit could not prepare the next song") }
+                if !Task.isCancelled { failure = error.localizedDescription; progress.request(false) }
             }
         }
     }
@@ -149,6 +217,8 @@ final class Playback {
     private func stop() {
         lookup?.cancel()
         lookup = nil
+        desired = []
+        queueMode = ""
         trackID = ""
         lastStatus = nil
         progress.reset()

@@ -94,6 +94,10 @@ final class LiveMusicKitService: MusicServiceProtocol {
                 track.text("kind") == "song" else { throw MusicFailure.invalid }
             try await Playback.shared.load(track, position: args[1] as? Double ?? 0,
                 paused: args[2] as? Bool ?? false, crossfade: args[3] as? Bool ?? false)
+            Playback.shared.queueChanged = { [weak self] in
+                self?.observePlayer()
+                self?.changed?()
+            }
             observePlayer()
             return ["qualityId": "system"]
         }
@@ -130,7 +134,7 @@ final class LiveMusicKitService: MusicServiceProtocol {
         default: Playback.shared.control(action, value)
         }
     }
-    func setUpcoming(_ id: String, libraryID: String) { Playback.shared.setUpcoming(id, libraryID: libraryID) }
+    func setQueue(_ tracks: [QueueTrack], mode: String) { Playback.shared.setQueue(tracks, mode: mode) }
     func state() -> Object { Playback.shared.state() }
 }
 

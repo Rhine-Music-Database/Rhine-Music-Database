@@ -9,7 +9,8 @@ struct PlaybackState {
 
     mutating func reset() {
         generation += 1
-        upcoming = nil
+        entries.removeAll()
+        currentEntry = nil
         observedPlayback = false
         requested = false
         lastPosition = 0
@@ -21,15 +22,17 @@ struct PlaybackState {
         let trackID: String
         let duration: Double
     }
-    private(set) var upcoming: Upcoming?
+    private var entries: [String: Upcoming] = [:]
+    private var currentEntry: String?
 
-    mutating func stage(_ entry: Upcoming?) {
-        upcoming = entry
+    mutating func install(_ queue: [Upcoming], current: String) {
+        entries = Dictionary(queue.map { ($0.entryID, $0) }, uniquingKeysWith: { first, _ in first })
+        currentEntry = current
     }
 
     mutating func advance(to entryID: String?) -> Upcoming? {
-        guard let next = upcoming, next.entryID == entryID else { return nil }
-        upcoming = nil
+        guard let entryID, entryID != currentEntry, let next = entries[entryID] else { return nil }
+        currentEntry = entryID
         observedPlayback = false
         lastPosition = 0
         return next

@@ -10,7 +10,7 @@ QJsonObject descriptor();
 void request(const QString &operation, const QJsonArray &arguments, std::function<void(QJsonObject)> reply);
 void observe(std::function<void()> notify);
 QVariantMap state();
-void setUpcoming(const QString &id, const QString &libraryId = {});
+void setQueue(const QJsonArray &tracks, const QString &mode);
 void control(const QString &action, double value);
 bool authorized();
 void reset();

@@ -76,9 +76,11 @@ func reset() {
 @MainActor @_cdecl("rhineMusicAuthorized")
 func authorized() -> Bool { service.authorized }
 
-@MainActor @_cdecl("rhineMusicUpcoming")
-func upcoming(_ id: UnsafePointer<CChar>, _ libraryID: UnsafePointer<CChar>) {
-    service.setUpcoming(String(cString: id), libraryID: String(cString: libraryID))
+@MainActor @_cdecl("rhineMusicQueue")
+func updateQueue(_ json: UnsafePointer<CChar>, _ mode: UnsafePointer<CChar>) {
+    let data = Data(String(cString: json).utf8)
+    guard let tracks = try? JSONDecoder().decode([QueueTrack].self, from: data) else { return }
+    service.setQueue(tracks, mode: String(cString: mode))
 }
 
 @MainActor @_cdecl("rhineMusicControl")

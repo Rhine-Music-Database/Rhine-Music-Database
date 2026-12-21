@@ -219,6 +219,9 @@ MusicPlayer::MusicPlayer(Host *host, MusicApi *api, QObject *parent)
     connect(host, &Host::appleTransitionCommitted, this, &MusicPlayer::commitAppleTransition);
 #endif
     connect(&queue, &PlaybackQueue::changed, this, [this] {
+#ifdef RHINE_MUSICKIT
+        m_appleTransitionAttempted = false;
+#else
         const auto index = queue.nextIndex(mode);
         if (!m_appleIncomingKey.isEmpty() && PlaybackQueue::identity(queue.current()) == m_appleOutgoingKey &&
             PlaybackQueue::identity(queue.at(index)) == m_appleIncomingKey) {
@@ -226,6 +229,7 @@ MusicPlayer::MusicPlayer(Host *host, MusicApi *api, QObject *parent)
             return;
         }
         invalidateAppleTransition();
+#endif
     });
 #endif
     localCovers = QJsonDocument::fromJson(host->preference("local-cover-cache").toUtf8()).object();
@@ -402,6 +406,20 @@ void MusicPlayer::loadQueue(const QJsonArray &ids, const QJsonArray &known) {
     queue.load(ids, known);
 }
 
+#ifdef RHINE_MUSICKIT
+QJsonArray MusicPlayer::appleQueue() const {
+    QJsonArray tracks;
+    for (const auto &value : queue.items()) {
+        const auto song = value.toObject();
+        if (song["provider"] == "apple" && song["kind"] == "song" &&
+            (!pauseAfterCurrentTrack || song["id"] == current["id"])) {
+            tracks.append(QJsonObject{{"id", song["id"]}, {"libraryId", song["libraryId"]}});
+        }
+    }
+    return tracks;
+}
+#endif
+
 void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bool alreadyPlaying,
                           const QJsonObject &adoptedAudio, const QString &previousTrackIdentity) {
     if (track["provider"] == "local" && !alreadyPlaying) {
@@ -456,7 +474,10 @@ void MusicPlayer::prepare(QJsonObject track, quint64 generation, bool reload, bo
         finishOnlinePlayback(track, {{"qualityId", "system"}}, reload);
         return;
     }
-    m_api->call("playback", {track, m_resumePosition.value_or(0), m_resumePaused, m_appleTransitionsEnabled},
+    auto request = track;
+    request["queue"] = appleQueue();
+    request["queueMode"] = pauseAfterCurrentTrack ? QStringLiteral("off") : mode;
+    m_api->call("playback", {request, m_resumePosition.value_or(0), m_resumePaused, m_appleTransitionsEnabled},
                 [this, track, reload](MusicReply result) {
         if (!result.ok()) {
             fail(result.error, FailureReason::Provider, result.failure);
@@ -767,21 +788,14 @@ bool MusicPlayer::tryRecoverPlayback(double position, bool requested, int retryA
 /** 当前曲目稳定起播后立即按队列顺序准备下一首，接管前保留当前曲目。 */
 void MusicPlayer::prepareAppleTransition() {
 #ifdef RHINE_MUSICKIT
-    if (!m_appleTransitionsEnabled || !m_appleIncomingKey.isEmpty() || loading || failed ||
-        pauseAfterCurrentTrack || mode == "one" || queue.isLoading() || !state["playing"].toBool() ||
-        state["buffering"].toBool() || current.isEmpty() ||
-        PlaybackQueue::identity(queue.current()) != PlaybackQueue::identity(current)) {
+    // The system queue is independent of crossfade. Preserve the visible
+    // (already shuffled) order, including entries before the current song.
+    if (m_appleTransitionAttempted || loading || failed || current.isEmpty() ||
+        state["buffering"].toBool() || PlaybackQueue::identity(queue.current()) != PlaybackQueue::identity(current)) {
         return;
     }
-    const auto index = queue.nextIndex(mode);
-    const auto next = queue.at(index);
-    if (next["provider"] != "apple" || next["kind"] != "song" || next["id"] == current["id"]) {
-        return;
-    }
-    m_appleNextIndex = index;
-    m_appleOutgoingKey = PlaybackQueue::identity(current);
-    m_appleIncomingKey = PlaybackQueue::identity(next);
-    AppleMusic::setUpcoming(next["id"].toString(), next["libraryId"].toString());
+    m_appleTransitionAttempted = true;
+    AppleMusic::setQueue(appleQueue(), pauseAfterCurrentTrack ? QStringLiteral("off") : mode);
 #elif !defined(RHINE_APP_STORE)
     if (m_appleTransitionEpoch != m_host->epoch) {
         invalidateAppleTransition();
@@ -926,11 +940,6 @@ void MusicPlayer::invalidateAppleTransition(bool keepSelection) {
     if (!keepSelection) {
         m_appleNextIndex = -1;
     }
-#ifdef RHINE_MUSICKIT
-    if (!m_appleIncomingKey.isEmpty()) {
-        AppleMusic::setUpcoming({});
-    }
-#endif
     m_appleNextAudio = {};
     m_appleOutgoingKey.clear();
     m_appleIncomingKey.clear();

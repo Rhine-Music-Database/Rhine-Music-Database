@@ -164,7 +164,13 @@ final class MockMusicKitService: MusicServiceProtocol {
         if !failure.isEmpty { throw MusicFailure.message(failure) }
     }
 
-    func setUpcoming(_ id: String, libraryID: String) { upcoming = id }
+    func setQueue(_ tracks: [QueueTrack], mode: String) {
+        upcoming = ""
+        guard let index = tracks.firstIndex(where: { $0.id == current }) else { return }
+        if mode == "one" { upcoming = current }
+        else if index + 1 < tracks.count { upcoming = tracks[index + 1].id }
+        else if mode != "off" { upcoming = tracks[0].id }
+    }
     private var time: Double { position + (started.map { clock() - $0 } ?? 0) }
 
     func control(_ action: String, _ value: Double) {

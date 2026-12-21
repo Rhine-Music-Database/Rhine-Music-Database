@@ -10,7 +10,7 @@ extern "C" {
 using Callback = void (*)(void *, const char *);
 void rhineMusicRequest(const char *, void *, Callback);
 void rhineMusicState(void *, Callback);
-void rhineMusicUpcoming(const char *, const char *);
+void rhineMusicQueue(const char *, const char *);
 void rhineMusicControl(const char *, double);
 bool rhineMusicAuthorized();
 void rhineMusicReset();
@@ -95,7 +95,7 @@ static void smokeTest() {
                 control("pause", 0);
                 control("seek", 11950);
                 if (state()["position"].toInt() != 11950) qFatal("Mock seek failed");
-                setUpcoming("102");
+                setQueue({QJsonObject{{"id", "101"}}, QJsonObject{{"id", "102"}}}, "off");
                 control("resume", 0);
                 QTimer::singleShot(300, [] {
                     const auto report = state();
@@ -128,8 +128,8 @@ QVariantMap state() {
     return result;
 }
 
-void setUpcoming(const QString &id, const QString &libraryId) {
-    rhineMusicUpcoming(id.toUtf8().constData(), libraryId.toUtf8().constData());
+void setQueue(const QJsonArray &tracks, const QString &mode) {
+    rhineMusicQueue(QJsonDocument(tracks).toJson(QJsonDocument::Compact).constData(), mode.toUtf8().constData());
 }
 
 void control(const QString &action, double value) {
