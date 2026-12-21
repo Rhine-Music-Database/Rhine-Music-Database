@@ -1611,6 +1611,7 @@ void MusicLibrary::refreshPersonalInPlace(int lane) {
                     ids.append(value.toObject()["id"]);
                 }
                 replaceLikedIDs(ids);
+                applyFavoriteStates(page);
                 totals[1] = page["total"].toInt();
                 hasMore[1] = page["more"].toBool();
                 replaceSourceList(1, nextList);
@@ -1913,6 +1914,7 @@ void MusicLibrary::loadMoreSource(int lane) {
                     ids.append(value.toObject()["id"]);
                 }
                 replaceLikedIDs(ids);
+                applyFavoriteStates(page);
                 totals[1] = page["total"].toInt();
                 hasMore[1] = page["more"].toBool();
             } else if (lane == 4) {

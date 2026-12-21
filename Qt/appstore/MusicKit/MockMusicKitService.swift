@@ -100,6 +100,13 @@ final class MockMusicKitService: MusicServiceProtocol {
         case "vip": return ["vipLevel": scenario == .unsubscribed ? "none" : "vip", "cloudLibrary": false] as Object
         case "search", "discover", "likedSongs", "likedAlbums", "artistAlbums", "trackPage":
             if scenario == .timeout { throw URLError(.timedOut) }
+            if op == "likedSongs" {
+                let songs = items("songs")
+                var result = try page(songs)
+                let ids = songs.map { $0.text("id") }
+                result["favoriteStates"] = try await perform("likedState", [ids])
+                return result
+            }
             var type = "songs"
             if op == "search" {
                 type = Resources.types[args.dropFirst().first as? String ?? ""] ?? ""

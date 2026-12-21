@@ -78,6 +78,9 @@ enum LibraryWrites {
                 "/like": "song", "/playlist/subscribe": "playlist",
                 "/artist/sub": "artist", "/album/sub": "album",
             ]
+            if route == "/like" && id.hasPrefix("library-") {
+                throw MusicFailure.message("此歌曲没有 Apple Music 目录关联，无法设为喜爱。")
+            }
             guard let kind = kinds[route], let type = Resources.types[kind],
                 !id.hasPrefix("library-")
             else { throw MusicFailure.invalid }
@@ -85,6 +88,16 @@ enum LibraryWrites {
             else { throw MusicFailure.message("请在 Apple Music 中取消收藏。") }
             _ = try await Catalog.fetch(
                 "/v1/me/favorites", ["ids[\(type)]": try Resources.identifier(id)], post: true)
+            if route == "/like" && values["inLibrary"] as? Bool == false {
+                // Adding favorites to the library is optional in iOS settings.
+                // Use the library endpoint explicitly for Rhine's combined action.
+                do {
+                    try Task.checkCancellation()
+                    _ = try await Catalog.fetch("/v1/me/library", ["ids[songs]": id], post: true)
+                } catch {
+                    throw MusicFailure.message("喜爱请求已受理，但加入资料库失败，请在 Apple Music 中确认。")
+                }
+            }
             // 202 is only an acknowledgement. Retry reads, never the write.
             for delay in [250, 750, 1500] {
                 try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000)

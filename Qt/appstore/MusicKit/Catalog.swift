@@ -155,7 +155,7 @@ enum Catalog {
         guard let type = Resources.types[kind] else { throw MusicFailure.invalid }
         let values = try ids.filter { !$0.hasPrefix("library-") }.map(Resources.identifier)
         if values.isEmpty { return [:] }
-        let response = try await fetch("\(catalog)/\(type)", ["ids": values.joined(separator: ",")])
+        let response = try await fetch("\(catalog)/\(type)", ["ids": values.joined(separator: ","), "extend": "inFavorites"])
         var states = Object()
         for row in response.rows {
             if let flag = row.object("attributes")["inFavorites"] as? Bool {
@@ -190,7 +190,16 @@ enum Catalog {
             let response = try await fetch(
                 "/v1/me/library/" + type,
                 ["limit": "50", "offset": String(start), "include": "catalog"])
-            return try Resources.page(response, offset: start)
+            var page = try Resources.page(response, offset: start)
+            if type == "songs", let items = page["items"] as? [Object] {
+                let ids = items.map { $0.text("id") }
+                // Favorite membership is independent of library membership.
+                if let country = try? await MusicDataRequest.currentCountryCode,
+                    let flags = try? await favorites("song", ids, "/v1/catalog/" + country) {
+                    page["favoriteStates"] = flags
+                }
+            }
+            return page
         case "resolveLink":
             return try Resources.resolveLink(first)
         default: break

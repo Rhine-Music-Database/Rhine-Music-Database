@@ -325,6 +325,7 @@ class MusicLibrary : public QObject {
     int trackCursor = 0;
     std::optional<QJsonArray> likedIDs;
     void replaceLikedIDs(QJsonArray values);
+    void applyFavoriteStates(const QJsonObject &page);
     void clearLikedIDs();
     void insertLikedID(QString id);
     void removeLikedID(const QString &id);
@@ -364,6 +365,7 @@ class MusicLibrary : public QObject {
     void musicClearRequested();
     void archiveCollectionCacheCleared();
     void pluginLoginSucceeded();
+    void favoriteFeedback(QString message);
 
   private:
     enum class Change { General, ArchiveSelection };

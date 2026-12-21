@@ -183,6 +183,9 @@ struct MusicKitChecks {
         _ = try await service.perform("mutate", ["/like", ["id": "101", "like": true] as Object])
         let states = try await service.perform("likedState", [["101"]]) as! Object
         precondition(states.text("101") == "subscribed")
+        let library = try await service.perform("likedSongs", [0]) as! Object
+        let flags = library.object("favoriteStates")
+        precondition(flags.text("101") == "subscribed" && flags.text("102") == "not-subscribed")
         print("MusicKit Mock scenarios passed")
     }
 #endif

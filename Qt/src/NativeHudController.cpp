@@ -58,6 +58,12 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
         [this] { m_music->player.setPaused(true); },
         [this](bool enabled) { m_music->player.setPauseAfterCurrentTrack(enabled); });
     connect(&m_sleepTimer, &SleepTimerController::changed, this, [this] { m_host->invalidate(); });
+    connect(music, &MusicLibrary::favoriteFeedback, this, [this](const QString &message) {
+        m_queueFeedback = message;
+        m_queueFeedbackTimer.start(3000);
+        emit queueFeedbackShown(message);
+        m_host->invalidate();
+    });
     const auto observeSleepTrack = [this] {
         const auto &player = m_music->player;
         const bool hasTrack = !player.current.isEmpty();
