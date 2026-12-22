@@ -355,13 +355,14 @@ jobs:
         shell: bash
         # Qt FullMode 的 Linux 构建需要 GTK 3、GStreamer、X11/Wayland 客户端开发
         # 接口、Vulkan 头文件和字体回退；行动模式需要 clang/CMake/Ninja、
-        # pkg-config、Rust 与 Node。pkg-config 名称与 linux/CMakeLists.txt
+        # pkg-config、Rust 与 Node。默认出包还使用 tar/ar/zstd 生成 deb 与
+        # pacman 包。pkg-config 名称与 linux/CMakeLists.txt
         # 和 scripts/build-flutter-linux.cjs 的启动检查保持一致。
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
             clang cmake ninja-build pkg-config file \
-            build-essential binutils libgl1-mesa-dev \
+            build-essential binutils zstd libgl1-mesa-dev \
             libasound2-dev \
             libcurl4-openssl-dev \
             libgtk-3-dev \
@@ -389,7 +390,10 @@ jobs:
       - name: Install npm dependencies
         run: npm ci --ignore-scripts --no-audit --no-fund
 
-      - name: Build Linux release bundle (shared with local)
+      - name: Test Linux package builder
+        run: npm run test:linux-package
+
+      - name: Build Linux release bundle and packages (shared with local)
         shell: bash
         env:
           # install-qt-action 把桌面 kit 根目录写到 QT_ROOT_DIR；构建脚本读取
@@ -420,6 +424,58 @@ jobs:
             exit 1
           fi
           du -sh "$bundle"
+
+      - name: Verify and stage Linux packages
+        id: packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          package_dir="build/linux/x64/release/packages"
+          shopt -s nullglob
+          debs=("$package_dir"/*.deb)
+          pacman_packages=("$package_dir"/*.pkg.tar.zst)
+          if [[ "${#debs[@]}" -ne 1 || "${#pacman_packages[@]}" -ne 1 ]]; then
+            echo "::error::Expected exactly one .deb and one .pkg.tar.zst in $package_dir"
+            ls -la "$package_dir" || true
+            exit 1
+          fi
+          deb="${debs[0]}"
+          pacman_package="${pacman_packages[0]}"
+
+          dpkg-deb --info "$deb"
+          dpkg-deb --contents "$deb" | grep -F 'usr/lib/rhine-music-database/rhine_music_database' >/dev/null
+          dpkg-deb --contents "$deb" | grep -F 'usr/bin/rhine_music_database' >/dev/null
+
+          tar --zstd -tf "$pacman_package" | grep -Fx '.PKGINFO' >/dev/null
+          tar --zstd -tf "$pacman_package" | grep -F 'usr/lib/rhine-music-database/rhine_music_database' >/dev/null
+          tar --zstd -xOf "$pacman_package" .PKGINFO > "$RUNNER_TEMP/rhine-pkginfo"
+          grep -Fx 'pkgname = rhine-music-database' "$RUNNER_TEMP/rhine-pkginfo"
+          grep -Fx 'arch = x86_64' "$RUNNER_TEMP/rhine-pkginfo"
+          grep -E '^depend = (gtk3|gstreamer|libglvnd)$' "$RUNNER_TEMP/rhine-pkginfo"
+
+          mkdir -p build/ci-artifacts/packages
+          cp "$deb" "$pacman_package" build/ci-artifacts/packages/
+          echo "deb=$(basename "$deb")" >> "$GITHUB_OUTPUT"
+          echo "pacman=$(basename "$pacman_package")" >> "$GITHUB_OUTPUT"
+          ls -lh "$deb" "$pacman_package"
+
+      - name: Upload Linux DEB package
+        uses: actions/upload-artifact@v4
+        with:
+          name: RMD-linux-x64-deb
+          path: build/ci-artifacts/packages/${{ steps.packages.outputs.deb }}
+          if-no-files-found: error
+          # .deb 已压缩，artifact 不再重复压缩。
+          compression-level: 0
+
+      - name: Upload Linux pacman package
+        uses: actions/upload-artifact@v4
+        with:
+          name: RMD-linux-x64-pacman
+          path: build/ci-artifacts/packages/${{ steps.packages.outputs.pacman }}
+          if-no-files-found: error
+          # .pkg.tar.zst 已压缩，artifact 不再重复压缩。
+          compression-level: 0
 
       - name: Stage release bundle as RMD-linux-x64-bundle
         id: bundle

@@ -134,9 +134,9 @@ flowchart TD
 
 1. 先确定所有者。公共模型和业务不得反向依赖 HUD。新增源码进入对应清单，平台或可选实现用 `target_sources` 加到实际目标。跨目标影响类布局的定义必须传播到所有使用方。
 2. 每个可选模块使用同一条件控制依赖获取、源文件及 MOC、链接、入口和回归目标。涉及 QML 时在 `qt_add_qml_module` 前筛选文件，同时检查资源与创建路径。涉及权限时同步平台 manifest/plist。外置程序须同步处理暂存、签名、许可证及增量包残留。
-3. Android 产物只走 `npm run build:flutter:android`；Linux bundle 只走 `npm run build:flutter:linux`。两者都会校验关键产物，不能靠裸 Flutter 命令或旧 `npm run build` / `npm run build:ios` 替代。
+3. Android 产物只走 `npm run build:flutter:android`；Linux bundle 与默认的 `.deb`/pacman 包只走 `npm run build:flutter:linux`。两者都会校验关键产物，不能靠裸 Flutter 命令或旧 `npm run build` / `npm run build:ios` 替代。
 4. 修改 Qt 原生模块后用独立目录对照默认与裁剪配置，检查编译图、二进制、界面、资源和依赖。桌面对应 `node --test scripts/test-distribution.cjs`、[成品检查](../scripts/check-distribution.cjs) 与离线自测；Android 通过 `scripts/audit-android.py` 与实机验证。静态扫描不能替代真实链接、设备或音频输出验收。
-5. CI 当前包含 Android arm64 与 Linux x64 bundle 两条 job：前者调用 `npm run build:flutter:android` 并上传未签名 APK；后者调用 `npm run build:flutter:linux` 并校验 bundle 同时含 Flutter、Flick、Qt FullMode、Qt 播放服务、平台插件与资源。
+5. CI 当前包含 Android arm64 与 Linux x64 两条 job：前者调用 `npm run build:flutter:android` 并上传未签名 APK；后者调用 `npm run build:flutter:linux`，校验 bundle 同时含 Flutter、Flick、Qt FullMode、Qt 播放服务、平台插件与资源，并上传默认生成的 Debian `.deb`、pacman `.pkg.tar.zst` 及 bundle 压缩包。
 
 ## 5. 后续阶段
 
