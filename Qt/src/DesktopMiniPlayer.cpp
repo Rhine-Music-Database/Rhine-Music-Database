@@ -1861,7 +1861,7 @@ void DesktopMiniPlayer::refresh() {
     if (!m_status.isEmpty()) {
         accessible += QStringLiteral("，") + m_status;
     }
-    if (!m_lyricText.isEmpty()) {
+    if (m_status.isEmpty() && !m_lyricText.isEmpty()) {
         accessible += QStringLiteral("，歌词：") + m_lyricText;
     }
     setAccessibleDescription(accessible);
@@ -1875,7 +1875,7 @@ void DesktopMiniPlayer::refresh() {
     if (!m_status.isEmpty()) {
         tooltip += QStringLiteral(" · ") + m_status;
     }
-    if (!m_lyricText.isEmpty()) {
+    if (m_status.isEmpty() && !m_lyricText.isEmpty()) {
         tooltip += QStringLiteral("\n歌词：") + m_lyricText;
     }
     tooltip += QStringLiteral("\n拖动空白处移动 · 拖动四角切换形态 · Esc 返回完整播放器");
