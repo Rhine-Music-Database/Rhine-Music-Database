@@ -125,3 +125,5 @@
 	shallow = true
 	ignore = untracked
 	pinned-commit = 4700b077291bd488cac1f9bfb8c6553906870854
+[submodule "third_party.soundex"]
+	pinned-commit = ef8026b0958841471f6a348cdc3730ec9a2ef359
