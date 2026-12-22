@@ -23,10 +23,10 @@ struct SongActions {
 };
 
 struct Model {
-    double x;
-    double width;
-    bool dark;
-    bool local;
+    double x = 0.0;
+    double width = 0.0;
+    bool dark = false;
+    bool local = false;
     QString id;
     QString title;
     QStringList titleLines;
