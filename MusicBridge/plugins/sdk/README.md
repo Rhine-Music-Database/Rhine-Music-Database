@@ -6,7 +6,7 @@
 
 - manifest/descriptor schemaVersion：`2`
 - 宿主当前插件 API `2.1`，继续支持 API `2.0`
-- 运行时：Android 进程内 `libnode` 18
+- 运行时：Android 行动模式使用进程内 `libnode` 18，Linux 行动模式使用随包或 PATH 中的 Node；Qt FullMode 使用独立桌面 Worker
 - 插件入口：CommonJS 单文件 `plugin.cjs`（源码可以是 ESM，由构建器打包）
 
 ---
@@ -62,7 +62,7 @@ Qt 侧播放服务、媒体策略和音频链路见
 
 ### 1.2 core-only 与 full
 
-- 默认构建是 core-only：只带本地音乐和内置来源，不包含任何第三方插件。
+- 默认构建是 core-only：只带内置来源，不包含任何第三方插件；Android/Linux LiteMode 还会额外注册内置的 `cli` 终端平台（不属于 SDK 插件）。
 - `--plugins=full` 会把构建期的第三方插件打进便利产物。
 - 用户安装的插件放在应用数据目录 `<data>/plugins/<id>`；用户目录中的同 id 插件优先于构建期插件。
 - `<data>/plugins-state.json` 的 `{ "disabled": ["id"] }` 控制启用/禁用；禁用的插件不会出现在 Registry。

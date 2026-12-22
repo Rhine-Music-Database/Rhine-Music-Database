@@ -889,6 +889,12 @@ void NativeScene::trimMemory() {
     m_picking.trimMemory();
 }
 bool NativeScene::review(QString mode) {
+    // 离线验收可在场景模式后附加 -dark 或 -glass，直接取得对应配色与外壳的画面。
+    const bool glassReview = mode.endsWith("-glass");
+    const bool darkReview = glassReview || mode.endsWith("-dark");
+    if (darkReview) {
+        mode.chop(glassReview ? 6 : 5);
+    }
     m_last = -1.;
     m_clock = 0;
     m_archiveOverviewCamera = 0;
@@ -910,8 +916,11 @@ bool NativeScene::review(QString mode) {
     m_aoProjection = Matrix::perspective(34, m_width / m_height, 5, 300);
     m_decryption = {};
     m_theme = {};
-    if (m_glassCase) {
+    if (darkReview || m_glassCase) {
         m_theme.set(true, m_clock, archiveStableCell(m_actor.cell), true);
+    }
+    if (glassReview) {
+        setGlassCase(true);
     }
     m_scanTime = 29.1;
     m_scanBlend = 0;

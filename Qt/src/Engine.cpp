@@ -1377,7 +1377,7 @@ void Engine::playSurfaceSound(bool opened) {
  */
 void Engine::submitForm(QString account, QString captcha) {
     QJsonObject values;
-    if (app->hud.modal == "login") {
+    if (app->hud.loginSessionOpen()) {
         values = {{"account", account}, {"captcha", captcha}};
     } else {
         values = {{"name", account}};
@@ -1447,7 +1447,7 @@ int Engine::frameIntervalMs() const {
 }
 
 void Engine::sendLoginCode(QString phone) {
-    if (app->hud.modal == "login" && app->music.isSmsLogin()) {
+    if (app->hud.loginSessionOpen() && app->music.isSmsLogin()) {
         app->music.sendLoginCode(phone);
         wake();
     }
@@ -2847,7 +2847,7 @@ void Engine::step(double seconds) {
 #else
     constexpr bool spotlightGlass = false;
 #endif
-    if ((scene.glassCase() || spotlightGlass) && m_renderWindow) {
+    if (!app->hud.onboardingVisible() && (scene.glassCase() || spotlightGlass) && m_renderWindow) {
         const auto api = m_renderWindow->rendererInterface()->graphicsApi();
         if (scene.glassCase() && m_width > m_height && api != QSGRendererInterface::Metal &&
             api != QSGRendererInterface::Unknown && api != QSGRendererInterface::Null) {
@@ -3336,6 +3336,96 @@ void Engine::snapshot(QString path) {
     if (file.open(QIODevice::WriteOnly)) {
         file.write(QJsonDocument(m_frame).toJson());
     }
+}
+/**
+ * 只渲染外壳模型并输出透明背景图。去掉地板与书架，关闭雾化，同一画面在黑、白两种纯色底上各渲染一次，
+ * 由两次的差值还原每个像素的透明度和颜色，所以玻璃等半透明部分也保留正确的透明度。
+ * 结果按有像素的范围裁切并缩小，写入 qt-model.png。
+ */
+void Engine::snapshotModel(QString path) {
+    if (m_frame.isEmpty()) {
+        return;
+    }
+    QDir().mkpath(path);
+    const QSize size(3840, 2160);
+    auto frame = m_frame;
+    QJsonArray draws;
+    for (const auto &entry : frame["draws"].toArray()) {
+        // 外壳各部件使用负数编号，地板和书架实例使用正数。
+        if (entry.toObject()["id"].toInt() < 0) {
+            draws.append(entry);
+        }
+    }
+    frame["draws"] = draws;
+    frame["fogNear"] = 1e6;
+    frame["fogFar"] = 2e6;
+#ifdef Q_OS_DARWIN
+    const auto settings = renderConfiguration.snapshot();
+#endif
+    const auto render = [&](double level) {
+        frame["background"] = QJsonArray{level, level, level};
+        frame["fogColor"] = QJsonArray{level, level, level};
+#ifdef Q_OS_DARWIN
+        auto image = renderReference(root(), frame, m_current, cover(), size, scene.drawBuffers, nullptr,
+                                     &settings, m_archiveSpineColors);
+#else
+        auto image = renderReference(root(), frame, m_current, cover(), size, scene.drawBuffers, nullptr,
+                                     nullptr, m_archiveSpineColors);
+#endif
+        return image.convertToFormat(QImage::Format_RGBA8888);
+    };
+    const auto onBlack = render(0.);
+    const auto onWhite = render(1.);
+    if (onBlack.size() != onWhite.size() || onBlack.isNull()) {
+        return;
+    }
+    // 渲染器输出会改变纯白底的亮度。左上角没有模型，用它测得白底实际对应的灰度作为全透明基准。
+    const auto *cornerBlack = onBlack.constScanLine(0);
+    const auto *cornerWhite = onWhite.constScanLine(0);
+    const int whiteResponse = std::max(
+        1, (cornerWhite[0] - cornerBlack[0] + cornerWhite[1] - cornerBlack[1] + cornerWhite[2] - cornerBlack[2]) /
+               3);
+    QImage matte(onBlack.size(), QImage::Format_RGBA8888_Premultiplied);
+    int left = matte.width();
+    int top = matte.height();
+    int right = -1;
+    int bottom = -1;
+    for (int y = 0; y < matte.height(); ++y) {
+        const auto *black = onBlack.constScanLine(y);
+        const auto *white = onWhite.constScanLine(y);
+        auto *output = matte.scanLine(y);
+        for (int x = 0; x < matte.width(); ++x) {
+            const int offset = x * 4;
+            const int difference = (white[offset] - black[offset] + white[offset + 1] - black[offset + 1] +
+                                    white[offset + 2] - black[offset + 2]) /
+                                   3;
+            const int alpha = std::clamp(255 - difference * 255 / whiteResponse, 0, 255);
+            // 黑底渲染结果就是已乘透明度的颜色，直接作为预乘像素。
+            output[offset] = std::min<int>(black[offset], alpha);
+            output[offset + 1] = std::min<int>(black[offset + 1], alpha);
+            output[offset + 2] = std::min<int>(black[offset + 2], alpha);
+            output[offset + 3] = alpha;
+            if (alpha > 8) {
+                left = std::min(left, x);
+                right = std::max(right, x);
+                top = std::min(top, y);
+                bottom = std::max(bottom, y);
+            }
+        }
+    }
+    if (right < left || bottom < top) {
+        return;
+    }
+    constexpr int margin = 24;
+    const QRect bounds = QRect(QPoint(left, top), QPoint(right, bottom))
+                             .adjusted(-margin, -margin, margin, margin)
+                             .intersected(matte.rect());
+    auto cropped = matte.copy(bounds);
+    constexpr int outputWidth = 1100;
+    if (cropped.width() > outputWidth) {
+        cropped = cropped.scaledToWidth(outputWidth, Qt::SmoothTransformation);
+    }
+    cropped.convertedTo(QImage::Format_ARGB32).save(path + "/qt-model.png");
 }
 /** 独立包离线验收直接检查原生状态、原始模型与实际 QRhi 输出，不创建脚本引擎。 */
 int Engine::selfTest() {

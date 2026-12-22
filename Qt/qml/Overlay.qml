@@ -49,6 +49,7 @@ Item {
     readonly property bool glassPage: (width > height || rhine.state.spotlightSearch === true) && rhine.state.glassPage === true
     readonly property real textScale: rhine.state.textScale || 1
     readonly property bool phoneLogin: rhine.state.phoneLogin === true
+    readonly property bool guideVisible: rhine.state.onboarding?.visible === true
     // 背景和原生按钮共用快捷键层。手机号表单可输入时，离屏宿主可以从该层补回焦点。
     readonly property bool phoneLoginNeedsFocus: phoneLogin && accountField.visible && !accountField.readOnly &&
         !accountField.activeFocus && !captchaField.activeFocus
@@ -59,10 +60,18 @@ Item {
 
     // 原 Main.qml 直接引用组件内部的 id，拆层后改为函数调用，效果等价。
     function focusInputLayer() {
+        if (guideLoader.item && overlay.guideVisible) {
+            guideLoader.item.forceActiveFocus();
+            return;
+        }
         inputLayer.forceActiveFocus();
     }
     // 离屏窗口失去焦点后按当前面板恢复，不能把输入框焦点一律交回快捷键层。
     function restoreInputFocus() {
+        if (guideLoader.item && overlay.guideVisible) {
+            guideLoader.item.forceActiveFocus();
+            return;
+        }
         if (settingsSearchInput.visible && rhine.state.settingsSearchFocus) {
             settingsSearchInput.forceActiveFocus();
             return;
@@ -211,6 +220,7 @@ Item {
     // 透明 QML 输入层使用原舞台坐标；可见画面由同一份字形和材质绘制。
     MouseArea {
         id: inputLayer
+        enabled: !overlay.guideVisible
         anchors.fill: parent
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton
@@ -305,6 +315,7 @@ Item {
     }
     Item {
         id: controls
+        visible: !overlay.guideVisible
         width: overlay.stageWidth
         height: 1080
         scale: overlay.stageScale
@@ -382,7 +393,7 @@ Item {
                     anchors.fill: parent
                     active: hitItem.modelData.toolbar === true
                     sourceComponent: Rectangle {
-                        radius: 9
+                        radius: rhine.state.glassCase === true ? height / 2 : 9
                         color: rhine.state.dark ? "#ffffff" : "#131c18"
                         opacity: hitMouse.pressed ? 0.16 : hitMouse.containsMouse ? 0.09 : 0
                         Behavior on opacity {
@@ -457,6 +468,7 @@ Item {
     }
     // 页面按钮由 controls 绘制；仲裁层位于其上方，但输入框和弹层仍在其上层。
     TouchInput {
+        enabled: !overlay.guideVisible
         stage: overlay
         backend: rhine
     }
@@ -750,6 +762,11 @@ Item {
             width: searchInput.width
             height: searchInput.height
             readonly property bool nativeGlass: overlay.glassPage && rhine.state.nativeGlassPage === true
+            readonly property bool glassCapsule: overlay.glassPage && !searchInput.spotlightSearch
+            topLeftRadius: glassCapsule ? height / 2 : 0
+            bottomLeftRadius: glassCapsule ? height / 2 : 0
+            topRightRadius: glassCapsule && !searchInput.playlistSearch ? height / 2 : 0
+            bottomRightRadius: glassCapsule && !searchInput.playlistSearch ? height / 2 : 0
             color: nativeGlass && rhine.state.glassInsetColor
                 ? rhine.state.glassInsetColor : (rhine.state.dark ? "#ffffff" : "#141613")
             // 玻璃遮罩下由 Qt 补齐输入区域的底色，保留文字、光标及输入法绘制。
@@ -764,6 +781,7 @@ Item {
             readonly property bool modalSearch: rhine.state.modal === "search" || rhine.state.modal === "saved"
             readonly property bool searchSessionActive: modalSearch || playlistSearch
             readonly property bool aggregateSearch: rhine.state.aggregateSearch === true
+            readonly property bool spotlightSearch: rhine.state.spotlightSearch === true
             property bool wasSessionActive: false
             readonly property real inputOffset: playlistSearch ? 0 : (rhine.state.modalOffset || 0)
             readonly property real searchFontSize: {
@@ -794,7 +812,7 @@ Item {
                 return "搜索歌曲、歌手、专辑或歌单";
             }
             readonly property color searchTextColor: {
-                if (overlay.compactGlass) {
+                if (rhine.state.glassCase === true) {
                     return "#ecf1f8";
                 }
                 if (modalSearch || playlistSearch) {
@@ -943,7 +961,7 @@ Item {
                 leftPadding: searchInput.leftPadding
                 verticalAlignment: Text.AlignVCenter
                 color: {
-                    if (overlay.compactGlass) {
+                    if (rhine.state.glassCase === true) {
                         return "#9aa8be";
                     }
                     if (rhine.state.modal === "search" || rhine.state.modal === "saved") {
@@ -967,6 +985,7 @@ Item {
         y: region ? region.y * overlay.stageScale : 0
         width: region ? region.width * overlay.stageScale : 0
         height: region ? region.height * overlay.stageScale : 0
+        radius: (overlay.glassPage || overlay.compactGlass) ? height / 2 : 0
         color: overlay.compactLayout ? "transparent"
             : overlay.glassPage && rhine.state.glassInsetColor ? rhine.state.glassInsetColor
             : (rhine.state.dark ? "#222924" : "#f0efe5")
@@ -974,6 +993,9 @@ Item {
         border.color: {
             if (settingsSearchInput.activeFocus) {
                 return (overlay.compactGlass || overlay.glassPage) ? "#6eb4ff" : "#d5a348";
+            }
+            if (overlay.glassPage) {
+                return rhine.state.dark ? Qt.rgba(1, 1, 1, 0.16) : Qt.rgba(0.09, 0.13, 0.20, 0.16);
             }
             return rhine.state.dark ? "#596052" : "#a4aa9a";
         }
@@ -984,7 +1006,7 @@ Item {
             visible: settingsSearchInput.text.length === 0 && !settingsSearchInput.preeditText
             font: settingsSearchInput.font
             color: {
-                if (overlay.compactGlass) {
+                if (rhine.state.glassCase === true) {
                     return "#9aa8be";
                 }
                 if (overlay.compactLayout) {
@@ -1014,7 +1036,7 @@ Item {
             font.pixelSize: (overlay.compactLayout ? 14 : 16) * settingsSearchBackground.designUnit *
                 overlay.textScale
             color: {
-                if (overlay.compactGlass) {
+                if (rhine.state.glassCase === true) {
                     return "#ecf1f8";
                 }
                 if (overlay.compactLayout) {
@@ -1068,6 +1090,54 @@ Item {
         }
     }
 
+    Loader {
+        id: guideLoader
+        anchors.fill: parent
+        z: 998
+        active: false
+        visible: active
+        enabled: overlay.guideVisible
+        opacity: 1
+        sourceComponent: Onboarding {
+            backend: rhine
+        }
+        NumberAnimation {
+            id: guideFade
+            target: guideLoader
+            property: "opacity"
+            to: 0
+            duration: rhine.state.reduced === true ? 0 : 240
+            easing.type: Easing.OutCubic
+            onStopped: {
+                if (!overlay.guideVisible) {
+                    guideLoader.active = false;
+                    Qt.callLater(overlay.focusInputLayer);
+                }
+            }
+        }
+        function syncVisible() {
+            if (overlay.guideVisible) {
+                guideFade.stop();
+                guideLoader.active = true;
+                guideLoader.opacity = 1;
+                Qt.callLater(overlay.focusInputLayer);
+            } else if (guideLoader.item) {
+                if (rhine.state.reduced === true) {
+                    guideLoader.active = false;
+                    Qt.callLater(overlay.focusInputLayer);
+                } else {
+                    guideFade.restart();
+                }
+            }
+        }
+        Component.onCompleted: syncVisible()
+        Connections {
+            target: overlay
+            function onGuideVisibleChanged() {
+                guideLoader.syncVisible();
+            }
+        }
+    }
     // macOS 沉浸式透明顶栏
     Item {
         id: macTitleBarDragArea

@@ -67,6 +67,9 @@ bool MusicLibrary::commentsAvailable() const {
 }
 
 bool MusicLibrary::canMutate(const QString &route) const {
+    if (isLocal()) {
+        return route == QStringLiteral("/like");
+    }
     if (isSiren()) {
         return QStringList{"/like", "/playlist/create", "/playlist/name/update", "/playlist/delete",
                            "/playlist/tracks"}
@@ -147,6 +150,10 @@ void MusicLibrary::resetLikeState() {
     writeLoading = false;
     ++m_playbackLikeGeneration;
     m_playbackLikeContext.clear();
+    if (isLocal()) {
+        invalidateSongLikedCache();
+        return;
+    }
     clearLikedIDs();
     lists[1] = {};
     totals[1] = 0;
@@ -179,6 +186,10 @@ std::optional<bool> MusicLibrary::songLiked(const QJsonObject &value) const {
     if (isSiren()) {
         return remember(likedIDs ? std::optional<bool>(hasLikedID(value["id"].toString())) : std::nullopt);
     }
+    if (isLocal()) {
+        return remember(collections ? std::optional<bool>(collections->isLiked(value["id"].toString()))
+                                    : std::nullopt);
+    }
     if (uid.isEmpty() || !canMutate("/like")) {
         return remember(std::nullopt);
     }
@@ -197,7 +208,7 @@ std::optional<bool> MusicLibrary::songLiked(const QJsonObject &value) const {
 
 /** 为正在播放的歌曲补齐喜欢状态 */
 void MusicLibrary::refreshPlaybackLike() {
-    if (isSiren()) {
+    if (isSiren() || isLocal()) {
         return;
     }
     const auto track = player.current;
@@ -354,6 +365,24 @@ void MusicLibrary::like(QJsonObject value) {
         }
         totals[1] = int(ids.size());
         hasMore[1] = likedCursor < totals[1];
+        status = enabled ? QStringLiteral("已加入喜欢的歌曲") : QStringLiteral("已从喜欢的歌曲移除");
+        changed();
+        return;
+    }
+    if (isLocal()) {
+        ensureLocalCollections();
+        const auto id = value.value("id").toString();
+        if (value.value("kind").toString() != "song" || value.value("provider").toString(provider) != provider ||
+            id.isEmpty() || !local || MusicData::indexOfId(local->songs(), id) < 0) {
+            return;
+        }
+        const bool enabled = !collections->isLiked(id);
+        if (!collections->setLiked(id, enabled)) {
+            status = QStringLiteral("无法写入本地收藏");
+            changed();
+            return;
+        }
+        refreshLocal();
         status = enabled ? QStringLiteral("已加入喜欢的歌曲") : QStringLiteral("已从喜欢的歌曲移除");
         changed();
         return;
