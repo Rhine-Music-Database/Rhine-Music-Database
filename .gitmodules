@@ -120,8 +120,8 @@
 	pinned-commit = b5c8f996196ba4aa6d8f97e52b5d3b6e70f7e4e2
 [submodule "third_party/soundex"]
 	path = third_party/soundex
-	url = https://github.com/backrunner/soundex.git
-	branch = main
+	url = https://huggingface.co/Aibeto/soundex
+	branch = hf
 	shallow = true
 	ignore = untracked
-	pinned-commit = dc6753dd33bf50c54de877c97e1817d3ea48e686
+	pinned-commit = 2d691ccf6deaa3f7e74d88d5aad3ef0579ad4570
