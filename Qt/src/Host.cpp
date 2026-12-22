@@ -1,7 +1,13 @@
 #include "fg/FgConfig.h"
 #include "Host.h"
+#ifdef RHINE_MUSICKIT
+#include "AppleMusic.h"
+#endif
 #if RHINE_DSP
 #include "DspSettings.h"
+#endif
+#if RHINE_REHEARSAL
+#include "RehearsalFiles.h"
 #endif
 #if RHINE_SENTRY
 #include "SentryTelemetry.h"
@@ -439,6 +445,26 @@ Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConne
     connect(&installer, &PluginInstallSession::pluginInstallConfirmation, this, &Host::pluginInstallConfirmation);
     connect(&installer, &PluginInstallSession::pluginInstallFinished, this, &Host::pluginInstallFinished);
     provider = m_musicProviders->defaultProvider();
+#ifdef RHINE_MUSICKIT
+    if (!offline && !remote) {
+        AppleMusic::observe(
+            [owner = QPointer(this)] {
+                if (owner) {
+                    emit owner->mediaChanged();
+                }
+            },
+            [owner = QPointer(this)] {
+                if (owner) {
+                    emit owner->appleSubscriptionChanged();
+                }
+            },
+            [owner = QPointer(this)] {
+                if (owner) {
+                    emit owner->appleLibraryChanged();
+                }
+            });
+    }
+#endif
     if (remote) {
         connect(remote, &PlaybackConnection::pluginRuntimeFailed, this, &Host::markPluginRuntimeFailure);
         connect(remote, &PlaybackConnection::storageInvalidated, this, [this] { clearNetworkImages(); });
@@ -518,7 +544,7 @@ Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConne
 #endif
         }
     }
-    if (persistPlatformCredentials) {
+    if (PlatformFeatures::ExternalPlugins && persistPlatformCredentials) {
         credentials = migrateCredential(QJsonDocument::fromJson(platformCredential()).object());
     }
     if (offline || remote) {
@@ -658,6 +684,60 @@ void Host::requestJson(QString route, QJsonObject values, JsonReply callback) {
                               callback({{"body", QJsonObject{{"code", 200}, {"value", value}}}}, error);
                           }
                       });
+#elif defined(RHINE_MUSICKIT)
+    // MusicKit manages authorization and caching of personalized responses. Never
+    // enqueue these operations on the disabled plugin runtime or store their tokens.
+    const auto nativeOperation = route.section('/', 3, 3);
+    if (offline || route != "/native/apple/" + nativeOperation || provider != "apple" ||
+        !ProviderRegistry::instance().descriptor("apple")["operations"].toObject()[nativeOperation].toBool()) {
+        callback({}, QStringLiteral("此版本仅支持 Apple Music"));
+        return;
+    }
+    if (!authenticated() && nativeOperation != "loginBegin" && nativeOperation != "account") {
+        callback({}, QStringLiteral("请先连接 Apple Music"));
+        return;
+    }
+    const auto args = values["args"].toArray();
+    const bool forceRead = values["_bypassCache"].toBool();
+    const auto ticket = appleResponses.lookup(cacheManager(), epoch, nativeOperation, args, forceRead);
+    appleResponses.resolve(
+        cacheManager(), ticket, forceRead,
+        [this, nativeOperation, args, callback = std::move(callback),
+         requestEpoch = epoch](const AppleResponseCache::Read &read) {
+            if (stopped || epoch != requestEpoch) {
+                return;
+            }
+            if (!read.hit.isEmpty()) {
+                callback({{"body", read.hit}, {"_metadataCacheHit", true}}, {});
+                return;
+            }
+            const bool trace = audioDiagnosticsEnabled && nativeOperation == "playback";
+            const int session = playbackDiagnostics.session();
+            const int serial = trace ? ++diagnosticRequestSerial : 0;
+            if (trace) {
+                recordPlaybackDiagnostic("request-start", {{"operation", 1}, {"requestSerial", serial}});
+            }
+            AppleMusic::request(nativeOperation, args,
+                                [owner = QPointer(this), callback = std::move(callback), trace, session,
+                                 serial, read](QJsonObject body) {
+                                    if (owner && !owner->stopped) {
+                                        owner->appleResponses.finish(owner->cacheManager(), read, body);
+                                        if (trace && session == owner->playbackDiagnostics.session()) {
+                                            owner->recordPlaybackDiagnostic(
+                                                "request-finish", {{"operation", 1},
+                                                                   {"requestSerial", serial},
+                                                                   {"serviceCode", body["code"]},
+                                                                   {"musicKitStage", body["musicKitStage"]},
+                                                                   {"musicKitError", body["musicKitError"]}});
+                                        }
+                                        if (body.isEmpty()) {
+                                            callback({}, QStringLiteral("Apple Music 响应无效"));
+                                        } else {
+                                            callback({{"body", body}}, {});
+                                        }
+                                    }
+                                });
+        });
     return;
 #endif
     // 跳过缓存标记只作用于宿主层，不在缓存键和下游插件参数中透传。
@@ -1045,6 +1125,9 @@ bool Host::authenticated() const {
     return hasCredential(provider);
 }
 bool Host::hasCredential(QString value) const {
+#ifdef RHINE_MUSICKIT
+    return !offline && value == "apple" && preference("apple-connected") == "on" && AppleMusic::authorized();
+#endif
     if (remote) {
         return remote->snapshot()["credentials"].toObject()[value].toBool();
     }
@@ -1191,6 +1274,9 @@ bool Host::pluginEnabled(QString id) const {
 }
 
 bool Host::pluginSupportsLogin(const QString &id) const {
+#ifdef RHINE_MUSICKIT
+    return id == "apple";
+#endif
     return m_musicProviders->catalog().pluginSupportsLogin(id);
 }
 
@@ -1285,6 +1371,13 @@ void Host::reloadPlugins() {
     emit invalidated();
 }
 QString Host::saveCredential() {
+#ifdef RHINE_MUSICKIT
+    if (!AppleMusic::authorized()) {
+        return QStringLiteral("Apple Music 尚未授权");
+    }
+    setPreference("apple-connected", "on");
+    return {};
+#endif
     if (remote) {
         return remote->call("host.saveCredential")["value"].toString();
     }
@@ -1307,6 +1400,15 @@ void Host::logout() {
         return;
     }
     mediaControl("stop");
+#ifdef RHINE_MUSICKIT
+    appleResponses.clear();
+    if (m_cacheManager) {
+        m_cacheManager->clear("metadata", [](QJsonObject) {});
+        m_cacheManager->clear("lyrics", [](QJsonObject) {});
+    }
+    AppleMusic::reset();
+    setPreference("apple-connected", "");
+#endif
     AccountService::logout(credentials, provider, providerVariant);
     ++epoch;
     // 结束进程同时关闭插件的长连接；其他来源的持久凭据仍保留。
@@ -1315,7 +1417,7 @@ void Host::logout() {
     images.clear();
     thumbnailImages.clear();
     coverFlights.clear();
-    if (!offline && persistPlatformCredentials) {
+    if (PlatformFeatures::ExternalPlugins && !offline && persistPlatformCredentials) {
         if (AccountService::hasStoredCredentials(credentials)) {
             saveCredential();
         } else {
@@ -1381,6 +1483,15 @@ void Host::lookupArchiveSpineColor(const QString &url, std::function<void(QColor
 }
 
 void Host::loadCover(QString input, TextReply callback, int maximumDimension, bool allowPlaybackOnly) {
+#ifdef USE_MUSICKIT_MOCK
+    if (input == "mock://cover/blue" || input == "mock://cover/orange") {
+        QImage cover(256, 256, QImage::Format_RGB32);
+        cover.fill(input.endsWith("blue") ? 0xff295ca6 : 0xffed7738);
+        images.insert(input, new QImage(cover), int(cover.sizeInBytes()));
+        callback(input);
+        return;
+    }
+#endif
     const bool thumbnail = maximumDimension <= CoverThumbnailDimension;
     const auto dimension = std::clamp(maximumDimension, CoverThumbnailDimension, 1024);
     // 后台默认只保留封面地址；系统媒体控件需要封面文件时显式放行解码。
@@ -1640,6 +1751,9 @@ void Host::trimMemory(const QStringList &retainedImages) {
         }
     }
     // 请求结果仍可从磁盘按需读取；保留当前 HUD 图片，避免恢复后二维码或封面空白。
+#ifdef RHINE_MUSICKIT
+    appleResponses.trimMemory();
+#endif
     cache.clear();
     images.clear();
     thumbnailImages.clear();
@@ -1731,8 +1845,37 @@ bool Host::mediaLoad(QString url, bool alternative, double position, bool paused
     return mediaLoadWithCache(std::move(url), alternative, position, paused, {});
 }
 
+#if RHINE_REHEARSAL
+// 仅已验证的临时混音可按本地文件打开。原来源、账号和音频缓存保持不变。
+bool Host::loadContinuousMix(const QString &path, const QString &preset, double position, bool paused,
+                             double pendingFraction) {
+    const auto file = RehearsalFiles::continuousFile(path, preset);
+    if (remote || file.isEmpty()) {
+        return false;
+    }
+    if (pendingFraction >= 0.) {
+        // 原曲未提供时长时，先从已完成的整曲清单换算时间，再启动解码器。
+        const auto manifest = RehearsalFiles::manifestPath(QFileInfo(file).dir().filePath("manifest.json"));
+        // The manifest includes activity for the entire song. Use the same bounded reader as the queue.
+        if (manifest.isEmpty()) {
+            return false;
+        }
+        const auto duration = RehearsalFiles::readObject(manifest)["durationMs"].toDouble();
+        if (duration <= 0.) {
+            return false;
+        }
+        position = duration * pendingFraction;
+    }
+    ensureAudioPlayer();
+    return audio->load(QUrl::fromLocalFile(file).toString(), offline, false, "local", position, paused);
+}
+#endif
+
 bool Host::mediaLoadWithCache(QString url, bool alternative, double position, bool paused,
-                              AudioPlayer::CacheOptions cacheOptions) {
+                              AudioPlayer::CacheOptions cacheOptions, double initialFraction) {
+#ifdef RHINE_MUSICKIT
+    return false;
+#endif
     if (remote) {
         lastMediaLoad = MediaLoadFailure::None;
         return remote
@@ -1746,13 +1889,13 @@ bool Host::mediaLoadWithCache(QString url, bool alternative, double position, bo
 #if RHINE_SENTRY
     auto *trace = RhineSentry::beginPlaybackPreparation();
     const bool prepared =
-        audio->load(url, offline, alternative, provider, position, paused, std::move(cacheOptions));
+        audio->load(url, offline, alternative, provider, position, paused, std::move(cacheOptions), initialFraction);
     lastMediaLoad = prepared ? MediaLoadFailure::None : audio->lastLoadFailure();
     RhineSentry::finishPlaybackPreparation(trace, prepared);
     return prepared;
 #else
     const bool prepared =
-        audio->load(url, offline, alternative, provider, position, paused, std::move(cacheOptions));
+        audio->load(url, offline, alternative, provider, position, paused, std::move(cacheOptions), initialFraction);
     lastMediaLoad = prepared ? MediaLoadFailure::None : audio->lastLoadFailure();
     return prepared;
 #endif
@@ -1793,6 +1936,13 @@ void Host::cancelAppleTransition() {
 #endif
 
 void Host::mediaControl(QString action, double value) {
+#ifdef RHINE_MUSICKIT
+    if (!offline) {
+        AppleMusic::control(action, value);
+        emit mediaChanged();
+    }
+    return;
+#endif
     if (remote) {
         remote->call("host.mediaControl", {{"action", action}, {"value", value}});
         return;
@@ -1861,7 +2011,11 @@ bool Host::isMusicPlaybackRequested() const {
         const bool preparing = snapshot.value("preparingPlayback").toBool(snapshot.value("loading").toBool());
         return preparing || state.value("playing").toBool() || state.value("requested").toBool();
     }
+#ifdef RHINE_MUSICKIT
+    return !offline && AppleMusic::state().value("requested").toBool();
+#else
     return audio && audio->isPlaybackRequested();
+#endif
 }
 
 void Host::setMediaMode(const QString &value) {
@@ -1874,7 +2028,11 @@ void Host::setMediaStatus(const QString &value) {
 
 /** 平台媒体快照：音频状态 + 播放服务维护的模式/状态，界面与播放器拿到的是原始状态。 */
 QVariantMap Host::platformMediaReport() const {
+#ifdef RHINE_MUSICKIT
+    auto report = offline ? QVariantMap() : AppleMusic::state();
+#else
     auto report = audio ? audio->state() : QVariantMap();
+#endif
     if (!mediaMode.isEmpty()) {
         report.insert(QStringLiteral("mode"), mediaMode);
     }
@@ -1896,7 +2054,11 @@ QVariantMap Host::mediaState() const {
     if (remote) {
         return remote->snapshot()["state"].toObject().toVariantMap();
     }
+#ifdef RHINE_MUSICKIT
+    auto state = offline ? QVariantMap() : AppleMusic::state();
+#else
     auto state = audio ? audio->state() : QVariantMap();
+#endif
     auto now = QDateTime::currentMSecsSinceEpoch();
     if (!offline && now - lastMediaUpdate >= 1000) {
         lastMediaUpdate = now;
@@ -1925,6 +2087,9 @@ void Host::invalidateMetadata() {
 
 /** 先作废内存请求，再在后台清理旧版磁盘缓存。清理期间暂停磁盘读写。 */
 void Host::clearMetadata(StorageCoordinator::Completion done) {
+#ifdef RHINE_MUSICKIT
+    appleResponses.invalidateCatalog();
+#endif
     ++metadataRevision;
     cache.clear();
     if (offline) {
@@ -2025,6 +2190,10 @@ QJsonObject Host::clearNetworkImages() {
 }
 /** 清除可重建的缓存；登录凭据、账号设置与本地音乐库保持不变。 */
 void Host::clearCache() {
+#ifdef RHINE_MUSICKIT
+    appleResponses.clear();
+    if (m_cacheManager) m_cacheManager->clear("lyrics", [](QJsonObject) {});
+#endif
     clearNetworkImages();
     if (remote) {
         remote->request("host.clearCache", {}, [](QJsonObject, QString) {});
@@ -2047,6 +2216,11 @@ const QStringList &preferenceKeys() {
         "theme",
         "motion",
         "startup-animation",
+        "initialized",
+        "onboarding",
+#ifdef RHINE_MUSICKIT
+        "apple-connected",
+#endif
         "archive-tutorial",
         "detail-autoplay",
         "skip-detail-on-switch",
@@ -2061,6 +2235,7 @@ const QStringList &preferenceKeys() {
         "single-play-mode",
         "disc-rotation",
         "case-appearance",
+        "modern-player-bar",
         "scene-enhancement",
         "play-button-style",
         "taskbar-title",
@@ -2412,6 +2587,12 @@ void Host::shutdown() {
         return;
     }
     stopped = true;
+#ifdef RHINE_MUSICKIT
+    if (!offline) {
+        AppleMusic::observe({});
+        AppleMusic::reset();
+    }
+#endif
     coverFlights.clear();
     if (!offline) {
         platformMediaCommands({});

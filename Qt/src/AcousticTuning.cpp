@@ -117,9 +117,11 @@ double paint(ResponsiveHudCanvas &c, SettingsCard::Model &model, QRectF view, co
                            top + 38 + (wide ? 0 : i * (height + 12)), cellWidth, height);
             const QString action = i ? "tuning:advanced" : "tuning:basic";
             const QString label = i ? "高级" : "基础";
-            c.fill(r, panel);
+            c.fillSurface(r, panel);
             c.border(r, focus == action ? c.amber : edge);
-            c.fill({r.left(), r.top(), 3, height}, i ? c.ink : c.amber);
+            if (!c.glass()) {
+                c.fill({r.left(), r.top(), 3, height}, i ? c.ink : c.amber);
+            }
             c.text(i ? "02   /   ADVANCED" : "01   /   BASIC", r.left() + 18, r.top() + 14, 12,
                    cellWidth - 40, "demibold", c.muted);
             c.text(label, r.left() + 18, r.center().y() - 16, size + 10, cellWidth - 60, "demibold", c.ink);
@@ -132,13 +134,13 @@ double paint(ResponsiveHudCanvas &c, SettingsCard::Model &model, QRectF view, co
         return 0;
     }
     const QRectF hint(view.left(), view.top(), view.width(), touch);
-    c.fill(hint, panel);
+    c.fillSurface(hint, panel);
     for (int i = 0; i < 2; ++i) {
         const QRectF r(hint.left() + i * 72, hint.top(), 72, touch);
         const bool active = i ? !basic : basic;
         const QString action = i ? "tuning:advanced" : "tuning:basic";
         const QString label = i ? "高级" : "基础";
-        c.fill(r, active ? c.ink : panel);
+        c.fillSurface(r, active ? c.ink : panel);
         c.centered(label, r.center().x(), r.center().y(), size - 1, "demibold", active ? c.paper : c.ink);
         if (focus == action) {
             c.border(r, c.amber);
@@ -168,10 +170,12 @@ double paint(ResponsiveHudCanvas &c, SettingsCard::Model &model, QRectF view, co
             const bool active = tab == entry.id;
             const auto action = QStringLiteral("settings:tuning:") + entry.id;
             const QRectF r(view.left() + i * w, view.top(), w, tabHeight);
-            c.fill(r, active ? tint(c.amber, .13) : panel);
+            c.fillSurface(r, active ? tint(c.amber, .13) : panel);
             c.border(r, focus == action ? c.ink : edge);
             if (active) {
-                c.fill({r.left(), r.bottom() - 3, w, 3}, c.amber);
+                if (!c.glass()) {
+                    c.fill({r.left(), r.bottom() - 3, w, 3}, c.amber);
+                }
             }
             c.centered(entry.label, r.center().x(), r.center().y(), size, active ? "demibold" : "regular",
                        active ? c.ink : c.muted);
@@ -203,14 +207,14 @@ double paint(ResponsiveHudCanvas &c, SettingsCard::Model &model, QRectF view, co
         };
         auto section = [&](QString code, QString title, QString note, double height) {
             if (draw) {
-                c.fill({x, y + 6, 42, 23}, c.ink);
+                c.fillSurface({x, y + 6, 42, 23}, c.ink);
                 c.centered(code, x + 21, y + 17.5, 12, "bold", c.paper);
                 c.text(title, x + 52, y + 7, size + 1, inner - 48, "demibold");
                 if (c.measure(note, 11) + c.measure(title, size + 1, "demibold") + 70 < width) {
                     c.rightText(note, x + width, y + 11, 11, "regular", c.muted);
                 }
                 const QRectF box(x, y + 42, width, height);
-                c.fill(box, panel);
+                c.fillSurface(box, panel);
                 c.border(box, edge);
             }
             y += 42;
@@ -224,12 +228,14 @@ double paint(ResponsiveHudCanvas &c, SettingsCard::Model &model, QRectF view, co
             if (!draw) {
                 return;
             }
-            c.fill(r, selected ? c.ink : tint(c.ink, .025));
+            c.fillSurface(r, selected ? c.ink : tint(c.ink, .025));
             c.border(r, focus == action ? c.amber : edge);
             c.centered(label, r.center().x(), r.center().y(), size - 1, "demibold",
                        selected ? c.paper : c.ink);
             if (focus == action) {
-                c.fill({r.x(), r.bottom() - 3, r.width(), 3}, c.amber);
+                if (!c.glass()) {
+                    c.fill({r.x(), r.bottom() - 3, r.width(), 3}, c.amber);
+                }
             }
             c.hit(r.intersected(view), action, label);
         };
@@ -429,11 +435,13 @@ double paint(ResponsiveHudCanvas &c, SettingsCard::Model &model, QRectF view, co
             if (!basic) {
                 column();
             }
+#ifndef RHINE_APP_STORE
             section("FA", "手动暂停与恢复", "FADE", pitch + 12);
             const auto *fade = rows["dsp-fade"];
             meter("淡入淡出时长", QString::number(fade->value.integer) + " ms", fade->value.integer / 1000.,
                   fade);
             y += 28;
+#endif
         };
         if (basic) {
             section("AU", "音频处理", "Flick DSP  /  Rust", 66);

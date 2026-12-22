@@ -26,6 +26,7 @@ inline QJsonObject archiveSpineDraw(int count, bool opaque = false) {
     return {{"id", ArchiveSpineDrawId},
             {"mesh", ArchiveSpineMesh},
             {"name", "CD_Spine"},
+            {"rhineSceneScope", "rack"},
             {"count", count},
             {"instanced", true},
             {"transparent", !opaque},

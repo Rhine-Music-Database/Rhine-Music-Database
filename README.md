@@ -12,7 +12,11 @@ Android 仓库地址：[Flutter repo](https://github.com/Rhine-Music-Database/Rh
 
 Rhine Music Database 提供插件化多来源检索、账号登录、播放、同步歌词、本地音乐与关联 MV。
 
-默认支持**塞壬唱片**（官网音源）和**本地音乐**，第三方音乐来源可在插件市场安装、启用或卸载。
+在 Windows、macOS 或 Linux 桌面版横屏打开当前歌曲详情或歌词页，点歌名右侧的「逆向分析」即可进入[音乐工作室](docs/排练室.md)。首次使用时在播放器内安装本机分析组件，即可拆谱、分轨试听、连续听清唱或跟着音高曲线练唱。想看桌面乐队时，还可连接明日方舟桌宠。
+
+默认支持**塞壬唱片**（官网音源）、**Apple Music** 和**本地音乐**，第三方音乐来源可在插件市场安装、启用或卸载。
+
+**iOS 免自签版**仅支持 **Apple Music**（如需其他音源请使用自签 IPA），前往 [TestFlight 下载](https://testflight.apple.com/join/cMMbbVKk)。
 
 **音质和播放取决于账号权限；本项目不提供音乐下载。**
 
@@ -21,6 +25,8 @@ Rhine Music Database 提供插件化多来源检索、账号登录、播放、�
 ![面板总览](Assets/previews/panel.webp)
 
 ## 界面预览
+
+在「设置 → 外观与操作 → 主题」切换外观。默认的**莱茵**使用直角按钮和实色面板，**透明**使用圆角按钮，支持液态玻璃效果。详见[主题设计规范](docs/RHINE-VISUAL-DESIGN.md#主题与材质)。
 
 <table>
   <tr>
@@ -33,19 +39,11 @@ Rhine Music Database 提供插件化多来源检索、账号登录、播放、�
   </tr>
   <tr>
     <td width="50%"><img src="Assets/previews/discover.webp" alt="探索" /></td>
-    <td width="50%"><img src="Assets/previews/list.webp" alt="歌手页与曲目列表" /></td>
+    <td width="50%"><img src="Assets/previews/select.webp" alt="选择界面" /></td>
   </tr>
   <tr>
     <td align="center"><strong>探索</strong></td>
-    <td align="center"><strong>歌手页与曲目列表</strong></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="Assets/previews/select.webp" alt="选择界面" /></td>
-    <td width="50%"><img src="Assets/previews/settings.webp" alt="面板设置" /></td>
-  </tr>
-  <tr>
     <td align="center"><strong>歌单选择</strong></td>
-    <td align="center"><strong>面板设置</strong></td>
   </tr>
   <tr>
     <td width="50%"><img src="Assets/previews/panel_glass.webp" alt="控制面板（透明主题）" /></td>
@@ -65,11 +63,30 @@ Rhine Music Database 提供插件化多来源检索、账号登录、播放、�
   </tr>
 </table>
 
+<table>
+  <tr>
+    <td width="33%"><img src="Assets/previews/mobile_library.webp" alt="移动端资料库" /></td>
+    <td width="33%"><img src="Assets/previews/mobile_detail.webp" alt="移动端歌曲详情" /></td>
+    <td width="33%"><img src="Assets/previews/mobile_lyrics.webp" alt="移动端歌词" /></td>
+  </tr>
+  <tr>
+    <td align="center"><strong>资料库（移动端）</strong></td>
+    <td align="center"><strong>唱片档案（移动端）</strong></td>
+    <td align="center"><strong>歌词页面（移动端）</strong></td>
+  </tr>
+</table>
+
 
 
 ## 快速开始
 
 ### 获取应用
+
+#### App Store 版
+
+**iOS / iPadOS**：仅支持 **Apple Music**（如需其他音源请使用自签 IPA），前往 [TestFlight 下载](https://testflight.apple.com/join/cMMbbVKk)。
+
+#### 社区版
 
 请从 [GitHub Releases](https://github.com/Rhine-Music-Database/Rhine-Music-Database/releases) 下载对应平台的安装包。源码构建产物位于：
 

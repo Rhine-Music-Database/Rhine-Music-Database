@@ -52,6 +52,8 @@ bool ownsCrashHandler();
  *  应用级授权仍由调用方保证。 */
 void start(bool playbackService = false, bool verificationMode = false);
 void stop();
+/** 异步限时提交启动事件，完成后回调；用于撤回授权前避免阻塞界面线程。 */
+void flushStartup(std::function<void()> onDone = {});
 void revoke();
 void foreground();
 void playbackActive();

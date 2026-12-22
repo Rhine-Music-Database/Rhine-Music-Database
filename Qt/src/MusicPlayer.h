@@ -29,6 +29,10 @@ class MusicPlayer : public QObject {
     QJsonObject sessionState() const;
     void restoreSessionState(const QJsonObject &saved);
     void tick(double time, bool force = false);
+#ifdef RHINE_MUSICKIT
+    bool animatingWords() const;
+    double lyricFramePosition() const;
+#endif
     /// 播放意图：已请求播放或正在播放。缓冲时 requested=true、playing=false，
     /// 按钮图标与点击动作必须按同一意图判断，否则缓冲期间点「暂停」会发出恢复命令。
     bool playIntent() const;
@@ -55,6 +59,25 @@ class MusicPlayer : public QObject {
     void setQuality(const QString &value);
     void refreshQualityPreference();
     void setMode(const QString &value);
+    QString preferredMode() const {
+#if RHINE_REHEARSAL
+        if (!m_modeBeforeAnalysis.isEmpty()) {
+            return m_modeBeforeAnalysis;
+        }
+#endif
+        return mode;
+    }
+#if RHINE_REHEARSAL
+    // A nonempty track arms repeat-one for this analysis job. An empty track
+    // releases only that job, even when a later job analyses the same song.
+    void setAnalysisRepeat(const QString &job, const QString &track);
+    // 服务持有唯一播放意图。非零票据只允许为当前曲目提交一次完整混音。
+    QString continuousMix = "off";
+    quint64 mixTicket = 0;
+    QString mixManifest; // The live service session, never persisted.
+    void setContinuousMix(const QString &preset);
+    void provideContinuousMix(quint64 ticket, const QString &path);
+#endif
     void setAlternative(bool enabled);
     void setPauseAfterCurrentTrack(bool enabled);
     void clearHistory();
@@ -78,6 +101,7 @@ class MusicPlayer : public QObject {
     bool loading = false;
     bool failed = false;
     bool trial = false;
+    bool analysisBlocked = false;
     bool cachedPlayback = false;
     /// 服务快照里的加载意图（服务持有暂停意图时与 loading 不同，只有服务知道）。
     bool preparingPlayback = false;
@@ -106,8 +130,18 @@ class MusicPlayer : public QObject {
     quint64 m_generation = 0;
     qint64 m_endSerial = 0;
     double m_lastPoll = -1;
+#ifdef RHINE_MUSICKIT
+    QElapsedTimer m_lyricSampleAge;
+#endif
     std::optional<double> m_resumePosition;
+    double m_pendingMixFraction = -1.;
     bool m_resumePaused = false;
+#if RHINE_REHEARSAL
+    QString m_analysisRepeatJob, m_modeBeforeAnalysis;
+    void clearAnalysisRepeat();
+    int m_mixEpoch = 0;
+    void waitForContinuousMix(bool reload);
+#endif
     bool m_restoringSession = false;
     int m_recoveryAttempts = 0;
     // 60 秒窗口内已花掉的重连时间戳（毫秒）：整张歌单都失败时不让客户端狂刷服务端。
@@ -146,6 +180,9 @@ class MusicPlayer : public QObject {
     QJsonObject m_appleNextAudio;
     QString m_appleOutgoingKey;
     QString m_appleIncomingKey;
+#ifdef RHINE_MUSICKIT
+    QJsonArray appleQueue() const;
+#endif
     void prepareAppleTransition();
     void invalidateAppleTransition(bool keepSelection = false);
     void commitAppleTransition();

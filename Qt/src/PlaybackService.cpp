@@ -1,5 +1,10 @@
 #include <QtGlobal>
 #include "PlaybackService.h"
+#if RHINE_REHEARSAL
+#include "PlaybackSourcePolicy.h"
+#include "RehearsalFiles.h"
+#include <QUuid>
+#endif
 #if RHINE_SENTRY
 #include "SentryTelemetry.h"
 #endif
@@ -230,7 +235,10 @@ PlaybackService::PlaybackService(QString root, QString guiExecutable, bool offli
             // 走 MusicPlayer::volume，系统面板调音量也会同步持久化 volume 偏好。
             m_player.volume(action.mid(7).toDouble());
         } else if (action.startsWith("seek:")) {
-            m_host.mediaControl("seek", action.mid(5).toDouble());
+            const auto duration = m_player.state["duration"].toDouble();
+            if (duration > 0) {
+                m_player.seek(action.mid(5).toDouble() / duration);
+            }
         } else if (action.startsWith("mode:")) {
             // 系统媒体控件写循环/随机；shuffle:off 恢复进入随机前的模式。
             const auto mode = action.mid(5);
@@ -238,8 +246,8 @@ PlaybackService::PlaybackService(QString root, QString guiExecutable, bool offli
                 m_player.setMode(m_lastNonShuffleMode);
             } else {
                 if (mode == QLatin1String("shuffle") &&
-                    m_player.mode != QLatin1String("shuffle")) {
-                    m_lastNonShuffleMode = m_player.mode;
+                    m_player.preferredMode() != QLatin1String("shuffle")) {
+                    m_lastNonShuffleMode = m_player.preferredMode();
                 }
                 m_player.setMode(mode);
             }
@@ -260,6 +268,12 @@ PlaybackService::PlaybackService(QString root, QString guiExecutable, bool offli
 #endif
                 if (guiDisconnected) {
                     m_gui.clear();
+#if RHINE_REHEARSAL
+                    m_detachedMixManifest = m_player.mixManifest;
+                    if (m_player.mode != m_player.preferredMode()) {
+                        m_player.setMode(m_player.preferredMode());
+                    }
+#endif
 #ifdef Q_OS_LINUX
                     m_guiBackend.clear();
                     m_interfaceReadyDeadline.stop();
@@ -297,8 +311,8 @@ PlaybackService::PlaybackService(QString root, QString guiExecutable, bool offli
         m_player.tick(m_clock.elapsed() / 1000.0, true);
 #ifdef Q_OS_LINUX
         // MPRIS 的曲目、进度、播放状态与循环模式由服务持有；Host 内部按 1 秒节流后上报。
-        if (m_player.mode != QLatin1String("shuffle")) {
-            m_lastNonShuffleMode = m_player.mode;
+        if (m_player.preferredMode() != QLatin1String("shuffle")) {
+            m_lastNonShuffleMode = m_player.preferredMode();
         }
         // 自然播到末尾时也进入停止态，让面板显示 Stopped 且再次播放从头开始。
         // ended 是自增序号（AudioPlayer 每次自然播完 +1），不是布尔值；
@@ -560,6 +574,50 @@ void PlaybackService::publish() {
     }
 }
 
+#if RHINE_REHEARSAL
+/** 只向当前界面借出音乐工作室处理的歌曲或即将预载的下一首。文件路径由缓存索引决定。 */
+QJsonObject PlaybackService::acquireRehearsal(Client &client, const QJsonObject &arguments) {
+    const auto provider = arguments["provider"].toString();
+    const auto trackId = arguments["trackId"].toString();
+    // 单曲和连续分轨各允许一次读取，并为取消与新请求的交错保留余量。
+    if (client.rehearsalPins.size() >= 4 || arguments["epoch"].toInteger(-1) != m_host.epoch ||
+        arguments["alternative"] != m_player.alternative || provider.isEmpty() || provider == "local" ||
+        provider != m_api.provider || trackId.isEmpty() || m_player.previewRequested || m_player.trial) {
+        return {};
+    }
+    const auto matches = [&](const QJsonObject &track) {
+        return track["provider"] == provider && track["id"] == trackId;
+    };
+    auto track = m_player.current;
+    if (!matches(track)) {
+        if (m_player.continuousMix == "off" || m_player.mode == "shuffle") {
+            return {};
+        }
+        track = m_player.queue.at(m_player.queue.nextIndex(m_player.mode));
+        if (!matches(track)) {
+            return {};
+        }
+    } else if (m_player.analysisBlocked) {
+        return {};
+    }
+    if (PlaybackSourcePolicy::isTrialPlayback(track) || PlaybackSourcePolicy::analysisBlocked(track)) {
+        return {};
+    }
+    const auto cache = m_host.audioCacheStore();
+    if (!cache) {
+        return {};
+    }
+    const auto pin = cache->pinForAnalysis(provider, trackId, arguments["quality"].toString(),
+                                           m_player.alternative);
+    if (!pin) {
+        return {};
+    }
+    const auto lease = QUuid::createUuid().toString(QUuid::Id128);
+    client.rehearsalPins.insert(lease, pin);
+    return {{"path", pin->filePath()}, {"lease", lease}};
+}
+#endif
+
 /**
  * 分发本地命令；网络响应只交付仍连接的客户端，
  * 后台播放不依赖客户端回调。
@@ -608,6 +666,14 @@ void PlaybackService::dispatch(QLocalSocket *socket, const QJsonObject &request)
 #endif
         } else {
             m_gui = socket;
+#if RHINE_REHEARSAL
+            // Playback may have advanced while there was no UI to retire
+            // the previous session. Otherwise hand it to the new UI.
+            if (m_detachedMixManifest != m_player.mixManifest) {
+                RehearsalFiles::clearTemporary(m_detachedMixManifest);
+            }
+            m_detachedMixManifest.clear();
+#endif
 #ifdef Q_OS_WIN
             m_interfaceDeadline.stop();
 #endif
@@ -673,6 +739,12 @@ void PlaybackService::dispatch(QLocalSocket *socket, const QJsonObject &request)
         result = m_host.audioCacheClear();
     } else if (method == "audioCache.setLimit") {
         result = m_host.audioCacheSetLimit(arguments["limitMiB"].toInteger(AudioCacheStore::DefaultLimitMiB));
+#if RHINE_REHEARSAL
+    } else if (method == "audioCache.acquireRehearsal" && m_gui == socket) {
+        result = acquireRehearsal(m_clients[socket], arguments);
+    } else if (method == "audioCache.releaseRehearsal" && m_gui == socket) {
+        m_clients[socket].rehearsalPins.remove(arguments["lease"].toString());
+#endif
     } else if (method == "host.request") {
         QPointer<QLocalSocket> target(socket);
         m_host.requestJson(arguments["route"].toString(), arguments["values"].toObject(),
@@ -746,6 +818,12 @@ QJsonObject PlaybackService::hostCommand(const QString &method, const QJsonObjec
     } else if (method == "mediaControl") {
         m_host.mediaControl(arguments["action"].toString(), arguments["value"].toDouble());
     } else if (method == "mediaLoad") {
+#if RHINE_REHEARSAL
+        if (m_player.continuousMix != "off") {
+            result["value"] = false;
+            return result;
+        }
+#endif
         result["value"] = m_host.mediaLoad(arguments["url"].toString(), arguments["alternative"].toBool(),
                                            arguments["position"].toDouble(), arguments["paused"].toBool());
     } else if (method == "invalidateMetadata") {
@@ -774,7 +852,8 @@ bool PlaybackService::playerCommand(const QString &method, const QJsonObject &ar
                 : std::optional(MusicPlayer::CollectionSource{collection["key"].toString(),
                                                                collection["ids"].toArray(),
                                                                collection["restart"].toBool(),
-                                                               collection["temporary"].toBool()}));
+                                                               collection["temporary"].toBool()}),
+            arguments["loadPaused"].toBool());
     } else if (method == "enqueue") {
         m_player.enqueue(arguments["track"].toObject(), arguments["next"].toBool());
     } else if (method == "loadQueue") {
@@ -800,6 +879,14 @@ bool PlaybackService::playerCommand(const QString &method, const QJsonObject &ar
         m_player.setQuality(arguments["value"].toString());
     } else if (method == "mode") {
         m_player.setMode(arguments["value"].toString());
+#if RHINE_REHEARSAL
+    } else if (method == "analysisRepeat") {
+        m_player.setAnalysisRepeat(arguments["job"].toString(), arguments["track"].toString());
+    } else if (method == "continuousMix") {
+        m_player.setContinuousMix(arguments["value"].toString());
+    } else if (method == "provideContinuousMix") {
+        m_player.provideContinuousMix(quint64(arguments["ticket"].toInteger()), arguments["path"].toString());
+#endif
     } else if (method == "alternative") {
         m_player.setAlternative(arguments["enabled"].toBool());
     } else if (method == "pauseAfterTrack") {
@@ -879,11 +966,21 @@ void PlaybackService::shutdown() {
     m_sessionWriter->flush();
     m_player.flushPlaybackReport(true, 1500, true);
     for (auto socket : m_clients.keys()) {
+#if RHINE_REHEARSAL
+        m_clients[socket].rehearsalPins.clear();
+#endif
         send(socket, {{"event", "quit"}});
         if (socket->state() == QLocalSocket::ConnectedState && socket->bytesToWrite() > 0) {
             socket->waitForBytesWritten(100);
         }
     }
     m_host.shutdown();
+#if RHINE_REHEARSAL
+    // AudioPlayer has released the WAV handle, including on Windows.
+    RehearsalFiles::clearTemporary(m_player.mixManifest);
+    if (m_detachedMixManifest != m_player.mixManifest) {
+        RehearsalFiles::clearTemporary(m_detachedMixManifest);
+    }
+#endif
     QCoreApplication::quit();
 }

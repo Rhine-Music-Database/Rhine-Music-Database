@@ -1,4 +1,7 @@
 #include "ProviderRegistry.h"
+#ifdef RHINE_MUSICKIT
+#include "AppleMusic.h"
+#endif
 #include "PluginSettings.h"
 #include <QDir>
 #include <QFile>
@@ -42,6 +45,8 @@ void ProviderRegistry::load(const QString &root, const QJsonArray &verified) {
     // 不读取插件描述文件，测试包只注册内置的塞壬。
 #ifdef RHINE_ECHO_SIREN_TEST
     addBuiltin("siren", "塞壬唱片", "MONSTER SIREN", "官网曲库", "MONSTER SIREN", 0);
+#elif defined(RHINE_MUSICKIT)
+    m_descriptors.insert("apple", AppleMusic::descriptor());
 #endif
     m_loaded = true;
     return;

@@ -58,6 +58,12 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
         [this] { m_music->player.setPaused(true); },
         [this](bool enabled) { m_music->player.setPauseAfterCurrentTrack(enabled); });
     connect(&m_sleepTimer, &SleepTimerController::changed, this, [this] { m_host->invalidate(); });
+    connect(music, &MusicLibrary::favoriteFeedback, this, [this](const QString &message) {
+        m_queueFeedback = message;
+        m_queueFeedbackTimer.start(3000);
+        emit queueFeedbackShown(message);
+        m_host->invalidate();
+    });
     const auto observeSleepTrack = [this] {
         const auto &player = m_music->player;
         const bool hasTrack = !player.current.isEmpty();
@@ -83,11 +89,36 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
         }
     }
     connect(host, &Host::pluginInstallConfirmation, this, [this](QJsonObject details) {
+        // 仅自动确认用户刚选中的官方新安装。覆盖、第三方和本地包仍展示完整权限确认。
+        if (!m_onboardingInstall.isEmpty() && details["manifest"].toObject()["id"] == m_onboardingInstall &&
+            details["official"].toBool() && details["installedVersion"].toString().isEmpty() &&
+            details["willEnable"].toBool()) {
+            m_onboardingConfirmed = true;
+            QTimer::singleShot(0, m_host, &Host::confirmPluginInstall);
+            return;
+        }
         pluginInstall = std::move(details);
         openModal("plugin-install");
     });
     connect(host, &Host::pluginInstallFinished, this, [this](const QString &error) {
         pluginInstall = {};
+        if (!m_onboardingInstall.isEmpty()) {
+            const auto id = std::exchange(m_onboardingInstall, QString());
+            const bool confirmed = std::exchange(m_onboardingConfirmed, false);
+            m_onboardingError = error;
+            if (modal == "plugin-install") {
+                modal.clear();
+            }
+            if (confirmed && error.isEmpty() && m_onboardingPage == "platform") {
+                if (m_host->pluginSupportsLogin(id)) {
+                    action("music:login:" + id);
+                } else {
+                    m_onboardingError = QStringLiteral("已安装。请在插件管理中检查启用状态和登录支持。");
+                }
+            }
+            m_host->invalidate();
+            return;
+        }
         pluginManagerMessage = error;
         if (modal == "plugin-install" || !error.isEmpty()) {
             openModal("plugins", modal == "plugin-install");
@@ -98,7 +129,7 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
         themeMode = "system";
     }
     // 透明主题强制锁定深色界面，启动时同步修正残留的浅色或跟随系统偏好。
-    if (host->preference("case-appearance") == "glass") {
+    if (SettingsSchema::isGlassCaseAppearance(host->preference("case-appearance"))) {
         themeMode = "dark";
         if (host->preference("theme") != "dark") {
             host->setPreference("theme", "dark");
@@ -237,6 +268,9 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
     });
     connect(music, &MusicLibrary::invalidated, this,
             [this] { QTimer::singleShot(0, this, &NativeHud::continueSort); });
+#ifdef RHINE_MUSICKIT
+    connect(music, &MusicLibrary::invalidated, this, &NativeHud::updateOnboardingPreload);
+#endif
     m_lyricsControlsTimer.setSingleShot(true);
     m_lyricsControlsTimer.setTimerType(Qt::CoarseTimer);
     connect(&m_lyricsControlsTimer, &QTimer::timeout, this, [this] {
@@ -805,7 +839,7 @@ void NativeHud::openHiddenVideo() {
 }
 
 void NativeHud::form(QJsonObject fields) {
-    if (modal == "login" && m_music->isSmsLogin() && fields["account"].isString() &&
+    if (loginSessionOpen() && m_music->isSmsLogin() && fields["account"].isString() &&
         fields["captcha"].isString() && fields["account"].toString().size() <= 100 &&
         fields["captcha"].toString().size() <= 8) {
         m_music->captchaLogin(fields["account"].toString(), fields["captcha"].toString());
@@ -1049,6 +1083,13 @@ void NativeHud::finishPage() {
     listOffset = std::min(page.desired, std::max(0, int(rows(page.lane).size()) - 5));
 }
 
+bool NativeHud::canRehearse() const {
+    const auto &playing = m_music->player.current;
+    // Resize and track changes can invalidate a hit from the previous frame.
+    return PlatformFeatures::Rehearsal && !m_responsive.compact() && !playing.isEmpty() &&
+           (lyricsMode || PlaybackQueue::identity(m_music->current) == PlaybackQueue::identity(playing));
+}
+
 void NativeHud::playerAction(const QStringList &parts) {
     auto &music = *m_music;
     auto &player = music.player;
@@ -1057,6 +1098,8 @@ void NativeHud::playerAction(const QStringList &parts) {
     const auto index = int(value);
     if (name == "mv" && PlatformFeatures::MusicVideo) {
         emit mvRequested();
+    } else if (name == "rehearsal" && canRehearse()) {
+        emit rehearsalRequested();
     } else if (name == "sleep-timer") {
         if (modal == "sleep-timer" && !closing) {
             closeModal();
@@ -1186,7 +1229,10 @@ void NativeHud::playerAction(const QStringList &parts) {
         if (index >= 0 && index < lines.size() && player.state["seekable"].toBool()) {
             const auto position = lines.at(index).toObject()["startMs"].toDouble() -
                                   document["offsetMs"].toDouble() - player.lyrics.offsetMs;
-            m_host->mediaControl("seek", std::clamp(position, 0.0, player.state["duration"].toDouble()));
+            const auto duration = player.state["duration"].toDouble();
+            if (duration > 0) {
+                player.seek(position / duration);
+            }
             m_lyricsBrowse.reset();
         }
     } else if (name == "open") {
@@ -1232,7 +1278,24 @@ void NativeHud::playerAction(const QStringList &parts) {
 
 /** 动作字符串保持原有输入协议，控制器直接更新原生音乐状态和场景。 */
 void NativeHud::action(QString value) {
+    if (value == "detail:more") {
+        m_songActionsExpanded = !m_songActionsExpanded;
+        m_host->invalidate();
+        return;
+    }
+    m_songActionsExpanded = false;
+    if (value.startsWith("onboarding:")) {
+        onboardingAction(value.mid(11));
+        m_host->invalidate();
+        return;
+    }
     if (value == "noop") {
+        return;
+    }
+    // 引导页内嵌登录没有弹窗，登录面板里的“跳过”只结束这次登录。
+    if (m_onboardingLogin && value == "close-modal") {
+        endOnboardingLogin(true);
+        m_host->invalidate();
         return;
     }
     if (shortcutSettingsVisible()) {
@@ -1298,6 +1361,28 @@ void NativeHud::action(QString value) {
     }
     if (value == QLatin1String(RhineSentry::ConsentKey)) {
         if (RhineSentry::preferenceEnabled(m_host->preference(value))) {
+            if (m_host->preference("onboarding") == "pending") {
+                const QPointer<NativeHud> owner(this);
+                RhineSentry::flushStartup([owner, value] {
+                    if (!owner) {
+                        return;
+                    }
+                    QMetaObject::invokeMethod(
+                        owner,
+                        [owner, value] {
+                            if (!owner) {
+                                return;
+                            }
+                            if (RhineSentry::preferenceEnabled(owner->m_host->preference(value))) {
+                                owner->m_host->setPreference(
+                                    value, QString::fromLatin1(RhineSentry::DisabledPreference));
+                                owner->m_host->invalidate();
+                            }
+                        },
+                        Qt::QueuedConnection);
+                });
+                return;
+            }
             m_host->setPreference(value, QString::fromLatin1(RhineSentry::DisabledPreference));
         } else {
             const auto consent = RhineSentry::newConsent();
@@ -1514,6 +1599,26 @@ void NativeHud::action(QString value) {
         (!PlatformFeatures::ApplicationVolume && value.startsWith("player:volume"))) {
         return;
     }
+#if RHINE_REHEARSAL
+    if (modal == "rehearsal-terms" && !closing) {
+        if (value == "rehearsal-terms:view") {
+            emit rehearsalTermsRequested();
+            return;
+        }
+        const bool accept = value == "rehearsal-terms:accept";
+        if (accept || value == "rehearsal-terms:cancel" || value == "close-modal") {
+            const auto mix = std::exchange(m_pendingRehearsalMix, {});
+            openModal("settings", true);
+            // Playback may have switched to shuffle while the user was reading the terms.
+            if (accept && !mix.isEmpty() && !m_rehearsalSettings.locked &&
+                m_music->player.preferredMode() != "shuffle") {
+                emit rehearsalTermsAccepted();
+                emit rehearsalMixRequested(mix);
+            }
+            return;
+        }
+    }
+#endif
     if (categorizedSettingsOpen() && !closing && categorizedSettingsAction(value)) {
         return;
     }
@@ -1827,7 +1932,12 @@ void NativeHud::action(QString value) {
                 return;
             }
             pluginInstall = {};
-            openModal("plugins");
+            if (!m_onboardingInstall.isEmpty()) {
+                m_onboardingConfirmed = true;
+                modal.clear();
+            } else {
+                openModal("plugins");
+            }
             m_host->confirmPluginInstall();
         });
         return;
@@ -2116,7 +2226,7 @@ void NativeHud::action(QString value) {
                 }
                 m_scene.mode("detail");
                 music.loadSongWiki();
-                if (m_host->preference("detail-autoplay") == "on") {
+                if (SettingsSchema::isDetailAutoplayEnabled(m_host->preference("detail-autoplay"))) {
                     music.play();
                 }
             }
@@ -2255,7 +2365,7 @@ void NativeHud::action(QString value) {
             m_host->setPreference("archive-mask-strength", QString::number(archiveMaskStrength));
         }
     } else if (value == "detail-autoplay") {
-        const bool enabled = m_host->preference("detail-autoplay") == "on";
+        const bool enabled = SettingsSchema::isDetailAutoplayEnabled(m_host->preference("detail-autoplay"));
         m_host->setPreference("detail-autoplay", enabled ? "off" : "on");
     } else if (value == "skip-detail-on-switch") {
         const bool enabled = m_host->preference("skip-detail-on-switch") == "on";
@@ -2508,6 +2618,11 @@ void NativeHud::runSentryDiagnostic() {
 #endif
 
 void NativeHud::key(QString value, bool command, bool fromGamepad) {
+    if (value == "Escape" && m_songActionsExpanded && modal.isEmpty()) {
+        m_songActionsExpanded = false;
+        m_host->invalidate();
+        return;
+    }
     stopSettingsFlick();
     stopCompactFlick();
     if (shortcutSettingsVisible()) {
@@ -2751,6 +2866,11 @@ bool NativeHud::enterPlaysSelection() const {
 }
 
 bool NativeHud::animating(double time) const {
+#ifdef RHINE_MUSICKIT
+    if (lyricsMode && modal.isEmpty() && m_music->player.animatingWords()) {
+        return true;
+    }
+#endif
     if (!m_shortcutSettingsMotion.finished() ||
         (spotlightSearchOpen() && m_spotlightReveal && time < m_spotlightReveal->start + m_spotlightReveal->duration)) {
         return true;

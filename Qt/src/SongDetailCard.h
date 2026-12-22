@@ -3,14 +3,25 @@
 #include <QString>
 #include <QStringList>
 #include <QVector>
-#include <functional>
+#include "hud/HudTheme.h"
 
 // 只描述歌曲卡片的显示值与已有动作，不持有播放器、账号或网络对象。
 namespace SongDetailCard {
-struct Action {
-    QString label;
-    QString route;
+using Action = HudUi::Action;
+using Canvas = HudUi::Canvas;
+
+struct SongActions {
+    Action play;
+    Action favorite;
+    Action rehearsal;
+    Action playlist;
+    QVector<Action> extra;
+    Action artist;
+    Action album;
+    bool liked = false;
+    bool expanded = false;
 };
+
 struct Model {
     double x;
     double width;
@@ -23,31 +34,16 @@ struct Model {
     QString album;
     QString duration;
     QString overviewTitle;
-    QString playback;
     QString quality;
     QString badgeKey;
     double badgeWidth = 0;
     double qualityTextWidth = 0;
     bool cached = false;
-    QString tab;
-    int trackCount = 0;
-    bool comments = false;
-    QVector<Action> primaryActions;
-    QVector<Action> secondaryActions;
+    SongActions actions;
     Action artistLink;
     Action albumLink;
     double textScale = 1.;
 };
-// 绘图端口由宿主提供；卡片不依赖 HUD 控制器的状态和生命周期。
-struct Canvas {
-    std::function<void(double, double, double, double, QJsonArray)> fill;
-    std::function<void(QString, double, double, double, QString, QJsonArray)> text;
-    std::function<void(QString, double, double, double, double, QString)> limited;
-    std::function<QString(QString, double, double, QString)> fit;
-    std::function<void(double, double, double, double, QString, QString)> hit;
-    std::function<void(QString, double, double, double, double)> image;
-    std::function<void(const Action &, double, double, double, double)> link;
-};
-void paint(const Model &model, const Canvas &canvas);
-double paintOverview(const Model &model, const Canvas &canvas);
+double paintRehearsal(const HudUi::Context &ui, const Action &action, double right, double top);
+double paintOverview(const Model &model, const HudUi::Context &ui);
 }

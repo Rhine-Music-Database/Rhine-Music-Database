@@ -115,6 +115,8 @@ QJsonObject PlaybackDiagnostics::numericFields(const QJsonObject &values) {
 #endif
                             "nativeBufferedMs",
                             "nativeErrorCode",
+                            "musicKitStage",
+                            "musicKitError",
                             "nativePlayingRate",
                             "nativeRateRestoring",
                             "nativeRateRestored",
@@ -275,6 +277,8 @@ QJsonObject PlaybackDiagnostics::report() const {
              {"outputValidBits", "WASAPI stream valid bits per sample; 0=unavailable"},
              {"outputContainerBits", "WASAPI stream container bits per sample; 0=unavailable"},
              {"sourceCodecFourCC", "AudioStreamBasicDescription format ID; source track, not decoded PCM"},
+             {"musicKitStage", "1=library,2=subscription,3=catalog,4=parameters,5=prepare,6=audio-session,7=play"},
+             {"musicKitError", "MusicKit playback NSError code at the reported stage"},
              {"nativeErrorCode", "Numeric AVPlayer/AVPlayerItem error; 0=none"},
              {"transitionPhase", "0=analyzing,1=waiting,2=loading,3=seeking,4=prerolling,5=ready,6=armed,"
                                  "7=unavailable,8=recovering"},

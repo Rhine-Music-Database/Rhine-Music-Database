@@ -1048,6 +1048,9 @@
                 "playback": {
                     "type": "boolean"
                 },
+                "rehearsalAnalysis": {
+                    "type": "boolean"
+                },
                 "preview": {
                     "type": "boolean"
                 },

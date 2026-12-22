@@ -172,20 +172,26 @@ bool runNativeSessionChecks(const QString &root, const QString &audioURL) {
             return QJsonObject{{"body", QJsonObject{{"code", 200}}}};
         };
         {
-            // 桌面播放服务会在首个界面建立之前保存默认音量。
+            // 桌面播放服务与 iOS 默认透明主题会在首次引导判断前写入 volume / theme。
             startupHost.setPreference("volume", "0.7");
+            startupHost.setPreference("theme", "dark");
             NativeScene firstScene(root);
             NativeApplication first(&startupHost, &glyphs, &firstScene, content);
             first.initialize();
             ok &= check(firstScene.mode() == "boot" &&
                             startupHost.preference("startup-animation") == "first-run-pending",
                         "first launch shows initialization once by default");
+            ok &= check(startupHost.preference("initialized") == "1" &&
+                            startupHost.preference("onboarding") == "pending" &&
+                            first.hud.state()["onboarding"].toObject()["page"] == "welcome",
+                        "first run schedules onboarding independently of boot animation and theme");
             first.hud.action("skip");
             first.music.keyword = "startup-session";
             first.hud.openModal("settings");
             first.hud.action("startup-animation");
             first.saveSession();
         }
+        bool resumeGuide = true;
         for (const bool enabled : {true, false, true}) {
             NativeScene restartedScene(root);
             NativeApplication restarted(&startupHost, &glyphs, &restartedScene, content);
@@ -196,9 +202,31 @@ bool runNativeSessionChecks(const QString &root, const QString &audioURL) {
                         "startup preference wins over restored view while preserving browsing state");
             ok &= check(enabled ? restarted.hud.modal.isEmpty() : restarted.hud.modal == "settings",
                         "restored settings never cover initialization");
+            ok &= check(restarted.hud.state().contains("onboarding") == resumeGuide,
+                        "resume interrupted onboarding only until completion");
             restarted.hud.action("skip");
+            if (resumeGuide) {
+                restarted.hud.action("onboarding:appearance");
+                restarted.hud.action("setting:case-appearance:glass");
+                const auto appearance = restarted.hud.state()["onboarding"].toObject();
+                ok &= check(appearance["glass"].toBool() && appearance["theme"] == "dark",
+                            "glass onboarding uses the existing dark theme policy");
+                restarted.hud.action("setting:case-appearance:classic");
+                restarted.hud.action("onboarding:preset");
+                restarted.hud.action("setting:playback-preset:browse-first");
+                ok &= check(restarted.hud.state()["onboarding"].toObject()["preset"] == "browse-first",
+                            "onboarding applies all browse preset settings");
+                restarted.hud.action("onboarding:finish");
+                ok &= check(startupHost.preference("onboarding") == "done", "persist guide completion");
+                resumeGuide = false;
+            }
             restarted.hud.openModal("settings");
             restarted.hud.action("startup-animation");
+            restarted.hud.action("onboarding:open");
+            ok &= check(restarted.hud.state()["onboarding"].toObject()["page"] == "welcome",
+                        "settings can reopen completed onboarding");
+            restarted.hud.action("onboarding:finish");
+            restarted.hud.openModal("settings");
             restarted.saveSession();
         }
         QFile::remove(AppStorage::dataDirectory() + "/session.json");
