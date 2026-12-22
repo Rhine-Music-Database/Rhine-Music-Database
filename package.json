@@ -9,6 +9,7 @@
         "build:qt:android": "node scripts/build-qt-android.cjs",
         "build:flutter:android": "node scripts/build-flutter-android.cjs",
         "build:flutter:linux": "node scripts/build-flutter-linux.cjs",
+        "package:linux": "node scripts/package-linux.cjs",
         "bundle:bridge": "node scripts/bundle-bridge.cjs",
         "bundle:plugins": "node scripts/bundle-plugins.cjs",
         "plugin:package": "node scripts/plugin-package.cjs",
@@ -21,7 +22,8 @@
         "format:check": "node scripts/format.cjs --check",
         "lint": "eslint .",
         "test:android-toolchain": "node --test scripts/test-android-toolchain.cjs",
-        "test:cli": "node --test scripts/test-cli-terminal.cjs"
+        "test:cli": "node --test scripts/test-cli-terminal.cjs",
+        "test:linux-package": "node --test scripts/test-linux-package.cjs"
     },
     "devDependencies": {
         "esbuild": "0.28.2",

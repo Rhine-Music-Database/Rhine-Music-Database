@@ -36,6 +36,13 @@ build/linux/x64/release/bundle/
 build/linux/x64/debug/bundle/
 ```
 
+完整构建默认同时生成安装包：
+
+```text
+build/linux/x64/release/packages/*.deb
+build/linux/x64/release/packages/*.pkg.tar.zst
+```
+
 完整构建与运行说明见 [Android 构建与平台说明](docs/ANDROID.md) 和 [Linux 桌面（Flutter）](docs/LINUX.md)。
 
 ## 功能列表
@@ -213,7 +220,7 @@ npm run build:flutter:linux -- --no-pub
 # 调试包：npm run build:flutter:linux -- --debug --no-pub
 ```
 
-必须用 `npm run build:flutter:linux`：脚本会准备资源、在编译 Flick 前应用并还原 `patches/flick/*.patch`、暂存 Qt FullMode、Qt 播放服务与 MusicBridge。裸 `flutter build linux` 会得到缺少 Qt FullMode 或 Flick 补丁不匹配的 bundle。`RHINE_QT_ROOT` / `QT_ROOT` 指定 Qt kit；`RHINE_NODE_BINARY` 控制构建时随包的独立 Node，`RHINE_NODE_EXECUTABLE` 可在运行时覆盖 Node 可执行文件。
+必须用 `npm run build:flutter:linux`：脚本会准备资源、在编译 Flick 前应用并还原 `patches/flick/*.patch`、暂存 Qt FullMode、Qt 播放服务与 MusicBridge，并默认生成 Debian `.deb` 与 Arch Linux pacman `.pkg.tar.zst`（`--no-package` 可跳过；已有完整 bundle 可用 `npm run package:linux` 重打包）。裸 `flutter build linux` 会得到缺少 Qt FullMode 或 Flick 补丁不匹配的 bundle。`RHINE_QT_ROOT` / `QT_ROOT` 指定 Qt kit；`RHINE_NODE_BINARY` 控制构建时随包的独立 Node，`RHINE_NODE_EXECUTABLE` 可在运行时覆盖 Node 可执行文件。
 
 ### 检查与回归
 
