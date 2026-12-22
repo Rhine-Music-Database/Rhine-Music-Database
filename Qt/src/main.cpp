@@ -527,11 +527,15 @@ int main(int argc, char **argv) {
         return 1;
     }
 #endif
+#ifdef RHINE_APP_STORE
+    qputenv("QT_MEDIA_BACKEND", "darwin");
+#else
     // 两个平台都明确使用 FFmpeg，设备切换和重连由播放器独立处理。
     // 必须在 Qt 初始化多媒体前选择后端，显式环境变量仍可用于兼容性对照。
     if (qEnvironmentVariableIsEmpty("QT_MEDIA_BACKEND")) {
         qputenv("QT_MEDIA_BACKEND", "ffmpeg");
     }
+#endif
     // 平台插件必须在 QGuiApplication 构造时定下，晚一步就只能重启进程。
     // RHINE_QPA_PLATFORM 是给用户与打包脚本的稳定入口（等价于 QT_QPA_PLATFORM，但不受
     // 用户原有环境变量冲突影响）；纯 Xorg / XWayland 上写 xcb，Wayland 上写 wayland。

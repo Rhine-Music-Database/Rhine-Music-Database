@@ -17,6 +17,8 @@ constexpr double NotePitch = 18.;
 constexpr double AudioFaceHeight = 94.;
 constexpr double CategoryPairHeight = 62.;
 constexpr double IndexGap = 12.;
+constexpr double GroupInset = 14.;
+constexpr double GroupGap = 16.;
 constexpr double SourceCardGap = 10.;
 constexpr double SourceCardWidth = (Width - SourceCardGap) / 2.;
 constexpr double SourceCardHeight = 146.;
@@ -30,6 +32,7 @@ struct SettingsSectionLayout {
     double rowsTop;
     QVector<QRectF> customBounds;
     QVector<double> heights;
+    double rowsHeight = 0.;
 };
 
 bool isChoice(SettingKind kind) {
@@ -146,9 +149,14 @@ void acousticHarmonicMatrix(ResponsiveHudCanvas &c, const QRectF &face) {
     c.restore();
 }
 
+// 同一组共用外轮廓，只有相邻可操作行之间绘制内缩分隔线。
+void settingsGroup(ResponsiveHudCanvas &c, const QRectF &rect) {
+    c.fillSurface(rect, c.surface);
+    c.border(rect, c.line);
+}
+
 void categoryIndex(ResponsiveHudCanvas &c, const QVector<ResponsiveHudLayout::SettingsCategory> &categories,
-                   double top, double rowHeight, const QString &provider, const QString &focus,
-                   bool showTuning) {
+                   double top, double rowHeight, const QString &provider, bool showTuning) {
     const auto drawFeatured = [&](const QRectF &rect, const QString &title, const QString &subtitleText,
                                   const QString &route, bool tuningCard) {
         if (!rect.intersects({Left, 0., Width, c.contentBottom})) {
@@ -159,6 +167,9 @@ void categoryIndex(ResponsiveHudCanvas &c, const QVector<ResponsiveHudLayout::Se
         const QJsonArray label = glass ? c.ink : QJsonArray{.965, .96, .935, 1.};
         const QJsonArray subtitle = glass ? c.muted : QJsonArray{.76, .80, .74, 1.};
         c.fillSurface(rect, face);
+        if (glass) {
+            c.border(rect, c.line);
+        }
         if (tuningCard) {
             acousticHarmonicMatrix(c, rect);
         } else {
@@ -168,16 +179,13 @@ void categoryIndex(ResponsiveHudCanvas &c, const QVector<ResponsiveHudLayout::Se
                glass ? c.amber : QJsonArray{.949, .675, .161, 1.});
         c.text(title, rect.left() + 15., rect.top() + 25., 22., 170., "demibold", label);
         c.text(subtitleText, rect.left() + 15., rect.top() + 58., 12., 164., "regular", subtitle);
-        c.icon("right", rect.right() - 20., rect.center().y() - 6., 12., label);
-        if (focus == route) {
-            c.fill({rect.left(), rect.top() + 9., 2., rect.height() - 18.}, c.amber);
-        }
+        c.icon(glass ? "chevron-right" : "right", rect.right() - 23., rect.center().y() - 6., 12., label);
         c.hit(rect, route, title);
     };
 
-    const auto draw = [&](const char *id, const QRectF &rect, bool featured = false, bool paired = false) {
+    const auto draw = [&](const QString &id, const QRectF &rect, bool featured = false, bool paired = false) {
         const auto category = std::find_if(categories.cbegin(), categories.cend(),
-                                           [id](const auto &item) { return item.id == QLatin1String(id); });
+                                           [&id](const auto &item) { return item.id == id; });
         if (category == categories.cend() || !rect.intersects({Left, 0., Width, c.contentBottom})) {
             return;
         }
@@ -187,27 +195,28 @@ void categoryIndex(ResponsiveHudCanvas &c, const QVector<ResponsiveHudLayout::Se
             return;
         }
         const double y = rect.center().y();
-        if (paired) {
+        const bool glass = c.glass();
+        if (paired && !glass) {
             c.fillSurface(rect, c.surface);
         }
-        if (!paired || !c.glass()) {
-            c.fill({rect.left(), rect.bottom() - .8, rect.width(), .8}, c.line);
+        const double labelX = rect.left() + (glass ? 46. : 41.);
+        if (!glass || category != categories.cend() - 1) {
+            const double start = glass ? labelX : rect.left();
+            c.fill({start, rect.bottom() - .7, rect.right() - start, .7}, c.line);
         }
-        c.icon(category->icon, rect.left() + 12., y - 9., 18., c.ink);
-        c.text(category->name, rect.left() + 41., y - 9., 15., rect.width() - 64., "demibold");
-        if (category->id == "sources") {
-            constexpr double ProviderWidth = 146.;
-            const double left = rect.right() - 38. - std::min(ProviderWidth, c.measure(provider, 12.));
-            c.text(provider, left, y - 8., 12., ProviderWidth, "regular", c.muted);
+        c.icon(category->icon, rect.left() + 14., y - 9., 18., glass ? c.amber : c.ink);
+        const double available = rect.right() - labelX - 34.;
+        const double providerWidth = category->id == "sources"
+                                         ? std::min(146., c.measure(provider, 13.)) : 0.;
+        c.text(category->name, labelX, y - 10., glass ? 16. : 15., available - providerWidth,
+               glass ? "regular" : "demibold");
+        if (providerWidth > 0.) {
+            c.text(provider, rect.right() - 34. - providerWidth, y - 8., 13., providerWidth + 1., "regular", c.muted);
         }
-        c.icon("right", rect.right() - 23., y - 6., 12., c.muted);
-        if (focus == route) {
-            c.fill({rect.left(), rect.top() + 9., 2., rect.height() - 18.}, c.amber);
-        }
+        c.icon(glass ? "chevron-right" : "right", rect.right() - 25., y - 7., 14., c.muted);
         c.hit(rect, route, category->name);
     };
 
-    const double split = Width * .41;
     double pairTop = top + AudioFaceHeight + 6.;
     draw("playback", {Left, top, Width, AudioFaceHeight}, true);
     if (showTuning) {
@@ -215,6 +224,19 @@ void categoryIndex(ResponsiveHudCanvas &c, const QVector<ResponsiveHudLayout::Se
                      QStringLiteral("均衡 · 空间 · 动态"), QStringLiteral("tuning"), true);
         pairTop += AudioFaceHeight + 6.;
     }
+    if (c.glass()) {
+        double y = pairTop + GroupGap - 6.;
+        settingsGroup(c, {Left, y, Width, (categories.size() - 1) * rowHeight});
+        for (const auto &category : categories) {
+            if (category.id == "playback") {
+                continue;
+            }
+            draw(category.id, {Left, y, Width, rowHeight});
+            y += rowHeight;
+        }
+        return;
+    }
+    const double split = Width * .41;
     const double listTop = pairTop + CategoryPairHeight + IndexGap;
     const bool hasLyrics = std::any_of(categories.cbegin(), categories.cend(), [](const auto &category) {
         return category.id == "lyrics";
@@ -233,16 +255,26 @@ void categoryIndex(ResponsiveHudCanvas &c, const QVector<ResponsiveHudLayout::Se
 
 void settingsLink(ResponsiveHudCanvas &c, const QRectF &rect, const QString &title, const QString &route,
                   const QString &detail, bool focused) {
-    c.fill({rect.left(), rect.bottom() - 1, rect.width(), .7}, c.line);
-    if (focused) {
+    if (c.glass()) {
+        const auto button = rect.adjusted(0, 3., 0, -3.);
+        c.fillSurface(button, focused ? c.raised : c.surface);
+        c.border(button, focused ? c.amber : c.line);
+    } else {
+        c.fill({rect.left(), rect.bottom() - 1, rect.width(), .7}, c.line);
+    }
+    if (focused && !c.glass()) {
         c.fill({rect.left(), rect.top() + 7., 2, rect.height() - 14.}, c.amber);
     }
     const double middle = rect.center().y();
-    const double textLeft = rect.left() + 10.;
+    const double textLeft = rect.left() + (c.glass() ? GroupInset : 10.);
     c.text(title, textLeft, detail.isEmpty() ? middle - 8. : rect.top() + 8., 15.,
            rect.right() - textLeft - 34., "demibold");
     c.text(detail, textLeft, rect.top() + 27., 12., rect.right() - textLeft - 34., "regular", c.muted);
-    c.text("›", rect.right() - 20., middle - 11., 18., 16., "regular", c.muted);
+    if (c.glass()) {
+        c.icon("chevron-right", rect.right() - 25., middle - 7., 14., c.muted);
+    } else {
+        c.text("›", rect.right() - 20., middle - 11., 18., 16., "regular", c.muted);
+    }
     c.hit(rect, route, title);
 }
 
@@ -255,8 +287,8 @@ void sourceCard(ResponsiveHudCanvas &c, const QRectF &rect, const ResponsiveHudC
     if (!c.glass()) {
         c.fill({rect.left(), rect.bottom() - 1., rect.width(), 1.}, c.line);
     }
-    if (focused) {
-        c.border(rect, c.amber);
+    if (focused || (c.glass() && !card.selected)) {
+        c.border(rect, focused ? c.amber : c.line);
     }
 
     if (card.fullWidth) {
@@ -301,17 +333,20 @@ void settingsControl(ResponsiveHudCanvas &c, const SettingsCard::RowModel &row, 
     if (descriptor.storage == SettingsSchema::StorageType::OnOff) {
         const auto route = "settings:toggle:" + descriptor.id;
         const bool on = row.value.boolean;
-        const QRectF track{control.right() - 36., cy - 9., 36., 18.};
-        c.fillSurface(track, on && row.enabled ? c.amber : c.raised);
+        const QRectF track = c.glass() ? QRectF(control.right() - 46., cy - 14., 46., 28.)
+                                       : QRectF(control.right() - 36., cy - 9., 36., 18.);
+        c.fillSurface(track, on && row.enabled ? c.amber : c.raised, HudUi::Shape::Capsule);
         if (!on || !row.enabled) {
-            c.border(track, c.muted);
+            c.border(track, c.muted, HudUi::Shape::Capsule);
         }
-        QJsonArray knobColor = c.muted;
-        if (on && row.enabled) {
-            knobColor = c.glass() ? c.paper : QJsonArray{.074, .075, .078, 1.};
+        if (c.glass()) {
+            c.roundedFill({on ? track.right() - 25. : track.left() + 3., cy - 11., 22., 22.},
+                          11., row.enabled ? c.ink : c.muted);
+        } else {
+            const auto knobColor = on && row.enabled ? QJsonArray{.074, .075, .078, 1.} : c.muted;
+            c.fillSurface({on ? track.right() - 14. : track.left() + 4., cy - 5., 10., 10.}, knobColor);
+            c.text(row.label, track.left() - 38., cy - 8., 12., 32., "regular", color);
         }
-        c.fillSurface({on ? track.right() - 14. : track.left() + 4., cy - 5., 10., 10.}, knobColor);
-        c.text(row.label, track.left() - 38., cy - 8., 12., 32., "regular", color);
         if (row.enabled) {
             if (focus == route) {
                 c.fill({track.left(), track.bottom() + 4., track.width(), 1.}, c.amber);
@@ -323,13 +358,17 @@ void settingsControl(ResponsiveHudCanvas &c, const SettingsCard::RowModel &row, 
     if (isNumeric(kind)) {
         c.text(row.label, control.left() + 5., cy - 8., 13., control.width() - 2 * touchSize - 10.,
                "demibold", color);
+        if (c.glass()) {
+            const QRectF pair{control.right() - 2 * touchSize, chip.top(), 2 * touchSize, chip.height()};
+            c.fillSurface(pair, c.raised, HudUi::Shape::Capsule);
+            c.border(pair, c.line, HudUi::Shape::Capsule);
+            c.fill({pair.center().x(), cy - 9., 1., 18.}, c.line);
+        }
         const auto step = [&](double x, const QString &sign, const QString &value, const QString &label) {
             const QRectF target{x, control.top(), touchSize, touchSize};
             const QRectF button{x + (touchSize - 28.) / 2., cy - 14., 28., 28.};
             const auto action = descriptor.binding.actionPrefix + value;
-            if (c.glass()) {
-                c.fillSurface(button, c.raised, HudUi::Shape::Capsule);
-            } else {
+            if (!c.glass()) {
                 c.border(button, c.line);
             }
             c.centered(sign, target.center().x(), cy, 17., "regular",
@@ -351,15 +390,23 @@ void settingsControl(ResponsiveHudCanvas &c, const SettingsCard::RowModel &row, 
     const auto route = choice ? "expand:" + descriptor.id : descriptor.binding.action;
     const auto title = descriptor.actionLabel.isEmpty() ? row.label : descriptor.actionLabel;
     if (row.enabled && !route.isEmpty()) {
-        if (row.expanded || focus == route) {
+        if (c.glass()) {
+            c.fillSurface(chip, c.raised, HudUi::Shape::Capsule);
+            c.border(chip, row.expanded || focus == route ? c.amber : c.line, HudUi::Shape::Capsule);
+        } else if (row.expanded || focus == route) {
             c.fillSurface(chip, c.raised);
-            if (!c.glass()) {
-                c.fill({chip.left() + 5., chip.bottom() - 1., chip.width() - 10., 1.}, c.amber);
-            }
+            c.fill({chip.left() + 5., chip.bottom() - 1., chip.width() - 10., 1.}, c.amber);
         }
         c.text(choice ? (row.expanded ? "▴" : "▾") : "›", chip.right() - 17., cy - 8., 13., 14.,
                "regular", color);
         c.hit({Left, control.top(), Width, control.height()}, route, descriptor.titleZh);
+    }
+    if (c.glass() && row.enabled && !route.isEmpty()) {
+        const double space = chip.width() - 32.;
+        const double textWidth = std::min(space, c.measure(title, 13.));
+        c.text(title, chip.left() + 11. + (space - textWidth) / 2., cy - 8., 13., space,
+               "regular", row.expanded ? c.amber : c.ink);
+        return;
     }
     const double valueWidth = chip.width() - 29.;
     const double textLeft = chip.right() - 20. - std::min(valueWidth, c.measure(title, 13.));
@@ -374,7 +421,9 @@ void settingsOptions(ResponsiveHudCanvas &c, const SettingsCard::RowModel &row, 
         const QRectF rect{Left + 15., y, Width - 15., touchSize};
         if (rect.intersects(viewport)) {
             const auto action = prefix + option.value;
-            c.fill({rect.left(), rect.bottom() - .7, rect.width(), .7}, c.line);
+            if (!c.glass() || &option != &row.choices.last()) {
+                c.fill({rect.left(), rect.bottom() - .7, rect.width(), .7}, c.line);
+            }
             c.hit(rect, action, option.label, {{"radio", true},
                                                {"checked", option.value == row.value.canonical},
                                                {"focused", focus == action},
@@ -402,9 +451,13 @@ QRectF ResponsiveHudLayout::settingsViewport() const {
 
 void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &source) {
     auto &page = *m_settings;
-    const double touchSize = m_settingsTouchSize;
+    const bool grouped = c.glass() && page.tuningTab.isEmpty();
+    const double touchSize = grouped ? std::max(52., m_settingsTouchSize) : m_settingsTouchSize;
+    const double noteInset = grouped ? GroupInset : 6.;
+    const double customInset = grouped ? GroupInset : 10.;
+    const double headerHeight = grouped ? 40. : SectionHeaderHeight;
     const double categoryHeight = std::max(52., touchSize);
-    const double resultHeight = std::max(54., touchSize);
+    const double resultHeight = std::max(grouped ? 62. : 54., touchSize);
     const double contentTop = settingsContentTop();
     if (!page.tuningTab.isEmpty() && !c.glass() && !source["dark"].toBool()) {
         c.muted = {.32, .35, .31, 1.};
@@ -419,11 +472,37 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
         c.amber = {196 / 255., 91 / 255., 0, 1};
     }
     c.fill({0., 0., 393., c.height}, c.paper);
+    // 搜索词和滚动位置变化不改变导航层级。搜索框和底栏始终固定。
+    const int depth = page.searching ? 2 : int(!page.showCategories);
+    if (m_reduced || m_settingsDepth < 0) {
+        m_settingsTransitionStart = -1.;
+    } else if (depth != m_settingsDepth) {
+        m_settingsDirection = depth > m_settingsDepth ? 1. : -1.;
+        m_settingsTransitionStart = m_time;
+    }
+    m_settingsDepth = depth;
+    const double progress = std::clamp((m_time - m_settingsTransitionStart) / SettingsTransitionDuration, 0., 1.);
+    const double remaining = std::pow(1. - progress, 3);
+    const auto animate = [&] {
+        if (remaining > 0.) {
+            c.alpha(1. - remaining);
+            c.translate(m_settingsDirection * 32. * remaining, 0.);
+        }
+    };
+
     const auto title = page.searching ? QStringLiteral("搜索结果") :
                        page.showCategories ? QStringLiteral("设置") : page.title;
+    if (remaining > 0.) {
+        c.save();
+        animate();
+    }
     double titleLeft = Left;
     if (!page.showCategories) {
-        const QRectF back{10., 55., touchSize, touchSize};
+        titleLeft = 10. + touchSize + 2.;
+        const auto bounds = c.textBounds(title, c.glass() ? 27. : 23., 356. - titleLeft,
+                                         c.glass() ? "bold" : "demibold");
+        const double centerY = 66. + bounds.center().y();
+        const QRectF back{10., centerY - touchSize / 2., touchSize, touchSize};
         const auto route = page.searching                ? QStringLiteral("settings:clear-search")
                            : source["modal"] == "tuning" ? QStringLiteral("settings")
                                                          : QStringLiteral("settings:index");
@@ -431,11 +510,12 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
                            : source["modal"] == "tuning" ? QStringLiteral("返回设置")
                                                          : QStringLiteral("返回设置");
         if (page.focus == route) {
-            c.border({14., 60., 32., 32.}, c.amber);
+            c.border({14., centerY - 16., 32., 32.}, c.amber);
         }
-        c.icon("back", 20., 66., 20., c.ink);
-        c.hit(back, route, label);
-        titleLeft = back.right() + 2.;
+        c.icon("back", 20., centerY - 10., 20., c.ink);
+        if (remaining == 0.) {
+            c.hit(back, route, label);
+        }
     }
     if (page.tuningTab.isEmpty()) {
         c.terminalHeader(title, "03", "SETTINGS / 终端配置", titleLeft);
@@ -443,13 +523,16 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
         c.terminalHeader(title, "AU", "AUDIO / 音频链路", titleLeft);
     }
 
+    if (remaining > 0.) {
+        c.restore();
+    }
     if (contentTop > SearchTop) {
-        const QRectF search{Left, SearchTop, Width, std::max(SearchHeight, touchSize)};
+        const QRectF search{Left, SearchTop, Width, std::max(SearchHeight, m_settingsTouchSize)};
         const bool canSubmit = page.searching && !page.matches.isEmpty();
         c.terminalSearchField(search, page.focus == "settings:search", canSubmit);
-        c.field("settingsSearch", search.adjusted(0., 0., -touchSize, 0.));
+        c.field("settingsSearch", search.adjusted(0., 0., -m_settingsTouchSize, 0.));
         if (canSubmit) {
-            const QRectF submit{Right - touchSize, search.top(), touchSize, search.height()};
+            const QRectF submit{Right - m_settingsTouchSize, search.top(), m_settingsTouchSize, search.height()};
             if (page.focus == "settings:search-submit") {
                 c.border(submit, c.amber);
             }
@@ -459,12 +542,25 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
     const double viewportHeight = std::max(0., c.interactionBottom() - contentTop);
     const QRectF viewport{Left, contentTop, Width, viewportHeight};
     const QRectF visualViewport{Left, contentTop, Width, std::max(0., c.contentBottom - contentTop)};
-    c.field("settingsScroll", {0., contentTop, 393., viewportHeight});
+    const auto fixedHits = c.hits.size();
+    const auto finishContent = [&] {
+        c.endContent();
+        // 位移期间不让用户误触尚未到位的设置项。
+        if (remaining > 0.) {
+            while (c.hits.size() > fixedHits) {
+                c.hits.removeLast();
+            }
+        }
+    };
+    if (remaining == 0.) {
+        c.field("settingsScroll", {0., contentTop, 393., viewportHeight});
+    }
 #if RHINE_DSP
     if (!page.tuningTab.isEmpty()) {
         c.beginContent(contentTop);
+        animate();
         m_settingsMaximum = AcousticTuning::paint(c, page.model, viewport, page.tuningTab, page.focus, page.target, touchSize);
-        c.endContent();
+        finishContent();
         return;
     }
 #endif
@@ -472,9 +568,10 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
     const double featuredHeight = showTuning ? 2. * AudioFaceHeight + 12. : AudioFaceHeight + 6.;
     const bool showRehearsal = std::any_of(page.categories.cbegin(), page.categories.cend(),
                                            [](const auto &item) { return item.id == "rehearsal"; });
-    const double indexHeight =
-        featuredHeight + CategoryPairHeight + IndexGap + (showRehearsal ? 4 : 3) * categoryHeight;
-    const double indexInset = std::clamp((viewportHeight - indexHeight) * .16, 0., 34.);
+    const auto categoryCount = std::max<qsizetype>(0, page.categories.size() - 1);
+    const double indexHeight = featuredHeight + (grouped ? GroupGap - 6. + categoryCount * categoryHeight
+                                                         : CategoryPairHeight + IndexGap + (showRehearsal ? 4 : 3) * categoryHeight);
+    const double indexInset = c.glass() ? 10. : std::clamp((viewportHeight - indexHeight) * .16, 0., 34.);
     QVector<SettingsSectionLayout> sections;
     double end = contentTop;
     double offset = page.model.scroll;
@@ -484,21 +581,24 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
         end += resultHeight * page.matches.size();
     } else {
         for (const auto &section : page.model.sections) {
-            SettingsSectionLayout layout{&section, end, end + SectionHeaderHeight, {}, {}};
-            end += SectionHeaderHeight;
+            SettingsSectionLayout layout{&section, end, end + headerHeight, {}, {}};
+            end += headerHeight;
             const auto &renderer = section.meta->customRenderer;
             if (!renderer.isEmpty() && renderer == page.targetRenderer) {
                 offset = layout.top - contentTop;
             }
             bool needsSecondCard = false;
-            for (const auto &item : page.custom.value(renderer)) {
+            const auto custom = page.custom.value(renderer);
+            const bool singleProvider = grouped && std::count_if(custom.cbegin(), custom.cend(),
+                [](const auto &item) { return item.card && !item.card->fullWidth; }) == 1;
+            for (const auto &item : custom) {
                 QRectF bounds;
                 if (item.card && !item.card->fullWidth) {
                     const double height = std::max(SourceCardHeight, touchSize);
                     if (needsSecondCard) {
                         bounds = {Right - SourceCardWidth, end - height - SourceCardGap, SourceCardWidth, height};
                     } else {
-                        bounds = {Left, end, SourceCardWidth, height};
+                        bounds = {Left, end, singleProvider ? Width : SourceCardWidth, height};
                         end += height + SourceCardGap;
                     }
                     needsSecondCard = !needsSecondCard;
@@ -506,8 +606,10 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
                     double height = touchSize;
                     if (item.card) {
                         height = std::max(PluginCardHeight, touchSize);
+                    } else if (grouped && item.heading) {
+                        height = headerHeight + 6.;
                     } else if (item.action.isEmpty()) {
-                        height = c.wrap(item.title, Width - 20., 12.).size() * NotePitch + 12.;
+                        height = c.wrap(item.title, Width - 2. * customInset, 12.).size() * NotePitch + 12.;
                     }
                     bounds = {Left, end, Width, height};
                     end += height + (item.card ? SourceCardGap : 0.);
@@ -522,9 +624,8 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
             layout.rowsTop = end;
             for (const auto &row : section.rows) {
                 const auto note = row.descriptor->compactNote();
-                const double noteHeight = note.isEmpty()
-                                              ? 0.
-                                              : c.wrap(note, Width - 12., 12.).size() * NotePitch + 3.;
+                const double noteHeight = note.isEmpty() ? 0. :
+                    c.wrap(note, Width - 2. * noteInset, 12.).size() * NotePitch + (grouped ? 7. : 3.);
                 const double height = touchSize + noteHeight;
                 const double expandedHeight = row.expanded ? row.choices.size() * touchSize : 0.;
                 if (row.descriptor->id == page.target) {
@@ -541,7 +642,8 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
                 layout.heights.append(height);
                 end += height + expandedHeight;
             }
-            end += 12.;
+            layout.rowsHeight = end - layout.rowsTop;
+            end += grouped ? GroupGap : 12.;
             sections.append(std::move(layout));
         }
     }
@@ -550,9 +652,10 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
     page.model.scroll = offset;
 
     c.beginContent(contentTop);
+    animate();
     if (page.showCategories) {
         categoryIndex(c, page.categories, contentTop + indexInset - offset, categoryHeight,
-                      source["providerName"].toString(), page.focus, showTuning);
+                      source["providerName"].toString(), showTuning);
     } else if (page.searching) {
         if (page.matches.isEmpty()) {
             c.text("没有符合的设置项", Left, contentTop + 16., 16., Width, "regular", c.muted);
@@ -577,18 +680,28 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
         const auto &section = *layout.section;
         const double top = layout.top - offset;
         double y = layout.rowsTop - offset;
-        c.fillSurface({Left, top + 2., Width, SectionHeaderHeight - 5.}, c.raised);
-        c.fill({Left + 9., top + 14., 4., 4.}, c.amber);
-        c.text(section.meta->titleZh, Left + 21., top + 7., 15., Width - 29., "demibold");
+        if (c.glass()) {
+            c.text(section.meta->titleZh, Left + GroupInset, top + 8., 16., Width - 2 * GroupInset, "demibold");
+            if (layout.rowsHeight > 0.) {
+                settingsGroup(c, {Left, y, Width, layout.rowsHeight});
+            }
+        } else {
+            c.fillSurface({Left, top + 2., Width, SectionHeaderHeight - 5.}, c.raised);
+            c.fill({Left + 9., top + 14., 4., 4.}, c.amber);
+            c.text(section.meta->titleZh, Left + 21., top + 7., 15., Width - 29., "demibold");
+        }
         qsizetype customIndex = 0;
         for (const auto &item : page.custom.value(section.meta->customRenderer)) {
             const auto bounds = layout.customBounds.at(customIndex++).translated(0., -offset);
             if (bounds.intersects(visualViewport)) {
                 if (item.card) {
                     sourceCard(c, bounds, item, page.focus == item.action);
+                } else if (grouped && item.heading) {
+                    c.text(item.title, Left + customInset, bounds.bottom() - 24., 16.,
+                           Width - 2. * customInset, "demibold");
                 } else if (item.action.isEmpty()) {
-                    c.paragraph(item.title, Left + 10., bounds.top() + 5., 12., Width - 20., c.muted,
-                                "regular", 0, NotePitch / 12.);
+                    c.paragraph(item.title, Left + customInset, bounds.top() + 5., 12.,
+                                Width - 2. * customInset, c.muted, "regular", 0, NotePitch / 12.);
                 } else {
                     settingsLink(c, bounds, item.title, item.action, {}, page.focus == item.action);
                 }
@@ -600,21 +713,26 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
             if (y + height > contentTop && y < visualViewport.bottom()) {
                 const auto &descriptor = *row.descriptor;
                 const auto title = descriptor.actionLabel.isEmpty() ? row.label : descriptor.actionLabel;
-                double controlWidth = std::clamp(c.measure(title, 13.) + 30., std::max(70., touchSize), 154.);
+                double controlWidth = std::clamp(c.measure(title, 13.) + (grouped ? 36. : 30.),
+                                                 std::max(70., touchSize), 154.);
                 if (isNumeric(descriptor.kind)) {
                     controlWidth = std::min(c.measure(row.label, 13., "demibold") + 12. + 2 * touchSize, 208.);
                 }
-                const QRectF control{Right - controlWidth, y, controlWidth, touchSize};
-                const double titleWidth = control.left() - Left - 16.;
+                const QRectF control{Right - controlWidth - (grouped ? GroupInset : 0.), y, controlWidth, touchSize};
+                const double titleWidth = control.left() - Left - noteInset - 10.;
                 const auto &rowTitle = row.title.isEmpty() ? descriptor.titleZh : row.title;
-                const auto titleLines = c.wrap(rowTitle, titleWidth, 14., "demibold");
+                const double titleSize = grouped ? 15. : 14.;
+                const auto weight = grouped ? "regular" : "demibold";
+                const auto titleLines = c.wrap(rowTitle, titleWidth, titleSize, weight);
                 const auto lineCount = std::min<qsizetype>(2, titleLines.size());
                 const double labelTop = y + (touchSize - lineCount * 17.) / 2.;
-                c.paragraph(rowTitle, Left + 6., labelTop, 14., titleWidth,
-                            row.enabled ? c.ink : c.muted, "demibold", 2, 17. / 14.);
-                c.paragraph(descriptor.compactNote(), Left + 6., y + touchSize, 12., Width - 12., c.muted,
-                            "regular", 0, NotePitch / 12.);
-                c.fill({Left + 6., y + height - .7, Width - 6., .7}, c.line);
+                c.paragraph(rowTitle, Left + noteInset, labelTop, titleSize, titleWidth,
+                            row.enabled ? c.ink : c.muted, weight, 2, 17. / titleSize);
+                c.paragraph(descriptor.compactNote(), Left + noteInset, y + touchSize - (grouped ? 4. : 0.),
+                            12., Width - 2. * noteInset, c.muted, "regular", 0, NotePitch / 12.);
+                if (!grouped || index < section.rows.size() || row.expanded) {
+                    c.fill({Left + noteInset, y + height - .7, Width - noteInset, .7}, c.line);
+                }
                 settingsControl(c, row, control, page.focus);
             }
             y += height;
@@ -624,5 +742,5 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
             }
         }
     }
-    c.endContent();
+    finishContent();
 }

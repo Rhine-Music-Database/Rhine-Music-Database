@@ -58,6 +58,12 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
         [this] { m_music->player.setPaused(true); },
         [this](bool enabled) { m_music->player.setPauseAfterCurrentTrack(enabled); });
     connect(&m_sleepTimer, &SleepTimerController::changed, this, [this] { m_host->invalidate(); });
+    connect(music, &MusicLibrary::favoriteFeedback, this, [this](const QString &message) {
+        m_queueFeedback = message;
+        m_queueFeedbackTimer.start(3000);
+        emit queueFeedbackShown(message);
+        m_host->invalidate();
+    });
     const auto observeSleepTrack = [this] {
         const auto &player = m_music->player;
         const bool hasTrack = !player.current.isEmpty();
@@ -123,7 +129,7 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
         themeMode = "system";
     }
     // 透明主题强制锁定深色界面，启动时同步修正残留的浅色或跟随系统偏好。
-    if (host->preference("case-appearance") == "glass") {
+    if (SettingsSchema::isGlassCaseAppearance(host->preference("case-appearance"))) {
         themeMode = "dark";
         if (host->preference("theme") != "dark") {
             host->setPreference("theme", "dark");
@@ -262,6 +268,9 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
     });
     connect(music, &MusicLibrary::invalidated, this,
             [this] { QTimer::singleShot(0, this, &NativeHud::continueSort); });
+#ifdef RHINE_MUSICKIT
+    connect(music, &MusicLibrary::invalidated, this, &NativeHud::updateOnboardingPreload);
+#endif
     m_lyricsControlsTimer.setSingleShot(true);
     m_lyricsControlsTimer.setTimerType(Qt::CoarseTimer);
     connect(&m_lyricsControlsTimer, &QTimer::timeout, this, [this] {
@@ -2217,7 +2226,7 @@ void NativeHud::action(QString value) {
                 }
                 m_scene.mode("detail");
                 music.loadSongWiki();
-                if (m_host->preference("detail-autoplay") == "on") {
+                if (SettingsSchema::isDetailAutoplayEnabled(m_host->preference("detail-autoplay"))) {
                     music.play();
                 }
             }
@@ -2356,7 +2365,7 @@ void NativeHud::action(QString value) {
             m_host->setPreference("archive-mask-strength", QString::number(archiveMaskStrength));
         }
     } else if (value == "detail-autoplay") {
-        const bool enabled = m_host->preference("detail-autoplay") == "on";
+        const bool enabled = SettingsSchema::isDetailAutoplayEnabled(m_host->preference("detail-autoplay"));
         m_host->setPreference("detail-autoplay", enabled ? "off" : "on");
     } else if (value == "skip-detail-on-switch") {
         const bool enabled = m_host->preference("skip-detail-on-switch") == "on";
@@ -2857,6 +2866,11 @@ bool NativeHud::enterPlaysSelection() const {
 }
 
 bool NativeHud::animating(double time) const {
+#ifdef RHINE_MUSICKIT
+    if (lyricsMode && modal.isEmpty() && m_music->player.animatingWords()) {
+        return true;
+    }
+#endif
     if (!m_shortcutSettingsMotion.finished() ||
         (spotlightSearchOpen() && m_spotlightReveal && time < m_spotlightReveal->start + m_spotlightReveal->duration)) {
         return true;

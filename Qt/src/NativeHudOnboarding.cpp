@@ -3,6 +3,9 @@
 #include "ProviderRegistry.h"
 #include <QBuffer>
 #include <QImage>
+#ifdef RHINE_MUSICKIT
+#include <QTimer>
+#endif
 #if RHINE_SENTRY
 #include "SentryTelemetry.h"
 #endif
@@ -17,10 +20,38 @@ QJsonObject NativeHud::onboardingState() const {
                       {"brand", RHINE_PRODUCT_NAME},
                       {"desktop", PlatformFeatures::desktopHudAvailable()},
                       {"community", PlatformFeatures::ExternalPlugins},
-                      {"glass", m_host->preference("case-appearance") == "glass"},
+                      {"glass", SettingsSchema::isGlassCaseAppearance(m_host->preference("case-appearance"))},
                       {"theme", themeMode}};
+#ifdef Q_OS_IOS
+    const auto safe = PlatformFeatures::safeAreaInsets();
+    guide["safeTop"] = safe.top();
+    guide["safeBottom"] = safe.bottom();
+    guide["safeLeft"] = safe.left();
+    guide["safeRight"] = safe.right();
+#endif
     if (m_onboardingPage == "platform") {
-#if defined(RHINE_APP_STORE) && defined(Q_OS_IOS)
+#ifdef RHINE_MUSICKIT
+        guide["appleMusic"] = true;
+        int permission = 0;
+#ifndef USE_MUSICKIT_MOCK
+        permission = PlatformFeatures::musicAuthorization();
+#endif
+        // 系统已授权时仍需完成账号确认和本地连接状态写入。
+        guide["authorization"] = m_host->authenticated() ? 3 : (permission == 3 ? 0 : permission);
+        guide["busy"] = m_music->accountLoading;
+#ifndef USE_MUSICKIT_LOCAL
+        guide["subscription"] = m_music->vipLevel;
+        if (guide["authorization"] == 3) {
+            guide["busy"] = m_music->accountLoading || m_music->vipLevel == "checking";
+#ifndef USE_MUSICKIT_MOCK
+            guide["canSubscribe"] = m_music->canOfferAppleSubscription();
+#endif
+        }
+#endif
+        if (m_music->loginPhase == "failed" || m_music->accountLoading) {
+            guide["status"] = m_music->loginStatus;
+        }
+#elif defined(RHINE_APP_STORE) && defined(Q_OS_IOS)
         guide["appleMusic"] = true;
         guide["authorization"] = PlatformFeatures::musicAuthorization();
 #elif defined(RHINE_APP_STORE)
@@ -28,9 +59,27 @@ QJsonObject NativeHud::onboardingState() const {
 #else
         const auto market = m_host->pluginMarketplaceState();
         QJsonArray platforms;
+        auto appendBuiltin = [&](const QString &id, const QString &name) {
+            platforms.append(QJsonObject{{"id", id},
+                                         {"name", name},
+                                         {"builtin", true},
+                                         {"official", true},
+                                         {"installed", true},
+                                         {"login", false},
+                                         {"connected", m_music->provider == id}});
+        };
+        // 内置曲库放在列表最前，选中即可直接进入下一步。
+        appendBuiltin(QStringLiteral("siren"), QStringLiteral("塞壬唱片"));
+        if (PlatformFeatures::LocalMusic) {
+            appendBuiltin(QStringLiteral("local"), QStringLiteral("本地音乐"));
+        }
         for (const auto &entry : market["plugins"].toArray()) {
             const auto plugin = entry.toObject();
             const auto id = plugin["id"].toString();
+            // 引导页仅展示官方插件，第三方插件统一在完整插件市场管理。
+            if (id == "siren" || id == "local" || !plugin["official"].toBool()) {
+                continue;
+            }
             platforms.append(QJsonObject{{"id", id},
                                          {"name", plugin["name"]},
                                          {"official", plugin["official"]},
@@ -53,13 +102,21 @@ QJsonObject NativeHud::onboardingState() const {
         guide["preset"] = SettingsSchema::read(*SettingsSchema::find("playback-preset"), settingsContext()).canonical;
     } else if (m_onboardingPage == "privacy") {
 #if RHINE_SENTRY
-        if (!m_host->offline && RhineSentry::configured()) {
-            guide["consentAction"] = QString::fromLatin1(RhineSentry::ConsentKey);
-        }
+        guide["consentAction"] = QLatin1String(RhineSentry::ConsentKey);
+        guide["configured"] = !m_host->offline && RhineSentry::configured();
         guide["enabled"] = !m_host->offline && RhineSentry::enabled();
         guide["active"] = RhineSentry::active();
 #endif
     }
+#ifdef RHINE_MUSICKIT
+    if (m_onboardingFinishing) {
+        guide["finishing"] = true;
+        const auto stage = m_music->pluginArchivePreloadStage();
+        guide["finishStatus"] = stage == MusicLibrary::PluginArchivePreload::Catalog
+                                    ? QStringLiteral("正在读取歌单目录…")
+                                    : QStringLiteral("正在预载资料库曲目…");
+    }
+#endif
     return guide;
 }
 
@@ -148,6 +205,75 @@ bool NativeHud::deferForOnboarding(std::function<void()> work) {
     return true;
 }
 
+void NativeHud::completeOnboarding() {
+    endOnboardingLogin(true);
+#ifdef RHINE_MUSICKIT
+    m_onboardingPreloadActive = false;
+    m_onboardingFinishing = false;
+    if (m_onboardingPreloadTimer) {
+        m_onboardingPreloadTimer->stop();
+    }
+    m_music->finishPluginArchivePreload();
+#endif
+    m_host->setPreference("onboarding", "done");
+    m_onboardingPage.clear();
+    // 引导期间完成登录时，此时才初始化资料库。
+    if (auto work = std::exchange(m_onboardingDeferred, {})) {
+        work();
+    }
+    m_host->invalidate();
+}
+
+#ifdef RHINE_MUSICKIT
+void NativeHud::beginOnboardingPreload() {
+    if (m_onboardingPreloadActive || !m_host->authenticated() || m_music->uid.isEmpty() ||
+        m_music->vipLevel == "none") {
+        return;
+    }
+    m_onboardingPreloadActive = true;
+    if (!m_onboardingPreloadTimer) {
+        m_onboardingPreloadTimer = new QTimer(this);
+        m_onboardingPreloadTimer->setSingleShot(true);
+        connect(m_onboardingPreloadTimer, &QTimer::timeout, this, [this] {
+            if (!m_onboardingPreloadActive) {
+                return;
+            }
+            m_onboardingPreloadActive = false;
+            m_music->finishPluginArchivePreload();
+            if (m_onboardingFinishing) {
+                completeOnboarding();
+            }
+        });
+    }
+    // 最多等待 12 秒，避免网络异常时将用户永久阻塞在引导完成页。
+    m_onboardingPreloadTimer->start(12000);
+    m_music->preloadPluginArchive();
+    updateOnboardingPreload();
+}
+
+void NativeHud::updateOnboardingPreload() {
+    if (!m_onboardingPreloadActive) {
+        return;
+    }
+    const auto stage = m_music->pluginArchivePreloadStage();
+    if (stage == MusicLibrary::PluginArchivePreload::Ready ||
+        stage == MusicLibrary::PluginArchivePreload::Deferred) {
+        m_onboardingPreloadActive = false;
+        if (m_onboardingPreloadTimer) {
+            m_onboardingPreloadTimer->stop();
+        }
+        m_music->finishPluginArchivePreload();
+        if (m_onboardingFinishing) {
+            completeOnboarding();
+        }
+        return;
+    }
+    if (m_onboardingFinishing) {
+        m_host->invalidate();
+    }
+}
+#endif
+
 void NativeHud::onboardingAction(const QString &command) {
     if (!m_onboardingInstall.isEmpty()) {
         return;
@@ -157,6 +283,13 @@ void NativeHud::onboardingAction(const QString &command) {
             closeModal();
         }
         endOnboardingLogin(true);
+#ifdef RHINE_MUSICKIT
+        m_onboardingPreloadActive = false;
+        m_onboardingFinishing = false;
+        if (m_onboardingPreloadTimer) {
+            m_onboardingPreloadTimer->stop();
+        }
+#endif
         m_onboardingDeferred = {};
         m_onboardingPage = "welcome";
         return;
@@ -169,17 +302,38 @@ void NativeHud::onboardingAction(const QString &command) {
         return;
     }
     if (command == "finish") {
-        endOnboardingLogin(true);
-        m_host->setPreference("onboarding", "done");
-        m_onboardingPage.clear();
-        // 引导期间完成登录时，此时才初始化资料库。
-        if (auto work = std::exchange(m_onboardingDeferred, {})) {
-            work();
+#ifdef RHINE_MUSICKIT
+        if (m_onboardingPreloadActive) {
+            updateOnboardingPreload();
         }
+        if (m_onboardingPreloadActive) {
+            m_onboardingFinishing = true;
+            m_host->invalidate();
+            return;
+        }
+#endif
+        completeOnboarding();
         return;
     }
     if (QStringList{"welcome", "platform", "appearance", "preset", "privacy"}.contains(command)) {
         endOnboardingLogin(true);
+#ifdef RHINE_MUSICKIT
+        if (m_onboardingFinishing) {
+            return;
+        }
+#ifndef USE_MUSICKIT_LOCAL
+        if (m_onboardingPage == "platform" && command == "appearance" &&
+            (m_music->accountLoading || (m_host->authenticated() && m_music->vipLevel == "checking"))) {
+            return;
+        }
+        if (command == "platform" && m_host->authenticated()) {
+            m_music->refreshAccountFeatures();
+        }
+#endif
+        if (m_onboardingPage == "platform" && command == "appearance") {
+            beginOnboardingPreload();
+        }
+#endif
         m_onboardingPage = command;
         m_onboardingError.clear();
         if (command == "platform" && PlatformFeatures::ExternalPlugins &&
@@ -191,7 +345,21 @@ void NativeHud::onboardingAction(const QString &command) {
     if (m_onboardingPage != "platform") {
         return;
     }
-#if defined(RHINE_APP_STORE) && defined(Q_OS_IOS)
+#ifdef RHINE_MUSICKIT
+    if (command == "check-subscription" && m_host->authenticated() && m_music->vipLevel != "checking") {
+        m_music->refreshAccountFeatures();
+    } else if (command == "subscribe" && m_host->authenticated() && m_music->canOfferAppleSubscription()) {
+        m_host->mediaControl("offer");
+    } else if (command == "authorize" && !m_music->accountLoading && !m_host->authenticated()) {
+#ifndef USE_MUSICKIT_MOCK
+        if (PlatformFeatures::musicAuthorization() == 2) {
+            PlatformFeatures::requestMusicAuthorization(m_host);
+            return;
+        }
+#endif
+        m_music->startLogin();
+    }
+#elif defined(RHINE_APP_STORE) && defined(Q_OS_IOS)
     if (command == "authorize") {
         PlatformFeatures::requestMusicAuthorization(m_host);
     }
@@ -206,8 +374,16 @@ void NativeHud::onboardingAction(const QString &command) {
             if (platform["id"] != id || platform["connected"].toBool()) {
                 continue;
             }
+            if (platform["builtin"].toBool()) {
+                action("provider:" + id);
+                return;
+            }
             if (platform["login"].toBool()) {
-                action("music:login:" + id);
+                if (m_host->hasCredential(id) && !(m_music->provider == id && m_music->accountExpired)) {
+                    action("provider:" + id);
+                } else {
+                    action("music:login:" + id);
+                }
             } else if (platform["installed"].toBool()) {
                 m_onboardingError = QStringLiteral("此插件未启用或不支持登录，请在插件管理中查看。");
             } else if (!m_host->pluginInstallPending()) {

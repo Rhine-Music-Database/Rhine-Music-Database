@@ -17,6 +17,9 @@ constexpr double LibraryTabHeight = 48;
 constexpr double LibraryTableY = 300;
 constexpr double LibraryFooterY = 786;
 constexpr double LibraryCreateWidth = 150;
+#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
+constexpr double LibraryImportWidth = 148;
+#endif
 constexpr double LibraryRefreshWidth = 136;
 constexpr double LibraryActionGap = 10;
 constexpr double CoverOffset = 62;
@@ -100,6 +103,11 @@ double NativeHud::libraryToolbarActionWidth() const {
     if (m_music->editable()) {
         total += LibraryCreateWidth;
     }
+#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
+    if (m_music->isAppleMusic() && !m_music->uid.isEmpty()) {
+        total += (total > 0 ? LibraryActionGap : 0) + LibraryImportWidth;
+    }
+#endif
     if (!m_music->isSiren() && !m_music->isLocal()) {
         total += (total > 0 ? LibraryActionGap : 0) + LibraryRefreshWidth;
     }
@@ -154,6 +162,14 @@ void NativeHud::libraryToolbar(double x, double y, double width) {
         libraryOutlineButton(create, QStringLiteral("创建歌单"), "music:create-playlist", 15, true);
         buttonRight = create.left() - LibraryActionGap;
     }
+#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
+    if (m_music->isAppleMusic() && !m_music->uid.isEmpty()) {
+        const QRectF importButton(buttonRight - LibraryImportWidth, y + LibraryBarTop, LibraryImportWidth,
+                                  LibraryBarHeight);
+        libraryOutlineButton(importButton, QStringLiteral("导入歌单"), "music:apple-import-netease", 15);
+        buttonRight = importButton.left() - LibraryActionGap;
+    }
+#endif
     if (!m_music->isSiren() && !m_music->isLocal()) {
         const QRectF refresh(buttonRight - LibraryRefreshWidth, y + LibraryBarTop, LibraryRefreshWidth,
                              LibraryBarHeight);

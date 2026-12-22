@@ -50,6 +50,7 @@ Item {
     readonly property real textScale: rhine.state.textScale || 1
     readonly property bool phoneLogin: rhine.state.phoneLogin === true
     readonly property bool guideVisible: rhine.state.onboarding?.visible === true
+    readonly property bool importPageVisible: rhine.state.playlistImportVisible === true
     // 背景和原生按钮共用快捷键层。手机号表单可输入时，离屏宿主可以从该层补回焦点。
     readonly property bool phoneLoginNeedsFocus: phoneLogin && accountField.visible && !accountField.readOnly &&
         !accountField.activeFocus && !captchaField.activeFocus
@@ -62,6 +63,10 @@ Item {
     function focusInputLayer() {
         if (guideLoader.item && overlay.guideVisible) {
             guideLoader.item.forceActiveFocus();
+            return;
+        }
+        if (importLoader.item && overlay.importPageVisible) {
+            importLoader.item.forceActiveFocus();
             return;
         }
         inputLayer.forceActiveFocus();
@@ -1115,6 +1120,56 @@ Item {
     }
 
     Loader {
+        id: importLoader
+        anchors.fill: parent
+        z: 997
+        // 首次打开后常驻，关闭时仅隐藏而不销毁，确保输入文本、进度与结果列表不被清空。
+        active: false
+        visible: false
+        enabled: overlay.importPageVisible
+        opacity: 1
+        sourceComponent: PlaylistImportPage {
+            backend: rhine
+        }
+        NumberAnimation {
+            id: importFade
+            target: importLoader
+            property: "opacity"
+            to: 0
+            duration: rhine.state.reduced === true ? 0 : 200
+            easing.type: Easing.OutCubic
+            onStopped: {
+                if (!overlay.importPageVisible) {
+                    importLoader.visible = false;
+                    Qt.callLater(overlay.focusInputLayer);
+                }
+            }
+        }
+        function syncVisible() {
+            if (overlay.importPageVisible) {
+                importFade.stop();
+                importLoader.active = true;
+                importLoader.visible = true;
+                importLoader.opacity = 1;
+                Qt.callLater(overlay.focusInputLayer);
+            } else if (importLoader.item) {
+                if (rhine.state.reduced === true) {
+                    importLoader.visible = false;
+                    Qt.callLater(overlay.focusInputLayer);
+                } else {
+                    importFade.restart();
+                }
+            }
+        }
+        Component.onCompleted: syncVisible()
+        Connections {
+            target: overlay
+            function onImportPageVisibleChanged() {
+                importLoader.syncVisible();
+            }
+        }
+    }
+    Loader {
         id: guideLoader
         anchors.fill: parent
         z: 998
@@ -1224,6 +1279,13 @@ Item {
             dark: rhine.state.dark === true
             // 紧凑 iOS 的系统导航及播放条另有原生触摸层。
             bottomInset: overlay.ios && overlay.compactLayout ? 120 : inset
+            topInset: {
+                if (!overlay.ios || overlay.width >= overlay.height)
+                    return inset;
+                const button = rhine.state.archiveHeaderButton;
+                return button ? (button.y + button.height) * overlay.stageScale + 8
+                              : 120 * overlay.width / 393;
+            }
             onCardBoundsChanged: {
                 if (overlay.macos || overlay.ios) {
                     rhine.setPerformancePanelBounds(cardBounds);

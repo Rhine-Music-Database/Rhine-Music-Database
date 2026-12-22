@@ -14,7 +14,9 @@ Rhine Music Database provides plugin-based multi-source search, account sign-in,
 
 On Windows, macOS, and Linux, open the current track’s details or lyrics in landscape mode. Select **Reverse Analysis** next to the title to enter [Music Studio](docs/排练室.md). Install the optional local analysis tools in the player to isolate instruments, listen to vocals across the queue, or sing along with a pitch guide. You can also connect the Arknights desktop pet to show a band on your desktop.
 
-By default, it supports **Monster Siren Records** (official website audio source) and **Local Music**. Third-party music sources can be installed, enabled, or uninstalled via the Plugin Marketplace.
+By default, it supports **Monster Siren Records** (official website audio source), **Apple Music**, and **Local Music**. Third-party music sources can be installed, enabled, or uninstalled via the Plugin Marketplace.
+
+The **iOS App Store / non-sideloaded build** supports **Apple Music** only (for other sources, use the unsigned IPA for sideloading). Download via [TestFlight](https://testflight.apple.com/join/cMMbbVKk).
 
 **Audio quality and playback depend on your account permissions; this project does not provide music downloads.**
 
@@ -37,19 +39,11 @@ Choose a theme under **Settings → Appearance & Controls → Theme**. **Rhine**
   </tr>
   <tr>
     <td width="50%"><img src="Assets/previews/discover.webp" alt="Discover" /></td>
-    <td width="50%"><img src="Assets/previews/list.webp" alt="Artist Page &amp; Tracklist" /></td>
+    <td width="50%"><img src="Assets/previews/select.webp" alt="Selection View" /></td>
   </tr>
   <tr>
     <td align="center"><strong>Discover</strong></td>
-    <td align="center"><strong>Artist Page &amp; Tracklist</strong></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="Assets/previews/select.webp" alt="Selection View" /></td>
-    <td width="50%"><img src="Assets/previews/settings.webp" alt="Panel Settings" /></td>
-  </tr>
-  <tr>
     <td align="center"><strong>Playlist Selection</strong></td>
-    <td align="center"><strong>Panel Settings</strong></td>
   </tr>
   <tr>
     <td width="50%"><img src="Assets/previews/panel_glass.webp" alt="Control Panel (Transparent Theme)" /></td>
@@ -69,11 +63,30 @@ Choose a theme under **Settings → Appearance & Controls → Theme**. **Rhine**
   </tr>
 </table>
 
+<table>
+  <tr>
+    <td width="33%"><img src="Assets/previews/mobile_library.webp" alt="Mobile Library" /></td>
+    <td width="33%"><img src="Assets/previews/mobile_detail.webp" alt="Mobile Now Playing" /></td>
+    <td width="33%"><img src="Assets/previews/mobile_lyrics.webp" alt="Mobile Lyrics" /></td>
+  </tr>
+  <tr>
+    <td align="center"><strong>Library (Mobile)</strong></td>
+    <td align="center"><strong>Record Archive (Mobile)</strong></td>
+    <td align="center"><strong>Lyrics View (Mobile)</strong></td>
+  </tr>
+</table>
+
 
 
 ## Quick Start
 
 ### Getting the App
+
+#### App Store Edition
+
+**iOS / iPadOS**: Supports **Apple Music** only (for other sources, use the unsigned IPA for sideloading). Download via [TestFlight](https://testflight.apple.com/join/cMMbbVKk).
+
+#### Community Edition
 
 Download the installer for your platform from [GitHub Releases](https://github.com/Rhine-Music-Database/Rhine-Music-Database/releases). Source build artifacts are located at:
 
@@ -109,6 +122,8 @@ In environments without FUSE (such as containers or certain rolling-release dist
 iOS / iPadOS requires installation via a self-signing tool; [iloader](https://github.com/nab138/iloader) is recommended.
 
 Linux and Windows use the FFmpeg audio backend by default. On Windows, set `QT_MEDIA_BACKEND=windows` to temporarily use the native backend. macOS and iOS / iPadOS use the AVPlayer audio backend.
+
+On Apple platforms, you can adjust the equalizer, preamp gain, headphone crossfeed, stereo effects, dynamic compression, and limiter in **Settings → Playback**. Audio effects are disabled by default, and changes take effect the next time a track is loaded. When audio effects are enabled, transitions that require tempo/beat matching fall back to normal-speed crossfading. Only mono or stereo Float32 audio is processed; if a processable audio track is unavailable, audio remains unprocessed.
 
 
 
@@ -207,8 +222,8 @@ npm run share
 
 **Platform artifacts:**
 
-- **Windows x64:** Inno Setup installer (`.exe`), with D3D12 / FidelityFX FSR3 support.
-- **macOS:** Built and packaged with the Xcode toolchain.
+- **Windows x64:** Inno Setup installer (`.exe`), with D3D12 / FidelityFX FSR3 support. WASAPI audio processing requires stable Rust (`rustup`); run `rustup target add x86_64-pc-windows-msvc` before building.
+- **macOS:** Built and packaged with the Xcode toolchain. Apple audio processing requires stable Rust (`rustup`): macOS uses the host target; for physical iOS devices run `rustup target add aarch64-apple-ios`, and for Apple Silicon simulators run `rustup target add aarch64-apple-ios-sim`.
 - **Linux x86_64:** AppImage, compressed with DwarFS by default; native NixOS builds (`nix-build`) are also supported.
 - **iOS / iPadOS:** `npm run build:ios`, generating an unsigned IPA.
 

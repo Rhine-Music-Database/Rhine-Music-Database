@@ -508,13 +508,16 @@ void NativeHud::modalBody(double x, double y, double usable) {
         button("取消", x + 270, y + 450, 150, 45, "close-modal", 16);
     } else if (modal == "playlist-picker") {
         text("选择我的歌单", x + 53, y + 240, 18);
-        if (std::none_of(music.lists[2].begin(), music.lists[2].end(),
-                         [&music](QJsonValue value) { return music.canEditPlaylist(value.toObject()); })) {
+        const auto canAdd = [&music](QJsonValue entry) {
+            const auto value = entry.toObject();
+            return music.isAppleMusic() ? value["canAddTracks"].toBool() : music.canEditPlaylist(value);
+        };
+        if (std::none_of(music.lists[2].begin(), music.lists[2].end(), canAdd)) {
             text("暂无可编辑的自建普通歌单，请先创建歌单。", x + 53, y + 320, 16);
         }
         for (int index = 0; index < 7 && listOffset + index < music.lists[2].size(); ++index) {
             const auto value = music.lists[2].at(listOffset + index).toObject();
-            if (!music.canEditPlaylist(value)) {
+            if (!canAdd(value)) {
                 continue;
             }
             button(fit(value["title"].toString(), 18, usable - 106), x + 53, y + 290 + index * 60,
@@ -1011,12 +1014,44 @@ void NativeHud::qualityPanel(double x, double y, double width) {
     const auto usable = width - 106;
     QString actual = player.actualQuality.isEmpty() ? QStringLiteral("尚未确认")
                                                     : qualityLabelFor(music.provider, player.actualQuality);
+    if (music.isAppleMusic()) {
+        actual = player.state["audioVariant"].toString();
+        if (actual.isEmpty()) {
+            actual = "尚未确认";
+        }
+    }
     if (player.failed) {
         actual = "音源不可用";
     } else if (player.loading) {
         actual = "正在获取音源…";
     } else if (player.trial) {
         actual = "试听片段";
+    }
+    if (music.isAppleMusic()) {
+        ResponsiveHudLayout::QualityModel model;
+        model.actual = actual;
+        model.systemManaged = true;
+        model.caption = "由 MusicKit 报告";
+        model.options = {
+            {"", "高质量", "AAC", "256 kbps"},
+            {"", "无损", "ALAC", "最高 24 位 / 48 kHz"},
+            {"", "高解析度无损", "ALAC", "最高 24 位 / 192 kHz"},
+        };
+        if (m_responsive.compact()) {
+            m_responsive.setQuality(std::move(model));
+            return;
+        }
+        text("当前播放 · " + actual, left, y + 195, 18, "demibold");
+        text("设置 → App → 音乐 → 音频质量", left, y + 239, 15, "demibold");
+        double top = y + 280;
+        for (const auto &option : model.options) {
+            rule(left, top, usable, 0.25);
+            text(option.title + " · " + option.caption, left, top + 18, 16, "demibold");
+            text(option.detail, left, top + 46, 13);
+            top += 86;
+        }
+        text("超过 48 kHz 需外接数模转换器（DAC）。", left, top + 12, 13);
+        return;
     }
     const auto options = MusicPlayer::qualityOptions(music.provider);
     if (m_responsive.compact()) {

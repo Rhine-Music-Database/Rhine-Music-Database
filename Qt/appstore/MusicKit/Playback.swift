@@ -1,0 +1,386 @@
+import Foundation
+import MusicKit
+
+// Qt owns playlist order. MusicKit owns the active entry and transport.
+@MainActor
+final class Playback {
+    static let shared = Playback()
+    private lazy var player = ApplicationMusicPlayer.shared
+    private var active = false
+    private var progress = PlaybackState()
+    private var pending: Task<Void, Error>?
+    private var requested: Bool { progress.requested }
+    private var preparing = false
+    private var duration = 0.0
+    private var failure = ""
+    private var lastStatus: MusicKit.MusicPlayer.PlaybackStatus?
+
+    private var lookup: Task<Void, Never>?
+    private var trackID = ""
+
+    private func resolve(_ track: Object) async throws -> Song {
+        for id in try Resources.playbackIDs(track) {
+            try Task.checkCancellation()
+            if id.hasPrefix("library-") {
+#if !USE_MUSICKIT_LOCAL
+                if let song = Catalog.cachedSong(id) { return song }
+#endif
+                do {
+                    if let song = try? await LocalLibrary.song(id), song.playParameters != nil { return song }
+                    try Task.checkCancellation()
+#if USE_MUSICKIT_LOCAL
+                    throw MusicFailure.message("本机资料库没有可用的播放参数。")
+#else
+                    return try await Catalog.fetchSong(id)
+#endif
+                } catch {
+                    try Task.checkCancellation()
+                    if track.text("id").hasPrefix("library-") {
+                        throw PlaybackFailure(stage: .library, cause: error)
+                    }
+                    continue
+                }
+            }
+#if !USE_MUSICKIT_LOCAL
+            do {
+                guard try await Catalog.canPlayCatalog() else {
+                    throw MusicFailure.message("完整播放需要有效的 Apple Music 订阅。")
+                }
+            } catch { throw PlaybackFailure(stage: .subscription, cause: error) }
+            try Task.checkCancellation()
+            if let song = Catalog.cachedSong(id) { return song }
+            do { return try await Catalog.fetchSong(id) }
+            catch { throw PlaybackFailure(stage: .catalog, cause: error) }
+#endif
+        }
+        throw MusicFailure.invalid
+    }
+
+    func load(_ track: Object, position: Double, paused: Bool, crossfade: Bool) async throws {
+        stop()
+        active = true
+        let token = progress.generation
+        progress.request(!paused)
+        preparing = true
+        let job = Task {
+            guard MusicAuthorization.currentStatus == .authorized else { throw MusicFailure.authorization }
+            let song = try await resolve(track)
+            try Task.checkCancellation()
+            guard song.playParameters != nil else {
+                throw PlaybackFailure(stage: .parameters, cause: MusicFailure.message("此歌曲没有可用的播放参数。"))
+            }
+            duration = song.duration ?? (track["duration"] as? Double ?? 0) / 1000
+            trackID = track.text("id")
+            // Apple requires the transition to be set before assigning the queue.
+            player.transition = crossfade ? .crossfade : .none
+            let first = Entry(song)
+            let mode = track.text("queueMode")
+            let selected: MappedEntry = (first, PlaybackState.Upcoming(entryID: first.id, trackID: trackID,
+                                                                       duration: duration, songID: song.id.rawValue))
+            try Task.checkCancellation()
+            install([selected], current: first)
+            applyRepeat(mode, complete: (track["queueSize"] as? Int ?? 1) <= 1)
+            player.state.shuffleMode = MusicPlayer.ShuffleMode.off
+            do { try await player.prepareToPlay() }
+            catch {
+                try Task.checkCancellation()
+#if !USE_MUSICKIT_LOCAL
+                // 资料库参数失效时只重试这一首，保留 Qt 的曲目身份。
+                guard PlaybackFailure.canRetryCatalog(error, track: track) else {
+                    throw PlaybackFailure(stage: .prepare, cause: error)
+                }
+                do {
+                    let catalogSong = try await Catalog.fetchSong(trackID)
+                    try Task.checkCancellation()
+                    let replacement = Entry(catalogSong)
+                    duration = catalogSong.duration ?? duration
+                    let retry = PlaybackState.Upcoming(entryID: replacement.id, trackID: trackID,
+                                                       duration: duration, songID: catalogSong.id.rawValue)
+                    install([(replacement, retry)], current: replacement)
+                    try await player.prepareToPlay()
+                } catch {
+                    throw PlaybackFailure(stage: .prepare, cause: error)
+                }
+#else
+                throw PlaybackFailure(stage: .prepare, cause: error)
+#endif
+            }
+            try Task.checkCancellation()
+            if position > 0 { player.playbackTime = position / 1000 }
+            if requested {
+                do { try await player.play() }
+                catch { throw PlaybackFailure(stage: .play, cause: error) }
+                try Task.checkCancellation()
+                if !requested { player.pause() }
+            }
+        }
+        pending = job
+        defer {
+            if token == progress.generation {
+                preparing = false
+                pending = nil
+            }
+        }
+        do { try await job.value } catch {
+            if token == progress.generation {
+                player.stop()
+                progress.request(false)
+                duration = 0
+            }
+            throw error
+        }
+        guard token == progress.generation else { throw CancellationError() }
+    }
+
+    private var queuedUpdate: (tracks: [QueueTrack], mode: String)?
+    private typealias Entry = MusicPlayer.Queue.Entry
+
+    private var installed: [PlaybackState.Upcoming] = []
+    private var lastEntryID: String?
+    private var hasRetainedHistory = false
+
+    private func syncEntry() {
+        guard let currentEntry = player.queue.currentEntry, currentEntry.id != lastEntryID else { return }
+        // MusicKit may trim entries or assign fresh entry IDs when it prepares the queue.
+        let song: Song?
+        if case .song(let item) = currentEntry.item {
+            song = item
+        } else {
+            song = nil
+        }
+        guard let matched = progress.resolve(currentEntryID: currentEntry.id,
+                                             entryIDs: player.queue.entries.map { $0.id },
+                                             currentSongID: song?.id.rawValue) else { return }
+        lastEntryID = currentEntry.id
+        guard let next = progress.advance(to: matched.entryID) else { return }
+        trackID = next.trackID
+        duration = next.duration > 0 ? next.duration : (song?.duration ?? 0)
+    }
+
+    private typealias MappedEntry = (entry: Entry, track: PlaybackState.Upcoming)
+
+    private func makeTailEntries(_ tracks: [QueueTrack]) async -> [MappedEntry] {
+        var result = [MappedEntry]()
+        guard !Task.isCancelled else { return result }
+#if !USE_MUSICKIT_LOCAL
+        let songs = await Catalog.queueSongs(tracks)
+#endif
+        for track in tracks {
+            guard !Task.isCancelled else { return [] }
+#if USE_MUSICKIT_LOCAL
+            guard let song = try? await LocalLibrary.song(track.resourceID),
+                song.playParameters != nil else { break }
+#else
+            // 解析失败时只使用连续前缀，让 Qt 在队尾按原顺序重试，避免跳歌。
+            guard let song = songs[track.id] else { break }
+#endif
+            let entry = Entry(song)
+            result.append((entry, .init(entryID: entry.id, trackID: track.id,
+                                        duration: song.duration ?? 0, songID: song.id.rawValue)))
+        }
+        return result
+    }
+
+    private func install(_ items: [MappedEntry], current: Entry) {
+        installed = items.map { $0.track }
+        hasRetainedHistory = false
+        lastEntryID = nil
+        progress.install(installed, current: current.id)
+        player.queue = ApplicationMusicPlayer.Queue(items.map { $0.entry }, startingAt: current)
+    }
+
+    private func applyRepeat(_ mode: String, complete: Bool) {
+        player.state.repeatMode = mode == "one" ? .one :
+            (mode == "off" || !complete || hasRetainedHistory ? MusicPlayer.RepeatMode.none : .all)
+    }
+
+    func setQueue(_ tracks: [QueueTrack], mode: String) {
+        guard active else { return }
+        queuedUpdate = (tracks, mode)
+        syncQueueIfReady()
+    }
+
+    private var stableEntry: Entry? {
+        guard !preparing, let current = player.queue.currentEntry, !current.isTransient,
+            player.queue.entries.last?.isTransient == false else { return nil }
+        return current
+    }
+
+    // insert 返回时系统可能仍在解析上一批。此时继续写入会被 MusicKit 改成头插。
+    // 等待下一次状态通知或 Qt 心跳再检查，期间只保留最新的队列意图。
+    private func syncQueueIfReady() {
+        guard let update = queuedUpdate, lookup == nil, stableEntry != nil else { return }
+        syncEntry()
+        queuedUpdate = nil
+        guard let index = progress.currentIndex, update.tracks.contains(where: { $0.id == trackID }) else {
+            return
+        }
+        let generation = progress.generation
+        let originalID = trackID
+        let mode = update.mode
+        let wrap = mode == "all" || mode == "shuffle"
+        let ordered = QueueTrack.upcoming(update.tracks, from: installed.first?.trackID ?? originalID, wrap: wrap)
+        let tail = QueueTrack.appendableTail(ordered, installed: installed.map { $0.trackID }, currentIndex: index)
+        let replacement = tail == nil
+        let target = replacement ? QueueTrack.upcoming(update.tracks, from: originalID, wrap: wrap) : ordered
+        let batch = tail ?? Array(target.dropFirst().prefix(QueueTrack.lookahead))
+        applyRepeat(mode, complete: !replacement && installed.count == target.count)
+        if !replacement && batch.isEmpty { return }
+        lookup = Task {
+            defer {
+                if generation == progress.generation {
+                    lookup = nil
+                }
+            }
+            let entries = await makeTailEntries(batch)
+            guard !Task.isCancelled, generation == progress.generation, queuedUpdate == nil else { return }
+            syncEntry()
+            guard trackID == originalID, progress.currentIndex == index else { return }
+            guard let activeEntry = stableEntry else {
+                queuedUpdate = update
+                return
+            }
+            if !replacement {
+                guard !entries.isEmpty else { return }
+                do {
+                    try await player.queue.insert(entries.map { $0.entry }, position: .tail)
+                } catch {
+                    if !Task.isCancelled { NSLog("MusicKit queue append failed (%ld)", (error as NSError).code) }
+                    return
+                }
+                guard !Task.isCancelled, generation == progress.generation else { return }
+                let appended = entries.map { $0.track }
+                installed.append(contentsOf: appended)
+                progress.append(appended)
+                syncEntry()
+                applyRepeat(mode, complete: installed.count == target.count)
+                return
+            }
+            if !replaceUpcoming(after: activeEntry, entries: entries, current: installed[index]) {
+                queuedUpdate = update
+                return
+            }
+            applyRepeat(mode, complete: installed.count == target.count)
+        }
+    }
+
+    private func replaceUpcoming(after activeEntry: Entry, entries: [MappedEntry],
+                                 current: PlaybackState.Upcoming) -> Bool {
+        let queue = player.queue
+        let nativeEntries = queue.entries
+        guard let index = nativeEntries.firstIndex(where: { $0.id == activeEntry.id }) else { return false }
+        let upcoming = nativeEntries.index(after: index)..<nativeEntries.endIndex
+        // 保留已播放和正在播放的系统条目，仅修改待播部分。系统循环不能回到保留的旧顺序。
+        hasRetainedHistory = index != nativeEntries.startIndex
+        installed = progress.replaceUpcoming(current: current, entryID: activeEntry.id, tail: entries.map { $0.track })
+        lastEntryID = activeEntry.id
+        if !upcoming.isEmpty || !entries.isEmpty {
+            queue.entries.replaceSubrange(upcoming, with: entries.map { $0.entry })
+        }
+        return true
+    }
+
+    private func stop() {
+        lookup?.cancel()
+        lookup = nil
+        queuedUpdate = nil
+        trackID = ""
+        lastStatus = nil
+        installed = []
+        lastEntryID = nil
+        progress.reset()
+        pending?.cancel()
+        pending = nil
+        preparing = false
+        duration = 0
+        failure = ""
+        if active {
+            player.stop()
+            player.queue = []
+            active = false
+        }
+    }
+
+    func control(_ action: String, _ value: Double) {
+        guard active else { return }
+        switch action {
+        case "stop": stop()
+        case "pause", "manual-pause":
+            NSLog("MusicKit pause preparing=%d", preparing)
+            progress.request(false)
+            player.pause()
+        case "resume", "manual-resume":
+            NSLog("MusicKit resume requested=%d preparing=%d duration=%.2f", requested, preparing, duration)
+            guard !requested, preparing || duration > 0 else { return }
+            progress.request(true)
+            if preparing { return }
+            let token = progress.generation
+            preparing = true
+            pending = Task {
+                defer {
+                    if progress.generation == token {
+                        preparing = false
+                        pending = nil
+                    }
+                }
+                do {
+                    try await player.play()
+                    guard progress.generation == token else { return }
+                    if !requested { player.pause() }
+                } catch {
+                    guard progress.generation == token else { return }
+                    failure = error.localizedDescription
+                    progress.request(false)
+                }
+            }
+        case "seek":
+            if value.isFinite && duration > 0 { player.playbackTime = min(duration, max(0, value / 1000)) }
+        default: break
+        }
+    }
+
+    func state() -> Object {
+        guard active else {
+            return [
+                "playing": false, "requested": false, "buffering": false, "seekable": false,
+                "ended": progress.ended, "position": 0, "duration": 0, "error": "", "audioVariant": "",
+            ]
+        }
+        syncEntry()
+        let status = player.state.playbackStatus
+        let time = player.playbackTime
+        let position = time.isFinite ? max(0, time) : 0
+        if !preparing {
+            if status != lastStatus {
+                NSLog("MusicKit status=%@ requested=%d position=%.2f hasEntry=%d",
+                      String(describing: status), requested, position, player.queue.currentEntry != nil)
+                lastStatus = status
+            }
+            progress.sample(
+                playing: status == .playing, stopped: status == .stopped, paused: status == .paused,
+                position: position, duration: duration, hasEntry: status != .stopped || player.queue.currentEntry != nil)
+            if status == .playing || status == .paused {
+                syncQueueIfReady()
+            }
+        }
+        var result: Object = [
+            "musicKitTrack": trackID, "requested": requested, "playing": status == .playing,
+            "buffering": preparing || status == .interrupted,
+            "seekable": !preparing && duration > 0, "ended": progress.ended,
+            "position": Int(position * 1000),
+            "duration": Int(duration * 1000),
+            "error": progress.lostQueue ? "Apple Music 播放服务中断，请重新播放。" : failure,
+            "recoverable": false,
+        ]
+        switch player.state.audioVariant {
+        case .lossless: result["audioVariant"] = "无损"
+        case .highResolutionLossless: result["audioVariant"] = "高解析度无损"
+        case .dolbyAtmos: result["audioVariant"] = "杜比全景声"
+        case .dolbyAudio: result["audioVariant"] = "杜比音频"
+        case .lossyStereo: result["audioVariant"] = "立体声"
+        case .spatialAudio: result["audioVariant"] = "空间音频"
+        default: result["audioVariant"] = ""
+        }
+        return result
+    }
+}

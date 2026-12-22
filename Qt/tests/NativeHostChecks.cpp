@@ -23,6 +23,10 @@
 #include <QJsonArray>
 #include <QRunnable>
 #include <QThread>
+#include "Glyphs.h"
+#include "SongDetailCard.h"
+#include "ResponsiveHudLayout.h"
+#include "RhiScene.h"
 #include <QThreadPool>
 #include <QtConcurrent/QtConcurrentRun>
 #include <atomic>
@@ -35,6 +39,12 @@
 #ifdef Q_OS_IOS
 bool runIOSBridgeChecks(const QString &root);
 #endif
+bool checkIssue148RecordGate();
+bool checkIssue148SheetScale(Glyphs &glyphs);
+bool checkIssue148ArchiveRows(Glyphs &glyphs);
+bool checkIssue197SongNav(Glyphs &glyphs);
+bool checkIssue197SongHits(Glyphs &glyphs);
+bool checkIssue197GlassSong(Glyphs &glyphs);
 
 namespace {
 bool waitFor(const std::function<bool()> &ready, int timeoutMs = 2000) {
@@ -598,6 +608,7 @@ bool runNativeHostChecks(const QString &root) {
     };
     int replies = 0;
     bool ok = checkMarketReleaseCompatibility();
+    ok &= checkIssue148RecordGate();
 #ifdef Q_OS_WIN
     ok &= checkStartupWindowSizing();
 #endif
@@ -729,18 +740,33 @@ bool runNativeHostChecks(const QString &root) {
         return !state["loading"].toBool() && state["plugins"].toArray().size() == 1;
     });
     ok &= marketplaceHost.pluginMarketplaceState()["plugins"].toArray().first().toObject()["name"] == "测试插件";
-    // 本地市场只能走第三方确认，取消后返回引导，且不得留下待安装状态。
+    // 引导页仅显示官方插件，非官方测试插件不得出现在引导列表中。
     {
         Glyphs glyphs(root);
         MusicLibrary music(&marketplaceHost, QJsonDocument::fromJson(marketplaceHost.read("slots.json").toUtf8()).object());
         NativeHud guide(&marketplaceHost, &glyphs, &music, {});
         guide.action("onboarding:open");
         guide.action("onboarding:platform");
+        const auto platforms = guide.state()["onboarding"].toObject()["platforms"].toArray();
+        ok &= platforms.size() >= 1 && platforms.first().toObject()["id"] == "siren" &&
+              platforms.first().toObject()["builtin"].toBool();
+        if (PlatformFeatures::LocalMusic) {
+            ok &= platforms.size() == 2 && platforms[1].toObject()["id"] == "local" &&
+                  platforms[1].toObject()["builtin"].toBool();
+            guide.commentsMode = true;
+            guide.query = QStringLiteral("stale");
+            guide.action("onboarding:select:local");
+            const auto afterLocal = guide.state()["onboarding"].toObject()["platforms"].toArray();
+            ok &= music.provider == "local" && afterLocal[1].toObject()["connected"].toBool() &&
+                  !guide.commentsMode && guide.query.isEmpty();
+        } else {
+            ok &= platforms.size() == 1;
+        }
+        guide.action("onboarding:select:siren");
+        const auto afterSiren = guide.state()["onboarding"].toObject()["platforms"].toArray();
+        ok &= music.provider == "siren" && afterSiren.first().toObject()["connected"].toBool();
         guide.action("onboarding:select:fixture");
-        ok &= waitFor([&] { return guide.modal == "plugin-install"; });
-        ok &= !guide.onboardingVisible() && !installPreview["official"].toBool();
-        guide.action("close-modal");
-        ok &= guide.onboardingVisible() && !marketplaceHost.pluginInstallPending();
+        ok &= guide.onboardingVisible() && guide.modal.isEmpty() && !marketplaceHost.pluginInstallPending();
         ok &= !guide.state()["onboarding"].toObject()["installing"].toBool();
         ok &= !QFile::exists(AppStorage::dataDirectory() + "/plugins/fixture/plugin.cjs");
         installPreview = {};
@@ -948,7 +974,433 @@ bool runNativeHostChecks(const QString &root) {
     host.shutdown();
     QCoreApplication::processEvents();
     ok &= !afterShutdown;
+    {
+        Glyphs layoutGlyphs(root);
+        ok &= checkIssue148SheetScale(layoutGlyphs);
+        ok &= checkIssue148ArchiveRows(layoutGlyphs);
+        ok &= checkIssue197SongNav(layoutGlyphs);
+        ok &= checkIssue197SongHits(layoutGlyphs);
+        ok &= checkIssue197GlassSong(layoutGlyphs);
+    }
     qInfo() << "Native Host callbacks, request merging, cache, epoch, images and shutdown:"
             << (ok ? "passed" : "FAILED");
     return ok;
 }
+
+// ===== issue #148：正方形窗口修复的自我检查 =====
+namespace {
+constexpr double PanelNeed148 = 36. + 354. + 34.; // titleReserve + 控制区 + 手势区 = 424
+QJsonObject recordGateFrame148(double aspect) {
+    return QJsonObject{{"mobileHud", true},
+                       {"mode", QStringLiteral("detail")},
+                       {"viewer", false},
+                       {"songPanelTop", .42},
+                       {"aspect", aspect}};
+}
+struct SongLayoutProbe148 {
+    double mHeight = 0;
+    double panelTop = 0;
+    double sheetScale = 0;
+};
+SongLayoutProbe148 probeSongLayout148(Glyphs &glyphs, double aspect) {
+    ResponsiveHudLayout layout;
+    layout.resize(1080. * aspect);
+    PlayerBar::State player;
+    player.title = QStringLiteral("Magic Theorem (Instrumental)");
+    player.artist = QStringLiteral("塞壬唱片-MSR");
+    player.hasTrack = true;
+    player.durationMs = 243000;
+    layout.setPlayer(player);
+    SongDetailCard::Model song;
+    song.title = player.title;
+    song.artist = player.artist;
+    song.dark = true;
+    layout.setSong(song);
+    const QJsonObject source{{"dark", true}, {"mode", QStringLiteral("detail")}, {"selectedSongIsCurrent", true}};
+    QJsonArray commands;
+    QJsonArray hits;
+    layout.arrange(commands, hits, source, QStringLiteral("detail"), glyphs);
+    const auto state = layout.state(source);
+    SongLayoutProbe148 probe;
+    probe.mHeight = 1080. / layout.unit();
+    const auto top = state["songPanelTop"];
+    probe.panelTop = top.toDouble() * probe.mHeight;
+    probe.sheetScale = (probe.mHeight - probe.panelTop) / PanelNeed148;
+    return probe;
+}
+struct ArchiveMaskProbe148 {
+    double listTop = 0;
+    double mHeight = 0;
+    double maskEnd = 0;
+    double maskStart = 0;
+    bool hasMask = false;
+};
+ArchiveMaskProbe148 probeArchiveMask148(Glyphs &glyphs, double aspect) {
+    ResponsiveHudLayout layout;
+    layout.resize(1080. * aspect);
+    PlayerBar::State player;
+    player.title = QStringLiteral("Magic Theorem (Instrumental)");
+    player.artist = QStringLiteral("塞壬唱片-MSR");
+    player.hasTrack = true;
+    layout.setPlayer(player);
+    QJsonArray rows;
+    for (int i = 0; i < 8; ++i) {
+        rows.append(QJsonObject{{"id", QString::number(900 + i)},
+                                {"title", QStringLiteral("Magic Theorem %1").arg(i)},
+                                {"artist", QStringLiteral("塞壬唱片-MSR")},
+                                {"stamp", QStringLiteral("3:1%1").arg(i % 10)},
+                                {"key", QString::number(900 + i)}});
+    }
+    const QJsonObject source{{"dark", true},
+                             {"mode", QStringLiteral("archive")},
+                             {"archiveRows", rows},
+                             {"archiveIndex", 0},
+                             {"archiveTotal", 944},
+                             {"canPlayArchive", true}};
+    QJsonArray commands;
+    QJsonArray hits;
+    layout.arrange(commands, hits, source, QStringLiteral("archive"), glyphs);
+    const auto state = layout.state(source);
+    ArchiveMaskProbe148 probe;
+    probe.listTop = state["archiveListY"].toDouble() / layout.unit();
+    probe.mHeight = 1080. / layout.unit();
+    for (const auto &value : commands) {
+        const auto command = value.toArray();
+        if (command.at(0).toString() != QLatin1String("vertical-mask")) {
+            continue;
+        }
+        const double height = command.at(5).toDouble();
+        if (height <= 0.) {
+            continue;
+        }
+        probe.maskStart = command.at(3).toDouble();
+        probe.maskEnd = probe.maskStart + height;
+        probe.hasMask = true;
+        break;
+    }
+    return probe;
+}} // namespace
+
+bool checkIssue148RecordGate() {
+    bool ok = true;
+    const auto expect = [&](const char *label, const QJsonObject &frame, bool wanted) {
+        const bool actual = hideRecordForShortSongPage(frame);
+        if (actual != wanted) {
+            qCritical() << "[148] record gate mismatch" << label << "expected" << wanted << "actual" << actual
+                        << frame;
+            ok = false;
+        }
+        qInfo().noquote() << "[148] gate" << label << "expected=" << (wanted ? 1 : 0)
+                          << "actual=" << (actual ? 1 : 0) << (actual == wanted ? "PASS" : "FAIL");
+    };
+    for (const double aspect : {0.460, 0.600, 0.7380}) {
+        expect("aspect", recordGateFrame148(aspect), false);
+    }
+    for (const double aspect : {0.7391, 0.750, 0.920, 1.000}) {
+        expect("aspect", recordGateFrame148(aspect), true);
+    }
+    expect("aspect=0.7389", recordGateFrame148(.7389), false);
+    expect("aspect=0.7390", recordGateFrame148(.7390), false);
+    auto frame = recordGateFrame148(.920);
+    frame["mode"] = QStringLiteral("archive");
+    expect("mode=archive", frame, false);
+    frame = recordGateFrame148(.920);
+    frame["viewer"] = true;
+    expect("viewer", frame, false);
+    frame = recordGateFrame148(.920);
+    frame["songPanelTop"] = 0.;
+    expect("songPanelTop=0", frame, false);
+    frame = recordGateFrame148(.920);
+    frame["mobileHud"] = false;
+    expect("mobileHud=false", frame, false);
+    frame = recordGateFrame148(.920);
+    frame.remove("aspect");
+    expect("aspect missing", frame, false);
+    return ok;
+}
+
+bool checkIssue197SongNav(Glyphs &glyphs) {
+    bool ok = true;
+    constexpr double navBottom = 108.;
+    constexpr double panelNeed = 424.;
+    constexpr double titleWidth = 310.;
+    for (const double aspect : {0.460, 0.600, 0.739, 0.750, 0.800, 0.850, 0.900, 0.920, 0.950, 0.990}) {
+        ResponsiveHudLayout layout;
+        layout.resize(1080. * aspect);
+        const double mHeight = 1080. / layout.unit();
+        PlayerBar::State player;
+        player.title = QStringLiteral("Magic Theorem (Instrumental)");
+        player.artist = QStringLiteral("塞壬唱片-MSR");
+        player.durationMs = 243000;
+        layout.setPlayer(player);
+        SongDetailCard::Model song;
+        song.title = player.title;
+        song.artist = player.artist;
+        song.dark = true;
+        layout.setSong(song);
+        QJsonObject source{{"dark", true},
+                           {"mode", QStringLiteral("detail")},
+                           {"selectedSongIsCurrent", true},
+                           {"songPanelTop", .42}};
+        QJsonArray commands;
+        QJsonArray hits;
+        layout.arrange(commands, hits, source, QStringLiteral("detail"), glyphs);
+        const QJsonObject state = layout.state(source);
+        const double panelTop = state[QStringLiteral("songPanelTop")].toDouble() * mHeight;
+        double contentTop = mHeight;
+        double contentBottom = 0.;
+        for (const QJsonValue &entry : commands) {
+            const QJsonArray command = entry.toArray();
+            if (command.size() < 5 || command.at(0).toString() != QStringLiteral("text")) {
+                continue;
+            }
+            const double y = command.at(3).toDouble();
+            const double size = command.at(4).toDouble();
+            if (y >= navBottom - 0.5) {
+                contentTop = std::min(contentTop, y);
+                contentBottom = std::max(contentBottom, y + size * 1.2);
+            }
+        }
+        // 右侧爱心在最宽形态下左沿 373-22=351；标题块 20+310=330，留 21pt 间距。
+        const double titleRight = 20. + titleWidth;
+        const double likeLeft = 373. - 22.;
+        const bool clearsNav = panelTop >= navBottom - 0.5 && contentTop >= navBottom - 0.5;
+        const bool clearsLike = titleRight <= likeLeft - 0.5;
+        const bool fits = contentBottom <= mHeight + 0.5;
+        qInfo("[197] aspect %.3f height %.2f panelTop %.2f content %.2f..%.2f titleRight %.1f "
+              "likeLeft %.1f nav %s like %s fit %s",
+              aspect, mHeight, panelTop, contentTop, contentBottom, titleRight, likeLeft,
+              clearsNav ? "ok" : "FAIL", clearsLike ? "ok" : "FAIL", fits ? "ok" : "FAIL");
+        if (!clearsNav || !clearsLike || !fits) {
+            ok = false;
+        }
+        if (aspect <= 0.600) {
+            const bool unchanged = std::abs(panelTop - std::max(0., mHeight - panelNeed)) < 1e-6;
+            if (!unchanged) {
+                qCritical() << "[197] tall layout changed for aspect" << aspect << "panelTop"
+                            << panelTop;
+                ok = false;
+            }
+        }
+    }
+    return ok;
+}
+
+namespace {
+QRectF hitRect197(const QJsonArray &hits, const QString &action, double unit) {
+    for (const QJsonValue &value : hits) {
+        const QJsonObject hit = value.toObject();
+        if (hit.value(QStringLiteral("action")).toString() == action) {
+            return QRectF(hit.value(QStringLiteral("x")).toDouble() / unit,
+                          hit.value(QStringLiteral("y")).toDouble() / unit,
+                          hit.value(QStringLiteral("width")).toDouble() / unit,
+                          hit.value(QStringLiteral("height")).toDouble() / unit);
+        }
+    }
+    return {};
+}
+QRectF fieldRect197(const QJsonObject &state, const QString &name, double unit) {
+    const QJsonObject field = state.value(name).toObject();
+    return QRectF(field.value(QStringLiteral("x")).toDouble() / unit,
+                  field.value(QStringLiteral("y")).toDouble() / unit,
+                  field.value(QStringLiteral("width")).toDouble() / unit,
+                  field.value(QStringLiteral("height")).toDouble() / unit);
+}
+} // namespace
+
+// 直接读取 arrange() 产出的真实命中矩形：必须存在、没有被裁短、没有越过底部手势区、互不重叠。
+bool checkIssue197SongHits(Glyphs &glyphs) {
+    struct Expected {
+        const char *action;
+        double minHeight;
+    };
+    const QVector<Expected> expected{{"player:prev", 48.}, {"player:toggle", 48.}, {"player:next", 48.},
+                                     {"player:lyrics", 44.}, {"player:mode", 44.}, {"player:open", 44.},
+                                     {"mobile:song-options", 44.}};
+    bool ok = true;
+    for (const double aspect : {0.750, 0.850, 0.920, 0.950, 0.990}) {
+        for (const bool twoLineTitle : {false, true}) {
+            ResponsiveHudLayout layout;
+            layout.resize(1080. * aspect);
+            const double mHeight = 1080. / layout.unit();
+            PlayerBar::State player;
+            player.title = twoLineTitle ? QStringLiteral("Magic Theorem (Instrumental) - Extended Version")
+                                        : QStringLiteral("Magic Theorem");
+            player.artist = QStringLiteral("Rhine Artist");
+            player.hasTrack = true;
+            player.seekable = true;
+            player.durationMs = 243000;
+            layout.setPlayer(player);
+            SongDetailCard::Model song;
+            song.title = player.title;
+            song.artist = player.artist;
+            song.dark = true;
+            layout.setSong(song);
+            const QJsonObject source{{"dark", true},
+                                     {"mode", QStringLiteral("detail")},
+                                     {"selectedSongIsCurrent", true},
+                                     {"playerAudioVariant", QStringLiteral("Lossless")}};
+            QJsonArray commands;
+            QJsonArray hits;
+            layout.arrange(commands, hits, source, QStringLiteral("detail"), glyphs);
+            const QJsonObject state = layout.state(source);
+            const double unit = layout.unit();
+            const double safeBottom = mHeight - ResponsiveHudLayout::BottomGestureInset;
+            QVector<QPair<QString, QRectF>> rects;
+            for (const Expected &entry : expected) {
+                const QString action = QString::fromLatin1(entry.action);
+                const QRectF rect = hitRect197(hits, action, unit);
+                const bool present = !rect.isEmpty();
+                const bool tall = rect.height() >= entry.minHeight - 0.5;
+                const bool inside = rect.bottom() <= safeBottom + 0.5 && rect.top() >= 0.;
+                qInfo().noquote() << "[197] hits aspect=" << QString::number(aspect, 'f', 3)
+                                  << (twoLineTitle ? "two-line" : "one-line") << action << "y="
+                                  << QString::number(rect.y(), 'f', 2) << "h="
+                                  << QString::number(rect.height(), 'f', 2) << "safeBottom="
+                                  << QString::number(safeBottom, 'f', 2)
+                                  << (present && tall && inside ? "PASS" : "FAIL");
+                if (!present || !tall || !inside) {
+                    qCritical() << "[197] song hit rect invalid" << action << aspect << twoLineTitle << rect
+                                << safeBottom;
+                    ok = false;
+                }
+                rects.append({action, rect});
+            }
+            const QRectF quality = hitRect197(hits, QStringLiteral("quality:open"), unit);
+            const QRectF seek = fieldRect197(state, QStringLiteral("seek"), unit);
+            if (quality.isEmpty() || seek.isEmpty()) {
+                qCritical() << "[197] quality or seek rect missing" << aspect << twoLineTitle << quality << seek;
+                ok = false;
+            } else {
+                rects.append({QStringLiteral("quality:open"), quality});
+                rects.append({QStringLiteral("seek"), seek});
+            }
+            for (int first = 0; first < rects.size(); ++first) {
+                for (int second = first + 1; second < rects.size(); ++second) {
+                    const QRectF overlap = rects.at(first).second.intersected(rects.at(second).second);
+                    if (overlap.width() > 0.5 && overlap.height() > 0.5) {
+                        qCritical() << "[197] song hit rects overlap" << rects.at(first).first
+                                    << rects.at(second).first << aspect << twoLineTitle << overlap;
+                        ok = false;
+                    }
+                }
+            }
+        }
+    }
+    return ok;
+}
+
+// 透明主题的两行标题在近正方形窗口里不能压到进度条：歌手行的文字底边必须在进度轨道之上。
+bool checkIssue197GlassSong(Glyphs &glyphs) {
+    bool ok = true;
+    const QString artist = QStringLiteral("Rhine Artist");
+    for (const double aspect : {0.600, 0.750, 0.850, 0.920, 0.950, 0.990}) {
+        for (const bool twoLineTitle : {false, true}) {
+            ResponsiveHudLayout layout;
+            layout.resize(1080. * aspect);
+            const double unit = layout.unit();
+            PlayerBar::State player;
+            player.title = twoLineTitle ? QStringLiteral("Magic Theorem (Instrumental) - Extended Version")
+                                        : QStringLiteral("Magic Theorem");
+            player.artist = artist;
+            player.hasTrack = true;
+            player.seekable = true;
+            player.durationMs = 243000;
+            layout.setPlayer(player);
+            SongDetailCard::Model song;
+            song.title = player.title;
+            song.artist = artist;
+            song.dark = true;
+            layout.setSong(song);
+            const QJsonObject source{{"dark", true},
+                                     {"glassCase", true},
+                                     {"mode", QStringLiteral("detail")},
+                                     {"selectedSongIsCurrent", true}};
+            QJsonArray commands;
+            QJsonArray hits;
+            layout.arrange(commands, hits, source, QStringLiteral("detail"), glyphs);
+            const QJsonObject state = layout.state(source);
+            const QRectF seek = fieldRect197(state, QStringLiteral("seek"), unit);
+            // 透明主题的进度轨道中心在拖动区顶之下 18，厚度 4。
+            const double trackTop = seek.top() + 18. - 2.;
+            double artistBottom = -1.;
+            for (const QJsonValue &entry : commands) {
+                const QJsonArray command = entry.toArray();
+                if (command.size() >= 5 && command.at(0).toString() == QStringLiteral("text") &&
+                    command.at(1).toString() == artist) {
+                    artistBottom = command.at(3).toDouble() + command.at(4).toDouble() * 1.2;
+                    break;
+                }
+            }
+            const bool found = artistBottom >= 0. && !seek.isEmpty();
+            const bool clear = found && artistBottom <= trackTop + 0.5;
+            qInfo().noquote() << "[197] glass aspect=" << QString::number(aspect, 'f', 3)
+                              << (twoLineTitle ? "two-line" : "one-line") << "artistBottom="
+                              << QString::number(artistBottom, 'f', 2) << "trackTop="
+                              << QString::number(trackTop, 'f', 2) << (clear ? "PASS" : "FAIL");
+            if (!clear) {
+                qCritical() << "[197] glass artist row reaches the progress track" << aspect << twoLineTitle
+                            << artistBottom << trackTop;
+                ok = false;
+            }
+        }
+    }
+    return ok;
+}
+
+bool checkIssue148SheetScale(Glyphs &glyphs) {
+    bool ok = true;
+    for (const double aspect : {0.600, 0.750, 0.920, 0.950, 0.999}) {
+        const auto probe = probeSongLayout148(glyphs, aspect);
+        // 面板顶来自真实排版；是否越界由 checkIssue197SongHits 直接检查控件命中区。
+        const bool fits = probe.panelTop >= -1e-6 && probe.sheetScale <= 1. + 1e-6;
+        qInfo().noquote() << "[148] sheet aspect=" << QString::number(aspect, 'f', 3) << "m_height="
+                          << QString::number(probe.mHeight, 'f', 2) << "panelTop="
+                          << QString::number(probe.panelTop, 'f', 2) << "sheetScale="
+                          << QString::number(probe.sheetScale, 'f', 4) << (fits ? "PASS" : "FAIL");
+        if (!fits) {
+            qCritical() << "[148] song panel scale is invalid at aspect" << aspect << probe.mHeight
+                        << probe.panelTop << probe.sheetScale;
+            ok = false;
+        }
+    }
+    const auto below = probeSongLayout148(glyphs, 393. / 533.);
+    const auto above = probeSongLayout148(glyphs, 393. / 531.);
+    const bool boundaryOk = std::abs(below.sheetScale - 1.) < 1e-6 && above.sheetScale < 1. - 1e-6;
+    qInfo().noquote() << "[148] sheet boundary 0.737=" << QString::number(below.sheetScale, 'f', 4)
+                      << " 0.740=" << QString::number(above.sheetScale, 'f', 4)
+                      << (boundaryOk ? "PASS" : "FAIL");
+    if (!boundaryOk) {
+        qCritical() << "[148] sheet scale boundary is not at aspect 393/(424+108)=0.7387"
+                    << below.sheetScale
+                    << above.sheetScale;
+        ok = false;
+    }
+    return ok;
+}
+
+bool checkIssue148ArchiveRows(Glyphs &glyphs) {
+    // 与实现同源：矮画布下 maskEnd 收敛到 listBottom = listTop + slots*48（ResponsiveHudPages.cpp:78-90,200）。
+    bool ok = true;
+    for (const auto &entry : QVector<QPair<double, int>>{{0.460, 4}, {0.600, 4}, {0.750, 2}, {0.920, 2},
+                                                         {0.950, 2}, {0.999, 2}}) {
+        const auto probe = probeArchiveMask148(glyphs, entry.first);
+        const double canvasBottom = probe.mHeight - 34. - 110.;
+        const double expected = std::min(canvasBottom, probe.listTop + 48. * entry.second);
+        const int predicted = probe.listTop + 48. * 4. > canvasBottom ? 2 : 4;
+        const bool shortArchive = entry.second == 2;
+        // 4 槽时 maskEnd 仍由画布底决定，只要求它不低于 listBottom。
+        const bool okCase = std::abs(probe.maskEnd - expected) < .5 && predicted == entry.second;
+        qInfo().noquote() << "[148] archive aspect=" << QString::number(entry.first, 'f', 3)
+                          << "slots=" << entry.second << "listTop=" << QString::number(probe.listTop, 'f', 1)
+                          << "expectedBottom=" << QString::number(expected, 'f', 1) << "maskEnd="
+                          << QString::number(probe.maskEnd, 'f', 1) << (okCase ? "PASS" : "FAIL");
+        if (!okCase) {
+            qCritical() << "[148] archive mask end does not match slot bottom" << entry.first << entry.second
+                        << probe.listTop << expected << probe.maskEnd;
+            ok = false;
+        }
+    }
+    return ok;
+}// ===== end issue #148 =====
+

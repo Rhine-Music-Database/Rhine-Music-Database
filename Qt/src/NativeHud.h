@@ -106,6 +106,11 @@ class NativeHud : public QObject {
     HudGlassSurface glassQueueFeedbackSurface;
     QVector<HudGlassSurface> glassSurfaces;
     QJsonObject state() const;
+    bool m_playlistImportVisible = false;
+    bool playlistImportVisible() const {
+        return m_playlistImportVisible;
+    }
+    void setPlaylistImportVisible(bool visible);
     bool onboardingVisible() const;
     /** 账号登录会话是否打开：独立弹窗或引导页内嵌登录，二者共用同一套登录逻辑。 */
     bool loginSessionOpen() const {
@@ -928,6 +933,14 @@ class NativeHud : public QObject {
     mutable QString m_onboardingImageKey;
     mutable QString m_onboardingImageUrl;
     std::function<void()> m_onboardingDeferred;
+#ifdef RHINE_MUSICKIT
+    bool m_onboardingPreloadActive = false;
+    bool m_onboardingFinishing = false;
+    QTimer *m_onboardingPreloadTimer = nullptr;
+    void beginOnboardingPreload();
+    void updateOnboardingPreload();
+#endif
+    void completeOnboarding();
     QJsonObject onboardingState() const;
     QJsonObject onboardingLoginState() const;
     void onboardingAction(const QString &command);
