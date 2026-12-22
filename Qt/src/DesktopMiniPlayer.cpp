@@ -2062,8 +2062,8 @@ void DesktopMiniPlayer::advanceMarquee() {
         m_lyricClock.start();
         return;
     }
-    const qint64 elapsedNs = m_lyricClock.restart();
-    m_lyricElapsedMs += qreal(elapsedNs) / 1000000.0;
+    const qint64 elapsedMs = m_lyricClock.restart();
+    m_lyricElapsedMs += qreal(elapsedMs);
     const qreal cycleMs = 2.0 * LyricHoldMs + m_lyricOverflow / LyricSpeed * 1000.0;
     if (cycleMs > 0.0) {
         m_lyricElapsedMs = std::fmod(m_lyricElapsedMs, cycleMs);
