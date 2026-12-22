@@ -122,8 +122,8 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         fadeHeight = appleGlass ? 112. : 118.;
     }
     constexpr double titleY = 76.;
-    // 矮画布下四行列表会压到播放条上，改为只保留两行槽位（选中槽仍是第二行）。
-    const bool shortArchive = listTop + ArchiveRowHeight * 4. > footerTop;
+    // 非玻璃矮画布下四行列表会压到播放条上，改为只保留两行槽位（选中槽仍是第二行）；玻璃保留四行。
+    const bool shortArchive = !c.glass() && listTop + ArchiveRowHeight * 4. > footerTop;
     const int archiveSlots = singleArchiveRow ? 1 : (shortArchive ? 2 : 4);
     const double listBottom = listTop + ArchiveRowHeight * archiveSlots;
     const double maskStart = listTop - maskOffset;
