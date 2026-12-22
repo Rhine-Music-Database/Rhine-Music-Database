@@ -449,6 +449,13 @@ struct MusicKitChecks {
         precondition(request.value(forHTTPHeaderField: "X-PlaylistOut-Device-Class") == "mobile")
         precondition(request.value(forHTTPHeaderField: "X-PlaylistOut-Host") == "ios")
         precondition(PlaylistOutParser.normalizedClientVersion("bad version with spaces") == "0.4.0")
+        let customEndpoint = "https://resolver.example.com/v2/resolve"
+        precondition(PlaylistOutParser.resolveEndpoint(override: nil) == PlaylistOutParser.defaultEndpoint)
+        precondition(PlaylistOutParser.resolveEndpoint(override: customEndpoint) == customEndpoint)
+        precondition(PlaylistOutParser.resolveEndpoint(override: " \(customEndpoint) ") == customEndpoint)
+        precondition(PlaylistOutParser.resolveEndpoint(override: "http://resolver.example.com/x") == PlaylistOutParser.defaultEndpoint)
+        precondition(PlaylistOutParser.resolveEndpoint(override: "https://") == PlaylistOutParser.defaultEndpoint)
+        precondition(PlaylistOutParser.resolveEndpoint(override: "") == PlaylistOutParser.defaultEndpoint)
         let prefixed = try Resources.rawPlaylistID("library-p.ABCDEFGH12")
         let unprefixed = try Resources.rawPlaylistID("p.ABCDEFGH12")
         precondition(prefixed == "p.ABCDEFGH12")

@@ -81,7 +81,25 @@ enum ShareParseError: LocalizedError, Equatable {
 /// 使用 PlaylistOut 公共 API 解析主流音乐平台公开歌单分享链接。
 /// 请求严格遵循 ECOSYSTEM-INTEGRATION.md 第 5 节归因请求头规范，不携带任何 Apple 凭据或 Cookie。
 enum PlaylistOutParser {
-    static let endpoint = "https://playlistout-api.lengxiqwq.com/api/v1/resolve"
+    static let defaultEndpoint = "https://playlistout-api.lengxiqwq.com/api/v1/resolve"
+    static let endpointOverrideKey = "RhinePlaylistOutEndpoint"
+
+    /// 解析服务地址。Info.plist 的 RhinePlaylistOutEndpoint 可覆盖默认值，
+    /// 仅接受带主机名的 https 地址，其余情况回退默认地址，避免明文传输分享链接。
+    static var endpoint: String {
+        return resolveEndpoint(override: Bundle.main.infoDictionary?[endpointOverrideKey] as? String)
+    }
+
+    static func resolveEndpoint(override: String?) -> String {
+        guard let candidate = override?.trimmingCharacters(in: .whitespacesAndNewlines),
+              let components = URLComponents(string: candidate),
+              components.scheme?.lowercased() == "https",
+              let host = components.host,
+              !host.isEmpty else {
+            return defaultEndpoint
+        }
+        return candidate
+    }
     static let clientID = "rhine-music-database"
     static let fallbackClientVersion = "0.4.0"
     static let maxResponseBytes = 10_000_000
