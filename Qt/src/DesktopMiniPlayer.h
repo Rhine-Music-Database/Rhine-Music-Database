@@ -14,6 +14,8 @@ class MiniIconButton;
 class DesktopMiniPlayer : public QWidget {
     Q_OBJECT
   public:
+    enum class Appearance { Glass, RhineDark, RhineLight };
+
     explicit DesktopMiniPlayer(QWindow *mainWindow, Engine *engine, QWidget *parent = nullptr);
     ~DesktopMiniPlayer() override;
 
@@ -32,14 +34,31 @@ class DesktopMiniPlayer : public QWidget {
     void activeChanged(bool active);
 
   protected:
+    void showEvent(QShowEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
+    void leaveEvent(QEvent *event) override;
 
   private:
+    enum class Shape { Compact, Square, Wide };
+    enum class ResizeCorner { None, TopLeft, TopRight, BottomLeft, BottomRight };
+
+    static QSize shapeSize(Shape shape);
+    ResizeCorner resizeCornerAt(const QPointF &position) const;
+    void setResizeCursor(ResizeCorner corner);
+    void updateResizeCursor(const QPointF &position);
+    void clearButtonHover();
+    QRectF anchoredGeometry(Shape shape, ResizeCorner corner) const;
+    QPoint constrainedPosition(const QPoint &topLeft, const QSize &size,
+                               const QPointF &reference) const;
+    void updateResize(const QPointF &cursor);
+
+    void refreshAppearance();
+    void applyAppearance(Appearance appearance);
     void refresh();
     void connectMusic();
     void triggerPlay();
@@ -47,7 +66,7 @@ class DesktopMiniPlayer : public QWidget {
     void triggerNext();
     void triggerLike();
     void onLibraryChanged();
-    void setFeedback(const QString &text);
+    void setFeedback(const QString &text, bool error = false);
     void requestCover(const QString &url);
     bool canLikeCurrent() const;
     void setButtonGeometry();
@@ -55,6 +74,13 @@ class DesktopMiniPlayer : public QWidget {
 
     QPointer<QWindow> m_mainWindow;
     QPointer<Engine> m_engine;
+    Shape m_shape = Shape::Compact;
+    Appearance m_appearance = Appearance::Glass;
+    ResizeCorner m_resizeCorner = ResizeCorner::None;
+    QPointF m_resizeAnchor;
+    QPoint m_lastTopLeft;
+    bool m_hasPlacement = false;
+    bool m_resizing = false;
     QWindow::Visibility m_savedVisibility = QWindow::Windowed;
     QRect m_savedGeometry;
     bool m_active = false;
@@ -77,6 +103,7 @@ class DesktopMiniPlayer : public QWidget {
     QString m_artist;
     QString m_status;
     QString m_feedback;
+    bool m_feedbackError = false;
     QString m_likeTrackKey;
     bool m_likeInFlight = false;
     QTimer m_feedbackTimer;
