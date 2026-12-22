@@ -36,6 +36,13 @@ build/linux/x64/release/bundle/
 build/linux/x64/debug/bundle/
 ```
 
+Full builds also produce installable packages by default:
+
+```text
+build/linux/x64/release/packages/*.deb
+build/linux/x64/release/packages/*.pkg.tar.zst
+```
+
 See [Android Build and Platform Guide](docs/ANDROID.md) and [Linux Desktop (Flutter)](docs/LINUX.md) for build and runtime details.
 
 ## Features
@@ -168,7 +175,7 @@ npm run build:flutter:linux -- --no-pub
 # Debug build: npm run build:flutter:linux -- --debug --no-pub
 ```
 
-Use `npm run build:flutter:linux`: it prepares resources, applies and restores `patches/flick/*.patch`, and stages Qt FullMode, the Qt playback service, and MusicBridge. A bare `flutter build linux` can produce a bundle without Qt FullMode or with mismatched Flick FFI symbols. `RHINE_QT_ROOT` / `QT_ROOT` selects the Qt kit; `RHINE_NODE_BINARY` bundles a standalone Node at build time, while `RHINE_NODE_EXECUTABLE` overrides it at runtime.
+Use `npm run build:flutter:linux`: it prepares resources, applies and restores `patches/flick/*.patch`, stages Qt FullMode, the Qt playback service, and MusicBridge, and by default builds Debian `.deb` and Arch Linux pacman `.pkg.tar.zst` packages (`--no-package` skips them; `npm run package:linux` repackages an existing complete bundle). A bare `flutter build linux` can produce a bundle without Qt FullMode or with mismatched Flick FFI symbols. `RHINE_QT_ROOT` / `QT_ROOT` selects the Qt kit; `RHINE_NODE_BINARY` bundles a standalone Node at build time, while `RHINE_NODE_EXECUTABLE` overrides it at runtime.
 
 ### Checks and Regressions
 

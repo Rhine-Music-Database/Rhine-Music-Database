@@ -113,7 +113,7 @@ release 签名材料按以下优先级查找：
 
 ### 1.6 CI
 
-`.github/workflows/flutter.yaml` 包含 Android arm64 与 Linux x64 bundle 两个 job。Android 侧：
+`.github/workflows/flutter.yaml` 包含 Android arm64 与 Linux x64 两个 job。Android 侧：
 
 - 使用 CI 固定版本 SDK/NDK、宿主 Qt 6.12.1 与缓存 Qt kit；
 - 只运行 `npm run build:flutter:android`，不单独覆盖优化开关；
