@@ -29,6 +29,7 @@ class DesktopTray : public QObject {
     void restoreWindow();
     void quitApplication();
     QWindow *m_window;
+    Engine *m_engine = nullptr;
     QMenu m_menu;
 #if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     QSystemTrayIcon m_icon;
@@ -37,6 +38,9 @@ class DesktopTray : public QObject {
     MacMenuBarController *m_menuBar = nullptr;
 #endif
     QAction *m_quit = nullptr;
+#ifdef Q_OS_WIN
+    QAction *m_miniPlayer = nullptr;
+#endif
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
     QAction *m_desktopLyrics = nullptr;
     QAction *m_desktopLyricsLocked = nullptr;

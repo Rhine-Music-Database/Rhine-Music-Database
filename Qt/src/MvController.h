@@ -76,6 +76,7 @@ class MvController : public QObject {
     }
     void setWindow(QWindow *window);
     void setWallpaperWindow(QWindow *window);
+    void setMiniPlayerActive(bool active);
     double position() const;
     double duration() const;
     double progress() const;
@@ -199,6 +200,9 @@ class MvController : public QObject {
     bool m_error = false;
     bool m_wallpaper = false;
     bool m_wallpaperAttached = false;
+    bool m_miniPlayerActive = false;
+    bool m_resumeVideoAfterMini = false;
+    QWindow::Visibility m_mvVisibilityBeforeMini = QWindow::Hidden;
     bool m_quitting = false;
     bool m_pinned = false;
     bool m_locked = false;

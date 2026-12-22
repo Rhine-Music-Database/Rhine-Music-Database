@@ -1213,6 +1213,7 @@ Item {
             onExitFullscreenRequested: rhine.toggleFullscreen()
             onDragFullscreenRequested: rhine.action("window:drag-fullscreen")
             onNextScreenRequested: rhine.action("window:next-screen")
+            onMiniPlayerRequested: rhine.action("window:mini")
             showScreenButton: overlay.windows && Qt.application.screens.length > 1
             enabled: overlay.frameless
             visible: enabled

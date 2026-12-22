@@ -1,5 +1,6 @@
 #include "DesktopTray.h"
 #include "AppStorage.h"
+#include "Engine.h"
 #include "TrayIcon.h"
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
 #include "DesktopLyricsSettings.h"
@@ -32,7 +33,7 @@ bool closesToTray() {
  * 建立驻留图标与退出菜单
  */
 DesktopTray::DesktopTray(QWindow *window, Engine *engine, QObject *parent)
-    : QObject(parent), m_window(window) {
+    : QObject(parent), m_window(window), m_engine(engine) {
 #ifdef Q_OS_LINUX
     // 部分托盘只响应右键菜单；显式给一个恢复入口，不依赖左键单击行为。
     auto show = m_menu.addAction(QStringLiteral("显示主窗口"));
@@ -41,6 +42,17 @@ DesktopTray::DesktopTray(QWindow *window, Engine *engine, QObject *parent)
 #endif
     auto quit = m_menu.addAction(QStringLiteral("退出"));
     m_quit = quit;
+#ifdef Q_OS_WIN
+    auto mini = new QAction(QStringLiteral("迷你播放器"), this);
+    mini->setObjectName(QStringLiteral("trayMiniPlayerAction"));
+    connect(mini, &QAction::triggered, this, [this] {
+        if (m_engine) {
+            m_engine->action(QStringLiteral("window:mini"));
+        }
+    });
+    m_menu.insertAction(m_quit, mini);
+    m_miniPlayer = mini;
+#endif
     connect(quit, &QAction::triggered, this, &DesktopTray::quitApplication);
 #if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     m_icon.setObjectName("desktopTrayIcon");

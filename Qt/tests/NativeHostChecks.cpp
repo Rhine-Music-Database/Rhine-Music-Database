@@ -32,6 +32,23 @@
 #include "WindowsWindowSize.h"
 #endif
 
+#if defined(Q_OS_WIN) && __has_include("DesktopMiniPlayer.h")
+#include "DesktopMiniPlayer.h"
+#include "Engine.h"
+#include "LocalCollections.h"
+#include "LocalMusicLibrary.h"
+#include <QAbstractButton>
+#include <QApplication>
+#include <QDataStream>
+#include <QImage>
+#include <QPainter>
+#include <QTemporaryDir>
+#include <QTimer>
+#include <QWindow>
+#include <cmath>
+#define RHINE_ISSUE269_DESKTOP_MINI_TEST 1
+#endif
+
 #ifdef Q_OS_IOS
 bool runIOSBridgeChecks(const QString &root);
 #endif
@@ -588,6 +605,376 @@ bool checkPoolTaskGuard() {
 
 }
 
+#if defined(Q_OS_WIN) && __has_include("DesktopMiniPlayer.h")
+namespace {
+QByteArray issue269Chunk(const char *name, const QByteArray &payload) {
+    QByteArray bytes;
+    QDataStream stream(&bytes, QIODevice::WriteOnly);
+    stream.setByteOrder(QDataStream::LittleEndian);
+    stream.writeRawData(name, 4);
+    stream << quint32(payload.size());
+    stream.writeRawData(payload.constData(), payload.size());
+    if (payload.size() % 2) {
+        stream << quint8(0);
+    }
+    return bytes;
+}
+
+QByteArray issue269Wave(const QByteArray &title, const QByteArray &artist) {
+    QByteArray format;
+    QDataStream stream(&format, QIODevice::WriteOnly);
+    stream.setByteOrder(QDataStream::LittleEndian);
+    stream << quint16(1) << quint16(1) << quint32(8000) << quint32(16000) << quint16(2) << quint16(16);
+    QByteArray samples;
+    QDataStream pcm(&samples, QIODevice::WriteOnly);
+    pcm.setByteOrder(QDataStream::LittleEndian);
+    for (int i = 0; i < 160000; ++i) {
+        pcm << qint16(80 * std::sin(i * 440.0 * 2 * 3.141592653589793 / 8000));
+    }
+    const QByteArray name = title + '\0';
+    const QByteArray performer = artist + '\0';
+    const auto info = QByteArray("INFO") + issue269Chunk("INAM", name) +
+                      issue269Chunk("IART", performer) +
+                      issue269Chunk("IPRD", QByteArray("Native Verification\0", 19));
+    return issue269Chunk("RIFF", QByteArray("WAVE") + issue269Chunk("fmt ", format) +
+                                     issue269Chunk("LIST", info) + issue269Chunk("data", samples));
+}
+
+int issue269ChangedPixels(const QImage &before, const QImage &after, const QRect &region) {
+    if (before.size() != after.size()) {
+        return -1;
+    }
+    int changed = 0;
+    const QRect bounded = region.intersected(QRect(QPoint(0, 0), before.size()));
+    for (int y = bounded.top(); y <= bounded.bottom(); ++y) {
+        for (int x = bounded.left(); x <= bounded.right(); ++x) {
+            if (before.pixel(x, y) != after.pixel(x, y)) {
+                ++changed;
+            }
+        }
+    }
+    return changed;
+}
+
+bool checkIssue269DesktopMini(const QString &root) {
+    bool ok = true;
+    const auto expect = [&ok](bool condition, const QString &message) {
+        if (condition) {
+            qInfo().noquote() << "PASS: issue269 desktop mini" << message;
+        } else {
+            qCritical().noquote() << "FAIL: issue269 desktop mini" << message;
+            ok = false;
+        }
+        return condition;
+    };
+    QTemporaryDir temp;
+    if (!expect(temp.isValid(), QStringLiteral("临时目录可用"))) {
+        return false;
+    }
+    const QString audioPath = temp.filePath(QStringLiteral("fixtures/199.wav"));
+    QDir().mkpath(QFileInfo(audioPath).absolutePath());
+    {
+        QFile file(audioPath);
+        const QByteArray bytes = issue269Wave("Alpha", "Rhine Artist");
+        if (!expect(file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size(),
+                    QStringLiteral("测试 WAV 写入"))) {
+            return false;
+        }
+    }
+    const QString betaPath = temp.filePath(QStringLiteral("fixtures/200.wav"));
+    {
+        QFile file(betaPath);
+        const QByteArray bytes = issue269Wave("Beta", "Second Artist");
+        if (!expect(file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size(),
+                    QStringLiteral("第二首测试 WAV 写入"))) {
+            return false;
+        }
+    }
+
+    Engine engine(root, true);
+    if (!expect(engine.app != nullptr, QStringLiteral("离线 Engine 创建"))) {
+        return false;
+    }
+    auto &music = engine.app->music;
+    music.provider = QStringLiteral("local");
+    music.providerVariant.clear();
+    music.api.provider = QStringLiteral("local");
+    music.status.clear();
+    music.collections = std::make_unique<LocalCollections>(QStringLiteral("local"),
+                                                          temp.filePath(QStringLiteral("collections.json")));
+    music.local = std::make_unique<LocalMusicLibrary>(temp.filePath(QStringLiteral("index")), false);
+    QObject::connect(music.local.get(), &LocalMusicLibrary::changed, &music, [&music] {
+        if (music.isLocal()) {
+            music.refreshLocal();
+        }
+    });
+    music.importLocal(QStringList{audioPath, betaPath});
+    const bool indexed = waitFor([&] { return !music.local->busy && music.local->songs().size() == 2; }, 10000);
+    if (!expect(indexed, QStringLiteral("两首本地曲目索引完成"))) {
+        return false;
+    }
+    const QJsonArray songs = music.local->songs();
+    QJsonObject alpha;
+    QJsonObject beta;
+    for (const auto &entry : songs) {
+        const QJsonObject song = entry.toObject();
+        if (song.value(QStringLiteral("title")).toString() == QStringLiteral("Alpha")) {
+            alpha = song;
+        } else if (song.value(QStringLiteral("title")).toString() == QStringLiteral("Beta")) {
+            beta = song;
+        }
+    }
+    if (!expect(!alpha.isEmpty() && !beta.isEmpty(), QStringLiteral("索引包含 Alpha/Beta 曲目"))) {
+        return false;
+    }
+    music.refreshLocal();
+    music.refreshArchive();
+
+    const QString longTitle = QStringLiteral("Magic Theorem (Instrumental) - Extended Version");
+    alpha[QStringLiteral("title")] = longTitle;
+    alpha[QStringLiteral("artist")] = QStringLiteral("Rhine Artist");
+    alpha[QStringLiteral("quality")] = QStringLiteral("Lossless");
+    auto &player = music.player;
+    player.queue.replace(QJsonArray{alpha, beta}, alpha);
+    player.current = alpha;
+    player.loading = false;
+    player.failed = false;
+    player.state = QJsonObject{{QStringLiteral("requested"), true}, {QStringLiteral("playing"), true},
+                               {QStringLiteral("position"), 15000.0}, {QStringLiteral("duration"), 227900.0},
+                               {QStringLiteral("seekable"), false}};
+    engine.host.mediaControl(QStringLiteral("volume"), 0.0);
+    const bool audioLoaded = engine.host.mediaLoad(QUrl::fromLocalFile(audioPath).toString(), false, 0, false);
+    if (audioLoaded) {
+        waitFor([&] { return engine.host.mediaState().value(QStringLiteral("requested")).toBool(); }, 1500);
+    } else {
+        qWarning() << "issue269: QMediaPlayer could not load the local fixture; audio transport assertions are unavailable";
+    }
+    player.state = QJsonObject{{QStringLiteral("requested"), true}, {QStringLiteral("playing"), true},
+                               {QStringLiteral("position"), 15000.0}, {QStringLiteral("duration"), 227900.0},
+                               {QStringLiteral("seekable"), true}};
+    emit player.changed();
+
+    QWindow mainWindow;
+    mainWindow.resize(800, 600);
+    DesktopMiniPlayer mini(&mainWindow, &engine);
+    mini.setAttribute(Qt::WA_DontShowOnScreen, true);
+
+    QAbstractButton *back = mini.findChild<QAbstractButton *>(QStringLiteral("miniBackButton"));
+    QAbstractButton *previous = mini.findChild<QAbstractButton *>(QStringLiteral("miniPreviousButton"));
+    QAbstractButton *play = mini.findChild<QAbstractButton *>(QStringLiteral("miniPlayButton"));
+    QAbstractButton *next = mini.findChild<QAbstractButton *>(QStringLiteral("miniNextButton"));
+    QAbstractButton *like = mini.findChild<QAbstractButton *>(QStringLiteral("miniLikeButton"));
+    if (!expect(back && previous && play && next && like, QStringLiteral("五个原生按钮存在"))) {
+        return false;
+    }
+    const QString expectedTitle = longTitle + QStringLiteral(" — Rhine Mini 播放器");
+    expect(mini.windowTitle() == expectedTitle, QStringLiteral("完整标题进入窗口标题：") + mini.windowTitle());
+    expect(mini.accessibleDescription().contains(QStringLiteral("Rhine Artist")) &&
+               mini.accessibleDescription().contains(QStringLiteral("00:15 / 03:47")),
+           QStringLiteral("无障碍描述含歌手与进度：") + mini.accessibleDescription());
+    expect(play->accessibleName() == QStringLiteral("暂停") && play->isEnabled(),
+           QStringLiteral("请求播放时主按钮为暂停且可用"));
+    expect(previous->isEnabled() && next->isEnabled() && like->isEnabled(),
+           QStringLiteral("有本地歌曲时切歌与喜欢可用"));
+    expect(like->toolTip() == QStringLiteral("喜欢歌曲"), QStringLiteral("初始喜欢提示：") + like->toolTip());
+
+    expect(mini.minimumSize() == QSize(432, 164) && mini.maximumSize() == QSize(432, 164),
+           QStringLiteral("窗口为固定 432×164"));
+    const QList<QAbstractButton *> buttons{back, previous, play, next, like};
+    for (auto *button : buttons) {
+        const QRect box = button->geometry();
+        expect(!box.isEmpty() && mini.rect().contains(box, true),
+               QStringLiteral("%1 命中框在窗口内 %2,%3 %4×%5")
+                   .arg(button->objectName()).arg(box.x()).arg(box.y()).arg(box.width()).arg(box.height()));
+    }
+    for (int i = 0; i < buttons.size(); ++i) {
+        for (int j = i + 1; j < buttons.size(); ++j) {
+            expect(!buttons[i]->geometry().intersects(buttons[j]->geometry()),
+                   QStringLiteral("%1/%2 命中框不相交").arg(buttons[i]->objectName(), buttons[j]->objectName()));
+        }
+    }
+
+    const QVariantMap beforePerf = engine.performance();
+    const quint64 stepsBefore = engine.steps();
+    const quint64 sceneBefore = engine.sceneUpdates();
+    const quint64 hudBefore = engine.hudUpdates();
+    const bool entered = mini.enterMini();
+    expect(entered && mini.isActive() && mini.isVisible(), QStringLiteral("enterMini 显示激活"));
+    QCoreApplication::processEvents();
+    const QImage baseline = mini.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
+    expect(!baseline.isNull() && baseline.size() == mini.size(),
+           QStringLiteral("离屏抓取最终 QPainter 输出 %1×%2").arg(baseline.width()).arg(baseline.height()));
+    for (auto *button : buttons) {
+        expect(mini.childAt(button->geometry().center()) == button,
+               QStringLiteral("%1 中心命中实际按钮").arg(button->objectName()));
+    }
+    const QVariantMap enteredPerf = engine.performance();
+    const quint64 enteredPolls = enteredPerf.value(QStringLiteral("mediaPolls")).toULongLong();
+    const bool heartbeatAdvanced = waitFor([&] {
+        const QVariantMap perf = engine.performance();
+        return perf.value(QStringLiteral("mediaTimerActive")).toBool() &&
+               perf.value(QStringLiteral("mediaPolls")).toULongLong() >= enteredPolls + 2;
+    }, 2400);
+    const QVariantMap activePerf = engine.performance();
+    expect(heartbeatAdvanced,
+           QStringLiteral("Mini 激活期间真实媒体心跳推进：mediaTimerActive=%1 mediaPolls=%2→%3")
+               .arg(activePerf.value(QStringLiteral("mediaTimerActive")).toBool())
+               .arg(enteredPolls)
+               .arg(activePerf.value(QStringLiteral("mediaPolls")).toULongLong()));
+    expect(!activePerf.value(QStringLiteral("timerActive")).toBool(),
+           QStringLiteral("Mini 激活期间主场景 timerActive=false"));
+    expect(engine.steps() == stepsBefore && engine.sceneUpdates() == sceneBefore && engine.hudUpdates() == hudBefore,
+           QStringLiteral("Mini 激活期间主场景 steps/scene/hud 不推进 %1/%2/%3 -> %4/%5/%6")
+               .arg(stepsBefore).arg(sceneBefore).arg(hudBefore).arg(engine.steps()).arg(engine.sceneUpdates()).arg(engine.hudUpdates()));
+    expect(activePerf.value(QStringLiteral("renderFrames")).toULongLong() ==
+               beforePerf.value(QStringLiteral("renderFrames")).toULongLong(),
+           QStringLiteral("仅 Mini 自绘未伪增 GPU renderFrames"));
+
+    if (audioLoaded) {
+        const double liveStartPosition = player.state.value(QStringLiteral("position")).toDouble();
+        QCoreApplication::processEvents();
+        const QImage liveBeforeShot = mini.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
+        const bool liveAdvanced = waitFor([&] {
+            return player.playIntent() && player.state.contains(QStringLiteral("position")) &&
+                   player.state.value(QStringLiteral("position")).toDouble() >= liveStartPosition + 600.0;
+        }, 4000);
+        QCoreApplication::processEvents();
+        const QImage liveAfterShot = mini.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
+        expect(liveAdvanced && engine.host.mediaState().value(QStringLiteral("requested")).toBool(),
+               QStringLiteral("真实播放期间模型进度自行推进 %1→%2")
+                   .arg(liveStartPosition, 0, 'f', 1)
+                   .arg(player.state.value(QStringLiteral("position")).toDouble(), 0, 'f', 1));
+        expect(liveAdvanced && issue269ChangedPixels(liveBeforeShot, liveAfterShot, QRect(146, 84, 272, 14)) > 0,
+               QStringLiteral("真实播放期间时间文字随进度自更新重绘"));
+        expect(liveAdvanced && issue269ChangedPixels(liveBeforeShot, liveAfterShot, QRect(146, 75, 272, 4)) > 0,
+               QStringLiteral("真实播放期间进度条随进度自更新重绘"));
+    }
+    const QJsonObject playingState = player.state;
+
+    player.current = alpha;
+    emit player.changed();
+    QCoreApplication::processEvents();
+    const QImage initialShot = mini.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
+    QJsonObject retitled = alpha;
+    retitled[QStringLiteral("title")] = QStringLiteral("Short Title");
+    player.current = retitled;
+    emit player.changed();
+    QCoreApplication::processEvents();
+    const QImage titleShot = mini.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
+    expect(issue269ChangedPixels(initialShot, titleShot, QRect(146, 16, 208, 24)) > 0,
+           QStringLiteral("标题像素随真实模型重绘"));
+    player.current = alpha;
+    emit player.changed();
+
+    player.state[QStringLiteral("position")] = 90000.0;
+    emit player.changed();
+    QCoreApplication::processEvents();
+    const QImage timeShot = mini.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
+    expect(issue269ChangedPixels(initialShot, timeShot, QRect(146, 84, 272, 14)) > 0,
+           QStringLiteral("时间文字随 position 重绘"));
+    expect(issue269ChangedPixels(initialShot, timeShot, QRect(146, 75, 272, 4)) > 0,
+           QStringLiteral("进度条随 position 重绘"));
+    player.state = playingState;
+    emit player.changed();
+
+    const QString alphaId = alpha.value(QStringLiteral("id")).toString();
+    expect(!music.collections->isLiked(alphaId), QStringLiteral("隔离收藏初始未喜欢"));
+    like->click();
+    const bool likedSettled = waitFor([&] {
+        return music.collections->isLiked(alphaId) &&
+               mini.accessibleDescription().contains(QStringLiteral("已加入喜欢"));
+    }, 1500);
+    const QImage likedShot = mini.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
+    expect(music.collections->isLiked(alphaId), QStringLiteral("点击喜欢实际写入隔离 collections"));
+    expect(like->toolTip() == QStringLiteral("取消喜欢") && like->accessibleDescription() == QStringLiteral("已喜欢"),
+           QStringLiteral("喜欢按钮图标态/无障碍同步：") + like->toolTip() + QStringLiteral("/") + like->accessibleDescription());
+    expect(likedSettled, QStringLiteral("喜欢后最终状态进入无障碍描述：") + mini.accessibleDescription());
+    expect(issue269ChangedPixels(initialShot, likedShot, QRect(349, 102, 69, 44)) > 0,
+           QStringLiteral("喜欢反馈在最终状态文字区域重绘"));
+    like->click();
+    const bool unlikedSettled = waitFor([&] {
+        return !music.collections->isLiked(alphaId) &&
+               mini.accessibleDescription().contains(QStringLiteral("已从喜欢的歌曲移除"));
+    }, 1500);
+    expect(unlikedSettled && !music.collections->isLiked(alphaId) && like->toolTip() == QStringLiteral("喜欢歌曲") &&
+               like->accessibleDescription() == QStringLiteral("未喜欢"),
+           QStringLiteral("再次点击取消喜欢并同步最终状态：") + like->accessibleDescription() +
+               QStringLiteral(" / ") + mini.accessibleDescription());
+
+    if (audioLoaded) {
+        const bool initiallyRequested = engine.host.mediaState().value(QStringLiteral("requested")).toBool();
+        expect(initiallyRequested, QStringLiteral("静音测试音频已进入播放态"));
+        play->click();
+        const bool paused = waitFor([&] {
+            const bool hostRequested = engine.host.mediaState().value(QStringLiteral("requested")).toBool();
+            const bool modelRequested = player.state.value(QStringLiteral("requested")).toBool();
+            return !hostRequested && !modelRequested && !player.playIntent() &&
+                   play->accessibleName() == QStringLiteral("播放");
+        }, 3500);
+        const bool hostAfterPause = engine.host.mediaState().value(QStringLiteral("requested")).toBool();
+        expect(paused,
+               QStringLiteral("点击暂停完整轮询后停止媒体请求并切到播放图标：host=%1 model=%2 intent=%3 name=%4")
+                   .arg(hostAfterPause).arg(player.state.value(QStringLiteral("requested")).toBool())
+                   .arg(player.playIntent()).arg(play->accessibleName()));
+        play->click();
+        const bool resumed = waitFor([&] {
+            const bool hostRequested = engine.host.mediaState().value(QStringLiteral("requested")).toBool();
+            const bool modelRequested = player.state.value(QStringLiteral("requested")).toBool();
+            return hostRequested && modelRequested && player.playIntent() &&
+                   play->accessibleName() == QStringLiteral("暂停");
+        }, 3500);
+        const bool hostAfterResume = engine.host.mediaState().value(QStringLiteral("requested")).toBool();
+        expect(resumed,
+               QStringLiteral("再次点击恢复完整轮询后恢复媒体请求并切回暂停图标：host=%1 model=%2 intent=%3 name=%4")
+                   .arg(hostAfterResume).arg(player.state.value(QStringLiteral("requested")).toBool())
+                   .arg(player.playIntent()).arg(play->accessibleName()));
+    }
+    const QString betaId = beta.value(QStringLiteral("id")).toString();
+    QCoreApplication::processEvents();
+    const QImage beforeNextShot = mini.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
+    next->click();
+    const bool movedNext = waitFor([&] { return player.current.value(QStringLiteral("id")).toString() == betaId; }, 3000);
+    QCoreApplication::processEvents();
+    const QImage betaShot = mini.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
+    expect(movedNext && mini.windowTitle().contains(QStringLiteral("Beta")),
+           QStringLiteral("点击下一首切换真实播放模型：") + mini.windowTitle());
+    expect(issue269ChangedPixels(beforeNextShot, betaShot, QRect(146, 16, 208, 24)) > 0,
+           QStringLiteral("切歌后最终标题像素改变"));
+    const bool betaReady = waitFor([&] {
+        return player.current.value(QStringLiteral("id")).toString() == betaId && !player.loading && !player.failed;
+    }, 3000);
+    QCoreApplication::processEvents();
+    const QImage betaBeforeStale = mini.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
+    emit music.favoriteFeedback(QStringLiteral("已设为喜爱"));
+    QCoreApplication::processEvents();
+    const QImage betaAfterStale = mini.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
+    expect(betaReady && !music.collections->isLiked(betaId) && like->accessibleDescription() == QStringLiteral("未喜欢"),
+           QStringLiteral("切歌后 Beta 自身收藏状态仍未喜欢"));
+    expect(!mini.accessibleDescription().contains(QStringLiteral("已设为喜爱")),
+           QStringLiteral("Alpha 迟到的收藏反馈不串到 Beta 无障碍状态：") + mini.accessibleDescription());
+    expect(issue269ChangedPixels(betaBeforeStale, betaAfterStale, QRect(349, 102, 69, 44)) == 0,
+           QStringLiteral("Alpha 迟到的收藏反馈不重绘到 Beta 最终画面"));
+    previous->click();
+    const bool movedPrevious = waitFor([&] {
+        return player.current.value(QStringLiteral("id")).toString() == alphaId && !player.loading && !player.failed &&
+               like->accessibleDescription() == QStringLiteral("未喜欢") && like->toolTip() == QStringLiteral("喜欢歌曲");
+    }, 3000);
+    QCoreApplication::processEvents();
+    expect(movedPrevious && mini.windowTitle() == expectedTitle && !music.collections->isLiked(alphaId),
+           QStringLiteral("点击上一首回到首曲并保留已取消收藏：") + mini.windowTitle() + QStringLiteral(" / ") +
+               like->accessibleDescription());
+    expect(!mini.accessibleDescription().contains(QStringLiteral("已加入喜欢")) &&
+               !mini.accessibleDescription().contains(QStringLiteral("已从喜欢")),
+           QStringLiteral("切回首曲不残留 Beta 期间的收藏反馈：") + mini.accessibleDescription());
+    back->click();
+    QCoreApplication::processEvents();
+    expect(!mini.isActive() && mainWindow.isVisible(), QStringLiteral("点击返回退出 Mini 并恢复主窗可见性"));
+    qInfo().noquote() << "issue269 desktop mini checks:" << (ok ? "passed" : "FAILED");
+    return ok;
+}
+} // namespace
+#endif
+
 /** 不创建脚本引擎，验证原生业务可直接使用缓存、账号代数、封面和官方播放边界。 */
 bool runNativeHostChecks(const QString &root) {
     Host host(root, true);
@@ -963,6 +1350,12 @@ bool runNativeHostChecks(const QString &root) {
     host.shutdown();
     QCoreApplication::processEvents();
     ok &= !afterShutdown;
+#ifdef RHINE_ISSUE269_DESKTOP_MINI_TEST
+    ok &= checkIssue269DesktopMini(root);
+#else
+    qCritical().noquote() << "FAIL: issue269 desktop mini: DesktopMiniPlayer product capability is absent";
+    ok = false;
+#endif
     qInfo() << "Native Host callbacks, request merging, cache, epoch, images and shutdown:"
             << (ok ? "passed" : "FAILED");
     return ok;

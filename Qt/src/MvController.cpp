@@ -315,8 +315,47 @@ void MvController::setWallpaper(bool enabled) {
     }
 }
 
+void MvController::setMiniPlayerActive(bool active) {
+    if (m_miniPlayerActive == active) {
+        return;
+    }
+    m_miniPlayerActive = active;
+    if (active) {
+        m_mvVisibilityBeforeMini = QWindow::Hidden;
+        if (m_window && m_window->isVisible()) {
+            m_mvVisibilityBeforeMini = m_window->visibility();
+            m_window->hide();
+        }
+        m_resumeVideoAfterMini = m_video.playbackState() == QMediaPlayer::PlayingState;
+        if (m_resumeVideoAfterMini) {
+            m_video.pause();
+        }
+        m_desktopTimer.stop();
+        m_controlsTimer.stop();
+        m_desktop.setVisible(false);
+        updateOutput();
+    } else {
+        applyPresentation();
+        if (m_window && m_enabled && !m_wallpaper && m_mvVisibilityBeforeMini != QWindow::Hidden) {
+            if (m_mvVisibilityBeforeMini == QWindow::FullScreen) {
+                m_window->showFullScreen();
+            } else if (m_mvVisibilityBeforeMini == QWindow::Maximized) {
+                m_window->showMaximized();
+            } else {
+                m_window->showNormal();
+            }
+        }
+        m_mvVisibilityBeforeMini = QWindow::Hidden;
+        if (m_resumeVideoAfterMini && m_enabled) {
+            m_video.play();
+        }
+        m_resumeVideoAfterMini = false;
+    }
+    emit changed();
+}
+
 void MvController::applyPresentation() {
-    if (m_quitting) {
+    if (m_quitting || m_miniPlayerActive) {
         return;
     }
     const auto previousStatus = m_presentationStatus;
@@ -359,7 +398,7 @@ void MvController::applyPresentation() {
 
 void MvController::updateOutput() {
     QVideoSink *sink = nullptr;
-    if (m_enabled && !m_quitting) {
+    if (m_enabled && !m_quitting && !m_miniPlayerActive) {
         sink = m_wallpaperAttached ? m_wallpaperSink.data() : m_previewSink.data();
     }
     if (m_video.videoSink() != sink) {
@@ -374,7 +413,7 @@ void MvController::updateOutput() {
             }
         }
     }
-    m_desktop.setVisible(m_wallpaperAttached && ready() && !m_quitting);
+    m_desktop.setVisible(m_wallpaperAttached && ready() && !m_quitting && !m_miniPlayerActive);
     updateDesktopControls();
 }
 
@@ -464,7 +503,7 @@ void MvController::presentWindow(bool trackChanged) {
 }
 
 void MvController::showSettings() {
-    if (m_window && m_enabled) {
+    if (m_window && m_enabled && !m_miniPlayerActive) {
         m_window->showNormal();
         m_window->requestActivate();
     }
