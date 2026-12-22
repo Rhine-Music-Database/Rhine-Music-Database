@@ -14839,6 +14839,10 @@ int main(int argc, char **argv) {
         const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
         return checkHudGlassMaterials(host, glyphs, content) && checkResponsiveTransitions() ? 0 : 1;
     }
+    if (application.arguments().contains("--modern-player-bar")) {
+        // 独立入口：不依赖音乐源插件，也不受完整 HUD 套件中其他检查的影响。
+        return checkSettingsSchema() && checkModernPlayerBar(glyphs) ? 0 : 1;
+    }
     if (application.arguments().contains("--archive-overview-detail")) {
         return checkArchiveOverviewDetail(root) && checkGlassArchiveScene(root) ? 0 : 1;
     }
