@@ -1,7 +1,9 @@
 #include "AppBrand.h"
 #include "PlayerBar.h"
 #include "PlayerIcons.h"
+#include "ProviderRegistry.h"
 #include "GlassPlayerBar.h"
+#include <QHash>
 #include <QJsonObject>
 #include <algorithm>
 #include <cmath>
@@ -60,6 +62,18 @@ void appendFavoriteIcon(QJsonArray &commands, QPointF center, bool liked, const 
     commands.append(QJsonArray{"restore"});
 }
 
+QString qualityLabel(const QString &provider, const QString &quality) {
+    static const QHash<QString, QString> fallback{
+        {"auto", "自动"},        {"standard", "标准"}, {"hq", "高品质"},         {"lossless", "无损"},
+        {"hires", "高解析无损"}, {"master", "母带"},   {"original", "原始文件"},
+    };
+    const auto title = ProviderRegistry::instance().qualityDescription(provider, quality)["title"].toString();
+    if (!title.isEmpty()) {
+        return title;
+    }
+    return ProviderRegistry::instance().qualityLabel(provider, quality, fallback.value(quality, quality));
+}
+
 namespace {
 constexpr double ModeOffset = 380.;
 constexpr double AccessorySpacing = 55.;
@@ -102,6 +116,18 @@ class Painter {
         }
         drawing.commands.append(
             QJsonArray{"text", value, x, y, size * glyphs.textScale(), weight, 0, secondary ? muted : ink});
+    }
+    void vlabel(QString value, double x, double centerY, double size, double width,
+                QString weight = "regular", bool secondary = false) {
+        if (glyphs.width(value, size, weight) > width) {
+            while (!value.isEmpty() && glyphs.width(value + "…", size, weight) > width) {
+                value.chop(1);
+            }
+            value += "…";
+        }
+        const auto bounds = glyphs.bounds(value, size, weight);
+        const double y = centerY - bounds["y"].toDouble() - bounds["height"].toDouble() / 2;
+        label(value, x, y, size, width, weight, secondary);
     }
     void hit(QRectF rect, QString action, QString label) {
         drawing.hits.append(QJsonObject{{"x", rect.x()},
@@ -199,6 +225,60 @@ void song(Painter &paint, const State &state, double x, const QRectF &row, doubl
     }
     const auto infoX = x + 74;
     const auto infoWidth = width - 74;
+    if (state.modernBar) {
+        const auto scale = paint.glyphs.textScale();
+        const auto extra = scale - 1;
+        const auto titleSize = std::min(22., 34. / scale);
+        const auto quality = state.quality.trimmed();
+        const auto badgeWidth = 12. + paint.glyphs.width(quality, 10.5, "demibold");
+        // 极窄窗口先保证歌曲标题可读；音质载荷为空、加载或失败时完全不绘制徽标。
+        const bool showBadge = !quality.isEmpty() && infoWidth >= badgeWidth + 56.;
+        const double titleWidth = infoWidth - (showBadge ? badgeWidth + 10. : 0.);
+        const auto title = state.title.isEmpty() ? QStringLiteral("尚未播放") : state.title;
+        const double titleY = yAt(25) - 4 * extra;
+        paint.label(title, infoX, titleY, titleSize, titleWidth, "demibold");
+        if (showBadge) {
+            auto background = paint.muted;
+            background[3] = .16;
+            const double badgeHeight = 20. * heightScale;
+            const auto titleBounds = paint.glyphs.bounds(title, titleSize, "demibold");
+            const double centerY = titleY + titleBounds["y"].toDouble() + titleBounds["height"].toDouble() / 2.;
+            const QRectF badge(infoX + infoWidth - badgeWidth, centerY - badgeHeight / 2., badgeWidth,
+                               badgeHeight);
+            paint.fill(badge, background);
+            paint.vlabel(quality, badge.x() + 6., centerY, 10.5, badgeWidth - 12., "demibold");
+        }
+        if (state.failed) {
+            const auto status = state.status.isEmpty() ? QStringLiteral("音频连接中断") : state.status;
+            paint.label(status, infoX, yAt(58) - 1 * extra, 13, infoWidth, "demibold");
+        } else {
+            auto detail = state.artist;
+            if (detail.isEmpty()) {
+                detail = state.hasTrack ? QStringLiteral("未知歌手") : RHINE_HUD_BRAND " / MUSIC DATABASE";
+            }
+            constexpr double artistScrollSpeed = 43.;
+            const double excess = paint.glyphs.width(detail, 13) - infoWidth;
+            const double duration = excess / artistScrollSpeed;
+            const double elapsed = state.albumScrollTime;
+            if (elapsed >= 0 && !state.artist.isEmpty() && infoWidth > 0 && excess > 0 &&
+                elapsed < duration + 2.) {
+                const double offset = std::clamp(elapsed - 1., 0., duration) * artistScrollSpeed;
+                auto &commands = paint.drawing.commands;
+                commands.append(QJsonArray{"save"});
+                commands.append(QJsonArray{"clip", infoX, yAt(58), infoWidth, 25 * heightScale});
+                commands.append(
+                    QJsonArray{"text", detail, infoX - offset, yAt(58), 13 * scale, "regular", 0, paint.muted});
+                commands.append(QJsonArray{"restore"});
+                paint.drawing.albumScrolling = true;
+            } else {
+                paint.label(detail, infoX, yAt(58) - 1 * extra, 13, infoWidth, "regular", true);
+            }
+        }
+        if (state.hasTrack) {
+            paint.hit({x, yAt(14), width, 74 * heightScale}, "player:lyrics", "当前歌曲歌词");
+        }
+        return;
+    }
     auto caption = QStringLiteral("NOW PLAYING / 当前音轨");
     if (state.failed) {
         caption = state.status.isEmpty() ? QStringLiteral("音频连接中断") : state.status;
@@ -239,6 +319,13 @@ void song(Painter &paint, const State &state, double x, const QRectF &row, doubl
     }
 }
 
+void clocks(Painter &paint, const State &state, const QRectF &row) {
+    const auto center = row.center().x();
+    const auto clockWidth = 50. + 22. * (paint.glyphs.textScale() - 1.);
+    paint.vlabel(clock(state.positionMs), center - 157., row.center().y(), 11, clockWidth, "regular", true);
+    paint.vlabel(clock(state.durationMs), center + 110., row.center().y(), 11, clockWidth, "regular", true);
+}
+
 // 进度命中区位于主界面与播放行的交界处，始终沿用整行宽度。
 void timeline(Painter &paint, const State &state, QRectF row) {
     const auto position =
@@ -250,6 +337,10 @@ void timeline(Painter &paint, const State &state, QRectF row) {
     if (state.seekable && state.durationMs > 0) {
         paint.drawing.seek = QRectF(row.x(), row.y() - 6, row.width(), 18);
         paint.hit(*paint.drawing.seek, "player:seek-fraction:0", "播放进度");
+    }
+    if (state.modernBar) {
+        clocks(paint, state, row);
+        return;
     }
     const auto center = row.center().x();
     const auto clockWidth = 50 + 22 * (paint.glyphs.textScale() - 1);
@@ -336,7 +427,13 @@ void lyrics(Painter &paint, const State &state, double x, double y) {
     }
 }
 
+void modernOutput(Painter &paint, const State &state, const QRectF &row);
+
 void output(Painter &paint, const State &state, const QRectF &row) {
+    if (state.modernBar) {
+        modernOutput(paint, state, row);
+        return;
+    }
     const auto x = row.right() - 300;
     const auto heightScale = row.height() / RowHeight;
     const auto yAt = [top = row.top(), heightScale](double offset) { return top + offset * heightScale; };
@@ -369,6 +466,34 @@ void output(Painter &paint, const State &state, const QRectF &row) {
     paint.hit({queueX - 14, yAt(16), 54, 65 * heightScale}, "player:open", "播放队列");
 }
 
+void modernOutput(Painter &paint, const State &state, const QRectF &row) {
+    const auto x = row.right() - 300.;
+    const auto heightScale = row.height() / RowHeight;
+    const auto centerY = row.center().y();
+    const auto scale = paint.glyphs.textScale();
+    paint.fill({x - 22., centerY - 25. * heightScale, 1., 50. * heightScale}, paint.line);
+    if (!state.applicationVolume) {
+        paint.vlabel("系统音量", x, centerY, 14, 78, "regular");
+    } else {
+        const double volumeLabelWidth = scale > 1 ? 54 : 78;
+        paint.vlabel("音量", x, centerY, 14, volumeLabelWidth, "regular");
+        const auto volumeX = x + 58.;
+        paint.drawing.volume = QRectF(volumeX, centerY - 14. * heightScale, 100., 28. * heightScale);
+        paint.fill({volumeX, centerY - 1.5, 100., 3.}, paint.line);
+        paint.fill({volumeX, centerY - 1.5, 100. * std::clamp(state.volume, 0.0, 1.0), 3.}, paint.ink);
+        paint.hit(*paint.drawing.volume, "player:volume-fraction:0", "音量");
+        const auto volume = int(std::lround(std::clamp(state.volume, 0.0, 1.0) * 100));
+        paint.vlabel(QString::number(volume) + "%", volumeX + 108., centerY, 11,
+                     42 + 30 * (scale - 1), "regular", true);
+    }
+    const auto queueX = row.right() - 65.;
+    const auto queueY = centerY - 1.;
+    paint.fill({queueX, queueY - 6., 19., 1.5}, paint.ink);
+    paint.fill({queueX, queueY, 19., 1.5}, paint.ink);
+    paint.fill({queueX, queueY + 6., 13., 1.5}, paint.ink);
+    paint.hit({queueX - 14., centerY - 24., 54., 48.}, "player:open", "播放队列");
+}
+
 void paintControls(Painter &paint, const State &state, const QRectF &row, double cornerRadius = 0.) {
     const auto center = row.center().x();
     const auto favoriteX = row.x() + row.width() * 0.23;
@@ -382,7 +507,8 @@ void paintControls(Painter &paint, const State &state, const QRectF &row, double
     // 中央播放键与时长的右边界；右侧附加控件只用固定偏移排布，窗口不够宽时会压到
     // 播放键、时长或彼此叠印（#149），因此逐个判断是否与中央区相交，放不下就不画。
     const double clockWidth = 50. + 22. * (paint.glyphs.textScale() - 1.);
-    const double transportRight = glass ? center + 89. : center + 110. + clockWidth;
+    // 现代透明底栏也会常显右侧时长，与其他主题一样为时长保留完整宽度。
+    const double transportRight = glass && !state.modernBar ? center + 89. : center + 110. + clockWidth;
     const auto clearsTransport = [transportRight](double x, double halfWidth) {
         return x - halfWidth >= transportRight + 12.;
     };
@@ -466,6 +592,9 @@ Drawing renderGlassControls(const State &state, const QRectF &row, bool dark, Gl
     }
     paintControls(paint, state, row, cornerRadius);
     output(paint, state, row);
+    if (state.modernBar) {
+        clocks(paint, state, row);
+    }
     return paint.drawing;
 }
 

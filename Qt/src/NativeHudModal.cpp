@@ -5,6 +5,7 @@
 #include <QtGlobal>
 #include "NativeHud.h"
 #include "PlatformFeatures.h"
+#include "PlayerBar.h"
 #include "ProviderRegistry.h"
 #include "ResponsiveHudCanvas.h"
 #include <algorithm>
@@ -915,17 +916,6 @@ QualityDescription qualityDescriptionFor(const QString &provider, const QString 
     }
     return description;
 }
-QString qualityLabelFor(const QString &provider, const QString &id) {
-    static const QHash<QString, QString> fallback{
-        {"auto", "自动"},        {"standard", "标准"}, {"hq", "高品质"},         {"lossless", "无损"},
-        {"hires", "高解析无损"}, {"master", "母带"},   {"original", "原始文件"},
-    };
-    const auto title = ProviderRegistry::instance().qualityDescription(provider, id)["title"].toString();
-    if (!title.isEmpty()) {
-        return title;
-    }
-    return ProviderRegistry::instance().qualityLabel(provider, id, fallback.value(id, id));
-}
 }
 
 /** 音质选项采用统一档案标记；重点档位展开为卡片，普通档位保持紧凑行高。 */
@@ -998,7 +988,7 @@ void NativeHud::qualityPanel(double x, double y, double width) {
     const auto left = x + 53;
     const auto usable = width - 106;
     QString actual = player.actualQuality.isEmpty() ? QStringLiteral("尚未确认")
-                                                    : qualityLabelFor(music.provider, player.actualQuality);
+                                                    : PlayerBar::qualityLabel(music.provider, player.actualQuality);
     if (music.isAppleMusic()) {
         actual = player.state["audioVariant"].toString();
         if (actual.isEmpty()) {

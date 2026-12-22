@@ -2206,6 +2206,7 @@ const QStringList &preferenceKeys() {
         "single-play-mode",
         "disc-rotation",
         "case-appearance",
+        "modern-player-bar",
         "scene-enhancement",
         "play-button-style",
         "taskbar-title",
