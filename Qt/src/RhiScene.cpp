@@ -2210,6 +2210,12 @@ class Renderer {
         for (auto v : f["draws"].toArray()) {
             auto d = v.toObject();
             const auto name = d["name"].toString();
+            // 场景层已按抽取进度与镜头收敛整批判定架体可见性；这里同步隐藏架体本身的网格。
+            // Glass_Rack 来自 SceneAppearance 的架体实例批次；Glass_RackGlass 既在同一批次里，也会由
+            // NativeCards 作为选中唱片的 Selected 部件逐卡产出——两条来源都要跳过，不是纯兜底。
+            if ((name == "Glass_Rack" || name == "Glass_RackGlass") && f.value("rackHidden").toBool()) {
+                continue;
+            }
             if (name.startsWith("Glass_")) {
                 const bool selected = d["musicSelected"].toBool();
                 const auto cardKey = selected ? currentKey : d["musicKey"].toString();
