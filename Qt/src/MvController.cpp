@@ -58,7 +58,7 @@ MvController::MvController(Host *host, MusicPlayer *music, QObject *parent, Reso
         if (m_video.mediaStatus() == QMediaPlayer::LoadedMedia) {
             m_video.setActiveAudioTrack(-1);
             m_video.setPosition(videoPosition(audioPosition(), offset(), m_video.duration()));
-            if (!m_music->state["playing"].toBool()) {
+            if (!playing()) {
                 m_video.pause();
             }
         }
@@ -381,7 +381,11 @@ void MvController::applyPresentation() {
             m_presentationStatus = QStringLiteral("原显示器已断开，壁纸已移至主屏");
         }
     } else {
-        m_controlsTimer.stop();
+        if (m_enabled && m_rehearsal.position) {
+            m_controlsTimer.start();
+        } else {
+            m_controlsTimer.stop();
+        }
         m_desktopTimer.stop();
         m_desktop.detach();
         m_wallpaperAttached = false;
@@ -419,8 +423,8 @@ void MvController::updateOutput() {
 
 void MvController::updateDesktopControls() {
     const bool visible = m_wallpaperAttached && ready() && !m_quitting;
-    // The permanent controls are part of the wallpaper scene, never a separate native window.
-    if (visible) {
+    // The karaoke stage also provides transport when there is no video to decode.
+    if (visible || (m_enabled && rehearsalActive() && !m_quitting)) {
         emit playbackChanged();
     }
 }
@@ -429,31 +433,60 @@ bool MvController::followsAudio() const {
     return !m_openTrack || PlaybackQueue::identity(m_openTrack->track) == PlaybackQueue::identity(m_music->current);
 }
 
+bool MvController::rehearsalActive() const {
+    return m_rehearsal.position && followsAudio();
+}
+
+// Video and lyrics use absolute time. Slider progress is relative to the excerpt.
+double MvController::audioStart() const {
+    return rehearsalActive() && m_rehearsal.start ? m_rehearsal.start() : 0.;
+}
 double MvController::duration() const {
+    if (rehearsalActive() && m_rehearsal.end) {
+        return std::max(0., m_rehearsal.end() - audioStart());
+    }
     return followsAudio() ? std::max(0., m_music->state["duration"].toDouble())
                           : std::max(0., m_openTrack->track["duration"].toDouble());
 }
 double MvController::position() const {
-    return std::clamp(audioPosition(), 0., duration());
+    const auto start = audioStart();
+    return std::clamp(audioPosition(), start, start + duration());
 }
 double MvController::progress() const {
-    return duration() > 0 ? position() / duration() : 0;
+    const auto length = duration();
+    return length > 0 ? (position() - audioStart()) / length : 0.;
 }
 bool MvController::playing() const {
+    if (rehearsalActive() && m_rehearsal.playing) {
+        return m_rehearsal.playing();
+    }
     return followsAudio() && m_music->state["playing"].toBool();
 }
 bool MvController::seekable() const {
+    if (rehearsalActive()) {
+        return m_rehearsal.seek && duration() > 0;
+    }
     return followsAudio() && duration() > 0 && m_music->state["seekable"].toBool();
 }
 void MvController::toggleMusic() {
     if (!followsAudio()) {
         m_music->play(m_openTrack->track);
+    } else if (rehearsalActive() && m_rehearsal.toggle) {
+        m_rehearsal.toggle();
+        sync();
+        emit playbackChanged();
     } else {
         m_music->toggle();
     }
 }
 void MvController::seekMusic(double fraction) {
     if (seekable() && std::isfinite(fraction)) {
+        if (rehearsalActive()) {
+            m_rehearsal.seek(audioStart() + std::clamp(fraction, 0., 1.) * duration());
+            sync();
+            emit playbackChanged();
+            return;
+        }
         m_music->seek(std::clamp(fraction, 0., 1.));
     }
 }
@@ -499,6 +532,7 @@ void MvController::presentWindow(bool trackChanged) {
     } else {
         setEnabled(true);
     }
+    emit playbackChanged();
     showSettings();
 }
 
@@ -883,14 +917,38 @@ void MvController::resolveVideo(bool bypassCache) {
 }
 
 double MvController::audioPosition() const {
+    if (rehearsalActive()) {
+        return m_rehearsal.position();
+    }
     return m_audioPosition + (m_audioPlaying && m_audioClock.isValid() ? m_audioClock.elapsed() : 0);
+}
+
+void MvController::setRehearsalClock(RehearsalClock clock) {
+    m_rehearsal = std::move(clock);
+    if (m_enabled && !m_quitting && (m_wallpaperAttached || m_rehearsal.position)) {
+        m_controlsTimer.start();
+    } else {
+        m_controlsTimer.stop();
+    }
+    m_audioPosition = -1;
+    sync();
+    emit playbackChanged();
+}
+
+QString MvController::fullscreenScreen() const {
+    return m_window && m_window->visibility() == QWindow::FullScreen && m_window->screen()
+               ? m_window->screen()->name()
+               : QString();
 }
 
 void MvController::sync() {
     const bool follows = followsAudio();
+    const bool rehearsal = rehearsalActive();
     const double position = follows ? m_music->state["position"].toDouble() : 0.;
-    const bool playing = follows && m_music->state["playing"].toBool() && !m_music->state["buffering"].toBool() &&
-                         !m_music->loading && !m_music->failed;
+    const bool playing = rehearsal && m_rehearsal.playing
+                             ? m_rehearsal.playing()
+                             : follows && m_music->state["playing"].toBool() && !m_music->state["buffering"].toBool() &&
+                                   !m_music->loading && !m_music->failed;
     if (position != m_audioPosition || playing != m_audioPlaying) {
         m_audioPosition = position;
         m_audioPlaying = playing;
@@ -899,9 +957,13 @@ void MvController::sync() {
     if (!m_enabled || m_quitting || m_error || m_video.source().isEmpty()) {
         return;
     }
+    const double rate = rehearsal && m_rehearsal.rate ? m_rehearsal.rate() : 1.;
+    if (!qFuzzyCompare(m_video.playbackRate(), rate)) {
+        m_video.setPlaybackRate(rate);
+    }
     const double audio = audioPosition();
     const auto target = videoPosition(audio, offset(), m_video.duration());
-    if (std::abs(m_video.position() - target) > (playing ? 400 : 100)) {
+    if (std::abs(m_video.position() - target) > (playing && !rehearsal ? 400 : 100)) {
         m_video.setPosition(target);
     }
     const bool beforeEnd = m_video.duration() <= 0 || target < m_video.duration() - 100;

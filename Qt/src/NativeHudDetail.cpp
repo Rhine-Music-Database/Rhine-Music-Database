@@ -50,6 +50,143 @@ SongWiki overviewWiki(const QString &wiki) {
     }
     return {source, lines.join('\n').trimmed()};
 }
+
+QString localBitDepth(int value) {
+    return value > 0 ? QStringLiteral("%1 bit").arg(value) : QStringLiteral("未知");
+}
+
+QString localSampleRate(int value) {
+    if (value <= 0) {
+        return QStringLiteral("未知");
+    }
+    auto text = QString::number(value / 1000., 'f', 3);
+    while (text.endsWith('0')) {
+        text.chop(1);
+    }
+    if (text.endsWith('.')) {
+        text.chop(1);
+    }
+    return text + QStringLiteral(" kHz");
+}
+
+QString localBitrate(const QJsonValue &value) {
+    const auto bitrate = qRound64(value.toDouble());
+    return bitrate > 0 ? QStringLiteral("%1 kbps").arg(bitrate) : QStringLiteral("未知");
+}
+
+QString localChannels(int value) {
+    if (value == 1) {
+        return QStringLiteral("单声道");
+    }
+    if (value == 2) {
+        return QStringLiteral("立体声");
+    }
+    return value > 0 ? QStringLiteral("%1 声道").arg(value) : QStringLiteral("未知");
+}
+
+QString localFileSize(qint64 bytes) {
+    if (bytes <= 0) {
+        return QStringLiteral("未知");
+    }
+    if (bytes < 1024) {
+        return QStringLiteral("%1 B").arg(bytes);
+    }
+    const QStringList units{QStringLiteral("KB"), QStringLiteral("MB"), QStringLiteral("GB"), QStringLiteral("TB")};
+    auto value = bytes / 1024.;
+    qsizetype unit = 0;
+    while (value >= 1024. && unit + 1 < units.size()) {
+        value /= 1024.;
+        ++unit;
+    }
+    return QString::number(value, 'f', 1) + QLatin1Char(' ') + units.at(unit);
+}
+
+QString localTotalDuration(qint64 milliseconds) {
+    if (milliseconds <= 0) {
+        return QStringLiteral("未知");
+    }
+    const auto seconds = (milliseconds + 500) / 1000;
+    if (seconds >= 3600) {
+        return QStringLiteral("%1:%2:%3")
+            .arg(seconds / 3600).arg(seconds / 60 % 60, 2, 10, QLatin1Char('0'))
+            .arg(seconds % 60, 2, 10, QLatin1Char('0'));
+    }
+    return QStringLiteral("%1:%2").arg(seconds / 60, 2, 10, QLatin1Char('0'))
+        .arg(seconds % 60, 2, 10, QLatin1Char('0'));
+}
+
+QString localNumberWithTotal(const QJsonObject &track, const QString &numberKey, const QString &totalKey) {
+    const auto number = track[numberKey].toString().trimmed();
+    const auto total = track[totalKey].toInt();
+    if (!number.isEmpty() && total > 0) {
+        return number + QStringLiteral(" / ") + QString::number(total);
+    }
+    if (!number.isEmpty()) {
+        return number;
+    }
+    return total > 0 ? QStringLiteral("共 %1").arg(total) : QString();
+}
+
+/**
+ * 竖屏歌曲操作面板只有 4 行空间，这里生成按重要性排序的本地文件摘要。
+ * 未知项直接省略而不是写“未知”，版权放最后，被截断时损失最小。
+ */
+QString localCompactSummary(const QJsonObject &track) {
+    QStringList technical;
+    const auto format = track["format"].toString().trimmed().toUpper();
+    if (!format.isEmpty()) {
+        technical.append(format);
+    }
+    if (track["bitDepth"].toInt() > 0) {
+        technical.append(localBitDepth(track["bitDepth"].toInt()));
+    }
+    if (track["sampleRate"].toInt() > 0) {
+        technical.append(localSampleRate(track["sampleRate"].toInt()));
+    }
+    if (qRound64(track["bitrate"].toDouble()) > 0) {
+        technical.append(localBitrate(track["bitrate"]));
+    }
+    if (track["channels"].toInt() > 0) {
+        technical.append(localChannels(track["channels"].toInt()));
+    }
+
+    QStringList archive;
+    const auto fileSize = track["fileSize"].toVariant().toLongLong();
+    if (fileSize > 0) {
+        archive.append(localFileSize(fileSize));
+    }
+    const auto date = track["date"].toString().trimmed();
+    if (!date.isEmpty()) {
+        archive.append(date);
+    }
+
+    QStringList position;
+    const auto trackPosition = localNumberWithTotal(track, "trackNumber", "trackTotal");
+    if (!trackPosition.isEmpty()) {
+        position.append(QStringLiteral("曲目 ") + trackPosition);
+    }
+    const auto discPosition = localNumberWithTotal(track, "discNumber", "discTotal");
+    if (!discPosition.isEmpty()) {
+        position.append(QStringLiteral("碟号 ") + discPosition);
+    }
+
+    QStringList lines;
+    const QList<QStringList> groups{technical, archive, position};
+    for (const auto &group : groups) {
+        if (!group.isEmpty()) {
+            lines.append(group.join(QStringLiteral(" · ")));
+        }
+    }
+    const auto copyright = track["copyright"].toString().trimmed();
+    if (!copyright.isEmpty()) {
+        lines.append(QStringLiteral("版权 ") + copyright);
+    }
+    // 标签全部缺失时退回文件路径，避免整块留空。
+    if (lines.isEmpty()) {
+        lines.append(track["path"].toString());
+    }
+    return lines.join('\n');
+}
 }
 
 HudUi::Canvas NativeHud::componentCanvas() {
@@ -200,11 +337,33 @@ void NativeHud::loadSongOverviewVideo(const QJsonObject &track, const QJsonObjec
 }
 
 void NativeHud::prepareSongOverview(const QJsonObject &track) {
-    if (!modal.isEmpty() || track["id"].toString().isEmpty() || m_music->isLocal() ||
-        (m_host->offline && !m_host->fixture)) {
+    if (!modal.isEmpty() || track["id"].toString().isEmpty()) {
         return;
     }
     const auto scope = songOverviewScope(track);
+    if (m_music->isLocal()) {
+        if (scope != m_songOverviewScope) {
+            m_songOverviewScope = scope;
+            m_songOverviewVideo.clear();
+            m_songOverviewPoster.clear();
+            m_songOverviewNeedsAlbum = false;
+            m_songOverviewAlbumRequested = false;
+            if (m_songCommentPreview) {
+                m_songCommentPreview->clear();
+            }
+        }
+        if (!m_music->albumLoaded && !m_music->trackLoad && !track["album"].toString().trimmed().isEmpty()) {
+            QTimer::singleShot(0, this, [this, scope] {
+                if (m_music->isLocal() && songOverviewScope(m_music->current) == scope) {
+                    m_music->sameAlbum();
+                }
+            });
+        }
+        return;
+    }
+    if (m_host->offline && !m_host->fixture) {
+        return;
+    }
     if (scope == m_songOverviewScope) {
         return;
     }
@@ -263,6 +422,10 @@ void NativeHud::prepareSongOverview(const QJsonObject &track) {
 
 void NativeHud::songOverviewBody(const QJsonObject &track, const QRectF &viewport) {
     prepareSongOverview(track);
+    if (m_music->isLocal()) {
+        localFileInfoBody(track, viewport);
+        return;
+    }
     const bool current = m_songOverviewScope == songOverviewScope(track);
     const bool hasVideo = current && !m_songOverviewVideo.isEmpty();
     const auto poster = current ? m_host->image(m_songOverviewPoster) : QImage{};
@@ -370,10 +533,100 @@ void NativeHud::songOverviewBody(const QJsonObject &track, const QRectF &viewpor
     }
 }
 
+void NativeHud::localFileInfoBody(const QJsonObject &track, const QRectF &viewport) {
+    auto foreground = ink();
+    auto muted = foreground;
+    muted[3] = .66;
+    const QList<QPair<QString, QString>> technical{
+        {QStringLiteral("位深"), localBitDepth(track["bitDepth"].toInt())},
+        {QStringLiteral("采样率"), localSampleRate(track["sampleRate"].toInt())},
+        {QStringLiteral("比特率"), localBitrate(track["bitrate"])},
+        {QStringLiteral("声道"), localChannels(track["channels"].toInt())},
+    };
+    const auto format = track["format"].toString().trimmed().toUpper();
+    const auto date = track["date"].toString().trimmed();
+    const QList<QPair<QString, QString>> file{
+        {QStringLiteral("格式"), format.isEmpty() ? QStringLiteral("未知") : format},
+        {QStringLiteral("文件大小"), localFileSize(track["fileSize"].toVariant().toLongLong())},
+        {QStringLiteral("发行时间"), date.isEmpty() ? QStringLiteral("未知") : date},
+    };
+    const double x = viewport.x();
+    const double width = viewport.width();
+    const double right = viewport.right();
+    const double top = viewport.y() + 2;
+    constexpr double gap = 18;
+    const double columnWidth = (width - gap * 3) / 4;
+    for (qsizetype index = 0; index < technical.size(); ++index) {
+        const double columnX = x + index * (columnWidth + gap);
+        text(technical.at(index).first, columnX, top, 12, "regular", 0, muted);
+        text(technical.at(index).second, columnX, top + 23, 17, "demibold", 0, foreground);
+    }
+    const double secondRow = top + 54;
+    const double fileColumnWidth = (width - gap * 2) / 3;
+    for (qsizetype index = 0; index < file.size(); ++index) {
+        const double columnX = x + index * (fileColumnWidth + gap);
+        text(file.at(index).first, columnX, secondRow, 12, "regular", 0, muted);
+        text(file.at(index).second, columnX, secondRow + 23, 17, "demibold", 0, foreground);
+    }
+
+    double copyrightLabelY = top + 111;
+    const QList<QPair<QString, QString>> auxiliary{
+        {QStringLiteral("曲目"), localNumberWithTotal(track, "trackNumber", "trackTotal")},
+        {QStringLiteral("碟号"), localNumberWithTotal(track, "discNumber", "discTotal")},
+        {QStringLiteral("发行者"), track["publisher"].toString().trimmed()},
+    };
+    if (std::any_of(auxiliary.cbegin(), auxiliary.cend(), [](const auto &field) { return !field.second.isEmpty(); })) {
+        const double auxY = top + 111;
+        double auxX = x;
+        for (const auto &field : auxiliary) {
+            if (field.second.isEmpty()) {
+                continue;
+            }
+            const double labelWidth = m_glyphs->width(field.first, 11, "regular");
+            if (right - auxX - labelWidth - 7 < 28) {
+                break;
+            }
+            text(field.first, auxX, auxY, 11, "regular", 0, muted);
+            const double valueX = auxX + labelWidth + 7;
+            const double available = right - valueX;
+            if (field.first == QStringLiteral("发行者")) {
+                limited(field.second, valueX, auxY, 14, available, "regular");
+                auxX = right;
+            } else {
+                const double valueWidth = m_glyphs->width(field.second, 14, "regular");
+                if (valueWidth + 22 > available) {
+                    limited(field.second, valueX, auxY, 14, available, "regular");
+                    auxX = right;
+                } else {
+                    text(field.second, valueX, auxY, 14, "regular", 0, foreground);
+                    auxX = valueX + valueWidth + 22;
+                }
+            }
+        }
+        copyrightLabelY = top + 142;
+    }
+
+    const auto copyright = track["copyright"].toString().trimmed();
+    const auto value = copyright.isEmpty() ? QStringLiteral("未知") : copyright;
+    text(QStringLiteral("版权"), x, copyrightLabelY, 12, "regular", 0, muted);
+    const double firstLine = copyrightLabelY + 24;
+    constexpr double stride = 23;
+    const int availableLines = std::max(1, int((viewport.bottom() - firstLine) / stride) + 1);
+    auto lines = m_glyphs->wrap(value, width, 15, "regular");
+    if (lines.size() > availableLines) {
+        lines = lines.mid(0, availableLines);
+    }
+    for (qsizetype row = 0; row < lines.size(); ++row) {
+        text(lines.at(row), x, firstLine + row * stride, 15, "regular", 0, foreground);
+    }
+}
+
 void NativeHud::songAlbumPanel(double x, double width, const HudUi::Context &ui) {
     auto &music = *m_music;
     const auto &item = music.current;
+    const bool local = music.isLocal();
     const bool loadingAlbum = music.trackLoad && !music.albumLoaded;
+    const bool awaitingAlbum = local && !music.albumLoaded;
     constexpr double divider = 555;
     constexpr double rowHeight = SongAlbumTrackRowHeight;
     constexpr double listTop = 612;
@@ -404,13 +657,14 @@ void NativeHud::songAlbumPanel(double x, double width, const HudUi::Context &ui)
         auto imageBounds = QRectF(QPointF(), size);
         imageBounds.moveCenter(coverBounds.center());
         image(coverKey, imageBounds.x(), imageBounds.y(), size.width(), size.height());
-    } else if (coverUrl.isEmpty() && !loadingAlbum) {
+    } else if (coverUrl.isEmpty() && !loadingAlbum && !awaitingAlbum) {
         centeredText("暂无封面", coverBounds.center().x(), coverBounds.center().y(), 12, "regular", true);
     }
     songDetailLink({"在资料库打开", "music:open-album"}, coverBounds.left(), coverBounds.bottom() + 12,
                    std::min(14., 17. / textScale()), coverSize);
     const auto artist = item["artist"].toString();
-    const auto date = item["date"].toString();
+    const auto date = (local ? item["albumDate"].toString() : QString()).isEmpty()
+                          ? item["date"].toString() : item["albumDate"].toString();
     QStringList metadata;
     if (!artist.isEmpty()) {
         metadata.append(artist);
@@ -419,21 +673,62 @@ void NativeHud::songAlbumPanel(double x, double width, const HudUi::Context &ui)
         metadata.append(date);
     }
     limited(metadata.join("  ·  "), x, 334, 15, textWidth);
-    text("专辑简介", x, 370, 14, "demibold");
-    const auto description = item["description"].toString();
-    const auto placeholder =
-        loadingAlbum ? QStringLiteral("正在读取专辑信息…") : QStringLiteral("暂无专辑简介");
-    songDetailText(description.isEmpty() ? placeholder : description, {x, 400, textWidth, divider - 413},
-                   false);
+    double descriptionLabelY = 370;
+    double descriptionTop = 400;
+    auto foreground = ink();
+    auto muted = foreground;
+    muted[3] = .66;
+    if (local) {
+        auto copyright = item["albumCopyright"].toString().trimmed();
+        if (copyright.isEmpty()) {
+            copyright = QStringLiteral("未知");
+        }
+        const double labelWidth = m_glyphs->width(QStringLiteral("版权"), 12, "regular");
+        const double valueX = x + labelWidth + 10;
+        const double valueWidth = std::max(40., textWidth - labelWidth - 10);
+        const double minimumDescriptionHeight = 2.2 * 29 * textScale();
+        const int maxCopyrightLines = std::max(1, 1 + int((132 - minimumDescriptionHeight) / 20));
+        auto copyrightLines = m_glyphs->wrap(copyright, valueWidth, 14, "regular");
+        const bool truncated = copyrightLines.size() > maxCopyrightLines;
+        if (truncated) {
+            copyrightLines = copyrightLines.mid(0, maxCopyrightLines);
+        }
+        text(QStringLiteral("版权"), x, 357, 12, "regular", 0, muted);
+        for (qsizetype row = 0; row < copyrightLines.size(); ++row) {
+            auto line = copyrightLines.at(row);
+            if (truncated && row == copyrightLines.size() - 1) {
+                line = fit(line + QStringLiteral("…"), 14, valueWidth, "regular");
+            }
+            text(line, valueX, 357 + row * 20, 14, "regular", 0, foreground);
+        }
+        descriptionLabelY = 382 + std::max<qsizetype>(0, copyrightLines.size() - 1) * 20;
+        descriptionTop = 410 + std::max<qsizetype>(0, copyrightLines.size() - 1) * 20;
+    }
+    text("专辑简介", x, descriptionLabelY, 14, "demibold");
+    auto description = local ? item["albumDescription"].toString() : item["description"].toString();
+    if (local && item["albumDescriptionSource"].toString() == QStringLiteral("comment") && !description.isEmpty()) {
+        description.prepend(QStringLiteral("（摘自歌曲备注）\n"));
+    }
+    const auto placeholder = loadingAlbum || awaitingAlbum ? QStringLiteral("正在读取专辑信息…")
+                                                          : QStringLiteral("暂无专辑简介");
+    const double descriptionHeight = divider - descriptionTop - 13;
+    songDetailText(description.isEmpty() ? placeholder : description,
+                   {x, descriptionTop, textWidth, descriptionHeight}, false);
     rule(x, divider, width, 0.22);
     const auto trackCount = std::max(music.trackIDs.size(), music.tracks.size());
-    const auto count = trackCount > 0 ? QStringLiteral("  ·  %1 首").arg(trackCount) : QString();
-    text("同专辑曲目" + count, x, 574, 14, "demibold");
+    QString header = QStringLiteral("同专辑曲目");
+    if (trackCount > 0) {
+        header += QStringLiteral("  ·  %1 首").arg(trackCount);
+        if (local) {
+            header += QStringLiteral("  ·  总时长 %1").arg(localTotalDuration(item["albumDuration"].toVariant().toLongLong()));
+        }
+    }
+    limited(header, x, 574, 14, width, "demibold");
     if (music.tracks.isEmpty()) {
-        if (!loadingAlbum && !music.albumLoaded) {
+        if (!loadingAlbum && !awaitingAlbum && !music.albumLoaded) {
             button("重新读取专辑", x, listTop, 160, 40, "tab:history", 15);
         } else {
-            text(loadingAlbum ? "正在读取曲目…" : "暂无曲目信息", x, listTop, 16);
+            text(loadingAlbum || awaitingAlbum ? "正在读取曲目…" : "暂无曲目信息", x, listTop, 16);
         }
     }
     const QRectF viewport(x, listTop, width, listBottom - listTop);
@@ -486,12 +781,45 @@ void NativeHud::songAlbumPanel(double x, double width, const HudUi::Context &ui)
     }
 }
 
+/** 竖屏详情的正文：本地曲目只给 4 行摘要，其余来源沿用 body()。 */
+QString NativeHud::mobileBody() const {
+    if (m_music->isLocal()) {
+        return localCompactSummary(m_music->current);
+    }
+    return body();
+}
+
 QString NativeHud::body() const {
     const auto item = m_music->current;
     if (m_music->isLocal()) {
-        return item["path"].toString() + "\n" + item["format"].toString() + " / " +
-               QString::number(item["sampleRate"].toInt()) + " Hz / " +
-               QString::number(item["bitrate"].toInt()) + " kbps";
+        const auto format = item["format"].toString().trimmed().toUpper();
+        const auto date = item["date"].toString().trimmed();
+        const auto copyright = item["copyright"].toString().trimmed();
+        QStringList lines{
+            QStringLiteral("文件信息"),
+            QStringLiteral("位深：") + localBitDepth(item["bitDepth"].toInt()),
+            QStringLiteral("采样率：") + localSampleRate(item["sampleRate"].toInt()),
+            QStringLiteral("比特率：") + localBitrate(item["bitrate"]),
+            QStringLiteral("声道：") + localChannels(item["channels"].toInt()),
+            QStringLiteral("格式：") + (format.isEmpty() ? QStringLiteral("未知") : format),
+            QStringLiteral("文件大小：") + localFileSize(item["fileSize"].toVariant().toLongLong()),
+            QStringLiteral("发行时间：") + (date.isEmpty() ? QStringLiteral("未知") : date),
+            QStringLiteral("版权：") + (copyright.isEmpty() ? QStringLiteral("未知") : copyright),
+        };
+        const auto publisher = item["publisher"].toString().trimmed();
+        if (!publisher.isEmpty()) {
+            lines.append(QStringLiteral("发行者：") + publisher);
+        }
+        const auto track = localNumberWithTotal(item, "trackNumber", "trackTotal");
+        if (!track.isEmpty()) {
+            lines.append(QStringLiteral("曲目：") + track);
+        }
+        const auto disc = localNumberWithTotal(item, "discNumber", "discTotal");
+        if (!disc.isEmpty()) {
+            lines.append(QStringLiteral("碟号：") + disc);
+        }
+        lines.append(item["path"].toString());
+        return lines.join('\n');
     }
     if (item.isEmpty()) {
         return {};
@@ -592,7 +920,8 @@ void NativeHud::detail(double width, double opacity) {
     }
     const auto x = width * 0.56;
     const auto usable = width - x - 59;
-    const bool albumAvailable = !item["albumID"].toString().isEmpty() && !music.detailLoading;
+    const bool albumAvailable = !item["albumID"].toString().isEmpty() && !music.detailLoading &&
+                                (!music.isLocal() || !item["album"].toString().trimmed().isEmpty());
     constexpr double gap = 12;
     const auto buttonWidth = (usable - gap * 2) / 3;
     const auto bounds = detailBounds(width);
@@ -600,6 +929,7 @@ void NativeHud::detail(double width, double opacity) {
     const bool paged = !m_responsive.compact();
     const HudUi::Context ui{m_components, {design, dark, textScale()}};
     const auto &theme = ui.components;
+    const auto rehearsal = canRehearse() ? HudUi::Action{"逆向分析", "player:rehearsal"} : HudUi::Action{};
     const bool useGlass = !lyricsMode && modal.isEmpty() && !bounds.isEmpty();
     const bool appleGlass = useGlass && m_glassBackend == GlassBackend::Apple;
     const bool frosted = useGlass && m_glassBackend == GlassBackend::Frosted;
@@ -672,7 +1002,7 @@ void NativeHud::detail(double width, double opacity) {
             button("查看封面 ↗", 60, 944 + footerShift, 260, 35, "viewer", 14);
         }
         if (lyricsMode) {
-            lyricsPanel(x, usable);
+            lyricsPanel(x, usable, SongDetailCard::paintRehearsal(ui, rehearsal, x + usable - 72, 280));
             restore();
             return;
         }
@@ -848,6 +1178,7 @@ void NativeHud::detail(double width, double opacity) {
         m_responsive.setSong(card);
         return;
     }
+    actions.rehearsal = rehearsal;
     const auto bodyTop = SongDetailCard::paintOverview(card, ui);
     songOverviewBody(item, {x, bodyTop, usable, 898 - bodyTop});
     rule(x, 898, usable, 0.18);
@@ -910,14 +1241,14 @@ void NativeHud::scrollAlbumRailTo(double y) {
 }
 
 /** 歌词内容、注音或宽度变化时排版；播放进度只更新可见行和滚动。 */
-void NativeHud::lyricsPanel(double x, double width) {
+void NativeHud::lyricsPanel(double x, double width, double actionInset) {
     const auto fontScale = lyricsFontScale();
     auto &player = m_music->player;
     auto &lyrics = player.lyrics;
     auto muted = ink();
     muted[3] = 0.45;
-    limited(player.current.value("title").toString(), x, 278, 20, width - 85, "demibold");
-    limited(player.current.value("artist").toString(), x, 310, 13, width - 85);
+    limited(player.current.value("title").toString(), x, 278, 20, width - 85 - actionInset, "demibold");
+    limited(player.current.value("artist").toString(), x, 310, 13, width - 85 - actionInset);
     button("关闭", x + width - 60, 278, 60, 40, "player:lyrics-close", 14);
     const auto currentProvider = player.current.value("provider").toString();
     if (currentProvider == "local" || currentProvider == "siren") {

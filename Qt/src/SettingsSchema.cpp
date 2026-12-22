@@ -647,6 +647,22 @@ const QVector<SettingDescriptor> &descriptors() {
              .defaultValue = "100",
              .choices = {{"100", "100%"}, {"110", "110%"}, {"120", "120%"}, {"130", "130%"}},
              .visible = textScaleVisible});
+        add({.id = "modern-player-bar",
+             .section = SectionId::Preferences,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "modern-player-bar",
+                         .actionPrefix = "setting:modern-player-bar:"},
+             .storage = StorageType::OnOff,
+             .order = 106,
+             .titleEn = "MODERN PLAYER BAR",
+             .titleZh = "现代底栏布局",
+             .description = "开启后，底栏使用两行歌曲信息并显示音质，简化输出与队列文字。",
+             .showDescription = true,
+             .defaultValue = Off,
+             .choices = {{Off, QStringLiteral("关闭（经典）")}, {On, QStringLiteral("开启（两行）")}},
+             // 紧凑布局（iPhone）的底栏不读取该偏好，隐藏开关避免用户切换后没有任何变化。
+             .visible = desktopHudVisible});
         add({.id = "play-button-style",
              .section = SectionId::Preferences,
              .kind = SettingKind::Choice,
@@ -1491,7 +1507,12 @@ const QVector<SettingsSection> &sections() {
 #if RHINE_UPDATER
         {SectionId::Update, 10, 100, "SOFTWARE UPDATE", "软件更新", "update", 220, alwaysVisible},
 #endif
-        {SectionId::Project, 11, 110, "PROJECT", "项目与开源参考", {}, 0, alwaysVisible}};
+        {SectionId::Project, 11, 110, "PROJECT", "项目与开源参考", {}, 0, alwaysVisible},
+#if RHINE_REHEARSAL
+        {SectionId::Rehearsal, 12, 120, "MUSIC STUDIO", "音乐工作室 · 全部歌曲", "rehearsal", 208,
+         alwaysVisible},
+#endif
+    };
     return values;
 }
 

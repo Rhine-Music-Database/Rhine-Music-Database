@@ -55,6 +55,15 @@ void paintQuality(const Model &model, const Canvas &canvas, double x, double tex
 
 }
 
+double paintRehearsal(const HudUi::Context &ui, const Action &action, double right, double top) {
+    if (action.route.isEmpty()) {
+        return 0.;
+    }
+    const auto width = std::max(100., ui.canvas.measure(action.label, 15, "demibold") + 36.);
+    ui.button({right - width, top, width, 36.}, action);
+    return width + 12.;
+}
+
 double paintOverview(const Model &model, const HudUi::Context &ui) {
     const auto &theme = ui.components;
     const auto &canvas = ui.canvas;
@@ -74,7 +83,8 @@ double paintOverview(const Model &model, const HudUi::Context &ui) {
     }
     const auto artistRow = column.take(42);
     const auto artist = model.artistLink.route.isEmpty() ? Action{model.artist, {}} : model.artistLink;
-    canvas.link(artist, artistRow.x(), artistRow.y(), 18, artistRow.width());
+    const auto inset = paintRehearsal(ui, actions.rehearsal, artistRow.right(), artistRow.y());
+    canvas.link(artist, artistRow.x(), artistRow.y(), 18, artistRow.width() - inset);
     const auto favoriteRect = theme.header(ui, title, model.id, favorite);
     if (favorite) {
         canvas.favorite(favoriteRect, actions.liked);

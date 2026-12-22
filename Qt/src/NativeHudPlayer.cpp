@@ -33,6 +33,11 @@ void NativeHud::playerBar(double width) {
     state.cover = player.coverImage;
     state.status = player.status;
     state.mode = player.mode;
+    state.modernBar = m_host->preference("modern-player-bar") == "on";
+    if (state.modernBar && !player.loading && !player.failed && !player.trial &&
+        !player.actualQuality.isEmpty()) {
+        state.quality = PlayerBar::qualityLabel(m_music->provider, player.actualQuality);
+    }
     state.positionMs = player.state["position"].toDouble();
     state.durationMs = player.state["duration"].toDouble();
     state.volume = player.state["volume"].toDouble();
@@ -84,8 +89,9 @@ void NativeHud::playerBar(double width) {
         m_responsive.setPlayer(state);
         return;
     }
-    if (m_playerAlbumTitle != state.album) {
-        m_playerAlbumTitle = state.album;
+    const auto &marqueeKey = state.modernBar ? state.artist : state.album;
+    if (m_playerAlbumTitle != marqueeKey) {
+        m_playerAlbumTitle = marqueeKey;
         m_playerAlbumChanged = lastTime;
     }
     if (!reduced && modal.isEmpty()) {
@@ -95,7 +101,13 @@ void NativeHud::playerBar(double width) {
     const double inset = m_glassPlayerActive ? GlassPlayerBar::EdgeInset : 0.;
     const double height = m_desktopPlayerHeight.value_or(m_glassPlayerActive ? GlassPlayerBar::RowHeight
                                                                              : PlayerBar::RowHeight);
-    const QRectF bounds(inset, 1080. - inset - height, width - 2. * inset, height);
+    // Move the native bar out before the opaque rehearsal controls pass it.
+    if (m_rehearsalWorkspace >= .25) {
+        playerOverflowPointer.reset();
+        return;
+    }
+    const auto offset = (height + inset) * (4. * m_rehearsalWorkspace);
+    const QRectF bounds(inset, 1080. - inset - height + offset, width - 2. * inset, height);
     m_glassSeekMotion.sample(lastTime);
     const bool appleGlass = m_glassPlayerActive && m_glassBackend == GlassBackend::Apple;
     const bool frosted = m_glassPlayerActive && m_glassBackend == GlassBackend::Frosted;
@@ -112,6 +124,9 @@ void NativeHud::playerBar(double width) {
         for (const auto &command : drawing.commands) {
             commands.append(command);
         }
+    }
+    if (m_rehearsalWorkspace > 0.) {
+        return;
     }
     for (const auto &target : drawing.hits) {
         hits.append(target);

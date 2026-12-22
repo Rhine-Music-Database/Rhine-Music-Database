@@ -152,6 +152,9 @@ bool checkSettingsSchema() {
         {SettingsSchema::SectionId::Update, 10, "SOFTWARE UPDATE", "软件更新"},
 #endif
         {SettingsSchema::SectionId::Project, 11, "PROJECT", "项目与开源参考"},
+#if RHINE_REHEARSAL
+        {SettingsSchema::SectionId::Rehearsal, 12, "MUSIC STUDIO", "音乐工作室 · 全部歌曲"},
+#endif
     };
     const auto &sections = SettingsSchema::sections();
     if (sections.size() != expectedSections.size()) {
@@ -202,7 +205,8 @@ bool checkSettingsSchema() {
         }
     }
 #endif
-    QStringList preferences{"theme", "case-appearance", "text-scale", "archive-mask", "play-button-style"};
+    QStringList preferences{"theme", "case-appearance", "text-scale", "modern-player-bar", "archive-mask",
+                            "play-button-style"};
 #ifdef Q_OS_WIN
     preferences.append("taskbar-title");
 #endif
@@ -297,6 +301,29 @@ bool checkSettingsSchema() {
         SettingsSchema::normalize(*caseAppearance, context, "invalid") != expectedCaseDefault ||
         !Host::isPreferenceKey("case-appearance")) {
         qCritical() << "主题设置缺少默认值、莱茵/透明候选项、归一化或偏好键";
+        return false;
+    }
+    const auto *modernPlayerBar = SettingsSchema::find("modern-player-bar");
+    const auto modernPlayerBarChoices =
+        modernPlayerBar ? SettingsSchema::choices(*modernPlayerBar, context)
+                        : QVector<SettingsSchema::SettingChoice>{};
+    if (!modernPlayerBar || modernPlayerBar->binding.preferenceKey != "modern-player-bar" ||
+        !Host::isPreferenceKey("modern-player-bar") ||
+        SettingsSchema::resolvedDefault(*modernPlayerBar, context) != "off" ||
+        SettingsSchema::read(*modernPlayerBar, context).boolean ||
+        modernPlayerBarChoices.size() != 2 || modernPlayerBarChoices[0].value != "off" ||
+        modernPlayerBarChoices[0].label != QStringLiteral("关闭（经典）") ||
+        modernPlayerBarChoices[1].value != "on" ||
+        modernPlayerBarChoices[1].label != QStringLiteral("开启（两行）") ||
+        SettingsSchema::normalize(*modernPlayerBar, context, "on") != "on" ||
+        SettingsSchema::normalize(*modernPlayerBar, context, "invalid") != "off" ||
+        !modernPlayerBar->showDescription || modernPlayerBar->description.trimmed().isEmpty()) {
+        qCritical() << "现代底栏设置缺少默认关闭、开关候选项、归一化或偏好键";
+        return false;
+    }
+    // 紧凑布局的底栏不支持该选项，只有桌面 HUD 可用的平台才显示开关。
+    if (SettingsSchema::visible(*modernPlayerBar, context) != PlatformFeatures::desktopHudAvailable()) {
+        qCritical() << "现代底栏设置的可见性与桌面 HUD 可用性不一致";
         return false;
     }
     const auto *detailAutoplay = SettingsSchema::find("detail-autoplay");
@@ -2719,6 +2746,277 @@ bool checkPlayerBar(Glyphs &glyphs) {
     return true;
 }
 
+// 现代底栏是默认关闭的外观选项；这里同时锁定默认绘制与新排布的可读性、热区和单行对齐。
+bool checkModernPlayerBar(Glyphs &glyphs) {
+    PlayerBar::State state;
+    state.title = QStringLiteral("晨雾");
+    state.artist = QStringLiteral("测试歌手");
+    state.album = QStringLiteral("示例专辑");
+    state.quality = QStringLiteral("无损");
+    state.hasTrack = true;
+    state.canLike = true;
+    state.likeKnown = true;
+    state.musicVideo = true;
+    state.seekable = true;
+    state.durationMs = 195000;
+    state.positionMs = 102000;
+    state.volume = .72;
+    state.mode = "one";
+    state.applicationVolume = true;
+
+    const auto rowFor = [](bool glass) {
+        return glass ? QRectF(GlassPlayerBar::EdgeInset, 1080. - GlassPlayerBar::EdgeInset - GlassPlayerBar::RowHeight,
+                              1920. - 2. * GlassPlayerBar::EdgeInset, GlassPlayerBar::RowHeight)
+                     : QRectF(0., 984., 1920., PlayerBar::RowHeight);
+    };
+    const auto render = [&](bool glass, const PlayerBar::State &snapshot, const QRectF &row) {
+        return glass ? PlayerBar::renderGlassControls(snapshot, row, true, glyphs, 10., {}, {}, {})
+                     : PlayerBar::render(snapshot, row, true, glyphs);
+    };
+    const auto textCommand = [](const PlayerBar::Drawing &drawing, const QString &value) {
+        for (const auto &entry : drawing.commands) {
+            const auto command = entry.toArray();
+            if (command.size() == 8 && command.at(0) == "text" && command.at(1) == value) {
+                return command;
+            }
+        }
+        return QJsonArray{};
+    };
+    const auto hasText = [&](const PlayerBar::Drawing &drawing, const QString &value) {
+        return !textCommand(drawing, value).isEmpty();
+    };
+    const auto hasTextContaining = [&](const PlayerBar::Drawing &drawing, const QString &part) {
+        return std::any_of(drawing.commands.cbegin(), drawing.commands.cend(), [&](const QJsonValue &entry) {
+            const auto command = entry.toArray();
+            return command.size() == 8 && command.at(0) == "text" && command.at(1).toString().contains(part);
+        });
+    };
+    const auto hasEmptyText = [](const PlayerBar::Drawing &drawing) {
+        return std::any_of(drawing.commands.cbegin(), drawing.commands.cend(), [](const QJsonValue &entry) {
+            const auto command = entry.toArray();
+            return command.size() == 8 && command.at(0) == "text" && command.at(1).toString().isEmpty();
+        });
+    };
+    const auto verticallyCentered = [&](const QJsonArray &command, double baseSize, double centerY) {
+        if (command.isEmpty()) {
+            return false;
+        }
+        const auto bounds = glyphs.bounds(command.at(1).toString(), baseSize, command.at(5).toString());
+        const double visualCenter = command.at(3).toDouble() + bounds["y"].toDouble() +
+                                    bounds["height"].toDouble() / 2.;
+        return std::abs(visualCenter - centerY) < .05;
+    };
+
+    // 关闭时，即使快照带有音质，也必须保持现有文案与绘制；显式 false 与默认值完全一致。
+    auto disabled = state;
+    disabled.modernBar = false;
+    for (const bool glass : {false, true}) {
+        const auto row = rowFor(glass);
+        const auto byDefault = render(glass, state, row);
+        const auto explicitOff = render(glass, disabled, row);
+        if (byDefault.commands != explicitOff.commands || byDefault.hits != explicitOff.hits ||
+            !hasText(byDefault, QStringLiteral("NOW PLAYING / 当前音轨")) ||
+            !hasText(byDefault, QStringLiteral("测试歌手 / 示例专辑")) ||
+            !hasText(byDefault, QStringLiteral("OUTPUT / 输出")) || !hasText(byDefault, "队列") ||
+            hasText(byDefault, QStringLiteral("无损"))) {
+            qCritical() << "默认底栏绘制被现代布局选项改变" << glass;
+            return false;
+        }
+    }
+
+    auto modern = state;
+    modern.modernBar = true;
+    for (const bool glass : {false, true}) {
+        const auto row = rowFor(glass);
+        const auto drawing = render(glass, modern, row);
+        if (!hasText(drawing, state.title) || !hasText(drawing, state.artist) ||
+            !hasText(drawing, state.quality) || hasTextContaining(drawing, "示例专辑") ||
+            hasTextContaining(drawing, "NOW PLAYING") || hasTextContaining(drawing, "OUTPUT") ||
+            hasTextContaining(drawing, QStringLiteral("队列")) ||
+            !hasText(drawing, QStringLiteral("音量")) || !hasText(drawing, "72%") ||
+            !hasText(drawing, "01:42") || !hasText(drawing, "03:15") ||
+            !hasAction(drawing.hits, "player:open") || !hasAction(drawing.hits, "player:volume-fraction:0") ||
+            !hasAction(drawing.hits, "player:lyrics") || !hasAction(drawing.hits, "player:mv")) {
+            qCritical() << "现代底栏缺少两行信息、音质徽标、完整时长/功能或仍绘制旧标签" << glass;
+            return false;
+        }
+        const auto title = textCommand(drawing, state.title);
+        const auto elapsed = textCommand(drawing, "01:42");
+        const auto duration = textCommand(drawing, "03:15");
+        const auto titleBounds = glyphs.bounds(state.title, 22., "demibold");
+        const double titleCenter = title.isEmpty()
+                                       ? 0.
+                                       : title.at(3).toDouble() + titleBounds["y"].toDouble() +
+                                             titleBounds["height"].toDouble() / 2.;
+        if (title.isEmpty() || elapsed.isEmpty() || duration.isEmpty() ||
+            std::abs(elapsed.at(2).toDouble() - (row.center().x() - 157.)) > .01 ||
+            std::abs(duration.at(2).toDouble() - (row.center().x() + 110.)) > .01 ||
+            !verticallyCentered(elapsed, 11., row.center().y()) ||
+            !verticallyCentered(duration, 11., row.center().y()) ||
+            !verticallyCentered(textCommand(drawing, QStringLiteral("音量")), 14., row.center().y()) ||
+            !verticallyCentered(textCommand(drawing, QStringLiteral("无损")), 10.5, titleCenter)) {
+            qCritical() << "现代底栏时钟、音量或音质徽标未对齐到对应行的视觉中心" << glass;
+            return false;
+        }
+        // 主操作图标和右侧简化后的输出/队列控件共用底栏中心线。
+        const auto centeredActions = QStringList{"player:toggle", "player:volume-fraction:0", "player:open",
+                                                  "player:mode", "player:sleep-timer", "player:mv",
+                                                  "music:like-current"};
+        for (const auto &action : centeredActions) {
+            const auto hit = getHit(drawing.hits, action);
+            if (!hit.isEmpty() &&
+                std::abs(hudHitRect(hit).center().y() - row.center().y()) > .01) {
+                qCritical() << "现代底栏图标中心线不一致" << glass << action;
+                return false;
+            }
+        }
+
+        auto noQuality = modern;
+        noQuality.quality.clear();
+        if (hasText(render(glass, noQuality, row), state.quality)) {
+            qCritical() << "现代底栏在音质为空时仍绘制了徽标" << glass;
+            return false;
+        }
+    }
+
+    // 每首歌曲读数较长时，时钟不能压到右侧附加控件；透明底栏也须为此隐藏溢出图标。
+    for (const bool glass : {false, true}) {
+        for (const double width : {1122.3, 1238., 1344., 1492., 1920., 2560.}) {
+            QRectF row = rowFor(glass);
+            row.setWidth(glass ? width - 2. * GlassPlayerBar::EdgeInset : width);
+            auto snapshot = modern;
+            snapshot.title = QStringLiteral("很长的歌曲标题用于验证两行信息能够正常省略");
+            snapshot.artist = QStringLiteral("很长的歌手名称用于验证滚动边界和右侧控件间距不会互相覆盖");
+            const auto drawing = render(glass, snapshot, row);
+            QVector<QRectF> clocks;
+            for (const auto &entry : drawing.commands) {
+                const auto command = entry.toArray();
+                if (command.size() == 8 && command.at(0) == "text" &&
+                    QRegularExpression(QStringLiteral("^\\d+:\\d\\d$")).match(command.at(1).toString()).hasMatch()) {
+                    clocks.append(playerBarTextRect(glyphs, command));
+                }
+            }
+            if (clocks.size() != 2) {
+                qCritical() << "现代底栏缺少可布局的时钟" << glass << width;
+                return false;
+            }
+            for (const auto &entry : drawing.hits) {
+                const auto hit = entry.toObject();
+                const auto action = hit["action"].toString();
+                const auto bounds = hudHitRect(hit);
+                // 歌曲热区覆盖整段信息区，不是同一行上的图标；仅检查按钮与时钟是否相交。
+                if (action == "player:lyrics" && bounds.width() > 48.5) {
+                    continue;
+                }
+                for (const auto &clock : clocks) {
+                    if (clock.intersected(bounds).width() > .5 && clock.intersected(bounds).height() > .5) {
+                        qCritical() << "现代底栏时钟与交互控件重叠" << glass << width << action << clock << bounds;
+                        return false;
+                    }
+                }
+            }
+        }
+    }
+
+    // 窄宽度先省略歌名/收起徽标，而不是压住右侧控件；长歌手名走专属滚动轨道。
+    auto narrow = modern;
+    narrow.title = QStringLiteral("很长的歌曲标题用于验证现代底栏窄宽度时正常省略显示");
+    const auto narrowDrawing = render(false, narrow, {0., 0., 500., PlayerBar::RowHeight});
+    if (hasText(narrowDrawing, narrow.quality) || !hasTextContaining(narrowDrawing, QStringLiteral("…"))) {
+        qCritical() << "现代底栏窄宽度未优先省略标题并隐藏音质徽标";
+        return false;
+    }
+    auto scrolling = modern;
+    scrolling.artist = QStringLiteral("这是一个用于验证现代底栏第二行能够独立滚动而不携带专辑名的超长歌手名称");
+    scrolling.albumScrollTime = 2.;
+    const auto scrollDrawing = render(false, scrolling, rowFor(false));
+    if (!scrollDrawing.albumScrolling || !hasText(scrollDrawing, scrolling.artist) ||
+        hasTextContaining(scrollDrawing, "示例专辑")) {
+        qCritical() << "现代底栏第二行歌手滚动轨道回归";
+        return false;
+    }
+
+    const QString failureStatus = QStringLiteral("后台播放服务已断开，请重新打开应用");
+    auto failed = modern;
+    failed.failed = true;
+    failed.quality.clear();
+    failed.status = failureStatus;
+    for (const bool glass : {false, true}) {
+        const auto drawing = render(glass, failed, rowFor(glass));
+        if (!hasText(drawing, failureStatus) || !hasText(drawing, state.title) ||
+            hasTextContaining(drawing, state.artist) || hasTextContaining(drawing, "示例专辑")) {
+            qCritical() << "现代底栏播放失败时未显示完整错误文案，或仍显示歌手信息" << glass;
+            return false;
+        }
+    }
+
+    auto failedWithoutStatus = failed;
+    failedWithoutStatus.status.clear();
+    for (const bool glass : {false, true}) {
+        const auto drawing = render(glass, failedWithoutStatus, rowFor(glass));
+        if (!hasText(drawing, QStringLiteral("音频连接中断")) || !hasText(drawing, state.title) ||
+            hasTextContaining(drawing, state.artist) || hasEmptyText(drawing)) {
+            qCritical() << "现代底栏播放失败且状态为空时未显示音频连接中断回退，或仍显示歌手/空文案" << glass;
+            return false;
+        }
+    }
+
+    auto failedScrolling = failed;
+    failedScrolling.artist = QStringLiteral("这是一个用于验证播放失败时不会被滚动显示的特别长歌手名称");
+    failedScrolling.albumScrollTime = 2.;
+    for (const bool glass : {false, true}) {
+        const auto drawing = render(glass, failedScrolling, rowFor(glass));
+        if (drawing.albumScrolling || hasTextContaining(drawing, QStringLiteral("这是一个用于验证播放失败时")) ||
+            !hasText(drawing, failureStatus) || !hasText(drawing, state.title)) {
+            qCritical() << "现代底栏播放失败时仍滚动或显示歌手文本" << glass;
+            return false;
+        }
+    }
+
+    auto recovered = modern;
+    recovered.failed = false;
+    recovered.quality = state.quality;
+    recovered.status = failureStatus;
+    for (const bool glass : {false, true}) {
+        const auto row = rowFor(glass);
+        const auto drawing = render(glass, recovered, row);
+        const auto normalDrawing = render(glass, modern, row);
+        if (drawing.commands != normalDrawing.commands || drawing.hits != normalDrawing.hits ||
+            !hasText(drawing, state.title) || !hasText(drawing, state.artist) || !hasText(drawing, state.quality) ||
+            hasTextContaining(drawing, failureStatus)) {
+            qCritical() << "现代底栏解除失败后未恢复标题、歌手与音质，或仍把残留状态当副标题" << glass;
+            return false;
+        }
+    }
+    auto recoveredScrolling = scrolling;
+    recoveredScrolling.failed = false;
+    recoveredScrolling.status = failureStatus;
+    const auto recoveredScrollDrawing = render(false, recoveredScrolling, rowFor(false));
+    if (!recoveredScrollDrawing.albumScrolling || !hasText(recoveredScrollDrawing, recoveredScrolling.artist) ||
+        hasTextContaining(recoveredScrollDrawing, failureStatus)) {
+        qCritical() << "现代底栏解除失败后未恢复正常歌手滚动行为";
+        return false;
+    }
+
+    for (const bool glass : {false, true}) {
+        auto classicFailed = failed;
+        classicFailed.modernBar = false;
+        const auto drawing = render(glass, classicFailed, rowFor(glass));
+        if (!hasText(drawing, failureStatus) || !hasText(drawing, state.title)) {
+            qCritical() << "经典底栏播放失败时丢失错误状态或歌名" << glass;
+            return false;
+        }
+        auto classicWithoutStatus = classicFailed;
+        classicWithoutStatus.status.clear();
+        const auto fallbackDrawing = render(glass, classicWithoutStatus, rowFor(glass));
+        if (!hasText(fallbackDrawing, QStringLiteral("音频连接中断")) || !hasText(fallbackDrawing, state.title)) {
+            qCritical() << "经典底栏播放失败且状态为空时丢失音频连接中断回退或歌名" << glass;
+            return false;
+        }
+    }
+    return true;
+}
+
 bool checkGlassPlayerBar(Host &host, Glyphs &glyphs, const QJsonObject &content) {
     MusicLibrary music(&host, content);
     music.player.current = song(802);
@@ -2741,12 +3039,48 @@ bool checkGlassPlayerBar(Host &host, Glyphs &glyphs, const QJsonObject &content)
     }
     QJsonObject glass = classic;
     glass["glassCase"] = true;
-    const auto hasPlayingTitle = [&](const QJsonArray &commands) {
+    const auto hasText = [&](const QJsonArray &commands, const QString &text) {
         return std::any_of(commands.cbegin(), commands.cend(), [&](const QJsonValue &value) {
             const auto command = value.toArray();
-            return command.at(0) == "text" && command.at(1) == music.player.current["title"];
+            return command.at(0) == "text" && command.at(1) == text;
         });
     };
+    const auto hasPlayingTitle = [&](const QJsonArray &commands) {
+        return hasText(commands, music.player.current["title"].toString());
+    };
+    // 外观开关通过真实设置动作写入，再由实际底栏绘制验证开启与恢复。测试 Host 默认离线，
+    // 只有非离线实例才持久化普通偏好；此作用域结束后恢复离线状态，避免影响后续断言。
+    {
+        const bool wasOffline = host.offline;
+        host.offline = false;
+        const auto restoreOffline = qScopeGuard([&] { host.offline = wasOffline; });
+        hud.action(QStringLiteral("setting:modern-player-bar:on"));
+        if (host.preference("modern-player-bar") != "on") {
+            qCritical() << "现代底栏设置动作未保存偏好";
+            return false;
+        }
+        hud.draw(classic, 1920, 20.);
+        if (!hasPlayingTitle(hud.commands) || !hasText(hud.commands, music.player.current["artist"].toString()) ||
+            hasText(hud.commands, QStringLiteral("NOW PLAYING / 当前音轨")) ||
+            hasText(hud.commands, QStringLiteral("OUTPUT / 输出"))) {
+            qCritical() << "现代底栏外观开关未驱动真实播放栏" << hasPlayingTitle(hud.commands)
+                        << hasText(hud.commands, music.player.current["artist"].toString())
+                        << hasText(hud.commands, QStringLiteral("NOW PLAYING / 当前音轨"))
+                        << hasText(hud.commands, QStringLiteral("OUTPUT / 输出"));
+            return false;
+        }
+        hud.action(QStringLiteral("setting:modern-player-bar:off"));
+        if (host.preference("modern-player-bar") != "off") {
+            qCritical() << "关闭现代底栏设置未恢复偏好";
+            return false;
+        }
+        hud.draw(classic, 1920, 20.);
+        if (!hasPlayingTitle(hud.commands) || !hasText(hud.commands, QStringLiteral("OUTPUT / 输出"))) {
+            qCritical() << "关闭现代底栏后未恢复旧版播放栏" << hasPlayingTitle(hud.commands)
+                        << hasText(hud.commands, QStringLiteral("OUTPUT / 输出"));
+            return false;
+        }
+    }
     hud.draw(glass, 1920, 20.);
     if (!hud.glassPlayerSurface.commands.isEmpty() || !hasPlayingTitle(hud.commands) ||
         !hud.state()["glassPlayer"].toBool()) {
@@ -7448,6 +7782,126 @@ bool checkPortraitGlassContrast(Host &host, Glyphs &glyphs, const QJsonObject &c
         return false;
     }
     return true;
+}
+
+/** Music Studio follows the playing song. A stale click after a resize must not open it. */
+bool checkRehearsalEntry(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    std::unique_ptr<MusicLibrary> music(createTestMusicLibrary(&host, hudTestProvider(), content));
+    music->current["title"] = "春日序曲 (Instrumental)";
+    music->player.current = music->current;
+    HudSceneActions scene;
+    scene.mode = [](QString) {};
+    scene.pointer = [](QString, double, double, double) {};
+    NativeHud hud(&host, &glyphs, music.get(), scene);
+    hud.reduced = true;
+    QJsonObject frame{{"mode", "detail"}, {"detail", 1}};
+    const auto route = QStringLiteral("player:rehearsal");
+    int requests = 0;
+    QObject::connect(&hud, &NativeHud::rehearsalRequested, &hud, [&requests] { ++requests; });
+    const auto check = [&](double width, bool expected, bool capture = false) {
+        hud.draw(frame, width, 100);
+        const auto hit = getHit(hud.hits, route);
+        const auto viewer = getHit(hud.hits, "viewer");
+        const auto before = requests;
+        hud.action(route);
+        if ((!hit.isEmpty()) != expected || requests - before != int(expected)) {
+            qCritical() << "Rehearsal visibility or stale input mismatch" << width << hud.lyricsMode << hit;
+            return false;
+        }
+        const auto bounds = hud.state()["songDetailBounds"].toObject();
+        if (expected) {
+            const auto button = hudHitRect(hit);
+            const auto panel = hudHitRect(bounds);
+            if (viewer.isEmpty() || !panel.contains(button) || button.left() < panel.center().x() ||
+                hit["label"] != "逆向分析") {
+                qCritical() << "Music Studio entry outside detail header" << bounds << hit;
+                return false;
+            }
+            for (const auto action : {"music:like", "player:lyrics-close", "music:play", "music:artist:0"}) {
+                if (button.intersects(hudHitRect(getHit(hud.hits, action)))) {
+                    qCritical() << "Music Studio entry overlaps" << action;
+                    return false;
+                }
+            }
+            const auto &commands =
+                hud.glassPageSurface.commands.isEmpty() ? hud.commands : hud.glassPageSurface.commands;
+            bool labelFits = false;
+            bool rounded = false;
+            for (const auto &value : commands) {
+                const auto cmd = value.toArray();
+                if (cmd[0] == "text" && cmd[1] == "逆向分析") {
+                    const auto ink = glyphs.textPath(cmd[1].toString(), cmd[2].toDouble(), cmd[3].toDouble(),
+                                                     cmd[4].toDouble(), cmd[5].toString()).boundingRect();
+                    labelFits = button.adjusted(-1., -1., 1., 1.).contains(ink);
+                } else if (cmd[0] == "fill-path") {
+                    rounded |= cmd[1] == HudUi::roundedRectPath(button, button.height() / 2);
+                }
+            }
+            if (!labelFits || rounded != frame.value("glassCase").toBool()) {
+                qCritical() << "Music Studio entry layout mismatch" << button << hud.lyricsMode << labelFits << rounded;
+                return false;
+            }
+            const auto folder = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
+            if (capture && !folder.isEmpty() && width == 1920. && !hud.lyricsMode) {
+                QDir().mkpath(folder);
+                QImage preview(1920, 1080, QImage::Format_ARGB32_Premultiplied);
+                preview.fill(QColor("#eeece4"));
+                QPainter painter(&preview);
+                glyphs.commands(painter, commands, [&host](QString key) { return host.image(key); });
+                painter.end();
+                preview.save(folder + "/rehearsal-entry.png");
+            }
+        }
+        return true;
+    };
+    for (const bool lyrics : {false, true}) {
+        hud.lyricsMode = lyrics;
+        for (const double width : {1920., 1079., 540., 1080., 1920.}) {
+            if (!check(width, PlatformFeatures::Rehearsal && width >= 1080, true)) {
+                return false;
+            }
+        }
+    }
+    hud.lyricsMode = false;
+    if (PlatformFeatures::Rehearsal) {
+        music->current["title"] = QStringLiteral("春日序曲").repeated(10);
+        music->player.current = music->current;
+        host.preferenceChanged("text-scale", "130");
+        for (auto backend : {NativeHud::GlassBackend::None, NativeHud::GlassBackend::Frosted,
+                             NativeHud::GlassBackend::Apple}) {
+            hud.glassBackend = backend;
+            hud.dark = backend != NativeHud::GlassBackend::None;
+            frame["glassCase"] = hud.dark;
+            for (bool lyrics : {false, true}) {
+                hud.lyricsMode = lyrics;
+                if (!check(1080., true) || !check(1920., true)) {
+                    return false;
+                }
+            }
+        }
+        host.preferenceChanged("text-scale", "100");
+        hud.lyricsMode = false;
+        hud.dark = false;
+        frame["glassCase"] = false;
+        const auto checkSurfaces = [&](double sheet, double workspace, bool showDetail, bool showBar) {
+            hud.setRehearsalTransition(sheet, workspace);
+            hud.draw(frame, 1920., 105.);
+            return hasAction(hud.hits, route) == showDetail &&
+                   hud.state()["playerBounds"].isObject() == showBar;
+        };
+        if (!checkSurfaces(1., 0., false, true) || !checkSurfaces(0., 1., false, false) ||
+            !checkSurfaces(0., 0., true, true)) {
+            qCritical() << "Rehearsal sheet and workspace must hand off the player bar";
+            return false;
+        }
+    }
+    music->player.current = song(2);
+    if (!check(1920, false)) {
+        return false;
+    }
+    music->player.current = {};
+    return check(1920, false);
 }
 
 bool checkLyricsPointerReveal(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
@@ -12438,6 +12892,101 @@ static bool checkDistributionSettings(Host &host, Glyphs &glyphs, const QJsonObj
 #endif
 }
 
+static bool checkRehearsalSettings(Host &host, Glyphs &glyphs, const QJsonObject &content) {
+    MusicLibrary music(&host, content);
+    music.player.current = song(1);
+    music.player.current["title"] = QString(48, 'A');
+    music.player.mode = "all";
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
+    hud.openModal("settings");
+    const auto draw = [&] { hud.draw({{"mode", "archive"}}, 1920., 1.); };
+    draw();
+#if !RHINE_REHEARSAL
+    return !hasAction(hud.hits, "settings:category:rehearsal");
+#else
+    const auto isMix = [&](const QString &mix) { return music.player.continuousMix == mix; };
+    QStringList changes;
+    QObject::connect(&hud, &NativeHud::rehearsalMixRequested, &hud, [&](const QString &mix) {
+        changes.append(mix);
+        music.player.continuousMix = mix;
+    });
+    QObject::connect(&hud, &NativeHud::rehearsalTermsAccepted, &hud, [&] {
+        changes.append("accepted");
+        hud.setRehearsalSettings({.termsAccepted = true});
+    });
+    int retries = 0, installs = 0, links = 0;
+    QObject::connect(&hud, &NativeHud::rehearsalTermsRequested, &hud, [&] { ++links; });
+    QObject::connect(&hud, &NativeHud::rehearsalRetryRequested, &hud, [&] { ++retries; });
+    QObject::connect(&hud, &NativeHud::rehearsalInstallRequested, &hud, [&] { ++installs; });
+    const auto select = [&](const QString &action) {
+        const bool selected = activateSetting(hud, action);
+        draw();
+        return selected;
+    };
+    if (!isMix("off") || !hasHudText(hud, "音乐工作室") || !select("settings:category:rehearsal") ||
+        !select("settings:rehearsal:off") || hud.modal != "settings" ||
+        !select("settings:rehearsal:noDrums") || !hasHudText(hud, "MUSIC STUDIO") ||
+        !hasHudText(hud, "音乐工作室 / 全部歌曲") || !hasHudText(hud, "为全部歌曲开启「去鼓点」？") ||
+        !select("rehearsal-terms:view") || links != 1 || !select("rehearsal-terms:cancel") ||
+        !select("settings:rehearsal:vocals")) {
+        qCritical() << "Rehearsal first-use disclosure or terms link missing";
+        return false;
+    }
+    hud.draw({{"mode", "archive"}}, 393. * 1080 / 852, 1., 393.);
+    if (!hasAction(hud.hits, "rehearsal-terms:accept") || !hasAction(hud.hits, "rehearsal-terms:view")) {
+        return false;
+    }
+    hud.key("Escape", false);
+    hud.action("rehearsal-terms:accept");
+    draw();
+    if (hud.modal != "settings" || !isMix("off") || changes != QStringList{"off"} ||
+        !select("settings:rehearsal:vocals") || !select("rehearsal-terms:accept") || !isMix("vocals") ||
+        !select("settings:rehearsal:noDrums") || !isMix("noDrums") ||
+        changes != QStringList{"off", "accepted", "vocals", "noDrums"}) {
+        qCritical() << "Rehearsal settings or default mix missing";
+        return false;
+    }
+    hud.setRehearsalSettings({.busy = true, .approvalRequired = true});
+    draw();
+    if (!select("settings:rehearsal:install") || installs != 1) {
+        return false;
+    }
+    hud.setRehearsalSettings({.busy = true, .percent = 43, .status = "分轨"});
+    draw();
+    if (!hasHudText(hud, "43%  分轨") || hasAction(hud.hits, "settings:rehearsal:retry")) {
+        return false;
+    }
+    hud.setRehearsalSettings(
+        {.busy = true,
+         .percent = 6,
+         .status = "下载分轨模型",
+         .download = {{"received", 20}, {"total", 80}, {"speed", "2 MB/s"}, {"eta", "预计剩余 00:30"}}});
+    draw();
+    if (!hasHudText(hud, "25%  下载分轨模型") || !hasHudText(hud, "2 MB/s    预计剩余 00:30")) {
+        return false;
+    }
+    hud.setRehearsalSettings({.failed = true, .status = "分轨失败"});
+    draw();
+    if (!select("settings:rehearsal:retry") || retries != 1 || !select("settings:rehearsal:off") ||
+        !isMix("off") || hasAction(hud.hits, "settings:rehearsal:retry")) {
+        return false;
+    }
+    for (bool shuffle : {true, false}) {
+        music.player.mode = shuffle ? "shuffle" : "all";
+        hud.setRehearsalSettings({.locked = !shuffle});
+        draw();
+        hud.action("settings:rehearsal:vocals");
+        if (music.player.continuousMix != "off" || hud.modal != "settings" ||
+            hasAction(hud.hits, "settings:rehearsal:vocals") ||
+            hasAction(hud.hits, "settings:rehearsal:noDrums")) {
+            return false;
+        }
+    }
+    return true;
+#endif
+}
+
 static bool checkSettingsCategoryHighlight(Host &host, Glyphs &glyphs, const QJsonObject &content) {
     MusicLibrary music(&host, content);
     NativeHud hud(&host, &glyphs, &music, {});
@@ -13978,6 +14527,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
     ok &= record("acoustic tuning", checkAcousticTuning(host, glyphs, content));
     ok &= record("settings category highlight", checkSettingsCategoryHighlight(host, glyphs, content));
+    ok &= record("rehearsal settings and continuous mix", checkRehearsalSettings(host, glyphs, content));
     ok &= record("settings floating dropdown", checkSettingsDropdown(host, glyphs, content));
     ok &= record("desktop settings fade", checkDesktopSettingsFade(host, glyphs, content));
 #endif
@@ -14132,7 +14682,9 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
 
     // #149 播放條控件排布（幾何檢查不需要音樂來源外掛）。
     ok &= record("player bar", checkPlayerBar(glyphs));
+    ok &= record("modern player bar", checkModernPlayerBar(glyphs));
     ok &= record("player bar control layout", checkPlayerBarControlLayout(glyphs));
+    ok &= record("rehearsal entry", checkRehearsalEntry(root, glyphs, content));
     ok &= record("lyrics pointer reveal", checkLyricsPointerReveal(root, glyphs, content));
 
     QStringList providers;
@@ -15654,6 +16206,10 @@ int main(int argc, char **argv) {
         return checkPlaybackFollowGuard(host, content) ? 0 : 1;
     }
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
+    if (application.arguments().contains("--rehearsal-entry")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkRehearsalEntry(root, glyphs, content) ? 0 : 1;
+    }
     if (application.arguments().contains("--distribution-settings")) {
         Host host(root, true);
         const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
@@ -15662,7 +16218,10 @@ int main(int argc, char **argv) {
     if (application.arguments().contains("--settings-category-highlight")) {
         Host host(root, true);
         const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
-        return checkSettingsCategoryHighlight(host, glyphs, content) && checkAcousticTuning(host, glyphs, content) ? 0 : 1;
+        return checkSettingsCategoryHighlight(host, glyphs, content) && checkRehearsalSettings(host, glyphs, content) &&
+                       checkAcousticTuning(host, glyphs, content)
+                   ? 0
+                   : 1;
     }
 #endif
     if (application.arguments().contains("--legacy-music-search")) {
@@ -15722,6 +16281,10 @@ int main(int argc, char **argv) {
         Host host(root, true);
         const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
         return checkHudGlassMaterials(host, glyphs, content) && checkResponsiveTransitions() ? 0 : 1;
+    }
+    if (application.arguments().contains("--modern-player-bar")) {
+        // 独立入口：不依赖音乐源插件，也不受完整 HUD 套件中其他检查的影响。
+        return checkSettingsSchema() && checkModernPlayerBar(glyphs) ? 0 : 1;
     }
     if (application.arguments().contains("--archive-overview-detail")) {
         return checkArchiveOverviewDetail(root) && checkGlassArchiveScene(root) ? 0 : 1;
