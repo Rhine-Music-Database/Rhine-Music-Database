@@ -1,5 +1,6 @@
 #include "MusicApi.h"
 #include "ProviderRegistry.h"
+#include "SentryPlaybackFailure.h"
 #include <QJsonDocument>
 #include <QPointer>
 #include <QRegularExpression>
@@ -16,10 +17,20 @@ QString MusicApi::providerName(const QString &provider) {
 QJsonObject MusicApi::safeFailure(const QJsonObject &body, bool includePrevious) {
     QJsonObject result;
     static const QRegularExpression diagnostic(QStringLiteral("^[a-z.-]{1,80}$"));
-    for (const auto &name : {"failureStage", "failureReason", "errorKey", "upstreamErrorKey"}) {
+    for (const auto &name : {"failureStage", "errorKey", "upstreamErrorKey"}) {
         if (body[name].isString() && diagnostic.match(body[name].toString()).hasMatch()) {
             result[name] = body[name];
         }
+    }
+    const auto failureReason =
+        RhineSentry::sanitizedPlaybackFailureReason(body["failureReason"].toString());
+    if (!failureReason.isEmpty()) {
+        result["failureReason"] = failureReason;
+    }
+    const auto failureLayer =
+        RhineSentry::sanitizedPlaybackFailureLayer(body["failureLayer"].toString());
+    if (!failureLayer.isEmpty()) {
+        result["failureLayer"] = failureLayer;
     }
     for (const auto &name : {"code", "retryAfterMs", "upstreamHttpStatus", "upstreamCode",
                              "upstreamGlobalCode", "upstreamSubCode"}) {
@@ -83,11 +94,20 @@ void MusicApi::send(QString route, QJsonObject parameters, bool adapted, Reply c
                 return;
             }
             if (!error.isEmpty()) {
-                callback({{}, error, {}});
+                auto failure = safeFailure(response);
+                if (!failure.contains(QStringLiteral("failureLayer"))) {
+                    failure["failureLayer"] = QStringLiteral("bridge");
+                }
+                if (!failure.contains(QStringLiteral("failureReason"))) {
+                    failure["failureReason"] = QStringLiteral("unknown");
+                }
+                callback({{}, error, failure});
                 return;
             }
             if (!response["body"].isObject()) {
-                callback({{}, QStringLiteral("元数据格式无效"), {}});
+                callback({{}, QStringLiteral("元数据格式无效"),
+                          {{"failureLayer", QStringLiteral("bridge")},
+                           {"failureReason", QStringLiteral("bridge.invalid-response")}}});
                 return;
             }
             const auto body = response["body"].toObject();
@@ -98,6 +118,12 @@ void MusicApi::send(QString route, QJsonObject parameters, bool adapted, Reply c
                     message = providerName(source) + "返回 " + QString::number(code) + "：" + message;
                 }
                 auto failure = safeFailure(body);
+                if (!failure.contains(QStringLiteral("failureLayer"))) {
+                    failure["failureLayer"] = QStringLiteral("upstream");
+                }
+                if (!failure.contains(QStringLiteral("failureReason"))) {
+                    failure["failureReason"] = QStringLiteral("unknown");
+                }
                 if (response["authExpired"].toBool()) {
                     failure["authExpired"] = true;
                 }

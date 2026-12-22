@@ -1,4 +1,7 @@
+import failureOrigin from '../../core/failure-origin.cjs';
 import { safeLoginDetails } from './failure.mjs';
+
+const { markFailure, validReason } = failureOrigin;
 
 /**
  * 插件共用的 Host 请求适配。
@@ -46,8 +49,18 @@ export class BaseAPI {
                         this.label + '返回 ' + body.code + '：' + (body.message ?? body.msg ?? '请稍后重试'),
                     );
                     failure.code = body.code;
-                    Object.assign(failure, safeLoginDetails(body));
-                    reject(failure);
+                    const details = safeLoginDetails(body);
+                    Object.assign(failure, details);
+                    const supplied = [details.failureReason, details.errorKey, details.upstreamErrorKey]
+                        .find((value) => validReason(value));
+                    const canonical = body.authExpired || body.code === 401 || body.code === 403
+                        ? 'auth.expired'
+                        : [405, 429, 509].includes(body.code)
+                          ? 'rate.limited'
+                          : body.code >= 500
+                            ? 'upstream.server-error'
+                            : 'upstream.http-error';
+                    reject(markFailure(failure, 'upstream', supplied || canonical));
                     return;
                 }
                 this.host.acceptCookies(

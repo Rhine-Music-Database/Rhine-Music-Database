@@ -15,6 +15,7 @@ const {
     normalizeLyricsRomanization,
     normalizePluginResult,
 } = require('./plugins/sdk/models.cjs');
+const { markFailure } = require('./core/failure-origin.cjs');
 const { createHostContext } = require('./plugins/sdk/compatibility.cjs');
 const {
     errorBody,
@@ -87,9 +88,13 @@ function pluginDispatchFailure(provider, error, host) {
 }
 
 function validatePluginResult(operation, value) {
-    const normalized =
-        operation === 'lyrics' ? normalizeLyricsRomanization(value) : normalizePluginResult(operation, value);
-    return assertValid(operation, normalized);
+    try {
+        const normalized =
+            operation === 'lyrics' ? normalizeLyricsRomanization(value) : normalizePluginResult(operation, value);
+        return assertValid(operation, normalized);
+    } catch (error) {
+        throw markFailure(error, 'plugin', 'plugin.invalid-result');
+    }
 }
 
 function createPluginHost(message, events) {
@@ -384,7 +389,7 @@ readline
         } catch (error) {
             send({
                 id: message?.id,
-                body: errorBody(error, '音乐请求失败，请重试'),
+                body: errorBody(markFailure(error, 'bridge', 'bridge.worker-error'), '音乐请求失败，请重试', 'bridge'),
                 cookies: error?.cookies || error?.cookie || [],
                 ...(error?.secretState || {}),
                 _pluginLoadFailure: undefined,

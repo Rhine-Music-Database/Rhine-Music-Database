@@ -18,6 +18,11 @@
 #include <memory>
 #include <utility>
 
+static QJsonObject transportFailure(const char *reason) {
+    return {{QStringLiteral("failureLayer"), QStringLiteral("bridge")},
+            {QStringLiteral("failureReason"), QString::fromLatin1(reason)}};
+}
+
 #if !RHINE_MOBILE
 namespace {
 constexpr int ServiceStartupTimeoutMs = 10000;
@@ -227,7 +232,7 @@ void PlaybackConnection::reconnect() {
 
 void PlaybackConnection::request(const QString &method, QJsonObject arguments, Reply reply) {
     if (m_socket.state() != QLocalSocket::ConnectedState) {
-        reply({}, QStringLiteral("后台播放服务未连接"));
+        reply(transportFailure("bridge.unavailable"), QStringLiteral("后台播放服务未连接"));
         return;
     }
     const auto id = QString::number(++m_serial);
@@ -239,7 +244,7 @@ void PlaybackConnection::request(const QString &method, QJsonObject arguments, R
     if (method != "host.request") {
         QTimer::singleShot(30000, this, [this, id] {
             if (m_pending.contains(id)) {
-                m_pending.take(id)({}, QStringLiteral("后台播放服务请求超时"));
+                m_pending.take(id)(transportFailure("bridge.timeout"), QStringLiteral("后台播放服务请求超时"));
             }
         });
     }
@@ -333,7 +338,12 @@ void PlaybackConnection::readMessages() {
         }
         const auto id = message["id"].toString();
         if (m_pending.contains(id)) {
-            m_pending.take(id)(message["result"].toObject(), message["error"].toString());
+            auto result = message["result"].toObject();
+            const auto error = message["error"].toString();
+            if (!error.isEmpty() && !result.contains(QStringLiteral("failureLayer"))) {
+                result = transportFailure("bridge.service-error");
+            }
+            m_pending.take(id)(result, error);
         }
     }
 }
@@ -341,7 +351,7 @@ void PlaybackConnection::readMessages() {
 void PlaybackConnection::failPending(const QString &message) {
     const auto pending = std::exchange(m_pending, {});
     for (const auto &reply : pending) {
-        reply({}, message);
+        reply(transportFailure("bridge.disconnected"), message);
     }
 }
 

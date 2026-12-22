@@ -1,5 +1,8 @@
 import { SirenAPI } from './siren.mjs';
+import failureOrigin from '../core/failure-origin.cjs';
 import { safeLoginDetails } from '../plugins/sdk/failure.mjs';
+
+const { originOf } = failureOrigin;
 
 const OPERATIONS = new Set([
     'mv',
@@ -57,12 +60,15 @@ export async function dispatch(message) {
                 : await api[operation](...message.params.args);
         return { body: { code: 200, value: value ?? null }, cookies: [] };
     } catch (error) {
+        const origin = originOf(error);
         return {
             body: {
                 code: typeof error.code === 'number' ? error.code : 503,
                 message: error.message || '音乐接口请求失败',
                 authExpired: !!error.authExpired,
                 ...safeLoginDetails(error),
+                failureLayer: origin?.layer || 'provider',
+                failureReason: origin?.reason || 'unknown',
             },
             cookies: [],
         };
