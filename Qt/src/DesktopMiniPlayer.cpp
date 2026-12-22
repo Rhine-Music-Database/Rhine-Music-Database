@@ -1,6 +1,7 @@
 #include "DesktopMiniPlayer.h"
 
 #include "Engine.h"
+#include "LyricsController.h"
 #include "MusicLibrary.h"
 #include "MusicPlayer.h"
 #include "PlaybackQueue.h"
@@ -36,10 +37,22 @@ constexpr qreal CardRadius = 18.0;
 constexpr qreal CornerSize = 14.0;
 constexpr qreal ResizeHysteresis = 18.0;
 constexpr int FeedbackDurationMs = 4000;
+constexpr int LyricPx = 12;
+constexpr int LyricTimerIntervalMs = 30;
+constexpr qreal LyricHoldMs = 360.0;
+constexpr qreal LyricSpeed = 32.0;
+constexpr qreal CompactSecondaryWidth = 126.0;
 constexpr auto LikeGenerationProperty = "_rhineMiniLikeGeneration";
 constexpr auto LikeChangedProperty = "_rhineMiniLikeChanged";
 constexpr auto LikeCompletionProperty = "_rhineMiniLikeCompletion";
 constexpr auto LikeCallProperty = "_rhineMiniLikeCall";
+
+QFont lyricFont(const QFont &base) {
+    QFont result = base;
+    result.setPixelSize(LyricPx);
+    result.setWeight(QFont::Medium);
+    return result;
+}
 
 QString clockText(qint64 milliseconds) {
     const qint64 totalSeconds = qMax<qint64>(0, milliseconds) / 1000;
@@ -52,6 +65,45 @@ bool feedbackIsError(const QString &text) {
     return text != QStringLiteral("正在同步喜爱…") && text != QStringLiteral("已设为喜爱") &&
            text != QStringLiteral("已设为喜爱，请在 Apple Music 中取消") && text != QStringLiteral("已加入喜欢的歌曲") &&
            text != QStringLiteral("已从喜欢的歌曲移除");
+}
+
+QString activeLyricText(const LyricsController &lyrics, const QJsonObject &track, double positionMs,
+                        int &selectedLine) {
+    selectedLine = -1;
+    const QJsonObject document = lyrics.document();
+    const QString timing = document.value(QStringLiteral("timing")).toString();
+    if (lyrics.status != QLatin1String("ready") || !LyricsController::validDocument(document) ||
+        (timing != QLatin1String("line") && timing != QLatin1String("word"))) {
+        return {};
+    }
+    const QString owner = LyricsController::trackKey(track);
+    if (owner.isEmpty() || document.value(QStringLiteral("trackKey")).toString() != owner ||
+        (!lyrics.currentKey.isEmpty() && lyrics.currentKey != owner)) {
+        return {};
+    }
+    const QJsonArray lines = document.value(QStringLiteral("lines")).toArray();
+    const int lineCount = int(lines.size());
+    const int active = LyricsController::activeLineIndex(document, positionMs, lyrics.offsetMs);
+    const auto normalized = [&lines](int index) {
+        return lines.at(index).toObject().value(QStringLiteral("text")).toString().simplified();
+    };
+    if (active >= 0) {
+        for (int index = qMin(active, lineCount - 1); index >= 0; --index) {
+            const QString text = normalized(index);
+            if (!text.isEmpty()) {
+                selectedLine = index;
+                return text;
+            }
+        }
+    }
+    for (int index = qMax(0, active + 1); index < lineCount; ++index) {
+        const QString text = normalized(index);
+        if (!text.isEmpty()) {
+            selectedLine = index;
+            return text;
+        }
+    }
+    return {};
 }
 
 struct Palette {
@@ -1115,6 +1167,10 @@ DesktopMiniPlayer::DesktopMiniPlayer(QWindow *mainWindow, Engine *engine, QWidge
             refresh();
         }
     });
+    m_lyricTimer.setObjectName(QStringLiteral("miniLyricMarqueeTimer"));
+    m_lyricTimer.setInterval(LyricTimerIntervalMs);
+    m_lyricTimer.setTimerType(Qt::PreciseTimer);
+    connect(&m_lyricTimer, &QTimer::timeout, this, &DesktopMiniPlayer::advanceMarquee);
     connectMusic();
     if (m_engine) {
         connect(&m_engine->host, &Host::preferenceChanged, this, [this](const QString &key, const QString &) {
@@ -1342,7 +1398,7 @@ void DesktopMiniPlayer::updateResize(const QPointF &cursor) {
     setButtonGeometry();
     m_lastTopLeft = position;
     m_hasPlacement = true;
-    update();
+    refresh();
 }
 
 void DesktopMiniPlayer::connectMusic() {
@@ -1503,6 +1559,7 @@ void DesktopMiniPlayer::leaveMini() {
     setProperty(LikeCallProperty, false);
     m_likeInFlight = false;
     m_likeTrackKey.clear();
+    resetLyrics();
     hide();
 
     restoreMainWindow();
@@ -1673,6 +1730,7 @@ void DesktopMiniPlayer::refresh() {
         : QString();
     if (trackKey != m_trackKey) {
         m_trackKey = trackKey;
+        resetLyrics();
         m_feedback.clear();
         m_feedbackTimer.stop();
         m_feedbackError = false;
@@ -1700,6 +1758,31 @@ void DesktopMiniPlayer::refresh() {
         m_artist = QStringLiteral("未知歌手");
     } else if (!hasTrack) {
         m_artist = QStringLiteral("选择一首歌曲开始播放");
+    }
+
+    QString lyricText;
+    int lyricLine = -1;
+    qreal lyricOverflow = 0.0;
+    if (m_shape == Shape::Compact && hasTrack) {
+        lyricText = activeLyricText(player.lyrics, current, player.state.value(QStringLiteral("position")).toDouble(),
+                                    lyricLine);
+        if (!lyricText.isEmpty()) {
+            lyricOverflow = qMax<qreal>(
+                0.0, QFontMetricsF(lyricFont(font())).horizontalAdvance(lyricText) - CompactSecondaryWidth);
+        }
+    }
+    if (lyricLine != m_lyricLine || lyricText != m_lyricText) {
+        m_lyricLine = lyricLine;
+        m_lyricText = lyricText;
+        m_lyricElapsedMs = 0.0;
+        m_lyricShift = 0.0;
+        m_lyricTimer.stop();
+        m_lyricClock.invalidate();
+    }
+    m_lyricOverflow = lyricOverflow;
+    if (m_lyricOverflow <= 0.0) {
+        m_lyricElapsedMs = 0.0;
+        m_lyricShift = 0.0;
     }
 
     const QString coverUrl = hasTrack ? current.value(QStringLiteral("cover")).toString() : QString();
@@ -1768,10 +1851,18 @@ void DesktopMiniPlayer::refresh() {
         m_status = QStringLiteral("播放失败");
     }
 
+    const bool playingNow = hasTrack && !player.loading && !player.failed &&
+                            player.state.value(QStringLiteral("playing")).toBool() &&
+                            !player.state.value(QStringLiteral("buffering")).toBool();
+    updateMarquee(playingNow);
+
     QString accessible = m_title + QStringLiteral("，") + m_artist + QStringLiteral("，") +
                          clockText(position) + QStringLiteral(" / ") + clockText(duration);
     if (!m_status.isEmpty()) {
         accessible += QStringLiteral("，") + m_status;
+    }
+    if (!m_lyricText.isEmpty()) {
+        accessible += QStringLiteral("，歌词：") + m_lyricText;
     }
     setAccessibleDescription(accessible);
     if (hasTrack) {
@@ -1783,6 +1874,9 @@ void DesktopMiniPlayer::refresh() {
                       QStringLiteral(" / ") + clockText(duration);
     if (!m_status.isEmpty()) {
         tooltip += QStringLiteral(" · ") + m_status;
+    }
+    if (!m_lyricText.isEmpty()) {
+        tooltip += QStringLiteral("\n歌词：") + m_lyricText;
     }
     tooltip += QStringLiteral("\n拖动空白处移动 · 拖动四角切换形态 · Esc 返回完整播放器");
     setToolTip(tooltip);
@@ -1922,6 +2016,62 @@ void DesktopMiniPlayer::triggerLike() {
     });
 }
 
+void DesktopMiniPlayer::resetLyrics() {
+    m_lyricTimer.stop();
+    m_lyricClock.invalidate();
+    m_lyricText.clear();
+    m_lyricLine = -1;
+    m_lyricOverflow = 0.0;
+    m_lyricElapsedMs = 0.0;
+    m_lyricShift = 0.0;
+}
+
+qreal DesktopMiniPlayer::marqueeShift() const {
+    if (m_lyricOverflow <= 0.0) {
+        return 0.0;
+    }
+    const qreal scrollMs = m_lyricOverflow / LyricSpeed * 1000.0;
+    const qreal cycleMs = 2.0 * LyricHoldMs + scrollMs;
+    qreal elapsed = std::fmod(m_lyricElapsedMs, cycleMs);
+    if (elapsed <= LyricHoldMs) {
+        return 0.0;
+    }
+    elapsed -= LyricHoldMs;
+    if (elapsed < scrollMs) {
+        return m_lyricOverflow * elapsed / scrollMs;
+    }
+    return m_lyricOverflow;
+}
+
+void DesktopMiniPlayer::updateMarquee(bool playing) {
+    const bool animate = m_active && m_shape == Shape::Compact && m_status.isEmpty() && playing &&
+                         !m_lyricText.isEmpty() && m_lyricOverflow > 0.0;
+    if (!animate) {
+        m_lyricTimer.stop();
+        m_lyricClock.invalidate();
+        return;
+    }
+    if (!m_lyricTimer.isActive()) {
+        m_lyricClock.start();
+        m_lyricTimer.start();
+    }
+}
+
+void DesktopMiniPlayer::advanceMarquee() {
+    if (!m_lyricClock.isValid()) {
+        m_lyricClock.start();
+        return;
+    }
+    const qint64 elapsedNs = m_lyricClock.restart();
+    m_lyricElapsedMs += qreal(elapsedNs) / 1000000.0;
+    const qreal cycleMs = 2.0 * LyricHoldMs + m_lyricOverflow / LyricSpeed * 1000.0;
+    if (cycleMs > 0.0) {
+        m_lyricElapsedMs = std::fmod(m_lyricElapsedMs, cycleMs);
+    }
+    m_lyricShift = marqueeShift();
+    update();
+}
+
 void DesktopMiniPlayer::showEvent(QShowEvent *event) {
     QWidget::showEvent(event);
     setFocus(Qt::OtherFocusReason);
@@ -2036,21 +2186,34 @@ void DesktopMiniPlayer::paintEvent(QPaintEvent *) {
     QFont secondaryFont = font();
     secondaryFont.setPixelSize(secondaryPx);
     const bool showingStatus = !m_status.isEmpty();
-    if (showingStatus) {
+    const bool showingLyric = !showingStatus && !m_lyricText.isEmpty();
+    if (showingLyric) {
+        secondaryFont = lyricFont(font());
+    } else if (showingStatus) {
         secondaryFont.setWeight(QFont::Medium);
     }
     painter.setFont(secondaryFont);
-    if (!showingStatus) {
+    if (showingLyric) {
+        painter.setPen(glass ? p.status : p.title);
+    } else if (!showingStatus) {
         painter.setPen(glass ? QColor(169, 184, 202) : p.secondary);
     } else if (m_status == QStringLiteral("播放失败") || (!m_feedback.isEmpty() && m_feedbackError)) {
         painter.setPen(glass ? QColor(255, 186, 176) : p.error);
     } else {
         painter.setPen(glass ? QColor(187, 225, 249) : p.status);
     }
-    const QString secondary = showingStatus ? m_status : m_artist;
-    const QString secondaryText =
-        QFontMetrics(secondaryFont).elidedText(secondary, Qt::ElideRight, qRound(secondaryRect.width()));
-    painter.drawText(secondaryRect, horizontal | Qt::AlignVCenter | Qt::TextSingleLine, secondaryText);
+    if (showingLyric) {
+        painter.save();
+        painter.setClipRect(secondaryRect);
+        painter.drawText(secondaryRect.translated(-m_lyricShift, 0.0),
+                         Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, m_lyricText);
+        painter.restore();
+    } else {
+        const QString secondary = showingStatus ? m_status : m_artist;
+        const QString secondaryText =
+            QFontMetrics(secondaryFont).elidedText(secondary, Qt::ElideRight, qRound(secondaryRect.width()));
+        painter.drawText(secondaryRect, horizontal | Qt::AlignVCenter | Qt::TextSingleLine, secondaryText);
+    }
 
     const qreal trackRadius = trackRect.height() / 2.0;
     painter.setPen(Qt::NoPen);

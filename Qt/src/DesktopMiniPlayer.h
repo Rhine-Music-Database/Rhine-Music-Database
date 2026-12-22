@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QImage>
 #include <QPointer>
 #include <QRect>
@@ -71,6 +72,10 @@ class DesktopMiniPlayer : public QWidget {
     bool canLikeCurrent() const;
     void setButtonGeometry();
     void restoreMainWindow();
+    void resetLyrics();
+    void updateMarquee(bool playing);
+    void advanceMarquee();
+    qreal marqueeShift() const;
 
     QPointer<QWindow> m_mainWindow;
     QPointer<Engine> m_engine;
@@ -107,6 +112,13 @@ class DesktopMiniPlayer : public QWidget {
     QString m_likeTrackKey;
     bool m_likeInFlight = false;
     QTimer m_feedbackTimer;
+    QString m_lyricText;
+    int m_lyricLine = -1;
+    qreal m_lyricOverflow = 0.0;
+    qreal m_lyricElapsedMs = 0.0;
+    qreal m_lyricShift = 0.0;
+    QTimer m_lyricTimer;
+    QElapsedTimer m_lyricClock;
     bool m_manualDrag = false;
     QPoint m_dragOffset;
 };
