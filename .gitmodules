@@ -121,7 +121,7 @@
 [submodule "third_party/soundex"]
 	path = third_party/soundex
 	url = https://huggingface.co/Aibeto/soundex
-	branch = hf
+	branch = main
 	shallow = true
 	ignore = untracked
-	pinned-commit = 2d691ccf6deaa3f7e74d88d5aad3ef0579ad4570
+	pinned-commit = 4700b077291bd488cac1f9bfb8c6553906870854
