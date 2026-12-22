@@ -652,7 +652,8 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         return;
     }
 
-    const double top = c.contentBottom;
+    // 列表的裁切终点随可见行数变化；普通模式的底栏仍固定在 110 + 底部安全区，不能跟着列表上移或缩短。
+    const double top = !c.glass() && !immersive ? m_height - BottomGestureInset - 110. : c.contentBottom;
     if (!c.glass()) {
         c.fill({0, top, 393, m_height - top}, c.paper);
         c.fill({0, top, 393, .6}, c.line);
