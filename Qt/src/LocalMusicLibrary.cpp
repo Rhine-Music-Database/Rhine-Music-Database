@@ -65,7 +65,7 @@ QString readableText(const QString &raw, qsizetype limit = 256 * 1024) {
         }
         const auto category = character.category();
         const bool unsafe = category == QChar::Other_Control || category == QChar::Other_Format ||
-                            category == QChar::LineSeparator || category == QChar::ParagraphSeparator;
+                            category == QChar::Separator_Line || category == QChar::Separator_Paragraph;
         value.append(unsafe || character.isSpace() ? QLatin1Char(' ') : character);
     }
     return value.simplified();
