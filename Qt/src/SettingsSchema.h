@@ -21,7 +21,8 @@ enum class SectionId {
     Performance,
     Footer,
     Update,
-    Project
+    Project,
+    Rehearsal
 };
 enum class SettingKind { Switch, Choice, Stepper, Slider, Action, Link, Custom };
 enum class BindingKind {
@@ -155,6 +156,10 @@ QString displayLabel(const SettingDescriptor &descriptor, const SettingsContext 
 QVector<QPair<QString, QString>> playbackPresetValues(const QString &preset, const SettingsContext &context);
 QString defaultPlaybackPreset(bool mobile);
 QString defaultPlaybackPresetValue(const QString &settingId, bool mobile);
+QString defaultCaseAppearance(bool ios);
+bool isGlassCaseAppearance(const QString &raw);
+QString defaultDetailAutoplay(bool phone);
+bool isDetailAutoplayEnabled(const QString &raw);
 QVector<SettingChoice> choices(const SettingDescriptor &descriptor, const SettingsContext &context);
 QString resolvedDefault(const SettingDescriptor &descriptor, const SettingsContext &context);
 bool visible(const SettingDescriptor &descriptor, const SettingsContext &context);

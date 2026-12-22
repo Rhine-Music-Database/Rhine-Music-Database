@@ -247,6 +247,7 @@ void NativeScene::emitFrame(double time, bool songDetail) {
              {"returningAgeMax", returningAgeMax},
              {"time", time},
              {"draws", draws},
+             {"aspect", m_height > 0. ? m_width / m_height : 1.},
              {"view", m_view.json()},
              {"projection", m_projection.json()},
              {"eye", m_eye.json()},
@@ -649,7 +650,7 @@ void NativeScene::emitArchiveMetadata(const QVector<int> &overviewLanes,
             continue;
         }
         const int stableLane = archiveStableCell({lane, m_archivePreviewCell.row}).lane;
-        const int position = 2 - logicalLane;
+        const int position = column->position;
         // 整行文字只要落到列表顶部以下就渐隐直至不显示，不做逐像素裁剪。
         const QString fadeTitle = column->metadata["title"].toString().simplified();
         double fadeAdvance = 64.;

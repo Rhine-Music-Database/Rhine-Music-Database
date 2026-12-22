@@ -561,11 +561,20 @@ NativeHud::Layout NativeHud::containerLayout(double width) const {
     layout.width = width - layout.x - 40;
     return layout;
 }
+QRectF NativeHud::songDetailBounds(double width) {
+    const auto left = width * 0.56 - 24;
+    const double top = PlatformFeatures::PagedSongDetail ? 216 : 260;
+    return {left, top, width - left - 35, 956 - top};
+}
+
+void NativeHud::setRehearsalTransition(double sheet, double workspace) {
+    m_rehearsalSheet = std::clamp(sheet, 0., 1.);
+    m_rehearsalWorkspace = std::clamp(workspace, 0., 1.);
+}
+
 QRectF NativeHud::detailBounds(double width) const {
     if (m_music->current.value("kind") == "song") {
-        const auto left = width * 0.56 - 24;
-        const double top = PlatformFeatures::PagedSongDetail ? 216 : 260;
-        return {left, top, width - left - 35, 956 - top};
+        return songDetailBounds(width);
     }
     const auto layout = containerLayout(width);
     return {layout.left, layout.top, width - layout.left * 2, layout.bottom - layout.top};
@@ -574,6 +583,9 @@ QJsonObject NativeHud::state() const {
     auto result = desktopSettingsOpen() || spotlightSearchOpen() ? sourceState() : m_responsive.state(sourceState());
     if (!m_onboardingPage.isEmpty()) {
         result["onboarding"] = onboardingState();
+    }
+    if (m_playlistImportVisible) {
+        result["playlistImportVisible"] = true;
     }
     return result;
 }
@@ -681,6 +693,7 @@ QJsonObject NativeHud::sourceState() const {
         {"compactAggregateSearch", compactSearchOpen()},
         {"compactLayout", false},
         {"playerBounds", rect(playerBounds)},
+        {"songDetailBounds", rect(songDetailBounds(width))},
         {"glassCase", frame["glassCase"].toBool()},
         {"glassPlayer", m_glassPlayerActive},
         {"glassPage", m_frostedPagePainted || !glassPageSurface.bounds.isEmpty()},
@@ -875,7 +888,8 @@ void NativeHud::drawLandscapePage(double width) {
     }
 
     auto &page = m_landscapePage;
-    page.opacity *= progress;
+    // The Quick sheet replaces the details in exactly the same rectangle.
+    page.opacity *= progress * (1. - m_rehearsalSheet);
     const bool fading = page.opacity != 1.;
     if (fading) {
         save();
@@ -1188,8 +1202,17 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         // 都属于「静态背景」，把它们留在动态层等于每帧照画一遍静态大头。
         m_staticCommands = int(commands.size());
 #endif
-        if (modal != "search") {
+        if (modal != "search" && m_rehearsalSheet < 1. && m_rehearsalWorkspace < 1.) {
             drawLandscapePage(width);
+        }
+        if (m_rehearsalSheet > 0. && m_glassBackend == GlassBackend::Frosted) {
+            auto sheet = songDetailBounds(width);
+            sheet.translate((width - sheet.left()) * (1. - m_rehearsalSheet), 0.);
+            paintFrostedPanel(sheet, 32., .52);
+        }
+        // Apple's overlay surfaces sit above Quick, including its opaque workstation.
+        if (m_rehearsalWorkspace > 0.) {
+            glassPageSurface = {};
         }
     }
     if (!modal.isEmpty()) {
@@ -1317,7 +1340,6 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
         mobile["compactSearchViewport"] = QJsonObject{{"x", viewport.x()}, {"y", viewport.y()},
                                                        {"width", viewport.width()}, {"height", viewport.height()}};
         mobile["searchContentHeight"] = m_spotlightLayout.contentHeight;
-        mobile["searchSceneBackdrop"] = frame["mode"] == "archive" && dark && frame["glassCase"].toBool();
     }
     mobile["appleGlass"] = m_glassBackend == GlassBackend::Apple;
     if (m_glassBackend == GlassBackend::Apple && nativeBottomBarInset) {
@@ -1341,8 +1363,22 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
         mobile["lyricControls"] = m_lyricDisplay.controls();
         mobile["lyricTranslationVisible"] = m_lyricDisplay.showTranslation();
     }
+#ifdef RHINE_MUSICKIT
+    mobile["lyricOffsetMs"] = m_music->player.lyrics.offsetMs;
+#endif
     mobile["lyricIndex"] = m_music->player.lyrics.index;
+#ifdef RHINE_MUSICKIT
+    if (m_music->player.lyrics.document()["timing"] == "word") {
+        const auto &lyrics = m_music->player.lyrics;
+        const auto position = m_music->player.lyricFramePosition();
+        mobile["lyricPositionMs"] = position;
+        mobile["lyricIndex"] = LyricsController::activeLineIndex(lyrics.document(), position, lyrics.offsetMs);
+    }
+#endif
     mobile["lyricMessage"] = m_music->player.lyrics.message;
+    if (m_music->isAppleMusic()) {
+        mobile["playerAudioVariant"] = m_music->player.state["audioVariant"];
+    }
     mobile["playerQuality"] = m_music->player.actualQuality;
     mobile["playerCachedPlayback"] = m_music->player.cachedPlayback;
     mobile["playerQueueCount"] = m_music->player.queue.size();
@@ -1369,7 +1405,7 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     mobile["playingProvider"] = m_music->player.current.value("provider").toString();
     mobile["canCreatePlaylist"] = m_music->editable();
     mobile["officialPlayback"] = PlatformFeatures::OfficialPlayback;
-    mobile["detailBody"] = body();
+    mobile["detailBody"] = mobileBody();
     // 目录中的物理唱片会跨列排列，栏目始终使用最外层目录的来源。
     int sourceLane = m_music->selectedLane;
     if (m_music->archiveViewing()) {
@@ -1425,6 +1461,27 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
             }
         }
     }
+    // 只请求竖屏列表附近的缩略图，不复制或修改整个资料库。
+    if (mobile["glassCase"].toBool() && !archiveItems.isEmpty() && !commentsMode &&
+        !frame["viewer"].toBool()) {
+        const int count = int(archiveItems.size());
+        const int index = std::clamp(mobile["archiveIndex"].toInt(), 0, count - 1);
+        const int first = std::clamp(index - 2, 0, std::max(0, count - 6));
+        QVector<Row> visible;
+        for (int i = first; i < std::min(first + 6, count); ++i) {
+            visible.append(Row{i, archiveItems.at(i).toObject()});
+        }
+        auto &artwork = prepareLibraryArtwork(visible, sourceLane, 0, int(visible.size()));
+        QJsonObject images;
+        for (const auto &row : visible) {
+            const auto url = row.value["cover"].toString();
+            if (!url.isEmpty()) {
+                images.insert(url, artwork.image(url));
+            }
+        }
+        mobile["archiveArtwork"] = images;
+    }
+    mobile["archiveOverviewProgress"] = frame["archiveOverview"].toDouble();
     mobile["archiveRows"] = archiveItems;
     mobile["archiveRawIndices"] = archiveRawIndices;
     mobile["canPlayArchive"] = !archiveItems.isEmpty() && archiveItems.first().toObject()["kind"] == "song";

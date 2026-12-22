@@ -28,6 +28,10 @@ class PlaybackService : public QObject {
     struct Client {
         QByteArray buffer;
         QJsonObject previous;
+#if RHINE_REHEARSAL
+        // 连接断开时连同客户端状态释放所有尚未交还的引用。
+        QHash<QString, std::shared_ptr<AudioCachePin>> rehearsalPins;
+#endif
     };
     Host m_host;
     MusicApi m_api;
@@ -36,6 +40,9 @@ class PlaybackService : public QObject {
     QLocalServer m_server;
     QHash<QLocalSocket *, Client> m_clients;
     QPointer<QLocalSocket> m_gui;
+#if RHINE_REHEARSAL
+    QString m_detachedMixManifest;
+#endif
     QStringList m_pendingPluginPackages;
 #ifdef Q_OS_LINUX
     /// 当前界面进程启动时解析出的图形后端；与本次启动的解析结果不同即需要重建界面。
@@ -73,6 +80,9 @@ class PlaybackService : public QObject {
     QString mediaStatus() const;
     void read(QLocalSocket *socket);
     void dispatch(QLocalSocket *socket, const QJsonObject &request);
+#if RHINE_REHEARSAL
+    QJsonObject acquireRehearsal(Client &client, const QJsonObject &arguments);
+#endif
     bool queuePluginPackages(const QJsonValue &value, QString &error);
     void deliverPluginPackages();
     QJsonObject hostCommand(const QString &method, const QJsonObject &arguments, bool &known);

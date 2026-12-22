@@ -71,6 +71,18 @@
 #include <map>
 #include <vector>
 
+bool hideRecordForShortSongPage(const QJsonObject &frame) {
+    // 歌曲页面板固定占高 424（标题预留 36 + 控制区 354 + 底部安全区 34），底对齐后留给唱片区的
+    // 高度是 m_height - 424，而 m_height = 393 / aspect。唱片区至少要让出表头（60 + 48 = 108）
+    // 才算可用：393 / aspect - 424 >= 108 → aspect <= 393 / 532 = 0.7387，取 0.739 为上界。
+    constexpr double recordHiddenAboveAspect = 0.739;
+    // 帧里没有 aspect 时无法判断空间是否足够，保持原绘制，不隐藏唱片。
+    const QJsonValue aspect = frame.value("aspect");
+    return frame.value("mobileHud").toBool() && frame.value("mode") == "detail" &&
+           !frame.value("viewer").toBool() && frame.value("songPanelTop").toDouble() > 0. &&
+           aspect.isDouble() && aspect.toDouble() > recordHiddenAboveAspect;
+}
+
 // 烘焙场景与最终合成共用唯一渲染入口。
 namespace RhineRendering {
 // 同一渲染通道和 GLSL 方程经 Qt Shader Tools 编译为 Metal / HLSL / SPIR-V。
@@ -605,6 +617,7 @@ class Renderer {
     // B03：在途名额由独立账本管，逻辑取消（撤意图、切歌、淘汰）不归还名额——
     // 工作线程还在跑，名额就还被占着，否则反复取消就能把实际并发顶到上限之上。
     RhineRender::CoverPrepBudget coverBudget{COVER_PREP_MAX_INFLIGHT};
+    QThreadPool coverPool;
     bool coverAsyncDisabled = false;  // 线程池拒绝过任务：此后一律同步
     // 离屏参考图只渲染一帧，没有后续帧能补齐封面和唱片脊。
     bool referenceRender = false;
@@ -758,6 +771,7 @@ class Renderer {
         updates->uploadTexture(target, description);
     }
     Renderer(QString path, QRhi *device, bool glassCase) : rhi(device), root(path) {
+        coverPool.setMaxThreadCount(qBound(1, QThread::idealThreadCount(), COVER_PREP_MAX_INFLIGHT));
         archiveTextClock.start();
 #if RHINE_SENTRY
         if (RhineSentry::active()) {
@@ -1607,6 +1621,8 @@ class Renderer {
 
     ~Renderer() {
         setCoverCompletionReceiver(nullptr);
+        coverPool.clear();
+        coverPool.waitForDone();
         if (updates) {
             updates->release();
         }
@@ -2216,6 +2232,13 @@ class Renderer {
         for (auto v : f["draws"].toArray()) {
             auto d = v.toObject();
             const auto name = d["name"].toString();
+            // #148：近正方形歌曲页顶部已无唱片区，按装配归属隐藏整个实体组，而不是只挑部分材质名。
+            if (hideRecordForShortSongPage(f)) {
+                const auto scope = d.value("rhineSceneScope").toString();
+                if (scope == "record" || scope == "rack") {
+                    continue;
+                }
+            }
             if (name.startsWith("Glass_")) {
                 const bool selected = d["musicSelected"].toBool();
                 const auto cardKey = selected ? currentKey : d["musicKey"].toString();
@@ -2477,15 +2500,8 @@ class Renderer {
         const CoverPrepRequest request{ticket.serial, key, frameIndex};
         auto task = new CoverPrepareTask(mailbox, image, coverSize, revision, request.serial, key,
                                          request.frame);
-        // 用 tryStart 而不是 start：线程池正在析构时必须能看出来，否则封面会静默消失。
-        if (!QThreadPool::globalInstance()->tryStart(task)) {
-            // 失败时 Qt 对 runnable 的所有权在不同版本里不一致（有的版本会替调用方删），
-            // 这里不 delete：最坏是关停瞬间漏一个 QRunnable，换的是绝不重复释放。
-            coverBudget.release(ticket.serial);
-            coverAsyncDisabled = true;
-            qWarning("封面预处理线程池不可用，封面回退同步路径");
-            return PrepStart::Unavailable;
-        }
+        // 使用独立线程池提交封面预处理任务，避免共享全局线程池瞬时忙时被 tryStart 永久降级。
+        coverPool.start(task);
         coverSerial = ticket.serial;
         coverPrep.insert(revision, request);
         return PrepStart::Started;
