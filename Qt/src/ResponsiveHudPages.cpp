@@ -547,17 +547,27 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
     c.alpha(infoOut);
     if (c.glass()) {
         // 透明主题歌曲页只保留曲名、同字号柔和歌手名与整体居中对齐的爱心，去除重复的专辑/状态/音质与 STEREO。
-        const double baseTitleTop = layout.bodyOffset > 0. ? top + 27. : top + 38.;
-        const double baseArtistTop = baseTitleTop + (layout.bodyOffset > 0. ? 76. : 40.);
+        // 矮画布上两行标题加歌手行会压到进度轨道，此时沿用紧凑排版的字号与行距，歌手紧跟标题底边。
+        const bool compactGlassTitle = layout.compact && layout.titleLines > 1;
+        double baseTitleTop = layout.bodyOffset > 0. ? top + 27. : top + 38.;
+        double baseTitleSize = 30.;
+        double titleSpacing = 1.2;
+        double baseArtistTop = baseTitleTop + (layout.bodyOffset > 0. ? 76. : 40.);
+        if (compactGlassTitle) {
+            baseTitleTop = layout.compactTitleTop;
+            baseTitleSize = layout.compactTitleSize;
+            titleSpacing = layout.compactTitleSpacing;
+            baseArtistTop = baseTitleTop + baseTitleSize * titleSpacing * layout.titleLines + 2.;
+        }
         const double titleX = 20. + 60. * infoEase;
         const double titleY = baseTitleTop + (layout.infoTop + 4. - baseTitleTop) * infoEase;
-        const double titleSize = 30. + (17. - 30.) * infoEase;
+        const double titleSize = baseTitleSize + (17. - baseTitleSize) * infoEase;
         const double titleWidth = 310. + (252. - 310.) * infoEase;
-        c.paragraph(model.title, titleX, titleY, titleSize, titleWidth, {}, "demibold", 2, 1.2);
+        c.paragraph(model.title, titleX, titleY, titleSize, titleWidth, {}, "demibold", 2, titleSpacing);
 
         const double artistX = 20. + 60. * infoEase;
         const double artistY = baseArtistTop + (layout.infoTop + 28. - baseArtistTop) * infoEase;
-        const double artistSize = (30. + (11. - 30.) * infoEase) * (2. / 3.);
+        const double artistSize = (baseTitleSize + (11. - baseTitleSize) * infoEase) * (2. / 3.);
         const double artistWidth = 310. + (252. - 310.) * infoEase;
         const bool lightInk = c.ink.at(0).toDouble(1.) >= .5;
         QJsonArray artistColor = lightInk ? QJsonArray{1., 1., 1., .28} : c.ink;

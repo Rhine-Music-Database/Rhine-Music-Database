@@ -44,6 +44,7 @@ bool checkIssue148SheetScale(Glyphs &glyphs);
 bool checkIssue148ArchiveRows(Glyphs &glyphs);
 bool checkIssue197SongNav(Glyphs &glyphs);
 bool checkIssue197SongHits(Glyphs &glyphs);
+bool checkIssue197GlassSong(Glyphs &glyphs);
 
 namespace {
 bool waitFor(const std::function<bool()> &ready, int timeoutMs = 2000) {
@@ -979,6 +980,7 @@ bool runNativeHostChecks(const QString &root) {
         ok &= checkIssue148ArchiveRows(layoutGlyphs);
         ok &= checkIssue197SongNav(layoutGlyphs);
         ok &= checkIssue197SongHits(layoutGlyphs);
+        ok &= checkIssue197GlassSong(layoutGlyphs);
     }
     qInfo() << "Native Host callbacks, request merging, cache, epoch, images and shutdown:"
             << (ok ? "passed" : "FAILED");
@@ -1279,6 +1281,64 @@ bool checkIssue197SongHits(Glyphs &glyphs) {
                         ok = false;
                     }
                 }
+            }
+        }
+    }
+    return ok;
+}
+
+// 透明主题的两行标题在近正方形窗口里不能压到进度条：歌手行的文字底边必须在进度轨道之上。
+bool checkIssue197GlassSong(Glyphs &glyphs) {
+    bool ok = true;
+    const QString artist = QStringLiteral("Rhine Artist");
+    for (const double aspect : {0.600, 0.750, 0.850, 0.920, 0.950, 0.990}) {
+        for (const bool twoLineTitle : {false, true}) {
+            ResponsiveHudLayout layout;
+            layout.resize(1080. * aspect);
+            const double unit = layout.unit();
+            PlayerBar::State player;
+            player.title = twoLineTitle ? QStringLiteral("Magic Theorem (Instrumental) - Extended Version")
+                                        : QStringLiteral("Magic Theorem");
+            player.artist = artist;
+            player.hasTrack = true;
+            player.seekable = true;
+            player.durationMs = 243000;
+            layout.setPlayer(player);
+            SongDetailCard::Model song;
+            song.title = player.title;
+            song.artist = artist;
+            song.dark = true;
+            layout.setSong(song);
+            const QJsonObject source{{"dark", true},
+                                     {"glassCase", true},
+                                     {"mode", QStringLiteral("detail")},
+                                     {"selectedSongIsCurrent", true}};
+            QJsonArray commands;
+            QJsonArray hits;
+            layout.arrange(commands, hits, source, QStringLiteral("detail"), glyphs);
+            const QJsonObject state = layout.state(source);
+            const QRectF seek = fieldRect197(state, QStringLiteral("seek"), unit);
+            // 透明主题的进度轨道中心在拖动区顶之下 18，厚度 4。
+            const double trackTop = seek.top() + 18. - 2.;
+            double artistBottom = -1.;
+            for (const QJsonValue &entry : commands) {
+                const QJsonArray command = entry.toArray();
+                if (command.size() >= 5 && command.at(0).toString() == QStringLiteral("text") &&
+                    command.at(1).toString() == artist) {
+                    artistBottom = command.at(3).toDouble() + command.at(4).toDouble() * 1.2;
+                    break;
+                }
+            }
+            const bool found = artistBottom >= 0. && !seek.isEmpty();
+            const bool clear = found && artistBottom <= trackTop + 0.5;
+            qInfo().noquote() << "[197] glass aspect=" << QString::number(aspect, 'f', 3)
+                              << (twoLineTitle ? "two-line" : "one-line") << "artistBottom="
+                              << QString::number(artistBottom, 'f', 2) << "trackTop="
+                              << QString::number(trackTop, 'f', 2) << (clear ? "PASS" : "FAIL");
+            if (!clear) {
+                qCritical() << "[197] glass artist row reaches the progress track" << aspect << twoLineTitle
+                            << artistBottom << trackTop;
+                ok = false;
             }
         }
     }
