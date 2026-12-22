@@ -152,6 +152,9 @@ bool checkSettingsSchema() {
         {SettingsSchema::SectionId::Update, 10, "SOFTWARE UPDATE", "软件更新"},
 #endif
         {SettingsSchema::SectionId::Project, 11, "PROJECT", "项目与开源参考"},
+#if RHINE_REHEARSAL
+        {SettingsSchema::SectionId::Rehearsal, 12, "MUSIC STUDIO", "音乐工作室 · 全部歌曲"},
+#endif
     };
     const auto &sections = SettingsSchema::sections();
     if (sections.size() != expectedSections.size()) {
@@ -7781,6 +7784,126 @@ bool checkPortraitGlassContrast(Host &host, Glyphs &glyphs, const QJsonObject &c
     return true;
 }
 
+/** Music Studio follows the playing song. A stale click after a resize must not open it. */
+bool checkRehearsalEntry(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    std::unique_ptr<MusicLibrary> music(createTestMusicLibrary(&host, hudTestProvider(), content));
+    music->current["title"] = "春日序曲 (Instrumental)";
+    music->player.current = music->current;
+    HudSceneActions scene;
+    scene.mode = [](QString) {};
+    scene.pointer = [](QString, double, double, double) {};
+    NativeHud hud(&host, &glyphs, music.get(), scene);
+    hud.reduced = true;
+    QJsonObject frame{{"mode", "detail"}, {"detail", 1}};
+    const auto route = QStringLiteral("player:rehearsal");
+    int requests = 0;
+    QObject::connect(&hud, &NativeHud::rehearsalRequested, &hud, [&requests] { ++requests; });
+    const auto check = [&](double width, bool expected, bool capture = false) {
+        hud.draw(frame, width, 100);
+        const auto hit = getHit(hud.hits, route);
+        const auto viewer = getHit(hud.hits, "viewer");
+        const auto before = requests;
+        hud.action(route);
+        if ((!hit.isEmpty()) != expected || requests - before != int(expected)) {
+            qCritical() << "Rehearsal visibility or stale input mismatch" << width << hud.lyricsMode << hit;
+            return false;
+        }
+        const auto bounds = hud.state()["songDetailBounds"].toObject();
+        if (expected) {
+            const auto button = hudHitRect(hit);
+            const auto panel = hudHitRect(bounds);
+            if (viewer.isEmpty() || !panel.contains(button) || button.left() < panel.center().x() ||
+                hit["label"] != "逆向分析") {
+                qCritical() << "Music Studio entry outside detail header" << bounds << hit;
+                return false;
+            }
+            for (const auto action : {"music:like", "player:lyrics-close", "music:play", "music:artist:0"}) {
+                if (button.intersects(hudHitRect(getHit(hud.hits, action)))) {
+                    qCritical() << "Music Studio entry overlaps" << action;
+                    return false;
+                }
+            }
+            const auto &commands =
+                hud.glassPageSurface.commands.isEmpty() ? hud.commands : hud.glassPageSurface.commands;
+            bool labelFits = false;
+            bool rounded = false;
+            for (const auto &value : commands) {
+                const auto cmd = value.toArray();
+                if (cmd[0] == "text" && cmd[1] == "逆向分析") {
+                    const auto ink = glyphs.textPath(cmd[1].toString(), cmd[2].toDouble(), cmd[3].toDouble(),
+                                                     cmd[4].toDouble(), cmd[5].toString()).boundingRect();
+                    labelFits = button.adjusted(-1., -1., 1., 1.).contains(ink);
+                } else if (cmd[0] == "fill-path") {
+                    rounded |= cmd[1] == HudUi::roundedRectPath(button, button.height() / 2);
+                }
+            }
+            if (!labelFits || rounded != frame.value("glassCase").toBool()) {
+                qCritical() << "Music Studio entry layout mismatch" << button << hud.lyricsMode << labelFits << rounded;
+                return false;
+            }
+            const auto folder = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
+            if (capture && !folder.isEmpty() && width == 1920. && !hud.lyricsMode) {
+                QDir().mkpath(folder);
+                QImage preview(1920, 1080, QImage::Format_ARGB32_Premultiplied);
+                preview.fill(QColor("#eeece4"));
+                QPainter painter(&preview);
+                glyphs.commands(painter, commands, [&host](QString key) { return host.image(key); });
+                painter.end();
+                preview.save(folder + "/rehearsal-entry.png");
+            }
+        }
+        return true;
+    };
+    for (const bool lyrics : {false, true}) {
+        hud.lyricsMode = lyrics;
+        for (const double width : {1920., 1079., 540., 1080., 1920.}) {
+            if (!check(width, PlatformFeatures::Rehearsal && width >= 1080, true)) {
+                return false;
+            }
+        }
+    }
+    hud.lyricsMode = false;
+    if (PlatformFeatures::Rehearsal) {
+        music->current["title"] = QStringLiteral("春日序曲").repeated(10);
+        music->player.current = music->current;
+        host.preferenceChanged("text-scale", "130");
+        for (auto backend : {NativeHud::GlassBackend::None, NativeHud::GlassBackend::Frosted,
+                             NativeHud::GlassBackend::Apple}) {
+            hud.glassBackend = backend;
+            hud.dark = backend != NativeHud::GlassBackend::None;
+            frame["glassCase"] = hud.dark;
+            for (bool lyrics : {false, true}) {
+                hud.lyricsMode = lyrics;
+                if (!check(1080., true) || !check(1920., true)) {
+                    return false;
+                }
+            }
+        }
+        host.preferenceChanged("text-scale", "100");
+        hud.lyricsMode = false;
+        hud.dark = false;
+        frame["glassCase"] = false;
+        const auto checkSurfaces = [&](double sheet, double workspace, bool showDetail, bool showBar) {
+            hud.setRehearsalTransition(sheet, workspace);
+            hud.draw(frame, 1920., 105.);
+            return hasAction(hud.hits, route) == showDetail &&
+                   hud.state()["playerBounds"].isObject() == showBar;
+        };
+        if (!checkSurfaces(1., 0., false, true) || !checkSurfaces(0., 1., false, false) ||
+            !checkSurfaces(0., 0., true, true)) {
+            qCritical() << "Rehearsal sheet and workspace must hand off the player bar";
+            return false;
+        }
+    }
+    music->player.current = song(2);
+    if (!check(1920, false)) {
+        return false;
+    }
+    music->player.current = {};
+    return check(1920, false);
+}
+
 bool checkLyricsPointerReveal(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
     Host host(root, true);
     NativeScene scene(root);
@@ -12769,6 +12892,101 @@ static bool checkDistributionSettings(Host &host, Glyphs &glyphs, const QJsonObj
 #endif
 }
 
+static bool checkRehearsalSettings(Host &host, Glyphs &glyphs, const QJsonObject &content) {
+    MusicLibrary music(&host, content);
+    music.player.current = song(1);
+    music.player.current["title"] = QString(48, 'A');
+    music.player.mode = "all";
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = true;
+    hud.openModal("settings");
+    const auto draw = [&] { hud.draw({{"mode", "archive"}}, 1920., 1.); };
+    draw();
+#if !RHINE_REHEARSAL
+    return !hasAction(hud.hits, "settings:category:rehearsal");
+#else
+    const auto isMix = [&](const QString &mix) { return music.player.continuousMix == mix; };
+    QStringList changes;
+    QObject::connect(&hud, &NativeHud::rehearsalMixRequested, &hud, [&](const QString &mix) {
+        changes.append(mix);
+        music.player.continuousMix = mix;
+    });
+    QObject::connect(&hud, &NativeHud::rehearsalTermsAccepted, &hud, [&] {
+        changes.append("accepted");
+        hud.setRehearsalSettings({.termsAccepted = true});
+    });
+    int retries = 0, installs = 0, links = 0;
+    QObject::connect(&hud, &NativeHud::rehearsalTermsRequested, &hud, [&] { ++links; });
+    QObject::connect(&hud, &NativeHud::rehearsalRetryRequested, &hud, [&] { ++retries; });
+    QObject::connect(&hud, &NativeHud::rehearsalInstallRequested, &hud, [&] { ++installs; });
+    const auto select = [&](const QString &action) {
+        const bool selected = activateSetting(hud, action);
+        draw();
+        return selected;
+    };
+    if (!isMix("off") || !hasHudText(hud, "音乐工作室") || !select("settings:category:rehearsal") ||
+        !select("settings:rehearsal:off") || hud.modal != "settings" ||
+        !select("settings:rehearsal:noDrums") || !hasHudText(hud, "MUSIC STUDIO") ||
+        !hasHudText(hud, "音乐工作室 / 全部歌曲") || !hasHudText(hud, "为全部歌曲开启「去鼓点」？") ||
+        !select("rehearsal-terms:view") || links != 1 || !select("rehearsal-terms:cancel") ||
+        !select("settings:rehearsal:vocals")) {
+        qCritical() << "Rehearsal first-use disclosure or terms link missing";
+        return false;
+    }
+    hud.draw({{"mode", "archive"}}, 393. * 1080 / 852, 1., 393.);
+    if (!hasAction(hud.hits, "rehearsal-terms:accept") || !hasAction(hud.hits, "rehearsal-terms:view")) {
+        return false;
+    }
+    hud.key("Escape", false);
+    hud.action("rehearsal-terms:accept");
+    draw();
+    if (hud.modal != "settings" || !isMix("off") || changes != QStringList{"off"} ||
+        !select("settings:rehearsal:vocals") || !select("rehearsal-terms:accept") || !isMix("vocals") ||
+        !select("settings:rehearsal:noDrums") || !isMix("noDrums") ||
+        changes != QStringList{"off", "accepted", "vocals", "noDrums"}) {
+        qCritical() << "Rehearsal settings or default mix missing";
+        return false;
+    }
+    hud.setRehearsalSettings({.busy = true, .approvalRequired = true});
+    draw();
+    if (!select("settings:rehearsal:install") || installs != 1) {
+        return false;
+    }
+    hud.setRehearsalSettings({.busy = true, .percent = 43, .status = "分轨"});
+    draw();
+    if (!hasHudText(hud, "43%  分轨") || hasAction(hud.hits, "settings:rehearsal:retry")) {
+        return false;
+    }
+    hud.setRehearsalSettings(
+        {.busy = true,
+         .percent = 6,
+         .status = "下载分轨模型",
+         .download = {{"received", 20}, {"total", 80}, {"speed", "2 MB/s"}, {"eta", "预计剩余 00:30"}}});
+    draw();
+    if (!hasHudText(hud, "25%  下载分轨模型") || !hasHudText(hud, "2 MB/s    预计剩余 00:30")) {
+        return false;
+    }
+    hud.setRehearsalSettings({.failed = true, .status = "分轨失败"});
+    draw();
+    if (!select("settings:rehearsal:retry") || retries != 1 || !select("settings:rehearsal:off") ||
+        !isMix("off") || hasAction(hud.hits, "settings:rehearsal:retry")) {
+        return false;
+    }
+    for (bool shuffle : {true, false}) {
+        music.player.mode = shuffle ? "shuffle" : "all";
+        hud.setRehearsalSettings({.locked = !shuffle});
+        draw();
+        hud.action("settings:rehearsal:vocals");
+        if (music.player.continuousMix != "off" || hud.modal != "settings" ||
+            hasAction(hud.hits, "settings:rehearsal:vocals") ||
+            hasAction(hud.hits, "settings:rehearsal:noDrums")) {
+            return false;
+        }
+    }
+    return true;
+#endif
+}
+
 static bool checkSettingsCategoryHighlight(Host &host, Glyphs &glyphs, const QJsonObject &content) {
     MusicLibrary music(&host, content);
     NativeHud hud(&host, &glyphs, &music, {});
@@ -14309,6 +14527,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
     ok &= record("acoustic tuning", checkAcousticTuning(host, glyphs, content));
     ok &= record("settings category highlight", checkSettingsCategoryHighlight(host, glyphs, content));
+    ok &= record("rehearsal settings and continuous mix", checkRehearsalSettings(host, glyphs, content));
     ok &= record("settings floating dropdown", checkSettingsDropdown(host, glyphs, content));
     ok &= record("desktop settings fade", checkDesktopSettingsFade(host, glyphs, content));
 #endif
@@ -14465,6 +14684,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("player bar", checkPlayerBar(glyphs));
     ok &= record("modern player bar", checkModernPlayerBar(glyphs));
     ok &= record("player bar control layout", checkPlayerBarControlLayout(glyphs));
+    ok &= record("rehearsal entry", checkRehearsalEntry(root, glyphs, content));
     ok &= record("lyrics pointer reveal", checkLyricsPointerReveal(root, glyphs, content));
 
     QStringList providers;
@@ -15986,6 +16206,10 @@ int main(int argc, char **argv) {
         return checkPlaybackFollowGuard(host, content) ? 0 : 1;
     }
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS) || (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
+    if (application.arguments().contains("--rehearsal-entry")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkRehearsalEntry(root, glyphs, content) ? 0 : 1;
+    }
     if (application.arguments().contains("--distribution-settings")) {
         Host host(root, true);
         const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
@@ -15994,7 +16218,10 @@ int main(int argc, char **argv) {
     if (application.arguments().contains("--settings-category-highlight")) {
         Host host(root, true);
         const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
-        return checkSettingsCategoryHighlight(host, glyphs, content) && checkAcousticTuning(host, glyphs, content) ? 0 : 1;
+        return checkSettingsCategoryHighlight(host, glyphs, content) && checkRehearsalSettings(host, glyphs, content) &&
+                       checkAcousticTuning(host, glyphs, content)
+                   ? 0
+                   : 1;
     }
 #endif
     if (application.arguments().contains("--legacy-music-search")) {

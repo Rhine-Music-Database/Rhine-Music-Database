@@ -149,6 +149,7 @@ class Engine : public QObject {
     Q_INVOKABLE void wheelInput(double x, double y, double pixelDelta, double angleDelta);
     Q_INVOKABLE void adjustPlayer(QString control, double x, double width);
     Q_INVOKABLE void setGlassSeekExpanded(bool expanded);
+    Q_INVOKABLE void setRehearsalTransition(double sheet, double workspace);
     Q_INVOKABLE void setPerformancePanelBounds(QRectF bounds);
     Q_INVOKABLE void toggleFullscreen();
 #ifdef Q_OS_WIN
@@ -331,6 +332,7 @@ class Engine : public QObject {
     void impulseRequested();
     void pluginPackageRequested();
     void mvRequested();
+    void compactChanged(bool compact);
     void songMvRequested(QJsonObject track, QString videoID);
 
   protected:

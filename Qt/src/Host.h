@@ -92,7 +92,11 @@ class Host : public QObject {
     Q_INVOKABLE bool mediaLoad(QString url, bool alternative = false, double position = 0,
                                bool paused = false);
     bool mediaLoadWithCache(QString url, bool alternative, double position, bool paused,
-                            AudioPlayer::CacheOptions cacheOptions);
+                            AudioPlayer::CacheOptions cacheOptions, double initialFraction = -1.);
+#if RHINE_REHEARSAL
+    bool loadContinuousMix(const QString &path, const QString &preset, double position, bool paused,
+                           double pendingFraction);
+#endif
     MediaLoadFailure lastMediaLoadFailure() const {
         return lastMediaLoad;
     }

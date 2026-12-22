@@ -600,6 +600,7 @@ void NativeHud::detail(double width, double opacity) {
     const bool paged = !m_responsive.compact();
     const HudUi::Context ui{m_components, {design, dark, textScale()}};
     const auto &theme = ui.components;
+    const auto rehearsal = canRehearse() ? HudUi::Action{"逆向分析", "player:rehearsal"} : HudUi::Action{};
     const bool useGlass = !lyricsMode && modal.isEmpty() && !bounds.isEmpty();
     const bool appleGlass = useGlass && m_glassBackend == GlassBackend::Apple;
     const bool frosted = useGlass && m_glassBackend == GlassBackend::Frosted;
@@ -672,7 +673,7 @@ void NativeHud::detail(double width, double opacity) {
             button("查看封面 ↗", 60, 944 + footerShift, 260, 35, "viewer", 14);
         }
         if (lyricsMode) {
-            lyricsPanel(x, usable);
+            lyricsPanel(x, usable, SongDetailCard::paintRehearsal(ui, rehearsal, x + usable - 72, 280));
             restore();
             return;
         }
@@ -848,6 +849,7 @@ void NativeHud::detail(double width, double opacity) {
         m_responsive.setSong(card);
         return;
     }
+    actions.rehearsal = rehearsal;
     const auto bodyTop = SongDetailCard::paintOverview(card, ui);
     songOverviewBody(item, {x, bodyTop, usable, 898 - bodyTop});
     rule(x, 898, usable, 0.18);
@@ -910,14 +912,14 @@ void NativeHud::scrollAlbumRailTo(double y) {
 }
 
 /** 歌词内容、注音或宽度变化时排版；播放进度只更新可见行和滚动。 */
-void NativeHud::lyricsPanel(double x, double width) {
+void NativeHud::lyricsPanel(double x, double width, double actionInset) {
     const auto fontScale = lyricsFontScale();
     auto &player = m_music->player;
     auto &lyrics = player.lyrics;
     auto muted = ink();
     muted[3] = 0.45;
-    limited(player.current.value("title").toString(), x, 278, 20, width - 85, "demibold");
-    limited(player.current.value("artist").toString(), x, 310, 13, width - 85);
+    limited(player.current.value("title").toString(), x, 278, 20, width - 85 - actionInset, "demibold");
+    limited(player.current.value("artist").toString(), x, 310, 13, width - 85 - actionInset);
     button("关闭", x + width - 60, 278, 60, 40, "player:lyrics-close", 14);
     const auto currentProvider = player.current.value("provider").toString();
     if (currentProvider == "local" || currentProvider == "siren") {

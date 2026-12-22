@@ -69,6 +69,9 @@ struct SettingsCategory {
 
 const SettingsCategory SettingsCategories[]{
     {"playback", QStringLiteral("播放与音频"), "waveform"},
+#if RHINE_REHEARSAL
+    {"rehearsal", QStringLiteral("音乐工作室"), "music-note-list"},
+#endif
     {"lyrics", QStringLiteral("歌词"), "waveform"},
     {"interface", QStringLiteral("外观与操作"), "switch-2"},
     {"sources", QStringLiteral("音乐来源"), "music-note-list"},
@@ -100,6 +103,8 @@ QString settingsCategory(SettingsSchema::SectionId section, const QString &id = 
     case SectionId::Audio:
     case SectionId::Playback:
         return "playback";
+    case SectionId::Rehearsal:
+        return "rehearsal";
     case SectionId::Preferences:
         return "interface";
     case SectionId::Experimental:
@@ -637,7 +642,45 @@ void NativeHud::setSettingsSearch(const QString &text) {
     m_host->invalidate();
 }
 
+#if RHINE_REHEARSAL
+void NativeHud::setRehearsalSettings(RehearsalSettings settings) {
+    if (m_rehearsalSettings != settings) {
+        m_rehearsalSettings = std::move(settings);
+        if (modal == "settings") {
+            m_host->invalidate();
+        }
+    }
+}
+#endif
+
 bool NativeHud::categorizedSettingsAction(const QString &value) {
+#if RHINE_REHEARSAL
+    const auto mixPrefix = QStringLiteral("settings:rehearsal:");
+    if (modal == "settings" && m_settingsCategory == "rehearsal" && value.startsWith(mixPrefix)) {
+        const auto target = value.sliced(mixPrefix.size());
+        const auto &player = m_music->player;
+        const auto &settings = m_rehearsalSettings;
+        if (target == "off") {
+            emit rehearsalMixRequested(target);
+        } else if (!settings.locked && player.preferredMode() != "shuffle") {
+            if (target == "vocals" || target == "noDrums") {
+                if (settings.termsAccepted) {
+                    emit rehearsalMixRequested(target);
+                } else {
+                    m_pendingRehearsalMix = target;
+                    openModal("rehearsal-terms");
+                }
+            } else if (player.continuousMix != "off") {
+                if (target == "retry" && settings.failed && !settings.busy) {
+                    emit rehearsalRetryRequested();
+                } else if (target == "install" && settings.approvalRequired) {
+                    emit rehearsalInstallRequested();
+                }
+            }
+        }
+        return true;
+    }
+#endif
 #if RHINE_DSP
     if (modal == "tuning" && (value == "tuning:basic" || value == "tuning:advanced")) {
         if (m_tuningMode == value.sliced(7)) {
@@ -1414,6 +1457,79 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
             hit(rect.left(), rect.top(), rect.width(), rect.height(), action, hitLabel);
         }
     };
+
+#if RHINE_REHEARSAL
+    if (renderer == "rehearsal") {
+        const auto &player = m_music->player;
+        const auto &settings = m_rehearsalSettings;
+        const bool shuffle = player.preferredMode() == "shuffle";
+        const bool active = player.continuousMix != "off";
+        const double width = (body.width() - 16.) / 3.;
+        const auto choice = [&](int column, const QString &label, const QString &mix) {
+            const auto action = "settings:rehearsal:" + mix;
+            const bool selected = player.continuousMix == mix;
+            const bool enabled = mix == "off" || (!shuffle && !settings.locked);
+            const double x = body.left() + column * (width + 8.);
+            const double y = body.top() + vertical(12.);
+            if (m_contentSink) {
+                m_contentSink->action(selected ? label + QStringLiteral(" · 当前") : label,
+                                      enabled ? action : QString());
+            } else if (enabled) {
+                pluginButton(label, x, y, width, vertical(48.), action, 16., selected);
+            } else {
+                stroke({x, y, width, vertical(48.)}, line);
+                text(label, x + 8., y + vertical(12.), 16., "demibold", 0, muted);
+            }
+        };
+        choice(0, QStringLiteral("原声"), "off");
+        choice(1, QStringLiteral("清唱（含和声）"), "vocals");
+        choice(2, QStringLiteral("去鼓点"), "noDrums");
+
+        QString note;
+        if (shuffle) {
+            note = QStringLiteral("退出随机播放后，可开启清唱或去鼓点。");
+        } else if (settings.locked) {
+            note = QStringLiteral("单曲处理完成后可在音乐工作室切换播放模式。");
+        } else if (active && settings.approvalRequired) {
+            note = QStringLiteral("首次分轨需下载分析组件和基础模型，约 375 MiB。音频在本机处理。");
+        } else {
+            note = QStringLiteral("清唱和去鼓点会自动预处理下一首。切回原声可停止自动分轨。");
+        }
+        text(fit(note, 15, body.width(), "regular"), body.left(), body.top() + vertical(78.), 15.,
+             "regular", 0, muted);
+        if (active) {
+            const auto &download = settings.download;
+            const auto total = download.value("total").toDouble();
+            const auto fraction =
+                total > 0 ? std::clamp(download.value("received").toDouble() / total, 0., 1.) : 0.;
+            QString percent;
+            if (total > 0) {
+                percent = QString::number(int(fraction * 100)) + "%  ";
+            } else if (settings.busy && !settings.approvalRequired && download.isEmpty()) {
+                percent = QString::number(settings.percent) + "%  ";
+            }
+            limited(percent + settings.status, body.left(), body.top() + vertical(114.), 16., body.width(),
+                    "demibold");
+            if (!download.isEmpty()) {
+                if (total > 0 && !m_contentSink) {
+                    const auto accent = glassAccent({0.835, 0.639, 0.282, 1});
+                    fill(body.left(), body.top() + vertical(148.), body.width(), vertical(4.), line);
+                    fill(body.left(), body.top() + vertical(148.), body.width() * fraction, vertical(4.),
+                         accent);
+                }
+                limited(download.value("speed").toString() + "    " + download.value("eta").toString(),
+                        body.left(), body.top() + vertical(164.), 15., body.width(), "regular");
+            } else if (settings.approvalRequired) {
+                button(QStringLiteral("安装分析组件"), body.left(), body.top() + vertical(152.), 180.,
+                       vertical(44.), "settings:rehearsal:install", 15);
+            } else if (settings.failed && !settings.busy) {
+                button(QStringLiteral("重试"), body.left(), body.top() + vertical(152.), 112.,
+                       vertical(44.), "settings:rehearsal:retry", 15);
+            }
+        }
+        return;
+    }
+#endif
 
     if (renderer == "output-status") {
         const auto diagnostics = m_host->playbackSnapshot();

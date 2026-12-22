@@ -77,6 +77,10 @@ Item {
             guideLoader.item.forceActiveFocus();
             return;
         }
+        if (rehearsalLoader.item) {
+            rehearsalLoader.item.forceActiveFocus();
+            return;
+        }
         if (settingsSearchInput.visible && rhine.state.settingsSearchFocus) {
             settingsSearchInput.forceActiveFocus();
             return;
@@ -1064,6 +1068,54 @@ Item {
             Keys.onReturnPressed: function (event) { submitSearch(event) }
             Keys.onEnterPressed: function (event) { submitSearch(event) }
             Keys.onEscapePressed: rhine.key("Escape", false)
+        }
+    }
+
+    // 未包含音乐工作室的发行包没有对应的 QML 类型，仅在桌面会话打开后按 URL 加载。
+    Loader {
+        id: rehearsalLoader
+        readonly property var session: typeof rhineRehearsal !== "undefined" ? rhineRehearsal : null
+        readonly property bool requested: session !== null && session.opened
+        readonly property real sheet: item ? item.sheetReveal : 0
+        readonly property real workspace: item ? item.workReveal : 0
+        onSheetChanged: rhine.setRehearsalTransition(sheet, workspace)
+        onWorkspaceChanged: rhine.setRehearsalTransition(sheet, workspace)
+        anchors.fill: parent
+        z: 900
+        focus: requested
+        onLoaded: {
+            item.nativeDragStarted.connect(() => rhine.pointer("pointercancel", 0, 0));
+            item.forceActiveFocus();
+        }
+        Component.onCompleted: if (requested) syncSource()
+        onRequestedChanged: syncSource()
+        function syncSource() {
+            if (!requested) {
+                source = "";
+                overlay.focusInputLayer();
+                return;
+            }
+            if (source.toString() !== "")
+                return;
+            setSource("Rehearsal.qml", {
+                session: rehearsalLoader.session,
+                motionEnabled: Qt.binding(() => rhine.state.reduced !== true),
+                sheetBounds: Qt.binding(() => {
+                    const rect = rhine.state.songDetailBounds;
+                    const scale = overlay.stageScale;
+                    return rect ? Qt.rect(rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale)
+                                : Qt.rect(0, 0, overlay.width, overlay.height);
+                }),
+                fontName: Qt.binding(() => rhineFontFamily),
+                host: Qt.binding(() => overlay.controlledHost ? rhineHostWindow : overlay.hostWindow),
+                compact: Qt.binding(() => overlay.compactLayout || overlay.width < overlay.height),
+                dark: Qt.binding(() => rhine.state.dark === true),
+                glass: Qt.binding(() => rhine.state.glassCase === true),
+                textScale: Qt.binding(() => overlay.textScale),
+                chromeHeight: Qt.binding(() => macTitleBarDragArea.visible ? macTitleBarDragArea.height
+                    : overlay.frameless && overlay.chromeHostWindow && overlay.chromeHostWindow.visibility !== Window.FullScreen ? 32 : 0),
+                barHeight: Qt.binding(() => Math.ceil(overlay.stageScale * (rhine.state.playerBounds ? 1080 - rhine.state.playerBounds.y : 102)))
+            });
         }
     }
 

@@ -26,6 +26,13 @@ set_source_files_properties(qml/ResultListInput.qml PROPERTIES QT_RESOURCE_ALIAS
 set_source_files_properties(qml/TouchInput.qml PROPERTIES QT_RESOURCE_ALIAS TouchInput.qml)
 set_source_files_properties(qml/LocalMusicDialogs.qml PROPERTIES QT_RESOURCE_ALIAS LocalMusicDialogs.qml)
 set_source_files_properties(qml/MvWindow.qml PROPERTIES QT_RESOURCE_ALIAS MvWindow.qml)
+set(RHINE_REHEARSAL_QML)
+if(RHINE_ENABLE_REHEARSAL)
+    foreach(component IN ITEMS Rehearsal RehearsalStage RehearsalTimeline RehearsalTrackList)
+        set_source_files_properties(qml/${component}.qml PROPERTIES QT_RESOURCE_ALIAS ${component}.qml)
+        list(APPEND RHINE_REHEARSAL_QML qml/${component}.qml)
+    endforeach()
+endif()
 set_source_files_properties(qml/MvWallpaper.qml PROPERTIES QT_RESOURCE_ALIAS MvWallpaper.qml)
 set_source_files_properties(qml/MvDesktopControls.qml PROPERTIES QT_RESOURCE_ALIAS MvDesktopControls.qml)
 if(NOT RHINE_DISTRIBUTION STREQUAL "appstore")
@@ -42,6 +49,7 @@ qt_add_qml_module(
     QML_FILES
     qml/Main.qml
     ${desktopVideoQml}
+    ${RHINE_REHEARSAL_QML}
     qml/TouchInput.qml
     qml/ResultListInput.qml
     qml/LocalMusicDialogs.qml

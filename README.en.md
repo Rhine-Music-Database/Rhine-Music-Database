@@ -12,6 +12,8 @@ Android repository: [Flutter repo](https://github.com/Rhine-Music-Database/Rhine
 
 Rhine Music Database provides plugin-based multi-source search, account sign-in, playback, synchronized lyrics, local music, and associated music videos (MVs).
 
+On Windows, macOS, and Linux, open the current track’s details or lyrics in landscape mode. Select **Reverse Analysis** next to the title to enter [Music Studio](docs/排练室.md). Install the optional local analysis tools in the player to isolate instruments, listen to vocals across the queue, or sing along with a pitch guide. You can also connect the Arknights desktop pet to show a band on your desktop.
+
 By default, it supports **Monster Siren Records** (official website audio source), **Apple Music**, and **Local Music**. Third-party music sources can be installed, enabled, or uninstalled via the Plugin Marketplace.
 
 The **iOS App Store / non-sideloaded build** supports **Apple Music** only (for other sources, use the unsigned IPA for sideloading). Download via [TestFlight](https://testflight.apple.com/join/cMMbbVKk).
@@ -23,6 +25,8 @@ The **iOS App Store / non-sideloaded build** supports **Apple Music** only (for 
 ![Panel Overview](Assets/previews/panel.webp)
 
 ## UI Previews
+
+Choose a theme under **Settings → Appearance & Controls → Theme**. **Rhine**, the default, uses square corners and solid panels. **Transparent** uses rounded buttons and supports Liquid Glass effects. See the [theme guidelines](docs/RHINE-VISUAL-DESIGN.md#主题与材质) (in Chinese).
 
 <table>
   <tr>
