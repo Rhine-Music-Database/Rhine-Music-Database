@@ -444,11 +444,22 @@ Host::Host(QString path, bool test, QObject *parent, bool service, PlaybackConne
     provider = m_musicProviders->defaultProvider();
 #ifdef RHINE_MUSICKIT
     if (!offline && !remote) {
-        AppleMusic::observe([owner = QPointer(this)] {
-            if (owner) emit owner->mediaChanged();
-        }, [owner = QPointer(this)] {
-            if (owner) emit owner->appleSubscriptionChanged();
-        });
+        AppleMusic::observe(
+            [owner = QPointer(this)] {
+                if (owner) {
+                    emit owner->mediaChanged();
+                }
+            },
+            [owner = QPointer(this)] {
+                if (owner) {
+                    emit owner->appleSubscriptionChanged();
+                }
+            },
+            [owner = QPointer(this)] {
+                if (owner) {
+                    emit owner->appleLibraryChanged();
+                }
+            });
     }
 #endif
     if (remote) {

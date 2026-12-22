@@ -395,7 +395,7 @@ jobs:
       - name: Check MusicKit mock, lyrics and playback
         shell: bash
         run: |
-          swiftc -D USE_MUSICKIT_MOCK Qt/appstore/MusicKit/{Resources,MusicService,MockMusicKitService,LyricFormats,LyricSources,PlaybackState}.swift Qt/tests/MusicKitChecks.swift -o "$RUNNER_TEMP/MusicKitChecks"
+          swiftc -D USE_MUSICKIT_MOCK Qt/appstore/MusicKit/{Resources,MusicService,MockMusicKitService,LyricFormats,LyricSources,PlaybackState,PlaylistOutParser,TrackMatcher,PlaylistImporter}.swift Qt/tests/MusicKitChecks.swift -o "$RUNNER_TEMP/MusicKitChecks"
           "$RUNNER_TEMP/MusicKitChecks"
       - name: Prepare iOS DSP compiler
         run: rustup target add aarch64-apple-ios

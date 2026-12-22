@@ -175,6 +175,7 @@ class Host : public QObject {
     void mediaChanged();
 #ifdef RHINE_MUSICKIT
     void appleSubscriptionChanged();
+    void appleLibraryChanged();
 #endif
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     void appleTransitionCommitted();

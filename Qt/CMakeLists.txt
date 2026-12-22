@@ -20,6 +20,7 @@ set_source_files_properties(qml/OnboardingInfoCard.qml PROPERTIES QT_RESOURCE_AL
 set_source_files_properties(qml/OnboardingOptionCard.qml PROPERTIES QT_RESOURCE_ALIAS OnboardingOptionCard.qml)
 set_source_files_properties(qml/OnboardingButton.qml PROPERTIES QT_RESOURCE_ALIAS OnboardingButton.qml)
 set_source_files_properties(qml/OnboardingHeroVisual.qml PROPERTIES QT_RESOURCE_ALIAS OnboardingHeroVisual.qml)
+set_source_files_properties(qml/PlaylistImportPage.qml PROPERTIES QT_RESOURCE_ALIAS PlaylistImportPage.qml)
 set_source_files_properties(qml/Overlay.qml PROPERTIES QT_RESOURCE_ALIAS Overlay.qml)
 set_source_files_properties(qml/ResultListInput.qml PROPERTIES QT_RESOURCE_ALIAS ResultListInput.qml)
 set_source_files_properties(qml/TouchInput.qml PROPERTIES QT_RESOURCE_ALIAS TouchInput.qml)
@@ -56,6 +57,7 @@ qt_add_qml_module(
     qml/OnboardingOptionCard.qml
     qml/OnboardingButton.qml
     qml/OnboardingHeroVisual.qml
+    qml/PlaylistImportPage.qml
     qml/Overlay.qml)
 
 # Qt Creator 的普通构建也交付完整应用，不能依赖运行目录里的 output/resources。

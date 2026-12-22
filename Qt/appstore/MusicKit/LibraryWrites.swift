@@ -48,12 +48,36 @@ enum LibraryWrites {
             try await library.edit(list, name: values.text("name"))
             return [:]
         case "/playlist/tracks":
-            let list = try await playlist(values.text("pid"), appendOnly: values.text("op") == "add")
-            let track = try await song(values.text("tracks"))
+            let pid = values.text("pid")
+            let list = try await playlist(pid, appendOnly: values.text("op") == "add")
+            let trackID = values.text("tracks")
             try Task.checkCancellation()
             if values.text("op") == "add" {
-                try await library.add(track, to: list)
+                if !trackID.hasPrefix("library-") {
+                    let rawPlaylistID = try Resources.rawPlaylistID(pid)
+                    let safeTrackID = try Resources.identifier(trackID)
+                    do {
+                        _ = try await Catalog.fetch(
+                            "/v1/me/library/playlists/\(rawPlaylistID)/tracks",
+                            post: true,
+                            cacheSongs: false,
+                            body: ["data": [["id": safeTrackID, "type": "songs"]]]
+                        )
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        // 目录曲目优先走 REST 追加，避免从 JSON 反序列化的 Playlist 调用 library.add 触发 unsupported。
+                        let track = try await song(trackID)
+                        try Task.checkCancellation()
+                        try await library.add(track, to: list)
+                    }
+                } else {
+                    let track = try await song(trackID)
+                    try Task.checkCancellation()
+                    try await library.add(track, to: list)
+                }
             } else if values.text("op") == "del" {
+                let track = try await song(trackID)
                 // edit(items:) replaces the entire list. Never drop a truncated page,
                 // an unavailable item, a video or another copy of the same recording.
                 let loaded = try await list.with([.entries])

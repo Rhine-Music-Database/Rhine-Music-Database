@@ -575,6 +575,9 @@ QJsonObject NativeHud::state() const {
     if (!m_onboardingPage.isEmpty()) {
         result["onboarding"] = onboardingState();
     }
+    if (m_playlistImportVisible) {
+        result["playlistImportVisible"] = true;
+    }
     return result;
 }
 

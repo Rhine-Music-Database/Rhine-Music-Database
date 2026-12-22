@@ -10,6 +10,7 @@ final class LiveMusicKitService: MusicServiceProtocol {
     var changed: (() -> Void)?
 #if !USE_MUSICKIT_LOCAL
     var subscriptionChanged: (() -> Void)?
+    var libraryChanged: (() -> Void)?
 #endif
     private var observers = Set<AnyCancellable>()
     private var queueObserver: AnyCancellable?

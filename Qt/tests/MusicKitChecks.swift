@@ -261,6 +261,7 @@ struct MusicKitChecks {
 #endif
         checkQueueUpdates()
         try await checkLyrics()
+        try await checkNeteaseImport()
         let recommendations = try await Resources.recommendations { path in
             switch path {
             case "/v1/me/recommendations":
@@ -432,5 +433,625 @@ struct MusicKitChecks {
         state.reset()
         precondition(state.advance(to: second.entryID) == nil)
         print("MusicKit resource, queue handoff and playback state checks passed")
+    }
+
+    static func checkNeteaseImport() async throws {
+        // 1. PlaylistOut 请求构造与归因请求头规范校验。
+        let shareCopy = "分享歌单「深夜单曲循环」https://music.163.com/#/playlist?id=123456789（复制打开）"
+        let request = try PlaylistOutParser.makeRequest(for: shareCopy, clientVersion: "0.4.0")
+        precondition(request.url?.host == "playlistout-api.lengxiqwq.com")
+        precondition(request.url?.path == "/api/v1/resolve")
+        precondition(request.value(forHTTPHeaderField: "Accept") == "application/json, text/plain, */*")
+        precondition(request.value(forHTTPHeaderField: "User-Agent") == "PlaylistOut-RhineMusicDatabase/0.4.0 (mobile; ios)")
+        precondition(request.value(forHTTPHeaderField: "X-PlaylistOut-Client-Type") == "plugin")
+        precondition(request.value(forHTTPHeaderField: "X-PlaylistOut-Client-Id") == "rhine-music-database")
+        precondition(request.value(forHTTPHeaderField: "X-PlaylistOut-Client-Version") == "0.4.0")
+        precondition(request.value(forHTTPHeaderField: "X-PlaylistOut-Device-Class") == "mobile")
+        precondition(request.value(forHTTPHeaderField: "X-PlaylistOut-Host") == "ios")
+        precondition(PlaylistOutParser.normalizedClientVersion("bad version with spaces") == "0.4.0")
+        let customEndpoint = "https://resolver.example.com/v2/resolve"
+        precondition(PlaylistOutParser.resolveEndpoint(override: nil) == PlaylistOutParser.defaultEndpoint)
+        precondition(PlaylistOutParser.resolveEndpoint(override: customEndpoint) == customEndpoint)
+        precondition(PlaylistOutParser.resolveEndpoint(override: " \(customEndpoint) ") == customEndpoint)
+        precondition(PlaylistOutParser.resolveEndpoint(override: "http://resolver.example.com/x") == PlaylistOutParser.defaultEndpoint)
+        precondition(PlaylistOutParser.resolveEndpoint(override: "https://") == PlaylistOutParser.defaultEndpoint)
+        precondition(PlaylistOutParser.resolveEndpoint(override: "") == PlaylistOutParser.defaultEndpoint)
+        let prefixed = try Resources.rawPlaylistID("library-p.ABCDEFGH12")
+        let unprefixed = try Resources.rawPlaylistID("p.ABCDEFGH12")
+        precondition(prefixed == "p.ABCDEFGH12")
+        precondition(unprefixed == "p.ABCDEFGH12")
+        for bad in ["library-", "", "library-../x", "a/b"] {
+            do {
+                _ = try Resources.rawPlaylistID(bad)
+                preconditionFailure("rawPlaylistID accepted \(bad)")
+            } catch is MusicFailure {
+                continue
+            }
+        }
+
+        // 2. PlaylistOut Canonical JSON 解析、历史字段兼容与错误返回。
+        let canonicalJSON = Data(#"""
+            {
+              "success": true,
+              "data": {
+                "generator": "PlaylistOut",
+                "name": "我的最爱 & 精选",
+                "platform": "netease",
+                "id": "123",
+                "trackCount": 12,
+                "isPartial": true,
+                "tracks": [
+                  {
+                    "index": 1,
+                    "title": "晴天",
+                    "artist": "周杰伦, 阿信",
+                    "album": "叶惠美",
+                    "id": "1001",
+                    "isrc": "twk970300103",
+                    "durationMs": 269000
+                  }
+                ]
+              }
+            }
+            """#.utf8)
+        let parsedCanonical = try PlaylistOutParser.parseResponse(canonicalJSON)
+        precondition(parsedCanonical.name == "我的最爱 & 精选")
+        precondition(parsedCanonical.platform == "netease")
+        precondition(parsedCanonical.declaredTrackCount == 12)
+        precondition(parsedCanonical.isTruncated)
+        precondition(parsedCanonical.tracks.count == 1)
+        precondition(parsedCanonical.tracks[0].sourceId == "1001")
+        precondition(parsedCanonical.tracks[0].artists == ["周杰伦", "阿信"])
+        precondition(parsedCanonical.tracks[0].durationMs == 269000)
+        precondition(parsedCanonical.tracks[0].isrc == "TWK970300103")
+
+        let legacyJSON = Data(#"""
+            {
+              "name": "Legacy List",
+              "tracks": [
+                {"id": 2002, "name": "稻香", "artists": ["周杰倫"], "albumObj": {"name": "魔杰座"}, "duration": 223000}
+              ]
+            }
+            """#.utf8)
+        let parsedLegacy = try PlaylistOutParser.parseResponse(legacyJSON)
+        precondition(parsedLegacy.name == "Legacy List")
+        precondition(parsedLegacy.tracks[0].title == "稻香")
+        precondition(parsedLegacy.tracks[0].artists == ["周杰倫"])
+        precondition(parsedLegacy.tracks[0].album == "魔杰座")
+        precondition(parsedLegacy.tracks[0].durationMs == 223000)
+
+        let errorJSON = Data(#"{"success":false,"error":{"message":"歌单不存在或未公开"}}"#.utf8)
+        do {
+            _ = try PlaylistOutParser.parseResponse(errorJSON)
+            preconditionFailure("API error JSON should throw")
+        } catch ShareParseError.apiError(let message) {
+            precondition(message.contains("歌单不存在"))
+        }
+
+        // 真实 /api/v1/resolve 响应包裹层：data.kind + data.result.tracks。
+        let liveEnvelopeJSON = Data(#"""
+            {
+              "success": true,
+              "data": {
+                "kind": "playlist",
+                "platform": "netease",
+                "result": {
+                  "platform": "netease",
+                  "id": "18758868877",
+                  "name": "Applemusic",
+                  "trackCount": 486,
+                  "tracks": [
+                    {
+                      "index": 1,
+                      "title": "冰湖的凯旋礼 Triumph on the Ice",
+                      "artist": "HOYO-MiX",
+                      "album": "原神-悯宥慈怜之垠 Where Mercy Endures",
+                      "id": "3437733165",
+                      "durationMs": 232272
+                    }
+                  ]
+                }
+              }
+            }
+            """#.utf8)
+        let parsedLive = try PlaylistOutParser.parseResponse(liveEnvelopeJSON)
+        precondition(parsedLive.playlistId == "18758868877")
+        precondition(parsedLive.name == "Applemusic")
+        precondition(parsedLive.platform == "netease")
+        precondition(parsedLive.declaredTrackCount == 486)
+        precondition(parsedLive.isTruncated)
+        precondition(parsedLive.tracks.count == 1)
+        precondition(parsedLive.tracks[0].title == "冰湖的凯旋礼 Triumph on the Ice")
+
+        let nonPlaylistJSON = Data(#"{"success":true,"data":{"kind":"song","platform":"netease","result":{"id":"1"}}}"#.utf8)
+        do {
+            _ = try PlaylistOutParser.parseResponse(nonPlaylistJSON)
+            preconditionFailure("Non-playlist kind should throw")
+        } catch ShareParseError.apiError(let message) {
+            precondition(message.contains("song"))
+        }
+
+        // 3. 搜索词净化与版本误判防护。
+        let decoratedSource = SourceTrack(
+            sourceId: "d1",
+            title: "红玫瑰 (粤语版) (电影《红玫瑰》插曲)",
+            artists: ["陈奕迅"]
+        )
+        let decoratedQueries = TrackMatcher.searchQueries(for: decoratedSource)
+        precondition(decoratedQueries.first?.term == "红玫瑰 陈奕迅")
+        precondition(decoratedQueries.first?.includesArtist == true)
+
+        // 双语拼接标题（如 OST）：自动拆分中英文检索词并匹配单语标题候选。
+        let bilingualSource = SourceTrack(
+            sourceId: "ost1",
+            title: "冰湖的凯旋礼 Triumph on the Ice",
+            artists: ["HOYO-MiX"],
+            album: "原神-悯宥慈怜之垠 Where Mercy Endures",
+            durationMs: 232272
+        )
+        let bilingualQueries = TrackMatcher.searchQueries(for: bilingualSource).map(\.term)
+        precondition(bilingualQueries.contains("冰湖的凯旋礼 HOYO-MiX"))
+        precondition(bilingualQueries.contains("Triumph on the Ice HOYO-MiX"))
+        let cnOnlyCand = CatalogCandidate(
+            catalogId: "am-ost-cn",
+            title: "冰湖的凯旋礼",
+            artistName: "HOYO-MiX",
+            albumTitle: "原神-悯宥慈怜之垠",
+            durationMs: 232200
+        )
+        let enOnlyCand = CatalogCandidate(
+            catalogId: "am-ost-en",
+            title: "Triumph on the Ice",
+            artistName: "HOYO-MiX",
+            albumTitle: "Where Mercy Endures",
+            durationMs: 232300
+        )
+        for cand in [cnOnlyCand, enOnlyCand] {
+            if case .matched(let winner, let confidence, _) = TrackMatcher.bestMatch(
+                for: bilingualSource,
+                among: [cand]
+            ) {
+                precondition(winner.catalogId == cand.catalogId && confidence == .high)
+            } else {
+                preconditionFailure("Bilingual OST title should match monolingual candidate: \(cand.title)")
+            }
+        }
+
+        // 普通歌名含 Live / Cover 不得被误判为现场或翻唱版。
+        precondition(TrackMatcher.extractVersionTags(from: "Live Forever").isEmpty)
+        precondition(TrackMatcher.extractVersionTags(from: "Cover Me").isEmpty)
+        precondition(TrackMatcher.extractVersionTags(from: "晴天 (Live)") == [.live])
+        precondition(TrackMatcher.extractVersionTags(from: "晴天 - Live") == [.live])
+
+        // 4. 歌曲匹配门控与跨语种/多歌手改进。
+        let studioSource = SourceTrack(
+            sourceId: "s1",
+            title: "晴天",
+            artists: ["周杰伦"],
+            album: "叶惠美",
+            durationMs: 269000
+        )
+        let exactTrad = CatalogCandidate(
+            catalogId: "am1",
+            title: "晴天",
+            artistName: "周傑倫",
+            albumTitle: "葉惠美",
+            durationMs: 269500,
+            isrc: "TWK970300103"
+        )
+        let liveVersion = CatalogCandidate(
+            catalogId: "am2",
+            title: "晴天 (Live)",
+            artistName: "周杰伦",
+            albumTitle: "演唱会",
+            durationMs: 269000
+        )
+        let remixVersion = CatalogCandidate(
+            catalogId: "am3",
+            title: "晴天 (Remix)",
+            artistName: "周杰伦",
+            albumTitle: "叶惠美",
+            durationMs: 269000
+        )
+        let instrumentalVersion = CatalogCandidate(
+            catalogId: "am4",
+            title: "晴天 (伴奏)",
+            artistName: "周杰伦",
+            albumTitle: "叶惠美",
+            durationMs: 269000
+        )
+        let unplayable = CatalogCandidate(
+            catalogId: "am5",
+            title: "晴天",
+            artistName: "周杰伦",
+            albumTitle: "叶惠美",
+            durationMs: 269000,
+            isPlayable: false
+        )
+        precondition(TrackMatcher.evaluate(source: studioSource, candidate: liveVersion).rejectReason == .versionMismatch)
+        precondition(TrackMatcher.evaluate(source: studioSource, candidate: remixVersion).rejectReason == .versionMismatch)
+        precondition(TrackMatcher.evaluate(source: studioSource, candidate: instrumentalVersion).rejectReason == .versionMismatch)
+        precondition(TrackMatcher.evaluate(source: studioSource, candidate: unplayable).rejectReason == .unplayable)
+        if case .matched(let winner, let confidence, _) = TrackMatcher.bestMatch(
+            for: studioSource,
+            among: [liveVersion, remixVersion, instrumentalVersion, unplayable, exactTrad]
+        ) {
+            precondition(winner.catalogId == "am1" && confidence == .high)
+        } else {
+            preconditionFailure("Should match traditional Chinese exact candidate")
+        }
+
+        // 多歌手源歌单（Apple Music 仅标主唱）仍应高分命中。
+        let multiArtistSource = SourceTrack(
+            sourceId: "sm1",
+            title: "屋顶",
+            artists: ["周杰伦", "温岚", "方文山"],
+            durationMs: 318000
+        )
+        let leadOnlyCand = CatalogCandidate(
+            catalogId: "am-lead",
+            title: "屋顶",
+            artistName: "周傑倫",
+            albumTitle: "精选集",
+            durationMs: 318200
+        )
+        if case .matched(let winner, _, _) = TrackMatcher.bestMatch(for: multiArtistSource, among: [leadOnlyCand]) {
+            precondition(winner.catalogId == "am-lead")
+        } else {
+            preconditionFailure("Lead artist match should succeed for multi-artist source tracks")
+        }
+
+        // 带歌手检索出的跨语种结果（周杰伦 ↔ Jay Chou）即使专辑名为拼音也应命中。
+        let crossScriptFromArtistQuery = CatalogCandidate(
+            catalogId: "am-cross",
+            title: "晴天",
+            artistName: "Jay Chou",
+            albumTitle: "Ye Hui Mei",
+            durationMs: 269200,
+            fromArtistQuery: true
+        )
+        if case .matched(let winner, _, _) = TrackMatcher.bestMatch(
+            for: studioSource,
+            among: [crossScriptFromArtistQuery]
+        ) {
+            precondition(winner.catalogId == "am-cross")
+        } else {
+            preconditionFailure("Cross-script candidate from artist query should match")
+        }
+
+        // 缺失时长且专辑不同时仍应匹配成功。
+        let noDurationSource = SourceTrack(sourceId: "s-nd", title: "晴天", artists: ["周杰伦"], album: "单曲")
+        let noDurationCand = CatalogCandidate(catalogId: "am-nd", title: "晴天", artistName: "周杰伦", albumTitle: "叶惠美")
+        if case .matched(let winner, _, _) = TrackMatcher.bestMatch(for: noDurationSource, among: [noDurationCand]) {
+            precondition(winner.catalogId == "am-nd")
+        } else {
+            preconditionFailure("Missing duration and different album should still match")
+        }
+
+        // 短标题必须精确一致。
+        let shortSource = SourceTrack(sourceId: "s-short", title: "光", artists: ["陈粒"], durationMs: 140000)
+        let shortWrong = CatalogCandidate(catalogId: "am-sw", title: "光年", artistName: "陈粒", durationMs: 140000)
+        precondition(TrackMatcher.evaluate(source: shortSource, candidate: shortWrong).rejectReason == .lowConfidence)
+
+        // Remastered 允许匹配但分数略低于原版。
+        let remasterSource = SourceTrack(
+            sourceId: "s-rm",
+            title: "Bohemian Rhapsody",
+            artists: ["Queen"],
+            album: "A Night at the Opera",
+            durationMs: 354000
+        )
+        let remasterCand = CatalogCandidate(
+            catalogId: "am-rm",
+            title: "Bohemian Rhapsody (2011 Remaster)",
+            artistName: "Queen",
+            albumTitle: "A Night at the Opera",
+            durationMs: 354500
+        )
+        let plainCand = CatalogCandidate(
+            catalogId: "am-plain",
+            title: "Bohemian Rhapsody",
+            artistName: "Queen",
+            albumTitle: "A Night at the Opera",
+            durationMs: 354200
+        )
+        let remasterScore = TrackMatcher.evaluate(source: remasterSource, candidate: remasterCand).score
+        let plainScore = TrackMatcher.evaluate(source: remasterSource, candidate: plainCand).score
+        precondition(remasterScore >= TrackMatcher.autoAcceptThreshold && plainScore >= remasterScore)
+
+        // 5. ISRC 快速通道、单次查询容错、三层去重与空目标不建歌单。
+        struct FakeImportBackend: PlaylistImportBackend {
+            let isrcByCode: [String: [CatalogCandidate]]
+            let catalogByQuery: [String: [CatalogCandidate]]
+            let failQueries: Set<String>
+            let existing: ExistingTrackIndex
+            let recordFavorites: @Sendable ([String]) -> Void
+            let recordCreate: @Sendable (String, [String]) -> Void
+            let recordAppend: @Sendable (String, [String]) -> Void
+            var failFavoriteWriteMessage: String? = nil
+            var failAppendWriteMessage: String? = nil
+
+            func lookupByISRC(_ isrc: String) async throws -> [CatalogCandidate] {
+                return isrcByCode[isrc] ?? []
+            }
+
+            func searchCatalog(query: String, limit: Int) async throws -> [CatalogCandidate] {
+                if failQueries.contains(query) {
+                    throw URLError(.timedOut)
+                }
+                return catalogByQuery[query] ?? []
+            }
+
+            func existingFavoritesIndex(candidateCatalogIDs: [String]) async throws -> ExistingTrackIndex {
+                return existing
+            }
+
+            func addToFavorites(
+                candidates: [CatalogCandidate],
+                onProgress: @Sendable (Int, String) -> Void
+            ) async throws -> BatchWriteResult {
+                if let failureMessage = failFavoriteWriteMessage {
+                    return BatchWriteResult(
+                        succeededCount: 0,
+                        failed: candidates.map { FailedWriteEntry(candidate: $0, message: failureMessage) }
+                    )
+                }
+                recordFavorites(candidates.map(\.catalogId))
+                var processed = 0
+                for candidate in candidates {
+                    processed += 1
+                    onProgress(processed, candidate.title)
+                }
+                return BatchWriteResult(succeededCount: candidates.count, failed: [])
+            }
+
+            func createPlaylistAndAdd(
+                name: String,
+                description: String,
+                candidates: [CatalogCandidate],
+                onProgress: @Sendable (Int, String) -> Void
+            ) async throws -> PlaylistWriteResult {
+                recordCreate(name, candidates.map(\.catalogId))
+                var processed = 0
+                for candidate in candidates {
+                    processed += 1
+                    onProgress(processed, candidate.title)
+                }
+                return PlaylistWriteResult(
+                    playlistID: "library-p.created",
+                    playlistName: name,
+                    succeededCount: candidates.count,
+                    failed: []
+                )
+            }
+
+            func appendToPlaylist(
+                playlistID: String,
+                candidates: [CatalogCandidate],
+                onProgress: @Sendable (Int, String) -> Void
+            ) async throws -> BatchWriteResult {
+                if let failureMessage = failAppendWriteMessage {
+                    return BatchWriteResult(
+                        succeededCount: 0,
+                        failed: candidates.map { FailedWriteEntry(candidate: $0, message: failureMessage) }
+                    )
+                }
+                recordAppend(playlistID, candidates.map(\.catalogId))
+                var processed = 0
+                for candidate in candidates {
+                    processed += 1
+                    onProgress(processed, candidate.title)
+                }
+                return BatchWriteResult(succeededCount: candidates.count, failed: [])
+            }
+        }
+
+        let sourceA = SourceTrack(
+            sourceId: "1",
+            title: "晴天",
+            artists: ["周杰伦"],
+            album: "叶惠美",
+            durationMs: 269000,
+            isrc: "TWK970300103"
+        )
+        let sourceADup = SourceTrack(sourceId: "1", title: "晴天", artists: ["周杰伦"], album: "叶惠美", durationMs: 269000)
+        let sourceB = SourceTrack(sourceId: "2", title: "稻香", artists: ["周杰伦"], album: "魔杰座", durationMs: 223000)
+        let sourceBDupISRC = SourceTrack(sourceId: "3", title: "稻香 - 纪念版", artists: ["周杰伦"], album: "精选", durationMs: 223100)
+        let sourceMiss = SourceTrack(sourceId: "4", title: "完全不存在的曲目xyz", artists: ["无名氏"], durationMs: 180000)
+
+        let candA = CatalogCandidate(catalogId: "id-a", title: "晴天", artistName: "周杰伦", albumTitle: "叶惠美", durationMs: 269000, isrc: "TWK970300103")
+        let candB1 = CatalogCandidate(catalogId: "id-b1", title: "稻香", artistName: "周杰伦", albumTitle: "魔杰座", durationMs: 223000, isrc: "ISRC-B")
+        let candB2 = CatalogCandidate(catalogId: "id-b2", title: "稻香 - 纪念版", artistName: "周杰伦", albumTitle: "精选", durationMs: 223000, isrc: "isrc-b")
+
+        final class OrderRecorder: @unchecked Sendable {
+            var favoriteIDs = [String]()
+            var createdIDs = [String]()
+            var appendedPlaylistID = ""
+            var appendedIDs = [String]()
+            var createCallCount = 0
+        }
+        let recorder = OrderRecorder()
+
+        let fakeBackend = FakeImportBackend(
+            isrcByCode: ["TWK970300103": [candA]],
+            catalogByQuery: [
+                "稻香": [candB1],
+                "稻香 - 纪念版 周杰伦": [candB2],
+            ],
+            // 模拟带歌手检索词超时，验证自动回退到纯歌名检索仍可命中。
+            failQueries: ["稻香 周杰伦"],
+            existing: ExistingTrackIndex(isrcs: ["TWK970300103"]),
+            recordFavorites: { ids in recorder.favoriteIDs = ids },
+            recordCreate: { _, _ in preconditionFailure("Favorites import must not create a playlist") },
+            recordAppend: { _, _ in preconditionFailure("Favorites import must not append to a playlist") }
+        )
+        let favPlaylist = ParsedPlaylist(
+            playlistId: "1",
+            name: "测试歌单",
+            declaredTrackCount: 5,
+            tracks: [sourceA, sourceADup, sourceB, sourceBDupISRC, sourceMiss],
+            isTruncated: false
+        )
+        let favReport = try await PlaylistImporter.run(playlist: favPlaylist, target: .favorites, backend: fakeBackend)
+        precondition(favReport.sourceDuplicatesCount == 1)
+        precondition(favReport.matchDuplicatesCount == 1)
+        precondition(favReport.alreadyInTargetCount == 1)
+        precondition(favReport.writtenCount == 1)
+        precondition(favReport.unmatched.count == 1)
+
+        // 验证“喜爱歌曲”按倒序写入、新歌单按正序写入。
+        let orderBackend = FakeImportBackend(
+            isrcByCode: ["TWK970300103": [candA]],
+            catalogByQuery: ["稻香": [candB1]],
+            failQueries: ["稻香 周杰伦"],
+            existing: ExistingTrackIndex(),
+            recordFavorites: { ids in recorder.favoriteIDs = ids },
+            recordCreate: { _, ids in
+                recorder.createCallCount += 1
+                recorder.createdIDs = ids
+            },
+            recordAppend: { pid, ids in
+                recorder.appendedPlaylistID = pid
+                recorder.appendedIDs = ids
+            }
+        )
+        let orderPlaylist = ParsedPlaylist(
+            playlistId: "order",
+            name: "顺序验证",
+            declaredTrackCount: 2,
+            tracks: [sourceA, sourceB],
+            isTruncated: false
+        )
+        _ = try await PlaylistImporter.run(playlist: orderPlaylist, target: .favorites, backend: orderBackend)
+        precondition(recorder.favoriteIDs == ["id-b1", "id-a"])
+        _ = try await PlaylistImporter.run(
+            playlist: orderPlaylist,
+            target: .newPlaylist(name: "顺序验证", description: ""),
+            backend: orderBackend
+        )
+        precondition(recorder.createdIDs == ["id-a", "id-b1"])
+
+        // 全未匹配时不创建空播放列表。
+        let emptyReport = try await PlaylistImporter.run(
+            playlist: ParsedPlaylist(playlistId: "2", name: "空", declaredTrackCount: 1, tracks: [sourceMiss], isTruncated: false),
+            target: .newPlaylist(name: "不应创建", description: ""),
+            backend: fakeBackend
+        )
+        precondition(emptyReport.createdPlaylistID == nil && emptyReport.writtenCount == 0)
+
+        // 验证手动搜索补录单曲行为：与批量导入复用同一套写入后端。
+        recorder.favoriteIDs = []
+        let singleFav = try await PlaylistImporter.addSingleTrack(
+            catalogId: "1440870596",
+            title: "勇者",
+            target: .favorites,
+            existingPlaylistID: nil,
+            backend: orderBackend
+        )
+        precondition(singleFav.createdPlaylistID == nil)
+        precondition(recorder.favoriteIDs == ["1440870596"])
+
+        recorder.createCallCount = 0
+        recorder.appendedPlaylistID = ""
+        recorder.appendedIDs = []
+        let singleAppend = try await PlaylistImporter.addSingleTrack(
+            catalogId: "1440870597",
+            title: "群青",
+            target: .newPlaylist(name: "补录歌单", description: ""),
+            existingPlaylistID: "library-p.existing",
+            backend: orderBackend
+        )
+        precondition(singleAppend.createdPlaylistID == "library-p.existing")
+        precondition(recorder.createCallCount == 0)
+        precondition(recorder.appendedPlaylistID == "library-p.existing")
+        precondition(recorder.appendedIDs == ["1440870597"])
+
+        recorder.createCallCount = 0
+        recorder.createdIDs = []
+        let singleCreate = try await PlaylistImporter.addSingleTrack(
+            catalogId: "1440870598",
+            title: "夜に駆ける",
+            target: .newPlaylist(name: "新补录歌单", description: ""),
+            existingPlaylistID: nil,
+            backend: orderBackend
+        )
+        precondition(singleCreate.createdPlaylistID == "library-p.created")
+        precondition(recorder.createCallCount == 1)
+        precondition(recorder.createdIDs == ["1440870598"])
+
+        let failingBackend = FakeImportBackend(
+            isrcByCode: [:],
+            catalogByQuery: [:],
+            failQueries: [],
+            existing: ExistingTrackIndex(),
+            recordFavorites: { _ in },
+            recordCreate: { _, _ in },
+            recordAppend: { _, _ in },
+            failFavoriteWriteMessage: "模拟喜爱写入失败",
+            failAppendWriteMessage: "模拟歌单追加失败"
+        )
+        var didThrowFavorite = false
+        do {
+            _ = try await PlaylistImporter.addSingleTrack(
+                catalogId: "1440870599",
+                title: "失败用例",
+                target: .favorites,
+                backend: failingBackend
+            )
+        } catch {
+            didThrowFavorite = error.localizedDescription.contains("模拟喜爱写入失败")
+        }
+        precondition(didThrowFavorite)
+
+        try checkManualImportAddContract()
+        print("PlaylistOut parser, track matcher and playlist importer checks passed")
+    }
+
+    /// 回归契约检查：确保手动补录与批量导入共用统一写入后端，避免回退到不支持的 PUT 或 REST 反序列化 Playlist.add。
+    private static func checkManualImportAddContract() throws {
+        let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        func load(_ relativePath: String) throws -> String {
+            let url = root.appendingPathComponent(relativePath)
+            guard FileManager.default.fileExists(atPath: url.path) else {
+                fputs("FAIL: missing file for contract check: \(relativePath)\n", stderr)
+                exit(1)
+            }
+            return try String(contentsOf: url, encoding: .utf8)
+        }
+
+        let catalog = try load("Qt/appstore/MusicKit/Catalog.swift")
+        let libraryWrites = try load("Qt/appstore/MusicKit/LibraryWrites.swift")
+        let backend = try load("Qt/appstore/MusicKit/AppleMusicImportBackend.swift")
+        let engine = try load("Qt/src/Engine.cpp")
+
+        var violations = [String]()
+        if catalog.contains("method: String? = nil") || catalog.contains("httpMethod = method") {
+            violations.append("Catalog.swift exposes arbitrary HTTP method (e.g. PUT) through MusicDataRequest")
+        }
+        if libraryWrites.contains("/v1/me/ratings/songs/") || libraryWrites.contains("method: \"PUT\"") {
+            violations.append("LibraryWrites.swift falls back to PUT /v1/me/ratings/songs/ which masks /v1/me/favorites errors")
+        }
+        if backend.contains("/v1/me/ratings/songs/") || backend.contains("method: \"PUT\"") {
+            violations.append("AppleMusicImportBackend.swift falls back to PUT /v1/me/ratings/songs/")
+        }
+        if !libraryWrites.contains("/v1/me/library/playlists/") {
+            violations.append("LibraryWrites.swift /playlist/tracks add does not append via REST /v1/me/library/playlists/.../tracks before library.add")
+        }
+        if libraryWrites.contains("pid.dropFirst(8)") {
+            violations.append("LibraryWrites.swift strips the library- prefix from pid by a fixed length instead of Resources.rawPlaylistID")
+        }
+        if !libraryWrites.contains("Resources.rawPlaylistID(pid)") {
+            violations.append("LibraryWrites.swift /playlist/tracks add does not derive the REST playlist id with Resources.rawPlaylistID")
+        }
+        if !engine.contains("importAddTrack") {
+            violations.append("Engine.cpp addImportSearchTrack does not route through unified importAddTrack backend")
+        }
+        if !catalog.contains("case \"importAddTrack\":") {
+            violations.append("Catalog.swift does not handle importAddTrack")
+        }
+        if !violations.isEmpty {
+            fputs("FAIL: manual import add regression detected:\n- " + violations.joined(separator: "\n- ") + "\n", stderr)
+            exit(1)
+        }
     }
 }

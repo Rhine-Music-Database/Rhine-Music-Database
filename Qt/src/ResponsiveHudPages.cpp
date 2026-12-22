@@ -1718,6 +1718,12 @@ double ResponsiveHudLayout::library(ResponsiveHudCanvas &c, const QJsonObject &s
         if (s["canCreatePlaylist"].toBool()) {
             c.button({20, y, 353, 44}, "+ 创建歌单", "music:create-playlist");
             y += 60;
+#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
+            if (s["provider"].toString() == "apple") {
+                c.button({20, y, 353, 44}, "导入外部歌单", "music:apple-import-netease");
+                y += 60;
+            }
+#endif
         }
         return y + m_scroll + 20;
     }

@@ -181,6 +181,12 @@ NativeApplication::NativeApplication(Host *host, Glyphs *glyphs, NativeScene *sc
     connect(&music, &MusicLibrary::invalidated, host, &Host::invalidate);
 #ifdef RHINE_MUSICKIT
     connect(host, &Host::appleSubscriptionChanged, &music, &MusicLibrary::refreshAccountFeatures);
+    connect(host, &Host::appleLibraryChanged, this, [this] {
+        // 导入网易云歌单会直接写入 Apple Music，先清空接口缓存再刷新个人资料库与歌单。
+        m_host->appleResponses.clear();
+        music.refreshPersonal(1);
+        music.refreshApplePlaylists();
+    });
 #endif
     connect(&music, &MusicLibrary::pluginLoginSucceeded, this, [this] {
 #ifdef RHINE_MUSICKIT
