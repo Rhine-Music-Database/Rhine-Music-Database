@@ -75,9 +75,11 @@ bool hideRecordForShortSongPage(const QJsonObject &frame) {
     // 高度是 m_height - 424，而 m_height = 393 / aspect。唱片区至少要让出表头（60 + 48 = 108）
     // 才算可用：393 / aspect - 424 >= 108 → aspect <= 393 / 532 = 0.7387，取 0.739 为上界。
     constexpr double recordHiddenAboveAspect = 0.739;
+    // 帧里没有 aspect 时无法判断空间是否足够，保持原绘制，不隐藏唱片。
+    const QJsonValue aspect = frame.value("aspect");
     return frame.value("mobileHud").toBool() && frame.value("mode") == "detail" &&
            !frame.value("viewer").toBool() && frame.value("songPanelTop").toDouble() > 0. &&
-           frame.value("aspect").toDouble(1.) > recordHiddenAboveAspect;
+           aspect.isDouble() && aspect.toDouble() > recordHiddenAboveAspect;
 }
 
 // 烘焙场景与最终合成共用唯一渲染入口。

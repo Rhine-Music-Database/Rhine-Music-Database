@@ -1113,6 +1113,9 @@ bool checkIssue148RecordGate() {
     frame = recordGateFrame148(.920);
     frame["mobileHud"] = false;
     expect("mobileHud=false", frame, false);
+    frame = recordGateFrame148(.920);
+    frame.remove("aspect");
+    expect("aspect missing", frame, false);
     return ok;
 }
 
