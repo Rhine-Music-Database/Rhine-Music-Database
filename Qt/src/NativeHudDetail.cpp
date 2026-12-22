@@ -126,6 +126,67 @@ QString localNumberWithTotal(const QJsonObject &track, const QString &numberKey,
     }
     return total > 0 ? QStringLiteral("共 %1").arg(total) : QString();
 }
+
+/**
+ * 竖屏歌曲操作面板只有 4 行空间，这里生成按重要性排序的本地文件摘要。
+ * 未知项直接省略而不是写“未知”，版权放最后，被截断时损失最小。
+ */
+QString localCompactSummary(const QJsonObject &track) {
+    QStringList technical;
+    const auto format = track["format"].toString().trimmed().toUpper();
+    if (!format.isEmpty()) {
+        technical.append(format);
+    }
+    if (track["bitDepth"].toInt() > 0) {
+        technical.append(localBitDepth(track["bitDepth"].toInt()));
+    }
+    if (track["sampleRate"].toInt() > 0) {
+        technical.append(localSampleRate(track["sampleRate"].toInt()));
+    }
+    if (qRound64(track["bitrate"].toDouble()) > 0) {
+        technical.append(localBitrate(track["bitrate"]));
+    }
+    if (track["channels"].toInt() > 0) {
+        technical.append(localChannels(track["channels"].toInt()));
+    }
+
+    QStringList archive;
+    const auto fileSize = track["fileSize"].toVariant().toLongLong();
+    if (fileSize > 0) {
+        archive.append(localFileSize(fileSize));
+    }
+    const auto date = track["date"].toString().trimmed();
+    if (!date.isEmpty()) {
+        archive.append(date);
+    }
+
+    QStringList position;
+    const auto trackPosition = localNumberWithTotal(track, "trackNumber", "trackTotal");
+    if (!trackPosition.isEmpty()) {
+        position.append(QStringLiteral("曲目 ") + trackPosition);
+    }
+    const auto discPosition = localNumberWithTotal(track, "discNumber", "discTotal");
+    if (!discPosition.isEmpty()) {
+        position.append(QStringLiteral("碟号 ") + discPosition);
+    }
+
+    QStringList lines;
+    const QList<QStringList> groups{technical, archive, position};
+    for (const auto &group : groups) {
+        if (!group.isEmpty()) {
+            lines.append(group.join(QStringLiteral(" · ")));
+        }
+    }
+    const auto copyright = track["copyright"].toString().trimmed();
+    if (!copyright.isEmpty()) {
+        lines.append(QStringLiteral("版权 ") + copyright);
+    }
+    // 标签全部缺失时退回文件路径，避免整块留空。
+    if (lines.isEmpty()) {
+        lines.append(track["path"].toString());
+    }
+    return lines.join('\n');
+}
 }
 
 HudUi::Canvas NativeHud::componentCanvas() {
@@ -718,6 +779,14 @@ void NativeHud::songAlbumPanel(double x, double width, const HudUi::Context &ui)
         m_albumScrollRail = rail.track;
         m_albumScrollThumb = rail.thumb;
     }
+}
+
+/** 竖屏详情的正文：本地曲目只给 4 行摘要，其余来源沿用 body()。 */
+QString NativeHud::mobileBody() const {
+    if (m_music->isLocal()) {
+        return localCompactSummary(m_music->current);
+    }
+    return body();
 }
 
 QString NativeHud::body() const {

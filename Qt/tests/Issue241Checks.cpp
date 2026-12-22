@@ -844,6 +844,55 @@ void checkRealFormatHud(Glyphs &glyphs) {
     finish();
 }
 
+// 竖屏歌曲操作面板的详情正文最多显示 4 行，本地文件信息必须在这 4 行内给出关键字段。
+void checkCompactFileSummary(Glyphs &glyphs) {
+    begin("F4b compact portrait song options keep the key local file facts within four lines");
+    const QByteArray before = issue241Fixture("rich24.flac");
+    Rig rig(glyphs, {{"rich24.flac", before}, {"comment-only.wav", issue241Fixture("comment-only.wav")}});
+    expect(rig.error.isEmpty() && rig.indexed && rig.music->local->songs().size() == 2,
+           "compact fixtures are indexed through the real local provider", rig.error + rig.music->local->status);
+    if (!rig.error.isEmpty() || !rig.indexed) {
+        finish();
+        return;
+    }
+    const double compactWidth = 393. * 1080 / 852;
+    const auto drawCompact = [&rig, compactWidth](const QJsonObject &song, double time) {
+        rig.music->current = song;
+        rig.music->tracks = {};
+        rig.music->albumLoaded = false;
+        rig.hud->tab = QStringLiteral("overview");
+        rig.hud->draw(QJsonObject{{"mode", "detail"}, {"detail", 1}}, compactWidth, time);
+        rig.hud->action(QStringLiteral("mobile:song-options"));
+        rig.hud->draw(QJsonObject{{"mode", "detail"}, {"detail", 1}}, compactWidth, time + 1);
+        return blobOf(drawnTexts(*rig.hud));
+    };
+
+    const auto flacBlob = drawCompact(rig.song(QStringLiteral("星河长夜")), 2000);
+    expect(flacBlob.contains(QStringLiteral("歌曲操作")), "compact draw actually opened the song options sheet", flacBlob);
+    expect(flacBlob.contains(QStringLiteral("FLAC")), "compact summary shows the container format", flacBlob);
+    expect(QRegularExpression(QStringLiteral("24\\s*bit"), QRegularExpression::CaseInsensitiveOption).match(flacBlob).hasMatch(),
+           "compact summary shows the 24-bit depth", flacBlob);
+    expect(QRegularExpression(QStringLiteral("48(?:\\.0+)?\\s*kHz"), QRegularExpression::CaseInsensitiveOption).match(flacBlob).hasMatch(),
+           "compact summary shows the 48 kHz sample rate", flacBlob);
+    expect(flacBlob.contains(QStringLiteral("立体声")), "compact summary shows the channel layout", flacBlob);
+    expect(mentionsFileSize(flacBlob, before.size()), "compact summary shows the real file size", flacBlob);
+    expect(flacBlob.contains(QStringLiteral("2010-01-24")), "compact summary shows the full release date", flacBlob);
+    expect(flacBlob.contains(QStringLiteral("星河音乐出版集团有限公司")),
+           "compact summary still reaches the copyright statement within four lines", flacBlob);
+    expect(!flacBlob.contains(QStringLiteral("文件信息")),
+           "compact summary spends no line on the fixed heading used by the desktop panel", flacBlob);
+
+    const auto wavBlob = drawCompact(rig.song(QStringLiteral("浅湾晨雾")), 2010);
+    expect(wavBlob.contains(QStringLiteral("WAV")) && wavBlob.contains(QStringLiteral("2022-06-18")),
+           "compact summary of a second local song shows its own format and date", wavBlob);
+    expect(!wavBlob.contains(QStringLiteral("星河音乐出版集团有限公司")),
+           "compact summary never borrows another song's copyright", wavBlob);
+    expect(!wavBlob.contains(QStringLiteral("未知")),
+           "compact summary omits unknown fields instead of printing placeholders", wavBlob);
+    expect(rig.requests.isEmpty(), "compact file summary performs no network requests", QString::number(rig.requests.size()));
+    finish();
+}
+
 void checkAggregateAndFourStates(Glyphs &glyphs) {
     begin("F5 album aggregation, four metadata states, refresh and row playback");
     const QByteArray rich = issue241Fixture("rich24.flac");
@@ -1043,6 +1092,7 @@ int main(int argc, char **argv) {
         checkAliasesAndInvalid("aliases/invalid");
         checkCacheUpgrade();
         checkRealFormatHud(glyphs);
+        checkCompactFileSummary(glyphs);
         checkAggregateAndFourStates(glyphs);
     } catch (const std::exception &error) {
         std::fprintf(stderr, "[#241 FAIL][harness] uncaught exception: %s\n", error.what());

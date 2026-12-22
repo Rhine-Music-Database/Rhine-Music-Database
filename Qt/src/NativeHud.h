@@ -773,6 +773,7 @@ class NativeHud : public QObject {
     void commentsPanel(double x, double width);
     double commentsListTop() const;
     QString body() const;
+    QString mobileBody() const;
     void container(double width, double opacity);
     void viewer(double width);
     std::array<double, 2> rowMotion(const QString &signature, int index);
