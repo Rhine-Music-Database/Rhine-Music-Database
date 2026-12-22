@@ -1,6 +1,6 @@
 #include "MusicApi.h"
 #include "ProviderRegistry.h"
-#include "SentryPlaybackFailure.h"
+#include "PlaybackFailureDiagnostics.h"
 #include <QJsonDocument>
 #include <QPointer>
 #include <QRegularExpression>
@@ -23,12 +23,12 @@ QJsonObject MusicApi::safeFailure(const QJsonObject &body, bool includePrevious)
         }
     }
     const auto failureReason =
-        RhineSentry::sanitizedPlaybackFailureReason(body["failureReason"].toString());
+        RhinePlaybackDiagnostics::sanitizedPlaybackFailureReason(body["failureReason"].toString());
     if (!failureReason.isEmpty()) {
         result["failureReason"] = failureReason;
     }
     const auto failureLayer =
-        RhineSentry::sanitizedPlaybackFailureLayer(body["failureLayer"].toString());
+        RhinePlaybackDiagnostics::sanitizedPlaybackFailureLayer(body["failureLayer"].toString());
     if (!failureLayer.isEmpty()) {
         result["failureLayer"] = failureLayer;
     }
