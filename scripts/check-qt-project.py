@@ -7,7 +7,12 @@ import re
 from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent
-# 这条守卫针对的是"本项目自己的源码里混进 Swift"，第三方目录、node_modules 与构建产物不算。
+# 仅 iOS 商店渠道的原生 MusicKit 适配层需要 Swift，普通渠道仍禁止引入。
+musickit = root / "Qt/appstore/MusicKit"
+music_sources = set(musickit.glob("*.swift"))
+ios_build = (root / "Qt/IOS.cmake").read_text(encoding="utf-8")
+for source in music_sources:
+    assert source.relative_to(root).as_posix() in ios_build or f"${{mk}}/{source.name}" in ios_build, source
 SKIPPED_DIRECTORIES = {
     ".git",
     ".workbuddy",
@@ -22,7 +27,9 @@ legacy_sources = []
 for folder, directories, files in os.walk(root):
     directories[:] = [name for name in directories if name not in SKIPPED_DIRECTORIES]
     for name in files:
-        if name.lower().endswith(".swift"):
+        if (name.lower().endswith(".swift")
+                and Path(folder) / name not in music_sources
+                and Path(folder) / name != root / "Qt/tests/MusicKitChecks.swift"):
             legacy_sources.append(str((Path(folder) / name).relative_to(root)))
 assert not legacy_sources, f"Legacy sources remain: {legacy_sources}"
 assert not (root / ".swift-format").exists()
@@ -44,8 +51,8 @@ cmake = (root / "CMakeLists.txt").read_text(encoding="utf-8")
 assert re.search(r"LANGUAGES\s+CXX", cmake) and not re.search(
     r"\bSwift\b|\.swift\b", cmake
 )
-for path in (root / "Qt/src").glob("*"):
-    if path.suffix in {".h", ".cpp"}:
+for path in (root / "Qt/src").rglob("*"):
+    if path.is_file() and path.suffix in {".h", ".cpp"}:
         source = path.read_text(encoding="utf-8")
         assert not re.search(
             r"JavaScriptCore|CoreGraphics|CoreText|<Metal/|<simd/", source
@@ -59,8 +66,8 @@ assert "<key>CFBundleIdentifier</key><string>@RHINE_APPLICATION_ID@</string>" in
 assert "<key>CFBundleExecutable</key><string>RhineMusicDatabase</string>" in plist
 runtime_sources = "\n".join(
     path.read_text(encoding="utf-8")
-    for path in (root / "Qt/src").glob("*")
-    if path.suffix in {".cpp", ".h", ".mm"}
+    for path in (root / "Qt/src").rglob("*")
+    if path.is_file() and path.suffix in {".cpp", ".h", ".mm"}
 )
 assert not re.search(r"QJSEngine|QJSValue|QWebEngine|QWebView", runtime_sources), (
     "Script runtime in native business"
@@ -88,8 +95,8 @@ assert (root / "Qt/src/PlatformWindows.cpp").exists()
 assert not (root / "output/RhineNativePanel.app").exists()
 assert not (root / "output/qt-reference").exists()
 result = {
-    "swift_source_files": 0,
-    "swift_compiler_required": False,
+    "swift_source_files": len(music_sources),
+    "swift_compiler_required": os.environ.get("RHINE_DISTRIBUTION") == "appstore",
     "build_and_test_aliases_removed": True,
 }
 output = root / "output/qt-source-audit.json"

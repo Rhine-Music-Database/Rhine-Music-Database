@@ -67,9 +67,10 @@ void NativeHud::playerBar(double width) {
     const auto liked = m_music->songLiked(player.current);
     state.liked = liked.value_or(false);
     state.likeKnown = liked.has_value();
-    state.canLike = state.hasTrack && (m_music->isSiren() || !m_music->uid.isEmpty()) &&
-                    !m_music->writeLoading && m_music->canMutate("/like") &&
-                    player.current.value("provider").toString(m_music->provider) == m_music->provider;
+    state.canLike = state.hasTrack && !m_music->writeLoading && m_music->canMutate("/like") &&
+                    player.current.value("provider").toString(m_music->provider) == m_music->provider &&
+                    (m_music->isSiren() || !m_music->uid.isEmpty() ||
+                     (m_music->isLocal() && player.current["kind"] == "song"));
     state.seekable = player.state["seekable"].toBool();
     state.applicationVolume = PlatformFeatures::ApplicationVolume;
     state.musicVideo = PlatformFeatures::MusicVideo;
@@ -193,7 +194,13 @@ void NativeHud::playerPanel(double x, double y, double width) {
     };
     canvas.image = [this](QString key, double left, double top, double w, double h) {
         // 队列卡片已把歌曲 URL 解析为 Host 缓存键，这里直接提交给 Canvas 取样。
-        image(key, left, top, w, h);
+        artworkImage(key, {left, top, w, h});
+    };
+    canvas.surface = [this](QRectF rect, QJsonArray color, HudUi::Shape shape) {
+        fillSurface(rect, color, shape);
+    };
+    canvas.centered = [this](QRectF rect, QString value, double size, QString weight, QJsonArray color) {
+        controlLabel(rect, value, size, weight, color);
     };
     m_queueScrollRail = player.queue.size() > PlaybackQueueCard::VisibleRows
                             ? PlaybackQueueCard::scrollRail(model)

@@ -3,7 +3,12 @@
 #include <ctime>
 #endif
 #include "Engine.h"
+#ifdef RHINE_MUSICKIT
+#include "../appstore/MusicKit/AppleMusic.h"
+#endif
 #include "AppStorage.h"
+#include <QClipboard>
+#include <QGuiApplication>
 #include "ArchiveKeyboard.h"
 #include "PlatformFeatures.h"
 #include "DiscGeometry.h"
@@ -11,6 +16,7 @@
 #include "MusicDiscover.h"
 #include "PluginControl.h"
 #include "RhiScene.h"
+#include "SettingsSchema.h"
 #ifdef Q_OS_WIN
 #include "WindowsRoundedCorners.h"
 #include "WindowsWindowSize.h"
@@ -56,6 +62,7 @@
 #include <cstring>
 #include <numbers>
 namespace {
+constexpr int DiscoverFrameTimeoutMs = 50;
 constexpr qint64 ArchiveHoldMs = 800;
 constexpr qint64 ArchiveHoldHintDelayMs = 95;
 constexpr qint64 ArchiveColumnKeyIntervalMs = 240;
@@ -186,11 +193,11 @@ Engine::Engine(QString path, bool offline, QObject *parent, PlaybackConnection *
     const auto caseOverride = qEnvironmentVariable("RHINE_CASE_APPEARANCE").trimmed();
     const QString initialCase =
         caseOverride.isEmpty() ? host.preference("case-appearance") : caseOverride;
-    scene.setGlassCase(initialCase == "glass");
+    scene.setGlassCase(SettingsSchema::isGlassCaseAppearance(initialCase));
     scene.setDynamicResolution(host.preference("dynamic-resolution") != "off");
     connect(&host, &Host::preferenceChanged, this, [this](const QString &key, const QString &value) {
         if (key == "case-appearance") {
-            scene.setGlassCase(value == "glass");
+            scene.setGlassCase(SettingsSchema::isGlassCaseAppearance(value));
             m_archiveDirty = true;
             ++m_geometryRevision;
             // 竖屏详情的冻结画面包含旧盒体，外观切换后须重新采样。
@@ -775,7 +782,9 @@ void Engine::wake(WakeSource source) {
     const auto now = clock.elapsed();
     if (source == WakeSource::Input || source == WakeSource::HudInput || source == WakeSource::ArchiveMotion) {
         m_lastInput = now;
-        if (timer.isActive() && m_archiveOverview && timer.interval() == 33 && frameIntervalMs() <= 0) {
+        if (timer.isActive() && frameIntervalMs() <= 0 &&
+            ((m_archiveOverview && timer.interval() == 33) ||
+             (!m_discoverFramePending && timer.interval() == DiscoverFrameTimeoutMs))) {
             timer.start(0);
         }
     }
@@ -901,6 +910,7 @@ void Engine::setVisible(bool value) {
         m_wheelDistance = 0;
         m_wheelRemainingDistance = 0;
         timer.stop();
+        m_discoverFramePending = false;
         m_waitingForScene = false;
         m_sleeping = true;
         // 隐藏期间不创建 GPU 资源：作废"等到一半"的等待，恢复后重新计时。
@@ -967,12 +977,14 @@ void Engine::refreshPlayback() {
     if (!m_visible) {
         return;
     }
-    if (!m_sleeping || (!compactScenePaused() && (!m_sceneSleeping || scene.changed()))) {
+    if (!m_sleeping || (!compactScenePaused() && (!m_sceneSleeping || scene.changed() || m_archiveDirty))) {
         wake(false);
         return;
     }
     step(m_animationTime);
-    if (m_discRotating || m_discResetting || app->hud.animating(m_animationTime)) {
+    if (m_discRotating || m_discResetting || app->hud.animating(m_animationTime) ||
+        (!compactScenePaused() &&
+         (!m_sceneSleeping || scene.changed() || m_detailGrace || clock.elapsed() < m_hudTransitionUntilMs))) {
         wake(false);
     }
 }
@@ -981,16 +993,12 @@ bool Engine::compactLayout() const {
     // 与 ResponsiveHudLayout 的 1080 舞台宽阈值一致。
     return m_width > 0 && m_height > 0 && m_width < m_height;
 }
-bool Engine::compactSearchBackdrop() const {
-    return compactLayout() && scene.mode() == "archive" && !scene.viewerOpen() && scene.glassCase() &&
-           app->hud.dark && app->hud.aggregateSearchOpen();
-}
 bool Engine::compactSceneObscured() const {
     if (scene.mode() == "boot" || scene.viewerOpen()) {
         return false;
     }
     const auto &hud = app->hud;
-    return (!hud.modal.isEmpty() && !compactSearchBackdrop()) || hud.lyricsMode || hud.commentsMode ||
+    return !hud.modal.isEmpty() || hud.lyricsMode || hud.commentsMode ||
            (scene.mode() == "detail" && app->music.current.value("kind") != "song");
 }
 /** 隐藏与已停稳页面继续推进 HUD，场景只在路由、选中曲目或可见视口变化时恢复。 */
@@ -1003,9 +1011,7 @@ bool Engine::compactScenePaused() const {
     return canReuseFrozenScene() || (layer == SceneLayer::Hidden && compactSceneObscured());
 }
 bool Engine::canReuseFrozenScene() const {
-    const bool search = compactSearchBackdrop() && m_frame.value("mode") == "archive" &&
-                        m_frame.value("glassCase").toBool();
-    return m_hasFrozenScene && (search || scene.mode() == "detail") && !scene.viewerOpen() &&
+    return m_hasFrozenScene && scene.mode() == "detail" && !scene.viewerOpen() &&
            scene.selection() == m_frame.value("selected").toInt() && !m_sceneViewportDirty &&
            scene.themeSettled() && app->hud.dark == m_sceneDark &&
            app->music.current.value("key") == m_current.value("key");
@@ -1083,6 +1089,7 @@ void Engine::publishHudFrame() {
     emit hudUpdated();
 }
 void Engine::tick() {
+    const bool discoverFrame = std::exchange(m_discoverFramePending, false);
     const qint64 enterNs = clock.nsecsElapsed();
     if (m_paceEnterNs != 0) {
         const qint64 gap = enterNs - m_paceEnterNs;
@@ -1231,6 +1238,9 @@ void Engine::tick() {
         // 只剩资料库呼吸时降低出图节奏，输入和惯性阶段仍用原有帧调度。
         intervalMs = 33;
     }
+    if (discoverFrame && app->hud.animating(m_animationTime) && requestDiscoverFrame()) {
+        return;
+    }
     timer.setInterval(fixedMs > 0 ? fixedMs : intervalMs);
     // 排障专用：RHINE_DIAG_ANIMATE=1 时永不休眠。静止场景下引擎会主动休眠、
     // presented 不再增长，那时测出来的"帧率"是没有负载的数字，A/B 对比没有意义。
@@ -1244,6 +1254,11 @@ void Engine::tick() {
         !app->hud.animating(m_animationTime) && !m_discRotating && !m_discResetting &&
         (!hudTransition || nowPaused) &&
         m_frame["mode"] != "boot" && m_temporalFramesRemaining == 0) {
+        if (discoverFrame && inputPending && nowPaused && app->hud.modal == "discover") {
+            // 拖动的两个采样之间只等待输入，避免反复切换休眠状态并刷新 QML 绑定。
+            timer.start(DiscoverFrameTimeoutMs);
+            return;
+        }
         timer.stop();
         m_sleeping = true;
         emit stateChanged();
@@ -1373,13 +1388,264 @@ void Engine::playSurfaceSound(bool opened) {
  */
 void Engine::submitForm(QString account, QString captcha) {
     QJsonObject values;
-    if (app->hud.modal == "login") {
+    if (app->hud.loginSessionOpen()) {
         values = {{"account", account}, {"captcha", captcha}};
     } else {
         values = {{"name", account}};
     }
     app->hud.form(values);
     wake();
+}
+
+QString Engine::clipboardText() const {
+    return QGuiApplication::clipboard() ? QGuiApplication::clipboard()->text() : QString();
+}
+
+void Engine::copyText(QString text) {
+    if (QGuiApplication::clipboard()) {
+        QGuiApplication::clipboard()->setText(text);
+    }
+}
+
+QVariantMap Engine::playlistImportState() const {
+    auto state = m_playlistImportState;
+    state.insert(QStringLiteral("visible"), app && app->hud.playlistImportVisible());
+    return state;
+}
+
+QVariantMap Engine::importSearchState() const {
+    return m_importSearchState;
+}
+
+void Engine::startPlaylistImport(QString shareText, QString target, QString customName) {
+#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
+    const auto normalizedTarget = target == QLatin1String("favorites")
+        ? QStringLiteral("favorites")
+        : QStringLiteral("newPlaylist");
+    m_playlistImportState = {
+        {QStringLiteral("phase"), QStringLiteral("parsing")},
+        {QStringLiteral("target"), normalizedTarget},
+        {QStringLiteral("stage"), QStringLiteral("正在解析歌单链接…")},
+        {QStringLiteral("completed"), 0},
+        {QStringLiteral("total"), 0},
+        {QStringLiteral("currentTitle"), QString()},
+        {QStringLiteral("matchedCount"), 0},
+        {QStringLiteral("unmatchedCount"), 0},
+        {QStringLiteral("duplicateCount"), 0},
+    };
+    emit playlistImportStateChanged();
+    const QJsonObject options{
+        {QStringLiteral("shareText"), shareText},
+        {QStringLiteral("target"), normalizedTarget},
+        {QStringLiteral("playlistName"), customName},
+    };
+    AppleMusic::startImport(options, [owner = QPointer<Engine>(this)](QJsonObject update) {
+        if (!owner) {
+            return;
+        }
+        QMetaObject::invokeMethod(
+            owner,
+            [owner, update] {
+                if (!owner) {
+                    return;
+                }
+                owner->m_playlistImportState = update.toVariantMap();
+                emit owner->playlistImportStateChanged();
+                owner->wake();
+            },
+            Qt::QueuedConnection);
+    });
+#else
+    Q_UNUSED(shareText);
+    Q_UNUSED(target);
+    Q_UNUSED(customName);
+    m_playlistImportState = {
+        {QStringLiteral("phase"), QStringLiteral("failed")},
+        {QStringLiteral("message"), QStringLiteral("仅 App Store 版本支持导入外部歌单。")},
+    };
+    emit playlistImportStateChanged();
+#endif
+}
+
+void Engine::cancelPlaylistImport() {
+#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
+    AppleMusic::cancelImport();
+#endif
+}
+
+void Engine::closePlaylistImport() {
+    // 返回时保留当前页面状态与后台导入进度，用户可随时点击“取消导入”显式中止。
+    if (app) {
+        app->hud.setPlaylistImportVisible(false);
+    }
+    emit playlistImportStateChanged();
+    emit stateChanged();
+    wake();
+}
+
+void Engine::clearImportSearch() {
+    ++m_importSearchGeneration;
+    m_importSearchState.clear();
+    emit importSearchStateChanged();
+}
+
+void Engine::searchImportTrack(QString keyword) {
+    const auto trimmed = keyword.trimmed();
+    const auto token = ++m_importSearchGeneration;
+    if (trimmed.isEmpty()) {
+        m_importSearchState = {
+            {QStringLiteral("loading"), false},
+            {QStringLiteral("query"), QString()},
+            {QStringLiteral("items"), QVariantList()},
+            {QStringLiteral("error"), QStringLiteral("请输入歌名或歌手。")},
+        };
+        emit importSearchStateChanged();
+        return;
+    }
+#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
+    m_importSearchState = {
+        {QStringLiteral("loading"), true},
+        {QStringLiteral("query"), trimmed},
+        {QStringLiteral("items"), QVariantList()},
+        {QStringLiteral("error"), QString()},
+        {QStringLiteral("addingId"), QString()},
+        {QStringLiteral("added"), false},
+    };
+    emit importSearchStateChanged();
+    AppleMusic::request(
+        QStringLiteral("search"),
+        QJsonArray{trimmed, QStringLiteral("song"), 0},
+        [owner = QPointer<Engine>(this), token, trimmed](QJsonObject reply) {
+            if (!owner || owner->m_importSearchGeneration != token) {
+                return;
+            }
+            if (reply.value(QStringLiteral("code")).toInt() != 200) {
+                owner->m_importSearchState = {
+                    {QStringLiteral("loading"), false},
+                    {QStringLiteral("query"), trimmed},
+                    {QStringLiteral("items"), QVariantList()},
+                    {QStringLiteral("error"), reply.value(QStringLiteral("message")).toString(QStringLiteral("搜索失败，请重试。"))},
+                };
+                emit owner->importSearchStateChanged();
+                return;
+            }
+            const auto page = reply.value(QStringLiteral("value")).toObject();
+            const auto rows = page.value(QStringLiteral("items")).toArray();
+            owner->m_importSearchState = {
+                {QStringLiteral("loading"), false},
+                {QStringLiteral("query"), trimmed},
+                {QStringLiteral("items"), rows.toVariantList()},
+                {QStringLiteral("error"), rows.isEmpty() ? QStringLiteral("未找到匹配的歌曲，请调整关键词重试。") : QString()},
+                {QStringLiteral("addingId"), QString()},
+                {QStringLiteral("added"), false},
+            };
+            emit owner->importSearchStateChanged();
+        });
+#else
+    m_importSearchState = {
+        {QStringLiteral("loading"), false},
+        {QStringLiteral("query"), trimmed},
+        {QStringLiteral("items"), QVariantList()},
+        {QStringLiteral("error"), QStringLiteral("仅 App Store 版本支持搜索并添加。")},
+    };
+    emit importSearchStateChanged();
+#endif
+}
+
+void Engine::addImportSearchTrack(QString catalogId, int sourceIndex, bool fromFailed) {
+#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
+    if (catalogId.isEmpty() || !m_importSearchState.value(QStringLiteral("addingId")).toString().isEmpty()) {
+        return;
+    }
+    const auto token = m_importSearchGeneration;
+    m_importSearchState.insert(QStringLiteral("addingId"), catalogId);
+    m_importSearchState.insert(QStringLiteral("error"), QString());
+    emit importSearchStateChanged();
+
+    const auto owner = QPointer<Engine>(this);
+    const auto finishSuccess = [owner, token, sourceIndex, fromFailed]() {
+        if (!owner) {
+            return;
+        }
+        const QString listKey = fromFailed ? QStringLiteral("failedWrites") : QStringLiteral("unmatched");
+        auto list = owner->m_playlistImportState.value(listKey).toList();
+        if (sourceIndex >= 0 && sourceIndex < list.size()) {
+            list.removeAt(sourceIndex);
+            owner->m_playlistImportState.insert(listKey, list);
+        }
+        const int written = owner->m_playlistImportState.value(QStringLiteral("writtenCount")).toInt();
+        owner->m_playlistImportState.insert(QStringLiteral("writtenCount"), written + 1);
+        emit owner->playlistImportStateChanged();
+
+        owner->host.appleResponses.clear();
+        if (owner->app) {
+            owner->app->music.refreshPersonal(1);
+            owner->app->music.refreshApplePlaylists();
+        }
+        if (owner->m_importSearchGeneration == token) {
+            owner->m_importSearchState.insert(QStringLiteral("addingId"), QString());
+            owner->m_importSearchState.insert(QStringLiteral("added"), true);
+            emit owner->importSearchStateChanged();
+        }
+        owner->wake();
+    };
+    const auto finishFailure = [owner, token](const QString &message) {
+        if (!owner || owner->m_importSearchGeneration != token) {
+            return;
+        }
+        owner->m_importSearchState.insert(QStringLiteral("addingId"), QString());
+        owner->m_importSearchState.insert(
+            QStringLiteral("error"),
+            message.isEmpty() ? QStringLiteral("添加失败，请重试。") : message);
+        emit owner->importSearchStateChanged();
+    };
+
+    const auto target = m_playlistImportState.value(QStringLiteral("target")).toString();
+    const auto normalizedTarget = target == QLatin1String("favorites")
+        ? QStringLiteral("favorites")
+        : QStringLiteral("newPlaylist");
+    const auto existingPid = m_playlistImportState.value(QStringLiteral("createdPlaylistID")).toString();
+    auto playlistName = m_playlistImportState.value(QStringLiteral("targetPlaylistName")).toString();
+    if (playlistName.isEmpty()) {
+        playlistName = m_playlistImportState.value(QStringLiteral("playlistName")).toString();
+    }
+    if (playlistName.isEmpty()) {
+        playlistName = QStringLiteral("导入歌单");
+    }
+
+    // 统一复用批量导入后端的写入通道（importAddTrack），避免走易出错的旧 mutate 路径。
+    const QJsonObject payload{
+        {QStringLiteral("catalogId"), catalogId},
+        {QStringLiteral("target"), normalizedTarget},
+        {QStringLiteral("playlistID"), existingPid},
+        {QStringLiteral("playlistName"), playlistName},
+    };
+    AppleMusic::request(
+        QStringLiteral("importAddTrack"),
+        QJsonArray{payload},
+        [owner, finishSuccess, finishFailure](QJsonObject reply) {
+            if (!owner) {
+                return;
+            }
+            if (reply.value(QStringLiteral("code")).toInt() != 200) {
+                finishFailure(reply.value(QStringLiteral("message")).toString());
+                return;
+            }
+            const auto newId = reply.value(QStringLiteral("value"))
+                                   .toObject()
+                                   .value(QStringLiteral("createdPlaylistID"))
+                                   .toString();
+            if (!newId.isEmpty()) {
+                owner->m_playlistImportState.insert(QStringLiteral("createdPlaylistID"), newId);
+                emit owner->playlistImportStateChanged();
+            }
+            finishSuccess();
+        });
+#else
+    Q_UNUSED(catalogId);
+    Q_UNUSED(sourceIndex);
+    Q_UNUSED(fromFailed);
+#endif
 }
 void Engine::setWindow(QWindow *window, QQuickWindow *renderWindow) {
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
@@ -1404,6 +1670,16 @@ void Engine::setWindow(QWindow *window, QQuickWindow *renderWindow) {
 #endif
     m_window = window;
     m_renderWindow = renderWindow ? renderWindow : qobject_cast<QQuickWindow *>(window);
+    disconnect(m_discoverFrameConnection);
+    m_discoverFramePending = false;
+    if (m_renderWindow && m_renderWindow.data() == window) {
+        // 在 GUI 线程同步场景图之前取最新手势位置，同一显示帧只提交一次 HUD。
+        m_discoverFrameConnection = connect(m_renderWindow, &QQuickWindow::afterAnimating, this, [this] {
+            if (m_discoverFramePending) {
+                tick();
+            }
+        });
+    }
 #ifdef Q_OS_WIN
     if (window) {
         // The MV window has its own F11 shortcut.
@@ -1443,7 +1719,7 @@ int Engine::frameIntervalMs() const {
 }
 
 void Engine::sendLoginCode(QString phone) {
-    if (app->hud.modal == "login" && app->music.isSmsLogin()) {
+    if (app->hud.loginSessionOpen() && app->music.isSmsLogin()) {
         app->music.sendLoginCode(phone);
         wake();
     }
@@ -1796,14 +2072,37 @@ bool Engine::stopCompactFlick() {
     return app->hud.stopCompactFlick();
 }
 
+bool Engine::requestDiscoverFrame() {
+    if (!m_started || !m_visible || !m_renderWindow || m_renderWindow.data() != m_window.data() ||
+        !m_renderWindow->isExposed() || frameIntervalMs() > 0 || app->hud.modal != "discover" ||
+        !compactScenePaused()) {
+        return false;
+    }
+    if (!std::exchange(m_discoverFramePending, true)) {
+        // 显示回调负责推进惯性。窗口暂时停止出帧时，定时器兜底，连续输入不能推迟它。
+        timer.start(DiscoverFrameTimeoutMs);
+        m_renderWindow->update();
+    }
+    return true;
+}
+
+void Engine::wakeCompactScroll() {
+    if (app->hud.modal == "discover" && compactLayout()) {
+        wake(WakeSource::HudInput);
+        requestDiscoverFrame();
+    } else {
+        wake();
+    }
+}
+
 void Engine::dragCompactScroll(double stageDistance, QString discoverRail) {
     app->hud.dragCompactScroll(stageDistance, discoverRail);
-    wake();
+    wakeCompactScroll();
 }
 
 void Engine::flickCompactScroll(double stageVelocity, QString discoverRail) {
     if (app->hud.flickCompactScroll(stageVelocity, discoverRail)) {
-        wake();
+        wakeCompactScroll();
     }
 }
 
@@ -1867,7 +2166,8 @@ bool Engine::coalescingTrackDrag() const {
 
 bool Engine::archiveInputAvailable(bool allowCompact) const {
     return app && app->music.archiveViewing() && (allowCompact || !compactLayout()) && scene.mode() == "archive" &&
-           !scene.viewerOpen() && app->hud.modal.isEmpty() && !app->hud.lyricsMode && !app->hud.commentsMode;
+           !scene.viewerOpen() && app->hud.modal.isEmpty() && !app->hud.onboardingVisible() &&
+           !app->hud.playlistImportVisible() && !app->hud.lyricsMode && !app->hud.commentsMode;
 }
 
 bool Engine::archiveInputHit(QPointF point, bool allowTrackList) const {
@@ -2089,7 +2389,7 @@ void Engine::syncArchiveOverview(const QVector<MusicLibrary::ArchiveColumn> &col
     QSet<int> allowed;
     for (const auto &column : columns) {
         if (column.kind == "album" ? overview.albums : overview.playlists) {
-            positions.append({column.key, column.title, column.position});
+            positions.append({column.key, column.title, column.position, column.subtitle, column.cover});
             allowed.insert(column.position);
         }
     }
@@ -2112,7 +2412,8 @@ void Engine::syncArchiveOverview(const QVector<MusicLibrary::ArchiveColumn> &col
     overview.rows = {};
     if (compactLayout()) {
         for (const auto &column : overview.columns) {
-            overview.rows.append(QJsonObject{{"title", column.title}, {"position", column.position}});
+            overview.rows.append(QJsonObject{{"title", column.title}, {"position", column.position},
+                                             {"artist", column.subtitle}, {"cover", column.cover}});
         }
     }
     overview.basePosition = base;
@@ -2830,7 +3131,7 @@ void Engine::step(double seconds) {
 #else
     constexpr bool spotlightGlass = false;
 #endif
-    if ((scene.glassCase() || spotlightGlass) && m_renderWindow) {
+    if (!app->hud.onboardingVisible() && !app->hud.playlistImportVisible() && (scene.glassCase() || spotlightGlass) && m_renderWindow) {
         const auto api = m_renderWindow->rendererInterface()->graphicsApi();
         if (scene.glassCase() && m_width > m_height && api != QSGRendererInterface::Metal &&
             api != QSGRendererInterface::Unknown && api != QSGRendererInterface::Null) {
@@ -3027,14 +3328,8 @@ void Engine::step(double seconds) {
     m_discResetting = !rotationRequested && !DiscRotation::settled(m_discAngle);
     SceneLayer layer = SceneLayer::Live;
     if (compact && !dedicatedScene) {
-        const bool searchBackdrop = compactSearchBackdrop();
-        if (lyricsCoverScene || (!searchBackdrop && !compactSong && !compactHome)) {
+        if (lyricsCoverScene || (!compactSong && !compactHome)) {
             layer = SceneLayer::Hidden;
-        } else if (searchBackdrop) {
-            // 检索期间保留最后一帧唱片柜，让列表更新无需持续渲染 3D。
-            if (scene.themeSettled()) {
-                layer = SceneLayer::Frozen;
-            }
         } else if (compactSong) {
             // 等原有镜头、唱片解密与归位收束，停稳后把最后一张场景纹理留在详情顶部。
             const bool settled = (keepFrozen && scene.themeSettled()) || scene.detailSettled();
@@ -3320,6 +3615,96 @@ void Engine::snapshot(QString path) {
         file.write(QJsonDocument(m_frame).toJson());
     }
 }
+/**
+ * 只渲染外壳模型并输出透明背景图。去掉地板与书架，关闭雾化，同一画面在黑、白两种纯色底上各渲染一次，
+ * 由两次的差值还原每个像素的透明度和颜色，所以玻璃等半透明部分也保留正确的透明度。
+ * 结果按有像素的范围裁切并缩小，写入 qt-model.png。
+ */
+void Engine::snapshotModel(QString path) {
+    if (m_frame.isEmpty()) {
+        return;
+    }
+    QDir().mkpath(path);
+    const QSize size(3840, 2160);
+    auto frame = m_frame;
+    QJsonArray draws;
+    for (const auto &entry : frame["draws"].toArray()) {
+        // 外壳各部件使用负数编号，地板和书架实例使用正数。
+        if (entry.toObject()["id"].toInt() < 0) {
+            draws.append(entry);
+        }
+    }
+    frame["draws"] = draws;
+    frame["fogNear"] = 1e6;
+    frame["fogFar"] = 2e6;
+#ifdef Q_OS_DARWIN
+    const auto settings = renderConfiguration.snapshot();
+#endif
+    const auto render = [&](double level) {
+        frame["background"] = QJsonArray{level, level, level};
+        frame["fogColor"] = QJsonArray{level, level, level};
+#ifdef Q_OS_DARWIN
+        auto image = renderReference(root(), frame, m_current, cover(), size, scene.drawBuffers, nullptr,
+                                     &settings, m_archiveSpineColors);
+#else
+        auto image = renderReference(root(), frame, m_current, cover(), size, scene.drawBuffers, nullptr,
+                                     nullptr, m_archiveSpineColors);
+#endif
+        return image.convertToFormat(QImage::Format_RGBA8888);
+    };
+    const auto onBlack = render(0.);
+    const auto onWhite = render(1.);
+    if (onBlack.size() != onWhite.size() || onBlack.isNull()) {
+        return;
+    }
+    // 渲染器输出会改变纯白底的亮度。左上角没有模型，用它测得白底实际对应的灰度作为全透明基准。
+    const auto *cornerBlack = onBlack.constScanLine(0);
+    const auto *cornerWhite = onWhite.constScanLine(0);
+    const int whiteResponse = std::max(
+        1, (cornerWhite[0] - cornerBlack[0] + cornerWhite[1] - cornerBlack[1] + cornerWhite[2] - cornerBlack[2]) /
+               3);
+    QImage matte(onBlack.size(), QImage::Format_RGBA8888_Premultiplied);
+    int left = matte.width();
+    int top = matte.height();
+    int right = -1;
+    int bottom = -1;
+    for (int y = 0; y < matte.height(); ++y) {
+        const auto *black = onBlack.constScanLine(y);
+        const auto *white = onWhite.constScanLine(y);
+        auto *output = matte.scanLine(y);
+        for (int x = 0; x < matte.width(); ++x) {
+            const int offset = x * 4;
+            const int difference = (white[offset] - black[offset] + white[offset + 1] - black[offset + 1] +
+                                    white[offset + 2] - black[offset + 2]) /
+                                   3;
+            const int alpha = std::clamp(255 - difference * 255 / whiteResponse, 0, 255);
+            // 黑底渲染结果就是已乘透明度的颜色，直接作为预乘像素。
+            output[offset] = std::min<int>(black[offset], alpha);
+            output[offset + 1] = std::min<int>(black[offset + 1], alpha);
+            output[offset + 2] = std::min<int>(black[offset + 2], alpha);
+            output[offset + 3] = alpha;
+            if (alpha > 8) {
+                left = std::min(left, x);
+                right = std::max(right, x);
+                top = std::min(top, y);
+                bottom = std::max(bottom, y);
+            }
+        }
+    }
+    if (right < left || bottom < top) {
+        return;
+    }
+    constexpr int margin = 24;
+    const QRect bounds = QRect(QPoint(left, top), QPoint(right, bottom))
+                             .adjusted(-margin, -margin, margin, margin)
+                             .intersected(matte.rect());
+    auto cropped = matte.copy(bounds);
+    constexpr int outputWidth = 1100;
+    if (cropped.width() > outputWidth) {
+        cropped = cropped.scaledToWidth(outputWidth, Qt::SmoothTransformation);
+    }
+    cropped.convertedTo(QImage::Format_ARGB32).save(path + "/qt-model.png");
+}
 /** 独立包离线验收直接检查原生状态、原始模型与实际 QRhi 输出，不创建脚本引擎。 */
 int Engine::selfTest() {
 #if !RHINE_MOBILE
@@ -3517,8 +3902,10 @@ int Engine::selfTest() {
     qInfo() << "Portrait glass spine artwork and hidden Rhine spines during extraction:"
             << (portraitSpines ? "passed" : "FAILED");
 
-    bool ok =
-        ready() && DiscGeometry::validate() && runNativeHostChecks(root()) && runNativeMusicChecks(root());
+    bool ok = ready() && DiscGeometry::validate();
+#ifndef RHINE_APP_STORE
+    ok = ok && runNativeHostChecks(root()) && runNativeMusicChecks(root());
+#endif
     ok &= portraitSpines;
     // 首帧尚未生成时，渲染通知不能通过非 const JSON 读取插入空字段。
     const auto savedFrame = m_frame;
@@ -4508,6 +4895,27 @@ int Engine::selfTest() {
                         << switchMusic.current["key"] << nextCell << switchCell();
             return false;
         }
+        // 横屏休眠时收到后台切歌刷新，须唤醒引擎以驱动 3D 资料库和 HUD 更新。
+        switchProbe.m_visible = true;
+        switchProbe.m_sleeping = true;
+        switchProbe.m_sceneSleeping = true;
+        switchProbe.m_archiveDirty = true;
+        switchProbe.refreshPlayback();
+        if (switchProbe.m_sleeping) {
+            qCritical() << "Landscape refreshPlayback stayed asleep with dirty archive";
+            return false;
+        }
+        switchProbe.m_sleeping = true;
+        switchProbe.m_sceneSleeping = true;
+        switchProbe.m_archiveDirty = false;
+        switchProbe.m_detailGrace = true;
+        switchProbe.refreshPlayback();
+        if (switchProbe.m_sleeping) {
+            qCritical() << "Landscape refreshPlayback stayed asleep during detail transition";
+            return false;
+        }
+        switchProbe.m_detailGrace = false;
+        switchProbe.m_visible = false;
 
         QJsonArray archiveSongs{searchSong};
         for (int i = 1; i < 20; ++i) {

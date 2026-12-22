@@ -180,7 +180,11 @@ void MusicLibrary::enterDirectory(QJsonObject value, bool playWhenLoaded) {
     status = QStringLiteral("正在打开：") + value["title"].toString();
     changed();
     if (isLocal()) {
-        next->songs = local->tracks(value);
+        const bool liked = isLocalLikedItem(value);
+        if (liked) {
+            ensureLocalCollections();
+        }
+        next->songs = liked ? localLikedSongs() : local->tracks(value);
         next->item["trackCount"] = next->songs.size();
         for (const auto &song : next->songs) {
             next->ids.append(song.toObject()["id"]);

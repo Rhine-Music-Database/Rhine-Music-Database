@@ -51,6 +51,18 @@ Item {
         width: region ? region.width * root.stage.stageScale : 0
         height: region ? region.height * root.stage.stageScale : 0
         property string pressedAction: ""
+        property rect pressedBounds
+
+        Rectangle {
+            visible: settingsInput.pressed && settingsInput.pressedAction !== "" &&
+                root.stage.compactLayout && root.backend.state.glassCase === true
+            x: settingsInput.pressedBounds.x
+            y: settingsInput.pressedBounds.y
+            width: settingsInput.pressedBounds.width
+            height: settingsInput.pressedBounds.height
+            radius: Math.min(14, height / 2)
+            color: "#1fffffff"
+        }
 
         onPressed: function (mouse) {
             root.stage.focusInputLayer();
@@ -65,6 +77,9 @@ Item {
                 const hit = hits[index];
                 if (stageX >= hit.x && stageX <= hit.x + hit.width &&
                     stageY >= hit.y && stageY <= hit.y + hit.height) {
+                    const scale = root.stage.stageScale;
+                    pressedBounds = Qt.rect(hit.x * scale - x, hit.y * scale - y,
+                                            hit.width * scale, hit.height * scale);
                     pressedAction = hit.action;
                     break;
                 }

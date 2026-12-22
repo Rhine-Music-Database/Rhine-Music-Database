@@ -125,7 +125,7 @@ MusicLibrary::MusicLibrary(Host *host, const QJsonObject &content, QObject *pare
             }
         }
     }
-#ifndef RHINE_APP_STORE
+#ifndef RHINE_ECHO_SIREN_TEST
     restoreCachedAccount();
 #endif
     local = std::make_unique<LocalMusicLibrary>(QString(), host->offline || !PlatformFeatures::LocalMusic);
@@ -672,7 +672,8 @@ bool MusicLibrary::hidePlaylist(const QJsonObject &item) {
     syncHiddenPlaylists();
     const auto id = item.value("id").toString();
     if (item.value("kind").toString() != "playlist" || item.value("virtual").toBool() ||
-        item.value("special").toBool() || id.isEmpty() || m_hiddenIds.contains(id)) {
+        item.value("special").toBool() || isLocalLikedItem(item) || id == localLikedPlaylistId() || id.isEmpty() ||
+        m_hiddenIds.contains(id)) {
         return false;
     }
     QJsonArray entries;
@@ -1611,7 +1612,10 @@ void MusicLibrary::refreshPersonalInPlace(int lane) {
                     ids.append(value.toObject()["id"]);
                 }
                 replaceLikedIDs(ids);
-                totals[1] = page["total"].toInt();
+                applyFavoriteStates(page);
+                // Apple paginates raw resources, including skipped imports.
+                const int hidden = isAppleMusic() ? std::max(0, int(likedCursor - nextList.size())) : 0;
+                totals[1] = std::max(0, page["total"].toInt() - hidden);
                 hasMore[1] = page["more"].toBool();
                 replaceSourceList(1, nextList);
             } else if (lane == 4) {
@@ -1625,7 +1629,8 @@ void MusicLibrary::refreshPersonalInPlace(int lane) {
                 QJsonArray owned;
                 QJsonArray collected;
                 for (const auto &value : items) {
-                    if (value.toObject()["creatorID"] == user) {
+                    if (value.toObject()["creatorID"] == user ||
+                        (isAppleMusic() && value.toObject()["canAddTracks"].toBool())) {
                         owned.append(value);
                     } else {
                         collected.append(value);
@@ -1912,7 +1917,10 @@ void MusicLibrary::loadMoreSource(int lane) {
                     ids.append(value.toObject()["id"]);
                 }
                 replaceLikedIDs(ids);
-                totals[1] = page["total"].toInt();
+                applyFavoriteStates(page);
+                // Apple paginates raw resources, including skipped imports.
+                const int hidden = isAppleMusic() ? std::max(0, int(likedCursor - lists[1].size())) : 0;
+                totals[1] = std::max(0, page["total"].toInt() - hidden);
                 hasMore[1] = page["more"].toBool();
             } else if (lane == 4) {
                 albumCursor += page["rawCount"].toInt();
@@ -1924,7 +1932,8 @@ void MusicLibrary::loadMoreSource(int lane) {
                 QJsonArray owned;
                 QJsonArray collected;
                 for (const auto &value : items) {
-                    if (value.toObject()["creatorID"] == user) {
+                    if (value.toObject()["creatorID"] == user ||
+                        (isAppleMusic() && value.toObject()["canAddTracks"].toBool())) {
                         owned.append(value);
                     } else {
                         collected.append(value);
@@ -2112,7 +2121,11 @@ void MusicLibrary::playCollection(QJsonObject value) {
     const auto selected = valid(m_selectionGeneration, &m_selectionGeneration);
     const auto alive = [latest, selected] { return latest() && selected(); };
     if (isLocal()) {
-        start(local->tracks(value), {});
+        const bool liked = isLocalLikedItem(value);
+        if (liked) {
+            ensureLocalCollections();
+        }
+        start(liked ? localLikedSongs() : local->tracks(value), {});
         return;
     }
     if (isSiren() && value["localCollection"].toBool() && collections) {
@@ -2362,6 +2375,10 @@ QString MusicLibrary::sourceURL(QJsonObject value) const {
         return {};
     }
     const auto source = value["provider"].toString(provider);
+#ifdef RHINE_MUSICKIT
+    const auto link = value["sourceUrl"].toString();
+    return QUrl(link).host() == "music.apple.com" ? link : QString();
+#endif
     const auto links = ProviderRegistry::instance().descriptor(source)["links"].toObject();
     const auto templates = links["webTemplates"].toObject();
     auto kind = value["kind"].toString();
