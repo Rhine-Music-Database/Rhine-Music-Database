@@ -153,13 +153,6 @@ bool checkIssue269DesktopMini(const QString &root) {
                .arg(mini.x()).arg(mini.y()).arg(mini.width()).arg(mini.height()).arg(available.x()).arg(available.y()).arg(available.width()).arg(available.height()));
     visibleButtonsIn(mini.size(), QStringLiteral("compact"));
 
-    const QString shotDirectory = qEnvironmentVariable("RHINE_ISSUE269_SHOTS");
-    const auto saveShot = [&](const QString &name, const QImage &image) {
-        if (!shotDirectory.isEmpty()) {
-            QDir().mkpath(shotDirectory);
-            image.save(QDir(shotDirectory).filePath(name + QStringLiteral(".png")));
-        }
-    };
     const auto preferenceRead = [&](const QString &key) {
         const bool wasOffline = engine.host.offline;
         engine.host.offline = false;
@@ -180,7 +173,6 @@ bool checkIssue269DesktopMini(const QString &root) {
     const auto captureAppearance = [&](const QString &name) {
         QCoreApplication::processEvents();
         QImage image = mini.grab().toImage().convertToFormat(QImage::Format_ARGB32);
-        saveShot(name, image);
         const QColor surface = meanMiniColor(image, QRect(70, 4, 310, 6));
         const int luminance = (surface.red() + surface.green() + surface.blue()) / 3;
         qInfo().noquote() << "issue269 appearance" << name << "surface=" << rgbaText(surface) << "luminance=" << luminance;
@@ -217,7 +209,6 @@ bool checkIssue269DesktopMini(const QString &root) {
 
     const auto primarySamples = [&](const QSize &size, const QPointF &center) {
         const QImage image = mini.grab().toImage().convertToFormat(QImage::Format_ARGB32);
-        saveShot(QStringLiteral("playing-%1x%2").arg(size.width()).arg(size.height()), image);
         const qreal radius = qMin(play->width(), play->height()) / 2.0 - 1.0;
         QList<QColor> samples;
         for (const QPointF &factor : {QPointF(-0.58, -0.48), QPointF(0.58, -0.48), QPointF(-0.58, 0.48), QPointF(0.58, 0.48)})
