@@ -1385,7 +1385,7 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     mobile["playingProvider"] = m_music->player.current.value("provider").toString();
     mobile["canCreatePlaylist"] = m_music->editable();
     mobile["officialPlayback"] = PlatformFeatures::OfficialPlayback;
-    mobile["detailBody"] = body();
+    mobile["detailBody"] = mobileBody();
     // 目录中的物理唱片会跨列排列，栏目始终使用最外层目录的来源。
     int sourceLane = m_music->selectedLane;
     if (m_music->archiveViewing()) {
