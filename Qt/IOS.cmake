@@ -45,7 +45,9 @@ if(RHINE_DISTRIBUTION STREQUAL "appstore")
             message(FATAL_ERROR "MusicKit test modes are exclusive and forbidden in releases")
         endif()
         set(mk "${CMAKE_SOURCE_DIR}/Qt/appstore/MusicKit")
-        add_library(RhineMusicKit STATIC "${mk}/Resources.swift" "${mk}/MusicService.swift" "${mk}/Bridge.swift")
+        add_library(RhineMusicKit STATIC
+            "${mk}/Resources.swift" "${mk}/MusicService.swift" "${mk}/Bridge.swift"
+            "${mk}/PlaylistOutParser.swift" "${mk}/TrackMatcher.swift" "${mk}/PlaylistImporter.swift")
         set_target_properties(RhineMusicKit PROPERTIES XCODE_ATTRIBUTE_SWIFT_VERSION 5.0 AUTOMOC OFF AUTORCC OFF AUTOUIC OFF XCODE_ATTRIBUTE_SKIP_INSTALL YES)
         target_link_libraries(RhineCore PRIVATE RhineMusicKit "-framework AVFAudio")
         if(USE_MUSICKIT_MOCK)
@@ -65,7 +67,8 @@ if(RHINE_DISTRIBUTION STREQUAL "appstore")
                 target_compile_options(RhineMusicKit PRIVATE -DUSE_MUSICKIT_LOCAL)
             else()
                 target_sources(RhineMusicKit PRIVATE "${mk}/LyricFormats.swift" "${mk}/LyricSources.swift"
-                    "${mk}/LyricTranslation.swift" "${mk}/Catalog.swift" "${mk}/LibraryWrites.swift")
+                    "${mk}/LyricTranslation.swift" "${mk}/Catalog.swift" "${mk}/LibraryWrites.swift"
+                    "${mk}/AppleMusicImportBackend.swift")
                 target_link_libraries(RhineCore PRIVATE "-framework Translation" "-framework NaturalLanguage")
             endif()
         endif()

@@ -14,7 +14,9 @@ void rhineMusicQueue(const char *, const char *);
 void rhineMusicControl(const char *, double);
 bool rhineMusicAuthorized();
 void rhineMusicReset();
-void rhineMusicObserve(void (*)(), void (*)());
+void rhineMusicObserve(void (*)(), void (*)(), void (*)());
+void rhineMusicStartImport(const char *, void (*)(const char *));
+void rhineMusicCancelImport();
 }
 
 namespace AppleMusic {
@@ -113,14 +115,23 @@ static void smokeTest() {
 
 static std::function<void()> listener;
 static std::function<void()> subscriptionListener;
-void observe(std::function<void()> notify, std::function<void()> subscription) {
+static std::function<void()> libraryListener;
+void observe(
+    std::function<void()> notify,
+    std::function<void()> subscription,
+    std::function<void()> library
+) {
     subscriptionListener = std::move(subscription);
+    libraryListener = std::move(library);
     listener = std::move(notify);
 #ifdef USE_MUSICKIT_MOCK
     if (listener && qEnvironmentVariableIntValue("ECHO_MOCK_SMOKE")) QTimer::singleShot(1000, smokeTest);
 #endif
-    rhineMusicObserve(listener ? +[] { if (listener) listener(); } : nullptr,
-                      subscriptionListener ? +[] { if (subscriptionListener) subscriptionListener(); } : nullptr);
+    rhineMusicObserve(
+        listener ? +[] { if (listener) listener(); } : nullptr,
+        subscriptionListener ? +[] { if (subscriptionListener) subscriptionListener(); } : nullptr,
+        libraryListener ? +[] { if (libraryListener) libraryListener(); } : nullptr
+    );
 }
 
 QVariantMap state() {
@@ -145,5 +156,23 @@ bool authorized() {
 
 void reset() {
     rhineMusicReset();
+}
+
+static std::function<void(QJsonObject)> importListener;
+
+void startImport(const QJsonObject &options, std::function<void(QJsonObject)> onUpdate) {
+    Q_ASSERT(QThread::isMainThread());
+    importListener = std::move(onUpdate);
+    const auto bytes = QJsonDocument(options).toJson(QJsonDocument::Compact);
+    rhineMusicStartImport(bytes.constData(), +[](const char *json) {
+        if (!importListener) {
+            return;
+        }
+        importListener(QJsonDocument::fromJson(json).object());
+    });
+}
+
+void cancelImport() {
+    rhineMusicCancelImport();
 }
 }

@@ -127,7 +127,7 @@ enum Catalog {
     }
 
     static func fetch(_ path: String, _ params: [String: String] = [:], post: Bool = false,
-                      cacheSongs: Bool = true) async throws -> Object {
+                      cacheSongs: Bool = true, body: Object? = nil) async throws -> Object {
         try Task.checkCancellation()
         guard var url = URLComponents(string: path), url.scheme == nil, url.host == nil,
             url.path.hasPrefix("/v1/")
@@ -141,6 +141,10 @@ enum Catalog {
         guard let address = url.url else { throw MusicFailure.invalid }
         var request = URLRequest(url: address, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
         request.httpMethod = post ? "POST" : "GET"
+        if let body {
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
         var response = try await MusicDataRequest(urlRequest: request).response()
         if !post && response.urlResponse.statusCode == 401 {
             // Only retry a rejected read once. MusicKit still owns both headers.
@@ -348,6 +352,30 @@ enum Catalog {
             return try await favorites(first, [id], catalog)[id] ?? "unknown"
         case "mutate":
             return try await LibraryWrites.perform(first, second as? Object ?? [:], catalog)
+        case "importAddTrack":
+            let catalogId = ref.text("catalogId")
+            let title = ref.text("title")
+            let targetKind = ref.text("target")
+            let existingPlaylistID = ref.text("playlistID")
+            let playlistName = ref.text("playlistName")
+            let target: ImportTarget
+            if targetKind == "favorites" {
+                target = .favorites
+            } else {
+                let finalName = playlistName.isEmpty ? "导入歌单" : playlistName
+                target = .newPlaylist(
+                    name: finalName,
+                    description: "由外部歌单分享链接导入（PlaylistOut）"
+                )
+            }
+            let result = try await PlaylistImporter.addSingleTrack(
+                catalogId: catalogId,
+                title: title,
+                target: target,
+                existingPlaylistID: existingPlaylistID.isEmpty ? nil : existingPlaylistID,
+                backend: AppleMusicImportBackend()
+            )
+            return ["createdPlaylistID": result.createdPlaylistID ?? ""]
         default: throw MusicFailure.message("Apple Music 未提供此操作。")
         }
     }

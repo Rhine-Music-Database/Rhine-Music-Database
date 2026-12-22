@@ -36,6 +36,8 @@ class Engine : public QObject {
     Q_PROPERTY(QVariantList hits READ hits NOTIFY hitsChanged)
     Q_PROPERTY(QVariantMap performance READ performance NOTIFY stateChanged)
     Q_PROPERTY(bool sceneLayerVisible READ sceneLayerVisible NOTIFY sceneLayerVisibilityChanged)
+    Q_PROPERTY(QVariantMap playlistImportState READ playlistImportState NOTIFY playlistImportStateChanged)
+    Q_PROPERTY(QVariantMap importSearchState READ importSearchState NOTIFY importSearchStateChanged)
   public:
     enum class SceneLayer { Live, Frozen, Hidden };
     Engine(QString root, bool offline = false, QObject *parent = nullptr,
@@ -130,6 +132,16 @@ class Engine : public QObject {
     Q_INVOKABLE void playSurfaceSound(bool opened);
     Q_INVOKABLE void submitForm(QString account, QString captcha);
     Q_INVOKABLE void sendLoginCode(QString phone);
+    Q_INVOKABLE QString clipboardText() const;
+    Q_INVOKABLE void copyText(QString text);
+    Q_INVOKABLE void startPlaylistImport(QString shareText, QString target, QString customName);
+    Q_INVOKABLE void cancelPlaylistImport();
+    Q_INVOKABLE void closePlaylistImport();
+    Q_INVOKABLE void searchImportTrack(QString keyword);
+    Q_INVOKABLE void addImportSearchTrack(QString catalogId, int sourceIndex, bool fromFailed);
+    Q_INVOKABLE void clearImportSearch();
+    QVariantMap playlistImportState() const;
+    QVariantMap importSearchState() const;
     Q_INVOKABLE bool keyEvent(int key, int modifiers, QString text, bool autoRepeat = false);
     /// 真正的按键处理；keyEvent 负责探针记录后转发。
     bool keyEventImpl(int key, int modifiers, QString text, bool autoRepeat = false);
@@ -311,6 +323,8 @@ class Engine : public QObject {
     void hudUpdated();
     void stateChanged();
     void hitsChanged();
+    void playlistImportStateChanged();
+    void importSearchStateChanged();
     void clearCredentials();
     void performanceRequested();
     void localImportRequested(bool folder);
@@ -586,6 +600,9 @@ class Engine : public QObject {
     double m_width = 1280;
     double m_height = 720;
     QVariantMap m_state;
+    QVariantMap m_playlistImportState;
+    QVariantMap m_importSearchState;
+    quint64 m_importSearchGeneration = 0;
     QVariantList m_hits;
     HitsGate m_hitsGate;
     std::function<void()> m_disconnectBlockingCleared;

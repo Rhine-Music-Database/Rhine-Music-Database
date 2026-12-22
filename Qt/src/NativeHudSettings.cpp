@@ -1517,6 +1517,19 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
                                 label, route, label);
                 }
             }
+#if !defined(USE_MUSICKIT_LOCAL)
+            if (!m_music->uid.isEmpty()) {
+                const auto importLabel = QStringLiteral("导入外部歌单");
+                const auto importRoute = QStringLiteral("music:apple-import-netease");
+                if (m_contentSink) {
+                    m_contentSink->action(importLabel, importRoute);
+                } else {
+                    const double importX = (settings || offer) ? body.left() + account.width() + 16. : body.left();
+                    actionBlock({importX, cardsBottom + vertical(154.), account.width(), vertical(46.)},
+                                importLabel, importRoute, importLabel);
+                }
+            }
+#endif
         }
 #endif
         const auto &registry = ProviderRegistry::instance();
@@ -1596,7 +1609,13 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
         const auto hidden = m_music->hiddenPlaylists();
         double settingsY = cardsBottom + vertical(154.);
 #ifdef RHINE_MUSICKIT
-        if (m_music->loginPhase == "failed" || m_music->canOfferAppleSubscription()) settingsY += vertical(58.);
+        if (m_music->loginPhase == "failed" || m_music->canOfferAppleSubscription()
+#if !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
+            || (m_music->isAppleMusic() && !m_music->uid.isEmpty())
+#endif
+        ) {
+            settingsY += vertical(58.);
+        }
 #endif
         if (!settings.isEmpty()) {
             text(QStringLiteral("插件设置"), body.left(), settingsY, 15, "demibold");
