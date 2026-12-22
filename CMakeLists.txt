@@ -970,6 +970,17 @@ if(MSVC)
 endif()
 add_test(NAME qt_plugin_market_regression COMMAND RhinePluginMarketRegression)
 
+qt_add_executable(RhineFailureDiagnosticsRegression
+                  Qt/tests/FailureDiagnosticsChecks.cpp
+                  Qt/src/MusicApi.cpp
+                  Qt/src/ProviderRegistry.cpp)
+target_include_directories(RhineFailureDiagnosticsRegression PRIVATE Qt/src)
+target_link_libraries(RhineFailureDiagnosticsRegression PRIVATE Qt6::Core Qt6::Gui Qt6::Multimedia)
+if(MSVC)
+    target_compile_options(RhineFailureDiagnosticsRegression PRIVATE /utf-8)
+endif()
+add_test(NAME qt_failure_diagnostics_regression COMMAND RhineFailureDiagnosticsRegression)
+
 qt_add_executable(
     RhinePlatformRegression
     Qt/tests/PlatformRegression.cpp

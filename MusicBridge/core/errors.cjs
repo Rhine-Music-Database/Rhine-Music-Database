@@ -1,5 +1,12 @@
 'use strict';
 
+const {
+    validLayer,
+    validReason,
+    originOf,
+    transportReason,
+} = require('./failure-origin.cjs');
+
 // 插件边界的结构化错误；errorKey 只允许小写字母、点和短横线，可安全进入 Qt 诊断。
 const ERROR_KEY = /^[a-z.-]{1,80}$/;
 const TRANSIENT_NETWORK_ERRORS = new Set([
@@ -36,6 +43,9 @@ function safeDetails(source) {
             result[key] = source[key];
         }
     }
+    if (validLayer(source.failureLayer)) {
+        result.failureLayer = source.failureLayer;
+    }
     for (const key of [
         'retryAfterMs',
         'upstreamHttpStatus',
@@ -66,8 +76,9 @@ function safeDetails(source) {
     return result;
 }
 
-function errorBody(error, fallbackMessage = '插件请求失败') {
+function errorBody(error, fallbackMessage = '插件请求失败', fallbackLayer = 'plugin') {
     const failure = error?.body && typeof error.body === 'object' ? error.body : {};
+    const safe = safeDetails(error);
     let code = 503;
     if (typeof failure.code === 'number') {
         code = failure.code;
@@ -76,10 +87,16 @@ function errorBody(error, fallbackMessage = '插件请求失败') {
     }
     const body = {
         ...failure,
-        ...safeDetails(error),
+        ...safe,
         code,
         message: failure.message || error?.message || fallbackMessage,
     };
+    for (const key of ['failureReason', 'errorKey', 'upstreamErrorKey']) {
+        if (body[key] !== undefined && (typeof body[key] !== 'string' || !ERROR_KEY.test(body[key]))) {
+            delete body[key];
+        }
+    }
+    // errorKey 保留旧恢复逻辑（含 Win 合成值）；failureReason 单独保留更具体的原因。
     if (error?.code === 'ECONNRESET' || error?.cause?.code === 'ECONNRESET') {
         body.errorKey ||= 'network.connection-reset';
     }
@@ -91,9 +108,14 @@ function errorBody(error, fallbackMessage = '插件请求失败') {
         body.retryable = true;
         body.errorKey ||= 'network.interrupted';
     }
-    if (typeof body.errorKey === 'string' && !ERROR_KEY.test(body.errorKey)) {
-        delete body.errorKey;
-    }
+    const origin = originOf(error);
+    const suppliedReason = [safe.failureReason, safe.errorKey, safe.upstreamErrorKey]
+        .find((value) => validReason(value));
+    const reason = origin?.reason || suppliedReason || transportReason(error) || 'unknown';
+    const layer = origin?.layer || (validLayer(fallbackLayer) ? fallbackLayer : 'unknown');
+    body.failureLayer = layer;
+    body.failureReason = reason;
+    // errorKey 与 retryable 独立保留，供旧恢复逻辑使用；最终原因由 failureReason 决定。
     return body;
 }
 
