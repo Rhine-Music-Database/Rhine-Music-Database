@@ -739,7 +739,9 @@ bool AudioPlayer::applyPendingOutputFormatObservation() {
  */
 bool AudioPlayer::load(QString input, bool offline, bool alternative, QString provider, double position,
                        bool paused, CacheOptions cacheOptions) {
+    lastFailure = MediaLoadFailure::None;
     if (!std::isfinite(position) || position < 0 || position > 1e12) {
+        lastFailure = MediaLoadFailure::InvalidPosition;
         return false;
     }
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
@@ -751,6 +753,7 @@ bool AudioPlayer::load(QString input, bool offline, bool alternative, QString pr
         isAuthorizedCachedBlob(url, audioCacheStore);
     if (!cachedBlob && !allowsPlaybackSource(url, offline, alternative, provider)) {
         diagnose("load-rejected");
+        lastFailure = MediaLoadFailure::SourceRejected;
         return false;
     }
     mediaProvider = provider;
@@ -1474,6 +1477,10 @@ QUrl AudioPlayer::startAppleCachedSession(const QUrl &source, const CacheOptions
 #endif
 
 bool AudioPlayer::startApplePlayback(const QUrl &source, bool paused, CacheOptions cacheOptions) {
+    if (nativePlaybackOpenGate && !nativePlaybackOpenGate(source, paused)) {
+        applePlayer.reset();
+        return false;
+    }
     const bool hasPinnedLocalCache = source.isLocalFile() && activeCachePin.valid();
 #ifdef Q_OS_WIN
     applePlayer =

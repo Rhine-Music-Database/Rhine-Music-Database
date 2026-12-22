@@ -1,6 +1,6 @@
 # 贡献指南
 
-这是 Rhine-Music-Database/Rhine-Music-Database-Flutter 的贡献指南文件。如果你想要提 issues 或 pull requests，请先阅读本指南。
+这是 Rhine-Music-Database/Rhine-Music-Database 的贡献指南文件。当前主发布目标是 Android Flutter + 原生 Qt FullMode，同一工作树还包含 Linux Flutter bundle 构建目标。提交前请先阅读本指南和根目录 [AGENTS.md](AGENTS.md)。
 
 ## issue
 
@@ -33,8 +33,8 @@ issues 是用于报告 bug、请求新功能、分享经验等的渠道。请在
 
 ## pull request
 
-通常情况下应该直接向 mainline 分支提交 pull request ，并在 pull request 中详细描述修改内容，建议在每项修改后添加相关提交的 hash。
-建议只 fork 主分支，克隆时稀疏检出且深度为 1。拉取后先运行一次完整构建。
+通常情况下应该直接向仓库默认分支提交 pull request，并在 pull request 中详细描述修改内容，建议在每项修改后添加相关提交的 hash。
+建议只 fork 主分支，克隆时稀疏检出且深度为 1。拉取后先按 [docs/ANDROID.md](docs/ANDROID.md) 或 [docs/LINUX.md](docs/LINUX.md) 运行一次对应目标的完整构建，不要用裸 `flutter build apk` / `flutter build linux` 代替编排入口。
 
 # AI
 

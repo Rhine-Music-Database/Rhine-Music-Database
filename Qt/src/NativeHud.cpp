@@ -209,7 +209,7 @@ void NativeHud::op(QJsonArray command) {
     }
 }
 void NativeHud::movePageToGlass(const QRectF &bounds, QJsonArray underlay) {
-    glassPageSurface = {bounds, 0, std::move(commands)};
+    glassPageSurface = {bounds, HudUi::Glass.panelRadius, std::move(commands)};
     commands.swap(underlay);
 }
 
@@ -220,8 +220,8 @@ void NativeHud::paintFrostedPanel(const QRectF &bounds, double radius, double op
     op({"frosted-panel", colorArray(tint), bounds.x(), bounds.y(), bounds.width(), bounds.height(), radius});
 }
 
-void NativeHud::paintFrostedPage(const QRectF &bounds) {
-    paintFrostedPanel(bounds, 0., .88);
+void NativeHud::paintFrostedPage(const QRectF &bounds, double radius) {
+    paintFrostedPanel(bounds, radius, .88);
     m_frostedPagePainted = true;
 }
 void NativeHud::save() {
@@ -241,6 +241,36 @@ void NativeHud::scale(double x, double y) {
 }
 void NativeHud::clip(double x, double y, double width, double height) {
     op({"clip", x, y, width, height});
+}
+void NativeHud::fillSurface(QRectF bounds, QJsonArray color, HudUi::Shape shape) {
+    if (glassDesign()) {
+        op({"fill-path", HudUi::roundedRectPath(bounds, HudUi::Glass.radius(shape, bounds)), color});
+    } else {
+        fill(bounds.x(), bounds.y(), bounds.width(), bounds.height(), color);
+    }
+}
+void NativeHud::artworkImage(QString key, QRectF bounds, double radius) {
+    if (m_contentSink || !glassDesign()) {
+        image(key, bounds.x(), bounds.y(), bounds.width(), bounds.height());
+    } else if (!key.isEmpty()) {
+        op({"rounded-image", key, bounds.x(), bounds.y(), bounds.width(), bounds.height(), radius});
+    }
+}
+void NativeHud::tabSelection(QRectF bounds, double thickness, QJsonArray accent) {
+    if (glassDesign()) {
+        auto tint = glassAccent(accent);
+        tint[3] = .17;
+        fillCapsule(bounds.adjusted(-6, 3, 6, -3), tint);
+    } else {
+        fill(bounds.x(), bounds.bottom() - thickness, bounds.width(), thickness, accent);
+    }
+}
+void NativeHud::controlLabel(QRectF bounds, QString label, double size, QString weight, QJsonArray color) {
+    const auto fitted = fit(label, size, bounds.width() - 12, weight);
+    const auto glyph = m_glyphs->bounds(fitted, size, weight);
+    const auto x = bounds.center().x() - glyph["x"].toDouble() - glyph["width"].toDouble() / 2;
+    const auto y = bounds.center().y() - glyph["y"].toDouble() - glyph["height"].toDouble() / 2;
+    text(fitted, x, y, size, weight, 0, color);
 }
 void NativeHud::fill(double x, double y, double width, double height, QJsonArray color) {
     op({"fill", color.isEmpty() ? ink() : color, x, y, width, height});
@@ -359,6 +389,14 @@ void NativeHud::button(QString label, double x, double y, double width, double h
     }
     hit(x, y, width, height, action, label);
     const auto inset = m_modalControls ? std::min(10.0, width / 8) : 0;
+    if (m_modalControls && glassDesign()) {
+        auto tint = ink();
+        tint[3] = .10;
+        const QRectF bounds(x, y, width, height);
+        fillCapsule(bounds, tint);
+        controlLabel(bounds, label, std::min(size, (height - 8) / textScale()), weight, ink());
+        return;
+    }
     if (m_modalControls) {
         fill(x, y, width, height,
              dark ? QJsonArray{0.55, 0.59, 0.46, 0.13} : QJsonArray{0.44, 0.49, 0.36, 0.1});
@@ -381,6 +419,18 @@ void NativeHud::pluginButton(const QString &label, double x, double y, double wi
         return;
     }
     hit(x, y, width, height, action, label);
+    if (glassDesign()) {
+        const auto palette = HudUi::Glass.palette(dark);
+        auto tint = palette.ink;
+        tint[3] = .1;
+        const QRectF bounds(x, y, width, height);
+        fillCapsule(bounds, primary ? palette.accent : tint);
+        if (color.isEmpty()) {
+            color = primary ? palette.surface : palette.ink;
+        }
+        controlLabel(bounds, label, std::min(size, (height - 8) / textScale()), "demibold", color);
+        return;
+    }
     if (primary) {
         fill(x, y, width, height, dark ? QJsonArray{0.88, 0.89, 0.84, 1} : ink());
     } else {
@@ -413,12 +463,18 @@ void NativeHud::control(QString label, double x, double y, double width, QString
     const QRectF bounds(x - 10, y, width + 20, 54);
     hit(bounds.x(), bounds.y(), bounds.width(), bounds.height(), action, label);
     if (outlined) {
-        auto border = ink();
-        border[3] = 0.55;
-        fill(bounds.left(), bounds.top(), bounds.width(), 1, border);
-        fill(bounds.left(), bounds.bottom() - 1, bounds.width(), 1, border);
-        fill(bounds.left(), bounds.top() + 1, 1, bounds.height() - 2, border);
-        fill(bounds.right() - 1, bounds.top() + 1, 1, bounds.height() - 2, border);
+        if (glassDesign()) {
+            auto tint = ink();
+            tint[3] = .10;
+            fillCapsule(bounds, tint);
+        } else {
+            auto border = ink();
+            border[3] = 0.55;
+            fill(bounds.left(), bounds.top(), bounds.width(), 1, border);
+            fill(bounds.left(), bounds.bottom() - 1, bounds.width(), 1, border);
+            fill(bounds.left(), bounds.top() + 1, 1, bounds.height() - 2, border);
+            fill(bounds.right() - 1, bounds.top() + 1, 1, bounds.height() - 2, border);
+        }
     }
     constexpr double baseSize = 20.;
     const auto scale = textScale();
@@ -515,7 +571,11 @@ QRectF NativeHud::detailBounds(double width) const {
     return {layout.left, layout.top, width - layout.left * 2, layout.bottom - layout.top};
 }
 QJsonObject NativeHud::state() const {
-    return desktopSettingsOpen() || spotlightSearchOpen() ? sourceState() : m_responsive.state(sourceState());
+    auto result = desktopSettingsOpen() || spotlightSearchOpen() ? sourceState() : m_responsive.state(sourceState());
+    if (!m_onboardingPage.isEmpty()) {
+        result["onboarding"] = onboardingState();
+    }
+    return result;
 }
 
 QJsonObject NativeHud::sourceState() const {
@@ -528,9 +588,11 @@ QJsonObject NativeHud::sourceState() const {
             {"x", value->x()}, {"y", value->y()}, {"width", value->width()}, {"height", value->height()}};
     };
     auto inputX = bounds.x() + 53;
-    auto inputY = bounds.y() + (modal == "saved" ? 178 : 180);
+    const bool savedModal = modal == "saved";
+    const bool centeredSearchBar = savedModal || (modal == "search" && frame["glassCase"].toBool());
+    auto inputY = bounds.y() + (centeredSearchBar ? 178 : 194);
     auto inputWidth = bounds.width() - 106 - libraryToolbarActionWidth();
-    auto inputHeight = 54.0;
+    auto inputHeight = centeredSearchBar ? 54.0 : 40.0;
     const bool spotlight = spotlightSearchOpen();
     if (spotlight || compactSearchOpen()) {
         const auto input = spotlight ? spotlightInput(bounds) : compactSearchInput();
@@ -975,6 +1037,7 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         m_music->current["kind"] != "song") {
         m_songPageStart = -1;
         m_songDetailPage = 0;
+        m_songActionsExpanded = false;
         m_songDetailKey.clear();
         m_songTextViewport = {};
         m_songTrackViewport = {};
@@ -1029,8 +1092,8 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     if (closing || frame["viewer"].toBool() || frame["mode"] == "boot") {
         stopCompactFlick();
     }
-    // During desktop transitions draw the archive beneath the fading settings page.
-    if (m_glassBackend == GlassBackend::None && desktopSettingsOpen() && motion.finished()) {
+    // 只有莱茵主题的设置页在动画结束后完全遮住底层 HUD。
+    if (!glassDesign() && desktopSettingsOpen() && motion.finished()) {
         width = actualStageWidth;
         modalDraw(width);
         if (frame["mode"] != "boot") {
@@ -1589,7 +1652,8 @@ void NativeHud::brand() {
         roll("music-brand", name, 59, top, 44, available, "bold");
     }
     constexpr double subtitleTop = 173;
-    aligned(RHINE_HUD_BRAND " / MUSIC DATABASE", 59, subtitleTop, 14, "demibold", 1);
+    aligned(glassDesign() ? RHINE_HUD_BRAND : RHINE_HUD_BRAND " / MUSIC DATABASE", 59, subtitleTop, 14,
+            "demibold", 1);
     if (frame["mode"] == "archive" && modal.isEmpty() && !lyricsMode && !commentsMode &&
         m_music->directory && measured > 0 &&
         m_music->archivePlaylistState() == ArchivePlaylistState::None) {
@@ -1643,8 +1707,9 @@ void NativeHud::navigation(double width) {
     items.append({"settings", update ? "设置 · 更新" : "设置", ToolbarIcons::settings, true});
 
     // 按内容确定宽度，右侧贴齐资料区边距。图标按钮与文字按钮共享同一条中心线。
-    constexpr double gap = 42., padding = 16., center = 145.;
+    constexpr double gap = 42., padding = 16., center = 145., visualGap = 10.;
     const double font = std::min(20., 24. / textScale());
+    const bool glass = glassDesign();
     double x = width - 76. - gap * (items.size() - 1);
     for (auto &item : items) {
         if (!item.iconOnly) {
@@ -1652,19 +1717,36 @@ void NativeHud::navigation(double width) {
         }
         x -= item.width;
     }
+    if (glass) {
+        // 透明主题按实际胶囊/正圆宽度与统一间隔排布，保证命中区与悬浮高亮完全重合。
+        double totalWidth = 0.;
+        for (const auto &item : std::as_const(items)) {
+            const double inset = item.iconOnly ? 13. : padding;
+            totalWidth += item.width + 2. * inset;
+        }
+        totalWidth += visualGap * std::max(0, int(items.size()) - 1);
+        x = width - 59. - totalWidth;
+    }
     for (const auto &item : std::as_const(items)) {
         if (m_contentSink) {
             m_contentSink->action(item.label, item.action);
             continue;
         }
-        hits.append(QJsonObject{{"x", x - padding},
+        const double inset = glass && item.iconOnly ? 13. : padding;
+        const double buttonLeft = glass ? x : x - inset;
+        const double iconX = glass ? x + inset : x;
+        hits.append(QJsonObject{{"x", buttonLeft},
                                 {"y", center - 25.},
-                                {"width", item.width + 2 * padding},
+                                {"width", item.width + 2 * inset},
                                 {"height", 50.},
                                 {"action", item.action},
                                 {"label", item.label},
                                 {"toolbar", true}});
-        if (item.action == "search") {
+        if (glass) {
+            auto tint = ink();
+            tint[3] = .095;
+            fillCapsule({buttonLeft, center - 25, item.width + 2 * inset, 50}, tint);
+        } else if (item.action == "search") {
             auto tint = ink();
             for (int i = -6; i <= 6; ++i) {
                 tint[3] = .30 * (1. - std::abs(i) / 7.);
@@ -1672,16 +1754,16 @@ void NativeHud::navigation(double width) {
             }
         }
         save();
-        translate(x, center - 12.);
+        translate(iconX, center - 12.);
         op({"fill-path", item.icon, ink()});
         restore();
         if (!item.iconOnly) {
-            centeredText(item.label, x + 33., center, font, "demibold", false);
+            centeredText(item.label, iconX + 33., center, font, "demibold", false);
         } else if (item.action == "settings" && update) {
-            op({"ellipse", dark ? QJsonArray{.95, .68, .21, 1} : QJsonArray{.5, .34, 0., 1}, x + 24.,
+            op({"ellipse", dark ? QJsonArray{.95, .68, .21, 1} : QJsonArray{.5, .34, 0., 1}, iconX + 24.,
                 center - 17., 7., 7.});
         }
-        x += item.width + gap;
+        x += glass ? (item.width + 2 * inset + visualGap) : (item.width + gap);
     }
 }
 double NativeHud::footerCaptionTop() const {
@@ -1700,8 +1782,6 @@ void NativeHud::footer(double width) {
     }
     const auto captionY = footerCaptionTop();
     text(session, 75, captionY, 10, "regular", 0.9);
-    const auto credit = QStringLiteral("POWERED BY " RHINE_HUD_BRAND);
-    text(credit, width - 59 - m_glyphs->width(credit, 10, "demibold"), captionY, 10, "demibold");
 }
 void NativeHud::empty(double width) {
     const auto x = navigationLeft(width);
@@ -1840,13 +1920,10 @@ void NativeHud::archive(double width) {
             const auto number = MusicData::pad(music.libraryIndex() + 1);
             const auto numberSize =
                 std::min({58., 64. / textScale(), 58. * 77 / std::max(1., m_glyphs->width(number, 58))});
-            double lift = 0.;
-            if (frame["glassCase"].toBool()) {
-                // 为滚动数字的完整裁剪区和放大后的分隔符、总数预留空间。
-                const double counterBottom =
-                    std::max({901.2 + 64. * 1.1, 925. + 32. * textScale(), 932. + 22. * textScale()});
-                lift = std::max(0., counterBottom + 8. - footerCaptionTop());
-            }
+            // 为滚动数字的完整裁剪区和放大后的分隔符、总数预留空间，避免与底部来源标签重叠。
+            const double counterBottom =
+                std::max({901.2 + 64. * 1.1, 925. + 32. * textScale(), 932. + 22. * textScale()});
+            const double lift = std::max(0., counterBottom + 8. - footerCaptionTop());
             const double counterTop = 865. - lift;
             if (m_showArchiveTutorial && music.archiveViewing() && item["kind"] == "song" &&
                 !trackListMode && modal.isEmpty()) {
@@ -2088,7 +2165,8 @@ void NativeHud::archiveOverviewHeader(double width) {
     save();
     alpha(opacity);
     aligned(QStringLiteral("选择专辑"), 59, top, 44, "bold");
-    aligned(QStringLiteral(RHINE_HUD_BRAND " / MUSIC DATABASE"), 59, 173, 14, "demibold", 1);
+    aligned(glassDesign() ? RHINE_HUD_BRAND : RHINE_HUD_BRAND " / MUSIC DATABASE", 59, 173, 14, "demibold",
+            1);
     control(QStringLiteral("← 返回"), 59, 211, 200, "archive:overview:cancel");
     cornerChoice(right - 228., top, QStringLiteral("歌单"), "archive:overview:playlists", m_filterPlaylists);
     cornerChoice(right - 108., top, QStringLiteral("专辑"), "archive:overview:albums", m_filterAlbums);
@@ -2236,6 +2314,12 @@ void NativeHud::archiveTrackRuler(double x, double centerY, const QVector<TrackR
     op({"fill-path", arrow, color});
 }
 void NativeHud::actionButton(QString label, double x, double y, double width, QString action, bool primary) {
+    if (glassDesign()) {
+        const HudUi::Context ui{m_components, {HudUi::Design::Glass, dark, textScale()}};
+        ui.button({x, y, width, 44}, {label, action},
+                  primary ? HudUi::ButtonRole::Primary : HudUi::ButtonRole::Secondary);
+        return;
+    }
     auto color = ink();
     if (primary) {
         color = {119.0 / 255, 123.0 / 255, 96.0 / 255, 1};

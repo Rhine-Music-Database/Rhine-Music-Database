@@ -278,13 +278,14 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
                         QString::number(source["archiveTotal"].toInt()),
                     376, TopSafeInset + 16, 10, "regular", navigationMeta);
     } else if (lyric) {
-        c.fill({176, 64, 41, 4}, c.line);
-        c.hit({160, 60, 73, 20}, "player:lyrics-close", "关闭歌词");
+        c.fillSurface({176, 64, 41, 4}, c.line);
+        c.hit(c.glass() ? QRectF(160, 44, 73, 44) : QRectF(160, 60, 73, 20), "player:lyrics-close",
+              "关闭歌词");
         const QRectF cover{20, infoTop, 56, 56};
         if (!m_player.cover.isEmpty()) {
             c.roundedImage(m_player.cover, cover, 10);
         } else {
-            c.fill(cover, c.raised);
+            c.fillSurface(cover, c.raised);
             c.border(cover, c.line);
         }
         c.text(m_player.title, 88, infoTop + 4., 17, 260, "demibold");
@@ -387,7 +388,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             double y = 158 - m_scroll;
             for (const auto &entry : m_auxiliary) {
                 if (!entry.field.isEmpty()) {
-                    c.fill({20, y, 353, 50}, c.surface);
+                    c.fillSurface({20, y, 353, 50}, c.surface);
                     c.border({20, y, 353, 50}, c.line);
                     c.field(entry.field, {20, y, 353, 50});
                     y += 62;
@@ -645,8 +646,12 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
     }
 
     const double top = c.contentBottom;
-    c.fill({0, top, 393, m_height - top}, c.paper);
-    c.fill({0, top, 393, .6}, c.line);
+    if (!c.glass()) {
+        c.fill({0, top, 393, m_height - top}, c.paper);
+        c.fill({0, top, 393, .6}, c.line);
+    } else {
+        c.fillSurface({8, top, 377, immersive ? m_height - top + 30 : 62.}, c.raised, HudUi::Shape::Panel);
+    }
     const double fraction =
         m_player.durationMs > 0 ? std::clamp(m_player.positionMs / m_player.durationMs, 0., 1.) : 0;
     if (immersive) {
@@ -687,9 +692,17 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         }
     } else {
         // 普通页只保留当前歌曲摘要、播放/暂停和下一首；完整控制集中到歌曲页。
-        c.fill({0, top, 393 * fraction, 2}, c.amber);
+        if (!c.glass()) {
+            c.fill({0, top, 393 * fraction, 2}, c.amber);
+        } else {
+            c.fill({38, top + 60, 317 * fraction, 2}, c.amber);
+        }
         if (!m_player.cover.isEmpty()) {
-            c.image(m_player.cover, {20, top + 15, 34, 34});
+            if (!c.glass()) {
+                c.image(m_player.cover, {20, top + 15, 34, 34});
+            } else {
+                c.roundedImage(m_player.cover, {20, top + 15, 34, 34}, HudUi::Glass.corners.artwork);
+            }
         } else {
             c.border({20, top + 15, 34, 34}, c.line);
         }
@@ -703,17 +716,27 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         c.hit({329, top + 12, 44, 44}, "player:next", "下一首");
         const double nav = top + 67, cellWidth = 393. / routesNav.size();
         const double navHeight = std::max(0., m_height - BottomGestureInset - nav);
-        c.fill({0, nav, 393, .7}, c.line);
+        if (!c.glass()) {
+            c.fill({0, nav, 393, .7}, c.line);
+        } else {
+            c.fillSurface({8, nav, 377, navHeight}, c.raised, HudUi::Shape::Capsule);
+        }
 
         const int activeIndex = routesNav.indexOf(active);
         if (activeIndex >= 0) {
-            c.fill({tabIndicator("navigation", activeIndex * cellWidth + 12), nav, cellWidth - 24, 2},
-                   c.amber);
+            if (!c.glass()) {
+                c.fill({tabIndicator("navigation", activeIndex * cellWidth + 12), nav, cellWidth - 24, 2},
+                       c.amber);
+            } else {
+                c.fillSurface({tabIndicator("navigation", activeIndex * cellWidth + 12), nav + 3,
+                               cellWidth - 24, navHeight - 6},
+                              c.line, HudUi::Shape::Capsule);
+            }
         }
         for (int index = 0; index < routesNav.size(); ++index) {
             const QRectF cell(index * cellWidth, nav, cellWidth, navHeight);
             const bool selected = active == routesNav[index];
-            if (index > 0) {
+            if (index > 0 && !c.glass()) {
                 c.fill({cell.x(), nav + 10, .6, 23}, c.line);
             }
             c.centered(titles[index], cell.center().x(), nav + 15, 13, selected ? "demibold" : "regular",

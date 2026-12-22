@@ -11,6 +11,7 @@
 #include "render/CoverPrepBudget.h"
 #include "render/SceneTaskRecovery.h"
 #include "NativeScene.h"
+#include "NativeHud.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
@@ -723,6 +724,22 @@ bool runNativeHostChecks(const QString &root) {
         return !state["loading"].toBool() && state["plugins"].toArray().size() == 1;
     });
     ok &= marketplaceHost.pluginMarketplaceState()["plugins"].toArray().first().toObject()["name"] == "测试插件";
+    // 本地市场只能走第三方确认，取消后返回引导，且不得留下待安装状态。
+    {
+        Glyphs glyphs(root);
+        MusicLibrary music(&marketplaceHost, QJsonDocument::fromJson(marketplaceHost.read("slots.json").toUtf8()).object());
+        NativeHud guide(&marketplaceHost, &glyphs, &music, {});
+        guide.action("onboarding:open");
+        guide.action("onboarding:platform");
+        guide.action("onboarding:select:fixture");
+        ok &= waitFor([&] { return guide.modal == "plugin-install"; });
+        ok &= !guide.onboardingVisible() && !installPreview["official"].toBool();
+        guide.action("close-modal");
+        ok &= guide.onboardingVisible() && !marketplaceHost.pluginInstallPending();
+        ok &= !guide.state()["onboarding"].toObject()["installing"].toBool();
+        ok &= !QFile::exists(AppStorage::dataDirectory() + "/plugins/fixture/plugin.cjs");
+        installPreview = {};
+    }
     ok &= marketplaceHost.installMarketplacePlugin("fixture").isEmpty();
     ok &= waitFor([&] { return !installPreview.isEmpty(); });
     ok &= installPreview["action"] == "新安装";

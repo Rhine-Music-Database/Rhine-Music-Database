@@ -4,6 +4,7 @@ include("${CMAKE_SOURCE_DIR}/cmake/CrashDiagnostics.cmake")
 target_sources(RhineMusicDatabase PRIVATE src/Gamepad.cpp src/Gamepad.h)
 set_target_properties(RhineMusicDatabase PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 set_source_files_properties(qml/Main.qml PROPERTIES QT_RESOURCE_ALIAS Main.qml)
+set_source_files_properties(qml/Onboarding.qml PROPERTIES QT_RESOURCE_ALIAS Onboarding.qml)
 set_source_files_properties(qml/Overlay.qml PROPERTIES QT_RESOURCE_ALIAS Overlay.qml)
 set_source_files_properties(qml/ResultListInput.qml PROPERTIES QT_RESOURCE_ALIAS ResultListInput.qml)
 set_source_files_properties(qml/TouchInput.qml PROPERTIES QT_RESOURCE_ALIAS TouchInput.qml)
@@ -34,7 +35,8 @@ qt_add_qml_module(
     qml/LocalMusicDialogs.qml
     qml/PerformancePanel.qml
     qml/WindowChrome.qml
-    qml/Scene3D.qml)
+    qml/Scene3D.qml
+    qml/Onboarding.qml)
 
 # Linux 桌面使用系统共享 Qt，运行时按 qt.conf 加载 QML 插件。Qt 6.12 会从
 # 根 CMake 目标扫描整个仓库，连 third_party/qt 的上游测试 QML 也一并读入，

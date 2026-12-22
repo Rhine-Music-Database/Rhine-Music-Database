@@ -49,6 +49,9 @@
 | --- | --- |
 | 项目概览与架构 | `README.md` |
 | Android 构建、签名与平台集成 | `docs/ANDROID.md` |
+| Linux 桌面构建与运行 | `docs/LINUX.md` |
+| 架构、模块与发行配置 | `docs/ARCHITECTURE.md` |
+| CLI Agent 终端平台 | `docs/CLI.md` |
 | 插件宿主与安装事务 | `docs/插件系统.md` |
 | 插件 SDK 与 manifest | `MusicBridge/plugins/sdk/README.md` |
 | Flutter/Qt 宿主架构 | `docs/flutter-migration/adr/0001-host-architecture.md` |

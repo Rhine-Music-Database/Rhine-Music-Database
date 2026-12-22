@@ -72,7 +72,7 @@ void NativeHud::modalDraw(double width) {
         return;
     }
     const auto bounds = modalBounds(width).translated(0, modalOffset());
-    if (m_glassBackend == GlassBackend::None || bounds.isEmpty()) {
+    if (!glassDesign() || bounds.isEmpty() || m_responsive.compact()) {
         paintModal(width, false);
         return;
     }
@@ -80,7 +80,7 @@ void NativeHud::modalDraw(double width) {
         modal == "lyrics-offset" || modal == "detail-sort" || modal == "lyrics-source" ||
         modal == "sleep-timer";
     const bool frosted = m_glassBackend == GlassBackend::Frosted;
-    if (!floatingMenu || frosted) {
+    if (!floatingMenu || m_glassBackend != GlassBackend::Apple) {
         // 磨砂底板与遮罩和前景共用原有入场曲线。
         save();
         alpha(motion.opacity);
@@ -89,10 +89,12 @@ void NativeHud::modalDraw(double width) {
         }
         if (frosted) {
             paintFrostedPage(bounds);
+        } else if (m_glassBackend == GlassBackend::None) {
+            fillSurface(bounds, HudUi::Glass.palette(dark).surface, HudUi::Shape::Panel);
         }
         restore();
     }
-    if (frosted) {
+    if (m_glassBackend != GlassBackend::Apple) {
         paintModal(width, true);
         return;
     }
@@ -182,7 +184,11 @@ void NativeHud::paintModal(double width, bool glass) {
             const auto label = QString::number(presets[i]) + QStringLiteral("分");
             button(label, px, y + 90, presetW, 38,
                    "player:sleep-preset:" + QString::number(presets[i]), 13);
-            if (selected) {
+            if (selected && glassDesign()) {
+                auto tint = amber;
+                tint[3] = .22;
+                fillCapsule({px, y + 90, presetW, 38}, tint);
+            } else if (selected) {
                 fill(px, y + 125.5, presetW, 2.5, amber);
             }
         }
@@ -195,9 +201,14 @@ void NativeHud::paintModal(double width, bool glass) {
         const double valueW = innerWidth - 200;
         auto boxFill = ink();
         boxFill[3] = dark ? 0.1 : 0.06;
-        fill(valueX, stepY, valueW, 38, boxFill);
-        text(QString::number(displayMinutes) + QStringLiteral(" 分钟"), valueX + 12, stepY + 11, 13,
-             "demibold");
+        fillCapsule({valueX, stepY, valueW, 38}, boxFill);
+        if (glassDesign()) {
+            controlLabel({valueX, stepY, valueW, 38},
+                         QString::number(displayMinutes) + QStringLiteral(" 分钟"), 13, "demibold", ink());
+        } else {
+            text(QString::number(displayMinutes) + QStringLiteral(" 分钟"), valueX + 12, stepY + 11, 13,
+                 "demibold");
+        }
         button("+1", valueX + valueW + 6, stepY, 42, 38, "player:sleep-custom:+1", 13);
         button("+5", valueX + valueW + 54, stepY, 46, 38, "player:sleep-custom:+5", 13);
         // 原生折角 Checkbox（与拖动选择歌单界面 cornerChoice 样式一致，不使用文字/系统 Checkbox）
@@ -226,7 +237,7 @@ void NativeHud::paintModal(double width, bool glass) {
         const double halfW = (innerWidth - 12.) / 2.;
         auto cancelFill = ink();
         cancelFill[3] = dark ? 0.14 : 0.1;
-        fill(x, confirmY, halfW, 42, cancelFill);
+        fillCapsule({x, confirmY, halfW, 42}, cancelFill);
         const QString cancelText = QStringLiteral("取消");
         const auto cancelBounds = m_glyphs->bounds(cancelText, 14, "regular");
         text(cancelText, x + (halfW - cancelBounds["width"].toDouble()) / 2. - cancelBounds["x"].toDouble(),
@@ -234,7 +245,7 @@ void NativeHud::paintModal(double width, bool glass) {
              "regular");
         hit(x, confirmY, halfW, 42, "close-modal", cancelText);
         const double confirmX = x + halfW + 12.;
-        fill(confirmX, confirmY, halfW, 42, amber);
+        fillCapsule({confirmX, confirmY, halfW, 42}, amber);
         const QJsonArray confirmInk{0.141, 0.161, 0.145, 1};
         const QString confirmText = QStringLiteral("确定");
         const auto confirmBounds = m_glyphs->bounds(confirmText, 14, "demibold");
@@ -926,10 +937,20 @@ void NativeHud::qualityChoice(const QString &id, int number, double x, double y,
     auto tint = accent;
     tint[3] = selected ? 0.18 : 0.055;
     if (featured || selected) {
-        fill(x, y, width, height, tint);
+        const QRectF cardRect(x, y, width, height);
+        fillSurface(cardRect, tint, HudUi::Shape::Selection);
+        if (glassDesign() && featured && selected) {
+            auto borderColor = accent;
+            borderColor[3] = 0.55;
+            op({"path",
+                HudUi::roundedRectPath(cardRect, HudUi::Glass.radius(HudUi::Shape::Selection, cardRect)), 1.,
+                borderColor});
+        }
     }
-    rule(x, y + height, width, selected ? 0.6 : 0.13);
-    if (selected) {
+    if (!glassDesign() || (!featured && !selected)) {
+        rule(x, y + height, width, selected ? 0.6 : 0.13);
+    }
+    if (selected && !glassDesign()) {
         fill(x, y, 3, height, accent);
     }
     hit(x, y, width, height, "quality:set:" + id, description.title);
@@ -1006,7 +1027,9 @@ void NativeHud::qualityPanel(double x, double y, double width) {
     }
     const auto accent =
         glassAccent(dark ? QJsonArray{0.69, 0.74, 0.53, 1} : QJsonArray{0.43, 0.48, 0.34, 1});
-    fill(left, y + 195, 3, 48, accent);
+    if (!glassDesign()) {
+        fill(left, y + 195, 3, 48, accent);
+    }
     text("实际音源 / SOURCE", left + 17, y + 199, 10, "demibold", 0.6);
     text(actual, left + 17, y + 219, 18, "demibold");
     const auto preference = qualityDescriptionFor(music.provider, player.quality).title;
