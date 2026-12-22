@@ -189,6 +189,17 @@ const abnormal = {
     'malformed-tags': '[00:01.00]<00:ab>原<:>样<00:02.00>' + TAIL,
     'out-of-range-numbers': '[00:01.00]<00:99.99>甲<00:100.00>乙<99:99.999>' + TAIL,
 };
+// 一行同时带 STAMP_COUNT 个行首时间戳和 STAMP_COUNT 个逐词标签；无上限时展开后约 225 万个词。
+const STAMP_COUNT = 1500;
+const MAX_EXPANDED_WORDS = 50000;
+const fanOutContent =
+    Array.from({ length: STAMP_COUNT }, (_, index) => {
+        const minute = String(Math.floor(index / 60)).padStart(2, '0');
+        const second = String(index % 60).padStart(2, '0');
+        return `[${minute}:${second}.00]`;
+    }).join('') +
+    Array.from({ length: STAMP_COUNT }, (_, index) => `<00:${String(index % 60).padStart(2, '0')}.00>字`).join('') +
+    '\n[99:00.00]尾';
 const overlongDigits = '9'.repeat(512);
 const overlongLabel = `[00:01.00]前<${overlongDigits}:00>后\n[00:02.00]尾`;
 
@@ -201,6 +212,7 @@ async function main() {
         requests.push({ id: `${name}#a`, content }, { id: `${name}#b`, content });
     }
     requests.push({ id: 'overlong-label', content: overlongLabel });
+    requests.push({ id: 'fan-out', content: fanOutContent });
     const { responses, target, errors } = await runRequests(requests);
     console.log('Enhanced lyrics worker:', target.worker, 'runtime:', target.runtime);
     if (errors) {
@@ -456,6 +468,25 @@ async function main() {
         assert.ok(doc.lines[0].text.startsWith(`前<${overlongDigits}:00>`));
         assert.ok(doc.lines[0].text.endsWith(':00>后'));
         assert.equal(doc.lines[1].text, '尾');
+    });
+
+    expect('F5 multi-timestamp fan-out keeps total words bounded and every visible line clean', () => {
+        const doc = documentFor(responses, 'fan-out');
+        const rows = doc.lines.filter((line) => line.text !== '尾');
+        assert.equal(rows.length, STAMP_COUNT, 'every timestamp still produces a line');
+        const total = doc.lines.reduce((sum, line) => sum + (line.words ?? []).length, 0);
+        assert.ok(total <= MAX_EXPANDED_WORDS, `expanded words ${total} exceed ${MAX_EXPANDED_WORDS}`);
+        assert.ok(total > 0, 'lines inside the budget keep their word timing');
+        assert.equal(doc.timing, 'word');
+        for (const line of rows) {
+            assert.equal(line.text, '字'.repeat(STAMP_COUNT), 'line text stays complete after the budget is spent');
+            noTimingTags(line.text, 'fan-out line.text');
+        }
+        assert.ok(
+            rows.some((line) => (line.words ?? []).length === 0),
+            'lines past the budget fall back to line timing',
+        );
+        assert.ok(JSON.stringify(doc).length < 20 * 1024 * 1024, 'serialized document stays small');
     });
 
     console.log(`Enhanced local lyrics IPC: ${checks - failures.length}/${checks} checks passed, ${failures.length} failed`);

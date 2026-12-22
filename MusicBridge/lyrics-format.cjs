@@ -30,6 +30,8 @@ function parseTags(content) {
 }
 
 const MAX_TIMESTAMP_LENGTH = 16;
+// 多行首时间戳会复制整行逐词数据；整份歌词展开后的词总量设上限，超出的行退回行级时间轴，避免坏文件放大成数百 MB。
+const MAX_EXPANDED_WORDS = 50000;
 const ENHANCED_TIMESTAMP = /<([^<>]{1,16})>/y;
 
 /** Convert a bounded LRC timestamp to integer milliseconds; null means it is plain text, not timing. */
@@ -153,6 +155,7 @@ function shiftWordTime(value, delta) {
 function parseLrc(input) {
     const content = cleanText(input);
     const lines = [];
+    let expandedWords = 0;
     for (const row of content.split('\n')) {
         const match = /^\s*((?:\[[-+]?\d+:\d+(?:[.:]\d+)?\])+)(.*)$/.exec(row);
         if (!match) {
@@ -169,16 +172,17 @@ function parseLrc(input) {
         const baseMs = stamps[0];
         const base = parseEnhancedText(body, baseMs);
         for (const startMs of stamps) {
-            let words = base.words;
-            if (words.length) {
+            let words = [];
+            if (base.words.length && expandedWords + base.words.length <= MAX_EXPANDED_WORDS) {
                 const delta = startMs - baseMs;
-                words = words.map((word) => {
+                words = base.words.map((word) => {
                     const shifted = { startMs: shiftWordTime(word.startMs, delta), text: word.text };
                     if (word.endMs !== undefined) {
                         shifted.endMs = shiftWordTime(word.endMs, delta);
                     }
                     return shifted;
                 });
+                expandedWords += words.length;
             }
             lines.push({ startMs, endMs: null, text: base.text, translation: translation?.[1] || '', words });
         }
@@ -246,6 +250,12 @@ function normalizeLyrics(source, body, metadata = {}) {
     );
     const timed = hasContent && new Set(filtered.map((line) => line.startMs)).size > 1;
     const wordTimed = timed && filtered.some((line) => line.words.length > 0);
+    let timing = 'none';
+    if (wordTimed) {
+        timing = 'word';
+    } else if (timed) {
+        timing = 'line';
+    }
     const plainText = timed
         ? ''
         : stripEnhancedTimestamps(original)
@@ -258,7 +268,7 @@ function normalizeLyrics(source, body, metadata = {}) {
         document: {
             version: 1,
             source: String(source || 'local'),
-            timing: wordTimed ? 'word' : timed ? 'line' : 'none',
+            timing,
             offsetMs: Number.isFinite(offsetMs) && Math.abs(offsetMs) <= 10000 ? offsetMs : 0,
             lines: timed ? filtered : [],
             plainText,
