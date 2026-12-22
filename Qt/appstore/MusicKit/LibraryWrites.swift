@@ -54,7 +54,7 @@ enum LibraryWrites {
             try Task.checkCancellation()
             if values.text("op") == "add" {
                 if !trackID.hasPrefix("library-") {
-                    let rawPlaylistID = try Resources.identifier(String(pid.dropFirst(8)))
+                    let rawPlaylistID = try Resources.rawPlaylistID(pid)
                     let safeTrackID = try Resources.identifier(trackID)
                     do {
                         _ = try await Catalog.fetch(

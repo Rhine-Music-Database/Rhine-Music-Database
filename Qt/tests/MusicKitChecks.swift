@@ -449,6 +449,18 @@ struct MusicKitChecks {
         precondition(request.value(forHTTPHeaderField: "X-PlaylistOut-Device-Class") == "mobile")
         precondition(request.value(forHTTPHeaderField: "X-PlaylistOut-Host") == "ios")
         precondition(PlaylistOutParser.normalizedClientVersion("bad version with spaces") == "0.4.0")
+        let prefixed = try Resources.rawPlaylistID("library-p.ABCDEFGH12")
+        let unprefixed = try Resources.rawPlaylistID("p.ABCDEFGH12")
+        precondition(prefixed == "p.ABCDEFGH12")
+        precondition(unprefixed == "p.ABCDEFGH12")
+        for bad in ["library-", "", "library-../x", "a/b"] {
+            do {
+                _ = try Resources.rawPlaylistID(bad)
+                preconditionFailure("rawPlaylistID accepted \(bad)")
+            } catch is MusicFailure {
+                continue
+            }
+        }
 
         // 2. PlaylistOut Canonical JSON 解析、历史字段兼容与错误返回。
         let canonicalJSON = Data(#"""
@@ -1017,6 +1029,12 @@ struct MusicKitChecks {
         }
         if !libraryWrites.contains("/v1/me/library/playlists/") {
             violations.append("LibraryWrites.swift /playlist/tracks add does not append via REST /v1/me/library/playlists/.../tracks before library.add")
+        }
+        if libraryWrites.contains("pid.dropFirst(8)") {
+            violations.append("LibraryWrites.swift strips the library- prefix from pid by a fixed length instead of Resources.rawPlaylistID")
+        }
+        if !libraryWrites.contains("Resources.rawPlaylistID(pid)") {
+            violations.append("LibraryWrites.swift /playlist/tracks add does not derive the REST playlist id with Resources.rawPlaylistID")
         }
         if !engine.contains("importAddTrack") {
             violations.append("Engine.cpp addImportSearchTrack does not route through unified importAddTrack backend")

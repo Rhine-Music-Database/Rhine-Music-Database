@@ -99,6 +99,14 @@ enum Resources {
         return value
     }
 
+    /// 去掉 library- 前缀并校验，得到 REST 路径使用的歌单 ID。
+    /// 只在值本身带前缀时才去除，避免误删真实 ID 的前 8 个字符。
+    static func rawPlaylistID(_ value: String) throws -> String {
+        let prefix = "library-"
+        let rawValue = value.hasPrefix(prefix) ? String(value.dropFirst(prefix.count)) : value
+        return try identifier(rawValue)
+    }
+
     // canEdit permits appending. MusicLibrary.edit requires a playlist created by this app.
     static func createdHere(_ rawID: String) -> Bool {
 #if USE_MUSICKIT_MOCK
