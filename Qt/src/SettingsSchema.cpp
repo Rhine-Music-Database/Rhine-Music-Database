@@ -644,7 +644,9 @@ const QVector<SettingDescriptor> &descriptors() {
              .description = "开启后，底栏使用两行歌曲信息并显示音质，简化输出与队列文字。",
              .showDescription = true,
              .defaultValue = Off,
-             .choices = {{Off, QStringLiteral("关闭（经典）")}, {On, QStringLiteral("开启（两行）")}}});
+             .choices = {{Off, QStringLiteral("关闭（经典）")}, {On, QStringLiteral("开启（两行）")}},
+             // 紧凑布局（iPhone）的底栏不读取该偏好，隐藏开关避免用户切换后没有任何变化。
+             .visible = desktopHudVisible});
         add({.id = "play-button-style",
              .section = SectionId::Preferences,
              .kind = SettingKind::Choice,

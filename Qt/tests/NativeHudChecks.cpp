@@ -306,6 +306,11 @@ bool checkSettingsSchema() {
         qCritical() << "现代底栏设置缺少默认关闭、开关候选项、归一化或偏好键";
         return false;
     }
+    // 紧凑布局的底栏不支持该选项，只有桌面 HUD 可用的平台才显示开关。
+    if (SettingsSchema::visible(*modernPlayerBar, context) != PlatformFeatures::desktopHudAvailable()) {
+        qCritical() << "现代底栏设置的可见性与桌面 HUD 可用性不一致";
+        return false;
+    }
     const auto *arrowKeys = SettingsSchema::find("archive-arrow-keys");
     const auto *trackArrow = SettingsSchema::find("archive-track-key-action");
     const auto *columnArrow = SettingsSchema::find("archive-column-key-action");
