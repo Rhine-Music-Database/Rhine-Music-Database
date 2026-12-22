@@ -110,6 +110,7 @@ void main() {
         }
         fragColor = archiveSpineColor(label, v_quality, v_theme, v_clarity, v_uv, v_normal, v_world, v_viewZ,
                                       bakedIllumination());
+        fragColor.rgb = archiveHoverGlow(fragColor.rgb, v_world);
         return;
     }
     if (m.flags.x == 1.0) {
@@ -290,6 +291,9 @@ void main() {
         color = keyLight(color, 0.6, v_mode);
     } else {
         color = keyLight(color, shell ? 0.6 : 0.15, blendDetail ? 0.0 : v_mode);
+    }
+    if (shell) {
+        color = archiveHoverGlow(color, v_world);
     }
     color = mix(color, g.fogColor.xyz, smoothstep(g.fog.x, g.fog.y, v_viewZ));
     fragColor = vec4(color, m.color.a);

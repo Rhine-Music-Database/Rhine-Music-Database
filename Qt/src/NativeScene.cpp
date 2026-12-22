@@ -139,6 +139,11 @@ void NativeScene::select(int index, QJsonObject navigation) {
 
 void NativeScene::selectCell(Cell cell) {
     const bool changed = cell != m_actor.cell;
+    if (changed && archiveLayout()) {
+        m_hover.reset();
+        m_pendingHover.reset();
+        m_cursor = canBrowse() ? "grab" : "default";
+    }
     if (m_looping && changed && m_actor.lift.value > 0.0001) {
         auto old = m_actor;
         if (!m_archiveEnabled && !showsArchiveSpineTitles()) {
@@ -676,6 +681,7 @@ void NativeScene::setArchiveGesture(bool overview, double laneOffset, double row
     }
     m_lastInteraction = m_clock;
     m_hover.reset();
+    m_pendingHover.reset();
     m_changed = true;
 }
 
@@ -928,15 +934,34 @@ std::optional<QPoint> NativeScene::archivePick(double x, double y) {
         return std::nullopt;
     }
     const auto cell = pick(x, y);
-    const int track = cell ? archiveTrackIndex(*cell) : -1;
+    return cell ? archivePick(*cell) : std::nullopt;
+}
+
+std::optional<QPoint> NativeScene::archivePick(Cell cell) const {
+    const int track = archiveTrackIndex(cell);
     if (track < 0) {
         return std::nullopt;
     }
-    const auto column = m_archiveColumns.constFind(displayArchiveLane(cell->lane));
+    const auto column = m_archiveColumns.constFind(displayArchiveLane(cell.lane));
     if (column == m_archiveColumns.cend()) {
         return std::nullopt;
     }
     return QPoint(column->position, track);
+}
+
+std::optional<NativeScene::ArchiveNeighbor> NativeScene::archiveNeighbor(Cell cell) const {
+    // 循环架位可能在两侧显示同一张专辑。方向取实际架位，目标取稳定的集合标识。
+    const int offset = cell.lane - m_archiveCell.lane;
+    if (!archiveLayout() || m_width < m_height || m_mode != "archive" || m_viewer->isOpen() ||
+        m_archiveOverviewTarget || m_archiveOverview > .01 || m_archiveLanePeriod < 2 || std::abs(offset) != 1) {
+        return std::nullopt;
+    }
+    const auto column = m_archiveColumns.constFind(canonicalArchiveLane(cell.lane));
+    if (column == m_archiveColumns.cend() || column->metadata.value("key").toString().isEmpty()) {
+        return std::nullopt;
+    }
+    // 尚未预取的列也有实体唱片，跳转不要求已经加载曲目。
+    return ArchiveNeighbor{column->metadata.value("key").toString(), column->position, offset};
 }
 
 void NativeScene::freeze(std::optional<double> time) {

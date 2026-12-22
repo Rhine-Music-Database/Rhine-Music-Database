@@ -240,6 +240,10 @@ std::optional<NativeScene::Cell> NativeScene::pick(double x, double y) {
             result = cell;
         }
     }
+    // 屏幕距离兜底只用于选曲，不能把架外空白也变成切换专辑的热区。
+    if (result && archiveNeighbor(*result)) {
+        return std::nullopt;
+    }
     return result;
 }
 
@@ -369,6 +373,7 @@ void NativeScene::pointer(QString type, double x, double y, double delta) {
         m_pendingHover.reset();
         m_pointer = {};
         m_hover.reset();
+        m_cursor = canBrowse() ? "grab" : "default";
     } else if (type == "pointerdown") {
         if (!canBrowse() && !m_canInspect) {
             return;

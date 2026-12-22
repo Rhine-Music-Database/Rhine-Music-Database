@@ -119,6 +119,7 @@ QJsonObject NativeScene::sample(double time, bool advance, bool songDetail) {
         archiveLayout() && m_mode == "archive" && !m_sceneFreeze &&
         (m_archiveOverviewTarget || std::max(m_archiveOverview, m_archiveOverviewCamera) > 0.002 ||
          m_archiveRacksDropping || !m_archivePreviewLifts.isEmpty() || archiveColumnMoving ||
+         (m_archiveHoverStrength > 0. && m_archiveHoverStrength < 1.) ||
          std::abs(m_actor.lift.velocity) > 0.002 || time - m_lastInteraction < 1.0);
     const bool landscapeDiscReturning = m_mode == "archive" && !m_sceneFreeze &&
                                         frame.value("songDetailOpacity").toDouble() > 0.;
@@ -259,6 +260,13 @@ void NativeScene::emitFrame(double time, bool songDetail) {
              {"boot", m_boot.sample(time)},
              {"focus", m_focus},
              {"aperture", m_aperture}};
+    if (const auto target = m_hover ? archiveNeighbor(*m_hover) : std::nullopt) {
+        const auto &column = m_archiveColumns.constFind(canonicalArchiveLane(m_hover->lane)).value();
+        const auto center = m_actor.position + (cellPosition(*m_hover) - cellPosition(m_actor.cell));
+        frame["archiveHoverLight"] = QJsonArray{center.x, center.z, SceneMotion::smooth(m_archiveHoverStrength)};
+        frame["archiveHoverTitle"] = column.metadata.value("title");
+        frame["archiveHoverOffset"] = target->laneOffset;
+    }
     if (m_motionResolution.low() && !m_sceneFreeze && !m_captureOnly) {
         frame["motionRenderLow"] = true;
     }

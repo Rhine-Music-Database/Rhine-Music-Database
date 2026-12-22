@@ -58,19 +58,30 @@ int main(int argc, char **argv) {
         return 1;
     }
     keys.setEnabled(true);
-    if (!check(fake->registered.size() == 8, "Enabling must register all defaults")) {
+    constexpr int globalCount = 9;
+    if (!check(fake->registered.size() == globalCount && fake->registered.values().contains("Ctrl+Alt+A") &&
+                   keys.binding("archive-overview", QKeySequence::PortableText) == "Ctrl+Alt+A" &&
+                   keys.localAction(QKeyCombination(Qt::ControlModifier | Qt::AltModifier, Qt::Key_A)).isEmpty(),
+               "Enabling must register the overview with the OS alongside the other global defaults")) {
+        return 1;
+    }
+    if (!check(keys.setBinding("archive-overview", "Ctrl+Alt+O") &&
+                   fake->registered.values().contains("Ctrl+Alt+O") &&
+                   !fake->registered.values().contains("Ctrl+Alt+A"),
+               "The global overview binding must be replaceable")) {
         return 1;
     }
     if (!check(!keys.setBinding("archive-play", "F10") && !keys.setBinding("archive-play", "F11") &&
                    !keys.setBinding("archive-play", "Up") && !keys.setBinding("archive-play", "Shift+Return") &&
-                   keys.setBinding("archive-play", "P") && fake->registered.size() == 8 &&
+                   keys.setBinding("archive-play", "P") && fake->registered.size() == globalCount &&
                    keys.localAction(QKeyCombination(Qt::Key_Return)).isEmpty(),
                "Local bindings must reject reserved and duplicate keys without registering with the OS")) {
         return 1;
     }
     {
         GlobalShortcuts restored(&host, nullptr, std::make_unique<FakeBackend>());
-        if (!check(restored.localAction(QKeyCombination(Qt::Key_P)) == "archive-play",
+        if (!check(restored.localAction(QKeyCombination(Qt::Key_P)) == "archive-play" &&
+                       restored.binding("archive-overview", QKeySequence::PortableText) == "Ctrl+Alt+O",
                    "Archive bindings must survive recreation")) {
             return 1;
         }
@@ -80,7 +91,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     keys.restoreDefaults(false);
-    if (!check(fake->registered.size() == 7 && !keys.error("like").isEmpty() &&
+    if (!check(fake->registered.size() == globalCount - 1 && !keys.error("like").isEmpty() &&
                    keys.localAction(QKeyCombination(Qt::ControlModifier | Qt::AltModifier, Qt::Key_L)) ==
                        "archive-play",
                "Restoring global defaults must leave the existing local chord usable")) {
@@ -102,7 +113,7 @@ int main(int argc, char **argv) {
     fake->occupied = "Ctrl+Shift+N";
     const auto previous = keys.binding("next");
     if (!check(!keys.setBinding("next", fake->occupied) && keys.binding("next") == previous &&
-                   fake->registered.size() == 8,
+                   fake->registered.size() == globalCount,
                "OS conflicts must preserve the previous binding")) {
         return 1;
     }
@@ -123,7 +134,7 @@ int main(int argc, char **argv) {
     }
     QKeyEvent release(QEvent::KeyRelease, Qt::Key_N, Qt::NoModifier);
     QCoreApplication::sendEvent(&host, &release);
-    if (!check(fake->registered.size() == 8, "Key release must restore native hotkeys")) {
+    if (!check(fake->registered.size() == globalCount, "Key release must restore native hotkeys")) {
         return 1;
     }
     {
@@ -136,26 +147,26 @@ int main(int argc, char **argv) {
     keys.beginRecording("next");
     QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
     QCoreApplication::sendEvent(&host, &escape);
-    if (!check(keys.recording().isEmpty() && fake->registered.size() == 8, "Escape must cancel recording")) {
+    if (!check(keys.recording().isEmpty() && fake->registered.size() == globalCount, "Escape must cancel recording")) {
         return 1;
     }
     keys.beginRecording("next");
     QKeyEvent remove(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
     QCoreApplication::sendEvent(&host, &remove);
     QCoreApplication::sendEvent(&host, &release);
-    if (!check(keys.binding("next").isEmpty() && fake->registered.size() == 7,
+    if (!check(keys.binding("next").isEmpty() && fake->registered.size() == globalCount - 1,
                "Delete must clear the binding")) {
         return 1;
     }
     keys.restoreDefaults();
-    if (!check(fake->registered.size() == 8 && keys.binding("next") == previous,
+    if (!check(fake->registered.size() == globalCount && keys.binding("next") == previous,
                "Reset must restore defaults")) {
         return 1;
     }
     keys.beginRecording("toggle");
     QEvent deactivate(QEvent::ApplicationDeactivate);
     QCoreApplication::sendEvent(&host, &deactivate);
-    if (!check(keys.recording().isEmpty() && fake->registered.size() == 8,
+    if (!check(keys.recording().isEmpty() && fake->registered.size() == globalCount,
                "Losing focus must cancel recording and restore native shortcuts")) {
         return 1;
     }

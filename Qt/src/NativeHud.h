@@ -734,6 +734,7 @@ class NativeHud : public QObject {
     void archiveTabButton(double width);
     void archiveOverviewHeader(double width);
     void archiveGestureHint(double width);
+    void archiveNeighborHint(double width);
     void archiveChrome(double dx, double dy, const std::function<void()> &draw);
     void archiveTrackList(double x, double width);
     double archiveTrackPosition(int selected);

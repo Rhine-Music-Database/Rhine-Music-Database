@@ -1485,12 +1485,12 @@ bool MusicLibrary::archiveMoveColumn(int step, bool fromDetail, bool play) {
     return true;
 }
 
-bool MusicLibrary::archiveSelectColumnAtPosition(int position) {
+bool MusicLibrary::archiveSelectColumnAtPosition(int position, const QString &expectedKey) {
     if (!archiveViewing()) {
         return false;
     }
     const auto key = archiveKeyAtPosition(position);
-    if (key.isEmpty() || key == m_archiveKey) {
+    if (key.isEmpty() || key == m_archiveKey || (!expectedKey.isEmpty() && key != expectedKey)) {
         return false;
     }
     activateArchiveColumn(key);

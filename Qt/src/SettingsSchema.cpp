@@ -1233,7 +1233,7 @@ const QVector<SettingDescriptor> &descriptors() {
              .order = 110,
              .titleEn = "GLOBAL SHORTCUTS",
              .titleZh = "全局快捷键",
-             .description = "自定义后台播放、音量、桌面歌词与主窗口快捷键",
+             .description = "自定义后台播放、音量、选择专辑、桌面歌词与主窗口快捷键",
              .showDescription = true,
              .actionLabel = "设置快捷键",
              .visible = [](const SettingsContext &) { return PlatformFeatures::GlobalShortcuts; }});

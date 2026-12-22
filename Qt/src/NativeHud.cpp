@@ -1209,9 +1209,12 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         playerBar(width);
     }
     if (frame["mode"] == "archive" && modal.isEmpty() && !frame["viewer"].toBool() && !lyricsMode &&
-        !commentsMode &&
-        !m_archiveOverviewSelection && !m_archiveGestureHint.isEmpty()) {
-        archiveGestureHint(width);
+        !commentsMode && !m_archiveOverviewSelection) {
+        if (!m_archiveGestureHint.isEmpty()) {
+            archiveGestureHint(width);
+        } else if (m_archiveHover && !m_responsive.compact() && frame.contains("archiveHoverTitle")) {
+            archiveNeighborHint(actualStageWidth);
+        }
     }
     drawQueueFeedback(actualStageWidth);
 }
@@ -1618,6 +1621,30 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     }
 }
 
+void NativeHud::archiveNeighborHint(double width) {
+    const auto point = *m_archiveHover;
+    constexpr double size = 20.;
+    const auto title = fit(frame.value("archiveHoverTitle").toString(), size, std::min(520., width * .45), "demibold");
+    if (title.isEmpty()) {
+        return;
+    }
+    const auto bounds = m_glyphs->bounds(title, size, "demibold");
+    const double w = bounds["width"].toDouble() + 60.;
+    const double h = std::max(46., bounds["height"].toDouble() + 20.);
+    const double x = std::clamp(point.x() - w / 2, 12., width - w - 12.);
+    const double y = point.y() > h + 34. ? point.y() - h - 22. : point.y() + 28.;
+    const bool previous = frame.value("archiveHoverOffset").toInt() > 0;
+    save();
+    translate(x, y);
+    fillSurface({0, 0, w, h}, glassDesign() ? QJsonArray{.055, .09, .15, .94} : QJsonArray{.09, .13, .14, .94});
+    text(title, 42. - bounds["x"].toDouble(), (h - bounds["height"].toDouble()) / 2 - bounds["y"].toDouble(),
+         size, "demibold", 0., {1., 1., .98, 1.});
+    translate(22., h / 2);
+    op({"path", previous ? "M -7 3 L 0 -4 L 7 3" : "M -7 -3 L 0 4 L 7 -3", 2.5,
+        glassDesign() ? QJsonArray{.53, .84, 1., 1.} : QJsonArray{1., .81, .42, 1.}});
+    restore();
+}
+
 void NativeHud::archiveGestureHint(double width) {
     const auto &hintText = m_archiveGestureHint;
     const double ringProgress = m_archiveGestureProgress;
@@ -2002,6 +2029,12 @@ void NativeHud::archiveShortcutGuide(bool canReturnToPlaying, double bottom) {
                                  m_glyphs->width(escapeLabel, 15., "demibold"));
     QList<QPair<QString, QString>> playBindings;
     if (shortcuts) {
+        if (shortcuts->enabled() && shortcuts->error("archive-overview").isEmpty()) {
+            const auto binding = shortcuts->binding("archive-overview");
+            if (!binding.isEmpty()) {
+                playBindings.append({QStringLiteral("选择专辑"), binding});
+            }
+        }
         static const QList<QPair<QString, QString>> playActions{
             {"archive-play", "立刻播放该乐曲"},
             {"archive-append", "添加到播放队列"},
