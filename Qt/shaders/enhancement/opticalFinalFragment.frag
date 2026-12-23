@@ -17,28 +17,48 @@ layout(location = 0) out vec4 fragColor;
 // 把九次采样折成一次会丢掉常驻的 3×3 二项模糊，直接改画面。
 vec4 effect() {
     float theme = g.viewport.z;
-    // 在已有合成中完成轻量边缘柔化，不增加渲染目标或单独的全屏模糊通道。
-    float distanceFromFocus = smoothstep(0.05, 0.48, abs(v_uv.y - 0.52));
-    float soften = (1.0 - g.clip.z) * (1.0 - g.viewport.w) * (1.0 - backend.w);
+    float exposure = mix(0.76, 0.98, theme);
+    // 手机控制面板：提前计算磨砂权重，完全被磨砂覆盖的下半屏跳过主画面采样与 ACES。
+    // backend = (Y 翻转, 面板顶, 过渡高度, 手机布局)；桌面布局不进入本分支。
+    float frostFade = 0.0;
+    float frostTransition = 0.001;
+    if (backend.w > 0.5 && backend.y > 0.0 && emissionColor.w > 0.001) {
+        frostTransition = max(backend.z, .001);
+        frostFade = smoothstep(backend.y - frostTransition, backend.y, v_uv.y) * saturate(emissionColor.w);
+        if (frostFade >= 0.999) {
+            vec3 frosted = outputColor(aces(texture(frostedColor, rtUV(v_uv)).rgb, exposure));
+            float body = smoothstep(backend.y - frostTransition * .35, backend.y + frostTransition, v_uv.y);
+            vec3 tint = mix(vec3(.933, .925, .894), vec3(.075, .110, .094), theme);
+            float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - .5;
+            vec3 acrylic = mix(frosted, tint, mix(.46, .82, body)) + grain * .002;
+            return vec4(acrylic, 1.0);
+        }
+    }
     vec2 pixel = 1.0 / vec2(textureSize(color, 0));
-    vec2 texel = (1.0 + 6.0 * distanceFromFocus * soften) / vec2(textureSize(color, 0));
     vec2 halfTexel = 0.5 * pixel;
     vec3 center = texture(color, sceneColorUV(v_uv, halfTexel)).rgb;
-    vec3 hdr = center * 4.0;
-    vec3 neighbors = texture(color, sceneColorUV(v_uv + vec2(texel.x, 0.0), halfTexel)).rgb;
-    neighbors += texture(color, sceneColorUV(v_uv - vec2(texel.x, 0.0), halfTexel)).rgb;
-    neighbors += texture(color, sceneColorUV(v_uv + vec2(0.0, texel.y), halfTexel)).rgb;
-    neighbors += texture(color, sceneColorUV(v_uv - vec2(0.0, texel.y), halfTexel)).rgb;
-    hdr += neighbors * 2.0;
-    hdr += texture(color, sceneColorUV(v_uv + texel, halfTexel)).rgb;
-    hdr += texture(color, sceneColorUV(v_uv - texel, halfTexel)).rgb;
-    hdr += texture(color, sceneColorUV(v_uv + vec2(texel.x, -texel.y), halfTexel)).rgb;
-    hdr += texture(color, sceneColorUV(v_uv + vec2(-texel.x, texel.y), halfTexel)).rgb;
-    hdr /= 16.0;
-    // 浏览歌单时逐渐恢复原始采样，保留远近架位上细小文字的笔画。
+    vec3 hdr = center;
+    if (backend.w < 0.5) {
+        // 桌面端保留常驻 3×3 二项柔化；移动端 soften 恒为 0，退化为 1-tap 以降低高 DPR 带宽压力。
+        float distanceFromFocus = smoothstep(0.05, 0.48, abs(v_uv.y - 0.52));
+        float soften = (1.0 - g.clip.z) * (1.0 - g.viewport.w);
+        vec2 texel = (1.0 + 6.0 * distanceFromFocus * soften) * pixel;
+        hdr = center * 4.0;
+        vec3 neighbors = texture(color, sceneColorUV(v_uv + vec2(texel.x, 0.0), halfTexel)).rgb;
+        neighbors += texture(color, sceneColorUV(v_uv - vec2(texel.x, 0.0), halfTexel)).rgb;
+        neighbors += texture(color, sceneColorUV(v_uv + vec2(0.0, texel.y), halfTexel)).rgb;
+        neighbors += texture(color, sceneColorUV(v_uv - vec2(0.0, texel.y), halfTexel)).rgb;
+        hdr += neighbors * 2.0;
+        hdr += texture(color, sceneColorUV(v_uv + texel, halfTexel)).rgb;
+        hdr += texture(color, sceneColorUV(v_uv - texel, halfTexel)).rgb;
+        hdr += texture(color, sceneColorUV(v_uv + vec2(texel.x, -texel.y), halfTexel)).rgb;
+        hdr += texture(color, sceneColorUV(v_uv + vec2(-texel.x, texel.y), halfTexel)).rgb;
+        hdr /= 16.0;
+        // 浏览歌单时逐渐恢复原始采样，保留远近架位上细小文字的笔画。
+        hdr = mix(hdr, center, normalParams.y);
+    }
     float overview = normalParams.y;
-    hdr = mix(hdr, center, overview);
-    vec3 rgb = outputColor(aces(hdr, mix(0.76, 0.98, theme)));
+    vec3 rgb = outputColor(aces(hdr, exposure));
     float shade = g.clip.z;
     if (g.viewport.w < 0.5 && g.clip.w < 0.5 && backend.w < 0.5) {
         vec3 paper = mix(vec3(222, 219, 215) / 255, vec3(17, 24, 27) / 255, theme);
@@ -56,21 +76,15 @@ vec4 effect() {
                                     : mix(.92, 1.0, (v_uv.x - .68) / .32);
         rgb = mix(rgb, paper, side * shade);
     }
-    // 手机控制面板：上缘渐变过渡到下部亚克力，场景只在面板内被磨砂。
-    // backend = (Y 翻转, 面板顶, 过渡高度, 手机布局)；桌面布局不进入本分支。
-    if (backend.w > 0.5 && backend.y > 0.0 && emissionColor.w > 0.001) {
-        float transition = max(backend.z, .001);
-        float fade = smoothstep(backend.y - transition, backend.y, v_uv.y) * saturate(emissionColor.w);
-        if (fade > 0.0) {
-            // 直接读取 1/4 分辨率两趟可分离高斯预模糊纹理，消除稀疏网格采样的条纹混叠。
-            vec3 frosted = outputColor(aces(texture(frostedColor, rtUV(v_uv)).rgb, mix(.76, .98, theme)));
-            // 面板越往下底色越实；上缘保留更多场景颜色，形成渐变过渡层。
-            float body = smoothstep(backend.y - transition * .35, backend.y + transition, v_uv.y);
-            vec3 tint = mix(vec3(.933, .925, .894), vec3(.075, .110, .094), theme);
-            float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - .5;
-            vec3 acrylic = mix(frosted, tint, mix(.46, .82, body)) + grain * .002;
-            rgb = mix(rgb, acrylic, fade);
-        }
+    if (frostFade > 0.0) {
+        // 直接读取 1/4 分辨率两趟可分离高斯预模糊纹理，消除稀疏网格采样的条纹混叠。
+        vec3 frosted = outputColor(aces(texture(frostedColor, rtUV(v_uv)).rgb, exposure));
+        // 面板越往下底色越实；上缘保留更多场景颜色，形成渐变过渡层。
+        float body = smoothstep(backend.y - frostTransition * .35, backend.y + frostTransition, v_uv.y);
+        vec3 tint = mix(vec3(.933, .925, .894), vec3(.075, .110, .094), theme);
+        float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - .5;
+        vec3 acrylic = mix(frosted, tint, mix(.46, .82, body)) + grain * .002;
+        rgb = mix(rgb, acrylic, frostFade);
     }
     return vec4(rgb, 1);
 }
