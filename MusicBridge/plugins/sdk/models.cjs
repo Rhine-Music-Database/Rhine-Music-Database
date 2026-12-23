@@ -290,6 +290,7 @@ function checkPlayback(value, path) {
     optionalString(value.providerTier, path + '.providerTier', { max: 40 });
     optionalString(value.qualityId, path + '.qualityId', { max: 40 });
     optionalBoolean(value.trial, path + '.trial');
+    optionalBoolean(value.rehearsalAnalysis, path + '.rehearsalAnalysis');
     optionalString(value.restriction, path + '.restriction', { max: 500 });
     optionalString(value.qualityFallback, path + '.qualityFallback', { max: 40 });
 }
@@ -403,6 +404,7 @@ function checkCapabilities(value, path) {
         'resolveLink',
         'detail',
         'playback',
+        'rehearsalAnalysis',
         'preview',
         'lyrics',
         'account',

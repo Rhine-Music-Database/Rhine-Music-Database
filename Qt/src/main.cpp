@@ -18,6 +18,9 @@
 #include "Engine.h"
 #if !RHINE_MOBILE
 #include "MvController.h"
+#if RHINE_REHEARSAL
+#include "RehearsalController.h"
+#endif
 #endif
 #include <QQmlComponent>
 #include "fg/FgCapability.h"
@@ -860,11 +863,7 @@ int main(int argc, char **argv) {
 #ifdef Q_OS_MACOS
         const QStringList candidates{base + "/../Resources"};
 #elif defined(Q_OS_IOS)
-#ifdef RHINE_APP_STORE
-        const QStringList candidates{base + "/EchoAssets"};
-#else
         const QStringList candidates{base + "/RhineAssets"};
-#endif
 #else
         const QStringList candidates{base + "/resources", base + "/../resources"};
 #endif
@@ -1074,6 +1073,35 @@ int main(int argc, char **argv) {
     engine.rootContext()->setContextProperty("profiler", profiler.get());
 #if !RHINE_MOBILE
     MvController mv(&backend->host, &backend->app->music.player);
+#if RHINE_REHEARSAL
+    RehearsalController rehearsal(&backend->host, &backend->app->music.player, &mv);
+    engine.rootContext()->setContextProperty("rhineRehearsal", &rehearsal);
+    QObject::connect(&backend->app->hud, &NativeHud::rehearsalRequested, &rehearsal,
+                     &RehearsalController::open);
+    auto &hud = backend->app->hud;
+    QObject::connect(&hud, &NativeHud::rehearsalMixRequested, &rehearsal, &RehearsalController::setQueueMix);
+    QObject::connect(&hud, &NativeHud::rehearsalTermsAccepted, &rehearsal,
+                     [&rehearsal] { rehearsal.setTermsAccepted(true); });
+    QObject::connect(&hud, &NativeHud::rehearsalTermsRequested, &rehearsal,
+                     [&rehearsal] { rehearsal.engine()->openModelTerms(rehearsal.modelId()); });
+    QObject::connect(&hud, &NativeHud::rehearsalRetryRequested, &rehearsal, &RehearsalController::retryQueue);
+    QObject::connect(&hud, &NativeHud::rehearsalInstallRequested, rehearsal.engine(), &RehearsalEngine::install);
+    const auto updateRehearsalSettings = [&hud, &rehearsal] {
+        hud.setRehearsalSettings({.locked = rehearsal.queueMixLocked(),
+                                  .busy = rehearsal.queueBusy(),
+                                  .failed = rehearsal.queueFailed(),
+                                  .approvalRequired = rehearsal.engine()->approvalRequired(),
+                                  .termsAccepted = rehearsal.termsAccepted(),
+                                  .percent = qRound(100 * rehearsal.queueProgress()),
+                                  .status = rehearsal.queueStatus(),
+                                  .download = rehearsal.engine()->download()});
+    };
+    QObject::connect(&rehearsal, &RehearsalController::changed, &hud, updateRehearsalSettings);
+    QObject::connect(rehearsal.engine(), &RehearsalEngine::changed, &hud, updateRehearsalSettings);
+    QObject::connect(rehearsal.engine(), &RehearsalEngine::downloadChanged, &hud, updateRehearsalSettings);
+    updateRehearsalSettings();
+    QObject::connect(backend.get(), &Engine::compactChanged, &rehearsal, &RehearsalController::resize);
+#endif
     engine.rootContext()->setContextProperty("rhineMv", &mv);
     QObject::connect(backend.get(), &Engine::mvRequested, &mv, &MvController::openWindow);
     QObject::connect(backend.get(), &Engine::songMvRequested, &mv, &MvController::openTrackVersion);
@@ -1221,6 +1249,9 @@ int main(int argc, char **argv) {
                 Qt::QueuedConnection);
 #endif
 #if !RHINE_MOBILE
+#if RHINE_REHEARSAL
+            rehearsal.setPlayerWindow(shell->window());
+#endif
             if (playbackGuiTest) {
                 qInfo("PLAYBACK_GUI_READY");
                 if (args.contains("--playback-test-quit")) {
@@ -1285,6 +1316,9 @@ int main(int argc, char **argv) {
         return 1;
     }
     auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+#if !RHINE_MOBILE && RHINE_REHEARSAL
+    rehearsal.setPlayerWindow(window);
+#endif
     CrashDiagnostics::attach(window);
     QQuickGraphicsConfiguration graphics;
 #ifdef Q_OS_WIN

@@ -8,6 +8,9 @@
 #include <QFile>
 #include <QGuiApplication>
 #include <QJsonDocument>
+#ifdef USE_MUSICKIT_MOCK
+#include <QTimer>
+#endif
 #include <algorithm>
 #include <cmath>
 
@@ -176,7 +179,24 @@ NativeApplication::NativeApplication(Host *host, Glyphs *glyphs, NativeScene *sc
         m_host->invalidate();
     });
     connect(&music, &MusicLibrary::invalidated, host, &Host::invalidate);
+#ifdef RHINE_MUSICKIT
+    connect(host, &Host::appleSubscriptionChanged, &music, &MusicLibrary::refreshAccountFeatures);
+    connect(host, &Host::appleLibraryChanged, this, [this] {
+        // 导入网易云歌单会直接写入 Apple Music，先清空接口缓存再刷新个人资料库与歌单。
+        m_host->appleResponses.clear();
+        music.refreshPersonal(1);
+        music.refreshApplePlaylists();
+    });
+#endif
     connect(&music, &MusicLibrary::pluginLoginSucceeded, this, [this] {
+#ifdef RHINE_MUSICKIT
+        // 商店版无初始化动画：引导页内改由第二页点击继续后预载，设置页重连直接后台预载。
+        if (hud.onboardingVisible()) {
+            return;
+        }
+        music.preloadPluginArchive();
+        return;
+#endif
         if (m_protectedStartup != ProtectedStartup::None) {
             return;
         }
@@ -225,17 +245,43 @@ void NativeApplication::initialize() {
             Qt::UniqueConnection);
     m_scene->theme(hud.dark);
     m_scene->reduced(hud.reduced);
-    // 播放服务先于界面写入默认音量。沿用启动动画的首次判断，单独保存引导完成状态。
+    // 播放服务与透明主题默认逻辑可能先写入 volume / theme；使用独立的永久 initialized 标记判定首次启动。
     const auto onboarding = m_host->preference("onboarding");
     const auto startupPreference = m_host->preference("startup-animation");
-    const bool firstLaunch = startupPreference.isEmpty() && m_host->preference("theme").isEmpty() &&
-                             m_host->preference("provider").isEmpty();
+    const bool hasLegacyState =
+        onboarding == "done" || !startupPreference.isEmpty() || !m_host->preference("provider").isEmpty();
+    const bool firstLaunch =
+        m_host->preference("initialized").isEmpty() && onboarding.isEmpty() && !hasLegacyState;
+    if (!m_host->offline && m_host->preference("initialized").isEmpty()) {
+        m_host->setPreference("initialized", "1");
+    }
     if (!m_host->offline &&
         (onboarding == "pending" ||
          (onboarding.isEmpty() && (firstLaunch || startupPreference == "first-run-pending")))) {
         m_host->setPreference("onboarding", "pending");
         hud.action("onboarding:open");
     }
+#ifdef USE_MUSICKIT_MOCK
+    if (qEnvironmentVariableIntValue("ECHO_ONBOARDING_SMOKE")) {
+        connect(&music, &MusicLibrary::pluginLoginSucceeded, this, [this] {
+            if (!m_host->authenticated() || music.uid != "apple") {
+                qFatal("MusicKit onboarding did not persist the connection");
+            }
+            music.api.call("search", {"回声", "song", 0}, [](MusicReply reply) {
+                if (!reply.ok() || reply.value.toObject()["items"].toArray().size() != 1) {
+                    qFatal("MusicKit onboarding search failed");
+                }
+                fprintf(stderr, "Echo MusicKit onboarding search passed\n");
+                fflush(stderr);
+            });
+        }, Qt::SingleShotConnection);
+        QTimer::singleShot(500, this, [this] {
+            hud.action("onboarding:open");
+            hud.action("onboarding:platform");
+            hud.action("onboarding:authorize");
+        });
+    }
+#endif
 #ifdef RHINE_APP_STORE
     constexpr bool protectedFirstLaunch = false;
     constexpr bool playStartup = false;
@@ -296,9 +342,20 @@ void NativeApplication::initialize() {
 #if RHINE_MOBILE
     // 移动端上滑关闭会直接收到 SIGKILL，aboutToQuit 不会触发；
     // 仅在切歌与失活/退后台时落盘，避免周期定时器在静止时反复写盘。
-    connect(&music.player, &MusicPlayer::trackSelected, this,
-            [this](QJsonObject) { saveSession(); });
+    connect(&music.player, &MusicPlayer::trackSelected, this, &NativeApplication::saveSession,
+            Qt::UniqueConnection);
     connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+#ifdef RHINE_MUSICKIT
+        if (state == Qt::ApplicationActive && !music.uid.isEmpty()) {
+            if (!m_host->authenticated()) {
+                music.logout();
+            } else {
+                m_host->appleResponses.invalidateCatalog();
+                music.refreshAccountFeatures();
+                music.refreshApplePlaylists();
+            }
+        }
+#endif
         if (state == Qt::ApplicationInactive || state == Qt::ApplicationSuspended) {
             saveSessionSync();
             if (state == Qt::ApplicationSuspended && !music.player.state["playing"].toBool()) {

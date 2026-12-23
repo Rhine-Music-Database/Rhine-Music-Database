@@ -265,7 +265,7 @@ PlayerBar::Drawing GlassPlayerBar::render(const PlayerBar::State &state, const Q
                                         {"label", "播放进度"},
                                         {"fixed", true}});
     }
-    if (expansion > 0.) {
+    if (expansion > 0. && !state.modernBar) {
         const auto elapsed = clock(state.positionMs);
         const auto remaining = QStringLiteral("−") + clock(state.durationMs - state.positionMs);
         const auto size = 15. * glyphs.textScale();

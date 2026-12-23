@@ -42,6 +42,7 @@
 - 不要格式化、批量改写或自主清理第三方与生成目录；`scripts/format.cjs` 的白名单就是边界。
 - 不提交签名材料、口令文件、`*.key`、`.sentry-dsn` 或本地凭据。
 - 若任务要求提交，沿用 `type(scope): 简述` 的中文单行标题，并且只暂存本任务相关改动。
+- 真机操作与调试按 `.agents/skills/rhine-device-debug/SKILL.md` 执行；默认 `install -r` 保留应用数据，模式切换后必须冷启动，不直接 `am start` 业务 Activity 作为首次启动。
 
 ## 外部参考
 
@@ -49,6 +50,7 @@
 | --- | --- |
 | 项目概览与架构 | `README.md` |
 | Android 构建、签名与平台集成 | `docs/ANDROID.md` |
+| Android 真机操作与调试（可更新项目 skill） | `.agents/skills/rhine-device-debug/SKILL.md` |
 | Linux 桌面构建与运行 | `docs/LINUX.md` |
 | 架构、模块与发行配置 | `docs/ARCHITECTURE.md` |
 | CLI Agent 终端平台 | `docs/CLI.md` |

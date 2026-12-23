@@ -737,7 +737,7 @@ class BasicController extends ChangeNotifier
   /// 切换「正在播放那首」的喜欢状态（Qt `music:like-current`）。
   Future<String> toggleLikeCurrent() {
     final Map<String, Object?> current = _player.current;
-    return toggleLiked(current == null ? '' : _text(current['id']));
+    return toggleLiked(_text(current['id']));
   }
 
   /// 把一首歌加进本机歌单（Qt `music:playlist-pick` 的 siren 分支，

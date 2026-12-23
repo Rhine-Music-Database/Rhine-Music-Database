@@ -274,7 +274,7 @@ void main() {
     });
 
     test('总览页：本帧滚动量先夹取再画（超出上界也不会画成一片空白）', () {
-      final double? end1 = () {
+      final double end1 = () {
         final PortraitCanvas c = _canvas();
         return paintPortraitSavedOverview(
           c,
@@ -284,7 +284,7 @@ void main() {
           scroll: 0,
         );
       }();
-      final double? end2 = () {
+      final double end2 = () {
         final PortraitCanvas c = _canvas();
         return paintPortraitSavedOverview(
           c,
