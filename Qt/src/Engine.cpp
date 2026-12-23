@@ -3469,70 +3469,109 @@ void Engine::step(double seconds) {
     const double stageWidth = m_height > 0 ? m_width / (m_height / 1080) : 1920;
     const QSizeF stageSize(stageWidth, 1080);
 #ifdef Q_OS_IOS
-    // 脏区计算已跟踪淡入的透明度和裁剪。仅场景路由切换的首帧强制整层刷新。
     const bool forceFullDuringTransition = pageSwitch;
 #else
-    // 桌面按命令的作用域计算淡入的脏区。
     constexpr bool forceFullDuringTransition = false;
 #endif
-    // 分层（见 render/HudLayers.h）：静态前缀（遮罩 / 品牌 / 导航 / footer）一条都没变时，
-    // 两张纹理只有动态层要重画。滑列表时静态遮罩是一条覆盖整个播放列表条带的渐变，
-    // 它和滚动内容相交，于是单层的脏区每次都退化成整屏——分层就是为这条遮罩做的。
-    // RHINE_HUD_LAYERED=0 退回单层，方便 A/B（默认开）。
+    static const bool gpuTransitionEnabled = [] {
+        const auto value = qEnvironmentVariable("RHINE_HUD_GPU_TRANSITION");
+        return value.isEmpty() || value != QLatin1String("0");
+    }();
     static const bool layeredEnabled = [] {
         const auto value = qEnvironmentVariable("RHINE_HUD_LAYERED");
         return value.isEmpty() || value != QLatin1String("0");
     }();
-    const auto layers = layeredEnabled
-                            ? RhineRender::hudSplitLayers(commands, app->hud.staticCommandCount())
-                            : RhineRender::HudLayerSplit();
-    if (layers.layered) {
-        const auto staticDirty =
-            RhineRender::hudDirtyRect(m_hudStaticCommands, layers.staticCommands, stageSize);
-        const auto dirty =
-            RhineRender::hudDirtyRect(m_hudDynamicCommands, layers.dynamicCommands, stageSize);
-        m_hudStaticChanged = !staticDirty.equal;
-        m_hudDynamicChanged = !dirty.equal;
-        hudChanged = m_hudStaticChanged || m_hudDynamicChanged;
+    const auto &transition = app->hud.transitionComposition();
+    bool handledTransition = false;
+    if (gpuTransitionEnabled && transition.active) {
+        handledTransition = true;
+        const bool enteringTransition = !m_hudTransitionActive;
+        const auto outDirty =
+            RhineRender::hudDirtyRect(m_hudStaticCommands, transition.outgoingCommands, stageSize);
+        const auto inDirty =
+            RhineRender::hudDirtyRect(m_hudDynamicCommands, transition.incomingCommands, stageSize);
+        m_hudStaticChanged = enteringTransition || !outDirty.equal;
+        m_hudDynamicChanged = enteringTransition || !inDirty.equal;
         if (m_hudStaticChanged) {
-            m_hudStaticDirtyStage = staticDirty.rect;
-            m_hudStaticDirtyFull = staticDirty.full || forceFullDuringTransition;
-            m_hudStaticCommands = layers.staticCommands;
+            m_hudStaticDirtyStage = outDirty.rect;
+            m_hudStaticDirtyFull = enteringTransition || outDirty.full;
+            m_hudStaticCommands = transition.outgoingCommands;
         }
         if (m_hudDynamicChanged) {
-            m_hudDirtyStage = dirty.rect;
-            m_hudDirtyFull = dirty.full || forceFullDuringTransition;
-            m_hudDynamicCommands = layers.dynamicCommands;
+            m_hudDirtyStage = inDirty.rect;
+            m_hudDirtyFull = enteringTransition || inDirty.full;
+            m_hudDynamicCommands = transition.incomingCommands;
         }
-        if (!m_hudLayered) {
-            // 单层 → 分层：两张纹理都是新建的，各自整块画一次。
-            m_hudLayered = true;
-            m_hudStaticDirtyFull = true;
-            m_hudDirtyFull = true;
-            m_hudStaticChanged = true;
-            m_hudDynamicChanged = true;
-            hudChanged = true;
-        }
+        const bool paramsChanged =
+            enteringTransition ||
+            std::abs(transition.outgoingOpacity - m_hudTransitionOutgoingOpacity) > 1e-4 ||
+            std::abs(transition.outgoingOffsetY - m_hudTransitionOutgoingOffsetY) > 1e-4 ||
+            std::abs(transition.incomingOpacity - m_hudTransitionIncomingOpacity) > 1e-4 ||
+            std::abs(transition.incomingOffsetY - m_hudTransitionIncomingOffsetY) > 1e-4;
+        m_hudTransitionParamsChanged = paramsChanged;
+        m_hudTransitionOutgoingOpacity = transition.outgoingOpacity;
+        m_hudTransitionOutgoingOffsetY = transition.outgoingOffsetY;
+        m_hudTransitionIncomingOpacity = transition.incomingOpacity;
+        m_hudTransitionIncomingOffsetY = transition.incomingOffsetY;
+        m_hudTransitionActive = true;
+        m_hudLayered = false;
+        hudChanged = m_hudStaticChanged || m_hudDynamicChanged || m_hudTransitionParamsChanged;
     } else {
-        const auto dirty = RhineRender::hudDirtyRect(m_commands, commands, stageSize);
-        hudChanged = !dirty.equal;
-        m_hudStaticChanged = false;
-        m_hudDynamicChanged = hudChanged;
-        if (hudChanged) {
-            m_hudDirtyStage = dirty.rect;
-            m_hudDirtyFull = dirty.full || forceFullDuringTransition;
-        }
-        if (m_hudLayered) {
-            // 分层 → 单层（启动动画 / 全屏播放页 / 前缀不自成作用域）：节点形态变了，
-            // 必须整块重建，两张纹理都作废。
-            m_hudLayered = false;
+        const bool exitingTransition = m_hudTransitionActive;
+        if (exitingTransition) {
+            m_hudTransitionActive = false;
+            m_hudTransitionParamsChanged = false;
             m_hudStaticCommands = {};
             m_hudDynamicCommands = {};
-            m_hudStaticDirtyFull = true;
-            m_hudDirtyFull = true;
+        }
+        const auto layers = layeredEnabled
+                                ? RhineRender::hudSplitLayers(commands, app->hud.staticCommandCount())
+                                : RhineRender::HudLayerSplit();
+        if (layers.layered) {
+            const auto staticDirty =
+                RhineRender::hudDirtyRect(m_hudStaticCommands, layers.staticCommands, stageSize);
+            const auto dirty =
+                RhineRender::hudDirtyRect(m_hudDynamicCommands, layers.dynamicCommands, stageSize);
+            m_hudStaticChanged = exitingTransition || !staticDirty.equal;
+            m_hudDynamicChanged = exitingTransition || !dirty.equal;
+            hudChanged = m_hudStaticChanged || m_hudDynamicChanged;
+            if (m_hudStaticChanged) {
+                m_hudStaticDirtyStage = staticDirty.rect;
+                m_hudStaticDirtyFull = exitingTransition || staticDirty.full || forceFullDuringTransition;
+                m_hudStaticCommands = layers.staticCommands;
+            }
+            if (m_hudDynamicChanged) {
+                m_hudDirtyStage = dirty.rect;
+                m_hudDirtyFull = exitingTransition || dirty.full || forceFullDuringTransition;
+                m_hudDynamicCommands = layers.dynamicCommands;
+            }
+            if (!m_hudLayered) {
+                m_hudLayered = true;
+                m_hudStaticDirtyFull = true;
+                m_hudDirtyFull = true;
+                m_hudStaticChanged = true;
+                m_hudDynamicChanged = true;
+                hudChanged = true;
+            }
+        } else {
+            const auto dirty = RhineRender::hudDirtyRect(m_commands, commands, stageSize);
+            hudChanged = exitingTransition || !dirty.equal;
             m_hudStaticChanged = false;
-            m_hudDynamicChanged = true;
-            hudChanged = true;
+            m_hudDynamicChanged = hudChanged;
+            if (hudChanged) {
+                m_hudDirtyStage = dirty.rect;
+                m_hudDirtyFull = exitingTransition || dirty.full || forceFullDuringTransition;
+            }
+            if (m_hudLayered) {
+                m_hudLayered = false;
+                m_hudStaticCommands = {};
+                m_hudDynamicCommands = {};
+                m_hudStaticDirtyFull = true;
+                m_hudDirtyFull = true;
+                m_hudStaticChanged = false;
+                m_hudDynamicChanged = true;
+                hudChanged = true;
+            }
         }
     }
 #else
@@ -3543,13 +3582,17 @@ void Engine::step(double seconds) {
 #endif
     if (pageSwitch) {
         // 整页换内容：局部重绘会留下上一页的残影，强制整窗且必须发一次更新。
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+        if (!handledTransition) {
+            hudChanged = true;
+            m_hudDirtyFull = true;
+            m_hudStaticChanged = true;
+            m_hudDynamicChanged = true;
+            m_hudStaticDirtyFull = true;
+        }
+#else
         hudChanged = true;
         m_hudDirtyFull = true;
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
-        // 换页时静态前缀也变了（主题色、导航选中态、footer 文案），两层都整块重画。
-        m_hudStaticChanged = true;
-        m_hudDynamicChanged = true;
-        m_hudStaticDirtyFull = true;
 #endif
     }
     if (hudChanged) {

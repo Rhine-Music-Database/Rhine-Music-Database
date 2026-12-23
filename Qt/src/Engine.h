@@ -110,6 +110,24 @@ class Engine : public QObject {
     bool hudDynamicChanged() const {
         return m_hudDynamicChanged;
     }
+    bool hudTransitionActive() const {
+        return m_hudTransitionActive;
+    }
+    bool hudTransitionParamsChanged() const {
+        return m_hudTransitionParamsChanged;
+    }
+    double hudTransitionOutgoingOpacity() const {
+        return m_hudTransitionOutgoingOpacity;
+    }
+    double hudTransitionOutgoingOffsetY() const {
+        return m_hudTransitionOutgoingOffsetY;
+    }
+    double hudTransitionIncomingOpacity() const {
+        return m_hudTransitionIncomingOpacity;
+    }
+    double hudTransitionIncomingOffsetY() const {
+        return m_hudTransitionIncomingOffsetY;
+    }
 #endif
     Glyphs *glyphs() {
         return &m_glyphs;
@@ -626,6 +644,12 @@ class Engine : public QObject {
     /// 否则静态前缀会跟着动态条带一起重画，分层的收益就没了）。
     bool m_hudStaticChanged = false;
     bool m_hudDynamicChanged = false;
+    bool m_hudTransitionActive = false;
+    bool m_hudTransitionParamsChanged = false;
+    double m_hudTransitionOutgoingOpacity = 0.;
+    double m_hudTransitionOutgoingOffsetY = 0.;
+    double m_hudTransitionIncomingOpacity = 1.;
+    double m_hudTransitionIncomingOffsetY = 0.;
 #endif
     /// 页面切换 / 详情过渡期间 HUD 必须连续刷新：pacing 的 Skip、引擎休眠与
     /// step() 的 reuse 都会把这段动画整段吃掉（表现为「进详情时 HUD 不显示」）。

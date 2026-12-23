@@ -38,9 +38,9 @@ class Hud : public QQuickPaintedItem {
     bool m_staticDirty = true;
     bool m_fullRepaint = true;
     bool m_staticFullRepaint = true;
-    /// 上一次 updatePaintNode 建的节点形态：true = 容器节点下两个纹理节点（静态在前），
-    /// false = 单个纹理节点。形态切换时必须重建整棵树，不能拿旧节点强转。
-    bool m_layeredNode = false;
+    /// 上一次 updatePaintNode 建的节点形态：Single 单纹理，Layered 静态+动态双层，Transition 过渡双纹理 GPU 合成。
+    enum class NodeMode { Single, Layered, Transition };
+    NodeMode m_nodeMode = NodeMode::Single;
     bool m_customTextureNode = false;
     QSizeF m_renderedSize;
 #endif

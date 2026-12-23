@@ -10,6 +10,18 @@
 class ResponsiveHudTransition {
   public:
     enum class ScenePage { Other, Archive, Song };
+    struct TransitionComposition {
+        bool active = false;
+        QJsonArray outgoingCommands;
+        QJsonArray incomingCommands;
+        double outgoingOpacity = 0.;
+        double outgoingOffsetY = 0.;
+        double incomingOpacity = 1.;
+        double incomingOffsetY = 0.;
+    };
+    const TransitionComposition &composition() const {
+        return m_composition;
+    }
 
     void drag(double distance) {
         m_drag = std::max(0., distance);
@@ -38,6 +50,7 @@ class ResponsiveHudTransition {
     void apply(QJsonArray &commands, QJsonArray &hits, QString key, double time, double height, bool reduced,
                ScenePage scenePage = ScenePage::Other, double sceneProgress = 0,
                const QJsonArray &background = {}, QVector<HudGlassSurface> *glassSurfaces = nullptr) {
+        m_composition = {};
         const auto transformGlass = [](QVector<HudGlassSurface> &surfaces, double opacity, double offset = 0.,
                                        bool departing = false) {
             for (auto &surface : surfaces) {
@@ -202,6 +215,15 @@ class ResponsiveHudTransition {
                                                : eased;
             layer(m_old, outgoingOpacity, -18 * (1. - outgoingOpacity));
             layer(commands, incomingOpacity, 24 * (1. - incomingOpacity));
+            if (background.isEmpty()) {
+                m_composition = {true,
+                                 m_old,
+                                 commands,
+                                 outgoingOpacity,
+                                 -18. * (1. - outgoingOpacity),
+                                 incomingOpacity,
+                                 24. * (1. - incomingOpacity)};
+            }
             if (glassSurfaces) {
                 // 底栏固定在原位，透明度跟随所属列表的转场进度。
                 if (!glassSurfaces->isEmpty()) {
@@ -237,6 +259,7 @@ class ResponsiveHudTransition {
     QJsonArray m_old;
     QVector<HudGlassSurface> m_lastGlass;
     QVector<HudGlassSurface> m_oldGlass;
+    TransitionComposition m_composition;
     double m_start = -1;
     double m_drag = 0;
     double m_lastTime = 0;
