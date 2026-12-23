@@ -1,3 +1,17 @@
+diff --git a/rust/Cargo.toml b/rust/Cargo.toml
+index 709ef59..fd62650 100644
+--- a/rust/Cargo.toml
++++ b/rust/Cargo.toml
+@@ -90,3 +90,9 @@ notify = "8.2"
+
+ [dev-dependencies]
+ hound = "3.5"
++
++# SoundEx runs a neural model inside the real-time audio path. Debug APK
++# builds must keep this crate optimized or the model is slower than realtime
++# on phones and the UAC2 buffer underruns into clicks/dropouts.
++[profile.dev]
++opt-level = 2
 diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
 index a7ee9bf..cbce5fa 100644
 --- a/rust/src/audio/engine.rs
@@ -71,7 +85,7 @@ index a7ee9bf..cbce5fa 100644
 @@ -917,6 +927,12 @@ impl AudioCallbackData {
          self.dsp_burst_frames_cap.load(Ordering::Relaxed)
      }
- 
+
 +    pub(crate) fn reset_soundex(&self) {
 +        if let Some(processor) = self.soundex.lock().as_mut() {
 +            processor.reset();
@@ -87,7 +101,7 @@ index a7ee9bf..cbce5fa 100644
          };
 +        self.sample_rate.store(sample_rate, Ordering::Relaxed);
          let speed_buffer_size = buffer_size * 3;
- 
+
          self.dsp_burst_frames_cap
 @@ -1193,6 +1210,8 @@ impl AudioCallbackData {
          self.crossfeed.lock().rebind_sample_rate(sample_rate);
@@ -1584,7 +1598,7 @@ index 631121f..a8340a6 100644
 @@ -227,6 +227,43 @@ pub extern "system" fn Java_com_mossapps_flick_FlickEngine_nativeInitRustAndroid
      true
  }
- 
+
 +#[cfg(target_os = "android")]
 +#[no_mangle]
 +pub extern "system" fn Java_com_mossapps_flick_FlickEngine_nativeSetSoundExModelPath<'local>(
@@ -1625,3 +1639,173 @@ index 631121f..a8340a6 100644
  #[cfg(all(target_os = "android", feature = "uac2"))]
  #[no_mangle]
  pub extern "system" fn Java_com_mossapps_flick_MainActivity_nativeRegisterRustDirectUsbDevice(
+diff --git a/rust/src/uac2/android_direct.rs b/rust/src/uac2/android_direct.rs
+index 6e416da..25834be 100644
+--- a/rust/src/uac2/android_direct.rs
++++ b/rust/src/uac2/android_direct.rs
+@@ -95,8 +95,12 @@ const UAC1_REQUEST_GET_RES: u8 = 0x84;
+ const UAC2_FEATURE_UNIT_MUTE_CONTROL: u16 = 0x0100;
+ const UAC2_FEATURE_UNIT_VOLUME_CONTROL: u16 = 0x0200;
+ const ISO_TRANSFER_TIMEOUT_MS: u32 = 1000;
+-const ANDROID_USB_BUFFER_CAPACITY_MS: usize = 200;
++const ANDROID_USB_BUFFER_CAPACITY_MS: usize = 300;
+ const ANDROID_USB_BUFFER_TARGET_MS: usize = 100;
++// SoundEx adds 5.33 ms of algorithmic latency. Extra 90 ms ring target keeps
++// the total added latency under 100 ms while absorbing mobile scheduling and
++// debug-build compute jitter.
++const ANDROID_USB_SOUNDEX_BUFFER_TARGET_MS: usize = 190;
+ const ANDROID_USB_RENDER_CHUNK_MS: usize = 10;
+ const ANDROID_USB_RENDER_POLL_MS: u64 = 2;
+ // Later URBs may already be on the wire, so a lost PCM packet is never
+@@ -720,6 +724,7 @@ struct AndroidDirectUsbRuntimeStats {
+     channels: usize,
+     buffer_capacity_samples: usize,
+     buffer_target_samples: usize,
++    soundex_buffer_target_samples: usize,
+     transfer_queue_depth: AtomicUsize,
+     frames_per_packet: AtomicUsize,
+     buffered_samples: AtomicUsize,
+@@ -1455,18 +1460,27 @@ fn pump_feedback_transfer(
+ }
+
+ impl AndroidDirectUsbRuntimeStats {
+-    fn new(sample_rate: u32, channels: usize, capacity_ms: usize, target_ms: usize) -> Self {
++    fn new(
++        sample_rate: u32,
++        channels: usize,
++        capacity_ms: usize,
++        target_ms: usize,
++        soundex_target_ms: usize,
++    ) -> Self {
+         let frames_per_ms = sample_rate as usize / 1_000;
+         let capacity_frames = frames_per_ms.saturating_mul(capacity_ms);
+         let target_frames = frames_per_ms.saturating_mul(target_ms);
++        let soundex_target_frames = frames_per_ms.saturating_mul(soundex_target_ms);
+         let capacity_samples = capacity_frames.saturating_mul(channels);
+         let target_samples = target_frames.saturating_mul(channels);
++        let soundex_target_samples = soundex_target_frames.saturating_mul(channels);
+
+         Self {
+             sample_rate,
+             channels,
+             buffer_capacity_samples: capacity_samples,
+             buffer_target_samples: target_samples,
++            soundex_buffer_target_samples: soundex_target_samples.min(capacity_samples),
+             transfer_queue_depth: AtomicUsize::new(0),
+             frames_per_packet: AtomicUsize::new(0),
+             buffered_samples: AtomicUsize::new(0),
+@@ -1509,12 +1523,28 @@ impl AndroidDirectUsbRuntimeStats {
+     }
+
+     fn buffer_target_ms(&self) -> u32 {
+-        samples_to_millis(self.buffer_target_samples, self.sample_rate, self.channels)
++        samples_to_millis(
++            self.effective_target_samples(),
++            self.sample_rate,
++            self.channels,
++        )
++    }
++
++    fn target_samples_for(&self, soundex_active: bool) -> usize {
++        if soundex_active {
++            self.soundex_buffer_target_samples
++        } else {
++            self.buffer_target_samples
++        }
++    }
++
++    fn effective_target_samples(&self) -> usize {
++        self.target_samples_for(crate::audio::soundex::is_active())
+     }
+
+     fn drift_ms_from_target(&self) -> i32 {
+         let buffered_samples = self.buffered_samples.load(Ordering::Relaxed) as i64;
+-        let target_samples = self.buffer_target_samples as i64;
++        let target_samples = self.effective_target_samples() as i64;
+         let sample_delta = buffered_samples - target_samples;
+         if self.sample_rate == 0 || self.channels == 0 {
+             return 0;
+@@ -6131,6 +6161,7 @@ fn create_android_usb_backend_inner(
+         playback_format.channels as usize,
+         ANDROID_USB_BUFFER_CAPACITY_MS,
+         ANDROID_USB_BUFFER_TARGET_MS,
++        ANDROID_USB_SOUNDEX_BUFFER_TARGET_MS,
+     ));
+     set_runtime_stats(Some(Arc::clone(&runtime_stats)));
+     let geometry = IsoQueueGeometry::for_stream(
+@@ -6756,7 +6787,6 @@ fn run_usb_render_loop(
+     let ring_rate = effective_ring_rate(&playback_format);
+     let chunk_frames = ((ring_rate as usize * ANDROID_USB_RENDER_CHUNK_MS) / 1_000).max(1);
+     let chunk_samples = chunk_frames.saturating_mul(channels);
+-    let target_samples = runtime_stats.buffer_target_samples;
+     let mut render_buffer = vec![0.0f32; chunk_samples];
+     let mut sample_bits = vec![0i32; chunk_samples];
+     let mut warned_no_frames = false;
+@@ -6788,6 +6818,7 @@ fn run_usb_render_loop(
+         runtime_stats
+             .buffered_samples
+             .store(buffered_samples, Ordering::Relaxed);
++        let target_samples = runtime_stats.effective_target_samples();
+
+         if buffered_samples >= target_samples
+             || !callback_data.render_for_direct_usb(
+@@ -7499,7 +7530,7 @@ fn run_usb_output_loop(
+     let mut max_event_poll_gap_us = 0u64;
+     let mut max_event_wait_us = 0u64;
+
+-    let priming_target = runtime_stats.buffer_target_samples;
++    let priming_target = runtime_stats.effective_target_samples();
+     log_info!(
+         "[USB] Isochronous queue: serviceIntervalUs={} packetsPerTransfer={} slots={} stableTransfers={}",
+         candidate.service_interval_us,
+@@ -10323,7 +10354,13 @@ mod transport_loss_tests {
+     /// can change `direct_path_is_bit_perfect` in these tests is the latch.
+     fn new_stream_stats() -> Arc<AndroidDirectUsbRuntimeStats> {
+         USB_PCM_PAYLOAD_LATCH.lock().observe(true, Instant::now());
+-        Arc::new(AndroidDirectUsbRuntimeStats::new(44_100, 2, 200, 100))
++        Arc::new(AndroidDirectUsbRuntimeStats::new(
++            44_100,
++            2,
++            ANDROID_USB_BUFFER_CAPACITY_MS,
++            ANDROID_USB_BUFFER_TARGET_MS,
++            ANDROID_USB_SOUNDEX_BUFFER_TARGET_MS,
++        ))
+     }
+
+     fn lossy_tracker(lost_frames: u64) -> LossTracker {
+@@ -10617,7 +10654,13 @@ mod pcm_ring_hold_tests {
+     #[test]
+     fn held_transfers_are_silent_unconsumed_and_not_underruns() {
+         let _guard = PCM_AUDIT_TEST_MUTEX.lock();
+-        let stats = AndroidDirectUsbRuntimeStats::new(48_000, 2, 200, 100);
++        let stats = AndroidDirectUsbRuntimeStats::new(
++            48_000,
++            2,
++            ANDROID_USB_BUFFER_CAPACITY_MS,
++            ANDROID_USB_BUFFER_TARGET_MS,
++            ANDROID_USB_SOUNDEX_BUFFER_TARGET_MS,
++        );
+         let ring = Arc::new(Mutex::new(AndroidDirectUsbPcmRingBuffer::new(
+             stats.buffer_capacity_samples,
+             2,
+@@ -10670,4 +10713,20 @@ mod pcm_ring_hold_tests {
+             .pop_into_or_pad(&mut vec![0; 4_000], 2, DsdTransportMode::None);
+         assert!(prepare(&ring, &stats, &callback_data).underrun);
+     }
++
++    #[test]
++    fn soundex_buffer_target_fits_latency_budget_and_ring_capacity() {
++        let stats = AndroidDirectUsbRuntimeStats::new(
++            48_000,
++            2,
++            ANDROID_USB_BUFFER_CAPACITY_MS,
++            ANDROID_USB_BUFFER_TARGET_MS,
++            ANDROID_USB_SOUNDEX_BUFFER_TARGET_MS,
++        );
++        let frames_per_ms = 48;
++        assert_eq!(stats.target_samples_for(false), frames_per_ms * 100 * 2);
++        assert_eq!(stats.target_samples_for(true), frames_per_ms * 190 * 2);
++        assert!(stats.soundex_buffer_target_samples <= stats.buffer_capacity_samples);
++        assert!(ANDROID_USB_SOUNDEX_BUFFER_TARGET_MS - ANDROID_USB_BUFFER_TARGET_MS <= 90);
++    }
+ }

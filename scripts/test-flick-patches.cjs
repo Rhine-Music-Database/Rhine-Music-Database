@@ -29,6 +29,10 @@ function createFixture() {
         { recursive: true },
     );
     fs.cpSync(
+        path.join(sourceSubmodule, 'rust', 'Cargo.toml'),
+        path.join(submodule, 'rust', 'Cargo.toml'),
+    );
+    fs.cpSync(
         path.join(sourceRoot, 'patches', 'flick'),
         path.join(root, 'patches', 'flick'),
         { recursive: true },
