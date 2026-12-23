@@ -48,6 +48,27 @@ bool checkIssue269DesktopMini(const QString &root) {
 
     Engine engine(root, true);
     if (!expect(engine.app != nullptr, QStringLiteral("隔离离线 Engine 可用"))) return false;
+    const QString platformName = QGuiApplication::platformName();
+    const QList<QAudioDevice> outputDevices = QMediaDevices::audioOutputs();
+    const QAudioDevice defaultOutput = QMediaDevices::defaultAudioOutput();
+    const bool headlessPlatform = platformName == QLatin1String("offscreen") || platformName == QLatin1String("minimal");
+    const bool realOutputAvailable = !headlessPlatform && !defaultOutput.isNull() && !outputDevices.isEmpty();
+    const auto hostAudioText = [&engine]() {
+        const QVariantMap hostState = engine.host.mediaState();
+        return QStringLiteral("requested=%1 playing=%2 error=%3 position=%4")
+            .arg(hostState.value(QStringLiteral("requested")).toBool() ? QStringLiteral("true") : QStringLiteral("false"),
+                 hostState.value(QStringLiteral("playing")).toBool() ? QStringLiteral("true") : QStringLiteral("false"),
+                 hostState.value(QStringLiteral("error")).toString().isEmpty() ? QStringLiteral("<empty>")
+                                                                             : hostState.value(QStringLiteral("error")).toString())
+            .arg(hostState.value(QStringLiteral("position")).toDouble(), 0, 'f', 1);
+    };
+    qInfo().noquote() << "issue269 audio probe: platformName=" << platformName << "outputCount=" << outputDevices.size()
+                      << "defaultOutput=" << defaultOutput.description() << hostAudioText();
+    if (!realOutputAvailable) {
+        qInfo().noquote() << "SKIP: issue269 real audio playback requires an available non-headless output device:"
+                          << "platformName=" << platformName << "outputCount=" << outputDevices.size()
+                          << "defaultOutputNull=" << defaultOutput.isNull() << "headless=" << headlessPlatform;
+    }
     auto &music = engine.app->music;
     music.provider = QStringLiteral("local");
     music.providerVariant.clear();
@@ -79,10 +100,13 @@ bool checkIssue269DesktopMini(const QString &root) {
     player.state = QJsonObject{{QStringLiteral("requested"), true}, {QStringLiteral("playing"), true},
                                {QStringLiteral("position"), 15000.0}, {QStringLiteral("duration"), 227900.0},
                                {QStringLiteral("seekable"), true}};
-    engine.host.mediaControl(QStringLiteral("volume"), 0.0);
-    const bool audioLoaded = engine.host.mediaLoad(QUrl::fromLocalFile(audioPath).toString(), false, 0, false);
-    if (audioLoaded) waitFor([&] { return engine.host.mediaState().value(QStringLiteral("requested")).toBool(); }, 1500);
     emit player.changed();
+    const auto pinModelState = [&player](double position, bool playing) {
+        player.state = QJsonObject{{QStringLiteral("requested"), true}, {QStringLiteral("playing"), playing},
+                                   {QStringLiteral("position"), position}, {QStringLiteral("duration"), 227900.0},
+                                   {QStringLiteral("seekable"), true}};
+        emit player.changed();
+    };
 
     QWindow mainWindow;
     mainWindow.resize(800, 600);
@@ -126,7 +150,8 @@ bool checkIssue269DesktopMini(const QString &root) {
            QStringLiteral("仅 Mini 自绘未伪增 GPU renderFrames"));
     const QRect available = mini.screen() ? mini.screen()->availableGeometry() : QRect(0, 0, 1280, 760);
     qInfo().noquote() << "issue269 environment: systemDark=" << engine.host.systemDark() << "available=" << available
-                      << "cursor=" << int(mini.cursor().shape()) << "audioLoaded=" << audioLoaded;
+                      << "cursor=" << int(mini.cursor().shape()) << "realOutputAvailable=" << realOutputAvailable
+                      << hostAudioText();
     const auto visibleButtonsIn = [&](const QSize &size, const QString &shapeName) {
         QList<QPair<QString, QRect>> rects;
         for (const auto &entry : buttons) {
@@ -227,6 +252,9 @@ bool checkIssue269DesktopMini(const QString &root) {
     };
     expectIcyPrimary(QSize(400, 64), QPointF(256, 32));
 
+    // The media timer above adopts the idle host snapshot. Install a controllable model state and
+    // observe the direct player.changed -> refresh path without yielding to timer events.
+    pinModelState(15000.0, true);
     const QString expectedTitle = longTitle + QStringLiteral(" — Rhine Mini 播放器");
     expect(mini.windowTitle() == expectedTitle, QStringLiteral("完整标题进入窗口标题：") + mini.windowTitle());
     const qint64 descriptionPosition = qint64(player.state.value(QStringLiteral("position")).toDouble());
@@ -260,52 +288,65 @@ bool checkIssue269DesktopMini(const QString &root) {
                QStringLiteral("未 hover 的次按钮保持克制无实心圆底，采样变化像素=%1").arg(changed));
     }
 
-    if (audioLoaded) {
-        const double liveStartPosition = player.state.value(QStringLiteral("position")).toDouble();
-        QCoreApplication::processEvents();
-        const QImage liveBeforeShot = mini.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
-        const bool liveAdvanced = waitFor([&] {
-            return player.playIntent() && player.state.contains(QStringLiteral("position")) &&
-                   player.state.value(QStringLiteral("position")).toDouble() >= liveStartPosition + 600.0;
-        }, 4000);
-        QCoreApplication::processEvents();
-        const QImage liveAfterShot = mini.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
-        expect(liveAdvanced && engine.host.mediaState().value(QStringLiteral("requested")).toBool(),
-               QStringLiteral("真实播放期间模型进度自行推进 %1→%2")
-                   .arg(liveStartPosition, 0, 'f', 1).arg(player.state.value(QStringLiteral("position")).toDouble(), 0, 'f', 1));
-        expect(liveAdvanced && issue269ChangedPixels(liveBeforeShot, liveAfterShot, QRect(24, 57, 352, 5)) > 0,
-               QStringLiteral("真实播放期间 compact 进度条随进度自更新重绘"));
-    }
-    const QJsonObject playingState = player.state;
+    // No real audio has been loaded on this path. The direct signal updates the Mini model;
+    // grab() paints it synchronously, so no media timer can merge an idle host snapshot in between.
+    pinModelState(15000.0, true);
+    const QImage modelBeforeShot = mini.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
+    expect(mini.accessibleDescription().contains(QStringLiteral("00:15 / 03:47")),
+           QStringLiteral("模型播放态进度进入无障碍描述：") + mini.accessibleDescription());
+    pinModelState(90000.0, true);
+    const QImage modelAfterShot = mini.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
+    expect(player.state.value(QStringLiteral("position")).toDouble() == 90000.0 &&
+               mini.accessibleDescription().contains(QStringLiteral("01:30 / 03:47")),
+           QStringLiteral("player.changed 后 Mini 刷新到模型位置 90000：") + mini.accessibleDescription());
+    expect(issue269ChangedPixels(modelBeforeShot, modelAfterShot, QRect(24, 57, 352, 5)) > 0,
+           QStringLiteral("无真实音频加载时，compact 进度条经 player.changed 自绘并随模型 position 变化"));
 
     player.current = alpha;
-    emit player.changed();
-    QCoreApplication::processEvents();
+    pinModelState(15000.0, true);
     const QImage initialShot = mini.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
     QJsonObject retitled = alpha;
     retitled[QStringLiteral("title")] = QStringLiteral("Short Title");
     player.current = retitled;
     emit player.changed();
-    QCoreApplication::processEvents();
     const QImage titleShot = mini.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
     expect(issue269ChangedPixels(initialShot, titleShot, QRect(68, 10, 132, 26)) > 0,
            QStringLiteral("compact 标题像素随真实模型重绘"));
     player.current = alpha;
-    emit player.changed();
-    QCoreApplication::processEvents();
+    pinModelState(15000.0, true);
 
-    player.state[QStringLiteral("position")] = 90000.0;
-    emit player.changed();
-    QCoreApplication::processEvents();
-    const QImage timeShot = mini.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
-    expect(issue269ChangedPixels(initialShot, timeShot, QRect(24, 57, 352, 5)) > 0,
-           QStringLiteral("进度条随 position 重绘"));
-    // Keep a fixed known progress for the remaining screenshots while the host may report live values.
-    player.state = QJsonObject{{QStringLiteral("requested"), true}, {QStringLiteral("playing"), false},
-                               {QStringLiteral("position"), 15000.0}, {QStringLiteral("duration"), 227900.0},
-                               {QStringLiteral("seekable"), true}};
-    emit player.changed();
-    QCoreApplication::processEvents();
+    bool realPlaybackReady = false;
+    if (realOutputAvailable) {
+        engine.host.mediaControl(QStringLiteral("volume"), 0.0);
+        const bool audioLoaded = engine.host.mediaLoad(QUrl::fromLocalFile(audioPath).toString(), false, 0, false);
+        expect(audioLoaded, QStringLiteral("真实输出可用时测试 WAV 可交给后端加载"));
+        if (audioLoaded) {
+            const bool requested = waitFor([&] {
+                return engine.host.mediaState().value(QStringLiteral("requested")).toBool() &&
+                       player.state.value(QStringLiteral("requested")).toBool();
+            }, 2000);
+            realPlaybackReady = requested;
+            expect(requested, QStringLiteral("真实输出加载后 host/model requested=true：") + hostAudioText());
+            QCoreApplication::processEvents();
+            const double liveStartPosition = player.state.value(QStringLiteral("position")).toDouble();
+            const QImage liveBeforeShot = mini.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
+            const bool liveAdvanced = requested && waitFor([&] {
+                return player.playIntent() && player.state.contains(QStringLiteral("position")) &&
+                       player.state.value(QStringLiteral("position")).toDouble() >= liveStartPosition + 600.0;
+            }, 4000);
+            QCoreApplication::processEvents();
+            const QImage liveAfterShot = mini.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
+            qInfo().noquote() << "issue269 real audio after wait:" << hostAudioText()
+                              << "model.position=" << player.state.value(QStringLiteral("position")).toDouble();
+            expect(liveAdvanced && engine.host.mediaState().value(QStringLiteral("requested")).toBool(),
+                   QStringLiteral("真实输出播放期间模型进度自行推进 %1→%2；%3")
+                       .arg(liveStartPosition, 0, 'f', 1)
+                       .arg(player.state.value(QStringLiteral("position")).toDouble(), 0, 'f', 1)
+                       .arg(hostAudioText()));
+            expect(liveAdvanced && issue269ChangedPixels(liveBeforeShot, liveAfterShot, QRect(24, 57, 352, 5)) > 0,
+                   QStringLiteral("真实输出播放期间 compact 进度条随 host 推进自更新重绘"));
+        }
+    }
 
     const QString alphaId = alpha.value(QStringLiteral("id")).toString();
     const QImage beforeLikeShot = mini.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
@@ -327,7 +368,7 @@ bool checkIssue269DesktopMini(const QString &root) {
                like->accessibleDescription() == QStringLiteral("未喜欢"),
            QStringLiteral("再次点击取消喜欢并同步最终状态：") + mini.accessibleDescription());
 
-    if (audioLoaded) {
+    if (realPlaybackReady) {
         const bool initiallyRequested = engine.host.mediaState().value(QStringLiteral("requested")).toBool();
         expect(initiallyRequested, QStringLiteral("静音测试音频已进入播放态"));
         play->click();
