@@ -221,7 +221,7 @@ run(path.join(kit, 'bin/qt-cmake'), [
         `-DRHINE_IOS_BUILD_NUMBER=${buildNumber}`,
     ] : []),
     `-DRHINE_ECHO_SIREN_TEST=${sirenTest ? 'ON' : 'OFF'}`,
-    ...(store ? [`-DRHINE_PRIVACY_URL=${process.env.RHINE_PRIVACY_URL || ''}`] : []),
+    ...(store && process.env.RHINE_PRIVACY_URL ? [`-DRHINE_PRIVACY_URL=${process.env.RHINE_PRIVACY_URL}`] : []),
     `-DRHINE_SENTRY_ENVIRONMENT=${sentryEnvironment(version)}`,
     `-DRHINE_VERSION=${store && !version.release ? process.env.MARKETING_VERSION || version.version : version.version}`,
     `-DRHINE_RELEASE_BUILD=${version.release ? 'ON' : 'OFF'}`,
