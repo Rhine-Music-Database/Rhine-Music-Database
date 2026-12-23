@@ -286,6 +286,25 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
     });
 }
 
+bool NativeHud::scrollToTop() {
+    if (!m_responsive.compact() || onboardingVisible() || playlistImportVisible() ||
+        frame["viewer"].toBool() || lyricsMode || commentsMode) {
+        return false;
+    }
+    const bool archiveHome = (modal.isEmpty() || closing) && frame["mode"] == "archive";
+    const bool discoverPage = modal == "discover" && !closing;
+    if (!archiveHome && !discoverPage) {
+        return false;
+    }
+    if (!m_responsive.scrollToTop()) {
+        return false;
+    }
+    if (m_host) {
+        m_host->invalidate();
+    }
+    return true;
+}
+
 /** 歌词模式复用共享播放控制；滚动或操作后重新显示，并重新开始无操作计时。 */
 void NativeHud::revealLyricsControls() {
     if (!m_responsive.compact() || !lyricsMode) {
@@ -356,6 +375,9 @@ void NativeHud::openModal(QString kind, bool returning) {
     }
     if (modal == "confirm" && kind != modal) {
         m_confirm = {};
+    }
+    if (kind != "quality") {
+        m_qualityFromSettings = false;
     }
     if (kind == "search") {
         clearPlaylistSearchScope();
@@ -2244,7 +2266,8 @@ void NativeHud::action(QString value) {
                 }
                 m_scene.mode("detail");
                 music.loadSongWiki();
-                if (SettingsSchema::isDetailAutoplayEnabled(m_host->preference("detail-autoplay"))) {
+                if (SettingsSchema::isDetailAutoplayEnabled(m_host->preference("detail-autoplay")) &&
+                    !music.isCurrentPlaybackTrack(music.current)) {
                     music.play();
                 }
             }
@@ -2350,7 +2373,22 @@ void NativeHud::action(QString value) {
         }
         music.player.setQuality(cycle(qualities, music.player.quality));
     } else if (value == "quality:open") {
+        if (modal == "settings" && !closing) {
+            m_qualityFromSettings = true;
+            m_qualityReturnScroll = settingsScroll;
+        } else {
+            m_qualityFromSettings = false;
+        }
         openModal("quality");
+    } else if (value == "quality:back") {
+        if (m_qualityFromSettings) {
+            const double returnScroll = m_qualityReturnScroll;
+            openModal("settings", true);
+            settingsScroll = returnScroll;
+            m_host->invalidate();
+        } else {
+            closeModal();
+        }
     } else if (value.startsWith("quality:set:")) {
         music.player.setQuality(value.mid(12));
     } else if (value == "disc-rotation") {
@@ -2759,6 +2797,8 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
             action("desktop-lyrics:back");
         } else if (modal == "audio-cache") {
             action("audio-cache:back");
+        } else if (modal == "quality" && m_qualityFromSettings) {
+            action("quality:back");
 #ifdef Q_OS_MACOS
         } else if (modal == "menu-bar-lyrics") {
             action("menu-bar-lyrics:back");

@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <cmath>
 
-void ResponsiveHudLayout::resize(double stageWidth, double windowWidth) {
+void ResponsiveHudLayout::resize(double stageWidth, double windowWidth, double trailingInset) {
     m_fields = {};
     m_song.reset();
     m_collection.reset();
@@ -20,6 +20,7 @@ void ResponsiveHudLayout::resize(double stageWidth, double windowWidth) {
     if (next != m_compact) {
         m_settingsDepth = -1;
         m_settingsTransitionStart = -1.;
+        m_scrollCurve.reset();
         stopFlick();
         m_scroll = 0;
         m_scope.clear();
@@ -29,11 +30,18 @@ void ResponsiveHudLayout::resize(double stageWidth, double windowWidth) {
         m_discoverTabKey.clear();
     }
     m_compact = next;
-    m_unit = stageWidth / 393;
+    // 右侧系统列只在紧凑布局生效，且不能吞掉过半的舞台，避免异常值把内容挤成窄条。
+    double reserved = 0.;
+    if (m_compact && std::isfinite(trailingInset) && trailingInset > 0.) {
+        reserved = std::min(trailingInset, stageWidth * .4);
+    }
+    m_unit = (stageWidth - reserved) / 393;
+    m_pageWidth = stageWidth / m_unit;
     m_height = 1080 / m_unit;
     if (m_compact && std::isfinite(windowWidth) && windowWidth > 0) {
-        // 设置行按设计坐标排版，热区下限按窗口逻辑像素计算。
-        m_settingsTouchSize = 44. * std::max(1., 393. / windowWidth);
+        // 设置行按设计坐标排版，热区下限按内容列的逻辑像素计算。
+        const double columnWidth = windowWidth * (stageWidth - reserved) / stageWidth;
+        m_settingsTouchSize = 44. * std::max(1., 393. / columnWidth);
     }
 }
 /** 先复位页面滚动，再构建可见模型，避免新页按上一页的偏移取错窗口。 */
@@ -45,6 +53,7 @@ void ResponsiveHudLayout::prepare(const QString &scope, bool home, bool appleGla
     }
     // 首页列表滑过选中槽时会更新当前曲目，列表本身仍是同一个滚动目标。
     if (!home || !m_archiveActive) {
+        m_scrollCurve.reset();
         stopFlick();
     }
     m_scope = scope;
@@ -84,7 +93,9 @@ void ResponsiveHudLayout::revealSearchRow(double top, double bottom, double view
 void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const QJsonObject &source,
                                   const QString &scope, Glyphs &glyphs,
                                   QVector<HudGlassSurface> *glassSurfaces) {
-    if (!m_settings) {
+    const auto modal = source["modal"].toString();
+    const bool qualityFromSettings = modal == "quality" && m_quality.fromSettings;
+    if (!m_settings && !qualityFromSettings) {
         m_settingsDepth = -1;
         m_settingsTransitionStart = -1.;
     }
@@ -94,7 +105,6 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     if (!m_compact) {
         return;
     }
-    const auto modal = source["modal"].toString();
     if (modal != "discover") {
         m_discoverSwipeZones = {};
     }
@@ -157,7 +167,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         } else {
             auto wash = c.paper;
             wash[3] = .85;
-            c.fill({0, m_height - 150, 393, 150}, wash);
+            c.fill({0, m_height - 150, m_pageWidth, 150}, wash);
             const auto surfaceOption = [&](double x, const QString &label, const QString &action,
                                            bool checked) {
                 const QRectF rect(x, m_height - 132, 172, 44);
@@ -204,7 +214,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     const double glassDockHeight = lyric ? ImmersiveGlassFooterHeight : glassFooterHeight();
     if (songPage) {
         c.contentBottom = m_height;
-    } else if (quality) {
+    } else if (quality && !qualityFromSettings) {
         c.contentBottom = m_height;
         c.setInteractionBottom(m_height - BottomGestureInset);
     } else if (queuePage) {
@@ -220,6 +230,14 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         }
     } else {
         c.contentBottom = m_height - BottomGestureInset - bottomInset;
+    }
+    if (m_scrollCurve) {
+        if (m_time >= m_scrollCurve->start + m_scrollCurve->duration) {
+            m_scroll = 0.;
+            m_scrollCurve.reset();
+        } else {
+            m_scroll = std::clamp(m_scrollCurve->sample(m_time)[0], 0., m_maximum);
+        }
     }
     const bool terminalPage = modal == "discover" || modal == "search";
     const bool aggregateSearch = source["compactAggregateSearch"].toBool();
@@ -237,11 +255,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             c.line = {204. / 255., 206. / 255., 192. / 255., 1.};
             c.amber = {213. / 255., 163. / 255., 72. / 255., 1.};
         }
-        if (quality && c.glass()) {
-            c.fill({0, 0, 393, m_height}, {.06, .12, .18, .87});
-        } else {
-            c.fill({0, 0, 393, m_height}, c.paper);
-        }
+        c.fill({0, 0, m_pageWidth, m_height}, c.paper);
     }
     QString title = modal == "player"           ? "播放队列"
                     : modal == "audio-cache"    ? "本地缓存"
@@ -272,6 +286,27 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     }
     const double infoTop = m_song ? m_songLayout.infoTop : TopSafeInset + 56.;
     const double lyricsTop = m_song ? m_songLayout.lyricsTop : infoTop + 56.;
+    // 从设置页进入音质页时复用设置子页的横向滑入与透明度曲线，底栏保持固定。
+    double qualitySlideRemaining = 0.;
+    if (qualityFromSettings) {
+        constexpr int depth = 2;
+        if (m_reduced || m_settingsDepth < 0) {
+            m_settingsTransitionStart = -1.;
+        } else if (depth != m_settingsDepth) {
+            m_settingsDirection = depth > m_settingsDepth ? 1. : -1.;
+            m_settingsTransitionStart = m_time;
+        }
+        m_settingsDepth = depth;
+        const double progress =
+            std::clamp((m_time - m_settingsTransitionStart) / SettingsTransitionDuration, 0., 1.);
+        qualitySlideRemaining = std::pow(1. - progress, 3);
+    }
+    const auto qualitySlideHitsStart = c.hits.size();
+    if (qualitySlideRemaining > 0.) {
+        c.save();
+        c.alpha(1. - qualitySlideRemaining);
+        c.translate(m_settingsDirection * 32. * qualitySlideRemaining, 0.);
+    }
     if (songPage) {
         auto navigationMeta = c.ink;
         navigationMeta[3] = .82;
@@ -330,6 +365,15 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             auto hit = c.hits[index].toObject();
             if (hit["action"] == "close-modal") {
                 hit["action"] = "mobile:mine";
+                c.hits[index] = hit;
+            }
+        }
+    }
+    if (modal == "quality" && qualityFromSettings) {
+        for (int index = 0; index < c.hits.size(); ++index) {
+            auto hit = c.hits[index].toObject();
+            if (hit["action"] == "close-modal") {
+                hit["action"] = "quality:back";
                 c.hits[index] = hit;
             }
         }
@@ -429,12 +473,19 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             c.field("compactScrollRect", {0, lyricsTop, 393, std::max(0., bottom - lyricsTop)});
         }
     }
+    if (qualitySlideRemaining > 0.) {
+        c.restore();
+        // 横向滑入期间屏蔽未到位控件的命中，防止误触。
+        while (c.hits.size() > qualitySlideHitsStart) {
+            c.hits.removeLast();
+        }
+    }
     if (songPage) {
         if (!lyricVisual) {
             const double visibleTop = m_songLayout.panelTop;
             c.field("playerBounds", {0, visibleTop, 393, m_height - visibleTop});
         }
-    } else if (!queuePage && !quality) {
+    } else if (!queuePage && (!quality || qualityFromSettings)) {
         QString activeTab;
         if (home) {
             activeTab = QStringLiteral("home");
@@ -444,7 +495,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             activeTab = QStringLiteral("search");
         } else if (modal == "saved") {
             activeTab = QStringLiteral("saved");
-        } else if (modal == "settings" || modal == "tuning") {
+        } else if (modal == "settings" || modal == "tuning" || qualityFromSettings) {
             activeTab = QStringLiteral("settings");
         }
         player(c, lyric, activeTab, source["glassSeekFocus"].toDouble(), nativeTabs,
@@ -657,8 +708,8 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
     // 列表的裁切终点随可见行数变化；普通模式的底栏仍固定在 110 + 底部安全区，不能跟着列表上移或缩短。
     const double top = !c.glass() && !immersive ? m_height - BottomGestureInset - 110. : c.contentBottom;
     if (!c.glass()) {
-        c.fill({0, top, 393, m_height - top}, c.paper);
-        c.fill({0, top, 393, .6}, c.line);
+        c.fill({0, top, m_pageWidth, m_height - top}, c.paper);
+        c.fill({0, top, m_pageWidth, .6}, c.line);
     } else {
         c.fillSurface({8, top, 377, immersive ? m_height - top + 30 : 62.}, c.raised, HudUi::Shape::Panel);
     }
@@ -727,7 +778,7 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         const double nav = top + 67, cellWidth = 393. / routesNav.size();
         const double navHeight = std::max(0., m_height - BottomGestureInset - nav);
         if (!c.glass()) {
-            c.fill({0, nav, 393, .7}, c.line);
+            c.fill({0, nav, m_pageWidth, .7}, c.line);
         } else {
             c.fillSurface({8, nav, 377, navHeight}, c.raised, HudUi::Shape::Capsule);
         }
@@ -882,6 +933,7 @@ bool ResponsiveHudLayout::scroll(double distance, const QString &discoverRail) {
             m_followLyrics = false;
         }
     }
+    m_scrollCurve.reset();
     m_scroll = std::clamp(m_scroll + distance / m_unit, 0., m_maximum);
     return true;
 }
@@ -909,6 +961,7 @@ bool ResponsiveHudLayout::startFlick(double stageVelocity, const QString &discov
     if (!m_compact || m_reduced || (!m_archiveActive && !m_fields.contains("compactScrollRect"))) {
         return false;
     }
+    m_scrollCurve.reset();
     const double offset = scrollOffset(discoverRail);
     const double maximum = scrollMaximum(discoverRail);
     if (const auto curve = HudScroll::Flick::begin(offset, maximum, stageVelocity / m_unit, m_time)) {
@@ -961,6 +1014,7 @@ bool ResponsiveHudLayout::handleAction(const QString &action) {
     if (action.startsWith("discover:tab:") || action.startsWith("discover:area:") ||
         action.startsWith("discover:category:") || action == "discover:categories" ||
         action == "discover:categories-retry" || action.startsWith("discover:category-page:")) {
+        m_scrollCurve.reset();
         m_scroll = 0;
         m_discoverHorizontal.clear();
         m_discoverHorizontalMaximum.clear();
@@ -1134,6 +1188,43 @@ void ResponsiveHudLayout::focusDiscoverSection(const QString &id) {
     }
 }
 
+bool ResponsiveHudLayout::scrollToTop() {
+    if (!m_compact) {
+        return false;
+    }
+    if (m_archiveActive) {
+        if (m_archiveCount <= 0 || m_archiveOffset <= .01) {
+            return false;
+        }
+        stopFlick();
+        m_archiveDragging = false;
+        m_archiveReleaseRequested = false;
+        if (m_reduced) {
+            m_archiveCurve.reset();
+            m_archiveOffset = 0.;
+            m_archiveSelected = 0;
+            m_archiveSelection = 0;
+        } else {
+            m_archiveCurve.emplace(m_archiveOffset, 0., 0., m_time, .32);
+        }
+        return true;
+    }
+    if (m_discover) {
+        if (m_scroll <= .01) {
+            return false;
+        }
+        stopFlick();
+        if (m_reduced) {
+            m_scrollCurve.reset();
+            m_scroll = 0.;
+        } else {
+            m_scrollCurve.emplace(m_scroll, 0., 0., m_time, .32);
+        }
+        return true;
+    }
+    return false;
+}
+
 bool ResponsiveHudLayout::archiveSnapPending() const {
     if (!m_archiveActive || m_reduced) {
         return false;
@@ -1153,7 +1244,7 @@ bool ResponsiveHudLayout::animating(double time) const {
     if (m_reduced || !m_compact) {
         return false;
     }
-    if (m_scrollFlick || time < m_settingsTransitionStart + SettingsTransitionDuration) {
+    if (m_scrollFlick || m_scrollCurve || time < m_settingsTransitionStart + SettingsTransitionDuration) {
         return true;
     }
     for (const auto &indicator : m_indicators) {

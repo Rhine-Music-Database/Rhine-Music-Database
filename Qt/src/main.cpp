@@ -889,6 +889,9 @@ int main(int argc, char **argv) {
 #endif
     if (test) {
 #if !RHINE_MOBILE
+        if (args.contains("--portrait-frost-blur")) {
+            return Engine::runPortraitFrostBlurChecks(root) ? 0 : 1;
+        }
         if (args.contains("--login-input")) {
             QTemporaryDir storage;
             if (!storage.isValid() || !AppStorage::initializePortable(storage.path()).isEmpty()) {

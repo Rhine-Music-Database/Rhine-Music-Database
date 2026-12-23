@@ -1021,6 +1021,7 @@ void NativeHud::qualityPanel(double x, double y, double width) {
         ResponsiveHudLayout::QualityModel model;
         model.actual = actual;
         model.systemManaged = true;
+        model.fromSettings = m_qualityFromSettings;
         model.caption = "由 MusicKit 报告";
         model.options = {
             {"", "高质量", "AAC", "256 kbps"},
@@ -1047,6 +1048,7 @@ void NativeHud::qualityPanel(double x, double y, double width) {
     if (m_responsive.compact()) {
         ResponsiveHudLayout::QualityModel model;
         model.actual = actual;
+        model.fromSettings = m_qualityFromSettings;
         if (!player.failed && !player.loading && !player.trial && !player.actualQuality.isEmpty()) {
             const auto description = qualityDescriptionFor(music.provider, player.actualQuality);
             model.caption = description.caption;

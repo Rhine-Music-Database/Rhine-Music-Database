@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : enable
 #include "glassCommon.glsl"
 layout(binding = 2) uniform sampler2D color;
+layout(binding = 3) uniform sampler2D frostedColor;
 layout(location = 0) in vec2 v_uv;
 layout(location = 0) out vec4 fragColor;
 vec4 effect() {
@@ -50,18 +51,8 @@ vec4 effect() {
         float transition = max(backend.z, .001);
         float fade = smoothstep(backend.y - transition, backend.y, v_uv.y);
         if (fade > 0.0) {
-            vec2 radius = vec2(28.0 * fade * g.viewport.x / 393.0) / vec2(textureSize(color, 0));
-            vec3 frosted = vec3(0.0);
-            float total = 0.0;
-            for (int y = -2; y <= 2; ++y) {
-                for (int x = -2; x <= 2; ++x) {
-                    float weight = exp(-float(x * x + y * y) * .45);
-                    vec2 offsetUV = clamp(v_uv + vec2(x, y) * radius, vec2(.001), vec2(.999));
-                    frosted += texture(color, sceneColorUV(offsetUV, halfTexel)).rgb * weight;
-                    total += weight;
-                }
-            }
-            frosted = outputColor(aces(frosted / total, mix(.76, .98, theme)));
+            // 直接读取 1/4 分辨率两趟可分离高斯预模糊纹理，消除稀疏网格采样的条纹混叠。
+            vec3 frosted = outputColor(aces(texture(frostedColor, rtUV(v_uv)).rgb, mix(.76, .98, theme)));
             float body = smoothstep(backend.y - transition * .35, backend.y + transition, v_uv.y);
             vec3 tint = mix(vec3(.933, .925, .894), vec3(14, 20, 32) / 255.0, theme);
             float grain = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - .5;

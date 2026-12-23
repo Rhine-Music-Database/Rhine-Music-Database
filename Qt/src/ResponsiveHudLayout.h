@@ -22,7 +22,15 @@ class ResponsiveHudLayout {
     static constexpr double SongInfoGap = 8;
     static constexpr double SongInfoHeight = 48;
     static constexpr double SourceWidth = 1920;
-    void resize(double stageWidth, double windowWidth = 393.);
+    /**
+     * 按舞台宽度重排。trailingInset 是窗口右侧被系统占用的宽度（舞台坐标），
+     * 内容列只使用其左侧；为 0 时与原行为逐项相同。
+     */
+    void resize(double stageWidth, double windowWidth = 393., double trailingInset = 0.);
+    /** 全幅背景使用的设计宽度：内容列 393 加上右侧系统占用对应的设计宽度。 */
+    double pageWidth() const {
+        return m_pageWidth;
+    }
     double archiveListY() const {
         return m_archiveListY;
     }
@@ -57,6 +65,7 @@ class ResponsiveHudLayout {
         QString selected;
         QVector<QualityOption> options;
         bool systemManaged = false;
+        bool fromSettings = false;
     };
     void setQuality(QualityModel model) {
         m_quality = std::move(model);
@@ -130,6 +139,7 @@ class ResponsiveHudLayout {
     bool stopFlick();
     bool startFlick(double stageVelocity, const QString &discoverRail);
     double advanceFlick();
+    bool scrollToTop();
     bool nearEnd() const;
     bool animating(double time) const;
     double tabIndicator(const QString &group, double target);
@@ -196,6 +206,7 @@ class ResponsiveHudLayout {
     QString m_archiveKey;
     int m_archiveSelected = -1;
     double m_unit = 1;
+    double m_pageWidth = 393.;
     double m_height = 852;
     double m_scroll = 0;
     double m_maximum = 0;
@@ -249,6 +260,7 @@ class ResponsiveHudLayout {
     double m_lyricScroll = 0;
     std::optional<double> m_lyricTarget;
     std::optional<UiMotion::ReelCurve> m_lyricCurve;
+    std::optional<UiMotion::ReelCurve> m_scrollCurve;
     PlayerBar::State m_player;
     PlaybackQueueCard::Model m_queue;
     QualityModel m_quality;

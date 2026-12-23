@@ -471,7 +471,7 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
         c.line[3] = .22;
         c.amber = {196 / 255., 91 / 255., 0, 1};
     }
-    c.fill({0., 0., 393., c.height}, c.paper);
+    c.fill({0., 0., m_pageWidth, c.height}, c.paper);
     // 搜索词和滚动位置变化不改变导航层级。搜索框和底栏始终固定。
     const int depth = page.searching ? 2 : int(!page.showCategories);
     if (m_reduced || m_settingsDepth < 0) {
