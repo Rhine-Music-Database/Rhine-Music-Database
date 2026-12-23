@@ -102,6 +102,9 @@ bool MusicLibrary::canEditPlaylist(const QJsonObject &value) const {
     if (value["special"].toBool()) {
         return false;
     }
+    if (isAppleMusic() && !value["owned"].toBool()) {
+        return false;
+    }
     if (!editable() || uid.isEmpty() || value["kind"] != "playlist" || value["creatorID"] != uid) {
         return false;
     }
@@ -126,7 +129,7 @@ void MusicLibrary::loadSubscriptionStatus(const QJsonObject &value) {
     const auto kind = value["kind"].toString();
     const auto operations = ProviderRegistry::instance().descriptor(provider)["operations"].toObject();
     if (!operations["subscriptionStatus"].toBool() || uid.isEmpty() || value["virtual"].toBool() ||
-        !QStringList{"song", "album", "playlist"}.contains(kind)) {
+        !(QStringList{"song", "album", "playlist"}.contains(kind) || (isAppleMusic() && kind == "artist"))) {
         return;
     }
     const auto key = value["key"].toString();
@@ -145,9 +148,25 @@ void MusicLibrary::loadSubscriptionStatus(const QJsonObject &value) {
         [accountAlive, selectionAlive] { return accountAlive() && selectionAlive(); });
 }
 
+void MusicLibrary::applyFavoriteStates(const QJsonObject &page) {
+    if (!isAppleMusic()) {
+        return;
+    }
+    const auto flags = page["favoriteStates"].toObject();
+    for (const auto &item : page["items"].toArray()) {
+        const auto song = item.toObject();
+        const auto flag = flags.value(song["id"].toString()).toString();
+        if (!flag.isEmpty() && MusicData::indexOfId(m_pendingAppleFavorites, song["id"].toString()) < 0) {
+            subscriptionStates[song["key"].toString()] = flag;
+        }
+    }
+}
+
 /** 重置喜欢列表状态 */
 void MusicLibrary::resetLikeState() {
     writeLoading = false;
+    ++m_appleFavoriteRefresh;
+    m_pendingAppleFavorites = {};
     ++m_playbackLikeGeneration;
     m_playbackLikeContext.clear();
     if (isLocal()) {
@@ -196,6 +215,10 @@ std::optional<bool> MusicLibrary::songLiked(const QJsonObject &value) const {
     const auto state = subscriptionStates.value(value["key"].toString());
     if (state == "subscribed" || state == "not-subscribed") {
         return remember(state == "subscribed");
+    }
+    if (isAppleMusic()) {
+        // Membership in the library is independent of Apple's favorite flag.
+        return remember(std::nullopt);
     }
     if (likedIDs) {
         return remember(hasLikedID(value["id"].toString()));
@@ -318,7 +341,7 @@ void MusicLibrary::mutate(QString route, QJsonObject values, std::function<void(
             status = QStringLiteral("已同步至") + providerName();
         } else {
             status = result.error;
-            subscriptionStates.clear();
+            if (!isAppleMusic()) subscriptionStates.clear();
             // 写入可能已经生效；下次刷新必须绕开旧列表缓存，不能自动再写。
             host->invalidateMetadata();
         }
@@ -394,6 +417,12 @@ void MusicLibrary::like(QJsonObject value) {
     }
     const auto update = [this, value](bool enabled) {
         subscriptionStates[value["key"].toString()] = enabled ? "subscribed" : "not-subscribed";
+        if (isAppleMusic()) {
+            if (enabled) {
+                appleFavoriteAdded(value);
+            }
+            return;
+        }
         if (!enabled) {
             lists[1] = without(lists[1], "id", value["id"]);
             if (likedIDs) {
@@ -424,15 +453,33 @@ void MusicLibrary::like(QJsonObject value) {
             valid(m_accountGeneration, &m_accountGeneration));
         return;
     }
-    const auto liked =
-        hasLikedID(value["id"].toString()) || MusicData::indexOfId(lists[1], value["id"].toString()) >= 0;
+    const auto liked = isAppleMusic() ? songLiked(value).value_or(false)
+        : hasLikedID(value["id"].toString()) || MusicData::indexOfId(lists[1], value["id"].toString()) >= 0;
     const bool enabled = !liked;
-    mutate("/like", {{"id", value["id"]}, {"like", enabled}},
+    QJsonObject request{{"id", value["id"]}, {"like", enabled}};
+    if (isAppleMusic()) {
+        if (writeLoading) return;
+        if (!enabled) {
+            emit favoriteFeedback(QStringLiteral("已设为喜爱，请在 Apple Music 中取消"));
+            return;
+        }
+        request["inLibrary"] = !value["libraryId"].toString().isEmpty() || hasLikedID(value["id"].toString());
+        emit favoriteFeedback(QStringLiteral("正在同步喜爱…"));
+    }
+    mutate("/like", request,
            [update, enabled](QJsonObject body) {
                const auto state = body["state"].toString();
                update(state == "subscribed" ? true
                     : state == "not-subscribed" ? false
                                                 : enabled);
+           }, [this, request](bool ok) {
+               if (!isAppleMusic()) return;
+               emit favoriteFeedback(ok ? QStringLiteral("已设为喜爱") : status);
+               if (ok && !request["inLibrary"].toBool()) {
+                   refreshPersonalInPlace(1);
+               } else if (!ok) {
+                   scheduleAppleFavorites();
+               }
            });
 }
 
@@ -441,6 +488,9 @@ bool MusicLibrary::isSubscribed(const QJsonObject &value) const {
     const auto key = value["key"].toString();
     if (key.isEmpty()) {
         return false;
+    }
+    if (isAppleMusic()) {
+        return subscriptionStates.value(key) == "subscribed";
     }
     if (subscriptions.contains(key)) {
         return true;
@@ -482,6 +532,9 @@ void MusicLibrary::subscribe(QJsonObject value) {
                                         ? true
                                         : (state == "not-subscribed" ? false : !isSubscribed(value));
                subscriptionStates[key] = enabled ? "subscribed" : "not-subscribed";
+               if (isAppleMusic()) {
+                   return;
+               }
                if (!enabled) {
                    subscriptions.remove(key);
                    if (kind != "artist") {

@@ -40,7 +40,7 @@ class EntryApp extends StatefulWidget {
     this.store = const AndroidModeStore(),
     this.launcher = const MethodChannelModeLauncher(),
     this.modeDescription =
-        '驻派模式与其他平台相似，处理器建议：骁龙 8 Elite 及以上\n'
+        '驻派模式与其他平台相似，处理器建议：骁龙 865 及以上\n'
         '行动模式针对音频链路增强，不提供 3D 界面',
   });
 

@@ -61,6 +61,7 @@ class MusicLibrary : public QObject {
         bool loading = false;
         int total = -1;
         QString collection;
+        QString cover;
     };
     void restoreArchivePlaybackSelection();
     void refreshArchive();
@@ -121,10 +122,18 @@ class MusicLibrary : public QObject {
     bool isLocal() const {
         return provider == "local";
     }
+    static constexpr bool isAppleMusic() {
+#ifdef RHINE_MUSICKIT
+        return true;
+#else
+        return false;
+#endif
+    }
     bool isSiren() const {
         return provider == "siren";
     }
     void refreshLocal();
+    void refreshApplePlaylists();
     void ensureLocalCollections();
     static QString localLikedPlaylistId();
     static bool isLocalLikedItem(const QJsonObject &value);
@@ -322,6 +331,7 @@ class MusicLibrary : public QObject {
     int trackCursor = 0;
     std::optional<QJsonArray> likedIDs;
     void replaceLikedIDs(QJsonArray values);
+    void applyFavoriteStates(const QJsonObject &page);
     void clearLikedIDs();
     void insertLikedID(QString id);
     void removeLikedID(const QString &id);
@@ -337,6 +347,11 @@ class MusicLibrary : public QObject {
     std::optional<bool> songLiked(const QJsonObject &value) const;
     QJsonObject capabilities;
     QString vipLevel = "unknown";
+#ifdef RHINE_MUSICKIT
+    bool canOfferAppleSubscription() const {
+        return !uid.isEmpty() && vipLevel == "none" && m_canBecomeSubscriber;
+    }
+#endif
     void refreshAccountFeatures();
     bool canEditPlaylist(const QJsonObject &value) const;
     bool canMutate(const QString &route) const;
@@ -361,6 +376,7 @@ class MusicLibrary : public QObject {
     void musicClearRequested();
     void archiveCollectionCacheCleared();
     void pluginLoginSucceeded();
+    void favoriteFeedback(QString message);
 
   private:
     enum class Change { General, ArchiveSelection };
@@ -435,6 +451,7 @@ class MusicLibrary : public QObject {
     QString collectionPlaybackKey(const QJsonObject &item) const;
     void playDirectoryTrack(const QJsonObject &song, const QueueSource &source, bool restart = false);
     QString archiveKeyAtPosition(int position) const;
+    int archiveTemporaryStart() const;
     QStringList archiveColumnOrder() const;
     bool isOnlineArchivePlaylist(const QJsonObject &item) const;
     bool isNeteaseArchivePlaylist(const QJsonObject &item) const;
@@ -443,6 +460,10 @@ class MusicLibrary : public QObject {
     void scheduleArchiveRevalidation();
     void advanceArchiveLoads();
     void archivePlaylistEdited(const QString &id, bool tracksChanged);
+    void appleFavoriteAdded(const QJsonObject &song);
+    void scheduleAppleFavorites(int attempt = 0);
+    QJsonArray m_pendingAppleFavorites;
+    quint64 m_appleFavoriteRefresh = 0;
     void activateArchiveColumn(const QString &key, bool play = false, bool preserveDetail = false,
                                Change change = Change::General, const QJsonObject &playbackSong = {},
                                bool followingPlayback = false,
@@ -551,6 +572,10 @@ class MusicLibrary : public QObject {
     quint64 m_selectionGeneration = 0;
     quint64 m_collectionPlayGeneration = 0;
     quint64 m_accountGeneration = 0;
+#ifdef RHINE_MUSICKIT
+    quint64 m_vipRequest = 0;
+    bool m_canBecomeSubscriber = false;
+#endif
     /// 插件重载时递增：只作废旧来源的在途请求，不代表账号发生变化。
     quint64 m_sourceGeneration = 0;
     quint64 m_directoryGeneration = 0;

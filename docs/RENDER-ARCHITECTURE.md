@@ -313,7 +313,7 @@ resize / ScenePostProcess::prepare（非 Apple）
 HUD 是 `QQuickPaintedItem` 绘制的独立命令流，不是 3D 场景的一部分。桌面默认窗口由 Qt Quick 合成 HUD；
 受控呈现层把 HUD 画到 `Overlay.qml` 的 RGBA8 离屏层，再在插值之后叠加。HUD 不参与 FG，避免文字重影。
 
-- Windows、macOS、iOS 默认开启 HUD 静/动态双层缓存（`HudLayers.h`、`RHINE_HUD_LAYERED`）与局部重绘（`RHINE_HUD_DIRTY_RECT`）：
+- Windows、macOS、iOS、Android 默认开启 HUD 静/动态双层缓存（`HudLayers.h`、`RHINE_HUD_LAYERED`）与局部重绘（`RHINE_HUD_DIRTY_RECT`）：
   `Engine` 比较前后两份命令流的公共前缀/后缀，用 `HudDirtyRect` 估计改动段的保守包围盒，再按舞台 1080 高坐标系映射到画布。
 - 换页和尺寸变化时重画两层。封面像素异步到齐时重画动态层。无法确定影响范围时重画整层；
   抗锯齿外溢向外扩 2 个逻辑像素，脏区超过画布 92% 时按整层处理。
@@ -322,7 +322,7 @@ HUD 是 `QQuickPaintedItem` 绘制的独立命令流，不是 3D 场景的一部
 - 局部重绘仍执行完整命令流，但 `RHINE_HUD_CULL` 会按命令包围盒跳过裁剪区外内容；无法定位的
   命令照画，宁可多画不漏画。
 - `RHINE_HUD_DIRTY_RECT=0` 可切回 Qt 的整层绘制路径，便于对照。
-- Windows、macOS、iOS 性能 JSON 额外记录 `hudDirtyPercent`、`hudCullPercent`、`hudPaints`，用于验证局部重绘是否真的减少了像素和命令成本。
+- Windows、macOS、iOS、Android 性能 JSON 额外记录 `hudDirtyPercent`、`hudCullPercent`、`hudPaints`，用于验证局部重绘是否真的减少了像素和命令成本。
 
 ## 3. 管线 A：Apple 默认 QQuickWindow（macOS / iOS，Metal）
 

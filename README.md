@@ -200,6 +200,8 @@ npm run build:flutter:android
 
 正式 Android 产物只走 `npm run build:flutter:android`。裸 `flutter build apk` 会跳过资源、Qt staging、Flick 补丁、APK 分片与版本码校验；Gradle 也硬性要求 Qt staging 与 `lib/android_entrypoints.dart` 双入口完整。环境变量、JDK 版本区间、签名和排障见 [docs/ANDROID.md](docs/ANDROID.md)。
 
+真机核验、保数据安装、模式切换、截图/输入和性能诊断见 [Android 真机操作与调试](.agents/skills/rhine-device-debug/SKILL.md) 与 [docs/ANDROID.md](docs/ANDROID.md#17-真机操作与调试)。该 skill 由仓库维护并标记为可更新。
+
 #### Android release 签名
 
 release 签名材料按以下优先级读取：

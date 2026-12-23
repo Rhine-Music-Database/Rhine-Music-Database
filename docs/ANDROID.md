@@ -120,6 +120,58 @@ release 签名材料按以下优先级查找：
 - 不提供发布签名材料，产物为未签名 release；
 - 以 `aapt2` 读取最终 versionCode，并上传单文件 artifact：`RMD-<versionCode>-android-arm64-v8a-unsigned`。
 
+### 1.7 真机操作与调试
+
+项目级可更新 skill 位于 [`.agents/skills/rhine-device-debug/SKILL.md`](../.agents/skills/rhine-device-debug/SKILL.md)（frontmatter 标记 `metadata.updatable: "true"`）。涉及真机安装、模式切换、UI 驱动、性能/崩溃取证时按该 skill 执行；精确命令、性能口径和排障矩阵在其 `references/` 中按需加载。
+
+#### 设备与构建确认
+
+```sh
+adb devices -l
+adb -s "$SERIAL" shell getprop ro.build.version.release
+adb -s "$SERIAL" shell getprop ro.build.version.sdk
+adb -s "$SERIAL" shell getprop ro.soc.model
+adb -s "$SERIAL" shell wm size
+adb -s "$SERIAL" shell wm density
+adb -s "$SERIAL" shell dumpsys package rhine.music.database |
+  rg 'versionName|versionCode|DEBUGGABLE|lastUpdateTime'
+```
+
+始终显式传 `-s "$SERIAL"`，不要写死当前调试机 serial。FullMode 可能把竖握设备旋转为横屏（例如物理 1800×2880、显示覆盖 2880×1800）；截图和输入坐标以当前原始 PNG 尺寸或 `android layout` bounds 为准。
+
+#### 构建、安装与模式切换
+
+```sh
+npm run build:flutter:android -- --debug
+adb -s "$SERIAL" install -r build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk
+```
+
+- 默认用 `install -r` 保留应用数据；除非任务明确要求，不 `uninstall`、不 `pm clear`、不降级安装。
+- 构建期间若 Flick 补丁停在 `.git/modules` 只读或 `index.lock` 错误，须在具备写权限的会话重跑完整构建；结束时确认 `git -C third_party/Flick status --short` 为空。
+- 模式选择（`rhine_mode`）是冷启动设置：在 Lite 设置的 `模式切换` 选 `驻派模式`，或在 FullMode 的 `设置 → 外观与操作 → 使用模式` 切换 `行动模式`。随后 `am force-stop` 并从 Launcher/`EntryActivity` 冷启，不能直接 `am start` `MainActivity` 作为首次启动。
+
+```sh
+adb -s "$SERIAL" shell am force-stop rhine.music.database
+adb -s "$SERIAL" shell monkey -p rhine.music.database -c android.intent.category.LAUNCHER 1
+adb -s "$SERIAL" shell dumpsys activity activities |
+  rg 'topResumedActivity|mResumedActivity|rhine\.music\.database'
+```
+
+#### UI、性能与诊断证据
+
+- 截图后用 `android screen capture` 保存并实际查看 PNG；用 `android layout --device "$SERIAL" --no-idle -p` 或 `uiautomator dump` 定位 bounds，再执行 `adb shell input tap/swipe/keyevent`。
+- FullMode 性能面板用 Android `KEYCODE_F10` 打开/关闭，keycode 是 `140`（`131` 是 F1）。面板工作流：`开始收集` → `关闭` 面板 → 执行固定滑动 → 再开面板 `停止并导出`；空闲时面板显示 0–2 FPS 不是性能结果。
+- 内置诊断 JSON 通常在 debug 应用的 external Documents：`/sdcard/Android/data/rhine.music.database/files/Documents/RHINE Diagnostics/`。路径含空格，远端列表/拉取必须保留内层单引号或整个参数引号：
+
+```sh
+adb -s "$SERIAL" shell "ls -lt '/sdcard/Android/data/rhine.music.database/files/Documents/RHINE Diagnostics'" | head
+adb -s "$SERIAL" pull "/sdcard/Android/data/rhine.music.database/files/Documents/RHINE Diagnostics/<report>.json" /tmp/
+```
+
+- 交叉证据：`dumpsys gfxinfo rhine.music.database reset` 后复现再抓 summary/`framestats`；`dumpsys SurfaceFlinger --list` 找当前 MainActivity 层并立即在滑动末尾抓 `--latency`（仅最近 128 帧）。`gfxinfo` 的 GPU histogram 有聚合噪声，不能单独当单帧 GPU 时间。
+- 报告需同时写设备/Android/APK 版本、实际滑动窗口、时间加权 FPS、P50/P95、帧尾分布、渲染分辨率和 artifact 路径，不把空闲/首帧过渡当作持续滑动结论；`run-as` 仅 debug 构建可用。
+- `perfetto` trace 若无法由 `trace_processor` 分析，保留原始文件并明确标记未查询；不要编造 SQL 结论。
+
 ## 2. 平台集成
 
 ### 2.1 Activity、窗口与方向
@@ -200,6 +252,7 @@ Android 与桌面共用同一条后端选择原则：`RHINE_GRAPHICS` → 设置
 
 - 默认渲染分辨率设为 75%；最终渲染目标再乘 0.9（横屏），竖屏（宽高比 < 1.05）再乘 0.8，合计 0.72。HUD/QML 独立绘制，不享受该像素折扣。
 - 启用 GLES 实例池、紧凑实例（80 B）、丢弃无人读取的深度、跳过无消费者的运动矢量收尾、Globals 差分上传。
+- HUD 启用静态/动态双层缓存、脏区局部重绘与局部纹理上传（`RHINE_HUD_LAYERED` / `RHINE_HUD_DIRTY_RECT` 默认开启）；滑动列表时只重画和上传变化条带，HUD 仍保持满分辨率。`RHINE_HUD_TEXTURE_SCALE` 仅在需要额外实验时降低 HUD 纹理分辨率。
 - `opticalFinalFragment.frag` 在 Android 构建时启用 9→4 合成折叠（`RHINE_ANDROID_QUAD_FOLD`），桌面与 iOS 不启用。
 - 显式环境变量优先于默认值；`RHINE_ANDROID_RENDER_TUNING=0` 可整体退回旧默认与折扣，`RHINE_RENDER_SCALE` / 设置页可单独改分辨率档位。
 - 冷纹理准入延迟默认 100 ms；`RHINE_TEXTURE_ADMISSION_MS=0` 可关闭延迟。非当前焦点卡片会在停稳后按预算补建标签与封面，避免灰白块。

@@ -61,6 +61,12 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
         [this] { m_music->player.setPaused(true); },
         [this](bool enabled) { m_music->player.setPauseAfterCurrentTrack(enabled); });
     connect(&m_sleepTimer, &SleepTimerController::changed, this, [this] { m_host->invalidate(); });
+    connect(music, &MusicLibrary::favoriteFeedback, this, [this](const QString &message) {
+        m_queueFeedback = message;
+        m_queueFeedbackTimer.start(3000);
+        emit queueFeedbackShown(message);
+        m_host->invalidate();
+    });
     const auto observeSleepTrack = [this] {
         const auto &player = m_music->player;
         const bool hasTrack = !player.current.isEmpty();
@@ -126,7 +132,7 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
         themeMode = "system";
     }
     // 透明主题强制锁定深色界面，启动时同步修正残留的浅色或跟随系统偏好。
-    if (host->preference("case-appearance") == "glass") {
+    if (SettingsSchema::isGlassCaseAppearance(host->preference("case-appearance"))) {
         themeMode = "dark";
         if (host->preference("theme") != "dark") {
             host->setPreference("theme", "dark");
@@ -265,6 +271,9 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
     });
     connect(music, &MusicLibrary::invalidated, this,
             [this] { QTimer::singleShot(0, this, &NativeHud::continueSort); });
+#ifdef RHINE_MUSICKIT
+    connect(music, &MusicLibrary::invalidated, this, &NativeHud::updateOnboardingPreload);
+#endif
     m_lyricsControlsTimer.setSingleShot(true);
     m_lyricsControlsTimer.setTimerType(Qt::CoarseTimer);
     connect(&m_lyricsControlsTimer, &QTimer::timeout, this, [this] {
@@ -1077,6 +1086,13 @@ void NativeHud::finishPage() {
     listOffset = std::min(page.desired, std::max(0, int(rows(page.lane).size()) - 5));
 }
 
+bool NativeHud::canRehearse() const {
+    const auto &playing = m_music->player.current;
+    // Resize and track changes can invalidate a hit from the previous frame.
+    return PlatformFeatures::Rehearsal && !m_responsive.compact() && !playing.isEmpty() &&
+           (lyricsMode || PlaybackQueue::identity(m_music->current) == PlaybackQueue::identity(playing));
+}
+
 void NativeHud::playerAction(const QStringList &parts) {
     auto &music = *m_music;
     auto &player = music.player;
@@ -1085,6 +1101,8 @@ void NativeHud::playerAction(const QStringList &parts) {
     const auto index = int(value);
     if (name == "mv" && PlatformFeatures::MusicVideo) {
         emit mvRequested();
+    } else if (name == "rehearsal" && canRehearse()) {
+        emit rehearsalRequested();
     } else if (name == "sleep-timer") {
         if (modal == "sleep-timer" && !closing) {
             closeModal();
@@ -1214,7 +1232,10 @@ void NativeHud::playerAction(const QStringList &parts) {
         if (index >= 0 && index < lines.size() && player.state["seekable"].toBool()) {
             const auto position = lines.at(index).toObject()["startMs"].toDouble() -
                                   document["offsetMs"].toDouble() - player.lyrics.offsetMs;
-            m_host->mediaControl("seek", std::clamp(position, 0.0, player.state["duration"].toDouble()));
+            const auto duration = player.state["duration"].toDouble();
+            if (duration > 0) {
+                player.seek(position / duration);
+            }
             m_lyricsBrowse.reset();
         }
     } else if (name == "open") {
@@ -1596,6 +1617,26 @@ void NativeHud::action(QString value) {
         (!PlatformFeatures::ApplicationVolume && value.startsWith("player:volume"))) {
         return;
     }
+#if RHINE_REHEARSAL
+    if (modal == "rehearsal-terms" && !closing) {
+        if (value == "rehearsal-terms:view") {
+            emit rehearsalTermsRequested();
+            return;
+        }
+        const bool accept = value == "rehearsal-terms:accept";
+        if (accept || value == "rehearsal-terms:cancel" || value == "close-modal") {
+            const auto mix = std::exchange(m_pendingRehearsalMix, {});
+            openModal("settings", true);
+            // Playback may have switched to shuffle while the user was reading the terms.
+            if (accept && !mix.isEmpty() && !m_rehearsalSettings.locked &&
+                m_music->player.preferredMode() != "shuffle") {
+                emit rehearsalTermsAccepted();
+                emit rehearsalMixRequested(mix);
+            }
+            return;
+        }
+    }
+#endif
     if (categorizedSettingsOpen() && !closing && categorizedSettingsAction(value)) {
         return;
     }
@@ -2203,7 +2244,7 @@ void NativeHud::action(QString value) {
                 }
                 m_scene.mode("detail");
                 music.loadSongWiki();
-                if (m_host->preference("detail-autoplay") == "on") {
+                if (SettingsSchema::isDetailAutoplayEnabled(m_host->preference("detail-autoplay"))) {
                     music.play();
                 }
             }
@@ -2342,7 +2383,7 @@ void NativeHud::action(QString value) {
             m_host->setPreference("archive-mask-strength", QString::number(archiveMaskStrength));
         }
     } else if (value == "detail-autoplay") {
-        const bool enabled = m_host->preference("detail-autoplay") == "on";
+        const bool enabled = SettingsSchema::isDetailAutoplayEnabled(m_host->preference("detail-autoplay"));
         m_host->setPreference("detail-autoplay", enabled ? "off" : "on");
     } else if (value == "skip-detail-on-switch") {
         const bool enabled = m_host->preference("skip-detail-on-switch") == "on";
@@ -2843,6 +2884,11 @@ bool NativeHud::enterPlaysSelection() const {
 }
 
 bool NativeHud::animating(double time) const {
+#ifdef RHINE_MUSICKIT
+    if (lyricsMode && modal.isEmpty() && m_music->player.animatingWords()) {
+        return true;
+    }
+#endif
     if (!m_shortcutSettingsMotion.finished() ||
         (spotlightSearchOpen() && m_spotlightReveal && time < m_spotlightReveal->start + m_spotlightReveal->duration)) {
         return true;

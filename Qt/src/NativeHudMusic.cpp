@@ -119,10 +119,36 @@ bool NativeHud::playSearchResult(const QJsonObject &selected, bool play) {
 }
 
 /** 将音乐界面动作交给原生资料库；写入确认捕获账号代数，避免切换后修改另一个账号。 */
+void NativeHud::setPlaylistImportVisible(bool visible) {
+    if (m_playlistImportVisible == visible) {
+        return;
+    }
+    m_playlistImportVisible = visible;
+    if (m_host) {
+        m_host->invalidate();
+    }
+}
+
 void NativeHud::musicAction(const QStringList &parts, const QString &value) {
     auto &music = *m_music;
     const auto name = parts.value(1);
     const auto last = parts.constLast().toInt();
+#ifdef RHINE_MUSICKIT
+    if (music.isAppleMusic() && (name == "apple-settings" || name == "apple-offer"
+#if !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
+                                 || name == "apple-import-netease"
+#endif
+                                 )) {
+        if (name == "apple-settings") {
+            m_host->mediaControl("settings");
+        } else if (name == "apple-offer") {
+            m_host->mediaControl("offer");
+        } else {
+            setPlaylistImportVisible(true);
+        }
+        return;
+    }
+#endif
     if (name == "login" && parts.size() > 2) {
         const auto target = parts.value(2);
         if (!m_host->pluginSupportsLogin(target)) {
@@ -596,7 +622,9 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             if (inlineOnboarding) {
                 m_onboardingLogin = true;
             } else {
+#ifndef RHINE_MUSICKIT
                 openModal("login");
+#endif
             }
             music.switchProvider(target, QString(), [owner, token, inlineOnboarding](bool ok) {
                 if (!owner || owner->m_searchGeneration != token) {
@@ -622,7 +650,9 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         if (inlineOnboarding) {
             m_onboardingLogin = true;
         } else {
+#ifndef RHINE_MUSICKIT
             openModal("login");
+#endif
         }
         startAccountLogin();
     } else if (name == "variant") {
