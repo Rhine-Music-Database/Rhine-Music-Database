@@ -260,6 +260,7 @@ struct MusicKitChecks {
         try await checkMock()
 #endif
         checkQueueUpdates()
+        try await checkPrepareError6Recovery()
         try await checkLyrics()
         try await checkNeteaseImport()
         let recommendations = try await Resources.recommendations { path in
@@ -1191,5 +1192,169 @@ struct MusicKitChecks {
             fputs("FAIL: manual import add regression detected:\n- " + violations.joined(separator: "\n- ") + "\n", stderr)
             exit(1)
         }
+    }
+
+    /// 验证 prepareToPlay 错误码 6 的切歌竞态与分层恢复契约。
+    private static func checkPrepareError6Recovery() async throws {
+        let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        let playbackURL = root.appendingPathComponent("Qt/appstore/MusicKit/Playback.swift")
+        let playbackSource = try String(contentsOf: playbackURL, encoding: .utf8)
+
+        var violations = [String]()
+        if let loadRange = playbackSource.range(of: "func load(") {
+            let afterLoad = playbackSource[loadRange.upperBound...]
+            let snippet = String(afterLoad.prefix(240))
+            if snippet.contains("stop()") && !snippet.contains("resetSession(stopPlayer: false)") {
+                violations.append("Playback.load() clears queue via stop() before replacing queue on track switch")
+            }
+            if !snippet.contains("resetSession(stopPlayer: false)") {
+                violations.append("Playback.load() must call resetSession(stopPlayer: false)")
+            }
+            if !playbackSource.contains("PlaybackFailure.prepareWithRetry(") {
+                violations.append("Playback.load() does not use PlaybackFailure.prepareWithRetry for transient code 6 recovery")
+            }
+        } else {
+            violations.append("Playback.swift missing func load(")
+        }
+        if !violations.isEmpty {
+            fputs("FAIL: prepare error 6 contract violation:\n- " + violations.joined(separator: "\n- ") + "\n", stderr)
+            exit(1)
+        }
+
+        let directError6 = NSError(domain: "MPMusicPlayerControllerErrorDomain", code: 6)
+        let wrappedError6 = NSError(
+            domain: "MusicKitErrorDomain",
+            code: 99,
+            userInfo: [NSUnderlyingErrorKey: directError6]
+        )
+        let otherError = NSError(domain: "Other", code: 6)
+        let catalogOnlyTrack: Object = ["id": "123"]
+        let linkedTrack: Object = ["id": "123", "libraryId": "i.pr1"]
+        let libraryOnlyTrack: Object = ["id": "library-i.private"]
+
+        precondition(PlaybackFailure.isPrepareError6(directError6))
+        precondition(PlaybackFailure.isPrepareError6(wrappedError6))
+        precondition(!PlaybackFailure.isPrepareError6(otherError))
+        precondition(PlaybackFailure.canRetryCatalog(wrappedError6, track: linkedTrack))
+
+        precondition(
+            PlaybackFailure.prepareRetrySteps(for: directError6, track: catalogOnlyTrack)
+                == [.reinstallCurrent(delayMs: 150), .refreshCatalog(delayMs: 350, preferNativeCatalog: true)]
+        )
+        precondition(
+            PlaybackFailure.prepareRetrySteps(for: directError6, track: linkedTrack)
+                == [.refreshCatalog(delayMs: 150, preferNativeCatalog: false),
+                    .refreshCatalog(delayMs: 350, preferNativeCatalog: true)]
+        )
+        precondition(
+            PlaybackFailure.prepareRetrySteps(for: directError6, track: libraryOnlyTrack)
+                == [.reinstallCurrent(delayMs: 150), .refreshLibrary(delayMs: 350)]
+        )
+        precondition(PlaybackFailure.prepareRetrySteps(for: otherError, track: catalogOnlyTrack).isEmpty)
+
+        // 场景 1：纯目录歌曲瞬态 code=6，首次 reinstallCurrent 后恢复。
+        var calls = 0
+        var recordedSteps = [PlaybackFailure.PrepareRetryAction]()
+        var sleeps = [Int]()
+        try await PlaybackFailure.prepareWithRetry(
+            track: catalogOnlyTrack,
+            sleep: { sleeps.append($0) },
+            prepare: {
+                calls += 1
+                if calls == 1 {
+                    throw directError6
+                }
+            },
+            applyStep: { recordedSteps.append($0) }
+        )
+        precondition(calls == 2 && sleeps == [150] && recordedSteps == [.reinstallCurrent(delayMs: 150)])
+
+        // 场景 2：纯目录歌曲缓存失效连续两次 code=6，第二次 refreshCatalog(preferNativeCatalog: true) 恢复。
+        calls = 0
+        recordedSteps = []
+        sleeps = []
+        try await PlaybackFailure.prepareWithRetry(
+            track: catalogOnlyTrack,
+            sleep: { sleeps.append($0) },
+            prepare: {
+                calls += 1
+                if calls <= 2 {
+                    throw directError6
+                }
+            },
+            applyStep: { recordedSteps.append($0) }
+        )
+        precondition(
+            calls == 3
+                && sleeps == [150, 350]
+                && recordedSteps == [.reinstallCurrent(delayMs: 150),
+                                     .refreshCatalog(delayMs: 350, preferNativeCatalog: true)]
+        )
+
+        // 场景 3：带 libraryId 歌曲嵌套 code=6，切换目录源后恢复。
+        calls = 0
+        recordedSteps = []
+        try await PlaybackFailure.prepareWithRetry(
+            track: linkedTrack,
+            sleep: { _ in },
+            prepare: {
+                calls += 1
+                if calls == 1 {
+                    throw wrappedError6
+                }
+            },
+            applyStep: { recordedSteps.append($0) }
+        )
+        precondition(calls == 2 && recordedSteps == [.refreshCatalog(delayMs: 150, preferNativeCatalog: false)])
+
+        // 场景 4：非 code=6 错误不重试，直接抛出 PlaybackFailure(stage: .prepare)。
+        calls = 0
+        recordedSteps = []
+        do {
+            try await PlaybackFailure.prepareWithRetry(
+                track: catalogOnlyTrack,
+                sleep: { _ in },
+                prepare: {
+                    calls += 1
+                    throw otherError
+                },
+                applyStep: { recordedSteps.append($0) }
+            )
+            preconditionFailure("Expected non-code-6 error to throw")
+        } catch let failure as PlaybackFailure {
+            precondition(failure.stage == .prepare && failure.code == 6 && calls == 1 && recordedSteps.isEmpty)
+        }
+
+        // 场景 5：重试途中取消，必须立即抛出 CancellationError。
+        do {
+            try await PlaybackFailure.prepareWithRetry(
+                track: catalogOnlyTrack,
+                sleep: { _ in throw CancellationError() },
+                prepare: { throw directError6 },
+                applyStep: { _ in preconditionFailure("Cancelled retry must not apply step") }
+            )
+            preconditionFailure("Expected CancellationError")
+        } catch is CancellationError {
+        }
+
+        // 场景 6：所有重试耗尽仍为 code=6，抛出 PlaybackFailure(stage: .prepare, code: 6)。
+        calls = 0
+        recordedSteps = []
+        do {
+            try await PlaybackFailure.prepareWithRetry(
+                track: catalogOnlyTrack,
+                sleep: { _ in },
+                prepare: {
+                    calls += 1
+                    throw directError6
+                },
+                applyStep: { recordedSteps.append($0) }
+            )
+            preconditionFailure("Expected exhausted retries to throw")
+        } catch let failure as PlaybackFailure {
+            precondition(failure.stage == .prepare && failure.code == 6 && calls == 3 && recordedSteps.count == 2)
+        }
+
+        print("MusicKit prepare error 6 recovery checks passed")
     }
 }

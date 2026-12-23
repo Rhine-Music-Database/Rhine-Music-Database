@@ -51,6 +51,35 @@ enum Catalog {
         songs.object(forKey: id as NSString)?.song
     }
 
+    static func evictSong(_ id: String) {
+        songs.removeObject(forKey: id as NSString)
+    }
+
+    static func evictSongs(for track: Object) {
+        for id in (try? Resources.playbackIDs(track)) ?? [] {
+            evictSong(id)
+        }
+    }
+
+    /// 通过原生 MusicCatalogResourceRequest 拉取目录歌曲，失败时回退 REST fetchSong。
+    static func fetchNativeSong(_ id: String) async throws -> Song {
+        do {
+            let request = MusicCatalogResourceRequest<Song>(
+                matching: \.id,
+                equalTo: MusicItemID(try Resources.identifier(id))
+            )
+            if let song = try await request.response().items.first, song.playParameters != nil {
+                remember(song, id: id)
+                return song
+            }
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            // 原生目录请求失败时回退 REST 获取，避免单一路径瞬态异常阻塞重试。
+        }
+        return try await fetchSong(id)
+    }
+
     // The queue caller batches at most 50 tracks. Avoid a request per track,
     // and retry library misses by catalog identity when available.
     static func queueSongs(_ tracks: [QueueTrack]) async -> [String: Song] {
