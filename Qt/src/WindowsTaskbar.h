@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QSet>
+#include <QTimer>
 #include <array>
 #include <functional>
 #include <optional>
@@ -27,6 +28,10 @@ class WindowsTaskbar : public QObject, public QAbstractNativeEventFilter {
     HWND previewWindow() const { return m_iconHandle; }
     /// `WM_DWMSENDICONICTHUMBNAIL` 的 lParam 高 16 位是最大宽度，低 16 位是最大高度。
     static QSize thumbnailSizeFromLParam(LPARAM lParam);
+    /// 判断任务栏窗口标题是否超过单格可视宽度而需要滚动展示。
+    static bool shouldScrollCaption(const QString &base, int maxUnits = 24);
+    /// 按步进生成任务栏标题滚动帧；短标题与初始停顿步保持原样，避免切歌瞬间跳动。
+    static QString scrolledCaption(const QString &base, int step, int maxUnits = 24);
 
   protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -53,6 +58,7 @@ class WindowsTaskbar : public QObject, public QAbstractNativeEventFilter {
     void resetPreview();
     void updatePreview();
     void updateTitle();
+    void advanceTitleScroll();
     void updateTaskbarTooltip();
     QString playbackStatusLabel() const;
     /// 失败判定与文案保持一致：`MusicPlayer::failed` 与状态里的错误字段要共用同一条件。
@@ -79,6 +85,9 @@ class WindowsTaskbar : public QObject, public QAbstractNativeEventFilter {
     void ensureIconWindow();
     HWND thumbnailWindow() const { return m_iconHandle ? m_iconHandle : m_handle; }
     std::optional<QString> m_windowCaption;
+    QString m_titleBase;
+    int m_titleScrollStep = 0;
+    QTimer m_titleScrollTimer;
     QString m_previewCoverKey;
     QImage m_previewCover;
     QString m_previewStateKey;

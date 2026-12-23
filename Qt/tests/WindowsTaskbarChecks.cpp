@@ -246,6 +246,38 @@ bool runWindowsTaskbarChecks(Engine &engine) {
         emit player.changed();
         check(caption(hwnd) == QStringLiteral("另一首歌") + softwareSuffix,
               "track changes update both captions and omit missing artist metadata");
+
+        // 歌名过长且正在播放时，任务栏窗口标题应按步进滚动，暂停或切回应用名时停止并归位（#254）。
+        check(!WindowsTaskbar::shouldScrollCaption(QStringLiteral("短歌名")),
+              "short captions do not scroll");
+        const auto longTitle = QStringLiteral("醒醒吧，这世上根本没有那么多理所当然的奇迹");
+        const auto longFull = longTitle + QStringLiteral(" - 测试歌手") + softwareSuffix;
+        check(WindowsTaskbar::shouldScrollCaption(longFull), "long track caption enables scrolling");
+        check(WindowsTaskbar::scrolledCaption(longFull, 0) == longFull &&
+                  WindowsTaskbar::scrolledCaption(longFull, 3) == longFull &&
+                  WindowsTaskbar::scrolledCaption(longFull, 4) != longFull &&
+                  WindowsTaskbar::scrolledCaption(longFull, 4).startsWith(QStringLiteral("醒吧")),
+              "scrolledCaption holds initially then advances on grapheme boundaries");
+        player.current = {{"kind", "song"}, {"title", longTitle}, {"artist", QStringLiteral("测试歌手")}};
+        player.state = {{"playing", true}, {"requested", true}, {"buffering", false}, {"error", ""}};
+        emit player.changed();
+        check(caption(hwnd) == longFull && taskbar.m_titleScrollTimer.isActive(),
+              "long playing track starts taskbar caption scroll timer at initial hold");
+        const auto tooltipBeforeScroll = taskbar.m_tooltipRefreshCount;
+        const auto previewBeforeScroll = taskbar.m_previewRefreshCount;
+        for (int i = 0; i < 4; ++i) {
+            taskbar.advanceTitleScroll();
+        }
+        check(caption(hwnd) == WindowsTaskbar::scrolledCaption(longFull, 4) &&
+                  taskbar.m_tooltipRefreshCount == tooltipBeforeScroll &&
+                  taskbar.m_previewRefreshCount == previewBeforeScroll,
+              "advancing taskbar title scroll rotates caption without churning tooltip or preview");
+        player.state["playing"] = false;
+        player.state["requested"] = false;
+        emit player.changed();
+        check(!taskbar.m_titleScrollTimer.isActive() && caption(hwnd) == longFull,
+              "pausing playback stops taskbar title scroll and restores start of title");
+
         player.current = {};
         player.queue.clear();
         player.state = {{"playing", false}, {"requested", false}, {"buffering", false}, {"error", ""}};
