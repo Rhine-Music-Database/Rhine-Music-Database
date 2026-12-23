@@ -5141,6 +5141,173 @@ int Engine::selfTest() {
     return ok ? 0 : 1;
 }
 
+/**
+ * 离屏验证竖屏播放控制页磨砂面板是否存在稀疏采样鬼影/条纹。
+ * 使用 iPhone Duo 展开态尺寸（466×678，右侧系统栏占 84pt）渲染真实 GPU 画面，
+ * 并同时覆盖经典盒与桌面横屏对照组。
+ */
+bool Engine::runPortraitFrostBlurChecks(const QString &root) {
+    const auto captureRoot = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
+    if (!captureRoot.isEmpty()) {
+        QDir().mkpath(captureRoot);
+    }
+
+    const auto checkBandNoGhosting = [](const QImage &image, const QString &label,
+                                        double yStartFrac, double yEndFrac) {
+        const int width = image.width();
+        const int height = image.height();
+        const int yStart = std::clamp(int(std::lround(height * yStartFrac)), 0, height - 1);
+        const int yEnd = std::clamp(int(std::lround(height * yEndFrac)), yStart + 1, height);
+        const int scanWidth = std::max(1, int(width * 0.22));
+
+        std::vector<double> profile(size_t(scanWidth), 0.0);
+        for (int x = 0; x < scanWidth; ++x) {
+            double sum = 0.0;
+            for (int y = yStart; y < yEnd; ++y) {
+                const QRgb pixel = image.pixel(x, y);
+                sum += (qRed(pixel) + qGreen(pixel) + qBlue(pixel)) / 3.0;
+            }
+            profile[size_t(x)] = sum / double(yEnd - yStart);
+        }
+
+        int peakX = 0;
+        for (int x = 1; x < scanWidth; ++x) {
+            if (profile[size_t(x)] > profile[size_t(peakX)]) {
+                peakX = x;
+            }
+        }
+        const double peakValue = profile[size_t(peakX)];
+
+        // 从盒脊主峰向两侧单调扫描；稀疏采样会把盒脊复制成多道平行亮带，表现为先降后升超过阈值。
+        constexpr double GhostThreshold = 3.0;
+        double minLeft = peakValue;
+        double maxLeftRise = 0.0;
+        int worstLeftX = -1;
+        for (int x = peakX - 1; x >= 0; --x) {
+            const double value = profile[size_t(x)];
+            if (value < minLeft) {
+                minLeft = value;
+            } else if (value - minLeft > maxLeftRise) {
+                maxLeftRise = value - minLeft;
+                worstLeftX = x;
+            }
+        }
+
+        double minRight = peakValue;
+        double maxRightRise = 0.0;
+        int worstRightX = -1;
+        for (int x = peakX + 1; x < scanWidth; ++x) {
+            const double value = profile[size_t(x)];
+            if (value < minRight) {
+                minRight = value;
+            } else if (value - minRight > maxRightRise) {
+                maxRightRise = value - minRight;
+                worstRightX = x;
+            }
+        }
+
+        const bool pass = maxLeftRise <= GhostThreshold && maxRightRise <= GhostThreshold;
+        qInfo().noquote() << QStringLiteral(
+                                 "[frost-blur] %1 peak=(x=%2, luma=%3) maxLeftRise=%4(x=%5) "
+                                 "maxRightRise=%6(x=%7) %8")
+                                 .arg(label)
+                                 .arg(peakX)
+                                 .arg(peakValue, 0, 'f', 1)
+                                 .arg(maxLeftRise, 0, 'f', 2)
+                                 .arg(worstLeftX)
+                                 .arg(maxRightRise, 0, 'f', 2)
+                                 .arg(worstRightX)
+                                 .arg(pass ? QStringLiteral("PASS") : QStringLiteral("FAIL"));
+        return pass;
+    };
+
+    const auto renderDuoDetail = [&](bool glassCase, const QString &tag) {
+        constexpr int duoWidth = 466;
+        constexpr int duoHeight = 678;
+        constexpr double duoTrailingPoints = 84.;
+        constexpr double duoStageWidth = duoWidth * 1080. / duoHeight;
+        constexpr double duoTrailingInset = duoTrailingPoints * 1080. / duoHeight;
+        constexpr double duoColumnPoints = duoWidth - duoTrailingPoints;
+        constexpr double duoHudHeight = duoHeight * 393. / duoColumnPoints;
+
+        NativeScene scene(root);
+        scene.setGlassCase(glassCase);
+        scene.theme(true);
+        scene.resize(duoStageWidth, 1080.);
+        scene.setTrailingInset(duoTrailingInset);
+        scene.review("detail");
+        QJsonObject frame = scene.sample(4.0);
+        frame["mobileHud"] = true;
+        frame["songPanelTop"] = 273.5 / duoHudHeight;
+        frame["songPanelTransition"] = 40.0 / duoHudHeight;
+        frame["aspect"] = double(duoWidth) / double(duoHeight);
+
+        const QJsonObject item{{"key", QStringLiteral("frost-check")},
+                               {"title", QStringLiteral("回声")},
+                               {"artist", QStringLiteral("Echo Lab")},
+                               {"album", QStringLiteral("Duo")}};
+        const QImage image = renderReference(root, frame, item, {}, QSize(duoWidth, duoHeight),
+                                             scene.drawBuffers);
+        if (!captureRoot.isEmpty()) {
+            image.save(captureRoot + QStringLiteral("/duo-%1.png").arg(tag));
+        }
+        return image;
+    };
+
+    bool ok = true;
+    const QImage glassDuo = renderDuoDetail(true, QStringLiteral("glass"));
+    if (glassDuo.isNull()) {
+        qCritical() << "[frost-blur] Failed to render Duo glass detail image";
+        return false;
+    }
+    ok &= checkBandNoGhosting(glassDuo, QStringLiteral("duo-glass-mid"), 0.36, 0.38);
+    ok &= checkBandNoGhosting(glassDuo, QStringLiteral("duo-glass-low"), 0.40, 0.44);
+
+    const QImage classicDuo = renderDuoDetail(false, QStringLiteral("classic"));
+    if (classicDuo.isNull()) {
+        qCritical() << "[frost-blur] Failed to render Duo classic detail image";
+        return false;
+    }
+    // 经典盒 0.36..0.38 位于磨砂渐隐上缘，仍可见真实 3D 左边棱双倒角，故检查磨砂内部两段。
+    ok &= checkBandNoGhosting(classicDuo, QStringLiteral("duo-classic-low"), 0.40, 0.44);
+    ok &= checkBandNoGhosting(classicDuo, QStringLiteral("duo-classic-deep"), 0.44, 0.48);
+
+    // 桌面横屏对照组：确认不进入手机磨砂分支且渲染结果正常非全黑。
+    NativeScene desktopScene(root);
+    desktopScene.setGlassCase(true);
+    desktopScene.theme(true);
+    desktopScene.resize(1920., 1080.);
+    desktopScene.review("detail");
+    QJsonObject desktopFrame = desktopScene.sample(4.0);
+    desktopFrame["mobileHud"] = false;
+    desktopFrame["songPanelTop"] = 0.;
+    const QJsonObject desktopItem{{"key", QStringLiteral("frost-check-desktop")},
+                                  {"title", QStringLiteral("回声")},
+                                  {"artist", QStringLiteral("Echo Lab")},
+                                  {"album", QStringLiteral("Desktop")}};
+    const QImage desktopImage = renderReference(root, desktopFrame, desktopItem, {}, QSize(960, 540),
+                                                desktopScene.drawBuffers);
+    if (!captureRoot.isEmpty()) {
+        desktopImage.save(captureRoot + QStringLiteral("/desktop-glass.png"));
+    }
+    double maxLuma = 0.0;
+    for (int y = 0; y < desktopImage.height(); y += 8) {
+        for (int x = 0; x < desktopImage.width(); x += 8) {
+            const QRgb pixel = desktopImage.pixel(x, y);
+            const double luma = (qRed(pixel) + qGreen(pixel) + qBlue(pixel)) / 3.0;
+            if (luma > maxLuma) {
+                maxLuma = luma;
+            }
+        }
+    }
+    const bool desktopOk = !desktopImage.isNull() && maxLuma > 20.0;
+    qInfo().noquote() << QStringLiteral("[frost-blur] desktop-control maxLuma=%1 %2")
+                             .arg(maxLuma, 0, 'f', 1)
+                             .arg(desktopOk ? QStringLiteral("PASS") : QStringLiteral("FAIL"));
+    ok &= desktopOk;
+    return ok;
+}
+
 void Engine::importLocal(QList<QUrl> urls) {
     QStringList paths;
     for (const auto &url : urls) {

@@ -418,6 +418,8 @@ class Renderer {
     /// 法线图集按文件字节数判定为 RGBA8；传给着色器决定是否乘回 4.0/0.25。
     bool normalAtlasRgba8 = false;
     Target color, target;
+    Target frostHorizontal, frostVertical;
+    bool needFrostPanel = false;
     QRhiResourceUpdateBatch *updates = nullptr;
     QHash<QString, QRhiGraphicsPipeline *> pipelines;
     QHash<QString, QRhiShaderResourceBindings *> pipelineLayouts;
@@ -2060,6 +2062,8 @@ class Renderer {
 #else
         color = makeTarget(attachment, depth, resolved, !sizedDepthStore);
 #endif
+        frostHorizontal = {};
+        frostVertical = {};
         target = {};
         if (needsReadbackTarget) {
             // 读回目标固定为窗口尺寸：超采样只放大内部目标，合成通道按目标像素尺寸缩回。
@@ -4061,6 +4065,67 @@ class Renderer {
         cb->endPass();
     }
 #endif
+    /**
+     * 紧凑竖屏歌曲控制面板使用 1/4 分辨率两趟可分离高斯模糊预过滤场景纹理。
+     * 不需要磨砂面板的帧直接返回原纹理，不分配中间目标也不增加渲染通道。
+     */
+    QRhiTexture *updateFrostBlur(QRhiCommandBuffer *cb, QRhiTexture *source) {
+        if (!needFrostPanel || !source || size.isEmpty()) {
+            return source;
+        }
+        const QSize frostSize(std::max(1, size.width() / 4), std::max(1, size.height() / 4));
+        if (!frostHorizontal.texture || frostHorizontal.texture->pixelSize() != frostSize) {
+            const QRhiTexture::Flags rtFlags = QRhiTexture::RenderTarget;
+            frostHorizontal =
+                makeTarget(texture(frostSize, QRhiTexture::RGBA16F, rtFlags, true));
+            frostVertical =
+                makeTarget(texture(frostSize, QRhiTexture::RGBA16F, rtFlags, true));
+        }
+        const auto stages =
+            QRhiShaderResourceBinding::VertexStage | QRhiShaderResourceBinding::FragmentStage;
+        const auto bindTexture = [&](const QString &key, QRhiTexture *input) {
+            auto &binding = postBindings[key];
+            if (!binding) {
+                binding = bindings(
+                    {QRhiShaderResourceBinding::uniformBuffer(0, stages, globalBuffer),
+                     QRhiShaderResourceBinding::sampledTexture(2, QRhiShaderResourceBinding::FragmentStage,
+                                                               input, linear)});
+            }
+            return binding;
+        };
+        auto *downsampleBinding =
+            bindTexture(QStringLiteral("frostD/%1").arg(quintptr(source)), source);
+        cb->beginPass(frostVertical.rt, Qt::black, {1, 0});
+        cb->setGraphicsPipeline(pipeline("frostDownsample", downsampleBinding, frostVertical.rp));
+        cb->setShaderResources(downsampleBinding);
+        cb->setViewport({0, 0, float(frostSize.width()), float(frostSize.height())});
+        cb->draw(3);
+        ++drawCalls;
+        cb->endPass();
+
+        auto *horizontalBinding =
+            bindTexture(QStringLiteral("frostH/%1").arg(quintptr(frostVertical.texture)),
+                        frostVertical.texture);
+        cb->beginPass(frostHorizontal.rt, Qt::black, {1, 0});
+        cb->setGraphicsPipeline(pipeline("frostHorizontal", horizontalBinding, frostHorizontal.rp));
+        cb->setShaderResources(horizontalBinding);
+        cb->setViewport({0, 0, float(frostSize.width()), float(frostSize.height())});
+        cb->draw(3);
+        ++drawCalls;
+        cb->endPass();
+
+        auto *verticalBinding =
+            bindTexture(QStringLiteral("frostV/%1").arg(quintptr(frostHorizontal.texture)),
+                        frostHorizontal.texture);
+        cb->beginPass(frostVertical.rt, Qt::black, {1, 0});
+        cb->setGraphicsPipeline(pipeline("frostVertical", verticalBinding, frostVertical.rp));
+        cb->setShaderResources(verticalBinding);
+        cb->setViewport({0, 0, float(frostSize.width()), float(frostSize.height())});
+        cb->draw(3);
+        ++drawCalls;
+        cb->endPass();
+        return frostVertical.texture;
+    }
     void composite(QRhiCommandBuffer *cb, QRhiRenderTarget *destination) {
 #ifndef Q_OS_DARWIN
         auto finalDestination = destination;
@@ -4111,43 +4176,20 @@ class Renderer {
 #endif
 #ifdef Q_OS_LINUX
 #ifdef Q_OS_DARWIN
-        auto &binding = postBindings["final/" + QString::number(quintptr(sceneColor))];
+        QRhiTexture *finalSource = sceneColor;
 #else
         // RHINE_WARP_SHOW=1 时最终合成改读重投影结果，用于肉眼判断拉丝。
         const bool showWarp = !croppedViewport && qEnvironmentVariableIsSet("RHINE_WARP_SHOW") &&
                               warp.texture && qEnvironmentVariableIsSet("RHINE_WARP_PROBE");
-        auto &binding = postBindings[showWarp
-                                         ? "final/warp/" + QString::number(quintptr(warp.texture))
-                                         : QStringLiteral("final")];
+        QRhiTexture *finalSource = showWarp ? warp.texture : color.texture;
 #endif
 #else
 #ifdef Q_OS_DARWIN
-        auto &binding = postBindings["final/" + QString::number(quintptr(sceneColor))];
+        QRhiTexture *finalSource = sceneColor;
 #else
-        auto &binding = postBindings["final"];
+        QRhiTexture *finalSource = color.texture;
 #endif
 #endif
-        if (!binding) {
-            const auto stages =
-                QRhiShaderResourceBinding::VertexStage | QRhiShaderResourceBinding::FragmentStage;
-            binding = bindings(
-                {QRhiShaderResourceBinding::uniformBuffer(0, stages, globalBuffer),
-                 QRhiShaderResourceBinding::sampledTexture(2, QRhiShaderResourceBinding::FragmentStage,
-#ifdef Q_OS_LINUX
-#ifdef Q_OS_DARWIN
-                                                           sceneColor,
-#else
-                                                           showWarp ? warp.texture : color.texture,
-#endif
-#else
-#ifdef Q_OS_DARWIN
-                                                           sceneColor,
-#else
-                                                           color.texture,
-#endif
-#endif
-                                                           linear)});
-        }
 #ifdef Q_OS_LINUX
 #ifndef Q_OS_DARWIN
         // 探针：最终合成前先产出一张重投影中间帧（默认关闭，RHINE_WARP_PROBE=1 才走）。
@@ -4156,6 +4198,21 @@ class Renderer {
         }
 #endif
 #endif
+        QRhiTexture *frostedSource = updateFrostBlur(cb, finalSource);
+        const QString finalKey = QStringLiteral("final/%1/%2")
+                                     .arg(quintptr(finalSource))
+                                     .arg(quintptr(frostedSource));
+        auto &binding = postBindings[finalKey];
+        if (!binding) {
+            const auto stages =
+                QRhiShaderResourceBinding::VertexStage | QRhiShaderResourceBinding::FragmentStage;
+            binding = bindings(
+                {QRhiShaderResourceBinding::uniformBuffer(0, stages, globalBuffer),
+                 QRhiShaderResourceBinding::sampledTexture(2, QRhiShaderResourceBinding::FragmentStage,
+                                                           finalSource, linear),
+                 QRhiShaderResourceBinding::sampledTexture(3, QRhiShaderResourceBinding::FragmentStage,
+                                                           frostedSource, linear)});
+        }
         cb->beginPass(destination, Qt::black, {1, 0});
         cb->setGraphicsPipeline(pipeline("finalFragment", binding, destination->renderPassDescriptor()));
         cb->setShaderResources(binding);
@@ -4694,6 +4751,7 @@ class Renderer {
             velocityPass(cb, data, frame, jitter);
         }
 #endif
+        needFrostPanel = frame["mobileHud"].toBool() && n(frame, "songPanelTop") > 0.f;
         composite(cb, finalTarget ? finalTarget : target.rt);
         const double compositeMs = markCpu();
         if (traceCpu && traceLast >= 7'000'000) {

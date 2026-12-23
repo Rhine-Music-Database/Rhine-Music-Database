@@ -714,6 +714,9 @@ qt_add_shaders(
     Qt/shaders/enhancement/opticalQuad.vert
     Qt/shaders/enhancement/opticalSurface.frag
     Qt/shaders/enhancement/opticalFinalFragment.frag
+    Qt/shaders/enhancement/opticalFrostDownsample.frag
+    Qt/shaders/enhancement/opticalFrostHorizontal.frag
+    Qt/shaders/enhancement/opticalFrostVertical.frag
     ${RHINE_WARP_SHADERS}
     Qt/shaders/enhancement/opticalSurfaceNoMrt.frag)
 qt_add_shaders(
@@ -1351,6 +1354,15 @@ set(RHINE_OFFLINE_QPA offscreen)
 if(APPLE)
     # AVFoundation 的状态和跳转回调依赖 Cocoa 主事件循环。
     set(RHINE_OFFLINE_QPA cocoa)
+endif()
+if(NOT IOS)
+    add_test(NAME qt_portrait_frost_blur_regression
+             COMMAND RhineMusicDatabase --self-test --portrait-frost-blur)
+    set_tests_properties(
+        qt_portrait_frost_blur_regression
+        PROPERTIES
+            ENVIRONMENT
+            "QT_QPA_PLATFORM=${RHINE_OFFLINE_QPA};RHINE_RESOURCES=${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
 endif()
 set_tests_properties(
     qt_offline
