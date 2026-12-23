@@ -3177,7 +3177,16 @@ void Engine::step(double seconds) {
     }
     const auto *screen = m_window ? m_window->screen() : nullptr;
     app->hud.setDesktopPlayerViewport(m_height, screen ? screen->geometry().height() : 0.);
-    const auto object = app->step(seconds, m_width / (m_height / 1080), reuse && !archiveChanged, m_width);
+    // iPhone Duo 展开后系统在右侧保留状态栏与标签栏，内容列只使用其左侧。
+    // 其他设备竖屏时右安全区为 0，布局保持原样。
+    double trailingInset = 0.;
+#ifdef Q_OS_IOS
+    if (PlatformFeatures::isIPhone() && m_height > 0.) {
+        trailingInset = PlatformFeatures::safeAreaInsets().right() * 1080. / m_height;
+    }
+#endif
+    const auto object =
+        app->step(seconds, m_width / (m_height / 1080), reuse && !archiveChanged, m_width, trailingInset);
     if (applicationTimer.isValid()) {
         scene.timings.applicationMs = applicationTimer.nsecsElapsed() / 1e6;
     }

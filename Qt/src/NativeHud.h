@@ -95,7 +95,8 @@ class NativeHud : public QObject {
     SleepTimerController &sleepTimer() {
         return m_sleepTimer;
     }
-    void draw(QJsonObject frame, double width, double time, double windowWidth = 393.);
+    void draw(QJsonObject frame, double width, double time, double windowWidth = 393.,
+              double trailingInset = 0.);
     void setDesktopPlayerViewport(double windowHeight, double screenHeight);
     bool setGlassSeekExpanded(bool expanded);
     void setRehearsalTransition(double sheet, double workspace);

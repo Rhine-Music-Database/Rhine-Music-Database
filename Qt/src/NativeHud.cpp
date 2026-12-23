@@ -914,7 +914,8 @@ void NativeHud::drawLandscapePage(double width) {
 }
 
 /** 每帧清空绘制与命中数组，再按原顺序生成；文字动画由原生曲线维护。 */
-void NativeHud::draw(QJsonObject next, double stageWidth, double time, double windowWidth) {
+void NativeHud::draw(QJsonObject next, double stageWidth, double time, double windowWidth,
+                     double trailingInset) {
     // 轨道矩形每帧重建：只有当前真正绘制出来的面板才有命中区，否则上一个页面留下的
     // 旧矩形会把点击抢走（同专辑曲目/专辑信息都曾被残留的评论轨道吞掉）。
     m_queueScrollRail = QRectF();
@@ -954,7 +955,7 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
             qWarning().noquote() << "HUD 探针: 舞台宽度" << stageWidth << "模式" << next["mode"].toString();
         }
     }
-    m_responsive.resize(stageWidth, windowWidth);
+    m_responsive.resize(stageWidth, windowWidth, trailingInset);
     if (settingsLayoutChanged) {
         settingsScroll = modal != "tuning" && m_settingsSearch.trimmed().isEmpty()
                              ? settingsOffsets().value(m_settingsCategory)
@@ -1230,7 +1231,8 @@ void NativeHud::drawQueueFeedback(double stageWidth) {
     }
     const auto queue = (*target).toObject();
     const bool compact = m_responsive.compact();
-    const double unit = compact ? stageWidth / 393. : 1.;
+    const double unit = compact ? m_responsive.unit() : 1.;
+    const double designWidth = compact ? 393. : stageWidth;
     const double fontSize = compact ? 14. : 19.;
     const auto bounds = m_glyphs->bounds(m_queueFeedback, fontSize, "demibold");
     const double height = std::max(compact ? 34. : 44., bounds["height"].toDouble() + 16.);
@@ -1239,7 +1241,7 @@ void NativeHud::drawQueueFeedback(double stageWidth) {
     // 留出紧凑播放器的进度区，以及桌面播放条上方的页脚。
     const double gap = compact ? 20. : 40.;
     const double top = queue["y"].toDouble() / unit - height - gap;
-    const double maxLeft = stageWidth / unit - width - 12.;
+    const double maxLeft = designWidth - width - 12.;
     if (top < 8. || maxLeft < 12.) {
         return;
     }

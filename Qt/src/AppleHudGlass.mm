@@ -85,12 +85,23 @@
 API_AVAILABLE(ios(26.0))
 @interface RhineHudTabHost : UIView
 @property(nonatomic, weak) UITabBarController *controller;
+/** iPhone Duo 展开后迷你栏比系统给它的容器更宽，容器之外的触摸要由宿主直接转给它。 */
+@property(nonatomic) BOOL accessoryOverflows;
 @end
 
 @implementation RhineHudTabHost
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    UIView *hit = [super hitTest:point withEvent:event];
     UIView *accessory = self.controller.bottomAccessory.contentView;
+    if (self.accessoryOverflows && accessory.window && !accessory.hidden && accessory.alpha > .01) {
+        const CGPoint local = [accessory convertPoint:point fromView:self];
+        if ([accessory pointInside:local withEvent:event]) {
+            UIView *inner = [accessory hitTest:local withEvent:event];
+            if (inner) {
+                return inner;
+            }
+        }
+    }
+    UIView *hit = [super hitTest:point withEvent:event];
     UITabBar *tabBar = self.controller.tabBar;
     // 底栏之外仍由下层 Qt 窗口接收触摸。
     if ((accessory && [hit isDescendantOfView:accessory]) || (tabBar && [hit isDescendantOfView:tabBar])) {
@@ -634,6 +645,10 @@ struct IOSBottomBar {
     std::optional<HudGlassTabBar> snapshot;
     qint64 coverKey = 0;
     double inset = 0.;
+    // iPhone Duo 展开后迷你栏由这组约束在内容列内摆放；为空时完全交给系统布局。
+    NSArray<NSLayoutConstraint *> *columnConstraints = nil;
+    NSLayoutConstraint *columnLeading = nil;
+    NSLayoutConstraint *columnWidth = nil;
 };
 
 API_AVAILABLE(ios(26.0))
@@ -693,6 +708,59 @@ IOSBottomBar createBottomBar(UIViewController *parent, RhineHudTabDelegate *dele
     host.alpha = 0.;
     host.hidden = YES;
     return {host, controller, miniPlayer, accessory};
+}
+
+/**
+ * iPhone Duo 展开后系统把标签栏移到右侧竖条，并把底部 accessory 限制在窗口中间的一小段。
+ * 迷你栏胶囊跟随内容视图的尺寸，所以在内容列内用约束让它与列表左右对齐、占满一行。
+ * 标签栏仍在底部时（普通 iPhone、闭合的 Duo）不做任何干预，完全由系统布局。
+ */
+API_AVAILABLE(ios(26.0))
+void placeMiniPlayerInColumn(IOSBottomBar &bar) {
+    UIView *container = bar.miniPlayer.superview;
+    UIView *reference = bar.controller.view;
+    if (!container || !reference.window) {
+        return;
+    }
+    const CGRect layout = bar.controller.contentLayoutGuide.layoutFrame;
+    const bool sideTabBar =
+        CGRectGetWidth(layout) > 0. && CGRectGetMaxX(layout) < CGRectGetWidth(reference.bounds) - 1.;
+    bar.host.accessoryOverflows = sideTabBar;
+    if (!sideTabBar) {
+        if (bar.columnConstraints) {
+            [NSLayoutConstraint deactivateConstraints:bar.columnConstraints];
+            bar.columnConstraints = nil;
+            bar.columnLeading = nil;
+            bar.columnWidth = nil;
+            bar.miniPlayer.translatesAutoresizingMaskIntoConstraints = YES;
+            bar.miniPlayer.frame = container.bounds;
+        }
+        return;
+    }
+    // 左右边距与 Qt 内容保持同一比例，列表与迷你栏边缘对齐。
+    const CGFloat margin = 20. * CGRectGetWidth(layout) / 393.;
+    const CGFloat left = CGRectGetMinX(layout) + margin;
+    const CGFloat width = CGRectGetWidth(layout) - 2. * margin;
+    if (!bar.columnConstraints) {
+        bar.miniPlayer.translatesAutoresizingMaskIntoConstraints = NO;
+        bar.columnLeading = [bar.miniPlayer.leadingAnchor constraintEqualToAnchor:reference.leadingAnchor
+                                                                         constant:left];
+        bar.columnWidth = [bar.miniPlayer.widthAnchor constraintEqualToConstant:width];
+        bar.columnConstraints = @[
+            bar.columnLeading,
+            bar.columnWidth,
+            [bar.miniPlayer.topAnchor constraintEqualToAnchor:container.topAnchor],
+            [bar.miniPlayer.heightAnchor constraintEqualToAnchor:container.heightAnchor],
+        ];
+        [NSLayoutConstraint activateConstraints:bar.columnConstraints];
+        return;
+    }
+    if (bar.columnLeading.constant != left) {
+        bar.columnLeading.constant = left;
+    }
+    if (bar.columnWidth.constant != width) {
+        bar.columnWidth.constant = width;
+    }
 }
 
 API_AVAILABLE(ios(26.0))
@@ -756,6 +824,9 @@ void updateBottomBar(IOSBottomBar &bar, UIView *target, RhineHudTabDelegate *del
     }
     if (visibilityChanged) {
         bar.host.hidden = !visible;
+    }
+    if (visible) {
+        placeMiniPlayerInColumn(bar);
     }
     if (visible && offsetY == 0. && bar.miniPlayer.window && !CGRectIsEmpty(bar.miniPlayer.bounds)) {
         const CGRect accessory = [bar.miniPlayer convertRect:bar.miniPlayer.bounds toView:target];

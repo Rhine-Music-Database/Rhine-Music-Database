@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <cmath>
 
-void ResponsiveHudLayout::resize(double stageWidth, double windowWidth) {
+void ResponsiveHudLayout::resize(double stageWidth, double windowWidth, double trailingInset) {
     m_fields = {};
     m_song.reset();
     m_collection.reset();
@@ -29,11 +29,18 @@ void ResponsiveHudLayout::resize(double stageWidth, double windowWidth) {
         m_discoverTabKey.clear();
     }
     m_compact = next;
-    m_unit = stageWidth / 393;
+    // 右侧系统列只在紧凑布局生效，且不能吞掉过半的舞台，避免异常值把内容挤成窄条。
+    double reserved = 0.;
+    if (m_compact && std::isfinite(trailingInset) && trailingInset > 0.) {
+        reserved = std::min(trailingInset, stageWidth * .4);
+    }
+    m_unit = (stageWidth - reserved) / 393;
+    m_pageWidth = stageWidth / m_unit;
     m_height = 1080 / m_unit;
     if (m_compact && std::isfinite(windowWidth) && windowWidth > 0) {
-        // 设置行按设计坐标排版，热区下限按窗口逻辑像素计算。
-        m_settingsTouchSize = 44. * std::max(1., 393. / windowWidth);
+        // 设置行按设计坐标排版，热区下限按内容列的逻辑像素计算。
+        const double columnWidth = windowWidth * (stageWidth - reserved) / stageWidth;
+        m_settingsTouchSize = 44. * std::max(1., 393. / columnWidth);
     }
 }
 /** 先复位页面滚动，再构建可见模型，避免新页按上一页的偏移取错窗口。 */
@@ -157,7 +164,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         } else {
             auto wash = c.paper;
             wash[3] = .85;
-            c.fill({0, m_height - 150, 393, 150}, wash);
+            c.fill({0, m_height - 150, m_pageWidth, 150}, wash);
             const auto surfaceOption = [&](double x, const QString &label, const QString &action,
                                            bool checked) {
                 const QRectF rect(x, m_height - 132, 172, 44);
@@ -238,9 +245,9 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             c.amber = {213. / 255., 163. / 255., 72. / 255., 1.};
         }
         if (quality && c.glass()) {
-            c.fill({0, 0, 393, m_height}, {.06, .12, .18, .87});
+            c.fill({0, 0, m_pageWidth, m_height}, {.06, .12, .18, .87});
         } else {
-            c.fill({0, 0, 393, m_height}, c.paper);
+            c.fill({0, 0, m_pageWidth, m_height}, c.paper);
         }
     }
     QString title = modal == "player"           ? "播放队列"
@@ -657,8 +664,8 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
     // 列表的裁切终点随可见行数变化；普通模式的底栏仍固定在 110 + 底部安全区，不能跟着列表上移或缩短。
     const double top = !c.glass() && !immersive ? m_height - BottomGestureInset - 110. : c.contentBottom;
     if (!c.glass()) {
-        c.fill({0, top, 393, m_height - top}, c.paper);
-        c.fill({0, top, 393, .6}, c.line);
+        c.fill({0, top, m_pageWidth, m_height - top}, c.paper);
+        c.fill({0, top, m_pageWidth, .6}, c.line);
     } else {
         c.fillSurface({8, top, 377, immersive ? m_height - top + 30 : 62.}, c.raised, HudUi::Shape::Panel);
     }
@@ -727,7 +734,7 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
         const double nav = top + 67, cellWidth = 393. / routesNav.size();
         const double navHeight = std::max(0., m_height - BottomGestureInset - nav);
         if (!c.glass()) {
-            c.fill({0, nav, 393, .7}, c.line);
+            c.fill({0, nav, m_pageWidth, .7}, c.line);
         } else {
             c.fillSurface({8, nav, 377, navHeight}, c.raised, HudUi::Shape::Capsule);
         }

@@ -460,7 +460,7 @@ void NativeHud::dragSettings(double stageDistance) {
     if (m_settingsFocus == "settings:search") {
         m_settingsFocus.clear();
     }
-    const double unit = m_settingsStageWidth / 393.;
+    const double unit = m_responsive.unit();
     settingsScroll = std::clamp(settingsScroll + stageDistance / unit, 0., settingsScrollMaximum());
 }
 
@@ -468,7 +468,7 @@ bool NativeHud::flickSettings(double stageVelocity) {
     if (!compactSettingsOpen() || closing || reduced || shortcutSettingsVisible()) {
         return false;
     }
-    const double unit = m_settingsStageWidth / 393.;
+    const double unit = m_responsive.unit();
     m_settingsFlick = HudScroll::Flick::begin(settingsScroll, settingsScrollMaximum(),
                                             stageVelocity / unit, lastTime);
     return m_settingsFlick.has_value();

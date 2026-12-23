@@ -8217,6 +8217,49 @@ bool checkResponsiveHud(const QString &root, Glyphs &glyphs, const QJsonObject &
         qCritical() << "Short portrait archive compressed the player or bottom navigation";
         return false;
     }
+    // iPhone Duo 展开后右侧被系统状态栏和标签栏占用，内容列只能使用其左侧。
+    constexpr double duoWindowWidth = 466.;
+    constexpr double duoWindowHeight = 678.;
+    constexpr double duoTrailingPoints = 84.;
+    constexpr double duoStageWidth = duoWindowWidth * 1080. / duoWindowHeight;
+    constexpr double duoTrailingInset = duoTrailingPoints * 1080. / duoWindowHeight;
+    hud.draw(frame, duoStageWidth, 50.25, duoWindowWidth, duoTrailingInset);
+    const double duoColumn = duoStageWidth - duoTrailingInset;
+    const double duoUnit = duoColumn / 393.;
+    const double duoPlayerTop = hud.state()["playerBounds"].toObject()["y"].toDouble();
+    if (std::abs(hud.state()["compactUnit"].toDouble() - duoUnit) > .001 ||
+        std::abs(duoPlayerTop - (1080 - 144 * duoUnit)) > .01) {
+        qCritical() << "Duo layout did not use the column left of the system trailing area";
+        return false;
+    }
+    for (const auto &value : hud.hits) {
+        const auto target = value.toObject();
+        if (target["x"].toDouble() + target["width"].toDouble() > duoColumn + .01) {
+            qCritical() << "Duo control entered the system trailing area" << target;
+            return false;
+        }
+    }
+    bool duoMaskReachesEdge = false;
+    for (const auto &value : hud.commands) {
+        const auto command = value.toArray();
+        if (command[0] == "vertical-mask" && command[2] == 0) {
+            duoMaskReachesEdge = duoMaskReachesEdge ||
+                                 std::abs(command[4].toDouble() * duoUnit - duoStageWidth) < .01;
+        }
+    }
+    if (!duoMaskReachesEdge) {
+        qCritical() << "Duo background mask left a seam beside the system trailing area";
+        return false;
+    }
+    // 没有右侧占用时输出必须与原布局逐项一致。
+    hud.draw(frame, shortWidth, 50.25, 393., 0.);
+    const auto plainCommands = hud.commands;
+    const auto plainHits = hud.hits;
+    hud.draw(frame, shortWidth, 50.25);
+    if (hud.commands != plainCommands || hud.hits != plainHits) {
+        qCritical() << "Zero trailing inset changed the compact layout";
+        return false;
+    }
     hud.draw(frame, width, 50.5);
     capture("archive");
     bool brand = false;

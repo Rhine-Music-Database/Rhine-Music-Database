@@ -135,7 +135,7 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         auto paper = c.paper;
         paper[3] = c.glass() ? .93 : .88;
         c.commands.append(
-            QJsonArray{"vertical-mask", paper, 0, maskStart, 393, maskEnd - maskStart, fadeHeight});
+            QJsonArray{"vertical-mask", paper, 0, maskStart, m_pageWidth, maskEnd - maskStart, fadeHeight});
     }
     // 返回时选择状态会先复位。3D 刻度在俯瞰进度降到 .06 后才完全透明，
     // 保持遮罩直到这一刻，再用相机剩余的收束过程淡出。
@@ -145,7 +145,7 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         constexpr double topEnd = titleY + 64.;
         auto paper = c.paper;
         paper[3] = overview ? 1. : std::min(1., progress / .06);
-        c.commands.append(QJsonArray{"vertical-mask", paper, 0, 0, 393, topEnd, -topFade});
+        c.commands.append(QJsonArray{"vertical-mask", paper, 0, 0, m_pageWidth, topEnd, -topFade});
     }
 #ifndef Q_OS_IOS
     if (c.glass()) {
@@ -1339,7 +1339,7 @@ double ResponsiveHudLayout::qualityPage(ResponsiveHudCanvas &c, const QJsonObjec
 
     const double panel = top + 146.;
     if (glass) {
-        c.fill({0, panel, 393, m_height - panel}, {.06, .10, .14, .57});
+        c.fill({0, panel, m_pageWidth, m_height - panel}, {.06, .10, .14, .57});
     }
     c.fill({22, panel, 349, 1}, glass ? c.line : c.ink);
     c.text(m_quality.systemManaged ? "设置 → App → 音乐 → 音频质量" : "音质偏好", 22, panel + 20, 14,
