@@ -427,9 +427,15 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
         skipped: const <String>['等待 Flick 引擎启动后应用'],
       );
     }
-    return _runExclusive(
-      () => _applyPayload(payload, preserveUnverifiedDsp: true),
-    );
+    return _runExclusive(() async {
+      // 首个播放会话开始时引擎可能刚由 prepareEngine 重建；在该引擎上先
+      // 重放一次选项（bit-perfect / 原始流 / DSD），再下发完整 DSP 链。
+      if (!(_options.bitPerfect || _options.rawStream) ||
+          await _backend.passthroughAllowed() == true) {
+        await _backend.applyOptions(_options);
+      }
+      return _applyPayload(payload, preserveUnverifiedDsp: true);
+    });
   }
 
   Future<LiteDspStatus> applyStaged() async {
@@ -437,14 +443,21 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
       return const LiteDspStatus(message: 'DSP 已释放');
     }
     final LiteAudioPayload? payload = _stagedPayload;
-    if (payload == null) {
-      return const LiteDspStatus(skipped: <String>['等待音频设置加载']);
-    }
     if (!_backend.audioInitialized) {
       return const LiteDspStatus(skipped: <String>['等待 Flick 引擎启动后应用']);
     }
     final LiteUac2Settings options = _options;
     return _runExclusive(() async {
+      if (payload == null) {
+        if (!(options.bitPerfect || options.rawStream) ||
+            await _backend.passthroughAllowed() == true) {
+          await _backend.applyOptions(options);
+          if (options.bitPerfect || options.rawStream) {
+            await _backend.setAudioRestoration(enabled: false);
+          }
+        }
+        return const LiteDspStatus(skipped: <String>['等待音频设置加载']);
+      }
       await _backend.applyOptions(options);
       return _applyPayload(payload, preserveUnverifiedDsp: true);
     });
@@ -480,9 +493,12 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
   Future<void> applyOptions(LiteUac2Settings settings) async {
     if (_disposed) return;
     _options = settings.effectiveDspSettings;
-    if (!_backend.audioInitialized) return;
     final LiteUac2Settings options = _options;
-    await _runExclusive(() => _backend.applyOptions(options));
+    await _runExclusive(() async {
+      // bit-perfect 必须在下一台 Rust 引擎创建前写入 EngineManager；
+      // 不能因引擎尚未播放就提前返回，否则首次播放仍会落回 DSP 模式。
+      await _backend.applyOptions(options);
+    });
   }
 
   Future<LiteDspStatus> _applyPayload(

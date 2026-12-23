@@ -389,6 +389,70 @@ void main() {
     expect(backend.audioRestorationEnabled, isFalse);
   });
 
+  test(
+    'bit-perfect option persists before engine start and reaches first payload',
+    () async {
+      final _FakeDspBackend backend = _FakeDspBackend()
+        ..audioInitialized = false;
+      final LiteFlickDspPort port = LiteFlickDspPort(
+        backend: backend,
+        performanceLogging: false,
+      );
+      await port.applyOptions(const LiteUac2Settings(bitPerfect: true));
+      expect(backend.appliedOptions, isNotEmpty);
+      expect(backend.appliedOptions.last.bitPerfect, isTrue);
+
+      backend.audioInitialized = true;
+      final LiteDspStatus status = await port.apply(
+        buildLiteAudioPayload(
+          const LiteAudioConfig(
+            eq: LiteEqualizerConfig(enabled: true, preampDb: 6),
+            audioRestoration: LiteAudioRestorationConfig(enabled: true),
+          ),
+          audioSessionId: 1,
+        ),
+      );
+      expect(backend.appliedOptions.last.bitPerfect, isTrue);
+      expect(backend.eqEnabled, isFalse);
+      expect(backend.audioRestorationEnabled, isFalse);
+      expect(status.skipped.single, contains('Bit-perfect'));
+    },
+  );
+
+  test(
+    'raw stream bypass persists before payload and replays on first play',
+    () async {
+      final _FakeDspBackend backend = _FakeDspBackend()
+        ..audioInitialized = false;
+      final LiteFlickDspPort port = LiteFlickDspPort(
+        backend: backend,
+        performanceLogging: false,
+      );
+      await port.applyOptions(const LiteUac2Settings(rawStream: true));
+      expect(backend.appliedOptions.last.rawStream, isTrue);
+
+      backend.audioInitialized = true;
+      final LiteDspStatus staged = await port.applyStaged();
+      expect(staged.skipped, contains('等待音频设置加载'));
+      expect(backend.appliedOptions.last.rawStream, isTrue);
+      expect(backend.audioRestorationEnabled, isFalse);
+
+      final LiteDspStatus status = await port.apply(
+        buildLiteAudioPayload(
+          const LiteAudioConfig(
+            eq: LiteEqualizerConfig(enabled: true, preampDb: 4),
+            audioRestoration: LiteAudioRestorationConfig(enabled: true),
+          ),
+          audioSessionId: 1,
+        ),
+      );
+      expect(backend.appliedOptions.last.rawStream, isTrue);
+      expect(backend.eqEnabled, isFalse);
+      expect(backend.audioRestorationEnabled, isFalse);
+      expect(status.skipped.single, contains('原始流'));
+    },
+  );
+
   test('unverified passthrough keeps the existing DSP chain', () async {
     final _FakeDspBackend backend = _FakeDspBackend()
       ..audioInitialized = true
