@@ -14735,6 +14735,38 @@ static bool checkPortraitScrollToTop(const QString &root, Glyphs &glyphs, const 
         qCritical() << "Archive overview scrollToTop did not preview index 0, got" << previewed;
         return false;
     }
+    // 发现页面：滚动后调用 scrollToTop 应平滑回到顶部；中途手动滚动会取消自动回顶。
+    music.provider = music.api.provider = "netease";
+    hud.openModal("discover");
+    if (hud.modal != "discover") {
+        qCritical() << "Failed to open discover modal for scrollToTop test:" << hud.modal;
+        return false;
+    }
+    QJsonArray discoverItems;
+    for (int i = 0; i < 12; ++i) {
+        discoverItems.append(MusicData::item("playlist", QString::number(500 + i),
+                                             QStringLiteral("Discover %1").arg(i), {}, "netease"));
+    }
+    MusicDiscover::SectionState discoverState;
+    discoverState.items = discoverItems;
+    music.discover->sections.insert("recommend", discoverState);
+    music.discover->sections.insert("daily", discoverState);
+    music.discover->sections.insert("newSongs", discoverState);
+    music.discover->sections.insert("history", discoverState);
+    time += 2.;
+    hud.draw(archiveFrame, width, time);
+    hud.wheel(width * .5, 500., -600., std::nullopt, 600.);
+    hud.draw(archiveFrame, width, time + .05);
+    if (!hud.scrollToTop()) {
+        qCritical() << "Discover page scrollToTop should succeed when scrolled past top";
+        return false;
+    }
+    hud.draw(archiveFrame, width, time + .16);
+    hud.draw(archiveFrame, width, time + .42);
+    if (hud.scrollToTop()) {
+        qCritical() << "Discover page scrollToTop did not reach top after animation";
+        return false;
+    }
     // 桌面宽屏不应响应竖屏返回顶部。
     hud.draw(archiveFrame, 1920., time + 1.);
     if (hud.scrollToTop()) {
@@ -16578,6 +16610,10 @@ int main(int argc, char **argv) {
     if (application.arguments().contains("--search-scroll-follow")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
         return checkSearchScrollFollow(root, glyphs, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--portrait-scroll-to-top")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkPortraitScrollToTop(root, glyphs, content) ? 0 : 1;
     }
     return runNativeHudChecks(root, glyphs) ? 0 : 1;
 }

@@ -20,6 +20,7 @@ void ResponsiveHudLayout::resize(double stageWidth, double windowWidth, double t
     if (next != m_compact) {
         m_settingsDepth = -1;
         m_settingsTransitionStart = -1.;
+        m_scrollCurve.reset();
         stopFlick();
         m_scroll = 0;
         m_scope.clear();
@@ -52,6 +53,7 @@ void ResponsiveHudLayout::prepare(const QString &scope, bool home, bool appleGla
     }
     // 首页列表滑过选中槽时会更新当前曲目，列表本身仍是同一个滚动目标。
     if (!home || !m_archiveActive) {
+        m_scrollCurve.reset();
         stopFlick();
     }
     m_scope = scope;
@@ -228,6 +230,14 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         }
     } else {
         c.contentBottom = m_height - BottomGestureInset - bottomInset;
+    }
+    if (m_scrollCurve) {
+        if (m_time >= m_scrollCurve->start + m_scrollCurve->duration) {
+            m_scroll = 0.;
+            m_scrollCurve.reset();
+        } else {
+            m_scroll = std::clamp(m_scrollCurve->sample(m_time)[0], 0., m_maximum);
+        }
     }
     const bool terminalPage = modal == "discover" || modal == "search";
     const bool aggregateSearch = source["compactAggregateSearch"].toBool();
@@ -923,6 +933,7 @@ bool ResponsiveHudLayout::scroll(double distance, const QString &discoverRail) {
             m_followLyrics = false;
         }
     }
+    m_scrollCurve.reset();
     m_scroll = std::clamp(m_scroll + distance / m_unit, 0., m_maximum);
     return true;
 }
@@ -950,6 +961,7 @@ bool ResponsiveHudLayout::startFlick(double stageVelocity, const QString &discov
     if (!m_compact || m_reduced || (!m_archiveActive && !m_fields.contains("compactScrollRect"))) {
         return false;
     }
+    m_scrollCurve.reset();
     const double offset = scrollOffset(discoverRail);
     const double maximum = scrollMaximum(discoverRail);
     if (const auto curve = HudScroll::Flick::begin(offset, maximum, stageVelocity / m_unit, m_time)) {
@@ -1002,6 +1014,7 @@ bool ResponsiveHudLayout::handleAction(const QString &action) {
     if (action.startsWith("discover:tab:") || action.startsWith("discover:area:") ||
         action.startsWith("discover:category:") || action == "discover:categories" ||
         action == "discover:categories-retry" || action.startsWith("discover:category-page:")) {
+        m_scrollCurve.reset();
         m_scroll = 0;
         m_discoverHorizontal.clear();
         m_discoverHorizontalMaximum.clear();
@@ -1176,21 +1189,40 @@ void ResponsiveHudLayout::focusDiscoverSection(const QString &id) {
 }
 
 bool ResponsiveHudLayout::scrollToTop() {
-    if (!m_compact || !m_archiveActive || m_archiveCount <= 0 || m_archiveOffset <= .01) {
+    if (!m_compact) {
         return false;
     }
-    stopFlick();
-    m_archiveDragging = false;
-    m_archiveReleaseRequested = false;
-    if (m_reduced) {
-        m_archiveCurve.reset();
-        m_archiveOffset = 0.;
-        m_archiveSelected = 0;
-        m_archiveSelection = 0;
-    } else {
-        m_archiveCurve.emplace(m_archiveOffset, 0., 0., m_time, .32);
+    if (m_archiveActive) {
+        if (m_archiveCount <= 0 || m_archiveOffset <= .01) {
+            return false;
+        }
+        stopFlick();
+        m_archiveDragging = false;
+        m_archiveReleaseRequested = false;
+        if (m_reduced) {
+            m_archiveCurve.reset();
+            m_archiveOffset = 0.;
+            m_archiveSelected = 0;
+            m_archiveSelection = 0;
+        } else {
+            m_archiveCurve.emplace(m_archiveOffset, 0., 0., m_time, .32);
+        }
+        return true;
     }
-    return true;
+    if (m_discover) {
+        if (m_scroll <= .01) {
+            return false;
+        }
+        stopFlick();
+        if (m_reduced) {
+            m_scrollCurve.reset();
+            m_scroll = 0.;
+        } else {
+            m_scrollCurve.emplace(m_scroll, 0., 0., m_time, .32);
+        }
+        return true;
+    }
+    return false;
 }
 
 bool ResponsiveHudLayout::archiveSnapPending() const {
@@ -1212,7 +1244,7 @@ bool ResponsiveHudLayout::animating(double time) const {
     if (m_reduced || !m_compact) {
         return false;
     }
-    if (m_scrollFlick || time < m_settingsTransitionStart + SettingsTransitionDuration) {
+    if (m_scrollFlick || m_scrollCurve || time < m_settingsTransitionStart + SettingsTransitionDuration) {
         return true;
     }
     for (const auto &indicator : m_indicators) {

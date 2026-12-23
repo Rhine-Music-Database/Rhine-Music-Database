@@ -289,7 +289,8 @@ bool NativeHud::scrollToTop() {
         return false;
     }
     const bool archiveHome = (modal.isEmpty() || closing) && frame["mode"] == "archive";
-    if (!archiveHome) {
+    const bool discoverPage = modal == "discover" && !closing;
+    if (!archiveHome && !discoverPage) {
         return false;
     }
     if (!m_responsive.scrollToTop()) {
