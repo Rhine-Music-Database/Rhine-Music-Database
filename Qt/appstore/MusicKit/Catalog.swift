@@ -368,12 +368,17 @@ enum Catalog {
                     description: "由外部歌单分享链接导入（PlaylistOut）"
                 )
             }
+            let addFavoriteToLibrary = ref["addFavoriteToLibrary"] as? Bool ?? false
+            let addPlaylistToLibrary = ref["addPlaylistToLibrary"] as? Bool ?? false
             let result = try await PlaylistImporter.addSingleTrack(
                 catalogId: catalogId,
                 title: title,
                 target: target,
                 existingPlaylistID: existingPlaylistID.isEmpty ? nil : existingPlaylistID,
-                backend: AppleMusicImportBackend()
+                backend: AppleMusicImportBackend(
+                    addFavoriteSongsToLibrary: addFavoriteToLibrary,
+                    addPlaylistSongsToLibrary: addPlaylistToLibrary
+                )
             )
             return ["createdPlaylistID": result.createdPlaylistID ?? ""]
         default: throw MusicFailure.message("Apple Music 未提供此操作。")

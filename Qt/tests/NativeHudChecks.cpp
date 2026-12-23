@@ -232,13 +232,18 @@ bool checkSettingsSchema() {
              "archive-arrow-keys",
              "archive-track-key-action", "archive-column-key-action",
              "archive-wheel-action", "archive-drag-action",
-             "detail-autoplay", "skip-detail-on-switch"}},
+             "detail-autoplay", "skip-detail-on-switch",
+#ifdef RHINE_MUSICKIT
+             "apple-add-playlist-songs", "apple-add-favorite-songs",
+#endif
+         }},
         {SettingsSchema::SectionId::Preferences, preferences},
         {SettingsSchema::SectionId::Rendering,
          {"graphics-backend", "gpu-index", "vsync", "render-scale", "dynamic-resolution", "aa-mode",
           "aa-scale", "msaa", "fsr-quality", "fsr-sharpness", "fg", "motion"}},
         {SettingsSchema::SectionId::Project,
-         {"project-home", "project-rhine", "project-lyricsx", "project-lyricskit", "project-lyrimuse"}},
+         {"project-home", "project-rhine", "project-lyricsx", "project-lyricskit", "project-lyrimuse",
+          "project-playlistout"}},
     };
     for (const auto &expected : expectedRows) {
         if (settingsInSection(expected.first) != expected.second) {

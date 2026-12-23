@@ -463,7 +463,10 @@ void MusicLibrary::like(QJsonObject value) {
             emit favoriteFeedback(QStringLiteral("已设为喜爱，请在 Apple Music 中取消"));
             return;
         }
+        const bool addToLibrary =
+            host && host->preference(QStringLiteral("apple-add-favorite-songs")) == QLatin1String("on");
         request["inLibrary"] = !value["libraryId"].toString().isEmpty() || hasLikedID(value["id"].toString());
+        request["addToLibrary"] = addToLibrary;
         emit favoriteFeedback(QStringLiteral("正在同步喜爱…"));
     }
     mutate("/like", request,
@@ -475,7 +478,7 @@ void MusicLibrary::like(QJsonObject value) {
            }, [this, request](bool ok) {
                if (!isAppleMusic()) return;
                emit favoriteFeedback(ok ? QStringLiteral("已设为喜爱") : status);
-               if (ok && !request["inLibrary"].toBool()) {
+               if (ok && request["addToLibrary"].toBool() && !request["inLibrary"].toBool()) {
                    refreshPersonalInPlace(1);
                } else if (!ok) {
                    scheduleAppleFavorites();
@@ -721,8 +724,14 @@ void MusicLibrary::playlistTrack(QString id, QJsonObject value, bool remove, Com
         }
         return;
     }
+    QJsonObject params{{"pid", id}, {"tracks", value["id"]}, {"op", remove ? "del" : "add"}};
+    if (isAppleMusic() && !remove) {
+        const bool addToLibrary =
+            host && host->preference(QStringLiteral("apple-add-playlist-songs")) == QLatin1String("on");
+        params["addToLibrary"] = addToLibrary;
+    }
     mutate(
-        "/playlist/tracks", {{"pid", id}, {"tracks", value["id"]}, {"op", remove ? "del" : "add"}},
+        "/playlist/tracks", params,
         [this, id, value, remove](QJsonObject) {
             archivePlaylistEdited(id, true);
             const auto index = MusicData::indexOfId(lists[2], id);

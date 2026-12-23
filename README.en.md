@@ -305,6 +305,8 @@ Requests for search, track metadata, QR code login, and personal libraries are s
 
 Release builds for Windows, macOS, iOS, and iPadOS enable diagnostics and usage statistics by default when a Sentry DSN is configured. This can be turned off in **Settings → Performance & Diagnostics**. Disabling it immediately stops new collection and persists across restarts; re-enabling takes effect on the next launch. This feature sends crash stack traces, categorized exceptions, startup timing, session state, activity signals when effective playback begins, and predefined page and action names. Login credentials, search queries, private library contents, screenshots, screen recordings, raw Qt logs, and desktop memory dumps are excluded from collection. When desktop internal debugging preferences are enabled, the UI process prioritizes Crashpad with local-only crash reports; while telemetry is enabled, that option cannot be toggled and is forced off.
 
+When using the external playlist import feature in the iOS App Store build, only the public playlist link or share text pasted by the user is sent directly to the third-party public resolution service `playlistout-api.lengxiqwq.com` (provided by the open-source project [Playlist Out](https://github.com/LengxiQwQ/playlistout)), without attaching Apple credentials or source-platform account data.
+
 Signing in is optional. The app does not read login data from browsers or official clients.
 
 ## Star History
@@ -324,6 +326,7 @@ Signing in is optional. The app does not read login data from browsers or offici
 - **[LyricsX](https://github.com/MxIris-LyricsX-Project/LyricsX)**: Reference for layered lyrics fetching, parsing, and display.
 - **[LyricsKit](https://github.com/MxIris-LyricsX-Project/LyricsKit)**: Ported LRC, YRC, and KRC format parsers; `MusicBridge/lyrics-format.cjs` is separately licensed under MPL-2.0, with pinned version and license bundled.
 - **[Lyrimuse](https://github.com/Yudaotor/lyrimuse)**: Reference for unified timeline, lyrics synchronization, and recording version matching.
+- **[Playlist Out](https://github.com/LengxiQwQ/playlistout)**: Public playlist resolution service used by the iOS App Store build to import external playlist share links.
 
 ## Disclaimer and License
 

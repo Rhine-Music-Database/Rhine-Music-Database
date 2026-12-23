@@ -1442,6 +1442,10 @@ void Engine::startPlaylistImport(QString shareText, QString target, QString cust
         {QStringLiteral("shareText"), shareText},
         {QStringLiteral("target"), normalizedTarget},
         {QStringLiteral("playlistName"), customName},
+        {QStringLiteral("addFavoriteToLibrary"),
+         host.preference(QStringLiteral("apple-add-favorite-songs")) == QLatin1String("on")},
+        {QStringLiteral("addPlaylistToLibrary"),
+         host.preference(QStringLiteral("apple-add-playlist-songs")) == QLatin1String("on")},
     };
     AppleMusic::startImport(options, [owner = QPointer<Engine>(this)](QJsonObject update) {
         if (!owner) {
@@ -1623,6 +1627,10 @@ void Engine::addImportSearchTrack(QString catalogId, int sourceIndex, bool fromF
         {QStringLiteral("target"), normalizedTarget},
         {QStringLiteral("playlistID"), existingPid},
         {QStringLiteral("playlistName"), playlistName},
+        {QStringLiteral("addFavoriteToLibrary"),
+         host.preference(QStringLiteral("apple-add-favorite-songs")) == QLatin1String("on")},
+        {QStringLiteral("addPlaylistToLibrary"),
+         host.preference(QStringLiteral("apple-add-playlist-songs")) == QLatin1String("on")},
     };
     AppleMusic::request(
         QStringLiteral("importAddTrack"),

@@ -1003,6 +1003,129 @@ struct MusicKitChecks {
         }
         precondition(didThrowFavorite)
 
+        // 验证 q > 2048 前置校验。
+        let overlongInput = String(repeating: "a", count: PlaylistOutParser.maxQueryLength + 1)
+        var didRejectTooLong = false
+        do {
+            _ = try PlaylistOutParser.makeRequest(for: overlongInput)
+        } catch let error as ShareParseError {
+            didRejectTooLong = (error == .inputTooLong)
+        }
+        precondition(didRejectTooLong)
+
+        // 验证 HTTP 429 + Retry-After 与非播放器故障提示。
+        var didCatchRateLimit = false
+        do {
+            _ = try await PlaylistOutParser.fetchPlaylist(from: "https://music.163.com/playlist?id=1") { _ in
+                PlaylistOutParser.FetchResult(statusCode: 429, data: Data(), retryAfterSeconds: 45)
+            }
+        } catch let error as ShareParseError {
+            let desc = error.localizedDescription
+            didCatchRateLimit = (error == .rateLimited(45))
+                && desc.contains("Playlist Out")
+                && desc.contains("45")
+                && desc.contains("非播放器故障")
+        }
+        precondition(didCatchRateLimit)
+
+        // 验证 HTTP 502 上游异常区分。
+        var didCatchUpstream = false
+        do {
+            _ = try await PlaylistOutParser.fetchPlaylist(from: "https://music.163.com/playlist?id=1") { _ in
+                PlaylistOutParser.FetchResult(
+                    statusCode: 502,
+                    data: Data("{\"error\":{\"message\":\"upstream timeout\"}}".utf8)
+                )
+            }
+        } catch let error as ShareParseError {
+            let desc = error.localizedDescription
+            didCatchUpstream = (error == .upstreamFailure(502, "upstream timeout"))
+                && desc.contains("外部 Playlist Out 解析服务或源音乐平台")
+        }
+        precondition(didCatchUpstream)
+
+        // 验证批量 ISRC 预查仅触发一次且命中后跳过关键词检索。
+        final class BatchISRCTracker: @unchecked Sendable {
+            var batchCalls = 0
+            var searchCalls = 0
+            var capturedISRCs = [String]()
+        }
+        struct BatchISRCBackend: PlaylistImportBackend {
+            let tracker: BatchISRCTracker
+            let items: [String: [CatalogCandidate]]
+
+            func lookupByISRC(_ isrc: String) async throws -> [CatalogCandidate] {
+                preconditionFailure("Expected batch lookupByISRCs to be used instead of per-track lookupByISRC")
+            }
+
+            func lookupByISRCs(_ isrcs: [String]) async throws -> [String: [CatalogCandidate]] {
+                tracker.batchCalls += 1
+                tracker.capturedISRCs = isrcs
+                var out = [String: [CatalogCandidate]]()
+                for code in isrcs {
+                    if let hit = items[code] {
+                        out[code] = hit
+                    }
+                }
+                return out
+            }
+
+            func searchCatalog(query: String, limit: Int) async throws -> [CatalogCandidate] {
+                tracker.searchCalls += 1
+                return []
+            }
+
+            func existingFavoritesIndex(candidateCatalogIDs: [String]) async throws -> ExistingTrackIndex {
+                ExistingTrackIndex()
+            }
+
+            func addToFavorites(
+                candidates: [CatalogCandidate],
+                onProgress: @Sendable (Int, String) -> Void
+            ) async throws -> BatchWriteResult {
+                BatchWriteResult(succeededCount: candidates.count, failed: [])
+            }
+
+            func createPlaylistAndAdd(
+                name: String,
+                description: String,
+                candidates: [CatalogCandidate],
+                onProgress: @Sendable (Int, String) -> Void
+            ) async throws -> PlaylistWriteResult {
+                PlaylistWriteResult(playlistID: "library-p.batch", playlistName: name, succeededCount: candidates.count, failed: [])
+            }
+
+            func appendToPlaylist(
+                playlistID: String,
+                candidates: [CatalogCandidate],
+                onProgress: @Sendable (Int, String) -> Void
+            ) async throws -> BatchWriteResult {
+                BatchWriteResult(succeededCount: candidates.count, failed: [])
+            }
+        }
+        let isrcTracker = BatchISRCTracker()
+        let batchCand1 = CatalogCandidate(catalogId: "c1", title: "晴天", artistName: "周杰伦", isrc: "TWK970300103")
+        let batchCand2 = CatalogCandidate(catalogId: "c2", title: "七里香", artistName: "周杰伦", isrc: "TWK970400201")
+        let batchBackend = BatchISRCBackend(
+            tracker: isrcTracker,
+            items: ["TWK970300103": [batchCand1], "TWK970400201": [batchCand2]]
+        )
+        let batchPlaylist = ParsedPlaylist(
+            playlistId: "batch",
+            name: "批量ISRC",
+            declaredTrackCount: 2,
+            tracks: [
+                SourceTrack(sourceId: "1", title: "晴天", artists: ["周杰伦"], isrc: "twk970300103"),
+                SourceTrack(sourceId: "2", title: "七里香", artists: ["周杰伦"], isrc: "TWK970400201"),
+            ],
+            isTruncated: false
+        )
+        let batchReport = try await PlaylistImporter.run(playlist: batchPlaylist, target: .favorites, backend: batchBackend)
+        precondition(batchReport.writtenCount == 2)
+        precondition(isrcTracker.batchCalls == 1)
+        precondition(isrcTracker.capturedISRCs == ["TWK970300103", "TWK970400201"])
+        precondition(isrcTracker.searchCalls == 0)
+
         try checkManualImportAddContract()
         print("PlaylistOut parser, track matcher and playlist importer checks passed")
     }
@@ -1036,6 +1159,18 @@ struct MusicKitChecks {
         }
         if !libraryWrites.contains("/v1/me/library/playlists/") {
             violations.append("LibraryWrites.swift /playlist/tracks add does not append via REST /v1/me/library/playlists/.../tracks before library.add")
+        }
+        if !libraryWrites.contains("values[\"addToLibrary\"] as? Bool == true") {
+            violations.append("LibraryWrites.swift must gate POST /v1/me/library behind the addToLibrary preference")
+        }
+        if !backend.contains("addFavoriteSongsToLibrary") || !backend.contains("addPlaylistSongsToLibrary") {
+            violations.append("AppleMusicImportBackend.swift must gate POST /v1/me/library behind explicit library settings")
+        }
+        if !libraryWrites.contains("MusicLibraryRequest<Playlist>") || !libraryWrites.contains("library.add(") {
+            violations.append("LibraryWrites.swift must retain native MusicLibraryRequest<Playlist> and library.add fallback")
+        }
+        if !backend.contains("library.add(") || !backend.contains("/v1/me/library/playlists/") {
+            violations.append("AppleMusicImportBackend.swift must prefer REST /v1/me/library/playlists/ and retain native library.add fallback")
         }
         if libraryWrites.contains("pid.dropFirst(8)") {
             violations.append("LibraryWrites.swift strips the library- prefix from pid by a fixed length instead of Resources.rawPlaylistID")
