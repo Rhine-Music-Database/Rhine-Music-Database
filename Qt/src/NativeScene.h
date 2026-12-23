@@ -149,6 +149,7 @@ class NativeScene {
         m_changed = true;
     }
     QJsonObject frame;
+    SceneCameraData cameraData;
     SceneDrawBuffers drawBuffers;
     QString failure;
 

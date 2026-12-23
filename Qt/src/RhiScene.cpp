@@ -616,6 +616,7 @@ class Renderer {
     bool coverAsyncDisabled = false;  // 线程池拒绝过任务：此后一律同步
     // 离屏参考图只渲染一帧，没有后续帧能补齐封面和唱片脊。
     bool referenceRender = false;
+    SceneCameraData cameraData;
     // 每帧封面 mip 上传字节上限；0 表示不限。构造时读一次：运行期改环境变量没意义，
     // 也避免每帧 getenv。默认 8 MiB，一张 1024² 含 mip 约 5.6 MiB，正好放行一张大封面。
     qint64 uploadBudget = readUploadBudget();
@@ -2082,7 +2083,7 @@ class Renderer {
     }
     /** 从选中壳体的原生矩阵定位光源，并将场景参数复制到本分支的独立常量缓冲区。 */
     Globals globals(QJsonObject f, QPointF jitter) {
-        auto projection = matrix(f["projection"].toArray());
+        auto projection = cameraData.valid ? cameraData.projection : matrix(f["projection"].toArray());
         RhineRender::applyJitter(projection, jitter, size);
         const auto drawsForTheme = f["draws"].toArray();
         auto theme = drawsForTheme.isEmpty() ? 0.f : n(drawsForTheme.first().toObject(), "theme");
@@ -2119,14 +2120,14 @@ class Renderer {
         const float lightPower = hasEmitter && f["opticalLightEnabled"].toBool(true) ? 1.f : 0.f;
         const float panelOpacity =
             f.contains("songPanelOpacity") ? std::clamp(n(f, "songPanelOpacity"), 0.f, 1.f) : 1.f;
-        return {matrix(f["view"].toArray()),
+        return {cameraData.valid ? cameraData.view : matrix(f["view"].toArray()),
                 projection,
                 {},
                 {},
                 {},
                 {},
-                v4(vector(f["eye"])),
-                v4(vector(f["fogColor"])),
+                cameraData.valid ? v4(cameraData.eye) : v4(vector(f["eye"])),
+                cameraData.valid ? v4(cameraData.fogColor) : v4(vector(f["fogColor"])),
                 {n(f, "fogNear"), n(f, "fogFar"), n(f, "focus"), n(f, "aperture")},
                 {float(size.width()), float(size.height()), theme, f["viewer"].toBool() ? 1.f : 0.f},
                 {n(f, "near"), n(f, "far"), n(f, "detail"), f["reference"].toBool() ? 1.f : 0.f},
@@ -4243,7 +4244,8 @@ class Renderer {
         inputs.reset = frame["temporalReset"].toBool();
         inputs.frameTimeMs = frameClock.isValid() ? float(frameClock.nsecsElapsed()) / 1e6f : 16.6667f;
         frameClock.start();
-        const auto projection = matrix(frame["projection"].toArray());
+        const auto projection =
+            cameraData.valid ? cameraData.projection : matrix(frame["projection"].toArray());
         const float c = projection(2, 2);
         const float translation = projection(2, 3);
         if (std::abs(c - 1.f) > 1e-6f && std::abs(c + 1.f) > 1e-6f) {
@@ -4376,7 +4378,9 @@ class Renderer {
             motionHistoryValid = false;
         }
 #endif
-        const auto unjitteredVp = matrix(frame["projection"].toArray()) * matrix(frame["view"].toArray());
+        const auto unjitteredVp =
+            cameraData.valid ? (cameraData.projection * cameraData.view)
+                             : (matrix(frame["projection"].toArray()) * matrix(frame["view"].toArray()));
         g.currentViewProjection = PackedMatrix(unjitteredVp);
 #ifdef Q_OS_DARWIN
         g.previousViewProjection = PackedMatrix(metalHistory.valid() ? metalHistory.viewProjection()
@@ -4594,7 +4598,7 @@ class Renderer {
         const QRhiBuffer *arenaBuffer = nullptr;
 #endif
         submitResourceUpdates(cb);
-        const auto background = vector(frame["background"]);
+        const auto background = cameraData.valid ? cameraData.background : vector(frame["background"]);
         if (vkProbe) {
             ++vkWindow.passes;
             // D04：按本次目标实际的 store 策略记账，不再假设"总是保留"。
@@ -4695,8 +4699,10 @@ class Renderer {
                 transforms.ids = RhineRender::motionInstanceIds(draw.data, nativeIds, motionSelectedCell);
                 currentTransforms.insert(drawId, std::move(transforms));
             }
-            metalHistory.commit(currentTransforms, matrix(frame["view"].toArray()),
-                                matrix(frame["projection"].toArray()));
+            metalHistory.commit(currentTransforms,
+                                cameraData.valid ? cameraData.view : matrix(frame["view"].toArray()),
+                                cameraData.valid ? cameraData.projection
+                                                 : matrix(frame["projection"].toArray()));
         }
 #elif defined(Q_OS_LINUX)
         // 运动矢量已随主渲染输出（MRT），这里只发布输入并保存上一帧状态。
@@ -4800,6 +4806,7 @@ class ItemRenderer : public QQuickRhiItemRenderer {
 #endif
     std::unique_ptr<Renderer> renderer;
     QJsonObject frame, item;
+    SceneCameraData cameraData;
     SceneDrawBuffers buffers;
     Engine::MusicTextures musicTextures;
     QList<QJsonObject> labelNeighbors;
@@ -4893,6 +4900,7 @@ class ItemRenderer : public QQuickRhiItemRenderer {
                                                             scene->lightingEnabled()};
             if (!RhineRender::sceneSyncReusable(cachedSync, signature)) {
                 frame = engine->frame();
+                cameraData = engine->cameraData();
                 frame["opticalLightEnabled"] = signature.lighting;
                 frame["geometryRevision"] = double(signature.geometryRevision);
                 buffers = engine->drawBuffers();
@@ -5090,6 +5098,7 @@ class ItemRenderer : public QQuickRhiItemRenderer {
             const int slot = presentation->reserveSource(
                 renderer->settings.renderSize(renderTarget()->pixelSize()), cachedSync.revision);
             renderedReal = slot >= 0;
+            renderer->cameraData = cameraData;
             if (renderedReal) {
                 renderer->render(cb, submitted, renderTarget()->pixelSize(), item, cover, realTarget,
                                  musicTextures);
@@ -5111,6 +5120,7 @@ class ItemRenderer : public QQuickRhiItemRenderer {
             renderedReal = !reuseReal;
             if (renderedReal) {
                 auto realTarget = presentation->realTarget(renderTarget(), renderer->settings.revision);
+                renderer->cameraData = cameraData;
                 renderer->render(cb, submitted, renderTarget()->pixelSize(), item, cover, realTarget,
                                  musicTextures);
                 static const bool linkScaler = qEnvironmentVariable("RHINE_METAL_FG_LINK_SCALER") == "on";
@@ -5134,6 +5144,7 @@ class ItemRenderer : public QQuickRhiItemRenderer {
                     presentation->suspend();
                 }
             }
+            renderer->cameraData = cameraData;
             renderer->render(cb, submitted, renderTarget()->pixelSize(), item, cover, renderTarget(),
                              musicTextures);
         }
@@ -5141,6 +5152,7 @@ class ItemRenderer : public QQuickRhiItemRenderer {
             backend->recordGeometryFrame(cachedSync.geometryRevision);
         }
 #else
+        renderer->cameraData = cameraData;
         renderer->render(cb, frame, renderTarget()->pixelSize(), item, cover, renderTarget(), musicTextures);
 #ifdef Q_OS_IOS
         backend->recordGeometryFrame(cachedSync.geometryRevision);

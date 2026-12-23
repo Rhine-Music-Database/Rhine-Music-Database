@@ -382,11 +382,12 @@ bool equivalent(const QJsonValue &a, const QJsonValue &b) {
     if (a.isObject()) {
         auto x = a.toObject();
         auto y = b.toObject();
-        if (x.keys() != y.keys()) {
+        if (x.size() != y.size()) {
             return false;
         }
-        for (auto it = x.begin(); it != x.end(); ++it) {
-            if (!equivalent(it.value(), y[it.key()])) {
+        for (auto it = x.constBegin(); it != x.constEnd(); ++it) {
+            const auto other = y.constFind(it.key());
+            if (other == y.constEnd() || !equivalent(it.value(), other.value())) {
                 return false;
             }
         }
@@ -3197,22 +3198,22 @@ void Engine::step(double seconds) {
     }
     const auto *screen = m_window ? m_window->screen() : nullptr;
     app->hud.setDesktopPlayerViewport(m_height, screen ? screen->geometry().height() : 0.);
-    const auto object =
-        app->step(seconds, m_width / (m_height / 1080), reuse && !archiveChanged, m_width, trailingInset);
+    const auto stepped =
+        app->stepFast(seconds, m_width / (m_height / 1080), reuse && !archiveChanged, m_width, trailingInset);
     if (applicationTimer.isValid()) {
         scene.timings.applicationMs = applicationTimer.nsecsElapsed() / 1e6;
     }
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
     const double stepAppMs = stepProbe ? double(stepAppTimer.nsecsElapsed()) / 1e6 : 0.0;
 #endif
-    if (object.isEmpty()) {
+    if (!stepped.ok) {
         return;
     }
 #ifdef Q_OS_DARWIN
     if (app->hud.glassBackend == NativeHud::GlassBackend::Apple) {
         m_appleHudGlass->update(app->hud.glassPageSurface, app->hud.glassPlayerSurface,
                                 app->hud.glassQueueFeedbackSurface, app->hud.glassSurfaces,
-                                object["state"].toObject(), m_performancePanelBounds, m_glyphs, host);
+                                stepped.state, m_performancePanelBounds, m_glyphs, host);
         if (app->hud.nativeBottomBarInset != m_appleHudGlass->bottomBarInset()) {
             wake(false);
         }
@@ -3229,7 +3230,7 @@ void Engine::step(double seconds) {
     const bool bootGeometryChanged = waitingForBootGeometry(m_frame) != waitingForBootGeometry(scene.frame);
 #endif
     m_frame = scene.frame;
-    const auto current = object["current"].toObject();
+    const auto &current = stepped.current;
     const int focusedSpine = m_frame.value("archiveSpineFocus").toInt(-1);
     if (focusedSpine >= 0 && (current["kind"] == "song" || m_frame.value("viewer").toBool())) {
         auto spines = m_frame.value("archiveSpines").toArray();
@@ -3247,7 +3248,7 @@ void Engine::step(double seconds) {
                                                 {"focused", true}});
         m_frame["archiveSpines"] = spines;
     }
-    const auto hudState = object["state"].toObject();
+    const auto &hudState = stepped.state;
     if (hudState["compactLayout"].toBool()) {
         m_frame["mobileHud"] = true;
         const bool retainFrozenMask = keepFrozen && !hudState.value("songPanelTop").isDouble();
@@ -3282,10 +3283,7 @@ void Engine::step(double seconds) {
         // 动画本身约半秒；留一点余量让最后一帧稳定值也能被整窗画出来。
         m_hudTransitionUntilMs = clock.elapsed() + 600;
     }
-    auto signature = m_frame;
-    for (const auto &key : {"time", "stats", "labels", "boot", "pointerCursor", "jitter", "temporalReset"}) {
-        signature.remove(key);
-    }
+    // 删除旧 signature 预构建块（已改用 SceneFrameSignature 结构体快速比对）。
     // FSR3 亚像素抖动：默认关闭；关闭时 frame 里没有 jitter 键，渲染路径与之前完全一致。
     // 相位只在真正产生帧的 step 里推进，按 8 帧循环。
     // 但时间性抗锯齿（FSR3/TAA）本身就是靠相位差累积历史，没有抖动它们只会反复混合
@@ -3322,20 +3320,124 @@ void Engine::step(double seconds) {
         m_frame["temporalReset"] = true;
         m_temporalResetPending = false;
     }
-    bool stable =
-        equivalent(signature, m_sceneSignature) && m_previousBuffers.size() == scene.drawBuffers.size();
+    auto closeEnough = [](double a, double b) { return qAbs(a - b) <= 0.00001; };
+    auto closeEnoughArr = [&](const auto &a, const auto &b) {
+        for (size_t i = 0; i < a.size(); ++i) {
+            if (!closeEnough(a[i], b[i])) {
+                return false;
+            }
+        }
+        return true;
+    };
+    SceneFrameSignature currentSig;
+    if (scene.cameraData.valid) {
+        for (int i = 0; i < 16; ++i) {
+            currentSig.view[i] = scene.cameraData.view.constData()[i];
+            currentSig.projection[i] = scene.cameraData.projection.constData()[i];
+        }
+        currentSig.eye = {scene.cameraData.eye.x(), scene.cameraData.eye.y(), scene.cameraData.eye.z()};
+        currentSig.background = {scene.cameraData.background.x(), scene.cameraData.background.y(),
+                                 scene.cameraData.background.z()};
+        currentSig.fogColor = {scene.cameraData.fogColor.x(), scene.cameraData.fogColor.y(),
+                               scene.cameraData.fogColor.z()};
+    } else {
+        const auto viewArr = m_frame.value("view").toArray();
+        const auto projArr = m_frame.value("projection").toArray();
+        for (int i = 0; i < 16; ++i) {
+            currentSig.view[i] = i < viewArr.size() ? viewArr.at(i).toDouble() : 0.;
+            currentSig.projection[i] = i < projArr.size() ? projArr.at(i).toDouble() : 0.;
+        }
+        const auto eyeArr = m_frame.value("eye").toArray();
+        const auto bgArr = m_frame.value("background").toArray();
+        const auto fogArr = m_frame.value("fogColor").toArray();
+        for (int i = 0; i < 3; ++i) {
+            currentSig.eye[i] = i < eyeArr.size() ? eyeArr.at(i).toDouble() : 0.;
+            currentSig.background[i] = i < bgArr.size() ? bgArr.at(i).toDouble() : 0.;
+            currentSig.fogColor[i] = i < fogArr.size() ? fogArr.at(i).toDouble() : 0.;
+        }
+    }
+    currentSig.fogNear = m_frame.value("fogNear").toDouble();
+    currentSig.fogFar = m_frame.value("fogFar").toDouble();
+    currentSig.focus = m_frame.value("focus").toDouble();
+    currentSig.aperture = m_frame.value("aperture").toDouble();
+    currentSig.nearPlane = m_frame.value("near").toDouble();
+    currentSig.farPlane = m_frame.value("far").toDouble();
+    currentSig.aspect = m_frame.value("aspect").toDouble();
+    currentSig.detail = m_frame.value("detail").toDouble();
+    currentSig.archiveOverview = m_frame.value("archiveOverview").toDouble();
+    currentSig.songDetailOpacity = m_frame.value("songDetailOpacity").toDouble();
+    currentSig.hasSongPanelTop = m_frame.value("songPanelTop").isDouble();
+    currentSig.songPanelTop = currentSig.hasSongPanelTop ? m_frame.value("songPanelTop").toDouble() : 0.;
+    currentSig.songPanelTransition = m_frame.value("songPanelTransition").toDouble();
+    currentSig.songPanelOpacity = m_frame.value("songPanelOpacity").toDouble(1.);
+    currentSig.appearanceRevision = m_frame.value("appearanceRevision").toDouble();
+    currentSig.selected = m_frame.value("selected").toInt(-1);
+    currentSig.returningCards = m_frame.value("returningCards").toInt();
+    currentSig.drawsCount = m_frame.value("draws").toArray().size();
+    currentSig.archiveSpineFocus = m_frame.value("archiveSpineFocus").toInt(-1);
+    currentSig.mode = m_frame.value("mode").toString();
+    currentSig.viewer = m_frame.value("viewer").toBool();
+    currentSig.glassCase = m_frame.value("glassCase").toBool();
+    currentSig.mobileHud = m_frame.value("mobileHud").toBool();
+    currentSig.reference = m_frame.value("reference").toBool();
+    currentSig.pendingAnimations = m_frame.value("pendingAnimations").toBool();
+    currentSig.motionRenderLow = m_frame.value("motionRenderLow").toBool();
+    currentSig.archiveSpineLowDetail = m_frame.value("archiveSpineLowDetail").toBool();
+    currentSig.valid = true;
+
+    const auto &prevSig = m_sceneSignatureStruct;
+    bool stable = prevSig.valid && currentSig.mode == prevSig.mode &&
+                  currentSig.viewer == prevSig.viewer && currentSig.glassCase == prevSig.glassCase &&
+                  currentSig.mobileHud == prevSig.mobileHud && currentSig.reference == prevSig.reference &&
+                  currentSig.pendingAnimations == prevSig.pendingAnimations &&
+                  currentSig.motionRenderLow == prevSig.motionRenderLow &&
+                  currentSig.archiveSpineLowDetail == prevSig.archiveSpineLowDetail &&
+                  currentSig.hasSongPanelTop == prevSig.hasSongPanelTop &&
+                  currentSig.selected == prevSig.selected &&
+                  currentSig.returningCards == prevSig.returningCards &&
+                  currentSig.drawsCount == prevSig.drawsCount &&
+                  currentSig.archiveSpineFocus == prevSig.archiveSpineFocus &&
+                  closeEnough(currentSig.appearanceRevision, prevSig.appearanceRevision) &&
+                  closeEnough(currentSig.detail, prevSig.detail) &&
+                  closeEnough(currentSig.aspect, prevSig.aspect) &&
+                  closeEnough(currentSig.fogNear, prevSig.fogNear) &&
+                  closeEnough(currentSig.fogFar, prevSig.fogFar) &&
+                  closeEnough(currentSig.focus, prevSig.focus) &&
+                  closeEnough(currentSig.aperture, prevSig.aperture) &&
+                  closeEnough(currentSig.nearPlane, prevSig.nearPlane) &&
+                  closeEnough(currentSig.farPlane, prevSig.farPlane) &&
+                  closeEnough(currentSig.archiveOverview, prevSig.archiveOverview) &&
+                  closeEnough(currentSig.songDetailOpacity, prevSig.songDetailOpacity) &&
+                  closeEnough(currentSig.songPanelTop, prevSig.songPanelTop) &&
+                  closeEnough(currentSig.songPanelTransition, prevSig.songPanelTransition) &&
+                  closeEnough(currentSig.songPanelOpacity, prevSig.songPanelOpacity) &&
+                  closeEnoughArr(currentSig.eye, prevSig.eye) &&
+                  closeEnoughArr(currentSig.background, prevSig.background) &&
+                  closeEnoughArr(currentSig.fogColor, prevSig.fogColor) &&
+                  closeEnoughArr(currentSig.view, prevSig.view) &&
+                  closeEnoughArr(currentSig.projection, prevSig.projection) &&
+                  m_previousBuffers.size() == scene.drawBuffers.size();
     for (auto it = scene.drawBuffers.begin(); stable && it != scene.drawBuffers.end(); ++it) {
         const auto old = m_previousBuffers.value(it.key());
         stable = equivalent(it->matrices, old.matrices) && equivalent(it->themes, old.themes);
     }
+    if (stable && !m_sceneSignature.isEmpty()) {
+        for (const auto &key : {"archiveSpines", "archiveHudLabels", "archiveIndexItems", "draws"}) {
+            if (!equivalent(m_frame.value(QLatin1String(key)), m_sceneSignature.value(QLatin1String(key)))) {
+                stable = false;
+                break;
+            }
+        }
+    }
     m_stableFrames = stable ? m_stableFrames + 1 : 0;
     if (!stable) {
         ++m_geometryRevision;
+        m_sceneSignature = m_frame;
     }
     if (!stable || scene.changed()) {
         m_sceneSleeping = false;
     }
-    m_sceneSignature = signature;
+    m_sceneSignatureStruct = std::move(currentSig);
     m_previousBuffers = scene.drawBuffers;
     if (m_stableFrames >= 4 && !scene.changed() && m_frame.value("mode") != "boot" &&
         !m_frame.value("pendingAnimations").toBool()) {
@@ -3349,7 +3451,7 @@ void Engine::step(double seconds) {
         m_frame.value("mode") == "detail" && current["kind"] == "song" && !lyricsCoverScene &&
         app->hud.animating(m_animationTime);
     const bool compactHome = compact && m_frame.value("mode") == "archive" && !compactSceneObscured();
-    const auto cover = object["cover"].toString();
+    const auto &cover = stepped.cover;
     const auto coverRevision = host.image(cover).cacheKey();
     const auto &player = app->music.player;
     const auto identity = PlaybackQueue::identity(player.current);
@@ -3419,7 +3521,7 @@ void Engine::step(double seconds) {
     }
     m_coverRevision = coverRevision;
     m_current = current;
-    m_cover = object["cover"].toString();
+    m_cover = stepped.cover;
     // 图片缓存只在 GUI 线程读取，渲染线程通过 cover() 拿这份副本。
     m_coverImage = host.image(m_cover);
     // 图形设备在后台可销毁；仅保存当前与可见归位卡片的图片，供恢复时重建纹理。
@@ -3461,11 +3563,9 @@ void Engine::step(double seconds) {
         entry.admitted = m_admission.isAdmitted(it.key());
         m_musicTextureSnapshot.insert(it.key(), entry);
     }
-    auto commands = object["commands"].toArray();
+    auto commands = stepped.commands;
     bool hudChanged = true;
 #if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
-    // 只比对一次：hudDirtyRect 内部的「公共前缀 + 公共后缀」顺带就能判出「逐条相同」，
-    // 不必再跑一遍 `commands != m_commands` 的深比较——那是同一条命令流的第二遍遍历。
     const double stageWidth = m_height > 0 ? m_width / (m_height / 1080) : 1920;
     const QSizeF stageSize(stageWidth, 1080);
 #ifdef Q_OS_IOS
@@ -3633,7 +3733,7 @@ void Engine::step(double seconds) {
             app->hud.playStartupSound();
         }
     }
-    auto state = object["state"].toObject().toVariantMap();
+    auto state = stepped.state.toVariantMap();
     if (state != m_state) {
         m_state = state;
         const auto loginMethod = m_state.value("loginMethod").toString();
@@ -3643,7 +3743,7 @@ void Engine::step(double seconds) {
         }
         emit stateChanged();
     }
-    auto hits = object["hits"].toArray().toVariantList();
+    auto hits = app->hud.hits.toVariantList();
     if (m_hitsGate.submit(hits, PluginControl::synchronousBlockingDepth() > 0)) {
         m_hits = m_hitsGate.value();
         emit hitsChanged();

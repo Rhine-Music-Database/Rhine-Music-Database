@@ -204,6 +204,9 @@ class Engine : public QObject {
     SceneDrawBuffers drawBuffers() const {
         return scene.drawBuffers;
     }
+    const SceneCameraData &cameraData() const {
+        return scene.cameraData;
+    }
     quint64 geometryRevision() const {
         return m_geometryRevision;
     }
@@ -610,6 +613,25 @@ class Engine : public QObject {
     int m_jitterPhase = 0;
     QPointF m_jitterOffset;
     bool m_temporalResetPending = false;
+    struct SceneFrameSignature {
+        std::array<double, 16> view{};
+        std::array<double, 16> projection{};
+        std::array<double, 3> eye{};
+        std::array<double, 3> background{};
+        std::array<double, 3> fogColor{};
+        double fogNear = 0., fogFar = 0., focus = 0., aperture = 0.;
+        double nearPlane = 0., farPlane = 0., aspect = 0., detail = 0.;
+        double archiveOverview = 0., songDetailOpacity = 0.;
+        double songPanelTop = 0., songPanelTransition = 0., songPanelOpacity = 1.;
+        double appearanceRevision = 0.;
+        int selected = -1, returningCards = 0, drawsCount = 0, archiveSpineFocus = -1;
+        QString mode;
+        bool viewer = false, glassCase = false, mobileHud = false, reference = false;
+        bool pendingAnimations = false, motionRenderLow = false, archiveSpineLowDetail = false;
+        bool hasSongPanelTop = false;
+        bool valid = false;
+    };
+    SceneFrameSignature m_sceneSignatureStruct;
     QJsonObject m_sceneSignature;
     SceneDrawBuffers m_previousBuffers;
     void tick();
