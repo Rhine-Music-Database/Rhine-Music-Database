@@ -1151,8 +1151,11 @@ struct MusicKitChecks {
         if catalog.contains("method: String? = nil") || catalog.contains("httpMethod = method") {
             violations.append("Catalog.swift exposes arbitrary HTTP method (e.g. PUT) through MusicDataRequest")
         }
-        if libraryWrites.contains("/v1/me/ratings/songs/") || libraryWrites.contains("method: \"PUT\"") {
+        if libraryWrites.contains("method: \"PUT\"") || libraryWrites.contains("httpMethod = \"PUT\"") {
             violations.append("LibraryWrites.swift falls back to PUT /v1/me/ratings/songs/ which masks /v1/me/favorites errors")
+        }
+        if !libraryWrites.contains("Catalog.delete(\"/v1/me/ratings/songs/") {
+            violations.append("LibraryWrites.swift must unfavorite songs via Catalog.delete(\"/v1/me/ratings/songs/...\")")
         }
         if backend.contains("/v1/me/ratings/songs/") || backend.contains("method: \"PUT\"") {
             violations.append("AppleMusicImportBackend.swift falls back to PUT /v1/me/ratings/songs/")

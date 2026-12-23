@@ -459,15 +459,12 @@ void MusicLibrary::like(QJsonObject value) {
     QJsonObject request{{"id", value["id"]}, {"like", enabled}};
     if (isAppleMusic()) {
         if (writeLoading) return;
-        if (!enabled) {
-            emit favoriteFeedback(QStringLiteral("已设为喜爱，请在 Apple Music 中取消"));
-            return;
-        }
         const bool addToLibrary =
             host && host->preference(QStringLiteral("apple-add-favorite-songs")) == QLatin1String("on");
         request["inLibrary"] = !value["libraryId"].toString().isEmpty() || hasLikedID(value["id"].toString());
+        request["libraryId"] = value["libraryId"].toString();
         request["addToLibrary"] = addToLibrary;
-        emit favoriteFeedback(QStringLiteral("正在同步喜爱…"));
+        emit favoriteFeedback(enabled ? QStringLiteral("正在同步喜爱…") : QStringLiteral("正在取消喜爱…"));
     }
     mutate("/like", request,
            [update, enabled](QJsonObject body) {
@@ -475,10 +472,11 @@ void MusicLibrary::like(QJsonObject value) {
                update(state == "subscribed" ? true
                     : state == "not-subscribed" ? false
                                                 : enabled);
-           }, [this, request](bool ok) {
+           }, [this, request, enabled](bool ok) {
                if (!isAppleMusic()) return;
-               emit favoriteFeedback(ok ? QStringLiteral("已设为喜爱") : status);
-               if (ok && request["addToLibrary"].toBool() && !request["inLibrary"].toBool()) {
+               emit favoriteFeedback(
+                   ok ? (enabled ? QStringLiteral("已设为喜爱") : QStringLiteral("已取消喜爱")) : status);
+               if (ok && enabled && request["addToLibrary"].toBool() && !request["inLibrary"].toBool()) {
                    refreshPersonalInPlace(1);
                } else if (!ok) {
                    scheduleAppleFavorites();

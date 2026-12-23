@@ -127,6 +127,34 @@ enum LibraryWrites {
                 "/like": "song", "/playlist/subscribe": "playlist",
                 "/artist/sub": "artist", "/album/sub": "album",
             ]
+            if route == "/like" && values["like"] as? Bool == false {
+                // 取消喜爱通过 REST DELETE /v1/me/ratings/... 清除个人评分（rating=1）。
+                if id.hasPrefix("library-") {
+                    let rawLibraryID = try Resources.identifier(String(id.dropFirst(8)))
+                    try await Catalog.delete("/v1/me/ratings/library-songs/\(rawLibraryID)")
+                    return ["state": "not-subscribed"]
+                }
+                let safeID = try Resources.identifier(id)
+                try await Catalog.delete("/v1/me/ratings/songs/\(safeID)")
+                let libraryID = values.text("libraryId")
+                if !libraryID.isEmpty, let rawLibraryID = try? Resources.identifier(libraryID) {
+                    do {
+                        try Task.checkCancellation()
+                        try await Catalog.delete("/v1/me/ratings/library-songs/\(rawLibraryID)")
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        // 目录评分已清除，资料库评分不存在（如 404）或失败时不阻断确认流程。
+                    }
+                }
+                // 204/202 仅代表受理，轮询 inFavorites 确认同步。
+                for delay in [250, 750, 1500] {
+                    try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000)
+                    let states = try await Catalog.favorites("song", [id], catalog)
+                    if states.text(id) == "not-subscribed" { return ["state": "not-subscribed"] }
+                }
+                throw MusicFailure.message("Apple Music 已受理取消喜爱，尚未确认同步，请稍后刷新。")
+            }
             if route == "/like" && id.hasPrefix("library-") {
                 throw MusicFailure.message("此歌曲没有 Apple Music 目录关联，无法设为喜爱。")
             }
