@@ -326,10 +326,26 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
     }
     m_archiveReleaseRequested = false;
     if (m_archiveCurve) {
-        m_archiveOffset = m_archiveCurve->sample(m_time)[0];
+        m_archiveOffset = std::clamp(m_archiveCurve->sample(m_time)[0], 0., maximum);
+        const int curveSelected =
+            rows.isEmpty() ? -1 : std::clamp(int(std::lround(m_archiveOffset / ArchiveRowHeight)), 0, int(rows.size()) - 1);
+        if (curveSelected != m_archiveSelected) {
+            m_archiveSelected = curveSelected;
+            m_archiveSelection = curveSelected;
+        }
         if (m_time >= m_archiveCurve->start + m_archiveCurve->duration) {
-            m_archiveOffset = targetOffset;
+            // 落点以曲线终值为准，支持灵动岛返回顶部等显式滚动终点。
+            const double endValue = m_archiveCurve->sample(m_archiveCurve->start + m_archiveCurve->duration)[0];
+            const double curveTarget =
+                std::clamp(std::round(endValue / ArchiveRowHeight) * ArchiveRowHeight, 0., maximum);
+            m_archiveOffset = curveTarget;
             m_archiveCurve.reset();
+            const int finalSelected =
+                rows.isEmpty() ? -1 : std::clamp(int(std::lround(curveTarget / ArchiveRowHeight)), 0, int(rows.size()) - 1);
+            if (finalSelected != m_archiveSelected) {
+                m_archiveSelected = finalSelected;
+                m_archiveSelection = finalSelected;
+            }
         }
     }
     const double offsetRows = m_archiveOffset / ArchiveRowHeight;

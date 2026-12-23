@@ -134,6 +134,7 @@ class NativeHud : public QObject {
     bool compactLayout() const {
         return m_responsive.compact();
     }
+    bool scrollToTop();
     void action(QString action);
     void showQueueFeedback(bool next, bool queued);
     bool archiveEnterOpensDetails() const;

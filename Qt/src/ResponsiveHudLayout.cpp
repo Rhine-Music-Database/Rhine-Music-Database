@@ -1175,6 +1175,24 @@ void ResponsiveHudLayout::focusDiscoverSection(const QString &id) {
     }
 }
 
+bool ResponsiveHudLayout::scrollToTop() {
+    if (!m_compact || !m_archiveActive || m_archiveCount <= 0 || m_archiveOffset <= .01) {
+        return false;
+    }
+    stopFlick();
+    m_archiveDragging = false;
+    m_archiveReleaseRequested = false;
+    if (m_reduced) {
+        m_archiveCurve.reset();
+        m_archiveOffset = 0.;
+        m_archiveSelected = 0;
+        m_archiveSelection = 0;
+    } else {
+        m_archiveCurve.emplace(m_archiveOffset, 0., 0., m_time, .32);
+    }
+    return true;
+}
+
 bool ResponsiveHudLayout::archiveSnapPending() const {
     if (!m_archiveActive || m_reduced) {
         return false;

@@ -139,6 +139,7 @@ class ResponsiveHudLayout {
     bool stopFlick();
     bool startFlick(double stageVelocity, const QString &discoverRail);
     double advanceFlick();
+    bool scrollToTop();
     bool nearEnd() const;
     bool animating(double time) const;
     double tabIndicator(const QString &group, double target);
@@ -259,6 +260,7 @@ class ResponsiveHudLayout {
     double m_lyricScroll = 0;
     std::optional<double> m_lyricTarget;
     std::optional<UiMotion::ReelCurve> m_lyricCurve;
+    std::optional<UiMotion::ReelCurve> m_scrollCurve;
     PlayerBar::State m_player;
     PlaybackQueueCard::Model m_queue;
     QualityModel m_quality;

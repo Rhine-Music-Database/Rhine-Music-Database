@@ -14679,6 +14679,71 @@ bool checkArchiveGapAndTemporaryNumbering(const QString &root, const QJsonObject
     return true;
 }
 
+static bool checkPortraitScrollToTop(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    MusicLibrary music(&host, content);
+    QJsonArray tracks;
+    for (int i = 1; i <= 12; ++i) {
+        tracks.append(MusicData::item("song", QString::number(900 + i),
+                                      QStringLiteral("Track %1").arg(i), {}, "netease"));
+    }
+    music.lists[0] = tracks;
+    music.selectedLane = 0;
+    music.selectLibraryIndex(6);
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = false;
+    constexpr double width = 393. * 1080. / 852.;
+    const QJsonObject archiveFrame{{"mode", "archive"}, {"detail", 0.}};
+    double time = 10.;
+    hud.draw(archiveFrame, width, time);
+    if (!hud.scrollToTop()) {
+        qCritical() << "Portrait archive scrollToTop should succeed when scrolled past top";
+        return false;
+    }
+    hud.draw(archiveFrame, width, time + .16);
+    hud.draw(archiveFrame, width, time + .40);
+    if (hud.scrollToTop()) {
+        qCritical() << "Portrait archive scrollToTop did not reach top after animation";
+        return false;
+    }
+    if (music.libraryIndex() != 0) {
+        qCritical() << "Portrait archive scrollToTop did not select first track" << music.libraryIndex();
+        return false;
+    }
+    // 选择专辑模式：滚动到底部后调用 scrollToTop 应预览第 0 张专辑。
+    QJsonArray overviewItems;
+    for (int i = 0; i < 8; ++i) {
+        overviewItems.append(QJsonObject{
+            {"id", QString::number(i)},
+            {"title", QStringLiteral("Album %1").arg(i)},
+            {"kind", "album"},
+            {"position", i},
+        });
+    }
+    hud.setArchiveOverviewSelection(5, true, true, overviewItems);
+    int previewed = -1;
+    QObject::connect(&hud, &NativeHud::archiveOverviewPreviewRequested, &hud,
+                     [&previewed](int pos) { previewed = pos; });
+    time += 1.;
+    hud.draw(archiveFrame, width, time);
+    if (!hud.scrollToTop()) {
+        qCritical() << "Archive overview scrollToTop should succeed when scrolled past top";
+        return false;
+    }
+    hud.draw(archiveFrame, width, time + .40);
+    if (previewed != 0) {
+        qCritical() << "Archive overview scrollToTop did not preview index 0, got" << previewed;
+        return false;
+    }
+    // 桌面宽屏不应响应竖屏返回顶部。
+    hud.draw(archiveFrame, 1920., time + 1.);
+    if (hud.scrollToTop()) {
+        qCritical() << "Desktop layout must ignore portrait scrollToTop";
+        return false;
+    }
+    return true;
+}
+
 bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     Host host(root, true);
     const bool settingsSchemaOk = checkSettingsSchema();
@@ -14704,6 +14769,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("desktop settings fade", checkDesktopSettingsFade(host, glyphs, content));
 #endif
     ok &= record("portrait settings", checkPortraitSettings(host, glyphs, content));
+    ok &= record("portrait scroll to top", checkPortraitScrollToTop(root, glyphs, content));
     ok &= record("supersampling settings", checkSupersamplingSettings(host, glyphs, content));
     ok &= record("render scale stepper labels", checkRenderScaleStepper(glyphs));
     ok &= record("play button styles", checkPlayButtonStyles(glyphs));

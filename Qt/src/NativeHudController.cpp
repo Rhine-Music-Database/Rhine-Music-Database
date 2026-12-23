@@ -283,6 +283,24 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
     });
 }
 
+bool NativeHud::scrollToTop() {
+    if (!m_responsive.compact() || onboardingVisible() || playlistImportVisible() ||
+        frame["viewer"].toBool() || lyricsMode || commentsMode) {
+        return false;
+    }
+    const bool archiveHome = (modal.isEmpty() || closing) && frame["mode"] == "archive";
+    if (!archiveHome) {
+        return false;
+    }
+    if (!m_responsive.scrollToTop()) {
+        return false;
+    }
+    if (m_host) {
+        m_host->invalidate();
+    }
+    return true;
+}
+
 /** 歌词模式复用共享播放控制；滚动或操作后重新显示，并重新开始无操作计时。 */
 void NativeHud::revealLyricsControls() {
     if (!m_responsive.compact() || !lyricsMode) {

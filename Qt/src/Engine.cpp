@@ -2119,6 +2119,14 @@ void Engine::dragCompactScroll(double stageDistance, QString discoverRail) {
     wakeCompactScroll();
 }
 
+bool Engine::scrollToTop() {
+    if (!app || !app->hud.scrollToTop()) {
+        return false;
+    }
+    wakeCompactScroll();
+    return true;
+}
+
 void Engine::flickCompactScroll(double stageVelocity, QString discoverRail) {
     if (app->hud.flickCompactScroll(stageVelocity, discoverRail)) {
         wakeCompactScroll();
