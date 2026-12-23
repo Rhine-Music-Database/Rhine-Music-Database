@@ -2248,7 +2248,8 @@ void NativeHud::action(QString value) {
                 }
                 m_scene.mode("detail");
                 music.loadSongWiki();
-                if (SettingsSchema::isDetailAutoplayEnabled(m_host->preference("detail-autoplay"))) {
+                if (SettingsSchema::isDetailAutoplayEnabled(m_host->preference("detail-autoplay")) &&
+                    !music.isCurrentPlaybackTrack(music.current)) {
                     music.play();
                 }
             }

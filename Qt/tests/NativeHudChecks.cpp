@@ -13557,7 +13557,50 @@ static bool checkDetailAutoplayQueue(const QString &root, Glyphs &glyphs, const 
     return check(true, true, "replace", {}, tracks, 1) &&
            check(false, true, "replace", {previous}, tracks, 1) &&
            check(true, true, "append", {previous}, {previous, selected}, 1) &&
-           check(true, false, "replace", {previous}, {previous}, -1);
+           check(true, false, "replace", {previous}, {previous}, -1) &&
+           // 当前播放曲目与目标歌曲一致时，开启“进入详情自动播放”也不得重播或覆盖既有队列。
+           [&] {
+               for (const bool compact : {true, false}) {
+                   Host host(root, true);
+                   host.fixture = [](QString, QJsonObject) {
+                       return QJsonObject{{"body", QJsonObject{{"code", 404}}}};
+                   };
+                   host.offline = false;
+                   host.setPreference("detail-autoplay", "on");
+                   host.setPreference("single-play-mode", "replace");
+                   host.setPreference("archive-disc-action", "details");
+                   MusicLibrary music(&host, content);
+                   music.provider = music.api.provider = "netease";
+                   if (!music.openArchiveSnapshot("Detail autoplay current", tracks, selected, false)) {
+                       return false;
+                   }
+                   const QJsonObject archive{{"mode", "archive"}, {"detail", 1}};
+                   music.frame = archive;
+                   const QJsonArray initialQueue{previous, selected};
+                   music.player.queue.replace(initialQueue, selected);
+                   music.player.current = selected;
+                   QString requestedMode;
+                   HudSceneActions actions;
+                   actions.mode = [&requestedMode](const QString &mode) { requestedMode = mode; };
+                   NativeHud hud(&host, &glyphs, &music, actions);
+                   QObject::connect(&music, &MusicLibrary::modeRequested, &hud,
+                                    [&requestedMode](const QString &mode) { requestedMode = mode; });
+                   hud.reduced = true;
+                   hud.draw(archive, compact ? 393. * 1080 / 852 : 1920., 10.);
+                   if (compact) {
+                       hud.action(getHit(hud.hits, "open")["action"].toString());
+                   } else {
+                       hud.clickArchiveDisc(1);
+                   }
+                   if (requestedMode != "detail" || music.player.queue.items() != initialQueue ||
+                       music.player.queue.index() != 1) {
+                       qCritical() << "Detail autoplay replayed or replaced queue for current track"
+                                   << "compact" << compact << "queue" << music.player.queue.items();
+                       return false;
+                   }
+               }
+               return true;
+           }();
 }
 
 /** 竖屏歌曲页要有「查看封面」入口，点开后操作面板收起。 */
