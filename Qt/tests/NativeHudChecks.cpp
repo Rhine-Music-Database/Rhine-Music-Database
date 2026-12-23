@@ -9507,8 +9507,16 @@ bool checkPortraitQuality(const QString &root, Glyphs &glyphs, const QJsonObject
     hud.reduced = true;
     constexpr double width = 393. * 1080. / 852.;
     const auto disc = host.image(":/hud/quality-disc.png");
-    if (disc.isNull() || disc.pixelColor(disc.width() / 2, disc.height() / 2).alpha() != 0) {
-        qCritical() << "Missing portrait quality disc or opaque center";
+    if (disc.isNull() || disc.width() < 256 || disc.height() < 256 ||
+        disc.pixelColor(disc.width() / 2, disc.height() / 2).alpha() != 0 ||
+        disc.pixelColor(0, 0).alpha() != 0) {
+        qCritical() << "Missing portrait quality disc or invalid transparency";
+        return false;
+    }
+    const auto grooveSample = disc.pixelColor(disc.width() / 4, disc.height() / 2);
+    if (grooveSample.alpha() < 250 || grooveSample.red() > 90 ||
+        grooveSample.red() - grooveSample.blue() > 20) {
+        qCritical() << "Portrait quality disc must be a dark neutral vinyl record" << grooveSample;
         return false;
     }
     QJsonObject detail{{"mode", "detail"}, {"detail", 1.}};
