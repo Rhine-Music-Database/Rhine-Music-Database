@@ -18,6 +18,7 @@
 - 字体回退：`fontconfig`、`fonts-noto-cjk`（构建后执行一次 `fc-cache -f`）
 - Qt 6.12.1 桌面 kit：Core、Gui、Widgets、Qml、Quick、Network、Multimedia、DBus、ShaderTools 与私有头；bundle 会收集 X11/Wayland、imageformats、SQLite、multimedia 等运行插件
 - Node.js 与 npm（插件桥运行时）；未设置 `RHINE_NODE_BINARY` 时，构建产物允许运行时使用 `PATH` 中的 `node`
+- 打包工具：`tar`、`ar`（binutils）与 `zstd`；默认同时生成 `.deb` 和 pacman `.pkg.tar.zst`，不依赖 `dpkg-deb` 或 `makepkg`
 - Flick、Vulkan 头文件、FidelityFX SDK 与 glslang 子模块；glslang 的 `known_good.json` 嵌套依赖需按 CI 固定提交检出
 
 初始化主要子模块：
@@ -37,11 +38,14 @@ npm ci
 flutter pub get
 npm run build:flutter:linux -- --debug --no-pub
 npm run build:flutter:linux -- --no-pub
+# 只构建 bundle，不生成 deb / pacman：追加 --no-package
+# 已有完整 bundle 时可单独重打包：npm run package:linux
 ```
 
 `scripts/build-flutter-linux.cjs` 与 `build:flutter:android` 同结构：
 
 - release 是默认档；`--debug` 出调试包，`--no-pub` 跳过 `pub get`。
+- 默认在完整构建后同时生成 Debian `.deb` 与 Arch Linux pacman `.pkg.tar.zst`；`--no-package` 可跳过，`--skip-qt` 因不是完整产物会自动跳过打包。
 - 本地默认附 `--verbose`（`--silent` 可关），CI 下默认关。
 - `--flutter-only` 只重打 Dart 层并复用上次完整构建的 Qt staging（含 `bin/RhineMusicDatabase`、`bin/RhinePlaybackService`、`bin/rhine-fullmode`、`resources/`、`plugins/`、`qml/`）；改过 Qt 或资源时不要用它。
 - `--skip-qt` 只出 Flutter 层，驻派模式没有 `bin/rhine-fullmode`，仅供诊断。
@@ -53,6 +57,19 @@ npm run build:flutter:linux -- --no-pub
 
 - Debug：`build/linux/x64/debug/bundle/rhine_music_database`
 - Release：`build/linux/x64/release/bundle/rhine_music_database`
+- Debian：`build/linux/x64/<debug|release>/packages/rhine-music-database_<upstream>-1_amd64.deb`
+- pacman：`build/linux/x64/<debug|release>/packages/rhine-music-database-<upstream>-1-x86_64.pkg.tar.zst`
+
+上游版本取 `RHINE_VERSION`（如 `v1.2.3` → `1.2.3`）；未设置时使用 `0.0.0+g<commit>` 开发版标识，两个格式的包版本都追加发行修订号 `-1`。
+
+安装布局：
+
+- `/usr/lib/rhine-music-database/`：完整 bundle（Flutter、Flick、Qt FullMode、Qt 播放服务、插件、QML 与资源）
+- `/usr/bin/rhine_music_database`：指向上述可执行文件的符号链接
+- `/usr/share/applications/rhine-music-database.desktop` 与 `/usr/share/icons/hicolor/256x256/apps/rhine-music-database.png`
+- Debian 许可证/版权信息位于 `/usr/share/doc/rhine-music-database/`；pacman 位于 `/usr/share/licenses/rhine-music-database/`
+
+包元数据声明 GTK 3、GStreamer（含基础/Good/libav 插件）、ALSA、PulseAudio、libusb、OpenGL/EGL/Vulkan、X11/XCB/Wayland、字体与 `xdg-utils` 等运行时依赖；未随包独立 Node 时还会声明 `nodejs` 依赖。
 
 Release bundle 需要包含：
 
@@ -71,7 +88,7 @@ bundle/data/music_bridge/MusicBridge/ios-runtime.cjs
 bundle/data/music_bridge/MusicBridge/worker.cjs
 ```
 
-GitHub Actions 的 `Flutter Build`（`.github/workflows/flutter.yaml`）包含 Linux job，与本地共用 `npm run build:flutter:linux`，并上传压缩后的 `build/linux/x64/release/bundle/` 为 `RMD-linux-x64-bundle` artifact。
+GitHub Actions 的 `Flutter Build`（`.github/workflows/flutter.yaml`）包含 Linux job，与本地共用 `npm run build:flutter:linux`，校验并上传 `.deb`（`RMD-linux-x64-deb`）、pacman 包（`RMD-linux-x64-pacman`）以及压缩后的 `build/linux/x64/release/bundle/`（`RMD-linux-x64-bundle`）。
 
 ### Node 运行时
 
@@ -96,7 +113,7 @@ GitHub Actions 的 `Flutter Build`（`.github/workflows/flutter.yaml`）包含 L
 ### 已知边界
 
 - GStreamer 编解码插件由系统提供，发布包需要自行声明运行时依赖；缺少 H.264 等解码器时会在视频播放阶段返回错误。
-- 当前 Linux 构建产出可重定位 Flutter bundle，不包含 AppImage 打包流程。
+- 当前 Linux 默认产出可重定位 bundle、Debian `.deb` 与 pacman `.pkg.tar.zst`，不包含 AppImage 打包流程。
 - 真实音频输出仍依赖系统 PipeWire / PulseAudio / ALSA 配置；构建与离线测试不能替代硬件验收。
 
 ## 验证
@@ -119,6 +136,7 @@ flutter test --no-pub \
 
 flutter test --no-pub integration_test/linux_video_player_test.dart -d linux -r expanded
 node --test scripts/test-flick-patches.cjs scripts/test-cli-terminal.cjs
+npm run test:linux-package
 npm run check:provider-literals
 python3 scripts/check-qt-project.py
 ```
