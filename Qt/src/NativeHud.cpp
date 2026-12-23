@@ -581,6 +581,14 @@ QRectF NativeHud::detailBounds(double width) const {
 }
 QJsonObject NativeHud::state() const {
     auto result = desktopSettingsOpen() || spotlightSearchOpen() ? sourceState() : m_responsive.state(sourceState());
+    if (m_responsive.compact() && !desktopSettingsOpen() && !spotlightSearchOpen()) {
+        if (m_responsive.showsSongPage()) {
+            result["songPanelOpacity"] = m_mobileTransition.songPanelOpacity();
+        } else if (m_mobileTransition.retainingSongPanel()) {
+            result["songPanelRetain"] = true;
+            result["songPanelOpacity"] = m_mobileTransition.songPanelOpacity();
+        }
+    }
     if (!m_onboardingPage.isEmpty()) {
         result["onboarding"] = onboardingState();
     }

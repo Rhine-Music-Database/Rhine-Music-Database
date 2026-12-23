@@ -58,9 +58,9 @@ vec4 effect() {
     }
     // 手机控制面板：上缘渐变过渡到下部亚克力，场景只在面板内被磨砂。
     // backend = (Y 翻转, 面板顶, 过渡高度, 手机布局)；桌面布局不进入本分支。
-    if (backend.w > 0.5 && backend.y > 0.0) {
+    if (backend.w > 0.5 && backend.y > 0.0 && emissionColor.w > 0.001) {
         float transition = max(backend.z, .001);
-        float fade = smoothstep(backend.y - transition, backend.y, v_uv.y);
+        float fade = smoothstep(backend.y - transition, backend.y, v_uv.y) * saturate(emissionColor.w);
         if (fade > 0.0) {
             // 直接读取 1/4 分辨率两趟可分离高斯预模糊纹理，消除稀疏网格采样的条纹混叠。
             vec3 frosted = outputColor(aces(texture(frostedColor, rtUV(v_uv)).rgb, mix(.76, .98, theme)));

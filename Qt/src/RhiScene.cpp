@@ -1080,7 +1080,7 @@ class Renderer {
         if (focusedSpine >= 0) {
             tint = paper(focusedSpine);
         }
-        g.emissionColor = {tint.redF(), tint.greenF(), tint.blueF(), 1.f};
+        g.emissionColor = {tint.redF(), tint.greenF(), tint.blueF(), g.emissionColor.w()};
         glassNeighbors.resize(rack.ids.size());
         for (qsizetype i = 0; i < rack.ids.size(); ++i) {
             const int neighbor = glassNeighborSpines.at(i);
@@ -2117,6 +2117,8 @@ class Renderer {
             }
         }
         const float lightPower = hasEmitter && f["opticalLightEnabled"].toBool(true) ? 1.f : 0.f;
+        const float panelOpacity =
+            f.contains("songPanelOpacity") ? std::clamp(n(f, "songPanelOpacity"), 0.f, 1.f) : 1.f;
         return {matrix(f["view"].toArray()),
                 projection,
                 {},
@@ -2135,7 +2137,7 @@ class Renderer {
                 emitter.inverted(),
                 // 查看封面页不再叠加原版像素，光照强度无需再压低，否则整页偏暗发平。
                 {lightPower, 1.f, 0.62f, lightPower * selectedGlow},
-                {1.f, 0.72f, 0.38f, 1.f},
+                {1.f, 0.72f, 0.38f, panelOpacity},
                 {normalAtlasRgba8 ? 1.f : 0.f, n(f, "archiveOverview"),
                  float(sceneViewport.width()) / size.width(), float(sceneViewport.height()) / size.height()}};
     }
@@ -4751,7 +4753,9 @@ class Renderer {
             velocityPass(cb, data, frame, jitter);
         }
 #endif
-        needFrostPanel = frame["mobileHud"].toBool() && n(frame, "songPanelTop") > 0.f;
+        const float panelOpacity =
+            frame.contains("songPanelOpacity") ? std::clamp(n(frame, "songPanelOpacity"), 0.f, 1.f) : 1.f;
+        needFrostPanel = frame["mobileHud"].toBool() && n(frame, "songPanelTop") > 0.f && panelOpacity > 0.001f;
         composite(cb, finalTarget ? finalTarget : target.rt);
         const double compositeMs = markCpu();
         if (traceCpu && traceLast >= 7'000'000) {

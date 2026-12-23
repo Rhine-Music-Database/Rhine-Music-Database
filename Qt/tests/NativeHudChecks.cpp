@@ -14819,6 +14819,85 @@ static bool checkPortraitScrollToTop(const QString &root, Glyphs &glyphs, const 
     return true;
 }
 
+static bool checkPortraitFrostRetain(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    MusicLibrary music(&host, content);
+    music.current = QJsonObject{{"key", "frost-track"},
+                                {"id", "frost-track"},
+                                {"kind", "song"},
+                                {"title", "Test Song"},
+                                {"artist", "Test Artist"},
+                                {"album", "Test Album"}};
+    music.player.current = music.current;
+    music.player.state["playing"] = true;
+    music.player.state["durationMs"] = 180000;
+    music.player.state["positionMs"] = 30000;
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = false;
+    hud.dark = true;
+    const double stageWidth = 393. * 1080. / 852.;
+    const auto draw = [&](const QString &mode, double detail, double time) {
+        QJsonObject frame{{"mode", mode}, {"detail", detail}, {"viewer", false}, {"glassCase", false}};
+        hud.draw(frame, stageWidth, time);
+    };
+
+    // 1. 稳定停留在紧凑竖屏播放详情页：songPanelOpacity 为 1，无 retain。
+    draw("detail", 1.0, 0.1);
+    auto state = hud.state();
+    if (state["songPanelRetain"].toBool() || std::abs(state["songPanelOpacity"].toDouble(-1.) - 1.0) > .01) {
+        qCritical() << "Portrait detail should have songPanelOpacity=1 without retain" << state;
+        return false;
+    }
+
+    // 2. 返回资料库途中（detail 从 0.85 -> 0.45）：保留磨砂蒙版，透明度随 detail 平滑下降。
+    draw("archive", 0.85, 0.2);
+    state = hud.state();
+    const double op85 = state["songPanelOpacity"].toDouble(-1.);
+    if (!state["songPanelRetain"].toBool() || std::abs(op85 - 0.85) > .02) {
+        qCritical() << "Returning to archive at detail=0.85 should retain frost with opacity~0.85" << state;
+        return false;
+    }
+    draw("archive", 0.45, 0.3);
+    state = hud.state();
+    const double op45 = state["songPanelOpacity"].toDouble(-1.);
+    if (!state["songPanelRetain"].toBool() || std::abs(op45 - 0.45) > .02 || op45 >= op85) {
+        qCritical() << "Returning to archive at detail=0.45 should fade frost monotonically" << state;
+        return false;
+    }
+
+    // 3. 返回完成（detail=0）：清除 songPanelRetain，透明度归零（或字段移除）。
+    draw("archive", 0.0, 0.4);
+    state = hud.state();
+    if (state["songPanelRetain"].toBool() || state["songPanelOpacity"].toDouble(0.) > .001) {
+        qCritical() << "Settled archive should clear songPanelRetain and zero opacity" << state;
+        return false;
+    }
+
+    // 4. 开启减弱动态：返回资料库时不残留 songPanelRetain。
+    hud.reduced = true;
+    draw("detail", 1.0, 0.5);
+    draw("archive", 0.5, 0.6);
+    state = hud.state();
+    if (state["songPanelRetain"].toBool() || state["songPanelOpacity"].toDouble(0.) > .001) {
+        qCritical() << "Reduced motion should not retain song panel frost" << state;
+        return false;
+    }
+
+    // 5. 桌面宽屏不受影响。
+    hud.reduced = false;
+    QJsonObject desktopFrame{{"mode", "detail"}, {"detail", 1.0}, {"viewer", false}, {"glassCase", false}};
+    hud.draw(desktopFrame, 1920., 0.7);
+    desktopFrame["mode"] = "archive";
+    desktopFrame["detail"] = 0.5;
+    hud.draw(desktopFrame, 1920., 0.8);
+    state = hud.state();
+    if (state["songPanelRetain"].toBool() || state.contains("songPanelOpacity")) {
+        qCritical() << "Desktop layout should not set songPanelRetain or songPanelOpacity" << state;
+        return false;
+    }
+    return true;
+}
+
 bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     Host host(root, true);
     const bool settingsSchemaOk = checkSettingsSchema();
@@ -14845,6 +14924,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
 #endif
     ok &= record("portrait settings", checkPortraitSettings(host, glyphs, content));
     ok &= record("portrait scroll to top", checkPortraitScrollToTop(root, glyphs, content));
+    ok &= record("portrait frost retain", checkPortraitFrostRetain(root, glyphs, content));
     ok &= record("supersampling settings", checkSupersamplingSettings(host, glyphs, content));
     ok &= record("render scale stepper labels", checkRenderScaleStepper(glyphs));
     ok &= record("play button styles", checkPlayButtonStyles(glyphs));

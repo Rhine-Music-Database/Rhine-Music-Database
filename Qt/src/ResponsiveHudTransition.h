@@ -22,6 +22,12 @@ class ResponsiveHudTransition {
     bool active(double time) const {
         return time < m_start + .46 || m_sceneRunning || (m_returning && m_drag > .5);
     }
+    double songPanelOpacity() const {
+        return m_lastSongPanelOpacity;
+    }
+    bool retainingSongPanel() const {
+        return m_sceneRunning && !m_enteringScene && m_lastSongPanelOpacity > .001;
+    }
     bool needsBackground(const QString &key) const {
         // 音质页使用短距离淡入淡出，铺设不透明纸色底会导致进入或退出瞬间闪白/闪色。
         if (key.startsWith("quality:") || m_key.startsWith("quality:")) {
@@ -56,6 +62,7 @@ class ResponsiveHudTransition {
             m_start = -1;
             m_sceneRunning = false;
             m_followScene = false;
+            m_lastSongPanelOpacity = scenePage == ScenePage::Song ? 1. : 0.;
             m_old = {};
             m_oldGlass.clear();
             if (m_drag > 0) {
@@ -80,6 +87,7 @@ class ResponsiveHudTransition {
         if (m_key.isEmpty()) {
             m_key = key;
             m_scenePage = scenePage;
+            m_lastSongPanelOpacity = scenePage == ScenePage::Song ? 1. : 0.;
             m_last = commands;
             if (glassSurfaces) {
                 m_lastGlass = *glassSurfaces;
@@ -131,6 +139,12 @@ class ResponsiveHudTransition {
             }
         }
         m_sceneRunning = m_followScene && progress < 1;
+        if (m_sceneRunning) {
+            m_lastSongPanelOpacity =
+                m_enteringScene ? std::clamp(progress, 0., 1.) : std::clamp(1. - progress, 0., 1.);
+        } else {
+            m_lastSongPanelOpacity = scenePage == ScenePage::Song ? 1. : 0.;
+        }
         if (progress >= 1 && m_drag == 0) {
             // 稳态保留原数组的隐式共享，不逐条复制或添加无效变换。
             m_old = {};
@@ -226,6 +240,7 @@ class ResponsiveHudTransition {
     double m_start = -1;
     double m_drag = 0;
     double m_lastTime = 0;
+    double m_lastSongPanelOpacity = 0.;
     bool m_fromQuality = false;
     bool m_fromPage = false;
     bool m_toPage = false;

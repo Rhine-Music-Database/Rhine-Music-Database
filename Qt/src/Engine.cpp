@@ -3224,6 +3224,7 @@ void Engine::step(double seconds) {
 #endif
     const auto previousPanelTop = m_frame.value("songPanelTop");
     const auto previousPanelTransition = m_frame.value("songPanelTransition");
+    const auto previousPanelOpacity = m_frame.value("songPanelOpacity");
 #ifdef Q_OS_WIN
     const bool bootGeometryChanged = waitingForBootGeometry(m_frame) != waitingForBootGeometry(scene.frame);
 #endif
@@ -3249,10 +3250,15 @@ void Engine::step(double seconds) {
     const auto hudState = object["state"].toObject();
     if (hudState["compactLayout"].toBool()) {
         m_frame["mobileHud"] = true;
-        const bool retainPanelMask = keepFrozen && !hudState.value("songPanelTop").isDouble();
+        const bool retainFrozenMask = keepFrozen && !hudState.value("songPanelTop").isDouble();
+        const bool retainTransitionMask =
+            hudState.value("songPanelRetain").toBool() && !hudState.value("songPanelTop").isDouble();
+        const bool retainPanelMask = retainFrozenMask || retainTransitionMask;
         m_frame["songPanelTop"] = retainPanelMask ? previousPanelTop : hudState.value("songPanelTop");
-        m_frame["songPanelTransition"] = retainPanelMask ? previousPanelTransition
-                                                        : hudState.value("songPanelTransition");
+        m_frame["songPanelTransition"] =
+            retainPanelMask ? previousPanelTransition : hudState.value("songPanelTransition");
+        m_frame["songPanelOpacity"] =
+            retainFrozenMask ? previousPanelOpacity : hudState.value("songPanelOpacity").toDouble(1.);
     }
     // 本帧刚切进 detail 时，tick() 开头看到的还是上一帧的 archive；不在这里重算，
     // 帧末的休眠判定就会用 false 把 timer 停掉，再也没有下一帧。
@@ -5236,7 +5242,7 @@ bool Engine::runPortraitFrostBlurChecks(const QString &root) {
         return pass;
     };
 
-    const auto renderDuoDetail = [&](bool glassCase, const QString &tag) {
+    const auto renderDuoDetail = [&](bool glassCase, const QString &tag, double panelOpacity = 1.0) {
         constexpr int duoWidth = 466;
         constexpr int duoHeight = 678;
         constexpr double duoTrailingPoints = 84.;
@@ -5255,6 +5261,7 @@ bool Engine::runPortraitFrostBlurChecks(const QString &root) {
         frame["mobileHud"] = true;
         frame["songPanelTop"] = 273.5 / duoHudHeight;
         frame["songPanelTransition"] = 40.0 / duoHudHeight;
+        frame["songPanelOpacity"] = panelOpacity;
         frame["aspect"] = double(duoWidth) / double(duoHeight);
 
         const QJsonObject item{{"key", QStringLiteral("frost-check")},
@@ -5277,6 +5284,41 @@ bool Engine::runPortraitFrostBlurChecks(const QString &root) {
     }
     ok &= checkBandNoGhosting(glassDuo, QStringLiteral("duo-glass-mid"), 0.36, 0.38);
     ok &= checkBandNoGhosting(glassDuo, QStringLiteral("duo-glass-low"), 0.40, 0.44);
+
+    // 验证 songPanelOpacity 平滑淡出：0.0 与 1.0 在面板内部应存在可测差异，且 0.5 介于两者之间。
+    const QImage glassHalf = renderDuoDetail(true, QStringLiteral("glass-half"), 0.5);
+    const QImage glassOff = renderDuoDetail(true, QStringLiteral("glass-off"), 0.0);
+    if (glassHalf.isNull() || glassOff.isNull()) {
+        qCritical() << "[frost-blur] Failed to render Duo glass opacity transition images";
+        return false;
+    }
+    const auto bandDiff = [](const QImage &a, const QImage &b, double y0, double y1) {
+        double sum = 0.0;
+        int count = 0;
+        const int startY = std::clamp(int(a.height() * y0), 0, a.height());
+        const int endY = std::clamp(int(a.height() * y1), startY, a.height());
+        for (int y = startY; y < endY; ++y) {
+            for (int x = 0; x < a.width(); x += 2) {
+                const QRgb pa = a.pixel(x, y);
+                const QRgb pb = b.pixel(x, y);
+                sum += std::abs(qRed(pa) - qRed(pb)) + std::abs(qGreen(pa) - qGreen(pb)) +
+                       std::abs(qBlue(pa) - qBlue(pb));
+                count += 3;
+            }
+        }
+        return count > 0 ? sum / count : 0.0;
+    };
+    const double diffFullOff = bandDiff(glassDuo, glassOff, 0.42, 0.90);
+    const double diffHalfOff = bandDiff(glassHalf, glassOff, 0.42, 0.90);
+    const double diffFullHalf = bandDiff(glassDuo, glassHalf, 0.42, 0.90);
+    const bool opacityOk = diffFullOff > 1.0 && diffHalfOff > 0.2 && diffFullHalf > 0.2;
+    qInfo().noquote() << QStringLiteral(
+                             "[frost-blur] opacity-fade full-off=%1 half-off=%2 full-half=%3 %4")
+                             .arg(diffFullOff, 0, 'f', 2)
+                             .arg(diffHalfOff, 0, 'f', 2)
+                             .arg(diffFullHalf, 0, 'f', 2)
+                             .arg(opacityOk ? QStringLiteral("PASS") : QStringLiteral("FAIL"));
+    ok &= opacityOk;
 
     const QImage classicDuo = renderDuoDetail(false, QStringLiteral("classic"));
     if (classicDuo.isNull()) {
