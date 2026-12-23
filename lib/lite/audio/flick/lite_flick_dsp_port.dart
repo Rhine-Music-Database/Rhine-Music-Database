@@ -652,9 +652,9 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
       );
       if (payload.audioRestorationEnabled) {
         if (restorationActive) {
-          applied.add('音频修复');
+          applied.add('音频重构');
         } else {
-          skipped.add('音频修复仅在 DAC 独占且输出不低于 48 kHz/24-bit 时生效');
+          skipped.add('音频重构仅在 DAC 独占且输出不低于 48 kHz/24-bit 时生效');
         }
       }
 

@@ -221,7 +221,9 @@ void main() {
     final LiteAudioToggleRow row = tester.widget<LiteAudioToggleRow>(toggle);
     expect(row.enabled, isFalse);
     expect(row.value, isFalse);
-    expect(find.text('当前构建未包含音频修复模型，开关已锁定为关闭'), findsOneWidget);
+    expect(find.text('音频重构'), findsOneWidget);
+    expect(find.text('高频重构'), findsOneWidget);
+    expect(find.text('当前构建未包含音频重构模型，开关已锁定为关闭'), findsOneWidget);
     await tester.tap(toggle);
     await tester.pump(const Duration(milliseconds: 120));
     expect(link.config.audioRestoration.enabled, isFalse);

@@ -629,7 +629,7 @@ try {
     }
     if (!soundExModelAvailable) {
         console.warn(
-            '\n警告：未在 third_party/soundex/soundex-live.bin 检测到有效音频修复模型，LiteMode 音频修复开关已关闭并置灰。',
+            '\n警告：未在 third_party/soundex/soundex-live.bin 检测到有效音频重构模型，LiteMode 音频重构开关已关闭并置灰。',
         );
     }
 }

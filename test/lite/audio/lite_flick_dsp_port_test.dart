@@ -620,7 +620,7 @@ void main() {
       ),
     );
     expect(backend.audioRestorationEnabled, isTrue);
-    expect(status.applied, contains('音频修复'));
+    expect(status.applied, contains('音频重构'));
   });
 
   test('audio restoration reports route or model unavailability', () async {
@@ -640,7 +640,7 @@ void main() {
       ),
     );
     expect(backend.audioRestorationEnabled, isTrue);
-    expect(status.skipped, contains('音频修复仅在 DAC 独占且输出不低于 48 kHz/24-bit 时生效'));
+    expect(status.skipped, contains('音频重构仅在 DAC 独占且输出不低于 48 kHz/24-bit 时生效'));
   });
 }
 
