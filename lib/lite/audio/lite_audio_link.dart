@@ -13,6 +13,7 @@ import 'lite_audio_dsp.dart';
 import 'lite_audio_fade.dart';
 import 'lite_audio_models.dart';
 import 'lite_audio_ports.dart';
+import 'lite_audio_spectrogram.dart';
 
 typedef _CommitOutcome = ({
   bool success,
@@ -31,6 +32,7 @@ class LiteAudioLink extends ChangeNotifier {
     this.fadeDurationMs,
     this.streamInfoPollingEnabled = true,
     this.restorationModelAvailable = kLiteAudioRestorationModelAvailable,
+    this.spectrogram,
   });
 
   final BasicAudioPort audio;
@@ -41,6 +43,7 @@ class LiteAudioLink extends ChangeNotifier {
   final int? fadeDurationMs;
   final bool streamInfoPollingEnabled;
   final bool restorationModelAvailable;
+  final LiteAudioSpectrogramPort? spectrogram;
 
   LiteAudioConfig _config = const LiteAudioConfig();
   LiteAudioConfig _lastStableConfig = const LiteAudioConfig();

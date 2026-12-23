@@ -95,6 +95,20 @@ class LiteAudioChannel(
                     }
                     result.success(active)
                 }
+                "audioSpectrogramSetActive" -> {
+                    val active =
+                        (call.arguments as? Map<*, *>)?.get("active") == true
+                    val applied = runCatching {
+                        FlickEngine().nativeSetAudioSpectrogramActive(active)
+                    }.getOrDefault(false)
+                    result.success(applied)
+                }
+                "audioSpectrogramFrame" -> {
+                    val frame = runCatching {
+                        FlickEngine().nativeGetAudioSpectrogramFrame()
+                    }.getOrNull()
+                    result.success(frame)
+                }
                 "configureEngine" -> {
                     val arguments = call.arguments as? Map<*, *>
                     val engine = arguments?.get("engine") as? String ?: "androidManaged"
@@ -194,6 +208,7 @@ class LiteAudioChannel(
     fun detach() {
         detached = true
         lifecycleEpoch += 1
+        runCatching { FlickEngine().nativeSetAudioSpectrogramActive(false) }
         methodChannel.setMethodCallHandler(null)
         uac2.detach()
         releaseEffects()

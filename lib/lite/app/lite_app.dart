@@ -37,6 +37,7 @@ import '../../provider/provider_service.dart';
 import '../navigation/lite_navigation.dart';
 import '../audio/lite_audio_link.dart';
 import '../audio/lite_audio_ports.dart';
+import '../audio/lite_audio_spectrogram.dart';
 import '../audio/pages/lite_audio_settings_page.dart';
 import '../audio/flick/lite_flick_audio_port.dart';
 import '../audio/flick/lite_flick_dsp_port.dart';
@@ -107,6 +108,7 @@ class _LiteAppState extends State<LiteApp> {
     storage: _port,
     dsp: _flickDsp,
     uac2: MethodChannelLiteUac2(),
+    spectrogram: MethodChannelLiteAudioSpectrogram(),
   );
   late final BasicPlayerPreferences _preferences = BasicPlayerPreferences(
     _port,
