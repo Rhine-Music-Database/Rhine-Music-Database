@@ -1569,7 +1569,10 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
         settingsScroll = *scroll;
     }
     QString pageKey = modal + ":" + frame["mode"].toString();
-    if (commentsMode && modal.isEmpty()) {
+    if (modal == "quality" && m_qualityFromSettings) {
+        // 从设置页进入音质页时复用设置子页横向转场，避免触发全屏纵移过渡。
+        pageKey = "quality-settings:" + frame["mode"].toString();
+    } else if (commentsMode && modal.isEmpty()) {
         pageKey = "comments";
     } else if (modal.isEmpty() && frame["mode"] == "detail") {
         // 歌曲详情与歌词是同一个播放器页面的两种模式；

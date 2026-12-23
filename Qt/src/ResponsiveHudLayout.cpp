@@ -91,7 +91,9 @@ void ResponsiveHudLayout::revealSearchRow(double top, double bottom, double view
 void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const QJsonObject &source,
                                   const QString &scope, Glyphs &glyphs,
                                   QVector<HudGlassSurface> *glassSurfaces) {
-    if (!m_settings) {
+    const auto modal = source["modal"].toString();
+    const bool qualityFromSettings = modal == "quality" && m_quality.fromSettings;
+    if (!m_settings && !qualityFromSettings) {
         m_settingsDepth = -1;
         m_settingsTransitionStart = -1.;
     }
@@ -101,7 +103,6 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     if (!m_compact) {
         return;
     }
-    const auto modal = source["modal"].toString();
     if (modal != "discover") {
         m_discoverSwipeZones = {};
     }
@@ -211,7 +212,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     const double glassDockHeight = lyric ? ImmersiveGlassFooterHeight : glassFooterHeight();
     if (songPage) {
         c.contentBottom = m_height;
-    } else if (quality) {
+    } else if (quality && !qualityFromSettings) {
         c.contentBottom = m_height;
         c.setInteractionBottom(m_height - BottomGestureInset);
     } else if (queuePage) {
@@ -279,6 +280,27 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
     }
     const double infoTop = m_song ? m_songLayout.infoTop : TopSafeInset + 56.;
     const double lyricsTop = m_song ? m_songLayout.lyricsTop : infoTop + 56.;
+    // 从设置页进入音质页时复用设置子页的横向滑入与透明度曲线，底栏保持固定。
+    double qualitySlideRemaining = 0.;
+    if (qualityFromSettings) {
+        constexpr int depth = 2;
+        if (m_reduced || m_settingsDepth < 0) {
+            m_settingsTransitionStart = -1.;
+        } else if (depth != m_settingsDepth) {
+            m_settingsDirection = depth > m_settingsDepth ? 1. : -1.;
+            m_settingsTransitionStart = m_time;
+        }
+        m_settingsDepth = depth;
+        const double progress =
+            std::clamp((m_time - m_settingsTransitionStart) / SettingsTransitionDuration, 0., 1.);
+        qualitySlideRemaining = std::pow(1. - progress, 3);
+    }
+    const auto qualitySlideHitsStart = c.hits.size();
+    if (qualitySlideRemaining > 0.) {
+        c.save();
+        c.alpha(1. - qualitySlideRemaining);
+        c.translate(m_settingsDirection * 32. * qualitySlideRemaining, 0.);
+    }
     if (songPage) {
         auto navigationMeta = c.ink;
         navigationMeta[3] = .82;
@@ -337,6 +359,15 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             auto hit = c.hits[index].toObject();
             if (hit["action"] == "close-modal") {
                 hit["action"] = "mobile:mine";
+                c.hits[index] = hit;
+            }
+        }
+    }
+    if (modal == "quality" && qualityFromSettings) {
+        for (int index = 0; index < c.hits.size(); ++index) {
+            auto hit = c.hits[index].toObject();
+            if (hit["action"] == "close-modal") {
+                hit["action"] = "quality:back";
                 c.hits[index] = hit;
             }
         }
@@ -436,12 +467,19 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             c.field("compactScrollRect", {0, lyricsTop, 393, std::max(0., bottom - lyricsTop)});
         }
     }
+    if (qualitySlideRemaining > 0.) {
+        c.restore();
+        // 横向滑入期间屏蔽未到位控件的命中，防止误触。
+        while (c.hits.size() > qualitySlideHitsStart) {
+            c.hits.removeLast();
+        }
+    }
     if (songPage) {
         if (!lyricVisual) {
             const double visibleTop = m_songLayout.panelTop;
             c.field("playerBounds", {0, visibleTop, 393, m_height - visibleTop});
         }
-    } else if (!queuePage && !quality) {
+    } else if (!queuePage && (!quality || qualityFromSettings)) {
         QString activeTab;
         if (home) {
             activeTab = QStringLiteral("home");
@@ -451,7 +489,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             activeTab = QStringLiteral("search");
         } else if (modal == "saved") {
             activeTab = QStringLiteral("saved");
-        } else if (modal == "settings" || modal == "tuning") {
+        } else if (modal == "settings" || modal == "tuning" || qualityFromSettings) {
             activeTab = QStringLiteral("settings");
         }
         player(c, lyric, activeTab, source["glassSeekFocus"].toDouble(), nativeTabs,

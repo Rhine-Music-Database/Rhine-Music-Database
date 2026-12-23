@@ -9608,6 +9608,41 @@ bool checkPortraitQuality(const QString &root, Glyphs &glyphs, const QJsonObject
         return false;
     }
     hud.closeModal();
+    // 从设置页（播放与音频分类）进入音质页：使用设置页横向滑入动画，返回时回到原设置页而非资料库首页。
+    hud.reduced = false;
+    const QJsonObject archiveFrame{{"mode", "archive"}, {"detail", 0.}};
+    hud.draw(archiveFrame, width, ++time);
+    hud.action("settings");
+    hud.draw(archiveFrame, width, ++time);
+    hud.action("settings:category:playback");
+    hud.draw(archiveFrame, width, time + .5);
+    if (hud.modal != "settings") {
+        qCritical() << "Settings playback category did not stay open" << hud.modal;
+        return false;
+    }
+    hud.action("quality:open");
+    hud.draw(archiveFrame, width, time + .51);
+    hud.draw(archiveFrame, width, time + .63);
+    const double qualitySlide = hudTextOpacity(hud.commands, "播放音质");
+    if (qualitySlide <= 0. || qualitySlide >= 1. || !hasAction(hud.hits, "settings")) {
+        qCritical() << "Quality page from settings did not use settings slide transition with bottom bar"
+                    << qualitySlide << hud.hits;
+        return false;
+    }
+    hud.draw(archiveFrame, width, time + .9);
+    const auto backHit = getHit(hud.hits, "quality:back");
+    if (backHit.isEmpty()) {
+        qCritical() << "Quality page opened from settings must expose quality:back" << hud.hits;
+        return false;
+    }
+    hud.action(backHit["action"].toString());
+    hud.draw(archiveFrame, width, time + .95);
+    if (hud.modal != "settings") {
+        qCritical() << "Quality back from settings did not return to settings" << hud.modal;
+        return false;
+    }
+    hud.closeModal();
+    hud.reduced = true;
     music->provider = "local";
     music->api.provider = "local";
     hud.draw(detail, width, ++time);

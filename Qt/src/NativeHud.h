@@ -108,6 +108,8 @@ class NativeHud : public QObject {
     QVector<HudGlassSurface> glassSurfaces;
     QJsonObject state() const;
     bool m_playlistImportVisible = false;
+    bool m_qualityFromSettings = false;
+    double m_qualityReturnScroll = 0.;
     bool playlistImportVisible() const {
         return m_playlistImportVisible;
     }

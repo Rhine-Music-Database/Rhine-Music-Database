@@ -354,6 +354,9 @@ void NativeHud::openModal(QString kind, bool returning) {
     if (modal == "confirm" && kind != modal) {
         m_confirm = {};
     }
+    if (kind != "quality") {
+        m_qualityFromSettings = false;
+    }
     if (kind == "search") {
         clearPlaylistSearchScope();
         m_searchTag.clear();
@@ -2332,7 +2335,22 @@ void NativeHud::action(QString value) {
         }
         music.player.setQuality(cycle(qualities, music.player.quality));
     } else if (value == "quality:open") {
+        if (modal == "settings" && !closing) {
+            m_qualityFromSettings = true;
+            m_qualityReturnScroll = settingsScroll;
+        } else {
+            m_qualityFromSettings = false;
+        }
         openModal("quality");
+    } else if (value == "quality:back") {
+        if (m_qualityFromSettings) {
+            const double returnScroll = m_qualityReturnScroll;
+            openModal("settings", true);
+            settingsScroll = returnScroll;
+            m_host->invalidate();
+        } else {
+            closeModal();
+        }
     } else if (value.startsWith("quality:set:")) {
         music.player.setQuality(value.mid(12));
     } else if (value == "disc-rotation") {
@@ -2741,6 +2759,8 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
             action("desktop-lyrics:back");
         } else if (modal == "audio-cache") {
             action("audio-cache:back");
+        } else if (modal == "quality" && m_qualityFromSettings) {
+            action("quality:back");
 #ifdef Q_OS_MACOS
         } else if (modal == "menu-bar-lyrics") {
             action("menu-bar-lyrics:back");
