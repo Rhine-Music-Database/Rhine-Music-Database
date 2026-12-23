@@ -9561,6 +9561,23 @@ bool checkPortraitQuality(const QString &root, Glyphs &glyphs, const QJsonObject
                 return false;
             }
         }
+        if (theme == "glass") {
+            // 透明主题音质页稳态必须是不透明深色底板，避免透出 3D 场景变成半透明页面。
+            const auto bg = hud.commands.size() > 2 ? hud.commands.at(2).toArray() : QJsonArray{};
+            bool hasOpaquePaper = false;
+            for (const auto &item : hud.commands) {
+                const auto cmd = item.toArray();
+                if (cmd.size() >= 6 && cmd.at(0) == "fill" &&
+                    cmd.at(1).toArray() == ResponsiveHudCanvas::paperColor(true, true)) {
+                    hasOpaquePaper = true;
+                    break;
+                }
+            }
+            if (!hasOpaquePaper) {
+                qCritical() << "Glass quality page steady state must fill opaque paper background" << bg;
+                return false;
+            }
+        }
         hud.action("close-modal");
         hud.draw(detail, width, ++time);
         if (!hud.modal.isEmpty() || !hasAction(hud.hits, "quality:open")) {
@@ -9569,12 +9586,28 @@ bool checkPortraitQuality(const QString &root, Glyphs &glyphs, const QJsonObject
         }
     }
     hud.reduced = false;
+    const auto isOpaquePaperFill = [&](const QJsonArray &cmds, bool glassCase) {
+        if (cmds.isEmpty()) {
+            return false;
+        }
+        const auto first = cmds.at(0).toArray();
+        return first.size() >= 6 && first.at(0) == "fill" &&
+               first.at(1).toArray() == ResponsiveHudCanvas::paperColor(hud.dark, glassCase);
+    };
     hud.action("quality:open");
     hud.draw(detail, width, ++time);
     hud.draw(detail, width, time + .23);
+    if (hud.qualityFromSettings()) {
+        qCritical() << "Quality page opened from player must not report qualityFromSettings";
+        return false;
+    }
     const double entering = hudTextOpacity(hud.commands, "播放音质");
     if (entering <= 0. || entering >= 1. || !hud.hits.isEmpty()) {
         qCritical() << "Portrait quality did not fade in" << entering;
+        return false;
+    }
+    if (isOpaquePaperFill(hud.commands, false)) {
+        qCritical() << "Quality page enter transition flashed opaque paper background";
         return false;
     }
     hud.draw(detail, width, time + .5);
@@ -9586,11 +9619,55 @@ bool checkPortraitQuality(const QString &root, Glyphs &glyphs, const QJsonObject
         qCritical() << "Portrait quality did not fade out" << leaving;
         return false;
     }
+    if (isOpaquePaperFill(hud.commands, false)) {
+        qCritical() << "Quality page exit transition flashed opaque paper background";
+        return false;
+    }
     hud.draw(detail, width, ++time);
     if (hasHudText(hud, "播放音质") || !hasAction(hud.hits, "quality:open")) {
         qCritical() << "Quality transition did not restore player input";
         return false;
     }
+    // 亮色主题音质页进出场期间同样不应铺设不透明纸白底，避免进入播放详情页时闪整面白光。
+    hud.dark = false;
+    detail["glassCase"] = false;
+    hud.draw(detail, width, ++time);
+    hud.action("quality:open");
+    hud.draw(detail, width, time + .01);
+    hud.draw(detail, width, time + .23);
+    if (isOpaquePaperFill(hud.commands, false)) {
+        qCritical() << "Light quality page enter transition flashed opaque white background";
+        return false;
+    }
+    hud.draw(detail, width, time + .5);
+    hud.action(getHit(hud.hits, "close-modal")["action"].toString());
+    hud.draw(detail, width, time + .51);
+    hud.draw(detail, width, time + .74);
+    if (isOpaquePaperFill(hud.commands, false)) {
+        qCritical() << "Light quality page exit transition flashed opaque white background";
+        return false;
+    }
+    // 透明主题音质页进出场期间不应铺设不透明纸色底，避免动画结束后颜色闪烁。
+    hud.dark = true;
+    detail["glassCase"] = true;
+    hud.draw(detail, width, ++time);
+    hud.action("quality:open");
+    hud.draw(detail, width, time + .01);
+    hud.draw(detail, width, time + .23);
+    if (isOpaquePaperFill(hud.commands, true)) {
+        qCritical() << "Glass quality page enter transition flashed opaque paper background";
+        return false;
+    }
+    hud.draw(detail, width, time + .5);
+    hud.action(getHit(hud.hits, "close-modal")["action"].toString());
+    hud.draw(detail, width, time + .51);
+    hud.draw(detail, width, time + .74);
+    if (isOpaquePaperFill(hud.commands, true)) {
+        qCritical() << "Glass quality page exit transition flashed opaque paper background";
+        return false;
+    }
+    detail["glassCase"] = false;
+    hud.draw(detail, width, ++time);
     hud.reduced = true;
     hud.action("quality:open");
     hud.draw(detail, 900, ++time);
@@ -9631,6 +9708,10 @@ bool checkPortraitQuality(const QString &root, Glyphs &glyphs, const QJsonObject
     hud.action("quality:open");
     hud.draw(archiveFrame, width, time + .51);
     hud.draw(archiveFrame, width, time + .63);
+    if (!hud.qualityFromSettings()) {
+        qCritical() << "Quality page opened from settings must report qualityFromSettings";
+        return false;
+    }
     const double qualitySlide = hudTextOpacity(hud.commands, "播放音质");
     if (qualitySlide <= 0. || qualitySlide >= 1. || !hasAction(hud.hits, "settings")) {
         qCritical() << "Quality page from settings did not use settings slide transition with bottom bar"

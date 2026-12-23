@@ -998,6 +998,9 @@ bool Engine::compactSceneObscured() const {
         return false;
     }
     const auto &hud = app->hud;
+    if (hud.modal == "quality" && !hud.qualityFromSettings() && hud.animating(m_animationTime)) {
+        return false;
+    }
     return !hud.modal.isEmpty() || hud.lyricsMode || hud.commentsMode ||
            (scene.mode() == "detail" && app->music.current.value("kind") != "song");
 }
@@ -3327,6 +3330,10 @@ void Engine::step(double seconds) {
     const bool compactSong = compact && hudState.value("songPanelTop").isDouble();
     const bool dedicatedScene = m_frame.value("viewer").toBool() || m_frame.value("mode") == "boot";
     const bool lyricsCoverScene = hudState.value("playerModeProgress").toDouble() >= .999;
+    const bool compactQualityOverScene =
+        compact && app->hud.modal == "quality" && !app->hud.qualityFromSettings() &&
+        m_frame.value("mode") == "detail" && current["kind"] == "song" && !lyricsCoverScene &&
+        app->hud.animating(m_animationTime);
     const bool compactHome = compact && m_frame.value("mode") == "archive" && !compactSceneObscured();
     const auto cover = object["cover"].toString();
     const auto coverRevision = host.image(cover).cacheKey();
@@ -3354,9 +3361,9 @@ void Engine::step(double seconds) {
     m_discResetting = !rotationRequested && !DiscRotation::settled(m_discAngle);
     SceneLayer layer = SceneLayer::Live;
     if (compact && !dedicatedScene) {
-        if (lyricsCoverScene || (!compactSong && !compactHome)) {
+        if (lyricsCoverScene || (!compactSong && !compactQualityOverScene && !compactHome)) {
             layer = SceneLayer::Hidden;
-        } else if (compactSong) {
+        } else if (compactSong || compactQualityOverScene) {
             // 等原有镜头、唱片解密与归位收束，停稳后把最后一张场景纹理留在详情顶部。
             const bool settled = (keepFrozen && scene.themeSettled()) || scene.detailSettled();
             if (settled && !m_discRotating && !m_discResetting) {

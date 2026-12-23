@@ -245,11 +245,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             c.line = {204. / 255., 206. / 255., 192. / 255., 1.};
             c.amber = {213. / 255., 163. / 255., 72. / 255., 1.};
         }
-        if (quality && c.glass()) {
-            c.fill({0, 0, m_pageWidth, m_height}, {.06, .12, .18, .87});
-        } else {
-            c.fill({0, 0, m_pageWidth, m_height}, c.paper);
-        }
+        c.fill({0, 0, m_pageWidth, m_height}, c.paper);
     }
     QString title = modal == "player"           ? "播放队列"
                     : modal == "audio-cache"    ? "本地缓存"

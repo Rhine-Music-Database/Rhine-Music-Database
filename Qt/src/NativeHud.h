@@ -109,6 +109,9 @@ class NativeHud : public QObject {
     QJsonObject state() const;
     bool m_playlistImportVisible = false;
     bool m_qualityFromSettings = false;
+    bool qualityFromSettings() const {
+        return m_qualityFromSettings;
+    }
     double m_qualityReturnScroll = 0.;
     bool playlistImportVisible() const {
         return m_playlistImportVisible;
