@@ -3127,6 +3127,15 @@ void Engine::step(double seconds) {
     if (compact && scene.mode() == "archive" && app->hud.modal.isEmpty()) {
         app->music.restoreArchiveView();
     }
+    // iPhone Duo 展开后系统在右侧保留状态栏与标签栏，HUD 内容列和 3D 唱片都只使用其左侧。
+    // 其他设备竖屏时右安全区为 0，布局保持原样。必须早于场景复用判断，否则变化不会触发重绘。
+    double trailingInset = 0.;
+#ifdef Q_OS_IOS
+    if (compact && PlatformFeatures::isIPhone() && m_height > 0.) {
+        trailingInset = PlatformFeatures::safeAreaInsets().right() * 1080. / m_height;
+    }
+#endif
+    scene.setTrailingInset(trailingInset);
     syncArchiveScene();
     scene.setArchiveScrolling((m_archivePress && m_archivePress->moving) || m_archiveWheelEnd >= 0 ||
                               app->hud.compactArchiveScrolling());
@@ -3177,14 +3186,6 @@ void Engine::step(double seconds) {
     }
     const auto *screen = m_window ? m_window->screen() : nullptr;
     app->hud.setDesktopPlayerViewport(m_height, screen ? screen->geometry().height() : 0.);
-    // iPhone Duo 展开后系统在右侧保留状态栏与标签栏，内容列只使用其左侧。
-    // 其他设备竖屏时右安全区为 0，布局保持原样。
-    double trailingInset = 0.;
-#ifdef Q_OS_IOS
-    if (PlatformFeatures::isIPhone() && m_height > 0.) {
-        trailingInset = PlatformFeatures::safeAreaInsets().right() * 1080. / m_height;
-    }
-#endif
     const auto object =
         app->step(seconds, m_width / (m_height / 1080), reuse && !archiveChanged, m_width, trailingInset);
     if (applicationTimer.isValid()) {
