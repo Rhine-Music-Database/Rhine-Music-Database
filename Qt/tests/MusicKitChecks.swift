@@ -96,10 +96,109 @@ struct MusicKitChecks {
         calls = []
         let empty = try await LyricSources.load(privateTrack) { request in
             calls.append(request)
+            if request.url?.host == "music.163.com" {
+                return Data(#"{"result":{"songs":[]}}"#.utf8)
+            }
             return Data("[]".utf8)
         }
-        precondition(empty.isEmpty && calls.count == 1 && calls[0].url?.host == "lrclib.net")
+        precondition(empty.isEmpty && calls.count == 3 && calls[0].url?.host == "lrclib.net")
         precondition(calls[0].value(forHTTPHeaderField: "Lrclib-App-Id") == appID)
+        precondition(calls[1].url?.host == "music.163.com" && calls[2].url?.host == "music.163.com")
+        precondition(calls[1].value(forHTTPHeaderField: "Lrclib-App-Id") == nil)
+        precondition(calls[1].value(forHTTPHeaderField: "Referer") == "https://music.163.com/")
+
+        // AMLL 与 LRCLIB 均未命中时，按本地/塞壬同款严格匹配回退网易云歌词源并解析翻译。
+        let neteaseTrack: Object = [
+            "provider": "apple", "kind": "song", "id": "library-i.ne",
+            "catalogId": "", "title": "Starlight", "artist": "Rhine Band",
+            "duration": 180000, "album": "Archive"
+        ]
+        let wrongVersion: Object = [
+            "id": 1001, "name": "Starlight (Live)", "duration": 180000,
+            "artists": [["name": "Rhine Band"]], "album": ["name": "Archive"]
+        ]
+        let wrongDuration: Object = [
+            "id": 1002, "name": "Starlight", "duration": 185000,
+            "artists": [["name": "Rhine Band"]], "album": ["name": "Archive"]
+        ]
+        let matchedSong: Object = [
+            "id": 1003, "name": "Starlight", "duration": 181500,
+            "artists": [["name": "Rhine Band"]], "album": ["name": "Archive"]
+        ]
+        precondition(!LyricSources.sameRecording(neteaseTrack, candidate: wrongVersion))
+        precondition(!LyricSources.sameRecording(neteaseTrack, candidate: wrongDuration))
+        precondition(LyricSources.sameRecording(neteaseTrack, candidate: matchedSong))
+        calls = []
+        let neteaseDoc = try await LyricSources.load(neteaseTrack) { request in
+            calls.append(request)
+            if request.url?.host == "lrclib.net" {
+                return Data("[]".utf8)
+            }
+            if request.url?.path == "/api/search/get/web" {
+                return try JSONSerialization.data(withJSONObject: ["result": ["songs": [wrongVersion, wrongDuration, matchedSong]]])
+            }
+            if request.url?.path == "/api/song/lyric" {
+                precondition(request.url?.query?.contains("id=1003") == true)
+                return try JSONSerialization.data(withJSONObject: [
+                    "lrc": ["lyric": "[00:01.00]Hello\n[00:04.50]World"],
+                    "tlyric": ["lyric": "[00:01.00]你好\n[00:04.50]世界"],
+                ])
+            }
+            return nil
+        }
+        precondition(neteaseDoc.text("source") == "netease")
+        let neLines = neteaseDoc["lines"] as! [Object]
+        precondition(neLines.count == 2 && neLines[0].text("text") == "Hello" && neLines[0].text("translation") == "你好")
+        precondition(neLines[1]["startMs"] as? Int == 4500 && neLines[1].text("translation") == "世界")
+        precondition(calls.filter { $0.url?.host == "music.163.com" }.allSatisfy { $0.value(forHTTPHeaderField: "Lrclib-App-Id") == nil })
+
+        // 《铁花飞》回归：LRCLIB 超时后仍继续回退网易云；支持 & 分隔多歌手与跨语种艺名回退。
+        let tieHuaSong: Object = [
+            "id": 3342981041, "name": "铁花飞", "duration": 242613,
+            "artists": [["name": "Mili"], ["name": "塞壬唱片-MSR"]],
+            "album": ["name": "铁花飞"]
+        ]
+        let tieHuaCover: Object = [
+            "id": 9999999, "name": "铁花飞 （赤凤版）", "duration": 244800,
+            "artists": [["name": "d.m.kiana"]],
+            "album": ["name": "司凤音乐"]
+        ]
+        let tieHuaMixedArtist: Object = [
+            "provider": "apple", "kind": "song", "id": "library-i.tiehua",
+            "catalogId": "", "title": "铁花飞", "artist": "Monster Siren Records & Mili",
+            "duration": 242613, "album": "铁花飞"
+        ]
+        let tieHuaCrossLang: Object = [
+            "provider": "apple", "kind": "song", "id": "library-i.tiehua2",
+            "catalogId": "", "title": "铁花飞", "artist": "Monster Siren Records",
+            "duration": 242613, "album": "铁花飞"
+        ]
+        precondition(!LyricSources.sameRecording(tieHuaMixedArtist, candidate: tieHuaCover))
+        precondition(LyricSources.sameRecording(tieHuaMixedArtist, candidate: tieHuaSong))
+        precondition(LyricSources.sameRecording(tieHuaCrossLang, candidate: tieHuaSong))
+        for trackCase in [tieHuaMixedArtist, tieHuaCrossLang] {
+            let doc = try await LyricSources.load(trackCase) { request in
+                if request.url?.host == "lrclib.net" {
+                    throw URLError(.timedOut)
+                }
+                if request.url?.path == "/api/search/get/web" {
+                    return try JSONSerialization.data(withJSONObject: ["result": ["songs": [tieHuaCover, tieHuaSong]]])
+                }
+                if request.url?.path == "/api/song/lyric" {
+                    precondition(request.url?.query?.contains("id=3342981041") == true)
+                    return try JSONSerialization.data(withJSONObject: [
+                        "lrc": ["lyric": "[00:02.67]A frozen breath\n[00:05.87]A calloused hand"],
+                    ])
+                }
+                return nil
+            }
+            precondition(doc.text("source") == "netease")
+            precondition((doc["lines"] as? [Object])?.count == 2)
+        }
+        // 校验 C++ LyricsController 放行 source == "netease"，防止两侧白名单脱节。
+        let controllerSource = try String(contentsOfFile: "Qt/src/LyricsController.cpp", encoding: .utf8)
+        precondition(controllerSource.contains("doc[\"source\"] == \"netease\""),
+                     "LyricsController must allow netease lyric source returned by MusicKit")
         precondition(LyricFormats.lrc("", plain: "Sample")?.text("timing") == "none")
         print("MusicKit lyric source isolation, TTML, fallback and version checks passed")
     }
