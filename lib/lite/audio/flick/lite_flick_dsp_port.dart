@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 import '../../debug/lite_perf.dart';
 import '../../flick_bridge/api/audio_api.dart' as rust_audio;
@@ -65,6 +66,8 @@ abstract interface class LiteFlickDspBackend {
   Future<void> clearIr();
 
   Future<void> setExtendedGain(double gainDb);
+
+  Future<bool> setAudioRestoration({required bool enabled});
 
   Future<void> applyOptions(LiteUac2Settings settings);
 
@@ -216,6 +219,21 @@ class FlickNativeDspBackend implements LiteFlickDspBackend {
       rust_audio.audioSetReplaygain(gainDb: gainDb);
 
   @override
+  Future<bool> setAudioRestoration({required bool enabled}) async {
+    try {
+      final Object? value = await const MethodChannel(liteAudioChannelName)
+          .invokeMethod<Object?>('audioRestorationSet', <String, Object?>{
+            'enabled': enabled,
+          });
+      return value == true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  @override
   Future<void> applyOptions(LiteUac2Settings settings) async {
     final LiteUac2Settings effective = settings.effectiveDspSettings;
     final FlickOutputConfiguration output = flickOutputConfigurationFor(
@@ -319,6 +337,7 @@ class FlickNativeDspBackend implements LiteFlickDspBackend {
       width: 1,
     );
     await setExtendedGain(0);
+    await setAudioRestoration(enabled: false);
     await clearIr();
   }
 
@@ -521,6 +540,7 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
           );
           await _backend.setConvolver(enabled: false, mix: 1);
           await _backend.setExtendedGain(0);
+          await _backend.setAudioRestoration(enabled: false);
           return LiteDspStatus(
             sessionId: payload.audioSessionId,
             skipped: const <String>['Bit-perfect/原始流模式会旁路软件 DSP，以保证数据逐位输出'],
@@ -610,6 +630,17 @@ class LiteFlickDspPort implements LiteAudioPort, LiteAudioOptionsPort {
 
       await _backend.setExtendedGain(payload.extendedVolumeMb / 100.0);
       if (payload.extendedVolumeMb > 0) applied.add('扩展音量');
+
+      final bool restorationActive = await _backend.setAudioRestoration(
+        enabled: payload.audioRestorationEnabled,
+      );
+      if (payload.audioRestorationEnabled) {
+        if (restorationActive) {
+          applied.add('音频修复');
+        } else {
+          skipped.add('音频修复仅在 DAC 独占且输出不低于 48 kHz/24-bit 时生效');
+        }
+      }
 
       _activeEngine = _backend.activeEngine;
       watch.stop();

@@ -182,6 +182,7 @@ void main() {
     expect(backend.convolverEnabled, isFalse);
     expect(backend.loadedIr, isNull);
     expect(backend.extendedGainDb, 0);
+    expect(backend.audioRestorationEnabled, isFalse);
   });
 
   test('convolver-only configuration applies the selected IR', () async {
@@ -375,6 +376,7 @@ void main() {
           eq: LiteEqualizerConfig(enabled: true, preampDb: 6),
           compressor: LiteCompressorConfig(enabled: true),
           fx: LiteFxConfig(enabled: true),
+          audioRestoration: LiteAudioRestorationConfig(enabled: true),
         ),
         audioSessionId: 1,
       ),
@@ -384,6 +386,7 @@ void main() {
     expect(backend.eqEnabled, isFalse);
     expect(backend.compressorEnabled, isFalse);
     expect(backend.fxEnabled, isFalse);
+    expect(backend.audioRestorationEnabled, isFalse);
   });
 
   test('unverified passthrough keeps the existing DSP chain', () async {
@@ -537,6 +540,44 @@ void main() {
       );
     },
   );
+
+  test('audio restoration reaches the native DSP and is reported', () async {
+    final _FakeDspBackend backend = _FakeDspBackend()..audioInitialized = true;
+    final LiteFlickDspPort port = LiteFlickDspPort(
+      backend: backend,
+      performanceLogging: false,
+    );
+    final LiteDspStatus status = await port.apply(
+      buildLiteAudioPayload(
+        const LiteAudioConfig(
+          audioRestoration: LiteAudioRestorationConfig(enabled: true),
+        ),
+        audioSessionId: 1,
+      ),
+    );
+    expect(backend.audioRestorationEnabled, isTrue);
+    expect(status.applied, contains('音频修复'));
+  });
+
+  test('audio restoration reports route or model unavailability', () async {
+    final _FakeDspBackend backend = _FakeDspBackend()
+      ..audioInitialized = true
+      ..audioRestorationResult = false;
+    final LiteFlickDspPort port = LiteFlickDspPort(
+      backend: backend,
+      performanceLogging: false,
+    );
+    final LiteDspStatus status = await port.apply(
+      buildLiteAudioPayload(
+        const LiteAudioConfig(
+          audioRestoration: LiteAudioRestorationConfig(enabled: true),
+        ),
+        audioSessionId: 1,
+      ),
+    );
+    expect(backend.audioRestorationEnabled, isTrue);
+    expect(status.skipped, contains('音频修复仅在 DAC 独占且输出不低于 48 kHz/24-bit 时生效'));
+  });
 }
 
 class _FakeDspBackend implements LiteFlickDspBackend {
@@ -561,6 +602,8 @@ class _FakeDspBackend implements LiteFlickDspBackend {
   bool? convolverEnabled;
   double? convolverMix;
   double? extendedGainDb;
+  bool? audioRestorationEnabled;
+  bool audioRestorationResult = true;
   final List<LiteUac2Settings> appliedOptions = <LiteUac2Settings>[];
   int resetCalls = 0;
   Completer<void>? ensureStarted;
@@ -662,6 +705,12 @@ class _FakeDspBackend implements LiteFlickDspBackend {
   @override
   Future<void> setExtendedGain(double gainDb) async {
     extendedGainDb = gainDb;
+  }
+
+  @override
+  Future<bool> setAudioRestoration({required bool enabled}) async {
+    audioRestorationEnabled = enabled;
+    return enabled && audioRestorationResult;
   }
 
   @override

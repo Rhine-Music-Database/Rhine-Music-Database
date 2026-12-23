@@ -47,6 +47,25 @@ function createFixture() {
     return { root, submodule, patches };
 }
 
+function patchAddedFiles(root) {
+    const files = new Set();
+    for (const patch of fs
+        .readdirSync(path.join(root, 'patches', 'flick'))
+        .filter((file) => file.endsWith('.patch'))
+        .sort()) {
+        const text = fs.readFileSync(
+            path.join(root, 'patches', 'flick', patch),
+            'utf8',
+        );
+        for (const match of text.matchAll(
+            /^--- \/dev\/null\n\+\+\+ b\/(.+)$/gm,
+        )) {
+            files.add(match[1]);
+        }
+    }
+    return [...files];
+}
+
 test('an interrupted patch prefix converges back to the complete stack', () => {
     const { root, submodule, patches } = createFixture();
     try {
@@ -66,9 +85,24 @@ test('an interrupted patch prefix converges back to the complete stack', () => {
 
         const applied = applyFlickPatches(root, { expectedBaseline: null });
         assert.equal(applied.length, patches.length);
+        const added = patchAddedFiles(root);
+        for (const file of added) {
+            assert.equal(
+                fs.existsSync(path.join(submodule, file)),
+                true,
+                `补丁新增文件 ${file} 必须存在`,
+            );
+        }
 
         restoreFlickPatches(root, { expectedBaseline: null });
         assert.equal(git(submodule, ['status', '--porcelain']), '');
+        for (const file of added) {
+            assert.equal(
+                fs.existsSync(path.join(submodule, file)),
+                false,
+                `补丁新增文件 ${file} 必须在还原时删除`,
+            );
+        }
     } finally {
         fs.rmSync(root, { recursive: true, force: true });
     }
@@ -86,6 +120,29 @@ test('restore refuses locally edited managed files', () => {
             /非补丁栈本地修改/,
         );
         assert.equal(fs.readFileSync(managed, 'utf8'), `${before}\n// local unpublished edit\n`);
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test('restore refuses locally edited patch-created files', () => {
+    const { root, submodule } = createFixture();
+    try {
+        applyFlickPatches(root, { expectedBaseline: null });
+        const [created] = patchAddedFiles(root);
+        assert.ok(created, 'fixture must include a patch-created file');
+        const managed = path.join(submodule, created);
+        const before = fs.readFileSync(managed, 'utf8');
+        fs.appendFileSync(managed, '\n// local unpublished edit\n');
+
+        assert.throws(
+            () => restoreFlickPatches(root, { expectedBaseline: null }),
+            /非补丁栈本地修改/,
+        );
+        assert.equal(
+            fs.readFileSync(managed, 'utf8'),
+            `${before}\n// local unpublished edit\n`,
+        );
     } finally {
         fs.rmSync(root, { recursive: true, force: true });
     }
