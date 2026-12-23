@@ -1,5 +1,5 @@
 diff --git a/rust/src/uac2/android_direct.rs b/rust/src/uac2/android_direct.rs
-index fa6698b..8d3cb2b 100644
+index fa6698b6..8d3cb2be 100644
 --- a/rust/src/uac2/android_direct.rs
 +++ b/rust/src/uac2/android_direct.rs
 @@ -14,7 +14,7 @@ use crate::uac2::iso_transport_loss::{
@@ -69,7 +69,7 @@ index fa6698b..8d3cb2b 100644
      Ok(Some(IsoTransferPayload {
          frame_count: packet_samples.len() / channels,
 diff --git a/rust/src/uac2/direct_verification.rs b/rust/src/uac2/direct_verification.rs
-index 8bc4057..34220ad 100644
+index 8bc40577..34220ad6 100644
 --- a/rust/src/uac2/direct_verification.rs
 +++ b/rust/src/uac2/direct_verification.rs
 @@ -193,6 +193,21 @@ impl DirectUsbFacts {

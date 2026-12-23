@@ -1,5 +1,5 @@
 diff --git a/rust/src/api/audio_api.rs b/rust/src/api/audio_api.rs
-index d15019b7..db69c41d 100644
+index b53e8838..a32c0bed 100644
 --- a/rust/src/api/audio_api.rs
 +++ b/rust/src/api/audio_api.rs
 @@ -296,6 +296,19 @@ pub(crate) fn effective_dsd_output_mode_for_rate_and_channels(
@@ -62,7 +62,7 @@ index d15019b7..db69c41d 100644
                          log::info!(
                              "[AUDIO] DSD Native unavailable ({}), falling back to DoP",
                              e
-@@ -2390,6 +2415,25 @@ mod tests {
+@@ -2405,6 +2430,25 @@ mod tests {
      static CROSSFADE_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
      static DSD_CONTEXT_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
  

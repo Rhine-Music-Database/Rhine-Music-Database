@@ -1,19 +1,8 @@
-diff --git a/rust/src/uac2/android_direct.rs b/rust/src/uac2/android_direct.rs
---- a/rust/src/uac2/android_direct.rs
-+++ b/rust/src/uac2/android_direct.rs
-@@ -2768,3 +2768,5 @@
-         .as_ref()
--        .and_then(|state| state.playback_format.map(|format| format.sample_rate))
-+        .and_then(|state| state.playback_format)
-+        .filter(|format| !format.is_dop && format.dsd_transport == DsdTransportMode::None)
-+        .map(|format| format.sample_rate)
-         .or(preferred_sample_rate)
 diff --git a/rust/src/api/audio_api.rs b/rust/src/api/audio_api.rs
+index f1087abd..373a9a99 100644
 --- a/rust/src/api/audio_api.rs
 +++ b/rust/src/api/audio_api.rs
-@@ -497,6 +497,13 @@ fn resolve_track_playback_output_sample_rate(
-         let route_type = ENGINE_MANAGER.capability_route_type();
-         #[cfg(feature = "uac2")]
+@@ -578,6 +578,13 @@ fn resolve_track_playback_output_sample_rate(
          let usb_direct_active = crate::uac2::android_direct_usb_enabled();
          #[cfg(not(feature = "uac2"))]
          let usb_direct_active = false;
@@ -25,3 +14,20 @@ diff --git a/rust/src/api/audio_api.rs b/rust/src/api/audio_api.rs
 +            return resolve_requested_output_sample_rate(direct_rate);
 +        }
          let should_preserve_existing_rate = !ENGINE_MANAGER.is_high_res_mode_enabled()
+             && !ENGINE_MANAGER.get_dap_bit_perfect_enabled()
+             && matches!(route_type.as_str(), "unknown" | "internal" | "wired")
+diff --git a/rust/src/uac2/android_direct.rs b/rust/src/uac2/android_direct.rs
+index 992eefd9..6e416da7 100644
+--- a/rust/src/uac2/android_direct.rs
++++ b/rust/src/uac2/android_direct.rs
+@@ -2770,7 +2770,9 @@ pub fn android_direct_preferred_sample_rate(preferred_sample_rate: Option<u32>)
+     DIRECT_USB_STATE
+         .lock()
+         .as_ref()
+-        .and_then(|state| state.playback_format.map(|format| format.sample_rate))
++        .and_then(|state| state.playback_format)
++        .filter(|format| !format.is_dop && format.dsd_transport == DsdTransportMode::None)
++        .map(|format| format.sample_rate)
+         .or(preferred_sample_rate)
+ }
+ 

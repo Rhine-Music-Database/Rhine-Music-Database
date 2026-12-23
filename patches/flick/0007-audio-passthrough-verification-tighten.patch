@@ -1,7 +1,8 @@
 diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
+index fdcd2864..58224d94 100644
 --- a/rust/src/audio/engine.rs
 +++ b/rust/src/audio/engine.rs
-@@ -2033,10 +2033,7 @@ fn build_output_runtime_state(
+@@ -2072,10 +2072,7 @@ fn build_output_runtime_state(
          requested_sample_rate: verification.requested_rate,
          actual_sample_rate: verification.actual_rate,
          resampler_active: verification.resampler_active,
@@ -13,7 +14,7 @@ diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
          verification_reason: verification.reason,
          direct_usb_active,
          direct_usb_verified,
-@@ -7721,15 +7718,15 @@ mod tests {
+@@ -7822,7 +7819,7 @@ mod tests {
  
      #[cfg(target_os = "android")]
      #[test]
@@ -22,12 +23,12 @@ diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
          let verification = OutputVerification::verify(44_100, 48_000, true, true);
          let state = build_output_runtime_state(
              OutputStrategy::UsbDirect,
-             verification,
-             true,
-             true,
+@@ -7832,7 +7829,7 @@ mod tests {
          );
          assert!(state.direct_usb_active);
          assert!(state.resampler_active);
 -        assert!(state.passthrough_allowed);
 +        assert!(!state.passthrough_allowed);
      }
+ 
+     #[cfg(target_os = "android")]
