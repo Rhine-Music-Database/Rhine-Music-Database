@@ -22,6 +22,7 @@ SKIPPED_DIRECTORIES = {
     "generated",
     "node_modules",
     "output",
+    "worktrees",
     "third_party",
     "vendor",
 }

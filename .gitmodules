@@ -97,7 +97,7 @@
 	path = third_party/Flick
 	url = https://github.com/moss-apps/Flick.git
 	branch = main
-	pinned-commit = c6cb115fcff04cad98e45165a8b9cb27aec9bb60
+	pinned-commit = c0e573facc7c9a9a94b6b048ac6fddc7a83c52fb
 	shallow = true
 	ignore = untracked
 
@@ -106,7 +106,7 @@
 	path = Rhine-Plugin-Market
 	url = https://github.com/Rhine-Music-Database/Rhine-Plugin-Market.git
 	branch = main
-	pinned-commit = 4651f5739a1facbe104fd83e8a98c9f73896809c
+	pinned-commit = d1ac5dd6f4ebd94bdb6373f66cc337b3eb2bff6f
 	shallow = true
 	ignore = untracked
 

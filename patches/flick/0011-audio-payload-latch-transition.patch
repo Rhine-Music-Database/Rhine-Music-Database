@@ -1,5 +1,5 @@
 diff --git a/rust/src/uac2/payload_audit_latch.rs b/rust/src/uac2/payload_audit_latch.rs
-index 44b4e9b..fd57e01 100644
+index 44b4e9b4..fd57e01a 100644
 --- a/rust/src/uac2/payload_audit_latch.rs
 +++ b/rust/src/uac2/payload_audit_latch.rs
 @@ -43,7 +43,6 @@ impl PayloadAuditLatch {

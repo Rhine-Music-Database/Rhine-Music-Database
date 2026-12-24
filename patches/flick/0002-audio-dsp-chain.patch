@@ -35,7 +35,7 @@ index 55666a05..530d1e5e 100644
      }
  
 diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
-index 04b81338..0d095c1e 100644
+index 53d68758..780891f0 100644
 --- a/rust/src/audio/engine.rs
 +++ b/rust/src/audio/engine.rs
 @@ -1115,6 +1115,10 @@ impl AudioCallbackData {
@@ -60,7 +60,7 @@ index 04b81338..0d095c1e 100644
      }
  
      /// Whether crossfade may run. Crossfade requires the DSP path (not
-@@ -4332,6 +4340,14 @@ fn process_dsp_effects(data: &AudioCallbackData, output: &mut [f32], channels: u
+@@ -4354,6 +4362,14 @@ fn process_dsp_effects(data: &AudioCallbackData, output: &mut [f32], channels: u
              }
          }
      }
@@ -75,7 +75,7 @@ index 04b81338..0d095c1e 100644
      if data.fx_enabled.load(Ordering::Relaxed) {
          match data.fx.try_lock() {
              Some(mut fx) => fx.process(output, channels),
-@@ -4348,11 +4364,9 @@ fn process_dsp_effects(data: &AudioCallbackData, output: &mut [f32], channels: u
+@@ -4370,11 +4386,9 @@ fn process_dsp_effects(data: &AudioCallbackData, output: &mut [f32], channels: u
              }
          }
      }

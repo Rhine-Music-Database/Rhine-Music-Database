@@ -169,6 +169,7 @@ class Engine : public QObject {
     Q_INVOKABLE void flickSettings(double stageVelocity);
     Q_INVOKABLE bool stopCompactFlick();
     Q_INVOKABLE void dragCompactScroll(double stageDistance, QString discoverRail);
+    Q_INVOKABLE bool scrollToTop();
     Q_INVOKABLE void flickCompactScroll(double stageVelocity, QString discoverRail);
     Q_INVOKABLE void pointer(QString type, double x, double y);
     Q_INVOKABLE void hoverPlayerOverflow(bool inside, double x, double y);
@@ -314,6 +315,7 @@ class Engine : public QObject {
     }
     bool ready() const;
     int selfTest();
+    static bool runPortraitFrostBlurChecks(const QString &root);
     Host host;
     NativeScene scene;
     std::unique_ptr<NativeApplication> app;

@@ -245,6 +245,8 @@ flutter test test/entry/platform_entry_test.dart -r expanded
 
 会话、插件、搜索历史和播放历史保存在应用私有目录或 XDG 数据根。清除缓存不会删除主题、账号、插件安装记录、`plugin-data` 或用户显式保存的数据。Flutter 启动层的诊断初始化位于 `lib/core/diagnostics/flutter_bootstrap.dart`；启动同意门与页面模块保留在 `lib/app/consent_gate.dart`、`lib/ui/pages/consent_page.dart`，Android 诊断/缓存路径属于平台隔离契约。
 
+iOS App Store 版使用「导入外部歌单」功能时，仅会将用户主动粘贴的公开歌单链接或分享文案直接发送至第三方公共解析服务 `playlistout-api.lengxiqwq.com`（由开源项目 [Playlist Out](https://github.com/LengxiQwQ/playlistout) 提供），不附带 Apple 凭据或源平台账号信息。
+
 登录为可选功能。应用不读取浏览器或官方客户端的登录信息。
 
 ## Star History
@@ -263,6 +265,7 @@ flutter test test/entry/platform_entry_test.dart -r expanded
 - **[LyricsX](https://github.com/MxIris-LyricsX-Project/LyricsX)**：歌词获取、解析与显示分层参考。
 - **[LyricsKit](https://github.com/MxIris-LyricsX-Project/LyricsKit)**：LRC、YRC、KRC 格式解析移植，`MusicBridge/lyrics-format.cjs` 单独采用 MPL-2.0，固定版本与许可随包保留。
 - **[Lyrimuse](https://github.com/Yudaotor/lyrimuse)**：统一时间轴、歌词同步与录音版本匹配思路参考。
+- **[Playlist Out](https://github.com/LengxiQwQ/playlistout)**：iOS App Store 版外部歌单分享链接的公共解析服务。
 
 ## 声明与许可
 

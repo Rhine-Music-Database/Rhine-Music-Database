@@ -6,7 +6,7 @@
 import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `addr`, `client_config`, `commit`, `connect`, `create`, `error_code`, `failure`, `should_skip_directory_error`, `skippable_subdirectory_error`, `split_account`
+// These functions are ignored because they are not marked as `pub`: `addr`, `client_config`, `commit`, `connect`, `create`, `error_code`, `failure`, `should_skip_directory_error`, `skippable_subdirectory_error`, `split_account`, `unix_ms`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `PendingDownload`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `drop`, `fmt`, `fmt`
 
@@ -53,6 +53,38 @@ Stream<SmbEntry> smbListShare({
   rootPath: rootPath,
 );
 
+/// List the disk shares available on a server for the onboarding browser.
+/// The underlying `smb2` helper already filters administrative shares.
+Future<List<String>> smbListShares({
+  required String host,
+  required int port,
+  required String user,
+  required String pass,
+}) => RustLib.instance.api.crateApiSmbApiSmbListShares(
+  host: host,
+  port: port,
+  user: user,
+  pass: pass,
+);
+
+/// List one directory level inside a share. Used by the SMB folder picker
+/// so choosing a sync folder never has to recursively walk the share.
+Future<List<SmbEntry>> smbListDirectory({
+  required String host,
+  required int port,
+  required String share,
+  required String path,
+  required String user,
+  required String pass,
+}) => RustLib.instance.api.crateApiSmbApiSmbListDirectory(
+  host: host,
+  port: port,
+  share: share,
+  path: path,
+  user: user,
+  pass: pass,
+);
+
 /// Read a full (small) file into memory — cover art and tiny sidecars.
 ///
 /// Uses the pipelined reader rather than `read_file`: the latter is a single
@@ -73,6 +105,28 @@ Future<Uint8List> smbReadFile({
   path: path,
   user: user,
   pass: pass,
+);
+
+/// Read a bounded byte range from one SMB file using positioned reads.
+/// Intended for metadata enrichment; callers enforce the per-file byte budget.
+Future<Uint8List> smbReadRange({
+  required String host,
+  required int port,
+  required String share,
+  required String path,
+  required String user,
+  required String pass,
+  required BigInt offset,
+  required BigInt length,
+}) => RustLib.instance.api.crateApiSmbApiSmbReadRange(
+  host: host,
+  port: port,
+  share: share,
+  path: path,
+  user: user,
+  pass: pass,
+  offset: offset,
+  length: length,
 );
 
 /// Download to a staging file, then atomically publish only a complete file.
@@ -98,18 +152,33 @@ class SmbEntry {
   final String name;
   final String path;
   final BigInt size;
+
+  /// Last modification time in Unix milliseconds when the server supplied it.
+  final BigInt? modifiedMs;
   final bool isDir;
+
+  /// "entry" for files/directories, "directoryComplete" after a directory
+  /// was listed successfully, "skipped" when a subtree was not traversed,
+  /// and "done" once the whole walk finished cleanly.
+  final String eventKind;
 
   const SmbEntry({
     required this.name,
     required this.path,
     required this.size,
+    this.modifiedMs,
     required this.isDir,
+    required this.eventKind,
   });
 
   @override
   int get hashCode =>
-      name.hashCode ^ path.hashCode ^ size.hashCode ^ isDir.hashCode;
+      name.hashCode ^
+      path.hashCode ^
+      size.hashCode ^
+      modifiedMs.hashCode ^
+      isDir.hashCode ^
+      eventKind.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -119,7 +188,9 @@ class SmbEntry {
           name == other.name &&
           path == other.path &&
           size == other.size &&
-          isDir == other.isDir;
+          modifiedMs == other.modifiedMs &&
+          isDir == other.isDir &&
+          eventKind == other.eventKind;
 }
 
 class SmbProgress {

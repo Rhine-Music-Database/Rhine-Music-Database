@@ -24,10 +24,10 @@ enum LyricFormats {
                 "source": source, "plainText": text, "lines": ordered, "offsetMs": offset]
     }
 
-    static func lrc(_ synced: String, plain: String) -> Object? {
+    private static func timedLines(_ text: String) -> ([Object], Int) {
         var lines = [Object]()
         var offset = 0
-        for row in synced.split(whereSeparator: \.isNewline) {
+        for row in text.split(whereSeparator: \.isNewline) {
             var rest = row[...]
             var times = [Int]()
             while rest.first == "[", let end = rest.firstIndex(of: "]") {
@@ -39,12 +39,34 @@ enum LyricFormats {
                 } else { break }
                 rest = rest[rest.index(after: end)...]
             }
-            let text = rest.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !text.isEmpty, text.count <= 2000 else { continue }
-            guard lines.count + times.count <= 5000 else { return nil }
-            for time in times { lines.append(["startMs": time, "text": text]) }
+            let content = rest.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !content.isEmpty, content.count <= 2000 else { continue }
+            guard lines.count + times.count <= 5000 else { return ([], offset) }
+            for time in times { lines.append(["startMs": time, "text": content]) }
         }
-        return document(lines, source: "lrclib", plain: plain, offset: offset)
+        return (lines, offset)
+    }
+
+    static func lrc(_ synced: String, plain: String, translation: String = "", source: String = "lrclib") -> Object? {
+        var (lines, offset) = timedLines(synced)
+        if !translation.isEmpty && !lines.isEmpty {
+            let (translatedLines, _) = timedLines(translation)
+            var translations = [Int: String]()
+            for row in translatedLines {
+                if let start = row["startMs"] as? Int {
+                    let value = row.text("text")
+                    if !value.isEmpty { translations[start] = value }
+                }
+            }
+            if !translations.isEmpty {
+                for index in lines.indices {
+                    if let start = lines[index]["startMs"] as? Int, let value = translations[start] {
+                        lines[index]["translation"] = value
+                    }
+                }
+            }
+        }
+        return document(lines, source: source, plain: plain, offset: offset)
     }
 
     static func ttml(_ data: Data, catalogID: String) -> Object? {

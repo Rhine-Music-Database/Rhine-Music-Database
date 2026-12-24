@@ -3,6 +3,7 @@ node_modules/
 .venv/
 /output/
 /build/
+/worktrees/
 /build-*/
 /vendor/node-*/
 account.dpapi

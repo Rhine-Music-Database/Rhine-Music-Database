@@ -57,7 +57,10 @@ struct ParsedPlaylist: Equatable, Sendable {
 
 enum ShareParseError: LocalizedError, Equatable {
     case emptyInput
+    case inputTooLong
     case networkFailure(String)
+    case rateLimited(Int?)
+    case upstreamFailure(Int, String?)
     case apiError(String)
     case invalidResponse
     case emptyPlaylist
@@ -66,12 +69,24 @@ enum ShareParseError: LocalizedError, Equatable {
         switch self {
         case .emptyInput:
             return "请先粘贴歌单分享链接或文案。"
+        case .inputTooLong:
+            return "输入内容过长（超过 2048 字符），请只粘贴歌单分享链接。"
         case .networkFailure(let detail):
-            return "无法连接 PlaylistOut 解析服务：\(detail)"
+            return "无法连接外部 Playlist Out 解析服务：\(detail)"
+        case .rateLimited(let seconds):
+            if let seconds, seconds > 0 {
+                return "外部 Playlist Out 解析服务触发限流（约每分钟 6 次），请等待 \(seconds) 秒后重试（非播放器故障）。"
+            }
+            return "外部 Playlist Out 解析服务触发限流（约每分钟 6 次），请稍后再试（非播放器故障）。"
+        case .upstreamFailure(let code, let detail):
+            if let detail, !detail.isEmpty {
+                return "外部 Playlist Out 解析服务或源音乐平台异常（HTTP \(code)）：\(detail)"
+            }
+            return "外部 Playlist Out 解析服务或源音乐平台暂时不可用（HTTP \(code)），请稍后重试。"
         case .apiError(let detail):
-            return "歌单解析失败：\(detail)"
+            return "外部 Playlist Out 解析服务返回失败：\(detail)"
         case .invalidResponse:
-            return "PlaylistOut 返回的数据格式异常，请稍后重试。"
+            return "外部 Playlist Out 解析服务返回的数据格式异常，请稍后重试。"
         case .emptyPlaylist:
             return "未能从该链接解析出歌曲，请确认歌单已公开且包含曲目。"
         }
@@ -102,6 +117,7 @@ enum PlaylistOutParser {
     }
     static let clientID = "rhine-music-database"
     static let fallbackClientVersion = "0.4.0"
+    static let maxQueryLength = 2048
     static let maxResponseBytes = 10_000_000
 
     private static let session = URLSession(configuration: .ephemeral)
@@ -110,6 +126,13 @@ enum PlaylistOutParser {
     struct FetchResult: Sendable {
         let statusCode: Int
         let data: Data
+        let retryAfterSeconds: Int?
+
+        init(statusCode: Int, data: Data, retryAfterSeconds: Int? = nil) {
+            self.statusCode = statusCode
+            self.data = data
+            self.retryAfterSeconds = retryAfterSeconds
+        }
     }
 
     typealias ResponseLoader = @Sendable (URLRequest) async throws -> FetchResult
@@ -135,6 +158,9 @@ enum PlaylistOutParser {
         let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             throw ShareParseError.emptyInput
+        }
+        guard trimmed.count <= maxQueryLength else {
+            throw ShareParseError.inputTooLong
         }
         guard var components = URLComponents(string: endpoint) else {
             throw ShareParseError.invalidResponse
@@ -167,6 +193,15 @@ enum PlaylistOutParser {
         let request = try makeRequest(for: rawText)
         let response = try await loader(request)
         try Task.checkCancellation()
+        if response.statusCode == 429 {
+            throw ShareParseError.rateLimited(response.retryAfterSeconds)
+        }
+        if (500...599).contains(response.statusCode) {
+            throw ShareParseError.upstreamFailure(
+                response.statusCode,
+                extractErrorMessage(from: response.data)
+            )
+        }
         if !(200...299).contains(response.statusCode) {
             if let apiMessage = extractErrorMessage(from: response.data) {
                 throw ShareParseError.apiError(apiMessage)
@@ -256,7 +291,15 @@ enum PlaylistOutParser {
             }
             data.append(byte)
         }
-        return FetchResult(statusCode: http.statusCode, data: data)
+        let retryAfterSeconds: Int?
+        if let rawRetryAfter = http.value(forHTTPHeaderField: "Retry-After"),
+           let parsed = Int(rawRetryAfter.trimmingCharacters(in: .whitespacesAndNewlines)),
+           parsed > 0 {
+            retryAfterSeconds = parsed
+        } else {
+            retryAfterSeconds = nil
+        }
+        return FetchResult(statusCode: http.statusCode, data: data, retryAfterSeconds: retryAfterSeconds)
     }
 
     private static func parseTrack(_ row: Object) -> SourceTrack? {

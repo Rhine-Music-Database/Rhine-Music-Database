@@ -1,0 +1,35 @@
+diff --git a/rust/src/api/audio_api.rs b/rust/src/api/audio_api.rs
+index 5a13da4c..66c407e8 100644
+--- a/rust/src/api/audio_api.rs
++++ b/rust/src/api/audio_api.rs
+@@ -49,10 +49,13 @@ fn lock_dsd_context() -> std::sync::MutexGuard<'static, ()> {
+         .lock()
+         .unwrap_or_else(|poisoned| poisoned.into_inner())
+ }
+-static PENDING_VOLUME: AtomicU32 = AtomicU32::new(0);
+-
+ const PENDING_VOLUME_NONE: u32 = 0xFFFF_FFFF;
+ 
++// No volume pushed by the app yet: use the sentinel, never 0 (which is a real
++// mute request). The first engine created on a cold start must inherit the
++// last volume (default 1.0), not silent output.
++static PENDING_VOLUME: AtomicU32 = AtomicU32::new(PENDING_VOLUME_NONE);
++
+ // ponytail: mirror of the last volume the app pushed. PENDING_VOLUME is
+ // one-shot and gets consumed on the first engine recreate, so reopening the
+ // stream on a sample-rate change (e.g. a 96k track) would otherwise drop the
+@@ -2667,6 +2670,14 @@ mod tests {
+         std::fs::write(path, &wav).expect("write wav");
+     }
+ 
++    #[test]
++    fn pending_volume_starts_unset_so_cold_engine_is_not_muted() {
++        // A fresh process has not pushed any volume yet; the pending slot must
++        // read as "unset" so engine creation falls back to LAST_VOLUME (1.0)
++        // instead of applying an implicit 0.0 mute to the first track.
++        assert_eq!(PENDING_VOLUME.load(std::sync::atomic::Ordering::Relaxed), PENDING_VOLUME_NONE);
++    }
++
+     #[test]
+     fn plan_pcm_file_targets_file_rate_without_raw() {
+         let dir = std::env::temp_dir().join(format!("flick_plan_test_{}", std::process::id()));
