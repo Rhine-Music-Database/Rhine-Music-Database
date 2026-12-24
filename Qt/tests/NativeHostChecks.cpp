@@ -36,6 +36,29 @@
 #include "WindowsWindowSize.h"
 #endif
 
+#if defined(Q_OS_WIN) && __has_include("DesktopMiniPlayer.h")
+#include "DesktopMiniPlayer.h"
+#include "Engine.h"
+#include "LocalCollections.h"
+#include "LocalMusicLibrary.h"
+#include <QAbstractButton>
+#include <QApplication>
+#include <QAudioDevice>
+#include <QDataStream>
+#include <QImage>
+#include <QKeyEvent>
+#include <QMediaDevices>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QScreen>
+#include <QStyleHints>
+#include <QTemporaryDir>
+#include <QTimer>
+#include <QWindow>
+#include <cmath>
+#define RHINE_ISSUE269_DESKTOP_MINI_TEST 1
+#endif
+
 #ifdef Q_OS_IOS
 bool runIOSBridgeChecks(const QString &root);
 #endif
@@ -598,6 +621,62 @@ bool checkPoolTaskGuard() {
 
 }
 
+#if defined(Q_OS_WIN) && __has_include("DesktopMiniPlayer.h")
+namespace {
+QByteArray issue269Chunk(const char *name, const QByteArray &payload) {
+    QByteArray bytes;
+    QDataStream stream(&bytes, QIODevice::WriteOnly);
+    stream.setByteOrder(QDataStream::LittleEndian);
+    stream.writeRawData(name, 4);
+    stream << quint32(payload.size());
+    stream.writeRawData(payload.constData(), payload.size());
+    if (payload.size() % 2) {
+        stream << quint8(0);
+    }
+    return bytes;
+}
+
+QByteArray issue269Wave(const QByteArray &title, const QByteArray &artist) {
+    QByteArray format;
+    QDataStream stream(&format, QIODevice::WriteOnly);
+    stream.setByteOrder(QDataStream::LittleEndian);
+    stream << quint16(1) << quint16(1) << quint32(8000) << quint32(16000) << quint16(2) << quint16(16);
+    QByteArray samples;
+    QDataStream pcm(&samples, QIODevice::WriteOnly);
+    pcm.setByteOrder(QDataStream::LittleEndian);
+    for (int i = 0; i < 160000; ++i) {
+        pcm << qint16(80 * std::sin(i * 440.0 * 2 * 3.141592653589793 / 8000));
+    }
+    const QByteArray name = title + '\0';
+    const QByteArray performer = artist + '\0';
+    const auto info = QByteArray("INFO") + issue269Chunk("INAM", name) +
+                      issue269Chunk("IART", performer) +
+                      issue269Chunk("IPRD", QByteArray("Native Verification\0", 19));
+    return issue269Chunk("RIFF", QByteArray("WAVE") + issue269Chunk("fmt ", format) +
+                                     issue269Chunk("LIST", info) + issue269Chunk("data", samples));
+}
+
+int issue269ChangedPixels(const QImage &before, const QImage &after, const QRect &region) {
+    if (before.size() != after.size()) {
+        return -1;
+    }
+    int changed = 0;
+    const QRect bounded = region.intersected(QRect(QPoint(0, 0), before.size()));
+    for (int y = bounded.top(); y <= bounded.bottom(); ++y) {
+        for (int x = bounded.left(); x <= bounded.right(); ++x) {
+            if (before.pixel(x, y) != after.pixel(x, y)) {
+                ++changed;
+            }
+        }
+    }
+    return changed;
+}
+
+#include "Issue269Acceptance.inc"
+#include "Issue270LyricsAcceptance.inc"
+} // namespace
+#endif
+
 /** 不创建脚本引擎，验证原生业务可直接使用缓存、账号代数、封面和官方播放边界。 */
 bool runNativeHostChecks(const QString &root) {
     Host host(root, true);
@@ -982,6 +1061,12 @@ bool runNativeHostChecks(const QString &root) {
         ok &= checkIssue197SongHits(layoutGlyphs);
         ok &= checkIssue197GlassSong(layoutGlyphs);
     }
+#ifdef RHINE_ISSUE269_DESKTOP_MINI_TEST
+    ok &= checkIssue269DesktopMini(root);
+    ok &= checkIssue270CompactLyrics(root);
+#else
+    qInfo().noquote() << "SKIP: issue269 desktop mini and issue270 compact lyrics: DesktopMiniPlayer product capability is absent on this platform";
+#endif
     qInfo() << "Native Host callbacks, request merging, cache, epoch, images and shutdown:"
             << (ok ? "passed" : "FAILED");
     return ok;

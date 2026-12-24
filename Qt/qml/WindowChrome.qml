@@ -23,6 +23,7 @@ Item {
     signal exitFullscreenRequested
     signal dragFullscreenRequested
     signal nextScreenRequested
+    signal miniPlayerRequested
 
     function toggleMaximized() {
         if (fullscreen) {
@@ -72,14 +73,18 @@ Item {
             // 竖屏顶部留有安全区，常驻退出入口。横屏全屏时移到顶部再显示。
             visible: !chrome.fullscreen || chrome.width < chrome.height || titleHover.hovered
             Repeater {
-                model: ["nextScreen", "minimize", "maximize", "close", "exitFullscreen"]
+                model: ["nextScreen", "miniPlayer", "minimize", "maximize", "close", "exitFullscreen"]
                 delegate: Rectangle {
                     id: button
                     required property string modelData
                     readonly property bool closing: modelData === "close"
                     readonly property bool nextScreen: modelData === "nextScreen"
                     readonly property bool exitFullscreen: modelData === "exitFullscreen"
+                    readonly property bool miniPlayer: modelData === "miniPlayer"
                     readonly property string label: {
+                        if (miniPlayer) {
+                            return "迷你播放器";
+                        }
                         if (nextScreen) {
                             return "移到下一台显示器";
                         }
@@ -101,8 +106,9 @@ Item {
                         return closing ? "#a25f55" : "#777b60";
                     }
                     objectName: "windowButton_" + modelData
-                    visible: nextScreen ? chrome.showScreenButton : exitFullscreen === chrome.fullscreen
-                    width: exitFullscreen ? 88 : 44
+                    visible: miniPlayer ? (Qt.platform.os === "windows" && !chrome.fullscreen)
+                                        : (nextScreen ? chrome.showScreenButton : exitFullscreen === chrome.fullscreen)
+                    width: exitFullscreen ? 88 : (miniPlayer ? 72 : 44)
                     height: titleBar.height
                     color: chrome.fullscreen ? (chrome.dark ? "#df202420" : "#dff0efe5") : "transparent"
                     Accessible.role: Accessible.Button
@@ -110,7 +116,9 @@ Item {
                     Accessible.onPressAction: activate()
 
                     function activate() {
-                        if (nextScreen) {
+                        if (miniPlayer) {
+                            chrome.miniPlayerRequested();
+                        } else if (nextScreen) {
                             chrome.nextScreenRequested();
                         } else if (exitFullscreen) {
                             chrome.exitFullscreenRequested();
@@ -125,8 +133,8 @@ Item {
 
                     Text {
                         anchors.centerIn: parent
-                        visible: button.nextScreen || button.exitFullscreen
-                        text: button.nextScreen ? "换屏" : button.label
+                        visible: button.nextScreen || button.exitFullscreen || button.miniPlayer
+                        text: button.nextScreen ? "换屏" : (button.miniPlayer ? "迷你" : button.label)
                         color: button.glyph
                         font.pixelSize: 13
                     }

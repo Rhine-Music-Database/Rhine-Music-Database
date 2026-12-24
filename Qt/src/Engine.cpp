@@ -566,7 +566,10 @@ QVariantMap Engine::performance() const {
         {"gpuMusicTextureBytes", qulonglong(m_musicTextureBytes.load(std::memory_order_relaxed))},
         {"coverUploads", qulonglong(m_coverUploads.load(std::memory_order_relaxed))},
         {"gpuDrawCalls", qulonglong(m_lastDrawCalls.load(std::memory_order_relaxed))},
-        {"timerActive", timer.isActive()}};
+        {"timerActive", timer.isActive()},
+        {"mediaTimerActive", mediaTimer.isActive()},
+        {"miniPlayerActive", m_miniPlayerActive},
+        {"mediaPolls", m_mediaPolls}};
     const quint64 gpuMicros = m_gpuTimeMicros.load(std::memory_order_relaxed);
     // 0 表示后端没有可用的时间戳；保留空值，避免把“未测量”显示成 0 ms。
     if (gpuMicros) {
@@ -938,6 +941,18 @@ void Engine::setVisible(bool value) {
     }
     emit stateChanged();
 }
+
+void Engine::setMiniPlayerActive(bool active) {
+    if (m_miniPlayerActive == active) {
+        return;
+    }
+    m_miniPlayerActive = active;
+    if (active && !mediaTimer.isActive()) {
+        mediaTimer.start();
+    }
+    pollMedia();
+}
+
 /**
  * 隐藏窗口持续一段时间后释放可重建缓存，不改变音乐、账号或尚未完成的动画。
  */
@@ -1044,6 +1059,7 @@ void Engine::setSceneLayer(SceneLayer layer) {
 }
 
 void Engine::pollMedia() {
+    ++m_mediaPolls;
     // 后台排障心跳：mediaTimer 由事件循环驱动，这条日志能证明（或证伪）后台事件循环
     // 是否仍在运转——「后台不切歌、控件失灵」的定位全靠它划界。
     if (QGuiApplication::applicationState() != Qt::ApplicationActive) {
@@ -1058,10 +1074,10 @@ void Engine::pollMedia() {
     const bool waitingOrPlaying = player.state["requested"].toBool() || player.state["playing"].toBool() ||
                                   player.state["buffering"].toBool();
     const bool active = player.loading || (waitingOrPlaying && player.state["error"].toString().isEmpty());
-    if (active && !mediaTimer.isActive()) {
+    if ((active || m_miniPlayerActive) && !mediaTimer.isActive()) {
         mediaTimer.start();
     }
-    if (!active) {
+    if (!active && !m_miniPlayerActive) {
         mediaTimer.stop();
     }
 }
@@ -1340,6 +1356,10 @@ void Engine::action(QString value) {
         return;
     }
 #ifdef Q_OS_WIN
+    if (value == "window:mini") {
+        emit miniPlayerRequested();
+        return;
+    }
     if (value == "window:next-screen") {
         const auto screens = QGuiApplication::screens();
         if (m_window && screens.size() > 1) {
