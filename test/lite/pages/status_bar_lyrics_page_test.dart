@@ -1,25 +1,48 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rhine_music_database/lite/app/lite_theme.dart';
+import 'package:rhine_music_database/lite/audio/widgets/lite_audio_controls.dart';
 import 'package:rhine_music_database/lite/pages/status_bar_lyrics_page.dart';
 import 'package:rhine_music_database/lite/status_bar_lyrics/status_bar_lyrics_platform.dart';
 
 void main() {
-  testWidgets('renders switch, permission state and bounded display controls', (
+  testWidgets('uses audio settings UI and bounded display controls', (
     tester,
   ) async {
     final _MemoryPort port = _MemoryPort(_initialConfig());
     addTearDown(port.dispose);
     await _pumpPage(tester, port);
 
+    expect(find.byType(LiteAudioGuide), findsNothing);
+    expect(find.byType(LiteAudioToggleRow), findsOneWidget);
+    expect(find.byType(LiteAudioSliderRow), findsNWidgets(6));
     expect(
-      find.byKey(const ValueKey<String>('status-bar-lyrics-enabled-switch')),
+      tester
+          .widgetList<LiteAudioSliderRow>(find.byType(LiteAudioSliderRow))
+          .every((LiteAudioSliderRow row) => row.description.isEmpty),
+      isTrue,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('status-bar-lyrics-enabled-toggle')),
       findsOneWidget,
     );
-    expect(find.text('悬浮窗权限未授权'), findsOneWidget);
+    expect(_enableToggle(tester).value, isFalse);
+    expect(find.textContaining('授权'), findsNothing);
+    expect(find.textContaining('权限'), findsNothing);
+    expect(find.textContaining('显示说明'), findsNothing);
+    expect(find.textContaining('拖动'), findsNothing);
+    expect(find.textContaining('3 秒'), findsNothing);
+    expect(find.textContaining('暂无歌词信息'), findsNothing);
+    expect(find.textContaining('左右居中'), findsNothing);
+    expect(find.textContaining('屏幕顶部'), findsNothing);
+    expect(find.textContaining('屏幕宽度的'), findsNothing);
+    expect(find.textContaining('10–36 sp'), findsNothing);
+    expect(find.textContaining('0–100%'), findsNothing);
+    expect(find.textContaining('完全透明'), findsNothing);
     expect(find.text('0 dp · 居中'), findsOneWidget);
     expect(find.text('0 dp · 顶部'), findsOneWidget);
     expect(find.text('70%'), findsOneWidget);
@@ -58,7 +81,7 @@ void main() {
     expect(xSlider.min, -100);
     expect(xSlider.max, 100);
     expect(ySlider.min, 0);
-    expect(ySlider.max, 400);
+    expect(ySlider.max, 80);
     expect(widthSlider.min, 10);
     expect(widthSlider.max, 100);
     expect(fontSlider.min, 10);
@@ -71,24 +94,25 @@ void main() {
     expect(backgroundOpacitySlider.value, 0);
   });
 
-  testWidgets('switch result and permission failures keep native error text', (
+  testWidgets('toggle result and permission failures keep native error text', (
     tester,
   ) async {
     final _MemoryPort port = _MemoryPort(_initialConfig());
     addTearDown(port.dispose);
     await _pumpPage(tester, port);
+    final Finder toggleFinder = find.byKey(
+      const ValueKey<String>('status-bar-lyrics-enabled-toggle'),
+    );
 
     port.enableError = PlatformException(
       code: 'permission_settings_unavailable',
-      message:
-          '无法发起悬浮窗权限申请：ActivityNotFoundException: No Activity found to handle Intent',
+      message: '无法发起悬浮窗权限申请：ActivityNotFoundException: No Activity found to handle Intent',
       details: <String, Object?>{
         'exception': 'android.content.ActivityNotFoundException',
       },
     );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('status-bar-lyrics-enabled-switch')),
-    );
+    await tester.ensureVisible(toggleFinder);
+    await tester.tap(toggleFinder);
     await tester.pumpAndSettle();
 
     expect(
@@ -97,9 +121,7 @@ void main() {
     );
     final String firstError = tester
         .widget<Text>(
-          find.byKey(
-            const ValueKey<String>('status-bar-lyrics-error-message'),
-          ),
+          find.byKey(const ValueKey<String>('status-bar-lyrics-error-message')),
         )
         .data!;
     expect(
@@ -107,55 +129,35 @@ void main() {
       contains('ActivityNotFoundException: No Activity found to handle Intent'),
     );
     expect(firstError, contains('permission_settings_unavailable'));
-    expect(
-      tester
-          .widget<Switch>(
-            find.byKey(
-              const ValueKey<String>('status-bar-lyrics-enabled-switch'),
-            ),
-          )
-          .value,
-      isFalse,
-    );
+    expect(_enableToggle(tester).value, isFalse);
 
     port.enableError = PlatformException(
       code: 'overlay_permission_denied',
       message: '悬浮窗权限申请未通过：用户返回时仍未授予（Settings.canDrawOverlays=false）',
     );
-    await tester.tap(
-      find.byKey(const ValueKey<String>('status-bar-lyrics-enabled-switch')),
-    );
+    await tester.ensureVisible(toggleFinder);
+    await tester.tap(toggleFinder);
     await tester.pumpAndSettle();
     final String secondError = tester
         .widget<Text>(
-          find.byKey(
-            const ValueKey<String>('status-bar-lyrics-error-message'),
-          ),
+          find.byKey(const ValueKey<String>('status-bar-lyrics-error-message')),
         )
         .data!;
     expect(secondError, contains('用户返回时仍未授予'));
     expect(secondError, isNot(firstError));
 
     port.enableError = null;
-    await tester.tap(
-      find.byKey(const ValueKey<String>('status-bar-lyrics-enabled-switch')),
-    );
+    await tester.ensureVisible(toggleFinder);
+    await tester.tap(toggleFinder);
     await tester.pumpAndSettle();
     expect(port.enableCalls, <bool>[true, true, true]);
-    expect(
-      tester
-          .widget<Switch>(
-            find.byKey(
-              const ValueKey<String>('status-bar-lyrics-enabled-switch'),
-            ),
-          )
-          .value,
-      isTrue,
-    );
-    expect(find.text('浮窗已显示，可直接拖动调整位置'), findsOneWidget);
+    expect(_enableToggle(tester).value, isTrue);
+    expect(find.textContaining('授权'), findsNothing);
   });
 
-  testWidgets('X/Y/width/font edits commit exact bounded values', (tester) async {
+  testWidgets('X/Y/width/font edits commit exact bounded values', (
+    tester,
+  ) async {
     final _MemoryPort port = _MemoryPort(_initialConfig());
     addTearDown(port.dispose);
     await _pumpPage(tester, port);
@@ -183,6 +185,15 @@ void main() {
     slider.onChangeEnd!(60);
     await tester.pumpAndSettle();
     expect(port.configUpdates.last['y'], 60.0);
+
+    slider = tester.widget<Slider>(yFinder);
+    slider.onChanged!(999);
+    await tester.pump();
+    expect(find.text('80 dp'), findsOneWidget);
+    slider = tester.widget<Slider>(yFinder);
+    slider.onChangeEnd!(999);
+    await tester.pumpAndSettle();
+    expect(port.configUpdates.last['y'], 80.0);
 
     final Finder widthFinder = find.byKey(
       const ValueKey<String>('status-bar-lyrics-width-slider'),
@@ -219,9 +230,7 @@ void main() {
     expect(port.configUpdates.last['fontSize'], 24.0);
   });
 
-  testWidgets('dragging the overlay updates the settings page through events', (
-    tester,
-  ) async {
+  testWidgets('native config events update the settings page', (tester) async {
     final _MemoryPort port = _MemoryPort(_initialConfig());
     addTearDown(port.dispose);
     await _pumpPage(tester, port);
@@ -238,17 +247,9 @@ void main() {
 
     expect(find.text('-32 dp'), findsOneWidget);
     expect(find.text('77 dp'), findsOneWidget);
-    expect(find.text('悬浮窗权限已授权'), findsOneWidget);
-    expect(
-      tester
-          .widget<Switch>(
-            find.byKey(
-              const ValueKey<String>('status-bar-lyrics-enabled-switch'),
-            ),
-          )
-          .value,
-      isTrue,
-    );
+    expect(find.textContaining('授权'), findsNothing);
+    expect(find.textContaining('拖动'), findsNothing);
+    expect(_enableToggle(tester).value, isTrue);
   });
 
   testWidgets('text/background colors and opacity controls persist values', (
@@ -265,13 +266,22 @@ void main() {
     await tester.tap(textColorRow);
     await tester.pumpAndSettle();
     expect(find.text('文字颜色'), findsWidgets);
+    expect(find.text('0–255'), findsNothing);
+    expect(
+      tester
+          .widgetList<LiteAudioSliderRow>(find.byType(LiteAudioSliderRow))
+          .every((LiteAudioSliderRow row) => row.description.isEmpty),
+      isTrue,
+    );
     Slider channelSlider = tester.widget<Slider>(
       find.byKey(const ValueKey<String>('status-bar-lyrics-color-red-slider')),
     );
     channelSlider.onChanged!(0x12);
     await tester.pump();
     channelSlider = tester.widget<Slider>(
-      find.byKey(const ValueKey<String>('status-bar-lyrics-color-green-slider')),
+      find.byKey(
+        const ValueKey<String>('status-bar-lyrics-color-green-slider'),
+      ),
     );
     channelSlider.onChanged!(0x34);
     await tester.pump();
@@ -295,9 +305,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(
       find.byKey(
-        const ValueKey<String>(
-          'status-bar-lyrics-color-preset-007AFF',
-        ),
+        const ValueKey<String>('status-bar-lyrics-color-preset-007AFF'),
       ),
     );
     await tester.pump();
@@ -321,9 +329,7 @@ void main() {
     expect(port.configUpdates.last['textOpacityPercent'], 65);
 
     final Finder backgroundOpacityFinder = find.byKey(
-      const ValueKey<String>(
-        'status-bar-lyrics-background-opacity-slider',
-      ),
+      const ValueKey<String>('status-bar-lyrics-background-opacity-slider'),
     );
     opacitySlider = tester.widget<Slider>(backgroundOpacityFinder);
     opacitySlider.onChanged!(35);
@@ -346,9 +352,7 @@ void main() {
     port.saveError = PlatformException(
       code: 'config_write_failed',
       message: '无法保存状态栏歌词设置（SharedPreferences.commit 未写入）',
-      details: <String, Object?>{
-        'preferences': 'rhine_status_bar_lyrics',
-      },
+      details: <String, Object?>{'preferences': 'rhine_status_bar_lyrics'},
     );
     final Finder widthFinder = find.byKey(
       const ValueKey<String>('status-bar-lyrics-width-slider'),
@@ -363,14 +367,34 @@ void main() {
     expect(tester.widget<Slider>(widthFinder).value, 70);
     final String error = tester
         .widget<Text>(
-          find.byKey(
-            const ValueKey<String>('status-bar-lyrics-error-message'),
-          ),
+          find.byKey(const ValueKey<String>('status-bar-lyrics-error-message')),
         )
         .data!;
     expect(error, contains('SharedPreferences.commit 未写入'));
     expect(error, contains('config_write_failed'));
     expect(error, contains('rhine_status_bar_lyrics'));
+  });
+
+  testWidgets('keeps the audio settings layout stable on a compact screen', (
+    tester,
+  ) async {
+    final _MemoryPort port = _MemoryPort(_initialConfig());
+    addTearDown(port.dispose);
+    tester.view.physicalSize = const Size(360, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: LitePalette.light.theme(Brightness.light),
+        home: StatusBarLyricsPage(port: port),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await tester.drag(find.byType(ListView), const Offset(0, -900));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
   });
 }
 
@@ -390,7 +414,7 @@ StatusBarLyricsConfig _initialConfig() => const StatusBarLyricsConfig(
 );
 
 Future<void> _pumpPage(WidgetTester tester, _MemoryPort port) async {
-  tester.view.physicalSize = const Size(393, 1300);
+  tester.view.physicalSize = const Size(393, 1650);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
@@ -402,6 +426,11 @@ Future<void> _pumpPage(WidgetTester tester, _MemoryPort port) async {
   await tester.pumpAndSettle();
 }
 
+LiteAudioToggleRow _enableToggle(WidgetTester tester) =>
+    tester.widget<LiteAudioToggleRow>(
+      find.byKey(const ValueKey<String>('status-bar-lyrics-enabled-toggle')),
+    );
+
 class _MemoryPort implements StatusBarLyricsPort {
   _MemoryPort(this.config);
 
@@ -409,8 +438,7 @@ class _MemoryPort implements StatusBarLyricsPort {
   final StreamController<StatusBarLyricsConfig> _changes =
       StreamController<StatusBarLyricsConfig>.broadcast();
   final List<bool> enableCalls = <bool>[];
-  final List<Map<String, Object?>> configUpdates =
-      <Map<String, Object?>>[];
+  final List<Map<String, Object?>> configUpdates = <Map<String, Object?>>[];
   final List<List<String>> lyricsUpdates = <List<String>>[];
   int openSettingsCalls = 0;
   Object? enableError;
@@ -463,9 +491,13 @@ class _MemoryPort implements StatusBarLyricsPort {
     final double screenWidth = config.screenWidth;
     final double overlayWidth = screenWidth * width / 100;
     final double maxX = (screenWidth - overlayWidth) / 2;
+    final double maxY = math.min(
+      config.maxY,
+      config.screenHeight * statusBarLyricsMaxYPercent / 100,
+    );
     config = config.copyWith(
       x: (x ?? config.x).clamp(-maxX, maxX).toDouble(),
-      y: y ?? config.y,
+      y: (y ?? config.y).clamp(0, maxY).toDouble(),
       widthPercent: width,
       fontSize: fontSize ?? config.fontSize,
       textColor: textColor ?? config.textColor,
@@ -480,8 +512,12 @@ class _MemoryPort implements StatusBarLyricsPort {
   }
 
   @override
-  Future<void> updateLyrics(String primary, String translation) async {
-    lyricsUpdates.add(<String>[primary, translation]);
+  Future<void> updateLyrics(
+    String primary,
+    String translation, {
+    required bool playing,
+  }) async {
+    lyricsUpdates.add(<String>[primary, translation, '$playing']);
   }
 
   @override

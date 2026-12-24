@@ -5,8 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app/lite_theme.dart';
+import '../audio/widgets/lite_audio_controls.dart';
 import '../status_bar_lyrics/status_bar_lyrics_platform.dart';
 import '../widgets/lite_controls.dart';
+import '../widgets/lite_frosted.dart';
 
 /// 状态栏歌词独立 Activity 的设置页。
 class StatusBarLyricsPage extends StatefulWidget {
@@ -142,10 +144,7 @@ class _StatusBarLyricsPageState extends State<StatusBarLyricsPage> {
         .clamp(_config.minWidthPercent, _config.maxWidthPercent)
         .toDouble();
     final double overlayWidth = _config.screenWidth * width / 100;
-    final double maxX = math.max(
-      0.0,
-      (_config.screenWidth - overlayWidth) / 2,
-    );
+    final double maxX = math.max(0.0, (_config.screenWidth - overlayWidth) / 2);
     return _config.copyWith(
       widthPercent: width.round(),
       overlayWidth: overlayWidth,
@@ -190,6 +189,21 @@ class _StatusBarLyricsPageState extends State<StatusBarLyricsPage> {
   @override
   Widget build(BuildContext context) {
     final LitePalette palette = LitePalette.of(context);
+    final double maxX = math.max(0.0, _config.maxX);
+    final double maxY = math.max(
+      0.0,
+      math.min(
+        _config.maxY,
+        _config.screenHeight * statusBarLyricsMaxYPercent / 100,
+      ),
+    );
+    final bool canEditX = maxX > 0;
+    final bool canEditY = maxY > 0;
+    final double xMin = canEditX ? -maxX : 0;
+    final double xMax = canEditX ? maxX : 1;
+    final double yMax = canEditY ? maxY : 1;
+    final double clampedX = _config.x.clamp(-maxX, maxX).toDouble();
+    final double clampedY = _config.y.clamp(0, maxY).toDouble();
     return Scaffold(
       backgroundColor: palette.paper,
       body: SafeArea(
@@ -199,7 +213,7 @@ class _StatusBarLyricsPageState extends State<StatusBarLyricsPage> {
           physics: const AlwaysScrollableScrollPhysics(
             parent: LiteScrollPhysics(),
           ),
-          padding: const EdgeInsets.only(bottom: 36),
+          padding: const EdgeInsets.only(bottom: liteDetailBottomInset),
           children: <Widget>[
             LitePageHeading(
               title: '状态栏歌词',
@@ -222,7 +236,6 @@ class _StatusBarLyricsPageState extends State<StatusBarLyricsPage> {
                 ),
               ),
             ),
-            const SizedBox(height: 20),
             if (_loading)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 72),
@@ -234,105 +247,110 @@ class _StatusBarLyricsPageState extends State<StatusBarLyricsPage> {
                 ),
               )
             else ...<Widget>[
-              _buildEnableCard(context),
-              if (_error case final String error) _buildErrorCard(error),
-              if (_error != null && !_loading)
+              if (_error case final String error) _buildErrorLine(error),
+              if (_error != null)
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
                   child: Align(
                     alignment: Alignment.centerLeft,
-                    child: LiteTerminalButton(
-                      label: '重新读取',
-                      onPressed: _load,
-                    ),
+                    child: LiteTerminalButton(label: '重新读取', onPressed: _load),
                   ),
                 ),
               const LiteSectionHeading(
                 index: '01',
-                title: '位置与外观',
-                caption: 'POSITION / APPEARANCE',
+                title: '启用',
+                caption: 'ENABLE',
+              ),
+              _buildEnableCard(),
+              const LiteSectionHeading(
+                index: '02',
+                title: '位置与尺寸',
+                caption: 'POSITION / SIZE',
               ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 20),
                 child: LiteSurfaceCard(
-                  padding: EdgeInsets.zero,
                   child: Column(
                     children: <Widget>[
-                      _LyricsSliderRow(
-                        label: 'X',
-                        hint: '0 为左右居中',
-                        valueText: _xLabel(_config.x),
+                      LiteAudioSliderRow(
+                        key: const ValueKey<String>('status-bar-lyrics-x-row'),
+                        title: 'X',
+                        valueLabel: _xLabel(clampedX),
                         sliderKey: const ValueKey<String>(
                           'status-bar-lyrics-x-slider',
                         ),
-                        min: math.max(0.0, _config.maxX) == 0
-                            ? 0.0
-                            : -math.max(0.0, _config.maxX),
-                        max: math.max(0.0, _config.maxX),
-                        value: _config.x
-                            .clamp(
-                              -math.max(0.0, _config.maxX),
-                              math.max(0.0, _config.maxX),
-                            )
-                            .toDouble(),
-                        onChanged: _config.maxX <= 0
-                            ? null
-                            : (double value) {
-                                final double rounded = value.roundToDouble();
-                                _setDraft(_config.copyWith(x: rounded));
-                              },
-                        onChangeEnd: _config.maxX <= 0
-                            ? null
-                            : (double value) {
-                                final double rounded = value.roundToDouble();
+                        value: clampedX,
+                        min: xMin,
+                        max: xMax,
+                        divisions: canEditX
+                            ? math.max(1, (maxX * 2).round())
+                            : 1,
+                        onChanged: canEditX
+                            ? (double value) {
+                                _setDraft(
+                                  _config.copyWith(
+                                    x: value.clamp(-maxX, maxX).roundToDouble(),
+                                  ),
+                                );
+                              }
+                            : null,
+                        onChangeEnd: canEditX
+                            ? (double value) {
                                 final StatusBarLyricsConfig draft = _config
-                                    .copyWith(x: rounded);
+                                    .copyWith(
+                                      x: value
+                                          .clamp(-maxX, maxX)
+                                          .roundToDouble(),
+                                    );
                                 _setDraft(draft);
                                 unawaited(_commitDraft(draft));
-                              },
+                              }
+                            : null,
                       ),
-                      _divider(palette),
-                      _LyricsSliderRow(
-                        label: 'Y',
-                        hint: '0 为屏幕顶部',
-                        valueText: _yLabel(_config.y),
+                      LiteAudioSliderRow(
+                        key: const ValueKey<String>('status-bar-lyrics-y-row'),
+                        title: 'Y',
+                        valueLabel: _yLabel(clampedY),
                         sliderKey: const ValueKey<String>(
                           'status-bar-lyrics-y-slider',
                         ),
                         min: 0,
-                        max: math.max(1.0, _config.maxY),
-                        value: _config.y
-                            .clamp(0, math.max(1.0, _config.maxY))
-                            .toDouble(),
-                        onChanged: _config.maxY <= 0
-                            ? null
-                            : (double value) {
-                                final double rounded = value.roundToDouble();
-                                _setDraft(_config.copyWith(y: rounded));
-                              },
-                        onChangeEnd: _config.maxY <= 0
-                            ? null
-                            : (double value) {
-                                final double rounded = value.roundToDouble();
+                        max: yMax,
+                        divisions: canEditY ? math.max(1, maxY.round()) : 1,
+                        value: clampedY,
+                        onChanged: canEditY
+                            ? (double value) {
+                                _setDraft(
+                                  _config.copyWith(
+                                    y: value.clamp(0, maxY).roundToDouble(),
+                                  ),
+                                );
+                              }
+                            : null,
+                        onChangeEnd: canEditY
+                            ? (double value) {
                                 final StatusBarLyricsConfig draft = _config
-                                    .copyWith(y: rounded);
+                                    .copyWith(
+                                      y: value.clamp(0, maxY).roundToDouble(),
+                                    );
                                 _setDraft(draft);
                                 unawaited(_commitDraft(draft));
-                              },
+                              }
+                            : null,
                       ),
-                      _divider(palette),
-                      _LyricsSliderRow(
-                        label: '宽度',
-                        hint: '屏幕宽度的 10%–100%',
-                        valueText: '${_config.widthPercent}%',
+                      LiteAudioSliderRow(
+                        key: const ValueKey<String>(
+                          'status-bar-lyrics-width-row',
+                        ),
+                        title: '宽度',
+                        valueLabel: '${_config.widthPercent}%',
                         sliderKey: const ValueKey<String>(
                           'status-bar-lyrics-width-slider',
                         ),
                         min: _config.minWidthPercent.toDouble(),
                         max: _config.maxWidthPercent.toDouble(),
                         divisions:
-                            _config.maxWidthPercent -
-                            _config.minWidthPercent,
+                            _config.maxWidthPercent - _config.minWidthPercent,
                         value: _config.widthPercent
                             .clamp(
                               _config.minWidthPercent,
@@ -350,26 +368,25 @@ class _StatusBarLyricsPageState extends State<StatusBarLyricsPage> {
                           unawaited(_commitDraft(draft));
                         },
                       ),
-                      _divider(palette),
-                      _LyricsSliderRow(
-                        label: '字号',
-                        hint: '10–36 sp',
-                        valueText: '${_config.fontSize.round()} sp',
+                      LiteAudioSliderRow(
+                        key: const ValueKey<String>(
+                          'status-bar-lyrics-font-row',
+                        ),
+                        title: '字号',
+                        valueLabel: '${_config.fontSize.round()} sp',
                         sliderKey: const ValueKey<String>(
                           'status-bar-lyrics-font-slider',
                         ),
                         min: _config.minFontSize,
                         max: _config.maxFontSize,
-                        divisions:
-                            (_config.maxFontSize - _config.minFontSize).round(),
+                        divisions: (_config.maxFontSize - _config.minFontSize)
+                            .round(),
                         value: _config.fontSize
                             .clamp(_config.minFontSize, _config.maxFontSize)
                             .toDouble(),
                         onChanged: (double value) {
                           _setDraft(
-                            _config.copyWith(
-                              fontSize: value.roundToDouble(),
-                            ),
+                            _config.copyWith(fontSize: value.roundToDouble()),
                           );
                         },
                         onChangeEnd: (double value) {
@@ -385,14 +402,13 @@ class _StatusBarLyricsPageState extends State<StatusBarLyricsPage> {
                 ),
               ),
               const LiteSectionHeading(
-                index: '02',
+                index: '03',
                 title: '颜色与遮罩',
                 caption: 'COLOR / MASK',
               ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 20),
                 child: LiteSurfaceCard(
-                  padding: EdgeInsets.zero,
                   child: Column(
                     children: <Widget>[
                       _ColorSettingRow(
@@ -404,11 +420,12 @@ class _StatusBarLyricsPageState extends State<StatusBarLyricsPage> {
                         valueText: _formatColorHex(_config.textColor),
                         onTap: () => _pickColor(context, background: false),
                       ),
-                      _divider(palette),
-                      _LyricsSliderRow(
-                        label: '文字不透明度',
-                        hint: '0–100%',
-                        valueText: '${_config.textOpacityPercent}%',
+                      LiteAudioSliderRow(
+                        key: const ValueKey<String>(
+                          'status-bar-lyrics-text-opacity-row',
+                        ),
+                        title: '文字不透明度',
+                        valueLabel: '${_config.textOpacityPercent}%',
                         sliderKey: const ValueKey<String>(
                           'status-bar-lyrics-text-opacity-slider',
                         ),
@@ -420,9 +437,7 @@ class _StatusBarLyricsPageState extends State<StatusBarLyricsPage> {
                             .toDouble(),
                         onChanged: (double value) {
                           _setDraft(
-                            _config.copyWith(
-                              textOpacityPercent: value.round(),
-                            ),
+                            _config.copyWith(textOpacityPercent: value.round()),
                           );
                         },
                         onChangeEnd: (double value) {
@@ -433,7 +448,6 @@ class _StatusBarLyricsPageState extends State<StatusBarLyricsPage> {
                           unawaited(_commitDraft(draft));
                         },
                       ),
-                      _divider(palette),
                       _ColorSettingRow(
                         rowKey: const ValueKey<String>(
                           'status-bar-lyrics-background-color-row',
@@ -443,11 +457,12 @@ class _StatusBarLyricsPageState extends State<StatusBarLyricsPage> {
                         valueText: _formatColorHex(_config.backgroundColor),
                         onTap: () => _pickColor(context, background: true),
                       ),
-                      _divider(palette),
-                      _LyricsSliderRow(
-                        label: '遮罩不透明度',
-                        hint: '0% 完全透明',
-                        valueText: '${_config.backgroundOpacityPercent}%',
+                      LiteAudioSliderRow(
+                        key: const ValueKey<String>(
+                          'status-bar-lyrics-background-opacity-row',
+                        ),
+                        title: '遮罩不透明度',
+                        valueLabel: '${_config.backgroundOpacityPercent}%',
                         sliderKey: const ValueKey<String>(
                           'status-bar-lyrics-background-opacity-slider',
                         ),
@@ -476,28 +491,6 @@ class _StatusBarLyricsPageState extends State<StatusBarLyricsPage> {
                   ),
                 ),
               ),
-              const LiteSectionHeading(
-                index: '03',
-                title: '显示说明',
-                caption: 'BEHAVIOR',
-              ),
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 20),
-                child: LiteSurfaceCard(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      _BehaviorLine('浮窗直接替换当前歌词，不播放行间过渡动画。'),
-                      SizedBox(height: 8),
-                      _BehaviorLine('带翻译的歌词会在原文下方新增一行显示。'),
-                      SizedBox(height: 8),
-                      _BehaviorLine('文本宽度超过浮窗时自动改为横向滚动字幕。'),
-                      SizedBox(height: 8),
-                      _BehaviorLine('浮窗显示时可直接按住拖动，松手后自动保存位置。'),
-                    ],
-                  ),
-                ),
-              ),
             ],
           ],
         ),
@@ -505,97 +498,26 @@ class _StatusBarLyricsPageState extends State<StatusBarLyricsPage> {
     );
   }
 
-  Widget _buildEnableCard(BuildContext context) {
-    final LitePalette palette = LitePalette.of(context);
-    final bool permission = _config.permissionGranted;
+  Widget _buildEnableCard() {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
       child: LiteSurfaceCard(
         accent: _config.enabled,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      Text(
-                        '启用状态栏歌词',
-                        style: TextStyle(
-                          color: palette.ink,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        _busy
-                            ? '正在等待悬浮窗权限申请返回…'
-                            : (_config.enabled
-                                  ? '浮窗已显示，可直接拖动调整位置'
-                                  : '开启前会检查悬浮窗权限，缺失时发起申请'),
-                        style: TextStyle(
-                          color: palette.muted,
-                          fontSize: 10,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Switch(
-                  key: const ValueKey<String>(
-                    'status-bar-lyrics-enabled-switch',
-                  ),
-                  value: _config.enabled,
-                  onChanged: _busy || _loading ? null : _toggle,
-                  thumbColor: WidgetStateProperty.resolveWith<Color>((
-                    Set<WidgetState> states,
-                  ) {
-                    return states.contains(WidgetState.selected)
-                        ? palette.paper
-                        : palette.muted;
-                  }),
-                  trackColor: WidgetStateProperty.resolveWith<Color>((
-                    Set<WidgetState> states,
-                  ) {
-                    return states.contains(WidgetState.selected)
-                        ? LitePalette.amber
-                        : palette.line;
-                  }),
-                  trackOutlineColor: WidgetStateProperty.all<Color>(
-                    Colors.transparent,
-                  ),
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Divider(height: 1, thickness: .7, color: palette.line),
-            const SizedBox(height: 10),
-            Row(
-              children: <Widget>[
-                Container(
-                  width: 6,
-                  height: 6,
-                  color: permission ? LitePalette.amber : palette.muted,
-                ),
-                const SizedBox(width: 7),
-                Text(
-                  permission ? '悬浮窗权限已授权' : '悬浮窗权限未授权',
-                  style: TextStyle(color: palette.muted, fontSize: 10),
-                ),
-              ],
-            ),
-          ],
+        child: LiteAudioToggleRow(
+          key: const ValueKey<String>('status-bar-lyrics-enabled-toggle'),
+          title: '启用状态栏歌词',
+          subtitle: 'STATUS BAR LYRICS',
+          description: _busy ? '正在等待悬浮窗权限申请返回…' : '',
+          value: _config.enabled,
+          enabled: !_busy && !_loading,
+          last: true,
+          onChanged: _toggle,
         ),
       ),
     );
   }
 
-  Widget _buildErrorCard(String error) {
+  Widget _buildErrorLine(String error) {
     final LitePalette palette = LitePalette.of(context);
     const Color danger = Color(0xffb84335);
     return Semantics(
@@ -603,53 +525,25 @@ class _StatusBarLyricsPageState extends State<StatusBarLyricsPage> {
       label: error,
       child: Container(
         key: const ValueKey<String>('status-bar-lyrics-error'),
-        margin: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-        padding: const EdgeInsets.all(12),
+        margin: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
         decoration: BoxDecoration(
-          color: danger.withValues(alpha: .12),
-          border: Border.all(
-            color: danger.withValues(alpha: .72),
-            width: .8,
+          color: palette.surface,
+          border: Border(
+            left: BorderSide(color: danger, width: 2),
+            top: BorderSide(color: palette.line, width: .7),
+            right: BorderSide(color: palette.line, width: .7),
+            bottom: BorderSide(color: palette.line, width: .7),
           ),
         ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Container(
-              width: 18,
-              height: 18,
-              alignment: Alignment.center,
-              color: danger,
-              child: const Text(
-                '!',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  height: 1,
-                ),
-              ),
-            ),
-            const SizedBox(width: 9),
-            Expanded(
-              child: Text(
-                error,
-                key: const ValueKey<String>('status-bar-lyrics-error-message'),
-                style: TextStyle(
-                  color: palette.ink,
-                  fontSize: 11,
-                  height: 1.45,
-                ),
-              ),
-            ),
-          ],
+        child: Text(
+          error,
+          key: const ValueKey<String>('status-bar-lyrics-error-message'),
+          style: TextStyle(color: palette.ink, fontSize: 10, height: 1.5),
         ),
       ),
     );
   }
-
-  Widget _divider(LitePalette palette) =>
-      Divider(height: 1, thickness: .7, color: palette.line);
 
   static String _xLabel(double value) {
     final int rounded = value.round();
@@ -709,7 +603,7 @@ class _ColorSettingRow extends StatelessWidget {
       key: rowKey,
       onTap: onTap,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(14, 13, 10, 13),
+        padding: const EdgeInsets.symmetric(vertical: 8),
         child: Row(
           children: <Widget>[
             Expanded(
@@ -717,14 +611,14 @@ class _ColorSettingRow extends StatelessWidget {
                 label,
                 style: TextStyle(
                   color: palette.ink,
-                  fontSize: 13,
+                  fontSize: 12,
                   fontWeight: FontWeight.w600,
                 ),
               ),
             ),
             Container(
-              width: 18,
-              height: 18,
+              width: 20,
+              height: 20,
               decoration: BoxDecoration(
                 color: Color(0xFF000000 | (color & 0xFFFFFF)),
                 border: Border.all(color: palette.line, width: .8),
@@ -735,16 +629,13 @@ class _ColorSettingRow extends StatelessWidget {
               valueText,
               style: TextStyle(
                 color: palette.ink,
-                fontSize: 11,
+                fontSize: 10,
                 fontWeight: FontWeight.w600,
+                fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
               ),
             ),
-            const SizedBox(width: 5),
-            LiteIcon(
-              LiteGlyph.chevronRight,
-              size: 14,
-              color: palette.muted,
-            ),
+            const SizedBox(width: 6),
+            LiteIcon(LiteGlyph.chevronRight, size: 14, color: palette.muted),
           ],
         ),
       ),
@@ -822,10 +713,9 @@ class _ColorPickerBody extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 10),
-        _LyricsSliderRow(
-          label: '红 R',
-          hint: '0–255',
-          valueText: '$red',
+        LiteAudioSliderRow(
+          title: '红 R',
+          valueLabel: '$red',
           sliderKey: const ValueKey<String>(
             'status-bar-lyrics-color-red-slider',
           ),
@@ -838,10 +728,9 @@ class _ColorPickerBody extends StatelessWidget {
           },
           onChangeEnd: null,
         ),
-        _LyricsSliderRow(
-          label: '绿 G',
-          hint: '0–255',
-          valueText: '$green',
+        LiteAudioSliderRow(
+          title: '绿 G',
+          valueLabel: '$green',
           sliderKey: const ValueKey<String>(
             'status-bar-lyrics-color-green-slider',
           ),
@@ -854,10 +743,9 @@ class _ColorPickerBody extends StatelessWidget {
           },
           onChangeEnd: null,
         ),
-        _LyricsSliderRow(
-          label: '蓝 B',
-          hint: '0–255',
-          valueText: '$blue',
+        LiteAudioSliderRow(
+          title: '蓝 B',
+          valueLabel: '$blue',
           sliderKey: const ValueKey<String>(
             'status-bar-lyrics-color-blue-slider',
           ),
@@ -910,134 +798,6 @@ class _ColorSwatch extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _LyricsSliderRow extends StatelessWidget {
-  const _LyricsSliderRow({
-    required this.label,
-    required this.hint,
-    required this.valueText,
-    required this.sliderKey,
-    required this.min,
-    required this.max,
-    required this.value,
-    required this.onChanged,
-    required this.onChangeEnd,
-    this.divisions,
-  });
-
-  final String label;
-  final String hint;
-  final String valueText;
-  final Key sliderKey;
-  final double min;
-  final double max;
-  final double value;
-  final int? divisions;
-  final ValueChanged<double>? onChanged;
-  final ValueChanged<double>? onChangeEnd;
-
-  @override
-  Widget build(BuildContext context) {
-    final LitePalette palette = LitePalette.of(context);
-    final double upper = max > min ? max : min + 1;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 11, 10, 5),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.only(right: 4),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: <Widget>[
-                Text(
-                  label,
-                  style: TextStyle(
-                    color: palette.ink,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    hint,
-                    style: TextStyle(color: palette.muted, fontSize: 9),
-                  ),
-                ),
-                Text(
-                  valueText,
-                  style: TextStyle(
-                    color: palette.ink,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              trackHeight: 2,
-              activeTrackColor: LitePalette.amber,
-              inactiveTrackColor: palette.line,
-              thumbColor: LitePalette.amber,
-              disabledActiveTrackColor: palette.muted,
-              disabledInactiveTrackColor: palette.line,
-              disabledThumbColor: palette.muted,
-              overlayColor: LitePalette.amber.withValues(alpha: .12),
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
-              overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
-            ),
-            child: Slider(
-              key: sliderKey,
-              min: min,
-              max: upper,
-              divisions: divisions,
-              value: value.clamp(min, upper).toDouble(),
-              onChanged: onChanged,
-              onChangeEnd: onChangeEnd,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _BehaviorLine extends StatelessWidget {
-  const _BehaviorLine(this.text);
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    final LitePalette palette = LitePalette.of(context);
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: <Widget>[
-        Container(
-          width: 5,
-          height: 5,
-          margin: const EdgeInsets.only(top: 5),
-          color: LitePalette.amber,
-        ),
-        const SizedBox(width: 9),
-        Expanded(
-          child: Text(
-            text,
-            style: TextStyle(
-              color: palette.muted,
-              fontSize: 10,
-              height: 1.45,
-            ),
-          ),
-        ),
-      ],
     );
   }
 }

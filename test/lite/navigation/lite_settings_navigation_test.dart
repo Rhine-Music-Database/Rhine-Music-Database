@@ -143,7 +143,7 @@ void main() {
               'overlayWidth': 280,
               'overlayHeight': 28,
               'maxX': 60,
-              'maxY': 772,
+              'maxY': 80,
             };
           }
           if (call.method == 'openSettings') {
