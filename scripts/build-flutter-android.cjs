@@ -57,6 +57,7 @@ const sdk = toolchain.sdkRoot();
 const ndk = process.env.ANDROID_NDK_ROOT || toolchain.ndkRoot(sdk);
 const kit = process.env.RHINE_ANDROID_QT || path.resolve('output/dependencies/qt-android');
 const hostQt = process.env.QT_ROOT_DIR || process.env.RHINE_HOST_QT || '/usr';
+const python = process.env.PYTHON || 'python3';
 
 /** 读 Qt 前缀的版本（ConfigVersionImpl 里那一行 set(PACKAGE_VERSION "x.y.z")），读不到返回空串。 */
 function qtVersion(prefix) {
@@ -451,6 +452,7 @@ if (flutterOnly) {
             '-DQT_QMAKE_TARGET_MKSPEC=android-clang',
             '-DANDROID_ABI=arm64-v8a',
             '-DANDROID_PLATFORM=android-28',
+            '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON',
             `-DANDROID_NDK_ROOT=${ndk}`,
             `-DANDROID_SDK_ROOT=${sdk}`,
             `-DCMAKE_BUILD_TYPE=${buildType}`,
@@ -618,6 +620,10 @@ try {
         }
         console.log(`  versionCode ${versionCode} = pubspec +${buildNumber}（ABI 偏移已关闭）`);
     }
+
+    // 最终 APK 是唯一权威集合：Qt kit、libnode、Flick Rust、nodehost、Flutter/AAR
+    // 里的每一个 lib/**/*.so 都必须按 16 KB 页对齐。少查一层就可能把 4 KB 库带进包。
+    run(python, ['scripts/check-android-16kb.py', apk], { env: environment });
 
     console.log(
         `\nAPK: ${apk}${nativeCode ? ` (native-code ${nativeCode.join(', ')}${versionCode === null ? '' : `, versionCode ${versionCode}`})` : ''}`,

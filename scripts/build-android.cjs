@@ -82,6 +82,16 @@ const releaseKeystore = path.resolve('Rhine-Music-Database.key');
 const releasePasswordFile = path.resolve('Rhine-Music-Database.key.password.key');
 const useReleaseKey = fs.existsSync(releaseKeystore) && fs.existsSync(releasePasswordFile);
 const nodeMobile = require('../vendor/nodejs-mobile/android-source.json');
+const python = process.env.PYTHON || 'python3';
+const libnodeArtifact = path.resolve(
+    process.env.RHINE_LIBNODE_SO || nodeMobile.build?.artifact || 'output/native/arm64-v8a/libnode.so',
+);
+const libnodeProvenance = path.resolve(
+    process.env.RHINE_LIBNODE_PROVENANCE ||
+        nodeMobile.build?.provenance ||
+        'output/native/libnode-build.json',
+);
+const libnodeTarget = path.join(dependencies, nodeMobile.library || path.join('bin', abi, 'libnode.so'));
 const version = buildVersion();
 
 // NDK 必须落在 SDK 的 ndk/ 目录下，AGP 才按版本号找得到。
@@ -115,45 +125,103 @@ function toolEnvironment(extra = {}) {
     };
 }
 
-/** nodejs-mobile 的 Android 预编译包：libnode.so 按 ABI 分目录，sha256 与 iOS 一样钉死。 */
-function prepareNodeMobile() {
-    const archive = path.join(dependencies, 'nodejs-mobile-android.zip');
-    fs.mkdirSync(dependencies, { recursive: true });
-    if (fs.existsSync(archive) && createHash(archive) !== nodeMobile.sha256) {
-        // 连接中途被掐断时 curl 仍可能返回 0，只留下一个比预期小得多的包；留着只会一直校验失败。
-        console.log(`  nodejs-mobile: 现有压缩包校验不符（${fs.statSync(archive).size} 字节），重新下载`);
-        fs.rmSync(archive, { force: true });
+/**
+ * 使用固定 nodejs-mobile 源码编译出的 16 KB libnode.so。
+ *
+ * v18.20.4 官方预编译包的 LOAD 段只有 4 KB 对齐，不能在 Android 15+
+ * 16 KB 页设备上加载；这里拒绝回退到它，只接受带 provenance 且通过
+ * ELF 对齐检查的源码构建产物。
+ */
+function prepareLibnode() {
+    const hint =
+        '先运行 npm run build:libnode:android（固定 nodejs-mobile 源码提交，NDK r24，' +
+        '-Wl,-z,max-page-size=16384）。';
+    if (!fs.existsSync(libnodeArtifact)) {
+        throw new Error(`缺少 16 KB 对齐的 libnode.so：${libnodeArtifact}\n${hint}`);
     }
-    if (!fs.existsSync(archive)) {
-        run('curl', [
-            '-L',
-            '--fail',
-            '--retry',
-            '3',
-            '--retry-all-errors',
-            nodeMobile.download,
-            '-o',
-            archive,
-        ]);
-    }
-    const actual = createHash(archive);
-    if (actual !== nodeMobile.sha256) {
-        const size = fs.statSync(archive).size;
-        // 删掉半成品，下一次重跑会重新下载，而不是卡在同一个坏文件上。
-        fs.rmSync(archive, { force: true });
+    if (!fs.existsSync(libnodeProvenance)) {
         throw new Error(
-            `nodejs-mobile Android checksum mismatch (expected ${nodeMobile.sha256}, got ${actual}, ${size} bytes). ` +
-                'The partial archive was removed; re-run to download it again.',
+            `缺少 libnode 源码构建 provenance：${libnodeProvenance}\n${hint} ` +
+                '或设置 RHINE_LIBNODE_PROVENANCE。',
         );
     }
-    const library = path.join(dependencies, 'bin', abi, 'libnode.so');
-    if (!fs.existsSync(library)) {
-        run('unzip', ['-q', '-o', archive, '-d', dependencies]);
+    let provenance;
+    try {
+        provenance = JSON.parse(fs.readFileSync(libnodeProvenance, 'utf8'));
+    } catch (error) {
+        throw new Error(`无法解析 libnode provenance ${libnodeProvenance}：${error.message}`);
     }
-    if (!fs.existsSync(library)) {
-        throw new Error(`libnode.so missing after extraction: ${library}`);
+    const expectedSource = nodeMobile.source || {};
+    const expectedBuild = nodeMobile.build || {};
+    if (provenance.format !== 1 || provenance.abi !== abi) {
+        throw new Error(
+            `libnode provenance format/abi 不符：${provenance.format} / ${provenance.abi}（需要 1 / ${abi}）`,
+        );
     }
-    return library;
+    if (provenance.source?.commit !== expectedSource.commit) {
+        throw new Error(
+            `libnode provenance source.commit 不符：${provenance.source?.commit || '(空)'} != ${expectedSource.commit}`,
+        );
+    }
+    if (provenance.source?.nodeVersion !== nodeMobile.version) {
+        throw new Error(
+            `libnode provenance nodeVersion 不符：${provenance.source?.nodeVersion || '(空)'} != ${nodeMobile.version}`,
+        );
+    }
+    if (provenance.source?.archiveSha256 !== expectedSource.archiveSha256) {
+        throw new Error(
+            'libnode provenance source.archiveSha256 与 vendor/nodejs-mobile/android-source.json 不一致',
+        );
+    }
+    if (provenance.toolchain?.ndkRevision !== expectedBuild.ndkRevision) {
+        throw new Error(
+            `libnode provenance ndkRevision 不符：${provenance.toolchain?.ndkRevision || '(空)'} != ${expectedBuild.ndkRevision}`,
+        );
+    }
+    if (provenance.build?.ldflags !== expectedBuild.ldflags) {
+        throw new Error(
+            `libnode provenance ldflags 不符：${provenance.build?.ldflags || '(空)'} != ${expectedBuild.ldflags}`,
+        );
+    }
+    if (provenance.build?.script !== expectedBuild.script) {
+        throw new Error(
+            `libnode provenance build.script 不符：${provenance.build?.script || '(空)'} != ${expectedBuild.script}`,
+        );
+    }
+    const actualSha = createHash(libnodeArtifact);
+    const actualBytes = fs.statSync(libnodeArtifact).size;
+    if (provenance.artifact?.sha256 !== actualSha || provenance.artifact?.bytes !== actualBytes) {
+        throw new Error(
+            `libnode provenance 与产物不符：期望 ${provenance.artifact?.sha256} / ` +
+                `${provenance.artifact?.bytes} bytes，实际 ${actualSha} / ${actualBytes} bytes`,
+        );
+    }
+    const alignment = spawnSync(python, ['scripts/check-android-16kb.py', libnodeArtifact], {
+        encoding: 'utf8',
+    });
+    if (alignment.status !== 0) {
+        throw new Error(
+            `libnode.so 未通过 16 KB 对齐检查：\n${(alignment.stderr || alignment.stdout || '').trim()}\n${hint}`,
+        );
+    }
+    fs.mkdirSync(path.dirname(libnodeTarget), { recursive: true });
+    const tempTarget = `${libnodeTarget}.tmp`;
+    try {
+        fs.copyFileSync(libnodeArtifact, tempTarget);
+        if (createHash(tempTarget) !== actualSha) {
+            throw new Error(`复制后的 ${tempTarget} 校验失败`);
+        }
+        fs.chmodSync(tempTarget, 0o644);
+        fs.renameSync(tempTarget, libnodeTarget);
+    } catch (error) {
+        fs.rmSync(tempTarget, { force: true });
+        throw error;
+    }
+    console.log(
+        `  libnode.so <- ${expectedSource.commit.slice(0, 12)} 源码构建 ` +
+            `(${(actualBytes / 1024 / 1024).toFixed(1)} MB, sha ${actualSha.slice(0, 12)}…)`,
+    );
+    return libnodeTarget;
 }
 
 function createHash(file) {
@@ -353,13 +421,16 @@ function reportPrerequisites() {
             : '与 kit 模板不一致（跑 android-gradle-sync.cjs）',
         gradleTemplateInSync(),
     );
-    const nodeLibrary = path.join(dependencies, 'bin', abi, 'libnode.so');
-    add('libnode.so', nodeLibrary, fs.existsSync(nodeLibrary));
-    console.log('Android 构建前置条件（缺失项用 MISS 标出；构建脚本会自行下载 libnode）：');
+    const libnodeAligned =
+        fs.existsSync(libnodeArtifact) &&
+        fs.existsSync(libnodeProvenance) &&
+        spawnSync(python, ['scripts/check-android-16kb.py', libnodeArtifact]).status === 0;
+    add('libnode.so (16 KB)', libnodeArtifact, libnodeAligned);
+    console.log('Android 构建前置条件（缺失项用 MISS 标出）：');
     for (const row of rows) {
         console.log(`  ${row.ok ? ' ok ' : 'MISS'}  ${row.label}: ${row.value}`);
     }
-    const missing = rows.filter((row) => !row.ok && row.label !== 'libnode.so');
+    const missing = rows.filter((row) => !row.ok);
     if (missing.length > 0) {
         console.log(`\n还缺 ${missing.length} 项依赖；完整说明见 docs/ANDROID.md。`);
     }
@@ -405,7 +476,7 @@ if (!gradleTemplateInSync()) {
     );
 }
 
-prepareNodeMobile();
+prepareLibnode();
 prepareResources();
 if (prepareOnly) {
     console.log('Android Node 运行时与资源已准备好（Flutter 构建用）。');
@@ -441,6 +512,7 @@ run(
         // 与 kit 一致用 28：Qt 6.12 自己的默认 minSdk 也是 28
         // （src/corelib/Qt6AndroidGradleHelpers.cmake 里 QT_ANDROID_MIN_SDK_VERSION 的默认值）。
         '-DANDROID_PLATFORM=android-28',
+        '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON',
         `-DANDROID_SDK_ROOT=${sdk}`,
         `-DANDROID_NDK_ROOT=${ndk}`,
         `-DRHINE_ANDROID_NODE_ROOT=${dependencies}`,
