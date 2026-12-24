@@ -33,6 +33,11 @@ function createFixture() {
         path.join(submodule, 'rust', 'Cargo.toml'),
     );
     fs.cpSync(
+        path.join(sourceSubmodule, 'rust', '.cargo'),
+        path.join(submodule, 'rust', '.cargo'),
+        { recursive: true },
+    );
+    fs.cpSync(
         path.join(sourceRoot, 'patches', 'flick'),
         path.join(root, 'patches', 'flick'),
         { recursive: true },
@@ -221,6 +226,29 @@ test('Dart Flick bridge matches the patched Rust codegen hash and custom sync id
                 new RegExp(`crateApiAudioApi${method}\\(\\)[\\s\\S]*?funcId: ${id}\\)!;`),
                 `Dart 桥接必须调用 Rust 同步入口 ${name} 的 funcId ${id}`,
             );
+        }
+    } finally {
+        fs.rmSync(root, { recursive: true, force: true });
+    }
+});
+
+test('Android Rust shared libraries link with 16 KB page alignment', () => {
+    const { root, submodule } = createFixture();
+    try {
+        applyFlickPatches(root, { expectedBaseline: null });
+        const config = fs.readFileSync(path.join(submodule, 'rust', '.cargo', 'config.toml'), 'utf8');
+        for (const triple of [
+            'aarch64-linux-android',
+            'armv7-linux-androideabi',
+            'i686-linux-android',
+            'x86_64-linux-android',
+        ]) {
+            const block = new RegExp(
+                `\\[target\\.${triple.replaceAll('.', '\\.')}\\]([\\s\\S]*?)(?=\\n\\[|$)`,
+            ).exec(config)?.[1];
+            assert.ok(block, `缺少 ${triple} 的 Cargo 配置`);
+            assert.match(block, /-lc\+\+_shared/);
+            assert.match(block, /-Wl,-z,max-page-size=16384/);
         }
     } finally {
         fs.rmSync(root, { recursive: true, force: true });

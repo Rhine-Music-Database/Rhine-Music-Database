@@ -1,0 +1,22 @@
+diff --git a/rust/.cargo/config.toml b/rust/.cargo/config.toml
+--- a/rust/.cargo/config.toml
++++ b/rust/.cargo/config.toml
+@@ -1,13 +1,14 @@
+ # Android targets configuration for cpal/oboe C++ dependencies
++# -Wl,-z,max-page-size=16384 keeps Android shared-library LOAD segments 16 KB aligned.
+ 
+ [target.aarch64-linux-android]
+-rustflags = ["-C", "link-arg=-lc++_shared"]
++rustflags = ["-C", "link-arg=-lc++_shared", "-C", "link-arg=-Wl,-z,max-page-size=16384"]
+ 
+ [target.armv7-linux-androideabi]
+-rustflags = ["-C", "link-arg=-lc++_shared"]
++rustflags = ["-C", "link-arg=-lc++_shared", "-C", "link-arg=-Wl,-z,max-page-size=16384"]
+ 
+ [target.i686-linux-android]
+-rustflags = ["-C", "link-arg=-lc++_shared"]
++rustflags = ["-C", "link-arg=-lc++_shared", "-C", "link-arg=-Wl,-z,max-page-size=16384"]
+ 
+ [target.x86_64-linux-android]
+-rustflags = ["-C", "link-arg=-lc++_shared"]
++rustflags = ["-C", "link-arg=-lc++_shared", "-C", "link-arg=-Wl,-z,max-page-size=16384"]

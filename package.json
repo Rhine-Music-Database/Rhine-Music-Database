@@ -6,6 +6,7 @@
     "license": "SEE LICENSE IN LICENSE",
     "scripts": {
         "build:android": "node scripts/build-android.cjs",
+        "build:libnode:android": "bash scripts/build-libnode-android.sh",
         "build:qt:android": "node scripts/build-qt-android.cjs",
         "build:flutter:android": "node scripts/build-flutter-android.cjs",
         "build:flutter:linux": "node scripts/build-flutter-linux.cjs",
@@ -17,11 +18,13 @@
         "check:contract-freeze": "node scripts/check-contract-freeze.cjs",
         "check:plugin-contracts": "node scripts/check-plugin-contracts.cjs",
         "check:provider-literals": "node scripts/check-provider-literals.cjs",
+        "check:android-16kb": "python3 scripts/check-android-16kb.py",
         "check:ffx-shaders": "node scripts/update-ffx-shader-manifest.cjs --check",
         "format": "node scripts/format.cjs",
         "format:check": "node scripts/format.cjs --check",
         "lint": "eslint .",
         "test:android-toolchain": "node --test scripts/test-android-toolchain.cjs",
+        "test:android-16kb": "node --test scripts/test-android-16kb.cjs",
         "test:cli": "node --test scripts/test-cli-terminal.cjs",
         "test:linux-package": "node --test scripts/test-linux-package.cjs"
     },
