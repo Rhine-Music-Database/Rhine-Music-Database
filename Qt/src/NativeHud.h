@@ -134,6 +134,9 @@ class NativeHud : public QObject {
     bool compactLayout() const {
         return m_responsive.compact();
     }
+    const ResponsiveHudTransition::TransitionComposition &transitionComposition() const {
+        return m_mobileTransition.composition();
+    }
     bool scrollToTop();
     void action(QString action);
     void showQueueFeedback(bool next, bool queued);

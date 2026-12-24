@@ -34,6 +34,7 @@ class Engine : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantMap state READ state NOTIFY stateChanged)
     Q_PROPERTY(QVariantList hits READ hits NOTIFY hitsChanged)
+    Q_PROPERTY(QAbstractItemModel *hitModel READ hitModel CONSTANT)
     Q_PROPERTY(QVariantMap performance READ performance NOTIFY stateChanged)
     Q_PROPERTY(bool sceneLayerVisible READ sceneLayerVisible NOTIFY sceneLayerVisibilityChanged)
     Q_PROPERTY(QVariantMap playlistImportState READ playlistImportState NOTIFY playlistImportStateChanged)
@@ -57,6 +58,9 @@ class Engine : public QObject {
     }
     QVariantList hits() const {
         return m_hits;
+    }
+    QAbstractItemModel *hitModel() {
+        return &m_hitModel;
     }
     QJsonObject frame() const {
         return m_frame;
@@ -109,6 +113,24 @@ class Engine : public QObject {
     }
     bool hudDynamicChanged() const {
         return m_hudDynamicChanged;
+    }
+    bool hudTransitionActive() const {
+        return m_hudTransitionActive;
+    }
+    bool hudTransitionParamsChanged() const {
+        return m_hudTransitionParamsChanged;
+    }
+    double hudTransitionOutgoingOpacity() const {
+        return m_hudTransitionOutgoingOpacity;
+    }
+    double hudTransitionOutgoingOffsetY() const {
+        return m_hudTransitionOutgoingOffsetY;
+    }
+    double hudTransitionIncomingOpacity() const {
+        return m_hudTransitionIncomingOpacity;
+    }
+    double hudTransitionIncomingOffsetY() const {
+        return m_hudTransitionIncomingOffsetY;
     }
 #endif
     Glyphs *glyphs() {
@@ -186,6 +208,9 @@ class Engine : public QObject {
     quint64 hudUpdates() const { return m_hudUpdates; }
     SceneDrawBuffers drawBuffers() const {
         return scene.drawBuffers;
+    }
+    const SceneCameraData &cameraData() const {
+        return scene.cameraData;
     }
     quint64 geometryRevision() const {
         return m_geometryRevision;
@@ -268,6 +293,10 @@ class Engine : public QObject {
     quint64 sceneRevision() const {
         return m_sceneRevision.load(std::memory_order_relaxed);
     }
+#ifdef Q_OS_IOS
+    // 只在同一窗口的场景图线程使用，每次同步开始时复位。
+    bool fullHudPaintThisFrame = false;
+#endif
     quint64 hudRevision() const {
         return m_hudRevision.load(std::memory_order_relaxed);
     }
@@ -593,6 +622,25 @@ class Engine : public QObject {
     int m_jitterPhase = 0;
     QPointF m_jitterOffset;
     bool m_temporalResetPending = false;
+    struct SceneFrameSignature {
+        std::array<double, 16> view{};
+        std::array<double, 16> projection{};
+        std::array<double, 3> eye{};
+        std::array<double, 3> background{};
+        std::array<double, 3> fogColor{};
+        double fogNear = 0., fogFar = 0., focus = 0., aperture = 0.;
+        double nearPlane = 0., farPlane = 0., aspect = 0., detail = 0.;
+        double archiveOverview = 0., songDetailOpacity = 0.;
+        double songPanelTop = 0., songPanelTransition = 0., songPanelOpacity = 1.;
+        double appearanceRevision = 0.;
+        int selected = -1, returningCards = 0, drawsCount = 0, archiveSpineFocus = -1;
+        QString mode;
+        bool viewer = false, glassCase = false, mobileHud = false, reference = false;
+        bool pendingAnimations = false, motionRenderLow = false, archiveSpineLowDetail = false;
+        bool hasSongPanelTop = false;
+        bool valid = false;
+    };
+    SceneFrameSignature m_sceneSignatureStruct;
     QJsonObject m_sceneSignature;
     SceneDrawBuffers m_previousBuffers;
     void tick();
@@ -604,15 +652,21 @@ class Engine : public QObject {
     QElapsedTimer clock;
     double m_width = 1280;
     double m_height = 720;
+    QJsonObject m_stateSnapshot;
+    QJsonArray m_hitsSnapshot;
     QVariantMap m_state;
     QVariantMap m_playlistImportState;
     QVariantMap m_importSearchState;
     quint64 m_importSearchGeneration = 0;
     QVariantList m_hits;
     HitsGate m_hitsGate;
+    HitListModel m_hitModel;
     std::function<void()> m_disconnectBlockingCleared;
     QJsonObject m_frame, m_current;
     QJsonArray m_commands;
+#ifdef Q_OS_IOS
+    QHash<QString, qint64> m_hudImages;
+#endif
     /// 见 render/HudDirtyRect.h：Hud 只重画这块，纹理也只上传这块。
     QRectF m_hudDirtyStage;
     bool m_hudDirtyFull = true;
@@ -627,6 +681,12 @@ class Engine : public QObject {
     /// 否则静态前缀会跟着动态条带一起重画，分层的收益就没了）。
     bool m_hudStaticChanged = false;
     bool m_hudDynamicChanged = false;
+    bool m_hudTransitionActive = false;
+    bool m_hudTransitionParamsChanged = false;
+    double m_hudTransitionOutgoingOpacity = 0.;
+    double m_hudTransitionOutgoingOffsetY = 0.;
+    double m_hudTransitionIncomingOpacity = 1.;
+    double m_hudTransitionIncomingOffsetY = 0.;
 #endif
     /// 页面切换 / 详情过渡期间 HUD 必须连续刷新：pacing 的 Skip、引擎休眠与
     /// step() 的 reuse 都会把这段动画整段吃掉（表现为「进详情时 HUD 不显示」）。
@@ -645,6 +705,9 @@ class Engine : public QObject {
     QPointer<QWindow> m_window;
     QPointer<QQuickWindow> m_renderWindow;
     QMetaObject::Connection m_discoverFrameConnection;
+#ifdef Q_OS_IOS
+    QMetaObject::Connection m_hudSyncConnection;
+#endif
     bool m_discoverFramePending = false;
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     struct {

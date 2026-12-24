@@ -160,7 +160,9 @@ class MusicPlayer : public QObject {
     void prepare(QJsonObject track, quint64 generation, bool reload = false, bool alreadyPlaying = false,
                  const QJsonObject &adoptedAudio = {}, const QString &previousTrackIdentity = {});
     QString effectivePlaybackQuality() const;
-    void finishOnlinePlayback(const QJsonObject &track, const QJsonObject &audio, bool reload = false);
+    void finishOnlinePlayback(const QJsonObject &track, const QJsonObject &audio, bool reload = false,
+                              std::optional<qint64> ended = std::nullopt);
+    void applyMediaState(const QJsonObject &update);
     enum class FailureReason { LocalAccess, LocalLoad, OnlineLoad, Provider, MissingSource, Backend };
     void fail(QString error, FailureReason reason, const QJsonObject &details = {});
 #if RHINE_SENTRY
@@ -178,7 +180,7 @@ class MusicPlayer : public QObject {
     QString m_appleOutgoingKey;
     QString m_appleIncomingKey;
 #ifdef RHINE_MUSICKIT
-    QJsonArray appleQueue() const;
+    void publishAppleQueue();
 #endif
     void prepareAppleTransition();
     void invalidateAppleTransition(bool keepSelection = false);

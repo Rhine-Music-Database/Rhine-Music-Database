@@ -14886,6 +14886,181 @@ static bool checkPortraitScrollToTop(const QString &root, Glyphs &glyphs, const 
     return true;
 }
 
+static bool checkPortraitGpuTransitionComposition(const QString &root, Glyphs &glyphs,
+                                                    const QJsonObject &content) {
+    Host host(root, true);
+    MusicLibrary music(&host, content);
+    music.current = QJsonObject{{"key", "gpu-trans-track"},
+                                {"id", "gpu-trans-track"},
+                                {"kind", "song"},
+                                {"title", "Test Song"},
+                                {"artist", "Test Artist"},
+                                {"album", "Test Album"}};
+    music.player.current = music.current;
+    music.player.state["playing"] = true;
+    music.player.state["durationMs"] = 180000;
+    music.player.state["positionMs"] = 30000;
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = false;
+    hud.dark = true;
+    const double stageWidth = 393. * 1080. / 852.;
+    const auto draw = [&](const QString &mode, double detail, double time) {
+        QJsonObject frame{{"mode", mode}, {"detail", detail}, {"viewer", false}, {"glassCase", false}};
+        hud.draw(frame, stageWidth, time);
+    };
+
+    // 稳态资料库：不进入 GPU 过渡合成。
+    draw("archive", 0.0, 0.1);
+    if (hud.transitionComposition().active) {
+        qCritical() << "Settled archive should not activate GPU transition composition";
+        return false;
+    }
+
+    // 进入播放页过渡：两帧的旧/新页命令快照保持不变，仅透明度和位移变化。
+    draw("detail", 0.25, 0.2);
+    const auto enter1 = hud.transitionComposition();
+    if (!enter1.active || enter1.outgoingCommands.isEmpty() || enter1.incomingCommands.isEmpty()) {
+        qCritical() << "Archive->detail transition should activate GPU composition with both snapshots";
+        return false;
+    }
+    draw("detail", 0.65, 0.3);
+    const auto enter2 = hud.transitionComposition();
+    if (!enter2.active || enter2.outgoingCommands != enter1.outgoingCommands ||
+        enter2.incomingCommands != enter1.incomingCommands ||
+        enter2.incomingOpacity <= enter1.incomingOpacity ||
+        enter2.outgoingOpacity >= enter1.outgoingOpacity) {
+        qCritical() << "Archive->detail transition snapshots should stay stable while opacity animates";
+        return false;
+    }
+
+    // 返回资料库过渡：同样走 GPU 合成。
+    draw("detail", 1.0, 0.4);
+    draw("archive", 0.7, 0.5);
+    const auto exit1 = hud.transitionComposition();
+    draw("archive", 0.3, 0.6);
+    const auto exit2 = hud.transitionComposition();
+    if (!exit1.active || !exit2.active || exit2.outgoingCommands != exit1.outgoingCommands ||
+        exit2.incomingCommands != exit1.incomingCommands ||
+        exit2.incomingOpacity <= exit1.incomingOpacity) {
+        qCritical() << "Detail->archive transition should use stable GPU composition snapshots";
+        return false;
+    }
+
+    // 在转场中直接旋转，不能靠减弱动态预先清除快照。
+    hud.draw(QJsonObject{{"mode", "archive"}, {"detail", 0.25}, {"viewer", false}, {"glassCase", false}},
+             1920., 0.62);
+    const auto &landscape = hud.transitionComposition();
+    if (landscape.active || !landscape.outgoingCommands.isEmpty() || !landscape.incomingCommands.isEmpty() ||
+        hud.commands.isEmpty() || hud.hits.isEmpty()) {
+        qCritical() << "Rotating during transition should discard portrait snapshots and draw landscape HUD";
+        return false;
+    }
+    draw("archive", 0.0, 0.65);
+    if (hud.transitionComposition().active) {
+        qCritical() << "Returning to portrait should not resume the old transition";
+        return false;
+    }
+
+    // 减弱动态与桌面宽屏：不启用 GPU 过渡合成。
+    hud.reduced = true;
+    draw("detail", 1.0, 0.7);
+    draw("archive", 0.5, 0.8);
+    if (hud.transitionComposition().active) {
+        qCritical() << "Reduced motion should not activate GPU transition composition";
+        return false;
+    }
+    hud.reduced = false;
+    QJsonObject desktopFrame{{"mode", "detail"}, {"detail", 1.0}, {"viewer", false}, {"glassCase", false}};
+    hud.draw(desktopFrame, 1920., 0.9);
+    desktopFrame["mode"] = "archive";
+    desktopFrame["detail"] = 0.5;
+    hud.draw(desktopFrame, 1920., 1.0);
+    if (hud.transitionComposition().active) {
+        qCritical() << "Desktop layout should not activate portrait GPU transition composition";
+        return false;
+    }
+    return true;
+}
+
+static bool checkPortraitFrostRetain(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    MusicLibrary music(&host, content);
+    music.current = QJsonObject{{"key", "frost-track"},
+                                {"id", "frost-track"},
+                                {"kind", "song"},
+                                {"title", "Test Song"},
+                                {"artist", "Test Artist"},
+                                {"album", "Test Album"}};
+    music.player.current = music.current;
+    music.player.state["playing"] = true;
+    music.player.state["durationMs"] = 180000;
+    music.player.state["positionMs"] = 30000;
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = false;
+    hud.dark = true;
+    const double stageWidth = 393. * 1080. / 852.;
+    const auto draw = [&](const QString &mode, double detail, double time) {
+        QJsonObject frame{{"mode", mode}, {"detail", detail}, {"viewer", false}, {"glassCase", false}};
+        hud.draw(frame, stageWidth, time);
+    };
+
+    // 1. 稳定停留在紧凑竖屏播放详情页：songPanelOpacity 为 1，无 retain。
+    draw("detail", 1.0, 0.1);
+    auto state = hud.state();
+    if (state["songPanelRetain"].toBool() || std::abs(state["songPanelOpacity"].toDouble(-1.) - 1.0) > .01) {
+        qCritical() << "Portrait detail should have songPanelOpacity=1 without retain" << state;
+        return false;
+    }
+
+    // 2. 返回资料库途中（detail 从 0.85 -> 0.45）：保留磨砂蒙版，透明度随 detail 平滑下降。
+    draw("archive", 0.85, 0.2);
+    state = hud.state();
+    const double op85 = state["songPanelOpacity"].toDouble(-1.);
+    if (!state["songPanelRetain"].toBool() || std::abs(op85 - 0.85) > .02) {
+        qCritical() << "Returning to archive at detail=0.85 should retain frost with opacity~0.85" << state;
+        return false;
+    }
+    draw("archive", 0.45, 0.3);
+    state = hud.state();
+    const double op45 = state["songPanelOpacity"].toDouble(-1.);
+    if (!state["songPanelRetain"].toBool() || std::abs(op45 - 0.45) > .02 || op45 >= op85) {
+        qCritical() << "Returning to archive at detail=0.45 should fade frost monotonically" << state;
+        return false;
+    }
+
+    // 3. 返回完成（detail=0）：清除 songPanelRetain，透明度归零（或字段移除）。
+    draw("archive", 0.0, 0.4);
+    state = hud.state();
+    if (state["songPanelRetain"].toBool() || state["songPanelOpacity"].toDouble(0.) > .001) {
+        qCritical() << "Settled archive should clear songPanelRetain and zero opacity" << state;
+        return false;
+    }
+
+    // 4. 开启减弱动态：返回资料库时不残留 songPanelRetain。
+    hud.reduced = true;
+    draw("detail", 1.0, 0.5);
+    draw("archive", 0.5, 0.6);
+    state = hud.state();
+    if (state["songPanelRetain"].toBool() || state["songPanelOpacity"].toDouble(0.) > .001) {
+        qCritical() << "Reduced motion should not retain song panel frost" << state;
+        return false;
+    }
+
+    // 5. 桌面宽屏不受影响。
+    hud.reduced = false;
+    QJsonObject desktopFrame{{"mode", "detail"}, {"detail", 1.0}, {"viewer", false}, {"glassCase", false}};
+    hud.draw(desktopFrame, 1920., 0.7);
+    desktopFrame["mode"] = "archive";
+    desktopFrame["detail"] = 0.5;
+    hud.draw(desktopFrame, 1920., 0.8);
+    state = hud.state();
+    if (state["songPanelRetain"].toBool() || state.contains("songPanelOpacity")) {
+        qCritical() << "Desktop layout should not set songPanelRetain or songPanelOpacity" << state;
+        return false;
+    }
+    return true;
+}
+
 bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     Host host(root, true);
     const bool settingsSchemaOk = checkSettingsSchema();
@@ -14912,6 +15087,9 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
 #endif
     ok &= record("portrait settings", checkPortraitSettings(host, glyphs, content));
     ok &= record("portrait scroll to top", checkPortraitScrollToTop(root, glyphs, content));
+    ok &= record("portrait frost retain", checkPortraitFrostRetain(root, glyphs, content));
+    ok &= record("portrait gpu transition composition",
+                 checkPortraitGpuTransitionComposition(root, glyphs, content));
     ok &= record("supersampling settings", checkSupersamplingSettings(host, glyphs, content));
     ok &= record("render scale stepper labels", checkRenderScaleStepper(glyphs));
     ok &= record("play button styles", checkPlayButtonStyles(glyphs));
@@ -16407,6 +16585,31 @@ bool checkPluginInstallDeferral(const QString &root, const QJsonObject &content)
     }
     if (clearedCount != 1) {
         qCritical() << "取消订阅后不应再收到归零回调";
+        return false;
+    }
+
+    HitListModel model;
+    model.publish({1, 2});
+    const QPersistentModelIndex retained(model.index(0));
+    int changes = 0;
+    QObject::connect(&model, &QAbstractItemModel::dataChanged, [&changes] { ++changes; });
+    model.publish({3, 2, 4});
+    model.publish({3});
+    if (!retained.isValid() || retained.data(Qt::UserRole).toInt() != 3 || changes != 1 ||
+        model.rowCount() != 1) {
+        qCritical() << "命中区局部更新不应重置已有行";
+        return false;
+    }
+
+    model.publish({3, 4, 5, 6, 7});
+    QList<QPair<int, int>> ranges;
+    QObject::connect(&model, &QAbstractItemModel::dataChanged,
+                     [&ranges](const QModelIndex &first, const QModelIndex &last) {
+                         ranges.append({first.row(), last.row()});
+                     });
+    model.publish({8, 9, 5, 10, 11});
+    if (ranges != QList<QPair<int, int>>{{0, 1}, {3, 4}} || retained.data(Qt::UserRole).toInt() != 8) {
+        qCritical() << "滚动命中更新应合并连续行并保留未变行";
         return false;
     }
 
