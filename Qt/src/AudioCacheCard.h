@@ -21,6 +21,8 @@ struct Model {
     qint64 totalBytes = 0;
     qint64 limitMiB = 2048;
     int offset = 0;
+    // 连续滚动的小数位移（0..rowHeight）；绘制时按它平移行并用视口裁剪。
+    double rowShift = 0.;
     bool loading = false;
     bool available = true;
     bool dark = false;
@@ -37,6 +39,9 @@ struct Canvas {
     std::function<QString(QString, double, double, QString)> fit;
     std::function<void(double, double, double, double, QString, QString)> hit;
     std::function<void(QString, double, double, double, double)> image;
+    std::function<void()> save;
+    std::function<void(double, double, double, double)> clip;
+    std::function<void()> restore;
 };
 
 void paint(const Model &model, const Canvas &canvas);

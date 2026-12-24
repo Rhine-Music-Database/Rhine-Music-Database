@@ -194,7 +194,10 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
     }
     if (!modal.isEmpty()) {
         if (modal == "playlist-picker") {
-            listOffset = std::clamp(listOffset + step, 0, std::max(0, int(music.lists[2].size()) - 7));
+            const int pickerMax = std::max(0, int(music.lists[2].size()) - 7);
+            const auto movement = distance.value_or(step * 60.);
+            m_pickerRowScroll.sync(listOffset, 60., pickerMax);
+            m_pickerRowScroll.scrollBy(movement, pickerMax, listOffset);
             return;
         }
         if (modal == "discover") {
@@ -214,13 +217,20 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
             return;
         }
         if (modal == "player") {
-            queueOffset = std::clamp(queueOffset + step, 0,
-                                     PlaybackQueueCard::maximumOffset(music.player.queue.size()));
+            const int queueMax =
+                PlaybackQueueCard::maximumOffset(int(music.player.queue.size()));
+            const double movement =
+                distance.has_value() && *distance != 0 ? *distance : step * 56.;
+            m_queueRowScroll.sync(queueOffset, 56., queueMax);
+            m_queueRowScroll.scrollBy(movement, queueMax, queueOffset);
             return;
         }
         if (modal == "audio-cache") {
-            audioCacheOffset = std::clamp(audioCacheOffset + step, 0,
-                                          AudioCacheCard::maximumOffset(int(audioCacheEntries.size())));
+            const int cacheMax = AudioCacheCard::maximumOffset(int(audioCacheEntries.size()));
+            const double movement =
+                distance.has_value() && *distance != 0 ? *distance : step * 56.;
+            m_audioCacheRowScroll.sync(audioCacheOffset, 56., cacheMax);
+            m_audioCacheRowScroll.scrollBy(movement, cacheMax, audioCacheOffset);
             return;
         }
         if (modal == "search") {
@@ -281,22 +291,23 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
     }
     if (lyricsMode && music.current.value("kind") == "song" && x >= width * 0.56 && y >= 360 && y < 889) {
         const auto movement = distance.value_or((-delta / 120) * 65);
-        if (movement != 0 && !m_lyricsLayout.isEmpty()) {
-            const auto previous = m_lyricsBrowse.value_or(m_lyricsScroll);
-            const auto target = std::clamp(previous + movement, 0.0, m_lyricsBrowseMaximum);
-            if (m_lyricsBrowse || target != previous) {
-                m_lyricsBrowse = target;
-                m_lyricsLineUpdates = 0;
+        if (m_lyricsPlainActive && m_lyricsPlainRowHeight > 0) {
+            m_lyricsPlainRowScroll.sync(m_lyricsPlainOffset, m_lyricsPlainRowHeight, m_lyricsPlainMaxOffset);
+            m_lyricsPlainRowScroll.scrollBy(movement, m_lyricsPlainMaxOffset, m_lyricsPlainOffset);
+        } else {
+            if (movement != 0 && !m_lyricsLayout.isEmpty()) {
+                const auto previous = m_lyricsBrowse.value_or(m_lyricsScroll);
+                const auto target = std::clamp(previous + movement, 0.0, m_lyricsBrowseMaximum);
+                if (m_lyricsBrowse || target != previous) {
+                    m_lyricsBrowse = target;
+                    m_lyricsLineUpdates = 0;
+                }
             }
+            m_lyricsPlainOffset = std::max(0, m_lyricsPlainOffset + step);
         }
-        m_lyricsPlainOffset = std::max(0, m_lyricsPlainOffset + step);
         return;
     }
     if (frame["mode"] == "detail" && music.current.value("kind") != "song") {
-        // 平滑帧只补送距离，不改曲目行偏移，也不重复触发分页加载。
-        if (step == 0) {
-            return;
-        }
         const auto layout = containerLayout(width);
         if (x < layout.x || x > layout.x + layout.width || y < layout.rowsY ||
             y > layout.rowsY + layout.rowCount * layout.rowHeight) {
@@ -308,8 +319,12 @@ void NativeHud::wheel(double x, double y, double delta, std::optional<int> steps
         if (music.directory) {
             count = albums ? music.directory->albums.size() : music.directory->songs.size();
         }
-        trackOffset = std::clamp(trackOffset + step, 0, std::max(0, count - layout.rowCount));
-        if (trackOffset + layout.rowCount >= count) {
+        const int cardMax = std::max(0, count - layout.rowCount);
+        const double movement =
+            distance.has_value() && *distance != 0 ? *distance : step * layout.rowHeight;
+        m_cardRowScroll.sync(trackOffset, layout.rowHeight, cardMax);
+        m_cardRowScroll.scrollBy(movement, cardMax, trackOffset);
+        if (movement > 0 && trackOffset + layout.rowCount >= count) {
             if (albums) {
                 music.loadArtistAlbums();
             } else if (music.directory) {

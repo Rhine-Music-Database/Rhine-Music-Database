@@ -274,6 +274,7 @@ void NativeHud::songDetailText(const QString &value, const QRectF &viewport, boo
         auto color = ink();
         color[3] = 0.62;
         fill(rail.thumb.x(), rail.thumb.y(), rail.thumb.width(), rail.thumb.height(), color);
+        registerRail(HudRail::SongText, rail.track, rail.thumb, m_songTextHeight - viewport.height());
     }
 }
 
@@ -778,6 +779,7 @@ void NativeHud::songAlbumPanel(double x, double width, const HudUi::Context &ui)
         fill(rail.thumb.x(), rail.thumb.y(), rail.thumb.width(), rail.thumb.height(), color);
         m_albumScrollRail = rail.track;
         m_albumScrollThumb = rail.thumb;
+        registerRail(HudRail::Album, rail.track, rail.thumb, m_albumScrollMax);
     }
 }
 
@@ -953,6 +955,12 @@ void NativeHud::detail(double width, double opacity) {
                 if (!m_commentsScrollRail.isEmpty()) {
                     m_commentsScrollRail.translate(pageOffset, 0);
                     m_commentsScrollThumb.translate(pageOffset, 0);
+                }
+                for (const auto id : {HudRail::Album, HudRail::Comments}) {
+                    if (m_rails[id].valid) {
+                        m_rails[id].track.translate(pageOffset, 0);
+                        m_rails[id].thumb.translate(pageOffset, 0);
+                    }
                 }
             }
             restore();
@@ -1219,7 +1227,34 @@ void NativeHud::scrollCardRailTo(double y) {
         (y - m_cardScrollRail.top()) /
             std::max(1., m_cardScrollRail.height() - m_cardScrollThumb.height()),
         0., 1.);
+    const int previous = trackOffset;
     trackOffset = std::clamp(int(std::lround(fraction * m_cardScrollReach)), 0, m_cardScrollReach);
+    m_cardRowScroll.reset();
+    loadDetailAfterScroll(previous);
+}
+
+void NativeHud::loadDetailAfterScroll(int previousOffset) {
+    if (trackOffset <= previousOffset) {
+        return;
+    }
+    auto &music = *m_music;
+    const auto layout = containerLayout(width);
+    const bool albums =
+        music.directory && music.directory->item["kind"] == "artist" && artistTab == "albums";
+    int count = music.tracks.size();
+    if (music.directory) {
+        count = albums ? music.directory->albums.size() : music.directory->songs.size();
+    }
+    if (trackOffset + layout.rowCount < count) {
+        return;
+    }
+    if (albums) {
+        music.loadArtistAlbums();
+    } else if (music.directory) {
+        music.loadDirectoryPage();
+    } else {
+        music.loadTrackPage(trackOffset);
+    }
 }
 
 void NativeHud::scrollAlbumRailTo(double y) {
@@ -1242,6 +1277,7 @@ void NativeHud::scrollAlbumRailTo(double y) {
 
 /** 歌词内容、注音或宽度变化时排版；播放进度只更新可见行和滚动。 */
 void NativeHud::lyricsPanel(double x, double width, double actionInset) {
+    m_lyricsPlainActive = false;
     const auto fontScale = lyricsFontScale();
     auto &player = m_music->player;
     auto &lyrics = player.lyrics;
@@ -1279,10 +1315,15 @@ void NativeHud::lyricsPanel(double x, double width, double actionInset) {
         const auto rows = m_glyphs->wrap(message, width - 24, size);
         const auto lineStep = 48 * textScale() * fontScale;
         const auto visibleRows = std::min(9, std::max(1, int((bottom - top - 55) / lineStep) + 1));
-        m_lyricsPlainOffset = std::min(m_lyricsPlainOffset, std::max(0, int(rows.size()) - visibleRows));
-        for (int index = 0; index < std::min(visibleRows, int(rows.size()) - m_lyricsPlainOffset); ++index) {
-            text(rows.at(m_lyricsPlainOffset + index), x, top + 55 + index * lineStep, size, "bold", 0,
-                 muted);
+        m_lyricsPlainRowHeight = lineStep;
+        m_lyricsPlainMaxOffset = std::max(0, int(rows.size()) - visibleRows);
+        m_lyricsPlainActive = true;
+        const double plainShift =
+            m_lyricsPlainRowScroll.sync(m_lyricsPlainOffset, lineStep, m_lyricsPlainMaxOffset);
+        const int plainRows = visibleRows + (plainShift > 1e-6 ? 1 : 0);
+        for (int index = 0; index < std::min(plainRows, int(rows.size()) - m_lyricsPlainOffset); ++index) {
+            text(rows.at(m_lyricsPlainOffset + index), x,
+                 top + 55 + index * lineStep - plainShift, size, "bold", 0, muted);
         }
         restore();
         if (lyrics.status == "error" || lyrics.status == "empty") {
@@ -1695,27 +1736,41 @@ void NativeHud::container(double width, double opacity) {
         entry.label = entry.title + entry.titleNote;
         return entry;
     };
+    const int cardReach = std::max(0, resultCount - layout.rowCount);
+    const double cardShift =
+        m_responsive.compact() ? 0. : m_cardRowScroll.sync(trackOffset, layout.rowHeight, cardReach);
+    card.rowShift = cardShift;
     if (m_responsive.compact()) {
         card.rowAt = rowAt;
     } else {
-        for (int row = 0; row < layout.rowCount && trackOffset + row < resultCount; ++row) {
+        const int visibleCount = layout.rowCount + (cardShift > 1e-6 ? 1 : 0);
+        for (int row = 0; row < visibleCount && trackOffset + row < resultCount; ++row) {
             card.rows.append(rowAt(trackOffset + row));
         }
     }
     if (resultCount > layout.rowCount) {
-        card.scrollFraction = double(trackOffset) / std::max(1, resultCount - layout.rowCount);
+        const double reachPixels = cardReach * layout.rowHeight;
+        const double cardFraction =
+            reachPixels > 0. ? std::clamp((trackOffset * layout.rowHeight + cardShift) / reachPixels, 0., 1.)
+                             : 0.;
+        card.scrollFraction = cardFraction;
         card.scrollThumb = double(layout.rowCount) / resultCount;
-        m_cardScrollReach = std::max(0, resultCount - layout.rowCount);
+        m_cardScrollReach = cardReach;
         const double railHeight = layout.rowCount * layout.rowHeight - 2;
         m_cardScrollRail = QRectF(card.bounds.right() - 8, card.rowsY, 2, railHeight);
         const double thumbHeight = std::clamp(std::max(28., card.scrollThumb * railHeight), 0., railHeight);
         const double thumbTravel = std::clamp(card.scrollFraction, 0., 1.) * (railHeight - thumbHeight);
         m_cardScrollThumb = QRectF(m_cardScrollRail.x(), card.rowsY + thumbTravel, 2, thumbHeight);
+        if (!m_responsive.compact()) {
+            registerRail(HudRail::Card, m_cardScrollRail, m_cardScrollThumb, reachPixels, layout.rowHeight);
+        }
     } else {
         m_cardScrollReach = 0;
         m_cardScrollRail = QRectF();
         m_cardScrollThumb = QRectF();
     }
+    const QRectF cardRowsClip(card.x - 8, card.rowsY, card.width - 6,
+                              card.rowCount * card.rowHeight - 2);
     const CollectionDetailCard::Canvas canvas{
         [this](double x, double y, double width, double height, QJsonArray color) {
             fill(x, y, width, height, color);
@@ -1729,13 +1784,26 @@ void NativeHud::container(double width, double opacity) {
             return m_glyphs->wrap(value, width, size, weight);
         },
         [this](QString value, double size, QString weight) { return m_glyphs->width(value, size, weight); },
-        [this](double x, double y, double width, double height, QString action, QString label) {
+        [this, cardRowsClip](double x, double y, double width, double height, QString action,
+                             QString label) {
+            if (action.startsWith(QStringLiteral("music:track:")) ||
+                action.startsWith(QStringLiteral("music:artist-album:"))) {
+                const auto visible = QRectF(x, y, width, height).intersected(cardRowsClip);
+                if (visible.isEmpty()) {
+                    return;
+                }
+                hit(visible.x(), visible.y(), visible.width(), visible.height(), action, label);
+                return;
+            }
             hit(x, y, width, height, action, label);
         },
         [this](QString key, double x, double y, double width, double height) {
             artworkImage(key, {x, y, width, height});
         },
-        [this](QRectF rect, QJsonArray color, HudUi::Shape shape) { fillSurface(rect, color, shape); }};
+        [this](QRectF rect, QJsonArray color, HudUi::Shape shape) { fillSurface(rect, color, shape); },
+        [this] { save(); },
+        [this](double x, double y, double width, double height) { clip(x, y, width, height); },
+        [this] { restore(); }};
     if (m_responsive.compact()) {
         m_responsive.setCollection(card);
         return;

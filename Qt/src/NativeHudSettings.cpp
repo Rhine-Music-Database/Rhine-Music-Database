@@ -413,6 +413,10 @@ void NativeHud::paintSettingsCards(const SettingsCard::Model &model, const Setti
     const auto railHeight = viewport.height() - 60;
     const auto track = QRectF(railX, railTop, 3, railHeight);
     const auto rail = HudScroll::rail(track, layout.contentHeight, viewport.height(), settingsScroll);
+    if (rail.visible) {
+        registerRail(HudRail::Settings, rail.track, rail.thumb,
+                     HudScroll::maximum(layout.contentHeight, viewport.height()));
+    }
     fill(track.x(), track.y(), track.width(), track.height(),
          dark ? QJsonArray{1, 1, 1, 0.1} : QJsonArray{0, 0, 0, 0.1});
     if (rail.visible) {

@@ -83,6 +83,15 @@ void ResponsiveHudLayout::resetSearchScroll() {
     m_scroll = 0.;
 }
 
+void ResponsiveHudLayout::setSearchOffset(double offset) {
+    if (!m_compact || m_unit <= 0. || !std::isfinite(offset)) {
+        return;
+    }
+    stopFlick();
+    m_scrollCurve.reset();
+    m_scroll = std::clamp(offset / m_unit, 0., m_maximum);
+}
+
 void ResponsiveHudLayout::revealSearchRow(double top, double bottom, double viewportHeight) {
     stopFlick();
     const auto offset = searchOffset();

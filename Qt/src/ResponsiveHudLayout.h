@@ -117,6 +117,7 @@ class ResponsiveHudLayout {
     double unit() const { return m_unit; }
     double touchHeight() const { return m_settingsTouchSize * m_unit; }
     double searchOffset() const { return m_scroll * m_unit; }
+    void setSearchOffset(double offset);
     void resetSearchScroll();
     void revealSearchRow(double top, double bottom, double viewportHeight);
     std::optional<double> settingsScroll() const {
