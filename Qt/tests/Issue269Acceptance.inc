@@ -25,6 +25,26 @@ QString issue269Clock(qint64 milliseconds) {
     const qint64 seconds = qMax<qint64>(0, milliseconds) / 1000;
     return QStringLiteral("%1:%2").arg(seconds / 60, 2, 10, QLatin1Char('0')).arg(seconds % 60, 2, 10, QLatin1Char('0'));
 }
+
+struct Issue269ChangedMask {
+    QList<QPoint> points;
+    QRect bounds;
+};
+
+Issue269ChangedMask issue269ChangedMask(const QImage &first, const QImage &second) {
+    Issue269ChangedMask mask;
+    if (first.size() != second.size()) return mask;
+    for (int y = 0; y < first.height(); ++y) {
+        for (int x = 0; x < first.width(); ++x) {
+            if (first.pixel(x, y) != second.pixel(x, y)) {
+                const QPoint point(x, y);
+                mask.points.append(point);
+                mask.bounds = mask.bounds.isNull() ? QRect(point, QSize(1, 1)) : mask.bounds.united(QRect(point, QSize(1, 1)));
+            }
+        }
+    }
+    return mask;
+}
 }
 
 bool checkIssue269DesktopMini(const QString &root) {
@@ -59,7 +79,7 @@ bool checkIssue269DesktopMini(const QString &root) {
             .arg(hostState.value(QStringLiteral("requested")).toBool() ? QStringLiteral("true") : QStringLiteral("false"),
                  hostState.value(QStringLiteral("playing")).toBool() ? QStringLiteral("true") : QStringLiteral("false"),
                  hostState.value(QStringLiteral("error")).toString().isEmpty() ? QStringLiteral("<empty>")
-                                                                             : hostState.value(QStringLiteral("error")).toString())
+                                                                              : hostState.value(QStringLiteral("error")).toString())
             .arg(hostState.value(QStringLiteral("position")).toDouble(), 0, 'f', 1);
     };
     qInfo().noquote() << "issue269 audio probe: platformName=" << platformName << "outputCount=" << outputDevices.size()
@@ -89,8 +109,9 @@ bool checkIssue269DesktopMini(const QString &root) {
     music.refreshLocal();
     music.refreshArchive();
     const QString longTitle = QStringLiteral("Magic Theorem (Instrumental) - Extended Version");
+    const QString artistName = QStringLiteral("Rhine Artist");
     alpha[QStringLiteral("title")] = longTitle;
-    alpha[QStringLiteral("artist")] = QStringLiteral("Rhine Artist");
+    alpha[QStringLiteral("artist")] = artistName;
     alpha[QStringLiteral("quality")] = QStringLiteral("Lossless");
     auto &player = music.player;
     player.queue.replace(QJsonArray{alpha, beta}, alpha);
@@ -152,31 +173,61 @@ bool checkIssue269DesktopMini(const QString &root) {
     qInfo().noquote() << "issue269 environment: systemDark=" << engine.host.systemDark() << "available=" << available
                       << "cursor=" << int(mini.cursor().shape()) << "realOutputAvailable=" << realOutputAvailable
                       << hostAudioText();
-    const auto visibleButtonsIn = [&](const QSize &size, const QString &shapeName) {
-        QList<QPair<QString, QRect>> rects;
+
+    // Bound to the public widget geometry and actual mouse delivery, not the player's internal new shape.
+    const auto inspectLayoutButtons = [&](const QSize &size, const QString &label) {
+        QList<QRect> rects;
+        bool all = true;
         for (const auto &entry : buttons) {
             const QRect r = entry.button->geometry();
-            rects.append({entry.name, r});
+            rects.append(r);
+            const bool nonDegenerate = r.width() >= 16 && r.height() >= 16;
             const bool inside = !r.isEmpty() && QRect(QPoint(0, 0), size).contains(r, true);
-            const bool centerHits = mini.childAt(r.center()) == entry.button;
-            if (!expect(inside && centerHits, QStringLiteral("%1 %2 按钮边界在内且中心实际命中 r=%3,%4 %5×%6")
-                            .arg(shapeName, entry.name).arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height()))) {
-                // Continue to report the rest of the shape.
+            const QPoint center = r.center();
+            QWidget *hit = mini.childAt(center);
+            const bool centerHits = hit == entry.button;
+            bool pressed = false;
+            if (centerHits) {
+                const QPointF global = mini.mapToGlobal(center);
+                QMouseEvent press(QEvent::MouseButtonPress, entry.button->mapFromGlobal(global), global,
+                                  Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(entry.button, &press);
+                pressed = entry.button->isDown();
+                const QPointF outside(-64.0, -64.0);
+                const QPointF outsideGlobal = entry.button->mapToGlobal(outside.toPoint());
+                QMouseEvent move(QEvent::MouseMove, outside, outsideGlobal, Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(entry.button, &move);
+                QMouseEvent release(QEvent::MouseButtonRelease, outside, outsideGlobal, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(entry.button, &release);
             }
-            const bool separable = !r.intersects(QRect(0, 0, 14, 14)) && !r.intersects(QRect(size.width() - 14, 0, 14, 14)) &&
-                                   !r.intersects(QRect(0, size.height() - 14, 14, 14)) &&
-                                   !r.intersects(QRect(size.width() - 14, size.height() - 14, 14, 14));
-            expect(separable, QStringLiteral("%1 %2 不被四角拖拽热区抢占").arg(shapeName, entry.name));
+            const bool released = !entry.button->isDown();
+            const bool visibleAndEnabled = entry.button->isVisible() && entry.button->isEnabled();
+            const QString detail = QStringLiteral("%1 %2×%3 %4 rect=%5,%6 %7×%8 inside=%9 centerHits=%10 pressed=%11 released=%12 visible=%13 enabled=%14")
+                .arg(label).arg(size.width()).arg(size.height()).arg(entry.name).arg(r.x()).arg(r.y()).arg(r.width()).arg(r.height())
+                .arg(inside).arg(centerHits).arg(pressed).arg(released).arg(entry.button->isVisible()).arg(entry.button->isEnabled());
+            qInfo().noquote() << "issue269 layout hit" << detail;
+            const bool good = nonDegenerate && inside && centerHits && pressed && released && visibleAndEnabled;
+            expect(good, detail);
+            all &= good;
         }
-        for (int i = 0; i < rects.size(); ++i) for (int j = i + 1; j < rects.size(); ++j)
-            expect(!rects[i].second.intersects(rects[j].second),
-                   QStringLiteral("%1 %2/%3 命中边界不相交").arg(shapeName, rects[i].first, rects[j].first));
+        // In compact rows dozens of pixels used to be lost to overlaps; retain real separation, not just containment.
+        for (int i = 0; i < rects.size(); ++i) {
+            for (int j = i + 1; j < rects.size(); ++j) {
+                const bool separate = !rects[i].intersects(rects[j]);
+                if (!separate || !expect(separate, QStringLiteral("%1 %2×%3 按钮 %4/%5 区域不相交").arg(label).arg(size.width()).arg(size.height()).arg(buttons[i].name, buttons[j].name))) all = false;
+            }
+        }
+        for (int i = 1; i < rects.size(); ++i) {
+            const bool ordered = rects[i - 1].right() < rects[i].left();
+            if (!ordered || !expect(ordered, QStringLiteral("%1 %2×%3 按钮 %4 在 %5 左侧").arg(label).arg(size.width()).arg(size.height()).arg(buttons[i - 1].name, buttons[i].name))) all = false;
+        }
+        return all;
     };
 
     expect(mini.size() == QSize(400, 64), QStringLiteral("默认 compact 为 400×64，实测 %1×%2").arg(mini.width()).arg(mini.height()));
     expect(available.contains(mini.geometry()), QStringLiteral("默认位置在屏幕可用区内 pos=%1,%2 size=%3×%4 available=%5,%6 %7×%8")
                .arg(mini.x()).arg(mini.y()).arg(mini.width()).arg(mini.height()).arg(available.x()).arg(available.y()).arg(available.width()).arg(available.height()));
-    visibleButtonsIn(mini.size(), QStringLiteral("compact"));
+    inspectLayoutButtons(QSize(400, 64), QStringLiteral("compact-default"));
 
     const auto preferenceRead = [&](const QString &key) {
         const bool wasOffline = engine.host.offline;
@@ -197,6 +248,7 @@ bool checkIssue269DesktopMini(const QString &root) {
     };
     const auto captureAppearance = [&](const QString &name) {
         QCoreApplication::processEvents();
+        pinModelState(15000.0, true);
         QImage image = mini.grab().toImage().convertToFormat(QImage::Format_ARGB32);
         const QColor surface = meanMiniColor(image, QRect(70, 4, 310, 6));
         const int luminance = (surface.red() + surface.green() + surface.blue()) / 3;
@@ -226,56 +278,59 @@ bool checkIssue269DesktopMini(const QString &root) {
     expect((glassLight.red() + glassLight.green() + glassLight.blue()) / 3 < 110 && glassLight.blue() > glassLight.red() + 5 && glassLight.green() > glassLight.red(),
            QStringLiteral("light/glass 仍保持冷蓝近黑磨砂且不被暖浅主题覆盖：%1").arg(rgbaText(glassLight)));
     const QImage compactIdle = mini.grab().toImage().convertToFormat(QImage::Format_ARGB32);
-    const QColor compactSurface = glassLight;
     const QColor compactCorner = compactIdle.pixelColor(0, 0);
-    qInfo().noquote() << "issue269 compact active surface=" << rgbaText(compactSurface) << "corner=" << rgbaText(compactCorner);
+    qInfo().noquote() << "issue269 compact active surface=" << rgbaText(glassLight) << "corner=" << rgbaText(compactCorner);
     expect(compactCorner.alpha() <= 32 && compactIdle.pixelColor(200, 5).alpha() >= 200,
            QStringLiteral("圆角外透明、内部保留磨砂半透明面：角=%1 内=%2").arg(rgbaText(compactCorner), rgbaText(compactIdle.pixelColor(200, 5))));
 
-    const auto primarySamples = [&](const QSize &size, const QPointF &center) {
+    const auto primarySamples = [&](const QSize &size) {
         const QImage image = mini.grab().toImage().convertToFormat(QImage::Format_ARGB32);
-        const qreal radius = qMin(play->width(), play->height()) / 2.0 - 1.0;
+        const QRect r = play->geometry();
+        const QPointF center(r.x() + r.width() / 2.0, r.y() + r.height() / 2.0);
+        const qreal radius = qMin(r.width(), r.height()) / 2.0 - 1.0;
         QList<QColor> samples;
         for (const QPointF &factor : {QPointF(-0.58, -0.48), QPointF(0.58, -0.48), QPointF(-0.58, 0.48), QPointF(0.58, 0.48)})
             samples.append(image.pixelColor(qRound(center.x() + radius * factor.x()), qRound(center.y() + radius * factor.y())));
-        int r = 0, g = 0, b = 0;
-        for (const QColor &c : samples) { r += c.red(); g += c.green(); b += c.blue(); }
-        const QColor averaged(r / samples.size(), g / samples.size(), b / samples.size());
-        qInfo().noquote() << "issue269" << size << "primary face average=" << rgbaText(averaged);
+        int red = 0, green = 0, blue = 0;
+        for (const QColor &c : samples) { red += c.red(); green += c.green(); blue += c.blue(); }
+        const QColor averaged(red / samples.size(), green / samples.size(), blue / samples.size());
+        qInfo().noquote() << "issue269" << size << "primary face average=" << rgbaText(averaged) << "rect=" << r;
         return averaged;
     };
-    const auto expectIcyPrimary = [&](const QSize &size, const QPointF &center) {
-        const QColor face = primarySamples(size, center);
-        expect((face.red() + face.green() + face.blue()) / 3 > 170 && face.blue() >= face.red() - 4 &&
-                   face.blue() >= 210,
-               QStringLiteral("%1×%2 磨砂态唯一主按钮为高明度冰白/淡蓝圆：%3").arg(size.width()).arg(size.height()).arg(rgbaText(face)));
+    const auto isIcy = [](const QColor &face) {
+        return (face.red() + face.green() + face.blue()) / 3 > 170 && face.blue() >= face.red() - 4 && face.blue() >= 210;
     };
-    expectIcyPrimary(QSize(400, 64), QPointF(256, 32));
+    const auto expectIcyPrimary = [&](const QSize &size) {
+        const QColor face = primarySamples(size);
+        expect(isIcy(face), QStringLiteral("%1×%2 磨砂态唯一主按钮为高明度冰白/淡蓝圆：%3").arg(size.width()).arg(size.height()).arg(rgbaText(face)));
+    };
+    pinModelState(15000.0, true);
+    expectIcyPrimary(QSize(400, 64));
 
     // The media timer above adopts the idle host snapshot. Install a controllable model state and
     // observe the direct player.changed -> refresh path without yielding to timer events.
     pinModelState(15000.0, true);
     const QString expectedTitle = longTitle + QStringLiteral(" — Rhine Mini 播放器");
     expect(mini.windowTitle() == expectedTitle, QStringLiteral("完整标题进入窗口标题：") + mini.windowTitle());
+    expect(mini.accessibleDescription().contains(longTitle) && mini.accessibleDescription().contains(artistName),
+           QStringLiteral("无障碍语义保留完整标题与歌手：") + mini.accessibleDescription());
     const qint64 descriptionPosition = qint64(player.state.value(QStringLiteral("position")).toDouble());
     const qint64 descriptionDuration = qint64(player.state.value(QStringLiteral("duration")).toDouble());
     const QString expectedProgress = issue269Clock(descriptionPosition) + QStringLiteral(" / ") + issue269Clock(descriptionDuration);
-    expect(mini.accessibleDescription().contains(QStringLiteral("Rhine Artist")) &&
-               mini.accessibleDescription().contains(expectedProgress),
-           QStringLiteral("无障碍描述含歌手与当前模型进度 %1：%2").arg(expectedProgress, mini.accessibleDescription()));
+    expect(mini.accessibleDescription().contains(expectedProgress),
+           QStringLiteral("无障碍描述含当前模型进度 %1：%2").arg(expectedProgress, mini.accessibleDescription()));
     expect(play->accessibleName() == QStringLiteral("暂停") && play->isEnabled() && previous->isEnabled() && next->isEnabled(),
-           QStringLiteral("真实播放态主按钮为暂停且切歌可用"));
+           QStringLiteral("模型播放态主按钮为暂停且切歌可用"));
     expect(like->isEnabled() && like->toolTip() == QStringLiteral("喜欢歌曲") &&
                like->accessibleDescription() == QStringLiteral("未喜欢"),
            QStringLiteral("可喜欢本地曲目初始为可用未喜欢：") + like->toolTip() + QStringLiteral("/") + like->accessibleDescription());
 
-    // An idle secondary control paints only its glyph over the shared surface, never a filled disc.
+    // Restrained secondary chrome: remove that child while painting the compact frame and compare samples
+    // inside its face. A filled disc/dim neighboring surface would change these pixels.
     {
         previous->hide();
-        QCoreApplication::processEvents();
         const QImage withoutPrevious = mini.grab().toImage().convertToFormat(QImage::Format_ARGB32);
         previous->show();
-        QCoreApplication::processEvents();
         const QImage withPrevious = mini.grab().toImage().convertToFormat(QImage::Format_ARGB32);
         const QPoint center = previous->geometry().center();
         int changed = 0;
@@ -288,8 +343,8 @@ bool checkIssue269DesktopMini(const QString &root) {
                QStringLiteral("未 hover 的次按钮保持克制无实心圆底，采样变化像素=%1").arg(changed));
     }
 
-    // No real audio has been loaded on this path. The direct signal updates the Mini model;
-    // grab() paints it synchronously, so no media timer can merge an idle host snapshot in between.
+    // No real audio is loaded on this path. grab() paints immediately after the real player.changed
+    // signal, so a media timer cannot merge an idle host snapshot between set and paint.
     pinModelState(15000.0, true);
     const QImage modelBeforeShot = mini.grab().toImage().convertToFormat(QImage::Format_RGBA8888);
     expect(mini.accessibleDescription().contains(QStringLiteral("00:15 / 03:47")),
@@ -314,6 +369,102 @@ bool checkIssue269DesktopMini(const QString &root) {
            QStringLiteral("compact 标题像素随真实模型重绘"));
     player.current = alpha;
     pinModelState(15000.0, true);
+
+    // Sweep the real render path at aspect ratios that select compact, wide and centered layouts.
+    const QList<QSize> layoutSizes{
+        QSize(400, 64), QSize(320, 64), QSize(463, 117), QSize(459, 199),
+        QSize(900, 120), QSize(360, 300), QSize(620, 360),
+    };
+    const auto renderFor = [&](const QString &title, const QString &artist) {
+        QJsonObject current = alpha;
+        current[QStringLiteral("title")] = title;
+        current[QStringLiteral("artist")] = artist;
+        player.current = current;
+        pinModelState(15000.0, true);
+        return mini.grab().toImage().convertToFormat(QImage::Format_ARGB32);
+    };
+    const auto overlapCount = [](const Issue269ChangedMask &mask, const QList<QRect> &rects) {
+        int count = 0;
+        for (const QPoint &point : mask.points) {
+            for (const QRect &rect : rects) if (rect.contains(point)) { ++count; break; }
+        }
+        return count;
+    };
+    const auto runLayoutMatrix = [&](const QString &mode, bool glass) {
+        for (const QSize &size : layoutSizes) {
+            mini.resize(size);
+            QCoreApplication::processEvents();
+            player.current = alpha;
+            pinModelState(15000.0, true);
+            const QString label = QStringLiteral("%1-%2x%3").arg(mode).arg(size.width()).arg(size.height());
+            expect(mini.size() == size, QStringLiteral("%1 实际尺寸=%2×%3").arg(label).arg(mini.width()).arg(mini.height()));
+            if (mini.size() != size) continue;
+            inspectLayoutButtons(size, label);
+
+            QList<QRect> buttonRects;
+            for (const auto &entry : buttons) {
+                entry.button->hide();
+                buttonRects.append(entry.button->geometry());
+            }
+            const QImage titleBlank = renderFor(QStringLiteral(" "), artistName);
+            const QImage complete = renderFor(longTitle, artistName);
+            const QImage artistBlank = renderFor(longTitle, QStringLiteral(" "));
+            const Issue269ChangedMask titleHidden = issue269ChangedMask(titleBlank, complete);
+            const Issue269ChangedMask artistHidden = issue269ChangedMask(artistBlank, complete);
+            const int titleOnButtonsHidden = overlapCount(titleHidden, buttonRects);
+            const int artistOnButtonsHidden = overlapCount(artistHidden, buttonRects);
+            qInfo().noquote() << "issue269 layout text" << label
+                              << "titlePixels=" << titleHidden.points.size() << "titleBounds=" << titleHidden.bounds
+                              << "titleOverlap=" << titleOnButtonsHidden
+                              << "artistPixels=" << artistHidden.points.size() << "artistBounds=" << artistHidden.bounds
+                              << "artistOverlap=" << artistOnButtonsHidden;
+
+            for (const auto &entry : buttons) entry.button->show();
+            player.current = alpha;
+            pinModelState(15000.0, true);
+            const QImage finalComplete = renderFor(longTitle, artistName);
+            const QImage finalTitleBlank = renderFor(QStringLiteral(" "), artistName);
+            const QImage finalArtistBlank = renderFor(longTitle, QStringLiteral(" "));
+            const Issue269ChangedMask titleVisible = issue269ChangedMask(finalTitleBlank, finalComplete);
+            const Issue269ChangedMask artistVisible = issue269ChangedMask(finalArtistBlank, finalComplete);
+            const int titleOnButtonsVisible = overlapCount(titleVisible, buttonRects);
+            const int artistOnButtonsVisible = overlapCount(artistVisible, buttonRects);
+            qInfo().noquote() << "issue269 layout final glyphs" << label
+                              << "titleVisiblePixels=" << titleVisible.points.size()
+                              << "titleOverlap=" << titleOnButtonsVisible
+                              << "artistVisiblePixels=" << artistVisible.points.size()
+                              << "artistOverlap=" << artistOnButtonsVisible;
+            expect(titleHidden.points.size() > 0 && titleOnButtonsHidden == 0 &&
+                       titleVisible.points.size() == titleHidden.points.size() && titleOnButtonsVisible == 0,
+                   QStringLiteral("%1 标题真实字形可见且不被任一按钮覆盖 hidden=%2 visible=%3 overlap=%4/%5 bounds=%6,%7 %8×%9")
+                       .arg(label).arg(titleHidden.points.size()).arg(titleVisible.points.size())
+                       .arg(titleOnButtonsHidden).arg(titleOnButtonsVisible)
+                       .arg(titleHidden.bounds.x()).arg(titleHidden.bounds.y()).arg(titleHidden.bounds.width()).arg(titleHidden.bounds.height()));
+            expect(artistHidden.points.size() > 0 && artistOnButtonsHidden == 0 &&
+                       artistVisible.points.size() == artistHidden.points.size() && artistOnButtonsVisible == 0,
+                   QStringLiteral("%1 歌手真实字形可见且不被任一按钮覆盖 hidden=%2 visible=%3 overlap=%4/%5 bounds=%6,%7 %8×%9")
+                       .arg(label).arg(artistHidden.points.size()).arg(artistVisible.points.size())
+                       .arg(artistOnButtonsHidden).arg(artistOnButtonsVisible)
+                       .arg(artistHidden.bounds.x()).arg(artistHidden.bounds.y()).arg(artistHidden.bounds.width()).arg(artistHidden.bounds.height()));
+
+            player.current = alpha;
+            pinModelState(15000.0, true);
+            if (glass) {
+                expectIcyPrimary(size);
+            } else {
+                const QColor face = primarySamples(size);
+                expect(!isIcy(face), QStringLiteral("%1 非玻璃主按钮保持暖色材质而非借用冰白玻璃态：%2").arg(label, rgbaText(face)));
+            }
+        }
+        mini.resize(QSize(400, 64));
+        QCoreApplication::processEvents();
+        player.current = alpha;
+        pinModelState(15000.0, true);
+    };
+    chooseAppearance(QStringLiteral("dark"), QStringLiteral("classic"));
+    runLayoutMatrix(QStringLiteral("classic-dark"), false);
+    chooseAppearance(QStringLiteral("light"), QStringLiteral("glass"));
+    runLayoutMatrix(QStringLiteral("glass-light"), true);
 
     bool realPlaybackReady = false;
     if (realOutputAvailable) {
@@ -477,130 +628,132 @@ bool checkIssue269DesktopMini(const QString &root) {
     emit music.changed();
     QCoreApplication::processEvents();
 
-    // Hover must expose diagonal affordances only inside the four 14 px corners.
-    struct HoverCase { QPointF local; Qt::CursorShape shape; QString label; };
-    for (const auto &h : QList<HoverCase>{{QPointF(3, 3), Qt::SizeFDiagCursor, QStringLiteral("左上")},
-                                           {QPointF(396, 3), Qt::SizeBDiagCursor, QStringLiteral("右上")},
-                                           {QPointF(3, 60), Qt::SizeBDiagCursor, QStringLiteral("左下")},
-                                           {QPointF(396, 60), Qt::SizeFDiagCursor, QStringLiteral("右下")}}) {
-        sendMiniMouse(mini, QEvent::MouseMove, h.local, mini.mapToGlobal(h.local.toPoint()), Qt::NoButton, Qt::NoButton);
-        expect(mini.cursor().shape() == h.shape, QStringLiteral("compact %1 hover 为对应对角 cursor，实测 %2").arg(h.label).arg(int(mini.cursor().shape())));
-    }
-    sendMiniMouse(mini, QEvent::MouseMove, QPointF(190, 32), mini.mapToGlobal(QPoint(190, 32)), Qt::NoButton, Qt::NoButton);
-    expect(mini.cursor().shape() == Qt::ArrowCursor, QStringLiteral("离开角区恢复普通 cursor，实测 %1").arg(int(mini.cursor().shape())));
-    sendMiniMouse(mini, QEvent::MouseMove, QPointF(396, 3), mini.mapToGlobal(QPoint(396, 3)), Qt::NoButton, Qt::NoButton);
-    QEvent leaveEvent(QEvent::Leave);
-    QCoreApplication::sendEvent(&mini, &leaveEvent);
-    expect(mini.cursor().shape() == Qt::ArrowCursor, QStringLiteral("离开窗口清除 resize cursor，实测 %1").arg(int(mini.cursor().shape())));
-
-    const QPoint safeOrigin(available.left() + qBound(100, (available.width() - 520) / 2, qMax(100, available.width() - 620)),
-                            available.top() + qMax(300, (available.height() - 300) / 2));
-    mini.move(safeOrigin);
-    QCoreApplication::processEvents();
-    expect(mini.pos() == safeOrigin, QStringLiteral("可控离屏窗口移动到验证原点 %1,%2，实测 %3,%4").arg(safeOrigin.x()).arg(safeOrigin.y()).arg(mini.pos().x()).arg(mini.pos().y()));
-
-    struct CornerCase { QString name; QPointF start; int kind; Qt::CursorShape cursor; };
-    const QList<CornerCase> corners{
-        {QStringLiteral("左上"), QPointF(3, 3), 0, Qt::SizeFDiagCursor},
-        {QStringLiteral("右上"), QPointF(397, 3), 1, Qt::SizeBDiagCursor},
-        {QStringLiteral("左下"), QPointF(3, 61), 2, Qt::SizeBDiagCursor},
-        {QStringLiteral("右下"), QPointF(397, 61), 3, Qt::SizeFDiagCursor},
+    chooseAppearance(QStringLiteral("dark"), QStringLiteral("classic"));
+    player.current = alpha;
+    pinModelState(15000.0, true);
+    const QSize baseSize(qBound(320, 500, qMax(320, available.width() - 180)),
+                         qBound(64, 300, qMax(64, available.height() - 180)));
+    const QPoint safeOrigin(available.left() + qMax(0, (available.width() - baseSize.width()) / 2),
+                            available.top() + qMax(0, (available.height() - baseSize.height()) / 2));
+    const auto resetBase = [&]() {
+        mini.setGeometry(QRect(safeOrigin, baseSize));
+        QCoreApplication::processEvents();
+        pinModelState(15000.0, true);
     };
-    const QList<QSize> canonical{QSize(400, 64), QSize(300, 300), QSize(520, 300)};
-    for (const auto &cc : corners) {
-        const QPoint origin = mini.pos();
-        QPointF anchor;
-        if (cc.kind == 0) anchor = origin + QPoint(400, 64);
-        else if (cc.kind == 1) anchor = origin + QPoint(0, 64);
-        else if (cc.kind == 2) anchor = origin + QPoint(400, 0);
-        else anchor = origin;
-        const auto anchoredTopLeft = [&](const QSize &dim) -> QPointF {
-            if (cc.kind == 0) return anchor - QPointF(dim.width(), dim.height());
-            if (cc.kind == 1) return QPointF(anchor.x(), anchor.y() - dim.height());
-            if (cc.kind == 2) return QPointF(anchor.x() - dim.width(), anchor.y());
-            return anchor;
-        };
-        const auto movingCorner = [&](const QSize &dim) -> QPointF {
-            const QPointF tl = anchoredTopLeft(dim);
-            if (cc.kind == 0) return tl;
-            if (cc.kind == 1) return QPointF(tl.x() + dim.width(), tl.y());
-            if (cc.kind == 2) return QPointF(tl.x(), tl.y() + dim.height());
-            return QPointF(tl.x() + dim.width(), tl.y() + dim.height());
-        };
-        const auto actualAnchor = [&]() -> QPoint {
-            if (cc.kind == 0) return mini.mapToGlobal(QPoint(mini.width(), mini.height()));
-            if (cc.kind == 1) return mini.mapToGlobal(QPoint(0, mini.height()));
-            if (cc.kind == 2) return mini.mapToGlobal(QPoint(mini.width(), 0));
-            return mini.mapToGlobal(QPoint(0, 0));
-        };
-        const QPointF pressGlobal = mini.mapToGlobal(cc.start.toPoint());
-        const quint64 generationBefore = like->property("_rhineMiniLikeGeneration").toULongLong();
-        sendMiniMouse(mini, QEvent::MouseButtonPress, cc.start, pressGlobal, Qt::LeftButton, Qt::LeftButton);
-        expect(mini.cursor().shape() == cc.cursor && mini.isActive() && player.current.value(QStringLiteral("id")) == alpha.value(QStringLiteral("id")),
-               QStringLiteral("%1角按下进入对角拖拽且不触发按钮动作").arg(cc.name));
-        bool heldOk = true;
-        const QList<int> steps{1, 2, 1, 0};
-        const QList<QSize> targetSizes{canonical[1], canonical[2], canonical[1], canonical[0]};
-        for (int step = 0; step < steps.size(); ++step) {
-            const QPointF target = movingCorner(targetSizes[step]);
-            const QPointF local = mini.mapFromGlobal(target.toPoint());
-            sendMiniMouse(mini, QEvent::MouseMove, local, target, Qt::NoButton, Qt::LeftButton);
-            QCoreApplication::processEvents();
-            const QString label = QStringLiteral("%1拖→%2×%3(step%4)").arg(cc.name).arg(targetSizes[step].width()).arg(targetSizes[step].height()).arg(step + 1);
-            heldOk &= expect(mini.size() == targetSizes[step], QStringLiteral("%1 动态形态尺寸，实测 %2×%3").arg(label).arg(mini.width()).arg(mini.height()));
-            heldOk &= expect(mini.size() == targetSizes[step] && actualAnchor() == anchor.toPoint(),
-                             QStringLiteral("%1 保持相反锚点 %2,%3，实测 %4,%5").arg(label).arg(anchor.x()).arg(anchor.y()).arg(actualAnchor().x()).arg(actualAnchor().y()));
-            heldOk &= expect(mini.cursor().shape() == cc.cursor, QStringLiteral("%1 拖动中保持对角 cursor").arg(label));
-            if (mini.size() == targetSizes[step]) {
-                visibleButtonsIn(targetSizes[step], label);
-                if (targetSizes[step] == canonical[1]) expectIcyPrimary(canonical[1], QPointF(150, 263));
-                if (targetSizes[step] == canonical[2]) expectIcyPrimary(canonical[2], QPointF(376, 262));
-            }
+    resetBase();
+    qInfo().noquote() << "issue269 resize environment available=" << available << "base=" << mini.geometry();
+
+    struct ResizeCase { QString name; QPointF start; QPoint direction; Qt::CursorShape cursor; };
+    const int w = baseSize.width(), h = baseSize.height();
+    const QList<ResizeCase> resizeCases{
+        {QStringLiteral("左上"), QPointF(0, 0), QPoint(-1, -1), Qt::SizeFDiagCursor},
+        {QStringLiteral("上边"), QPointF(w / 2.0, 0), QPoint(0, -1), Qt::SizeVerCursor},
+        {QStringLiteral("右上"), QPointF(w - 1, 0), QPoint(1, -1), Qt::SizeBDiagCursor},
+        {QStringLiteral("右边"), QPointF(w - 1, h / 2.0), QPoint(1, 0), Qt::SizeHorCursor},
+        {QStringLiteral("右下"), QPointF(w - 1, h - 1), QPoint(1, 1), Qt::SizeFDiagCursor},
+        {QStringLiteral("下边"), QPointF(w / 2.0, h - 1), QPoint(0, 1), Qt::SizeVerCursor},
+        {QStringLiteral("左下"), QPointF(0, h - 1), QPoint(-1, 1), Qt::SizeBDiagCursor},
+        {QStringLiteral("左边"), QPointF(0, h / 2.0), QPoint(-1, 0), Qt::SizeHorCursor},
+    };
+    const quint64 generationBefore = like->property("_rhineMiniLikeGeneration").toULongLong();
+    const QString idBefore = player.current.value(QStringLiteral("id")).toString();
+    const auto expectedResize = [&](const QRect &start, const QPoint &direction, const QPoint &delta) {
+        QRect result = start;
+        if (direction.x() != 0) {
+            const int desired = direction.x() > 0 ? start.width() + delta.x() : start.width() - delta.x();
+            const int width = qMax(320, desired);
+            result.setWidth(width);
+            if (direction.x() < 0) result.moveLeft(start.x() + start.width() - width);
         }
-        const QPointF releaseGlobal = movingCorner(canonical[0]);
-        sendMiniMouse(mini, QEvent::MouseButtonRelease, mini.mapFromGlobal(releaseGlobal.toPoint()), releaseGlobal,
-                      Qt::LeftButton, Qt::NoButton);
-        QCoreApplication::processEvents();
-        expect(heldOk && mini.size() == canonical[0] && mini.pos() == origin,
-               QStringLiteral("%1角 compact→square→wide→square→compact 闭环并松手落在 %2,%3，实测形态 %4×%5 位置 %6,%7")
-                   .arg(cc.name).arg(origin.x()).arg(origin.y()).arg(mini.width()).arg(mini.height()).arg(mini.pos().x()).arg(mini.pos().y()));
-        expect(like->property("_rhineMiniLikeGeneration").toULongLong() == generationBefore && !music.collections->isLiked(alpha.value(QStringLiteral("id")).toString()),
-               QStringLiteral("%1角整段拖拽未触发喜欢或返回").arg(cc.name));
-        sendMiniMouse(mini, QEvent::MouseMove, QPointF(190, 34), mini.mapToGlobal(QPoint(190, 34)), Qt::NoButton, Qt::NoButton);
-        expect(mini.cursor().shape() == Qt::ArrowCursor, QStringLiteral("%1角拖完后移入内容区恢复普通 cursor").arg(cc.name));
-        mini.move(safeOrigin);
-        QCoreApplication::processEvents();
+        if (direction.y() != 0) {
+            const int desired = direction.y() > 0 ? start.height() + delta.y() : start.height() - delta.y();
+            const int height = qMax(64, desired);
+            result.setHeight(height);
+            if (direction.y() < 0) result.moveTop(start.y() + start.height() - height);
+        }
+        return result;
+    };
+    for (const ResizeCase &resize : resizeCases) {
+        for (const int phase : {0, 1}) {
+            resetBase();
+            const QRect startGeometry = mini.geometry();
+            const QPoint delta(resize.direction.x() != 0 ? resize.direction.x() * (phase == 0 ? 50 : -80) : 0,
+                               resize.direction.y() != 0 ? resize.direction.y() * (phase == 0 ? 40 : -80) : 0);
+            const QPointF pressGlobal = mini.mapToGlobal(resize.start.toPoint());
+            sendMiniMouse(mini, QEvent::MouseButtonPress, resize.start, pressGlobal, Qt::LeftButton, Qt::LeftButton);
+            const QString label = QStringLiteral("%1%2 方向%3,%4")
+                                      .arg(resize.name, phase == 0 ? QStringLiteral("外扩") : QStringLiteral("内缩"))
+                                      .arg(resize.direction.x()).arg(resize.direction.y());
+            expect(mini.cursor().shape() == resize.cursor,
+                   QStringLiteral("%1 按下命中边缘并显示对应 cursor=%2 实际=%3").arg(label).arg(int(resize.cursor)).arg(int(mini.cursor().shape())));
+            const QPointF targetGlobal = pressGlobal + delta;
+            sendMiniMouse(mini, QEvent::MouseMove, mini.mapFromGlobal(targetGlobal.toPoint()), targetGlobal, Qt::NoButton, Qt::LeftButton);
+            const QRect expected = expectedResize(startGeometry, resize.direction, delta);
+            const QRect actual = mini.geometry();
+            const bool anchorOk =
+                (resize.direction.x() > 0 ? actual.left() == startGeometry.left() : resize.direction.x() < 0 ? actual.right() == startGeometry.right() : true) &&
+                (resize.direction.y() > 0 ? actual.top() == startGeometry.top() : resize.direction.y() < 0 ? actual.bottom() == startGeometry.bottom() : true);
+            qInfo().noquote() << "issue269 resize" << label << "delta=" << delta << "start=" << startGeometry
+                              << "expected=" << expected << "actual=" << actual << "cursor=" << int(mini.cursor().shape());
+            expect(actual == expected && anchorOk,
+                   QStringLiteral("%1 连续拖拽几何与相对锚点正确 expected=%2,%3 %4×%5 actual=%6,%7 %8×%9 anchor=%10")
+                       .arg(label).arg(expected.x()).arg(expected.y()).arg(expected.width()).arg(expected.height())
+                       .arg(actual.x()).arg(actual.y()).arg(actual.width()).arg(actual.height()).arg(anchorOk));
+            sendMiniMouse(mini, QEvent::MouseButtonRelease, mini.mapFromGlobal(targetGlobal.toPoint()), targetGlobal, Qt::LeftButton, Qt::NoButton);
+            const QPointF inside(baseSize.width() / 2.0, baseSize.height() / 2.0);
+            sendMiniMouse(mini, QEvent::MouseMove, inside, mini.mapToGlobal(inside.toPoint()), Qt::NoButton, Qt::NoButton);
+        }
+    }
+    expect(like->property("_rhineMiniLikeGeneration").toULongLong() == generationBefore &&
+               player.current.value(QStringLiteral("id")).toString() == idBefore && !music.collections->isLiked(alphaId),
+           QStringLiteral("八方向 resize 全程不触发喜欢/切歌/返回"));
+
+    // Narrow but valid form remains above the 320×64 floor when both axes are pulled inward.
+    resetBase();
+    {
+        const QPointF start(w - 1, h - 1);
+        const QPointF global = mini.mapToGlobal(start.toPoint());
+        sendMiniMouse(mini, QEvent::MouseButtonPress, start, global, Qt::LeftButton, Qt::LeftButton);
+        const QPointF target = global + QPointF(-1000, -1000);
+        sendMiniMouse(mini, QEvent::MouseMove, mini.mapFromGlobal(target.toPoint()), target, Qt::NoButton, Qt::LeftButton);
+        sendMiniMouse(mini, QEvent::MouseButtonRelease, mini.mapFromGlobal(target.toPoint()), target, Qt::LeftButton, Qt::NoButton);
+        expect(mini.size() == QSize(320, 64) && mini.pos() == safeOrigin,
+               QStringLiteral("过度内缩仍保底 320×64 且左上锚点不漂移 actual=%1,%2 %3×%4").arg(mini.x()).arg(mini.y()).arg(mini.width()).arg(mini.height()));
     }
 
-    // A non-corner press and drag must move only the window, without changing its shape or controls.
+    // Non-edge, non-button drag still moves the window through normal Qt movement.
+    resetBase();
     {
         const QPoint origin = mini.pos();
-        const QPointF start(110, 48);
+        const QPointF start(24, h / 2.0);
         const QPointF startGlobal = mini.mapToGlobal(start.toPoint());
         const QPointF delta(43, 29);
+        expect(mini.childAt(start.toPoint()) == nullptr, QStringLiteral("窗口移动起点是父画布而非控件子项"));
         sendMiniMouse(mini, QEvent::MouseButtonPress, start, startGlobal, Qt::LeftButton, Qt::LeftButton);
         const QPointF movedGlobal = startGlobal + delta;
         sendMiniMouse(mini, QEvent::MouseMove, mini.mapFromGlobal(movedGlobal.toPoint()), movedGlobal, Qt::NoButton, Qt::LeftButton);
-        QCoreApplication::processEvents();
-        const bool movedOnly = mini.pos() == origin + delta.toPoint() && mini.size() == canonical[0] && mini.isActive();
-        expect(movedOnly, QStringLiteral("普通非角拖动只移动窗口至 %1,%2，实测 %3,%4 尺寸 %5×%6")
+        const bool movedOnly = mini.pos() == origin + delta.toPoint() && mini.size() == baseSize;
+        expect(movedOnly, QStringLiteral("内部拖动只移动窗口至 %1,%2，实测 %3,%4 尺寸 %5×%6")
                    .arg(origin.x() + delta.toPoint().x()).arg(origin.y() + delta.toPoint().y()).arg(mini.pos().x()).arg(mini.pos().y()).arg(mini.width()).arg(mini.height()));
         sendMiniMouse(mini, QEvent::MouseButtonRelease, mini.mapFromGlobal(movedGlobal.toPoint()), movedGlobal, Qt::LeftButton, Qt::NoButton);
-        QCoreApplication::processEvents();
+        sendMiniMouse(mini, QEvent::MouseMove, start, mini.mapToGlobal(start.toPoint()), Qt::NoButton, Qt::NoButton);
     }
 
-    // Runtime shape and placement survive hide/reopen in this run; Esc and Back remain functional.
+    // Runtime placement and dimensions survive hide/reopen; Back and Esc still exit to the main window.
+    resetBase();
     {
         const QPoint origin = mini.pos();
-        const QPointF press(397, 61);
-        sendMiniMouse(mini, QEvent::MouseButtonPress, press, mini.mapToGlobal(press.toPoint()), Qt::LeftButton, Qt::LeftButton);
-        const QPointF squareCorner = origin + QPoint(300, 300);
-        sendMiniMouse(mini, QEvent::MouseMove, mini.mapFromGlobal(squareCorner.toPoint()), squareCorner, Qt::NoButton, Qt::LeftButton);
-        sendMiniMouse(mini, QEvent::MouseButtonRelease, mini.mapFromGlobal(squareCorner.toPoint()), squareCorner, Qt::LeftButton, Qt::NoButton);
-        QCoreApplication::processEvents();
+        const QPointF start(w - 1, h - 1);
+        const QPointF startGlobal = mini.mapToGlobal(start.toPoint());
+        const QPointF endGlobal = startGlobal + QPointF(80, 40);
+        sendMiniMouse(mini, QEvent::MouseButtonPress, start, startGlobal, Qt::LeftButton, Qt::LeftButton);
+        sendMiniMouse(mini, QEvent::MouseMove, mini.mapFromGlobal(endGlobal.toPoint()), endGlobal, Qt::NoButton, Qt::LeftButton);
+        sendMiniMouse(mini, QEvent::MouseButtonRelease, mini.mapFromGlobal(endGlobal.toPoint()), endGlobal, Qt::LeftButton, Qt::NoButton);
         const QSize savedSize = mini.size();
         const QPoint savedPos = mini.pos();
-        expect(savedSize == canonical[1], QStringLiteral("再次拖至 square 后大小 300×300，实测 %1×%2").arg(savedSize.width()).arg(savedSize.height()));
+        expect(savedSize == QSize(w + 80, h + 40) && savedPos == origin,
+               QStringLiteral("重开前拖成预期尺寸 %1×%2@%3,%4，实测 %5×%6@%7,%8").arg(w + 80).arg(h + 40).arg(origin.x()).arg(origin.y())
+                   .arg(mini.width()).arg(mini.height()).arg(savedPos.x()).arg(savedPos.y()));
         back->click();
         QCoreApplication::processEvents();
         expect(!mini.isActive() && !mini.isVisible() && mainWindow.isVisible(), QStringLiteral("返回按钮退出 Mini 并恢复主窗"));
@@ -610,8 +763,7 @@ bool checkIssue269DesktopMini(const QString &root) {
                QStringLiteral("重新进入保留本次运行形态/位置：期望 %1×%2@%3,%4 实测 %5×%6@%7,%8")
                    .arg(savedSize.width()).arg(savedSize.height()).arg(savedPos.x()).arg(savedPos.y())
                    .arg(mini.width()).arg(mini.height()).arg(mini.pos().x()).arg(mini.pos().y()));
-        visibleButtonsIn(mini.size(), QStringLiteral("reopen-square"));
-        sendMiniMouse(mini, QEvent::MouseButtonRelease, mini.mapFromGlobal(squareCorner.toPoint()), squareCorner, Qt::LeftButton, Qt::NoButton);
+        inspectLayoutButtons(savedSize, QStringLiteral("reopen-resized"));
         QKeyEvent escape(QEvent::KeyPress, Qt::Key_Escape, Qt::NoModifier);
         QCoreApplication::sendEvent(&mini, &escape);
         QCoreApplication::processEvents();

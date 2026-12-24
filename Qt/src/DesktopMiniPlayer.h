@@ -1,6 +1,5 @@
 #pragma once
 
-#include <QElapsedTimer>
 #include <QImage>
 #include <QPointer>
 #include <QRect>
@@ -36,6 +35,7 @@ class DesktopMiniPlayer : public QWidget {
 
   protected:
     void showEvent(QShowEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
@@ -45,15 +45,10 @@ class DesktopMiniPlayer : public QWidget {
     void leaveEvent(QEvent *event) override;
 
   private:
-    enum class Shape { Compact, Square, Wide };
-    enum class ResizeCorner { None, TopLeft, TopRight, BottomLeft, BottomRight };
-
-    static QSize shapeSize(Shape shape);
-    ResizeCorner resizeCornerAt(const QPointF &position) const;
-    void setResizeCursor(ResizeCorner corner);
+    Qt::Edges resizeEdgesAt(const QPointF &position) const;
+    void setResizeCursor(Qt::Edges edges);
     void updateResizeCursor(const QPointF &position);
     void clearButtonHover();
-    QRectF anchoredGeometry(Shape shape, ResizeCorner corner) const;
     QPoint constrainedPosition(const QPoint &topLeft, const QSize &size,
                                const QPointF &reference) const;
     void updateResize(const QPointF &cursor);
@@ -72,17 +67,14 @@ class DesktopMiniPlayer : public QWidget {
     bool canLikeCurrent() const;
     void setButtonGeometry();
     void restoreMainWindow();
-    void resetLyrics();
-    void updateMarquee(bool playing);
-    void advanceMarquee();
-    qreal marqueeShift() const;
 
     QPointer<QWindow> m_mainWindow;
     QPointer<Engine> m_engine;
-    Shape m_shape = Shape::Compact;
     Appearance m_appearance = Appearance::Glass;
-    ResizeCorner m_resizeCorner = ResizeCorner::None;
-    QPointF m_resizeAnchor;
+    Qt::Edges m_resizeEdges = {};
+    QRectF m_resizeStart;
+    QRectF m_resizeArea;
+    QPointF m_resizeGrab;
     QPoint m_lastTopLeft;
     bool m_hasPlacement = false;
     bool m_resizing = false;
@@ -112,13 +104,6 @@ class DesktopMiniPlayer : public QWidget {
     QString m_likeTrackKey;
     bool m_likeInFlight = false;
     QTimer m_feedbackTimer;
-    QString m_lyricText;
-    int m_lyricLine = -1;
-    qreal m_lyricOverflow = 0.0;
-    qreal m_lyricElapsedMs = 0.0;
-    qreal m_lyricShift = 0.0;
-    QTimer m_lyricTimer;
-    QElapsedTimer m_lyricClock;
     bool m_manualDrag = false;
     QPoint m_dragOffset;
 };

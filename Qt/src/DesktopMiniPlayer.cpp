@@ -1,7 +1,6 @@
 #include "DesktopMiniPlayer.h"
 
 #include "Engine.h"
-#include "LyricsController.h"
 #include "MusicLibrary.h"
 #include "MusicPlayer.h"
 #include "PlaybackQueue.h"
@@ -27,32 +26,17 @@
 #include <cmath>
 
 namespace {
-constexpr int MiniWidth = 400;
-constexpr int MiniHeight = 64;
-constexpr int MiniSquareSize = 300;
-constexpr int MiniWideWidth = 520;
-constexpr int MiniWideHeight = 300;
-constexpr qreal CompactRadius = 12.0;
-constexpr qreal CardRadius = 18.0;
-constexpr qreal CornerSize = 14.0;
-constexpr qreal ResizeHysteresis = 18.0;
+constexpr int MiniInitialWidth = 400;
+constexpr int MiniInitialHeight = 64;
+constexpr int MiniMinWidth = 320;
+constexpr int MiniMinHeight = 64;
+constexpr qreal ResizeBorder = 8.0;
+constexpr qreal ResizeCorner = 16.0;
 constexpr int FeedbackDurationMs = 4000;
-constexpr int LyricPx = 12;
-constexpr int LyricTimerIntervalMs = 30;
-constexpr qreal LyricHoldMs = 360.0;
-constexpr qreal LyricSpeed = 32.0;
-constexpr qreal CompactSecondaryWidth = 126.0;
 constexpr auto LikeGenerationProperty = "_rhineMiniLikeGeneration";
 constexpr auto LikeChangedProperty = "_rhineMiniLikeChanged";
 constexpr auto LikeCompletionProperty = "_rhineMiniLikeCompletion";
 constexpr auto LikeCallProperty = "_rhineMiniLikeCall";
-
-QFont lyricFont(const QFont &base) {
-    QFont result = base;
-    result.setPixelSize(LyricPx);
-    result.setWeight(QFont::Medium);
-    return result;
-}
 
 QString clockText(qint64 milliseconds) {
     const qint64 totalSeconds = qMax<qint64>(0, milliseconds) / 1000;
@@ -67,43 +51,189 @@ bool feedbackIsError(const QString &text) {
            text != QStringLiteral("已从喜欢的歌曲移除");
 }
 
-QString activeLyricText(const LyricsController &lyrics, const QJsonObject &track, double positionMs,
-                        int &selectedLine) {
-    selectedLine = -1;
-    const QJsonObject document = lyrics.document();
-    const QString timing = document.value(QStringLiteral("timing")).toString();
-    if (lyrics.status != QLatin1String("ready") || !LyricsController::validDocument(document) ||
-        (timing != QLatin1String("line") && timing != QLatin1String("word"))) {
-        return {};
+struct MiniLayout {
+    QRectF cover, title, secondary, track, time;
+    QRectF previous, play, next, like, back;
+    qreal coverRadius = 9.0;
+    qreal surfaceRadius = 12.0;
+    int titlePx = 14;
+    int secondaryPx = 11;
+    int timePx = 11;
+    bool centered = false;
+    bool showTime = false;
+};
+
+MiniLayout layoutFor(const QSizeF &size) {
+    const qreal w = qMax<qreal>(1.0, size.width());
+    const qreal h = qMax<qreal>(1.0, size.height());
+    MiniLayout l;
+    l.surfaceRadius = qBound<qreal>(12.0, qMin(w, h) * 0.045, 18.0);
+
+    if (h >= 200.0 && w >= 460.0 && w >= h * 1.6) {
+        const qreal pad = qBound<qreal>(16.0, qMin(w, h) * 0.06, 28.0);
+        const qreal gap = qBound<qreal>(14.0, w * 0.035, 32.0);
+        const qreal cover = qMin(h - 2.0 * pad, w * 0.40);
+        const qreal rightX = pad + cover + gap;
+        const qreal rightW = w - rightX - pad;
+        const int titlePx = qBound(17, qRound(h * 0.055), 26);
+        const int secondaryPx = qBound(12, qRound(titlePx * 0.68), 16);
+        const int timePx = qBound(11, qRound(h * 0.033), 14);
+        const qreal titleH = qRound(titlePx * 1.44);
+        const qreal secondaryH = qRound(secondaryPx * 1.50);
+        const qreal titleGap = qMax<qreal>(1.0, qRound(titlePx * 0.10));
+        const qreal sectionGap = qBound<qreal>(12.0, h * 0.04, 20.0);
+        const qreal trackH = qBound<qreal>(2.5, h * 0.011, 4.0);
+        const qreal timeGap = qMax<qreal>(2.0, trackH * 0.75);
+        const qreal timeH = qRound(timePx * 1.45);
+        const qreal buttonGap = qBound<qreal>(12.0, h * 0.04, 20.0);
+        const qreal control = qBound<qreal>(34.0, h * 0.13, 46.0);
+        const qreal play = qBound<qreal>(40.0, h * 0.16, 52.0);
+        const qreal total = titleH + titleGap + secondaryH + sectionGap + trackH + timeGap + timeH +
+                             buttonGap + play;
+        qreal y = (h - total) / 2.0;
+        l.cover = QRectF(pad, (h - cover) / 2.0, cover, cover);
+        l.coverRadius = qBound<qreal>(10.0, cover * 0.075, 16.0);
+        l.titlePx = titlePx;
+        l.secondaryPx = secondaryPx;
+        l.timePx = timePx;
+        l.showTime = true;
+        l.title = QRectF(rightX, y, rightW, titleH);
+        y += titleH + titleGap;
+        l.secondary = QRectF(rightX, y, rightW, secondaryH);
+        y += secondaryH + sectionGap;
+        l.track = QRectF(rightX, y, rightW, trackH);
+        y += trackH + timeGap;
+        l.time = QRectF(rightX, y, rightW, timeH);
+        y += timeH + buttonGap;
+
+        const qreal rowWidth = 4.0 * control + play;
+        const qreal spacing = qMax<qreal>(3.0, qMin<qreal>(32.0, (rightW - rowWidth) / 4.0));
+        const qreal group = rowWidth + 4.0 * spacing;
+        qreal x = rightX + (rightW - group) / 2.0;
+        const qreal sideY = y + (play - control) / 2.0;
+        l.previous = QRectF(x, sideY, control, control);
+        x += control + spacing;
+        l.play = QRectF(x, y, play, play);
+        x += play + spacing;
+        l.next = QRectF(x, sideY, control, control);
+        x += control + spacing;
+        l.like = QRectF(x, sideY, control, control);
+        x += control + spacing;
+        l.back = QRectF(x, sideY, control, control);
+        return l;
     }
-    const QString owner = LyricsController::trackKey(track);
-    if (owner.isEmpty() || document.value(QStringLiteral("trackKey")).toString() != owner ||
-        (!lyrics.currentKey.isEmpty() && lyrics.currentKey != owner)) {
-        return {};
-    }
-    const QJsonArray lines = document.value(QStringLiteral("lines")).toArray();
-    const int lineCount = int(lines.size());
-    const int active = LyricsController::activeLineIndex(document, positionMs, lyrics.offsetMs);
-    const auto normalized = [&lines](int index) {
-        return lines.at(index).toObject().value(QStringLiteral("text")).toString().simplified();
-    };
-    if (active >= 0) {
-        for (int index = qMin(active, lineCount - 1); index >= 0; --index) {
-            const QString text = normalized(index);
-            if (!text.isEmpty()) {
-                selectedLine = index;
-                return text;
-            }
+
+    if (h >= 200.0) {
+        const qreal padX = qBound<qreal>(18.0, w * 0.07, 42.0);
+        const qreal padY = qBound<qreal>(14.0, h * 0.055, 24.0);
+        const qreal control = qBound<qreal>(34.0, w * 0.11, 46.0);
+        const qreal play = qMin<qreal>(control + 6.0, 52.0);
+        const qreal spacing = qBound<qreal>(6.0, w * 0.018, 14.0);
+        const int titlePx = qBound(17, qRound(w * 0.047), 25);
+        const int secondaryPx = qBound(12, qRound(titlePx * 0.70), 15);
+        const int timePx = qBound(11, qRound(h * 0.034), 15);
+        const qreal titleH = qRound(titlePx * 1.44);
+        const qreal secondaryH = qRound(secondaryPx * 1.50);
+        const qreal titleGap = qMax<qreal>(1.0, qRound(titlePx * 0.10));
+        const qreal trackH = qBound<qreal>(3.0, h * 0.012, 4.5);
+        const qreal buttonTop = h - padY - play;
+        l.showTime = h >= 330.0;
+        qreal trackY = 0.0;
+        if (l.showTime) {
+            const qreal timeH = qRound(timePx * 1.45);
+            const qreal groupGap = qBound<qreal>(3.0, h * 0.009, 4.0);
+            const qreal buttonGap = qBound<qreal>(12.0, h * 0.04, 20.0);
+            const qreal groupBottom = buttonTop - buttonGap;
+            l.time = QRectF(padX, groupBottom - timeH, w - 2.0 * padX, timeH);
+            trackY = l.time.top() - groupGap - trackH;
+        } else {
+            const qreal buttonGap = qBound<qreal>(12.0, h * 0.045, 20.0);
+            trackY = buttonTop - buttonGap - trackH;
         }
+        l.track = QRectF(padX, trackY, w - 2.0 * padX, trackH);
+        const qreal metaGap = qBound<qreal>(10.0, h * 0.035, 16.0);
+        const qreal infoBottom = trackY - metaGap;
+        const qreal coverGap = qBound<qreal>(8.0, h * 0.035, 14.0);
+        const qreal fixed = coverGap + titleH + titleGap + secondaryH;
+        const qreal coverMax = qMax<qreal>(0.0, infoBottom - padY - fixed);
+        const qreal cover = qMin(qMin<qreal>(180.0, coverMax), w - 2.0 * padX);
+        const qreal slack = qMax<qreal>(0.0, infoBottom - padY - fixed - cover);
+        const qreal contentTop = padY + slack / 2.0;
+        l.cover = QRectF((w - cover) / 2.0, contentTop, cover, cover);
+        l.coverRadius = qBound<qreal>(10.0, cover * 0.075, 16.0);
+        l.titlePx = titlePx;
+        l.secondaryPx = secondaryPx;
+        l.timePx = timePx;
+        l.centered = true;
+        l.title = QRectF(padX, l.cover.bottom() + coverGap, w - 2.0 * padX, titleH);
+        l.secondary = QRectF(padX, l.title.bottom() + titleGap, w - 2.0 * padX, secondaryH);
+        const qreal row = 4.0 * control + play + 4.0 * spacing;
+        qreal x = (w - row) / 2.0;
+        const qreal sideY = buttonTop + (play - control) / 2.0;
+        l.previous = QRectF(x, sideY, control, control);
+        x += control + spacing;
+        l.play = QRectF(x, buttonTop, play, play);
+        x += play + spacing;
+        l.next = QRectF(x, sideY, control, control);
+        x += control + spacing;
+        l.like = QRectF(x, sideY, control, control);
+        x += control + spacing;
+        l.back = QRectF(x, sideY, control, control);
+        return l;
     }
-    for (int index = qMax(0, active + 1); index < lineCount; ++index) {
-        const QString text = normalized(index);
-        if (!text.isEmpty()) {
-            selectedLine = index;
-            return text;
-        }
+
+    const qreal marginX = qBound<qreal>(9.0, w * 0.03, 20.0);
+    const qreal marginY = qBound<qreal>(10.0, h * 0.115, 22.0);
+    const qreal coverGap = qBound<qreal>(8.0, w * 0.03, 16.0);
+    const qreal buttonGapX = qBound<qreal>(8.0, w * 0.02, 16.0);
+    const qreal controlGap = qBound<qreal>(2.5, h * 0.04, 8.0);
+    const qreal desiredControl = qBound<qreal>(30.0, h * 0.53, 46.0);
+    const qreal minText = qBound<qreal>(60.0, w * 0.20, 110.0);
+    const qreal rightBound = w - marginX;
+    const qreal minGroup = 4.0 * 30.0 + 34.0 + 4.0 * controlGap;
+    const qreal coverLimit = qMax<qreal>(40.0, w - 260.0);
+    const qreal desiredCover = qMin(h - 2.0 * marginY, coverLimit);
+    const qreal maxCover = rightBound - marginX - coverGap - minText - buttonGapX - minGroup;
+    const qreal cover = qMax<qreal>(32.0, qMin(desiredCover, maxCover));
+    const qreal textLeft = marginX + cover + coverGap;
+    const qreal allowedGroup = rightBound - textLeft - minText - buttonGapX;
+    qreal control = desiredControl;
+    qreal play = qMin<qreal>(desiredControl + 4.0, 52.0);
+    qreal group = 4.0 * control + play + 4.0 * controlGap;
+    if (group > allowedGroup) {
+        control = qMax<qreal>(30.0, (allowedGroup - 4.0 * controlGap - 4.0) / 5.0);
+        play = control + 4.0;
+        group = 4.0 * control + play + 4.0 * controlGap;
     }
-    return {};
+    const qreal trackH = qBound<qreal>(2.5, h * 0.022, 4.0);
+    const qreal trackBottom = qBound<qreal>(4.0, h * 0.055, 10.0);
+    const qreal trackInset = qBound<qreal>(10.0, w * 0.06, 28.0);
+    const int titlePx = qBound(14, qRound(h * 0.175), 21);
+    const int secondaryPx = qBound(11, qRound(titlePx * 0.72), 15);
+    const qreal titleH = qRound(titlePx * 1.43);
+    const qreal secondaryH = qRound(secondaryPx * 1.45);
+    const qreal titleGap = qMax<qreal>(1.0, qRound(titlePx * 0.08));
+    l.cover = QRectF(marginX, (h - cover) / 2.0, cover, cover);
+    l.coverRadius = qBound<qreal>(9.0, cover * 0.12, 16.0);
+    qreal x = rightBound - group;
+    const qreal controlsX = x;
+    const qreal sideY = (h - control) / 2.0;
+    l.previous = QRectF(x, sideY, control, control);
+    x += control + controlGap;
+    l.play = QRectF(x, (h - play) / 2.0, play, play);
+    x += play + controlGap;
+    l.next = QRectF(x, sideY, control, control);
+    x += control + controlGap;
+    l.like = QRectF(x, sideY, control, control);
+    x += control + controlGap;
+    l.back = QRectF(x, sideY, control, control);
+    const qreal textH = titleH + titleGap + secondaryH;
+    l.titlePx = titlePx;
+    l.secondaryPx = secondaryPx;
+    l.title = QRectF(textLeft, (h - textH) / 2.0, qMax<qreal>(0.0, controlsX - buttonGapX - textLeft), titleH);
+    l.secondary = QRectF(textLeft, l.title.bottom() + titleGap, l.title.width(), secondaryH);
+    l.track = QRectF(trackInset, h - trackBottom - trackH, w - 2.0 * trackInset, trackH);
+    return l;
 }
 
 struct Palette {
@@ -1123,8 +1253,9 @@ DesktopMiniPlayer::DesktopMiniPlayer(QWindow *mainWindow, Engine *engine, QWidge
     setAttribute(Qt::WA_TranslucentBackground);
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
-    setFixedSize(MiniWidth, MiniHeight);
-    setToolTip(QStringLiteral("拖动空白处移动 · 拖动四角切换形态 · Esc 返回完整播放器"));
+    setMinimumSize(MiniMinWidth, MiniMinHeight);
+    resize(MiniInitialWidth, MiniInitialHeight);
+    setToolTip(QStringLiteral("拖动边缘调整大小 · 拖动空白处移动 · Esc 返回完整播放器"));
 
     m_backButton = new MiniIconButton(MiniIconButton::Kind::Back, this);
     m_backButton->setObjectName(QStringLiteral("miniBackButton"));
@@ -1167,10 +1298,6 @@ DesktopMiniPlayer::DesktopMiniPlayer(QWindow *mainWindow, Engine *engine, QWidge
             refresh();
         }
     });
-    m_lyricTimer.setObjectName(QStringLiteral("miniLyricMarqueeTimer"));
-    m_lyricTimer.setInterval(LyricTimerIntervalMs);
-    m_lyricTimer.setTimerType(Qt::PreciseTimer);
-    connect(&m_lyricTimer, &QTimer::timeout, this, &DesktopMiniPlayer::advanceMarquee);
     connectMusic();
     if (m_engine) {
         connect(&m_engine->host, &Host::preferenceChanged, this, [this](const QString &key, const QString &) {
@@ -1217,88 +1344,72 @@ DesktopMiniPlayer::~DesktopMiniPlayer() {
     }
 }
 
-QSize DesktopMiniPlayer::shapeSize(Shape shape) {
-    switch (shape) {
-    case Shape::Square:
-        return QSize(MiniSquareSize, MiniSquareSize);
-    case Shape::Wide:
-        return QSize(MiniWideWidth, MiniWideHeight);
-    case Shape::Compact:
-    default:
-        return QSize(MiniWidth, MiniHeight);
-    }
-}
-
 void DesktopMiniPlayer::setButtonGeometry() {
-    switch (m_shape) {
-    case Shape::Square:
-        m_backButton->setGeometry(18, 245, 36, 36);
-        m_previousButton->setGeometry(70, 243, 40, 40);
-        m_playButton->setGeometry(126, 239, 48, 48);
-        m_nextButton->setGeometry(190, 243, 40, 40);
-        m_likeButton->setGeometry(246, 245, 36, 36);
-        break;
-    case Shape::Wide:
-        m_backButton->setGeometry(260, 242, 40, 40);
-        m_previousButton->setGeometry(305, 242, 40, 40);
-        m_playButton->setGeometry(350, 236, 52, 52);
-        m_nextButton->setGeometry(407, 242, 40, 40);
-        m_likeButton->setGeometry(452, 242, 40, 40);
-        break;
-    case Shape::Compact:
-    default:
-        m_backButton->setGeometry(352, 15, 36, 34);
-        m_previousButton->setGeometry(200, 15, 34, 34);
-        m_playButton->setGeometry(237, 13, 38, 38);
-        m_nextButton->setGeometry(278, 15, 34, 34);
-        m_likeButton->setGeometry(315, 15, 34, 34);
-        break;
-    }
+    const MiniLayout layout = layoutFor(size());
+    m_previousButton->setGeometry(layout.previous.toRect());
+    m_playButton->setGeometry(layout.play.toRect());
+    m_nextButton->setGeometry(layout.next.toRect());
+    m_likeButton->setGeometry(layout.like.toRect());
+    m_backButton->setGeometry(layout.back.toRect());
     m_likeButton->raise();
 }
 
-DesktopMiniPlayer::ResizeCorner DesktopMiniPlayer::resizeCornerAt(const QPointF &position) const {
-    if (position.x() < 0 || position.y() < 0 || position.x() >= width() || position.y() >= height()) {
-        return ResizeCorner::None;
+Qt::Edges DesktopMiniPlayer::resizeEdgesAt(const QPointF &position) const {
+    if (position.x() < 0.0 || position.y() < 0.0 || position.x() >= width() || position.y() >= height()) {
+        return {};
     }
-    const bool left = position.x() < CornerSize;
-    const bool right = position.x() >= width() - CornerSize;
-    const bool top = position.y() < CornerSize;
-    const bool bottom = position.y() >= height() - CornerSize;
-    if (left && top) {
-        return ResizeCorner::TopLeft;
+    const qreal right = width() - position.x();
+    const qreal bottom = height() - position.y();
+    const bool leftCorner = position.x() < ResizeCorner;
+    const bool rightCorner = right < ResizeCorner;
+    const bool topCorner = position.y() < ResizeCorner;
+    const bool bottomCorner = bottom < ResizeCorner;
+    Qt::Edges edges;
+    if ((leftCorner || rightCorner) && (topCorner || bottomCorner)) {
+        if (leftCorner) {
+            edges |= Qt::LeftEdge;
+        } else {
+            edges |= Qt::RightEdge;
+        }
+        if (topCorner) {
+            edges |= Qt::TopEdge;
+        } else {
+            edges |= Qt::BottomEdge;
+        }
+        return edges;
     }
-    if (right && top) {
-        return ResizeCorner::TopRight;
+    if (position.x() < ResizeBorder) {
+        edges |= Qt::LeftEdge;
+    } else if (right < ResizeBorder) {
+        edges |= Qt::RightEdge;
     }
-    if (left && bottom) {
-        return ResizeCorner::BottomLeft;
+    if (position.y() < ResizeBorder) {
+        edges |= Qt::TopEdge;
+    } else if (bottom < ResizeBorder) {
+        edges |= Qt::BottomEdge;
     }
-    if (right && bottom) {
-        return ResizeCorner::BottomRight;
-    }
-    return ResizeCorner::None;
+    return edges;
 }
 
-void DesktopMiniPlayer::setResizeCursor(ResizeCorner corner) {
-    switch (corner) {
-    case ResizeCorner::TopLeft:
-    case ResizeCorner::BottomRight:
-        setCursor(Qt::SizeFDiagCursor);
-        break;
-    case ResizeCorner::TopRight:
-    case ResizeCorner::BottomLeft:
-        setCursor(Qt::SizeBDiagCursor);
-        break;
-    case ResizeCorner::None:
-    default:
+void DesktopMiniPlayer::setResizeCursor(Qt::Edges edges) {
+    const bool horizontal = edges.testFlag(Qt::LeftEdge) || edges.testFlag(Qt::RightEdge);
+    const bool vertical = edges.testFlag(Qt::TopEdge) || edges.testFlag(Qt::BottomEdge);
+    if (!horizontal && !vertical) {
         unsetCursor();
-        break;
+        return;
+    }
+    if (!vertical) {
+        setCursor(Qt::SizeHorCursor);
+    } else if (!horizontal) {
+        setCursor(Qt::SizeVerCursor);
+    } else {
+        const bool primary = edges.testFlag(Qt::LeftEdge) == edges.testFlag(Qt::TopEdge);
+        setCursor(primary ? Qt::SizeFDiagCursor : Qt::SizeBDiagCursor);
     }
 }
 
 void DesktopMiniPlayer::updateResizeCursor(const QPointF &position) {
-    setResizeCursor(resizeCornerAt(position));
+    setResizeCursor(resizeEdgesAt(position));
 }
 
 void DesktopMiniPlayer::clearButtonHover() {
@@ -1308,30 +1419,6 @@ void DesktopMiniPlayer::clearButtonHover() {
     for (MiniIconButton *button : {m_backButton, m_previousButton, m_playButton, m_nextButton, m_likeButton}) {
         button->clearHover();
     }
-}
-
-QRectF DesktopMiniPlayer::anchoredGeometry(Shape shape, ResizeCorner corner) const {
-    const QSize target = shapeSize(shape);
-    QPointF topLeft;
-    switch (corner) {
-    case ResizeCorner::TopLeft:
-        topLeft = m_resizeAnchor - QPointF(target.width(), target.height());
-        break;
-    case ResizeCorner::TopRight:
-        topLeft = QPointF(m_resizeAnchor.x(), m_resizeAnchor.y() - target.height());
-        break;
-    case ResizeCorner::BottomLeft:
-        topLeft = QPointF(m_resizeAnchor.x() - target.width(), m_resizeAnchor.y());
-        break;
-    case ResizeCorner::BottomRight:
-        topLeft = m_resizeAnchor;
-        break;
-    case ResizeCorner::None:
-    default:
-        topLeft = QPointF(m_resizeAnchor.x() - target.width() / 2.0, m_resizeAnchor.y() - target.height() / 2.0);
-        break;
-    }
-    return QRectF(QPointF(qRound(topLeft.x()), qRound(topLeft.y())), QSizeF(target));
 }
 
 QPoint DesktopMiniPlayer::constrainedPosition(const QPoint &topLeft, const QSize &size,
@@ -1356,49 +1443,54 @@ QPoint DesktopMiniPlayer::constrainedPosition(const QPoint &topLeft, const QSize
 }
 
 void DesktopMiniPlayer::updateResize(const QPointF &cursor) {
-    if (!m_resizing || m_resizeCorner == ResizeCorner::None) {
+    if (!m_resizing || !m_resizeEdges) {
         return;
     }
-    Shape chosen = m_shape;
-    qreal best = 1.0e12;
-    for (Shape candidate : {Shape::Compact, Shape::Square, Shape::Wide}) {
-        const QRectF geometry = anchoredGeometry(candidate, m_resizeCorner);
-        QPointF movingCorner;
-        switch (m_resizeCorner) {
-        case ResizeCorner::TopLeft:
-            movingCorner = geometry.topLeft();
-            break;
-        case ResizeCorner::TopRight:
-            movingCorner = QPointF(geometry.right(), geometry.top());
-            break;
-        case ResizeCorner::BottomLeft:
-            movingCorner = QPointF(geometry.left(), geometry.bottom());
-            break;
-        case ResizeCorner::BottomRight:
-        default:
-            movingCorner = geometry.bottomRight();
-            break;
+    const QPointF delta = cursor - m_resizeGrab;
+    qreal left = m_resizeStart.x();
+    qreal top = m_resizeStart.y();
+    qreal right = m_resizeStart.x() + m_resizeStart.width();
+    qreal bottom = m_resizeStart.y() + m_resizeStart.height();
+    const bool inArea = m_resizeArea.isValid() && m_resizeArea.width() >= MiniMinWidth && m_resizeArea.height() >= MiniMinHeight;
+    if (m_resizeEdges.testFlag(Qt::LeftEdge)) {
+        left = qMin(m_resizeStart.left() + delta.x(), right - MiniMinWidth);
+        if (inArea) {
+            left = qMax(left, qreal(m_resizeArea.left()));
         }
-        const qreal distance = std::hypot(cursor.x() - movingCorner.x(), cursor.y() - movingCorner.y());
-        const qreal score = distance - (candidate == m_shape ? ResizeHysteresis : 0.0);
-        if (score < best) {
-            best = score;
-            chosen = candidate;
+    } else if (m_resizeEdges.testFlag(Qt::RightEdge)) {
+        right = qMax(m_resizeStart.x() + m_resizeStart.width() + delta.x(), left + MiniMinWidth);
+        if (inArea) {
+            right = qMin(right, qreal(m_resizeArea.left() + m_resizeArea.width()));
         }
+        right = qMax(right, left + MiniMinWidth);
     }
-    if (chosen == m_shape) {
+    if (m_resizeEdges.testFlag(Qt::TopEdge)) {
+        top = qMin(m_resizeStart.top() + delta.y(), bottom - MiniMinHeight);
+        if (inArea) {
+            top = qMax(top, qreal(m_resizeArea.top()));
+        }
+    } else if (m_resizeEdges.testFlag(Qt::BottomEdge)) {
+        bottom = qMax(m_resizeStart.y() + m_resizeStart.height() + delta.y(), top + MiniMinHeight);
+        if (inArea) {
+            bottom = qMin(bottom, qreal(m_resizeArea.top() + m_resizeArea.height()));
+        }
+        bottom = qMax(bottom, top + MiniMinHeight);
+    }
+    const QRect geometry(qRound(left), qRound(top), qRound(right - left), qRound(bottom - top));
+    if (geometry == this->geometry()) {
         return;
     }
-    m_shape = chosen;
-    const QSize target = shapeSize(chosen);
-    const QRectF geometry = anchoredGeometry(chosen, m_resizeCorner);
-    const QPoint position = constrainedPosition(geometry.topLeft().toPoint(), target, cursor);
-    setFixedSize(target);
-    move(position);
-    setButtonGeometry();
-    m_lastTopLeft = position;
+    setGeometry(geometry);
+    m_lastTopLeft = geometry.topLeft();
     m_hasPlacement = true;
-    refresh();
+}
+
+void DesktopMiniPlayer::resizeEvent(QResizeEvent *event) {
+    QWidget::resizeEvent(event);
+    setButtonGeometry();
+    if (m_active) {
+        update();
+    }
 }
 
 void DesktopMiniPlayer::connectMusic() {
@@ -1474,10 +1566,10 @@ bool DesktopMiniPlayer::enterMini() {
     m_active = true;
     m_manualDrag = false;
     m_resizing = false;
-    m_resizeCorner = ResizeCorner::None;
+    m_resizeEdges = {};
     clearButtonHover();
-    setResizeCursor(ResizeCorner::None);
-    const QSize target = shapeSize(m_shape);
+    setResizeCursor({});
+    const QSize target = size();
     if (m_hasPlacement) {
         const QPointF reference(m_lastTopLeft.x() + target.width() / 2.0, m_lastTopLeft.y() + target.height() / 2.0);
         const QPoint placed = constrainedPosition(m_lastTopLeft, target, reference);
@@ -1543,9 +1635,9 @@ void DesktopMiniPlayer::leaveMini() {
     m_active = false;
     m_manualDrag = false;
     m_resizing = false;
-    m_resizeCorner = ResizeCorner::None;
+    m_resizeEdges = {};
     clearButtonHover();
-    setResizeCursor(ResizeCorner::None);
+    setResizeCursor({});
     m_lastTopLeft = pos();
     m_hasPlacement = true;
     ++m_coverRequest;
@@ -1559,7 +1651,6 @@ void DesktopMiniPlayer::leaveMini() {
     setProperty(LikeCallProperty, false);
     m_likeInFlight = false;
     m_likeTrackKey.clear();
-    resetLyrics();
     hide();
 
     restoreMainWindow();
@@ -1608,33 +1699,26 @@ void DesktopMiniPlayer::keyPressEvent(QKeyEvent *event) {
 
 void DesktopMiniPlayer::mousePressEvent(QMouseEvent *event) {
     if (event->button() == Qt::LeftButton) {
-        const ResizeCorner corner = resizeCornerAt(event->position());
-        if (corner != ResizeCorner::None) {
+        const Qt::Edges edges = resizeEdgesAt(event->position());
+        if (edges) {
             m_resizing = true;
-            m_resizeCorner = corner;
+            m_resizeEdges = edges;
             m_manualDrag = false;
-            const QPoint origin = mapToGlobal(QPoint(0, 0));
-            switch (corner) {
-            case ResizeCorner::TopLeft:
-                m_resizeAnchor = QPointF(origin + QPoint(width(), height()));
-                break;
-            case ResizeCorner::TopRight:
-                m_resizeAnchor = QPointF(origin + QPoint(0, height()));
-                break;
-            case ResizeCorner::BottomLeft:
-                m_resizeAnchor = QPointF(origin + QPoint(width(), 0));
-                break;
-            case ResizeCorner::BottomRight:
-            default:
-                m_resizeAnchor = QPointF(origin);
-                break;
+            m_resizeGrab = event->globalPosition();
+            m_resizeStart = geometry();
+            QScreen *screen = QGuiApplication::screenAt(event->globalPosition().toPoint());
+            if (!screen) {
+                screen = QGuiApplication::screenAt(m_resizeStart.center().toPoint());
             }
+            m_resizeArea = screen ? screen->availableGeometry() : QRect();
             clearButtonHover();
-            setResizeCursor(corner);
+            setResizeCursor(edges);
             event->accept();
             return;
         }
-        setResizeCursor(ResizeCorner::None);
+        m_resizing = false;
+        m_resizeEdges = {};
+        setResizeCursor({});
         if (windowHandle() && windowHandle()->startSystemMove()) {
             event->accept();
             return;
@@ -1660,14 +1744,18 @@ void DesktopMiniPlayer::mouseMoveEvent(QMouseEvent *event) {
         event->accept();
         return;
     }
-    updateResizeCursor(event->position());
+    const Qt::Edges edges = resizeEdgesAt(event->position());
+    if (!edges) {
+        clearButtonHover();
+    }
+    setResizeCursor(edges);
     QWidget::mouseMoveEvent(event);
 }
 
 void DesktopMiniPlayer::mouseReleaseEvent(QMouseEvent *event) {
     if (event->button() == Qt::LeftButton && m_resizing) {
         m_resizing = false;
-        m_resizeCorner = ResizeCorner::None;
+        m_resizeEdges = {};
         m_lastTopLeft = pos();
         m_hasPlacement = true;
         updateResizeCursor(event->position());
@@ -1687,7 +1775,7 @@ void DesktopMiniPlayer::mouseReleaseEvent(QMouseEvent *event) {
 
 void DesktopMiniPlayer::leaveEvent(QEvent *event) {
     if (!m_resizing && !m_manualDrag) {
-        setResizeCursor(ResizeCorner::None);
+        setResizeCursor({});
     }
     QWidget::leaveEvent(event);
 }
@@ -1730,7 +1818,6 @@ void DesktopMiniPlayer::refresh() {
         : QString();
     if (trackKey != m_trackKey) {
         m_trackKey = trackKey;
-        resetLyrics();
         m_feedback.clear();
         m_feedbackTimer.stop();
         m_feedbackError = false;
@@ -1758,31 +1845,6 @@ void DesktopMiniPlayer::refresh() {
         m_artist = QStringLiteral("未知歌手");
     } else if (!hasTrack) {
         m_artist = QStringLiteral("选择一首歌曲开始播放");
-    }
-
-    QString lyricText;
-    int lyricLine = -1;
-    qreal lyricOverflow = 0.0;
-    if (m_shape == Shape::Compact && hasTrack) {
-        lyricText = activeLyricText(player.lyrics, current, player.state.value(QStringLiteral("position")).toDouble(),
-                                    lyricLine);
-        if (!lyricText.isEmpty()) {
-            lyricOverflow = qMax<qreal>(
-                0.0, QFontMetricsF(lyricFont(font())).horizontalAdvance(lyricText) - CompactSecondaryWidth);
-        }
-    }
-    if (lyricLine != m_lyricLine || lyricText != m_lyricText) {
-        m_lyricLine = lyricLine;
-        m_lyricText = lyricText;
-        m_lyricElapsedMs = 0.0;
-        m_lyricShift = 0.0;
-        m_lyricTimer.stop();
-        m_lyricClock.invalidate();
-    }
-    m_lyricOverflow = lyricOverflow;
-    if (m_lyricOverflow <= 0.0) {
-        m_lyricElapsedMs = 0.0;
-        m_lyricShift = 0.0;
     }
 
     const QString coverUrl = hasTrack ? current.value(QStringLiteral("cover")).toString() : QString();
@@ -1851,18 +1913,10 @@ void DesktopMiniPlayer::refresh() {
         m_status = QStringLiteral("播放失败");
     }
 
-    const bool playingNow = hasTrack && !player.loading && !player.failed &&
-                            player.state.value(QStringLiteral("playing")).toBool() &&
-                            !player.state.value(QStringLiteral("buffering")).toBool();
-    updateMarquee(playingNow);
-
     QString accessible = m_title + QStringLiteral("，") + m_artist + QStringLiteral("，") +
                          clockText(position) + QStringLiteral(" / ") + clockText(duration);
     if (!m_status.isEmpty()) {
         accessible += QStringLiteral("，") + m_status;
-    }
-    if (m_status.isEmpty() && !m_lyricText.isEmpty()) {
-        accessible += QStringLiteral("，歌词：") + m_lyricText;
     }
     setAccessibleDescription(accessible);
     if (hasTrack) {
@@ -1875,10 +1929,7 @@ void DesktopMiniPlayer::refresh() {
     if (!m_status.isEmpty()) {
         tooltip += QStringLiteral(" · ") + m_status;
     }
-    if (m_status.isEmpty() && !m_lyricText.isEmpty()) {
-        tooltip += QStringLiteral("\n歌词：") + m_lyricText;
-    }
-    tooltip += QStringLiteral("\n拖动空白处移动 · 拖动四角切换形态 · Esc 返回完整播放器");
+    tooltip += QStringLiteral("\n拖动边缘调整大小 · 拖动空白处移动 · Esc 返回完整播放器");
     setToolTip(tooltip);
     update();
 }
@@ -2016,62 +2067,6 @@ void DesktopMiniPlayer::triggerLike() {
     });
 }
 
-void DesktopMiniPlayer::resetLyrics() {
-    m_lyricTimer.stop();
-    m_lyricClock.invalidate();
-    m_lyricText.clear();
-    m_lyricLine = -1;
-    m_lyricOverflow = 0.0;
-    m_lyricElapsedMs = 0.0;
-    m_lyricShift = 0.0;
-}
-
-qreal DesktopMiniPlayer::marqueeShift() const {
-    if (m_lyricOverflow <= 0.0) {
-        return 0.0;
-    }
-    const qreal scrollMs = m_lyricOverflow / LyricSpeed * 1000.0;
-    const qreal cycleMs = 2.0 * LyricHoldMs + scrollMs;
-    qreal elapsed = std::fmod(m_lyricElapsedMs, cycleMs);
-    if (elapsed <= LyricHoldMs) {
-        return 0.0;
-    }
-    elapsed -= LyricHoldMs;
-    if (elapsed < scrollMs) {
-        return m_lyricOverflow * elapsed / scrollMs;
-    }
-    return m_lyricOverflow;
-}
-
-void DesktopMiniPlayer::updateMarquee(bool playing) {
-    const bool animate = m_active && m_shape == Shape::Compact && m_status.isEmpty() && playing &&
-                         !m_lyricText.isEmpty() && m_lyricOverflow > 0.0;
-    if (!animate) {
-        m_lyricTimer.stop();
-        m_lyricClock.invalidate();
-        return;
-    }
-    if (!m_lyricTimer.isActive()) {
-        m_lyricClock.start();
-        m_lyricTimer.start();
-    }
-}
-
-void DesktopMiniPlayer::advanceMarquee() {
-    if (!m_lyricClock.isValid()) {
-        m_lyricClock.start();
-        return;
-    }
-    const qint64 elapsedMs = m_lyricClock.restart();
-    m_lyricElapsedMs += qreal(elapsedMs);
-    const qreal cycleMs = 2.0 * LyricHoldMs + m_lyricOverflow / LyricSpeed * 1000.0;
-    if (cycleMs > 0.0) {
-        m_lyricElapsedMs = std::fmod(m_lyricElapsedMs, cycleMs);
-    }
-    m_lyricShift = marqueeShift();
-    update();
-}
-
 void DesktopMiniPlayer::showEvent(QShowEvent *event) {
     QWidget::showEvent(event);
     setFocus(Qt::OtherFocusReason);
@@ -2086,53 +2081,19 @@ void DesktopMiniPlayer::paintEvent(QPaintEvent *) {
     const bool glass = m_appearance == Appearance::Glass;
     const Palette &p = paletteFor(m_appearance);
     const QRectF bounds = QRectF(rect());
-    const qreal surfaceRadius = m_shape == Shape::Compact ? CompactRadius : CardRadius;
+    const MiniLayout layout = layoutFor(size());
+    const QRectF coverRect = layout.cover;
+    const qreal coverRadius = layout.coverRadius;
+    const QRectF titleRect = layout.title;
+    const QRectF secondaryRect = layout.secondary;
+    const QRectF trackRect = layout.track;
+    const QRectF timeRect = layout.time;
+    const bool centered = layout.centered;
+    const bool showTime = layout.showTime;
     if (glass) {
-        paintGlassSurface(painter, bounds, surfaceRadius);
+        paintGlassSurface(painter, bounds, layout.surfaceRadius);
     } else {
-        paintRhineSurface(painter, bounds, surfaceRadius, p);
-    }
-
-    QRectF coverRect;
-    qreal coverRadius = 9.0;
-    QRectF titleRect;
-    QRectF secondaryRect;
-    QRectF trackRect;
-    QRectF timeRect;
-    int titlePx = 14;
-    int secondaryPx = 11;
-    bool centered = false;
-    bool showTime = false;
-    switch (m_shape) {
-    case Shape::Square:
-        coverRect = QRectF(75, 18, 150, 150);
-        coverRadius = 14;
-        titleRect = QRectF(24, 172, 252, 23);
-        secondaryRect = QRectF(24, 198, 252, 17);
-        titlePx = 17;
-        secondaryPx = 12;
-        centered = true;
-        trackRect = QRectF(28, 227.5, 244, 2.5);
-        break;
-    case Shape::Wide:
-        coverRect = QRectF(24, 32, 208, 208);
-        coverRadius = 16;
-        titleRect = QRectF(260, 34, 232, 29);
-        secondaryRect = QRectF(260, 66, 232, 18);
-        titlePx = 20;
-        secondaryPx = 13;
-        trackRect = QRectF(260, 146, 232, 2.5);
-        timeRect = QRectF(260, 155, 232, 18);
-        showTime = true;
-        break;
-    case Shape::Compact:
-    default:
-        coverRect = QRectF(12, 10, 44, 44);
-        coverRadius = 9;
-        titleRect = QRectF(68, 12, 126, 21);
-        secondaryRect = QRectF(68, 33, 126, 16);
-        trackRect = QRectF(24, 58, 352, 2.5);
-        break;
+        paintRhineSurface(painter, bounds, layout.surfaceRadius, p);
     }
 
     if (!m_cover.isNull()) {
@@ -2176,44 +2137,31 @@ void DesktopMiniPlayer::paintEvent(QPaintEvent *) {
 
     const Qt::Alignment horizontal = centered ? Qt::AlignHCenter : Qt::AlignLeft;
     QFont titleFont = font();
-    titleFont.setPixelSize(titlePx);
+    titleFont.setPixelSize(layout.titlePx);
     titleFont.setWeight(QFont::DemiBold);
     painter.setFont(titleFont);
     painter.setPen(glass ? QColor(243, 249, 255) : p.title);
-    const QString title = QFontMetrics(titleFont).elidedText(m_title, Qt::ElideRight, qRound(titleRect.width()));
+    const QString title = QFontMetrics(titleFont).elidedText(m_title, Qt::ElideRight, qMax(0, qRound(titleRect.width())));
     painter.drawText(titleRect, horizontal | Qt::AlignVCenter | Qt::TextSingleLine, title);
 
     QFont secondaryFont = font();
-    secondaryFont.setPixelSize(secondaryPx);
+    secondaryFont.setPixelSize(layout.secondaryPx);
     const bool showingStatus = !m_status.isEmpty();
-    const bool showingLyric = !showingStatus && !m_lyricText.isEmpty();
-    if (showingLyric) {
-        secondaryFont = lyricFont(font());
-    } else if (showingStatus) {
+    if (showingStatus) {
         secondaryFont.setWeight(QFont::Medium);
     }
     painter.setFont(secondaryFont);
-    if (showingLyric) {
-        painter.setPen(glass ? p.status : p.title);
-    } else if (!showingStatus) {
+    if (!showingStatus) {
         painter.setPen(glass ? QColor(169, 184, 202) : p.secondary);
     } else if (m_status == QStringLiteral("播放失败") || (!m_feedback.isEmpty() && m_feedbackError)) {
         painter.setPen(glass ? QColor(255, 186, 176) : p.error);
     } else {
         painter.setPen(glass ? QColor(187, 225, 249) : p.status);
     }
-    if (showingLyric) {
-        painter.save();
-        painter.setClipRect(secondaryRect);
-        painter.drawText(secondaryRect.translated(-m_lyricShift, 0.0),
-                         Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, m_lyricText);
-        painter.restore();
-    } else {
-        const QString secondary = showingStatus ? m_status : m_artist;
-        const QString secondaryText =
-            QFontMetrics(secondaryFont).elidedText(secondary, Qt::ElideRight, qRound(secondaryRect.width()));
-        painter.drawText(secondaryRect, horizontal | Qt::AlignVCenter | Qt::TextSingleLine, secondaryText);
-    }
+    const QString secondary = showingStatus ? m_status : m_artist;
+    const QString secondaryText =
+        QFontMetrics(secondaryFont).elidedText(secondary, Qt::ElideRight, qMax(0, qRound(secondaryRect.width())));
+    painter.drawText(secondaryRect, horizontal | Qt::AlignVCenter | Qt::TextSingleLine, secondaryText);
 
     const qreal trackRadius = trackRect.height() / 2.0;
     painter.setPen(Qt::NoPen);
@@ -2232,7 +2180,7 @@ void DesktopMiniPlayer::paintEvent(QPaintEvent *) {
 
     if (showTime) {
         QFont timeFont = QFontDatabase::systemFont(QFontDatabase::FixedFont);
-        timeFont.setPixelSize(11);
+        timeFont.setPixelSize(layout.timePx);
         timeFont.setWeight(QFont::Medium);
         painter.setFont(timeFont);
         painter.setPen(glass ? QColor(197, 217, 236, 224) : p.time);
