@@ -192,9 +192,12 @@ jobs:
           # 探测后端，缺头文件会静默跳过 FSR3 的 Vulkan 实现。
           # gcc/g++/binutils 不是多余的：镜像默认预装，但 LTO 是硬需求（插件在 gcc 包里、
           # gcc-ar/gcc-ranlib 也来自它），写进依赖清单才不会因为镜像裁剪工具链而静默失效。
+          # Linux 的 Qt offscreen 平台在 xlib+OpenGL 下通过 GLX 建立上下文：测试阶段需 xvfb-run
+          # 提供 DISPLAY（xauth 做显示认证），libgl1-mesa-dri 提供无物理 GPU 时的 Mesa 软件光栅。
           sudo apt-get install --yes --no-install-recommends \
             cmake ninja-build file gcc g++ binutils libgl1-mesa-dev libxkbcommon-dev \
-            libxkbcommon-x11-0 libxcb-cursor0 libvulkan-dev fontconfig fonts-noto-cjk
+            libxkbcommon-x11-0 libxcb-cursor0 libvulkan-dev fontconfig fonts-noto-cjk \
+            xvfb xauth libgl1-mesa-dri
           # 裁剪的 MiSans 不含韩文字形，歌词通过 Qt 的系统字体回退绘制。
           # --no-install-recommends 不会自动带上 CJK 字体，需显式安装并刷新缓存。
           fc-cache -f
@@ -334,7 +337,11 @@ jobs:
         run: |
           node scripts/check-distribution.cjs --expect default
           node scripts/check-packaged-core.cjs
-          npm test
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a npm test
+          else
+            npm test
+          fi
       - name: Upload Sentry debug symbols
         if: inputs.release_version != '' && (runner.os == 'Windows' || runner.os == 'macOS')
         shell: bash
