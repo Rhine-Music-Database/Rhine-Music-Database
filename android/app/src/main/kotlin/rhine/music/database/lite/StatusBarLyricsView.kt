@@ -6,27 +6,23 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.os.SystemClock
-import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
 import kotlin.math.ceil
-import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+
+internal const val STATUS_BAR_LYRICS_PLACEHOLDER = "暂无歌词信息"
 
 /**
  * 自绘任务栏风格歌词浮窗。
  *
  * 行内容切换时只替换绘制文本并重置滚动起点，不创建任何过渡动画；只有单行文本
- * 宽度超过浮窗内容区时才逐帧横向滚动。触摸由本视图消费，拖动增量交给
- * [StatusBarLyricsOverlay] 更新 WindowManager.LayoutParams。
+ * 宽度超过浮窗内容区时才逐帧横向滚动。视图不接收触摸，位置只由设置页的
+ * X/Y 配置决定。
  */
 internal class StatusBarLyricsView(
     context: Context,
-    private val onDragStart: () -> Unit,
-    private val onDrag: (Float, Float) -> Unit,
-    private val onDragEnd: () -> Unit,
     private val onHeightChanged: (Int) -> Unit,
 ) : View(context) {
     private val density = resources.displayMetrics.density
@@ -45,7 +41,6 @@ internal class StatusBarLyricsView(
     private val lineGapPx = 2f * density
     private val marqueeGapPx = 42f * density
     private val marqueeSpeedPxPerSecond = 30f * density
-    private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
     var primaryText: String = ""
         private set
@@ -57,10 +52,6 @@ internal class StatusBarLyricsView(
     private var scaledDensity = density * resources.configuration.fontScale.coerceAtLeast(0.1f)
     private var primaryStartedAtMs = SystemClock.uptimeMillis()
     private var secondaryStartedAtMs = primaryStartedAtMs
-
-    private var downRawX = 0f
-    private var downRawY = 0f
-    private var dragging = false
 
     init {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -172,7 +163,8 @@ internal class StatusBarLyricsView(
         if (contentWidth <= 0f) {
             return
         }
-        val primaryVisible = if (primaryText.isEmpty()) PLACEHOLDER else primaryText
+        val primaryVisible =
+            if (primaryText.isEmpty()) STATUS_BAR_LYRICS_PLACEHOLDER else primaryText
         val showSecondary = primaryText.isNotEmpty() && secondaryText.isNotEmpty()
         val primaryMetrics = primaryPaint.fontMetrics
         val secondaryMetrics = secondaryPaint.fontMetrics
@@ -321,54 +313,7 @@ internal class StatusBarLyricsView(
         )
     }
 
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                downRawX = event.rawX
-                downRawY = event.rawY
-                dragging = false
-                return true
-            }
-            MotionEvent.ACTION_MOVE -> {
-                val dx = event.rawX - downRawX
-                val dy = event.rawY - downRawY
-                if (!dragging && hypot(dx.toDouble(), dy.toDouble()) > touchSlop) {
-                    dragging = true
-                    onDragStart()
-                }
-                if (dragging) {
-                    onDrag(dx, dy)
-                }
-                return true
-            }
-            MotionEvent.ACTION_UP -> {
-                if (dragging) {
-                    onDrag(event.rawX - downRawX, event.rawY - downRawY)
-                    onDragEnd()
-                    dragging = false
-                } else {
-                    performClick()
-                }
-                return true
-            }
-            MotionEvent.ACTION_CANCEL -> {
-                if (dragging) {
-                    onDragEnd()
-                    dragging = false
-                }
-                return true
-            }
-        }
-        return super.onTouchEvent(event)
-    }
-
-    override fun performClick(): Boolean {
-        super.performClick()
-        return true
-    }
-
     private companion object {
-        const val PLACEHOLDER = "状态栏歌词"
         const val START_PAUSE_MS = 650L
         const val SECONDARY_FONT_SCALE = 0.78f
     }

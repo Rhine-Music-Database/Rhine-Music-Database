@@ -16,6 +16,7 @@ const int statusBarLyricsDefaultTextColor = 0x000000;
 const int statusBarLyricsDefaultTextOpacityPercent = 100;
 const int statusBarLyricsDefaultBackgroundColor = 0xFFFFFF;
 const int statusBarLyricsDefaultBackgroundOpacityPercent = 0;
+const int statusBarLyricsMaxYPercent = 10;
 
 /// 状态栏歌词配置与当前屏幕可移动范围（空间单位均为 dp，字号为 sp）。
 class StatusBarLyricsConfig {
@@ -36,7 +37,7 @@ class StatusBarLyricsConfig {
     this.overlayWidth = 280,
     this.overlayHeight = 28,
     this.maxX = 60,
-    this.maxY = 772,
+    this.maxY = 80,
     this.minWidthPercent = statusBarLyricsMinWidthPercent,
     this.maxWidthPercent = statusBarLyricsMaxWidthPercent,
     this.minFontSize = statusBarLyricsMinFontSize,
@@ -52,14 +53,20 @@ class StatusBarLyricsConfig {
       raw['fontSize'],
       statusBarLyricsDefaultFontSize,
     ).clamp(statusBarLyricsMinFontSize, statusBarLyricsMaxFontSize);
-    final double maxX = _doubleValue(raw['maxX'], 0).clamp(
-      0,
-      double.infinity,
-    );
-    final double maxY = _doubleValue(raw['maxY'], 0).clamp(
-      0,
-      double.infinity,
-    );
+    final double screenWidth = _doubleValue(
+      raw['screenWidth'],
+      400,
+    ).clamp(1, 10000);
+    final double screenHeight = _doubleValue(
+      raw['screenHeight'],
+      800,
+    ).clamp(1, 20000);
+    final double maxX = _doubleValue(raw['maxX'], 0).clamp(0, double.infinity);
+    final double maxYLimit = screenHeight * statusBarLyricsMaxYPercent / 100;
+    final double maxY = _doubleValue(
+      raw['maxY'],
+      maxYLimit,
+    ).clamp(0, maxYLimit);
     final double x = _doubleValue(raw['x'], 0).clamp(-maxX, maxX);
     final double y = _doubleValue(raw['y'], 0).clamp(0, maxY);
     return StatusBarLyricsConfig(
@@ -85,12 +92,12 @@ class StatusBarLyricsConfig {
         raw['backgroundOpacityPercent'],
         statusBarLyricsDefaultBackgroundOpacityPercent,
       ).clamp(0, 100),
-      screenWidth: _doubleValue(raw['screenWidth'], 400).clamp(1, 10000),
-      screenHeight: _doubleValue(raw['screenHeight'], 800).clamp(1, 20000),
-      overlayWidth: _doubleValue(raw['overlayWidth'], width * 4.0).clamp(
-        1,
-        10000,
-      ),
+      screenWidth: screenWidth,
+      screenHeight: screenHeight,
+      overlayWidth: _doubleValue(
+        raw['overlayWidth'],
+        width * 4.0,
+      ).clamp(1, 10000),
       overlayHeight: _doubleValue(raw['overlayHeight'], 28).clamp(1, 10000),
       maxX: maxX,
       maxY: maxY,
@@ -236,7 +243,11 @@ abstract interface class StatusBarLyricsPort {
     int? backgroundOpacityPercent,
   });
 
-  Future<void> updateLyrics(String primary, String translation);
+  Future<void> updateLyrics(
+    String primary,
+    String translation, {
+    required bool playing,
+  });
 
   Future<void> openSettings();
 
@@ -298,10 +309,15 @@ class MethodChannelStatusBarLyricsPort implements StatusBarLyricsPort {
   }
 
   @override
-  Future<void> updateLyrics(String primary, String translation) async {
+  Future<void> updateLyrics(
+    String primary,
+    String translation, {
+    required bool playing,
+  }) async {
     await _channel.invokeMethod<Object?>('updateLyrics', <String, Object?>{
       'primary': primary,
       'secondary': translation,
+      'playing': playing,
     });
   }
 
@@ -311,10 +327,9 @@ class MethodChannelStatusBarLyricsPort implements StatusBarLyricsPort {
   }
 
   @override
-  Stream<StatusBarLyricsConfig> get configChanges =>
-      _eventChannel.receiveBroadcastStream().map<StatusBarLyricsConfig>((
-        Object? event,
-      ) {
+  Stream<StatusBarLyricsConfig> get configChanges => _eventChannel
+      .receiveBroadcastStream()
+      .map<StatusBarLyricsConfig>((Object? event) {
         if (event is! Map) {
           throw PlatformException(
             code: 'invalid_event',

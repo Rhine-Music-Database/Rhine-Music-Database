@@ -18,6 +18,7 @@ void main() {
   test('uses the active lyric line and its translation', () {
     final StatusBarLyricsDisplayLine line = statusBarLyricsDisplayLine(
       const BasicViewState(
+        playing: true,
         playingTrack: song,
         lyricIndex: 1,
         lyrics: <BasicLyricLine>[
@@ -32,6 +33,7 @@ void main() {
     );
     expect(line.primary, '第二行');
     expect(line.translation, 'second line');
+    expect(line.playing, isTrue);
   });
 
   test('uses the first line before the first timestamp', () {
@@ -49,39 +51,67 @@ void main() {
   });
 
   test('does not leak previewed or non-playing lyrics into the overlay', () {
-    expect(
-      statusBarLyricsDisplayLine(
-        const BasicViewState(
-          playingTrack: song,
-          lyricsPreviewId: 'preview-other',
-          lyrics: <BasicLyricLine>[
-            BasicLyricLine(startMs: 0, text: '别的歌'),
-          ],
-        ),
+    final StatusBarLyricsDisplayLine preview = statusBarLyricsDisplayLine(
+      const BasicViewState(
+        playing: true,
+        playingTrack: song,
+        lyricsPreviewId: 'preview-other',
+        lyrics: <BasicLyricLine>[BasicLyricLine(startMs: 0, text: '别的歌')],
       ),
-      same(StatusBarLyricsDisplayLine.empty),
     );
+    expect(preview.primary, isEmpty);
+    expect(preview.translation, isEmpty);
+    expect(preview.playing, isTrue);
     expect(
       statusBarLyricsDisplayLine(
         const BasicViewState(
-          lyrics: <BasicLyricLine>[
-            BasicLyricLine(startMs: 0, text: '未播放'),
-          ],
+          lyrics: <BasicLyricLine>[BasicLyricLine(startMs: 0, text: '未播放')],
         ),
       ),
       same(StatusBarLyricsDisplayLine.empty),
     );
   });
 
-  test('signature changes when translation changes for the same primary line', () {
+  test(
+    'playing without lyrics preserves playing state for the native placeholder',
+    () {
+      final StatusBarLyricsDisplayLine line = statusBarLyricsDisplayLine(
+        const BasicViewState(playing: true, playingTrack: song),
+      );
+      expect(line.primary, isEmpty);
+      expect(line.translation, isEmpty);
+      expect(line.playing, isTrue);
+    },
+  );
+
+  test('paused lyrics keep the current line and mark playback inactive', () {
+    final StatusBarLyricsDisplayLine line = statusBarLyricsDisplayLine(
+      const BasicViewState(
+        playingTrack: song,
+        lyrics: <BasicLyricLine>[BasicLyricLine(startMs: 0, text: '暂停行')],
+      ),
+    );
+    expect(line.primary, '暂停行');
+    expect(line.playing, isFalse);
+  });
+
+  test('signature changes when translation or playback state changes', () {
     const StatusBarLyricsDisplayLine first = StatusBarLyricsDisplayLine(
       primary: 'same',
       translation: '',
+      playing: true,
     );
     const StatusBarLyricsDisplayLine translated = StatusBarLyricsDisplayLine(
       primary: 'same',
       translation: '译文',
+      playing: true,
+    );
+    const StatusBarLyricsDisplayLine paused = StatusBarLyricsDisplayLine(
+      primary: 'same',
+      translation: '',
+      playing: false,
     );
     expect(first.signature, isNot(translated.signature));
+    expect(first.signature, isNot(paused.signature));
   });
 }

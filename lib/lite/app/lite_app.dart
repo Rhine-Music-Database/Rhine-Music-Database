@@ -199,6 +199,7 @@ class _LiteAppState extends State<LiteApp> with WidgetsBindingObserver {
         onError: (Object _, StackTrace _) {},
       );
       unawaited(_refreshStatusBarLyricsState());
+      _syncStatusBarLyrics();
     }
     unawaited(_start());
   }
@@ -266,14 +267,17 @@ class _LiteAppState extends State<LiteApp> with WidgetsBindingObserver {
     if (line.signature == _statusBarLyricsSignature) return;
     _statusBarLyricsSignature = line.signature;
     unawaited(
-      _statusBarLyrics.updateLyrics(line.primary, line.translation).catchError((
-        Object error,
-        StackTrace stack,
-      ) {
-        if (kDebugMode) {
-          debugPrint('status_bar_lyrics update failed: $error');
-        }
-      }),
+      _statusBarLyrics
+          .updateLyrics(
+            line.primary,
+            line.translation,
+            playing: line.playing,
+          )
+          .catchError((Object error, StackTrace stack) {
+            if (kDebugMode) {
+              debugPrint('status_bar_lyrics update failed: $error');
+            }
+          }),
     );
   }
 

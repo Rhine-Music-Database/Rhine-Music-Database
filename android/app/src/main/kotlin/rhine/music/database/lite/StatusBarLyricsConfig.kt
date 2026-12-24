@@ -20,6 +20,7 @@ internal object StatusBarLyricsLimits {
     const val DEFAULT_BACKGROUND_OPACITY_PERCENT = 0
     const val MIN_OPACITY_PERCENT = 0
     const val MAX_OPACITY_PERCENT = 100
+    const val MAX_Y_PERCENT = 10
 }
 
 internal data class StatusBarLyricsConfig(
@@ -95,6 +96,17 @@ internal object StatusBarLyricsGeometry {
     fun maxTopPx(screenHeightPx: Int, overlayHeightPx: Int): Int =
         max(0, screenHeightPx - overlayHeightPx)
 
+    fun maxAllowedTopPx(screenHeightPx: Int, overlayHeightPx: Int): Int {
+        val available = maxTopPx(screenHeightPx, overlayHeightPx)
+        val percentageLimit =
+            (max(0, screenHeightPx).toLong() *
+                StatusBarLyricsLimits.MAX_Y_PERCENT /
+                100L)
+                .coerceAtMost(Int.MAX_VALUE.toLong())
+                .toInt()
+        return minOf(available, percentageLimit)
+    }
+
     fun maxXDp(
         screenWidthPx: Int,
         overlayWidthPx: Int,
@@ -110,7 +122,7 @@ internal object StatusBarLyricsGeometry {
         density: Float,
     ): Float {
         val safeDensity = if (density.isFinite() && density > 0f) density else 1f
-        return maxTopPx(screenHeightPx, overlayHeightPx) / safeDensity
+        return maxAllowedTopPx(screenHeightPx, overlayHeightPx) / safeDensity
     }
 
     fun leftPx(
@@ -137,29 +149,7 @@ internal object StatusBarLyricsGeometry {
         val safeY = if (yDp.isFinite()) yDp.coerceAtLeast(0f) else 0f
         return (safeY * safeDensity)
             .roundToInt()
-            .coerceIn(0, maxTopPx(screenHeightPx, overlayHeightPx))
-    }
-
-    fun xDpFromLeftPx(
-        leftPx: Int,
-        screenWidthPx: Int,
-        overlayWidthPx: Int,
-        density: Float,
-    ): Float {
-        val safeDensity = if (density.isFinite() && density > 0f) density else 1f
-        val centered = maxLeftPx(screenWidthPx, overlayWidthPx) / 2f
-        return (leftPx.coerceIn(0, maxLeftPx(screenWidthPx, overlayWidthPx)) - centered) /
-            safeDensity
-    }
-
-    fun yDpFromTopPx(
-        topPx: Int,
-        screenHeightPx: Int,
-        overlayHeightPx: Int,
-        density: Float,
-    ): Float {
-        val safeDensity = if (density.isFinite() && density > 0f) density else 1f
-        return topPx.coerceIn(0, maxTopPx(screenHeightPx, overlayHeightPx)) / safeDensity
+            .coerceIn(0, maxAllowedTopPx(screenHeightPx, overlayHeightPx))
     }
 }
 

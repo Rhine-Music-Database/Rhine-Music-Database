@@ -76,7 +76,7 @@ class StatusBarLyricsConfigTest {
         val maxX = StatusBarLyricsGeometry.maxXDp(1000, 400, 2f)
         val maxY = StatusBarLyricsGeometry.maxYDp(2000, 100, 2f)
         assertEquals(150f, maxX, 0.001f)
-        assertEquals(950f, maxY, 0.001f)
+        assertEquals(100f, maxY, 0.001f)
         val config = StatusBarLyricsConfig(
             enabled = true,
             xDp = 999f,
@@ -84,21 +84,26 @@ class StatusBarLyricsConfigTest {
             widthPercent = 40,
         ).clamped(maxXDp = maxX, maxYDp = maxY)
         assertEquals(150f, config.xDp, 0.001f)
-        assertEquals(950f, config.yDp, 0.001f)
+        assertEquals(100f, config.yDp, 0.001f)
+    }
 
-        val left = StatusBarLyricsGeometry.leftPx(1000, 400, config.xDp, 2f)
-        assertEquals(600, left)
-        assertEquals(1900, StatusBarLyricsGeometry.topPx(2000, 100, config.yDp, 2f))
+    @Test
+    fun yRangeIsLimitedToTenthOfScreenHeight() {
         assertEquals(
-            150f,
-            StatusBarLyricsGeometry.xDpFromLeftPx(left, 1000, 400, 2f),
+            100f,
+            StatusBarLyricsGeometry.maxYDp(2000, 100, 2f),
             0.001f,
         )
-        assertEquals(
-            950f,
-            StatusBarLyricsGeometry.yDpFromTopPx(1900, 2000, 100, 2f),
-            0.001f,
-        )
+        assertEquals(200, StatusBarLyricsGeometry.topPx(2000, 100, 999f, 2f))
+        assertEquals(100, StatusBarLyricsGeometry.maxAllowedTopPx(1000, 100))
+        // 浮窗本身过高时，仍不能被推到屏幕外。
+        assertEquals(10, StatusBarLyricsGeometry.maxAllowedTopPx(100, 90))
+        assertEquals(0, StatusBarLyricsGeometry.maxAllowedTopPx(100, 100))
+    }
+
+    @Test
+    fun emptyLyricPlaceholderMatchesProductCopy() {
+        assertEquals("暂无歌词信息", STATUS_BAR_LYRICS_PLACEHOLDER)
     }
 
     @Test

@@ -248,7 +248,12 @@ internal class StatusBarLyricsChannel private constructor(
                 code = "bad_args",
                 message = "updateLyrics.secondary 需要字符串，实际为 ${valueType(arguments["secondary"])}",
             )
-        overlay.updateLyrics(primary, secondary)
+        val playing = arguments["playing"] as? Boolean
+            ?: throw StatusBarLyricsException(
+                code = "bad_args",
+                message = "updateLyrics.playing 需要布尔值，实际为 ${valueType(arguments["playing"])}",
+            )
+        overlay.updateLyrics(primary, secondary, playing)
         result.success(true)
     }
 

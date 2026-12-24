@@ -4,13 +4,15 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.PixelFormat
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import kotlin.math.max
-import kotlin.math.roundToInt
 
 internal data class StatusBarLyricsMetrics(
     val screenWidthDp: Float,
@@ -37,11 +39,24 @@ internal class StatusBarLyricsOverlay private constructor(
     private val store = SharedPreferencesStatusBarLyricsStore(appContext)
     private val view = StatusBarLyricsView(
         context = appContext,
-        onDragStart = ::handleDragStart,
-        onDrag = ::handleDrag,
-        onDragEnd = ::handleDragEnd,
         onHeightChanged = ::handleViewHeightChanged,
     )
+    private val handler = Handler(Looper.getMainLooper())
+    private val autoHide = StatusBarLyricsAutoHide()
+    private var hideCallbackScheduled = false
+    private val autoHideRunnable = object : Runnable {
+        override fun run() {
+            hideCallbackScheduled = false
+            val nowMs = SystemClock.uptimeMillis()
+            if (autoHide.takeDueHide(nowMs)) {
+                hideForInactivity()
+            } else if (autoHide.graceActive && !autoHide.playing) {
+                // 正常情况下 Handler 会按 deadline 触发；防止时钟抖动导致提前执行。
+                hideCallbackScheduled = true
+                handler.postDelayed(this, 50L)
+            }
+        }
+    }
 
     private var config = store.read().sanitized()
     private var attached = false
@@ -52,11 +67,6 @@ internal class StatusBarLyricsOverlay private constructor(
     private var overlayHeightPx = 0
     private var density = 1f
     private var scaledDensity = 1f
-    private var dragging = false
-    private var dragStartLeftPx = 0
-    private var dragStartTopPx = 0
-    private var dragLeftPx = 0
-    private var dragTopPx = 0
     private val listeners = LinkedHashSet<(StatusBarLyricsConfig) -> Unit>()
 
     private fun initialize() {
@@ -72,14 +82,13 @@ internal class StatusBarLyricsOverlay private constructor(
                 store.write(config)
                 return
             }
-            val prepared = prepareMetrics(config)
-            attachOrUpdate(prepared, forceAttach = true)
-            if (prepared != config) {
-                config = prepared
-                store.write(config)
-            }
+            // 进程刚启动时还不知道主引擎是否正在播放；保持隐藏直到收到
+            // updateLyrics(playing=true)，避免常驻“暂无歌词信息”。
+            config = prepareMetrics(config)
         } catch (error: Throwable) {
             Log.w(TAG, "restore status bar lyrics failed", error)
+            cancelAutoHideTimer()
+            autoHide.cancelGrace()
             detachViewQuietly()
             config = prepareMetrics(config.copy(enabled = false))
             store.write(config)
@@ -90,6 +99,8 @@ internal class StatusBarLyricsOverlay private constructor(
         refreshDisplayMetrics()
         val permissionGranted = statusBarLyricsCanDrawOverlays(appContext)
         if (!permissionGranted && config.enabled) {
+            cancelAutoHideTimer()
+            autoHide.cancelGrace()
             detachViewQuietly()
             val disabled = prepareMetrics(config.copy(enabled = false))
             if (!store.write(disabled)) {
@@ -97,7 +108,7 @@ internal class StatusBarLyricsOverlay private constructor(
             }
             config = disabled
             notifyListeners()
-        } else if (!config.enabled) {
+        } else {
             config = prepareMetrics(config)
         }
         return config
@@ -144,7 +155,9 @@ internal class StatusBarLyricsOverlay private constructor(
         val next = prepareMetrics(previous.copy(enabled = true))
         val wasAttached = attached
         try {
-            attachOrUpdate(next, forceAttach = !wasAttached)
+            if (autoHide.visible(true)) {
+                attachOrUpdate(next, forceAttach = !wasAttached)
+            }
         } catch (error: Throwable) {
             prepareMetrics(previous)
             if (!wasAttached) {
@@ -153,6 +166,8 @@ internal class StatusBarLyricsOverlay private constructor(
             throw error
         }
         if (!store.write(next)) {
+            cancelAutoHideTimer()
+            autoHide.cancelGrace()
             prepareMetrics(previous)
             if (wasAttached) {
                 runCatching { attachOrUpdate(previous, forceAttach = false) }
@@ -162,6 +177,7 @@ internal class StatusBarLyricsOverlay private constructor(
             throw configWriteException()
         }
         config = next
+        reconcileAutoHideTimer()
         notifyListeners()
         return config
     }
@@ -193,7 +209,8 @@ internal class StatusBarLyricsOverlay private constructor(
         if (next == previous) {
             return previous
         }
-        if (next.enabled) {
+        val shouldShow = next.enabled && autoHide.visible(true)
+        if (shouldShow) {
             try {
                 attachOrUpdate(next, forceAttach = !attached)
             } catch (error: Throwable) {
@@ -203,31 +220,55 @@ internal class StatusBarLyricsOverlay private constructor(
         }
         if (!store.write(next)) {
             prepareMetrics(previous)
-            if (previous.enabled) {
+            if (previous.enabled && autoHide.visible(true)) {
                 runCatching { attachOrUpdate(previous, forceAttach = !attached) }
             }
+            reconcileAutoHideTimer()
             throw configWriteException()
         }
         config = next
+        if (!next.enabled) {
+            cancelAutoHideTimer()
+            autoHide.cancelGrace()
+        } else {
+            reconcileAutoHideTimer()
+        }
         notifyListeners()
         return config
     }
 
-    fun updateLyrics(primary: String, secondary: String) {
+    fun updateLyrics(primary: String, secondary: String, playing: Boolean) {
         val nextPrimary = primary.trim()
         val nextSecondary = secondary.trim()
-        if (
-            view.primaryText == nextPrimary &&
-            view.secondaryText == nextSecondary
-        ) {
+        val textChanged =
+            view.primaryText != nextPrimary ||
+                view.secondaryText != nextSecondary
+        val playingChanged = autoHide.playing != playing
+        if (!textChanged && !playingChanged) {
             return
         }
         refreshDisplayMetrics()
-        view.setLyrics(nextPrimary, nextSecondary)
+        if (textChanged) {
+            view.setLyrics(nextPrimary, nextSecondary)
+        }
         val previous = config
         val next = prepareMetrics(previous)
-        if (next.enabled) {
-            attachOrUpdate(next, forceAttach = !attached)
+        val nowMs = SystemClock.uptimeMillis()
+        var change = autoHide.setPlaying(playing, nowMs)
+        if (!next.enabled && !playing && autoHide.graceActive) {
+            autoHide.cancelGrace()
+            change = StatusBarLyricsAutoHide.StateChange.CANCEL_HIDE
+        }
+        val shouldShow = next.enabled && autoHide.visible(true)
+        try {
+            if (shouldShow) {
+                attachOrUpdate(next, forceAttach = !attached)
+            } else if (attached) {
+                detachViewOrThrow()
+            }
+        } catch (error: Throwable) {
+            prepareMetrics(previous)
+            throw error
         }
         if (next != previous) {
             if (!store.write(next)) {
@@ -236,6 +277,55 @@ internal class StatusBarLyricsOverlay private constructor(
             config = next
             notifyListeners()
         }
+        reconcileAutoHideTimer(change)
+    }
+
+    private fun scheduleAutoHideTimer() {
+        handler.removeCallbacks(autoHideRunnable)
+        hideCallbackScheduled = true
+        handler.postDelayed(
+            autoHideRunnable,
+            autoHide.delayMs.coerceAtLeast(0L),
+        )
+    }
+
+    private fun cancelAutoHideTimer() {
+        handler.removeCallbacks(autoHideRunnable)
+        hideCallbackScheduled = false
+    }
+
+    private fun reconcileAutoHideTimer(
+        change: StatusBarLyricsAutoHide.StateChange =
+            StatusBarLyricsAutoHide.StateChange.NONE,
+    ) {
+        if (change == StatusBarLyricsAutoHide.StateChange.CANCEL_HIDE) {
+            cancelAutoHideTimer()
+            return
+        }
+        val shouldWait =
+            config.enabled &&
+                attached &&
+                autoHide.graceActive &&
+                !autoHide.playing
+        if (!shouldWait) {
+            cancelAutoHideTimer()
+            return
+        }
+        if (
+            change == StatusBarLyricsAutoHide.StateChange.SCHEDULE_HIDE ||
+            !hideCallbackScheduled
+        ) {
+            scheduleAutoHideTimer()
+        }
+    }
+
+    private fun hideForInactivity() {
+        if (!config.enabled) {
+            return
+        }
+        cancelAutoHideTimer()
+        autoHide.cancelGrace()
+        detachViewQuietly()
     }
 
     fun addListener(listener: (StatusBarLyricsConfig) -> Unit) {
@@ -250,13 +340,17 @@ internal class StatusBarLyricsOverlay private constructor(
         val previous = config
         val next = prepareMetrics(previous.copy(enabled = false))
         if (!previous.enabled && !attached && next == previous) {
+            cancelAutoHideTimer()
+            autoHide.cancelGrace()
             return previous
         }
+        cancelAutoHideTimer()
+        autoHide.cancelGrace()
         detachViewOrThrow()
         if (!store.write(next)) {
             prepareMetrics(previous)
-            if (previous.enabled) {
-                runCatching { attachOrUpdate(previous, forceAttach = true) }
+            if (previous.enabled && autoHide.visible(true)) {
+                runCatching { attachOrUpdate(previous, forceAttach = !attached) }
             }
             throw configWriteException()
         }
@@ -343,7 +437,7 @@ internal class StatusBarLyricsOverlay private constructor(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
@@ -435,95 +529,6 @@ internal class StatusBarLyricsOverlay private constructor(
         }
     }
 
-    private fun handleDragStart() {
-        if (!attached) {
-            return
-        }
-        refreshDisplayMetrics()
-        dragging = true
-        val params = layoutParams
-        dragStartLeftPx = params?.x ?: StatusBarLyricsGeometry.leftPx(
-            screenWidthPx,
-            overlayWidthPx,
-            config.xDp,
-            safeDensity(),
-        )
-        dragStartTopPx = params?.y ?: StatusBarLyricsGeometry.topPx(
-            screenHeightPx,
-            overlayHeightPx,
-            config.yDp,
-            safeDensity(),
-        )
-        dragLeftPx = dragStartLeftPx
-        dragTopPx = dragStartTopPx
-    }
-
-    private fun handleDrag(deltaX: Float, deltaY: Float) {
-        if (!dragging) {
-            return
-        }
-        val params = layoutParams ?: return
-        val maxLeft = StatusBarLyricsGeometry.maxLeftPx(screenWidthPx, overlayWidthPx)
-        val maxTop = StatusBarLyricsGeometry.maxTopPx(screenHeightPx, overlayHeightPx)
-        dragLeftPx = (dragStartLeftPx + deltaX).roundToInt().coerceIn(0, maxLeft)
-        dragTopPx = (dragStartTopPx + deltaY).roundToInt().coerceIn(0, maxTop)
-        params.x = dragLeftPx
-        params.y = dragTopPx
-        try {
-            windowManager.updateViewLayout(view, params)
-        } catch (error: Throwable) {
-            Log.w(TAG, "drag update failed", error)
-        }
-    }
-
-    private fun handleDragEnd() {
-        if (!dragging) {
-            return
-        }
-        dragging = false
-        val maxX = StatusBarLyricsGeometry.maxXDp(
-            screenWidthPx,
-            overlayWidthPx,
-            safeDensity(),
-        )
-        val maxY = StatusBarLyricsGeometry.maxYDp(
-            screenHeightPx,
-            overlayHeightPx,
-            safeDensity(),
-        )
-        val xDp = roundToTenth(
-            StatusBarLyricsGeometry.xDpFromLeftPx(
-                dragLeftPx,
-                screenWidthPx,
-                overlayWidthPx,
-                safeDensity(),
-            ),
-        )
-        val yDp = roundToTenth(
-            StatusBarLyricsGeometry.yDpFromTopPx(
-                dragTopPx,
-                screenHeightPx,
-                overlayHeightPx,
-                safeDensity(),
-            ),
-        )
-        val next = config.copy(xDp = xDp, yDp = yDp).clamped(maxX, maxY)
-        if (next != config) {
-            config = next
-            if (!store.write(config)) {
-                Log.w(TAG, "persist drag position failed")
-            }
-            notifyListeners()
-        }
-        if (attached) {
-            try {
-                attachOrUpdate(config, forceAttach = false)
-            } catch (error: Throwable) {
-                Log.w(TAG, "finalize drag layout failed", error)
-            }
-        }
-    }
-
     private fun handleViewHeightChanged(newHeight: Int) {
         if (newHeight <= 0 || newHeight == overlayHeightPx) {
             return
@@ -547,7 +552,7 @@ internal class StatusBarLyricsOverlay private constructor(
             }
             notifyListeners()
         }
-        if (attached && !dragging) {
+        if (attached) {
             try {
                 attachOrUpdate(config, forceAttach = false)
             } catch (error: Throwable) {
@@ -570,9 +575,6 @@ internal class StatusBarLyricsOverlay private constructor(
     private fun safeDensity(): Float =
         if (density.isFinite() && density > 0f) density else 1f
 
-    private fun roundToTenth(value: Float): Float =
-        if (value.isFinite()) (value * 10f).roundToInt() / 10f else 0f
-
     private fun configWriteException(): StatusBarLyricsException =
         StatusBarLyricsException(
             code = "config_write_failed",
@@ -589,17 +591,25 @@ internal class StatusBarLyricsOverlay private constructor(
         config = next
         if (config.enabled) {
             if (!statusBarLyricsCanDrawOverlays(appContext)) {
+                cancelAutoHideTimer()
+                autoHide.cancelGrace()
                 detachViewQuietly()
                 config = prepareMetrics(config.copy(enabled = false))
                 store.write(config)
                 notifyListeners()
                 return
             }
-            try {
-                attachOrUpdate(config, forceAttach = !attached)
-            } catch (error: Throwable) {
-                Log.w(TAG, "configuration relayout failed", error)
+            if (autoHide.visible(true)) {
+                try {
+                    attachOrUpdate(config, forceAttach = !attached)
+                } catch (error: Throwable) {
+                    Log.w(TAG, "configuration relayout failed", error)
+                }
             }
+            reconcileAutoHideTimer()
+        } else {
+            cancelAutoHideTimer()
+            autoHide.cancelGrace()
         }
         if (changed) {
             if (!store.write(config)) {
