@@ -1,19 +1,22 @@
 diff --git a/rust/Cargo.toml b/rust/Cargo.toml
-index 709ef59..fd62650 100644
+index 9568aefd..fb188f66 100644
 --- a/rust/Cargo.toml
 +++ b/rust/Cargo.toml
-@@ -90,3 +90,9 @@ notify = "8.2"
-
+@@ -91,6 +91,12 @@ notify = "8.2"
  [dev-dependencies]
  hound = "3.5"
-+
+ 
 +# SoundEx runs a neural model inside the real-time audio path. Debug APK
 +# builds must keep this crate optimized or the model is slower than realtime
 +# on phones and the UAC2 buffer underruns into clicks/dropouts.
 +[profile.dev]
 +opt-level = 2
++
+ # Optimize release builds for size/code layout. Do not set `strip` here:
+ # Android's packaging step strips the library, so keep the unstripped Rust
+ # build output for native crash symbolication (see docs/RELEASING.md).
 diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
-index a7ee9bf..cbce5fa 100644
+index 3062098d..985f0701 100644
 --- a/rust/src/audio/engine.rs
 +++ b/rust/src/audio/engine.rs
 @@ -177,6 +177,7 @@ pub(crate) struct PcmCallbackStats {
@@ -85,7 +88,7 @@ index a7ee9bf..cbce5fa 100644
 @@ -917,6 +927,12 @@ impl AudioCallbackData {
          self.dsp_burst_frames_cap.load(Ordering::Relaxed)
      }
-
+ 
 +    pub(crate) fn reset_soundex(&self) {
 +        if let Some(processor) = self.soundex.lock().as_mut() {
 +            processor.reset();
@@ -101,7 +104,7 @@ index a7ee9bf..cbce5fa 100644
          };
 +        self.sample_rate.store(sample_rate, Ordering::Relaxed);
          let speed_buffer_size = buffer_size * 3;
-
+ 
          self.dsp_burst_frames_cap
 @@ -1193,6 +1210,8 @@ impl AudioCallbackData {
          self.crossfeed.lock().rebind_sample_rate(sample_rate);
@@ -150,7 +153,7 @@ index a7ee9bf..cbce5fa 100644
      if data.pitch_shift_forces_dsp.load(Ordering::Relaxed) {
          match data.pitch_shifter.try_lock() {
              Some(mut pitch) => pitch.process(output, channels),
-@@ -4815,7 +4865,8 @@ impl CallbackHealthSnapshot {
+@@ -4838,7 +4888,8 @@ impl CallbackHealthSnapshot {
                  + pcm.skipped_crossfeed
                  + pcm.skipped_fx
                  + pcm.skipped_convolver
@@ -160,7 +163,7 @@ index a7ee9bf..cbce5fa 100644
              callback_overruns: managed.callback_overruns,
              xrun_count: managed.xrun_count,
          }
-@@ -4942,6 +4993,7 @@ fn command_processing_loop(
+@@ -4965,6 +5016,7 @@ fn command_processing_loop(
                              &event_tx,
                              sample_rate,
                          );
@@ -168,7 +171,7 @@ index a7ee9bf..cbce5fa 100644
                      }
                      AudioCommand::PlayPrepared {
                          source,
-@@ -4957,6 +5009,7 @@ fn command_processing_loop(
+@@ -4980,6 +5032,7 @@ fn command_processing_loop(
                              &event_tx,
                              sample_rate,
                          );
@@ -176,7 +179,7 @@ index a7ee9bf..cbce5fa 100644
                          let _ = completed.try_send(());
                      }
                      AudioCommand::QueueNext { path } => {
-@@ -4986,6 +5039,7 @@ fn command_processing_loop(
+@@ -5009,6 +5062,7 @@ fn command_processing_loop(
                              if has_source {
                                  callback_data.set_paused(true);
                                  state.store(PlaybackState::Paused as u8, Ordering::Relaxed);
@@ -184,7 +187,7 @@ index a7ee9bf..cbce5fa 100644
                              }
                              has_source
                          };
-@@ -4999,6 +5053,7 @@ fn command_processing_loop(
+@@ -5022,6 +5076,7 @@ fn command_processing_loop(
                      AudioCommand::Resume { completed } => {
                          let has_source = callback_data.sources.lock().current().is_some();
                          if has_source {
@@ -192,7 +195,7 @@ index a7ee9bf..cbce5fa 100644
                              callback_data.set_paused(false);
                              state.store(PlaybackState::Playing as u8, Ordering::Relaxed);
                              update_managed_output(&mut supervisor, &callback_data, &shutdown);
-@@ -5016,6 +5071,7 @@ fn command_processing_loop(
+@@ -5039,6 +5094,7 @@ fn command_processing_loop(
                          }
                          callback_data.crossfader.lock().reset();
                          callback_data.pitch_shifter.lock().reset();
@@ -200,7 +203,7 @@ index a7ee9bf..cbce5fa 100644
                          callback_data.crossfade_active.store(false, Ordering::Relaxed);
                          state.store(PlaybackState::Stopped as u8, Ordering::Relaxed);
                          update_managed_output(&mut supervisor, &callback_data, &shutdown);
-@@ -5031,6 +5087,7 @@ fn command_processing_loop(
+@@ -5054,6 +5110,7 @@ fn command_processing_loop(
                              &event_tx,
                              sample_rate,
                          );
@@ -209,10 +212,10 @@ index a7ee9bf..cbce5fa 100644
                      AudioCommand::SetVolume { volume } => {
                          callback_data.set_volume(volume.clamp(0.0, MAX_VOLUME));
 diff --git a/rust/src/audio/mod.rs b/rust/src/audio/mod.rs
-index 0f068d2..ab7341f 100644
+index 7c72a987..941bedb0 100644
 --- a/rust/src/audio/mod.rs
 +++ b/rust/src/audio/mod.rs
-@@ -41,6 +41,7 @@ pub mod audiotrack_direct;
+@@ -42,6 +42,7 @@ pub mod audiotrack_direct;
  pub mod pitch_shifter;
  pub mod resampler;
  pub mod source;
@@ -222,7 +225,7 @@ index 0f068d2..ab7341f 100644
  pub mod verifier;
 diff --git a/rust/src/audio/soundex.rs b/rust/src/audio/soundex.rs
 new file mode 100644
-index 0000000..78718e1
+index 00000000..78718e12
 --- /dev/null
 +++ b/rust/src/audio/soundex.rs
 @@ -0,0 +1,1365 @@
@@ -1592,13 +1595,13 @@ index 0000000..78718e1
 +    }
 +}
 diff --git a/rust/src/lib.rs b/rust/src/lib.rs
-index 631121f..a8340a6 100644
+index 631121f1..a8340a6f 100644
 --- a/rust/src/lib.rs
 +++ b/rust/src/lib.rs
 @@ -227,6 +227,43 @@ pub extern "system" fn Java_com_mossapps_flick_FlickEngine_nativeInitRustAndroid
      true
  }
-
+ 
 +#[cfg(target_os = "android")]
 +#[no_mangle]
 +pub extern "system" fn Java_com_mossapps_flick_FlickEngine_nativeSetSoundExModelPath<'local>(
@@ -1640,7 +1643,7 @@ index 631121f..a8340a6 100644
  #[no_mangle]
  pub extern "system" fn Java_com_mossapps_flick_MainActivity_nativeRegisterRustDirectUsbDevice(
 diff --git a/rust/src/uac2/android_direct.rs b/rust/src/uac2/android_direct.rs
-index 6e416da..25834be 100644
+index 6e416da7..25834be3 100644
 --- a/rust/src/uac2/android_direct.rs
 +++ b/rust/src/uac2/android_direct.rs
 @@ -95,8 +95,12 @@ const UAC1_REQUEST_GET_RES: u8 = 0x84;
@@ -1667,7 +1670,7 @@ index 6e416da..25834be 100644
      buffered_samples: AtomicUsize,
 @@ -1455,18 +1460,27 @@ fn pump_feedback_transfer(
  }
-
+ 
  impl AndroidDirectUsbRuntimeStats {
 -    fn new(sample_rate: u32, channels: usize, capacity_ms: usize, target_ms: usize) -> Self {
 +    fn new(
@@ -1684,7 +1687,7 @@ index 6e416da..25834be 100644
          let capacity_samples = capacity_frames.saturating_mul(channels);
          let target_samples = target_frames.saturating_mul(channels);
 +        let soundex_target_samples = soundex_target_frames.saturating_mul(channels);
-
+ 
          Self {
              sample_rate,
              channels,
@@ -1696,7 +1699,7 @@ index 6e416da..25834be 100644
              buffered_samples: AtomicUsize::new(0),
 @@ -1509,12 +1523,28 @@ impl AndroidDirectUsbRuntimeStats {
      }
-
+ 
      fn buffer_target_ms(&self) -> u32 {
 -        samples_to_millis(self.buffer_target_samples, self.sample_rate, self.channels)
 +        samples_to_millis(
@@ -1717,7 +1720,7 @@ index 6e416da..25834be 100644
 +    fn effective_target_samples(&self) -> usize {
 +        self.target_samples_for(crate::audio::soundex::is_active())
      }
-
+ 
      fn drift_ms_from_target(&self) -> i32 {
          let buffered_samples = self.buffered_samples.load(Ordering::Relaxed) as i64;
 -        let target_samples = self.buffer_target_samples as i64;
@@ -1746,13 +1749,13 @@ index 6e416da..25834be 100644
              .buffered_samples
              .store(buffered_samples, Ordering::Relaxed);
 +        let target_samples = runtime_stats.effective_target_samples();
-
+ 
          if buffered_samples >= target_samples
              || !callback_data.render_for_direct_usb(
 @@ -7499,7 +7530,7 @@ fn run_usb_output_loop(
      let mut max_event_poll_gap_us = 0u64;
      let mut max_event_wait_us = 0u64;
-
+ 
 -    let priming_target = runtime_stats.buffer_target_samples;
 +    let priming_target = runtime_stats.effective_target_samples();
      log_info!(
@@ -1771,7 +1774,7 @@ index 6e416da..25834be 100644
 +            ANDROID_USB_SOUNDEX_BUFFER_TARGET_MS,
 +        ))
      }
-
+ 
      fn lossy_tracker(lost_frames: u64) -> LossTracker {
 @@ -10617,7 +10654,13 @@ mod pcm_ring_hold_tests {
      #[test]

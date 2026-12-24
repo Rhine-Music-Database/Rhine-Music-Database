@@ -1,5 +1,5 @@
 diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
-index cbce5fae..532dedc5 100644
+index 985f0701..188b2da0 100644
 --- a/rust/src/audio/engine.rs
 +++ b/rust/src/audio/engine.rs
 @@ -928,9 +928,11 @@ impl AudioCallbackData {

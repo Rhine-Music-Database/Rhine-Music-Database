@@ -1,7 +1,28 @@
+diff --git a/rust/src/api/audio_api.rs b/rust/src/api/audio_api.rs
+index b62b085e..894f434d 100644
+--- a/rust/src/api/audio_api.rs
++++ b/rust/src/api/audio_api.rs
+@@ -1273,7 +1273,14 @@ pub fn audio_get_runtime_debug_state() -> AudioRuntimeDebugState {
+ 
+ pub fn audio_get_runtime_debug_json_state() -> AudioRuntimeDebugJsonState {
+     let base = audio_get_runtime_debug_state();
+-    let output_runtime = read_audio_engine(|handle| handle.output_runtime().clone());
++    let mut output_runtime = read_audio_engine(|handle| handle.output_runtime().clone());
++    #[cfg(all(feature = "uac2", target_os = "android"))]
++    if let Some(runtime) = output_runtime.as_mut() {
++        if runtime.direct_usb_active && runtime.direct_usb_verified {
++            runtime.passthrough_allowed =
++                crate::uac2::direct_passthrough_allowed_cache();
++        }
++    }
+ 
+     AudioRuntimeDebugJsonState {
+         manager_engine: base.manager_engine,
 diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
+index 2a0bae2b..3062098d 100644
 --- a/rust/src/audio/engine.rs
 +++ b/rust/src/audio/engine.rs
-@@ -1118,29 +1118,7 @@
+@@ -1118,29 +1118,7 @@ impl AudioCallbackData {
      #[inline]
      pub fn is_passthrough(&self) -> bool {
          let allowed = self.passthrough_allowed.load(Ordering::Relaxed);
@@ -32,7 +53,7 @@ diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
      }
  
      /// Whether crossfade may run. Crossfade requires the DSP path (not
-@@ -1167,6 +1145,25 @@
+@@ -1167,6 +1145,25 @@ impl AudioCallbackData {
              .store(allowed, Ordering::Relaxed);
      }
  
@@ -58,20 +79,19 @@ diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
      pub fn reconfigure_sample_rate(&self, sample_rate: u32) {
          // Floor keeps a bogus rate from collapsing the scratch buffers below
          // a usable callback size (see the buffer guard in the callback).
-@@ -2085,7 +2082,11 @@
+@@ -2085,6 +2082,10 @@ fn build_output_runtime_state(
          requested_sample_rate: verification.requested_rate,
          actual_sample_rate: verification.actual_rate,
          resampler_active: verification.resampler_active,
--        passthrough_allowed: verification.bit_perfect,
 +        // Direct USB may only enter passthrough from an exact startup
 +        // verification. A live verifier can grant it later once the wire
 +        // clock and payload are proven, but an active route by itself is not
 +        // evidence that no resampling is happening.
-+        passthrough_allowed: verification.bit_perfect,
+         passthrough_allowed: verification.bit_perfect,
          verification_reason: verification.reason,
          direct_usb_active,
-         direct_usb_verified,
-@@ -6243,10 +6250,12 @@
+@@ -6275,13 +6276,15 @@ mod tests {
+ 
      fn build_passthrough_callback_data(sample_rate: u32, channels: usize) -> AudioCallbackData {
          let (finished_tx, _finished_rx) = bounded(8);
 -        AudioCallbackData::new(
@@ -86,11 +106,13 @@ diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
 +        data.set_passthrough_allowed(true);
 +        data
      }
+ 
+     fn build_dsd_engine_callback_data(mode: EngineDsdMode) -> AudioCallbackData {
 diff --git a/rust/src/uac2/android_direct.rs b/rust/src/uac2/android_direct.rs
-diff --git a/rust/src/uac2/android_direct.rs b/rust/src/uac2/android_direct.rs
+index 8d3cb2be..992eefd9 100644
 --- a/rust/src/uac2/android_direct.rs
 +++ b/rust/src/uac2/android_direct.rs
-@@ -13,8 +13,10 @@
+@@ -13,8 +13,10 @@ use crate::uac2::iso_packet_validation::{
  use crate::uac2::iso_transport_loss::{
      lost_frame_budget, LossLimits, LossLogGate, LossTracker, UrbLoss,
  };
@@ -102,7 +124,7 @@ diff --git a/rust/src/uac2/android_direct.rs b/rust/src/uac2/android_direct.rs
  };
  use crate::uac2::payload_audit_latch::PayloadAuditLatch;
  use crate::uac2::pcm_wire::{
-@@ -2153,6 +2155,7 @@
+@@ -2153,6 +2155,7 @@ fn complete_pending_android_usb_clear_locked() -> bool {
      if DIRECT_USB_LIFECYCLE_STATE.lock().engine_state != AndroidDirectUsbEngineState::Fallback {
          set_android_usb_engine_state(AndroidDirectUsbEngineState::Idle, None);
      }
@@ -110,7 +132,7 @@ diff --git a/rust/src/uac2/android_direct.rs b/rust/src/uac2/android_direct.rs
      *DIRECT_USB_STATE.lock() = None;
      USB_SESSION_CLEAR_PENDING.store(false, Ordering::SeqCst);
      true
-@@ -2199,6 +2202,7 @@
+@@ -2199,6 +2202,7 @@ pub fn register_android_usb_device(device: AndroidDirectUsbDevice) -> Result<(),
      };
  
      release_idle_lock();
@@ -118,7 +140,7 @@ diff --git a/rust/src/uac2/android_direct.rs b/rust/src/uac2/android_direct.rs
      set_android_usb_engine_state(AndroidDirectUsbEngineState::Idle, None);
      *guard = Some(AndroidDirectUsbState {
          device,
-@@ -2591,7 +2595,7 @@
+@@ -2591,7 +2595,7 @@ pub fn android_direct_debug_state() -> AndroidDirectUsbDebugState {
          pcm_payload_verified,
          dsd_payload_verified,
      ));
@@ -127,7 +149,7 @@ diff --git a/rust/src/uac2/android_direct.rs b/rust/src/uac2/android_direct.rs
      let bit_perfect_reason = (!bit_perfect_verified).then(|| {
          report
              .primary_reason
-@@ -3567,7 +3571,19 @@
+@@ -3567,7 +3571,19 @@ fn direct_path_is_bit_perfect(state: &AndroidDirectUsbState) -> bool {
      direct_usb_facts_for_active_payload(state, transport_unverified).is_healthy()
  }
  
@@ -148,7 +170,7 @@ diff --git a/rust/src/uac2/android_direct.rs b/rust/src/uac2/android_direct.rs
      let lifecycle = DIRECT_USB_LIFECYCLE_STATE.lock().clone();
      let lifecycle_failure = matches!(
          lifecycle.engine_state,
-@@ -3575,7 +3591,7 @@
+@@ -3575,7 +3591,7 @@ fn sync_direct_passthrough_allowed() -> Option<bool> {
      );
      let state_guard = DIRECT_USB_STATE.lock();
      let Some(state) = state_guard.as_ref() else {
@@ -157,7 +179,7 @@ diff --git a/rust/src/uac2/android_direct.rs b/rust/src/uac2/android_direct.rs
      };
      let transport_unverified = state
          .runtime_stats
-@@ -3589,8 +3605,9 @@
+@@ -3589,8 +3605,9 @@ fn sync_direct_passthrough_allowed() -> Option<bool> {
          || transport_unverified
          || payload_constant_for_ms >= ANDROID_USB_PAYLOAD_FLICKER_GRACE_MS;
      passthrough_transition(
@@ -168,7 +190,7 @@ diff --git a/rust/src/uac2/android_direct.rs b/rust/src/uac2/android_direct.rs
      )
  }
  
-@@ -3631,6 +3648,9 @@
+@@ -3631,6 +3648,9 @@ fn set_packet_schedule_preview(packet_schedule_frames_preview: Vec<u32>) {
  }
  
  fn set_stream_active(active: bool) {
@@ -178,7 +200,7 @@ diff --git a/rust/src/uac2/android_direct.rs b/rust/src/uac2/android_direct.rs
      if let Some(state) = DIRECT_USB_STATE.lock().as_mut() {
          state.stream_active = active;
          if !active {
-@@ -6049,6 +6069,13 @@
+@@ -6049,6 +6069,13 @@ fn create_android_usb_backend_inner(
                      playback_format.sample_rate,
                  );
                  if !valid {
@@ -192,7 +214,7 @@ diff --git a/rust/src/uac2/android_direct.rs b/rust/src/uac2/android_direct.rs
                      dev_eprintln!(
                          "[clock-diag] DAC reports Clock Valid=false at {}Hz on clock {} — PLL has not locked to the DoP carrier; periodic dropouts are expected until it locks or accepts another rate",
                          playback_format.sample_rate,
-@@ -6418,7 +6445,9 @@
+@@ -6418,7 +6445,9 @@ impl UsbPayloadControl {
  
      fn sync_bit_perfect_allowed(&self) {
          if let Self::Local(callback_data) = self {
@@ -204,6 +226,7 @@ diff --git a/rust/src/uac2/android_direct.rs b/rust/src/uac2/android_direct.rs
              }
          }
 diff --git a/rust/src/uac2/direct_verification.rs b/rust/src/uac2/direct_verification.rs
+index 34220ad6..7e792af5 100644
 --- a/rust/src/uac2/direct_verification.rs
 +++ b/rust/src/uac2/direct_verification.rs
 @@ -6,6 +6,17 @@
@@ -224,7 +247,7 @@ diff --git a/rust/src/uac2/direct_verification.rs b/rust/src/uac2/direct_verific
  
  /// The format facts that matter to direct USB verification.
  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-@@ -38,6 +49,27 @@
+@@ -38,6 +49,27 @@ pub struct DirectUsbFacts {
  }
  
  impl DirectUsbFacts {
@@ -252,7 +275,7 @@ diff --git a/rust/src/uac2/direct_verification.rs b/rust/src/uac2/direct_verific
      pub fn is_dsd(self) -> bool {
          matches!(
              self.dsd_transport,
-@@ -198,10 +230,11 @@
+@@ -198,10 +230,11 @@ impl DirectUsbFacts {
  pub(crate) fn passthrough_transition(
      healthy: bool,
      failure_evidence: bool,
@@ -265,7 +288,7 @@ diff --git a/rust/src/uac2/direct_verification.rs b/rust/src/uac2/direct_verific
          Some(false)
      } else {
          None
-@@ -582,9 +615,23 @@
+@@ -582,9 +615,23 @@ mod tests {
  
      #[test]
      fn passthrough_transition_requires_health_or_sustained_failure() {
@@ -294,9 +317,10 @@ diff --git a/rust/src/uac2/direct_verification.rs b/rust/src/uac2/direct_verific
      }
  }
 diff --git a/rust/src/uac2/mod.rs b/rust/src/uac2/mod.rs
+index 34a0165b..e5fe8207 100644
 --- a/rust/src/uac2/mod.rs
 +++ b/rust/src/uac2/mod.rs
-@@ -89,8 +89,9 @@
+@@ -89,8 +89,9 @@ mod tests;
  
  #[cfg(all(feature = "uac2", target_os = "android"))]
  pub(crate) use android_direct::{
@@ -308,22 +332,3 @@ diff --git a/rust/src/uac2/mod.rs b/rust/src/uac2/mod.rs
  };
  #[cfg(all(feature = "uac2", target_os = "android"))]
  pub use android_direct::{
-diff --git a/rust/src/api/audio_api.rs b/rust/src/api/audio_api.rs
---- a/rust/src/api/audio_api.rs
-+++ b/rust/src/api/audio_api.rs
-@@ -1273,7 +1273,14 @@
- 
- pub fn audio_get_runtime_debug_json_state() -> AudioRuntimeDebugJsonState {
-     let base = audio_get_runtime_debug_state();
--    let output_runtime = read_audio_engine(|handle| handle.output_runtime().clone());
-+    let mut output_runtime = read_audio_engine(|handle| handle.output_runtime().clone());
-+    #[cfg(all(feature = "uac2", target_os = "android"))]
-+    if let Some(runtime) = output_runtime.as_mut() {
-+        if runtime.direct_usb_active && runtime.direct_usb_verified {
-+            runtime.passthrough_allowed =
-+                crate::uac2::direct_passthrough_allowed_cache();
-+        }
-+    }
- 
-     AudioRuntimeDebugJsonState {
-         manager_engine: base.manager_engine,

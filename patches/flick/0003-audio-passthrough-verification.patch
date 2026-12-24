@@ -1,7 +1,8 @@
 diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
+index 780891f0..fbd672ab 100644
 --- a/rust/src/audio/engine.rs
 +++ b/rust/src/audio/engine.rs
-@@ -214,6 +214,9 @@
+@@ -214,6 +214,9 @@ pub struct AudioCallbackData {
      /// Pipeline mode (Passthrough or Dsp) — immutable after creation.
      /// Stored as AtomicU8 for lock-free reads from the audio callback.
      pipeline_mode: AtomicU8,
@@ -11,7 +12,7 @@ diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
      /// Base pipeline mode saved before Dop override. Restored when DoP track ends.
      base_pipeline_mode: AtomicU8,
      /// Output channel count
-@@ -448,6 +451,7 @@
+@@ -448,6 +451,7 @@ impl AudioCallbackData {
              output_flush_generation: AtomicU64::new(0),
              usb_render_gate: Mutex::new(()),
              pipeline_mode: AtomicU8::new(pipeline_mode as u8),
@@ -19,7 +20,7 @@ diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
              base_pipeline_mode: AtomicU8::new(pipeline_mode as u8),
              channels,
              crossfader: Mutex::new(Crossfader::disabled(sample_rate)),
-@@ -1108,6 +1112,7 @@
+@@ -1108,6 +1112,7 @@ impl AudioCallbackData {
  
      #[inline]
      pub fn is_passthrough(&self) -> bool {
@@ -27,7 +28,7 @@ diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
          let mode = self.pipeline_mode.load(Ordering::Relaxed);
          let tuning = self.tuning_432hz_enabled.load(Ordering::Relaxed);
          let crossfade = self.crossfade_forces_dsp.load(Ordering::Relaxed);
-@@ -1119,7 +1124,8 @@
+@@ -1119,7 +1124,8 @@ impl AudioCallbackData {
          let limiter = self.limiter_enabled.load(Ordering::Relaxed);
          let fx = self.fx_enabled.load(Ordering::Relaxed);
          let convolver = self.convolver_enabled.load(Ordering::Relaxed);
@@ -37,7 +38,7 @@ diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
              && !tuning
              && !crossfade
              && !pitch
-@@ -1151,6 +1157,11 @@
+@@ -1151,6 +1157,11 @@ impl AudioCallbackData {
          self.pipeline_mode.store(mode as u8, Ordering::Relaxed);
      }
  
@@ -49,7 +50,7 @@ diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
      pub fn reconfigure_sample_rate(&self, sample_rate: u32) {
          // Floor keeps a bogus rate from collapsing the scratch buffers below
          // a usable callback size (see the buffer guard in the callback).
-@@ -3113,6 +3124,7 @@
+@@ -3113,6 +3124,7 @@ pub fn create_audio_engine(
          managed_stream = Some(managed);
      }
  
@@ -57,7 +58,7 @@ diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
      log::info!(
          "[ENGINE] requested_rate_hz={} actual_rate_hz={} strategy={} resampler_active={} passthrough_allowed={} channels={} dap_profile={:?} audio_api_pref={} active_audio_api={:?} sharing={}",
          requested_sample_rate,
-@@ -5137,6 +5149,16 @@
+@@ -5160,6 +5172,16 @@ fn command_processing_loop(
                              .store(enabled, Ordering::Relaxed);
                      }
                      AudioCommand::SetPipelineMode { passthrough } => {
