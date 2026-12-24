@@ -13,7 +13,7 @@ vec4 effect() {
     if (backend.w > 0.5 && backend.y > 0.0 && emissionColor.w > 0.001) {
         frostTransition = max(backend.z, .001);
         frostFade = smoothstep(backend.y - frostTransition, backend.y, v_uv.y) * saturate(emissionColor.w);
-        if (frostFade >= 0.999) {
+        if (frostFade >= 1.0) {
             vec3 frosted = outputColor(aces(texture(frostedColor, rtUV(v_uv)).rgb, exposure));
             float body = smoothstep(backend.y - frostTransition * .35, backend.y + frostTransition, v_uv.y);
             vec3 tint = mix(vec3(.933, .925, .894), vec3(14, 20, 32) / 255.0, theme);
@@ -26,12 +26,13 @@ vec4 effect() {
     vec2 halfTexel = 0.5 * pixel;
     vec4 source = texture(color, sceneColorUV(v_uv, halfTexel));
     vec3 center = source.rgb;
+    float overview = normalParams.y;
     vec3 hdr = center;
-    if (backend.w < 0.5) {
-        // 桌面端保留常驻 3×3 二项柔化；移动端 soften 恒为 0，退化为 1-tap 以降低高 DPR 带宽压力。
+    if (overview != 1.0) {
+        // 手机布局仅关闭额外扩散，基础半径仍为 1 纹素。保留原除法精度、九点采样顺序和权重。
         float distanceFromFocus = smoothstep(0.05, 0.48, abs(v_uv.y - 0.52));
-        float soften = (1.0 - g.clip.z) * (1.0 - g.viewport.w);
-        vec2 texel = (1.0 + 6.0 * distanceFromFocus * soften) * pixel;
+        float soften = (1.0 - g.clip.z) * (1.0 - g.viewport.w) * (1.0 - backend.w);
+        vec2 texel = (1.0 + 6.0 * distanceFromFocus * soften) / vec2(textureSize(color, 0));
         hdr = center * 4.0;
         vec3 neighbors = texture(color, sceneColorUV(v_uv + vec2(texel.x, 0.0), halfTexel)).rgb;
         neighbors += texture(color, sceneColorUV(v_uv - vec2(texel.x, 0.0), halfTexel)).rgb;
@@ -45,9 +46,8 @@ vec4 effect() {
         hdr /= 16.0;
         // 浏览歌单或命中盘面封面像素时保留原始清晰采样。
         float sharpCover = source.a < 0.0 ? 1.0 : 0.0;
-        hdr = mix(hdr, center, max(normalParams.y, sharpCover));
+        hdr = mix(hdr, center, max(overview, sharpCover));
     }
-    float overview = normalParams.y;
     vec3 rgb = outputColor(aces(hdr, exposure));
     float shade = g.clip.z;
     if (g.viewport.w < 0.5 && g.clip.w < 0.5 && backend.w < 0.5) {
