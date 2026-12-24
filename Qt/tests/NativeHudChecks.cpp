@@ -14879,6 +14879,21 @@ static bool checkPortraitGpuTransitionComposition(const QString &root, Glyphs &g
         return false;
     }
 
+    // 在转场中直接旋转，不能靠减弱动态预先清除快照。
+    hud.draw(QJsonObject{{"mode", "archive"}, {"detail", 0.25}, {"viewer", false}, {"glassCase", false}},
+             1920., 0.62);
+    const auto &landscape = hud.transitionComposition();
+    if (landscape.active || !landscape.outgoingCommands.isEmpty() || !landscape.incomingCommands.isEmpty() ||
+        hud.commands.isEmpty() || hud.hits.isEmpty()) {
+        qCritical() << "Rotating during transition should discard portrait snapshots and draw landscape HUD";
+        return false;
+    }
+    draw("archive", 0.0, 0.65);
+    if (hud.transitionComposition().active) {
+        qCritical() << "Returning to portrait should not resume the old transition";
+        return false;
+    }
+
     // 减弱动态与桌面宽屏：不启用 GPU 过渡合成。
     hud.reduced = true;
     draw("detail", 1.0, 0.7);

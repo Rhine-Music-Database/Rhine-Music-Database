@@ -3650,7 +3650,7 @@ void Engine::step(double seconds) {
     }();
     const auto &transition = app->hud.transitionComposition();
     bool handledTransition = false;
-    if (gpuTransitionEnabled && transition.active) {
+    if (compact && gpuTransitionEnabled && transition.active) {
         handledTransition = true;
         const bool enteringTransition = !m_hudTransitionActive;
         const auto outDirty =
