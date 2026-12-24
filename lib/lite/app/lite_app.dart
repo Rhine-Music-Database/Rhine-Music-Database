@@ -2,7 +2,8 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show ValueListenable, kDebugMode;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, ValueListenable, defaultTargetPlatform, kDebugMode;
 import 'package:flutter/material.dart';
 
 import '../../basic/basic_art_cache.dart';
@@ -50,6 +51,8 @@ import '../pages/lite_player_page.dart';
 import '../pages/lite_plugins_page.dart';
 import '../pages/lite_search_page.dart';
 import '../pages/lite_settings_page.dart';
+import '../status_bar_lyrics/status_bar_lyrics_platform.dart';
+import '../status_bar_lyrics/status_bar_lyrics_source.dart';
 import '../widgets/lite_controls.dart';
 import '../widgets/lite_detail_dismiss.dart';
 import '../widgets/lite_detail_flight.dart';
@@ -72,6 +75,7 @@ class LiteApp extends StatefulWidget {
     this.mediaSessionPort,
     this.pluginBridge,
     this.gallery,
+    this.statusBarLyricsPort,
   });
 
   final PluginManager? pluginManager;
@@ -80,12 +84,13 @@ class LiteApp extends StatefulWidget {
   final MediaSessionPort? mediaSessionPort;
   final PluginBridgeClient? pluginBridge;
   final GalleryPort? gallery;
+  final StatusBarLyricsPort? statusBarLyricsPort;
 
   @override
   State<LiteApp> createState() => _LiteAppState();
 }
 
-class _LiteAppState extends State<LiteApp> {
+class _LiteAppState extends State<LiteApp> with WidgetsBindingObserver {
   final LiteNavigation _navigation = LiteNavigation('archive');
 
   /// [flight] 播放条注册的实时捕获函数：详情退场时按当前播放曲目重新捕获
@@ -135,6 +140,8 @@ class _LiteAppState extends State<LiteApp> {
     controller: _controller,
     playerPreferences: _preferences,
   );
+  late final StatusBarLyricsPort _statusBarLyrics =
+      widget.statusBarLyricsPort ?? MethodChannelStatusBarLyricsPort();
 
   /// 通用 CLI 终端环境端口：挂在现有插件桥的 `/native/cli/<op>` 路由下。
   late final CliPort _cliPort = PluginBridgeCliPort();
@@ -158,6 +165,9 @@ class _LiteAppState extends State<LiteApp> {
   bool _ready = false;
   bool _closing = false;
   Object? _error;
+  bool _statusBarLyricsEnabled = false;
+  String _statusBarLyricsSignature = '';
+  StreamSubscription<StatusBarLyricsConfig>? _statusBarLyricsSubscription;
   String? _installedSignature;
   int _registryGeneration = 0;
   int _detailGeneration = 0;
@@ -165,10 +175,13 @@ class _LiteAppState extends State<LiteApp> {
   int? _libraryEntryLane;
 
   ProviderDescriptor? get _descriptor => _service?.current;
+  bool get _statusBarLyricsSupported =>
+      defaultTargetPlatform == TargetPlatform.android;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // [perf] 多页封面需要稳定的内存预算，避免默认缓存频繁逐出后重新解码。
     PaintingBinding.instance.imageCache
       ..maximumSize = 300
@@ -176,8 +189,17 @@ class _LiteAppState extends State<LiteApp> {
     if (kDebugMode) LitePerfMonitor.install();
     _controller.addListener(_themeChanged);
     _controller.addListener(_barVisibleChanged);
+    _controller.addListener(_syncStatusBarLyrics);
+    _controller.lyricLineIndex.addListener(_syncStatusBarLyrics);
     _settings.addListener(_settingsChanged);
     _plugins.addListener(_pluginsChanged);
+    if (_statusBarLyricsSupported) {
+      _statusBarLyricsSubscription = _statusBarLyrics.configChanges.listen(
+        _statusBarLyricsConfigChanged,
+        onError: (Object _, StackTrace _) {},
+      );
+      unawaited(_refreshStatusBarLyricsState());
+    }
     unawaited(_start());
   }
 
@@ -195,6 +217,64 @@ class _LiteAppState extends State<LiteApp> {
 
   void _settingsChanged() {
     if (mounted) setState(() {});
+  }
+
+  void _statusBarLyricsConfigChanged(StatusBarLyricsConfig config) {
+    if (!_statusBarLyricsSupported || !mounted || _closing) return;
+    if (_statusBarLyricsEnabled == config.enabled) return;
+    setState(() => _statusBarLyricsEnabled = config.enabled);
+  }
+
+  Future<void> _refreshStatusBarLyricsState() async {
+    if (!_statusBarLyricsSupported) return;
+    try {
+      final StatusBarLyricsConfig config = await _statusBarLyrics.readConfig();
+      if (!mounted || _closing) return;
+      if (_statusBarLyricsEnabled != config.enabled) {
+        setState(() => _statusBarLyricsEnabled = config.enabled);
+      }
+    } on Object catch (error) {
+      if (kDebugMode) {
+        debugPrint('status_bar_lyrics read failed: $error');
+      }
+    }
+  }
+
+  Future<void> _openStatusBarLyrics(BuildContext context) async {
+    if (!_statusBarLyricsSupported) return;
+    try {
+      await _statusBarLyrics.openSettings();
+    } on Object catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              '无法打开状态栏歌词设置：${statusBarLyricsErrorText(error)}',
+            ),
+          ),
+        );
+    }
+  }
+
+  void _syncStatusBarLyrics() {
+    if (!_statusBarLyricsSupported || _closing) return;
+    final StatusBarLyricsDisplayLine line = statusBarLyricsDisplayLine(
+      _controller.state,
+    );
+    if (line.signature == _statusBarLyricsSignature) return;
+    _statusBarLyricsSignature = line.signature;
+    unawaited(
+      _statusBarLyrics.updateLyrics(line.primary, line.translation).catchError((
+        Object error,
+        StackTrace stack,
+      ) {
+        if (kDebugMode) {
+          debugPrint('status_bar_lyrics update failed: $error');
+        }
+      }),
+    );
   }
 
   Future<void> _start() async {
@@ -964,6 +1044,7 @@ class _LiteAppState extends State<LiteApp> {
   @override
   void dispose() {
     _closing = true;
+    WidgetsBinding.instance.removeObserver(this);
     _plugins.removeListener(_pluginsChanged);
     // [plugins] 市场/安装事务可在离开页面后继续，生命周期由进程持有。
     _closeLogin();
@@ -973,12 +1054,24 @@ class _LiteAppState extends State<LiteApp> {
     _commentsRevision.dispose();
     _controller.removeListener(_themeChanged);
     _controller.removeListener(_barVisibleChanged);
+    _controller.removeListener(_syncStatusBarLyrics);
+    _controller.lyricLineIndex.removeListener(_syncStatusBarLyrics);
     _controller.dispose();
+    unawaited(_statusBarLyricsSubscription?.cancel());
     _settings.removeListener(_settingsChanged);
     _settings.dispose();
     _navigation.dispose();
     unawaited(_audioLink.shutdown());
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    if (!_statusBarLyricsSupported) return;
+    unawaited(_refreshStatusBarLyricsState());
+    _statusBarLyricsSignature = '';
+    _syncStatusBarLyrics();
   }
 
   @override
@@ -1135,12 +1228,21 @@ class _LiteAppState extends State<LiteApp> {
               ),
             ),
             onAudioSettings: _openAudioSettings,
+            onStatusBarLyrics: () => _openStatusBarLyrics(context),
+            statusBarLyricsEnabled: _statusBarLyricsEnabled,
+            showStatusBarLyrics: _statusBarLyricsSupported,
             modeControl: widget.modeStore == null
                 ? const LiteModeSetting()
                 : LiteModeSetting(store: widget.modeStore!),
           ),
           onRefresh: _refreshSettings,
-          revision: (descriptor, _login, _login?.state, _restoring),
+          revision: (
+            descriptor,
+            _login,
+            _login?.state,
+            _restoring,
+            _statusBarLyricsEnabled,
+          ),
         ),
       ],
       playerBarVisible: _playerBarVisible,

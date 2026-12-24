@@ -41,6 +41,14 @@ void main() {
       _stripKotlinComments(_source(
         'android/app/src/main/kotlin/rhine/music/database/lite/MainActivity.kt',
       ));
+  final String statusBarLyricsActivity =
+      _stripKotlinComments(_source(
+        'android/app/src/main/kotlin/rhine/music/database/lite/StatusBarLyricsActivity.kt',
+      ));
+  final String statusBarLyricsChannel =
+      _stripKotlinComments(_source(
+        'android/app/src/main/kotlin/rhine/music/database/lite/StatusBarLyricsChannel.kt',
+      ));
 
   group('AndroidManifest', () {
     test('Flutter EntryActivity is the only exported launcher', () {
@@ -458,6 +466,75 @@ void main() {
     test('Lite keeps its Flutter host and liteMain entry', () {
       expect(lite, contains('class MainActivity : ModeFlutterActivity()'));
       expect(lite, contains('getDartEntrypointFunctionName(): String = "liteMain"'));
+    });
+
+    test('status bar lyrics uses its own Activity and guarded overlay permission', () {
+      expect(
+        manifestCode,
+        contains('android.permission.SYSTEM_ALERT_WINDOW'),
+      );
+      expect(
+        manifestCode,
+        contains('android:name=".lite.StatusBarLyricsActivity"'),
+      );
+      final String activityTag =
+          RegExp(
+                r'<activity\s+android:name="\.lite\.StatusBarLyricsActivity"[^>]*>',
+              )
+              .firstMatch(manifestCode)!
+              .group(0)!;
+      expect(activityTag, contains('android:exported="false"'));
+      expect(
+        statusBarLyricsActivity,
+        contains('class StatusBarLyricsActivity : FlutterActivity()'),
+      );
+      expect(
+        statusBarLyricsActivity,
+        contains('getDartEntrypointFunctionName(): String = "statusBarLyricsMain"'),
+      );
+      expect(statusBarLyricsActivity, contains('channel?.onActivityResult'));
+      expect(_source('lib/android_entrypoints.dart'), contains('statusBarLyricsMain'));
+      final String modeHost =
+          _stripKotlinComments(_source(
+            'android/app/src/main/kotlin/rhine/music/database/ModeFlutterActivity.kt',
+          ));
+      expect(modeHost, contains('StatusBarLyricsChannel.install'));
+      expect(modeHost, contains('statusBarLyricsChannel?.dispose()'));
+      expect(lite, contains('installStatusBarLyrics: Boolean = true'));
+    });
+
+    test('status bar lyrics propagates typed native failures instead of a canned error', () {
+      for (final String code in <String>[
+        'overlay_permission_denied',
+        'permission_settings_unavailable',
+        'permission_settings_security',
+        'permission_request_busy',
+        'bad_args',
+      ]) {
+        expect(statusBarLyricsChannel, contains('"$code"'), reason: code);
+      }
+      final String statusBarLyricsOverlay = _source(
+        'android/app/src/main/kotlin/rhine/music/database/lite/StatusBarLyricsOverlay.kt',
+      );
+      for (final String code in <String>[
+        'overlay_attach_failed',
+        'overlay_update_failed',
+        'overlay_detach_failed',
+        'config_write_failed',
+      ]) {
+        expect(statusBarLyricsOverlay, contains('"$code"'), reason: code);
+      }
+      expect(
+        statusBarLyricsChannel,
+        contains('result.error(error.code, error.message ?: error.code, error.details)'),
+      );
+      expect(statusBarLyricsChannel, contains('startActivityForResult'));
+      expect(
+        _source(
+          'android/app/src/main/kotlin/rhine/music/database/lite/StatusBarLyricsConfig.kt',
+        ),
+        contains('Settings.canDrawOverlays'),
+      );
     });
   });
 

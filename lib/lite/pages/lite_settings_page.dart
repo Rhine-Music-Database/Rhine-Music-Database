@@ -125,6 +125,9 @@ class LiteSettingsPage extends StatelessWidget {
     required this.onPlugins,
     required this.onAudioSettings,
     this.onChooseProvider,
+    this.onStatusBarLyrics,
+    this.statusBarLyricsEnabled = false,
+    this.showStatusBarLyrics = true,
     this.login,
     this.variant = '',
     this.accountRestoring = false,
@@ -138,6 +141,9 @@ class LiteSettingsPage extends StatelessWidget {
   final VoidCallback onPlugins;
   final VoidCallback onAudioSettings;
   final VoidCallback? onChooseProvider;
+  final VoidCallback? onStatusBarLyrics;
+  final bool statusBarLyricsEnabled;
+  final bool showStatusBarLyrics;
   final LoginController? login;
   final String variant;
   final bool accountRestoring;
@@ -379,6 +385,14 @@ class LiteSettingsPage extends StatelessWidget {
             value: 'AUDIO',
             onTap: onAudioSettings,
           ),
+          if (showStatusBarLyrics)
+            LiteSettingRow(
+              key: const ValueKey<String>('lite-setting-status-bar-lyrics'),
+              title: '状态栏歌词',
+              subtitle: '悬浮窗显示当前歌词',
+              value: statusBarLyricsEnabled ? '已开启' : '已关闭',
+              onTap: onStatusBarLyrics,
+            ),
           ?modeControl,
           const SizedBox(height: 28),
         ],
