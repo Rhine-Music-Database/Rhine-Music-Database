@@ -1,22 +1,35 @@
 diff --git a/rust/src/api/audio_api.rs b/rust/src/api/audio_api.rs
-index 17634fb..cae259c 100644
+index 6ab60b05..b62b085e 100644
 --- a/rust/src/api/audio_api.rs
 +++ b/rust/src/api/audio_api.rs
-@@ -25,3 +25,3 @@ use std::collections::HashMap;
+@@ -23,7 +23,7 @@ use once_cell::sync::Lazy;
+ use serde::Serialize;
+ use std::collections::HashMap;
  use std::path::PathBuf;
 -use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 +use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
  use std::sync::Mutex;
-@@ -42,2 +42,3 @@ static CURRENT_DSD_SOURCE_CHANNELS: AtomicU32 = AtomicU32::new(0);
+ 
+ static ENGINE_MANAGER: Lazy<EngineManager> = Lazy::new(EngineManager::new);
+@@ -40,6 +40,7 @@ static CURRENT_DSD_SOURCE_CHANNELS: AtomicU32 = AtomicU32::new(0);
+ /// retires the context it observed: a concurrent incoming track may install
+ /// new DSD metadata while the old transport is still winding down.
  static DSD_CONTEXT_GENERATION: AtomicU32 = AtomicU32::new(0);
 +static DSD_STOP_GENERATION: AtomicU64 = AtomicU64::new(0);
  /// Serializes DSD context updates with the stop-side generation check, so a
-@@ -313,2 +314,4 @@ struct DsdContextRollback {
+ /// new track's metadata cannot land between "still current?" and "clear".
+ static DSD_CONTEXT_LOCK: Lazy<Mutex<()>> = Lazy::new(|| Mutex::new(()));
+@@ -311,26 +312,36 @@ fn explicit_native_dsd_error(
+ 
+ struct DsdContextRollback {
      generation: u32,
 +    engine_id: Option<u64>,
 +    stop_generation: u64,
      track_rate: u32,
-@@ -319,8 +322,20 @@ struct DsdContextRollback {
+     source_channels: u32,
+     armed: bool,
+ }
+ 
  impl DsdContextRollback {
 -    fn new() -> Self {
 +    fn install(track_rate: u32, source_channels: u16) -> Self {
@@ -41,14 +54,19 @@ index 17634fb..cae259c 100644
 +            track_rate: previous_track_rate,
 +            source_channels: previous_source_channels,
              armed: true,
-@@ -329,6 +344,2 @@ impl DsdContextRollback {
+         }
+     }
  
 -    fn arm_current(&mut self) {
 -        self.generation = DSD_CONTEXT_GENERATION.load(Ordering::Acquire);
 -    }
 -
      fn disarm(mut self) {
-@@ -341,7 +352,19 @@ impl Drop for DsdContextRollback {
+         self.armed = false;
+     }
+@@ -339,11 +350,23 @@ impl DsdContextRollback {
+ impl Drop for DsdContextRollback {
+     fn drop(&mut self) {
          if self.armed {
 +            let engine_still_current = match self.engine_id {
 +                Some(engine_id) => {
@@ -71,7 +89,11 @@ index 17634fb..cae259c 100644
 +                    clear_dsd_context_locked();
 +                }
              }
-@@ -1622,6 +1645,4 @@ pub fn audio_play(
+         }
+     }
+@@ -1620,10 +1643,8 @@ pub fn audio_play(
+                 (decoder.sample_rate(), decoder.channels())
+             };
              let dsd_rate_enum = DsdRate::from_sample_rate(dsd_sample_rate);
 -            let mut context_rollback = DsdContextRollback::new();
 -            set_dsd_track_rate(dsd_sample_rate);
@@ -80,7 +102,11 @@ index 17634fb..cae259c 100644
 +            let context_rollback =
 +                DsdContextRollback::install(dsd_sample_rate, dsd_source_channels);
              clear_dsd_native_failure();
-@@ -1804,6 +1825,4 @@ pub fn audio_queue_next(
+             let mut effective_mode = effective_dsd_output_mode_for_rate_and_channels(
+                 requested_mode,
+@@ -1802,10 +1823,8 @@ pub fn audio_queue_next(
+                     (decoder.sample_rate(), decoder.channels())
+                 };
                  let dsd_rate_enum = DsdRate::from_sample_rate(dsd_sample_rate);
 -                let mut context_rollback = DsdContextRollback::new();
 -                set_dsd_track_rate(dsd_sample_rate);
@@ -89,18 +115,30 @@ index 17634fb..cae259c 100644
 +                let context_rollback =
 +                    DsdContextRollback::install(dsd_sample_rate, dsd_source_channels);
                  clear_dsd_native_failure();
-@@ -2157,2 +2176,3 @@ pub fn audio_resume() -> Result<(), String> {
+                 let mut effective_mode = effective_dsd_output_mode_for_rate_and_channels(
+                     requested_mode,
+@@ -2155,6 +2174,7 @@ pub fn audio_resume() -> Result<(), String> {
+ 
+ /// Stop playback completely.
  pub fn audio_stop() -> Result<(), String> {
 +    DSD_STOP_GENERATION.fetch_add(1, Ordering::AcqRel);
      let context_generation = DSD_CONTEXT_GENERATION.load(Ordering::Acquire);
-@@ -2513,5 +2533,3 @@ mod tests {
+     let completion = with_audio_engine(|handle| handle.stop())?;
+     wait_for_native_completion(completion, "Audio stop")?;
+@@ -2511,9 +2531,7 @@ mod tests {
+         clear_dsd_track_rate();
+         set_dsd_track_rate(176_400);
          set_dsd_source_channels(2);
 -        let mut rollback = DsdContextRollback::new();
 -        set_dsd_track_rate(352_800);
 -        rollback.arm_current();
 +        let rollback = DsdContextRollback::install(352_800, 2);
          drop(rollback);
-@@ -2527,6 +2545,3 @@ mod tests {
+         assert_eq!(current_dsd_track_rate(), Some(176_400));
+         assert_eq!(current_dsd_source_channels(), Some(2));
+@@ -2525,10 +2543,7 @@ mod tests {
+         clear_dsd_track_rate();
+         set_dsd_track_rate(176_400);
          set_dsd_source_channels(2);
 -        let mut rollback = DsdContextRollback::new();
 -        set_dsd_track_rate(5_644_800);
@@ -108,7 +146,11 @@ index 17634fb..cae259c 100644
 -        rollback.arm_current();
 +        let rollback = DsdContextRollback::install(5_644_800, 6);
          set_dsd_track_rate(11_289_600);
-@@ -2539,2 +2554,16 @@ mod tests {
+         set_dsd_source_channels(8);
+         drop(rollback);
+@@ -2537,6 +2552,20 @@ mod tests {
+         clear_dsd_track_rate();
+     }
  
 +    #[test]
 +    fn dsd_context_rollback_never_revives_after_stop_started() {
@@ -125,11 +167,15 @@ index 17634fb..cae259c 100644
 +    }
 +
      #[test]
+     fn stop_does_not_retire_a_newer_dsd_context() {
+         let _guard = DSD_CONTEXT_TEST_LOCK.lock().unwrap();
 diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
-index 2a5eea6..010d6e4 100644
+index 58224d94..2a0bae2b 100644
 --- a/rust/src/audio/engine.rs
 +++ b/rust/src/audio/engine.rs
-@@ -58,2 +58,7 @@ use std::thread;
+@@ -56,6 +56,11 @@ use std::sync::Arc;
+ use std::thread;
+ 
  pub static XRUN_COUNT: AtomicU64 = AtomicU64::new(0);
 +static NEXT_ENGINE_INSTANCE_ID: AtomicU64 = AtomicU64::new(1);
 +
@@ -137,31 +183,54 @@ index 2a5eea6..010d6e4 100644
 +    NEXT_ENGINE_INSTANCE_ID.fetch_add(1, Ordering::Relaxed)
 +}
  
-@@ -1228,2 +1233,4 @@ fn report_thread_panic(
+ /// Global 432 Hz tuning override. When enabled the engine leaves bit-perfect
+ /// passthrough and runs the DSP path at 432/440 speed. This is experimental
+@@ -1226,6 +1231,8 @@ fn report_thread_panic(
+ ///
+ /// This is the Send + Sync part that can be stored in a static.
  pub struct AudioEngineHandle {
 +    /// Process-unique identity used to distinguish a live handle from a later replacement.
 +    instance_id: u64,
      /// Shared callback data
-@@ -1262,2 +1269,6 @@ unsafe impl Sync for AudioEngineHandle {}
+     callback_data: Arc<AudioCallbackData>,
+     /// Command sender (to audio thread)
+@@ -1260,12 +1267,17 @@ unsafe impl Send for AudioEngineHandle {}
+ unsafe impl Sync for AudioEngineHandle {}
+ 
  impl AudioEngineHandle {
 +    pub(crate) fn instance_id(&self) -> u64 {
 +        self.instance_id
 +    }
 +
      #[cfg(test)]
-@@ -1268,2 +1279,3 @@ impl AudioEngineHandle {
+     pub(super) fn without_output_for_test(sample_rate: u32) -> (Self, Receiver<AudioCommand>) {
+         let (command_tx, command_rx) = bounded(8);
+         let (_, event_rx) = bounded(8);
+         let (finished_tx, _) = bounded(8);
          let handle = Self {
 +            instance_id: next_engine_instance_id(),
              callback_data: Arc::new(AudioCallbackData::new(
-@@ -1867,2 +1879,3 @@ pub fn create_audio_engine(
+                 sample_rate,
+                 2,
+@@ -1865,6 +1877,7 @@ pub fn create_audio_engine(
+     let audio_thread = audio_thread.map_err(|e| format!("Failed to spawn audio thread: {}", e))?;
+ 
      Ok(AudioEngineHandle {
 +        instance_id: next_engine_instance_id(),
          callback_data,
-@@ -3282,2 +3295,3 @@ pub fn create_audio_engine(
+         command_tx,
+         event_rx,
+@@ -3280,6 +3293,7 @@ pub fn create_audio_engine(
+     let audio_thread = audio_thread.map_err(|e| format!("Failed to spawn audio thread: {}", e))?;
+ 
      Ok(AudioEngineHandle {
 +        instance_id: next_engine_instance_id(),
          callback_data,
-@@ -8393,2 +8407,9 @@ mod tests {
+         command_tx,
+         event_rx,
+@@ -8424,4 +8438,11 @@ mod tests {
+ 
+         assert!(data.progress_snapshot().is_none());
      }
 +
 +    #[test]

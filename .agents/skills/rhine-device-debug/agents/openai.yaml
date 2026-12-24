@@ -1,0 +1,4 @@
+interface:
+  display_name: "Rhine 真机调试"
+  short_description: "操作 Rhine Android 真机、切换模式并采集调试证据"
+  default_prompt: "Use $rhine-device-debug to install the debug APK on the connected Android device, reproduce the reported flow, and collect logs, screenshots, and performance evidence."

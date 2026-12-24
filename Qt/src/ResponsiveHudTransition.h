@@ -23,6 +23,10 @@ class ResponsiveHudTransition {
         return time < m_start + .46 || m_sceneRunning || (m_returning && m_drag > .5);
     }
     bool needsBackground(const QString &key) const {
+        // 音质页使用短距离淡入淡出，铺设不透明纸色底会导致进入或退出瞬间闪白/闪色。
+        if (key.startsWith("quality:") || m_key.startsWith("quality:")) {
+            return false;
+        }
         return isFullPage(key) || isFullPage(m_key);
     }
     void apply(QJsonArray &commands, QJsonArray &hits, QString key, double time, double height, bool reduced,
@@ -153,14 +157,21 @@ class ResponsiveHudTransition {
             // 音质页没有玻璃底栏，仍沿用玻璃评论页的短距离淡入淡出。
             const bool slide = m_toPage && !enteringGlassPage && !m_key.startsWith("quality:");
             const double offset = (slide ? height : 18.) * (1 - eased);
+            const bool qualityTransition = m_fromQuality || m_key.startsWith("quality:");
+            if (qualityTransition && !m_old.isEmpty()) {
+                // 进出音质页时同步淡出旧页，避免首帧露出整面底色。
+                layer(m_old, 1. - eased, -18. * eased);
+            }
             layer(commands, eased, offset);
             if (glassSurfaces) {
                 if (enteringGlassPage) {
                     transformGlass(*glassSurfaces, eased);
                 } else if (m_fromQuality || !m_oldGlass.isEmpty()) {
                     // 退出时旧页内容与其底栏同步淡出。
-                    const double outgoingOffset = -18. * eased;
-                    layer(m_old, 1. - eased, outgoingOffset);
+                    if (!qualityTransition) {
+                        const double outgoingOffset = -18. * eased;
+                        layer(m_old, 1. - eased, outgoingOffset);
+                    }
                     *glassSurfaces = m_oldGlass;
                     transformGlass(*glassSurfaces, 1. - eased, 0., true);
                 }

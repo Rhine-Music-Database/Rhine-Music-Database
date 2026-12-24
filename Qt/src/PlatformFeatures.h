@@ -1,5 +1,7 @@
 #pragma once
 #include <QtGlobal>
+#include <QMarginsF>
+#include <QObject>
 #include "MobileTarget.h"
 
 // 平台特性宏
@@ -8,6 +10,10 @@ namespace PlatformFeatures {
 inline constexpr bool TouchInterface = true;
 #else
 inline constexpr bool TouchInterface = false;
+#endif
+#if defined(RHINE_APP_STORE) && defined(Q_OS_IOS)
+int musicAuthorization();
+void requestMusicAuthorization(QObject *owner);
 #endif
 #ifdef RHINE_APP_STORE
 inline constexpr bool ExternalPlugins = false;
@@ -22,6 +28,7 @@ inline bool desktopHudAvailable() {
 }
 bool discRotationAvailable();
 bool textScaleAvailable();
+QMarginsF safeAreaInsets();
 #else
 inline constexpr bool isIPad() {
     return false;
@@ -37,6 +44,9 @@ inline constexpr bool discRotationAvailable() {
 }
 inline constexpr bool textScaleAvailable() {
     return true;
+}
+inline QMarginsF safeAreaInsets() {
+    return {};
 }
 #endif
 
@@ -66,6 +76,11 @@ inline constexpr bool DesktopMusicSearch = false;
 inline constexpr bool MusicVideo = true;
 #else
 inline constexpr bool MusicVideo = false;
+#endif
+#if RHINE_REHEARSAL && !RHINE_MOBILE
+inline constexpr bool Rehearsal = true;
+#else
+inline constexpr bool Rehearsal = false;
 #endif
 #ifdef Q_OS_WIN
 inline constexpr bool DesktopWallpaper = true;

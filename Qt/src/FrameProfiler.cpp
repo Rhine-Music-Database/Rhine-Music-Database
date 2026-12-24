@@ -18,7 +18,7 @@
 #ifdef Q_OS_DARWIN
 #include "render/MetalRenderDiagnostics.h"
 #endif
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
 #include "render/HudPaintStats.h"
 #endif
 #include <QCoreApplication>
@@ -388,7 +388,7 @@ void FrameProfiler::collectStep() {
         stream << ',' << layer.totalMs << ',' << layer.beginMs << ',' << layer.syncMs << ',' << layer.recordMs
                << ',' << layer.submitMs;
     }
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
     const auto &hudPaint = RhineRender::hudPaintStats();
     stream << ',' << hudPaint.paints.load(std::memory_order_relaxed) << ','
            << hudPaint.dirtyPixels.load(std::memory_order_relaxed) << ','
@@ -610,7 +610,7 @@ void FrameProfiler::sample() {
     m_metrics.insert("latestSubmitCpuMs", submitNs.load(std::memory_order_relaxed) / 1000000.);
     // HUD 局部重绘账本：本窗口内实际重画了多少像素。`hudDirtyPercent` 接近 100
     // 就说明命令流整屏都在变（局部重绘无效），远小于 100 才是这条优化在起作用。
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
     {
         auto &hud = RhineRender::hudPaintStats();
         const quint64 hudPaints = hud.paints.exchange(0, std::memory_order_relaxed);
@@ -781,9 +781,11 @@ void FrameProfiler::sample() {
         audio["controllerPlaying"] = player.state["playing"].toBool();
     }
     m_metrics.insert("audio", audio.toVariantMap());
+#ifndef RHINE_APP_STORE
     if (m_visible && m_detailsEnabled) {
         updateTransitionDetails(audio);
     }
+#endif
     // 详情按自己的节奏重建：面板收起时完全不建，展开时默认 1 s 一次。
     // headline 仍然每次采样都刷——它只有一行，重排成本可以忽略。
     const bool detailsDue = m_detailsBuiltMs == 0 || m_detailsIntervalMs <= 0 ||
@@ -913,6 +915,8 @@ void FrameProfiler::formatMetrics(bool withDetails) {
         emit renderDetailsChanged();
     }
 
+    // 商店版只展示渲染指标，录制报告仍保留原始音频快照。
+#ifndef RHINE_APP_STORE
     const auto previousDetails = m_details;
     m_details.clear();
     const auto audio = m_metrics.value("audio").toMap();
@@ -1058,6 +1062,7 @@ void FrameProfiler::formatMetrics(bool withDetails) {
     if (m_details != previousDetails) {
         emit detailsChanged();
     }
+#endif
 }
 
 QJsonObject FrameProfiler::environment() const {
@@ -1108,6 +1113,9 @@ bool FrameProfiler::startRecording() {
         m_omittedTraceFrames = 0;
         m_capture.store(true, std::memory_order_relaxed);
     }
+#ifdef RHINE_MUSICKIT
+    m_engine->host.appleResponses.startRecording();
+#endif
     m_engine->host.playbackDiagnostics.start();
     m_audioReport = {};
     m_recording = true;
@@ -1144,6 +1152,9 @@ bool FrameProfiler::saveRecording() {
         m_engine->host.playbackDiagnostics.record("snapshot", m_engine->host.playbackSnapshot());
         m_engine->host.playbackDiagnostics.stop();
         m_audioReport = m_engine->host.playbackDiagnostics.report();
+#ifdef RHINE_MUSICKIT
+        m_audioReport["appleResponseCache"] = m_engine->host.appleResponses.report();
+#endif
     }
     m_recording = false;
     QJsonArray trace;

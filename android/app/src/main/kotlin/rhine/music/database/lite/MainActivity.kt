@@ -16,6 +16,7 @@ import rhine.music.database.RhineMode
 class MainActivity : ModeFlutterActivity() {
     override val rhineMode = RhineMode.LITE
     override val installLiteAudio: Boolean = true
+    override val installStatusBarLyrics: Boolean = true
 
     override fun getDartEntrypointFunctionName(): String = "liteMain"
 

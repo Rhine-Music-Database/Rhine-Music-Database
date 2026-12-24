@@ -276,6 +276,7 @@ class LiteAudioSliderRow extends StatelessWidget {
     required this.onChanged,
     this.description = '',
     this.onChangeEnd,
+    this.sliderKey,
     super.key,
   });
 
@@ -288,6 +289,7 @@ class LiteAudioSliderRow extends StatelessWidget {
   final int divisions;
   final ValueChanged<double>? onChanged;
   final ValueChanged<double>? onChangeEnd;
+  final Key? sliderKey;
 
   @override
   Widget build(BuildContext context) {
@@ -346,6 +348,7 @@ class LiteAudioSliderRow extends StatelessWidget {
             child: SizedBox(
               height: 30,
               child: Slider(
+                key: sliderKey,
                 value: value.clamp(min, max).toDouble(),
                 min: min,
                 max: max,

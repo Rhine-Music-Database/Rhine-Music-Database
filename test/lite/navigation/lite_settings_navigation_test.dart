@@ -9,6 +9,7 @@ import 'package:rhine_music_database/lite/pages/lite_account_page.dart';
 import 'package:rhine_music_database/lite/pages/lite_plugins_page.dart';
 import 'package:rhine_music_database/lite/pages/lite_settings_page.dart';
 import 'package:rhine_music_database/lite/audio/pages/lite_audio_settings_page.dart';
+import 'package:rhine_music_database/lite/status_bar_lyrics/status_bar_lyrics_platform.dart';
 import 'package:rhine_music_database/data/settings/basic_settings_port.dart';
 import 'package:rhine_music_database/plugin/plugin_manager.dart';
 import 'package:rhine_music_database/plugin/plugin_models.dart';
@@ -107,6 +108,13 @@ void main() {
       final plugins = _Plugins();
       addTearDown(plugins.dispose);
       const settingsChannel = MethodChannel(basicSettingsChannelName);
+      const MethodChannel statusChannel = MethodChannel(
+        statusBarLyricsChannelName,
+      );
+      const MethodChannel statusEvents = MethodChannel(
+        statusBarLyricsEventChannelName,
+      );
+      bool statusActivityOpened = false;
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(settingsChannel, (call) async {
         if (call.method == 'packageInfo') {
           return <String, Object?>{
@@ -119,6 +127,48 @@ void main() {
         return null;
       });
       addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(settingsChannel, null));
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        statusChannel,
+        (MethodCall call) async {
+          if (call.method == 'getConfig') {
+            return <String, Object?>{
+              'enabled': false,
+              'permissionGranted': false,
+              'x': 0,
+              'y': 0,
+              'widthPercent': 70,
+              'fontSize': 16,
+              'screenWidth': 400,
+              'screenHeight': 800,
+              'overlayWidth': 280,
+              'overlayHeight': 28,
+              'maxX': 60,
+              'maxY': 80,
+            };
+          }
+          if (call.method == 'openSettings') {
+            statusActivityOpened = true;
+            return true;
+          }
+          return null;
+        },
+      );
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        statusEvents,
+        (MethodCall call) async => null,
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          statusChannel,
+          null,
+        ),
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          statusEvents,
+          null,
+        ),
+      );
       await tester.pumpWidget(LiteApp(pluginManager: plugins));
       await tester.pumpAndSettle();
 
@@ -178,6 +228,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(visible(LiteAudioSettingsPage), findsNothing);
       expect(visible(LiteSettingsPage), findsOneWidget);
+
+      await tapSettingsRow('状态栏歌词');
+      expect(statusActivityOpened, isTrue);
+      expect(visible(LiteSettingsPage), findsOneWidget);
+
       // [detail] 全屏化后详情期间底部导航整体隐藏，系统返回键是唯一出口。
       await tapSettingsRow('我的');
       expect(visible(LiteAccountPage), findsOneWidget);

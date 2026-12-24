@@ -1,8 +1,8 @@
 diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
-index 04b81338..385265ee 100644
+index 783d0599..fdcd2864 100644
 --- a/rust/src/audio/engine.rs
 +++ b/rust/src/audio/engine.rs
-@@ -2031,7 +2031,10 @@ fn build_output_runtime_state(
+@@ -2072,7 +2072,10 @@ fn build_output_runtime_state(
          requested_sample_rate: verification.requested_rate,
          actual_sample_rate: verification.actual_rate,
          resampler_active: verification.resampler_active,
@@ -14,7 +14,7 @@ index 04b81338..385265ee 100644
          verification_reason: verification.reason,
          direct_usb_active,
          direct_usb_verified,
-@@ -7718,6 +7721,21 @@ mod tests {
+@@ -7817,6 +7820,21 @@ mod tests {
          assert_eq!(AudioApiPreference::from_str("garbage"), AudioApiPreference::Auto);
      }
  

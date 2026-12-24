@@ -106,6 +106,32 @@ test('resolves default and capability only when unambiguous', (t) => {
     assert.equal(registry.can('missing', 'search'), false);
 });
 
+test('legacy rehearsal flags are optional and single-track overrides must be boolean', (t) => {
+    const registry = createRegistry(t, {
+        alpha: {
+            manifest: manifest('alpha', {}, { capabilities: { playback: true, rehearsalAnalysis: true } }),
+        },
+        beta: { manifest: manifest('beta', {}, { capabilities: { playback: true } }) },
+        invalid: { manifest: manifest('invalid', {}, { capabilities: { rehearsalAnalysis: 'true' } }) },
+    });
+    assert.equal(registry.can('alpha', 'rehearsalAnalysis'), true);
+    assert.equal(registry.supportsOperation('alpha', 'rehearsalAnalysis'), false);
+    assert.equal(registry.can('beta', 'rehearsalAnalysis'), false);
+    assert.equal(registry.has('invalid'), false);
+
+    const source = { url: 'https://example.test/track', tier: 'original' };
+    assert.equal(assertValid('playback', source), source);
+    for (const rehearsalAnalysis of [true, false]) {
+        const result = { ...source, rehearsalAnalysis };
+        assert.equal(assertValid('playback', result), result);
+        assertValid('capabilities', { rehearsalAnalysis });
+    }
+    for (const rehearsalAnalysis of [null, 'true', 'false', 1, 0, {}, []]) {
+        assert.throws(() => assertValid('playback', { ...source, rehearsalAnalysis }), /rehearsalAnalysis/);
+        assert.throws(() => assertValid('capabilities', { rehearsalAnalysis }), /rehearsalAnalysis/);
+    }
+});
+
 test('returns no default when none or several plugins claim it', (t) => {
     const none = createRegistry(t, { plugin: { manifest: manifest('plugin') } });
     assert.equal(none.default(), null);
@@ -337,6 +363,47 @@ test('pauses a plugin after create fails and keeps request errors local to a hea
     );
     assert.equal(registry.loadFailure('healthy'), undefined);
     assert.ok(await registry.load('healthy', {}));
+});
+
+test('retries transient entry read failures without poisoning the registry', async (t) => {
+    const first = createRegistry(t, { plugin: { manifest: manifest('plugin') } });
+    const second = createRegistry(t, { plugin: { manifest: manifest('plugin') } });
+    const entries = new Set([
+        path.join(first.catalog()[0].directory, 'entry.cjs'),
+        path.join(second.catalog()[0].directory, 'entry.cjs'),
+    ]);
+    const originalRead = fs.readFileSync;
+    let failuresRemaining = 0;
+    fs.readFileSync = function guardedRead(file, ...args) {
+        if (entries.has(path.resolve(String(file))) && failuresRemaining > 0) {
+            failuresRemaining -= 1;
+            throw Object.assign(new Error('temporary external-storage read failure'), {
+                code: 'EACCES',
+            });
+        }
+        return originalRead.call(this, file, ...args);
+    };
+    try {
+        // 单次瞬时失败在一次重试内恢复，首个请求无须把错误抛给用户。
+        failuresRemaining = 1;
+        const recovered = await first.load('plugin', {});
+        assert.equal(failuresRemaining, 0);
+        assert.equal(typeof recovered.dispatchNative, 'function');
+
+        // 超过重试预算仍保留可识别原因，但不写 loadFailures；
+        // 外部存储恢复后，下一次请求可直接重试成功。
+        failuresRemaining = 2;
+        await assert.rejects(
+            () => second.load('plugin', {}),
+            (error) => error?.errorKey === 'plugin.load-failed' && error.message === '插件加载失败（EACCES）',
+        );
+        assert.equal(second.loadFailure('plugin'), undefined);
+        failuresRemaining = 0;
+        const afterRecovery = await second.load('plugin', {});
+        assert.equal(typeof afterRecovery.dispatchNative, 'function');
+    } finally {
+        fs.readFileSync = originalRead;
+    }
 });
 
 test('compares strict SemVer including pre-releases, large numeric components and build metadata', () => {

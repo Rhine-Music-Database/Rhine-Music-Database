@@ -6,7 +6,7 @@
 
 - manifest/descriptor schemaVersion：`2`
 - 宿主当前插件 API `2.1`，继续支持 API `2.0`
-- 运行时：Android 进程内 `libnode` 18
+- 运行时：Android 行动模式使用进程内 `libnode` 18，Linux 行动模式使用随包或 PATH 中的 Node；Qt FullMode 使用独立桌面 Worker
 - 插件入口：CommonJS 单文件 `plugin.cjs`（源码可以是 ESM，由构建器打包）
 
 ---
@@ -62,7 +62,7 @@ Qt 侧播放服务、媒体策略和音频链路见
 
 ### 1.2 core-only 与 full
 
-- 默认构建是 core-only：只带本地音乐和内置来源，不包含任何第三方插件。
+- 默认构建是 core-only：只带内置来源，不包含任何第三方插件；Android/Linux LiteMode 还会额外注册内置的 `cli` 终端平台（不属于 SDK 插件）。
 - `--plugins=full` 会把构建期的第三方插件打进便利产物。
 - 用户安装的插件放在应用数据目录 `<data>/plugins/<id>`；用户目录中的同 id 插件优先于构建期插件。
 - `<data>/plugins-state.json` 的 `{ "disabled": ["id"] }` 控制启用/禁用；禁用的插件不会出现在 Registry。
@@ -637,7 +637,7 @@ printf '%s\n' '{"id":"1","route":"/plugin/example/search","params":{"args":["hel
 
 ## 12. 当前已知边界
 
-- 插件通过受控 `require` 加载器（`MusicBridge/core/plugin-loader.cjs`）在 worker 内运行：允许常规 Node 内置模块和插件目录内本地模块，拦截高危模块（`child_process`/`worker_threads` 调用桩、`cluster`/`inspector`/`puppeteer` 等）、`.node` 原生扩展及目录外路径；尚无操作系统进程级隔离，卡死或 OOM 仍可能影响所在 worker。
+- 插件通过受控 `require` 加载器（`MusicBridge/core/plugin-loader.cjs`）在 worker 内运行：允许常规 Node 内置模块和插件目录内本地模块，拦截高危模块（`child_process`/`worker_threads` 调用桩、`cluster`/`inspector`/`puppeteer` 等）、`.node` 原生扩展及目录外路径；入口读取遇到移动端存储的瞬时 I/O 错误会重试一次且不缓存为永久失败；尚无操作系统进程级隔离，卡死或 OOM 仍可能影响所在 worker。
 - worker 的 stdout 是 JSON-line 协议；core 会禁用插件 `console.*`，插件也不得直接写 stdout/stderr，否则会破坏 IPC。
 - 安装确认分别展示内容校验与来源，当前没有可信发布者签名。用户可以明确确认安装较早的兼容版本。
 - `manifest.routes.rawRoutes` 尚未成为 worker 的放行表。

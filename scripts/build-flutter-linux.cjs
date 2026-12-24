@@ -7,9 +7,10 @@
 // 补丁未应用在播放时崩溃。
 //
 // 用法：
-//   npm run build:flutter:linux                    # release
-//   npm run build:flutter:linux -- --debug        # debug
+//   npm run build:flutter:linux                    # release + deb + pacman
+//   npm run build:flutter:linux -- --debug        # debug + deb + pacman
 //   npm run build:flutter:linux -- --no-pub       # 跳过 pub get（沿用 pubspec.lock 结果）
+//   npm run build:flutter:linux -- --no-package   # 只构建 bundle，不生成安装包
 //   npm run build:flutter:linux -- --verbose      # flutter build 的 --verbose（本地默认开）
 //   npm run build:flutter:linux -- --silent       # 关掉本地默认的 verbose
 //   npm run build:flutter:linux -- --flutter-only
@@ -24,13 +25,17 @@
 //   * Qt 6 桌面 kit（RHINE_QT_ROOT / QT_ROOT，缺省 /usr），用于编 Qt FullMode
 //   * Node 与 npm（插件桥运行时）
 //
-// 输出：build/linux/<arch>/<debug|release>/bundle/
+// 输出：
+//   build/linux/<arch>/<debug|release>/bundle/
+//   build/linux/<arch>/<debug|release>/packages/*.deb
+//   build/linux/<arch>/<debug|release>/packages/*.pkg.tar.zst
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { applyFlickPatches, restoreFlickPatches } = require('./flick-patches.cjs');
 const { buildQtDesktop, stageQtDesktop } = require('./linux-qt-runtime.cjs');
+const { packageLinuxBundle } = require('./package-linux.cjs');
 
 const root = path.resolve(__dirname, '..');
 process.chdir(root);
@@ -40,6 +45,7 @@ const debug = args.has('--debug');
 const flutterOnly = args.has('--flutter-only');
 const skipQt = args.has('--skip-qt') && !flutterOnly;
 const noPub = args.has('--no-pub') || process.env.RHINE_FLUTTER_NO_PUB === '1';
+const noPackage = args.has('--no-package') || args.has('--skip-package');
 const mode = debug ? 'debug' : 'release';
 // 本地默认开 verbose，CI 默认关：GITHUB_ACTIONS 的日志会被截断、上传也慢。
 const verbose = args.has('--silent')
@@ -341,6 +347,22 @@ try {
     }
 
     console.log(`\nLinux bundle: ${bundle}`);
+    if (!noPackage && !skipQt) {
+        // 默认出包同时生成 Debian 与 Arch Linux pacman 安装包；--skip-qt 的
+        // 诊断 bundle 不完整，不能伪装成可安装产物。
+        const packages = packageLinuxBundle({
+            root,
+            bundle,
+            mode,
+            arch: process.arch,
+        });
+        console.log(`\nLinux packages: ${packages.outputDir}`);
+        for (const artifact of packages.files) {
+            console.log(`  ${artifact.format}: ${artifact.path}`);
+        }
+    } else if (skipQt && !noPackage) {
+        console.warn('\n跳过 Linux 安装包：--skip-qt 只用于诊断，产物不含 Qt FullMode。');
+    }
 } finally {
     const reverted = restoreFlickPatches(root);
     if (reverted.length > 0) {

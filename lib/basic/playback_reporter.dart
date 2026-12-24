@@ -44,7 +44,7 @@ class BasicPlaybackReporter {
     _sessionId = '';
     debugPrint(
       '[playback-report] attached provider=$providerId '
-      'enabled=${_canReport}',
+      'enabled=$_canReport',
     );
   }
 
@@ -169,7 +169,7 @@ class BasicPlaybackReporter {
           ? DateTime.now().millisecondsSinceEpoch
           : _startedAtMs,
       'eventAtMs': DateTime.now().millisecondsSinceEpoch,
-      if (reason != null) 'reason': reason,
+      'reason': ?reason,
     };
     debugPrint(
       '[playback-report] send provider=$providerId event=$event '

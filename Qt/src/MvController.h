@@ -8,6 +8,7 @@
 #include <QTimer>
 #include <QVideoSink>
 #include <QWindow>
+#include <functional>
 #include <optional>
 
 class MusicPlayer;
@@ -37,6 +38,7 @@ class MvController : public QObject {
     Q_PROPERTY(double progress READ progress NOTIFY playbackChanged)
     Q_PROPERTY(bool playing READ playing NOTIFY playbackChanged)
     Q_PROPERTY(bool seekable READ seekable NOTIFY playbackChanged)
+    Q_PROPERTY(bool rehearsalActive READ rehearsalActive NOTIFY playbackChanged)
     Q_PROPERTY(QRectF desktopControlRect READ desktopControlRect NOTIFY desktopGeometryChanged)
     Q_PROPERTY(QVariantList spectrum READ spectrum NOTIFY spectrumChanged)
     Q_PROPERTY(bool pinned READ pinned WRITE setPinned NOTIFY changed)
@@ -129,6 +131,18 @@ class MvController : public QObject {
     Q_INVOKABLE void showSettings();
     Q_INVOKABLE void openWindow();
     void openTrackVersion(QJsonObject track, QString videoID);
+    struct RehearsalClock {
+        std::function<double()> position;
+        std::function<double()> end;
+        std::function<double()> rate;
+        std::function<bool()> playing;
+        std::function<void()> toggle;
+        std::function<void(double)> seek;
+        std::function<double()> start;
+    };
+    void setRehearsalClock(RehearsalClock clock);
+    bool rehearsalActive() const;
+    QString fullscreenScreen() const;
     static qint64 videoPosition(double audioPosition, int offset, qint64 duration);
   signals:
     void changed();
@@ -153,6 +167,7 @@ class MvController : public QObject {
     void updateVideoWatchdog();
     void handleVideoFailure(const QString &message, bool retryable = true, int retryAfterMs = 0);
     void sync();
+    double audioStart() const;
     double audioPosition() const;
     void preferencesChanged(const QString &key);
     void placeWindow();
@@ -163,6 +178,7 @@ class MvController : public QObject {
     QScreen *wallpaperScreen() const;
     Host *m_host;
     MusicPlayer *m_music;
+    RehearsalClock m_rehearsal;
     MusicApi m_api;
     Resolve m_resolve;
     Resolve m_versionsResolve;

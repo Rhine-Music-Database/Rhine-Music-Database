@@ -85,12 +85,23 @@
 API_AVAILABLE(ios(26.0))
 @interface RhineHudTabHost : UIView
 @property(nonatomic, weak) UITabBarController *controller;
+/** iPhone Duo 展开后迷你栏比系统给它的容器更宽，容器之外的触摸要由宿主直接转给它。 */
+@property(nonatomic) BOOL accessoryOverflows;
 @end
 
 @implementation RhineHudTabHost
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
-    UIView *hit = [super hitTest:point withEvent:event];
     UIView *accessory = self.controller.bottomAccessory.contentView;
+    if (self.accessoryOverflows && accessory.window && !accessory.hidden && accessory.alpha > .01) {
+        const CGPoint local = [accessory convertPoint:point fromView:self];
+        if ([accessory pointInside:local withEvent:event]) {
+            UIView *inner = [accessory hitTest:local withEvent:event];
+            if (inner) {
+                return inner;
+            }
+        }
+    }
+    UIView *hit = [super hitTest:point withEvent:event];
     UITabBar *tabBar = self.controller.tabBar;
     // 底栏之外仍由下层 Qt 窗口接收触摸。
     if ((accessory && [hit isDescendantOfView:accessory]) || (tabBar && [hit isDescendantOfView:tabBar])) {
@@ -232,6 +243,13 @@ using NativeView = NSView;
 using NativeView = UIView;
 #endif
 
+struct InputMaskRegion {
+    QRectF rect;
+    double leftRadius = 0.;
+    double rightRadius = 0.;
+    bool operator==(const InputMaskRegion &) const = default;
+};
+
 struct Panel {
     NativeView *container = nil;
     NativeView *glass = nil;
@@ -241,7 +259,7 @@ struct Panel {
     QJsonArray progressCommands;
     QJsonArray commands;
     QList<qint64> images;
-    QList<QRectF> inputRegions;
+    QList<InputMaskRegion> inputRegions;
     QRectF bounds;
     double radius = 0;
     double pixelScale = 0;
@@ -336,29 +354,40 @@ void layoutPanel(Panel &panel, const QRectF &bounds, double radius, bool dark, N
 }
 
 // QML 保留文本输入、系统输入法和焦点。遮罩只为这些前景控件让出显示区域。
-QList<QRectF> pageInputRegions(const QJsonObject &state, const QRectF &bounds) {
-    QList<QRectF> regions;
-    const auto add = [&](QRectF area) {
+QList<InputMaskRegion> pageInputRegions(const QJsonObject &state, const QRectF &bounds) {
+    QList<InputMaskRegion> regions;
+    const auto add = [&](QRectF area, double leftRadius = 0., double rightRadius = 0.) {
         area = area.intersected(bounds);
         if (!area.isEmpty()) {
-            regions.append(area.translated(-bounds.topLeft()));
+            regions.append({area.translated(-bounds.topLeft()), leftRadius, rightRadius});
         }
     };
+    const bool glassCase = state["glassCase"].toBool();
     const auto modal = state["modal"].toString();
     const auto settings = state["settingsSearchRect"].toObject();
+    const double settingsRadius = glassCase ? settings["height"].toDouble() * 0.5 : 0.;
     add({settings["x"].toDouble(), settings["y"].toDouble(), settings["width"].toDouble(),
-         settings["height"].toDouble()});
+         settings["height"].toDouble()},
+        settingsRadius, settingsRadius);
     const bool playlistSearch = state["playlistSearchActive"].toBool();
     const double x = state["inputX"].toDouble();
     const double width = state["inputWidth"].toDouble();
     const double offset = state["modalOffset"].toDouble();
     if (modal == "search" || modal == "saved" || playlistSearch) {
+        const bool spotlight = state["spotlightSearch"].toBool();
         // 旧式工具栏的顶部说明和左侧刻度由面板绘制。
-        const bool inset = !playlistSearch && !state["spotlightSearch"].toBool();
+        const bool inset = !playlistSearch && !spotlight && !glassCase;
         const double left = inset ? 3. : 0.;
         const double top = inset ? 12. : 0.;
-        add({x + left, state["inputY"].toDouble(302.) + (playlistSearch ? 0. : offset) + top, width - left,
-             state["inputHeight"].toDouble(54.) - top});
+        const QRectF rect(x + left, state["inputY"].toDouble(302.) + (playlistSearch ? 0. : offset) + top,
+                          width - left, state["inputHeight"].toDouble(54.) - top);
+        double leftRadius = 0.;
+        double rightRadius = 0.;
+        if (glassCase && !spotlight) {
+            leftRadius = rect.height() * 0.5;
+            rightRadius = playlistSearch ? 0. : rect.height() * 0.5;
+        }
+        add(rect, leftRadius, rightRadius);
     }
     const bool phoneLogin = state["phoneLogin"].toBool();
     if (phoneLogin || modal == "playlist-form") {
@@ -375,7 +404,43 @@ QList<QRectF> pageInputRegions(const QJsonObject &state, const QRectF &bounds) {
     return regions;
 }
 
-void layoutInputMask(Panel &panel, const QSizeF &size, double scale, const QList<QRectF> &regions) {
+void addMaskHolePath(CGMutablePathRef path, CGRect rect, CGFloat leftRadius, CGFloat rightRadius) {
+    const CGFloat maxRadius = std::min(rect.size.width, rect.size.height) * 0.5;
+    const CGFloat lr = std::min(std::max<CGFloat>(0., leftRadius), maxRadius);
+    const CGFloat rr = std::min(std::max<CGFloat>(0., rightRadius), maxRadius);
+    if (lr <= 0. && rr <= 0.) {
+        CGPathAddRect(path, nullptr, rect);
+        return;
+    }
+    if (std::abs(lr - rr) < 0.01) {
+        CGPathAddRoundedRect(path, nullptr, rect, lr, lr);
+        return;
+    }
+    const CGFloat minX = CGRectGetMinX(rect);
+    const CGFloat maxX = CGRectGetMaxX(rect);
+    const CGFloat minY = CGRectGetMinY(rect);
+    const CGFloat maxY = CGRectGetMaxY(rect);
+    CGPathMoveToPoint(path, nullptr, minX + lr, minY);
+    CGPathAddLineToPoint(path, nullptr, maxX - rr, minY);
+    if (rr > 0.) {
+        CGPathAddArcToPoint(path, nullptr, maxX, minY, maxX, minY + rr, rr);
+        CGPathAddLineToPoint(path, nullptr, maxX, maxY - rr);
+        CGPathAddArcToPoint(path, nullptr, maxX, maxY, maxX - rr, maxY, rr);
+    } else {
+        CGPathAddLineToPoint(path, nullptr, maxX, maxY);
+    }
+    CGPathAddLineToPoint(path, nullptr, minX + lr, maxY);
+    if (lr > 0.) {
+        CGPathAddArcToPoint(path, nullptr, minX, maxY, minX, maxY - lr, lr);
+        CGPathAddLineToPoint(path, nullptr, minX, minY + lr);
+        CGPathAddArcToPoint(path, nullptr, minX, minY, minX + lr, minY, lr);
+    } else {
+        CGPathAddLineToPoint(path, nullptr, minX, minY);
+    }
+    CGPathCloseSubpath(path);
+}
+
+void layoutInputMask(Panel &panel, const QSizeF &size, double scale, const QList<InputMaskRegion> &regions) {
 #ifdef Q_OS_MACOS
     if (regions.isEmpty()) {
         panel.container.layer.mask = nil;
@@ -386,9 +451,11 @@ void layoutInputMask(Panel &panel, const QSizeF &size, double scale, const QList
     const auto path = CGPathCreateMutable();
     CGPathAddRect(path, nullptr, frame);
     const auto holes = CGPathCreateMutable();
-    for (const auto &r : regions) {
+    for (const auto &region : regions) {
+        const auto &r = region.rect;
         const double y = panel.container.isFlipped ? r.y() * scale : size.height() - r.bottom() * scale;
-        CGPathAddRect(holes, nullptr, CGRectMake(r.x() * scale, y, r.width() * scale, r.height() * scale));
+        const CGRect rect = CGRectMake(r.x() * scale, y, r.width() * scale, r.height() * scale);
+        addMaskHolePath(holes, rect, region.leftRadius * scale, region.rightRadius * scale);
     }
     auto *mask = [CAShapeLayer layer];
     mask.frame = frame;
@@ -411,10 +478,19 @@ void layoutInputMask(Panel &panel, const QSizeF &size, double scale, const QList
     UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
         [UIColor.whiteColor setFill];
         [context fillRect:frame];
+        CGContextSaveGState(context.CGContext);
+        CGContextSetBlendMode(context.CGContext, kCGBlendModeClear);
+        const auto holes = CGPathCreateMutable();
         for (const auto &region : regions) {
-            CGContextClearRect(context.CGContext, CGRectMake(region.x() * scale, region.y() * scale,
-                                                            region.width() * scale, region.height() * scale));
+            const auto &r = region.rect;
+            const CGRect rect = CGRectMake(r.x() * scale, r.y() * scale, r.width() * scale,
+                                           r.height() * scale);
+            addMaskHolePath(holes, rect, region.leftRadius * scale, region.rightRadius * scale);
         }
+        CGContextAddPath(context.CGContext, holes);
+        CGContextFillPath(context.CGContext);
+        CGPathRelease(holes);
+        CGContextRestoreGState(context.CGContext);
     }];
     panel.glass.maskView = [[UIImageView alloc] initWithImage:image];
 #endif
@@ -482,7 +558,7 @@ void updateGlassEffect(Panel &panel, const HudGlassSurface &surface, bool reduce
 
 void updatePanel(Panel &panel, const HudGlassSurface &surface, bool dark, bool reduced, bool interactive,
                  NativeView *target, double scale, double dpr, Glyphs &glyphs, Host &host,
-                 const QList<QRectF> &inputRegions = {}) {
+                 const QList<InputMaskRegion> &inputRegions = {}) {
     if (!target || surface.bounds.isEmpty() || surface.commands.isEmpty()) {
         removePanel(panel);
         return;
@@ -569,6 +645,10 @@ struct IOSBottomBar {
     std::optional<HudGlassTabBar> snapshot;
     qint64 coverKey = 0;
     double inset = 0.;
+    // iPhone Duo 展开后迷你栏由这组约束在内容列内摆放；为空时完全交给系统布局。
+    NSArray<NSLayoutConstraint *> *columnConstraints = nil;
+    NSLayoutConstraint *columnLeading = nil;
+    NSLayoutConstraint *columnWidth = nil;
 };
 
 API_AVAILABLE(ios(26.0))
@@ -628,6 +708,59 @@ IOSBottomBar createBottomBar(UIViewController *parent, RhineHudTabDelegate *dele
     host.alpha = 0.;
     host.hidden = YES;
     return {host, controller, miniPlayer, accessory};
+}
+
+/**
+ * iPhone Duo 展开后系统把标签栏移到右侧竖条，并把底部 accessory 限制在窗口中间的一小段。
+ * 迷你栏胶囊跟随内容视图的尺寸，所以在内容列内用约束让它与列表左右对齐、占满一行。
+ * 标签栏仍在底部时（普通 iPhone、闭合的 Duo）不做任何干预，完全由系统布局。
+ */
+API_AVAILABLE(ios(26.0))
+void placeMiniPlayerInColumn(IOSBottomBar &bar) {
+    UIView *container = bar.miniPlayer.superview;
+    UIView *reference = bar.controller.view;
+    if (!container || !reference.window) {
+        return;
+    }
+    const CGRect layout = bar.controller.contentLayoutGuide.layoutFrame;
+    const bool sideTabBar =
+        CGRectGetWidth(layout) > 0. && CGRectGetMaxX(layout) < CGRectGetWidth(reference.bounds) - 1.;
+    bar.host.accessoryOverflows = sideTabBar;
+    if (!sideTabBar) {
+        if (bar.columnConstraints) {
+            [NSLayoutConstraint deactivateConstraints:bar.columnConstraints];
+            bar.columnConstraints = nil;
+            bar.columnLeading = nil;
+            bar.columnWidth = nil;
+            bar.miniPlayer.translatesAutoresizingMaskIntoConstraints = YES;
+            bar.miniPlayer.frame = container.bounds;
+        }
+        return;
+    }
+    // 左右边距与 Qt 内容保持同一比例，列表与迷你栏边缘对齐。
+    const CGFloat margin = 20. * CGRectGetWidth(layout) / 393.;
+    const CGFloat left = CGRectGetMinX(layout) + margin;
+    const CGFloat width = CGRectGetWidth(layout) - 2. * margin;
+    if (!bar.columnConstraints) {
+        bar.miniPlayer.translatesAutoresizingMaskIntoConstraints = NO;
+        bar.columnLeading = [bar.miniPlayer.leadingAnchor constraintEqualToAnchor:reference.leadingAnchor
+                                                                         constant:left];
+        bar.columnWidth = [bar.miniPlayer.widthAnchor constraintEqualToConstant:width];
+        bar.columnConstraints = @[
+            bar.columnLeading,
+            bar.columnWidth,
+            [bar.miniPlayer.topAnchor constraintEqualToAnchor:container.topAnchor],
+            [bar.miniPlayer.heightAnchor constraintEqualToAnchor:container.heightAnchor],
+        ];
+        [NSLayoutConstraint activateConstraints:bar.columnConstraints];
+        return;
+    }
+    if (bar.columnLeading.constant != left) {
+        bar.columnLeading.constant = left;
+    }
+    if (bar.columnWidth.constant != width) {
+        bar.columnWidth.constant = width;
+    }
 }
 
 API_AVAILABLE(ios(26.0))
@@ -691,6 +824,9 @@ void updateBottomBar(IOSBottomBar &bar, UIView *target, RhineHudTabDelegate *del
     }
     if (visibilityChanged) {
         bar.host.hidden = !visible;
+    }
+    if (visible) {
+        placeMiniPlayerInColumn(bar);
     }
     if (visible && offsetY == 0. && bar.miniPlayer.window && !CGRectIsEmpty(bar.miniPlayer.bounds)) {
         const CGRect accessory = [bar.miniPlayer convertRect:bar.miniPlayer.bounds toView:target];
@@ -825,19 +961,19 @@ void AppleHudGlass::update(const HudGlassSurface &page, const HudGlassSurface &p
                                           performancePanelBounds.size() / scale)
                                  : QRectF{};
     const auto updateSurface = [&](Panel &panel, const HudGlassSurface &surface, bool interactive,
-                                   QList<QRectF> regions = {}) {
+                                   QList<InputMaskRegion> regions = {}) {
         if (!panelArea.isEmpty()) {
             const auto placedSurface = surface.bounds.translated(0., surface.offsetY);
             const auto overlap = panelArea.intersected(placedSurface);
             if (!overlap.isEmpty()) {
-                regions.append(overlap.translated(-placedSurface.topLeft()));
+                regions.append({overlap.translated(-placedSurface.topLeft())});
             }
         }
         updatePanel(panel, surface, dark, reduced, interactive, target, scale, m_state->dpr, glyphs, host,
                     regions);
     };
     updateSurface(m_state->page, page, false,
-                  page.bounds.isEmpty() ? QList<QRectF>{} : pageInputRegions(state, page.bounds));
+                  page.bounds.isEmpty() ? QList<InputMaskRegion>{} : pageInputRegions(state, page.bounds));
     updateSurface(m_state->player, player, true);
     updateSurface(m_state->feedback, feedback, false);
     size_t count = 0;

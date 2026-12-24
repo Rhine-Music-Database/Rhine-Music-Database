@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rhine_music_database/basic/platform_playback.dart';
@@ -7,6 +9,7 @@ import 'package:rhine_music_database/lite/audio/lite_audio_dsp.dart';
 import 'package:rhine_music_database/lite/audio/lite_audio_link.dart';
 import 'package:rhine_music_database/lite/audio/lite_audio_models.dart';
 import 'package:rhine_music_database/lite/audio/lite_audio_ports.dart';
+import 'package:rhine_music_database/lite/audio/lite_audio_spectrogram.dart';
 import 'package:rhine_music_database/lite/audio/pages/lite_audio_settings_page.dart';
 import 'package:rhine_music_database/lite/audio/pages/lite_uac2_page.dart';
 import 'package:rhine_music_database/lite/audio/widgets/lite_audio_controls.dart';
@@ -130,13 +133,51 @@ class _Uac2 implements LiteUac2Port {
   }
 }
 
-LiteAudioLink _link({_Dsp? dsp, _Uac2? uac2}) {
+class _Spectrogram implements LiteAudioSpectrogramPort {
+  final List<bool> activeCalls = <bool>[];
+  final List<LiteAudioSpectrogramFrame> frames = <LiteAudioSpectrogramFrame>[];
+  int pollCount = 0;
+
+  void enqueueColumn() {
+    frames.add(
+      LiteAudioSpectrogramFrame(
+        rawSampleRate: 96000,
+        outputSampleRate: 96000,
+        rawSequence: frames.length + 1,
+        outputSequence: frames.length + 1,
+        rawColumn: Uint8List(kLiteAudioSpectrogramBins),
+        outputColumn: Uint8List(kLiteAudioSpectrogramBins),
+      ),
+    );
+  }
+
+  @override
+  Future<bool> setActive({required bool active}) async {
+    activeCalls.add(active);
+    return true;
+  }
+
+  @override
+  Future<LiteAudioSpectrogramFrame?> nextFrame() async {
+    pollCount++;
+    return frames.isEmpty ? null : frames.removeAt(0);
+  }
+}
+
+LiteAudioLink _link({
+  _Dsp? dsp,
+  _Uac2? uac2,
+  bool restorationModelAvailable = false,
+  LiteAudioSpectrogramPort? spectrogram,
+}) {
   return LiteAudioLink(
     audio: _Audio(),
     storage: MemoryBasicSettingsPort(),
     dsp: dsp ?? _Dsp(),
     uac2: uac2 ?? _Uac2(),
     streamInfoPollingEnabled: false,
+    restorationModelAvailable: restorationModelAvailable,
+    spectrogram: spectrogram,
   );
 }
 
@@ -198,6 +239,99 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('audio restoration toggle is off and disabled without model', (
+    WidgetTester tester,
+  ) async {
+    final LiteAudioLink link = _link(restorationModelAvailable: false);
+    addTearDown(link.dispose);
+    await link.load();
+    await tester.pumpWidget(
+      MaterialApp(home: LiteAudioSettingsPage(link: link)),
+    );
+    await tester.pumpAndSettle();
+    final Finder toggle = find.byKey(
+      const ValueKey<String>('lite-audio-restoration-toggle'),
+    );
+    await _scrollTo(tester, toggle);
+    final LiteAudioToggleRow row = tester.widget<LiteAudioToggleRow>(toggle);
+    expect(row.enabled, isFalse);
+    expect(row.value, isFalse);
+    expect(find.text('音频重构'), findsOneWidget);
+    expect(find.text('高频重构'), findsOneWidget);
+    expect(find.text('当前构建未包含音频重构模型，开关已锁定为关闭'), findsOneWidget);
+    await tester.tap(toggle);
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(link.config.audioRestoration.enabled, isFalse);
+  });
+
+  testWidgets('audio restoration toggle updates config when model exists', (
+    WidgetTester tester,
+  ) async {
+    final LiteAudioLink link = _link(restorationModelAvailable: true);
+    addTearDown(link.dispose);
+    await link.load();
+    await tester.pumpWidget(
+      MaterialApp(home: LiteAudioSettingsPage(link: link)),
+    );
+    await tester.pumpAndSettle();
+    final Finder toggle = find.byKey(
+      const ValueKey<String>('lite-audio-restoration-toggle'),
+    );
+    await _scrollTo(tester, toggle);
+    final LiteAudioToggleRow initial = tester.widget<LiteAudioToggleRow>(
+      toggle,
+    );
+    expect(initial.enabled, isTrue);
+    expect(initial.value, isFalse);
+    await tester.tap(toggle);
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(link.config.audioRestoration.enabled, isTrue);
+  });
+
+  testWidgets(
+    'spectrogram sits below restoration toggle and stops on dispose',
+    (WidgetTester tester) async {
+      final _Spectrogram spectrogram = _Spectrogram();
+      final LiteAudioLink link = _link(
+        restorationModelAvailable: true,
+        spectrogram: spectrogram,
+      );
+      addTearDown(link.dispose);
+      await link.load();
+      await tester.pumpWidget(
+        MaterialApp(home: LiteAudioSettingsPage(link: link)),
+      );
+      await tester.pumpAndSettle();
+      final Finder toggle = find.byKey(
+        const ValueKey<String>('lite-audio-restoration-toggle'),
+      );
+      await _scrollTo(tester, toggle);
+      final Finder raw = find.byKey(
+        const ValueKey<String>('lite-audio-spectrogram-raw'),
+      );
+      final Finder output = find.byKey(
+        const ValueKey<String>('lite-audio-spectrogram-output'),
+      );
+      expect(find.text('实时频谱'), findsOneWidget);
+      expect(raw, findsOneWidget);
+      expect(output, findsOneWidget);
+      expect(find.text('原始流'), findsOneWidget);
+      expect(find.text('最终输出前'), findsOneWidget);
+      expect(tester.getTopLeft(toggle).dy, lessThan(tester.getTopLeft(raw).dy));
+      expect(spectrogram.activeCalls, <bool>[true]);
+
+      spectrogram.enqueueColumn();
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.pump();
+      expect(spectrogram.pollCount, greaterThanOrEqualTo(1));
+      expect(find.text('LIVE · 96 kHz'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump();
+      expect(spectrogram.activeCalls.last, isFalse);
+    },
+  );
 
   testWidgets('failed USB warning stays on the USB engine row', (
     WidgetTester tester,

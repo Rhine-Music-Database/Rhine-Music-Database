@@ -4,6 +4,16 @@ include("${CMAKE_SOURCE_DIR}/cmake/CrashDiagnostics.cmake")
 target_sources(RhineMusicDatabase PRIVATE src/Gamepad.cpp src/Gamepad.h)
 set_target_properties(RhineMusicDatabase PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 set_source_files_properties(qml/Main.qml PROPERTIES QT_RESOURCE_ALIAS Main.qml)
+set_source_files_properties(qml/Onboarding.qml PROPERTIES QT_RESOURCE_ALIAS Onboarding.qml)
+set_source_files_properties(qml/OnboardingTokens.qml PROPERTIES QT_RESOURCE_ALIAS OnboardingTokens.qml)
+set_source_files_properties(qml/OnboardingIcon.qml PROPERTIES QT_RESOURCE_ALIAS OnboardingIcon.qml)
+set_source_files_properties(qml/OnboardingHeader.qml PROPERTIES QT_RESOURCE_ALIAS OnboardingHeader.qml)
+set_source_files_properties(qml/OnboardingBadge.qml PROPERTIES QT_RESOURCE_ALIAS OnboardingBadge.qml)
+set_source_files_properties(qml/OnboardingInfoCard.qml PROPERTIES QT_RESOURCE_ALIAS OnboardingInfoCard.qml)
+set_source_files_properties(qml/OnboardingOptionCard.qml PROPERTIES QT_RESOURCE_ALIAS OnboardingOptionCard.qml)
+set_source_files_properties(qml/OnboardingButton.qml PROPERTIES QT_RESOURCE_ALIAS OnboardingButton.qml)
+set_source_files_properties(qml/OnboardingHeroVisual.qml PROPERTIES QT_RESOURCE_ALIAS OnboardingHeroVisual.qml)
+set_source_files_properties(qml/PlaylistImportPage.qml PROPERTIES QT_RESOURCE_ALIAS PlaylistImportPage.qml)
 set_source_files_properties(qml/Overlay.qml PROPERTIES QT_RESOURCE_ALIAS Overlay.qml)
 set_source_files_properties(qml/ResultListInput.qml PROPERTIES QT_RESOURCE_ALIAS ResultListInput.qml)
 set_source_files_properties(qml/TouchInput.qml PROPERTIES QT_RESOURCE_ALIAS TouchInput.qml)
@@ -12,6 +22,13 @@ set_source_files_properties(qml/PerformancePanel.qml PROPERTIES QT_RESOURCE_ALIA
 set_source_files_properties(qml/WindowChrome.qml PROPERTIES QT_RESOURCE_ALIAS WindowChrome.qml)
 set_source_files_properties(qml/Scene3D.qml PROPERTIES QT_RESOURCE_ALIAS Scene3D.qml)
 set_source_files_properties(qml/MvWindow.qml PROPERTIES QT_RESOURCE_ALIAS MvWindow.qml)
+set(RHINE_REHEARSAL_QML)
+if(RHINE_ENABLE_REHEARSAL)
+    foreach(component IN ITEMS Rehearsal RehearsalStage RehearsalTimeline RehearsalTrackList)
+        set_source_files_properties(qml/${component}.qml PROPERTIES QT_RESOURCE_ALIAS ${component}.qml)
+        list(APPEND RHINE_REHEARSAL_QML qml/${component}.qml)
+    endforeach()
+endif()
 set_source_files_properties(qml/MvWallpaper.qml PROPERTIES QT_RESOURCE_ALIAS MvWallpaper.qml)
 set_source_files_properties(qml/MvDesktopControls.qml PROPERTIES QT_RESOURCE_ALIAS MvDesktopControls.qml)
 if(NOT RHINE_DISTRIBUTION STREQUAL "appstore")
@@ -29,12 +46,23 @@ qt_add_qml_module(
     qml/Main.qml
     ${desktopVideoQml}
     qml/Overlay.qml
+    ${RHINE_REHEARSAL_QML}
     qml/TouchInput.qml
     qml/ResultListInput.qml
     qml/LocalMusicDialogs.qml
     qml/PerformancePanel.qml
     qml/WindowChrome.qml
-    qml/Scene3D.qml)
+    qml/Scene3D.qml
+    qml/Onboarding.qml
+    qml/OnboardingTokens.qml
+    qml/OnboardingIcon.qml
+    qml/OnboardingHeader.qml
+    qml/OnboardingBadge.qml
+    qml/OnboardingInfoCard.qml
+    qml/OnboardingOptionCard.qml
+    qml/OnboardingButton.qml
+    qml/OnboardingHeroVisual.qml
+    qml/PlaylistImportPage.qml)
 
 # Linux 桌面使用系统共享 Qt，运行时按 qt.conf 加载 QML 插件。Qt 6.12 会从
 # 根 CMake 目标扫描整个仓库，连 third_party/qt 的上游测试 QML 也一并读入，

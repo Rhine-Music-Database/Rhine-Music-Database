@@ -6,7 +6,7 @@
 #include <QElapsedTimer>
 #include <QPainter>
 #include <QQuickWindow>
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
 #include "render/HudPaintStats.h"
 #include "render/HudUploadTexture.h"
 #include <QSGSimpleTextureNode>
@@ -28,7 +28,7 @@ void Hud::setEngine(Engine *engine) {
     if (engine) {
         connect(engine, &Engine::hudUpdated, this, [this] { scheduleUpdate(); });
     }
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
     m_dynamicDirty = m_staticDirty = true;
     m_fullRepaint = m_staticFullRepaint = true;
 #endif
@@ -44,7 +44,7 @@ void Hud::requestWindowFrame() {
         w->update();
     }
 }
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
 namespace {
 bool hudPartialUpdatesEnabled() {
     static const bool enabled = qEnvironmentVariable("RHINE_HUD_DIRTY_RECT") != QLatin1String("0");
@@ -82,7 +82,7 @@ HudItemRegion hudItemRegion(QRectF stage, double scale, double itemWidth, double
 #endif
 
 void Hud::scheduleUpdate() {
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
     if (hudPartialUpdatesEnabled() && m_engine && width() > 0 && height() > 0) {
         const double scale = height() / 1080;
         const bool layered = m_engine->hudLayered();
@@ -220,7 +220,7 @@ void Hud::paintCommands(QPainter *painter, const QJsonArray &commands) {
 #endif
 }
 
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
 /** 独立保存静态与动态 HUD 像素，重画并上传发生变化的区域。 */
 QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData) {
 #ifdef Q_OS_WIN

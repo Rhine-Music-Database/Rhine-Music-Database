@@ -1,8 +1,8 @@
 # Android media-kit 集成边界
 
 Moriafly `media-kit` 是 LGPL-2.1-or-later 的独立 Android library，固定提交
-`bcdcd1452cc1662ee57ff385fced21a2fb9c4ece`。本项目自有源码仍采用 MIT License；
-该组件保持子模块原样，不复制、不改写。
+`bcdcd1452cc1662ee57ff385fced21a2fb9c4ece`。本项目自有源码采用根目录
+MIT + NO CLAUDE License (MITNC-1.0)；该组件保持子模块原样，不复制、不改写。
 
 ## 代码边界
 

@@ -64,6 +64,9 @@ void main() {
   testWidgets('settings use terminal cards, value boxes and drawn icons', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(393, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     final BasicController controller = BasicController(
       audio: SilentLiteTestAudio(),
     );
@@ -87,6 +90,7 @@ void main() {
     );
     addTearDown(settings.dispose);
     await settings.load();
+    bool statusBarTapped = false;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -97,6 +101,7 @@ void main() {
             onPlugins: () {},
             onAccount: () {},
             onAudioSettings: () {},
+            onStatusBarLyrics: () => statusBarTapped = true,
             modeControl: null,
           ),
         ),
@@ -105,7 +110,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(LiteSurfaceCard), findsOneWidget);
-    expect(find.byType(LiteSettingRow), findsNWidgets(6));
+    expect(find.byType(LiteSettingRow), findsNWidgets(7));
     expect(find.byType(Card), findsNothing);
     expect(find.byType(ListTile), findsNothing);
     expect(find.byType(Switch), findsNothing);
@@ -113,6 +118,7 @@ void main() {
     expect(find.text('ACCESS / 音乐平台'), findsOneWidget);
     expect(find.text('终端偏好'), findsOneWidget);
     expect(find.text('高级音频设置'), findsOneWidget);
+    expect(find.text('状态栏歌词'), findsOneWidget);
     expect(find.text('0.799.825'), findsOneWidget);
     expect(
       find.descendant(
@@ -130,6 +136,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(settings.uiScale, 1.5);
     expect(port.values['${basicSettingsPreferencePrefix}lite-ui-scale'], '150');
+
+    final Finder statusRow = find.byKey(
+      const ValueKey<String>('lite-setting-status-bar-lyrics'),
+    );
+    await tester.ensureVisible(statusRow);
+    await tester.pumpAndSettle();
+    await tester.tap(statusRow.hitTestable());
+    await tester.pumpAndSettle();
+    expect(statusBarTapped, isTrue);
   });
 
   testWidgets('theme toggle keeps row structure during save (busy 窗口不闪变)', (

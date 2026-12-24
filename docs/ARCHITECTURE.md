@@ -1,6 +1,37 @@
-# 构建、模块与发行渠道
+# 架构、模块与发行配置
 
-## Host 组合目标
+本文描述 merge 后工作树里的实际入口、宿主边界和 Qt 原生层组合。当前主发布目标是 Android；Linux Flutter bundle 是同一工作树内的第二条可构建路径。Qt 原生桌面/iOS 目标保留在共享 CMake 与平台配置中，但不属于当前 Android 发布链路。
+
+## 1. 交付面与入口所有权
+
+```mermaid
+flowchart TB
+    ENTRY["Flutter 入口<br/>lib/main.dart · lib/android_entrypoints.dart"]
+    ANDROID["Android EntryActivity"]
+    LINUX["PlatformEntryApp → LinuxModeHost"]
+    LITE["行动模式 LiteMode<br/>Flutter LiteApp + Flick 音频"]
+    FULL_A["Android Qt FullMode<br/>MainActivity : QtActivityBase"]
+    FULL_L["Linux Qt FullMode<br/>bundle/bin/rhine-fullmode"]
+    QTSVC["RhineMusicDatabase + RhinePlaybackService"]
+    NODE["Node MusicBridge<br/>业务 Worker + 控制 Worker"]
+
+    ENTRY --> ANDROID
+    ENTRY --> LINUX
+    ANDROID -->|选择 Full| FULL_A
+    ANDROID -->|选择 Lite| LITE
+    LINUX -->|选择 Full| FULL_L
+    LINUX -->|选择 Lite| LITE
+    FULL_L --> QTSVC
+    FULL_A -. libnode.so .-> NODE
+    LITE -. Android libnode / Linux Node .-> NODE
+```
+
+- **Android：** `EntryActivity` 是唯一 Launcher。模式选择写入本机存储后，`MainActivity : QtActivityBase` 与 `lite.MainActivity` 各自独占对应模式的窗口；它们共享同一应用进程、应用沙箱、插件目录、凭据和缓存契约。FullMode 不创建 Flutter Engine，LiteMode 不初始化 Qt FullMode。
+- **Linux x86_64：** `PlatformEntryApp` 根据 `TargetPlatform.linux` 进入 `LinuxModeHost`。LiteMode 留在 Flutter；FullMode 调用 GTK runner 启动 bundle 内 `bin/rhine-fullmode`，随后退出 Flutter。`rhine-fullmode` 以 `bin/RhineMusicDatabase` 为主程序，配套 `bin/RhinePlaybackService`、Qt 插件、QML 模块、资源和 MusicBridge。
+- **保留的内嵌路径：** `lib/basic/`、`lib/platform/qt_platform_view.dart`、`QtPlatformViewHost.kt`、MethodChannel 与相关测试继续保留，用于既有进程内边界和嵌入式契约。当前生产模式选择不把 FullMode 挂进 Flutter PlatformView。
+- **平台选择：** UI 与设置只消费平台能力表，不在页面内猜测设备名。移动端关闭本地音乐、官方客户端交付与应用内音量；桌面目标按各自能力表启用。详见 `Qt/src/PlatformFeatures.h` 与 `lib/platform/capability_matrix.dart`。
+
+## 2. Qt 原生层组合
 
 ```mermaid
 flowchart TB
@@ -26,31 +57,30 @@ flowchart TB
     style MUSIC fill:#777,color:#fff
 ```
 
-### 当前实现与差距
+### 2.1 Host 与业务所有权
 
-- 重构前，Host 直接持有进程、回包缓冲、插件目录、市场下载进度和安装暂存目录，还负责凭据规则。现在每个 Host 持有一个 [MusicProviders](../Qt/src/MusicProviders.h)，保留请求合并、缓存、账号代数和现有 UI / IPC 入口。排队时仅传递请求标识，启动后重新获取凭据。关闭时先断开进程回调，再结束运行时。
-- MusicProviders 用 ProviderRegistry 组合 local、siren 及验证通过的来源，持有 [ThirdPartyPlugins](../Qt/src/PluginService.h)。插件对象持有目录、BridgeProcess 和安装会话。安装会话借用 Host 的网络和图像缓存，先于它们析构。安装完成通过信号请求 Host 协调重载。
-- [AccountService](../Qt/src/AccountService.h) 处理凭据迁移、认证、分来源读写和退出。Host 保留会话和平台持久化。播放、存储和平台沿用 PlaybackConnection / AudioPlayer、AppStorage / CacheManager 和 Platform 系列接口。
-- 虚线是发行目标。可以没有已安装的插件，但当前应用仍编译插件支持。内置 Siren 与本地歌词解析、注音仍通过同一个 [Worker](../MusicBridge/worker.cjs) 执行。本地文件索引仍由本地资料库负责。尚不能关闭整个插件系统或 Node。MusicKit 未注册。
+- 每个 Host 持有一个 [MusicProviders](../Qt/src/MusicProviders.h)，保留请求合并、缓存、账号代数和现有 UI / IPC 入口。排队时只传递请求标识，启动后重新获取凭据；关闭时先断开进程回调，再结束运行时。
+- MusicProviders 用 ProviderRegistry 组合 local、siren 及验证通过的来源，持有 [ThirdPartyPlugins](../Qt/src/PluginService.h)。安装会话借用 Host 的网络和图像缓存，先于它们析构；安装完成通过信号请求 Host 协调重载。
+- [AccountService](../Qt/src/AccountService.h) 处理凭据迁移、认证、分来源读写和退出。Host 保留会话与平台持久化。
+- 播放、存储和平台分别沿用 PlaybackConnection / AudioPlayer、AppStorage / CacheManager 和 Platform 系列接口。
+- 内置 Siren、本地歌词解析与注音通过同一个 [Worker](../MusicBridge/worker.cjs) 执行；本地文件索引由本地资料库负责。当前应用仍编译插件系统与 Node 支持。
 
-## 实际构建目标与所有权
+### 2.2 实际编译目标
 
-根 [CMakeLists.txt](../CMakeLists.txt) 显式列出三组源码。下图实线表示编译链接依赖，虚线表示运行时通信或可选组合。箭头指向被依赖方。
+根 [CMakeLists.txt](../CMakeLists.txt) 显式列出核心源码组。Android 由 `Qt/Android.cmake` 在 `RHINE_FLUTTER_HOST_ONLY=ON` 下只产 `libRhineMusicDatabase_arm64-v8a.so` 与 `androiddeployqt --aux-mode` staging；纯 Qt APK/AAB 目标在 CMake 与脚本两层 fail-closed。Linux Flutter 构建由 `scripts/linux-qt-runtime.cjs` 编出 `RhineMusicDatabase` 与 `RhinePlaybackService`，再与 Flutter bundle 合并。
 
 ```mermaid
 flowchart TD
-    App["RhineMusicDatabase · main / Engine / QML / RHI"] --> Core["RhineCore · NativeApplication / HUD / Scene / MusicLibrary"]
+    App["RhineMusicDatabase<br/>main / Engine / QML / RHI"] --> Core["RhineCore<br/>NativeApplication / HUD / Scene / MusicLibrary"]
     App --> GPU["平台呈现、着色器、可用的 FidelityFX 后端"]
-    App -. 本地 IPC .-> Service["桌面 RhinePlaybackService"]
+    App -. 本地 IPC .-> Service["RhinePlaybackService（Linux 桌面）"]
     Core --> Local["本地资料库、TagLib、渲染缓存"]
-    Core -. 可选 .-> Update["AppUpdater"]
-    Core --> Playback["共享播放源码 · 桌面 RhinePlaybackCore，iOS 并入 RhineCore"]
+    Core --> Playback["共享播放源码"]
     Service --> Playback
     Playback --> Business["Host / MusicApi / MusicPlayer / 队列 / 歌词 / 公共数据"]
     Playback --> Audio["AudioPlayer / RhineAudioOutput / 音频缓存"]
     Playback --> Platform["平台实现、AppIdentity、AppStorage"]
-    Playback -. 可选 .-> Telemetry["Sentry Native 或 Cocoa"]
-    Audio --> Backend["Qt 输出 / RhineApplePlayback / RhineWindowsTransition"]
+    Audio --> Backend["Qt 输出 / Apple 原生 / Windows 过渡"]
     Backend -. 可选 .-> DSP["RhineDsp · Rust 静态库 / C ABI"]
     Business --> Account["AccountService"]
     Business --> Music["MusicProviders"]
@@ -62,28 +92,21 @@ flowchart TD
     Providers --> Installer["PluginInstaller · 提交与恢复"]
     Source --> Package["PluginPackage · 包约束"]
     Installer --> Package
-    Providers --> Control["PluginControl · 独立校验通道"]
-    Plugins -. BridgeProcess .-> Worker["桌面 Node 或 iOS NodeMobile · Worker / 插件 SDK"]
-    Control -. 发现、校验、初始化 .-> Validator["桌面 plugin-control-cli 或 iOS 控制 Worker"]
+    Plugins -. 桌面 QProcess / 移动端 Node .-> Worker["Worker / 插件 SDK"]
 ```
 
-- **界面与渲染**。Engine 驱动状态和帧，NativeHud 生成绘制命令与命中区，RhiScene 消费场景数据。Qt Quick、呈现窗口、FSR 和 FG 实现留在应用目标。播放服务不链接 RhineCore、QML 或渲染资源。详见[渲染架构](RENDER-ARCHITECTURE.md)。
-- **播放与存储**。桌面在线模式下，GUI 通过 PlaybackConnection 向服务发送命令并持有快照，服务持有权威队列、播放设备及播放缓存。GUI 仍有 Host、本地资料库和 UI 会话。GUI 断开通常触发服务关闭，Linux 界面重启有独立路径。离线自测和 iOS 在进程内组合。RHINE_SYSTEM_CORE 指向承载播放源码的实际目标。[音频链路](audio/service-chain.md)和[缓存](缓存系统.md)分别说明解码和单写入边界。
-- **提供者与安装**。MusicApi 经 Host 到 Worker，Qt 的 ProviderRegistry 投影插件描述。PluginInstallSession 持有市场请求、下载进度和安装确认状态。PluginMarketSource 按刷新时固定的来源解析索引和发布附件。PluginControl 调用独立的插件控制程序。PluginInstaller 只负责安装提交和恢复，持锁复验由调用方传入。桌面 BridgeProcess 使用 QProcess，iOS 在进程内托管 NodeMobile。预装清单、插件执行、安装与市场是不同能力。详见[插件系统](插件系统.md)。
-- **身份、更新与诊断**。AppIdentity 提供版本和提交标题，生成头只在实现中使用。更新器随 NativeHud 构造和销毁，使用自己的网络管理器。正式版在线启动 8 秒后才按偏好检查。播放服务只保留共享偏好键。Sentry 按进程初始化，失败原因由播放器分类，MusicPlayerTelemetry.cpp 负责转换和上报。Crashpad 本地诊断独立于 Sentry。
-- **品牌和资源**。应用 ID、BuildIdentity、图标和平台 plist 由 CMake 和模板提供。QML 在 [Qt/CMakeLists.txt](../Qt/CMakeLists.txt) 注册，桌面资源由 [package-resources.cjs](../scripts/package-resources.cjs) 按白名单复制，iOS 由 [IOS.cmake](../Qt/IOS.cmake) 收取暂存目录。许可证随各自依赖交付。
+- **界面与渲染：** Engine 驱动状态和帧，NativeHud 生成绘制命令与命中区，RhiScene 消费场景数据。Qt Quick、呈现窗口、FSR 和 FG 实现留在应用目标。播放服务不链接 HUD、QML 或渲染资源。详见 [渲染架构](RENDER-ARCHITECTURE.md)。
+- **播放与存储：** Linux 桌面的 GUI 通过 PlaybackConnection 向 `RhinePlaybackService` 发送命令并持有快照，服务持有权威队列、播放设备及缓存。Android FullMode 与 iOS 在进程内组合。Android 与 Linux LiteMode 不经过 Qt 播放服务，分别使用 [音频链路](audio/service-chain.md) 中的 Flick 路径。
+- **提供者与安装：** MusicApi 经 Host 到 Worker，Qt 的 ProviderRegistry 投影插件描述。PluginInstallSession 持有市场请求、下载进度和安装确认状态；PluginMarketSource 按刷新时固定的来源解析索引和发布附件；PluginControl 调用独立控制程序。预装清单、插件执行、安装与市场是不同能力。详见 [插件系统](插件系统.md)。
+- **CLI 平台：** LiteMode 内置 `cli` descriptor、`lib/cli/` 页面/端口与 `MusicBridge/cli/` 终端环境，复用现有 Node Worker 的 `/native/cli/<operation>` 路由。它不依赖 Qt FullMode，详见 [CLI 终端平台](CLI.md)。
+- **共享 HUD 组件与主题：** [HudTheme.h](../Qt/src/hud/HudTheme.h) 提供卡片/动作栏/标签页/列表行共用接口，布局与命中共用舞台坐标；主题只通过 `Canvas` 与 `Palette` 访问绘制能力，不读取播放器或宿主窗口。[RhineTheme.cpp](../Qt/src/hud/themes/rhine/RhineTheme.cpp) 与 [GlassTheme.cpp](../Qt/src/hud/themes/glass/GlassTheme.cpp) 分别实现普通与透明主题，`NativeHud`、歌曲详情、设置、队列和搜索卡片复用同一组件语义，避免各页分叉主题逻辑。
+- **首次启动引导：** [NativeHudOnboarding.cpp](../Qt/src/NativeHudOnboarding.cpp) 与 [Onboarding.qml](../Qt/qml/Onboarding.qml) 管理欢迎、平台安装/登录、预设与隐私页；`onboarding` 偏好持久化，引导期间登录成功会延迟资料库初始化直到引导结束。
+- **身份、更新与诊断：** AppIdentity 提供版本和提交标题；更新器随 NativeHud 构造和销毁；Android Flutter 启动层通过 `lib/core/diagnostics/flutter_bootstrap.dart` 初始化诊断桥。启动同意门与 Android 诊断/缓存隔离模块保留在 Dart/Kotlin/C++ 中，修改入口时不得绕过相应平台边界。
+- **品牌和资源：** 应用 ID、BuildIdentity、图标和平台 plist 由 CMake 与模板提供。QML 在 [Qt/CMakeLists.txt](../Qt/CMakeLists.txt) 注册；Android 资源由 `Qt/Android.cmake` 编入 qrc；Linux bundle 由 `scripts/linux-qt-runtime.cjs` 收集 Qt 插件、QML 与运行库。
 
-## 配置与能力
+## 3. 配置与能力
 
-[Distribution.cmake](../cmake/Distribution.cmake) 在查找依赖前按目标系统加载配置。默认使用 `community`。下表列出社区版能力。
-
-iOS 和 iPadOS 可用 `RHINE_DISTRIBUTION=appstore npm run build:ios` 在 `output/appstore/` 生成独立的未签名测试包。此渠道只允许 DSP 与 SQL 缓存，禁用更新器和 Sentry，不加载任何音源，不打包 MusicBridge、NodeMobile 或插件。设置页显示暂无音源，等待 MusicKit 接入。直接使用 CMake 时请分开构建目录，避免 Xcode 增量构建残留旧文件。
-
-设置 `RHINE_VERSION` 生成正式版本时还需传入 `RHINE_PRIVACY_URL`（HTTPS 隐私政策页面），应用在设置的存储页提供入口。提交前需完成音乐功能，按实际数据处理和第三方 SDK 复核隐私清单与 App Store Connect 信息，完成分发签名、真机验收和上传验证。
-
-1. [platforms](../cmake/platforms) 声明 `RHINE_PLATFORM_FEATURES` 和需要的原生资源组。Darwin 对应 macOS，iOS 和 iPadOS 共用 iOS。使用目标系统，交叉编译时不会套用构建主机的规则。
-2. [distributions/community.cmake](../cmake/distributions/community.cmake) 用 `RHINE_CHANNEL_FEATURES` 声明渠道允许的功能。要限制一个平台，只修改对应的平台清单。要限制整个渠道，修改渠道清单。
-3. [Features.cmake](../cmake/Features.cmake) 声明公共开关。平台和渠道共同允许的选项默认开启，可通过 `-DRHINE_ENABLE_名称=OFF` 关闭。其余选项有效值固定为 OFF，包括旧构建目录中缓存的 ON。不要用 CMakeCache 中的请求值推断成品能力。
+[Distribution.cmake](../cmake/Distribution.cmake) 在查找依赖前按目标系统加载 Qt 原生层配置，默认使用 `community`。这些开关供 Qt FullMode 与保留的桌面/iOS 构建树使用；Android Flutter LiteMode 的 Flick DSP 与 UAC2 能力由其自身端口控制。
 
 | 目标平台 | 更新器 | Sentry | SQL 缓存 | D3D12 | FidelityFX SDK | 专属资源 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -92,35 +115,31 @@ iOS 和 iPadOS 可用 `RHINE_DISTRIBUTION=appstore npm run build:ios` 在 `outpu
 | [Windows](../cmake/platforms/Windows.cmake) | 开 | 开 | 开 | 开 | 开 | ScenePostProcess 和 FSR1 |
 | [Linux](../cmake/platforms/Linux.cmake) | 开 | 关 | 开 | 关 | 开 | ScenePostProcess、FSR1 和重投影探针 |
 
-`RHINE_SCENE_POST_PROCESS`、`RHINE_WARP_PROBE`、`RHINE_MAC_MENU_BAR` 表示已有原生代码依赖的资源组，须与对应的编译分支一致。修改这三项时一并检查源文件、资源引用和链接。关闭 FidelityFX SDK 后，Windows 和 Linux 仍保留 FSR1 着色器回退。Apple 不编译 ScenePostProcess 和 Fsr3Backend，也不生成 FSR1 资源。
-
 | 选项 | community 默认 | 控制范围 |
 | --- | --- | --- |
 | RHINE_ENABLE_UPDATER | ON | 更新实现、MOC、定时器、偏好、设置与动作、更新回归目标 |
-| RHINE_ENABLE_SENTRY | Apple 和 Windows 开启，Linux 无 SDK | SDK、遥测实现、失败详情、诊断入口、桌面 helper 和许可证、iOS framework 与配套资源。是否实际采集还取决于端点与用户偏好 |
-| RHINE_ENABLE_DSP | Apple 和 Windows 开启，Linux 关闭 | RhineDsp 静态库、平台适配、声学调音入口、AutoEQ 资源和 DSP 回归。关闭后无需 Rust 工具链，自动过渡仍可用，支持独占输出的 Windows 后端在播放设置中保留独占选项 |
-| RHINE_ENABLE_SQL_CACHE | ON | 沿用 Qt Sql 和 SQLite 驱动探测，实际结果为 RHINE_SQL_CACHE。此项不保证部署工具剔除所有 SQL 插件 |
-| RHINE_ENABLE_D3D12_BACKEND | Windows 开启 | 原有 D3D12 后端和链接条件 |
-| RHINE_ENABLE_FIDELITYFX | Windows 和 Linux 开启 | 原有 SDK 构建请求，实际后端还取决于子模块和平台 |
+| RHINE_ENABLE_SENTRY | Apple 和 Windows 开启，Linux 无 SDK | SDK、遥测实现、失败详情、诊断入口、桌面 helper 和许可证、iOS framework 与配套资源 |
+| RHINE_ENABLE_DSP | Apple 和 Windows 开启，Linux 关闭 | RhineDsp 静态库、平台适配、声学调音入口、AutoEQ 资源和 DSP 回归 |
+| RHINE_ENABLE_SQL_CACHE | ON | Qt Sql 与 SQLite 驱动探测，实际结果为 RHINE_SQL_CACHE |
+| RHINE_ENABLE_D3D12_BACKEND | Windows 开启 | D3D12 后端和链接条件 |
+| RHINE_ENABLE_FIDELITYFX | Windows 和 Linux 开启 | SDK 构建请求，实际后端还取决于子模块和平台 |
 
-桌面与 iOS 的 npm 入口通过 [distribution.cjs](../scripts/distribution.cjs) 传递渠道及上表五个功能开关。未提供的参数会清除上次 npm 构建的相应缓存覆盖。直接调用 CMake 时遵循正常缓存语义。打包读取本次生成的 `rhine-distribution.json`，其中只含渠道、更新器与 Sentry 的有效值，随构建目录保存。应用启动不读取清单。macOS 主程序的 dSYM 放在各自构建目录的 `crash-symbol-archives/` 下，上传时必须与同一目录的二进制核对 UUID。桌面和 iOS 打包仍共享 `output/bridge-build` 暂存区，须串行执行。
+`scripts/distribution.cjs` 只向 Qt 原生配置传递渠道与功能选项；未提供的环境变量会清除上次 npm 构建的缓存覆盖。`rhine-distribution.json` 写入构建目录，打包读取有效值，应用启动不读取该清单。
 
-[PlaybackCapabilities](../Qt/src/PlaybackCapabilities.h) 描述启动时选择的输出路径。Qt 默认及 FFmpeg 路径支持受控 PCM 输出，其他 Qt 路径保守关闭相关选项。Apple 原生路径支持自动过渡，Windows FFmpeg 路径具备自动过渡和独占输出选项，两者能否同时工作仍受输出路由约束。设置表初始化和播放端使用相同选择规则，不在每帧调用设备探测。桌面两端按各自启动环境判断，尚无跨进程动态能力协商。
+`cmake/distributions/appstore.cmake` 仍保留为 iOS 原生层的裁剪配置：禁用更新器与 Sentry，只保留 DSP 与 SQL 缓存，不打包 MusicBridge/NodeMobile 或插件。它不是当前 Android/Linux Flutter bundle 的发布入口。
 
-输出控制不能证明任意曲目可访问 PCM。缓存还取决于存储、来源授权和试听状态。频谱、均衡器和未来受限音源需分别声明并验证，不能由平台名或一种能力推导。当前没有 MusicKit 后端。
+[PlaybackCapabilities](../Qt/src/PlaybackCapabilities.h) 描述启动时选择的输出路径。Qt 默认及 FFmpeg 路径支持受控 PCM 输出，其他 Qt 路径保守关闭相关选项。Apple 原生路径支持自动过渡，Windows FFmpeg 路径具备自动过渡和独占输出选项；能否同时工作仍受输出路由约束。Android Qt FullMode 使用 Qt Multimedia 的 Android 后端。
 
-## 变更与验收
+## 4. 变更与验收
 
 1. 先确定所有者。公共模型和业务不得反向依赖 HUD。新增源码进入对应清单，平台或可选实现用 `target_sources` 加到实际目标。跨目标影响类布局的定义必须传播到所有使用方。
-2. 每个可选模块使用同一条件控制依赖获取、源文件及 MOC、链接、入口和回归目标。涉及 QML 时在 `qt_add_qml_module` 前筛选文件，同时检查 import 扫描、资源和创建路径。涉及权限时同步选择 plist 片段、文件类型与平台注册。外置程序须同步处理暂存、签名、许可证及增量包残留。
-3. 使用独立目录对照默认与关闭构建，审查编译图、二进制、界面、资源和依赖。桌面执行 `qt_distribution_settings_regression` 和 [成品检查](../scripts/check-distribution.cjs)，再运行离线自测。iOS 打包通过 `scripts/audit-ios.py --distribution` 对照清单检查主程序、嵌入框架、许可证及隐私清单。标记扫描不能替代实际链接或设备验收。直接复用旧构建目录时，历史对象和测试可执行文件可能仍在构建目录内，禁止整目录分发。
-4. 桌面 Actions 每个平台只运行一次 `npm run build`，默认不预装第三方插件。Linux 构建时生成 AppImage，macOS 和 Windows 紧接着用 `npm run share` 生成 ZIP 和安装程序。随后用 `--expect default` 核对发行配置，检查部署目录中的 MusicBridge 并运行 `npm test`。测试通过后直接上传先前生成的文件，避免将测试运行数据打入交付包。iOS 单独执行一次 `npm run build:ios`。正式发布复用同一次运行的四份产物。关闭更新器与 Sentry 的构建按 [README](../README.md#发行配置) 在本地独立目录验证。设置测试应验证可操作性、状态变化、持久化和禁用路径。只在明确的视觉契约下检查相对布局或选中反馈，避免绑定具体像素、颜色和字体。后端设置用独立进程验证 FFmpeg 和回退配置，不代表真实音频设备验证。
-5. 新增渠道时在 `cmake/distributions/` 新建同名文件，在 `Distribution.cmake` 的 `RHINE_PROFILES` 注册名称。更新 [配置测试](../scripts/test-distribution.cjs)、[成品预期](../scripts/check-distribution.cjs) 和 CI 构建任务。未知渠道必须配置失败。新增可选功能时还要在 Features 和 npm 参数列表声明开关，按实际交付需求扩展打包清单。
-6. `node --test scripts/test-distribution.cjs` 在本机计算四个平台的选择规则。桌面与 iOS 成品审计共用 [audit_render.py](../scripts/audit_render.py)，检查应保留和应剔除的资源名。另需在真实目标上验证渲染行为。
-7. 桌面 `qt_provider_regression` 只链接 Qt Core，验证无插件来源、保留 ID、变体退出和卸载后路由及凭据规则清除。`RHINE_PLUGIN_CORE_SOURCES` 在应用中仍归共享播放源码。桌面 `qt_plugin_market_regression` 仅链接 Qt Core，独立验证包规则、市场来源和磁盘事务。不要给它补链业务宿主或 Node。完整流程由 `qt_offline` 和 `qt_plugin_initialization_regression` 覆盖，详见[插件系统](插件系统.md)。
+2. 每个可选模块使用同一条件控制依赖获取、源文件及 MOC、链接、入口和回归目标。涉及 QML 时在 `qt_add_qml_module` 前筛选文件，同时检查资源与创建路径。涉及权限时同步平台 manifest/plist。外置程序须同步处理暂存、签名、许可证及增量包残留。
+3. Android 产物只走 `npm run build:flutter:android`；Linux bundle 与默认的 `.deb`/pacman 包只走 `npm run build:flutter:linux`。两者都会校验关键产物，不能靠裸 Flutter 命令或旧 `npm run build` / `npm run build:ios` 替代。
+4. 修改 Qt 原生模块后用独立目录对照默认与裁剪配置，检查编译图、二进制、界面、资源和依赖。桌面对应 `node --test scripts/test-distribution.cjs`、[成品检查](../scripts/check-distribution.cjs) 与离线自测；Android 通过 `scripts/audit-android.py` 与实机验证。静态扫描不能替代真实链接、设备或音频输出验收。
+5. CI 当前包含 Android arm64 与 Linux x64 两条 job：前者调用 `npm run build:flutter:android` 并上传未签名 APK；后者调用 `npm run build:flutter:linux`，校验 bundle 同时含 Flutter、Flick、Qt FullMode、Qt 播放服务、平台插件与资源，并上传默认生成的 Debian `.deb`、pacman `.pkg.tar.zst` 及 bundle 压缩包。
 
-## 后续阶段
+## 5. 后续阶段
 
-1. **提供者与安装边界**。先分离 Worker 的内置路由与插件装载，给本地歌词和 Siren 建立独立执行路径。保留现有安装锁、回滚和账号隔离，验证没有安装器时文件打开、设置、命令和 Worker 控制通道全部不可达。随后才能成组选择 Node、NodeMobile、预装插件、plist 类型声明及权限。目前这些模块仍为必需。
-2. **播放能力协商**。桌面先从服务发布带版本的能力快照，覆盖重连、旧服务和切曲。iOS 复用同一值类型。WindowsTransitionPlayer 持有或借用 AudioPlayer，AudioPlayer 又驱动过渡，存在双向实现依赖。拆分前需验证生命周期、回压、设备切换、缓存 pin 和无缝交接。未来仅提供播放控制的后端应显式拒绝需要原始音频的操作。
-3. **呈现与品牌**。将资源集合、图标和权限模板按真实发行差异组合。继续隔离 Engine、场景快照和呈现时，先建立同机帧时间、内存、图像差异和真实 GPU 基线。保留单一渲染实现，避免只为目录分层复制资源或增加帧内调用。
+1. **提供者与安装边界。** 先分离 Worker 的内置路由与插件装载，给本地歌词和 Siren 建立独立执行路径。保留现有安装锁、回滚和账号隔离，验证没有安装器时文件打开、设置、命令和 Worker 控制通道全部不可达。随后才能成组选择 Node、预装插件、plist 类型声明及权限。
+2. **播放能力协商。** 从播放服务发布带版本的能力快照，覆盖重连、旧服务和切曲；Android FullMode 与 Linux PlaybackService 共用语义。拆分 WindowsTransitionPlayer 与 AudioPlayer 的双向依赖前，需验证生命周期、回压、设备切换、缓存 pin 和无缝交接。
+3. **呈现与品牌。** 将资源集合、图标和权限模板按真实发行差异组合。继续隔离 Engine、场景快照和呈现时，先建立同机帧时间、内存、图像差异和真实 GPU 基线。保留单一渲染实现，避免只为目录分层复制资源或增加帧内调用。

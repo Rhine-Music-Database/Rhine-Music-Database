@@ -87,7 +87,7 @@ void main() {
     expect(boot3.attempts, BasicRenderGuard.maxAttempts);
     expect(port.values['panel/aa-mode'], 'off');
     expect(port.values['panel/graphics-backend'], '');
-    expect(await prefs.getBool(BasicRenderGuard.disabledKey), isTrue);
+    expect(prefs.getBool(BasicRenderGuard.disabledKey), isTrue);
     expect(prefs.getString(BasicRenderGuard.pendingKey), isNull);
 
     // 闩锁之后的第四轮：不再强制回退，也不留新标记。

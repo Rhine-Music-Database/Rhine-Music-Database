@@ -1,7 +1,10 @@
 #include "PlaybackQueue.h"
 #include "MusicPlayer.h"
 #include "AppStorage.h"
+#include "MediaLoadDiagnostics.h"
 #include "MusicApi.h"
+#include "ProviderRegistry.h"
+#include "LocalPlaybackAccess.h"
 #include "TransitionTestTrack.h"
 #ifdef Q_OS_WIN
 #include "WindowsTransitionPlayer.h"
@@ -89,6 +92,12 @@ class AudioPlayerRegression {
 
     static void pollWindowsFixture(Host &host) {
         host.audio->checkApplePlayback();
+    }
+#endif
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    static void failNativePlaybackOpens(Host &host) {
+        host.ensureAudioPlayer();
+        host.audio->nativePlaybackOpenGate = [](const QUrl &, bool) { return false; };
     }
 #endif
 };
@@ -287,8 +296,20 @@ void checkPlaybackRecovery(const QString &path, const auto &check) {
 
     // 已起播后中途遇到 403（临时签名 URL 过期）必须允许上层重新取址恢复。
     player.current = song("expired-url-recovery");
-    check(AudioPlayerRegression::startMidPlaybackExpiredFixture(host, url, 12000) &&
-              waitFor([&] { return AudioPlayerRegression::streamHttpStatus(host) == 403; }) &&
+    player.queue.replace(QJsonArray{player.current, song("next-online")});
+    player.queue.select(0);
+    check(AudioPlayerRegression::startMidPlaybackExpiredFixture(host, url, 12000),
+          "online playback starts before a mismatched local request");
+    const auto onlineSession = player.sessionState();
+    auto local = song("wrong-provider");
+    local["provider"] = "local";
+    player.play(local, QJsonArray{local});
+    check(!player.failed && host.mediaState()["requested"].toBool() &&
+              player.status == LocalPlaybackAccess::message(LocalPlaybackAccess::Issue::ProviderMismatch),
+          "a mismatched local request reports the issue without stopping online playback");
+    check(player.sessionState() == onlineSession,
+          "a rejected local queue leaves the online track and saved queue intact");
+    check(waitFor([&] { return AudioPlayerRegression::streamHttpStatus(host) == 403; }) &&
               waitFor(hasError, 5500),
           "a mid-playback 403 surfaces a stalled media failure");
     const auto expiredError = host.mediaState();
@@ -308,6 +329,199 @@ void checkPlaybackRecovery(const QString &path, const auto &check) {
               waitFor([&] { return AudioPlayerRegression::streamHttpStatus(host) == 404; }) &&
               waitFor(hasError, 5500) && !host.mediaState()["recoverable"].toBool(),
           "a mid-playback 404 remains non-recoverable");
+    player.stop();
+}
+
+void checkOnlineLoadDiagnostics(const QString &path, const auto &check) {
+    const QJsonObject descriptor{
+        {"schemaVersion", 2},
+        {"apiVersion", "2.1"},
+        {"id", "alpha"},
+        {"display", QJsonObject{{"name", "Alpha"}, {"label", "ALPHA"}}},
+        {"capabilities", QJsonObject{{"playback", true}}},
+        {"operations", QJsonObject{{"playback", true}}},
+        {"media", QJsonObject{{"hosts", QJsonArray{"media.alpha.example"}},
+                               {"allowHttp", false},
+                               {"schemePolicy", "https"}}},
+    };
+    Host host(path, true);
+    ProviderRegistry::instance().load(path, QJsonArray{QJsonObject{{"manifest", descriptor}}});
+    host.offline = false;
+    host.setProvider(QStringLiteral("alpha"));
+    MusicApi api(&host);
+    api.provider = QStringLiteral("alpha");
+    MusicPlayer player(&host, &api);
+
+    QString resolvedUrl;
+    int playbackRequests = 0;
+    host.fixture = [&](const QString &route, const QJsonObject &) {
+        if (!route.endsWith(QStringLiteral("/playback"))) {
+            return QJsonObject{{"body", QJsonObject{{"code", 500}}}};
+        }
+        ++playbackRequests;
+        return QJsonObject{{"body",
+                            QJsonObject{{"code", 200},
+                                        {"value", QJsonObject{{"url", resolvedUrl},
+                                                                    {"format", "mp3"},
+                                                                    {"br", 320}}}}}};
+    };
+
+    auto settings = AppStorage::settings();
+    const QVariant previousTransition = settings.value("panel/apple-smart-transition");
+    settings.setValue("panel/apple-smart-transition", QStringLiteral("off"));
+    settings.sync();
+
+    const QString expectedSourceMessage = QStringLiteral("音频地址不受支持，请检查音源设置后重试");
+    const auto rejected = [&](const QString &url, const QString &label, const char *reasonName) {
+        resolvedUrl = url;
+        const int before = playbackRequests;
+        player.play(song(label));
+        check(waitFor([&] { return player.failed; }, 3000) && playbackRequests == before + 1 &&
+                  host.lastMediaLoadFailure() == MediaLoadFailure::SourceRejected &&
+                  player.status == expectedSourceMessage && !player.status.contains("secret-249") &&
+                  !player.status.contains("secret-250"),
+              reasonName);
+        player.tick(0, true);
+        waitFor([&] { return playbackRequests != before + 1; }, 120);
+        check(player.failed && playbackRequests == before + 1,
+              "a rejected online source stays failed without an automatic retry");
+        player.stop();
+    };
+    rejected(QStringLiteral("http://media.alpha.example/private/track.mp3?token=secret-249"),
+             QStringLiteral("online-scheme-reject"),
+             "an HTTP online source is rejected by its registered scheme policy");
+    rejected(QStringLiteral("https://untrusted.alpha.example/private/track.mp3?token=secret-250"),
+             QStringLiteral("online-host-reject"),
+             "an untrusted online host is rejected without exposing its query parameters");
+
+    resolvedUrl = QStringLiteral("https://media.alpha.example/private/track.mp3?token=secret-251");
+    int before = playbackRequests;
+    player.play(song("online-trusted-normal"));
+    check(waitFor([&] { return !player.loading && playbackRequests == before + 1; }, 3000) &&
+              !player.failed && player.status.startsWith(QStringLiteral("正在播放：")) &&
+              host.lastMediaLoadFailure() == MediaLoadFailure::None,
+          "a trusted HTTPS online source keeps the normal load path");
+    player.stop();
+
+#if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
+    AudioPlayerRegression::failNativePlaybackOpens(host);
+    settings.setValue("panel/apple-smart-transition", QStringLiteral("on"));
+    settings.sync();
+    resolvedUrl = QStringLiteral("https://media.alpha.example/track.mp3?token=secret-native-249");
+    before = playbackRequests;
+    player.play(song("online-native-open-failure"));
+    const QString nativeMessage = QStringLiteral("播放组件启动失败，请重试");
+    check(waitFor([&] { return player.failed; }, 3000) && playbackRequests == before + 1 &&
+              host.lastMediaLoadFailure() == MediaLoadFailure::NativeBackendOpenFailed &&
+              mediaLoadFailureRecoverable(MediaLoadFailure::NativeBackendOpenFailed) &&
+              player.status == nativeMessage && !player.status.contains("secret-native-249"),
+          "a synchronous native playback open failure reports a recoverable diagnostic");
+    player.tick(0, true);
+    waitFor([&] { return playbackRequests != before + 1; }, 120);
+    check(player.failed && playbackRequests == before + 1,
+          "a native open failure does not retry before the user asks");
+    player.toggle();
+    check(waitFor([&] { return playbackRequests == before + 2 && player.failed; }, 3000) &&
+              host.lastMediaLoadFailure() == MediaLoadFailure::NativeBackendOpenFailed &&
+              player.status == nativeMessage,
+          "the user can retry an online track after a native playback open failure");
+    player.stop();
+#endif
+
+    if (previousTransition.isValid()) {
+        settings.setValue("panel/apple-smart-transition", previousTransition);
+    } else {
+        settings.remove("panel/apple-smart-transition");
+    }
+    settings.sync();
+}
+
+void checkLocalPlaybackDiagnostics(const QString &path, const auto &check) {
+    const auto readablePath = path + "/local-diagnostics-readable.wav";
+    if (!check(TransitionTestTrack::writePulseTrack(readablePath, 120),
+               "local diagnostics fixture writes playable audio")) {
+        return;
+    }
+    const auto inaccessiblePath = path + "/local-diagnostics-directory.wav";
+    if (!check(QDir().mkdir(inaccessiblePath), "local diagnostics fixture creates a non-file source")) {
+        return;
+    }
+    Host host(path, true);
+    int providerRequests = 0;
+    host.fixture = [&](const QString &, const QJsonObject &) {
+        ++providerRequests;
+        return QJsonObject{{"body", QJsonObject{{"code", 500}}}};
+    };
+    MusicApi api(&host);
+    api.provider = "local";
+    MusicPlayer player(&host, &api);
+    const auto localTrack = [](const QString &url) {
+        auto track = song("private-local-file-name");
+        track["provider"] = "local";
+        track["title"] = QStringLiteral("不应进入遥测的本地歌名");
+        track["url"] = url;
+        return track;
+    };
+
+    QSet<QString> failureReasons;
+    for (const auto issue :
+         {LocalPlaybackAccess::Issue::ProviderMismatch, LocalPlaybackAccess::Issue::InvalidSourceUrl,
+          LocalPlaybackAccess::Issue::Missing, LocalPlaybackAccess::Issue::Unreadable}) {
+        const auto details = LocalPlaybackAccess::failureDetails(issue);
+        failureReasons.insert(details["failureReason"].toString());
+        check(!LocalPlaybackAccess::message(issue).isEmpty() &&
+                  LocalPlaybackAccess::telemetryCode(details) == details["failureReason"].toString() &&
+                  details["failureReason"].toString() != QStringLiteral("unknown") &&
+                  details["localSource"].toBool() && details.keys().size() == 2,
+              "every local access issue has a distinct safe telemetry reason and actionable message");
+    }
+    check(failureReasons.size() == 4, "local access issues never collapse into the same telemetry reason");
+    check(LocalPlaybackAccess::telemetryCode(QJsonObject{{"path", "C:/private/file.flac"}}) ==
+              QStringLiteral("local_file_unreadable"),
+          "local access telemetry falls back safely when diagnostic details are missing");
+
+    const auto readable = localTrack(QUrl::fromLocalFile(readablePath).toString());
+    player.play(readable);
+    check(!player.failed && !player.loading && player.status.startsWith(QStringLiteral("正在播放本地文件：")),
+          "a readable local source still plays normally");
+    player.stop();
+
+    player.play(localTrack(QUrl::fromLocalFile(path + "/local-missing-secret.flac").toString()));
+    check(player.failed && !player.loading &&
+              player.status == QStringLiteral("本地音频文件不存在，请检查文件位置或重新扫描"),
+          "a missing local source reports its own actionable failure");
+    check(!player.status.contains(QStringLiteral("local-missing-secret")) && providerRequests == 0,
+          "a missing local source exposes no private path and never requests online recovery");
+    player.stop();
+
+    player.play(localTrack(QStringLiteral("https://private.invalid/token-secret.flac")));
+    check(player.failed && !player.loading &&
+              player.status == QStringLiteral("本地曲目的音频地址无效，请重新扫描音乐库"),
+          "a non-local URL in a local track reports invalid source instead of an unreadable file");
+    check(!player.status.contains(QStringLiteral("private.invalid")) && providerRequests == 0,
+          "an invalid local source exposes no URL and never requests online recovery");
+    player.stop();
+
+    player.play(localTrack(QUrl::fromLocalFile(inaccessiblePath).toString()));
+    check(player.failed && !player.loading &&
+              player.status == QStringLiteral("本地音频文件无法读取，请检查访问权限或重新扫描"),
+          "an unreadable non-file local source reports an access failure");
+    check(!player.status.contains(QStringLiteral("local-diagnostics-directory")) && providerRequests == 0,
+          "an unreadable local source exposes no private path and never requests online recovery");
+    player.stop();
+
+    api.provider = "alpha";
+    player.play(readable);
+    check(player.failed && !player.loading &&
+              player.status == QStringLiteral("当前音源不是本地音乐，请先切换到本地音乐后重试"),
+          "a provider mismatch is reported instead of silently ignoring a local track");
+    check(!player.status.contains(QStringLiteral("local-diagnostics-readable")) && providerRequests == 0,
+          "a provider mismatch exposes no private path and never requests online recovery");
+    player.stop();
+    api.provider = "local";
+    player.play(readable);
+    check(!player.failed && !player.loading && player.status.startsWith(QStringLiteral("正在播放本地文件：")),
+          "returning to the local provider restores local playback after a mismatch");
     player.stop();
 }
 } // namespace
@@ -712,6 +926,8 @@ int main(int argc, char **argv) {
     hydrated.setShuffle(false);
 
     checkPlaybackRecovery(directory.path(), check);
+    checkLocalPlaybackDiagnostics(directory.path(), check);
+    checkOnlineLoadDiagnostics(directory.path(), check);
 
     qInfo() << "Playback queue core tests:" << testCount << (passed ? "passed" : "FAILED");
     return passed ? 0 : 1;

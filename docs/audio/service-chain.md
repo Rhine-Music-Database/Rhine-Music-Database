@@ -1,158 +1,148 @@
-# Android 音频与插件取源链路
+# 音源、播放与系统媒体链路
 
-本文描述 Android Flutter 生产链路的音源获取、播放控制、真实状态回报和系统媒体控件。插件 manifest 与适配细节见 [MusicBridge 插件 SDK](../../MusicBridge/plugins/sdk/README.md)。
+本文描述 merge 后 Android 与 Linux 两条实际运行路径。音源获取、插件分派与统一模型见 [插件系统](../插件系统.md) 和 [MusicBridge 插件 SDK](../../MusicBridge/plugins/sdk/README.md)；LiteMode 细节见 [Lite AudioLink 设计](../superpowers/specs/2026-12-05-lite-audiolink-design.md)。
 
-本文只覆盖**完全模式（FullMode）**。行动模式（LiteMode）不走这条链：它由 `lib/lite/audio/lite_audio_link.dart` 驱动 Flick Rust/Oboe 引擎（`lib/lite/audio/flick/*`），USB DAC 直传走 Kotlin `FlickUac2Backend`，只有系统媒体控件与通知仍复用第 4 节。Lite 侧的架构、DSP 顺序与 UAC2 约束见 [Lite AudioLink 设计](../superpowers/specs/2026-12-05-lite-audiolink-design.md)。
+## 1. 总览
 
-默认路径：
+| 模式 / 平台 | UI 与状态权威 | 音频权威 | 系统媒体控制 |
+| --- | --- | --- | --- |
+| Android 驻派模式 FullMode | 独立 Qt Activity / Qt Host | `MusicPlayer → AudioPlayer → QMediaPlayer`（Qt Multimedia Android 后端） | `AndroidMediaSession → RhineMediaService` |
+| Linux 驻派模式 FullMode | Qt GUI + 独立 `RhinePlaybackService` | 播放服务内 `MusicPlayer → AudioPlayer → QMediaPlayer`（FFmpeg） | Qt `Platform` 的 MPRIS 服务 |
+| Android 行动模式 LiteMode | Flutter `LiteApp` | Flick Rust/Oboe；USB DAC 走 `FlickUac2Backend` | `MediaSessionAdapter → MediaSessionHost → MediaPlaybackService` |
+| Linux 行动模式 LiteMode | Flutter `LiteApp` | Flick Rust/CPAL | Flutter `LinuxMpris` |
+
+`lib/basic/` 与 `MethodChannelBasicAudio` / `BasicAudioChannel` 路径仍保留在源码和回归测试中，用于既有内嵌宿主契约；当前生产入口不通过它播放 FullMode 或 LiteMode 音频。
+
+## 2. 音源获取（各模式共用前段）
 
 ```text
-Flutter BasicController
+当前来源 descriptor
     → ProviderGateway.playback(trackId, quality, alternative)
-    → PluginGateway / Siren 分派
-    → MusicBridge Node worker / 内置来源
-    → 可播放 URL
-    → MethodChannelBasicAudio.prepare(url, generation)
-    → Kotlin BasicAudioChannel
-    → android.media.MediaPlayer
-    → Android 系统音频输出
-
-系统媒体控件：
-
-Flutter BasicMediaSessionAdapter
-    → Kotlin MediaSessionHost
-    → MediaPlaybackService
-    → media-kit MediaKit / MediaNotificationPost / WakeLockManager
-```
-
-Android 不使用 Qt 桌面播放服务、`QLocalSocket`、`QMediaPlayer`、`QAudioSink` 或随包 FFmpeg。完全模式由独立 Qt Activity 独占窗口与场景，不存在 Flutter PlatformView 内混挂的 Qt 宿主；音频权威是 Kotlin 进程内的 `android.media.MediaPlayer`（行动模式的权威是 Flick Rust 引擎）。媒体服务的启动、通知生命周期和播放期唤醒锁由未修改的 media-kit 子模块承担。
-
-## 1. 责任边界
-
-| 层 | 职责 |
-| --- | --- |
-| `BasicController` | 决定播放哪首曲目、音质与替代音源，维护队列和可见状态 |
-| `ProviderGateway` | 通过 provider descriptor 调用插件或内置来源，取得播放 URL |
-| `PluginBridge` / Node worker | 执行插件 transport，返回统一播放结果 |
-| `MethodChannelBasicAudio` | Dart 侧命令面，转发 prepare/play/pause/seek/stop/volume |
-| Kotlin `BasicAudioChannel` | 唯一音频权威，持有唯一 `MediaPlayer` 并回报真实状态 |
-| `BasicMediaSessionAdapter` | 把真实曲目身份与音频读数投给系统媒体控件 |
-| `MediaSessionHost` | MediaSession、通知、音频焦点和耳机/蓝牙动作，不产生声音 |
-| `MediaKitServiceBridge` | 用 media-kit 管理前台通知生命周期和播放期唤醒锁 |
-
-不得新增第二个播放器、第二份位置推算器或第二个队列。系统媒体控件收到的 play/pause/next/prev/seek 必须回到同一个 `BasicController`。
-
-## 2. 音源获取
-
-### 2.1 插件播放
-
-`PluginGateway.playback` 使用 manifest 声明的位置参数契约：
-
-```text
-playback({id}, quality, alternative)
+    → PluginGateway / 内置 Siren / 本地来源
+    → MusicBridge Worker 或内置分派
+    → HTTP(S) URL、content:// 或本地文件路径
 ```
 
 - `quality` 为空时使用 descriptor 的 `quality.default`。
-- 返回值从 `url`、`src` 或 `source` 归一成一个播放地址。
-- 第三方平台由插件 Registry 分派；内置塞壬来源通过 `MusicBridge/client/dispatch.mjs` 的 `native/siren/playback` 路径执行。
-- 插件不支持 `playback` 或返回空地址时，控制器显示真实失败状态，不伪造可播放 URL。
+- 插件返回值从 `url`、`src`、`source` 归一为播放地址；插件不支持 `playback` 或返回空地址时显示真实失败，不伪造 URL。
+- 第三方来源按 `manifest.operations.playback` 放行；内置 Siren 走 `MusicBridge/client/dispatch.mjs` 的 `native/siren/playback`。
+- 登录凭据与账号作用域由 Host / Node Worker 管理，不进入 UI 页面或普通日志。
 
-调用入口位于 `lib/provider/plugin_gateway.dart`、`lib/provider/provider_gateway.dart` 和 `MusicBridge/client/dispatch.mjs`。
+调用入口主要位于 `lib/provider/plugin_gateway.dart`、`lib/provider/provider_gateway.dart`、`Qt/src/MusicApi.cpp` 与 `MusicBridge/client/dispatch.mjs`。
 
-### 2.2 控制器播放时序
+## 3. 驻派模式（Qt FullMode）
 
-`BasicController` 优先使用曲目携带的 `sourceUrl`；没有时向远端 `ProviderGateway` 请求，再调用 `BasicAudioPort`：
+### 3.1 播放与缓存
+
+Qt 的权威对象是 `Host`、`MusicPlayer` 和 `AudioPlayer`。`AudioPlayer` 持有 `QMediaPlayer`，负责解码、音量、淡入淡出、输出策略、曲目过渡与错误分类。
 
 ```text
-gateway.playback
-  → audio.prepare(sourceUrl, generation)
-  → audio.play(generation)
-  → mediaSession.ensureStarted()
-  → playbackStarted(generation)
+Qt MusicPlayer / PlaybackService
+    → AudioPlayer
+    → QMediaPlayer
+    → 平台 Qt Multimedia 后端
 ```
 
-`playbackStarted` 只在平台命令成功返回后发布。空 URL、插件异常或平台错误都走可见的播放失败状态。
+- **Android：** 使用 Qt Multimedia 的 Android 后端（系统 `MediaPlayer`）。其 `setMedia` 不接受自定义 `QIODevice`，因此 Android 不启用 `HttpAudioStream` 预下载，直接把受限播放地址交给系统播放器流式播放，Range 与 seek 由系统处理。
+- **Linux：** GUI 通过本地 IPC 将播放命令交给 `RhinePlaybackService`，服务持有权威队列、`AudioPlayer` 与播放缓存。默认使用 FFmpeg 媒体后端；远程音频可通过 `AudioCacheSession` / `AudioCacheDevice` 边下边播并原子落盘。
+- **Android FullMode 不使用** Flutter 的 `BasicAudioChannel`、Flick 引擎、`QAudioSink` 或独立 FFmpeg。GPU 场景和 HUD 也不经过 Flutter PlatformView。
 
-## 3. Dart 与 Android 音频契约
+曲目失败分为来源解析失败、访问失败、解码/格式失败与输出设备失败；UI 消费结构化失败原因，不把任何错误伪装成播放中。
 
-MethodChannel `rhine.music.database/basic_audio` 提供：
+### 3.2 Android 系统媒体控件
 
-- `prepare(url, generation)`
-- `play(generation)`
-- `pause(generation)`
-- `seekTo(positionMs, generation)`
-- `setVolume(fraction)`
-- `stop()`
-- `dispose()`
-- `getState()`
+```text
+Host 播放状态
+    → AndroidMediaSession（JNI）
+    → RhineMediaService.java
+    → MediaSession / MediaStyle 通知 / 音频焦点
+```
 
-EventChannel `rhine.music.database/basic_audio_state` 推送七个字段：
-| 字段 | 语义 |
+- 通知栏和锁屏显示曲名、歌手、封面与控制按钮；`Host` 将封面缓存到应用私有路径后交给服务。
+- 播放/暂停、上下曲、耳机与蓝牙按键经 JNI 回到 `Host::mediaAction`，与桌面快捷键和 iOS 遥控使用同一动作词汇。
+- `AndroidMediaSession` 依据真实播放状态更新；耳机拔出或其他应用抢占焦点时回到既有暂停/恢复入口。
+- `POST_NOTIFICATIONS` 在 Android 13+ 仅影响通知可见性，不阻断音频会话。
 
-| --- | --- |
-| `playing` | `MediaPlayer.isPlaying()` 的当前真实值 |
-| `buffering` | 平台播放器是否正在缓冲 |
-| `completed` | 当前实例是否完成一次播放结束 |
-| `positionMs` | `MediaPlayer.currentPosition` 的真实读数 |
-| `durationMs` | `MediaPlayer.duration` 的真实读数 |
-| `generation` | 当前跨语言播放意图代次 |
-| `error` | 平台失败消息；空串表示无错误 |
+### 3.3 Linux 系统媒体控件
 
-位置不做算术外推。暂停、错误和完成后保留最后一次真实读数。
+Qt `Platform` 注册 `org.mpris.MediaPlayer2.rhine`，支持播放、暂停、切歌、循环/随机、速率、`Seek`、`SetPosition`、`Stop`、`Raise` 与 `Quit`。MPRIS 属性只转发真实播放状态，不维护第二份播放器。
 
-### 3.1 代次与迟到回调
+## 4. 行动模式（Flutter LiteMode）
 
-- Dart 的 `generation` 用于跨语言丢弃旧 `play/pause/seekTo` 和旧状态事件。
-- Kotlin 另有内部 `epoch`，每次 prepare 或释放递增，用于拦截旧 `MediaPlayer` 实例迟到的 `onPrepared`、`onError`、`onCompletion`。
-- 新 Flutter engine 或新事件客户端接管时，客户端命名空间重新归零，避免上一会话的高代次压住第一次 prepare。
+### 4.1 Flick 音频链路
 
-### 3.2 失败与 seek
+```text
+Flutter LiteApp / 播放控制器
+    → ProviderGateway.playback
+    → LiteAudioLink
+    → Flick Rust 音频 API
+    → Android: Oboe / AAudio / UAC2
+    → Linux: CPAL
+```
 
-- 平台缺失、通道异常和 Kotlin 播放错误都写入 `BasicAudioState.error`，不会抛出到 widget 销毁链路。
-- seek 在 Dart 与 Kotlin 两侧都夹到 `[0, durationMs]`；时长未知时只夹下界。
-- prepare 完成前到达的 play 或 seek 由 Kotlin 暂存，在 `onPrepared` 后执行，不制造假播放状态。
+- **Android：** `LiteFlickRuntime` 在 Lite 入口初始化 Rust/Oboe 引擎；`LiteFlickAudioPort` 接受本地与 HTTP 音源，`content://` 先经 `LiteAudioChannel` 暂存为本地文件。USB DAC 直传由 `FlickUac2Backend` 枚举、申请权限、声明接口并把 FD/接口 ID 交给 Rust 层。
+- **Android 输出策略：** 系统托管（Oboe shared）、低延迟（AAudio）与 USB DAC 直传。格式策略、原生 DSD、bit-perfect、原始流、硬件音量与热插拔均由 UAC2 后端和设备能力决定；未验证或失败事务会回滚，不伪装成功。
+- **Linux：** 通过 Flick Rust/CPAL 输出，不使用 Android USB 桥；UAC2 设备列表为空，硬件路由显示未连接，但软件 DSP 仍可应用。
+- **DSP 顺序：** EQ/前置放大 → 压缩器 → 空间与时间 FX → 卷积 IR → 末端限制器 → 主音量/源级增益。AutoEQ 生成真实双二阶频段并清除手动图形增益；bit-perfect/原始流旁路软件 DSP。
+- **人工淡入淡出：** 只用于人工暂停/继续，不用于切歌、首次起播或系统媒体命令；首尾重叠接口保留但当前不启用。
 
-## 4. 系统媒体控件
+### 4.2 系统媒体控件
 
-`BasicMediaSessionAdapter` 只转发真实数据：
+- **Android：** `BasicMediaSessionAdapter` 把真实曲目、封面路径、`playing/position/duration` 投给 `MediaSessionHost`。`MediaPlaybackService` 基于 media-kit 维护前台通知与播放期 `PARTIAL_WAKE_LOCK`；动作回到同一个 Lite 播放控制器。
+- **Linux：** `LinuxMediaSessionPort` 注册 `org.mpris.MediaPlayer2.rhine`，支持播放、暂停、切歌、`Seek`、`Stop`、`Raise` 与 `Quit`。没有会话总线时退化为无系统媒体控件，不阻断播放。
 
-- 曲目身份来自 `BasicViewState.playingTrack`，不读取 UI 选中行。
-- 封面必须是平台可读取的本地文件路径。
-- `playing/position/duration` 来自 `BasicAudioState`。
-- 位置上报可节流，但节流只决定是否重发最新真实读数，不计算预计位置。
+### 4.3 听歌时长上报
 
-平台动作 `pause/resume/next/prev/rhine.media.SEEK:<ms>` 回到 `BasicController` 的既有播放、队列和 seek 入口。前台 `MediaPlaybackService` 负责通知与音频焦点，解码与发声仍由 `BasicAudioChannel` 的唯一 `MediaPlayer` 承担。
+`BasicPlaybackReporter` 读取 Lite 的真实 `BasicAudioState`：
 
-## 5. 生命周期
+- 真实播放累计 3 秒后发送一次 `start`；
+- 开始后约每 30 秒发送 `progress`；
+- 播放/暂停/缓冲/错误变化发送 `state`；
+- 自然结束、切歌、切换来源、停止或销毁发送一次 `finish`。
 
-- Flutter 页面销毁先调用 `BasicAudioPort.dispose()`；平台同步释放当前播放器。
-- 系统 `stop()` 和 Activity 宿主结束同样释放播放器。
-- Activity 切后台不释放正在播放的实例，声音可由系统媒体控件继续控制。
-- 宿主完整销毁时同时卸载音频、媒体控制器和通知服务，避免没有播放器却仍存在可点击通知。
-- 真实播放期间 media-kit 持有 `PARTIAL_WAKE_LOCK`；暂停、停止和宿主销毁时释放。
+暂停与缓冲不计入听歌时长。只有声明 `operations.playbackReport`、非本地来源、非试听且已登录的插件才会收到上报。网络或插件失败只结束本次上报，不改变播放状态，也不显示成播放失败。日志前缀为 `[playback-report]`，不记录账号、Cookie、token、完整曲目或签名 URL。
+
+## 5. 保留的 Basic / 内嵌音频契约
+
+`lib/basic/platform_playback.dart`、`android/app/src/main/kotlin/rhine/music/database/basic/BasicAudioChannel.kt` 与相关测试仍定义一套完整的内嵌播放契约：
+
+- Dart 通过 MethodChannel `rhine.music.database/basic_audio` 发送 `prepare/play/pause/seekTo/setVolume/stop/dispose/getState`。
+- Kotlin 是唯一 `android.media.MediaPlayer` 权威，经 EventChannel `rhine.music.database/basic_audio_state` 回报真实 `playing/buffering/completed/positionMs/durationMs/generation/error`，不做位置外推。
+- Dart `generation` 丢弃旧跨语言命令与状态事件；Kotlin 内部 `epoch` 拦截旧 `MediaPlayer` 回调。新 Flutter engine 接管时客户端命名空间重新归零。
+- prepare 完成前到达的 play/seek 暂存到 `onPrepared`；seek 在两端夹到 `[0, durationMs]`，未知时长时只夹下界。
+- 页面销毁先调用 `dispose()`；Activity 进入后台不释放正在播放的实例。宿主完整销毁时同时卸载音频、媒体控制器和通知服务。
+
+这套契约不得被新增页面绕过或复制出第二个播放器。即使当前生产入口已改走 Flick，修改 `lib/basic/` 或 `BasicAudioChannel.kt` 时仍必须维持上述不变量。
 
 ## 6. 验证入口
 
 ```sh
 flutter test \
+  test/lite/audio/lite_audio_link_test.dart \
+  test/lite/audio/lite_flick_audio_port_test.dart \
+  test/lite/audio/lite_flick_dsp_port_test.dart \
   test/basic/platform_playback_test.dart \
-  test/media_session_test.dart \
-  test/basic/basic_media_146_test.dart
-```
+  test/basic/basic_media_146_test.dart \
+  test/basic/playback_reporter_test.dart \
+  test/platform/linux_mpris_test.dart \
+  -r expanded
 
-完整 Android 集成验证使用：
-
-```sh
 npm run build:flutter:android -- --debug
+npm run build:flutter:linux -- --debug --no-pub
 ```
+
+完整 Android 集成还需真机验证系统媒体控件、UAC2 权限/热插拔与后台唤醒锁；Linux 还需验证 PipeWire/PulseAudio/ALSA 实际设备、MPRIS 客户端状态与 GStreamer MV 链路。构建成功不能替代硬件音频验收。
 
 ## 7. 关键文件
 
 | 路径 | 职责 |
 | --- | --- |
-| `lib/basic/platform_playback.dart` | Dart 音频端口、状态模型、Method/EventChannel 实现 |
-| `lib/basic/siren_controller.dart` | 曲目、队列、音质与播放时序 |
-| `lib/provider/plugin_gateway.dart` | 插件 `playback` 调用与结果归一 |
-| `android/app/src/main/kotlin/rhine/music/database/basic/BasicAudioChannel.kt` | Android 唯一音频权威 |
-| `lib/basic/basic_media_session.dart` | 真实播放状态到系统媒体控件的适配 |
-| `android/app/src/main/kotlin/rhine/music/database/porting/MediaSessionHost.kt` | MediaSession、通知与音频焦点 |
+| `Qt/src/AudioPlayer.cpp` / `Qt/src/MusicPlayer.cpp` | FullMode 解码、队列、过渡、输出策略与错误分类 |
+| `Qt/src/PlaybackService.cpp` / `Qt/src/PlaybackConnection.cpp` | Linux 桌面播放服务与 IPC |
+| `Qt/src/AndroidMediaSession.cpp` | Android FullMode JNI 媒体会话桥 |
+| `Qt/android/src/rhine/music/database/RhineMediaService.java` | FullMode MediaSession、通知与音频焦点 |
+| `lib/lite/audio/lite_audio_link.dart` | Lite 路由、配置、恢复与淡入淡出编排 |
+| `lib/lite/audio/flick/*` | Flick 后端、DSP 端口与状态轮询 |
+| `android/app/src/main/kotlin/rhine/music/database/lite/FlickUac2Backend.kt` | Android UAC2 枚举、权限、直传与硬件音量 |
+| `lib/basic/playback_reporter.dart` | Lite 听歌生命周期上报 |
+| `lib/basic/platform_playback.dart` | 保留的 Basic 音频契约与 Method/EventChannel 端口 |

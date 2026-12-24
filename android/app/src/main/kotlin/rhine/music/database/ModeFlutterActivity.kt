@@ -9,17 +9,22 @@ import io.flutter.plugin.common.MethodChannel
 import rhine.music.database.basic.BasicAudioChannel
 import rhine.music.database.porting.BasicSettingsChannel
 import rhine.music.database.lite.LiteAudioChannel
+import rhine.music.database.lite.StatusBarLyricsChannel
 import rhine.music.database.porting.GalleryChannel
 import rhine.music.database.porting.MediaKitChannel
 import rhine.music.database.porting.MediaSessionChannel
 import rhine.music.database.porting.PluginBridgeChannel
+import rhine.music.database.lite.StatusBarLyricsSettingsEngine
 
 /** 两套宿主只共用非场景通道，业务 Activity 与返回路由各自独立。 */
 abstract class ModeFlutterActivity : FlutterActivity() {
     protected abstract val rhineMode: RhineMode
     protected open val installLiteAudio: Boolean get() = false
+    protected open val installStatusBarLyrics: Boolean get() = false
     private var messenger: BinaryMessenger? = null
     private var modeChannel: MethodChannel? = null
+    private var statusBarLyricsChannel: StatusBarLyricsChannel? = null
+    private var settingsEngineWarmupScheduled = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // 进程重建或最近任务恢复时没有当次会话；先回 Flutter 入口，不能直接起业务界面。
@@ -47,6 +52,12 @@ abstract class ModeFlutterActivity : FlutterActivity() {
         if (installLiteAudio) {
             LiteAudioChannel.install(binaryMessenger) { this }
         }
+        if (installStatusBarLyrics) {
+            statusBarLyricsChannel = StatusBarLyricsChannel.install(
+                activity = this,
+                messenger = binaryMessenger,
+            )
+        }
         modeChannel = ModeChannel.install(binaryMessenger, application)
     }
 
@@ -63,10 +74,21 @@ abstract class ModeFlutterActivity : FlutterActivity() {
             }
         }
         messenger = null
+        statusBarLyricsChannel?.dispose()
+        statusBarLyricsChannel = null
         modeChannel?.setMethodCallHandler(null)
         modeChannel = null
         ModeLaunchSession.detach(this)
         super.onDestroy()
+    }
+
+    override fun onFlutterUiDisplayed() {
+        super.onFlutterUiDisplayed()
+        if (!installStatusBarLyrics || settingsEngineWarmupScheduled) {
+            return
+        }
+        settingsEngineWarmupScheduled = true
+        StatusBarLyricsSettingsEngine.scheduleWarmUp(applicationContext)
     }
 
     override fun onRequestPermissionsResult(
