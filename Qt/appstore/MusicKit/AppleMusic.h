@@ -15,6 +15,7 @@ void observe(
 );
 QVariantMap state();
 void setQueue(const QJsonArray &tracks, const QString &mode);
+void setEncodedQueue(const QByteArray &tracks, const QString &mode);
 void control(const QString &action, double value);
 bool authorized();
 void reset();

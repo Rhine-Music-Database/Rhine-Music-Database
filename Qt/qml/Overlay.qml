@@ -330,7 +330,8 @@ Item {
         scale: overlay.stageScale
         transformOrigin: Item.TopLeft
         Repeater {
-            model: rhine.hits
+            model: overlay.ios && overlay.compactLayout && !rhine.state.modal && !rhine.state.viewer
+                ? rhine.hitModel : rhine.hits
             delegate: Item {
                 id: hitItem
                 required property var modelData
@@ -413,6 +414,8 @@ Item {
                 }
                 MouseArea {
                     id: hitMouse
+                    property string pressedAction: ""
+                    property string pressedLabel: ""
                     anchors.fill: parent
                     enabled: !hitItem.radioOption
                     hoverEnabled: true
@@ -445,6 +448,8 @@ Item {
                         }
                     }
                     onPressed: function (mouse) {
+                        pressedAction = modelData.action;
+                        pressedLabel = modelData.label ?? "";
                         if (!overlay.compactLayout && (modelData.action.startsWith("music:search-tag:") ||
                             modelData.action === "music:search-retry")) {
                             searchInput.forceActiveFocus();
@@ -455,7 +460,9 @@ Item {
                         pressMoved = false;
                     }
                     onReleased: {
-                        if (!pressMoved && containsMouse) {
+                        const actionStillCurrent = pressedAction === modelData.action &&
+                                                   pressedLabel === (modelData.label ?? "");
+                        if (!pressMoved && containsMouse && actionStillCurrent) {
                             rhine.action(modelData.action);
                         }
                     }

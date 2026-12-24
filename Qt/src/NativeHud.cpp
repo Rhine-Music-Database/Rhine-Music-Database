@@ -581,6 +581,14 @@ QRectF NativeHud::detailBounds(double width) const {
 }
 QJsonObject NativeHud::state() const {
     auto result = desktopSettingsOpen() || spotlightSearchOpen() ? sourceState() : m_responsive.state(sourceState());
+    if (m_responsive.compact() && !desktopSettingsOpen() && !spotlightSearchOpen()) {
+        if (m_responsive.showsSongPage()) {
+            result["songPanelOpacity"] = m_mobileTransition.songPanelOpacity();
+        } else if (m_mobileTransition.retainingSongPanel()) {
+            result["songPanelRetain"] = true;
+            result["songPanelOpacity"] = m_mobileTransition.songPanelOpacity();
+        }
+    }
     if (!m_onboardingPage.isEmpty()) {
         result["onboarding"] = onboardingState();
     }
@@ -969,7 +977,12 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
             qWarning().noquote() << "HUD 探针: 舞台宽度" << stageWidth << "模式" << next["mode"].toString();
         }
     }
+    const bool wasCompact = m_responsive.compact();
     m_responsive.resize(stageWidth, windowWidth, trailingInset);
+    if (wasCompact && (!m_responsive.compact() || next["mode"] == "boot")) {
+        // 离开手机布局后不会调用 drawMobile，必须同时丢弃转场快照、拖动和保留的玻璃面板。
+        m_mobileTransition = {};
+    }
     if (settingsLayoutChanged) {
         settingsScroll = modal != "tuning" && m_settingsSearch.trimmed().isEmpty()
                              ? settingsOffsets().value(m_settingsCategory)

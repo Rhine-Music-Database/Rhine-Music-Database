@@ -6,6 +6,7 @@
 #include "SceneMath.h"
 #include "SceneMotion.h"
 #include "SceneTypes.h"
+#include "StepOtherTimings.h"
 #include "render/RenderModePolicy.h"
 #include <QHash>
 #include <QJsonArray>
@@ -130,6 +131,10 @@ class NativeScene {
         double archiveSyncMs = 0;
         double applicationMs = 0;
         double hudDrawMs = 0;
+        double engineSignatureMs = 0;
+        double musicTextureSnapshotMs = 0;
+        double hudDirtyCheckMs = 0;
+        StepOtherTimings other;
     };
     FrameTimings timings;
     void profileFrames(bool enabled) {
@@ -152,6 +157,7 @@ class NativeScene {
         m_changed = true;
     }
     QJsonObject frame;
+    SceneCameraData cameraData;
     SceneDrawBuffers drawBuffers;
     QString failure;
 

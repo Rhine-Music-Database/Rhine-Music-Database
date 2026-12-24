@@ -2,6 +2,8 @@
 #include "Glyphs.h"
 #include "Host.h"
 #include "HudGlassSurface.h"
+#include "StepOtherTimings.h"
+#include <QElapsedTimer>
 #include <QGuiApplication>
 #include <QImage>
 #include <QJsonObject>
@@ -202,13 +204,21 @@ API_AVAILABLE(ios(26.0))
 }
 
 - (void)applyState:(const HudGlassTabBar &)state artwork:(const QImage &)artwork {
-    _title.text = state.displayTitle().toNSString();
-    _subtitle.text = state.subtitle.toNSString();
-    _subtitle.hidden = _subtitle.text.length == 0;
-    _details.accessibilityValue = _title.text;
-    _details.enabled = state.hasTrack;
-    _play.enabled = state.hasTrack;
-    _next.enabled = state.hasTrack;
+    NSString *title = state.displayTitle().toNSString();
+    NSString *subtitle = state.subtitle.toNSString();
+    if (![_title.text isEqualToString:title]) {
+        _title.text = title;
+        _details.accessibilityValue = title;
+    }
+    if (![_subtitle.text isEqualToString:subtitle]) {
+        _subtitle.text = subtitle;
+        _subtitle.hidden = subtitle.length == 0;
+    }
+    if (_details.enabled != state.hasTrack) {
+        _details.enabled = state.hasTrack;
+        _play.enabled = state.hasTrack;
+        _next.enabled = state.hasTrack;
+    }
     NSString *symbol = [NSString stringWithUTF8String:state.playSymbol()];
     if (![_playSymbol isEqualToString:symbol]) {
         _playSymbol = symbol;
@@ -267,9 +277,8 @@ struct Panel {
     double offsetY = 0.;
     bool dark = false;
 #ifdef Q_OS_IOS
-    double opacity = 0.;
     UIViewPropertyAnimator *effectAnimator = nil;
-    bool effectDeparting = false;
+    bool effectStartsVisible = false;
 #endif
 };
 
@@ -518,53 +527,53 @@ API_AVAILABLE(ios(26.0))
 void updateGlassEffect(Panel &panel, const HudGlassSurface &surface, bool reduced) {
     auto *glass = (UIVisualEffectView *)panel.glass;
     const double opacity = surface.opacity;
-    const double previousOpacity = std::exchange(panel.opacity, opacity);
-    const bool transitioning = opacity > 0. && opacity < 1. && !reduced;
-    if (!transitioning) {
-        if (panel.effectAnimator) {
-            [panel.effectAnimator stopAnimation:YES];
-            panel.effectAnimator = nil;
-        }
-        const bool visible = opacity > 0.;
-        if (visible != (glass.effect != nil)) {
-            glass.effect = visible ? [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular] : nil;
-        }
-        panel.container.hidden = !visible;
-        return;
-    }
-
-    panel.container.hidden = NO;
-    const bool departing = surface.departing || opacity < previousOpacity;
-    if (panel.effectAnimator && panel.effectDeparting != departing) {
+    // 资料库工具栏来回切换时共用同一个交互动画。换向只改变进度，
+    // 避免在同一拍为每枚胶囊拆除和重建 UIKit 材质树。
+    const bool visible = opacity > 0.;
+    if (reduced && panel.effectAnimator) {
         [panel.effectAnimator stopAnimation:YES];
         panel.effectAnimator = nil;
+        // 中途打开减弱动态效果时，明确落到静态端点。
+        glass.effect = visible ? [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular] : nil;
     }
-    if (!panel.effectAnimator) {
-        // 系统在 effect 与 nil 之间渲染材质过渡，和 Qt 前景使用同一进度。
-        panel.effectDeparting = departing;
-        auto *effect = [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
-        glass.effect = panel.effectDeparting ? effect : nil;
-        UIVisualEffect *destination = panel.effectDeparting ? nil : effect;
-        panel.effectAnimator = [[UIViewPropertyAnimator alloc] initWithDuration:1.
-                                                                          curve:UIViewAnimationCurveLinear
-                                                                     animations:^{ glass.effect = destination; }];
-        panel.effectAnimator.pausesOnCompletion = YES;
-        [panel.effectAnimator startAnimation];
-        [panel.effectAnimator pauseAnimation];
+    if (!panel.effectAnimator && (reduced || !visible || opacity >= 1.)) {
+        if (visible && !glass.effect) {
+            glass.effect = [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
+        }
+    } else {
+        if (!panel.effectAnimator) {
+            panel.effectStartsVisible = glass.effect != nil;
+            UIVisualEffect *destination = panel.effectStartsVisible
+                                              ? nil : [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
+            panel.effectAnimator = [[UIViewPropertyAnimator alloc] initWithDuration:1.
+                                                                              curve:UIViewAnimationCurveLinear
+                                                                         animations:^{ glass.effect = destination; }];
+            panel.effectAnimator.pausesOnCompletion = YES;
+            [panel.effectAnimator pauseAnimation];
+        }
+        const double fraction = panel.effectStartsVisible ? 1. - opacity : opacity;
+        if (panel.effectAnimator.fractionComplete != fraction) {
+            panel.effectAnimator.fractionComplete = fraction;
+        }
     }
-    panel.effectAnimator.fractionComplete = panel.effectDeparting ? 1. - opacity : opacity;
+    if (glass.hidden == visible) {
+        glass.hidden = !visible;
+    }
 }
 #endif
 
 void updatePanel(Panel &panel, const HudGlassSurface &surface, bool dark, bool reduced, bool interactive,
                  NativeView *target, double scale, double dpr, Glyphs &glyphs, Host &host,
-                 const QList<InputMaskRegion> &inputRegions = {}) {
+                 const QList<InputMaskRegion> &inputRegions, StepOtherTimings *timings) {
     if (!target || surface.bounds.isEmpty() || surface.commands.isEmpty()) {
         removePanel(panel);
         return;
     }
     if (!panel.container) {
         createPanel(panel, target, interactive);
+        if (timings) {
+            ++timings->glassCreated;
+        }
     }
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -574,7 +583,9 @@ void updatePanel(Panel &panel, const HudGlassSurface &surface, bool dark, bool r
         panel.container.alphaValue = surface.opacity;
     }
 #else
-    panel.foreground.opacity = surface.opacity;
+    if (panel.foreground.opacity != float(surface.opacity)) {
+        panel.foreground.opacity = surface.opacity;
+    }
 #endif
 
     const QRectF bounds(surface.bounds.topLeft() * scale, surface.bounds.size() * scale);
@@ -592,7 +603,14 @@ void updatePanel(Panel &panel, const HudGlassSurface &surface, bool dark, bool r
     const bool geometryChanged = bounds != panel.bounds || radius != panel.radius;
     const bool appearanceChanged = dark != panel.dark;
     if (geometryChanged || appearanceChanged || offsetY != panel.offsetY) {
-        layoutPanel(panel, bounds.translated(0., offsetY), radius, dark, target);
+#ifdef Q_OS_IOS
+        if (!geometryChanged && !appearanceChanged) {
+            panel.glass.center = CGPointMake(bounds.center().x(), bounds.center().y() + offsetY);
+        } else
+#endif
+        {
+            layoutPanel(panel, bounds.translated(0., offsetY), radius, dark, target);
+        }
     }
     if (inputRegions != panel.inputRegions ||
         (!inputRegions.isEmpty() && (bounds.size() != panel.bounds.size() || scale != panel.inputMaskScale))) {
@@ -600,9 +618,16 @@ void updatePanel(Panel &panel, const HudGlassSurface &surface, bool dark, bool r
         panel.inputRegions = inputRegions;
         panel.inputMaskScale = scale;
     }
+    QElapsedTimer phase;
+    if (timings) {
+        phase.start();
+    }
     if (geometryChanged || appearanceChanged || pixelScale != panel.pixelScale ||
         surface.commands != panel.commands || images != panel.images) {
         paintContent(panel.foreground, surface.bounds, surface.commands, pixelScale, dpr, glyphs, host);
+        if (timings) {
+            ++timings->glassPaints;
+        }
     }
     if (surface.progressBounds.isEmpty()) {
         [panel.progress removeFromSuperlayer];
@@ -618,6 +643,12 @@ void updatePanel(Panel &panel, const HudGlassSurface &surface, bool dark, bool r
         panel.progress.frame = CGRectMake((area.left() - surface.bounds.left()) * scale, 0.,
                                           area.width() * scale, area.height() * scale);
         paintContent(panel.progress, area, surface.progressCommands, pixelScale, dpr, glyphs, host);
+        if (timings) {
+            ++timings->glassPaints;
+        }
+    }
+    if (timings) {
+        timings->glassPaintMs += phase.nsecsElapsed() / 1e6;
     }
     panel.progressBounds = surface.progressBounds;
     panel.progressCommands = surface.progressCommands;
@@ -631,7 +662,13 @@ void updatePanel(Panel &panel, const HudGlassSurface &surface, bool dark, bool r
     [CATransaction commit];
 #ifdef Q_OS_IOS
     if (@available(iOS 26.0, *)) {
+        if (timings) {
+            phase.restart();
+        }
         updateGlassEffect(panel, surface, reduced || UIAccessibilityIsReduceMotionEnabled());
+        if (timings) {
+            timings->glassEffectMs += phase.nsecsElapsed() / 1e6;
+        }
     }
 #endif
 }
@@ -813,8 +850,13 @@ void updateBottomBar(IOSBottomBar &bar, UIView *target, RhineHudTabDelegate *del
             bar.coverKey = cover.cacheKey();
         }
     }
-    bar.host.userInteractionEnabled = visible && surface->acceptsInput && opacity >= .99;
-    bar.host.accessibilityElementsHidden = !bar.host.userInteractionEnabled;
+    const bool interactive = visible && surface->acceptsInput && opacity >= .99;
+    if (bar.host.userInteractionEnabled != interactive) {
+        bar.host.userInteractionEnabled = interactive;
+    }
+    if (bar.host.accessibilityElementsHidden == interactive) {
+        bar.host.accessibilityElementsHidden = !interactive;
+    }
     const bool visibilityChanged = bar.host.hidden == visible;
     if (visible && (resized || firstPresentation)) {
         [bar.host layoutIfNeeded];
@@ -949,7 +991,7 @@ std::optional<double> AppleHudGlass::bottomBarInset() const {
 void AppleHudGlass::update(const HudGlassSurface &page, const HudGlassSurface &player,
                            const HudGlassSurface &feedback, const QVector<HudGlassSurface> &surfaces,
                            const QJsonObject &state, const QRectF &performancePanelBounds,
-                           Glyphs &glyphs, Host &host) {
+                           Glyphs &glyphs, Host &host, StepOtherTimings *timings) {
 #if RHINE_NATIVE_GLASS
     NativeView *target = m_state->target;
     const double scale = CGRectGetHeight(target.bounds) / 1080.;
@@ -970,7 +1012,7 @@ void AppleHudGlass::update(const HudGlassSurface &page, const HudGlassSurface &p
             }
         }
         updatePanel(panel, surface, dark, reduced, interactive, target, scale, m_state->dpr, glyphs, host,
-                    regions);
+                    regions, timings);
     };
     updateSurface(m_state->page, page, false,
                   page.bounds.isEmpty() ? QList<InputMaskRegion>{} : pageInputRegions(state, page.bounds));
@@ -989,14 +1031,39 @@ void AppleHudGlass::update(const HudGlassSurface &page, const HudGlassSurface &p
         updateSurface(m_state->extras[count], surface, true);
         ++count;
     }
-    for (size_t index = count; index < m_state->extras.size(); ++index) {
+    size_t retained = count;
+#ifdef Q_OS_IOS
+    // 歌曲页暂时没有资料库胶囊。只保留尺寸有限的工具栏，不缓存弹窗或整页图像。
+    if (state["compactLayout"].toBool() && state["mode"] == "detail" &&
+        state["modal"].toString().isEmpty() && !state["viewer"].toBool() &&
+        !state["lyricsMode"].toBool()) {
+        while (retained < m_state->extras.size() && retained < 4) {
+            auto &panel = m_state->extras[retained];
+            if (panel.bounds.height() > 64. || panel.bounds.width() > 400. || !panel.images.isEmpty()) {
+                break;
+            }
+            if (!panel.container.hidden) {
+                panel.container.hidden = YES;
+            }
+            ++retained;
+        }
+    }
+#endif
+    for (size_t index = retained; index < m_state->extras.size(); ++index) {
         removePanel(m_state->extras[index]);
     }
-    m_state->extras.resize(count);
+    m_state->extras.resize(retained);
 #ifdef Q_OS_IOS
     if (@available(iOS 26.0, *)) {
         if (state["compactLayout"].toBool()) {
+            QElapsedTimer barClock;
+            if (timings) {
+                barClock.start();
+            }
             updateBottomBar(m_state->bottomBar, target, m_state->tabDelegate, navigation, dark, scale, host);
+            if (timings) {
+                timings->glassBottomBarMs = barClock.nsecsElapsed() / 1e6;
+            }
         } else if (m_state->bottomBar.controller) {
             removeBottomBar(m_state->bottomBar);
         }
@@ -1011,6 +1078,7 @@ void AppleHudGlass::update(const HudGlassSurface &page, const HudGlassSurface &p
     Q_UNUSED(surfaces);
     Q_UNUSED(state);
     Q_UNUSED(performancePanelBounds);
+    Q_UNUSED(timings);
     Q_UNUSED(glyphs);
     Q_UNUSED(host);
 #endif
