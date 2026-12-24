@@ -172,6 +172,13 @@ class LiteFlickAudioPort
       final Stopwatch watch = Stopwatch()..start();
       await _backend.prepareEngine();
       if (!_isCurrentPlay(generation, transportEpoch)) return;
+      // 冷启动预启动的引擎还没有本端音量真值，Rust 的 pending/last 槽在
+      // 首次建引擎时要靠它落值。必须在 audioPlay 之前下发：audioPlay 会按
+      // 真实曲目采样率重建引擎，新 handle 只会继承这里写入的 pending 音量。
+      // 这一步是尽力而为——音量下发失败不能让起播失败，随后 DSP 重放
+      // （applyStaged）还会再覆盖一次。
+      await _tryApplyVolume();
+      if (!_isCurrentPlay(generation, transportEpoch)) return;
       final LiteDspStatus? preStatus = await beforePlay?.call();
       if (!_isCurrentPlay(generation, transportEpoch)) return;
       _reportDspStatus(preStatus);
@@ -330,6 +337,20 @@ class LiteFlickAudioPort
     if (!_started || _disposed) return;
     await _backend.setVolume(_volume);
     await _backend.setReplaygain(_replaygainDb);
+  }
+
+  /// 起播前的音量兜底：只写本端已知真值，失败不打断起播、也不落到播放
+  /// 错误上（真正的失败会由后续 DSP/链路步骤给出可操作的错误）。
+  Future<void> _tryApplyVolume() async {
+    try {
+      await _backend.setVolume(_volume);
+    } on Object catch (error) {
+      if (kDebugMode) {
+        LitePerfMonitor.event('audio_preplay_volume_error', <String, Object?>{
+          'error': error.toString(),
+        });
+      }
+    }
   }
 
   @override
