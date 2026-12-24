@@ -120,6 +120,45 @@ void main() {
     await port.dispose();
   });
 
+  test('cold start pushes the app volume before the native play', () async {
+    final _FakeBackend backend = _FakeBackend();
+    int volumesBeforePlay = 0;
+    final LiteFlickAudioPort port = LiteFlickAudioPort(
+      backend: backend,
+      beforePlay: () async {
+        volumesBeforePlay = backend.volumeCalls;
+        return null;
+      },
+    );
+
+    await port.setVolume(.62);
+    backend.volumeCalls = 0;
+    await port.prepare('/tmp/song.flac', generation: 1);
+    await port.play(generation: 1);
+
+    expect(
+      volumesBeforePlay,
+      greaterThan(0),
+      reason: '首个引擎必须在 audioPlay 之前拿到应用内音量',
+    );
+    expect(backend.lastVolume, .62);
+    await port.dispose();
+  });
+
+  test('a failed pre-play volume push does not block playback', () async {
+    final _FakeBackend backend = _FakeBackend();
+    final LiteFlickAudioPort port = LiteFlickAudioPort(backend: backend);
+
+    await port.setVolume(.5);
+    backend.failVolume = true;
+    await port.prepare('/tmp/song.flac', generation: 1);
+    await port.play(generation: 1);
+
+    expect(port.state.playing, isTrue);
+    expect(port.state.error, isEmpty);
+    await port.dispose();
+  });
+
   test('source kinds keep local paths and reject file URI decoding gaps', () {
     expect(LiteFlickSource.fromUrl('/music/a.flac').path, '/music/a.flac');
     expect(
@@ -568,6 +607,8 @@ class _FakeBackend implements LiteFlickAudioBackend {
   Completer<void>? stopGate;
   double? lastSeekSecs;
   double? lastVolume;
+  int volumeCalls = 0;
+  bool failVolume = false;
   double? lastReplaygainDb;
   LiteFlickSource? playedSource;
   rust_source.SourceIdentity? lastSource;
@@ -643,6 +684,8 @@ class _FakeBackend implements LiteFlickAudioBackend {
 
   @override
   Future<void> setVolume(double volume) async {
+    volumeCalls += 1;
+    if (failVolume) throw StateError('native volume failed');
     lastVolume = volume;
   }
 
