@@ -342,6 +342,17 @@ void FrameProfiler::collectStep() {
     ++m_stepCount;
     m_stepTotalMs += timings.engineMs;
     m_stepMaxMs = qMax(m_stepMaxMs, timings.engineMs);
+    m_stepApplicationMaxMs = qMax(m_stepApplicationMaxMs, timings.applicationMs);
+    m_stepSignatureMaxMs = qMax(m_stepSignatureMaxMs, timings.engineSignatureMs);
+    m_stepTextureSnapshotMaxMs = qMax(m_stepTextureSnapshotMaxMs, timings.musicTextureSnapshotMs);
+    m_stepHudDirtyCheckMaxMs = qMax(m_stepHudDirtyCheckMaxMs, timings.hudDirtyCheckMs);
+    m_stepHudDrawMaxMs = qMax(m_stepHudDrawMaxMs, timings.hudDrawMs);
+    const double other = timings.engineMs - timings.applicationMs - timings.engineSignatureMs -
+                         timings.musicTextureSnapshotMs - timings.hudDirtyCheckMs;
+    if (other > m_stepOtherMaxMs) {
+        m_stepOtherMaxMs = other;
+        m_stepOtherPeak = timings.other;
+    }
     if (!file.isOpen()) {
         return;
     }
@@ -532,6 +543,8 @@ void FrameProfiler::updateSampling() {
         m_gapsMs.clear();
         m_stepCount = 0;
         m_stepTotalMs = m_stepMaxMs = 0;
+        m_stepOtherMaxMs = 0;
+        m_stepOtherPeak = {};
     }
     // 纯命令行 CSV 沿用事件驱动写入，不额外唤醒窗口。
     if ((m_visible && shown) || m_recording) {
@@ -606,6 +619,29 @@ void FrameProfiler::sample() {
     m_metrics.insert("sceneLayerFrozen", m_engine->sceneLayerFrozen());
     m_metrics.insert("stepMeanCpuMs", m_stepCount ? m_stepTotalMs / m_stepCount : 0.);
     m_metrics.insert("stepMaxCpuMs", m_stepMaxMs);
+    const auto &timings = m_engine->scene.timings;
+    m_metrics.insert("stepApplicationMs", timings.applicationMs);
+    m_metrics.insert("stepSignatureMs", timings.engineSignatureMs);
+    m_metrics.insert("stepTextureSnapshotMs", timings.musicTextureSnapshotMs);
+    m_metrics.insert("stepHudDirtyCheckMs", timings.hudDirtyCheckMs);
+    m_metrics.insert("stepHudDrawMs", timings.hudDrawMs);
+    m_metrics.insert("stepOtherMs",
+                     qMax(0., timings.engineMs - timings.applicationMs - timings.engineSignatureMs -
+                                            timings.musicTextureSnapshotMs - timings.hudDirtyCheckMs));
+    m_metrics.insert("stepApplicationMaxMs", m_stepApplicationMaxMs);
+    m_metrics.insert("stepSignatureMaxMs", m_stepSignatureMaxMs);
+    m_metrics.insert("stepTextureSnapshotMaxMs", m_stepTextureSnapshotMaxMs);
+    m_metrics.insert("stepHudDirtyCheckMaxMs", m_stepHudDirtyCheckMaxMs);
+    m_metrics.insert("stepHudDrawMaxMs", m_stepHudDrawMaxMs);
+    m_metrics.insert("stepOtherMaxMs", m_stepOtherMaxMs);
+    const auto &peak = m_stepOtherPeak;
+    m_metrics.insert("stepOtherPeak", QVariantMap{
+        {"prepareMs", peak.prepareMs}, {"archiveMs", peak.archiveMs},
+        {"glassPrepareMs", peak.glassPrepareMs}, {"glassUpdateMs", peak.glassUpdateMs},
+        {"frameMs", peak.frameMs}, {"layerMs", peak.layerMs}, {"spinesMs", peak.spinesMs},
+        {"coversMs", peak.coversMs}, {"hudPublishMs", peak.hudPublishMs},
+        {"scenePublishMs", peak.scenePublishMs}, {"stateMs", peak.stateMs}, {"hitsMs", peak.hitsMs},
+        {"threadCpuMs", peak.threadCpuMs}, {"wallMs", peak.wallMs}});
     m_metrics.insert("latestSyncCpuMs", syncNs.load(std::memory_order_relaxed) / 1000000.);
     m_metrics.insert("latestSubmitCpuMs", submitNs.load(std::memory_order_relaxed) / 1000000.);
     // HUD 局部重绘账本：本窗口内实际重画了多少像素。`hudDirtyPercent` 接近 100
@@ -616,9 +652,11 @@ void FrameProfiler::sample() {
         const quint64 hudPaints = hud.paints.exchange(0, std::memory_order_relaxed);
         const quint64 hudDirty = hud.dirtyPixels.exchange(0, std::memory_order_relaxed);
         const quint64 hudCanvas = hud.canvasPixels.exchange(0, std::memory_order_relaxed);
+        const quint64 hudPaintNanoseconds = hud.paintNanoseconds.exchange(0, std::memory_order_relaxed);
         const quint64 cullSeen = hud.cullConsidered.exchange(0, std::memory_order_relaxed);
         const quint64 cullSkip = hud.cullSkipped.exchange(0, std::memory_order_relaxed);
         m_metrics.insert("hudPaints", qulonglong(hudPaints));
+        m_metrics.insert("hudPaintWallMs", double(hudPaintNanoseconds) / 1000000.);
         m_metrics.insert("hudDirtyPercent", hudCanvas > 0 ? 100. * double(hudDirty) / double(hudCanvas) : 0.);
         // 相交预筛命中率：滑列表时静态画面一条都没动，这个数应该很高。
         m_metrics.insert("hudCullPercent", cullSeen > 0 ? 100. * double(cullSkip) / double(cullSeen) : 0.);
@@ -773,6 +811,13 @@ void FrameProfiler::sample() {
     m_previousSceneFrames = sceneFrames;
     m_stepCount = 0;
     m_stepTotalMs = m_stepMaxMs = 0;
+    m_stepApplicationMaxMs = 0;
+    m_stepSignatureMaxMs = 0;
+    m_stepTextureSnapshotMaxMs = 0;
+    m_stepHudDirtyCheckMaxMs = 0;
+    m_stepHudDrawMaxMs = 0;
+    m_stepOtherMaxMs = 0;
+    m_stepOtherPeak = {};
     auto audio = m_engine->host.playbackSnapshot();
     if (m_engine->app) {
         const auto &player = m_engine->app->music.player;
@@ -1119,6 +1164,9 @@ bool FrameProfiler::startRecording() {
     m_engine->host.playbackDiagnostics.start();
     m_audioReport = {};
     m_recording = true;
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+    RhineRender::hudPaintStats().measurePaintDuration.store(true, std::memory_order_relaxed);
+#endif
     m_status = QStringLiteral("正在收集性能与音频诊断，请复现问题后停止并导出。");
     updateSampling();
     m_engine->host.playbackDiagnostics.record("snapshot", m_engine->host.playbackSnapshot());
@@ -1157,6 +1205,9 @@ bool FrameProfiler::saveRecording() {
 #endif
     }
     m_recording = false;
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+    RhineRender::hudPaintStats().measurePaintDuration.store(false, std::memory_order_relaxed);
+#endif
     QJsonArray trace;
     quint64 omitted = 0;
     {

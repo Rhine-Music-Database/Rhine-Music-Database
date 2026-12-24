@@ -451,6 +451,30 @@ int main(int argc, char **argv) {
         }
         check(retained == fullRef, "HUD partial repaint matches a full redraw, including removed pixels");
 
+#ifdef Q_OS_DARWIN
+        glyphs.clearRasterCache();
+        const auto drawRow = [&](double y, bool reuse) {
+            QImage result(480, 180, QImage::Format_ARGB32_Premultiplied);
+            result.fill(Qt::transparent);
+            QPainter painter(&result);
+            painter.setClipRect(24, 28, 420, 90);
+            painter.scale(2., 2.);
+            const QJsonArray row{QJsonArray{"text", QStringLiteral("资料库 Album"), 10.25, y, 14,
+                                           "regular", 0, QJsonArray{220, 170, 70, 1}}};
+            glyphs.commands(painter, row, {}, false, reuse);
+            painter.end();
+            return result;
+        };
+        const auto firstRow = drawRow(20., true);
+        const auto beforeScroll = glyphs.rasterCacheHits();
+        const auto shiftedRow = drawRow(44., true);
+        check(firstRow != shiftedRow && glyphs.rasterCacheHits() > beforeScroll,
+              "moving archive labels reuse pixels across rows");
+        check(shiftedRow == drawRow(44., false), "scroll labels preserve clip and ink at pixel boundaries");
+        glyphs.clearRasterCache();
+        check(glyphs.rasterCacheBytes() == 0, "scroll labels released with raster cache");
+#endif
+
         // 预缩放 HUD 封面缓存：1024×1024 封面画进 34pt@3x（102px）和 rounded-image 56pt@3x 命中缓存且可清理。
         glyphs.clearBlurCache();
         const QJsonArray coverCmds{QJsonArray{"save"}, QJsonArray{"scale", 3., 3.},

@@ -143,7 +143,12 @@ QVariantMap state() {
 }
 
 void setQueue(const QJsonArray &tracks, const QString &mode) {
-    rhineMusicQueue(QJsonDocument(tracks).toJson(QJsonDocument::Compact).constData(), mode.toUtf8().constData());
+    setEncodedQueue(QJsonDocument(tracks).toJson(QJsonDocument::Compact), mode);
+}
+
+void setEncodedQueue(const QByteArray &tracks, const QString &mode) {
+    Q_ASSERT(QThread::isMainThread());
+    rhineMusicQueue(tracks.constData(), mode.toUtf8().constData());
 }
 
 void control(const QString &action, double value) {

@@ -34,6 +34,7 @@ class Engine : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantMap state READ state NOTIFY stateChanged)
     Q_PROPERTY(QVariantList hits READ hits NOTIFY hitsChanged)
+    Q_PROPERTY(QAbstractItemModel *hitModel READ hitModel CONSTANT)
     Q_PROPERTY(QVariantMap performance READ performance NOTIFY stateChanged)
     Q_PROPERTY(bool sceneLayerVisible READ sceneLayerVisible NOTIFY sceneLayerVisibilityChanged)
     Q_PROPERTY(QVariantMap playlistImportState READ playlistImportState NOTIFY playlistImportStateChanged)
@@ -57,6 +58,9 @@ class Engine : public QObject {
     }
     QVariantList hits() const {
         return m_hits;
+    }
+    QAbstractItemModel *hitModel() {
+        return &m_hitModel;
     }
     QJsonObject frame() const {
         return m_frame;
@@ -649,6 +653,7 @@ class Engine : public QObject {
     quint64 m_importSearchGeneration = 0;
     QVariantList m_hits;
     HitsGate m_hitsGate;
+    HitListModel m_hitModel;
     std::function<void()> m_disconnectBlockingCleared;
     QJsonObject m_frame, m_current;
     QJsonArray m_commands;

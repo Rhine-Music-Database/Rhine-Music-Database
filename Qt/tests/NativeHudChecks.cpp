@@ -16548,6 +16548,19 @@ bool checkPluginInstallDeferral(const QString &root, const QJsonObject &content)
         return false;
     }
 
+    HitListModel model;
+    model.publish({1, 2});
+    const QPersistentModelIndex retained(model.index(0));
+    int changes = 0;
+    QObject::connect(&model, &QAbstractItemModel::dataChanged, [&changes] { ++changes; });
+    model.publish({3, 2, 4});
+    model.publish({3});
+    if (!retained.isValid() || retained.data(Qt::UserRole).toInt() != 3 || changes != 1 ||
+        model.rowCount() != 1) {
+        qCritical() << "命中区局部更新不应重置已有行";
+        return false;
+    }
+
     HitsGate gate;
     if (!gate.submit(QVariantList{1}, false) || gate.value() != QVariantList{1}) {
         qCritical() << "空闲时首个命中应当立即发布";

@@ -239,8 +239,17 @@ void Hud::paintCommands(QPainter *painter, const QJsonArray &commands) {
 #endif
 #if defined(Q_OS_DARWIN)
     static const bool cacheText = qEnvironmentVariableIntValue("RHINE_HUD_TEXT_CACHE") == 1;
+    bool scrollText = false;
+#ifdef Q_OS_IOS
+    // 只复用竖屏资料库列表文字，转场、静态层和其他页面保持原绘制方式。
+    scrollText = width() < height() && !m_engine->hudTransitionActive() &&
+                 (!m_engine->hudLayered() || &commands == &m_engine->hudDynamicCommands()) &&
+                 m_engine->frame().value("mode") == "archive" &&
+                 m_engine->state().value("modal").toString().isEmpty();
+#endif
     m_engine->glyphs()->commands(*painter, commands,
-                                 [this](QString key) { return m_engine->host.image(key); }, cacheText);
+                                 [this](QString key) { return m_engine->host.image(key); }, cacheText,
+                                 scrollText);
 #else
     m_engine->glyphs()->commands(*painter, commands,
                                  [this](QString key) { return m_engine->host.image(key); });
@@ -380,12 +389,22 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
             (m_dynamicDirty || inResized) ? pixelRegion(m_pendingDirty, m_fullRepaint || inResized)
                                           : QRect();
         if (!outRegion.isEmpty() || !inRegion.isEmpty()) {
+            auto &paintStats = RhineRender::hudPaintStats();
+            QElapsedTimer profilerHudClock;
+            const bool measureHudPaint = paintStats.measurePaintDuration.load(std::memory_order_relaxed);
+            if (measureHudPaint) {
+                profilerHudClock.start();
+            }
             RhineRender::HotPathTimer hudTimer(RhineRender::hotPathWindow().hudNs);
             RhineRender::hotPathWindow().hudPaints.fetch_add(1);
             RhineRender::hotPathWindow().hudCommands.fetch_add(
                 quint64(m_engine->hudStaticCommands().size() + m_engine->hudDynamicCommands().size()));
             paintLayer(outNode, outRegion, m_engine->hudStaticCommands());
             paintLayer(inNode, inRegion, m_engine->hudDynamicCommands());
+            if (measureHudPaint) {
+                paintStats.paintNanoseconds.fetch_add(quint64(profilerHudClock.nsecsElapsed()),
+                                                      std::memory_order_relaxed);
+            }
         }
         configure(outNode);
         configure(inNode);
@@ -445,6 +464,12 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
             (m_dynamicDirty || fgResized) ? pixelRegion(m_pendingDirty, m_fullRepaint || fgResized)
                                           : QRect();
         if (!staticRegion.isEmpty() || !dynamicRegion.isEmpty()) {
+            auto &paintStats = RhineRender::hudPaintStats();
+            QElapsedTimer profilerHudClock;
+            const bool measureHudPaint = paintStats.measurePaintDuration.load(std::memory_order_relaxed);
+            if (measureHudPaint) {
+                profilerHudClock.start();
+            }
             // 与单层路径同一口径：一帧记一次 paints，命令条数记两段之和，
             // hudNs 覆盖两层的栅格化时间（这才是这一帧真实的 HUD 成本）。
             RhineRender::HotPathTimer hudTimer(RhineRender::hotPathWindow().hudNs);
@@ -454,6 +479,10 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
                         m_engine->hudDynamicCommands().size()));
             paintLayer(background, staticRegion, m_engine->hudStaticCommands());
             paintLayer(foreground, dynamicRegion, m_engine->hudDynamicCommands());
+            if (measureHudPaint) {
+                paintStats.paintNanoseconds.fetch_add(quint64(profilerHudClock.nsecsElapsed()),
+                                                      std::memory_order_relaxed);
+            }
         }
         configure(background);
         configure(foreground);
@@ -488,6 +517,11 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
     }
     if (!region.isEmpty()) {
         auto &stats = RhineRender::hudPaintStats();
+        QElapsedTimer profilerHudClock;
+        const bool measureHudPaint = stats.measurePaintDuration.load(std::memory_order_relaxed);
+        if (measureHudPaint) {
+            profilerHudClock.start();
+        }
         stats.paints.fetch_add(1, std::memory_order_relaxed);
         stats.dirtyPixels.fetch_add(quint64(region.width()) * quint64(region.height()),
                                     std::memory_order_relaxed);
@@ -498,6 +532,10 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
                           double(pixels.height()) / logical.height());
             paint(&painter);
         });
+        if (measureHudPaint) {
+            stats.paintNanoseconds.fetch_add(quint64(profilerHudClock.nsecsElapsed()),
+                                             std::memory_order_relaxed);
+        }
     }
     configure(node);
     // 单层路径没有静态层：把静态层的待绘状态一并清掉，否则 scheduleUpdate 会

@@ -317,7 +317,8 @@ Item {
         scale: overlay.stageScale
         transformOrigin: Item.TopLeft
         Repeater {
-            model: rhine.hits
+            model: overlay.ios && overlay.compactLayout && !rhine.state.modal && !rhine.state.viewer
+                ? rhine.hitModel : rhine.hits
             delegate: Item {
                 id: hitItem
                 required property var modelData
@@ -400,6 +401,8 @@ Item {
                 }
                 MouseArea {
                     id: hitMouse
+                    property string pressedAction: ""
+                    property string pressedLabel: ""
                     anchors.fill: parent
                     enabled: !hitItem.radioOption
                     hoverEnabled: true
@@ -418,6 +421,8 @@ Item {
                         }
                     }
                     onPressed: {
+                        pressedAction = modelData.action;
+                        pressedLabel = modelData.label ?? "";
                         if (!overlay.compactLayout && (modelData.action.startsWith("music:search-tag:") ||
                             modelData.action === "music:search-retry")) {
                             searchInput.forceActiveFocus();
@@ -429,7 +434,9 @@ Item {
                         }
                     }
                     onClicked: {
-                        if (overlay.ios) {
+                        // 复用委托后，滚动或换页可能让同一个索引指向另一首歌。
+                        if (overlay.ios && pressedAction === modelData.action &&
+                            pressedLabel === (modelData.label ?? "")) {
                             rhine.action(modelData.action);
                         }
                     }

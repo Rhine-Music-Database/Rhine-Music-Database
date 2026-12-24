@@ -165,6 +165,9 @@ Engine::Engine(QString path, bool offline, QObject *parent, PlaybackConnection *
             }
             if (owner->m_hitsGate.flush()) {
                 owner->m_hits = owner->m_hitsGate.value();
+#ifdef Q_OS_IOS
+                owner->m_hitModel.publish(owner->m_hits);
+#endif
                 emit owner->hitsChanged();
             }
         });
@@ -2971,6 +2974,8 @@ void Engine::wheel(double x, double y, double delta, bool pixels) {
 // RHINE_STEP_PROBE=1：拆开引擎每拍成本，并区分"干活"与"等待"。
 // 墙钟远大于线程 CPU 时间 => 这一拍是在阻塞（锁、GPU、内存回读），不是算得多。
 static double stepWallSum = 0, stepCpuSum = 0, stepAppSum = 0, stepRestSum = 0;
+static double stepSignatureSum = 0, stepHudDiffSum = 0, stepTextureSnapshotSum = 0;
+static double stepSignatureMax = 0, stepHudDiffMax = 0, stepTextureSnapshotMax = 0;
 static int stepProbeFrames = 0;
 
 static double threadCpuMs() {
@@ -3118,6 +3123,18 @@ void Engine::step(double seconds) {
         // 复用睡眠场景的帧不能沿用上次模拟耗时，否则现场日志会误报瓶颈。
         scene.timings = {};
     }
+    auto &other = scene.timings.other;
+    qint64 lastMark = 0;
+    const auto mark = [&](double &stage, double excludedMs = 0.) {
+        if (frameTimer.isValid()) {
+            const auto now = frameTimer.nsecsElapsed();
+            stage = qMax(0., double(now - lastMark) / 1e6 - excludedMs);
+            lastMark = now;
+        }
+    };
+#if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
+    const double cpuStart = frameTimer.isValid() ? threadCpuMs() : 0.;
+#endif
     ++m_steps;
     if (scene.changed()) {
         ++m_changedSteps;
@@ -3131,6 +3148,7 @@ void Engine::step(double seconds) {
     const bool scenePaused = compactScenePaused();
     const bool keepFrozen = compact && canReuseFrozenScene();
     const bool mustRefreshLayer = sceneLayer() != SceneLayer::Live && !scenePaused;
+    mark(other.prepareMs);
     QElapsedTimer applicationTimer;
     if (frameTimer.isValid()) {
         applicationTimer.start();
@@ -3154,6 +3172,7 @@ void Engine::step(double seconds) {
     if (applicationTimer.isValid()) {
         scene.timings.archiveSyncMs = applicationTimer.nsecsElapsed() / 1e6;
     }
+    mark(other.archiveMs);
     const bool archiveChanged = m_archiveScene && scene.changed();
     const bool reuse =
         scenePaused || (!mustRefreshLayer && m_sceneSleeping && !scene.changed() && !hudTransition);
@@ -3193,6 +3212,7 @@ void Engine::step(double seconds) {
                                         ? m_appleHudGlass->bottomBarInset()
                                         : std::nullopt;
 #endif
+    mark(other.glassPrepareMs);
     if (applicationTimer.isValid()) {
         applicationTimer.restart();
     }
@@ -3219,6 +3239,7 @@ void Engine::step(double seconds) {
         }
     }
 #endif
+    mark(other.glassUpdateMs, scene.timings.applicationMs);
     const auto previousDiscAngle = m_frame.value("discAngle").toDouble();
 #ifdef Q_OS_DARWIN
     const auto previousOrigin = m_frame.value("stats").toObject().value("coordinateOrigin");
@@ -3283,7 +3304,6 @@ void Engine::step(double seconds) {
         // 动画本身约半秒；留一点余量让最后一帧稳定值也能被整窗画出来。
         m_hudTransitionUntilMs = clock.elapsed() + 600;
     }
-    // 删除旧 signature 预构建块（已改用 SceneFrameSignature 结构体快速比对）。
     // FSR3 亚像素抖动：默认关闭；关闭时 frame 里没有 jitter 键，渲染路径与之前完全一致。
     // 相位只在真正产生帧的 step 里推进，按 8 帧循环。
     // 但时间性抗锯齿（FSR3/TAA）本身就是靠相位差累积历史，没有抖动它们只会反复混合
@@ -3320,6 +3340,12 @@ void Engine::step(double seconds) {
         m_frame["temporalReset"] = true;
         m_temporalResetPending = false;
     }
+    mark(other.frameMs);
+    QElapsedTimer signatureTimer;
+    if (frameTimer.isValid()) {
+        signatureTimer.start();
+    }
+    const qint64 signatureProbeStarted = stepProbe ? clock.nsecsElapsed() : 0;
     auto closeEnough = [](double a, double b) { return qAbs(a - b) <= 0.00001; };
     auto closeEnoughArr = [&](const auto &a, const auto &b) {
         for (size_t i = 0; i < a.size(); ++i) {
@@ -3439,6 +3465,11 @@ void Engine::step(double seconds) {
     }
     m_sceneSignatureStruct = std::move(currentSig);
     m_previousBuffers = scene.drawBuffers;
+    if (signatureTimer.isValid()) {
+        scene.timings.engineSignatureMs = signatureTimer.nsecsElapsed() / 1e6;
+    }
+    const double signatureProbeMs =
+        stepProbe ? double(clock.nsecsElapsed() - signatureProbeStarted) / 1e6 : 0.0;
     if (m_stableFrames >= 4 && !scene.changed() && m_frame.value("mode") != "boot" &&
         !m_frame.value("pendingAnimations").toBool()) {
         m_sceneSleeping = true;
@@ -3492,7 +3523,9 @@ void Engine::step(double seconds) {
     const bool layerNeedsDraw = m_hiddenSceneDirty ||
                                 (sceneLayer() != layer && !(layer == SceneLayer::Frozen && keepFrozen));
     setSceneLayer(layer);
+    mark(other.layerMs, scene.timings.engineSignatureMs);
     updateArchiveSpineCovers(sceneLayerVisible() ? m_frame.value("archiveSpines").toArray() : QJsonArray());
+    mark(other.spinesMs);
     m_hasFrozenScene = layer == SceneLayer::Frozen || (layer == SceneLayer::Hidden && keepFrozen);
     if (sceneLayerVisible()) {
         m_hiddenSceneDirty = false;
@@ -3557,14 +3590,30 @@ void Engine::step(double seconds) {
     }
     // C03：每次 step 更新准入快照，静止时由准入计时器更新。synchronize() 拿到的就是这份快照，不再对每个条目
     // 重新赋值 admitted——那会让整块 QHash 每帧 detach 一遍。
+    mark(other.coversMs);
+    QElapsedTimer textureSnapshotTimer;
+    if (frameTimer.isValid()) {
+        textureSnapshotTimer.start();
+    }
+    const qint64 textureSnapshotProbeStarted = stepProbe ? clock.nsecsElapsed() : 0;
     m_musicTextureSnapshot.clear();
     for (auto it = m_musicTextures.cbegin(); it != m_musicTextures.cend(); ++it) {
         auto entry = it.value();
         entry.admitted = m_admission.isAdmitted(it.key());
         m_musicTextureSnapshot.insert(it.key(), entry);
     }
+    const double textureSnapshotProbeMs =
+        stepProbe ? double(clock.nsecsElapsed() - textureSnapshotProbeStarted) / 1e6 : 0.0;
+    if (textureSnapshotTimer.isValid()) {
+        scene.timings.musicTextureSnapshotMs = textureSnapshotTimer.nsecsElapsed() / 1e6;
+    }
     auto commands = stepped.commands;
     bool hudChanged = true;
+    QElapsedTimer hudDirtyTimer;
+    if (frameTimer.isValid()) {
+        hudDirtyTimer.start();
+    }
+    const qint64 hudDiffProbeStarted = stepProbe ? clock.nsecsElapsed() : 0;
 #if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
     const double stageWidth = m_height > 0 ? m_width / (m_height / 1080) : 1920;
     const QSizeF stageSize(stageWidth, 1080);
@@ -3695,6 +3744,10 @@ void Engine::step(double seconds) {
         m_hudDirtyFull = true;
 #endif
     }
+    const double hudDiffProbeMs = stepProbe ? double(clock.nsecsElapsed() - hudDiffProbeStarted) / 1e6 : 0.0;
+    if (hudDirtyTimer.isValid()) {
+        scene.timings.hudDirtyCheckMs = hudDirtyTimer.nsecsElapsed() / 1e6;
+    }
     if (hudChanged) {
         m_commands = commands;
         ++m_hudUpdates;
@@ -3716,6 +3769,7 @@ void Engine::step(double seconds) {
     if (hudChanged || hudArtworkChanged || (!compact && (clock.elapsed() < m_hudTransitionUntilMs || m_detailGrace))) {
         publishHudFrame();
     }
+    mark(other.hudPublishMs, scene.timings.musicTextureSnapshotMs + scene.timings.hudDirtyCheckMs);
     if (visualChanged && sceneLayerVisible()) {
         ++m_sceneUpdates;
     }
@@ -3733,6 +3787,7 @@ void Engine::step(double seconds) {
             app->hud.playStartupSound();
         }
     }
+    mark(other.scenePublishMs);
     auto state = stepped.state.toVariantMap();
     if (state != m_state) {
         m_state = state;
@@ -3743,13 +3798,22 @@ void Engine::step(double seconds) {
         }
         emit stateChanged();
     }
+    mark(other.stateMs);
     auto hits = app->hud.hits.toVariantList();
     if (m_hitsGate.submit(hits, PluginControl::synchronousBlockingDepth() > 0)) {
         m_hits = m_hitsGate.value();
+#ifdef Q_OS_IOS
+        m_hitModel.publish(m_hits);
+#endif
         emit hitsChanged();
     }
-    if (scene.isProfiling()) {
-        scene.timings.engineMs = frameTimer.nsecsElapsed() / 1000000.;
+    if (frameTimer.isValid()) {
+        mark(other.hitsMs);
+        scene.timings.engineMs = double(lastMark) / 1e6;
+        other.wallMs = scene.timings.engineMs;
+#if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
+        other.threadCpuMs = threadCpuMs() - cpuStart;
+#endif
     }
     emit updated();
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
@@ -3760,6 +3824,12 @@ void Engine::step(double seconds) {
         stepCpuSum += cpu;
         stepAppSum += stepAppMs;
         stepRestSum += wall - stepAppMs;
+        stepSignatureSum += signatureProbeMs;
+        stepHudDiffSum += hudDiffProbeMs;
+        stepTextureSnapshotSum += textureSnapshotProbeMs;
+        stepSignatureMax = std::max(stepSignatureMax, signatureProbeMs);
+        stepHudDiffMax = std::max(stepHudDiffMax, hudDiffProbeMs);
+        stepTextureSnapshotMax = std::max(stepTextureSnapshotMax, textureSnapshotProbeMs);
         if (++stepProbeFrames >= 60) {
             const double n = stepProbeFrames;
             qInfo().noquote()
@@ -3769,7 +3839,18 @@ void Engine::step(double seconds) {
                        .arg(stepRestSum / n, 0, 'f', 2)
                        .arg(stepCpuSum / n, 0, 'f', 2)
                        .arg((stepWallSum - stepCpuSum) / n, 0, 'f', 2);
+            qInfo().noquote()
+                << QStringLiteral("step 分段: 场景签名 %1 ms/峰%2 | HUD 脏区 %3 ms/峰%4 | "
+                                  "音乐纹理快照 %5 ms/峰%6")
+                       .arg(stepSignatureSum / n, 0, 'f', 3)
+                       .arg(stepSignatureMax, 0, 'f', 3)
+                       .arg(stepHudDiffSum / n, 0, 'f', 3)
+                       .arg(stepHudDiffMax, 0, 'f', 3)
+                       .arg(stepTextureSnapshotSum / n, 0, 'f', 3)
+                       .arg(stepTextureSnapshotMax, 0, 'f', 3);
             stepWallSum = stepCpuSum = stepAppSum = stepRestSum = 0;
+            stepSignatureSum = stepHudDiffSum = stepTextureSnapshotSum = 0;
+            stepSignatureMax = stepHudDiffMax = stepTextureSnapshotMax = 0;
             stepProbeFrames = 0;
         }
     }

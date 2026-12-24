@@ -42,6 +42,7 @@
 #include "DiscLabelCache.h"
 #include "Engine.h"
 #include "Glyphs.h"
+#include "ProcessMetrics.h"
 #include <QDateTime>
 #include <QFile>
 #include <QJsonDocument>
@@ -2955,7 +2956,7 @@ class Renderer {
      */
     RhineRender::MemorySample memorySample() const {
         RhineRender::MemorySample sample;
-        sample.rssBytes = RhineRender::residentBytes();
+        sample.rssBytes = readProcessMetrics().residentBytes;
         sample.heapBytes = RhineRender::heapInUseBytes();
         sample.labels = int(labels.size());
         sample.covers = int(covers.size());
@@ -4314,6 +4315,7 @@ class Renderer {
         static const bool traceCpu = qEnvironmentVariableIntValue("RHINE_SCENE_CPU_TRACE") > 0;
         QElapsedTimer traceClock;
         qint64 traceLast = 0;
+        double resourceUpdateMs = 0.;
         if (traceCpu) {
             traceClock.start();
         }
@@ -4597,7 +4599,11 @@ class Renderer {
 #ifdef Q_OS_LINUX
         const QRhiBuffer *arenaBuffer = nullptr;
 #endif
+        const qint64 resourceUpdateStarted = traceCpu ? traceClock.nsecsElapsed() : 0;
         submitResourceUpdates(cb);
+        if (traceCpu) {
+            resourceUpdateMs = double(traceClock.nsecsElapsed() - resourceUpdateStarted) / 1e6;
+        }
         const auto background = cameraData.valid ? cameraData.background : vector(frame["background"]);
         if (vkProbe) {
             ++vkWindow.passes;
@@ -4765,11 +4771,12 @@ class Renderer {
         composite(cb, finalTarget ? finalTarget : target.rt);
         const double compositeMs = markCpu();
         if (traceCpu && traceLast >= 7'000'000) {
-            qInfo("scene_cpu epoch=%lld frame=%d total=%.3f setup=%.3f covers=%.3f labels=%.3f "
+            qInfo("scene_cpu epoch=%lld frame=%d total=%.3f setup=%.3f covers=%.3f uploadSubmit=%.3f labels=%.3f "
                   "spines=%.3f prepare=%.3f batch=%.3f begin=%.3f geometry=%.3f end=%.3f composite=%.3f "
                   "pipelines=%lld poolChanged=%d draws=%lld overview=%.4f",
                   static_cast<long long>(QDateTime::currentMSecsSinceEpoch()), frameIndex, traceLast / 1e6,
-                  setupMs, coversMs, archiveLabelsMs, archiveSpinesMs, prepareMs, batchMs, beginPassMs,
+                  setupMs, coversMs, resourceUpdateMs, archiveLabelsMs, archiveSpinesMs, prepareMs, batchMs,
+                  beginPassMs,
                   geometryMs, endPassMs, compositeMs, static_cast<long long>(pipelinesLive) -
                       static_cast<long long>(initialPipelines),
                   int(initialPool != instancePool.buffer), static_cast<long long>(data.size()),
