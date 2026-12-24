@@ -14,6 +14,7 @@ import rhine.music.database.porting.GalleryChannel
 import rhine.music.database.porting.MediaKitChannel
 import rhine.music.database.porting.MediaSessionChannel
 import rhine.music.database.porting.PluginBridgeChannel
+import rhine.music.database.lite.StatusBarLyricsSettingsEngine
 
 /** 两套宿主只共用非场景通道，业务 Activity 与返回路由各自独立。 */
 abstract class ModeFlutterActivity : FlutterActivity() {
@@ -23,6 +24,7 @@ abstract class ModeFlutterActivity : FlutterActivity() {
     private var messenger: BinaryMessenger? = null
     private var modeChannel: MethodChannel? = null
     private var statusBarLyricsChannel: StatusBarLyricsChannel? = null
+    private var settingsEngineWarmupScheduled = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // 进程重建或最近任务恢复时没有当次会话；先回 Flutter 入口，不能直接起业务界面。
@@ -78,6 +80,15 @@ abstract class ModeFlutterActivity : FlutterActivity() {
         modeChannel = null
         ModeLaunchSession.detach(this)
         super.onDestroy()
+    }
+
+    override fun onFlutterUiDisplayed() {
+        super.onFlutterUiDisplayed()
+        if (!installStatusBarLyrics || settingsEngineWarmupScheduled) {
+            return
+        }
+        settingsEngineWarmupScheduled = true
+        StatusBarLyricsSettingsEngine.scheduleWarmUp(applicationContext)
     }
 
     override fun onRequestPermissionsResult(

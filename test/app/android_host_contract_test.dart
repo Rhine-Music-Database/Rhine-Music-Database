@@ -490,8 +490,11 @@ void main() {
       );
       expect(
         statusBarLyricsActivity,
-        contains('getDartEntrypointFunctionName(): String = "statusBarLyricsMain"'),
+        contains('StatusBarLyricsSettingsEngine.DART_ENTRYPOINT'),
       );
+      expect(statusBarLyricsActivity, contains('provideFlutterEngine'));
+      expect(statusBarLyricsActivity, contains('StatusBarLyricsSettingsEngine.bind'));
+      expect(statusBarLyricsActivity, contains('StatusBarLyricsSettingsEngine.unbind'));
       expect(statusBarLyricsActivity, contains('channel?.onActivityResult'));
       expect(_source('lib/android_entrypoints.dart'), contains('statusBarLyricsMain'));
       final String modeHost =
@@ -500,7 +503,25 @@ void main() {
           ));
       expect(modeHost, contains('StatusBarLyricsChannel.install'));
       expect(modeHost, contains('statusBarLyricsChannel?.dispose()'));
+      expect(modeHost, contains('StatusBarLyricsSettingsEngine.scheduleWarmUp'));
+      final String settingsEngine =
+          _stripKotlinComments(_source(
+            'android/app/src/main/kotlin/rhine/music/database/lite/StatusBarLyricsSettingsEngine.kt',
+          ));
+      expect(
+        settingsEngine,
+        contains('const val DART_ENTRYPOINT = "statusBarLyricsMain"'),
+      );
+      expect(settingsEngine, contains('executeDartEntrypoint'));
+      expect(statusBarLyricsChannel, contains('fun bind(activity: Activity)'));
+      expect(statusBarLyricsChannel, contains('fun unbind(activity: Activity)'));
       expect(lite, contains('installStatusBarLyrics: Boolean = true'));
+
+      final String lyricsMain = _source(
+        'lib/lite/status_bar_lyrics_main.dart',
+      );
+      expect(lyricsMain, contains('WidgetsBindingObserver'));
+      expect(lyricsMain, contains('preferences.reload()'));
     });
 
     test('status bar lyrics propagates typed native failures instead of a canned error', () {
@@ -509,6 +530,7 @@ void main() {
         'permission_settings_unavailable',
         'permission_settings_security',
         'permission_request_busy',
+        'activity_unavailable',
         'bad_args',
       ]) {
         expect(statusBarLyricsChannel, contains('"$code"'), reason: code);

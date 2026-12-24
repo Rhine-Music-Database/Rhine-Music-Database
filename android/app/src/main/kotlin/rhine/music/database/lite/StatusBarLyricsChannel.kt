@@ -2,6 +2,7 @@ package rhine.music.database.lite
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -16,13 +17,17 @@ import kotlin.math.roundToInt
  * Dart ↔ Android 的状态栏歌词桥。
  *
  * 主 Lite 引擎用 `updateLyrics` 推当前行；独立设置 Activity 用配置/开关方法。
+ * 设置页引擎会提前预热，因此 Activity 在引擎启动后再绑定/解绑；只有权限申请
+ * 和跨 Activity 跳转需要当前 Activity，其余配置读写只依赖 Application Context。
  * 所有失败都携带原始异常类型和消息返回 PlatformException，不在 Dart 侧收敛成
  * 单一固定文案。
  */
 internal class StatusBarLyricsChannel private constructor(
-    private val activity: Activity,
+    context: Context,
     private val overlay: StatusBarLyricsOverlay,
 ) : MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
+    private val appContext = context.applicationContext
+    private var activity: Activity? = null
     private var methodChannel: MethodChannel? = null
     private var eventChannel: EventChannel? = null
     private var eventSink: EventChannel.EventSink? = null
@@ -31,6 +36,23 @@ internal class StatusBarLyricsChannel private constructor(
 
     private val configListener: (StatusBarLyricsConfig) -> Unit = {
         emitConfig()
+    }
+
+    fun bind(activity: Activity) {
+        this.activity = activity
+    }
+
+    fun unbind(activity: Activity) {
+        if (this.activity !== activity) {
+            return
+        }
+        this.activity = null
+        pendingPermissionResult?.error(
+            "activity_destroyed",
+            "设置页在悬浮窗权限返回前已关闭",
+            null,
+        )
+        pendingPermissionResult = null
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -99,7 +121,8 @@ internal class StatusBarLyricsChannel private constructor(
     }
 
     private fun launchOverlayPermissionSettings() {
-        val packageUri = Uri.parse("package:${activity.packageName}")
+        val host = requireActivity("发起悬浮窗权限申请")
+        val packageUri = Uri.parse("package:${appContext.packageName}")
         val intents = listOf(
             Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, packageUri),
             Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION),
@@ -108,7 +131,7 @@ internal class StatusBarLyricsChannel private constructor(
         var firstFailure: Throwable? = null
         for (intent in intents) {
             try {
-                activity.startActivityForResult(intent, REQUEST_OVERLAY_PERMISSION)
+                host.startActivityForResult(intent, REQUEST_OVERLAY_PERMISSION)
                 return
             } catch (error: Throwable) {
                 if (firstFailure == null) {
@@ -259,8 +282,9 @@ internal class StatusBarLyricsChannel private constructor(
 
     private fun handleOpenSettings(result: MethodChannel.Result) {
         try {
-            val intent = Intent(activity, StatusBarLyricsActivity::class.java)
-            activity.startActivity(intent)
+            val host = requireActivity("打开状态栏歌词设置页")
+            val intent = Intent(host, StatusBarLyricsActivity::class.java)
+            host.startActivity(intent)
             result.success(true)
         } catch (error: Throwable) {
             throw StatusBarLyricsException(
@@ -270,6 +294,13 @@ internal class StatusBarLyricsChannel private constructor(
                 cause = error,
             )
         }
+    }
+
+    private fun requireActivity(action: String): Activity {
+        return activity ?: throw StatusBarLyricsException(
+            code = "activity_unavailable",
+            message = "当前没有可用于${action}的 Activity",
+        )
     }
 
     private fun optionalFloat(arguments: Map<*, *>, key: String): Float? {
@@ -377,6 +408,7 @@ internal class StatusBarLyricsChannel private constructor(
 
     fun dispose() {
         disposed = true
+        activity = null
         pendingPermissionResult?.error(
             "activity_destroyed",
             "设置页在悬浮窗权限返回前已关闭",
@@ -400,10 +432,18 @@ internal class StatusBarLyricsChannel private constructor(
         fun install(
             activity: Activity,
             messenger: BinaryMessenger,
+        ): StatusBarLyricsChannel = install(
+            context = activity.applicationContext,
+            messenger = messenger,
+        ).also { it.bind(activity) }
+
+        fun install(
+            context: Context,
+            messenger: BinaryMessenger,
         ): StatusBarLyricsChannel {
             val channel = StatusBarLyricsChannel(
-                activity = activity,
-                overlay = StatusBarLyricsOverlay.get(activity.applicationContext),
+                context = context.applicationContext,
+                overlay = StatusBarLyricsOverlay.get(context.applicationContext),
             )
             channel.methodChannel = MethodChannel(messenger, METHOD_CHANNEL).apply {
                 setMethodCallHandler(channel)

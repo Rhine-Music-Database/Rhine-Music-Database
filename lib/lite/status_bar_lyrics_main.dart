@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -16,7 +18,8 @@ Future<void> main() async {
   try {
     final SharedPreferences preferences = await SharedPreferences.getInstance();
     dark =
-        preferences.getString('${basicSettingsPreferencePrefix}theme') == 'dark';
+        preferences.getString('${basicSettingsPreferencePrefix}theme') ==
+        'dark';
     final int? scale = int.tryParse(
       preferences.getString('${basicSettingsPreferencePrefix}lite-ui-scale') ??
           '',
@@ -33,7 +36,7 @@ Future<void> main() async {
   runApp(StatusBarLyricsApp(dark: dark, uiScale: uiScale));
 }
 
-class StatusBarLyricsApp extends StatelessWidget {
+class StatusBarLyricsApp extends StatefulWidget {
   const StatusBarLyricsApp({
     super.key,
     required this.dark,
@@ -46,20 +49,82 @@ class StatusBarLyricsApp extends StatelessWidget {
   final StatusBarLyricsPort? port;
 
   @override
+  State<StatusBarLyricsApp> createState() => _StatusBarLyricsAppState();
+}
+
+class _StatusBarLyricsAppState extends State<StatusBarLyricsApp>
+    with WidgetsBindingObserver {
+  late final StatusBarLyricsPort _port =
+      widget.port ?? MethodChannelStatusBarLyricsPort();
+  late bool _dark = widget.dark;
+  late double _uiScale = widget.uiScale;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_refreshAppearance());
+    }
+  }
+
+  Future<void> _refreshAppearance() async {
+    bool dark = _dark;
+    double uiScale = _uiScale;
+    try {
+      final SharedPreferences preferences =
+          await SharedPreferences.getInstance();
+      await preferences.reload();
+      dark =
+          preferences.getString('${basicSettingsPreferencePrefix}theme') ==
+          'dark';
+      final int? scale = int.tryParse(
+        preferences.getString(
+              '${basicSettingsPreferencePrefix}lite-ui-scale',
+            ) ??
+            '',
+      );
+      if (scale != null) {
+        uiScale = scale.clamp(50, 300) / 100;
+      }
+    } on Object {
+      // 刷新失败时保持当前外观，不阻塞设置页交互。
+    }
+    if (!mounted) return;
+    SystemChrome.setSystemUIOverlayStyle(
+      dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+    );
+    if (_dark != dark || _uiScale != uiScale) {
+      setState(() {
+        _dark = dark;
+        _uiScale = uiScale;
+      });
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final StatusBarLyricsPort lyricsPort =
-        port ?? MethodChannelStatusBarLyricsPort();
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       theme: LitePalette.light.theme(Brightness.light),
       darkTheme: LitePalette.dark.theme(Brightness.dark),
-      themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+      themeMode: _dark ? ThemeMode.dark : ThemeMode.light,
       builder: (BuildContext context, Widget? child) =>
           LiteDisplayScaleViewport(
-            scale: uiScale,
+            scale: _uiScale,
             child: child ?? const SizedBox.shrink(),
           ),
-      home: StatusBarLyricsPage(port: lyricsPort),
+      home: StatusBarLyricsPage(port: _port),
     );
   }
 }
