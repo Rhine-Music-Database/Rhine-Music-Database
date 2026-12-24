@@ -135,7 +135,7 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         auto paper = c.paper;
         paper[3] = c.glass() ? .93 : .88;
         c.commands.append(
-            QJsonArray{"vertical-mask", paper, 0, maskStart, 393, maskEnd - maskStart, fadeHeight});
+            QJsonArray{"vertical-mask", paper, 0, maskStart, m_pageWidth, maskEnd - maskStart, fadeHeight});
     }
     // 返回时选择状态会先复位。3D 刻度在俯瞰进度降到 .06 后才完全透明，
     // 保持遮罩直到这一刻，再用相机剩余的收束过程淡出。
@@ -145,7 +145,7 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         constexpr double topEnd = titleY + 64.;
         auto paper = c.paper;
         paper[3] = overview ? 1. : std::min(1., progress / .06);
-        c.commands.append(QJsonArray{"vertical-mask", paper, 0, 0, 393, topEnd, -topFade});
+        c.commands.append(QJsonArray{"vertical-mask", paper, 0, 0, m_pageWidth, topEnd, -topFade});
     }
 #ifndef Q_OS_IOS
     if (c.glass()) {
@@ -326,10 +326,26 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
     }
     m_archiveReleaseRequested = false;
     if (m_archiveCurve) {
-        m_archiveOffset = m_archiveCurve->sample(m_time)[0];
+        m_archiveOffset = std::clamp(m_archiveCurve->sample(m_time)[0], 0., maximum);
+        const int curveSelected =
+            rows.isEmpty() ? -1 : std::clamp(int(std::lround(m_archiveOffset / ArchiveRowHeight)), 0, int(rows.size()) - 1);
+        if (curveSelected != m_archiveSelected) {
+            m_archiveSelected = curveSelected;
+            m_archiveSelection = curveSelected;
+        }
         if (m_time >= m_archiveCurve->start + m_archiveCurve->duration) {
-            m_archiveOffset = targetOffset;
+            // 落点以曲线终值为准，支持灵动岛返回顶部等显式滚动终点。
+            const double endValue = m_archiveCurve->sample(m_archiveCurve->start + m_archiveCurve->duration)[0];
+            const double curveTarget =
+                std::clamp(std::round(endValue / ArchiveRowHeight) * ArchiveRowHeight, 0., maximum);
+            m_archiveOffset = curveTarget;
             m_archiveCurve.reset();
+            const int finalSelected =
+                rows.isEmpty() ? -1 : std::clamp(int(std::lround(curveTarget / ArchiveRowHeight)), 0, int(rows.size()) - 1);
+            if (finalSelected != m_archiveSelected) {
+                m_archiveSelected = finalSelected;
+                m_archiveSelection = finalSelected;
+            }
         }
     }
     const double offsetRows = m_archiveOffset / ArchiveRowHeight;
@@ -1339,7 +1355,7 @@ double ResponsiveHudLayout::qualityPage(ResponsiveHudCanvas &c, const QJsonObjec
 
     const double panel = top + 146.;
     if (glass) {
-        c.fill({0, panel, 393, m_height - panel}, {.06, .10, .14, .57});
+        c.fill({0, panel, m_pageWidth, m_height - panel}, {.06, .10, .14, .57});
     }
     c.fill({22, panel, 349, 1}, glass ? c.line : c.ink);
     c.text(m_quality.systemManaged ? "设置 → App → 音乐 → 音频质量" : "音质偏好", 22, panel + 20, 14,

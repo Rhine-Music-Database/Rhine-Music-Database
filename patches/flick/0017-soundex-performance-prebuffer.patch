@@ -1,0 +1,1349 @@
+diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
+index 985f0701..188b2da0 100644
+--- a/rust/src/audio/engine.rs
++++ b/rust/src/audio/engine.rs
+@@ -928,9 +928,11 @@ impl AudioCallbackData {
+     }
+ 
+     pub(crate) fn reset_soundex(&self) {
+-        if let Some(processor) = self.soundex.lock().as_mut() {
+-            processor.reset();
+-        }
++        // The audio callback owns the processor state. Bumping the shared
++        // generation schedules a reset on the next processed block instead of
++        // taking the processor mutex from the command thread, where a
++        // concurrent try_lock miss would bypass one block of reconstruction.
++        crate::audio::soundex::request_reset();
+     }
+ 
+     /// Publish already prepared coefficients without touching the live EQ.
+@@ -4397,18 +4399,9 @@ fn process_dsp_effects(data: &AudioCallbackData, output: &mut [f32], channels: u
+     {
+         match data.soundex.try_lock() {
+             Some(mut processor) => {
+-                let needs_rebuild = processor
+-                    .as_ref()
+-                    .map_or(true, |processor| processor.sample_rate() != output_rate);
+-                if needs_rebuild
+-                    && crate::audio::soundex::model_available()
+-                {
+-                    *processor = crate::audio::soundex::create_processor_for_output(
+-                        output_rate,
+-                        channels,
+-                    );
+-                }
+-                if let Some(processor) = processor.as_mut() {
++                if let Some(processor) = processor.as_mut().filter(|processor| {
++                    processor.sample_rate() == output_rate
++                }) {
+                     if processor.process(output).is_err() {
+                         data.dsp_skipped_soundex.fetch_add(1, Ordering::Relaxed);
+                     }
+diff --git a/rust/src/audio/soundex.rs b/rust/src/audio/soundex.rs
+index 78718e12..adff838a 100644
+--- a/rust/src/audio/soundex.rs
++++ b/rust/src/audio/soundex.rs
+@@ -309,6 +309,125 @@ fn dot(left: &[f32], right: &[f32]) -> f32 {
+     }
+ }
+ 
++#[cfg(not(target_arch = "aarch64"))]
++fn dot_pair(weight: &[f32], left: &[f32], right: &[f32]) -> (f32, f32) {
++    debug_assert_eq!(weight.len(), left.len());
++    debug_assert_eq!(weight.len(), right.len());
++    let mut left_acc = [0.0f32; 4];
++    let mut right_acc = [0.0f32; 4];
++    let chunks = weight.len() / 4;
++    for index in 0..chunks {
++        let offset = index * 4;
++        for lane in 0..4 {
++            let weight_value = weight[offset + lane];
++            left_acc[lane] += weight_value * left[offset + lane];
++            right_acc[lane] += weight_value * right[offset + lane];
++        }
++    }
++    let mut left_sum = (left_acc[0] + left_acc[1]) + (left_acc[2] + left_acc[3]);
++    let mut right_sum = (right_acc[0] + right_acc[1]) + (right_acc[2] + right_acc[3]);
++    for index in chunks * 4..weight.len() {
++        let weight_value = weight[index];
++        left_sum += weight_value * left[index];
++        right_sum += weight_value * right[index];
++    }
++    (left_sum, right_sum)
++}
++
++#[cfg(target_arch = "aarch64")]
++fn dot_pair(weight: &[f32], left: &[f32], right: &[f32]) -> (f32, f32) {
++    use std::arch::aarch64::*;
++    debug_assert_eq!(weight.len(), left.len());
++    debug_assert_eq!(weight.len(), right.len());
++    let count = weight.len().min(left.len()).min(right.len());
++    let weight_ptr = weight.as_ptr();
++    let left_ptr = left.as_ptr();
++    let right_ptr = right.as_ptr();
++    unsafe {
++        let mut left0 = vdupq_n_f32(0.0);
++        let mut left1 = vdupq_n_f32(0.0);
++        let mut left2 = vdupq_n_f32(0.0);
++        let mut left3 = vdupq_n_f32(0.0);
++        let mut right0 = vdupq_n_f32(0.0);
++        let mut right1 = vdupq_n_f32(0.0);
++        let mut right2 = vdupq_n_f32(0.0);
++        let mut right3 = vdupq_n_f32(0.0);
++        let mut index = 0usize;
++        while index + 16 <= count {
++            let w0 = vld1q_f32(weight_ptr.add(index));
++            let w1 = vld1q_f32(weight_ptr.add(index + 4));
++            let w2 = vld1q_f32(weight_ptr.add(index + 8));
++            let w3 = vld1q_f32(weight_ptr.add(index + 12));
++            left0 = vfmaq_f32(left0, w0, vld1q_f32(left_ptr.add(index)));
++            left1 = vfmaq_f32(left1, w1, vld1q_f32(left_ptr.add(index + 4)));
++            left2 = vfmaq_f32(left2, w2, vld1q_f32(left_ptr.add(index + 8)));
++            left3 = vfmaq_f32(left3, w3, vld1q_f32(left_ptr.add(index + 12)));
++            right0 = vfmaq_f32(right0, w0, vld1q_f32(right_ptr.add(index)));
++            right1 = vfmaq_f32(right1, w1, vld1q_f32(right_ptr.add(index + 4)));
++            right2 = vfmaq_f32(right2, w2, vld1q_f32(right_ptr.add(index + 8)));
++            right3 = vfmaq_f32(right3, w3, vld1q_f32(right_ptr.add(index + 12)));
++            index += 16;
++        }
++        while index + 4 <= count {
++            let w0 = vld1q_f32(weight_ptr.add(index));
++            left0 = vfmaq_f32(left0, w0, vld1q_f32(left_ptr.add(index)));
++            right0 = vfmaq_f32(right0, w0, vld1q_f32(right_ptr.add(index)));
++            index += 4;
++        }
++        let left_total = vaddq_f32(vaddq_f32(left0, left1), vaddq_f32(left2, left3));
++        let right_total = vaddq_f32(vaddq_f32(right0, right1), vaddq_f32(right2, right3));
++        let mut left_sum = vaddvq_f32(left_total);
++        let mut right_sum = vaddvq_f32(right_total);
++        while index < count {
++            let weight_value = *weight_ptr.add(index);
++            left_sum += weight_value * *left_ptr.add(index);
++            right_sum += weight_value * *right_ptr.add(index);
++            index += 1;
++        }
++        (left_sum, right_sum)
++    }
++}
++
++fn linear_pair(
++    left_out: &mut [f32],
++    right_out: &mut [f32],
++    left_input: &[f32],
++    right_input: &[f32],
++    weight: &[f32],
++    bias: &[f32],
++) {
++    linear_pair_range(
++        left_out,
++        right_out,
++        left_input,
++        right_input,
++        weight,
++        bias,
++        0..left_out.len(),
++    );
++}
++
++#[allow(clippy::too_many_arguments)]
++fn linear_pair_range(
++    left_out: &mut [f32],
++    right_out: &mut [f32],
++    left_input: &[f32],
++    right_input: &[f32],
++    weight: &[f32],
++    bias: &[f32],
++    rows: std::ops::Range<usize>,
++) {
++    let input_len = left_input.len();
++    debug_assert_eq!(input_len, right_input.len());
++    for index in rows {
++        let row = &weight[index * input_len..(index + 1) * input_len];
++        let (left_value, right_value) = dot_pair(row, left_input, right_input);
++        left_out[index] = left_value + bias[index];
++        right_out[index] = right_value + bias[index];
++    }
++}
++
++#[allow(dead_code)]
+ fn linear(out: &mut [f32], input: &[f32], weight: &[f32], bias: &[f32]) {
+     let input_len = input.len();
+     for (index, value) in out.iter_mut().enumerate() {
+@@ -418,7 +537,6 @@ impl FftContext {
+ struct Work {
+     dry_re: [f32; FREQ_BINS],
+     dry_im: [f32; FREQ_BINS],
+-    raw_db: [f32; FREQ_BINS],
+     real: [f32; FREQ_BINS],
+     imag: [f32; FREQ_BINS],
+     cos_p: [f32; FREQ_BINS],
+@@ -426,10 +544,8 @@ struct Work {
+     mag: [f32; FREQ_BINS],
+     real_comp: [f32; FREQ_BINS],
+     imag_comp: [f32; FREQ_BINS],
++    low_rms: f32,
+     db_norm: [f32; FREQ_BINS],
+-    prev_db: [f32; FREQ_BINS],
+-    prev_re: [f32; FREQ_BINS],
+-    prev_im: [f32; FREQ_BINS],
+     pos_flux: [f32; FREQ_BINS],
+     coh_re: [f32; FREQ_BINS],
+     coh_im: [f32; FREQ_BINS],
+@@ -464,7 +580,6 @@ impl Work {
+         Self {
+             dry_re: [0.0; FREQ_BINS],
+             dry_im: [0.0; FREQ_BINS],
+-            raw_db: [0.0; FREQ_BINS],
+             real: [0.0; FREQ_BINS],
+             imag: [0.0; FREQ_BINS],
+             cos_p: [0.0; FREQ_BINS],
+@@ -472,10 +587,8 @@ impl Work {
+             mag: [0.0; FREQ_BINS],
+             real_comp: [0.0; FREQ_BINS],
+             imag_comp: [0.0; FREQ_BINS],
++            low_rms: 0.0,
+             db_norm: [0.0; FREQ_BINS],
+-            prev_db: [0.0; FREQ_BINS],
+-            prev_re: [0.0; FREQ_BINS],
+-            prev_im: [0.0; FREQ_BINS],
+             pos_flux: [0.0; FREQ_BINS],
+             coh_re: [0.0; FREQ_BINS],
+             coh_im: [0.0; FREQ_BINS],
+@@ -514,7 +627,7 @@ pub struct SoundExStream {
+     stft_fft_size: usize,
+     stft_bins: usize,
+     fft: FftContext,
+-    work: Work,
++    works: [Work; 2],
+     hann: Vec<f32>,
+     wola_norm: Vec<f32>,
+     feature_gain: [f32; FREQ_BINS],
+@@ -522,7 +635,11 @@ pub struct SoundExStream {
+     high_support: [f32; FREQ_BINS],
+     valid_imag: [f32; FREQ_BINS],
+     carrier_src: [usize; FREQ_BINS],
++    recon_start: usize,
++    recon_end: usize,
+     windows: [Vec<f32>; 2],
++    high_re: [Vec<f32>; 2],
++    high_im: [Vec<f32>; 2],
+     states: [Vec<f32>; 2],
+     overlap: [Vec<f32>; 2],
+     hop_scratch: [Vec<f32>; 2],
+@@ -586,6 +703,15 @@ impl SoundExStream {
+                 12 + ((index - 18) % 24)
+             };
+         }
++        let recon_start = mix_weight
++            .iter()
++            .position(|weight| *weight > 0.0)
++            .unwrap_or(FREQ_BINS);
++        let recon_end = mix_weight
++            .iter()
++            .rposition(|weight| *weight > 0.0)
++            .map_or(recon_start, |index| index + 1);
++        let high_bins = stft_bins.saturating_sub(FREQ_BINS);
+         let queue_capacity = (stft_hop * 4).max(QUEUE_CAPACITY);
+         let mut stream = Self {
+             model,
+@@ -594,7 +720,7 @@ impl SoundExStream {
+             stft_fft_size,
+             stft_bins,
+             fft: FftContext::new(stft_fft_size),
+-            work: Work::new(),
++            works: [Work::new(), Work::new()],
+             hann,
+             wola_norm,
+             feature_gain,
+@@ -602,7 +728,11 @@ impl SoundExStream {
+             high_support,
+             valid_imag,
+             carrier_src,
++            recon_start,
++            recon_end,
+             windows: [vec![0.0; stft_fft_size], vec![0.0; stft_fft_size]],
++            high_re: [vec![0.0; high_bins], vec![0.0; high_bins]],
++            high_im: [vec![0.0; high_bins], vec![0.0; high_bins]],
+             states: [vec![0.0; STATE_SIZE], vec![0.0; STATE_SIZE]],
+             overlap: [vec![0.0; stft_hop], vec![0.0; stft_hop]],
+             hop_scratch: [vec![0.0; stft_hop], vec![0.0; stft_hop]],
+@@ -626,6 +756,12 @@ impl SoundExStream {
+         for window in &mut self.windows {
+             window.fill(0.0);
+         }
++        for values in &mut self.high_re {
++            values.fill(0.0);
++        }
++        for values in &mut self.high_im {
++            values.fill(0.0);
++        }
+         for state in &mut self.states {
+             state.fill(0.0);
+         }
+@@ -695,8 +831,95 @@ impl SoundExStream {
+         let mut right = std::mem::take(&mut self.hop_scratch[1]);
+         let result = (|| -> Result<(), SoundExError> {
+             let had_previous = self.have_previous_frame;
+-            self.process_channel_hop(0, had_previous, &mut left)?;
+-            self.process_channel_hop(1, had_previous, &mut right)?;
++            let stft_hop = self.stft_hop;
++            let stft_fft_size = self.stft_fft_size;
++            let stft_bins = self.stft_bins;
++            {
++                let Self {
++                    model,
++                    fft,
++                    works,
++                    hann,
++                    wola_norm,
++                    feature_gain,
++                    mix_weight,
++                    high_support,
++                    valid_imag,
++                    carrier_src,
++                    recon_start,
++                    recon_end,
++                    windows,
++                    high_re,
++                    high_im,
++                    states,
++                    overlap,
++                    synth_scratch,
++                    ..
++                } = self;
++                for channel in 0..2 {
++                    forward_stft(
++                        fft,
++                        &windows[channel],
++                        hann,
++                        &mut works[channel],
++                        &mut high_re[channel],
++                        &mut high_im[channel],
++                        stft_fft_size,
++                    )?;
++                }
++                let [work0, work1] = works;
++                let [state0, state1] = states;
++                extract_channel_features(work0, state0, feature_gain, valid_imag);
++                extract_channel_features(work1, state1, feature_gain, valid_imag);
++                encode_bands_pair(model, work0, work1);
++                compute_context_fft(fft, work0, state0)?;
++                compute_context_fft(fft, work1, state1)?;
++                project_context_pair(model, work0, work1);
++                finish_channel(model, work0);
++                finish_channel(model, work1);
++                run_model_pair(
++                    model,
++                    work0,
++                    work1,
++                    state0,
++                    state1,
++                    *recon_start..*recon_end,
++                    mix_weight,
++                    high_support,
++                    valid_imag,
++                    carrier_src,
++                )?;
++                inverse_stft(
++                    fft,
++                    work0,
++                    &mut overlap[0],
++                    had_previous,
++                    synth_scratch,
++                    wola_norm,
++                    hann,
++                    &high_re[0],
++                    &high_im[0],
++                    stft_fft_size,
++                    stft_hop,
++                    stft_bins,
++                    &mut left,
++                )?;
++                inverse_stft(
++                    fft,
++                    work1,
++                    &mut overlap[1],
++                    had_previous,
++                    synth_scratch,
++                    wola_norm,
++                    hann,
++                    &high_re[1],
++                    &high_im[1],
++                    stft_fft_size,
++                    stft_hop,
++                    stft_bins,
++                    &mut right,
++                )?;
++            }
+             if had_previous {
+                 self.queue_push_block(&left, &right);
+             }
+@@ -707,130 +930,102 @@ impl SoundExStream {
+         self.hop_scratch[1] = right;
+         result
+     }
++}
+ 
+-    fn process_channel_hop(
+-        &mut self,
+-        channel: usize,
+-        had_previous: bool,
+-        output: &mut [f32],
+-    ) -> Result<(), SoundExError> {
+-        let stft_fft_size = self.stft_fft_size;
+-        let stft_hop = self.stft_hop;
+-        let stft_bins = self.stft_bins;
+-        let Self {
+-            model,
+-            fft,
+-            work,
+-            hann,
+-            wola_norm,
+-            feature_gain,
+-            mix_weight,
+-            high_support,
+-            valid_imag,
+-            carrier_src,
+-            windows,
+-            states,
+-            overlap,
+-            synth_scratch,
++fn forward_stft(
++    fft: &mut FftContext,
++    window: &[f32],
++    hann: &[f32],
++    work: &mut Work,
++    high_re: &mut [f32],
++    high_im: &mut [f32],
++    stft_fft_size: usize,
++) -> Result<(), SoundExError> {
++    {
++        let FftContext {
++            r2c_stft,
++            in_stft,
++            out_stft,
++            scratch_stft,
+             ..
+-        } = self;
+-        let model = Arc::clone(model);
+-        let window = &windows[channel];
+-        let state = &mut states[channel];
+-        let overlap_channel = &mut overlap[channel];
+-        {
+-            let FftContext {
+-                r2c_stft,
+-                in_stft,
+-                out_stft,
+-                scratch_stft,
+-                ..
+-            } = fft;
+-            for index in 0..stft_fft_size {
+-                in_stft[index] = window[index] * hann[index];
+-            }
+-            r2c_stft
+-                .process_with_scratch(in_stft, out_stft, scratch_stft)
+-                .map_err(|error| SoundExError(format!("forward fft failed: {error}")))?;
+-            for index in 0..FREQ_BINS {
+-                work.dry_re[index] = out_stft[index].re;
+-                work.dry_im[index] = out_stft[index].im;
+-            }
+-        }
+-        run_model_frame(
+-            &model,
+-            fft,
+-            work,
+-            state,
+-            feature_gain,
+-            mix_weight,
+-            high_support,
+-            valid_imag,
+-            carrier_src,
+-        )?;
+-        {
+-            let FftContext {
+-                c2r_stft,
+-                inverse_stft,
+-                inverse_scratch_stft,
+-                inverse_out_stft,
+-                out_stft,
+-                ..
+-            } = fft;
+-            for index in 0..stft_bins {
+-                inverse_stft[index] = if index < FREQ_BINS {
+-                    Complex::new(work.mixed_re[index], work.mixed_im[index])
+-                } else {
+-                    out_stft[index]
+-                };
+-            }
+-            c2r_stft
+-                .process_with_scratch(inverse_stft, inverse_out_stft, inverse_scratch_stft)
+-                .map_err(|error| SoundExError(format!("inverse fft failed: {error}")))?;
+-        }
+-        let inverse_scale = 1.0 / stft_fft_size as f32;
++        } = fft;
+         for index in 0..stft_fft_size {
+-            synth_scratch[index] = fft.inverse_out_stft[index] * inverse_scale * hann[index];
++            in_stft[index] = window[index] * hann[index];
+         }
+-        if had_previous {
+-            for index in 0..stft_hop {
+-                output[index] = (overlap_channel[index] + synth_scratch[index]) / wola_norm[index];
+-            }
++        r2c_stft
++            .process_with_scratch(in_stft, out_stft, scratch_stft)
++            .map_err(|error| SoundExError(format!("forward fft failed: {error}")))?;
++        for index in 0..FREQ_BINS {
++            work.dry_re[index] = out_stft[index].re;
++            work.dry_im[index] = out_stft[index].im;
+         }
+-        for index in 0..stft_hop {
+-            overlap_channel[index] = synth_scratch[stft_hop + index];
++        for index in 0..high_re.len() {
++            high_re[index] = out_stft[FREQ_BINS + index].re;
++            high_im[index] = out_stft[FREQ_BINS + index].im;
+         }
+-        Ok(())
+     }
++    Ok(())
+ }
+ 
+-fn eval_head(
+-    head: &FeedForwardHead,
+-    dec_in: &[f32; HEAD_IN],
+-    norm: &mut [f32; HEAD_IN],
+-    mid: &mut [f32; BACKBONE_WIDTH],
+-    out: &mut [f32; 2 * FREQ_BINS],
+-) {
+-    layer_norm(norm, dec_in, &head.norm_w, &head.norm_b);
+-    linear(mid, norm, &head.first_w, &head.first_b);
+-    for value in mid.iter_mut() {
+-        *value = gelu(*value);
++#[allow(clippy::too_many_arguments)]
++fn inverse_stft(
++    fft: &mut FftContext,
++    work: &Work,
++    overlap: &mut [f32],
++    had_previous: bool,
++    synth_scratch: &mut [f32],
++    wola_norm: &[f32],
++    hann: &[f32],
++    high_re: &[f32],
++    high_im: &[f32],
++    stft_fft_size: usize,
++    stft_hop: usize,
++    stft_bins: usize,
++    output: &mut [f32],
++) -> Result<(), SoundExError> {
++    {
++        let FftContext {
++            c2r_stft,
++            inverse_stft,
++            inverse_scratch_stft,
++            inverse_out_stft,
++            ..
++        } = fft;
++        for index in 0..stft_bins {
++            inverse_stft[index] = if index < FREQ_BINS {
++                Complex::new(work.mixed_re[index], work.mixed_im[index])
++            } else {
++                Complex::new(
++                    high_re[index - FREQ_BINS],
++                    high_im[index - FREQ_BINS],
++                )
++            };
++        }
++        c2r_stft
++            .process_with_scratch(inverse_stft, inverse_out_stft, inverse_scratch_stft)
++            .map_err(|error| SoundExError(format!("inverse fft failed: {error}")))?;
++    }
++    let inverse_scale = 1.0 / stft_fft_size as f32;
++    for index in 0..stft_fft_size {
++        synth_scratch[index] = fft.inverse_out_stft[index] * inverse_scale * hann[index];
++    }
++    if had_previous {
++        for index in 0..stft_hop {
++            output[index] = (overlap[index] + synth_scratch[index]) / wola_norm[index];
++        }
++    }
++    for index in 0..stft_hop {
++        overlap[index] = synth_scratch[stft_hop + index];
+     }
+-    linear(out, mid, &head.second_w, &head.second_b);
++    Ok(())
+ }
+ 
+-#[allow(clippy::too_many_arguments)]
+-fn run_model_frame(
+-    model: &SoundExModel,
+-    fft: &mut FftContext,
++fn extract_channel_features(
+     work: &mut Work,
+     state: &mut [f32],
+     feature_gain: &[f32; FREQ_BINS],
+-    mix_weight: &[f32; FREQ_BINS],
+-    high_support: &[f32; FREQ_BINS],
+     valid_imag: &[f32; FREQ_BINS],
+-    carrier_src: &[usize; FREQ_BINS],
+-) -> Result<(), SoundExError> {
++) {
+     for index in 0..FREQ_BINS {
+         let feature_re = work.dry_re[index] * feature_gain[index];
+         let feature_im = work.dry_im[index] * feature_gain[index];
+@@ -842,10 +1037,9 @@ fn run_model_frame(
+         let model_mag = 10.0f32.powf(db / 20.0);
+         let cos_phase = phase.cos();
+         let sin_phase = phase.sin() * valid_imag[index];
+-        work.raw_db[index] = db;
++        work.mag[index] = magnitude;
+         work.cos_p[index] = cos_phase;
+         work.sin_p[index] = sin_phase;
+-        work.mag[index] = model_mag;
+         work.real[index] = model_mag * cos_phase;
+         work.imag[index] = model_mag * sin_phase;
+         work.db_norm[index] = db.clamp(-120.0, 60.0) / 60.0;
+@@ -856,6 +1050,7 @@ fn run_model_frame(
+         .sum::<f32>()
+         / 21.0;
+     let low_rms = low_energy.max(1e-20).sqrt();
++    work.low_rms = low_rms;
+     for index in 0..FREQ_BINS {
+         let comp_mag = (work.mag[index] / low_rms).max(1e-10).powf(0.3);
+         work.real_comp[index] = comp_mag * work.cos_p[index];
+@@ -865,9 +1060,6 @@ fn run_model_frame(
+         let prev_db = state[index];
+         let prev_re = state[FREQ_BINS + index];
+         let prev_im = state[2 * FREQ_BINS + index];
+-        work.prev_db[index] = prev_db;
+-        work.prev_re[index] = prev_re;
+-        work.prev_im[index] = prev_im;
+         work.pos_flux[index] = (work.db_norm[index] - prev_db).max(0.0) * 2.0;
+         let denom = 1.0
+             + work.real_comp[index] * work.real_comp[index]
+@@ -877,60 +1069,91 @@ fn run_model_frame(
+         work.coh_im[index] =
+             (work.imag_comp[index] * prev_re - work.real_comp[index] * prev_im) / denom;
+     }
++}
+ 
+-    let loudness = low_rms.log10() / 5.0;
+-    let rate_feat = (SAMPLE_RATE as f32 - 44_100.0) / 3_900.0;
+-    for band in 0..NUM_BANDS {
+-        let lo = BAND_EDGES[band];
+-        let hi = BAND_EDGES[band + 1];
+-        let mut band_input = [0.0f32; BAND_ENCODER_IN];
+-        for feature in 0..6 {
+-            for slot in 0..MAX_BAND_BINS {
+-                let bin = lo + slot;
+-                if bin >= hi {
+-                    continue;
+-                }
+-                band_input[feature * MAX_BAND_BINS + slot] = match feature {
+-                    0 => work.db_norm[bin],
+-                    1 => work.pos_flux[bin],
+-                    2 => work.real_comp[bin],
+-                    3 => work.imag_comp[bin],
+-                    4 => work.coh_re[bin],
+-                    _ => work.coh_im[bin],
+-                };
++fn build_band_input(
++    work: &Work,
++    band: usize,
++    loudness: f32,
++    rate_feat: f32,
++) -> [f32; BAND_ENCODER_IN] {
++    let lo = BAND_EDGES[band];
++    let hi = BAND_EDGES[band + 1];
++    let mut band_input = [0.0f32; BAND_ENCODER_IN];
++    for feature in 0..6 {
++        for slot in 0..MAX_BAND_BINS {
++            let bin = lo + slot;
++            if bin >= hi {
++                continue;
+             }
++            band_input[feature * MAX_BAND_BINS + slot] = match feature {
++                0 => work.db_norm[bin],
++                1 => work.pos_flux[bin],
++                2 => work.real_comp[bin],
++                3 => work.imag_comp[bin],
++                4 => work.coh_re[bin],
++                _ => work.coh_im[bin],
++            };
+         }
+-        band_input[6 * MAX_BAND_BINS] = loudness;
+-        band_input[6 * MAX_BAND_BINS + 1] = rate_feat;
+-        let mut hidden = [0.0f32; BAND_ENCODER_HIDDEN];
+-        for out_index in 0..BAND_ENCODER_HIDDEN {
+-            let offset = (band * BAND_ENCODER_HIDDEN + out_index) * BAND_ENCODER_IN;
+-            hidden[out_index] = dot(
+-                &model.band_encoder.w1[offset..offset + BAND_ENCODER_IN],
+-                &band_input,
+-            ) + model.band_encoder.b1[band * BAND_ENCODER_HIDDEN + out_index];
+-        }
+-        let mut normalized = [0.0f32; BAND_ENCODER_HIDDEN];
++    }
++    band_input[6 * MAX_BAND_BINS] = loudness;
++    band_input[6 * MAX_BAND_BINS + 1] = rate_feat;
++    band_input
++}
++
++fn encode_bands_pair(model: &SoundExModel, left: &mut Work, right: &mut Work) {
++    let loudness_left = left.low_rms.log10() / 5.0;
++    let loudness_right = right.low_rms.log10() / 5.0;
++    let rate_feat = (SAMPLE_RATE as f32 - 44_100.0) / 3_900.0;
++    for band in 0..NUM_BANDS {
++        let left_input = build_band_input(left, band, loudness_left, rate_feat);
++        let right_input = build_band_input(right, band, loudness_right, rate_feat);
++        let mut left_hidden = [0.0f32; BAND_ENCODER_HIDDEN];
++        let mut right_hidden = [0.0f32; BAND_ENCODER_HIDDEN];
++        let w1_offset = band * BAND_ENCODER_HIDDEN * BAND_ENCODER_IN;
++        let b1_offset = band * BAND_ENCODER_HIDDEN;
++        linear_pair(
++            &mut left_hidden,
++            &mut right_hidden,
++            &left_input,
++            &right_input,
++            &model.band_encoder.w1[w1_offset..w1_offset + BAND_ENCODER_HIDDEN * BAND_ENCODER_IN],
++            &model.band_encoder.b1[b1_offset..b1_offset + BAND_ENCODER_HIDDEN],
++        );
++        let mut left_normalized = [0.0f32; BAND_ENCODER_HIDDEN];
++        let mut right_normalized = [0.0f32; BAND_ENCODER_HIDDEN];
++        layer_norm(
++            &mut left_normalized,
++            &left_hidden,
++            &model.band_encoder.norm_w,
++            &model.band_encoder.norm_b,
++        );
+         layer_norm(
+-            &mut normalized,
+-            &hidden,
++            &mut right_normalized,
++            &right_hidden,
+             &model.band_encoder.norm_w,
+             &model.band_encoder.norm_b,
+         );
+-        for value in normalized.iter_mut() {
++        for value in left_normalized.iter_mut() {
+             *value = gelu(*value);
+         }
+-        for out_index in 0..BAND_DIM {
+-            let offset = (band * BAND_DIM + out_index) * BAND_ENCODER_HIDDEN;
+-            work.band_local[band * BAND_DIM + out_index] = dot(
+-                &model.band_encoder.w2[offset..offset + BAND_ENCODER_HIDDEN],
+-                &normalized,
+-            ) + model.band_encoder.b2
+-                [band * BAND_DIM + out_index];
++        for value in right_normalized.iter_mut() {
++            *value = gelu(*value);
+         }
++        let w2_offset = band * BAND_DIM * BAND_ENCODER_HIDDEN;
++        let b2_offset = band * BAND_DIM;
++        linear_pair(
++            &mut left.band_local[band * BAND_DIM..(band + 1) * BAND_DIM],
++            &mut right.band_local[band * BAND_DIM..(band + 1) * BAND_DIM],
++            &left_normalized,
++            &right_normalized,
++            &model.band_encoder.w2[w2_offset..w2_offset + BAND_DIM * BAND_ENCODER_HIDDEN],
++            &model.band_encoder.b2[b2_offset..b2_offset + BAND_DIM],
++        );
+     }
++}
+ 
+-    compute_context(model, fft, work, state)?;
++fn finish_channel(model: &SoundExModel, work: &mut Work) {
+     for index in 0..SPLIT_TOTAL {
+         work.band_local[index] += work.context_extra[index];
+     }
+@@ -940,142 +1163,255 @@ fn run_model_frame(
+         &model.cross_norm_w,
+         &model.cross_norm_b,
+     );
+-    linear(
+-        &mut work.x,
+-        &work.context_extra,
++}
++
++fn run_depthwise(
++    block: &TemporalBlock,
++    work: &mut Work,
++    state: &mut [f32],
++    conv_offset: usize,
++    dilation: usize,
++) {
++    layer_norm(&mut work.normed, &work.x, &block.norm_w, &block.norm_b);
++    for channel in 0..BACKBONE_WIDTH {
++        work.depth[channel] = block.depthwise_w[channel * 2] * state[conv_offset + channel]
++            + block.depthwise_w[channel * 2 + 1] * work.normed[channel]
++            + block.depthwise_b[channel];
++    }
++    let span = dilation * BACKBONE_WIDTH;
++    if dilation > 1 {
++        state.copy_within(conv_offset + BACKBONE_WIDTH..conv_offset + span, conv_offset);
++    }
++    state[conv_offset + (dilation - 1) * BACKBONE_WIDTH..conv_offset + span]
++        .copy_from_slice(&work.normed);
++}
++
++fn gate_expanded(work: &mut Work) {
++    for channel in 0..BACKBONE_WIDTH {
++        work.gated[channel] =
++            gelu(work.expanded[channel]) * sigmoid(work.expanded[BACKBONE_WIDTH + channel]);
++    }
++}
++
++fn eval_head_pair(
++    head: &FeedForwardHead,
++    left_input: &[f32; HEAD_IN],
++    right_input: &[f32; HEAD_IN],
++    left_norm: &mut [f32; HEAD_IN],
++    right_norm: &mut [f32; HEAD_IN],
++    left_mid: &mut [f32; BACKBONE_WIDTH],
++    right_mid: &mut [f32; BACKBONE_WIDTH],
++    left_out: &mut [f32; 2 * FREQ_BINS],
++    right_out: &mut [f32; 2 * FREQ_BINS],
++    rows: std::ops::Range<usize>,
++) {
++    layer_norm(left_norm, left_input, &head.norm_w, &head.norm_b);
++    layer_norm(right_norm, right_input, &head.norm_w, &head.norm_b);
++    linear_pair(
++        left_mid,
++        right_mid,
++        left_norm,
++        right_norm,
++        &head.first_w,
++        &head.first_b,
++    );
++    for value in left_mid.iter_mut() {
++        *value = gelu(*value);
++    }
++    for value in right_mid.iter_mut() {
++        *value = gelu(*value);
++    }
++    linear_pair_range(
++        left_out,
++        right_out,
++        left_mid,
++        right_mid,
++        &head.second_w,
++        &head.second_b,
++        rows.clone(),
++    );
++    linear_pair_range(
++        left_out,
++        right_out,
++        left_mid,
++        right_mid,
++        &head.second_w,
++        &head.second_b,
++        rows.start + FREQ_BINS..rows.end + FREQ_BINS,
++    );
++}
++
++#[allow(clippy::too_many_arguments)]
++fn run_model_pair(
++    model: &SoundExModel,
++    left: &mut Work,
++    right: &mut Work,
++    left_state: &mut [f32],
++    right_state: &mut [f32],
++    recon: std::ops::Range<usize>,
++    mix_weight: &[f32; FREQ_BINS],
++    high_support: &[f32; FREQ_BINS],
++    valid_imag: &[f32; FREQ_BINS],
++    carrier_src: &[usize; FREQ_BINS],
++) -> Result<(), SoundExError> {
++    linear_pair(
++        &mut left.x,
++        &mut right.x,
++        &left.context_extra,
++        &right.context_extra,
+         &model.cross_w,
+         &model.cross_b,
+     );
+-    for value in work.x.iter_mut() {
++    for value in left.x.iter_mut() {
++        *value = gelu(*value);
++    }
++    for value in right.x.iter_mut() {
+         *value = gelu(*value);
+     }
+ 
+     let mut conv_offset = PREV_FRAME_STATE;
+     for (block_index, dilation) in DILATIONS.iter().copied().enumerate() {
+         let block = &model.blocks[block_index];
+-        layer_norm(&mut work.normed, &work.x, &block.norm_w, &block.norm_b);
+-        for channel in 0..BACKBONE_WIDTH {
+-            work.depth[channel] = block.depthwise_w[channel * 2] * state[conv_offset + channel]
+-                + block.depthwise_w[channel * 2 + 1] * work.normed[channel]
+-                + block.depthwise_b[channel];
+-        }
++        run_depthwise(block, left, left_state, conv_offset, dilation);
++        run_depthwise(block, right, right_state, conv_offset, dilation);
+         let span = dilation * BACKBONE_WIDTH;
+-        if dilation > 1 {
+-            state.copy_within(
+-                conv_offset + BACKBONE_WIDTH..conv_offset + span,
+-                conv_offset,
+-            );
+-        }
+-        state[conv_offset + (dilation - 1) * BACKBONE_WIDTH
+-            ..conv_offset + dilation * BACKBONE_WIDTH]
+-            .copy_from_slice(&work.normed);
+         conv_offset += span;
+-        linear(
+-            &mut work.expanded,
+-            &work.depth,
++        linear_pair(
++            &mut left.expanded,
++            &mut right.expanded,
++            &left.depth,
++            &right.depth,
+             &block.expand_w,
+             &block.expand_b,
+         );
+-        for channel in 0..BACKBONE_WIDTH {
+-            work.gated[channel] =
+-                gelu(work.expanded[channel]) * sigmoid(work.expanded[BACKBONE_WIDTH + channel]);
+-        }
+-        linear(
+-            &mut work.projected,
+-            &work.gated,
++        gate_expanded(left);
++        gate_expanded(right);
++        linear_pair(
++            &mut left.projected,
++            &mut right.projected,
++            &left.gated,
++            &right.gated,
+             &block.proj_w,
+             &block.proj_b,
+         );
+         for channel in 0..BACKBONE_WIDTH {
+-            work.x[channel] += 0.35 * work.projected[channel];
++            left.x[channel] += 0.35 * left.projected[channel];
++            right.x[channel] += 0.35 * right.projected[channel];
+         }
+     }
+ 
+     layer_norm(
+-        &mut work.gru_in,
+-        &work.x,
++        &mut left.gru_in,
++        &left.x,
++        &model.pre_gru_norm_w,
++        &model.pre_gru_norm_b,
++    );
++    layer_norm(
++        &mut right.gru_in,
++        &right.x,
+         &model.pre_gru_norm_w,
+         &model.pre_gru_norm_b,
+     );
+-    linear(
+-        &mut work.gru_ih,
+-        &work.gru_in,
++    linear_pair(
++        &mut left.gru_ih,
++        &mut right.gru_ih,
++        &left.gru_in,
++        &right.gru_in,
+         &model.gru.w_ih,
+         &model.gru.b_ih,
+     );
+-    linear(
+-        &mut work.gru_hh,
+-        &state[GRU_OFFSET..GRU_OFFSET + GRU_STATE_FLOATS],
++    linear_pair(
++        &mut left.gru_hh,
++        &mut right.gru_hh,
++        &left_state[GRU_OFFSET..GRU_OFFSET + GRU_STATE_FLOATS],
++        &right_state[GRU_OFFSET..GRU_OFFSET + GRU_STATE_FLOATS],
+         &model.gru.w_hh,
+         &model.gru.b_hh,
+     );
+-    for index in 0..BACKBONE_WIDTH {
+-        let reset = sigmoid(work.gru_ih[index] + work.gru_hh[index]);
+-        let update =
+-            sigmoid(work.gru_ih[BACKBONE_WIDTH + index] + work.gru_hh[BACKBONE_WIDTH + index]);
+-        let candidate = (work.gru_ih[2 * BACKBONE_WIDTH + index]
+-            + reset * work.gru_hh[2 * BACKBONE_WIDTH + index])
+-            .tanh();
+-        let old = state[GRU_OFFSET + index];
+-        work.gru_new[index] = (1.0 - update) * candidate + update * old;
+-        work.x_context[index] = work.x[index] + 0.5 * work.gru_new[index];
+-    }
+-    state[GRU_OFFSET..GRU_OFFSET + GRU_STATE_FLOATS].copy_from_slice(&work.gru_new);
+-
+-    work.dec_in[..SPLIT_TOTAL].copy_from_slice(&work.band_local);
+-    work.dec_in[SPLIT_TOTAL..].copy_from_slice(&work.x_context);
+-    eval_head(
++    for (work, state) in [(&mut *left, &mut *left_state), (&mut *right, &mut *right_state)] {
++        for index in 0..BACKBONE_WIDTH {
++            let reset = sigmoid(work.gru_ih[index] + work.gru_hh[index]);
++            let update = sigmoid(
++                work.gru_ih[BACKBONE_WIDTH + index] + work.gru_hh[BACKBONE_WIDTH + index],
++            );
++            let candidate = (work.gru_ih[2 * BACKBONE_WIDTH + index]
++                + reset * work.gru_hh[2 * BACKBONE_WIDTH + index])
++                .tanh();
++            let old = state[GRU_OFFSET + index];
++            work.gru_new[index] = (1.0 - update) * candidate + update * old;
++            work.x_context[index] = work.x[index] + 0.5 * work.gru_new[index];
++        }
++        state[GRU_OFFSET..GRU_OFFSET + GRU_STATE_FLOATS].copy_from_slice(&work.gru_new);
++    }
++
++    for work in [&mut *left, &mut *right] {
++        work.dec_in[..SPLIT_TOTAL].copy_from_slice(&work.band_local);
++        work.dec_in[SPLIT_TOTAL..].copy_from_slice(&work.x_context);
++    }
++    eval_head_pair(
+         &model.amp_head,
+-        &work.dec_in,
+-        &mut work.head_norm,
+-        &mut work.head_mid,
+-        &mut work.amp_out,
++        &left.dec_in,
++        &right.dec_in,
++        &mut left.head_norm,
++        &mut right.head_norm,
++        &mut left.head_mid,
++        &mut right.head_mid,
++        &mut left.amp_out,
++        &mut right.amp_out,
++        recon.clone(),
+     );
+-    eval_head(
++    eval_head_pair(
+         &model.phase_head,
+-        &work.dec_in,
+-        &mut work.head_norm,
+-        &mut work.head_mid,
+-        &mut work.phase_out,
++        &left.dec_in,
++        &right.dec_in,
++        &mut left.head_norm,
++        &mut right.head_norm,
++        &mut left.head_mid,
++        &mut right.head_mid,
++        &mut left.phase_out,
++        &mut right.phase_out,
++        recon.clone(),
+     );
+ 
+-    for index in 0..FREQ_BINS {
+-        let delta_db = work.amp_out[index];
+-        let gate_logits = work.amp_out[FREQ_BINS + index];
+-        let delta_re = work.phase_out[index];
+-        let delta_im = work.phase_out[FREQ_BINS + index];
+-        let gate = sigmoid(gate_logits) * high_support[index];
+-        let synth_offset = -8.0 + 24.0 * (delta_db * 0.5).tanh();
+-        let synth_amp = low_rms * 10.0f32.powf(synth_offset / 20.0) * gate;
+-        let carrier = carrier_src[index];
+-        let anc_re = work.real_comp[carrier] + 0.01;
+-        let anc_im = work.imag_comp[carrier] * valid_imag[index];
+-        let anc_norm = (anc_re * anc_re + anc_im * anc_im + 1e-8).sqrt();
+-        let base_re = anc_re / anc_norm;
+-        let base_im = anc_im / anc_norm;
+-        let rot_raw_re = 1.0 + delta_re;
+-        let rot_raw_im = delta_im * valid_imag[index];
+-        let rot_norm = (rot_raw_re * rot_raw_re + rot_raw_im * rot_raw_im + 1e-6).sqrt();
+-        let rot_re = rot_raw_re / rot_norm;
+-        let rot_im = rot_raw_im / rot_norm;
+-        let unit_re = base_re * rot_re - base_im * rot_im;
+-        let unit_im = (base_re * rot_im + base_im * rot_re) * valid_imag[index];
+-        let out_re = work.real[index] + synth_amp * unit_re;
+-        let out_im = (work.imag[index] + synth_amp * unit_im) * valid_imag[index];
+-        let weight = mix_weight[index];
+-        work.mixed_re[index] = work.dry_re[index] * (1.0 - weight) + out_re * weight;
+-        work.mixed_im[index] = work.dry_im[index] * (1.0 - weight) + out_im * weight;
+-    }
+-
+-    state[0..FREQ_BINS].copy_from_slice(&work.db_norm);
+-    state[FREQ_BINS..2 * FREQ_BINS].copy_from_slice(&work.real_comp);
+-    state[2 * FREQ_BINS..3 * FREQ_BINS].copy_from_slice(&work.imag_comp);
+-    state[CTX_OFFSET..CTX_OFFSET + CTX_STATE_FLOATS].copy_from_slice(&work.next_context);
++    for (work, state) in [(&mut *left, &mut *left_state), (&mut *right, &mut *right_state)] {
++        work.mixed_re.copy_from_slice(&work.dry_re);
++        work.mixed_im.copy_from_slice(&work.dry_im);
++        for index in recon.clone() {
++            let delta_db = work.amp_out[index];
++            let gate_logits = work.amp_out[FREQ_BINS + index];
++            let delta_re = work.phase_out[index];
++            let delta_im = work.phase_out[FREQ_BINS + index];
++            let gate = sigmoid(gate_logits) * high_support[index];
++            let synth_offset = -8.0 + 24.0 * (delta_db * 0.5).tanh();
++            let synth_amp = work.low_rms * 10.0f32.powf(synth_offset / 20.0) * gate;
++            let carrier = carrier_src[index];
++            let anc_re = work.real_comp[carrier] + 0.01;
++            let anc_im = work.imag_comp[carrier] * valid_imag[index];
++            let anc_norm = (anc_re * anc_re + anc_im * anc_im + 1e-8).sqrt();
++            let base_re = anc_re / anc_norm;
++            let base_im = anc_im / anc_norm;
++            let rot_raw_re = 1.0 + delta_re;
++            let rot_raw_im = delta_im * valid_imag[index];
++            let rot_norm = (rot_raw_re * rot_raw_re + rot_raw_im * rot_raw_im + 1e-6).sqrt();
++            let rot_re = rot_raw_re / rot_norm;
++            let rot_im = rot_raw_im / rot_norm;
++            let unit_re = base_re * rot_re - base_im * rot_im;
++            let unit_im = (base_re * rot_im + base_im * rot_re) * valid_imag[index];
++            let out_re = work.real[index] + synth_amp * unit_re;
++            let out_im = (work.imag[index] + synth_amp * unit_im) * valid_imag[index];
++            let weight = mix_weight[index];
++            work.mixed_re[index] = work.dry_re[index] * (1.0 - weight) + out_re * weight;
++            work.mixed_im[index] = work.dry_im[index] * (1.0 - weight) + out_im * weight;
++        }
++        state[0..FREQ_BINS].copy_from_slice(&work.db_norm);
++        state[FREQ_BINS..2 * FREQ_BINS].copy_from_slice(&work.real_comp);
++        state[2 * FREQ_BINS..3 * FREQ_BINS].copy_from_slice(&work.imag_comp);
++        state[CTX_OFFSET..CTX_OFFSET + CTX_STATE_FLOATS].copy_from_slice(&work.next_context);
++    }
+     Ok(())
+ }
+ 
+-fn compute_context(
+-    model: &SoundExModel,
++fn compute_context_fft(
+     fft: &mut FftContext,
+     work: &mut Work,
+     state: &[f32],
+@@ -1138,38 +1474,53 @@ fn compute_context(
+     }
+     work.next_context[CTX_PCM_FLOATS + 3 * CTX_BINS..CTX_STATE_FLOATS]
+         .copy_from_slice(&work.value[..]);
++    Ok(())
++}
+ 
++fn project_context_pair(model: &SoundExModel, left: &mut Work, right: &mut Work) {
++    const ZERO_BIAS: [f32; BAND_DIM] = [0.0; BAND_DIM];
+     for band in 0..NUM_BANDS {
+         let lo = BAND_EDGES[band];
+         let hi = BAND_EDGES[band + 1];
+-        let mut input = [0.0f32; 192];
++        let mut left_input = [0.0f32; 192];
++        let mut right_input = [0.0f32; 192];
+         for plane in 0..2 {
+             for slot in 0..8 {
+                 for q in 0..MAX_BAND_BINS {
+                     let bin = lo + q;
+-                    let mut value = 0.0f32;
++                    let mut left_value = 0.0f32;
++                    let mut right_value = 0.0f32;
+                     if bin < hi {
+                         let raw_index = (bin * 8 + slot) as isize - 3;
+                         if raw_index >= 0 && (raw_index as usize) < CTX_BINS {
+                             let bin_index = raw_index as usize;
+-                            value = if plane == 0 {
+-                                work.value[bin_index]
++                            left_value = if plane == 0 {
++                                left.value[bin_index]
++                            } else {
++                                left.value[bin_index] - left.ctx_history0[bin_index]
++                            };
++                            right_value = if plane == 0 {
++                                right.value[bin_index]
+                             } else {
+-                                work.value[bin_index] - work.ctx_history0[bin_index]
++                                right.value[bin_index] - right.ctx_history0[bin_index]
+                             };
+                         }
+                     }
+-                    input[(plane * 8 + slot) * MAX_BAND_BINS + q] = value;
++                    let slot_offset = (plane * 8 + slot) * MAX_BAND_BINS + q;
++                    left_input[slot_offset] = left_value;
++                    right_input[slot_offset] = right_value;
+                 }
+             }
+         }
+-        for dim in 0..BAND_DIM {
+-            let offset = dim * 192;
+-            work.context_extra[band * BAND_DIM + dim] =
+-                dot(&model.context_project[offset..offset + 192], &input);
+-        }
++        linear_pair(
++            &mut left.context_extra[band * BAND_DIM..(band + 1) * BAND_DIM],
++            &mut right.context_extra[band * BAND_DIM..(band + 1) * BAND_DIM],
++            &left_input,
++            &right_input,
++            &model.context_project,
++            &ZERO_BIAS,
++        );
+     }
+-    Ok(())
+ }
+ 
+ static MODEL: OnceLock<Arc<SoundExModel>> = OnceLock::new();
+@@ -1362,4 +1713,40 @@ mod tests {
+         assert!(buffer[..470 * 2].iter().all(|&sample| sample == 0.0));
+         assert!(buffer.iter().all(|sample| sample.is_finite()));
+     }
++
++    #[test]
++    fn paired_dot_matches_independent_channel_semantics() {
++        for len in [74usize, 192, 240, 512, 752] {
++            let weight: Vec<f32> = (0..len).map(|i| (i as f32 * 0.013).sin()).collect();
++            let left: Vec<f32> = (0..len).map(|i| (i as f32 * 0.071).cos()).collect();
++            let right: Vec<f32> = (0..len).map(|i| (i as f32 * 0.043).sin()).collect();
++            let (paired_left, paired_right) = dot_pair(&weight, &left, &right);
++            assert_eq!(paired_left.to_bits(), dot(&weight, &left).to_bits());
++            assert_eq!(paired_right.to_bits(), dot(&weight, &right).to_bits());
++        }
++    }
++
++    #[test]
++    fn reconstruction_range_skips_only_zero_mix_bins() {
++        let model = Arc::new(SoundExModel::from_bytes(&zero_model_bytes()).unwrap());
++        let stream = SoundExStream::new(Arc::clone(&model));
++        assert_eq!(stream.recon_start, 85);
++        assert_eq!(stream.recon_end, 129);
++        assert!(stream.mix_weight[..stream.recon_start]
++            .iter()
++            .all(|weight| *weight == 0.0));
++        assert!(stream.mix_weight[stream.recon_end..]
++            .iter()
++            .all(|weight| *weight == 0.0));
++        assert!(stream.mix_weight[stream.recon_start..stream.recon_end]
++            .iter()
++            .all(|weight| *weight > 0.0));
++
++        let stream_96k = SoundExStream::new_with_sample_rate(model, 96_000);
++        assert_eq!(stream_96k.recon_start, 85);
++        assert_eq!(stream_96k.recon_end, 128);
++        assert!(stream_96k.mix_weight[stream_96k.recon_end..]
++            .iter()
++            .all(|weight| *weight == 0.0));
++    }
+ }
+diff --git a/rust/src/uac2/android_direct.rs b/rust/src/uac2/android_direct.rs
+index 25834be3..6b66f634 100644
+--- a/rust/src/uac2/android_direct.rs
++++ b/rust/src/uac2/android_direct.rs
+@@ -97,10 +97,10 @@ const UAC2_FEATURE_UNIT_VOLUME_CONTROL: u16 = 0x0200;
+ const ISO_TRANSFER_TIMEOUT_MS: u32 = 1000;
+ const ANDROID_USB_BUFFER_CAPACITY_MS: usize = 300;
+ const ANDROID_USB_BUFFER_TARGET_MS: usize = 100;
+-// SoundEx adds 5.33 ms of algorithmic latency. Extra 90 ms ring target keeps
+-// the total added latency under 100 ms while absorbing mobile scheduling and
+-// debug-build compute jitter.
+-const ANDROID_USB_SOUNDEX_BUFFER_TARGET_MS: usize = 190;
++// SoundEx adds 5.33 ms of algorithmic latency. The 94 ms ring-target increase
++// keeps total added latency below 100 ms while maximizing scheduling jitter
++// headroom for mobile CPU frequency changes.
++const ANDROID_USB_SOUNDEX_BUFFER_TARGET_MS: usize = 194;
+ const ANDROID_USB_RENDER_CHUNK_MS: usize = 10;
+ const ANDROID_USB_RENDER_POLL_MS: u64 = 2;
+ // Later URBs may already be on the wire, so a lost PCM packet is never
+@@ -765,6 +765,9 @@ struct AndroidDirectUsbPcmRingBuffer {
+     /// Hold wire silence until the ring can fill a transfer after a flush or
+     /// a pause during priming.
+     refill_pending: bool,
++    /// When non-zero, hold wire silence until the ring is refilled to this
++    /// prebuffer target (used after underrun recovery and pause).
++    rebuffer_target_samples: usize,
+ }
+ 
+ struct AndroidDirectUsbLock {
+@@ -1568,6 +1571,7 @@ impl AndroidDirectUsbPcmRingBuffer {
+             dop_marker_is_fa: false,
+             flush_generation: 0,
+             refill_pending: false,
++            rebuffer_target_samples: 0,
+         }
+     }
+ 
+@@ -1583,16 +1587,19 @@ impl AndroidDirectUsbPcmRingBuffer {
+             self.write_index = 0;
+             self.len_samples = 0;
+             self.refill_pending = true;
++            self.rebuffer_target_samples = 0;
+             self.flush_generation = generation;
+         }
+     }
+ 
+     /// True while waiting for enough audio to fill the first transfer.
+     fn awaiting_refill(&mut self, needed_samples: usize) -> bool {
+-        if self.refill_pending && self.len_samples < needed_samples {
++        let target = self.rebuffer_target_samples.max(needed_samples);
++        if self.refill_pending && self.len_samples < target {
+             return true;
+         }
+         self.refill_pending = false;
++        self.rebuffer_target_samples = 0;
+         false
+     }
+ 
+@@ -7006,8 +7013,10 @@ fn prepare_iso_transfer_payload(
+         let mut guard = pcm_buffer.lock();
+         guard.observe_flush(control.output_flush_generation());
+         let paused = control.is_paused();
++        let target_samples = runtime_stats.effective_target_samples();
+         if paused {
+             guard.refill_pending = true;
++            guard.rebuffer_target_samples = target_samples;
+         }
+         let held = paused || guard.awaiting_refill(total_samples);
+         let underrun = if held {
+@@ -7016,6 +7025,13 @@ fn prepare_iso_transfer_payload(
+         } else {
+             guard.pop_into_or_pad(&mut packet_samples, channels, dsd_transport)
+         };
++        if underrun {
++            // One underrun is audible; do not let a depleted ring produce a
++            // stream of chopped fragments while the render thread catches up.
++            // Hold valid wire silence until the full prebuffer is restored.
++            guard.refill_pending = true;
++            guard.rebuffer_target_samples = target_samples;
++        }
+         runtime_stats
+             .buffered_samples
+             .store(guard.len_samples(), Ordering::Relaxed);
+@@ -10711,7 +10727,27 @@ mod pcm_ring_hold_tests {
+         // A drain during playback is still a genuine underrun.
+         ring.lock()
+             .pop_into_or_pad(&mut vec![0; 4_000], 2, DsdTransportMode::None);
+-        assert!(prepare(&ring, &stats, &callback_data).underrun);
++        let underrun = prepare(&ring, &stats, &callback_data);
++        assert!(underrun.underrun);
++
++        // One underrun switches the ring into a full prebuffer rebuild. The
++        // next transfers carry silence without consuming new audio until the
++        // target is reached, instead of emitting a train of partial packets.
++        let hold = prepare(&ring, &stats, &callback_data);
++        assert!(!hold.underrun);
++        assert!(hold.transfer_buffer.iter().all(|byte| *byte == 0));
++        let target = stats.effective_target_samples();
++        let half = (target / 4) * 2;
++        let first_half: Vec<i32> = (0..half).map(|_| 1).collect();
++        assert_eq!(ring.lock().push_samples(&first_half), half);
++        let still_held = prepare(&ring, &stats, &callback_data);
++        assert!(still_held.transfer_buffer.iter().all(|byte| *byte == 0));
++        assert_eq!(ring.lock().len_samples(), half, "held packet consumes nothing");
++        let second_half: Vec<i32> = (0..target - half).map(|_| 1).collect();
++        assert_eq!(ring.lock().push_samples(&second_half), target - half);
++        let resumed = prepare(&ring, &stats, &callback_data);
++        assert!(!resumed.underrun);
++        assert!(resumed.transfer_buffer.iter().any(|byte| *byte != 0));
+     }
+ 
+     #[test]
+@@ -10725,8 +10761,19 @@ mod pcm_ring_hold_tests {
+         );
+         let frames_per_ms = 48;
+         assert_eq!(stats.target_samples_for(false), frames_per_ms * 100 * 2);
+-        assert_eq!(stats.target_samples_for(true), frames_per_ms * 190 * 2);
++        assert_eq!(
++            stats.target_samples_for(true),
++            frames_per_ms * ANDROID_USB_SOUNDEX_BUFFER_TARGET_MS * 2
++        );
+         assert!(stats.soundex_buffer_target_samples <= stats.buffer_capacity_samples);
+-        assert!(ANDROID_USB_SOUNDEX_BUFFER_TARGET_MS - ANDROID_USB_BUFFER_TARGET_MS <= 90);
++        assert!(ANDROID_USB_SOUNDEX_BUFFER_TARGET_MS - ANDROID_USB_BUFFER_TARGET_MS <= 94);
++        let soundex_algorithmic_latency_ms = 2.0 * crate::audio::soundex::HOP as f64
++            / crate::audio::soundex::SAMPLE_RATE as f64
++            * 1000.0;
++        assert!(
++            (ANDROID_USB_SOUNDEX_BUFFER_TARGET_MS - ANDROID_USB_BUFFER_TARGET_MS) as f64
++                + soundex_algorithmic_latency_ms
++                <= 100.0
++        );
+     }
+ }

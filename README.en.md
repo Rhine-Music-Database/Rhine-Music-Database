@@ -198,6 +198,8 @@ Search, metadata, QR login, and personal-library requests go to APIs and image d
 
 Sessions, plugins, search history, and playback history live in the app-private directory or XDG data root. Clearing caches does not remove themes, accounts, plugin installation records, `plugin-data`, or user-saved data. Flutter diagnostic initialization is in `lib/core/diagnostics/flutter_bootstrap.dart`; the consent gate/page modules remain in `lib/app/consent_gate.dart` and `lib/ui/pages/consent_page.dart`. Android diagnostic and cache paths are part of the platform-isolation contract.
 
+When using the external playlist import feature in the iOS App Store build, only the public playlist link or share text pasted by the user is sent directly to the third-party public resolution service `playlistout-api.lengxiqwq.com` (provided by the open-source project [Playlist Out](https://github.com/LengxiQwQ/playlistout)), without attaching Apple credentials or source-platform account data.
+
 Signing in is optional. The app does not read login data from browsers or official clients.
 
 ## Star History
@@ -216,6 +218,7 @@ Signing in is optional. The app does not read login data from browsers or offici
 - **[LyricsX](https://github.com/MxIris-LyricsX-Project/LyricsX)**: Reference for layered lyrics fetching, parsing, and display.
 - **[LyricsKit](https://github.com/MxIris-LyricsX-Project/LyricsKit)**: Ported LRC, YRC, and KRC parsers; `MusicBridge/lyrics-format.cjs` is separately licensed under MPL-2.0, with its pinned version and license bundled.
 - **[Lyrimuse](https://github.com/Yudaotor/lyrimuse)**: Reference for unified timelines, lyric synchronization, and recording-version matching.
+- **[Playlist Out](https://github.com/LengxiQwQ/playlistout)**: Public playlist resolution service used by the iOS App Store build to import external playlist share links.
 
 ## Disclaimer and License
 

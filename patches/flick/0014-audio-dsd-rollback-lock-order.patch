@@ -1,7 +1,8 @@
 diff --git a/rust/src/api/audio_api.rs b/rust/src/api/audio_api.rs
+index 894f434d..f1087abd 100644
 --- a/rust/src/api/audio_api.rs
 +++ b/rust/src/api/audio_api.rs
-@@ -356,9 +356,12 @@
+@@ -356,9 +356,12 @@ impl Drop for DsdContextRollback {
                  }
                  None => read_audio_engine(|handle| handle.instance_id()).is_none(),
              };

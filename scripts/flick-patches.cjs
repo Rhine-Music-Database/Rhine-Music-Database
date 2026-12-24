@@ -20,14 +20,14 @@
 // git status，确保这些文件干净。文件清单从补丁本身的 diff 头解析，新增补丁
 // 不需要改这里的代码。
 //
-// 基线：所有补丁基于 gitlink c6cb115fcff04cad98e45165a8b9cb27aec9bb60 生成。
+// 基线：所有补丁基于 gitlink c0e573facc7c9a9a94b6b048ac6fddc7a83c52fb 生成。
 // 升级 Flick 时先 `git apply --reverse` 卸掉补丁再升，然后重新固化。
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
-const FLICK_BASELINE_COMMIT = 'c6cb115fcff04cad98e45165a8b9cb27aec9bb60';
+const FLICK_BASELINE_COMMIT = 'c0e573facc7c9a9a94b6b048ac6fddc7a83c52fb';
 const patchDir = (root) => path.join(root, 'patches', 'flick');
 const submoduleDir = (root) => path.join(root, 'third_party', 'Flick');
 

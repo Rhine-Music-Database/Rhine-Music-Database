@@ -179,7 +179,12 @@ func startImport(
                 )
             }
 
-            let backend = AppleMusicImportBackend()
+            let addFavoriteToLibrary = options["addFavoriteToLibrary"] as? Bool ?? false
+            let addPlaylistToLibrary = options["addPlaylistToLibrary"] as? Bool ?? false
+            let backend = AppleMusicImportBackend(
+                addFavoriteSongsToLibrary: addFavoriteToLibrary,
+                addPlaylistSongsToLibrary: addPlaylistToLibrary
+            )
             let result = try await PlaylistImporter.run(
                 playlist: parsed,
                 target: target,

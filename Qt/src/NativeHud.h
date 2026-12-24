@@ -95,7 +95,8 @@ class NativeHud : public QObject {
     SleepTimerController &sleepTimer() {
         return m_sleepTimer;
     }
-    void draw(QJsonObject frame, double width, double time, double windowWidth = 393.);
+    void draw(QJsonObject frame, double width, double time, double windowWidth = 393.,
+              double trailingInset = 0.);
     void setDesktopPlayerViewport(double windowHeight, double screenHeight);
     bool setGlassSeekExpanded(bool expanded);
     void setRehearsalTransition(double sheet, double workspace);
@@ -107,6 +108,11 @@ class NativeHud : public QObject {
     QVector<HudGlassSurface> glassSurfaces;
     QJsonObject state() const;
     bool m_playlistImportVisible = false;
+    bool m_qualityFromSettings = false;
+    bool qualityFromSettings() const {
+        return m_qualityFromSettings;
+    }
+    double m_qualityReturnScroll = 0.;
     bool playlistImportVisible() const {
         return m_playlistImportVisible;
     }
@@ -128,6 +134,7 @@ class NativeHud : public QObject {
     bool compactLayout() const {
         return m_responsive.compact();
     }
+    bool scrollToTop();
     void action(QString action);
     void showQueueFeedback(bool next, bool queued);
     bool archiveEnterOpensDetails() const;

@@ -1,0 +1,748 @@
+diff --git a/rust/src/audio/engine.rs b/rust/src/audio/engine.rs
+index 532dedc5..70de2107 100644
+--- a/rust/src/audio/engine.rs
++++ b/rust/src/audio/engine.rs
+@@ -23,6 +23,7 @@ use crate::audio::pitch_shifter::PitchShifter;
+ use crate::audio::source::{
+     AudioSource, PlaybackRange, SourceIdentity, SourceInfo, SourceProvider,
+ };
++use crate::audio::spectrogram::{DualSpectrogramTap, SpectrogramFrame};
+ use crate::audio::strategy::OutputStrategy;
+ use crate::audio::visualizer::{VisualizerFrame, VisualizerTap};
+ #[cfg(target_os = "android")]
+@@ -257,6 +258,8 @@ pub struct AudioCallbackData {
+     /// Lightweight compressor + limiter chain.
+     dynamics: Mutex<DynamicsChain>,
+     soundex: Mutex<Option<crate::audio::soundex::SoundExProcessor>>,
++    /// Dual read-only PCM tap for the raw and final-output spectrogram.
++    spectrogram: DualSpectrogramTap,
+     /// Pitch shifter (semitone offset, tempo preserved). Runs at the head of
+     /// the DSP chain. try_lock in callback to avoid blocking.
+     pitch_shifter: Mutex<PitchShifter>,
+@@ -480,6 +483,7 @@ impl AudioCallbackData {
+             soundex: Mutex::new(
+                 crate::audio::soundex::create_processor_for_output(sample_rate, channels),
+             ),
++            spectrogram: DualSpectrogramTap::new(sample_rate),
+             pitch_shifter: Mutex::new(PitchShifter::new(sample_rate, channels)),
+             pitch_shift_forces_dsp: AtomicBool::new(false),
+             eq_forces_dsp: AtomicBool::new(false),
+@@ -575,6 +579,35 @@ impl AudioCallbackData {
+         self.visualizer.set_active(active);
+     }
+ 
++    #[inline]
++    pub(crate) fn capture_spectrogram_raw(&self, output: &[f32]) {
++        if self.engine_dsd_mode() == EngineDsdMode::Pcm {
++            self.spectrogram.push_raw(output, self.channels);
++        }
++    }
++
++    #[inline]
++    pub(crate) fn capture_spectrogram_output(&self, output: &[f32]) {
++        if self.engine_dsd_mode() == EngineDsdMode::Pcm {
++            self.spectrogram.push_output(output, self.channels);
++        }
++    }
++
++    #[inline]
++    pub(crate) fn capture_spectrogram_parts(&self, raw: &[f32], output: &[f32]) {
++        if self.engine_dsd_mode() == EngineDsdMode::Pcm {
++            self.spectrogram.push_both(raw, output, self.channels);
++        }
++    }
++
++    pub(crate) fn spectrogram_frame(&self) -> Option<SpectrogramFrame> {
++        self.spectrogram.frame()
++    }
++
++    pub(crate) fn set_spectrogram_active(&self, active: bool) {
++        self.spectrogram.set_active(active);
++    }
++
+     /// Managed by the DSD native backend around its render thread (see
+     /// [Self::fill_silence]).
+     #[inline]
+@@ -1221,6 +1254,7 @@ impl AudioCallbackData {
+         shifter.set_semitones(semitones);
+         *self.pitch_shifter.lock() = shifter;
+         self.visualizer.reconfigure(sample_rate);
++        self.spectrogram.reconfigure(sample_rate);
+     }
+ }
+ 
+@@ -1487,6 +1521,18 @@ impl AudioEngineHandle {
+         self.callback_data.set_visualizer_active(active);
+     }
+ 
++    /// One dual raw/final spectrum poll result, or None when no new column is
++    /// ready. The raw and final sides are allowed a small lead/lag.
++    pub fn spectrogram_frame(&self) -> Option<SpectrogramFrame> {
++        self.callback_data.spectrogram_frame()
++    }
++
++    /// Enable or disable the dual spectrogram taps. Inactive capture is one
++    /// relaxed atomic load per audio callback.
++    pub fn set_spectrogram_active(&self, active: bool) {
++        self.callback_data.set_spectrogram_active(active);
++    }
++
+     /// Skip to next track with crossfade.
+     pub fn skip_to_next(&self) -> Result<(), String> {
+         self.send_command(AudioCommand::SkipToNext)
+@@ -4598,6 +4644,7 @@ fn audio_callback_unpaused(
+             data.fill_silence(&mut output[read..]);
+         }
+         data.publish_progress_snapshot(&sources);
++        data.capture_spectrogram_parts(output, output);
+         data.capture_visualizer(output);
+         return;
+     }
+@@ -4821,10 +4868,12 @@ fn audio_callback_unpaused(
+     // wait on the source/crossfade locks while the callback runs effects.
+     drop(crossfader);
+     drop(sources);
++    data.capture_spectrogram_raw(output);
+     process_dsp_effects(data, output, channels);
+     if let Some(volume) = volume {
+         apply_managed_master_gain(data, output, volume);
+     }
++    data.capture_spectrogram_output(output);
+     data.capture_visualizer(output);
+ }
+ 
+diff --git a/rust/src/audio/mod.rs b/rust/src/audio/mod.rs
+index ab7341f3..7a2c6e36 100644
+--- a/rust/src/audio/mod.rs
++++ b/rust/src/audio/mod.rs
+@@ -42,6 +42,7 @@ pub mod pitch_shifter;
+ pub mod resampler;
+ pub mod source;
+ pub mod soundex;
++pub mod spectrogram;
+ pub mod strategy;
+ pub mod thread_priority;
+ pub mod verifier;
+diff --git a/rust/src/audio/spectrogram.rs b/rust/src/audio/spectrogram.rs
+new file mode 100644
+index 00000000..f04c03a2
+--- /dev/null
++++ b/rust/src/audio/spectrogram.rs
+@@ -0,0 +1,561 @@
++//! Read-only dual PCM tap for the Lite audio reconstruction spectrogram.
++//!
++//! The audio callback only downmixes and copies samples into two preallocated
++//! rings. FFTs run on the polling thread, outside the real-time path. Raw
++//! samples are captured before SoundEx; final samples are captured after the
++//! complete software DSP chain and immediately before the output stage.
++
++use parking_lot::Mutex;
++use realfft::{num_complex::Complex, RealFftPlanner, RealToComplex};
++use std::f32::consts::PI;
++use std::sync::atomic::{AtomicBool, Ordering};
++use std::sync::Arc;
++
++pub const SPECTROGRAM_MAGIC: [u8; 4] = *b"RHSP";
++pub const SPECTROGRAM_VERSION: u16 = 1;
++pub const SPECTROGRAM_BINS: usize = 48;
++pub const SPECTROGRAM_HEADER_BYTES: usize = 36;
++const SPECTROGRAM_MAX_FREQ_HZ: f32 = 24_000.0;
++const SPECTROGRAM_MIN_DB: f32 = -90.0;
++/// A request from the settings UI survives output-engine rebuilds and can be
++/// made before the first audio engine exists.
++static DESIRED_ACTIVE: AtomicBool = AtomicBool::new(false);
++
++pub fn set_desired_active(active: bool) {
++    DESIRED_ACTIVE.store(active, Ordering::Relaxed);
++}
++
++/// One analyzed spectrum column, low frequency first.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct SpectrogramColumn {
++    pub values: [u8; SPECTROGRAM_BINS],
++    pub sequence: u64,
++}
++
++/// One poll result. Either side may carry a fresh column while the other is
++/// absent; a small lead/lag between raw and final output is intentional.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct SpectrogramFrame {
++    pub raw_sample_rate: u32,
++    pub output_sample_rate: u32,
++    pub raw_sequence: u64,
++    pub output_sequence: u64,
++    pub raw_column: Option<SpectrogramColumn>,
++    pub output_column: Option<SpectrogramColumn>,
++}
++
++impl SpectrogramFrame {
++    pub fn encode(&self) -> Vec<u8> {
++        let mut bytes =
++            Vec::with_capacity(SPECTROGRAM_HEADER_BYTES + SPECTROGRAM_BINS * 2);
++        bytes.extend_from_slice(&SPECTROGRAM_MAGIC);
++        bytes.extend_from_slice(&SPECTROGRAM_VERSION.to_le_bytes());
++        bytes.extend_from_slice(&(SPECTROGRAM_BINS as u16).to_le_bytes());
++        bytes.extend_from_slice(&self.raw_sample_rate.to_le_bytes());
++        bytes.extend_from_slice(&self.output_sample_rate.to_le_bytes());
++        bytes.extend_from_slice(&self.raw_sequence.to_le_bytes());
++        bytes.extend_from_slice(&self.output_sequence.to_le_bytes());
++        bytes.push(self.raw_column.is_some() as u8);
++        bytes.push(self.output_column.is_some() as u8);
++        bytes.extend_from_slice(&0u16.to_le_bytes());
++        bytes.extend_from_slice(
++            &self
++                .raw_column
++                .as_ref()
++                .map_or([0u8; SPECTROGRAM_BINS], |column| column.values),
++        );
++        bytes.extend_from_slice(
++            &self
++                .output_column
++                .as_ref()
++                .map_or([0u8; SPECTROGRAM_BINS], |column| column.values),
++        );
++        bytes
++    }
++}
++
++/// Callback-safe dual tap. `push_*` performs only a short `try_lock` and ring
++/// copies; all FFT work happens in `frame()`.
++pub struct DualSpectrogramTap {
++    active: AtomicBool,
++    state: Mutex<DualSpectrogramState>,
++    analyzer: Mutex<SpectrogramAnalyzer>,
++}
++
++impl DualSpectrogramTap {
++    pub fn new(sample_rate: u32) -> Self {
++        let sample_rate = sample_rate.max(8_000);
++        Self {
++            active: AtomicBool::new(DESIRED_ACTIVE.load(Ordering::Relaxed)),
++            state: Mutex::new(DualSpectrogramState::new(sample_rate)),
++            analyzer: Mutex::new(SpectrogramAnalyzer::new(sample_rate)),
++        }
++    }
++
++    pub fn is_active(&self) -> bool {
++        self.active.load(Ordering::Relaxed)
++    }
++
++    pub fn set_active(&self, active: bool) {
++        DESIRED_ACTIVE.store(active, Ordering::Relaxed);
++        self.active.store(active, Ordering::Relaxed);
++        if !active {
++            // Lock order is analyzer -> state everywhere; the audio callback
++            // only touches `state`, so it can never deadlock with this.
++            let _analyzer = self.analyzer.lock();
++            self.state.lock().clear();
++        }
++    }
++
++    pub fn reconfigure(&self, sample_rate: u32) {
++        let sample_rate = sample_rate.max(8_000);
++        let mut analyzer = self.analyzer.lock();
++        let mut state = self.state.lock();
++        *analyzer = SpectrogramAnalyzer::new(sample_rate);
++        *state = DualSpectrogramState::new(sample_rate);
++    }
++
++    #[inline]
++    pub fn push_both(&self, raw: &[f32], output: &[f32], channels: usize) {
++        if !self.active.load(Ordering::Relaxed) || channels == 0 {
++            return;
++        }
++        let Some(mut state) = self.state.try_lock() else {
++            return;
++        };
++        state.raw.push(raw, channels);
++        state.output.push(output, channels);
++    }
++
++    #[inline]
++    pub fn push_raw(&self, samples: &[f32], channels: usize) {
++        if !self.active.load(Ordering::Relaxed) || channels == 0 || samples.is_empty() {
++            return;
++        }
++        let Some(mut state) = self.state.try_lock() else {
++            return;
++        };
++        state.raw.push(samples, channels);
++    }
++
++    #[inline]
++    pub fn push_output(&self, samples: &[f32], channels: usize) {
++        if !self.active.load(Ordering::Relaxed) || channels == 0 || samples.is_empty() {
++            return;
++        }
++        let Some(mut state) = self.state.try_lock() else {
++            return;
++        };
++        state.output.push(samples, channels);
++    }
++
++    /// Analyze whichever side accumulated a new column. Returns `None` when
++    /// the tap is inactive or neither side has advanced by a full hop.
++    pub fn frame(&self) -> Option<SpectrogramFrame> {
++        if !self.active.load(Ordering::Relaxed) {
++            return None;
++        }
++        let mut analyzer = self.analyzer.lock();
++        let (raw_ready, output_ready, sample_rate, raw_sequence, output_sequence) = {
++            let mut state = self.state.lock();
++            let sample_rate = state.sample_rate;
++            let raw_ready =
++                load_latest_window(&mut state.raw, &mut analyzer.raw_input);
++            let output_ready =
++                load_latest_window(&mut state.output, &mut analyzer.output_input);
++            (
++                raw_ready,
++                output_ready,
++                sample_rate,
++                state.raw.sequence,
++                state.output.sequence,
++            )
++        };
++        if !raw_ready && !output_ready {
++            return None;
++        }
++
++        let SpectrogramAnalyzer {
++            fft_size,
++            window,
++            window_sum,
++            plan,
++            spectrum,
++            scratch,
++            raw_input,
++            output_input,
++            band_ranges,
++        } = &mut *analyzer;
++        let raw_values = raw_ready.then(|| {
++            analyze_column(
++                plan,
++                window,
++                *window_sum,
++                raw_input,
++                spectrum,
++                scratch,
++                band_ranges,
++                *fft_size,
++            )
++        });
++        let output_values = output_ready.then(|| {
++            analyze_column(
++                plan,
++                window,
++                *window_sum,
++                output_input,
++                spectrum,
++                scratch,
++                band_ranges,
++                *fft_size,
++            )
++        });
++
++        Some(SpectrogramFrame {
++            raw_sample_rate: sample_rate,
++            output_sample_rate: sample_rate,
++            raw_sequence,
++            output_sequence,
++            raw_column: raw_values.flatten().map(|values| SpectrogramColumn {
++                values,
++                sequence: raw_sequence,
++            }),
++            output_column: output_values.flatten().map(|values| SpectrogramColumn {
++                values,
++                sequence: output_sequence,
++            }),
++        })
++    }
++}
++
++struct DualSpectrogramState {
++    sample_rate: u32,
++    raw: SingleSpectrogramState,
++    output: SingleSpectrogramState,
++}
++
++impl DualSpectrogramState {
++    fn new(sample_rate: u32) -> Self {
++        Self {
++            sample_rate,
++            raw: SingleSpectrogramState::new(sample_rate),
++            output: SingleSpectrogramState::new(sample_rate),
++        }
++    }
++
++    fn clear(&mut self) {
++        self.raw.clear();
++        self.output.clear();
++    }
++}
++
++struct SingleSpectrogramState {
++    fft_size: usize,
++    hop_frames: usize,
++    history: Vec<f32>,
++    write_pos: usize,
++    history_len: usize,
++    total_frames: u64,
++    analyzed_frames: u64,
++    sequence: u64,
++}
++
++impl SingleSpectrogramState {
++    fn new(sample_rate: u32) -> Self {
++        let fft_size = fft_size_for(sample_rate);
++        let hop_frames = ((fft_size * 3) / 4).max(1);
++        Self {
++            fft_size,
++            hop_frames,
++            history: vec![0.0; (fft_size * 4).max(4096)],
++            write_pos: 0,
++            history_len: 0,
++            total_frames: 0,
++            analyzed_frames: 0,
++            sequence: 0,
++        }
++    }
++
++    fn clear(&mut self) {
++        self.history.fill(0.0);
++        self.write_pos = 0;
++        self.history_len = 0;
++        self.total_frames = 0;
++        self.analyzed_frames = 0;
++        self.sequence = 0;
++    }
++
++    #[inline]
++    fn push(&mut self, samples: &[f32], channels: usize) {
++        let capacity = self.history.len();
++        let mut frames = 0u64;
++        for frame in samples.chunks_exact(channels) {
++            let sum: f32 = frame.iter().copied().sum();
++            let mono = if sum.is_finite() {
++                sum / channels as f32
++            } else {
++                0.0
++            };
++            self.history[self.write_pos] = mono;
++            self.write_pos = (self.write_pos + 1) % capacity;
++            self.history_len = (self.history_len + 1).min(capacity);
++            frames += 1;
++        }
++        self.total_frames = self.total_frames.saturating_add(frames);
++    }
++}
++
++fn load_latest_window(state: &mut SingleSpectrogramState, input: &mut [f32]) -> bool {
++    if state.history_len < state.fft_size
++        || state.total_frames.saturating_sub(state.analyzed_frames) < state.hop_frames as u64
++    {
++        return false;
++    }
++    let history_len = state.history.len();
++    let start = (state.write_pos + history_len - state.fft_size) % history_len;
++    let first = (history_len - start).min(state.fft_size);
++    input[..first].copy_from_slice(&state.history[start..start + first]);
++    if first < state.fft_size {
++        input[first..state.fft_size]
++            .copy_from_slice(&state.history[..state.fft_size - first]);
++    }
++    state.analyzed_frames = state.total_frames;
++    state.sequence = state.sequence.wrapping_add(1);
++    true
++}
++
++struct SpectrogramAnalyzer {
++    fft_size: usize,
++    window: Vec<f32>,
++    window_sum: f32,
++    plan: Arc<dyn RealToComplex<f32>>,
++    spectrum: Vec<Complex<f32>>,
++    scratch: Vec<Complex<f32>>,
++    raw_input: Vec<f32>,
++    output_input: Vec<f32>,
++    band_ranges: Vec<(usize, usize)>,
++}
++
++impl SpectrogramAnalyzer {
++    fn new(sample_rate: u32) -> Self {
++        let fft_size = fft_size_for(sample_rate);
++        let mut planner = RealFftPlanner::<f32>::new();
++        let plan = planner.plan_fft_forward(fft_size);
++        let spectrum = plan.make_output_vec();
++        let scratch = plan.make_scratch_vec();
++        let window = hann_window(fft_size);
++        let window_sum = window.iter().sum::<f32>().max(f32::EPSILON);
++        let band_ranges = linear_band_ranges(sample_rate, fft_size, spectrum.len());
++        Self {
++            fft_size,
++            window,
++            window_sum,
++            plan,
++            spectrum,
++            scratch,
++            raw_input: vec![0.0; fft_size],
++            output_input: vec![0.0; fft_size],
++            band_ranges,
++        }
++    }
++}
++
++#[allow(clippy::too_many_arguments)]
++fn analyze_column(
++    plan: &Arc<dyn RealToComplex<f32>>,
++    window: &[f32],
++    window_sum: f32,
++    input: &mut [f32],
++    spectrum: &mut [Complex<f32>],
++    scratch: &mut [Complex<f32>],
++    band_ranges: &[(usize, usize)],
++    fft_size: usize,
++) -> Option<[u8; SPECTROGRAM_BINS]> {
++    if input.len() < fft_size {
++        return None;
++    }
++    for index in 0..fft_size {
++        input[index] *= window[index];
++    }
++    if plan
++        .process_with_scratch(input, spectrum, scratch)
++        .is_err()
++    {
++        return None;
++    }
++    let scale = 2.0 / window_sum;
++    let mut values = [0u8; SPECTROGRAM_BINS];
++    for (value, &(start_bin, end_bin)) in values.iter_mut().zip(band_ranges.iter()) {
++        if start_bin >= end_bin || end_bin > spectrum.len() {
++            *value = 0;
++            continue;
++        }
++        let mut peak = 0.0f32;
++        for bin in start_bin..end_bin {
++            let magnitude = spectrum[bin].re.hypot(spectrum[bin].im);
++            if magnitude > peak {
++                peak = magnitude;
++            }
++        }
++        let db = 20.0 * (peak * scale).max(1.0e-9).log10();
++        let normalized = ((db - SPECTROGRAM_MIN_DB) / -SPECTROGRAM_MIN_DB).clamp(0.0, 1.0);
++        *value = (normalized * 255.0).round() as u8;
++    }
++    Some(values)
++}
++
++fn fft_size_for(sample_rate: u32) -> usize {
++    let target = (sample_rate as f32 * 0.04).round() as usize;
++    target.next_power_of_two().clamp(1024, 16_384)
++}
++
++fn hann_window(size: usize) -> Vec<f32> {
++    if size <= 1 {
++        return vec![1.0; size];
++    }
++    (0..size)
++        .map(|index| 0.5 - 0.5 * (2.0 * PI * index as f32 / (size - 1) as f32).cos())
++        .collect()
++}
++
++fn linear_band_ranges(
++    sample_rate: u32,
++    fft_size: usize,
++    complex_len: usize,
++) -> Vec<(usize, usize)> {
++    let nyquist = sample_rate as f32 / 2.0;
++    let max_freq = SPECTROGRAM_MAX_FREQ_HZ.min(nyquist);
++    let band_width = SPECTROGRAM_MAX_FREQ_HZ / SPECTROGRAM_BINS as f32;
++    let mut ranges = Vec::with_capacity(SPECTROGRAM_BINS);
++    for band in 0..SPECTROGRAM_BINS {
++        let low_freq = band as f32 * band_width;
++        let high_freq = (band + 1) as f32 * band_width;
++        if low_freq >= max_freq {
++            ranges.push((complex_len, complex_len));
++            continue;
++        }
++        let high_freq = high_freq.min(max_freq);
++        let start = ((low_freq * fft_size as f32 / sample_rate as f32).floor() as usize)
++            .clamp(1, complex_len.saturating_sub(1));
++        let end = ((high_freq * fft_size as f32 / sample_rate as f32).ceil() as usize)
++            .clamp(start + 1, complex_len);
++        ranges.push((start, end));
++    }
++    ranges
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn push_sine_to(
++        tap: &DualSpectrogramTap,
++        side: Option<bool>,
++        frequency: f32,
++        seconds: f32,
++        sample_rate: u32,
++    ) {
++        let frames = (sample_rate as f32 * seconds) as usize;
++        let mut samples = Vec::with_capacity(frames * 2);
++        for frame in 0..frames {
++            let phase = 2.0 * PI * frequency * frame as f32 / sample_rate as f32;
++            let sample = phase.sin() * 0.8;
++            samples.push(sample);
++            samples.push(sample);
++        }
++        match side {
++            Some(true) => tap.push_raw(&samples, 2),
++            Some(false) => tap.push_output(&samples, 2),
++            None => tap.push_both(&samples, &samples, 2),
++        }
++    }
++
++    fn peak_band(values: &[u8; SPECTROGRAM_BINS]) -> usize {
++        let mut peak = 0usize;
++        for index in 1..values.len() {
++            if values[index] > values[peak] {
++                peak = index;
++            }
++        }
++        peak
++    }
++
++    #[test]
++    fn inactive_tap_ignores_audio_and_clears_history() {
++        let tap = DualSpectrogramTap::new(48_000);
++        push_sine_to(&tap, None, 1_000.0, 0.12, 48_000);
++        assert!(tap.frame().is_none());
++
++        tap.set_active(true);
++        assert!(tap.frame().is_none());
++        push_sine_to(&tap, None, 1_000.0, 0.12, 48_000);
++        assert!(tap.frame().is_some());
++
++        tap.set_active(false);
++        tap.set_active(true);
++        assert!(tap.frame().is_none());
++    }
++
++    #[test]
++    fn raw_and_final_columns_are_captured_independently() {
++        let tap = DualSpectrogramTap::new(48_000);
++        tap.set_active(true);
++        push_sine_to(&tap, Some(true), 1_000.0, 0.12, 48_000);
++        push_sine_to(&tap, Some(false), 18_000.0, 0.12, 48_000);
++        let frame = tap.frame().expect("both sides should produce columns");
++        let raw = frame.raw_column.expect("raw column");
++        let output = frame.output_column.expect("output column");
++        assert!(peak_band(&raw.values).abs_diff(2) <= 2);
++        assert!(peak_band(&output.values).abs_diff(36) <= 2);
++        assert!(raw.values[peak_band(&raw.values)] > 120);
++        assert!(output.values[peak_band(&output.values)] > 120);
++    }
++
++    #[test]
++    fn frame_encoding_matches_fixed_binary_protocol() {
++        let tap = DualSpectrogramTap::new(96_000);
++        tap.set_active(true);
++        push_sine_to(&tap, Some(true), 1_000.0, 0.12, 96_000);
++        let frame = tap.frame().expect("raw column");
++        let bytes = frame.encode();
++        assert_eq!(bytes.len(), SPECTROGRAM_HEADER_BYTES + SPECTROGRAM_BINS * 2);
++        assert_eq!(&bytes[..4], &SPECTROGRAM_MAGIC);
++        assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), SPECTROGRAM_VERSION);
++        assert_eq!(
++            u16::from_le_bytes([bytes[6], bytes[7]]),
++            SPECTROGRAM_BINS as u16
++        );
++        assert_eq!(
++            u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]),
++            96_000
++        );
++        assert_eq!(bytes[32], 1, "raw column flag");
++        assert_eq!(bytes[33], 0, "output column flag");
++        assert!(bytes[SPECTROGRAM_HEADER_BYTES..SPECTROGRAM_HEADER_BYTES + SPECTROGRAM_BINS]
++            .iter()
++            .any(|value| *value > 0));
++    }
++
++    #[test]
++    fn polling_without_new_audio_returns_none() {
++        let tap = DualSpectrogramTap::new(48_000);
++        tap.set_active(true);
++        push_sine_to(&tap, None, 1_000.0, 0.12, 48_000);
++        assert!(tap.frame().is_some());
++        assert!(tap.frame().is_none());
++        push_sine_to(&tap, None, 1_000.0, 0.04, 48_000);
++        assert!(tap.frame().is_some());
++    }
++
++    #[test]
++    fn linear_bands_cover_24khz_and_scale_with_output_rate() {
++        for sample_rate in [48_000u32, 96_000, 192_000] {
++            let fft_size = fft_size_for(sample_rate);
++            let complex_len = fft_size / 2 + 1;
++            let ranges = linear_band_ranges(sample_rate, fft_size, complex_len);
++            assert_eq!(ranges.len(), SPECTROGRAM_BINS);
++            assert!(ranges.iter().all(|(start, end)| start < end));
++            assert_eq!(linear_band_ranges(sample_rate, fft_size, complex_len), ranges);
++        }
++    }
++}
+diff --git a/rust/src/lib.rs b/rust/src/lib.rs
+index a8340a6f..6c3be93f 100644
+--- a/rust/src/lib.rs
++++ b/rust/src/lib.rs
+@@ -16,7 +16,7 @@ use std::{ffi::c_void, sync::OnceLock};
+ #[cfg(target_os = "android")]
+ use jni::{
+     objects::{Global, JClass, JIntArray, JObject, JShortArray, JString},
+-    sys::{jboolean, jdouble, jint, jlong, jstring},
++    sys::{jboolean, jbyteArray, jdouble, jint, jlong, jstring},
+     JNIEnv, JavaVM,
+ };
+ 
+@@ -264,6 +264,42 @@ pub extern "system" fn Java_com_mossapps_flick_FlickEngine_nativeSetSoundExDacEx
+     crate::audio::soundex::set_dac_exclusive(active);
+ }
+ 
++#[cfg(target_os = "android")]
++#[no_mangle]
++pub extern "system" fn Java_com_mossapps_flick_FlickEngine_nativeSetAudioSpectrogramActive(
++    _env: JNIEnv<'_>,
++    _engine: JObject<'_>,
++    active: bool,
++) -> jboolean {
++    crate::audio::spectrogram::set_desired_active(active);
++    let _ = crate::api::audio_api::with_audio_engine(|handle| {
++        handle.set_spectrogram_active(active);
++        Ok(())
++    });
++    // The settings page can be opened before playback creates the first audio
++    // engine. Persist the request and let the next engine pick it up.
++    true as jboolean
++}
++
++#[cfg(target_os = "android")]
++#[no_mangle]
++pub extern "system" fn Java_com_mossapps_flick_FlickEngine_nativeGetAudioSpectrogramFrame<'local>(
++    mut env: JNIEnv<'local>,
++    _engine: JObject<'_>,
++) -> jbyteArray {
++    env.with_env(|env| -> jni::errors::Result<jbyteArray> {
++        let frame = crate::api::audio_api::read_audio_engine(|handle| handle.spectrogram_frame())
++            .flatten();
++        let Some(frame) = frame else {
++            return Ok(std::ptr::null_mut());
++        };
++        let bytes = frame.encode();
++        let array = env.byte_array_from_slice(&bytes)?;
++        Ok(array.into_raw())
++    })
++    .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
++}
++
+ #[cfg(all(target_os = "android", feature = "uac2"))]
+ #[no_mangle]
+ pub extern "system" fn Java_com_mossapps_flick_MainActivity_nativeRegisterRustDirectUsbDevice(

@@ -2290,6 +2290,8 @@ const QStringList &preferenceKeys() {
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
         "apple-smart-transition",
 #endif
+        "apple-add-playlist-songs",
+        "apple-add-favorite-songs",
         "provider",
         "lyrics-cache",
         "lyrics-blur",
