@@ -1,6 +1,8 @@
 #include <QtGlobal>
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
 #include <ctime>
+#elif defined(Q_OS_WIN)
+#include <qt_windows.h>
 #endif
 #include "Engine.h"
 #ifdef RHINE_MUSICKIT
@@ -2978,7 +2980,6 @@ void Engine::wheel(double x, double y, double delta, bool pixels) {
 /**
  * 按顺序同步场景、音乐和 HUD 帧数据，保持绘制与命中区域一致。
  */
-#if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
 // RHINE_STEP_PROBE=1：拆开引擎每拍成本，并区分"干活"与"等待"。
 // 墙钟远大于线程 CPU 时间 => 这一拍是在阻塞（锁、GPU、内存回读），不是算得多。
 static double stepWallSum = 0, stepCpuSum = 0, stepAppSum = 0, stepRestSum = 0;
@@ -2987,12 +2988,25 @@ static double stepSignatureMax = 0, stepHudDiffMax = 0, stepTextureSnapshotMax =
 static int stepProbeFrames = 0;
 
 static double threadCpuMs() {
+#ifdef Q_OS_WIN
+    FILETIME created{}, exited{}, kernel{}, user{};
+    if (!GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) {
+        return 0.;
+    }
+    // FILETIME 以 100 ns 为单位，合并内核态和用户态，与 Darwin 的线程 CPU 口径一致。
+    const auto ticks = [](FILETIME t) {
+        return (quint64(t.dwHighDateTime) << 32) | t.dwLowDateTime;
+    };
+    return double(ticks(kernel) + ticks(user)) / 10000.;
+#elif defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
     timespec ts{};
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
     return double(ts.tv_sec) * 1e3 + double(ts.tv_nsec) / 1e6;
+#else
+    return 0.;
+#endif
 }
 
-#endif
 void Engine::updateArchiveSpineCovers(const QJsonArray &tracks) {
     const bool scopeChanged = m_archiveSpineEpoch != host.epoch;
     if (!scopeChanged && tracks == m_archiveSpineTracks) {
@@ -3115,7 +3129,6 @@ void Engine::acceptArchiveSpineColor(const QString &url, QColor color) {
 void Engine::step(double seconds) {
     if (!ready()) {
         return;
-#if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
     }
     const bool stepProbe = qEnvironmentVariableIntValue("RHINE_STEP_PROBE") == 1;
     const double stepT0 = stepProbe ? threadCpuMs() : 0.0;
@@ -3123,7 +3136,6 @@ void Engine::step(double seconds) {
     QElapsedTimer stepAppTimer;
     if (stepProbe) {
         stepAppTimer.start();
-#endif
     }
     QElapsedTimer frameTimer;
     if (scene.isProfiling()) {
@@ -3140,9 +3152,7 @@ void Engine::step(double seconds) {
             lastMark = now;
         }
     };
-#if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
     const double cpuStart = frameTimer.isValid() ? threadCpuMs() : 0.;
-#endif
     ++m_steps;
     if (scene.changed()) {
         ++m_changedSteps;
@@ -3231,9 +3241,7 @@ void Engine::step(double seconds) {
     if (applicationTimer.isValid()) {
         scene.timings.applicationMs = applicationTimer.nsecsElapsed() / 1e6;
     }
-#if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
     const double stepAppMs = stepProbe ? double(stepAppTimer.nsecsElapsed()) / 1e6 : 0.0;
-#endif
     if (!stepped.ok) {
         return;
     }
@@ -3851,12 +3859,9 @@ void Engine::step(double seconds) {
         mark(other.hitsMs);
         scene.timings.engineMs = double(lastMark) / 1e6;
         other.wallMs = scene.timings.engineMs;
-#if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
         other.threadCpuMs = threadCpuMs() - cpuStart;
-#endif
     }
     emit updated();
-#if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
     if (stepProbe) {
         const double wall = double(clock.nsecsElapsed() - stepWall0) / 1e6;
         const double cpu = threadCpuMs() - stepT0;
@@ -3894,7 +3899,6 @@ void Engine::step(double seconds) {
             stepProbeFrames = 0;
         }
     }
-#endif
 }
 void Engine::snapshot(QString path) {
     if (m_frame.isEmpty()) {
