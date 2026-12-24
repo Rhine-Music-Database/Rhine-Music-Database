@@ -179,7 +179,7 @@ adb -s "$SERIAL" pull "/sdcard/Android/data/rhine.music.database/files/Documents
 - **EntryActivity：** `FlutterActivity`，唯一 Launcher，安装模式与启动通道，选择后写入 `LiteModeStore` 并启动目标 Activity，然后 finish 自身。
 - **FullMode MainActivity：** 继承 `QtActivityBase`，`SCREEN_ORIENTATION_FULL_USER`；`configChanges` 覆盖方向/尺寸变化。`ModeLaunchSession` 要求当次启动授权，进程重建或最近任务恢复时会先回 Flutter 入口，不直接把无会话重建当作 FullMode。
 - **LiteMode MainActivity：** 独立 `ModeFlutterActivity`，入口 `liteMain`，由 Flutter 处理方向与输入。
-- **Lite 状态栏歌词设置 Activity：** `.lite.StatusBarLyricsActivity`，独立入口 `statusBarLyricsMain`，由 Lite 设置页通过 `rhine.music.database/status_bar_lyrics` 显式启动；不嵌入主页面树。浮窗由进程级 `TYPE_APPLICATION_OVERLAY` 视图承载，主引擎持续推送当前歌词行与翻译，宽度不足时滚动、行切换无过渡动画，可直接拖动并持久化 X/Y/宽度/字号/文字与遮罩颜色及不透明度；默认文字黑色 100%、背景白色 0%。
+- **Lite 状态栏歌词设置 Activity：** `.lite.StatusBarLyricsActivity`，独立入口 `statusBarLyricsMain`，由 Lite 设置页通过 `rhine.music.database/status_bar_lyrics` 显式启动；不嵌入主页面树。设置页复用高级音频设置的开关行与滑杆控件。浮窗由进程级 `TYPE_APPLICATION_OVERLAY` 视图承载，主引擎持续推送当前歌词行、翻译与播放态：播放中显示（缺少歌词显示“暂无歌词信息”），停止后等待 3 秒隐藏，宽限内恢复播放则取消隐藏；Y 上限为屏幕高度的 10%，宽度 10%–100%，字号 10–36sp，宽度不足时滚动、行切换无过渡动画，通过 X/Y 设置调整并持久化位置及宽度、字号、文字与遮罩颜色和不透明度；默认文字黑色 100%、背景白色 0%。
 
 `RhineWindowBridge.configureWindow()` 保留 `FLAG_KEEP_SCREEN_ON`，清除全屏标志，状态栏和导航栏保持可见、透明，顶部下滑交给系统。API 30+ 使用 `WindowInsetsController`；API 28–29 只使用 `LAYOUT_*` 标志，不再用 `IMMERSIVE_STICKY` 隐藏系统栏。
 

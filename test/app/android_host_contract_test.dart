@@ -536,6 +536,64 @@ void main() {
         contains('Settings.canDrawOverlays'),
       );
     });
+
+    test('status bar lyrics follows playback visibility and capped Y contract', () {
+      final String platform = _source(
+        'lib/lite/status_bar_lyrics/status_bar_lyrics_platform.dart',
+      );
+      expect(platform, contains("'playing': playing"));
+      expect(platform, contains('statusBarLyricsMaxYPercent = 10'));
+      expect(
+        _source('lib/lite/app/lite_app.dart'),
+        contains('playing: line.playing'),
+      );
+
+      final String visibility = _stripKotlinComments(
+        _source(
+          'android/app/src/main/kotlin/rhine/music/database/lite/StatusBarLyricsVisibility.kt',
+        ),
+      );
+      expect(visibility, contains('STATUS_BAR_LYRICS_HIDE_DELAY_MS = 3000L'));
+      expect(visibility, contains('graceActive'));
+      expect(statusBarLyricsChannel, contains('arguments["playing"] as? Boolean'));
+
+      final String overlay = _stripKotlinComments(
+        _source(
+          'android/app/src/main/kotlin/rhine/music/database/lite/StatusBarLyricsOverlay.kt',
+        ),
+      );
+      expect(overlay, contains('StatusBarLyricsAutoHide'));
+      expect(
+        overlay,
+        contains('updateLyrics(primary: String, secondary: String, playing: Boolean)'),
+      );
+      expect(overlay, contains('StatusBarLyricsGeometry.maxYDp'));
+      expect(overlay, contains('FLAG_NOT_TOUCHABLE'));
+      expect(overlay, isNot(contains('handleDrag')));
+
+      final String config = _stripKotlinComments(
+        _source(
+          'android/app/src/main/kotlin/rhine/music/database/lite/StatusBarLyricsConfig.kt',
+        ),
+      );
+      expect(config, contains('MAX_Y_PERCENT = 10'));
+
+      final String view = _stripKotlinComments(
+        _source(
+          'android/app/src/main/kotlin/rhine/music/database/lite/StatusBarLyricsView.kt',
+        ),
+      );
+      expect(view, contains('"暂无歌词信息"'));
+      expect(view, isNot(contains('onTouchEvent')));
+      expect(view, isNot(contains('onDrag')));
+
+      final String settingsPage = _source(
+        'lib/lite/pages/status_bar_lyrics_page.dart',
+      );
+      expect(settingsPage, isNot(contains('显示说明')));
+      expect(settingsPage, isNot(contains('悬浮窗权限已授权')));
+      expect(settingsPage, isNot(contains('可直接拖动')));
+    });
   });
 
   group('Qt FullMode window entry', () {
