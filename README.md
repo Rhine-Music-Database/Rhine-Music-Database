@@ -185,7 +185,7 @@ Flutter 入口（lib/main.dart / lib/android_entrypoints.dart）
 - Python 3、CMake 3.24+ 与 Ninja
 - Android/Linux 分别使用各自的 Qt 6.12.1 kit
 
-Android 还需要 Android SDK、NDK r27+、Rust `aarch64-linux-android` 目标和 Flick/Qt/media-kit 子模块。Linux 还需要 GTK 3、GStreamer 1.x、Rust stable 与 Qt 桌面依赖；完整清单见 [docs/LINUX.md](docs/LINUX.md)。
+Android 还需要 Android SDK、NDK r28+（`libnode.so` 源码构建另需 NDK r24 与 Python 3.11）、Rust `aarch64-linux-android` 目标和 Flick/Qt/media-kit 子模块。Linux 还需要 GTK 3、GStreamer 1.x、Rust stable 与 Qt 桌面依赖；完整清单见 [docs/LINUX.md](docs/LINUX.md)。
 
 ### Android
 
@@ -194,11 +194,13 @@ git submodule update --init --depth 1 third_party/qt third_party/Flick third_par
 npm ci
 npm run build:qt:android -- --check
 # 本机没有 Qt Android kit 时先运行：npm run build:qt:android
+npm run build:libnode:android
 npm run build:flutter:android
 # 调试包：npm run build:flutter:android -- --debug
+npm run check:android-16kb -- build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
 ```
 
-正式 Android 产物只走 `npm run build:flutter:android`。裸 `flutter build apk` 会跳过资源、Qt staging、Flick 补丁、APK 分片与版本码校验；Gradle 也硬性要求 Qt staging 与 `lib/android_entrypoints.dart` 双入口完整。环境变量、JDK 版本区间、签名和排障见 [docs/ANDROID.md](docs/ANDROID.md)。
+正式 Android 产物只走 `npm run build:flutter:android`。裸 `flutter build apk` 会跳过资源、Qt staging、Flick 补丁、APK 分片、版本码与 16 KB ELF 对齐校验；Gradle 也硬性要求 Qt staging 与 `lib/android_entrypoints.dart` 双入口完整。Android 所有共享库（Qt、应用与 nodehost、Flick Rust、Flutter/Sentry/DataStore 及源码构建的 `libnode.so`）统一按 16 KB 页对齐构建并检查。环境变量、JDK 版本区间、签名和排障见 [docs/ANDROID.md](docs/ANDROID.md)。
 
 真机核验、保数据安装、模式切换、截图/输入和性能诊断见 [Android 真机操作与调试](.agents/skills/rhine-device-debug/SKILL.md) 与 [docs/ANDROID.md](docs/ANDROID.md#17-真机操作与调试)。该 skill 由仓库维护并标记为可更新。
 

@@ -19,9 +19,9 @@ Flutter `EntryActivity` 是唯一 Launcher，负责模式选择与启动交接�
 | Qt 6.12.1 Android kit | `RHINE_ANDROID_QT`，或仓库固定提交交叉编译到 `output/dependencies/qt-android` |
 | 宿主 Qt | 供 moc/rcc/qmlcachegen/androiddeployqt 使用；`QT_ROOT_DIR` / `RHINE_HOST_QT`，缺省 `/usr`，版本须与 Android kit 一致 |
 | Android SDK | `platforms;android-36`、`build-tools`；`ANDROID_SDK_ROOT` / `ANDROID_HOME` 可覆盖 |
-| Android NDK | r27 及以上；CI 用 `30.0.16248370` 编 Qt、`28.2.13676358` 给 Flutter Gradle；本地可用 `ANDROID_NDK_ROOT` 钉住 |
+| Android NDK | Qt kit 与 Flutter Gradle 用 r28+（CI：`30.0.16248370` / `28.2.13676358`）；`libnode.so` 源码构建固定 r24 `24.0.8215888`；本地可用 `ANDROID_NDK_ROOT` 钉住 Flutter 链路 |
 | Rust | stable，Android 目标 `rustup target add aarch64-linux-android` |
-| Node.js / npm / Python / CMake / Ninja | 构建脚本、桥接 bundle、资源烘焙与 native 编译所需 |
+| Node.js / npm / Python / CMake / Ninja | 构建脚本、桥接 bundle、资源烘焙与 native 编译所需；`libnode.so` 源码构建需要 Python 3.11 |
 | 子模块 | `third_party/qt`、`third_party/Flick`、`third_party/media-kit` |
 
 JDK 按用途区分：
@@ -39,6 +39,12 @@ git submodule update --init --depth 1 \
 npm ci
 ```
 
+所有 Android 共享库统一按 16 KB 页对齐编译/校验：CMake 显式传
+`-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON` 与 `-Wl,-z,max-page-size=16384`，
+Flick Rust 通过补丁写入 Cargo `rustflags`，`libnode.so` 从固定 nodejs-mobile
+源码提交按 `LDFLAGS=-Wl,-z,max-page-size=16384` 重编。nodejs-mobile v18.20.4
+官方预编译 `libnode.so` 只有 4 KB LOAD 对齐，不能用于 Android 15+ 16 KB 页设备。
+
 ### 1.2 Android Qt kit
 
 Qt 6.12.1 没有公开的 Android 预编译包。脚本按 `OpenSSL（静态）→ qtbase → qtshadertools → qtdeclarative → qtsvg → qtmultimedia` 交叉编译，产物在 `output/dependencies/qt-android`，中间目录在 `output/qt-android-build`。
@@ -52,6 +58,25 @@ npm run build:qt:android
 Qt 6.12.1 已修复旧 Vulkan surface 换面竞态，`scripts/qt-android-patches.cjs` 当前无活动补丁，但仍保留按内容锚点应用、构建后还原的机制。宿主编译工具必须与目标 kit 补丁版本一致，否则 `qmlcachegen` 会出现 `QTypeRevision` / `IsComposite` 签名错误。
 
 OpenSSL 静态链接进 `libQt6Network.so`，避免 APK 的 `lib/arm64-v8a` 不允许带版本号 SONAME 的问题。
+Qt kit 下所有 `.so`（包括 `lib/`、`plugins/`、`qml/`）都会在构建后通过 `scripts/check-android-16kb.py`
+检查 PT_LOAD 对齐；已有 kit 若含 4 KB 库，构建脚本会自动强制重编全部模块。
+
+### 1.2.1 Android Node 运行时
+
+`libnode.so` 不下载官方预编译包，而是从 `vendor/nodejs-mobile/android-source.json`
+固定的 nodejs-mobile 源码提交（18.20.4，上游 PR #154 的 16 KB 修复）编译到
+`output/native/arm64-v8a/libnode.so`，同时生成 `output/native/libnode-build.json`
+记录源码提交、NDK r24、链接参数、SHA-256 与 ELF LOAD 对齐：
+
+```sh
+npm run build:libnode:android
+npm run check:android-16kb -- output/native/arm64-v8a/libnode.so
+```
+
+`build:libnode:android` 默认缓存源码在 `output/dependencies/nodejs-mobile-src`，
+产物已通过 provenance 与 16 KB 检查时直接复用；`--force` 或
+`RHINE_LIBNODE_FORCE=1` 强制重编。准备 APK 时会校验 provenance 与产物指纹，
+缺失或不符直接失败，绝不回退到 4 KB 预编译库。
 
 ### 1.3 APK 构建入口
 
@@ -60,6 +85,7 @@ OpenSSL 静态链接进 `libQt6Network.so`，避免 APK 的 `lib/arm64-v8a` 不�
 正式入口只有：
 
 ```sh
+npm run build:libnode:android
 npm run build:flutter:android
 npm run build:flutter:android -- --debug
 ```
@@ -71,12 +97,12 @@ npm run build:flutter:android -- --debug
 
 `scripts/build-flutter-android.cjs` 依次执行：
 
-1. `node scripts/build-android.cjs --prepare-only`：准备 `libnode.so`、Android 资源、3D 副本、MusicBridge bundle 与 CLI Worker。
-2. 配置 `output/qt-android-flutter`：`RHINE_FLUTTER_HOST_ONLY=ON`、`QT_NO_GLOBAL_APK_TARGET_PART_OF_ALL=ON`，关闭 LTO 默认外的 IPO，并钉住 LTO/SIZE_OPT/NORMAL_RGBA8。
+1. `node scripts/build-android.cjs --prepare-only`：校验并复制 16 KB 源码构建的 `libnode.so`，准备 Android 资源、3D 副本、MusicBridge bundle 与 CLI Worker。
+2. 配置 `output/qt-android-flutter`：`RHINE_FLUTTER_HOST_ONLY=ON`、`QT_NO_GLOBAL_APK_TARGET_PART_OF_ALL=ON`、`ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON`，关闭 LTO 默认外的 IPO，并钉住 LTO/SIZE_OPT/NORMAL_RGBA8。
 3. 构建 `RhineMusicDatabase_prepare_apk_dir`，只产应用 `.so` 与部署输入，不产 APK。
 4. `androiddeployqt --aux-mode` 生成 staging：`libs/arm64-v8a`、`libs/*.jar`、`assets/android_rcc_bundle.rcc`、`res/values/libs.xml`。
 5. 应用 `patches/flick/*.patch`，调用 `flutter build apk --target lib/android_entrypoints.dart --split-per-abi --target-platform android-arm64`，最后无论成功失败都还原 Flick 子模块。
-6. 检查产物只含 `arm64-v8a`，并用 `aapt2` 断言 APK 的 `versionCode` 等于 `pubspec.yaml` 的 build number。
+6. 检查产物只含 `arm64-v8a`，用 `aapt2` 断言 APK 的 `versionCode` 等于 `pubspec.yaml` 的 build number，并检查 APK 内全部 `lib/arm64-v8a/*.so` 的 16 KB ELF 对齐。
 
 产物：
 
@@ -96,6 +122,7 @@ Gradle 在出包前强制校验：
 3. **Qt jar 补丁：** `patchQtAndroidJar` 在 `preBuild` 运行；`javac` 版本或 class sha256 不符即失败。
 4. **MusicBridge 源：** `output/android-resources/MusicBridge` 必须含 `ios-runtime.cjs` 与 `worker.cjs`；`syncMusicBridgeAssets` 把它们同步进 APK assets，供 LiteMode 插件桥在无 Qt 时使用。
 5. **Flick 补丁：** 构建期应用整套补丁，结束还原；子模块不允许保持 dirty。
+6. **16 KB 页对齐：** Gradle 配置阶段扫描 staging 的全部 `.so`；最终 APK 再由 `npm run check:android-16kb -- <apk>` 扫描 `lib/**/*.so`。任一 PT_LOAD 的 `p_align` 小于 16 KB、不是 16 KB 整数倍，或 `p_vaddr` 与 `p_offset` 不同余，构建直接失败。
 
 不要直接使用裸 `flutter build apk` 或 `flutter run` 作为正式构建。只有 staging 与 native 均未变化时，裸命令快速重打 Dart 层才可行，且仍必须显式传 `--target lib/android_entrypoints.dart`。
 
@@ -116,7 +143,9 @@ release 签名材料按以下优先级查找：
 `.github/workflows/flutter.yaml` 包含 Android arm64 与 Linux x64 两个 job。Android 侧：
 
 - 使用 CI 固定版本 SDK/NDK、宿主 Qt 6.12.1 与缓存 Qt kit；
-- 只运行 `npm run build:flutter:android`，不单独覆盖优化开关；
+- 安装 NDK r24 `24.0.8215888` 与 Python 3.11，缓存并运行 `npm run build:libnode:android` 产出 16 KB `libnode.so`；
+- 运行 `npm run test:android-16kb`，并在 `npm run build:flutter:android` 前后分别校验 libnode 与最终 APK 的 16 KB ELF 对齐；
+- 出包仍只走 `npm run build:flutter:android`，不单独覆盖优化开关；
 - 不提供发布签名材料，产物为未签名 release；
 - 以 `aapt2` 读取最终 versionCode，并上传单文件 artifact：`RMD-<versionCode>-android-arm64-v8a-unsigned`。
 
@@ -268,6 +297,7 @@ Release 构建使用：
 
 - `RHINE_ANDROID_LTO=full`（默认，可改 `thin` / `off`），关闭 CMake 默认 IPO 后显式链接分区；
 - `RHINE_ANDROID_SIZE_OPT=oz`（默认，可改 `os` / `off`），加 `--icf=safe`；
+- 所有 `.so` 显式按 16 KB 页对齐链接（NDK `ANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON` + `-Wl,-z,max-page-size=16384`）；
 - `useLegacyPackaging=true`，让 `.so` 以压缩形式进 APK，安装时解包；
 - R8 与资源压缩（Flutter Gradle 默认），由 `android/app/proguard-rules.pro` 与 `res/raw/keep.xml` 保活 QtLoader 与 JNI 入口；
 - 排除不在 `libs.xml` 加载清单中的 qmltooling 调试插件。
@@ -286,10 +316,12 @@ Release 构建使用：
 
 ```sh
 npm run test:android-toolchain
+npm run test:android-16kb
 node --test scripts/test-flick-patches.cjs scripts/test-cli-terminal.cjs
 python3 scripts/check-qt-project.py
 npm run check:contract-freeze
 npm run check:provider-literals
+npm run check:android-16kb
 
 flutter test \
   test/entry/platform_entry_test.dart \
@@ -307,8 +339,10 @@ flutter test \
 完整 APK：
 
 ```sh
+npm run build:libnode:android
 npm run build:flutter:android -- --debug
 npm run build:flutter:android
+npm run check:android-16kb -- build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
 ```
 
 真机仍需覆盖：首次启动与模式切换、旋转/方向锁、后台播放与系统媒体控件、USB DAC 权限/热插拔/格式回滚、插件安装与重载、通知权限拒绝、缓存清理、低内存回收和进程重启后的入口恢复。
@@ -321,7 +355,8 @@ npm run build:flutter:android
 | 宿主 qmlcachegen 报 `QTypeRevision` / `IsComposite` | 宿主 Qt 与 Android kit 版本不一致；设置 `QT_ROOT_DIR` 到 6.12.1 或让脚本使用钉住的同版本工具 |
 | Gradle `Unsupported class file major version` | Gradle 跑在 JDK 22+；用 JDK 17–25，JDK 21 最稳 |
 | `patchQtAndroidJar` sha256 不匹配 | `javac` 不是 27.0.x；设置 `RHINE_JAVAC_HOME` / `JDK27_HOME` |
-| `libnode.so not found` | `output/dependencies/node-mobile` 缺失或校验不符；重新执行 `build:flutter:android` 准备阶段 |
+| `libnode.so not found` / 16 KB 校验失败 | 先运行 `npm run build:libnode:android`；确认 `output/native/arm64-v8a/libnode.so` 与 `output/native/libnode-build.json` 存在且通过 `npm run check:android-16kb` |
+| APK 内出现 `LOAD[...] align=0x1000` | 有 4 KB 库混入；用 `npm run check:android-16kb -- <apk>` 定位文件，源码构建链走 `npm run build:libnode:android` / `npm run build:qt:android`，Flick 走补丁栈 |
 | APK 安装后启动黑屏 | 检查 staging `res/values/libs.xml` 所列库是否完整、Dart target 是否为 `lib/android_entrypoints.dart`、是否残留旧产物 |
 | LiteMode 黑屏但入口正常 | `liteMain` 没编入或 `lite.MainActivity` 未配置正确入口；必须走 `npm run build:flutter:android` |
 | LiteMode 插件/登录不可用 | 检查 APK assets 是否有 `MusicBridge/ios-runtime.cjs`、`worker.cjs`；必要时删应用私有 `MusicBridge` 让其从 assets 重建 |

@@ -13,6 +13,11 @@ project(
     # C is required by the vendored glslang/SPIRV-Tools that compiles the FidelityFX shader permutations at
     # build time.
     LANGUAGES CXX C)
+if(ANDROID)
+    # Android 15+ 16 KB 页设备要求所有共享库的 PT_LOAD 按 16 KB 对齐。
+    # NDK r28+ 默认已对齐，这里显式落到链接选项，避免旧缓存或外部参数把它退回 4 KB。
+    add_link_options(-Wl,-z,max-page-size=16384)
+endif()
 include(cmake/Distribution.cmake)
 option(RHINE_ECHO_SIREN_TEST "Enable the native Siren source in local Echo test builds" OFF)
 if(RHINE_ECHO_SIREN_TEST AND (NOT RHINE_DISTRIBUTION STREQUAL "appstore" OR RHINE_RELEASE_BUILD))

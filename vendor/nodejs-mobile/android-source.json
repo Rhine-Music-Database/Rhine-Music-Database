@@ -2,9 +2,20 @@
     "name": "Node.js for Mobile Apps",
     "version": "18.20.4",
     "repository": "https://github.com/nodejs-mobile/nodejs-mobile",
-    "download": "https://github.com/nodejs-mobile/nodejs-mobile/releases/download/v18.20.4/nodejs-mobile-v18.20.4-android.zip",
-    "sha256": "bd7321eaa1a7602fbe0bb87302df2d79d87835cf4363fbdd17c350dbb485c2af",
     "license": "licenses/nodejs-mobile/LICENSE",
     "abi": "arm64-v8a",
-    "library": "bin/arm64-v8a/libnode.so"
+    "library": "bin/arm64-v8a/libnode.so",
+    "source": {
+        "commit": "d9552e0e01ed5bdbe12a31d1ce6c0877a4f39580",
+        "archive": "https://codeload.github.com/nodejs-mobile/nodejs-mobile/tar.gz/d9552e0e01ed5bdbe12a31d1ce6c0877a4f39580",
+        "archiveSha256": "e27d6aad2551b47d81fff65fa7027358435fd7a9761869a302baabf4b84b2983",
+        "upstreamFix": "nodejs-mobile PR #154: LDFLAGS=-Wl,-z,max-page-size=16384 with NDK r24"
+    },
+    "build": {
+        "script": "scripts/build-libnode-android.sh",
+        "ndkRevision": "24.0.8215888",
+        "ldflags": "-Wl,-z,max-page-size=16384",
+        "artifact": "output/native/arm64-v8a/libnode.so",
+        "provenance": "output/native/libnode-build.json"
+    }
 }
