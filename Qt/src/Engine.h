@@ -292,6 +292,10 @@ class Engine : public QObject {
     quint64 sceneRevision() const {
         return m_sceneRevision.load(std::memory_order_relaxed);
     }
+#ifdef Q_OS_IOS
+    // 只在同一窗口的场景图线程使用，每次同步开始时复位。
+    bool fullHudPaintThisFrame = false;
+#endif
     quint64 hudRevision() const {
         return m_hudRevision.load(std::memory_order_relaxed);
     }
@@ -647,6 +651,8 @@ class Engine : public QObject {
     QElapsedTimer clock;
     double m_width = 1280;
     double m_height = 720;
+    QJsonObject m_stateSnapshot;
+    QJsonArray m_hitsSnapshot;
     QVariantMap m_state;
     QVariantMap m_playlistImportState;
     QVariantMap m_importSearchState;
@@ -657,6 +663,9 @@ class Engine : public QObject {
     std::function<void()> m_disconnectBlockingCleared;
     QJsonObject m_frame, m_current;
     QJsonArray m_commands;
+#ifdef Q_OS_IOS
+    QHash<QString, qint64> m_hudImages;
+#endif
     /// 见 render/HudDirtyRect.h：Hud 只重画这块，纹理也只上传这块。
     QRectF m_hudDirtyStage;
     bool m_hudDirtyFull = true;
@@ -695,6 +704,9 @@ class Engine : public QObject {
     QPointer<QWindow> m_window;
     QPointer<QQuickWindow> m_renderWindow;
     QMetaObject::Connection m_discoverFrameConnection;
+#ifdef Q_OS_IOS
+    QMetaObject::Connection m_hudSyncConnection;
+#endif
     bool m_discoverFramePending = false;
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     struct {

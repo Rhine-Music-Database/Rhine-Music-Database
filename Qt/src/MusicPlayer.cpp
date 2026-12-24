@@ -593,7 +593,11 @@ void MusicPlayer::publishAppleQueue() {
     (void)encoded.then(this, [this, revision, epoch, generation, queueMode](const QByteArray &bytes) {
         if (revision == m_appleTransitionRevision && m_appleTransitionAttempted &&
             generation == m_generation && epoch == m_host->epoch && !loading && !failed) {
+            QElapsedTimer delivery;
+            delivery.start();
             AppleMusic::setEncodedQueue(bytes, queueMode);
+            m_host->playbackDiagnostics.record("queue-delivery", {{"queueDeliveryMs", delivery.nsecsElapsed() / 1e6},
+                                                                 {"queueBytes", double(bytes.size())}});
         }
     });
 }

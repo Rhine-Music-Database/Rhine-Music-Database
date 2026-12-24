@@ -6,6 +6,11 @@ struct StepOtherTimings {
     double archiveMs = 0;
     double glassPrepareMs = 0;
     double glassUpdateMs = 0;
+    double glassEffectMs = 0;
+    double glassPaintMs = 0;
+    double glassBottomBarMs = 0;
+    int glassCreated = 0;
+    int glassPaints = 0;
     double frameMs = 0;
     double layerMs = 0;
     double spinesMs = 0;

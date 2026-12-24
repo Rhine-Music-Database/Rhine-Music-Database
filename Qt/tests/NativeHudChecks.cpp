@@ -16561,6 +16561,18 @@ bool checkPluginInstallDeferral(const QString &root, const QJsonObject &content)
         return false;
     }
 
+    model.publish({3, 4, 5, 6, 7});
+    QList<QPair<int, int>> ranges;
+    QObject::connect(&model, &QAbstractItemModel::dataChanged,
+                     [&ranges](const QModelIndex &first, const QModelIndex &last) {
+                         ranges.append({first.row(), last.row()});
+                     });
+    model.publish({8, 9, 5, 10, 11});
+    if (ranges != QList<QPair<int, int>>{{0, 1}, {3, 4}} || retained.data(Qt::UserRole).toInt() != 8) {
+        qCritical() << "滚动命中更新应合并连续行并保留未变行";
+        return false;
+    }
+
     HitsGate gate;
     if (!gate.submit(QVariantList{1}, false) || gate.value() != QVariantList{1}) {
         qCritical() << "空闲时首个命中应当立即发布";

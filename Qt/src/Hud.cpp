@@ -8,6 +8,7 @@
 #include <QQuickWindow>
 #if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
 #include "render/HudPaintStats.h"
+#include "render/HudDirtyRect.h"
 #include "render/HudUploadTexture.h"
 #include <QSGOpacityNode>
 #include <QSGSimpleTextureNode>
@@ -26,6 +27,9 @@ void Hud::setEngine(Engine *engine) {
         disconnect(m_engine, nullptr, this, nullptr);
     }
     m_engine = engine;
+#ifdef Q_OS_IOS
+    m_hasSnapshot = false;
+#endif
     if (engine) {
         connect(engine, &Engine::hudUpdated, this, [this] { scheduleUpdate(); });
     }
@@ -314,6 +318,11 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
         if (region.isEmpty()) {
             return;
         }
+#ifdef Q_OS_IOS
+        if (region.size() == pixels) {
+            m_engine->fullHudPaintThisFrame = true;
+        }
+#endif
         auto &stats = RhineRender::hudPaintStats();
         stats.paints.fetch_add(1, std::memory_order_relaxed);
         stats.dirtyPixels.fetch_add(quint64(region.width()) * quint64(region.height()),
@@ -335,6 +344,36 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
         target->setFiltering((smooth() || texScale < 1.0) ? QSGTexture::Linear : QSGTexture::Nearest);
         target->markDirty(QSGNode::DirtyMaterial);
     };
+#ifdef Q_OS_IOS
+    const bool portrait = m_engine && width() < height();
+    if (!oldNode || !portrait || layered || geometryChanged) {
+        m_hasSnapshot = false;
+        m_paintedCommands = {};
+        m_paintedImages.clear();
+    }
+    auto imageVersions = [this](const QJsonArray &commands) {
+        return RhineRender::hudImageVersions(commands, [this](const QString &key) {
+            return m_engine->host.image(key).cacheKey();
+        });
+    };
+    auto remember = [&](const QJsonArray &commands) {
+        if (portrait) {
+            m_paintedCommands = commands;
+            m_paintedImages = imageVersions(commands);
+            m_hasSnapshot = true;
+        }
+    };
+    // 只转移纹理所有权，场景图根节点仍交由原路径销毁。合帧时以实际画布为准。
+    auto takeTexture = [&](QSGSimpleTextureNode *node, const QJsonArray &commands) -> QSGTexture * {
+        if (!m_hasSnapshot || !node || node->texture()->textureSize() != pixels ||
+            m_paintedCommands != commands || m_paintedImages != imageVersions(commands)) {
+            return nullptr;
+        }
+        node->setOwnsTexture(false);
+        RhineRender::hudPaintStats().transitionReuses.fetch_add(1, std::memory_order_relaxed);
+        return node->texture();
+    };
+#endif
     if (transition) {
         QSGTransformNode *root = nullptr;
         QSGOpacityNode *outOpacity = nullptr;
@@ -352,12 +391,19 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
             inTransform = static_cast<QSGTransformNode *>(inOpacity->firstChild());
             inNode = static_cast<QSGSimpleTextureNode *>(inTransform->firstChild());
         } else {
+            QSGTexture *previous = nullptr;
+#ifdef Q_OS_IOS
+            if (m_nodeMode == NodeMode::Single) {
+                previous = takeTexture(static_cast<QSGSimpleTextureNode *>(oldNode), m_engine->hudStaticCommands());
+            }
+            m_hasSnapshot = false;
+#endif
             delete oldNode;
             root = new QSGTransformNode;
             outOpacity = new QSGOpacityNode;
             outTransform = new QSGTransformNode;
             outNode = new QSGSimpleTextureNode;
-            outNode->setTexture(new RhineRender::HudUploadTexture(rhi));
+            outNode->setTexture(previous ? previous : new RhineRender::HudUploadTexture(rhi));
             outNode->setOwnsTexture(true);
             outTransform->appendChildNode(outNode);
             outOpacity->appendChildNode(outTransform);
@@ -373,9 +419,9 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
             root->appendChildNode(outOpacity);
             root->appendChildNode(inOpacity);
             m_nodeMode = NodeMode::Transition;
-            m_staticFullRepaint = true;
+            m_staticFullRepaint = !previous;
             m_fullRepaint = true;
-            m_staticDirty = true;
+            m_staticDirty = !previous;
             m_dynamicDirty = true;
         }
         auto outTex = static_cast<RhineRender::HudUploadTexture *>(outNode->texture());
@@ -401,6 +447,11 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
                 quint64(m_engine->hudStaticCommands().size() + m_engine->hudDynamicCommands().size()));
             paintLayer(outNode, outRegion, m_engine->hudStaticCommands());
             paintLayer(inNode, inRegion, m_engine->hudDynamicCommands());
+#ifdef Q_OS_IOS
+            if (!inRegion.isEmpty()) {
+                remember(m_engine->hudDynamicCommands());
+            }
+#endif
             if (measureHudPaint) {
                 paintStats.paintNanoseconds.fetch_add(quint64(profilerHudClock.nsecsElapsed()),
                                                       std::memory_order_relaxed);
@@ -495,13 +546,25 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
         return root;
     }
     if (m_nodeMode != NodeMode::Single) {
-        // 分层/过渡 → 单层：节点形态变了，整棵重建（下一帧再画）。
+        QSGTexture *incoming = nullptr;
+#ifdef Q_OS_IOS
+        if (m_nodeMode == NodeMode::Transition && oldNode && oldNode->childCount() == 2 && portrait) {
+            auto *node = static_cast<QSGSimpleTextureNode *>(oldNode->lastChild()->firstChild()->firstChild());
+            incoming = takeTexture(node, m_engine->commands());
+        }
+#endif
         delete oldNode;
         oldNode = nullptr;
+        if (incoming) {
+            auto *single = new QSGSimpleTextureNode;
+            single->setTexture(incoming);
+            single->setOwnsTexture(true);
+            oldNode = single;
+        }
         m_nodeMode = NodeMode::Single;
-        m_fullRepaint = true;
+        m_fullRepaint = !incoming;
         m_staticFullRepaint = true;
-        m_dynamicDirty = true;
+        m_dynamicDirty = !incoming;
         m_staticDirty = true;
     }
     auto node = static_cast<QSGSimpleTextureNode *>(oldNode);
@@ -532,6 +595,14 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
                           double(pixels.height()) / logical.height());
             paint(&painter);
         });
+#ifdef Q_OS_IOS
+        if (portrait) {
+            if (region.size() == pixels) {
+                m_engine->fullHudPaintThisFrame = true;
+            }
+            remember(m_engine->commands());
+        }
+#endif
         if (measureHudPaint) {
             stats.paintNanoseconds.fetch_add(quint64(profilerHudClock.nsecsElapsed()),
                                              std::memory_order_relaxed);

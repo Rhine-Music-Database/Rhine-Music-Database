@@ -25,11 +25,17 @@ class HitListModel final : public QAbstractListModel {
             endRemoveRows();
         }
         const int common = qMin(previous, next);
-        for (int row = 0; row < common; ++row) {
-            if (m_rows.at(row) != rows.at(row)) {
-                m_rows[row] = rows.at(row);
-                emit dataChanged(index(row), index(row), {Qt::UserRole});
+        for (int row = 0; row < common;) {
+            if (m_rows.at(row) == rows.at(row)) {
+                ++row;
+                continue;
             }
+            const int first = row;
+            do {
+                m_rows[row] = rows.at(row);
+                ++row;
+            } while (row < common && m_rows.at(row) != rows.at(row));
+            emit dataChanged(index(first), index(row - 1), {Qt::UserRole});
         }
         if (next > previous) {
             beginInsertRows({}, previous, next - 1);

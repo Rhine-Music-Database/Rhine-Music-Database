@@ -638,6 +638,9 @@ void FrameProfiler::sample() {
     m_metrics.insert("stepOtherPeak", QVariantMap{
         {"prepareMs", peak.prepareMs}, {"archiveMs", peak.archiveMs},
         {"glassPrepareMs", peak.glassPrepareMs}, {"glassUpdateMs", peak.glassUpdateMs},
+        {"glassEffectMs", peak.glassEffectMs}, {"glassPaintMs", peak.glassPaintMs},
+        {"glassBottomBarMs", peak.glassBottomBarMs}, {"glassCreated", peak.glassCreated},
+        {"glassPaints", peak.glassPaints},
         {"frameMs", peak.frameMs}, {"layerMs", peak.layerMs}, {"spinesMs", peak.spinesMs},
         {"coversMs", peak.coversMs}, {"hudPublishMs", peak.hudPublishMs},
         {"scenePublishMs", peak.scenePublishMs}, {"stateMs", peak.stateMs}, {"hitsMs", peak.hitsMs},
@@ -656,6 +659,17 @@ void FrameProfiler::sample() {
         const quint64 cullSeen = hud.cullConsidered.exchange(0, std::memory_order_relaxed);
         const quint64 cullSkip = hud.cullSkipped.exchange(0, std::memory_order_relaxed);
         m_metrics.insert("hudPaints", qulonglong(hudPaints));
+        const auto take = [](auto &value) { return value.exchange(0, std::memory_order_relaxed); };
+        m_metrics.insert("hudScrollTextMs", take(hud.scrollTextNs) / 1e6);
+        m_metrics.insert("hudScrollCoverMs", take(hud.scrollCoverNs) / 1e6);
+        m_metrics.insert("hudScrollMaskMs", take(hud.scrollMaskNs) / 1e6);
+        m_metrics.insert("hudScrollLabels", take(hud.scrollLabels));
+        m_metrics.insert("hudScrollLabelHits", take(hud.scrollLabelHits));
+        m_metrics.insert("hudScrollCoverHits", take(hud.scrollCoverHits));
+        m_metrics.insert("hudTransitionReuses", take(hud.transitionReuses));
+        m_metrics.insert("hudSkippedArtwork", take(hud.skippedArtwork));
+        m_metrics.insert("sceneResourceUpdateMaxMs", take(hud.resourceUpdatePeakNs) / 1e6);
+        m_metrics.insert("hudCoverDeferrals", take(hud.coverDeferrals));
         m_metrics.insert("hudPaintWallMs", double(hudPaintNanoseconds) / 1000000.);
         m_metrics.insert("hudDirtyPercent", hudCanvas > 0 ? 100. * double(hudDirty) / double(hudCanvas) : 0.);
         // 相交预筛命中率：滑列表时静态画面一条都没动，这个数应该很高。

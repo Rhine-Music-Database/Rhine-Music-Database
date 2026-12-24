@@ -14,6 +14,10 @@ struct HudPaintStats {
     std::atomic<quint64> dirtyPixels{0}; ///< 累计重画像素
     std::atomic<quint64> canvasPixels{0}; ///< 累计画布像素（与 dirtyPixels 同口径相除）
     std::atomic<quint64> paintNanoseconds{0}; ///< QPainter 实际栅格化累计耗时
+    std::atomic<quint64> scrollTextNs{0}, scrollCoverNs{0}, scrollMaskNs{0};
+    std::atomic<quint64> scrollLabels{0}, scrollLabelHits{0}, scrollCoverHits{0};
+    std::atomic<quint64> transitionReuses{0}, skippedArtwork{0};
+    std::atomic<quint64> resourceUpdatePeakNs{0}, coverDeferrals{0};
     std::atomic<bool> measurePaintDuration{false}; ///< 仅性能录制期间开启计时
     /// 相交预筛账本：脏区重画时有多少条命令整体落在裁剪区外、被直接跳过。
     /// 滑列表时这个比例应该很高（静态画面一条都没动）；接近 0 说明脏区几乎盖满全屏。

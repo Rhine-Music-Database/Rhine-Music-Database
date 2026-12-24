@@ -22,6 +22,7 @@
 #include "render/ArchiveTextReveal.h"
 #include "render/ArchiveIndexDigits.h"
 #include "render/CoverPrepBudget.h"
+#include "render/HudPaintStats.h"
 #include "render/SceneTaskRecovery.h"
 #include "render/HotPathProbe.h"
 #include "render/MaterialSlotKey.h"
@@ -605,6 +606,10 @@ class Renderer {
     // 邮箱而不是 Renderer 成员，最后一个引用释放前内存一直有效，不会出现悬垂写。
     std::shared_ptr<CoverMailbox> mailbox = std::make_shared<CoverMailbox>();
     bool coverRetryPending = false;
+#ifdef Q_OS_IOS
+    bool fullHudPaint = false;
+    bool deferredForHud = false;
+#endif
     QHash<qint64, CoverPrepRequest> coverPrep;  // revision → 在途请求（同一 cacheKey 只发一次）
     QHash<QString, qint64> coverWanted;         // key → 该 key 想要的 revision
     QSet<qint64> coverSyncFallback;             // 预处理失败的 revision：改走同步路径
@@ -2623,7 +2628,17 @@ class Renderer {
             uploadQueue.dequeue();
             ++droppedQueue;
         }
-        uploadPendingCovers();
+#ifdef Q_OS_IOS
+        // 仅错开一次。coverUploadPending 会唤醒下一帧，连续全屏绘制也不能饿死封面。
+        deferredForHud = fullHudPaint && !deferredForHud && !referenceRender && !uploadQueue.isEmpty();
+        if (deferredForHud) {
+            ++deferredFrames;
+            RhineRender::hudPaintStats().coverDeferrals.fetch_add(1, std::memory_order_relaxed);
+        } else
+#endif
+        {
+            uploadPendingCovers();
+        }
         reportCoverProbe();
     }
     /** 在途任务由工作线程完成后唤醒，只有待上传或待重试的成品需要立即再出一帧。 */
@@ -4599,10 +4614,21 @@ class Renderer {
 #ifdef Q_OS_LINUX
         const QRhiBuffer *arenaBuffer = nullptr;
 #endif
-        const qint64 resourceUpdateStarted = traceCpu ? traceClock.nsecsElapsed() : 0;
+        auto &stats = RhineRender::hudPaintStats();
+        const bool capture = stats.measurePaintDuration.load(std::memory_order_relaxed);
+        QElapsedTimer updateTimer;
+        if (traceCpu || capture) {
+            updateTimer.start();
+        }
         submitResourceUpdates(cb);
-        if (traceCpu) {
-            resourceUpdateMs = double(traceClock.nsecsElapsed() - resourceUpdateStarted) / 1e6;
+        if (updateTimer.isValid()) {
+            const quint64 ns = updateTimer.nsecsElapsed();
+            resourceUpdateMs = double(ns) / 1e6;
+            if (capture) {
+                auto peak = stats.resourceUpdatePeakNs.load(std::memory_order_relaxed);
+                while (ns > peak && !stats.resourceUpdatePeakNs.compare_exchange_weak(
+                                        peak, ns, std::memory_order_relaxed)) {}
+            }
         }
         const auto background = cameraData.valid ? cameraData.background : vector(frame["background"]);
         if (vkProbe) {
@@ -5160,6 +5186,9 @@ class ItemRenderer : public QQuickRhiItemRenderer {
         }
 #else
         renderer->cameraData = cameraData;
+#ifdef Q_OS_IOS
+        renderer->fullHudPaint = backend->fullHudPaintThisFrame;
+#endif
         renderer->render(cb, frame, renderTarget()->pixelSize(), item, cover, renderTarget(), musicTextures);
 #ifdef Q_OS_IOS
         backend->recordGeometryFrame(cachedSync.geometryRevision);

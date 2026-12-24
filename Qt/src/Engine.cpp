@@ -36,6 +36,7 @@
 #endif
 #if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
 #include "render/HudDirtyRect.h"
+#include "render/HudPaintStats.h"
 #include "render/HudLayers.h"
 #endif
 #include <QAccessible>
@@ -1689,6 +1690,13 @@ void Engine::setWindow(QWindow *window, QQuickWindow *renderWindow) {
 #endif
     m_window = window;
     m_renderWindow = renderWindow ? renderWindow : qobject_cast<QQuickWindow *>(window);
+#ifdef Q_OS_IOS
+    disconnect(m_hudSyncConnection);
+    if (m_renderWindow) {
+        m_hudSyncConnection = connect(m_renderWindow, &QQuickWindow::beforeSynchronizing, this,
+                                      [this] { fullHudPaintThisFrame = false; }, Qt::DirectConnection);
+    }
+#endif
     disconnect(m_discoverFrameConnection);
     m_discoverFramePending = false;
     if (m_renderWindow && m_renderWindow.data() == window) {
@@ -3233,7 +3241,8 @@ void Engine::step(double seconds) {
     if (app->hud.glassBackend == NativeHud::GlassBackend::Apple) {
         m_appleHudGlass->update(app->hud.glassPageSurface, app->hud.glassPlayerSurface,
                                 app->hud.glassQueueFeedbackSurface, app->hud.glassSurfaces,
-                                stepped.state, m_performancePanelBounds, m_glyphs, host);
+                                stepped.state, m_performancePanelBounds, m_glyphs, host,
+                                frameTimer.isValid() ? &other : nullptr);
         if (app->hud.nativeBottomBarInset != m_appleHudGlass->bottomBarInset()) {
             wake(false);
         }
@@ -3483,7 +3492,8 @@ void Engine::step(double seconds) {
         app->hud.animating(m_animationTime);
     const bool compactHome = compact && m_frame.value("mode") == "archive" && !compactSceneObscured();
     const auto &cover = stepped.cover;
-    const auto coverRevision = host.image(cover).cacheKey();
+    const auto currentCover = host.image(cover);
+    const auto coverRevision = currentCover.cacheKey();
     const auto &player = app->music.player;
     const auto identity = PlaybackQueue::identity(player.current);
     if (identity != m_discIdentity) {
@@ -3556,7 +3566,7 @@ void Engine::step(double seconds) {
     m_current = current;
     m_cover = stepped.cover;
     // 图片缓存只在 GUI 线程读取，渲染线程通过 cover() 拿这份副本。
-    m_coverImage = host.image(m_cover);
+    m_coverImage = currentCover;
     // 图形设备在后台可销毁；仅保存当前与可见归位卡片的图片，供恢复时重建纹理。
     const auto musicKey = current["key"].toString("empty");
     submitTextureAdmission(musicKey);
@@ -3753,7 +3763,31 @@ void Engine::step(double seconds) {
         ++m_hudUpdates;
         m_hudRevision.fetch_add(1, std::memory_order_relaxed);
     }
-#if defined(Q_OS_WIN) || defined(Q_OS_DARWIN)
+#ifdef Q_OS_IOS
+    bool hudArtworkChanged = coverArrived;
+    if (compact && !m_hudLayered && !m_hudTransitionActive) {
+        // 原生底栏和 3D 唱片自行消费封面。只有 HUD 自己使用的图片换了像素才需额外重画。
+        if (hudChanged || coverArrived) {
+            const auto versions = RhineRender::hudImageVersions(m_commands, [this](const QString &key) {
+                return host.image(key).cacheKey();
+            });
+            hudArtworkChanged = false;
+            for (auto it = versions.cbegin(); it != versions.cend(); ++it) {
+                const auto previous = m_hudImages.constFind(it.key());
+                if (previous != m_hudImages.cend() && *previous != it.value()) {
+                    hudArtworkChanged = true;
+                    break;
+                }
+            }
+            m_hudImages = versions;
+            if (coverArrived && !hudArtworkChanged) {
+                RhineRender::hudPaintStats().skippedArtwork.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+    } else {
+        m_hudImages.clear();
+    }
+#elif defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     const bool hudArtworkChanged = coverArrived;
 #else
     const bool hudArtworkChanged = compact && coverArrived;
@@ -3788,9 +3822,9 @@ void Engine::step(double seconds) {
         }
     }
     mark(other.scenePublishMs);
-    auto state = stepped.state.toVariantMap();
-    if (state != m_state) {
-        m_state = state;
+    if (stepped.state != m_stateSnapshot) {
+        m_stateSnapshot = stepped.state;
+        m_state = stepped.state.toVariantMap();
         const auto loginMethod = m_state.value("loginMethod").toString();
         if (loginMethod != m_loginMethod) {
             m_loginMethod = loginMethod;
@@ -3799,8 +3833,14 @@ void Engine::step(double seconds) {
         emit stateChanged();
     }
     mark(other.stateMs);
-    auto hits = app->hud.hits.toVariantList();
-    if (m_hitsGate.submit(hits, PluginControl::synchronousBlockingDepth() > 0)) {
+    // 快照包括阻塞期间的最新输入。解锁时仍须交给 gate，避免遗漏待发布值。
+    const bool hitsChangedSinceStep = app->hud.hits != m_hitsSnapshot;
+    if (hitsChangedSinceStep) {
+        m_hitsSnapshot = app->hud.hits;
+    }
+    const bool blocking = PluginControl::synchronousBlockingDepth() > 0;
+    if (hitsChangedSinceStep ? m_hitsGate.submit(m_hitsSnapshot.toVariantList(), blocking)
+                             : (!blocking && m_hitsGate.flush())) {
         m_hits = m_hitsGate.value();
 #ifdef Q_OS_IOS
         m_hitModel.publish(m_hits);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QJsonArray>
 #include <QPointF>
 #include <QRectF>
@@ -21,6 +22,25 @@ struct HudDirtyResult {
     /// 两份命令流逐条相同。调用方可以拿它代替 `before != after` 的第二次深比较。
     bool equal = false;
 };
+
+// 与 Glyphs::renderCommands 的图片读取入口保持一致。图片键相同也可能刚完成解码。
+using HudImageVersions = QHash<QString, qint64>;
+
+template <typename Lookup>
+HudImageVersions hudImageVersions(const QJsonArray &commands, Lookup lookup) {
+    HudImageVersions versions;
+    for (const auto &value : commands) {
+        const auto command = value.toArray();
+        const auto op = command.at(0);
+        if (op == QLatin1String("image") || op == QLatin1String("rounded-image")) {
+            const auto key = command.at(1).toString();
+            if (!versions.contains(key)) {
+                versions.insert(key, lookup(key));
+            }
+        }
+    }
+    return versions;
+}
 
 namespace hud_dirty {
 

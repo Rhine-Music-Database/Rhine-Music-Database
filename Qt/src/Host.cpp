@@ -1738,7 +1738,8 @@ QImage Host::image(const QString &key) const {
     }
     // 质量徽章由插件 manifest quality.badges 指向插件内相对资产；core 不写平台文件名。
     static const QRegularExpression qualityKey("^quality:([a-z0-9-]{1,40}):([A-Za-z0-9_-]{1,40})$");
-    const auto match = qualityKey.match(key);
+    const auto match = key.startsWith(QLatin1String("quality:")) ? qualityKey.match(key)
+                                                                 : QRegularExpressionMatch{};
     if (match.hasMatch()) {
         static QCache<QString, QImage> badges(32);
         if (auto cached = badges.object(key)) {

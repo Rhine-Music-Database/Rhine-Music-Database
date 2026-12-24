@@ -1,4 +1,5 @@
 #pragma once
+#include <QHash>
 #include <QJsonArray>
 #include <QRectF>
 #include <QQuickPaintedItem>
@@ -43,5 +44,11 @@ class Hud : public QQuickPaintedItem {
     NodeMode m_nodeMode = NodeMode::Single;
     bool m_customTextureNode = false;
     QSizeF m_renderedSize;
+#ifdef Q_OS_IOS
+    // 上次实际栅格化的单层或转场入场层。仅保存命令与图片版本，像素归纹理所有。
+    QJsonArray m_paintedCommands;
+    QHash<QString, qint64> m_paintedImages;
+    bool m_hasSnapshot = false;
+#endif
 #endif
 };
