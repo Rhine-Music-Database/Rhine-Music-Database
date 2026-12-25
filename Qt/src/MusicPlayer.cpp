@@ -1788,7 +1788,7 @@ void MusicPlayer::applyPlaybackSnapshot() {
 }
 
 /** 会话存档属于播放核心；后台服务不链接 MusicSession.cpp，入口必须留在本文件。 */
-QJsonObject MusicPlayer::sessionState() const {
+QJsonObject MusicPlayer::sessionState(bool includePlaybackState) const {
     QJsonObject saved{{"current", current},
                       {"queue", queue.toJson()},
                       {"index", queue.index()},
@@ -1799,6 +1799,25 @@ QJsonObject MusicPlayer::sessionState() const {
     const auto orderBeforeShuffle = queue.orderBeforeShuffle();
     if (!orderBeforeShuffle.isEmpty()) {
         saved["queueOrderBeforeShuffle"] = orderBeforeShuffle;
+    }
+    // 仅在退出落盘、非远程代理且用户开启开关时写入播放进度与播放状态；
+    // 桌面独立服务模式下权威快照由 PlaybackService 写出，避免 GUI 在 aboutToQuit 中同步 IPC 查偏好。
+    if (includePlaybackState && !m_host->playbackConnection() &&
+        m_host->preference("resume-playback") == "on" && !current.isEmpty()) {
+        const auto live = m_host->mediaState();
+        const auto rawPosition =
+            m_resumePosition.value_or(live.value("position", state["position"].toVariant()).toDouble());
+        const auto duration = live.value("duration", state["duration"].toVariant()).toDouble();
+        double position =
+            std::isfinite(rawPosition) && rawPosition > 0.0 && rawPosition <= 1e12 ? rawPosition : 0.0;
+        if (std::isfinite(duration) && duration > 0.0 && position >= duration) {
+            position = 0.0;
+        }
+        const bool requested =
+            m_resumePosition ? !m_resumePaused
+                             : (loading || live.value("requested", state["playing"].toVariant()).toBool());
+        saved["position"] = position;
+        saved["requested"] = requested;
     }
     return saved;
 }
@@ -1830,7 +1849,21 @@ void MusicPlayer::restoreSessionState(const QJsonObject &saved) {
     // 先恢复队列再按身份选曲，损坏的旧索引不能使下一首跳到无关位置。
     queue.restore(savedQueue, saved["index"].toInt(-1), !m_host->playbackConnection(), collectionKey,
                   collectionTemporary, orderBeforeShuffle);
-    // 会话不再恢复播放进度与播放状态，统一从曲目开头以暂停态载入。
-    const QJsonObject resume{{"position", 0.0}, {"requested", false}};
+    // 默认从曲目开头以暂停态载入；仅在开启开关时恢复退出前记录的进度与播放状态。
+    double position = 0.0;
+    bool requested = false;
+    if (m_host->preference("resume-playback") == "on") {
+        const auto savedPosition = saved["position"];
+        if (savedPosition.isDouble()) {
+            const auto candidate = savedPosition.toDouble();
+            const auto duration = track["duration"].toDouble();
+            if (std::isfinite(candidate) && candidate > 0.0 && candidate <= 1e12 &&
+                !(std::isfinite(duration) && duration > 0.0 && candidate >= duration)) {
+                position = candidate;
+            }
+        }
+        requested = saved["requested"].toBool(false);
+    }
+    const QJsonObject resume{{"position", position}, {"requested", requested}};
     play(track, std::nullopt, std::nullopt, saved["preview"].toBool(), resume);
 }

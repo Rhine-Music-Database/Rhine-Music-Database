@@ -232,7 +232,7 @@ bool checkSettingsSchema() {
              "archive-arrow-keys",
              "archive-track-key-action", "archive-column-key-action",
              "archive-wheel-action", "archive-drag-action",
-             "detail-autoplay", "skip-detail-on-switch",
+             "detail-autoplay", "resume-playback", "skip-detail-on-switch",
 #ifdef RHINE_MUSICKIT
              "apple-add-playlist-songs", "apple-add-favorite-songs",
 #endif

@@ -335,10 +335,10 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
     return true;
 }
 
-QJsonObject NativeApplication::sessionState() const {
+QJsonObject NativeApplication::sessionState(bool includePlaybackState) const {
     return {{"version", 1},
             {"library", music.sessionState()},
-            {"player", music.player.sessionState()},
+            {"player", music.player.sessionState(includePlaybackState)},
             {"view", QJsonObject{{"mode", m_scene->mode()},
                                  {"selected", m_scene->selection()},
                                  {"tab", hud.tab},
@@ -391,12 +391,20 @@ bool NativeApplication::restoreSessionState(const QJsonObject &saved) {
 }
 
 void NativeApplication::saveSession() {
+    writeSession(false);
+}
+
+void NativeApplication::saveSessionOnExit() {
+    writeSession(true);
+}
+
+void NativeApplication::writeSession(bool includePlaybackState) {
     if (m_host->offline) {
         return;
     }
     const auto directory = AppStorage::dataDirectory();
     const auto path = directory + "/session.json";
-    const auto bytes = QJsonDocument(sessionState()).toJson(QJsonDocument::Compact);
+    const auto bytes = QJsonDocument(sessionState(includePlaybackState)).toJson(QJsonDocument::Compact);
     if (bytes.size() > 64 * 1024 * 1024) {
         qWarning("会话过大，已保留原有存档");
         return;

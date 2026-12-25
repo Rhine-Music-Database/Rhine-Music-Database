@@ -2248,6 +2248,7 @@ const QStringList &preferenceKeys() {
 #endif
         "archive-tutorial",
         "detail-autoplay",
+        "resume-playback",
         "skip-detail-on-switch",
         "archive-disc-action",
         "archive-disc-double-click-action",

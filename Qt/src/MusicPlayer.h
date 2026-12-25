@@ -26,7 +26,7 @@ class MusicPlayer : public QObject {
               bool loadPaused = false);
     /// 按完整 ID 顺序补全队列；直接调用时同步补全，独立播放服务运行时交给服务。
     void loadQueue(const QJsonArray &ids, const QJsonArray &known);
-    QJsonObject sessionState() const;
+    QJsonObject sessionState(bool includePlaybackState = false) const;
     void restoreSessionState(const QJsonObject &saved);
     void tick(double time, bool force = false);
 #ifdef RHINE_MUSICKIT

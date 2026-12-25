@@ -945,12 +945,12 @@ void PlaybackService::restoreSession() {
     }
 }
 
-void PlaybackService::saveSession() {
+void PlaybackService::saveSession(bool includePlaybackState) {
     if (m_host.offline) {
         return;
     }
     // 主线程只读取播放状态并交出快照；序列化与写盘由 SessionWriter 完成。
-    m_sessionWriter->submit(m_player.sessionState());
+    m_sessionWriter->submit(m_player.sessionState(includePlaybackState));
 }
 
 /** 显式退出才停止播放；普通窗口关闭或 IPC 断开不会进入此路径。 */
@@ -961,8 +961,8 @@ void PlaybackService::shutdown() {
     m_stopping = true;
     m_poll.stop();
     m_interfaceSession.stop();
-    // 先提交最终状态再等后台写完，退出时不会丢掉最后一次进度。
-    saveSession();
+    // 仅在关闭应用时写盘记录一次当前播放进度与播放状态，并等待后台落盘完成。
+    saveSession(true);
     m_sessionWriter->flush();
     m_player.flushPlaybackReport(true, 1500, true);
     for (auto socket : m_clients.keys()) {

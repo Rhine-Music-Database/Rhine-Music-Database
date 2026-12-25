@@ -91,5 +91,5 @@ class PlaybackService : public QObject {
     void send(QLocalSocket *socket, const QJsonObject &message);
     void publish();
     void restoreSession();
-    void saveSession();
+    void saveSession(bool includePlaybackState = false);
 };
