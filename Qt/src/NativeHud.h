@@ -883,6 +883,7 @@ class NativeHud : public QObject {
     bool m_columnKeyPlays = false;
     bool m_verticalCollections = ArchiveKeyboard::DefaultVerticalCollections;
     bool m_showArchiveTutorial = true;
+    bool m_showSongId = false;
     bool desktopSettingsWide() const;
     QRectF desktopSettingsViewport() const;
     QRectF desktopSettingsSearchRect() const;

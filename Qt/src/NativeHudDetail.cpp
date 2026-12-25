@@ -853,6 +853,13 @@ QString NativeHud::body() const {
 }
 
 QString NativeHud::detailIdLabel(const QString &raw) {
+    if (!m_showSongId) {
+        m_detailIdRaw.clear();
+        m_detailIdCharacters.clear();
+        m_detailIdStart = 0.;
+        m_detailIdDrawn = false;
+        return {};
+    }
     if (raw.isEmpty()) {
         return {};
     }
@@ -981,7 +988,9 @@ void NativeHud::detail(double width, double opacity) {
         // 播放栏顶部会随窗口高度和字号上移，底部这一组跟着让位，避免压住页脚的会话标识。
         const double footerTop = footerCaptionTop();
         const double footerShift = std::min(0., footerTop - 12. - 979.);
-        text(detailIdLabel(item["id"].toString()), 60, 845 + footerShift, 37);
+        if (const auto id = detailIdLabel(item["id"].toString()); !id.isEmpty()) {
+            text(id, 60, 845 + footerShift, 37);
+        }
         if (glassDesign()) {
             auto secondary = ink();
             secondary[3] = .62;
@@ -1076,6 +1085,7 @@ void NativeHud::detail(double width, double opacity) {
     card.width = usable;
     card.dark = dark;
     card.local = music.isLocal();
+    card.showSongId = m_showSongId;
     card.id = item["id"].toString();
     card.title = paged ? displayTrackTitle(item) : item["title"].toString();
     card.textScale = textScale();

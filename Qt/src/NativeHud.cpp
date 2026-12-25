@@ -1949,9 +1949,15 @@ void NativeHud::archive(double width) {
                 rule(x, 601, width - x - 59);
                 fill(x - 12, 598, 6, 6);
                 const auto kind = item["kind"].toString();
-                roll("music-id",
-                     kind.toUpper() + " ID: " + item["id"].toString() + " / " + item["artist"].toString(), x,
-                     624, 16, width - x - 210);
+                const auto artist = item["artist"].toString();
+                if (m_showSongId) {
+                    roll("music-id", kind.toUpper() + " ID: " + item["id"].toString() + " / " + artist, x,
+                         624, 16, width - x - 210);
+                } else if (!artist.isEmpty()) {
+                    roll("music-id", artist, x, 624, 16, width - x - 210);
+                } else {
+                    m_rolling.erase("music-id");
+                }
                 text(kind.toUpper(), width - 170, 627, 11);
                 QString label = "打开歌单资料库 →";
                 if (kind == "song") {

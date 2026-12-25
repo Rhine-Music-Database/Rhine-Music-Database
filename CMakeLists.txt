@@ -1409,6 +1409,16 @@ add_test(NAME qt_issue241_regression COMMAND RhineIssue241Regression
                                            "${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
 set_tests_properties(qt_issue241_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+qt_add_executable(RhineIssue240Regression Qt/tests/Issue240Checks.cpp)
+target_link_libraries(RhineIssue240Regression PRIVATE RhineCore)
+target_include_directories(RhineIssue240Regression PRIVATE Qt/src)
+if(MSVC)
+    target_compile_options(RhineIssue240Regression PRIVATE /utf-8)
+endif()
+add_test(NAME qt_issue240_regression COMMAND RhineIssue240Regression
+                                           "${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
+set_tests_properties(qt_issue240_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 qt_add_executable(RhineIssue231Regression Qt/tests/Issue231Checks.cpp)
 target_link_libraries(RhineIssue231Regression PRIVATE RhineCore)
 target_include_directories(RhineIssue231Regression PRIVATE Qt/src)
