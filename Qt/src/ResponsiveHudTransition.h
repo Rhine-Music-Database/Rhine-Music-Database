@@ -10,6 +10,18 @@
 class ResponsiveHudTransition {
   public:
     enum class ScenePage { Other, Archive, Song };
+    struct TransitionComposition {
+        bool active = false;
+        QJsonArray outgoingCommands;
+        QJsonArray incomingCommands;
+        double outgoingOpacity = 0.;
+        double outgoingOffsetY = 0.;
+        double incomingOpacity = 1.;
+        double incomingOffsetY = 0.;
+    };
+    const TransitionComposition &composition() const {
+        return m_composition;
+    }
 
     void drag(double distance) {
         m_drag = std::max(0., distance);
@@ -22,12 +34,23 @@ class ResponsiveHudTransition {
     bool active(double time) const {
         return time < m_start + .46 || m_sceneRunning || (m_returning && m_drag > .5);
     }
+    double songPanelOpacity() const {
+        return m_lastSongPanelOpacity;
+    }
+    bool retainingSongPanel() const {
+        return m_sceneRunning && !m_enteringScene && m_lastSongPanelOpacity > .001;
+    }
     bool needsBackground(const QString &key) const {
+        // 音质页使用短距离淡入淡出，铺设不透明纸色底会导致进入或退出瞬间闪白/闪色。
+        if (key.startsWith("quality:") || m_key.startsWith("quality:")) {
+            return false;
+        }
         return isFullPage(key) || isFullPage(m_key);
     }
     void apply(QJsonArray &commands, QJsonArray &hits, QString key, double time, double height, bool reduced,
                ScenePage scenePage = ScenePage::Other, double sceneProgress = 0,
                const QJsonArray &background = {}, QVector<HudGlassSurface> *glassSurfaces = nullptr) {
+        m_composition = {};
         const auto transformGlass = [](QVector<HudGlassSurface> &surfaces, double opacity, double offset = 0.,
                                        bool departing = false) {
             for (auto &surface : surfaces) {
@@ -52,6 +75,7 @@ class ResponsiveHudTransition {
             m_start = -1;
             m_sceneRunning = false;
             m_followScene = false;
+            m_lastSongPanelOpacity = scenePage == ScenePage::Song ? 1. : 0.;
             m_old = {};
             m_oldGlass.clear();
             if (m_drag > 0) {
@@ -76,6 +100,7 @@ class ResponsiveHudTransition {
         if (m_key.isEmpty()) {
             m_key = key;
             m_scenePage = scenePage;
+            m_lastSongPanelOpacity = scenePage == ScenePage::Song ? 1. : 0.;
             m_last = commands;
             if (glassSurfaces) {
                 m_lastGlass = *glassSurfaces;
@@ -127,6 +152,12 @@ class ResponsiveHudTransition {
             }
         }
         m_sceneRunning = m_followScene && progress < 1;
+        if (m_sceneRunning) {
+            m_lastSongPanelOpacity =
+                m_enteringScene ? std::clamp(progress, 0., 1.) : std::clamp(1. - progress, 0., 1.);
+        } else {
+            m_lastSongPanelOpacity = scenePage == ScenePage::Song ? 1. : 0.;
+        }
         if (progress >= 1 && m_drag == 0) {
             // 稳态保留原数组的隐式共享，不逐条复制或添加无效变换。
             m_old = {};
@@ -153,14 +184,21 @@ class ResponsiveHudTransition {
             // 音质页没有玻璃底栏，仍沿用玻璃评论页的短距离淡入淡出。
             const bool slide = m_toPage && !enteringGlassPage && !m_key.startsWith("quality:");
             const double offset = (slide ? height : 18.) * (1 - eased);
+            const bool qualityTransition = m_fromQuality || m_key.startsWith("quality:");
+            if (qualityTransition && !m_old.isEmpty()) {
+                // 进出音质页时同步淡出旧页，避免首帧露出整面底色。
+                layer(m_old, 1. - eased, -18. * eased);
+            }
             layer(commands, eased, offset);
             if (glassSurfaces) {
                 if (enteringGlassPage) {
                     transformGlass(*glassSurfaces, eased);
                 } else if (m_fromQuality || !m_oldGlass.isEmpty()) {
                     // 退出时旧页内容与其底栏同步淡出。
-                    const double outgoingOffset = -18. * eased;
-                    layer(m_old, 1. - eased, outgoingOffset);
+                    if (!qualityTransition) {
+                        const double outgoingOffset = -18. * eased;
+                        layer(m_old, 1. - eased, outgoingOffset);
+                    }
                     *glassSurfaces = m_oldGlass;
                     transformGlass(*glassSurfaces, 1. - eased, 0., true);
                 }
@@ -177,6 +215,15 @@ class ResponsiveHudTransition {
                                                : eased;
             layer(m_old, outgoingOpacity, -18 * (1. - outgoingOpacity));
             layer(commands, incomingOpacity, 24 * (1. - incomingOpacity));
+            if (background.isEmpty()) {
+                m_composition = {true,
+                                 m_old,
+                                 commands,
+                                 outgoingOpacity,
+                                 -18. * (1. - outgoingOpacity),
+                                 incomingOpacity,
+                                 24. * (1. - incomingOpacity)};
+            }
             if (glassSurfaces) {
                 // 底栏固定在原位，透明度跟随所属列表的转场进度。
                 if (!glassSurfaces->isEmpty()) {
@@ -212,9 +259,11 @@ class ResponsiveHudTransition {
     QJsonArray m_old;
     QVector<HudGlassSurface> m_lastGlass;
     QVector<HudGlassSurface> m_oldGlass;
+    TransitionComposition m_composition;
     double m_start = -1;
     double m_drag = 0;
     double m_lastTime = 0;
+    double m_lastSongPanelOpacity = 0.;
     bool m_fromQuality = false;
     bool m_fromPage = false;
     bool m_toPage = false;

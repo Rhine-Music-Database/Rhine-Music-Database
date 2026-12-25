@@ -372,7 +372,8 @@ static double nacSampleMax = 0, nacObserveMax = 0, nacDrawMax = 0, nacRestMax = 
 static int nacFrames = 0;
 
 #endif
-QJsonObject NativeApplication::step(double time, double width, bool reuseScene, double windowWidth) {
+NativeApplication::StepResult NativeApplication::stepFast(double time, double width, bool reuseScene,
+                                                           double windowWidth, double trailingInset) {
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
     const bool nacProbe = qEnvironmentVariableIntValue("RHINE_STEP_PROBE") == 1;
     QElapsedTimer nacTimer;
@@ -430,7 +431,7 @@ QJsonObject NativeApplication::step(double time, double width, bool reuseScene, 
         drawClock.start();
     }
 #endif
-    hud.draw(frame, width, time, windowWidth);
+    hud.draw(frame, width, time, windowWidth, trailingInset);
     // 下一帧采样时生效：竖屏选择专辑页的 3D 文字层不越过列表顶部。
     m_scene->setArchiveTextClip(hud.archiveTextClip());
     const double drawMs = drawClock.isValid() ? drawClock.nsecsElapsed() / 1e6 : 0;
@@ -441,12 +442,8 @@ QJsonObject NativeApplication::step(double time, double width, bool reuseScene, 
     const double nacDrawEnd = double(nacTimer.nsecsElapsed()) / 1e6;
     RhineRender::hotPathWindow().frames.fetch_add(1);
 
-    // 返回对象的构建会把 hud.commands 等大对象整份拷进新 QJsonObject，单独计时。
-    QJsonObject nacResult{{"commands", hud.commands},
-                          {"hits", hud.hits},
-                          {"state", hud.state()},
-                          {"current", music.current},
-                          {"cover", music.coverImage}};
+    // 返回结构体避免每帧构建 QJsonObject 和拷贝 hud.hits。
+    StepResult nacResult{true, hud.commands, hud.state(), music.current, music.coverImage};
     if (nacProbe) {
         const double nacTotal = double(nacTimer.nsecsElapsed()) / 1e6;
         const double nacObserveMs = nacObserveEnd - nacSampleMs;
@@ -482,12 +479,21 @@ QJsonObject NativeApplication::step(double time, double width, bool reuseScene, 
     }
     return nacResult;
 #else
-    return {{"commands", hud.commands},
-            {"hits", hud.hits},
-            {"state", hud.state()},
-            {"current", music.current},
-            {"cover", music.coverImage}};
+    return {true, hud.commands, hud.state(), music.current, music.coverImage};
 #endif
+}
+
+QJsonObject NativeApplication::step(double time, double width, bool reuseScene, double windowWidth,
+                                    double trailingInset) {
+    const auto result = stepFast(time, width, reuseScene, windowWidth, trailingInset);
+    if (!result.ok) {
+        return {};
+    }
+    return {{"commands", result.commands},
+            {"hits", hud.hits},
+            {"state", result.state},
+            {"current", result.current},
+            {"cover", result.cover}};
 }
 void NativeApplication::poll(double time, bool force) {
     music.player.tick(time, force);

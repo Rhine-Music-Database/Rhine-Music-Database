@@ -1,5 +1,6 @@
 #pragma once
 #include "fg/FgStats.h"
+#include "StepOtherTimings.h"
 
 #include <QElapsedTimer>
 #include <QFile>
@@ -155,6 +156,13 @@ class FrameProfiler : public QObject {
     quint64 m_stepCount = 0;
     double m_stepTotalMs = 0;
     double m_stepMaxMs = 0;
+    double m_stepApplicationMaxMs = 0;
+    double m_stepSignatureMaxMs = 0;
+    double m_stepTextureSnapshotMaxMs = 0;
+    double m_stepHudDirtyCheckMaxMs = 0;
+    double m_stepHudDrawMaxMs = 0;
+    double m_stepOtherMaxMs = 0;
+    StepOtherTimings m_stepOtherPeak;
     QFile file;
     QTextStream stream;
     QElapsedTimer clock;

@@ -53,7 +53,7 @@ class Glyphs : public QObject {
     void commands(QPainter &ctx, const QJsonArray &commands, std::function<QImage(QString)> image);
 #ifdef Q_OS_DARWIN
     void commands(QPainter &ctx, const QJsonArray &commands, std::function<QImage(QString)> image,
-                  bool cacheText);
+                  bool cacheText, bool scrollText = false);
     void clearRasterCache();
     int rasterCacheBytes();
     quint64 rasterCacheHits();
@@ -98,13 +98,19 @@ class Glyphs : public QObject {
     QCache<QString, bool> layoutRequired{1024};
     /// 命令分发的唯一实现；cacheText 只在 Apple 栅格缓存可用时生效，其他平台恒为 false。
     void renderCommands(QPainter &ctx, const QJsonArray &commands, std::function<QImage(QString)> image,
-                        bool cacheText);
+                        bool cacheText, bool scrollText = false);
 #ifdef Q_OS_DARWIN
     struct RasterText {
         QImage image;
         QImage background;
         QPoint origin;
     };
+    struct ScrollText {
+        QImage pixels;
+        QPoint offset;
+    };
+    QCache<QByteArray, ScrollText> scrollLabels{4 * 1024 * 1024};
+    bool drawScrollText(QPainter &painter, const QJsonArray &command);
     QCache<QByteArray, RasterText> rasterText{32 * 1024 * 1024};
     QCache<QByteArray, bool> rasterCandidates{512 * 1024};
     QCache<QString, QImage> symbolCache{2 * 1024 * 1024};

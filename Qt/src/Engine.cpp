@@ -1,6 +1,8 @@
 #include <QtGlobal>
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
 #include <ctime>
+#elif defined(Q_OS_WIN)
+#include <qt_windows.h>
 #endif
 #include "Engine.h"
 #ifdef RHINE_MUSICKIT
@@ -36,6 +38,7 @@
 #endif
 #if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
 #include "render/HudDirtyRect.h"
+#include "render/HudPaintStats.h"
 #include "render/HudLayers.h"
 #endif
 #include <QAccessible>
@@ -165,6 +168,9 @@ Engine::Engine(QString path, bool offline, QObject *parent, PlaybackConnection *
             }
             if (owner->m_hitsGate.flush()) {
                 owner->m_hits = owner->m_hitsGate.value();
+#ifdef Q_OS_IOS
+                owner->m_hitModel.publish(owner->m_hits);
+#endif
                 emit owner->hitsChanged();
             }
         });
@@ -382,11 +388,12 @@ bool equivalent(const QJsonValue &a, const QJsonValue &b) {
     if (a.isObject()) {
         auto x = a.toObject();
         auto y = b.toObject();
-        if (x.keys() != y.keys()) {
+        if (x.size() != y.size()) {
             return false;
         }
-        for (auto it = x.begin(); it != x.end(); ++it) {
-            if (!equivalent(it.value(), y[it.key()])) {
+        for (auto it = x.constBegin(); it != x.constEnd(); ++it) {
+            const auto other = y.constFind(it.key());
+            if (other == y.constEnd() || !equivalent(it.value(), other.value())) {
                 return false;
             }
         }
@@ -1013,6 +1020,9 @@ bool Engine::compactSceneObscured() const {
         return false;
     }
     const auto &hud = app->hud;
+    if (hud.modal == "quality" && !hud.qualityFromSettings() && hud.animating(m_animationTime)) {
+        return false;
+    }
     return !hud.modal.isEmpty() || hud.lyricsMode || hud.commentsMode ||
            (scene.mode() == "detail" && app->music.current.value("kind") != "song");
 }
@@ -1462,6 +1472,10 @@ void Engine::startPlaylistImport(QString shareText, QString target, QString cust
         {QStringLiteral("shareText"), shareText},
         {QStringLiteral("target"), normalizedTarget},
         {QStringLiteral("playlistName"), customName},
+        {QStringLiteral("addFavoriteToLibrary"),
+         host.preference(QStringLiteral("apple-add-favorite-songs")) == QLatin1String("on")},
+        {QStringLiteral("addPlaylistToLibrary"),
+         host.preference(QStringLiteral("apple-add-playlist-songs")) == QLatin1String("on")},
     };
     AppleMusic::startImport(options, [owner = QPointer<Engine>(this)](QJsonObject update) {
         if (!owner) {
@@ -1643,6 +1657,10 @@ void Engine::addImportSearchTrack(QString catalogId, int sourceIndex, bool fromF
         {QStringLiteral("target"), normalizedTarget},
         {QStringLiteral("playlistID"), existingPid},
         {QStringLiteral("playlistName"), playlistName},
+        {QStringLiteral("addFavoriteToLibrary"),
+         host.preference(QStringLiteral("apple-add-favorite-songs")) == QLatin1String("on")},
+        {QStringLiteral("addPlaylistToLibrary"),
+         host.preference(QStringLiteral("apple-add-playlist-songs")) == QLatin1String("on")},
     };
     AppleMusic::request(
         QStringLiteral("importAddTrack"),
@@ -1694,6 +1712,13 @@ void Engine::setWindow(QWindow *window, QQuickWindow *renderWindow) {
 #endif
     m_window = window;
     m_renderWindow = renderWindow ? renderWindow : qobject_cast<QQuickWindow *>(window);
+#ifdef Q_OS_IOS
+    disconnect(m_hudSyncConnection);
+    if (m_renderWindow) {
+        m_hudSyncConnection = connect(m_renderWindow, &QQuickWindow::beforeSynchronizing, this,
+                                      [this] { fullHudPaintThisFrame = false; }, Qt::DirectConnection);
+    }
+#endif
     disconnect(m_discoverFrameConnection);
     m_discoverFramePending = false;
     if (m_renderWindow && m_renderWindow.data() == window) {
@@ -2126,6 +2151,14 @@ void Engine::wakeCompactScroll() {
 void Engine::dragCompactScroll(double stageDistance, QString discoverRail) {
     app->hud.dragCompactScroll(stageDistance, discoverRail);
     wakeCompactScroll();
+}
+
+bool Engine::scrollToTop() {
+    if (!app || !app->hud.scrollToTop()) {
+        return false;
+    }
+    wakeCompactScroll();
+    return true;
 }
 
 void Engine::flickCompactScroll(double stageVelocity, QString discoverRail) {
@@ -2967,19 +3000,33 @@ void Engine::wheel(double x, double y, double delta, bool pixels) {
 /**
  * 按顺序同步场景、音乐和 HUD 帧数据，保持绘制与命中区域一致。
  */
-#if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
 // RHINE_STEP_PROBE=1：拆开引擎每拍成本，并区分"干活"与"等待"。
 // 墙钟远大于线程 CPU 时间 => 这一拍是在阻塞（锁、GPU、内存回读），不是算得多。
 static double stepWallSum = 0, stepCpuSum = 0, stepAppSum = 0, stepRestSum = 0;
+static double stepSignatureSum = 0, stepHudDiffSum = 0, stepTextureSnapshotSum = 0;
+static double stepSignatureMax = 0, stepHudDiffMax = 0, stepTextureSnapshotMax = 0;
 static int stepProbeFrames = 0;
 
 static double threadCpuMs() {
+#ifdef Q_OS_WIN
+    FILETIME created{}, exited{}, kernel{}, user{};
+    if (!GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) {
+        return 0.;
+    }
+    // FILETIME 以 100 ns 为单位，合并内核态和用户态，与 Darwin 的线程 CPU 口径一致。
+    const auto ticks = [](FILETIME t) {
+        return (quint64(t.dwHighDateTime) << 32) | t.dwLowDateTime;
+    };
+    return double(ticks(kernel) + ticks(user)) / 10000.;
+#elif defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
     timespec ts{};
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
     return double(ts.tv_sec) * 1e3 + double(ts.tv_nsec) / 1e6;
+#else
+    return 0.;
+#endif
 }
 
-#endif
 void Engine::updateArchiveSpineCovers(const QJsonArray &tracks) {
     const bool scopeChanged = m_archiveSpineEpoch != host.epoch;
     if (!scopeChanged && tracks == m_archiveSpineTracks) {
@@ -3102,7 +3149,6 @@ void Engine::acceptArchiveSpineColor(const QString &url, QColor color) {
 void Engine::step(double seconds) {
     if (!ready()) {
         return;
-#if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
     }
     const bool stepProbe = qEnvironmentVariableIntValue("RHINE_STEP_PROBE") == 1;
     const double stepT0 = stepProbe ? threadCpuMs() : 0.0;
@@ -3110,7 +3156,6 @@ void Engine::step(double seconds) {
     QElapsedTimer stepAppTimer;
     if (stepProbe) {
         stepAppTimer.start();
-#endif
     }
     QElapsedTimer frameTimer;
     if (scene.isProfiling()) {
@@ -3118,6 +3163,16 @@ void Engine::step(double seconds) {
         // 复用睡眠场景的帧不能沿用上次模拟耗时，否则现场日志会误报瓶颈。
         scene.timings = {};
     }
+    auto &other = scene.timings.other;
+    qint64 lastMark = 0;
+    const auto mark = [&](double &stage, double excludedMs = 0.) {
+        if (frameTimer.isValid()) {
+            const auto now = frameTimer.nsecsElapsed();
+            stage = qMax(0., double(now - lastMark) / 1e6 - excludedMs);
+            lastMark = now;
+        }
+    };
+    const double cpuStart = frameTimer.isValid() ? threadCpuMs() : 0.;
     ++m_steps;
     if (scene.changed()) {
         ++m_changedSteps;
@@ -3131,6 +3186,7 @@ void Engine::step(double seconds) {
     const bool scenePaused = compactScenePaused();
     const bool keepFrozen = compact && canReuseFrozenScene();
     const bool mustRefreshLayer = sceneLayer() != SceneLayer::Live && !scenePaused;
+    mark(other.prepareMs);
     QElapsedTimer applicationTimer;
     if (frameTimer.isValid()) {
         applicationTimer.start();
@@ -3139,12 +3195,22 @@ void Engine::step(double seconds) {
     if (compact && scene.mode() == "archive" && app->hud.modal.isEmpty()) {
         app->music.restoreArchiveView();
     }
+    // iPhone Duo 展开后系统在右侧保留状态栏与标签栏，HUD 内容列和 3D 唱片都只使用其左侧。
+    // 其他设备竖屏时右安全区为 0，布局保持原样。必须早于场景复用判断，否则变化不会触发重绘。
+    double trailingInset = 0.;
+#ifdef Q_OS_IOS
+    if (compact && PlatformFeatures::isIPhone() && m_height > 0.) {
+        trailingInset = PlatformFeatures::safeAreaInsets().right() * 1080. / m_height;
+    }
+#endif
+    scene.setTrailingInset(trailingInset);
     syncArchiveScene();
     scene.setArchiveScrolling((m_archivePress && m_archivePress->moving) || m_archiveWheelEnd >= 0 ||
                               app->hud.compactArchiveScrolling());
     if (applicationTimer.isValid()) {
         scene.timings.archiveSyncMs = applicationTimer.nsecsElapsed() / 1e6;
     }
+    mark(other.archiveMs);
     const bool archiveChanged = m_archiveScene && scene.changed();
     const bool reuse =
         scenePaused || (!mustRefreshLayer && m_sceneSleeping && !scene.changed() && !hudTransition);
@@ -3184,42 +3250,45 @@ void Engine::step(double seconds) {
                                         ? m_appleHudGlass->bottomBarInset()
                                         : std::nullopt;
 #endif
+    mark(other.glassPrepareMs);
     if (applicationTimer.isValid()) {
         applicationTimer.restart();
     }
     const auto *screen = m_window ? m_window->screen() : nullptr;
     app->hud.setDesktopPlayerViewport(m_height, screen ? screen->geometry().height() : 0.);
-    const auto object = app->step(seconds, m_width / (m_height / 1080), reuse && !archiveChanged, m_width);
+    const auto stepped =
+        app->stepFast(seconds, m_width / (m_height / 1080), reuse && !archiveChanged, m_width, trailingInset);
     if (applicationTimer.isValid()) {
         scene.timings.applicationMs = applicationTimer.nsecsElapsed() / 1e6;
     }
-#if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
     const double stepAppMs = stepProbe ? double(stepAppTimer.nsecsElapsed()) / 1e6 : 0.0;
-#endif
-    if (object.isEmpty()) {
+    if (!stepped.ok) {
         return;
     }
 #ifdef Q_OS_DARWIN
     if (app->hud.glassBackend == NativeHud::GlassBackend::Apple) {
         m_appleHudGlass->update(app->hud.glassPageSurface, app->hud.glassPlayerSurface,
                                 app->hud.glassQueueFeedbackSurface, app->hud.glassSurfaces,
-                                object["state"].toObject(), m_performancePanelBounds, m_glyphs, host);
+                                stepped.state, m_performancePanelBounds, m_glyphs, host,
+                                frameTimer.isValid() ? &other : nullptr);
         if (app->hud.nativeBottomBarInset != m_appleHudGlass->bottomBarInset()) {
             wake(false);
         }
     }
 #endif
+    mark(other.glassUpdateMs, scene.timings.applicationMs);
     const auto previousDiscAngle = m_frame.value("discAngle").toDouble();
 #ifdef Q_OS_DARWIN
     const auto previousOrigin = m_frame.value("stats").toObject().value("coordinateOrigin");
 #endif
     const auto previousPanelTop = m_frame.value("songPanelTop");
     const auto previousPanelTransition = m_frame.value("songPanelTransition");
+    const auto previousPanelOpacity = m_frame.value("songPanelOpacity");
 #ifdef Q_OS_WIN
     const bool bootGeometryChanged = waitingForBootGeometry(m_frame) != waitingForBootGeometry(scene.frame);
 #endif
     m_frame = scene.frame;
-    const auto current = object["current"].toObject();
+    const auto &current = stepped.current;
     const int focusedSpine = m_frame.value("archiveSpineFocus").toInt(-1);
     if (focusedSpine >= 0 && (current["kind"] == "song" || m_frame.value("viewer").toBool())) {
         auto spines = m_frame.value("archiveSpines").toArray();
@@ -3237,13 +3306,18 @@ void Engine::step(double seconds) {
                                                 {"focused", true}});
         m_frame["archiveSpines"] = spines;
     }
-    const auto hudState = object["state"].toObject();
+    const auto &hudState = stepped.state;
     if (hudState["compactLayout"].toBool()) {
         m_frame["mobileHud"] = true;
-        const bool retainPanelMask = keepFrozen && !hudState.value("songPanelTop").isDouble();
+        const bool retainFrozenMask = keepFrozen && !hudState.value("songPanelTop").isDouble();
+        const bool retainTransitionMask =
+            hudState.value("songPanelRetain").toBool() && !hudState.value("songPanelTop").isDouble();
+        const bool retainPanelMask = retainFrozenMask || retainTransitionMask;
         m_frame["songPanelTop"] = retainPanelMask ? previousPanelTop : hudState.value("songPanelTop");
-        m_frame["songPanelTransition"] = retainPanelMask ? previousPanelTransition
-                                                        : hudState.value("songPanelTransition");
+        m_frame["songPanelTransition"] =
+            retainPanelMask ? previousPanelTransition : hudState.value("songPanelTransition");
+        m_frame["songPanelOpacity"] =
+            retainFrozenMask ? previousPanelOpacity : hudState.value("songPanelOpacity").toDouble(1.);
     }
     // 本帧刚切进 detail 时，tick() 开头看到的还是上一帧的 archive；不在这里重算，
     // 帧末的休眠判定就会用 false 把 timer 停掉，再也没有下一帧。
@@ -3266,10 +3340,6 @@ void Engine::step(double seconds) {
         m_hudPageDetail = pageDetail;
         // 动画本身约半秒；留一点余量让最后一帧稳定值也能被整窗画出来。
         m_hudTransitionUntilMs = clock.elapsed() + 600;
-    }
-    auto signature = m_frame;
-    for (const auto &key : {"time", "stats", "labels", "boot", "pointerCursor", "jitter", "temporalReset"}) {
-        signature.remove(key);
     }
     // FSR3 亚像素抖动：默认关闭；关闭时 frame 里没有 jitter 键，渲染路径与之前完全一致。
     // 相位只在真正产生帧的 step 里推进，按 8 帧循环。
@@ -3307,21 +3377,136 @@ void Engine::step(double seconds) {
         m_frame["temporalReset"] = true;
         m_temporalResetPending = false;
     }
-    bool stable =
-        equivalent(signature, m_sceneSignature) && m_previousBuffers.size() == scene.drawBuffers.size();
+    mark(other.frameMs);
+    QElapsedTimer signatureTimer;
+    if (frameTimer.isValid()) {
+        signatureTimer.start();
+    }
+    const qint64 signatureProbeStarted = stepProbe ? clock.nsecsElapsed() : 0;
+    auto closeEnough = [](double a, double b) { return qAbs(a - b) <= 0.00001; };
+    auto closeEnoughArr = [&](const auto &a, const auto &b) {
+        for (size_t i = 0; i < a.size(); ++i) {
+            if (!closeEnough(a[i], b[i])) {
+                return false;
+            }
+        }
+        return true;
+    };
+    SceneFrameSignature currentSig;
+    if (scene.cameraData.valid) {
+        for (int i = 0; i < 16; ++i) {
+            currentSig.view[i] = scene.cameraData.view.constData()[i];
+            currentSig.projection[i] = scene.cameraData.projection.constData()[i];
+        }
+        currentSig.eye = {scene.cameraData.eye.x(), scene.cameraData.eye.y(), scene.cameraData.eye.z()};
+        currentSig.background = {scene.cameraData.background.x(), scene.cameraData.background.y(),
+                                 scene.cameraData.background.z()};
+        currentSig.fogColor = {scene.cameraData.fogColor.x(), scene.cameraData.fogColor.y(),
+                               scene.cameraData.fogColor.z()};
+    } else {
+        const auto viewArr = m_frame.value("view").toArray();
+        const auto projArr = m_frame.value("projection").toArray();
+        for (int i = 0; i < 16; ++i) {
+            currentSig.view[i] = i < viewArr.size() ? viewArr.at(i).toDouble() : 0.;
+            currentSig.projection[i] = i < projArr.size() ? projArr.at(i).toDouble() : 0.;
+        }
+        const auto eyeArr = m_frame.value("eye").toArray();
+        const auto bgArr = m_frame.value("background").toArray();
+        const auto fogArr = m_frame.value("fogColor").toArray();
+        for (int i = 0; i < 3; ++i) {
+            currentSig.eye[i] = i < eyeArr.size() ? eyeArr.at(i).toDouble() : 0.;
+            currentSig.background[i] = i < bgArr.size() ? bgArr.at(i).toDouble() : 0.;
+            currentSig.fogColor[i] = i < fogArr.size() ? fogArr.at(i).toDouble() : 0.;
+        }
+    }
+    currentSig.fogNear = m_frame.value("fogNear").toDouble();
+    currentSig.fogFar = m_frame.value("fogFar").toDouble();
+    currentSig.focus = m_frame.value("focus").toDouble();
+    currentSig.aperture = m_frame.value("aperture").toDouble();
+    currentSig.nearPlane = m_frame.value("near").toDouble();
+    currentSig.farPlane = m_frame.value("far").toDouble();
+    currentSig.aspect = m_frame.value("aspect").toDouble();
+    currentSig.detail = m_frame.value("detail").toDouble();
+    currentSig.archiveOverview = m_frame.value("archiveOverview").toDouble();
+    currentSig.songDetailOpacity = m_frame.value("songDetailOpacity").toDouble();
+    currentSig.hasSongPanelTop = m_frame.value("songPanelTop").isDouble();
+    currentSig.songPanelTop = currentSig.hasSongPanelTop ? m_frame.value("songPanelTop").toDouble() : 0.;
+    currentSig.songPanelTransition = m_frame.value("songPanelTransition").toDouble();
+    currentSig.songPanelOpacity = m_frame.value("songPanelOpacity").toDouble(1.);
+    currentSig.appearanceRevision = m_frame.value("appearanceRevision").toDouble();
+    currentSig.selected = m_frame.value("selected").toInt(-1);
+    currentSig.returningCards = m_frame.value("returningCards").toInt();
+    currentSig.drawsCount = m_frame.value("draws").toArray().size();
+    currentSig.archiveSpineFocus = m_frame.value("archiveSpineFocus").toInt(-1);
+    currentSig.mode = m_frame.value("mode").toString();
+    currentSig.viewer = m_frame.value("viewer").toBool();
+    currentSig.glassCase = m_frame.value("glassCase").toBool();
+    currentSig.mobileHud = m_frame.value("mobileHud").toBool();
+    currentSig.reference = m_frame.value("reference").toBool();
+    currentSig.pendingAnimations = m_frame.value("pendingAnimations").toBool();
+    currentSig.motionRenderLow = m_frame.value("motionRenderLow").toBool();
+    currentSig.archiveSpineLowDetail = m_frame.value("archiveSpineLowDetail").toBool();
+    currentSig.valid = true;
+
+    const auto &prevSig = m_sceneSignatureStruct;
+    bool stable = prevSig.valid && currentSig.mode == prevSig.mode &&
+                  currentSig.viewer == prevSig.viewer && currentSig.glassCase == prevSig.glassCase &&
+                  currentSig.mobileHud == prevSig.mobileHud && currentSig.reference == prevSig.reference &&
+                  currentSig.pendingAnimations == prevSig.pendingAnimations &&
+                  currentSig.motionRenderLow == prevSig.motionRenderLow &&
+                  currentSig.archiveSpineLowDetail == prevSig.archiveSpineLowDetail &&
+                  currentSig.hasSongPanelTop == prevSig.hasSongPanelTop &&
+                  currentSig.selected == prevSig.selected &&
+                  currentSig.returningCards == prevSig.returningCards &&
+                  currentSig.drawsCount == prevSig.drawsCount &&
+                  currentSig.archiveSpineFocus == prevSig.archiveSpineFocus &&
+                  closeEnough(currentSig.appearanceRevision, prevSig.appearanceRevision) &&
+                  closeEnough(currentSig.detail, prevSig.detail) &&
+                  closeEnough(currentSig.aspect, prevSig.aspect) &&
+                  closeEnough(currentSig.fogNear, prevSig.fogNear) &&
+                  closeEnough(currentSig.fogFar, prevSig.fogFar) &&
+                  closeEnough(currentSig.focus, prevSig.focus) &&
+                  closeEnough(currentSig.aperture, prevSig.aperture) &&
+                  closeEnough(currentSig.nearPlane, prevSig.nearPlane) &&
+                  closeEnough(currentSig.farPlane, prevSig.farPlane) &&
+                  closeEnough(currentSig.archiveOverview, prevSig.archiveOverview) &&
+                  closeEnough(currentSig.songDetailOpacity, prevSig.songDetailOpacity) &&
+                  closeEnough(currentSig.songPanelTop, prevSig.songPanelTop) &&
+                  closeEnough(currentSig.songPanelTransition, prevSig.songPanelTransition) &&
+                  closeEnough(currentSig.songPanelOpacity, prevSig.songPanelOpacity) &&
+                  closeEnoughArr(currentSig.eye, prevSig.eye) &&
+                  closeEnoughArr(currentSig.background, prevSig.background) &&
+                  closeEnoughArr(currentSig.fogColor, prevSig.fogColor) &&
+                  closeEnoughArr(currentSig.view, prevSig.view) &&
+                  closeEnoughArr(currentSig.projection, prevSig.projection) &&
+                  m_previousBuffers.size() == scene.drawBuffers.size();
     for (auto it = scene.drawBuffers.begin(); stable && it != scene.drawBuffers.end(); ++it) {
         const auto old = m_previousBuffers.value(it.key());
         stable = equivalent(it->matrices, old.matrices) && equivalent(it->themes, old.themes);
     }
+    if (stable && !m_sceneSignature.isEmpty()) {
+        for (const auto &key : {"archiveSpines", "archiveHudLabels", "archiveIndexItems", "draws"}) {
+            if (!equivalent(m_frame.value(QLatin1String(key)), m_sceneSignature.value(QLatin1String(key)))) {
+                stable = false;
+                break;
+            }
+        }
+    }
     m_stableFrames = stable ? m_stableFrames + 1 : 0;
     if (!stable) {
         ++m_geometryRevision;
+        m_sceneSignature = m_frame;
     }
     if (!stable || scene.changed()) {
         m_sceneSleeping = false;
     }
-    m_sceneSignature = signature;
+    m_sceneSignatureStruct = std::move(currentSig);
     m_previousBuffers = scene.drawBuffers;
+    if (signatureTimer.isValid()) {
+        scene.timings.engineSignatureMs = signatureTimer.nsecsElapsed() / 1e6;
+    }
+    const double signatureProbeMs =
+        stepProbe ? double(clock.nsecsElapsed() - signatureProbeStarted) / 1e6 : 0.0;
     if (m_stableFrames >= 4 && !scene.changed() && m_frame.value("mode") != "boot" &&
         !m_frame.value("pendingAnimations").toBool()) {
         m_sceneSleeping = true;
@@ -3329,9 +3514,14 @@ void Engine::step(double seconds) {
     const bool compactSong = compact && hudState.value("songPanelTop").isDouble();
     const bool dedicatedScene = m_frame.value("viewer").toBool() || m_frame.value("mode") == "boot";
     const bool lyricsCoverScene = hudState.value("playerModeProgress").toDouble() >= .999;
+    const bool compactQualityOverScene =
+        compact && app->hud.modal == "quality" && !app->hud.qualityFromSettings() &&
+        m_frame.value("mode") == "detail" && current["kind"] == "song" && !lyricsCoverScene &&
+        app->hud.animating(m_animationTime);
     const bool compactHome = compact && m_frame.value("mode") == "archive" && !compactSceneObscured();
-    const auto cover = object["cover"].toString();
-    const auto coverRevision = host.image(cover).cacheKey();
+    const auto &cover = stepped.cover;
+    const auto currentCover = host.image(cover);
+    const auto coverRevision = currentCover.cacheKey();
     const auto &player = app->music.player;
     const auto identity = PlaybackQueue::identity(player.current);
     if (identity != m_discIdentity) {
@@ -3356,9 +3546,9 @@ void Engine::step(double seconds) {
     m_discResetting = !rotationRequested && !DiscRotation::settled(m_discAngle);
     SceneLayer layer = SceneLayer::Live;
     if (compact && !dedicatedScene) {
-        if (lyricsCoverScene || (!compactSong && !compactHome)) {
+        if (lyricsCoverScene || (!compactSong && !compactQualityOverScene && !compactHome)) {
             layer = SceneLayer::Hidden;
-        } else if (compactSong) {
+        } else if (compactSong || compactQualityOverScene) {
             // 等原有镜头、唱片解密与归位收束，停稳后把最后一张场景纹理留在详情顶部。
             const bool settled = (keepFrozen && scene.themeSettled()) || scene.detailSettled();
             if (settled && !m_discRotating && !m_discResetting) {
@@ -3371,7 +3561,9 @@ void Engine::step(double seconds) {
     const bool layerNeedsDraw = m_hiddenSceneDirty ||
                                 (sceneLayer() != layer && !(layer == SceneLayer::Frozen && keepFrozen));
     setSceneLayer(layer);
+    mark(other.layerMs, scene.timings.engineSignatureMs);
     updateArchiveSpineCovers(sceneLayerVisible() ? m_frame.value("archiveSpines").toArray() : QJsonArray());
+    mark(other.spinesMs);
     m_hasFrozenScene = layer == SceneLayer::Frozen || (layer == SceneLayer::Hidden && keepFrozen);
     if (sceneLayerVisible()) {
         m_hiddenSceneDirty = false;
@@ -3400,9 +3592,9 @@ void Engine::step(double seconds) {
     }
     m_coverRevision = coverRevision;
     m_current = current;
-    m_cover = object["cover"].toString();
+    m_cover = stepped.cover;
     // 图片缓存只在 GUI 线程读取，渲染线程通过 cover() 拿这份副本。
-    m_coverImage = host.image(m_cover);
+    m_coverImage = currentCover;
     // 图形设备在后台可销毁；仅保存当前与可见归位卡片的图片，供恢复时重建纹理。
     const auto musicKey = current["key"].toString("empty");
     submitTextureAdmission(musicKey);
@@ -3436,84 +3628,137 @@ void Engine::step(double seconds) {
     }
     // C03：每次 step 更新准入快照，静止时由准入计时器更新。synchronize() 拿到的就是这份快照，不再对每个条目
     // 重新赋值 admitted——那会让整块 QHash 每帧 detach 一遍。
+    mark(other.coversMs);
+    QElapsedTimer textureSnapshotTimer;
+    if (frameTimer.isValid()) {
+        textureSnapshotTimer.start();
+    }
+    const qint64 textureSnapshotProbeStarted = stepProbe ? clock.nsecsElapsed() : 0;
     m_musicTextureSnapshot.clear();
     for (auto it = m_musicTextures.cbegin(); it != m_musicTextures.cend(); ++it) {
         auto entry = it.value();
         entry.admitted = m_admission.isAdmitted(it.key());
         m_musicTextureSnapshot.insert(it.key(), entry);
     }
-    auto commands = object["commands"].toArray();
+    const double textureSnapshotProbeMs =
+        stepProbe ? double(clock.nsecsElapsed() - textureSnapshotProbeStarted) / 1e6 : 0.0;
+    if (textureSnapshotTimer.isValid()) {
+        scene.timings.musicTextureSnapshotMs = textureSnapshotTimer.nsecsElapsed() / 1e6;
+    }
+    auto commands = stepped.commands;
     bool hudChanged = true;
+    QElapsedTimer hudDirtyTimer;
+    if (frameTimer.isValid()) {
+        hudDirtyTimer.start();
+    }
+    const qint64 hudDiffProbeStarted = stepProbe ? clock.nsecsElapsed() : 0;
 #if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
-    // 只比对一次：hudDirtyRect 内部的「公共前缀 + 公共后缀」顺带就能判出「逐条相同」，
-    // 不必再跑一遍 `commands != m_commands` 的深比较——那是同一条命令流的第二遍遍历。
     const double stageWidth = m_height > 0 ? m_width / (m_height / 1080) : 1920;
     const QSizeF stageSize(stageWidth, 1080);
 #ifdef Q_OS_IOS
-    // 脏区计算已跟踪淡入的透明度和裁剪。仅场景路由切换的首帧强制整层刷新。
     const bool forceFullDuringTransition = pageSwitch;
 #else
-    // 桌面按命令的作用域计算淡入的脏区。
     constexpr bool forceFullDuringTransition = false;
 #endif
-    // 分层（见 render/HudLayers.h）：静态前缀（遮罩 / 品牌 / 导航 / footer）一条都没变时，
-    // 两张纹理只有动态层要重画。滑列表时静态遮罩是一条覆盖整个播放列表条带的渐变，
-    // 它和滚动内容相交，于是单层的脏区每次都退化成整屏——分层就是为这条遮罩做的。
-    // RHINE_HUD_LAYERED=0 退回单层，方便 A/B（默认开）。
+    static const bool gpuTransitionEnabled = [] {
+        const auto value = qEnvironmentVariable("RHINE_HUD_GPU_TRANSITION");
+        return value.isEmpty() || value != QLatin1String("0");
+    }();
     static const bool layeredEnabled = [] {
         const auto value = qEnvironmentVariable("RHINE_HUD_LAYERED");
         return value.isEmpty() || value != QLatin1String("0");
     }();
-    const auto layers = layeredEnabled
-                            ? RhineRender::hudSplitLayers(commands, app->hud.staticCommandCount())
-                            : RhineRender::HudLayerSplit();
-    if (layers.layered) {
-        const auto staticDirty =
-            RhineRender::hudDirtyRect(m_hudStaticCommands, layers.staticCommands, stageSize);
-        const auto dirty =
-            RhineRender::hudDirtyRect(m_hudDynamicCommands, layers.dynamicCommands, stageSize);
-        m_hudStaticChanged = !staticDirty.equal;
-        m_hudDynamicChanged = !dirty.equal;
-        hudChanged = m_hudStaticChanged || m_hudDynamicChanged;
+    const auto &transition = app->hud.transitionComposition();
+    bool handledTransition = false;
+    if (compact && gpuTransitionEnabled && transition.active) {
+        handledTransition = true;
+        const bool enteringTransition = !m_hudTransitionActive;
+        const auto outDirty =
+            RhineRender::hudDirtyRect(m_hudStaticCommands, transition.outgoingCommands, stageSize);
+        const auto inDirty =
+            RhineRender::hudDirtyRect(m_hudDynamicCommands, transition.incomingCommands, stageSize);
+        m_hudStaticChanged = enteringTransition || !outDirty.equal;
+        m_hudDynamicChanged = enteringTransition || !inDirty.equal;
         if (m_hudStaticChanged) {
-            m_hudStaticDirtyStage = staticDirty.rect;
-            m_hudStaticDirtyFull = staticDirty.full || forceFullDuringTransition;
-            m_hudStaticCommands = layers.staticCommands;
+            m_hudStaticDirtyStage = outDirty.rect;
+            m_hudStaticDirtyFull = enteringTransition || outDirty.full;
+            m_hudStaticCommands = transition.outgoingCommands;
         }
         if (m_hudDynamicChanged) {
-            m_hudDirtyStage = dirty.rect;
-            m_hudDirtyFull = dirty.full || forceFullDuringTransition;
-            m_hudDynamicCommands = layers.dynamicCommands;
+            m_hudDirtyStage = inDirty.rect;
+            m_hudDirtyFull = enteringTransition || inDirty.full;
+            m_hudDynamicCommands = transition.incomingCommands;
         }
-        if (!m_hudLayered) {
-            // 单层 → 分层：两张纹理都是新建的，各自整块画一次。
-            m_hudLayered = true;
-            m_hudStaticDirtyFull = true;
-            m_hudDirtyFull = true;
-            m_hudStaticChanged = true;
-            m_hudDynamicChanged = true;
-            hudChanged = true;
-        }
+        const bool paramsChanged =
+            enteringTransition ||
+            std::abs(transition.outgoingOpacity - m_hudTransitionOutgoingOpacity) > 1e-4 ||
+            std::abs(transition.outgoingOffsetY - m_hudTransitionOutgoingOffsetY) > 1e-4 ||
+            std::abs(transition.incomingOpacity - m_hudTransitionIncomingOpacity) > 1e-4 ||
+            std::abs(transition.incomingOffsetY - m_hudTransitionIncomingOffsetY) > 1e-4;
+        m_hudTransitionParamsChanged = paramsChanged;
+        m_hudTransitionOutgoingOpacity = transition.outgoingOpacity;
+        m_hudTransitionOutgoingOffsetY = transition.outgoingOffsetY;
+        m_hudTransitionIncomingOpacity = transition.incomingOpacity;
+        m_hudTransitionIncomingOffsetY = transition.incomingOffsetY;
+        m_hudTransitionActive = true;
+        m_hudLayered = false;
+        hudChanged = m_hudStaticChanged || m_hudDynamicChanged || m_hudTransitionParamsChanged;
     } else {
-        const auto dirty = RhineRender::hudDirtyRect(m_commands, commands, stageSize);
-        hudChanged = !dirty.equal;
-        m_hudStaticChanged = false;
-        m_hudDynamicChanged = hudChanged;
-        if (hudChanged) {
-            m_hudDirtyStage = dirty.rect;
-            m_hudDirtyFull = dirty.full || forceFullDuringTransition;
-        }
-        if (m_hudLayered) {
-            // 分层 → 单层（启动动画 / 全屏播放页 / 前缀不自成作用域）：节点形态变了，
-            // 必须整块重建，两张纹理都作废。
-            m_hudLayered = false;
+        const bool exitingTransition = m_hudTransitionActive;
+        if (exitingTransition) {
+            m_hudTransitionActive = false;
+            m_hudTransitionParamsChanged = false;
             m_hudStaticCommands = {};
             m_hudDynamicCommands = {};
-            m_hudStaticDirtyFull = true;
-            m_hudDirtyFull = true;
+        }
+        const auto layers = layeredEnabled
+                                ? RhineRender::hudSplitLayers(commands, app->hud.staticCommandCount())
+                                : RhineRender::HudLayerSplit();
+        if (layers.layered) {
+            const auto staticDirty =
+                RhineRender::hudDirtyRect(m_hudStaticCommands, layers.staticCommands, stageSize);
+            const auto dirty =
+                RhineRender::hudDirtyRect(m_hudDynamicCommands, layers.dynamicCommands, stageSize);
+            m_hudStaticChanged = exitingTransition || !staticDirty.equal;
+            m_hudDynamicChanged = exitingTransition || !dirty.equal;
+            hudChanged = m_hudStaticChanged || m_hudDynamicChanged;
+            if (m_hudStaticChanged) {
+                m_hudStaticDirtyStage = staticDirty.rect;
+                m_hudStaticDirtyFull = exitingTransition || staticDirty.full || forceFullDuringTransition;
+                m_hudStaticCommands = layers.staticCommands;
+            }
+            if (m_hudDynamicChanged) {
+                m_hudDirtyStage = dirty.rect;
+                m_hudDirtyFull = exitingTransition || dirty.full || forceFullDuringTransition;
+                m_hudDynamicCommands = layers.dynamicCommands;
+            }
+            if (!m_hudLayered) {
+                m_hudLayered = true;
+                m_hudStaticDirtyFull = true;
+                m_hudDirtyFull = true;
+                m_hudStaticChanged = true;
+                m_hudDynamicChanged = true;
+                hudChanged = true;
+            }
+        } else {
+            const auto dirty = RhineRender::hudDirtyRect(m_commands, commands, stageSize);
+            hudChanged = exitingTransition || !dirty.equal;
             m_hudStaticChanged = false;
-            m_hudDynamicChanged = true;
-            hudChanged = true;
+            m_hudDynamicChanged = hudChanged;
+            if (hudChanged) {
+                m_hudDirtyStage = dirty.rect;
+                m_hudDirtyFull = exitingTransition || dirty.full || forceFullDuringTransition;
+            }
+            if (m_hudLayered) {
+                m_hudLayered = false;
+                m_hudStaticCommands = {};
+                m_hudDynamicCommands = {};
+                m_hudStaticDirtyFull = true;
+                m_hudDirtyFull = true;
+                m_hudStaticChanged = false;
+                m_hudDynamicChanged = true;
+                hudChanged = true;
+            }
         }
     }
 #else
@@ -3524,21 +3769,53 @@ void Engine::step(double seconds) {
 #endif
     if (pageSwitch) {
         // 整页换内容：局部重绘会留下上一页的残影，强制整窗且必须发一次更新。
+#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+        if (!handledTransition) {
+            hudChanged = true;
+            m_hudDirtyFull = true;
+            m_hudStaticChanged = true;
+            m_hudDynamicChanged = true;
+            m_hudStaticDirtyFull = true;
+        }
+#else
         hudChanged = true;
         m_hudDirtyFull = true;
-#if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
-        // 换页时静态前缀也变了（主题色、导航选中态、footer 文案），两层都整块重画。
-        m_hudStaticChanged = true;
-        m_hudDynamicChanged = true;
-        m_hudStaticDirtyFull = true;
 #endif
+    }
+    const double hudDiffProbeMs = stepProbe ? double(clock.nsecsElapsed() - hudDiffProbeStarted) / 1e6 : 0.0;
+    if (hudDirtyTimer.isValid()) {
+        scene.timings.hudDirtyCheckMs = hudDirtyTimer.nsecsElapsed() / 1e6;
     }
     if (hudChanged) {
         m_commands = commands;
         ++m_hudUpdates;
         m_hudRevision.fetch_add(1, std::memory_order_relaxed);
     }
-#if defined(Q_OS_WIN) || defined(Q_OS_DARWIN)
+#ifdef Q_OS_IOS
+    bool hudArtworkChanged = coverArrived;
+    if (compact && !m_hudLayered && !m_hudTransitionActive) {
+        // 原生底栏和 3D 唱片自行消费封面。只有 HUD 自己使用的图片换了像素才需额外重画。
+        if (hudChanged || coverArrived) {
+            const auto versions = RhineRender::hudImageVersions(m_commands, [this](const QString &key) {
+                return host.image(key).cacheKey();
+            });
+            hudArtworkChanged = false;
+            for (auto it = versions.cbegin(); it != versions.cend(); ++it) {
+                const auto previous = m_hudImages.constFind(it.key());
+                if (previous != m_hudImages.cend() && *previous != it.value()) {
+                    hudArtworkChanged = true;
+                    break;
+                }
+            }
+            m_hudImages = versions;
+            if (coverArrived && !hudArtworkChanged) {
+                RhineRender::hudPaintStats().skippedArtwork.fetch_add(1, std::memory_order_relaxed);
+            }
+        }
+    } else {
+        m_hudImages.clear();
+    }
+#elif defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     const bool hudArtworkChanged = coverArrived;
 #else
     const bool hudArtworkChanged = compact && coverArrived;
@@ -3554,6 +3831,7 @@ void Engine::step(double seconds) {
     if (hudChanged || hudArtworkChanged || (!compact && (clock.elapsed() < m_hudTransitionUntilMs || m_detailGrace))) {
         publishHudFrame();
     }
+    mark(other.hudPublishMs, scene.timings.musicTextureSnapshotMs + scene.timings.hudDirtyCheckMs);
     if (visualChanged && sceneLayerVisible()) {
         ++m_sceneUpdates;
     }
@@ -3571,9 +3849,10 @@ void Engine::step(double seconds) {
             app->hud.playStartupSound();
         }
     }
-    auto state = object["state"].toObject().toVariantMap();
-    if (state != m_state) {
-        m_state = state;
+    mark(other.scenePublishMs);
+    if (stepped.state != m_stateSnapshot) {
+        m_stateSnapshot = stepped.state;
+        m_state = stepped.state.toVariantMap();
         const auto loginMethod = m_state.value("loginMethod").toString();
         if (loginMethod != m_loginMethod) {
             m_loginMethod = loginMethod;
@@ -3581,16 +3860,28 @@ void Engine::step(double seconds) {
         }
         emit stateChanged();
     }
-    auto hits = object["hits"].toArray().toVariantList();
-    if (m_hitsGate.submit(hits, PluginControl::synchronousBlockingDepth() > 0)) {
+    mark(other.stateMs);
+    // 快照包括阻塞期间的最新输入。解锁时仍须交给 gate，避免遗漏待发布值。
+    const bool hitsChangedSinceStep = app->hud.hits != m_hitsSnapshot;
+    if (hitsChangedSinceStep) {
+        m_hitsSnapshot = app->hud.hits;
+    }
+    const bool blocking = PluginControl::synchronousBlockingDepth() > 0;
+    if (hitsChangedSinceStep ? m_hitsGate.submit(m_hitsSnapshot.toVariantList(), blocking)
+                             : (!blocking && m_hitsGate.flush())) {
         m_hits = m_hitsGate.value();
+#ifdef Q_OS_IOS
+        m_hitModel.publish(m_hits);
+#endif
         emit hitsChanged();
     }
-    if (scene.isProfiling()) {
-        scene.timings.engineMs = frameTimer.nsecsElapsed() / 1000000.;
+    if (frameTimer.isValid()) {
+        mark(other.hitsMs);
+        scene.timings.engineMs = double(lastMark) / 1e6;
+        other.wallMs = scene.timings.engineMs;
+        other.threadCpuMs = threadCpuMs() - cpuStart;
     }
     emit updated();
-#if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
     if (stepProbe) {
         const double wall = double(clock.nsecsElapsed() - stepWall0) / 1e6;
         const double cpu = threadCpuMs() - stepT0;
@@ -3598,6 +3889,12 @@ void Engine::step(double seconds) {
         stepCpuSum += cpu;
         stepAppSum += stepAppMs;
         stepRestSum += wall - stepAppMs;
+        stepSignatureSum += signatureProbeMs;
+        stepHudDiffSum += hudDiffProbeMs;
+        stepTextureSnapshotSum += textureSnapshotProbeMs;
+        stepSignatureMax = std::max(stepSignatureMax, signatureProbeMs);
+        stepHudDiffMax = std::max(stepHudDiffMax, hudDiffProbeMs);
+        stepTextureSnapshotMax = std::max(stepTextureSnapshotMax, textureSnapshotProbeMs);
         if (++stepProbeFrames >= 60) {
             const double n = stepProbeFrames;
             qInfo().noquote()
@@ -3607,11 +3904,21 @@ void Engine::step(double seconds) {
                        .arg(stepRestSum / n, 0, 'f', 2)
                        .arg(stepCpuSum / n, 0, 'f', 2)
                        .arg((stepWallSum - stepCpuSum) / n, 0, 'f', 2);
+            qInfo().noquote()
+                << QStringLiteral("step 分段: 场景签名 %1 ms/峰%2 | HUD 脏区 %3 ms/峰%4 | "
+                                  "音乐纹理快照 %5 ms/峰%6")
+                       .arg(stepSignatureSum / n, 0, 'f', 3)
+                       .arg(stepSignatureMax, 0, 'f', 3)
+                       .arg(stepHudDiffSum / n, 0, 'f', 3)
+                       .arg(stepHudDiffMax, 0, 'f', 3)
+                       .arg(stepTextureSnapshotSum / n, 0, 'f', 3)
+                       .arg(stepTextureSnapshotMax, 0, 'f', 3);
             stepWallSum = stepCpuSum = stepAppSum = stepRestSum = 0;
+            stepSignatureSum = stepHudDiffSum = stepTextureSnapshotSum = 0;
+            stepSignatureMax = stepHudDiffMax = stepTextureSnapshotMax = 0;
             stepProbeFrames = 0;
         }
     }
-#endif
 }
 void Engine::snapshot(QString path) {
     if (m_frame.isEmpty()) {
@@ -5141,6 +5448,209 @@ int Engine::selfTest() {
     qInfo() << "Qt native scene, Host, music, playback and offline package checks:"
             << (ok ? "passed" : "FAILED");
     return ok ? 0 : 1;
+}
+
+/**
+ * 离屏验证竖屏播放控制页磨砂面板是否存在稀疏采样鬼影/条纹。
+ * 使用 iPhone Duo 展开态尺寸（466×678，右侧系统栏占 84pt）渲染真实 GPU 画面，
+ * 并同时覆盖经典盒与桌面横屏对照组。
+ */
+bool Engine::runPortraitFrostBlurChecks(const QString &root) {
+    const auto captureRoot = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
+    if (!captureRoot.isEmpty()) {
+        QDir().mkpath(captureRoot);
+    }
+
+    const auto checkBandNoGhosting = [](const QImage &image, const QString &label,
+                                        double yStartFrac, double yEndFrac) {
+        const int width = image.width();
+        const int height = image.height();
+        const int yStart = std::clamp(int(std::lround(height * yStartFrac)), 0, height - 1);
+        const int yEnd = std::clamp(int(std::lround(height * yEndFrac)), yStart + 1, height);
+        const int scanWidth = std::max(1, int(width * 0.22));
+
+        std::vector<double> profile(size_t(scanWidth), 0.0);
+        for (int x = 0; x < scanWidth; ++x) {
+            double sum = 0.0;
+            for (int y = yStart; y < yEnd; ++y) {
+                const QRgb pixel = image.pixel(x, y);
+                sum += (qRed(pixel) + qGreen(pixel) + qBlue(pixel)) / 3.0;
+            }
+            profile[size_t(x)] = sum / double(yEnd - yStart);
+        }
+
+        int peakX = 0;
+        for (int x = 1; x < scanWidth; ++x) {
+            if (profile[size_t(x)] > profile[size_t(peakX)]) {
+                peakX = x;
+            }
+        }
+        const double peakValue = profile[size_t(peakX)];
+
+        // 从盒脊主峰向两侧单调扫描；稀疏采样会把盒脊复制成多道平行亮带，表现为先降后升超过阈值。
+        constexpr double GhostThreshold = 3.0;
+        double minLeft = peakValue;
+        double maxLeftRise = 0.0;
+        int worstLeftX = -1;
+        for (int x = peakX - 1; x >= 0; --x) {
+            const double value = profile[size_t(x)];
+            if (value < minLeft) {
+                minLeft = value;
+            } else if (value - minLeft > maxLeftRise) {
+                maxLeftRise = value - minLeft;
+                worstLeftX = x;
+            }
+        }
+
+        double minRight = peakValue;
+        double maxRightRise = 0.0;
+        int worstRightX = -1;
+        for (int x = peakX + 1; x < scanWidth; ++x) {
+            const double value = profile[size_t(x)];
+            if (value < minRight) {
+                minRight = value;
+            } else if (value - minRight > maxRightRise) {
+                maxRightRise = value - minRight;
+                worstRightX = x;
+            }
+        }
+
+        const bool pass = maxLeftRise <= GhostThreshold && maxRightRise <= GhostThreshold;
+        qInfo().noquote() << QStringLiteral(
+                                 "[frost-blur] %1 peak=(x=%2, luma=%3) maxLeftRise=%4(x=%5) "
+                                 "maxRightRise=%6(x=%7) %8")
+                                 .arg(label)
+                                 .arg(peakX)
+                                 .arg(peakValue, 0, 'f', 1)
+                                 .arg(maxLeftRise, 0, 'f', 2)
+                                 .arg(worstLeftX)
+                                 .arg(maxRightRise, 0, 'f', 2)
+                                 .arg(worstRightX)
+                                 .arg(pass ? QStringLiteral("PASS") : QStringLiteral("FAIL"));
+        return pass;
+    };
+
+    const auto renderDuoDetail = [&](bool glassCase, const QString &tag, double panelOpacity = 1.0) {
+        constexpr int duoWidth = 466;
+        constexpr int duoHeight = 678;
+        constexpr double duoTrailingPoints = 84.;
+        constexpr double duoStageWidth = duoWidth * 1080. / duoHeight;
+        constexpr double duoTrailingInset = duoTrailingPoints * 1080. / duoHeight;
+        constexpr double duoColumnPoints = duoWidth - duoTrailingPoints;
+        constexpr double duoHudHeight = duoHeight * 393. / duoColumnPoints;
+
+        NativeScene scene(root);
+        scene.setGlassCase(glassCase);
+        scene.theme(true);
+        scene.resize(duoStageWidth, 1080.);
+        scene.setTrailingInset(duoTrailingInset);
+        scene.review("detail");
+        QJsonObject frame = scene.sample(4.0);
+        frame["mobileHud"] = true;
+        frame["songPanelTop"] = 273.5 / duoHudHeight;
+        frame["songPanelTransition"] = 40.0 / duoHudHeight;
+        frame["songPanelOpacity"] = panelOpacity;
+        frame["aspect"] = double(duoWidth) / double(duoHeight);
+
+        const QJsonObject item{{"key", QStringLiteral("frost-check")},
+                               {"title", QStringLiteral("回声")},
+                               {"artist", QStringLiteral("Echo Lab")},
+                               {"album", QStringLiteral("Duo")}};
+        const QImage image = renderReference(root, frame, item, {}, QSize(duoWidth, duoHeight),
+                                             scene.drawBuffers);
+        if (!captureRoot.isEmpty()) {
+            image.save(captureRoot + QStringLiteral("/duo-%1.png").arg(tag));
+        }
+        return image;
+    };
+
+    bool ok = true;
+    const QImage glassDuo = renderDuoDetail(true, QStringLiteral("glass"));
+    if (glassDuo.isNull()) {
+        qCritical() << "[frost-blur] Failed to render Duo glass detail image";
+        return false;
+    }
+    ok &= checkBandNoGhosting(glassDuo, QStringLiteral("duo-glass-mid"), 0.36, 0.38);
+    ok &= checkBandNoGhosting(glassDuo, QStringLiteral("duo-glass-low"), 0.40, 0.44);
+
+    // 验证 songPanelOpacity 平滑淡出：0.0 与 1.0 在面板内部应存在可测差异，且 0.5 介于两者之间。
+    const QImage glassHalf = renderDuoDetail(true, QStringLiteral("glass-half"), 0.5);
+    const QImage glassOff = renderDuoDetail(true, QStringLiteral("glass-off"), 0.0);
+    if (glassHalf.isNull() || glassOff.isNull()) {
+        qCritical() << "[frost-blur] Failed to render Duo glass opacity transition images";
+        return false;
+    }
+    const auto bandDiff = [](const QImage &a, const QImage &b, double y0, double y1) {
+        double sum = 0.0;
+        int count = 0;
+        const int startY = std::clamp(int(a.height() * y0), 0, a.height());
+        const int endY = std::clamp(int(a.height() * y1), startY, a.height());
+        for (int y = startY; y < endY; ++y) {
+            for (int x = 0; x < a.width(); x += 2) {
+                const QRgb pa = a.pixel(x, y);
+                const QRgb pb = b.pixel(x, y);
+                sum += std::abs(qRed(pa) - qRed(pb)) + std::abs(qGreen(pa) - qGreen(pb)) +
+                       std::abs(qBlue(pa) - qBlue(pb));
+                count += 3;
+            }
+        }
+        return count > 0 ? sum / count : 0.0;
+    };
+    const double diffFullOff = bandDiff(glassDuo, glassOff, 0.42, 0.90);
+    const double diffHalfOff = bandDiff(glassHalf, glassOff, 0.42, 0.90);
+    const double diffFullHalf = bandDiff(glassDuo, glassHalf, 0.42, 0.90);
+    const bool opacityOk = diffFullOff > 1.0 && diffHalfOff > 0.2 && diffFullHalf > 0.2;
+    qInfo().noquote() << QStringLiteral(
+                             "[frost-blur] opacity-fade full-off=%1 half-off=%2 full-half=%3 %4")
+                             .arg(diffFullOff, 0, 'f', 2)
+                             .arg(diffHalfOff, 0, 'f', 2)
+                             .arg(diffFullHalf, 0, 'f', 2)
+                             .arg(opacityOk ? QStringLiteral("PASS") : QStringLiteral("FAIL"));
+    ok &= opacityOk;
+
+    const QImage classicDuo = renderDuoDetail(false, QStringLiteral("classic"));
+    if (classicDuo.isNull()) {
+        qCritical() << "[frost-blur] Failed to render Duo classic detail image";
+        return false;
+    }
+    // 经典盒 0.36..0.38 位于磨砂渐隐上缘，仍可见真实 3D 左边棱双倒角，故检查磨砂内部两段。
+    ok &= checkBandNoGhosting(classicDuo, QStringLiteral("duo-classic-low"), 0.40, 0.44);
+    ok &= checkBandNoGhosting(classicDuo, QStringLiteral("duo-classic-deep"), 0.44, 0.48);
+
+    // 桌面横屏对照组：确认不进入手机磨砂分支且渲染结果正常非全黑。
+    NativeScene desktopScene(root);
+    desktopScene.setGlassCase(true);
+    desktopScene.theme(true);
+    desktopScene.resize(1920., 1080.);
+    desktopScene.review("detail");
+    QJsonObject desktopFrame = desktopScene.sample(4.0);
+    desktopFrame["mobileHud"] = false;
+    desktopFrame["songPanelTop"] = 0.;
+    const QJsonObject desktopItem{{"key", QStringLiteral("frost-check-desktop")},
+                                  {"title", QStringLiteral("回声")},
+                                  {"artist", QStringLiteral("Echo Lab")},
+                                  {"album", QStringLiteral("Desktop")}};
+    const QImage desktopImage = renderReference(root, desktopFrame, desktopItem, {}, QSize(960, 540),
+                                                desktopScene.drawBuffers);
+    if (!captureRoot.isEmpty()) {
+        desktopImage.save(captureRoot + QStringLiteral("/desktop-glass.png"));
+    }
+    double maxLuma = 0.0;
+    for (int y = 0; y < desktopImage.height(); y += 8) {
+        for (int x = 0; x < desktopImage.width(); x += 8) {
+            const QRgb pixel = desktopImage.pixel(x, y);
+            const double luma = (qRed(pixel) + qGreen(pixel) + qBlue(pixel)) / 3.0;
+            if (luma > maxLuma) {
+                maxLuma = luma;
+            }
+        }
+    }
+    const bool desktopOk = !desktopImage.isNull() && maxLuma > 20.0;
+    qInfo().noquote() << QStringLiteral("[frost-blur] desktop-control maxLuma=%1 %2")
+                             .arg(maxLuma, 0, 'f', 1)
+                             .arg(desktopOk ? QStringLiteral("PASS") : QStringLiteral("FAIL"));
+    ok &= desktopOk;
+    return ok;
 }
 
 void Engine::importLocal(QList<QUrl> urls) {

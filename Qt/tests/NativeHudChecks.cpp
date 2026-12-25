@@ -213,8 +213,8 @@ bool checkSettingsSchema() {
     if constexpr (PlatformFeatures::InterfaceSounds) {
         preferences.append("ui-sounds");
     }
-    preferences.append({"archive-tutorial", "onboarding", "window", "close-behavior", "startup-animation", "replay",
-                        "official-player"});
+    preferences.append({"archive-tutorial", "onboarding", "window", "song-id", "close-behavior", "startup-animation",
+                        "replay", "official-player"});
     const QVector<QPair<SettingsSchema::SectionId, QStringList>> expectedRows{
         {SettingsSchema::SectionId::Audio, audio},
         {SettingsSchema::SectionId::Playback,
@@ -232,13 +232,18 @@ bool checkSettingsSchema() {
              "archive-arrow-keys",
              "archive-track-key-action", "archive-column-key-action",
              "archive-wheel-action", "archive-drag-action",
-             "detail-autoplay", "skip-detail-on-switch"}},
+             "detail-autoplay", "skip-detail-on-switch",
+#ifdef RHINE_MUSICKIT
+             "apple-add-playlist-songs", "apple-add-favorite-songs",
+#endif
+         }},
         {SettingsSchema::SectionId::Preferences, preferences},
         {SettingsSchema::SectionId::Rendering,
          {"graphics-backend", "gpu-index", "vsync", "render-scale", "dynamic-resolution", "aa-mode",
           "aa-scale", "msaa", "fsr-quality", "fsr-sharpness", "fg", "motion"}},
         {SettingsSchema::SectionId::Project,
-         {"project-home", "project-rhine", "project-lyricsx", "project-lyricskit", "project-lyrimuse"}},
+         {"project-home", "project-rhine", "project-lyricsx", "project-lyricskit", "project-lyrimuse",
+          "project-playlistout"}},
     };
     for (const auto &expected : expectedRows) {
         if (settingsInSection(expected.first) != expected.second) {
@@ -4753,17 +4758,36 @@ bool checkDetailIdReveal(Host &host, Glyphs &glyphs, const QJsonObject &content)
         }
         return {};
     };
+    const auto previousPreference = host.preference("song-id");
+    const auto hiddenCaption = labelAt(10.);
+    const bool hiddenByDefault = hiddenCaption.isEmpty();
+    const bool wasOffline = host.offline;
+    host.offline = false;
+    const auto restoreOffline = qScopeGuard([&host, wasOffline] { host.offline = wasOffline; });
+    host.setPreference("song-id", QStringLiteral("on"));
     music.current["id"] = "0xabcdef012345";
     const auto first = labelAt(10.);
     const auto partial = labelAt(10.15);
-    if (first.size() != 10 || first == partial || !partial.startsWith("0X") ||
-        partial == "0XABCDEF01" || labelAt(12.) != "0XABCDEF01" || hud.animating(12.)) {
-        return false;
-    }
+    const auto settled = labelAt(12.);
+    const auto reduced = labelAt(13.);
+    const bool firstAnimated = first.size() == 10 && first != partial && partial.startsWith("0X") &&
+                               partial != "0XABCDEF01";
+    const bool revealed = firstAnimated && settled == "0XABCDEF01" && !hud.animating(12.);
     hud.reduced = true;
     music.current["id"] = QStringLiteral("abcde0123🎵-song");
-    return labelAt(13.) == QStringLiteral("abcde0123🎵") &&
-           music.current["id"] == QStringLiteral("abcde0123🎵-song");
+    const auto reducedLabel = labelAt(13.);
+    const bool reducedReveal = reducedLabel == QStringLiteral("abcde0123🎵") &&
+                               music.current["id"] == QStringLiteral("abcde0123🎵-song");
+    host.setPreference("song-id", previousPreference.isEmpty() ? QStringLiteral("off") : previousPreference);
+    if (!hiddenByDefault) {
+        qCritical() << "Detail song ID was visible before explicitly enabling song-id" << hiddenCaption;
+    }
+    if (!revealed || !reducedReveal) {
+        qCritical() << "Detail ID reveal diagnostics" << "preference" << host.preference("song-id") << "first"
+                    << first << "partial" << partial << "settled" << settled << "animating" << hud.animating(12.)
+                    << "reducedFlag" << hud.reduced << "reducedLabel" << reducedLabel << "earlierReduced" << reduced;
+    }
+    return hiddenByDefault && revealed && reducedReveal;
 }
 
 bool checkCoverControls(Host &host, Glyphs &glyphs, const QJsonObject &content) {
@@ -8212,6 +8236,49 @@ bool checkResponsiveHud(const QString &root, Glyphs &glyphs, const QJsonObject &
         qCritical() << "Short portrait archive compressed the player or bottom navigation";
         return false;
     }
+    // iPhone Duo 展开后右侧被系统状态栏和标签栏占用，内容列只能使用其左侧。
+    constexpr double duoWindowWidth = 466.;
+    constexpr double duoWindowHeight = 678.;
+    constexpr double duoTrailingPoints = 84.;
+    constexpr double duoStageWidth = duoWindowWidth * 1080. / duoWindowHeight;
+    constexpr double duoTrailingInset = duoTrailingPoints * 1080. / duoWindowHeight;
+    hud.draw(frame, duoStageWidth, 50.25, duoWindowWidth, duoTrailingInset);
+    const double duoColumn = duoStageWidth - duoTrailingInset;
+    const double duoUnit = duoColumn / 393.;
+    const double duoPlayerTop = hud.state()["playerBounds"].toObject()["y"].toDouble();
+    if (std::abs(hud.state()["compactUnit"].toDouble() - duoUnit) > .001 ||
+        std::abs(duoPlayerTop - (1080 - 144 * duoUnit)) > .01) {
+        qCritical() << "Duo layout did not use the column left of the system trailing area";
+        return false;
+    }
+    for (const auto &value : hud.hits) {
+        const auto target = value.toObject();
+        if (target["x"].toDouble() + target["width"].toDouble() > duoColumn + .01) {
+            qCritical() << "Duo control entered the system trailing area" << target;
+            return false;
+        }
+    }
+    bool duoMaskReachesEdge = false;
+    for (const auto &value : hud.commands) {
+        const auto command = value.toArray();
+        if (command[0] == "vertical-mask" && command[2] == 0) {
+            duoMaskReachesEdge = duoMaskReachesEdge ||
+                                 std::abs(command[4].toDouble() * duoUnit - duoStageWidth) < .01;
+        }
+    }
+    if (!duoMaskReachesEdge) {
+        qCritical() << "Duo background mask left a seam beside the system trailing area";
+        return false;
+    }
+    // 没有右侧占用时输出必须与原布局逐项一致。
+    hud.draw(frame, shortWidth, 50.25, 393., 0.);
+    const auto plainCommands = hud.commands;
+    const auto plainHits = hud.hits;
+    hud.draw(frame, shortWidth, 50.25);
+    if (hud.commands != plainCommands || hud.hits != plainHits) {
+        qCritical() << "Zero trailing inset changed the compact layout";
+        return false;
+    }
     hud.draw(frame, width, 50.5);
     capture("archive");
     bool brand = false;
@@ -9459,8 +9526,16 @@ bool checkPortraitQuality(const QString &root, Glyphs &glyphs, const QJsonObject
     hud.reduced = true;
     constexpr double width = 393. * 1080. / 852.;
     const auto disc = host.image(":/hud/quality-disc.png");
-    if (disc.isNull() || disc.pixelColor(disc.width() / 2, disc.height() / 2).alpha() != 0) {
-        qCritical() << "Missing portrait quality disc or opaque center";
+    if (disc.isNull() || disc.width() < 256 || disc.height() < 256 ||
+        disc.pixelColor(disc.width() / 2, disc.height() / 2).alpha() != 0 ||
+        disc.pixelColor(0, 0).alpha() != 0) {
+        qCritical() << "Missing portrait quality disc or invalid transparency";
+        return false;
+    }
+    const auto grooveSample = disc.pixelColor(disc.width() / 4, disc.height() / 2);
+    if (grooveSample.alpha() < 250 || grooveSample.red() > 90 ||
+        grooveSample.red() - grooveSample.blue() > 20) {
+        qCritical() << "Portrait quality disc must be a dark neutral vinyl record" << grooveSample;
         return false;
     }
     QJsonObject detail{{"mode", "detail"}, {"detail", 1.}};
@@ -9505,6 +9580,23 @@ bool checkPortraitQuality(const QString &root, Glyphs &glyphs, const QJsonObject
                 return false;
             }
         }
+        if (theme == "glass") {
+            // 透明主题音质页稳态必须是不透明深色底板，避免透出 3D 场景变成半透明页面。
+            const auto bg = hud.commands.size() > 2 ? hud.commands.at(2).toArray() : QJsonArray{};
+            bool hasOpaquePaper = false;
+            for (const auto &item : hud.commands) {
+                const auto cmd = item.toArray();
+                if (cmd.size() >= 6 && cmd.at(0) == "fill" &&
+                    cmd.at(1).toArray() == ResponsiveHudCanvas::paperColor(true, true)) {
+                    hasOpaquePaper = true;
+                    break;
+                }
+            }
+            if (!hasOpaquePaper) {
+                qCritical() << "Glass quality page steady state must fill opaque paper background" << bg;
+                return false;
+            }
+        }
         hud.action("close-modal");
         hud.draw(detail, width, ++time);
         if (!hud.modal.isEmpty() || !hasAction(hud.hits, "quality:open")) {
@@ -9513,12 +9605,28 @@ bool checkPortraitQuality(const QString &root, Glyphs &glyphs, const QJsonObject
         }
     }
     hud.reduced = false;
+    const auto isOpaquePaperFill = [&](const QJsonArray &cmds, bool glassCase) {
+        if (cmds.isEmpty()) {
+            return false;
+        }
+        const auto first = cmds.at(0).toArray();
+        return first.size() >= 6 && first.at(0) == "fill" &&
+               first.at(1).toArray() == ResponsiveHudCanvas::paperColor(hud.dark, glassCase);
+    };
     hud.action("quality:open");
     hud.draw(detail, width, ++time);
     hud.draw(detail, width, time + .23);
+    if (hud.qualityFromSettings()) {
+        qCritical() << "Quality page opened from player must not report qualityFromSettings";
+        return false;
+    }
     const double entering = hudTextOpacity(hud.commands, "播放音质");
     if (entering <= 0. || entering >= 1. || !hud.hits.isEmpty()) {
         qCritical() << "Portrait quality did not fade in" << entering;
+        return false;
+    }
+    if (isOpaquePaperFill(hud.commands, false)) {
+        qCritical() << "Quality page enter transition flashed opaque paper background";
         return false;
     }
     hud.draw(detail, width, time + .5);
@@ -9530,11 +9638,55 @@ bool checkPortraitQuality(const QString &root, Glyphs &glyphs, const QJsonObject
         qCritical() << "Portrait quality did not fade out" << leaving;
         return false;
     }
+    if (isOpaquePaperFill(hud.commands, false)) {
+        qCritical() << "Quality page exit transition flashed opaque paper background";
+        return false;
+    }
     hud.draw(detail, width, ++time);
     if (hasHudText(hud, "播放音质") || !hasAction(hud.hits, "quality:open")) {
         qCritical() << "Quality transition did not restore player input";
         return false;
     }
+    // 亮色主题音质页进出场期间同样不应铺设不透明纸白底，避免进入播放详情页时闪整面白光。
+    hud.dark = false;
+    detail["glassCase"] = false;
+    hud.draw(detail, width, ++time);
+    hud.action("quality:open");
+    hud.draw(detail, width, time + .01);
+    hud.draw(detail, width, time + .23);
+    if (isOpaquePaperFill(hud.commands, false)) {
+        qCritical() << "Light quality page enter transition flashed opaque white background";
+        return false;
+    }
+    hud.draw(detail, width, time + .5);
+    hud.action(getHit(hud.hits, "close-modal")["action"].toString());
+    hud.draw(detail, width, time + .51);
+    hud.draw(detail, width, time + .74);
+    if (isOpaquePaperFill(hud.commands, false)) {
+        qCritical() << "Light quality page exit transition flashed opaque white background";
+        return false;
+    }
+    // 透明主题音质页进出场期间不应铺设不透明纸色底，避免动画结束后颜色闪烁。
+    hud.dark = true;
+    detail["glassCase"] = true;
+    hud.draw(detail, width, ++time);
+    hud.action("quality:open");
+    hud.draw(detail, width, time + .01);
+    hud.draw(detail, width, time + .23);
+    if (isOpaquePaperFill(hud.commands, true)) {
+        qCritical() << "Glass quality page enter transition flashed opaque paper background";
+        return false;
+    }
+    hud.draw(detail, width, time + .5);
+    hud.action(getHit(hud.hits, "close-modal")["action"].toString());
+    hud.draw(detail, width, time + .51);
+    hud.draw(detail, width, time + .74);
+    if (isOpaquePaperFill(hud.commands, true)) {
+        qCritical() << "Glass quality page exit transition flashed opaque paper background";
+        return false;
+    }
+    detail["glassCase"] = false;
+    hud.draw(detail, width, ++time);
     hud.reduced = true;
     hud.action("quality:open");
     hud.draw(detail, 900, ++time);
@@ -9560,6 +9712,45 @@ bool checkPortraitQuality(const QString &root, Glyphs &glyphs, const QJsonObject
         return false;
     }
     hud.closeModal();
+    // 从设置页（播放与音频分类）进入音质页：使用设置页横向滑入动画，返回时回到原设置页而非资料库首页。
+    hud.reduced = false;
+    const QJsonObject archiveFrame{{"mode", "archive"}, {"detail", 0.}};
+    hud.draw(archiveFrame, width, ++time);
+    hud.action("settings");
+    hud.draw(archiveFrame, width, ++time);
+    hud.action("settings:category:playback");
+    hud.draw(archiveFrame, width, time + .5);
+    if (hud.modal != "settings") {
+        qCritical() << "Settings playback category did not stay open" << hud.modal;
+        return false;
+    }
+    hud.action("quality:open");
+    hud.draw(archiveFrame, width, time + .51);
+    hud.draw(archiveFrame, width, time + .63);
+    if (!hud.qualityFromSettings()) {
+        qCritical() << "Quality page opened from settings must report qualityFromSettings";
+        return false;
+    }
+    const double qualitySlide = hudTextOpacity(hud.commands, "播放音质");
+    if (qualitySlide <= 0. || qualitySlide >= 1. || !hasAction(hud.hits, "settings")) {
+        qCritical() << "Quality page from settings did not use settings slide transition with bottom bar"
+                    << qualitySlide << hud.hits;
+        return false;
+    }
+    hud.draw(archiveFrame, width, time + .9);
+    const auto backHit = getHit(hud.hits, "quality:back");
+    if (backHit.isEmpty()) {
+        qCritical() << "Quality page opened from settings must expose quality:back" << hud.hits;
+        return false;
+    }
+    hud.action(backHit["action"].toString());
+    hud.draw(archiveFrame, width, time + .95);
+    if (hud.modal != "settings") {
+        qCritical() << "Quality back from settings did not return to settings" << hud.modal;
+        return false;
+    }
+    hud.closeModal();
+    hud.reduced = true;
     music->provider = "local";
     music->api.provider = "local";
     hud.draw(detail, width, ++time);
@@ -13385,7 +13576,50 @@ static bool checkDetailAutoplayQueue(const QString &root, Glyphs &glyphs, const 
     return check(true, true, "replace", {}, tracks, 1) &&
            check(false, true, "replace", {previous}, tracks, 1) &&
            check(true, true, "append", {previous}, {previous, selected}, 1) &&
-           check(true, false, "replace", {previous}, {previous}, -1);
+           check(true, false, "replace", {previous}, {previous}, -1) &&
+           // 当前播放曲目与目标歌曲一致时，开启“进入详情自动播放”也不得重播或覆盖既有队列。
+           [&] {
+               for (const bool compact : {true, false}) {
+                   Host host(root, true);
+                   host.fixture = [](QString, QJsonObject) {
+                       return QJsonObject{{"body", QJsonObject{{"code", 404}}}};
+                   };
+                   host.offline = false;
+                   host.setPreference("detail-autoplay", "on");
+                   host.setPreference("single-play-mode", "replace");
+                   host.setPreference("archive-disc-action", "details");
+                   MusicLibrary music(&host, content);
+                   music.provider = music.api.provider = "netease";
+                   if (!music.openArchiveSnapshot("Detail autoplay current", tracks, selected, false)) {
+                       return false;
+                   }
+                   const QJsonObject archive{{"mode", "archive"}, {"detail", 1}};
+                   music.frame = archive;
+                   const QJsonArray initialQueue{previous, selected};
+                   music.player.queue.replace(initialQueue, selected);
+                   music.player.current = selected;
+                   QString requestedMode;
+                   HudSceneActions actions;
+                   actions.mode = [&requestedMode](const QString &mode) { requestedMode = mode; };
+                   NativeHud hud(&host, &glyphs, &music, actions);
+                   QObject::connect(&music, &MusicLibrary::modeRequested, &hud,
+                                    [&requestedMode](const QString &mode) { requestedMode = mode; });
+                   hud.reduced = true;
+                   hud.draw(archive, compact ? 393. * 1080 / 852 : 1920., 10.);
+                   if (compact) {
+                       hud.action(getHit(hud.hits, "open")["action"].toString());
+                   } else {
+                       hud.clickArchiveDisc(1);
+                   }
+                   if (requestedMode != "detail" || music.player.queue.items() != initialQueue ||
+                       music.player.queue.index() != 1) {
+                       qCritical() << "Detail autoplay replayed or replaced queue for current track"
+                                   << "compact" << compact << "queue" << music.player.queue.items();
+                       return false;
+                   }
+               }
+               return true;
+           }();
 }
 
 /** 竖屏歌曲页要有「查看封面」入口，点开后操作面板收起。 */
@@ -14507,6 +14741,278 @@ bool checkArchiveGapAndTemporaryNumbering(const QString &root, const QJsonObject
     return true;
 }
 
+static bool checkPortraitScrollToTop(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    MusicLibrary music(&host, content);
+    QJsonArray tracks;
+    for (int i = 1; i <= 12; ++i) {
+        tracks.append(MusicData::item("song", QString::number(900 + i),
+                                      QStringLiteral("Track %1").arg(i), {}, "netease"));
+    }
+    music.lists[0] = tracks;
+    music.selectedLane = 0;
+    music.selectLibraryIndex(6);
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = false;
+    constexpr double width = 393. * 1080. / 852.;
+    const QJsonObject archiveFrame{{"mode", "archive"}, {"detail", 0.}};
+    double time = 10.;
+    hud.draw(archiveFrame, width, time);
+    if (!hud.scrollToTop()) {
+        qCritical() << "Portrait archive scrollToTop should succeed when scrolled past top";
+        return false;
+    }
+    hud.draw(archiveFrame, width, time + .16);
+    hud.draw(archiveFrame, width, time + .40);
+    if (hud.scrollToTop()) {
+        qCritical() << "Portrait archive scrollToTop did not reach top after animation";
+        return false;
+    }
+    if (music.libraryIndex() != 0) {
+        qCritical() << "Portrait archive scrollToTop did not select first track" << music.libraryIndex();
+        return false;
+    }
+    // 选择专辑模式：滚动到底部后调用 scrollToTop 应预览第 0 张专辑。
+    QJsonArray overviewItems;
+    for (int i = 0; i < 8; ++i) {
+        overviewItems.append(QJsonObject{
+            {"id", QString::number(i)},
+            {"title", QStringLiteral("Album %1").arg(i)},
+            {"kind", "album"},
+            {"position", i},
+        });
+    }
+    hud.setArchiveOverviewSelection(5, true, true, overviewItems);
+    int previewed = -1;
+    QObject::connect(&hud, &NativeHud::archiveOverviewPreviewRequested, &hud,
+                     [&previewed](int pos) { previewed = pos; });
+    time += 1.;
+    hud.draw(archiveFrame, width, time);
+    if (!hud.scrollToTop()) {
+        qCritical() << "Archive overview scrollToTop should succeed when scrolled past top";
+        return false;
+    }
+    hud.draw(archiveFrame, width, time + .40);
+    if (previewed != 0) {
+        qCritical() << "Archive overview scrollToTop did not preview index 0, got" << previewed;
+        return false;
+    }
+    // 发现页面：滚动后调用 scrollToTop 应平滑回到顶部；中途手动滚动会取消自动回顶。
+    music.provider = music.api.provider = "netease";
+    hud.openModal("discover");
+    if (hud.modal != "discover") {
+        qCritical() << "Failed to open discover modal for scrollToTop test:" << hud.modal;
+        return false;
+    }
+    QJsonArray discoverItems;
+    for (int i = 0; i < 12; ++i) {
+        discoverItems.append(MusicData::item("playlist", QString::number(500 + i),
+                                             QStringLiteral("Discover %1").arg(i), {}, "netease"));
+    }
+    MusicDiscover::SectionState discoverState;
+    discoverState.items = discoverItems;
+    music.discover->sections.insert("recommend", discoverState);
+    music.discover->sections.insert("daily", discoverState);
+    music.discover->sections.insert("newSongs", discoverState);
+    music.discover->sections.insert("history", discoverState);
+    time += 2.;
+    hud.draw(archiveFrame, width, time);
+    hud.wheel(width * .5, 500., -600., std::nullopt, 600.);
+    hud.draw(archiveFrame, width, time + .05);
+    if (!hud.scrollToTop()) {
+        qCritical() << "Discover page scrollToTop should succeed when scrolled past top";
+        return false;
+    }
+    hud.draw(archiveFrame, width, time + .16);
+    hud.draw(archiveFrame, width, time + .42);
+    if (hud.scrollToTop()) {
+        qCritical() << "Discover page scrollToTop did not reach top after animation";
+        return false;
+    }
+    // 桌面宽屏不应响应竖屏返回顶部。
+    hud.draw(archiveFrame, 1920., time + 1.);
+    if (hud.scrollToTop()) {
+        qCritical() << "Desktop layout must ignore portrait scrollToTop";
+        return false;
+    }
+    return true;
+}
+
+static bool checkPortraitGpuTransitionComposition(const QString &root, Glyphs &glyphs,
+                                                    const QJsonObject &content) {
+    Host host(root, true);
+    MusicLibrary music(&host, content);
+    music.current = QJsonObject{{"key", "gpu-trans-track"},
+                                {"id", "gpu-trans-track"},
+                                {"kind", "song"},
+                                {"title", "Test Song"},
+                                {"artist", "Test Artist"},
+                                {"album", "Test Album"}};
+    music.player.current = music.current;
+    music.player.state["playing"] = true;
+    music.player.state["durationMs"] = 180000;
+    music.player.state["positionMs"] = 30000;
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = false;
+    hud.dark = true;
+    const double stageWidth = 393. * 1080. / 852.;
+    const auto draw = [&](const QString &mode, double detail, double time) {
+        QJsonObject frame{{"mode", mode}, {"detail", detail}, {"viewer", false}, {"glassCase", false}};
+        hud.draw(frame, stageWidth, time);
+    };
+
+    // 稳态资料库：不进入 GPU 过渡合成。
+    draw("archive", 0.0, 0.1);
+    if (hud.transitionComposition().active) {
+        qCritical() << "Settled archive should not activate GPU transition composition";
+        return false;
+    }
+
+    // 进入播放页过渡：两帧的旧/新页命令快照保持不变，仅透明度和位移变化。
+    draw("detail", 0.25, 0.2);
+    const auto enter1 = hud.transitionComposition();
+    if (!enter1.active || enter1.outgoingCommands.isEmpty() || enter1.incomingCommands.isEmpty()) {
+        qCritical() << "Archive->detail transition should activate GPU composition with both snapshots";
+        return false;
+    }
+    draw("detail", 0.65, 0.3);
+    const auto enter2 = hud.transitionComposition();
+    if (!enter2.active || enter2.outgoingCommands != enter1.outgoingCommands ||
+        enter2.incomingCommands != enter1.incomingCommands ||
+        enter2.incomingOpacity <= enter1.incomingOpacity ||
+        enter2.outgoingOpacity >= enter1.outgoingOpacity) {
+        qCritical() << "Archive->detail transition snapshots should stay stable while opacity animates";
+        return false;
+    }
+
+    // 返回资料库过渡：同样走 GPU 合成。
+    draw("detail", 1.0, 0.4);
+    draw("archive", 0.7, 0.5);
+    const auto exit1 = hud.transitionComposition();
+    draw("archive", 0.3, 0.6);
+    const auto exit2 = hud.transitionComposition();
+    if (!exit1.active || !exit2.active || exit2.outgoingCommands != exit1.outgoingCommands ||
+        exit2.incomingCommands != exit1.incomingCommands ||
+        exit2.incomingOpacity <= exit1.incomingOpacity) {
+        qCritical() << "Detail->archive transition should use stable GPU composition snapshots";
+        return false;
+    }
+
+    // 在转场中直接旋转，不能靠减弱动态预先清除快照。
+    hud.draw(QJsonObject{{"mode", "archive"}, {"detail", 0.25}, {"viewer", false}, {"glassCase", false}},
+             1920., 0.62);
+    const auto &landscape = hud.transitionComposition();
+    if (landscape.active || !landscape.outgoingCommands.isEmpty() || !landscape.incomingCommands.isEmpty() ||
+        hud.commands.isEmpty() || hud.hits.isEmpty()) {
+        qCritical() << "Rotating during transition should discard portrait snapshots and draw landscape HUD";
+        return false;
+    }
+    draw("archive", 0.0, 0.65);
+    if (hud.transitionComposition().active) {
+        qCritical() << "Returning to portrait should not resume the old transition";
+        return false;
+    }
+
+    // 减弱动态与桌面宽屏：不启用 GPU 过渡合成。
+    hud.reduced = true;
+    draw("detail", 1.0, 0.7);
+    draw("archive", 0.5, 0.8);
+    if (hud.transitionComposition().active) {
+        qCritical() << "Reduced motion should not activate GPU transition composition";
+        return false;
+    }
+    hud.reduced = false;
+    QJsonObject desktopFrame{{"mode", "detail"}, {"detail", 1.0}, {"viewer", false}, {"glassCase", false}};
+    hud.draw(desktopFrame, 1920., 0.9);
+    desktopFrame["mode"] = "archive";
+    desktopFrame["detail"] = 0.5;
+    hud.draw(desktopFrame, 1920., 1.0);
+    if (hud.transitionComposition().active) {
+        qCritical() << "Desktop layout should not activate portrait GPU transition composition";
+        return false;
+    }
+    return true;
+}
+
+static bool checkPortraitFrostRetain(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    MusicLibrary music(&host, content);
+    music.current = QJsonObject{{"key", "frost-track"},
+                                {"id", "frost-track"},
+                                {"kind", "song"},
+                                {"title", "Test Song"},
+                                {"artist", "Test Artist"},
+                                {"album", "Test Album"}};
+    music.player.current = music.current;
+    music.player.state["playing"] = true;
+    music.player.state["durationMs"] = 180000;
+    music.player.state["positionMs"] = 30000;
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.reduced = false;
+    hud.dark = true;
+    const double stageWidth = 393. * 1080. / 852.;
+    const auto draw = [&](const QString &mode, double detail, double time) {
+        QJsonObject frame{{"mode", mode}, {"detail", detail}, {"viewer", false}, {"glassCase", false}};
+        hud.draw(frame, stageWidth, time);
+    };
+
+    // 1. 稳定停留在紧凑竖屏播放详情页：songPanelOpacity 为 1，无 retain。
+    draw("detail", 1.0, 0.1);
+    auto state = hud.state();
+    if (state["songPanelRetain"].toBool() || std::abs(state["songPanelOpacity"].toDouble(-1.) - 1.0) > .01) {
+        qCritical() << "Portrait detail should have songPanelOpacity=1 without retain" << state;
+        return false;
+    }
+
+    // 2. 返回资料库途中（detail 从 0.85 -> 0.45）：保留磨砂蒙版，透明度随 detail 平滑下降。
+    draw("archive", 0.85, 0.2);
+    state = hud.state();
+    const double op85 = state["songPanelOpacity"].toDouble(-1.);
+    if (!state["songPanelRetain"].toBool() || std::abs(op85 - 0.85) > .02) {
+        qCritical() << "Returning to archive at detail=0.85 should retain frost with opacity~0.85" << state;
+        return false;
+    }
+    draw("archive", 0.45, 0.3);
+    state = hud.state();
+    const double op45 = state["songPanelOpacity"].toDouble(-1.);
+    if (!state["songPanelRetain"].toBool() || std::abs(op45 - 0.45) > .02 || op45 >= op85) {
+        qCritical() << "Returning to archive at detail=0.45 should fade frost monotonically" << state;
+        return false;
+    }
+
+    // 3. 返回完成（detail=0）：清除 songPanelRetain，透明度归零（或字段移除）。
+    draw("archive", 0.0, 0.4);
+    state = hud.state();
+    if (state["songPanelRetain"].toBool() || state["songPanelOpacity"].toDouble(0.) > .001) {
+        qCritical() << "Settled archive should clear songPanelRetain and zero opacity" << state;
+        return false;
+    }
+
+    // 4. 开启减弱动态：返回资料库时不残留 songPanelRetain。
+    hud.reduced = true;
+    draw("detail", 1.0, 0.5);
+    draw("archive", 0.5, 0.6);
+    state = hud.state();
+    if (state["songPanelRetain"].toBool() || state["songPanelOpacity"].toDouble(0.) > .001) {
+        qCritical() << "Reduced motion should not retain song panel frost" << state;
+        return false;
+    }
+
+    // 5. 桌面宽屏不受影响。
+    hud.reduced = false;
+    QJsonObject desktopFrame{{"mode", "detail"}, {"detail", 1.0}, {"viewer", false}, {"glassCase", false}};
+    hud.draw(desktopFrame, 1920., 0.7);
+    desktopFrame["mode"] = "archive";
+    desktopFrame["detail"] = 0.5;
+    hud.draw(desktopFrame, 1920., 0.8);
+    state = hud.state();
+    if (state["songPanelRetain"].toBool() || state.contains("songPanelOpacity")) {
+        qCritical() << "Desktop layout should not set songPanelRetain or songPanelOpacity" << state;
+        return false;
+    }
+    return true;
+}
+
 bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     Host host(root, true);
     const bool settingsSchemaOk = checkSettingsSchema();
@@ -14532,6 +15038,10 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("desktop settings fade", checkDesktopSettingsFade(host, glyphs, content));
 #endif
     ok &= record("portrait settings", checkPortraitSettings(host, glyphs, content));
+    ok &= record("portrait scroll to top", checkPortraitScrollToTop(root, glyphs, content));
+    ok &= record("portrait frost retain", checkPortraitFrostRetain(root, glyphs, content));
+    ok &= record("portrait gpu transition composition",
+                 checkPortraitGpuTransitionComposition(root, glyphs, content));
     ok &= record("supersampling settings", checkSupersamplingSettings(host, glyphs, content));
     ok &= record("render scale stepper labels", checkRenderScaleStepper(glyphs));
     ok &= record("play button styles", checkPlayButtonStyles(glyphs));
@@ -16072,6 +16582,31 @@ bool checkPluginInstallDeferral(const QString &root, const QJsonObject &content)
         return false;
     }
 
+    HitListModel model;
+    model.publish({1, 2});
+    const QPersistentModelIndex retained(model.index(0));
+    int changes = 0;
+    QObject::connect(&model, &QAbstractItemModel::dataChanged, [&changes] { ++changes; });
+    model.publish({3, 2, 4});
+    model.publish({3});
+    if (!retained.isValid() || retained.data(Qt::UserRole).toInt() != 3 || changes != 1 ||
+        model.rowCount() != 1) {
+        qCritical() << "命中区局部更新不应重置已有行";
+        return false;
+    }
+
+    model.publish({3, 4, 5, 6, 7});
+    QList<QPair<int, int>> ranges;
+    QObject::connect(&model, &QAbstractItemModel::dataChanged,
+                     [&ranges](const QModelIndex &first, const QModelIndex &last) {
+                         ranges.append({first.row(), last.row()});
+                     });
+    model.publish({8, 9, 5, 10, 11});
+    if (ranges != QList<QPair<int, int>>{{0, 1}, {3, 4}} || retained.data(Qt::UserRole).toInt() != 8) {
+        qCritical() << "滚动命中更新应合并连续行并保留未变行";
+        return false;
+    }
+
     HitsGate gate;
     if (!gate.submit(QVariantList{1}, false) || gate.value() != QVariantList{1}) {
         qCritical() << "空闲时首个命中应当立即发布";
@@ -16340,6 +16875,10 @@ int main(int argc, char **argv) {
     if (application.arguments().contains("--search-scroll-follow")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
         return checkSearchScrollFollow(root, glyphs, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--portrait-scroll-to-top")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkPortraitScrollToTop(root, glyphs, content) ? 0 : 1;
     }
     return runNativeHudChecks(root, glyphs) ? 0 : 1;
 }

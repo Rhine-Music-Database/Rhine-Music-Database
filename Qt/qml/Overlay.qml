@@ -317,7 +317,8 @@ Item {
         scale: overlay.stageScale
         transformOrigin: Item.TopLeft
         Repeater {
-            model: rhine.hits
+            model: overlay.ios && overlay.compactLayout && !rhine.state.modal && !rhine.state.viewer
+                ? rhine.hitModel : rhine.hits
             delegate: Item {
                 id: hitItem
                 required property var modelData
@@ -400,6 +401,8 @@ Item {
                 }
                 MouseArea {
                     id: hitMouse
+                    property string pressedAction: ""
+                    property string pressedLabel: ""
                     anchors.fill: parent
                     enabled: !hitItem.radioOption
                     hoverEnabled: true
@@ -418,6 +421,8 @@ Item {
                         }
                     }
                     onPressed: {
+                        pressedAction = modelData.action;
+                        pressedLabel = modelData.label ?? "";
                         if (!overlay.compactLayout && (modelData.action.startsWith("music:search-tag:") ||
                             modelData.action === "music:search-retry")) {
                             searchInput.forceActiveFocus();
@@ -429,7 +434,9 @@ Item {
                         }
                     }
                     onClicked: {
-                        if (overlay.ios) {
+                        // 复用委托后，滚动或换页可能让同一个索引指向另一首歌。
+                        if (overlay.ios && pressedAction === modelData.action &&
+                            pressedLabel === (modelData.label ?? "")) {
                             rhine.action(modelData.action);
                         }
                     }
@@ -1127,37 +1134,82 @@ Item {
         active: false
         visible: false
         enabled: overlay.importPageVisible
-        opacity: 1
+        opacity: 0
+        // 与设置子页（240ms OutCubic + 水平 32pt 位移）保持一致的进出场动画。
+        readonly property real slideDistance: Math.min(32, overlay.width * 32 / 393)
+        transform: Translate {
+            id: importSlide
+            x: 0
+        }
         sourceComponent: PlaylistImportPage {
             backend: rhine
         }
-        NumberAnimation {
-            id: importFade
-            target: importLoader
-            property: "opacity"
-            to: 0
-            duration: rhine.state.reduced === true ? 0 : 200
-            easing.type: Easing.OutCubic
+        ParallelAnimation {
+            id: importEnter
+            NumberAnimation {
+                target: importLoader
+                property: "opacity"
+                to: 1
+                duration: 240
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: importSlide
+                property: "x"
+                to: 0
+                duration: 240
+                easing.type: Easing.OutCubic
+            }
+        }
+        ParallelAnimation {
+            id: importExit
+            NumberAnimation {
+                target: importLoader
+                property: "opacity"
+                to: 0
+                duration: 240
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: importSlide
+                property: "x"
+                to: importLoader.slideDistance
+                duration: 240
+                easing.type: Easing.OutCubic
+            }
             onStopped: {
                 if (!overlay.importPageVisible) {
                     importLoader.visible = false;
+                    importSlide.x = 0;
                     Qt.callLater(overlay.focusInputLayer);
                 }
             }
         }
         function syncVisible() {
             if (overlay.importPageVisible) {
-                importFade.stop();
+                importExit.stop();
+                importEnter.stop();
                 importLoader.active = true;
                 importLoader.visible = true;
-                importLoader.opacity = 1;
+                if (rhine.state.reduced === true) {
+                    importLoader.opacity = 1;
+                    importSlide.x = 0;
+                } else {
+                    importLoader.opacity = 0;
+                    importSlide.x = importLoader.slideDistance;
+                    importEnter.start();
+                }
                 Qt.callLater(overlay.focusInputLayer);
             } else if (importLoader.item) {
+                importEnter.stop();
+                importExit.stop();
                 if (rhine.state.reduced === true) {
                     importLoader.visible = false;
+                    importLoader.opacity = 0;
+                    importSlide.x = 0;
                     Qt.callLater(overlay.focusInputLayer);
                 } else {
-                    importFade.restart();
+                    importExit.start();
                 }
             }
         }

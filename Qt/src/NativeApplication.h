@@ -12,7 +12,17 @@ class NativeApplication : public QObject {
     QJsonObject sessionState() const;
     bool restoreSessionState(const QJsonObject &saved);
     void saveSession();
-    QJsonObject step(double time, double width, bool reuseScene = false, double windowWidth = 393.);
+    struct StepResult {
+        bool ok = false;
+        QJsonArray commands;
+        QJsonObject state;
+        QJsonObject current;
+        QString cover;
+    };
+    StepResult stepFast(double time, double width, bool reuseScene = false, double windowWidth = 393.,
+                        double trailingInset = 0.);
+    QJsonObject step(double time, double width, bool reuseScene = false, double windowWidth = 393.,
+                     double trailingInset = 0.);
     void poll(double time, bool force = false);
     void mediaAction(QString action);
     void pointer(QString type, double x, double y);

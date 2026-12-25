@@ -12,6 +12,15 @@ enum LibraryWrites {
         return song
     }
 
+    /// 通过原生 MusicLibraryRequest 查找本机资料库歌单，用于支持 MusicLibrary.shared.add 写入。
+    static func nativePlaylist(_ id: String) async throws -> Playlist? {
+        let rawID = try Resources.rawPlaylistID(id)
+        var request = MusicLibraryRequest<Playlist>()
+        request.filter(matching: \.id, equalTo: MusicItemID(rawID))
+        request.limit = 1
+        return try await request.response().items.first
+    }
+
     private static func playlist(_ id: String, appendOnly: Bool = false) async throws -> Playlist {
         guard id.hasPrefix("library-") else { throw MusicFailure.invalid }
         let path = try Resources.location("playlist", id, catalog: "")
@@ -53,28 +62,44 @@ enum LibraryWrites {
             let trackID = values.text("tracks")
             try Task.checkCancellation()
             if values.text("op") == "add" {
-                if !trackID.hasPrefix("library-") {
-                    let rawPlaylistID = try Resources.rawPlaylistID(pid)
-                    let safeTrackID = try Resources.identifier(trackID)
+                let rawPlaylistID = try Resources.rawPlaylistID(pid)
+                let isLibraryTrack = trackID.hasPrefix("library-")
+                let safeTrackID = try Resources.identifier(
+                    isLibraryTrack ? String(trackID.dropFirst(8)) : trackID
+                )
+                let trackType = isLibraryTrack ? "library-songs" : "songs"
+                // 优先走 REST API 追加歌单曲目，保持与未来 macOS / Windows 实现一致。
+                do {
+                    _ = try await Catalog.fetch(
+                        "/v1/me/library/playlists/\(rawPlaylistID)/tracks",
+                        post: true,
+                        cacheSongs: false,
+                        body: ["data": [["id": safeTrackID, "type": trackType]]]
+                    )
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    // REST 失败时兜底走原生 MusicLibrary.shared.add；优先查询原生歌单实例避免 unsupported。
+                    let targetPlaylist = (try? await nativePlaylist(pid)) ?? list
+                    let track = try await song(trackID)
+                    try Task.checkCancellation()
+                    _ = try await library.add(track, to: targetPlaylist)
+                }
+
+                // 仅在用户开启“添加播放列表歌曲到资料库”时主动补写目录曲目到资料库。
+                if values["addToLibrary"] as? Bool == true && !isLibraryTrack {
                     do {
+                        try Task.checkCancellation()
                         _ = try await Catalog.fetch(
-                            "/v1/me/library/playlists/\(rawPlaylistID)/tracks",
-                            post: true,
-                            cacheSongs: false,
-                            body: ["data": [["id": safeTrackID, "type": "songs"]]]
+                            "/v1/me/library",
+                            ["ids[songs]": safeTrackID],
+                            post: true
                         )
                     } catch is CancellationError {
                         throw CancellationError()
                     } catch {
-                        // 目录曲目优先走 REST 追加，避免从 JSON 反序列化的 Playlist 调用 library.add 触发 unsupported。
-                        let track = try await song(trackID)
-                        try Task.checkCancellation()
-                        try await library.add(track, to: list)
+                        // 歌单追加已成功，补写资料库失败不回滚。
                     }
-                } else {
-                    let track = try await song(trackID)
-                    try Task.checkCancellation()
-                    try await library.add(track, to: list)
                 }
             } else if values.text("op") == "del" {
                 let track = try await song(trackID)
@@ -102,6 +127,34 @@ enum LibraryWrites {
                 "/like": "song", "/playlist/subscribe": "playlist",
                 "/artist/sub": "artist", "/album/sub": "album",
             ]
+            if route == "/like" && values["like"] as? Bool == false {
+                // 取消喜爱通过 REST DELETE /v1/me/ratings/... 清除个人评分（rating=1）。
+                if id.hasPrefix("library-") {
+                    let rawLibraryID = try Resources.identifier(String(id.dropFirst(8)))
+                    try await Catalog.delete("/v1/me/ratings/library-songs/\(rawLibraryID)")
+                    return ["state": "not-subscribed"]
+                }
+                let safeID = try Resources.identifier(id)
+                try await Catalog.delete("/v1/me/ratings/songs/\(safeID)")
+                let libraryID = values.text("libraryId")
+                if !libraryID.isEmpty, let rawLibraryID = try? Resources.identifier(libraryID) {
+                    do {
+                        try Task.checkCancellation()
+                        try await Catalog.delete("/v1/me/ratings/library-songs/\(rawLibraryID)")
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        // 目录评分已清除，资料库评分不存在（如 404）或失败时不阻断确认流程。
+                    }
+                }
+                // 204/202 仅代表受理，轮询 inFavorites 确认同步。
+                for delay in [250, 750, 1500] {
+                    try await Task.sleep(nanoseconds: UInt64(delay) * 1_000_000)
+                    let states = try await Catalog.favorites("song", [id], catalog)
+                    if states.text(id) == "not-subscribed" { return ["state": "not-subscribed"] }
+                }
+                throw MusicFailure.message("Apple Music 已受理取消喜爱，尚未确认同步，请稍后刷新。")
+            }
             if route == "/like" && id.hasPrefix("library-") {
                 throw MusicFailure.message("此歌曲没有 Apple Music 目录关联，无法设为喜爱。")
             }
@@ -110,11 +163,12 @@ enum LibraryWrites {
             else { throw MusicFailure.invalid }
             guard route == "/like" ? values["like"] as? Bool == true : values["t"] as? Int == 1
             else { throw MusicFailure.message("请在 Apple Music 中取消收藏。") }
+            // MusicKit Swift 未提供原生喜爱写入接口，先通过 REST 标记喜爱。
             _ = try await Catalog.fetch(
                 "/v1/me/favorites", ["ids[\(type)]": try Resources.identifier(id)], post: true)
-            if route == "/like" && values["inLibrary"] as? Bool == false {
-                // Adding favorites to the library is optional in iOS settings.
-                // Use the library endpoint explicitly for Rhine's combined action.
+            // 仅在用户开启应用内“添加喜爱歌曲到资料库”时主动补写 /v1/me/library。
+            if route == "/like" && values["addToLibrary"] as? Bool == true
+                && values["inLibrary"] as? Bool == false {
                 do {
                     try Task.checkCancellation()
                     _ = try await Catalog.fetch("/v1/me/library", ["ids[songs]": id], post: true)

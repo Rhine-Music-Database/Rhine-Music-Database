@@ -2,8 +2,19 @@
 #include <QByteArray>
 #include <QHash>
 #include <QJsonObject>
+#include <QMatrix4x4>
 #include <QVector>
+#include <QVector3D>
 #include <QtGlobal>
+
+struct SceneCameraData {
+    QMatrix4x4 view;
+    QMatrix4x4 projection;
+    QVector3D eye;
+    QVector3D background;
+    QVector3D fogColor;
+    bool valid = false;
+};
 
 struct SceneDrawData {
     QByteArray matrices;

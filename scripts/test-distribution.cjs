@@ -98,3 +98,14 @@ test('MusicKit test modes cannot be mixed or shipped', () => {
         assert.match(result.stderr, message);
     }
 });
+
+test('App Store default privacy policy URL is valid HTTPS', () => {
+    const expected = 'https://github.com/Rhine-Music-Database/Rhine-Music-Database/blob/main/docs/PRIVACY.md';
+    const iosCmake = fs.readFileSync(path.resolve(__dirname, '../Qt/IOS.cmake'), 'utf8');
+    const urlMatch = iosCmake.match(/set\(RHINE_PRIVACY_URL "([^"]+)" CACHE STRING/);
+    assert.ok(urlMatch, 'Qt/IOS.cmake must define default RHINE_PRIVACY_URL');
+    assert.equal(urlMatch[1], expected);
+    assert.match(urlMatch[1], /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9_/%.~-]*$/);
+    const example = fs.readFileSync(path.resolve(__dirname, '../.appstore.local.example'), 'utf8');
+    assert.ok(example.includes(`RHINE_PRIVACY_URL=${expected}`));
+});

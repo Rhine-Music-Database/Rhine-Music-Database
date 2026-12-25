@@ -85,7 +85,7 @@ double paintOverview(const Model &model, const HudUi::Context &ui) {
     const auto artist = model.artistLink.route.isEmpty() ? Action{model.artist, {}} : model.artistLink;
     const auto inset = paintRehearsal(ui, actions.rehearsal, artistRow.right(), artistRow.y());
     canvas.link(artist, artistRow.x(), artistRow.y(), 18, artistRow.width() - inset);
-    const auto favoriteRect = theme.header(ui, title, model.id, favorite);
+    const auto favoriteRect = theme.header(ui, title, model.showSongId ? model.id : QString{}, favorite);
     if (favorite) {
         canvas.favorite(favoriteRect, actions.liked);
         canvas.bind(favoriteRect, {actions.liked ? "取消喜欢" : "喜欢", actions.favorite.route});

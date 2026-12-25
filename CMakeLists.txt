@@ -714,6 +714,9 @@ qt_add_shaders(
     Qt/shaders/enhancement/opticalQuad.vert
     Qt/shaders/enhancement/opticalSurface.frag
     Qt/shaders/enhancement/opticalFinalFragment.frag
+    Qt/shaders/enhancement/opticalFrostDownsample.frag
+    Qt/shaders/enhancement/opticalFrostHorizontal.frag
+    Qt/shaders/enhancement/opticalFrostVertical.frag
     ${RHINE_WARP_SHADERS}
     Qt/shaders/enhancement/opticalSurfaceNoMrt.frag)
 qt_add_shaders(
@@ -1355,6 +1358,15 @@ if(APPLE)
     # AVFoundation 的状态和跳转回调依赖 Cocoa 主事件循环。
     set(RHINE_OFFLINE_QPA cocoa)
 endif()
+if(NOT IOS)
+    add_test(NAME qt_portrait_frost_blur_regression
+             COMMAND RhineMusicDatabase --self-test --portrait-frost-blur)
+    set_tests_properties(
+        qt_portrait_frost_blur_regression
+        PROPERTIES
+            ENVIRONMENT
+            "QT_QPA_PLATFORM=${RHINE_OFFLINE_QPA};RHINE_RESOURCES=${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
+endif()
 set_tests_properties(
     qt_offline
     PROPERTIES
@@ -1399,6 +1411,16 @@ endif()
 add_test(NAME qt_issue241_regression COMMAND RhineIssue241Regression
                                            "${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
 set_tests_properties(qt_issue241_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+qt_add_executable(RhineIssue240Regression Qt/tests/Issue240Checks.cpp)
+target_link_libraries(RhineIssue240Regression PRIVATE RhineCore)
+target_include_directories(RhineIssue240Regression PRIVATE Qt/src)
+if(MSVC)
+    target_compile_options(RhineIssue240Regression PRIVATE /utf-8)
+endif()
+add_test(NAME qt_issue240_regression COMMAND RhineIssue240Regression
+                                           "${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
+set_tests_properties(qt_issue240_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 qt_add_executable(RhineIssue231Regression Qt/tests/Issue231Checks.cpp)
 target_link_libraries(RhineIssue231Regression PRIVATE RhineCore)
@@ -1450,6 +1472,10 @@ if(WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_test(NAME qt_onboarding_regression COMMAND "${RHINE_QMLTESTRUNNER}"
                  -input "${CMAKE_CURRENT_SOURCE_DIR}/Qt/tests/qml/tst_Onboarding.qml")
         set_tests_properties(qt_onboarding_regression PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+        add_test(NAME qt_playlist_import_transition_regression COMMAND "${RHINE_QMLTESTRUNNER}"
+                 -input "${CMAKE_CURRENT_SOURCE_DIR}/Qt/tests/qml/tst_PlaylistImportTransition.qml")
+        set_tests_properties(qt_playlist_import_transition_regression PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
         add_test(NAME qt_result_list_input_regression COMMAND "${RHINE_QMLTESTRUNNER}"
                  -input "${CMAKE_CURRENT_SOURCE_DIR}/Qt/tests/qml/tst_ResultListInput.qml")

@@ -135,7 +135,7 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         auto paper = c.paper;
         paper[3] = c.glass() ? .93 : .88;
         c.commands.append(
-            QJsonArray{"vertical-mask", paper, 0, maskStart, 393, maskEnd - maskStart, fadeHeight});
+            QJsonArray{"vertical-mask", paper, 0, maskStart, m_pageWidth, maskEnd - maskStart, fadeHeight});
     }
     // 返回时选择状态会先复位。3D 刻度在俯瞰进度降到 .06 后才完全透明，
     // 保持遮罩直到这一刻，再用相机剩余的收束过程淡出。
@@ -145,7 +145,7 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         constexpr double topEnd = titleY + 64.;
         auto paper = c.paper;
         paper[3] = overview ? 1. : std::min(1., progress / .06);
-        c.commands.append(QJsonArray{"vertical-mask", paper, 0, 0, 393, topEnd, -topFade});
+        c.commands.append(QJsonArray{"vertical-mask", paper, 0, 0, m_pageWidth, topEnd, -topFade});
     }
 #ifndef Q_OS_IOS
     if (c.glass()) {
@@ -326,10 +326,26 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
     }
     m_archiveReleaseRequested = false;
     if (m_archiveCurve) {
-        m_archiveOffset = m_archiveCurve->sample(m_time)[0];
+        m_archiveOffset = std::clamp(m_archiveCurve->sample(m_time)[0], 0., maximum);
+        const int curveSelected =
+            rows.isEmpty() ? -1 : std::clamp(int(std::lround(m_archiveOffset / ArchiveRowHeight)), 0, int(rows.size()) - 1);
+        if (curveSelected != m_archiveSelected) {
+            m_archiveSelected = curveSelected;
+            m_archiveSelection = curveSelected;
+        }
         if (m_time >= m_archiveCurve->start + m_archiveCurve->duration) {
-            m_archiveOffset = targetOffset;
+            // 落点以曲线终值为准，支持灵动岛返回顶部等显式滚动终点。
+            const double endValue = m_archiveCurve->sample(m_archiveCurve->start + m_archiveCurve->duration)[0];
+            const double curveTarget =
+                std::clamp(std::round(endValue / ArchiveRowHeight) * ArchiveRowHeight, 0., maximum);
+            m_archiveOffset = curveTarget;
             m_archiveCurve.reset();
+            const int finalSelected =
+                rows.isEmpty() ? -1 : std::clamp(int(std::lround(curveTarget / ArchiveRowHeight)), 0, int(rows.size()) - 1);
+            if (finalSelected != m_archiveSelected) {
+                m_archiveSelected = finalSelected;
+                m_archiveSelection = finalSelected;
+            }
         }
     }
     const double offsetRows = m_archiveOffset / ArchiveRowHeight;
@@ -442,6 +458,8 @@ ResponsiveHudLayout::SongLayout ResponsiveHudLayout::songLayout(Glyphs &glyphs) 
     const int titleLines = std::clamp(int(glyphs.wrap(m_song->title, 310, 30, "demibold").size()), 1, 2);
     // 两行标题预留固定空间，避免切歌时把共享控制区整体上推。
     constexpr double titleReserve = 36.;
+    constexpr double songIdLift = 32.;
+    const double idLift = m_song->showSongId && !m_song->id.isEmpty() ? songIdLift : 0.;
     layout.bodyOffset = titleLines > 1 ? titleReserve : 0.;
     layout.infoTop = TopSafeInset + NavigationHitHeight + SongInfoGap;
     layout.lyricsTop = layout.infoTop + SongInfoHeight + SongInfoGap;
@@ -454,12 +472,15 @@ ResponsiveHudLayout::SongLayout ResponsiveHudLayout::songLayout(Glyphs &glyphs) 
     constexpr double navReserve = TopSafeInset + NavigationHitHeight;
     const double available = std::max(0., m_height - navReserve);
     const double sheetScale = std::min(1., available / panelNeed);
-    layout.panelTop = std::max(navReserve, m_height - panelNeed * sheetScale);
+    const double basePanelTop = std::max(navReserve, m_height - panelNeed * sheetScale);
+    // 开启歌曲 ID 时在导航行下方把信息区上移一行，固定控制区留在原位。
+    const double appliedIdLift = std::min(idLift, std::max(0., basePanelTop - navReserve));
+    layout.panelTop = basePanelTop - appliedIdLift;
     // 播放控制区整体上移，同时把进度行比播放键多上移 10pt，
     // 让播放键上下两侧都获得更充足的呼吸空间。
-    layout.progressTop = layout.panelTop + (titleReserve + 110.) * sheetScale;
-    layout.transportTop = layout.panelTop + (titleReserve + 183.) * sheetScale;
-    layout.utilityTop = layout.panelTop + (titleReserve + 309.) * sheetScale;
+    layout.progressTop = basePanelTop + (titleReserve + 110.) * sheetScale;
+    layout.transportTop = basePanelTop + (titleReserve + 183.) * sheetScale;
+    layout.utilityTop = basePanelTop + (titleReserve + 309.) * sheetScale;
     layout.panelTransition = std::clamp(m_height * .052, 40., 56.);
     layout.titleLines = titleLines;
     // 短竖屏保留三组控件的独立触控区，把信息行与播放键重排到安全区以内；正常高度与透明主题沿用原布局。
@@ -542,6 +563,8 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         cachedHit && !quality.isEmpty() ? quality + QStringLiteral(" · 本地缓存") : quality;
     const bool canOpenQuality = !model.local && !qualityDisplay.isEmpty();
     const auto liked = s["selectedSongLiked"];
+    const bool showSongId = model.showSongId && !model.id.isEmpty();
+    const QString songIdLabel = showSongId ? QStringLiteral("SONG ID: ") + model.id : QString();
     const double body = top + layout.bodyOffset;
     c.save();
     c.alpha(infoOut);
@@ -575,6 +598,9 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
             artistColor[3] = .22;
         }
         c.text(model.artist, artistX, artistY, artistSize, artistWidth, "regular", artistColor);
+        if (showSongId) {
+            c.text(songIdLabel, artistX, artistY + artistSize + 7., 10., artistWidth, "demibold", c.muted);
+        }
 
         const double likeSize = 20. + 2. * infoEase;
         const double likeX = 373. - likeSize;
@@ -649,6 +675,9 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
             if (canOpenQuality && infoOut > .05) {
                 c.hit({384. - hitWidth, layout.compactMetaTop, hitWidth, 24.}, "quality:open", "音质说明与切换");
             }
+            if (showSongId) {
+                c.text(songIdLabel, artistX, layout.compactMetaTop + 24., 9., 310., "demibold", c.muted);
+            }
         } else {
             const double artistWidth = 310. + (252. - 310.) * infoEase;
             c.text(model.artist, artistX, artistY, artistSize, artistWidth, "regular", c.ink);
@@ -663,6 +692,9 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
             if (canOpenQuality && infoOut > .05) {
                 const double hitWidth = std::max(44., c.measure(qualityDisplay, 8, "regular") + 16.);
                 c.hit({328. - hitWidth, statusTop - 8., hitWidth, 24.}, "quality:open", "音质说明与切换");
+            }
+            if (showSongId) {
+                c.text(songIdLabel, 24., statusTop + 20., 10., 310., "demibold", c.muted);
             }
         }
     }
@@ -1339,7 +1371,7 @@ double ResponsiveHudLayout::qualityPage(ResponsiveHudCanvas &c, const QJsonObjec
 
     const double panel = top + 146.;
     if (glass) {
-        c.fill({0, panel, 393, m_height - panel}, {.06, .10, .14, .57});
+        c.fill({0, panel, m_pageWidth, m_height - panel}, {.06, .10, .14, .57});
     }
     c.fill({22, panel, 349, 1}, glass ? c.line : c.ink);
     c.text(m_quality.systemManaged ? "设置 → App → 音乐 → 音频质量" : "音质偏好", 22, panel + 20, 14,
