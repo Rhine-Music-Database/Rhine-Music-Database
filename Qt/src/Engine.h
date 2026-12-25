@@ -34,8 +34,11 @@ class Engine : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantMap state READ state NOTIFY stateChanged)
     Q_PROPERTY(QVariantList hits READ hits NOTIFY hitsChanged)
+    Q_PROPERTY(QAbstractItemModel *hitModel READ hitModel CONSTANT)
     Q_PROPERTY(QVariantMap performance READ performance NOTIFY stateChanged)
     Q_PROPERTY(bool sceneLayerVisible READ sceneLayerVisible NOTIFY sceneLayerVisibilityChanged)
+    Q_PROPERTY(QVariantMap playlistImportState READ playlistImportState NOTIFY playlistImportStateChanged)
+    Q_PROPERTY(QVariantMap importSearchState READ importSearchState NOTIFY importSearchStateChanged)
   public:
     enum class SceneLayer { Live, Frozen, Hidden };
     Engine(QString root, bool offline = false, QObject *parent = nullptr,
@@ -55,6 +58,9 @@ class Engine : public QObject {
     }
     QVariantList hits() const {
         return m_hits;
+    }
+    QAbstractItemModel *hitModel() {
+        return &m_hitModel;
     }
     QJsonObject frame() const {
         return m_frame;
@@ -108,6 +114,24 @@ class Engine : public QObject {
     bool hudDynamicChanged() const {
         return m_hudDynamicChanged;
     }
+    bool hudTransitionActive() const {
+        return m_hudTransitionActive;
+    }
+    bool hudTransitionParamsChanged() const {
+        return m_hudTransitionParamsChanged;
+    }
+    double hudTransitionOutgoingOpacity() const {
+        return m_hudTransitionOutgoingOpacity;
+    }
+    double hudTransitionOutgoingOffsetY() const {
+        return m_hudTransitionOutgoingOffsetY;
+    }
+    double hudTransitionIncomingOpacity() const {
+        return m_hudTransitionIncomingOpacity;
+    }
+    double hudTransitionIncomingOffsetY() const {
+        return m_hudTransitionIncomingOffsetY;
+    }
 #endif
     Glyphs *glyphs() {
         return &m_glyphs;
@@ -130,6 +154,16 @@ class Engine : public QObject {
     Q_INVOKABLE void playSurfaceSound(bool opened);
     Q_INVOKABLE void submitForm(QString account, QString captcha);
     Q_INVOKABLE void sendLoginCode(QString phone);
+    Q_INVOKABLE QString clipboardText() const;
+    Q_INVOKABLE void copyText(QString text);
+    Q_INVOKABLE void startPlaylistImport(QString shareText, QString target, QString customName);
+    Q_INVOKABLE void cancelPlaylistImport();
+    Q_INVOKABLE void closePlaylistImport();
+    Q_INVOKABLE void searchImportTrack(QString keyword);
+    Q_INVOKABLE void addImportSearchTrack(QString catalogId, int sourceIndex, bool fromFailed);
+    Q_INVOKABLE void clearImportSearch();
+    QVariantMap playlistImportState() const;
+    QVariantMap importSearchState() const;
     Q_INVOKABLE bool keyEvent(int key, int modifiers, QString text, bool autoRepeat = false);
     /// 真正的按键处理；keyEvent 负责探针记录后转发。
     bool keyEventImpl(int key, int modifiers, QString text, bool autoRepeat = false);
@@ -137,6 +171,7 @@ class Engine : public QObject {
     Q_INVOKABLE void wheelInput(double x, double y, double pixelDelta, double angleDelta);
     Q_INVOKABLE void adjustPlayer(QString control, double x, double width);
     Q_INVOKABLE void setGlassSeekExpanded(bool expanded);
+    Q_INVOKABLE void setRehearsalTransition(double sheet, double workspace);
     Q_INVOKABLE void setPerformancePanelBounds(QRectF bounds);
     Q_INVOKABLE void toggleFullscreen();
 #ifdef Q_OS_WIN
@@ -155,6 +190,7 @@ class Engine : public QObject {
     Q_INVOKABLE void flickSettings(double stageVelocity);
     Q_INVOKABLE bool stopCompactFlick();
     Q_INVOKABLE void dragCompactScroll(double stageDistance, QString discoverRail);
+    Q_INVOKABLE bool scrollToTop();
     Q_INVOKABLE void flickCompactScroll(double stageVelocity, QString discoverRail);
     Q_INVOKABLE void pointer(QString type, double x, double y);
     Q_INVOKABLE void hoverPlayerOverflow(bool inside, double x, double y);
@@ -171,6 +207,9 @@ class Engine : public QObject {
     quint64 hudUpdates() const { return m_hudUpdates; }
     SceneDrawBuffers drawBuffers() const {
         return scene.drawBuffers;
+    }
+    const SceneCameraData &cameraData() const {
+        return scene.cameraData;
     }
     quint64 geometryRevision() const {
         return m_geometryRevision;
@@ -253,6 +292,10 @@ class Engine : public QObject {
     quint64 sceneRevision() const {
         return m_sceneRevision.load(std::memory_order_relaxed);
     }
+#ifdef Q_OS_IOS
+    // 只在同一窗口的场景图线程使用，每次同步开始时复位。
+    bool fullHudPaintThisFrame = false;
+#endif
     quint64 hudRevision() const {
         return m_hudRevision.load(std::memory_order_relaxed);
     }
@@ -300,6 +343,7 @@ class Engine : public QObject {
     }
     bool ready() const;
     int selfTest();
+    static bool runPortraitFrostBlurChecks(const QString &root);
     Host host;
     NativeScene scene;
     std::unique_ptr<NativeApplication> app;
@@ -311,12 +355,15 @@ class Engine : public QObject {
     void hudUpdated();
     void stateChanged();
     void hitsChanged();
+    void playlistImportStateChanged();
+    void importSearchStateChanged();
     void clearCredentials();
     void performanceRequested();
     void localImportRequested(bool folder);
     void impulseRequested();
     void pluginPackageRequested();
     void mvRequested();
+    void compactChanged(bool compact);
     void songMvRequested(QJsonObject track, QString videoID);
 
   protected:
@@ -371,6 +418,8 @@ class Engine : public QObject {
             QString key;
             QString title;
             int position;
+            QString subtitle;
+            QString cover;
             bool operator==(const Column &) const = default;
         };
         QVector<Column> columns;
@@ -428,7 +477,6 @@ class Engine : public QObject {
     double m_archiveWheelDistance = 0;
     bool compactLayout() const;
     bool compactSceneObscured() const;
-    bool compactSearchBackdrop() const;
     bool compactScenePaused() const;
     bool canReuseFrozenScene() const;
     void setSceneLayer(SceneLayer layer);
@@ -573,21 +621,51 @@ class Engine : public QObject {
     int m_jitterPhase = 0;
     QPointF m_jitterOffset;
     bool m_temporalResetPending = false;
+    struct SceneFrameSignature {
+        std::array<double, 16> view{};
+        std::array<double, 16> projection{};
+        std::array<double, 3> eye{};
+        std::array<double, 3> background{};
+        std::array<double, 3> fogColor{};
+        double fogNear = 0., fogFar = 0., focus = 0., aperture = 0.;
+        double nearPlane = 0., farPlane = 0., aspect = 0., detail = 0.;
+        double archiveOverview = 0., songDetailOpacity = 0.;
+        double songPanelTop = 0., songPanelTransition = 0., songPanelOpacity = 1.;
+        double appearanceRevision = 0.;
+        int selected = -1, returningCards = 0, drawsCount = 0, archiveSpineFocus = -1;
+        QString mode;
+        bool viewer = false, glassCase = false, mobileHud = false, reference = false;
+        bool pendingAnimations = false, motionRenderLow = false, archiveSpineLowDetail = false;
+        bool hasSongPanelTop = false;
+        bool valid = false;
+    };
+    SceneFrameSignature m_sceneSignatureStruct;
     QJsonObject m_sceneSignature;
     SceneDrawBuffers m_previousBuffers;
     void tick();
+    void wakeCompactScroll();
+    bool requestDiscoverFrame();
     void flushPointer();
     void pollMedia();
     void refreshPlayback();
     QElapsedTimer clock;
     double m_width = 1280;
     double m_height = 720;
+    QJsonObject m_stateSnapshot;
+    QJsonArray m_hitsSnapshot;
     QVariantMap m_state;
+    QVariantMap m_playlistImportState;
+    QVariantMap m_importSearchState;
+    quint64 m_importSearchGeneration = 0;
     QVariantList m_hits;
     HitsGate m_hitsGate;
+    HitListModel m_hitModel;
     std::function<void()> m_disconnectBlockingCleared;
     QJsonObject m_frame, m_current;
     QJsonArray m_commands;
+#ifdef Q_OS_IOS
+    QHash<QString, qint64> m_hudImages;
+#endif
     /// 见 render/HudDirtyRect.h：Hud 只重画这块，纹理也只上传这块。
     QRectF m_hudDirtyStage;
     bool m_hudDirtyFull = true;
@@ -602,6 +680,12 @@ class Engine : public QObject {
     /// 否则静态前缀会跟着动态条带一起重画，分层的收益就没了）。
     bool m_hudStaticChanged = false;
     bool m_hudDynamicChanged = false;
+    bool m_hudTransitionActive = false;
+    bool m_hudTransitionParamsChanged = false;
+    double m_hudTransitionOutgoingOpacity = 0.;
+    double m_hudTransitionOutgoingOffsetY = 0.;
+    double m_hudTransitionIncomingOpacity = 1.;
+    double m_hudTransitionIncomingOffsetY = 0.;
 #endif
     /// 页面切换 / 详情过渡期间 HUD 必须连续刷新：pacing 的 Skip、引擎休眠与
     /// step() 的 reuse 都会把这段动画整段吃掉（表现为「进详情时 HUD 不显示」）。
@@ -619,6 +703,11 @@ class Engine : public QObject {
     bool m_detailGrace = false;
     QPointer<QWindow> m_window;
     QPointer<QQuickWindow> m_renderWindow;
+    QMetaObject::Connection m_discoverFrameConnection;
+#ifdef Q_OS_IOS
+    QMetaObject::Connection m_hudSyncConnection;
+#endif
+    bool m_discoverFramePending = false;
 #if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
     struct {
         std::optional<qint64> pressedAt;

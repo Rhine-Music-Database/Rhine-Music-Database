@@ -14,19 +14,47 @@ const kit =
     process.env.RHINE_IOS_QT ||
     path.join(os.homedir(), 'Qt', qtVersion, simulator ? 'ios_simulator_arm64' : 'ios_device');
 const dependencies = path.resolve('output/dependencies/node-mobile');
+if (process.argv.includes('--appstore')) {
+    process.env.RHINE_DISTRIBUTION = 'appstore';
+}
 const store = process.env.RHINE_DISTRIBUTION === 'appstore';
+if (store && fs.existsSync('.appstore.local')) {
+    process.loadEnvFile('.appstore.local');
+}
+const mock = process.env.USE_MUSICKIT_MOCK === '1';
+const local = process.env.USE_MUSICKIT_LOCAL === '1';
+const team = !simulator ? process.env.DEVELOPMENT_TEAM || '' : '';
+const bundleID = store ? process.env.PRODUCT_BUNDLE_IDENTIFIER || 'top.mikequ.rhinemusic' : 'rhine.music.database';
+const buildNumber = store ? process.env.CURRENT_PROJECT_VERSION || '1' : '1';
+const signed = !simulator && !!team && process.argv.includes('--signed');
+const cmakeTeam = store || signed ? team : '';
+const cmakeProfile = store || signed ? process.env.PROVISIONING_PROFILE_SPECIFIER || '' : '';
 const sirenTest = process.argv.includes('--siren-test');
 const bundle = path.resolve('output/ios-bridge-build');
 const output = path.resolve(store ? 'output/appstore' : 'output');
-const resources = path.join(output, 'ios-resources');
-const artifactRoot = sirenTest ? path.join(output, 'siren-test') : output;
+const variant = mock ? 'mock' : local ? 'local' : sirenTest ? 'siren-test' : '';
+const artifactRoot = path.join(output, variant);
+const resources = path.join(artifactRoot, 'ios-resources');
 const build = path.join(artifactRoot, simulator ? 'ios-simulator-build' : 'ios-device-build');
-const product = store ? 'EchoMusicDatabase' : 'RhineMusicDatabase';
+const product = 'RhineMusicDatabase';
 const app = path.join(build, 'Release', product + '.app');
 const config = 'Release';
-const version = buildVersion();
+// Signed App Store builds use the same version source as archive-appstore.cjs.
+const storeRelease = store && signed && !variant;
+if (storeRelease && !process.env.MARKETING_VERSION) {
+    throw new Error('Set MARKETING_VERSION in .appstore.local for a signed App Store build');
+}
+const version = buildVersion(storeRelease ? process.env.MARKETING_VERSION : process.env.RHINE_VERSION);
+if ((mock || local) && (!store || version.release || sirenTest || (mock && local))) {
+    throw new Error('Choose one local MusicKit mode for a non-release appstore build');
+}
+if (store && (!/^[a-zA-Z0-9-]+(?:[.][a-zA-Z0-9-]+)+$/.test(bundleID) ||
+    !/^[1-9][0-9]*$/.test(buildNumber) || (team && !/^[A-Z0-9]{10}$/.test(team)))) {
+    throw new Error('Invalid iOS bundle ID, build number or development team');
+}
+if (process.argv.includes('--signed') && !signed) throw new Error('Set DEVELOPMENT_TEAM for device signing');
 if (sirenTest && (!store || version.release)) {
-    throw new Error('--siren-test requires a non-release Echo build');
+    throw new Error('--siren-test requires a non-release appstore build');
 }
 const release = require('../vendor/nodejs-mobile/source.json');
 
@@ -66,8 +94,10 @@ function prepareResources() {
     }
     fs.cpSync('licenses/Qt', path.join(resources, 'Qt-Licenses'), { recursive: true });
     fs.copyFileSync('LICENSE', path.join(resources, 'LICENSE'));
-    fs.cpSync('licenses/FFmpeg', path.join(resources, 'third-party/FFmpeg'), { recursive: true });
-    fs.copyFileSync('vendor/ffmpeg/source.json', path.join(resources, 'third-party/FFmpeg/source.json'));
+    if (!store) {
+        fs.cpSync('licenses/FFmpeg', path.join(resources, 'third-party/FFmpeg'), { recursive: true });
+        fs.copyFileSync('vendor/ffmpeg/source.json', path.join(resources, 'third-party/FFmpeg/source.json'));
+    }
     fs.copyFileSync('vendor/qrcodegen/qrcodegen.hpp', path.join(resources, 'qrcodegen-LICENSE.hpp'));
     for (const name of ['taglib', 'utfcpp']) {
         fs.cpSync(path.join('vendor', name), path.join(resources, 'third-party', name), {
@@ -134,16 +164,28 @@ if (!store) {
     prepareNodeMobile();
 }
 prepareResources();
-const ffmpeg = simulator ? path.resolve('output/dependencies/ffmpeg-simulator/frameworks') : '';
-if (simulator && !prepareOnly) {
+const ffmpeg = !store && simulator ? path.resolve('output/dependencies/ffmpeg-simulator/frameworks') : '';
+if (ffmpeg && !prepareOnly) {
     run(process.execPath, ['scripts/prepare-ios-ffmpeg.cjs']);
-    // 旧 XCFramework 的展开结果会抢先进入 Xcode 的搜索路径，切换库后必须移除。
-    for (const name of ['avcodec', 'avformat', 'avutil', 'swresample', 'swscale']) {
-        fs.rmSync(path.join(build, 'Release', `lib${name}.framework`), { recursive: true, force: true });
-    }
 }
 if (prepareOnly) {
     process.exit(0);
+}
+// Xcode archive leaves product aliases pointing into its temporary install root.
+// Unlink only those generated aliases before touching the ordinary build products.
+if (store && !simulator && fs.existsSync(build)) {
+    run('find', [build, '-type', 'l', '-lname', '*/ArchiveIntermediates/RhineMusicDatabase/*', '-delete']);
+}
+// Xcode retains removed frameworks and resources across incremental builds.
+if (store || simulator) {
+    for (const name of ['avcodec', 'avformat', 'avutil', 'swresample', 'swscale']) {
+        const framework = `lib${name}.framework`;
+        fs.rmSync(path.join(build, 'Release', framework), { recursive: true, force: true });
+        if (store) fs.rmSync(path.join(app, 'Frameworks', framework), { recursive: true, force: true });
+    }
+}
+if (store) {
+    fs.rmSync(path.join(app, 'RhineAssets/third-party/FFmpeg'), { recursive: true, force: true });
 }
 // 旧资源目录会让系统把 iOS 应用误识别为旧式 Bundle，增量构建也必须清理。
 fs.rmSync(path.join(app, 'resources'), { recursive: true, force: true });
@@ -165,13 +207,23 @@ run(path.join(kit, 'bin/qt-cmake'), [
     '-DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO',
     ...(store ? [] : [`-DRHINE_NODE_MOBILE_ROOT=${dependencies}`]),
     `-DRHINE_IOS_RESOURCES=${resources}`,
-    `-DRHINE_IOS_FFMPEG_ROOT=${ffmpeg}`,
+    store ? '-URHINE_IOS_FFMPEG_ROOT' : `-DRHINE_IOS_FFMPEG_ROOT=${ffmpeg}`,
     '-DRHINE_PACKAGE_APP=OFF',
     ...distributionArgs(),
+    `-DRHINE_IOS_TEAM=${cmakeTeam}`,
+    `-DRHINE_IOS_PROFILE=${cmakeProfile}`,
+    ...(store ? [
+        '-DCMAKE_XCODE_ATTRIBUTE_SKIP_INSTALL=YES',
+        `-DRHINE_NON_EXEMPT_ENCRYPTION=${process.env.ITS_APP_USES_NON_EXEMPT_ENCRYPTION || ''}`,
+        `-DUSE_MUSICKIT_MOCK=${mock ? 'ON' : 'OFF'}`,
+        `-DUSE_MUSICKIT_LOCAL=${local ? 'ON' : 'OFF'}`,
+        `-DRHINE_IOS_BUNDLE_ID=${bundleID}`,
+        `-DRHINE_IOS_BUILD_NUMBER=${buildNumber}`,
+    ] : []),
     `-DRHINE_ECHO_SIREN_TEST=${sirenTest ? 'ON' : 'OFF'}`,
-    ...(store ? [`-DRHINE_PRIVACY_URL=${process.env.RHINE_PRIVACY_URL || ''}`] : []),
+    ...(store && process.env.RHINE_PRIVACY_URL ? [`-DRHINE_PRIVACY_URL=${process.env.RHINE_PRIVACY_URL}`] : []),
     `-DRHINE_SENTRY_ENVIRONMENT=${sentryEnvironment(version)}`,
-    `-DRHINE_VERSION=${version.version}`,
+    `-DRHINE_VERSION=${store && !version.release ? process.env.MARKETING_VERSION || version.version : version.version}`,
     `-DRHINE_RELEASE_BUILD=${version.release ? 'ON' : 'OFF'}`,
 ]);
 const distribution = readDistribution(build);
@@ -196,7 +248,7 @@ run('cmake', [
     '--',
     '-jobs',
     process.env.RHINE_BUILD_JOBS || '4',
-    'CODE_SIGNING_ALLOWED=NO',
+    ...(signed ? ['-allowProvisioningUpdates'] : ['CODE_SIGNING_ALLOWED=NO']),
 ]);
 if (!fs.existsSync(app)) {
     throw new Error(`Built application missing: ${app}`);
@@ -210,8 +262,24 @@ run(process.env.PYTHON || 'python3', [
     path.join(build, 'rhine-distribution.json'),
     ...(simulator ? ['--simulator'] : []),
     ...(sirenTest ? ['--siren-test'] : []),
+    ...(mock ? ['--mock'] : []),
+    ...(local ? ['--local'] : []),
+    ...(store ? ['--bundle-id', bundleID] : []),
 ]);
-if (simulator) {
+if (signed) {
+    run('codesign', ['--verify', '--deep', '--strict', app]);
+    const staging = path.join(artifactRoot, 'ios-signed');
+    fs.rmSync(staging, { recursive: true, force: true });
+    fs.mkdirSync(path.join(staging, 'Payload'), { recursive: true });
+    fs.cpSync(app, path.join(staging, 'Payload', product + '.app'), { recursive: true });
+    const ipa = path.join(artifactRoot, product + '-ios-signed.ipa');
+    fs.rmSync(ipa, { force: true });
+    run('ditto', ['-c', '-k', '--norsrc', '--noextattr', '--noqtn', '--keepParent', 'Payload', ipa], {
+        cwd: staging,
+    });
+    console.log(`Signed device app: ${app}`);
+    console.log(`Signed IPA: ${ipa}`);
+} else if (simulator) {
     run('codesign', ['--force', '--deep', '--sign', '-', app]);
     console.log(`Simulator app: ${app}`);
 } else {

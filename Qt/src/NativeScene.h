@@ -6,6 +6,7 @@
 #include "SceneMath.h"
 #include "SceneMotion.h"
 #include "SceneTypes.h"
+#include "StepOtherTimings.h"
 #include "render/RenderModePolicy.h"
 #include <QHash>
 #include <QJsonArray>
@@ -59,6 +60,14 @@ class NativeScene {
     }
     bool glassCase() const {
         return m_glassCase;
+    }
+    /** 窗口右侧被系统占用的舞台宽度；竖屏播放页的唱片据此在剩余内容列内居中，0 表示整窗可用。 */
+    void setTrailingInset(double stageInset) {
+        const double inset = std::max(0., stageInset);
+        if (inset != m_trailingInset) {
+            m_trailingInset = inset;
+            m_changed = true;
+        }
     }
     /** 竖屏选择专辑页把 3D 文字层限制在该比例（自上而下，舞台高度）以上；0 表示不裁剪。 */
     void setArchiveTextClip(double fraction) {
@@ -119,6 +128,10 @@ class NativeScene {
         double archiveSyncMs = 0;
         double applicationMs = 0;
         double hudDrawMs = 0;
+        double engineSignatureMs = 0;
+        double musicTextureSnapshotMs = 0;
+        double hudDirtyCheckMs = 0;
+        StepOtherTimings other;
     };
     FrameTimings timings;
     void profileFrames(bool enabled) {
@@ -141,6 +154,7 @@ class NativeScene {
         m_changed = true;
     }
     QJsonObject frame;
+    SceneCameraData cameraData;
     SceneDrawBuffers drawBuffers;
     QString failure;
 
@@ -182,11 +196,13 @@ class NativeScene {
     struct ArchiveColumn {
         QJsonObject metadata;
         QJsonArray songs;
+        int position = 0;
         int selected = 0;
         int firstRow = 12;
         bool operator==(const ArchiveColumn &other) const = default;
     };
     QHash<int, ArchiveColumn> m_archiveColumns;
+    QHash<int, int> m_archivePositionToLane;
     QHash<int, QJsonObject> m_archiveSlotSpines;
     struct RackSpineMetadata {
         QVector<Cell> cells;
@@ -300,6 +316,7 @@ class NativeScene {
     double m_fov = 6.15;
     double m_width = 1920;
     double m_height = 1080;
+    double m_trailingInset = 0.;
     double m_fogNear = 22;
     double m_fogFar = 47;
     double m_focus = 1;

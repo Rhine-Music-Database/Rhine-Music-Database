@@ -8,7 +8,9 @@
 #include <QQuickWindow>
 #if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
 #include "render/HudPaintStats.h"
+#include "render/HudDirtyRect.h"
 #include "render/HudUploadTexture.h"
+#include <QSGOpacityNode>
 #include <QSGSimpleTextureNode>
 #include <QSGTransformNode>
 #include <QtMath>
@@ -25,6 +27,9 @@ void Hud::setEngine(Engine *engine) {
         disconnect(m_engine, nullptr, this, nullptr);
     }
     m_engine = engine;
+#ifdef Q_OS_IOS
+    m_hasSnapshot = false;
+#endif
     if (engine) {
         connect(engine, &Engine::hudUpdated, this, [this] { scheduleUpdate(); });
     }
@@ -85,6 +90,36 @@ void Hud::scheduleUpdate() {
 #if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
     if (hudPartialUpdatesEnabled() && m_engine && width() > 0 && height() > 0) {
         const double scale = height() / 1080;
+        if (m_engine->hudTransitionActive()) {
+            auto accumulateTransition = [&](const QRectF &stage, bool engineFull, bool changed,
+                                            bool &dirtyFlag, bool &fullFlag, QRectF &target) {
+                if (!changed) {
+                    return;
+                }
+                dirtyFlag = true;
+                auto region = hudItemRegion(stage, scale, width(), height());
+                if (engineFull) {
+                    region.full = true;
+                }
+                if (region.full) {
+                    fullFlag = true;
+                    return;
+                }
+                target = target.isNull() ? region.rect : target.united(region.rect);
+            };
+            accumulateTransition(m_engine->hudStaticDirtyStage(), m_engine->hudStaticDirtyFull(),
+                                 m_engine->hudStaticChanged(), m_staticDirty, m_staticFullRepaint,
+                                 m_pendingStatic);
+            accumulateTransition(m_engine->hudDirtyStage(), m_engine->hudDirtyFull(),
+                                 m_engine->hudDynamicChanged(), m_dynamicDirty, m_fullRepaint,
+                                 m_pendingDirty);
+            if (!m_staticDirty && !m_dynamicDirty && !m_engine->hudTransitionParamsChanged()) {
+                return;
+            }
+            QQuickPaintedItem::update();
+            requestWindowFrame();
+            return;
+        }
         const bool layered = m_engine->hudLayered();
         QRectF pending;
         bool anyFull = false;
@@ -208,8 +243,17 @@ void Hud::paintCommands(QPainter *painter, const QJsonArray &commands) {
 #endif
 #if defined(Q_OS_DARWIN)
     static const bool cacheText = qEnvironmentVariableIntValue("RHINE_HUD_TEXT_CACHE") == 1;
+    bool scrollText = false;
+#ifdef Q_OS_IOS
+    // 只复用竖屏资料库列表文字，转场、静态层和其他页面保持原绘制方式。
+    scrollText = width() < height() && !m_engine->hudTransitionActive() &&
+                 (!m_engine->hudLayered() || &commands == &m_engine->hudDynamicCommands()) &&
+                 m_engine->frame().value("mode") == "archive" &&
+                 m_engine->state().value("modal").toString().isEmpty();
+#endif
     m_engine->glyphs()->commands(*painter, commands,
-                                 [this](QString key) { return m_engine->host.image(key); }, cacheText);
+                                 [this](QString key) { return m_engine->host.image(key); }, cacheText,
+                                 scrollText);
 #else
     m_engine->glyphs()->commands(*painter, commands,
                                  [this](QString key) { return m_engine->host.image(key); });
@@ -233,7 +277,7 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
         // Qt 的默认节点与自有纹理节点使用不同类型，切换渲染设备时从空节点开始。
         delete oldNode;
         oldNode = nullptr;
-        m_layeredNode = false;
+        m_nodeMode = NodeMode::Single;
         m_customTextureNode = useCustomTexture;
     }
     if (!useCustomTexture) {
@@ -242,7 +286,7 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
     const QSizeF logical(width(), height());
     if (logical.isEmpty()) {
         delete oldNode;
-        m_layeredNode = false;
+        m_nodeMode = NodeMode::Single;
         return nullptr;
     }
     // 纹理分辨率档（RHINE_HUD_TEXTURE_SCALE=50..100，默认 100）：脏区再小，
@@ -254,7 +298,8 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
     const double dpr = window()->effectiveDevicePixelRatio();
     const QSize pixels(qMax(1, qRound(logical.width() * dpr * texScale)),
                        qMax(1, qRound(logical.height() * dpr * texScale)));
-    const bool layered = m_engine && m_engine->hudLayered();
+    const bool transition = m_engine && m_engine->hudTransitionActive();
+    const bool layered = !transition && m_engine && m_engine->hudLayered();
     const bool geometryChanged = m_renderedSize != logical;
     m_renderedSize = logical;
     // item 逻辑坐标 → 纹理像素：脏区按比例换算并向外取整 1 像素，避免取整切掉边缘。
@@ -273,6 +318,11 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
         if (region.isEmpty()) {
             return;
         }
+#ifdef Q_OS_IOS
+        if (region.size() == pixels) {
+            m_engine->fullHudPaintThisFrame = true;
+        }
+#endif
         auto &stats = RhineRender::hudPaintStats();
         stats.paints.fetch_add(1, std::memory_order_relaxed);
         stats.dirtyPixels.fetch_add(quint64(region.width()) * quint64(region.height()),
@@ -294,11 +344,145 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
         target->setFiltering((smooth() || texScale < 1.0) ? QSGTexture::Linear : QSGTexture::Nearest);
         target->markDirty(QSGNode::DirtyMaterial);
     };
+#ifdef Q_OS_IOS
+    const bool portrait = m_engine && width() < height();
+    if (!oldNode || !portrait || layered || geometryChanged) {
+        m_hasSnapshot = false;
+        m_paintedCommands = {};
+        m_paintedImages.clear();
+    }
+    auto imageVersions = [this](const QJsonArray &commands) {
+        return RhineRender::hudImageVersions(commands, [this](const QString &key) {
+            return m_engine->host.image(key).cacheKey();
+        });
+    };
+    auto remember = [&](const QJsonArray &commands) {
+        if (portrait) {
+            m_paintedCommands = commands;
+            m_paintedImages = imageVersions(commands);
+            m_hasSnapshot = true;
+        }
+    };
+    // 只转移纹理所有权，场景图根节点仍交由原路径销毁。合帧时以实际画布为准。
+    auto takeTexture = [&](QSGSimpleTextureNode *node, const QJsonArray &commands) -> QSGTexture * {
+        if (!m_hasSnapshot || !node || node->texture()->textureSize() != pixels ||
+            m_paintedCommands != commands || m_paintedImages != imageVersions(commands)) {
+            return nullptr;
+        }
+        node->setOwnsTexture(false);
+        RhineRender::hudPaintStats().transitionReuses.fetch_add(1, std::memory_order_relaxed);
+        return node->texture();
+    };
+#endif
+    if (transition) {
+        QSGTransformNode *root = nullptr;
+        QSGOpacityNode *outOpacity = nullptr;
+        QSGTransformNode *outTransform = nullptr;
+        QSGSimpleTextureNode *outNode = nullptr;
+        QSGOpacityNode *inOpacity = nullptr;
+        QSGTransformNode *inTransform = nullptr;
+        QSGSimpleTextureNode *inNode = nullptr;
+        if (m_nodeMode == NodeMode::Transition && oldNode && oldNode->childCount() == 2) {
+            root = static_cast<QSGTransformNode *>(oldNode);
+            outOpacity = static_cast<QSGOpacityNode *>(root->firstChild());
+            outTransform = static_cast<QSGTransformNode *>(outOpacity->firstChild());
+            outNode = static_cast<QSGSimpleTextureNode *>(outTransform->firstChild());
+            inOpacity = static_cast<QSGOpacityNode *>(outOpacity->nextSibling());
+            inTransform = static_cast<QSGTransformNode *>(inOpacity->firstChild());
+            inNode = static_cast<QSGSimpleTextureNode *>(inTransform->firstChild());
+        } else {
+            QSGTexture *previous = nullptr;
+#ifdef Q_OS_IOS
+            if (m_nodeMode == NodeMode::Single) {
+                previous = takeTexture(static_cast<QSGSimpleTextureNode *>(oldNode), m_engine->hudStaticCommands());
+            }
+            m_hasSnapshot = false;
+#endif
+            delete oldNode;
+            root = new QSGTransformNode;
+            outOpacity = new QSGOpacityNode;
+            outTransform = new QSGTransformNode;
+            outNode = new QSGSimpleTextureNode;
+            outNode->setTexture(previous ? previous : new RhineRender::HudUploadTexture(rhi));
+            outNode->setOwnsTexture(true);
+            outTransform->appendChildNode(outNode);
+            outOpacity->appendChildNode(outTransform);
+
+            inOpacity = new QSGOpacityNode;
+            inTransform = new QSGTransformNode;
+            inNode = new QSGSimpleTextureNode;
+            inNode->setTexture(new RhineRender::HudUploadTexture(rhi));
+            inNode->setOwnsTexture(true);
+            inTransform->appendChildNode(inNode);
+            inOpacity->appendChildNode(inTransform);
+
+            root->appendChildNode(outOpacity);
+            root->appendChildNode(inOpacity);
+            m_nodeMode = NodeMode::Transition;
+            m_staticFullRepaint = !previous;
+            m_fullRepaint = true;
+            m_staticDirty = !previous;
+            m_dynamicDirty = true;
+        }
+        auto outTex = static_cast<RhineRender::HudUploadTexture *>(outNode->texture());
+        auto inTex = static_cast<RhineRender::HudUploadTexture *>(inNode->texture());
+        const bool outResized = geometryChanged || outTex->textureSize() != pixels;
+        const bool inResized = geometryChanged || inTex->textureSize() != pixels;
+        const QRect outRegion =
+            (m_staticDirty || outResized) ? pixelRegion(m_pendingStatic, m_staticFullRepaint || outResized)
+                                          : QRect();
+        const QRect inRegion =
+            (m_dynamicDirty || inResized) ? pixelRegion(m_pendingDirty, m_fullRepaint || inResized)
+                                          : QRect();
+        if (!outRegion.isEmpty() || !inRegion.isEmpty()) {
+            auto &paintStats = RhineRender::hudPaintStats();
+            QElapsedTimer profilerHudClock;
+            const bool measureHudPaint = paintStats.measurePaintDuration.load(std::memory_order_relaxed);
+            if (measureHudPaint) {
+                profilerHudClock.start();
+            }
+            RhineRender::HotPathTimer hudTimer(RhineRender::hotPathWindow().hudNs);
+            RhineRender::hotPathWindow().hudPaints.fetch_add(1);
+            RhineRender::hotPathWindow().hudCommands.fetch_add(
+                quint64(m_engine->hudStaticCommands().size() + m_engine->hudDynamicCommands().size()));
+            paintLayer(outNode, outRegion, m_engine->hudStaticCommands());
+            paintLayer(inNode, inRegion, m_engine->hudDynamicCommands());
+#ifdef Q_OS_IOS
+            if (!inRegion.isEmpty()) {
+                remember(m_engine->hudDynamicCommands());
+            }
+#endif
+            if (measureHudPaint) {
+                paintStats.paintNanoseconds.fetch_add(quint64(profilerHudClock.nsecsElapsed()),
+                                                      std::memory_order_relaxed);
+            }
+        }
+        configure(outNode);
+        configure(inNode);
+        const double stageScale = logical.height() / 1080.;
+        outOpacity->setOpacity(qBound(0.0, m_engine->hudTransitionOutgoingOpacity(), 1.0));
+        QMatrix4x4 outMatrix;
+        outMatrix.translate(0.f, float(m_engine->hudTransitionOutgoingOffsetY() * stageScale));
+        outTransform->setMatrix(outMatrix);
+
+        inOpacity->setOpacity(qBound(0.0, m_engine->hudTransitionIncomingOpacity(), 1.0));
+        QMatrix4x4 inMatrix;
+        inMatrix.translate(0.f, float(m_engine->hudTransitionIncomingOffsetY() * stageScale));
+        inTransform->setMatrix(inMatrix);
+
+        m_staticDirty = false;
+        m_dynamicDirty = false;
+        m_staticFullRepaint = false;
+        m_fullRepaint = false;
+        m_pendingStatic = QRectF();
+        m_pendingDirty = QRectF();
+        return root;
+    }
     if (layered) {
         QSGTransformNode *root = nullptr;
         QSGSimpleTextureNode *background = nullptr;
         QSGSimpleTextureNode *foreground = nullptr;
-        if (m_layeredNode && oldNode && oldNode->childCount() == 2) {
+        if (m_nodeMode == NodeMode::Layered && oldNode && oldNode->childCount() == 2) {
             root = static_cast<QSGTransformNode *>(oldNode);
             background = static_cast<QSGSimpleTextureNode *>(root->firstChild());
             foreground = static_cast<QSGSimpleTextureNode *>(background->nextSibling());
@@ -314,7 +498,7 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
             foreground->setOwnsTexture(true);
             root->appendChildNode(background);
             root->appendChildNode(foreground);
-            m_layeredNode = true;
+            m_nodeMode = NodeMode::Layered;
             m_staticFullRepaint = true;
             m_fullRepaint = true;
             m_dynamicDirty = true;
@@ -331,6 +515,12 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
             (m_dynamicDirty || fgResized) ? pixelRegion(m_pendingDirty, m_fullRepaint || fgResized)
                                           : QRect();
         if (!staticRegion.isEmpty() || !dynamicRegion.isEmpty()) {
+            auto &paintStats = RhineRender::hudPaintStats();
+            QElapsedTimer profilerHudClock;
+            const bool measureHudPaint = paintStats.measurePaintDuration.load(std::memory_order_relaxed);
+            if (measureHudPaint) {
+                profilerHudClock.start();
+            }
             // 与单层路径同一口径：一帧记一次 paints，命令条数记两段之和，
             // hudNs 覆盖两层的栅格化时间（这才是这一帧真实的 HUD 成本）。
             RhineRender::HotPathTimer hudTimer(RhineRender::hotPathWindow().hudNs);
@@ -340,6 +530,10 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
                         m_engine->hudDynamicCommands().size()));
             paintLayer(background, staticRegion, m_engine->hudStaticCommands());
             paintLayer(foreground, dynamicRegion, m_engine->hudDynamicCommands());
+            if (measureHudPaint) {
+                paintStats.paintNanoseconds.fetch_add(quint64(profilerHudClock.nsecsElapsed()),
+                                                      std::memory_order_relaxed);
+            }
         }
         configure(background);
         configure(foreground);
@@ -351,14 +545,26 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
         m_pendingDirty = QRectF();
         return root;
     }
-    if (m_layeredNode) {
-        // 分层 → 单层：节点形态变了，整棵重建（下一帧再画）。
+    if (m_nodeMode != NodeMode::Single) {
+        QSGTexture *incoming = nullptr;
+#ifdef Q_OS_IOS
+        if (m_nodeMode == NodeMode::Transition && oldNode && oldNode->childCount() == 2 && portrait) {
+            auto *node = static_cast<QSGSimpleTextureNode *>(oldNode->lastChild()->firstChild()->firstChild());
+            incoming = takeTexture(node, m_engine->commands());
+        }
+#endif
         delete oldNode;
         oldNode = nullptr;
-        m_layeredNode = false;
-        m_fullRepaint = true;
+        if (incoming) {
+            auto *single = new QSGSimpleTextureNode;
+            single->setTexture(incoming);
+            single->setOwnsTexture(true);
+            oldNode = single;
+        }
+        m_nodeMode = NodeMode::Single;
+        m_fullRepaint = !incoming;
         m_staticFullRepaint = true;
-        m_dynamicDirty = true;
+        m_dynamicDirty = !incoming;
         m_staticDirty = true;
     }
     auto node = static_cast<QSGSimpleTextureNode *>(oldNode);
@@ -374,6 +580,11 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
     }
     if (!region.isEmpty()) {
         auto &stats = RhineRender::hudPaintStats();
+        QElapsedTimer profilerHudClock;
+        const bool measureHudPaint = stats.measurePaintDuration.load(std::memory_order_relaxed);
+        if (measureHudPaint) {
+            profilerHudClock.start();
+        }
         stats.paints.fetch_add(1, std::memory_order_relaxed);
         stats.dirtyPixels.fetch_add(quint64(region.width()) * quint64(region.height()),
                                     std::memory_order_relaxed);
@@ -384,6 +595,18 @@ QSGNode *Hud::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData *updateData)
                           double(pixels.height()) / logical.height());
             paint(&painter);
         });
+#ifdef Q_OS_IOS
+        if (portrait) {
+            if (region.size() == pixels) {
+                m_engine->fullHudPaintThisFrame = true;
+            }
+            remember(m_engine->commands());
+        }
+#endif
+        if (measureHudPaint) {
+            stats.paintNanoseconds.fetch_add(quint64(profilerHudClock.nsecsElapsed()),
+                                             std::memory_order_relaxed);
+        }
     }
     configure(node);
     // 单层路径没有静态层：把静态层的待绘状态一并清掉，否则 scheduleUpdate 会

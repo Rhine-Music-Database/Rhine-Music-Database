@@ -12,7 +12,11 @@ Android 仓库地址：[Flutter repo](https://github.com/Rhine-Music-Database/Rh
 
 Rhine Music Database 提供插件化多来源检索、账号登录、播放、同步歌词、本地音乐与关联 MV。
 
-默认支持**塞壬唱片**（官网音源）和**本地音乐**，第三方音乐来源可在插件市场安装、启用或卸载。
+在 Windows、macOS 或 Linux 桌面版横屏打开当前歌曲详情或歌词页，点歌名右侧的「逆向分析」即可进入[音乐工作室](docs/排练室.md)。首次使用时在播放器内安装本机分析组件，即可拆谱、分轨试听、连续听清唱或跟着音高曲线练唱。想看桌面乐队时，还可连接明日方舟桌宠。
+
+默认支持**塞壬唱片**（官网音源）、**Apple Music** 和**本地音乐**，第三方音乐来源可在插件市场安装、启用或卸载。
+
+**iOS 免自签版**仅支持 **Apple Music**（如需其他音源请使用自签 IPA），前往 [TestFlight 下载](https://testflight.apple.com/join/cMMbbVKk)。
 
 **音质和播放取决于账号权限；本项目不提供音乐下载。**
 
@@ -21,6 +25,8 @@ Rhine Music Database 提供插件化多来源检索、账号登录、播放、�
 ![面板总览](Assets/previews/panel.webp)
 
 ## 界面预览
+
+在「设置 → 外观与操作 → 主题」切换外观。默认的**莱茵**使用直角按钮和实色面板，**透明**使用圆角按钮，支持液态玻璃效果。详见[主题设计规范](docs/RHINE-VISUAL-DESIGN.md#主题与材质)。
 
 <table>
   <tr>
@@ -33,19 +39,11 @@ Rhine Music Database 提供插件化多来源检索、账号登录、播放、�
   </tr>
   <tr>
     <td width="50%"><img src="Assets/previews/discover.webp" alt="探索" /></td>
-    <td width="50%"><img src="Assets/previews/list.webp" alt="歌手页与曲目列表" /></td>
+    <td width="50%"><img src="Assets/previews/select.webp" alt="选择界面" /></td>
   </tr>
   <tr>
     <td align="center"><strong>探索</strong></td>
-    <td align="center"><strong>歌手页与曲目列表</strong></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="Assets/previews/select.webp" alt="选择界面" /></td>
-    <td width="50%"><img src="Assets/previews/settings.webp" alt="面板设置" /></td>
-  </tr>
-  <tr>
     <td align="center"><strong>歌单选择</strong></td>
-    <td align="center"><strong>面板设置</strong></td>
   </tr>
   <tr>
     <td width="50%"><img src="Assets/previews/panel_glass.webp" alt="控制面板（透明主题）" /></td>
@@ -65,11 +63,30 @@ Rhine Music Database 提供插件化多来源检索、账号登录、播放、�
   </tr>
 </table>
 
+<table>
+  <tr>
+    <td width="33%"><img src="Assets/previews/mobile_library.webp" alt="移动端资料库" /></td>
+    <td width="33%"><img src="Assets/previews/mobile_detail.webp" alt="移动端歌曲详情" /></td>
+    <td width="33%"><img src="Assets/previews/mobile_lyrics.webp" alt="移动端歌词" /></td>
+  </tr>
+  <tr>
+    <td align="center"><strong>资料库（移动端）</strong></td>
+    <td align="center"><strong>唱片档案（移动端）</strong></td>
+    <td align="center"><strong>歌词页面（移动端）</strong></td>
+  </tr>
+</table>
+
 
 
 ## 快速开始
 
 ### 获取应用
+
+#### App Store 版
+
+**iOS / iPadOS**：仅支持 **Apple Music**（如需其他音源请使用自签 IPA），前往 [TestFlight 下载](https://testflight.apple.com/join/cMMbbVKk)。
+
+#### 社区版
 
 请从 [GitHub Releases](https://github.com/Rhine-Music-Database/Rhine-Music-Database/releases) 下载对应平台的安装包。源码构建产物位于：
 
@@ -288,6 +305,8 @@ npm run preview   # QML 实时预览（需对应 Qt 工具）
 
 Windows、macOS、iOS 与 iPadOS 的发行构建在配置 Sentry DSN 后默认开启诊断和使用统计。可在「设置 → 性能与诊断」关闭。关闭会立即停止新的采集，并在重启后保留。再次开启从下次启动生效。该功能发送崩溃调用栈、归类后的异常、启动耗时、会话状态、开始有效播放的活动信号，以及预先定义的页面和操作名称。登录凭据、搜索词、私人音乐库内容、截图、录像、原始 Qt 日志和桌面内存转储不包含在此功能的采集范围内。桌面内部调试偏好启用时，界面进程优先使用只在本机保存报告的 Crashpad；遥测开启时该选项不可切换并强制关闭。
 
+iOS App Store 版使用「导入外部歌单」功能时，仅会将用户主动粘贴的公开歌单链接或分享文案直接发送至第三方公共解析服务 `playlistout-api.lengxiqwq.com`（由开源项目 [Playlist Out](https://github.com/LengxiQwQ/playlistout) 提供），不附带 Apple 凭据或源平台账号信息。
+
 登录为可选功能。应用不读取浏览器或官方客户端的登录信息。
 
 ## Star History
@@ -307,6 +326,7 @@ Windows、macOS、iOS 与 iPadOS 的发行构建在配置 Sentry DSN 后默认�
 - **[LyricsX](https://github.com/MxIris-LyricsX-Project/LyricsX)**：歌词获取、解析与显示分层参考。
 - **[LyricsKit](https://github.com/MxIris-LyricsX-Project/LyricsKit)**：LRC、YRC、KRC 格式解析移植，`MusicBridge/lyrics-format.cjs` 单独采用 MPL-2.0，固定版本与许可随包保留。
 - **[Lyrimuse](https://github.com/Yudaotor/lyrimuse)**：统一时间轴、歌词同步与录音版本匹配思路参考。
+- **[Playlist Out](https://github.com/LengxiQwQ/playlistout)**：iOS App Store 版外部歌单分享链接的公共解析服务。
 
 ## 声明与许可
 

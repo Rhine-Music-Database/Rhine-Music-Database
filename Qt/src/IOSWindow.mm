@@ -90,7 +90,7 @@ void installIOSHingeObserver(QWindow *window) {
           if (!target || !target->handle()) {
               return;
           }
-          target->reportContentOrientationChange(iosContentOrientation());
+          showIOSWindow(target);
           applyIOSHingeOrientation(target);
         }];
         [nativeView addInteraction:interaction];
@@ -135,19 +135,92 @@ void installIOSHingeObserver(QWindow *window) {
 
 @end
 
-/** 普通 iPhone 固定竖屏，Duo 半展开及完全展开时横屏，iPad 固定横屏。 */
-Qt::ScreenOrientation iosContentOrientation() {
-    if (isIOSPad() || isIOSHingeExpanded()) {
-        return Qt::LandscapeOrientation;
+/** 普通 iPhone 竖屏显示系统状态栏，展开的 Duo 和 iPad 保持横屏全屏。 */
+void showIOSWindow(QWindow *window) {
+    const auto orientation = isIOSPad() || isIOSHingeExpanded() ? Qt::LandscapeOrientation : Qt::PortraitOrientation;
+    window->reportContentOrientationChange(orientation);
+    if (orientation == Qt::PortraitOrientation) {
+        // 最大化保留系统状态栏，内容仍延伸至屏幕边缘，避免重复扣除顶部安全区。
+        window->setFlag(Qt::ExpandedClientAreaHint);
+        window->showMaximized();
+    } else {
+        window->showFullScreen();
     }
-    return Qt::PortraitOrientation;
 }
 
-/** 按设备类型设定内容方向。Qt Quick 与独立呈现层分别管理自己的窗口生命周期。 */
+/**
+ * 透明穿透的 UIScrollView 代理：利用 iOS 系统原生的状态栏 / 灵动岛点击回到顶部机制，
+ * 拦截滚动请求并转交给 Qt HUD 列表，自身不拦截任何触摸事件。
+ */
+@interface RhineStatusBarScrollProxy : UIScrollView <UIScrollViewDelegate>
+@property(nonatomic, assign) QPointer<Engine> engine;
+@end
+
+@implementation RhineStatusBarScrollProxy
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.delegate = self;
+        self.scrollsToTop = YES;
+        self.scrollEnabled = YES;
+        self.bounces = NO;
+        self.showsVerticalScrollIndicator = NO;
+        self.showsHorizontalScrollIndicator = NO;
+        self.backgroundColor = UIColor.clearColor;
+        self.userInteractionEnabled = YES;
+        self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        self.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+        self.contentSize = CGSizeMake(1, 2000);
+        self.contentOffset = CGPointMake(0, 100);
+    }
+    return self;
+}
+
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    (void)point;
+    (void)event;
+    return nil;
+}
+
+- (BOOL)scrollViewShouldScrollToTop:(UIScrollView *)scrollView {
+    (void)scrollView;
+    Engine *target = self.engine.data();
+    if (target) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+          if (Engine *live = self.engine.data()) {
+              live->scrollToTop();
+          }
+        });
+    }
+    return NO;
+}
+
+@end
+
+void installIOSStatusBarScrollProxy(QWindow *window, Engine *backend) {
+    if (!window || !window->handle() || !backend) {
+        return;
+    }
+    UIView *nativeView = (__bridge UIView *)reinterpret_cast<void *>(window->winId());
+    if (!nativeView) {
+        return;
+    }
+    for (UIView *subview in nativeView.subviews) {
+        if ([subview isKindOfClass:RhineStatusBarScrollProxy.class]) {
+            ((RhineStatusBarScrollProxy *)subview).engine = QPointer(backend);
+            return;
+        }
+    }
+    RhineStatusBarScrollProxy *proxy = [[RhineStatusBarScrollProxy alloc] initWithFrame:nativeView.bounds];
+    proxy.engine = QPointer(backend);
+    [nativeView insertSubview:proxy atIndex:0];
+}
+
 void configureIOSWindow(QWindow *window, Engine *backend) {
-    window->reportContentOrientationChange(iosContentOrientation());
-    window->showFullScreen();
+    showIOSWindow(window);
     installIOSHingeObserver(window);
+    installIOSStatusBarScrollProxy(window, backend);
     if (auto *quick = qobject_cast<QQuickWindow *>(window)) {
         QObject::connect(qGuiApp, &QGuiApplication::applicationStateChanged, quick,
                          [engine = QPointer(backend)](Qt::ApplicationState state) {

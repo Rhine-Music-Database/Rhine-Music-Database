@@ -11,6 +11,7 @@
 #include <QTextBoundaryFinder>
 #include <QDebug>
 #include <cmath>
+#include <thread>
 
 /** 直接验证实际绘制、度量和换行，不以业务状态存在代替字符可见。 */
 int main(int argc, char **argv) {
@@ -24,6 +25,21 @@ int main(int argc, char **argv) {
         qInfo() << "Glyph check:" << name << valid;
         passed &= valid;
     };
+    // 首次遇到的文本必须在绘制线程完成缺字检查，不能依赖主线程已预热的缓存。
+    bool rendered = false;
+    std::thread renderThread([&] {
+        QImage image(360, 80, QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        const QImage blank = image;
+        QPainter painter(&image);
+        glyphs.text(painter, QStringLiteral("喜爱歌曲 001"), 0, 0, 26, "regular", 0, Qt::white);
+        painter.end();
+        rendered = image != blank &&
+                   glyphs.widthAtSize(QStringLiteral("资料库 002"), 24, "bold") > 0 &&
+                   !glyphs.textPath(QStringLiteral("发现"), 0, 0, 24, "demibold").isEmpty();
+    });
+    renderThread.join();
+    check(rendered, "shared HUD glyphs render on worker thread");
     QFile source(root + "/misans-glyphs.json");
     check(source.open(QIODevice::ReadOnly), "load baseline glyph metrics");
     const auto regular =
@@ -391,6 +407,19 @@ int main(int argc, char **argv) {
             glyphs.commands(p, frameScroll,
                             [&](QString key) { return key == "cover://mini" ? cover1024 : QImage(); });
         }
+        const QJsonArray images{QJsonArray{"image", "cover", 0, 0, 10, 10},
+                                QJsonArray{"rounded-image", "thumb", 10, 10, 20, 20, 4},
+                                QJsonArray{"text", "cover", 0, 0, 10}};
+        qint64 artwork = 0;
+        const auto revision = [&](const QString &key) -> qint64 { return key == "cover" ? artwork : 17; };
+        const auto initial = RhineRender::hudImageVersions(images, revision);
+        artwork = cover1024.cacheKey();
+        check(initial.size() == 2 && initial.value("thumb") == 17 &&
+                  initial != RhineRender::hudImageVersions(images, revision),
+              "HUD detects decoded artwork despite unchanged commands");
+        const QJsonArray labels{QJsonArray{"text", "cover", 0, 0, 10}};
+        check(RhineRender::hudImageVersions(labels, revision).isEmpty(),
+              "HUD ignores artwork used only by the scene or native player");
         const QRect clipBand(0, 500, 393, 216);
         int offClipImageLookups = 0;
         auto &stats = RhineRender::hudPaintStats();
@@ -434,6 +463,48 @@ int main(int argc, char **argv) {
             glyphs.commands(painter, frameScroll, coverLookup);
         }
         check(retained == fullRef, "HUD partial repaint matches a full redraw, including removed pixels");
+
+#ifdef Q_OS_DARWIN
+        glyphs.clearRasterCache();
+        const auto drawRow = [&](double y, bool reuse) {
+            QImage result(480, 180, QImage::Format_ARGB32_Premultiplied);
+            result.fill(Qt::transparent);
+            QPainter painter(&result);
+            painter.setClipRect(24, 28, 420, 90);
+            painter.scale(2., 2.);
+            const QJsonArray row{QJsonArray{"text", QStringLiteral("资料库 Album"), 10.25, y, 14,
+                                           "regular", 0, QJsonArray{220, 170, 70, 1}}};
+            glyphs.commands(painter, row, {}, false, reuse);
+            painter.end();
+            return result;
+        };
+        const auto drawMask = [&](bool reuse, double scale, double fade) {
+            QImage result(480, 420, QImage::Format_ARGB32_Premultiplied);
+            result.fill(Qt::transparent);
+            QPainter painter(&result);
+            painter.setClipRect(3, 27, 467, 356);
+            painter.scale(scale, scale);
+            const QJsonArray mask{QJsonArray{"vertical-mask", QJsonArray{14. / 255., 20. / 255., 32. / 255., .93},
+                                             0., 5.25, 393., 240., fade}};
+            glyphs.commands(painter, mask, {}, false, reuse);
+            painter.end();
+            return result;
+        };
+        for (double scale : {1.5, 2., 2.87, 3.}) {
+            for (double fade : {112., -38.}) {
+                check(drawMask(true, scale, fade) == drawMask(false, scale, fade),
+                      "archive mask preserves translucent pixels and fractional edges");
+            }
+        }
+        const auto firstRow = drawRow(20., true);
+        const auto beforeScroll = glyphs.rasterCacheHits();
+        const auto shiftedRow = drawRow(44., true);
+        check(firstRow != shiftedRow && glyphs.rasterCacheHits() > beforeScroll,
+              "moving archive labels reuse pixels across rows");
+        check(shiftedRow == drawRow(44., false), "scroll labels preserve clip and ink at pixel boundaries");
+        glyphs.clearRasterCache();
+        check(glyphs.rasterCacheBytes() == 0, "scroll labels released with raster cache");
+#endif
 
         // 预缩放 HUD 封面缓存：1024×1024 封面画进 34pt@3x（102px）和 rounded-image 56pt@3x 命中缓存且可清理。
         glyphs.clearBlurCache();

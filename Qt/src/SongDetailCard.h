@@ -13,6 +13,7 @@ using Canvas = HudUi::Canvas;
 struct SongActions {
     Action play;
     Action favorite;
+    Action rehearsal;
     Action playlist;
     QVector<Action> extra;
     Action artist;
@@ -44,5 +45,6 @@ struct Model {
     Action albumLink;
     double textScale = 1.;
 };
+double paintRehearsal(const HudUi::Context &ui, const Action &action, double right, double top);
 double paintOverview(const Model &model, const HudUi::Context &ui);
 }

@@ -50,6 +50,7 @@ Item {
     readonly property real textScale: rhine.state.textScale || 1
     readonly property bool phoneLogin: rhine.state.phoneLogin === true
     readonly property bool guideVisible: rhine.state.onboarding?.visible === true
+    readonly property bool importPageVisible: rhine.state.playlistImportVisible === true
     // 背景和原生按钮共用快捷键层。手机号表单可输入时，离屏宿主可以从该层补回焦点。
     readonly property bool phoneLoginNeedsFocus: phoneLogin && accountField.visible && !accountField.readOnly &&
         !accountField.activeFocus && !captchaField.activeFocus
@@ -64,12 +65,20 @@ Item {
             guideLoader.item.forceActiveFocus();
             return;
         }
+        if (importLoader.item && overlay.importPageVisible) {
+            importLoader.item.forceActiveFocus();
+            return;
+        }
         inputLayer.forceActiveFocus();
     }
     // 离屏窗口失去焦点后按当前面板恢复，不能把输入框焦点一律交回快捷键层。
     function restoreInputFocus() {
         if (guideLoader.item && overlay.guideVisible) {
             guideLoader.item.forceActiveFocus();
+            return;
+        }
+        if (rehearsalLoader.item) {
+            rehearsalLoader.item.forceActiveFocus();
             return;
         }
         if (settingsSearchInput.visible && rhine.state.settingsSearchFocus) {
@@ -308,7 +317,8 @@ Item {
         scale: overlay.stageScale
         transformOrigin: Item.TopLeft
         Repeater {
-            model: rhine.hits
+            model: overlay.ios && overlay.compactLayout && !rhine.state.modal && !rhine.state.viewer
+                ? rhine.hitModel : rhine.hits
             delegate: Item {
                 id: hitItem
                 required property var modelData
@@ -391,6 +401,8 @@ Item {
                 }
                 MouseArea {
                     id: hitMouse
+                    property string pressedAction: ""
+                    property string pressedLabel: ""
                     anchors.fill: parent
                     enabled: !hitItem.radioOption
                     hoverEnabled: true
@@ -409,6 +421,8 @@ Item {
                         }
                     }
                     onPressed: {
+                        pressedAction = modelData.action;
+                        pressedLabel = modelData.label ?? "";
                         if (!overlay.compactLayout && (modelData.action.startsWith("music:search-tag:") ||
                             modelData.action === "music:search-retry")) {
                             searchInput.forceActiveFocus();
@@ -420,7 +434,9 @@ Item {
                         }
                     }
                     onClicked: {
-                        if (overlay.ios) {
+                        // 复用委托后，滚动或换页可能让同一个索引指向另一首歌。
+                        if (overlay.ios && pressedAction === modelData.action &&
+                            pressedLabel === (modelData.label ?? "")) {
                             rhine.action(modelData.action);
                         }
                     }
@@ -1062,6 +1078,149 @@ Item {
         }
     }
 
+    // 未包含音乐工作室的发行包没有对应的 QML 类型，仅在桌面会话打开后按 URL 加载。
+    Loader {
+        id: rehearsalLoader
+        readonly property var session: typeof rhineRehearsal !== "undefined" ? rhineRehearsal : null
+        readonly property bool requested: session !== null && session.opened
+        readonly property real sheet: item ? item.sheetReveal : 0
+        readonly property real workspace: item ? item.workReveal : 0
+        onSheetChanged: rhine.setRehearsalTransition(sheet, workspace)
+        onWorkspaceChanged: rhine.setRehearsalTransition(sheet, workspace)
+        anchors.fill: parent
+        z: 900
+        focus: requested
+        onLoaded: {
+            item.nativeDragStarted.connect(() => rhine.pointer("pointercancel", 0, 0));
+            item.forceActiveFocus();
+        }
+        Component.onCompleted: if (requested) syncSource()
+        onRequestedChanged: syncSource()
+        function syncSource() {
+            if (!requested) {
+                source = "";
+                overlay.focusInputLayer();
+                return;
+            }
+            if (source.toString() !== "")
+                return;
+            setSource("Rehearsal.qml", {
+                session: rehearsalLoader.session,
+                motionEnabled: Qt.binding(() => rhine.state.reduced !== true),
+                sheetBounds: Qt.binding(() => {
+                    const rect = rhine.state.songDetailBounds;
+                    const scale = overlay.stageScale;
+                    return rect ? Qt.rect(rect.x * scale, rect.y * scale, rect.width * scale, rect.height * scale)
+                                : Qt.rect(0, 0, overlay.width, overlay.height);
+                }),
+                fontName: Qt.binding(() => rhineFontFamily),
+                host: Qt.binding(() => overlay.controlledHost ? rhineHostWindow : overlay.hostWindow),
+                compact: Qt.binding(() => overlay.compactLayout || overlay.width < overlay.height),
+                dark: Qt.binding(() => rhine.state.dark === true),
+                glass: Qt.binding(() => rhine.state.glassCase === true),
+                textScale: Qt.binding(() => overlay.textScale),
+                chromeHeight: Qt.binding(() => macTitleBarDragArea.visible ? macTitleBarDragArea.height
+                    : overlay.frameless && overlay.chromeHostWindow && overlay.chromeHostWindow.visibility !== Window.FullScreen ? 32 : 0),
+                barHeight: Qt.binding(() => Math.ceil(overlay.stageScale * (rhine.state.playerBounds ? 1080 - rhine.state.playerBounds.y : 102)))
+            });
+        }
+    }
+
+    Loader {
+        id: importLoader
+        anchors.fill: parent
+        z: 997
+        // 首次打开后常驻，关闭时仅隐藏而不销毁，确保输入文本、进度与结果列表不被清空。
+        active: false
+        visible: false
+        enabled: overlay.importPageVisible
+        opacity: 0
+        // 与设置子页（240ms OutCubic + 水平 32pt 位移）保持一致的进出场动画。
+        readonly property real slideDistance: Math.min(32, overlay.width * 32 / 393)
+        transform: Translate {
+            id: importSlide
+            x: 0
+        }
+        sourceComponent: PlaylistImportPage {
+            backend: rhine
+        }
+        ParallelAnimation {
+            id: importEnter
+            NumberAnimation {
+                target: importLoader
+                property: "opacity"
+                to: 1
+                duration: 240
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: importSlide
+                property: "x"
+                to: 0
+                duration: 240
+                easing.type: Easing.OutCubic
+            }
+        }
+        ParallelAnimation {
+            id: importExit
+            NumberAnimation {
+                target: importLoader
+                property: "opacity"
+                to: 0
+                duration: 240
+                easing.type: Easing.OutCubic
+            }
+            NumberAnimation {
+                target: importSlide
+                property: "x"
+                to: importLoader.slideDistance
+                duration: 240
+                easing.type: Easing.OutCubic
+            }
+            onStopped: {
+                if (!overlay.importPageVisible) {
+                    importLoader.visible = false;
+                    importSlide.x = 0;
+                    Qt.callLater(overlay.focusInputLayer);
+                }
+            }
+        }
+        function syncVisible() {
+            if (overlay.importPageVisible) {
+                importExit.stop();
+                importEnter.stop();
+                importLoader.active = true;
+                importLoader.visible = true;
+                if (rhine.state.reduced === true) {
+                    importLoader.opacity = 1;
+                    importSlide.x = 0;
+                } else {
+                    importLoader.opacity = 0;
+                    importSlide.x = importLoader.slideDistance;
+                    importEnter.start();
+                }
+                Qt.callLater(overlay.focusInputLayer);
+            } else if (importLoader.item) {
+                importEnter.stop();
+                importExit.stop();
+                if (rhine.state.reduced === true) {
+                    importLoader.visible = false;
+                    importLoader.opacity = 0;
+                    importSlide.x = 0;
+                    Qt.callLater(overlay.focusInputLayer);
+                } else {
+                    importExit.start();
+                }
+            }
+        }
+        Component.onCompleted: syncVisible()
+        Connections {
+            target: overlay
+            function onImportPageVisibleChanged() {
+                importLoader.syncVisible();
+            }
+        }
+    }
     Loader {
         id: guideLoader
         anchors.fill: parent
@@ -1172,6 +1331,13 @@ Item {
             dark: rhine.state.dark === true
             // 紧凑 iOS 的系统导航及播放条另有原生触摸层。
             bottomInset: overlay.ios && overlay.compactLayout ? 120 : inset
+            topInset: {
+                if (!overlay.ios || overlay.width >= overlay.height)
+                    return inset;
+                const button = rhine.state.archiveHeaderButton;
+                return button ? (button.y + button.height) * overlay.stageScale + 8
+                              : 120 * overlay.width / 393;
+            }
             onCardBoundsChanged: {
                 if (overlay.macos || overlay.ios) {
                     rhine.setPerformancePanelBounds(cardBounds);

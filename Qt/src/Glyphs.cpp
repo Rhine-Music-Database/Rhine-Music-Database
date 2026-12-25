@@ -129,6 +129,26 @@ static QString hudFontFile(const QString &root, const QString &weight) {
 #endif
 }
 
+// QRawFont 必须在创建它的线程使用。场景图和预取线程只共享字形轮廓与度量。
+static QHash<QString, QRawFont> &threadFonts(const QString &root) {
+    thread_local QString cachedRoot;
+    thread_local QHash<QString, QRawFont> cache;
+    if (cache.isEmpty() || cachedRoot != root) {
+        QHash<QString, QRawFont> loaded;
+        for (auto weight : {"light", "regular", "demibold", "bold"}) {
+            loaded.insert(weight, QRawFont(hudFontFile(root, weight), 1000, QFont::PreferNoHinting));
+        }
+        loaded.insert("symbols", QRawFont(root + "/NotoSansSymbols2-Regular.ttf", 1000, QFont::PreferNoHinting));
+        cache.swap(loaded);
+        cachedRoot = root;
+    }
+    return cache;
+}
+
+const QHash<QString, QRawFont> &Glyphs::fontsForCurrentThread() const {
+    return QThread::currentThread() == thread() ? ownerFonts : threadFonts(resourceRoot);
+}
+
 Glyphs::Glyphs(const QString &root) : Glyphs(root, nullptr) {
 }
 
@@ -142,14 +162,14 @@ Glyphs::Glyphs(const QString &root, const QHash<QString, QString> *registeredFam
     }
     for (auto weight : {"light", "regular", "demibold", "bold"}) {
         const auto file = hudFontFile(root, weight);
-        fonts[weight] = QRawFont(file, 1000, QFont::PreferNoHinting);
+        ownerFonts[weight] = QRawFont(file, 1000, QFont::PreferNoHinting);
         if (!registeredFamilies) {
             const int id = QFontDatabase::addApplicationFont(file);
             applicationFonts.append(id);
             layoutFamilies[weight] = QFontDatabase::applicationFontFamilies(id).value(0);
         }
     }
-    fonts["symbols"] = loadFont(root + "/NotoSansSymbols2-Regular.ttf");
+    ownerFonts["symbols"] = loadFont(root + "/NotoSansSymbols2-Regular.ttf");
 #ifndef RHINE_APP_STORE
     const auto data = load(root + "/misans-glyphs.json");
     for (auto font = data.begin(); font != data.end(); ++font) {
@@ -198,6 +218,7 @@ bool Glyphs::needsLayout(const QString &text, const QString &weight) {
     if (const auto cached = layoutRequired.object(key)) {
         return *cached;
     }
+    const auto &fonts = fontsForCurrentThread();
     const auto font = fonts.value(weight, fonts["regular"]);
     const auto symbols = fonts["symbols"];
     bool required = false;
@@ -394,6 +415,7 @@ double Glyphs::widthAtSize(const QString &text, double size, const QString &weig
     if (const auto cached = widths.object(key)) {
         return *cached;
     }
+    const auto &fonts = fontsForCurrentThread();
     if (needsLayout(text, weight)) {
         const auto result = layoutText(text, weight, size > 0 ? tracking * 1000 / size : 0, fonts).advance * size;
         widths.insert(key, new double(result));
@@ -444,17 +466,13 @@ void Glyphs::prefetch(const QVector<QPair<QString, QString>> &items) {
     // 跳词或切歌时只保留最新的待处理批次，避免预取落在播放进度之后。
     m_prefetchPool.clear();
     m_prefetchPool.start([this, pending = std::move(pending)] {
-        // QRawFont 只能在创建它的线程中使用，后台仅与绘制线程共享缓存的轮廓。
-        thread_local QHash<QString, QRawFont> workerFonts;
+        QHash<QString, QRawFont> *loaded = nullptr;
         if (!Rhine::runPoolTask("glyph-prefetch", [&] {
-                if (workerFonts.isEmpty() && !m_stoppingPrefetch.load()) {
-                    for (auto weight : {"light", "regular", "demibold", "bold"}) {
-                        const auto file = hudFontFile(resourceRoot, weight);
-                        workerFonts.insert(weight, QRawFont(file, 1000, QFont::PreferNoHinting));
-                    }
-                    const auto symbols = resourceRoot + "/NotoSansSymbols2-Regular.ttf";
-                    workerFonts.insert("symbols", QRawFont(symbols, 1000, QFont::PreferNoHinting));
+                if (m_stoppingPrefetch.load()) {
+                    return;
                 }
+                auto &workerFonts = threadFonts(resourceRoot);
+                loaded = &workerFonts;
                 for (const auto &item : pending) {
                     if (m_stoppingPrefetch.load()) {
                         return;
@@ -468,8 +486,8 @@ void Glyphs::prefetch(const QVector<QPair<QString, QString>> &items) {
                         }
                     }
                 }
-            })) {
-            workerFonts.clear();
+            }) && loaded) {
+            loaded->clear();
         }
     });
 }
@@ -480,6 +498,7 @@ QVariantMap Glyphs::bounds(QString value, double size, QString weight) {
 
 QVariantMap Glyphs::boundsAtSize(const QString &value, double size, const QString &weight) {
     QMutexLocker lock(&mutex);
+    const auto &fonts = fontsForCurrentThread();
     if (needsLayout(value, weight)) {
         QTransform transform;
         transform.translate(0, size * 1.044);
@@ -511,6 +530,7 @@ double Glyphs::inset(QString text, double size, QString weight) {
     if (text.isEmpty()) {
         return 0;
     }
+    const auto &fonts = fontsForCurrentThread();
     if (needsLayout(text, weight)) {
         return layoutText(text, weight, 0, fonts).path.boundingRect().x() * size / 1000;
     }
@@ -591,6 +611,7 @@ QPainterPath Glyphs::textPath(const QString &value, double x, double y, double s
     QTransform transform;
     transform.translate(x, y + size * 1.044);
     transform.scale(size / 1000, -size / 1000);
+    const auto &fonts = fontsForCurrentThread();
     if (needsLayout(value, weight)) {
         return transform.map(layoutText(value, weight, 0, fonts).path);
     }
@@ -612,6 +633,7 @@ QPainterPath Glyphs::textPath(const QString &value, double x, double y, double s
 void Glyphs::text(QPainter &c, QString value, double x, double y, double size, QString weight,
                   double tracking, QColor ink) {
     QMutexLocker lock(&mutex);
+    const auto &fonts = fontsForCurrentThread();
     if (needsLayout(value, weight)) {
         const auto shaped = layoutText(value, weight, size > 0 ? tracking * 1000 / size : 0, fonts);
         c.save();
@@ -724,7 +746,7 @@ void Glyphs::commands(QPainter &c, const QJsonArray &commands, std::function<QIm
     renderCommands(c, commands, std::move(image), false);
 }
 void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::function<QImage(QString)> image,
-                            bool cacheText) {
+                            bool cacheText, bool scrollText) {
     QMutexLocker lock(&mutex);
     c.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
     // 分段探针（RHINE_HUD_PROBE=1）：按操作类型累计 QPainter 耗时，判断该缓存哪一类。
@@ -732,6 +754,13 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
     static QHash<QString, double> opMs;
     static int opFrames = 0;
     QElapsedTimer opClock;
+    auto &paintStats = RhineRender::hudPaintStats();
+    const bool traceScroll = scrollText && paintStats.measurePaintDuration.load(std::memory_order_relaxed);
+    quint64 textNs = 0, coverNs = 0, maskNs = 0, labels = 0;
+    const auto initialCoverHits = scaledImageHits;
+#ifdef Q_OS_DARWIN
+    const auto initialTextHits = rasterHits;
+#endif
     static const bool cullEnabled = [] {
         const auto value = qEnvironmentVariable("RHINE_HUD_CULL");
 #ifdef Q_OS_IOS
@@ -785,7 +814,7 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
         const auto a = v.toArray();
         auto op = a[0].toString();
         auto n = [&](int i) { return a[i].toDouble(); };
-        if (opTiming) {
+        if (opTiming || traceScroll) {
             opClock.start();
         }
         if (op == "save") {
@@ -869,7 +898,10 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
             }
             bool rasterized = false;
 #ifdef Q_OS_DARWIN
-            rasterized = cacheText && drawRasterCommand(c, a);
+            rasterized = scrollText && drawScrollText(c, a);
+            if (!rasterized && cacheText) {
+                rasterized = drawRasterCommand(c, a);
+            }
 #endif
             if (!rasterized) {
                 text(c, a[1].toString(), n(2), n(3), n(4), a[5].toString(), n(6), color(a[7]));
@@ -1052,7 +1084,31 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
             QLinearGradient gradient(origin, origin + QPointF(0, fade));
             gradient.setColorAt(0., transparentColor);
             gradient.setColorAt(1., baseColor);
-            c.fillRect(rect, gradient);
+            if (a.size() > 7 && n(7) > 0.) {
+                QPainterPath mask;
+                mask.addRoundedRect(rect, n(7), n(7));
+                c.fillPath(mask, gradient);
+            } else {
+                // 列表遮罩下半部是固定纸色。分界落在渐变结束后的完整设备像素，
+                // 避免两次半透明填充在分数坐标处重叠或留下缝隙。
+                const auto matrix = c.deviceTransform();
+                // 仅在玻璃资料库的纸色上启用，其他色值的预乘舍入可能不同。
+                static const auto glassPaper = QColor::fromRgbF(14. / 255., 20. / 255., 32. / 255., .93);
+                bool split = false;
+                if (scrollText && baseColor == glassPaper && fade > 0. && fade < rect.height() &&
+                    matrix.type() <= QTransform::TxScale && matrix.m22() > 0. && c.opacity() == 1.) {
+                    const double edge = (std::ceil(matrix.map(origin + QPointF(0., fade)).y()) - matrix.dy()) /
+                                        matrix.m22();
+                    if (edge < rect.bottom()) {
+                        c.fillRect(QRectF(rect.left(), rect.top(), rect.width(), edge - rect.top()), gradient);
+                        c.fillRect(QRectF(rect.left(), edge, rect.width(), rect.bottom() - edge), baseColor);
+                        split = true;
+                    }
+                }
+                if (!split) {
+                    c.fillRect(rect, gradient);
+                }
+            }
         } else if (op == "right-mask") {
             if (outside(QRectF(n(2), 0, n(4) - n(2), n(5)))) {
                 ++culled;
@@ -1106,9 +1162,14 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
             if (img.isNull()) {
                 continue;
             }
-            const auto drawImg = scaledImageForDraw(img, rect, c.deviceTransform());
-            QPainterPath shape;
-            shape.addRoundedRect(rect, radius, radius);
+            const bool aspectFill = a.size() > 7 && a.at(7).toBool();
+            const auto transform = c.deviceTransform();
+            const auto pixels = transform.mapRect(rect);
+            QImage cover;
+            if (aspectFill && transform.type() <= QTransform::TxScale && transform.m11() > 0 &&
+                qFuzzyCompare(transform.m11(), transform.m22())) {
+                cover = roundedCover(img, pixels.size().toSize(), radius * transform.m11());
+            }
             c.save();
             c.setPen(Qt::NoPen);
             auto shadow = rect.translated(0, 2);
@@ -1116,14 +1177,49 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
             shadowPath.addRoundedRect(shadow, radius, radius);
             c.fillPath(shadowPath, QColor(0, 0, 0, 28));
             c.restore();
-            c.save();
-            c.setClipPath(shape, Qt::IntersectClip);
-            c.drawImage(rect, drawImg);
-            c.restore();
+            if (!cover.isNull()) {
+                // 在物理像素边界直接合成，滑动时避免重复双线性采样。
+                c.save();
+                c.setRenderHint(QPainter::SmoothPixmapTransform, false);
+                c.drawImage(transform.inverted().mapRect(QRectF(pixels.topLeft().toPoint(), cover.size())), cover);
+                c.restore();
+            } else {
+                QRectF destination = rect;
+                if (aspectFill) {
+                    destination.setSize(QSizeF(img.size()).scaled(rect.size(), Qt::KeepAspectRatioByExpanding));
+                    destination.moveCenter(rect.center());
+                }
+                QPainterPath shape;
+                shape.addRoundedRect(rect, radius, radius);
+                c.save();
+                c.setClipPath(shape, Qt::IntersectClip);
+                c.drawImage(destination, scaledImageForDraw(img, destination, transform));
+                c.restore();
+            }
+        }
+        if (traceScroll) {
+            if (op == "text") {
+                textNs += opClock.nsecsElapsed();
+                ++labels;
+            } else if (op == "image" || op == "rounded-image") {
+                coverNs += opClock.nsecsElapsed();
+            } else if (op == "vertical-mask") {
+                maskNs += opClock.nsecsElapsed();
+            }
         }
         if (opTiming) {
             opMs[op] += double(opClock.nsecsElapsed()) / 1e6;
         }
+    }
+    if (traceScroll) {
+        paintStats.scrollTextNs.fetch_add(textNs, std::memory_order_relaxed);
+        paintStats.scrollCoverNs.fetch_add(coverNs, std::memory_order_relaxed);
+        paintStats.scrollMaskNs.fetch_add(maskNs, std::memory_order_relaxed);
+        paintStats.scrollLabels.fetch_add(labels, std::memory_order_relaxed);
+        paintStats.scrollCoverHits.fetch_add(scaledImageHits - initialCoverHits, std::memory_order_relaxed);
+#ifdef Q_OS_DARWIN
+        paintStats.scrollLabelHits.fetch_add(rasterHits - initialTextHits, std::memory_order_relaxed);
+#endif
     }
     // 记进性能 JSON，下一份 RHINE Diagnostics 就能看到「这一帧筛掉了多少条命令」。
     if (cullEnabled && c.hasClipping()) {
@@ -1213,6 +1309,7 @@ QRect Glyphs::rasterCommandBounds(const QJsonArray &command, const QTransform &t
         glyphTransform.scale(size / 1000, -size / 1000);
         bounds = bounds.united(glyphTransform.mapRect(glyph.path.controlPointRect()));
     };
+    const auto &fonts = fontsForCurrentThread();
     if (needsLayout(value, weight)) {
         addBounds(layoutText(value, weight, size > 0 ? tracking * 1000 / size : 0, fonts), x);
     } else {
@@ -1285,6 +1382,68 @@ std::unique_ptr<Glyphs::RasterText> Glyphs::rasterizeCommand(QPainter &ctx, cons
     painter.end();
     entry->image = rasterScratch.copy(pixels);
     return entry;
+}
+
+/** 资料库列表文字缓存透明小图，不复制背景。保留横向亚像素位置，纵向与封面一样
+ * 对齐物理像素。滚动时只改变合成位置，原画笔继续负责裁剪和透明度。
+ */
+bool Glyphs::drawScrollText(QPainter &painter, const QJsonArray &command) {
+    const auto transform = painter.deviceTransform();
+    if (transform.type() > QTransform::TxScale || transform.m11() <= 0 || transform.m22() <= 0 ||
+        painter.compositionMode() != QPainter::CompositionMode_SourceOver || painter.opacity() != 1. ||
+        painter.paintEngine()->type() != QPaintEngine::Raster || command.at(1).toString().size() > 512) {
+        return false;
+    }
+    const double size = command.at(4).toDouble();
+    const auto anchor = transform.map(QPointF(command.at(2).toDouble(), command.at(3).toDouble()));
+    if (!std::isfinite(anchor.x()) || !std::isfinite(anchor.y()) || std::abs(anchor.x()) > 1e6 ||
+        std::abs(anchor.y()) > 1e6) {
+        return false;
+    }
+    const QPoint origin(int(std::floor(anchor.x())), qRound(anchor.y()));
+    const QTransform local(transform.m11(), 0., 0., transform.m22(), anchor.x() - origin.x(), 0.);
+    // 只编码 text 真正读取的样式，命中时不分离 JSON 数组，也不序列化整条命令。
+    QByteArray key;
+    QDataStream stream(&key, QIODevice::WriteOnly);
+    const auto ink = color(command.at(7));
+    stream << command.at(1).toString() << size << command.at(5).toString() << command.at(6).toDouble()
+           << ink << local.m11() << local.m22() << local.dx() << quint32(painter.renderHints());
+    const auto *cached = scrollLabels.object(key);
+    if (!cached) {
+        auto label = command;
+        label[2] = 0;
+        label[3] = 0;
+        const auto area = rasterCommandBounds(label, local);
+        const qint64 cost = qint64(area.width()) * area.height() * 4 + key.size();
+        if (area.isEmpty() || cost > 512 * 1024) {
+            return false;
+        }
+        QImage pixels(area.size(), QImage::Format_ARGB32_Premultiplied);
+        if (pixels.isNull()) {
+            return false;
+        }
+        pixels.fill(Qt::transparent);
+        QPainter raster(&pixels);
+        raster.setRenderHints(painter.renderHints());
+        raster.setWorldTransform(QTransform(local.m11(), 0., 0., local.m22(), local.dx() - area.x(),
+                                            -area.y()));
+        text(raster, label.at(1).toString(), 0., 0., size, label.at(5).toString(),
+             label.at(6).toDouble(), ink);
+        raster.end();
+        scrollLabels.insert(key, new ScrollText{pixels, area.topLeft()}, int(cost));
+        cached = scrollLabels.object(key);
+        if (!cached) {
+            return false;
+        }
+    } else {
+        ++rasterHits;
+    }
+    painter.save();
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
+    const QRectF target(origin + cached->offset, cached->pixels.size());
+    painter.drawImage(transform.inverted().mapRect(target), cached->pixels);
+    painter.restore();
+    return true;
 }
 
 /** 缓存重复文字与遮罩的完整像素；动态透明度、特殊合成和投影沿用原绘制。 */
@@ -1386,6 +1545,7 @@ bool Glyphs::drawRasterCommand(QPainter &ctx, const QJsonArray &command) {
 
 void Glyphs::clearRasterCache() {
     QMutexLocker lock(&mutex);
+    scrollLabels.clear();
     rasterText.clear();
     rasterCandidates.clear();
     symbolCache.clear();
@@ -1395,7 +1555,7 @@ void Glyphs::clearRasterCache() {
 
 int Glyphs::rasterCacheBytes() {
     QMutexLocker lock(&mutex);
-    return rasterText.totalCost() + int(rasterScratch.sizeInBytes());
+    return scrollLabels.totalCost() + rasterText.totalCost() + int(rasterScratch.sizeInBytes());
 }
 
 quint64 Glyphs::rasterCacheHits() {
@@ -1404,10 +1564,40 @@ quint64 Glyphs::rasterCacheHits() {
 }
 
 void Glyphs::commands(QPainter &c, const QJsonArray &commands, std::function<QImage(QString)> image,
-                      bool cacheText) {
-    renderCommands(c, commands, std::move(image), cacheText);
+                      bool cacheText, bool scrollText) {
+    renderCommands(c, commands, std::move(image), cacheText, scrollText);
 }
 #endif
+
+QImage Glyphs::roundedCover(const QImage &source, QSize size, double radius) {
+    if (size.isEmpty() || size.width() > 1200 || size.height() > 1200) {
+        return {};
+    }
+    // 缓存键只依赖原图和裁剪几何，滚动位置与外层透明度不参与。
+    const auto key = QStringLiteral("rounded:%1:%2x%3:%4")
+                         .arg(source.cacheKey()).arg(size.width()).arg(size.height()).arg(radius);
+    if (const auto *cached = scaledImages.object(key)) {
+        ++scaledImageHits;
+        return *cached;
+    }
+    QImage cover(size, QImage::Format_ARGB32_Premultiplied);
+    if (cover.isNull()) {
+        return {};
+    }
+    cover.fill(Qt::transparent);
+    QPainter painter(&cover);
+    painter.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+    const QRectF frame(QPointF(), QSizeF{size});
+    QPainterPath clip;
+    clip.addRoundedRect(frame, radius, radius);
+    painter.setClipPath(clip);
+    QRectF target(QPointF(), QSizeF(source.size()).scaled(frame.size(), Qt::KeepAspectRatioByExpanding));
+    target.moveCenter(frame.center());
+    painter.drawImage(target, source);
+    painter.end();
+    scaledImages.insert(key, new QImage(cover), int(cover.sizeInBytes()));
+    return cover;
+}
 
 QImage Glyphs::scaledImageForDraw(const QImage &source, const QRectF &targetRect,
                                   const QTransform &deviceTransform) {

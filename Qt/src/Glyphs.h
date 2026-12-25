@@ -53,7 +53,7 @@ class Glyphs : public QObject {
     void commands(QPainter &ctx, const QJsonArray &commands, std::function<QImage(QString)> image);
 #ifdef Q_OS_DARWIN
     void commands(QPainter &ctx, const QJsonArray &commands, std::function<QImage(QString)> image,
-                  bool cacheText);
+                  bool cacheText, bool scrollText = false);
     void clearRasterCache();
     int rasterCacheBytes();
     quint64 rasterCacheHits();
@@ -77,7 +77,8 @@ class Glyphs : public QObject {
     QRecursiveMutex mutex;
     QHash<QString, Glyph> glyphs;
     QHash<QString, QList<Glyph>> lettering;
-    QHash<QString, QRawFont> fonts;
+    QHash<QString, QRawFont> ownerFonts;
+    const QHash<QString, QRawFont> &fontsForCurrentThread() const;
     QCache<QString, QPainterPath> paths{1024};
     QCache<QString, double> widths{1024};
     QCache<QString, QStringList> wrapped{128 * 1024};
@@ -87,7 +88,9 @@ class Glyphs : public QObject {
     };
     QCache<QString, BlurredText> blurredTexts{8 * 1024 * 1024};
     /// HUD 缩略封面预缩放缓存：避免在绘制热路径里每帧把 1024×1024 封面 CPU 双线性缩到 34pt。
-    QCache<QString, QImage> scaledImages{8 * 1024 * 1024};
+    // 两张 3x 推荐大图和下方三张方形封面合计约 8 MiB，留出滚动时新进入的封面空间。
+    QCache<QString, QImage> scaledImages{16 * 1024 * 1024};
+    QImage roundedCover(const QImage &source, QSize size, double radius);
     quint64 scaledImageHits = 0;
     QList<int> applicationFonts;
     QHash<QString, QString> layoutFamilies;
@@ -95,13 +98,19 @@ class Glyphs : public QObject {
     QCache<QString, bool> layoutRequired{1024};
     /// 命令分发的唯一实现；cacheText 只在 Apple 栅格缓存可用时生效，其他平台恒为 false。
     void renderCommands(QPainter &ctx, const QJsonArray &commands, std::function<QImage(QString)> image,
-                        bool cacheText);
+                        bool cacheText, bool scrollText = false);
 #ifdef Q_OS_DARWIN
     struct RasterText {
         QImage image;
         QImage background;
         QPoint origin;
     };
+    struct ScrollText {
+        QImage pixels;
+        QPoint offset;
+    };
+    QCache<QByteArray, ScrollText> scrollLabels{4 * 1024 * 1024};
+    bool drawScrollText(QPainter &painter, const QJsonArray &command);
     QCache<QByteArray, RasterText> rasterText{32 * 1024 * 1024};
     QCache<QByteArray, bool> rasterCandidates{512 * 1024};
     QCache<QString, QImage> symbolCache{2 * 1024 * 1024};

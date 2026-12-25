@@ -1,5 +1,6 @@
 #pragma once
 #include <QtGlobal>
+#include <QMarginsF>
 #include <QObject>
 #include "MobileTarget.h"
 
@@ -22,6 +23,7 @@ inline bool desktopHudAvailable() {
 }
 bool discRotationAvailable();
 bool textScaleAvailable();
+QMarginsF safeAreaInsets();
 #else
 inline constexpr bool isIPad() {
     return false;
@@ -37,6 +39,9 @@ inline constexpr bool discRotationAvailable() {
 }
 inline constexpr bool textScaleAvailable() {
     return true;
+}
+inline QMarginsF safeAreaInsets() {
+    return {};
 }
 #endif
 
@@ -66,6 +71,11 @@ inline constexpr bool DesktopMusicSearch = false;
 inline constexpr bool MusicVideo = true;
 #else
 inline constexpr bool MusicVideo = false;
+#endif
+#if RHINE_REHEARSAL && !RHINE_MOBILE
+inline constexpr bool Rehearsal = true;
+#else
+inline constexpr bool Rehearsal = false;
 #endif
 #ifdef Q_OS_WIN
 inline constexpr bool DesktopWallpaper = true;

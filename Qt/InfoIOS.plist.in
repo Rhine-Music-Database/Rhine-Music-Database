@@ -7,10 +7,12 @@
         <key>CFBundleName</key><string>@iosName@</string>
         <key>CFBundleDisplayName</key><string>@iosName@</string>
         <key>CFBundlePackageType</key><string>APPL</string>
-        <key>CFBundleVersion</key><string>@PROJECT_VERSION@</string>
+        <key>CFBundleVersion</key><string>@iosBuildNumber@</string>
+@RHINE_STORE_PLIST@
         <key>CFBundleShortVersionString</key><string>@PROJECT_VERSION@</string>
         <key>LSRequiresIPhoneOS</key><true/>
 @RHINE_COMMUNITY_PLIST@
+@RHINE_MUSICKIT_PLIST@
         <key>UIRequiresFullScreen</key><true/>
         <key>CADisableMinimumFrameDurationOnPhone</key><true/>
         <key>MinimumOSVersion</key><string>18.0</string>
