@@ -72,8 +72,10 @@
           还能用，代价是不做协议升级——真正需要的是把上游地址统一成 https。
 
           resizeableActivity=false：固定横屏的 3D 面板没有合理的分屏布局，
-          声明不可调整大小可以让系统不要尝试上下分屏（Android 12 起大屏会忽略该标记，
-          但那时由 configureAndroidWindow() 重新请求横屏兜底）。
+          声明不可调整大小可以让系统不要尝试上下分屏。targetSdk 37（Android 17）起，
+          大屏（sw>=600dp）上系统会忽略 resizeableActivity / screenOrientation 限制，
+          仅对 sw<600dp 的小屏/旧系统继续生效；大屏方向与尺寸变化由 configureAndroidWindow()
+          与响应式 HUD 接管。
         -->
         <!--
           启动闸门：先确认数据传输许可，再启动 Qt。

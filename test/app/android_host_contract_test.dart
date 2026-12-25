@@ -93,11 +93,11 @@ void main() {
               .firstMatch(manifestCode)!
               .group(0)!;
       expect(fullActivity, contains('android:screenOrientation="fullUser"'));
+      // targetSdk 37（Android 17）起大屏（sw>=600dp）强制自适应，Android 16 的
+      // PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY 停用开关被移除，不能再靠它锁方向。
       expect(
         manifestCode,
-        contains(
-          'android.window.PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY',
-        ),
+        isNot(contains('PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY')),
       );
       expect(
         manifestCode,

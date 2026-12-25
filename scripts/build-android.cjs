@@ -401,9 +401,9 @@ function reportPrerequisites() {
     add('Qt Android kit', kit, fs.existsSync(path.join(kit, 'bin', 'qt-cmake')));
     add('Android SDK', sdk, fs.existsSync(sdk));
     add(
-        'platform android-36',
-        path.join(sdk, 'platforms', 'android-36'),
-        fs.existsSync(path.join(sdk, 'platforms', 'android-36')),
+        'platform android-37.0',
+        path.join(sdk, 'platforms', 'android-37.0'),
+        fs.existsSync(path.join(sdk, 'platforms', 'android-37.0')),
     );
     let buildToolsPath = '';
     try {
