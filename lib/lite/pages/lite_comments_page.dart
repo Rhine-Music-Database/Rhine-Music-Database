@@ -1,6 +1,6 @@
 // [file] lite_comments_page.dart - 区块索引: [lite-comments-page]
 import 'package:flutter/foundation.dart' show ValueListenable;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../basic/basic_models.dart';
 import '../../domain/comments/comment_controller.dart';

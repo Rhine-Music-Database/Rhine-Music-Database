@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rhine_music_database/basic/siren_controller.dart';
 import 'package:rhine_music_database/data/settings/basic_settings_port.dart';

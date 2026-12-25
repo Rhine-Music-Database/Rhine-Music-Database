@@ -229,10 +229,11 @@ set_target_properties(
     # AAudioStreamBuilder_setUsage 等 API 28 才有的符号，kit 也按 28 编，
     # 声明 26 会在 Android 8 上加载 libQt6Multimedia.so 时找不到符号。
     QT_ANDROID_MIN_SDK_VERSION 28
-    # compile/target 对齐本机 SDK（platforms/android-36）。目标 SDK 越高，
-    # 系统对后台与存储的限制越严，但本应用不依赖这些豁免。
-    QT_ANDROID_TARGET_SDK_VERSION 36
-    QT_ANDROID_COMPILE_SDK_VERSION 36)
+    # compile/target 对齐本机 SDK（platforms/android-37.0，Android 17 / API 37），
+    # 也是 Qt 6.12.1 的 Java 编译平台默认值。targetSdk 37 起大屏（sw>=600dp）
+    # 的方向/尺寸限制由系统忽略，FullMode 由响应式 HUD 跟随窗口尺寸。
+    QT_ANDROID_TARGET_SDK_VERSION 37
+    QT_ANDROID_COMPILE_SDK_VERSION 37)
 
 # libnode.so 必须随包进 APK 的 lib/arm64-v8a/；Qt 只自动收 Qt 自己的库。
 set_property(TARGET RhineMusicDatabase APPEND PROPERTY QT_ANDROID_EXTRA_LIBS "${rhineNodeLibrary}")

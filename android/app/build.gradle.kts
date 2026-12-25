@@ -87,8 +87,8 @@ android {
     // DEDUP-43：SDK 三轴显式 pin 到 Qt 构建真值，不随 flutter.* 工具链漂移。
     // 真值来源：output/android-build/Qt/android-build/gradle.properties
     // （androidCompileSdkVersion / qtMinSdkVersion / qtTargetSdkVersion）。
-    // DEDUP-43：compileSdk 对齐 Qt androidCompileSdkVersion=android-36。
-    compileSdk = 36
+    // DEDUP-43：compileSdk 对齐 Qt androidCompileSdkVersion=android-37.0（Android 17 / API 37）。
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
@@ -102,8 +102,9 @@ android {
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         // DEDUP-43：minSdk 对齐 Qt qtMinSdkVersion=28（显式 pin，不随 flutter.* 漂移）。
         minSdk = 28
-        // DEDUP-43：targetSdk 对齐 Qt qtTargetSdkVersion=36（显式 pin，不随 flutter.* 漂移）。
-        targetSdk = 36
+        // DEDUP-43：targetSdk 对齐 Qt qtTargetSdkVersion=37（Android 17；大屏 sw>=600dp
+        // 方向/尺寸限制由系统忽略，FullMode 由响应式 HUD 跟随窗口尺寸与系统旋转）。
+        targetSdk = 37
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
         // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
         // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`

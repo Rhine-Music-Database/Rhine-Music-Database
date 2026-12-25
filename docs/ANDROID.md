@@ -1,6 +1,6 @@
 # Android（arm64-v8a）构建与平台说明
 
-Android 是当前主发布目标，只支持 `arm64-v8a`，最低 Android 9（API 28），`compileSdk` / `targetSdk` 固定为 36。
+Android 是当前主发布目标，只支持 `arm64-v8a`，最低 Android 9（API 28），`compileSdk` / `targetSdk` 固定为 37（Android 17）。
 
 Flutter `EntryActivity` 是唯一 Launcher，负责模式选择与启动交接：
 
@@ -15,10 +15,10 @@ Flutter `EntryActivity` 是唯一 Launcher，负责模式选择与启动交接�
 
 | 依赖 | 要求 |
 | --- | --- |
-| Flutter / Dart | Flutter 3.47.x、Dart 3.13.x；CI 固定 Flutter `3.47.8` |
+| Flutter / Dart | Flutter 3.50.x、Dart 3.14.x；CI 固定 Flutter `3.50.4` |
 | Qt 6.12.1 Android kit | `RHINE_ANDROID_QT`，或仓库固定提交交叉编译到 `output/dependencies/qt-android` |
 | 宿主 Qt | 供 moc/rcc/qmlcachegen/androiddeployqt 使用；`QT_ROOT_DIR` / `RHINE_HOST_QT`，缺省 `/usr`，版本须与 Android kit 一致 |
-| Android SDK | `platforms;android-36`、`build-tools`；`ANDROID_SDK_ROOT` / `ANDROID_HOME` 可覆盖 |
+| Android SDK | `platforms;android-37.0`、`build-tools`；`ANDROID_SDK_ROOT` / `ANDROID_HOME` 可覆盖 |
 | Android NDK | Qt kit 与 Flutter Gradle 用 r28+（CI：`30.0.16248370` / `28.2.13676358`）；`libnode.so` 源码构建固定 r24 `24.0.8215888`；本地可用 `ANDROID_NDK_ROOT` 钉住 Flutter 链路 |
 | Rust | stable，Android 目标 `rustup target add aarch64-linux-android` |
 | Node.js / npm / Python / CMake / Ninja | 构建脚本、桥接 bundle、资源烘焙与 native 编译所需；`libnode.so` 源码构建需要 Python 3.11 |
@@ -212,7 +212,7 @@ adb -s "$SERIAL" pull "/sdcard/Android/data/rhine.music.database/files/Documents
 
 `RhineWindowBridge.configureWindow()` 保留 `FLAG_KEEP_SCREEN_ON`，清除全屏标志，状态栏和导航栏保持可见、透明，顶部下滑交给系统。API 30+ 使用 `WindowInsetsController`；API 28–29 只使用 `LAYOUT_*` 标志，不再用 `IMMERSIVE_STICKY` 隐藏系统栏。
 
-FullMode 由 Qt responsive HUD 随窗口尺寸重排；Qt/C++ 不假设手机固定竖屏。Android 16 大屏仍声明 `PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY=true` 以兼容当前方向策略。
+FullMode 由 Qt responsive HUD 随窗口尺寸重排；Qt/C++ 不假设手机固定竖屏。`targetSdk 37` 起，Android 17 在大屏（`sw>=600dp`）上忽略 `screenOrientation`、`resizeableActivity` 与 `setRequestedOrientation` 限制，并移除了 `PROPERTY_COMPAT_ALLOW_RESTRICTED_RESIZABILITY` 停用开关；FullMode 跟随系统旋转（代码仍请求 `FULL_USER`），在平板、折叠屏、分屏和自由窗口下必须按响应式布局回归。
 
 ### 2.2 权限与清单
 

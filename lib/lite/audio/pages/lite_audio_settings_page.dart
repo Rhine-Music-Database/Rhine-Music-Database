@@ -3,7 +3,7 @@
 // 各分区实现在同目录 lite_audio_*_section.dart。
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../app/lite_theme.dart';
 import '../../debug/lite_perf.dart';

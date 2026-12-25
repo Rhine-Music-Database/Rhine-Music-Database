@@ -6,7 +6,7 @@ import 'dart:typed_data' show Uint8List;
 import 'dart:ui' as ui show Image;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 // [reorder] RenderRepaintBoundary：真身渲染快照（toImage）。
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:lucide_icons_flutter/lucide_icons.dart';

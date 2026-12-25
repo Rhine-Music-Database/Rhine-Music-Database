@@ -18,7 +18,7 @@ library;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 逐曲线控制点（Qt/src/NativeHudBoot.cpp:35-41，与轮廓里的 C 指令一一对应）。
 ///

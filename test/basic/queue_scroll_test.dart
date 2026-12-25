@@ -3,7 +3,7 @@
 // 钉住三件事：页面把用上的滚动量与上界回存给宿主、上界随内容长、
 // 竖屏拖动按画布网格推进且松手后走同一套惯性。
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rhine_music_database/basic/basic_hud.dart';
 import 'package:rhine_music_database/basic/basic_hud_resources.dart';

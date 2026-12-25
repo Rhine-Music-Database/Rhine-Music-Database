@@ -1,6 +1,6 @@
 // [file] lite_theme.dart - 区块索引: [palette] [physics] [behavior]
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 // [theme] 色值与 Full 竖屏对齐；Lite 独立实现，不导入 HUD。
 class LitePalette {

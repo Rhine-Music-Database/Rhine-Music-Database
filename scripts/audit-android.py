@@ -123,7 +123,7 @@ check(
     f"unexpected package: {badging.splitlines()[0] if badging else '(empty)'}",
 )
 check("minSdkVersion:'28'" in badging, "minSdk is not 28")
-check("targetSdkVersion:'36'" in badging, "targetSdk is not 36")
+check("targetSdkVersion:'37'" in badging, "targetSdk is not 37")
 permissions = set(re.findall(r"uses-permission: name='([^']+)'", badging))
 for required in [
     "android.permission.INTERNET",
@@ -223,5 +223,5 @@ if failures:
 
 print(f"Android audit OK: {apk.name}")
 print(f"  abi={abis[0]} libraries={len(libraries)} permissions={len(permissions)}")
-print("  orientation=sensorLandscape minSdk=28 targetSdk=36")
+print("  orientation=sensorLandscape minSdk=28 targetSdk=37")
 print(f"  signer={certificate}")

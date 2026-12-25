@@ -3,7 +3,7 @@
 /// 钉住行为本身：滚到底后把每一屏里第一个可点控件按真实坐标点一次，必须发出对应动作。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rhine_music_database/basic/basic_settings.dart';
 import 'package:rhine_music_database/basic/basic_settings_portrait.dart';

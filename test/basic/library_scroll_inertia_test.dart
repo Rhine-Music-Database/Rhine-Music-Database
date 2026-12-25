@@ -3,7 +3,7 @@
 // 钉住：抬手后多帧推进且方向一致、停稳才提交且只提交一次、提交值等于最后连续位置、
 // 停稳后不再发值。move 的 timeStamp 必须显式给，否则采不到速度。
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rhine_music_database/basic/basic_hud.dart';
 import 'package:rhine_music_database/basic/basic_hud_resources.dart';

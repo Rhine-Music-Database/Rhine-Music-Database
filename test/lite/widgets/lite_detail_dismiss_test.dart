@@ -1,6 +1,6 @@
 // 普通详情页的「下拉退出」：下拉不再触发刷新，整页（连同纸底）跟手下移，
 // 松手过阈值滑出屏幕并摘层，没过阈值弹回原位。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rhine_music_database/lite/app/lite_theme.dart';
 import 'package:rhine_music_database/lite/widgets/lite_detail_dismiss.dart';

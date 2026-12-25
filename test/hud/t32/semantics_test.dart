@@ -21,7 +21,7 @@
 library;
 
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:rhine_music_database/hud/a11y/semantics_layer.dart';

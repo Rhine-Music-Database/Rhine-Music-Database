@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  FLUTTER_VERSION: '3.47.8'
+  FLUTTER_VERSION: '3.50.4'
   # 固定 SDK / NDK 根，setup-android 与 Gradle 读同一份。
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
   ANDROID_HOME: /usr/local/lib/android/sdk
@@ -114,7 +114,7 @@ jobs:
           set -euo pipefail
           yes | sdkmanager --licenses > /dev/null || true
           sdkmanager --install \
-            "platforms;android-36" \
+            "platforms;android-37.0" \
             "build-tools;36.0.0" \
             "ndk;24.0.8215888" \
             "ndk;30.0.16248370" \
@@ -159,7 +159,7 @@ jobs:
               vendor/openssl/source.json
             echo "host-qt 6.12.1 linux_gcc_64"
             echo "ndk 30.0.16248370"
-            echo "platform android-36 build-tools 36.0.0"
+            echo "platform android-37.0 build-tools 36.0.0"
           } > "$RUNNER_TEMP/qt-kit-signature.txt"
           echo "signature=$(sha256sum "$RUNNER_TEMP/qt-kit-signature.txt" | cut -c1-24)" >> "$GITHUB_OUTPUT"
 

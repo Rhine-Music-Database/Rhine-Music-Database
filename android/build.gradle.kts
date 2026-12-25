@@ -49,6 +49,17 @@ subprojects {
     }
 }
 
+// media-kit-core 子模块把 compileSdk 写死在 36（third_party/media-kit 保持原样不改）。
+// 版本目录里的 androidx.core / hiddenapibypass 已升到要求 minCompileSdk=37 的版本；
+// 根构建在子项目脚本求值之后把它的 compileSdk 对齐到 37，避免 AAR 元数据校验失败。
+project(":media-kit-core") {
+    afterEvaluate {
+        extensions.configure<LibraryExtension> {
+            compileSdk = 37
+        }
+    }
+}
+
 // package_info_plus 10.x compiles Kotlin correctly, but with AGP 9 plus the
 // project's legacy `android.builtInKotlin=false` mode its Kotlin output is not
 // folded into the library class jars. The generated Flutter plugin registrant

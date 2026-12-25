@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 // Factory<T> 来自 package:flutter/foundation.dart（dart:core 的 typedef），
 // gestures.dart 只导出 OneSequenceGestureRecognizer 这类具体识别器。
 import 'package:flutter/gestures.dart' show OneSequenceGestureRecognizer;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show PlatformViewHitTestBehavior;
 import 'package:flutter/services.dart'
     show

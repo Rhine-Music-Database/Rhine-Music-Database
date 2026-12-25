@@ -88,7 +88,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 // PlatformViewHitTestBehavior 定义在 rendering/platform_view.dart（:21），
 // widgets.dart 只 show 了 TextSelectionHandleType（flutter/lib/widgets.dart:19），
 // 所以要显式引入，且只取这一个符号以免与 material 的导出歧义。
