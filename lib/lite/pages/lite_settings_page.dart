@@ -1,5 +1,5 @@
 // [file] lite_settings_page.dart - 区块索引: [settings] [rows] [actions]
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../basic/basic_player_preferences.dart';

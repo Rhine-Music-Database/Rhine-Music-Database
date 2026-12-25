@@ -1,7 +1,7 @@
 // [file] lite_mode_setting.dart - 区块索引: [mode] [dialog] [save]
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/mode/mode_settings_controller.dart';
 import '../../core/mode/mode_store.dart';

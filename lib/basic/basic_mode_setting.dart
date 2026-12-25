@@ -1,7 +1,7 @@
 // [file] basic_mode_setting.dart - 区块索引: [basic-mode-setting]
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../core/mode/mode_settings_controller.dart';

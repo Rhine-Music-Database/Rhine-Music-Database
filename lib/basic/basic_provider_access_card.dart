@@ -12,7 +12,7 @@
 /// 「登录账号 ↗」（命中 `music:logout` / `music:login`）、`y += 116`。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 平台卡的固定几何（网格单位，与 `BasicPortraitSettingsPage` 的 393 网格同源）。
 const double basicProviderAccessCardHeight = 96;

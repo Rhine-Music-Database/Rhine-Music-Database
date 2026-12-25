@@ -1,7 +1,7 @@
 // [file] lite_account_page.dart - 区块索引: [account] [login] [logout]
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:qr/qr.dart';
 
 import '../../domain/account/login_controller.dart';

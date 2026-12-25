@@ -1,5 +1,5 @@
 // [file] lite_display_scale.dart - 区块索引: [scale] [transform]
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 // [scale] 逻辑视口反向缩放，页面、弹窗和命中区域共用同一变换。
 class LiteDisplayScaleViewport extends StatelessWidget {

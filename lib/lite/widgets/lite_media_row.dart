@@ -4,7 +4,7 @@ import 'dart:io';
 
 import 'package:clarity_flutter/clarity_flutter.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../basic/basic_art_cache.dart';
 import '../../basic/basic_models.dart';

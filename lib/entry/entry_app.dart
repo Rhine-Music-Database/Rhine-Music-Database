@@ -1,7 +1,7 @@
 // [file] entry_app.dart - 区块索引: [mode-launcher]
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../core/mode/mode_store.dart';

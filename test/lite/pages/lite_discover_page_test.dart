@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rhine_music_database/lite/app/lite_shell.dart';
 import 'package:rhine_music_database/lite/navigation/lite_navigation.dart';

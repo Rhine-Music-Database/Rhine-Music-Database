@@ -1,7 +1,7 @@
 // [file] lite_plugins_page.dart - 区块索引: [plugins] [market] [detail]
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../plugin/plugin_manager.dart';

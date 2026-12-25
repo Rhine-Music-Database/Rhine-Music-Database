@@ -1,7 +1,7 @@
 // [file] lite_audio_controls.dart - 区块索引: [lite-audio-guide] [lite-audio-toggle-row] [lite-audio-section-heading] [lite-audio-status-line] [lite-audio-eq-graph]
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../app/lite_theme.dart';
 import '../../widgets/lite_controls.dart';

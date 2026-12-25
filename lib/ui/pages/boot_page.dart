@@ -13,7 +13,7 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../hud/protocol/hud_command.dart';
 import '../../hud/render/paint_stack.dart';

@@ -1,7 +1,7 @@
 // [file] basic_mv_player.dart - 区块索引: [basic-mv-player]
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:video_player/video_player.dart';
 
 // [basic-mv-player] BasicMvPlayer

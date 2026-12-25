@@ -4,7 +4,7 @@
 // 控制器接线以计数 fake 验证；clearQueue → MusicPlayer.stop 的域级语义
 // （队列清空、播放三键归零、generation 拦截）由
 // test/domain/player/music_player_test.dart 的 stop 组覆盖。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rhine_music_database/basic/basic_models.dart';
 import 'package:rhine_music_database/basic/platform_playback.dart';

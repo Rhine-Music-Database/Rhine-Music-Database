@@ -2,7 +2,7 @@
 // 窗口从捕获的连面块起步、共享元素副本从条子矩形飞往页面落点、交接窗口
 // 副本淡出/真身淡入、结束后与普通详情形态一致；显示缩放视口下坐标换算
 // 必须走完整变换（只平移会按缩放系数错位）。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rhine_music_database/basic/basic_models.dart';
 import 'package:rhine_music_database/lite/app/lite_theme.dart';
