@@ -458,6 +458,8 @@ ResponsiveHudLayout::SongLayout ResponsiveHudLayout::songLayout(Glyphs &glyphs) 
     const int titleLines = std::clamp(int(glyphs.wrap(m_song->title, 310, 30, "demibold").size()), 1, 2);
     // 两行标题预留固定空间，避免切歌时把共享控制区整体上推。
     constexpr double titleReserve = 36.;
+    constexpr double songIdLift = 32.;
+    const double idLift = m_song->showSongId && !m_song->id.isEmpty() ? songIdLift : 0.;
     layout.bodyOffset = titleLines > 1 ? titleReserve : 0.;
     layout.infoTop = TopSafeInset + NavigationHitHeight + SongInfoGap;
     layout.lyricsTop = layout.infoTop + SongInfoHeight + SongInfoGap;
@@ -470,12 +472,15 @@ ResponsiveHudLayout::SongLayout ResponsiveHudLayout::songLayout(Glyphs &glyphs) 
     constexpr double navReserve = TopSafeInset + NavigationHitHeight;
     const double available = std::max(0., m_height - navReserve);
     const double sheetScale = std::min(1., available / panelNeed);
-    layout.panelTop = std::max(navReserve, m_height - panelNeed * sheetScale);
+    const double basePanelTop = std::max(navReserve, m_height - panelNeed * sheetScale);
+    // 开启歌曲 ID 时在导航行下方把信息区上移一行，固定控制区留在原位。
+    const double appliedIdLift = std::min(idLift, std::max(0., basePanelTop - navReserve));
+    layout.panelTop = basePanelTop - appliedIdLift;
     // 播放控制区整体上移，同时把进度行比播放键多上移 10pt，
     // 让播放键上下两侧都获得更充足的呼吸空间。
-    layout.progressTop = layout.panelTop + (titleReserve + 110.) * sheetScale;
-    layout.transportTop = layout.panelTop + (titleReserve + 183.) * sheetScale;
-    layout.utilityTop = layout.panelTop + (titleReserve + 309.) * sheetScale;
+    layout.progressTop = basePanelTop + (titleReserve + 110.) * sheetScale;
+    layout.transportTop = basePanelTop + (titleReserve + 183.) * sheetScale;
+    layout.utilityTop = basePanelTop + (titleReserve + 309.) * sheetScale;
     layout.panelTransition = std::clamp(m_height * .052, 40., 56.);
     layout.titleLines = titleLines;
     // 短竖屏保留三组控件的独立触控区，把信息行与播放键重排到安全区以内；正常高度与透明主题沿用原布局。
@@ -558,6 +563,8 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         cachedHit && !quality.isEmpty() ? quality + QStringLiteral(" · 本地缓存") : quality;
     const bool canOpenQuality = !model.local && !qualityDisplay.isEmpty();
     const auto liked = s["selectedSongLiked"];
+    const bool showSongId = model.showSongId && !model.id.isEmpty();
+    const QString songIdLabel = showSongId ? QStringLiteral("SONG ID: ") + model.id : QString();
     const double body = top + layout.bodyOffset;
     c.save();
     c.alpha(infoOut);
@@ -591,6 +598,9 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
             artistColor[3] = .22;
         }
         c.text(model.artist, artistX, artistY, artistSize, artistWidth, "regular", artistColor);
+        if (showSongId) {
+            c.text(songIdLabel, artistX, artistY + artistSize + 7., 10., artistWidth, "demibold", c.muted);
+        }
 
         const double likeSize = 20. + 2. * infoEase;
         const double likeX = 373. - likeSize;
@@ -665,6 +675,9 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
             if (canOpenQuality && infoOut > .05) {
                 c.hit({384. - hitWidth, layout.compactMetaTop, hitWidth, 24.}, "quality:open", "音质说明与切换");
             }
+            if (showSongId) {
+                c.text(songIdLabel, artistX, layout.compactMetaTop + 24., 9., 310., "demibold", c.muted);
+            }
         } else {
             const double artistWidth = 310. + (252. - 310.) * infoEase;
             c.text(model.artist, artistX, artistY, artistSize, artistWidth, "regular", c.ink);
@@ -679,6 +692,9 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
             if (canOpenQuality && infoOut > .05) {
                 const double hitWidth = std::max(44., c.measure(qualityDisplay, 8, "regular") + 16.);
                 c.hit({328. - hitWidth, statusTop - 8., hitWidth, 24.}, "quality:open", "音质说明与切换");
+            }
+            if (showSongId) {
+                c.text(songIdLabel, 24., statusTop + 20., 10., 310., "demibold", c.muted);
             }
         }
     }

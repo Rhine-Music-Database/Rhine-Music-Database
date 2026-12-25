@@ -27,6 +27,7 @@ struct Model {
     double width;
     bool dark;
     bool local;
+    bool showSongId = false;
     QString id;
     QString title;
     QStringList titleLines;

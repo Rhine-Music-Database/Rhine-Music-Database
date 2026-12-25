@@ -692,6 +692,20 @@ const QVector<SettingDescriptor> &descriptors() {
              .choices = {{"track", QStringLiteral("歌名 - 歌手 - 软件名")},
                          {"app", QStringLiteral("软件名称")}}});
 #endif
+        add({.id = "song-id",
+             .section = SectionId::Preferences,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "song-id",
+                         .actionPrefix = "setting:song-id:"},
+             .storage = StorageType::OnOff,
+             .order = 121,
+             .titleEn = "SONG ID",
+             .titleZh = "歌曲 ID",
+             .description = "控制专辑、歌曲及播放页中内部歌曲标识的显示。默认隐藏，可即时切换，无需重启。",
+             .showDescription = true,
+             .defaultValue = Off,
+             .choices = {{On, QStringLiteral("显示")}, {Off, QStringLiteral("隐藏")}}});
         if constexpr (PlatformFeatures::InterfaceSounds) {
             add({.id = "ui-sounds",
                  .section = SectionId::Preferences,
