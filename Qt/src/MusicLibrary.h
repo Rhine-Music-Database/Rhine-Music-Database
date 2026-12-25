@@ -89,7 +89,7 @@ class MusicLibrary : public QObject {
     PluginArchivePreload pluginArchivePreloadStage() const;
     void finishPluginArchivePreload();
     bool archiveMoveColumn(int step, bool fromDetail = false, bool play = false);
-    bool archiveSelectColumnAtPosition(int position);
+    bool archiveSelectColumnAtPosition(int position, const QString &expectedKey = {});
     bool archiveMoveTrack(int step, bool play);
     bool archiveCommitTrackTarget(qint64 index, bool play);
     bool archivePlayPendingTrack();

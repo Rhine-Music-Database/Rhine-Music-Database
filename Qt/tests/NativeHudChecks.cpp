@@ -6052,6 +6052,18 @@ bool checkDesktopArchiveStartup(const QString &root, Host &host, Glyphs &glyphs,
 
     const QJsonObject coldRack{{"position", 1}, {"key", "cold-rack"}, {"title", "Cold rack"},
                                {"songs", QJsonArray{}}};
+    if (desktop.archiveNeighbor({1, 12}) || desktop.archiveNeighbor({3, 12})) {
+        qCritical() << "A repeated copy of the only archive rack offered a collection switch";
+        return false;
+    }
+    desktop.setArchiveColumns({column, coldRack}, 0, 0);
+    for (int offset : {-1, 1}) {
+        const auto neighbor = desktop.archiveNeighbor({2 + offset, 12});
+        if (!neighbor || neighbor->key != "cold-rack" || neighbor->position != 1 || neighbor->laneOffset != offset) {
+            qCritical() << "Cold rack lost its identity or wrap direction" << offset;
+            return false;
+        }
+    }
     for (int i = 0; i < 6; ++i) {
         desktop.setArchiveColumns({column, coldRack}, i % 2, 0);
         const auto switched = desktop.sample(2.31 + i * 0.01);
@@ -6735,6 +6747,20 @@ bool checkArchiveShortcutGuide(Host &host, Glyphs &glyphs, const QJsonObject &co
         return false;
     }
 
+    if constexpr (PlatformFeatures::GlobalShortcuts) {
+        shortcuts.setEnabled(true);
+        hud.draw(archive, 1920, 11.1);
+        if (!textY("选择专辑") || !textY(shortcuts.binding("archive-overview"))) {
+            qCritical() << "Archive guide omitted the enabled overview shortcut";
+            return false;
+        }
+        shortcuts.setEnabled(false);
+        hud.draw(archive, 1920, 11.2);
+        if (textY("选择专辑")) {
+            qCritical() << "Archive guide advertised a disabled global shortcut";
+            return false;
+        }
+    }
     hud.reduced = false;
     hud.openModal("settings");
     hud.action("settings:category:interface");
@@ -6788,6 +6814,7 @@ bool checkArchiveShortcutGuide(Host &host, Glyphs &glyphs, const QJsonObject &co
         hud.draw(archive, 1000, 13.3);
         if (hud.modal != "settings" || !hasAction(hud.hits, "shortcuts:record:toggle") ||
             !hasAction(hud.hits, "shortcuts:record:window") ||
+            !hasAction(hud.hits, "shortcuts:record:archive-overview") ||
             hasAction(hud.hits, "shortcuts:record:archive-play")) {
             qCritical() << "Global shortcut editor did not retain its controls in compact settings";
             return false;

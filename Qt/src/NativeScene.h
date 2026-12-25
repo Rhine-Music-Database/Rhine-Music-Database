@@ -106,6 +106,14 @@ class NativeScene {
     QPointF archiveColumnAxis() const;
     double archiveColumnPitch() const;
     std::optional<QPoint> archivePick(double x, double y);
+    std::optional<QPoint> archivePick(SceneMotion::Cell cell) const;
+    struct ArchiveNeighbor {
+        QString key;
+        int position;
+        int laneOffset;
+        bool operator==(const ArchiveNeighbor &) const = default;
+    };
+    std::optional<ArchiveNeighbor> archiveNeighbor(SceneMotion::Cell cell) const;
     /// 拾取到的格子（lane/row）对应的曲目，供点击按身份选中，避免列内序号与目录序号错位。
     QJsonObject archiveSongAt(int lane, int row) const;
     struct ArchiveIndexTarget { int position; int laneOffset; };
@@ -360,6 +368,7 @@ class NativeScene {
     std::optional<double> m_freeze;
     std::optional<double> m_sceneFreeze;
     std::optional<Cell> m_hover;
+    double m_archiveHoverStrength = 0.;
     QHash<Cell, double> m_hoverLifts;
     std::optional<QPointF> m_pendingHover;
     QPointF m_pointer;

@@ -162,7 +162,15 @@ void NativeScene::update(double time, std::optional<Cinema> cinema, bool songDet
         navigatePlane(m_momentum->value());
         m_lastInteraction = time;
     }
-    const auto hoverCell = !cinema && m_hover ? std::optional{archiveStableCell(*m_hover)} : std::nullopt;
+    // 邻排以整片光晕提示切换集合，只在当前排抬起单张唱片。
+    const bool neighbor = m_hover && archiveNeighbor(*m_hover).has_value();
+    if (neighbor) {
+        m_archiveHoverStrength = m_reduced ? 1. : std::min(1., m_archiveHoverStrength + seconds * 8.);
+    } else {
+        m_archiveHoverStrength = 0.;
+    }
+    const auto hoverCell =
+        !cinema && m_hover && !neighbor ? std::optional{archiveStableCell(*m_hover)} : std::nullopt;
     if (hoverCell) {
         m_hoverLifts.try_emplace(*hoverCell, 0.);
     }

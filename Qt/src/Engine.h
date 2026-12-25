@@ -391,6 +391,7 @@ class Engine : public QObject {
     void syncArchiveOverview(const QVector<MusicLibrary::ArchiveColumn> &columns);
     void previewArchiveOverview(double index, bool direct = false);
     void openArchiveOverview();
+    bool openArchiveOverviewFromShortcut();
     bool selectArchiveOverviewPosition(int position);
     void confirmArchiveOverview();
     void updateArchiveGestureHint(qint64 now);
@@ -412,6 +413,7 @@ class Engine : public QObject {
         bool horizontal = false;
         bool enteredInOverview = false;
         int originTrack = track;
+        std::optional<NativeScene::ArchiveNeighbor> neighbor;
     };
     struct ArchiveOverview {
         struct Column {

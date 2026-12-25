@@ -27,6 +27,7 @@ void main() {
     if (m.flags.x >= 13.0) {
         fragColor = glassSurface(m, label, cover, v_uv, v_normal, v_world, v_viewZ, v_clarity,
                                  v_local, v_quality, v_emitter, v_localEye);
+        fragColor.rgb = archiveHoverGlow(fragColor.rgb, v_world);
         if (m.flags.x == 16.0) {
             // 合成时保留高频盘印；HDR 颜色缓冲的 alpha 在这里充当清晰度标记。
             fragColor.a = -1.0;
@@ -56,6 +57,7 @@ void main() {
         }
         fragColor = glassSpineColor(label, v_quality, v_theme, v_clarity, v_uv, v_normal, v_world, v_viewZ,
                                     v_mode);
+        fragColor.rgb = archiveHoverGlow(fragColor.rgb, v_world);
         return;
     }
     vec3 color = mix(m.color.rgb, m.darkColor.rgb, v_theme) * 0.8 + vec3(0.32);

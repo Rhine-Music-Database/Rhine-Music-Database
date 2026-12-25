@@ -104,6 +104,7 @@ struct Globals {
     QVector4D emissionColor;
     // x 表示法线图集位宽（1 为 RGBA8），y 表示俯瞰过渡，zw 为合成采样的有效纹理比例。
     QVector4D normalParams;
+    QVector4D archiveHoverLight;
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
     PackedMatrix previousViewProjection;
     PackedMatrix currentViewProjection;
@@ -121,9 +122,9 @@ struct Instance {
 #endif
 };
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
-static_assert(sizeof(Globals) == 848);
+static_assert(sizeof(Globals) == 864);
 #else
-static_assert(sizeof(Globals) == 720);
+static_assert(sizeof(Globals) == 736);
 #endif
 static_assert(sizeof(Surface) == 128);
 #if defined(Q_OS_LINUX) || defined(Q_OS_DARWIN)
@@ -2146,7 +2147,8 @@ class Renderer {
                 {lightPower, 1.f, 0.62f, lightPower * selectedGlow},
                 {1.f, 0.72f, 0.38f, panelOpacity},
                 {normalAtlasRgba8 ? 1.f : 0.f, n(f, "archiveOverview"),
-                 float(sceneViewport.width()) / size.width(), float(sceneViewport.height()) / size.height()}};
+                 float(sceneViewport.width()) / size.width(), float(sceneViewport.height()) / size.height()},
+                v4(vector(f.value("archiveHoverLight")), f.value("glassCase").toBool() ? 1.f : 0.f)};
     }
     QVector3D dark(QString name) {
         static const QHash<QString, uint32_t> colors = {
