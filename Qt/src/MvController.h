@@ -171,6 +171,7 @@ class MvController : public QObject {
     double audioStart() const;
     double audioPosition() const;
     void preferencesChanged(const QString &key);
+    void reconcilePreferences();
     void placeWindow();
     void saveOffset(int value);
     void applyPresentation();
@@ -179,6 +180,7 @@ class MvController : public QObject {
     QScreen *wallpaperScreen() const;
     Host *m_host;
     MusicPlayer *m_music;
+    std::optional<RehearsalClock> m_pendingRehearsal;
     RehearsalClock m_rehearsal;
     MusicApi m_api;
     Resolve m_resolve;
@@ -222,4 +224,5 @@ class MvController : public QObject {
     bool m_quitting = false;
     bool m_pinned = false;
     bool m_locked = false;
+    bool m_preferencesPending = false;
 };

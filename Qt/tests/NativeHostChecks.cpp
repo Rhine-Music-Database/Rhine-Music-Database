@@ -30,6 +30,7 @@
 #include <QThreadPool>
 #include <QtConcurrent/QtConcurrentRun>
 #include <atomic>
+#include <memory>
 #include <stdexcept>
 
 #ifdef Q_OS_WIN
@@ -37,21 +38,41 @@
 #endif
 
 #if defined(Q_OS_WIN) && __has_include("DesktopMiniPlayer.h")
+#include "DesktopTray.h"
 #include "DesktopMiniPlayer.h"
 #include "Engine.h"
+#include "GlobalShortcuts.h"
 #include "LocalCollections.h"
 #include "LocalMusicLibrary.h"
+#include "MvController.h"
+#include "ProcessMetrics.h"
 #include <QAbstractButton>
+#include <QAction>
 #include <QApplication>
 #include <QAudioDevice>
+#include <QCloseEvent>
 #include <QDataStream>
+#include <QEvent>
+#include <QHostAddress>
 #include <QImage>
+#include <QJSValue>
 #include <QKeyEvent>
+#include <QLibraryInfo>
 #include <QMediaDevices>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QQmlComponent>
+#include <QQmlContext>
+#include <QQmlEngine>
+#include <QQmlError>
+#include <QQuickItem>
+#include <QQuickWindow>
 #include <QScreen>
+#include <QScopeGuard>
 #include <QStyleHints>
+#include <QSystemTrayIcon>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QWindow>
@@ -674,6 +695,7 @@ int issue269ChangedPixels(const QImage &before, const QImage &after, const QRect
 
 #include "Issue269Acceptance.inc"
 #include "Issue270LyricsAcceptance.inc"
+#include "Issue270FixRegression.inc"
 } // namespace
 #endif
 
@@ -1064,6 +1086,18 @@ bool runNativeHostChecks(const QString &root) {
 #ifdef RHINE_ISSUE269_DESKTOP_MINI_TEST
     ok &= checkIssue269DesktopMini(root);
     ok &= checkIssue270CompactLyrics(root);
+    ok &= checkIssue270FixMvMini(root);
+    ok &= checkIssue270FixMvLateEvents(root);
+    ok &= checkIssue270FixTrayShortcut(root);
+    ok &= checkIssue270FixMiniEdges(root);
+    ok &= checkIssue270FixAppleFeedback(root);
+    ok &= checkIssue270FixAppleUnlikeFeedback(root);
+    ok &= checkIssue270FixLikeAsync(root);
+    ok &= checkIssue270FixMvWindowQml(root);
+    ok &= checkIssue270FixMvWindowRuntime(root);
+    ok &= checkIssue270FixEngineArchive(root);
+    ok &= checkIssue270FixMiniRefreshPerf(root);
+    ok &= checkIssue270FixFrostPerf(root);
 #else
     qInfo().noquote() << "SKIP: issue269 desktop mini and issue270 compact lyrics: DesktopMiniPlayer product capability is absent on this platform";
 #endif
@@ -1488,4 +1522,3 @@ bool checkIssue148ArchiveRows(Glyphs &glyphs) {
     }
     return ok;
 }// ===== end issue #148 =====
-

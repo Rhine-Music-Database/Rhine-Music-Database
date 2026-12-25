@@ -56,6 +56,7 @@ class DesktopMiniPlayer : public QWidget {
     void refreshAppearance();
     void applyAppearance(Appearance appearance);
     void refresh();
+    QString playerRefreshSignature() const;
     void connectMusic();
     void triggerPlay();
     void triggerPrevious();
@@ -96,6 +97,7 @@ class DesktopMiniPlayer : public QWidget {
     QString m_coverFailedFor;
     quint64 m_coverRequest = 0;
     QString m_trackKey;
+    QString m_playerRefreshSignature;
     QString m_title;
     QString m_artist;
     QString m_status;

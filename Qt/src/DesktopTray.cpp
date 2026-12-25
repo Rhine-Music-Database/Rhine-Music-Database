@@ -146,6 +146,10 @@ void DesktopTray::attachDesktopLyrics(DesktopLyricsSettings *settings) {
 #endif
 
 void DesktopTray::restoreWindow() {
+    if (m_engine && m_engine->miniPlayerActive()) {
+        m_engine->requestMiniPlayerDismiss();
+        return;
+    }
     const auto restoredStates = m_window->windowStates() & ~Qt::WindowMinimized;
     m_window->setWindowStates(restoredStates);
     // show() 会按平台默认模式重置窗口状态；只恢复可见性以保留最大化与全屏。

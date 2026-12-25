@@ -116,6 +116,10 @@ Engine::Engine(QString path, bool offline, QObject *parent, PlaybackConnection *
         if (action != "window" || !m_window) {
             return;
         }
+        if (m_miniPlayerActive) {
+            requestMiniPlayerDismiss();
+            return;
+        }
         if (m_window->isVisible() && m_window->isActive()) {
             m_window->hide();
         } else {
@@ -920,6 +924,7 @@ void Engine::setVisible(bool value) {
         m_wheelDistance = 0;
         m_wheelRemainingDistance = 0;
         timer.stop();
+        m_archiveSpineTimer.stop();
         m_discoverFramePending = false;
         m_waitingForScene = false;
         m_sleeping = true;
@@ -946,6 +951,9 @@ void Engine::setVisible(bool value) {
 #endif
         publishHudFrame();
     }
+    if (value) {
+        resumeArchiveSpineCovers();
+    }
     emit stateChanged();
 }
 
@@ -954,10 +962,46 @@ void Engine::setMiniPlayerActive(bool active) {
         return;
     }
     m_miniPlayerActive = active;
-    if (active && !mediaTimer.isActive()) {
-        mediaTimer.start();
+    if (active) {
+        m_archiveSpineTimer.stop();
+        if (!mediaTimer.isActive()) {
+            mediaTimer.start();
+        }
+    } else {
+        resumeArchiveSpineCovers();
     }
     pollMedia();
+}
+
+void Engine::requestMiniPlayerDismiss() {
+    if (m_miniPlayerActive) {
+        emit miniPlayerDismissRequested();
+    }
+}
+
+bool Engine::archiveSpineActive() const {
+    return m_visible && !m_miniPlayerActive;
+}
+
+bool Engine::archiveSpineHasPendingWork() const {
+    if (m_archiveSpineChanged) {
+        return true;
+    }
+    for (const auto &url : m_archiveSpineCovers) {
+        if (m_archiveSpineColors.contains(url) || m_archiveSpineLoads.contains(url) ||
+            m_archiveSpineCacheLoads.contains(url)) {
+            continue;
+        }
+        return true;
+    }
+    return false;
+}
+
+void Engine::resumeArchiveSpineCovers() {
+    if (!archiveSpineActive() || m_archiveSpineTimer.isActive() || !archiveSpineHasPendingWork()) {
+        return;
+    }
+    m_archiveSpineTimer.start(0);
 }
 
 /**
@@ -3075,13 +3119,16 @@ void Engine::updateArchiveSpineCovers(const QJsonArray &tracks) {
     }
     m_archiveSpineColors.removeIf([&visible](auto it) { return !visible.contains(it.key()); });
     m_archiveSpineCacheMisses.intersect(visible);
-    if (!m_archiveSpineTimer.isActive()) {
+    if (archiveSpineActive() && !m_archiveSpineTimer.isActive()) {
         m_archiveSpineTimer.start(0);
     }
 }
 
 /** 本地命中无需等待下载名额，两个队列分别限制在途请求。 */
 void Engine::loadArchiveSpineCovers() {
+    if (!archiveSpineActive()) {
+        return;
+    }
     constexpr int maxCacheReads = 4;
     constexpr int maxDownloads = 4;
     const auto generation = m_archiveSpineGeneration;
@@ -3099,6 +3146,9 @@ void Engine::loadArchiveSpineCovers() {
                         return;
                     }
                     m_archiveSpineCacheLoads.remove(url);
+                    if (!archiveSpineActive()) {
+                        return;
+                    }
                     if (color.isValid()) {
                         acceptArchiveSpineColor(url, color);
                     } else if (m_archiveSpineCovers.contains(url)) {
@@ -3122,12 +3172,15 @@ void Engine::loadArchiveSpineCovers() {
                 return;
             }
             m_archiveSpineLoads.remove(url);
+            if (!archiveSpineActive()) {
+                return;
+            }
             m_archiveSpineCacheMisses.remove(url);
             acceptArchiveSpineColor(url, color);
             m_archiveSpineTimer.start(0);
         });
     }
-    if (deferredDownload && !m_archiveSpineTimer.isActive()) {
+    if (deferredDownload && archiveSpineActive() && !m_archiveSpineTimer.isActive()) {
         m_archiveSpineTimer.start(int(downloadDelay));
     }
     if (std::exchange(m_archiveSpineChanged, false)) {

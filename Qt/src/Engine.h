@@ -265,6 +265,8 @@ class Engine : public QObject {
     }
     Q_INVOKABLE void setVisible(bool value);
     void setMiniPlayerActive(bool active);
+    bool miniPlayerActive() const { return m_miniPlayerActive; }
+    void requestMiniPlayerDismiss();
     // FSR3 接入接口：本帧投影使用的亚像素抖动（单位像素，屏幕坐标 x 向右、y 向下）。
     // RHINE_JITTER=1 时按 Halton(2,3) 的 8 个相位循环；默认关闭且恒为 (0,0)。
     QPointF jitterOffset() const {
@@ -361,6 +363,7 @@ class Engine : public QObject {
     void clearCredentials();
     void performanceRequested();
     void miniPlayerRequested();
+    void miniPlayerDismissRequested();
     void localImportRequested(bool folder);
     void impulseRequested();
     void pluginPackageRequested();
@@ -400,6 +403,9 @@ class Engine : public QObject {
     void updateArchiveSpineCovers(const QJsonArray &tracks);
     void loadArchiveSpineCovers();
     void acceptArchiveSpineColor(const QString &url, QColor color);
+    bool archiveSpineActive() const;
+    bool archiveSpineHasPendingWork() const;
+    void resumeArchiveSpineCovers();
 
     struct ArchivePress {
         QPointF origin;

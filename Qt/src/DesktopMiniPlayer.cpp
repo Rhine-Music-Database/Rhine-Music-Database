@@ -13,7 +13,7 @@
 #include <QFontDatabase>
 #include <QFontMetrics>
 #include <QGuiApplication>
-#include <QHash>
+#include <array>
 #include <QJsonObject>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -255,43 +255,52 @@ struct Palette {
 };
 const Palette &paletteFor(DesktopMiniPlayer::Appearance appearance);
 
-const QImage &frostTexture(const QSize &size, DesktopMiniPlayer::Appearance appearance) {
-    static QHash<qint64, QImage> textures;
-    const qint64 key = (qint64(size.width()) << 40) | (qint64(size.height()) << 4) | int(appearance);
-    const auto found = textures.constFind(key);
-    if (found != textures.constEnd()) {
-        return found.value();
-    }
-    const Palette &p = paletteFor(appearance);
-    QImage texture(size, QImage::Format_ARGB32);
-    texture.fill(Qt::transparent);
-    quint32 state = 0x9e3779b9u ^ quint32(size.width() * 73856093u) ^ quint32(size.height() * 19349663u);
-    for (int y = 0; y < size.height(); ++y) {
-        for (int x = 0; x < size.width(); ++x) {
-            state = state * 1664525u + 1013904223u;
-            const quint32 value = state >> 24;
-            if (value < 12) {
-                state = state * 1664525u + 1013904223u;
-                if (appearance == DesktopMiniPlayer::Appearance::Glass) {
-                    texture.setPixel(x, y, qRgba(204, 231, 255, 5 + int((state >> 24) % 10)));
-                } else {
-                    QColor c = p.textureLight;
-                    c.setAlpha(qMax(0, c.alpha() - 5 + int((state >> 24) % 10)));
-                    texture.setPixel(x, y, c.rgba());
-                }
-            } else if (value > 243) {
-                state = state * 1664525u + 1013904223u;
-                if (appearance == DesktopMiniPlayer::Appearance::Glass) {
-                    texture.setPixel(x, y, qRgba(3, 11, 23, 6 + int((state >> 24) % 8)));
-                } else {
-                    QColor c = p.textureDark;
-                    c.setAlpha(qMax(0, c.alpha() - 4 + int((state >> 24) % 8)));
-                    texture.setPixel(x, y, c.rgba());
+const QImage &frostTexture(DesktopMiniPlayer::Appearance appearance) {
+    constexpr int TileSize = 192;
+    static const std::array<QImage, 3> tiles = [] {
+        std::array<QImage, 3> generated;
+        for (int index = 0; index < 3; ++index) {
+            const auto current = static_cast<DesktopMiniPlayer::Appearance>(index);
+            const Palette &p = paletteFor(current);
+            QImage texture(TileSize, TileSize, QImage::Format_ARGB32);
+            texture.fill(Qt::transparent);
+            quint32 state = 0x9e3779b9u ^ quint32((index + 1) * 73856093u);
+            for (int y = 0; y < TileSize; ++y) {
+                for (int x = 0; x < TileSize; ++x) {
+                    state = state * 1664525u + 1013904223u;
+                    const quint32 value = state >> 24;
+                    if (value < 12) {
+                        state = state * 1664525u + 1013904223u;
+                        if (current == DesktopMiniPlayer::Appearance::Glass) {
+                            texture.setPixel(x, y, qRgba(204, 231, 255, 5 + int((state >> 24) % 10)));
+                        } else {
+                            QColor c = p.textureLight;
+                            c.setAlpha(qMax(0, c.alpha() - 5 + int((state >> 24) % 10)));
+                            texture.setPixel(x, y, c.rgba());
+                        }
+                    } else if (value > 243) {
+                        state = state * 1664525u + 1013904223u;
+                        if (current == DesktopMiniPlayer::Appearance::Glass) {
+                            texture.setPixel(x, y, qRgba(3, 11, 23, 6 + int((state >> 24) % 8)));
+                        } else {
+                            QColor c = p.textureDark;
+                            c.setAlpha(qMax(0, c.alpha() - 4 + int((state >> 24) % 8)));
+                            texture.setPixel(x, y, c.rgba());
+                        }
+                    }
                 }
             }
+            generated[std::size_t(index)] = texture;
         }
-    }
-    return textures.insert(key, texture).value();
+        return generated;
+    }();
+    return tiles[std::size_t(qBound(0, int(appearance), 2))];
+}
+
+void paintFrostTexture(QPainter &painter, const QRectF &surface, DesktopMiniPlayer::Appearance appearance) {
+    QBrush frost(frostTexture(appearance));
+    frost.setStyle(Qt::TexturePattern);
+    painter.fillRect(surface, frost);
 }
 
 void paintGlassSurface(QPainter &painter, const QRectF &bounds, qreal radius) {
@@ -330,7 +339,7 @@ void paintGlassSurface(QPainter &painter, const QRectF &bounds, qreal radius) {
     sheen.setColorAt(0.32, QColor(186, 227, 255, 9));
     sheen.setColorAt(1.0, QColor(186, 227, 255, 0));
     painter.fillRect(QRectF(surface.left(), surface.top(), surface.width(), sheenHeight), sheen);
-    painter.drawImage(surface.topLeft(), frostTexture(surface.size().toSize(), DesktopMiniPlayer::Appearance::Glass));
+    paintFrostTexture(painter, surface, DesktopMiniPlayer::Appearance::Glass);
     painter.restore();
 
     painter.save();
@@ -386,7 +395,7 @@ void paintRhineSurface(QPainter &painter, const QRectF &bounds, qreal radius, co
     sheen.setColorAt(0.0, p.surfaceSheen);
     sheen.setColorAt(1.0, QColor(p.surfaceSheen.red(), p.surfaceSheen.green(), p.surfaceSheen.blue(), 0));
     painter.fillRect(QRectF(surface.left(), surface.top(), surface.width(), sheenHeight), sheen);
-    painter.drawImage(surface.topLeft(), frostTexture(surface.size().toSize(), p.appearance));
+    paintFrostTexture(painter, surface, p.appearance);
     painter.restore();
 
     painter.save();
@@ -1300,6 +1309,7 @@ DesktopMiniPlayer::DesktopMiniPlayer(QWindow *mainWindow, Engine *engine, QWidge
     });
     connectMusic();
     if (m_engine) {
+        connect(m_engine, &Engine::miniPlayerDismissRequested, this, &DesktopMiniPlayer::leaveMini);
         connect(&m_engine->host, &Host::preferenceChanged, this, [this](const QString &key, const QString &) {
             if (key == QStringLiteral("theme") || key == QStringLiteral("case-appearance")) {
                 refreshAppearance();
@@ -1499,9 +1509,14 @@ void DesktopMiniPlayer::connectMusic() {
     }
     auto &music = m_engine->app->music;
     connect(&music.player, &MusicPlayer::changed, this, [this] {
-        if (m_active) {
-            refresh();
+        if (!m_active) {
+            return;
         }
+        const QString signature = playerRefreshSignature();
+        if (signature == m_playerRefreshSignature) {
+            return;
+        }
+        refresh();
     });
     connect(&music, &MusicLibrary::invalidated, this, &DesktopMiniPlayer::onLibraryChanged);
     connect(&music, &MusicLibrary::favoriteFeedback, this, [this](const QString &message) {
@@ -1511,13 +1526,16 @@ void DesktopMiniPlayer::connectMusic() {
         }
         auto &music = m_engine->app->music;
         const bool synchronous = property(LikeCallProperty).toBool();
-        if (!synchronous) {
-            if (music.writeLoading || !property(LikeCompletionProperty).toBool()) {
-                return;
-            }
+        const bool completed = !music.writeLoading && property(LikeCompletionProperty).toBool();
+        if (!synchronous && completed) {
             if (message == QStringLiteral("已设为喜爱")) {
                 const auto liked = music.songLiked(music.player.current);
                 if (!liked.has_value() || !*liked) {
+                    return;
+                }
+            } else if (message == QStringLiteral("已取消喜爱")) {
+                const auto liked = music.songLiked(music.player.current);
+                if (!liked.has_value() || *liked) {
                     return;
                 }
             } else if (message != music.status) {
@@ -1525,7 +1543,7 @@ void DesktopMiniPlayer::connectMusic() {
             }
         }
         setFeedback(message, feedbackIsError(message));
-        if (!synchronous) {
+        if (!synchronous && completed) {
             const quint64 generation = property(LikeGenerationProperty).toULongLong();
             QTimer::singleShot(0, this, [this, generation] {
                 if (!m_active || !m_likeInFlight || generation != property(LikeGenerationProperty).toULongLong() ||
@@ -1804,6 +1822,41 @@ void DesktopMiniPlayer::requestCover(const QString &url) {
         128);
 }
 
+QString DesktopMiniPlayer::playerRefreshSignature() const {
+    if (!m_engine || !m_engine->app) {
+        return {};
+    }
+    const auto &music = m_engine->app->music;
+    const auto &player = music.player;
+    const QJsonObject &current = player.current;
+    const bool hasTrack = !current.isEmpty();
+    QStringList parts;
+    parts.reserve(20);
+    const auto addString = [&parts](const QString &value) {
+        parts.append(QString::number(value.size()) + QLatin1Char(':') + value);
+    };
+    const auto addBool = [&parts](bool value) { parts.append(value ? QStringLiteral("1") : QStringLiteral("0")); };
+    if (hasTrack) {
+        for (const auto *key : {"provider", "id", "key", "title", "artist", "cover", "kind"}) {
+            addString(current.value(QLatin1String(key)).toString());
+        }
+    } else {
+        parts.append(QStringLiteral("-"));
+    }
+    addBool(hasTrack);
+    addString(player.coverImage);
+    addBool(player.loading);
+    addBool(player.failed);
+    addBool(hasTrack && player.playIntent());
+    parts.append(QString::number(hasTrack ? qint64(player.state.value(QStringLiteral("position")).toDouble()) : 0));
+    parts.append(QString::number(hasTrack ? qint64(player.state.value(QStringLiteral("duration")).toDouble()) : 0));
+    addBool(music.writeLoading);
+    const std::optional<bool> liked = hasTrack ? music.songLiked(current) : std::nullopt;
+    parts.append(!liked.has_value() ? QStringLiteral("u") : (*liked ? QStringLiteral("1") : QStringLiteral("0")));
+    addBool(canLikeCurrent());
+    return parts.join(QLatin1Char('|'));
+}
+
 void DesktopMiniPlayer::refresh() {
     if (!m_engine || !m_engine->app) {
         return;
@@ -1903,10 +1956,10 @@ void DesktopMiniPlayer::refresh() {
     m_likeButton->setVisualState(false, likedKnown && *liked, likedKnown, syncing);
 
     m_status.clear();
-    if (syncing) {
-        m_status = QStringLiteral("同步中…");
-    } else if (!m_feedback.isEmpty()) {
+    if (!m_feedback.isEmpty()) {
         m_status = m_feedback;
+    } else if (syncing) {
+        m_status = QStringLiteral("同步中…");
     } else if (player.loading) {
         m_status = QStringLiteral("加载中…");
     } else if (player.failed) {
@@ -1931,6 +1984,7 @@ void DesktopMiniPlayer::refresh() {
     }
     tooltip += QStringLiteral("\n拖动边缘调整大小 · 拖动空白处移动 · Esc 返回完整播放器");
     setToolTip(tooltip);
+    m_playerRefreshSignature = playerRefreshSignature();
     update();
 }
 

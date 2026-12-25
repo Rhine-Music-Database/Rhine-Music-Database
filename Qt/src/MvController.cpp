@@ -26,18 +26,24 @@ MvController::MvController(Host *host, MusicPlayer *music, QObject *parent, Reso
     }
     // Deliberately no QAudioOutput: the MV must never duplicate the music audio.
     connect(music, &MusicPlayer::changed, this, [this] {
+        if (m_miniPlayerActive) {
+            return;
+        }
         refresh();
         emit playbackChanged();
     });
     connect(host, &Host::preferenceChanged, this,
             [this](const QString &key, const QString &) { preferencesChanged(key); });
     connect(host, &Host::invalidated, this, [this] {
+        if (m_miniPlayerActive) {
+            return;
+        }
         if (m_epoch != m_host->epoch) {
             refresh(true);
         }
     });
     connect(host, &Host::audioSpectrumChanged, this, [this](const QJsonArray &levels) {
-        if (!m_wallpaperAttached || m_quitting) {
+        if (m_miniPlayerActive || !m_wallpaperAttached || m_quitting) {
             return;
         }
         m_spectrum.clear();
@@ -55,6 +61,9 @@ MvController::MvController(Host *host, MusicPlayer *music, QObject *parent, Reso
         handleVideoFailure(QStringLiteral("MV 缓冲超时，请重试"));
     });
     connect(&m_video, &QMediaPlayer::mediaStatusChanged, this, [this] {
+        if (m_miniPlayerActive || m_quitting) {
+            return;
+        }
         if (m_video.mediaStatus() == QMediaPlayer::LoadedMedia) {
             m_video.setActiveAudioTrack(-1);
             m_video.setPosition(videoPosition(audioPosition(), offset(), m_video.duration()));
@@ -68,17 +77,29 @@ MvController::MvController(Host *host, MusicPlayer *music, QObject *parent, Reso
         emit changed();
     });
     connect(&m_video, &QMediaPlayer::hasVideoChanged, this, [this] {
+        if (m_miniPlayerActive || m_quitting) {
+            return;
+        }
         updateVideoWatchdog();
         updateOutput();
         emit changed();
     });
     connect(&m_video, &QMediaPlayer::errorOccurred, this, [this](QMediaPlayer::Error error, const QString &) {
+        if (m_miniPlayerActive || m_quitting) {
+            return;
+        }
         if (error != QMediaPlayer::NoError && !m_video.source().isEmpty()) {
             handleVideoFailure(QStringLiteral("MV 播放失败，请重试"), error != QMediaPlayer::AccessDeniedError);
         }
     });
     const auto displayChanged = [this] {
+        if (m_miniPlayerActive) {
+            return;
+        }
         QTimer::singleShot(0, this, [this] {
+            if (m_miniPlayerActive) {
+                return;
+            }
             applyPresentation();
             emit screensChanged();
         });
@@ -98,6 +119,9 @@ MvController::MvController(Host *host, MusicPlayer *music, QObject *parent, Reso
     connect(qGuiApp, &QCoreApplication::aboutToQuit, this, &MvController::hideForQuit);
     m_desktopTimer.setInterval(2000);
     connect(&m_desktopTimer, &QTimer::timeout, this, [this] {
+        if (m_miniPlayerActive || m_quitting) {
+            return;
+        }
         if (!m_wallpaperAttached || !m_desktop.healthy()) {
             applyPresentation();
         }
@@ -151,8 +175,16 @@ void MvController::attachVideo(QVideoSink *sink) {
 
 void MvController::setWallpaperWindow(QWindow *window) {
     m_wallpaperWindow = window;
-    connect(window, &QWindow::widthChanged, this, &MvController::desktopGeometryChanged);
-    connect(window, &QWindow::heightChanged, this, &MvController::desktopGeometryChanged);
+    connect(window, &QWindow::widthChanged, this, [this] {
+        if (!m_miniPlayerActive && !m_quitting) {
+            emit desktopGeometryChanged();
+        }
+    });
+    connect(window, &QWindow::heightChanged, this, [this] {
+        if (!m_miniPlayerActive && !m_quitting) {
+            emit desktopGeometryChanged();
+        }
+    });
     applyPresentation();
 }
 
@@ -220,7 +252,49 @@ void MvController::setOpacity(double opacity) {
     emit changed();
 }
 
+void MvController::reconcilePreferences() {
+    if (!m_preferencesPending || m_miniPlayerActive) {
+        return;
+    }
+    m_preferencesPending = false;
+    const bool enabled = m_host->preference("mv-auto") == "on";
+    if (m_enabled != enabled) {
+        m_enabled = enabled;
+        if (!enabled) {
+            m_openTrack.reset();
+        }
+    }
+    bool ok = false;
+    const auto value = m_host->preference("mv-opacity").toInt(&ok);
+    m_opacity = ok ? std::clamp(value / 100., .2, 1.) : 1.;
+    if (m_window) {
+        m_window->setOpacity(m_opacity);
+    }
+    if (m_wallpaperWindow) {
+        m_wallpaperWindow->setOpacity(m_opacity);
+    }
+    const bool wallpaper = wallpaperSupported() && m_host->preference("mv-mode") == "wallpaper";
+    if (m_wallpaper != wallpaper) {
+        m_wallpaper = wallpaper;
+        if (m_wallpaper) {
+            m_locked = false;
+            if (m_window && m_window->visibility() == QWindow::FullScreen) {
+                m_window->showNormal();
+            }
+        } else if (m_enabled && m_window) {
+            m_window->showNormal();
+        }
+    }
+    m_screenName = m_host->preference("mv-screen");
+}
+
 void MvController::preferencesChanged(const QString &key) {
+    if (m_miniPlayerActive) {
+        if (key == "mv-auto" || key == "mv-opacity" || key == "mv-mode" || key == "mv-screen") {
+            m_preferencesPending = true;
+        }
+        return;
+    }
     if (key == "mv-auto") {
         setEnabled(m_host->preference(key) == "on");
     } else if (key == "mv-opacity") {
@@ -321,6 +395,11 @@ void MvController::setMiniPlayerActive(bool active) {
     }
     m_miniPlayerActive = active;
     if (active) {
+        ++m_generation;
+        ++m_sourceGeneration;
+        m_timer.stop();
+        m_recoveryTimer.stop();
+        m_videoWatchdog.stop();
         m_mvVisibilityBeforeMini = QWindow::Hidden;
         if (m_window && m_window->isVisible()) {
             m_mvVisibilityBeforeMini = m_window->visibility();
@@ -335,6 +414,11 @@ void MvController::setMiniPlayerActive(bool active) {
         m_desktop.setVisible(false);
         updateOutput();
     } else {
+        reconcilePreferences();
+        if (m_pendingRehearsal) {
+            m_rehearsal = std::move(*m_pendingRehearsal);
+            m_pendingRehearsal.reset();
+        }
         applyPresentation();
         if (m_window && m_enabled && !m_wallpaper && m_mvVisibilityBeforeMini != QWindow::Hidden) {
             if (m_mvVisibilityBeforeMini == QWindow::FullScreen) {
@@ -346,10 +430,8 @@ void MvController::setMiniPlayerActive(bool active) {
             }
         }
         m_mvVisibilityBeforeMini = QWindow::Hidden;
-        if (m_resumeVideoAfterMini && m_enabled) {
-            m_video.play();
-        }
         m_resumeVideoAfterMini = false;
+        refresh(true);
     }
     emit changed();
 }
@@ -422,6 +504,9 @@ void MvController::updateOutput() {
 }
 
 void MvController::updateDesktopControls() {
+    if (m_quitting || m_miniPlayerActive) {
+        return;
+    }
     const bool visible = m_wallpaperAttached && ready() && !m_quitting;
     // The karaoke stage also provides transport when there is no video to decode.
     if (visible || (m_enabled && rehearsalActive() && !m_quitting)) {
@@ -680,7 +765,7 @@ int MvController::qualityIndex() const {
 
 void MvController::setQualityIndex(int index) {
     if (m_resolutions.size() < 2 || index < 0 || index > m_resolutions.size() ||
-        index == qualityIndex() || !m_enabled || m_quitting) {
+        index == qualityIndex() || !m_enabled || m_quitting || m_miniPlayerActive) {
         return;
     }
     auto request = m_videoRequest;
@@ -697,7 +782,7 @@ void MvController::retry() {
 }
 
 void MvController::refresh(bool force, bool bypassCache) {
-    if (m_quitting) {
+    if (m_quitting || m_miniPlayerActive) {
         return;
     }
     if (m_openTrack) {
@@ -762,7 +847,7 @@ void MvController::refresh(bool force, bool bypassCache) {
         m_versionStatus = QStringLiteral("正在查找视频版本…");
         m_versionsResolve(track, [owner = QPointer(this), generation, epoch, track](MusicReply reply) {
             if (!owner || owner->m_generation != generation || owner->m_host->epoch != epoch ||
-                !owner->m_enabled) {
+                !owner->m_enabled || owner->m_miniPlayerActive) {
                 return;
             }
             if (reply.ok() && reply.value.isObject()) {
@@ -795,6 +880,9 @@ void MvController::refresh(bool force, bool bypassCache) {
 }
 
 void MvController::selectVideo(QJsonObject track, bool bypassCache) {
+    if (m_quitting || m_miniPlayerActive) {
+        return;
+    }
     m_recoveryTimer.stop();
     m_recoveryAttempts = 0;
     m_videoRequest = std::move(track);
@@ -802,6 +890,9 @@ void MvController::selectVideo(QJsonObject track, bool bypassCache) {
 }
 
 void MvController::clearVideoSource() {
+    if (m_miniPlayerActive && !m_quitting) {
+        return;
+    }
     m_error = true;
     m_timer.stop();
     m_videoWatchdog.stop();
@@ -815,6 +906,9 @@ void MvController::clearVideoSource() {
 }
 
 void MvController::updateVideoWatchdog() {
+    if (m_quitting || m_miniPlayerActive) {
+        return;
+    }
     const auto status = m_video.mediaStatus();
     const bool waiting = status == QMediaPlayer::LoadingMedia || status == QMediaPlayer::StalledMedia ||
                          (status == QMediaPlayer::LoadedMedia && !m_video.hasVideo());
@@ -826,7 +920,7 @@ void MvController::updateVideoWatchdog() {
 }
 
 void MvController::handleVideoFailure(const QString &message, bool retryable, int retryAfterMs) {
-    if (!m_enabled || m_quitting || m_videoRequest.isEmpty() || m_error) {
+    if (!m_enabled || m_quitting || m_miniPlayerActive || m_videoRequest.isEmpty() || m_error) {
         return;
     }
     m_error = true;
@@ -844,7 +938,7 @@ void MvController::handleVideoFailure(const QString &message, bool retryable, in
 }
 
 void MvController::resolveVideo(bool bypassCache) {
-    if (!m_enabled || m_quitting || m_epoch != m_host->epoch || m_videoRequest.isEmpty()) {
+    if (!m_enabled || m_quitting || m_miniPlayerActive || m_epoch != m_host->epoch || m_videoRequest.isEmpty()) {
         return;
     }
     const auto generation = m_generation;
@@ -857,7 +951,8 @@ void MvController::resolveVideo(bool bypassCache) {
     emit changed();
     const auto valid = [owner = QPointer(this), generation, epoch, sourceGeneration] {
         return owner && owner->m_generation == generation && owner->m_sourceGeneration == sourceGeneration &&
-               owner->m_host->epoch == epoch && owner->m_enabled && !owner->m_quitting;
+               owner->m_host->epoch == epoch && owner->m_enabled && !owner->m_quitting &&
+               !owner->m_miniPlayerActive;
     };
     auto onResolved = [this, valid](MusicReply reply) {
         if (!valid()) {
@@ -924,6 +1019,10 @@ double MvController::audioPosition() const {
 }
 
 void MvController::setRehearsalClock(RehearsalClock clock) {
+    if (m_miniPlayerActive) {
+        m_pendingRehearsal = std::move(clock);
+        return;
+    }
     m_rehearsal = std::move(clock);
     if (m_enabled && !m_quitting && (m_wallpaperAttached || m_rehearsal.position)) {
         m_controlsTimer.start();
@@ -942,6 +1041,9 @@ QString MvController::fullscreenScreen() const {
 }
 
 void MvController::sync() {
+    if (m_quitting || m_miniPlayerActive) {
+        return;
+    }
     const bool follows = followsAudio();
     const bool rehearsal = rehearsalActive();
     const double position = follows ? m_music->state["position"].toDouble() : 0.;
