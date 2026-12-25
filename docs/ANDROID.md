@@ -15,7 +15,7 @@ Flutter `EntryActivity` 是唯一 Launcher，负责模式选择与启动交接�
 
 | 依赖 | 要求 |
 | --- | --- |
-| Flutter / Dart | Flutter 3.47.x、Dart 3.13.x；CI 固定 Flutter `3.47.8` |
+| Flutter / Dart | Flutter 3.50.x、Dart 3.14.x；CI 固定 Flutter `3.50.4` |
 | Qt 6.12.1 Android kit | `RHINE_ANDROID_QT`，或仓库固定提交交叉编译到 `output/dependencies/qt-android` |
 | 宿主 Qt | 供 moc/rcc/qmlcachegen/androiddeployqt 使用；`QT_ROOT_DIR` / `RHINE_HOST_QT`，缺省 `/usr`，版本须与 Android kit 一致 |
 | Android SDK | `platforms;android-36`、`build-tools`；`ANDROID_SDK_ROOT` / `ANDROID_HOME` 可覆盖 |

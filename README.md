@@ -180,7 +180,7 @@ Flutter 入口（lib/main.dart / lib/android_entrypoints.dart）
 
 ### 通用前置条件
 
-- Flutter 3.47.x / Dart 3.13.x；CI 固定 Flutter `3.47.8`
+- Flutter 3.50.x / Dart 3.14.x；CI 固定 Flutter `3.50.4`
 - Node.js 与 npm，先执行 `npm ci`
 - Python 3、CMake 3.24+ 与 Ninja
 - Android/Linux 分别使用各自的 Qt 6.12.1 kit

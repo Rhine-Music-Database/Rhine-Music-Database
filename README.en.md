@@ -133,7 +133,7 @@ Flutter entry (lib/main.dart / lib/android_entrypoints.dart)
 
 ### Common Requirements
 
-- Flutter 3.47.x / Dart 3.13.x; CI pins Flutter `3.47.8`
+- Flutter 3.50.x / Dart 3.14.x; CI pins Flutter `3.50.4`
 - Node.js and npm; run `npm ci`
 - Python 3, CMake 3.24+, and Ninja
 - Qt 6.12.1 for the relevant Android or Linux target

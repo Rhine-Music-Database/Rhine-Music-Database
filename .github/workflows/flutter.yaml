@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  FLUTTER_VERSION: '3.47.8'
+  FLUTTER_VERSION: '3.50.4'
   # 固定 SDK / NDK 根，setup-android 与 Gradle 读同一份。
   ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
   ANDROID_HOME: /usr/local/lib/android/sdk

@@ -9,7 +9,7 @@
 
 ## 前置条件
 
-- Flutter 3.47.x / Dart 3.13.x（CI 固定 Flutter `3.47.8`）
+- Flutter 3.50.x / Dart 3.14.x（CI 固定 Flutter `3.50.4`）
 - Flutter Linux 桌面工具链：`clang`、CMake 3.24+、Ninja、`pkg-config`、`build-essential`、`file`、`binutils`
 - GTK 3 与 X11/Wayland 客户端开发包：`libgtk-3-dev`、`libxkbcommon-dev`、`libxkbcommon-x11-dev`、`libxcb-cursor0`
 - GStreamer 1.x 开发包：`gstreamer-1.0`、`gstreamer-app-1.0`、`gstreamer-video-1.0`；运行时还需基础、HTTP 与 H.264 解码插件（如 `gst-plugins-base`、`gst-plugins-good`、`gst-libav`）
