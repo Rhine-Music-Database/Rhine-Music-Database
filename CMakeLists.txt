@@ -1668,6 +1668,25 @@ qt_add_executable(RhineSpectrumRegression Qt/tests/SpectrumChecks.cpp)
 target_include_directories(RhineSpectrumRegression PRIVATE Qt/src)
 target_link_libraries(RhineSpectrumRegression PRIVATE RhineCore)
 add_test(NAME qt_spectrum_regression COMMAND RhineSpectrumRegression)
+
+# Fence-only acquire 純狀態機回歸（header-only，不需要 GPU 或顯示視窗）。
+find_package(Vulkan QUIET)
+if(TARGET Vulkan::Vulkan OR Vulkan_INCLUDE_DIR)
+    qt_add_executable(RhineVulkanAcquireStateTests Qt/tests/VulkanAcquireStateTests.cpp)
+    target_include_directories(RhineVulkanAcquireStateTests PRIVATE Qt/src)
+    if(Vulkan_INCLUDE_DIR)
+        target_include_directories(RhineVulkanAcquireStateTests PRIVATE "${Vulkan_INCLUDE_DIR}")
+    endif()
+    target_link_libraries(RhineVulkanAcquireStateTests PRIVATE Qt6::Core)
+    if(TARGET Vulkan::Vulkan)
+        target_link_libraries(RhineVulkanAcquireStateTests PRIVATE Vulkan::Vulkan)
+    endif()
+    if(MSVC)
+        target_compile_options(RhineVulkanAcquireStateTests PRIVATE /utf-8)
+    endif()
+    add_test(NAME qt_vulkan_acquire_state_regression COMMAND RhineVulkanAcquireStateTests)
+endif()
+
 if(WIN32)
     # Explicit desktop integration probe; default CTest must never alter the user's desktop.
     qt_add_executable(RhineWallpaperProbe Qt/tests/WallpaperChecks.cpp Qt/src/DesktopWallpaper.cpp
