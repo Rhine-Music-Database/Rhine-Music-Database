@@ -95,6 +95,7 @@ Rhine Music Database 提供插件化多来源检索、账号登录、播放、�
 | macOS        | `output/RHINE MUSIC DATABASE.app`                            |
 | Windows      | `output/RhineMusicDatabase-<版本或提交号>-Windows-x64-Setup.exe` |
 | Linux        | `output/RhineMusicDatabase-<版本或提交号>-Linux-x86_64.AppImage` |
+| Linux（NixOS） | `result/bin/RhineMusicDatabase`                              |
 | iOS / iPadOS | `output/RhineMusicDatabase-<版本或提交号>-ios-unsigned.ipa`      |
 
 > [!WARNING]
@@ -224,21 +225,25 @@ npm run share
 
 - **Windows x64：** Inno Setup 安装程序（`.exe`），支持 D3D12 / FidelityFX FSR3。WASAPI 音频处理依赖稳定版 Rust（rustup），构建前运行 `rustup target add x86_64-pc-windows-msvc`。
 - **macOS：** 使用 Xcode 工具链构建与打包。Apple 音频处理依赖稳定版 Rust（rustup），macOS 需要宿主目标，iOS 真机运行 `rustup target add aarch64-apple-ios`，Apple Silicon 模拟器运行 `rustup target add aarch64-apple-ios-sim`。
-- **Linux x86_64：** AppImage，默认采用 DwarFS 压缩；另支持 NixOS 原生构建（`nix-build`）。
+- **Linux x86_64：** AppImage，默认采用 DwarFS 压缩；另支持 NixOS 原生构建（见下文）。
 - **iOS / iPadOS：** `npm run build:ios`，生成待签名的 IPA。
 
 Android（Flutter）版本已拆分至独立仓库维护，本仓库仅维护基于 Qt / C++ 的 Windows、macOS、Linux 与 iOS / iPadOS 版本。
 
 iOS / iPadOS 构建需要对应的 Qt kit、Xcode 及平台工具链。Windows 和 Linux 上的 FSR3 依赖相应子模块。macOS 与 iOS 使用 Metal 路径，无需构建 FidelityFX SDK。
 
+### NixOS 原生构建
 
-**Nix-build命令:**
+在 NixOS 或其他已安装 Nix 的 Linux 环境中，仓库提供本地 `package.nix` 与 `default.nix`，可直接构建原生桌面程序，不依赖 Git 子模块，也不会生成 AppImage：
 
-```
-git clone --recurse-submodules https://github.com/Rhine-Music-Database/Rhine-Music-Database
-cd Rhine-Music-Database/
+```sh
+git clone https://github.com/Rhine-Music-Database/Rhine-Music-Database
+cd Rhine-Music-Database
 nix-build --cores 6
+./result/bin/RhineMusicDatabase
 ```
+
+Nix 构建使用 nixpkgs 提供的 Qt、Node.js 和 FFmpeg，默认关闭 FidelityFX / FSR3 / 帧生成，保留普通 Vulkan 与 OpenGL 渲染路径。构建范围、测试方式、代理设置和资源许可说明见 [NIX.md](NIX.md)。
 
 ### 发行配置
 

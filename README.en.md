@@ -95,6 +95,7 @@ Download the installer for your platform from [GitHub Releases](https://github.c
 | macOS        | `output/RHINE MUSIC DATABASE.app`                            |
 | Windows      | `output/RhineMusicDatabase-<version-or-commit>-Windows-x64-Setup.exe` |
 | Linux        | `output/RhineMusicDatabase-<version-or-commit>-Linux-x86_64.AppImage` |
+| Linux (NixOS) | `result/bin/RhineMusicDatabase`                             |
 | iOS / iPadOS | `output/RhineMusicDatabase-<version-or-commit>-ios-unsigned.ipa` |
 
 > [!WARNING]
@@ -224,21 +225,25 @@ npm run share
 
 - **Windows x64:** Inno Setup installer (`.exe`), with D3D12 / FidelityFX FSR3 support. WASAPI audio processing requires stable Rust (`rustup`); run `rustup target add x86_64-pc-windows-msvc` before building.
 - **macOS:** Built and packaged with the Xcode toolchain. Apple audio processing requires stable Rust (`rustup`): macOS uses the host target; for physical iOS devices run `rustup target add aarch64-apple-ios`, and for Apple Silicon simulators run `rustup target add aarch64-apple-ios-sim`.
-- **Linux x86_64:** AppImage, compressed with DwarFS by default; native NixOS builds (`nix-build`) are also supported.
+- **Linux x86_64:** AppImage, compressed with DwarFS by default; native NixOS builds are also supported (see below).
 - **iOS / iPadOS:** `npm run build:ios`, generating an unsigned IPA.
 
 The Android (Flutter) version has been split into a separate repository; this repository maintains only the Qt / C++ versions for Windows, macOS, Linux, and iOS / iPadOS.
 
 Building for iOS / iPadOS requires the corresponding Qt kit, Xcode, and platform toolchain. FSR3 on Windows and Linux depends on the corresponding submodules. macOS and iOS use the Metal pipeline and do not require building FidelityFX SDK.
 
+### Native NixOS Build
 
-**Nix build command:**
+On NixOS or another Linux environment with Nix installed, the repository includes `package.nix` and `default.nix` for a native desktop build. It does not require Git submodules and does not produce an AppImage:
 
-```
-git clone --recurse-submodules https://github.com/Rhine-Music-Database/Rhine-Music-Database
-cd Rhine-Music-Database/
+```sh
+git clone https://github.com/Rhine-Music-Database/Rhine-Music-Database
+cd Rhine-Music-Database
 nix-build --cores 6
+./result/bin/RhineMusicDatabase
 ```
+
+The Nix build uses Qt, Node.js, and FFmpeg from nixpkgs. FidelityFX / FSR3 / frame generation are disabled by default, while the standard Vulkan and OpenGL rendering paths remain available. See [NIX.md](NIX.md) for build scope, tests, proxy configuration, and resource-license notes.
 
 ### Distribution Configuration
 
