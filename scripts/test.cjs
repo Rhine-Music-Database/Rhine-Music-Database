@@ -41,6 +41,7 @@ function run(command, args, env = {}) {
 run(python, ['scripts/check-qt-project.py']);
 run(process.execPath, ['scripts/check-music-upstream.cjs']);
 run(process.execPath, ['--test', 'scripts/test-distribution.cjs']);
+run(process.execPath, ['--test', 'scripts/test-startup-voice-loudness.cjs']);
 run(process.execPath, ['--test', 'scripts/test-ffmpeg-decoders.cjs']);
 run(process.execPath, ['--test', 'scripts/test-ios-bridge-plugin.cjs']);
 run(process.execPath, ['--test', 'scripts/test-plugin-registry.cjs']);
