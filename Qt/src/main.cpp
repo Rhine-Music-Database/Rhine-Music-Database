@@ -877,7 +877,11 @@ int main(int argc, char **argv) {
     if (test) {
 #if !RHINE_MOBILE
         if (args.contains("--portrait-frost-blur")) {
-            return Engine::runPortraitFrostBlurChecks(root) ? 0 : 1;
+            const auto result = Engine::runPortraitFrostBlurChecks(root);
+            if (result == Engine::PortraitFrostBlurResult::Passed) {
+                return 0;
+            }
+            return result == Engine::PortraitFrostBlurResult::Skipped ? 77 : 1;
         }
         if (args.contains("--login-input")) {
             QTemporaryDir storage;

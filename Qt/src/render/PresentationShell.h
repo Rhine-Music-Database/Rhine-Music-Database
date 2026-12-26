@@ -125,6 +125,8 @@ class PresentationShell : public QObject {
     bool ensureCompositeResources();
     QRhiShaderResourceBindings *bindingsFor(QRhiTexture *base, QRhiTexture *overlay);
     bool recreateSwapchain();
+    /// 记一次“重建了仍没有新帧上屏”的真实失败；超过阈值即判死并返回 true。
+    bool noteRecreateFailure();
     void syncSizes();
     /// 帧外准备：按最新输入重建上下文并写入相机参数。必须在 beginOffscreenFrame 之前。
     bool armFrameGeneration();
