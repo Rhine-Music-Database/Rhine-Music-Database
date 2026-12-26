@@ -1356,13 +1356,19 @@ if(APPLE)
     set(RHINE_OFFLINE_QPA cocoa)
 endif()
 if(NOT IOS)
+    set(RHINE_PORTRAIT_FROST_BLUR_QPA ${RHINE_OFFLINE_QPA})
+    if(WIN32)
+        # 参考渲染需要原生 Windows QPA 才能建立 Vulkan 实例；offscreen 插件不支持 Vulkan。
+        set(RHINE_PORTRAIT_FROST_BLUR_QPA windows)
+    endif()
     add_test(NAME qt_portrait_frost_blur_regression
              COMMAND RhineMusicDatabase --self-test --portrait-frost-blur)
     set_tests_properties(
         qt_portrait_frost_blur_regression
         PROPERTIES
+            SKIP_RETURN_CODE 77
             ENVIRONMENT
-            "QT_QPA_PLATFORM=${RHINE_OFFLINE_QPA};RHINE_RESOURCES=${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
+            "QT_QPA_PLATFORM=${RHINE_PORTRAIT_FROST_BLUR_QPA};RHINE_RESOURCES=${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
 endif()
 set_tests_properties(
     qt_offline
