@@ -176,6 +176,8 @@ void NativeHud::playerPanel(double x, double y, double width) {
     m_queueArtwork->show(m_music->provider + ":" + QString::number(m_music->accountGeneration()) + ":queue",
                          {});
     queueOffset = std::clamp(queueOffset, 0, PlaybackQueueCard::maximumOffset(player.queue.size()));
+    const int queueReach = PlaybackQueueCard::maximumOffset(int(player.queue.size()));
+    const double queueShift = m_queueRowScroll.sync(queueOffset, 56., queueReach);
     PlaybackQueueCard::Model model;
     model.bounds = {x, y, width, 836};
     model.tracks = player.queue.items();
@@ -185,10 +187,12 @@ void NativeHud::playerPanel(double x, double y, double width) {
     model.status = player.status;
     model.currentIndex = player.queue.indexOf(player.current);
     model.offset = queueOffset;
+    model.rowShift = queueShift;
     model.playing = player.state["playing"].toBool();
     model.dark = dark || frame["glassCase"].toBool();
     model.glass = frame["glassCase"].toBool();
     model.image = [this](QString url) { return m_queueArtwork ? m_queueArtwork->image(url) : QString(); };
+    const QRectF rowClip(x + 53, y + 358, width - 106, PlaybackQueueCard::VisibleRows * 56.);
     PlaybackQueueCard::Canvas canvas;
     canvas.fill = [this](double left, double top, double w, double h, QJsonArray color) {
         fill(left, top, w, h, color);
@@ -198,7 +202,17 @@ void NativeHud::playerPanel(double x, double y, double width) {
     canvas.fit = [this](QString value, double size, double w, QString weight) {
         return fit(value, size, w, weight);
     };
-    canvas.hit = [this](double left, double top, double w, double h, QString action, QString label) {
+    canvas.hit = [this, rowClip](double left, double top, double w, double h, QString action,
+                                QString label) {
+        if (action.startsWith(QStringLiteral("player:queue:")) ||
+            action.startsWith(QStringLiteral("player:remove:"))) {
+            const auto visible = QRectF(left, top, w, h).intersected(rowClip);
+            if (visible.isEmpty()) {
+                return;
+            }
+            hit(visible.x(), visible.y(), visible.width(), visible.height(), action, label);
+            return;
+        }
         hit(left, top, w, h, action, label);
     };
     canvas.image = [this](QString key, double left, double top, double w, double h) {
@@ -211,16 +225,21 @@ void NativeHud::playerPanel(double x, double y, double width) {
     canvas.centered = [this](QRectF rect, QString value, double size, QString weight, QJsonArray color) {
         controlLabel(rect, value, size, weight, color);
     };
+    canvas.save = [this] { save(); };
+    canvas.clip = [this](double left, double top, double w, double h) { clip(left, top, w, h); };
+    canvas.restore = [this] { restore(); };
     m_queueScrollRail = player.queue.size() > PlaybackQueueCard::VisibleRows
                             ? PlaybackQueueCard::scrollRail(model)
                             : QRectF();
     m_queueScrollThumb = QRectF();
+    const double queueFraction =
+        queueReach > 0 ? std::clamp((queueOffset * 56. + queueShift) / (queueReach * 56.), 0., 1.) : 0.;
+    model.railFraction = queueReach > 0 ? queueFraction : -1.;
     if (!m_queueScrollRail.isEmpty()) {
         const int count = int(player.queue.size());
-        const int reach = PlaybackQueueCard::maximumOffset(count);
         const double thumbHeight = std::clamp(
             m_queueScrollRail.height() * PlaybackQueueCard::VisibleRows / double(count), 28., 40.);
-        const double travel = reach > 0 ? std::clamp(double(queueOffset) / reach, 0., 1.) : 0.;
+        const double travel = queueFraction;
         m_queueScrollThumb =
             QRectF(m_queueScrollRail.x(),
                    m_queueScrollRail.top() + travel * (m_queueScrollRail.height() - thumbHeight),
@@ -229,6 +248,9 @@ void NativeHud::playerPanel(double x, double y, double width) {
     if (m_responsive.compact()) {
         m_responsive.setQueue(model);
         return;
+    }
+    if (!m_queueScrollRail.isEmpty() && !m_queueScrollThumb.isEmpty() && queueReach > 0) {
+        registerRail(HudRail::Queue, m_queueScrollRail, m_queueScrollThumb, queueReach * 56., 56.);
     }
     PlaybackQueueCard::paint(model, canvas);
 }
@@ -244,4 +266,5 @@ void NativeHud::scrollQueueRailTo(double y) {
                        std::max(1., m_queueScrollRail.height() - m_queueScrollThumb.height()),
                    0., 1.);
     queueOffset = std::clamp(int(std::lround(fraction * reach)), 0, reach);
+    m_queueRowScroll.reset();
 }

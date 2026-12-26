@@ -366,6 +366,10 @@ void NativeHud::libraryResultList(double x, double y, double width) {
     const auto track = QRectF(railX, railTop, 3, railHeight);
     const auto rail =
         HudScroll::rail(track, savedRowCount * ResultRowHeight, viewport.height(), savedScroll, 30.);
+    if (rail.visible) {
+        registerRail(HudRail::Saved, rail.track, rail.thumb,
+                     HudScroll::maximum(savedRowCount * ResultRowHeight, viewport.height()));
+    }
     fill(track.x(), track.y(), track.width(), track.height(), faintInk(ink(), 0.10));
     if (rail.visible) {
         fill(rail.thumb.x(), rail.thumb.y(), rail.thumb.width(), rail.thumb.height(), faintInk(ink(), 0.45));

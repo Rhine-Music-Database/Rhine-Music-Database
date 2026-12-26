@@ -76,6 +76,8 @@ struct Model {
     QString hint;
     double scrollFraction = -1;
     double scrollThumb = 0;
+    // 连续滚动时行内容上移的小数像素；轨道仍沿用原来的比例语义。
+    double rowShift = 0;
 };
 struct Canvas {
     std::function<void(double, double, double, double, QJsonArray)> fill;
@@ -86,6 +88,9 @@ struct Canvas {
     std::function<void(double, double, double, double, QString, QString)> hit;
     std::function<void(QString, double, double, double, double)> image;
     std::function<void(QRectF, QJsonArray, HudUi::Shape)> surface;
+    std::function<void()> save;
+    std::function<void(double, double, double, double)> clip;
+    std::function<void()> restore;
 };
 QRectF searchBounds(double trackLeft, double trackWidth);
 void paint(const Model &model, const Canvas &canvas);

@@ -58,6 +58,79 @@ inline double applyWheel(double offset, double contentHeight, double viewportHei
     return clampOffset(offset + movement, contentHeight, viewportHeight);
 }
 
+/** 以像素为单位维护行列表的连续位置：外部仍读写整数行偏移，绘制时用 shift() 平移小数部分。
+ * sync()/scrollBy() 写回字段，因此拖拽轨道、分页与持久化仍沿用原有整数语义。 */
+struct RowScroll {
+    double position = 0.;
+    double rowHeight = 0.;
+    int offset = 0;
+    bool ready = false;
+
+    void reset() {
+        position = 0.;
+        rowHeight = 0.;
+        offset = 0;
+        ready = false;
+    }
+
+    double shift() const {
+        return ready && rowHeight > 0. ? position - offset * rowHeight : 0.;
+    }
+
+    /** 返回像素位移的小数部分。字段被外部改过（排序、分页、按钮翻页、测试直接写值）时以字段为准。 */
+    double sync(int &field, double newRowHeight, int maxOffset) {
+        if (newRowHeight <= 0. || maxOffset <= 0) {
+            ready = newRowHeight > 0.;
+            rowHeight = newRowHeight;
+            offset = field = 0;
+            position = 0.;
+            return 0.;
+        }
+        if (!ready || rowHeight != newRowHeight) {
+            ready = true;
+            rowHeight = newRowHeight;
+            offset = field;
+            position = offset * rowHeight;
+        } else if (field != offset) {
+            offset = field;
+            position = offset * rowHeight;
+        }
+        const double maxPixels = maxOffset * rowHeight;
+        position = std::clamp(position, 0., maxPixels);
+        offset = std::clamp(int(std::floor(position / rowHeight + 1e-7)), 0, maxOffset);
+        field = offset;
+        return shift();
+    }
+
+    double scrollBy(double pixels, int maxOffset, int &field) {
+        if (!ready || rowHeight <= 0. || maxOffset <= 0) {
+            field = 0;
+            offset = 0;
+            position = 0.;
+            return 0.;
+        }
+        const double maxPixels = maxOffset * rowHeight;
+        position = std::clamp(position + pixels, 0., maxPixels);
+        offset = std::clamp(int(std::floor(position / rowHeight + 1e-7)), 0, maxOffset);
+        field = offset;
+        return shift();
+    }
+
+    double seek(double target, int maxOffset, int &field) {
+        if (!ready || rowHeight <= 0. || maxOffset <= 0) {
+            field = 0;
+            offset = 0;
+            position = 0.;
+            return 0.;
+        }
+        position = std::clamp(target, 0., maxOffset * rowHeight);
+        offset = std::clamp(int(std::floor(position / rowHeight + 1e-7)), 0, maxOffset);
+        field = offset;
+        return shift();
+    }
+};
+
+
 struct VisibleRange {
     int first = 0;
     int last = -1;

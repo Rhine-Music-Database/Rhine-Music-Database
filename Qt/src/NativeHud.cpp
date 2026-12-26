@@ -15,6 +15,7 @@
 #include <QColor>
 #include <QImage>
 #include <QJsonDocument>
+#include <QScopedValueRollback>
 #include <QUrl>
 #include "MusicDiscover.h"
 #include "DiscoverArtwork.h"
@@ -921,6 +922,158 @@ void NativeHud::drawLandscapePage(double width) {
     }
 }
 
+void NativeHud::clearRails() {
+    for (auto &entry : m_rails) {
+        entry = HudRail::Entry{};
+    }
+}
+
+void NativeHud::registerRail(int id, const QRectF &track, const QRectF &thumb, double maximum,
+                             double rowHeight) {
+    if (id <= HudRail::None || id >= HudRail::Count) {
+        return;
+    }
+    auto &entry = m_rails[id];
+    if (track.isEmpty() || thumb.isEmpty() || maximum <= 0.) {
+        entry = HudRail::Entry{};
+        return;
+    }
+    entry.track = track;
+    entry.thumb = thumb;
+    entry.maximum = maximum;
+    entry.rowHeight = rowHeight;
+    // 以当前实际绘制层为准：模态打开时仍会先绘制底层详情页，不能把这些轨道误标为模态层。
+    entry.modal = m_drawingModal;
+    entry.valid = true;
+}
+
+int NativeHud::railAt(double x, double y) const {
+    const bool modalLayer = !modal.isEmpty();
+    for (int id = 1; id < HudRail::Count; ++id) {
+        const auto &entry = m_rails[id];
+        if (!entry.valid || entry.modal != modalLayer) {
+            continue;
+        }
+        if (entry.track.adjusted(-10, -6, 10, 6).contains(x, y)) {
+            return id;
+        }
+    }
+    return HudRail::None;
+}
+
+QRectF NativeHud::railThumbRect(int id) const {
+    if (id <= HudRail::None || id >= HudRail::Count || !m_rails[id].valid) {
+        return {};
+    }
+    return m_rails[id].thumb;
+}
+
+void NativeHud::scrollRailTo(int id, double y) {
+    if (id <= HudRail::None || id >= HudRail::Count) {
+        return;
+    }
+    const auto &entry = m_rails[id];
+    if (!entry.valid || entry.track.isEmpty()) {
+        return;
+    }
+    const double fraction = std::clamp(
+        (y - entry.track.top()) / std::max(1., entry.track.height() - entry.thumb.height()), 0., 1.);
+    const double target = fraction * entry.maximum;
+    const auto seekRows = [&](HudScroll::RowScroll &state, int &field, int &reachOut) {
+        if (entry.rowHeight <= 0. || entry.maximum <= 0.) {
+            return;
+        }
+        const int reach = int(std::lround(entry.maximum / entry.rowHeight));
+        reachOut = reach;
+        state.sync(field, entry.rowHeight, reach);
+        state.seek(target, reach, field);
+    };
+    switch (id) {
+    case HudRail::Queue: {
+        int ignored = 0;
+        seekRows(m_queueRowScroll, queueOffset, ignored);
+        break;
+    }
+    case HudRail::Comments:
+        scrollCommentsRailTo(y);
+        break;
+    case HudRail::Album:
+        scrollAlbumRailTo(y);
+        break;
+    case HudRail::Body:
+        scrollBodyRailTo(y);
+        break;
+    case HudRail::Card:
+    {
+        const int previous = trackOffset;
+        seekRows(m_cardRowScroll, trackOffset, m_cardScrollReach);
+        loadDetailAfterScroll(previous);
+        break;
+    }
+    case HudRail::Settings:
+        settingsScroll = std::clamp(target, 0., entry.maximum);
+        break;
+    case HudRail::DesktopLyrics:
+        desktopLyricsScroll = std::clamp(target, 0., entry.maximum);
+        break;
+    case HudRail::Saved:
+    {
+        const double previous = savedScroll;
+        savedScroll = std::clamp(target, 0., entry.maximum);
+        if (savedScroll > previous && savedScroll >= savedScrollMaximum() - 160. &&
+            !m_music->sourceLoading() && m_music->hasMore[musicCollection]) {
+            m_music->loadMoreSource(musicCollection);
+        }
+        break;
+    }
+    case HudRail::Search:
+    case HudRail::SearchSpotlight:
+    {
+        const bool compactSpotlight = id == HudRail::SearchSpotlight && compactSearchOpen();
+        const double previous = compactSpotlight ? m_responsive.searchOffset() : searchScroll;
+        if (compactSpotlight) {
+            m_responsive.setSearchOffset(target);
+            searchScroll = std::clamp(m_responsive.searchOffset(), 0., entry.maximum);
+        } else {
+            searchScroll = std::clamp(target, 0., entry.maximum);
+        }
+        if (searchScroll > previous) {
+            loadMoreSearchNearEnd();
+        }
+        break;
+    }
+    case HudRail::PluginMarket:
+        pluginMarketScroll = std::clamp(target, 0., entry.maximum);
+        break;
+    case HudRail::PluginInstalled:
+        pluginInstalledScroll = std::clamp(target, 0., entry.maximum);
+        break;
+    case HudRail::SongText:
+        m_songTextScroll = std::clamp(target, 0., entry.maximum);
+        break;
+    case HudRail::Picker: {
+        int ignored = 0;
+        seekRows(m_pickerRowScroll, listOffset, ignored);
+        break;
+    }
+    case HudRail::AudioCache: {
+        int ignored = 0;
+        seekRows(m_audioCacheRowScroll, audioCacheOffset, ignored);
+        break;
+    }
+    case HudRail::LyricsPlain: {
+        const int reach = m_lyricsPlainMaxOffset;
+        if (m_lyricsPlainRowHeight > 0. && reach > 0) {
+            m_lyricsPlainRowScroll.sync(m_lyricsPlainOffset, m_lyricsPlainRowHeight, reach);
+            m_lyricsPlainRowScroll.seek(target, reach, m_lyricsPlainOffset);
+        }
+        break;
+    }
+    default:
+        break;
+    }
+}
+
 /** 每帧清空绘制与命中数组，再按原顺序生成；文字动画由原生曲线维护。 */
 void NativeHud::draw(QJsonObject next, double stageWidth, double time, double windowWidth,
                      double trailingInset) {
@@ -936,6 +1089,8 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     m_cardScrollThumb = QRectF();
     m_albumScrollThumb = QRectF();
     m_bodyScrollThumb = QRectF();
+    clearRails();
+    m_drawingModal = false;
     if (modal == "saved" && musicCollection == 1 && !m_music->laneVisible(1) && m_music->laneVisible(2)) {
         musicCollection = 2;
         activeGroup.clear();
@@ -1113,6 +1268,8 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         return;
     }
     if (m_responsive.compact() && frame["mode"] != "boot") {
+        // 紧凑布局的面板直接绘制（不像桌面模态那样经 modalDraw）；模态面板期间同步标记层级。
+        QScopedValueRollback<bool> modalLayer(m_drawingModal, !modal.isEmpty());
         const auto searchViewScope = m_playlistSearchScope
                                          ? QStringLiteral("playlist:") + m_playlistSearchScope->key
                                          : QStringLiteral("global");

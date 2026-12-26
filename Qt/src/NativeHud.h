@@ -19,6 +19,7 @@
 #include "UiMotion.h"
 #include "fg/FgConfig.h"
 #include <QCache>
+#include <array>
 #include <QPointF>
 #include <QRectF>
 #include <QTimer>
@@ -40,6 +41,38 @@ struct HudSceneActions {
 
 class DiscoverArtwork;
 class UiSoundFeedback;
+
+// 当前帧真正绘制出来的滚动条轨道（按轨道种类登记）；只有可见的轨道才参与命中与拖动。
+namespace HudRail {
+enum Id {
+    None = 0,
+    Queue = 1,
+    Comments = 2,
+    Album = 3,
+    Body = 4,
+    Card = 5,
+    Settings = 6,
+    DesktopLyrics = 7,
+    Saved = 8,
+    Search = 9,
+    SearchSpotlight = 10,
+    PluginMarket = 11,
+    PluginInstalled = 12,
+    SongText = 13,
+    Picker = 14,
+    AudioCache = 15,
+    LyricsPlain = 16,
+    Count = 17
+};
+struct Entry {
+    QRectF track;
+    QRectF thumb;
+    double maximum = 0.;
+    double rowHeight = 0.;
+    bool modal = false;
+    bool valid = false;
+};
+}
 
 class NativeHud : public QObject {
     Q_OBJECT
@@ -221,6 +254,13 @@ class NativeHud : public QObject {
     QRectF bodyScrollThumb() const {
         return m_bodyScrollThumb;
     }
+    void clearRails();
+    void registerRail(int id, const QRectF &track, const QRectF &thumb, double maximum, double rowHeight = 0.);
+    /// 当前帧位于 (x,y) 的可见滚动条轨道；modal 层只命中模态面板的轨道。
+    int railAt(double x, double y) const;
+    QRectF railThumbRect(int id) const;
+    /// 参数为滑块顶端的绘制坐标；按登记轨道种类分派到对应面板。
+    void scrollRailTo(int id, double y);
     /// 参数为滑块顶端的绘制坐标；轨道命中与拖动共用同一份几何。
     void scrollQueueRailTo(double y);
     void scrollCommentsRailTo(double y);
@@ -465,6 +505,7 @@ class NativeHud : public QObject {
 
   private:
     void reportArchiveScroll();
+    void loadDetailAfterScroll(int previousOffset);
 
     struct TrackRulerRow {
         double centerY = 0;
@@ -542,6 +583,17 @@ class NativeHud : public QObject {
     QRectF m_bodyScrollThumb;
     int m_cardScrollReach = 0;
     QRectF m_albumScrollRail;
+    std::array<HudRail::Entry, HudRail::Count> m_rails{};
+    bool m_drawingModal = false;
+    HudScroll::RowScroll m_queueRowScroll;
+    HudScroll::RowScroll m_audioCacheRowScroll;
+    HudScroll::RowScroll m_pickerRowScroll;
+    HudScroll::RowScroll m_cardRowScroll;
+    HudScroll::RowScroll m_historyRowScroll;
+    HudScroll::RowScroll m_lyricsPlainRowScroll;
+    double m_lyricsPlainRowHeight = 0.;
+    int m_lyricsPlainMaxOffset = 0;
+    bool m_lyricsPlainActive = false;
     QRectF m_bodyScrollRail;
     int m_bodyScrollReach = 0;
     double albumScrollPx = 0;

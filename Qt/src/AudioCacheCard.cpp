@@ -200,12 +200,19 @@ void paint(const Model &model, const Canvas &canvas) {
     label(QStringLiteral("缓存大小"), sizeX, y + 332, 10, sizeWidth, true);
 
     const auto offset = std::clamp(model.offset, 0, maximumOffset(int(model.entries.size())));
-    for (int row = 0; row < VisibleRows && offset + row < model.entries.size(); ++row) {
+    const double rowShift = std::clamp(model.rowShift, 0., 55.);
+    const bool clipped = canvas.save && canvas.clip && canvas.restore;
+    if (clipped) {
+        canvas.save();
+        canvas.clip(x, y + 356, width, VisibleRows * 56.);
+    }
+    const int rowLimit = VisibleRows + (rowShift > 1e-6 ? 1 : 0);
+    for (int row = 0; row < rowLimit && offset + row < model.entries.size(); ++row) {
         const int index = offset + row;
         const auto entry = model.entries.at(index).toObject();
         const auto cacheKey = entry[QStringLiteral("cacheKey")].toString();
         const bool isSelected = model.selectedKeys.contains(cacheKey);
-        const double top = y + 356 + row * 56;
+        const double top = y + 356 + row * 56 - rowShift;
 
         if (isSelected) {
             canvas.fill(x, top, width, 56, selected);
@@ -275,6 +282,9 @@ void paint(const Model &model, const Canvas &canvas) {
                    QStringLiteral("删除缓存 ") + title);
 
         canvas.fill(x, top + 55, width, 1, line);
+    }
+    if (clipped) {
+        canvas.restore();
     }
 
     if (model.loading && model.entries.isEmpty()) {

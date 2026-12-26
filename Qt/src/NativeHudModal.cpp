@@ -70,6 +70,8 @@ QString modalSubtitle(const QString &modal, const MusicLibrary &music) {
 
 /** 弹窗共用一次绘制栈与命中表，关闭曲线结束后才释放当前面板。 */
 void NativeHud::modalDraw(double width) {
+    // modalDraw 期间绘制出的轨道才属于模态层；draw() 在 modalDraw 之前绘制的底层页仍是非模态。
+    QScopedValueRollback<bool> modalLayer(m_drawingModal, true);
     if (spotlightSearchOpen()) {
         drawSpotlight(width);
         return;
@@ -516,14 +518,24 @@ void NativeHud::modalBody(double x, double y, double usable) {
         if (std::none_of(music.lists[2].begin(), music.lists[2].end(), canAdd)) {
             text("暂无可编辑的自建普通歌单，请先创建歌单。", x + 53, y + 320, 16);
         }
-        for (int index = 0; index < 7 && listOffset + index < music.lists[2].size(); ++index) {
+        const int pickerMax = std::max(0, int(music.lists[2].size()) - 7);
+        const double pickerShift = m_pickerRowScroll.sync(listOffset, 60., pickerMax);
+        const QRectF pickerClip(x + 53, y + 290, usable - 106, 7 * 60.);
+        const auto pickerFirstHit = hits.size();
+        const int pickerRows = 7 + (pickerShift > 1e-6 ? 1 : 0);
+        save();
+        clip(pickerClip.x(), pickerClip.y(), pickerClip.width(), pickerClip.height());
+        for (int index = 0; index < pickerRows && listOffset + index < music.lists[2].size(); ++index) {
             const auto value = music.lists[2].at(listOffset + index).toObject();
             if (!canAdd(value)) {
                 continue;
             }
-            button(fit(value["title"].toString(), 18, usable - 106), x + 53, y + 290 + index * 60,
-                   usable - 106, 52, "music:playlist-pick:" + value["id"].toString(), 18);
+            button(fit(value["title"].toString(), 18, usable - 106), x + 53,
+                   y + 290 + index * 60 - pickerShift, usable - 106, 52,
+                   "music:playlist-pick:" + value["id"].toString(), 18);
         }
+        restore();
+        HudScroll::clipHits(hits, pickerFirstHit, pickerClip);
         button("↑ 上一页", x + usable - 330, y + 758, 120, 32, "music:picker-prev", 12);
         button("下一页 ↓", x + usable - 190, y + 758, 120, 32, "music:picker-next", 12);
         limited(music.status, x + 53, y + 775, 12, usable - 420);
@@ -702,6 +714,10 @@ void NativeHud::pluginsPanel(double x, double y, double width) {
         QRectF(marketRight - 8, marketViewport.top() + 8, 3, marketViewport.height() - 16);
     const auto marketRail = HudScroll::rail(marketRailTrack, double(market.size()) * PluginMarketRowHeight,
                                             marketViewport.height(), pluginMarketScroll, 30.);
+    if (marketRail.visible) {
+        registerRail(HudRail::PluginMarket, marketRail.track, marketRail.thumb,
+                     HudScroll::maximum(double(market.size()) * PluginMarketRowHeight, marketViewport.height()));
+    }
     fill(marketRailTrack.x(), marketRailTrack.y(), marketRailTrack.width(), marketRailTrack.height(),
          railTrack);
     if (marketRail.visible) {
@@ -769,6 +785,11 @@ void NativeHud::pluginsPanel(double x, double y, double width) {
     const auto installedRail =
         HudScroll::rail(installedRailTrack, double(installed.size()) * PluginInstalledRowHeight,
                         installedViewport.height(), pluginInstalledScroll, 30.);
+    if (installedRail.visible) {
+        registerRail(HudRail::PluginInstalled, installedRail.track, installedRail.thumb,
+                     HudScroll::maximum(double(installed.size()) * PluginInstalledRowHeight,
+                                        installedViewport.height()));
+    }
     fill(installedRailTrack.x(), installedRailTrack.y(), installedRailTrack.width(),
          installedRailTrack.height(), railTrack);
     if (installedRail.visible) {

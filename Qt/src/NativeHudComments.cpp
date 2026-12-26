@@ -284,6 +284,8 @@ void NativeHud::commentsPanel(double x, double width) {
         m_commentsScrollRail = QRectF(x + width + 8, listTop, 2, listHeight);
         m_commentsScrollThumb =
             QRectF(x + width + 8, listTop + travel * (listHeight - thumb), 2, thumb);
+        registerRail(HudRail::Comments, m_commentsScrollRail, m_commentsScrollThumb,
+                     contentHeight - listHeight);
     } else {
         m_commentsScrollRail = QRectF();
         m_commentsScrollThumb = QRectF();
@@ -299,5 +301,9 @@ void NativeHud::scrollCommentsRailTo(double y) {
         std::clamp((y - m_commentsScrollRail.top()) /
                        std::max(1., m_commentsScrollRail.height() - m_commentsScrollThumb.height()),
                    0., 1.);
+    const double previous = commentsScroll;
     commentsScroll = fraction * maximum;
+    if (commentsScroll > previous && commentsScroll >= maximum - 160.) {
+        m_music->comments.loadMore();
+    }
 }

@@ -91,10 +91,18 @@ void paint(const Model &model, const Canvas &canvas) {
     label("时长", x + width - 100, y + 334, 10, 55, true);
 
     const auto offset = std::clamp(model.offset, 0, maximumOffset(int(model.tracks.size())));
-    for (int row = 0; row < VisibleRows && offset + row < model.tracks.size(); ++row) {
+    const double rowShift = std::clamp(model.rowShift, 0., 55.);
+    // 半行只出现在列表视口内，绝不压到上方模式栏或下方页脚。
+    const bool clipped = canvas.save && canvas.clip && canvas.restore;
+    if (clipped) {
+        canvas.save();
+        canvas.clip(x, y + 358, width, VisibleRows * 56.);
+    }
+    const int rowLimit = VisibleRows + (rowShift > 1e-6 ? 1 : 0);
+    for (int row = 0; row < rowLimit && offset + row < model.tracks.size(); ++row) {
         const auto index = offset + row;
         const auto song = model.tracks.at(index).toObject();
-        const auto top = y + 358 + row * 56;
+        const auto top = y + 358 + row * 56 - rowShift;
         const bool current = index == model.currentIndex;
         if (current) {
             canvas.surface({x, top, width, 56}, selected, HudUi::Shape::Selection);
@@ -135,6 +143,9 @@ void paint(const Model &model, const Canvas &canvas) {
             canvas.fill(x, top + 55, width, 1, line);
         }
     }
+    if (clipped) {
+        canvas.restore();
+    }
     if (model.tracks.isEmpty()) {
         label("播放队列为空", x + 30, y + 476, 24, width - 60, false, "demibold");
         label("从音乐资料库添加歌曲，开启下一段音乐。", x + 30, y + 523, 15, width - 60, true);
@@ -144,7 +155,8 @@ void paint(const Model &model, const Canvas &canvas) {
         const auto rail = scrollRail(model);
         const double thumb = std::clamp(rail.height() * VisibleRows / double(count), 28., 40.);
         const double reach = maximumOffset(count);
-        const double travel = reach > 0 ? offset / double(reach) : 0.;
+        const double travel = model.railFraction >= 0. ? std::clamp(model.railFraction, 0., 1.)
+                                                        : (reach > 0 ? offset / double(reach) : 0.);
         auto railTrack = line;
         railTrack[3] = 0.14;
         auto railThumb = ink;

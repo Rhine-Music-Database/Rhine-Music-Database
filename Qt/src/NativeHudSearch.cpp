@@ -238,6 +238,10 @@ void NativeHud::searchResultList(double x, double y, double width) {
     const auto track = QRectF(railX, railTop, 3, railHeight);
     const auto rail =
         HudScroll::rail(track, searchRowCount * ResultRowHeight, viewport.height(), searchScroll, 30.);
+    if (rail.visible) {
+        registerRail(HudRail::Search, rail.track, rail.thumb,
+                     HudScroll::maximum(searchRowCount * ResultRowHeight, viewport.height()));
+    }
     fill(track.x(), track.y(), track.width(), track.height(), faintInk(ink(), 0.10));
     if (rail.visible) {
         fill(rail.thumb.x(), rail.thumb.y(), rail.thumb.width(), rail.thumb.height(), faintInk(ink(), 0.45));
@@ -901,6 +905,10 @@ void NativeHud::spotlightResultList(const QRectF &viewport) {
     const QRectF track(viewport.right() - 3., viewport.top() + 4., 3., std::max(0., viewport.height() - 8.));
     const auto rail =
         HudScroll::rail(track, searchContentHeight(), viewport.height(), offset, 30.);
+    if (rail.visible) {
+        registerRail(HudRail::SearchSpotlight, rail.track, rail.thumb,
+                     HudScroll::maximum(searchContentHeight(), viewport.height()));
+    }
     if (rail.visible) {
         fill(rail.thumb.x(), rail.thumb.y(), rail.thumb.width(), rail.thumb.height(), faintInk(ink(), .45));
     }

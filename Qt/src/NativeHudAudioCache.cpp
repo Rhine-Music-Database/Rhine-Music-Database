@@ -49,8 +49,9 @@ void NativeHud::audioCachePanel(double x, double y, double width) {
         m_audioCacheArtwork = new DiscoverArtwork(m_host, this, AudioCacheThumbnailDimension);
     }
     m_audioCacheArtwork->show(QStringLiteral("audio-cache:") + QString::number(audioCacheEntries.size()), {});
-    audioCacheOffset =
-        std::clamp(audioCacheOffset, 0, AudioCacheCard::maximumOffset(int(audioCacheEntries.size())));
+    const int cacheReach = AudioCacheCard::maximumOffset(int(audioCacheEntries.size()));
+    audioCacheOffset = std::clamp(audioCacheOffset, 0, cacheReach);
+    const double cacheShift = m_audioCacheRowScroll.sync(audioCacheOffset, 56., cacheReach);
 
     AudioCacheCard::Model model;
     model.bounds = {x, y, width, 836};
@@ -59,6 +60,7 @@ void NativeHud::audioCachePanel(double x, double y, double width) {
     model.totalBytes = audioCacheTotalBytes;
     model.limitMiB = audioCacheLimitMiB;
     model.offset = audioCacheOffset;
+    model.rowShift = cacheShift;
     model.loading = audioCacheLoading;
     model.available = audioCacheAvailable;
     model.dark = dark || frame["glassCase"].toBool();
@@ -77,6 +79,7 @@ void NativeHud::audioCachePanel(double x, double y, double width) {
     };
     model.providerLabel = [](QString provider) { return ProviderRegistry::instance().name(provider); };
 
+    const QRectF rowClip(x + 53, y + 356, width - 106, AudioCacheCard::VisibleRows * 56.);
     AudioCacheCard::Canvas canvas;
     canvas.fill = [this](double left, double top, double w, double h, QJsonArray color) {
         fill(left, top, w, h, color);
@@ -86,12 +89,25 @@ void NativeHud::audioCachePanel(double x, double y, double width) {
     canvas.fit = [this](QString value, double size, double w, QString weight) {
         return fit(value, size, w, weight);
     };
-    canvas.hit = [this](double left, double top, double w, double h, QString route, QString label) {
+    canvas.hit = [this, rowClip](double left, double top, double w, double h, QString route,
+                                 QString label) {
+        if (route.startsWith(QStringLiteral("audio-cache:toggle:")) ||
+            route.startsWith(QStringLiteral("audio-cache:delete:"))) {
+            const auto visible = QRectF(left, top, w, h).intersected(rowClip);
+            if (visible.isEmpty()) {
+                return;
+            }
+            hit(visible.x(), visible.y(), visible.width(), visible.height(), route, label);
+            return;
+        }
         hit(left, top, w, h, route, label);
     };
     canvas.image = [this](QString key, double left, double top, double w, double h) {
         image(key, left, top, w, h);
     };
+    canvas.save = [this] { save(); };
+    canvas.clip = [this](double left, double top, double w, double h) { clip(left, top, w, h); };
+    canvas.restore = [this] { restore(); };
 
     if (m_responsive.compact()) {
         m_responsive.setAudioCache(model);
