@@ -73,3 +73,8 @@ Thumbs.db
 # 本地设备截图与临时控制面（不入库）
 /.agents/
 .appstore.local
+
+# Nix 本地构建结果符号链接与 Gradle 本地缓存
+/result
+/result-*
+.gradle/
