@@ -61,6 +61,7 @@
 #include <QGuiApplication>
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX)
 #include "DesktopTray.h"
+#include "DesktopMiniPlayer.h"
 #include <QApplication>
 #endif
 #include <QIcon>
@@ -1273,6 +1274,13 @@ int main(int argc, char **argv) {
             if (rememberWindowSize) {
                 WindowsWindowSize::track(shell->window(), startupMaximized);
             }
+            auto miniPlayer = std::make_unique<DesktopMiniPlayer>(shell->window(), backend.get());
+            QObject::connect(backend.get(), &Engine::miniPlayerRequested, miniPlayer.get(),
+                             &DesktopMiniPlayer::enterMini);
+#if !RHINE_MOBILE
+            QObject::connect(miniPlayer.get(), &DesktopMiniPlayer::activeChanged,
+                             &mv, &MvController::setMiniPlayerActive);
+#endif
 #endif
 #if defined(Q_OS_MACOS) || defined(Q_OS_WIN) || defined(Q_OS_LINUX)
             std::unique_ptr<DesktopTray> tray;
@@ -1307,6 +1315,15 @@ int main(int argc, char **argv) {
     rehearsal.setPlayerWindow(window);
 #endif
     CrashDiagnostics::attach(window);
+#ifdef Q_OS_WIN
+    auto miniPlayer = std::make_unique<DesktopMiniPlayer>(window, backend.get());
+    QObject::connect(backend.get(), &Engine::miniPlayerRequested, miniPlayer.get(),
+                     &DesktopMiniPlayer::enterMini);
+#if !RHINE_MOBILE
+    QObject::connect(miniPlayer.get(), &DesktopMiniPlayer::activeChanged,
+                     &mv, &MvController::setMiniPlayerActive);
+#endif
+#endif
     QQuickGraphicsConfiguration graphics;
 #ifdef Q_OS_WIN
     graphics.setAutomaticPipelineCache(false);

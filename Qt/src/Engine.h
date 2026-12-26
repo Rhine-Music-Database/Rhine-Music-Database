@@ -264,6 +264,9 @@ class Engine : public QObject {
         m_musicTextureBytes.store(0, std::memory_order_relaxed);
     }
     Q_INVOKABLE void setVisible(bool value);
+    void setMiniPlayerActive(bool active);
+    bool miniPlayerActive() const { return m_miniPlayerActive; }
+    void requestMiniPlayerDismiss();
     // FSR3 接入接口：本帧投影使用的亚像素抖动（单位像素，屏幕坐标 x 向右、y 向下）。
     // RHINE_JITTER=1 时按 Halton(2,3) 的 8 个相位循环；默认关闭且恒为 (0,0)。
     QPointF jitterOffset() const {
@@ -359,6 +362,8 @@ class Engine : public QObject {
     void importSearchStateChanged();
     void clearCredentials();
     void performanceRequested();
+    void miniPlayerRequested();
+    void miniPlayerDismissRequested();
     void localImportRequested(bool folder);
     void impulseRequested();
     void pluginPackageRequested();
@@ -398,6 +403,9 @@ class Engine : public QObject {
     void updateArchiveSpineCovers(const QJsonArray &tracks);
     void loadArchiveSpineCovers();
     void acceptArchiveSpineColor(const QString &url, QColor color);
+    bool archiveSpineActive() const;
+    bool archiveSpineHasPendingWork() const;
+    void resumeArchiveSpineCovers();
 
     struct ArchivePress {
         QPointF origin;
@@ -585,8 +593,10 @@ class Engine : public QObject {
     void submitTextureAdmission(const QString &musicKey);
     Glyphs m_glyphs;
     QTimer timer, mediaTimer;
+    quint64 m_mediaPolls = 0;
     bool m_started = false;
     bool m_visible = true;
+    bool m_miniPlayerActive = false;
     bool m_sleeping = false;
     bool m_sceneSleeping = false;
     bool m_pointerPending = false;

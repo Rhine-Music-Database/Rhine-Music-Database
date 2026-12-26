@@ -391,6 +391,7 @@ ApplicationWindow {
             window: root
             dark: root.dark
             onMinimizeRequested: root.showMinimized()
+            onMiniPlayerRequested: rhine.action("window:mini")
         }
         Rectangle {
             parent: terminalHeader
