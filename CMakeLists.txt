@@ -354,7 +354,6 @@ set(RHINE_APP_SOURCES
     Qt/src/render/RhiPresentationBackend.cpp
     Qt/src/render/PresentationShell.cpp
     Qt/src/render/PresentationShell.h
-    Qt/tests/Issue271ShellChecks.cpp
     Qt/src/render/ArchiveTextReveal.h)
 if(APPLE)
     list(APPEND RHINE_APP_SOURCES Qt/src/render/SceneTransformHistory.h
@@ -400,6 +399,9 @@ endif()
 if(RHINE_DISTRIBUTION STREQUAL "appstore")
     list(REMOVE_ITEM RHINE_PLAYBACK_SOURCES ${RHINE_PLUGIN_CORE_SOURCES} Qt/src/PluginService.cpp Qt/src/PluginControl.cpp)
     list(REMOVE_ITEM RHINE_APP_SOURCES Qt/tests/NativeHostChecks.cpp Qt/tests/NativeMusicChecks.cpp Qt/tests/SessionChecks.cpp)
+endif()
+if(WIN32)
+    list(APPEND RHINE_APP_SOURCES Qt/tests/Issue271ShellChecks.cpp)
 endif()
 list(TRANSFORM RHINE_APP_SOURCES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 if(APPLE)
