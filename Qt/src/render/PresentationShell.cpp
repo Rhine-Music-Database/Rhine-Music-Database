@@ -135,8 +135,52 @@ void PresentationShell::shutdown() {
 #ifdef Q_OS_DARWIN
     m_backend->metalFxInputs = {};
 #endif
-    if (m_rhi) {
+    const bool boundedIdle = m_rhi && m_presenter &&
+                             m_presenter->supportsBoundedIdleConfirmation();
+    bool gpuIdle = true;
+    if (boundedIdle) {
+        // Vulkan：最多 20ms 有界确认 GPU 空闲，绝不调用 m_rhi->finish()
+        // （QRhiVulkan::finish 内部是无上限 vkQueueWaitIdle）。
+        gpuIdle = m_presenter->confirmGpuIdle(20);
+    } else if (m_rhi) {
+        // 其他后端保留既有清理路径。
         m_rhi->finish();
+    }
+    if (!gpuIdle) {
+        // 界内未确认 GPU 空闲：不销毁任何 GPU 对象，也不让 QRhi 析构进入
+        // 无上限 vkQueueWaitIdle。主动放弃 GPU 资源交进程回收，关闭立即返回。
+        m_shutdownAbandoned = true;
+        m_backend->disconnect(this);
+        if (auto *inputWindow = qobject_cast<RhineRender::PresentationWindow *>(m_window)) {
+            inputWindow->setInputWindow(nullptr);
+        }
+        if (m_window) {
+            m_window->hide();
+        }
+        if (m_fg) {
+            m_fg.release();
+        }
+        if (m_host) {
+            m_host.release();
+        }
+        m_compositeUbo = nullptr;
+        m_sampler = nullptr;
+        m_pipeline = nullptr;
+        m_pipelineBase = nullptr;
+        m_pipelineBindings = nullptr;
+        m_bindingCache.clear();
+        m_ownedResources.clear();
+        if (m_presenter) {
+            m_presenter->abandonGpuResources();
+            m_presenter->release();
+        }
+        m_rhi = nullptr;
+        RhineFg::clear();
+        m_backend->setWindow(nullptr);
+        m_engine->rootContext()->setContextProperty(
+            QStringLiteral("rhineHostWindow"),
+            QVariant::fromValue(static_cast<QWindow *>(nullptr)));
+        return;
     }
     releaseSwapchainResources();
     m_fg.reset();
@@ -524,8 +568,8 @@ bool PresentationShell::armFrameGeneration() {
         m_fgArmed = false;
         return false;
     }
-    // 注意：resize() 会销毁/重建 GPU 资源并等设备空闲，必须在任何 QRhi 帧之外调用，
-    // 不能在 beginOffscreenFrame 之后——那样会卡死在设备等待上。
+    // 注意：resize() 只做有界 GPU 空闲确认（超时则保留旧上下文并延后重建），
+    // 必须在任何 QRhi 帧之外调用；超时返回 false 时本帧跳过插值，后续帧重试。
     // SceneLayerHost 的场景纹理是 RGBA8（Qt 的渲染目标格式），FG 的三张主纹理格式必须一致，
     // 所以这里显式传 RGBA8，而不是用 FgBackend 的默认 RGBA16F。
     // displaySize 必须是**物理像素**：插帧的输出要直接铺满交换链。若沿用逻辑尺寸，
@@ -1013,6 +1057,17 @@ void PresentationShell::step() {
         m_probe.start();
         const auto acquired = m_presenter->acquire(&frame);
         m_stats.acquireMs = blend(m_stats.acquireMs, tookMs());
+        if (acquired == RhineRender::PresentationBackend::AcquireResult::Recovered) {
+            // 延后重建已成功完成、包装目标已刷新；这不是失败，不计入重建 streak。
+            ++m_heldRecoveries;
+            m_pendingRealFrame = true;
+            m_needRecreate = false;
+            m_forcePresent = true;
+            publishStats(false);
+            reportStats();
+            scheduleNext(0);
+            return;
+        }
         if (acquired == RhineRender::PresentationBackend::AcquireResult::OutOfDate) {
             m_needRecreate = true;
             if (!noteRecreateFailure())
@@ -1043,6 +1098,14 @@ void PresentationShell::step() {
     m_probe.start();
     const auto acquired = m_presenter->acquire(&frame);
     m_stats.acquireMs = blend(m_stats.acquireMs, tookMs());
+    if (acquired == RhineRender::PresentationBackend::AcquireResult::Recovered) {
+        // 重建成功恢复：不设 m_needRecreate、不计失败；立即调度下一步正常 acquire。
+        ++m_heldRecoveries;
+        m_needRecreate = false;
+        m_forcePresent = true;
+        scheduleNext(0);
+        return;
+    }
     // Suboptimal 只表示"这张图能呈现，但交换链不再最优"。以前这里把图一起丢掉并整链重建
     // （deviceWaitIdle + 5 张 image/view/semaphore + 全部纹理与管线），代价是掉几帧、
     // 画面还会闪一下。重建只由 OutOfDate 与窗口 Resize/Expose 驱动。

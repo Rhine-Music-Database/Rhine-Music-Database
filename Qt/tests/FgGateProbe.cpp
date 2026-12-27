@@ -37,6 +37,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <vector>
 #include <rhi/qrhi.h>
@@ -733,6 +734,150 @@ static int probePresenterLoops(QRhi *rhi, QVulkanInstance *instance, QWindow *wi
 }
 #endif
 
+#if RHINE_FFX_VK_AVAILABLE
+static int probeIssue271Perf(QRhi *rhi, QVulkanInstance *instance, QWindow *window)
+{
+    Q_UNUSED(instance);
+    VulkanPresenter presenter;
+    if (!VulkanPresenter::supported(rhi))
+        return fail(39, "VulkanPresenter::supported() 认为当前 QRhi 不可用");
+    const VkSurfaceKHR surface = QVulkanInstance::surfaceForWindow(window);
+    if (surface == VK_NULL_HANDLE)
+        return fail(48, "QWindow 没有产出 VkSurfaceKHR");
+
+    const QSize probeSize(64, 64);
+    std::unique_ptr<QRhiTexture> texture(rhi->newTexture(
+        QRhiTexture::RGBA8, probeSize, 1, QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
+    if (!texture || !texture->create())
+        return fail(40, "性能探针离屏颜色纹理创建失败");
+    std::unique_ptr<QRhiTextureRenderTarget> target(
+        rhi->newTextureRenderTarget({QRhiColorAttachment(texture.get())}));
+    QRhiRenderPassDescriptor *renderPass = target->newCompatibleRenderPassDescriptor();
+    if (!renderPass)
+        return fail(40, "性能探针 render pass descriptor 创建失败");
+    target->setRenderPassDescriptor(renderPass);
+    if (!target->create())
+        return fail(40, "性能探针离屏渲染目标创建失败");
+
+    const QSize fixedExtent(640, 360);
+    int fixedOk = 0;
+    for (int mode = 0; mode < 2; ++mode) {
+        const bool vsync = (mode == 0);
+        const QByteArray tag = vsync ? QByteArrayLiteral("vsync1") : QByteArrayLiteral("vsync0");
+        window->showNormal();
+        window->resize(fixedExtent);
+        pumpFor(100);
+        QElapsedTimer initTimer;
+        initTimer.start();
+        const bool initialized = presenter.init(rhi, surface, fixedExtent, vsync);
+        const qint64 initNs = initTimer.nsecsElapsed();
+        std::printf("PERF_INIT: tag=%s ok=%d ms=%.3f width=%u height=%u images=%u format=%d mode=%s\n",
+                    tag.constData(), int(initialized), double(initNs) / 1e6,
+                    unsigned(presenter.extent().width()), unsigned(presenter.extent().height()),
+                    presenter.imageCount(), int(presenter.colorFormat()),
+                    qPrintable(presenter.presentModeName()));
+        std::fflush(stdout);
+        if (!initialized) {
+            std::fprintf(stderr, "PERF: %s init 失败：%s\n", tag.constData(),
+                         qPrintable(presenter.lastError()));
+            return fail(41, "性能探针 init 失败");
+        }
+        FramePhaseStats warmStats;
+        if (!runFrames(rhi, presenter, target.get(), QByteArrayLiteral("perf-warm-") + tag, 5,
+                       fixedExtent, &warmStats, 4))
+            return fail(42, "性能探针 warm 帧失败");
+        FramePhaseStats fixedStats;
+        if (!runFrames(rhi, presenter, target.get(), QByteArrayLiteral("perf-fixed-") + tag, 240,
+                       fixedExtent, &fixedStats, 8))
+            return fail(42, "性能探针固定尺寸帧失败");
+        QElapsedTimer releaseTimer;
+        releaseTimer.start();
+        presenter.release();
+        const qint64 releaseNs = releaseTimer.nsecsElapsed();
+        std::printf("PERF_RELEASE: phase=fixed-%s ms=%.3f ready_after=%d\n", tag.constData(),
+                    double(releaseNs) / 1e6, int(presenter.ready()));
+        std::fflush(stdout);
+        if (presenter.ready())
+            return fail(46, "性能探针 release 后 ready 仍为 true");
+        ++fixedOk;
+        pumpFor(30);
+    }
+
+    window->showNormal();
+    window->resize(fixedExtent);
+    pumpFor(100);
+    if (!presenter.init(rhi, surface, fixedExtent, true)) {
+        std::fprintf(stderr, "PERF: resize 前 init 失败：%s\n", qPrintable(presenter.lastError()));
+        return fail(41, "性能探针 resize 前 init 失败");
+    }
+    FramePhaseStats resizeWarm;
+    if (!runFrames(rhi, presenter, target.get(), QByteArrayLiteral("perf-resize-warm"), 5,
+                   fixedExtent, &resizeWarm, 4))
+        return fail(44, "性能探针 resize warm 失败");
+
+    const QSize sizes[] = {
+        QSize(704, 396), QSize(640, 360), QSize(800, 450), QSize(720, 405), QSize(880, 495),
+        QSize(640, 360), QSize(960, 540), QSize(768, 432), QSize(832, 468), QSize(640, 360),
+    };
+    constexpr int kResizeOps = 40;
+    std::vector<double> resizeUsValues;
+    std::vector<double> frameUsValues;
+    int resizeOkCount = 0;
+    int frameOkCount = 0;
+    QElapsedTimer resizeTotal;
+    resizeTotal.start();
+    for (int iter = 0; iter < kResizeOps; ++iter) {
+        const QSize targetSize = sizes[iter % int(sizeof(sizes) / sizeof(sizes[0]))];
+        window->showNormal();
+        window->resize(targetSize);
+        pumpFor(16);
+        QElapsedTimer rt;
+        rt.start();
+        const bool resized = presenter.resize(targetSize, false);
+        const double resizeUs = double(rt.nsecsElapsed()) / 1000.0;
+        FramePhaseStats one;
+        const bool frameOk = resized
+            && runFrames(rhi, presenter, target.get(), QByteArrayLiteral("perf-resize-frame"), 1,
+                         targetSize, &one, 4);
+        const double frameUs = one.totalUs.empty() ? 0.0 : one.totalUs.front();
+        if (resized) {
+            ++resizeOkCount;
+            resizeUsValues.push_back(resizeUs);
+        }
+        if (frameOk) {
+            ++frameOkCount;
+            frameUsValues.push_back(frameUs);
+        }
+        std::printf("PERF_RESIZE_SAMPLE iter=%d width=%u height=%u resize_ok=%d resize_us=%.3f "
+                    "frame_ok=%d frame_us=%.3f frame_attempts=%d anomalies=%d error=%s\n",
+                    iter, unsigned(targetSize.width()), unsigned(targetSize.height()),
+                    int(resized), resizeUs, int(frameOk), frameUs, one.attempts, one.anomalies,
+                    qPrintable(presenter.lastError()));
+        std::fflush(stdout);
+    }
+    const double resizeTotalMs = double(resizeTotal.nsecsElapsed()) / 1e6;
+    std::printf("PERF_RESIZE_SUMMARY ops=%d resize_ok=%d frame_ok=%d resize_avg_us=%.3f "
+                "resize_p95_us=%.3f frame_avg_us=%.3f frame_p95_us=%.3f wall_ms=%.3f\n",
+                kResizeOps, resizeOkCount, frameOkCount, averageUs(resizeUsValues),
+                p95Us(resizeUsValues), averageUs(frameUsValues), p95Us(frameUsValues),
+                resizeTotalMs);
+    std::fflush(stdout);
+
+    QElapsedTimer releaseTimer;
+    releaseTimer.start();
+    presenter.release();
+    const qint64 releaseNs = releaseTimer.nsecsElapsed();
+    std::printf("PERF_RELEASE: phase=after-resize ms=%.3f ready_after=%d\n",
+                double(releaseNs) / 1e6, int(presenter.ready()));
+    std::fflush(stdout);
+    if (presenter.ready())
+        return fail(46, "性能探针 resize 后 release 未清 ready");
+    if (fixedOk != 2 || resizeOkCount != kResizeOps || frameOkCount != kResizeOps)
+        return fail(44, "性能探针存在失败样本");
+    return 0;
+}
+#endif
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -778,6 +923,25 @@ int main(int argc, char **argv)
                 reinterpret_cast<void *>(handles ? handles->gfxQueue : VK_NULL_HANDLE));
 
     int result = 0;
+    bool issue271Perf = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--issue271-perf") == 0)
+            issue271Perf = true;
+    }
+#if RHINE_FFX_VK_AVAILABLE
+    if (issue271Perf) {
+        QWindow perfWindow;
+        perfWindow.setVulkanInstance(&instance);
+        perfWindow.setTitle(QStringLiteral("Rhine FG perf probe"));
+        perfWindow.setGeometry(0, 0, 960, 540);
+        perfWindow.setSurfaceType(QSurface::VulkanSurface);
+        perfWindow.create();
+        const int perfResult = probeIssue271Perf(rhi.get(), &instance, &perfWindow);
+        perfWindow.destroy();
+        std::printf("GATE: done result=%d\n", perfResult);
+        return perfResult;
+    }
+#endif
     const int gateA = probeQueueSubmitParams(rhi.get(), &instance);
     if (gateA != 0)
         result = gateA;

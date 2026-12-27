@@ -173,7 +173,16 @@ static bool checkLoginInput(const QString &root, const QString &method, const QS
     return true;
 }
 
+bool runIssue271ShellChecks(const QString &root);
+
 bool runLoginInputChecks(const QString &root) {
-    return checkLoginInput(root, "sms-code", {960, 540}) && checkLoginInput(root, "phone", {960, 540}) &&
-           checkLoginInput(root, "sms-code", {393, 852});
+    if (!checkLoginInput(root, "sms-code", {960, 540}) || !checkLoginInput(root, "phone", {960, 540}) ||
+        !checkLoginInput(root, "sms-code", {393, 852})) {
+        return false;
+    }
+#ifdef Q_OS_WIN
+    return runIssue271ShellChecks(root);
+#else
+    return true;
+#endif
 }

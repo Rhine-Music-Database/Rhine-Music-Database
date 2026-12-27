@@ -354,6 +354,7 @@ set(RHINE_APP_SOURCES
     Qt/src/render/RhiPresentationBackend.cpp
     Qt/src/render/PresentationShell.cpp
     Qt/src/render/PresentationShell.h
+    Qt/tests/Issue271ShellChecks.cpp
     Qt/src/render/ArchiveTextReveal.h)
 if(APPLE)
     list(APPEND RHINE_APP_SOURCES Qt/src/render/SceneTransformHistory.h
@@ -1725,6 +1726,34 @@ if(RHINE_FFX_VK_AVAILABLE AND TARGET Qt6::GuiPrivate)
     endif()
 endif()
 
+# Issue #271 回饋 R2：以假 Vulkan 回呼驅動 VulkanPresenter 的有界空閒探針、held
+# 延後重建與 present fallback；不需要 GPU，僅供回歸測試。
+if(RHINE_FFX_VK_AVAILABLE AND TARGET Qt6::GuiPrivate AND TARGET Qt6::Gui)
+    qt_add_executable(RhineIssue271R2Regression Qt/tests/Issue271R2Checks.cpp)
+    target_include_directories(RhineIssue271R2Regression PRIVATE Qt/src)
+    target_link_libraries(RhineIssue271R2Regression PRIVATE Qt6::Gui Qt6::GuiPrivate)
+    if(MSVC)
+        target_compile_options(RhineIssue271R2Regression PRIVATE /utf-8)
+    endif()
+    add_test(NAME qt_issue271_r2_presenter_regression COMMAND RhineIssue271R2Regression)
+endif()
+
+# Issue #271 R3：FgBackend 有界 GPU 空閒探針與 resize/release 延後路徑回歸。
+if(RHINE_FFX_VK_AVAILABLE AND TARGET FidelityFX::SDK AND TARGET Qt6::GuiPrivate AND TARGET Qt6::Gui)
+    qt_add_executable(RhineIssue271R2FaultRegression Qt/tests/Issue271FgBackendChecks.cpp)
+    target_include_directories(RhineIssue271R2FaultRegression PRIVATE Qt/src)
+    target_compile_definitions(RhineIssue271R2FaultRegression PRIVATE RHINE_FSR3_VULKAN=1)
+    target_link_libraries(RhineIssue271R2FaultRegression PRIVATE Qt6::Gui Qt6::GuiPrivate FidelityFX::SDK)
+    if(MSVC)
+        target_compile_options(RhineIssue271R2FaultRegression PRIVATE /utf-8)
+    endif()
+    add_test(NAME qt_Issue271R2FaultRegression COMMAND RhineIssue271R2FaultRegression)
+    if(WIN32)
+        set_tests_properties(qt_Issue271R2FaultRegression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows")
+    endif()
+    set_tests_properties(qt_Issue271R2FaultRegression PROPERTIES SKIP_RETURN_CODE 77)
+endif()
+
 if(WIN32 OR APPLE)
     target_sources(RhineAudioStreamRegression PRIVATE Qt/src/AppStorage.cpp)
     target_sources(RhineAudioOutputRegression PRIVATE Qt/src/AppStorage.cpp)
@@ -1740,6 +1769,14 @@ if(WIN32 AND RHINE_ENABLE_D3D12_BACKEND)
         Qt/src/CrashDiagnostics.cpp Qt/src/render/RhiPresentationBackend.cpp
         Qt/src/render/PresentationWindow.cpp Qt/src/render/SceneLayerHost.cpp
         Qt/src/WindowsRoundedCorners.cpp)
+    if(RHINE_FFX_VK_AVAILABLE AND TARGET Qt6::GuiPrivate)
+        target_sources(RhinePresentationBackendRegression PRIVATE
+            Qt/src/AppStorage.cpp Qt/src/fg/VulkanPresenter.cpp
+            Qt/src/render/VulkanPresentationBackend.cpp)
+        target_compile_definitions(RhinePresentationBackendRegression PRIVATE
+            RHINE_ISSUE271_VULKAN_BACKEND_TEST=1
+            RHINE_VULKAN_PRESENTATION=1)
+    endif()
     set_target_properties(RhinePresentationBackendRegression PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
     target_include_directories(RhinePresentationBackendRegression PRIVATE Qt/src)
     target_link_libraries(RhinePresentationBackendRegression PRIVATE Qt6::Quick Qt6::GuiPrivate dwmapi)
@@ -1747,6 +1784,8 @@ if(WIN32 AND RHINE_ENABLE_D3D12_BACKEND)
     add_test(NAME qt_d3d12_presentation_regression COMMAND RhinePresentationBackendRegression)
     add_test(NAME qt_windows_vulkan_overlay_regression COMMAND RhinePresentationBackendRegression --vulkan)
     set_tests_properties(qt_windows_vulkan_overlay_regression PROPERTIES SKIP_RETURN_CODE 77)
+    add_test(NAME qt_windows_vulkan_backend_regression COMMAND RhinePresentationBackendRegression --vulkan-backend)
+    set_tests_properties(qt_windows_vulkan_backend_regression PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
 # 所有桌面 CTest 及其子进程都禁止 Host 访问平台凭据，包括走正式启动路径的用例。

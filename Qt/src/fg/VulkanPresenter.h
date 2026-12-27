@@ -28,7 +28,7 @@ class QRhi;
  *    本身就证明了上一次 present 已经消费掉它的信号量。
  *  - resize() 遇到 held image 时只记下待重建尺寸，不等待 GPU、不销毁旧交换链，
  *    也不 reset/destroy 尚未确认 signal 的 acquire fence；等 acquire fence 确认
- *    signal 并 reset 后，才在 CPU 侧等设备空闲、销毁旧链，并以 oldSwapchain=空
+ *    signal 并 reset 后，才用有界 GPU 空闲 fence 确认此前队列工作完成、销毁旧链，并以 oldSwapchain=空
  *    重建。永不 signal 的 held 句柄整套保留到 release()，release() 只销毁已确认
  *    signal 的 fence 与交换链资源，其余放弃交 vkDestroyDevice 回收。非 held 的
  *    resize 复用同一个 acquire fence，普通重建保留 oldSwapchain 事务式交接。
@@ -46,6 +46,7 @@ public:
     {
         Ok,
         Suboptimal,  ///< 拿到图了，但交换链已不理想；调用方应尽快 resize。
+        Recovered,   ///< 延后重建已完成，调用方应重新 acquire；这不是失败。
         OutOfDate,   ///< 交换链失效，需要 resize。
         Timeout,     ///< 等不到可用图像（窗口最小化，或 CPU 等 fence 超时进入 held）。
         Error,
@@ -79,6 +80,13 @@ public:
     /// 交由 VkDevice 销毁回收。不会销毁 surface/device（那是调用方的）。
 
     void release();
+    /// 放弃 GPU 句柄且不再调用任何驱动等待/销毁（析构 release 变空操作），
+    /// 只在关闭时仍有界时间内未确认 GPU 空闲、交给进程回收时使用。
+    void abandon();
+    /// 在 timeoutMs 内用队列顺序的 GPU 空闲 fence 确认此前的提交已完成。
+    /// timeoutMs<=0 时只非阻塞轮询；timeoutMs>0 第一轮有界等待、后续调用由
+    /// 调用方传 0 避免重复阻塞。
+    bool confirmGpuIdle(int timeoutMs);
 
     /// 重建交换链。非 held 且尺寸没变时是空操作，重建前本类会自己等 GPU 空闲；
     /// held 时只记录待重建尺寸并返回 true，不销毁或重建任何交换链资源。
@@ -109,6 +117,10 @@ public:
 
     bool ready() const;
     QSize extent() const;
+    /// 交换链每次实际重建成功都会递增；调用方据此判断是否要重新包装图像。
+    quint64 swapchainGeneration() const;
+    /// GPU 空闲确认 fence 的提交次数（供呈现统计使用，只增不减）。
+    quint64 gpuIdleProbeCount() const;
     VkFormat colorFormat() const;
     quint32 imageCount() const;
     /// 当前真正生效的呈现模式（FIFO / MAILBOX / IMMEDIATE / FIFO_LATEST_READY）。
