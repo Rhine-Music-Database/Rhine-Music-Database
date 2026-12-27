@@ -3187,6 +3187,13 @@ class Renderer {
             } else if (kind != "clearMotion") {
                 values.push_back(QRhiShaderResourceBinding::sampledTexture(
                     2, QRhiShaderResourceBinding::FragmentStage, color.texture, linear));
+                if (kind == "finalFragment") {
+                    // 玻璃与光学两份最终合成片元着色器都静态声明 binding 3（frostedColor）。
+                    // 布局 SRB 缺少它会令 D3D12 创建 PSO 返回 E_INVALIDARG；这里只放有效纹理占位，
+                    // 实际绘制仍由 finalKey 对应的 postBindings 绑定 finalSource 与 frostedSource。
+                    values.push_back(QRhiShaderResourceBinding::sampledTexture(
+                        3, QRhiShaderResourceBinding::FragmentStage, color.texture, linear));
+                }
             }
             layout->setBindings(values.begin(), values.end());
             create(layout);
