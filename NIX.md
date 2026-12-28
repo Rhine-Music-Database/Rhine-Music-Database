@@ -8,7 +8,7 @@ nix-build --cores 6
 ```
 
 The build uses the local source tree and pins nixpkgs to
-`177d0540942fb205af6993b1d5fa0b57799e09f8` (Qt 6.12.0, Node 26).
+`177d0540942fb205af6993b1d5fa0b57799e09f8` (Qt 6.12.0, Node.js 24).
 It does not change the system configuration. `nix-shell` provides an interactive
 development environment, but is not required for `nix-build`.
 

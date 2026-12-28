@@ -234,9 +234,15 @@ class Painter {
         label("歌手 / ARTIST", artistX, 414, 11, muted, "regular", 0.5);
         rightLabel("时长", timeEdge, 414, 11, muted, "regular", 0.5);
         rule(model.x, 433, contentRight - model.x, 0.25);
+        const bool clipped = canvas.save && canvas.clip && canvas.restore;
+        if (clipped) {
+            canvas.save();
+            canvas.clip(model.x - 8, model.rowsY, contentRight - model.x + 16,
+                        model.rowCount * model.rowHeight - 2);
+        }
         for (int index = 0; index < model.rows.size(); ++index) {
             const auto &row = model.rows.at(index);
-            const auto yy = model.rowsY + index * model.rowHeight;
+            const auto yy = model.rowsY + index * model.rowHeight - model.rowShift;
             if (row.current) {
                 canvas.surface({model.x - 8, yy, contentRight - model.x + 16, model.rowHeight - 2},
                                model.glass ? withAlpha(amber, .18) : soft, HudUi::Shape::Selection);
@@ -278,17 +284,14 @@ class Painter {
             canvas.hit(model.x - 8, yy, contentRight - model.x + 16, model.rowHeight - 2, row.action,
                        row.label);
         }
+        if (clipped) {
+            canvas.restore();
+        }
         if (model.rows.isEmpty() && !model.emptyMessage.isEmpty()) {
             canvas.text(canvas.fit(model.emptyMessage, 22, contentRight - model.x - 100, "demibold"), titleX,
                         500, 22, "demibold", 0, ink);
         }
-        if (model.scrollFraction >= 0) {
-            const auto height = model.rowCount * model.rowHeight - 2;
-            const auto thumb = std::clamp(std::max(28.0, model.scrollThumb * height), 0.0, height);
-            const auto travel = std::clamp(model.scrollFraction, 0.0, 1.0) * (height - thumb);
-            canvas.fill(right - 8, model.rowsY, 2, height, withAlpha(line, 0.55));
-            canvas.fill(right - 8, model.rowsY + travel, 2, thumb, muted);
-        }
+
     }
 
     void sidebar() {

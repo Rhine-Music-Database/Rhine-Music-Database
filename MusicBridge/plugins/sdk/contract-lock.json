@@ -12,7 +12,7 @@
         "MusicBridge/plugins/sdk/descriptor.schema.json": "4f590d79b7ab0b9c3ba827d0f91ff20e7658f63e7d9dd63a6166c69d30da29dc",
         "MusicBridge/plugins/sdk/models.schema.json": "fc4a5560467b6ab3e44ad4d66bb6b69389aef5abe30ff2edc68e5c9518a2d61a",
         "MusicBridge/plugins/sdk/models.cjs": "3ad48c9d0d65115f45917a69a53f2804f6da081961154a7aa45fc175edcb71fd",
-        "MusicBridge/plugins/sdk/base-api.mjs": "a88d0663c2656467f44c10b84ebe4de4cbc38812c42d8590ad03f855be340d84",
+        "MusicBridge/plugins/sdk/base-api.mjs": "3a921b0f1fcf60718630f23e331b2446835477cedc90ff5fcca80f2e259e874e",
         "MusicBridge/plugins/sdk/failure.mjs": "06c64e2da672b7a193aad24dc557cc0b16e9ef61e7f65b75e0ac70a018880ef6",
         "MusicBridge/plugins/sdk/fixtures/fixture.schema.json": "7d608b4805f8bc1f9d91b31cd15b5b49403d39b7412acc8598d817b33faa57f0"
     }

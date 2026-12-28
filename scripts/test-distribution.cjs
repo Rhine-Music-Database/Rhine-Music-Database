@@ -48,7 +48,8 @@ test('appstore ignores cached community overrides and rejects unsupported platfo
     const env = { RHINE_DISTRIBUTION: 'appstore', RHINE_ENABLE_UPDATER: 'ON', RHINE_ENABLE_SENTRY: 'ON' };
     check('iOS', 'DSP;SQL_CACHE', env);
     check('iOS', '', { ...env, RHINE_ENABLE_DSP: 'OFF', RHINE_ENABLE_SQL_CACHE: 'OFF' });
-    for (const system of ['Darwin', 'Windows', 'Linux']) {
+    check('Darwin', 'DSP;SQL_CACHE', env);
+    for (const system of ['Windows', 'Linux']) {
         check(system, '', env, /appstore requires iOS/);
     }
 });
@@ -87,6 +88,9 @@ test('MusicKit test modes cannot be mixed or shipped', () => {
         ['build-ios.cjs', { USE_MUSICKIT_MOCK: '1', USE_MUSICKIT_LOCAL: '1' }, /Choose one local/],
         ['build-ios.cjs', { USE_MUSICKIT_LOCAL: '1', RHINE_VERSION: '1.0.0' }, /Choose one local/],
         ['build-ios.cjs', { USE_MUSICKIT_MOCK: '1', RHINE_VERSION: '1.0.0' }, /Choose one local/],
+        ['build-macos-appstore.cjs', { USE_MUSICKIT_MOCK: '1' }, /Live MusicKit only/],
+        ['build-macos-appstore.cjs', { USE_MUSICKIT_LOCAL: '1' }, /Live MusicKit only/],
+        ['build-macos-appstore.cjs', { RHINE_ECHO_SIREN_TEST: '1' }, /Live MusicKit only/],
         ['archive-appstore.cjs', { USE_MUSICKIT_MOCK: '1' }, /Live MusicKit only/],
         ['archive-appstore.cjs', { USE_MUSICKIT_LOCAL: '1' }, /Live MusicKit only/],
     ]) {
@@ -101,9 +105,9 @@ test('MusicKit test modes cannot be mixed or shipped', () => {
 
 test('App Store default privacy policy URL is valid HTTPS', () => {
     const expected = 'https://github.com/Rhine-Music-Database/Rhine-Music-Database/blob/main/docs/PRIVACY.md';
-    const iosCmake = fs.readFileSync(path.resolve(__dirname, '../Qt/IOS.cmake'), 'utf8');
-    const urlMatch = iosCmake.match(/set\(RHINE_PRIVACY_URL "([^"]+)" CACHE STRING/);
-    assert.ok(urlMatch, 'Qt/IOS.cmake must define default RHINE_PRIVACY_URL');
+    const musicCmake = fs.readFileSync(path.resolve(__dirname, '../Qt/MusicKit.cmake'), 'utf8');
+    const urlMatch = musicCmake.match(/set\(RHINE_PRIVACY_URL "([^"]+)" CACHE STRING/);
+    assert.ok(urlMatch, 'Qt/MusicKit.cmake must define default RHINE_PRIVACY_URL');
     assert.equal(urlMatch[1], expected);
     assert.match(urlMatch[1], /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9_/%.~-]*$/);
     const example = fs.readFileSync(path.resolve(__dirname, '../.appstore.local.example'), 'utf8');

@@ -35,7 +35,9 @@ class PlaybackConnection : public QObject {
     const QJsonObject &snapshot() const;
     QString error() const;
     static QString endpoint();
+#if !RHINE_IN_PROCESS_PLAYBACK
     static QString serviceExecutable();
+#endif
 
   signals:
     void pluginRuntimeFailed(QString id, QString reason);
@@ -76,7 +78,7 @@ class PlaybackConnection : public QObject {
 #endif
 };
 
-#if !RHINE_MOBILE
+#if !RHINE_IN_PROCESS_PLAYBACK
 /**
  * 连接同一用户的唯一服务；没有运行时按需拉起后台 helper，
  * 并校验协议版本，避免新版界面连到旧版服务。

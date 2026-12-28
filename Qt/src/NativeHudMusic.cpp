@@ -228,7 +228,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             }
         }
         m_detailSearchCursor = -1;
-        trackOffset = 0;
+        resetTrackOffset();
         m_host->invalidate();
     } else if (name == "sort-menu") {
         if ((music.current["kind"] == "playlist" || music.current["kind"] == "album") && frame["mode"] == "detail") {
@@ -262,7 +262,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             }
             detailSort = field;
             detailSortDescending = descending;
-            trackOffset = 0;
+            resetTrackOffset();
             music.setDirectorySort(field, descending);
             beginSort();
         }
@@ -316,7 +316,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             m_lyricsBrowse.reset();
         }
         tab = "overview";
-        trackOffset = 0;
+        resetTrackOffset();
         bodyOffset = 0;
         closeModal();
     } else if (name == "result" || name == "search-play") {
@@ -356,7 +356,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             music.selectResult(index, lane);
         }
         tab = "overview";
-        trackOffset = 0;
+        resetTrackOffset();
         bodyOffset = 0;
         closeModal();
     } else if (name == "album-track") {
@@ -366,7 +366,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             music.choose(music.tracks.at(last).toObject());
         }
         tab = "overview";
-        trackOffset = 0;
+        resetTrackOffset();
         bodyOffset = 0;
     } else if (name == "track") {
         playlistSearchActive = false;
@@ -378,7 +378,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             music.choose(music.tracks.at(last).toObject());
         }
         tab = "overview";
-        trackOffset = 0;
+        resetTrackOffset();
         bodyOffset = 0;
     } else if (name == "parent") {
         playlistSearchActive = false;
@@ -394,7 +394,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         }
     } else if (name == "directory-info") {
         music.showDirectoryInfo();
-        trackOffset = 0;
+        resetTrackOffset();
     } else if (name == "directory") {
         playlistSearchActive = false;
         detailQuery.clear();
@@ -409,7 +409,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             music.choose(music.tracks.at(trackOffset).toObject());
         }
         tab = "overview";
-        trackOffset = 0;
+        resetTrackOffset();
         bodyOffset = 0;
     } else if (name == "hint") {
         query = decode(value.mid(11));
@@ -466,7 +466,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         playlistSearchActive = false;
         detailQuery.clear();
         tab = "overview";
-        trackOffset = 0;
+        resetTrackOffset();
         bodyOffset = 0;
         music.openSongAlbum();
     } else if (name == "artist") {
@@ -478,7 +478,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         playlistSearchActive = false;
         detailQuery.clear();
         artistTab = parts.value(2);
-        trackOffset = 0;
+        resetTrackOffset();
         if (artistTab == "albums") {
             music.loadArtistAlbums();
         }
@@ -571,7 +571,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             const auto songs = folder->orderedSongs();
             // 下一首
             owner->tab = "overview";
-            owner->trackOffset = 0;
+            owner->resetTrackOffset();
             owner->bodyOffset = 0;
             if (songs.isEmpty()) {
                 // 删除最后一首后没有下一首，回到歌单详情。
@@ -586,6 +586,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         });
     } else if (name == "picker-prev" || name == "picker-next") {
         const auto maximum = std::max(0, int(music.lists[2].size()) - 7);
+        m_pickerRowScroll.reset();
         listOffset = std::clamp(listOffset + (name == "picker-prev" ? -7 : 7), 0, maximum);
     } else if (name == "official") {
         music.playOfficial();
@@ -677,6 +678,7 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             return;
         }
         music.cancelLogin();
+        listOffset = 0;
         music.loginMethod = method;
         music.loginStatus.clear();
         if (descriptor["type"].toString() == "qr") {

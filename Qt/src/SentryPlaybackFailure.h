@@ -1,5 +1,7 @@
 #pragma once
 
+#include "PlaybackFailureDiagnostics.h"
+
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QRegularExpression>
@@ -10,6 +12,9 @@
 #include <cmath>
 
 namespace RhineSentry {
+
+using RhinePlaybackDiagnostics::sanitizedPlaybackFailureLayer;
+using RhinePlaybackDiagnostics::sanitizedPlaybackFailureReason;
 
 enum class PlaybackFailureStage {
     Unknown,
@@ -65,6 +70,22 @@ inline QString sanitizedPlaybackFailureCode(QStringView value) {
     static const QRegularExpression allowed(QStringLiteral(R"(^[a-z0-9._-]{1,80}$)"));
     const auto code = value.toString().toLower();
     return allowed.match(code).hasMatch() ? code : QStringLiteral("unknown");
+}
+
+inline QString providerFailureCode(const QJsonObject &failure) {
+    const auto reported =
+        sanitizedPlaybackFailureReason(failure.value(QStringLiteral("failureReason")).toString());
+    if (!reported.isEmpty()) {
+        return reported == QLatin1String("unknown") ? QStringLiteral("provider_unknown") : reported;
+    }
+    for (const auto *key : {"errorKey", "upstreamErrorKey"}) {
+        const auto reason =
+            sanitizedPlaybackFailureReason(failure.value(QLatin1String(key)).toString());
+        if (!reason.isEmpty() && reason != QLatin1String("unknown")) {
+            return reason;
+        }
+    }
+    return QStringLiteral("provider_unknown");
 }
 
 inline PlaybackFailureStage playbackFailureStageForBackendCategory(int category) {
@@ -156,9 +177,18 @@ inline void appendSafeFailureBoolean(QJsonObject &result, const QJsonObject &sou
 
 inline QJsonObject sanitizedPlaybackFailureDetails(const QJsonObject &source, bool includeNested = true) {
     QJsonObject result;
-    for (const auto &key :
-         {"failureStage", "failureReason", "errorKey", "upstreamErrorKey", "sourceKind", "verification"}) {
+    for (const auto &key : {"failureStage", "errorKey", "upstreamErrorKey", "sourceKind", "verification"}) {
         appendSafeFailureString(result, source, QLatin1String(key));
+    }
+    const auto reason =
+        sanitizedPlaybackFailureReason(source.value(QStringLiteral("failureReason")).toString());
+    if (!reason.isEmpty()) {
+        result.insert(QStringLiteral("failureReason"), reason);
+    }
+    const auto layer =
+        sanitizedPlaybackFailureLayer(source.value(QStringLiteral("failureLayer")).toString());
+    if (!layer.isEmpty()) {
+        result.insert(QStringLiteral("failureLayer"), layer);
     }
     for (const auto &key : {"code", "retryAfterMs", "upstreamHttpStatus", "upstreamCode",
                             "upstreamGlobalCode", "upstreamSubCode", "errorCode", "backendFailureCategory",

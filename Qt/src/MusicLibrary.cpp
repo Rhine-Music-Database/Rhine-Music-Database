@@ -6,6 +6,7 @@
 #include "MusicDiscover.h"
 #include "PlaybackQueue.h"
 #include "AppStorage.h"
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -354,6 +355,7 @@ void MusicLibrary::reloadPluginState() {
 /** 清除可重建的缓存；历史、登录状态、账号设置和本地音乐库保持不变。 */
 void MusicLibrary::clearCaches(StorageCoordinator::Completion done) {
     ++m_archiveCacheGeneration;
+    m_applePlaylists = {};
     m_restoredArchiveCollections = {};
     if (!m_archiveRevalidationKey.isEmpty()) {
         m_archiveRevalidationKey.clear();
@@ -1515,6 +1517,19 @@ void MusicLibrary::replaceSourceList(int lane, QJsonArray nextItems) {
     }
 }
 
+bool MusicLibrary::discardOldLikedRead(int lane) {
+    if (lane != 1 || !m_pendingLikedRefresh || !m_pendingLikedRefresh()) return false;
+    completePersonal(lane);
+    return true;
+}
+
+// 收藏写入与个人库读取分别串行。两者都结束后，绕开缓存重新取第一页。
+void MusicLibrary::resumeLikedRefresh() {
+    if (!m_pendingLikedRefresh || personalLoading || writeLoading || accountLoading || restoringAccount) return;
+    auto valid = std::exchange(m_pendingLikedRefresh, {});
+    if (valid()) refreshPersonalInPlace(1);
+}
+
 /** 停留刷新：绕过元数据缓存拉取最新个人列表，在成功返回后再替换现有内容。 */
 void MusicLibrary::refreshPersonalInPlace(int lane) {
     if (isLocal() || isSiren() || uid.isEmpty() || lane < 1 || lane >= 5 || personalLoading || writeLoading ||
@@ -1524,6 +1539,7 @@ void MusicLibrary::refreshPersonalInPlace(int lane) {
     if (lane == 4 && !ProviderRegistry::instance().capability(provider, "likedAlbums", false)) {
         return;
     }
+    if (lane == 1) m_pendingLikedRefresh = {};
     personalLoading = true;
     m_sourceErrors[lane].clear();
     const auto token = m_accountGeneration;
@@ -1539,7 +1555,7 @@ void MusicLibrary::refreshPersonalInPlace(int lane) {
         api.call(
             "likedIDs", {user},
             [this, lane, user, alive](MusicReply result) {
-                if (uid != user) {
+                if (uid != user || discardOldLikedRead(lane)) {
                     return;
                 }
                 if (!result.ok()) {
@@ -1560,7 +1576,7 @@ void MusicLibrary::refreshPersonalInPlace(int lane) {
                 api.call(
                     "songs", {QJsonValue(chunk)},
                     [this, lane, user, ids, chunk](MusicReply songsResult) {
-                        if (uid != user) {
+                        if (uid != user || discardOldLikedRead(lane)) {
                             return;
                         }
                         if (!songsResult.ok()) {
@@ -1595,7 +1611,7 @@ void MusicLibrary::refreshPersonalInPlace(int lane) {
     api.call(
         operation, arguments,
         [this, lane, user](MusicReply result) {
-            if (uid != user) {
+            if (uid != user || discardOldLikedRead(lane)) {
                 return;
             }
             if (!result.ok()) {
@@ -1645,11 +1661,7 @@ void MusicLibrary::refreshPersonalInPlace(int lane) {
                 replaceSourceList(2, nextOwned);
                 replaceSourceList(3, nextCollected);
             }
-            completePersonal(lane);
-            if (page["incomplete"].toBool()) {
-                status = QStringLiteral("已读取部分歌单，上游未提供可靠的后续页，请稍后刷新");
-                changed();
-            }
+            completePersonalPage(lane, result);
         },
         alive, true);
 }
@@ -1758,6 +1770,19 @@ void MusicLibrary::next(int direction) {
     changed();
 }
 
+void MusicLibrary::completePersonalPage(int lane, const MusicReply &result) {
+    const auto page = result.value.toObject();
+    const bool incomplete = page["incomplete"].toBool();
+    if (isAppleMusic() && (lane == 2 || lane == 3) && !result.fromCache) {
+        m_applePlaylists.received(page, QDateTime::currentMSecsSinceEpoch());
+    }
+    completePersonal(lane);
+    if (incomplete) {
+        status = QStringLiteral("已读取部分歌单，上游未提供可靠的后续页，请稍后刷新");
+        changed();
+    }
+}
+
 /** 收束串行个人库请求，并接续等待期间用户最后选择的栏目，失败不自动重试。 */
 void MusicLibrary::completePersonal(int lane, QString error) {
     personalLoading = false;
@@ -1779,6 +1804,10 @@ void MusicLibrary::completePersonal(int lane, QString error) {
     if (pending > 0 && pending != lane && !samePlaylists && lists[pending].isEmpty()) {
         loadMoreSource(pending);
     }
+    resumeLikedRefresh();
+    if (isAppleMusic() && m_applePlaylists.pending && !personalLoading) {
+        refreshApplePlaylists();
+    }
     if (lane == 1 && m_playLiked) {
         m_playLiked = false;
         if (error.isEmpty() && selectedLane == 1 && !directory) {
@@ -1798,7 +1827,7 @@ void MusicLibrary::loadLikedIDs(int lane, quint64 token, QString user) {
         api.call(
             "songs", {QJsonValue(chunk)},
             [this, lane, user, ids, chunk](MusicReply result) {
-                if (uid != user) {
+                if (uid != user || discardOldLikedRead(lane)) {
                     return;
                 }
                 if (!result.ok()) {
@@ -1851,6 +1880,10 @@ void MusicLibrary::loadMoreSource(int lane) {
         changed();
         return;
     }
+    if (lane == 1 && m_pendingLikedRefresh && m_pendingLikedRefresh()) {
+        resumeLikedRefresh();
+        return;
+    }
     if (lane > 0 && (restoringAccount || personalLoading)) {
         m_pendingLane = lane;
         changed();
@@ -1900,7 +1933,7 @@ void MusicLibrary::loadMoreSource(int lane) {
     api.call(
         operation, arguments,
         [this, lane, user](MusicReply result) {
-            if (uid != user) {
+            if (uid != user || discardOldLikedRead(lane)) {
                 return;
             }
             if (!result.ok()) {
@@ -1946,11 +1979,7 @@ void MusicLibrary::loadMoreSource(int lane) {
                     hasMore[index] = page["more"].toBool();
                 }
             }
-            completePersonal(lane);
-            if (page["incomplete"].toBool()) {
-                status = QStringLiteral("已读取部分歌单，上游未提供可靠的后续页，请稍后刷新");
-                changed();
-            }
+            completePersonalPage(lane, result);
         },
         [account = valid(token, &m_accountGeneration), source, this] {
             return account() && source == m_sourceGeneration;

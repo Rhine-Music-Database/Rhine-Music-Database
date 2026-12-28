@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.24)
-if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+if(CMAKE_HOST_APPLE AND (NOT CMAKE_SYSTEM_NAME OR CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+   AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "14.4")
 endif()
 # 正式版本在构建前注入；开发版仅保留系统资源所需的数字占位。
@@ -18,17 +19,27 @@ project(
     LANGUAGES CXX C)
 include(cmake/Distribution.cmake)
 option(RHINE_ECHO_SIREN_TEST "Enable the native Siren source in local Echo test builds" OFF)
-if(RHINE_ECHO_SIREN_TEST AND (NOT RHINE_DISTRIBUTION STREQUAL "appstore" OR RHINE_RELEASE_BUILD))
+if(RHINE_ECHO_SIREN_TEST AND (NOT IOS OR NOT RHINE_DISTRIBUTION STREQUAL "appstore" OR RHINE_RELEASE_BUILD))
     message(FATAL_ERROR "Siren test mode requires a non-release Echo build")
 endif()
-add_compile_definitions(RHINE_ENABLE_D3D12_BACKEND=$<BOOL:${RHINE_ENABLE_D3D12_BACKEND}>)
+if(NOT RHINE_DISTRIBUTION STREQUAL "appstore")
+    add_compile_definitions(RHINE_ENABLE_D3D12_BACKEND=$<BOOL:${RHINE_ENABLE_D3D12_BACKEND}>)
+endif()
 if(RHINE_DISTRIBUTION STREQUAL "appstore")
-    set(RHINE_IOS_BUNDLE_ID "top.mikequ.rhinemusic" CACHE STRING "App Store bundle identifier")
-    set(RHINE_APPLICATION_ID "${RHINE_IOS_BUNDLE_ID}")
+    if(IOS)
+        set(RHINE_IOS_BUNDLE_ID "top.mikequ.rhinemusic" CACHE STRING "App Store bundle identifier")
+        set(RHINE_APPLICATION_ID "${RHINE_IOS_BUNDLE_ID}")
+    else()
+        set(RHINE_MAC_BUNDLE_ID "top.mikequ.rhinemusic" CACHE STRING "Mac App Store bundle identifier")
+        set(RHINE_APPLICATION_ID "${RHINE_MAC_BUNDLE_ID}")
+    endif()
 else()
     set(RHINE_APPLICATION_ID "rhine.music.database")
 endif()
-# 移动端（iOS / iPadOS）没有独立的播放服务进程、也不构建桌面回归。
+set(RHINE_IN_PROCESS_PLAYBACK OFF)
+if(IOS OR RHINE_DISTRIBUTION STREQUAL "appstore")
+    set(RHINE_IN_PROCESS_PLAYBACK ON)
+endif()
 if(IOS)
     set(RHINE_MOBILE_PLATFORM TRUE)
 else()
@@ -435,7 +446,7 @@ if(MSVC)
     target_compile_options(RhineAudioOutput PRIVATE /utf-8)
 endif()
 set(RHINE_SYSTEM_CORE RhineCore)
-if(RHINE_MOBILE_PLATFORM)
+if(RHINE_IN_PROCESS_PLAYBACK)
     list(APPEND RHINE_CORE_SOURCES ${RHINE_PLAYBACK_SOURCES})
 else()
     add_library(RhinePlaybackCore STATIC ${RHINE_PLAYBACK_SOURCES})
@@ -497,7 +508,7 @@ target_link_libraries(
     PUBLIC RhineAudioOutput Qt6::Core Qt6::Gui Qt6::Network Qt6::Concurrent Qt6::Multimedia
            $<$<PLATFORM_ID:Linux>:Qt6::DBus>
     PRIVATE Qt6::MultimediaPrivate tag)
-if(NOT RHINE_MOBILE_PLATFORM)
+if(NOT RHINE_IN_PROCESS_PLAYBACK)
     target_link_libraries(RhineCore PUBLIC RhinePlaybackCore)
 endif()
 target_compile_definitions(${RHINE_SYSTEM_CORE} PUBLIC RHINE_SQL_CACHE=$<BOOL:${RHINE_SQL_CACHE}>)
@@ -774,24 +785,11 @@ target_link_libraries(
             Qt6::Multimedia)
 # 平台分支只处理原生能力、部署身份及链接依赖。
 if(NOT RHINE_MOBILE_PLATFORM)
-    target_sources(RhineMusicDatabase PRIVATE Qt/tests/PlaybackServiceChecks.cpp
-                                              Qt/tests/WindowTransitionChecks.cpp)
     if(WIN32 OR (APPLE AND NOT IOS) OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
         find_package(Qt6 6.12 REQUIRED COMPONENTS Widgets)
         target_sources(RhineMusicDatabase PRIVATE Qt/src/DesktopTray.cpp Qt/src/DesktopTray.h)
         target_link_libraries(RhineMusicDatabase PRIVATE Qt6::Widgets)
     endif()
-    # 后台可执行文件不链接 Qt Quick、QML 或任何渲染资源。
-    qt_add_executable(
-        RhinePlaybackService
-        WIN32
-        Qt/src/playback_main.cpp
-        Qt/src/PlaybackService.cpp
-        Qt/src/PlaybackService.h
-        Qt/src/InterfaceSession.cpp
-        Qt/src/InterfaceSession.h)
-    target_link_libraries(RhinePlaybackService PRIVATE RhinePlaybackCore)
-    target_include_directories(RhinePlaybackService PRIVATE Qt/src)
     if(APPLE OR WIN32)
         target_sources(
             RhineMusicDatabase
@@ -811,6 +809,22 @@ if(NOT RHINE_MOBILE_PLATFORM)
     if(APPLE)
         target_sources(RhineMusicDatabase PRIVATE Qt/src/InterfaceWindowMac.mm
                                                   Qt/src/DesktopLyricsWindowMac.mm)
+    endif()
+endif()
+if(NOT RHINE_IN_PROCESS_PLAYBACK)
+    target_sources(RhineMusicDatabase PRIVATE Qt/tests/PlaybackServiceChecks.cpp Qt/tests/WindowTransitionChecks.cpp)
+    # 后台可执行文件不链接 Qt Quick、QML 或任何渲染资源。
+    qt_add_executable(
+        RhinePlaybackService
+        WIN32
+        Qt/src/playback_main.cpp
+        Qt/src/PlaybackService.cpp
+        Qt/src/PlaybackService.h
+        Qt/src/InterfaceSession.cpp
+        Qt/src/InterfaceSession.h)
+    target_link_libraries(RhinePlaybackService PRIVATE RhinePlaybackCore)
+    target_include_directories(RhinePlaybackService PRIVATE Qt/src)
+    if(APPLE)
         target_sources(RhinePlaybackService PRIVATE Qt/src/MacSpatialAudioProbe.mm)
         target_compile_options(RhinePlaybackService PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
         target_link_libraries(RhinePlaybackService PRIVATE "-framework AppKit" "-framework AVFoundation"
@@ -909,6 +923,9 @@ if(APPLE)
     endif()
     target_link_libraries(${RHINE_SYSTEM_CORE} PRIVATE RhineApplePlayback)
 endif()
+if(RHINE_DISTRIBUTION STREQUAL "appstore")
+    include(Qt/MusicKit.cmake)
+endif()
 if(IOS)
     target_sources(RhineCore PRIVATE Qt/src/IOSDisplayLink.mm Qt/src/IOSDisplayLink.h Qt/src/PlatformIOS.mm
                                      Qt/src/BridgeProcess.h)
@@ -923,6 +940,13 @@ elseif(APPLE)
     target_link_libraries(${RHINE_SYSTEM_CORE} PRIVATE "-framework Security" "-framework AppKit"
                                                        "-framework MediaPlayer")
     target_compile_options(${RHINE_SYSTEM_CORE} PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+    if(RHINE_DISTRIBUTION STREQUAL "appstore")
+        include(Qt/MacAppStore.cmake)
+    else()
+        set(RHINE_MAC_BUNDLE_VERSION "${PROJECT_VERSION}")
+        file(READ "${CMAKE_SOURCE_DIR}/Qt/CommunityMac.plist.in" documents)
+        string(CONFIGURE "${documents}" RHINE_MAC_DOCUMENTS @ONLY)
+    endif()
     if(RHINE_ENABLE_REHEARSAL)
         set(RHINE_REHEARSAL_PERMISSION "<key>NSMicrophoneUsageDescription</key>
         <string>在音乐工作室显示实时音高并提供可选耳返。麦克风音频仅在本机处理。</string>")
@@ -987,7 +1011,7 @@ if(RHINE_ENABLE_DSP AND APPLE AND (NOT IOS OR CMAKE_OSX_SYSROOT MATCHES "[Ss]imu
     set_target_properties(RhineAppleDspRegression PROPERTIES XCODE_ATTRIBUTE_CLANG_ENABLE_OBJC_ARC YES)
 endif()
 # 其余回归依赖桌面路径。
-if(RHINE_MOBILE_PLATFORM)
+if(RHINE_IN_PROCESS_PLAYBACK)
     return()
 endif()
 enable_testing()
@@ -1017,6 +1041,16 @@ if(MSVC)
 endif()
 add_test(NAME qt_plugin_market_regression COMMAND RhinePluginMarketRegression)
 
+qt_add_executable(RhineFailureDiagnosticsRegression
+                  Qt/tests/FailureDiagnosticsChecks.cpp
+                  Qt/src/MusicApi.cpp
+                  Qt/src/ProviderRegistry.cpp)
+target_include_directories(RhineFailureDiagnosticsRegression PRIVATE Qt/src)
+target_link_libraries(RhineFailureDiagnosticsRegression PRIVATE Qt6::Core Qt6::Gui Qt6::Multimedia)
+if(MSVC)
+    target_compile_options(RhineFailureDiagnosticsRegression PRIVATE /utf-8)
+endif()
+add_test(NAME qt_failure_diagnostics_regression COMMAND RhineFailureDiagnosticsRegression)
 if(RHINE_ENABLE_REHEARSAL)
     qt_add_executable(RhineRehearsalAudioRegression Qt/tests/RehearsalAudioChecks.cpp
                       Qt/src/RehearsalAudio.cpp Qt/src/RehearsalAudio.h)
@@ -1475,6 +1509,10 @@ if(WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
         endif()
     endif()
     if(RHINE_QMLTESTRUNNER)
+        add_test(NAME qt_archive_swipe_regression COMMAND "${RHINE_QMLTESTRUNNER}"
+                 -input "${CMAKE_CURRENT_SOURCE_DIR}/Qt/tests/qml/tst_ArchiveSwipe.qml")
+        set_tests_properties(qt_archive_swipe_regression PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 60)
         add_test(NAME qt_onboarding_regression COMMAND "${RHINE_QMLTESTRUNNER}"
                  -input "${CMAKE_CURRENT_SOURCE_DIR}/Qt/tests/qml/tst_Onboarding.qml")
         set_tests_properties(qt_onboarding_regression PROPERTIES
@@ -1482,6 +1520,10 @@ if(WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
         add_test(NAME qt_playlist_import_transition_regression COMMAND "${RHINE_QMLTESTRUNNER}"
                  -input "${CMAKE_CURRENT_SOURCE_DIR}/Qt/tests/qml/tst_PlaylistImportTransition.qml")
         set_tests_properties(qt_playlist_import_transition_regression PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+        add_test(NAME qt_panel_scroll_regression COMMAND "${RHINE_QMLTESTRUNNER}"
+                 -input "${CMAKE_CURRENT_SOURCE_DIR}/Qt/tests/qml/tst_PanelScroll.qml")
+        set_tests_properties(qt_panel_scroll_regression PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
         add_test(NAME qt_result_list_input_regression COMMAND "${RHINE_QMLTESTRUNNER}"
                  -input "${CMAKE_CURRENT_SOURCE_DIR}/Qt/tests/qml/tst_ResultListInput.qml")
@@ -1493,6 +1535,8 @@ if(WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
             set_tests_properties(qt_tuning_input_regression PROPERTIES
                 ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
         endif()
+    elseif(DEFINED ENV{CI})
+        message(FATAL_ERROR "The archive swipe test requires qmltestrunner in this Qt kit")
     else()
         message(WARNING "qmltestrunner not found under ${Qt6_DIR}/../../../bin; QML regressions skipped")
     endif()
@@ -1567,6 +1611,9 @@ add_test(NAME qt_personal_liked_collection_regression COMMAND RhineNativeHudRegr
                                                                "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
                                                                --personal-liked-collection)
 set_tests_properties(qt_personal_liked_collection_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+add_test(NAME qt_hud_scroll_rails_regression COMMAND RhineNativeHudRegression
+         "${CMAKE_CURRENT_SOURCE_DIR}/output/resources" --hud-scroll-rails)
+set_tests_properties(qt_hud_scroll_rails_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 add_test(NAME qt_album_scroll_rail_regression COMMAND RhineNativeHudRegression
                                                        "${CMAKE_CURRENT_SOURCE_DIR}/output/resources"
                                                        --album-scroll-rail)

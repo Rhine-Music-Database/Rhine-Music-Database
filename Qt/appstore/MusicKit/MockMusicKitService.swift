@@ -40,6 +40,10 @@ final class MockMusicKitService: MusicServiceProtocol {
     private func mutate(_ route: String, _ values: Object) throws -> Object {
         let id = values.text("id")
         switch route {
+        case "/like" where values["like"] as? Bool == false:
+            guard !id.isEmpty else { throw MusicFailure.invalid }
+            favorites.remove("song:" + id)
+            return ["state": "not-subscribed"]
         case "/playlist/create":
             let raw = "mock-" + UUID().uuidString
             let row: Object = ["id": raw, "type": "library-playlists",

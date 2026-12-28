@@ -1,5 +1,46 @@
 import { safeLoginDetails } from './failure.mjs';
 
+const VALID_REASON = /^[a-z.-]{1,80}$/;
+const RESERVED_REASONS = new Set([
+    'provider.error',
+    'plugin.error',
+    'bridge.error',
+    'host.error',
+    'upstream.error',
+    'provider_request_failed',
+    'provider_unknown',
+]);
+const ORIGINS_SYMBOL = Symbol.for('rhine.failureOrigins');
+
+function validReason(reason) {
+    return typeof reason === 'string' && VALID_REASON.test(reason) && !RESERVED_REASONS.has(reason);
+}
+
+function canonicalUpstreamReason(body) {
+    if (body.authExpired || body.code === 401 || body.code === 403) {
+        return 'auth.expired';
+    }
+    if ([405, 429, 509].includes(body.code)) {
+        return 'rate.limited';
+    }
+    if (body.code >= 500) {
+        return 'upstream.server-error';
+    }
+    return 'upstream.http-error';
+}
+
+function markUpstreamFailure(error, reason) {
+    if (!validReason(reason)) {
+        return error;
+    }
+    error.failureReason = reason;
+    const origins = globalThis[ORIGINS_SYMBOL] || (globalThis[ORIGINS_SYMBOL] = new WeakMap());
+    if (!origins.has(error)) {
+        origins.set(error, Object.freeze({ layer: 'upstream', reason }));
+    }
+    return error;
+}
+
 /**
  * 插件共用的 Host 请求适配。
  *
@@ -46,8 +87,12 @@ export class BaseAPI {
                         this.label + '返回 ' + body.code + '：' + (body.message ?? body.msg ?? '请稍后重试'),
                     );
                     failure.code = body.code;
-                    Object.assign(failure, safeLoginDetails(body));
-                    reject(failure);
+                    const details = safeLoginDetails(body);
+                    Object.assign(failure, details);
+                    const supplied = [details.failureReason, details.errorKey, details.upstreamErrorKey].find(
+                        (value) => validReason(value),
+                    );
+                    reject(markUpstreamFailure(failure, supplied || canonicalUpstreamReason(body)));
                     return;
                 }
                 this.host.acceptCookies(

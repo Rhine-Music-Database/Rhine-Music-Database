@@ -4253,6 +4253,35 @@ bool checkArchiveThemeSwitch(Glyphs &glyphs) {
             }
         }
     }
+    auto editable = source;
+    editable["swipeScope"] = "playlist:";
+    editable["canRemoveArchiveTrack"] = true;
+    const auto rowAction = QStringLiteral("mobile:archive:4");
+    const auto original = hudHitRect(getHit(hits, rowAction));
+    layout.arrange(commands, hits, editable, "archive", glyphs);
+    const auto rowToken = getHit(hits, rowAction)["swipeToken"].toString();
+    editable["swipeToken"] = rowToken;
+    editable["swipeDistance"] = 110.;
+    layout.arrange(commands, hits, editable, "archive", glyphs);
+    const auto moved = hudHitRect(getHit(hits, rowAction));
+    const auto next = hudHitRect(getHit(hits, "mobile:swipe-next:" + rowToken));
+    const auto remove = hudHitRect(getHit(hits, "mobile:swipe-remove:" + rowToken));
+    if (rowToken.isEmpty() || next.isEmpty() || remove.isEmpty() ||
+        std::abs(moved.right() - next.left()) > .01 || std::abs(next.right() - remove.left()) > .01 ||
+        moved.united(next).united(remove) != original) {
+        qCritical() << "Archive swipe actions do not fit the original row";
+        return false;
+    }
+    if (!folder.isEmpty()) {
+        QImage image(780, 1080, QImage::Format_ARGB32_Premultiplied);
+        image.fill(QColor("#0b1627"));
+        QPainter painter(&image);
+        glyphs.commands(painter, commands, [](QString) { return QImage(); });
+        painter.end();
+        if (!image.save(folder + "/archive-swipe.png")) {
+            return false;
+        }
+    }
     QVector<HudGlassSurface> surfaces;
     layout.arrange(commands, hits, source, "archive", glyphs, &surfaces);
     const auto tools = hudHitRect(getHit(hits, "mobile:playlist-search"))
@@ -6052,6 +6081,18 @@ bool checkDesktopArchiveStartup(const QString &root, Host &host, Glyphs &glyphs,
 
     const QJsonObject coldRack{{"position", 1}, {"key", "cold-rack"}, {"title", "Cold rack"},
                                {"songs", QJsonArray{}}};
+    if (desktop.archiveNeighbor({1, 12}) || desktop.archiveNeighbor({3, 12})) {
+        qCritical() << "A repeated copy of the only archive rack offered a collection switch";
+        return false;
+    }
+    desktop.setArchiveColumns({column, coldRack}, 0, 0);
+    for (int offset : {-1, 1}) {
+        const auto neighbor = desktop.archiveNeighbor({2 + offset, 12});
+        if (!neighbor || neighbor->key != "cold-rack" || neighbor->position != 1 || neighbor->laneOffset != offset) {
+            qCritical() << "Cold rack lost its identity or wrap direction" << offset;
+            return false;
+        }
+    }
     for (int i = 0; i < 6; ++i) {
         desktop.setArchiveColumns({column, coldRack}, i % 2, 0);
         const auto switched = desktop.sample(2.31 + i * 0.01);
@@ -6377,7 +6418,8 @@ bool checkUntimedCantoneseHud(const QString &root, Glyphs &glyphs, const QJsonOb
     hud.wheel(compact ? width / 2 : width * .7,
               compact ? hud.state()["lyricsContentTop"].toDouble() + 40 : 560., -120, 1, 10000.);
     hud.draw(frame, width, 51.);
-    return visible("末句") && !visible("第一句") && !hasTimelineHit() &&
+    return hud.railThumbRect(HudRail::Lyrics).isEmpty() && hud.railThumbRect(HudRail::Compact).isEmpty() &&
+           visible("末句") && !visible("第一句") && !hasTimelineHit() &&
            music.player.lyrics.document() == document;
 }
 
@@ -6735,6 +6777,20 @@ bool checkArchiveShortcutGuide(Host &host, Glyphs &glyphs, const QJsonObject &co
         return false;
     }
 
+    if constexpr (PlatformFeatures::GlobalShortcuts) {
+        shortcuts.setEnabled(true);
+        hud.draw(archive, 1920, 11.1);
+        if (!textY("选择专辑") || !textY(shortcuts.binding("archive-overview"))) {
+            qCritical() << "Archive guide omitted the enabled overview shortcut";
+            return false;
+        }
+        shortcuts.setEnabled(false);
+        hud.draw(archive, 1920, 11.2);
+        if (textY("选择专辑")) {
+            qCritical() << "Archive guide advertised a disabled global shortcut";
+            return false;
+        }
+    }
     hud.reduced = false;
     hud.openModal("settings");
     hud.action("settings:category:interface");
@@ -6788,6 +6844,7 @@ bool checkArchiveShortcutGuide(Host &host, Glyphs &glyphs, const QJsonObject &co
         hud.draw(archive, 1000, 13.3);
         if (hud.modal != "settings" || !hasAction(hud.hits, "shortcuts:record:toggle") ||
             !hasAction(hud.hits, "shortcuts:record:window") ||
+            !hasAction(hud.hits, "shortcuts:record:archive-overview") ||
             hasAction(hud.hits, "shortcuts:record:archive-play")) {
             qCritical() << "Global shortcut editor did not retain its controls in compact settings";
             return false;
@@ -13669,6 +13726,356 @@ static bool checkPortraitCoverViewer(const QString &root, Glyphs &glyphs, const 
     return true;
 }
 
+static bool checkFavoriteSwipe(const QString &root, Glyphs &glyphs, const QJsonObject &content,
+                               const QString &provider, const QString &marker) {
+    Host host(root, true);
+    const QJsonObject capabilities{{"mutations", QJsonObject{{"likeSong", true}}}};
+    SearchProviderFixture fixture(root, {{"id", provider}, {"display", QJsonObject{}},
+                                         {"capabilities", capabilities}});
+    MusicLibrary music(&host, content);
+    music.provider = music.api.provider = provider;
+    music.uid = "me";
+    auto playlist = MusicData::item("playlist", "favorites", "Favorite songs", {}, provider);
+    playlist[marker] = true;
+    playlist["creatorID"] = provider == "apple" ? QString{} : music.uid;
+    const auto first = MusicData::item("song", "101", "First", {}, provider);
+    const auto second = MusicData::item("song", "102", "Second", {}, provider);
+    music.lists[2] = {playlist};
+    music.directory = std::make_shared<MusicDirectory>();
+    music.directory->item = playlist;
+    music.directory->songs = {first, second};
+    music.directory->ids = {"101", "102"};
+    music.directory->cursor = 2;
+    QJsonArray writes;
+    bool reject = true;
+    host.fixture = [&](QString route, QJsonObject params) {
+        if (route.endsWith("/mutate")) {
+            writes.append(params["args"]);
+        }
+        const bool liked = params["args"].toArray().at(1).toObject()["like"].toBool();
+        const QJsonObject result{{"state", liked ? "subscribed" : "not-subscribed"}};
+        return QJsonObject{{"body", QJsonObject{{"code", reject ? 503 : 200}, {"value", result}}}};
+    };
+    NativeHud hud(&host, &glyphs, &music, {});
+    const QJsonObject frame{{"mode", "archive"}, {"glassCase", true}};
+    hud.draw(frame, 500., 1.);
+    const auto hit = getHit(hud.hits, "mobile:archive:1");
+    const auto token = hit["swipeToken"].toString();
+    hud.setArchiveSwipe(token, hit["swipeWidth"].toDouble());
+    hud.draw(frame, 500., 2.);
+    const auto remove = "mobile:swipe-remove:" + token;
+    if (!hasAction(hud.hits, remove)) {
+        qCritical() << "Missing favorite removal" << provider << marker << hit["swipeWidth"];
+        return false;
+    }
+    const bool apple = provider == "apple";
+    bool immediate = true;
+    bool busy = true;
+    bool toast = false;
+    QObject::connect(&music, &MusicLibrary::favoriteFeedback, &hud, [&](const QString &) { toast = true; });
+    const auto dots = [&](double diameter) {
+        QJsonArray result;
+        for (const auto &value : hud.commands) {
+            const auto op = value.toArray();
+            if (op.at(0) == "ellipse" && op.at(4) == diameter && op.at(5) == diameter) result.append(op);
+        }
+        return result;
+    };
+    const auto submit = [&] {
+        hud.action(remove);
+        hud.setArchiveSwipe({}, 0.);
+        hud.draw(frame, 500., 2.1);
+        if (apple) {
+            const auto spinner = dots(3.4);
+            busy &= music.pendingUnfavoriteRow() == "102" && music.favoritePending(second) &&
+                    !music.favoritePending(first) && music.directory->songs == QJsonArray{first, second} &&
+                    music.directory->cursor == 2 && spinner.size() == 8 && !hasAction(hud.hits, remove);
+            hud.draw(frame, 500., 2.35);
+            busy &= dots(3.4) != spinner;
+            hud.reduced = true;
+            hud.draw(frame, 500., 2.4);
+            const auto still = dots(3.4);
+            hud.draw(frame, 500., 2.7);
+            busy &= still.size() == 8 && dots(3.4) == still;
+            hud.reduced = false;
+        } else {
+            immediate &= music.writeLoading && music.directory->songs == QJsonArray{first} &&
+                         music.directory->ids == QJsonArray{"101"} && music.directory->cursor == 1;
+        }
+        const auto other = getHit(hud.hits, "open")["swipeToken"].toString();
+        hud.setArchiveSwipe(other, 110.);
+        hud.draw(frame, 500., 2.8);
+        busy &= hasAction(hud.hits, "mobile:swipe-next:" + other) &&
+                hasAction(hud.hits, "mobile:swipe-busy:" + other) &&
+                !hasAction(hud.hits, "mobile:swipe-remove:" + other);
+        QString feedback;
+        const auto connection = QObject::connect(&hud, &NativeHud::queueFeedbackShown, &hud,
+                                                  [&](const QString &text) { feedback = text; });
+        hud.action("mobile:swipe-busy:" + other);
+        QObject::disconnect(connection);
+        busy &= (apple ? feedback.isEmpty() : feedback.contains(QStringLiteral("正在同步")));
+        QElapsedTimer timer;
+        timer.start();
+        while (music.writeLoading && timer.elapsed() < 2000) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        }
+        busy &= music.pendingUnfavoriteRow().isEmpty() && !music.favoritePending(second) && (!apple || !toast);
+    };
+    submit();
+    if (music.writeLoading || writes.size() != 1 || music.directory->songs != QJsonArray{first, second} ||
+        music.directory->ids != QJsonArray{"101", "102"}) {
+        qCritical() << "Rejected favorite removal changed the list" << provider;
+        return false;
+    }
+    reject = false;
+    writes = {};
+    hud.setArchiveSwipe(token, hit["swipeWidth"].toDouble());
+    submit();
+    const auto args = writes.at(0).toArray();
+    const auto request = args.at(1).toObject();
+    if (writes.size() != 1 || args.at(0) != "/like" || request["like"] != false || request["id"] != "102" ||
+        music.directory->ids != QJsonArray{"101"} || music.directory->songs != QJsonArray{first}) {
+        qCritical() << "Incorrect favorite removal" << provider << writes << music.directory->ids;
+        return false;
+    }
+    if (!busy) {
+        qCritical() << "Second removal was not visibly disabled" << provider;
+        return false;
+    }
+    if (!immediate) {
+        qCritical() << "Swipe removal waited for server" << provider;
+        return false;
+    }
+    if (apple) {
+        const QJsonObject detail{{"mode", "detail"}, {"detail", 1}, {"glassCase", true}};
+        music.current = first;
+        hud.draw(detail, 500., 3.);
+        hud.action("music:like");
+        hud.draw(detail, 500., 3.1);
+        const auto pulse = dots(2.4);
+        hud.draw(detail, 500., 3.45);
+        if (!music.favoritePending(first) || pulse.isEmpty() || pulse == dots(2.4) ||
+            hasAction(hud.hits, "music:like") || toast) {
+            qCritical() << "Missing inline favorite progress" << pulse.size() << music.writeLoading;
+            return false;
+        }
+        music.current = second;
+        hud.draw(detail, 500., 3.5);
+        if (!dots(2.4).isEmpty()) {
+            qCritical() << "Favorite progress followed a different song";
+            return false;
+        }
+        QElapsedTimer timer;
+        timer.start();
+        while (music.writeLoading && timer.elapsed() < 2000) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        }
+        music.current = first;
+        hud.draw(detail, 500., 3.6);
+        if (music.writeLoading || !dots(2.4).isEmpty() || toast || !hasAction(hud.hits, "music:like")) {
+            qCritical() << "Favorite control did not recover";
+            return false;
+        }
+    }
+    // Apple 资料库歌曲和普通收藏歌单不能显示删除。
+    music.directory->item = MusicData::item("playlist", "archive:source:1", "Library", {}, provider);
+    music.directory->item["virtual"] = true;
+    hud.draw(frame, 500., 3.);
+    const double width = getHit(hud.hits, "open")["swipeWidth"].toDouble();
+    if (width != (provider == "apple" ? 60. : 110.)) {
+        qCritical() << "Incorrect generated library actions" << provider << width;
+        return false;
+    }
+    music.directory->item = MusicData::item("playlist", "other", "Other", {}, provider);
+    music.directory->item["creatorID"] = "someone-else";
+    hud.draw(frame, 500., 4.);
+    return getHit(hud.hits, "open")["swipeWidth"].toDouble() == 60.;
+}
+
+static bool checkApplePlaylistSwipe(const QString &root, Glyphs &glyphs, const QJsonObject &content,
+                                    bool recorded) {
+    Host host(root, true);
+    const QJsonObject update{{"updatePlaylistTracks", true}};
+    SearchProviderFixture fixture(root, {{"id", "apple"}, {"display", QJsonObject{}},
+        {"capabilities", QJsonObject{{"playlistManagement", update}, {"mutations", update}}}});
+    MusicLibrary music(&host, content);
+    const auto wait = [](const auto &ready) {
+        QElapsedTimer timer;
+        timer.start();
+        while (!ready() && timer.elapsed() < 4500) QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+        return ready();
+    };
+    if (!wait([&] { return !music.sourceLoading(); })) return false;
+    music.provider = music.api.provider = music.uid = "apple";
+    music.hasMore.fill(false);
+    music.frame = {{"mode", "archive"}, {"glassCase", true}};
+    auto playlist = MusicData::item("playlist", "library-p.mine", "Mine", {}, "apple");
+    // 与 Resources.item 对 canEdit=true、无本机创建记录的资料库歌单映射一致。
+    playlist["owned"] = recorded;
+    playlist["creatorID"] = recorded ? "apple" : "";
+    playlist["canAddTracks"] = true;
+    music.lists[2] = {playlist};
+    auto detail = playlist;
+    if (recorded) {
+        detail.remove("owned");
+        detail.remove("creatorID");
+    } else if (music.canEditPlaylist(playlist)) {
+        qCritical() << "Track removal must not grant rename permission";
+        return false;
+    }
+    const auto first = MusicData::item("song", "101", "First", {}, "apple");
+    auto second = MusicData::item("song", "102", "Second", {}, "apple");
+    second["libraryId"] = "i.second";
+    const auto third = MusicData::item("song", "103", "Server", {}, "apple");
+    QJsonArray write;
+    bool reject = false;
+    int readbacks = 0;
+    int writes = 0;
+    host.fixture = [&](QString route, QJsonObject params) -> QJsonObject {
+        const auto args = params["args"].toArray();
+        if (route.endsWith("/mutate")) {
+            ++writes;
+            write = args;
+            if (reject) return {{"body", QJsonObject{{"code", 403}, {"message", "Denied"}}}};
+            return {{"body", QJsonObject{{"code", 200}, {"value", QJsonObject{}}}}};
+        }
+        if (route.endsWith("/detail") && args.at(0).toObject()["id"] == playlist["id"]) {
+            // 第一次刷新返回写入前的旧快照，第二次才反映 MusicKit 的修改。
+            const auto other = write.isEmpty() || ++readbacks == 1 ? second : third;
+            const QJsonArray result{detail, QJsonArray{first, other}, QJsonArray{"101", other["id"]}};
+            return {{"body", QJsonObject{{"code", 200}, {"value", result}}}};
+        }
+        return {{"body", QJsonObject{{"code", 404}}}};
+    };
+    const auto clearFixture = qScopeGuard([&] { host.fixture = {}; });
+    music.refreshArchive();
+    if (!music.openArchiveCollection(playlist, false) || !wait([&] { return music.current["id"] == "101"; })) {
+        qCritical() << "Unable to open created playlist" << music.status;
+        return false;
+    }
+    NativeHud hud(&host, &glyphs, &music, {});
+    hud.draw(music.frame, 500., 1.);
+    music.directory->item["canAddTracks"] = false;
+    hud.draw(music.frame, 500., 1.1);
+    if (getHit(hud.hits, "mobile:archive:1")["swipeWidth"].toDouble() != 60.) {
+        qCritical() << "Read-only Apple playlist exposed removal";
+        return false;
+    }
+    music.directory->item = detail;
+    hud.draw(music.frame, 500., 1.2);
+    const auto hit = getHit(hud.hits, "mobile:archive:1");
+    const auto token = hit["swipeToken"].toString();
+    hud.setArchiveSwipe(token, hit["swipeWidth"].toDouble());
+    hud.draw(music.frame, 500., 2.);
+    const auto remove = "mobile:swipe-remove:" + token;
+    if (!hasAction(hud.hits, remove)) {
+        qCritical() << "Missing Apple playlist removal" << recorded << hit["swipeWidth"];
+        return false;
+    }
+    music.directory->ids.append("104");
+    music.loadDirectoryPage();
+    if (!music.directoryLoading) return false;
+    bool reappeared = false;
+    const auto observer = QObject::connect(&music, &MusicLibrary::invalidated, &hud, [&] {
+        if (readbacks > 0 && music.directory->ids.contains("102")) reappeared = true;
+    });
+    hud.action(remove);
+    // 同步完成前，预取不能按临时顺序重新发出分页请求。
+    music.loadDirectoryPage();
+    if (!music.writeLoading || music.directoryLoading || music.directory->ids != QJsonArray{"101", "104"} ||
+        !wait([&] { return music.directory->ids == QJsonArray{"101", "103"}; }) ||
+        reappeared || writes != 1 || readbacks < 2 ||
+        write.at(0) != "/playlist/tracks" || write.at(1).toObject() !=
+            QJsonObject{{"pid", playlist["id"]}, {"tracks", "102"}, {"libraryId", "i.second"}, {"op", "del"}}) {
+        qCritical() << "Playlist removal did not reconcile with server" << write << music.directory->ids;
+        return false;
+    }
+    QObject::disconnect(observer);
+    // MusicKit 可能拒绝由其他应用创建的可追加歌单，必须提示并恢复原行。
+    reject = true;
+    QString feedback;
+    const auto connection = QObject::connect(&hud, &NativeHud::queueFeedbackShown, &hud,
+                                              [&](const QString &text) { feedback = text; });
+    music.removeArchiveTrack(third);
+    const bool restored = music.writeLoading && music.directory->songs == QJsonArray{first} &&
+                          wait([&] { return !music.writeLoading; }) && !feedback.isEmpty() &&
+                          music.directory->songs == QJsonArray{first, third};
+    hud.draw(music.frame, 500., 3.);
+    if (!restored || !QJsonDocument(hud.commands).toJson().contains(feedback.toUtf8())) {
+        qCritical() << "Rejected Apple removal did not restore the track and notify the user";
+        return false;
+    }
+    if (!recorded) {
+        // 一直读到旧结果时，不允许永久隐藏、静默恢复或重新写入。
+        reject = false;
+        feedback.clear();
+        const int previousWrites = writes;
+        music.removeArchiveTrack(third);
+        if (!wait([&] { return !feedback.isEmpty() && music.directory->ids.contains("103"); }) ||
+            !feedback.contains(QStringLiteral("云端")) || writes != previousWrites + 1) {
+            qCritical() << "Unconfirmed Apple edit was not reconciled" << feedback << writes;
+            return false;
+        }
+        hud.draw(music.frame, 500., 4.);
+        if (!QJsonDocument(hud.commands).toJson().contains(feedback.toUtf8())) {
+            qCritical() << "Missing compact archive feedback" << feedback;
+            return false;
+        }
+    }
+    QObject::disconnect(connection);
+    music.directory->songs = {first, second, first};
+    music.directory->ids = {"101", "102", "101"};
+    music.removeArchiveTrack(first);
+    if (music.writeLoading || music.directory->songs != QJsonArray{first, second, first} ||
+        music.directory->ids != QJsonArray{"101", "102", "101"}) {
+        qCritical() << "Ambiguous duplicate was removed";
+        return false;
+    }
+    return true;
+}
+
+static bool checkLikedReadDuringRemoval(const QString &root, const QJsonObject &content) {
+    Host host(root, true);
+    const QString provider = "liked-read-fixture";
+    const QJsonObject capabilities{{"mutations", QJsonObject{{"likeSong", true}}}};
+    SearchProviderFixture fixture(root, {{"id", provider}, {"display", QJsonObject{}},
+                                         {"capabilities", capabilities}});
+    MusicLibrary music(&host, content);
+    music.provider = music.api.provider = provider;
+    music.uid = "me";
+    music.selectedLane = 1;
+    const auto a = MusicData::item("song", "101", "A", {}, provider);
+    const auto b = MusicData::item("song", "102", "B", {}, provider);
+    music.lists[1] = {a, b};
+    music.hasMore[1] = true;
+    int reads = 0;
+    host.fixture = [&](QString route, QJsonObject) -> QJsonObject {
+        QJsonObject result{{"state", "not-subscribed"}};
+        if (route.endsWith("/likedSongs")) {
+            result["items"] = ++reads == 1 ? QJsonArray{a, b} : QJsonArray{a};
+            result["rawCount"] = result["items"].toArray().size();
+        }
+        return {{"body", QJsonObject{{"code", 200}, {"value", result}}}};
+    };
+    const auto clearFixture = qScopeGuard([&] { host.fixture = {}; });
+    music.loadMoreSource(1);
+    music.removeArchiveTrack(b);
+    bool stayedRemoved = music.writeLoading && music.lists[1] == QJsonArray{a};
+    const auto connection = QObject::connect(&music, &MusicLibrary::invalidated, &host, [&] {
+        stayedRemoved &= music.lists[1] == QJsonArray{a};
+    });
+    QElapsedTimer timer;
+    timer.start();
+    while ((music.writeLoading || music.personalLoading) && timer.elapsed() < 2500)
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    QObject::disconnect(connection);
+    if (music.writeLoading || music.personalLoading || !stayedRemoved || reads != 2 || music.lists[1] != QJsonArray{a}) {
+        qCritical() << "Stale liked page during removal" << stayedRemoved << reads << music.lists[1].size();
+        return false;
+    }
+    return true;
+}
+
 static bool checkPersonalLikedCollection(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
     const auto check = [&](const QString &provider, const QString &nativeMarker) {
         Host host(root, true);
@@ -13735,7 +14142,13 @@ static bool checkPersonalLikedCollection(const QString &root, Glyphs &glyphs, co
         }
         return true;
     };
-    return check("netease", "special") && check("kugou", "isFavorite") &&
+    bool ok = checkFavoriteSwipe(root, glyphs, content, "netease", "special");
+    ok &= checkFavoriteSwipe(root, glyphs, content, "kugou", "isFavorite");
+    ok &= checkFavoriteSwipe(root, glyphs, content, "apple", "appleFavorites");
+    ok &= checkApplePlaylistSwipe(root, glyphs, content, true);
+    ok &= checkApplePlaylistSwipe(root, glyphs, content, false);
+    ok &= checkLikedReadDuringRemoval(root, content);
+    return ok && check("netease", "special") && check("kugou", "isFavorite") &&
            check("netease", {}) && check("siren", {});
 }
 
@@ -13825,7 +14238,76 @@ static bool checkLibraryCovers(const QString &root, Glyphs &glyphs, const QJsonO
         return false;
     }
     const auto playlist = music.lists[2].first().toObject();
-    music.playlistTrack(playlistId, track, true, {});
+    // 在临时歌单中滑动未选中的第二行，排序变化后旧按钮不能删除新位置的歌曲。
+    music.directory = std::make_shared<MusicDirectory>();
+    music.directory->item = playlist;
+    music.directory->songs = {uncovered, track};
+    music.directory->ids = {"2", "1"};
+    NativeHud swipeHud(&host, &glyphs, &music, {});
+    const QJsonObject frame{{"mode", "archive"}};
+    auto readOnly = playlist;
+    readOnly["creatorID"] = "other";
+    for (const auto &collection : {album, readOnly}) {
+        music.directory->item = collection;
+        swipeHud.draw(frame, 500., .5);
+        const auto hit = getHit(swipeHud.hits, "open");
+        const auto key = hit["swipeToken"].toString();
+        const double width = hit["swipeWidth"].toDouble();
+        if (key.isEmpty() || width != 60.) {
+            qCritical() << "Missing swipe on read-only archive" << collection["kind"];
+            return false;
+        }
+        swipeHud.setArchiveSwipe(key, width);
+        swipeHud.draw(frame, 500., .75);
+        const auto next = "mobile:swipe-next:" + key;
+        const auto remove = "mobile:swipe-remove:" + key;
+        if (!hasAction(swipeHud.hits, next) || hasAction(swipeHud.hits, remove)) {
+            qCritical() << "Read-only archive must only offer play next";
+            return false;
+        }
+        swipeHud.action(remove);
+        if (music.directory->songs.size() != 2) {
+            qCritical() << "Read-only archive accepted a stale delete";
+            return false;
+        }
+        swipeHud.setArchiveSwipe(key, width);
+        swipeHud.action(next);
+        if (music.player.queue.at(0)["id"] != "2") {
+            qCritical() << "Read-only archive did not queue selected song";
+            return false;
+        }
+    }
+    music.directory->item = playlist;
+    swipeHud.draw(frame, 500., 1.);
+    const auto token = getHit(swipeHud.hits, "mobile:archive:1")["swipeToken"].toString();
+    swipeHud.setArchiveSwipe(token, 110.);
+    swipeHud.draw(frame, 500., 2.);
+    const auto next = "mobile:swipe-next:" + token;
+    const auto remove = "mobile:swipe-remove:" + token;
+    if (token.isEmpty() || !hasAction(swipeHud.hits, next) || !hasAction(swipeHud.hits, remove)) {
+        qCritical() << "Editable playlist did not expose both swipe actions";
+        return false;
+    }
+    swipeHud.action(next);
+    if (music.player.queue.at(0)["id"] != "1" || music.directory->index != 0) {
+        qCritical() << "Swipe queued the wrong song or changed selection";
+        return false;
+    }
+    swipeHud.setArchiveSwipe(token, 110.);
+    music.directory->sortDescending = true;
+    swipeHud.action(remove);
+    if (music.directory->songs.size() != 2) {
+        qCritical() << "Stale swipe removed a song after sorting";
+        return false;
+    }
+    music.directory->sortDescending = false;
+    swipeHud.setArchiveSwipe(token, 110.);
+    swipeHud.action(remove);
+    if (music.directory->songs.size() != 1 || music.directory->songs.first().toObject()["id"] != "2") {
+        qCritical() << "Swipe did not remove the intended track";
+        return false;
+    }
+    music.directory.reset();
     if (!playlistCover().isEmpty()) {
         return false;
     }
@@ -14819,6 +15301,10 @@ static bool checkPortraitScrollToTop(const QString &root, Glyphs &glyphs, const 
     hud.draw(archiveFrame, width, time);
     hud.wheel(width * .5, 500., -600., std::nullopt, 600.);
     hud.draw(archiveFrame, width, time + .05);
+    if (!hud.railThumbRect(HudRail::Compact).isEmpty() || !hud.railThumbRect(HudRail::Discover).isEmpty()) {
+        qCritical() << "Portrait discovery must scroll without a scrollbar";
+        return false;
+    }
     if (!hud.scrollToTop()) {
         qCritical() << "Discover page scrollToTop should succeed when scrolled past top";
         return false;
@@ -15981,6 +16467,11 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
                     ok = false;
                 }
                 hud.wheel(viewport.center().x(), viewport.center().y(), 0, 0, 75.);
+                const auto thumb = hud.railThumbRect(HudRail::Discover);
+                if (thumb.isEmpty() || hud.railAt(thumb.center().x(), thumb.center().y()) != HudRail::Discover) {
+                    qCritical() << "Landscape discovery scrollbar missing or inactive";
+                    ok = false;
+                }
                 if (hud.discoverScroll != 75) {
                     qCritical() << "Discovery lost continuous trackpad distance";
                     ok = false;
@@ -16540,6 +17031,1495 @@ bool checkSearchScrollFollow(const QString &root, Glyphs &glyphs, const QJsonObj
     return true;
 }
 
+// #275 独立回归：滚动轨道纯函数、角度步进、指针拖轨、模态命中隔离与续载。
+bool hudScrollNear(double a, double b, double eps = 1e-6) {
+    return std::abs(a - b) <= eps;
+}
+
+struct RailProbe {
+    bool found = false;
+    double x = 0.;
+    double hitTop = 0.;
+    double hitBottom = 0.;
+    double top = 0.;
+    double bottom = 0.;
+    double y = 0.;
+    QRectF thumb;
+};
+
+RailProbe probeRail(const NativeHud &hud, int id) {
+    RailProbe probe;
+    const auto thumb = hud.railThumbRect(id);
+    if (thumb.isEmpty()) {
+        return probe;
+    }
+    probe.thumb = thumb;
+    probe.x = thumb.center().x();
+    bool any = false;
+    for (int step = 0; step <= 1080 * 20; ++step) {
+        const double y = step / 20.;
+        if (hud.railAt(probe.x, y) == id) {
+            if (!any) {
+                probe.hitTop = y;
+                any = true;
+            }
+            probe.hitBottom = y;
+        }
+    }
+    if (!any) {
+        probe.thumb = QRectF();
+        return probe;
+    }
+    probe.found = true;
+    probe.top = probe.hitTop + 6.;
+    probe.bottom = probe.hitBottom - 6.;
+    probe.y = (probe.top + probe.bottom) * 0.5;
+    return probe;
+}
+
+bool checkHudScrollPrimitives() {
+    using namespace HudScroll;
+    const auto near = [](double a, double b, double eps = 1e-6) { return std::abs(a - b) <= eps; };
+
+    if (!near(maximum(500., 200.), 300.) || !near(maximum(100., 200.), 0.)) {
+        qCritical() << "HudScroll::maximum mismatch";
+        return false;
+    }
+    if (!near(clampOffset(310., 500., 200.), 300.) || !near(clampOffset(-5., 500., 200.), 0.) ||
+        !near(clampOffset(20., 100., 200.), 0.)) {
+        qCritical() << "HudScroll::clampOffset mismatch";
+        return false;
+    }
+    if (!near(applyWheel(10., 500., 200., std::nullopt, 1, 58.), 68.) ||
+        !near(applyWheel(100., 500., 200., std::nullopt, -1, 58.), 42.) ||
+        !near(applyWheel(100., 500., 200., 12.5, -1, 58.), 112.5) ||
+        !near(applyWheel(100., 500., 200., -20., 1, 58.), 80.) ||
+        !near(applyWheel(100., 500., 200., 0., 1, 58.), 158.) ||
+        !near(applyWheel(10., 500., 200., std::nullopt, -1, 58.), 0.) ||
+        !near(applyWheel(290., 500., 200., std::nullopt, 1, 58.), 300.) ||
+        !near(applyWheel(0., 100., 200., 50., 1, 58.), 0.)) {
+        qCritical() << "HudScroll::applyWheel step-only/distance/clamp mismatch";
+        return false;
+    }
+
+    int field = 0;
+    RowScroll row;
+    double shift = row.sync(field, 56., 10);
+    if (!row.ready || !near(row.rowHeight, 56.) || row.offset != 0 || !near(row.position, 0.) || field != 0 ||
+        !near(shift, 0.)) {
+        qCritical() << "RowScroll initial sync mismatch";
+        return false;
+    }
+    shift = row.scrollBy(20., 10, field);
+    if (!near(row.position, 20.) || row.offset != 0 || field != 0 || !near(shift, 20.)) {
+        qCritical() << "RowScroll sub-row scrollBy mismatch";
+        return false;
+    }
+    shift = row.scrollBy(50., 10, field);
+    if (!near(row.position, 70.) || row.offset != 1 || field != 1 || !near(shift, 14.)) {
+        qCritical() << "RowScroll cross-row scrollBy mismatch";
+        return false;
+    }
+    shift = row.scrollBy(-10., 10, field);
+    if (!near(row.position, 60.) || row.offset != 1 || field != 1 || !near(shift, 4.)) {
+        qCritical() << "RowScroll negative scrollBy mismatch";
+        return false;
+    }
+    shift = row.seek(173., 10, field);
+    if (!near(row.position, 173.) || row.offset != 3 || field != 3 || !near(shift, 5.)) {
+        qCritical() << "RowScroll seek sub-row mismatch";
+        return false;
+    }
+    shift = row.seek(1e9, 10, field);
+    if (!near(row.position, 560.) || row.offset != 10 || field != 10 || !near(shift, 0.)) {
+        qCritical() << "RowScroll seek upper clamp mismatch";
+        return false;
+    }
+    shift = row.scrollBy(50., 10, field);
+    if (row.offset != 10 || field != 10 || !near(shift, 0.)) {
+        qCritical() << "RowScroll upper clamp scrollBy mismatch";
+        return false;
+    }
+    shift = row.scrollBy(-1e9, 10, field);
+    if (!near(row.position, 0.) || row.offset != 0 || field != 0 || !near(shift, 0.)) {
+        qCritical() << "RowScroll lower clamp mismatch";
+        return false;
+    }
+    field = 4;
+    shift = row.sync(field, 56., 10);
+    if (!near(row.position, 224.) || row.offset != 4 || field != 4 || !near(shift, 0.)) {
+        qCritical() << "RowScroll external field adoption mismatch";
+        return false;
+    }
+    row.reset();
+    if (row.ready || !near(row.position, 0.) || row.offset != 0 || !near(row.rowHeight, 0.)) {
+        qCritical() << "RowScroll reset mismatch";
+        return false;
+    }
+    field = 7;
+    shift = row.sync(field, 56., 10);
+    if (!row.ready || row.offset != 7 || field != 7 || !near(row.position, 392.) || !near(shift, 0.)) {
+        qCritical() << "RowScroll first sync after reset mismatch";
+        return false;
+    }
+    field = 2;
+    shift = row.sync(field, 56., 10);
+    if (row.offset != 2 || field != 2 || !near(row.position, 112.) || !near(shift, 0.)) {
+        qCritical() << "RowScroll external decrease adoption mismatch";
+        return false;
+    }
+    RowScroll zero;
+    int zeroField = 99;
+    shift = zero.sync(zeroField, 56., 0);
+    if (!zero.ready || zeroField != 0 || zero.offset != 0 || !near(zero.position, 0.) || !near(shift, 0.)) {
+        qCritical() << "RowScroll zero maxOffset mismatch";
+        return false;
+    }
+    RowScroll bad;
+    int badField = 5;
+    shift = bad.sync(badField, 0., 10);
+    if (bad.ready || badField != 0 || bad.offset != 0 || !near(bad.position, 0.) || !near(shift, 0.)) {
+        qCritical() << "RowScroll zero row height mismatch";
+        return false;
+    }
+
+    const QRectF track(10., 100., 3., 400.);
+    Rail railResult = HudScroll::rail(track, 390., 400., 0.);
+    if (railResult.visible || railResult.thumb != QRectF()) {
+        qCritical() << "Rail must stay hidden when content fits";
+        return false;
+    }
+    railResult = HudScroll::rail(track, 800., 400., 0.);
+    if (!railResult.visible || !near(railResult.thumb.height(), 40.) || !near(railResult.thumb.top(), 100.) ||
+        !near(railResult.thumb.width(), 3.)) {
+        qCritical() << "Rail thumb height/top at start mismatch" << railResult.visible << railResult.thumb;
+        return false;
+    }
+    railResult = HudScroll::rail(track, 800., 400., 400.);
+    if (!near(railResult.thumb.top(), 460.) || !near(railResult.thumb.bottom(), 500.)) {
+        qCritical() << "Rail thumb at end mismatch" << railResult.thumb;
+        return false;
+    }
+    railResult = HudScroll::rail(track, 800., 400., 1000.);
+    if (!near(railResult.thumb.top(), 460.)) {
+        qCritical() << "Rail thumb must clamp beyond maximum" << railResult.thumb;
+        return false;
+    }
+    railResult = HudScroll::rail(track, 800., 400., -50.);
+    if (!near(railResult.thumb.top(), 100.)) {
+        qCritical() << "Rail thumb must clamp below zero" << railResult.thumb;
+        return false;
+    }
+    railResult = HudScroll::rail(track, 800., 400., 200.);
+    if (!near(railResult.thumb.top(), 280.)) {
+        qCritical() << "Rail thumb midpoint mapping mismatch" << railResult.thumb;
+        return false;
+    }
+    railResult = HudScroll::rail(track, 1600., 400., 0.);
+    if (!railResult.visible || !near(railResult.thumb.height(), 40.)) {
+        qCritical() << "Rail thumb must cap at 40px" << railResult.thumb;
+        return false;
+    }
+    for (const int fps : {30, 60, 120}) {
+        const auto flick = Flick::begin(100., 2000., 1240., 0.);
+        if (!flick) {
+            return false;
+        }
+        double previous = 100.;
+        for (int tick = 1; tick <= fps; ++tick) {
+            const double next = flick->sample(double(tick) / fps);
+            if (next < previous || next > 348.0001) {
+                qCritical() << "Inertia reversed or overshot" << fps << tick;
+                return false;
+            }
+            previous = next;
+        }
+        if (!near(previous, 348.) || !flick->finished(1., previous, 2000.)) {
+            qCritical() << "Inertia changed with refresh rate" << fps << previous;
+            return false;
+        }
+    }
+    Rail shortRail = HudScroll::rail(QRectF(10., 100., 3., 20.), 40., 20., 0., 30.);
+    if (!shortRail.visible || !near(shortRail.thumb.height(), 20.)) {
+        qCritical() << "Rail thumb must stay within short track" << shortRail.thumb;
+        return false;
+    }
+
+    QJsonArray hits{
+        QJsonObject{{"action", "before"}, {"x", 0.}, {"y", 0.}, {"width", 50.}, {"height", 50.}},
+        QJsonObject{{"action", "partial"}, {"x", 10.}, {"y", 390.}, {"width", 100.}, {"height", 50.}},
+        QJsonObject{{"action", "out"}, {"x", 400.}, {"y", 400.}, {"width", 10.}, {"height", 10.}},
+        QJsonObject{{"action", "inside"}, {"x", 50.}, {"y", 420.}, {"width", 20.}, {"height", 20.}},
+    };
+    clipHits(hits, 1, QRectF(0., 400., 200., 100.));
+    if (hits.size() != 3) {
+        qCritical() << "clipHits kept or dropped wrong entries" << hits.size();
+        return false;
+    }
+    const auto before = hits.at(0).toObject();
+    const auto partial = hits.at(1).toObject();
+    const auto inside = hits.at(2).toObject();
+    if (before["action"].toString() != "before" || partial["action"].toString() != "partial" ||
+        inside["action"].toString() != "inside" || !near(partial["y"].toDouble(), 400.) ||
+        !near(partial["height"].toDouble(), 40.) || !near(inside["height"].toDouble(), 20.)) {
+        qCritical() << "clipHits rectangle result mismatch" << hits;
+        return false;
+    }
+    return true;
+}
+
+template <typename Getter>
+bool exerciseRailPointer(NativeApplication &app, const QJsonObject &frame, double width, int id, Getter scroll,
+                         double maximum, const QString &label, bool modalSurface = true) {
+#define RAIL_CHECK(cond)                                                                                             \
+    do {                                                                                                             \
+        if (!(cond)) {                                                                                               \
+            qCritical().noquote() << label << QStringLiteral(" failed at line ") << __LINE__                         \
+                                  << QStringLiteral(": ") << QStringLiteral(#cond);                                  \
+            return false;                                                                                            \
+        }                                                                                                            \
+    } while (false)
+    app.hud.draw(frame, width, 51.);
+    auto probe = probeRail(app.hud, id);
+    RAIL_CHECK(probe.found);
+    if (modalSurface)
+        RAIL_CHECK(hudScrollNear(app.hud.motion.offset, 0., 1e-9));
+    app.hud.scrollRailTo(id, probe.top - 5.);
+    app.hud.draw(frame, width, 52.);
+    probe = probeRail(app.hud, id);
+    RAIL_CHECK(probe.found);
+    RAIL_CHECK(hudScrollNear(scroll(), 0., 1e-6));
+    const double range = probe.bottom - probe.top;
+    RAIL_CHECK(range > 20.);
+    const double grab = std::min(2., probe.thumb.height() / 4.);
+
+    // 从 thumb 内部抓取：按下时不得跳到 pointer 中心。
+    app.pointer(QStringLiteral("pointerdown"), probe.x, probe.thumb.top() + grab);
+    RAIL_CHECK(hudScrollNear(scroll(), 0., 1e-6));
+    const double midY = probe.top + range * 0.5;
+    app.pointer(QStringLiteral("pointermove"), probe.x, midY);
+    const double midValue = scroll();
+    RAIL_CHECK(midValue > 1e-6);
+    if (maximum > 0.) {
+        const double fraction =
+            std::clamp((midY - grab - probe.top) / std::max(1., range - probe.thumb.height()), 0., 1.);
+        const double expected = fraction * maximum;
+        const double tolerance = id == HudRail::Queue ? 1. : 2.;
+        RAIL_CHECK(std::abs(midValue - expected) <= tolerance);
+    }
+    app.pointer(QStringLiteral("pointerup"), probe.x, midY);
+    const double released = scroll();
+    app.pointer(QStringLiteral("pointermove"), probe.x, probe.bottom);
+    RAIL_CHECK(hudScrollNear(scroll(), released, 1e-6));
+
+    // pointercancel 后必须释放轨道，不再跟随指针。
+    const auto resetTop = [&]() {
+        app.hud.scrollRailTo(id, probe.top - 5.);
+        app.hud.draw(frame, width, 53.);
+        const auto updated = probeRail(app.hud, id);
+        if (updated.found) {
+            probe = updated;
+        }
+    };
+    resetTop();
+    RAIL_CHECK(probe.found);
+    RAIL_CHECK(hudScrollNear(scroll(), 0., 1e-6));
+    app.pointer(QStringLiteral("pointerdown"), probe.x, probe.thumb.top() + grab);
+    RAIL_CHECK(hudScrollNear(scroll(), 0., 1e-6));
+    app.pointer(QStringLiteral("pointermove"), probe.x, probe.top + range * 0.35);
+    RAIL_CHECK(scroll() > 1e-6);
+    app.pointer(QStringLiteral("pointercancel"), probe.x, probe.top + range * 0.35);
+    const double cancelled = scroll();
+    app.pointer(QStringLiteral("pointermove"), probe.x, probe.bottom);
+    RAIL_CHECK(hudScrollNear(scroll(), cancelled, 1e-6));
+
+    // pointerleave 同样必须释放。
+    resetTop();
+    RAIL_CHECK(hudScrollNear(scroll(), 0., 1e-6));
+    app.pointer(QStringLiteral("pointerdown"), probe.x, probe.thumb.top() + grab);
+    app.pointer(QStringLiteral("pointermove"), probe.x, probe.top + range * 0.35);
+    RAIL_CHECK(scroll() > 1e-6);
+    app.pointer(QStringLiteral("pointerleave"), probe.x, probe.top + range * 0.35);
+    const double left = scroll();
+    app.pointer(QStringLiteral("pointermove"), probe.x, probe.bottom);
+    RAIL_CHECK(hudScrollNear(scroll(), left, 1e-6));
+
+    // 拖过 playerBounds 时，拖轨不被当成背景点击打断。
+    resetTop();
+    RAIL_CHECK(hudScrollNear(scroll(), 0., 1e-6));
+    app.pointer(QStringLiteral("pointerdown"), probe.x, probe.thumb.top() + grab);
+    const auto savedPlayerBounds = app.hud.playerBounds;
+    const double crossY = probe.top + range * 0.6;
+    app.hud.playerBounds = QRectF(0., crossY - 4., width, 8.);
+    app.pointer(QStringLiteral("pointermove"), probe.x, crossY);
+    const double crossed = scroll();
+    RAIL_CHECK(crossed > 1e-6);
+    if (maximum > 0.) {
+        const double fraction =
+            std::clamp((crossY - grab - probe.top) / std::max(1., range - probe.thumb.height()), 0., 1.);
+        const double tolerance = id == HudRail::Queue ? 1. : 2.;
+        RAIL_CHECK(std::abs(crossed - fraction * maximum) <= tolerance);
+    }
+    app.pointer(QStringLiteral("pointerup"), probe.x, crossY);
+    app.hud.playerBounds = savedPlayerBounds;
+    app.hud.draw(frame, width, 54.);
+#undef RAIL_CHECK
+    return true;
+}
+
+bool checkHudScrollSettings(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    NativeScene scene(root);
+    NativeApplication app(&host, &glyphs, &scene, content);
+    app.hud.reduced = true;
+    app.hud.openModal(QStringLiteral("settings"));
+    const QJsonObject frame{{"mode", "archive"}};
+    app.hud.draw(frame, 1920., 50.);
+    if (!activateSetting(app.hud, QStringLiteral("settings:category:graphics"))) {
+        if (!activateSetting(app.hud, QStringLiteral("settings:category:storage"))) {
+            qCritical() << "Could not open a scrollable settings category";
+            return false;
+        }
+    }
+    app.hud.draw(frame, 1920., 51.);
+    const double maximum = app.hud.settingsScrollMaximum();
+    if (maximum <= 160.) {
+        qCritical() << "Settings content is not scrollable" << maximum;
+        return false;
+    }
+    const auto probe = probeRail(app.hud, HudRail::Settings);
+    if (!probe.found) {
+        qCritical() << "Desktop settings rail is not registered or hit-testable";
+        return false;
+    }
+    if (!exerciseRailPointer(app, frame, 1920., HudRail::Settings, [&] { return app.hud.settingsScroll; },
+                             maximum, QStringLiteral("settings rail"))) {
+        return false;
+    }
+
+    // 仅角度步进：没有 distance，不得跳变或丢移动。
+    app.hud.settingsScroll = 0.;
+    app.hud.draw(frame, 1920., 60.);
+    const auto stepProbe = probeRail(app.hud, HudRail::Settings);
+    if (!stepProbe.found) {
+        return false;
+    }
+    const double wheelX = stepProbe.x - 80.;
+    const double wheelY = stepProbe.top + (stepProbe.bottom - stepProbe.top) * 0.35;
+    for (int step = 1; step <= 3; ++step) {
+        app.hud.wheel(wheelX, wheelY, -1.);
+        if (!hudScrollNear(app.hud.settingsScroll, std::min(66. * step, maximum), 1e-6)) {
+            qCritical() << "Settings angle-only wheel lost or jumped movement at step" << step
+                        << app.hud.settingsScroll;
+            return false;
+        }
+    }
+    app.hud.settingsScroll = 0.;
+    app.hud.draw(frame, 1920., 61.);
+    app.hud.wheel(wheelX, wheelY, -1., 1, 0.);
+    if (!hudScrollNear(app.hud.settingsScroll, std::min(66., maximum), 1e-6)) {
+        qCritical() << "Settings zero distance must fall back to angle step" << app.hud.settingsScroll;
+        return false;
+    }
+    app.hud.settingsScroll = 0.;
+    app.hud.draw(frame, 1920., 62.);
+    app.hud.wheel(wheelX, wheelY, -1., 1, 500.);
+    if (!hudScrollNear(app.hud.settingsScroll, std::min(500., maximum), 1e-6)) {
+        qCritical() << "Settings explicit distance must take priority" << app.hud.settingsScroll;
+        return false;
+    }
+    app.hud.settingsScroll = 0.;
+    app.hud.draw(frame, 1920., 63.);
+    app.hud.wheel(wheelX, wheelY, -1., 1, 1e9);
+    if (!hudScrollNear(app.hud.settingsScroll, maximum, 1e-6)) {
+        qCritical() << "Settings wheel must clamp to maximum" << app.hud.settingsScroll;
+        return false;
+    }
+    app.hud.wheel(wheelX, wheelY, -1.);
+    if (!hudScrollNear(app.hud.settingsScroll, maximum, 1e-6)) {
+        qCritical() << "Settings wheel must not exceed maximum" << app.hud.settingsScroll;
+        return false;
+    }
+    app.hud.wheel(wheelX, wheelY, 1., -1, -1e9);
+    if (!hudScrollNear(app.hud.settingsScroll, 0., 1e-6)) {
+        qCritical() << "Settings wheel must clamp to zero" << app.hud.settingsScroll;
+        return false;
+    }
+    return true;
+}
+
+bool checkHudScrollDesktopLyrics(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    if constexpr (!PlatformFeatures::DesktopLyrics) {
+        return true;
+    } else {
+        Host host(root, true);
+        NativeScene scene(root);
+        NativeApplication app(&host, &glyphs, &scene, content);
+        app.hud.reduced = true;
+        app.hud.openModal(QStringLiteral("desktop-lyrics"));
+        const QJsonObject frame{{"mode", "archive"}};
+        app.hud.draw(frame, 1920., 50.);
+        const double maximum = app.hud.desktopLyricsScrollMaximum();
+        if (maximum <= 160.) {
+            qCritical() << "Desktop lyrics content is not scrollable" << maximum;
+            return false;
+        }
+        if (!exerciseRailPointer(app, frame, 1920., HudRail::DesktopLyrics,
+                                 [&] { return app.hud.desktopLyricsScroll; }, maximum,
+                                 QStringLiteral("desktop lyrics rail"))) {
+            return false;
+        }
+        app.hud.desktopLyricsScroll = 0.;
+        app.hud.draw(frame, 1920., 60.);
+        const auto probe = probeRail(app.hud, HudRail::DesktopLyrics);
+        if (!probe.found) {
+            return false;
+        }
+        const auto bounds = app.hud.modalBounds(1920.);
+        const double wheelX = bounds.center().x();
+        const double wheelY = bounds.top() + 500.;
+        for (int step = 1; step <= 3; ++step) {
+            app.hud.wheel(wheelX, wheelY, -1.);
+            if (!hudScrollNear(app.hud.desktopLyricsScroll, std::min(66. * step, maximum), 1e-6)) {
+                qCritical() << "Desktop lyrics angle-only wheel lost or jumped movement" << step
+                            << app.hud.desktopLyricsScroll;
+                return false;
+            }
+        }
+        app.hud.desktopLyricsScroll = 0.;
+        app.hud.draw(frame, 1920., 61.);
+        app.hud.wheel(wheelX, wheelY, -1., 1, 0.);
+        if (!hudScrollNear(app.hud.desktopLyricsScroll, std::min(66., maximum), 1e-6)) {
+            qCritical() << "Desktop lyrics zero distance must fall back to angle step"
+                        << app.hud.desktopLyricsScroll;
+            return false;
+        }
+        app.hud.desktopLyricsScroll = 0.;
+        app.hud.draw(frame, 1920., 62.);
+        app.hud.wheel(wheelX, wheelY, -1., 1, 1e9);
+        if (!hudScrollNear(app.hud.desktopLyricsScroll, maximum, 1e-6)) {
+            qCritical() << "Desktop lyrics wheel must clamp to maximum" << app.hud.desktopLyricsScroll;
+            return false;
+        }
+        return true;
+    }
+}
+
+void fillScrollSongFixture(NativeApplication &app, Host &host, const QString &provider, int lines) {
+    app.music.provider = app.music.api.provider = provider;
+    host.setProvider(provider);
+    auto item = MusicData::item(QStringLiteral("song"), QStringLiteral("rail-song"), QStringLiteral("Scroll Song"),
+                               QStringLiteral("测试歌手"), provider);
+    QStringList wiki;
+    for (int line = 0; line < lines; ++line) {
+        wiki.append(QStringLiteral("第 %1 行：这是用于验证原生歌词与简介滚动轨道的测试文本，长度足够折行并撑高内容区域。").arg(line));
+    }
+    item[QStringLiteral("wiki")] = wiki.join(QChar(10));
+    app.music.current = item;
+}
+
+bool waitForRail(NativeApplication &app, const QJsonObject &frame, double width, int id, int timeout = 3500) {
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while (app.hud.railThumbRect(id).isEmpty() && elapsed.elapsed() < timeout) {
+        QCoreApplication::processEvents();
+        QThread::msleep(2);
+        app.hud.draw(frame, width, 50.);
+    }
+    return !app.hud.railThumbRect(id).isEmpty();
+}
+
+bool drawUntilMusicIdle(NativeApplication &app, const QJsonObject &frame, double width, double time,
+                        int timeout = 3500) {
+    QElapsedTimer elapsed;
+    elapsed.start();
+    do {
+        QCoreApplication::processEvents();
+        app.hud.draw(frame, width, time);
+        if (!app.music.sourceLoading() && !app.music.searchLoading) {
+            return true;
+        }
+        QThread::msleep(2);
+    } while (elapsed.elapsed() < timeout);
+    return !app.music.sourceLoading() && !app.music.searchLoading;
+}
+
+bool checkHudScrollSongText(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    if constexpr (!PlatformFeatures::PagedSongDetail) {
+        return true;
+    } else {
+        const SearchProviderFixture providers(root, QJsonObject{{"id", "scroll-song-fixture"},
+                                                              {"display", QJsonObject{{"name", "Scroll song fixture"}}},
+                                                              {"capabilities", QJsonObject{}},
+                                                              {"operations", QJsonObject{}}});
+        Host host(root, true);
+        host.fixture = [](QString, QJsonObject) {
+            return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", QJsonObject{}}}}};
+        };
+        NativeScene scene(root);
+        NativeApplication app(&host, &glyphs, &scene, content);
+        app.hud.reduced = true;
+        fillScrollSongFixture(app, host, QStringLiteral("scroll-song-fixture"), 80);
+        const QJsonObject frame{{"mode", "detail"}, {"detail", 1}};
+        if (!waitForRail(app, frame, 1920., HudRail::SongText)) {
+            qCritical() << "Song text rail did not appear" << app.hud.m_songTextHeight
+                        << app.hud.m_songTextViewport;
+            return false;
+        }
+        app.hud.draw(frame, 1920., 50.);
+        double maximum = app.hud.m_songTextHeight - app.hud.m_songTextViewport.height();
+        if (maximum <= 160. || !probeRail(app.hud, HudRail::SongText).found) {
+            qCritical() << "Song text content is not scrollable or rail is missing" << maximum;
+            return false;
+        }
+        if (!exerciseRailPointer(app, frame, 1920., HudRail::SongText,
+                                 [&] { return app.hud.m_songTextScroll; }, maximum,
+                                 QStringLiteral("song text rail"), false)) {
+            return false;
+        }
+
+        app.hud.m_songTextScroll = 0.;
+        app.hud.draw(frame, 1920., 60.);
+        const QPointF center = app.hud.m_songTextViewport.center();
+        for (int step = 1; step <= 3; ++step) {
+            app.hud.wheel(center.x(), center.y(), -1.);
+            if (!hudScrollNear(app.hud.m_songTextScroll, std::min(58. * step, maximum), 1e-6)) {
+                qCritical() << "Song text angle-only wheel lost or jumped movement" << step
+                            << app.hud.m_songTextScroll;
+                return false;
+            }
+        }
+        app.hud.m_songTextScroll = 0.;
+        app.hud.draw(frame, 1920., 61.);
+        app.hud.wheel(center.x(), center.y(), -1., 1, 0.);
+        if (!hudScrollNear(app.hud.m_songTextScroll, std::min(58., maximum), 1e-6)) {
+            qCritical() << "Song text zero distance must fall back to angle step" << app.hud.m_songTextScroll;
+            return false;
+        }
+        app.hud.m_songTextScroll = 0.;
+        app.hud.draw(frame, 1920., 62.);
+        app.hud.wheel(center.x(), center.y(), -1., 1, 1e9);
+        if (!hudScrollNear(app.hud.m_songTextScroll, maximum, 1e-6)) {
+            qCritical() << "Song text wheel must clamp to maximum" << app.hud.m_songTextScroll;
+            return false;
+        }
+        app.hud.wheel(center.x(), center.y(), -1.);
+        if (!hudScrollNear(app.hud.m_songTextScroll, maximum, 1e-6)) {
+            qCritical() << "Song text wheel must not exceed maximum" << app.hud.m_songTextScroll;
+            return false;
+        }
+        app.hud.wheel(center.x(), center.y(), 1., -1, -1e9);
+        if (!hudScrollNear(app.hud.m_songTextScroll, 0., 1e-6)) {
+            qCritical() << "Song text wheel must clamp to zero" << app.hud.m_songTextScroll;
+            return false;
+        }
+
+        return true;
+    }
+}
+
+bool checkHudScrollSaved(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    const SearchProviderFixture providers(
+        root, QJsonObject{{"id", "netease"},
+                          {"display", QJsonObject{{"name", "Saved scroll fixture"}}},
+                          {"capabilities", QJsonObject{{"search", true}, {"likedAlbums", true}}},
+                          {"operations", QJsonObject{{"likedSongs", true}, {"likedAlbums", true}, {"userPlaylists", true}}}});
+    Host host(root, true);
+    QList<int> offsets;
+    host.fixture = [&](QString route, QJsonObject parameters) {
+        const auto args = parameters[QStringLiteral("args")].toArray();
+                QJsonObject reply;
+        if (route.endsWith(QStringLiteral("/likedSongs"))) {
+            const int offset = args.at(0).toInt();
+            offsets.append(offset);
+            QJsonArray items;
+            const int count = offset == 0 ? 24 : (offset == 24 ? 12 : 0);
+            for (int index = 0; index < count; ++index) {
+                items.append(MusicData::item(QStringLiteral("song"), QString::number(2000 + offset + index),
+                                             QStringLiteral("Saved %1").arg(offset + index), QStringLiteral("测试歌手"),
+                                             QStringLiteral("netease")));
+            }
+            reply = QJsonObject{{"items", items},
+                                {"rawCount", count},
+                                {"total", 48},
+                                {"more", offset == 0}};
+        }
+        return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", reply}}}};
+    };
+    NativeScene scene(root);
+    NativeApplication app(&host, &glyphs, &scene, content);
+    app.hud.reduced = true;
+    app.music.provider = app.music.api.provider = QStringLiteral("netease");
+    host.setProvider(QStringLiteral("netease"));
+    app.music.uid = QStringLiteral("scroll-account");
+    QJsonArray songs;
+    for (int index = 0; index < 24; ++index) {
+        songs.append(MusicData::item(QStringLiteral("song"), QString::number(1000 + index),
+                                     QStringLiteral("Saved %1").arg(index), QStringLiteral("测试歌手"),
+                                     QStringLiteral("netease")));
+    }
+    app.music.lists[1] = songs;
+    app.music.totals[1] = 48;
+    app.music.hasMore.fill(false);
+    app.music.hasMore[1] = true;
+    app.music.likedCursor = 24;
+    QCoreApplication::processEvents();
+    app.music.selectedLane = 1;
+    app.hud.openModal(QStringLiteral("saved"));
+    app.hud.musicCollection = 1;
+    const QJsonObject frame{{"mode", "archive"}, {"selected", 0}, {"viewer", false}};
+    app.hud.draw(frame, 1920., 50.);
+    const double maximum = 24. * 72. - 430.;
+    const auto probe = probeRail(app.hud, HudRail::Saved);
+    if (!probe.found) {
+        qCritical() << "Saved rail is not registered or hit-testable" << app.hud.savedScroll;
+        return false;
+    }
+    if (!exerciseRailPointer(app, frame, 1920., HudRail::Saved, [&] { return app.hud.savedScroll; }, maximum,
+                             QStringLiteral("saved rail"))) {
+        return false;
+    }
+
+    app.hud.savedScroll = 0.;
+    app.hud.draw(frame, 1920., 60.);
+    const double wheelX = probe.x - 100.;
+    const double wheelY = probe.top + 100.;
+    for (int step = 1; step <= 3; ++step) {
+        app.hud.wheel(wheelX, wheelY, -1.);
+        if (!hudScrollNear(app.hud.savedScroll, std::min(72. * step, maximum), 1e-6)) {
+            qCritical() << "Saved angle-only wheel lost or jumped movement" << step << app.hud.savedScroll;
+            return false;
+        }
+    }
+    app.hud.savedScroll = 0.;
+    app.hud.draw(frame, 1920., 61.);
+    app.hud.wheel(wheelX, wheelY, -1., 1, 0.);
+    if (!hudScrollNear(app.hud.savedScroll, std::min(72., maximum), 1e-6)) {
+        qCritical() << "Saved zero distance must fall back to angle step" << app.hud.savedScroll;
+        return false;
+    }
+    app.hud.savedScroll = 0.;
+    app.hud.draw(frame, 1920., 62.);
+    app.hud.wheel(wheelX, wheelY, -1., 1, 500.);
+    if (!hudScrollNear(app.hud.savedScroll, std::min(500., maximum), 1e-6)) {
+        qCritical() << "Saved explicit distance must take priority" << app.hud.savedScroll;
+        return false;
+    }
+    if (!offsets.isEmpty()) {
+        qCritical() << "Saved wheel below the end threshold must not load more" << offsets;
+        return false;
+    }
+
+    // Drag to the bottom must request the next page, just like wheel.
+    app.hud.scrollRailTo(HudRail::Saved, probe.top - 5.);
+    app.hud.draw(frame, 1920., 63.);
+    const auto bottomProbe = probeRail(app.hud, HudRail::Saved);
+    if (!bottomProbe.found) {
+        return false;
+    }
+    app.pointer(QStringLiteral("pointerdown"), bottomProbe.x, bottomProbe.thumb.top() + 1.);
+    app.pointer(QStringLiteral("pointermove"), bottomProbe.x, bottomProbe.bottom + 20.);
+    if (!hudScrollNear(app.hud.savedScroll, maximum, 2.)) {
+        qCritical() << "Saved rail bottom drag did not reach savedScrollMaximum" << app.hud.savedScroll << maximum;
+        return false;
+    }
+    if (!app.music.sourceLoading() && offsets.isEmpty()) {
+        qCritical() << "Saved rail bottom drag did not trigger loadMoreSource";
+        return false;
+    }
+    app.pointer(QStringLiteral("pointerup"), bottomProbe.x, bottomProbe.bottom + 20.);
+    if (!drawUntilMusicIdle(app, frame, 1920., 64.)) {
+        qCritical() << "Saved next page load did not settle";
+        return false;
+    }
+    if (offsets != QList<int>{24} || app.music.lists[1].size() != 36) {
+        qCritical() << "Saved next page request mismatch" << offsets << app.music.lists[1].size();
+        return false;
+    }
+    return true;
+}
+
+QJsonObject scrollSearchFixturePage(const QJsonArray &items, bool more) {
+    return QJsonObject{{"items", items}, {"rawCount", items.size()}, {"total", 60}, {"more", more}};
+}
+
+QJsonArray scrollSearchSongs(int start, int count, const QString &provider) {
+    QJsonArray items;
+    for (int index = 0; index < count; ++index) {
+        auto item = MusicData::item(QStringLiteral("song"), QString::number(3000 + start + index),
+                                    QStringLiteral("Search %1").arg(start + index), QStringLiteral("测试歌手"), provider);
+        item[QStringLiteral("album")] = QStringLiteral("Search Album");
+        item[QStringLiteral("albumID")] = QStringLiteral("search-album");
+        item[QStringLiteral("duration")] = 180000;
+        items.append(item);
+    }
+    return items;
+}
+
+bool checkHudScrollSearchDesktop(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    const SearchProviderFixture providers(
+        root, QJsonObject{{"id", "netease"},
+                          {"display", QJsonObject{{"name", "Search scroll fixture"}}},
+                          {"capabilities", QJsonObject{{"search", true},
+                                                        {"likedAlbums", true},
+                                                        {"playlistManagement", QJsonObject{{"renamePlaylist", true}}}}},
+                          {"operations", QJsonObject{{"search", true}, {"userPlaylists", true}, {"likedAlbums", true}, {"mutate", true}}}});
+    Host host(root, true);
+    QList<int> songOffsets;
+    host.fixture = [&](QString route, QJsonObject parameters) {
+        const auto args = parameters[QStringLiteral("args")].toArray();
+                QJsonObject reply;
+        if (route.endsWith(QStringLiteral("/search"))) {
+            const auto kind = args.at(1).toString();
+            const int start = args.at(2).toInt();
+            if (kind == QStringLiteral("song")) {
+                songOffsets.append(start);
+                if (start == 0) {
+                    reply = scrollSearchFixturePage(scrollSearchSongs(0, 40, QStringLiteral("netease")), true);
+                } else {
+                    reply = scrollSearchFixturePage(scrollSearchSongs(start, 5, QStringLiteral("netease")), false);
+                }
+            } else {
+                reply = scrollSearchFixturePage({}, false);
+            }
+        }
+        return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", reply}}}};
+    };
+    NativeScene scene(root);
+    NativeApplication app(&host, &glyphs, &scene, content);
+    app.hud.reduced = true;
+    app.music.provider = app.music.api.provider = QStringLiteral("netease");
+    host.setProvider(QStringLiteral("netease"));
+    app.music.uid = QStringLiteral("search-account");
+    QCoreApplication::processEvents();
+    const QJsonObject frame{{"mode", "archive"}, {"selected", 0}, {"viewer", false}};
+    app.hud.openModal(QStringLiteral("search"));
+    app.hud.draw(frame, 1920., 8.);
+    app.hud.setQuery(QStringLiteral("scroll-query"), true);
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while ((app.music.searchLoading || app.music.lists[0].size() < 40) && elapsed.elapsed() < 3500) {
+        QCoreApplication::processEvents();
+        QThread::msleep(2);
+        app.hud.draw(frame, 1920., 50.);
+    }
+    app.hud.draw(frame, 1920., 51.);
+    if (app.music.lists[0].size() < 40 || songOffsets.isEmpty()) {
+        qCritical() << "Desktop search first page did not load" << app.music.lists[0].size() << songOffsets;
+        return false;
+    }
+    const auto probe = probeRail(app.hud, HudRail::SearchSpotlight);
+    if (!probe.found) {
+        qCritical() << "Desktop search spotlight rail is not registered or hit-testable"
+                    << app.hud.searchRowCount << app.hud.searchScroll;
+        return false;
+    }
+    if (!exerciseRailPointer(app, frame, 1920., HudRail::SearchSpotlight,
+                             [&] { return app.hud.searchScroll; }, 0.,
+                             QStringLiteral("desktop search rail"))) {
+        return false;
+    }
+
+    app.hud.searchScroll = 0.;
+    app.hud.draw(frame, 1920., 60.);
+    const double wheelX = probe.x - 100.;
+    const double wheelY = probe.top + (probe.bottom - probe.top) * 0.3;
+    for (int step = 1; step <= 3; ++step) {
+        app.hud.wheel(wheelX, wheelY, -1.);
+        if (!hudScrollNear(app.hud.searchScroll, 72. * step, 1e-6)) {
+            qCritical() << "Search angle-only wheel lost or jumped movement" << step << app.hud.searchScroll;
+            return false;
+        }
+    }
+    if (songOffsets.contains(40)) {
+        qCritical() << "Search mid-list wheel unexpectedly loaded the next page" << songOffsets;
+        return false;
+    }
+    app.hud.searchScroll = 0.;
+    app.hud.draw(frame, 1920., 61.);
+    app.hud.wheel(wheelX, wheelY, -1., 1, 0.);
+    if (!hudScrollNear(app.hud.searchScroll, 72., 1e-6)) {
+        qCritical() << "Search zero distance must fall back to angle step" << app.hud.searchScroll;
+        return false;
+    }
+    app.hud.searchScroll = 0.;
+    app.hud.draw(frame, 1920., 62.);
+    app.hud.wheel(wheelX, wheelY, -1., 1, 120.);
+    if (!hudScrollNear(app.hud.searchScroll, 120., 1e-6)) {
+        qCritical() << "Search explicit distance must take priority" << app.hud.searchScroll;
+        return false;
+    }
+
+    // Drag to the end must request the next search page.
+    app.hud.scrollRailTo(HudRail::SearchSpotlight, probe.top - 5.);
+    app.hud.draw(frame, 1920., 63.);
+    const auto bottomProbe = probeRail(app.hud, HudRail::SearchSpotlight);
+    if (!bottomProbe.found) {
+        return false;
+    }
+    app.pointer(QStringLiteral("pointerdown"), bottomProbe.x, bottomProbe.thumb.top() + 1.);
+    app.pointer(QStringLiteral("pointermove"), bottomProbe.x, bottomProbe.bottom + 20.);
+    const double bottomValue = app.hud.searchScroll;
+    if (bottomValue <= 120.) {
+        qCritical() << "Search bottom drag did not advance scroll" << bottomValue;
+        return false;
+    }
+    app.pointer(QStringLiteral("pointerup"), bottomProbe.x, bottomProbe.bottom + 20.);
+    elapsed.restart();
+    while ((!songOffsets.contains(40) || app.music.lists[0].size() < 45 || app.music.searchLoading) &&
+           elapsed.elapsed() < 3500) {
+        QCoreApplication::processEvents();
+        QThread::msleep(2);
+        app.hud.draw(frame, 1920., 64.);
+    }
+    if (!songOffsets.contains(40) || app.music.lists[0].size() != 45) {
+        qCritical() << "Search rail bottom drag did not load the next page" << songOffsets
+                    << app.music.lists[0].size();
+        return false;
+    }
+    return true;
+}
+
+bool checkHudScrollSearchCompact(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    const SearchProviderFixture providers(
+        root, QJsonObject{{"id", "netease"},
+                          {"display", QJsonObject{{"name", "Compact search scroll fixture"}}},
+                          {"capabilities", QJsonObject{{"search", true},
+                                                        {"likedAlbums", true},
+                                                        {"playlistManagement", QJsonObject{{"renamePlaylist", true}}}}},
+                          {"operations", QJsonObject{{"search", true}, {"userPlaylists", true}, {"likedAlbums", true}, {"mutate", true}}}});
+    Host host(root, true);
+    QList<int> songOffsets;
+    host.fixture = [&](QString route, QJsonObject parameters) {
+        const auto args = parameters[QStringLiteral("args")].toArray();
+                QJsonObject reply;
+        if (route.endsWith(QStringLiteral("/search"))) {
+            const auto kind = args.at(1).toString();
+            const int start = args.at(2).toInt();
+            if (kind == QStringLiteral("song")) {
+                songOffsets.append(start);
+                reply = start == 0
+                            ? scrollSearchFixturePage(scrollSearchSongs(0, 40, QStringLiteral("netease")), true)
+                            : scrollSearchFixturePage(scrollSearchSongs(start, 5, QStringLiteral("netease")), false);
+            } else {
+                reply = scrollSearchFixturePage({}, false);
+            }
+        }
+        return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", reply}}}};
+    };
+    NativeScene scene(root);
+    NativeApplication app(&host, &glyphs, &scene, content);
+    app.hud.reduced = true;
+    app.music.provider = app.music.api.provider = QStringLiteral("netease");
+    host.setProvider(QStringLiteral("netease"));
+    app.music.uid = QStringLiteral("search-account");
+    QCoreApplication::processEvents();
+    const QJsonObject frame{{"mode", "archive"}, {"selected", 0}, {"viewer", false}};
+    const double compactWidth = 498.;
+    app.hud.openModal(QStringLiteral("search"));
+    app.hud.draw(frame, compactWidth, 8.);
+    app.hud.setQuery(QStringLiteral("scroll-query"), true);
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while ((app.music.searchLoading || app.music.lists[0].size() < 40) && elapsed.elapsed() < 3500) {
+        QCoreApplication::processEvents();
+        QThread::msleep(2);
+        app.hud.draw(frame, compactWidth, 50.);
+    }
+    app.hud.draw(frame, compactWidth, 51.);
+    if (!app.hud.compactLayout()) {
+        qCritical() << "Compact search did not enter compact layout" << app.hud.compactLayout();
+        return false;
+    }
+    if (app.music.lists[0].size() < 40) {
+        qCritical() << "Compact search first page did not load" << app.music.lists[0].size();
+        return false;
+    }
+    auto probe = probeRail(app.hud, HudRail::SearchSpotlight);
+    if (!probe.found) {
+        qCritical() << "Compact search rail is not registered or hit-testable" << app.hud.searchRowCount
+                    << app.hud.searchScroll;
+        return false;
+    }
+    if (!hudScrollNear(app.hud.motion.offset, 0., 1e-9)) {
+        qCritical() << "Compact search motion did not settle" << app.hud.motion.offset;
+        return false;
+    }
+    if (!hudScrollNear(app.hud.searchScroll, 0., 1e-6) ||
+        !hudScrollNear(probe.thumb.top(), probe.top, 0.25)) {
+        qCritical() << "Compact search initial thumb is not at top" << app.hud.searchScroll << probe.thumb << probe.top;
+        return false;
+    }
+    const double grab = std::min(2., probe.thumb.height() / 4.);
+    app.hud.scrollRailTo(HudRail::SearchSpotlight, probe.top - 5.);
+    app.hud.draw(frame, compactWidth, 52.);
+    probe = probeRail(app.hud, HudRail::SearchSpotlight);
+    if (!probe.found) {
+        return false;
+    }
+    app.pointer(QStringLiteral("pointerdown"), probe.x, probe.thumb.top() + grab);
+    if (!hudScrollNear(app.hud.searchScroll, 0., 1e-6)) {
+        qCritical() << "Compact search thumb grab jumped" << app.hud.searchScroll;
+        return false;
+    }
+    const double range = probe.bottom - probe.top;
+    const double midY = probe.top + range * 0.5;
+    app.pointer(QStringLiteral("pointermove"), probe.x, midY);
+    const double midValue = app.hud.searchScroll;
+    if (midValue <= 1e-6) {
+        qCritical() << "Compact search rail drag did not scroll";
+        return false;
+    }
+    // 不立即 draw 载入新页：中段拖拽不应触发续载；draw 后滑块必须真实前进到对应比例。
+    app.hud.draw(frame, compactWidth, 53.);
+    const auto movedProbe = probeRail(app.hud, HudRail::SearchSpotlight);
+    if (!movedProbe.found) {
+        return false;
+    }
+    const double expectedFraction =
+        std::clamp((midY - grab - probe.top) / std::max(1., range - probe.thumb.height()), 0., 1.);
+    const double actualFraction =
+        (movedProbe.thumb.top() - movedProbe.top) /
+        std::max(1., (movedProbe.bottom - movedProbe.top) - movedProbe.thumb.height());
+    if (std::abs(actualFraction - expectedFraction) > 0.04 ||
+        movedProbe.thumb.top() <= probe.top + 1.) {
+        qCritical() << "Compact search thumb did not follow pointer scroll" << actualFraction << expectedFraction
+                    << movedProbe.thumb << probe.thumb << midValue;
+        return false;
+    }
+    if (songOffsets.contains(40)) {
+        qCritical() << "Compact search mid drag unexpectedly loaded next page" << songOffsets;
+        return false;
+    }
+    app.pointer(QStringLiteral("pointerup"), probe.x, midY);
+    const double released = app.hud.searchScroll;
+    app.pointer(QStringLiteral("pointermove"), probe.x, probe.bottom);
+    if (!hudScrollNear(app.hud.searchScroll, released, 1e-6)) {
+        qCritical() << "Compact search kept following after pointerup" << app.hud.searchScroll << released;
+        return false;
+    }
+
+    // pointercancel also stops compact rail follow.
+    app.hud.scrollRailTo(HudRail::SearchSpotlight, probe.top - 5.);
+    app.hud.draw(frame, compactWidth, 54.);
+    probe = probeRail(app.hud, HudRail::SearchSpotlight);
+    if (!probe.found || !hudScrollNear(app.hud.searchScroll, 0., 1e-6)) {
+        qCritical() << "Compact search reset to top failed" << app.hud.searchScroll;
+        return false;
+    }
+    app.pointer(QStringLiteral("pointerdown"), probe.x, probe.thumb.top() + grab);
+    app.pointer(QStringLiteral("pointermove"), probe.x, probe.top + range * 0.4);
+    app.pointer(QStringLiteral("pointercancel"), probe.x, probe.top + range * 0.4);
+    const double cancelled = app.hud.searchScroll;
+    app.pointer(QStringLiteral("pointermove"), probe.x, probe.bottom);
+    if (!hudScrollNear(app.hud.searchScroll, cancelled, 1e-6)) {
+        qCritical() << "Compact search kept following after pointercancel" << app.hud.searchScroll << cancelled;
+        return false;
+    }
+
+    // Drag to the end must reach the same end and request the next page.
+    app.hud.scrollRailTo(HudRail::SearchSpotlight, probe.top - 5.);
+    app.hud.draw(frame, compactWidth, 55.);
+    probe = probeRail(app.hud, HudRail::SearchSpotlight);
+    if (!probe.found) {
+        return false;
+    }
+    app.pointer(QStringLiteral("pointerdown"), probe.x, probe.thumb.top() + grab);
+    app.pointer(QStringLiteral("pointermove"), probe.x, probe.bottom + 20.);
+    const double endValue = app.hud.searchScroll;
+    if (endValue <= released) {
+        qCritical() << "Compact search end drag did not advance beyond prior value" << endValue << released;
+        return false;
+    }
+    elapsed.restart();
+    while ((!songOffsets.contains(40) || app.music.lists[0].size() < 45 || app.music.searchLoading) &&
+           elapsed.elapsed() < 3500) {
+        QCoreApplication::processEvents();
+        QThread::msleep(2);
+        app.hud.draw(frame, compactWidth, 56.);
+    }
+    if (!songOffsets.contains(40) || app.music.lists[0].size() != 45) {
+        qCritical() << "Compact search rail end drag did not load next page" << songOffsets
+                    << app.music.lists[0].size();
+        return false;
+    }
+    app.pointer(QStringLiteral("pointerup"), probe.x, probe.bottom + 20.);
+    return true;
+}
+
+bool checkHudScrollModalIsolation(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    if constexpr (!PlatformFeatures::PagedSongDetail) {
+        return true;
+    } else {
+        const SearchProviderFixture providers(root, QJsonObject{{"id", "scroll-modal-fixture"},
+                                                              {"display", QJsonObject{{"name", "Scroll modal fixture"}}},
+                                                              {"capabilities", QJsonObject{}},
+                                                              {"operations", QJsonObject{}}});
+        Host host(root, true);
+        host.fixture = [](QString, QJsonObject) {
+            return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", QJsonObject{}}}}};
+        };
+        NativeScene scene(root);
+        NativeApplication app(&host, &glyphs, &scene, content);
+        app.hud.reduced = true;
+        fillScrollSongFixture(app, host, QStringLiteral("scroll-modal-fixture"), 80);
+        const QJsonObject detailFrame{{"mode", "detail"}, {"detail", 1}};
+        if (!waitForRail(app, detailFrame, 1920., HudRail::SongText)) {
+            qCritical() << "Modal isolation background song text rail missing";
+            return false;
+        }
+        app.hud.draw(detailFrame, 1920., 50.);
+        const auto background = probeRail(app.hud, HudRail::SongText);
+        if (!background.found || !hudScrollNear(app.hud.m_songTextScroll, 0., 1e-6)) {
+            qCritical() << "Modal isolation background rail probe failed";
+            return false;
+        }
+        app.hud.openModal(QStringLiteral("settings"));
+        app.hud.draw(QJsonObject{{"mode", "archive"}}, 1920., 55.);
+        if (!activateSetting(app.hud, QStringLiteral("settings:category:graphics")) &&
+            !activateSetting(app.hud, QStringLiteral("settings:category:storage"))) {
+            qCritical() << "Modal isolation could not open scrollable settings";
+            return false;
+        }
+        app.hud.draw(QJsonObject{{"mode", "archive"}}, 1920., 56.);
+        if (!app.hud.railThumbRect(HudRail::SongText).isEmpty()) {
+            qCritical() << "Background song text rail remained published under a modal";
+            return false;
+        }
+        if (app.hud.railAt(background.x, background.y) == HudRail::SongText) {
+            qCritical() << "Background song text rail stole hit-testing under a modal";
+            return false;
+        }
+        // 背景坐标上的指针操作不得滚动底层歌曲文本。
+        app.pointer(QStringLiteral("pointerdown"), background.x, background.y);
+        app.pointer(QStringLiteral("pointermove"), background.x, background.y + 80.);
+        app.pointer(QStringLiteral("pointerup"), background.x, background.y + 80.);
+        if (!hudScrollNear(app.hud.m_songTextScroll, 0., 1e-6)) {
+            qCritical() << "Background coordinates scrolled the song text while modal was open"
+                        << app.hud.m_songTextScroll;
+            return false;
+        }
+        // 模态自己的 rail 仍可拖动，且不带动背景。
+        const auto settingsProbe = probeRail(app.hud, HudRail::Settings);
+        if (!settingsProbe.found) {
+            qCritical() << "Modal settings rail missing during isolation check";
+            return false;
+        }
+        app.hud.scrollRailTo(HudRail::Settings, settingsProbe.top - 5.);
+        app.hud.draw(QJsonObject{{"mode", "archive"}}, 1920., 57.);
+        const auto modalProbe = probeRail(app.hud, HudRail::Settings);
+        app.pointer(QStringLiteral("pointerdown"), modalProbe.x, modalProbe.thumb.top() + 1.);
+        app.pointer(QStringLiteral("pointermove"), modalProbe.x,
+                    modalProbe.top + (modalProbe.bottom - modalProbe.top) * 0.5);
+        if (app.hud.settingsScroll <= 1e-6) {
+            qCritical() << "Modal rail could not be dragged during isolation check";
+            return false;
+        }
+        if (!hudScrollNear(app.hud.m_songTextScroll, 0., 1e-6)) {
+            qCritical() << "Dragging modal rail moved background song text" << app.hud.m_songTextScroll;
+            return false;
+        }
+        app.pointer(QStringLiteral("pointerup"), modalProbe.x,
+                    modalProbe.top + (modalProbe.bottom - modalProbe.top) * 0.5);
+
+        app.hud.closeModal();
+        app.hud.draw(detailFrame, 1920., 58.);
+        const auto restored = probeRail(app.hud, HudRail::SongText);
+        if (!restored.found || app.hud.railAt(background.x, background.y) != HudRail::SongText) {
+            qCritical() << "Background song text rail did not come back after closing modal" << restored.found
+                        << app.hud.railAt(background.x, background.y);
+            return false;
+        }
+        return true;
+    }
+}
+
+bool checkHudScrollQueue(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    static_assert(std::is_same_v<decltype(NativeHud::queueOffset), int>, "queueOffset must stay an integer field");
+    Host host(root, true);
+    NativeScene scene(root);
+    NativeApplication app(&host, &glyphs, &scene, content);
+    app.hud.reduced = true;
+    app.music.provider = app.music.api.provider = QStringLiteral("local");
+    app.music.uid = QStringLiteral("42");
+    QJsonArray songs;
+    for (int index = 1; index <= 20; ++index) {
+        songs.append(song(index));
+    }
+    app.music.current = songs.first().toObject();
+    app.music.tracks = songs;
+    for (int lane = 0; lane < 5; ++lane) {
+        app.music.lists[lane] = songs;
+        app.music.totals[lane] = songs.size();
+        app.music.hasMore[lane] = false;
+    }
+    app.music.player.queue.replace(songs);
+    app.music.player.current = app.music.current;
+    app.music.player.queue.select(2);
+    const QJsonObject frame{{"mode", "archive"}};
+    app.hud.openModal(QStringLiteral("player"));
+    app.hud.draw(frame, 1920., 50.);
+    const int reach = 19;
+    if (!probeRail(app.hud, HudRail::Queue).found) {
+        qCritical() << "Queue rail is not registered or hit-testable";
+        return false;
+    }
+    if (!exerciseRailPointer(app, frame, 1920., HudRail::Queue, [&] { return double(app.hud.queueOffset); },
+                             double(reach), QStringLiteral("queue rail"))) {
+        return false;
+    }
+    app.hud.queueOffset = 0;
+    app.hud.draw(frame, 1920., 60.);
+    const double wheelX = 960.;
+    const double wheelY = 500.;
+    const auto initial = app.hud.railThumbRect(HudRail::Queue);
+    app.hud.wheel(wheelX, wheelY, 0., 0, 50.);
+    app.hud.draw(frame, 1920., 60.1);
+    if (app.hud.railThumbRect(HudRail::Queue).top() <= initial.top()) {
+        qCritical() << "Queue lost sub-row movement";
+        return false;
+    }
+    app.hud.closeModal();
+    app.hud.openModal("player");
+    app.hud.draw(frame, 1920., 60.2);
+    if (app.hud.railThumbRect(HudRail::Queue) != initial) {
+        qCritical() << "Reopening the queue retained a partial row" << app.hud.queueOffset;
+        return false;
+    }
+    app.hud.wheel(wheelX, wheelY, -1.);
+    if (app.hud.queueOffset != 1) {
+        qCritical() << "Queue angle-only wheel expected 1 row offset" << app.hud.queueOffset;
+        return false;
+    }
+    app.hud.wheel(wheelX, wheelY, -1.);
+    if (app.hud.queueOffset != 2) {
+        qCritical() << "Queue second angle-only wheel did not accumulate" << app.hud.queueOffset;
+        return false;
+    }
+    app.hud.wheel(wheelX, wheelY, -1., 1, 0.);
+    if (app.hud.queueOffset != 3) {
+        qCritical() << "Queue zero distance must fall back to angle step" << app.hud.queueOffset;
+        return false;
+    }
+    app.hud.wheel(wheelX, wheelY, -1., 1, 112.);
+    if (app.hud.queueOffset != 5) {
+        qCritical() << "Queue explicit distance did not move two rows" << app.hud.queueOffset;
+        return false;
+    }
+    app.hud.wheel(wheelX, wheelY, -1., 1, 1e9);
+    if (app.hud.queueOffset != reach) {
+        qCritical() << "Queue wheel must clamp to reach" << app.hud.queueOffset << reach;
+        return false;
+    }
+    app.hud.wheel(wheelX, wheelY, -1.);
+    if (app.hud.queueOffset != reach) {
+        qCritical() << "Queue wheel must not exceed reach" << app.hud.queueOffset;
+        return false;
+    }
+    app.hud.wheel(wheelX, wheelY, 1., -1, -1e9);
+    if (app.hud.queueOffset != 0) {
+        qCritical() << "Queue wheel must clamp to zero" << app.hud.queueOffset;
+        return false;
+    }
+    constexpr double portraitWidth = 500.;
+    app.hud.draw(frame, portraitWidth, 61.);
+    const auto start = app.hud.railThumbRect(HudRail::Compact);
+    if (start.isEmpty() || app.hud.railAt(start.center().x(), start.center().y()) != HudRail::Compact) {
+        qCritical() << "Portrait queue rail missing or blocked" << start;
+        return false;
+    }
+    app.hud.reduced = false;
+    app.hud.draw(frame, portraitWidth, 62.);
+    app.hud.dragCompactScroll(30., {});
+    if (!app.hud.flickCompactScroll(900., {})) {
+        qCritical() << "Portrait queue did not start inertia";
+        return false;
+    }
+    app.hud.draw(frame, portraitWidth, 62.08);
+    const auto coast = app.hud.railThumbRect(HudRail::Compact);
+    app.pointer("pointerdown", coast.center().x(), coast.center().y());
+    if (coast.top() <= start.top() || app.hud.stopCompactFlick()) {
+        qCritical() << "Portrait rail press failed to stop inertia";
+        return false;
+    }
+    app.pointer("pointermove", coast.center().x(), 1080.);
+    app.pointer("pointerup", coast.center().x(), 1080.);
+    app.hud.draw(frame, portraitWidth, 62.2);
+    if (app.hud.railThumbRect(HudRail::Compact).top() <= coast.top()) {
+        qCritical() << "Portrait rail drag failed to advance the queue";
+        return false;
+    }
+    app.hud.reduced = true;
+    app.music.provider = app.music.api.provider = "netease";
+    QJsonArray playlists;
+    for (int index = 0; index < 32; ++index) {
+        playlists.append(QJsonObject{{"id", QString::number(index)}, {"kind", "playlist"},
+                                     {"creatorID", "42"}, {"title", QString::number(index)}});
+    }
+    app.music.lists[2] = playlists;
+    app.hud.openModal("playlist-picker");
+    app.hud.draw(frame, 1920., 63.);
+    const auto picker = app.hud.railThumbRect(HudRail::Picker);
+    if (picker.isEmpty()) {
+        qCritical() << "Desktop picker has no rail";
+        return false;
+    }
+    app.hud.scrollRailTo(HudRail::Picker, 1080.);
+    if (app.hud.listOffset != 25) {
+        qCritical() << "Desktop picker could not reach the last row";
+        return false;
+    }
+    app.hud.draw(frame, portraitWidth, 64.);
+    if (!app.hud.railThumbRect(HudRail::Picker).isEmpty() || hasAction(app.hud.hits, "music:picker-next")) {
+        qCritical() << "Portrait picker retained desktop pagination";
+        return false;
+    }
+    if (app.music.canEditPlaylist(playlists.last().toObject())) {
+        app.hud.scrollRailTo(HudRail::Compact, 1080.);
+        app.hud.draw(frame, portraitWidth, 64.1);
+        if (!hasAction(app.hud.hits, "music:playlist-pick:31")) {
+            qCritical() << "Portrait picker failed to reach the final playlist";
+            return false;
+        }
+    }
+    return true;
+}
+
+bool checkHudScrollPlugins(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    const auto pluginRoot = AppStorage::dataDirectory() + "/plugins";
+    const bool hadMarketUrl = qEnvironmentVariableIsSet("RHINE_PLUGIN_MARKETPLACE_URL");
+    const auto oldMarketUrl = qgetenv("RHINE_PLUGIN_MARKETPLACE_URL");
+    QStringList createdIds;
+    QTemporaryDir marketDir;
+    if (!marketDir.isValid()) {
+        qCritical() << "Could not create temporary plugin marketplace fixture";
+        return false;
+    }
+    const auto cleanup = qScopeGuard([&] {
+        for (const auto &id : createdIds) {
+            QDir(pluginRoot + "/" + id).removeRecursively();
+            QDir(pluginRoot + "/.backup-" + id).removeRecursively();
+        }
+        if (hadMarketUrl)
+            qputenv("RHINE_PLUGIN_MARKETPLACE_URL", oldMarketUrl);
+        else
+            qunsetenv("RHINE_PLUGIN_MARKETPLACE_URL");
+        ProviderRegistry::instance().load(root);
+    });
+
+    for (int index = 0; index < 8; ++index) {
+        const auto id = QStringLiteral("scroll-rail-%1").arg(index);
+        const auto directory = pluginRoot + "/" + id;
+        if (!QDir().mkpath(directory)) {
+            qCritical() << "Could not create installed plugin fixture" << directory;
+            return false;
+        }
+        createdIds.append(id);
+        const QJsonObject manifest{{"schemaVersion", 2},
+                                   {"apiVersion", "2.0"},
+                                   {"id", id},
+                                   {"version", "1.0.0"},
+                                   {"entry", QJsonObject{{"file", "index.cjs"}}},
+                                   {"display", QJsonObject{{"name", "Scroll Rail Fixture " + QString::number(index)}}},
+                                   {"capabilities", QJsonObject{}},
+                                   {"operations", QJsonObject{}}};
+        QFile manifestFile(directory + "/manifest.json");
+        QFile entryFile(directory + "/index.cjs");
+        if (!manifestFile.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+            manifestFile.write(QJsonDocument(manifest).toJson()) <= 0 ||
+            !entryFile.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+            entryFile.write("module.exports = { create() { return { dispatchNative() {} }; } };\n") <= 0) {
+            qCritical() << "Could not write installed plugin fixture" << id;
+            return false;
+        }
+    }
+
+    QJsonArray files;
+    for (int index = 0; index < 8; ++index) {
+        const auto name = QStringLiteral("scroll-market-%1-1.0.0.rhineplugin").arg(index);
+        const auto digest = QCryptographicHash::hash(name.toUtf8(), QCryptographicHash::Sha256).toHex();
+        files.append(QJsonObject{{"name", name},
+                                 {"size", 64},
+                                 {"digest", "sha256:" + QString::fromLatin1(digest)},
+                                 {"download_url", name}});
+    }
+    const auto indexPath = marketDir.filePath("files.json");
+    QFile indexFile(indexPath);
+    const QJsonObject release{{"tag", "v1.0.0"},
+                               {"body", "Minimum client version: v0.0.0"},
+                               {"files", files}};
+    if (!indexFile.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+        indexFile.write(QJsonDocument(release).toJson()) <= 0) {
+        qCritical() << "Could not write plugin marketplace fixture";
+        return false;
+    }
+    indexFile.close();
+    qputenv("RHINE_PLUGIN_MARKETPLACE_URL", QUrl::fromLocalFile(indexPath).toString().toUtf8());
+
+    Host host(root, true);
+    host.refreshPluginMarketplace();
+    QElapsedTimer elapsed;
+    elapsed.start();
+    while (elapsed.elapsed() < 2000) {
+        const auto state = host.pluginMarketplaceState();
+        if (!state["loading"].toBool() && state["plugins"].toArray().size() >= 8) {
+            break;
+        }
+        QCoreApplication::processEvents();
+        QThread::msleep(5);
+    }
+    const auto marketState = host.pluginMarketplaceState();
+    const int marketCount = marketState["plugins"].toArray().size();
+    const int installedCount = host.pluginManagerState().size();
+    if (marketCount < 8 || installedCount < 8) {
+        qCritical() << "Plugin scroll fixtures were not loaded" << marketCount << installedCount
+                    << marketState["status"].toString();
+        return false;
+    }
+    const double viewportHeight = NativeHud::PluginListBottom - NativeHud::PluginListTop;
+    const double marketMaximum =
+        std::max(0., double(marketCount) * NativeHud::PluginMarketRowHeight - viewportHeight);
+    const double installedMaximum =
+        std::max(0., double(installedCount) * NativeHud::PluginInstalledRowHeight - viewportHeight);
+
+    NativeScene scene(root);
+    NativeApplication app(&host, &glyphs, &scene, content);
+    app.hud.reduced = true;
+    app.hud.openModal(QStringLiteral("plugins"));
+    const QJsonObject frame{{"mode", "archive"}};
+    app.hud.draw(frame, 1920., 50.);
+    const auto marketProbe = probeRail(app.hud, HudRail::PluginMarket);
+    const auto installedProbe = probeRail(app.hud, HudRail::PluginInstalled);
+    if (!marketProbe.found || !installedProbe.found) {
+        qCritical() << "Plugin rails are not visible or hit-testable" << marketProbe.found << installedProbe.found
+                    << marketMaximum << installedMaximum;
+        return false;
+    }
+    if (app.hud.railAt(marketProbe.x, marketProbe.thumb.center().y()) != HudRail::PluginMarket ||
+        app.hud.railAt(installedProbe.x, installedProbe.thumb.center().y()) != HudRail::PluginInstalled) {
+        qCritical() << "Plugin rail hit-test returned the wrong rail"
+                    << app.hud.railAt(marketProbe.x, marketProbe.thumb.center().y())
+                    << app.hud.railAt(installedProbe.x, installedProbe.thumb.center().y());
+        return false;
+    }
+    if (!exerciseRailPointer(app, frame, 1920., HudRail::PluginInstalled,
+                             [&] { return app.hud.pluginInstalledScroll; }, installedMaximum,
+                             QStringLiteral("plugin installed rail"))) {
+        return false;
+    }
+    const double installedAfter = app.hud.pluginInstalledScroll;
+    if (!exerciseRailPointer(app, frame, 1920., HudRail::PluginMarket,
+                             [&] { return app.hud.pluginMarketScroll; }, marketMaximum,
+                             QStringLiteral("plugin market rail"))) {
+        return false;
+    }
+    if (!hudScrollNear(app.hud.pluginInstalledScroll, installedAfter, 1e-6)) {
+        qCritical() << "Marketplace rail drag changed the installed plugin scroll"
+                    << app.hud.pluginInstalledScroll << installedAfter;
+        return false;
+    }
+
+    // 轨道空白处按下必须立即跳转，而不是等 move 才跟随。
+    app.hud.scrollRailTo(HudRail::PluginMarket, marketProbe.top - 5.);
+    app.hud.draw(frame, 1920., 70.);
+    const auto trackProbe = probeRail(app.hud, HudRail::PluginMarket);
+    if (!trackProbe.found || trackProbe.thumb.contains(trackProbe.x, trackProbe.y)) {
+        qCritical() << "Plugin market track click probe was not outside the thumb";
+        return false;
+    }
+    app.pointer(QStringLiteral("pointerdown"), trackProbe.x, trackProbe.y);
+    if (!(app.hud.pluginMarketScroll > 1.)) {
+        qCritical() << "Plugin market track click did not jump immediately" << app.hud.pluginMarketScroll;
+        return false;
+    }
+    app.pointer(QStringLiteral("pointerup"), trackProbe.x, trackProbe.y);
+    return true;
+}
+
+bool checkLyricsWithoutRail(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    MusicLibrary music(&host, content);
+    music.current = song(1);
+    music.current["provider"] = "local";
+    music.player.current = music.current;
+    const auto text = QStringLiteral("第一句\n") + QStringLiteral("中间行\n").repeated(60) + QStringLiteral("末句");
+    music.player.lyrics.applyPlaybackSnapshot(
+        {{"document", QJsonObject{{"plainText", text}}}, {"status", "ready"}});
+    HudSceneActions scene;
+    scene.mode = [](QString) {};
+    const QJsonObject frame{{"mode", "detail"}, {"detail", 1}};
+    bool ok = true;
+    for (const double width : {1920., 500.}) {
+        NativeHud hud(&host, &glyphs, &music, scene);
+        hud.reduced = true;
+        hud.action("player:lyrics");
+        hud.draw(frame, width, 50.);
+        const auto hidden = [&] {
+            return hud.railThumbRect(HudRail::Lyrics).isEmpty() &&
+                   hud.railThumbRect(HudRail::LyricsPlain).isEmpty() &&
+                   hud.railThumbRect(HudRail::Compact).isEmpty();
+        };
+        const bool start = hidden() && hasHudText(hud, "第一句");
+        hud.wheel(width * .7, 560., -120., 1, 10000.);
+        hud.draw(frame, width, 51.);
+        if (!start || !hidden() || !hasHudText(hud, "末句") || hasHudText(hud, "第一句")) {
+            qCritical() << "Lyrics should scroll without a rail" << width << hidden()
+                        << hasHudText(hud, "末句") << hasHudText(hud, "第一句");
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+bool checkHudScrollRails(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    const auto run = [](const char *name, bool ok) {
+        if (!ok) {
+            qCritical() << "HUD scroll rail check failed:" << name;
+            return false;
+        }
+        qInfo() << "HUD scroll rail check passed:" << name;
+        return true;
+    };
+    if (!run("portrait discovery scroll", checkPortraitScrollToTop(root, glyphs, content))) {
+        return false;
+    }
+    if (!run("lyrics without rail", checkLyricsWithoutRail(root, glyphs, content))) {
+        return false;
+    }
+    if (!run("primitives", checkHudScrollPrimitives())) {
+        return false;
+    }
+    if (!run("settings", checkHudScrollSettings(root, glyphs, content))) {
+        return false;
+    }
+    if (!run("desktop lyrics", checkHudScrollDesktopLyrics(root, glyphs, content))) {
+        return false;
+    }
+    if (!run("song text", checkHudScrollSongText(root, glyphs, content))) {
+        return false;
+    }
+    if (!run("saved", checkHudScrollSaved(root, glyphs, content))) {
+        return false;
+    }
+    if (!run("search desktop", checkHudScrollSearchDesktop(root, glyphs, content))) {
+        return false;
+    }
+    if (!run("search compact", checkHudScrollSearchCompact(root, glyphs, content))) {
+        return false;
+    }
+    if (!run("modal isolation", checkHudScrollModalIsolation(root, glyphs, content))) {
+        return false;
+    }
+    if (!run("queue", checkHudScrollQueue(root, glyphs, content))) {
+        return false;
+    }
+    if (!run("plugins", checkHudScrollPlugins(root, glyphs, content))) {
+        return false;
+    }
+    qInfo() << "HUD scroll rail regression checks passed";
+    return true;
+}
+
 }
 
 #ifdef RHINE_HUD_REGRESSION_TEST_MAIN
@@ -16867,6 +18847,10 @@ int main(int argc, char **argv) {
     if (application.arguments().contains("--plugin-install-deferral")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
         return checkPluginInstallDeferral(root, content) ? 0 : 1;
+    }
+    if (application.arguments().contains("--hud-scroll-rails")) {
+        const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();
+        return checkHudScrollRails(root, glyphs, content) ? 0 : 1;
     }
     if (application.arguments().contains("--album-scroll-rail")) {
         const auto content = QJsonDocument::fromJson(Host(root, true).read("slots.json").toUtf8()).object();

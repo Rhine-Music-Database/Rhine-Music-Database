@@ -83,6 +83,15 @@ void ResponsiveHudLayout::resetSearchScroll() {
     m_scroll = 0.;
 }
 
+void ResponsiveHudLayout::setSearchOffset(double offset) {
+    if (!m_compact || m_unit <= 0. || !std::isfinite(offset)) {
+        return;
+    }
+    stopFlick();
+    m_scrollCurve.reset();
+    m_scroll = std::clamp(offset / m_unit, 0., m_maximum);
+}
+
 void ResponsiveHudLayout::revealSearchRow(double top, double bottom, double viewportHeight) {
     stopFlick();
     const auto offset = searchOffset();
@@ -446,7 +455,9 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
                     c.field(entry.field, {20, y, 353, 50});
                     y += 62;
                 } else if (!entry.action.isEmpty()) {
-                    c.button({20, y, 353, 44}, entry.title, entry.action, entry.primary);
+                    if (y + 44. >= contentTop && y < c.interactionBottom()) {
+                        c.button({20, y, 353, 44}, entry.title, entry.action, entry.primary);
+                    }
                     y += 54;
                 } else if (!entry.image.isEmpty()) {
                     c.image(entry.image, {20, y, 180, 180});
@@ -559,8 +570,12 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
             c.rightText(remaining, 355., timeY, 10., "demibold", timeColor);
         }
         const double cy = dockTop + 86.;
-        c.icon(m_player.liked ? "heart-filled" : "heart", 48., cy - 10., 20.,
-               m_player.liked ? c.likedColor() : QJsonArray{.93, .96, 1., m_player.canLike ? .86 : .42});
+        if (m_player.favoriteProgressTime) {
+            PlayerBar::appendFavoriteProgress(c.commands, {58., cy}, 20., c.likedColor(), *m_player.favoriteProgressTime);
+        } else {
+            c.icon(m_player.liked ? "heart-filled" : "heart", 48., cy - 10., 20.,
+                   m_player.liked ? c.likedColor() : QJsonArray{.93, .96, 1., m_player.canLike ? .86 : .42});
+        }
         GlassPlayerBar::appendSkipIcon(c.commands, {125., cy}, 18.5, -1., {.97, .98, 1., .96});
         GlassPlayerBar::appendPlayIcon(c.commands, {196.5, cy}, 29., m_player, {.97, .98, 1., 1.});
         GlassPlayerBar::appendSkipIcon(c.commands, {268., cy}, 18.5, 1., {.97, .98, 1., .96});
@@ -741,6 +756,9 @@ void ResponsiveHudLayout::player(ResponsiveHudCanvas &c, bool immersive, const Q
             const double x = 26 + index * (292. / (controlCount - 1));
             if (index == 2) {
                 PlayerBar::appendPlayButton(c.commands, m_player, {x + 22, top + 90}, 52, c.ink, c.paper);
+            } else if (index == 0 && m_player.favoriteProgressTime) {
+                PlayerBar::appendFavoriteProgress(c.commands, {x + 22., top + 90.}, 23., c.ink,
+                                                  *m_player.favoriteProgressTime);
             } else {
                 const auto color = index == 0 && m_player.liked && c.glass() ? c.likedColor() : c.ink;
                 c.icon(icons[index], x + 10, top + 79, 23, color);
@@ -886,6 +904,15 @@ double ResponsiveHudLayout::archiveScrollMaximum() const {
     return std::max(0., (m_archiveCount - 1) * ArchiveRowHeight);
 }
 
+QRectF ResponsiveHudLayout::scrollViewport() const {
+    if (m_archiveActive) {
+        const double bottom = m_fields.value("playerBounds").toObject().value("y").toDouble();
+        return {0., m_archiveListY, 393. * m_unit, std::max(0., bottom - m_archiveListY)};
+    }
+    const auto rect = m_fields.value(m_settings ? "settingsScroll" : "compactScrollRect").toObject();
+    return {rect["x"].toDouble(), rect["y"].toDouble(), rect["width"].toDouble(), rect["height"].toDouble()};
+}
+
 double ResponsiveHudLayout::scrollMaximum(const QString &discoverRail) const {
     if (!discoverRail.isEmpty()) {
         return m_discoverHorizontalMaximum.value(discoverRail);
@@ -957,32 +984,38 @@ bool ResponsiveHudLayout::stopFlick() {
     return true;
 }
 
-bool ResponsiveHudLayout::startFlick(double stageVelocity, const QString &discoverRail) {
-    if (!m_compact || m_reduced || (!m_archiveActive && !m_fields.contains("compactScrollRect"))) {
+bool ResponsiveHudLayout::startFlick(double stageVelocity, const QString &discoverRail,
+                                     std::optional<double> settingsOffset) {
+    const bool settings = settingsOffset.has_value();
+    if (!m_compact || m_reduced ||
+        (!settings && !m_archiveActive && !m_fields.contains("compactScrollRect"))) {
         return false;
     }
     m_scrollCurve.reset();
-    const double offset = scrollOffset(discoverRail);
-    const double maximum = scrollMaximum(discoverRail);
+    const double offset = settings ? *settingsOffset : scrollOffset(discoverRail);
+    const double maximum = settings ? m_settingsMaximum : scrollMaximum(discoverRail);
     if (const auto curve = HudScroll::Flick::begin(offset, maximum, stageVelocity / m_unit, m_time)) {
-        m_scrollFlick = ScrollFlick{*curve, discoverRail};
+        m_scrollFlick = ScrollFlick{*curve, discoverRail, settings};
         return true;
     }
     return false;
 }
 
-double ResponsiveHudLayout::advanceFlick() {
-    if (!m_scrollFlick || m_reduced) {
+double ResponsiveHudLayout::advanceFlick(double *settingsOffset) {
+    if (!m_scrollFlick || m_reduced || m_scrollFlick->settings != (settingsOffset != nullptr)) {
         stopFlick();
         return 0.;
     }
     const auto &flick = *m_scrollFlick;
-    const bool vertical = flick.discoverRail.isEmpty();
-    const double offset = scrollOffset(flick.discoverRail);
-    const double maximum = scrollMaximum(flick.discoverRail);
+    const bool vertical = !settingsOffset && flick.discoverRail.isEmpty();
+    const double offset = settingsOffset ? *settingsOffset : scrollOffset(flick.discoverRail);
+    const double maximum = settingsOffset ? m_settingsMaximum : scrollMaximum(flick.discoverRail);
     const double next = flick.curve.sample(m_time);
-    const double distance = std::clamp(next, 0., maximum) - offset;
-    if (distance != 0.) {
+    const double position = std::clamp(next, 0., maximum);
+    const double distance = position - offset;
+    if (settingsOffset) {
+        *settingsOffset = position;
+    } else if (distance != 0.) {
         scroll(distance * m_unit, flick.discoverRail);
     }
     if (flick.curve.finished(m_time, next, maximum)) {

@@ -109,13 +109,7 @@ void NativeHud::desktopLyricsPanel(double x, double y, double width) {
     const auto railTop = y + DesktopLyricsViewportTop + 30;
     const auto railHeight = viewport.height() - 60;
     const auto track = QRectF(railX, railTop, 3, railHeight);
-    const auto rail = HudScroll::rail(track, layout.contentHeight, viewport.height(), desktopLyricsScroll);
-    fill(track.x(), track.y(), track.width(), track.height(),
-         dark ? QJsonArray{1, 1, 1, 0.1} : QJsonArray{0, 0, 0, 0.1});
-    if (rail.visible) {
-        fill(rail.thumb.x(), rail.thumb.y(), rail.thumb.width(), rail.thumb.height(),
-             dark ? QJsonArray{1, 1, 1, 0.45} : QJsonArray{0, 0, 0, 0.4});
-    }
+    drawRail(HudRail::DesktopLyrics, track, layout.contentHeight - viewport.height(), desktopLyricsScroll);
     button("↑", railX - 10, y + DesktopLyricsViewportTop, 23, 25, "desktop-lyrics:scroll-up", 14);
     button("↓", railX - 10, y + DesktopLyricsViewportBottom - 25, 23, 25, "desktop-lyrics:scroll-down", 14);
 }

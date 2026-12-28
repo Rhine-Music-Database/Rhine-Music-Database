@@ -2,7 +2,23 @@ import Foundation
 import MusicKit
 import Combine
 import SwiftUI
+#if os(iOS)
 import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
+
+#if os(macOS)
+@_cdecl("rhineMusicAuthorizationStatus")
+func authorizationStatus() -> Int32 {
+    switch MusicAuthorization.currentStatus {
+    case .restricted: return 1
+    case .denied: return 2
+    case .authorized: return 3
+    default: return 0
+    }
+}
+#endif
 
 @MainActor
 final class LiveMusicKitService: MusicServiceProtocol {
@@ -69,6 +85,9 @@ final class LiveMusicKitService: MusicServiceProtocol {
 #endif
 
     private func observePlayer() {
+        Playback.shared.onStateChanged = { [weak self] in
+            self?.changed?()
+        }
         let player = ApplicationMusicPlayer.shared
         if observers.isEmpty {
             player.state.objectWillChange.receive(on: DispatchQueue.main).sink { [weak self] _ in
@@ -115,7 +134,15 @@ final class LiveMusicKitService: MusicServiceProtocol {
     func control(_ action: String, _ value: Double) {
         switch action {
         case "settings":
-            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+#if os(iOS)
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+                UIApplication.shared.open(url)
+            }
+#elseif os(macOS)
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Media") {
+                NSWorkspace.shared.open(url)
+            }
+#endif
 #if !USE_MUSICKIT_LOCAL
         case "offer":
             Task {
@@ -124,11 +151,17 @@ final class LiveMusicKitService: MusicServiceProtocol {
                     subscriptionChanged?()
                     return
                 }
+#if os(iOS)
                 guard let root = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
                         .first(where: { $0.activationState == .foregroundActive })?.keyWindow?.rootViewController,
                     root.presentedViewController == nil else { return }
                 let view = SubscriptionView(refresh: subscriptionChanged ?? {})
                 root.present(UIHostingController(rootView: view), animated: true)
+#elseif os(macOS)
+                if let url = URL(string: "https://music.apple.com/subscribe") {
+                    NSWorkspace.shared.open(url)
+                }
+#endif
             }
 #endif
         case "stop":
@@ -142,7 +175,7 @@ final class LiveMusicKitService: MusicServiceProtocol {
     func state() -> Object { Playback.shared.state() }
 }
 
-#if !USE_MUSICKIT_LOCAL
+#if os(iOS) && !USE_MUSICKIT_LOCAL
 private struct SubscriptionView: View {
     @Environment(\.dismiss) private var dismiss
     let refresh: () -> Void

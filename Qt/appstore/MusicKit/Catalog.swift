@@ -17,11 +17,41 @@ enum Catalog {
     }()
     private static var cachedCountryCode: String?
     private static var cachedSubscription: (canPlay: Bool, expires: Date)?
+    @MainActor private static var cachedAudioVariants = [String: [String]]()
 
     static func clearSongs() {
         songs.removeAllObjects()
         cachedCountryCode = nil
         cachedSubscription = nil
+        Task { @MainActor in
+            cachedAudioVariants.removeAll()
+        }
+    }
+
+    /// 按纯数字目录 ID 查询扩展字段 audioVariants（macOS 实时播放音质缺失时的回退来源）。
+    @MainActor
+    static func fetchAudioVariants(_ id: String) async -> [String] {
+        guard !id.isEmpty, id.count <= 20, id.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let safeID = try? Resources.identifier(id) else {
+            return []
+        }
+        if let cached = cachedAudioVariants[safeID] {
+            return cached
+        }
+        do {
+            let country = try await countryCode()
+            let response = try await fetch(
+                "/v1/catalog/\(country)/songs/\(safeID)",
+                ["extend": "audioVariants"],
+                cacheSongs: false
+            )
+            let variants = response.rows.first?.object("attributes")["audioVariants"] as? [String] ?? []
+            cachedAudioVariants[safeID] = variants
+            return variants
+        } catch {
+            // 音质扩展查询失败不影响正常播放。
+            return []
+        }
     }
 
     static func countryCode() async throws -> String {

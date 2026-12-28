@@ -2,6 +2,17 @@ import Foundation
 import MusicKit
 
 enum LibraryWrites {
+    private static func fields(_ params: PlayParameters?) -> Object {
+        guard let params, let data = try? JSONEncoder().encode(params),
+              let values = try? JSONSerialization.jsonObject(with: data) as? Object else { return [:] }
+        return values
+    }
+
+    static func recordCreation(_ playlist: Playlist) {
+        Resources.recordCreation(playlist.id.rawValue)
+        Resources.recordCreation(fields(playlist.playParameters).text("id"))
+    }
+
     static func song(_ id: String) async throws -> Song {
         if id.hasPrefix("library-") {
             return try await LocalLibrary.song(id)
@@ -21,47 +32,91 @@ enum LibraryWrites {
         return try await request.response().items.first
     }
 
-    private static func playlist(_ id: String, appendOnly: Bool = false) async throws -> Playlist {
+    private static func writablePlaylist(_ id: String, forRename: Bool = false) async throws -> Object {
         guard id.hasPrefix("library-") else { throw MusicFailure.invalid }
         let path = try Resources.location("playlist", id, catalog: "")
         let row = try await Catalog.fetch(path)
-        guard row.rows.first?.object("attributes")["canEdit"] as? Bool == true,
-            let playlist = try JSONDecoder().decode(
+        guard let resource = row.rows.first,
+              Resources.allowsPlaylistWrite(resource, id: id, forRename: forRename)
+        else { throw MusicFailure.message("此歌单不可编辑。") }
+        return row
+    }
+
+#if os(iOS)
+    private static func playlist(_ id: String, forRename: Bool = false, removing: Bool = false) async throws -> Playlist {
+        let row = try await writablePlaylist(id, forRename: forRename)
+        if removing, let native = try await nativePlaylist(id) { return native }
+        guard let playlist = try JSONDecoder().decode(
                 MusicItemCollection<Playlist>.self,
                 from: JSONSerialization.data(withJSONObject: row)
             ).first
         else { throw MusicFailure.message("此歌单不可编辑。") }
-        guard appendOnly || Resources.createdHere(playlist.id.rawValue) else {
-            throw MusicFailure.message("只能修改此应用创建的歌单。")
-        }
         return playlist
     }
+#endif
+
+#if os(macOS)
+    // macOS 不提供 MusicLibrary 的歌单写入方法。创建请求不可自动重试。
+    static func createPlaylist(name: String, description: String = "") async throws -> Object {
+        var attributes = ["name": name]
+        if !description.isEmpty {
+            attributes["description"] = description
+        }
+        let response = try await Catalog.fetch("/v1/me/library/playlists", post: true,
+            cacheSongs: false, body: ["attributes": attributes])
+        guard let row = response.rows.first, row.text("type") == "library-playlists" else {
+            throw MusicFailure.invalid
+        }
+        let id = try Resources.identifier(row.text("id"))
+        Resources.recordCreation(id)
+        guard let item = Resources.item(row) else { throw MusicFailure.invalid }
+        return item
+    }
+#endif
 
     static func perform(_ route: String, _ values: Object, _ catalog: String) async throws -> Object {
         try Task.checkCancellation()
+#if os(iOS)
         let library = MusicLibrary.shared
+#endif
         let id = values.text("id")
         switch route {
         case "/playlist/create":
+#if os(macOS)
+            return ["item": try await createPlaylist(name: values.text("name"))]
+#else
             let result = try await library.createPlaylist(name: values.text("name"))
-            Resources.recordCreation(result.id.rawValue)
+            recordCreation(result)
             let item: Object = [
                 "type": "library-playlists", "id": result.id.rawValue,
                 "attributes": ["name": result.name, "canEdit": true] as Object,
             ]
             guard let created = Resources.item(item) else { throw MusicFailure.invalid }
             return ["item": created]
+#endif
         case "/playlist/name/update":
-            let list = try await playlist(id)
+#if os(macOS)
+            throw MusicFailure.message("请在音乐 App 中重命名歌单。")
+#else
+            let list = try await playlist(id, forRename: true)
             try Task.checkCancellation()
             try await library.edit(list, name: values.text("name"))
             return [:]
+#endif
         case "/playlist/tracks":
             let pid = values.text("pid")
-            let list = try await playlist(pid, appendOnly: values.text("op") == "add")
+            let op = values.text("op")
+#if os(macOS)
+            if op == "del" {
+                throw MusicFailure.message("请在音乐 App 中从歌单移除歌曲。")
+            }
+            _ = try await writablePlaylist(pid)
+#else
+            let list = try await playlist(pid, removing: op == "del")
+#endif
             let trackID = values.text("tracks")
             try Task.checkCancellation()
-            if values.text("op") == "add" {
+            if op == "add" {
                 let rawPlaylistID = try Resources.rawPlaylistID(pid)
                 let isLibraryTrack = trackID.hasPrefix("library-")
                 let safeTrackID = try Resources.identifier(
@@ -79,11 +134,15 @@ enum LibraryWrites {
                 } catch is CancellationError {
                     throw CancellationError()
                 } catch {
+#if os(macOS)
+                    throw error
+#else
                     // REST 失败时兜底走原生 MusicLibrary.shared.add；优先查询原生歌单实例避免 unsupported。
                     let targetPlaylist = (try? await nativePlaylist(pid)) ?? list
                     let track = try await song(trackID)
                     try Task.checkCancellation()
                     _ = try await library.add(track, to: targetPlaylist)
+#endif
                 }
 
                 // 仅在用户开启“添加播放列表歌曲到资料库”时主动补写目录曲目到资料库。
@@ -102,10 +161,12 @@ enum LibraryWrites {
                     }
                 }
             } else if values.text("op") == "del" {
-                let track = try await song(trackID)
+#if os(macOS)
+                throw MusicFailure.message("请在音乐 App 中从歌单移除歌曲。")
+#else
                 // edit(items:) replaces the entire list. Never drop a truncated page,
                 // an unavailable item, a video or another copy of the same recording.
-                let loaded = try await list.with([.entries])
+                let loaded = try await list.with([.entries], preferredSource: .library)
                 guard var batch = loaded.entries else { throw MusicFailure.invalid }
                 var entries = Array(batch)
                 while batch.hasNextBatch {
@@ -113,11 +174,26 @@ enum LibraryWrites {
                     entries += next
                     batch = next
                 }
-                let index = try Resources.removalIndex(entries.map { $0.item?.id.rawValue },
-                                                        song: track.id.rawValue)
+                let path = try Resources.location("playlist", pid, catalog: "")
+                let remote = try await Catalog.all(path + "/tracks", ["include": "catalog"])
+                let ids = entries.map { entry -> Set<String> in
+                    guard let item = entry.item else { return [] }
+                    return Resources.trackIDs(item.id.rawValue, params: fields(item.playParameters))
+                }
+                let index = try Resources.removalIndex(entries: ids, song: trackID,
+                    libraryId: values.text("libraryId"), serverTracks: remote)
                 entries.remove(at: index)
                 try Task.checkCancellation()
-                try await library.edit(list, items: entries)
+                do {
+                    let edited = try await library.edit(list, items: entries)
+                    recordCreation(edited)
+                    Resources.recordCreation(pid)
+                } catch MusicLibrary.Error.permissionDenied {
+                    throw MusicFailure.message("Apple Music 未授权编辑此歌单")
+                } catch MusicLibrary.Error.editPlaylistFailed {
+                    throw MusicFailure.message("系统拒绝编辑，请确认歌单由本应用创建")
+                }
+#endif
             } else {
                 throw MusicFailure.invalid
             }

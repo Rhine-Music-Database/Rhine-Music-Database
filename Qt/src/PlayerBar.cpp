@@ -62,6 +62,23 @@ void appendFavoriteIcon(QJsonArray &commands, QPointF center, bool liked, const 
     commands.append(QJsonArray{"restore"});
 }
 
+// 心形在原中心轻跳，三点表示请求未结束。减少动态效果时保持静态。
+void appendFavoriteProgress(QJsonArray &commands, QPointF center, double size, const QJsonArray &color, double time) {
+    const double phase = time < 0. ? 0. : time * 6.283185307179586 / 1.1;
+    const double pulse = time < 0. ? .74 : .74 - .10 * std::cos(phase);
+    const double scale = size * pulse / 24.;
+    commands.append(QJsonArray{"save"});
+    commands.append(QJsonArray{"translate", center.x(), center.y() - 2.});
+    commands.append(QJsonArray{"scale", scale, scale});
+    appendFavoriteIcon(commands, {}, true, color);
+    commands.append(QJsonArray{"restore"});
+    for (int i = -1; i <= 1; ++i) {
+        auto dot = color;
+        if (time >= 0.) dot[3] = .65 + .35 * std::cos(phase - i * 2.09439510239);
+        commands.append(QJsonArray{"ellipse", dot, center.x() + i * 4. - 1.2, center.y() + size * .43, 2.4, 2.4});
+    }
+}
+
 QString qualityLabel(const QString &provider, const QString &quality) {
     static const QHash<QString, QString> fallback{
         {"auto", "自动"},        {"standard", "标准"}, {"hq", "高品质"},         {"lossless", "无损"},
@@ -350,6 +367,10 @@ void timeline(Painter &paint, const State &state, QRectF row) {
 
 // 附加操作与播放键共用行中心，图标采用相同的细线、直角和倒角语言。
 void favorite(Painter &paint, const State &state, double x, double y) {
+    if (state.favoriteProgressTime) {
+        appendFavoriteProgress(paint.drawing.commands, {x, y}, 24., paint.ink, *state.favoriteProgressTime);
+        return;
+    }
     appendFavoriteIcon(paint.drawing.commands, {x, y}, state.liked, state.likeKnown ? paint.ink : paint.muted);
     if (state.canLike) {
         const auto label = state.liked ? QStringLiteral("取消喜欢当前歌曲")

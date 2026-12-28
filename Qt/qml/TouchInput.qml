@@ -35,109 +35,43 @@ Item {
             if (active) {
                 const delta = translation.y - previousY;
                 previousY = translation.y;
-                root.backend.wheelInput(centroid.scenePosition.x / root.stage.stageScale, centroid.scenePosition.y / root.stage.stageScale, delta / root.stage.stageScale, 0);
+                root.backend.wheelInput(centroid.scenePosition.x / root.stage.stageScale, centroid.scenePosition.y / root.stage.stageScale, delta, 0);
             }
         }
     }
 
-    // 设置正文以稳定输入面接收点按和拖动，滚动过程中行重建也不会改变按压目标。
-    MouseArea {
-        id: settingsInput
-        objectName: "settingsScrollInput"
-        readonly property var region: root.backend.state.settingsScrollRect
-        visible: !!region && !root.backend.state.closing && !root.backend.state.viewer
-        x: region ? region.x * root.stage.stageScale : 0
-        y: region ? region.y * root.stage.stageScale : 0
-        width: region ? region.width * root.stage.stageScale : 0
-        height: region ? region.height * root.stage.stageScale : 0
-        property string pressedAction: ""
-        property rect pressedBounds
+    // 按舞台单位采样，保留最近的释放速度；停顿或反向后不携带旧动量。
+    component DragSpeed: QtObject {
+        property real velocity: 0
+        property real lastMove: 0
 
-        Rectangle {
-            visible: settingsInput.pressed && settingsInput.pressedAction !== "" &&
-                root.stage.compactLayout && root.backend.state.glassCase === true
-            x: settingsInput.pressedBounds.x
-            y: settingsInput.pressedBounds.y
-            width: settingsInput.pressedBounds.width
-            height: settingsInput.pressedBounds.height
-            radius: Math.min(14, height / 2)
-            color: "#1fffffff"
+        function reset() {
+            velocity = 0;
+            lastMove = Date.now();
         }
 
-        onPressed: function (mouse) {
-            root.stage.focusInputLayer();
-            pressedAction = "";
-            if (root.backend.stopSettingsFlick()) {
+        function sample(distance) {
+            if (distance === 0)
                 return;
-            }
-            const stageX = (x + mouse.x) / root.stage.stageScale;
-            const stageY = (y + mouse.y) / root.stage.stageScale;
-            const hits = root.backend.hits;
-            for (let index = hits.length - 1; index >= 0; --index) {
-                const hit = hits[index];
-                if (stageX >= hit.x && stageX <= hit.x + hit.width &&
-                    stageY >= hit.y && stageY <= hit.y + hit.height) {
-                    const scale = root.stage.stageScale;
-                    pressedBounds = Qt.rect(hit.x * scale - x, hit.y * scale - y,
-                                            hit.width * scale, hit.height * scale);
-                    pressedAction = hit.action;
-                    break;
-                }
-            }
-        }
-        onClicked: {
-            if (pressedAction !== "") {
-                root.backend.action(pressedAction);
-            }
-            pressedAction = "";
-        }
-        onCanceled: pressedAction = ""
-        onWheel: function (wheel) {
-            root.backend.wheelInput((x + wheel.x) / root.stage.stageScale,
-                (y + wheel.y) / root.stage.stageScale, wheel.pixelDelta.y, wheel.angleDelta.y);
-            wheel.accepted = true;
+            const now = Date.now();
+            const elapsed = Math.max(8, now - lastMove);
+            const current = distance * 1000 / elapsed;
+            const weight = 1 - Math.exp(-elapsed / 16);
+            velocity = current * velocity <= 0 || elapsed > 90
+                ? current : current * weight + velocity * (1 - weight);
+            lastMove = now;
         }
 
-        DragHandler {
-            target: null
-            acceptedDevices: PointerDevice.TouchScreen | PointerDevice.Mouse
-            xAxis.enabled: false
-            property real previousY: 0
-            property real velocity: 0
-            property real lastMoveMs: 0
-            onActiveChanged: {
-                if (active) {
-                    settingsInput.pressedAction = "";
-                    root.backend.stopSettingsFlick();
-                    previousY = 0;
-                    velocity = 0;
-                    lastMoveMs = 0;
-                }
-            }
-            onActiveTranslationChanged: {
-                if (active) {
-                    const delta = activeTranslation.y - previousY;
-                    previousY = activeTranslation.y;
-                    if (delta !== 0) {
-                        root.backend.dragSettings(-delta / root.stage.stageScale);
-                        velocity = -centroid.velocity.y / root.stage.stageScale;
-                        lastMoveMs = Date.now();
-                    }
-                }
-            }
-            onGrabChanged: function (transition, point) {
-                // 停顿后松手、系统取消或跨页面时都不续滑。
-                if (transition === PointerDevice.UngrabExclusive && settingsInput.visible &&
-                    Date.now() - lastMoveMs <= 90) {
-                    root.backend.flickSettings(velocity);
-                }
-            }
+        function released() {
+            return Date.now() - lastMove <= 90 ? velocity : 0;
         }
     }
 
     // 设置重绘会替换 Repeater 子项。整次手势由稳定的输入面持有，越界也不切换滑轨。
     MouseArea {
         id: tuningInput
+        z: 1
+        DragSpeed { id: tuningSpeed }
         anchors.fill: parent
         visible: root.backend.state.modal === "tuning" && !root.backend.state.closing &&
             !root.backend.state.viewer && root.backend.hits.some(hit => hit.tuningTrack === true)
@@ -174,6 +108,7 @@ Item {
                     break;
                 root.stage.focusInputLayer();
                 root.backend.stopSettingsFlick();
+                tuningSpeed.reset();
                 track = hit;
                 origin = Qt.point(mouse.x, mouse.y);
                 lastY = mouse.y;
@@ -195,16 +130,21 @@ Item {
             }
             if (axis === "x")
                 adjust(mouse.x);
-            else if (root.stage.compactLayout)
-                root.backend.dragSettings((lastY - mouse.y) / root.stage.stageScale);
-            else
+            else if (root.stage.compactLayout) {
+                const distance = (lastY - mouse.y) / root.stage.stageScale;
+                tuningSpeed.sample(distance);
+                root.backend.dragSettings(distance);
+            } else {
                 root.backend.wheelInput(origin.x / root.stage.stageScale, origin.y / root.stage.stageScale,
-                    (mouse.y - lastY) / root.stage.stageScale, 0);
+                    mouse.y - lastY, 0);
+            }
             lastY = mouse.y;
         }
         onReleased: function(mouse) {
             if (track && axis !== "y")
                 adjust(mouse.x);
+            else if (track && root.stage.compactLayout && tuningSpeed.released())
+                root.backend.flickSettings(tuningSpeed.released());
             track = null;
         }
         onCanceled: track = null
@@ -213,11 +153,13 @@ Item {
     // 在稳定的输入面上区分点击与拖动，内容重绘时仍保留原来的手势目标。
     MouseArea {
         id: compactScrollInput
-        objectName: "compactScrollInput"
+        readonly property bool settings: !!root.backend.state.settingsScrollRect
+        objectName: settings ? "settingsScrollInput" : "compactScrollInput"
         readonly property bool archive: root.backend.state.mode === "archive" && !root.backend.state.modal &&
             !root.backend.state.lyricsMode && !root.backend.state.commentsMode
         readonly property bool discover: root.backend.state.modal === "discover"
-        readonly property var region: root.backend.state.compactScrollRect
+        readonly property var region: settings ? root.backend.state.settingsScrollRect
+                                               : root.backend.state.compactScrollRect
         readonly property string gestureScope: [root.backend.state.modal, root.backend.state.mode,
             root.backend.state.lyricsMode, root.backend.state.commentsMode, root.backend.state.archiveOverviewActive,
             root.width, root.height].join(":")
@@ -240,15 +182,83 @@ Item {
         property real originY: 0
         property real previousX: 0
         property real previousY: 0
-        property real velocity: 0
-        property real lastMoveMs: 0
+        DragSpeed { id: speed }
+        property rect pressedBounds
+        Rectangle {
+            visible: compactScrollInput.settings && compactScrollInput.pressed &&
+                compactScrollInput.pressedAction !== "" && root.backend.state.glassCase === true
+            x: compactScrollInput.pressedBounds.x
+            y: compactScrollInput.pressedBounds.y
+            width: compactScrollInput.pressedBounds.width
+            height: compactScrollInput.pressedBounds.height
+            radius: Math.min(14, height / 2)
+            color: "#1fffffff"
+        }
         property string axisLock: ""
         property string scrollGroup: ""
         property string pressedAction: ""
         property string hoverAction: ""
         property bool outsideTolerance: false
 
-        function actionAt(mouseX, mouseY) {
+        property string swipeToken: ""
+        property string pressedToken: ""
+        property real reveal: 0
+        property real initialReveal: 0
+        property real swipeWidth: 0
+        property real pressedWidth: 0
+        readonly property real swipeUnit: root.stage.stageScale * (root.backend.state.compactUnit || 1)
+        Connections {
+            target: root.backend
+            enabled: compactScrollInput.swipeToken !== ""
+            function onHitsChanged() {
+                Qt.callLater(compactScrollInput.checkSwipeRow);
+            }
+        }
+        function checkSwipeRow() {
+            if (swipeToken && !root.backend.hits.some(hit => hit.swipeToken === swipeToken && hit.swipeWidth === swipeWidth)) {
+                resetSwipe();
+            }
+        }
+        onRevealChanged: {
+            if (swipeToken !== "") {
+                root.backend.setArchiveSwipe(swipeToken, reveal);
+            }
+        }
+        NumberAnimation {
+            id: settle
+            target: compactScrollInput
+            property: "reveal"
+            easing.type: to > 0 ? Easing.OutBack : Easing.InOutQuad
+            easing.overshoot: 1.1
+            duration: to > 0 ? 360 : 220
+            onFinished: {
+                if (to === 0) {
+                    compactScrollInput.resetSwipe();
+                }
+            }
+        }
+
+        function resetSwipe() {
+            settle.stop();
+            reveal = 0;
+            swipeToken = "";
+        }
+
+        function settleSwipe(open) {
+            settle.stop();
+            if (root.backend.state.reduced || (reveal === 0 && !open)) {
+                if (open) {
+                    reveal = swipeWidth;
+                } else {
+                    resetSwipe();
+                }
+                return;
+            }
+            settle.to = open ? swipeWidth : 0;
+            settle.start();
+        }
+
+        function hitAt(mouseX, mouseY) {
             const stageX = (x + mouseX) / root.stage.stageScale;
             const stageY = (y + mouseY) / root.stage.stageScale;
             const hits = root.backend.hits;
@@ -256,10 +266,15 @@ Item {
                 const hit = hits[index];
                 if (stageX >= hit.x && stageX <= hit.x + hit.width &&
                     stageY >= hit.y && stageY <= hit.y + hit.height) {
-                    return hit.action;
+                    if (settings) {
+                        const scale = root.stage.stageScale;
+                        pressedBounds = Qt.rect(hit.x * scale - x, hit.y * scale - y,
+                                                hit.width * scale, hit.height * scale);
+                    }
+                    return hit;
                 }
             }
-            return "";
+            return {};
         }
 
         function finishGesture(released, mouseX, mouseY) {
@@ -272,7 +287,21 @@ Item {
             if (archiveGesture) {
                 root.backend.action("mobile:archive-release");
             }
+            if (axisLock === "swipe") {
+                settleSwipe(released && reveal + speed.released() * .12 > swipeWidth / 2);
+                return;
+            }
             if (!released) {
+                resetSwipe();
+                return;
+            }
+            if (axisLock === "" && swipeToken !== "") {
+                if (action.startsWith("mobile:swipe-") && hitAt(mouseX, mouseY).action === action) {
+                    root.backend.action(action);
+                    resetSwipe();
+                } else {
+                    settleSwipe(false);
+                }
                 return;
             }
             if (axisLock === "" && action !== "") {
@@ -281,27 +310,33 @@ Item {
                        Math.hypot(mouseX - originX, mouseY - originY) <= 6 &&
                        root.backend.state.lyricsMode && !root.backend.state.modal) {
                 root.backend.action("mobile:lyrics-reveal");
-            } else if (axisLock !== "" && Date.now() - lastMoveMs <= 90) {
-                root.backend.flickCompactScroll(velocity, axisLock === "x" ? scrollGroup : "");
+            } else if (axisLock !== "" && speed.released()) {
+                if (settings)
+                    root.backend.flickSettings(speed.released());
+                else
+                    root.backend.flickCompactScroll(speed.released(), axisLock === "x" ? scrollGroup : "");
             }
         }
 
         onPressed: function (mouse) {
             root.stage.focusInputLayer();
-            const stoppedFlick = root.backend.stopCompactFlick();
+            const stoppedFlick = settings ? root.backend.stopSettingsFlick() : root.backend.stopCompactFlick();
             gestureActive = true;
             archiveGesture = archive;
             originX = mouse.x;
             originY = mouse.y;
             previousX = mouse.x;
             previousY = mouse.y;
-            velocity = 0;
-            lastMoveMs = Date.now();
+            speed.reset();
             axisLock = "";
             outsideTolerance = false;
             scrollGroup = discover ? root.discoverGroupAt((x + mouse.x) / root.stage.stageScale,
                 (y + mouse.y) / root.stage.stageScale) : "";
-            pressedAction = stoppedFlick ? "" : actionAt(mouse.x, mouse.y);
+            const hit = hitAt(mouse.x, mouse.y);
+            pressedAction = stoppedFlick ? "" : (hit.action || "");
+            pressedToken = archiveGesture ? (hit.swipeToken || "") : "";
+            pressedWidth = hit.swipeWidth || 0;
+            initialReveal = pressedToken === swipeToken ? reveal : 0;
             if (archiveGesture) {
                 root.backend.pointer("pointercancel", 0, 0);
                 root.backend.action("mobile:archive-begin");
@@ -310,7 +345,7 @@ Item {
 
         onPositionChanged: function (mouse) {
             if (!gestureActive) {
-                hoverAction = actionAt(mouse.x, mouse.y);
+                hoverAction = hitAt(mouse.x, mouse.y).action || "";
                 return;
             }
             if (axisLock === "") {
@@ -322,35 +357,58 @@ Item {
                 if (dx > 6) {
                     pressedAction = "";
                 }
-                if ((discover ? Math.max(dx, dy) : dy) <= 6) {
+                if ((discover || pressedToken ? Math.max(dx, dy) : dy) <= 6) {
                     return;
                 }
-                axisLock = dx > dy && scrollGroup !== "" ? "x" : "y";
+                pressedAction = "";
+                if (pressedToken && dx > dy) {
+                    settle.stop();
+                    if (swipeToken !== pressedToken) {
+                        resetSwipe();
+                        swipeWidth = pressedWidth;
+                        swipeToken = pressedToken;
+                    }
+                    axisLock = "swipe";
+                } else {
+                    axisLock = dx > dy && scrollGroup !== "" ? "x" : "y";
+                    if (swipeToken !== "") {
+                        settleSwipe(false);
+                    }
+                }
             }
-            const horizontal = axisLock === "x";
+            const horizontal = axisLock === "x" || axisLock === "swipe";
             const delta = horizontal ? mouse.x - previousX : mouse.y - previousY;
             previousX = mouse.x;
             previousY = mouse.y;
             if (delta === 0) {
                 return;
             }
-            const distance = -delta / root.stage.stageScale;
-            const now = Date.now();
-            const elapsed = Math.max(8, now - lastMoveMs);
-            const sample = distance * 1000 / elapsed;
-            // 反向拖动立即采用新方向；连续同向采样对短时抖动做平滑。
-            velocity = sample * velocity <= 0 || elapsed > 90 ? sample : .65 * sample + .35 * velocity;
-            lastMoveMs = now;
-            root.backend.dragCompactScroll(distance, horizontal ? scrollGroup : "");
+            const distance = -delta / (axisLock === "swipe" ? swipeUnit : root.stage.stageScale);
+            speed.sample(distance);
+            if (axisLock === "swipe") {
+                const raw = initialReveal + (originX - mouse.x) / swipeUnit;
+                const extra = Math.max(0, raw - swipeWidth);
+                reveal = Math.max(0, Math.min(swipeWidth, raw)) + 70 * extra / (extra + 140);
+                return;
+            }
+            if (settings) {
+                root.backend.dragSettings(distance);
+            } else {
+                root.backend.dragCompactScroll(distance, horizontal ? scrollGroup : "");
+            }
         }
 
         onReleased: function (mouse) { finishGesture(visible, mouse.x, mouse.y); }
         onCanceled: finishGesture(false)
         onExited: hoverAction = ""
-        onGestureScopeChanged: finishGesture(false)
+        onGestureScopeChanged: {
+            finishGesture(false);
+            resetSwipe();
+        }
         onVisibleChanged: {
             if (!visible) {
                 finishGesture(false);
+                resetSwipe();
             }
         }
         onWheel: function (wheel) {

@@ -95,6 +95,7 @@ Download the installer for your platform from [GitHub Releases](https://github.c
 | macOS        | `output/RHINE MUSIC DATABASE.app`                            |
 | Windows      | `output/RhineMusicDatabase-<version-or-commit>-Windows-x64-Setup.exe` |
 | Linux        | `output/RhineMusicDatabase-<version-or-commit>-Linux-x86_64.AppImage` |
+| Linux (NixOS) | `result/bin/RhineMusicDatabase`                             |
 | iOS / iPadOS | `output/RhineMusicDatabase-<version-or-commit>-ios-unsigned.ipa` |
 
 > [!WARNING]
@@ -220,25 +221,44 @@ npm run share
 
 `QT_ROOT` specifies the Qt kit path; `RHINE_NODE_BINARY` and `RHINE_NODE_LICENSE` specify the standalone Node.js runtime bundled with the app. The default build is **core-only**; use `npm run build -- --plugins=full` for a full development package.
 
+**macOS Developer ID distribution**
+
+Install a Developer ID Application certificate with its private key on each release Mac. Run `xcrun notarytool store-credentials notary-profile` once and follow the prompts for the same team. Set `RHINE_NOTARY_PROFILE` to reuse another profile or `RHINE_TEAM_ID` to select a team. Keep private keys outside the repository.
+
+Replace the example version and run these commands in one shell.
+
+```sh
+export RHINE_VERSION=v1.2.3
+npm run build && npm test && npm run share -- --notarize
+```
+
+Plain `npm run share` still builds a local archive. With `--notarize`, the script signs a copy of the deployed app from the inside out, submits it to Apple, staples the accepted app and repacks it. It extracts the final ZIP to check the signature, ticket and Gatekeeper. Distribute `output/RhineMusicDatabase-vX.Y.Z-macOS-arm64.zip` only after success. Development builds without a version use `development` in the filename.
+
+See `submission.json` in the printed `output/notary-*` directory. For an `Invalid` result, review `notary-log.json` there, fix the reported files and rerun. Never distribute the temporary `upload.zip`.
+
 **Platform artifacts:**
 
 - **Windows x64:** Inno Setup installer (`.exe`), with D3D12 / FidelityFX FSR3 support. WASAPI audio processing requires stable Rust (`rustup`); run `rustup target add x86_64-pc-windows-msvc` before building.
 - **macOS:** Built and packaged with the Xcode toolchain. Apple audio processing requires stable Rust (`rustup`): macOS uses the host target; for physical iOS devices run `rustup target add aarch64-apple-ios`, and for Apple Silicon simulators run `rustup target add aarch64-apple-ios-sim`.
-- **Linux x86_64:** AppImage, compressed with DwarFS by default; native NixOS builds (`nix-build`) are also supported.
+- **Linux x86_64:** AppImage, compressed with DwarFS by default; native NixOS builds are also supported (see below).
 - **iOS / iPadOS:** `npm run build:ios`, generating an unsigned IPA.
 
 The Android (Flutter) version has been split into a separate repository; this repository maintains only the Qt / C++ versions for Windows, macOS, Linux, and iOS / iPadOS.
 
 Building for iOS / iPadOS requires the corresponding Qt kit, Xcode, and platform toolchain. FSR3 on Windows and Linux depends on the corresponding submodules. macOS and iOS use the Metal pipeline and do not require building FidelityFX SDK.
 
+### Native NixOS Build
 
-**Nix build command:**
+On NixOS or another Linux environment with Nix installed, the repository includes `package.nix` and `default.nix` for a native desktop build. It does not require Git submodules and does not produce an AppImage:
 
-```
-git clone --recurse-submodules https://github.com/Rhine-Music-Database/Rhine-Music-Database
-cd Rhine-Music-Database/
+```sh
+git clone https://github.com/Rhine-Music-Database/Rhine-Music-Database
+cd Rhine-Music-Database
 nix-build --cores 6
+./result/bin/RhineMusicDatabase
 ```
+
+The Nix build uses Qt, Node.js, and FFmpeg from nixpkgs. FidelityFX / FSR3 / frame generation are disabled by default, while the standard Vulkan and OpenGL rendering paths remain available. See [NIX.md](NIX.md) for build scope, tests, proxy configuration, and resource-license notes.
 
 ### Distribution Configuration
 

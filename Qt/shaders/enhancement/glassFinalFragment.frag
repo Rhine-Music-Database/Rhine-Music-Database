@@ -1,5 +1,6 @@
 #version 440
 #extension GL_GOOGLE_include_directive : enable
+#include "opticalCommon.glsl"
 #include "glassCommon.glsl"
 layout(binding = 2) uniform sampler2D color;
 layout(binding = 3) uniform sampler2D frostedColor;

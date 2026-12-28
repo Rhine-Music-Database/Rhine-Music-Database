@@ -7,12 +7,12 @@ import re
 from pathlib import Path
 
 root = Path(__file__).resolve().parent.parent
-# 仅 iOS 商店渠道的原生 MusicKit 适配层需要 Swift，普通渠道仍禁止引入。
+# 仅 Apple 商店渠道的原生 MusicKit 适配层需要 Swift，普通渠道仍禁止引入。
 musickit = root / "Qt/appstore/MusicKit"
 music_sources = set(musickit.glob("*.swift"))
-ios_build = (root / "Qt/IOS.cmake").read_text(encoding="utf-8")
+music_build = (root / "Qt/MusicKit.cmake").read_text(encoding="utf-8")
 for source in music_sources:
-    assert source.relative_to(root).as_posix() in ios_build or f"${{mk}}/{source.name}" in ios_build, source
+    assert source.relative_to(root).as_posix() in music_build or f"${{mk}}/{source.name}" in music_build, source
 SKIPPED_DIRECTORIES = {
     ".git",
     ".workbuddy",

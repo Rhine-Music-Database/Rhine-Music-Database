@@ -96,6 +96,35 @@ bool sentryPlaybackFailureRegression() {
     ok &= check(nested["errorKey"].toString() == "network.timeout" && !nested.contains("rawBody"),
                 "Nested provider failure applies the same allowlist");
 
+    RhineSentry::PlaybackFailure unclassified;
+    unclassified.stage = RhineSentry::PlaybackFailureStage::ProviderRequest;
+    unclassified.code = QStringLiteral("provider_request_failed");
+    unclassified.details = QJsonObject{
+        {"failureReason", "unknown"},
+        {"failureLayer", "bridge"},
+        {"rawMessage", "https://private.invalid/?token=secret-layer"},
+        {"lastFailure", QJsonObject{{"failureReason", "unknown"},
+                                    {"failureLayer", "host"},
+                                    {"rawMessage", "secret nested cause"}}},
+    };
+    const auto unknown = RhineSentry::playbackFailureContext(unclassified);
+    const auto unknownJson = QJsonDocument(unknown).toJson(QJsonDocument::Compact);
+    ok &= check(unknown["failureReason"].toString() == "unknown" &&
+                    unknown["failureLayer"].toString() == "bridge" &&
+                    unknown["lastFailure"].toObject()["failureLayer"].toString() == "host",
+                "Unclassified playback failures retain their explicit layer without leaking raw causes");
+    ok &= check(!unknownJson.contains("secret-layer") && !unknownJson.contains("secret nested cause"),
+                "Layer diagnostics never carry exception text or nested raw messages");
+
+    RhineSentry::PlaybackFailure forgedLayer;
+    forgedLayer.stage = RhineSentry::PlaybackFailureStage::ProviderRequest;
+    forgedLayer.code = QStringLiteral("unknown");
+    forgedLayer.details = QJsonObject{{"failureReason", "unknown"},
+                                      {"failureLayer", "bridge/secret-origin"}};
+    const auto sanitizedLayer = RhineSentry::playbackFailureContext(forgedLayer);
+    ok &= check(!sanitizedLayer.contains("failureLayer"),
+                "Unapproved layer names are discarded rather than reported as a known origin");
+
     RhineSentry::PlaybackFailure normalized;
     normalized.stage = RhineSentry::PlaybackFailureStage::MediaLoad;
     normalized.code = QStringLiteral("Provider.Timeout");

@@ -95,6 +95,7 @@ Rhine Music Database 提供插件化多来源检索、账号登录、播放、�
 | macOS        | `output/RHINE MUSIC DATABASE.app`                            |
 | Windows      | `output/RhineMusicDatabase-<版本或提交号>-Windows-x64-Setup.exe` |
 | Linux        | `output/RhineMusicDatabase-<版本或提交号>-Linux-x86_64.AppImage` |
+| Linux（NixOS） | `result/bin/RhineMusicDatabase`                              |
 | iOS / iPadOS | `output/RhineMusicDatabase-<版本或提交号>-ios-unsigned.ipa`      |
 
 > [!WARNING]
@@ -220,25 +221,44 @@ npm run share
 
 `QT_ROOT` 可指定 Qt kit 路径；`RHINE_NODE_BINARY` 和 `RHINE_NODE_LICENSE` 用于指定随应用打包的独立 Node.js 运行时。默认构建为 **core-only**，完整开发包可使用 `npm run build -- --plugins=full`。
 
+**macOS Developer ID 分发**
+
+每台发布机需安装带私钥的 Developer ID Application 证书。首次使用时，运行 `xcrun notarytool store-credentials notary-profile`，按提示配置同一团队的凭据。也可通过 `RHINE_NOTARY_PROFILE` 指定已有 profile。多个团队共用一台 Mac 时设置 `RHINE_TEAM_ID`。请将私钥保存在仓库外。
+
+将示例版本替换为本次发布版本，在同一终端执行以下命令。
+
+```sh
+export RHINE_VERSION=v1.2.3
+npm run build && npm test && npm run share -- --notarize
+```
+
+普通 `npm run share` 保留本地打包行为。加上 `--notarize` 后，脚本复制已部署的应用，逐层签名并提交 Apple 公证。通过后给应用钉票，重新压缩并解包验证签名、票据和 Gatekeeper。仅在命令成功后分发输出的 `output/RhineMusicDatabase-vX.Y.Z-macOS-arm64.zip`。未设置版本时，开发包文件名使用 `development`。
+
+公证记录位于本次打印的 `output/notary-*/submission.json`。若 Apple 返回 `Invalid`，请查看同目录的 `notary-log.json`，按具体文件修复后重跑。不要分发临时的 `upload.zip`。
+
 **平台产物：**
 
 - **Windows x64：** Inno Setup 安装程序（`.exe`），支持 D3D12 / FidelityFX FSR3。WASAPI 音频处理依赖稳定版 Rust（rustup），构建前运行 `rustup target add x86_64-pc-windows-msvc`。
 - **macOS：** 使用 Xcode 工具链构建与打包。Apple 音频处理依赖稳定版 Rust（rustup），macOS 需要宿主目标，iOS 真机运行 `rustup target add aarch64-apple-ios`，Apple Silicon 模拟器运行 `rustup target add aarch64-apple-ios-sim`。
-- **Linux x86_64：** AppImage，默认采用 DwarFS 压缩；另支持 NixOS 原生构建（`nix-build`）。
+- **Linux x86_64：** AppImage，默认采用 DwarFS 压缩；另支持 NixOS 原生构建（见下文）。
 - **iOS / iPadOS：** `npm run build:ios`，生成待签名的 IPA。
 
 Android（Flutter）版本已拆分至独立仓库维护，本仓库仅维护基于 Qt / C++ 的 Windows、macOS、Linux 与 iOS / iPadOS 版本。
 
 iOS / iPadOS 构建需要对应的 Qt kit、Xcode 及平台工具链。Windows 和 Linux 上的 FSR3 依赖相应子模块。macOS 与 iOS 使用 Metal 路径，无需构建 FidelityFX SDK。
 
+### NixOS 原生构建
 
-**Nix-build命令:**
+在 NixOS 或其他已安装 Nix 的 Linux 环境中，仓库提供本地 `package.nix` 与 `default.nix`，可直接构建原生桌面程序，不依赖 Git 子模块，也不会生成 AppImage：
 
-```
-git clone --recurse-submodules https://github.com/Rhine-Music-Database/Rhine-Music-Database
-cd Rhine-Music-Database/
+```sh
+git clone https://github.com/Rhine-Music-Database/Rhine-Music-Database
+cd Rhine-Music-Database
 nix-build --cores 6
+./result/bin/RhineMusicDatabase
 ```
+
+Nix 构建使用 nixpkgs 提供的 Qt、Node.js 和 FFmpeg，默认关闭 FidelityFX / FSR3 / 帧生成，保留普通 Vulkan 与 OpenGL 渲染路径。构建范围、测试方式、代理设置和资源许可说明见 [NIX.md](NIX.md)。
 
 ### 发行配置
 

@@ -492,7 +492,7 @@ void MusicLibrary::navigateDirectory(int step, QString axis) {
 /** 按完整 ID 分页补齐曲目，游标按已消费 ID 数推进，无法播放的条目不会重复请求。 */
 void MusicLibrary::loadDirectoryPage(std::optional<int> selectAfter, bool explicitSelection) {
     const auto folder = directory;
-    if (!folder || directoryLoading) {
+    if (!folder || directoryLoading || folder == m_removingFrom.lock()) {
         return;
     }
     if (folder->artistSongsPaged) {

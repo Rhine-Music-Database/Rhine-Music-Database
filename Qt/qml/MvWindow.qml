@@ -229,13 +229,11 @@ ApplicationWindow {
             width: comboControl.width
             padding: 2
             implicitHeight: Math.min(contentItem.implicitHeight + 4, 220)
-            contentItem: ListView {
+            contentItem: PanelListView {
                 clip: true
                 implicitHeight: contentHeight
                 model: comboControl.popup.visible ? comboControl.delegateModel : null
                 currentIndex: comboControl.highlightedIndex
-                boundsBehavior: Flickable.StopAtBounds
-                ScrollIndicator.vertical: ScrollIndicator {}
             }
             background: Rectangle {
                 color: root.panelColor

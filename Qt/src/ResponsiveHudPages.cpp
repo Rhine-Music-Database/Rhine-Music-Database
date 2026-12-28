@@ -1,4 +1,5 @@
 #include "AppBrand.h"
+#include "PlatformFeatures.h"
 #include "PluginPackage.h"
 #include "ResponsiveHudLayout.h"
 #include "GlassPlayerBar.h"
@@ -354,15 +355,32 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
                                       : singleArchiveRow ? offsetRows : offsetRows - 1.;
     const double rowsTop = listTop - firstRow * ArchiveRowHeight;
     const auto artwork = s["archiveArtwork"].toObject();
+    const auto scope = s["swipeScope"].toString();
+    const bool canRemove = playlistDirectory && s["canRemoveArchiveTrack"].toBool();
+    const bool busy = s["archiveWriteBusy"].toBool();
+    const double swipeWidth = canRemove ? 110. : 60.;
+    const auto swipeToken = [&](int row, const QJsonObject &item) -> QString {
+        if (overview || scope.isEmpty() || item["kind"] != "song" ||
+            item["id"].toString().isEmpty()) {
+            return {};
+        }
+        return QString::number(row) + ":" + scope + item["id"].toString();
+    };
+    const auto pendingId = s["pendingUnfavorite"].toString();
+    const auto swipeDistance = [&](const QString &token, const QJsonObject &item) {
+        if (!token.isEmpty() && !pendingId.isEmpty() && item["id"] == pendingId) return 60.;
+        return !token.isEmpty() && token == s["swipeToken"].toString() ? s["swipeDistance"].toDouble() : 0.;
+    };
     c.beginContent(listTop);
     if (!rows.isEmpty()) {
         if (!c.glass()) {
             const double slotY = listTop + (singleArchiveRow ? 0. : ArchiveRowHeight);
             auto highlight = c.amber;
             highlight[3] = .14;
-            c.selection({20, slotY + 2, 353, ArchiveRowHeight - 4}, highlight, c.amber);
+            const double offset = swipeDistance(swipeToken(slot, rows.at(slot).toObject()), rows.at(slot).toObject());
+            c.selection({20 - offset, slotY + 2, 353, ArchiveRowHeight - 4}, highlight, c.amber);
             if (rows.at(slot).toObject()["kind"] != "playlist") {
-                c.icon("right", 350, slotY + (ArchiveRowHeight - 16) / 2, 16, c.ink);
+                c.icon("right", 350 - offset, slotY + (ArchiveRowHeight - 16) / 2, 16, c.ink);
             }
         }
     } else if (overview) {
@@ -390,6 +408,13 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
         const bool playlist = !overview && item["kind"] == "playlist";
         const auto title = item["title"].toString();
         const auto artist = item["artist"].toString().trimmed();
+        const auto token = swipeToken(row, item);
+        const double reveal = swipeDistance(token, item);
+        const bool pending = !token.isEmpty() && !pendingId.isEmpty() && item["id"] == pendingId;
+        if (reveal > 0.) {
+            c.save();
+            c.translate(-reveal, 0.);
+        }
         if (c.glass()) {
             const auto image = artwork.value(item["cover"].toString()).toString();
             const QRectF art{20., y + 6., 36., 36.};
@@ -427,6 +452,9 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
             c.text(title, 56, y + 14, current ? 18 : 14, playlist ? 224 : 290,
                    current ? "demibold" : "regular", color);
         }
+        if (reveal > 0.) {
+            c.restore();
+        }
         const double hitTop = std::max(y, listTop);
         const double hitBottom = std::min(y + ArchiveRowHeight, c.contentBottom);
         if (hitBottom - hitTop > 4) {
@@ -438,7 +466,63 @@ double ResponsiveHudLayout::archive(ResponsiveHudCanvas &c, const QJsonObject &s
             if (overview && current) {
                 label += QStringLiteral("，已选中");
             }
-            c.hit({0, hitTop, 393, hitBottom - hitTop}, action, label);
+            QJsonObject details;
+            if (pending) {
+                label += QStringLiteral("，正在取消喜爱");
+            } else if (!token.isEmpty()) {
+                details["swipeToken"] = token;
+                details["swipeWidth"] = swipeWidth;
+            }
+            c.hit({0, hitTop, 393 - reveal, hitBottom - hitTop}, action, label, details);
+            if (pending) {
+                // 手势松开后 QML 会清空左滑状态，加载指示器只跟随发起操作的歌曲。
+                c.save();
+                c.clip({333., hitTop, 60., hitBottom - hitTop});
+                c.roundedFill({342., y + 3., 42., 42.}, 21., {1., .231, .188, 1.});
+                const int step = m_reduced ? 0 : int(std::fmod(m_time, .8) * 10.);
+                for (int i = 0; i < 8; ++i) {
+                    const double angle = i * .7853981633974483;
+                    const double opacity = m_reduced ? 1. : 1. - .105 * ((step - i + 8) % 8);
+                    c.commands.append(QJsonArray{"ellipse", QJsonArray{1., 1., 1., opacity},
+                        361.3 + 8. * std::cos(angle), y + 22.3 + 8. * std::sin(angle), 3.4, 3.4});
+                }
+                c.restore();
+            } else if (reveal > 0.) {
+                // 电话列表的圆钮中心距为直径的 1.2 倍，按本页 48 高的行缩放。
+                const double edge = 393. - reveal;
+                const double scale = std::min(1.06, reveal / swipeWidth);
+                const double extra = std::max(0., reveal - swipeWidth);
+                const double center = 363. - extra * .5;
+                c.save();
+                c.clip({edge, hitTop, reveal, hitBottom - hitTop});
+                c.alpha(std::min(1., scale));
+                const auto button = [&](double x, const QString &icon, const QString &symbol,
+                                        const QJsonArray &color) {
+                    const double radius = 21. * scale;
+                    c.roundedFill({x - radius, y + 24. - radius, 2. * radius, 2. * radius}, radius, color);
+                    if (appleGlass) {
+                        c.symbol(symbol, x, y + 24., 17. * scale, "medium", {1, 1, 1, 1});
+                    } else {
+                        c.icon(icon, x - 11. * scale, y + 24. - 11. * scale, 22. * scale, {1, 1, 1, 1});
+                    }
+                };
+                button(canRemove ? center - 50. : center, "queue", "forward.end.fill", {0., .478, 1., 1.});
+                if (canRemove) {
+                    button(center, "trash", "trash.fill", busy ? QJsonArray{.55, .55, .57, 1.}
+                                                               : QJsonArray{1., .231, .188, 1.});
+                }
+                c.restore();
+                if (reveal >= swipeWidth - 10.) {
+                    const double split = canRemove ? center - 25. : 393.;
+                    c.hit({edge, hitTop, split - edge, hitBottom - hitTop},
+                          "mobile:swipe-next:" + token, "下一首播放", details);
+                    if (canRemove) {
+                        c.hit({split, hitTop, 393. - split, hitBottom - hitTop},
+                              (busy ? "mobile:swipe-busy:" : "mobile:swipe-remove:") + token,
+                              busy ? "正在同步" : "删除", details);
+                    }
+                }
+            }
             if (playlist && hitBottom - hitTop >= 32) {
                 c.text("▶ 全部", 309, y + 18, 10, 64, "regular", c.ink);
                 c.hit({302, hitTop, 71, hitBottom - hitTop}, collectionPlayRoute(item), "播放全部");
@@ -563,6 +647,15 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         cachedHit && !quality.isEmpty() ? quality + QStringLiteral(" · 本地缓存") : quality;
     const bool canOpenQuality = !model.local && !qualityDisplay.isEmpty();
     const auto liked = s["selectedSongLiked"];
+    const bool favoritePending = s["favoritePending"].toBool();
+    const auto heart = [&](double x, double y, double size, const QJsonArray &color) {
+        if (favoritePending) {
+            PlayerBar::appendFavoriteProgress(c.commands, {x + size / 2., y + size / 2.}, size,
+                                              color, m_reduced ? -1. : m_time);
+        } else {
+            c.icon(liked.toBool() ? "heart-filled" : "heart", x, y, size, color);
+        }
+    };
     const bool showSongId = model.showSongId && !model.id.isEmpty();
     const QString songIdLabel = showSongId ? QStringLiteral("SONG ID: ") + model.id : QString();
     const double body = top + layout.bodyOffset;
@@ -606,11 +699,10 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         const double likeX = 373. - likeSize;
         const double blockCenterY = (titleY + artistY + artistSize) * .5;
         const double likeTop = blockCenterY - likeSize * .5;
-        c.icon(liked.toBool() ? "heart-filled" : "heart", likeX, likeTop, likeSize,
-               liked.toBool() ? c.likedColor() : c.ink);
+        heart(likeX, likeTop, likeSize, liked.toBool() ? c.likedColor() : c.ink);
         if (infoOut > .05) {
             const auto &action = model.actions.favorite;
-            if (!action.route.isEmpty()) {
+            if (!favoritePending && !action.route.isEmpty()) {
                 c.hit({likeX - 16., likeTop - 16., 52., 52.}, action.route, action.label);
             }
         }
@@ -632,11 +724,10 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         const double likeTop = compactSong
                                    ? layout.compactLikeTop + (titleY + (titleSize - likeSize) * .5 - layout.compactLikeTop) * infoEase
                                    : titleY + (titleSize - likeSize) * .5;
-        c.icon(liked.toBool() ? "heart-filled" : "heart", 345, likeTop, likeSize,
-               liked.toBool() ? c.amber : c.ink);
+        heart(345, likeTop, likeSize, liked.toBool() ? c.amber : c.ink);
         if (infoOut > .05) {
             const auto &action = model.actions.favorite;
-            if (!action.route.isEmpty()) {
+            if (!favoritePending && !action.route.isEmpty()) {
                 c.hit({327, likeTop - 17., 52, 52}, action.route, action.label);
             }
         }
@@ -714,11 +805,10 @@ double ResponsiveHudLayout::song(ResponsiveHudCanvas &c, Glyphs &glyphs, const Q
         c.text(model.title, 80, layout.infoTop + 4., 17, 252, "demibold", c.ink);
         c.text(playbackFailed ? m_player.status : model.artist, 80, layout.infoTop + 28., 11, 252,
                "regular", c.muted);
-        c.icon(liked.toBool() ? "heart-filled" : "heart", 345, layout.infoTop + 1., 22,
-               liked.toBool() ? c.likedColor() : c.ink);
+        heart(345, layout.infoTop + 1., 22, liked.toBool() ? c.likedColor() : c.ink);
         if (infoIn > .5) {
             const auto &action = model.actions.favorite;
-            if (!action.route.isEmpty()) {
+            if (!favoritePending && !action.route.isEmpty()) {
                 c.hit({329, layout.infoTop - 4., 52, 52}, action.route, action.label);
             }
         }
@@ -1374,7 +1464,7 @@ double ResponsiveHudLayout::qualityPage(ResponsiveHudCanvas &c, const QJsonObjec
         c.fill({0, panel, m_pageWidth, m_height - panel}, {.06, .10, .14, .57});
     }
     c.fill({22, panel, 349, 1}, glass ? c.line : c.ink);
-    c.text(m_quality.systemManaged ? "设置 → App → 音乐 → 音频质量" : "音质偏好", 22, panel + 20, 14,
+    c.text(m_quality.systemManaged ? PlatformFeatures::MusicQualityPath : "音质偏好", 22, panel + 20, 14,
            m_quality.systemManaged ? 240 : 140, "demibold");
     const auto provider = source["providerName"].toString();
     const double providerWidth = std::min(200., c.measure(provider, 10, "demibold"));

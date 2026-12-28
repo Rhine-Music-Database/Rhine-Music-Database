@@ -93,7 +93,36 @@ bool MusicLibrary::canMutate(const QString &route) const {
     return capabilities[feature.first].toObject()[feature.second].toBool();
 }
 
+bool MusicLibrary::canRemovePlaylistTrack(const QJsonObject &value) const {
+#if defined(Q_OS_MACOS) && defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK)
+    if (isAppleMusic()) {
+        return false;
+    }
+#endif
+    const auto id = value["id"].toString();
+    if (value["kind"] != "playlist" || value["virtual"].toBool() || id.isEmpty() ||
+        !canMutate("/playlist/tracks")) {
+        return false;
+    }
+    if (provider != "apple") return canEditPlaylist(value);
+    // Apple 的 canEdit 允许发起曲目编辑。重装或换设备后本机不一定有创建记录，
+    // 此时交给 MusicKit 校验创建应用，不能据此授予改名或删除整个歌单的权限。
+    if (uid.isEmpty() || accountExpired || !id.startsWith("library-") ||
+        value["appleFavorites"].toBool() || value["special"].toBool()) {
+        return false;
+    }
+    if (value.contains("canAddTracks")) return value["canAddTracks"].toBool();
+    const auto entry = m_archiveEntries.constFind(archiveItemKey(value));
+    return (entry != m_archiveEntries.cend() && entry->sourceLane == 2 &&
+            entry->item["canAddTracks"].toBool()) || canEditPlaylist(value);
+}
+
 bool MusicLibrary::canEditPlaylist(const QJsonObject &value) const {
+#if defined(Q_OS_MACOS) && defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK)
+    if (isAppleMusic()) {
+        return false;
+    }
+#endif
     if (isSiren()) {
         return collections && value["kind"] == "playlist" &&
                value["creatorID"].toString() == collections->creatorID();
@@ -102,10 +131,19 @@ bool MusicLibrary::canEditPlaylist(const QJsonObject &value) const {
     if (value["special"].toBool()) {
         return false;
     }
-    if (isAppleMusic() && !value["owned"].toBool()) {
-        return false;
+    auto creator = value["creatorID"].toString();
+    if (provider == "apple") {
+        if (value["canAddTracks"] == false) return false;
+        // 详情和旧缓存可能缺少归属字段。仅信任当前账号同 ID 的个人歌单记录。
+        const auto entry = m_archiveEntries.constFind(archiveItemKey(value));
+        if (entry != m_archiveEntries.cend() && entry->sourceLane == 2 && entry->item["owned"].toBool()) {
+            if (entry->item["canAddTracks"] == false) return false;
+            creator = entry->item["creatorID"].toString();
+        } else if (!value["owned"].toBool()) {
+            return false;
+        }
     }
-    if (!editable() || uid.isEmpty() || value["kind"] != "playlist" || value["creatorID"] != uid) {
+    if (!editable() || uid.isEmpty() || value["kind"] != "playlist" || creator != uid) {
         return false;
     }
     const auto library = ProviderRegistry::instance().descriptor(provider)["library"].toObject();
@@ -156,7 +194,9 @@ void MusicLibrary::applyFavoriteStates(const QJsonObject &page) {
     for (const auto &item : page["items"].toArray()) {
         const auto song = item.toObject();
         const auto flag = flags.value(song["id"].toString()).toString();
-        if (!flag.isEmpty() && MusicData::indexOfId(m_pendingAppleFavorites, song["id"].toString()) < 0) {
+        const auto id = song["id"].toString();
+        if (!flag.isEmpty() && !m_removedAppleFavorites.contains(id) &&
+            MusicData::indexOfId(m_pendingAppleFavorites, id) < 0) {
             subscriptionStates[song["key"].toString()] = flag;
         }
     }
@@ -165,8 +205,12 @@ void MusicLibrary::applyFavoriteStates(const QJsonObject &page) {
 /** 重置喜欢列表状态 */
 void MusicLibrary::resetLikeState() {
     writeLoading = false;
+    m_applePlaylists = {};
     ++m_appleFavoriteRefresh;
     m_pendingAppleFavorites = {};
+    m_removedAppleFavorites.clear();
+    m_removingFrom.reset();
+    m_pendingLikedRefresh = {};
     ++m_playbackLikeGeneration;
     m_playbackLikeContext.clear();
     if (isLocal()) {
@@ -315,6 +359,7 @@ void MusicLibrary::mutate(QString route, QJsonObject values, std::function<void(
         }
         return;
     }
+    m_syncingFavoriteId = provider == "apple" && route == "/like" ? values["id"].toString() : QString{};
     writeLoading = true;
     ++m_playbackLikeGeneration;
     m_playbackLikeContext.clear();
@@ -346,16 +391,135 @@ void MusicLibrary::mutate(QString route, QJsonObject values, std::function<void(
             host->invalidateMetadata();
         }
         writeLoading = false;
+        m_syncingFavoriteId.clear();
         changed();
         if (done) {
             done(ok);
         }
+        resumeLikedRefresh();
     };
     const auto alive = valid(m_accountGeneration, &m_accountGeneration);
     api.call("mutate", {route, values}, complete, alive);
 }
 
-void MusicLibrary::like(QJsonObject value) {
+void MusicLibrary::removeArchiveTrack(const QJsonObject &song) {
+    const auto folder = directory;
+    const bool favorite = viewingFavoriteSongs();
+    const auto id = song["id"].toString();
+    if (writeLoading || id.isEmpty() || (!favorite && !folder)) return;
+    const auto pid = folder ? folder->item["id"].toString() : QString{};
+    if (isLocal() || isSiren()) {
+        if (favorite) like(song, LikeAction::Remove);
+        else playlistTrack(pid, song, true);
+        return;
+    }
+
+    // 只暂存受影响的行和分页信息。写入期间可切换目录或排序。
+    const bool generated = favorite && (!folder || folder->item["virtual"].toBool()) && provider != "apple";
+    const int row = folder ? MusicData::indexOfId(folder->songs, id) : -1;
+    const int pos = folder ? MusicData::indexOf(folder->ids, id) : -1;
+    // 写入接口只能定位歌曲 ID，不能指定歌单中的第几次出现。
+    if (folder && (std::count(folder->ids.cbegin(), folder->ids.cend(), QJsonValue(id)) > 1 ||
+                   std::count_if(folder->songs.cbegin(), folder->songs.cend(), [&](const QJsonValue &track) {
+                       return track.toObject()["id"] == id;
+                   }) > 1)) {
+        status = QStringLiteral("歌单中有多首相同歌曲，无法单独移除");
+        if (provider == "apple" && favorite) emit favoriteAnnouncement(status);
+        else emit favoriteFeedback(status);
+        return;
+    }
+    const int likedRow = generated ? MusicData::indexOfId(lists[1], id) : -1;
+    const bool consumed = folder && pos >= 0 && pos < folder->cursor;
+    const auto count = folder ? folder->item.value("trackCount") : QJsonValue{};
+    // 喜爱歌曲的同步指示器留在原行，其他来源继续先移除再校验。
+    const bool waitForFavorite = favorite && provider == "apple";
+    const auto eraseRow = [this, folder, pid, id] {
+        if (!folder || folder->item["id"] != pid) return;
+        const int row = MusicData::indexOfId(folder->songs, id);
+        if (row < 0) return;
+        const int pos = MusicData::indexOf(folder->ids, id);
+        const bool consumed = pos >= 0 && pos < folder->cursor;
+        const auto count = folder->item.value("trackCount");
+        auto songs = folder->songs;
+        songs.removeAt(row);
+        folder->updateSongs(songs, folder->sortField);
+        if (pos >= 0) folder->ids.removeAt(pos);
+        if (consumed) --folder->cursor;
+        folder->prefetchedCursor = -1;
+        folder->item["trackCount"] = std::max({int(folder->ids.size()), int(songs.size()), count.toInt() - 1});
+        if (directory == folder && archiveViewing() && frame["mode"] == "archive" && !directoryInfo &&
+            current["id"] == id) {
+            choose(folder->orderedSongs().at(folder->index).toObject(), false, false);
+        }
+    };
+    const auto done = [this, folder, pid, song, id, row, pos, likedRow, consumed, count, generated, favorite,
+                       waitForFavorite, eraseRow](bool ok) {
+        m_removingFrom.reset();
+        if (waitForFavorite && ok) {
+            eraseRow();
+            changed();
+        }
+        if (!ok) {
+            if (provider == "apple" && !favorite) {
+                emit favoriteFeedback(status.isEmpty() ? QStringLiteral("Apple Music 未能移除歌曲") : status);
+            }
+            if (likedRow >= 0 && MusicData::indexOfId(lists[1], id) < 0) {
+                lists[1].insert(std::min(likedRow, int(lists[1].size())), song);
+            }
+            if (row >= 0 && folder->item["id"] == pid && MusicData::indexOfId(folder->songs, id) < 0) {
+                auto songs = folder->songs;
+                songs.insert(std::min(row, int(songs.size())), song);
+                folder->updateSongs(songs, folder->sortField);
+                if (pos >= 0 && MusicData::indexOf(folder->ids, id) < 0) {
+                    folder->ids.insert(std::min(pos, int(folder->ids.size())), id);
+                    if (consumed) ++folder->cursor;
+                }
+                folder->item.insert("trackCount", count);
+            }
+            changed();
+        }
+        // 写入结束后再绕过缓存读取，防止旧快照覆盖尚未提交的删除。
+        if (!generated && folder && directory == folder && folder->item["id"] == pid && archiveViewing() &&
+            !(favorite && isAppleMusic())) {
+            auto entry = m_archiveEntries.find(m_archiveKey);
+            if (ok && provider == "apple" && entry != m_archiveEntries.end() && entry->folder == folder) {
+                entry->removedAppleTrackIds.insert(id);
+                const auto libraryId = song["libraryId"].toString();
+                if (!libraryId.isEmpty()) entry->removedAppleTrackIds.insert("library-" + libraryId);
+                entry->removalReadAttempt = 0;
+            }
+            loadArchiveColumn(m_archiveKey, true);
+        }
+    };
+    if (favorite) {
+        like(song, LikeAction::Remove, done);
+    } else {
+        playlistTrack(pid, song, true, done);
+    }
+    if (!writeLoading) return; // 同步拒绝或已同步完成
+    if (generated) m_pendingLikedRefresh = validAccountSource(m_accountGeneration);
+    if (likedRow >= 0) lists[1].removeAt(likedRow);
+    if (row >= 0) {
+        m_removingFrom = folder;
+        // 旧分页基于删除前的 ID 数组。同步后按最新游标继续。
+        ++m_directoryGeneration;
+        directoryLoading = false;
+        if (m_archivePendingTrack) m_archivePendingTrack->attemptedCursor = -1;
+        if (favorite && isAppleMusic()) ++m_appleFavoriteRefresh;
+        // 已发出的详情请求可能包含旧曲目，不能在写入期间将已移除的行补回。
+        auto entry = m_archiveEntries.find(m_archiveKey);
+        if (entry != m_archiveEntries.end() && entry->folder == folder && entry->loading && entry->loaded) {
+            if (m_archiveDetailRequest == entry->request) m_archiveDetailRequest = 0;
+            entry->request = 0;
+            entry->loading = entry->refreshing = false;
+        }
+        if (!waitForFavorite) eraseRow();
+    }
+    changed();
+}
+
+void MusicLibrary::like(QJsonObject value, LikeAction action, Completion done) {
+    const bool remove = action == LikeAction::Remove;
     if (value.isEmpty()) {
         value = current;
     }
@@ -367,7 +531,7 @@ void MusicLibrary::like(QJsonObject value) {
             return;
         }
         const auto id = value["id"].toString();
-        const bool enabled = !collections->isLiked(id);
+        const bool enabled = !remove && !collections->isLiked(id);
         if (!collections->setLiked(id, enabled)) {
             status = QStringLiteral("无法写入本地收藏");
             changed();
@@ -399,7 +563,7 @@ void MusicLibrary::like(QJsonObject value) {
             id.isEmpty() || !local || MusicData::indexOfId(local->songs(), id) < 0) {
             return;
         }
-        const bool enabled = !collections->isLiked(id);
+        const bool enabled = !remove && !collections->isLiked(id);
         if (!collections->setLiked(id, enabled)) {
             status = QStringLiteral("无法写入本地收藏");
             changed();
@@ -415,11 +579,21 @@ void MusicLibrary::like(QJsonObject value) {
         changed();
         return;
     }
-    const auto update = [this, value](bool enabled) {
+    // 左滑删除有明确方向，不依赖可能尚未加载或过期的喜欢状态。回包只更新发起操作的目录。
+    const auto folder = remove ? directory : nullptr;
+    const auto update = [this, value, folder](bool enabled) {
         subscriptionStates[value["key"].toString()] = enabled ? "subscribed" : "not-subscribed";
+        const auto id = value["id"].toString();
+        if (!enabled && folder && !isAppleMusic() && !folder->item["virtual"].toBool()) {
+            archivePlaylistEdited(folder->item["id"].toString(), true);
+        }
         if (isAppleMusic()) {
             if (enabled) {
                 appleFavoriteAdded(value);
+            } else {
+                m_pendingAppleFavorites = without(m_pendingAppleFavorites, "id", id);
+                m_removedAppleFavorites.insert(id);
+                scheduleAppleFavorites();
             }
             return;
         }
@@ -438,7 +612,7 @@ void MusicLibrary::like(QJsonObject value) {
         likedCursor = int(lists[1].size());
     };
     const auto operations = ProviderRegistry::instance().descriptor(provider)["operations"].toObject();
-    if (!likedIDs && operations["likedIDs"].toBool()) {
+    if (!remove && !likedIDs && operations["likedIDs"].toBool()) {
         api.call(
             "likedIDs", {uid},
             [this, value](MusicReply result) {
@@ -455,7 +629,7 @@ void MusicLibrary::like(QJsonObject value) {
     }
     const auto liked = isAppleMusic() ? songLiked(value).value_or(false)
         : hasLikedID(value["id"].toString()) || MusicData::indexOfId(lists[1], value["id"].toString()) >= 0;
-    const bool enabled = !liked;
+    const bool enabled = !remove && !liked;
     QJsonObject request{{"id", value["id"]}, {"like", enabled}};
     if (isAppleMusic()) {
         if (writeLoading) return;
@@ -464,7 +638,7 @@ void MusicLibrary::like(QJsonObject value) {
         request["inLibrary"] = !value["libraryId"].toString().isEmpty() || hasLikedID(value["id"].toString());
         request["libraryId"] = value["libraryId"].toString();
         request["addToLibrary"] = addToLibrary;
-        emit favoriteFeedback(enabled ? QStringLiteral("正在同步喜爱…") : QStringLiteral("正在取消喜爱…"));
+        emit favoriteAnnouncement(enabled ? QStringLiteral("正在同步喜爱…") : QStringLiteral("正在取消喜爱…"));
     }
     mutate("/like", request,
            [update, enabled](QJsonObject body) {
@@ -472,9 +646,10 @@ void MusicLibrary::like(QJsonObject value) {
                update(state == "subscribed" ? true
                     : state == "not-subscribed" ? false
                                                 : enabled);
-           }, [this, request, enabled](bool ok) {
+           }, [this, request, enabled, done](bool ok) {
+               if (done) done(ok);
                if (!isAppleMusic()) return;
-               emit favoriteFeedback(
+               emit favoriteAnnouncement(
                    ok ? (enabled ? QStringLiteral("已设为喜爱") : QStringLiteral("已取消喜爱")) : status);
                if (ok && enabled && request["addToLibrary"].toBool() && !request["inLibrary"].toBool()) {
                    refreshPersonalInPlace(1);
@@ -713,8 +888,11 @@ void MusicLibrary::playlistTrack(QString id, QJsonObject value, bool remove, Com
         }
         return;
     }
-    if (MusicData::indexOfId(lists[2], id) < 0 &&
-        !(directory && directory->item["id"] == id && directory->item["creatorID"] == uid)) {
+    const bool currentPlaylist = directory && directory->item["id"] == id;
+    const bool allowed = provider == "apple" && remove
+        ? currentPlaylist && canRemovePlaylistTrack(directory->item)
+        : MusicData::indexOfId(lists[2], id) >= 0 || (currentPlaylist && directory->item["creatorID"] == uid);
+    if (!allowed) {
         status = QStringLiteral("请选择自己创建的歌单");
         changed();
         if (done) {
@@ -723,6 +901,9 @@ void MusicLibrary::playlistTrack(QString id, QJsonObject value, bool remove, Com
         return;
     }
     QJsonObject params{{"pid", id}, {"tracks", value["id"]}, {"op", remove ? "del" : "add"}};
+    if (provider == "apple" && remove && !value["libraryId"].toString().isEmpty()) {
+        params["libraryId"] = value["libraryId"];
+    }
     if (isAppleMusic() && !remove) {
         const bool addToLibrary =
             host && host->preference(QStringLiteral("apple-add-playlist-songs")) == QLatin1String("on");
@@ -745,7 +926,7 @@ void MusicLibrary::playlistTrack(QString id, QJsonObject value, bool remove, Com
             const bool contained = MusicData::indexOfId(directory->songs, songId) >= 0;
             const bool archive = archiveViewing();
             const auto old = MusicData::indexOf(directory->ids, songId);
-            if (archive && !remove && (contained || old >= 0)) {
+            if ((remove && !contained && old < 0) || (archive && !remove && (contained || old >= 0))) {
                 return;
             }
             QJsonArray songs;

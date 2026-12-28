@@ -27,7 +27,9 @@ struct PlaybackCapabilities {
 
     static PlaybackCapabilities configured() {
         if constexpr (PlatformFeatures::NativeAppleAudio) {
-#if defined(RHINE_MUSICKIT)
+#if defined(RHINE_MUSICKIT) && defined(Q_OS_MACOS)
+            return {};
+#elif defined(RHINE_MUSICKIT)
             return {.automaticTransition = true};
 #elif defined(RHINE_APP_STORE)
             return {.dsp = bool(RHINE_DSP)};

@@ -189,9 +189,11 @@ class Engine : public QObject {
     Q_INVOKABLE void dragSettings(double stageDistance);
     Q_INVOKABLE void flickSettings(double stageVelocity);
     Q_INVOKABLE bool stopCompactFlick();
+    Q_INVOKABLE void setArchiveSwipe(QString token, double distance);
     Q_INVOKABLE void dragCompactScroll(double stageDistance, QString discoverRail);
     Q_INVOKABLE bool scrollToTop();
     Q_INVOKABLE void flickCompactScroll(double stageVelocity, QString discoverRail);
+    Q_INVOKABLE bool railPointer(QString type, double x, double y);
     Q_INVOKABLE void pointer(QString type, double x, double y);
     Q_INVOKABLE void hoverPlayerOverflow(bool inside, double x, double y);
     Q_INVOKABLE void wheel(double x, double y, double delta, bool pixels = false);
@@ -392,6 +394,7 @@ class Engine : public QObject {
     void syncArchiveOverview(const QVector<MusicLibrary::ArchiveColumn> &columns);
     void previewArchiveOverview(double index, bool direct = false);
     void openArchiveOverview();
+    bool openArchiveOverviewFromShortcut();
     bool selectArchiveOverviewPosition(int position);
     void confirmArchiveOverview();
     void updateArchiveGestureHint(qint64 now);
@@ -413,6 +416,7 @@ class Engine : public QObject {
         bool horizontal = false;
         bool enteredInOverview = false;
         int originTrack = track;
+        std::optional<NativeScene::ArchiveNeighbor> neighbor;
     };
     struct ArchiveOverview {
         struct Column {

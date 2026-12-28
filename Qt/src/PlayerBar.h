@@ -35,6 +35,7 @@ struct State {
     bool liked = false;
     bool likeKnown = false;
     bool canLike = false;
+    std::optional<double> favoriteProgressTime;
     bool musicVideo = false;
     bool musicVideoActive = false;
     bool lyricsActive = false;
@@ -69,6 +70,7 @@ double sleepTimerAnchorOffset(bool musicVideo);
 QString qualityLabel(const QString &provider, const QString &quality);
 void appendPlayButton(QJsonArray &commands, const State &state, QPointF center, double size,
                       const QJsonArray &ink, const QJsonArray &paper);
+void appendFavoriteProgress(QJsonArray &commands, QPointF center, double size, const QJsonArray &color, double time);
 void appendFavoriteIcon(QJsonArray &commands, QPointF center, bool liked, const QJsonArray &color);
 Drawing renderGlassControls(const State &state, const QRectF &row, bool dark, Glyphs &glyphs,
                             double cornerRadius, const QJsonArray &muted, const QJsonArray &line,

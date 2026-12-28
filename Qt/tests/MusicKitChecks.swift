@@ -293,6 +293,13 @@ struct MusicKitChecks {
         precondition(flags.text("101") == "subscribed" && flags.text("102") == "not-subscribed")
         let updated = try await service.perform("detail", [favorites]) as! [Any]
         precondition(updated[2] as! [String] == ["101"])
+        // 取消喜爱只改变个人标记，不得从资料库删除歌曲。
+        let removed = try await service.perform("mutate", ["/like", ["id": "101", "like": false] as Object]) as! Object
+        precondition(removed.text("state") == "not-subscribed")
+        let afterRemoval = try await service.perform("detail", [favorites]) as! [Any]
+        precondition((afterRemoval[2] as! [String]).isEmpty)
+        let retained = try await service.perform("likedSongs", [0]) as! Object
+        precondition(retained.object("favoriteStates").text("101") == "not-subscribed")
         print("MusicKit Mock scenarios passed")
     }
 #endif
@@ -396,6 +403,20 @@ struct MusicKitChecks {
         let counterpart: Object = ["id": "456", "attributes": ["artwork": catalogArt]]
         let linked = Resources.item(["type": "library-songs", "id": "i.linked",
             "relationships": ["catalog": ["data": [counterpart]]]])!
+        // REST 暴露的是曲库 ID，原生歌单条目可以只返回资料库 ID。
+        let native: [Set<String>] = [["i.keep"], ["i.linked"]]
+        let removed = try? Resources.removalIndex(entries: native, song: linked.text("id"),
+            libraryId: linked.text("libraryId"))
+        precondition(removed == 1, "Catalog ID did not match the corresponding library entry")
+        let server: [Object] = [["id": "i.keep"], ["id": "i.linked", "attributes": ["playParams": ["catalogId": "456"]]]]
+        precondition((try? Resources.removalIndex(entries: [["i.keep"], ["456"]], song: "library-i.linked",
+            libraryId: "", serverTracks: server)) == 1)
+        precondition((try? Resources.removalIndex(entries: native, song: "456", libraryId: "i.linked",
+            serverTracks: Array(server.reversed()))) == nil)
+        precondition((try? Resources.removalIndex(entries: native, song: "456", libraryId: "i.linked",
+            serverTracks: [server[0]])) == nil)
+        precondition((try? Resources.removalIndex(entries: [["456"], ["i.linked"]], song: "456",
+            libraryId: "i.linked")) == nil)
         precondition(linked.text("cover") == "https://is1-ssl.mzstatic.com/sample/1024x1024bb.jpg")
         let local = Resources.item(["type": "library-songs", "id": "i.private", "attributes": ["name": "导入"]])!
         for (editable, visible, expected) in [(false, false, true), (true, false, false), (false, true, false)] {
@@ -422,12 +443,46 @@ struct MusicKitChecks {
         precondition(localIDs == ["library-i.private"])
         let path = try Resources.location("song", local.text("id"), catalog: "/v1/catalog/cn")
         precondition(path == "/v1/me/library/songs/i.private")
-        let playlist = Resources.item([
+        let ordinary: Object = [
             "type": "library-playlists", "id": "p.first",
             "attributes": ["canEdit": true, "playParams": ["catalogId": "pl.123"]] as Object,
-        ])!
+        ]
+        let playlist = Resources.item(ordinary)!
+        precondition(Resources.allowsPlaylistWrite(ordinary, id: "library-p.first", forRename: false))
+        precondition(!Resources.allowsPlaylistWrite(ordinary, id: "library-p.first", forRename: true))
+        precondition(!Resources.allowsPlaylistWrite(ordinary, id: "library-p.other", forRename: false))
+        var readOnly = ordinary
+        readOnly["attributes"] = ["canEdit": false]
+        precondition(!Resources.allowsPlaylistWrite(readOnly, id: "library-p.first", forRename: false))
         precondition(playlist.text("id") == "library-p.first" && playlist.text("creatorID").isEmpty)
         precondition(playlist["canAddTracks"] as? Bool == true && playlist["owned"] as? Bool == false)
+#if USE_MUSICKIT_MOCK
+        let nativeID = "mock-created"
+        let restID = "p.created"
+#else
+        let nativeID = "native-" + UUID().uuidString
+        let restID = "p." + UUID().uuidString
+        defer {
+            for id in [nativeID, restID] {
+                UserDefaults.standard.removeObject(forKey: "echo.createdPlaylist." + id)
+            }
+        }
+        Resources.recordCreation("library-" + nativeID)
+#endif
+        let created = Resources.item([
+            "type": "library-playlists", "id": restID,
+            "attributes": ["playParams": ["id": nativeID]] as Object,
+        ])!
+        precondition(created["owned"] as? Bool == true && created.text("creatorID") == "apple")
+#if !USE_MUSICKIT_MOCK
+        let partial = Resources.item(["type": "library-playlists", "id": restID])!
+        precondition(partial["owned"] as? Bool == true)
+#endif
+        let locked = Resources.item([
+            "type": "library-playlists", "id": nativeID,
+            "attributes": ["canEdit": false] as Object,
+        ])!
+        precondition(locked["owned"] as? Bool == false)
         let page = try Resources.page(
             [
                 "data": [track, ["type": "music-videos", "id": "7"]],

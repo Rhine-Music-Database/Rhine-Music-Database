@@ -6,6 +6,7 @@
     "license": "MIT",
     "scripts": {
         "build": "node scripts/build.cjs",
+        "build:macos:appstore": "node scripts/build-macos-appstore.cjs",
         "build:ios": "node scripts/build-ios.cjs",
         "build:ios:signed": "node scripts/build-ios.cjs --signed",
         "build:ios:appstore": "node scripts/build-ios.cjs --appstore --signed",

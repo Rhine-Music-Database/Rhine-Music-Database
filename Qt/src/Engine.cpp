@@ -113,16 +113,20 @@ Engine::Engine(QString path, bool offline, QObject *parent, PlaybackConnection *
         app->music.registerRenderCache(*renderCache);
     }
     connect(&app->shortcuts, &GlobalShortcuts::activated, this, [this](const QString &action) {
-        if (action != "window" || !m_window) {
+        if (action == "archive-overview") {
+            if (!openArchiveOverviewFromShortcut()) {
+                return;
+            }
+        } else if (action != "window") {
             return;
         }
-        if (m_window->isVisible() && m_window->isActive()) {
-            m_window->hide();
-        } else {
+        if (m_window && (!m_window->isVisible() || !m_window->isActive())) {
             m_window->setWindowStates(m_window->windowStates() & ~Qt::WindowMinimized);
             m_window->show();
             m_window->raise();
             m_window->requestActivate();
+        } else if (m_window && action == "window") {
+            m_window->hide();
         }
     });
     connect(&app->music, &MusicLibrary::playbackInvalidated, this, &Engine::refreshPlayback);
@@ -148,12 +152,14 @@ Engine::Engine(QString path, bool offline, QObject *parent, PlaybackConnection *
     connect(&app->hud, &NativeHud::impulseRequested, this, &Engine::impulseRequested);
     connect(&app->hud, &NativeHud::pluginPackageRequested, this, &Engine::pluginPackageRequested);
 #if QT_CONFIG(accessibility)
-    connect(&app->hud, &NativeHud::queueFeedbackShown, this, [this](const QString &message) {
+    const auto announce = [this](const QString &message) {
         if (m_window && QAccessible::isActive()) {
             QAccessibleAnnouncementEvent announcement(m_window.data(), message);
             QAccessible::updateAccessibility(&announcement);
         }
-    });
+    };
+    connect(&app->hud, &NativeHud::queueFeedbackShown, this, announce);
+    connect(&app->music, &MusicLibrary::favoriteAnnouncement, this, announce);
 #endif
     connect(&host, &Host::pluginInstallFinished, this, [this] {
         QTimer::singleShot(0, this, &Engine::startNextPluginImport);
@@ -2128,6 +2134,11 @@ void Engine::wakeCompactScroll() {
     }
 }
 
+void Engine::setArchiveSwipe(QString token, double distance) {
+    app->hud.setArchiveSwipe(token, distance);
+    wakeCompactScroll();
+}
+
 void Engine::dragCompactScroll(double stageDistance, QString discoverRail) {
     app->hud.dragCompactScroll(stageDistance, discoverRail);
     wakeCompactScroll();
@@ -2145,6 +2156,23 @@ void Engine::flickCompactScroll(double stageVelocity, QString discoverRail) {
     if (app->hud.flickCompactScroll(stageVelocity, discoverRail)) {
         wakeCompactScroll();
     }
+}
+
+bool Engine::railPointer(QString type, double x, double y) {
+    if (type == "pointerdown") {
+        if (!app->hud.railAt(x, y)) {
+            return false;
+        }
+        flushPointer();
+        m_wheelPending = false;
+        m_wheelDistance = m_wheelRemainingDistance = 0.;
+        m_wheelDelta = m_wheelSteps = 0.;
+    } else if (!app->draggingRail()) {
+        return false;
+    }
+    app->pointer(type, x, y);
+    wakeCompactScroll();
+    return type != "pointerdown" || app->draggingRail();
 }
 
 void Engine::pointer(QString type, double x, double y) {
@@ -2508,6 +2536,30 @@ void Engine::previewArchiveOverview(double index, bool direct) {
     }
 }
 
+bool Engine::openArchiveOverviewFromShortcut() {
+    // 托盘隐藏期间场景可能落后于播放状态。沿用详情页的返回动作，保留当前播放来源。
+    if (!app->music.archiveViewing() || scene.viewerOpen() || !app->hud.modal.isEmpty() ||
+        app->hud.onboardingVisible() || app->hud.playlistImportVisible()) {
+        return false;
+    }
+    syncArchiveScene();
+    if (!scene.hasArchiveColumns() || (!compactLayout() && !scene.hasArchiveTracks())) {
+        return false;
+    }
+    if (scene.mode() == "detail" && app->music.directory) {
+        app->hud.action("back");
+    }
+    if (!archiveInputAvailable(true)) {
+        return false;
+    }
+    if (!m_archiveOverview) {
+        cancelArchiveInput();
+        openArchiveOverview();
+        wake();
+    }
+    return true;
+}
+
 void Engine::openArchiveOverview() {
     cancelArchiveSwipePlayback();
     m_archiveColumnKeyAt = -1;
@@ -2628,12 +2680,15 @@ void Engine::advanceArchiveInput(qint64 now) {
 bool Engine::routeArchivePointer(const QString &type, QPointF point) {
     if (type == "pointermove") {
         app->hud.setArchiveHover(point);
-    } else if (type == "pointerleave" || type == "pointercancel") {
+    } else if (type == "pointerleave" || type == "pointercancel" || type == "lostpointercapture") {
         app->hud.setArchiveHover(std::nullopt);
     }
     const bool listMode = app->hud.archiveTrackListActive();
     if (type == "pointercancel" || type == "lostpointercapture") {
         const bool handled = m_archivePointerSequence;
+        if (scene.mode() == "archive" && !scene.viewerOpen()) {
+            scene.pointer("pointerleave", 0, 0);
+        }
         m_archiveDoubleClick.clear();
         if (listMode && !m_archivePress && !m_archiveOverview) {
             m_archivePointerSequence = false;
@@ -2659,6 +2714,14 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
             const int track = music.archiveTrackIndex();
             const qint64 now = clock.elapsed();
             m_archivePress = ArchivePress{point, now, music.archiveColumnPosition(), track, track};
+            if (!compact && !m_archiveOverview) {
+                if (const auto cell = scene.pick(point.x(), point.y())) {
+                    m_archivePress->neighbor = scene.archiveNeighbor(*cell);
+                }
+                if (m_archivePress->neighbor) {
+                    scene.pointer("pointerleave", 0, 0);
+                }
+            }
             scene.beginArchiveScroll(now);
             m_archiveSwipeTimer.stop();
             if (m_archiveOverview) {
@@ -2824,14 +2887,26 @@ bool Engine::routeArchivePointer(const QString &type, QPointF point) {
                 }
             }
         } else if (!archiveInputHit(point)) {
-            if (const auto picked = scene.archivePick(point.x(), point.y());
-                picked && picked->x() == done.position) {
+            const auto cell = scene.pick(point.x(), point.y());
+            if (done.neighbor) {
+                m_archiveDoubleClick.clear();
+                const auto &target = *done.neighbor;
+                // 只切到按下和松开时都指向的那一排，不把邻排唱片当作当前曲目处理。
+                if (cell && scene.archiveNeighbor(*cell) == target) {
+                    cancelArchiveSwipePlayback();
+                    if (music.archiveSelectColumnAtPosition(target.position, target.key)) {
+                        scene.setArchiveCommitOffset(target.laneOffset, 0);
+                        scene.recordArchiveScroll(-target.laneOffset, now);
+                        m_archiveDirty = true;
+                    }
+                }
+            } else if (const auto picked = cell ? scene.archivePick(*cell) : std::nullopt;
+                       picked && picked->x() == done.position) {
                 cancelArchiveSwipePlayback();
                 // 用**曲目身份**换算出目录下标再点选：场景给的是"该列内序号"，
                 // 而点选入口吃的是当前目录下标；两者在分页/排序/临时列下会错位，
                 // 表现就是点在 A 上却选中隔壁那张（#117）。换算不到时退回原序号。
-                const auto cell = scene.pick(point.x(), point.y());
-                const auto song = cell ? scene.archiveSongAt(cell->lane, cell->row) : QJsonObject{};
+                const auto song = scene.archiveSongAt(cell->lane, cell->row);
                 int target = picked->y();
                 if (!song.isEmpty()) {
                     const auto identity = PlaybackQueue::identity(song);
@@ -2964,7 +3039,7 @@ void Engine::wheel(double x, double y, double delta, bool pixels) {
         // 单独保留连续舞台位移，避免触控板不足一行的输入被整数行索引吞掉。
         m_wheelDistance += -delta / (m_height / 1080.);
     } else {
-        // 列表按格立即推进一行，只有设置页和歌词需要平滑的连续距离。
+        // 资料库选曲保留离散步数，滚动视口统一消费后续平滑帧。
         m_wheelSteps += delta < 0 ? 1 : -1;
         // 这里的 15 是「一格滚轮 = 15 个步进单位」的距离换算，和上面的舞台像素除数无关。
         const auto distance = -delta / 15. * WHEEL_DISTANCE_PER_NOTCH;
@@ -3185,6 +3260,9 @@ void Engine::step(double seconds) {
 #endif
     scene.setTrailingInset(trailingInset);
     syncArchiveScene();
+    if (m_frame.contains("archiveHoverLight") && !archiveInputAvailable() && !scene.viewerOpen()) {
+        scene.pointer("pointerleave", 0, 0);
+    }
     scene.setArchiveScrolling((m_archivePress && m_archivePress->moving) || m_archiveWheelEnd >= 0 ||
                               app->hud.compactArchiveScrolling());
     if (applicationTimer.isValid()) {
@@ -4837,6 +4915,155 @@ int Engine::selfTest() {
         qCritical() << "Desktop archive hold, overview navigation, or short drag failed";
     }
     ok &= held;
+
+    const auto checkArchiveNeighbor = [&](bool glass, bool dark, int direction) {
+        Engine probe(root(), true);
+        auto &music = probe.app->music;
+        probe.resize(1920, 1080);
+        probe.app->hud.modal.clear();
+        probe.app->hud.dark = dark;
+        probe.scene.review(glass ? "archive-glass" : dark ? "archive-dark" : "archive");
+        probe.scene.setMode("archive");
+        const QString title = QStringLiteral("夜航 · 海岸线");
+        if (!music.openArchiveSnapshot(title, {song, nextSong}, nextSong, false, direction > 0)) {
+            return false;
+        }
+        if (!music.openArchiveSnapshot("Archive", {song, nextSong}, song, false, direction < 0)) {
+            return false;
+        }
+        // 新增发现列会改变搜索列的位置，两个快照建立后再读目标序号。
+        const auto columns = music.archiveColumns();
+        const auto destination = std::find_if(columns.cbegin(), columns.cend(),
+                                              [&](const auto &column) { return column.title == title; });
+        if (destination == columns.cend()) {
+            return false;
+        }
+        const int target = destination->position;
+        const int start = music.archiveColumnPosition();
+        const auto playing = music.player.current;
+        probe.step(2.2);
+        // 发现和搜索两排相邻，分别从两侧点入。使用实际几何，避开 HUD 的交互区。
+        QPointF point;
+        for (int x = direction > 0 ? 960 : 600; x < 1600 && point.isNull(); x += 80) {
+            for (int y = 120; y < 940; y += 24) {
+                const auto cell = probe.scene.pick(x, y);
+                const auto neighbor = cell ? probe.scene.archiveNeighbor(*cell) : std::nullopt;
+                if (neighbor && neighbor->position == target && neighbor->laneOffset == direction &&
+                    !probe.archiveInputHit({double(x), double(y)})) {
+                    point = {double(x), double(y)};
+                    break;
+                }
+            }
+        }
+        if (point.isNull()) {
+            qCritical() << "Missing visible archive neighbor" << direction << music.archiveColumns().size();
+            return false;
+        }
+        const auto glow = [&] { return probe.m_frame.value("archiveHoverLight").toArray().at(2).toDouble(); };
+        const auto hasArrow = [&](const QString &path) {
+            return std::any_of(probe.m_commands.cbegin(), probe.m_commands.cend(), [&](const auto &op) {
+                return op.toArray().at(1) == path;
+            });
+        };
+        emit probe.host.preferenceChanged(ArchiveKeyboard::PreferenceKey, ArchiveKeyboard::VerticalCollectionsValue);
+        probe.routeArchivePointer("pointermove", point);
+        probe.step(2.22);
+        if (glow() <= 0. || glow() >= 1. ||
+            !hasArrow(direction > 0 ? "M -7 3 L 0 -4 L 7 3" : "M -7 -3 L 0 4 L 7 -3")) {
+            qCritical() << "Missing fade-in or vertical archive arrow" << direction << glow();
+            return false;
+        }
+        emit probe.host.preferenceChanged(ArchiveKeyboard::PreferenceKey, ArchiveKeyboard::VerticalTracksValue);
+        for (int i = 2; i <= 10; ++i) {
+            probe.step(2.2 + i / 60.);
+        }
+        if (!hasArrow(direction > 0 ? "M -3 -7 L 4 0 L -3 7" : "M 3 -7 L -4 0 L 3 7")) {
+            qCritical() << "Missing horizontal archive arrow" << direction;
+            return false;
+        }
+        emit probe.host.preferenceChanged(ArchiveKeyboard::PreferenceKey, ArchiveKeyboard::VerticalCollectionsValue);
+        const auto light = probe.m_frame.value("archiveHoverLight").toArray();
+        if (light.size() != 3 || light.at(2).toDouble() < .99 || probe.m_frame["archiveHoverOffset"] != direction ||
+            music.archiveColumnPosition() != start ||
+            !std::any_of(probe.m_commands.cbegin(), probe.m_commands.cend(), [&](const auto &op) {
+                return op.toArray().contains(title);
+            })) {
+            qCritical() << "Neighbor preview did not show the target" << point << light;
+            return false;
+        }
+        const auto capture = qEnvironmentVariable("RHINE_HUD_CAPTURE_DIR");
+        if (!capture.isEmpty()) {
+            const auto folder = glass ? "/archive-hover-glass" : dark ? "/archive-hover-dark" : "/archive-hover";
+            probe.snapshot(capture + folder);
+            // 保持机位和材质完全相同，单独对照光晕对场景的影响。
+            const auto hoverLight = probe.m_frame.take("archiveHoverLight");
+            probe.snapshot(capture + folder + "-unlit");
+            probe.m_frame.insert("archiveHoverLight", hoverLight);
+        }
+        probe.routeArchivePointer("pointerleave", point);
+        probe.step(2.4);
+        if (probe.m_frame.contains("archiveHoverTitle") || glow() <= 0. || glow() >= 1.) {
+            qCritical() << "Archive glow did not fade out" << glow();
+            return false;
+        }
+        for (int i = 1; i <= 13; ++i) {
+            probe.step(2.4 + i / 60.);
+        }
+        if (probe.m_frame.contains("archiveHoverLight") || probe.m_frame.contains("archiveHoverTitle")) {
+            qCritical() << "Archive preview survived pointer leave";
+            return false;
+        }
+        probe.routeArchivePointer("pointerdown", point);
+        probe.routeArchivePointer("pointercancel", point);
+        probe.routeArchivePointer("pointerup", point);
+        if (music.archiveColumnPosition() != start) {
+            qCritical() << "Cancelled archive click changed collection";
+            return false;
+        }
+        probe.routeArchivePointer("pointerdown", point);
+        probe.routeArchivePointer("pointerup", point);
+        probe.step(2.65);
+        if (music.archiveColumnPosition() != target || music.archiveTrackIndex() != 1 ||
+            music.player.current != playing || probe.m_archiveOverview || probe.m_archiveSwipePlayback) {
+            qCritical() << "Neighbor click failed" << point << direction << music.archiveColumnPosition()
+                        << target << music.archiveTrackIndex();
+            return false;
+        }
+        probe.app->hud.modal = "settings";
+        emit probe.app->shortcuts.activated("archive-overview");
+        if (probe.m_archiveOverview) {
+            qCritical() << "Global overview displaced settings";
+            return false;
+        }
+        probe.app->hud.modal.clear();
+        emit probe.app->shortcuts.activated("archive-overview");
+        if (!probe.m_archiveOverview || probe.m_archiveOverview->position() != target) {
+            qCritical() << "Global overview did not open at the clicked collection";
+            return false;
+        }
+        probe.key(direction > 0 ? "ArrowRight" : "ArrowLeft", false);
+        emit probe.app->shortcuts.activated("archive-overview");
+        if (!probe.m_archiveOverview || probe.m_archiveOverview->position() != start) {
+            qCritical() << "Global overview lost its preview when pressed twice";
+            return false;
+        }
+        probe.key("Escape", false);
+        if (probe.m_archiveOverview || music.archiveColumnPosition() != target) {
+            qCritical() << "Cancelling the global overview committed a preview";
+            return false;
+        }
+        probe.scene.setMode("detail");
+        probe.step(2.7);
+        emit probe.app->shortcuts.activated("archive-overview");
+        if (!probe.m_archiveOverview || probe.scene.mode() != "archive" || music.player.current != playing) {
+            qCritical() << "Global overview from detail failed" << probe.scene.mode() << probe.app->hud.frame["mode"];
+            return false;
+        }
+        return true;
+    };
+    ok &= checkArchiveNeighbor(false, false, 1);
+    ok &= checkArchiveNeighbor(false, true, -1);
+    ok &= checkArchiveNeighbor(true, true, -1);
 
     const auto checkArchiveShortcuts = [&] {
         auto &music = app->music;

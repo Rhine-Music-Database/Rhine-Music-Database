@@ -6,6 +6,7 @@
 #include "PlatformFeatures.h"
 #include <QDateTime>
 #include <QDir>
+#include <QGuiApplication>
 #include <QJsonDocument>
 #include <QSaveFile>
 #include <algorithm>
@@ -129,6 +130,9 @@ QJsonObject MusicLibrary::sessionState() const {
             {"albumCursor", albumCursor},
             {"likedCursor", likedCursor},
             {"appleSongsFiltered", isAppleMusic()},
+#ifdef RHINE_MUSICKIT
+            {"applePlaylistsFetchedMs", m_applePlaylists.fetchedMs},
+#endif
             {"likedIDs", likedIDs ? QJsonValue(*likedIDs) : QJsonValue()},
             {"groupName", groupName},
             {"groupIndices", indices},
@@ -155,11 +159,17 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
         return false;
     }
     const auto sources = saved["sources"].toArray();
-    const int lane = saved["selectedLane"].toInt(-1);
-    const int physical = saved["selectedPhysical"].toInt(-1);
-    if (sources.size() != 5 || lane < 0 || lane >= 5 || physical < -1 || physical >= 40 ||
-        (physical >= 0 && !physicalSlots[lane].contains(physical))) {
+    if (sources.size() != 5) {
         return false;
+    }
+    // 浏览位置可能来自旧布局，不能因此丢弃同一账号的资料库、队列与当前歌曲。
+    int lane = saved["selectedLane"].toInt(-1);
+    int physical = saved["selectedPhysical"].toInt(-1);
+    if (lane < 0 || lane >= 5) {
+        lane = 0;
+        physical = -1;
+    } else if (!physicalSlots[lane].contains(physical)) {
+        physical = -1;
     }
     const auto folders = saved["directories"].toArray();
     if (folders.size() > 64) {
@@ -182,6 +192,9 @@ bool MusicLibrary::restoreSessionState(const QJsonObject &saved) {
         offsets[i] = std::clamp(source["offset"].toInt(), 0, std::max(0, int(lists[i].size()) - 1));
         rowMemory[i] = std::clamp(source["row"].toInt(), 0, 7);
         hasMore[i] = source["more"].toBool();
+    }
+    if (isAppleMusic()) {
+        m_applePlaylists = {saved["applePlaylistsFetchedMs"].toInteger()};
     }
     // Old session rows predate the MusicKit import filter. Re-fetch ambiguous
     // rows because the serialized track does not retain Apple's playParams.
@@ -391,7 +404,12 @@ bool NativeApplication::restoreSessionState(const QJsonObject &saved) {
 }
 
 void NativeApplication::saveSession() {
+#ifdef RHINE_MUSICKIT
+    // 后台自动换曲后可能不再收到退出通知，不能用普通快照覆盖播放意图。
+    writeSession(QGuiApplication::applicationState() != Qt::ApplicationActive);
+#else
     writeSession(false);
+#endif
 }
 
 void NativeApplication::saveSessionOnExit() {

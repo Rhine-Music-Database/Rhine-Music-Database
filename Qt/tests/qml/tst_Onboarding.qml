@@ -76,8 +76,24 @@ Item {
             return button
         }
 
+        function revealInViewport(button) {
+            // 小屏或字体行高较大时按钮可能被滚动视口裁剪，先滚动祖先 Flickable 再点击。
+            for (let item = button.parent; item && item !== guide; item = item.parent) {
+                if (item instanceof Flickable && item.contentHeight > item.height) {
+                    const top = button.mapToItem(item, 0, 0).y
+                    const bottom = top + button.height
+                    if (top < 0 || bottom > item.height) {
+                        item.contentY = Math.max(0, Math.min(item.contentHeight - item.height,
+                            item.contentY + (top < 0 ? top : bottom - item.height)))
+                    }
+                }
+            }
+        }
+
         function click(label, route) {
-            mouseClick(readyButton(label))
+            const button = readyButton(label)
+            revealInViewport(button)
+            mouseClick(button)
             compare(panel.lastAction, route)
         }
 
@@ -145,8 +161,10 @@ Item {
             panel.lastAction = ""
             panel.submitted = ""
             panel.codeRequest = ""
+            const deviceNotice = "账号仅限 7 天内在最多 5 台设备登录"
             const login = {
                 name: "测试平台",
+                deviceNotice: deviceNotice,
                 variants: [{id: "main", label: "主站", selected: true}],
                 methods: [
                     {id: "qr", label: "二维码登录", selected: false},
@@ -161,6 +179,7 @@ Item {
             tryCompare(guide, "sliding", false, 2000)
             verify(findButton(guide, "手机验证码"))
             verify(findButton(guide, "主站"))
+            verify(findText(guide, deviceNotice))
             const send = findButton(guide, "发送验证码")
             verify(send && !send.enabled)
             const inputs = findInputs(guide, [])
@@ -185,7 +204,12 @@ Item {
             // Wait for the SMS column to collapse and the QR button to be laid out.
             const regenerate = findButton(guide, "重新生成二维码")
             tryVerify(() => regenerate && regenerate.visible && regenerate.enabled)
+            verify(findText(guide, deviceNotice))
             click("重新生成二维码", "music:qr")
+            panel.state = {loginMethod: "sms", onboarding: {
+                page: "platform", community: true, desktop: true,
+                login: Object.assign({}, login, {qr: false, deviceNotice: ""})}}
+            tryVerify(() => !findText(guide, deviceNotice))
         }
 
         function test_builtin_platforms() {

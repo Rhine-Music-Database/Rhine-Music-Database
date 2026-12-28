@@ -460,6 +460,11 @@ Item {
         stage: overlay
         backend: rhine
     }
+    ScrollRailInput {
+        visible: !overlay.guideVisible
+        backend: rhine
+        stageScale: overlay.stageScale
+    }
     // 封面查看页的触控：单指拖动交给 inputLayer → NativeViewer 做球面旋转；
     // 双指捏合走与桌面滚轮同一条通路做缩放；双指拖动（质心位移）做平移。
     // 只收触摸屏事件，桌面鼠标与滚轮语义不变。

@@ -236,12 +236,7 @@ void NativeHud::searchResultList(double x, double y, double width) {
     const auto railTop = viewport.top() + 8;
     const auto railHeight = viewport.height() - 16;
     const auto track = QRectF(railX, railTop, 3, railHeight);
-    const auto rail =
-        HudScroll::rail(track, searchRowCount * ResultRowHeight, viewport.height(), searchScroll, 30.);
-    fill(track.x(), track.y(), track.width(), track.height(), faintInk(ink(), 0.10));
-    if (rail.visible) {
-        fill(rail.thumb.x(), rail.thumb.y(), rail.thumb.width(), rail.thumb.height(), faintInk(ink(), 0.45));
-    }
+    drawRail(HudRail::Search, track, searchRowCount * ResultRowHeight - viewport.height(), searchScroll);
 }
 
 void NativeHud::resultListRow(const Row &entry, double x, double y, double width, const QString &query) {
@@ -899,11 +894,8 @@ void NativeHud::spotlightResultList(const QRectF &viewport) {
     restore();
     HudScroll::clipHits(hits, int(firstHit), viewport);
     const QRectF track(viewport.right() - 3., viewport.top() + 4., 3., std::max(0., viewport.height() - 8.));
-    const auto rail =
-        HudScroll::rail(track, searchContentHeight(), viewport.height(), offset, 30.);
-    if (rail.visible) {
-        fill(rail.thumb.x(), rail.thumb.y(), rail.thumb.width(), rail.thumb.height(), faintInk(ink(), .45));
-    }
+    drawRail(HudRail::SearchSpotlight, track, searchContentHeight() - viewport.height(), offset,
+             0., compact ? unit : 1.);
 }
 double NativeHud::searchScrollMaximum() const {
     return HudScroll::maximum(searchContentHeight(), searchViewport(modalBounds(width)).height());

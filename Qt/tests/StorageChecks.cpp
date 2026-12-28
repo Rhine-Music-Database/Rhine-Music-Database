@@ -135,6 +135,24 @@ bool appleCacheChecks(const QString &root) {
         ok &= check(result->has_value(), "cache read completed");
         return result->value_or(AppleResponseCache::Read{});
     };
+    ApplePlaylistRefresh refreshState;
+    const QJsonObject page{{"items", QJsonArray{list}}};
+    refreshState.received(page, 1000);
+    ApplePlaylistRefresh restored{refreshState.fetchedMs};
+    ok &= check(!restored.begin(false, false, 1099, 100) && restored.begin(false, false, 1100, 100),
+                "playlist snapshot survives restart and expires at its original deadline");
+    ok &= check(!restored.begin(false, true, 1101, 100) && !restored.pending,
+                "foreground does not duplicate an in-flight automatic listing");
+    restored.received(page, 1200);
+    ok &= check(!restored.begin(true, true, 1201, 100) && restored.pending,
+                "import queues a forced playlist refresh behind library songs");
+    restored.received(page, 1202);
+    ok &= check(!restored.fetchedMs && restored.begin(true, false, 1203, 100) && !restored.pending,
+                "older response cannot suppress queued refresh");
+    restored.received({{"items", QJsonArray{}}, {"incomplete", true}}, 1204);
+    ok &= check(restored.begin(false, false, 1205, 100), "partial listing is never fresh");
+    restored.received(page, 1206);
+    ok &= check(restored.begin(false, false, 1000, 100), "clock rollback invalidates freshness");
     const auto listing = [&] {
         cache.finish(&db, read("userPlaylists", {}, true),
                      {{"code", 200}, {"value", QJsonObject{{"items", QJsonArray{list}}}}});
