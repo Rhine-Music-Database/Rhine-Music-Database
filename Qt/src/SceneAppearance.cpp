@@ -136,6 +136,7 @@ SceneAppearance::SceneAppearance(const QJsonObject &asset) {
             }
         }
         QJsonObject definition{
+            {"rhineSceneScope", "record"},
             {"partIndex", index},
             {"mesh", mesh},
             {"asset", "cassette"},
@@ -173,6 +174,7 @@ SceneAppearance::SceneAppearance(const QJsonObject &asset) {
             draw["castShadow"] = false;
             draw["musicKey"] = QJsonValue::Null;
             draw["musicSelected"] = false;
+            draw["rhineSceneScope"] = "rack";
             draw["shadowOnly"] = false;
             draw["quality"] = 0;
             draw["clarity"] = 0;
@@ -210,7 +212,8 @@ SceneAppearance::SceneAppearance(const QJsonObject &asset) {
                       {"clearcoatRoughness", 0}};
     // 卡片正面的装饰文字单独成片：8 倍密度，几何已按卡片局部坐标定位，这里不再施加变换。
     const auto letteringPart = [&](int mesh, const QString &name) {
-        actorTemplate.append(QJsonObject{{"partIndex", partIndex++},
+        actorTemplate.append(QJsonObject{{"rhineSceneScope", "record"},
+                                         {"partIndex", partIndex++},
                                          {"mesh", mesh},
                                          {"asset", "cassette"},
                                          {"label", false},
@@ -230,7 +233,8 @@ SceneAppearance::SceneAppearance(const QJsonObject &asset) {
     letteringPart(-6, "Case_Lettering_Front");
     letteringPart(-7, "Case_Lettering_Spine");
     actorTemplate.append(
-        QJsonObject{{"partIndex", partIndex},
+        QJsonObject{{"rhineSceneScope", "record"},
+                    {"partIndex", partIndex},
                     {"mesh", -1},
                     {"asset", "cassette"},
                     {"label", true},

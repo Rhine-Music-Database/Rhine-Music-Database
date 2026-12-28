@@ -1,0 +1,10 @@
+{
+  "data": [
+    {"id":"101","type":"songs","attributes":{"name":"回声","artistName":"Echo Lab","albumName":"信号","durationInMillis":12000,"hasLyrics":true,"artwork":{"url":"mock://cover/blue"}}},
+    {"id":"102","type":"songs","attributes":{"name":"一段很长的测试曲目标题 · Echo Laboratory — A Long Journey Beyond the Northern Horizon","artistName":"Echo Lab","albumName":"信号","durationInMillis":8000,"hasLyrics":false,"artwork":{"url":"mock://cover/orange"}}},
+    {"id":"103","type":"songs","attributes":{"name":"无封面","artistName":"Echo Lab","albumName":"信号","durationInMillis":6000,"hasLyrics":false}},
+    {"id":"201","type":"albums","attributes":{"name":"信号","artistName":"Echo Lab","trackCount":3,"artwork":{"url":"mock://cover/blue"}},"relationships":{"tracks":{"data":[{"type":"songs","id":"101"},{"type":"songs","id":"102"},{"type":"songs","id":"103"}]}}},
+    {"id":"301","type":"playlists","attributes":{"name":"离线测试歌单","curatorName":"Echo Lab","artwork":{"url":"mock://cover/orange"}},"relationships":{"tracks":{"data":[{"type":"songs","id":"102"},{"type":"songs","id":"101"}]}}},
+    {"id":"401","type":"artists","attributes":{"name":"Echo Lab","artwork":{"url":"mock://cover/blue"}}}
+  ]
+}

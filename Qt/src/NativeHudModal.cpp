@@ -5,6 +5,7 @@
 #include <QtGlobal>
 #include "NativeHud.h"
 #include "PlatformFeatures.h"
+#include "PlayerBar.h"
 #include "ProviderRegistry.h"
 #include "ResponsiveHudCanvas.h"
 #include <algorithm>
@@ -16,6 +17,7 @@ QString modalTitle(const QString &modal, const MusicLibrary &music) {
                                                 {"menu-bar-lyrics", "MENU BAR LYRICS"},
                                                 {"quality", "AUDIO QUALITY"},
                                                 {"disc-rotation-warning", "DISC ROTATION"},
+                                                {"rehearsal-terms", "MUSIC STUDIO"},
                                                 {"saved", "MY MUSIC"},
                                                 {"player", "NOW PLAYING"},
                                                 {"discover", "DISCOVER MUSIC"},
@@ -40,6 +42,7 @@ QString modalSubtitle(const QString &modal, const MusicLibrary &music) {
                                                    {"menu-bar-lyrics", "菜单栏歌词 / 显示与布局"},
                                                    {"quality", "声音档案 / 播放音质"},
                                                    {"disc-rotation-warning", "开启前请确认资源与功耗风险"},
+                                                   {"rehearsal-terms", "音乐工作室 / 全部歌曲"},
                                                    {"player", "播放队列 / QUEUE"},
                                                    {"discover", "推荐 / 排行榜 / 新专辑"},
                                                    {"playlist-form", "编辑我的歌单"},
@@ -72,7 +75,7 @@ void NativeHud::modalDraw(double width) {
         return;
     }
     const auto bounds = modalBounds(width).translated(0, modalOffset());
-    if (m_glassBackend == GlassBackend::None || bounds.isEmpty()) {
+    if (!glassDesign() || bounds.isEmpty() || m_responsive.compact()) {
         paintModal(width, false);
         return;
     }
@@ -80,7 +83,7 @@ void NativeHud::modalDraw(double width) {
         modal == "lyrics-offset" || modal == "detail-sort" || modal == "lyrics-source" ||
         modal == "sleep-timer";
     const bool frosted = m_glassBackend == GlassBackend::Frosted;
-    if (!floatingMenu || frosted) {
+    if (!floatingMenu || m_glassBackend != GlassBackend::Apple) {
         // 磨砂底板与遮罩和前景共用原有入场曲线。
         save();
         alpha(motion.opacity);
@@ -89,10 +92,12 @@ void NativeHud::modalDraw(double width) {
         }
         if (frosted) {
             paintFrostedPage(bounds);
+        } else if (m_glassBackend == GlassBackend::None) {
+            fillSurface(bounds, HudUi::Glass.palette(dark).surface, HudUi::Shape::Panel);
         }
         restore();
     }
-    if (frosted) {
+    if (m_glassBackend != GlassBackend::Apple) {
         paintModal(width, true);
         return;
     }
@@ -182,7 +187,11 @@ void NativeHud::paintModal(double width, bool glass) {
             const auto label = QString::number(presets[i]) + QStringLiteral("分");
             button(label, px, y + 90, presetW, 38,
                    "player:sleep-preset:" + QString::number(presets[i]), 13);
-            if (selected) {
+            if (selected && glassDesign()) {
+                auto tint = amber;
+                tint[3] = .22;
+                fillCapsule({px, y + 90, presetW, 38}, tint);
+            } else if (selected) {
                 fill(px, y + 125.5, presetW, 2.5, amber);
             }
         }
@@ -195,9 +204,14 @@ void NativeHud::paintModal(double width, bool glass) {
         const double valueW = innerWidth - 200;
         auto boxFill = ink();
         boxFill[3] = dark ? 0.1 : 0.06;
-        fill(valueX, stepY, valueW, 38, boxFill);
-        text(QString::number(displayMinutes) + QStringLiteral(" 分钟"), valueX + 12, stepY + 11, 13,
-             "demibold");
+        fillCapsule({valueX, stepY, valueW, 38}, boxFill);
+        if (glassDesign()) {
+            controlLabel({valueX, stepY, valueW, 38},
+                         QString::number(displayMinutes) + QStringLiteral(" 分钟"), 13, "demibold", ink());
+        } else {
+            text(QString::number(displayMinutes) + QStringLiteral(" 分钟"), valueX + 12, stepY + 11, 13,
+                 "demibold");
+        }
         button("+1", valueX + valueW + 6, stepY, 42, 38, "player:sleep-custom:+1", 13);
         button("+5", valueX + valueW + 54, stepY, 46, 38, "player:sleep-custom:+5", 13);
         // 原生折角 Checkbox（与拖动选择歌单界面 cornerChoice 样式一致，不使用文字/系统 Checkbox）
@@ -226,7 +240,7 @@ void NativeHud::paintModal(double width, bool glass) {
         const double halfW = (innerWidth - 12.) / 2.;
         auto cancelFill = ink();
         cancelFill[3] = dark ? 0.14 : 0.1;
-        fill(x, confirmY, halfW, 42, cancelFill);
+        fillCapsule({x, confirmY, halfW, 42}, cancelFill);
         const QString cancelText = QStringLiteral("取消");
         const auto cancelBounds = m_glyphs->bounds(cancelText, 14, "regular");
         text(cancelText, x + (halfW - cancelBounds["width"].toDouble()) / 2. - cancelBounds["x"].toDouble(),
@@ -234,7 +248,7 @@ void NativeHud::paintModal(double width, bool glass) {
              "regular");
         hit(x, confirmY, halfW, 42, "close-modal", cancelText);
         const double confirmX = x + halfW + 12.;
-        fill(confirmX, confirmY, halfW, 42, amber);
+        fillCapsule({confirmX, confirmY, halfW, 42}, amber);
         const QJsonArray confirmInk{0.141, 0.161, 0.145, 1};
         const QString confirmText = QStringLiteral("确定");
         const auto confirmBounds = m_glyphs->bounds(confirmText, 14, "demibold");
@@ -409,7 +423,7 @@ void NativeHud::paintModal(double width, bool glass) {
         return;
     }
     QString category = "MUSIC DIRECTORY";
-    if (modal == "settings") {
+    if (modal == "settings" || modal == "rehearsal-terms") {
         category = "SYSTEM PREFERENCES";
     } else if (modal == "desktop-lyrics") {
         category = "DESKTOP LYRICS";
@@ -452,6 +466,19 @@ void NativeHud::paintModal(double width, bool glass) {
 /** 主副布局复用相同业务文案和动作，移动端通过语义端口接收，不依赖桌面坐标。 */
 void NativeHud::modalBody(double x, double y, double usable) {
     auto &music = *m_music;
+#if RHINE_REHEARSAL
+    if (modal == "rehearsal-terms") {
+        const auto mode =
+            m_pendingRehearsalMix == "vocals" ? QStringLiteral("清唱") : QStringLiteral("去鼓点");
+        text(QStringLiteral("为全部歌曲开启「%1」？").arg(mode), x + 53, y + 250, 22, "demibold");
+        text("播放器会在本机自动分轨，切回原声即可停止。", x + 53, y + 310, 16);
+        button("模型使用协议 ↗", x + 53, y + 366, 208, 44, "rehearsal-terms:view", 16);
+        text("我已阅读模型使用协议并理解乐曲版权归属。", x + 53, y + 446, 16);
+        pluginButton("确认并开启", x + 53, y + 506, 180, 48, "rehearsal-terms:accept", 16, true);
+        pluginButton("取消", x + 249, y + 506, 132, 48, "rehearsal-terms:cancel", 16);
+        return;
+    }
+#endif
     if (modal == "disc-rotation-warning") {
         text("唱片旋转需要持续刷新画面。", x + 53, y + 250, 22, "demibold");
         text("开启后会增加 CPU / GPU 占用、耗电和发热，可能缩短电池续航。", x + 53, y + 310, 16);
@@ -482,13 +509,16 @@ void NativeHud::modalBody(double x, double y, double usable) {
         button("取消", x + 270, y + 450, 150, 45, "close-modal", 16);
     } else if (modal == "playlist-picker") {
         text("选择我的歌单", x + 53, y + 240, 18);
-        if (std::none_of(music.lists[2].begin(), music.lists[2].end(),
-                         [&music](QJsonValue value) { return music.canEditPlaylist(value.toObject()); })) {
+        const auto canAdd = [&music](QJsonValue entry) {
+            const auto value = entry.toObject();
+            return music.isAppleMusic() ? value["canAddTracks"].toBool() : music.canEditPlaylist(value);
+        };
+        if (std::none_of(music.lists[2].begin(), music.lists[2].end(), canAdd)) {
             text("暂无可编辑的自建普通歌单，请先创建歌单。", x + 53, y + 320, 16);
         }
         for (int index = 0; index < 7 && listOffset + index < music.lists[2].size(); ++index) {
             const auto value = music.lists[2].at(listOffset + index).toObject();
-            if (!music.canEditPlaylist(value)) {
+            if (!canAdd(value)) {
                 continue;
             }
             button(fit(value["title"].toString(), 18, usable - 106), x + 53, y + 290 + index * 60,
@@ -901,17 +931,6 @@ QualityDescription qualityDescriptionFor(const QString &provider, const QString 
     }
     return description;
 }
-QString qualityLabelFor(const QString &provider, const QString &id) {
-    static const QHash<QString, QString> fallback{
-        {"auto", "自动"},        {"standard", "标准"}, {"hq", "高品质"},         {"lossless", "无损"},
-        {"hires", "高解析无损"}, {"master", "母带"},   {"original", "原始文件"},
-    };
-    const auto title = ProviderRegistry::instance().qualityDescription(provider, id)["title"].toString();
-    if (!title.isEmpty()) {
-        return title;
-    }
-    return ProviderRegistry::instance().qualityLabel(provider, id, fallback.value(id, id));
-}
 }
 
 /** 音质选项采用统一档案标记；重点档位展开为卡片，普通档位保持紧凑行高。 */
@@ -926,10 +945,20 @@ void NativeHud::qualityChoice(const QString &id, int number, double x, double y,
     auto tint = accent;
     tint[3] = selected ? 0.18 : 0.055;
     if (featured || selected) {
-        fill(x, y, width, height, tint);
+        const QRectF cardRect(x, y, width, height);
+        fillSurface(cardRect, tint, HudUi::Shape::Selection);
+        if (glassDesign() && featured && selected) {
+            auto borderColor = accent;
+            borderColor[3] = 0.55;
+            op({"path",
+                HudUi::roundedRectPath(cardRect, HudUi::Glass.radius(HudUi::Shape::Selection, cardRect)), 1.,
+                borderColor});
+        }
     }
-    rule(x, y + height, width, selected ? 0.6 : 0.13);
-    if (selected) {
+    if (!glassDesign() || (!featured && !selected)) {
+        rule(x, y + height, width, selected ? 0.6 : 0.13);
+    }
+    if (selected && !glassDesign()) {
         fill(x, y, 3, height, accent);
     }
     hit(x, y, width, height, "quality:set:" + id, description.title);
@@ -974,7 +1003,13 @@ void NativeHud::qualityPanel(double x, double y, double width) {
     const auto left = x + 53;
     const auto usable = width - 106;
     QString actual = player.actualQuality.isEmpty() ? QStringLiteral("尚未确认")
-                                                    : qualityLabelFor(music.provider, player.actualQuality);
+                                                    : PlayerBar::qualityLabel(music.provider, player.actualQuality);
+    if (music.isAppleMusic()) {
+        actual = player.state["audioVariant"].toString();
+        if (actual.isEmpty()) {
+            actual = "尚未确认";
+        }
+    }
     if (player.failed) {
         actual = "音源不可用";
     } else if (player.loading) {
@@ -982,10 +1017,38 @@ void NativeHud::qualityPanel(double x, double y, double width) {
     } else if (player.trial) {
         actual = "试听片段";
     }
+    if (music.isAppleMusic()) {
+        ResponsiveHudLayout::QualityModel model;
+        model.actual = actual;
+        model.systemManaged = true;
+        model.fromSettings = m_qualityFromSettings;
+        model.caption = "由 MusicKit 报告";
+        model.options = {
+            {"", "高质量", "AAC", "256 kbps"},
+            {"", "无损", "ALAC", "最高 24 位 / 48 kHz"},
+            {"", "高解析度无损", "ALAC", "最高 24 位 / 192 kHz"},
+        };
+        if (m_responsive.compact()) {
+            m_responsive.setQuality(std::move(model));
+            return;
+        }
+        text("当前播放 · " + actual, left, y + 195, 18, "demibold");
+        text("设置 → App → 音乐 → 音频质量", left, y + 239, 15, "demibold");
+        double top = y + 280;
+        for (const auto &option : model.options) {
+            rule(left, top, usable, 0.25);
+            text(option.title + " · " + option.caption, left, top + 18, 16, "demibold");
+            text(option.detail, left, top + 46, 13);
+            top += 86;
+        }
+        text("超过 48 kHz 需外接数模转换器（DAC）。", left, top + 12, 13);
+        return;
+    }
     const auto options = MusicPlayer::qualityOptions(music.provider);
     if (m_responsive.compact()) {
         ResponsiveHudLayout::QualityModel model;
         model.actual = actual;
+        model.fromSettings = m_qualityFromSettings;
         if (!player.failed && !player.loading && !player.trial && !player.actualQuality.isEmpty()) {
             const auto description = qualityDescriptionFor(music.provider, player.actualQuality);
             model.caption = description.caption;
@@ -1006,7 +1069,9 @@ void NativeHud::qualityPanel(double x, double y, double width) {
     }
     const auto accent =
         glassAccent(dark ? QJsonArray{0.69, 0.74, 0.53, 1} : QJsonArray{0.43, 0.48, 0.34, 1});
-    fill(left, y + 195, 3, 48, accent);
+    if (!glassDesign()) {
+        fill(left, y + 195, 3, 48, accent);
+    }
     text("实际音源 / SOURCE", left + 17, y + 199, 10, "demibold", 0.6);
     text(actual, left + 17, y + 219, 18, "demibold");
     const auto preference = qualityDescriptionFor(music.provider, player.quality).title;

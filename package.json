@@ -7,6 +7,8 @@
     "scripts": {
         "build": "node scripts/build.cjs",
         "build:ios": "node scripts/build-ios.cjs",
+        "build:ios:signed": "node scripts/build-ios.cjs --signed",
+        "build:ios:appstore": "node scripts/build-ios.cjs --appstore --signed",
         "build:ios:simulator": "node scripts/build-ios.cjs --simulator",
         "bundle:bridge": "node scripts/bundle-bridge.cjs",
         "bundle:plugins": "node scripts/bundle-plugins.cjs",

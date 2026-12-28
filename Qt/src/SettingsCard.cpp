@@ -62,16 +62,36 @@ void drawSectionHeader(const SectionLayout &section, const Colors &colors, const
     canvas.fill(left, header.bottom() - 1, width, 1, colors.line);
 }
 
+void drawControl(const QRectF &bounds, const Colors &colors, const Canvas &canvas) {
+    if (canvas.design == HudUi::Design::Glass) {
+        canvas.control(bounds, colors.soft);
+    } else {
+        canvas.fill(bounds.left(), bounds.top(), bounds.width(), bounds.height(), colors.soft);
+        canvas.stroke(bounds, colors.line);
+    }
+}
+
+void drawAlignedText(const Canvas &canvas, double x, const QRectF &box, const QString &label, double size,
+                     double scale, const QString &weight, const QJsonArray &color) {
+    if (canvas.vCenteredText) {
+        canvas.vCenteredText(x, box, label, size, weight, color);
+    } else {
+        canvas.text(label, x, box.center().y() - scaled(size * 0.46, scale), size, weight, 0, color);
+    }
+}
+
 void drawChoice(const RowLayout &layout, const RowModel &row, const Colors &colors, const Canvas &canvas) {
     const auto control = layout.control;
     const auto scale = layout.textScale;
-    canvas.fill(control.left(), control.top(), control.width(), control.height(), colors.soft);
-    canvas.stroke(control, colors.line);
-    canvas.text(canvas.fit(row.label, 15, control.width() - 48, "regular"), control.left() + 14,
-                control.center().y() - scaled(7, scale), 15, "regular", 0,
-                row.enabled ? colors.ink : fade(colors.ink, 0.35));
-    canvas.text(row.expanded ? "▴" : "▾", control.right() - 24, control.center().y() - scaled(7, scale), 14, "regular", 0,
-                row.enabled ? colors.muted : fade(colors.muted, 0.3));
+    // 透明主题展开时由 paintMenu 统一绘制融合的圆角矩形容器，避免独立胶囊露边。
+    if (!(row.expanded && canvas.design == HudUi::Design::Glass)) {
+        drawControl(control, colors, canvas);
+        drawAlignedText(canvas, control.left() + 14, control,
+                        canvas.fit(row.label, 15, control.width() - 48, "regular"), 15, scale, "regular",
+                        row.enabled ? colors.ink : fade(colors.ink, 0.35));
+        drawAlignedText(canvas, control.right() - 24, control, row.expanded ? "▴" : "▾", 14, scale, "regular",
+                        row.enabled ? colors.muted : fade(colors.muted, 0.3));
+    }
     if (row.enabled) {
         canvas.hit(control.left(), control.top(), control.width(), control.height(),
                    "expand:" + row.descriptor->id, rowTitle(row));
@@ -92,25 +112,27 @@ void drawChoice(const RowLayout &layout, const RowModel &row, const Colors &colo
 void drawStepper(const RowLayout &layout, const RowModel &row, const Colors &colors, const Canvas &canvas) {
     const auto control = layout.control;
     const auto scale = layout.textScale;
-    canvas.fill(control.left(), control.top(), control.width(), control.height(), colors.soft);
-    canvas.stroke(control, colors.line);
+    drawControl(control, colors, canvas);
 
     // 倍率和采样说明分行，给减号和滑轨保留原来的空间。
     const auto labelColor = row.enabled ? colors.ink : fade(colors.ink, 0.35);
     const auto separator = row.descriptor->id == "render-scale" ? row.label.indexOf(QStringLiteral(" · ")) : -1;
+    const double inset =
+        canvas.design == HudUi::Design::Glass ? scaled(14, scale) : (separator >= 0 ? 8. : 2.);
+    const double x = control.left() + inset;
+    const double labelWidth = separator >= 0 ? 86. : 96.;
+    const double minusLeft = x + labelWidth + (separator >= 0 ? 6. : 2.);
     if (separator >= 0) {
-        const auto x = control.left() + 8;
-        canvas.text(canvas.fit(row.label.left(separator), 15, 86, "demibold"), x,
+        canvas.text(canvas.fit(row.label.left(separator), 15, labelWidth, "demibold"), x,
                     control.center().y() - scaled(17, scale), 15, "demibold", 0, labelColor);
-        canvas.text(canvas.fit(row.label.mid(separator + 3), 12, 86, "regular"), x,
+        canvas.text(canvas.fit(row.label.mid(separator + 3), 12, labelWidth, "regular"), x,
                     control.center().y() + scaled(2, scale), 12, "regular", 0, labelColor);
     } else {
-        canvas.text(canvas.fit(row.label, 15, 96, "demibold"), control.left() + 2,
-                    control.center().y() - scaled(7, scale), 15, "demibold", 0, labelColor);
+        drawAlignedText(canvas, x, control, canvas.fit(row.label, 15, labelWidth, "demibold"), 15, scale,
+                        "demibold", labelColor);
     }
     const auto buttonSize = scaled(32, scale);
-    const auto minus = QRectF(control.left() + 100, control.center().y() - buttonSize / 2,
-                              buttonSize, buttonSize);
+    const auto minus = QRectF(minusLeft, control.center().y() - buttonSize / 2, buttonSize, buttonSize);
     const auto plus = QRectF(control.right() - 8 - buttonSize, control.center().y() - buttonSize / 2,
                              buttonSize, buttonSize);
     canvas.stroke(minus, colors.line);
@@ -164,13 +186,12 @@ void drawStepper(const RowLayout &layout, const RowModel &row, const Colors &col
 void drawAction(const RowLayout &layout, const RowModel &row, const Colors &colors, const Canvas &canvas) {
     const auto control = layout.control;
     const auto scale = layout.textScale;
-    canvas.fill(control.left(), control.top(), control.width(), control.height(), colors.soft);
-    canvas.stroke(control, colors.line);
-    canvas.text(canvas.fit(row.descriptor->actionLabel, 15, control.width() - 48, "regular"),
-                control.left() + 14, control.center().y() - scaled(7, scale), 15, "regular", 0,
-                row.enabled ? colors.ink : fade(colors.ink, 0.35));
-    canvas.text("→", control.right() - 24, control.center().y() - scaled(7, scale), 14, "regular", 0,
-                row.enabled ? colors.muted : fade(colors.muted, 0.3));
+    drawControl(control, colors, canvas);
+    drawAlignedText(canvas, control.left() + 14, control,
+                    canvas.fit(row.descriptor->actionLabel, 15, control.width() - 48, "regular"), 15, scale,
+                    "regular", row.enabled ? colors.ink : fade(colors.ink, 0.35));
+    drawAlignedText(canvas, control.right() - 24, control, "→", 14, scale, "regular",
+                    row.enabled ? colors.muted : fade(colors.muted, 0.3));
     if (row.enabled) {
         canvas.hit(control.left(), control.top(), control.width(), control.height(),
                    row.descriptor->binding.action, row.descriptor->titleZh);
@@ -180,11 +201,11 @@ void drawAction(const RowLayout &layout, const RowModel &row, const Colors &colo
 void drawLink(const RowLayout &layout, const RowModel &row, const Colors &colors, const Canvas &canvas) {
     const auto rect = layout.bounds;
     const auto scale = layout.textScale;
-    canvas.fill(rect.left(), rect.top(), rect.width(), rect.height(), colors.soft);
-    canvas.stroke(rect, colors.line);
-    canvas.text(canvas.fit(row.descriptor->actionLabel, 14, rect.width() - 40, "regular"), rect.left() + 12,
-                rect.center().y() - scaled(7, scale), 14, "regular", 0, colors.ink);
-    canvas.text("↗", rect.right() - 22, rect.center().y() - scaled(6, scale), 13, "regular", 0, colors.muted);
+    drawControl(rect, colors, canvas);
+    drawAlignedText(canvas, rect.left() + 12, rect,
+                    canvas.fit(row.descriptor->actionLabel, 14, rect.width() - 40, "regular"), 14, scale,
+                    "regular", colors.ink);
+    drawAlignedText(canvas, rect.right() - 22, rect, "↗", 13, scale, "regular", colors.muted);
     canvas.hit(rect.left(), rect.top(), rect.width(), rect.height(), row.descriptor->binding.action,
                row.descriptor->actionLabel);
 }
@@ -256,6 +277,21 @@ void drawRow(const RowLayout &layout, const RowModel &row, int index, const Colo
 
 }
 
+}
+
+double revealExpandedControl(const Layout &layout, double scroll) {
+    const auto viewport = layout.viewport;
+    for (const auto &section : layout.sections) {
+        for (const auto &row : section.rows) {
+            if (!row.row->expanded || row.control.height() > viewport.height()) {
+                continue;
+            }
+            // 只移动露出触发器所需的距离，选项仍按上下可用空间分页。
+            return std::clamp(scroll, row.control.bottom() - viewport.bottom(),
+                              row.control.top() - viewport.top());
+        }
+    }
+    return scroll;
 }
 
 QVector<OptionCell> choiceMenu(const RowModel &row, const QRectF &control, const QRectF &viewport,
@@ -370,8 +406,8 @@ Layout layout(const Model &model) {
     return result;
 }
 
-void paint(const Model &model, const Layout &layout, const Colors &colors, const Canvas &canvas) {
-    QVector<OptionCell> menu;
+ExpandedMenu paint(const Model &model, const Layout &layout, const Colors &colors, const Canvas &canvas) {
+    ExpandedMenu expanded;
     for (const auto &section : layout.sections) {
         SectionLayout scrolled = section;
         scrolled.header.translate(0, -model.scroll);
@@ -394,24 +430,78 @@ void paint(const Model &model, const Layout &layout, const Colors &colors, const
             if (rowLayout.bounds.intersects(model.viewport)) {
                 drawRow(rowLayout, *rowLayout.row, index, colors, canvas);
                 if (rowLayout.row->expanded) {
-                    menu = choiceMenu(*rowLayout.row, rowLayout.control, model.viewport,
-                                      scaled(OptionHeight, rowLayout.textScale), model.optionOffset);
+                    const auto cells =
+                        choiceMenu(*rowLayout.row, rowLayout.control, model.viewport,
+                                   scaled(OptionHeight, rowLayout.textScale), model.optionOffset);
+                    if (!cells.isEmpty()) {
+                        expanded.trigger = rowLayout.control;
+                        expanded.triggerAction = "expand:" + rowLayout.row->descriptor->id;
+                        expanded.triggerLabel = rowTitle(*rowLayout.row);
+                        expanded.triggerValue = rowLayout.row->label;
+                        expanded.cells = cells;
+                    }
                 }
             }
             ++index;
         }
     }
-    for (const auto &cell : menu) {
-        const auto &rect = cell.bounds;
-        canvas.fill(rect.x(), rect.y(), rect.width(), rect.height(), colors.panel);
-        canvas.stroke(rect, colors.line);
-        if (cell.selected) {
-            canvas.fill(rect.x(), rect.y(), 3., rect.height(), colors.gold);
+    return expanded;
+}
+
+void paintMenu(const ExpandedMenu &menu, double textScale, const Colors &colors, const Canvas &canvas) {
+    if (menu.cells.isEmpty()) {
+        return;
+    }
+    if (canvas.design == HudUi::Design::Glass) {
+        QRectF container = menu.trigger;
+        for (const auto &cell : menu.cells) {
+            container = container.united(cell.bounds);
         }
-        const auto weight = cell.selected ? "demibold" : "regular";
-        canvas.text(canvas.fit(cell.label, 15, rect.width() - 28, weight), rect.x() + 14,
-                    rect.center().y() - scaled(7, model.textScale), 15, weight, 0, colors.ink);
-        canvas.hit(rect.x(), rect.y(), rect.width(), rect.height(), cell.action, cell.label);
+        const bool expandedDown = menu.cells.first().bounds.top() >= menu.trigger.bottom() - 0.5;
+        constexpr double outerRadius = 16.;
+        constexpr double highlightInset = 5.;
+        constexpr double innerRadius = outerRadius - highlightInset;
+        // 触发头与展开列表融为同一个完整圆角矩形；使用同心圆角与统一左右对齐轴。
+        auto popoverFill = colors.panel;
+        popoverFill[3] = 0.97;
+        canvas.roundedBox(container, outerRadius, popoverFill, fade(colors.ink, 0.16));
+        drawAlignedText(canvas, menu.trigger.left() + 14., menu.trigger,
+                        canvas.fit(menu.triggerValue, 15, menu.trigger.width() - 48., "regular"), 15,
+                        textScale, "regular", colors.ink);
+        drawAlignedText(canvas, menu.trigger.right() - 24., menu.trigger, QStringLiteral("▴"), 14, textScale,
+                        "regular", colors.muted);
+        const double seamY = expandedDown ? menu.trigger.bottom() : menu.trigger.top();
+        canvas.fill(menu.trigger.left() + 14., seamY, menu.trigger.width() - 28., 1., fade(colors.ink, 0.12));
+        for (const auto &cell : menu.cells) {
+            const auto &rect = cell.bounds;
+            if (cell.selected) {
+                canvas.roundedBox(
+                    rect.adjusted(highlightInset, highlightInset, -highlightInset, -highlightInset),
+                    innerRadius, fade(colors.gold, 0.24), {});
+            }
+            const auto weight = cell.selected ? "demibold" : "regular";
+            drawAlignedText(canvas, rect.x() + 14., rect,
+                            canvas.fit(cell.label, 15, rect.width() - 48., weight), 15, textScale, weight,
+                            colors.ink);
+            if (cell.selected) {
+                drawAlignedText(canvas, rect.right() - 24., rect, QStringLiteral("✓"), 14, textScale,
+                                "demibold", colors.gold);
+            }
+            canvas.hit(rect.x(), rect.y(), rect.width(), rect.height(), cell.action, cell.label);
+        }
+    } else {
+        for (const auto &cell : menu.cells) {
+            const auto &rect = cell.bounds;
+            canvas.fill(rect.x(), rect.y(), rect.width(), rect.height(), colors.panel);
+            canvas.stroke(rect, colors.line);
+            if (cell.selected) {
+                canvas.fill(rect.x(), rect.y(), 3., rect.height(), colors.gold);
+            }
+            const auto weight = cell.selected ? "demibold" : "regular";
+            canvas.text(canvas.fit(cell.label, 15, rect.width() - 28, weight), rect.x() + 14,
+                        rect.center().y() - scaled(7, textScale), 15, weight, 0, colors.ink);
+            canvas.hit(rect.x(), rect.y(), rect.width(), rect.height(), cell.action, cell.label);
+        }
     }
 }
 }

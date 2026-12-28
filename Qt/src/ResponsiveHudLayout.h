@@ -22,7 +22,15 @@ class ResponsiveHudLayout {
     static constexpr double SongInfoGap = 8;
     static constexpr double SongInfoHeight = 48;
     static constexpr double SourceWidth = 1920;
-    void resize(double stageWidth, double windowWidth = 393.);
+    /**
+     * 按舞台宽度重排。trailingInset 是窗口右侧被系统占用的宽度（舞台坐标），
+     * 内容列只使用其左侧；为 0 时与原行为逐项相同。
+     */
+    void resize(double stageWidth, double windowWidth = 393., double trailingInset = 0.);
+    /** 全幅背景使用的设计宽度：内容列 393 加上右侧系统占用对应的设计宽度。 */
+    double pageWidth() const {
+        return m_pageWidth;
+    }
     double archiveListY() const {
         return m_archiveListY;
     }
@@ -56,6 +64,8 @@ class ResponsiveHudLayout {
         QString caption;
         QString selected;
         QVector<QualityOption> options;
+        bool systemManaged = false;
+        bool fromSettings = false;
     };
     void setQuality(QualityModel model) {
         m_quality = std::move(model);
@@ -129,6 +139,7 @@ class ResponsiveHudLayout {
     bool stopFlick();
     bool startFlick(double stageVelocity, const QString &discoverRail);
     double advanceFlick();
+    bool scrollToTop();
     bool nearEnd() const;
     bool animating(double time) const;
     double tabIndicator(const QString &group, double target);
@@ -195,6 +206,7 @@ class ResponsiveHudLayout {
     QString m_archiveKey;
     int m_archiveSelected = -1;
     double m_unit = 1;
+    double m_pageWidth = 393.;
     double m_height = 852;
     double m_scroll = 0;
     double m_maximum = 0;
@@ -211,10 +223,22 @@ class ResponsiveHudLayout {
     bool m_scopeChanged = false;
     QJsonObject m_fields;
     // 竖屏发现页的横向轨道状态只存在于移动布局；桌面共享卡片不读取这些字段。
-    static constexpr double DiscoverFeatureWidth = 236.;
-    static constexpr double DiscoverFeatureGap = 12.;
-    static constexpr double DiscoverCardWidth = 146.;
-    static constexpr double DiscoverCardGap = 12.;
+    struct DiscoverRail {
+        enum Style { Standard, Spotlight, Personal, Tracks };
+        Style style = Standard;
+        double width = 0.;
+        double height = 0.;
+        int rows = 1;
+        double heading = 38.;
+        double gap = 18.;
+        double stride() const { return width + 12.; }
+        double sectionHeight() const { return heading + height + gap; }
+        double maximum(int count) const {
+            const int columns = (count + rows - 1) / rows;
+            return std::max(0., columns * stride() - 12. - 353.);
+        }
+    };
+    static DiscoverRail discoverRail(const DiscoverMusicCard::Section &section, bool glass);
     QHash<QString, double> m_discoverHorizontal;
     QHash<QString, double> m_discoverHorizontalMaximum;
     QJsonArray m_discoverSwipeZones;
@@ -236,6 +260,7 @@ class ResponsiveHudLayout {
     double m_lyricScroll = 0;
     std::optional<double> m_lyricTarget;
     std::optional<UiMotion::ReelCurve> m_lyricCurve;
+    std::optional<UiMotion::ReelCurve> m_scrollCurve;
     PlayerBar::State m_player;
     PlaybackQueueCard::Model m_queue;
     QualityModel m_quality;
@@ -245,6 +270,10 @@ class ResponsiveHudLayout {
     std::optional<DiscoverMusicCard::Model> m_discover;
     std::optional<SettingsPage> m_settings;
     double m_settingsMaximum = 0.;
+    static constexpr double SettingsTransitionDuration = .24;
+    int m_settingsDepth = -1;
+    double m_settingsTransitionStart = -1.;
+    double m_settingsDirection = 1.;
     QVector<ResponsiveHudContent::Item> m_auxiliary;
     struct SongLayout {
         double panelTop = 260;
@@ -255,6 +284,18 @@ class ResponsiveHudLayout {
         double transportTop = 458;
         double utilityTop = 570;
         double bodyOffset = 0;
+        int titleLines = 1;
+        bool compact = false;
+        double compactTitleTop = 0;
+        double compactTitleSize = 0;
+        double compactTitleSpacing = 1.2;
+        double compactLikeSize = 20;
+        double compactLikeTop = 0;
+        double compactMetaTop = 0;
+        double compactArtistSize = 12;
+        double compactProgressTop = 0;
+        double compactTransportCenter = 0;
+        double compactUtilityTop = 0;
     };
     SongLayout songLayout(Glyphs &glyphs) const;
     SongLayout m_songLayout;

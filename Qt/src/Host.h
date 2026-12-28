@@ -1,5 +1,8 @@
 #pragma once
 #include "AudioPlayer.h"
+#ifdef RHINE_MUSICKIT
+#include "AppleResponseCache.h"
+#endif
 #ifdef RHINE_ECHO_SIREN_TEST
 #include "EchoSiren.h"
 #endif
@@ -89,7 +92,14 @@ class Host : public QObject {
     Q_INVOKABLE bool mediaLoad(QString url, bool alternative = false, double position = 0,
                                bool paused = false);
     bool mediaLoadWithCache(QString url, bool alternative, double position, bool paused,
-                            AudioPlayer::CacheOptions cacheOptions);
+                            AudioPlayer::CacheOptions cacheOptions, double initialFraction = -1.);
+#if RHINE_REHEARSAL
+    bool loadContinuousMix(const QString &path, const QString &preset, double position, bool paused,
+                           double pendingFraction);
+#endif
+    MediaLoadFailure lastMediaLoadFailure() const {
+        return lastMediaLoad;
+    }
     bool isStreamingAudioCacheActive() const;
     Q_INVOKABLE void mediaControl(QString action, double value = 0);
     Q_INVOKABLE QVariantMap mediaState() const;
@@ -141,6 +151,9 @@ class Host : public QObject {
     QImage image(const QString &key) const;
     void fixtureImage(const QString &key, const QImage &image);
     PlaybackDiagnostics playbackDiagnostics;
+#ifdef RHINE_MUSICKIT
+    AppleResponseCache appleResponses;
+#endif
     void enablePlaybackDiagnostics(bool enabled);
     QJsonObject playbackSnapshot() const;
     QString root;
@@ -164,6 +177,10 @@ class Host : public QObject {
     void preferenceChanged(QString key, QString value);
     void mediaAction(QString action);
     void mediaChanged();
+#ifdef RHINE_MUSICKIT
+    void appleSubscriptionChanged();
+    void appleLibraryChanged();
+#endif
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
     void appleTransitionCommitted();
 #endif
@@ -209,6 +226,7 @@ class Host : public QObject {
     QHash<QString, Work> flights;
     QQueue<QString> queue;
     std::unique_ptr<AudioPlayer> audio;
+    MediaLoadFailure lastMediaLoad = MediaLoadFailure::None;
     QString mediaTitle, mediaArtist, mediaAlbum;
     /// 播放模式（off/all/one/shuffle）；播放服务在每次上报前同步，供系统媒体控件读取。
     QString mediaMode;

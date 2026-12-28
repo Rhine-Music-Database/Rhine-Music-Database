@@ -113,15 +113,23 @@ bool LocalCollections::setLiked(const QString &id, bool liked) {
         if (liked) {
             return true;
         }
+        const auto previous = m_liked;
         m_liked.removeAt(index);
-        save();
+        if (!save()) {
+            m_liked = previous;
+            return false;
+        }
         return true;
     }
     if (!liked) {
         return true;
     }
+    const auto previous = m_liked;
     m_liked.append(id);
-    save();
+    if (!save()) {
+        m_liked = previous;
+        return false;
+    }
     return true;
 }
 

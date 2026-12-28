@@ -5,6 +5,7 @@ Item {
     anchors.fill: parent
     property bool expanded: false
     property bool dark: false
+    property real topInset: inset
     property real bottomInset: 12
     readonly property int inset: 12
     readonly property color surface: dark ? "#131c18" : "#f1f0e7"
@@ -65,6 +66,7 @@ Item {
         anchors.top: parent.top
         anchors.right: parent.right
         anchors.margins: panel.inset
+        anchors.topMargin: panel.topInset
         width: Math.min(panel.expanded ? 366 : 112, Math.max(0, panel.width - 2 * panel.inset))
         height: content.height + 2 * panel.inset
         color: panel.surface
@@ -137,7 +139,7 @@ Item {
                 visible: panel.expanded
                 width: parent.width
                 height: Math.min(diagnostics.height,
-                                 Math.max(0, panel.height - 3 * panel.inset - panel.bottomInset
+                                 Math.max(0, panel.height - panel.topInset - 2 * panel.inset - panel.bottomInset
                                           - header.height - actions.height - 2 * content.spacing))
                 contentWidth: width
                 contentHeight: diagnostics.height
@@ -191,21 +193,27 @@ Item {
                         }
                     }
                     Rectangle {
+                        visible: transition.visible || audio.visible || reportStatus.visible
                         width: parent.width
                         height: 1
                         color: panel.rule
                     }
                     DetailText {
+                        id: transition
                         objectName: "performanceTransitionDetails"
                         visible: text.length > 0
                         text: panel.expanded ? profiler.transitionDetails : ""
                         color: panel.accent
                     }
                     DetailText {
+                        id: audio
+                        objectName: "performanceAudioDetails"
+                        visible: text.length > 0
                         text: panel.expanded ? profiler.details : ""
                     }
                     DetailText {
                         visible: text.length > 0
+                        id: reportStatus
                         text: panel.expanded && profiler.sharesReports ? profiler.status : ""
                     }
                 }

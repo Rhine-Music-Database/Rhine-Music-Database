@@ -116,6 +116,9 @@ double ResponsiveHudLayout::lyrics(ResponsiveHudCanvas &c, Glyphs &glyphs, const
         auto color = c.ink;
         color[3] = (isActive ? 1. : inactiveOpacity) * edge;
         const bool blur = blurFollowing && follow && hasActive && index > active;
+#ifdef RHINE_MUSICKIT
+        qsizetype cursor = 0;
+#endif
         for (const auto &run : row.runs) {
             using LyricPronunciation::Role;
             const bool original = run.role == Role::Original;
@@ -124,6 +127,25 @@ double ResponsiveHudLayout::lyrics(ResponsiveHudCanvas &c, Glyphs &glyphs, const
             if (!original) {
                 runColor[3] = color.at(3).toDouble() * (run.role == Role::Translation ? 0.65 : 0.82);
             }
+#ifdef RHINE_MUSICKIT
+            if (isActive && original) {
+                const auto time = source["lyricPositionMs"].toDouble(m_player.positionMs) +
+                                  source["lyricOffsetMs"].toDouble() + document["offsetMs"].toDouble();
+                const auto fill = LyricPronunciation::sungWidth(glyphs, lines.at(index).toObject(), run, time, cursor);
+                if (fill >= 0) {
+                    auto dim = runColor;
+                    dim[3] = edge * .4;
+                    c.text(run.text, 20 + run.x, y + run.y, run.size, width - run.x, weight, dim);
+                    if (fill > 0) {
+                        c.save();
+                        c.clip({20 + run.x, y + run.y - run.size, fill, run.size * 3});
+                        c.text(run.text, 20 + run.x, y + run.y, run.size, width - run.x, weight, runColor);
+                        c.restore();
+                    }
+                    continue;
+                }
+            }
+#endif
             if (blur) {
                 c.blurText(run.text, 20 + run.x, y + run.y, run.size, width - run.x, weight, runColor,
                            original ? 1.8 : 1.2);
@@ -168,10 +190,15 @@ double ResponsiveHudLayout::lyrics(ResponsiveHudCanvas &c, Glyphs &glyphs, const
 void ResponsiveHudLayout::optionsSheet(ResponsiveHudCanvas &c, const QJsonObject &source) {
     c.fields.remove("seek");
     c.fields.remove("volume");
-    c.hit({0, 118, 393, m_height - 118}, "mobile:song-options", "收起操作");
+    c.hit({0, 118, m_pageWidth, m_height - 118}, "mobile:song-options", "收起操作");
     const double sheetTop = std::max(118., m_height - BottomGestureInset - 416);
-    c.fill({0, sheetTop, 393, m_height - sheetTop}, c.surface);
-    c.fill({20, sheetTop, 353, 1}, c.line);
+    if (c.glass()) {
+        c.roundedFill({0, sheetTop, m_pageWidth, m_height - sheetTop + 24}, 24, c.surface);
+        c.roundedFill({178, sheetTop + 6, 37, 4}, 2, c.muted);
+    } else {
+        c.fill({0, sheetTop, m_pageWidth, m_height - sheetTop}, c.surface);
+        c.fill({20, sheetTop, 353, 1}, c.line);
+    }
     c.text(m_lyricsPage ? "歌词操作" : "歌曲操作", 20, sheetTop + 18, 18, 300, "demibold");
     QVector<SongDetailCard::Action> actions;
     if (m_lyricsPage) {
@@ -191,12 +218,11 @@ void ResponsiveHudLayout::optionsSheet(ResponsiveHudCanvas &c, const QJsonObject
         }
     } else if (m_song) {
         const auto &m = *m_song;
-        for (const auto &action : m.primaryActions) {
-            if (!action.route.isEmpty() && action.route != "music:play" && action.route != "music:like") {
-                actions.append(action);
-            }
+        if (!m.actions.playlist.route.isEmpty()) {
+            actions.append(m.actions.playlist);
         }
-        for (const auto &action : m.secondaryActions) {
+        actions += m.actions.extra;
+        for (const auto &action : {m.actions.artist, m.actions.album}) {
             if (!action.route.isEmpty()) {
                 actions.append(action);
             }

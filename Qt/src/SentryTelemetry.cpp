@@ -21,8 +21,10 @@
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStringList>
+#include <QThread>
 #include <QTimer>
 #include <QUrl>
+#include <atomic>
 #include <QUuid>
 #include <algorithm>
 #include <array>
@@ -435,6 +437,25 @@ void start(bool playbackService, bool verificationMode) {
             startupTrace = Platform::beginTrace("Rhine startup", "app.start");
         }
     }
+}
+
+// 启动时已用安装标识记录 started 和会话。撤回前异步限时提交一次，避免阻塞界面线程。
+void flushStartup(std::function<void()> onDone) {
+    static std::atomic<bool> flushed{false};
+    if (!running || flushed.exchange(true)) {
+        if (onDone) {
+            onDone();
+        }
+        return;
+    }
+    auto *worker = QThread::create([callback = std::move(onDone)]() mutable {
+        Platform::flushStartup();
+        if (callback) {
+            callback();
+        }
+    });
+    QObject::connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start();
 }
 
 void stop() {

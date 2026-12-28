@@ -2,6 +2,7 @@
 #include "MusicData.h"
 #include "PlaybackQueue.h"
 #include "ProviderRegistry.h"
+#include "SettingsSchema.h"
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QTimer>
@@ -14,9 +15,9 @@ const QString DiscoverKey = QStringLiteral("archive:discover");
 const QString SearchKey = QStringLiteral("archive:search");
 const QString PlaybackQueueKey = QStringLiteral("playback:queue");
 const QString LikedArchiveKey = QStringLiteral("archive:source:1");
+const QString AppleFavoritesKey = QStringLiteral("archive:apple:favorites");
 const QString AlbumKey = QStringLiteral("archive:album");
 const QStringList TemporaryColumns{DiscoverKey, SearchKey, PlaybackQueueKey, AlbumKey};
-constexpr int TemporaryColumnGap = 2;
 constexpr int ArchiveOverviewDwellMs = 300;
 constexpr int ArchiveFirstPlaylistPage = 48;
 constexpr int ArchivePlaylistPageLookahead = 12;
@@ -82,6 +83,9 @@ void MusicLibrary::restoreArchivePlaybackSelection() {
 }
 
 QString MusicLibrary::archiveItemKey(const QJsonObject &item) const {
+    if (isAppleMusic() && item["appleFavorites"].toBool()) {
+        return AppleFavoritesKey;
+    }
     const auto id = item["id"].toString();
     if (id.isEmpty()) {
         return {};
@@ -105,6 +109,14 @@ QString MusicLibrary::archivePlaybackKey() const {
     const auto entry = m_archiveEntries.constFind(m_archivePlaybackKey);
     return entry != m_archiveEntries.cend() && isArchivePlaybackFolder(entry->folder) ? m_archivePlaybackKey
                                                                                      : QString{};
+}
+
+bool MusicLibrary::isCurrentPlaybackTrack(const QJsonObject &item) const {
+    if (player.current.isEmpty() || item.isEmpty()) {
+        return false;
+    }
+    const auto itemId = PlaybackQueue::identity(item);
+    return !itemId.isEmpty() && itemId == PlaybackQueue::identity(player.current);
 }
 
 bool MusicLibrary::archiveSelectionIsPlaybackSource() const {
@@ -162,6 +174,18 @@ bool MusicLibrary::archiveViewing() const {
     return entry == m_archiveEntries.cend() ? !directory : directory == entry->folder;
 }
 
+int MusicLibrary::archiveTemporaryStart() const {
+    int total = int(m_archiveOrder.size());
+    for (const int lane : {2, 3, 4}) {
+        if (!laneVisible(lane) || !hasMore[lane]) {
+            continue;
+        }
+        // 预留尚未分页加载的常驻收藏数量，防止临时列占掉真实收藏的序号。
+        total += std::max(0, totals[lane] - int(lists[lane].size()));
+    }
+    return total;
+}
+
 QVector<MusicLibrary::ArchiveColumn> MusicLibrary::archiveColumns() const {
     QVector<ArchiveColumn> result;
     result.reserve(m_archiveOrder.size() + TemporaryColumns.size());
@@ -186,23 +210,37 @@ QVector<MusicLibrary::ArchiveColumn> MusicLibrary::archiveColumns() const {
                                         folder ? folder->orderedSongs() : QJsonArray{},
                                         (!entry->loaded && entry->loading) ||
                                             (directoryLoading && key == m_archiveKey),
-                                        total, archiveItemKey(item)});
+                                        total, archiveItemKey(item), item["cover"].toString()});
         }
     };
     for (int i = 0; i < m_archiveOrder.size(); ++i) {
         append(m_archiveOrder[i], i);
     }
-    const int temporaryStart = int(m_archiveOrder.size()) + TemporaryColumnGap;
-    for (int i = 0; i < TemporaryColumns.size(); ++i) {
-        append(TemporaryColumns.at(i), temporaryStart + i);
+    const int temporaryStart = archiveTemporaryStart();
+    int temporaryOffset = 0;
+    for (const auto &key : TemporaryColumns) {
+        if (m_archiveEntries.contains(key)) {
+            append(key, temporaryStart + temporaryOffset);
+            ++temporaryOffset;
+        }
     }
     return result;
 }
 
 int MusicLibrary::archiveColumnPosition() const {
-    const auto temporaryIndex = TemporaryColumns.indexOf(m_archiveKey);
-    if (temporaryIndex >= 0) {
-        return int(m_archiveOrder.size() + TemporaryColumnGap + temporaryIndex);
+    if (TemporaryColumns.contains(m_archiveKey)) {
+        const int temporaryStart = archiveTemporaryStart();
+        int temporaryOffset = 0;
+        for (const auto &key : TemporaryColumns) {
+            if (!m_archiveEntries.contains(key)) {
+                continue;
+            }
+            if (key == m_archiveKey) {
+                return temporaryStart + temporaryOffset;
+            }
+            ++temporaryOffset;
+        }
+        return temporaryStart;
     }
     return std::max(0, int(m_archiveOrder.indexOf(m_archiveKey)));
 }
@@ -214,16 +252,8 @@ int MusicLibrary::archiveColumnStepOffset(bool forward) const {
     if (count < 2 || current < 0) {
         return 0;
     }
-    const int regularCount = int(m_archiveOrder.size());
-    const auto position = [&](int index) {
-        return index < regularCount
-                   ? index
-                   : regularCount + TemporaryColumnGap + int(TemporaryColumns.indexOf(order.at(index)));
-    };
-    const int target = current + (forward ? 1 : -1);
-    const int wrapped = cyclicIndex(target, count);
-    const int period = position(count - 1) - position(0) + 1;
-    return position(current) - position(wrapped) - ((target - wrapped) / count) * period;
+    // 3D 场景按密集物理架位连续排列有效列，相邻切换固定步长为 ±1。
+    return forward ? -1 : 1;
 }
 
 int MusicLibrary::archiveTrackIndex() const {
@@ -240,8 +270,21 @@ QString MusicLibrary::archiveKeyAtPosition(int position) const {
     if (position >= 0 && position < m_archiveOrder.size()) {
         return m_archiveOrder.at(position);
     }
-    const auto key = TemporaryColumns.value(position - m_archiveOrder.size() - TemporaryColumnGap);
-    return m_archiveEntries.contains(key) ? key : QString{};
+    const int temporaryStart = archiveTemporaryStart();
+    if (position < temporaryStart) {
+        return {};
+    }
+    int temporaryOffset = 0;
+    for (const auto &key : TemporaryColumns) {
+        if (!m_archiveEntries.contains(key)) {
+            continue;
+        }
+        if (temporaryStart + temporaryOffset == position) {
+            return key;
+        }
+        ++temporaryOffset;
+    }
+    return {};
 }
 
 QStringList MusicLibrary::archiveColumnOrder() const {
@@ -275,6 +318,9 @@ void MusicLibrary::preloadPluginArchive() {
     m_startupArchiveAccount = m_accountGeneration;
     m_startupArchiveTracksReady.reset();
     m_startupArchiveKey.clear();
+    if (!m_loginPlaylistCatalogReady.has_value() && (!lists[2].isEmpty() || !lists[3].isEmpty())) {
+        m_loginPlaylistCatalogReady = true;
+    }
     scheduleArchiveRefresh();
 }
 
@@ -384,6 +430,10 @@ void MusicLibrary::advanceArchiveLoads() {
         loadArchiveColumn(m_archiveKey, active->needsRevalidation);
         return;
     }
+    if (pluginArchivePreloadStage() == PluginArchivePreload::Tracks && m_startupArchiveKey.isEmpty() &&
+        active->loading && isOnlineArchivePlaylist(active->item)) {
+        m_startupArchiveKey = m_archiveKey;
+    }
     if (directoryLoading || m_archivePendingTrack ||
         (m_archiveOverviewTimer && m_archiveOverviewTimer->isActive())) {
         return;
@@ -409,7 +459,7 @@ void MusicLibrary::advanceArchiveLoads() {
                 m_archiveOrder.cbegin(), m_archiveOrder.cend(), [&](const auto &key) {
                     const auto &entry = m_archiveEntries.constFind(key).value();
                     return canLoad(key) && isOnlineArchivePlaylist(entry.item) &&
-                           entry.item["trackCount"].toInt(-1) != 0;
+                           (isAppleMusic() || entry.item["trackCount"].toInt(-1) != 0);
                 });
             if (available != m_archiveOrder.cend()) {
                 m_startupArchiveKey = *available;
@@ -417,6 +467,7 @@ void MusicLibrary::advanceArchiveLoads() {
                 return;
             }
             m_startupArchiveTracksReady = true;
+            changed();
         }
         if (directory && !directory->songs.isEmpty()) {
             return;
@@ -545,9 +596,16 @@ void MusicLibrary::refreshArchive() {
                     auto &entry = m_archiveEntries[key];
                     entry.sourceLane = lane;
                     const bool onlinePlaylist = isOnlineArchivePlaylist(item);
+                    if (entry.folder && key == AppleFavoritesKey && entry.item["virtual"].toBool()) {
+                        // The real playlist arrived after the initial library listing.
+                        entry.folder->item = item;
+                        entry.loaded = false;
+                        entry.request = 0;
+                    }
                     if (entry.folder) {
                         entry.folder->item["title"] = item["title"];
-                        if (entry.item["trackCount"] != item["trackCount"]) {
+                        if (entry.item["trackCount"] != item["trackCount"] ||
+                            (isAppleMusic() && entry.item["lastModifiedDate"] != item["lastModifiedDate"])) {
                             entry.needsRevalidation = true;
                             if (onlinePlaylist) {
                                 activePlaylistChanged |= key == m_archiveKey;
@@ -561,12 +619,31 @@ void MusicLibrary::refreshArchive() {
                                 entry.fetchedMs = 0;
                             }
                         }
+                        if (isLocalLikedItem(item)) {
+                            auto &folder = *entry.folder;
+                            const auto songs = localLikedSongs();
+                            const auto ids = songIds(songs);
+                            folder.item = item;
+                            folder.item["trackCount"] = int(songs.size());
+                            folder.prefetchedCursor = -1;
+                            folder.updateSongs(songs, folder.sortField);
+                            folder.ids = ids;
+                            folder.cursor = MusicData::cursor(songs, ids);
+                            folder.index = std::min(folder.index, std::max(0, int(songs.size()) - 1));
+                            entry.loaded = true;
+                            entry.loading = entry.refreshing = false;
+                            entry.request = 0;
+                            entry.retryState = ArchivePlaylistState::None;
+                            entry.needsRevalidation = false;
+                            entry.fetchedMs = 0;
+                        }
                     }
                     const auto saved = restoredCollections.value(key).toObject();
                     const auto fetchedMs = saved["fetchedMs"].toInteger();
                     const bool sameCount = saved["trackCount"].toInt(-1) == item["trackCount"].toInt(-1);
                     const bool fresh = fetchedMs > 0 && now - fetchedMs < ArchiveCollectionFreshnessMs;
-                    if (!entry.folder && (item["kind"] == "playlist" || item["kind"] == "album") &&
+                    if (!entry.folder && !isLocalLikedItem(item) &&
+                        (item["kind"] == "playlist" || item["kind"] == "album") &&
                         (fetchedMs > 0 || (onlinePlaylist && fetchedMs == ArchiveCollectionUnknownFetchMs)) &&
                         fetchedMs <= now && (onlinePlaylist || (fresh && sameCount)) &&
                         saved["songs"].isArray() && saved["ids"].isArray()) {
@@ -598,6 +675,24 @@ void MusicLibrary::refreshArchive() {
                 }
             }
         }
+        if (isAppleMusic() && canMutate("/like") && !uid.isEmpty()) {
+            // Reserve 001 even while playlists are loading or before the first favorite.
+            if (!keep.contains(AppleFavoritesKey)) {
+                auto &entry = m_archiveEntries[AppleFavoritesKey];
+                if (!entry.folder) {
+                    entry.folder = std::make_shared<MusicDirectory>();
+                    entry.item = {{"provider", provider}, {"kind", "playlist"}, {"virtual", true},
+                                  {"id", AppleFavoritesKey}, {"key", AppleFavoritesKey},
+                                  {"appleFavorites", true}, {"title", QStringLiteral("喜爱歌曲")}};
+                    entry.folder->item = entry.item;
+                    entry.sourceLane = 3;
+                    entry.loaded = true;
+                }
+                keep.insert(AppleFavoritesKey);
+            }
+            order.removeAll(AppleFavoritesKey);
+            order.prepend(AppleFavoritesKey);
+        }
         for (auto i = m_archiveEntries.begin(); i != m_archiveEntries.end();) {
             if (!keep.contains(i.key())) {
                 // 原生喜欢歌单到达后，切歌时也不把旧的应用生成列重新挂到发现列上。
@@ -617,7 +712,9 @@ void MusicLibrary::refreshArchive() {
         const auto active = m_archiveEntries.constFind(m_archiveKey);
         if (active != m_archiveEntries.cend() && active->lane > 0 && archiveViewing() &&
             !directoryInfo && frame["mode"] != "detail") {
-            const auto song = active->folder->orderedSongs().at(active->folder->index).toObject();
+            const auto song = active->folder->songs.isEmpty()
+                                  ? QJsonObject{}
+                                  : active->folder->orderedSongs().at(active->folder->index).toObject();
             if (song.isEmpty() != current.isEmpty() ||
                 PlaybackQueue::identity(song) != PlaybackQueue::identity(current)) {
                 choose(song, false, false);
@@ -650,7 +747,11 @@ void MusicLibrary::refreshArchive() {
     }
     if (!isLocal() && (isSiren() || !uid.isEmpty()) && !accountLoading && !restoringAccount && !personalLoading) {
         const auto currentColumn = m_archiveOrder.indexOf(m_archiveKey);
-        const bool atEnd = currentColumn >= 0 && currentColumn + 2 >= m_archiveOrder.size();
+        const auto overviewColumn = m_archiveOverviewKey.isEmpty()
+                                        ? -1
+                                        : m_archiveOrder.indexOf(m_archiveOverviewKey);
+        const bool atEnd = (currentColumn >= 0 && currentColumn + 2 >= m_archiveOrder.size()) ||
+                           (overviewColumn >= 0 && overviewColumn + 2 >= m_archiveOrder.size());
         for (const auto lane : {1, 2, 4}) {
             if (isSiren() && lane != 1) {
                 continue;
@@ -672,6 +773,7 @@ void MusicLibrary::refreshArchive() {
     advanceArchiveLoads();
     if (m_archiveKey.isEmpty() && pluginArchivePreloadStage() == PluginArchivePreload::Tracks) {
         m_startupArchiveTracksReady = true;
+        changed();
     }
 }
 
@@ -750,6 +852,18 @@ void MusicLibrary::activateArchiveColumn(const QString &key, bool play, bool pre
 
 QString MusicLibrary::archiveLikedColumn() const {
     if (!isLocal() && !isSiren() && (uid.isEmpty() || accountExpired)) {
+        return {};
+    }
+    if (isAppleMusic() && m_archiveEntries.contains(AppleFavoritesKey)) {
+        return AppleFavoritesKey;
+    }
+    if (isLocal()) {
+        for (const auto &key : m_archiveOrder) {
+            const auto entry = m_archiveEntries.constFind(key);
+            if (entry != m_archiveEntries.cend() && entry->sourceLane == 2 && isLocalLikedItem(entry->item)) {
+                return key;
+            }
+        }
         return {};
     }
     if (!isSiren()) {
@@ -934,6 +1048,12 @@ bool MusicLibrary::refreshArchivePlaylistForUse(bool play, const QJsonObject &pr
         !isOnlineArchivePlaylist(entry->item)) {
         return false;
     }
+    // Apple Music 的详情会读取全部分页。按当前可见顺序起播，刷新沿用独立的后台校验。
+    if (isAppleMusic() && play && entry->loaded && !directory->songs.isEmpty()) {
+        m_archivePendingTrack.reset();
+        scheduleArchiveRevalidation();
+        return false;
+    }
     if (play) {
         m_archivePendingTrack =
             ArchiveTrackRequest{.key = m_archiveKey, .playAll = true, .preferredTrack = preferredTrack};
@@ -953,9 +1073,12 @@ void MusicLibrary::loadArchiveColumn(const QString &key, bool refresh) {
         entry->folder = std::make_shared<MusicDirectory>();
         entry->folder->item = entry->item;
     }
-    const auto item = entry->item;
+    auto item = entry->item;
     const auto request = ++m_archiveRequest;
-    m_archiveDetailRequest = request;
+    // 后台校验喜爱歌曲时不占用当前歌单的加载位置。
+    if (key != AppleFavoritesKey || key == m_archiveKey) {
+        m_archiveDetailRequest = request;
+    }
     entry->request = request;
     entry->cacheGeneration = m_archiveCacheGeneration;
     entry->loading = true;
@@ -964,7 +1087,15 @@ void MusicLibrary::loadArchiveColumn(const QString &key, bool refresh) {
         directoryLoading = true;
     }
     if (isLocal()) {
-        const auto songs = local->tracks(item);
+        const bool liked = isLocalLikedItem(item);
+        if (liked) {
+            ensureLocalCollections();
+        }
+        const auto songs = liked ? localLikedSongs() : local->tracks(item);
+        if (liked) {
+            item["trackCount"] = int(songs.size());
+            entry->item = item;
+        }
         finishArchiveLoad(key, request, MusicReply{QJsonArray{item, songs, songIds(songs)}, {}});
         return;
     }
@@ -1099,7 +1230,29 @@ void MusicLibrary::finishArchiveLoad(const QString &key, quint64 request, MusicR
         details.insert(detail["key"].toString(), detail);
     }
     auto songs = result.at(1).toArray();
-    const auto ids = result.at(2).toArray();
+    auto ids = result.at(2).toArray();
+    if (key == AppleFavoritesKey) {
+        // A playlist read may lag behind the already confirmed inFavorites flag.
+        QJsonArray pending;
+        for (const auto &value : m_pendingAppleFavorites) {
+            if (MusicData::indexOfId(songs, value.toObject()["id"].toString()) < 0) {
+                pending.append(value);
+            }
+        }
+        m_pendingAppleFavorites = pending;
+        songs = MusicData::unique(pending, songs);
+        ids = songIds(songs);
+        // 同步在系统音乐中取消的喜爱，缓存响应不能撤销更新的状态。
+        if (!reply.fromCache) {
+            for (const auto &value : folder.songs) {
+                subscriptionStates.remove(value.toObject()["key"].toString());
+            }
+        }
+        for (const auto &value : songs) {
+            subscriptionStates[value.toObject()["key"].toString()] = "subscribed";
+        }
+        folder.item["trackCount"] = int(songs.size());
+    }
     const bool sameOrder = ids == folder.ids;
     const int previousCursor = sameOrder ? folder.cursor : 0;
     if (!sameOrder) {
@@ -1160,7 +1313,11 @@ void MusicLibrary::finishArchiveLoad(const QString &key, quint64 request, MusicR
         }
         if (!m_archivePendingTrack) {
             if (!folder.songs.isEmpty()) {
-                archiveSelectTrack(folder.index, false);
+                if (key != AppleFavoritesKey || initialLoad ||
+                    PlaybackQueue::identity(folder.orderedSongs().at(folder.index).toObject()) !=
+                        PlaybackQueue::identity(current)) {
+                    archiveSelectTrack(folder.index, false);
+                }
             } else if (frame["mode"] == "archive") {
                 choose({}, false, false);
             }
@@ -1203,6 +1360,69 @@ void MusicLibrary::loadRestoredArchiveDetails() {
         [account = valid(m_accountGeneration, &m_accountGeneration), source = m_sourceGeneration, this] {
             return account() && source == m_sourceGeneration;
         });
+}
+
+void MusicLibrary::appleFavoriteAdded(const QJsonObject &song) {
+    m_pendingAppleFavorites = MusicData::unique(QJsonArray{song}, m_pendingAppleFavorites);
+    auto entry = m_archiveEntries.find(AppleFavoritesKey);
+    if (entry != m_archiveEntries.end()) {
+        if (!entry->folder) {
+            entry->folder = std::make_shared<MusicDirectory>();
+            entry->folder->item = entry->item;
+        }
+        auto &folder = *entry->folder;
+        folder.updateSongs(MusicData::unique(QJsonArray{song}, folder.songs), folder.sortField);
+        folder.ids = songIds(folder.songs);
+        folder.cursor = int(folder.ids.size());
+        folder.item["trackCount"] = int(folder.ids.size());
+        entry->needsRevalidation = true;
+        if (directory == entry->folder && directoryInfo) {
+            current = folder.item;
+            tracks = folder.orderedSongs();
+            trackIDs = folder.ids;
+        }
+    }
+    scheduleAppleFavorites();
+}
+
+void MusicLibrary::refreshApplePlaylists() {
+    if (!isAppleMusic() || uid.isEmpty() || !canMutate("/like")) {
+        return;
+    }
+    refreshPersonalInPlace(2);
+    scheduleAppleFavorites();
+}
+
+void MusicLibrary::scheduleAppleFavorites(int attempt) {
+    // Coalesce bursts of writes. The first read is unconditional, subsequent
+    // reads are bounded and stop once Apple returns every confirmed addition.
+    static constexpr int delays[] = {350, 1500, 4000, 10000, 60000};
+    if (attempt >= int(std::size(delays))) {
+        return;
+    }
+    const auto generation = ++m_appleFavoriteRefresh;
+    const auto alive = validAccountSource(m_accountGeneration);
+    QTimer::singleShot(delays[attempt], this, [this, generation, alive, attempt] {
+        if (!alive() || generation != m_appleFavoriteRefresh || uid.isEmpty() ||
+            (attempt > 0 && m_pendingAppleFavorites.isEmpty())) {
+            return;
+        }
+        // 最后一次重试以服务端结果为准，避免本地补入的曲目永久覆盖后续取消操作。
+        if (attempt + 1 == int(std::size(delays))) {
+            m_pendingAppleFavorites = {};
+        }
+        const auto entry = m_archiveEntries.constFind(AppleFavoritesKey);
+        if (entry == m_archiveEntries.cend() || entry->item["virtual"].toBool()) {
+            if (attempt > 0 || !m_pendingAppleFavorites.isEmpty()) {
+                refreshPersonalInPlace(2);
+            }
+        } else {
+            loadArchiveColumn(AppleFavoritesKey, true);
+        }
+        if (!m_pendingAppleFavorites.isEmpty()) {
+            scheduleAppleFavorites(attempt + 1);
+        }
+    });
 }
 
 /** 已确认的编辑只作废目标歌单的旧请求和未更新的快照。 */
@@ -1322,7 +1542,9 @@ bool MusicLibrary::archiveMoveDetailTrack(int step, TrackAction action) {
             if (action == TrackAction::Play) {
                 return playDirectoryIndex(target);
             }
-            if (action == TrackAction::Details && host->preference("detail-autoplay") == "on") {
+            if (action == TrackAction::Details &&
+                SettingsSchema::isDetailAutoplayEnabled(host->preference("detail-autoplay")) &&
+                !isCurrentPlaybackTrack(songs.at(target).toObject())) {
                 playDirectoryIndex(target);
             }
             return true;
@@ -1465,7 +1687,8 @@ bool MusicLibrary::selectArchiveTrack(qint64 index, TrackAction action, bool cyc
         if (!wantsSongDetails) {
             loadSongWiki();
         }
-        if (host->preference("detail-autoplay") == "on") {
+        if (SettingsSchema::isDetailAutoplayEnabled(host->preference("detail-autoplay")) &&
+            !isCurrentPlaybackTrack(item)) {
             playDirectoryIndex(target);
         }
     } else if (action == TrackAction::Play) {
@@ -1739,6 +1962,31 @@ bool MusicLibrary::openArchiveCollectionColumn(QJsonObject item, bool play, cons
             entry = ArchiveEntry{};
             entry.item = std::move(item);
         }
+    }
+    if (saved && isLocal() && isLocalLikedItem(item) && m_archiveEntries.contains(destination)) {
+        auto &entry = m_archiveEntries[destination];
+        if (!entry.folder) {
+            entry.folder = std::make_shared<MusicDirectory>();
+        }
+        ensureLocalCollections();
+        auto refreshed = item;
+        const auto songs = localLikedSongs();
+        const auto ids = songIds(songs);
+        refreshed["trackCount"] = int(songs.size());
+        auto &folder = *entry.folder;
+        folder.item = refreshed;
+        folder.prefetchedCursor = -1;
+        folder.updateSongs(songs, folder.sortField);
+        folder.ids = ids;
+        folder.cursor = MusicData::cursor(songs, ids);
+        folder.index = std::min(folder.index, std::max(0, int(songs.size()) - 1));
+        entry.item = refreshed;
+        entry.loaded = true;
+        entry.loading = entry.refreshing = false;
+        entry.request = 0;
+        entry.retryState = ArchivePlaylistState::None;
+        entry.needsRevalidation = false;
+        entry.fetchedMs = 0;
     }
     if (!previewSong.isEmpty()) {
         auto &entry = m_archiveEntries[destination];

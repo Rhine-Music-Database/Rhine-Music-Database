@@ -18,6 +18,7 @@ struct Config {
 };
 
 bool start(const Config &config);
+void flushStartup();
 void stop(bool revoked);
 void record(const char *category, const char *name);
 void failure(const QString &stage, const QString &code, const QJsonObject &details);

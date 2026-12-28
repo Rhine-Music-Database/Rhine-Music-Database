@@ -79,6 +79,9 @@ struct Run {
     double size = 0;
     Role role = Role::Original;
 };
+#ifdef RHINE_MUSICKIT
+double sungWidth(Glyphs &glyphs, const QJsonObject &line, const Run &run, double time, qsizetype &cursor);
+#endif
 struct Row {
     QVector<Run> runs;
     double top = 0;

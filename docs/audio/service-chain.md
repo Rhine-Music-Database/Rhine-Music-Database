@@ -141,7 +141,7 @@ MusicLibrary::play
 - `media.alternativeHosts`：仅在插件声明替代音源时允许的额外 host。
 - `media.allowHttp` / `media.schemePolicy`：是否允许 HTTP；默认只允许 HTTPS。
 - 本地/离线模式只接受本地文件；未知来源默认拒绝远程 URL。
-- 校验失败记录 `load-rejected` 诊断并返回 false，界面显示“音频地址不可用”。
+- 校验失败记录 `load-rejected` 诊断并返回 false，界面提示源地址不受支持；非法位置和原生播放器打开失败也会返回固定文案，遥测按原因区分且不携带原始 URL 或查询参数。
 
 注意：白名单只校验初始 URL；`HttpAudioStream` 跟随重定向，跳转后的主机不再复核（只会阻止协议降级）。
 

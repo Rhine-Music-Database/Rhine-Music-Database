@@ -11,6 +11,7 @@ function distributionArgs(env = process.env) {
         'RHINE_ENABLE_SQL_CACHE',
         'RHINE_ENABLE_D3D12_BACKEND',
         'RHINE_ENABLE_FIDELITYFX',
+        'RHINE_ENABLE_REHEARSAL',
     ].map((key) => (env[key] === undefined ? `-U${key}` : `-D${key}=${env[key]}`));
 }
 

@@ -755,11 +755,12 @@ WindowsTaskbar::ThumbnailState WindowsTaskbar::thumbnailState() const {
     const auto track = player.current;
     const bool hasTrack = !track.isEmpty();
     const bool canSkip = hasTrack && !player.queue.isEmpty();
-    const bool canLike = hasTrack && track["kind"] == "song" && music.editable() && !music.uid.isEmpty() &&
-                         !music.writeLoading && music.canMutate("/like");
-    const bool liked = (music.likedIDs && MusicData::indexOf(*music.likedIDs, track["id"]) >= 0) ||
-                       MusicData::indexOfId(music.lists[1], track["id"].toString()) >= 0 ||
-                       music.subscriptionStates.value(track["key"].toString()) == "subscribed";
+    const bool local = music.isLocal();
+    const bool canLike = hasTrack && track["kind"] == "song" &&
+                         (local || (music.editable() && !music.uid.isEmpty())) && !music.writeLoading &&
+                         music.canMutate("/like") &&
+                         (!local || track.value("provider").toString(music.provider) == music.provider);
+    const bool liked = music.songLiked(track).value_or(false);
     ThumbnailState state;
     state.enabled[int(ThumbnailButton::Previous)] = canSkip;
     // 加载中仍允许暂停载入意图；失败后的同一个按钮也负责重试。

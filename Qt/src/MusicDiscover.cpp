@@ -34,6 +34,10 @@ void MusicDiscover::load(QString nextTab, bool append) {
         accept({{}, QStringLiteral("登录后查看每日推荐"), {}}, tab, start, append);
         return;
     }
+    if (tab == "recent" && m_store->uid.isEmpty()) {
+        accept({{}, QStringLiteral("连接后查看最近播放"), {}}, tab, start, append);
+        return;
+    }
     if (tab == "artists" && m_store->uid.isEmpty()) {
         accept({{}, QStringLiteral("登录后查看收藏歌手"), {}}, tab, start, append);
         return;
@@ -89,7 +93,7 @@ void MusicDiscover::loadSections() {
     ++sectionsGeneration;
     sectionOrder.clear();
     QStringList tabs;
-    const QStringList supported = {"playlists",  "daily",   "charts", "albums",
+    const QStringList supported = {"recent", "playlists",  "daily",   "charts", "albums",
                                    "categories", "artists", "history"};
     bool configured = false;
     for (const auto &value : ProviderRegistry::instance().discoverTabs(m_store->provider)) {
@@ -147,6 +151,12 @@ void MusicDiscover::ensureSection(const QString &id, bool preserve) {
         state.loading = false;
         state.failed = false;
         state.status = QStringLiteral("登录后查看每日推荐");
+        m_store->changed();
+        return;
+    }
+    if (id == "recent" && m_store->uid.isEmpty()) {
+        state.loading = false;
+        state.status = QStringLiteral("连接后查看最近播放");
         m_store->changed();
         return;
     }
@@ -224,7 +234,7 @@ void MusicDiscover::openSection(const QString &id, int index) {
         return;
     }
     const auto value = section->items.at(index).toObject();
-    m_store->privateSelection = id == "daily" || id == "artists";
+    m_store->privateSelection = id == "daily" || id == "recent" || id == "artists";
     m_store->playContext = section->items;
     if (value["kind"] == "song") {
         if (m_store->openDiscoveredSong(QStringLiteral("发现"), section->items, value)) {
@@ -295,7 +305,7 @@ void MusicDiscover::open(int index) {
         return;
     }
     const auto value = items.at(index).toObject();
-    m_store->privateSelection = tab == "daily" || tab == "artists";
+    m_store->privateSelection = tab == "daily" || tab == "recent" || tab == "artists";
     // 发现页条目作为单曲打开时，替换队列
     m_store->playContext = items;
     if (value["kind"] == "song") {

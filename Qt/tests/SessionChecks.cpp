@@ -172,20 +172,26 @@ bool runNativeSessionChecks(const QString &root, const QString &audioURL) {
             return QJsonObject{{"body", QJsonObject{{"code", 200}}}};
         };
         {
-            // 桌面播放服务会在首个界面建立之前保存默认音量。
+            // 桌面播放服务与 iOS 默认透明主题会在首次引导判断前写入 volume / theme。
             startupHost.setPreference("volume", "0.7");
+            startupHost.setPreference("theme", "dark");
             NativeScene firstScene(root);
             NativeApplication first(&startupHost, &glyphs, &firstScene, content);
             first.initialize();
             ok &= check(firstScene.mode() == "boot" &&
                             startupHost.preference("startup-animation") == "first-run-pending",
                         "first launch shows initialization once by default");
+            ok &= check(startupHost.preference("initialized") == "1" &&
+                            startupHost.preference("onboarding") == "pending" &&
+                            first.hud.state()["onboarding"].toObject()["page"] == "welcome",
+                        "first run schedules onboarding independently of boot animation and theme");
             first.hud.action("skip");
             first.music.keyword = "startup-session";
             first.hud.openModal("settings");
             first.hud.action("startup-animation");
             first.saveSession();
         }
+        bool resumeGuide = true;
         for (const bool enabled : {true, false, true}) {
             NativeScene restartedScene(root);
             NativeApplication restarted(&startupHost, &glyphs, &restartedScene, content);
@@ -196,9 +202,31 @@ bool runNativeSessionChecks(const QString &root, const QString &audioURL) {
                         "startup preference wins over restored view while preserving browsing state");
             ok &= check(enabled ? restarted.hud.modal.isEmpty() : restarted.hud.modal == "settings",
                         "restored settings never cover initialization");
+            ok &= check(restarted.hud.state().contains("onboarding") == resumeGuide,
+                        "resume interrupted onboarding only until completion");
             restarted.hud.action("skip");
+            if (resumeGuide) {
+                restarted.hud.action("onboarding:appearance");
+                restarted.hud.action("setting:case-appearance:glass");
+                const auto appearance = restarted.hud.state()["onboarding"].toObject();
+                ok &= check(appearance["glass"].toBool() && appearance["theme"] == "dark",
+                            "glass onboarding uses the existing dark theme policy");
+                restarted.hud.action("setting:case-appearance:classic");
+                restarted.hud.action("onboarding:preset");
+                restarted.hud.action("setting:playback-preset:browse-first");
+                ok &= check(restarted.hud.state()["onboarding"].toObject()["preset"] == "browse-first",
+                            "onboarding applies all browse preset settings");
+                restarted.hud.action("onboarding:finish");
+                ok &= check(startupHost.preference("onboarding") == "done", "persist guide completion");
+                resumeGuide = false;
+            }
             restarted.hud.openModal("settings");
             restarted.hud.action("startup-animation");
+            restarted.hud.action("onboarding:open");
+            ok &= check(restarted.hud.state()["onboarding"].toObject()["page"] == "welcome",
+                        "settings can reopen completed onboarding");
+            restarted.hud.action("onboarding:finish");
+            restarted.hud.openModal("settings");
             restarted.saveSession();
         }
         QFile::remove(AppStorage::dataDirectory() + "/session.json");
@@ -480,9 +508,126 @@ bool runNativeSessionChecks(const QString &root, const QString &audioURL) {
                     savedPlayerState["mode"] == "shuffle" &&
                     savedPlayerState["queue"].toArray().size() == 2,
                 "session state omits playback position and playback status");
+    const auto exitStateWhenOff = player.sessionState(true);
+    ok &= check(!exitStateWhenOff.contains("position") && !exitStateWhenOff.contains("requested"),
+                "exit session state omits playback progress when resume-playback is off");
     player.restoreSessionState(savedPlayerState);
     ok &= check(player.queue.index() == 0 && player.queue.size() == 2 && player.mode == "shuffle",
                 "new session format without position and requested restores cleanly");
+
+    // 开启「记住播放进度与状态」：离线构造 Host 避免触发平台凭据与系统媒体注册，仅打开偏好写入。
+    Host resumeHost(root, true);
+    resumeHost.offline = false;
+    resumeHost.setProvider("local");
+    resumeHost.setPreference("resume-playback", "on");
+    MusicApi resumeApi(&resumeHost);
+    resumeApi.provider = "local";
+    MusicPlayer resumePlayer(&resumeHost, &resumeApi);
+    resumePlayer.volume(0);
+
+    auto timedTrack = track;
+    timedTrack["duration"] = 180000.0;
+    auto timedPlayback = playback;
+    timedPlayback["current"] = timedTrack;
+    timedPlayback["queue"] = QJsonArray{timedTrack, nextTrack};
+
+    QJsonObject resumedLoading;
+    QJsonObject loadingExitSnapshot;
+    const auto observeResume =
+        QObject::connect(&resumePlayer, &MusicPlayer::loadingChanged, &resumeHost, [&] {
+            if (resumePlayer.loading) {
+                resumedLoading = resumePlayer.playbackSnapshot();
+                loadingExitSnapshot = resumePlayer.sessionState(true);
+            }
+        });
+    resumePlayer.restoreSessionState(timedPlayback);
+    QObject::disconnect(observeResume);
+    ok &= check(resumedLoading["loading"].toBool() && resumedLoading["preparingPlayback"].toBool(),
+                "enabled resume-playback restores playback intent from saved requested flag");
+    ok &= check(loadingExitSnapshot["position"].toDouble() == 2500.0 &&
+                    loadingExitSnapshot["requested"].toBool(),
+                "exit session state preserves exact saved position and playing intent");
+    const auto runtimeStateWhenOn = resumePlayer.sessionState(false);
+    ok &= check(!runtimeStateWhenOn.contains("position") && !runtimeStateWhenOn.contains("requested"),
+                "runtime session state still omits position and requested when resume-playback is on");
+
+    // 暂停态非零进度恢复应保留位置且不自动起播。
+    auto pausedNonZero = timedPlayback;
+    pausedNonZero["requested"] = false;
+    QJsonObject pausedNonZeroLoading;
+    QJsonObject pausedNonZeroExit;
+    const auto observePausedResume =
+        QObject::connect(&resumePlayer, &MusicPlayer::loadingChanged, &resumeHost, [&] {
+            if (resumePlayer.loading) {
+                pausedNonZeroLoading = resumePlayer.playbackSnapshot();
+                pausedNonZeroExit = resumePlayer.sessionState(true);
+            }
+        });
+    resumePlayer.restoreSessionState(pausedNonZero);
+    QObject::disconnect(observePausedResume);
+    ok &= check(pausedNonZeroLoading["loading"].toBool() &&
+                    !pausedNonZeroLoading["preparingPlayback"].toBool() &&
+                    pausedNonZeroExit["position"].toDouble() == 2500.0 &&
+                    !pausedNonZeroExit["requested"].toBool(),
+                "paused non-zero saved position restores position without autoplay");
+
+    // 异常进度值（负数、达到/超出曲目时长、超上限、非数字类型）均应安全回退到曲首。
+    const QVector<QPair<QJsonValue, const char *>> invalidPositions{
+        {-500.0, "negative saved position safely falls back to zero"},
+        {180000.0, "position at track duration safely falls back to zero"},
+        {195000.0, "position beyond track duration safely falls back to zero"},
+        {2e12, "astronomical saved position safely falls back to zero"},
+        {QStringLiteral("2500"), "non-numeric saved position safely falls back to zero"},
+    };
+    for (const auto &entry : invalidPositions) {
+        auto invalidPlayback = timedPlayback;
+        invalidPlayback["position"] = entry.first;
+        invalidPlayback["requested"] = false;
+        QJsonObject invalidExit;
+        const auto observeInvalid =
+            QObject::connect(&resumePlayer, &MusicPlayer::loadingChanged, &resumeHost, [&] {
+                if (resumePlayer.loading) {
+                    invalidExit = resumePlayer.sessionState(true);
+                }
+            });
+        resumePlayer.restoreSessionState(invalidPlayback);
+        QObject::disconnect(observeInvalid);
+        ok &= check(invalidExit["position"].toDouble() == 0.0 && !invalidExit["requested"].toBool(),
+                    entry.second);
+    }
+
+    // 核对 NativeApplication::saveSession 与 saveSessionOnExit 写入 session.json 的差异。
+    restoredHost.offline = false;
+    restoredHost.setProvider("local");
+    restored.music.api.provider = "local";
+    restoredHost.setPreference("resume-playback", "on");
+    restored.music.player.restoreSessionState(pausedNonZero);
+    const auto sessionFilePath = AppStorage::dataDirectory() + "/session.json";
+    QFile::remove(sessionFilePath);
+    restored.saveSession();
+    QFile runtimeFile(sessionFilePath);
+    QJsonObject runtimeDiskPlayer;
+    if (runtimeFile.open(QIODevice::ReadOnly)) {
+        runtimeDiskPlayer = QJsonDocument::fromJson(runtimeFile.readAll()).object()["player"].toObject();
+    }
+    ok &= check(!runtimeDiskPlayer.contains("position") && !runtimeDiskPlayer.contains("requested"),
+                "NativeApplication::saveSession omits playback position and status on disk");
+    restored.saveSessionOnExit();
+    QFile exitFile(sessionFilePath);
+    QJsonObject exitDiskPlayer;
+    if (exitFile.open(QIODevice::ReadOnly)) {
+        exitDiskPlayer = QJsonDocument::fromJson(exitFile.readAll()).object()["player"].toObject();
+    }
+    ok &= check(exitDiskPlayer.contains("position") && exitDiskPlayer.contains("requested") &&
+                    !exitDiskPlayer["requested"].toBool(),
+                "NativeApplication::saveSessionOnExit writes playback position and status on disk");
+    restoredHost.setPreference("resume-playback", "off");
+    restoredHost.offline = true;
+    restored.music.player.stop();
+
+    resumePlayer.stop();
+    resumeHost.setPreference("resume-playback", "off");
+    resumeHost.offline = true;
     if (!audioOutputPresent()) {
         std::fprintf(stderr, "SKIP: no audio output; session state and paused restore intent were verified\n");
     }

@@ -145,6 +145,10 @@ bool start(const Config &config) {
     return true;
 }
 
+void flushStartup() {
+    [SentryObjCSDK flush:0.5];
+}
+
 void stop(bool revoked) {
     std::lock_guard<std::mutex> lock(eventMutex);
     if (revoked) {

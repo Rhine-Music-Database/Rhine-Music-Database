@@ -316,7 +316,9 @@ void NativeHud::setStartupProgress(double progress, QString status) {
 
 void NativeHud::drawStartupControls(double stageWidth) {
     const bool compact = m_responsive.compact();
-    const double unit = compact ? stageWidth / 393. : 1.;
+    const double unit = compact ? m_responsive.unit() : 1.;
+    // 紧凑布局只使用右侧系统列左边的内容列。
+    const double columnWidth = compact ? 393. * unit : stageWidth;
     const double buttonHeight = compact ? 48. * unit : 40.;
     const double buttonTop = compact ? 1080. - ResponsiveHudLayout::BottomGestureInset * unit - buttonHeight
                                      : 994.;
@@ -327,10 +329,10 @@ void NativeHud::drawStartupControls(double stageWidth) {
         }
 
         const double width = 202. * unit;
-        hit((stageWidth - width) / 2., buttonTop, width, buttonHeight, "skip", label);
+        hit((columnWidth - width) / 2., buttonTop, width, buttonHeight, "skip", label);
         const double size = 13. * unit;
         const auto bounds = m_glyphs->bounds(label, size, "regular");
-        const double x = (stageWidth - bounds["width"].toDouble()) / 2. - bounds["x"].toDouble();
+        const double x = (columnWidth - bounds["width"].toDouble()) / 2. - bounds["x"].toDouble();
         const double y = buttonTop + (buttonHeight - bounds["height"].toDouble()) / 2. -
                          bounds["y"].toDouble();
         auto color = ink();
@@ -344,8 +346,8 @@ void NativeHud::drawStartupControls(double stageWidth) {
         return;
     }
 
-    const double barWidth = compact ? std::min(360., stageWidth * .82) : 300.;
-    const double left = compact ? (stageWidth - barWidth) / 2. : stageWidth - barWidth - 285.;
+    const double barWidth = compact ? std::min(360., columnWidth * .82) : 300.;
+    const double left = compact ? (columnWidth - barWidth) / 2. : stageWidth - barWidth - 285.;
     const double top = compact ? buttonTop - 60. : 990.;
     const double fontSize = compact ? 22. : 16.;
     const auto barColor = ink();

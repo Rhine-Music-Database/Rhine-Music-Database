@@ -34,6 +34,7 @@ class NativeCards {
         bool interpolateAttenuation = false;
         bool localIdentity = true;
         bool frosted = false;
+        QString sceneScope;
         enum Visibility { Always, Selected, Shelved } visibility = Always;
         bool visible(bool selected) const {
             return visibility == Always || (visibility == Selected) == selected;

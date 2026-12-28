@@ -2,6 +2,7 @@
 * text=auto eol=lf
 *.glb -text
 *.bin -text
+rehearsal/polytrack/demucs6.graph binary
 *.otf -text
 *.ttf -text
 *.png -text
