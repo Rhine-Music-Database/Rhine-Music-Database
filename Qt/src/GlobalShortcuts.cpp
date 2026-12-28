@@ -75,6 +75,7 @@ const QVector<GlobalShortcuts::Action> &GlobalShortcuts::actions() {
                                         {"like", "喜欢 / 取消喜欢", "Ctrl+Alt+L"},
                                         {"lyrics", "打开 / 关闭桌面歌词", "Ctrl+Alt+R"},
                                         {"window", "显示 / 隐藏主窗口", "Ctrl+Alt+M"},
+                                        {"archive-overview", "选择歌单 / 专辑", "Ctrl+Alt+A"},
                                         {"archive-play", "播放选中歌曲", "Enter", true},
                                         {"archive-append", "追加到播放队列", "Shift+Enter", true},
                                         {"archive-next", "下一首播放", "Alt+Enter", true}};

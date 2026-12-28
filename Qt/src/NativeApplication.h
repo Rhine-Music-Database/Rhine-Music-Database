@@ -9,9 +9,15 @@ class NativeApplication : public QObject {
                       QObject *parent = nullptr);
     void initialize();
     void setStartupScenePrepared();
-    QJsonObject sessionState() const;
+    QJsonObject sessionState(bool includePlaybackState = false) const;
     bool restoreSessionState(const QJsonObject &saved);
     void saveSession();
+    void saveSessionOnExit();
+
+  private:
+    void writeSession(bool includePlaybackState);
+
+  public:
     struct StepResult {
         bool ok = false;
         QJsonArray commands;

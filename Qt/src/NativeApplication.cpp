@@ -357,7 +357,7 @@ void NativeApplication::initialize() {
         }
 #endif
         if (state == Qt::ApplicationInactive || state == Qt::ApplicationSuspended) {
-            saveSession();
+            saveSessionOnExit();
             if (state == Qt::ApplicationSuspended && !music.player.state["playing"].toBool()) {
                 music.player.flushPlaybackReport(false, 0, false);
             }
