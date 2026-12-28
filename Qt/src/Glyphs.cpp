@@ -746,7 +746,7 @@ void Glyphs::commands(QPainter &c, const QJsonArray &commands, std::function<QIm
     renderCommands(c, commands, std::move(image), false);
 }
 void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::function<QImage(QString)> image,
-                            bool cacheText) {
+                            bool cacheText, bool scrollText) {
     QMutexLocker lock(&mutex);
     c.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
     // 分段探针（RHINE_HUD_PROBE=1）：按操作类型累计 QPainter 耗时，判断该缓存哪一类。
@@ -754,6 +754,13 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
     static QHash<QString, double> opMs;
     static int opFrames = 0;
     QElapsedTimer opClock;
+    auto &paintStats = RhineRender::hudPaintStats();
+    const bool traceScroll = scrollText && paintStats.measurePaintDuration.load(std::memory_order_relaxed);
+    quint64 textNs = 0, coverNs = 0, maskNs = 0, labels = 0;
+    const auto initialCoverHits = scaledImageHits;
+#ifdef Q_OS_DARWIN
+    const auto initialTextHits = rasterHits;
+#endif
     static const bool cullEnabled = [] {
         const auto value = qEnvironmentVariable("RHINE_HUD_CULL");
 #ifdef Q_OS_IOS
@@ -807,7 +814,7 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
         const auto a = v.toArray();
         auto op = a[0].toString();
         auto n = [&](int i) { return a[i].toDouble(); };
-        if (opTiming) {
+        if (opTiming || traceScroll) {
             opClock.start();
         }
         if (op == "save") {
@@ -891,7 +898,10 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
             }
             bool rasterized = false;
 #ifdef Q_OS_DARWIN
-            rasterized = cacheText && drawRasterCommand(c, a);
+            rasterized = scrollText && drawScrollText(c, a);
+            if (!rasterized && cacheText) {
+                rasterized = drawRasterCommand(c, a);
+            }
 #endif
             if (!rasterized) {
                 text(c, a[1].toString(), n(2), n(3), n(4), a[5].toString(), n(6), color(a[7]));
@@ -1079,7 +1089,25 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
                 mask.addRoundedRect(rect, n(7), n(7));
                 c.fillPath(mask, gradient);
             } else {
-                c.fillRect(rect, gradient);
+                // 列表遮罩下半部是固定纸色。分界落在渐变结束后的完整设备像素，
+                // 避免两次半透明填充在分数坐标处重叠或留下缝隙。
+                const auto matrix = c.deviceTransform();
+                // 仅在玻璃资料库的纸色上启用，其他色值的预乘舍入可能不同。
+                static const auto glassPaper = QColor::fromRgbF(14. / 255., 20. / 255., 32. / 255., .93);
+                bool split = false;
+                if (scrollText && baseColor == glassPaper && fade > 0. && fade < rect.height() &&
+                    matrix.type() <= QTransform::TxScale && matrix.m22() > 0. && c.opacity() == 1.) {
+                    const double edge = (std::ceil(matrix.map(origin + QPointF(0., fade)).y()) - matrix.dy()) /
+                                        matrix.m22();
+                    if (edge < rect.bottom()) {
+                        c.fillRect(QRectF(rect.left(), rect.top(), rect.width(), edge - rect.top()), gradient);
+                        c.fillRect(QRectF(rect.left(), edge, rect.width(), rect.bottom() - edge), baseColor);
+                        split = true;
+                    }
+                }
+                if (!split) {
+                    c.fillRect(rect, gradient);
+                }
             }
         } else if (op == "right-mask") {
             if (outside(QRectF(n(2), 0, n(4) - n(2), n(5)))) {
@@ -1169,9 +1197,29 @@ void Glyphs::renderCommands(QPainter &c, const QJsonArray &commands, std::functi
                 c.restore();
             }
         }
+        if (traceScroll) {
+            if (op == "text") {
+                textNs += opClock.nsecsElapsed();
+                ++labels;
+            } else if (op == "image" || op == "rounded-image") {
+                coverNs += opClock.nsecsElapsed();
+            } else if (op == "vertical-mask") {
+                maskNs += opClock.nsecsElapsed();
+            }
+        }
         if (opTiming) {
             opMs[op] += double(opClock.nsecsElapsed()) / 1e6;
         }
+    }
+    if (traceScroll) {
+        paintStats.scrollTextNs.fetch_add(textNs, std::memory_order_relaxed);
+        paintStats.scrollCoverNs.fetch_add(coverNs, std::memory_order_relaxed);
+        paintStats.scrollMaskNs.fetch_add(maskNs, std::memory_order_relaxed);
+        paintStats.scrollLabels.fetch_add(labels, std::memory_order_relaxed);
+        paintStats.scrollCoverHits.fetch_add(scaledImageHits - initialCoverHits, std::memory_order_relaxed);
+#ifdef Q_OS_DARWIN
+        paintStats.scrollLabelHits.fetch_add(rasterHits - initialTextHits, std::memory_order_relaxed);
+#endif
     }
     // 记进性能 JSON，下一份 RHINE Diagnostics 就能看到「这一帧筛掉了多少条命令」。
     if (cullEnabled && c.hasClipping()) {
@@ -1336,6 +1384,68 @@ std::unique_ptr<Glyphs::RasterText> Glyphs::rasterizeCommand(QPainter &ctx, cons
     return entry;
 }
 
+/** 资料库列表文字缓存透明小图，不复制背景。保留横向亚像素位置，纵向与封面一样
+ * 对齐物理像素。滚动时只改变合成位置，原画笔继续负责裁剪和透明度。
+ */
+bool Glyphs::drawScrollText(QPainter &painter, const QJsonArray &command) {
+    const auto transform = painter.deviceTransform();
+    if (transform.type() > QTransform::TxScale || transform.m11() <= 0 || transform.m22() <= 0 ||
+        painter.compositionMode() != QPainter::CompositionMode_SourceOver || painter.opacity() != 1. ||
+        painter.paintEngine()->type() != QPaintEngine::Raster || command.at(1).toString().size() > 512) {
+        return false;
+    }
+    const double size = command.at(4).toDouble();
+    const auto anchor = transform.map(QPointF(command.at(2).toDouble(), command.at(3).toDouble()));
+    if (!std::isfinite(anchor.x()) || !std::isfinite(anchor.y()) || std::abs(anchor.x()) > 1e6 ||
+        std::abs(anchor.y()) > 1e6) {
+        return false;
+    }
+    const QPoint origin(int(std::floor(anchor.x())), qRound(anchor.y()));
+    const QTransform local(transform.m11(), 0., 0., transform.m22(), anchor.x() - origin.x(), 0.);
+    // 只编码 text 真正读取的样式，命中时不分离 JSON 数组，也不序列化整条命令。
+    QByteArray key;
+    QDataStream stream(&key, QIODevice::WriteOnly);
+    const auto ink = color(command.at(7));
+    stream << command.at(1).toString() << size << command.at(5).toString() << command.at(6).toDouble()
+           << ink << local.m11() << local.m22() << local.dx() << quint32(painter.renderHints());
+    const auto *cached = scrollLabels.object(key);
+    if (!cached) {
+        auto label = command;
+        label[2] = 0;
+        label[3] = 0;
+        const auto area = rasterCommandBounds(label, local);
+        const qint64 cost = qint64(area.width()) * area.height() * 4 + key.size();
+        if (area.isEmpty() || cost > 512 * 1024) {
+            return false;
+        }
+        QImage pixels(area.size(), QImage::Format_ARGB32_Premultiplied);
+        if (pixels.isNull()) {
+            return false;
+        }
+        pixels.fill(Qt::transparent);
+        QPainter raster(&pixels);
+        raster.setRenderHints(painter.renderHints());
+        raster.setWorldTransform(QTransform(local.m11(), 0., 0., local.m22(), local.dx() - area.x(),
+                                            -area.y()));
+        text(raster, label.at(1).toString(), 0., 0., size, label.at(5).toString(),
+             label.at(6).toDouble(), ink);
+        raster.end();
+        scrollLabels.insert(key, new ScrollText{pixels, area.topLeft()}, int(cost));
+        cached = scrollLabels.object(key);
+        if (!cached) {
+            return false;
+        }
+    } else {
+        ++rasterHits;
+    }
+    painter.save();
+    painter.setRenderHint(QPainter::SmoothPixmapTransform, false);
+    const QRectF target(origin + cached->offset, cached->pixels.size());
+    painter.drawImage(transform.inverted().mapRect(target), cached->pixels);
+    painter.restore();
+    return true;
+}
+
 /** 缓存重复文字与遮罩的完整像素；动态透明度、特殊合成和投影沿用原绘制。 */
 bool Glyphs::drawRasterCommand(QPainter &ctx, const QJsonArray &command) {
     const auto transform = ctx.deviceTransform();
@@ -1435,6 +1545,7 @@ bool Glyphs::drawRasterCommand(QPainter &ctx, const QJsonArray &command) {
 
 void Glyphs::clearRasterCache() {
     QMutexLocker lock(&mutex);
+    scrollLabels.clear();
     rasterText.clear();
     rasterCandidates.clear();
     symbolCache.clear();
@@ -1444,7 +1555,7 @@ void Glyphs::clearRasterCache() {
 
 int Glyphs::rasterCacheBytes() {
     QMutexLocker lock(&mutex);
-    return rasterText.totalCost() + int(rasterScratch.sizeInBytes());
+    return scrollLabels.totalCost() + rasterText.totalCost() + int(rasterScratch.sizeInBytes());
 }
 
 quint64 Glyphs::rasterCacheHits() {
@@ -1453,8 +1564,8 @@ quint64 Glyphs::rasterCacheHits() {
 }
 
 void Glyphs::commands(QPainter &c, const QJsonArray &commands, std::function<QImage(QString)> image,
-                      bool cacheText) {
-    renderCommands(c, commands, std::move(image), cacheText);
+                      bool cacheText, bool scrollText) {
+    renderCommands(c, commands, std::move(image), cacheText, scrollText);
 }
 #endif
 

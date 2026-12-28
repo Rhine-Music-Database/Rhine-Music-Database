@@ -78,7 +78,7 @@ if(RHINE_DISTRIBUTION STREQUAL "appstore")
             <string>连接 Apple Music，以便搜索、播放音乐、读取资料库并按你的操作管理歌单和收藏。播放时用歌曲目录 ID 查询 AMLL 社区镜像及原仓库，未命中时用歌名和歌手查询 LRCLIB。翻译在设备上完成。</string>
             <key>UIBackgroundModes</key><array><string>audio</string></array>]=])
     endif()
-    set(RHINE_PRIVACY_URL "" CACHE STRING "App Store privacy policy HTTPS URL")
+    set(RHINE_PRIVACY_URL "https://github.com/Rhine-Music-Database/Rhine-Music-Database/blob/main/docs/PRIVACY.md" CACHE STRING "App Store privacy policy HTTPS URL")
     if(RHINE_PRIVACY_URL MATCHES "^https://[A-Za-z0-9.-]+/[A-Za-z0-9_/%.~-]*$")
         target_compile_definitions(RhineCore PRIVATE RHINE_PRIVACY_URL="${RHINE_PRIVACY_URL}")
     elseif(RHINE_RELEASE_BUILD OR RHINE_PRIVACY_URL)

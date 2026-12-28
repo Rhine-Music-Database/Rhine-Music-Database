@@ -209,6 +209,7 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
     m_verticalCollections =
         ArchiveKeyboard::verticalCollections(host->preference(ArchiveKeyboard::PreferenceKey));
     m_showArchiveTutorial = host->preference("archive-tutorial") != "off";
+    m_showSongId = host->preference("song-id") == "on";
     connect(host, &Host::preferenceChanged, this, [this](const QString &key, const QString &value) {
         if (key == "archive-column-key-action") {
             m_columnKeyPlays = value == "play";
@@ -217,6 +218,18 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
             m_host->invalidate();
         } else if (key == "archive-tutorial") {
             m_showArchiveTutorial = value != "off";
+            m_host->invalidate();
+        } else if (key == "song-id") {
+            const bool visible = value == "on";
+            if (visible != m_showSongId) {
+                m_showSongId = visible;
+                m_detailIdRaw.clear();
+                m_detailIdCharacters.clear();
+                m_detailIdStart = 0.;
+                m_detailIdDrawn = false;
+                // 滚动标签保留旧字轮；直接移除可避免关闭后旧标识继续淡出。
+                m_rolling.erase("music-id");
+            }
             m_host->invalidate();
         }
     });
@@ -281,6 +294,25 @@ NativeHud::NativeHud(Host *host, Glyphs *glyphs, MusicLibrary *music, HudSceneAc
         m_lyricsControlsMotion.set(false, lastTime, reduced);
         m_host->invalidate();
     });
+}
+
+bool NativeHud::scrollToTop() {
+    if (!m_responsive.compact() || onboardingVisible() || playlistImportVisible() ||
+        frame["viewer"].toBool() || lyricsMode || commentsMode) {
+        return false;
+    }
+    const bool archiveHome = (modal.isEmpty() || closing) && frame["mode"] == "archive";
+    const bool discoverPage = modal == "discover" && !closing;
+    if (!archiveHome && !discoverPage) {
+        return false;
+    }
+    if (!m_responsive.scrollToTop()) {
+        return false;
+    }
+    if (m_host) {
+        m_host->invalidate();
+    }
+    return true;
 }
 
 /** 歌词模式复用共享播放控制；滚动或操作后重新显示，并重新开始无操作计时。 */
@@ -353,6 +385,9 @@ void NativeHud::openModal(QString kind, bool returning) {
     }
     if (modal == "confirm" && kind != modal) {
         m_confirm = {};
+    }
+    if (kind != "quality") {
+        m_qualityFromSettings = false;
     }
     if (kind == "search") {
         clearPlaylistSearchScope();
@@ -1083,6 +1118,13 @@ void NativeHud::finishPage() {
     listOffset = std::min(page.desired, std::max(0, int(rows(page.lane).size()) - 5));
 }
 
+bool NativeHud::canRehearse() const {
+    const auto &playing = m_music->player.current;
+    // Resize and track changes can invalidate a hit from the previous frame.
+    return PlatformFeatures::Rehearsal && !m_responsive.compact() && !playing.isEmpty() &&
+           (lyricsMode || PlaybackQueue::identity(m_music->current) == PlaybackQueue::identity(playing));
+}
+
 void NativeHud::playerAction(const QStringList &parts) {
     auto &music = *m_music;
     auto &player = music.player;
@@ -1091,6 +1133,8 @@ void NativeHud::playerAction(const QStringList &parts) {
     const auto index = int(value);
     if (name == "mv" && PlatformFeatures::MusicVideo) {
         emit mvRequested();
+    } else if (name == "rehearsal" && canRehearse()) {
+        emit rehearsalRequested();
     } else if (name == "sleep-timer") {
         if (modal == "sleep-timer" && !closing) {
             closeModal();
@@ -1220,7 +1264,10 @@ void NativeHud::playerAction(const QStringList &parts) {
         if (index >= 0 && index < lines.size() && player.state["seekable"].toBool()) {
             const auto position = lines.at(index).toObject()["startMs"].toDouble() -
                                   document["offsetMs"].toDouble() - player.lyrics.offsetMs;
-            m_host->mediaControl("seek", std::clamp(position, 0.0, player.state["duration"].toDouble()));
+            const auto duration = player.state["duration"].toDouble();
+            if (duration > 0) {
+                player.seek(position / duration);
+            }
             m_lyricsBrowse.reset();
         }
     } else if (name == "open") {
@@ -1587,6 +1634,26 @@ void NativeHud::action(QString value) {
         (!PlatformFeatures::ApplicationVolume && value.startsWith("player:volume"))) {
         return;
     }
+#if RHINE_REHEARSAL
+    if (modal == "rehearsal-terms" && !closing) {
+        if (value == "rehearsal-terms:view") {
+            emit rehearsalTermsRequested();
+            return;
+        }
+        const bool accept = value == "rehearsal-terms:accept";
+        if (accept || value == "rehearsal-terms:cancel" || value == "close-modal") {
+            const auto mix = std::exchange(m_pendingRehearsalMix, {});
+            openModal("settings", true);
+            // Playback may have switched to shuffle while the user was reading the terms.
+            if (accept && !mix.isEmpty() && !m_rehearsalSettings.locked &&
+                m_music->player.preferredMode() != "shuffle") {
+                emit rehearsalTermsAccepted();
+                emit rehearsalMixRequested(mix);
+            }
+            return;
+        }
+    }
+#endif
     if (categorizedSettingsOpen() && !closing && categorizedSettingsAction(value)) {
         return;
     }
@@ -2194,7 +2261,8 @@ void NativeHud::action(QString value) {
                 }
                 m_scene.mode("detail");
                 music.loadSongWiki();
-                if (SettingsSchema::isDetailAutoplayEnabled(m_host->preference("detail-autoplay"))) {
+                if (SettingsSchema::isDetailAutoplayEnabled(m_host->preference("detail-autoplay")) &&
+                    !music.isCurrentPlaybackTrack(music.current)) {
                     music.play();
                 }
             }
@@ -2300,7 +2368,22 @@ void NativeHud::action(QString value) {
         }
         music.player.setQuality(cycle(qualities, music.player.quality));
     } else if (value == "quality:open") {
+        if (modal == "settings" && !closing) {
+            m_qualityFromSettings = true;
+            m_qualityReturnScroll = settingsScroll;
+        } else {
+            m_qualityFromSettings = false;
+        }
         openModal("quality");
+    } else if (value == "quality:back") {
+        if (m_qualityFromSettings) {
+            const double returnScroll = m_qualityReturnScroll;
+            openModal("settings", true);
+            settingsScroll = returnScroll;
+            m_host->invalidate();
+        } else {
+            closeModal();
+        }
     } else if (value.startsWith("quality:set:")) {
         music.player.setQuality(value.mid(12));
     } else if (value == "disc-rotation") {
@@ -2709,6 +2792,8 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
             action("desktop-lyrics:back");
         } else if (modal == "audio-cache") {
             action("audio-cache:back");
+        } else if (modal == "quality" && m_qualityFromSettings) {
+            action("quality:back");
 #ifdef Q_OS_MACOS
         } else if (modal == "menu-bar-lyrics") {
             action("menu-bar-lyrics:back");
@@ -2863,7 +2948,8 @@ bool NativeHud::animating(double time) const {
     // 播放键变形期间保持出帧，否则引擎休眠会让图标停在半变形状态。
     const bool playMorphing = (m_playMorphStart >= 0 && time - m_playMorphStart < PlayMorphDuration) ||
                               m_glassPlayMotion.active(time);
-    const bool revealingId = m_detailIdDrawn && time < m_detailIdStart + DetailIdStep * m_detailIdCharacters.size();
+    const bool revealingId =
+        m_showSongId && m_detailIdDrawn && time < m_detailIdStart + DetailIdStep * m_detailIdCharacters.size();
     const bool songPageMoving = m_songPageStart >= 0 && time - m_songPageStart < SongPageDuration;
     if (songPageMoving || revealingId || marqueeActive() || m_sleepTimer.waitingForTrackEnd() || !motion.finished() ||
         !m_playerModeMotion.finished() ||

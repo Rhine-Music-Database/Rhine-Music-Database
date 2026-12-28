@@ -561,17 +561,34 @@ NativeHud::Layout NativeHud::containerLayout(double width) const {
     layout.width = width - layout.x - 40;
     return layout;
 }
+QRectF NativeHud::songDetailBounds(double width) {
+    const auto left = width * 0.56 - 24;
+    const double top = PlatformFeatures::PagedSongDetail ? 216 : 260;
+    return {left, top, width - left - 35, 956 - top};
+}
+
+void NativeHud::setRehearsalTransition(double sheet, double workspace) {
+    m_rehearsalSheet = std::clamp(sheet, 0., 1.);
+    m_rehearsalWorkspace = std::clamp(workspace, 0., 1.);
+}
+
 QRectF NativeHud::detailBounds(double width) const {
     if (m_music->current.value("kind") == "song") {
-        const auto left = width * 0.56 - 24;
-        const double top = PlatformFeatures::PagedSongDetail ? 216 : 260;
-        return {left, top, width - left - 35, 956 - top};
+        return songDetailBounds(width);
     }
     const auto layout = containerLayout(width);
     return {layout.left, layout.top, width - layout.left * 2, layout.bottom - layout.top};
 }
 QJsonObject NativeHud::state() const {
     auto result = desktopSettingsOpen() || spotlightSearchOpen() ? sourceState() : m_responsive.state(sourceState());
+    if (m_responsive.compact() && !desktopSettingsOpen() && !spotlightSearchOpen()) {
+        if (m_responsive.showsSongPage()) {
+            result["songPanelOpacity"] = m_mobileTransition.songPanelOpacity();
+        } else if (m_mobileTransition.retainingSongPanel()) {
+            result["songPanelRetain"] = true;
+            result["songPanelOpacity"] = m_mobileTransition.songPanelOpacity();
+        }
+    }
     if (!m_onboardingPage.isEmpty()) {
         result["onboarding"] = onboardingState();
     }
@@ -674,6 +691,7 @@ QJsonObject NativeHud::sourceState() const {
         {"compactAggregateSearch", compactSearchOpen()},
         {"compactLayout", false},
         {"playerBounds", rect(playerBounds)},
+        {"songDetailBounds", rect(songDetailBounds(width))},
         {"glassCase", frame["glassCase"].toBool()},
         {"glassPlayer", m_glassPlayerActive},
         {"glassPage", m_frostedPagePainted || !glassPageSurface.bounds.isEmpty()},
@@ -864,7 +882,8 @@ void NativeHud::drawLandscapePage(double width) {
     }
 
     auto &page = m_landscapePage;
-    page.opacity *= progress;
+    // The Quick sheet replaces the details in exactly the same rectangle.
+    page.opacity *= progress * (1. - m_rehearsalSheet);
     const bool fading = page.opacity != 1.;
     if (fading) {
         save();
@@ -903,7 +922,8 @@ void NativeHud::drawLandscapePage(double width) {
 }
 
 /** 每帧清空绘制与命中数组，再按原顺序生成；文字动画由原生曲线维护。 */
-void NativeHud::draw(QJsonObject next, double stageWidth, double time, double windowWidth) {
+void NativeHud::draw(QJsonObject next, double stageWidth, double time, double windowWidth,
+                     double trailingInset) {
     // 轨道矩形每帧重建：只有当前真正绘制出来的面板才有命中区，否则上一个页面留下的
     // 旧矩形会把点击抢走（同专辑曲目/专辑信息都曾被残留的评论轨道吞掉）。
     m_queueScrollRail = QRectF();
@@ -943,7 +963,12 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
             qWarning().noquote() << "HUD 探针: 舞台宽度" << stageWidth << "模式" << next["mode"].toString();
         }
     }
-    m_responsive.resize(stageWidth, windowWidth);
+    const bool wasCompact = m_responsive.compact();
+    m_responsive.resize(stageWidth, windowWidth, trailingInset);
+    if (wasCompact && (!m_responsive.compact() || next["mode"] == "boot")) {
+        // 离开手机布局后不会调用 drawMobile，必须同时丢弃转场快照、拖动和保留的玻璃面板。
+        m_mobileTransition = {};
+    }
     if (settingsLayoutChanged) {
         settingsScroll = modal != "tuning" && m_settingsSearch.trimmed().isEmpty()
                              ? settingsOffsets().value(m_settingsCategory)
@@ -1174,8 +1199,17 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
         // 都属于「静态背景」，把它们留在动态层等于每帧照画一遍静态大头。
         m_staticCommands = int(commands.size());
 #endif
-        if (modal != "search") {
+        if (modal != "search" && m_rehearsalSheet < 1. && m_rehearsalWorkspace < 1.) {
             drawLandscapePage(width);
+        }
+        if (m_rehearsalSheet > 0. && m_glassBackend == GlassBackend::Frosted) {
+            auto sheet = songDetailBounds(width);
+            sheet.translate((width - sheet.left()) * (1. - m_rehearsalSheet), 0.);
+            paintFrostedPanel(sheet, 32., .52);
+        }
+        // Apple's overlay surfaces sit above Quick, including its opaque workstation.
+        if (m_rehearsalWorkspace > 0.) {
+            glassPageSurface = {};
         }
     }
     if (!modal.isEmpty()) {
@@ -1210,7 +1244,8 @@ void NativeHud::drawQueueFeedback(double stageWidth) {
     }
     const auto queue = (*target).toObject();
     const bool compact = m_responsive.compact();
-    const double unit = compact ? stageWidth / 393. : 1.;
+    const double unit = compact ? m_responsive.unit() : 1.;
+    const double designWidth = compact ? 393. : stageWidth;
     const double fontSize = compact ? 14. : 19.;
     const auto bounds = m_glyphs->bounds(m_queueFeedback, fontSize, "demibold");
     const double height = std::max(compact ? 34. : 44., bounds["height"].toDouble() + 16.);
@@ -1219,7 +1254,7 @@ void NativeHud::drawQueueFeedback(double stageWidth) {
     // 留出紧凑播放器的进度区，以及桌面播放条上方的页脚。
     const double gap = compact ? 20. : 40.;
     const double top = queue["y"].toDouble() / unit - height - gap;
-    const double maxLeft = stageWidth / unit - width - 12.;
+    const double maxLeft = designWidth - width - 12.;
     if (top < 8. || maxLeft < 12.) {
         return;
     }
@@ -1365,7 +1400,7 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     mobile["playingProvider"] = m_music->player.current.value("provider").toString();
     mobile["canCreatePlaylist"] = m_music->editable();
     mobile["officialPlayback"] = PlatformFeatures::OfficialPlayback;
-    mobile["detailBody"] = body();
+    mobile["detailBody"] = mobileBody();
     // 目录中的物理唱片会跨列排列，栏目始终使用最外层目录的来源。
     int sourceLane = m_music->selectedLane;
     if (m_music->archiveViewing()) {
@@ -1547,7 +1582,10 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
         settingsScroll = *scroll;
     }
     QString pageKey = modal + ":" + frame["mode"].toString();
-    if (commentsMode && modal.isEmpty()) {
+    if (modal == "quality" && m_qualityFromSettings) {
+        // 从设置页进入音质页时复用设置子页横向转场，避免触发全屏纵移过渡。
+        pageKey = "quality-settings:" + frame["mode"].toString();
+    } else if (commentsMode && modal.isEmpty()) {
         pageKey = "comments";
     } else if (modal.isEmpty() && frame["mode"] == "detail") {
         // 歌曲详情与歌词是同一个播放器页面的两种模式；
@@ -1911,9 +1949,15 @@ void NativeHud::archive(double width) {
                 rule(x, 601, width - x - 59);
                 fill(x - 12, 598, 6, 6);
                 const auto kind = item["kind"].toString();
-                roll("music-id",
-                     kind.toUpper() + " ID: " + item["id"].toString() + " / " + item["artist"].toString(), x,
-                     624, 16, width - x - 210);
+                const auto artist = item["artist"].toString();
+                if (m_showSongId) {
+                    roll("music-id", kind.toUpper() + " ID: " + item["id"].toString() + " / " + artist, x,
+                         624, 16, width - x - 210);
+                } else if (!artist.isEmpty()) {
+                    roll("music-id", artist, x, 624, 16, width - x - 210);
+                } else {
+                    m_rolling.erase("music-id");
+                }
                 text(kind.toUpper(), width - 170, 627, 11);
                 QString label = "打开歌单资料库 →";
                 if (kind == "song") {

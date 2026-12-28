@@ -69,6 +69,7 @@ const QVector<NativeCards::Part> &NativeCards::decodeParts(quint64 revision, con
             item.visibility = name == "Glass_Rack" || name == "Glass_RackGlass" ? Part::Shelved : Part::Selected;
         }
         item.frosted = part["name"].toString() == "Frosted_Polymer";
+        item.sceneScope = part["rhineSceneScope"].toString();
         decoded.append(item);
     }
     decodedRevision = revision;
@@ -140,6 +141,9 @@ QJsonObject NativeCards::makeDraw(const Part &part, const QJsonObject &card, con
         }
     }
     draw["shadowOnly"] = shadowOnly;
+    if (!part.sceneScope.isEmpty()) {
+        draw["rhineSceneScope"] = part.sceneScope;
+    }
     draw["instanced"] = false;
     draw["floor"] = false;
     draw["count"] = 1;

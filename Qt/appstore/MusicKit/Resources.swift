@@ -51,11 +51,106 @@ struct PlaybackFailure: LocalizedError {
             }
         }
     }
+    enum PrepareRetryAction: Equatable {
+        case reinstallCurrent(delayMs: Int)
+        case refreshCatalog(delayMs: Int, preferNativeCatalog: Bool)
+        case refreshLibrary(delayMs: Int)
+
+        var delayMs: Int {
+            switch self {
+            case .reinstallCurrent(let delayMs),
+                 .refreshCatalog(let delayMs, _),
+                 .refreshLibrary(let delayMs):
+                return delayMs
+            }
+        }
+    }
+
+    static func isPrepareError6(_ error: Error) -> Bool {
+        var current: NSError? = error as NSError
+        for _ in 0..<4 {
+            guard let item = current else {
+                break
+            }
+            if item.domain == "MPMusicPlayerControllerErrorDomain" && item.code == 6 {
+                return true
+            }
+            current = item.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return false
+    }
+
     static func canRetryCatalog(_ error: Error, track: Object) -> Bool {
-        let cause = error as NSError
         let id = track.text("id")
-        return cause.domain == "MPMusicPlayerControllerErrorDomain" && cause.code == 6
+        return isPrepareError6(error)
             && !track.text("libraryId").isEmpty && !id.isEmpty && !id.hasPrefix("library-")
+    }
+
+    /// 针对 MPMusicPlayerControllerErrorDomain Code=6 生成分层恢复步骤。
+    static func prepareRetrySteps(for error: Error, track: Object) -> [PrepareRetryAction] {
+        guard isPrepareError6(error) else {
+            return []
+        }
+        let id = track.text("id")
+        guard !id.isEmpty else {
+            return []
+        }
+        if id.hasPrefix("library-") {
+            return [
+                .reinstallCurrent(delayMs: 150),
+                .refreshLibrary(delayMs: 350),
+            ]
+        }
+        if !track.text("libraryId").isEmpty {
+            return [
+                .refreshCatalog(delayMs: 150, preferNativeCatalog: false),
+                .refreshCatalog(delayMs: 350, preferNativeCatalog: true),
+            ]
+        }
+        return [
+            .reinstallCurrent(delayMs: 150),
+            .refreshCatalog(delayMs: 350, preferNativeCatalog: true),
+        ]
+    }
+
+    /// 执行 prepareToPlay 并按错误类型分层退避重试，避免切歌瞬态或缓存失效直接报错。
+    static func prepareWithRetry(
+        track: Object,
+        sleep: (Int) async throws -> Void,
+        prepare: () async throws -> Void,
+        applyStep: (PrepareRetryAction) async throws -> Void
+    ) async throws {
+        do {
+            try await prepare()
+            return
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            let steps = prepareRetrySteps(for: error, track: track)
+            guard !steps.isEmpty else {
+                throw PlaybackFailure(stage: .prepare, cause: error)
+            }
+            var lastError = error
+            for step in steps {
+                try Task.checkCancellation()
+                try await sleep(step.delayMs)
+                try Task.checkCancellation()
+                do {
+                    try await applyStep(step)
+                    try Task.checkCancellation()
+                    try await prepare()
+                    return
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    guard isPrepareError6(error) else {
+                        throw PlaybackFailure(stage: .prepare, cause: error)
+                    }
+                    lastError = error
+                }
+            }
+            throw PlaybackFailure(stage: .prepare, cause: lastError)
+        }
     }
 
     let stage: Stage

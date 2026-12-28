@@ -185,6 +185,7 @@ class MusicLibrary : public QObject {
     void openSongAlbum();
     void loadSongWiki();
     void play(bool byUser = true);
+    bool isCurrentPlaybackTrack(const QJsonObject &item) const;
     void playDirectory(bool includeAllSongSources = false);
     bool playDirectoryIndex(int index, bool byUser = true);
     bool playSourceIndex(int lane, int index, bool byUser = true);

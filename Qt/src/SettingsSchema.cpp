@@ -647,6 +647,22 @@ const QVector<SettingDescriptor> &descriptors() {
              .defaultValue = "100",
              .choices = {{"100", "100%"}, {"110", "110%"}, {"120", "120%"}, {"130", "130%"}},
              .visible = textScaleVisible});
+        add({.id = "modern-player-bar",
+             .section = SectionId::Preferences,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "modern-player-bar",
+                         .actionPrefix = "setting:modern-player-bar:"},
+             .storage = StorageType::OnOff,
+             .order = 106,
+             .titleEn = "MODERN PLAYER BAR",
+             .titleZh = "现代底栏布局",
+             .description = "开启后，底栏使用两行歌曲信息并显示音质，简化输出与队列文字。",
+             .showDescription = true,
+             .defaultValue = Off,
+             .choices = {{Off, QStringLiteral("关闭（经典）")}, {On, QStringLiteral("开启（两行）")}},
+             // 紧凑布局（iPhone）的底栏不读取该偏好，隐藏开关避免用户切换后没有任何变化。
+             .visible = desktopHudVisible});
         add({.id = "play-button-style",
              .section = SectionId::Preferences,
              .kind = SettingKind::Choice,
@@ -676,6 +692,20 @@ const QVector<SettingDescriptor> &descriptors() {
              .choices = {{"track", QStringLiteral("歌名 - 歌手 - 软件名")},
                          {"app", QStringLiteral("软件名称")}}});
 #endif
+        add({.id = "song-id",
+             .section = SectionId::Preferences,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "song-id",
+                         .actionPrefix = "setting:song-id:"},
+             .storage = StorageType::OnOff,
+             .order = 121,
+             .titleEn = "SONG ID",
+             .titleZh = "歌曲 ID",
+             .description = "控制专辑、歌曲及播放页中内部歌曲标识的显示。默认隐藏，可即时切换，无需重启。",
+             .showDescription = true,
+             .defaultValue = Off,
+             .choices = {{On, QStringLiteral("显示")}, {Off, QStringLiteral("隐藏")}}});
         if constexpr (PlatformFeatures::InterfaceSounds) {
             add({.id = "ui-sounds",
                  .section = SectionId::Preferences,
@@ -1001,6 +1031,20 @@ const QVector<SettingDescriptor> &descriptors() {
              .defaultValue = Off,
              .defaultTarget = detailAutoplayDefault,
              .choices = onOffChoices()});
+        add({.id = "resume-playback",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "resume-playback",
+                         .actionPrefix = "setting:resume-playback:"},
+             .storage = StorageType::OnOff,
+             .order = 135,
+             .titleEn = "RESUME PLAYBACK",
+             .titleZh = "记住播放进度与状态",
+             .description = "退出应用时记录当前播放位置与播放状态，下次启动自动恢复。",
+             .showDescription = true,
+             .defaultValue = Off,
+             .choices = onOffChoices()});
         add({.id = "skip-detail-on-switch",
              .section = SectionId::Playback,
              .kind = SettingKind::Choice,
@@ -1015,6 +1059,41 @@ const QVector<SettingDescriptor> &descriptors() {
              .description = "播放器切歌时保持在当前列表。",
              .defaultValue = Off,
              .choices = onOffChoices()});
+#ifdef RHINE_MUSICKIT
+        add({.id = "apple-add-playlist-songs",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "apple-add-playlist-songs",
+                         .action = "apple-add-playlist-songs",
+                         .actionPrefix = "setting:apple-add-playlist-songs:"},
+             .storage = StorageType::OnOff,
+             .order = 145,
+             .titleEn = "ADD PLAYLIST SONGS",
+             .titleZh = "添加播放列表歌曲到资料库",
+             .description = "添加到你创建的播放列表的歌曲也将添加到资料库。关闭时不再主动写入资料库"
+                            "（REST 追加时仍可能受 Apple Music 服务端策略影响）。",
+             .showDescription = true,
+             .defaultValue = Off,
+             .choices = onOffChoices(),
+             .visible = qualityVisible});
+        add({.id = "apple-add-favorite-songs",
+             .section = SectionId::Playback,
+             .kind = SettingKind::Choice,
+             .binding = {.kind = BindingKind::Preference,
+                         .preferenceKey = "apple-add-favorite-songs",
+                         .action = "apple-add-favorite-songs",
+                         .actionPrefix = "setting:apple-add-favorite-songs:"},
+             .storage = StorageType::OnOff,
+             .order = 150,
+             .titleEn = "ADD FAVORITE SONGS",
+             .titleZh = "添加喜爱歌曲到资料库",
+             .description = "你喜爱的歌曲也将自动添加到资料库。关闭时仅设为喜爱，不额外写入资料库。",
+             .showDescription = true,
+             .defaultValue = Off,
+             .choices = onOffChoices(),
+             .visible = qualityVisible});
+#endif
         add({.id = "playback-preset",
              .section = SectionId::Playback,
              .kind = SettingKind::Choice,
@@ -1450,7 +1529,8 @@ const QVector<SettingDescriptor> &descriptors() {
                         {"project-rhine", "music:project-rhine", "界面原项目 / RhineLabUI"},
                         {"project-lyricsx", "music:project-lyricsx", "歌词参考 / LyricsX"},
                         {"project-lyricskit", "music:project-lyricskit", "格式移植 / LyricsKit"},
-                        {"project-lyrimuse", "music:project-lyrimuse", "同步与匹配参考 / Lyrimuse"}};
+                        {"project-lyrimuse", "music:project-lyrimuse", "同步与匹配参考 / Lyrimuse"},
+                        {"project-playlistout", "music:project-playlistout", "歌单解析服务 / Playlist Out"}};
         for (int index = 0; index < int(std::size(projects)); ++index) {
             const auto &project = projects[index];
             add({.id = project.id,
@@ -1491,7 +1571,12 @@ const QVector<SettingsSection> &sections() {
 #if RHINE_UPDATER
         {SectionId::Update, 10, 100, "SOFTWARE UPDATE", "软件更新", "update", 220, alwaysVisible},
 #endif
-        {SectionId::Project, 11, 110, "PROJECT", "项目与开源参考", {}, 0, alwaysVisible}};
+        {SectionId::Project, 11, 110, "PROJECT", "项目与开源参考", {}, 0, alwaysVisible},
+#if RHINE_REHEARSAL
+        {SectionId::Rehearsal, 12, 120, "MUSIC STUDIO", "音乐工作室 · 全部歌曲", "rehearsal", 208,
+         alwaysVisible},
+#endif
+    };
     return values;
 }
 

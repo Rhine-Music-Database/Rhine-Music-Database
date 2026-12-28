@@ -16,7 +16,11 @@
 class PlaybackConnection : public QObject {
     Q_OBJECT
   public:
+#if RHINE_REHEARSAL
+    static constexpr int ProtocolVersion = 9;
+#else
     static constexpr int ProtocolVersion = 6;
+#endif
     using Reply = std::function<void(QJsonObject, QString)>;
     explicit PlaybackConnection(QObject *parent = nullptr);
     ~PlaybackConnection() override;

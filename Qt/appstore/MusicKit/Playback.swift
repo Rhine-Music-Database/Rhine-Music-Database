@@ -57,54 +57,79 @@ final class Playback {
     }
 
     func load(_ track: Object, position: Double, paused: Bool, crossfade: Bool) async throws {
-        stop()
+        // 切歌时不先清空系统队列，避免触发 mediaplaybackd 拆队/重建竞态导致 code=6。
+        resetSession(stopPlayer: false)
         active = true
         let token = progress.generation
         progress.request(!paused)
         preparing = true
         let job = Task {
             guard MusicAuthorization.currentStatus == .authorized else { throw MusicFailure.authorization }
-            let song = try await resolve(track)
+            var activeSong = try await resolve(track)
             try Task.checkCancellation()
-            guard song.playParameters != nil else {
+            guard activeSong.playParameters != nil else {
                 throw PlaybackFailure(stage: .parameters, cause: MusicFailure.message("此歌曲没有可用的播放参数。"))
             }
-            duration = song.duration ?? (track["duration"] as? Double ?? 0) / 1000
+            duration = activeSong.duration ?? (track["duration"] as? Double ?? 0) / 1000
             trackID = track.text("id")
             // Apple requires the transition to be set before assigning the queue.
             player.transition = crossfade ? .crossfade : .none
-            let first = Entry(song)
             let mode = track.text("queueMode")
-            let selected: MappedEntry = (first, PlaybackState.Upcoming(entryID: first.id, trackID: trackID,
-                                                                       duration: duration, songID: song.id.rawValue))
-            try Task.checkCancellation()
-            install([selected], current: first)
-            applyRepeat(mode, complete: (track["queueSize"] as? Int ?? 1) <= 1)
-            player.state.shuffleMode = MusicPlayer.ShuffleMode.off
-            do { try await player.prepareToPlay() }
-            catch {
-                try Task.checkCancellation()
-#if !USE_MUSICKIT_LOCAL
-                // 资料库参数失效时只重试这一首，保留 Qt 的曲目身份。
-                guard PlaybackFailure.canRetryCatalog(error, track: track) else {
-                    throw PlaybackFailure(stage: .prepare, cause: error)
-                }
-                do {
-                    let catalogSong = try await Catalog.fetchSong(trackID)
-                    try Task.checkCancellation()
-                    let replacement = Entry(catalogSong)
-                    duration = catalogSong.duration ?? duration
-                    let retry = PlaybackState.Upcoming(entryID: replacement.id, trackID: trackID,
-                                                       duration: duration, songID: catalogSong.id.rawValue)
-                    install([(replacement, retry)], current: replacement)
-                    try await player.prepareToPlay()
-                } catch {
-                    throw PlaybackFailure(stage: .prepare, cause: error)
-                }
-#else
-                throw PlaybackFailure(stage: .prepare, cause: error)
-#endif
+            let isSingle = (track["queueSize"] as? Int ?? 1) <= 1
+            @MainActor func installActive(_ song: Song) {
+                let entry = Entry(song)
+                let selected: MappedEntry = (
+                    entry,
+                    PlaybackState.Upcoming(
+                        entryID: entry.id,
+                        trackID: trackID,
+                        duration: duration,
+                        songID: song.id.rawValue
+                    )
+                )
+                install([selected], current: entry)
+                applyRepeat(mode, complete: isSingle)
+                player.state.shuffleMode = MusicPlayer.ShuffleMode.off
             }
+            try Task.checkCancellation()
+            installActive(activeSong)
+            try await PlaybackFailure.prepareWithRetry(
+                track: track,
+                sleep: { delayMs in
+                    try await Task.sleep(nanoseconds: UInt64(delayMs) * 1_000_000)
+                },
+                prepare: {
+                    try await player.prepareToPlay()
+                },
+                applyStep: { step in
+                    switch step {
+                    case .reinstallCurrent:
+                        installActive(activeSong)
+                    case .refreshCatalog(_, let preferNativeCatalog):
+#if !USE_MUSICKIT_LOCAL
+                        Catalog.evictSongs(for: track)
+                        let refreshed = preferNativeCatalog
+                            ? try await Catalog.fetchNativeSong(trackID)
+                            : try await Catalog.fetchSong(trackID)
+                        try Task.checkCancellation()
+                        activeSong = refreshed
+                        duration = refreshed.duration ?? duration
+                        installActive(activeSong)
+#else
+                        installActive(activeSong)
+#endif
+                    case .refreshLibrary:
+#if !USE_MUSICKIT_LOCAL
+                        Catalog.evictSongs(for: track)
+#endif
+                        let refreshed = try await resolve(track)
+                        try Task.checkCancellation()
+                        activeSong = refreshed
+                        duration = refreshed.duration ?? duration
+                        installActive(activeSong)
+                    }
+                }
+            )
             try Task.checkCancellation()
             if position > 0 { player.playbackTime = position / 1000 }
             if requested {
@@ -280,7 +305,7 @@ final class Playback {
         return true
     }
 
-    private func stop() {
+    private func resetSession(stopPlayer: Bool) {
         lookup?.cancel()
         lookup = nil
         queuedUpdate = nil
@@ -294,11 +319,15 @@ final class Playback {
         preparing = false
         duration = 0
         failure = ""
-        if active {
+        if stopPlayer && active {
             player.stop()
             player.queue = []
             active = false
         }
+    }
+
+    private func stop() {
+        resetSession(stopPlayer: true)
     }
 
     func control(_ action: String, _ value: Double) {

@@ -116,6 +116,7 @@ Item {
             click("浏览优先", "setting:playback-preset:browse-first")
             click("继续  →", "onboarding:privacy")
             showPage("privacy", options)
+            verify(!findButton(guide, "发送使用与诊断数据 · 关闭").visible)
             click("上一步", "onboarding:preset")
         }
 

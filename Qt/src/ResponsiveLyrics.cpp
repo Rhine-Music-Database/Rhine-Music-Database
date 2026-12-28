@@ -190,13 +190,13 @@ double ResponsiveHudLayout::lyrics(ResponsiveHudCanvas &c, Glyphs &glyphs, const
 void ResponsiveHudLayout::optionsSheet(ResponsiveHudCanvas &c, const QJsonObject &source) {
     c.fields.remove("seek");
     c.fields.remove("volume");
-    c.hit({0, 118, 393, m_height - 118}, "mobile:song-options", "收起操作");
+    c.hit({0, 118, m_pageWidth, m_height - 118}, "mobile:song-options", "收起操作");
     const double sheetTop = std::max(118., m_height - BottomGestureInset - 416);
     if (c.glass()) {
-        c.roundedFill({0, sheetTop, 393, m_height - sheetTop + 24}, 24, c.surface);
+        c.roundedFill({0, sheetTop, m_pageWidth, m_height - sheetTop + 24}, 24, c.surface);
         c.roundedFill({178, sheetTop + 6, 37, 4}, 2, c.muted);
     } else {
-        c.fill({0, sheetTop, 393, m_height - sheetTop}, c.surface);
+        c.fill({0, sheetTop, m_pageWidth, m_height - sheetTop}, c.surface);
         c.fill({20, sheetTop, 353, 1}, c.line);
     }
     c.text(m_lyricsPage ? "歌词操作" : "歌曲操作", 20, sheetTop + 18, 18, 300, "demibold");

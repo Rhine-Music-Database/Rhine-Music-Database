@@ -96,10 +96,109 @@ struct MusicKitChecks {
         calls = []
         let empty = try await LyricSources.load(privateTrack) { request in
             calls.append(request)
+            if request.url?.host == "music.163.com" {
+                return Data(#"{"result":{"songs":[]}}"#.utf8)
+            }
             return Data("[]".utf8)
         }
-        precondition(empty.isEmpty && calls.count == 1 && calls[0].url?.host == "lrclib.net")
+        precondition(empty.isEmpty && calls.count == 3 && calls[0].url?.host == "lrclib.net")
         precondition(calls[0].value(forHTTPHeaderField: "Lrclib-App-Id") == appID)
+        precondition(calls[1].url?.host == "music.163.com" && calls[2].url?.host == "music.163.com")
+        precondition(calls[1].value(forHTTPHeaderField: "Lrclib-App-Id") == nil)
+        precondition(calls[1].value(forHTTPHeaderField: "Referer") == "https://music.163.com/")
+
+        // AMLL 与 LRCLIB 均未命中时，按本地/塞壬同款严格匹配回退网易云歌词源并解析翻译。
+        let neteaseTrack: Object = [
+            "provider": "apple", "kind": "song", "id": "library-i.ne",
+            "catalogId": "", "title": "Starlight", "artist": "Rhine Band",
+            "duration": 180000, "album": "Archive"
+        ]
+        let wrongVersion: Object = [
+            "id": 1001, "name": "Starlight (Live)", "duration": 180000,
+            "artists": [["name": "Rhine Band"]], "album": ["name": "Archive"]
+        ]
+        let wrongDuration: Object = [
+            "id": 1002, "name": "Starlight", "duration": 185000,
+            "artists": [["name": "Rhine Band"]], "album": ["name": "Archive"]
+        ]
+        let matchedSong: Object = [
+            "id": 1003, "name": "Starlight", "duration": 181500,
+            "artists": [["name": "Rhine Band"]], "album": ["name": "Archive"]
+        ]
+        precondition(!LyricSources.sameRecording(neteaseTrack, candidate: wrongVersion))
+        precondition(!LyricSources.sameRecording(neteaseTrack, candidate: wrongDuration))
+        precondition(LyricSources.sameRecording(neteaseTrack, candidate: matchedSong))
+        calls = []
+        let neteaseDoc = try await LyricSources.load(neteaseTrack) { request in
+            calls.append(request)
+            if request.url?.host == "lrclib.net" {
+                return Data("[]".utf8)
+            }
+            if request.url?.path == "/api/search/get/web" {
+                return try JSONSerialization.data(withJSONObject: ["result": ["songs": [wrongVersion, wrongDuration, matchedSong]]])
+            }
+            if request.url?.path == "/api/song/lyric" {
+                precondition(request.url?.query?.contains("id=1003") == true)
+                return try JSONSerialization.data(withJSONObject: [
+                    "lrc": ["lyric": "[00:01.00]Hello\n[00:04.50]World"],
+                    "tlyric": ["lyric": "[00:01.00]你好\n[00:04.50]世界"],
+                ])
+            }
+            return nil
+        }
+        precondition(neteaseDoc.text("source") == "netease")
+        let neLines = neteaseDoc["lines"] as! [Object]
+        precondition(neLines.count == 2 && neLines[0].text("text") == "Hello" && neLines[0].text("translation") == "你好")
+        precondition(neLines[1]["startMs"] as? Int == 4500 && neLines[1].text("translation") == "世界")
+        precondition(calls.filter { $0.url?.host == "music.163.com" }.allSatisfy { $0.value(forHTTPHeaderField: "Lrclib-App-Id") == nil })
+
+        // 《铁花飞》回归：LRCLIB 超时后仍继续回退网易云；支持 & 分隔多歌手与跨语种艺名回退。
+        let tieHuaSong: Object = [
+            "id": 3342981041, "name": "铁花飞", "duration": 242613,
+            "artists": [["name": "Mili"], ["name": "塞壬唱片-MSR"]],
+            "album": ["name": "铁花飞"]
+        ]
+        let tieHuaCover: Object = [
+            "id": 9999999, "name": "铁花飞 （赤凤版）", "duration": 244800,
+            "artists": [["name": "d.m.kiana"]],
+            "album": ["name": "司凤音乐"]
+        ]
+        let tieHuaMixedArtist: Object = [
+            "provider": "apple", "kind": "song", "id": "library-i.tiehua",
+            "catalogId": "", "title": "铁花飞", "artist": "Monster Siren Records & Mili",
+            "duration": 242613, "album": "铁花飞"
+        ]
+        let tieHuaCrossLang: Object = [
+            "provider": "apple", "kind": "song", "id": "library-i.tiehua2",
+            "catalogId": "", "title": "铁花飞", "artist": "Monster Siren Records",
+            "duration": 242613, "album": "铁花飞"
+        ]
+        precondition(!LyricSources.sameRecording(tieHuaMixedArtist, candidate: tieHuaCover))
+        precondition(LyricSources.sameRecording(tieHuaMixedArtist, candidate: tieHuaSong))
+        precondition(LyricSources.sameRecording(tieHuaCrossLang, candidate: tieHuaSong))
+        for trackCase in [tieHuaMixedArtist, tieHuaCrossLang] {
+            let doc = try await LyricSources.load(trackCase) { request in
+                if request.url?.host == "lrclib.net" {
+                    throw URLError(.timedOut)
+                }
+                if request.url?.path == "/api/search/get/web" {
+                    return try JSONSerialization.data(withJSONObject: ["result": ["songs": [tieHuaCover, tieHuaSong]]])
+                }
+                if request.url?.path == "/api/song/lyric" {
+                    precondition(request.url?.query?.contains("id=3342981041") == true)
+                    return try JSONSerialization.data(withJSONObject: [
+                        "lrc": ["lyric": "[00:02.67]A frozen breath\n[00:05.87]A calloused hand"],
+                    ])
+                }
+                return nil
+            }
+            precondition(doc.text("source") == "netease")
+            precondition((doc["lines"] as? [Object])?.count == 2)
+        }
+        // 校验 C++ LyricsController 放行 source == "netease"，防止两侧白名单脱节。
+        let controllerSource = try String(contentsOfFile: "Qt/src/LyricsController.cpp", encoding: .utf8)
+        precondition(controllerSource.contains("doc[\"source\"] == \"netease\""),
+                     "LyricsController must allow netease lyric source returned by MusicKit")
         precondition(LyricFormats.lrc("", plain: "Sample")?.text("timing") == "none")
         print("MusicKit lyric source isolation, TTML, fallback and version checks passed")
     }
@@ -260,6 +359,7 @@ struct MusicKitChecks {
         try await checkMock()
 #endif
         checkQueueUpdates()
+        try await checkPrepareError6Recovery()
         try await checkLyrics()
         try await checkNeteaseImport()
         let recommendations = try await Resources.recommendations { path in
@@ -1003,6 +1103,129 @@ struct MusicKitChecks {
         }
         precondition(didThrowFavorite)
 
+        // 验证 q > 2048 前置校验。
+        let overlongInput = String(repeating: "a", count: PlaylistOutParser.maxQueryLength + 1)
+        var didRejectTooLong = false
+        do {
+            _ = try PlaylistOutParser.makeRequest(for: overlongInput)
+        } catch let error as ShareParseError {
+            didRejectTooLong = (error == .inputTooLong)
+        }
+        precondition(didRejectTooLong)
+
+        // 验证 HTTP 429 + Retry-After 与非播放器故障提示。
+        var didCatchRateLimit = false
+        do {
+            _ = try await PlaylistOutParser.fetchPlaylist(from: "https://music.163.com/playlist?id=1") { _ in
+                PlaylistOutParser.FetchResult(statusCode: 429, data: Data(), retryAfterSeconds: 45)
+            }
+        } catch let error as ShareParseError {
+            let desc = error.localizedDescription
+            didCatchRateLimit = (error == .rateLimited(45))
+                && desc.contains("Playlist Out")
+                && desc.contains("45")
+                && desc.contains("非播放器故障")
+        }
+        precondition(didCatchRateLimit)
+
+        // 验证 HTTP 502 上游异常区分。
+        var didCatchUpstream = false
+        do {
+            _ = try await PlaylistOutParser.fetchPlaylist(from: "https://music.163.com/playlist?id=1") { _ in
+                PlaylistOutParser.FetchResult(
+                    statusCode: 502,
+                    data: Data("{\"error\":{\"message\":\"upstream timeout\"}}".utf8)
+                )
+            }
+        } catch let error as ShareParseError {
+            let desc = error.localizedDescription
+            didCatchUpstream = (error == .upstreamFailure(502, "upstream timeout"))
+                && desc.contains("外部 Playlist Out 解析服务或源音乐平台")
+        }
+        precondition(didCatchUpstream)
+
+        // 验证批量 ISRC 预查仅触发一次且命中后跳过关键词检索。
+        final class BatchISRCTracker: @unchecked Sendable {
+            var batchCalls = 0
+            var searchCalls = 0
+            var capturedISRCs = [String]()
+        }
+        struct BatchISRCBackend: PlaylistImportBackend {
+            let tracker: BatchISRCTracker
+            let items: [String: [CatalogCandidate]]
+
+            func lookupByISRC(_ isrc: String) async throws -> [CatalogCandidate] {
+                preconditionFailure("Expected batch lookupByISRCs to be used instead of per-track lookupByISRC")
+            }
+
+            func lookupByISRCs(_ isrcs: [String]) async throws -> [String: [CatalogCandidate]] {
+                tracker.batchCalls += 1
+                tracker.capturedISRCs = isrcs
+                var out = [String: [CatalogCandidate]]()
+                for code in isrcs {
+                    if let hit = items[code] {
+                        out[code] = hit
+                    }
+                }
+                return out
+            }
+
+            func searchCatalog(query: String, limit: Int) async throws -> [CatalogCandidate] {
+                tracker.searchCalls += 1
+                return []
+            }
+
+            func existingFavoritesIndex(candidateCatalogIDs: [String]) async throws -> ExistingTrackIndex {
+                ExistingTrackIndex()
+            }
+
+            func addToFavorites(
+                candidates: [CatalogCandidate],
+                onProgress: @Sendable (Int, String) -> Void
+            ) async throws -> BatchWriteResult {
+                BatchWriteResult(succeededCount: candidates.count, failed: [])
+            }
+
+            func createPlaylistAndAdd(
+                name: String,
+                description: String,
+                candidates: [CatalogCandidate],
+                onProgress: @Sendable (Int, String) -> Void
+            ) async throws -> PlaylistWriteResult {
+                PlaylistWriteResult(playlistID: "library-p.batch", playlistName: name, succeededCount: candidates.count, failed: [])
+            }
+
+            func appendToPlaylist(
+                playlistID: String,
+                candidates: [CatalogCandidate],
+                onProgress: @Sendable (Int, String) -> Void
+            ) async throws -> BatchWriteResult {
+                BatchWriteResult(succeededCount: candidates.count, failed: [])
+            }
+        }
+        let isrcTracker = BatchISRCTracker()
+        let batchCand1 = CatalogCandidate(catalogId: "c1", title: "晴天", artistName: "周杰伦", isrc: "TWK970300103")
+        let batchCand2 = CatalogCandidate(catalogId: "c2", title: "七里香", artistName: "周杰伦", isrc: "TWK970400201")
+        let batchBackend = BatchISRCBackend(
+            tracker: isrcTracker,
+            items: ["TWK970300103": [batchCand1], "TWK970400201": [batchCand2]]
+        )
+        let batchPlaylist = ParsedPlaylist(
+            playlistId: "batch",
+            name: "批量ISRC",
+            declaredTrackCount: 2,
+            tracks: [
+                SourceTrack(sourceId: "1", title: "晴天", artists: ["周杰伦"], isrc: "twk970300103"),
+                SourceTrack(sourceId: "2", title: "七里香", artists: ["周杰伦"], isrc: "TWK970400201"),
+            ],
+            isTruncated: false
+        )
+        let batchReport = try await PlaylistImporter.run(playlist: batchPlaylist, target: .favorites, backend: batchBackend)
+        precondition(batchReport.writtenCount == 2)
+        precondition(isrcTracker.batchCalls == 1)
+        precondition(isrcTracker.capturedISRCs == ["TWK970300103", "TWK970400201"])
+        precondition(isrcTracker.searchCalls == 0)
+
         try checkManualImportAddContract()
         print("PlaylistOut parser, track matcher and playlist importer checks passed")
     }
@@ -1028,14 +1251,29 @@ struct MusicKitChecks {
         if catalog.contains("method: String? = nil") || catalog.contains("httpMethod = method") {
             violations.append("Catalog.swift exposes arbitrary HTTP method (e.g. PUT) through MusicDataRequest")
         }
-        if libraryWrites.contains("/v1/me/ratings/songs/") || libraryWrites.contains("method: \"PUT\"") {
+        if libraryWrites.contains("method: \"PUT\"") || libraryWrites.contains("httpMethod = \"PUT\"") {
             violations.append("LibraryWrites.swift falls back to PUT /v1/me/ratings/songs/ which masks /v1/me/favorites errors")
+        }
+        if !libraryWrites.contains("Catalog.delete(\"/v1/me/ratings/songs/") {
+            violations.append("LibraryWrites.swift must unfavorite songs via Catalog.delete(\"/v1/me/ratings/songs/...\")")
         }
         if backend.contains("/v1/me/ratings/songs/") || backend.contains("method: \"PUT\"") {
             violations.append("AppleMusicImportBackend.swift falls back to PUT /v1/me/ratings/songs/")
         }
         if !libraryWrites.contains("/v1/me/library/playlists/") {
             violations.append("LibraryWrites.swift /playlist/tracks add does not append via REST /v1/me/library/playlists/.../tracks before library.add")
+        }
+        if !libraryWrites.contains("values[\"addToLibrary\"] as? Bool == true") {
+            violations.append("LibraryWrites.swift must gate POST /v1/me/library behind the addToLibrary preference")
+        }
+        if !backend.contains("addFavoriteSongsToLibrary") || !backend.contains("addPlaylistSongsToLibrary") {
+            violations.append("AppleMusicImportBackend.swift must gate POST /v1/me/library behind explicit library settings")
+        }
+        if !libraryWrites.contains("MusicLibraryRequest<Playlist>") || !libraryWrites.contains("library.add(") {
+            violations.append("LibraryWrites.swift must retain native MusicLibraryRequest<Playlist> and library.add fallback")
+        }
+        if !backend.contains("library.add(") || !backend.contains("/v1/me/library/playlists/") {
+            violations.append("AppleMusicImportBackend.swift must prefer REST /v1/me/library/playlists/ and retain native library.add fallback")
         }
         if libraryWrites.contains("pid.dropFirst(8)") {
             violations.append("LibraryWrites.swift strips the library- prefix from pid by a fixed length instead of Resources.rawPlaylistID")
@@ -1053,5 +1291,169 @@ struct MusicKitChecks {
             fputs("FAIL: manual import add regression detected:\n- " + violations.joined(separator: "\n- ") + "\n", stderr)
             exit(1)
         }
+    }
+
+    /// 验证 prepareToPlay 错误码 6 的切歌竞态与分层恢复契约。
+    private static func checkPrepareError6Recovery() async throws {
+        let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        let playbackURL = root.appendingPathComponent("Qt/appstore/MusicKit/Playback.swift")
+        let playbackSource = try String(contentsOf: playbackURL, encoding: .utf8)
+
+        var violations = [String]()
+        if let loadRange = playbackSource.range(of: "func load(") {
+            let afterLoad = playbackSource[loadRange.upperBound...]
+            let snippet = String(afterLoad.prefix(240))
+            if snippet.contains("stop()") && !snippet.contains("resetSession(stopPlayer: false)") {
+                violations.append("Playback.load() clears queue via stop() before replacing queue on track switch")
+            }
+            if !snippet.contains("resetSession(stopPlayer: false)") {
+                violations.append("Playback.load() must call resetSession(stopPlayer: false)")
+            }
+            if !playbackSource.contains("PlaybackFailure.prepareWithRetry(") {
+                violations.append("Playback.load() does not use PlaybackFailure.prepareWithRetry for transient code 6 recovery")
+            }
+        } else {
+            violations.append("Playback.swift missing func load(")
+        }
+        if !violations.isEmpty {
+            fputs("FAIL: prepare error 6 contract violation:\n- " + violations.joined(separator: "\n- ") + "\n", stderr)
+            exit(1)
+        }
+
+        let directError6 = NSError(domain: "MPMusicPlayerControllerErrorDomain", code: 6)
+        let wrappedError6 = NSError(
+            domain: "MusicKitErrorDomain",
+            code: 99,
+            userInfo: [NSUnderlyingErrorKey: directError6]
+        )
+        let otherError = NSError(domain: "Other", code: 6)
+        let catalogOnlyTrack: Object = ["id": "123"]
+        let linkedTrack: Object = ["id": "123", "libraryId": "i.pr1"]
+        let libraryOnlyTrack: Object = ["id": "library-i.private"]
+
+        precondition(PlaybackFailure.isPrepareError6(directError6))
+        precondition(PlaybackFailure.isPrepareError6(wrappedError6))
+        precondition(!PlaybackFailure.isPrepareError6(otherError))
+        precondition(PlaybackFailure.canRetryCatalog(wrappedError6, track: linkedTrack))
+
+        precondition(
+            PlaybackFailure.prepareRetrySteps(for: directError6, track: catalogOnlyTrack)
+                == [.reinstallCurrent(delayMs: 150), .refreshCatalog(delayMs: 350, preferNativeCatalog: true)]
+        )
+        precondition(
+            PlaybackFailure.prepareRetrySteps(for: directError6, track: linkedTrack)
+                == [.refreshCatalog(delayMs: 150, preferNativeCatalog: false),
+                    .refreshCatalog(delayMs: 350, preferNativeCatalog: true)]
+        )
+        precondition(
+            PlaybackFailure.prepareRetrySteps(for: directError6, track: libraryOnlyTrack)
+                == [.reinstallCurrent(delayMs: 150), .refreshLibrary(delayMs: 350)]
+        )
+        precondition(PlaybackFailure.prepareRetrySteps(for: otherError, track: catalogOnlyTrack).isEmpty)
+
+        // 场景 1：纯目录歌曲瞬态 code=6，首次 reinstallCurrent 后恢复。
+        var calls = 0
+        var recordedSteps = [PlaybackFailure.PrepareRetryAction]()
+        var sleeps = [Int]()
+        try await PlaybackFailure.prepareWithRetry(
+            track: catalogOnlyTrack,
+            sleep: { sleeps.append($0) },
+            prepare: {
+                calls += 1
+                if calls == 1 {
+                    throw directError6
+                }
+            },
+            applyStep: { recordedSteps.append($0) }
+        )
+        precondition(calls == 2 && sleeps == [150] && recordedSteps == [.reinstallCurrent(delayMs: 150)])
+
+        // 场景 2：纯目录歌曲缓存失效连续两次 code=6，第二次 refreshCatalog(preferNativeCatalog: true) 恢复。
+        calls = 0
+        recordedSteps = []
+        sleeps = []
+        try await PlaybackFailure.prepareWithRetry(
+            track: catalogOnlyTrack,
+            sleep: { sleeps.append($0) },
+            prepare: {
+                calls += 1
+                if calls <= 2 {
+                    throw directError6
+                }
+            },
+            applyStep: { recordedSteps.append($0) }
+        )
+        precondition(
+            calls == 3
+                && sleeps == [150, 350]
+                && recordedSteps == [.reinstallCurrent(delayMs: 150),
+                                     .refreshCatalog(delayMs: 350, preferNativeCatalog: true)]
+        )
+
+        // 场景 3：带 libraryId 歌曲嵌套 code=6，切换目录源后恢复。
+        calls = 0
+        recordedSteps = []
+        try await PlaybackFailure.prepareWithRetry(
+            track: linkedTrack,
+            sleep: { _ in },
+            prepare: {
+                calls += 1
+                if calls == 1 {
+                    throw wrappedError6
+                }
+            },
+            applyStep: { recordedSteps.append($0) }
+        )
+        precondition(calls == 2 && recordedSteps == [.refreshCatalog(delayMs: 150, preferNativeCatalog: false)])
+
+        // 场景 4：非 code=6 错误不重试，直接抛出 PlaybackFailure(stage: .prepare)。
+        calls = 0
+        recordedSteps = []
+        do {
+            try await PlaybackFailure.prepareWithRetry(
+                track: catalogOnlyTrack,
+                sleep: { _ in },
+                prepare: {
+                    calls += 1
+                    throw otherError
+                },
+                applyStep: { recordedSteps.append($0) }
+            )
+            preconditionFailure("Expected non-code-6 error to throw")
+        } catch let failure as PlaybackFailure {
+            precondition(failure.stage == .prepare && failure.code == 6 && calls == 1 && recordedSteps.isEmpty)
+        }
+
+        // 场景 5：重试途中取消，必须立即抛出 CancellationError。
+        do {
+            try await PlaybackFailure.prepareWithRetry(
+                track: catalogOnlyTrack,
+                sleep: { _ in throw CancellationError() },
+                prepare: { throw directError6 },
+                applyStep: { _ in preconditionFailure("Cancelled retry must not apply step") }
+            )
+            preconditionFailure("Expected CancellationError")
+        } catch is CancellationError {
+        }
+
+        // 场景 6：所有重试耗尽仍为 code=6，抛出 PlaybackFailure(stage: .prepare, code: 6)。
+        calls = 0
+        recordedSteps = []
+        do {
+            try await PlaybackFailure.prepareWithRetry(
+                track: catalogOnlyTrack,
+                sleep: { _ in },
+                prepare: {
+                    calls += 1
+                    throw directError6
+                },
+                applyStep: { recordedSteps.append($0) }
+            )
+            preconditionFailure("Expected exhausted retries to throw")
+        } catch let failure as PlaybackFailure {
+            precondition(failure.stage == .prepare && failure.code == 6 && calls == 3 && recordedSteps.count == 2)
+        }
+
+        print("MusicKit prepare error 6 recovery checks passed")
     }
 }

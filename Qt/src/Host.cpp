@@ -6,6 +6,9 @@
 #if RHINE_DSP
 #include "DspSettings.h"
 #endif
+#if RHINE_REHEARSAL
+#include "RehearsalFiles.h"
+#endif
 #if RHINE_SENTRY
 #include "SentryTelemetry.h"
 #endif
@@ -732,8 +735,12 @@ void Host::requestJson(QString route, QJsonObject values, JsonReply callback) {
                                 [owner = QPointer(this), callback = std::move(callback), trace, session,
                                  serial, read](QJsonObject body) {
                                     if (owner && !owner->stopped) {
+                                        QElapsedTimer callbackTimer;
+                                        if (trace) {
+                                            callbackTimer.start();
+                                        }
                                         owner->appleResponses.finish(owner->cacheManager(), read, body);
-                                        if (trace && session == owner->playbackDiagnostics.session()) {
+                                        if (owner && trace && session == owner->playbackDiagnostics.session()) {
                                             owner->recordPlaybackDiagnostic(
                                                 "request-finish", {{"operation", 1},
                                                                    {"requestSerial", serial},
@@ -746,6 +753,13 @@ void Host::requestJson(QString route, QJsonObject values, JsonReply callback) {
                                                      QStringLiteral("Apple Music 响应无效"));
                                         } else {
                                             callback({{"body", body}}, {});
+                                        }
+                                        if (owner && trace && session == owner->playbackDiagnostics.session()) {
+                                            owner->recordPlaybackDiagnostic(
+                                                "request-callback",
+                                                {{"operation", 1},
+                                                 {"requestSerial", serial},
+                                                 {"callbackDurationMs", callbackTimer.nsecsElapsed() / 1e6}});
                                         }
                                     }
                                 });
@@ -1746,7 +1760,8 @@ QImage Host::image(const QString &key) const {
     }
     // 质量徽章由插件 manifest quality.badges 指向插件内相对资产；core 不写平台文件名。
     static const QRegularExpression qualityKey("^quality:([a-z0-9-]{1,40}):([A-Za-z0-9_-]{1,40})$");
-    const auto match = qualityKey.match(key);
+    const auto match = key.startsWith(QLatin1String("quality:")) ? qualityKey.match(key)
+                                                                 : QRegularExpressionMatch{};
     if (match.hasMatch()) {
         static QCache<QString, QImage> badges(32);
         if (auto cached = badges.object(key)) {
@@ -1864,8 +1879,34 @@ bool Host::mediaLoad(QString url, bool alternative, double position, bool paused
     return mediaLoadWithCache(std::move(url), alternative, position, paused, {});
 }
 
+#if RHINE_REHEARSAL
+// 仅已验证的临时混音可按本地文件打开。原来源、账号和音频缓存保持不变。
+bool Host::loadContinuousMix(const QString &path, const QString &preset, double position, bool paused,
+                             double pendingFraction) {
+    const auto file = RehearsalFiles::continuousFile(path, preset);
+    if (remote || file.isEmpty()) {
+        return false;
+    }
+    if (pendingFraction >= 0.) {
+        // 原曲未提供时长时，先从已完成的整曲清单换算时间，再启动解码器。
+        const auto manifest = RehearsalFiles::manifestPath(QFileInfo(file).dir().filePath("manifest.json"));
+        // The manifest includes activity for the entire song. Use the same bounded reader as the queue.
+        if (manifest.isEmpty()) {
+            return false;
+        }
+        const auto duration = RehearsalFiles::readObject(manifest)["durationMs"].toDouble();
+        if (duration <= 0.) {
+            return false;
+        }
+        position = duration * pendingFraction;
+    }
+    ensureAudioPlayer();
+    return audio->load(QUrl::fromLocalFile(file).toString(), offline, false, "local", position, paused);
+}
+#endif
+
 bool Host::mediaLoadWithCache(QString url, bool alternative, double position, bool paused,
-                              AudioPlayer::CacheOptions cacheOptions) {
+                              AudioPlayer::CacheOptions cacheOptions, double initialFraction) {
 #ifdef RHINE_MUSICKIT
     return false;
 #endif
@@ -1882,13 +1923,13 @@ bool Host::mediaLoadWithCache(QString url, bool alternative, double position, bo
 #if RHINE_SENTRY
     auto *trace = RhineSentry::beginPlaybackPreparation();
     const bool prepared =
-        audio->load(url, offline, alternative, provider, position, paused, std::move(cacheOptions));
+        audio->load(url, offline, alternative, provider, position, paused, std::move(cacheOptions), initialFraction);
     lastMediaLoad = prepared ? MediaLoadFailure::None : audio->lastLoadFailure();
     RhineSentry::finishPlaybackPreparation(trace, prepared);
     return prepared;
 #else
     const bool prepared =
-        audio->load(url, offline, alternative, provider, position, paused, std::move(cacheOptions));
+        audio->load(url, offline, alternative, provider, position, paused, std::move(cacheOptions), initialFraction);
     lastMediaLoad = prepared ? MediaLoadFailure::None : audio->lastLoadFailure();
     return prepared;
 #endif
@@ -1959,6 +2000,14 @@ void Host::mediaControl(QString action, double value) {
     emit mediaChanged();
 }
 void Host::mediaMetadata(QString title, QString artist, QString album, const QString &coverUrl) {
+#if defined(Q_OS_IOS) && defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK)
+    // ApplicationMusicPlayer 自行维护锁屏信息，平台没有文件消费者。缓存命中时
+    // refreshMediaCover 会在调用栈内完成 PNG 编码和落盘，整个分支都无需执行。
+    Q_UNUSED(title);
+    Q_UNUSED(artist);
+    Q_UNUSED(album);
+    Q_UNUSED(coverUrl);
+#else
     mediaTitle = title.left(256);
     mediaArtist = artist.left(256);
     mediaAlbum = album.left(256);
@@ -1967,6 +2016,7 @@ void Host::mediaMetadata(QString title, QString artist, QString album, const QSt
         refreshMediaCover();
     }
     lastMediaUpdate = 0;
+#endif
 }
 
 /** 把当前曲目的封面取到本地（系统媒体控件的 artwork 需要真实文件/位图，不能是远端地址）。
@@ -2036,11 +2086,13 @@ QVariantMap Host::platformMediaReport() const {
 }
 
 void Host::pushMediaState() {
+#if !defined(Q_OS_IOS) || !defined(RHINE_MUSICKIT) || defined(USE_MUSICKIT_MOCK)
     if (remote || offline) {
         return;
     }
     lastMediaUpdate = QDateTime::currentMSecsSinceEpoch();
     platformMediaInfo(mediaTitle, mediaArtist, mediaAlbum, platformMediaReport(), mediaCoverPath);
+#endif
 }
 
 QVariantMap Host::mediaState() const {
@@ -2052,11 +2104,13 @@ QVariantMap Host::mediaState() const {
 #else
     auto state = audio ? audio->state() : QVariantMap();
 #endif
+#if !defined(Q_OS_IOS) || !defined(RHINE_MUSICKIT) || defined(USE_MUSICKIT_MOCK)
     auto now = QDateTime::currentMSecsSinceEpoch();
     if (!offline && now - lastMediaUpdate >= 1000) {
         lastMediaUpdate = now;
         platformMediaInfo(mediaTitle, mediaArtist, mediaAlbum, platformMediaReport(), mediaCoverPath);
     }
+#endif
     return state;
 }
 void Host::copy(QString text) {
@@ -2216,6 +2270,7 @@ const QStringList &preferenceKeys() {
 #endif
         "archive-tutorial",
         "detail-autoplay",
+        "resume-playback",
         "skip-detail-on-switch",
         "archive-disc-action",
         "archive-disc-double-click-action",
@@ -2228,9 +2283,11 @@ const QStringList &preferenceKeys() {
         "single-play-mode",
         "disc-rotation",
         "case-appearance",
+        "modern-player-bar",
         "scene-enhancement",
         "play-button-style",
         "taskbar-title",
+        "song-id",
         "ui-sounds",
         "text-scale",
         "archive-mask-strength",
@@ -2292,6 +2349,8 @@ const QStringList &preferenceKeys() {
 #if defined(Q_OS_MACOS) || defined(Q_OS_IOS) || defined(Q_OS_WIN)
         "apple-smart-transition",
 #endif
+        "apple-add-playlist-songs",
+        "apple-add-favorite-songs",
         "provider",
         "lyrics-cache",
         "lyrics-blur",

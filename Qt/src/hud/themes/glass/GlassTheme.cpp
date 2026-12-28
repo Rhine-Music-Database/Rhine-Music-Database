@@ -15,8 +15,10 @@ QJsonArray tint(QJsonArray color, double alpha) {
 
 QRectF header(const Context &ui, const QRectF &title, const QString &id, bool favorite) {
     const auto width = title.width() - (favorite ? 52 : 0);
-    ui.canvas.text(ui.canvas.fit("ID · " + id, 11, width, "regular"), title.x(), title.y() - 21, 11,
-                   "regular", tint(ui.colors.ink, .68));
+    if (!id.isEmpty()) {
+        ui.canvas.text(ui.canvas.fit("ID · " + id, 11, width, "regular"), title.x(), title.y() - 21, 11,
+                       "regular", tint(ui.colors.ink, .68));
+    }
     const QRectF rect(title.right() - 42, title.y() - 2, 42, 42);
     if (favorite) {
         ui.canvas.rounded(rect, 21, tint(ui.colors.ink, .09));

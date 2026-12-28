@@ -608,7 +608,8 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
             {"project-rhine", "https://github.com/LBEILC/RhineLabUI"},
             {"project-lyricsx", "https://github.com/MxIris-LyricsX-Project/LyricsX"},
             {"project-lyricskit", "https://github.com/MxIris-LyricsX-Project/LyricsKit"},
-            {"project-lyrimuse", "https://github.com/Yudaotor/lyrimuse"}};
+            {"project-lyrimuse", "https://github.com/Yudaotor/lyrimuse"},
+            {"project-playlistout", "https://github.com/LengxiQwQ/playlistout"}};
         if (links.contains(name)) {
             m_host->open(links[name]);
         }

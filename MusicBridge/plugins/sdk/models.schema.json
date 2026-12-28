@@ -485,6 +485,9 @@
                 "trial": {
                     "type": "boolean"
                 },
+                "rehearsalAnalysis": {
+                    "type": "boolean"
+                },
                 "restriction": {
                     "type": "string",
                     "maxLength": 500
@@ -673,6 +676,9 @@
                     "type": "boolean"
                 },
                 "playback": {
+                    "type": "boolean"
+                },
+                "rehearsalAnalysis": {
                     "type": "boolean"
                 },
                 "preview": {

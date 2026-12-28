@@ -9,6 +9,7 @@ if (fs.existsSync('.appstore.local')) process.loadEnvFile('.appstore.local');
 const env = process.env;
 if ([env.USE_MUSICKIT_MOCK, env.USE_MUSICKIT_LOCAL, env.RHINE_ECHO_SIREN_TEST].some(
     flag => flag && !['0', 'OFF'].includes(flag))) throw new Error('Live MusicKit only');
+env.RHINE_PRIVACY_URL = env.RHINE_PRIVACY_URL || 'https://github.com/Rhine-Music-Database/Rhine-Music-Database/blob/main/docs/PRIVACY.md';
 for (const name of ['DEVELOPMENT_TEAM', 'PRODUCT_BUNDLE_IDENTIFIER', 'MARKETING_VERSION',
     'CURRENT_PROJECT_VERSION', 'RHINE_PRIVACY_URL']) {
     if (!env[name]) throw new Error('Missing ' + name);

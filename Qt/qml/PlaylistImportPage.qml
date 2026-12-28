@@ -564,10 +564,22 @@ Item {
 
                 Text {
                     Layout.fillWidth: true
-                    text: "仅解析公开歌单的文字元数据（通过 PlaylistOut），无需登录源平台账号。"
+                    text: "歌单链接将直接发往第三方公共解析服务 playlistout-api.lengxiqwq.com（由开源项目 Playlist Out 提供），仅解析公开歌单文字元数据，不上传 Apple 凭据或源平台账号。"
                     color: root.inkSecondary
                     font.pixelSize: 12
                     wrapMode: Text.WordWrap
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: "开源服务来源：github.com/LengxiQwQ/playlistout ↗"
+                    color: root.accentText
+                    font.pixelSize: 12
+                    elide: Text.ElideRight
+
+                    TapHandler {
+                        onTapped: Qt.openUrlExternally("https://github.com/LengxiQwQ/playlistout")
+                    }
                 }
             }
         }

@@ -36,6 +36,11 @@ ApplicationWindow {
     }
     property bool controlsReady: false
     readonly property bool dark: rhine.state.dark === true
+    readonly property var rehearsal: typeof rhineRehearsal !== "undefined" ? rhineRehearsal : null
+    readonly property bool rehearsalOpen: rehearsal !== null && rehearsal.opened && rehearsal.ready && rhineMv.rehearsalActive
+    readonly property bool stageRequested: rehearsalOpen && rehearsal.stage && !rhineMv.wallpaperActive
+    readonly property bool stageVisible: stageRequested && width >= height
+    readonly property bool compactStage: stageVisible && height < 640
     readonly property bool fullscreen: visibility === Window.FullScreen
     property bool controlsVisible: true
     readonly property bool customChrome: Qt.platform.os === "windows" && !fullscreen
@@ -63,6 +68,8 @@ ApplicationWindow {
     palette.highlight: gold
     onClosing: function (close) {
         close.accepted = false;
+        if (stageRequested)
+            root.rehearsal.stage = false;
         if (rhineMv.wallpaperActive)
             root.hide();
         else
@@ -281,12 +288,20 @@ ApplicationWindow {
             RowLayout {
                 spacing: 10
                 Label {
-                    text: "MUSIC VIDEO"
+                    text: root.stageVisible ? (root.width < 760 ? "K 歌" : "KARAOKE") : "MUSIC VIDEO"
+                    elide: Text.ElideRight
+                    Layout.minimumWidth: 0
                     color: root.ink
                     font.pixelSize: root.fullscreen || root.width < 820 ? 20 : 26
                     font.weight: Font.DemiBold
                     font.letterSpacing: 1
                     Layout.fillWidth: true
+                }
+                TerminalButton {
+                    objectName: "mvKaraokeStage"
+                    visible: root.rehearsalOpen && !rhineMv.wallpaper && root.width >= root.height && (root.stageVisible || !root.rehearsal.compact)
+                    text: root.stageVisible ? (root.width < 760 ? "隐藏舞台" : "隐藏歌词与音高") : "K 歌舞台"
+                    onClicked: root.rehearsal.stage = !root.stageVisible
                 }
                 TerminalButton {
                     visible: !rhineMv.wallpaper
@@ -352,12 +367,7 @@ ApplicationWindow {
                 }
                 TerminalButton {
                     text: rhineMv.wallpaperActive ? "隐藏设置" : root.width < 820 ? "×" : "关闭 MV"
-                    onClicked: {
-                        if (rhineMv.wallpaperActive)
-                            root.hide();
-                        else
-                            rhineMv.enabled = false;
-                    }
+                    onClicked: root.close()
                 }
             }
             Label {
@@ -453,7 +463,7 @@ ApplicationWindow {
             anchors.centerIn: parent
             width: Math.min(500, parent.width - 56)
             spacing: 18
-            visible: !rhineMv.ready || rhineMv.wallpaperActive
+            visible: !root.stageRequested && (!rhineMv.ready || rhineMv.wallpaperActive)
             Label {
                 text: rhineMv.wallpaperActive && rhineMv.ready ? "DESKTOP VIDEO" : "VIDEO STANDBY"
                 color: root.ink
@@ -473,6 +483,35 @@ ApplicationWindow {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: "重新查找 MV"
                 onClicked: rhineMv.retry()
+            }
+        }
+        Loader {
+            anchors.fill: parent
+            readonly property bool requested: root.stageVisible
+            Component.onCompleted: if (requested) syncSource()
+            onRequestedChanged: syncSource()
+            function syncSource() {
+                if (!requested) {
+                    source = "";
+                    return;
+                }
+                if (source.toString() !== "")
+                    return;
+                setSource("RehearsalStage.qml", {
+                    session: root.rehearsal,
+                    fontName: Qt.binding(() => root.font.family),
+                    hasVideo: Qt.binding(() => video.visible)
+                });
+            }
+        }
+        Label {
+            anchors.centerIn: parent
+            visible: root.stageRequested && !root.stageVisible
+            text: "K 歌舞台仅支持横屏，请拉宽窗口"
+            color: root.ink
+            padding: 12
+            background: Rectangle {
+                color: root.panelColor
             }
         }
     }
@@ -545,8 +584,15 @@ ApplicationWindow {
                     color: root.muted
                     font.pixelSize: 12
                 }
+                TerminalButton {
+                    objectName: "mvKaraokeMic"
+                    visible: root.stageRequested && (root.stageVisible || root.rehearsal.audio.mic)
+                    text: root.stageRequested && root.rehearsal.audio.mic ? "关闭麦克风" : "开启麦克风"
+                    onClicked: root.rehearsal.audio.mic = !root.rehearsal.audio.mic
+                }
             }
             RowLayout {
+                visible: !root.compactStage
                 spacing: 24
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -624,11 +670,13 @@ ApplicationWindow {
                 }
             }
             Rectangle {
+                visible: !root.compactStage
                 Layout.fillWidth: true
-                height: 1
+                implicitHeight: 1
                 color: root.faint
             }
             RowLayout {
+                visible: !root.compactStage
                 spacing: 8
                 Label {
                     Layout.fillWidth: true

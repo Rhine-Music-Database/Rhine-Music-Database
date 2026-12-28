@@ -111,6 +111,14 @@ QString MusicLibrary::archivePlaybackKey() const {
                                                                                      : QString{};
 }
 
+bool MusicLibrary::isCurrentPlaybackTrack(const QJsonObject &item) const {
+    if (player.current.isEmpty() || item.isEmpty()) {
+        return false;
+    }
+    const auto itemId = PlaybackQueue::identity(item);
+    return !itemId.isEmpty() && itemId == PlaybackQueue::identity(player.current);
+}
+
 bool MusicLibrary::archiveSelectionIsPlaybackSource() const {
     return !player.current.isEmpty() && isArchivePlaybackFolder(directory);
 }
@@ -1535,7 +1543,8 @@ bool MusicLibrary::archiveMoveDetailTrack(int step, TrackAction action) {
                 return playDirectoryIndex(target);
             }
             if (action == TrackAction::Details &&
-                SettingsSchema::isDetailAutoplayEnabled(host->preference("detail-autoplay"))) {
+                SettingsSchema::isDetailAutoplayEnabled(host->preference("detail-autoplay")) &&
+                !isCurrentPlaybackTrack(songs.at(target).toObject())) {
                 playDirectoryIndex(target);
             }
             return true;
@@ -1678,7 +1687,8 @@ bool MusicLibrary::selectArchiveTrack(qint64 index, TrackAction action, bool cyc
         if (!wantsSongDetails) {
             loadSongWiki();
         }
-        if (SettingsSchema::isDetailAutoplayEnabled(host->preference("detail-autoplay"))) {
+        if (SettingsSchema::isDetailAutoplayEnabled(host->preference("detail-autoplay")) &&
+            !isCurrentPlaybackTrack(item)) {
             playDirectoryIndex(target);
         }
     } else if (action == TrackAction::Play) {

@@ -24,10 +24,11 @@ function check(system, expected, env = {}, error) {
 }
 
 test('community platform limits and npm overrides', () => {
-    check('Windows', 'DSP;UPDATER;SENTRY;SQL_CACHE;D3D12_BACKEND;FIDELITYFX');
-    check('Linux', 'UPDATER;SQL_CACHE;FIDELITYFX', { RHINE_ENABLE_SENTRY: 'ON', RHINE_ENABLE_DSP: 'ON' });
+    check('Windows', 'DSP;UPDATER;SENTRY;SQL_CACHE;D3D12_BACKEND;FIDELITYFX;REHEARSAL');
+    check('Linux', 'UPDATER;SQL_CACHE;FIDELITYFX;REHEARSAL', { RHINE_ENABLE_SENTRY: 'ON', RHINE_ENABLE_DSP: 'ON' });
     for (const system of ['Darwin', 'iOS']) {
-        check(system, 'DSP;UPDATER;SENTRY;SQL_CACHE', {
+        check(system, 'DSP;UPDATER;SENTRY;SQL_CACHE' + (system === 'Darwin' ? ';REHEARSAL' : ''), {
+            RHINE_ENABLE_REHEARSAL: 'ON',
             RHINE_ENABLE_FIDELITYFX: 'ON',
             RHINE_ENABLE_D3D12_BACKEND: 'ON',
         });
@@ -36,6 +37,7 @@ test('community platform limits and npm overrides', () => {
         RHINE_ENABLE_FIDELITYFX: 'OFF',
         RHINE_ENABLE_DSP: 'OFF',
         RHINE_ENABLE_SQL_CACHE: 'OFF',
+        RHINE_ENABLE_REHEARSAL: 'OFF',
         RHINE_ENABLE_D3D12_BACKEND: 'OFF',
     });
     check('Linux', '', { RHINE_DISTRIBUTION: 'unknown' }, /Unsupported RHINE_DISTRIBUTION/);
@@ -95,4 +97,15 @@ test('MusicKit test modes cannot be mixed or shipped', () => {
         assert.notEqual(result.status, 0);
         assert.match(result.stderr, message);
     }
+});
+
+test('App Store default privacy policy URL is valid HTTPS', () => {
+    const expected = 'https://github.com/Rhine-Music-Database/Rhine-Music-Database/blob/main/docs/PRIVACY.md';
+    const iosCmake = fs.readFileSync(path.resolve(__dirname, '../Qt/IOS.cmake'), 'utf8');
+    const urlMatch = iosCmake.match(/set\(RHINE_PRIVACY_URL "([^"]+)" CACHE STRING/);
+    assert.ok(urlMatch, 'Qt/IOS.cmake must define default RHINE_PRIVACY_URL');
+    assert.equal(urlMatch[1], expected);
+    assert.match(urlMatch[1], /^https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9_/%.~-]*$/);
+    const example = fs.readFileSync(path.resolve(__dirname, '../.appstore.local.example'), 'utf8');
+    assert.ok(example.includes(`RHINE_PRIVACY_URL=${expected}`));
 });

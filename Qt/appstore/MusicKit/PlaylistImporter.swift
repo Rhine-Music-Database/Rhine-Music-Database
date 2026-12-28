@@ -99,6 +99,7 @@ struct ImportReport: Sendable {
 
 protocol PlaylistImportBackend: Sendable {
     func lookupByISRC(_ isrc: String) async throws -> [CatalogCandidate]
+    func lookupByISRCs(_ isrcs: [String]) async throws -> [String: [CatalogCandidate]]
     func searchCatalog(query: String, limit: Int) async throws -> [CatalogCandidate]
     func existingFavoritesIndex(candidateCatalogIDs: [String]) async throws -> ExistingTrackIndex
     func addToFavorites(
@@ -121,6 +122,23 @@ protocol PlaylistImportBackend: Sendable {
 extension PlaylistImportBackend {
     func lookupByISRC(_ isrc: String) async throws -> [CatalogCandidate] {
         return []
+    }
+
+    func lookupByISRCs(_ isrcs: [String]) async throws -> [String: [CatalogCandidate]] {
+        var grouped = [String: [CatalogCandidate]]()
+        var seen = Set<String>()
+        for raw in isrcs {
+            try Task.checkCancellation()
+            let code = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            guard !code.isEmpty, seen.insert(code).inserted else {
+                continue
+            }
+            let hits = try await lookupByISRC(code)
+            if !hits.isEmpty {
+                grouped[code] = hits
+            }
+        }
+        return grouped
     }
 }
 
@@ -223,6 +241,29 @@ enum PlaylistImporter {
         let uniqueSources = sourceDedup.unique
         let sourceDuplicates = sourceDedup.duplicates
 
+        // 优先对所有带 ISRC 的源曲目做一次批量预查，显著减少大歌单对 Apple Music 的请求次数。
+        var uniqueISRCs = [String]()
+        var seenISRCs = Set<String>()
+        for source in uniqueSources {
+            let code = source.isrc.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            if !code.isEmpty, seenISRCs.insert(code).inserted {
+                uniqueISRCs.append(code)
+            }
+        }
+        let preloadedISRC: [String: [CatalogCandidate]]?
+        if !uniqueISRCs.isEmpty {
+            do {
+                preloadedISRC = try await backend.lookupByISRCs(uniqueISRCs)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // 批量 ISRC 预查失败时回退到单曲检索流程，不阻断导入。
+                preloadedISRC = nil
+            }
+        } else {
+            preloadedISRC = [:]
+        }
+
         // 使用有界并发（最多 3 路）执行多阶段检索，同时按原始索引收集以保持歌单顺序。
         var indexedDecisions = [(index: Int, source: SourceTrack, decision: MatchDecision)]()
         indexedDecisions.reserveCapacity(uniqueSources.count)
@@ -241,7 +282,11 @@ enum PlaylistImporter {
                 nextIndex += 1
                 group.addTask {
                     try Task.checkCancellation()
-                    let decision = try await matchTrack(source, backend: backend)
+                    let decision = try await matchTrack(
+                        source,
+                        preloadedISRC: preloadedISRC,
+                        backend: backend
+                    )
                     return (index, source, decision)
                 }
             }
@@ -486,26 +531,33 @@ enum PlaylistImporter {
 
     private static func matchTrack(
         _ source: SourceTrack,
+        preloadedISRC: [String: [CatalogCandidate]]?,
         backend: any PlaylistImportBackend
     ) async throws -> MatchDecision {
-        // 优先走 ISRC 精确反查：若返回可播放且版本一致的曲目，直接以高置信度命中。
+        // 优先走 ISRC 精确反查：批量预查可用时直接命中缓存结果，未预查时回退单条 lookupByISRC。
         let normalizedISRC = source.isrc.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         if !normalizedISRC.isEmpty {
             let sourceVersions = TrackMatcher.extractVersionTags(from: source.title)
-            do {
-                let isrcCandidates = try await backend.lookupByISRC(normalizedISRC)
-                if let exact = isrcCandidates.first(where: { candidate in
-                    !candidate.catalogId.isEmpty
-                        && !candidate.catalogId.hasPrefix("library-")
-                        && candidate.isPlayable
-                        && TrackMatcher.extractVersionTags(from: candidate.title) == sourceVersions
-                }) {
-                    return .matched(exact, confidence: .high, score: 1.0)
+            let isrcCandidates: [CatalogCandidate]
+            if let preloadedISRC {
+                isrcCandidates = preloadedISRC[normalizedISRC] ?? []
+            } else {
+                do {
+                    isrcCandidates = try await backend.lookupByISRC(normalizedISRC)
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    // ISRC 查询失败不影响后续关键词检索回退。
+                    isrcCandidates = []
                 }
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                // ISRC 查询失败不影响后续关键词检索回退。
+            }
+            if let exact = isrcCandidates.first(where: { candidate in
+                !candidate.catalogId.isEmpty
+                    && !candidate.catalogId.hasPrefix("library-")
+                    && candidate.isPlayable
+                    && TrackMatcher.extractVersionTags(from: candidate.title) == sourceVersions
+            }) {
+                return .matched(exact, confidence: .high, score: 1.0)
             }
         }
 

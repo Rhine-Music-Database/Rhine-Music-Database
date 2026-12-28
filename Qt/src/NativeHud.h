@@ -46,6 +46,20 @@ class NativeHud : public QObject {
   public:
     void loadImpulse(const QUrl &url);
     using GlassBackend = HudUi::Material;
+#if RHINE_REHEARSAL
+    struct RehearsalSettings {
+        bool locked = false;
+        bool busy = false;
+        bool failed = false;
+        bool approvalRequired = false;
+        bool termsAccepted = false;
+        int percent = 0;
+        QString status;
+        QVariantMap download;
+        bool operator==(const RehearsalSettings &) const = default;
+    };
+    void setRehearsalSettings(RehearsalSettings settings);
+#endif
 
     struct Row {
         int index = -1;
@@ -81,9 +95,11 @@ class NativeHud : public QObject {
     SleepTimerController &sleepTimer() {
         return m_sleepTimer;
     }
-    void draw(QJsonObject frame, double width, double time, double windowWidth = 393.);
+    void draw(QJsonObject frame, double width, double time, double windowWidth = 393.,
+              double trailingInset = 0.);
     void setDesktopPlayerViewport(double windowHeight, double screenHeight);
     bool setGlassSeekExpanded(bool expanded);
+    void setRehearsalTransition(double sheet, double workspace);
     GlassBackend glassBackend = GlassBackend::None;
     std::optional<double> nativeBottomBarInset;
     HudGlassSurface glassPlayerSurface;
@@ -92,6 +108,11 @@ class NativeHud : public QObject {
     QVector<HudGlassSurface> glassSurfaces;
     QJsonObject state() const;
     bool m_playlistImportVisible = false;
+    bool m_qualityFromSettings = false;
+    bool qualityFromSettings() const {
+        return m_qualityFromSettings;
+    }
+    double m_qualityReturnScroll = 0.;
     bool playlistImportVisible() const {
         return m_playlistImportVisible;
     }
@@ -113,6 +134,10 @@ class NativeHud : public QObject {
     bool compactLayout() const {
         return m_responsive.compact();
     }
+    const ResponsiveHudTransition::TransitionComposition &transitionComposition() const {
+        return m_mobileTransition.composition();
+    }
+    bool scrollToTop();
     void action(QString action);
     void showQueueFeedback(bool next, bool queued);
     bool archiveEnterOpensDetails() const;
@@ -242,6 +267,7 @@ class NativeHud : public QObject {
         return desktopSettingsOpen() ? 0. : motion.offset;
     }
     QRectF detailBounds(double width) const;
+    static QRectF songDetailBounds(double width);
     Layout containerLayout(double width) const;
     QJsonArray commands;
 #if defined(Q_OS_IOS) || defined(Q_OS_MACOS) || defined(Q_OS_WIN)
@@ -424,6 +450,14 @@ class NativeHud : public QObject {
     void impulseRequested();
     void pluginPackageRequested();
     void mvRequested();
+    void rehearsalRequested();
+#if RHINE_REHEARSAL
+    void rehearsalMixRequested(const QString &mix);
+    void rehearsalTermsAccepted();
+    void rehearsalTermsRequested();
+    void rehearsalRetryRequested();
+    void rehearsalInstallRequested();
+#endif
     void songMvRequested(QJsonObject track, QString videoID);
     void queueFeedbackShown(const QString &message);
     void archiveOverviewPreviewRequested(int position);
@@ -463,6 +497,7 @@ class NativeHud : public QObject {
     bool m_frostedPagePainted = false;
     bool m_glassPlayerActive = false;
     bool m_glassSeekExpanded = false;
+    double m_rehearsalSheet = 0., m_rehearsalWorkspace = 0.;
     UiMotion::SurfaceMotion m_glassSeekMotion;
     Glyphs *m_glyphs;
     MusicLibrary *m_music;
@@ -657,6 +692,7 @@ class NativeHud : public QObject {
     void suspendLyricsControls();
     void musicAction(const QStringList &parts, const QString &action);
     void playerAction(const QStringList &parts);
+    bool canRehearse() const;
     QJsonArray ink() const;
     void op(QJsonArray command);
     void save();
@@ -736,16 +772,18 @@ class NativeHud : public QObject {
     void songDetailLink(const SongDetailCard::Action &action, double x, double y, double size, double width);
     void songDetailText(const QString &value, const QRectF &viewport, bool copy, bool muted = false);
     void songOverviewBody(const QJsonObject &track, const QRectF &viewport);
+    void localFileInfoBody(const QJsonObject &track, const QRectF &viewport);
     QString songOverviewScope(const QJsonObject &track) const;
     void prepareSongOverview(const QJsonObject &track);
     void loadSongOverviewVideo(const QJsonObject &track, const QJsonObject &candidate,
                                const MusicApi::Valid &valid);
     void loadSongCommentPreview(const QJsonObject &track);
     void songAlbumPanel(double x, double width, const HudUi::Context &ui);
-    void lyricsPanel(double x, double width);
+    void lyricsPanel(double x, double width, double actionInset);
     void commentsPanel(double x, double width);
     double commentsListTop() const;
     QString body() const;
+    QString mobileBody() const;
     void container(double width, double opacity);
     void viewer(double width);
     std::array<double, 2> rowMotion(const QString &signature, int index);
@@ -845,6 +883,7 @@ class NativeHud : public QObject {
     bool m_columnKeyPlays = false;
     bool m_verticalCollections = ArchiveKeyboard::DefaultVerticalCollections;
     bool m_showArchiveTutorial = true;
+    bool m_showSongId = false;
     bool desktopSettingsWide() const;
     QRectF desktopSettingsViewport() const;
     QRectF desktopSettingsSearchRect() const;
@@ -878,6 +917,10 @@ class NativeHud : public QObject {
         return modal != "tuning" || m_tuningMode == "advanced" || !m_settingsSearch.isEmpty();
     }
     QString m_settingsCategory = "playback";
+#if RHINE_REHEARSAL
+    RehearsalSettings m_rehearsalSettings;
+    QString m_pendingRehearsalMix;
+#endif
     QString m_settingsSearch;
     QString m_settingsFocus;
     QHash<QString, double> m_settingsOffsets;

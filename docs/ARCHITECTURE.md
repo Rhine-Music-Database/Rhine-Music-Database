@@ -40,8 +40,12 @@ flowchart TB
 ```mermaid
 flowchart TD
     App["RhineMusicDatabase · main / Engine / QML / RHI"] --> Core["RhineCore · NativeApplication / HUD / Scene / MusicLibrary"]
+    App --> Rehearsal["音乐工作室 · 源文件准备 / 分轨试听 / MV 舞台"]
+    Rehearsal --> Worker["播放器本机分析 · 按需安装 Python 与 ONNX Runtime"]
+    Rehearsal -. 声部和播放状态 .-> Pet["可选的桌面乐队"]
     App --> GPU["平台呈现、着色器、可用的 FidelityFX 后端"]
     App -. 本地 IPC .-> Service["桌面 RhinePlaybackService"]
+    Rehearsal -. 当前曲分轨请求与就绪通知 .-> Service
     Core --> Local["本地资料库、TagLib、渲染缓存"]
     Core -. 可选 .-> Update["AppUpdater"]
     Core --> Playback["共享播放源码 · 桌面 RhinePlaybackCore，iOS 并入 RhineCore"]
@@ -85,12 +89,12 @@ iOS 和 iPadOS 可用 `RHINE_DISTRIBUTION=appstore npm run build:ios` 在 `outpu
 2. [distributions/community.cmake](../cmake/distributions/community.cmake) 用 `RHINE_CHANNEL_FEATURES` 声明渠道允许的功能。要限制一个平台，只修改对应的平台清单。要限制整个渠道，修改渠道清单。
 3. [Features.cmake](../cmake/Features.cmake) 声明公共开关。平台和渠道共同允许的选项默认开启，可通过 `-DRHINE_ENABLE_名称=OFF` 关闭。其余选项有效值固定为 OFF，包括旧构建目录中缓存的 ON。不要用 CMakeCache 中的请求值推断成品能力。
 
-| 目标平台 | 更新器 | Sentry | SQL 缓存 | D3D12 | FidelityFX SDK | 专属资源 |
-| --- | --- | --- | --- | --- | --- | --- |
-| [macOS](../cmake/platforms/macOS.cmake) | 开 | 开 | 开 | 关 | 关 | Metal 时域与呈现、菜单栏图标 |
-| [iOS / iPadOS](../cmake/platforms/iOS.cmake) | 开 | 开 | 开 | 关 | 关 | Metal 时域与呈现 |
-| [Windows](../cmake/platforms/Windows.cmake) | 开 | 开 | 开 | 开 | 开 | ScenePostProcess 和 FSR1 |
-| [Linux](../cmake/platforms/Linux.cmake) | 开 | 关 | 开 | 关 | 开 | ScenePostProcess、FSR1 和重投影探针 |
+| 目标平台 | 更新器 | Sentry | SQL 缓存 | D3D12 | FidelityFX SDK | 音乐工作室 | 专属资源 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| [macOS](../cmake/platforms/macOS.cmake) | 开 | 开 | 开 | 关 | 关 | 开 | Metal 时域与呈现、菜单栏图标 |
+| [iOS / iPadOS](../cmake/platforms/iOS.cmake) | 开 | 开 | 开 | 关 | 关 | 关 | Metal 时域与呈现 |
+| [Windows](../cmake/platforms/Windows.cmake) | 开 | 开 | 开 | 开 | 开 | 开 | ScenePostProcess 和 FSR1 |
+| [Linux](../cmake/platforms/Linux.cmake) | 开 | 关 | 开 | 关 | 开 | 开 | ScenePostProcess、FSR1 和重投影探针 |
 
 `RHINE_SCENE_POST_PROCESS`、`RHINE_WARP_PROBE`、`RHINE_MAC_MENU_BAR` 表示已有原生代码依赖的资源组，须与对应的编译分支一致。修改这三项时一并检查源文件、资源引用和链接。关闭 FidelityFX SDK 后，Windows 和 Linux 仍保留 FSR1 着色器回退。Apple 不编译 ScenePostProcess 和 Fsr3Backend，也不生成 FSR1 资源。
 
@@ -101,9 +105,10 @@ iOS 和 iPadOS 可用 `RHINE_DISTRIBUTION=appstore npm run build:ios` 在 `outpu
 | RHINE_ENABLE_DSP | Apple 和 Windows 开启，Linux 关闭 | RhineDsp 静态库、平台适配、声学调音入口、AutoEQ 资源和 DSP 回归。关闭后无需 Rust 工具链，自动过渡仍可用，支持独占输出的 Windows 后端在播放设置中保留独占选项 |
 | RHINE_ENABLE_SQL_CACHE | ON | 沿用 Qt Sql 和 SQLite 驱动探测，实际结果为 RHINE_SQL_CACHE。此项不保证部署工具剔除所有 SQL 插件 |
 | RHINE_ENABLE_D3D12_BACKEND | Windows 开启 | 原有 D3D12 后端和链接条件 |
+| RHINE_ENABLE_REHEARSAL | 桌面开启，iOS 关闭 | 音乐工作室入口、控制器、本地混音、工作室 QML 与 macOS 麦克风用途声明。关闭后仍测试入口隐藏 |
 | RHINE_ENABLE_FIDELITYFX | Windows 和 Linux 开启 | 原有 SDK 构建请求，实际后端还取决于子模块和平台 |
 
-桌面与 iOS 的 npm 入口通过 [distribution.cjs](../scripts/distribution.cjs) 传递渠道及上表五个功能开关。未提供的参数会清除上次 npm 构建的相应缓存覆盖。直接调用 CMake 时遵循正常缓存语义。打包读取本次生成的 `rhine-distribution.json`，其中只含渠道、更新器与 Sentry 的有效值，随构建目录保存。应用启动不读取清单。macOS 主程序的 dSYM 放在各自构建目录的 `crash-symbol-archives/` 下，上传时必须与同一目录的二进制核对 UUID。桌面和 iOS 打包仍共享 `output/bridge-build` 暂存区，须串行执行。
+桌面与 iOS 的 npm 入口通过 [distribution.cjs](../scripts/distribution.cjs) 传递渠道及上表的功能开关。未提供的参数会清除上次 npm 构建的相应缓存覆盖。直接调用 CMake 时遵循正常缓存语义。打包读取本次生成的 `rhine-distribution.json`，其中只含渠道、更新器与 Sentry 的有效值，随构建目录保存。应用启动不读取清单。macOS 主程序的 dSYM 放在各自构建目录的 `crash-symbol-archives/` 下，上传时必须与同一目录的二进制核对 UUID。桌面和 iOS 打包仍共享 `output/bridge-build` 暂存区，须串行执行。
 
 [PlaybackCapabilities](../Qt/src/PlaybackCapabilities.h) 描述启动时选择的输出路径。Qt 默认及 FFmpeg 路径支持受控 PCM 输出，其他 Qt 路径保守关闭相关选项。Apple 原生路径支持自动过渡，Windows FFmpeg 路径具备自动过渡和独占输出选项，两者能否同时工作仍受输出路由约束。设置表初始化和播放端使用相同选择规则，不在每帧调用设备探测。桌面两端按各自启动环境判断，尚无跨进程动态能力协商。
 

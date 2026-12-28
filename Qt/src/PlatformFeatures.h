@@ -72,6 +72,11 @@ inline constexpr bool MusicVideo = true;
 #else
 inline constexpr bool MusicVideo = false;
 #endif
+#if RHINE_REHEARSAL && !RHINE_MOBILE
+inline constexpr bool Rehearsal = true;
+#else
+inline constexpr bool Rehearsal = false;
+#endif
 #ifdef Q_OS_WIN
 inline constexpr bool DesktopWallpaper = true;
 #else

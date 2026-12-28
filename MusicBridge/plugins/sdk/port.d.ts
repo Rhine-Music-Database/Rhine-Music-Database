@@ -204,6 +204,8 @@ export interface ProviderCapabilities {
     resolveLink?: boolean;
     detail?: boolean;
     playback?: boolean;
+    /** @deprecated 音乐工作室忽略此能力标记。插件可在单曲播放响应中禁止分析。 */
+    rehearsalAnalysis?: boolean;
     preview?: boolean;
     lyrics?: boolean;
     comments?: boolean;
@@ -416,6 +418,8 @@ export interface PlaybackSource {
     providerTier?: string;
     qualityId?: string;
     trial?: boolean;
+    /** 设为 false 可禁止分析此曲。缺省时可分析完整歌曲，试听片段始终禁止分析。 */
+    rehearsalAnalysis?: boolean;
     restriction?: string;
     qualityFallback?: string;
 }

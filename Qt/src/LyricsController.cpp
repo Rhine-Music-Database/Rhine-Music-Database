@@ -409,7 +409,7 @@ void LyricsController::load(const QJsonObject &track, bool retry) {
 #ifdef USE_MUSICKIT_MOCK
         const bool allowed = doc["source"] == "mock";
 #else
-        const bool allowed = doc["source"] == "amll" || doc["source"] == "lrclib";
+        const bool allowed = doc["source"] == "amll" || doc["source"] == "lrclib" || doc["source"] == "netease";
 #endif
         if (!reply.ok() || !validDocument(doc) || !allowed) {
             request->networkFailed = !reply.ok();

@@ -250,6 +250,7 @@ void categoryIndex(ResponsiveHudCanvas &c, const QVector<ResponsiveHudLayout::Se
     draw("sources", {Left, listTop, Width, rowHeight});
     draw("graphics", {Left, listTop + rowHeight, Width, rowHeight});
     draw("storage", {Left, listTop + 2 * rowHeight, Width, rowHeight});
+    draw("rehearsal", {Left, listTop + 3 * rowHeight, Width, rowHeight});
 }
 
 void settingsLink(ResponsiveHudCanvas &c, const QRectF &rect, const QString &title, const QString &route,
@@ -470,7 +471,7 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
         c.line[3] = .22;
         c.amber = {196 / 255., 91 / 255., 0, 1};
     }
-    c.fill({0., 0., 393., c.height}, c.paper);
+    c.fill({0., 0., m_pageWidth, c.height}, c.paper);
     // 搜索词和滚动位置变化不改变导航层级。搜索框和底栏始终固定。
     const int depth = page.searching ? 2 : int(!page.showCategories);
     if (m_reduced || m_settingsDepth < 0) {
@@ -565,9 +566,11 @@ void ResponsiveHudLayout::settings(ResponsiveHudCanvas &c, const QJsonObject &so
 #endif
     const bool showTuning = PlaybackCapabilities::tuningAvailable();
     const double featuredHeight = showTuning ? 2. * AudioFaceHeight + 12. : AudioFaceHeight + 6.;
+    const bool showRehearsal = std::any_of(page.categories.cbegin(), page.categories.cend(),
+                                           [](const auto &item) { return item.id == "rehearsal"; });
     const auto categoryCount = std::max<qsizetype>(0, page.categories.size() - 1);
     const double indexHeight = featuredHeight + (grouped ? GroupGap - 6. + categoryCount * categoryHeight
-                                                        : CategoryPairHeight + IndexGap + 3 * categoryHeight);
+                                                         : CategoryPairHeight + IndexGap + (showRehearsal ? 4 : 3) * categoryHeight);
     const double indexInset = c.glass() ? 10. : std::clamp((viewportHeight - indexHeight) * .16, 0., 34.);
     QVector<SettingsSectionLayout> sections;
     double end = contentTop;

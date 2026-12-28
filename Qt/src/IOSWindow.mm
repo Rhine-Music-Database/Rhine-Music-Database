@@ -148,9 +148,79 @@ void showIOSWindow(QWindow *window) {
     }
 }
 
+/**
+ * 透明穿透的 UIScrollView 代理：利用 iOS 系统原生的状态栏 / 灵动岛点击回到顶部机制，
+ * 拦截滚动请求并转交给 Qt HUD 列表，自身不拦截任何触摸事件。
+ */
+@interface RhineStatusBarScrollProxy : UIScrollView <UIScrollViewDelegate>
+@property(nonatomic, assign) QPointer<Engine> engine;
+@end
+
+@implementation RhineStatusBarScrollProxy
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.delegate = self;
+        self.scrollsToTop = YES;
+        self.scrollEnabled = YES;
+        self.bounces = NO;
+        self.showsVerticalScrollIndicator = NO;
+        self.showsHorizontalScrollIndicator = NO;
+        self.backgroundColor = UIColor.clearColor;
+        self.userInteractionEnabled = YES;
+        self.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        self.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+        self.contentSize = CGSizeMake(1, 2000);
+        self.contentOffset = CGPointMake(0, 100);
+    }
+    return self;
+}
+
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    (void)point;
+    (void)event;
+    return nil;
+}
+
+- (BOOL)scrollViewShouldScrollToTop:(UIScrollView *)scrollView {
+    (void)scrollView;
+    Engine *target = self.engine.data();
+    if (target) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+          if (Engine *live = self.engine.data()) {
+              live->scrollToTop();
+          }
+        });
+    }
+    return NO;
+}
+
+@end
+
+void installIOSStatusBarScrollProxy(QWindow *window, Engine *backend) {
+    if (!window || !window->handle() || !backend) {
+        return;
+    }
+    UIView *nativeView = (__bridge UIView *)reinterpret_cast<void *>(window->winId());
+    if (!nativeView) {
+        return;
+    }
+    for (UIView *subview in nativeView.subviews) {
+        if ([subview isKindOfClass:RhineStatusBarScrollProxy.class]) {
+            ((RhineStatusBarScrollProxy *)subview).engine = QPointer(backend);
+            return;
+        }
+    }
+    RhineStatusBarScrollProxy *proxy = [[RhineStatusBarScrollProxy alloc] initWithFrame:nativeView.bounds];
+    proxy.engine = QPointer(backend);
+    [nativeView insertSubview:proxy atIndex:0];
+}
+
 void configureIOSWindow(QWindow *window, Engine *backend) {
     showIOSWindow(window);
     installIOSHingeObserver(window);
+    installIOSStatusBarScrollProxy(window, backend);
     if (auto *quick = qobject_cast<QQuickWindow *>(window)) {
         QObject::connect(qGuiApp, &QGuiApplication::applicationStateChanged, quick,
                          [engine = QPointer(backend)](Qt::ApplicationState state) {
