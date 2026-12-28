@@ -74,6 +74,8 @@ async function main() {
             });
             let failure;
             let stderr = '';
+            let ffmpegBackendLoaded = false;
+            let backendProbe = '';
             const stop = (reason) => {
                 failure = reason;
                 child.kill();
@@ -84,8 +86,15 @@ async function main() {
             );
             child.stdout.on('data', (data) => process.stdout.write(data));
             child.stderr.on('data', (data) => {
+                const text = data.toString();
                 process.stderr.write(data);
-                stderr = (stderr + data.toString()).slice(-16384);
+                stderr = (stderr + text).slice(-16384);
+                // 自检日志超过保留窗口时不能丢掉启动早期的后端初始化行；跨 chunk 保留短尾巴匹配。
+                const probe = backendProbe + text;
+                if (/Loading media backend "ffmpeg"/.test(probe)) {
+                    ffmpegBackendLoaded = true;
+                }
+                backendProbe = probe.slice(-256);
                 // Qt 6.8 的 GUI 程序在插件失败时会先弹框，不能等它自己退出。
                 if (!failure && /Could not (?:find|load) the Qt platform plugin/.test(stderr)) {
                     stop(new Error('Package could not initialize its bundled Qt platform plugin'));
@@ -101,7 +110,7 @@ async function main() {
                     reject(failure);
                 } else if (status !== 0) {
                     reject(new Error(`Package failed: exit=${status}, signal=${signal}`));
-                } else if (!/Loading media backend "ffmpeg"/.test(stderr)) {
+                } else if (!ffmpegBackendLoaded) {
                     reject(new Error('Package did not initialize its default FFmpeg backend'));
                 } else {
                     resolve();
