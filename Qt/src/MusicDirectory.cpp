@@ -2,6 +2,7 @@
 #include "MusicData.h"
 #include "MusicDiscover.h"
 #include "ProviderRegistry.h"
+#include <QBitArray>
 #include <QRegularExpression>
 #include <algorithm>
 #include <cmath>
@@ -16,8 +17,27 @@ QJsonArray MusicDirectory::orderedSongs() const {
         cachedSortField = sortField;
         cachedSortDescending = sortDescending;
         if (sortField == "manual") {
-            // 只对仍在歌单中的曲目应用本机顺序，新加入的曲目按来源顺序放在末尾。
-            sortedSongs = MusicData::unique(MusicData::ordered(manualOrder, songs), songs);
+            // 每次收录只能匹配一次。倒序建索引，按来源先后取出同 ID 的各行。
+            QHash<QString, QList<qsizetype>> positions;
+            for (auto i = songs.size(); i > 0; --i) {
+                positions[songs.at(i - 1).toObject()["id"].toString()].append(i - 1);
+            }
+            QBitArray used(songs.size());
+            sortedSongs = {};
+            for (const auto &id : manualOrder) {
+                auto rows = positions.find(id.toString());
+                if (rows != positions.end() && !rows->isEmpty()) {
+                    const auto row = rows->takeLast();
+                    sortedSongs.append(songs.at(row));
+                    used.setBit(row);
+                }
+            }
+            // 未被本机顺序覆盖的新收录（包括重复曲目）按来源顺序追加。
+            for (qsizetype i = 0; i < songs.size(); ++i) {
+                if (!used.testBit(i)) {
+                    sortedSongs.append(songs.at(i));
+                }
+            }
             if (sortDescending) {
                 QJsonArray reversed;
                 for (auto index = sortedSongs.size(); index > 0; --index) {

@@ -15561,6 +15561,25 @@ static bool checkCollectionManualOrderSession(const QString &root, const QJsonOb
     return restore(previous, session) && previous.directory->orderedSongs() == manual;
 }
 
+static bool checkManualOrderDuplicates() {
+    const auto a = MusicData::item("song", "a", "A");
+    const auto second = MusicData::item("song", "a", "A (second)");
+    const auto b = MusicData::item("song", "b", "B");
+    MusicDirectory folder;
+    folder.updateSongs({a, b, second}, "manual", false, QJsonArray{"b", "a", "a"});
+    const bool distinct = folder.orderedSongs() == QJsonArray{b, a, second};
+    folder.updateSongs({a, b}, "manual");
+    const bool removed = folder.orderedSongs() == QJsonArray{b, a};
+    folder.updateSongs({a, b, second, b}, "manual", false, QJsonArray{"b", "a"});
+    const bool added = folder.orderedSongs() == QJsonArray{b, a, second, b};
+    folder.updateSongs(folder.songs, "manual", true);
+    if (!distinct || !removed || !added || folder.orderedSongs() != QJsonArray{b, second, a, b}) {
+        qCritical() << "Manual order duplicate rows: distinct, removed, added" << distinct << removed << added;
+        return false;
+    }
+    return true;
+}
+
 static bool checkPlaylistOrderSync(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
     Host host(root, true);
     const QJsonObject features{{"reorderPlaylistTracks", true}};
@@ -17346,6 +17365,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
                  checkPlaylistSelectionPages(root, glyphs, content, LibraryPageAction::SearchDuringLoad));
     ok &= record("playlist manual order session", checkCollectionManualOrderSession(root, content, "playlist"));
     ok &= record("album manual order session", checkCollectionManualOrderSession(root, content, "album"));
+    ok &= record("manual order duplicates", checkManualOrderDuplicates());
     ok &= record("playlist order sync", checkPlaylistOrderSync(root, glyphs, content));
     ok &= record("mobile playlist actions", checkMobilePlaylistActions(root, glyphs, content));
     {
