@@ -785,6 +785,102 @@ bool checkSorting(const QString &root, Glyphs &glyphs, const QJsonObject &conten
     return true;
 }
 
+bool checkMobilePlaylistName(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    QTemporaryDir storage;
+    if (!storage.isValid()) {
+        return false;
+    }
+    Host host(root, true);
+    std::unique_ptr<MusicLibrary> music(createTestMusicLibrary(&host, "siren", content));
+    music->collections = std::make_unique<LocalCollections>("siren", storage.path(), music.get());
+    music->reloadSirenCollections();
+    HudSceneActions scene;
+    scene.mode = [](QString) {};
+    NativeHud hud(&host, &glyphs, music.get(), scene);
+    hud.reduced = true;
+    QJsonObject frame{{"mode", "archive"}, {"detail", 1}, {"selected", 0}};
+    constexpr double width = 393. * 1080 / 852;
+    hud.draw(frame, width, 1);
+    hud.action("mobile:mine");
+    hud.draw(frame, width, 2);
+    if (!hasAction(hud.hits, "music:create-playlist")) {
+        qCritical() << "Missing create playlist in My Music";
+        return false;
+    }
+    hud.action("music:create-playlist");
+    hud.draw(frame, width, 3);
+    if (hud.modal != "playlist-form" || hud.state()["formKind"] != "create" ||
+        hud.state()["formMaximum"] != 100 || !hud.hits.isEmpty() || !hud.glassSurfaces.isEmpty()) {
+        qCritical() << "Playlist name page retained underlying controls";
+        return false;
+    }
+    // QML 提供窗口逻辑坐标，原生玻璃只覆盖两个操作，不覆盖名称框和键盘。
+    const QRectF cancel(20, 62, 72, 44);
+    const QRectF create(301, 62, 72, 44);
+    hud.playlistNameBar = {
+        QVariantMap{{"bounds", cancel}, {"text", "取消"}, {"fontSize", 17}, {"enabled", true}},
+        QVariantMap{{"bounds", create}, {"text", "创建"}, {"fontSize", 17}, {"primary", true}}};
+    hud.glassBackend = NativeHud::GlassBackend::Apple;
+    frame["glassCase"] = true;
+    hud.draw(frame, width, 3.1, 393.);
+    constexpr double unit = 1080. / 852;
+    if (!hud.state()["formNativeGlass"].toBool() || hud.glassSurfaces.size() != 2 ||
+        !hud.hits.isEmpty() || hud.glassSurfaces.first().bounds != QRectF(cancel.topLeft() * unit, cancel.size() * unit) ||
+        hud.glassSurfaces.last().bounds != QRectF(create.topLeft() * unit, create.size() * unit)) {
+        qCritical() << "Playlist name glass did not follow the QML buttons";
+        return false;
+    }
+    const auto disabled = hud.glassSurfaces.last().commands;
+    auto enabled = hud.playlistNameBar.last().toMap();
+    enabled["enabled"] = true;
+    hud.playlistNameBar.last() = enabled;
+    hud.draw(frame, width, 3.2, 393.);
+    if (hud.glassSurfaces.size() != 2 || hud.glassSurfaces.last().commands == disabled) {
+        return false;
+    }
+    hud.glassBackend = NativeHud::GlassBackend::None;
+    hud.draw(frame, width, 3.3);
+    if (hud.state()["formNativeGlass"].toBool() || !hud.glassSurfaces.isEmpty()) {
+        return false;
+    }
+    frame["glassCase"] = false;
+    hud.form({{"name", " "}});
+    if (hud.state()["formError"].toString().isEmpty() || !music->lists[2].isEmpty()) {
+        return false;
+    }
+    hud.form({{"name", "晚风"}});
+    hud.draw(frame, width, 4);
+    if (hud.modal != "saved" || music->lists[2].size() != 1) {
+        qCritical() << "Creating a playlist did not return to My Music";
+        return false;
+    }
+    hud.closeModal();
+    frame["mode"] = "detail";
+    music->directory = std::make_shared<MusicDirectory>();
+    music->current = music->directory->item = music->lists[2].first().toObject();
+    music->tracks = {};
+    hud.draw(frame, width, 5);
+    hud.action("playlist:options");
+    hud.draw(frame, width, 6);
+    if (!hasAction(hud.hits, "music:rename-playlist")) {
+        qCritical() << "Missing rename in playlist options";
+        return false;
+    }
+    hud.action("music:rename-playlist");
+    hud.draw(frame, width, 7);
+    if (hud.state()["formOriginalName"] != "晚风" || hud.state()["formKind"] != "rename" ||
+        !hud.state()["formError"].toString().isEmpty()) {
+        return false;
+    }
+    hud.form({{"name", "晨光"}});
+    hud.draw(frame, width, 8);
+    if (!hud.modal.isEmpty() || music->directory->item["title"] != "晨光" || music->current["title"] != "晨光") {
+        qCritical() << "Playlist detail kept a stale title after rename";
+        return false;
+    }
+    return true;
+}
+
 /** 竖屏歌单搜索只限定当前目录，结果播放沿用完整歌单队列并保持排序不改队列。 */
 bool checkMobilePlaylistActions(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
     Host host(root, true);
@@ -10454,6 +10550,113 @@ struct SearchProviderFixture {
     }
 };
 
+bool checkPlaylistNameWrites(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
+    Host host(root, true);
+    const QString provider = "netease";
+    const QJsonObject management{{"createPlaylist", true}, {"renamePlaylist", true}};
+    const SearchProviderFixture providers(
+        root, {{"id", provider}, {"display", QJsonObject{{"name", "NetEase"}}},
+               {"capabilities", QJsonObject{{"playlistManagement", management}}},
+               {"operations", QJsonObject{{"mutate", true}, {"userPlaylists", true}, {"detail", true}}}});
+    MusicLibrary music(&host, content);
+    host.setProvider(provider);
+    music.provider = music.api.provider = provider;
+    music.uid = "42";
+    music.lists[2] = {};
+    music.hasMore.fill(false);
+    music.personalRefreshDelayMs = 10;
+    auto created = MusicData::item("playlist", "99", "晚风", {}, provider);
+    created["creatorID"] = music.uid;
+    QJsonObject result;
+    int writes = 0, reads = 0;
+    host.fixture = [&](QString route, QJsonObject) {
+        QJsonValue value;
+        if (route.endsWith("/mutate")) {
+            ++writes;
+            value = result;
+        } else if (route.endsWith("/userPlaylists")) {
+            ++reads;
+            value = QJsonObject{{"items", QJsonArray{created}}, {"rawCount", 1}};
+        } else if (route.endsWith("/detail")) {
+            value = QJsonArray{created, QJsonArray{}, QJsonArray{}};
+        }
+        return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", value}}}};
+    };
+    const auto waitFor = [](const auto &ready) {
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (!ready() && elapsed.elapsed() < 1500) {
+            QCoreApplication::processEvents();
+            QThread::msleep(2);
+        }
+        return ready();
+    };
+    HudSceneActions scene;
+    scene.mode = [](QString) {};
+    NativeHud hud(&host, &glyphs, &music, scene);
+    hud.reduced = true;
+    const QJsonObject frame{{"mode", "archive"}, {"detail", 1}, {"selected", 0}};
+    constexpr double width = 393. * 1080 / 852;
+    hud.draw(frame, width, 1);
+    music.accountExpired = true;
+    hud.action("music:create-playlist");
+    if (hud.modal == "playlist-form" || music.canCreatePlaylist()) {
+        qCritical() << "Expired account can still create playlists" << music.provider;
+        return false;
+    }
+    music.accountExpired = false;
+    hud.action("music:create-playlist");
+    result = {{"applied", false}, {"message", "未能创建"}};
+    hud.form({{"name", "晚风"}});
+    if (!waitFor([&] { return !music.writeLoading; }) || hud.modal != "playlist-form" ||
+        hud.state()["formError"] != "未能创建" || !music.lists[2].isEmpty()) {
+        qCritical() << "Rejected creation" << music.provider << hud.modal << hud.state()["formError"]
+                    << music.lists[2].size() << music.status << writes;
+        return false;
+    }
+    result = {{"applied", true}, {"playlist", QJsonObject{{"id", 99}, {"name", "晚风"}}}};
+    hud.form({{"name", "晚风"}});
+    if (!waitFor([&] { return !music.writeLoading; }) || music.lists[2].size() != 1 ||
+        music.lists[2].first().toObject()["key"] != created["key"]) {
+        qCritical() << "Legacy creation and detail keys differ";
+        return false;
+    }
+    music.refreshArchive();
+    music.enterDirectory(music.lists[2].first().toObject());
+    if (!waitFor([&] { return music.directory && !music.directoryLoading; }) ||
+        music.directory->item["provider"] != provider) {
+        qCritical() << "Could not open created playlist" << music.status << music.directoryLoading;
+        return false;
+    }
+    music.current = music.directory->item;
+    hud.action("music:rename-playlist");
+    result = {{"applied", false}, {"message", "未能改名"}};
+    hud.form({{"name", "晨光"}});
+    if (!waitFor([&] { return !music.writeLoading; }) || hud.modal != "playlist-form" ||
+        music.current["title"] != "晚风" || music.directory->item["title"] != "晚风" ||
+        music.lists[2].first().toObject()["title"] != "晚风" || hud.state()["formError"] != "未能改名") {
+        qCritical() << "Rejected rename modified a playlist";
+        return false;
+    }
+    music.directory->item["special"] = true;
+    hud.form({{"name", "晨光"}});
+    if (writes != 3 || hud.modal != "playlist-form") {
+        qCritical() << "Permission changed during rename" << writes << hud.modal;
+        return false;
+    }
+    hud.closeModal();
+    QString feedback;
+    QObject::connect(&music, &MusicLibrary::favoriteFeedback, &hud, [&](QString text) { feedback = text; });
+    result = {{"applied", true}, {"message", "歌单已创建，请刷新资料库查看"}};
+    music.playlistForm("create", "待同步");
+    if (!waitFor([&] { return reads && !music.personalLoading; }) || feedback != result["message"] ||
+        writes != 4 || music.lists[2].size() != 1) {
+        qCritical() << "Late playlist receipt must only retry reads" << writes << reads << feedback;
+        return false;
+    }
+    return true;
+}
+
 bool checkSavedOnline(const QString &root, Glyphs &glyphs, const QJsonObject &content) {
     Host host(root, true);
     const QString provider = "saved-test";
@@ -11051,7 +11254,7 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
             playbackRequests.append(args.at(0).toObject()["id"].toString());
         } else if (operation == "mutate" && args.at(0) == "/playlist/name/update") {
             playlist["title"] = args.at(1).toObject()["name"];
-            reply = QJsonObject{{"name", playlist["title"]}};
+            reply = QJsonObject{{"applied", true}, {"name", playlist["title"]}};
         }
         return QJsonObject{{"body", QJsonObject{{"code", 200}, {"value", reply}}}};
     };
@@ -11344,6 +11547,10 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
         return false;
     }
 
+    if (music.canCreatePlaylist()) {
+        qCritical() << "Rename permission must not enable creation";
+        return false;
+    }
     music.searchAll("Indexed Shelf", false);
     if (!music.lists[2].isEmpty() || music.lists[0].size() != 1 ||
         music.lists[0].first().toObject()["id"] != playlist["id"]) {
@@ -15282,8 +15489,10 @@ static bool checkApplePlaylistSwipe(const QString &root, Glyphs &glyphs, const Q
                                     bool recorded) {
     Host host(root, true);
     const QJsonObject update{{"updatePlaylistTracks", true}};
+    const QJsonObject management{{"updatePlaylistTracks", true}, {"renamePlaylist", true}};
     SearchProviderFixture fixture(root, {{"id", "apple"}, {"display", QJsonObject{}},
-        {"capabilities", QJsonObject{{"playlistManagement", update}, {"mutations", update}}}});
+        {"operations", QJsonObject{{"mutate", true}}},
+        {"capabilities", QJsonObject{{"playlistManagement", management}, {"mutations", update}}}});
     MusicLibrary music(&host, content);
     const auto wait = [](const auto &ready) {
         QElapsedTimer timer;
@@ -15300,6 +15509,10 @@ static bool checkApplePlaylistSwipe(const QString &root, Glyphs &glyphs, const Q
     playlist["owned"] = recorded;
     playlist["creatorID"] = recorded ? "apple" : "";
     playlist["canAddTracks"] = true;
+    if (music.canCreatePlaylist() || music.canRenamePlaylist(playlist) != recorded) {
+        qCritical() << "Apple playlist entry permissions did not match creation records";
+        return false;
+    }
     music.lists[2] = {playlist};
     auto detail = playlist;
     if (recorded) {
@@ -16956,6 +17169,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("playlist manual order session", checkCollectionManualOrderSession(root, content, "playlist"));
     ok &= record("album manual order session", checkCollectionManualOrderSession(root, content, "album"));
     ok &= record("playlist order sync", checkPlaylistOrderSync(root, glyphs, content));
+    ok &= record("mobile playlist name", checkMobilePlaylistName(root, glyphs, content));
     ok &= record("mobile playlist actions", checkMobilePlaylistActions(root, glyphs, content));
     {
         // 快速切换可见页时，迟到的封面不能重新写回新页；只保留当前页的键。
@@ -17073,6 +17287,7 @@ bool runNativeHudChecks(const QString &root, Glyphs &glyphs) {
     ok &= record("archive pick follows the drawn face", checkArchivePickBoundary(root));
 
     // 配色對比度不需要音樂來源外掛，註冊在 providers 空集合的提前 return 之前。
+    ok &= record("playlist name writes", checkPlaylistNameWrites(root, glyphs, content));
     ok &= record("online personal archive", checkSavedOnline(root, glyphs, content));
     ok &= record("personal archive index", checkSavedIndex(root, glyphs, content));
     ok &= record("portrait glass contrast", checkPortraitGlassContrast(host, glyphs, content));
@@ -20197,7 +20412,10 @@ int main(int argc, char **argv) {
         Host host(root, true);
         const auto content = QJsonDocument::fromJson(host.read("slots.json").toUtf8()).object();
         const bool online = checkSavedOnline(root, glyphs, content);
-        return checkSavedIndex(root, glyphs, content) && online ? 0 : 1;
+        const bool names = checkPlaylistNameWrites(root, glyphs, content);
+        const bool index = checkSavedIndex(root, glyphs, content);
+        if (!index || !online || !names) qCritical() << "Saved index / online / playlist names" << index << online << names;
+        return index && online && names ? 0 : 1;
     }
     if (application.arguments().contains("--glass")) {
         Host host(root, true);

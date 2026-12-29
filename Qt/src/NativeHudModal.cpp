@@ -555,15 +555,8 @@ void NativeHud::modalBody(double x, double y, double usable) {
         button("下一页 ↓", x + usable - 190, y + 758, 120, 32, "music:picker-next", 12);
         limited(music.status, x + 53, y + 775, 12, usable - 420);
     } else if (modal == "playlist-form") {
-        if (m_contentSink) {
-            m_contentSink->field("account", formKind == "create" ? "歌单名称" : "新歌单名称");
-            m_contentSink->field("submit", "提交歌单");
-        }
         text(formKind == "create" ? "歌单名称" : "新歌单名称", x + 53, y + 240, 15);
-        const auto maximum = ProviderRegistry::instance()
-                                 .descriptor(music.provider)["library"]
-                                 .toObject()["playlistNameMaxLength"]
-                                 .toInt(100);
+        const auto maximum = music.playlistNameMaxLength();
         text(QStringLiteral("1–%1 字 / 按 ENTER 提交").arg(maximum), x + 53, y + 420, 12);
         limited(music.status, x + 53, y + 775, 12, usable - 106);
     } else if (modal == "local") {

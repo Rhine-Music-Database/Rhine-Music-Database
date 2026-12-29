@@ -295,6 +295,10 @@ class NativeHud : public QObject {
     QString query;
     QString formKind;
     QString formPID;
+    QString formOriginalName;
+    QString formError;
+    bool formFromSaved = false;
+    QVariantList playlistNameBar;
     QString confirmTitle;
     QString confirmMessage;
     QString confirmLabel;
@@ -622,6 +626,7 @@ class NativeHud : public QObject {
     CollectionEdit m_collectionEdit;
     quint64 m_collectionRevision = 0;
     quint64 m_batchToken = 0;
+    void drawPlaylistNameBar(double unit);
     bool sameCollection() const;
     void resetCollectionEdit();
     void collectionAction(const QStringList &parts);

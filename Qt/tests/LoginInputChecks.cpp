@@ -5,6 +5,7 @@
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QGuiApplication>
+#include <QInputMethodEvent>
 #include <QKeyEvent>
 #include <QQmlContext>
 #include <QQuickItem>
@@ -20,6 +21,113 @@ static QRectF loginHit(const NativeHud &hud, const QString &action, const QStrin
         }
     }
     return {};
+}
+
+static bool waitFor(auto predicate) {
+    QElapsedTimer timer;
+    timer.start();
+    while (!predicate() && timer.elapsed() < 3000) {
+        QCoreApplication::processEvents();
+        QThread::msleep(2);
+    }
+    return predicate();
+}
+
+static void key(QQuickView &view, int code, const QString &text = {}) {
+    for (auto type : {QEvent::KeyPress, QEvent::KeyRelease}) {
+        QKeyEvent event(type, code, Qt::NoModifier, text);
+        QCoreApplication::sendEvent(&view, &event);
+    }
+}
+
+static bool showOverlay(QQuickView &view, Engine &engine, FrameProfiler &profiler, const QSize &size) {
+    view.rootContext()->setContextProperty("profiler", &profiler);
+    view.rootContext()->setContextProperty("rhineFontFamily", QGuiApplication::font().family());
+    view.setResizeMode(QQuickView::SizeRootObjectToView);
+    view.resize(size);
+    view.rootContext()->setContextProperty("rhine", &engine);
+    view.loadFromModule("RhineMusic", "Overlay");
+    if (!view.rootObject()) {
+        return false;
+    }
+    view.show();
+    view.requestActivate();
+    QCoreApplication::processEvents();
+    return true;
+}
+
+// 手机号与横屏歌单共用 accountField，必须经真实 Overlay 检查旋转交接和最终写入参数。
+bool runPlaylistInputChecks(const QString &root) {
+    Engine engine(root, true);
+    auto &music = engine.app->music;
+    auto &hud = engine.app->hud;
+    const QJsonObject management{{"createPlaylist", true}};
+    const QJsonObject manifest{{"id", "rymusic"},
+                               {"display", QJsonObject{{"name", "RYMusic"}}},
+                               {"operations", QJsonObject{{"mutate", true}}},
+                               {"capabilities", QJsonObject{{"playlistManagement", management}}},
+                               {"library", QJsonObject{{"playlistNameMaxLength", 60}}}};
+    ProviderRegistry::instance().load(root, {QJsonObject{{"manifest", manifest}}});
+    music.provider = music.api.provider = "rymusic";
+    engine.host.setProvider(music.provider);
+    music.uid = "42";
+    QJsonArray submitted;
+    engine.host.fixture = [&](const QString &route, const QJsonObject &params) {
+        if (route == "/native/rymusic/mutate") {
+            submitted = params["args"].toArray();
+        }
+        return QJsonObject{{"body", QJsonObject{{"code", 400}}}};
+    };
+
+    const QSize portrait(393, 852);
+    engine.resize(portrait.width(), portrait.height());
+    engine.scene.setMode("archive");
+    hud.reduced = true;
+    engine.step(2.);
+    hud.action("music:create-playlist");
+    engine.step(2.1);
+    FrameProfiler profiler(&engine);
+    QQuickView view;
+    if (!showOverlay(view, engine, profiler, portrait)) {
+        return false;
+    }
+    auto *field = view.rootObject()->findChild<QQuickItem *>("playlistName");
+    auto *account = view.rootObject()->findChild<QQuickItem *>("accountField");
+    if (!field || !field->hasActiveFocus() || !account || account->isVisible()) {
+        qCritical() << "Missing portrait playlist input";
+        return false;
+    }
+    // 60 个码点占 119 个 UTF-16 单元，第 100 个单元恰好位于代理对中间。
+    const auto name = QStringLiteral("a") + QStringLiteral("🌙").repeated(59);
+    QInputMethodEvent input;
+    input.setCommitString(name);
+    QCoreApplication::sendEvent(&view, &input);
+    if (field->property("text") != name) {
+        qCritical() << "Portrait input lost Unicode characters";
+        return false;
+    }
+    view.resize(portrait.transposed());
+    engine.resize(view.width(), view.height());
+    engine.step(2.2);
+    QCoreApplication::processEvents();
+    if (!account->hasActiveFocus() || account->property("text") != name) {
+        qCritical() << "Playlist draft lost on rotation" << account->property("text").toString().size();
+        return false;
+    }
+    key(view, Qt::Key_X, "x");
+    key(view, Qt::Key_Return);
+    if (hud.formError.isEmpty() || music.writeLoading || !submitted.isEmpty()) {
+        qCritical() << "Landscape accepted more than 60 code points";
+        return false;
+    }
+    key(view, Qt::Key_Backspace);
+    key(view, Qt::Key_Return);
+    if (!waitFor([&] { return !submitted.isEmpty(); }) ||
+        submitted != QJsonArray{"/playlist/create", QJsonObject{{"name", name}}}) {
+        qCritical() << "Landscape submission changed the playlist name" << submitted;
+        return false;
+    }
+    return true;
 }
 
 static bool checkLoginInput(const QString &root, const QString &method, const QSize &size) {
@@ -83,18 +191,9 @@ static bool checkLoginInput(const QString &root, const QString &method, const QS
 
     FrameProfiler profiler(&engine);
     QQuickView view;
-    view.rootContext()->setContextProperty("profiler", &profiler);
-    view.rootContext()->setContextProperty("rhineFontFamily", QGuiApplication::font().family());
-    view.setResizeMode(QQuickView::SizeRootObjectToView);
-    view.resize(size);
-    view.rootContext()->setContextProperty("rhine", &engine);
-    view.loadFromModule("RhineMusic", "Overlay");
-    if (!view.rootObject()) {
+    if (!showOverlay(view, engine, profiler, size)) {
         return false;
     }
-    view.show();
-    view.requestActivate();
-    QCoreApplication::processEvents();
     auto *account = view.rootObject()->findChild<QQuickItem *>("accountField");
     auto *captcha = view.rootObject()->findChild<QQuickItem *>("captchaField");
     if (!account || !captcha || account->isVisible() || captcha->isVisible()) {
@@ -121,41 +220,26 @@ static bool checkLoginInput(const QString &root, const QString &method, const QS
         qCritical() << "SMS inputs missing or unfocused" << music.loginMethod << account << captcha;
         return false;
     }
-    const auto key = [&](int code, const QString &text) {
-        for (auto type : {QEvent::KeyPress, QEvent::KeyRelease}) {
-            QKeyEvent event(type, code, Qt::NoModifier, text);
-            QCoreApplication::sendEvent(&view, &event);
-        }
-    };
     const auto typeDigits = [&](const QString &digits) {
         for (const auto digit : digits) {
-            key(digit.unicode(), QString(digit));
+            key(view, digit.unicode(), QString(digit));
         }
     };
     const QString phone = "13800000000", code = "012345";
     click(account->mapToScene(account->boundingRect().center()));
-    typeDigits(phone);
+    typeDigits(phone + "9"); // 歌单输入不限制 UTF-16 长度，手机号仍只能输入 11 位。
     if (account->property("text") != phone) {
         qCritical() << "Phone keyboard input failed";
         return false;
     }
     click(account->mapToScene(QPointF(account->width() + 30, account->height() / 2)));
-    const auto waitFor = [](auto predicate) {
-        QElapsedTimer timer;
-        timer.start();
-        while (!predicate() && timer.elapsed() < 3000) {
-            QCoreApplication::processEvents();
-            QThread::msleep(2);
-        }
-        return predicate();
-    };
     if (!waitFor([&] { return !music.accountLoading && sent == QJsonArray{phone}; })) {
         qCritical() << "Send SMS did not receive the typed phone number";
         return false;
     }
     engine.step(2.2);
     if (method == "phone") {
-        key(Qt::Key_Return, {});
+        key(view, Qt::Key_Return);
     } else {
         click(captcha->mapToScene(captcha->boundingRect().center()));
     }
@@ -165,7 +249,7 @@ static bool checkLoginInput(const QString &root, const QString &method, const QS
         qCritical() << "Captcha input or phone retention failed";
         return false;
     }
-    key(Qt::Key_Return, {});
+    key(view, Qt::Key_Return);
     if (!waitFor([&] { return submitted == QJsonArray{phone, code}; }) ||
         !captcha->property("text").toString().isEmpty()) {
         qCritical() << "SMS submission or captcha clearing failed";

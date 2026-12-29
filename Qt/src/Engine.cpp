@@ -1995,6 +1995,13 @@ void Engine::setGlassSeekExpanded(bool expanded) {
         wake(false);
     }
 }
+void Engine::setPlaylistNameBar(const QVariantList &buttons) {
+    if (app->hud.playlistNameBar != buttons) {
+        app->hud.playlistNameBar = buttons;
+        wake(false);
+    }
+}
+
 void Engine::setPerformancePanelBounds(QRectF bounds) {
 #ifdef Q_OS_DARWIN
     if (bounds != m_performancePanelBounds) {
@@ -3270,8 +3277,11 @@ void Engine::step(double seconds) {
     }
     mark(other.archiveMs);
     const bool archiveChanged = m_archiveScene && scene.changed();
-    const bool reuse =
-        scenePaused || (!mustRefreshLayer && m_sceneSleeping && !scene.changed() && !hudTransition);
+    // 歌单详情被编辑页遮住时场景会暂停。只在透明外观切换时刷新一次，避免工具栏沿用旧材质。
+    const bool refreshPlaylistAppearance = compact && app->hud.modal == "playlist-form" &&
+                                           scene.glassCase() != app->music.frame.value("glassCase").toBool();
+    const bool reuse = !refreshPlaylistAppearance &&
+                       (scenePaused || (!mustRefreshLayer && m_sceneSleeping && !scene.changed() && !hudTransition));
     if (!reuse) {
         m_sceneViewportDirty = false;
         m_sceneDark = app->hud.dark;

@@ -76,6 +76,16 @@ bool MusicLibrary::canMutate(const QString &route) const {
                            "/playlist/tracks"}
             .contains(route);
     }
+    if (route == "/playlist/create" || route == "/playlist/name/update") {
+        if (uid.isEmpty() || accountExpired || !supportsOperation("mutate")) {
+            return false;
+        }
+#ifdef RHINE_MUSICKIT
+        if (!host->authenticated() || !m_cloudLibraryEnabled) {
+            return false;
+        }
+#endif
+    }
     static const QHash<QString, QPair<QString, QString>> features{
         {"/like", {"mutations", "likeSong"}},
         {"/album/sub", {"mutations", "subscribeAlbum"}},
@@ -117,6 +127,16 @@ bool MusicLibrary::canRemovePlaylistTrack(const QJsonObject &value) const {
     const auto entry = m_archiveEntries.constFind(archiveItemKey(value));
     return (entry != m_archiveEntries.cend() && entry->sourceLane == 2 &&
             entry->item["canAddTracks"].toBool()) || canEditPlaylist(value);
+}
+
+bool MusicLibrary::canCreatePlaylist() const {
+    return canMutate("/playlist/create");
+}
+
+bool MusicLibrary::canRenamePlaylist(const QJsonObject &value) const {
+    return canMutate("/playlist/name/update") && !value["id"].toString().isEmpty() &&
+           value["provider"].toString(provider) == provider && !value["virtual"].toBool() &&
+           !value["appleFavorites"].toBool() && canEditPlaylist(value);
 }
 
 bool MusicLibrary::canEditPlaylist(const QJsonObject &value) const {
@@ -373,7 +393,16 @@ void MusicLibrary::mutate(QString route, QJsonObject values, std::function<void(
         bool ok = result.ok();
         const auto body = result.value.toObject();
         const auto nestedCode = body["body"].toObject()["code"].toInt(200);
-        if (ok && route == "/playlist/tracks/order" &&
+        const bool playlistName = route == "/playlist/create" || route == "/playlist/name/update";
+        if (ok && playlistName &&
+            (body["applied"] != true || (body.contains("code") && body["code"] != 200))) {
+            ok = false;
+            status = body["message"].toString().trimmed();
+            if (status.isEmpty()) {
+                status = QStringLiteral("平台未确认歌单修改，请刷新后核实");
+            }
+            host->invalidateMetadata();
+        } else if (ok && route == "/playlist/tracks/order" &&
             (body["applied"] != true || body["code"].toInt(200) != 200)) {
             ok = false;
             status = "平台未确认排序，请刷新后重试";
@@ -383,6 +412,7 @@ void MusicLibrary::mutate(QString route, QJsonObject values, std::function<void(
             status = providerName() + QStringLiteral("返回 ") + QString::number(nestedCode);
         } else if (ok) {
             host->invalidateMetadata();
+            status = QStringLiteral("已同步至") + providerName();
             if (success) {
                 success(body);
             }
@@ -390,7 +420,6 @@ void MusicLibrary::mutate(QString route, QJsonObject values, std::function<void(
                 refreshSearchCollection(
                     MusicData::item("playlist", values["id"].toString(), {}, {}, provider), true);
             }
-            status = QStringLiteral("已同步至") + providerName();
         } else {
             status = result.error;
             if (!isAppleMusic()) subscriptionStates.clear();
@@ -840,10 +869,14 @@ void MusicLibrary::subscribe(QJsonObject value) {
            });
 }
 
+int MusicLibrary::playlistNameMaxLength() const {
+    const auto library = ProviderRegistry::instance().descriptor(provider)["library"].toObject();
+    return library["playlistNameMaxLength"].toInt(100);
+}
+
 void MusicLibrary::playlistForm(QString kind, QString name, QString id, Completion done) {
     name = name.trimmed();
-    const auto library = ProviderRegistry::instance().descriptor(provider)["library"].toObject();
-    const auto maximum = library["playlistNameMaxLength"].toInt(100);
+    const auto maximum = playlistNameMaxLength();
     if (name.isEmpty() || name.toUcs4().size() > maximum) {
         status = QStringLiteral("请输入 1–") + QString::number(maximum) + QStringLiteral(" 字歌单名称");
         changed();
@@ -875,6 +908,9 @@ void MusicLibrary::playlistForm(QString kind, QString name, QString id, Completi
                 if (directory && directory->item["id"] == id) {
                     directory->item["title"] = name;
                 }
+                if (current["kind"] == "playlist" && current["id"] == id) {
+                    current["title"] = name;
+                }
                 status = QStringLiteral("已重命名歌单");
             } else {
                 status = QStringLiteral("无法重命名歌单");
@@ -886,9 +922,19 @@ void MusicLibrary::playlistForm(QString kind, QString name, QString id, Completi
         }
         return;
     }
-    if (kind == "rename" && MusicData::indexOfId(lists[2], id) < 0 &&
-        !(directory && directory->item["id"] == id && directory->item["creatorID"] == uid)) {
-        status = QStringLiteral("只能编辑自己创建的歌单");
+    // 表单打开后，账号、歌单归属或插件能力可能已经改变。
+    bool allowed = kind == "create" && canCreatePlaylist();
+    if (kind == "rename") {
+        const auto index = MusicData::indexOfId(lists[2], id);
+        if (directory && directory->item["id"] == id) {
+            allowed = canRenamePlaylist(directory->item);
+        } else if (index >= 0) {
+            allowed = canRenamePlaylist(lists[2].at(index).toObject());
+        }
+    }
+    if (!allowed) {
+        status = uid.isEmpty() || accountExpired ? QStringLiteral("请先登录") + providerName()
+                                                 : QStringLiteral("当前无法编辑此歌单");
         changed();
         if (done) {
             done(false);
@@ -899,17 +945,31 @@ void MusicLibrary::playlistForm(QString kind, QString name, QString id, Completi
         kind == "create" ? "/playlist/create" : "/playlist/name/update",
         kind == "create" ? QJsonObject{{"name", name}} : QJsonObject{{"id", id}, {"name", name}},
         [this, kind, name, id](QJsonObject body) {
-            if (kind == "create" && (body["item"].isObject() || body["playlist"].isObject())) {
+            if (kind == "create") {
                 const auto raw = body["item"].isObject() ? body["item"].toObject()
                                                          : body["playlist"].toObject();
-                auto value = MusicData::parse(raw, "playlist");
-                if (raw["provider"].toString() == provider) {
+                QJsonObject value;
+                if (raw["provider"] == provider && raw["kind"] == "playlist") {
                     value = raw;
+                } else if (provider == "netease" && !raw.contains("provider")) {
+                    // 兼容旧版网易云插件直接返回的上游 playlist。
+                    value = MusicData::parse(raw, "playlist");
                 }
-                if (!value.isEmpty()) {
+                const auto createdId = value["id"].toString();
+                if (!createdId.isEmpty()) {
+                    value["provider"] = provider;
+                    value["key"] = provider + ":playlist:" + createdId;
                     value["creatorID"] = uid;
                     lists[2] = MusicData::unique(lists[2], {value});
                     refreshSearchCollection(value);
+                } else {
+                    // 平台已确认写入，列表可能尚未同步。只重读，不能重发创建。
+                    status = body["message"].toString().trimmed();
+                    if (status.isEmpty()) {
+                        status = QStringLiteral("歌单已创建，请稍后刷新资料库查看");
+                    }
+                    emit favoriteFeedback(status);
+                    schedulePersonalRefresh(2);
                 }
             }
             if (kind == "rename") {
@@ -928,6 +988,9 @@ void MusicLibrary::playlistForm(QString kind, QString name, QString id, Completi
                     if (renamed.isEmpty()) {
                         renamed = directory->item;
                     }
+                }
+                if (current["kind"] == "playlist" && current["id"] == id) {
+                    current["title"] = verifiedName;
                 }
                 if (!renamed.isEmpty()) {
                     refreshSearchCollection(renamed);

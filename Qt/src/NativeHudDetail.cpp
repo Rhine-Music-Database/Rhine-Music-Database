@@ -1613,7 +1613,7 @@ void NativeHud::container(double width, double opacity) {
                      {"发行专辑", "music:artist-tab:albums", artistTab == "albums"}};
     }
     if (music.directory && music.directory->item["id"] == item["id"] && music.canEditPlaylist(item)) {
-        if (music.canMutate("/playlist/name/update")) {
+        if (music.canRenamePlaylist(music.directory->item)) {
             card.rename = {"重命名歌单", "music:rename-playlist"};
         }
         if (music.canMutate("/playlist/delete")) {

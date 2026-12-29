@@ -276,6 +276,7 @@ class MusicLibrary : public QObject {
     void like(QJsonObject value = {}, LikeAction action = LikeAction::Toggle, Completion done = {});
     void removeArchiveTrack(const QJsonObject &song);
     void subscribe(QJsonObject value = {});
+    int playlistNameMaxLength() const;
     void playlistForm(QString kind, QString name, QString id = {}, Completion done = {});
     void playlistTrack(QString id, QJsonObject value = {}, bool remove = false, Completion done = {});
     void enterDirectory(QJsonObject value, bool playWhenLoaded = false);
@@ -395,6 +396,8 @@ class MusicLibrary : public QObject {
     }
 #endif
     void refreshAccountFeatures();
+    bool canCreatePlaylist() const;
+    bool canRenamePlaylist(const QJsonObject &value) const;
     bool canEditPlaylist(const QJsonObject &value) const;
     bool canRemovePlaylistTrack(const QJsonObject &value) const;
     bool canMutate(const QString &route) const;
@@ -628,6 +631,7 @@ class MusicLibrary : public QObject {
 #ifdef RHINE_MUSICKIT
     quint64 m_vipRequest = 0;
     bool m_canBecomeSubscriber = false;
+    bool m_cloudLibraryEnabled = false;
 #endif
     /// 插件重载时递增：只作废旧来源的在途请求，不代表账号发生变化。
     quint64 m_sourceGeneration = 0;
