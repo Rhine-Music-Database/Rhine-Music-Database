@@ -63,6 +63,8 @@ function createWorkerThreadsStub() {
         parentPort: null,
         workerData: null,
         threadId: 0,
+        // 旧版 undici 初始化 Web API 对象时依赖此标记。保留线程创建禁令。
+        markAsUncloneable: require('node:worker_threads').markAsUncloneable ?? (() => {}),
         Worker: DisabledWorker,
     });
 }

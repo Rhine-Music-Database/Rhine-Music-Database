@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : enable
 #define RHINE_SURFACE_FRAGMENT
 #include "archiveSpineAtlas.glsl"
+#include "opticalCommon.glsl"
 #include "glassCommon.glsl"
 layout(location = 0) in vec2 v_uv;
 layout(location = 1) flat in float v_theme;
@@ -45,6 +46,7 @@ void main() {
     if (m.flags.x >= 13.0) {
         fragColor = glassSurface(m, label, cover, v_uv, v_normal, v_world, v_viewZ, v_clarity,
                                  v_local, v_quality, v_emitter, v_localEye);
+        fragColor.rgb = archiveHoverGlow(fragColor.rgb, v_world);
         if (m.flags.x == 16.0) {
             // 合成时保留高频盘印；HDR 颜色缓冲的 alpha 在这里充当清晰度标记。
             fragColor.a = -1.0;
@@ -85,6 +87,7 @@ void main() {
         }
         fragColor = glassSpineColor(label, v_quality, v_theme, v_clarity, v_uv, v_normal, v_world, v_viewZ,
                                     v_mode);
+        fragColor.rgb = archiveHoverGlow(fragColor.rgb, v_world);
         return;
     }
     // 地面与原场景使用同一雾效和受光衰减。

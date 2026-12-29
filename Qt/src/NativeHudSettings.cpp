@@ -412,14 +412,9 @@ void NativeHud::paintSettingsCards(const SettingsCard::Model &model, const Setti
     const auto railTop = viewport.top() + 30;
     const auto railHeight = viewport.height() - 60;
     const auto track = QRectF(railX, railTop, 3, railHeight);
-    const auto rail = HudScroll::rail(track, layout.contentHeight, viewport.height(), settingsScroll);
-    fill(track.x(), track.y(), track.width(), track.height(),
-         dark ? QJsonArray{1, 1, 1, 0.1} : QJsonArray{0, 0, 0, 0.1});
-    if (rail.visible) {
-        fill(rail.thumb.x(), rail.thumb.y(), rail.thumb.width(), rail.thumb.height(),
-             dark ? QJsonArray{1, 1, 1, 0.45} : QJsonArray{0, 0, 0, 0.4});
-    }
-    if (rail.visible || !model.desktop) {
+    const bool scrollable = drawRail(HudRail::Settings, track, layout.contentHeight - viewport.height(),
+                                     settingsScroll);
+    if (scrollable || !model.desktop) {
         button("↑", railX - 10, viewport.top(), 23, 25, "settings:scroll-up", 14);
         button("↓", railX - 10, viewport.bottom() - 25, 23, 25, "settings:scroll-down", 14);
     }
@@ -448,7 +443,7 @@ bool NativeHud::compactSettingsOpen() const {
 }
 
 bool NativeHud::stopSettingsFlick() {
-    return std::exchange(m_settingsFlick, std::nullopt).has_value();
+    return compactSettingsOpen() && stopCompactFlick();
 }
 
 void NativeHud::dragSettings(double stageDistance) {
@@ -468,24 +463,7 @@ bool NativeHud::flickSettings(double stageVelocity) {
     if (!compactSettingsOpen() || closing || reduced || shortcutSettingsVisible()) {
         return false;
     }
-    const double unit = m_responsive.unit();
-    m_settingsFlick = HudScroll::Flick::begin(settingsScroll, settingsScrollMaximum(),
-                                            stageVelocity / unit, lastTime);
-    return m_settingsFlick.has_value();
-}
-
-void NativeHud::advanceSettingsFlick(double time) {
-    if (!m_settingsFlick || reduced || closing) {
-        stopSettingsFlick();
-        return;
-    }
-    const auto &flick = *m_settingsFlick;
-    const double next = flick.sample(time);
-    const double maximum = settingsScrollMaximum();
-    settingsScroll = std::clamp(next, 0., maximum);
-    if (flick.finished(time, next, maximum)) {
-        stopSettingsFlick();
-    }
+    return m_responsive.startFlick(stageVelocity, {}, settingsScroll);
 }
 
 bool NativeHud::categorizedSettingsOpen() const {
@@ -1579,12 +1557,17 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
         const auto cardsBottom = paintProviderCards(body.left(), body.top() + vertical(4.), body.width());
         rule(body.left(), cardsBottom + vertical(20.), body.width(), .2);
         const auto warning = m_music->isAppleMusic()
-            ? QStringLiteral("可在设置 → App → 音乐 → 音频质量中调整，音乐不会下载至应用缓存。")
+            ? QStringLiteral("可在%1中调整，音乐不会下载至应用缓存。").arg(PlatformFeatures::MusicQualityPath)
             : QStringLiteral("切换平台会停止当前播放，各平台账号与个人音乐独立保存。");
         text(fit(warning, 15, body.width(), "regular"),
              body.left(), cardsBottom + vertical(34.), 15);
         const auto editors = providerPlaylistEditors();
-        const auto editing = m_music->isAppleMusic() ? QStringLiteral("仅本应用创建的歌单支持改名和移除歌曲。")
+#if defined(Q_OS_MACOS) && defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK)
+        const auto appleEditing = QStringLiteral("请在音乐 App 中改名和移除歌曲。");
+#else
+        const auto appleEditing = QStringLiteral("仅本应用创建的歌单支持改名和移除歌曲。");
+#endif
+        const auto editing = m_music->isAppleMusic() ? appleEditing
                              : editors.isEmpty() ? QStringLiteral("平台能力由插件声明。")
                                                : QStringLiteral("支持歌单编辑：") + editors.join("、");
         text(fit(editing, 15, body.width(), "regular"),
@@ -1833,8 +1816,8 @@ void NativeHud::paintSettingsCustomSection(const QString &renderer, const QRectF
         sectionRow(4, "PERFORMANCE", QStringLiteral("性能面板"), QStringLiteral("显示 / 隐藏 · F10"),
                    "performance:toggle", QStringLiteral("性能面板"),
                    QStringLiteral("在性能面板内手动收集、导出诊断文件。"));
-        // main 新增：调试模式（原生崩溃诊断），仅桌面平台编译。
-#if defined(Q_OS_MACOS) || defined(Q_OS_WIN)
+        // 调试模式（原生崩溃诊断）仅在编入 Crashpad 时展示。
+#ifdef RHINE_CRASHPAD
         const auto *debugSetting = SettingsSchema::find("debug-mode");
         const bool debugModeEnabled =
             debugSetting && SettingsSchema::enabled(*debugSetting, settingsContext());
@@ -2107,10 +2090,6 @@ void NativeHud::applySettingValue(const QString &id, const QString &value) {
     }
     if (id == "close-behavior") {
         action("close-behavior");
-        return;
-    }
-    if (id == "alternative") {
-        action("alternative");
         return;
     }
     if (id == "official-player") {

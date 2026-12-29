@@ -5,6 +5,7 @@ on:
     paths:
       - 'rehearsal/**'
       - '.github/workflows/polytrack.yml'
+      - 'scripts/testing/run-suite.py'
       - 'Qt/src/Rehearsal*'
       - 'Qt/tests/Rehearsal*'
       - 'CMakeLists.txt'
@@ -12,6 +13,7 @@ on:
     paths:
       - 'rehearsal/**'
       - '.github/workflows/polytrack.yml'
+      - 'scripts/testing/run-suite.py'
       - 'Qt/src/Rehearsal*'
       - 'Qt/tests/Rehearsal*'
       - 'CMakeLists.txt'
@@ -37,10 +39,16 @@ jobs:
           python-version: '3.12'
       - run: 'python -m pip install --require-hashes --only-binary=:all: -r rehearsal/requirements.txt'
       - name: Offline analysis tests
-        run: python -m unittest discover -s rehearsal/tests -v
+        run: python scripts/testing/run-suite.py "排练室离线分析" --unittest rehearsal/tests
         env:
           POLYTRACK_OFFLINE: '1'
           PYTHONUTF8: '1'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: polytrack-offline-${{ matrix.os }}
+          path: output/test-results/
+          if-no-files-found: warn
   models:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -57,12 +65,12 @@ jobs:
           path: ~/.cache/polytrack
           key: polytrack-models-${{ hashFiles('rehearsal/polytrack/pitch.py') }}
       - name: Model and isolated worker tests
-        run: >-
-          python -m unittest -v
-          rehearsal.tests.test_demucs.SeparationTests.test_original_six_source_reference
-          rehearsal.tests.test_instruments.InstrumentTests.test_model_decodes_independent_line_at_same_level_as_rejected_copy
-          rehearsal.tests.test_pipeline.PipelineTests.test_auto_voice_count_and_export
-          rehearsal.tests.test_worker.SessionTest.test_embedded_files_run_an_isolated_band_job
-          rehearsal.tests.test_worker.SessionTest.test_instrumental_import_cache_and_temporary_session
+        run: python scripts/testing/run-suite.py "排练室模型与隔离进程" --unittest rehearsal/tests
         env:
           POLYTRACK_TEST_MODEL: '1'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: polytrack-models
+          path: output/test-results/
+          if-no-files-found: warn

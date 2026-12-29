@@ -70,8 +70,8 @@ std::unique_ptr<WindowsTransitionPlayer> WindowsTransitionPlayer::borrow(AudioPl
 
 std::unique_ptr<WindowsTransitionPlayer>
 WindowsTransitionPlayer::open(const QUrl &source, std::shared_ptr<const AppleTransitionAudio> prepared,
-                              QString provider, bool alternative, std::shared_ptr<AudioCacheStore> cacheStore,
-                              bool allowCache, const AudioCacheMeta &cacheMeta, AudioCachePin cachePin) {
+                              QString provider, std::shared_ptr<AudioCacheStore> cacheStore, bool allowCache,
+                              const AudioCacheMeta &cacheMeta, AudioCachePin cachePin) {
     auto result = std::unique_ptr<WindowsTransitionPlayer>(new WindowsTransitionPlayer);
     result->prepared = std::move(prepared);
     result->audio->setAudioCache(std::move(cacheStore), nullptr);
@@ -80,8 +80,8 @@ WindowsTransitionPlayer::open(const QUrl &source, std::shared_ptr<const AppleTra
     options.allowCache = allowCache && !result->prepared;
     options.meta = cacheMeta;
     options.pin = std::move(cachePin);
-    if (!result->audio->load(url.toString(QUrl::FullyEncoded), url.isLocalFile(), alternative, provider, 0,
-                             true, std::move(options))) {
+    if (!result->audio->load(url.toString(QUrl::FullyEncoded), url.isLocalFile(), provider, 0, true,
+                             std::move(options))) {
         return {};
     }
     return result;

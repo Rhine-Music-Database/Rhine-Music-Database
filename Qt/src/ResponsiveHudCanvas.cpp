@@ -79,6 +79,11 @@ void ResponsiveHudCanvas::selection(QRectF r, QJsonArray color, QJsonArray strip
         fill({r.left(), r.top(), stripeWidth, r.height()}, stripe);
     }
 }
+void ResponsiveHudCanvas::trackSelection(double top, double height) {
+    // 封面从 x=20 开始。莱茵主题把底色外扩，给金线和封面之间留出 6 点间距。
+    const double inset = m_glass ? 20. : 12.;
+    selection({inset, top, 393. - 2 * inset, height}, raised, amber);
+}
 void ResponsiveHudCanvas::roundedFill(QRectF r, double radius, QJsonArray c) {
     if (m_content && (r.bottom() <= m_clipTop || r.top() >= contentBottom)) {
         return;
@@ -236,6 +241,8 @@ void ResponsiveHudCanvas::icon(QString name, double x, double y, double size, QJ
         {"next", "M 19 4 L 19 20 M 4 4 L 16 12 L 4 20 Z"},
         {"transport-prev", "M 4 4 L 4 20 M 19 4 Q 21 3 21 6 L 21 18 Q 21 21 19 20 L 8 14 Q 5 12 8 10 Z"},
         {"transport-next", "M 20 4 L 20 20 M 5 4 Q 3 3 3 6 L 3 18 Q 3 21 5 20 L 16 14 Q 19 12 16 10 Z"},
+        {"trash", "M 3 6 L 21 6 M 9 6 L 9 3 L 15 3 L 15 6 M 5 6 L 6 21 L 18 21 L 19 6 "
+                  "M 10 9 L 10 18 M 14 9 L 14 18"},
         {"queue", "M 3 5 L 21 5 M 3 10 L 21 10 M 3 15 L 12 15 M 17 14 L 22 18 L 17 22 Z"},
         {"compass", "M 21 12 C 21 24 3 24 3 12 C 3 0 21 0 21 12 Z M 16 7 L 14 14 L 7 17 L 10 10 Z"},
         {"folder", "M 2 6 L 9 6 L 11 8 L 22 8 L 22 21 L 2 21 Z M 2 6 L 2 3 L 9 3 L 11 6 L 21 6"},
@@ -329,7 +336,9 @@ void ResponsiveHudCanvas::button(QRectF r, QString title, QString action, bool p
             background = amber;
             background[3] = .18;
         }
-        fillSurface(r, background, HudUi::Shape::Capsule);
+        if (!m_inGlassSurface) {
+            fillSurface(r, background, HudUi::Shape::Capsule);
+        }
         const double size = r.width() >= 100. ? 15. : 13.;
         centered(fitText(title, size, r.width() - 16, "demibold"), r.center().x(), r.center().y(), size,
                  "demibold", primary || selected ? amber : ink);
@@ -419,7 +428,7 @@ void ResponsiveHudCanvas::row(double y, QString title, QString artist, QString s
                               QString number, bool current, QString remove, QString playAction, QString image,
                               bool hasImage, const QString &titleNote) {
     if (current) {
-        selection({20, y, 353, 68}, raised, amber);
+        trackSelection(y, 68);
     }
     double left = number.isEmpty() ? 20 : 54;
     if (hasImage) {
@@ -446,7 +455,7 @@ void ResponsiveHudCanvas::row(double y, QString title, QString artist, QString s
     if (titleNote.isEmpty()) {
         QJsonArray titleColor = ink;
         if (current) {
-            titleColor = m_glass ? amber : QJsonArray{.455, .333, .098, 1};
+            titleColor = m_dark ? amber : QJsonArray{.455, .333, .098, 1};
         }
         text(title, left, y + 12, 14, titleWidth, "demibold", titleColor);
     } else {

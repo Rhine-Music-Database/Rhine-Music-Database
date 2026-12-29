@@ -2,6 +2,7 @@
 #include "MusicData.h"
 #include "MusicDiscover.h"
 #include "ProviderRegistry.h"
+#include <QBitArray>
 #include <QRegularExpression>
 #include <algorithm>
 #include <cmath>
@@ -15,6 +16,37 @@ QJsonArray MusicDirectory::orderedSongs() const {
         cachedSongs = songs;
         cachedSortField = sortField;
         cachedSortDescending = sortDescending;
+        if (sortField == "manual") {
+            // 每次收录只能匹配一次。倒序建索引，按来源先后取出同 ID 的各行。
+            QHash<QString, QList<qsizetype>> positions;
+            for (auto i = songs.size(); i > 0; --i) {
+                positions[songs.at(i - 1).toObject()["id"].toString()].append(i - 1);
+            }
+            QBitArray used(songs.size());
+            sortedSongs = {};
+            for (const auto &id : manualOrder) {
+                auto rows = positions.find(id.toString());
+                if (rows != positions.end() && !rows->isEmpty()) {
+                    const auto row = rows->takeLast();
+                    sortedSongs.append(songs.at(row));
+                    used.setBit(row);
+                }
+            }
+            // 未被本机顺序覆盖的新收录（包括重复曲目）按来源顺序追加。
+            for (qsizetype i = 0; i < songs.size(); ++i) {
+                if (!used.testBit(i)) {
+                    sortedSongs.append(songs.at(i));
+                }
+            }
+            if (sortDescending) {
+                QJsonArray reversed;
+                for (auto index = sortedSongs.size(); index > 0; --index) {
+                    reversed.append(sortedSongs.at(index - 1));
+                }
+                sortedSongs = reversed;
+            }
+            return sortedSongs;
+        }
         sortedSongs = {};
         for (const auto position : MusicData::sortOrder(songs, sortField, sortDescending)) {
             sortedSongs.append(songs.at(position));
@@ -32,9 +64,14 @@ int MusicDirectory::movementToSlot(int lane, int row) const {
 }
 
 /** 变更排序或补页时保留选中歌曲及物理槽位，避免索引变化选中另一首歌。 */
-void MusicDirectory::updateSongs(QJsonArray values, QString field, std::optional<bool> descending) {
+void MusicDirectory::updateSongs(QJsonArray values, QString field, std::optional<bool> descending,
+                                 std::optional<QJsonArray> order) {
     const auto selected = orderedSongs().at(index).toObject()["id"].toString();
     const auto cell = (index + anchor) % 40;
+    if (order) {
+        manualOrder = *order;
+        cachedSortField.clear();
+    }
     songs = values;
     sortField = field;
     sortDescending = descending.value_or(sortDescending);
@@ -44,12 +81,30 @@ void MusicDirectory::updateSongs(QJsonArray values, QString field, std::optional
     anchor = (cell - index % 40 + 40) % 40;
 }
 
+/** 拖动只改变目录的显示和后续播放顺序，保留来源分页、选中曲目与当前播放队列。 */
+void MusicLibrary::setManualOrder(const QJsonArray &ordered) {
+    if (!directory || !MusicData::isTrackCollection(directory->item["kind"].toString()) ||
+        ordered.size() != directory->songs.size()) {
+        return;
+    }
+    QJsonArray ids;
+    for (const auto &value : ordered) {
+        ids.append(value.toObject()["id"]);
+    }
+    directory->updateSongs(directory->songs, "manual", false, ids);
+    rememberArchiveOrder();
+    tracks = directory->orderedSongs();
+    changed();
+}
+
 void MusicLibrary::setDirectorySort(QString field, bool descending) {
-    if (!directory || (directory->item["kind"] != "playlist" && directory->item["kind"] != "album") ||
-        !MusicData::trackSortFields().contains(field)) {
+    if (!directory || !MusicData::isTrackCollection(directory->item["kind"].toString()) ||
+        (!MusicData::trackSortFields().contains(field) &&
+         !(field == "manual" && !directory->manualOrder.isEmpty()))) {
         return;
     }
     directory->updateSongs(directory->songs, field, descending);
+    rememberArchiveOrder();
     if (directoryInfo) {
         tracks = directory->orderedSongs();
     }
@@ -492,7 +547,13 @@ void MusicLibrary::navigateDirectory(int step, QString axis) {
 /** 按完整 ID 分页补齐曲目，游标按已消费 ID 数推进，无法播放的条目不会重复请求。 */
 void MusicLibrary::loadDirectoryPage(std::optional<int> selectAfter, bool explicitSelection) {
     const auto folder = directory;
-    if (!folder || directoryLoading) {
+    if (!folder || directoryLoading || folder == m_removingFrom.lock()) {
+        return;
+    }
+    if (const int lane = archiveTrackLane(); lane > 0 && !selectAfter) {
+        if (hasMore[lane] && !sourceLoading()) {
+            loadMoreSource(lane);
+        }
         return;
     }
     if (folder->artistSongsPaged) {

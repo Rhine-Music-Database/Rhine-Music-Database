@@ -1,18 +1,19 @@
 {
     "schemaVersion": 2,
     "apiVersion": "2.1",
-    "frozenAt": "2026-11-20",
+    "frozenAt": "2026-12-29",
     "note": "Any contract change must update this file and follow the version policy in docs/插件系统.md.",
     "files": {
-        "MusicBridge/plugins/sdk/port.d.ts": "2c2c8412ffc9612299d9f2bafd704c99cd3d2daa9e1065af7c3465f27d38a2de",
+        "MusicBridge/plugins/sdk/port.d.ts": "8525ba9ef6069f4c6ffd4200f68c5c4381a4d710ade6ff46ac4a456f6b53422c",
         "MusicBridge/plugins/sdk/registry.d.ts": "831ae08a56631a0279c0479f2163668fe33d80a494d8587cceee69edcb398f71",
-        "MusicBridge/plugins/sdk/manifest.schema.json": "ec1a542fa81e794a3eb212a22b8440083208da666027475b9407ecfdebedc761",
-        "MusicBridge/plugins/sdk/compatibility.cjs": "e833d069319366c87e421765a557c82f52d0044b09ae0330c9d4a504efcc9eb1",
+        "MusicBridge/plugins/sdk/manifest.schema.json": "9a05a886450b4026b844b184163ec52039dcc293c096584eb7b80ad4eda6ceb8",
+        "MusicBridge/plugins/sdk/compatibility.cjs": "629c7ad1dd92d3965069bd62f208661d3af5121ad2c7e9bfe301b6ef59f3fdd2",
+        "MusicBridge/plugins/sdk/legacy-playback.json": "eeb417e2f414ec971a192f5f6a1fa88bf0abc4130b188847d2b85859aa62844b",
         "MusicBridge/plugins/sdk/manifest-validation.cjs": "2970fd81b119328fbf8c1f1b78df985693b5b1d5e62de3f8f5c24087a1e81b13",
-        "MusicBridge/plugins/sdk/descriptor.schema.json": "4f590d79b7ab0b9c3ba827d0f91ff20e7658f63e7d9dd63a6166c69d30da29dc",
-        "MusicBridge/plugins/sdk/models.schema.json": "fc4a5560467b6ab3e44ad4d66bb6b69389aef5abe30ff2edc68e5c9518a2d61a",
-        "MusicBridge/plugins/sdk/models.cjs": "3ad48c9d0d65115f45917a69a53f2804f6da081961154a7aa45fc175edcb71fd",
-        "MusicBridge/plugins/sdk/base-api.mjs": "a88d0663c2656467f44c10b84ebe4de4cbc38812c42d8590ad03f855be340d84",
+        "MusicBridge/plugins/sdk/descriptor.schema.json": "f6aa3d6106f64de47e58867414456b5dafa152d7075aab2657157d0655b5814e",
+        "MusicBridge/plugins/sdk/models.schema.json": "99f20e08a42a17d7074762f28b356dbb29fdde90cf663b0a59c54c3db07fcd58",
+        "MusicBridge/plugins/sdk/models.cjs": "7ab63f80685632952e7aeb51c8b522cbd51b9941d00b47a6532a27a43ad3009f",
+        "MusicBridge/plugins/sdk/base-api.mjs": "3a921b0f1fcf60718630f23e331b2446835477cedc90ff5fcca80f2e259e874e",
         "MusicBridge/plugins/sdk/failure.mjs": "06c64e2da672b7a193aad24dc557cc0b16e9ef61e7f65b75e0ac70a018880ef6",
         "MusicBridge/plugins/sdk/fixtures/fixture.schema.json": "7d608b4805f8bc1f9d91b31cd15b5b49403d39b7412acc8598d817b33faa57f0"
     }

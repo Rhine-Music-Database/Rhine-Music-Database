@@ -138,7 +138,7 @@ def device():
     require('AppleMusic.cpp' in pbx and 'HostPluginsDisabled.cpp' in pbx and 'BridgeProcessDisabled.cpp' in pbx,
             '未使用 Apple Music 与插件禁用实现，见 ' + locate('Qt/IOS.cmake', 'BridgeProcessDisabled.cpp'))
     require('LiveMusicKitService.swift' in pbx and 'USE_MUSICKIT_LOCAL=1' not in pbx and 'USE_MUSICKIT_MOCK=1' not in pbx,
-            '目标非 Live，见 ' + locate('Qt/IOS.cmake', 'option(USE_MUSICKIT_MOCK'))
+            '目标非 Live，见 ' + locate('Qt/MusicKit.cmake', 'option(USE_MUSICKIT_MOCK'))
     distribution = build / 'rhine-distribution.json'
     require(json.loads(distribution.read_text()) == dict(profile='appstore', updater=False, sentry=False),
             '渠道不正确，见 ' + locate('cmake/distributions/appstore.cmake', 'DSP'))
@@ -180,7 +180,7 @@ def report():
     p0 = [
         '确认显式 App ID、MusicKit 服务、签名和真机订阅。未签名包不能提审。' + locate('Qt/IOS.cmake', 'XCODE_ATTRIBUTE_DEVELOPMENT_TEAM'),
         '核实 MusicKit 内容同步许可、歌词展示和翻译权，未解决前暂缓提交。' + locate('Qt/src/LyricsController.cpp', 'api("apple").call("lyrics"'),
-        '发布隐私政策并核对镜像、GitHub Raw 和 LRCLIB 的数据处理与商店隐私问卷。' + locate('Qt/IOS.cmake', 'set(RHINE_PRIVACY_URL') + '、' + locate('Qt/appstore/MusicKit/LyricSources.swift', 'bikonoo'),
+        '发布隐私政策并核对镜像、GitHub Raw 和 LRCLIB 的数据处理与商店隐私问卷。' + locate('Qt/MusicKit.cmake', 'set(RHINE_PRIVACY_URL') + '、' + locate('Qt/appstore/MusicKit/LyricSources.swift', 'bikonoo'),
         '根据最终依赖和实际加密用途确认出口分类与对应声明。' + locate('Qt/IOS.cmake', 'set(RHINE_NON_EXEMPT_ENCRYPTION'),
     ]
     if any('AppleTransitionAudio.mm' in line for line in hits['弃用接口候选']):
@@ -195,7 +195,7 @@ def report():
     ])
     checks.extend([
         '插件入口 ' + locate('MusicBridge/core/registry.cjs', 'await loadPluginModule') + '，更新入口 ' + locate('Qt/src/AppUpdater.cpp', 'releases/latest') + '。对照生成工程、渠道清单和二进制检查。' + locate('CMakeLists.txt', 'REMOVE_ITEM RHINE_PLAYBACK_SOURCES'),
-        '核查媒体权限、后台音频、启动画面、图标目录、最低版本、架构、运行路径和动态依赖。' + locate('Qt/IOS.cmake', 'NSAppleMusicUsageDescription') + '、' + locate('Qt/InfoIOS.plist.in', 'UILaunchScreen') + '、' + locate('scripts/audit-ios.py', 'vtool'),
+        '核查媒体权限、后台音频、启动画面、图标目录、最低版本、架构、运行路径和动态依赖。' + locate('Qt/MusicKit.cmake', 'NSAppleMusicUsageDescription') + '、' + locate('Qt/InfoIOS.plist.in', 'UILaunchScreen') + '、' + locate('scripts/audit-ios.py', 'vtool'),
     ])
     lines = ['# RHINE MUSIC DATABASE 上架预检', '', '运行 `python3 scripts/appstore_preflight.py`。目标为 Live 设备构建。自动项' +
              ('有阻断' if errors else '通过') + '，人工 P0 仍需确认。静态规则不能代替签名、真机、版权核查或 Apple 验证。', '']

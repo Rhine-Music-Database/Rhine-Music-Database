@@ -490,9 +490,9 @@ test('playlist details tolerate missing artist names without rejecting the page'
     const playlist = {
         provider,
         kind: 'playlist',
-        id: 'playlist-166',
-        key: provider + ':playlist:playlist-166',
-        title: 'Issue 166',
+        id: 'missing-artist-playlist',
+        key: provider + ':playlist:missing-artist-playlist',
+        title: 'Playlist with missing artist names',
         artist: 'Creator',
         artists: [],
         trackCount: tracks.length,
@@ -549,7 +549,7 @@ test('error-like and command-like metadata stays literal playlist text', () => {
 });
 
 test('worker accepts a 769-track playlist ending with an empty artist name', async (t) => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rhine-worker-166-'));
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rhine-worker-missing-artist-'));
     const plugin = path.join(root, 'alpha');
     fs.mkdirSync(plugin, { recursive: true });
     const manifest = JSON.parse(
@@ -617,8 +617,8 @@ test('worker accepts a 769-track playlist ending with an empty artist name', asy
                     {
                         provider: 'alpha',
                         kind: 'playlist',
-                        id: 'playlist-166',
-                        key: 'alpha:playlist:playlist-166',
+                        id: 'missing-artist-playlist',
+                        key: 'alpha:playlist:missing-artist-playlist',
                         title: 'NULL',
                         artist: 'Creator',
                         artists: [],
@@ -683,7 +683,80 @@ test('lyrics plugins can supply line or word romanization for each track', () =>
     assert.equal(assertValid('lyrics', normalizeLyricsRomanization(null)), null);
 });
 
-test('validates playbackReport contracts and worker allowlist gating', async (t) => {
+test('旧版聚合插件升级后保留原平台播放和导入资料，其他宿主限制保持生效', async (t) => {
+    const previous = manifest('rymusic', {}, {
+        apiVersion: '2.1',
+        version: '0.5.5',
+        requiresClient: '>=1.3.25',
+        requiresHostFeatures: { capabilities: ['alternativeSource', 'playback'] },
+        runtime: { platforms: ['macos', 'windows', 'linux'] },
+        capabilities: { alternativeSource: true, playback: true },
+        operations: { playback: true, preview: true, detail: true, trackPage: true, songs: true },
+        quality: {
+            default: 'hq',
+            options: ['hq', 'yt-first', 'bili-live'].map((id) => ({ id, label: id, tier: 'hq' })),
+        },
+        media: { hosts: ['example.test'], alternativeHosts: ['untrusted.test'] },
+    });
+    const context = createHostContext({ platform: 'macos', clientVersion: '2.3.25' });
+    for (const platform of previous.runtime.platforms) {
+        assert.equal(checkCompatibility(previous, createHostContext({ platform })).compatible, true);
+    }
+    assert.equal(checkCompatibility(previous, createHostContext({ platform: 'ios' })).code, 'plugin.platform');
+    for (const changes of [
+        { id: 'unrelated' },
+        { version: '0.5.6' },
+        { requiresHostFeatures: { capabilities: ['alternativeSource', 'unknown'] } },
+    ]) {
+        assert.equal(checkCompatibility({ ...previous, ...changes }, context).code, 'plugin.features');
+    }
+
+    const entry = `
+        const { markAsUncloneable } = require('node:worker_threads');
+        markAsUncloneable({});
+        module.exports.create = (host) => ({
+            async dispatchNative(operation, args) {
+                if (operation === 'songs') {
+                    return [{ id: args[0][0], kind: 'song', title: 'fixture' }];
+                }
+                if (operation === 'playback' || operation === 'preview') {
+                    return args;
+                }
+                throw new Error('不允许进入旧版候选匹配');
+            },
+        });
+    `;
+    const registry = createRegistry(t, { rymusic: { manifest: previous, entry } }, { context });
+    const [{ manifest: view, directory }] = registry.catalog();
+    assert.deepEqual(view.quality.options.map((option) => option.id), ['hq']);
+    assert.deepEqual(view.requiresHostFeatures.capabilities, ['playback']);
+    assert.equal(view.media.alternativeHosts, undefined);
+    assert.equal(registry.can('rymusic', 'alternativeSource'), false);
+    assert.notEqual(view.cache.version, previous.version);
+    const runtime = await registry.load('rymusic', {});
+    for (const id of ['ncm_song_1', 'qq_song_2']) {
+        const track = { id, title: 'fixture' };
+        for (const operation of ['playback', 'preview']) {
+            await assert.rejects(runtime.dispatchNative(operation, [track, 'hq', true]), { code: 403 });
+        }
+        assert.deepEqual((await runtime.dispatchNative('detail', [track]))[2], [id]);
+        const first = await runtime.dispatchNative('trackPage', [track, 0]);
+        assert.equal(first.items[0].id, id);
+        assert.equal(first.more, false);
+        assert.equal((await runtime.dispatchNative('trackPage', [track, 1])).rawCount, 0);
+    }
+    for (const operation of ['playback', 'preview']) {
+        const song = { id: 'bili_native', extensions: { preferredFor: 'qq_song_2' } };
+        for (const quality of ['yt-first', 'bili-live', 'lossless']) {
+            const args = await runtime.dispatchNative(operation, [song, quality, true, true]);
+            assert.deepEqual(args, [{ id: song.id, extensions: {} }, quality === 'lossless' ? quality : 'hq', false]);
+        }
+        assert.equal(song.extensions.preferredFor, 'qq_song_2');
+    }
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory, 'manifest.json'), 'utf8')), previous);
+});
+
+test('validates playbackReport contracts, playback arguments and worker allowlist gating', async (t) => {
     const context = createHostContext({ clientVersion: '1.3.26', platform: 'darwin' });
     assert.equal(context.features.operations.includes('playbackReport'), true);
 
@@ -704,17 +777,32 @@ test('validates playbackReport contracts and worker allowlist gating', async (t)
     const writePlugin = (id, allowReport) => {
         const directory = path.join(root, id);
         fs.mkdirSync(directory, { recursive: true });
-        const value = manifest(id, {}, { operations: allowReport ? { playbackReport: true } : {} });
+        const value = manifest(id, {}, {
+            operations: { playback: true, preview: true, request: true, playbackReport: allowReport },
+            capabilities: allowReport ? {} : { alternativeSource: true },
+        });
         fs.writeFileSync(path.join(directory, 'manifest.json'), JSON.stringify(value));
         fs.writeFileSync(
             path.join(directory, 'entry.cjs'),
             `module.exports = { create() { return {
                 async dispatchNative(operation, args) {
+                    if (operation === 'playback' || operation === 'preview') {
+                        if (args.length !== 3 || args[2] !== false) {
+                            throw new Error('旧版播放参数必须固定为 false');
+                        }
+                        return { url: 'https://example.test/' + args.length + '/' + args[1], tier: 'original' };
+                    }
+                    if (operation === 'request') {
+                        return { route: args[0], params: args[1] };
+                    }
                     if (operation === 'playbackReport') {
                         return { reported: true, sessionId: args[0]?.sessionId || 'DEFAULT12345', steps: { plv: true } };
                     }
                     return null;
-                }
+                },
+                async dispatchRoute(route, params) {
+                    return { code: 200, route, params };
+                },
             }; } };`,
         );
     };
@@ -761,6 +849,31 @@ test('validates playbackReport contracts and worker allowlist gating', async (t)
         }) + '\n',
     );
     await new Promise((resolve) => setTimeout(resolve, 10));
+
+    assert.equal(context.features.capabilities.includes('alternativeSource'), false);
+    for (const route of ['/native/alpha/playback', '/plugin/alpha/preview', '/native/beta/playback']) {
+        for (const extra of [[], [true, 'ignored']]) {
+            const reply = await send(200, route, { args: [{ id: 'song' }, 'hq', ...extra] });
+            assert.equal(reply.body.code, 200, JSON.stringify(reply.body));
+            assert.equal(reply.body.value.url, 'https://example.test/3/hq');
+        }
+    }
+    for (const route of ['/song/url', '/song/url/v1']) {
+        for (const unblock of [true, 'true', false]) {
+            const direct = await send(203, '/plugin/alpha/route' + route, { params: { unblock } });
+            assert.equal(direct.body.errorKey, 'route.invalid');
+            for (const entry of ['/native/alpha/request', '/plugin/alpha/request']) {
+                const rejected = await send(204, entry, { args: [route, { unblock }] });
+                assert.equal(rejected.body.code, 400);
+                assert.equal(rejected.body.errorKey, 'route.invalid');
+            }
+        }
+        const params = { id: '123', level: 'standard' };
+        const valid = await send(205, '/native/alpha/request', { args: [route, params] });
+        assert.deepEqual(valid.body.value, { route, params });
+        const direct = await send(206, '/plugin/alpha/route' + route, { params });
+        assert.deepEqual(direct.body, { code: 200, route, params });
+    }
 
     const allowed = await send(201, '/plugin/alpha/playbackReport', {
         args: [{ event: 'start', sessionId: 'SESSION12345' }],

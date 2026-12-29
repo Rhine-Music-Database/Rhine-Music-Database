@@ -1,4 +1,5 @@
 #include "AppIdentity.h"
+#include "PlatformFeatures.h"
 #include "Host.h"
 #import <AppKit/AppKit.h>
 #import <MediaPlayer/MediaPlayer.h>
@@ -6,6 +7,13 @@
 #include <QMetaObject>
 #import <Security/Security.h>
 #include <QFileInfo>
+
+#if defined(RHINE_MUSICKIT) && !defined(USE_MUSICKIT_MOCK)
+extern "C" int rhineMusicAuthorizationStatus();
+int PlatformFeatures::musicAuthorization() {
+    return rhineMusicAuthorizationStatus();
+}
+#endif
 
 static NSString *const credentialAccount = @"credentials";
 static NSDictionary *credentialQuery() {

@@ -1374,7 +1374,8 @@ std::unique_ptr<Glyphs::RasterText> Glyphs::rasterizeCommand(QPainter &ctx, cons
         if (ctx.hasClipping()) {
             painter.setClipPath(ctx.clipPath());
         }
-        commands(painter, QJsonArray{command}, {}, false);
+        // 显式嵌套单条命令，避免旧版 Clang 将同类型花括号初始化解析为数组拷贝。
+        commands(painter, QJsonArray{QJsonValue(command)}, {}, false);
     } else {
         text(painter, command[1].toString(), command[2].toDouble(), command[3].toDouble(),
              command[4].toDouble(), command[5].toString(), command[6].toDouble(), color(command[7]));

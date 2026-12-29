@@ -480,17 +480,18 @@ bool runPlaybackServiceChecks(const QString &sourceResources, const QString &exe
     auto first = cached;
     first["id"] = "current";
     packageReceiver.call("host.setProvider", {{"provider", "siren"}});
-    packageReceiver.call("player.alternative", {{"enabled", false}});
     packageReceiver.call("player.mode", {{"value", "off"}});
     packageReceiver.call("player.continuousMix", {{"value", "vocals"}});
     packageReceiver.call("player.play", {{"track", first}, {"source", QJsonArray{first, cached}}});
     const auto acquire = QStringLiteral("audioCache.acquireRehearsal");
     const auto release = QStringLiteral("audioCache.releaseRehearsal");
-    QJsonObject query{{"provider", "siren"}, {"trackId", "cached"}, {"quality", "auto"},
-                      {"alternative", false}, {"epoch", -1}};
+    QJsonObject query{{"provider", "siren"}, {"trackId", "cached"}, {"quality", "auto"}, {"epoch", -1}};
     check(packageReceiver.call(acquire, query).isEmpty(), "the service rejects a stale account epoch");
     query["epoch"] = packageReceiver.snapshot()["accountEpoch"];
-    check(secondLaunch.call(acquire, query).isEmpty(), "only the attached GUI can borrow a cache entry");
+    const auto unauthorized = secondLaunch.call(acquire, query);
+    check(unauthorized["path"].toString().isEmpty() && unauthorized["lease"].toString().isEmpty() &&
+              !secondLaunch.error().isEmpty(),
+          "only the attached GUI can borrow a cache entry");
     const auto ahead = packageReceiver.call(acquire, query);
     packageReceiver.call("player.play", {{"track", cached}, {"index", 1}});
     const auto current = packageReceiver.call(acquire, query);

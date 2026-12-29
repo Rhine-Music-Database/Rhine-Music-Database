@@ -271,4 +271,9 @@ void NativeHud::discoverPanel(double x, double y, double width, bool glass) {
         return;
     }
     DiscoverMusicCard::paint(model, canvas);
+    if (!model.categoryPicker) {
+        const auto viewport = DiscoverMusicCard::layout(model.bounds, model.loadedCount).viewport;
+        drawRail(HudRail::Discover, {viewport.right() + 16, viewport.top(), 2, viewport.height()},
+                 discoverScrollMaximum, discoverScroll);
+    }
 }

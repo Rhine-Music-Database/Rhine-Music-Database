@@ -60,11 +60,11 @@ int main(int argc, char **argv) {
         // 未写入偏好时设置页默认开启，Windows 播放器也必须启用原生过渡路径。
         AudioPlayer defaultPlayer;
         defaultPlayer.control("volume", 0);
-        if (!defaultPlayer.load(QUrl::fromLocalFile(a).toString(), true, false, "local") ||
+        if (!defaultPlayer.load(QUrl::fromLocalFile(a).toString(), true, "local") ||
             !waitFor([&] { return defaultPlayer.state()["playing"].toBool(); })) {
             return failure(__LINE__);
         }
-        if (!defaultPlayer.prepareAppleTransition(QUrl::fromLocalFile(b), true, false, "local")) {
+        if (!defaultPlayer.prepareAppleTransition(QUrl::fromLocalFile(b), true, "local")) {
             qCritical() << "Unset transition preference did not enable the default-on path";
             return failure(__LINE__);
         }
@@ -83,7 +83,7 @@ int main(int argc, char **argv) {
     };
     int committed = 0;
     player.appleTransitionCommitted = [&] { ++committed; };
-    if (!player.load(QUrl::fromLocalFile(a).toString(), true, false, "local") ||
+    if (!player.load(QUrl::fromLocalFile(a).toString(), true, "local") ||
         !waitFor([&] { return player.state()["playing"].toBool(); })) {
         qCritical() << "WASAPI start failed" << player.state();
         return failure(__LINE__);
@@ -95,7 +95,7 @@ int main(int argc, char **argv) {
     const auto beforeEnable = player.state()["position"].toLongLong();
     settings.setValue("panel/apple-smart-transition", "on");
     settings.sync();
-    if (!player.prepareAppleTransition(QUrl::fromLocalFile(b), true, false, "local")) {
+    if (!player.prepareAppleTransition(QUrl::fromLocalFile(b), true, "local")) {
         return failure(__LINE__);
     }
     if (!check(player.state()["position"].toLongLong() >= beforeEnable,
@@ -120,7 +120,7 @@ int main(int argc, char **argv) {
     if (!waitFor([&] { return player.state()["playing"].toBool(); })) {
         return failure(__LINE__);
     }
-    if (!player.prepareAppleTransition(QUrl::fromLocalFile(b), true, false, "local") ||
+    if (!player.prepareAppleTransition(QUrl::fromLocalFile(b), true, "local") ||
         !waitFor([&] { return player.diagnosticState().contains("transitionKind"); })) {
         return failure(__LINE__);
     }

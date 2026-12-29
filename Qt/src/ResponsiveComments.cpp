@@ -21,25 +21,7 @@ double ResponsiveHudLayout::commentsPage(ResponsiveHudCanvas &c, const QJsonObje
     const auto items = comments["items"].toArray();
     const auto status = comments["status"].toString();
     const auto sort = comments["sort"].toString("hot");
-    double y = 158 - m_scroll;
-
-    QString sourceLine = comments["sourceName"].toString(source["providerName"].toString());
-    if (source["provider"] == "siren") {
-        const auto matched = comments["sourceLabel"].toString();
-        if (!matched.isEmpty()) {
-            sourceLine += QStringLiteral(" · 已匹配 ") + matched;
-        } else if (status == "loading") {
-            sourceLine += QStringLiteral(" · 正在匹配歌曲…");
-        } else {
-            sourceLine += QStringLiteral(" · 未匹配到歌曲");
-        }
-    }
-    const auto totalLabel = comments["totalLabel"].toString();
-    if (!totalLabel.isEmpty() && totalLabel != "0") {
-        sourceLine += QStringLiteral(" · ") + totalLabel + QStringLiteral(" 条评论");
-    }
-    c.text(sourceLine, 20, y, 11, 353, "regular", c.muted);
-    y += 26;
+    double y = c.contentTop() - m_scroll;
 
     c.chip({20, y, 84, 36}, "热门", "comments:sort:hot", sort == "hot");
     if (!c.glass() && sort == "hot") {

@@ -417,7 +417,6 @@ function checkCapabilities(value, path) {
         'likedAlbums',
         'mv',
         'officialPlayback',
-        'alternativeSource',
     ]) {
         optionalBoolean(value[key], path + '.' + key);
     }

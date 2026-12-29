@@ -1,6 +1,8 @@
 #include "AppBrand.h"
 #include "CollectionDetailCard.h"
+#include "MusicData.h"
 #include <algorithm>
+#include <cmath>
 
 namespace CollectionDetailCard {
 namespace {
@@ -8,6 +10,13 @@ constexpr double ReverseSortOffset = 390;
 constexpr double ReverseSortWidth = 104;
 constexpr double ToolbarTop = 339;
 constexpr double ToolbarHeight = 44;
+constexpr double SelectionWidth = 76;
+constexpr double SelectionGap = 15;
+
+// 窄屏优先压缩排序按钮，给搜索输入和选择按钮保留独立的触控区域。
+double collectionSortInset(double width) {
+    return std::clamp(850. - width, 0., 52.);
+}
 
 QJsonArray withAlpha(QJsonArray color, double alpha) {
     color[3] = alpha;
@@ -18,7 +27,7 @@ class Painter {
   public:
     Painter(const Model &model, const Canvas &canvas)
         : model(model), canvas(canvas), sx(model.left + 22), sideWidth(model.sidebar - 44),
-          right(model.x + model.width) {
+          right(model.x + model.width), trackCollection(MusicData::isTrackCollection(model.kind)) {
         if (model.dark) {
             paper = {0.08, 0.095, 0.09, 1};
             panel = {0.095, 0.11, 0.10, 1};
@@ -57,6 +66,7 @@ class Painter {
     const double sx;
     const double sideWidth;
     const double right;
+    const bool trackCollection;
     QJsonArray paper{0.945, 0.941, 0.906, 1};
     QJsonArray panel{0.973, 0.969, 0.933, 1};
     QJsonArray ink{0.133, 0.165, 0.145, 1};
@@ -92,6 +102,10 @@ class Painter {
             return;
         }
         canvas.hit(x, y, width, height, choice.action, choice.label);
+        if (canvas.glassButton) {
+            canvas.glassButton({x, y + 2, width, height - 4}, choice.label, size, "regular", color);
+            return;
+        }
         canvas.text(canvas.fit(choice.label, size, width, "regular"), x, y + (height - size) / 2 - 4, size,
                     "regular", 0, color);
     }
@@ -109,6 +123,15 @@ class Painter {
         if (choice.action.isEmpty()) {
             return;
         }
+        if (canvas.glassButton) {
+            if (choice.enabled) {
+                canvas.hit(x, y, width, height, choice.action,
+                           choice.selected ? choice.label + "，已开启" : choice.label);
+            }
+            const auto color = choice.selected ? amber : ink;
+            canvas.glassButton({x, y, width, height}, choice.label, size, "regular", choice.enabled ? color : muted);
+            return;
+        }
         if (!model.glass) {
             if (choice.selected) {
                 canvas.fill(x, y, width, height, soft);
@@ -122,23 +145,36 @@ class Painter {
             canvas.surface({x, y, width, height}, choice.selected ? withAlpha(amber, .26) : soft,
                            HudUi::Shape::Capsule);
         }
-        canvas.hit(x, y, width, height, choice.action,
-                   choice.selected ? choice.label + "，已开启" : choice.label);
-        canvas.text(canvas.fit(choice.label, size, width - 24, "regular"), x + 12,
-                    y + (height - size) / 2 - 4, size, "regular", 0, ink);
+        if (choice.enabled) {
+            canvas.hit(x, y, width, height, choice.action,
+                       choice.selected ? choice.label + "，已开启" : choice.label);
+        }
+        const auto title = canvas.fit(choice.label, size, width - 24, "regular");
+        const double inset = trackCollection
+                                 ? (width - canvas.measure(title, size, "regular")) / 2
+                                 : 12.;
+        canvas.text(title, x + inset, y + (height - size) / 2 - 4, size, "regular", 0,
+                    choice.enabled ? ink : muted);
     }
 
     void primaryButton(const Choice &choice, double x, double y, double width, double height) {
         if (choice.action.isEmpty()) {
             return;
         }
-        canvas.surface({x, y, width, height}, choice.enabled ? (model.glass ? amber : ink) : soft,
-                       HudUi::Shape::Capsule);
         if (choice.enabled) {
             canvas.hit(x, y, width, height, choice.action, choice.label);
         }
-        canvas.text(canvas.fit(choice.label, 16, width - 44, "demibold"), x + 22, y + 12, 16, "demibold", 0,
-                    choice.enabled ? inverse : muted);
+        if (canvas.glassButton) {
+            canvas.glassButton({x, y, width, height}, choice.label, 16, "demibold", choice.enabled ? amber : muted);
+            return;
+        }
+        canvas.surface({x, y, width, height}, choice.enabled ? (model.glass ? amber : ink) : soft,
+                       HudUi::Shape::Capsule);
+        const auto title = canvas.fit(choice.label, 16, width - 32, "demibold");
+        const double inset = trackCollection
+                                 ? (width - canvas.measure(title, 16, "demibold")) / 2
+                                 : 22.;
+        canvas.text(title, x + inset, y + 12, 16, "demibold", 0, choice.enabled ? inverse : muted);
     }
 
     void sheet() {
@@ -175,10 +211,27 @@ class Painter {
     }
 
     void toolbar() {
+        const auto selectionLeft = right - 22 - SelectionWidth;
+        if (model.selecting) {
+            primaryButton(model.select, selectionLeft, ToolbarTop, SelectionWidth, ToolbarHeight);
+            outlinedButton(model.selectAll, model.x, ToolbarTop, 104, ToolbarHeight, 15);
+            double edge = selectionLeft - SelectionGap;
+            for (auto it = model.batchActions.crbegin(); it != model.batchActions.crend(); ++it) {
+                const double width = it->action == "playlist:remove" ? 82. : 128.;
+                edge -= width;
+                outlinedButton(*it, edge, ToolbarTop, width, ToolbarHeight, 16);
+                edge -= 10;
+            }
+            fitted(model.selectionTitle, model.x + 119, ToolbarTop + 10, 17, edge - model.x - 119, ink,
+                   "demibold");
+            return;
+        }
+        outlinedButton(model.select, selectionLeft, ToolbarTop, SelectionWidth, ToolbarHeight, 16);
         primaryButton(model.playAll, model.x, ToolbarTop, 180, ToolbarHeight);
-        outlinedButton(model.sort, model.x + 195, ToolbarTop, 180, ToolbarHeight, 16);
-        outlinedButton(model.reverseSort, model.x + ReverseSortOffset, ToolbarTop, ReverseSortWidth,
-                       ToolbarHeight, 15);
+        const auto inset = trackCollection ? collectionSortInset(model.width) : 0.;
+        outlinedButton(model.sort, model.x + 195, ToolbarTop, 180 - inset, ToolbarHeight, 16);
+        outlinedButton(model.reverseSort, model.x + ReverseSortOffset - inset, ToolbarTop,
+                       ReverseSortWidth, ToolbarHeight, 15);
         const auto search = searchBounds(model.x, model.width);
         const bool showSearch = !model.search.action.isEmpty() && search.width() > 40;
         if (showSearch) {
@@ -193,10 +246,8 @@ class Painter {
                 canvas.fill(left, 377, 42, 3, amber);
             }
         }
-        const auto indexLabel = QStringLiteral("TRACK INDEX / 曲目目录");
-        const auto labelWidth = canvas.measure(indexLabel, 11, "regular");
-        if (!showSearch || search.right() + labelWidth + 15 <= right - 22) {
-            rightLabel(indexLabel, right - 22, 354, 11, muted, "regular", 0.5);
+        if (!trackCollection) {
+            rightLabel("TRACK INDEX / 曲目目录", right - 22, 354, 11, muted, "regular", 0.5);
         }
     }
 
@@ -229,15 +280,38 @@ class Painter {
         const auto titleX = model.x + 48;
         const auto artistX = model.x + model.width * 0.55;
         const auto timeEdge = contentRight - 60;
-        label("封面", model.x, 414, 11, muted, "regular", 0.5);
+        label(model.selecting ? "选择" : "封面", model.x, 414, 11, muted, "regular", 0.5);
         label("曲目 / TITLE", titleX, 414, 11, muted, "regular", 0.5);
         label("歌手 / ARTIST", artistX, 414, 11, muted, "regular", 0.5);
         rightLabel("时长", timeEdge, 414, 11, muted, "regular", 0.5);
         rule(model.x, 433, contentRight - model.x, 0.25);
+        const bool clipped = canvas.save && canvas.clip && canvas.restore;
+        if (clipped) {
+            canvas.save();
+            canvas.clip(model.x - 8, model.rowsY, contentRight - model.x + 16,
+                        model.rowCount * model.rowHeight - 2);
+        }
         for (int index = 0; index < model.rows.size(); ++index) {
             const auto &row = model.rows.at(index);
-            const auto yy = model.rowsY + index * model.rowHeight;
-            if (row.current) {
+            const auto yy = model.rowsY + index * model.rowHeight - model.rowShift;
+            if (!row.grip.isEmpty()) {
+                canvas.hit(contentRight - 42, yy, 50, model.rowHeight - 2, row.grip, "置顶 " + row.title);
+            }
+            const auto rowWidth = contentRight - model.x + 16 - (row.grip.isEmpty() ? 0 : 50);
+            canvas.hit(model.x - 8, yy, rowWidth, model.rowHeight - 2, row.action, row.label);
+        }
+        const auto &drag = model.reorder;
+        const double origin = model.rowsY - model.firstRow * model.rowHeight - model.rowShift;
+        const auto visible = drag.placements(model.firstRow, model.firstRow + int(model.rows.size()),
+                                             origin, model.rowHeight, 1.);
+        for (const auto &place : visible) {
+            const auto row = drag.active() ? model.rowAt(place.index) : model.rows.at(place.index - model.firstRow);
+            const double yy = place.top;
+            if (place.floating) {
+                canvas.save();
+                appendLift(*canvas.commands, {model.x, yy, contentRight - model.x, model.rowHeight - 2},
+                           drag, model.dark, model.glass);
+            } else if (row.checked || (!model.selecting && row.current)) {
                 canvas.surface({model.x - 8, yy, contentRight - model.x + 16, model.rowHeight - 2},
                                model.glass ? withAlpha(amber, .18) : soft, HudUi::Shape::Selection);
                 if (!model.glass) {
@@ -255,8 +329,13 @@ class Painter {
                     canvas.fill(artwork.x(), artwork.y(), 1, artwork.height(), border);
                     canvas.fill(artwork.right() - 1, artwork.y(), 1, artwork.height(), border);
                 }
+            } else if (model.selecting) {
+                appendRecordCover(*canvas.commands, artwork, model.glass);
             } else {
                 label(row.number, model.x + 13, yy + 18, 11, row.current ? ink : muted);
+            }
+            if (model.selecting) {
+                appendSelectionMark(*canvas.commands, artwork, model.glass, row.checked);
             }
             const auto titleWidth = artistX - titleX - 30;
             if (row.titleNote.isEmpty()) {
@@ -272,27 +351,38 @@ class Painter {
                       model.dark ? amber : QJsonArray{.455, .333, .098, 1});
             }
             fitted(row.artist, artistX, yy + 17, 13, timeEdge - artistX - 30, muted);
-            rightLabel(row.stamp, timeEdge, yy + 18, 12, muted);
-            rightLabel("▷", contentRight, yy + 13, 18, row.current ? amber : muted);
-            rule(model.x, yy + model.rowHeight - 1, contentRight - model.x, 0.15);
-            canvas.hit(model.x - 8, yy, contentRight - model.x + 16, model.rowHeight - 2, row.action,
-                       row.label);
+            const auto stamp = place.floating && drag.count > 1
+                                   ? QStringLiteral("%1 首").arg(drag.count) : row.stamp;
+            rightLabel(stamp, timeEdge, yy + 18, 12, muted);
+            if (!row.grip.isEmpty()) {
+                for (int line = -1; line <= 1; ++line) {
+                    canvas.fill(contentRight - 30, yy + model.rowHeight / 2 + line * 5, 20, 2, muted);
+                }
+            } else if (!model.selecting) {
+                rightLabel("▷", contentRight, yy + 13, 18, row.current ? amber : muted);
+            }
+            if (place.floating) {
+                canvas.restore();
+            } else {
+                rule(model.x, yy + model.rowHeight - 1, contentRight - model.x, 0.15);
+            }
+        }
+        if (clipped) {
+            canvas.restore();
         }
         if (model.rows.isEmpty() && !model.emptyMessage.isEmpty()) {
             canvas.text(canvas.fit(model.emptyMessage, 22, contentRight - model.x - 100, "demibold"), titleX,
                         500, 22, "demibold", 0, ink);
         }
-        if (model.scrollFraction >= 0) {
-            const auto height = model.rowCount * model.rowHeight - 2;
-            const auto thumb = std::clamp(std::max(28.0, model.scrollThumb * height), 0.0, height);
-            const auto travel = std::clamp(model.scrollFraction, 0.0, 1.0) * (height - thumb);
-            canvas.fill(right - 8, model.rowsY, 2, height, withAlpha(line, 0.55));
-            canvas.fill(right - 8, model.rowsY + travel, 2, thumb, muted);
-        }
+
     }
 
     void sidebar() {
-        label(model.glass ? model.artist : "03 / " + record(), sx, 322, 11, muted, "regular", 0.8);
+        if (trackCollection) {
+            fitted(model.provider, sx, 322, 12, sideWidth, muted, "demibold");
+        } else {
+            label(model.glass ? model.artist : "03 / " + record(), sx, 322, 11, muted, "regular", 0.8);
+        }
         // 画框式封面：画布尺寸保持传入值，外侧留出统一卡纸与编号行。
         const auto artSize = std::min(model.coverSize, sideWidth - 16);
         const auto artX = sx + (sideWidth - artSize) / 2;
@@ -310,6 +400,10 @@ class Painter {
         canvas.image(model.coverKey, artX, artTop, artSize, artSize);
         fitted(model.archiveId, artX, artTop + artSize + 5, 10, artSize, muted);
         const auto titleY = matTop + matHeight + 18;
+        if (trackCollection) {
+            collectionSidebar(titleY);
+            return;
+        }
         canvas.text(canvas.fit(model.title, 22, sideWidth, "bold"), sx, titleY, 22, "bold", 0, ink);
         fitted(model.artist, sx, titleY + 36, 13, sideWidth, muted);
         double y = titleY + 68;
@@ -325,12 +419,6 @@ class Painter {
                 label(lines.at(index), sx, y + 28 + index * 22, 12, muted);
             }
         }
-        const bool edits = !model.rename.action.isEmpty() || !model.remove.action.isEmpty();
-        if (edits) {
-            rule(sx, 858, sideWidth, 0.3);
-        }
-        textButton(model.rename, sx, 866, sideWidth / 2 - 6, 30, 12, ink);
-        textButton(model.remove, sx + sideWidth / 2, 866, sideWidth / 2, 30, 12, ink);
         if (!model.subscribe.action.isEmpty()) {
             rule(sx, 900, sideWidth, 0.3);
             canvas.hit(sx, 904, sideWidth, 40, model.subscribe.action, model.subscribe.label);
@@ -339,21 +427,186 @@ class Painter {
         }
     }
 
+    void collectionSidebar(double y) {
+        fitted(model.artist, sx, y, 16, sideWidth, ink, "demibold");
+        y += 32;
+        if (model.selecting) {
+            const auto lines = canvas.wrap(model.selectionHint, sideWidth, 14, "regular");
+            for (const auto &line : lines) {
+                label(line, sx, y, 14, muted);
+                y += 22;
+            }
+            return;
+        }
+        if (!model.subscribe.action.isEmpty()) {
+            outlinedButton(model.subscribe, sx, y, sideWidth, 44, 15);
+            y += 52;
+        }
+        if (!model.options.action.isEmpty()) {
+            outlinedButton(model.options, sx, y, sideWidth, 44, 15);
+            y += 48;
+        }
+        if (model.options.selected) {
+            for (const auto &choice : {model.returnToPlayback, model.rename, model.source, model.remove}) {
+                if (!choice.action.isEmpty()) {
+                    textButton(choice, sx, y, sideWidth, 44, 14, ink);
+                    y += 44;
+                }
+            }
+        } else if (!model.quote.isEmpty() && model.quote != "暂无简介") {
+            const auto lines = canvas.wrap(model.quote, sideWidth, 14, "regular");
+            for (const auto &line : lines) {
+                if (y + 28 > model.bounds.bottom()) {
+                    break;
+                }
+                label(line, sx, y + 6, 14, muted);
+                y += 23;
+            }
+        }
+    }
+
     void footer() {
         const auto contentRight = right - 22;
         const auto moreVisible = !model.more.action.isEmpty();
-        fitted(model.hint, model.x, 934, 12, contentRight - model.x - (moreVisible ? 360.0 : 220.0), muted);
+        if (!model.selecting) {
+            fitted(model.hint, model.x, 934, 12, contentRight - model.x - (moreVisible ? 360.0 : 220.0), muted);
+        }
         if (moreVisible) {
             outlinedButton(model.more, contentRight - 150, 922, 150, 32, 12);
         }
-        rightTextButton(model.source, moreVisible ? contentRight - 170 : contentRight, 931, 11, ink);
+        if (!trackCollection) {
+            rightTextButton(model.source, moreVisible ? contentRight - 170 : contentRight, 931, 11, ink);
+        }
     }
 };
 }
 
+void Reorder::advance(double time, bool reduced) {
+    const auto ease = [time, reduced](double &start, double duration) {
+        if (start < 0.) {
+            start = time;
+        }
+        const auto t = reduced ? 1. : std::clamp((time - start) / duration, 0., 1.);
+        return 1. - (1. - t) * (1. - t) * (1. - t);
+    };
+    shift = ease(shiftStart, .16);
+    elevation = dropping ? 1. - ease(dropStart, .17) : ease(liftStart, .12);
+    if (dropping && elevation <= 0.) {
+        *this = {};
+    }
+}
+
+double Reorder::position(int slot) const {
+    return origins[slot] + (slot - origins[slot]) * shift;
+}
+
+void Reorder::retarget(QVector<int> next, int from, int to, int moved) {
+    // 反向或连续跨行时，从上一帧的可见位置接着走，避免先跳到上个落点。
+    QVector<double> previous(order.size());
+    for (int slot = 0; slot < order.size(); ++slot) {
+        previous[order[slot]] = position(slot);
+    }
+    order = std::move(next);
+    origins.resize(order.size());
+    for (int slot = 0; slot < order.size(); ++slot) {
+        origins[slot] = previous.isEmpty() ? order[slot] : previous[order[slot]];
+    }
+    source = from;
+    target = to;
+    count = moved;
+    landing = int(order.indexOf(from));
+    shift = 0.;
+    shiftStart = -1.;
+}
+
+/** 普通行先画，浮起的行始终最后画。滚出视口时也保留手指下的原曲目。 */
+QVector<Placement> Reorder::placements(int first, int last, double top, double height, double unit) const {
+    QVector<Placement> result;
+    const int begin = active() ? std::max(0, first - 1) : first;
+    const int end = active() ? std::min(int(order.size()), last + 1) : last;
+    for (int slot = begin; slot < end; ++slot) {
+        if (active() && slot == landing) {
+            continue;
+        }
+        const auto row = active() ? order[slot] : slot;
+        result.append({row, top + (active() ? position(slot) : slot) * height});
+    }
+    if (active()) {
+        const double destination = top + landing * height;
+        const double pointer = centerY / unit - height / 2;
+        const double y = dropping ? destination + (pointer - destination) * elevation : pointer;
+        result.append({source, y, true});
+    }
+    return result;
+}
+
+void appendSelectionMark(QJsonArray &commands, const QRectF &bounds, bool glass, bool checked) {
+    const QJsonArray white{1., 1., 1., 1.};
+    const QJsonArray shade{0., 0., 0., checked ? .48 : .35};
+    const auto center = bounds.center();
+    if (checked) {
+        const auto radius = glass ? HudUi::Glass.radius(HudUi::Shape::Artwork, bounds) : 0.;
+        commands.append(QJsonArray{"fill-path", HudUi::roundedRectPath(bounds, radius), shade});
+        commands.append(QJsonArray{"save"});
+        commands.append(QJsonArray{"translate", center.x(), center.y()});
+        commands.append(QJsonArray{"path", "M -9 0 L -3 6 L 10 -7", 3., white});
+        commands.append(QJsonArray{"restore"});
+    } else {
+        const double x = bounds.right() - 16;
+        const double y = bounds.bottom() - 16;
+        commands.append(QJsonArray{"ellipse", shade, x, y, 14, 14});
+        commands.append(QJsonArray{"ellipse-stroke", white, x + 1, y + 1, 12, 12, 1.5});
+    }
+}
+
+// 调用方在行的 save/restore 内绘制背板、阴影和整行缩放，封面与文字共用同一个变换。
+void appendLift(QJsonArray &commands, QRectF bounds, const Reorder &drag, bool dark, bool glass) {
+    const auto lift = drag.elevation;
+    const auto center = bounds.center();
+    const double scale = 1. + std::min(.025, 10. / bounds.width()) * lift;
+    commands.append(QJsonArray{"translate", center.x(), center.y()});
+    commands.append(QJsonArray{"scale", scale, scale});
+    commands.append(QJsonArray{"translate", -center.x(), -center.y()});
+    const double radius = glass ? 12. : 1.;
+    for (int depth = 4; depth > 0; --depth) {
+        const double spread = depth * lift;
+        const auto shadow = bounds.adjusted(-spread, -spread, spread, spread).translated(0., 1.5 * spread);
+        commands.append(QJsonArray{"fill-path", HudUi::roundedRectPath(shadow, radius + spread),
+                                   QJsonArray{0., 0., 0., (dark || glass ? .15 : .065) * lift}});
+    }
+    const auto color = glass ? QJsonArray{.15, .21, .30, 1.}
+                             : dark ? QJsonArray{.20, .245, .21, 1.} : QJsonArray{1., .995, .958, 1.};
+    commands.append(QJsonArray{"fill-path", HudUi::roundedRectPath(bounds, radius), color});
+}
+
+/** 缺图时用同一张矢量唱片替代空白方块，按封面实际尺寸绘制沟槽与中心标。 */
+void appendRecordCover(QJsonArray &commands, const QRectF &bounds, bool glass) {
+    const auto edge = bounds.width();
+    const auto center = bounds.center();
+    const QJsonArray accent = glass ? QJsonArray{.43, .706, 1., 1.} : QJsonArray{.835, .639, .282, 1.};
+    const QJsonArray vinyl{.11, .15, .135, 1.};
+    const QJsonArray groove{.89, .92, .86, .27};
+    const auto disc = [&](double radius, const QJsonArray &color, bool outline) {
+        const double r = radius * edge;
+        QJsonArray op{outline ? "ellipse-stroke" : "ellipse", color, center.x() - r, center.y() - r,
+                      2 * r, 2 * r};
+        if (outline) {
+            op.append(std::max(.75, edge / 180.));
+        }
+        commands.append(op);
+    };
+    disc(.405, vinyl, false);
+    for (const double radius : {.405, .36, .34, .29, .25, .23, .16}) {
+        disc(radius, groove, true);
+    }
+    disc(.125, accent, false);
+    disc(.024, vinyl, false);
+}
+
 QRectF searchBounds(double trackLeft, double trackWidth) {
-    constexpr double offset = ReverseSortOffset + ReverseSortWidth + 15;
-    return {trackLeft + offset, ToolbarTop, std::clamp(trackWidth - offset - 22, 0., 270.), ToolbarHeight};
+    const auto offset = ReverseSortOffset + ReverseSortWidth + 15 - collectionSortInset(trackWidth);
+    const auto available = trackWidth - offset - 22 - SelectionWidth - SelectionGap;
+    return {trackLeft + offset, ToolbarTop, std::clamp(available, 0., 270.), ToolbarHeight};
 }
 
 /** 只绘制详情卡内部；外框、滚动和动作路由仍由宿主控制器决定。 */

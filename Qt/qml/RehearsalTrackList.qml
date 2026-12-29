@@ -2,7 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 
-Flickable {
+PanelFlickable {
     id: list
     objectName: "studioTrackList"
     required property var workspace
@@ -57,8 +57,6 @@ Flickable {
     contentWidth: width
     contentHeight: lanes.length * rowHeight
     clip: true
-    boundsBehavior: Flickable.StopAtBounds
-    ScrollBar.vertical: ScrollBar {}
     onSongChanged: {
         cancelDrag();
         order = {};

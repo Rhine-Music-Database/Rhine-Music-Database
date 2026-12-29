@@ -2,6 +2,7 @@
 
 const schema = require('./manifest.schema.json');
 const contract = require('./contract-lock.json');
+const playbackMigration = require('./legacy-playback.json');
 const { isRecord, schemaProblem } = require('./manifest-validation.cjs');
 
 const HOST_API_VERSION = contract.apiVersion;
@@ -85,7 +86,6 @@ const HOST_FEATURES = Object.freeze({
         'likedAlbums',
         'mv',
         'officialPlayback',
-        'alternativeSource',
         'mutations',
         'playlistManagement',
     ]),
@@ -329,6 +329,15 @@ function createHostContext({
     });
 }
 
+// 该系列旧插件将可选匹配误列为启动条件。仅对已适配的历史版本忽略这一项。
+function needsPlaybackMigration(manifest) {
+    return (
+        manifest.id === playbackMigration.provider &&
+        manifest.capabilities?.alternativeSource === true &&
+        compareVersions(manifest.version, '0.5.6') < 0
+    );
+}
+
 /** 安装、发现和初始化统一使用宿主提供的身份，静态校验期间只读取数据。 */
 function checkCompatibility(manifest, host, options) {
     const checked = checkManifest(manifest, options);
@@ -393,7 +402,9 @@ function checkCompatibility(manifest, host, options) {
     }
     for (const [kind, supported] of Object.entries(host.features)) {
         const missing = (manifest.requiresHostFeatures?.[kind] || []).filter(
-            (feature) => !supported.includes(feature),
+            (feature) =>
+                !supported.includes(feature) &&
+                !(kind === 'capabilities' && feature === 'alternativeSource' && needsPlaybackMigration(manifest)),
         );
         if (missing.length) {
             return result(
@@ -405,4 +416,11 @@ function checkCompatibility(manifest, host, options) {
     return checked;
 }
 
-module.exports = { checkCompatibility, checkManifest, compareVersions, createHostContext, safeRelativePath };
+module.exports = {
+    checkCompatibility,
+    checkManifest,
+    compareVersions,
+    createHostContext,
+    needsPlaybackMigration,
+    safeRelativePath,
+};

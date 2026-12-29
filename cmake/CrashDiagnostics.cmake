@@ -2,7 +2,7 @@
 target_sources(RhineMusicDatabase
                PRIVATE "${CMAKE_SOURCE_DIR}/Qt/src/CrashDiagnostics.cpp"
                        "${CMAKE_SOURCE_DIR}/Qt/src/CrashDiagnostics.h")
-if(NOT (WIN32 OR (APPLE AND NOT IOS)))
+if(RHINE_DISTRIBUTION STREQUAL "appstore" OR NOT (WIN32 OR (APPLE AND NOT IOS)))
     return()
 endif()
 
@@ -39,6 +39,7 @@ set(CMAKE_AUTOMOC OFF)
 add_subdirectory("${RHINE_CRASHPAD_SOURCE_DIR}" "${CMAKE_BINARY_DIR}/crashpad" EXCLUDE_FROM_ALL)
 set(CMAKE_AUTOMOC ON)
 
+target_compile_definitions(RhineCore PUBLIC RHINE_CRASHPAD=1)
 target_compile_definitions(RhineMusicDatabase PRIVATE RHINE_CRASHPAD=1)
 target_link_libraries(RhineMusicDatabase PRIVATE crashpad_client)
 target_include_directories(RhineMusicDatabase PRIVATE "${CMAKE_BINARY_DIR}")

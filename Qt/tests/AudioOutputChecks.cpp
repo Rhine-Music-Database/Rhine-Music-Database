@@ -282,7 +282,7 @@ class AudioPlayerRegression {
         const auto url = QUrl::fromLocalFile(path).toString();
         const auto position = [&] { return audio.state()["position"].toLongLong(); };
         const auto backend = [&] { return audio.diagnosticState()["outputBackend"].toInt(); };
-        bool ok = check(audio.load(url, true, false, {}, 700, true) && backend() == 2,
+        bool ok = check(audio.load(url, true, {}, 700, true) && backend() == 2,
                         "Apple stereo fixture selects AVPlayer by default");
         ok &= check(waitForSpatial([&] {
                         const auto state = audio.state();
@@ -308,7 +308,7 @@ class AudioPlayerRegression {
                   "Resuming at EOF starts the same item again");
         audio.control("pause");
         audio.control("seek", 1600);
-        ok &= check(audio.load(url, true, false, {}, 400, true) &&
+        ok &= check(audio.load(url, true, {}, 400, true) &&
                         waitForSpatial([&] { return !audio.state()["buffering"].toBool(); }) &&
                         backend() == 2 && std::abs(position() - 400) < 30 && audio.ended == 1,
                     "Replacing the item isolates an in-flight seek and old EOF");

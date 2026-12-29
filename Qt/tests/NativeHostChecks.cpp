@@ -35,17 +35,18 @@
 #ifdef Q_OS_WIN
 #include "WindowsWindowSize.h"
 #endif
+
 #include "SceneRackVisibility.h"
 
 #ifdef Q_OS_IOS
 bool runIOSBridgeChecks(const QString &root);
 #endif
-bool checkIssue148RecordGate();
-bool checkIssue148SheetScale(Glyphs &glyphs);
-bool checkIssue148ArchiveRows(Glyphs &glyphs);
-bool checkIssue197SongNav(Glyphs &glyphs);
-bool checkIssue197SongHits(Glyphs &glyphs);
-bool checkIssue197GlassSong(Glyphs &glyphs);
+bool checkShortSongRecordVisibility();
+bool checkShortSongSheetScale(Glyphs &glyphs);
+bool checkShortArchiveRows(Glyphs &glyphs);
+bool checkSongNavigationLayout(Glyphs &glyphs);
+bool checkSongControlHitAreas(Glyphs &glyphs);
+bool checkGlassSongLayout(Glyphs &glyphs);
 bool checkNarrowSongPageRackVisibility();
 bool checkSongPageRackProbe(const QString &root);
 
@@ -272,26 +273,26 @@ bool checkLocalPluginPackage(Host &host) {
 }
 
 /** 相机目标失效/阈值/缩小动画与详情收敛判据：防止旋转后相机因 m_changed 提前休眠而停在半途。 */
-bool checkIssue154CameraSettlement(const QString &root) {
+bool checkCameraSettlement(const QString &root) {
     bool ok = true;
     NativeScene fresh(root);
     if (!fresh.ready()) {
-        qCritical() << "Issue 154 scene assets unavailable" << root;
+        qCritical() << "Camera settlement: scene assets unavailable" << root;
         return false;
     }
     if (fresh.cameraSettled()) {
-        qCritical() << "Issue 154 cameraSettled accepted a scene without a camera target";
+        qCritical() << "Camera settlement: cameraSettled accepted a scene without a camera target";
         ok = false;
     }
 
     NativeScene scene(root);
     if (!scene.ready()) {
-        qCritical() << "Issue 154 scene assets unavailable" << root;
+        qCritical() << "Camera settlement: scene assets unavailable" << root;
         return false;
     }
     scene.resize(1920, 1080);
     if (!scene.review("detail")) {
-        qCritical() << "Issue 154 detail review failed to initialize";
+        qCritical() << "Camera settlement: detail review failed to initialize";
         return false;
     }
     scene.setMode("detail");
@@ -306,7 +307,7 @@ bool checkIssue154CameraSettlement(const QString &root) {
         ++steps;
     }
     if (!settledState) {
-        qCritical() << "Issue 154 detail scene never settled"
+        qCritical() << "Camera settlement: detail scene never settled"
                     << "cameraSettled" << scene.cameraSettled() << "detailSettled"
                     << scene.detailSettled() << "changed" << scene.changed() << "steps" << steps
                     << "time" << time;
@@ -316,7 +317,7 @@ bool checkIssue154CameraSettlement(const QString &root) {
     if (settled["mode"].toString() != "detail" || settled["detail"].toDouble() < 0.99 ||
         settledStats["cameraPosition"].toArray().size() != 3 ||
         settled["eye"].toArray().size() != 3) {
-        qCritical() << "Issue 154 settled detail frame is incomplete" << settled["mode"]
+        qCritical() << "Camera settlement: settled detail frame is incomplete" << settled["mode"]
                     << settled["detail"] << settledStats;
         ok = false;
     }
@@ -325,7 +326,7 @@ bool checkIssue154CameraSettlement(const QString &root) {
     if (scene.changed() || repeat["eye"] != settled["eye"] ||
         repeatStats["cameraPosition"] != settledStats["cameraPosition"] ||
         repeatStats["fieldOfView"] != settledStats["fieldOfView"]) {
-        qCritical() << "Issue 154 settled frame did not remain stable" << scene.changed()
+        qCritical() << "Camera settlement: settled frame did not remain stable" << scene.changed()
                     << repeat["eye"] << repeatStats["cameraPosition"]
                     << repeatStats["fieldOfView"];
         ok = false;
@@ -335,34 +336,34 @@ bool checkIssue154CameraSettlement(const QString &root) {
     // 位置差 0.0054 < 0.01 判稳定，0.0163 > 0.01 仍未收敛，且 sample 必须继续报 changed。
     scene.resize(1920, 1080);
     if (scene.cameraSettled() || scene.detailSettled()) {
-        qCritical() << "Issue 154 resize kept a stale camera target valid"
+        qCritical() << "Camera settlement: resize kept a stale camera target valid"
                     << scene.cameraSettled() << scene.detailSettled();
         ok = false;
     }
     scene.sample(time);
     if (!scene.cameraSettled() || !scene.detailSettled() || scene.changed()) {
-        qCritical() << "Issue 154 resize without a geometry change failed to recover"
+        qCritical() << "Camera settlement: resize without a geometry change failed to recover"
                     << scene.cameraSettled() << scene.detailSettled() << scene.changed();
         ok = false;
     }
     scene.resize(1925, 1080);
     scene.sample(time);
     if (!scene.cameraSettled() || !scene.detailSettled() || scene.changed()) {
-        qCritical() << "Issue 154 5px resize exceeded the camera position tolerance"
+        qCritical() << "Camera settlement: 5px resize exceeded the camera position tolerance"
                     << scene.cameraSettled() << scene.detailSettled() << scene.changed();
         ok = false;
     }
     scene.resize(1935, 1080);
     scene.sample(time);
     if (scene.cameraSettled() || scene.detailSettled() || !scene.changed()) {
-        qCritical() << "Issue 154 15px resize was accepted as settled"
+        qCritical() << "Camera settlement: 15px resize was accepted as settled"
                     << scene.cameraSettled() << scene.detailSettled() << scene.changed();
         ok = false;
     }
     time += 1.0 / 60.0;
     scene.sample(time);
     if (scene.cameraSettled() || scene.detailSettled() || !scene.changed()) {
-        qCritical() << "Issue 154 camera interrupted early while still outside tolerance"
+        qCritical() << "Camera settlement: camera interrupted early while still outside tolerance"
                     << scene.cameraSettled() << scene.detailSettled() << scene.changed();
         ok = false;
     }
@@ -373,28 +374,28 @@ bool checkIssue154CameraSettlement(const QString &root) {
         settledState = scene.cameraSettled() && scene.detailSettled() && !scene.changed();
     }
     if (!settledState) {
-        qCritical() << "Issue 154 camera never returned to a sleepable state"
+        qCritical() << "Camera settlement: camera never returned to a sleepable state"
                     << scene.cameraSettled() << scene.detailSettled() << scene.changed();
         ok = false;
     }
     scene.resize(1955, 1080);
     scene.sample(time);
     if (scene.cameraSettled()) {
-        qCritical() << "Issue 154 reduced-motion target was unexpectedly settled";
+        qCritical() << "Camera settlement: reduced-motion target was unexpectedly settled";
         ok = false;
     }
     scene.reduced(true);
     if (!scene.cameraSettled()) {
-        qCritical() << "Issue 154 reduced-motion scene was not treated as camera-settled";
+        qCritical() << "Camera settlement: reduced-motion scene was not treated as camera-settled";
         ok = false;
     }
     scene.reduced(false);
     scene.review("detail");
     if (scene.detailSettled()) {
-        qCritical() << "Issue 154 review() left detailSettled true";
+        qCritical() << "Camera settlement: review() left detailSettled true";
         ok = false;
     }
-    qInfo() << "Issue 154 camera settlement checks:" << (ok ? "passed" : "FAILED");
+    qInfo() << "Camera settlement checks:" << (ok ? "passed" : "FAILED");
     return ok;
 }
 
@@ -611,13 +612,13 @@ bool runNativeHostChecks(const QString &root) {
     };
     int replies = 0;
     bool ok = checkMarketReleaseCompatibility();
-    ok &= checkIssue148RecordGate();
+    ok &= checkShortSongRecordVisibility();
     ok &= checkNarrowSongPageRackVisibility();
     ok &= checkSongPageRackProbe(root);
 #ifdef Q_OS_WIN
     ok &= checkStartupWindowSizing();
 #endif
-    ok &= checkIssue154CameraSettlement(root);
+    ok &= checkCameraSettlement(root);
     ok &= checkPoolTaskGuard();
     ok &= checkSceneTaskRecovery();
     // descriptor 在桥启动前加载；core-only 时仍保留 siren/local。
@@ -981,33 +982,33 @@ bool runNativeHostChecks(const QString &root) {
     ok &= !afterShutdown;
     {
         Glyphs layoutGlyphs(root);
-        ok &= checkIssue148SheetScale(layoutGlyphs);
-        ok &= checkIssue148ArchiveRows(layoutGlyphs);
-        ok &= checkIssue197SongNav(layoutGlyphs);
-        ok &= checkIssue197SongHits(layoutGlyphs);
-        ok &= checkIssue197GlassSong(layoutGlyphs);
+        ok &= checkShortSongSheetScale(layoutGlyphs);
+        ok &= checkShortArchiveRows(layoutGlyphs);
+        ok &= checkSongNavigationLayout(layoutGlyphs);
+        ok &= checkSongControlHitAreas(layoutGlyphs);
+        ok &= checkGlassSongLayout(layoutGlyphs);
     }
     qInfo() << "Native Host callbacks, request merging, cache, epoch, images and shutdown:"
             << (ok ? "passed" : "FAILED");
     return ok;
 }
 
-// ===== issue #148：正方形窗口修复的自我检查 =====
+// 正方形窗口下的唱片、歌曲详情和资料库布局检查。
 namespace {
-constexpr double PanelNeed148 = 36. + 354. + 34.; // titleReserve + 控制区 + 手势区 = 424
-QJsonObject recordGateFrame148(double aspect) {
+constexpr double SongPanelRequiredHeight = 36. + 354. + 34.; // titleReserve + 控制区 + 手势区 = 424
+QJsonObject songVisibilityFrame(double aspect) {
     return QJsonObject{{"mobileHud", true},
                        {"mode", QStringLiteral("detail")},
                        {"viewer", false},
                        {"songPanelTop", .42},
                        {"aspect", aspect}};
 }
-struct SongLayoutProbe148 {
+struct SongLayoutProbe {
     double mHeight = 0;
     double panelTop = 0;
     double sheetScale = 0;
 };
-SongLayoutProbe148 probeSongLayout148(Glyphs &glyphs, double aspect) {
+SongLayoutProbe probeSongLayout(Glyphs &glyphs, double aspect) {
     ResponsiveHudLayout layout;
     layout.resize(1080. * aspect);
     PlayerBar::State player;
@@ -1026,21 +1027,21 @@ SongLayoutProbe148 probeSongLayout148(Glyphs &glyphs, double aspect) {
     QJsonArray hits;
     layout.arrange(commands, hits, source, QStringLiteral("detail"), glyphs);
     const auto state = layout.state(source);
-    SongLayoutProbe148 probe;
+    SongLayoutProbe probe;
     probe.mHeight = 1080. / layout.unit();
     const auto top = state["songPanelTop"];
     probe.panelTop = top.toDouble() * probe.mHeight;
-    probe.sheetScale = (probe.mHeight - probe.panelTop) / PanelNeed148;
+    probe.sheetScale = (probe.mHeight - probe.panelTop) / SongPanelRequiredHeight;
     return probe;
 }
-struct ArchiveMaskProbe148 {
+struct ArchiveMaskProbe {
     double listTop = 0;
     double mHeight = 0;
     double maskEnd = 0;
     double maskStart = 0;
     bool hasMask = false;
 };
-ArchiveMaskProbe148 probeArchiveMask148(Glyphs &glyphs, double aspect) {
+ArchiveMaskProbe probeArchiveMask(Glyphs &glyphs, double aspect) {
     ResponsiveHudLayout layout;
     layout.resize(1080. * aspect);
     PlayerBar::State player;
@@ -1066,7 +1067,7 @@ ArchiveMaskProbe148 probeArchiveMask148(Glyphs &glyphs, double aspect) {
     QJsonArray hits;
     layout.arrange(commands, hits, source, QStringLiteral("archive"), glyphs);
     const auto state = layout.state(source);
-    ArchiveMaskProbe148 probe;
+    ArchiveMaskProbe probe;
     probe.listTop = state["archiveListY"].toDouble() / layout.unit();
     probe.mHeight = 1080. / layout.unit();
     for (const auto &value : commands) {
@@ -1086,45 +1087,45 @@ ArchiveMaskProbe148 probeArchiveMask148(Glyphs &glyphs, double aspect) {
     return probe;
 }} // namespace
 
-bool checkIssue148RecordGate() {
+bool checkShortSongRecordVisibility() {
     bool ok = true;
     const auto expect = [&](const char *label, const QJsonObject &frame, bool wanted) {
         const bool actual = hideRecordForShortSongPage(frame);
         if (actual != wanted) {
-            qCritical() << "[148] record gate mismatch" << label << "expected" << wanted << "actual" << actual
+            qCritical() << "[compact layout] record gate mismatch" << label << "expected" << wanted << "actual" << actual
                         << frame;
             ok = false;
         }
-        qInfo().noquote() << "[148] gate" << label << "expected=" << (wanted ? 1 : 0)
+        qInfo().noquote() << "[compact layout] gate" << label << "expected=" << (wanted ? 1 : 0)
                           << "actual=" << (actual ? 1 : 0) << (actual == wanted ? "PASS" : "FAIL");
     };
     for (const double aspect : {0.460, 0.600, 0.7380}) {
-        expect("aspect", recordGateFrame148(aspect), false);
+        expect("aspect", songVisibilityFrame(aspect), false);
     }
     for (const double aspect : {0.7391, 0.750, 0.920, 1.000}) {
-        expect("aspect", recordGateFrame148(aspect), true);
+        expect("aspect", songVisibilityFrame(aspect), true);
     }
-    expect("aspect=0.7389", recordGateFrame148(.7389), false);
-    expect("aspect=0.7390", recordGateFrame148(.7390), false);
-    auto frame = recordGateFrame148(.920);
+    expect("aspect=0.7389", songVisibilityFrame(.7389), false);
+    expect("aspect=0.7390", songVisibilityFrame(.7390), false);
+    auto frame = songVisibilityFrame(.920);
     frame["mode"] = QStringLiteral("archive");
     expect("mode=archive", frame, false);
-    frame = recordGateFrame148(.920);
+    frame = songVisibilityFrame(.920);
     frame["viewer"] = true;
     expect("viewer", frame, false);
-    frame = recordGateFrame148(.920);
+    frame = songVisibilityFrame(.920);
     frame["songPanelTop"] = 0.;
     expect("songPanelTop=0", frame, false);
-    frame = recordGateFrame148(.920);
+    frame = songVisibilityFrame(.920);
     frame["mobileHud"] = false;
     expect("mobileHud=false", frame, false);
-    frame = recordGateFrame148(.920);
+    frame = songVisibilityFrame(.920);
     frame.remove("aspect");
     expect("aspect missing", frame, false);
     return ok;
 }
 
-bool checkIssue197SongNav(Glyphs &glyphs) {
+bool checkSongNavigationLayout(Glyphs &glyphs) {
     bool ok = true;
     constexpr double navBottom = 108.;
     constexpr double panelNeed = 424.;
@@ -1172,7 +1173,7 @@ bool checkIssue197SongNav(Glyphs &glyphs) {
         const bool clearsNav = panelTop >= navBottom - 0.5 && contentTop >= navBottom - 0.5;
         const bool clearsLike = titleRight <= likeLeft - 0.5;
         const bool fits = contentBottom <= mHeight + 0.5;
-        qInfo("[197] aspect %.3f height %.2f panelTop %.2f content %.2f..%.2f titleRight %.1f "
+        qInfo("[song layout] aspect %.3f height %.2f panelTop %.2f content %.2f..%.2f titleRight %.1f "
               "likeLeft %.1f nav %s like %s fit %s",
               aspect, mHeight, panelTop, contentTop, contentBottom, titleRight, likeLeft,
               clearsNav ? "ok" : "FAIL", clearsLike ? "ok" : "FAIL", fits ? "ok" : "FAIL");
@@ -1182,7 +1183,7 @@ bool checkIssue197SongNav(Glyphs &glyphs) {
         if (aspect <= 0.600) {
             const bool unchanged = std::abs(panelTop - std::max(0., mHeight - panelNeed)) < 1e-6;
             if (!unchanged) {
-                qCritical() << "[197] tall layout changed for aspect" << aspect << "panelTop"
+                qCritical() << "[song layout] tall layout changed for aspect" << aspect << "panelTop"
                             << panelTop;
                 ok = false;
             }
@@ -1192,7 +1193,7 @@ bool checkIssue197SongNav(Glyphs &glyphs) {
 }
 
 namespace {
-QRectF hitRect197(const QJsonArray &hits, const QString &action, double unit) {
+QRectF songHitRect(const QJsonArray &hits, const QString &action, double unit) {
     for (const QJsonValue &value : hits) {
         const QJsonObject hit = value.toObject();
         if (hit.value(QStringLiteral("action")).toString() == action) {
@@ -1204,7 +1205,7 @@ QRectF hitRect197(const QJsonArray &hits, const QString &action, double unit) {
     }
     return {};
 }
-QRectF fieldRect197(const QJsonObject &state, const QString &name, double unit) {
+QRectF songFieldRect(const QJsonObject &state, const QString &name, double unit) {
     const QJsonObject field = state.value(name).toObject();
     return QRectF(field.value(QStringLiteral("x")).toDouble() / unit,
                   field.value(QStringLiteral("y")).toDouble() / unit,
@@ -1214,7 +1215,7 @@ QRectF fieldRect197(const QJsonObject &state, const QString &name, double unit) 
 } // namespace
 
 // 直接读取 arrange() 产出的真实命中矩形：必须存在、没有被裁短、没有越过底部手势区、互不重叠。
-bool checkIssue197SongHits(Glyphs &glyphs) {
+bool checkSongControlHitAreas(Glyphs &glyphs) {
     struct Expected {
         const char *action;
         double minHeight;
@@ -1254,27 +1255,27 @@ bool checkIssue197SongHits(Glyphs &glyphs) {
             QVector<QPair<QString, QRectF>> rects;
             for (const Expected &entry : expected) {
                 const QString action = QString::fromLatin1(entry.action);
-                const QRectF rect = hitRect197(hits, action, unit);
+                const QRectF rect = songHitRect(hits, action, unit);
                 const bool present = !rect.isEmpty();
                 const bool tall = rect.height() >= entry.minHeight - 0.5;
                 const bool inside = rect.bottom() <= safeBottom + 0.5 && rect.top() >= 0.;
-                qInfo().noquote() << "[197] hits aspect=" << QString::number(aspect, 'f', 3)
+                qInfo().noquote() << "[song layout] hits aspect=" << QString::number(aspect, 'f', 3)
                                   << (twoLineTitle ? "two-line" : "one-line") << action << "y="
                                   << QString::number(rect.y(), 'f', 2) << "h="
                                   << QString::number(rect.height(), 'f', 2) << "safeBottom="
                                   << QString::number(safeBottom, 'f', 2)
                                   << (present && tall && inside ? "PASS" : "FAIL");
                 if (!present || !tall || !inside) {
-                    qCritical() << "[197] song hit rect invalid" << action << aspect << twoLineTitle << rect
+                    qCritical() << "[song layout] song hit rect invalid" << action << aspect << twoLineTitle << rect
                                 << safeBottom;
                     ok = false;
                 }
                 rects.append({action, rect});
             }
-            const QRectF quality = hitRect197(hits, QStringLiteral("quality:open"), unit);
-            const QRectF seek = fieldRect197(state, QStringLiteral("seek"), unit);
+            const QRectF quality = songHitRect(hits, QStringLiteral("quality:open"), unit);
+            const QRectF seek = songFieldRect(state, QStringLiteral("seek"), unit);
             if (quality.isEmpty() || seek.isEmpty()) {
-                qCritical() << "[197] quality or seek rect missing" << aspect << twoLineTitle << quality << seek;
+                qCritical() << "[song layout] quality or seek rect missing" << aspect << twoLineTitle << quality << seek;
                 ok = false;
             } else {
                 rects.append({QStringLiteral("quality:open"), quality});
@@ -1284,7 +1285,7 @@ bool checkIssue197SongHits(Glyphs &glyphs) {
                 for (int second = first + 1; second < rects.size(); ++second) {
                     const QRectF overlap = rects.at(first).second.intersected(rects.at(second).second);
                     if (overlap.width() > 0.5 && overlap.height() > 0.5) {
-                        qCritical() << "[197] song hit rects overlap" << rects.at(first).first
+                        qCritical() << "[song layout] song hit rects overlap" << rects.at(first).first
                                     << rects.at(second).first << aspect << twoLineTitle << overlap;
                         ok = false;
                     }
@@ -1296,7 +1297,7 @@ bool checkIssue197SongHits(Glyphs &glyphs) {
 }
 
 // 透明主题的两行标题在近正方形窗口里不能压到进度条：歌手行的文字底边必须在进度轨道之上。
-bool checkIssue197GlassSong(Glyphs &glyphs) {
+bool checkGlassSongLayout(Glyphs &glyphs) {
     bool ok = true;
     const QString artist = QStringLiteral("Rhine Artist");
     for (const double aspect : {0.600, 0.750, 0.850, 0.920, 0.950, 0.990}) {
@@ -1325,7 +1326,7 @@ bool checkIssue197GlassSong(Glyphs &glyphs) {
             QJsonArray hits;
             layout.arrange(commands, hits, source, QStringLiteral("detail"), glyphs);
             const QJsonObject state = layout.state(source);
-            const QRectF seek = fieldRect197(state, QStringLiteral("seek"), unit);
+            const QRectF seek = songFieldRect(state, QStringLiteral("seek"), unit);
             // 透明主题的进度轨道中心在拖动区顶之下 18，厚度 4。
             const double trackTop = seek.top() + 18. - 2.;
             double artistBottom = -1.;
@@ -1339,12 +1340,12 @@ bool checkIssue197GlassSong(Glyphs &glyphs) {
             }
             const bool found = artistBottom >= 0. && !seek.isEmpty();
             const bool clear = found && artistBottom <= trackTop + 0.5;
-            qInfo().noquote() << "[197] glass aspect=" << QString::number(aspect, 'f', 3)
+            qInfo().noquote() << "[song layout] glass aspect=" << QString::number(aspect, 'f', 3)
                               << (twoLineTitle ? "two-line" : "one-line") << "artistBottom="
                               << QString::number(artistBottom, 'f', 2) << "trackTop="
                               << QString::number(trackTop, 'f', 2) << (clear ? "PASS" : "FAIL");
             if (!clear) {
-                qCritical() << "[197] glass artist row reaches the progress track" << aspect << twoLineTitle
+                qCritical() << "[song layout] glass artist row reaches the progress track" << aspect << twoLineTitle
                             << artistBottom << trackTop;
                 ok = false;
             }
@@ -1353,30 +1354,30 @@ bool checkIssue197GlassSong(Glyphs &glyphs) {
     return ok;
 }
 
-bool checkIssue148SheetScale(Glyphs &glyphs) {
+bool checkShortSongSheetScale(Glyphs &glyphs) {
     bool ok = true;
     for (const double aspect : {0.600, 0.750, 0.920, 0.950, 0.999}) {
-        const auto probe = probeSongLayout148(glyphs, aspect);
-        // 面板顶来自真实排版；是否越界由 checkIssue197SongHits 直接检查控件命中区。
+        const auto probe = probeSongLayout(glyphs, aspect);
+        // 面板顶来自真实排版；是否越界由 checkSongControlHitAreas 直接检查控件命中区。
         const bool fits = probe.panelTop >= -1e-6 && probe.sheetScale <= 1. + 1e-6;
-        qInfo().noquote() << "[148] sheet aspect=" << QString::number(aspect, 'f', 3) << "m_height="
+        qInfo().noquote() << "[compact layout] sheet aspect=" << QString::number(aspect, 'f', 3) << "m_height="
                           << QString::number(probe.mHeight, 'f', 2) << "panelTop="
                           << QString::number(probe.panelTop, 'f', 2) << "sheetScale="
                           << QString::number(probe.sheetScale, 'f', 4) << (fits ? "PASS" : "FAIL");
         if (!fits) {
-            qCritical() << "[148] song panel scale is invalid at aspect" << aspect << probe.mHeight
+            qCritical() << "[compact layout] song panel scale is invalid at aspect" << aspect << probe.mHeight
                         << probe.panelTop << probe.sheetScale;
             ok = false;
         }
     }
-    const auto below = probeSongLayout148(glyphs, 393. / 533.);
-    const auto above = probeSongLayout148(glyphs, 393. / 531.);
+    const auto below = probeSongLayout(glyphs, 393. / 533.);
+    const auto above = probeSongLayout(glyphs, 393. / 531.);
     const bool boundaryOk = std::abs(below.sheetScale - 1.) < 1e-6 && above.sheetScale < 1. - 1e-6;
-    qInfo().noquote() << "[148] sheet boundary 0.737=" << QString::number(below.sheetScale, 'f', 4)
+    qInfo().noquote() << "[compact layout] sheet boundary 0.737=" << QString::number(below.sheetScale, 'f', 4)
                       << " 0.740=" << QString::number(above.sheetScale, 'f', 4)
                       << (boundaryOk ? "PASS" : "FAIL");
     if (!boundaryOk) {
-        qCritical() << "[148] sheet scale boundary is not at aspect 393/(424+108)=0.7387"
+        qCritical() << "[compact layout] sheet scale boundary is not at aspect 393/(424+108)=0.7387"
                     << below.sheetScale
                     << above.sheetScale;
         ok = false;
@@ -1384,33 +1385,31 @@ bool checkIssue148SheetScale(Glyphs &glyphs) {
     return ok;
 }
 
-bool checkIssue148ArchiveRows(Glyphs &glyphs) {
+bool checkShortArchiveRows(Glyphs &glyphs) {
     // 与实现同源：矮画布下 maskEnd 收敛到 listBottom = listTop + slots*48（ResponsiveHudPages.cpp:78-90,200）。
     bool ok = true;
     for (const auto &entry : QVector<QPair<double, int>>{{0.460, 4}, {0.600, 4}, {0.750, 2}, {0.920, 2},
                                                          {0.950, 2}, {0.999, 2}}) {
-        const auto probe = probeArchiveMask148(glyphs, entry.first);
+        const auto probe = probeArchiveMask(glyphs, entry.first);
         const double canvasBottom = probe.mHeight - 34. - 110.;
         const double expected = std::min(canvasBottom, probe.listTop + 48. * entry.second);
         const int predicted = probe.listTop + 48. * 4. > canvasBottom ? 2 : 4;
         const bool shortArchive = entry.second == 2;
         // 4 槽时 maskEnd 仍由画布底决定，只要求它不低于 listBottom。
         const bool okCase = std::abs(probe.maskEnd - expected) < .5 && predicted == entry.second;
-        qInfo().noquote() << "[148] archive aspect=" << QString::number(entry.first, 'f', 3)
+        qInfo().noquote() << "[compact layout] archive aspect=" << QString::number(entry.first, 'f', 3)
                           << "slots=" << entry.second << "listTop=" << QString::number(probe.listTop, 'f', 1)
                           << "expectedBottom=" << QString::number(expected, 'f', 1) << "maskEnd="
                           << QString::number(probe.maskEnd, 'f', 1) << (okCase ? "PASS" : "FAIL");
         if (!okCase) {
-            qCritical() << "[148] archive mask end does not match slot bottom" << entry.first << entry.second
+            qCritical() << "[compact layout] archive mask end does not match slot bottom" << entry.first << entry.second
                         << probe.listTop << expected << probe.maskEnd;
             ok = false;
         }
     }
     return ok;
-}// ===== end issue #148 =====
+}
 
-
-// ===== issue #194：歌曲页背景架体随视口与停稳状态收敛 =====
 bool checkNarrowSongPageRackVisibility() {
     struct GateCase {
         QString name;
@@ -1602,4 +1601,3 @@ bool checkSongPageRackProbe(const QString &root) {
     }
     return ok;
 }
-// ===== end issue #194 =====

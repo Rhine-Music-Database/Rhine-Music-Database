@@ -77,6 +77,8 @@ func reset() {
     for task in requests.values { task.cancel() }
 #if !USE_MUSICKIT_LOCAL && !USE_MUSICKIT_MOCK
     Catalog.clearSongs()
+    service.control("clearLyricMatches", 0)
+    (service as? LiveMusicKitService)?.netease = NeteaseSong()
 #endif
     service.control("stop", 0)
 }

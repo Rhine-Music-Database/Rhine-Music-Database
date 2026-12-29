@@ -134,7 +134,7 @@ Item {
                 }
             }
 
-            Flickable {
+            PanelFlickable {
                 objectName: "performanceDetails"
                 visible: panel.expanded
                 width: parent.width
@@ -144,7 +144,6 @@ Item {
                 contentWidth: width
                 contentHeight: diagnostics.height
                 clip: true
-                boundsBehavior: Flickable.StopAtBounds
 
                 Column {
                     id: diagnostics

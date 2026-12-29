@@ -1,5 +1,6 @@
 #include "ResponsiveHudLayout.h"
 #include "MusicData.h"
+#include "LyricsController.h"
 #include <algorithm>
 #include <cmath>
 
@@ -190,8 +191,24 @@ double ResponsiveHudLayout::lyrics(ResponsiveHudCanvas &c, Glyphs &glyphs, const
 void ResponsiveHudLayout::optionsSheet(ResponsiveHudCanvas &c, const QJsonObject &source) {
     c.fields.remove("seek");
     c.fields.remove("volume");
-    c.hit({0, 118, m_pageWidth, m_height - 118}, "mobile:song-options", "收起操作");
-    const double sheetTop = std::max(118., m_height - BottomGestureInset - 416);
+    const bool timed = m_lyricsPage && !source["lyricDocument"].toObject()["lines"].toArray().isEmpty();
+    const bool cantonese = m_lyricsPage && source["canSetCantonese"].toBool();
+    const auto provider = source["playingProvider"].toString(source["provider"].toString());
+    const bool canSelect = m_lyricsPage && m_player.hasTrack && LyricsController::canSelectSource(provider);
+    const bool apple = canSelect && provider == "apple";
+    const auto &sources = LyricsController::appleSources();
+    const auto rows = (sources.size() + 1) / 2;
+    double sheetHeight = 416.;
+    if (m_lyricsPage) {
+        sheetHeight = 56. + (timed ? 92. : 0.) + (cantonese ? 60. : 0.);
+        if (canSelect) {
+            sheetHeight += apple ? 36. + rows * 52. : 60.;
+        }
+        sheetHeight = std::max(116., sheetHeight);
+    }
+    const double sheetTop = std::max(m_lyricsPage ? 0. : 118., m_height - BottomGestureInset - sheetHeight);
+    const double dismissTop = std::min(118., sheetTop);
+    c.hit({0, dismissTop, m_pageWidth, m_height - dismissTop}, "mobile:song-options", "收起操作");
     if (c.glass()) {
         c.roundedFill({0, sheetTop, m_pageWidth, m_height - sheetTop + 24}, 24, c.surface);
         c.roundedFill({178, sheetTop + 6, 37, 4}, 2, c.muted);
@@ -200,23 +217,47 @@ void ResponsiveHudLayout::optionsSheet(ResponsiveHudCanvas &c, const QJsonObject
         c.fill({20, sheetTop, 353, 1}, c.line);
     }
     c.text(m_lyricsPage ? "歌词操作" : "歌曲操作", 20, sheetTop + 18, 18, 300, "demibold");
-    QVector<SongDetailCard::Action> actions;
+    double y = sheetTop + 56;
     if (m_lyricsPage) {
-        if (!source["lyricDocument"].toObject()["lines"].toArray().isEmpty()) {
-            actions.append(SongDetailCard::Action{"歌词提前 0.2s", "player:lyrics-earlier"});
-            actions.append(SongDetailCard::Action{"歌词延后 0.2s", "player:lyrics-later"});
-            actions.append(SongDetailCard::Action{"重置歌词偏移", "player:lyrics-reset"});
+        if (timed) {
+            const double offset = source["lyricOffsetMs"].toDouble();
+            QString value = QStringLiteral("0.0 s");
+            if (offset != 0.) {
+                value = (offset > 0. ? QStringLiteral("已提前 ") : QStringLiteral("已延后 ")) +
+                        QString::number(std::abs(offset) / 1000., 'f', 1) + " s";
+            }
+            c.text("歌词偏移", 20, y, 14, 180, "demibold");
+            c.rightText(value, 373, y, 13, "regular", c.muted);
+            c.button({20, y + 28, 124, 44}, "提前 0.2 s", "player:lyrics-earlier");
+            c.button({153, y + 28, 124, 44}, "延后 0.2 s", "player:lyrics-later");
+            c.button({286, y + 28, 87, 44}, "重置", "player:lyrics-reset");
+            y += 92;
         }
-        if (source["canSetCantonese"].toBool()) {
-            actions.append(SongDetailCard::Action{
-                source["cantoneseOverride"].toBool() ? "恢复本曲语言自动识别" : "本曲按粤语注音",
-                "player:lyrics-cantonese"});
+        if (apple) {
+            c.text("歌词来源", 20, y, 14, 353, "demibold");
+            const auto selected = source["appleLyricSource"].toString("auto");
+            for (int index = 0; index < sources.size(); ++index) {
+                const auto &[id, name] = sources.at(index);
+                const bool active = selected == id;
+                c.button({20 + (index % 2) * 181., y + 28 + (index / 2) * 52., 172, 44},
+                         active ? QStringLiteral("✓ ") + name : name, "player:lyrics-source:" + id, false, active);
+            }
+            y += 36 + rows * 52;
+        } else if (canSelect) {
+            c.button({20, y, 353, 44}, "歌词来源", "player:lyrics-sources");
+            y += 60;
         }
-        const auto playingProvider = source["playingProvider"].toString(source["provider"].toString());
-        if (m_player.hasTrack && (playingProvider == "local" || playingProvider == "siren")) {
-            actions.append(SongDetailCard::Action{"歌词来源", "player:lyrics-sources"});
+        if (cantonese) {
+            c.button({20, y, 353, 44}, source["cantoneseOverride"].toBool() ? "恢复本曲语言自动识别" : "本曲按粤语注音",
+                     "player:lyrics-cantonese");
+        } else if (!timed && !canSelect) {
+            c.text("暂无可用的歌词操作", 20, y, 14, 353, "regular", c.muted);
         }
-    } else if (m_song) {
+        return;
+    }
+
+    QVector<SongDetailCard::Action> actions;
+    if (m_song) {
         const auto &m = *m_song;
         if (!m.actions.playlist.route.isEmpty()) {
             actions.append(m.actions.playlist);
@@ -236,7 +277,6 @@ void ResponsiveHudLayout::optionsSheet(ResponsiveHudCanvas &c, const QJsonObject
             actions.append(SongDetailCard::Action{"查看评论", "music:comments"});
         }
     }
-    double y = sheetTop + 56;
     for (int index = 0; index < actions.size(); ++index) {
         c.button({20 + (index % 2) * 181., y + (index / 2) * 52., 172, 44}, actions[index].label,
                  actions[index].route);

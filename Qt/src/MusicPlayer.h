@@ -11,6 +11,7 @@ class MusicPlayer : public QObject {
     Q_OBJECT
   public:
     MusicPlayer(Host *host, MusicApi *api, QObject *parent = nullptr);
+    bool enqueueNext(const QJsonArray &tracks);
     bool enqueue(const QJsonObject &track, bool next = false);
     struct CollectionSource {
         QString key;
@@ -78,7 +79,6 @@ class MusicPlayer : public QObject {
     void setContinuousMix(const QString &preset);
     void provideContinuousMix(quint64 ticket, const QString &path);
 #endif
-    void setAlternative(bool enabled);
     void setPauseAfterCurrentTrack(bool enabled);
     void clearHistory();
     QJsonObject clearPlayHistory();
@@ -111,7 +111,6 @@ class MusicPlayer : public QObject {
     QString mode = "all";
     QString status;
     QString quality;
-    bool alternative = false;
     bool previewRequested = false;
     bool pauseAfterCurrentTrack = false;
     qint64 sleepStopSerial = 0;

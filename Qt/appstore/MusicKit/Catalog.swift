@@ -17,11 +17,41 @@ enum Catalog {
     }()
     private static var cachedCountryCode: String?
     private static var cachedSubscription: (canPlay: Bool, expires: Date)?
+    @MainActor private static var cachedAudioVariants = [String: [String]]()
 
     static func clearSongs() {
         songs.removeAllObjects()
         cachedCountryCode = nil
         cachedSubscription = nil
+        Task { @MainActor in
+            cachedAudioVariants.removeAll()
+        }
+    }
+
+    /// 按纯数字目录 ID 查询扩展字段 audioVariants（macOS 实时播放音质缺失时的回退来源）。
+    @MainActor
+    static func fetchAudioVariants(_ id: String) async -> [String] {
+        guard !id.isEmpty, id.count <= 20, id.allSatisfy({ $0.isASCII && $0.isNumber }),
+              let safeID = try? Resources.identifier(id) else {
+            return []
+        }
+        if let cached = cachedAudioVariants[safeID] {
+            return cached
+        }
+        do {
+            let country = try await countryCode()
+            let response = try await fetch(
+                "/v1/catalog/\(country)/songs/\(safeID)",
+                ["extend": "audioVariants"],
+                cacheSongs: false
+            )
+            let variants = response.rows.first?.object("attributes")["audioVariants"] as? [String] ?? []
+            cachedAudioVariants[safeID] = variants
+            return variants
+        } catch {
+            // 音质扩展查询失败不影响正常播放。
+            return []
+        }
     }
 
     static func countryCode() async throws -> String {
@@ -388,6 +418,14 @@ enum Catalog {
             let id = try Resources.identifier(op == "artistAlbums" ? first : ref.text("id"))
             let suffix = op == "artistAlbums" ? "/albums" : "/view/top-songs"
             return try await Resources.page(fetch(catalog + "/artists/" + id + suffix, paging), offset: offset)
+        case "categories":
+            let genres = try await all(catalog + "/genres")
+            return genres.compactMap { genre -> [String: String]? in
+                let id = genre.text("id")
+                let name = genre.object("attributes").text("name")
+                guard !id.isEmpty, !name.isEmpty else { return nil }
+                return ["id": id, "name": name]
+            }
         case "discover":
             if first == "daily" {
                 let rows = try await Resources.recommendations { try await fetch($0) }
@@ -397,8 +435,19 @@ enum Catalog {
                 return try await Resources.page(fetch("/v1/me/recent/played/tracks", paging), offset: offset)
             }
             let type = first == "albums" ? "albums" : first == "charts" ? "songs" : "playlists"
-            let result = try await fetch(
-                catalog + "/charts", ["types": type, "limit": "25", "offset": String(offset)])
+            var params = paging
+            params["types"] = type
+            if let filter = args.dropFirst(2).first as? String, filter.hasPrefix("genre:") {
+                params["genre"] = String(filter.dropFirst("genre:".count))
+            }
+            let result: Object
+            do {
+                result = try await fetch(catalog + "/charts", params)
+            } catch let error as MusicDataRequest.Error
+                where params["genre"] != nil && error.status == 404 && error.code == 40400 {
+                // 部分流派只有歌曲榜和专辑榜。该区没有对应榜单时结束分页，保留其他区的结果。
+                return try Resources.page(["data": [Object]()], offset: offset)
+            }
             guard let group = (result.object("results")[type] as? [Object])?.first else {
                 throw MusicFailure.invalid
             }

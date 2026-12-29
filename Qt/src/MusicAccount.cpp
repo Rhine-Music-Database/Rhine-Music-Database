@@ -169,6 +169,7 @@ void MusicLibrary::refreshAccountFeatures() {
         const auto request = ++m_vipRequest;
         vipLevel = "checking";
         m_canBecomeSubscriber = false;
+        m_cloudLibraryEnabled = false;
         changed();
         QTimer::singleShot(10000, this, [this, request] {
             if (request == m_vipRequest && vipLevel == "checking") {
@@ -181,6 +182,7 @@ void MusicLibrary::refreshAccountFeatures() {
             const auto data = result.value.toObject();
             vipLevel = result.ok() ? data["vipLevel"].toString("unknown") : "unknown";
             m_canBecomeSubscriber = result.ok() && data["canBecomeSubscriber"].toBool();
+            m_cloudLibraryEnabled = result.ok() && data["cloudLibrary"].toBool();
             changed();
         }, alive);
 #else
@@ -261,13 +263,15 @@ void MusicLibrary::restoreAccount(Completion done, bool bypassCache) {
                 status = QStringLiteral("账号验证暂不可用，已保留本机登录记录");
             }
             m_accountError = result.ok() ? QString() : status;
+            resumeLikedRefresh();
             const auto pending = m_pendingLane;
             m_pendingLane = -1;
             if (result.ok() && pending > 0) {
                 loadMoreSource(pending);
             }
-            if (result.ok() && isAppleMusic() && (!lists[2].isEmpty() || !lists[3].isEmpty())) {
-                refreshApplePlaylists();
+            if (result.ok() && isAppleMusic() &&
+                (m_applePlaylists.pending || !hasMore[2] || !lists[2].isEmpty() || !lists[3].isEmpty())) {
+                refreshApplePlaylists(m_applePlaylists.pending);
             }
             if (discardArchive) {
                 emit archiveCollectionCacheCleared();
@@ -830,6 +834,7 @@ void MusicLibrary::logout() {
     m_accountError.clear();
     m_sourceErrors.fill({});
     host->logout();
+    m_applePlaylists = {};
     host->setPreference("account-id-" + accountKey(), "");
     uid.clear();
     nickname = QStringLiteral("未登录");
