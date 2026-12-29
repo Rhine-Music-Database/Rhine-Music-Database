@@ -1,4 +1,7 @@
 #include "LyricsController.h"
+#ifdef RHINE_MUSICKIT
+#include "AppleMusic.h"
+#endif
 #include <QCryptographicHash>
 #include "ProviderRegistry.h"
 #include <QDateTime>
@@ -260,6 +263,7 @@ void LyricsController::clear() {
 void LyricsController::clearCache(StorageCoordinator::Completion done) {
 #ifdef RHINE_MUSICKIT
     m_host->appleResponses.clear();
+    AppleMusic::control("clearLyricMatches", 0);
 #endif
     ++m_cacheGeneration;
     const auto entries = m_cache.size();
@@ -404,7 +408,7 @@ void LyricsController::load(const QJsonObject &track, bool retry) {
     status = "loading";
     message = QStringLiteral("正在读取歌词…");
     emit changed();
-    api("apple").call("lyrics", {track}, [this, request, retry](MusicReply reply) {
+    api("apple").call("lyrics", {track, "auto", retry}, [this, request, retry](MusicReply reply) {
         auto doc = reply.value.toObject();
 #ifdef USE_MUSICKIT_MOCK
         const bool allowed = doc["source"] == "mock";

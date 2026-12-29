@@ -510,9 +510,9 @@ jobs:
       - name: Check MusicKit creation records, mock, lyrics and playback
         shell: bash
         run: |
-          swiftc -D USE_MUSICKIT_MOCK Qt/appstore/MusicKit/{Resources,MusicService,MockMusicKitService,LyricFormats,LyricSources,PlaybackState,PlaylistOutParser,TrackMatcher,PlaylistImporter}.swift Qt/tests/MusicKitChecks.swift -o "$RUNNER_TEMP/MusicKitChecks"
+          swiftc -D USE_MUSICKIT_MOCK Qt/appstore/MusicKit/{Resources,MusicService,MockMusicKitService,LyricFormats,LyricSources,NeteaseSong,PlaybackState,PlaylistOutParser,TrackMatcher,PlaylistImporter}.swift Qt/tests/MusicKitChecks.swift -o "$RUNNER_TEMP/MusicKitChecks"
           python3 scripts/testing/run-suite.py "MusicKit 模拟服务" "$RUNNER_TEMP/MusicKitChecks"
-          swiftc Qt/appstore/MusicKit/{Resources,MusicService,LyricFormats,LyricSources,PlaybackState,PlaylistOutParser,TrackMatcher,PlaylistImporter}.swift Qt/tests/MusicKitChecks.swift -o "$RUNNER_TEMP/MusicKitResourceChecks"
+          swiftc Qt/appstore/MusicKit/{Resources,MusicService,LyricFormats,LyricSources,NeteaseSong,PlaybackState,PlaylistOutParser,TrackMatcher,PlaylistImporter}.swift Qt/tests/MusicKitChecks.swift -o "$RUNNER_TEMP/MusicKitResourceChecks"
           python3 scripts/testing/run-suite.py "MusicKit 资源与播放" "$RUNNER_TEMP/MusicKitResourceChecks"
       - name: Upload Swift test results
         if: always()
