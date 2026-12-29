@@ -303,6 +303,36 @@ enum Resources {
         return !forRename || item["owned"] as? Bool == true
     }
 
+    // REST 仅用于核对权限和资料库标识。改名必须使用本机资料库返回的对象。
+    static func renamePlaylist<NativePlaylist>(
+        _ row: Object, id: String,
+        lookup: (String) async throws -> NativePlaylist?,
+        edit: (NativePlaylist) async throws -> String
+    ) async throws -> String {
+        guard allowsPlaylistWrite(row, id: id, forRename: true) else {
+            throw MusicFailure.message("此歌单不可编辑。")
+        }
+        let raw = try rawPlaylistID(id)
+        var candidates = [raw]
+        let params = row.object("attributes").object("playParams")
+        if let alternate = try? rawPlaylistID(params.text("id")), alternate != raw {
+            candidates.append(alternate)
+        }
+        for candidate in candidates {
+            try Task.checkCancellation()
+            guard let playlist = try await lookup(candidate) else { continue }
+            try Task.checkCancellation()
+            do {
+                return try await edit(playlist)
+            } catch let error as NSError where
+                error.domain == "MPModelLibrarySDKPlaylistEditChangeRequestOperationErrorDomain" && error.code == -10004 {
+                // 写入结果不确定，不能换一个 ID 再发起编辑。
+                throw MusicFailure.message("Apple Music 未能确认改名，请刷新资料库核对歌单名称后再试。")
+            }
+        }
+        throw MusicFailure.message("本机资料库尚未找到此歌单，请等待 Apple Music 同步后重试。")
+    }
+
     // 曲库、资料库和原生条目可以用不同 ID 表示同一首歌。只接受 Apple 明确关联的 ID。
     static func trackIDs(_ id: String, params: Object = [:], catalog: String = "") -> Set<String> {
         Set([id, params.text("id"), params.text("catalogId"), catalog].filter { !$0.isEmpty })

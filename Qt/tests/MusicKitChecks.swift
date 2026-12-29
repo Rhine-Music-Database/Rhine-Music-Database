@@ -699,6 +699,61 @@ struct MusicKitChecks {
         precondition(reordered.advance(to: "c") == nil)
     }
 
+    static func checkPlaylistRename(_ row: Object, nativeID: String, other: Object) async throws {
+        let restID = row.text("id")
+        let id = "library-" + restID
+        var reads = [String]()
+        var writes = 0
+        let name = try await Resources.renamePlaylist(row, id: id, lookup: { candidate in
+            reads.append(candidate)
+            return candidate == nativeID ? "native playlist" : nil
+        }, edit: { playlist in
+            precondition(playlist == "native playlist")
+            writes += 1
+            return "终末回响"
+        })
+        precondition(name == "终末回响" && reads == [restID, nativeID] && writes == 1)
+
+        // 暂未同步时禁止把 REST 对象传给 edit，也不能按同名或 catalogId 改另一张歌单。
+        reads.removeAll()
+        do {
+            _ = try await Resources.renamePlaylist(row, id: id, lookup: { candidate -> String? in
+                reads.append(candidate)
+                return nil
+            }, edit: { _ in preconditionFailure("Edited a missing local playlist") })
+            preconditionFailure("Missing playlist reported success")
+        } catch MusicFailure.message(let message) {
+            precondition(message.contains("同步") && reads == [restID, nativeID])
+        }
+        for (resource, target) in [(other, "library-" + other.text("id")), (row, "library-p.other")] {
+            do {
+                _ = try await Resources.renamePlaylist(resource, id: target, lookup: { _ -> String? in
+                    preconditionFailure("Looked up an unowned or mismatched playlist")
+                }, edit: { _ in preconditionFailure("Unexpected edit") })
+                preconditionFailure("Unexpected rename success")
+            } catch MusicFailure.message(let message) {
+                precondition(message.contains("不可编辑"))
+            }
+        }
+
+        // 首个标识已命中时，系统写入报错不能再尝试另一个标识。
+        reads.removeAll()
+        writes = 0
+        do {
+            _ = try await Resources.renamePlaylist(row, id: id, lookup: { candidate in
+                reads.append(candidate)
+                return candidate
+            }, edit: { _ in
+                writes += 1
+                throw NSError(domain: "MPModelLibrarySDKPlaylistEditChangeRequestOperationErrorDomain", code: -10004)
+            })
+            preconditionFailure("MusicKit failure reported success")
+        } catch MusicFailure.message(let message) {
+            precondition(message.contains("核对") && reads == [restID] && writes == 1)
+        }
+        print("MusicKit native playlist rename, sync delay and single-write error checks passed")
+    }
+
     static func main() async throws {
 #if USE_MUSICKIT_MOCK
         try await checkMock()
@@ -828,11 +883,13 @@ struct MusicKitChecks {
         }
         Resources.recordCreation("library-" + nativeID)
 #endif
-        let created = Resources.item([
+        let createdRow: Object = [
             "type": "library-playlists", "id": restID,
-            "attributes": ["playParams": ["id": nativeID]] as Object,
-        ])!
+            "attributes": ["playParams": ["id": nativeID, "catalogId": "pl.123"]] as Object,
+        ]
+        let created = Resources.item(createdRow)!
         precondition(created["owned"] as? Bool == true && created.text("creatorID") == "apple")
+        try await checkPlaylistRename(createdRow, nativeID: nativeID, other: ordinary)
 #if !USE_MUSICKIT_MOCK
         let partial = Resources.item(["type": "library-playlists", "id": restID])!
         precondition(partial["owned"] as? Bool == true)

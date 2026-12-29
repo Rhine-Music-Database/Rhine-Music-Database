@@ -119,7 +119,25 @@ Item {
             compare(submit.count, 0);
         }
 
-        function test_nativeBar() {
+        function test_nativeBar_data() {
+            return [
+                {
+                    tag: "create",
+                    rename: false,
+                    action: "创建"
+                },
+                {
+                    tag: "rename",
+                    rename: true,
+                    action: "保存"
+                }
+            ];
+        }
+
+        function test_nativeBar(data) {
+            page.rename = data.rename;
+            page.originalName = data.rename ? "晚风" : "";
+            page.start(page.originalName);
             page.glass = true;
             waitForRendering(page);
             compare(page.glassButtons.length, 2);
@@ -134,6 +152,15 @@ Item {
             verify(page.glassButtons[1].pressed);
             mouseRelease(save);
             compare(submit.count, 1);
+            page.busy = true;
+            compare(page.glassButtons[1].text, "处理中");
+            verify(!page.glassButtons[1].enabled);
+            page.busy = false;
+            page.errorMessage = "请刷新资料库后重试";
+            compare(page.glassButtons[1].text, data.action);
+            verify(page.glassButtons[1].enabled);
+            compare(field.text, "夜曲");
+            verify(findChild(page, "playlistError").visible);
             page.nativeGlass = false;
             verify(save.background.visible);
             compare(save.contentItem.opacity, 1);

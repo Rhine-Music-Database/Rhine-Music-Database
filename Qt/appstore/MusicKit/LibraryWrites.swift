@@ -32,10 +32,14 @@ enum LibraryWrites {
         return try await request.response().items.first
     }
 
-    private static func writablePlaylist(_ id: String, forRename: Bool = false) async throws -> Object {
+    private static func libraryPlaylist(_ id: String) async throws -> Object {
         guard id.hasPrefix("library-") else { throw MusicFailure.invalid }
         let path = try Resources.location("playlist", id, catalog: "")
-        let row = try await Catalog.fetch(path)
+        return try await Catalog.fetch(path)
+    }
+
+    private static func writablePlaylist(_ id: String, forRename: Bool = false) async throws -> Object {
+        let row = try await libraryPlaylist(id)
         guard let resource = row.rows.first,
               Resources.allowsPlaylistWrite(resource, id: id, forRename: forRename)
         else { throw MusicFailure.message("此歌单不可编辑。") }
@@ -98,10 +102,19 @@ enum LibraryWrites {
 #if os(macOS)
             throw MusicFailure.message("请在音乐 App 中重命名歌单。")
 #else
-            let list = try await playlist(id, forRename: true)
-            try Task.checkCancellation()
-            let edited = try await library.edit(list, name: values.text("name"))
-            return ["applied": true, "name": edited.name]
+            let response = try await libraryPlaylist(id)
+            guard let resource = response.rows.first else { throw MusicFailure.invalid }
+            let name = try await Resources.renamePlaylist(resource, id: id, lookup: nativePlaylist) { list in
+                do {
+                    let edited = try await library.edit(list, name: values.text("name"))
+                    return edited.name
+                } catch MusicLibrary.Error.permissionDenied {
+                    throw MusicFailure.authorization
+                } catch MusicLibrary.Error.editPlaylistFailed {
+                    throw MusicFailure.message("Apple Music 未能修改歌单名称，请刷新资料库后重试。")
+                }
+            }
+            return ["applied": true, "name": name]
 #endif
         case "/playlist/tracks", "/playlist/tracks/order":
             let reorder = route == "/playlist/tracks/order"

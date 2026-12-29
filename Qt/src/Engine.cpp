@@ -1998,7 +1998,8 @@ void Engine::setGlassSeekExpanded(bool expanded) {
 void Engine::setPlaylistNameBar(const QVariantList &buttons) {
     if (app->hud.playlistNameBar != buttons) {
         app->hud.playlistNameBar = buttons;
-        wake(false);
+        // QML 在本帧玻璃已绘制后才收到写入结果。等 tick 完成休眠判定再唤醒下一帧。
+        QTimer::singleShot(0, this, [this] { wake(false); });
     }
 }
 
