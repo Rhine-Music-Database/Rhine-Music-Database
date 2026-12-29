@@ -1356,6 +1356,16 @@ void NativeHud::action(QString value) {
         }
     }
     stopCompactFlick();
+    if (value.startsWith("playlist:")) {
+        playlistAction(value.split(':'));
+        m_host->invalidate();
+        return;
+    }
+    if (modal.isEmpty() && m_playlistEdit.selecting && (value == "back" || value == "music:directory")) {
+        resetPlaylistEdit();
+        m_host->invalidate();
+        return;
+    }
 #if RHINE_DSP
     if (value == "tuning" && PlaybackCapabilities::tuningAvailable()) {
         if (modal != "tuning" || closing) {
@@ -1458,8 +1468,11 @@ void NativeHud::action(QString value) {
         return;
     }
     if (m_responsive.compact() && value == "mobile:playlist-sort") {
-        const QStringList fields{"none", "title", "artist", "album", "reverse"};
+        QStringList fields{"none", "title", "artist", "album", "reverse"};
         const auto directory = m_music->directory;
+        if (directory && !directory->manualOrder.isEmpty()) {
+            fields.append("manual");
+        }
         const auto kind = directory ? directory->item["kind"].toString() : QString();
         const bool compactAlbum = kind == "album" && frame["mode"] == "archive";
         if (kind == "playlist" || compactAlbum) {
@@ -2774,6 +2787,10 @@ void NativeHud::key(QString value, bool command, bool fromGamepad) {
                                       AudioCacheCard::maximumOffset(int(audioCacheEntries.size())));
         return;
     }
+    if (modal.isEmpty() && m_playlistEdit.selecting && command && value.compare("a", Qt::CaseInsensitive) == 0) {
+        action("playlist:all");
+        return;
+    }
     if (value == "Enter" && command) {
         m_music->play();
         return;
@@ -2946,6 +2963,9 @@ bool NativeHud::animating(double time) const {
          (frame["mode"] == "archive" && !m_music->pendingUnfavoriteRow().isEmpty()))) {
         return true;
     }
+    if (m_playlistEdit.drag.animating()) {
+        return true;
+    }
     if (m_responsive.compact() && (m_mobileTransition.active(time) || m_responsive.animating(time))) {
         return true;
     }
@@ -2987,6 +3007,19 @@ void NativeHud::beginSort() {
     QTimer::singleShot(0, this, &NativeHud::continueSort);
 }
 
+NativeHud::TrackPaging NativeHud::trackPaging() const {
+    const auto &music = *m_music;
+    if (!music.directory) {
+        return {music.trackCursor, music.trackCursor < music.trackIDs.size()};
+    }
+    // 资料库歌曲只持有已返回的 ID，过滤掉不可用资源的页也会推进原始游标。
+    const auto &folder = *music.directory;
+    if (music.archiveViewing() && folder.item["virtual"].toBool() && folder.item["id"] == "archive:source:1") {
+        return {music.likedCursor, music.hasMore[1], true};
+    }
+    return {folder.cursor, folder.cursor < folder.ids.size()};
+}
+
 void NativeHud::continueSort() {
     if (!m_sortRequest) {
         return;
@@ -3004,10 +3037,15 @@ void NativeHud::continueSort() {
     if (music.sourceLoading() || music.directoryLoading || music.detailLoading || music.trackLoad) {
         return;
     }
-    const auto progress = music.directory ? music.directory->cursor : music.trackCursor;
-    const bool more = progress < (music.directory ? music.directory->ids.size() : music.trackIDs.size());
+    const auto [progress, more, librarySource] = trackPaging();
     if (!more || progress == request.progress) {
-        if (more) {
+        if (request.selectAll) {
+            if (more) {
+                m_playlistEdit.notice = "载入中断，未全选 · 请重试";
+            } else {
+                selectPlaylistResults();
+            }
+        } else if (more) {
             m_sortNotice = QStringLiteral("未能补齐曲目，当前仅排序已载入内容，可加载更多后重试");
             music.status += " · " + m_sortNotice;
         }
@@ -3016,7 +3054,9 @@ void NativeHud::continueSort() {
         return;
     }
     request.progress = progress;
-    if (music.directory) {
+    if (librarySource) {
+        music.loadMoreSource(1);
+    } else if (music.directory) {
         music.loadDirectoryPage();
     } else {
         music.loadTrackPage(music.tracks.size());

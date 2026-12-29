@@ -29,6 +29,36 @@ struct Row {
     QString action;
     QString label;
     bool current = false;
+    bool checked = false;
+    QString grip;
+};
+struct Placement {
+    int index;
+    double top;
+    bool floating = false;
+};
+
+// 预览只交换显示位置，保持命中行及播放索引不动。落下时改用已提交的目录索引。
+struct Reorder {
+    QVector<int> order;
+    QVector<double> origins;
+    int source = -1;
+    int target = -1;
+    int landing = -1;
+    int count = 0;
+    double centerY = 0;
+    double liftStart = -1;
+    double shiftStart = -1;
+    double dropStart = -1;
+    double shift = 1;
+    double elevation = 0;
+    bool dropping = false;
+    bool active() const { return source >= 0; }
+    bool animating() const { return active() && (dropping || shift < 1 || elevation < 1); }
+    void advance(double time, bool reduced);
+    void retarget(QVector<int> next, int from, int to, int moved);
+    double position(int slot) const;
+    QVector<Placement> placements(int first, int last, double top, double height, double unit) const;
 };
 struct Model {
     bool drawBackground = true;
@@ -65,6 +95,15 @@ struct Model {
     Choice subscribe;
     Choice source;
     Choice more;
+    Choice options;
+    Choice select;
+    Choice selectAll;
+    QVector<Choice> batchActions;
+    QString selectionTitle;
+    QString selectionHint;
+    bool selecting = false;
+    bool canMove = false;
+    Reorder reorder;
     int totalCount = 0;
     int loadedCount = 0;
     bool searchEditing = false;
@@ -76,6 +115,7 @@ struct Model {
     QString hint;
     // 连续滚动时行内容上移的小数像素；轨道仍沿用原来的比例语义。
     double rowShift = 0;
+    int firstRow = 0;
 };
 struct Canvas {
     std::function<void(double, double, double, double, QJsonArray)> fill;
@@ -89,7 +129,12 @@ struct Canvas {
     std::function<void()> save;
     std::function<void(double, double, double, double)> clip;
     std::function<void()> restore;
+    QJsonArray *commands = nullptr;
+    std::function<void(QRectF, QString, double, QString, QJsonArray)> glassButton;
 };
+void appendSelectionMark(QJsonArray &commands, const QRectF &bounds, bool glass, bool checked);
+void appendLift(QJsonArray &commands, QRectF bounds, const Reorder &drag, bool dark, bool glass);
+void appendRecordCover(QJsonArray &commands, const QRectF &bounds, bool glass);
 QRectF searchBounds(double trackLeft, double trackWidth);
 void paint(const Model &model, const Canvas &canvas);
 }

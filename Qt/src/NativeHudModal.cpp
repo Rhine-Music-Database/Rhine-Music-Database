@@ -321,8 +321,12 @@ void NativeHud::paintModal(double width, bool glass) {
             fill(bounds.x(), bounds.y(), bounds.width(), bounds.height(),
                  dark ? QJsonArray{0.15, 0.15, 0.15, 1} : QJsonArray{0.929, 0.922, 0.894, 1});
         }
-        const auto &fields = MusicData::trackSortFields();
-        const QStringList labels{"默认排序", "按歌曲名排序", "按专辑名排序", "按歌手名排序"};
+        auto fields = MusicData::trackSortFields();
+        QStringList labels{"默认排序", "按歌曲名排序", "按专辑名排序", "按歌手名排序"};
+        if (music.directory && !music.directory->manualOrder.isEmpty()) {
+            fields.append("manual");
+            labels.append("本机顺序");
+        }
         for (int index = 0; index < fields.size(); ++index) {
             const auto label = (detailSort == fields[index] ? QString("✓ ") : QString()) + labels[index];
             button(label, bounds.x() + 8, bounds.y() + 8 + index * 42, bounds.width() - 16, 42,
@@ -510,9 +514,16 @@ void NativeHud::modalBody(double x, double y, double usable) {
                "confirm:yes", 16);
         button("取消", x + 270, y + 450, 150, 45, "close-modal", 16);
     } else if (modal == "playlist-picker") {
-        text("选择我的歌单", x + 53, y + 240, 18);
-        const auto canAdd = [&music](QJsonValue entry) {
+        const bool batch = m_playlistEdit.selecting && samePlaylist();
+        const auto prefix = batch ? QStringLiteral("playlist:pick:") : QStringLiteral("music:playlist-pick:");
+        const auto title = batch ? QStringLiteral("将 %1 首收藏到歌单").arg(m_playlistEdit.checked.size())
+                                 : QStringLiteral("选择我的歌单");
+        text(title, x + 53, y + 240, 18);
+        const auto canAdd = [&music, batch](QJsonValue entry) {
             const auto value = entry.toObject();
+            if (batch && value["id"] == music.current["id"]) {
+                return false;
+            }
             return music.isAppleMusic() ? value["canAddTracks"].toBool() : music.canEditPlaylist(value);
         };
         if (std::none_of(music.lists[2].begin(), music.lists[2].end(), canAdd)) {
@@ -524,7 +535,7 @@ void NativeHud::modalBody(double x, double y, double usable) {
                 if (canAdd(entry)) {
                     const auto value = entry.toObject();
                     m_contentSink->action(value["title"].toString(),
-                                          "music:playlist-pick:" + value["id"].toString());
+                                          prefix + value["id"].toString());
                 }
             }
             m_contentSink->text(music.status);
@@ -544,7 +555,7 @@ void NativeHud::modalBody(double x, double y, double usable) {
             }
             button(fit(value["title"].toString(), 18, usable - 106), x + 53,
                    y + 290 + index * 60 - pickerShift, usable - 106, 52,
-                   "music:playlist-pick:" + value["id"].toString(), 18);
+                   prefix + value["id"].toString(), 18);
         }
         restore();
         HudScroll::clipHits(hits, pickerFirstHit, pickerClip);

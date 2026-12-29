@@ -255,6 +255,7 @@ set(RHINE_CORE_SOURCES
     Qt/src/UiSoundFeedback.cpp
     Qt/src/UiSoundFeedback.h
     Qt/src/NativeHudMusic.cpp
+    Qt/src/NativeHudPlaylist.cpp
     Qt/src/NativeHudInput.cpp
     Qt/src/NativeHudDetail.cpp
     Qt/src/NativeHudComments.cpp

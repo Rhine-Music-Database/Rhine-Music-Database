@@ -1442,6 +1442,8 @@ void NativeHud::container(double width, double opacity) {
     QJsonArray songs = music.tracks;
     if (albums) {
         songs = music.directory ? music.directory->albums : QJsonArray();
+    } else if (!m_playlistEdit.orderPreview.isEmpty() && samePlaylist()) {
+        songs = m_playlistEdit.orderPreview;
     } else if (music.directory) {
         songs = music.directory->orderedSongs();
     }
@@ -1471,11 +1473,25 @@ void NativeHud::container(double width, double opacity) {
     const auto filter = item["kind"] == "playlist" ? detailQuery.trimmed() : QString();
     if (songs != m_sortTracks || sortField != m_sortField || descending != m_sortDescending ||
         filter != m_trackFilter) {
+        ++m_playlistRevision;
+        if (!m_playlistEdit.drag.dropping) {
+            m_playlistEdit.drag = {};
+        }
         m_sortTracks = songs;
         m_sortField = sortField;
         m_sortDescending = descending;
         m_trackFilter = filter;
         m_trackOrder = MusicData::searchOrder(songs, filter, sortField, true);
+        if (item["kind"] == "playlist") {
+            QSet<QString> present;
+            for (const auto index : m_trackOrder) {
+                present.insert(PlaybackQueue::identity(songs.at(index).toObject()));
+            }
+            m_distinctTrackCount = int(present.size());
+            if (m_playlistEdit.selecting) {
+                m_playlistEdit.checked.intersect(present);
+            }
+        }
         if (descending) {
             std::reverse(m_trackOrder.begin(), m_trackOrder.end());
         }
@@ -1554,7 +1570,8 @@ void NativeHud::container(double width, double opacity) {
             (prefix.isEmpty() ? music.provider.toUpper() + " ID / " : prefix) + item["id"].toString();
     }
     const auto ids = music.directory ? music.directory->ids.size() : 0;
-    card.totalCount = std::max({item["trackCount"].toInt(), int(ids), int(songs.size())});
+    const auto count = music.directory ? music.directory->item["trackCount"] : item["trackCount"];
+    card.totalCount = std::max({count.toInt(), int(ids), int(songs.size())});
     card.loadedCount = resultCount;
     const auto date = item["date"].toString();
     card.facts = {{"RELEASE / 发行日期", date.isEmpty() ? QString("暂无") : date},
@@ -1568,6 +1585,10 @@ void NativeHud::container(double width, double opacity) {
     }
     if (music.archiveCanReturnToPlaybackSource()) {
         card.returnToPlayback = {"← 返回正在播放的列表", "archive:return-playing"};
+    }
+    if (card.kind == "playlist" && music.directory && m_responsive.compact()) {
+        card.search = {"搜索歌单", "mobile:playlist-search"};
+        card.sort = {"排序", "mobile:playlist-sort"};
     }
     if (sortable && !m_responsive.compact()) {
         card.sort = {"排序方式 ▾", "music:sort-menu"};
@@ -1585,8 +1606,10 @@ void NativeHud::container(double width, double opacity) {
         card.tabs = {{"歌曲", "music:artist-tab:songs", artistTab == "songs"},
                      {"发行专辑", "music:artist-tab:albums", artistTab == "albums"}};
     }
-    if (music.canEditPlaylist(item)) {
-        card.rename = {"修改名称", "music:rename-playlist"};
+    if (music.directory && music.directory->item["id"] == item["id"] && music.canEditPlaylist(item)) {
+        if (music.canMutate("/playlist/name/update")) {
+            card.rename = {"重命名歌单", "music:rename-playlist"};
+        }
         if (music.canMutate("/playlist/delete")) {
             card.remove = {"删除歌单", "music:delete-playlist"};
         }
@@ -1618,6 +1641,13 @@ void NativeHud::container(double width, double opacity) {
     }
     if (!music.isLocal() && !item["virtual"].toBool() && !item["localCollection"].toBool()) {
         card.source = {music.providerName() + " ↗", "music:source"};
+        if (card.kind == "playlist") {
+            if (music.sourceURL().isEmpty()) {
+                card.source = {};
+            } else {
+                card.source.label = "在" + music.providerName() + "打开 ↗";
+            }
+        }
     }
     if (albums && music.directory && music.directory->albumsMore) {
         card.more = {music.directory->albumsLoading ? "载入中…" : "更多专辑 ↓", "music:artist-more"};
@@ -1653,12 +1683,19 @@ void NativeHud::container(double width, double opacity) {
     } else if (!m_sortNotice.isEmpty()) {
         card.hint = m_sortNotice;
     }
+    if (card.kind == "playlist") {
+        preparePlaylistCard(card);
+        if (card.selecting) {
+            card.hint = card.selectionHint;
+        }
+    }
     const int directoryIndex = music.directory ? music.directory->index : -1;
     const auto lastSelectedTrack = music.directory ? music.directory->lastSelectedTrack : QString();
     const auto playingIdentity =
         music.player.current.isEmpty() ? QString() : PlaybackQueue::identity(music.player.current);
     const auto rowAt = [this, songs, order = m_trackOrder, albums, directoryIndex, lastSelectedTrack,
-                        playingIdentity](int index) {
+                        playingIdentity, selecting = card.selecting, canMove = card.canMove,
+                        checked = m_playlistEdit.checked, revision = m_playlistRevision](int index) {
         const int rawIndex = order.at(index);
         const auto song = songs.at(rawIndex).toObject();
         CollectionDetailCard::Row entry;
@@ -1683,15 +1720,26 @@ void NativeHud::container(double width, double opacity) {
         }
         entry.action = (albums ? "music:artist-album:" : "music:track:") + QString::number(rawIndex);
         entry.label = entry.title + entry.titleNote;
+        if (selecting) {
+            const auto suffix = QString::number(revision) + ":" + QString::number(index);
+            entry.checked = checked.contains(trackIdentity);
+            entry.action = "playlist:check:" + suffix;
+            entry.label = (entry.checked ? "取消选择 " : "选择 ") + entry.title + " " + entry.artist;
+            if (canMove) {
+                entry.grip = "playlist:grip:" + suffix;
+            }
+        }
         return entry;
     };
     const int cardReach = std::max(0, resultCount - layout.rowCount);
     const double cardShift =
         m_responsive.compact() ? 0. : m_cardRowScroll.sync(trackOffset, layout.rowHeight, cardReach);
     card.rowShift = cardShift;
-    if (m_responsive.compact()) {
+    card.firstRow = trackOffset;
+    if (m_responsive.compact() || card.reorder.active()) {
         card.rowAt = rowAt;
-    } else {
+    }
+    if (!m_responsive.compact()) {
         const int visibleCount = layout.rowCount + (cardShift > 1e-6 ? 1 : 0);
         for (int row = 0; row < visibleCount && trackOffset + row < resultCount; ++row) {
             card.rows.append(rowAt(trackOffset + row));
@@ -1699,7 +1747,7 @@ void NativeHud::container(double width, double opacity) {
     }
     const QRectF cardRowsClip(card.x - 8, card.rowsY, card.width - 6,
                               card.rowCount * card.rowHeight - 2);
-    const CollectionDetailCard::Canvas canvas{
+    CollectionDetailCard::Canvas canvas{
         [this](double x, double y, double width, double height, QJsonArray color) {
             fill(x, y, width, height, color);
         },
@@ -1714,7 +1762,9 @@ void NativeHud::container(double width, double opacity) {
         [this](QString value, double size, QString weight) { return m_glyphs->width(value, size, weight); },
         [this, cardRowsClip](double x, double y, double width, double height, QString action,
                              QString label) {
-            if (action.startsWith(QStringLiteral("music:track:")) ||
+            if (action.startsWith(QStringLiteral("playlist:check:")) ||
+                action.startsWith(QStringLiteral("playlist:grip:")) ||
+                action.startsWith(QStringLiteral("music:track:")) ||
                 action.startsWith(QStringLiteral("music:artist-album:"))) {
                 const auto visible = QRectF(x, y, width, height).intersected(cardRowsClip);
                 if (visible.isEmpty()) {
@@ -1725,26 +1775,51 @@ void NativeHud::container(double width, double opacity) {
             }
             hit(x, y, width, height, action, label);
         },
-        [this](QString key, double x, double y, double width, double height) {
+        [this, &card](QString key, double x, double y, double width, double height) {
+            if (card.kind == "playlist" && key.isEmpty()) {
+                CollectionDetailCard::appendRecordCover(commands, {x, y, width, height}, card.glass);
+                return;
+            }
             artworkImage(key, {x, y, width, height});
         },
         [this](QRectF rect, QJsonArray color, HudUi::Shape shape) { fillSurface(rect, color, shape); },
         [this] { save(); },
         [this](double x, double y, double width, double height) { clip(x, y, width, height); },
-        [this] { restore(); }};
+        [this] { restore(); },
+        &commands};
     if (m_responsive.compact()) {
         m_responsive.setCollection(card);
         return;
     }
-    save();
-    alpha(opacity);
-    button(escapeExitsFullscreen ? "← 返回曲目资料库" : "← 返回曲目资料库   ESC", layout.left + 19, 211,
-           sideWidth, 54, "music:directory", 20, "demibold");
-    if (!card.returnToPlayback.action.isEmpty()) {
-        button(card.returnToPlayback.label, layout.x, 211, 252, 54, card.returnToPlayback.action, 16);
-    }
     const bool useGlass = !card.bounds.isEmpty() && modal.isEmpty();
     const bool appleGlass = useGlass && m_glassBackend == GlassBackend::Apple;
+    if (appleGlass && card.kind == "playlist") {
+        canvas.glassButton = [this, opacity](QRectF rect, QString title, double size, QString weight,
+                                             QJsonArray color) {
+            QJsonArray background;
+            background.swap(commands);
+            controlLabel(rect, title, size, weight, color);
+            HudGlassSurface surface{rect, rect.height() / 2., std::move(commands)};
+            surface.opacity = opacity * m_landscapePage.opacity;
+            surface.playlistControl = true;
+            glassSurfaces.append(std::move(surface));
+            commands.swap(background);
+        };
+    }
+    save();
+    alpha(opacity);
+    if (!card.selecting) {
+        const QString backLabel = escapeExitsFullscreen ? "← 返回曲目资料库" : "← 返回曲目资料库   ESC";
+        if (canvas.glassButton) {
+            hit(layout.left + 19, 211, sideWidth, 54, "music:directory", backLabel);
+            canvas.glassButton({layout.left + 19, 216, sideWidth, 44}, backLabel, 17, "demibold", ink());
+        } else {
+            button(backLabel, layout.left + 19, 211, sideWidth, 54, "music:directory", 20, "demibold");
+        }
+    }
+    if (card.kind != "playlist" && !card.returnToPlayback.action.isEmpty()) {
+        button(card.returnToPlayback.label, layout.x, 211, 252, 54, card.returnToPlayback.action, 16);
+    }
     const bool frosted = useGlass && m_glassBackend == GlassBackend::Frosted;
     card.drawBackground = !appleGlass && !frosted;
     QJsonArray underlay;

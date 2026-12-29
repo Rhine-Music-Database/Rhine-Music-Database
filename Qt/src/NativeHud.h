@@ -492,7 +492,14 @@ class NativeHud : public QObject {
         QString key;
         std::shared_ptr<MusicDirectory> directory;
         int progress = -1;
+        bool selectAll = false;
     };
+    struct TrackPaging {
+        int cursor;
+        bool more;
+        bool librarySource = false;
+    };
+    TrackPaging trackPaging() const;
     void beginSort();
     void continueSort();
     std::optional<SortRequest> m_sortRequest;
@@ -596,6 +603,36 @@ class NativeHud : public QObject {
     QString m_trackFilter;
     int m_detailSearchCursor = -1;
     QVector<int> m_trackOrder;
+    int m_distinctTrackCount = 0;
+    struct PlaylistEdit {
+        QString key;
+        quint64 account = 0;
+        std::weak_ptr<MusicDirectory> directory;
+        bool selecting = false;
+        CollectionDetailCard::Reorder drag;
+        QJsonArray orderPreview;
+        bool expanded = false;
+        QSet<QString> checked;
+        QString notice;
+        QJsonArray pending;
+        QString target;
+        int completed = 0;
+        bool removing = false;
+    };
+    PlaylistEdit m_playlistEdit;
+    quint64 m_playlistRevision = 0;
+    quint64 m_batchToken = 0;
+    bool samePlaylist() const;
+    void resetPlaylistEdit();
+    void playlistAction(const QStringList &parts);
+    void changePlaylistSelection(const QStringList &parts, const QJsonArray &songs);
+    void preparePlaylistCard(CollectionDetailCard::Model &card);
+    void selectPlaylistResults();
+    void previewPlaylistMove(int from, int to, double centerY);
+    void movePlaylistTracks(int from, int to);
+    QJsonArray selectedPlaylistTracks() const;
+    void startPlaylistBatch(QString target, bool remove, QJsonArray songs);
+    void writePlaylistTrack(quint64 token);
     struct PlaylistSearchScope {
         QString key;
         QString id;

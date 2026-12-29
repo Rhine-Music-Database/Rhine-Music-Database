@@ -79,6 +79,11 @@ void ResponsiveHudCanvas::selection(QRectF r, QJsonArray color, QJsonArray strip
         fill({r.left(), r.top(), stripeWidth, r.height()}, stripe);
     }
 }
+void ResponsiveHudCanvas::trackSelection(double top, double height) {
+    // 封面从 x=20 开始。莱茵主题把底色外扩，给金线和封面之间留出 6 点间距。
+    const double inset = m_glass ? 20. : 12.;
+    selection({inset, top, 393. - 2 * inset, height}, raised, amber);
+}
 void ResponsiveHudCanvas::roundedFill(QRectF r, double radius, QJsonArray c) {
     if (m_content && (r.bottom() <= m_clipTop || r.top() >= contentBottom)) {
         return;
@@ -331,7 +336,9 @@ void ResponsiveHudCanvas::button(QRectF r, QString title, QString action, bool p
             background = amber;
             background[3] = .18;
         }
-        fillSurface(r, background, HudUi::Shape::Capsule);
+        if (!m_inGlassSurface) {
+            fillSurface(r, background, HudUi::Shape::Capsule);
+        }
         const double size = r.width() >= 100. ? 15. : 13.;
         centered(fitText(title, size, r.width() - 16, "demibold"), r.center().x(), r.center().y(), size,
                  "demibold", primary || selected ? amber : ink);
@@ -421,7 +428,7 @@ void ResponsiveHudCanvas::row(double y, QString title, QString artist, QString s
                               QString number, bool current, QString remove, QString playAction, QString image,
                               bool hasImage, const QString &titleNote) {
     if (current) {
-        selection({20, y, 353, 68}, raised, amber);
+        trackSelection(y, 68);
     }
     double left = number.isEmpty() ? 20 : 54;
     if (hasImage) {
@@ -448,7 +455,7 @@ void ResponsiveHudCanvas::row(double y, QString title, QString artist, QString s
     if (titleNote.isEmpty()) {
         QJsonArray titleColor = ink;
         if (current) {
-            titleColor = m_glass ? amber : QJsonArray{.455, .333, .098, 1};
+            titleColor = m_dark ? amber : QJsonArray{.455, .333, .098, 1};
         }
         text(title, left, y + 12, 14, titleWidth, "demibold", titleColor);
     } else {

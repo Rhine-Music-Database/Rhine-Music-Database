@@ -281,6 +281,14 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
                                                    : m_collection->kind == "artist" ? "歌手档案"
                                                                                     : "歌单详情")
                                                 : "音乐档案";
+    const bool playlist = m_collection && m_collection->kind == "playlist" && modal.isEmpty();
+    if (modal == "playlist-picker") {
+        title = "收藏到歌单";
+    } else if (modal == "confirm") {
+        title = "操作确认";
+    } else if (modal == "playlist-form") {
+        title = "编辑歌单";
+    }
     if (modal == "saved" && !m_savedOverview) {
         title = source["collectionTitle"].toString("我的音乐");
     } else if (modal == "rehearsal-terms") {
@@ -363,6 +371,8 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
                                         : "SEARCH / 档案检索";
             c.terminalHeader(title, "02", identifier, scopedPlaylistSearch ? 56. : 20.);
         }
+    } else if (playlist) {
+        playlistHeader(c);
     } else if (!home && !m_settings) {
         c.header(title, modal != "saved" || !m_savedOverview, m_collection.has_value(), !comments);
         if (comments && !c.glass()) {
@@ -419,6 +429,7 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
                                   : (terminalPage || quality) ? 130
                                   : songPage   ? (lyricVisual ? 60. : m_songLayout.panelTop - 12.)
                                   : lyric      ? lyricsTop
+                                  : playlist   ? (glassCase && m_collection->selecting ? 148. : 136.)
                                                : 158;
         c.beginContent(contentTop);
         if (quality) {
@@ -444,6 +455,9 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
         } else if (m_song && modal.isEmpty()) {
             end = song(c, glyphs, source);
         } else if (m_collection && modal.isEmpty()) {
+            if (playlist && m_collection->selecting && newScope && m_playlistSelecting) {
+                m_scroll = m_playlistScroll;
+            }
             end = collection(c);
         } else {
             // 登录、确认等辅助弹层沿用其现有动作；主页面均有明确的设计版式。
@@ -468,11 +482,25 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             }
             end = y + m_scroll + 20;
         }
+        if (playlist && glassCase && !m_collection->selecting && c.interactionBottom() > contentTop) {
+            // 原生底栏下保留少量封面色彩，普通底栏在裁剪边界前淡到页底色。
+            const auto start = std::max(contentTop, c.interactionBottom() - 24.);
+            auto shade = c.paper;
+            shade[3] = appleGlass ? .93 : 1.;
+            c.commands.append(QJsonArray{"vertical-mask", shade, 0, start, m_pageWidth, c.contentBottom - start,
+                                         appleGlass ? 40. : 18.});
+        }
         c.endContent();
         const auto interactionBottom = aggregateSearch
             ? contentTop + searchViewport["height"].toDouble() / m_unit : c.interactionBottom();
         m_maximum = std::max(0., end - interactionBottom);
         m_scroll = std::clamp(m_scroll, 0., m_maximum);
+        if (playlist) {
+            m_playlistScroll = m_scroll;
+        } else if (modal.isEmpty()) {
+            m_playlistSelecting = false;
+            m_playlistSummaryHeight = 0.;
+        }
         if (aggregateSearch) {
             c.field("compactScrollRect", {searchViewport["x"].toDouble() / m_unit, contentTop,
                 searchViewport["width"].toDouble() / m_unit, searchViewport["height"].toDouble() / m_unit});
@@ -508,6 +536,12 @@ void ResponsiveHudLayout::arrange(QJsonArray &commands, QJsonArray &hits, const 
             activeTab = QStringLiteral("saved");
         } else if (modal == "settings" || modal == "tuning" || qualityFromSettings) {
             activeTab = QStringLiteral("settings");
+        }
+        // 在加入共用播放器和导航栏前标记本页独有的原生按钮。
+        if (playlist) {
+            for (auto &surface : c.glassSurfaces) {
+                surface.playlistControl = true;
+            }
         }
         player(c, lyric, activeTab, source["glassSeekFocus"].toDouble(), nativeTabs,
                source["discoverAvailable"].toBool(true));

@@ -246,7 +246,8 @@ void NativeHud::musicAction(const QStringList &parts, const QString &value) {
         } else if (parts.value(4) == "forward") {
             descending = false;
         }
-        if (!MusicData::trackSortFields().contains(field)) {
+        if (!MusicData::trackSortFields().contains(field) &&
+            !(field == "manual" && music.directory && !music.directory->manualOrder.isEmpty())) {
             return;
         }
         const auto kind = music.directory ? music.directory->item["kind"] : music.current["kind"];

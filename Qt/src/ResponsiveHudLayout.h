@@ -310,6 +310,12 @@ class ResponsiveHudLayout {
     double archiveListTop(bool appleGlass = false) const;
     double song(ResponsiveHudCanvas &c, Glyphs &glyphs, const QJsonObject &source);
     double collection(ResponsiveHudCanvas &c);
+    void playlistHeader(ResponsiveHudCanvas &c);
+    double playlistSummary(ResponsiveHudCanvas &c);
+    double collectionRows(ResponsiveHudCanvas &c, double y);
+    double m_playlistSummaryHeight = 0.;
+    bool m_playlistSelecting = false;
+    double m_playlistScroll = 0.;
     double discover(ResponsiveHudCanvas &c);
     double queue(ResponsiveHudCanvas &c, bool newScope, const QJsonObject &source);
     double qualityPage(ResponsiveHudCanvas &c, const QJsonObject &source);

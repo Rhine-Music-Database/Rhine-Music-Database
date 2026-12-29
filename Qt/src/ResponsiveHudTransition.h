@@ -9,7 +9,7 @@
 /** 保存已显示页面的绘制快照；歌词用整页位移，歌曲取出跟随场景进度，普通 tab 不切换快照。 */
 class ResponsiveHudTransition {
   public:
-    enum class ScenePage { Other, Archive, Song };
+    enum class ScenePage { Other, Archive, Song, Playlist };
     struct TransitionComposition {
         bool active = false;
         QJsonArray outgoingCommands;
@@ -32,7 +32,7 @@ class ResponsiveHudTransition {
         return m_drag >= 90;
     }
     bool active(double time) const {
-        return time < m_start + .46 || m_sceneRunning || (m_returning && m_drag > .5);
+        return time < m_start + duration() || m_sceneRunning || (m_returning && m_drag > .5);
     }
     double songPanelOpacity() const {
         return m_lastSongPanelOpacity;
@@ -112,6 +112,7 @@ class ResponsiveHudTransition {
             // 但它们的竖屏场景会隐藏，不能以该模式下的镜头进度阻塞页面切换。
             m_enteringScene = m_scenePage == ScenePage::Archive && scenePage == ScenePage::Song;
             m_followScene = m_enteringScene || (m_scenePage == ScenePage::Song && scenePage == ScenePage::Archive);
+            m_playlistFade = m_scenePage == ScenePage::Playlist || scenePage == ScenePage::Playlist;
             m_old = m_last;
             m_oldGlass = m_lastGlass;
             m_fromQuality = m_key.startsWith("quality:");
@@ -123,7 +124,7 @@ class ResponsiveHudTransition {
             m_scenePage = scenePage;
             m_start = time;
             // 标签切换直接更新内容，不复用整页快照或移动整个 HUD。
-            if (!m_followScene && !m_fromPage && !m_toPage) {
+            if (!m_playlistFade && !m_followScene && !m_fromPage && !m_toPage) {
                 m_start = -1;
                 m_old = {};
                 m_oldGlass.clear();
@@ -143,7 +144,7 @@ class ResponsiveHudTransition {
             }
         }
         m_lastTime = time;
-        double progress = std::clamp((time - m_start) / .46, 0., 1.);
+        double progress = std::clamp((time - m_start) / duration(), 0., 1.);
         if (m_followScene) {
             progress = std::clamp(m_enteringScene ? sceneProgress : 1 - sceneProgress, 0., 1.);
             if (progress > .995) {
@@ -213,21 +214,31 @@ class ResponsiveHudTransition {
             const double incomingOpacity = sharedControls
                                                ? 1. - std::pow(std::min(1., 2. * (1. - progress)), 3)
                                                : eased;
-            layer(m_old, outgoingOpacity, -18 * (1. - outgoingOpacity));
-            layer(commands, incomingOpacity, 24 * (1. - incomingOpacity));
+            const double outgoingOffset = m_playlistFade ? 0. : -18. * (1. - outgoingOpacity);
+            const double incomingOffset = m_playlistFade ? 0. : 24. * (1. - incomingOpacity);
+            layer(m_old, outgoingOpacity, outgoingOffset);
+            layer(commands, incomingOpacity, incomingOffset);
             if (background.isEmpty()) {
                 m_composition = {true,
                                  m_old,
                                  commands,
                                  outgoingOpacity,
-                                 -18. * (1. - outgoingOpacity),
+                                 outgoingOffset,
                                  incomingOpacity,
-                                 24. * (1. - incomingOpacity)};
+                                 incomingOffset};
             }
             if (glassSurfaces) {
                 // 底栏固定在原位，透明度跟随所属列表的转场进度。
                 if (!glassSurfaces->isEmpty()) {
-                    transformGlass(*glassSurfaces, incomingOpacity);
+                    const bool sharedTabs = m_playlistFade && std::any_of(
+                        m_oldGlass.cbegin(), m_oldGlass.cend(), [](const auto &s) { return s.tabBar.has_value(); });
+                    for (auto &surface : *glassSurfaces) {
+                        // 资料库与歌单共用系统底栏，只切换页面按钮，不让底栏一起隐藏再显示。
+                        if (!sharedTabs || !surface.tabBar) {
+                            surface.opacity *= incomingOpacity;
+                        }
+                        surface.acceptsInput = false;
+                    }
                 } else if (!m_oldGlass.isEmpty()) {
                     *glassSurfaces = m_oldGlass;
                     transformGlass(*glassSurfaces, outgoingOpacity, 0., true);
@@ -249,6 +260,10 @@ class ResponsiveHudTransition {
     }
 
   private:
+    double duration() const {
+        return m_playlistFade ? .24 : .46;
+    }
+    bool m_playlistFade = false;
     static bool isFullPage(const QString &key) {
         return key == "comments" || key.startsWith("quality:");
     }

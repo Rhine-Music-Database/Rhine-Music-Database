@@ -523,7 +523,8 @@ QRectF NativeHud::modalBounds(double width) const {
     }
     if (modal == "detail-sort") {
         const auto layout = containerLayout(width);
-        return {layout.x + 195, 391, 240, 16. + 42. * MusicData::trackSortFields().size()};
+        const bool manual = m_music->directory && !m_music->directory->manualOrder.isEmpty();
+        return {layout.x + 195, 391, 240, 16. + 42. * (MusicData::trackSortFields().size() + int(manual))};
     }
     if (modal == "lyrics-source") {
         // 来源菜单
@@ -727,6 +728,7 @@ QJsonObject NativeHud::sourceState() const {
         {"archiveMaskStrength", archiveMaskStrength},
         {"trackListMode", trackListMode},
         {"archiveTrackList", archiveTrackListActive() && m_music->archiveViewing() && supportsTrackList()},
+        {"playlistSelecting", m_playlistEdit.selecting && modal.isEmpty()},
         {"detailSort", detailSort},
         {"detailQuery", detailQuery},
         {"desktopMusicSearch", PlatformFeatures::DesktopMusicSearch},
@@ -946,8 +948,13 @@ bool NativeHud::drawRail(HudRail::Id id, const QRectF &track, double maximum, do
         return false;
     }
     auto color = frame["glassCase"].toBool() ? QJsonArray{1., 1., 1., 1.} : ink();
-    color[3] = .12;
-    fill(track.x(), track.y(), track.width(), track.height(), color);
+    // 透明歌单只显示滚动位置，仍保留完整轨道的拖动热区。
+    const bool thumbOnly = id == HudRail::Compact && frame["glassCase"].toBool() &&
+                           frame["mode"] == "detail" && modal.isEmpty() && m_music->current["kind"] == "playlist";
+    if (!thumbOnly) {
+        color[3] = .12;
+        fill(track.x(), track.y(), track.width(), track.height(), color);
+    }
     color[3] = .48;
     fill(rail.thumb.x(), rail.thumb.y(), rail.thumb.width(), rail.thumb.height(), color);
 
@@ -1004,6 +1011,9 @@ void NativeHud::draw(QJsonObject next, double stageWidth, double time, double wi
     // 轨道矩形每帧重建：只有当前真正绘制出来的面板才有命中区，否则上一个页面留下的
     // 旧矩形会把点击抢走（同专辑曲目/专辑信息都曾被残留的评论轨道吞掉）。
     clearRails();
+    if (!m_playlistEdit.key.isEmpty() && (next["mode"] != "detail" || !samePlaylist())) {
+        resetPlaylistEdit();
+    }
     m_drawingModal = false;
     if (modal == "saved" && musicCollection == 1 && !m_music->laneVisible(1) && m_music->laneVisible(2)) {
         musicCollection = 2;
@@ -1702,6 +1712,9 @@ void NativeHud::drawMobile(double time, const QString &scope, double stageWidth)
     auto scenePage = ScenePage::Other;
     if (m_responsive.showsSongPage()) {
         scenePage = ScenePage::Song;
+    } else if (modal.isEmpty() && frame["mode"] == "detail" && m_music->current["kind"] == "playlist" &&
+               !frame["viewer"].toBool() && !commentsMode && !lyricsMode) {
+        scenePage = ScenePage::Playlist;
     } else if (frame["mode"] == "archive" && !frame["viewer"].toBool() && modal.isEmpty() && !lyricsMode &&
                !commentsMode) {
         scenePage = ScenePage::Archive;
