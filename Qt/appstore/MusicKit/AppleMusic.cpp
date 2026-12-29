@@ -53,7 +53,13 @@ QJsonObject descriptor() {
     })json")
                                 .object();
     Q_ASSERT(!descriptor.isEmpty());
-#if defined(Q_OS_MACOS) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
+#if defined(Q_OS_IOS) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
+    auto capabilities = descriptor["capabilities"].toObject();
+    auto management = capabilities["playlistManagement"].toObject();
+    management["reorderPlaylistTracks"] = true;
+    capabilities["playlistManagement"] = management;
+    descriptor["capabilities"] = capabilities;
+#elif defined(Q_OS_MACOS) && !defined(USE_MUSICKIT_MOCK) && !defined(USE_MUSICKIT_LOCAL)
     auto capabilities = descriptor["capabilities"].toObject();
     auto management = capabilities["playlistManagement"].toObject();
     management["renamePlaylist"] = false;

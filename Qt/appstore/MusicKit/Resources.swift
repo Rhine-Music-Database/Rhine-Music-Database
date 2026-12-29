@@ -302,6 +302,38 @@ enum Resources {
         Set([id, params.text("id"), params.text("catalogId"), catalog].filter { !$0.isEmpty })
     }
 
+    // 只移动原有的原生条目。服务端和设备必须与用户开始拖动时看到的顺序一致。
+    static func reorderIndices(entries: [Set<String>], serverTracks: [Object],
+                               expected: [String], ids: [String]) throws -> [Int] {
+        let count = expected.count
+        guard count > 1, entries.count == count, serverTracks.count == count,
+              ids.count == count, Set(ids).count == count else {
+            throw MusicFailure.message("歌单曲目不完整或重复，请刷新后重试")
+        }
+        var positions = [String: Int]()
+        var seen = Set<String>()
+        for (index, row) in serverTracks.enumerated() {
+            let native = entries[index]
+            let remote = trackIDs(row.text("id"), params: row.object("attributes").object("playParams"),
+                catalog: row.object("relationships").object("catalog").rows.first?.text("id") ?? "")
+            let aliases = native.union(remote)
+            // 初始详情可能未展开 catalog 关系，仍以确切的资料库 ID 匹配该条目。
+            let libraryID = row.text("type") == "library-songs" ? "library-" + row.text("id") : ""
+            guard let song = item(row), song.text("kind") == "song", !expected[index].isEmpty,
+                  song.text("id") == expected[index] || libraryID == expected[index],
+                  !native.isDisjoint(with: remote), seen.isDisjoint(with: aliases),
+                  positions[expected[index]] == nil else {
+                throw MusicFailure.message("歌单顺序不同步或含重复曲目，请刷新后重试")
+            }
+            seen.formUnion(aliases)
+            positions[expected[index]] = index
+        }
+        return try ids.map {
+            guard let index = positions[$0] else { throw MusicFailure.invalid }
+            return index
+        }
+    }
+
     static func removalIndex(_ ids: [String?], song: String) throws -> Int {
         try removalIndex(entries: ids.map { trackIDs($0 ?? "") }, song: song, libraryId: "")
     }

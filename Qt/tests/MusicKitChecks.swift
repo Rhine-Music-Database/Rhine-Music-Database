@@ -405,6 +405,24 @@ struct MusicKitChecks {
             "relationships": ["catalog": ["data": [counterpart]]]])!
         // REST 暴露的是曲库 ID，原生歌单条目可以只返回资料库 ID。
         let native: [Set<String>] = [["i.keep"], ["i.linked"]]
+        let remoteOrder: [Object] = [
+            ["type": "library-songs", "id": "i.keep"],
+            ["type": "library-songs", "id": "i.linked", "relationships": ["catalog": ["data": [counterpart]]]],
+        ]
+        let originalOrder = ["library-i.keep", "456"]
+        func reorder(_ order: [String], _ rows: [Object], _ local: [Set<String>]) -> [Int]? {
+            try? Resources.reorderIndices(entries: local, serverTracks: rows, expected: originalOrder, ids: order)
+        }
+        let reversed = Array(originalOrder.reversed())
+        precondition(reorder(reversed, remoteOrder, native) == [1, 0])
+        precondition((try? Resources.reorderIndices(entries: native, serverTracks: remoteOrder,
+            expected: ["library-i.keep", "library-i.linked"], ids: ["library-i.linked", "library-i.keep"])) == [1, 0])
+        precondition(reorder(reversed, Array(remoteOrder.reversed()), native) == nil)
+        precondition(reorder(reversed, remoteOrder, Array(native.reversed())) == nil)
+        precondition(reorder(reversed, [remoteOrder[0]], native) == nil)
+        precondition(reorder(["456", "456"], remoteOrder, native) == nil)
+        precondition(reorder(["456", "789"], remoteOrder, native) == nil)
+        precondition(reorder(reversed, remoteOrder, [["i.keep", "456"], ["i.linked"]]) == nil)
         let removed = try? Resources.removalIndex(entries: native, song: linked.text("id"),
             libraryId: linked.text("libraryId"))
         precondition(removed == 1, "Catalog ID did not match the corresponding library entry")
