@@ -554,6 +554,7 @@ void RehearsalController::release(bool restore) {
     m_trace.clear();
     m_lines.clear();
     m_document = {};
+    m_rawLines = {};
     m_lineIndex = -1;
     m_sessionJob.clear();
     if (std::none_of(m_results.cbegin(), m_results.cend(),
@@ -780,7 +781,7 @@ void RehearsalController::submit(const QString &path, QJsonObject options) {
          {"path", path},
          {"title", m_title},
          {"options", options},
-         {"lyrics", QJsonObject{{"document", lyrics.document()}, {"offsetMs", lyrics.offsetMs}}}});
+         {"lyrics", QJsonObject{{"document", lyrics.rawDocument()}, {"offsetMs", lyrics.offsetMs}}}});
     emit changed();
 }
 
@@ -934,11 +935,13 @@ void RehearsalController::rebuildLines() {
     const auto &lyrics = m_player->lyrics;
     const auto &document = lyrics.document();
     const double offset = document["offsetMs"].toDouble() + lyrics.offsetMs;
-    if (document == m_document && offset == m_offset) {
+    const auto rawLines = lyrics.rawDocument()["lines"].toArray();
+    if (document == m_document && rawLines == m_rawLines && offset == m_offset) {
         return;
     }
     m_offset = offset;
     m_document = document;
+    m_rawLines = rawLines;
     m_lines.clear();
     const auto rows = document["timing"] == "none" ? QJsonArray{} : document["lines"].toArray();
     static const QRegularExpression placeholder(
@@ -955,7 +958,7 @@ void RehearsalController::rebuildLines() {
         if (finish <= start) {
             finish = next;
         }
-        const auto text = line["text"].toString().trimmed();
+        const auto text = rawLines.at(i).toObject()["text"].toString().trimmed();
         if (!line["startMs"].isDouble() || finish <= start || finish <= begin || start >= end ||
             text.isEmpty() || placeholder.match(text).hasMatch()) {
             continue;

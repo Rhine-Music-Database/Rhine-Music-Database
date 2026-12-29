@@ -173,7 +173,7 @@ int main(int argc, char **argv) {
     check(!LyricsScript::resetFailedLoads(), "successful dictionaries produced a failed flag");
     check(nonDictionaryWarnings == 0, "unexpected Qt warning/critical was emitted");
 
-    std::fprintf(stdout, "ISSUE278_FAULT_SUMMARY checks=%d failures=%d warnings=%d dictionary_warn_once=%d\n",
+    std::fprintf(stdout, "LYRICS_SCRIPT_FAULT_SUMMARY checks=%d failures=%d warnings=%d dictionary_warn_once=%d\n",
                  checks, failures, warningCount, (warningCount == 2 && nonDictionaryWarnings == 0) ? 1 : 0);
     std::fflush(stdout);
     return failures == 0 ? 0 : 1;

@@ -478,21 +478,18 @@ else()
     if(MSVC)
         target_compile_options(RhinePlaybackCore PRIVATE /utf-8)
     endif()
-    qt_add_resources(
-        RhinePlaybackCore "rhine_lyrics_script"
-        PREFIX "/lyrics-script" BASE "Qt/resources/lyrics-script"
-        FILES Qt/resources/lyrics-script/st-characters.tsv Qt/resources/lyrics-script/st-phrases.tsv
-              Qt/resources/lyrics-script/ts-characters.tsv Qt/resources/lyrics-script/ts-phrases.tsv)
     set(RHINE_SYSTEM_CORE RhinePlaybackCore)
 endif()
 add_library(RhineCore STATIC ${RHINE_CORE_SOURCES})
-if(RHINE_MOBILE_PLATFORM)
+# 词典与 LyricsScript 一起链接，覆盖独立播放服务和 Apple 商店版的进程内播放。
+function(rhine_lyrics_script_resources target name)
     qt_add_resources(
-        RhineCore "rhine_lyrics_script"
+        ${target} "${name}"
         PREFIX "/lyrics-script" BASE "Qt/resources/lyrics-script"
         FILES Qt/resources/lyrics-script/st-characters.tsv Qt/resources/lyrics-script/st-phrases.tsv
               Qt/resources/lyrics-script/ts-characters.tsv Qt/resources/lyrics-script/ts-phrases.tsv)
-endif()
+endfunction()
+rhine_lyrics_script_resources(${RHINE_SYSTEM_CORE} rhine_lyrics_script)
 if(RHINE_DISTRIBUTION STREQUAL "appstore")
     target_compile_definitions(RhineCore PUBLIC RHINE_APP_STORE=1)
     if(RHINE_ECHO_SIREN_TEST)
@@ -1858,6 +1855,39 @@ if(MSVC)
 endif()
 rhine_discover_qt_tests(RhineLyricsControllerRegression qt_lyrics_controller_regression lyrics controller unit)
 
+qt_add_executable(RhineLyricsScriptRegression Qt/tests/lyrics/LyricsScriptChecks.cpp)
+target_include_directories(RhineLyricsScriptRegression PRIVATE Qt/src)
+target_link_libraries(RhineLyricsScriptRegression PRIVATE RhineCore)
+if(WIN32)
+    target_link_libraries(RhineLyricsScriptRegression PRIVATE Psapi)
+endif()
+if(MSVC)
+    target_compile_options(RhineLyricsScriptRegression PRIVATE /utf-8)
+endif()
+rhine_discover_qt_tests(RhineLyricsScriptRegression qt_lyrics_script_regression lyrics script component ISSUE 278)
+rhine_add_test(qt_lyrics_script_benchmark lyrics.script.convert_large_document benchmark
+               "千行逐字歌词转繁体的耗时中位数" ISSUE 278
+               COMMAND RhineLyricsScriptRegression --benchmark)
+set_tests_properties(qt_lyrics_script_benchmark PROPERTIES ENVIRONMENT
+    "QT_QPA_PLATFORM=offscreen;RHINE_RESOURCES=${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
+foreach(mode IN ITEMS simplified traditional)
+    rhine_add_test(qt_lyrics_script_load_${mode} lyrics.script.load_${mode} benchmark
+                   "测量歌词字典首次加载与转换耗时（${mode}）" ISSUE 278
+                   COMMAND RhineLyricsScriptRegression --first-load ${mode})
+endforeach()
+
+# 单独链接测试资源，可卸载并恢复词典，不影响产品资源与其他测试进程。
+qt_add_executable(RhineLyricsScriptFaultRegression Qt/tests/lyrics/LyricsScriptFaultChecks.cpp Qt/src/LyricsScript.cpp)
+rhine_lyrics_script_resources(RhineLyricsScriptFaultRegression lyrics_script_test)
+target_link_libraries(RhineLyricsScriptFaultRegression PRIVATE Qt6::Core)
+target_include_directories(RhineLyricsScriptFaultRegression PRIVATE Qt/src)
+if(MSVC)
+    target_compile_options(RhineLyricsScriptFaultRegression PRIVATE /utf-8)
+endif()
+rhine_add_test(qt_lyrics_script_fault_regression lyrics.script.recover_missing_dictionary component
+               "词典缺失时原文回退、按方向告警一次并在恢复后重试" ISSUE 278 ISOLATED
+               COMMAND RhineLyricsScriptFaultRegression)
+
 qt_add_executable(RhineCommentsControllerRegression Qt/tests/comments/CommentsControllerChecks.cpp)
 target_include_directories(RhineCommentsControllerRegression PRIVATE Qt/src)
 target_link_libraries(RhineCommentsControllerRegression PRIVATE RhineCore)
@@ -2031,37 +2061,6 @@ if(WIN32 AND RHINE_ENABLE_D3D12_BACKEND)
                    "Windows Vulkan 叠加层呈现" REQUIRES vulkan
                    COMMAND RhinePresentationBackendRegression --vulkan)
 endif()
-
-qt_add_executable(RhineIssue278Regression Qt/tests/Issue278Checks.cpp)
-target_link_libraries(RhineIssue278Regression PRIVATE RhineCore)
-if(WIN32)
-    target_link_libraries(RhineIssue278Regression PRIVATE Psapi)
-endif()
-target_include_directories(RhineIssue278Regression PRIVATE Qt/src)
-if(MSVC)
-    target_compile_options(RhineIssue278Regression PRIVATE /utf-8)
-endif()
-add_test(NAME qt_issue278_regression COMMAND RhineIssue278Regression
-                                           "${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
-set_tests_properties(qt_issue278_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-
-# Lyrics script fault injection: compile LyricsScript.cpp against a test-only
-# resource and a no-op product resource initializer, without linking RhineCore.
-qt_add_executable(RhineIssue278FaultRegression Qt/tests/Issue278FaultChecks.cpp Qt/src/LyricsScript.cpp)
-qt_add_resources(RhineIssue278FaultRegression "lyrics_script_test"
-                 PREFIX "/lyrics-script"
-                 BASE "Qt/resources/lyrics-script"
-                 FILES Qt/resources/lyrics-script/st-characters.tsv
-                       Qt/resources/lyrics-script/st-phrases.tsv
-                       Qt/resources/lyrics-script/ts-characters.tsv
-                       Qt/resources/lyrics-script/ts-phrases.tsv)
-target_link_libraries(RhineIssue278FaultRegression PRIVATE Qt6::Core)
-target_include_directories(RhineIssue278FaultRegression PRIVATE Qt/src)
-if(MSVC)
-    target_compile_options(RhineIssue278FaultRegression PRIVATE /utf-8)
-endif()
-add_test(NAME qt_issue278_fault_regression COMMAND RhineIssue278FaultRegression)
-set_tests_properties(qt_issue278_fault_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # 所有桌面 CTest 及其子进程都禁止 Host 访问平台凭据，包括走正式启动路径的用例。
 get_property(rhine_regression_tests DIRECTORY PROPERTY TESTS)

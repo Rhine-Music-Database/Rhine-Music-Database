@@ -69,6 +69,10 @@ function packageBridge() {
     }
 }
 fs.copyFileSync('NOTICE', path.join(out, 'NOTICE'));
+// 词典编入播放核心，桌面、iOS 和商店版均需要随包提供许可与来源。
+for (const name of ['LICENSE', 'NOTICE.txt']) {
+    fs.cpSync(path.join('licenses/OpenCC', name), path.join(out, 'third-party/OpenCC', name));
+}
 // 许可证原样复制，不转换字体或替换资源。
 fs.copyFileSync('licenses/NotoSansSymbols2-OFL.txt', path.join(out, 'NotoSansSymbols2-OFL.txt'));
 if (!store) {

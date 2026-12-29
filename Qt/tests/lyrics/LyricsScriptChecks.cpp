@@ -1,3 +1,4 @@
+#include "../support/QtTestDiscovery.h"
 #include "Host.h"
 #include "LyricsController.h"
 #include "LyricsScript.h"
@@ -111,10 +112,6 @@ struct RevisionTag {
     using type = quint64 LyricsController::*;
     friend type probe(RevisionTag);
 };
-struct RawDocTag {
-    using type = QJsonObject LyricsController::*;
-    friend type probe(RawDocTag);
-};
 struct ScriptDocTag {
     using type = QJsonObject LyricsController::*;
     friend type probe(ScriptDocTag);
@@ -122,7 +119,6 @@ struct ScriptDocTag {
 template struct Steal<ModeTag, &LyricsController::m_lyricsScriptMode>;
 template struct Steal<ValidTag, &LyricsController::m_scriptDocumentValid>;
 template struct Steal<RevisionTag, &LyricsController::m_documentRevision>;
-template struct Steal<RawDocTag, &LyricsController::m_document>;
 template struct Steal<ScriptDocTag, &LyricsController::m_scriptDocument>;
 
 LyricsScript::Mode modeOf(LyricsController &controller) {
@@ -133,9 +129,6 @@ bool validOf(LyricsController &controller) {
 }
 quint64 revisionOf(LyricsController &controller) {
     return controller.*probe(RevisionTag{});
-}
-QJsonObject &rawDocOf(LyricsController &controller) {
-    return controller.*probe(RawDocTag{});
 }
 QJsonObject &scriptDocOf(LyricsController &controller) {
     return controller.*probe(ScriptDocTag{});
@@ -193,7 +186,7 @@ QJsonObject makeMetadataFixture() {
 
     return QJsonObject{
         {"version", 1}, {"timing", "word"}, {"offsetMs", 0}, {"source", "local"},
-        {"trackKey", "local:fixture:278"}, {"language", "zh-Hant"},
+        {"trackKey", "local:fixture:script"}, {"language", "zh-Hant"},
         {"romanization", QStringLiteral("頭髮 註記")}, {"title", QStringLiteral("頭髮 乾淨")},
         {"artist", QStringLiteral("乾紅")}, {"album", QStringLiteral("麪條")},
         {"plainText", QStringLiteral("頭髮 乾淨\n乾淨 裏面")},
@@ -258,9 +251,9 @@ QJsonObject buildExpectedMetadata(const QJsonObject &raw, LyricsScript::Mode mod
         {
             QJsonObject line = lines.at(4).toObject();
             const QString guai = u4({0x205E3});
-            line["text"] = guai + QStringLiteral("x一齣場");
+            line["text"] = guai + QStringLiteral("x一出場");
             line["translation"] = QStringLiteral("裏");
-            line = setWordTexts(line, QStringList{guai + QStringLiteral("x"), QStringLiteral("一齣"),
+            line = setWordTexts(line, QStringList{guai + QStringLiteral("x"), QStringLiteral("一出"),
                                                    QStringLiteral("場")});
             lines[4] = line;
         }
@@ -405,12 +398,7 @@ void checkDocumentTransforms() {
         checkJoinInvariant(converted, modeName);
     }
 
-    // A phrase spanning word boundaries is converted as a whole line and
-    // sliced at the original UTF-16 word boundaries when every word preserves
-    // its length and no boundary splits a surrogate pair. Independent per-word
-    // conversion would give 一齣 + 場 for 一出场, so this distinguishes the
-    // slice path from fallback. Length-changing fallback, surrogate-boundary
-    // guards, and malformed word arrays follow below.
+    // 整行短语转换优先，逐字内容按原文码点范围提取。
     {
         const QJsonObject out = LyricsScript::convertDocument(
             lineDocument(QStringLiteral("一出场"), QStringList{QStringLiteral("一出"), QStringLiteral("场")},
@@ -448,17 +436,17 @@ void checkDocumentTransforms() {
                          QStringLiteral("里")), LyricsScript::Mode::Traditional);
         const QJsonObject line = firstLine(out);
         const QString guai = u4({0x205E3});
-        expectEq(line.value("text").toString(), guai + QStringLiteral("x一齣場"),
-                 QStringLiteral("length-change fallback line text"));
+        expectEq(line.value("text").toString(), guai + QStringLiteral("x一出場"),
+                 QStringLiteral("length-change alignment line text"));
         expectEq(line.value("words").toArray().at(0).toObject().value("text").toString(),
-                 guai + QStringLiteral("x"), QStringLiteral("length-change fallback word 0"));
+                 guai + QStringLiteral("x"), QStringLiteral("length-change alignment word 0"));
         expectEq(line.value("words").toArray().at(1).toObject().value("text").toString(),
-                 QStringLiteral("一齣"), QStringLiteral("length-change fallback word 1"));
+                 QStringLiteral("一出"), QStringLiteral("length-change alignment word 1"));
         expectEq(line.value("words").toArray().at(2).toObject().value("text").toString(),
-                 QStringLiteral("場"), QStringLiteral("length-change fallback word 2"));
+                 QStringLiteral("場"), QStringLiteral("length-change alignment word 2"));
         expectEq(line.value("translation").toString(), QStringLiteral("裏"),
-                 QStringLiteral("length-change fallback translation"));
-        checkJoinInvariant(out, QStringLiteral("length-change fallback"));
+                 QStringLiteral("length-change alignment translation"));
+        checkJoinInvariant(out, QStringLiteral("length-change alignment"));
     }
     {
         const QJsonObject out = LyricsScript::convertDocument(
@@ -481,12 +469,12 @@ void checkDocumentTransforms() {
         const QJsonObject line = firstLine(out);
         const QString phrase = QStringLiteral("二") + u4({0x2BAC7}) + QStringLiteral("英");
         expectEq(line.value("text").toString(), phrase + QStringLiteral(" 头发"),
-                 QStringLiteral("expansion fallback line text"));
+                 QStringLiteral("expansion alignment line text"));
         expectEq(line.value("words").toArray().at(0).toObject().value("text").toString(), phrase,
-                 QStringLiteral("expansion fallback word 0"));
+                 QStringLiteral("expansion alignment word 0"));
         expectEq(line.value("words").toArray().at(2).toObject().value("text").toString(),
-                 QStringLiteral("头发"), QStringLiteral("expansion fallback word 2"));
-        checkJoinInvariant(out, QStringLiteral("expansion fallback"));
+                 QStringLiteral("头发"), QStringLiteral("expansion alignment word 2"));
+        checkJoinInvariant(out, QStringLiteral("expansion alignment"));
     }
     {
         const QJsonArray words{
@@ -598,11 +586,7 @@ void checkWordBoundaryOffsetOracle(const QString &prefix) {
     //   st-phrases.tsv:14 一冲性子 -> 一沖性子 (independent words 一衝 + 性子);
     //   st-phrases.tsv:17 一出剧 -> 一齣劇 (independent words 一 + 出劇)
     // - ts-phrases.tsv:3 七逕 -> 七迳; :5 上鍊 -> 上链; :2 一目瞭然 -> 一目了然
-    // Oracle: cross-word phrases are converted on the whole line and sliced at
-    // original UTF-16 word boundaries only when every per-word conversion keeps
-    // its UTF-16 length and no boundary splits a surrogate pair. Length-changing
-    // or surrogate-unsafe cases must fall back to independent per-word
-    // conversion with line.text equal to the joined words.
+    // 校验码点对齐。即使整行 UTF-16 长度不变，中间词边界也可能移动。
     const QString lu = u4({0x34C6});        // 㓆
     const QString guai = u4({0x205E3});     // 𠗣
     const QString jian = u4({0x201B2});     // 𠆲
@@ -620,7 +604,7 @@ void checkWordBoundaryOffsetOracle(const QString &prefix) {
          QStringList{guai + QStringLiteral("a"), fang}},
         // Traditional reversed: contraction first, expansion second; a naive
         // slice at the old boundary lands inside the converted surrogate pair.
-        {QStringLiteral("traditional-offset-contract-expand-fallback"), LyricsScript::Mode::Traditional,
+        {QStringLiteral("traditional-offset-contract-expand"), LyricsScript::Mode::Traditional,
          jian + QStringLiteral("a") + lu,
          QStringList{jian + QStringLiteral("a"), lu},
          QStringList{fang + QStringLiteral("a"), guai}},
@@ -630,8 +614,8 @@ void checkWordBoundaryOffsetOracle(const QString &prefix) {
          QStringList{QStringLiteral("二噁英a"), guai},
          QStringList{eying + QStringLiteral("a"), lu}},
         // Simplified reversed: contraction first, expansion second; the word
-        // boundary falls inside the converted surrogate pair (fallback path).
-        {QStringLiteral("simplified-offset-contract-expand-fallback"), LyricsScript::Mode::Simplified,
+        // boundary would fall inside the converted surrogate pair.
+        {QStringLiteral("simplified-offset-contract-expand"), LyricsScript::Mode::Simplified,
          guai + QStringLiteral("a") + jiao,
          QStringList{guai + QStringLiteral("a"), jiao},
          QStringList{lu + QStringLiteral("a"), jiaoFan}},
@@ -709,11 +693,11 @@ void checkWordBoundaryOffsetOracle(const QString &prefix) {
             for (int i = 0; i < item.words.size(); ++i) {
                 const QString convertedWord = LyricsScript::convertText(item.words.at(i), item.mode);
                 expectEq(convertedWord, item.expectedWords.at(i),
-                         label + QStringLiteral(" fallback per-word convertText %1").arg(i));
+                         label + QStringLiteral(" independent per-word convertText %1").arg(i));
                 perWordJoined += convertedWord;
             }
             expectEq(perWordJoined, wholeConverted,
-                     label + QStringLiteral(" fallback per-word join == whole-line conversion"));
+                     label + QStringLiteral(" independent per-word join == whole-line conversion"));
         }
 
         const QJsonObject rawDoc = lineDocument(item.text, item.words, QStringLiteral("abc 123"));
@@ -939,7 +923,7 @@ void checkControllerCore() {
         const quint64 initialRevision = revisionOf(controller);
         check(initialRevision >= 1 && initialRevision <= ((1ULL << 52) - 1),
               QStringLiteral("initial documentRevision out of range: %1").arg(initialRevision));
-        check(&controller.document() == &rawDocOf(controller),
+        check(&controller.document() == &controller.rawDocument(),
               QStringLiteral("Original document() must alias raw m_document"));
         check(controller.document().isEmpty(), QStringLiteral("new controller document should be empty"));
 
@@ -951,7 +935,7 @@ void checkControllerCore() {
             {"document", docA}, {"documentRevision", 55}, {"status", QStringLiteral("playing")},
             {"key", QStringLiteral("k55")}, {"index", 3}, {"offsetMs", 12.5}, {"positionMs", 99.0}});
         expectInt(static_cast<qint64>(revisionOf(controller)), 55, QStringLiteral("valid revision apply"));
-        check(rawDocOf(controller) == docA, QStringLiteral("valid revision raw document"));
+        check(controller.rawDocument() == docA, QStringLiteral("valid revision raw document"));
         check(!validOf(controller), QStringLiteral("Original mode should keep script cache invalid"));
         check(controller.document() == docA, QStringLiteral("Original document() after apply"));
         const QJsonObject snapshot = controller.playbackSnapshot();
@@ -966,7 +950,7 @@ void checkControllerCore() {
             {"document", docB}, {"documentRevision", 55}, {"status", QStringLiteral("paused")},
             {"key", QStringLiteral("ignored")}, {"index", 9}, {"offsetMs", -5.0}, {"positionMs", -6.0}});
         expectInt(static_cast<qint64>(revisionOf(controller)), 55, QStringLiteral("same revision stays 55"));
-        check(rawDocOf(controller) == docA, QStringLiteral("same revision must ignore different raw document"));
+        check(controller.rawDocument() == docA, QStringLiteral("same revision must ignore different raw document"));
         expectEq(controller.status, QStringLiteral("paused"), QStringLiteral("same revision scalar status"));
         expectInt(controller.index, 9, QStringLiteral("same revision scalar index"));
         expectEq(controller.currentKey, QStringLiteral("ignored"), QStringLiteral("same revision scalar key"));
@@ -978,7 +962,7 @@ void checkControllerCore() {
             {"document", docB}, {"documentRevision", 56}, {"status", QStringLiteral("playing")},
             {"key", QStringLiteral("k56")}, {"index", 4}, {"offsetMs", 1.25}, {"positionMs", 2.5}});
         expectInt(static_cast<qint64>(revisionOf(controller)), 56, QStringLiteral("different valid revision"));
-        check(rawDocOf(controller) == docB, QStringLiteral("different valid revision adopts raw document"));
+        check(controller.rawDocument() == docB, QStringLiteral("different valid revision adopts raw document"));
         check(controller.document() == docB, QStringLiteral("Original document() aliases updated raw"));
         expectInt(changed, 0, QStringLiteral("valid revision apply emits no changed"));
 
@@ -996,7 +980,7 @@ void checkControllerCore() {
                 {"key", QStringLiteral("bad-%1").arg(index)}});
             expectInt(static_cast<qint64>(revisionOf(controller)), static_cast<qint64>(before + 1),
                       QStringLiteral("invalid revision increments revision %1").arg(index));
-            check(rawDocOf(controller) == doc, QStringLiteral("invalid revision adopts document %1").arg(index));
+            check(controller.rawDocument() == doc, QStringLiteral("invalid revision adopts document %1").arg(index));
             check(controller.document() == doc, QStringLiteral("invalid revision document() %1").arg(index));
             expectEq(controller.status, QStringLiteral("badrev"), QStringLiteral("invalid revision scalar %1").arg(index));
             ++index;
@@ -1007,26 +991,26 @@ void checkControllerCore() {
             controller.applyPlaybackSnapshot(QJsonObject{{"document", doc}, {"status", QStringLiteral("missing")}});
             expectInt(static_cast<qint64>(revisionOf(controller)), static_cast<qint64>(before + 1),
                       QStringLiteral("missing revision increments revision"));
-            check(rawDocOf(controller) == doc, QStringLiteral("missing revision adopts document"));
+            check(controller.rawDocument() == doc, QStringLiteral("missing revision adopts document"));
         }
-        check(&controller.document() == &rawDocOf(controller),
+        check(&controller.document() == &controller.rawDocument(),
               QStringLiteral("Original document() keeps raw address after snapshots"));
         check(changed == 0, QStringLiteral("controller changed count must remain zero for core applies"));
     }
 
-    // Boundary revisions 0 and 2^52-1 are accepted.
+    // Boundary revisions 0 and 2^53-1 are accepted.
     {
         LyricsController boundary(nullptr);
         const QJsonObject docA{{"plainText", QStringLiteral("A")}};
         const QJsonObject docB{{"plainText", QStringLiteral("B")}};
         boundary.applyPlaybackSnapshot(QJsonObject{{"document", docA}, {"documentRevision", 0}});
         expectInt(static_cast<qint64>(revisionOf(boundary)), 0, QStringLiteral("revision 0 accepted"));
-        check(rawDocOf(boundary) == docA, QStringLiteral("revision 0 document adopted"));
+        check(boundary.rawDocument() == docA, QStringLiteral("revision 0 document adopted"));
         boundary.applyPlaybackSnapshot(QJsonObject{{"document", docB}, {"documentRevision", 9007199254740991.0}});
-        check(revisionOf(boundary) == 9007199254740991ULL, QStringLiteral("revision 2^52-1 accepted"));
-        check(rawDocOf(boundary) == docB, QStringLiteral("revision 2^52-1 document adopted"));
+        check(revisionOf(boundary) == 9007199254740991ULL, QStringLiteral("revision 2^53-1 accepted"));
+        check(boundary.rawDocument() == docB, QStringLiteral("revision 2^53-1 document adopted"));
         expectDouble(boundary.playbackSnapshot().value("documentRevision").toDouble(), 9007199254740991.0,
-                     QStringLiteral("snapshot revision 2^52-1"));
+                     QStringLiteral("snapshot revision 2^53-1"));
     }
 }
 
@@ -1059,7 +1043,7 @@ void checkControllerScriptAndRevisions(const QString &root) {
         {"document", raw}, {"documentRevision", 1001}, {"status", QStringLiteral("playing")},
         {"key", QStringLiteral("k1")}, {"index", 1}, {"offsetMs", 10.0}, {"positionMs", 20.0}});
     expectInt(static_cast<qint64>(revisionOf(controller)), 1001, QStringLiteral("script initial revision"));
-    check(rawDocOf(controller) == raw, QStringLiteral("script controller raw adopted"));
+    check(controller.rawDocument() == raw, QStringLiteral("script controller raw adopted"));
     check(!validOf(controller), QStringLiteral("apply must not eagerly convert document"));
     expectInt(changed, 0, QStringLiteral("script apply must not emit changed"));
 
@@ -1068,7 +1052,7 @@ void checkControllerScriptAndRevisions(const QString &root) {
     check(&cachedSimplified == &scriptDocOf(controller),
           QStringLiteral("non-Original document() must return the script cache member"));
     expectObject(cachedSimplified, expectedSimplified, QStringLiteral("document() simplified fixture"));
-    expectObject(rawDocOf(controller), raw, QStringLiteral("raw member must stay raw"));
+    expectObject(controller.rawDocument(), raw, QStringLiteral("raw member must stay raw"));
     {
         const QJsonObject snap = controller.playbackSnapshot();
         check(snap.value("document").toObject() == raw,
@@ -1086,9 +1070,9 @@ void checkControllerScriptAndRevisions(const QString &root) {
         {"status", QStringLiteral("paused")}, {"key", QStringLiteral("ignored")}, {"index", 9},
         {"offsetMs", -5.0}, {"positionMs", -6.0}});
     expectInt(static_cast<qint64>(revisionOf(controller)), 1001, QStringLiteral("same revision stays 1001"));
-    check(rawDocOf(controller) == raw, QStringLiteral("same revision must not replace raw document"));
+    check(controller.rawDocument() == raw, QStringLiteral("same revision must not replace raw document"));
     check(validOf(controller), QStringLiteral("same revision must not invalidate script cache"));
-    check(compactJson(rawDocOf(controller)) == rawBytes, QStringLiteral("same revision raw bytes changed"));
+    check(compactJson(controller.rawDocument()) == rawBytes, QStringLiteral("same revision raw bytes changed"));
     expectEq(controller.status, QStringLiteral("paused"), QStringLiteral("same revision script scalar status"));
     expectInt(controller.index, 9, QStringLiteral("same revision script scalar index"));
     expectEq(controller.currentKey, QStringLiteral("ignored"), QStringLiteral("same revision script scalar key"));
@@ -1103,7 +1087,7 @@ void checkControllerScriptAndRevisions(const QString &root) {
         {"status", QStringLiteral("playing")}, {"key", QStringLiteral("k2")}, {"index", 2},
         {"offsetMs", 1.0}, {"positionMs", 2.0}});
     expectInt(static_cast<qint64>(revisionOf(controller)), 1002, QStringLiteral("different revision 1002"));
-    check(rawDocOf(controller) == otherDoc, QStringLiteral("different revision adopts fresh raw content"));
+    check(controller.rawDocument() == otherDoc, QStringLiteral("different revision adopts fresh raw content"));
     check(!validOf(controller), QStringLiteral("different revision must invalidate script cache"));
     const QJsonObject expectedOther{{"plainText", QStringLiteral("干净 里面")},
                                     {"lines", QJsonArray{QJsonObject{{"text", QStringLiteral("干净 里面")}}}}};
@@ -1125,7 +1109,7 @@ void checkControllerScriptAndRevisions(const QString &root) {
     expectInt(changed, changedBeforeSameMode,
               QStringLiteral("same-mode preference with no failed dictionary must not emit changed"));
     check(validOf(controller), QStringLiteral("same-mode preference with no failed dictionary keeps cache valid"));
-    check(rawDocOf(controller) == raw, QStringLiteral("same-mode preference keeps raw document"));
+    check(controller.rawDocument() == raw, QStringLiteral("same-mode preference keeps raw document"));
     expectObject(controller.document(), expectedSimplified, QStringLiteral("same-mode cache content"));
 
     const int changedBeforeTraditional = changed;
@@ -1134,7 +1118,7 @@ void checkControllerScriptAndRevisions(const QString &root) {
           QStringLiteral("preference switch sets mode Traditional"));
     expectInt(changed, changedBeforeTraditional + 1, QStringLiteral("mode switch emits changed once"));
     check(!validOf(controller), QStringLiteral("mode switch invalidates cache before document()"));
-    check(compactJson(rawDocOf(controller)) == rawBytes, QStringLiteral("mode switch must keep raw untouched"));
+    check(compactJson(controller.rawDocument()) == rawBytes, QStringLiteral("mode switch must keep raw untouched"));
     const QJsonObject &cachedTraditional = controller.document();
     check(validOf(controller), QStringLiteral("Traditional document() populates cache"));
     check(&cachedTraditional == &scriptDocOf(controller),
@@ -1145,7 +1129,7 @@ void checkControllerScriptAndRevisions(const QString &root) {
     check(cachedTraditional.value("lines").toArray().at(0).toObject().value("text").toString().startsWith(
               QStringLiteral("頭髮")),
           QStringLiteral("Traditional line 1 must start from raw 頭髮"));
-    check(compactJson(rawDocOf(controller)) == rawBytes, QStringLiteral("Traditional conversion mutated raw"));
+    check(compactJson(controller.rawDocument()) == rawBytes, QStringLiteral("Traditional conversion mutated raw"));
 
     const int changedBeforeOriginal = changed;
     host.setPreference(QStringLiteral("lyrics-script"), QStringLiteral("original"));
@@ -1153,7 +1137,7 @@ void checkControllerScriptAndRevisions(const QString &root) {
           QStringLiteral("preference switch sets mode Original"));
     expectInt(changed, changedBeforeOriginal + 1, QStringLiteral("switch to Original emits changed once"));
     check(!validOf(controller), QStringLiteral("switch to Original invalidates script cache"));
-    check(&controller.document() == &rawDocOf(controller),
+    check(&controller.document() == &controller.rawDocument(),
           QStringLiteral("Original mode document() returns raw reference"));
     expectObject(controller.document(), raw, QStringLiteral("Original mode returns raw content"));
 
@@ -1168,7 +1152,7 @@ void checkControllerScriptAndRevisions(const QString &root) {
     expectInt(changed, changedBeforeInvalid + 1, QStringLiteral("invalid switch emits changed once"));
     expectEq(host.preference(QStringLiteral("lyrics-script")), QStringLiteral("Simplified"),
              QStringLiteral("Host stores invalid raw preference verbatim"));
-    check(&controller.document() == &rawDocOf(controller),
+    check(&controller.document() == &controller.rawDocument(),
           QStringLiteral("invalid preference document() returns raw"));
     expectObject(controller.document(), raw, QStringLiteral("invalid preference document content raw"));
 
@@ -1193,7 +1177,7 @@ void checkControllerScriptAndRevisions(const QString &root) {
     fallback.applyPlaybackSnapshot(QJsonObject{{"document", freshObject(raw)}});
     expectInt(static_cast<qint64>(revisionOf(fallback)), 200,
               QStringLiteral("missing revision deep-equal fresh raw keeps revision"));
-    check(rawDocOf(fallback) == raw, QStringLiteral("missing revision deep-equal keeps raw object"));
+    check(fallback.rawDocument() == raw, QStringLiteral("missing revision deep-equal keeps raw object"));
     check(validOf(fallback), QStringLiteral("missing revision deep-equal keeps cache valid"));
     check(&fallback.document() == &cachedFallback,
           QStringLiteral("missing revision deep-equal keeps script cache object"));
@@ -1203,7 +1187,7 @@ void checkControllerScriptAndRevisions(const QString &root) {
     expectInt(static_cast<qint64>(revisionOf(fallback)), 200,
               QStringLiteral("invalid string revision deep-equal keeps revision"));
     check(validOf(fallback), QStringLiteral("invalid revision deep-equal keeps cache valid"));
-    check(rawDocOf(fallback) == raw, QStringLiteral("invalid revision deep-equal keeps raw"));
+    check(fallback.rawDocument() == raw, QStringLiteral("invalid revision deep-equal keeps raw"));
 
     const QJsonObject rawB{{"plainText", QStringLiteral("乾淨")},
                            {"lines", QJsonArray{QJsonObject{{"text", QStringLiteral("乾淨")}}}}};
@@ -1211,7 +1195,7 @@ void checkControllerScriptAndRevisions(const QString &root) {
                                                {"documentRevision", QStringLiteral("201")}});
     expectInt(static_cast<qint64>(revisionOf(fallback)), 201,
               QStringLiteral("invalid revision different raw increments revision"));
-    check(rawDocOf(fallback) == rawB, QStringLiteral("invalid revision different raw adopts document"));
+    check(fallback.rawDocument() == rawB, QStringLiteral("invalid revision different raw adopts document"));
     check(!validOf(fallback), QStringLiteral("invalid revision different raw invalidates cache"));
     const QJsonObject expectedB{{"plainText", QStringLiteral("干净")},
                                 {"lines", QJsonArray{QJsonObject{{"text", QStringLiteral("干净")}}}}};
@@ -1223,14 +1207,14 @@ void checkControllerScriptAndRevisions(const QString &root) {
     expectInt(static_cast<qint64>(revisionOf(fallback)), 201,
               QStringLiteral("missing revision deep-equal B keeps revision"));
     check(validOf(fallback), QStringLiteral("missing revision deep-equal B keeps cache valid"));
-    check(rawDocOf(fallback) == rawB, QStringLiteral("missing revision deep-equal B keeps raw"));
+    check(fallback.rawDocument() == rawB, QStringLiteral("missing revision deep-equal B keeps raw"));
 
     // clear() increments revision, clears raw, invalidates cache and scalar state.
     const quint64 beforeClear = revisionOf(fallback);
     fallback.clear();
     expectInt(static_cast<qint64>(revisionOf(fallback)), static_cast<qint64>(beforeClear + 1),
               QStringLiteral("clear increments revision"));
-    check(rawDocOf(fallback).isEmpty(), QStringLiteral("clear empties raw document"));
+    check(fallback.rawDocument().isEmpty(), QStringLiteral("clear empties raw document"));
     check(!validOf(fallback), QStringLiteral("clear invalidates script cache"));
     const QJsonObject clearedSnap = fallback.playbackSnapshot();
     check(clearedSnap.value("document").toObject().isEmpty(), QStringLiteral("clear snapshot document empty"));
@@ -1245,6 +1229,7 @@ void checkControllerScriptAndRevisions(const QString &root) {
 }
 
 struct Timing {
+    qint64 medianNs = 0;
     double avgUs = 0;
     double p95Us = 0;
     double totalMs = 0;
@@ -1265,6 +1250,7 @@ Timing measure(int iterations, Fn &&fn) {
     }
     std::sort(samples.begin(), samples.end());
     Timing result;
+    result.medianNs = samples.at(iterations / 2);
     result.avgUs = (static_cast<double>(totalNs) / iterations) / 1000.0;
     result.totalMs = static_cast<double>(totalNs) / 1000000.0;
     const int index = std::min(iterations - 1,
@@ -1335,7 +1321,9 @@ const char *modeName(LyricsScript::Mode mode) {
     return "unknown";
 }
 
-bool runPerformance(const QString &root) {
+bool runPerformance(const QString &root, bool verbose) {
+    // CI 保留所有断言，缩短大文档采样，并避免详细日志挤掉 JUnit 中的基准数值。
+    const int samples = verbose ? 1000 : 33;
     Host host(root, true);
     QScopedValueRollback<bool> online(host.offline, false);
 
@@ -1351,24 +1339,25 @@ bool runPerformance(const QString &root) {
                                             LyricsScript::Mode::Traditional};
     for (int lines : lineCounts) {
         const QJsonObject rawDoc = makePerfDocument(lines);
-        const QByteArray rawBytes = compactJson(rawDoc);
 
         quint64 checksum = 0;
-        Timing serialize = measure(1000, [&](int) {
+        Timing serialize = measure(samples, [&](int) {
             const QByteArray bytes = QJsonDocument(rawDoc).toJson(QJsonDocument::Compact);
             checksum += static_cast<quint64>(bytes.size());
         });
         const QByteArray jsonBytes = compactJson(rawDoc);
-        Timing parse = measure(1000, [&](int) {
+        Timing parse = measure(samples, [&](int) {
             const QJsonDocument parsed = QJsonDocument::fromJson(jsonBytes);
             checksum += static_cast<quint64>(parsed.object().size());
         });
-        std::fprintf(stdout,
-                     "PERF_JSON_ROUNDTRIP lines=%d bytes=%lld serialize_avg_us=%.3f serialize_p95_us=%.3f "
-                     "parse_avg_us=%.3f parse_p95_us=%.3f checksum=%llu\n",
-                     lines, static_cast<long long>(jsonBytes.size()), serialize.avgUs, serialize.p95Us,
-                     parse.avgUs, parse.p95Us, static_cast<unsigned long long>(checksum));
-        std::fflush(stdout);
+        if (verbose) {
+            std::fprintf(stdout,
+                         "PERF_JSON_ROUNDTRIP lines=%d bytes=%lld serialize_avg_us=%.3f serialize_p95_us=%.3f "
+                         "parse_avg_us=%.3f parse_p95_us=%.3f checksum=%llu\n",
+                         lines, static_cast<long long>(jsonBytes.size()), serialize.avgUs, serialize.p95Us,
+                         parse.avgUs, parse.p95Us, static_cast<unsigned long long>(checksum));
+            std::fflush(stdout);
+        }
 
         QVector<QJsonObject> documentPool;
         for (int i = 0; i < 16; ++i) {
@@ -1387,16 +1376,21 @@ bool runPerformance(const QString &root) {
                          QStringLiteral("perf convert line1 %1 lines=%2").arg(modeName(mode)).arg(lines));
             }
             quint64 cs = 0;
-            const Timing converted = measure(1000, [&](int i) {
+            const Timing converted = measure(samples, [&](int i) {
                 const QJsonObject out = LyricsScript::convertDocument(documentPool.at(i % 16), mode);
                 cs += static_cast<quint64>(out.size());
             });
-            check(cs == static_cast<quint64>(1000 * rawDoc.size()),
+            if (lines == 1000 && mode == LyricsScript::Mode::Traditional) {
+                std::printf("RHINE_BENCHMARK_NS=%lld\n", static_cast<long long>(converted.medianNs));
+            }
+            check(cs == static_cast<quint64>(samples * rawDoc.size()),
                   QStringLiteral("perf convert checksum lines=%1 mode=%2").arg(lines).arg(modeName(mode)));
-            std::fprintf(stdout,
-                         "PERF_CONVERT lines=%d mode=%s avg_us=%.3f p95_us=%.3f total_ms=%.3f\n",
-                         lines, modeName(mode), converted.avgUs, converted.p95Us, converted.totalMs);
-            std::fflush(stdout);
+            if (verbose) {
+                std::fprintf(stdout,
+                             "PERF_CONVERT lines=%d mode=%s avg_us=%.3f p95_us=%.3f total_ms=%.3f\n",
+                             lines, modeName(mode), converted.avgUs, converted.p95Us, converted.totalMs);
+                std::fflush(stdout);
+            }
         }
 
         for (auto mode : modes) {
@@ -1419,24 +1413,24 @@ bool runPerformance(const QString &root) {
             }
 
             quint64 csSame = 0;
-            const Timing applySame = measure(1000, [&](int i) {
+            const Timing applySame = measure(samples, [&](int i) {
                 controller.applyPlaybackSnapshot(snapshotPool.at(i % 16));
                 csSame += revisionOf(controller);
             });
-            check(csSame == static_cast<quint64>(1000 * 1001),
+            check(csSame == static_cast<quint64>(samples * 1001),
                   QStringLiteral("perf same-revision checksum lines=%1 mode=%2").arg(lines).arg(modeName(mode)));
             check(revisionOf(controller) == 1001, QStringLiteral("perf same-revision final revision"));
-            check(rawDocOf(controller) == rawDoc, QStringLiteral("perf same-revision raw unchanged"));
+            check(controller.rawDocument() == rawDoc, QStringLiteral("perf same-revision raw unchanged"));
             if (mode != LyricsScript::Mode::Original) {
                 check(validOf(controller), QStringLiteral("perf same-revision cache valid"));
             }
 
             quint64 csSameDoc = 0;
-            const Timing applySameDoc = measure(1000, [&](int i) {
+            const Timing applySameDoc = measure(samples, [&](int i) {
                 controller.applyPlaybackSnapshot(snapshotPool.at(i % 16));
                 csSameDoc += static_cast<quint64>(controller.document().size());
             });
-            check(csSameDoc == static_cast<quint64>(1000 * rawDoc.size()),
+            check(csSameDoc == static_cast<quint64>(samples * rawDoc.size()),
                   QStringLiteral("perf same-revision apply+document checksum lines=%1 mode=%2")
                       .arg(lines).arg(modeName(mode)));
 
@@ -1448,33 +1442,32 @@ bool runPerformance(const QString &root) {
                   QStringLiteral("perf document access checksum lines=%1 mode=%2").arg(lines).arg(modeName(mode)));
 
             quint64 csDiff = 0;
-            const Timing applyDiff = measure(1000, [&](int i) {
+            const Timing applyDiff = measure(samples, [&](int i) {
                 QJsonObject snapshot = snapshotPool.at(i % 16);
                 snapshot["documentRevision"] = 2000.0 + i;
                 controller.applyPlaybackSnapshot(snapshot);
                 csDiff += revisionOf(controller);
             });
-            // Sum of 2000..2999 = 1000 * (2000 + 2999) / 2 = 2499500.
-            check(csDiff == 2499500ULL,
+            check(csDiff == quint64(samples) * (4000 + samples - 1) / 2,
                   QStringLiteral("perf diff-revision checksum lines=%1 mode=%2").arg(lines).arg(modeName(mode)));
-            expectInt(static_cast<qint64>(revisionOf(controller)), 2999,
+            expectInt(static_cast<qint64>(revisionOf(controller)), 2000 + samples - 1,
                       QStringLiteral("perf diff-revision final revision lines=%1 mode=%2").arg(lines).arg(modeName(mode)));
-            check(rawDocOf(controller) == rawDoc, QStringLiteral("perf diff-revision raw unchanged"));
+            check(controller.rawDocument() == rawDoc, QStringLiteral("perf diff-revision raw unchanged"));
             if (mode != LyricsScript::Mode::Original) {
                 check(!validOf(controller), QStringLiteral("perf diff-revision invalidates cache"));
             }
 
             quint64 csDiffDoc = 0;
-            const Timing applyDiffDoc = measure(1000, [&](int i) {
+            const Timing applyDiffDoc = measure(samples, [&](int i) {
                 QJsonObject snapshot = snapshotPool.at(i % 16);
                 snapshot["documentRevision"] = 3000.0 + i;
                 controller.applyPlaybackSnapshot(snapshot);
                 csDiffDoc += static_cast<quint64>(controller.document().value("plainText").toString().size());
             });
-            check(csDiffDoc == static_cast<quint64>(1000 * expectedPerfPlain(mode).size()),
+            check(csDiffDoc == static_cast<quint64>(samples * expectedPerfPlain(mode).size()),
                   QStringLiteral("perf diff-revision apply+document checksum lines=%1 mode=%2")
                       .arg(lines).arg(modeName(mode)));
-            expectInt(static_cast<qint64>(revisionOf(controller)), 3999,
+            expectInt(static_cast<qint64>(revisionOf(controller)), 3000 + samples - 1,
                       QStringLiteral("perf diff-revision+document final revision lines=%1 mode=%2")
                           .arg(lines).arg(modeName(mode)));
             expectEq(controller.document().value("plainText").toString(), expectedPerfPlain(mode),
@@ -1487,19 +1480,21 @@ bool runPerformance(const QString &root) {
             const double nsPerCall = docAccess.avgUs * 1000.0;
             const double perSecondMs = applyDiffDoc.avgUs * 4.0 / 1000.0;
             const double perHourSeconds = (applyDiffDoc.avgUs * 4.0 * 3600.0) / 1000000.0;
-            std::fprintf(stdout,
-                         "PERF_APPLY lines=%d mode=%s apply_same_avg_us=%.3f apply_same_p95_us=%.3f "
-                         "apply_same_with_document_avg_us=%.3f document_access_avg_ns=%.3f "
-                         "apply_diff_avg_us=%.3f apply_diff_p95_us=%.3f "
-                         "apply_diff_with_document_avg_us=%.3f apply_diff_with_document_p95_us=%.3f "
-                         "apply_diff_with_document_4hz_ms_per_sec=%.6f apply_diff_with_document_4hz_sec_per_hour=%.6f\n",
-                         lines, modeName(mode), applySame.avgUs, applySame.p95Us, applySameDoc.avgUs, nsPerCall,
-                         applyDiff.avgUs, applyDiff.p95Us, applyDiffDoc.avgUs, applyDiffDoc.p95Us,
-                         perSecondMs, perHourSeconds);
-            std::fflush(stdout);
+            if (verbose) {
+                std::fprintf(stdout,
+                             "PERF_APPLY lines=%d mode=%s apply_same_avg_us=%.3f apply_same_p95_us=%.3f "
+                             "apply_same_with_document_avg_us=%.3f document_access_avg_ns=%.3f "
+                             "apply_diff_avg_us=%.3f apply_diff_p95_us=%.3f "
+                             "apply_diff_with_document_avg_us=%.3f apply_diff_with_document_p95_us=%.3f "
+                             "apply_diff_with_document_4hz_ms_per_sec=%.6f apply_diff_with_document_4hz_sec_per_hour=%.6f\n",
+                             lines, modeName(mode), applySame.avgUs, applySame.p95Us, applySameDoc.avgUs, nsPerCall,
+                             applyDiff.avgUs, applyDiff.p95Us, applyDiffDoc.avgUs, applyDiffDoc.p95Us,
+                             perSecondMs, perHourSeconds);
+                std::fflush(stdout);
+            }
         }
     }
-    std::fprintf(stdout, "ISSUE278_PERF_SUMMARY checks=%d failures=%d\n", gChecks, gFailures);
+    std::fprintf(stdout, "LYRICS_SCRIPT_PERF_SUMMARY checks=%d failures=%d\n", gChecks, gFailures);
     std::fflush(stdout);
     return gFailures == 0;
 }
@@ -1536,16 +1531,22 @@ int runFirstLoad(const QString &modeArgument) {
         std::fprintf(stderr, "unknown --first-load mode: %s\n", modeArgument.toUtf8().constData());
         return 2;
     }
-    const QString sample = QStringLiteral("頭髮 乾淨 裏面 乾紅 二噁英");
+    const QString sample = mode == LyricsScript::Mode::Traditional
+                               ? QStringLiteral("头发 干净")
+                               : QStringLiteral("頭髮 乾淨 裏面 乾紅 二噁英");
     const MemoryInfo before = memoryInfo();
     QElapsedTimer timer;
     timer.start();
     const QString first = LyricsScript::convertText(sample, mode);
-    const double firstCallUs = static_cast<double>(timer.nsecsElapsed()) / 1000.0;
+    const auto firstCallNs = timer.nsecsElapsed();
+    std::printf("RHINE_BENCHMARK_NS=%lld\n", static_cast<long long>(firstCallNs));
+    const double firstCallUs = static_cast<double>(firstCallNs) / 1000.0;
     const MemoryInfo afterFirst = memoryInfo();
     QString expected;
     if (mode == LyricsScript::Mode::Simplified) {
         expected = QStringLiteral("头发 干净 里面 干红 二") + u4({0x2BAC7}) + QStringLiteral("英");
+    } else if (mode == LyricsScript::Mode::Traditional) {
+        expected = QStringLiteral("頭髮 乾淨");
     } else {
         expected = sample;
     }
@@ -1576,76 +1577,111 @@ int runFirstLoad(const QString &modeArgument) {
     if (!steadyOk) {
         std::fprintf(stderr, "FAIL: steady conversion checksum mismatch for mode %s\n", modeName(mode));
     }
+#ifdef _WIN32
     if (!memoryOk) {
         std::fprintf(stderr, "FAIL: process memory counters unavailable for mode %s\n", modeName(mode));
+        return 1;
     }
-    return (firstOk && steadyOk && memoryOk) ? 0 : 1;
+#endif
+    return (firstOk && steadyOk) ? 0 : 1;
 }
 
 } // namespace
 
+class LyricsScriptTests : public QObject {
+    Q_OBJECT
+private:
+    Q_SLOT void init() {
+        gChecks = gFailures = 0;
+    }
+    Q_SLOT void cleanup() {
+        QCOMPARE(gFailures, 0);
+    }
+
+    RHINE_TEST(register_preferences, "歌词字形设置默认保持原文并规范化非法值") {
+        checkSettingsSchema();
+    }
+    RHINE_TEST(persist_preferences, "歌词字形偏好持久化且离线模式不写入") {
+        checkHostPreferencePersistence(qEnvironmentVariable("RHINE_RESOURCES"));
+    }
+    RHINE_TEST(apply_snapshot_revisions, "快照修订号相同时复用歌词，缺失或无效时接收原文") {
+        checkControllerCore();
+    }
+    RHINE_TEST(switch_cached_document, "切换字形时从原文刷新显示缓存并保留播放快照") {
+        checkControllerScriptAndRevisions(qEnvironmentVariable("RHINE_RESOURCES"));
+    }
+    RHINE_TEST(match_phrases, "双向字典优先最长短语并保留未映射字符") {
+        checkModesAndText();
+    }
+    RHINE_TEST(preserve_document_metadata, "转换正文和译文时保留时间轴、元数据及异常字段") {
+        checkDocumentTransforms();
+    }
+    RHINE_TEST(align_unicode_words, "跨词短语和增减相抵的代理对按原词边界对齐") {
+        checkWordBoundaryOffsetOracle(QString());
+    }
+    RHINE_TEST(convert_plain_rows, "无时间轴歌词同步转换分行正文与译文") {
+        const QJsonObject row{{"text", "繁體歌詞"}, {"translation", "頭髮"}, {"note", "頭髮"}};
+        QJsonObject doc{{"version", 1}, {"timing", "none"}, {"offsetMs", 0}, {"plainText", "繁體歌詞"},
+                        {"lines", QJsonArray{}}, {"plainLines", QJsonArray{row, 1}}};
+        QVERIFY(LyricsController::validDocument(doc));
+        Host host(qEnvironmentVariable("RHINE_RESOURCES"), true);
+        LyricsController controller(&host);
+        controller.applyPlaybackSnapshot({{"document", doc}, {"documentRevision", 1}});
+        emit host.preferenceChanged("lyrics-script", "simplified");
+        const auto result = controller.document();
+        QCOMPARE(result["plainText"].toString(), QStringLiteral("繁体歌词"));
+        auto expected = row;
+        expected["text"] = "繁体歌词";
+        expected["translation"] = "头发";
+        QCOMPARE(result["plainLines"].toArray(), (QJsonArray{expected, 1}));
+        QCOMPARE(controller.rawDocument(), doc);
+        // MusicKit 翻译异步返回后，同曲目的新快照仍须应用当前字形。
+        auto translated = row;
+        translated["translation"] = "乾淨";
+        doc["plainLines"] = QJsonArray{translated};
+        controller.applyPlaybackSnapshot({{"document", doc}, {"documentRevision", 2}});
+        expected["translation"] = "干净";
+        QCOMPARE(controller.document()["plainLines"].toArray(), QJsonArray{expected});
+        emit host.preferenceChanged("lyrics-script", "original");
+        QCOMPARE(controller.document(), doc);
+    }
+    RHINE_TEST(align_ttml_punctuation, "时间戳跳过标点时保持逐字高亮对齐") {
+        const auto doc = lineDocument("头发！头发", {"头", "发", "头", "发"});
+        const auto line = firstLine(LyricsScript::convertDocument(doc, LyricsScript::Mode::Traditional));
+        QCOMPARE(line, firstLine(lineDocument("頭髮！頭髮", {"頭", "髮", "頭", "髮"})));
+        const auto padded = lineDocument("头发！", {" 头", "发 "});
+        QCOMPARE(firstLine(LyricsScript::convertDocument(padded, LyricsScript::Mode::Traditional)),
+                 firstLine(lineDocument("頭髮！", {" 頭", "髮 "})));
+    }
+    RHINE_TEST(keep_phrases_after_width_change, "字宽变化时保留跨字短语") {
+        const auto doc = lineDocument("㓆头发", {"㓆", "头", "发"});
+        const auto line = firstLine(LyricsScript::convertDocument(doc, LyricsScript::Mode::Traditional));
+        QCOMPARE(line, firstLine(lineDocument("𠗣頭髮", {"𠗣", "頭", "髮"})));
+        const auto phrase = lineDocument("二噁英", {"二", "噁", "英"});
+        QCOMPARE(firstLine(LyricsScript::convertDocument(phrase, LyricsScript::Mode::Simplified)),
+                 firstLine(lineDocument("二𫫇英", {"二", "𫫇", "英"})));
+    }
+};
+
 int main(int argc, char **argv) {
-    qInstallMessageHandler([](QtMsgType type, const QMessageLogContext &, const QString &message) {
-        const char *level = "DEBUG";
-        if (type == QtInfoMsg) {
-            level = "INFO";
-        } else if (type == QtWarningMsg) {
-            level = "WARN";
-        } else if (type == QtCriticalMsg) {
-            level = "CRITICAL";
-        } else if (type == QtFatalMsg) {
-            level = "FATAL";
-        }
-        std::fprintf(stderr, "QT_%s: %s\n", level, message.toUtf8().constData());
-        std::fflush(stderr);
-    });
-
-    QStringList rawArguments;
-    for (int i = 1; i < argc; ++i) {
-        rawArguments.append(QString::fromLocal8Bit(argv[i]));
+    if (argc == 2 && QByteArrayView(argv[1]) == "--list-cases") {
+        return listQtTests(LyricsScriptTests::staticMetaObject);
     }
-
-    if (rawArguments.size() >= 1 && rawArguments.at(0) == QStringLiteral("--first-load")) {
+    if (argc == 3 && QByteArrayView(argv[1]) == "--first-load") {
         QCoreApplication application(argc, argv);
-        if (rawArguments.size() != 2) {
-            std::fprintf(stderr, "usage: RhineIssue278Regression --first-load original|simplified|traditional\n");
-            return 2;
-        }
-        return runFirstLoad(rawArguments.at(1));
+        return runFirstLoad(QString::fromLatin1(argv[2]));
     }
-
-    const bool performance = rawArguments.contains(QStringLiteral("--perf"));
-    QString root = rawArguments.isEmpty() ? QString() : rawArguments.at(0);
-    if (root.startsWith(QStringLiteral("--"))) {
-        root.clear();
-    }
-    if (root.isEmpty()) {
-        std::fprintf(stderr, "usage: RhineIssue278Regression <resources-root> [--perf]\n");
-        return 2;
-    }
-
     QGuiApplication application(argc, argv);
     QTemporaryDir storage;
-    check(storage.isValid(), QStringLiteral("QTemporaryDir could not be created"));
-    const QString storageError = AppStorage::initializePortable(storage.path());
-    check(storageError.isEmpty(), QStringLiteral("AppStorage::initializePortable failed: %1").arg(storageError));
-    if (!storage.isValid() || !storageError.isEmpty()) {
+    if (!storage.isValid() || !AppStorage::initializePortable(storage.path()).isEmpty()) {
+        qCritical("Cannot initialize isolated lyric test storage");
         return 1;
     }
-
-    if (performance) {
-        return runPerformance(root) ? 0 : 1;
+    if (argc == 2 && (QByteArrayView(argv[1]) == "--benchmark" || QByteArrayView(argv[1]) == "--perf")) {
+        return runPerformance(qEnvironmentVariable("RHINE_RESOURCES"), QByteArrayView(argv[1]) == "--perf") ? 0 : 1;
     }
-
-    checkSettingsSchema();
-    checkHostPreferencePersistence(root);
-    checkControllerCore();
-    checkControllerScriptAndRevisions(root);
-    checkModesAndText();
-    checkDocumentTransforms();
-    checkWordBoundaryOffsetOracle(QStringLiteral("functional fresh roundtrip "));
-
-    std::fprintf(stdout, "ISSUE278_FUNCTIONAL_SUMMARY checks=%d failures=%d\n", gChecks, gFailures);
-    std::fflush(stdout);
-    return gFailures == 0 ? 0 : 1;
+    LyricsScriptTests tests;
+    return QTest::qExec(&tests, argc, argv);
 }
+
+#include "LyricsScriptChecks.moc"

@@ -63,6 +63,13 @@ if (config.profile === 'appstore') {
     for (const file of ['PrivacyInfo.xcprivacy', 'slots.json', 'fonts/HarmonyOS_Sans_SC_Regular.ttf']) {
         assert(fs.existsSync(path.join(app, layout.resourceDirectory, file)), `Missing store resource: ${file}`);
     }
+    for (const name of ['LICENSE', 'NOTICE.txt']) {
+        const file = path.join(app, layout.resourceDirectory, 'third-party/OpenCC', name);
+        assert(
+            fs.readFileSync(file).equals(fs.readFileSync(path.join(__dirname, '../licenses/OpenCC', name))),
+            `Altered OpenCC attribution: ${file}`,
+        );
+    }
     const info = JSON.parse(execFileSync('plutil', [
         '-convert', 'json', '-o', '-', path.join(app, 'Contents/Info.plist'),
     ]));

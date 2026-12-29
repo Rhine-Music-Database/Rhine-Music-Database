@@ -369,6 +369,12 @@ struct MusicKitChecks {
         precondition(lines[1]["startMs"] as? Int == 4123)
         let words = lines[0]["words"] as! [Object]
         precondition(words.count == 2 && words[0]["startMs"] as? Int == 1250)
+        // 与桌面歌词字形测试保持相同的输入边界。标点可在计时片段之外，纯文本没有计时行。
+        let punctuated = Data(#"<tt><body><p begin="1"><span begin="1" end="2">头</span><span begin="2" end="3">发</span>！</p></body></tt>"#.utf8)
+        let row = (LyricFormats.ttml(punctuated, catalogID: "123")?["lines"] as! [Object])[0]
+        precondition(row.text("text") == "头发！" && (row["words"] as! [Object]).map { $0.text("text") } == ["头", "发"])
+        let plainDoc = LyricFormats.lrc("", plain: "繁體歌詞")!
+        precondition((plainDoc["lines"] as! [Object]).isEmpty && plainDoc.text("plainText") == "繁體歌詞")
         precondition(LyricFormats.ttml(xml, catalogID: "999") == nil)
         precondition(LyricFormats.ttml(Data("<!DOCTYPE tt><tt/>".utf8), catalogID: "123") == nil)
         let hit: Object = ["trackName": "Example Song", "artistName": "Example Band", "duration": 181,

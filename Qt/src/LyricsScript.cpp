@@ -346,130 +346,78 @@ bool boundaryInsideSurrogatePair(const QString &text, qsizetype boundary) {
     return high >= 0xD800 && high <= 0xDBFF && low >= 0xDC00 && low <= 0xDFFF;
 }
 
-QJsonObject convertDocumentWithDictionary(const QJsonObject &document, const Dictionary &dictionary) {
-    QJsonObject result = document;
-    const QString plainTextKey = QStringLiteral("plainText");
-    const QJsonValue plainText = document.value(plainTextKey);
-    if (plainText.isString()) {
-        result[plainTextKey] = convertWithDictionary(plainText.toString(), dictionary);
-    }
-    const QJsonValue linesValue = document.value(QStringLiteral("lines"));
-    if (!linesValue.isArray()) {
-        return result;
-    }
-    const QJsonArray sourceLines = linesValue.toArray();
-    QJsonArray convertedLines;
-    for (const QJsonValue &lineValue : sourceLines) {
-        if (!lineValue.isObject()) {
-            convertedLines.append(lineValue);
+// 词典保证转换前后码点数相同，但 UTF-16 单元数可能改变。整行只转换一次，
+// 按原文中的顺序定位时间戳覆盖的片段，跳过 TTML 中没有时间戳的标点和空白。
+QJsonArray convertWords(QJsonArray words, const QString &source, const QString &converted,
+                        const Dictionary &dictionary) {
+    qsizetype sourceOffset = 0;
+    qsizetype convertedOffset = 0;
+    const auto advanceTo = [&](qsizetype end) {
+        while (sourceOffset < end) {
+            char32_t codePoint;
+            qsizetype step;
+            decodeAt(source.constData(), source.size(), sourceOffset, codePoint, step);
+            sourceOffset += step;
+            decodeAt(converted.constData(), converted.size(), convertedOffset, codePoint, step);
+            convertedOffset += step;
+        }
+    };
+    for (qsizetype i = 0; i < words.size(); ++i) {
+        auto word = words.at(i).toObject();
+        const auto text = word.value("text").toString();
+        const auto token = QStringView(text).trimmed();
+        if (token.isEmpty()) {
             continue;
         }
-        const QJsonObject sourceLine = lineValue.toObject();
-        QJsonObject convertedLine = sourceLine;
-        const QJsonValue textValue = sourceLine.value(QStringLiteral("text"));
-        const bool hasText = textValue.isString();
-        const QString originalText = hasText ? textValue.toString() : QString();
-        const QString convertedText =
-            hasText ? convertWithDictionary(originalText, dictionary) : QString();
-        if (hasText) {
-            convertedLine[QStringLiteral("text")] = convertedText;
+        const auto start = source.indexOf(token, sourceOffset);
+        const auto end = start + token.size();
+        if (start < 0 || boundaryInsideSurrogatePair(source, start) || boundaryInsideSurrogatePair(source, end)) {
+            // 不完整或与原文不一致的逐字数据不能覆盖已正确转换的整行。
+            word["text"] = convertWithDictionary(text, dictionary);
+        } else {
+            advanceTo(start);
+            const auto from = convertedOffset;
+            advanceTo(end);
+            auto aligned = text;
+            aligned.replace(token.data() - text.constData(), token.size(), converted.mid(from, convertedOffset - from));
+            word["text"] = aligned;
         }
-        const QJsonValue translationValue = sourceLine.value(QStringLiteral("translation"));
-        if (translationValue.isString()) {
-            convertedLine[QStringLiteral("translation")] =
-                convertWithDictionary(translationValue.toString(), dictionary);
-        }
-        const QJsonValue wordsValue = sourceLine.value(QStringLiteral("words"));
-        if (wordsValue.isArray()) {
-            const QJsonArray sourceWords = wordsValue.toArray();
-            if (!sourceWords.isEmpty()) {
-                QStringList wordTexts;
-                wordTexts.reserve(sourceWords.size());
-                bool allWordsHaveText = true;
-                for (const QJsonValue &wordValue : sourceWords) {
-                    if (!wordValue.isObject()) {
-                        allWordsHaveText = false;
-                        break;
-                    }
-                    const QJsonValue wordText = wordValue.toObject().value(QStringLiteral("text"));
-                    if (!wordText.isString()) {
-                        allWordsHaveText = false;
-                        break;
-                    }
-                    wordTexts.append(wordText.toString());
-                }
-                const QString joinedWords = allWordsHaveText ? wordTexts.join(QString()) : QString();
-                if (hasText && allWordsHaveText && joinedWords == originalText) {
-                    bool canSlice =
-                        !convertedText.isEmpty() && convertedText.size() == originalText.size();
-                    if (canSlice) {
-                        qsizetype offset = 0;
-                        for (qsizetype at = 0; at < wordTexts.size(); ++at) {
-                            const QString &wordText = wordTexts.at(at);
-                            const qsizetype wordSize = wordText.size();
-                            const QString convertedWord = convertWithDictionary(wordText, dictionary);
-                            if (convertedWord.size() != wordSize) {
-                                canSlice = false;
-                                break;
-                            }
-                            offset += wordSize;
-                            if (boundaryInsideSurrogatePair(convertedText, offset)) {
-                                canSlice = false;
-                                break;
-                            }
-                        }
-                    }
-                    QJsonArray convertedWords;
-                    if (canSlice) {
-                        qsizetype offset = 0;
-                        for (qsizetype at = 0; at < sourceWords.size(); ++at) {
-                            const QJsonObject sourceWord = sourceWords.at(at).toObject();
-                            QJsonObject convertedWord = sourceWord;
-                            const qsizetype wordSize = wordTexts.at(at).size();
-                            convertedWord[QStringLiteral("text")] = convertedText.mid(offset, wordSize);
-                            offset += wordSize;
-                            convertedWords.append(convertedWord);
-                        }
-                    } else {
-                        QString joinedConverted;
-                        for (const QJsonValue &wordValue : sourceWords) {
-                            const QJsonObject sourceWord = wordValue.toObject();
-                            const QString convertedWordText =
-                                convertWithDictionary(sourceWord.value(QStringLiteral("text")).toString(),
-                                                     dictionary);
-                            QJsonObject convertedWord = sourceWord;
-                            convertedWord[QStringLiteral("text")] = convertedWordText;
-                            joinedConverted += convertedWordText;
-                            convertedWords.append(convertedWord);
-                        }
-                        convertedLine[QStringLiteral("text")] = joinedConverted;
-                    }
-                    convertedLine[QStringLiteral("words")] = convertedWords;
-                } else {
-                    QJsonArray convertedWords;
-                    for (const QJsonValue &wordValue : sourceWords) {
-                        if (!wordValue.isObject()) {
-                            convertedWords.append(wordValue);
-                            continue;
-                        }
-                        const QJsonObject sourceWord = wordValue.toObject();
-                        const QJsonValue wordText = sourceWord.value(QStringLiteral("text"));
-                        if (!wordText.isString()) {
-                            convertedWords.append(sourceWord);
-                            continue;
-                        }
-                        QJsonObject convertedWord = sourceWord;
-                        convertedWord[QStringLiteral("text")] =
-                            convertWithDictionary(wordText.toString(), dictionary);
-                        convertedWords.append(convertedWord);
-                    }
-                    convertedLine[QStringLiteral("words")] = convertedWords;
-                }
-            }
-        }
-        convertedLines.append(convertedLine);
+        words[i] = word;
     }
-    result[QStringLiteral("lines")] = convertedLines;
+    return words;
+}
+
+QJsonObject convertDocumentWithDictionary(const QJsonObject &document, const Dictionary &dictionary) {
+    QJsonObject result = document;
+    if (const auto plain = document.value("plainText"); plain.isString()) {
+        result["plainText"] = convertWithDictionary(plain.toString(), dictionary);
+    }
+    for (const auto &key : {QStringLiteral("lines"), QStringLiteral("plainLines")}) {
+        auto rows = document.value(key).toArray();
+        if (rows.isEmpty()) {
+            continue;
+        }
+        for (qsizetype i = 0; i < rows.size(); ++i) {
+            if (!rows.at(i).isObject()) {
+                continue;
+            }
+            auto line = rows.at(i).toObject();
+            const auto text = line.value("text");
+            const auto source = text.toString();
+            const auto converted = convertWithDictionary(source, dictionary);
+            if (text.isString()) {
+                line["text"] = converted;
+            }
+            if (const auto translation = line.value("translation"); translation.isString()) {
+                line["translation"] = convertWithDictionary(translation.toString(), dictionary);
+            }
+            if (const auto words = line.value("words").toArray(); !words.isEmpty()) {
+                line["words"] = convertWords(words, source, converted, dictionary);
+            }
+            rows[i] = line;
+        }
+        result[key] = rows;
+    }
     return result;
 }
 
