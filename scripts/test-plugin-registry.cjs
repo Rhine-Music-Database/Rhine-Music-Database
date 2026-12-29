@@ -490,9 +490,9 @@ test('playlist details tolerate missing artist names without rejecting the page'
     const playlist = {
         provider,
         kind: 'playlist',
-        id: 'playlist-166',
-        key: provider + ':playlist:playlist-166',
-        title: 'Issue 166',
+        id: 'missing-artist-playlist',
+        key: provider + ':playlist:missing-artist-playlist',
+        title: 'Playlist with missing artist names',
         artist: 'Creator',
         artists: [],
         trackCount: tracks.length,
@@ -549,7 +549,7 @@ test('error-like and command-like metadata stays literal playlist text', () => {
 });
 
 test('worker accepts a 769-track playlist ending with an empty artist name', async (t) => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rhine-worker-166-'));
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rhine-worker-missing-artist-'));
     const plugin = path.join(root, 'alpha');
     fs.mkdirSync(plugin, { recursive: true });
     const manifest = JSON.parse(
@@ -617,8 +617,8 @@ test('worker accepts a 769-track playlist ending with an empty artist name', asy
                     {
                         provider: 'alpha',
                         kind: 'playlist',
-                        id: 'playlist-166',
-                        key: 'alpha:playlist:playlist-166',
+                        id: 'missing-artist-playlist',
+                        key: 'alpha:playlist:missing-artist-playlist',
                         title: 'NULL',
                         artist: 'Creator',
                         artists: [],

@@ -926,7 +926,7 @@ int main(int argc, char **argv) {
 
     // Issue #234 回归：随机在整批加载完成后只打乱一次，之后切换曲目不重复打乱。
     hydrated.setShuffle(true);
-    hydrated.selectCollectionTrack("issue234-load-once", ids, firstPage, song("1"), true);
+    hydrated.selectCollectionTrack("shuffle-after-hydration", ids, firstPage, song("1"), true);
     check(hydrated.isLoading() && hydrated.size() == 100 && hydrated.orderBeforeShuffle().isEmpty(),
           "hydrate regression: a shuffled collection stays unshuffled until all tracks are loaded");
     check(waitFor([&] { return !hydrated.isLoading(); }) && hydrated.size() == 205 && hydrated.index() == 0 &&
@@ -935,7 +935,7 @@ int main(int argc, char **argv) {
           "hydrate regression: completed collection hydration performs one full-queue shuffle");
     const QJsonArray loadOnceItems = hydrated.items();
     const QJsonArray loadOnceOrder = hydrated.orderBeforeShuffle();
-    hydrated.selectCollectionTrack("issue234-load-once", ids, firstPage, song("2"));
+    hydrated.selectCollectionTrack("shuffle-after-hydration", ids, firstPage, song("2"));
     check(!hydrated.isLoading() && hydrated.current()["id"] == "2" && hydrated.items() == loadOnceItems &&
               hydrated.orderBeforeShuffle() == loadOnceOrder,
           "hydrate regression: selecting another track after shuffle keeps the queue and original order");

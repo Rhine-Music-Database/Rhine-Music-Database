@@ -1516,7 +1516,7 @@ if(MSVC)
     target_compile_options(RhineLocalFavoritesRegression PRIVATE /utf-8)
 endif()
 find_package(Qt6 REQUIRED COMPONENTS Test)
-rhine_discover_qt_tests(RhineLocalFavoritesRegression qt_issue244_regression library favorites integration ISSUE 244)
+rhine_discover_qt_tests(RhineLocalFavoritesRegression qt_local_favorites_regression library favorites integration ISSUE 244)
 
 qt_add_executable(RhineLocalMetadataRegression Qt/tests/library/LocalMetadataChecks.cpp Qt/tests/library/LocalMetadataAudioFixtures.h)
 target_link_libraries(RhineLocalMetadataRegression PRIVATE RhineCore)
@@ -1524,10 +1524,10 @@ target_include_directories(RhineLocalMetadataRegression PRIVATE Qt/src)
 if(MSVC)
     target_compile_options(RhineLocalMetadataRegression PRIVATE /utf-8)
 endif()
-rhine_add_test(qt_issue241_regression library.metadata.parse_and_upgrade integration
+rhine_add_test(qt_local_metadata_regression library.metadata.parse_and_upgrade integration
                "本地音频标签、缓存升级与详情展示" ISSUE 241
                COMMAND RhineLocalMetadataRegression "${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
-set_tests_properties(qt_issue241_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(qt_local_metadata_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 qt_add_executable(RhineSongIdVisibilityRegression Qt/tests/ui/SongIdVisibilityChecks.cpp)
 target_link_libraries(RhineSongIdVisibilityRegression PRIVATE RhineCore)
@@ -1535,10 +1535,10 @@ target_include_directories(RhineSongIdVisibilityRegression PRIVATE Qt/src)
 if(MSVC)
     target_compile_options(RhineSongIdVisibilityRegression PRIVATE /utf-8)
 endif()
-rhine_add_test(qt_issue240_regression ui.song_id.apply_visibility ui
+rhine_add_test(qt_song_id_visibility_regression ui.song_id.apply_visibility ui
                "歌曲 ID 开关持久化与档案、详情显示" ISSUE 240
                COMMAND RhineSongIdVisibilityRegression "${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
-set_tests_properties(qt_issue240_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(qt_song_id_visibility_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 qt_add_executable(RhinePlaylistVisibilityRegression Qt/tests/library/PlaylistVisibilityChecks.cpp)
 target_link_libraries(RhinePlaylistVisibilityRegression PRIVATE RhineCore)
@@ -1546,10 +1546,10 @@ target_include_directories(RhinePlaylistVisibilityRegression PRIVATE Qt/src)
 if(MSVC)
     target_compile_options(RhinePlaylistVisibilityRegression PRIVATE /utf-8)
 endif()
-rhine_add_test(qt_issue231_regression library.playlist.hide_and_restore ui
+rhine_add_test(qt_playlist_visibility_regression library.playlist.hide_and_restore ui
                "歌单隐藏与恢复、插件设置" ISSUE 231
                COMMAND RhinePlaylistVisibilityRegression "${CMAKE_CURRENT_SOURCE_DIR}/output/resources")
-set_tests_properties(qt_issue231_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+set_tests_properties(qt_playlist_visibility_regression PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 qt_add_executable(RhineNativeHudRegression Qt/tests/NativeHudChecks.cpp
                   Qt/tests/plugins/AccountReloadChecks.cpp)

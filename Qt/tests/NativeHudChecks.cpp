@@ -2881,7 +2881,7 @@ bool checkPlayButtonStyles(Glyphs &glyphs) {
 }
 
 /** 验证同一展示组件在嵌入与浮窗组合下的交互边界，不复制绘制实现。 */
-// ===== issue #149 播放條控件排布（第二段）=====
+// 播放条控件排布。
 namespace {
 struct PlayerBarBox {
     QString action;
@@ -3115,7 +3115,6 @@ bool checkPlayerBarControlLayout(Glyphs &glyphs) {
     }
     return ok;
 }
-// ===== end issue #149 =====
 
 bool hasPlayerIcon(const QJsonArray &commands, const QString &icon) {
     return std::any_of(commands.begin(), commands.end(), [&](const QJsonValue &value) {
@@ -8454,7 +8453,7 @@ bool checkPortraitGlassContrast(Host &host, Glyphs &glyphs, const QJsonObject &c
 
     if (!dumpRoot.isEmpty()) {
         QDir().mkpath(dumpRoot);
-        QFile file(dumpRoot + "/issue141-contrast-dump.json");
+        QFile file(dumpRoot + "/hud-contrast-dump.json");
         if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
             file.write(QJsonDocument(QJsonObject{{"frames", dumps}}).toJson(QJsonDocument::Indented));
             file.close();
@@ -11130,7 +11129,7 @@ bool checkPlayerBarDragPreservesFocus(const QString &root, Glyphs &glyphs, const
     app.pointer("pointermove", pb.center().x(), pb.center().y());
     app.step(50.10, 1920.);
     if (app.hud.frame["pointerCursor"].toString() != "grabbing") {
-        qCritical() << "Moving pointer onto player bar cancelled active archive drag (#136)";
+        qCritical() << "Moving pointer onto player bar cancelled active archive drag";
         return false;
     }
     app.pointer("pointerup", pb.center().x(), pb.center().y());
@@ -11926,7 +11925,7 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
     hud.draw(frame, 1920., 16.2);
     if (!hud.state()["playlistSearchScoped"].toBool() || !hud.state()["resultListHasRows"].toBool() ||
         hud.searchRowCount <= 0 || !hasAction(hud.hits, "music:result:0:0")) {
-        qCritical() << "Landscape playlist-scoped search lost result rows after rotating from portrait (#143)";
+        qCritical() << "Landscape playlist-scoped search lost result rows after rotating from portrait";
         return false;
     }
     double queryLabelBottom = 0.;
@@ -11941,14 +11940,14 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
     const double scopedInputY = scopedState["inputY"].toDouble();
     const double scopedInputHeight = scopedState["inputHeight"].toDouble();
     if (!(queryLabelBottom > 0. && queryLabelBottom < scopedInputY && scopedInputHeight > 0.)) {
-        qCritical() << "Search QUERY label overlapped search input (#239)" << queryLabelBottom
+        qCritical() << "Search QUERY label overlapped search input" << queryLabelBottom
                     << scopedInputY << scopedInputHeight;
         return false;
     }
     hud.action("music:result:0:0");
     QCoreApplication::processEvents();
     if (!hud.closing || music.player.current["id"] != last["id"]) {
-        qCritical() << "Landscape playlist-scoped search row action did not play selected track (#143)";
+        qCritical() << "Landscape playlist-scoped search row action did not play selected track";
         return false;
     }
 
@@ -11965,7 +11964,7 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
     hud.key(" ", false);
     QObject::disconnect(resumeConnection);
     if (spaceResumeCount != 1) {
-        qCritical() << "Space key did not toggle playback while search modal was open (#151)";
+        qCritical() << "Space key did not toggle playback while search modal was open";
         return false;
     }
     return checkPlayerBarDragPreservesFocus(root, glyphs, content);
@@ -12153,20 +12152,20 @@ bool checkSirenSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonO
     const auto navigationTexts = collectText(hud.commands);
     if (hud.state()["discoverAvailable"].toBool() || hasAction(hud.hits, "discover") ||
         navigationTexts.contains(QStringLiteral("发现")) || navigationTexts.contains(QStringLiteral("DISCOVER"))) {
-        qCritical() << "Portrait Siren navigation exposed unavailable discover tab (#140)";
+        qCritical() << "Portrait Siren navigation exposed unavailable discover tab";
         return false;
     }
     hud.draw(detailFrame, 1920., 14.);
     const auto landscapeTexts = collectText(hud.commands);
     if (!landscapeTexts.contains(QStringLiteral("本地缓存")) || landscapeTexts.contains(QStringLiteral("本地"))) {
-        qCritical() << "Landscape cached Siren track did not label badge as 本地缓存 (#138)" << landscapeTexts;
+        qCritical() << "Landscape cached Siren track did not label badge as 本地缓存" << landscapeTexts;
         return false;
     }
     hud.draw(detailFrame, 520., 14.2);
     const auto portraitTexts = collectText(hud.commands);
     if (hud.state()["commentsAvailable"].toBool() || hasAction(hud.hits, "music:comments") ||
         portraitTexts.contains(QStringLiteral("评论"))) {
-        qCritical() << "Portrait Siren song detail exposed unavailable comments button (#140)";
+        qCritical() << "Portrait Siren song detail exposed unavailable comments button";
         return false;
     }
     const bool hasPortraitCached = std::any_of(portraitTexts.cbegin(), portraitTexts.cend(), [](const QString &t) {
@@ -12176,7 +12175,7 @@ bool checkSirenSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonO
         return t.endsWith(QStringLiteral("· 本地"));
     });
     if (!hasPortraitCached || hasPortraitLegacyLocal) {
-        qCritical() << "Portrait cached Siren track did not label quality as 本地缓存 (#138)" << portraitTexts;
+        qCritical() << "Portrait cached Siren track did not label quality as 本地缓存" << portraitTexts;
         return false;
     }
     return true;

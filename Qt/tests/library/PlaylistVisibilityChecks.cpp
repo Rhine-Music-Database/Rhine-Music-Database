@@ -598,9 +598,9 @@ int main(int argc, char **argv) {
     }
     checkPluginSettings(root, ok);
     if (!ok) {
-        qCritical() << "Issue 231 checks failed";
+        qCritical() << "Playlist visibility and plugin settings checks failed";
         return 1;
     }
-    qInfo() << "Issue 231 checks passed";
+    qInfo() << "Playlist visibility and plugin settings checks passed";
     return 0;
 }
