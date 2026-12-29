@@ -16,6 +16,13 @@ private:
         QVERIFY(AppStorage::initializePortable(storage.path()).isEmpty());
         QVERIFY(!diagnosticsDirectory().isEmpty());
 
+        // PR 构建不注入 DSN。在独立测试进程中覆盖两种配置，避免依赖本机或发布密钥。
+        QVERIFY(qputenv("SENTRY_DSN", " "));
+        QVERIFY(!RhineSentry::configured());
+        QVERIFY(RhineSentry::newConsent().isEmpty());
+        QVERIFY(qputenv("SENTRY_DSN", "https://test@telemetry.invalid/1"));
+        QVERIFY(RhineSentry::configured());
+
         // 授权偏好判定：空值与 off 为关闭，新生成的同意标识为开启。
         QVERIFY(!RhineSentry::preferenceEnabled(QString()));
         QVERIFY(!RhineSentry::preferenceEnabled(QString::fromLatin1(RhineSentry::DisabledPreference)));
