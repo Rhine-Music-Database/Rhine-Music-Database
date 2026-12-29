@@ -895,6 +895,7 @@ class NativeHud : public QObject {
         int category = -1;
         QJsonObject item;
         bool heading = false;
+        int group = -1;
     };
     QVector<BrowseEntry> m_browseEntries;
     double layoutSearchBrowse();

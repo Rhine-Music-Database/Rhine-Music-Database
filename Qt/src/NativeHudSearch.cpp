@@ -552,9 +552,12 @@ void NativeHud::drawCompactSearch() {
         text("取消", right + 6. * unit, input.center().y() - 8. * unit * textScale(), 15. * unit, "demibold");
         hit(right, input.y(), area.right() - right, input.height(), "browse:cancel", "取消搜索");
     }
-    op({"fill-path", HudUi::roundedRectPath(input, glass ? input.height() / 2. : 3. * unit), searchTagFill(dark)});
-    if (!glass) {
-        fill(input.x(), input.bottom() - unit, input.width(), unit, faintInk(highlight, .56));
+    if (glass) {
+        op({"fill-path", HudUi::roundedRectPath(input, input.height() / 2.), searchTagFill(true)});
+    } else {
+        fill(input.x(), input.y(), input.width(), input.height(), searchTagFill(dark));
+        fill(input.x(), input.bottom() - unit, input.width(), unit,
+             searchEditing ? highlight : faintInk(ink(), .15));
     }
     save();
     translate(input.x() + 12. * unit, input.center().y() - 10. * unit);

@@ -80,17 +80,52 @@ double NativeHud::layoutSearchBrowse() {
             status("暂无最近搜索");
         }
     } else {
+        y = 8. * unit;
+        const bool charts = !browse.categories.isEmpty() && browse.categories.first().isCharts();
+        if (charts) {
+            const double h = 114. * unit;
+            m_browseEntries.append({{0., y, w, h}, browse.categories.first().name, "browse:category:0", 0});
+            y += h + 13. * unit;
+        }
+        if (browse.hasGroups()) {
+            for (int i = 0; i < 2; ++i) {
+                const auto count = i ? browse.podcastCount : browse.categories.size() - browse.podcastCount;
+                const auto label =
+                    (i ? QStringLiteral("播客   ") : QStringLiteral("歌单   ")) + QString::number(count);
+                m_browseEntries.append({{i * w / 2., y, w / 2., touch},
+                                        label,
+                                        "browse:group:" + QString::number(i),
+                                        -1,
+                                        {},
+                                        false,
+                                        i});
+            }
+            y += touch + 8. * unit;
+        } else if (browse.categories.size() > int(charts)) {
+            m_browseEntries.append({{0., y, w, touch}, "浏览分类", {}, -1, {}, true});
+            y += touch;
+        }
         const int columns = textScale() > 1.3 ? 1 : 2;
-        const auto card = (w - gap * (columns - 1)) / columns;
-        const auto h = card * 9. / 16.;
-        for (int i = 0; i < browse.categories.size(); ++i) {
+        const auto gutter = 19. * unit;
+        const auto card = (w - gutter * (columns - 1)) / columns;
+        const auto h = std::max(touch, 57. * unit);
+        int pos = 0;
+        for (int i = int(charts); i < browse.categories.size(); ++i) {
             const auto &category = browse.categories.at(i);
-            m_browseEntries.append({{(i % columns) * (card + gap), y + (i / columns) * (h + gap), card, h},
-                                    category.name,
+            if (browse.hasGroups() && category.isPodcast() != browse.showingPodcasts) {
+                continue;
+            }
+            const auto prefix = QStringLiteral("播客 · ");
+            const auto name = browse.showingPodcasts && category.name.startsWith(prefix)
+                                  ? category.name.sliced(prefix.size())
+                                  : category.name;
+            m_browseEntries.append({{(pos % columns) * (card + gutter), y + (pos / columns) * h, card, h},
+                                    name,
                                     "browse:category:" + QString::number(i),
                                     i});
+            ++pos;
         }
-        y += ((browse.categories.size() + columns - 1) / columns) * (h + gap);
+        y += ((pos + columns - 1) / columns) * h;
         if (browse.loading) {
             status("正在加载分类…");
         } else if (!browse.error.isEmpty()) {
@@ -106,10 +141,16 @@ void NativeHud::drawSearchBrowse() {
     const auto u = m_responsive.unit();
     const auto viewport = compactSearchViewport();
     const auto offset = m_responsive.searchOffset();
+    const bool glass = frame["glassCase"].toBool();
+    const auto radius = glass ? 7. * u : 0.;
+    const auto line = QJsonArray{.5, .55, .56, .26};
     const auto centerLabel = [&](const QRectF &rect, const QString &label, double size, const QString &weight,
                                  QJsonArray color = {}) {
-        text(fit(label, size * u, rect.width(), weight), rect.left(),
-             rect.center().y() - size * u * textScale() / 2., size * u, weight, 0, color);
+        const auto value = fit(label, size * u, rect.width(), weight);
+        const auto bounds = m_glyphs->bounds(value, size * u, weight);
+        text(value, rect.left(),
+             rect.center().y() - bounds["y"].toDouble() - bounds["height"].toDouble() / 2., size * u, weight,
+             0, color);
     };
     if (searchDetailOpen()) {
         const auto field = compactSearchInput();
@@ -120,8 +161,8 @@ void NativeHud::drawSearchBrowse() {
         scale(u, u);
         op({"path", "M 14 2 L 6 10 L 14 18", 2.4, ink()});
         restore();
-        const auto title = fit(browse.categories.at(browse.selected).name, 22. * u,
-                               viewport.right() - back.right(), "bold");
+        const auto title =
+            fit(browse.categories.at(browse.selected).name, 22. * u, viewport.right() - back.right(), "bold");
         centeredText(title, back.right(), back.center().y(), 22. * u, "bold");
     }
     const auto start = hits.size();
@@ -158,16 +199,62 @@ void NativeHud::drawSearchBrowse() {
         }
         const auto r = entry.bounds.translated(viewport.x(), viewport.y() - offset);
         const bool remove = entry.action.startsWith("browse:remove:");
-        if (i == m_browseFocus) {
-            op({"fill-path", HudUi::roundedRectPath(r, 12. * u), ink()});
+        const bool focused = i == m_browseFocus;
+        if (focused) {
+            op({"fill-path", HudUi::roundedRectPath(r, radius), ink()});
         }
-        const auto color = i == m_browseFocus ? (dark ? QJsonArray{0, 0, 0, 1} : white) : ink();
-        if (entry.category >= 0) {
-            const auto tile = i == m_browseFocus ? r.adjusted(3 * u, 3 * u, -3 * u, -3 * u) : r;
-            op({"rounded-image", browse.categories.at(entry.category).artwork, tile.x(), tile.y(), tile.width(), tile.height(),
-                12. * u, true});
-            text(fit(entry.label, 16. * u, tile.width() - 22. * u, "bold"), tile.x() + 11. * u,
-                 tile.bottom() - (11. + 16. * textScale()) * u, 16. * u, "bold", 0., white);
+        const auto color = focused ? (dark ? QJsonArray{0, 0, 0, 1} : white) : ink();
+        if (entry.group >= 0) {
+            const bool active = entry.group == int(browse.showingPodcasts);
+            if (glass) {
+                if (!entry.group) {
+                    const QRectF bar(r.topLeft(), QSizeF(viewport.width(), r.height()));
+                    op({"fill-path", HudUi::roundedRectPath(bar, r.height() / 2.), QJsonArray{1, 1, 1, .08}});
+                }
+                if (active) {
+                    op({"fill-path",
+                        HudUi::roundedRectPath(r.adjusted(3 * u, 3 * u, -3 * u, -3 * u), r.height() / 2.),
+                        QJsonArray{1, 1, 1, .15}});
+                }
+            } else {
+                const double thickness = (active ? 2. : 1.) * u;
+                fill(r.left(), r.bottom() - thickness, r.width(), thickness,
+                     active ? QJsonArray{.835, .639, .282, 1.} : line);
+            }
+            const auto weight = active ? "demibold" : "regular";
+            const auto inset = std::max(0., (r.width() - m_glyphs->width(entry.label, 15. * u, weight)) / 2.);
+            centerLabel(r.adjusted(inset, 0, 0, 0), entry.label, 15., weight,
+                        active || focused ? color : muted);
+        } else if (entry.category >= 0 && browse.categories.at(entry.category).isCharts()) {
+            const auto tile = focused ? r.adjusted(3 * u, 3 * u, -3 * u, -3 * u) : r;
+            const auto artwork = glass  ? "search-charts:glass"
+                                 : dark ? "search-charts:dark"
+                                        : "search-charts:light";
+            op({"rounded-image", artwork, tile.x(), tile.y(), tile.width(), tile.height(), 2. * radius});
+            const auto label = r.adjusted(18. * u, 0., -190. * u, 0.);
+            const auto size = std::min(21., 30. / textScale());
+            centerLabel(label.translated(0., -13. * u), entry.label, size, "bold");
+            centerLabel(label.translated(0., 16. * u), "歌曲、专辑与歌单", std::min(13., 18. / textScale()),
+                        "regular", muted);
+            save();
+            translate(label.x() + m_glyphs->width(entry.label, size * u, "bold") + 13. * u,
+                      r.center().y() - 18. * u);
+            scale(u, u);
+            op({"path", "M 0 0 L 5 5 L 0 10", 1.6, ink()});
+            restore();
+        } else if (entry.category >= 0) {
+            const auto edge = 36. * u;
+            op({"rounded-image", browse.categories.at(entry.category).artwork, r.x(),
+                r.center().y() - edge / 2., edge, edge, radius, true});
+            const auto label = r.adjusted(47. * u, 0., 0., 0.);
+            centerLabel(label, entry.label, 15.5, "regular", color);
+            fill(label.left(), r.bottom() - .65 * u, label.width(), .65 * u, line);
+        } else if (entry.heading && !searchDetailOpen() && !searchEditing && !browse.categories.isEmpty()) {
+            const auto count = browse.categories.size() - int(browse.categories.first().isCharts());
+            const auto detail = QString::number(count) + " 项";
+            const auto width = m_glyphs->width(detail, 13. * u);
+            centerLabel(r, entry.label, 18., "bold");
+            centerLabel(r.adjusted(r.width() - width - u, 0., 0., 0.), detail, 13., "regular", muted);
         } else if (!entry.item.isEmpty()) {
             const auto cover =
                 m_browseArtwork ? m_browseArtwork->image(entry.item["cover"].toString()) : QString();
@@ -236,6 +323,11 @@ void NativeHud::searchBrowseAction(const QString &action) {
         return;
     } else if (command == "retry" && !searchDetailOpen()) {
         browse.ensure(true);
+    } else if (command == "group" && ok && !searchEditing && !searchDetailOpen() && browse.hasGroups() &&
+               (index == 0 || index == 1)) {
+        browse.showingPodcasts = index == 1;
+        m_browseGridOffset = 0.;
+        enter();
     } else if (command == "category" && ok && !searchEditing && !searchDetailOpen() && index >= 0 &&
                index < browse.categories.size()) {
         m_browseGridOffset = m_responsive.searchOffset() / m_responsive.unit();
@@ -321,8 +413,12 @@ bool NativeHud::searchBrowseKey(const QString &key) {
     const int size = int(m_browseEntries.size());
     const int step = forward ? 1 : -1;
     int index = m_browseFocus < 0 && !forward ? 0 : m_browseFocus;
-    if (m_browseFocus >= 0 && index < size && m_browseEntries.at(index).category >= 0 && textScale() <= 1.3 &&
-        (key == "ArrowDown" || key == "ArrowUp")) {
+    if (m_browseFocus < 0 && forward && m_browseEntries.first().group >= 0) {
+        // 首次前进直接定位首条分类。向上或反向 Tab 仍可访问分段。
+        index = 1;
+    } else if (m_browseFocus >= 0 && index < size && textScale() <= 1.3 &&
+               (m_browseEntries.at(index).category >= 0 || m_browseEntries.at(index).group >= 0) &&
+               (key == "ArrowDown" || key == "ArrowUp")) {
         index += step;
     }
     for (int i = 0; i < size; ++i) {

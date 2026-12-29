@@ -1766,16 +1766,21 @@ QImage Host::image(const QString &key) const {
         static const auto avatar = QImage(QStringLiteral(":/icons/icon-256.png")).copy(16, 16, 224, 224);
         return avatar;
     }
-    if (key.startsWith("search-art:")) {
+    if (key.startsWith("search-art:") || key.startsWith("search-charts:")) {
         if (const auto cached = images.object(key)) {
             return *cached;
         }
-        bool ok = false;
-        const int index = key.mid(11).toInt(&ok);
-        if (!ok || index < 0) {
-            return {};
+        QImage cover;
+        if (key.startsWith("search-charts:")) {
+            cover = SearchArtwork::charts(key.endsWith("glass"), key.endsWith("dark"));
+        } else {
+            bool ok = false;
+            const int index = key.mid(11).toInt(&ok);
+            if (!ok || index < 0) {
+                return {};
+            }
+            cover = SearchArtwork::render(index);
         }
-        const auto cover = SearchArtwork::render(index);
         images.insert(key, new QImage(cover), int(cover.sizeInBytes() / 1024));
         return cover;
     }

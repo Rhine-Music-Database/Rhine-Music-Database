@@ -1,5 +1,6 @@
 #include "SearchArtwork.h"
 #include <QPainter>
+#include <algorithm>
 #include <array>
 #include <mutex>
 
@@ -187,13 +188,23 @@ QStringList SearchArtwork::keys(const QStringList &categories) {
     return result;
 }
 
-static void shadeCover(QImage &cover) {
-    QPainter painter(&cover);
-    QLinearGradient shade(0, 0, 0, cover.height());
-    shade.setColorAt(.28, Qt::transparent);
-    shade.setColorAt(.72, QColor(0, 0, 0, 142));
-    shade.setColorAt(1., QColor(0, 0, 0, 190));
-    painter.fillRect(cover.rect(), shade);
+// 原图为左侧留字的横幅。取偏右的主体，按 36 pt @3x 预缩放，文字在图外独立排版。
+static QImage thumbnail(const QImage &source, int center) {
+    const int side = std::min(source.width(), source.height());
+    const int x = std::clamp(center - side / 2, 0, source.width() - side);
+    auto image = source.copy(x, 0, side, side)
+                     .scaled(108, 108, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                     .convertToFormat(QImage::Format_RGB32);
+    for (int y = 0; y < image.height(); ++y) {
+        auto *pixels = reinterpret_cast<QRgb *>(image.scanLine(y));
+        for (int i = 0; i < image.width(); ++i) {
+            const auto p = pixels[i];
+            const auto tone = (54 * qRed(p) + 183 * qGreen(p) + 19 * qBlue(p)) >> 8;
+            const auto tint = [tone](int c) { return (43 * c + 48 * tone + 9 * 128) / 100; };
+            pixels[i] = qRgb(tint(qRed(p)), tint(qGreen(p)), tint(qBlue(p)));
+        }
+    }
+    return image;
 }
 
 QImage SearchArtwork::render(int index) {
@@ -201,9 +212,7 @@ QImage SearchArtwork::render(int index) {
         return {};
     }
     if (index >= PhotoCount) {
-        auto cover = sleeve(index - PhotoCount);
-        shadeCover(cover);
-        return cover;
+        return thumbnail(sleeve(index - PhotoCount), 260);
     }
     // 按需解码并切分，每张图集只保留裁好的小图，缓存与绘制共享像素。
     static std::once_flag loaded[std::size(sheets)];
@@ -217,10 +226,57 @@ QImage SearchArtwork::render(int index) {
         const auto &edges = sheets[sheet].edges;
         for (int i = 0; i < SheetSize; ++i) {
             const int row = i / 4;
-            auto &cover = covers[sheet * SheetSize + i];
-            cover = image.copy(i % 4 * 362 + 2, edges[row] + 2, 358, edges[row + 1] - edges[row] - 4);
-            shadeCover(cover);
+            const int photo = sheet * SheetSize + i;
+            const auto tile =
+                image.copy(i % 4 * 362 + 2, edges[row] + 2, 358, edges[row + 1] - edges[row] - 4);
+            const int center = photo == 12 || photo == 24 ? 248 : 212;
+            covers[photo] = thumbnail(tile, center);
         }
     });
     return covers[index];
+}
+
+// 仅在 Host 图片缓存缺失时合成，复用音质页唱片，不开启额外的实时场景。
+QImage SearchArtwork::charts(bool glass, bool dark) {
+    QImage image(353 * 3, 114 * 3, QImage::Format_RGB32);
+    QPainter p(&image);
+    p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+    p.scale(3., 3.);
+    QLinearGradient background(0, 0, 353, 114);
+    background.setColorAt(0, glass ? QColor("#1c2a40") : dark ? QColor("#202e27") : QColor("#e5e7da"));
+    background.setColorAt(1, glass ? QColor("#354962") : dark ? QColor("#36473e") : QColor("#d9dccc"));
+    p.fillRect(QRectF(0, 0, 353, 114), background);
+    p.translate(299, 64);
+    p.rotate(-17);
+    p.shear(-.14, 0);
+    QLinearGradient edge(-125, -64, -60, 77);
+    edge.setColorAt(0, glass ? QColor("#b8d0e7") : QColor("#e4e6d9"));
+    edge.setColorAt(1, glass ? QColor("#4b617b") : QColor("#819389"));
+    for (int i = 0; i < 6; ++i) {
+        const QRectF box(-125 + i * 12, -64 + i * 2, 121, 141);
+        p.setOpacity(.16 + .15 * i);
+        p.setBrush(edge);
+        p.setPen(QPen(QColor(255, 255, 255, 175), .7));
+        p.drawRoundedRect(box, 3., 3.);
+        p.fillRect(box.left() + 4, box.top() + 2, 2, 140, QColor(44, 52, 61, 55));
+    }
+    p.setOpacity(1.);
+    p.translate(4, -1);
+    p.drawImage(QRectF(-94, -94, 188, 188), QImage(QStringLiteral(":/hud/quality-disc.png")));
+    p.setPen(Qt::NoPen);
+    p.setBrush(glass ? QColor(49, 99, 163, 65) : QColor(42, 70, 52, 45));
+    p.drawEllipse(QPointF(), 87, 87);
+    p.setBrush(QColor("#131b20"));
+    p.drawEllipse(QPointF(), 31, 31);
+    p.setBrush(glass ? QColor("#9acbff") : QColor("#deb367"));
+    p.drawEllipse(QPointF(), 24, 24);
+    p.setBrush(QColor(255, 255, 255, 70));
+    p.drawChord(QRectF(-24, -24, 48, 48), 20 * 16, 140 * 16);
+    p.setPen(QPen(QColor(20, 30, 40, 80), .6));
+    p.setBrush(Qt::NoBrush);
+    p.drawEllipse(QPointF(), 17, 17);
+    p.setPen(QPen(QColor("#132028"), 1.7));
+    p.setBrush(QColor("#eef0e5"));
+    p.drawEllipse(QPointF(), 3, 3);
+    return image;
 }

@@ -19,6 +19,8 @@ void MusicSearchBrowse::reset() {
     ++m_generation;
     m_ready = loading = false;
     selected = -1;
+    podcastCount = 0;
+    showingPodcasts = false;
     categories.clear();
     sections.clear();
     error.clear();
@@ -29,6 +31,9 @@ void MusicSearchBrowse::assignArtwork() {
     names.reserve(categories.size());
     for (const auto &category : std::as_const(categories)) {
         names.append(category.name);
+        if (category.isPodcast()) {
+            ++podcastCount;
+        }
     }
     const auto keys = SearchArtwork::keys(names);
     for (int i = 0; i < categories.size(); ++i) {
@@ -60,8 +65,7 @@ void MusicSearchBrowse::ensure(bool retry) {
         return;
     }
     if (m_store->isAppleMusic()) {
-        categories.append(Category{{}, QStringLiteral("热门"), {}});
-        assignArtwork();
+        categories.append(Category{{}, QStringLiteral("热门榜单"), {}});
     }
     loading = true;
     // 布局首次可见时只登记任务，避免同步缓存命中在绘制中重入。

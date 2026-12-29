@@ -13,6 +13,9 @@ class MusicSearchBrowse {
         QString name;
         QString tab;
         QString artwork;
+        bool isPodcast() const { return id.startsWith("podcast:"); }
+        // Apple Music 的全库榜单不带流派 ID，也不指定单个发现栏目。
+        bool isCharts() const { return id.isEmpty() && tab.isEmpty(); }
     };
     struct Section {
         QString tab;
@@ -32,6 +35,9 @@ class MusicSearchBrowse {
 
     QVector<Category> categories;
     QVector<Section> sections;
+    int podcastCount = 0;
+    bool showingPodcasts = false;
+    bool hasGroups() const { return podcastCount > 0 && podcastCount < categories.size(); }
     int selected = -1;
     bool loading = false;
     QString error;

@@ -10985,7 +10985,8 @@ bool checkPortraitSearchBrowse(const QString &root, Glyphs &glyphs, const QJsonO
             }
             QJsonArray data;
             for (const auto &name : names) {
-                data.append(QJsonObject{{"id", "id:" + name}, {"name", name}});
+                const QString id = name == "播客 · 音乐" ? QStringLiteral("podcast:100") : "id:" + name;
+                data.append(QJsonObject{{"id", id}, {"name", name}});
             }
             data.append(data.first());
             result = data;
@@ -11043,8 +11044,8 @@ bool checkPortraitSearchBrowse(const QString &root, Glyphs &glyphs, const QJsonO
     // 图集耗尽后也不应复用首屏图片。比较实际位图，避免不同键指向同一张图。
     QList<QImage> covers;
     for (const auto &category : std::as_const(browse.categories)) {
-        const auto cover = host.image(category.artwork).scaled(48, 27);
-        if (cover.isNull() || covers.contains(cover)) {
+        const auto cover = host.image(category.artwork);
+        if (cover.size() != QSize(108, 108) || covers.contains(cover)) {
             qCritical() << "Missing or repeated category artwork" << category.name << category.artwork;
             return false;
         }
@@ -11066,6 +11067,9 @@ bool checkPortraitSearchBrowse(const QString &root, Glyphs &glyphs, const QJsonO
         const auto player = hudHitRect(hud.state()["playerBounds"].toObject());
         const auto viewport = hudHitRect(hud.state()["compactScrollRect"].toObject());
         if (left.isEmpty() || right.isEmpty() || left.top() != right.top() || left.right() >= right.left() ||
+            std::abs(left.height() / (1080. / 852.) - 57.) > .1 || !hasHudText(hud, "分类测试") ||
+            !hasAction(hud.hits, "browse:group:0") || !hasAction(hud.hits, "browse:group:1") ||
+            !hasHudText(hud, "电子音乐") || !hasHudText(hud, "流行乐") ||
             !viewport.contains(left) || viewport.bottom() > player.top() + .1 ||
             hasAction(hud.hits, "browse:category:23") || !pages.isEmpty()) {
             qCritical() << "Invalid search grid" << theme << viewport << player << left << right;
@@ -11079,7 +11083,7 @@ bool checkPortraitSearchBrowse(const QString &root, Glyphs &glyphs, const QJsonO
         glyphs.commands(painter, hud.commands, [&host](QString key) { return host.image(key); });
         painter.end();
         const auto sample = [&](QRectF tile) {
-            return image.pixelColor(((tile.topLeft() + QPointF(22., 20.)) * scale).toPoint());
+            return image.pixelColor(((tile.topLeft() + QPointF(7., 22.)) * scale).toPoint());
         };
         if (sample(left).green() <= sample(left).red() || sample(right).red() <= sample(right).green()) {
             qCritical() << "Search artwork missing or wrong tile" << sample(left) << sample(right);
@@ -11093,6 +11097,28 @@ bool checkPortraitSearchBrowse(const QString &root, Glyphs &glyphs, const QJsonO
             }
         }
     }
+    hud.action("browse:group:1");
+    draw();
+    if (hasAction(hud.hits, "browse:category:0") || !hasAction(hud.hits, "browse:category:20") ||
+        !hasHudText(hud, "音乐") || !pages.isEmpty()) {
+        qCritical() << "Podcast filter lost the original category index or requested data prematurely";
+        return false;
+    }
+    hud.action("browse:category:20");
+    if (!wait([&] { return !browse.sections.isEmpty() && !browse.sections.first().loading; }) ||
+        pages != QList<QJsonArray>{{"categories", 0, "podcast:100"}}) {
+        qCritical() << "Podcast category did not preserve provider filter" << pages;
+        return false;
+    }
+    pages.clear();
+    hud.action("browse:back");
+    draw();
+    if (!hasAction(hud.hits, "browse:category:20") || hasAction(hud.hits, "browse:category:0")) {
+        qCritical() << "Returning from podcast detail cleared the active group";
+        return false;
+    }
+    hud.action("browse:group:0");
+    draw();
     hud.wheel(180., 460., -120., {}, 240.);
     draw();
     const auto before = getHit(hud.hits, "browse:category:6");
@@ -11470,7 +11496,7 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
     }
     hud.action("music:search-tag:song");
     hud.draw(frame, 520., 11.5);
-    const auto checkMobilePage = [&](bool glass) {
+    const auto checkMobilePage = [&] {
         const auto state = hud.state();
         const auto footer = state["playerBounds"].toObject();
         const auto scroll = state["compactScrollRect"].toObject();
@@ -11481,7 +11507,8 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
                hasHudText(hud, QStringLiteral("RHINE LAB")) &&
 #endif
                hasHudText(hud, QStringLiteral("音乐检索")) &&
-               (hasHudText(hud, QStringLiteral("SEARCH / 档案检索")) == !glass) &&
+               hasHudText(hud, QStringLiteral("网易云音乐")) &&
+               !hasHudText(hud, QStringLiteral("SEARCH / 档案检索")) &&
                hasAction(hud.hits, "home") && hasAction(hud.hits, "discover") &&
                hasAction(hud.hits, "search") && hasAction(hud.hits, "saved") &&
                !hasAction(hud.hits, "close-modal") && state["inputY"].toDouble() > 0. &&
@@ -11491,12 +11518,12 @@ bool checkSpotlightSearch(const QString &root, Glyphs &glyphs, const QJsonObject
     auto glassFrame = frame;
     glassFrame["glassCase"] = true;
     hud.dark = true;
-    if (!checkMobilePage(false)) {
-        qCritical() << "Rhine portrait search lost its terminal header or navigation";
+    if (!checkMobilePage()) {
+        qCritical() << "Rhine portrait search lost its source header or navigation";
         return false;
     }
     hud.draw(glassFrame, 520., 11.55);
-    if (!checkMobilePage(true)) {
+    if (!checkMobilePage()) {
         qCritical() << "Transparent portrait search header or navigation mismatch";
         return false;
     }
