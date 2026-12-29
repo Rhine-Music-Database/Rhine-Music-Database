@@ -5,6 +5,7 @@ const { createHash } = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { buildVersion, packageIdentity, sentryEnvironment } = require('./release-version.cjs');
 const { distributionArgs, readDistribution } = require('./distribution.cjs');
+const { unlinkArchiveProducts } = require('./xcode-products.cjs');
 const root = path.resolve(__dirname, '..');
 process.chdir(root);
 const simulator = process.argv.includes('--simulator');
@@ -171,10 +172,8 @@ if (ffmpeg && !prepareOnly) {
 if (prepareOnly) {
     process.exit(0);
 }
-// Xcode archive leaves product aliases pointing into its temporary install root.
-// Unlink only those generated aliases before touching the ordinary build products.
 if (store && !simulator && fs.existsSync(build)) {
-    run('find', [build, '-type', 'l', '-lname', '*/ArchiveIntermediates/RhineMusicDatabase/*', '-delete']);
+    unlinkArchiveProducts(build);
 }
 // Xcode retains removed frameworks and resources across incremental builds.
 if (store || simulator) {

@@ -4,6 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { buildVersion } = require('./release-version.cjs');
+const { unlinkArchiveProducts } = require('./xcode-products.cjs');
 
 process.chdir(path.resolve(__dirname, '..'));
 if (fs.existsSync('.appstore.local')) {
@@ -39,6 +40,7 @@ execFileSync('cmake', [
     ...(env.RHINE_PRIVACY_URL ? [`-DRHINE_PRIVACY_URL=${env.RHINE_PRIVACY_URL}`] : ['-URHINE_PRIVACY_URL']),
 ], { stdio: 'inherit' });
 if (!process.argv.includes('--prepare-only')) {
+    unlinkArchiveProducts(build);
     execFileSync('xcodebuild', [
         '-project', path.join(build, 'RhineMusicDatabase.xcodeproj'),
         '-scheme', 'RhineMusicDatabase', '-configuration', 'Release', '-destination', 'platform=macOS',
